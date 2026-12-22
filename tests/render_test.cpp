@@ -355,9 +355,92 @@ in vec3 tint;out vec4 fragment;void main(){fragment=vec4(tint,1.0);})";
     layered.albedo = nullptr;
     layered.layer_normal = nullptr;
     CHECK(!lit_draw(lit, mesh, layered, ambient_only, nullptr, identity, identity, 0, false, &err, eye));
+    // A control mask's RGBA sum denotes coverage. A half-weight fourth
+    // channel selects white with 50% coverage over red procedural ground.
+    Texture control{}, control_zero{};
+    const uint8_t half_control[]{0, 0, 0, 128}, zero_control[]{0, 0, 0, 0};
+    CHECK(texture_create(&control, 1, 1, TextureFormat::rgba8, TextureFilter::nearest, half_control, &err));
+    CHECK(texture_create(&control_zero, 1, 1, TextureFormat::rgba8, TextureFilter::nearest, zero_control,
+                         &err));
+    layered.layer_normal = &layer_normal;
+    layered.layer_blend.layers[0].slope_max = 1;
+    layered.layer_blend.layers[1].weight = 0;
+    layered.layer_blend.fallback_layer = 0;
+    layered.layer_blend.control_origin[0] = layered.layer_blend.control_origin[1] = -1;
+    layered.layer_blend.control_extent[0] = layered.layer_blend.control_extent[1] = 2;
+    layered.layer_blend.control_strength = 1;
+    layered.layer_control = &control;
+    draw_layer();
+    CHECK(read_rgba({32, 32, 1, 1}, pixel, 4, &err) && pixel[0] == 255 && abs(int(pixel[1]) - 128) <= 1 &&
+          abs(int(pixel[2]) - 128) <= 1);
+    layered.layer_control = &control_zero;
+    draw_layer();
+    CHECK(read_rgba({32, 32, 1, 1}, pixel, 4, &err) && pixel[0] == 255 && !pixel[1] && !pixel[2]);
+    layered.layer_control = &control;
+    layered.layer_blend.control_origin[0] = 10; // Outside world bounds: procedural.
+    draw_layer();
+    CHECK(read_rgba({32, 32, 1, 1}, pixel, 4, &err) && pixel[0] == 255 && !pixel[1] && !pixel[2]);
+    layered.pbr.alpha_cutoff = .5f;
+    CHECK(!lit_draw(lit, mesh, layered, ambient_only, nullptr, identity, identity, 0, false, &err, eye));
+    layered.pbr.alpha_cutoff = 0;
+    layered.layer_control = nullptr;
+    CHECK(!lit_draw(lit, mesh, layered, ambient_only, nullptr, identity, identity, 0, false, &err, eye));
+    texture_destroy(&control);
+    texture_destroy(&control_zero);
     texture_array_destroy(&layer_normal);
     texture_array_destroy(&layer_orm);
     texture_array_destroy(&layer_albedo);
+    // Masked foliage uses coverage from the SRGB albedo's linear alpha.
+    // The left half discards before depth writes; the right remains opaque.
+    Texture cutout{};
+    const uint8_t cutout_pixels[]{255, 0, 0, 0, 0, 255, 0, 255};
+    CHECK(texture_create(&cutout, 2, 1, TextureFormat::srgb8_alpha8, TextureFilter::nearest, cutout_pixels,
+                         &err));
+    Material3D foliage{&cutout, {1, 1, 1, 1}};
+    foliage.pbr.enabled = true;
+    foliage.pbr.alpha_cutoff = .5f;
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_TRUE);
+    glClearDepth(1);
+    glDisable(GL_CULL_FACE);
+    const auto draw_cutout = [&](const DirectionalLightParams &lighting) {
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        CHECK(lit_draw(lit, mesh, foliage, lighting, nullptr, identity, identity, 0, false, &err, eye));
+    };
+    draw_cutout(ambient_only);
+    CHECK(read_rgba({24, 32, 1, 1}, pixel, 4, &err) && !pixel[0] && !pixel[1] && !pixel[2]);
+    float discarded_depth{};
+    glReadPixels(24, 32, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &discarded_depth);
+    CHECK(discarded_depth == 1);
+    CHECK(read_rgba({40, 32, 1, 1}, pixel, 4, &err) && !pixel[0] && pixel[1] == 255 && !pixel[2] &&
+          pixel[3] == 255);
+    float covered_depth{};
+    glReadPixels(40, 32, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &covered_depth);
+    CHECK(covered_depth < 1);
+    foliage.tint[3] = .4f;
+    draw_cutout(ambient_only);
+    CHECK(read_rgba({40, 32, 1, 1}, pixel, 4, &err) && !pixel[1]);
+    foliage.tint[3] = .75f;
+    draw_cutout(ambient_only);
+    CHECK(read_rgba({40, 32, 1, 1}, pixel, 4, &err) && pixel[1] == 255 && pixel[3] == 255);
+    // Single-card geometry can render from behind without changing caller GL
+    // cull state. A reversed normal also receives the opposite directional light.
+    glEnable(GL_CULL_FACE);
+    glCullFace(GL_BACK);
+    glFrontFace(GL_CW);
+    draw_cutout(ambient_only);
+    CHECK(read_rgba({40, 32, 1, 1}, pixel, 4, &err) && !pixel[1]);
+    foliage.pbr.double_sided = true;
+    eye[2] = -2;
+    const DirectionalLightParams rear_light{{0, 0, -1}, {1, 1, 1}, {0, 0, 0}};
+    draw_cutout(rear_light);
+    CHECK(glIsEnabled(GL_CULL_FACE) && read_rgba({40, 32, 1, 1}, pixel, 4, &err) && pixel[1] > 40);
+    glFrontFace(GL_CCW);
+    glDisable(GL_CULL_FACE);
+    eye[2] = 2;
+    foliage.pbr.alpha_cutoff = 1.1f;
+    CHECK(!lit_draw(lit, mesh, foliage, ambient_only, nullptr, identity, identity, 0, false, &err, eye));
+    texture_destroy(&cutout);
     lit_program_destroy(&lit);
     texture_destroy(&surface_texture);
     target_destroy(&depth);

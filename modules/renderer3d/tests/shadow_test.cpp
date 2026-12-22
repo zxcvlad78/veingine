@@ -1,3 +1,4 @@
+#include "veingine/assets/binary.hpp"
 #include "veingine/assets/mesh.hpp"
 #include "veingine/assets/texture.hpp"
 #include "veingine/ecs/component.hpp"
@@ -72,6 +73,34 @@ static void wait_asset(a::AssetServer *server, a::AssetHandle handle) {
     }
     check(false, "asset timeout");
 }
+static a::AssetHandle cutout_mesh(a::AssetServer *server, a::AssetTypeId type) {
+    const r::TexturedVertex3D verts[]{{{{-.45f, 0, -.45f}, {1, 1, 1}, {0, 1, 0}}, {0, 0}},
+                                      {{{-.45f, 0, .45f}, {1, 1, 1}, {0, 1, 0}}, {0, 1}},
+                                      {{{.45f, 0, .45f}, {1, 1, 1}, {0, 1, 0}}, {1, 1}},
+                                      {{{-.45f, 0, -.45f}, {1, 1, 1}, {0, 1, 0}}, {0, 0}},
+                                      {{{.45f, 0, .45f}, {1, 1, 1}, {0, 1, 0}}, {1, 1}},
+                                      {{{.45f, 0, -.45f}, {1, 1, 1}, {0, 1, 0}}, {1, 0}}};
+    uint8_t bytes[16 + sizeof(verts)]{};
+    const size_t size = a::mesh_asset_size(6, 1, 0, true);
+    a::AssetHandle h{};
+    check(size <= sizeof(bytes) && a::mesh_asset_encode(bytes, size, verts, 6, 1, nullptr, 0, true) &&
+              a::asset_request_memory(server, type, "cutout/mesh", 0, bytes, size, &h) == a::ASSET_OK,
+          "cutout mesh");
+    wait_asset(server, h);
+    return h;
+}
+static a::AssetHandle cutout_texture(a::AssetServer *server, a::AssetTypeId type) {
+    uint8_t bytes[16]{};
+    a::write_u32_le(bytes, 2);
+    a::write_u32_le(bytes + 4, 1);
+    const uint8_t rgba[]{255, 255, 255, 0, 255, 255, 255, 255};
+    memcpy(bytes + 8, rgba, sizeof(rgba));
+    a::AssetHandle h{};
+    check(a::asset_request_memory(server, type, "cutout/alpha", 0, bytes, sizeof(bytes), &h) == a::ASSET_OK,
+          "cutout texture");
+    wait_asset(server, h);
+    return h;
+}
 static a::AssetHandle material_asset(a::AssetServer *server, a::AssetTypeId type, const char *key,
                                      const r::PbrMaterialAsset &descriptor) {
     const size_t size = r::pbr_material_asset_size();
@@ -132,16 +161,18 @@ int main() {
     p::WindowError we{};
     check(p::window_open(&window, {"Directional shadow regression", 256, 256, 3, 3, 0, true, false}, &we),
           we.message);
-    auto *server = a::asset_server_create({nullptr, 16, 5, 4, 1, 128, 1024 * 1024, 4 * 1024 * 1024, 4096});
+    auto *server = a::asset_server_create({nullptr, 20, 6, 4, 1, 128, 1024 * 1024, 4 * 1024 * 1024, 4096});
     r::MeshAssetSettings mesh_settings{g::BufferUsage::immutable};
     g::TextureAssetSettings texture_settings{g::TextureFormat::rgba8, g::TextureFilter::nearest};
     g::TextureAssetSettings srgb_settings{g::TextureFormat::srgb8_alpha8, g::TextureFilter::nearest};
-    a::AssetTypeId mesh_type{}, texture_type{}, material_type{}, srgb_array_type{}, linear_array_type{};
+    a::AssetTypeId mesh_type{}, texture_type{}, material_type{}, srgb_array_type{}, linear_array_type{},
+        srgb_type{};
     check(server &&
               a::asset_register(server, r::mesh_asset_loader(&mesh_settings), &mesh_type) == a::ASSET_OK &&
               a::asset_register(server, g::texture_asset_loader(&texture_settings), &texture_type) ==
                   a::ASSET_OK &&
               a::asset_register(server, r::pbr_material_asset_loader(), &material_type) == a::ASSET_OK &&
+              a::asset_register(server, g::texture_asset_loader(&srgb_settings), &srgb_type) == a::ASSET_OK &&
               a::asset_register(server, g::texture_array_asset_loader(&srgb_settings), &srgb_array_type) ==
                   a::ASSET_OK &&
               a::asset_register(server, g::texture_array_asset_loader(&texture_settings),
@@ -166,6 +197,13 @@ int main() {
     const auto invalid_array = material_asset(server, material_type, "material/short-array", layered);
     layered.layer_normal = linear;
     const auto valid_layered = material_asset(server, material_type, "material/valid-layered", layered);
+    const auto alpha_mesh = cutout_mesh(server, mesh_type);
+    r::PbrMaterialAsset alpha_descriptor{};
+    alpha_descriptor.albedo = cutout_texture(server, srgb_type);
+    alpha_descriptor.alpha_cutoff = .5f;
+    alpha_descriptor.double_sided = true;
+    const auto alpha_material =
+        material_asset(server, material_type, "material/alpha-cutout", alpha_descriptor);
 
     auto *world = e::ecs_create({16, 16, 16});
     s::SceneComponents scene{};
@@ -183,7 +221,7 @@ int main() {
     caster.frame_b = 1;
     caster.frame_mix = .5f;
     const auto first = spawn(world, ids, ids.mesh, &caster, {-1, 1, 0});
-    spawn(world, ids, ids.mesh, &caster, {1, 1, 0});
+    const auto second = spawn(world, ids, ids.mesh, &caster, {1, 1, 0});
     spawn(world, ids, ids.mesh, &caster, {100, 1, 0});
     const auto hidden = spawn(world, ids, ids.mesh, &caster, {0, 1, 0});
     s::Visibility invisible{false};
@@ -321,6 +359,40 @@ int main() {
               r::shadow_stats(shadow).submitted == 3 && r::shadow_stats(shadow).unavailable == 0 &&
               fabs(depth_at(*r::shadow_result(shadow), {-.9f, 0, .2f}) - occluded_depth) < .01f,
           "valid layered caster restores shadow");
+    r::MeshRenderer alpha_caster{};
+    alpha_caster.mesh = alpha_mesh;
+    alpha_caster.material = alpha_material;
+    check(e::ecs_set(world, first, ids.mesh, &alpha_caster) == e::ECS_OK &&
+              e::ecs_set(world, second, ids.mesh, &alpha_caster) == e::ECS_OK,
+          "set cutout instances");
+    GLuint saved_texture{};
+    glGenTextures(1, &saved_texture);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, saved_texture);
+    glActiveTexture(GL_TEXTURE3);
+    check(r::shadow_draw(shadow, world, ids, light_entity, view, &error), "draw alpha casters");
+    GLint saved_unit{}, saved_binding{};
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &saved_unit);
+    glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &saved_binding);
+    check(saved_unit == GL_TEXTURE3 && GLuint(saved_binding) == saved_texture,
+          "restore caller texture state");
+    glDeleteTextures(1, &saved_texture);
+    const auto *alpha_shadow = r::shadow_result(shadow);
+    check(r::shadow_stats(shadow).draw_calls == 2 && r::shadow_stats(shadow).submitted == 3 &&
+              fabs(depth_at(*alpha_shadow, {-1.25f, 0, 0}) - plain_depth) < .01f &&
+              fabs(depth_at(*alpha_shadow, {-.75f, 0, 0}) - occluded_depth) < .01f &&
+              fabs(depth_at(*alpha_shadow, {.75f, 0, 0}) - plain_depth) < .01f &&
+              fabs(depth_at(*alpha_shadow, {1.25f, 0, 0}) - occluded_depth) < .01f,
+          "instanced cutout preserves transparent holes and opaque depth");
+    alpha_caster.tint[3] = .25f;
+    check(e::ecs_set(world, second, ids.mesh, &alpha_caster) == e::ECS_OK &&
+              r::shadow_draw(shadow, world, ids, light_entity, view, &error) &&
+              r::shadow_stats(shadow).draw_calls == 3 &&
+              fabs(depth_at(*r::shadow_result(shadow), {1.25f, 0, 0}) - plain_depth) < .01f &&
+              fabs(depth_at(*r::shadow_result(shadow), {-.75f, 0, 0}) - occluded_depth) < .01f,
+          "alpha tint separates instance groups and removes fully discarded shadow");
+    check(e::ecs_set(world, second, ids.mesh, &caster) == e::ECS_OK, "restore second caster");
     auto bad = caster;
     bad.frame_b = 2;
     check(e::ecs_set(world, first, ids.mesh, &bad) == e::ECS_OK &&

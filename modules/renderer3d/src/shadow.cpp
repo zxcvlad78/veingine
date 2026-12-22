@@ -39,6 +39,8 @@ struct ShadowKey {
     Mesh3D *mesh;
     uint32_t index, frame_a, frame_b;
     float mix;
+    GLuint alpha_texture;
+    float alpha_cutoff, alpha_tint;
 };
 int compare(const ShadowKey &a, const ShadowKey &b) {
     if (a.mesh != b.mesh)
@@ -49,34 +51,55 @@ int compare(const ShadowKey &a, const ShadowKey &b) {
         return a.frame_b < b.frame_b ? -1 : 1;
     if (a.mix != b.mix)
         return a.mix < b.mix ? -1 : 1;
+    if (a.alpha_texture != b.alpha_texture)
+        return a.alpha_texture < b.alpha_texture ? -1 : 1;
+    if (a.alpha_cutoff != b.alpha_cutoff)
+        return a.alpha_cutoff < b.alpha_cutoff ? -1 : 1;
+    if (a.alpha_tint != b.alpha_tint)
+        return a.alpha_tint < b.alpha_tint ? -1 : 1;
     return 0;
 }
 struct ShadowProgram {
     uint32_t id{};
     GLint light_vp{-1}, model{-1}, mix{-1}, instanced{-1};
+    GLint albedo{-1}, textured{-1}, alpha_cutoff{-1}, alpha_tint{-1};
 };
 bool program_create(ShadowProgram &p, graphics::RenderError *e) {
     const char *vs = R"(#version 330 core
 layout(location=0) in vec3 position;
 layout(location=3) in vec3 next_position;
 layout(location=5) in mat4 instance_transform;
+layout(location=9) in vec2 uv_in;
 uniform mat4 light_vp,model;
 uniform float frame_mix;
 uniform bool instanced;
+out vec2 uv;
 void main(){
+    uv=uv_in;
     gl_Position=light_vp*(instanced?instance_transform:model)*vec4(mix(position,next_position,frame_mix),1.0);
 })";
     const char *fs = R"(#version 330 core
-void main(){})";
+in vec2 uv;
+uniform sampler2D albedo;
+uniform bool textured;
+uniform float alpha_cutoff,alpha_tint;
+void main(){
+    if(alpha_cutoff>0.0 && (textured?texture(albedo,uv).a:1.0)*alpha_tint<alpha_cutoff) discard;
+})";
     if (!graphics::shader_link_source(vs, fs, &p.id, e))
         return false;
     p.light_vp = glGetUniformLocation(p.id, "light_vp");
     p.model = glGetUniformLocation(p.id, "model");
     p.mix = glGetUniformLocation(p.id, "frame_mix");
     p.instanced = glGetUniformLocation(p.id, "instanced");
+    p.albedo = glGetUniformLocation(p.id, "albedo");
+    p.textured = glGetUniformLocation(p.id, "textured");
+    p.alpha_cutoff = glGetUniformLocation(p.id, "alpha_cutoff");
+    p.alpha_tint = glGetUniformLocation(p.id, "alpha_tint");
     if (!gl_ok(e, "shadow program uniforms"))
         return false;
-    return (p.light_vp >= 0 && p.model >= 0 && p.mix >= 0 && p.instanced >= 0) ||
+    return (p.light_vp >= 0 && p.model >= 0 && p.mix >= 0 && p.instanced >= 0 && p.albedo >= 0 &&
+            p.textured >= 0 && p.alpha_cutoff >= 0 && p.alpha_tint >= 0) ||
            render_fail(e, "shadow shader missing uniforms");
 }
 // Depth pass must not inherit scissor/rasterizer state from color or UI passes.
@@ -90,6 +113,7 @@ struct SavedState {
     GLint read{}, draw{}, viewport[4]{}, program{}, vao{}, array{}, depth_func{}, polygon_mode[2]{};
     GLboolean depth_mask{}, enabled[sizeof(changed_enables) / sizeof(changed_enables[0])]{};
     GLdouble depth_range[2]{}, depth_clear{};
+    GLint active_texture{}, texture0{};
     GLint clip_count{};
     uint64_t clip_mask{};
 };
@@ -107,6 +131,10 @@ bool save_state(SavedState &s, graphics::RenderError *e) {
     glGetDoublev(GL_DEPTH_CLEAR_VALUE, &s.depth_clear);
     for (size_t i = 0; i < sizeof(changed_enables) / sizeof(changed_enables[0]); ++i)
         s.enabled[i] = glIsEnabled(changed_enables[i]);
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &s.active_texture);
+    glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &s.texture0);
+    glActiveTexture(GLenum(s.active_texture));
     glGetIntegerv(GL_MAX_CLIP_DISTANCES, &s.clip_count);
     if (!gl_ok(e, "shadow state capture"))
         return false;
@@ -140,6 +168,9 @@ bool restore(const SavedState &s, graphics::RenderError *e) {
     glUseProgram(GLuint(s.program));
     glBindVertexArray(GLuint(s.vao));
     glBindBuffer(GL_ARRAY_BUFFER, GLuint(s.array));
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, GLuint(s.texture0));
+    glActiveTexture(GLenum(s.active_texture));
     glDepthMask(s.depth_mask);
     glDepthFunc(GLenum(s.depth_func));
     glDepthRange(s.depth_range[0], s.depth_range[1]);
@@ -260,6 +291,8 @@ namespace {
 struct ReadyCache {
     const PbrMaterialAsset *material{};
     bool valid{}, unavailable{}, needs_uv{};
+    GLuint alpha_texture{};
+    float alpha_cutoff{};
 };
 bool texture_ready(const ShadowPass &s, assets::AssetHandle h) {
     return !h.generation || assets::asset_get(s.assets, h, s.texture_type) != nullptr;
@@ -271,10 +304,13 @@ void resolve_material(const ShadowPass &s, const PbrMaterialAsset &material, Rea
     cache->material = &material;
     Material3D resolved{};
     cache->valid = detail::resolve_pbr_material(s.assets, material, &resolved, &cache->unavailable);
-    if (cache->valid)
+    if (cache->valid) {
+        cache->alpha_cutoff = resolved.pbr.alpha_cutoff;
+        cache->alpha_texture = cache->alpha_cutoff > 0 && resolved.albedo ? resolved.albedo->id : 0;
         cache->needs_uv = resolved.albedo || resolved.orm || resolved.normal || resolved.emissive_map ||
                           resolved.team_mask ||
                           (resolved.layer_blend.enabled && !resolved.layer_blend.world_uv);
+    }
 }
 } // namespace
 bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsEntity light,
@@ -337,6 +373,8 @@ bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, e
                 ++s->stats.unavailable;
                 continue;
             }
+            GLuint alpha_texture = 0;
+            float alpha_cutoff = 0, alpha_tint = 1;
             if (m.material.generation) {
                 if (m.albedo.generation || !s->material_type.index)
                     return render_fail(e, "invalid shared shadow material reference");
@@ -353,10 +391,24 @@ bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, e
                 }
                 if (!cache.valid || (cache.needs_uv && !mesh->textured))
                     return render_fail(e, "invalid shared shadow material");
+                alpha_cutoff = cache.alpha_cutoff;
+                if (alpha_cutoff > 0) {
+                    if (!isfinite(m.tint[3]) || m.tint[3] < 0 || m.tint[3] > 1)
+                        return render_fail(e, "invalid alpha caster tint");
+                    alpha_tint = m.tint[3];
+                    alpha_texture = cache.alpha_texture;
+                }
             }
             if (count == s->max)
                 return render_fail(e, "shadow scratch limit");
-            s->keys[count] = {const_cast<Mesh3D *>(mesh), count, m.frame_a, m.frame_b, m.frame_mix};
+            s->keys[count] = {const_cast<Mesh3D *>(mesh),
+                              count,
+                              m.frame_a,
+                              m.frame_b,
+                              m.frame_mix,
+                              alpha_texture,
+                              alpha_cutoff,
+                              alpha_tint};
             memcpy(s->instances[count++].transform, mat.values, sizeof(mat.values));
         }
     }
@@ -378,6 +430,8 @@ bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, e
     if (ok) {
         glUseProgram(s->program.id);
         glUniformMatrix4fv(s->program.light_vp, 1, GL_FALSE, vp.values);
+        glUniform1i(s->program.albedo, 0);
+        glActiveTexture(GL_TEXTURE0);
         ok = gl_ok(e, "shadow projection");
     }
     const float identity[]{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
@@ -395,6 +449,11 @@ bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, e
         glUniformMatrix4fv(s->program.model, 1, GL_FALSE, instanced ? identity : instances[i].transform);
         glUniform1f(s->program.mix, key.mix);
         glUniform1i(s->program.instanced, instanced);
+        glUniform1f(s->program.alpha_cutoff, key.alpha_cutoff);
+        glUniform1f(s->program.alpha_tint, key.alpha_tint);
+        glUniform1i(s->program.textured, key.alpha_texture != 0);
+        if (key.alpha_texture)
+            glBindTexture(GL_TEXTURE_2D, key.alpha_texture);
         if (instanced)
             mesh_draw_instances(*key.mesh, Primitive::triangles);
         else

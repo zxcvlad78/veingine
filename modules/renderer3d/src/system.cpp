@@ -144,6 +144,8 @@ bool resolve_pbr_material(const assets::AssetServer *server, const PbrMaterialAs
     m.pbr.ao = asset.ao;
     m.pbr.normal_scale = asset.normal_scale;
     m.pbr.team_strength = asset.team_strength;
+    m.pbr.alpha_cutoff = asset.alpha_cutoff;
+    m.pbr.double_sided = asset.double_sided;
     memcpy(m.pbr.emissive, asset.emissive, sizeof(m.pbr.emissive));
     *unavailable = false;
     if (!pbr_factors_valid(m.pbr))
@@ -179,6 +181,13 @@ bool resolve_pbr_material(const assets::AssetServer *server, const PbrMaterialAs
         }
     else if (arrays[0].generation || arrays[1].generation || arrays[2].generation)
         return false;
+    if (asset.layer_control.generation) {
+        m.layer_control = texture_asset(server, asset.layer_control);
+        if (!m.layer_control) {
+            *unavailable = true;
+            return false;
+        }
+    }
     if (!pbr_layer_textures_valid(m))
         return false;
     return true;

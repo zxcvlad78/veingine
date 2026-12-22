@@ -44,7 +44,8 @@ in vec3 n,tint_vertex,world_position;
 in vec2 uv;
 in vec4 light_clip;
 uniform sampler2D albedo,shadow_map,orm_map,normal_map,emissive_map,team_mask;
-uniform bool textured,has_shadow,pbr_enabled,pbr_encode;
+uniform bool textured,has_shadow,pbr_enabled,pbr_encode,pbr_double_sided;
+uniform float pbr_alpha_cutoff;
 uniform uint pbr_maps;
 uniform vec3 eye,pbr_emissive,pbr_team;
 uniform vec4 pbr_scalar; // metallic, perceptual roughness, AO, normal scale
@@ -64,6 +65,9 @@ uniform vec4 layer_slope[4]; // min,max,width,uv_scale
 uniform vec4 layer_settings; // relief_width,strength,noise_frequency,strength
 uniform vec2 layer_macro; // frequency,strength
 uniform sampler2DArray layer_albedo,layer_orm,layer_normal;
+uniform sampler2D layer_control;
+uniform vec4 control_bounds; // world XZ origin, extent
+uniform float control_strength;
 out vec4 fragment;
 float visibility(){
     if(!has_shadow || light_clip.w<=0.0) return 1.0;
@@ -153,6 +157,15 @@ void layered_surface(vec3 geometric_N,out vec3 albedo_value,out vec3 orm_value,o
     float total=dot(weights,vec4(1));
     if(!(total>0.0)){weights[layer_mode.y]=1.0;total=1.0;}
     weights/=total;
+    if(control_strength>0.0){
+        vec2 control_uv=(world_position.xz-control_bounds.xy)/control_bounds.zw;
+        vec2 control_dx=dFdx(control_uv),control_dy=dFdy(control_uv);
+        if(all(greaterThanEqual(control_uv,vec2(0)))&&all(lessThanEqual(control_uv,vec2(1)))){
+            vec4 mask=textureGrad(layer_control,control_uv,control_dx,control_dy);
+            float mask_total=dot(mask,vec4(1));
+            if(mask_total>0.0)weights=mix(weights,mask/mask_total,control_strength*clamp(mask_total,0.0,1.0));
+        }
+    }
     vec4 orm_samples[4];
     // Height scores and ORM require only active layers. Explicit UV gradients
     // are evaluated before divergent selection, preserving mip correctness.
@@ -243,7 +256,10 @@ void main(){
         fragment=vec4(base.rgb*(ambient+light_color*ndl*visibility()),base.a);
         return;
     }
-    vec3 geom=safe_normal(n),N=geom,orm=vec3(1),albedo_value=sample_color.rgb;
+    if(pbr_alpha_cutoff>0.0 && tint.a*sample_color.a<pbr_alpha_cutoff) discard;
+    vec3 geom=safe_normal(n);
+    if(pbr_double_sided&&!gl_FrontFacing)geom=-geom;
+    vec3 N=geom,orm=vec3(1),albedo_value=sample_color.rgb;
     if(layer_enabled){
         layered_surface(geom,albedo_value,orm,N);
         sample_color=vec4(albedo_value,1.0);
@@ -253,7 +269,7 @@ void main(){
     }
     vec4 base=tint*vec4(tint_vertex,1.0)*sample_color;
     vec3 color=apply_fog(pbr_light(clamp(base.rgb,vec3(0),vec3(1)),N,orm));
-    fragment=vec4(pbr_encode?encode_srgb(color):color,base.a);
+    fragment=vec4(pbr_encode?encode_srgb(color):color,pbr_alpha_cutoff>0.0?1.0:base.a);
 })";
     LitProgram p{};
     if (!shader_link_source(vs, fs, &p.id, error))
@@ -302,6 +318,11 @@ void main(){
     p.layer_albedo = glGetUniformLocation(p.id, "layer_albedo");
     p.layer_orm = glGetUniformLocation(p.id, "layer_orm");
     p.layer_normal = glGetUniformLocation(p.id, "layer_normal");
+    p.alpha_cutoff = glGetUniformLocation(p.id, "pbr_alpha_cutoff");
+    p.double_sided = glGetUniformLocation(p.id, "pbr_double_sided");
+    p.layer_control = glGetUniformLocation(p.id, "layer_control");
+    p.control_bounds = glGetUniformLocation(p.id, "control_bounds");
+    p.control_strength = glGetUniformLocation(p.id, "control_strength");
     const bool uniforms_ok = gl_ok(error, "lit program uniforms");
     if (!uniforms_ok || p.view < 0 || p.model < 0 || p.frame_mix < 0 || p.instanced < 0 || p.texture < 0 ||
         p.textured < 0 || p.tint < 0 || p.light_direction < 0 || p.light_color < 0 || p.ambient < 0 ||
@@ -312,7 +333,8 @@ void main(){
         p.ground < 0 || p.rim_color < 0 || p.rim_settings < 0 || p.fog_color < 0 || p.fog_settings < 0 ||
         p.shadow_pcf_radius < 0 || p.layer_enabled < 0 || p.layer_mode < 0 || p.layer_height < 0 ||
         p.layer_slope < 0 || p.layer_settings < 0 || p.layer_macro < 0 || p.layer_albedo < 0 ||
-        p.layer_orm < 0 || p.layer_normal < 0) {
+        p.layer_orm < 0 || p.layer_normal < 0 || p.alpha_cutoff < 0 || p.double_sided < 0 ||
+        p.layer_control < 0 || p.control_bounds < 0 || p.control_strength < 0) {
         if (uniforms_ok)
             render_fail(error, "lit shader missing uniforms");
         lit_program_destroy(&p);
@@ -355,6 +377,10 @@ bool pbr_layer_blend_valid(const PbrLayerBlend &b) {
         !isfinite(b.noise_frequency) || b.noise_frequency < 0 || !isfinite(b.macro_frequency) ||
         b.macro_frequency < 0)
         return false;
+    for (unsigned i = 0; i < 2; ++i)
+        if (!isfinite(b.control_origin[i]) || !isfinite(b.control_extent[i]) || b.control_extent[i] <= 0 ||
+            double(b.control_origin[i]) + b.control_extent[i] > FLT_MAX)
+            return false;
     for (const auto &l : b.layers) {
         if (!isfinite(l.height_min) || !isfinite(l.height_max) || l.height_min > l.height_max ||
             !isfinite(l.height_width) || l.height_width < 0 ||
@@ -368,7 +394,8 @@ bool pbr_layer_blend_valid(const PbrLayerBlend &b) {
 }
 bool pbr_factors_valid(const PbrFactors &p) {
     if (!unit_interval(p.metallic) || !unit_interval(p.roughness) || !unit_interval(p.ao) ||
-        !unit_interval(p.team_strength) || !isfinite(p.normal_scale) || p.normal_scale < 0)
+        !unit_interval(p.team_strength) || !unit_interval(p.alpha_cutoff) || !isfinite(p.normal_scale) ||
+        p.normal_scale < 0)
         return false;
     for (unsigned i = 0; i < 3; ++i)
         if (!unit_interval(p.team_color[i]) || !isfinite(p.emissive[i]) || p.emissive[i] < 0)
@@ -376,8 +403,8 @@ bool pbr_factors_valid(const PbrFactors &p) {
     return true;
 }
 namespace {
-constexpr uint32_t material_descriptor_version = 2;
-constexpr size_t material_descriptor_size = (2 + 8 + 8 * 4 + 3 + 6 + 4 * 8) * sizeof(uint32_t);
+constexpr uint32_t material_descriptor_version = 3;
+constexpr size_t material_descriptor_size = (3 + 9 + 9 * 4 + 3 + 11 + 4 * 8) * sizeof(uint32_t);
 PbrFactors asset_factors(const PbrMaterialAsset &m) {
     PbrFactors p{};
     p.enabled = true;
@@ -387,11 +414,16 @@ PbrFactors asset_factors(const PbrMaterialAsset &m) {
     p.ao = m.ao;
     p.normal_scale = m.normal_scale;
     p.team_strength = m.team_strength;
+    p.alpha_cutoff = m.alpha_cutoff;
+    p.double_sided = m.double_sided;
     memcpy(p.emissive, m.emissive, sizeof(p.emissive));
     return p;
 }
 bool valid_asset(const PbrMaterialAsset &m) {
-    if (!pbr_factors_valid(asset_factors(m)) || !pbr_layer_blend_valid(m.layer_blend))
+    if (!pbr_factors_valid(asset_factors(m)) || !pbr_layer_blend_valid(m.layer_blend) ||
+        (m.layer_blend.enabled && m.alpha_cutoff > 0) ||
+        (!m.layer_blend.enabled && m.layer_blend.control_strength > 0) ||
+        (bool(m.layer_control.generation) != (m.layer_blend.enabled && m.layer_blend.control_strength > 0)))
         return false;
     const bool arrays = m.layer_albedo.generation || m.layer_orm.generation || m.layer_normal.generation;
     if (m.layer_blend.enabled
@@ -399,8 +431,9 @@ bool valid_asset(const PbrMaterialAsset &m) {
                m.albedo.generation || m.orm.generation || m.normal.generation)
             : arrays)
         return false;
-    const assets::AssetHandle handles[]{m.albedo,    m.orm,          m.normal,    m.emissive_map,
-                                        m.team_mask, m.layer_albedo, m.layer_orm, m.layer_normal};
+    const assets::AssetHandle handles[]{m.albedo,       m.orm,          m.normal,
+                                        m.emissive_map, m.team_mask,    m.layer_albedo,
+                                        m.layer_orm,    m.layer_normal, m.layer_control};
     for (const auto &h : handles)
         if (h.generation && !h.owner)
             return false;
@@ -421,19 +454,22 @@ assets::AssetHandle decode_handle(const uint8_t *p) {
 assets::AssetError decode_material(const assets::AssetInput &in, assets::AssetArena *arena, void *,
                                    void **out) {
     if (!in.bytes || !out || in.size != material_descriptor_size ||
-        assets::read_u32_le(in.bytes) != material_descriptor_version || assets::read_u32_le(in.bytes + 4) > 1)
+        assets::read_u32_le(in.bytes) != material_descriptor_version ||
+        assets::read_u32_le(in.bytes + 4) > 1 || assets::read_u32_le(in.bytes + 8) > 1)
         return {assets::ASSET_DECODE, 0};
     PbrMaterialAsset m{};
     m.encode_srgb = assets::read_u32_le(in.bytes + 4) != 0;
-    float *scalars[]{&m.metallic,      &m.roughness,   &m.ao,          &m.normal_scale,
-                     &m.team_strength, &m.emissive[0], &m.emissive[1], &m.emissive[2]};
-    const uint8_t *p = in.bytes + 8;
+    m.double_sided = assets::read_u32_le(in.bytes + 8) != 0;
+    float *scalars[]{&m.metallic,    &m.roughness,   &m.ao,          &m.normal_scale, &m.team_strength,
+                     &m.emissive[0], &m.emissive[1], &m.emissive[2], &m.alpha_cutoff};
+    const uint8_t *p = in.bytes + 12;
     for (auto *value : scalars) {
         *value = assets::read_f32_le(p);
         p += 4;
     }
-    assets::AssetHandle *handles[]{&m.albedo,    &m.orm,          &m.normal,    &m.emissive_map,
-                                   &m.team_mask, &m.layer_albedo, &m.layer_orm, &m.layer_normal};
+    assets::AssetHandle *handles[]{&m.albedo,       &m.orm,          &m.normal,
+                                   &m.emissive_map, &m.team_mask,    &m.layer_albedo,
+                                   &m.layer_orm,    &m.layer_normal, &m.layer_control};
     for (auto *handle : handles) {
         *handle = decode_handle(p);
         p += 16;
@@ -448,8 +484,10 @@ assets::AssetError decode_material(const assets::AssetInput &in, assets::AssetAr
     b.world_uv = world_uv != 0;
     b.fallback_layer = assets::read_u32_le(p + 8);
     p += 12;
-    float *blend_values[]{&b.relief_width,   &b.relief_strength, &b.noise_frequency,
-                          &b.noise_strength, &b.macro_frequency, &b.macro_strength};
+    float *blend_values[]{&b.relief_width,      &b.relief_strength,   &b.noise_frequency,
+                          &b.noise_strength,    &b.macro_frequency,   &b.macro_strength,
+                          &b.control_origin[0], &b.control_origin[1], &b.control_extent[0],
+                          &b.control_extent[1], &b.control_strength};
     for (auto *value : blend_values) {
         *value = assets::read_f32_le(p);
         p += 4;
@@ -489,15 +527,17 @@ bool pbr_material_asset_encode(void *output, size_t capacity, const PbrMaterialA
     auto *p = static_cast<uint8_t *>(output);
     assets::write_u32_le(p, material_descriptor_version);
     assets::write_u32_le(p + 4, m.encode_srgb ? 1 : 0);
-    p += 8;
-    const float scalars[]{m.metallic,      m.roughness,   m.ao,          m.normal_scale,
-                          m.team_strength, m.emissive[0], m.emissive[1], m.emissive[2]};
+    assets::write_u32_le(p + 8, m.double_sided ? 1 : 0);
+    p += 12;
+    const float scalars[]{m.metallic,    m.roughness,   m.ao,          m.normal_scale, m.team_strength,
+                          m.emissive[0], m.emissive[1], m.emissive[2], m.alpha_cutoff};
     for (float value : scalars) {
         assets::write_f32_le(p, value);
         p += 4;
     }
-    const assets::AssetHandle handles[]{m.albedo,    m.orm,          m.normal,    m.emissive_map,
-                                        m.team_mask, m.layer_albedo, m.layer_orm, m.layer_normal};
+    const assets::AssetHandle handles[]{m.albedo,       m.orm,          m.normal,
+                                        m.emissive_map, m.team_mask,    m.layer_albedo,
+                                        m.layer_orm,    m.layer_normal, m.layer_control};
     for (const auto &handle : handles) {
         encode_handle(p, handle);
         p += 16;
@@ -507,8 +547,10 @@ bool pbr_material_asset_encode(void *output, size_t capacity, const PbrMaterialA
     assets::write_u32_le(p + 4, b.world_uv ? 1 : 0);
     assets::write_u32_le(p + 8, b.fallback_layer);
     p += 12;
-    const float blend_values[]{b.relief_width,   b.relief_strength, b.noise_frequency,
-                               b.noise_strength, b.macro_frequency, b.macro_strength};
+    const float blend_values[]{b.relief_width,      b.relief_strength,   b.noise_frequency,
+                               b.noise_strength,    b.macro_frequency,   b.macro_strength,
+                               b.control_origin[0], b.control_origin[1], b.control_extent[0],
+                               b.control_extent[1], b.control_strength};
     for (float value : blend_values) {
         assets::write_f32_le(p, value);
         p += 4;
@@ -527,12 +569,17 @@ bool pbr_layer_textures_valid(const Material3D &m) {
     using graphics::TextureFormat;
     const auto *a = m.layer_albedo, *o = m.layer_orm, *n = m.layer_normal;
     if (!m.layer_blend.enabled)
-        return !a && !o && !n;
-    return m.pbr.enabled && !m.albedo && !m.orm && !m.normal && pbr_layer_blend_valid(m.layer_blend) && a &&
-           o && n && a->id && o->id && n->id && a->layers == 4 && o->layers == 4 && n->layers == 4 &&
-           a->width > 0 && a->height > 0 && a->width == o->width && a->height == o->height &&
-           a->width == n->width && a->height == n->height && a->format == TextureFormat::srgb8_alpha8 &&
-           o->format == TextureFormat::rgba8 && n->format == TextureFormat::rgba8;
+        return !a && !o && !n && !m.layer_control && m.layer_blend.control_strength == 0;
+    const auto *c = m.layer_control;
+    if (bool(c) != (m.layer_blend.control_strength > 0) ||
+        (c && (!c->id || c->format != TextureFormat::rgba8 || c->width <= 0 || c->height <= 0)))
+        return false;
+    return m.pbr.enabled && m.pbr.alpha_cutoff == 0 && !m.albedo && !m.orm && !m.normal &&
+           pbr_layer_blend_valid(m.layer_blend) && a && o && n && a->id && o->id && n->id && a->layers == 4 &&
+           o->layers == 4 && n->layers == 4 && a->width > 0 && a->height > 0 && a->width == o->width &&
+           a->height == o->height && a->width == n->width && a->height == n->height &&
+           a->format == TextureFormat::srgb8_alpha8 && o->format == TextureFormat::rgba8 &&
+           n->format == TextureFormat::rgba8;
 }
 bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &material,
               const DirectionalLightParams &light, const DirectionalShadow *shadow, const float view[16],
@@ -548,6 +595,8 @@ bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &materia
         (material.layer_blend.enabled && !material.layer_blend.world_uv && !mesh.textured))
         return render_fail(e, "invalid layered PBR textures");
     const auto &pbr = material.pbr;
+    if (!pbr.enabled && (pbr.alpha_cutoff != 0 || pbr.double_sided))
+        return render_fail(e, "masked or double-sided material requires PBR");
     const graphics::Texture *maps[]{material.orm, material.normal, material.emissive_map, material.team_mask};
     for (const auto *map : maps)
         if (map && (!pbr.enabled || !map->id || !mesh.textured))
@@ -613,6 +662,7 @@ bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &materia
     glUniform1i(p.layer_albedo, 6);
     glUniform1i(p.layer_orm, 7);
     glUniform1i(p.layer_normal, 8);
+    glUniform1i(p.layer_control, 9);
     glUniform1i(p.layer_enabled, material.layer_blend.enabled);
     if (material.layer_blend.enabled) {
         const auto &b = material.layer_blend;
@@ -633,6 +683,13 @@ bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &materia
         glUniform4fv(p.layer_slope, 4, slopes);
         glUniform4f(p.layer_settings, b.relief_width, b.relief_strength, b.noise_frequency, b.noise_strength);
         glUniform2f(p.layer_macro, b.macro_frequency, b.macro_strength);
+        glUniform4f(p.control_bounds, b.control_origin[0], b.control_origin[1], b.control_extent[0],
+                    b.control_extent[1]);
+        glUniform1f(p.control_strength, b.control_strength);
+        if (material.layer_control) {
+            glActiveTexture(GL_TEXTURE9);
+            glBindTexture(GL_TEXTURE_2D, material.layer_control->id);
+        }
         const graphics::TextureArray *arrays[]{material.layer_albedo, material.layer_orm,
                                                material.layer_normal};
         for (unsigned i = 0; i < 3; ++i) {
@@ -643,6 +700,8 @@ bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &materia
     glUniform1i(p.pbr_enabled, pbr.enabled);
     if (pbr.enabled) {
         glUniform1i(p.pbr_encode, pbr.encode_srgb);
+        glUniform1f(p.alpha_cutoff, pbr.alpha_cutoff);
+        glUniform1i(p.double_sided, pbr.double_sided);
         glUniform3fv(p.eye, 1, camera_position);
         glUniform4f(p.pbr_scalar, pbr.metallic, pbr.roughness, pbr.ao, pbr.normal_scale);
         glUniform3fv(p.pbr_emissive, 1, pbr.emissive);
@@ -678,10 +737,15 @@ bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &materia
         glUniform1ui(p.pbr_maps, 0);
     }
     glActiveTexture(GL_TEXTURE0);
+    const bool restore_cull = pbr.enabled && pbr.double_sided && glIsEnabled(GL_CULL_FACE);
+    if (restore_cull)
+        glDisable(GL_CULL_FACE);
     if (instanced)
         mesh_draw_instances(mesh, Primitive::triangles);
     else
         mesh_draw(mesh, Primitive::triangles);
+    if (restore_cull)
+        glEnable(GL_CULL_FACE);
     return gl_ok(e, "lit draw");
 }
 } // namespace veingine::renderer3d

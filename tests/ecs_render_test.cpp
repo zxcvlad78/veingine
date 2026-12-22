@@ -70,7 +70,7 @@ int main() {
     renderer2d::RenderComponents ids2{};
     renderer3d::RenderComponents ids3{};
     auto *hierarchy = hierarchy_create(32);
-    auto *server = assets::asset_server_create({nullptr, 8, 8, 8, 1, 128, 1 << 20, 2 << 20, 4096});
+    auto *server = assets::asset_server_create({nullptr, 10, 8, 8, 1, 128, 1 << 20, 2 << 20, 4096});
     TextureAssetSettings texture_settings{TextureFormat::rgba8, TextureFilter::nearest};
     TextureAssetSettings srgb_settings{TextureFormat::srgb8_alpha8, TextureFilter::nearest};
     TextureAssetSettings mask_settings{TextureFormat::mask8, TextureFilter::nearest};
@@ -199,6 +199,8 @@ int main() {
     auto *right_material = static_cast<renderer3d::MeshRenderer *>(ecs_get(world, right, ids3.mesh));
     check(left_material && right_material, "PBR material components");
     renderer3d::PbrMaterialAsset descriptor{};
+    descriptor.alpha_cutoff = .5f;
+    descriptor.double_sided = true;
     const size_t material_size = renderer3d::pbr_material_asset_size();
     auto *material_bytes = static_cast<uint8_t *>(malloc(material_size));
     assets::AssetHandle shared{}, metal{};
@@ -208,12 +210,22 @@ int main() {
                                            material_size, &shared) == assets::ASSET_OK,
           "shared PBR material resource");
     ready(server, shared);
+    const auto *resident_masked =
+        static_cast<const renderer3d::PbrMaterialAsset *>(assets::asset_get(server, shared, material_type));
+    check(resident_masked && resident_masked->alpha_cutoff == .5f && resident_masked->double_sided,
+          "shared cutout/two-sided fields round-trip");
     left_material->material = right_material->material = shared;
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     check(renderer3d::render_draw(render3, world, ids3, camera3, sun, lit, nullptr, &error) &&
               renderer3d::render_stats(render3).submitted == 2 &&
               renderer3d::render_stats(render3).draw_calls == 1,
           "shared PBR material retains instancing");
+    right_material->tint[3] = .4f;
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    check(renderer3d::render_draw(render3, world, ids3, camera3, sun, lit, nullptr, &error),
+          "ECS tint alpha below shared cutoff");
+    pixel(46, 31, 0, 0, 0);
+    right_material->tint[3] = 1;
     // Team tint is irrelevant without a mask and must not split this batch.
     right_material->team_color[0] = 0;
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -372,8 +384,18 @@ int main() {
               "native shared material texture arrays");
         ready(server, arrays[i]);
     }
+    assets::AssetHandle layer_control{};
+    const uint8_t control_wire[]{1, 0, 0, 0, 1, 0, 0, 0, 255, 0, 0, 0};
+    check(assets::asset_request_memory(server, texture_type, "test/layer-control", 0, control_wire,
+                                       sizeof(control_wire), &layer_control) == assets::ASSET_OK,
+          "linear layer control dependency");
+    ready(server, layer_control);
     renderer3d::PbrMaterialAsset layered{};
     layered.layer_blend.enabled = true;
+    layered.layer_blend.control_strength = .75f;
+    layered.layer_blend.control_origin[0] = -1;
+    layered.layer_blend.control_extent[0] = 2;
+    layered.layer_control = layer_control;
     layered.layer_blend.layers[0].height_min = -1;
     layered.layer_blend.layers[0].height_max = 1;
     for (unsigned i = 1; i < 4; ++i)
@@ -391,11 +413,22 @@ int main() {
         assets::asset_get(server, layered_asset, material_type));
     check(resident_layered && resident_layered->layer_blend.enabled &&
               resident_layered->layer_blend.layers[0].height_min == -1 &&
-              resident_layered->layer_blend.layers[1].weight == 0,
+              resident_layered->layer_blend.layers[1].weight == 0 &&
+              resident_layered->layer_control.generation == layer_control.generation &&
+              resident_layered->layer_blend.control_strength == .75f &&
+              resident_layered->layer_blend.control_origin[0] == -1,
           "layer rule round-trip");
     layered.albedo = arrays[0]; // Ordinary maps and array maps cannot be mixed.
     check(!renderer3d::pbr_material_asset_encode(material_bytes, material_size, layered),
           "mixed layered descriptor rejected");
+    layered.albedo = {};
+    layered.alpha_cutoff = .5f;
+    check(!renderer3d::pbr_material_asset_encode(material_bytes, material_size, layered),
+          "layered alpha cutout rejected");
+    layered.alpha_cutoff = 0;
+    layered.layer_control = {};
+    check(!renderer3d::pbr_material_asset_encode(material_bytes, material_size, layered),
+          "enabled control map requires dependency");
     free(material_bytes);
     textured_renderer.material = layered_asset;
     check(ecs_set(world, textured_entity, ids3.mesh, &textured_renderer) == ECS_OK,
@@ -416,8 +449,9 @@ int main() {
           "stale layered dependency skips drawing");
     check(assets::asset_release(server, layered_asset) == assets::ASSET_OK &&
               assets::asset_release(server, arrays[0]) == assets::ASSET_OK &&
-              assets::asset_release(server, arrays[1]) == assets::ASSET_OK,
-          "release layered material and arrays");
+              assets::asset_release(server, arrays[1]) == assets::ASSET_OK &&
+              assets::asset_release(server, layer_control) == assets::ASSET_OK,
+          "release layered material and arrays/control");
     check(ecs_despawn(world, textured_entity) == ECS_OK &&
               assets::asset_release(server, textured_mesh) == assets::ASSET_OK,
           "release textured asset");

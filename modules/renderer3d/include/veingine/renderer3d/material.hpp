@@ -13,6 +13,8 @@ struct PbrFactors {
     bool encode_srgb{}; // Explicit LDR output only; do not enable framebuffer sRGB at the same time.
     float metallic{}, roughness{.5f}, ao{1}, normal_scale{1}, team_strength{1};
     float emissive[3]{}, team_color[3]{1, 1, 1};
+    float alpha_cutoff{}; // 0=opaque; otherwise discard if tint.a * albedo.a < cutoff.
+    bool double_sided{};  // Render both faces, reverse back-face shading normal.
 };
 // Four generic material layers; array index is the authored ordering.
 // Height is world units along environment.up. Slope is 1-|N_geo dot up|,
@@ -30,6 +32,10 @@ struct PbrLayerBlend {
     float relief_width{.2f}, relief_strength{1}, noise_frequency{}, noise_strength{};
     float macro_frequency{}, macro_strength{};
     PbrLayerRule layers[4]{};
+    // Optional linear RGBA normalized control weights in world XZ bounds.
+    // Normalize the four weights; their clamped sum is coverage, multiplied by
+    // control_strength. Outside map/all-zero texels retain procedural weights.
+    float control_origin[2]{}, control_extent[2]{1, 1}, control_strength{};
 };
 bool pbr_layer_blend_valid(const PbrLayerBlend &);
 // Shared immutable runtime PBR resource. Referenced texture leases are
@@ -41,7 +47,9 @@ struct PbrMaterialAsset {
     float metallic{}, roughness{.5f}, ao{1}, normal_scale{1}, team_strength{1};
     float emissive[3]{};
     PbrLayerBlend layer_blend{};
-    assets::AssetHandle layer_albedo{}, layer_orm{}, layer_normal{};
+    assets::AssetHandle layer_albedo{}, layer_orm{}, layer_normal{}, layer_control{};
+    float alpha_cutoff{};
+    bool double_sided{};
 };
 const void *pbr_material_asset_type_tag();
 assets::AssetLoader pbr_material_asset_loader();
@@ -58,6 +66,7 @@ struct LitProgram {
         fog_settings{}, shadow_pcf_radius{};
     int layer_enabled{}, layer_mode{}, layer_height{}, layer_slope{}, layer_settings{}, layer_macro{},
         layer_albedo{}, layer_orm{}, layer_normal{};
+    int alpha_cutoff{}, double_sided{}, layer_control{}, control_bounds{}, control_strength{};
 };
 struct Material3D {
     const graphics::Texture *albedo;
@@ -71,6 +80,7 @@ struct Material3D {
     // height, not opacity; array albedo alpha is unused in layered mode.
     PbrLayerBlend layer_blend{};
     const graphics::TextureArray *layer_albedo{}, *layer_orm{}, *layer_normal{};
+    const graphics::Texture *layer_control{}; // Linear RGBA, channels are four layer weights.
 };
 // Shared scene lighting, all RGB values linear. Hemisphere is diffuse sky/
 // ground irradiance, not cubemap IBL. Rim is an explicit stylized additive term.
@@ -108,7 +118,10 @@ void lit_program_destroy(LitProgram *);
 // GGX/Smith/Schlick shading, no image-based lighting; roughness has a numeric
 // minimum for the finite microfacet lobe. Normal maps need nondegenerate UVs.
 // Optional hemisphere/rim/height fog affect the PBR path before output encoding.
-// PCF depth comparisons apply to either shading mode.
+// PCF depth comparisons apply to either shading mode. Masked alpha is PBR-only,
+// uses the same cutout in the shadow pass, and writes depth only for surviving
+// fragments. Surviving masked fragments are opaque (alpha=1).
+// Standard averaged texture mip alpha does not preserve coverage.
 bool pbr_factors_valid(const PbrFactors &);
 bool pbr_layer_textures_valid(const Material3D &);
 bool lit_draw(const LitProgram &, const Mesh3D &, const Material3D &, const DirectionalLightParams &,
