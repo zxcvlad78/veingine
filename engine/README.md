@@ -16,6 +16,7 @@ Each directory in `modules/` is an independently configurable CMake project with
 | script / veingine::script | LuaJIT VM, protected calls and references | LuaJIT |
 | net / veingine::net | nonblocking socket and bounded frame transport | POSIX sockets |
 | session / veingine::session | version handshake, peer lifecycle, routing and controls | net |
+| rpc / veingine::rpc | asynchronous bidirectional remote procedure calls, status and cancellation | session |
 
 Public headers live in each module's `include/veingine/`. Native client code links only the module(s) it uses. No dependencies from engine modules to RTS.
 
@@ -37,6 +38,7 @@ Current tested platform: Arch Linux x86_64, SDL3, OpenGL 3.3, GLEW, LuaJIT.
 
 - [Audio](docs/audio.md): offline PCM/WAV, spatial mixer, device API, benchmark/example.
 - [Network](docs/net.md): TCP/UDP, framing, sessions, routing, latency and two-client example.
+- [RPC](docs/rpc.md): asynchronous procedures, caller-defined method IDs, payloads, bounded calls and error handling.
 - [Script](docs/script.md): restricted default and explicit trusted LuaJIT, native modules and callback handles.
 
 The RTS client uses the engine platform, 2D HUD batch, 3D mesh, shadow targets, program linking and generic Lua VM. See VEINGINE_ROADMAP.md at repository root for outstanding client integration and stabilization criteria. No claim of release readiness before all tests and acceptance criteria pass.

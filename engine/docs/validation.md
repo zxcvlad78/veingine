@@ -87,3 +87,24 @@ No blanket suppression is installed.
   encrypted public service, gameplay replication, NAT traversal or reliable UDP.
 - Full RTS game content, multiplayer state sync, art and release are separate from
   this engine core milestone. Avoid assuming it is a finished Warcraft-like game.
+
+## RPC extension (post-v0.1)
+
+The independent ninth module `veingine::rpc` adds bidirectional asynchronous
+remote calls over session transport. See [RPC](rpc.md) for wire/API/limits.
+
+```sh
+cmake -S engine/modules/rpc -B /tmp/vein-rpc -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/vein-rpc -j1
+ctest --test-dir /tmp/vein-rpc --output-on-failure
+cmake -S engine/modules/rpc -B /tmp/vein-rpc-san -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_CXX_FLAGS='-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -Werror'
+cmake --build /tmp/vein-rpc-san -j1
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+  ctest --test-dir /tmp/vein-rpc-san --output-on-failure
+```
+
+Standalone RPC tests/demo 2/2 release, 2/2 ASan/UBSan/LSan; root aggregate
+23/23 release CTests and both RTS smoke paths passed. Same-process loopback
+RPC echo p50/p95 5.798/6.197 us (256 samples). This does not certify Internet
+latency, security or gameplay multiplayer.
