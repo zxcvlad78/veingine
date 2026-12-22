@@ -1,7 +1,10 @@
 file(GLOB_RECURSE sources
-    "${SOURCE_ROOT}/src/*.cpp" "${SOURCE_ROOT}/src/*.hpp"
+    "${SOURCE_ROOT}/modules/*.cpp" "${SOURCE_ROOT}/modules/*.hpp"
     "${SOURCE_ROOT}/tests/*.cpp" "${SOURCE_ROOT}/tests/*.hpp"
-    "${SOURCE_ROOT}/engine/*.cpp" "${SOURCE_ROOT}/engine/*.hpp")
+    "${SOURCE_ROOT}/examples/*.cpp" "${SOURCE_ROOT}/examples/*.hpp")
+if(NOT sources)
+    message(FATAL_ERROR "No engine sources found")
+endif()
 foreach(path IN LISTS sources)
     file(READ "${path}" code)
     if(code MATCHES "(^|[^A-Za-z0-9_])std::" OR

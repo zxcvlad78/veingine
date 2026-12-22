@@ -1,0 +1,124 @@
+# Veingine v0.1 core acceptance (Arch Linux, GTX 1650 SUPER)
+
+This is the tested scope of the initial core: platform, graphics resources,
+2D/3D renderers, audio, LuaJIT, socket/frame transport and network session
+management. It is not a claim of production readiness for arbitrary games,
+operating systems, untrusted native modules or public Internet services.
+
+## Reproduce
+
+From repository root, use separate build directories. Run builds sequentially,
+at most four cores on the target machine; stop compilation if CPU reaches 84°C.
+
+```sh
+cmake -S . -B /tmp/vein-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DVEINGINE_GPU_TESTS=ON
+cmake --build /tmp/vein-release -j2
+ctest --test-dir /tmp/vein-release --output-on-failure
+
+# Local engine build
+cmake -S . -B build -DVEINGINE_GPU_TESTS=ON
+cmake --build build -j2
+ctest --test-dir build --output-on-failure
+
+# Headless with instrumentation (no renderer or SDL audio device)
+cmake -S . -B /tmp/vein-headless -G Ninja -DVEINGINE_RENDER=OFF -DVEINGINE_AUDIO=OFF \
+  -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS='-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined'
+cmake --build /tmp/vein-headless -j2
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+  ctest --test-dir /tmp/vein-headless --output-on-failure
+
+# Full engine ASan/UBSan, real GPU
+cmake -S . -B /tmp/vein-san -G Ninja -DVEINGINE_GPU_TESTS=ON \
+  -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS='-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined'
+cmake --build /tmp/vein-san -j2
+gpu='veingine_render_test|veingine_platform_test|veingine_graphics_test|veingine_scene2d|veingine_scene3d'
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+  ctest --test-dir /tmp/vein-san --output-on-failure -E "$gpu"
+ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+  ctest --test-dir /tmp/vein-san --output-on-failure -R "$gpu"
+```
+
+On this machine the real GPU+SDL GL context reports a reproducible 1,953-byte
+LeakSanitizer finding in libdbus / dynamically unloaded external modules.
+A standalone program linking only SDL3, GLEW and GL (SDL_Init, hidden window,
+GL context, glewInit, glClear/glFinish, destroy context/window, SDL_Quit)
+produced exactly the same 1,953-byte finding without any Veingine source.
+Therefore **only the six GPU tests disable leak checking** in the split run;
+ASan/UBSan remain active, and nine non-GPU engine tests plus nine headless
+tests run with leak detection. Do not describe the GPU stack as leak-free.
+System SDL, GL drivers and LuaJIT itself are not sanitizer-instrumented.
+No blanket suppression is installed.
+
+## Acceptance measurements (synthetic samples unless noted)
+
+- Historical archived RTS client: 21/21 release CTests, actual smoke selection/movement/HUD Lua/audio;
+  game image matched previous reference pixel-for-pixel before final audits.
+- Fresh independent engine: 15/15 release CTests; headless 9/9 with sanitizers;
+  full engine nine non-GPU + six GPU with caveat above.
+- 10,000 visible atlas sprites, 512x512, 120 frames: expanded 1,920,000 bytes,
+  instance 560,000 bytes; CPU emit p50/p95 0.437/0.473 -> 0.302/0.319 ms;
+  GPU submit+finish p50/p95 0.367/0.409 -> 0.137/0.148 ms (same sample).
+- 1,024 indexed textured cubes in sample, 512x512: 64 KiB instance matrix buffer,
+  p50/p95 0.036/0.038 ms in final run, no claim of real game FPS.
+- Historical archived RTS 1100x760 render submit+finish, 120 frames: 7 units p50/p95
+  0.625/0.692 ms; 128 units p50/p95 3.553/3.641 ms using temporary asset copy.
+- Audio 128 voices at 48 kHz, 256-frame block p50/p95 114.0/116.7 us;
+  offline benchmark, not device latency. SDL dummy device tests exercise real callbacks.
+- Restricted LuaJIT 100k protected calls p50 20.867 ms, trusted 8.690 ms;
+  tracked peak 26,970 and 38,718 bytes, not RSS.
+- Same-process real loopback TCP RTT p50/p95 4.341/4.470 us;
+  session 5.348/5.509 us (last isolated measurements; not Internet RTT).
+
+## Explicit scope limits
+
+- OpenGL 3.3/SDL3 Linux x86_64 is verified; Vulkan, Windows/macOS/mobile and
+  packaging/install ABI are not yet certified.
+- Mesh animation is frame interpolation, not a skeletal asset importer;
+  standard directional material is not a full PBR/deferred/animation graph stack.
+  Custom GLSL and caller-owned data are supported.
+- Audio offers mono/stereo PCM/WAV, resampling, mixer/bus/device/spatial panning,
+  not HRTF or a full acoustic simulator. The game has basic input sounds.
+- Lua restricted mode is capability limitation, not OS isolation. Trusted mode
+  permits native execution and must only be used with trusted scripts.
+- Network is TCP/UDP plus versioned session/frame routing, not authenticated
+  encrypted public service, gameplay replication, NAT traversal or reliable UDP.
+- Full RTS game content, multiplayer state sync, art and release are separate from
+  this engine core milestone. Avoid assuming it is a finished Warcraft-like game.
+
+## RPC extension (post-v0.1)
+
+The independent ninth module `veingine::rpc` adds bidirectional asynchronous
+remote calls over session transport. See [RPC](rpc.md) for wire/API/limits.
+
+```sh
+cmake -S modules/rpc -B /tmp/vein-rpc -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/vein-rpc -j1
+ctest --test-dir /tmp/vein-rpc --output-on-failure
+cmake -S modules/rpc -B /tmp/vein-rpc-san -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_CXX_FLAGS='-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -Werror'
+cmake --build /tmp/vein-rpc-san -j1
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+  ctest --test-dir /tmp/vein-rpc-san --output-on-failure
+```
+
+Standalone RPC tests/demo 2/2 release, 2/2 ASan/UBSan/LSan; historical pre-extraction aggregate
+23/23 release CTests and both RTS smoke paths passed. Same-process loopback
+RPC echo p50/p95 5.798/6.197 us (256 samples). This does not certify Internet
+latency, security or gameplay multiplayer.
+
+## Engine-only extraction
+
+The old RTS was archived in Git; the working checkout has been renamed to
+`veingine`. Historical game measurements above refer to the archived version.
+Current root release build: 19/19 CTests (with GPU tests and examples enabled).
+All nine modules configure/build/test independently: 10/10 tests. Five
+independent example projects: 6/6 tests. Headless with rendering, audio and
+examples disabled: 6/6. New example projects belong under `examples/`.
+
+Production libraries only (no tests or example applications):
+
+```sh
+cmake -S . -B /tmp/vein-libs -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DVEINGINE_TESTS=OFF -DVEINGINE_EXAMPLES=OFF
+cmake --build /tmp/vein-libs -j2
+```

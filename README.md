@@ -1,59 +1,78 @@
-# Veingine + RTS client
+# Veingine
 
-Veingine — самостоятельная библиотека игрового движка. См. [engine/README.md](engine/README.md) и [VEINGINE_ROADMAP.md](VEINGINE_ROADMAP.md).
+Standalone procedural C++20 game-engine library. No game-specific IDs, assets, STL containers or object hierarchy.
 
-# RTS Engine
+## Modules
 
-Собственный C++20 движок для оригинальной 3D RTS, вдохновлённой Warcraft III.
-Не используются Godot, Unity и чужие игровые ресурсы. SDL3 отвечает за окно и ввод, OpenGL за графический API, GLM за математику.
+Each directory in `modules/` is an independently configurable CMake project with its own public headers, implementation and tests. The aggregate target `veingine::veingine` only composes modules.
+
+| Module / CMake target | Responsibility | Dependencies |
+|---|---|---|
+| platform / veingine::platform | SDL3 window and GL context | SDL3, OpenGL, GLEW |
+| graphics / veingine::graphics | GLSL, GPU texture and render targets, buffer helpers/readback | OpenGL, GLEW |
+| renderer2d / veingine::renderer2d | sprite layout, camera, batching, blend/clip | graphics |
+| renderer3d / veingine::renderer3d | mesh/UV, instancing, visibility, directional material/shadows | graphics |
+| audio / veingine::audio | bounded audio mixer, spatial sources and device playback | SDL3 |
+| script / veingine::script | LuaJIT VM, protected calls and references | LuaJIT |
+| net / veingine::net | nonblocking socket and bounded frame transport | POSIX sockets |
+| session / veingine::session | version handshake, peer lifecycle, routing and controls | net |
+| rpc / veingine::rpc | asynchronous bidirectional remote procedure calls, status and cancellation | session |
+
+Public headers live in each module's `include/veingine/`. Native client code links only the module(s) it uses. No dependency from engine modules to game or example code.
+
+## Build and tests
 
 ```sh
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j4
-ctest --test-dir build --output-on-failure
-./build/rts
+cmake -S . -B /tmp/veingine-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DVEINGINE_GPU_TESTS=ON
+cmake --build /tmp/veingine-build -j4
+ctest --test-dir /tmp/veingine-build --output-on-failure
+
+# Independently configure one project (only its dependencies are built)
+cmake -S modules/renderer2d -B /tmp/vein-2d -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/vein-2d -j2
+ctest --test-dir /tmp/vein-2d --output-on-failure
 ```
 
-Диагностическая сцена: ЛКМ / рамка — выделение, Shift — добавление, ПКМ — перемещение,
-WASD / стрелки — камера, колесо — масштаб, Esc — выход.
-Симуляция отделена от графики, дискретные команды и порядок обработки детерминированы.
-Диагностические кубы не являются игровыми художественными ресурсами.
+GPU tests need a display/GL context. A headless network/script/audio-test aggregate build can disable rendering with `-DVEINGINE_RENDER=OFF`; audio can be disabled with `-DVEINGINE_AUDIO=OFF`.
+Current tested platform: Arch Linux x86_64, SDL3, OpenGL 3.3, GLEW, LuaJIT.
 
-GPU/input smoke test: `./build/rts --smoke`.
+- [Audio](docs/audio.md): offline PCM/WAV, spatial mixer, device API, benchmark/example.
+- [Network](docs/net.md): TCP/UDP, framing, sessions, routing, latency and two-client example.
+- [RPC](docs/rpc.md): asynchronous procedures, caller-defined method IDs, payloads, bounded calls and error handling.
+- [Script](docs/script.md): restricted default and explicit trusted LuaJIT, native modules and callback handles.
 
-## Диагностические способности
+Veingine is the only active project. Small test applications live in `examples/<name>/`, with independent CMake projects linked only against the required engine module. See [ROADMAP.md](ROADMAP.md) and [PROGRESS.md](PROGRESS.md). Previous RTS work is retained in the Git history, not in the active source tree.
 
-Выделить один синий юнит. Shift+1…8 изучает способность за очки, 1…8 применяет её к клетке под курсором; текущее здоровье, мана, очки и изученные навыки отображаются в названии окна (звёздочка означает изученный навык).
+### 3D sample
 
-1. Cinder — урон и горение.
-2. Detonate — урон по области и дополнительный урон по горящим (требуется Cinder).
-3. Frost — урон и замедление по области.
-4. Mend — лечение союзника.
-5. Ward — щит союзника.
-6. Purification — очищение от горения и замедления (требуется Mend).
-7. Blast — урон по широкой области, стоит 2 очка.
-8. Sanctuary — щит и лечение союзной группы (требуется Ward, стоит 2 очка).
+```sh
+/tmp/veingine-build/examples/renderer3d/veingine_scene3d --instances 1024 --frames 120 --size 512 --capture /tmp/scene.bmp
+```
 
-Ресурс assets/rules/combat.rts описывает все эти навыки, стоимость, дальность, цели,
-перезарядку, область, условия и эффекты. Автоматические базовые атаки, опыт, полноценная панель навыков и финальная графика ещё не реализованы.
+The sample uses a native perspective camera, indexed textured meshes, a directional material and GPU instancing. It renders to an actual framebuffer and validates non-clear pixels. Timing is submit + GPU completion, **not application FPS**. See repository PROGRESS.md for measured workloads.
 
-Графическое направление: [Dark fantasy](GRAPHICS_STYLE.md). Источники моделей: [ASSET_CREDITS.md](ASSET_CREDITS.md).
-Встроенные RTM1 меши можно воспроизвести из исходников через `python3 tools/bake_gltf.py` (NumPy, Pillow). Для обычной игры конвертер не нужен.
+See [validation and scope limits](docs/validation.md) for reproducible independent
+builds, sanitizer procedures and measured workloads.
 
-Архитектура: `rts_sim` не зависит от окна и GPU; `rts_view` содержит математику камеры; platform управляет SDL; renderer управляет OpenGL; main связывает ввод, тики симуляции и рендер.
+### 2D sample
 
-Headless: `cmake -S . -B /tmp/rts-headless -G Ninja -DRTS_BUILD_CLIENT=OFF && cmake --build /tmp/rts-headless -j4 && ctest --test-dir /tmp/rts-headless`.
-GPU-замер: `./build/rts --benchmark 120` (время отправки рендера и завершения GPU, не FPS).
+```sh
+/tmp/veingine-build/examples/renderer2d/veingine_scene2d --sprites 10000 --frames 120 --size 512
+/tmp/veingine-build/examples/renderer2d/veingine_scene2d --instanced --sprites 10000 --frames 120 --size 512
+```
 
-LuaJIT modding: [MODDING.md](MODDING.md). Пример: `./build/rts --mod mods/ember_order.lua`. Для сборки необходим LuaJIT 2.1.
+The compact instance path uses 56 bytes per sprite (vs 192 expanded vertex bytes);
+one draw for an atlas batch. The general expanded batch remains available for
+arbitrary vertices/clipping and custom shaders.
 
-Собственный C++ — процедурный стиль: структуры, свободные функции, явное освобождение памяти, ограниченные типизированные шаблоны без STL и объектных иерархий. Проверка `procedural_style` входит в CTest. Внешние библиотеки: LuaJIT, SDL3, OpenGL/GLEW, GLM.
 
-Client/scenario visual and input profile: `assets/client.cfg`. Override using `--profile path/to/client.cfg`; authored skill and status definitions in `assets/rules/combat.rts` or Lua API v2.
+## Independent example projects
 
-## Интерфейс
-- Мини-карта: ЛКМ перемещает камеру. Сейчас показывает все живые объекты; полноценный туман войны ещё не реализован.
-- Выделение юнита/отряда по миру. На нижней панели — здоровье, мана, очки навыков, состояние изучения и перезарядка.
-- Нажми доступный неизученный навык, чтобы изучить его. Нажми изученный готовый навык, затем ЛКМ по цели в мире (self применяется сразу). ПКМ отменяет выбор навыка; обычные горячие клавиши сохраняются.
-- Стрелки или колесо над нижней панелью листают произвольное число навыков. Для модовых навыков без собственной настройки показывается общий значок из ресурса.
-- `assets/ui/hud.cfg` задаёт палитру, размеры, шейдеры, интерфейсные подписи и атлас. `assets/ui/skills.cfg` задаёт имена/цвета/иконки конкретных навыков. `tools/bake_hud.py` воспроизводит масочный атлас из лицензированных SVG и шрифта (Pillow + rsvg-convert, только для разработки).
+```sh
+cmake -S examples/rpc -B /tmp/vein-rpc-example -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/vein-rpc-example -j2
+ctest --test-dir /tmp/vein-rpc-example --output-on-failure
+```
+
+Set `-DVEINGINE_EXAMPLES=OFF` for the production engine-only build.
+No example code is linked into engine modules or the aggregate library.
