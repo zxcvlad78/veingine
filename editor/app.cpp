@@ -123,7 +123,10 @@ bool switch_theme(App &a, uint32_t index) {
                                      {.5f / a.atlas.width, .5f / a.atlas.height},
                                      a.theme_names,
                                      a.theme_count,
-                                     index});
+                                     index,
+                                     a.doc,
+                                     veingine::assets::asset_catalog_paths(a.assets),
+                                     veingine::assets::asset_catalog_count(a.assets)});
     if (!ui)
         return false;
     int w{}, h{}, pw{}, ph{};
@@ -136,39 +139,50 @@ bool switch_theme(App &a, uint32_t index) {
         editor_ui_destroy(ui);
         return false;
     }
+    editor_ui_tool(ui, a.active_tool);
     editor_ui_destroy(a.ui);
     a.ui = ui;
     a.theme_index = index;
     a.theme_menu = false;
+    a.asset_menu = false;
     a.has_layout = false;
     close_field(a);
     return true;
 }
-bool dirty(const App &a) { return document_revision(a.doc) != a.saved_revision; }
+bool dirty(const App &a) { return veingine::level::document_revision(a.doc) != a.saved_revision; }
 bool changed_ok(App &a, bool success, const char *good, const char *fail) {
     message(a, success ? good : fail);
     if (a.selected) {
-        Object o{};
-        if (!document_get(a.doc, a.selected, &o))
+        veingine::level::Object o{};
+        if (!veingine::level::document_get(a.doc, a.selected, &o))
             a.selected = 0;
     }
     return success;
 }
+veingine::level::Document *create_document(const App &a) {
+    uint32_t count{};
+    const veingine::schema::Schema *schemas = a.schemas ? veingine::schema::schema_file_data(a.schemas, &count) : nullptr;
+    const uint32_t authored = veingine::level::document_authored_archetype_capacity(a.max_objects, schemas, count);
+    // The viewport can add a runtime MeshRenderer to any authored signature.
+    if (!authored || authored > UINT32_MAX - 4)
+        return nullptr;
+    return veingine::level::document_create(a.max_objects, a.history, 2, 3, authored + 4, schemas, count);
+}
 static bool new_doc(App &a, graphics::RenderError &err) {
-    auto *d = document_create(a.max_objects, a.history, 2, 3, 4);
+    auto *d = create_document(a);
     if (!d)
         return false;
     // Keep authored scene and history alive until the candidate viewport binds.
     if (!viewport_bind(a.viewport, d, &err)) {
-        document_destroy(d);
+        veingine::level::document_destroy(d);
         return false;
     }
-    document_destroy(a.doc);
+    veingine::level::document_destroy(a.doc);
     a.doc = d;
     a.selected = 0;
     a.previous_failed = 0;
     a.path[0] = 0;
-    a.saved_revision = document_revision(d);
+    a.saved_revision = veingine::level::document_revision(d);
     a.dirty_close = false;
     close_field(a);
     a.has_layout = false;
@@ -196,13 +210,24 @@ void act(App &a, Action action, const ui::UiInput &in, graphics::RenderError &er
         }
         return;
     }
+    if (a.asset_menu && action.kind != ActionKind::assets && action.kind != ActionKind::asset_choose &&
+        action.kind != ActionKind::refresh_assets) {
+        if (action.kind != ActionKind::none || in.left_released) {
+            a.asset_menu = false;
+            editor_ui_asset_menu(a.ui, false);
+        }
+        return;
+    }
     if (action.kind == ActionKind::none)
         return;
+    if (viewport_gizmo_active(a.viewport))
+        viewport_gizmo_end(a.viewport, a.doc, false);
     if (action.kind != a.pending)
         a.pending = ActionKind::none;
-    if (action.kind != ActionKind::field && a.focus != Field::none)
+    if (action.kind != ActionKind::field && action.kind != ActionKind::assets &&
+        action.kind != ActionKind::asset_choose && a.focus != Field::none)
         close_field(a);
-    const uint64_t before_revision = document_revision(a.doc);
+    const uint64_t before_revision = veingine::level::document_revision(a.doc);
     switch (action.kind) {
     case ActionKind::create_document:
         if (confirm_discard(a, action.kind))
@@ -215,19 +240,19 @@ void act(App &a, Action action, const ui::UiInput &in, graphics::RenderError &er
             break;
         }
         if (confirm_discard(a, action.kind)) {
-            auto *candidate = document_create(a.max_objects, a.history, 2, 3, 4);
-            if (candidate && document_load(candidate, a.path) &&
+            auto *candidate = create_document(a);
+            if (candidate && veingine::level::document_load(candidate, a.path) &&
                 viewport_bind(a.viewport, candidate, &error)) {
-                document_destroy(a.doc);
+                veingine::level::document_destroy(a.doc);
                 a.doc = candidate;
                 a.has_layout = false;
                 a.selected = 0;
                 a.previous_failed = 0;
-                a.saved_revision = document_revision(a.doc);
+                a.saved_revision = veingine::level::document_revision(a.doc);
                 a.dirty_close = false;
                 message(a, "Scene opened");
             } else {
-                document_destroy(candidate);
+                veingine::level::document_destroy(candidate);
                 message(a, "Open failed; current scene unchanged");
             }
         }
@@ -238,18 +263,18 @@ void act(App &a, Action action, const ui::UiInput &in, graphics::RenderError &er
             message(a, "Enter scene file path, then Save");
             break;
         }
-        if (document_save(a.doc, a.path)) {
-            a.saved_revision = document_revision(a.doc);
+        if (veingine::level::document_save(a.doc, a.path)) {
+            a.saved_revision = veingine::level::document_revision(a.doc);
             a.dirty_close = false;
             message(a, "Scene saved");
         } else
             message(a, "Save failed; previous file unchanged");
         break;
     case ActionKind::undo:
-        changed_ok(a, document_undo(a.doc), "Undo", "Nothing to undo");
+        changed_ok(a, veingine::level::document_undo(a.doc), "Undo", "Nothing to undo");
         break;
     case ActionKind::redo:
-        changed_ok(a, document_redo(a.doc), "Redo", "Nothing to redo");
+        changed_ok(a, veingine::level::document_redo(a.doc), "Redo", "Nothing to redo");
         break;
     case ActionKind::theme:
         a.theme_menu = !a.theme_menu;
@@ -258,12 +283,103 @@ void act(App &a, Action action, const ui::UiInput &in, graphics::RenderError &er
     case ActionKind::theme_choose:
         changed_ok(a, switch_theme(a, action.value), "Theme switched", "Theme could not be applied");
         break;
-    case ActionKind::add: {
-        Object o{};
+    case ActionKind::assets:
+        a.asset_menu = !a.asset_menu;
+        editor_ui_asset_menu(a.ui, a.asset_menu);
+        break;
+    case ActionKind::refresh_assets: {
+        char diagnostic[256]{};
+        auto *candidate = veingine::assets::asset_catalog_create(a.asset_root, a.max_assets, a.asset_depth, entry_capacity,
+                                               diagnostic, sizeof(diagnostic));
+        if (!candidate) {
+            message(a, diagnostic[0] ? diagnostic : "Asset refresh failed");
+            break;
+        }
+        auto *old = a.assets;
+        a.assets = candidate;
+        if (switch_theme(a, a.theme_index)) {
+            veingine::assets::asset_catalog_destroy(old);
+            a.asset_menu = true;
+            editor_ui_asset_menu(a.ui, true);
+            message(a, "Asset catalog refreshed");
+        } else {
+            a.assets = old;
+            veingine::assets::asset_catalog_destroy(candidate);
+            message(a, "Asset refresh exceeds UI capacity; original retained");
+        }
+        break;
+    }
+    case ActionKind::asset_choose: {
+        const auto count = veingine::assets::asset_catalog_count(a.assets);
+        const char *const *paths = veingine::assets::asset_catalog_paths(a.assets);
+        a.asset_menu = false;
+        editor_ui_asset_menu(a.ui, false);
+        if (!paths || action.value >= count)
+            break;
+        const char *path = paths[action.value];
+        uint32_t schema{}, property{};
+        const veingine::schema::Schema *desc = nullptr;
+        if (editor_ui_property_at(a.ui, a.focus, &schema, &property) &&
+            (desc = veingine::level::document_schema(a.doc, schema)) && property < desc->property_count &&
+            desc->properties[property].type == veingine::schema::PropertyType::text && copy(a.entry, sizeof(a.entry), path)) {
+            a.cursor = strlen(a.entry);
+            a.all_selected = false;
+            apply_field(a);
+        } else if (SDL_SetClipboardText(path))
+            message(a, "Relative asset path copied; paste into a property");
+        else
+            message(a, "Could not copy asset path");
+        break;
+    }
+    case ActionKind::component_add:
+        changed_ok(a, veingine::level::document_component_add(a.doc, a.selected, action.value), "Component added",
+                   "Cannot add component");
+        break;
+    case ActionKind::component_remove:
+        changed_ok(a, veingine::level::document_component_remove(a.doc, a.selected, action.value), "Component removed",
+                   "Cannot remove required or absent component");
+        break;
+    case ActionKind::duplicate: {
+        veingine::level::ObjectId duplicate{};
+        if (veingine::level::document_duplicate(a.doc, a.selected, &duplicate)) {
+            a.selected = duplicate;
+            message(a, "Entity and components duplicated");
+        } else
+            message(a, "Could not duplicate entity");
+        break;
+    }
+    case ActionKind::gizmo_translate:
+        viewport_gizmo_mode(a.viewport, GizmoMode::translate);
+        a.active_tool = action.kind;
+        editor_ui_tool(a.ui, action.kind);
+        message(a, "Move: drag an axis handle");
+        break;
+    case ActionKind::gizmo_rotate:
+        viewport_gizmo_mode(a.viewport, GizmoMode::rotate);
+        a.active_tool = action.kind;
+        editor_ui_tool(a.ui, action.kind);
+        message(a, "Rotate: drag an axis ring");
+        break;
+    case ActionKind::gizmo_scale:
+        viewport_gizmo_mode(a.viewport, GizmoMode::scale);
+        a.active_tool = action.kind;
+        editor_ui_tool(a.ui, action.kind);
+        message(a, "Scale: drag an axis handle");
+        break;
+    case ActionKind::add:
+    case ActionKind::add_child: {
+        veingine::level::Object o{};
+        if (action.kind == ActionKind::add_child) {
+            if (!a.selected) {
+                message(a, "Select a parent first");
+                break;
+            }
+            o.parent = a.selected;
+        }
         copy(o.name, sizeof(o.name), "Entity");
         o.transform = scene::Transform{};
-        ObjectId id{};
-        if (document_add(a.doc, o, &id)) {
+        veingine::level::ObjectId id{};
+        if (veingine::level::document_add(a.doc, o, &id)) {
             a.selected = id;
             message(a, "Entity added");
         } else
@@ -272,7 +388,7 @@ void act(App &a, Action action, const ui::UiInput &in, graphics::RenderError &er
     }
     case ActionKind::remove:
         if (a.selected)
-            changed_ok(a, document_remove(a.doc, a.selected), "Entity removed",
+            changed_ok(a, veingine::level::document_remove(a.doc, a.selected), "Entity removed",
                        "Remove child entities first");
         break;
     case ActionKind::select:
@@ -287,8 +403,8 @@ void act(App &a, Action action, const ui::UiInput &in, graphics::RenderError &er
             float x = (in.mouse.x - a.last_view.x) * a.last_pixel_w / a.last_view.width;
             float y = (in.mouse.y - a.last_view.y) * a.last_pixel_h / a.last_view.height;
             a.selected = viewport_pick(a.viewport, x, y);
-            Object selected{};
-            if (a.selected && !document_get(a.doc, a.selected, &selected))
+            veingine::level::Object selected{};
+            if (a.selected && !veingine::level::document_get(a.doc, a.selected, &selected))
                 a.selected = 0;
             message(a, a.selected ? "Entity selected in viewport" : "Selection cleared");
         }
@@ -300,7 +416,7 @@ void act(App &a, Action action, const ui::UiInput &in, graphics::RenderError &er
     default:
         break;
     }
-    if (document_revision(a.doc) != before_revision) {
+    if (veingine::level::document_revision(a.doc) != before_revision) {
         a.pending = ActionKind::none;
         a.dirty_close = false;
     }
@@ -331,7 +447,9 @@ bool snapshot(int w, int h, const char *path, graphics::RenderError &e) {
 void cleanup(App &a) {
     editor_ui_destroy(a.ui);
     viewport_destroy(a.viewport);
-    document_destroy(a.doc);
+    veingine::level::document_destroy(a.doc);
+    veingine::schema::schema_file_destroy(a.schemas);
+    veingine::assets::asset_catalog_destroy(a.assets);
     ui_gl::ui_gl_destroy(&a.gl_ui);
     graphics::texture_destroy(&a.font_texture);
     platform::window_close(&a.window);

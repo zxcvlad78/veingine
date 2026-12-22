@@ -185,3 +185,7 @@ All 12 modules now have their own C++ namespace and `veingine/<module>/` include
 ## Latest audit after editor integration
 
 See [third full review](code-review-2026-12-22-round3.md): 50/50 aggregate Release, 25/25 standalone module tests across 17 projects, 6/6 standalone editor, 25/25 headless, 35 CPU ASan/UBSan/LSan + 15 real GPU ASan/UBSan, and 6 TSan tests. The GPU driver leak limitation above still applies.
+
+## Schema, level and CPU geometry ownership
+
+Root Release 55/55; headless Release `-Werror` 31/31. Independent Release `-Werror`: schema 1/1, level 2/2, assets 5/5, renderer3d 2/2. Clang ASan/UBSan: CPU 40/40 (LSan enabled), GPU 15/15 (LSan disabled only for the existing external driver/SDL issue). Direct OBJ and portable mesh decode are headless tests; GPU tests exercise the asset adapter.

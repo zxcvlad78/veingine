@@ -1,5 +1,5 @@
 #pragma once
-#include "document.hpp"
+#include "veingine/level/document.hpp"
 #include "theme.hpp"
 #include "veingine/graphics/types.hpp"
 #include <stdint.h>
@@ -16,18 +16,28 @@ void viewport_destroy(Viewport *);
 // Required before first draw; changes palette only, GPU upload occurs on draw.
 bool viewport_set_theme(Viewport *, const ThemePalette &);
 // Rebind after load/undo/redo replaces the ECS world. No authored objects are made.
-bool viewport_bind(Viewport *, Document *, graphics::RenderError *);
-bool viewport_draw(Viewport *, Document *, int width, int height, ObjectId selected, graphics::RenderError *);
+bool viewport_bind(Viewport *, veingine::level::Document *, graphics::RenderError *);
+bool viewport_draw(Viewport *, veingine::level::Document *, int width, int height, veingine::level::ObjectId selected, graphics::RenderError *);
 // Borrowed OpenGL RGBA texture. Retain neither across resize nor destroy.
 // OpenGL texture V is flipped compared to the editor's top-left UI coordinates.
 uint32_t viewport_texture(const Viewport *);
 ViewportStats viewport_stats(const Viewport *);
 // Pick visible origin markers first, then nearest ray hit of actual mesh world AABBs
 // (coarse, not triangles), in local top-left pixels of the last successful draw.
-ObjectId viewport_pick(const Viewport *, float local_x, float local_y);
+veingine::level::ObjectId viewport_pick(const Viewport *, float local_x, float local_y);
+enum class GizmoMode { translate, rotate, scale };
+// All pointer coordinates are local physical viewport pixels. A drag retains
+// its original transform and revision; only a successful release edits veingine::level::Document.
+void viewport_gizmo_mode(Viewport *, GizmoMode);
+GizmoMode viewport_gizmo_current_mode(const Viewport *);
+bool viewport_gizmo_begin(Viewport *, const veingine::level::Document *, veingine::level::ObjectId, float x, float y);
+bool viewport_gizmo_move(Viewport *, const veingine::level::Document *, float x, float y);
+// commit=false cancels. No-op gestures do not create an undo step.
+bool viewport_gizmo_end(Viewport *, veingine::level::Document *, bool commit);
+bool viewport_gizmo_active(const Viewport *);
 void viewport_orbit(Viewport *, float dx, float dy);
 void viewport_pan(Viewport *, float dx, float dy);
 void viewport_zoom(Viewport *, float wheel);
 // False for missing entity or position outside the float orbit-camera precision range.
-bool viewport_focus(Viewport *, Document *, ObjectId);
+bool viewport_focus(Viewport *, veingine::level::Document *, veingine::level::ObjectId);
 } // namespace veingine::editor

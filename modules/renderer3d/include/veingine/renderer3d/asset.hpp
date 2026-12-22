@@ -2,16 +2,15 @@
 #include "veingine/assets/loader.hpp"
 #include "veingine/renderer3d/mesh.hpp"
 namespace veingine::renderer3d {
-// Portable native mesh payload: LE u32 vertex count per frame, frames,
-// index count, layout (0=Vertex3D, 1=TexturedVertex3D), then LE f32 vertex
-// attributes, then LE u32 indices. Owner finalize uploads the GPU resource.
+// GPU mesh backend. Worker decoding and portable file formats belong to
+// veingine::assets; the owner-thread finalizer only uploads validated MeshData.
 struct MeshAssetSettings {
     graphics::BufferUsage usage;
 };
 // Custom compatible loaders returning Mesh3D may opt in to this native type tag.
 const void *mesh_asset_type_tag();
+// Raw portable mesh bytes (asset path/key may have any suffix).
 assets::AssetLoader mesh_asset_loader(MeshAssetSettings *);
-size_t mesh_asset_size(size_t vertex_count_per_frame, unsigned frames, size_t index_count, bool textured);
-bool mesh_asset_encode(void *output, size_t capacity, const void *vertices, size_t vertex_count_per_frame,
-                       unsigned frames, const uint32_t *indices, size_t index_count, bool textured);
+// Format-aware .mesh/.obj file/input loader, same native Mesh3D payload.
+assets::AssetLoader mesh_file_asset_loader(MeshAssetSettings *);
 } // namespace veingine::renderer3d

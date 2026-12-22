@@ -25,76 +25,161 @@ bool smoke_input_events(App &a) {
            edge(SDL_EVENT_MOUSE_BUTTON_DOWN, add) && SDL_PushEvent(&lost) &&
            edge(SDL_EVENT_MOUSE_BUTTON_UP, add);
 }
+// The smoke fixture names are test data only. Production inspector never
+// branches on these keys and uses schema/property indices for every control.
+static uint32_t schema_index(const veingine::level::Document *doc, const char *key) {
+    for (uint32_t i = 0; i < veingine::level::document_schema_count(doc); ++i) {
+        const auto *schema = veingine::level::document_schema(doc, i);
+        if (schema && !strcmp(schema->key, key))
+            return i;
+    }
+    return UINT32_MAX;
+}
+static Field field_for(App &a, uint32_t index, const char *key) {
+    const auto *schema = veingine::level::document_schema(a.doc, index);
+    if (schema)
+        for (uint32_t i = 0; i < schema->property_count; ++i)
+            if (!strcmp(schema->properties[i].key, key))
+                return editor_ui_find_field(a.ui, index, i);
+    return Field::none;
+}
+static bool property_equals(App &a, veingine::level::ObjectId id, uint32_t index, const char *key, const char *expected) {
+    const auto *schema = veingine::level::document_schema(a.doc, index);
+    if (schema)
+        for (uint32_t i = 0; i < schema->property_count; ++i) {
+            char value[entry_capacity]{};
+            if (!strcmp(schema->properties[i].key, key))
+                return veingine::level::document_property_text(a.doc, id, index, i, value, sizeof(value)) &&
+                       !strcmp(value, expected);
+        }
+    return false;
+}
 bool smoke_step(App &a, int frame, ui::UiInput *in, graphics::RenderError &err, uint32_t initial_count,
-                ObjectId first) {
+                veingine::level::ObjectId first) {
+    const auto name = field_for(a, schema_index(a.doc, "name"), "name");
+    const auto tx = field_for(a, schema_index(a.doc, "transform"), "position.x");
+    const auto health = schema_index(a.doc, "health"), light = schema_index(a.doc, "light_settings");
+    const auto current = field_for(a, health, "current"), enabled = field_for(a, light, "enabled");
+    const auto mesh = field_for(a, schema_index(a.doc, "mesh"), "path");
+    if (name == Field::none || tx == Field::none || current == Field::none || enabled == Field::none ||
+        mesh == Field::none) {
+        fprintf(stderr, "Smoke registry does not contain expected fixture properties\n");
+        return false;
+    }
     Action click{};
-    if (frame == 0 && (document_count(a.doc) != initial_count || dirty(a))) {
+    auto edit_field = [&](Field f) { click = {ActionKind::field, uint32_t(f)}; };
+    auto enter = [&](Field f, const char *text) {
+        if (a.focus != f)
+            return false;
+        insert_text(a, text);
+        return apply_field(a);
+    };
+    if (frame == 0 && (veingine::level::document_count(a.doc) != initial_count || dirty(a))) {
         fprintf(stderr, "Unexpected click on drag/focus loss\n");
         return false;
     }
-    if (frame == 1)
-        click = {ActionKind::select, 0};
-    else if (frame == 2)
-        click = {ActionKind::field, uint32_t(Field::name)};
-    else if (frame == 3) {
-        insert_text(a, "Edited Preview");
-        if (!apply_field(a))
-            return false;
-    } else if (frame == 4)
-        click = {ActionKind::undo, 0};
-    else if (frame == 5)
-        click = {ActionKind::redo, 0};
-    else if (frame == 6)
-        click = {ActionKind::add, 0};
-    else if (frame == 7)
-        click = {ActionKind::remove, 0};
-    else if (frame == 8)
-        click = {ActionKind::select, 0};
-    else if (frame == 9)
-        click = {ActionKind::field, uint32_t(Field::tx)};
-    else if (frame == 10) {
-        insert_text(a, "0.75");
-        if (!apply_field(a))
-            return false;
-    } else if (frame == 11)
-        click = {ActionKind::undo, 0};
-    else if (frame == 12)
-        click = {ActionKind::redo, 0};
-    else if (frame == 13)
-        click = {ActionKind::theme, 0};
-    else if (frame == 14)
-        click = {ActionKind::theme_choose, (a.theme_index + 1) % a.theme_count};
-    else if (frame == 15)
-        click = {ActionKind::save, 0};
-    else if (frame == 16)
-        click = {ActionKind::open, 0};
-    else if (frame == 17)
-        click = {ActionKind::select, 0};
-    else if (frame == 18)
-        click = {ActionKind::focus, 0};
-    if (click.kind != ActionKind::none) {
-        auto r = editor_ui_action_rect(a.ui, click);
-        if (r.width <= 0 || r.height <= 0)
-            return false;
-        *in = {{r.x + r.width * .5f, r.y + r.height * .5f}, 0, false, true, true, 0, nullptr, 0};
+    switch (frame) {
+    case 1: click = {ActionKind::select, 0}; break;
+    case 2: edit_field(name); break;
+    case 3: if (!enter(name, "Edited Preview")) return false; break;
+    case 4: click = {ActionKind::undo, 0}; break;
+    case 5: click = {ActionKind::redo, 0}; break;
+    case 6: click = {ActionKind::add_child, 0}; break;
+    case 7: {
+        veingine::level::Object child{};
+        if (!veingine::level::document_get(a.doc, a.selected, &child) || child.parent != first ||
+            veingine::level::document_count(a.doc) != initial_count + 1) return false;
+        click = {ActionKind::remove, 0}; break;
     }
-    if (frame == 19) {
-        Object o{};
-        if (!document_get(a.doc, first, &o) || strcmp(o.name, "Edited Preview") ||
-            o.transform.translation.x != .75f || document_count(a.doc) != initial_count || dirty(a) ||
-            a.selected != first ||
-            viewport_pick(a.viewport, a.last_pixel_w * .5f, a.last_pixel_h * .5f) != first) {
+    case 8: click = {ActionKind::select, 0}; break;
+    case 9: edit_field(tx); break;
+    case 10: if (!enter(tx, "0.75")) return false; break;
+    case 11: click = {ActionKind::undo, 0}; break;
+    case 12: click = {ActionKind::redo, 0}; break;
+    case 13: click = {ActionKind::theme, 0}; break;
+    case 14: click = {ActionKind::theme_choose, (a.theme_index + 1) % a.theme_count}; break;
+    case 15: click = {ActionKind::save, 0}; break;
+    case 16: click = {ActionKind::open, 0}; break;
+    case 17: click = {ActionKind::select, 0}; break;
+    case 18: click = {ActionKind::focus, 0}; break;
+    case 19: {
+        veingine::level::Object o{};
+        if (!veingine::level::document_get(a.doc, first, &o) || strcmp(o.name, "Edited Preview") ||
+            o.transform.translation.x != .75f || veingine::level::document_count(a.doc) != initial_count || dirty(a) ||
+            a.selected != first || viewport_pick(a.viewport, a.last_pixel_w * .5f, a.last_pixel_h * .5f) != first) {
             fprintf(stderr, "Smoke document mismatch: %s\n", a.status);
             return false;
         }
+        const auto rev = veingine::level::document_revision(a.doc);
+        begin_field(a, tx);
+        if (a.focus != tx || !apply_field(a) || veingine::level::document_revision(a.doc) != rev)
+            return false;
+        break;
     }
-    if (frame == 19) {
-        const auto revision = document_revision(a.doc);
-        begin_field(a, Field::tx);
-        if (a.focus != Field::tx || !apply_field(a) || document_revision(a.doc) != revision) {
-            fprintf(stderr, "Unchanged property edit altered document\n");
+    case 20: click = {ActionKind::component_add, health}; break;
+    case 21: edit_field(current); break;
+    case 22: if (!enter(current, "32.5")) return false; break;
+    case 23:
+        if (!property_equals(a, first, health, "current", "32.5")) return false;
+        click = {ActionKind::duplicate, 0}; break;
+    case 24:
+        if (a.selected == first || veingine::level::document_count(a.doc) != initial_count + 1 ||
+            !property_equals(a, a.selected, health, "current", "32.5")) return false;
+        click = {ActionKind::component_remove, health}; break;
+    case 25:
+        if (veingine::level::document_component_present(a.doc, a.selected, health)) return false;
+        click = {ActionKind::undo, 0}; break;
+    case 26:
+        if (!property_equals(a, a.selected, health, "current", "32.5")) return false;
+        click = {ActionKind::remove, 0}; break;
+    case 27: click = {ActionKind::select, 0}; break;
+    case 28: click = {ActionKind::component_add, light}; break;
+    case 29: edit_field(enabled); break;
+    case 30: if (!enter(enabled, "false")) return false; break;
+    case 31: edit_field(mesh); break;
+    case 32: click = {ActionKind::assets, 0}; break;
+    case 33: {
+        const auto *const *paths = veingine::assets::asset_catalog_paths(a.assets);
+        uint32_t index = 0, count = veingine::assets::asset_catalog_count(a.assets);
+        while (index < count && strcmp(paths[index], "example.obj")) ++index;
+        if (index == count) return false;
+        click = {ActionKind::asset_choose, index}; break;
+    }
+    case 34:
+        if (!property_equals(a, first, schema_index(a.doc, "mesh"), "path", "example.obj") ||
+            !property_equals(a, first, light, "enabled", "false")) return false;
+        click = {ActionKind::assets, 0}; break;
+    case 35: click = {ActionKind::refresh_assets, 0}; break;
+    case 36: click = {ActionKind::assets, 0}; break;
+    case 37: click = {ActionKind::save, 0}; break;
+    case 38: click = {ActionKind::open, 0}; break;
+    case 39: click = {ActionKind::select, 0}; break;
+    case 40:
+        if (a.selected != first || dirty(a) || veingine::level::document_count(a.doc) != initial_count ||
+            !property_equals(a, first, health, "current", "32.5") ||
+            !property_equals(a, first, light, "enabled", "false") ||
+            !property_equals(a, first, schema_index(a.doc, "mesh"), "path", "example.obj")) {
+            fprintf(stderr, "Custom component or asset did not survive load\n");
             return false;
         }
+        click = {ActionKind::gizmo_rotate, 0}; break;
+    case 41: click = {ActionKind::gizmo_scale, 0}; break;
+    case 42: click = {ActionKind::gizmo_translate, 0}; break;
+    default: break;
+    }
+    if (click.kind != ActionKind::none) {
+        int w{}, h{}, pw{}, ph{};
+        if (!editor_ui_reveal_action(a.ui, click) ||
+            !platform::window_sizes(a.window, &w, &h, &pw, &ph) || !editor_ui_layout(a.ui, w, h)) {
+            fprintf(stderr, "Could not reveal smoke action %u:%u frame %d\n", unsigned(click.kind), click.value, frame);
+            return false;
+        }
+        auto r = editor_ui_action_rect(a.ui, click);
+        if (r.width <= 0 || r.height <= 0) {
+            fprintf(stderr, "Smoke action not visible: %u:%u frame %d\n", unsigned(click.kind), click.value, frame);
+            return false;
+        }
+        *in = {{r.x + r.width * .5f, r.y + r.height * .5f}, 0, false, true, true, 0, nullptr, 0};
     }
     (void)err;
     return true;

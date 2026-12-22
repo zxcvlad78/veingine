@@ -89,6 +89,10 @@ static bool mesh_upload_impl(Mesh3D *m, const void *vertices, size_t count, unsi
                 return render_fail(e, "index outside vertex range");
     if (!gl_begin(e))
         return false;
+    // Once upload starts previous geometry may change even if GL reports an
+    // error. Old native bounds must not survive direct buffer mutation.
+    m->has_bounds = false;
+    m->bounds = {};
     glBindVertexArray(m->vao);
     glBindBuffer(GL_ARRAY_BUFFER, m->vertices);
     bool uploaded = buffer_upload(GL_ARRAY_BUFFER, vertices, count * frames * stride, &m->capacity, usage, e);

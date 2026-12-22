@@ -1,3 +1,4 @@
+#include "veingine/assets/mesh.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/world.hpp"
@@ -68,15 +69,17 @@ int main() {
     renderer2d::RenderComponents ids2{};
     renderer3d::RenderComponents ids3{};
     auto *hierarchy = hierarchy_create(32);
-    auto *server = assets::asset_server_create({nullptr, 8, 2, 8, 1, 128, 1 << 20, 2 << 20, 4096});
+    auto *server = assets::asset_server_create({nullptr, 8, 3, 8, 1, 128, 1 << 20, 2 << 20, 4096});
     TextureAssetSettings texture_settings{TextureFormat::rgba8, TextureFilter::nearest};
     renderer3d::MeshAssetSettings mesh_settings{BufferUsage::immutable};
-    assets::AssetTypeId texture_type{}, mesh_type{};
+    assets::AssetTypeId texture_type{}, mesh_type{}, mesh_file_type{};
     check(server &&
               assets::asset_register(server, texture_asset_loader(&texture_settings), &texture_type) ==
                   assets::ASSET_OK &&
               assets::asset_register(server, renderer3d::mesh_asset_loader(&mesh_settings), &mesh_type) ==
-                  assets::ASSET_OK,
+                  assets::ASSET_OK &&
+              assets::asset_register(server, renderer3d::mesh_file_asset_loader(&mesh_settings),
+                                     &mesh_file_type) == assets::ASSET_OK,
           "asset types");
     check(!renderer2d::render_create(32, server, mesh_type) &&
               !renderer3d::render_create(32, server, texture_type, mesh_type),
@@ -118,21 +121,45 @@ int main() {
     auto camera3 = spawn(world, scene, ids3.camera, &c3, {0, 0, 3});
     auto sun = spawn(world, scene, ids3.light, &light, {0, 0, 0});
     renderer3d::LitProgram lit{};
-    const renderer3d::Vertex3D verts[]{{{-.3f, -.3f, 0}, {.1f, .2f, .9f}, {0, 0, 1}},
-                                       {{.3f, -.3f, 0}, {.1f, .2f, .9f}, {0, 0, 1}},
-                                       {{0, .3f, 0}, {.1f, .2f, .9f}, {0, 0, 1}}};
+    const renderer3d::Vertex3D verts[]{
+        {{-.3f, -.3f, 0}, {.1f, .2f, .9f}, {0, 0, 1}},  {{.3f, -.3f, 0}, {.1f, .2f, .9f}, {0, 0, 1}},
+        {{0, .3f, 0}, {.1f, .2f, .9f}, {0, 0, 1}},      {{-.5f, -.4f, -.2f}, {.1f, .2f, .9f}, {0, 0, 1}},
+        {{.6f, -.4f, .1f}, {.1f, .2f, .9f}, {0, 0, 1}}, {{0, .5f, .3f}, {.1f, .2f, .9f}, {0, 0, 1}}};
     uint8_t mesh_wire[16 + sizeof(verts)]{};
     assets::AssetHandle mesh{};
-    check(renderer3d::mesh_asset_encode(mesh_wire, sizeof(mesh_wire), verts, 3, 1, nullptr, 0, false) &&
+    check(assets::mesh_asset_encode(mesh_wire, sizeof(mesh_wire), verts, 3, 2, nullptr, 0, false) &&
               assets::asset_request_memory(server, mesh_type, "test/triangle", 0, mesh_wire,
                                            sizeof(mesh_wire), &mesh) == assets::ASSET_OK &&
               renderer3d::lit_program_create(&lit, &error),
           "mesh asset and shader");
     ready(server, mesh);
+    const auto *raw = static_cast<const renderer3d::Mesh3D *>(assets::asset_get(server, mesh, mesh_type));
+    check(raw && raw->has_bounds && raw->frames == 2 && raw->bounds.min[0] == -.5f &&
+              raw->bounds.min[1] == -.4f && raw->bounds.min[2] == -.2f && raw->bounds.max[0] == .6f &&
+              raw->bounds.max[1] == .5f && raw->bounds.max[2] == .3f,
+          "native bounds include every animation frame");
+    assets::AssetHandle native_file{}, obj_file{};
+    const char obj[] = "v -2 0 0\nv 3 0 0\nv 0 4 0\nf 1 2 3\n";
+    check(assets::asset_request_memory(server, mesh_file_type, "native.mesh", 0, mesh_wire, sizeof(mesh_wire),
+                                       &native_file) == assets::ASSET_OK &&
+              assets::asset_request_memory(server, mesh_file_type, "import.obj", 0, obj, sizeof(obj) - 1,
+                                           &obj_file) == assets::ASSET_OK,
+          "format-aware mesh requests");
+    ready(server, native_file);
+    ready(server, obj_file);
+    const auto *native =
+        static_cast<const renderer3d::Mesh3D *>(assets::asset_get(server, native_file, mesh_file_type));
+    const auto *imported =
+        static_cast<const renderer3d::Mesh3D *>(assets::asset_get(server, obj_file, mesh_file_type));
+    check(native && native->has_bounds && native->bounds.max[2] == .3f && imported && imported->has_bounds &&
+              imported->vertex_count == 3 && imported->bounds.min[0] == -2 && imported->bounds.max[0] == 3 &&
+              imported->bounds.max[1] == 4,
+          "native and imported assets publish plain Mesh3D bounds");
+    check(assets::asset_release(server, native_file) == assets::ASSET_OK &&
+              assets::asset_release(server, obj_file) == assets::ASSET_OK,
+          "release format-aware assets");
     renderer3d::MeshRenderer m{};
-    m.mesh = mesh;
-    check(renderer3d::bounds_create(&m.bounds, verts, 3), "bounds");
-    m.has_bounds = true;
+    m.mesh = mesh; // no authored override: cull using native resource bounds
     auto left = spawn(world, scene, ids3.mesh, &m, {-.7f, 0, 0});
     auto right = spawn(world, scene, ids3.mesh, &m, {.7f, 0, 0});
     spawn(world, scene, ids3.mesh, &m, {100, 0, 0});
@@ -170,7 +197,9 @@ int main() {
         }
         SDL_Delay(1);
     }
-    check(failed, "old GPU mesh stays ready");
+    raw = static_cast<const renderer3d::Mesh3D *>(assets::asset_get(server, mesh, mesh_type));
+    check(failed && raw && raw->has_bounds && raw->bounds.min[0] == -.5f && raw->bounds.max[2] == .3f,
+          "failed reload preserves old GPU mesh bounds");
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     check(renderer3d::render_draw(render3, world, ids3, camera3, sun, lit, nullptr, &error),
           "render old mesh");
@@ -200,8 +229,7 @@ int main() {
     const uint32_t indices[]{0, 1, 2};
     uint8_t textured_wire[16 + sizeof(textured) + sizeof(indices)]{};
     assets::AssetHandle textured_mesh{};
-    check(renderer3d::mesh_asset_encode(textured_wire, sizeof(textured_wire), textured, 3, 1, indices, 3,
-                                        true) &&
+    check(assets::mesh_asset_encode(textured_wire, sizeof(textured_wire), textured, 3, 1, indices, 3, true) &&
               assets::asset_request_memory(server, mesh_type, "test/textured", 0, textured_wire,
                                            sizeof(textured_wire), &textured_mesh) == assets::ASSET_OK,
           "textured asset");

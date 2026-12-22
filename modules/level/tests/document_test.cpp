@@ -1,0 +1,485 @@
+#include "veingine/ecs/component.hpp"
+#include "veingine/ecs/entity.hpp"
+#include "veingine/ecs/world.hpp"
+#include "veingine/level/document.hpp"
+#include <float.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+using namespace veingine::level;
+namespace ecs = veingine::ecs;
+namespace scene = veingine::scene;
+static void check(bool valid, const char *label) {
+    if (!valid) {
+        fprintf(stderr, "document: %s\n", label);
+        exit(1);
+    }
+}
+static Object make(const char *name, const char *mesh = "", ObjectId parent = 0, float x = 0) {
+    Object o{};
+    check(strlen(name) < sizeof(o.name) && strlen(mesh) < sizeof(o.mesh), "test fixture length");
+    memcpy(o.name, name, strlen(name));
+    memcpy(o.mesh, mesh, strlen(mesh));
+    o.parent = parent;
+    o.transform.translation.x = x;
+    return o;
+}
+static Object get(Document *d, ObjectId id) {
+    Object o{};
+    check(document_get(d, id, &o), "get object");
+    return o;
+}
+static ObjectId add(Document *d, const Object &o) {
+    ObjectId id{};
+    check(document_add(d, o, &id) && id, "add object");
+    return id;
+}
+static float global_x(Document *d, ObjectId id) {
+    ecs::EcsEntity e{};
+    check(document_entity(d, id, &e), "entity resolve");
+    const auto *g = static_cast<const scene::GlobalTransform *>(
+        ecs::ecs_get_const(document_world(d), e, document_scene(d).global));
+    check(g, "global transform component present");
+    return g->matrix.values[12];
+}
+static void editing() {
+    auto *d = document_create(4, 16);
+    check(d && document_count(d) == 0, "create");
+    auto root = add(d, make("Root", "meshes/box.mesh", 0, 3));
+    auto child = add(d, make("Child", "", root, 2));
+    check(root != child && document_count(d) == 2 && global_x(d, child) == 5,
+          "stable IDs and inherited transform");
+    auto o = get(d, root);
+    auto revision = document_revision(d);
+    o.parent = child;
+    check(!document_edit(d, o) && !document_remove(d, root) && document_revision(d) == revision &&
+              get(d, root).parent == 0 && global_x(d, child) == 5,
+          "cycle and non-leaf delete atomic");
+    o = get(d, root);
+    o.parent = child;
+    o.mesh[0] = 0;
+    check(!document_edit(d, o) && !strcmp(get(d, root).mesh, "meshes/box.mesh") &&
+              document_component_present(d, root, 3) && document_revision(d) == revision &&
+              global_x(d, child) == 5,
+          "failed hierarchy edit restores optional mesh membership");
+    o = get(d, root);
+    o.mesh[0] = 0;
+    o.transform.translation.x = 11;
+    check(ecs::ecs_lock_structure(document_world(d)), "lock structure");
+    check(!document_edit(d, o) && !strcmp(get(d, root).mesh, "meshes/box.mesh") && global_x(d, child) == 5 &&
+              document_revision(d) == revision,
+          "locked mesh removal rejects before editing authored fields");
+    ecs::ecs_unlock_structure(document_world(d));
+    o = get(d, root);
+    o.transform.rotation = {};
+    check(!document_edit(d, o) && document_revision(d) == revision, "zero quaternion rejected");
+    o = get(d, root);
+    o.transform.translation.x = FLT_MAX;
+    o.transform.scale.x = FLT_MAX;
+    check(!document_edit(d, o) && global_x(d, child) == 5 && document_revision(d) == revision,
+          "overflowing descendant rejects whole edit");
+    o = get(d, root);
+    o.transform.translation.x = 8;
+    strcpy(o.name, "Edited");
+    check(document_edit(d, o) && global_x(d, child) == 10 && document_revision(d) == revision + 1,
+          "successful edit updates authoritative transforms");
+    check(document_edit(d, o) && document_revision(d) == revision + 1, "no-op leaves revision");
+    check(document_undo(d) && !strcmp(get(d, root).name, "Root") && global_x(d, child) == 5 &&
+              document_redo(d) && !strcmp(get(d, root).name, "Edited") && global_x(d, child) == 10,
+          "undo/redo edit and descendants");
+    auto c = get(d, child);
+    c.parent = 0;
+    check(document_edit(d, c) && global_x(d, child) == 2 && document_remove(d, root) &&
+              document_count(d) == 1,
+          "reparent and delete leaf");
+    check(document_undo(d) && get(d, root).id == root && document_undo(d) && get(d, child).parent == root &&
+              global_x(d, child) == 10,
+          "undo removal/reparent preserves stable ID");
+    c = get(d, child);
+    strcpy(c.name, "Branch");
+    check(document_edit(d, c) && !document_redo(d), "new edit discards redo branch");
+    auto third = add(d, make("Third"));
+    check(third > child && document_undo(d) && !document_get(d, third, &o), "undo add");
+    auto fourth = add(d, make("Fourth"));
+    check(fourth > third && !document_redo(d), "abandoned ID never reused");
+    o = make("Fourth capacity");
+    add(d, o);
+    ObjectId out = 42;
+    check(!document_add(d, o, &out) && out == 42 && document_count(d) == 4,
+          "bounded document and unchanged out");
+    document_destroy(d);
+}
+static void validation_and_ring() {
+    auto *d = document_create(2, 2);
+    check(d, "ring create");
+    const char *bad_paths[]{"/abs", "../parent", "mesh/../x", "./mesh", "mesh//x", "mesh/", "C:x", "a\\b"};
+    const auto old_rev = document_revision(d);
+    ObjectId id = 19;
+    for (const char *path : bad_paths)
+        check(!document_add(d, make("Invalid path", path), &id) && id == 19 &&
+                  document_revision(d) == old_rev,
+              "unsafe mesh path rejected");
+    auto invalid = make("Name");
+    memset(invalid.name, 'x', sizeof(invalid.name));
+    check(!document_add(d, invalid, &id), "unterminated name rejected");
+    invalid = make("Name");
+    invalid.name[0] = char(0xc0);
+    invalid.name[1] = char(0x80);
+    check(!document_add(d, invalid, &id), "overlong UTF-8 rejected");
+    check(!document_add(d, make("", ""), &id) && !document_add(d, make("Missing parent", "", 42), &id),
+          "empty name and absent parent rejected");
+    auto first = add(d, make("\xd0\xa1\xd1\x86\xd0\xb5\xd0\xbd\xd0\xb0"));
+    for (unsigned i = 0; i < 3; ++i) {
+        auto o = get(d, first);
+        o.transform.translation.x = static_cast<float>(i + 1);
+        check(document_edit(d, o), "history edit");
+    }
+    check(document_undo(d) && global_x(d, first) == 2 && document_undo(d) && global_x(d, first) == 1 &&
+              !document_undo(d) && document_redo(d) && global_x(d, first) == 2 && document_redo(d) &&
+              global_x(d, first) == 3 && !document_redo(d),
+          "bounded history ring");
+    document_destroy(d);
+    d = document_create(1, 0);
+    check(d && add(d, make("No history")) && !document_undo(d) && !document_redo(d), "zero history capacity");
+    document_destroy(d);
+}
+static size_t read_file(const char *path, unsigned char *data, size_t capacity) {
+    FILE *f = fopen(path, "rb");
+    check(f, "open saved file");
+    size_t n = fread(data, 1, capacity, f);
+    check(n < capacity && !ferror(f) && fclose(f) == 0, "read complete fixture");
+    return n;
+}
+static void write_file(const char *path, const unsigned char *data, size_t n) {
+    FILE *f = fopen(path, "wb");
+    check(f && fwrite(data, 1, n, f) == n && fclose(f) == 0, "write malformed fixture");
+}
+static unsigned char *find_bytes(unsigned char *data, size_t n, const void *needle, size_t len) {
+    for (size_t i = 0; len <= n && i <= n - len; ++i)
+        if (!memcmp(data + i, needle, len))
+            return data + i;
+    return nullptr;
+}
+static void put_u32(unsigned char *&dst, uint32_t v) {
+    for (unsigned i = 0; i < 4; ++i)
+        *dst++ = static_cast<unsigned char>(v >> (i * 8));
+}
+static void put_u64(unsigned char *&dst, uint64_t value) {
+    put_u32(dst, static_cast<uint32_t>(value));
+    put_u32(dst, static_cast<uint32_t>(value >> 32));
+}
+static void put_string(unsigned char *&dst, const char *s) {
+    const auto n = strlen(s);
+    put_u32(dst, static_cast<uint32_t>(n));
+    memcpy(dst, s, n);
+    dst += n;
+}
+static void legacy_record(unsigned char *&out, ObjectId id, ObjectId parent_id, const char *name,
+                          const char *mesh, float x) {
+    put_u64(out, id);
+    put_u64(out, parent_id);
+    put_string(out, name);
+    put_string(out, mesh);
+    const float fields[]{x, 0, 0, 0, 0, 0, 1, 1, 1, 1};
+    for (float v : fields) {
+        uint32_t bits{};
+        memcpy(&bits, &v, sizeof(bits));
+        put_u32(out, bits);
+    }
+}
+static void persistence() {
+    char dir[] = "/tmp/veingine-document-test.XXXXXX";
+    check(mkdtemp(dir), "temporary directory");
+    char good[256], bad[256], blocked[256], fifo[256], symlink_path[256];
+    snprintf(good, sizeof(good), "%s/scene.vein", dir);
+    snprintf(bad, sizeof(bad), "%s/bad.vein", dir);
+    snprintf(blocked, sizeof(blocked), "%s/directory", dir);
+    snprintf(fifo, sizeof(fifo), "%s/fifo.vein", dir);
+    snprintf(symlink_path, sizeof(symlink_path), "%s/link.vein", dir);
+    check(mkdir(blocked, 0700) == 0, "blocked destination");
+    check(mkfifo(fifo, 0600) == 0 && symlink("scene.vein", symlink_path) == 0,
+          "special destination fixtures");
+    auto *d = document_create(8, 8, 2, 3, 4);
+    check(d, "create runtime reserves");
+    auto a = add(d, make("Root", "assets/a.mesh", 0, 2));
+    auto b = add(d, make("Child", "assets/b.mesh", a, 3));
+    auto removed = add(d, make("Removed"));
+    check(document_remove(d, removed), "removed ID persisted high water");
+    const auto rev = document_revision(d);
+    // Runtime-only scene object must not be persisted or counted as authored.
+    ecs::EcsEntity runtime{};
+    const auto &ids = document_scene(d);
+    const auto identity = scene::Transform{};
+    check(ecs::ecs_spawn(document_world(d), {&ids.local, 1}, &runtime) == ecs::ECS_OK &&
+              ecs::ecs_set(document_world(d), runtime, ids.local, &identity) == ecs::ECS_OK &&
+              ecs::ecs_stats(document_world(d)).entities == 3 && document_count(d) == 2,
+          "runtime-only entity not authored");
+    check(document_save(d, good) && document_revision(d) == rev && !document_save(d, blocked),
+          "atomic save and destination failure");
+    struct stat status{};
+    check(stat(blocked, &status) == 0 && S_ISDIR(status.st_mode), "failed save left destination intact");
+    check(!document_save(d, fifo) && lstat(fifo, &status) == 0 && S_ISFIFO(status.st_mode) &&
+              !document_save(d, symlink_path) && lstat(symlink_path, &status) == 0 && S_ISLNK(status.st_mode),
+          "save refuses to overwrite special files");
+    unsigned char original[4096]{}, mutated[4096]{};
+    const auto n = read_file(good, original, sizeof(original));
+    auto *world = document_world(d);
+    const auto reject = [&]() {
+        check(!document_load(d, bad) && document_world(d) == world && document_revision(d) == rev &&
+                  document_count(d) == 2 && !strcmp(get(d, a).name, "Root") && get(d, b).parent == a &&
+                  global_x(d, b) == 5,
+              "malformed load is transactional");
+    };
+    write_file(bad, original, n - 1);
+    reject();
+    write_file(bad, original, n + 1);
+    reject();
+    // V2 stable-key/type/text record corruption; no native memory layout is used.
+    memcpy(mutated, original, n);
+    mutated[8] = 99;
+    write_file(bad, mutated, n);
+    reject();
+    const unsigned char root_parent[]{
+        2, 0, 0, 0, 'i', 'd', static_cast<unsigned char>(veingine::schema::PropertyType::u64), 0, 0,
+        0, 1, 0, 0, 0,   '0'};
+    memcpy(mutated, original, n);
+    auto *field = find_bytes(mutated, n, root_parent, sizeof(root_parent));
+    check(field && b < 10 && removed < 10, "root parent text fixture");
+    field[sizeof(root_parent) - 1] = static_cast<unsigned char>('0' + b);
+    write_file(bad, mutated, n);
+    reject();
+    memcpy(mutated, original, n);
+    field = find_bytes(mutated, n, root_parent, sizeof(root_parent));
+    field[sizeof(root_parent) - 1] = static_cast<unsigned char>('0' + removed);
+    write_file(bad, mutated, n);
+    reject();
+    memcpy(mutated, original, n);
+    field = find_bytes(mutated, n, "Root", 4);
+    check(field, "root text fixture");
+    field[0] = 0;
+    write_file(bad, mutated, n);
+    reject();
+    memcpy(mutated, original, n);
+    field = find_bytes(mutated, n, root_parent, sizeof(root_parent));
+    field[6] = static_cast<unsigned char>(veingine::schema::PropertyType::i64);
+    write_file(bad, mutated, n);
+    reject();
+    Object restored{};
+    check(document_undo(d) && document_get(d, removed, &restored) && document_redo(d) &&
+              !document_get(d, removed, &restored),
+          "undo history retained after invalid load");
+    // Reparent an earlier object beneath a later object to exercise forward references.
+    auto oa = get(d, a), ob = get(d, b);
+    ob.parent = 0;
+    oa.parent = b;
+    check(document_edit(d, ob) && document_edit(d, oa) && document_save(d, good), "save forward parent");
+    const uint64_t before_load = document_revision(d);
+    world = document_world(d);
+    check(document_load(d, good) && document_world(d) != world && document_revision(d) == before_load + 1 &&
+              document_count(d) == 2 && ecs::ecs_stats(document_world(d)).entities == 2 &&
+              get(d, a).parent == b && global_x(d, a) == 5 && !document_undo(d) && !document_redo(d),
+          "round trip hierarchy, fresh world and reset history");
+    const auto &loaded_ids = document_scene(d);
+    ecs::EcsEntity aux{};
+    check(ecs::ecs_spawn(document_world(d), {&loaded_ids.local, 1}, &aux) == ecs::ECS_OK,
+          "runtime reserves survive load");
+    check(ecs::ecs_set(document_world(d), aux, loaded_ids.local, &identity) == ecs::ECS_OK,
+          "initialize runtime object");
+    const auto new_id = add(d, make("New"));
+    check(new_id > removed && document_object_at(d, 0, &restored) && restored.id == a &&
+              document_object_at(d, 2, &restored) && restored.id == new_id,
+          "high water survives load and index stays sorted");
+    unsigned char legacy[1024]{'V', 'E', 'I', 'N', 'D', 'O', 'C', 0};
+    unsigned char *cursor = legacy + 8;
+    put_u32(cursor, 1);
+    put_u32(cursor, 2);
+    put_u64(cursor, 9);
+    legacy_record(cursor, 2, 4, "Legacy child", "", 2);
+    legacy_record(cursor, 4, 0, "Legacy root", "assets/a.mesh", 5);
+    write_file(good, legacy, size_t(cursor - legacy));
+    check(document_load(d, good) && document_count(d) == 2 && global_x(d, 2) == 7 && get(d, 2).parent == 4 &&
+              !document_component_present(d, 2, 3) && document_component_present(d, 4, 3) &&
+              add(d, make("After legacy")) == 9,
+          "V1 backwards-compatible hierarchy, optional mesh and high water");
+    document_destroy(d);
+    unlink(good);
+    unlink(bad);
+    unlink(fifo);
+    unlink(symlink_path);
+    rmdir(blocked);
+    rmdir(dir);
+}
+struct Custom {
+    float mass;
+    uint32_t count;
+    char label[32];
+};
+static constexpr Custom defaults{2.5f, 4, "Original"};
+static constexpr veingine::schema::Property properties[]{
+    {"mass", "Mass", veingine::schema::PropertyType::f32, offsetof(Custom, mass), 0},
+    {"count", "Count", veingine::schema::PropertyType::u32, offsetof(Custom, count), 0},
+    {"label", "Label", veingine::schema::PropertyType::text, offsetof(Custom, label), sizeof(Custom::label)},
+};
+static constexpr uint32_t required_default = 7;
+static constexpr veingine::schema::Property required_fields[]{
+    {"value", "Value", veingine::schema::PropertyType::u32, 0, 0}};
+static constexpr veingine::schema::Schema custom_schemas[]{
+    {"sample", "Sample", properties, &defaults, {sizeof(Custom), alignof(Custom), ecs::ECS_SPARSE}, 3, false},
+    {"marker", "Marker", nullptr, nullptr, {0, 1, ecs::ECS_ARCHETYPE}, 0, false},
+    {"required",
+     "Required",
+     required_fields,
+     &required_default,
+     {sizeof(uint32_t), alignof(uint32_t), ecs::ECS_ARCHETYPE},
+     1,
+     true},
+};
+static bool property_equals(Document *d, ObjectId id, uint32_t schema, uint32_t property, const char *value) {
+    char text[128]{};
+    return document_property_text(d, id, schema, property, text, sizeof(text)) && !strcmp(text, value);
+}
+static void generic_components() {
+    constexpr uint32_t sample = 4, marker = 5, required = 6, mesh = 3;
+    check(document_authored_archetype_capacity(8, custom_schemas, 3) == 4 &&
+              document_authored_archetype_capacity(1, nullptr, 0) == 1 &&
+              !document_authored_archetype_capacity(8, nullptr, 3),
+          "runtime reserve uses exact authored signature budget");
+    auto *d = document_create(8, 24, 2, 3, 4, custom_schemas, 3);
+    check(d && document_schema_count(d) == 7 && document_schema(d, sample) == &custom_schemas[0] &&
+              document_schema(d, 0)->required && !document_schema(d, mesh)->required &&
+              !document_schema(d, 7),
+          "generic schema registry");
+    auto a = add(d, make("A")), b = add(d, make("B"));
+    check(property_equals(d, a, required, 0, "7") && !document_component_remove(d, a, required) &&
+              document_component_add(d, a, sample) && document_component_add(d, b, sample) &&
+              document_component_add(d, a, marker) && !document_component_present(d, b, marker) &&
+              document_component_add(d, a, mesh),
+          "independent authoring and tag");
+    check(property_equals(d, a, sample, 0, "2.5") && property_equals(d, a, mesh, 0, "") &&
+              document_property_set(d, a, sample, 0, "4.5") &&
+              document_property_set(d, a, sample, 1, "123") &&
+              document_property_set(d, a, sample, 2, "Custom") &&
+              document_property_set(d, a, required, 0, "99") && property_equals(d, b, sample, 0, "2.5"),
+          "generic mutations and defaults");
+    ecs::EcsComponent component{}, invalid = 123;
+    ecs::EcsEntity entity{};
+    check(document_component_id(d, sample, &component) && document_entity(d, a, &entity) &&
+              !document_component_id(d, 99, &invalid) && invalid == 123,
+          "current ECS component ID and invalid output unchanged");
+    const auto *actual =
+        static_cast<const Custom *>(ecs::ecs_get_const(document_world(d), entity, component));
+    check(actual && actual->mass == 4.5f && actual->count == 123 && !strcmp(actual->label, "Custom"),
+          "generic edited custom storage is real ECS data");
+    auto rev = document_revision(d);
+    check(!document_property_set(d, a, sample, 1, "-1") && !document_property_set(d, a, mesh, 0, "../x") &&
+              !document_property_set(d, a, 1, 0, "999") && document_revision(d) == rev && document_undo(d) &&
+              property_equals(d, a, required, 0, "7") && document_redo(d) &&
+              property_equals(d, a, required, 0, "99"),
+          "validation and property history");
+    ObjectId copy{};
+    check(document_duplicate(d, a, &copy) && copy != a && copy != b &&
+              property_equals(d, copy, sample, 2, "Custom") && property_equals(d, copy, required, 0, "99") &&
+              document_component_present(d, copy, marker) && document_component_present(d, copy, mesh) &&
+              property_equals(d, copy, mesh, 0, ""),
+          "duplicate arbitrary data/tag/empty mesh");
+    check(document_undo(d) && !document_component_present(d, copy, sample) && document_redo(d) &&
+              property_equals(d, copy, sample, 1, "123"),
+          "duplicate history");
+    check(document_component_remove(d, copy, sample) && !document_component_present(d, copy, sample) &&
+              document_undo(d) && property_equals(d, copy, sample, 0, "4.5") && document_remove(d, copy) &&
+              !document_component_present(d, copy, marker) && document_undo(d) &&
+              document_component_present(d, copy, marker) && property_equals(d, copy, sample, 1, "123"),
+          "component and entity deletion undo");
+    check(document_property_set(d, a, 0, 0, "Renamed") && document_property_set(d, a, 2, 0, "3") &&
+              !strcmp(get(d, a).name, "Renamed") && global_x(d, a) == 3,
+          "builtin scalar adapters");
+    char dir[] = "/tmp/veingine-generic-test.XXXXXX";
+    check(mkdtemp(dir), "generic temp directory");
+    char good[256], bad[256];
+    snprintf(good, sizeof(good), "%s/scene.vein", dir);
+    snprintf(bad, sizeof(bad), "%s/bad.vein", dir);
+    check(document_save(d, good), "save generic");
+    unsigned char bytes[8192]{};
+    const size_t n = read_file(good, bytes, sizeof(bytes));
+    auto *world = document_world(d);
+    rev = document_revision(d);
+    auto *key = find_bytes(bytes, n, "sample", 6);
+    check(key, "serialized custom stable key");
+    key[0] = 'x';
+    write_file(bad, bytes, n);
+    check(!document_load(d, bad) && document_world(d) == world && document_revision(d) == rev &&
+              property_equals(d, a, sample, 2, "Custom"),
+          "unknown schema transactional rejection");
+    auto *omitted = document_create(8, 4);
+    check(omitted && !document_load(omitted, good), "missing schema rejects rather than loses data");
+    document_destroy(omitted);
+    // Reordered schema descriptors are resolved by names, never registry IDs.
+    const veingine::schema::Schema reordered[]{custom_schemas[2], custom_schemas[1], custom_schemas[0]};
+    auto *loaded = document_create(8, 4, 0, 0, 0, reordered, 3);
+    check(loaded && document_load(loaded, good) && property_equals(loaded, a, 6, 2, "Custom") &&
+              property_equals(loaded, b, 6, 0, "2.5") && property_equals(loaded, copy, 4, 0, "99") &&
+              document_component_present(loaded, copy, marker) &&
+              document_component_present(loaded, copy, mesh) && property_equals(loaded, copy, mesh, 0, "") &&
+              !document_undo(loaded),
+          "typed schema roundtrip by key, independent values and empty mesh");
+    check(document_component_id(loaded, 6, &component) && document_entity(loaded, copy, &entity),
+          "reacquire component and entity IDs after reordered schema load");
+    actual = static_cast<const Custom *>(ecs::ecs_get_const(document_world(loaded), entity, component));
+    check(actual && actual->mass == 4.5f && actual->count == 123 && !strcmp(actual->label, "Custom"),
+          "loaded typed component bytes match properties");
+    document_destroy(loaded);
+    document_destroy(d);
+    unlink(good);
+    unlink(bad);
+    rmdir(dir);
+}
+static void compact_history() {
+    // A project may have a wide optional component. Absent storage must not
+    // be reserved in a history payload merely because the type is registered.
+    constexpr size_t large_size = 1024 * 1024;
+    constexpr veingine::schema::Schema schemas[]{
+        {"large_optional", "Large optional", nullptr, nullptr, {large_size, 1, ecs::ECS_SPARSE}, 0, false},
+        {"flag", "Flag", nullptr, nullptr, {0, 1, ecs::ECS_SPARSE}, 0, false},
+        {"value",
+         "Value",
+         required_fields,
+         &required_default,
+         {sizeof(uint32_t), alignof(uint32_t), ecs::ECS_SPARSE},
+         1,
+         false},
+    };
+    constexpr uint32_t large = 4, flag = 5, value = 6;
+    auto *d = document_create(5, 2, 0, 0, 0, schemas, 3);
+    check(d, "compact history fixture");
+    auto a = add(d, make("A"));
+    ObjectId b{};
+    check(document_duplicate(d, a, &b) && document_remove(d, b) && document_history_payload_bytes(d) == 0,
+          "all absent components require no history payload allocation");
+    check(document_component_add(d, a, flag) && document_duplicate(d, a, &b) &&
+              document_history_payload_bytes(d) == 3 && !document_component_present(d, b, large) &&
+              document_component_present(d, b, flag),
+          "tag snapshot stores only schema presence markers");
+    check(document_component_add(d, a, value) && document_duplicate(d, a, &b) &&
+              document_history_payload_bytes(d) == sizeof(uint32_t) * 2 + 3 &&
+              property_equals(d, b, value, 0, "7") && document_component_present(d, b, flag),
+          "packed history stores present bytes, eviction releases earlier payload");
+    check(document_undo(d) && document_history_payload_bytes(d) == sizeof(uint32_t) * 2 + 3 &&
+              document_redo(d) && property_equals(d, b, value, 0, "7"),
+          "packed undo/redo reconstructs membership and payload");
+    check(document_undo(d) && document_component_remove(d, a, flag) && !document_redo(d) &&
+              document_history_payload_bytes(d) == sizeof(uint32_t),
+          "discarding redo branch releases packed snapshot");
+    document_destroy(d);
+}
+int main() {
+    editing();
+    validation_and_ring();
+    persistence();
+    generic_components();
+    compact_history();
+    puts(
+        "Editor document: stable ECS ids, hierarchy, history, atomic persistence and malformed input passed");
+}

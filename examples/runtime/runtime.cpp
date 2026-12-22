@@ -1,3 +1,4 @@
+#include "veingine/assets/mesh.hpp"
 #include "veingine/audio/asset.hpp"
 #include "veingine/audio/system.hpp"
 #include "veingine/ecs/component.hpp"
@@ -277,7 +278,7 @@ int main(int argc, char **argv) {
                                {{0, .55f, 0}, {.15f, .65f, .95f}, {0, 0, 1}}};
     uint8_t mesh_bytes[16 + sizeof(verts)]{};
     uint8_t image[]{1, 0, 0, 0, 1, 0, 0, 0, 255, 255, 255, 255};
-    check(r3::mesh_asset_encode(mesh_bytes, sizeof(mesh_bytes), verts, 3, 1, nullptr, 0, false) &&
+    check(assets::mesh_asset_encode(mesh_bytes, sizeof(mesh_bytes), verts, 3, 1, nullptr, 0, false) &&
               assets::asset_request_memory(d.assets, d.mesh_type, "runtime/triangle", 0, mesh_bytes,
                                            sizeof(mesh_bytes), &d.mesh) == assets::ASSET_OK &&
               assets::asset_request_memory(d.assets, d.texture_type, "runtime/sprite", 0, image,
@@ -388,38 +389,38 @@ int main(int argc, char **argv) {
     while (SDL_GetTicks() < deadline && (!d.peer.generation || !connected)) {
         session::NetSessionEvent e{};
         check(session::net_server_poll(&d.server, SDL_GetTicks(), &e).status == net::net_ok &&
-                  healthy_session_event(e), "server handshake");
+                  healthy_session_event(e),
+              "server handshake");
         if (e.kind == session::net_session_connected)
             d.peer = e.peer;
         check(session::net_client_poll(&d.client, SDL_GetTicks(), &e).status == net::net_ok &&
-                  healthy_session_event(e), "client handshake");
+                  healthy_session_event(e),
+              "client handshake");
         connected |= e.kind == session::net_session_connected;
         SDL_Delay(1);
     }
     check(connected && d.peer.generation, "connected");
     auto *schedule = sched::schedule_create(d.world, nullptr, {6, 0, 4});
     sched::SystemId ids[6]{};
-    check(
-        schedule &&
-            sched::schedule_add(
-                schedule,
-                {sched::Phase::Fixed, script::script_system_callback, scripts, nullptr, 0, false, 0},
-                &ids[0]) == sched::SCHEDULE_OK &&
-            sched::schedule_add(schedule, {sched::Phase::Update, update_assets, &d, nullptr, 0, false, 0},
-                                &ids[5]) == sched::SCHEDULE_OK &&
-            sched::schedule_add(schedule, {sched::Phase::Update, update_scene, &d, nullptr, 0, false, 0},
-                                &ids[1]) == sched::SCHEDULE_OK &&
-            sched::schedule_add(schedule, {sched::Phase::Update, update_audio, &d, nullptr, 0, false, 0},
-                                &ids[2]) == sched::SCHEDULE_OK &&
-            sched::schedule_add(schedule,
-                                {sched::Phase::Update, update_network, &d, nullptr, 0, false, 0},
-                                &ids[3]) == sched::SCHEDULE_OK &&
-            sched::schedule_add(schedule, {sched::Phase::Render, render_frame, &d, nullptr, 0, false, 0},
-                                &ids[4]) == sched::SCHEDULE_OK &&
-            sched::schedule_before(schedule, ids[5], ids[1]) == sched::SCHEDULE_OK &&
-            sched::schedule_before(schedule, ids[1], ids[2]) == sched::SCHEDULE_OK &&
-            sched::schedule_compile(schedule) == sched::SCHEDULE_OK,
-        "schedule");
+    check(schedule &&
+              sched::schedule_add(
+                  schedule,
+                  {sched::Phase::Fixed, script::script_system_callback, scripts, nullptr, 0, false, 0},
+                  &ids[0]) == sched::SCHEDULE_OK &&
+              sched::schedule_add(schedule, {sched::Phase::Update, update_assets, &d, nullptr, 0, false, 0},
+                                  &ids[5]) == sched::SCHEDULE_OK &&
+              sched::schedule_add(schedule, {sched::Phase::Update, update_scene, &d, nullptr, 0, false, 0},
+                                  &ids[1]) == sched::SCHEDULE_OK &&
+              sched::schedule_add(schedule, {sched::Phase::Update, update_audio, &d, nullptr, 0, false, 0},
+                                  &ids[2]) == sched::SCHEDULE_OK &&
+              sched::schedule_add(schedule, {sched::Phase::Update, update_network, &d, nullptr, 0, false, 0},
+                                  &ids[3]) == sched::SCHEDULE_OK &&
+              sched::schedule_add(schedule, {sched::Phase::Render, render_frame, &d, nullptr, 0, false, 0},
+                                  &ids[4]) == sched::SCHEDULE_OK &&
+              sched::schedule_before(schedule, ids[5], ids[1]) == sched::SCHEDULE_OK &&
+              sched::schedule_before(schedule, ids[1], ids[2]) == sched::SCHEDULE_OK &&
+              sched::schedule_compile(schedule) == sched::SCHEDULE_OK,
+          "schedule");
     loop::LoopState state{};
     constexpr uint64_t step = 16666667;
     const uint64_t initial_ns = d.smoke ? 0 : SDL_GetTicksNS();
@@ -437,8 +438,9 @@ int main(int argc, char **argv) {
               d.error.message[0] ? d.error.message : script::script_system_error(scripts));
         if (!d.smoke) {
             int logical_width{}, logical_height{}, pixel_width{}, pixel_height{};
-            check(platform::window_sizes(window, &logical_width, &logical_height, &pixel_width, &pixel_height),
-                  "window dimensions");
+            check(
+                platform::window_sizes(window, &logical_width, &logical_height, &pixel_width, &pixel_height),
+                "window dimensions");
             if (pixel_width > 0 && pixel_height > 0) {
                 glBindFramebuffer(GL_READ_FRAMEBUFFER, d.target.framebuffer);
                 glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);

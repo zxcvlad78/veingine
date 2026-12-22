@@ -1,0 +1,11 @@
+# Project-defined component examples (not engine behavior)
+veingine-schema	1
+component	health	Health	archetype	optional
+field	current	Current	f32	100
+field	maximum	Maximum	f32	100
+end
+component	light_settings	Light settings	sparse	optional
+field	intensity	Intensity	f32	1
+field	enabled	Enabled	boolean	true
+field	name	Name	text:64	Light
+end

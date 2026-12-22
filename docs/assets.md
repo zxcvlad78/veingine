@@ -102,7 +102,8 @@ rewriting ECS components. The same API serves the built-in resource loaders:
 | Module | Loader | Decoded input | Resident payload |
 |---|---|---|---|
 | graphics | texture_asset_loader | LE u32 width/height + mask8 or RGBA8 bytes, explicit settings | Texture GL resource |
-| renderer3d | mesh_asset_loader | LE u32 counts/frames/layout, f32 vertex attributes and u32 indices; optional UV | Mesh3D GL resource |
+| assets | mesh_source_loader | Native `.mesh` or triangulated `.obj`; CPU validation, all-frame local AABB | Arena-owned `MeshData` |
+| renderer3d | mesh_asset_loader / mesh_file_asset_loader | CPU data decoded by `assets`; owner-only GPU finalization | Mesh3D GL resource |
 | audio | pcm_asset_loader | LE u32 rate/channels/frames + interleaved f32 | mixer-owned AudioClipId |
 | script | callback_asset_loader | Lua text chunk returning a function | VM-owned pinned ScriptRef |
 
@@ -117,6 +118,23 @@ gets per-asset globals and inherits registered APIs; external native/library
 side effects are not a transactional sandbox. Font atlas and UI draw tokens
 remain explicit backend resources; migrating them to managed asset loaders is
 a separate task.
+
+## Mesh and file catalog
+
+`assets/mesh.hpp` exposes backend-independent typed mesh data, native encoding,
+and CPU-only native/file decoders. File decoding selects `.mesh` or `.obj`
+without any renderer dependency. `assets/mesh_import.hpp` imports an OBJ with
+triangulated faces directly into typed data; explicit native-format export is
+separate. Invalid indices, mixed missing UVs, non-finite data and degenerate
+triangles reject the load; OBJ material libraries are not yet imported.
+The local bounds cover all frames. Renderer3D owns GPU upload and world-space
+culling, not parsing or mesh files. `assets/catalog.hpp` enumerates rooted
+regular files with explicit path, depth and entry limits, without following
+symlinks. Both APIs work in a headless CMake build.
+
+In an isolated 1000-triangle CPU fixture, direct OBJ decode used 116,641 B
+peak vs 224,401 B for explicit export+decode; both retained 108,329 B. This
+is AssetServer payload accounting, not allocator RSS or GPU memory.
 
 ## Build and verification
 

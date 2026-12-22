@@ -1,5 +1,4 @@
 #include "editor_ui.hpp"
-#include "transform_fields.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/query.hpp"
 #include "veingine/ecs/world.hpp"
@@ -13,7 +12,8 @@ namespace veingine::editor {
 using namespace ui;
 using namespace ecs;
 namespace {
-constexpr size_t field_count = size_t(Field::count);
+constexpr uint32_t first_property_field = 2;
+constexpr uint32_t fixed_node_budget = 64, max_ui_nodes = 16384;
 constexpr size_t entry_capacity = 512;
 enum class Tone : uint8_t { flat, control, suggested, field, row, theme_row, viewport };
 struct Clickable {
@@ -22,44 +22,51 @@ struct Clickable {
 };
 struct Row {
     EcsEntity entity;
-    ObjectId id;
+    veingine::level::ObjectId id;
     char text[96];
 };
 struct HierarchyItem {
-    ObjectId id, parent;
+    veingine::level::ObjectId id, parent;
     uint32_t parent_index, first, last, next;
 };
 constexpr uint32_t none = UINT32_MAX;
 struct FieldView {
     EcsEntity entity;
-    char text[entry_capacity];
+    uint32_t schema, property;
+    char value[entry_capacity];
+    char text[entry_capacity + 1]; // Editing display includes a caret.
+};
+struct SchemaView {
+    EcsEntity card, properties, add_button, remove_button;
+    uint32_t first_field, property_count;
+    bool present;
 };
 } // namespace
 struct EditorUi {
     EcsWorld *world{};
     UiTree *tree{};
     UiContext *context{};
-    UiComponents ids{};
-    EcsComponent clickable{};
     const Theme *theme{};
     const UiFont *font{};
-    EcsEntity viewport{}, title{}, status{}, count_label{}, selection_label{};
-    EcsEntity list{}, theme_button{}, theme_menu{};
     Row *rows{};
     HierarchyItem *hierarchy{};
-    const char *const *theme_names{};
-    uint32_t theme_count{}, active_theme{};
-    FieldView fields[field_count]{};
-    uint32_t capacity{}, row_count{};
-    ObjectId selected{};
-    Field focus{};
+    const char *const *theme_names{}, *const *asset_paths{};
+    FieldView *fields{};
+    SchemaView *schemas{};
+    veingine::level::ObjectId selected{};
     size_t cursor{};
-    bool all_selected{};
-    int width{}, height{};
-    char title_text[96]{}, status_text[256]{}, count_text[64]{}, selection_text[128]{}, theme_text[96]{};
     uint64_t revision{};
-    const Document *previous_doc{};
-    bool initialized{}, ok{true};
+    const veingine::level::Document *previous_doc{};
+    EcsComponent clickable{};
+    uint32_t theme_count{}, active_theme{}, asset_count{}, field_count{}, schema_count{}, capacity{}, row_count{};
+    Field focus{};
+    int width{}, height{};
+    EcsEntity viewport{}, title{}, status{}, count_label{}, selection_label{};
+    EcsEntity list{}, theme_button{}, theme_menu{}, asset_menu{}, duplicate{};
+    UiComponents ids{};
+    ActionKind active_tool{ActionKind::gizmo_translate};
+    bool all_selected{}, initialized{}, ok{true};
+    char count_text[64]{}, title_text[96]{}, theme_text[96]{}, selection_text[128]{}, status_text[256]{};
 };
 namespace {
 bool same_action(Action a, Action b) { return a.kind == b.kind && a.value == b.value; }
@@ -138,15 +145,16 @@ void clickable(EditorUi &d, EcsEntity e, Action a, Tone tone) {
     add(d, e, d.clickable, &b);
 }
 EcsEntity button(EditorUi &d, EcsEntity p, int order, const char *value, Action a, Tone tone,
-                 float width = 0) {
+                 float width = 0, bool grow = true) {
     const auto &m = d.theme->metrics;
     const auto &c = d.theme->palette;
     Node n = fixed_height(m.row_height);
+    n.overflow_x = Overflow::Clip;
     n.padding = {px(0), px(m.padding), px(0), px(m.padding)};
     if (width > 0) {
         n.width = px(width);
         n.flex_shrink = 0;
-    } else
+    } else if (grow)
         n.flex_grow = 1;
     auto e = node(d, p, order, n);
     paint(d, e,
@@ -176,31 +184,71 @@ EcsEntity field(EditorUi &d, EcsEntity p, int order, Field id, float width = 0) 
     clickable(d, e, {ActionKind::field, uint32_t(id)}, Tone::field);
     return e;
 }
-void section(EditorUi &d, EcsEntity p, int order, const char *label_text, Field first) {
-    const auto &m = d.theme->metrics;
-    const auto &c = d.theme->palette;
-    Node group = vertical(m.spacing * .4f);
-    group.flex_shrink = 0;
-    auto e = node(d, p, order, group);
-    label(d, e, 0, label_text, c.text, m.font_size, m.row_height * .72f);
-    Node row = horizontal(m.spacing * .5f);
-    row.flex_shrink = 0;
-    row.height = px(m.row_height);
-    auto r = node(d, e, 1, row);
-    const char *names[] = {"X", "Y", "Z"};
-    for (uint32_t i = 0; i < 3; ++i) {
-        Node sub = horizontal(m.spacing * .25f);
-        sub.flex_grow = 1;
-        sub.height = px(m.row_height);
-        auto s = node(d, r, int32_t(i), sub);
-        Node axis = fixed_height(m.row_height);
-        axis.width = px(m.font_size * .9f);
-        auto a = node(d, s, 0, axis);
-        text(d, a, names[i], c.muted, m.font_size);
-        field(d, s, 1, Field(uint32_t(first) + i));
+void display(EditorUi &d, EcsEntity e, bool visible) {
+    if (!e.generation)
+        return;
+    auto *stored = static_cast<Node *>(ecs_get(d.world, e, d.ids.node));
+    if (!stored) {
+        d.ok = false;
+        return;
+    }
+    const auto desired = visible ? Display::Flex : Display::None;
+    if (stored->display != desired) {
+        Node n = *stored;
+        n.display = desired;
+        set(d, e, d.ids.node, &n);
     }
 }
-void construct(EditorUi &d) {
+void schema_panel(EditorUi &d, EcsEntity parent, int32_t order, const veingine::schema::Schema &schema, uint32_t index) {
+    const auto &m = d.theme->metrics;
+    const auto &c = d.theme->palette;
+    auto &view = d.schemas[index];
+    Node card = vertical(m.spacing * .35f);
+    card.flex_shrink = 0;
+    card.padding = all(px(m.padding * .65f));
+    view.card = node(d, parent, order, card);
+    paint(d, view.card, c.card, m.radius);
+    Node header = horizontal(m.spacing * .4f);
+    header.height = px(m.row_height);
+    header.flex_shrink = 0;
+    auto h = node(d, view.card, 0, header);
+    Node title = fixed_height(m.row_height);
+    title.flex_grow = 1;
+    title.min_width = px(0);
+    title.overflow_x = Overflow::Clip;
+    auto heading = node(d, h, 0, title);
+    text(d, heading, schema.label, c.text, m.font_size * 1.08f);
+    if (!schema.required) {
+        view.add_button =
+            button(d, h, 1, "Add", {ActionKind::component_add, index}, Tone::control, m.font_size * 4);
+        view.remove_button =
+            button(d, h, 2, "Remove", {ActionKind::component_remove, index}, Tone::control, m.font_size * 5);
+    }
+    Node props = vertical(m.spacing * .3f);
+    props.flex_shrink = 0;
+    view.properties = node(d, view.card, 1, props);
+    for (uint32_t j = 0; j < schema.property_count; ++j) {
+        const auto &property = schema.properties[j];
+        Node row = horizontal(m.spacing * .45f);
+        row.height = px(m.row_height);
+        row.flex_shrink = 0;
+        auto r = node(d, view.properties, int32_t(j), row);
+        Node title = fixed_height(m.row_height);
+        title.width = percent(44);
+        title.flex_shrink = 0;
+        title.overflow_x = Overflow::Clip;
+        auto l = node(d, r, 0, title);
+        text(d, l, property.label, c.muted, m.font_size * .92f);
+        const uint32_t id = view.first_field + j;
+        d.fields[id].schema = index;
+        d.fields[id].property = j;
+        field(d, r, 1, Field(id));
+    }
+    display(d, view.card, false);
+    display(d, view.remove_button, false);
+    display(d, view.properties, false);
+}
+void construct(EditorUi &d, const veingine::level::Document *document) {
     const auto &m = d.theme->metrics;
     const auto &c = d.theme->palette;
     Node root = vertical();
@@ -226,7 +274,8 @@ void construct(EditorUi &d) {
     title.overflow_x = Overflow::Clip;
     d.title = node(d, h, 5, title);
     text(d, d.title, d.title_text, c.text, m.font_size * 1.12f, TextAlign::Center);
-    d.theme_button = button(d, h, 6, d.theme_text, {ActionKind::theme, 0}, Tone::control, m.font_size * 12);
+    button(d, h, 6, "Assets", {ActionKind::assets, 0}, Tone::control, m.font_size * 6);
+    d.theme_button = button(d, h, 7, d.theme_text, {ActionKind::theme, 0}, Tone::control, m.font_size * 12);
     Node main = horizontal(0);
     main.flex_grow = 1;
     main.min_height = px(0);
@@ -248,7 +297,8 @@ void construct(EditorUi &d) {
     auto title_left = node(d, lt, 0, heading);
     text(d, title_left, "Scene", c.text, m.font_size * 1.18f);
     button(d, lt, 1, "+", {ActionKind::add, 0}, Tone::control, m.row_height);
-    button(d, lt, 2, "−", {ActionKind::remove, 0}, Tone::control, m.row_height);
+    button(d, lt, 2, "Child", {ActionKind::add_child, 0}, Tone::control, m.font_size * 3.8f);
+    button(d, lt, 3, "−", {ActionKind::remove, 0}, Tone::control, m.row_height);
     d.count_label = label(d, left, 1, d.count_text, c.muted, m.font_size * .9f, m.row_height * .78f);
     Node list = vertical(m.spacing * .25f);
     list.flex_grow = 1;
@@ -273,18 +323,31 @@ void construct(EditorUi &d) {
     middle.min_width = px(m.font_size * 12);
     auto center = node(d, body, 1, middle);
     paint(d, center, c.content);
-    Node vt = horizontal(m.spacing);
-    vt.height = px(m.row_height + m.spacing);
+    Node vt = vertical(m.spacing * .3f);
+    vt.height = px(m.row_height * 2 + m.spacing);
     vt.flex_shrink = 0;
     vt.padding = {px(0), px(m.padding), px(0), px(m.padding)};
     vt.border.bottom = px(m.border_width);
     auto bar = node(d, center, 0, vt);
     paint(d, bar, c.header, 0, true);
+    Node top = horizontal(m.spacing);
+    top.height = px(m.row_height);
+    top.flex_shrink = 0;
+    auto top_bar = node(d, bar, 0, top);
     Node caption = fixed_height(m.row_height);
     caption.flex_grow = 1;
-    auto vtitle = node(d, bar, 0, caption);
+    caption.min_width = px(0);
+    caption.overflow_x = Overflow::Clip;
+    auto vtitle = node(d, top_bar, 0, caption);
     text(d, vtitle, "3D Viewport", c.text, m.font_size);
-    button(d, bar, 1, "Focus  (F)", {ActionKind::focus, 0}, Tone::flat, m.font_size * 7);
+    button(d, top_bar, 1, "Focus  (F)", {ActionKind::focus, 0}, Tone::flat, m.font_size * 7);
+    Node tools = horizontal(m.spacing * .45f);
+    tools.height = px(m.row_height);
+    tools.flex_shrink = 0;
+    auto tool_bar = node(d, bar, 1, tools);
+    button(d, tool_bar, 0, "Move (G)", {ActionKind::gizmo_translate, 0}, Tone::control);
+    button(d, tool_bar, 1, "Rotate (R)", {ActionKind::gizmo_rotate, 0}, Tone::control);
+    button(d, tool_bar, 2, "Scale (S)", {ActionKind::gizmo_scale, 0}, Tone::control);
     Node vp{};
     vp.flex_grow = 1;
     vp.min_height = px(0);
@@ -313,23 +376,10 @@ void construct(EditorUi &d) {
     add(d, right, d.ids.scroll, &scroll);
     label(d, right, 0, "Inspector", c.text, m.font_size * 1.18f, m.row_height);
     d.selection_label = label(d, right, 1, d.selection_text, c.muted, m.font_size * .9f, m.row_height * .75f);
-    Node card = vertical(m.spacing * .35f);
-    card.flex_shrink = 0;
-    card.padding = all(px(m.padding * .65f));
-    auto object = node(d, right, 2, card);
-    paint(d, object, c.card, m.radius);
-    label(d, object, 0, "Entity name", c.muted, m.font_size * .92f, m.row_height * .65f);
-    field(d, object, 1, Field::name);
-    label(d, object, 2, "Parent ID (0 = root)", c.muted, m.font_size * .92f, m.row_height * .65f);
-    field(d, object, 3, Field::parent);
-    label(d, object, 4, "Mesh asset (relative path)", c.muted, m.font_size * .92f, m.row_height * .65f);
-    field(d, object, 5, Field::mesh);
-    auto transform = node(d, right, 3, card);
-    paint(d, transform, c.card, m.radius);
-    label(d, transform, 0, "Transform", c.text, m.font_size * 1.08f, m.row_height * .85f);
-    section(d, transform, 1, "Translation", Field::tx);
-    section(d, transform, 2, "Rotation (degrees)", Field::rx);
-    section(d, transform, 3, "Scale", Field::sx);
+    d.duplicate = button(d, right, 2, "Duplicate entity", {ActionKind::duplicate, 0}, Tone::control, 0, false);
+    display(d, d.duplicate, false);
+    for (uint32_t i = 0; i < d.schema_count; ++i)
+        schema_panel(d, right, int32_t(i) + 3, *veingine::level::document_schema(document, i), i);
     Node bottom = horizontal(m.spacing);
     bottom.height = px(m.row_height + m.spacing);
     bottom.flex_shrink = 0;
@@ -362,11 +412,31 @@ void construct(EditorUi &d) {
     paint(d, d.theme_menu, c.card, m.radius, true);
     add(d, d.theme_menu, d.ids.scroll, &scroll);
     for (uint32_t i = 0; i < d.theme_count; ++i)
-        button(d, d.theme_menu, int32_t(i), d.theme_names[i], {ActionKind::theme_choose, i}, Tone::theme_row);
+        button(d, d.theme_menu, int32_t(i), d.theme_names[i], {ActionKind::theme_choose, i}, Tone::theme_row, 0, false);
+    menu.width = px(m.font_size * 26);
+    d.asset_menu = node(d, r, 4, menu);
+    paint(d, d.asset_menu, c.card, m.radius, true);
+    add(d, d.asset_menu, d.ids.scroll, &scroll);
+    label(d, d.asset_menu, 0, "Project assets", c.text, m.font_size, m.row_height);
+    button(d, d.asset_menu, 1, "Refresh assets", {ActionKind::refresh_assets, 0}, Tone::control, 0, false);
+    if (!d.asset_count)
+        label(d, d.asset_menu, 2, "No assets", c.muted, m.font_size, m.row_height);
+    for (uint32_t i = 0; i < d.asset_count; ++i) {
+        auto row = button(d, d.asset_menu, int32_t(i) + 2, d.asset_paths[i], {ActionKind::asset_choose, i},
+                          Tone::flat, 0, false);
+        TextLayout align{TextAlign::Left, true};
+        set(d, row, d.ids.text_layout, &align);
+    }
 }
 void copy(char *dst, size_t cap, const char *source) { snprintf(dst, cap, "%s", source ? source : ""); }
-void display_field(EditorUi &d, Field id, const char *value, const char *entry) {
-    auto &v = d.fields[size_t(id)];
+void display_field(EditorUi &d, Field id, const char *entry) {
+    const uint32_t index = uint32_t(id);
+    if (!d.fields || index >= d.field_count) {
+        d.ok = false;
+        return;
+    }
+    auto &v = d.fields[index];
+    char rendered[sizeof(v.text)]{};
     if (d.focus == id && entry) {
         const size_t cursor = d.cursor < strlen(entry) ? d.cursor : strlen(entry);
         size_t start = 0;
@@ -384,26 +454,54 @@ void display_field(EditorUi &d, Field id, const char *value, const char *entry) 
                     prefix -= g->advance * scale;
             }
         }
-        snprintf(v.text, sizeof(v.text), "%.*s|%s", int(cursor - start), entry + start, entry + cursor);
+        snprintf(rendered, sizeof(rendered), "%.*s|%s", int(cursor - start), entry + start, entry + cursor);
     } else
-        copy(v.text, sizeof(v.text), value);
-    set_text(d, v.entity, v.text);
-}
-void float_field(EditorUi &d, Field f, float value, const char *entry) {
-    char b[64];
-    snprintf(b, sizeof(b), "%.9g", double(value));
-    display_field(d, f, b, entry);
+        copy(rendered, sizeof(rendered), v.value);
+    if (strcmp(v.text, rendered)) {
+        copy(v.text, sizeof(v.text), rendered);
+        set_text(d, v.entity, v.text);
+    }
 }
 } // namespace
 EditorUi *editor_ui_create(const UiBuild &build) {
     if (!build.font || !build.theme || !build.white_texture || !build.max_objects ||
         build.max_objects > 4096 || !build.theme_names || !build.theme_count || build.theme_count > 32 ||
-        build.active_theme >= build.theme_count)
+        build.active_theme >= build.theme_count || !build.document ||
+        (build.asset_count && !build.asset_paths))
         return nullptr;
+    const uint32_t schema_count = veingine::level::document_schema_count(build.document);
+    if (!schema_count)
+        return nullptr;
+    uint64_t field_count = first_property_field;
+    uint64_t node_count =
+        uint64_t(build.max_objects) + build.theme_count + build.asset_count + fixed_node_budget;
+    if (node_count > max_ui_nodes)
+        return nullptr;
+    for (uint32_t i = 0; i < build.asset_count; ++i)
+        if (!build.asset_paths[i])
+            return nullptr;
+    for (uint32_t i = 0; i < schema_count; ++i) {
+        const auto *schema = veingine::level::document_schema(build.document, i);
+        if (!schema || !veingine::schema::schema_valid(*schema))
+            return nullptr;
+        for (uint32_t j = 0; j < schema->property_count; ++j)
+            if (schema->properties[j].type == veingine::schema::PropertyType::text &&
+                schema->properties[j].text_capacity > entry_capacity)
+                return nullptr;
+        field_count += schema->property_count;
+        node_count += 6 + uint64_t(schema->property_count) * 3;
+        // Bound memory and all derived draw-buffer arithmetic for hostile descriptors.
+        if (node_count > max_ui_nodes || field_count > UINT32_MAX)
+            return nullptr;
+    }
+    // Every schema and property consumes at least one of the checked nodes.
+    static_assert(max_ui_nodes <= SIZE_MAX / sizeof(FieldView) &&
+                  max_ui_nodes <= SIZE_MAX / sizeof(SchemaView));
     auto *d = static_cast<EditorUi *>(calloc(1, sizeof(EditorUi)));
     if (!d)
         return nullptr;
     d->ok = true;
+    d->active_tool = ActionKind::gizmo_translate;
     d->capacity = build.max_objects;
     d->theme = build.theme;
     d->font = build.font;
@@ -412,7 +510,23 @@ EditorUi *editor_ui_create(const UiBuild &build) {
     d->theme_names = build.theme_names;
     d->theme_count = build.theme_count;
     d->active_theme = build.active_theme;
-    const uint32_t max_nodes = build.max_objects + build.theme_count + 160;
+    d->asset_paths = build.asset_paths;
+    d->asset_count = build.asset_count;
+    d->schema_count = schema_count;
+    d->field_count = uint32_t(field_count);
+    d->fields = static_cast<FieldView *>(calloc(d->field_count, sizeof(FieldView)));
+    d->schemas = static_cast<SchemaView *>(calloc(schema_count, sizeof(SchemaView)));
+    if (!d->fields || (schema_count && !d->schemas)) {
+        editor_ui_destroy(d);
+        return nullptr;
+    }
+    uint32_t first = first_property_field;
+    for (uint32_t i = 0; i < schema_count; ++i) {
+        d->schemas[i].first_field = first;
+        d->schemas[i].property_count = veingine::level::document_schema(build.document, i)->property_count;
+        first += d->schemas[i].property_count;
+    }
+    const uint32_t max_nodes = uint32_t(node_count);
     d->world = ecs_create({max_nodes, 32, 64});
     d->tree = ui_tree_create({max_nodes, 8, build.theme->metrics.row_height * 2});
     // White sampler is the font atlas's reserved opaque pixel.
@@ -427,7 +541,7 @@ EditorUi *editor_ui_create(const UiBuild &build) {
         return nullptr;
     }
     snprintf(d->theme_text, sizeof(d->theme_text), "Theme: %s", d->theme->name);
-    construct(*d);
+    construct(*d, build.document);
     if (!d->ok) {
         editor_ui_destroy(d);
         return nullptr;
@@ -442,12 +556,18 @@ void editor_ui_destroy(EditorUi *d) {
     ecs_destroy(d->world);
     free(d->rows);
     free(d->hierarchy);
+    free(d->fields);
+    free(d->schemas);
     free(d);
 }
-bool editor_ui_sync(EditorUi *d, const Document *doc, ObjectId selected, Field focus, const char *entry,
+bool editor_ui_sync(EditorUi *d, const veingine::level::Document *doc, veingine::level::ObjectId selected, Field focus, const char *entry,
                     size_t cursor, bool all_selected, const char *path, const char *status, bool dirty) {
-    if (!d || !d->ok || !doc)
+    if (!d || !d->ok || !doc || veingine::level::document_schema_count(doc) != d->schema_count ||
+        uint32_t(focus) >= d->field_count)
         return false;
+    const auto previous_focus = d->focus;
+    const bool inspector_changed = !d->initialized || d->previous_doc != doc ||
+                                   d->revision != veingine::level::document_revision(doc) || d->selected != selected;
     d->selected = selected;
     d->focus = focus;
     d->cursor = cursor;
@@ -465,20 +585,20 @@ bool editor_ui_sync(EditorUi *d, const Document *doc, ObjectId selected, Field f
     snprintf(d->title_text, sizeof(d->title_text), "%.*s%s  |  Veingine Editor", int(title_bytes), name,
              dirty ? "  •" : "");
     copy(d->status_text, sizeof(d->status_text), status);
-    snprintf(d->count_text, sizeof(d->count_text), "%u entities", document_count(doc));
+    snprintf(d->count_text, sizeof(d->count_text), "%u entities", veingine::level::document_count(doc));
     set_text(*d, d->title, d->title_text);
     set_text(*d, d->status, d->status_text);
     set_text(*d, d->count_label, d->count_text);
-    if (d->previous_doc != doc || d->revision != document_revision(doc) || !d->initialized) {
-        d->row_count = document_count(doc);
+    if (d->previous_doc != doc || d->revision != veingine::level::document_revision(doc) || !d->initialized) {
+        d->row_count = veingine::level::document_count(doc);
         if (d->row_count > d->capacity)
             return false;
         // A compact, derived hierarchy index built only on document revisions;
         // object data remain in the document ECS. Link children in stable-ID order,
         // then walk preorder without recursion or per-frame allocation.
         for (uint32_t i = 0; i < d->row_count; ++i) {
-            Object o{};
-            if (!document_object_at(doc, i, &o))
+            veingine::level::Object o{};
+            if (!veingine::level::document_object_at(doc, i, &o))
                 return false;
             d->hierarchy[i] = {o.id, o.parent, none, none, none, none};
         }
@@ -520,8 +640,8 @@ bool editor_ui_sync(EditorUi *d, const Document *doc, ObjectId selected, Field f
                 if (current == none)
                     return false;
                 const auto &item = d->hierarchy[current];
-                Object o{};
-                if (!document_get(doc, item.id, &o))
+                veingine::level::Object o{};
+                if (!veingine::level::document_get(doc, item.id, &o))
                     return false;
                 row.id = item.id;
                 n.padding.left = px(d->theme->metrics.spacing * .6f +
@@ -546,53 +666,69 @@ bool editor_ui_sync(EditorUi *d, const Document *doc, ObjectId selected, Field f
         }
         if (current != none)
             return false;
-        d->revision = document_revision(doc);
+        d->revision = veingine::level::document_revision(doc);
         d->previous_doc = doc;
         d->initialized = true;
     }
-    Object o{};
-    const bool valid = selected && document_get(doc, selected, &o);
+    veingine::level::Object o{};
+    const bool valid = selected && veingine::level::document_get(doc, selected, &o);
     if (valid)
-        snprintf(d->selection_text, sizeof(d->selection_text), "Entity #%llu", (unsigned long long)o.id);
+        snprintf(d->selection_text, sizeof(d->selection_text), "Entity #%llu", (unsigned long long)selected);
     else
         copy(d->selection_text, sizeof(d->selection_text), "No entity selected");
     set_text(*d, d->selection_label, d->selection_text);
-    display_field(*d, Field::file, path, entry);
-    display_field(*d, Field::name, valid ? o.name : "", entry);
-    display_field(*d, Field::mesh, valid ? o.mesh : "", entry);
-    char parent[32]{};
-    if (valid)
-        snprintf(parent, sizeof(parent), "%llu", (unsigned long long)o.parent);
-    display_field(*d, Field::parent, parent, entry);
-    if (valid) {
-        float euler[3];
-        quaternion_euler(o.transform.rotation, euler);
-        const float values[] = {o.transform.translation.x,
-                                o.transform.translation.y,
-                                o.transform.translation.z,
-                                euler[0],
-                                euler[1],
-                                euler[2],
-                                o.transform.scale.x,
-                                o.transform.scale.y,
-                                o.transform.scale.z};
-        for (size_t i = 0; i < 9; ++i)
-            float_field(*d, Field(size_t(Field::tx) + i), values[i], entry);
-    } else
-        for (size_t i = size_t(Field::tx); i < field_count; ++i)
-            display_field(*d, Field(i), "", entry);
+    if (inspector_changed) {
+        display(*d, d->duplicate, valid);
+        for (uint32_t i = 0; i < d->schema_count; ++i) {
+            auto &view = d->schemas[i];
+            const auto *schema = veingine::level::document_schema(doc, i);
+            if (!schema || schema->property_count != view.property_count)
+                return false;
+            view.present = valid && veingine::level::document_component_present(doc, selected, i);
+            display(*d, view.card, valid);
+            display(*d, view.add_button, valid && !view.present);
+            display(*d, view.remove_button, valid && view.present);
+            display(*d, view.properties, valid && view.present);
+            for (uint32_t j = 0; j < view.property_count && view.present; ++j) {
+                const auto field_id = view.first_field + j;
+                auto &field_view = d->fields[field_id];
+                if (!veingine::level::document_property_text(doc, selected, i, j, field_view.value, sizeof(field_view.value)))
+                    return false;
+                display_field(*d, Field(field_id), entry);
+            }
+        }
+    }
+    auto &file = d->fields[uint32_t(Field::file)];
+    copy(file.value, sizeof(file.value), path);
+    display_field(*d, Field::file, entry);
+    if (!inspector_changed) {
+        if (previous_focus != focus && uint32_t(previous_focus) >= first_property_field)
+            display_field(*d, previous_focus, entry);
+        if (uint32_t(focus) >= first_property_field)
+            display_field(*d, focus, entry);
+    }
     return d->ok;
 }
 bool editor_ui_theme_menu(EditorUi *d, bool visible) {
     if (!d)
         return false;
-    auto *stored = static_cast<Node *>(ecs_get(d->world, d->theme_menu, d->ids.node));
-    if (!stored)
-        return false;
-    Node n = *stored;
-    n.display = visible ? Display::Flex : Display::None;
-    set(*d, d->theme_menu, d->ids.node, &n);
+    display(*d, d->theme_menu, visible);
+    if (visible)
+        display(*d, d->asset_menu, false);
     return d->ok;
+}
+bool editor_ui_asset_menu(EditorUi *d, bool visible) {
+    if (!d)
+        return false;
+    display(*d, d->asset_menu, visible);
+    if (visible)
+        display(*d, d->theme_menu, false);
+    return d->ok;
+}
+void editor_ui_tool(EditorUi *d, ActionKind tool) {
+    if (d && (tool == ActionKind::gizmo_translate || tool == ActionKind::gizmo_rotate ||
+              tool == ActionKind::gizmo_scale))
+        d->active_tool = tool;
 }
 bool editor_ui_layout(EditorUi *d, int width, int height) {
     if (!d || !d->ok || width <= 0 || height <= 0)
@@ -625,11 +761,15 @@ bool editor_ui_input(EditorUi *d, const UiInput &in, Action *clicked) {
                 *clicked = a->action;
             if (a->tone == Tone::viewport)
                 continue;
+            const auto *computed = static_cast<const ComputedNode *>(ecs_get_const(d->world, e, d->ids.computed));
+            if (!computed || !computed->laid_out || !computed->visible || computed->clip.width <= 0 ||
+                computed->clip.height <= 0)
+                continue;
             UiColor color = a->tone == Tone::flat || a->tone == Tone::row || a->tone == Tone::theme_row
                                 ? UiColor{}
                             : a->tone == Tone::suggested ? c.accent
                                                          : c.control;
-            const bool selected = (a->tone == Tone::theme_row && a->action.value == d->active_theme) ||
+            const bool selected = a->action.kind == d->active_tool || (a->tone == Tone::theme_row && a->action.value == d->active_theme) ||
                                   (a->tone == Tone::row && a->action.value < d->row_count &&
                                    d->rows[a->action.value].id == d->selected);
             const bool focused = a->tone == Tone::field && a->action.value == uint32_t(d->focus);
@@ -639,8 +779,10 @@ bool editor_ui_input(EditorUi *d, const UiInput &in, Action *clicked) {
                 color = c.pressed;
             else if (a->tone != Tone::suggested && state->hovered)
                 color = c.hover;
+            const auto *old = static_cast<const BackgroundColor *>(ecs_get_const(d->world, e, d->ids.background));
             BackgroundColor bg{color};
-            set(*d, e, d->ids.background, &bg);
+            if (!old || memcmp(old, &bg, sizeof(bg)))
+                set(*d, e, d->ids.background, &bg);
             if (a->tone == Tone::field) {
                 BorderColor border{focused ? c.accent : c.border};
                 set(*d, e, d->ids.border, &border);
@@ -654,26 +796,77 @@ UiRect editor_ui_viewport(const EditorUi *d) {
     auto *p = static_cast<const ComputedNode *>(ecs_get_const(d->world, d->viewport, d->ids.computed));
     return p ? p->content : UiRect{};
 }
-UiRect editor_ui_action_rect(const EditorUi *d, Action action) {
+namespace {
+EcsEntity action_entity(const EditorUi *d, Action action) {
     if (!d)
         return {};
     EcsQuery q{};
     EcsBatch b{};
-    EcsComponent ids[] = {d->clickable};
-    if (ecs_query_begin(d->world, {ids, 1}, {}, &q) != ECS_OK)
+    if (ecs_query_begin(d->world, {&d->clickable, 1}, {}, &q) != ECS_OK)
         return {};
     while (ecs_query_next(&q, &b) == ECS_OK)
         for (uint32_t i = 0; i < b.count; ++i) {
-            auto *a = static_cast<const Clickable *>(ecs_get_const(d->world, b.entities[i], d->clickable));
-            if (a && same_action(a->action, action)) {
-                auto *n = static_cast<const ComputedNode *>(
-                    ecs_get_const(d->world, b.entities[i], d->ids.computed));
-                return n ? n->rect : UiRect{};
-            }
+            const auto *a =
+                static_cast<const Clickable *>(ecs_get_const(d->world, b.entities[i], d->clickable));
+            if (a && same_action(a->action, action))
+                return b.entities[i];
         }
     return {};
 }
-ObjectId editor_ui_row_id(const EditorUi *d, uint32_t index) {
+UiRect clipped(UiRect r, UiRect clip) {
+    const float x = fmaxf(r.x, clip.x), y = fmaxf(r.y, clip.y);
+    return {x, y, fmaxf(0, fminf(r.x + r.width, clip.x + clip.width) - x),
+            fmaxf(0, fminf(r.y + r.height, clip.y + clip.height) - y)};
+}
+} // namespace
+UiRect editor_ui_action_rect(const EditorUi *d, Action action) {
+    const auto e = action_entity(d, action);
+    if (!e.generation)
+        return {};
+    const auto *n = static_cast<const ComputedNode *>(ecs_get_const(d->world, e, d->ids.computed));
+    return n && n->laid_out && n->visible ? clipped(n->rect, n->clip) : UiRect{};
+}
+bool editor_ui_reveal_action(EditorUi *d, Action action) {
+    auto e = action_entity(d, action);
+    if (!e.generation)
+        return false;
+    const auto *target = static_cast<const ComputedNode *>(ecs_get_const(d->world, e, d->ids.computed));
+    if (!target || !target->laid_out || !target->visible || target->rect.width <= 0 ||
+        target->rect.height <= 0)
+        return false;
+    const auto r = target->rect;
+    const auto visible = clipped(r, target->clip);
+    if (visible.width >= r.width && visible.height >= r.height)
+        return true;
+    while (e.generation) {
+        const auto *parent = static_cast<const Parent *>(ecs_get_const(d->world, e, d->ids.parent));
+        if (!parent)
+            return false;
+        e = parent->entity;
+        if (!e.generation)
+            break;
+        const auto *computed = static_cast<const ComputedNode *>(ecs_get_const(d->world, e, d->ids.computed));
+        auto *scroll = static_cast<ScrollPosition *>(ecs_get(d->world, e, d->ids.scroll));
+        if (!computed || !scroll || !computed->laid_out)
+            continue;
+        const auto box = clipped(computed->content, computed->clip);
+        if (box.width <= 0 || box.height <= 0)
+            return false;
+        auto move = [](float current, float max, float a, float size, float b, float extent) {
+            float delta = 0;
+            if (size > extent || a < b)
+                delta = a - b;
+            else if (a + size > b + extent)
+                delta = a + size - b - extent;
+            return fminf(max, fmaxf(0, current + delta));
+        };
+        scroll->x = move(computed->scroll.x, computed->max_scroll.x, r.x, r.width, box.x, box.width);
+        scroll->y = move(computed->scroll.y, computed->max_scroll.y, r.y, r.height, box.y, box.height);
+        return true;
+    }
+    return visible.width > 0 && visible.height > 0;
+}
+veingine::level::ObjectId editor_ui_row_id(const EditorUi *d, uint32_t index) {
     return d && index < d->row_count ? d->rows[index].id : 0;
 }
 bool editor_ui_draw(EditorUi *d, uint32_t tex, const UiInput &in, UiDrawData *out) {
@@ -685,10 +878,25 @@ bool editor_ui_draw(EditorUi *d, uint32_t tex, const UiInput &in, UiDrawData *ou
            ui_tree_draw(d->tree, d->context) == TREE_OK && ui_end(d->context) == UI_OK &&
            ui_draw_data(d->context, out) == UI_OK;
 }
-bool editor_ui_field_value(const EditorUi *d, Field id, char *out, size_t cap) {
-    if (!d || !out || !cap || id == Field::none || id >= Field::count)
+bool editor_ui_property_at(const EditorUi *d, Field id, uint32_t *schema, uint32_t *property) {
+    const uint32_t n = uint32_t(id);
+    if (!d || !schema || !property || n < first_property_field || n >= d->field_count)
         return false;
-    const char *value = d->fields[size_t(id)].text;
+    *schema = d->fields[n].schema;
+    *property = d->fields[n].property;
+    return true;
+}
+Field editor_ui_find_field(const EditorUi *d, uint32_t schema, uint32_t property) {
+    if (!d || schema >= d->schema_count || property >= d->schemas[schema].property_count)
+        return Field::none;
+    return Field(d->schemas[schema].first_field + property);
+}
+bool editor_ui_field_value(const EditorUi *d, Field id, char *out, size_t cap) {
+    const uint32_t n = uint32_t(id);
+    if (!d || !out || !cap || !n || n >= d->field_count ||
+        (n >= first_property_field && !d->schemas[d->fields[n].schema].present))
+        return false;
+    const char *value = d->fields[n].value;
     if (strlen(value) >= cap)
         return false;
     copy(out, cap, value);

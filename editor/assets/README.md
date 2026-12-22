@@ -1,3 +1,3 @@
-# Editor sample assets
+# Editor diagnostic assets
 
-These two files are original diagnostic content, not built into the engine or the editor's runtime. `cube.mesh` is a unit cube with face normals and neutral vertex colors using Veingine's native little-endian mesh format. `sample.vein` is a small editable sample with three named ECS entities and a parent/child relationship. Start with `--demo` to open it without writing to the packaged file. The editor accepts an explicit scene path and separate asset root.
+All assets here are original example data, not hardcoded engine content. `cube.mesh` is a unit cube in the native portable mesh format. `example.obj` is a triangulated plane with UV and normal, used to verify actual imported geometry. `sample.vein` is a legacy V1 scene with three entities and one parent/child relation; the editor reads it and saves V2. `project.schema` declares two optional project data schemas to demonstrate the generic inspector; these schemas do not implement gameplay or lighting by themselves. `--demo` opens the sample without writing the packaged files. Use `--schema`, `--asset-root` and `--project` for your own levels.

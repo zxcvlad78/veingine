@@ -63,6 +63,8 @@ struct AssetServer {
 };
 namespace detail {
 inline constexpr uint32_t none = UINT32_MAX;
+enum class MeshInputFormat : uint8_t { unknown, native, obj };
+MeshInputFormat mesh_input_format(const char *path);
 bool owner(const AssetServer *);
 void *budget_alloc(AssetServer *, size_t, AssetStatus *);
 void budget_free(AssetServer *, void *, size_t);

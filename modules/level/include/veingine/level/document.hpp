@@ -1,8 +1,9 @@
 #pragma once
 #include "veingine/scene/transform.hpp"
+#include "veingine/schema/schema.hpp"
 #include <stdint.h>
 
-namespace veingine::editor {
+namespace veingine::level {
 using ObjectId = uint64_t;
 struct Object {
     ObjectId id, parent;      // ID zero is reserved; parent zero means root.
@@ -16,7 +17,32 @@ Document *document_create(uint32_t max_objects, uint32_t history_limit);
 // Authored object limit is unchanged; runtime users must rebind after load.
 Document *document_create(uint32_t max_objects, uint32_t history_limit, uint32_t extra_entities,
                           uint32_t extra_components, uint32_t extra_archetypes);
+// Schemas are borrowed immutable for the document lifetime, including load/undo.
+Document *document_create(uint32_t max_objects, uint32_t history_limit, uint32_t extra_entities,
+                          uint32_t extra_components, uint32_t extra_archetypes,
+                          const veingine::schema::Schema *custom, uint32_t custom_count);
+// Authored archetype budget excludes the empty ECS table and runtime variants.
+// Returns zero if capacity or storage descriptors cannot be represented.
+uint32_t document_authored_archetype_capacity(uint32_t max_objects, const veingine::schema::Schema *custom,
+                                              uint32_t custom_count);
 void document_destroy(Document *);
+uint32_t document_schema_count(const Document *);
+const veingine::schema::Schema *document_schema(const Document *, uint32_t schema);
+// Actual ECS component ID for the current world. For builtin adapters (e.g.
+// Parent) the native ECS layout differs from the inspector descriptor.
+// Reacquire after a successful load; authored values are read-only to callers.
+bool document_component_id(const Document *, uint32_t schema, ecs::EcsComponent *out);
+// Requested dynamic history payload bytes (undo + redo), excluding fixed
+// ring metadata and allocator overhead. No allocation; intended for diagnostics.
+size_t document_history_payload_bytes(const Document *);
+bool document_component_present(const Document *, ObjectId, uint32_t schema);
+bool document_component_add(Document *, ObjectId, uint32_t schema);
+bool document_component_remove(Document *, ObjectId, uint32_t schema);
+bool document_property_text(const Document *, ObjectId, uint32_t schema, uint32_t property, char *out,
+                            size_t capacity);
+bool document_property_set(Document *, ObjectId, uint32_t schema, uint32_t property, const char *text);
+// Duplicates a single entity and all of its authored components, assigning a fresh ID.
+bool document_duplicate(Document *, ObjectId, ObjectId *out);
 // Borrowed world for read/extraction and separately registered runtime components.
 // Authored fields must only be changed through document API; runtime entities are not authored.
 // A successful load replaces the world. Reacquire borrowed pointers after edits.
@@ -38,4 +64,4 @@ bool document_redo(Document *);
 // Load validates a staging ECS world and replaces the document only on success.
 bool document_save(const Document *, const char *path);
 bool document_load(Document *, const char *path);
-} // namespace veingine::editor
+} // namespace veingine::level

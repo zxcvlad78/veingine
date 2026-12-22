@@ -1,10 +1,8 @@
 # Veingine Editor
 
-Самостоятельное приложение редактора, не модуль runtime. Использует публичные API ECS, scene, assets, renderer3d, ui, ui_gl и platform. Авторские сущности находятся непосредственно в ECS world документа. Камера/свет viewport и GPU handles — временные данные; UI Node/Interaction хранятся в отдельном инструментальном ECS world и не сериализуются.
+Самостоятельный CMake application для создания уровней на ECS, только UI/ввод/инструменты поверх публичного API ядра, а не отдельный runtime или копия игрового мира. Схемы — `veingine::schema`; документ, операции и формат — `veingine::level`; каталог, CPU mesh format/OBJ import и local bounds данных — `veingine::assets`; GPU upload и world bounds/culling — `veingine::renderer3d`. Все эти модули независимы от editor. Авторские сущности и компоненты находятся непосредственно в ECS world документа. Камера/свет редактора и GPU handles — временные данные; UI Node/Interaction хранятся в отдельном инструментальном ECS world и не сериализуются.
 
 ## Запуск
-
-Из корневого проекта:
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DVEINGINE_GPU_TESTS=ON
@@ -12,13 +10,14 @@ cmake --build build -j2
 ./build/editor/veingine_editor --demo
 ```
 
-Без `--demo` открывается пустой документ. Sample data `assets/sample.vein` и `cube.mesh` — диагностический контент, не часть ядра; Save требует явно заданный путь к файлу. Для существующего проекта:
+Без `--demo` открывается пустой уровень. `--demo` загружает диагностические данные из `assets/sample.vein` и пример проектной схемы `assets/project.schema`; записать demo можно только в явно указанный файл. Для собственного проекта:
 
 ```sh
-./build/editor/veingine_editor --project /path/to/scene.vein --asset-root /path/to/assets
+./build/editor/veingine_editor --schema /path/to/project.schema \
+    --asset-root /path/to/assets --project /path/to/level.vein
 ```
 
-Самостоятельная сборка:
+Отдельная сборка:
 
 ```sh
 cmake -S editor -B /tmp/vein-editor -G Ninja -DCMAKE_BUILD_TYPE=Release -DVEINGINE_GPU_TESTS=ON
@@ -27,28 +26,34 @@ ctest --test-dir /tmp/vein-editor --output-on-failure
 /tmp/vein-editor/veingine_editor --demo
 ```
 
-`VEINGINE_EDITOR=OFF` отключает инструмент в aggregate build; `VEINGINE_RENDER=OFF` также исключает его. Зависимости: существующий SDL3/OpenGL 3.3, FreeType, Fontconfig; системный Adwaita Sans выбирается Fontconfig, `--font FILE` задаёт собственный шрифт. `--size W H`, `--max-objects N` (1..4096, default 128) и `--history N` (0..4096, default 128) настраивают ограниченные ресурсы приложения.
+`VEINGINE_EDITOR=OFF` отключает инструмент; `VEINGINE_RENDER=OFF` исключает его. Зависимости: SDL3/OpenGL 3.3, FreeType, Fontconfig. Контент поставляется рядом с executable. `--font FILE`, `--theme NAME|FILE`, `--themes DIR`, `--size W H`, `--max-objects N` (1..4096, default 128), `--history N` (0..4096, default 128), `--max-assets N` (1..4096, default 1024), `--asset-depth N` (1..128, default 32) настраивают рабочие ресурсы.
 
-## Работа
+## Создание уровня
 
-- **New / Open / Save:** в нижнем поле Scene file ввести путь к .vein (Enter применяет значение); Open загружает, Save сохраняет. Новая сцена, открытие и закрытие требуют повторного действия, если есть несохранённые изменения. Ctrl+N, Ctrl+O, Ctrl+S.
-- **Scene:** + добавляет пустую сущность, − удаляет выбранную листовую сущность. Родитель с детьми защищён от случайного удаления. Вложенность дерева соответствует Parent; ID устойчивы при undo/redo/load.
-- **Inspector:** имя, Parent ID (0 — корень), путь к модели относительно asset root, Translation, Rotation XYZ в градусах, Scale. Клик по полю, ввод/вставка, Enter — применить, Esc — отменить. Стрелки/Home/End/Delete/Backspace/Ctrl+A/Ctrl+V работают в активном поле. Rotation хранится как quaternion. Ctrl+Z и Ctrl+Shift+Z/Ctrl+Y — undo/redo.
-- **3D Viewport:** правой кнопкой орбита, средней панорамирование, колесом zoom, F — фокус на выбранной сущности. Левый клик выбирает origin markers или ближайшее пересечение луча с реальным world AABB загруженной модели. Выбранная модель получает контур AABB. Это coarse selection, не per-triangle GPU ID picking. Временно незагруженная, неверная либо сингулярная модель не подменяется фиктивной геометрией; сохраняется маркер сущности.
-- **AssetServer:** поле Mesh asset принимает путь к native Veingine mesh относительно `--asset-root`. Без параметра корень — assets рядом с executable. File path нормализован, абсолютные/parent traversal/symlink отклоняются. Load asynchronous, GPU finalize на главном потоке, смена path/удаление/reload документа освобождает lease. Дополнительная bounds metadata извлекается из валидированных вершин; один GL mesh owner.
-- **Темы:** кнопка Theme открывает popover со всеми загруженными темами. Готовы Adwaita Dark, Adwaita Light и High Contrast. `--themes DIR` указывает папку внешних .theme, `--theme "Adwaita Light"` либо `--theme FILE` выбирает стартовую тему. Скопируйте один из файлов `themes/*.theme`, задайте имя, 20 семантических цветов и 7 метрик. Полный строгий `key = value` формат; unknown/missing/duplicate/malformed отклоняются; текущая тема сохраняется при неудачном переключении. Цвета viewport/grid/axes/selection тоже из темы. Каталог читается на старте, не на каждом кадре. Только обычные файлы тем; FIFO и другие специальные файлы не блокируют редактор. Сборка обновляет комплектные данные рядом с executable без ручной реконфигурации.
+1. `+` добавляет корневую сущность, `Child` добавляет ребёнка выбранной сущности; Delete/`−` удаляет лист. Родителя с детьми нельзя случайно удалить. `Duplicate entity` или Ctrl+D копирует выбранную сущность со всеми присутствующими авторскими компонентами, под тем же родителем, с новым ID. Перемена Parent ID проверяет существование и цикл.
+2. Inspector перечисляет **весь реестр схем**: у отсутствующего optional component кнопка Add, у присутствующего — Remove и редактируемые свойства. Name, Parent и Transform — структурные нативные схемы пространственного документа, Mesh — отдельный optional компонент. Все проектные типы и теги приходят из `--schema FILE`. Ни перечисление полей Transform, ни переключатель по известным компонентам в UI больше не существуют. Измените [файл схемы](../docs/schema.md), чтобы добавить новый тип/поле без перекомпиляции; загрузите редактор с этой схемой. Пример Health/Light settings — только произвольные authored demo data, без встроенной игровой логики или управления реальным светом.
+3. Добавьте Mesh, выберите поле пути, откройте Assets и кликните ресурс. Каталог перечисляет обычные относительные пути внутри выбранного корня; файлы и папки symlink не отслеживаются, FIFO исключаются. Если активное свойство текстовое, путь применяется к нему; иначе копируется в clipboard. Refresh assets обновляет каталог. `.mesh` — существующий нативный формат; `.obj` — импорт геометрии в CPU worker AssetServer, без записи конвертированных файлов. Поддерживаются треугольники, positions, UV, нормали, абсолютные/относительные индексы; при отсутствии нормали рассчитывается flat face normal. N-gons, вырожденная/невалидная геометрия, mixed UV и превышение бюджета отклоняются. MTL/textures/smoothing не импортируются; это статическая геометрия, а не полный DCC pipeline.
+4. Выберите сущность в viewport или hierarchy. `Move (G)`, `Rotate (R)`, `Scale (S)` — манипуляторы осей/колец. Перетаскивание отображает реальное движение геометрии и поддерева; на время owner render pass изменяются только производные GlobalTransform, которые восстанавливаются до возврата. Авторские Transform, history и revision не изменяются до release. Одна операция Undo на жест; Esc, потеря фокуса или смена контекста отменяют. Move учитывает basis родителя, Rotate/Scale — локальные оси; rotation использует screen tangent, не точное ray-plane кольцо. Для непредставимых/сингулярных матриц остаётся явный wire preview; нулевой scale восстановите через inspector. Вид сверху/сбоку отдельной ортографической панели пока нет.
+5. Введите путь к `.vein` в Scene file (Enter), Save/Ctrl+S. Open/Ctrl+O загружает уровень; New/Ctrl+N очищает документ после подтверждения unsaved changes. Ctrl+Z и Ctrl+Shift+Z/Ctrl+Y — Undo/Redo. Ввод значения: Enter — применить, Esc — отменить; Ctrl+A, Ctrl+V, Home/End, arrows и Backspace/Delete. Rotation представлена точными quaternion X/Y/Z/W из нативной схемы; вращать визуально удобнее через gizmo.
 
-Визуальная основа: официальный [GNOME HIG UI Styling](https://developer.gnome.org/hig/guidelines/ui-styling.html), [Header Bars](https://developer.gnome.org/hig/patterns/containers/header-bars.html), [Typography](https://developer.gnome.org/hig/guidelines/typography.html). Это оригинальный Adwaita-подобный стиль поверх собственного ECS UI, а не GTK/libadwaita widgets или точная копия темы.
+Навигация: RMB — orbit, MMB — pan, wheel — zoom, F — focus. Picking использует origin marker и world AABB, не triangle-exact. Невалидный/незагруженный asset сохраняет маркер и явный status; фиктивная геометрия не подставляется.
 
-## Формат документа и границы
+## Схемы и уровень
 
-`VEINDOC\0` version 1, little-endian lengths/IDs/float32, без raw struct dump. Stable-ID index, Name, asset path, Parent, Transform — редактируемые данные. GlobalTransform рассчитывается через scene hierarchy; undo/redo bounded per-edit records, не копия всего мира. Invalid parent/cycle/invalid UTF-8/invalid path/truncated file/overflow отклоняются; load строит staging ECS world и публикует только целиком валидный документ. При Open/New старый документ и история остаются до успешной привязки нового viewport. Save отклоняет уже существующие symlink/FIFO/устройства, пишет temp в той же директории, flush/fsync файла и rename; не заявляется гарантия пережить любое отключение питания (directory fsync не реализован). Runtime-only camera/light и render handles не сохраняются.
+[`schema.hpp`](../modules/schema/include/veingine/schema/schema.hpp) — неизменяемые `Schema`/`Property` с ключами, label, POD layout, ECS storage, defaults, required. Поля `f32/f64/i32/u32/i64/u64/boolean/text:N` и теги. Native clients могут передавать массив schema descriptors; `document_component_id` возвращает реальный ID текущего ECS world, который нужно reacquire после load. Parent в inspector представлен stable ObjectId, а фактический `scene::Parent` — ECS entity handle, поэтому адаптер сериализует именно stable ID. Документ владеет авторскими данными; caller не изменяет их через borrowed ECS. SchemaFile lifetime должен охватывать документы/undo/load. Форма UI ограничена явным техническим пределом 16 384 узлов и 512 bytes single-line text property; большие неподдерживаемые схемы отклоняются, не обрезаются молча.
 
-Текущая версия — рабочий scene editor, не готовый универсальный аналог Godot/Unity: нет generic reflection/custom-component codecs, inspector произвольных компонент, asset browser/import pipeline/glTF, transform gizmo drag, multi-select, docking, полноценных native file dialogs и keyboard accessibility. Эти функции остаются в ROADMAP. Перетаскивание объектов и изменения parent сейчас через inspector, не drag-and-drop. Не поддерживается загрузка произвольного native кода.
+`VEINDOC\0`, version 2 — stable IDs, component keys, property keys + type + canonical round-trip values; никаких raw structs, addresses или runtime type IDs. Все авторские схемы используют один generic codec, зарегистрированные компоненты могут загружаться в другом порядке. Unknown schema, missing required component, field/type mismatch, invalid value/cycle/truncated input отвергаются без замены текущего документа. V1 старых сцен читается (не записывается); load в staging ECS world. Save temp+fsync файла+rename и проверка existing regular target; directory fsync и враждебная concurrent path replacement не гарантируются. Runtime-only data исключены. History — bounded per-edit records; для удаления/duplicate сохраняются только фактически присутствующие payloads, не весь мир. `document_history_payload_bytes` измеряет динамический объём undo/redo.
 
-## Проверка
+## Темы
 
-`veingine_editor_document_test` проверяет CRUD, историю, parent/cycle, некорректные данные и транзакционный load. `veingine_editor_theme_test` — parser/контраст/ошибочные файлы. `veingine_editor_viewport_test` — реальные mesh pixels, CPU AABB pick, outline/resize/theme/focus/orbit/pan/zoom, empty/singular transform, изменение mesh path, undo/reload ECS без изменения authored данных при навигации. Три GPU smoke проходят ECS UI: выбор, ввод имени и translation, create/remove, undo/redo, смена темы из popover, save/load и выбор модели в viewport.
+Adwaita Dark, Adwaita Light и High Contrast — внешние `.theme` файлы, 20 семантических цветов и 7 метрик. `--themes DIR`, `--theme FILE` или имя темы. Строгий `key = value`, invalid/unknown/duplicate/missing отклоняются. Theme переключает инструментальный UI, не меняет уровень. Визуальная основа: [GNOME HIG UI Styling](https://developer.gnome.org/hig/guidelines/ui-styling.html), [Header Bars](https://developer.gnome.org/hig/patterns/containers/header-bars.html), [Typography](https://developer.gnome.org/hig/guidelines/typography.html). Это собственный ECS UI, не GTK/libadwaita widgets.
+
+## Проверка и границы
+
+Standalone тесты модулей ядра `schema`, `assets`, `renderer3d`, `level` проверяют схемы, scalar roundtrip, обычные файлы каталога, асинхронный OBJ decoder, ECS CRUD/duplicate/history/compact payload/transactional V1/V2 persistence. Отдельные тесты редактора проверяют тему и реальные GPU-модели. Viewport test проверяет все три gizmo, rotation/nonuniform parent, фактическое движение rasterized поддерева и побайтовое восстановление local/global после preview, несколько authored archetypes одновременно с MeshRenderer, save/load и rebind. Три SDL smoke теста проводят настоящий UI workflow с редактированием arbitrary schema: Name, Transform, child, custom add/remove/edit, duplicate, asset refresh/OBJ assignment, undo/redo, save/open и theme switch.
+
 ```sh
 ./build/editor/veingine_editor --smoke --capture /tmp/editor.bmp
 ```
+
+Это редактор пространственных ECS-уровней, а не законченный аналог Unity/Godot. Отдельно остаются multi-select, drag-and-drop reparent, subtree duplicate/delete transactions, numeric vector widgets/checkbox, native file dialogs, docking, keyboard accessibility, GUI schema authoring, camera/light/material editing и полноценный common-format pipeline (glTF, PBR/texture import), project-specific runtime systems and scripted behavior in play mode (сам level codec уже является API ядра). Схемы описывают данные; не создают игровые системы автоматически. Большая сцена требует измерений, а не обещаний FPS.

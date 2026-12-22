@@ -11,7 +11,7 @@ struct Camera3D {
 struct MeshRenderer {
     assets::AssetHandle mesh, albedo; // zero albedo means untextured
     float tint[4]{1, 1, 1, 1};
-    Bounds3D bounds;
+    Bounds3D bounds; // Explicit override when has_bounds; otherwise native resource bounds.
     uint32_t frame_a{}, frame_b{};
     float frame_mix{};
     bool has_bounds{};

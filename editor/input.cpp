@@ -1,5 +1,4 @@
 #include "app.hpp"
-#include "transform_fields.hpp"
 #include <errno.h>
 #include <math.h>
 #include <stdio.h>
@@ -27,19 +26,8 @@ bool parse_u64(const char *s, uint64_t *out) {
     *out = n;
     return true;
 }
-static bool parse_float(const char *s, float *out) {
-    if (!s || !*s || !out)
-        return false;
-    char *end = nullptr;
-    errno = 0;
-    float n = strtof(s, &end);
-    if (errno || end == s || *end || !isfinite(n))
-        return false;
-    *out = n;
-    return true;
-}
 void begin_field(App &a, Field f) {
-    if (f == Field::none || f >= Field::count || (f != Field::file && !a.selected))
+    if (f == Field::none || (f != Field::file && !a.selected))
         return;
     if (a.focus == f)
         return;
@@ -110,81 +98,26 @@ bool apply_field(App &a) {
             close_field(a);
         return ok;
     }
-    Object o{};
-    if (!document_get(a.doc, a.selected, &o))
-        return false;
-    bool ok = true;
-    float v{};
-    switch (a.focus) {
-    case Field::name:
-        ok = copy(o.name, sizeof(o.name), a.entry) && o.name[0];
-        break;
-    case Field::mesh:
-        ok = copy(o.mesh, sizeof(o.mesh), a.entry);
-        break;
-    case Field::parent:
-        ok = parse_u64(a.entry, &o.parent);
-        break;
-    case Field::tx:
-    case Field::ty:
-    case Field::tz:
-    case Field::sx:
-    case Field::sy:
-    case Field::sz:
-        ok = parse_float(a.entry, &v);
-        if (ok) {
-            switch (a.focus) {
-            case Field::tx:
-                o.transform.translation.x = v;
-                break;
-            case Field::ty:
-                o.transform.translation.y = v;
-                break;
-            case Field::tz:
-                o.transform.translation.z = v;
-                break;
-            case Field::sx:
-                o.transform.scale.x = v;
-                break;
-            case Field::sy:
-                o.transform.scale.y = v;
-                break;
-            case Field::sz:
-                o.transform.scale.z = v;
-                break;
-            default:
-                break;
-            }
-        }
-        break;
-    case Field::rx:
-    case Field::ry:
-    case Field::rz: {
-        ok = parse_float(a.entry, &v);
-        if (ok) {
-            float angles[3];
-            quaternion_euler(o.transform.rotation, angles);
-            angles[size_t(a.focus) - size_t(Field::rx)] = v;
-            o.transform.rotation = euler_quaternion(angles);
-        }
-        break;
-    }
-    default:
-        ok = false;
-        break;
-    }
-    if (ok)
-        ok = document_edit(a.doc, o);
+    uint32_t schema{}, property{};
+    const bool ok = editor_ui_property_at(a.ui, a.focus, &schema, &property) &&
+                    veingine::level::document_property_set(a.doc, a.selected, schema, property, a.entry);
     if (ok) {
         close_field(a);
         a.pending = ActionKind::none;
         a.dirty_close = false;
         message(a, "Property updated");
     } else
-        message(a, "Invalid property, parent cycle, path or value; edit not applied");
+        message(a, "Property invalid or unavailable; edit not applied");
     return ok;
 }
 void key(App &a, const SDL_KeyboardEvent &key, graphics::RenderError &e) {
+    if (viewport_gizmo_active(a.viewport)) {
+        if (key.scancode == SDL_SCANCODE_ESCAPE) {
+            viewport_gizmo_end(a.viewport, a.doc, false);
+            message(a, "Transform canceled");
+        }
+        return;
+    }
     if (key.repeat && a.focus == Field::none)
         return;
     bool ctrl = (key.mod & SDL_KMOD_CTRL) != 0;
@@ -259,6 +192,24 @@ void key(App &a, const SDL_KeyboardEvent &key, graphics::RenderError &e) {
         command((key.mod & SDL_KMOD_SHIFT) ? ActionKind::redo : ActionKind::undo);
     else if (ctrl && key.scancode == SDL_SCANCODE_Y)
         command(ActionKind::redo);
+    else if (ctrl && key.scancode == SDL_SCANCODE_D)
+        command(ActionKind::duplicate);
+    else if (!ctrl && key.scancode == SDL_SCANCODE_G)
+        command(ActionKind::gizmo_translate);
+    else if (!ctrl && key.scancode == SDL_SCANCODE_R)
+        command(ActionKind::gizmo_rotate);
+    else if (!ctrl && key.scancode == SDL_SCANCODE_S)
+        command(ActionKind::gizmo_scale);
+    else if (key.scancode == SDL_SCANCODE_ESCAPE) {
+        if (a.theme_menu) {
+            a.theme_menu = false;
+            editor_ui_theme_menu(a.ui, false);
+        }
+        if (a.asset_menu) {
+            a.asset_menu = false;
+            editor_ui_asset_menu(a.ui, false);
+        }
+    }
     else if (key.scancode == SDL_SCANCODE_DELETE)
         command(ActionKind::remove);
     else if (key.scancode == SDL_SCANCODE_F)

@@ -105,9 +105,10 @@ bool valid(const MeshRenderer &m, const Mesh3D &mesh, const graphics::Texture *t
     for (float c : m.tint)
         if (!isfinite(c))
             return false;
-    if (m.has_bounds)
+    const auto *bounds = m.has_bounds ? &m.bounds : mesh.has_bounds ? &mesh.bounds : nullptr;
+    if (bounds)
         for (unsigned i = 0; i < 3; ++i)
-            if (!isfinite(m.bounds.min[i]) || !isfinite(m.bounds.max[i]) || m.bounds.min[i] > m.bounds.max[i])
+            if (!isfinite(bounds->min[i]) || !isfinite(bounds->max[i]) || bounds->min[i] > bounds->max[i])
                 return false;
     return true;
 }
@@ -189,7 +190,8 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
             }
             if (!valid(m, *mesh, tex) || !scene::matrix_invertible(mat))
                 return graphics::detail::render_fail(error, "invalid mesh component");
-            if (m.has_bounds && !renderer3d::frustum_visible(frustum, m.bounds, mat.values)) {
+            const auto *bounds = m.has_bounds ? &m.bounds : mesh->has_bounds ? &mesh->bounds : nullptr;
+            if (bounds && !renderer3d::frustum_visible(frustum, *bounds, mat.values)) {
                 ++r->stats.culled;
                 continue;
             }

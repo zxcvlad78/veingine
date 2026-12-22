@@ -23,6 +23,46 @@ bool bounds_create(Bounds3D *out, const Vertex3D *v, size_t count) {
     *out = b;
     return true;
 }
+// Products of binary32 inputs are exact in binary64. For each interval
+// sum, two-sum detects the sign of discarded rounding error; expand only
+// when rounded inward. This avoids rejecting ordinary exactly representable boxes.
+static double directed_add(double a, double b, bool upper) {
+    const double sum = a + b;
+    const double rounded_b = sum - a;
+    const double error = (a - (sum - rounded_b)) + (b - rounded_b);
+    if (upper ? error > 0 : error < 0)
+        return nextafter(sum, upper ? INFINITY : -INFINITY);
+    return sum;
+}
+bool bounds_transform(Bounds3D *out, const Bounds3D &bounds, const float m[16]) {
+    if (!out || !m || m[3] != 0 || m[7] != 0 || m[11] != 0 || m[15] != 1)
+        return false;
+    for (unsigned i = 0; i < 16; ++i)
+        if (!isfinite(m[i]))
+            return false;
+    for (unsigned i = 0; i < 3; ++i)
+        if (!isfinite(bounds.min[i]) || !isfinite(bounds.max[i]) || bounds.min[i] > bounds.max[i])
+            return false;
+    Bounds3D result{};
+    for (unsigned row = 0; row < 3; ++row) {
+        double lo = m[12 + row], hi = lo;
+        for (unsigned axis = 0; axis < 3; ++axis) {
+            const double scale = m[axis * 4 + row];
+            lo = directed_add(lo, scale * (scale >= 0 ? bounds.min[axis] : bounds.max[axis]), false);
+            hi = directed_add(hi, scale * (scale >= 0 ? bounds.max[axis] : bounds.min[axis]), true);
+        }
+        if (!isfinite(lo) || !isfinite(hi) || lo < -FLT_MAX || hi > FLT_MAX || lo > hi)
+            return false;
+        result.min[row] = float(lo);
+        result.max[row] = float(hi);
+        if (result.min[row] > lo)
+            result.min[row] = nextafterf(result.min[row], -INFINITY);
+        if (result.max[row] < hi)
+            result.max[row] = nextafterf(result.max[row], INFINITY);
+    }
+    *out = result;
+    return true;
+}
 bool frustum_create(Frustum *out, const float m[16]) {
     if (!out || !m)
         return false;

@@ -2,12 +2,19 @@
 #include "veingine/graphics/types.hpp"
 namespace veingine::renderer3d {
 enum class Primitive { triangles, lines, points };
+// Axis-aligned local bounds, containing every animation frame of a mesh.
+struct Bounds3D {
+    float min[3], max[3];
+};
 struct Mesh3D {
     uint32_t vao{}, vertices{}, indices{}, instances{};
     int vertex_count{}, index_count{}, instance_count{};
     unsigned frames{1}, frame_a{}, frame_b{};
-    bool layout_valid{}, textured{};
+    bool layout_valid{}, textured{}, has_bounds{};
     size_t capacity{}, index_capacity{}, instance_capacity{};
+    // Native asset loaders publish validated local bounds. Direct uploads
+    // invalidate this cached value instead of rescanning streaming data.
+    Bounds3D bounds{};
 };
 struct Vertex3D {
     float position[3], color[3], normal[3];

@@ -9,10 +9,10 @@
 namespace veingine::editor {
 namespace {
 struct Options {
-    const char *themes{}, *theme{}, *asset_root{}, *project{}, *font{}, *capture{};
+    const char *themes{}, *theme{}, *asset_root{}, *project{}, *schema{}, *font{}, *capture{};
     bool demo{}, smoke{};
     int width = 1280, height = 800;
-    uint32_t max_objects = default_object_limit, history = default_history_limit;
+    uint32_t max_objects = default_object_limit, history = default_history_limit, max_assets = 1024, asset_depth = 32;
 };
 bool parse(int argc, char **argv, Options *out) {
     for (int i = 1; i < argc; ++i) {
@@ -23,6 +23,8 @@ bool parse(int argc, char **argv, Options *out) {
             out->smoke = true;
         else if (!strcmp(arg, "--project") && i + 1 < argc)
             out->project = argv[++i];
+        else if (!strcmp(arg, "--schema") && i + 1 < argc)
+            out->schema = argv[++i];
         else if (!strcmp(arg, "--asset-root") && i + 1 < argc)
             out->asset_root = argv[++i];
         else if (!strcmp(arg, "--themes") && i + 1 < argc)
@@ -43,6 +45,12 @@ bool parse(int argc, char **argv, Options *out) {
             if (!parse_u64(argv[++i], &n) || n > 4096)
                 return false;
             out->history = uint32_t(n);
+        } else if ((!strcmp(arg, "--max-assets") || !strcmp(arg, "--asset-depth")) && i + 1 < argc) {
+            uint64_t n{};
+            const bool depth = !strcmp(arg, "--asset-depth");
+            if (!parse_u64(argv[++i], &n) || !n || n > (depth ? 128u : 4096u))
+                return false;
+            (depth ? out->asset_depth : out->max_assets) = uint32_t(n);
         } else if (!strcmp(arg, "--size") && i + 2 < argc) {
             uint64_t w{}, h{};
             if (!parse_u64(argv[++i], &w) || !parse_u64(argv[++i], &h) || w < 960 || h < 580 || w > 3840 ||
@@ -66,9 +74,9 @@ int main(int argc, char **argv) {
     namespace ug = veingine::ui_gl;
     Options opt{};
     if (!parse(argc, argv, &opt)) {
-        fprintf(stderr, "Usage: veingine_editor [--demo|--project FILE] [--asset-root DIR] [--themes DIR] "
+        fprintf(stderr, "Usage: veingine_editor [--demo|--project FILE] [--schema FILE] [--asset-root DIR] [--themes DIR] "
                         "[--theme NAME|FILE] [--font FILE] [--size W H] [--max-objects N] [--history N] "
-                        "[--smoke] [--capture BMP]\n");
+                        "[--max-assets N] [--asset-depth N] [--smoke] [--capture BMP]\n");
         return 2;
     }
     auto *a = static_cast<App *>(calloc(1, sizeof(App)));
@@ -77,13 +85,34 @@ int main(int argc, char **argv) {
     a->running = true;
     a->max_objects = opt.max_objects;
     a->history = opt.history;
+    a->active_tool = ActionKind::gizmo_translate;
+    a->max_assets = opt.max_assets;
+    a->asset_depth = opt.asset_depth;
     const char *base = SDL_GetBasePath();
-    char themes[PATH_MAX], assets[PATH_MAX], sample[PATH_MAX], temp_path[PATH_MAX]{},
+    char themes[PATH_MAX], assets[PATH_MAX], sample[PATH_MAX], sample_schema[PATH_MAX], temp_path[PATH_MAX]{},
         temp_dir[] = "/tmp/veingine-editor-XXXXXX";
     if (!base || !join(themes, sizeof(themes), base, "themes") ||
         !join(assets, sizeof(assets), base, "assets") ||
         !join(sample, sizeof(sample), opt.asset_root ? opt.asset_root : assets, "sample.vein") ||
+        !join(sample_schema, sizeof(sample_schema), assets, "project.schema") ||
         !catalog(*a, opt.themes ? opt.themes : themes, opt.theme) || !build_font(*a, opt.font)) {
+        cleanup(*a);
+        free(a);
+        return 1;
+    }
+    char project_error[256]{};
+    const char *schema_path = opt.schema ? opt.schema : (opt.demo || opt.smoke ? sample_schema : nullptr);
+    if (schema_path && !(a->schemas = veingine::schema::schema_file_load(schema_path, project_error, sizeof(project_error)))) {
+        fprintf(stderr, "Project schema: %s\n", project_error);
+        cleanup(*a);
+        free(a);
+        return 1;
+    }
+    a->asset_root = opt.asset_root ? opt.asset_root : assets;
+    a->assets = veingine::assets::asset_catalog_create(a->asset_root, a->max_assets, a->asset_depth, entry_capacity,
+                                     project_error, sizeof(project_error));
+    if (!a->assets) {
+        fprintf(stderr, "Asset catalog: %s\n", project_error);
         cleanup(*a);
         free(a);
         return 1;
@@ -105,14 +134,14 @@ int main(int argc, char **argv) {
     a->atlas.font.texture = a->font_texture.id;
     u::ui_font_release_pixels(&a->atlas);
     if (ok) {
-        a->doc = document_create(a->max_objects, a->history, 2, 3, 4);
+        a->doc = create_document(*a);
         a->viewport = viewport_create(opt.asset_root ? opt.asset_root : assets, a->max_objects, &error);
         ok = a->doc && a->viewport;
     }
     bool temp_created = false;
     const char *load = opt.project ? opt.project : (opt.demo || opt.smoke ? sample : nullptr);
     if (ok && load)
-        ok = document_load(a->doc, load);
+        ok = veingine::level::document_load(a->doc, load);
     if (ok)
         ok = viewport_bind(a->viewport, a->doc, &error) && switch_theme(*a, a->theme_index);
     if (ok && opt.project)
@@ -130,14 +159,14 @@ int main(int argc, char **argv) {
         free(a);
         return 1;
     }
-    a->saved_revision = document_revision(a->doc);
+    a->saved_revision = veingine::level::document_revision(a->doc);
     message(*a, "Ready • Ctrl+S Save   Ctrl+O Open");
-    uint32_t initial_count = document_count(a->doc);
-    Object first{};
+    uint32_t initial_count = veingine::level::document_count(a->doc);
+    veingine::level::Object first{};
     if (initial_count)
-        document_object_at(a->doc, 0, &first);
+        veingine::level::document_object_at(a->doc, 0, &first);
     float mx = 0, my = 0;
-    bool down = false;
+    bool down = false, gizmo_press = false;
     uint8_t drag = 0;
     bool success = false;
     int frame = 0;
@@ -167,15 +196,17 @@ int main(int argc, char **argv) {
             Action click{};
             if (!editor_ui_input(a->ui, event, &click))
                 return false;
-            const bool menu_before = a->theme_menu;
+            const bool theme_before = a->theme_menu, asset_before = a->asset_menu;
             act(*a, click, event, error);
-            return (click.kind == ActionKind::none && event.wheel_y == 0 && menu_before == a->theme_menu) ||
+            return (click.kind == ActionKind::none && event.wheel_y == 0 && theme_before == a->theme_menu && asset_before == a->asset_menu) ||
                    refresh();
         };
         if (opt.smoke && frame == 0 && !smoke_input_events(*a)) {
             ok = false;
             break;
         }
+        auto local_x = [&](float x) { return (x - a->last_view.x) * a->last_pixel_w / a->last_view.width; };
+        auto local_y = [&](float y) { return (y - a->last_view.y) * a->last_pixel_h / a->last_view.height; };
         SDL_Event ev{};
         bool close_seen = false;
         while (ok && a->running && SDL_PollEvent(&ev)) {
@@ -183,6 +214,8 @@ int main(int argc, char **argv) {
                 if (close_seen)
                     continue;
                 close_seen = true;
+                if (viewport_gizmo_active(a->viewport))
+                    viewport_gizmo_end(a->viewport, a->doc, false);
                 if (dirty(*a) && !a->dirty_close) {
                     a->dirty_close = true;
                     message(*a, "Unsaved changes. Close again to discard.");
@@ -191,7 +224,9 @@ int main(int argc, char **argv) {
             } else if (ev.type == SDL_EVENT_MOUSE_MOTION) {
                 mx = ev.motion.x;
                 my = ev.motion.y;
-                if (drag == SDL_BUTTON_RIGHT)
+                if (gizmo_press && viewport_gizmo_active(a->viewport) && a->has_layout)
+                    viewport_gizmo_move(a->viewport, a->doc, local_x(mx), local_y(my));
+                else if (drag == SDL_BUTTON_RIGHT)
                     viewport_orbit(a->viewport, ev.motion.xrel, ev.motion.yrel);
                 else if (drag == SDL_BUTTON_MIDDLE && a->has_layout && a->last_view.width > 0 &&
                          a->last_view.height > 0)
@@ -201,19 +236,43 @@ int main(int argc, char **argv) {
                 mx = ev.button.x;
                 my = ev.button.y;
                 if (ev.button.button == SDL_BUTTON_LEFT) {
+                    if (!a->theme_menu && !a->asset_menu && a->has_layout && a->selected &&
+                        inside(a->last_view, mx, my) &&
+                        viewport_gizmo_begin(a->viewport, a->doc, a->selected, local_x(mx), local_y(my))) {
+                        close_field(*a);
+                        gizmo_press = true;
+                        down = false;
+                        drag = 0;
+                        continue;
+                    }
                     down = true;
                     u::UiInput edge{};
                     edge.mouse = {mx, my};
                     edge.left_down = true;
                     edge.left_pressed = true;
                     ok = dispatch(edge);
-                } else if (a->has_layout && !a->theme_menu && inside(a->last_view, mx, my) &&
+                } else if (a->has_layout && !a->theme_menu && !a->asset_menu && !gizmo_press && inside(a->last_view, mx, my) &&
                            (ev.button.button == SDL_BUTTON_RIGHT || ev.button.button == SDL_BUTTON_MIDDLE))
                     drag = ev.button.button;
             } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_UP) {
                 mx = ev.button.x;
                 my = ev.button.y;
                 if (ev.button.button == SDL_BUTTON_LEFT) {
+                    if (gizmo_press) {
+                        gizmo_press = false;
+                        down = false;
+                        if (viewport_gizmo_active(a->viewport)) {
+                            const bool moved = a->has_layout &&
+                                viewport_gizmo_move(a->viewport, a->doc, local_x(mx), local_y(my));
+                            const bool committed = viewport_gizmo_end(a->viewport, a->doc, moved);
+                            message(*a, moved && committed ? "Transform applied • Ctrl+Z to undo" : "Transform canceled");
+                            a->pending = ActionKind::none;
+                            a->dirty_close = false;
+                        }
+                        if (layout_ready)
+                            ok = refresh();
+                        continue;
+                    }
                     u::UiInput edge{};
                     edge.mouse = {mx, my};
                     edge.left_released = down;
@@ -226,7 +285,7 @@ int main(int argc, char **argv) {
                 mx = ev.wheel.mouse_x;
                 my = ev.wheel.mouse_y;
                 const float wheel = ev.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -ev.wheel.y : ev.wheel.y;
-                if (a->has_layout && !a->theme_menu && inside(a->last_view, mx, my))
+                if (a->has_layout && !a->theme_menu && !a->asset_menu && !gizmo_press && inside(a->last_view, mx, my))
                     viewport_zoom(a->viewport, wheel);
                 else {
                     u::UiInput scroll{};
@@ -243,7 +302,10 @@ int main(int argc, char **argv) {
                     ok = refresh();
             } else if (ev.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
                 down = false;
+                gizmo_press = false;
                 drag = 0;
+                if (viewport_gizmo_active(a->viewport))
+                    viewport_gizmo_end(a->viewport, a->doc, false);
                 // Clear the active UI node without synthesizing a click.
                 u::UiInput cancel{};
                 cancel.mouse = {mx, my};
@@ -254,6 +316,9 @@ int main(int argc, char **argv) {
                 a->has_layout = false;
                 drag = 0;
                 down = false;
+                gizmo_press = false;
+                if (viewport_gizmo_active(a->viewport))
+                    viewport_gizmo_end(a->viewport, a->doc, false);
                 u::UiInput cancel{};
                 cancel.mouse = {mx, my};
                 if (layout_ready)
@@ -327,13 +392,14 @@ int main(int argc, char **argv) {
             ok = false;
             break;
         }
-        if (opt.smoke && frame >= 20 && viewport_stats(a->viewport).meshes > 0) {
+        if (opt.smoke && frame >= 43 && viewport_stats(a->viewport).meshes == initial_count &&
+            !viewport_stats(a->viewport).loading && !viewport_stats(a->viewport).failed) {
             ok = snapshot(pw, ph, opt.capture, error);
             success = ok;
             printf("Editor smoke: %u authored entities, %u mesh instances, theme=%s, inspector "
-                   "name/transform, undo/redo/save/load "
+                   "schema properties, components, duplicate, undo/redo/save/load "
                    "verified\n",
-                   document_count(a->doc), viewport_stats(a->viewport).meshes,
+                   veingine::level::document_count(a->doc), viewport_stats(a->viewport).meshes,
                    a->themes[a->theme_index].theme.name);
             break;
         }

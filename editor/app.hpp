@@ -1,5 +1,6 @@
 #pragma once
-#include "document.hpp"
+#include "veingine/level/document.hpp"
+#include "veingine/assets/catalog.hpp"
 #include "editor_ui.hpp"
 #include "theme.hpp"
 #include "veingine/graphics/texture.hpp"
@@ -19,17 +20,22 @@ struct App {
     graphics::Texture font_texture{};
     ui::UiFontAtlas atlas{};
     ui_gl::UiGlRenderer gl_ui{};
-    Document *doc{};
+    veingine::level::Document *doc{};
+    veingine::schema::SchemaFile *schemas{};
+    veingine::assets::AssetCatalog *assets{};
+    const char *asset_root{};
+    uint32_t max_assets{}, asset_depth{};
+    ActionKind active_tool{};
     Viewport *viewport{};
     EditorUi *ui{};
     ThemeEntry themes[theme_limit]{};
     const char *theme_names[theme_limit]{};
     uint32_t theme_count{}, theme_index{}, max_objects{}, history{};
-    ObjectId selected{};
+    veingine::level::ObjectId selected{};
     Field focus{};
     char entry[entry_capacity]{}, original_entry[entry_capacity]{}, path[entry_capacity]{}, status[256]{};
     size_t cursor{};
-    bool all_selected{}, running{true}, dirty_close{}, has_layout{}, theme_menu{};
+    bool all_selected{}, running{true}, dirty_close{}, has_layout{}, theme_menu{}, asset_menu{};
     uint32_t previous_failed{};
     ActionKind pending{};
     uint64_t saved_revision{};
@@ -37,6 +43,7 @@ struct App {
     int last_pixel_w{}, last_pixel_h{};
 };
 
+veingine::level::Document *create_document(const App &);
 void message(App &, const char *);
 bool copy(char *, size_t, const char *);
 bool join(char *, size_t, const char *, const char *);
@@ -57,5 +64,5 @@ bool snapshot(int w, int h, const char *path, graphics::RenderError &);
 void cleanup(App &);
 bool smoke_input_events(App &);
 bool smoke_step(App &, int frame, ui::UiInput *, graphics::RenderError &, uint32_t initial_count,
-                ObjectId first);
+                veingine::level::ObjectId first);
 } // namespace veingine::editor

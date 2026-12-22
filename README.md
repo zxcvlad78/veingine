@@ -25,15 +25,17 @@ A test-enabled aggregate build checks the actual acyclic CMake module graph and 
 | loop / veingine::loop | fixed timestep, bounded catch-up, clock and frame pacing | POSIX clock |
 | jobs / veingine::jobs | persistent bounded worker pool and range dispatch | POSIX threads |
 | schedule / veingine::schedule | ECS fixed/update/render systems, access-aware task batches | ecs, loop, jobs |
-| assets / veingine::assets | async typed custom resources, bounded arenas, cached generational handles and reload | POSIX threads; Linux 5.6+ and procfs for disk |
+| assets / veingine::assets | async typed resources, bounded arenas, cached handles, reload, rooted catalog, CPU mesh format/import and metadata | POSIX threads; Linux 5.6+ and procfs for disk |
 | ecs / veingine::ecs | paged sparse sets, compact archetype SoA, arbitrary-length signatures, generational entities and queries | none |
+| schema / veingine::schema | registered POD component descriptors, typed properties, external project schema parsing | ecs |
 | scene / veingine::scene | ECS local/global transforms and hierarchy | ecs |
+| level / veingine::level | authored ECS level, stable entity IDs, component operations, history, portable level codec and scoped transform preview | scene, schema |
 | ui / veingine::ui | ECS Node tree, layout, interaction and draw primitives, UTF-8/font atlas | ecs, FreeType, no GL |
 | ui_gl / veingine::ui_gl | single-upload GL backend, clipped command batches | ui, graphics |
 | platform / veingine::platform | SDL3 window and GL context | SDL3, OpenGL, GLEW |
 | graphics / veingine::graphics | GLSL, GPU texture and render targets, buffer helpers/readback, native texture assets | OpenGL, GLEW, assets |
 | renderer2d / veingine::renderer2d | ECS camera/sprite systems, batching, blend/clip | scene, graphics |
-| renderer3d / veingine::renderer3d | ECS camera/mesh/light systems, instancing, visibility, material/shadows | scene, graphics |
+| renderer3d / veingine::renderer3d | ECS camera/mesh/light systems, instancing, visibility, GPU mesh finalization, bounds math/culling, material/shadows | scene, graphics |
 | audio / veingine::audio | ECS sources/listeners, bounded mixer and device playback, PCM assets | scene, assets, SDL3 |
 | script / veingine::script | ECS script instances, LuaJIT VM and protected calls, callback assets | schedule, assets, LuaJIT |
 | net / veingine::net | ECS snapshots/codecs, nonblocking sockets and bounded transport | ecs, POSIX sockets |
@@ -62,6 +64,7 @@ Current tested platform: Arch Linux x86_64, SDL3, OpenGL 3.3, GLEW, LuaJIT.
 - [Jobs](docs/jobs.md): bounded worker pool, independent ranges, serial/parallel policy.
 - [AssetServer](docs/assets.md): custom typed loader registration, async I/O and owner finalize, ECS AssetHandle, reload and measured memory/performance. Run `build/examples/assets/veingine_assets_demo`.
 - [ECS](docs/ecs.md): generational entities, hybrid storage, bulk spawn and batch queries.
+- [Schema](docs/schema.md): typed project descriptors; [Level](modules/level/include/veingine/level/document.hpp): reusable ECS-authored level model, codec and history, no dependency on the editor.
 - [ECS UI](docs/ui_tree.md): Bevy-inspired typed components and retained tree. Run `build/examples/ui/veingine_ui_demo`.
 - [UI](docs/ui.md): low-level drawing primitives and GL backend. Diagnostic `build/examples/ui_primitives/veingine_ui_primitives_demo`.
 - [Audio](docs/audio.md): offline PCM/WAV, spatial mixer, device API, benchmark/example.
@@ -96,19 +99,15 @@ arbitrary vertices/clipping and custom shaders.
 
 ## Scene editor
 
-A standalone, ECS-first scene editor lives in [editor/](editor/README.md).
-Adwaita-inspired Light, Dark and High Contrast themes are external data files,
-with an in-app theme selector and custom theme support.
+A standalone, ECS-first level editor lives in [editor/](editor/README.md).
 
 ```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DVEINGINE_GPU_TESTS=ON
 cmake --build build -j2
 ./build/editor/veingine_editor --demo
 ```
 
-Includes hierarchy, editable transform/name/parent/native mesh asset, 3D viewport
-with AABB picking, undo/redo and transactional scene save/load. The editor is
-not an engine module; build with `VEINGINE_EDITOR=OFF` to omit the application.
-See [editor scope and controls](editor/README.md).
+Create entities and children, add/remove arbitrary registered ECS component schemas, edit typed properties, duplicate, inspect the asset catalog and use live Move/Rotate/Scale gizmos. External `--schema FILE` defines project components without rebuilding; `.mesh` and triangulated `.obj` geometry load asynchronously. Generic schema-keyed V2 levels and bounded undo/redo retain authored data. See [editor scope and controls](editor/README.md) and [schema format](docs/schema.md). The editor is a UI client of `veingine::schema`, `veingine::level`, `veingine::assets` and `veingine::renderer3d`; level editing, serialization, asset catalog and CPU import are engine APIs, available without the editor.
 
 ## Independent example projects
 

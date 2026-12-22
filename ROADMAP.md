@@ -68,7 +68,8 @@
 - [x] Bevy-inspired retained UI: Node и визуальные компоненты в ECS, typed dimensions, flex/grid, hierarchy/visibility/scroll/capture, draw без аллокаций в кадре; реальный GUI demo и GPU/sanitizer regression. CSS parser исключён.
 - [ ] Дополнить ECS UI при необходимости: flex wrap, implicit grid, dirty layout, keyboard focus/accessibility, shaping. Не приписывать текущей реализации полный Taffy.
 - [x] Первый рабочий standalone editor: ECS scene document, stable IDs/parent, имя/Transform/mesh asset, bounded history undo/redo, transactional save/load, hierarchy/inspector/viewport, real mesh AssetServer, AABB picking + selection outline, navigation, external Adwaita Light/Dark/High Contrast themes + custom theme popover. Проверка через реальные GPU и unit tests.
-- [ ] Расширить editor: generic component descriptors/serialization registry для пользовательских ECS типов, asset browser/import pipeline, viewport transform gizmos с одной undo transaction на gesture, multi-select, docking, native dialogs, focus/accessibility. Не делать game logic или UI editor модулем ядра.
+- [x] Schema-driven editor (native descriptors, external project schema, arbitrary POD ECS archetype/sparse components/tags), create child/duplicate/remove/edit + generic V2 codec, compact history, actual typed ECS access; asset browser refresh + triangulated OBJ import; Move/Rotate/Scale gizmos с live subtree preview и одной undo transaction. Реальные SDL/GPU регрессии. По уточнению владельца все операции уровня, schema/codec/preview, catalog/CPU mesh format/import перенесены в assets; GPU finalization и world bounds math — renderer3d; все операции в независимых модулях ядра; редактор только их клиент.
+- [ ] Editor next: native camera/light/material component schemas, model/material/texture import glTF/PBR, multi-select, subtree transactions, drag/drop reparent, schema authoring, numeric vector widgets/checkbox, docking/native dialogs/focus/accessibility/play mode. Project runtime systems and generic script integration with authored ECS schemas (level loader already kernel API). Не добавлять app/game semantics в ядро.
 
 
 ## ECS-first runtime (уточнение владельца)
@@ -95,3 +96,9 @@
 ## Третий полный аудит dd24010 (после editor)
 - [x] Закрыть подтверждённые дефекты owner-thread Lua, callback resource context, clock reentry, sparse filter, RPC live-prefix, graphics finite/file/handle guards, UI input/scroll/UTF-8/GL state, transactional editor New/Open, точность inspector, theme/save file guards, обновление build resources и event handling примеров. Добавлены регрессии, сравнительные измерения и проверка 17 самостоятельных CMake-модулей. См. [отчёт](docs/code-review-2026-12-22-round3.md).
 - [ ] Следующий отдельный этап: реальное масштабное профилирование editor/runtime и dirty-layout/transform propagation; готовить измеряемый benchmark реальных сцен, не менять алгоритмы без baseline. Дальнейшие задачи editor, asset pipeline, network lifecycle и packaging выше остаются открыты.
+
+## Приоритет владельца (22:08)
+
+- Editor: отложить дальнейшие функции до стабилизации ядра, текущие модули и проверенный клиент сохранить.
+- [ ] Реальный 3D dark fantasy RTS в `examples/dark_fantasy_rts` на публичном ECS/AssetServer/renderer/UI/LuaJIT/schedule API. Игровые данные принадлежат example; не засорять ядро правилами RTS. Использовать как интеграционный тест и источник измерений для дальнейшей оптимизации ядра.
+- [ ] Игровой loop, пользовательские приказы, бой, экономика, строительство, развитие героя/вариативные способности, противник, цель матча, визуальная проверка. Не маркировать полный RTS завершённым по одному smoke.

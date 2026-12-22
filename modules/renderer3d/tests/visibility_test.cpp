@@ -19,6 +19,23 @@ int main() {
     CHECK(bounds.max[0] == 4 && bounds.max[1] == 5 && bounds.max[2] == 6);
     CHECK(!bounds_create(&bounds, nullptr, 0));
     const float identity[] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    Bounds3D transformed{};
+    CHECK(bounds_transform(&transformed, bounds, identity));
+    CHECK(transformed.min[0] == -1 && transformed.max[2] == 6);
+    const float affine[]{0, 2, 0, 0, -3, 0, 0, 0, 0, 0, .5f, 0, 10, 20, 30, 1};
+    CHECK(bounds_transform(&transformed, bounds, affine));
+    CHECK(transformed.min[0] == -5 && transformed.max[0] == 16 && transformed.min[1] == 18 &&
+          transformed.max[1] == 28 && transformed.min[2] == 28.5f && transformed.max[2] == 33);
+    const Bounds3D point{{1, 0, 0}, {1, 0, 0}};
+    const float fractional[]{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1e-8f, 0, 0, 1};
+    CHECK(bounds_transform(&transformed, point, fractional));
+    CHECK(transformed.min[0] == 1 && transformed.max[0] == nextafterf(1, INFINITY));
+    const float invalid_affine[]{1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    CHECK(!bounds_transform(&transformed, point, invalid_affine));
+    CHECK(transformed.max[0] == nextafterf(1, INFINITY));
+    const float overflow[]{FLT_MAX, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, FLT_MAX, 0, 0, 1};
+    CHECK(!bounds_transform(&transformed, point, overflow));
+    CHECK(transformed.max[0] == nextafterf(1, INFINITY));
     Frustum f{};
     CHECK(frustum_create(&f, identity));
     const Bounds3D unit{{-.1f, -.2f, -.3f}, {.1f, .2f, .3f}};
