@@ -1,12 +1,11 @@
-#include "veingine/ecs/world.hpp"
-#include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/component.hpp"
+#include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/query.hpp"
+#include "veingine/ecs/world.hpp"
 #include <stdlib.h>
 #include <string.h>
 
 namespace veingine::ecs {
-
 
 static constexpr uint32_t none = UINT32_MAX;
 // 4 KiB sparse index pages; only touched pages are committed.
@@ -228,8 +227,9 @@ static void release_table(Table &t) {
 void ecs_destroy(EcsWorld *w) {
     if (!w)
         return;
-    for (uint32_t i = 0; i < w->table_count; ++i)
-        release_table(w->tables[i]);
+    if (w->tables)
+        for (uint32_t i = 0; i < w->table_count; ++i)
+            release_table(w->tables[i]);
     for (uint32_t i = 0; i < w->component_count; ++i) {
         auto &component = w->components[i];
         for (uint32_t j = 0; j < component.requirement_count; ++j)
@@ -256,9 +256,15 @@ void ecs_destroy(EcsWorld *w) {
 }
 
 bool ecs_component_desc(const EcsWorld *w, EcsComponent id, EcsComponentDesc *out) {
-    if (!w || !out || id>=w->component_count) return false;
-    *out=w->components[id].desc;
+    if (!w || !out || id >= w->component_count)
+        return false;
+    *out = w->components[id].desc;
     return true;
+}
+bool ecs_component_matches(const EcsWorld *w, EcsComponent id, EcsComponentDesc expected) {
+    EcsComponentDesc actual{};
+    return ecs_component_desc(w, id, &actual) && actual.size == expected.size &&
+           actual.alignment == expected.alignment && actual.storage == expected.storage;
 }
 EcsStatus ecs_register(EcsWorld *w, EcsComponentDesc desc, EcsComponent *out) {
     if (!w || !out || !desc.alignment || (desc.alignment & (desc.alignment - 1)) ||
@@ -397,7 +403,7 @@ static EcsTypes required_table(EcsWorld *w, const Table *existing = nullptr) {
     uint32_t n = existing ? existing->count : 0;
     // Small closure: merge only touched IDs. For wide bundles, a linear scan
     // of the registry avoids quadratic insertion moves.
-    if (uint64_t(w->require_count) * (uint64_t(n) + w->require_count) < w->component_count) {
+    if (w->require_count && uint64_t(n) + w->require_count <= (w->component_count - 1) / w->require_count) {
         if (n)
             memcpy(w->scratch, existing->ids, size_t(n) * sizeof(EcsComponent));
         for (uint32_t i = 0; i < w->require_count; ++i) {
@@ -546,8 +552,8 @@ static EcsStatus resize_pool(Component &c, uint32_t capacity) {
 
 // Prepare sparse storage without publishing membership. Any successful capacity
 // change invalidates borrowed columns even if a later preflight operation fails.
-static EcsStatus prepare_sparse(EcsWorld *w, EcsComponent type, uint32_t capacity,
-                                EcsEntity entity, uint32_t spawn_count, bool &changed) {
+static EcsStatus prepare_sparse(EcsWorld *w, EcsComponent type, uint32_t capacity, EcsEntity entity,
+                                uint32_t spawn_count, bool &changed) {
     auto &c = w->components[type];
     auto &p = c.sparse;
     if (capacity > p.dense.capacity) {
@@ -882,6 +888,32 @@ EcsStatus ecs_despawn(EcsWorld *w, EcsEntity e) {
     return ECS_OK;
 }
 
+// The destination is preflighted and differs from the source. Stream the two
+// sorted signatures once for both ordinary edits and required bundles.
+static void move_table_row(EcsWorld *w, EcsEntity e, uint32_t dest_index, const void *initial,
+                           bool requirements) {
+    auto &l = w->locations[e.index];
+    auto &source = w->tables[l.table];
+    auto &dest = w->tables[dest_index];
+    const uint32_t row = dest.dense.count++;
+    dest.dense.entities[row] = e;
+    for (uint32_t i = 0, j = 0; i < dest.count; ++i) {
+        const auto id = dest.ids[i];
+        auto &c = w->components[id];
+        while (j < source.count && source.ids[j] < id)
+            ++j;
+        if (j < source.count && source.ids[j] == id)
+            copy_row(dest.columns[i], row, source.columns[j++], l.row, c.stride);
+        else {
+            initialize_row(dest.columns[i], c, row, requirements ? required_value(w, id) : initial);
+            c.used = true;
+        }
+    }
+    erase_table_row(w, source, l.row);
+    l.table = dest_index;
+    l.row = row;
+}
+
 static EcsStatus migrate(EcsWorld *w, EcsEntity e, EcsComponent type, bool adding, const void *initial) {
     auto &l = w->locations[e.index];
     auto &source = w->tables[l.table];
@@ -904,22 +936,7 @@ static EcsStatus migrate(EcsWorld *w, EcsEntity e, EcsComponent type, bool addin
     EcsStatus status = ensure_table(w, types, 1, 0, &dest_index, &changed);
     if (status != ECS_OK)
         return status;
-    auto &dest = w->tables[dest_index];
-    uint32_t row = dest.dense.count++;
-    dest.dense.entities[row] = e;
-    for (uint32_t i = 0, j = 0; i < dest.count; ++i) {
-        auto id = dest.ids[i];
-        if (adding && id == type)
-            initialize_row(dest.columns[i], w->components[id], row, initial);
-        else {
-            while (source.ids[j] < id)
-                ++j;
-            copy_row(dest.columns[i], row, source.columns[j++], l.row, w->components[id].stride);
-        }
-    }
-    erase_table_row(w, source, l.row);
-    l.table = dest_index;
-    l.row = row;
+    move_table_row(w, e, dest_index, initial, false);
     ++w->version;
     return ECS_OK;
 }
@@ -949,23 +966,8 @@ static EcsStatus add_required(EcsWorld *w, EcsEntity e, EcsComponent type, const
             ++w->version;
         return status;
     }
-    if (dest_index != l.table) {
-        auto &dest = w->tables[dest_index];
-        const uint32_t row = dest.dense.count++;
-        dest.dense.entities[row] = e;
-        for (uint32_t i = 0, j = 0; i < dest.count; ++i) {
-            const auto id = dest.ids[i];
-            auto &c = w->components[id];
-            if (j < source.count && source.ids[j] == id)
-                copy_row(dest.columns[i], row, source.columns[j++], l.row, c.stride);
-            else
-                initialize_row(dest.columns[i], c, row, required_value(w, id));
-            c.used = true;
-        }
-        erase_table_row(w, source, l.row);
-        l.table = dest_index;
-        l.row = row;
-    }
+    if (dest_index != l.table)
+        move_table_row(w, e, dest_index, nullptr, true);
     for (uint32_t i = 0; i < n; ++i) {
         const auto edge = w->require_queue[i];
         if (w->components[edge.type].desc.storage == ECS_SPARSE && !ecs_has(w, e, edge.type))
@@ -984,12 +986,8 @@ EcsStatus ecs_add(EcsWorld *w, EcsEntity e, EcsComponent component, const void *
     auto &c = w->components[component];
     if (c.requirement_count)
         return add_required(w, e, component, initial);
-    if (c.desc.storage == ECS_ARCHETYPE) {
-        auto status = migrate(w, e, component, true, initial);
-        if (status == ECS_OK)
-            c.used = true;
-        return status;
-    }
+    if (c.desc.storage == ECS_ARCHETYPE)
+        return migrate(w, e, component, true, initial);
     bool changed{};
     auto status = prepare_sparse(w, component, c.sparse.dense.count + 1, e, 0, changed);
     if (status == ECS_OK)

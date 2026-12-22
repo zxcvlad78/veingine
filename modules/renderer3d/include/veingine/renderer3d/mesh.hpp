@@ -27,8 +27,10 @@ bool mesh_upload_textured(Mesh3D *, const TexturedVertex3D *, size_t vertex_coun
                           const uint32_t *indices, size_t index_count, graphics::BufferUsage,
                           graphics::RenderError *);
 bool mesh_select_frames(Mesh3D *, unsigned first, unsigned next, graphics::RenderError *);
+// Low-level draw requires a current GL context/program. Unready mesh or invalid primitive is a no-op.
 void mesh_draw(const Mesh3D &, Primitive);
 bool mesh_upload_instances(Mesh3D *, const Instance3D *, size_t count, graphics::BufferUsage,
                            graphics::RenderError *);
+// Same contract; no-op without uploaded instances.
 void mesh_draw_instances(const Mesh3D &, Primitive);
 } // namespace veingine::renderer3d

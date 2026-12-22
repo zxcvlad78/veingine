@@ -6,8 +6,6 @@ struct UiStyle {
     UiColor panel, normal, hover, active, border, text, accent;
     float padding, border_width, spacing;
 };
-// Optional explicit starting palette; clients can replace every value.
-UiStyle ui_style_dark();
 struct UiConfig {
     uint32_t max_vertices, max_commands, max_depth;
     UiTexture white_texture; // caller supplies a white RGBA texture

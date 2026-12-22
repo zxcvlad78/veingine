@@ -17,6 +17,8 @@ struct ScriptStats {
     uint32_t invoked, skipped;
     size_t allocated_bytes;
 };
+// World, VM and server must outlive the system; callback_type must be
+// registered with callback_asset_loader for this VM.
 ScriptSystem *script_system_create(ecs::EcsWorld *, ecs::EcsComponent instance, script::ScriptVm *,
                                    uint32_t max_instances, const assets::AssetServer *,
                                    assets::AssetTypeId callback_type);

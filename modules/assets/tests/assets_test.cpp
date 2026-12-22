@@ -110,22 +110,34 @@ static void write_file(const char *path, uint8_t byte, bool empty = false) {
 static void lifecycle() {
     char dir[] = "/tmp/vein-assets-XXXXXX";
     check(mkdtemp(dir), "fixture dir");
-    char path[512], symlink_path[512], fifo[512];
+    char path[512], symlink_path[512], symlink_dir[512], fifo[512];
     snprintf(path, sizeof(path), "%s/asset", dir);
     snprintf(symlink_path, sizeof(symlink_path), "%s/escape", dir);
+    snprintf(symlink_dir, sizeof(symlink_dir), "%s/escape-dir", dir);
     snprintf(fifo, sizeof(fifo), "%s/fifo", dir);
     write_file(path, 7);
-    check(symlink("/etc/passwd", symlink_path) == 0 && mkfifo(fifo, 0600) == 0, "fixture special files");
+    check(symlink("/etc/passwd", symlink_path) == 0 && symlink("/etc", symlink_dir) == 0 &&
+              mkfifo(fifo, 0600) == 0,
+          "fixture special files");
     Context c{};
     c.owner = pthread_self();
     auto *s = asset_server_create(config(dir));
     auto *other = asset_server_create(config());
     check(s && other, "servers");
-    AssetTypeId type{}, raw{}, foreign{};
-    check(asset_register(s, {decode, finalize, destroy, &c}, &type) == ASSET_OK &&
-              asset_register(s, {decode, nullptr, nullptr, &c}, &raw) == ASSET_OK &&
-              asset_register(other, {decode, finalize, destroy, &c}, &foreign) == ASSET_OK,
+    AssetTypeId type{}, raw{}, foreign{}, untagged{};
+    static const unsigned char resident_tag{}, decoded_tag{};
+    check(asset_register(s, {decode, finalize, destroy, &c, &resident_tag}, &type) == ASSET_OK &&
+              asset_register(s, {decode, nullptr, nullptr, &c, &decoded_tag}, &raw) == ASSET_OK &&
+              asset_register(other, {decode, finalize, destroy, &c, &resident_tag}, &foreign) == ASSET_OK &&
+              asset_register(s, {decode, nullptr, nullptr, &c}, &untagged) == ASSET_OK,
           "custom loaders");
+    check(asset_type_valid(s, type) && asset_type_valid(s, untagged) && !asset_type_valid(s, foreign) &&
+              !asset_type_valid(s, {type.owner, UINT32_MAX}) && asset_type_matches(s, type, &resident_tag) &&
+              asset_type_matches(s, raw, &decoded_tag) && !asset_type_matches(s, type, &decoded_tag) &&
+              !asset_type_matches(s, untagged, nullptr) && !asset_type_matches(s, untagged, &resident_tag) &&
+              !asset_type_matches(s, foreign, &resident_tag) &&
+              asset_type_matches(other, foreign, &resident_tag),
+          "owner-local native schema declarations");
     AssetHandle a{}, alias{}, variant{}, mem{}, cpu{}, invalid{};
     __atomic_store_n(&c.gate, true, __ATOMIC_RELEASE);
     const uint8_t local = 8;
@@ -185,36 +197,40 @@ static void lifecycle() {
     check(asset_release(s, alias) == ASSET_OK && info(s, a).references == 1 &&
               asset_release(s, a) == ASSET_OK && asset_release(s, a) == ASSET_STALE && !asset_get(s, a, type),
           "release/stale");
-    AssetHandle sy{}, fi{};
+    AssetHandle sy{}, syd{}, fi{};
     check(asset_request(s, type, "escape", 0, &sy) == ASSET_OK &&
+              asset_request(s, type, "escape-dir/passwd", 0, &syd) == ASSET_OK &&
               asset_request(s, type, "fifo", 0, &fi) == ASSET_OK,
           "special file request");
     drain(s);
     check(info(s, sy).state == ASSET_FAILED && info(s, sy).error.status == ASSET_IO &&
+              info(s, syd).state == ASSET_FAILED && info(s, syd).error.status == ASSET_IO &&
               info(s, fi).state == ASSET_FAILED && info(s, fi).error.status == ASSET_IO,
-          "escape/FIFO rejected");
-    check(asset_release(s, sy) == ASSET_OK && asset_release(s, fi) == ASSET_OK &&
-              asset_release(s, mem) == ASSET_OK && asset_release(s, cpu) == ASSET_OK &&
-              asset_release(s, variant) == ASSET_OK && asset_stats(s).payload_bytes == 0 &&
-              asset_stats(s).entries == 0,
+          "final/intermediate symlink and FIFO rejected");
+    check(asset_release(s, sy) == ASSET_OK && asset_release(s, syd) == ASSET_OK &&
+              asset_release(s, fi) == ASSET_OK && asset_release(s, mem) == ASSET_OK &&
+              asset_release(s, cpu) == ASSET_OK && asset_release(s, variant) == ASSET_OK &&
+              asset_stats(s).payload_bytes == 0 && asset_stats(s).entries == 0,
           "all lifetime bytes reclaimed");
 
     // Releasing pending jobs never publishes/finalizes; retaining via key before
-    // completion safely revives the same handle. Recycled slots have new generation.
+    // completion reuses work, never the released handle's generation.
     __atomic_store_n(&c.gate, true, __ATOMIC_RELEASE);
     AssetHandle canceled{}, revived{}, revived_alias{};
     check(asset_request_memory(s, type, "cancel", 0, &local, 1, &canceled) == ASSET_OK &&
               asset_request_memory(s, type, "revive", 0, &local, 1, &revived) == ASSET_OK &&
               asset_release(s, canceled) == ASSET_OK && asset_release(s, revived) == ASSET_OK &&
               asset_request_memory(s, type, "revive", 0, nullptr, 0, &revived_alias) == ASSET_OK &&
-              same(revived, revived_alias) && asset_retain(s, canceled) == ASSET_STALE,
+              revived.slot == revived_alias.slot && !same(revived, revived_alias) &&
+              asset_retain(s, revived) == ASSET_STALE && asset_release(s, revived) == ASSET_STALE &&
+              asset_retain(s, canceled) == ASSET_STALE,
           "cancel/revive");
     const auto f_before = c.finalizes;
     __atomic_store_n(&c.gate, false, __ATOMIC_RELEASE);
     drain(s);
     check(c.finalizes == f_before + 1 && asset_get(s, canceled, type) == nullptr &&
-              value(s, revived_alias, type) == 8,
-          "cancel skips owner finalize");
+              value(s, revived_alias, type) == 8 && asset_get(s, revived, type) == nullptr,
+          "cancel skips owner finalize; earlier handle remains stale");
     check(asset_release(s, revived_alias) == ASSET_OK && asset_stats(s).payload_bytes == 0,
           "revived release");
     // Repeated churn exercises open-address deletion and generation reuse.
@@ -236,8 +252,35 @@ static void lifecycle() {
     }
     asset_server_destroy(other);
     asset_server_destroy(s);
-    check(unlink(path) == 0 && unlink(symlink_path) == 0 && unlink(fifo) == 0 && rmdir(dir) == 0,
+    check(unlink(path) == 0 && unlink(symlink_path) == 0 && unlink(symlink_dir) == 0 && unlink(fifo) == 0 &&
+              rmdir(dir) == 0,
           "fixtures cleanup");
+}
+static void pinned_root() {
+    // The path string is not a security anchor. Replacing the directory named
+    // by the original config after creation must not redirect reads.
+    char root[] = "/tmp/vein-assets-root-XXXXXX";
+    check(mkdtemp(root), "root fixture");
+    char moved[512], before[512], original[512], replacement[512];
+    snprintf(moved, sizeof(moved), "%s-moved", root);
+    snprintf(before, sizeof(before), "%s/input", root);
+    snprintf(original, sizeof(original), "%s-moved/input", root);
+    snprintf(replacement, sizeof(replacement), "%s/input", root);
+    write_file(before, 42);
+    Context c{};
+    c.owner = pthread_self();
+    auto *s = asset_server_create(config(root));
+    AssetTypeId type{};
+    check(s && asset_register(s, {decode, finalize, destroy, &c}, &type) == ASSET_OK, "pinned root server");
+    check(rename(root, moved) == 0 && mkdir(root, 0700) == 0, "replace root path");
+    write_file(replacement, 52);
+    AssetHandle h{};
+    check(asset_request(s, type, "input", 0, &h) == ASSET_OK, "request pinned root");
+    drain(s);
+    check(value(s, h, type) == 42 && asset_release(s, h) == ASSET_OK, "root descriptor retained");
+    asset_server_destroy(s);
+    check(unlink(original) == 0 && unlink(replacement) == 0 && rmdir(moved) == 0 && rmdir(root) == 0,
+          "root fixtures cleanup");
 }
 static void canceled_queue() {
     Context c{};
@@ -268,14 +311,15 @@ static void canceled_queue() {
     // FIFO single worker has reached sentinel: both canceled jobs were skipped.
     check(__atomic_load_n(&c.decodes, __ATOMIC_RELAXED) == 2 &&
               asset_request_memory(s, type, "revive", 0, nullptr, 0, &alias) == ASSET_OK &&
-              same(revived, alias),
-          "revive skipped job");
+              revived.slot == alias.slot && !same(revived, alias) && asset_retain(s, revived) == ASSET_STALE,
+          "revive skipped job with new lease generation");
     check(asset_pump(s, 0) == 0 && c.finalizes == 0, "bounded pump zero");
     check(asset_pump(s, 1) == 1 && c.finalizes == 1, "bounded single completion");
     drain(s);
     check(c.decodes == 3 && c.finalizes == 3 && value(s, alias, type) == 17 &&
-              asset_get(s, canceled, type) == nullptr,
-          "revival reused original source; canceled skipped");
+              asset_get(s, canceled, type) == nullptr && asset_get(s, revived, type) == nullptr &&
+              asset_release(s, revived) == ASSET_STALE,
+          "revival reused original source; canceled skipped; old lease stays stale");
     check(asset_release(s, first) == ASSET_OK && asset_release(s, sentinel) == ASSET_OK &&
               asset_release(s, alias) == ASSET_OK && asset_stats(s).payload_bytes == 0,
           "no skipped payload leaks");
@@ -362,6 +406,46 @@ static AssetError integer_decode(const AssetInput &in, AssetArena *arena, void *
     *out = v;
     return {ASSET_OK, 0};
 }
+static AssetError allocate_then_reject(const AssetInput &, AssetArena *arena, void *, void **) {
+    auto *p = asset_allocate(arena, 700, 8);
+    if (!p)
+        return {asset_allocation_status(arena), 0};
+    memset(p, 0, 700);
+    return {ASSET_DECODE, 17};
+}
+static void rejected_decode_reclaims_before_pump() {
+    auto cfg = config();
+    cfg.max_payload_bytes = 1024;
+    cfg.arena_block_bytes = 768;
+    cfg.worker_count = 1;
+    auto *s = asset_server_create(cfg);
+    AssetTypeId rejected{}, valid{};
+    AssetHandle a{}, b{};
+    const uint64_t data = 21;
+    check(s && asset_register(s, {allocate_then_reject, nullptr, nullptr, nullptr}, &rejected) == ASSET_OK &&
+              asset_register(s, {integer_decode, nullptr, nullptr, nullptr}, &valid) == ASSET_OK,
+          "budget rejection setup");
+    check(asset_request_memory(s, rejected, "bad", 0, &data, sizeof(data), &a) == ASSET_OK,
+          "decode failure request");
+    const auto deadline = ns() + UINT64_C(5000000000);
+    // Workers finish source/arena reclamation without owner completion pump.
+    // Before processing the rejected result, only the normalized key remains.
+    while (asset_stats(s).payload_bytes != sizeof("bad") && ns() < deadline)
+        usleep(100);
+    check(asset_stats(s).pending == 1 && asset_stats(s).payload_bytes == sizeof("bad"),
+          "rejected decoder releases unusable staging immediately");
+    check(asset_request_memory(s, valid, "good", 0, &data, sizeof(data), &b) == ASSET_OK,
+          "valid job uses reclaimed capacity");
+    drain(s);
+    check(info(s, a).error.status == ASSET_DECODE && info(s, a).error.detail == 17 &&
+              info(s, b).state == ASSET_READY &&
+              *static_cast<const uint64_t *>(asset_get(s, b, valid)) == data,
+          "reclaimed budget prevents unrelated failure");
+    check(asset_release(s, a) == ASSET_OK && asset_release(s, b) == ASSET_OK &&
+              asset_stats(s).payload_bytes == 0 && asset_pump(s, 100) == 0,
+          "idle cleanup");
+    asset_server_destroy(s);
+}
 static int compare_u64(const void *a, const void *b) {
     const auto x = *static_cast<const uint64_t *>(a), y = *static_cast<const uint64_t *>(b);
     return (x > y) - (x < y);
@@ -426,9 +510,11 @@ int main(int argc, char **argv) {
     }
     check(argc == 1, "arguments");
     lifecycle();
+    pinned_root();
     canceled_queue();
     bad_outputs();
     limits();
+    rejected_decode_reclaims_before_pump();
     puts("AssetServer: real asynchronous file and memory loading, custom types, lifetime, reload, budget, "
          "path and worker tests passed");
 }

@@ -8,6 +8,8 @@ namespace veingine::renderer3d {
 struct MeshAssetSettings {
     graphics::BufferUsage usage;
 };
+// Custom compatible loaders returning Mesh3D may opt in to this native type tag.
+const void *mesh_asset_type_tag();
 assets::AssetLoader mesh_asset_loader(MeshAssetSettings *);
 size_t mesh_asset_size(size_t vertex_count_per_frame, unsigned frames, size_t index_count, bool textured);
 bool mesh_asset_encode(void *output, size_t capacity, const void *vertices, size_t vertex_count_per_frame,

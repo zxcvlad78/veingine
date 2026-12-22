@@ -17,7 +17,7 @@ own namespaces.
 2. Pump `rpc_poll` with monotonic milliseconds instead of directly polling
    that session. Connected events expose the peer handle needed by `rpc_call`.
    Non-RPC channels and session lifecycle events are forwarded unchanged
-   (client peer IDs use an RPC-local generation).
+   (both server and client peer IDs use their actual non-repeating session generation).
 3. `rpc_call` queues a serialized payload with an application method ID and
    caller-specified timeout. Success returns a unique call ID; backpressure
    accepts nothing and leaves the output ID untouched. The caller may retry

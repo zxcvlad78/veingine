@@ -1,6 +1,7 @@
 #include "internal.hpp"
 #include "veingine/ui/font.hpp"
 #include <math.h>
+#include <string.h>
 
 namespace veingine::ui {
 namespace detail {
@@ -22,8 +23,8 @@ bool append(UiContext *c, const UiVertex *vertices, uint32_t count, UiTexture te
         return fail(c, UI_LIMIT);
     if (!merge)
         c->commands[c->command_count++] = {tex, clip, c->vertex_count, 0};
-    for (uint32_t i = 0; i < count; ++i)
-        c->vertices[c->vertex_count++] = vertices[i];
+    memcpy(c->vertices + c->vertex_count, vertices, size_t(count) * sizeof(UiVertex));
+    c->vertex_count += count;
     c->commands[c->command_count - 1].count += count;
     return true;
 }
@@ -88,7 +89,7 @@ bool ui_image(UiContext *c, UiRect r, UiRect uv, UiTexture texture, UiColor colo
 bool ui_border(UiContext *c, UiRect r, float thickness, UiColor color) {
     if (!detail::active_frame(c))
         return false;
-    if (!detail::rect_valid(r) || !isfinite(thickness) || thickness < 0)
+    if (!detail::rect_valid(r) || !isfinite(thickness) || thickness < 0 || !detail::color_valid(color))
         return detail::fail(c, UI_INVALID);
     float t = fminf(thickness, fminf(r.width, r.height) * .5f);
     if (t <= 0)
@@ -106,12 +107,17 @@ bool ui_text_scaled(UiContext *c, const UiFont &font, UiPoint pos, const char *t
         !isfinite(font.ascent) || !isfinite(scale) || scale <= 0 || !isfinite(pos.x) || !isfinite(pos.y) ||
         !detail::color_valid(color))
         return detail::fail(c, UI_INVALID);
+    const float line = font.line_height * scale;
     float x = pos.x, y = pos.y + font.ascent * scale;
+    if (!isfinite(line) || !isfinite(y))
+        return detail::fail(c, UI_INVALID);
     for (size_t offset = 0; offset < bytes;) {
         uint32_t cp = ui_utf8_next(text, bytes, &offset);
         if (cp == '\n') {
             x = pos.x;
-            y += font.line_height * scale;
+            y += line;
+            if (!isfinite(y))
+                return detail::fail(c, UI_INVALID);
             continue;
         }
         if (cp == '\r')

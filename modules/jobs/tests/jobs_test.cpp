@@ -1,6 +1,7 @@
-#include "veingine/jobs/pool.hpp"
 #include "veingine/jobs/dispatch.hpp"
 #include "veingine/jobs/policy.hpp"
+#include "veingine/jobs/pool.hpp"
+#include <errno.h>
 #include <pthread.h>
 #include <sched.h>
 #include <stdio.h>
@@ -16,6 +17,26 @@ using namespace veingine::jobs;
             abort();                                                                                         \
         }                                                                                                    \
     } while (false)
+
+#if defined(VEINGINE_TEST_WRAP_PTHREAD_CREATE)
+static unsigned fail_create_countdown;
+extern "C" int __real_pthread_create(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
+extern "C" int __wrap_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*fn)(void *),
+                                     void *context) {
+    if (fail_create_countdown && --fail_create_countdown == 0)
+        return EAGAIN;
+    return __real_pthread_create(thread, attr, fn, context);
+}
+static void partial_startup_failure() {
+    JobPool pool{};
+    fail_create_countdown = 2;
+    auto failed = job_pool_open(&pool, {3, 8, 1, 0, 0});
+    CHECK(fail_create_countdown == 0 && failed.status == job_system_error && failed.error == EAGAIN &&
+          !pool.state);
+    CHECK(job_pool_open(&pool, {1, 8, 1, 0, 0}).status == job_ok);
+    CHECK(job_pool_close(&pool).status == job_ok);
+}
+#endif
 
 struct Counts {
     unsigned *cells;
@@ -185,6 +206,29 @@ static void busy_and_concurrency_test() {
     CHECK(job_pool_close(&pool).status == job_ok);
 }
 
+static void *serial_batch_thread(void *opaque) {
+    auto *data = static_cast<Barrier *>(opaque);
+    data->result = job_parallel_for(data->pool, 2, 1, job_serial, barrier_job, data, &data->stats);
+    return nullptr;
+}
+static void busy_serial_test() {
+    JobPool pool{};
+    CHECK(job_pool_open(&pool, {1, 2, 1, 0, 0}).status == job_ok);
+    Barrier barrier{0, 0, &pool, {}, {}};
+    pthread_t caller{};
+    CHECK(pthread_create(&caller, nullptr, serial_batch_thread, &barrier) == 0);
+    for (unsigned attempt = 0; attempt < 4000 && __atomic_load_n(&barrier.entered, __ATOMIC_ACQUIRE) != 1;
+         ++attempt)
+        usleep(1000);
+    CHECK(__atomic_load_n(&barrier.entered, __ATOMIC_ACQUIRE) == 1);
+    CHECK(job_pool_close(&pool).status == job_busy &&
+          job_parallel_for(&pool, 1, 1, job_parallel, barrier_job, &barrier).status == job_busy);
+    __atomic_store_n(&barrier.release, 1u, __ATOMIC_RELEASE);
+    CHECK(pthread_join(caller, nullptr) == 0 && barrier.result.status == job_ok && !barrier.stats.parallel &&
+          barrier.stats.caller_ranges == 1 && barrier.stats.worker_ranges == 0);
+    CHECK(job_pool_close(&pool).status == job_ok);
+}
+
 static uint64_t ns() {
     timespec t{};
     CHECK(clock_gettime(CLOCK_MONOTONIC, &t) == 0);
@@ -266,6 +310,10 @@ int main() {
     nested_test();
     overflow_test();
     busy_and_concurrency_test();
+    busy_serial_test();
+#if defined(VEINGINE_TEST_WRAP_PTHREAD_CREATE)
+    partial_startup_failure();
+#endif
     JobPool pool{};
     CHECK(job_pool_open(&pool, {3, 32, 16, 512, 16384}).status == job_ok);
     benchmark(&pool, 64, 2, "small");

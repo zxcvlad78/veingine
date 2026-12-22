@@ -1,8 +1,9 @@
-#include "veingine/audio/mixer.hpp"
+#include "../benchmark_util.hpp"
 #include "veingine/audio/clip.hpp"
-#include "veingine/audio/voice.hpp"
-#include "veingine/audio/spatial.hpp"
 #include "veingine/audio/device.hpp"
+#include "veingine/audio/mixer.hpp"
+#include "veingine/audio/spatial.hpp"
+#include "veingine/audio/voice.hpp"
 
 #include <SDL3/SDL.h>
 #include <errno.h>
@@ -12,6 +13,7 @@
 #include <string.h>
 
 using namespace veingine::audio;
+namespace example = veingine::examples;
 
 // Standalone diagnostic data, not game assets. A one-second integral-period
 // harmonic tone avoids a discontinuity when looping and needs no source files.
@@ -70,13 +72,12 @@ static bool bench(uint32_t voices) {
     float out[block * 2];
     double times[repetitions]{};
     double checksum = 0;
-    const Uint64 freq = SDL_GetPerformanceFrequency();
     for (uint32_t i = 0; ok && i < warmup + repetitions; ++i) {
-        const Uint64 start = SDL_GetPerformanceCounter();
-        ok = audio_mix(mixer, out, block);
-        const Uint64 end = SDL_GetPerformanceCounter();
-        if (i >= warmup) {
-            times[i - warmup] = (end - start) * 1000000.0 / freq;
+        uint64_t start{}, elapsed{};
+        ok = example::monotonic_ns(&start) && audio_mix(mixer, out, block) &&
+             example::elapsed_ns(start, &elapsed);
+        if (ok && i >= warmup) {
+            times[i - warmup] = elapsed / 1000.0;
             // Consume every block outside timed region and reject silent work.
             for (float sample : out)
                 checksum += fabsf(sample);
@@ -84,7 +85,8 @@ static bool bench(uint32_t voices) {
     }
     if (ok && checksum > 0) {
         qsort(times, repetitions, sizeof(*times), compare_double);
-        const double p50 = times[(repetitions - 1) * 50 / 100], p95 = times[(repetitions - 1) * 95 / 100];
+        const double p50 = times[(repetitions * 50 + 99) / 100 - 1],
+                     p95 = times[(repetitions * 95 + 99) / 100 - 1];
         printf("%3u voices: p50=%8.3f us, p95=%8.3f us, block budget=%8.3f us, checksum=%.3f\n", voices, p50,
                p95, block * 1000000.0 / rate, checksum);
     } else
@@ -93,19 +95,19 @@ static bool bench(uint32_t voices) {
     return ok;
 }
 
-static bool parse_unsigned(const char *text, uint32_t *result) {
-    if (!text || !*text || *text == '-')
-        return false;
-    errno = 0;
-    char *end = nullptr;
-    const unsigned long n = strtoul(text, &end, 10);
-    if (errno || *end || n > UINT32_MAX)
-        return false;
-    *result = static_cast<uint32_t>(n);
-    return true;
-}
 static bool parse_gain(const char *text, float *result) {
     if (!text || !*text)
+        return false;
+    bool decimal_point = false, digit = false;
+    for (const char *p = text; *p; ++p) {
+        if (*p >= '0' && *p <= '9')
+            digit = true;
+        else if (*p == '.' && !decimal_point)
+            decimal_point = true;
+        else
+            return false;
+    }
+    if (!digit)
         return false;
     errno = 0;
     char *end = nullptr;
@@ -124,9 +126,9 @@ static void usage(const char *program) {
 }
 
 int main(int argc, char **argv) {
-    bool dummy = false, play = false, benchmark = false;
+    bool dummy = false, play = false, benchmark = false, device_specified = false;
     const char *wav = nullptr;
-    uint32_t index = UINT32_MAX, duration = 1000;
+    uint32_t index = 0, duration = 1000;
     float master = 0.35f, bus = 0.6f;
     for (int i = 1; i < argc; ++i) {
         const char *arg = argv[i];
@@ -141,11 +143,13 @@ int main(int argc, char **argv) {
         else if (strcmp(arg, "--help") == 0) {
             usage(argv[0]);
             return 0;
-        } else if (strcmp(arg, "--device") == 0 && i + 1 < argc && parse_unsigned(argv[++i], &index)) {
+        } else if (strcmp(arg, "--device") == 0 && i + 1 < argc &&
+                   example::bounded_decimal(argv[++i], UINT32_MAX, &index)) {
+            device_specified = true;
         } else if (strcmp(arg, "--master") == 0 && i + 1 < argc && parse_gain(argv[++i], &master)) {
         } else if (strcmp(arg, "--bus") == 0 && i + 1 < argc && parse_gain(argv[++i], &bus)) {
         } else if (strcmp(arg, "--milliseconds") == 0 && i + 1 < argc &&
-                   parse_unsigned(argv[++i], &duration) && duration) {
+                   example::bounded_decimal(argv[++i], UINT32_MAX, &duration) && duration) {
         } else if (strcmp(arg, "--wav") == 0 && i + 1 < argc)
             wav = argv[++i];
         else {
@@ -191,7 +195,7 @@ int main(int argc, char **argv) {
             free(name);
         }
     }
-    if (ok && index != UINT32_MAX) {
+    if (ok && device_specified) {
         if (index >= count)
             ok = false;
         else

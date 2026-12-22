@@ -346,14 +346,14 @@ int main(int argc, char **argv) {
     UiGlRenderer render{};
     check(window_open(&window, {"Veingine ECS UI", 1120, 700, 3, 3, 0, smoke, true}, &we), we.message);
     SDL_SetWindowMinimumSize(window.handle, 720, 560);
-    check(texture_create(&font_texture, int(atlas.width), int(atlas.height), TextureFormat::rgba8,
+    check(texture_create(&font_texture, int(atlas.width), int(atlas.height), TextureFormat::mask8,
                          TextureFilter::linear, atlas.pixels, &error) &&
               ui_gl_create(&render, &error),
           error.message);
     atlas.font.texture = font_texture.id;
     ui_font_release_pixels(&atlas);
-    auto *ctx = ui_create(
-        {100000, 2048, 16, font_texture.id, ui_style_dark(), {.5f / atlas.width, .5f / atlas.height}});
+    auto *ctx =
+        ui_create({100000, 2048, 16, font_texture.id, UiStyle{}, {.5f / atlas.width, .5f / atlas.height}});
     auto *tree = ui_tree_create({256, 16, 30});
     Demo demo{};
     demo.world = ecs_create({256, 32, 8});

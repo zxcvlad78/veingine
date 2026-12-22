@@ -1,10 +1,11 @@
+#include "../benchmark_util.hpp"
+#include "veingine/graphics/device.hpp"
+#include "veingine/graphics/shader.hpp"
+#include "veingine/graphics/target.hpp"
+#include "veingine/graphics/texture.hpp"
+#include "veingine/platform/window.hpp"
 #include "veingine/renderer3d/camera.hpp"
 #include "veingine/renderer3d/material.hpp"
-#include "veingine/graphics/shader.hpp"
-#include "veingine/graphics/texture.hpp"
-#include "veingine/graphics/target.hpp"
-#include "veingine/graphics/device.hpp"
-#include "veingine/platform/window.hpp"
 #include "veingine/renderer3d/mesh.hpp"
 #include <GL/glew.h>
 #include <math.h>
@@ -17,11 +18,6 @@ using namespace veingine::renderer3d;
 static int compare(const void *a, const void *b) {
     const auto x = *static_cast<const double *>(a), y = *static_cast<const double *>(b);
     return (x > y) - (x < y);
-}
-static unsigned number(const char *text, unsigned limit) {
-    char *end = nullptr;
-    unsigned long n = strtoul(text, &end, 10);
-    return text != end && !*end && n > 0 && n <= limit ? static_cast<unsigned>(n) : 0;
 }
 static void cube(TexturedVertex3D (&v)[24], uint32_t (&indices)[36]) {
     // Mathematical unit cube geometry: six faces, four independent UV/normal vertices each.
@@ -42,16 +38,19 @@ static void cube(TexturedVertex3D (&v)[24], uint32_t (&indices)[36]) {
     }
 }
 int main(int argc, char **argv) {
-    unsigned count = 128, frames = 120, side = 512;
+    uint32_t count = 128, frames = 120, side = 512;
     const char *capture = nullptr;
     for (int i = 1; i < argc; ++i) {
-        if (!strcmp(argv[i], "--instances") && i + 1 < argc)
-            count = number(argv[++i], 100000);
-        else if (!strcmp(argv[i], "--frames") && i + 1 < argc)
-            frames = number(argv[++i], 10000);
-        else if (!strcmp(argv[i], "--size") && i + 1 < argc)
-            side = number(argv[++i], 2048);
-        else if (!strcmp(argv[i], "--capture") && i + 1 < argc)
+        if (!strcmp(argv[i], "--instances") && i + 1 < argc) {
+            if (!veingine::examples::bounded_decimal(argv[++i], 100000, &count))
+                return 2;
+        } else if (!strcmp(argv[i], "--frames") && i + 1 < argc) {
+            if (!veingine::examples::bounded_decimal(argv[++i], 10000, &frames))
+                return 2;
+        } else if (!strcmp(argv[i], "--size") && i + 1 < argc) {
+            if (!veingine::examples::bounded_decimal(argv[++i], 2048, &side))
+                return 2;
+        } else if (!strcmp(argv[i], "--capture") && i + 1 < argc)
             capture = argv[++i];
         else
             return 2;
@@ -111,7 +110,12 @@ int main(int argc, char **argv) {
         constexpr unsigned warmup = 20;
         bool rendered = true;
         for (unsigned i = 0; i < warmup + frames; ++i) {
-            const auto start = SDL_GetTicksNS();
+            uint64_t start{};
+            if (!veingine::examples::monotonic_ns(&start)) {
+                snprintf(error.message, sizeof(error.message), "monotonic clock failed");
+                rendered = false;
+                break;
+            }
             glClearColor(0, 0, 0, 1);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             if (!lit_draw(program, mesh, mat, light, nullptr, view.values, identity, 0, true, &error)) {
@@ -119,8 +123,14 @@ int main(int argc, char **argv) {
                 break;
             }
             render_finish();
+            uint64_t elapsed{};
+            if (!veingine::examples::elapsed_ns(start, &elapsed)) {
+                snprintf(error.message, sizeof(error.message), "monotonic clock failed");
+                rendered = false;
+                break;
+            }
             if (i >= warmup)
-                samples[i - warmup] = static_cast<double>(SDL_GetTicksNS() - start) / 1000000.0;
+                samples[i - warmup] = static_cast<double>(elapsed) / 1000000.0;
         }
         if (!rendered || !read_rgba({0, 0, static_cast<int>(side), static_cast<int>(side)}, pixels,
                                     static_cast<size_t>(side) * side * 4, &error))
@@ -151,8 +161,10 @@ int main(int argc, char **argv) {
                 SDL_CreateSurfaceFrom(side, side, SDL_PIXELFORMAT_RGBA32, pixels, side * 4);
             const bool saved = surface && SDL_SaveBMP(surface, capture);
             SDL_DestroySurface(surface);
-            if (!saved)
+            if (!saved) {
+                snprintf(error.message, sizeof(error.message), "capture failed: %s", SDL_GetError());
                 break;
+            }
         }
         ok = true;
     } while (false);

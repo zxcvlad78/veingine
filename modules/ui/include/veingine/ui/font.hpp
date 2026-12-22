@@ -24,8 +24,10 @@ struct UiFontConfig {
     const UiCodepointRange *ranges;
     uint32_t range_count, fallback;
 };
-// Optional FreeType builder; owns pixels and glyphs; initialize with {}. The caller uploads RGBA8
-// and writes font.texture before use. Texel (0,0) is white; set UiConfig.white_uv to its center.
+// Optional FreeType builder; owns pixels and glyphs; initialize with {}. Pixels
+// contain width*height coverage bytes. Upload a mask8 texture sampling as
+// (1,1,1,coverage), then set font.texture. Texel (0,0) is opaque; set
+// UiConfig.white_uv to its center.
 // No allocations during rendering.
 struct UiFontAtlas {
     UiFont font;

@@ -42,7 +42,40 @@ static EcsEntity spawn(EcsWorld *w, EcsComponent id, EcsComponent value, uint64_
           "spawn");
     return e;
 }
+static void mixed_fields_test() {
+    auto *w = ecs_create({8, 8, 8});
+    EcsComponent id{}, a{}, b{};
+    check(w && net_register_identity(w, &id) == ECS_OK &&
+          ecs_register(w, {4, 4, ECS_SPARSE}, &a) == ECS_OK &&
+          ecs_register(w, {4, 4, ECS_ARCHETYPE}, &b) == ECS_OK, "mixed schema");
+    auto first = spawn(w, id, a, 10, 1);
+    spawn(w, id, a, 20, 2);
+    uint32_t extra = 3;
+    check(ecs_add(w, first, b, &extra) == ECS_OK, "optional second field");
+    const Field fields[]{{7, a, 4, encode, decode}, {9, b, 4, encode, decode}};
+    auto *r = replica_create(w, id, fields, 2, {8, 3, 256, 256});
+    auto *limited = replica_create(w, id, fields, 2, {8, 2, 256, 256});
+    check(r && limited, "mixed replicators");
+    uint8_t bytes[256]{};
+    size_t written{};
+    check(replica_encode(r, 1, bytes, sizeof(bytes), &written) == REPLICA_OK &&
+          written == 60 && replica_stats(r).last_patches == 3, "one-pass mixed field counts");
+    // Sequence/count header 12, entity ID/count 12, then two 8-byte fields.
+    check(bytes[23] == 2 && bytes[51] == 1, "wire count words");
+    uint32_t zero = 0;
+    check(ecs_set(w, first, a, &zero) == ECS_OK && ecs_set(w, first, b, &zero) == ECS_OK &&
+          replica_apply(r, bytes, written) == REPLICA_OK &&
+          *static_cast<uint32_t *>(ecs_get(w, first, a)) == 1 &&
+          *static_cast<uint32_t *>(ecs_get(w, first, b)) == 3, "mixed field decode");
+    check(replica_encode(limited, 2, bytes, sizeof(bytes), &written) == REPLICA_LIMIT && written == 0,
+          "patch limit still enforced");
+    replica_destroy(limited);
+    replica_destroy(r);
+    ecs_destroy(w);
+}
+
 int main() {
+    mixed_fields_test();
     auto *server_world = ecs_create({8, 8, 8}), *client_world = ecs_create({8, 8, 8});
     EcsComponent si{}, ci{}, sv{}, cv{}, dummy{};
     check(server_world && client_world && net_register_identity(server_world, &si) == ECS_OK &&

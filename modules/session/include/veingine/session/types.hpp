@@ -13,6 +13,7 @@ struct NetSessionConfig {
     uint64_t close_timeout_ms;
 };
 
+// Process-local non-repeating transport identity; slot locates storage, generation validates ownership.
 struct NetPeerId {
     uint32_t slot{};
     uint64_t generation{};

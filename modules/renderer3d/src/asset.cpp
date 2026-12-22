@@ -9,10 +9,10 @@ static_assert(sizeof(TexturedVertex3D) == 11 * sizeof(float));
 size_t mesh_asset_size(size_t count, unsigned frames, size_t indices, bool textured) {
     const size_t stride = textured ? sizeof(TexturedVertex3D) : sizeof(Vertex3D);
     if (!count || !frames || count > INT_MAX || indices > INT_MAX || count > SIZE_MAX / frames ||
-        count * frames > (SIZE_MAX - 16) / stride)
+        count * frames > (size_t(PTRDIFF_MAX) - 16) / stride)
         return 0;
     size_t n = 16 + count * frames * stride;
-    if (indices > (SIZE_MAX - n) / 4)
+    if (indices > (size_t(PTRDIFF_MAX) - n) / 4)
         return 0;
     return n + indices * 4;
 }
@@ -113,7 +113,11 @@ assets::AssetError finalize(const void *data, assets::AssetArena *arena, void *o
 }
 void destroy(void *p, void *) { mesh_destroy(static_cast<Mesh3D *>(p)); }
 } // namespace
+const void *mesh_asset_type_tag() {
+    static uint8_t tag{};
+    return &tag;
+}
 assets::AssetLoader mesh_asset_loader(MeshAssetSettings *settings) {
-    return {decode, finalize, destroy, settings};
+    return {decode, finalize, destroy, settings, mesh_asset_type_tag()};
 }
 } // namespace veingine::renderer3d

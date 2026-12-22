@@ -15,18 +15,6 @@ UiId ui_id(const char *text, UiId seed) {
     }
     return hash ? hash : 1;
 }
-UiStyle ui_style_dark() {
-    return {{.09f, .105f, .13f, 1},
-            {.16f, .19f, .23f, 1},
-            {.22f, .28f, .34f, 1},
-            {.27f, .39f, .50f, 1},
-            {.28f, .32f, .38f, 1},
-            {.93f, .95f, .97f, 1},
-            {.22f, .61f, .84f, 1},
-            8,
-            1,
-            6};
-}
 namespace detail {
 bool rect_valid(UiRect r) {
     return isfinite(r.x) && isfinite(r.y) && isfinite(r.width) && isfinite(r.height) && r.width >= 0 &&

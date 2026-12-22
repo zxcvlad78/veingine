@@ -2,6 +2,7 @@
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/world.hpp"
 #include "veingine/scene/hierarchy.hpp"
+#include "veingine/scene/visibility.hpp"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,7 +32,7 @@ static bool near(float a, float b) { return fabsf(a - b) < .001f; }
 int main() {
     auto *w = ecs_create({32, 8, 8});
     SceneComponents ids{};
-    check(w && scene_register(w, &ids) == ECS_OK, "register");
+    check(w && scene_register(w, &ids) == ECS_OK && scene_components_valid(w, ids), "register");
     auto *h = hierarchy_create(32);
     check(h, "create");
     Transform root{};
@@ -43,9 +44,26 @@ int main() {
     local.translation = {1, 0, 0};
     auto e = spawn(w, ids, local, p);
     auto child = spawn(w, ids, local, e);
+    check(scene_visible(w, p, ids) && scene_visible(w, e, ids), "absent visibility on live entity");
+    Visibility hidden{false};
+    check(ecs_add(w, e, ids.visibility, &hidden) == ECS_OK && !scene_visible(w, e, ids) &&
+              ecs_remove(w, e, ids.visibility) == ECS_OK && scene_visible(w, e, ids),
+          "visibility toggles");
     check(hierarchy_update(h, w, ids) == HIERARCHY_OK, "hierarchy update");
     const auto c = matrix(w, ids, child);
     check(near(c.values[12], 5) && near(c.values[13], 4), "rotation/scale inherited");
+    EcsComponent oversized{};
+    check(ecs_register(w, {sizeof(Transform) + 32, alignof(Transform), ECS_ARCHETYPE}, &oversized) == ECS_OK,
+          "register malformed mapping descriptor");
+    auto forged = ids;
+    forged.local = oversized;
+    check(!scene_components_valid(w, forged) && hierarchy_update(h, w, forged) == HIERARCHY_INVALID &&
+              near(matrix(w, ids, child).values[13], 4),
+          "oversized local descriptor rejected before traversal");
+    forged = ids;
+    forged.visibility = ids.parent;
+    check(!scene_components_valid(w, forged) && !scene_visible(w, p, forged),
+          "forged visibility mapping rejected");
     auto bytes = hierarchy_stats(h).allocated_bytes;
     Parent cycle{child};
     check(ecs_set(w, p, ids.parent, &cycle) == ECS_OK && hierarchy_update(h, w, ids) == HIERARCHY_CYCLE &&
@@ -55,9 +73,10 @@ int main() {
     check(ecs_set(w, p, ids.parent, &no_parent) == ECS_OK && ecs_despawn(w, p) == ECS_OK &&
               hierarchy_update(h, w, ids) == HIERARCHY_INVALID,
           "stale parent rejected");
+    check(!scene_visible(w, p, ids) && !scene_visible(w, {}, ids), "invalid and stale entities invisible");
     auto reused = spawn(w, ids, Transform{});
-    check(reused.index == p.index && reused.generation != p.generation &&
-              hierarchy_update(h, w, ids) == HIERARCHY_INVALID,
+    check(!scene_visible(w, p, ids) && scene_visible(w, reused, ids) && reused.index == p.index &&
+              reused.generation != p.generation && hierarchy_update(h, w, ids) == HIERARCHY_INVALID,
           "generation validated");
     check(ecs_set(w, e, ids.parent, &no_parent) == ECS_OK && hierarchy_update(h, w, ids) == HIERARCHY_OK &&
               near(matrix(w, ids, child).values[12], 2) && hierarchy_stats(h).allocated_bytes == bytes,

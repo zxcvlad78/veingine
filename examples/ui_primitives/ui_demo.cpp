@@ -16,6 +16,18 @@ using namespace veingine::ui;
 using namespace veingine::ui_gl;
 using namespace veingine::graphics;
 using namespace veingine::platform;
+static UiStyle demo_style() {
+    return {{.09f, .105f, .13f, 1},
+            {.16f, .19f, .23f, 1},
+            {.22f, .28f, .34f, 1},
+            {.27f, .39f, .50f, 1},
+            {.28f, .32f, .38f, 1},
+            {.93f, .95f, .97f, 1},
+            {.22f, .61f, .84f, 1},
+            8,
+            1,
+            6};
+}
 struct Demo {
     bool enabled = true;
     float exposure = .65f, scroll = 0;
@@ -220,14 +232,14 @@ int main(int argc, char **argv) {
             break;
         }
         SDL_SetWindowMinimumSize(window.handle, 720, 560);
-        if (!texture_create(&font_texture, int(atlas.width), int(atlas.height), TextureFormat::rgba8,
+        if (!texture_create(&font_texture, int(atlas.width), int(atlas.height), TextureFormat::mask8,
                             TextureFilter::linear, atlas.pixels, &error) ||
             !ui_gl_create(&render, &error))
             break;
         atlas.font.texture = font_texture.id;
         ui_font_release_pixels(&atlas);
-        UiConfig config{
-            100000, 2048, 16, font_texture.id, ui_style_dark(), {.5f / atlas.width, .5f / atlas.height}};
+        UiConfig config{100000,          2048,         16,
+                        font_texture.id, demo_style(), {.5f / atlas.width, .5f / atlas.height}};
         ctx = ui_create(config);
         if (!ctx)
             break;

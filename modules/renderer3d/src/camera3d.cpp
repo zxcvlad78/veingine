@@ -1,4 +1,5 @@
 #include "veingine/renderer3d/camera.hpp"
+#include <float.h>
 #include <math.h>
 namespace veingine::renderer3d {
 
@@ -46,28 +47,48 @@ static bool perspective_valid(float fov, float aspect, float n, float f) {
     return isfinite(fov) && fov > 0 && fov < pi && isfinite(aspect) && aspect > 0 && isfinite(n) &&
            isfinite(f) && n > 0 && f > n;
 }
+static bool projection_values(Matrix4 *out, const double raw[16], unsigned depth_scale) {
+    Matrix4 m{};
+    for (unsigned i = 0; i < 16; ++i) {
+        if (!isfinite(raw[i]) || fabs(raw[i]) > FLT_MAX)
+            return false;
+        m.values[i] = float(raw[i]);
+    }
+    if (!m.values[0] || !m.values[5] || !m.values[depth_scale])
+        return false; // A representable, nonsingular projection is required.
+    *out = m;
+    return true;
+}
 bool projection_perspective(Matrix4 *out, float fov, float aspect, float n, float f) {
     if (!out || !perspective_valid(fov, aspect, n, f))
         return false;
-    const float q = 1 / tanf(fov * .5f);
-    Matrix4 m{{q / aspect, 0, 0, 0, 0, q, 0, 0, 0, 0, (f + n) / (n - f), -1, 0, 0, (2 * f * n) / (n - f), 0}};
-    for (float x : m.values)
-        if (!isfinite(x))
-            return false;
-    *out = m;
-    return true;
+    const double q = 1 / tan(double(fov) * .5), near = n, far = f, depth = near - far;
+    const double raw[]{
+        q / aspect, 0, 0, 0, 0, q, 0, 0, 0, 0, (far + near) / depth, -1, 0, 0, (2 * far * near) / depth, 0};
+    return projection_values(out, raw, 14);
 }
 bool projection_orthographic(Matrix4 *out, float l, float r, float b, float t, float n, float f) {
     if (!out || !isfinite(l) || !isfinite(r) || !isfinite(b) || !isfinite(t) || !isfinite(n) ||
         !isfinite(f) || !(r > l) || !(t > b) || !(f > n))
         return false;
-    Matrix4 m{{2 / (r - l), 0, 0, 0, 0, 2 / (t - b), 0, 0, 0, 0, -2 / (f - n), 0, -(r + l) / (r - l),
-               -(t + b) / (t - b), -(f + n) / (f - n), 1}};
-    for (float x : m.values)
-        if (!isfinite(x))
-            return false;
-    *out = m;
-    return true;
+    const double width = double(r) - l, height = double(t) - b, depth = double(f) - n;
+    const double raw[]{2 / width,
+                       0,
+                       0,
+                       0,
+                       0,
+                       2 / height,
+                       0,
+                       0,
+                       0,
+                       0,
+                       -2 / depth,
+                       0,
+                       -(double(r) + l) / width,
+                       -(double(t) + b) / height,
+                       -(double(f) + n) / depth,
+                       1};
+    return projection_values(out, raw, 10);
 }
 Matrix4 matrix_multiply(const Matrix4 &a, const Matrix4 &b) {
     Matrix4 m{};

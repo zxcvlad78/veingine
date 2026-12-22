@@ -26,6 +26,8 @@ struct SceneComponents {
 };
 // Transform requires GlobalTransform and Parent. Register before spawning.
 ecs::EcsStatus scene_register(ecs::EcsWorld *, SceneComponents *);
+// Validate the complete typed ID mapping before using or requiring component bytes.
+bool scene_components_valid(const ecs::EcsWorld *, const SceneComponents &);
 bool transform_matrix(const Transform &, Matrix4 *);
 bool matrix_affine(const Matrix4 &);
 bool matrix_compose(const Matrix4 &parent, const Matrix4 &local, Matrix4 *);

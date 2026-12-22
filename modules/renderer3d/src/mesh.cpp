@@ -1,24 +1,29 @@
-#include "veingine/graphics/detail/gl.hpp"
 #include "veingine/renderer3d/mesh.hpp"
+#include "veingine/graphics/detail/gl.hpp"
 #include <limits.h>
 #include <math.h>
 namespace veingine::renderer3d {
-using graphics::RenderError;
 using graphics::BufferUsage;
-using graphics::detail::error;
-using graphics::detail::gl_ok;
+using graphics::RenderError;
 using graphics::detail::attribute;
 using graphics::detail::buffer_upload;
+using graphics::detail::gl_begin;
+using graphics::detail::gl_ok;
+using graphics::detail::render_fail;
 
 bool mesh_create(Mesh3D *m, RenderError *e) {
     if (!m || m->vao)
-        return error(e, "mesh already initialized");
-    glGenVertexArrays(1, &m->vao);
-    glGenBuffers(1, &m->vertices);
+        return render_fail(e, "mesh already initialized");
+    if (!gl_begin(e))
+        return false;
+    Mesh3D next{};
+    glGenVertexArrays(1, &next.vao);
+    glGenBuffers(1, &next.vertices);
     if (!gl_ok(e, "mesh creation")) {
-        mesh_destroy(m);
+        mesh_destroy(&next);
         return false;
     }
+    *m = next;
     return true;
 }
 void mesh_destroy(Mesh3D *m) {
@@ -34,15 +39,11 @@ void mesh_destroy(Mesh3D *m) {
         *m = {};
     }
 }
-bool mesh_select_frames(Mesh3D *m, unsigned a, unsigned b, RenderError *e) {
-    if (!m || !m->vao || a >= m->frames || b >= m->frames)
-        return error(e, "invalid mesh frame");
-    glBindVertexArray(m->vao);
-    glBindBuffer(GL_ARRAY_BUFFER, m->vertices);
+static bool select_frames(Mesh3D *m, unsigned a, unsigned b, RenderError *e) {
     if (m->layout_valid && a == m->frame_a && b == m->frame_b)
         return true;
-    m->frame_a = a;
-    m->frame_b = b;
+    glBindVertexArray(m->vao);
+    glBindBuffer(GL_ARRAY_BUFFER, m->vertices);
     const size_t stride = m->textured ? sizeof(TexturedVertex3D) : sizeof(Vertex3D);
     const size_t base = static_cast<size_t>(a) * m->vertex_count * stride,
                  next = static_cast<size_t>(b) * m->vertex_count * stride;
@@ -56,7 +57,19 @@ bool mesh_select_frames(Mesh3D *m, unsigned a, unsigned b, RenderError *e) {
     else
         glDisableVertexAttribArray(9);
     m->layout_valid = gl_ok(e, "mesh frame layout");
+    if (m->layout_valid) {
+        m->frame_a = a;
+        m->frame_b = b;
+    }
     return m->layout_valid;
+}
+bool mesh_select_frames(Mesh3D *m, unsigned a, unsigned b, RenderError *e) {
+    if (!m || !m->vao || a >= m->frames || b >= m->frames)
+        return render_fail(e, "invalid mesh frame");
+    return gl_begin(e) && select_frames(m, a, b, e);
+}
+static bool valid_usage(BufferUsage usage) {
+    return usage == BufferUsage::immutable || usage == BufferUsage::stream;
 }
 static bool mesh_upload_impl(Mesh3D *m, const void *vertices, size_t count, unsigned frames,
                              const uint32_t *indices, size_t index_count, BufferUsage usage, bool textured,
@@ -64,20 +77,16 @@ static bool mesh_upload_impl(Mesh3D *m, const void *vertices, size_t count, unsi
     const size_t stride = textured ? sizeof(TexturedVertex3D) : sizeof(Vertex3D);
     if (!m || !m->vao || !frames || count > INT_MAX || index_count > INT_MAX || (count && !vertices) ||
         (index_count && !indices) || count > static_cast<size_t>(PTRDIFF_MAX) / frames / stride ||
-        index_count > static_cast<size_t>(PTRDIFF_MAX) / sizeof(uint32_t))
-        return error(e, "invalid mesh upload");
+        index_count > static_cast<size_t>(PTRDIFF_MAX) / sizeof(uint32_t) || !valid_usage(usage))
+        return render_fail(e, "invalid mesh upload");
     if (index_count)
         for (size_t i = 0; i < index_count; ++i)
             if (indices[i] >= count)
-                return error(e, "index outside vertex range");
+                return render_fail(e, "index outside vertex range");
+    if (!gl_begin(e))
+        return false;
     glBindVertexArray(m->vao);
     glBindBuffer(GL_ARRAY_BUFFER, m->vertices);
-    if (m->vertex_count != static_cast<int>(count) || m->frames != frames || m->textured != textured)
-        m->layout_valid = false;
-    m->vertex_count = static_cast<int>(count);
-    m->frames = frames;
-    m->textured = textured;
-    m->index_count = static_cast<int>(index_count);
     bool uploaded = buffer_upload(GL_ARRAY_BUFFER, vertices, count * frames * stride, &m->capacity, usage, e);
     if (uploaded && index_count) {
         if (!m->indices)
@@ -91,7 +100,13 @@ static bool mesh_upload_impl(Mesh3D *m, const void *vertices, size_t count, unsi
         m->layout_valid = false;
         return false;
     }
-    return mesh_select_frames(m, 0, 0, e);
+    if (m->vertex_count != static_cast<int>(count) || m->frames != frames || m->textured != textured)
+        m->layout_valid = false;
+    m->vertex_count = static_cast<int>(count);
+    m->frames = frames;
+    m->textured = textured;
+    m->index_count = static_cast<int>(index_count);
+    return select_frames(m, 0, 0, e);
 }
 bool mesh_upload(Mesh3D *m, const void *vertices, size_t count, unsigned frames, const uint32_t *indices,
                  size_t index_count, BufferUsage usage, RenderError *e) {
@@ -101,15 +116,24 @@ bool mesh_upload_textured(Mesh3D *m, const TexturedVertex3D *vertices, size_t co
                           const uint32_t *indices, size_t index_count, BufferUsage usage, RenderError *e) {
     return mesh_upload_impl(m, vertices, count, frames, indices, index_count, usage, true, e);
 }
-static GLenum primitive_mode(Primitive primitive) {
-    return primitive == Primitive::lines    ? GL_LINES
-           : primitive == Primitive::points ? GL_POINTS
-                                            : GL_TRIANGLES;
+static bool primitive_mode(Primitive primitive, GLenum &mode) {
+    switch (primitive) {
+    case Primitive::triangles:
+        mode = GL_TRIANGLES;
+        return true;
+    case Primitive::lines:
+        mode = GL_LINES;
+        return true;
+    case Primitive::points:
+        mode = GL_POINTS;
+        return true;
+    }
+    return false;
 }
 void mesh_draw(const Mesh3D &m, Primitive primitive) {
-    if (!m.vao || !m.vertex_count || !m.layout_valid)
+    GLenum mode{};
+    if (!m.vao || !m.vertex_count || !m.layout_valid || !primitive_mode(primitive, mode))
         return;
-    GLenum mode = primitive_mode(primitive);
     glBindVertexArray(m.vao);
     if (m.index_count)
         glDrawElements(mode, m.index_count, GL_UNSIGNED_INT, nullptr);
@@ -119,29 +143,38 @@ void mesh_draw(const Mesh3D &m, Primitive primitive) {
 bool mesh_upload_instances(Mesh3D *m, const Instance3D *instances, size_t count, BufferUsage usage,
                            RenderError *e) {
     if (!m || !m->vao || count > INT_MAX || count > static_cast<size_t>(PTRDIFF_MAX) / sizeof(Instance3D) ||
-        (count && !instances))
-        return error(e, "invalid instance buffer");
+        (count && !instances) || !valid_usage(usage))
+        return render_fail(e, "invalid instance buffer");
     for (size_t i = 0; i < count; ++i)
         for (float value : instances[i].transform)
             if (!isfinite(value))
-                return error(e, "non-finite instance transform");
+                return render_fail(e, "non-finite instance transform");
     if (!count) {
         m->instance_count = 0;
         return true;
     }
+    if (!gl_begin(e))
+        return false;
     glBindVertexArray(m->vao);
-    if (!m->instances) {
+    const bool created = !m->instances;
+    if (created) {
         glGenBuffers(1, &m->instances);
         glBindBuffer(GL_ARRAY_BUFFER, m->instances);
         for (unsigned column = 0; column < 4; ++column) {
             attribute(5 + column, 4, sizeof(Instance3D), column * 4 * sizeof(float));
             glVertexAttribDivisor(5 + column, 1);
         }
-    } else {
+    } else
         glBindBuffer(GL_ARRAY_BUFFER, m->instances);
-    }
     if (!buffer_upload(GL_ARRAY_BUFFER, instances, count * sizeof(Instance3D), &m->instance_capacity, usage,
                        e)) {
+        if (created) {
+            // Retry must recreate the instance attribute bindings, not assume a
+            // partially initialized VAO has a complete layout.
+            glDeleteBuffers(1, &m->instances);
+            m->instances = 0;
+            m->instance_capacity = 0;
+        }
         m->instance_count = 0;
         return false;
     }
@@ -149,13 +182,13 @@ bool mesh_upload_instances(Mesh3D *m, const Instance3D *instances, size_t count,
     return true;
 }
 void mesh_draw_instances(const Mesh3D &m, Primitive primitive) {
-    if (!m.vao || !m.vertex_count || !m.layout_valid || !m.instance_count)
+    GLenum mode{};
+    if (!m.vao || !m.vertex_count || !m.layout_valid || !m.instance_count || !primitive_mode(primitive, mode))
         return;
     glBindVertexArray(m.vao);
     if (m.index_count)
-        glDrawElementsInstanced(primitive_mode(primitive), m.index_count, GL_UNSIGNED_INT, nullptr,
-                                m.instance_count);
+        glDrawElementsInstanced(mode, m.index_count, GL_UNSIGNED_INT, nullptr, m.instance_count);
     else
-        glDrawArraysInstanced(primitive_mode(primitive), 0, m.vertex_count, m.instance_count);
+        glDrawArraysInstanced(mode, 0, m.vertex_count, m.instance_count);
 }
 } // namespace veingine::renderer3d

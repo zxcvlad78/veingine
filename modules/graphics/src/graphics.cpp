@@ -1,49 +1,47 @@
 #include "veingine/graphics/detail/gl.hpp"
-#include "veingine/graphics/shader.hpp"
-#include "veingine/graphics/texture.hpp"
-#include "veingine/graphics/target.hpp"
 #include "veingine/graphics/device.hpp"
+#include "veingine/graphics/shader.hpp"
+#include "veingine/graphics/target.hpp"
+#include "veingine/graphics/texture.hpp"
 #include <stdlib.h>
 #include <string.h>
 namespace veingine::graphics {
-using detail::error;
+using detail::gl_begin;
 using detail::gl_ok;
+using detail::render_fail;
 
 static GLuint compile(GLenum type, const char *source, RenderError *e) {
     GLuint shader = glCreateShader(type);
     if (!shader) {
-        error(e, "glCreateShader failed");
+        if (gl_ok(e, "shader creation"))
+            render_fail(e, "glCreateShader failed");
         return 0;
     }
     glShaderSource(shader, 1, &source, nullptr);
     glCompileShader(shader);
     GLint ok = 0;
     glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
-    if (!ok) {
-        char log[512]{};
-        glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
-        error(e, log);
+    const bool success = gl_ok(e, "shader compile");
+    if (!ok || !success) {
+        if (success) {
+            char log[512]{};
+            glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
+            render_fail(e, log);
+        }
         glDeleteShader(shader);
         return 0;
     }
     return shader;
 }
-bool shader_link_source(const char *vertex, const char *fragment, uint32_t *out, RenderError *e) {
-    if (!vertex || !fragment || !out || *out)
-        return error(e, "invalid shader input");
-    GLuint vs = compile(GL_VERTEX_SHADER, vertex, e);
-    if (!vs)
-        return false;
-    GLuint fs = compile(GL_FRAGMENT_SHADER, fragment, e);
-    if (!fs) {
-        glDeleteShader(vs);
-        return false;
-    }
+// Consumes both compiled shaders on every exit.
+static bool link(GLuint vs, GLuint fs, uint32_t *out, RenderError *e) {
     GLuint p = glCreateProgram();
     if (!p) {
         glDeleteShader(vs);
         glDeleteShader(fs);
-        return error(e, "glCreateProgram failed");
+        if (gl_ok(e, "program creation"))
+            render_fail(e, "glCreateProgram failed");
+        return false;
     }
     glAttachShader(p, vs);
     glAttachShader(p, fs);
@@ -52,66 +50,98 @@ bool shader_link_source(const char *vertex, const char *fragment, uint32_t *out,
     glDeleteShader(fs);
     GLint ok = 0;
     glGetProgramiv(p, GL_LINK_STATUS, &ok);
-    if (!ok) {
-        char log[512]{};
-        glGetProgramInfoLog(p, sizeof(log), nullptr, log);
-        error(e, log);
+    const bool success = gl_ok(e, "shader link");
+    if (!ok || !success) {
+        if (success) {
+            char log[512]{};
+            glGetProgramInfoLog(p, sizeof(log), nullptr, log);
+            render_fail(e, log);
+        }
         glDeleteProgram(p);
         return false;
     }
     *out = p;
     return true;
 }
+bool shader_link_source(const char *vertex, const char *fragment, uint32_t *out, RenderError *e) {
+    if (!vertex || !fragment || !out || *out)
+        return render_fail(e, "invalid shader input");
+    if (!gl_begin(e))
+        return false;
+    GLuint vs = compile(GL_VERTEX_SHADER, vertex, e);
+    if (!vs)
+        return false;
+    GLuint fs = compile(GL_FRAGMENT_SHADER, fragment, e);
+    if (!fs) {
+        glDeleteShader(vs);
+        return false;
+    }
+    return link(vs, fs, out, e);
+}
 static char *read_shader(const char *path, RenderError *e) {
     if (!path) {
-        error(e, "missing shader path");
+        render_fail(e, "missing shader path");
         return nullptr;
     }
     FILE *f = fopen(path, "rb");
     if (!f) {
-        error(e, "cannot open shader");
+        render_fail(e, "cannot open shader");
         return nullptr;
     }
     if (fseek(f, 0, SEEK_END)) {
         fclose(f);
-        error(e, "cannot seek shader");
+        render_fail(e, "cannot seek shader");
         return nullptr;
     }
     long n = ftell(f);
     if (n < 0 || n > 1024 * 1024 || fseek(f, 0, SEEK_SET)) {
         fclose(f);
-        error(e, "invalid shader size");
+        render_fail(e, "invalid shader size");
         return nullptr;
     }
     char *data = static_cast<char *>(malloc(static_cast<size_t>(n) + 1));
     if (!data) {
         fclose(f);
-        error(e, "out of memory");
+        render_fail(e, "out of memory");
         return nullptr;
     }
     if (fread(data, 1, n, f) != static_cast<size_t>(n)) {
         fclose(f);
         free(data);
-        error(e, "cannot read shader");
+        render_fail(e, "cannot read shader");
         return nullptr;
     }
     fclose(f);
+    if (memchr(data, 0, static_cast<size_t>(n))) {
+        free(data);
+        render_fail(e, "shader file contains embedded NUL");
+        return nullptr;
+    }
     data[n] = 0;
     return data;
 }
+static GLuint compile_file(GLenum type, const char *path, RenderError *e) {
+    char *source = read_shader(path, e);
+    if (!source)
+        return 0;
+    GLuint shader = compile(type, source, e);
+    free(source);
+    return shader;
+}
 bool shader_link_files(const char *v, const char *f, uint32_t *p, RenderError *e) {
-    char *a = read_shader(v, e);
-    if (!a)
+    if (!v || !f || !p || *p)
+        return render_fail(e, "invalid shader input");
+    if (!gl_begin(e))
         return false;
-    char *b = read_shader(f, e);
-    if (!b) {
-        free(a);
+    GLuint vs = compile_file(GL_VERTEX_SHADER, v, e);
+    if (!vs)
+        return false;
+    GLuint fs = compile_file(GL_FRAGMENT_SHADER, f, e);
+    if (!fs) {
+        glDeleteShader(vs);
         return false;
     }
-    bool ok = shader_link_source(a, b, p, e);
-    free(a);
-    free(b);
-    return ok;
+    return link(vs, fs, p, e);
 }
 void shader_destroy(uint32_t *p) {
     if (p && *p) {
@@ -122,7 +152,7 @@ void shader_destroy(uint32_t *p) {
 static bool dimensions(int w, int h, RenderError *e) {
     GLint max_size = 0;
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_size);
-    return (w > 0 && h > 0 && w <= max_size && h <= max_size) || error(e, "invalid texture size");
+    return (w > 0 && h > 0 && w <= max_size && h <= max_size) || render_fail(e, "invalid texture size");
 }
 static GLint filter(TextureFilter f) { return f == TextureFilter::linear ? GL_LINEAR : GL_NEAREST; }
 static void texture_parameters(TextureFilter f, GLint wrap) {
@@ -163,22 +193,52 @@ static void pixel_end(bool pack, const PixelTransfer &old) {
     glPixelStorei(pack ? GL_PACK_SKIP_PIXELS : GL_UNPACK_SKIP_PIXELS, old.skip_pixels);
     glBindBuffer(pack ? GL_PIXEL_PACK_BUFFER : GL_PIXEL_UNPACK_BUFFER, old.buffer);
 }
+// GL owner, tightly packed or null CPU pixels; caller owns binding restoration.
+static GLuint allocate_texture(int w, int h, TextureFormat format, TextureFilter f, const void *bytes,
+                               bool depth) {
+    GLuint id = 0;
+    glGenTextures(1, &id);
+    if (!id)
+        return 0;
+    glBindTexture(GL_TEXTURE_2D, id);
+    if (depth) {
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, w, h, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+        texture_parameters(TextureFilter::nearest, GL_CLAMP_TO_BORDER);
+        const float border[] = {1, 1, 1, 1};
+        glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, border);
+    } else {
+        const GLenum colors = format == TextureFormat::mask8 ? GL_RED : GL_RGBA;
+        glTexImage2D(GL_TEXTURE_2D, 0, format == TextureFormat::mask8 ? GL_R8 : GL_RGBA8, w, h, 0, colors,
+                     GL_UNSIGNED_BYTE, bytes);
+        texture_parameters(f, GL_CLAMP_TO_EDGE);
+        if (format == TextureFormat::mask8) {
+            // Define mask sampling once in texture state: white RGB, stored coverage
+            // in alpha. All sprite/UI shaders use the same path, with no draw branches.
+            const GLint swizzle[]{GL_ONE, GL_ONE, GL_ONE, GL_RED};
+            glTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_RGBA, swizzle);
+        }
+    }
+    return id;
+}
 bool texture_create(Texture *t, int w, int h, TextureFormat format, TextureFilter f, const void *bytes,
                     RenderError *e) {
     if (!t || t->id || (format != TextureFormat::mask8 && format != TextureFormat::rgba8) ||
-        (f != TextureFilter::nearest && f != TextureFilter::linear) || !dimensions(w, h, e))
-        return error(e, "invalid texture handle/size");
-    GLuint id = 0;
-    glGenTextures(1, &id);
-    glBindTexture(GL_TEXTURE_2D, id);
+        (f != TextureFilter::nearest && f != TextureFilter::linear) || w <= 0 || h <= 0)
+        return render_fail(e, "invalid texture handle/size");
+    if (!gl_begin(e) || !dimensions(w, h, e))
+        return false;
+    GLint binding = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &binding);
     const auto old = pixel_begin(false);
-    const GLenum colors = format == TextureFormat::mask8 ? GL_RED : GL_RGBA;
-    glTexImage2D(GL_TEXTURE_2D, 0, format == TextureFormat::mask8 ? GL_R8 : GL_RGBA8, w, h, 0, colors,
-                 GL_UNSIGNED_BYTE, bytes);
+    GLuint id = allocate_texture(w, h, format, f, bytes, false);
     pixel_end(false, old);
-    texture_parameters(f, GL_CLAMP_TO_EDGE);
-    if (!gl_ok(e, "texture upload")) {
-        glDeleteTextures(1, &id);
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(binding));
+    const bool success = gl_ok(e, "texture upload");
+    if (!id || !success) {
+        if (id)
+            glDeleteTextures(1, &id);
+        if (success)
+            render_fail(e, "texture generation failed");
         return false;
     }
     *t = {id, w, h};
@@ -192,43 +252,49 @@ void texture_destroy(Texture *t) {
     }
 }
 bool target_create(RenderTarget *out, int w, int h, bool color, bool depth, TextureFilter f, RenderError *e) {
-    if (!out || out->framebuffer || (!color && !depth) ||
-        (f != TextureFilter::nearest && f != TextureFilter::linear) || !dimensions(w, h, e))
-        return error(e, "invalid target");
+    if (!out || out->framebuffer || out->color || out->depth || (!color && !depth) ||
+        (f != TextureFilter::nearest && f != TextureFilter::linear) || w <= 0 || h <= 0)
+        return render_fail(e, "invalid target");
+    if (!gl_begin(e) || !dimensions(w, h, e))
+        return false;
     RenderTarget t{};
     t.width = w;
     t.height = h;
+    GLint draw = 0, read = 0, texture = 0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
     glGenFramebuffers(1, &t.framebuffer);
-    glBindFramebuffer(GL_FRAMEBUFFER, t.framebuffer);
-    if (color) {
-        Texture tex{};
-        if (!texture_create(&tex, w, h, TextureFormat::rgba8, f, nullptr, e)) {
-            target_destroy(&t);
-            glBindFramebuffer(GL_FRAMEBUFFER, 0);
-            return false;
-        }
-        t.color = tex.id;
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t.color, 0);
-    } else {
-        glDrawBuffer(GL_NONE);
-        glReadBuffer(GL_NONE);
-    }
-    if (depth) {
-        glGenTextures(1, &t.depth);
-        glBindTexture(GL_TEXTURE_2D, t.depth);
+    GLenum status = GL_FRAMEBUFFER_UNDEFINED;
+    if (t.framebuffer) {
+        glBindFramebuffer(GL_FRAMEBUFFER, t.framebuffer);
         const auto old = pixel_begin(false);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, w, h, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+        if (color) {
+            t.color = allocate_texture(w, h, TextureFormat::rgba8, f, nullptr, false);
+            if (t.color)
+                glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t.color, 0);
+        } else {
+            glDrawBuffer(GL_NONE);
+            glReadBuffer(GL_NONE);
+        }
+        if (depth) {
+            t.depth = allocate_texture(w, h, TextureFormat::rgba8, f, nullptr, true);
+            if (t.depth)
+                glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, t.depth, 0);
+        }
         pixel_end(false, old);
-        texture_parameters(TextureFilter::nearest, GL_CLAMP_TO_BORDER);
-        const float border[] = {1, 1, 1, 1};
-        glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, border);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, t.depth, 0);
+        status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
     }
-    const bool complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    if (!complete || !gl_ok(e, "target creation")) {
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(texture));
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(draw));
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(read));
+    const bool success = gl_ok(e, "target creation");
+    if (!success || !t.framebuffer || (color && !t.color) || (depth && !t.depth) ||
+        status != GL_FRAMEBUFFER_COMPLETE) {
         target_destroy(&t);
-        return error(e, "incomplete render target");
+        if (success && e)
+            snprintf(e->message, sizeof(e->message), "incomplete render target: 0x%x", status);
+        return false;
     }
     *out = t;
     return true;
@@ -253,7 +319,9 @@ bool read_rgba(Viewport v, void *pixels, size_t capacity, RenderError *e) {
     if (v.width <= 0 || v.height <= 0 || !pixels ||
         static_cast<size_t>(v.width) > SIZE_MAX / static_cast<size_t>(v.height) / 4 ||
         capacity < static_cast<size_t>(v.width) * v.height * 4)
-        return error(e, "invalid readback");
+        return render_fail(e, "invalid readback");
+    if (!gl_begin(e))
+        return false;
     const auto old = pixel_begin(true);
     glReadPixels(v.x, v.y, v.width, v.height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
     pixel_end(true, old);

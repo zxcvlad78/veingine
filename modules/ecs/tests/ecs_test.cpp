@@ -1,7 +1,7 @@
-#include "veingine/ecs/world.hpp"
-#include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/component.hpp"
+#include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/query.hpp"
+#include "veingine/ecs/world.hpp"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -208,6 +208,12 @@ static void limits() {
     w = ecs_create({2, 2, 2});
     check(w, "overflow world");
     EcsComponent large = component(w, SIZE_MAX / 2 + 1, 1, ECS_ARCHETYPE);
+    check(ecs_component_matches(w, large, {SIZE_MAX / 2 + 1, 1, ECS_ARCHETYPE}) &&
+              !ecs_component_matches(w, large, {SIZE_MAX / 2, 1, ECS_ARCHETYPE}) &&
+              !ecs_component_matches(w, large, {SIZE_MAX / 2 + 1, 2, ECS_ARCHETYPE}) &&
+              !ecs_component_matches(w, large, {SIZE_MAX / 2 + 1, 1, ECS_SPARSE}) &&
+              !ecs_component_matches(w, UINT32_MAX, {}) && !ecs_component_matches(nullptr, large, {}),
+          "exact component descriptor validation");
     cap = ecs_stats(w);
     check(ecs_reserve(w, ecs_bit(large), 2) == ECS_MEMORY && same_stats(cap, ecs_stats(w)),
           "column size overflow rolled back");
@@ -265,8 +271,7 @@ static void wide_types() {
     check(ecs_spawn(w, {duplicate, 2}, &e[1]) == ECS_INVALID &&
               ecs_reserve(w, {descending, 2}, 1) == ECS_INVALID &&
               ecs_query_begin(w, {unknown, 1}, {}, &q) == ECS_INVALID &&
-              ecs_query_begin(w, wide, {ids + 64, 1}, &q) == ECS_INVALID &&
-              same_stats(before, ecs_stats(w)),
+              ecs_query_begin(w, wide, {ids + 64, 1}, &q) == ECS_INVALID && same_stats(before, ecs_stats(w)),
           "invalid signatures atomic");
     auto *rest = static_cast<EcsEntity *>(malloc(size_t(population - 3) * sizeof(EcsEntity)));
     check(rest && ecs_spawn_many(w, {}, population - 3, rest) == ECS_OK, "populate sparse page boundary");

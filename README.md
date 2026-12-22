@@ -18,14 +18,14 @@ Each directory in `modules/` is an independently configurable CMake project with
 // veingine::ecs::ecs_create(...), veingine::jobs::job_parallel_for(...)
 ```
 
-A test-enabled aggregate build compiles each header in its own otherwise empty translation unit using the owning module's dependencies.
+A test-enabled aggregate build checks the actual acyclic CMake module graph and reachable public includes, then compiles each header in its own otherwise empty translation unit using the owning module's dependencies.
 
 | Module / CMake target | Responsibility | Dependencies |
 |---|---|---|
 | loop / veingine::loop | fixed timestep, bounded catch-up, clock and frame pacing | POSIX clock |
 | jobs / veingine::jobs | persistent bounded worker pool and range dispatch | POSIX threads |
 | schedule / veingine::schedule | ECS fixed/update/render systems, access-aware task batches | ecs, loop, jobs |
-| assets / veingine::assets | async typed custom resources, bounded arenas, cached generational handles and reload | POSIX threads/files |
+| assets / veingine::assets | async typed custom resources, bounded arenas, cached generational handles and reload | POSIX threads; Linux 5.6+ and procfs for disk |
 | ecs / veingine::ecs | paged sparse sets, compact archetype SoA, arbitrary-length signatures, generational entities and queries | none |
 | scene / veingine::scene | ECS local/global transforms and hierarchy | ecs |
 | ui / veingine::ui | ECS Node tree, layout, interaction and draw primitives, UTF-8/font atlas | ecs, FreeType, no GL |

@@ -1,6 +1,7 @@
 #include "veingine/renderer2d/system.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/query.hpp"
+#include "veingine/graphics/asset.hpp"
 #include "veingine/graphics/detail/error.hpp"
 #include "veingine/graphics/detail/sort.hpp"
 #include "veingine/graphics/texture.hpp"
@@ -25,7 +26,7 @@ struct RenderScratch {
     RenderStats stats;
 };
 ecs::EcsStatus render_register(ecs::EcsWorld *w, const scene::SceneComponents &scene, RenderComponents *out) {
-    if (!w || !out)
+    if (!w || !out || !scene::scene_components_valid(w, scene))
         return ecs::ECS_INVALID;
     RenderComponents ids{};
     ids.scene = scene;
@@ -46,7 +47,8 @@ ecs::EcsStatus render_register(ecs::EcsWorld *w, const scene::SceneComponents &s
 }
 RenderScratch *render_create(uint32_t max, const assets::AssetServer *server,
                              assets::AssetTypeId texture_type) {
-    if (!max || !server || !texture_type.index ||
+    if (!max || !server ||
+        !assets::asset_type_matches(server, texture_type, graphics::texture_asset_type_tag()) ||
         size_t(max) > (SIZE_MAX - sizeof(RenderScratch)) / (sizeof(SpriteKey) + 2 * sizeof(SpriteInstance)))
         return nullptr;
     auto *r = static_cast<RenderScratch *>(calloc(1, sizeof(RenderScratch)));
@@ -76,8 +78,21 @@ void render_destroy(RenderScratch *r) {
 }
 RenderStats render_stats(const RenderScratch *r) { return r ? r->stats : RenderStats{}; }
 namespace {
+bool valid_components(const ecs::EcsWorld *w, const RenderComponents &ids) {
+    const ecs::EcsComponent components[]{ids.scene.local,      ids.scene.global, ids.scene.parent,
+                                         ids.scene.visibility, ids.camera,       ids.sprite};
+    for (size_t i = 0; i < sizeof(components) / sizeof(components[0]); ++i)
+        for (size_t j = 0; j < i; ++j)
+            if (components[i] == components[j])
+                return false;
+    return scene::scene_components_valid(w, ids.scene) &&
+           ecs::ecs_component_matches(w, ids.camera,
+                                      {sizeof(Camera2D), alignof(Camera2D), ecs::ECS_ARCHETYPE}) &&
+           ecs::ecs_component_matches(w, ids.sprite,
+                                      {sizeof(Sprite2D), alignof(Sprite2D), ecs::ECS_ARCHETYPE});
+}
 bool finite(renderer2d::Point2 p) { return isfinite(p.x) && isfinite(p.y); }
-bool project_sprite(const Sprite2D &s, const scene::Matrix4 &m, const View2D &cam,
+bool project_sprite(const Sprite2D &s, const scene::Matrix4 &m, const View2D &cam, float c, float sn,
                     renderer2d::SpriteInstance *out) {
     if (!scene::matrix_affine(m) || !finite(s.size) || s.size.x < 0 || s.size.y < 0 || !finite(s.anchor) ||
         !finite(s.uv_min) || !finite(s.uv_max) || s.blend > renderer2d::BlendMode::additive)
@@ -88,8 +103,11 @@ bool project_sprite(const Sprite2D &s, const scene::Matrix4 &m, const View2D &ca
     const auto p0 = scene::transform_point(m, {-s.anchor.x * s.size.x, -s.anchor.y * s.size.y, 0});
     const auto vx = scene::transform_vector(m, {s.size.x, 0, 0}),
                vy = scene::transform_vector(m, {0, s.size.y, 0});
-    const float c = cosf(cam.rotation) * cam.zoom, sn = sinf(cam.rotation) * cam.zoom;
-    const auto origin = renderer2d::camera2d_project(cam, {p0.x, p0.y});
+    const float x = p0.x - cam.center.x, y = p0.y - cam.center.y;
+    const renderer2d::Point2 origin{cam.viewport_center.x + (x * c + y * sn) * cam.zoom,
+                                    cam.viewport_center.y + (-x * sn + y * c) * cam.zoom};
+    c *= cam.zoom;
+    sn *= cam.zoom;
     const renderer2d::Point2 ax{vx.x * c + vx.y * sn, -vx.x * sn + vx.y * c},
         ay{vy.x * c + vy.y * sn, -vy.x * sn + vy.y * c};
     if (!finite(origin) || !finite(ax) || !finite(ay) || !finite({origin.x + ax.x, origin.y + ax.y}) ||
@@ -110,7 +128,8 @@ bool offscreen(const renderer2d::SpriteInstance &i, int w, int h) {
 bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsEntity camera,
                  renderer2d::SpriteInstanceBatch *batch, int width, int height, graphics::Viewport viewport,
                  graphics::RenderError *error) {
-    if (!r || !w || !batch || width <= 0 || height <= 0)
+    if (!r || !w || !batch || !batch->vao || width <= 0 || height <= 0 || viewport.width <= 0 ||
+        viewport.height <= 0 || !valid_components(w, ids))
         return graphics::detail::render_fail(error, "invalid ECS 2D render");
     const auto *c = static_cast<const Camera2D *>(ecs::ecs_get_const(w, camera, ids.camera));
     const auto *g =
@@ -122,6 +141,7 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
                      c->viewport_center,
                      c->zoom,
                      atan2f(g->matrix.values[1], g->matrix.values[0])};
+    const float cos_rotation = cosf(cam.rotation), sin_rotation = sinf(cam.rotation);
     ecs::EcsQuery query{};
     if (ecs::ecs_query_begin(w, {&ids.sprite, 1}, {}, &query) != ecs::ECS_OK)
         return graphics::detail::render_fail(error, "sprite query");
@@ -148,7 +168,7 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
                 continue;
             }
             renderer2d::SpriteInstance instance{};
-            if (!project_sprite(sprites[i], transforms[i].matrix, cam, &instance))
+            if (!project_sprite(sprites[i], transforms[i].matrix, cam, cos_rotation, sin_rotation, &instance))
                 return graphics::detail::render_fail(error, "invalid sprite component");
             if (offscreen(instance, width, height)) {
                 ++r->stats.culled;

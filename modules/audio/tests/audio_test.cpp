@@ -1,8 +1,8 @@
-#include "veingine/audio/mixer.hpp"
 #include "veingine/audio/clip.hpp"
-#include "veingine/audio/voice.hpp"
-#include "veingine/audio/spatial.hpp"
 #include "veingine/audio/device.hpp"
+#include "veingine/audio/mixer.hpp"
+#include "veingine/audio/spatial.hpp"
+#include "veingine/audio/voice.hpp"
 
 #include <SDL3/SDL.h>
 #include <limits.h>
@@ -99,7 +99,7 @@ static AudioClipId load_wav_fixture(AudioMixer *mixer, const uint8_t *bytes, siz
     return result;
 }
 static size_t wave_fixture(uint8_t *out, uint16_t encoding, uint16_t channels, uint16_t bits,
-                           const uint8_t *pcm, uint32_t length) {
+                           const uint8_t *pcm, uint32_t length, uint32_t channel_mask = 0) {
     // Include a padded unknown chunk and a data-before-format arrangement.
     memcpy(out, "RIFF", 4);
     memcpy(out + 8, "WAVEJUNK", 8);
@@ -126,6 +126,7 @@ static size_t wave_fixture(uint8_t *out, uint16_t encoding, uint16_t channels, u
     if (encoding == 0xfffe) {
         put16(fmt + 16, 22);
         put16(fmt + 18, bits);
+        put32(fmt + 20, channel_mask);
         const uint8_t subtype[]{1, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71};
         memcpy(fmt + 24, subtype, sizeof(subtype));
     }
@@ -157,6 +158,22 @@ static void wav_validation_test() {
     CHECK(audio_unload(mixer, id));
     wav[size - 1] ^= 1; // corrupt subtype GUID
     CHECK(!load_wav_fixture(mixer, wav, size).generation);
+    const uint8_t pcm16[]{0, 0x80, 0, 0x40};
+    // FC|LFE is two channels but it is NOT FL/FR stereo.
+    size = wave_fixture(wav, 0xfffe, 2, 16, pcm16, sizeof(pcm16), 0x0c);
+    CHECK(!load_wav_fixture(mixer, wav, size).generation);
+    size = wave_fixture(wav, 0xfffe, 2, 16, pcm16, sizeof(pcm16), 0x03);
+    id = load_wav_fixture(mixer, wav, size);
+    CHECK(id.generation && audio_play(mixer, id, {1, 0, false}).generation);
+    CHECK(audio_mix(mixer, out, 1) && near(out[0], -1) && near(out[1], .5f));
+    CHECK(audio_unload(mixer, id));
+    size = wave_fixture(wav, 0xfffe, 1, 16, pcm16, 2, 0x01); // explicitly front-left, not centered mono
+    CHECK(!load_wav_fixture(mixer, wav, size).generation);
+    size = wave_fixture(wav, 0xfffe, 1, 16, pcm16, 2, 0x04);
+    id = load_wav_fixture(mixer, wav, size);
+    CHECK(id.generation && audio_play(mixer, id, {1, 0, false}).generation);
+    CHECK(audio_mix(mixer, out, 1) && near(out[0], -1) && near(out[1], -1));
+    CHECK(audio_unload(mixer, id));
     const uint8_t fp[]{0, 0, 0x80, 0xbf, 0, 0, 0x00, 0x3f}; // -1, 0.5
     size = wave_fixture(wav, 3, 1, 32, fp, sizeof(fp));
     id = load_wav_fixture(mixer, wav, size);

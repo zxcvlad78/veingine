@@ -8,5 +8,7 @@ struct TextureAssetSettings {
     TextureFormat format;
     TextureFilter filter;
 };
+// Stable native identity tag for resident Texture payloads (not serialized).
+const void *texture_asset_type_tag();
 assets::AssetLoader texture_asset_loader(TextureAssetSettings *);
 } // namespace veingine::graphics

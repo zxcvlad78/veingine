@@ -31,7 +31,7 @@ ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
 cmake -S . -B /tmp/vein-san -G Ninja -DVEINGINE_GPU_TESTS=ON \
   -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS='-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined'
 cmake --build /tmp/vein-san -j2
-gpu='veingine_render_test|veingine_platform_test|veingine_graphics_test|veingine_scene2d|veingine_scene3d'
+gpu='^(veingine_render_test|veingine_ecs_render_test|veingine_platform_test|veingine_graphics_test|veingine_ui_gl_test|veingine_scene2d|veingine_scene2d_instanced|veingine_scene3d|veingine_ui_primitives_demo|veingine_ui_demo|veingine_runtime_demo)$'
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
   ctest --test-dir /tmp/vein-san --output-on-failure -E "$gpu"
 ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
@@ -43,9 +43,7 @@ LeakSanitizer finding in libdbus / dynamically unloaded external modules.
 A standalone program linking only SDL3, GLEW and GL (SDL_Init, hidden window,
 GL context, glewInit, glClear/glFinish, destroy context/window, SDL_Quit)
 produced exactly the same 1,953-byte finding without any Veingine source.
-Therefore **only the six GPU tests disable leak checking** in the split run;
-ASan/UBSan remain active, and nine non-GPU engine tests plus nine headless
-tests run with leak detection. Do not describe the GPU stack as leak-free.
+Therefore **only tests creating a real SDL GL context disable leak checking** in the split run; ASan/UBSan remain active. All other tests run with leak detection. Do not describe the GPU stack as leak-free.
 System SDL, GL drivers and LuaJIT itself are not sanitizer-instrumented.
 No blanket suppression is installed.
 

@@ -149,6 +149,25 @@ int main() {
               schedule_run(s, {Phase::Fixed, &tick, nullptr, nullptr}) == SCHEDULE_UNCOMPILED,
           "cycle rejected, invalid schedule cannot run");
     schedule_destroy(s);
+    // An incoming dependency only separates systems in the same current batch.
+    s = schedule_create(w, nullptr, {4, 1, 2});
+    const Access invalid[]{{UINT32_MAX, AccessMode::Read}};
+    SystemId unchanged = UINT32_MAX;
+    check(schedule_add(s, {Phase::Fixed, yes, nullptr, invalid, 1, true, 0}, &unchanged) ==
+                  SCHEDULE_INVALID &&
+              unchanged == UINT32_MAX && schedule_stats(s).systems == 0,
+          "invalid access rejected atomically");
+    SystemId ids[4]{};
+    for (auto &id : ids)
+        check(schedule_add(s, {Phase::Fixed, yes, nullptr, nullptr, 0, true, 0}, &id) == SCHEDULE_OK,
+              "register unrestricted order test");
+    check(schedule_before(s, ids[0], ids[2]) == SCHEDULE_OK &&
+              schedule_before(s, ids[0], ids[3]) == SCHEDULE_OK && schedule_compile(s) == SCHEDULE_OK &&
+              schedule_stats(s).batches == 2 && schedule_compile(s) == SCHEDULE_OK &&
+              schedule_run(s, {Phase::Fixed, &tick, nullptr, nullptr}) == SCHEDULE_OK &&
+              schedule_stats(s).last_systems == 4,
+          "earlier batch edges don't force another barrier");
+    schedule_destroy(s);
     s = schedule_create(w, nullptr, {2, 0, 0});
     check(schedule_add(s, {Phase::Fixed, no, nullptr, nullptr, 0, true, 0}, &x) == SCHEDULE_OK &&
               schedule_add(s, {Phase::Fixed, yes, nullptr, nullptr, 0, false, 0}, &y) == SCHEDULE_OK &&

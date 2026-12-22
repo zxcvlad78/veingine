@@ -1,4 +1,5 @@
 #include "veingine/renderer3d/visibility.hpp"
+#include <float.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -46,5 +47,15 @@ int main() {
     CHECK(!frustum_visible(f, unit, transform));
     transform[14] = -.9f;
     CHECK(frustum_visible(f, unit, transform));
+    // Exact right-plane distance is positive (~3.7e-8), but float accumulation
+    // used to underflow it to a negative distance and cull the visible corner.
+    CHECK(frustum_create(&f, identity));
+    const Bounds3D box{{-1, -1, -1}, {1, 1, 1}};
+    float boundary[]{.1f, 0, 0, 0, .3f, .1f, 0, 0, 1.9f, 0, .1f, 0, 3.3f, 0, 0, 1};
+    CHECK(frustum_visible(f, box, boundary));
+    boundary[12] = nextafterf(boundary[12], INFINITY);
+    CHECK(!frustum_visible(f, box, boundary));
+    const float huge[]{FLT_MAX, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, FLT_MAX, 0, 0, 1};
+    CHECK(frustum_visible(f, box, huge));
     puts("AABB bounds and affine frustum visibility passed");
 }

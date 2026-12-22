@@ -1,8 +1,8 @@
 #include "veingine/graphics/device.hpp"
 #include "veingine/graphics/target.hpp"
 #include "veingine/platform/window.hpp"
-#include "veingine/ui/context.hpp"
 #include "veingine/ui/box.hpp"
+#include "veingine/ui/context.hpp"
 #include "veingine/ui_gl/renderer.hpp"
 #include <GL/glew.h>
 #include <stdio.h>
@@ -29,7 +29,7 @@ int main() {
     check(texture_create(&white, 1, 1, TextureFormat::rgba8, TextureFilter::nearest, rgba, &e), e.message);
     UiGlRenderer r{};
     check(ui_gl_create(&r, &e), e.message);
-    auto *c = ui_create({4096, 8, 4, white.id, ui_style_dark()});
+    auto *c = ui_create({4096, 8, 4, white.id, UiStyle{}});
     check(c, "create");
     UiInput input{};
     check(ui_begin(c, {0, 0, 64, 64}, input) == UI_OK && ui_push_clip(c, {0, 0, 32, 32}) &&
@@ -51,14 +51,28 @@ int main() {
     check(read_rgba({32, 32, 1, 1}, px, 4, &e) && px[0] == 0 && px[2] == 255, "bottom outside clip");
     check(read_rgba({96, 96, 1, 1}, px, 4, &e) && px[0] == 0 && px[2] == 255, "right outside clip");
     check(r.capacity >= data.vertex_count * sizeof(UiVertex), "frame VBO capacity");
+    check(data.command_count == 1, "single clip fixture");
+    UiCommand zero_width = data.commands[0];
+    zero_width.clip = {.25f, 0, 0, 32};
+    UiDrawData empty = data;
+    empty.commands = &zero_width;
+    glClear(GL_COLOR_BUFFER_BIT);
+    check(ui_gl_draw(&r, empty, 64, 64, {0, 0, 128, 128}, &e), e.message);
+    check(read_rgba({0, 96, 1, 1}, px, 4, &e) && px[0] == 0 && px[2] == 255, "fractional zero-width clip");
+    zero_width.clip = {0, .25f, 32, 0};
+    check(ui_gl_draw(&r, empty, 64, 64, {0, 0, 128, 128}, &e), e.message);
+    check(read_rgba({32, 127, 1, 1}, px, 4, &e) && px[0] == 0 && px[2] == 255, "fractional zero-height clip");
+    glEnable(static_cast<GLenum>(-1));
+    check(!ui_gl_draw(&r, data, 64, 64, {0, 0, 128, 128}, &e) && glGetError() == GL_NO_ERROR,
+          "pending GL error not attributed to UI draw");
     UiCommand invalid{white.id, {0, 0, 64, 64}, 1, 6};
     auto bad = data;
     bad.commands = &invalid;
     check(!ui_gl_draw(&r, bad, 64, 64, {0, 0, 128, 128}, &e), "reject invalid command span");
     check(ui_begin(c, {0, 0, 64, 64}, input) == UI_OK &&
-              ui_box(c, {0, 0, 64, 64}, {1, 0, 0, 1}, {1, 1, 1, 1}, {2, 2, 2, 2},
-                     {16, 16, 16, 16}) &&
-              ui_end(c) == UI_OK && ui_draw_data(c, &data) == UI_OK, "rounded box");
+              ui_box(c, {0, 0, 64, 64}, {1, 0, 0, 1}, {1, 1, 1, 1}, {2, 2, 2, 2}, {16, 16, 16, 16}) &&
+              ui_end(c) == UI_OK && ui_draw_data(c, &data) == UI_OK,
+          "rounded box");
     glClear(GL_COLOR_BUFFER_BIT);
     check(ui_gl_draw(&r, data, 64, 64, {0, 0, 128, 128}, &e), e.message);
     check(read_rgba({1, 126, 1, 1}, px, 4, &e) && px[0] == 0 && px[2] == 255, "rounded corner");

@@ -4,6 +4,7 @@
 #include <string.h>
 namespace veingine::graphics {
 namespace {
+uint8_t texture_tag;
 struct Decoded {
     int width, height;
     const void *pixels;
@@ -45,7 +46,8 @@ assets::AssetError finalize(const void *decoded, assets::AssetArena *arena, void
 }
 void destroy(void *p, void *) { texture_destroy(static_cast<Texture *>(p)); }
 } // namespace
+const void *texture_asset_type_tag() { return &texture_tag; }
 assets::AssetLoader texture_asset_loader(TextureAssetSettings *settings) {
-    return {decode, finalize, destroy, settings};
+    return {decode, finalize, destroy, settings, texture_asset_type_tag()};
 }
 } // namespace veingine::graphics

@@ -5,11 +5,12 @@
 #include <math.h>
 
 namespace veingine::ui_gl {
-using graphics::detail::error;
+using graphics::detail::gl_begin;
 using graphics::detail::gl_ok;
+using graphics::detail::render_fail;
 bool ui_gl_create(UiGlRenderer *out, graphics::RenderError *e) {
     if (!out || out->program || out->vao || out->vbo)
-        return error(e, "invalid UI renderer");
+        return render_fail(e, "invalid UI renderer");
     const char *vertex = R"(#version 330 core
 layout(location=0) in vec2 point;layout(location=1) in vec2 texcoord;layout(location=2) in vec4 color;
 uniform vec2 viewport;out vec2 uv;out vec4 tint;
@@ -22,18 +23,27 @@ void main(){fragment=texture(atlas,uv)*tint;})";
         return false;
     r.viewport_uniform = glGetUniformLocation(r.program, "viewport");
     r.texture_uniform = glGetUniformLocation(r.program, "atlas");
-    if (r.viewport_uniform < 0 || r.texture_uniform < 0) {
+    const bool uniforms_ok = gl_ok(e, "UI uniform locations");
+    if (r.viewport_uniform < 0 || r.texture_uniform < 0 || !uniforms_ok) {
         ui_gl_destroy(&r);
-        return error(e, "UI shader missing uniforms");
+        if (uniforms_ok)
+            render_fail(e, "UI shader missing uniforms");
+        return false;
     }
     glGenVertexArrays(1, &r.vao);
     glGenBuffers(1, &r.vbo);
+    if (!r.vao || !r.vbo) {
+        if (gl_ok(e, "UI buffer generation"))
+            render_fail(e, "UI buffer generation failed");
+        ui_gl_destroy(&r);
+        return false;
+    }
     glBindVertexArray(r.vao);
     glBindBuffer(GL_ARRAY_BUFFER, r.vbo);
     graphics::detail::attribute(0, 2, sizeof(ui::UiVertex), offsetof(ui::UiVertex, position));
     graphics::detail::attribute(1, 2, sizeof(ui::UiVertex), offsetof(ui::UiVertex, uv));
     graphics::detail::attribute(2, 4, sizeof(ui::UiVertex), offsetof(ui::UiVertex, color));
-    if (!r.vao || !r.vbo || !gl_ok(e, "UI renderer creation")) {
+    if (!gl_ok(e, "UI renderer creation")) {
         ui_gl_destroy(&r);
         return false;
     }
@@ -60,24 +70,27 @@ static int scaled(double x, int logical, int physical, bool ceil_value) {
 }
 bool ui_gl_draw(UiGlRenderer *r, const ui::UiDrawData &data, int w, int h, graphics::Viewport v,
                 graphics::RenderError *e) {
-    if (!r || !r->program || !r->vao || w <= 0 || h <= 0 || v.width <= 0 || v.height <= 0 ||
+    if (!r || !r->program || !r->vao || !r->vbo || w <= 0 || h <= 0 || v.width <= 0 || v.height <= 0 ||
         int64_t(v.x) + v.width > INT_MAX || int64_t(v.y) + v.height > INT_MAX ||
         data.vertex_count > INT_MAX ||
         size_t(data.vertex_count) > size_t(PTRDIFF_MAX) / sizeof(ui::UiVertex) ||
-        (data.vertex_count && !data.vertices) || (data.command_count && !data.commands))
-        return error(e, "invalid UI frame");
+        data.command_count > data.vertex_count / 3 || (data.vertex_count && !data.vertices) ||
+        (data.command_count && !data.commands))
+        return render_fail(e, "invalid UI frame");
     uint32_t expected = 0;
     for (uint32_t i = 0; i < data.command_count; ++i) {
         const auto &cmd = data.commands[i];
         if (!cmd.texture || cmd.first != expected || !cmd.count || cmd.count % 3 ||
             cmd.count > data.vertex_count - expected || !valid_clip(cmd.clip))
-            return error(e, "invalid UI command");
+            return render_fail(e, "invalid UI command");
         expected += cmd.count;
     }
     if (expected != data.vertex_count)
-        return error(e, "unreferenced UI vertices");
+        return render_fail(e, "unreferenced UI vertices");
     if (!expected)
         return true;
+    if (!gl_begin(e))
+        return false;
     glViewport(v.x, v.y, v.width, v.height);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
@@ -99,6 +112,8 @@ bool ui_gl_draw(UiGlRenderer *r, const ui::UiDrawData &data, int w, int h, graph
         for (uint32_t i = 0; i < data.command_count; ++i) {
             const auto &cmd = data.commands[i];
             const auto &clip = cmd.clip;
+            if (clip.width == 0 || clip.height == 0)
+                continue;
             int left = scaled(clip.x, w, v.width, false),
                 right = scaled(double(clip.x) + clip.width, w, v.width, true),
                 top = scaled(clip.y, h, v.height, false),

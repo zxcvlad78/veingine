@@ -1,8 +1,10 @@
 #include "veingine/renderer3d/system.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/query.hpp"
+#include "veingine/graphics/asset.hpp"
 #include "veingine/graphics/detail/error.hpp"
 #include "veingine/graphics/detail/sort.hpp"
+#include "veingine/renderer3d/asset.hpp"
 #include "veingine/renderer3d/camera.hpp"
 #include "veingine/scene/visibility.hpp"
 #include <math.h>
@@ -25,7 +27,7 @@ struct RenderScratch {
     RenderStats stats;
 };
 ecs::EcsStatus render_register(ecs::EcsWorld *w, const scene::SceneComponents &scene, RenderComponents *out) {
-    if (!w || !out)
+    if (!w || !out || !scene::scene_components_valid(w, scene))
         return ecs::ECS_INVALID;
     RenderComponents ids{};
     ids.scene = scene;
@@ -48,7 +50,8 @@ ecs::EcsStatus render_register(ecs::EcsWorld *w, const scene::SceneComponents &s
 }
 RenderScratch *render_create(uint32_t max, const assets::AssetServer *server, assets::AssetTypeId mesh_type,
                              assets::AssetTypeId texture_type) {
-    if (!max || !server || !mesh_type.index || !texture_type.index ||
+    if (!max || !server || !assets::asset_type_matches(server, mesh_type, mesh_asset_type_tag()) ||
+        !assets::asset_type_matches(server, texture_type, graphics::texture_asset_type_tag()) ||
         size_t(max) > (SIZE_MAX - sizeof(RenderScratch)) / (sizeof(MeshKey) + 2 * sizeof(Instance3D)))
         return nullptr;
     auto *r = static_cast<RenderScratch *>(calloc(1, sizeof(RenderScratch)));
@@ -79,6 +82,22 @@ void render_destroy(RenderScratch *r) {
 }
 RenderStats render_stats(const RenderScratch *r) { return r ? r->stats : RenderStats{}; }
 namespace {
+bool valid_components(const ecs::EcsWorld *w, const RenderComponents &ids) {
+    const ecs::EcsComponent components[]{
+        ids.scene.local, ids.scene.global, ids.scene.parent, ids.scene.visibility,
+        ids.camera,      ids.mesh,         ids.light};
+    for (size_t i = 0; i < sizeof(components) / sizeof(components[0]); ++i)
+        for (size_t j = 0; j < i; ++j)
+            if (components[i] == components[j])
+                return false;
+    return scene::scene_components_valid(w, ids.scene) &&
+           ecs::ecs_component_matches(w, ids.camera,
+                                      {sizeof(Camera3D), alignof(Camera3D), ecs::ECS_ARCHETYPE}) &&
+           ecs::ecs_component_matches(w, ids.mesh,
+                                      {sizeof(MeshRenderer), alignof(MeshRenderer), ecs::ECS_ARCHETYPE}) &&
+           ecs::ecs_component_matches(
+               w, ids.light, {sizeof(DirectionalLight), alignof(DirectionalLight), ecs::ECS_ARCHETYPE});
+}
 bool finite(scene::Vec3 v) { return isfinite(v.x) && isfinite(v.y) && isfinite(v.z); }
 bool nonsingular(const scene::Matrix4 &m) {
     if (!scene::matrix_affine(m))
@@ -123,7 +142,7 @@ renderer3d::Vec3 vec(scene::Vec3 v) { return {v.x, v.y, v.z}; }
 bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsEntity camera,
                  ecs::EcsEntity light, const renderer3d::LitProgram &program,
                  const renderer3d::DirectionalShadow *shadow, graphics::RenderError *error) {
-    if (!r || !w || !program.id)
+    if (!r || !w || !program.id || !valid_components(w, ids))
         return graphics::detail::render_fail(error, "invalid ECS 3D render");
     const auto *c = static_cast<const Camera3D *>(ecs::ecs_get_const(w, camera, ids.camera));
     const auto *cg =

@@ -1,7 +1,7 @@
 # AssetServer
 
 Independent, headless CMake module `modules/assets`, target
-`veingine::assets`, namespace `veingine::assets`. Only POSIX threads/files.
+`veingine::assets`, namespace `veingine::assets`. POSIX threads; Linux 5.6+ and procfs for confined disk I/O.
 Typed resources are shared service data; ECS entities hold handles, never own a
 second scene registry. No extension list or hardcoded content. Every type is
 registered with its own decode/finalize/destroy functions.
@@ -16,13 +16,21 @@ registered with its own decode/finalize/destroy functions.
   caller bytes for asynchronous decode. Deduplicate by (type, normalized key,
   variant, disk/memory). A duplicate request retains the existing handle,
   does not parse/copy/load another resource. Different variants are independent.
-  Slash and dot paths normalize; traversal above root, absolute paths and
+  Linux file loading uses openat2 with RESOLVE_BENEATH and RESOLVE_NO_SYMLINKS
+  (Linux 5.6+), O_PATH regular-file verification and a pinned descriptor reopen
+  via procfs; unavailable protection fails closed. Slash and dot paths normalize;
+  traversal above root, absolute paths and
   symlink/FIFO sources are rejected. This is rooted local file access, not
   an OS sandbox for arbitrary native loaders.
 - AssetHandle is 16 bytes: owner, slot, generation. asset_get(server, handle,
   expected_type) is a direct, allocation-free, lock-free lookup, rejects stale,
   released, foreign and wrong-type handles. Template TypedAssetHandle<T> is a
-  convenience pairing with the caller-registered dynamic type ID.
+  convenience pairing with the caller-registered dynamic type ID. Native
+  builtin consumers check a stable explicit AssetLoader.type_tag via
+  asset_type_matches before accepting a dynamic ID; an arbitrary untagged
+  custom payload cannot be cast to a builtin resource. Compatible custom
+  loaders may explicitly opt into the matching builtin token, promising its
+  resident layout and lifetime contract.
 - Each successful request/retain owns one ref. Explicitly release once.
   POD copies in ECS components are borrowed handles, **not** implicit refcount
   operations; application/asset catalog retains while used, releases after
@@ -31,7 +39,8 @@ registered with its own decode/finalize/destroy functions.
   fallback: render counts unavailable, audio waits/rejects, script skips.
 - Last release retires ready work immediately or cancels pending publication.
   Queued work can be skipped; a deduplicated request can revive a still-live
-  pending key (same handle and original copied input). Running native decode
+  pending key (new generation, original copied input). The released handle
+  stays stale. Running native decode
   is cooperative; no forced thread cancellation. On reuse, generation changes;
   generation wrap retires the slot. No cross-server reuse.
 - asset_reload / asset_reload_memory use the same handle. Old READY value and
@@ -55,6 +64,8 @@ nonreentrant owner-thread callbacks. Destroy server after users and before
 GPU context, Lua VM, mixer or loader context; shutdown joins active workers.
 
 Decode uses a monotonic AssetArena, copies retained bytes from borrowed input.
+Failed decode scratch is released by its worker immediately, rather than held
+until the next owner pump.
 Optional finalize builds a separate resident in another arena; decoded
 staging reclaimed immediately, resident stable until reload/release.
 Without finalize the decode arena becomes resident. Use asset_allocate for
@@ -93,7 +104,7 @@ rewriting ECS components. The same API serves the built-in resource loaders:
 | audio | pcm_asset_loader | LE u32 rate/channels/frames + interleaved f32 | mixer-owned AudioClipId |
 | script | callback_asset_loader | Lua text chunk returning a function | VM-owned pinned ScriptRef |
 
-These loaders support file/memory source with documented native formats; no
+R8 mask textures sample as white RGB with coverage alpha, by GL texture swizzle (no per-sprite shader branch). These loaders support file/memory source with documented native formats; no
 claim of PNG/glTF/WAV importer coverage via AssetServer yet. Custom codecs can
 register any data format. ECS Sprite2D/MeshRenderer/AudioSource/ScriptInstance
 store AssetHandle and resolve using explicit expected resource type IDs in

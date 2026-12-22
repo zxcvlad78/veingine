@@ -2,6 +2,7 @@
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/query.hpp"
 #include "veingine/ecs/world.hpp"
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,6 +15,20 @@ static void check(bool valid, const char *label) {
         exit(1);
     }
 }
+#if defined(VEINGINE_TEST_WRAP_ECS_ALLOC)
+static unsigned fail_alloc_countdown;
+static bool fail_allocation() { return fail_alloc_countdown && --fail_alloc_countdown == 0; }
+extern "C" void *__real_malloc(size_t);
+extern "C" void *__real_calloc(size_t, size_t);
+extern "C" int __real_posix_memalign(void **, size_t, size_t);
+extern "C" void *__wrap_malloc(size_t bytes) { return fail_allocation() ? nullptr : __real_malloc(bytes); }
+extern "C" void *__wrap_calloc(size_t count, size_t bytes) {
+    return fail_allocation() ? nullptr : __real_calloc(count, bytes);
+}
+extern "C" int __wrap_posix_memalign(void **out, size_t alignment, size_t bytes) {
+    return fail_allocation() ? ENOMEM : __real_posix_memalign(out, alignment, bytes);
+}
+#endif
 static EcsComponent reg(EcsWorld *w, EcsStorage storage, bool tag = false) {
     EcsComponent id{};
     check(ecs_register(w, {tag ? 0u : sizeof(int), tag ? 1u : alignof(int), storage}, &id) == ECS_OK,
@@ -106,6 +121,48 @@ static void failures() {
           "overflow sparse reserve no partial entities");
     ecs_destroy(w);
 }
+#if defined(VEINGINE_TEST_WRAP_ECS_ALLOC)
+// Fail each allocation in a real mixed-storage insertion, including failures
+// after sparse capacity has moved. Membership and existing component data
+// must remain intact; a retry must be able to reuse retained capacity.
+static void injected_allocation_failures() {
+    bool reached_success = false;
+    unsigned failures = 0;
+    for (unsigned fail_at = 1; fail_at < 32; ++fail_at) {
+        auto *w = ecs_create({8, 8, 8});
+        check(w, "fault world");
+        const auto old = reg(w, ECS_ARCHETYPE), root = reg(w, ECS_ARCHETYPE), sparse = reg(w, ECS_SPARSE),
+                   required = reg(w, ECS_ARCHETYPE);
+        const int authored = 19, default_value = 41;
+        check(ecs_require(w, root, sparse, &default_value) == ECS_OK &&
+                  ecs_require(w, root, required, &default_value) == ECS_OK,
+              "fault graph");
+        EcsEntity e{};
+        check(ecs_spawn(w, {&old, 1}, &e) == ECS_OK && ecs_set(w, e, old, &authored) == ECS_OK,
+              "fault existing row");
+        fail_alloc_countdown = fail_at;
+        const auto status = ecs_add(w, e, root, &authored);
+        fail_alloc_countdown = 0;
+        if (status == ECS_OK) {
+            reached_success = true;
+        } else {
+            ++failures;
+            check(status == ECS_MEMORY && ecs_alive(w, e) && ecs_stats(w).entities == 1 &&
+                      read(w, e, old) == authored && !ecs_has(w, e, root) && !ecs_has(w, e, sparse) &&
+                      !ecs_has(w, e, required),
+                  "allocation failure publishes no membership");
+            check(ecs_add(w, e, root, &authored) == ECS_OK, "retry succeeds after allocation failure");
+        }
+        check(read(w, e, old) == authored && read(w, e, root) == authored &&
+                  read(w, e, sparse) == default_value && read(w, e, required) == default_value,
+              "mixed migration preserved all bytes");
+        ecs_destroy(w);
+        if (reached_success)
+            break;
+    }
+    check(reached_success && failures >= 5, "all allocation positions exercised");
+}
+#endif
 static void wide() {
     constexpr uint32_t n = 4096;
     auto *w = ecs_create({2, n, 4});
@@ -126,6 +183,9 @@ static void wide() {
 int main() {
     graph();
     failures();
+#if defined(VEINGINE_TEST_WRAP_ECS_ALLOC)
+    injected_allocation_failures();
+#endif
     wide();
     puts("Required components: mixed storage, precedence, cycles, deep dependency graph and atomic failures "
          "passed");

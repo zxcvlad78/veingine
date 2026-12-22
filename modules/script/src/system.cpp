@@ -1,6 +1,7 @@
 #include "veingine/script/system.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/query.hpp"
+#include "veingine/script/asset.hpp"
 extern "C" {
 #include <lua.h>
 }
@@ -28,7 +29,10 @@ struct ScriptSystem {
 };
 ScriptSystem *script_system_create(ecs::EcsWorld *w, ecs::EcsComponent id, script::ScriptVm *vm, uint32_t max,
                                    const assets::AssetServer *server, assets::AssetTypeId callback_type) {
-    if (!w || !vm || !server || !callback_type.index || !max ||
+    if (!w || !vm || !server ||
+        !assets::asset_type_matches(server, callback_type, callback_asset_loader(vm).type_tag) || !max ||
+        !ecs::ecs_component_matches(w, id,
+                                    {sizeof(ScriptInstance), alignof(ScriptInstance), ecs::ECS_ARCHETYPE}) ||
         size_t(max) > (SIZE_MAX - sizeof(ScriptSystem)) / sizeof(Entry))
         return nullptr;
     auto *s = static_cast<ScriptSystem *>(calloc(1, sizeof(ScriptSystem)));
@@ -168,10 +172,12 @@ script::ScriptStatus script_system_run(ScriptSystem *s, schedule::Phase phase, u
 }
 bool script_system_callback(ecs::EcsWorld *world, const schedule::SystemFrame &frame, void *opaque) {
     auto *s = static_cast<ScriptSystem *>(opaque);
-    if (!s || world != s->world || (frame.phase == schedule::Phase::Fixed ? !frame.tick : !frame.frame))
+    if (!s || world != s->world || frame.phase > schedule::Phase::Render ||
+        (frame.phase == schedule::Phase::Fixed ? !frame.tick : !frame.frame))
         return false;
-    return script_system_run(s, frame.phase, frame.tick ? frame.tick->step_ns : frame.frame->delta_ns,
-                             s->error, sizeof(s->error)) == script::SCRIPT_OK;
+    const uint64_t delta =
+        frame.phase == schedule::Phase::Fixed ? frame.tick->step_ns : frame.frame->delta_ns;
+    return script_system_run(s, frame.phase, delta, s->error, sizeof(s->error)) == script::SCRIPT_OK;
 }
 const char *script_system_error(const ScriptSystem *s) { return s ? s->error : "invalid script system"; }
 } // namespace veingine::script

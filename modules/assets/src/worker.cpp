@@ -2,8 +2,10 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
-#include <string.h>
+#include <linux/openat2.h>
+#include <stdio.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 namespace veingine::assets::detail {
@@ -25,42 +27,64 @@ void free_work_payload(AssetServer *s, Work &w) {
     arena_clear(&w.arena);
     w.decoded = nullptr;
 }
+// A single confined path walk prevents intermediate directory-rename escapes
+// between separate openat operations. Pin with O_PATH and inspect the inode
+// before opening for data, so an attacker cannot make a device/FIFO open cause
+// side effects before fstat. Reopen through the owned procfs descriptor, not
+// the mutable original path. No insecure compatibility fallback.
 static int open_file(int root, const char *path) {
     if (root < 0) {
         errno = EBADF;
         return -1;
     }
-    int fd = root;
-    const char *part = path;
-    for (;;) {
-        const char *slash = strchr(part, '/');
-        const size_t length = slash ? size_t(slash - part) : strlen(part);
-        if (!length || length > NAME_MAX) {
-            if (fd != root)
-                close(fd);
-            errno = ENAMETOOLONG;
-            return -1;
-        }
-        char name[NAME_MAX + 1];
-        memcpy(name, part, length);
-        name[length] = 0;
-        const int flags = O_RDONLY | O_CLOEXEC | O_NOFOLLOW | (slash ? O_DIRECTORY : O_NONBLOCK);
-        int next;
-        do {
-            next = openat(fd, name, flags);
-        } while (next < 0 && errno == EINTR);
-        const int saved = errno;
-        if (fd != root)
-            close(fd);
-        if (next < 0) {
-            errno = saved;
-            return -1;
-        }
-        if (!slash)
-            return next;
-        fd = next;
-        part = slash + 1;
+    const open_how how{O_PATH | O_CLOEXEC, 0, RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS};
+    long result;
+    do {
+        result = syscall(SYS_openat2, root, path, &how, sizeof(how));
+    } while (result < 0 && errno == EINTR);
+    if (result < 0)
+        return -1;
+    const int pinned = static_cast<int>(result);
+    struct stat expected{};
+    if (fstat(pinned, &expected) < 0) {
+        const int error = errno;
+        close(pinned);
+        errno = error;
+        return -1;
     }
+    if (!S_ISREG(expected.st_mode)) {
+        close(pinned);
+        errno = EINVAL;
+        return -1;
+    }
+    char proc_path[sizeof("/proc/self/fd/") + sizeof(int) * 3];
+    int n = snprintf(proc_path, sizeof(proc_path), "/proc/self/fd/%d", pinned);
+    if (n < 0 || size_t(n) >= sizeof(proc_path)) {
+        close(pinned);
+        errno = EOVERFLOW;
+        return -1;
+    }
+    int fd;
+    do {
+        fd = open(proc_path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    } while (fd < 0 && errno == EINTR);
+    if (fd < 0) {
+        const int error = errno;
+        close(pinned);
+        errno = error;
+        return -1;
+    }
+    struct stat actual{};
+    const int stat_result = fstat(fd, &actual);
+    const int error = errno;
+    close(pinned);
+    if (stat_result < 0 || !S_ISREG(actual.st_mode) || actual.st_dev != expected.st_dev ||
+        actual.st_ino != expected.st_ino) {
+        close(fd);
+        errno = stat_result < 0 ? error : EAGAIN;
+        return -1;
+    }
+    return fd;
 }
 static AssetError read_file(AssetServer *s, Work &work, const char *path) {
     const int fd = open_file(s->root_fd, path);
@@ -142,6 +166,13 @@ void *worker(void *opaque) {
                 w.result = loader.decode(input, &w.arena, loader.user, &w.decoded);
                 if (w.result.status == ASSET_OK && !arena_owns(&w.arena, w.decoded))
                     w.result = {ASSET_DECODE, 0};
+            }
+            // A rejected decode cannot publish an object. Free its scratch
+            // immediately instead of consuming global payload capacity until
+            // the next owner pump. Decoders never own external handles.
+            if (w.result.status != ASSET_OK) {
+                arena_clear(&w.arena);
+                w.decoded = nullptr;
             }
             // Source buffers never enter the resident lifetime.
             budget_free(s, w.input, w.input_size);

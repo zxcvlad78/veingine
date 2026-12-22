@@ -52,14 +52,15 @@
 
 ## Очередь после полного аудита 7fbc268
 
-См. [полный отчёт с воспроизведением и file:line](docs/code-review-2026-12-22.md). Все нижеперечисленные исправления ещё не выполнены, несмотря на зелёный CTest.
+См. [полный отчёт с воспроизведением и file:line](docs/code-review-2026-12-22.md). Исправления ниже отмечены по итогам повторного аудита после AssetServer; см. [подробный отчёт](docs/code-review-2026-12-22-round2.md).
 
-- [ ] R01: accept starvation при EMFILE.
+- [x] R01: accept starvation при EMFILE.
 - [x] R04/R05: truthful Lua budget status после native catch и audio owner identity; регрессионные тесты.
 - [x] R02/R03: правильное RGBA alpha blending, 3D→2D cull state.
-- [ ] R06/R08/R09: READ/DRAW FBO restoration, version/swap interval failures, GL diagnostic boundary.
-- [ ] R07/R10/R11/R12/R13: conservative frustum, extreme projection, WAV channel layout, embedded NUL shader, корректный CLI parser и benchmark timing/counters.
-- [ ] P3/coverage: unique RPC poll owner, retirement generation wrap, OOM/pthread fault injection, network backpressure/malformed/IPv6 tests, GPU API readiness/mask/viewport contracts. Независимая проверка modules/headers/consumer build; packaging/dependency minimums при необходимости. Performance changes только после сравнительного замера.
+- [x] R06/R08/R09: READ/DRAW FBO restoration, version/swap interval failures, GL diagnostic boundary.
+- [x] R07/R10/R11/R12/R13: conservative frustum, extreme projection, WAV channel layout, embedded NUL shader, корректный CLI parser и benchmark timing/counters.
+- [x] P3/coverage: unique RPC poll owner, safe generations/foreign peers, OOM/pthread fault injection, network backpressure/malformed/IPv6 tests, GPU mask/viewport/readiness, actual acyclic CMake graph, standalone module/consumer checks.
+- [ ] Packaging: install/export and versioned CMake consumer config, поддерживаемые минимальные зависимости и CI. Дополнительное профилирование реальных рабочих наборов / GPU streaming; долгосрочный malformed-wire fuzz/TSan. Не объявлять отсутствие всех багов только по CTest.
 
 ## UI для игр и будущего editor
 - [x] Независимый `ui` core: configurable bounded frame buffers, stable pointer IDs/capture, clip/layout/scroll, style, panel/image/text/button/checkbox/slider/UTF-8 single-line edit, выделение, custom control и draw stream. FreeType atlas с caller-defined диапазонами и fallback.
@@ -85,3 +86,6 @@
 - [x] Убрать пять параллельных *_ecs модулей: UI Node внутри ui, sound sources внутри audio, ScriptInstance внутри script, NetworkIdentity/codec snapshots внутри net, ECS render system отдельно внутри renderer2d/renderer3d. Общая scene::Visibility. Session transport helper в session, без цикла. Без alias и старых targets.
 - [x] AssetServer: кастомные типы и загрузчики, bounded асинхронный I/O/decode, owner-thread finalize, refcount cache, typed handles, reload, budget, тесты и ECS integration (mesh/texture/PCM/Lua).
 - [ ] Дополнить asset pipeline: explicit dependency graph, watcher/priorities, GPU byte/time-budget streaming, UI font/image assets, общепринятые codecs/importers.
+
+## Повторный полный аудит 77be775
+- [x] Исправить stale AssetHandle/canceled revive, confined Linux file read и native payload types, ECS descriptor validation, bounded worker failure cleanup, RPC peer lifetime, UI invalid-frame и лишнюю память, прежние R01–R13. См. docs/code-review-2026-12-22-round2.md.

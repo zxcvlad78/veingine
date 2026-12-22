@@ -1,12 +1,12 @@
-#include "veingine/ecs/world.hpp"
-#include "veingine/ecs/entity.hpp"
+#include "../benchmark_util.hpp"
 #include "veingine/ecs/component.hpp"
+#include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/query.hpp"
+#include "veingine/ecs/world.hpp"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 using namespace veingine::ecs;
 
@@ -23,17 +23,9 @@ struct SparseMark {
     uint32_t visits;
 };
 
-static uint64_t ns() {
-    timespec t{};
-    if (clock_gettime(CLOCK_MONOTONIC, &t) != 0)
-        return 0;
-    return uint64_t(t.tv_sec) * 1000000000ull + uint64_t(t.tv_nsec);
-}
-
 static uint32_t number(const char *text, uint32_t max) {
-    char *end = nullptr;
-    const unsigned long n = strtoul(text, &end, 10);
-    return end != text && !*end && n && n <= max ? static_cast<uint32_t>(n) : 0;
+    uint32_t value{};
+    return veingine::examples::bounded_decimal(text, max, &value) ? value : 0;
 }
 
 static int compare(const void *a, const void *b) {
@@ -188,24 +180,17 @@ int main(int argc, char **argv) {
         const EcsStats before = ecs_stats(world);
         bool ran = true;
         for (uint32_t tick = 1; tick <= frames + warmup; ++tick) {
-            auto start = ns();
-            if (!step(world, position, velocity, count)) {
+            uint64_t start{}, elapsed{}, sparse_elapsed{}, direct_elapsed{};
+            if (!veingine::examples::monotonic_ns(&start) || !step(world, position, velocity, count) ||
+                !veingine::examples::elapsed_ns(start, &elapsed) ||
+                !veingine::examples::monotonic_ns(&start) ||
+                !sparse_scan(world, position, marker, sparse_count, tick) ||
+                !veingine::examples::elapsed_ns(start, &sparse_elapsed) ||
+                !veingine::examples::monotonic_ns(&start) || !sparse_update(world, marker, sparse_count) ||
+                !veingine::examples::elapsed_ns(start, &direct_elapsed)) {
                 ran = false;
                 break;
             }
-            auto elapsed = ns() - start;
-            start = ns();
-            if (!sparse_scan(world, position, marker, sparse_count, tick)) {
-                ran = false;
-                break;
-            }
-            const auto sparse_elapsed = ns() - start;
-            start = ns();
-            if (!sparse_update(world, marker, sparse_count)) {
-                ran = false;
-                break;
-            }
-            const auto direct_elapsed = ns() - start;
             if (tick > warmup) {
                 dense_ns[tick - warmup - 1] = elapsed;
                 sparse_ns[tick - warmup - 1] = sparse_elapsed;

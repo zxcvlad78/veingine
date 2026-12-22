@@ -11,6 +11,8 @@ struct EcsComponentDesc {
 };
 EcsStatus ecs_register(EcsWorld *world, EcsComponentDesc desc, EcsComponent *out);
 bool ecs_component_desc(const EcsWorld *, EcsComponent, EcsComponentDesc *out);
+// Exact size, alignment and storage check before interpreting typed bytes.
+bool ecs_component_matches(const EcsWorld *, EcsComponent, EcsComponentDesc);
 // Register an insertion-time dependency before the requiring component has ever
 // been inserted. default_value is copied now (null = zero bytes).
 // Dependencies are transitive; explicit/existing values win; direct requirements

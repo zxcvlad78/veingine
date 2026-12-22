@@ -95,3 +95,5 @@ replicated ticks, actual stereo PCM, one 3D and one 2D batch, and overlay pixel.
 It's a diagnostic example (not a game/production multiplayer peer); its
 bounded synchronous localhost pump and offline PCM are for deterministic
 verification, not a recommendation to block game frames in production.
+
+The visible runtime example feeds real SDL monotonic time into the main loop, paces only the remaining frame time, and pumps local networking without waiting for a peer reply in a render frame. The synthetic time and bounded reply wait are used only by the deterministic smoke test. Native Lua entity indices/generations are checked for finite, integral uint32 values before conversion.

@@ -1,12 +1,27 @@
 #include "veingine/audio/system.hpp"
+#include "veingine/audio/asset.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/query.hpp"
 #include <math.h>
 #include <stdlib.h>
 namespace veingine::audio {
+static bool valid_components(const ecs::EcsWorld *w, const AudioComponents &ids) {
+    const ecs::EcsComponent types[]{ids.scene.local, ids.scene.global, ids.scene.parent, ids.scene.visibility,
+                                    ids.source,      ids.playback,     ids.listener};
+    for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); ++i)
+        for (size_t j = 0; j < i; ++j)
+            if (types[i] == types[j])
+                return false;
+    return scene::scene_components_valid(w, ids.scene) &&
+           ecs::ecs_component_matches(w, ids.source,
+                                      {sizeof(AudioSource), alignof(AudioSource), ecs::ECS_ARCHETYPE}) &&
+           ecs::ecs_component_matches(w, ids.playback,
+                                      {sizeof(AudioPlayback), alignof(AudioPlayback), ecs::ECS_ARCHETYPE}) &&
+           ecs::ecs_component_matches(w, ids.listener, {0, 1, ecs::ECS_ARCHETYPE});
+}
 ecs::EcsStatus audio_register_components(ecs::EcsWorld *w, const scene::SceneComponents &scene,
                                          AudioComponents *out) {
-    if (!w || !out)
+    if (!w || !out || !scene::scene_components_valid(w, scene))
         return ecs::ECS_INVALID;
     AudioComponents ids{scene, {}, {}, {}};
     auto s =
@@ -54,8 +69,8 @@ static AudioPlayback *playback(AudioSystem *s, ecs::EcsEntity e) {
 }
 AudioSystem *audio_system_create(ecs::EcsWorld *w, audio::AudioMixer *m, AudioComponents ids, uint32_t max,
                                  const assets::AssetServer *server, assets::AssetTypeId clip_type) {
-    if (!w || !m || !server || !clip_type.index || !max ||
-        size_t(max) > (SIZE_MAX - sizeof(AudioSystem)) / sizeof(Binding))
+    if (!w || !m || !server || !assets::asset_type_matches(server, clip_type, pcm_asset_loader(m).type_tag) ||
+        !max || !valid_components(w, ids) || size_t(max) > (SIZE_MAX - sizeof(AudioSystem)) / sizeof(Binding))
         return nullptr;
     auto *s = static_cast<AudioSystem *>(calloc(1, sizeof(AudioSystem)));
     if (!s)

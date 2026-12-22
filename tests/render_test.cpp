@@ -1,13 +1,13 @@
-#include "veingine/renderer3d/material.hpp"
-#include "veingine/graphics/shader.hpp"
-#include "veingine/graphics/texture.hpp"
-#include "veingine/graphics/target.hpp"
 #include "veingine/graphics/device.hpp"
+#include "veingine/graphics/shader.hpp"
+#include "veingine/graphics/target.hpp"
+#include "veingine/graphics/texture.hpp"
 #include "veingine/platform/window.hpp"
 #include "veingine/renderer2d/batch.hpp"
-#include "veingine/renderer3d/mesh.hpp"
-#include "veingine/renderer2d/sprite.hpp"
 #include "veingine/renderer2d/instances.hpp"
+#include "veingine/renderer2d/sprite.hpp"
+#include "veingine/renderer3d/material.hpp"
+#include "veingine/renderer3d/mesh.hpp"
 #include <GL/glew.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -55,9 +55,16 @@ in vec3 tint;out vec4 fragment;void main(){fragment=vec4(tint,1.0);})";
         {{-.4f, -.9f, 0}, {.1f, .2f, .9f}, {0, 0, 1}}, {{-.7f, -.4f, 0}, {.1f, .2f, .9f}, {0, 0, 1}}};
     const uint32_t indices[] = {0, 1, 2}, bad[] = {0, 1, 3};
     Mesh3D mesh{};
+    glEnable(static_cast<GLenum>(~0u));
+    CHECK(!mesh_create(&mesh, &err) && !mesh.vao && !mesh.vertices);
     CHECK(mesh_create(&mesh, &err));
     CHECK(!mesh_upload(&mesh, vertices, 3, 2, bad, 3, BufferUsage::immutable, &err));
     CHECK(mesh_upload(&mesh, vertices, 3, 2, indices, 3, BufferUsage::immutable, &err));
+    CHECK(!mesh_upload(&mesh, vertices, 3, 1, nullptr, 0, static_cast<BufferUsage>(-1), &err) &&
+          mesh.vertex_count == 3 && mesh.index_count == 3 && mesh.frames == 2 && mesh.layout_valid);
+    glEnable(static_cast<GLenum>(~0u));
+    CHECK(!mesh_upload(&mesh, vertices, 3, 1, nullptr, 0, BufferUsage::immutable, &err) &&
+          mesh.vertex_count == 3 && mesh.index_count == 3 && mesh.frames == 2 && mesh.layout_valid);
     CHECK(!mesh_select_frames(&mesh, 2, 0, &err));
     CHECK(mesh_select_frames(&mesh, 0, 1, &err));
     glUseProgram(program);
@@ -65,8 +72,11 @@ in vec3 tint;out vec4 fragment;void main(){fragment=vec4(tint,1.0);})";
     glEnable(GL_DEPTH_TEST);
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    mesh_draw(mesh, Primitive::triangles);
     unsigned char pixel[4]{};
+    mesh_draw(mesh, static_cast<Primitive>(-1));
+    CHECK(read_rgba({32, 32, 1, 1}, pixel, 4, &err));
+    CHECK(pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0);
+    mesh_draw(mesh, Primitive::triangles);
     CHECK(read_rgba({32, 32, 1, 1}, pixel, 4, &err));
     CHECK(pixel[2] > 200 && pixel[0] < 40);
     glUniform1f(glGetUniformLocation(program, "frame_mix"), 1);
@@ -80,6 +90,8 @@ in vec3 tint;out vec4 fragment;void main(){fragment=vec4(tint,1.0);})";
     const Instance3D transforms[] = {{{.25f, 0, 0, 0, 0, .25f, 0, 0, 0, 0, 1, 0, -.5f, 0, 0, 1}},
                                      {{.25f, 0, 0, 0, 0, .25f, 0, 0, 0, 0, 1, 0, .5f, 0, 0, 1}}};
     CHECK(mesh_upload_instances(&mesh, transforms, 2, BufferUsage::immutable, &err));
+    CHECK(!mesh_upload_instances(&mesh, transforms, 1, static_cast<BufferUsage>(-1), &err) &&
+          mesh.instance_count == 2);
     CHECK(!mesh_upload_instances(&mesh, nullptr, 2, BufferUsage::stream, &err));
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     mesh_draw_instances(mesh, Primitive::triangles);
@@ -150,6 +162,10 @@ void main(){fragment=texture(atlas,uv)*tint;})";
     uint32_t ui = 0;
     CHECK(shader_link_source(vs2, fs2, &ui, &err));
     Batch2D batch{};
+    // 3D program does not declare 2D batch uniforms; output stays untouched.
+    CHECK(!batch2d_create(&batch, program, &err) && !batch.vao && !batch.vbo && !batch.program);
+    glEnable(static_cast<GLenum>(~0u));
+    CHECK(!batch2d_create(&batch, ui, &err) && !batch.vao && !batch.vbo && !batch.program);
     CHECK(batch2d_create(&batch, ui, &err));
     unsigned char rgba[] = {255, 0, 0, 255};
     Texture texture{};
@@ -159,6 +175,9 @@ void main(){fragment=texture(atlas,uv)*tint;})";
                              {{64, 64}, {1, 1}, {1, 1, 1, .5f}}, {{0, 64}, {0, 1}, {1, 1, 1, .5f}}};
     glClearColor(0, 0, 1, 1);
     glClear(GL_COLOR_BUFFER_BIT);
+    CHECK(!batch2d_draw(&batch, texture.id, quad, 6, 64, 64, {0, 0, 0, 64}, &err));
+    glEnable(static_cast<GLenum>(~0u));
+    CHECK(!batch2d_draw(&batch, texture.id, quad, 6, 64, 64, {0, 0, 64, 64}, &err) && !batch.capacity);
     CHECK(batch2d_draw(&batch, texture.id, quad, 6, 64, 64, {0, 0, 64, 64}, &err));
     CHECK(read_rgba({32, 32, 1, 1}, pixel, 4, &err));
     CHECK(pixel[0] >= 126 && pixel[0] <= 129 && pixel[2] >= 126 && pixel[2] <= 129 && pixel[3] == 255);
@@ -180,6 +199,23 @@ void main(){fragment=texture(atlas,uv)*tint;})";
     CHECK(!memcmp(expanded_pixels, instance_pixels, sizeof(expanded_pixels)));
     CHECK(!sprite_instance_batch_draw(&sprite_batch, texture.id, nullptr, 1, 64, 64, {0, 0, 64, 64},
                                       BlendMode::alpha, &err));
+    // A one-byte alpha mask must act identically in both sprite paths; sampling
+    // raw GL_R8 without swizzle would produce an opaque red-tinted pixel.
+    Texture mask{};
+    const unsigned char coverage = 128;
+    CHECK(texture_create(&mask, 1, 1, TextureFormat::mask8, TextureFilter::nearest, &coverage, &err));
+    glClear(GL_COLOR_BUFFER_BIT);
+    CHECK(batch2d_draw(&batch, mask.id, quad, 6, 64, 64, {0, 0, 64, 64}, &err));
+    CHECK(read_rgba({0, 0, 64, 64}, expanded_pixels, sizeof(expanded_pixels), &err));
+    glClear(GL_COLOR_BUFFER_BIT);
+    CHECK(sprite_instance_batch_draw(&sprite_batch, mask.id, &instance, 1, 64, 64, {0, 0, 64, 64},
+                                     BlendMode::alpha, &err));
+    CHECK(read_rgba({0, 0, 64, 64}, instance_pixels, sizeof(instance_pixels), &err));
+    CHECK(!memcmp(expanded_pixels, instance_pixels, sizeof(expanded_pixels)));
+    CHECK(read_rgba({32, 32, 1, 1}, pixel, 4, &err));
+    CHECK(pixel[0] >= 63 && pixel[0] <= 65 && pixel[1] >= 63 && pixel[1] <= 65 && pixel[2] == 255 &&
+          pixel[3] == 255);
+    texture_destroy(&mask);
     sprite_instance_batch_destroy(&sprite_batch);
     const Viewport clip{16, 16, 32, 32}, invalid_clip{0, 0, -1, 0};
     glClear(GL_COLOR_BUFFER_BIT);

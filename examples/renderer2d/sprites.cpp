@@ -1,10 +1,11 @@
-#include "veingine/platform/window.hpp"
-#include "veingine/renderer2d/sprite.hpp"
-#include "veingine/renderer2d/instances.hpp"
-#include "veingine/graphics/shader.hpp"
-#include "veingine/graphics/texture.hpp"
-#include "veingine/graphics/target.hpp"
+#include "../benchmark_util.hpp"
 #include "veingine/graphics/device.hpp"
+#include "veingine/graphics/shader.hpp"
+#include "veingine/graphics/target.hpp"
+#include "veingine/graphics/texture.hpp"
+#include "veingine/platform/window.hpp"
+#include "veingine/renderer2d/instances.hpp"
+#include "veingine/renderer2d/sprite.hpp"
 #include <GL/glew.h>
 #include <math.h>
 #include <stdio.h>
@@ -17,24 +18,22 @@ static int compare(const void *a, const void *b) {
     const auto x = *static_cast<const double *>(a), y = *static_cast<const double *>(b);
     return (x > y) - (x < y);
 }
-static unsigned number(const char *text, unsigned limit) {
-    char *end = nullptr;
-    unsigned long n = strtoul(text, &end, 10);
-    return text != end && !*end && n > 0 && n <= limit ? static_cast<unsigned>(n) : 0;
-}
 int main(int argc, char **argv) {
-    unsigned count = 10000, frames = 120, side = 512;
+    uint32_t count = 10000, frames = 120, side = 512;
     bool instanced = false;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--instanced"))
             instanced = true;
-        else if (!strcmp(argv[i], "--sprites") && i + 1 < argc)
-            count = number(argv[++i], 100000);
-        else if (!strcmp(argv[i], "--frames") && i + 1 < argc)
-            frames = number(argv[++i], 10000);
-        else if (!strcmp(argv[i], "--size") && i + 1 < argc)
-            side = number(argv[++i], 2048);
-        else
+        else if (!strcmp(argv[i], "--sprites") && i + 1 < argc) {
+            if (!veingine::examples::bounded_decimal(argv[++i], 100000, &count))
+                return 2;
+        } else if (!strcmp(argv[i], "--frames") && i + 1 < argc) {
+            if (!veingine::examples::bounded_decimal(argv[++i], 10000, &frames))
+                return 2;
+        } else if (!strcmp(argv[i], "--size") && i + 1 < argc) {
+            if (!veingine::examples::bounded_decimal(argv[++i], 2048, &side))
+                return 2;
+        } else
             return 2;
     }
     if (!count || !frames || !side)
@@ -90,7 +89,12 @@ void main(){fragment=texture(atlas,uv)*tint;})";
         bool rendered = true;
         for (unsigned frame = 0; frame < frames + warmup; ++frame) {
             sprite_reset(&buffer);
-            auto start = SDL_GetTicksNS();
+            uint64_t start{};
+            if (!veingine::examples::monotonic_ns(&start)) {
+                snprintf(error.message, sizeof(error.message), "monotonic clock failed");
+                rendered = false;
+                break;
+            }
             for (unsigned i = 0; i < count; ++i) {
                 const float x = static_cast<float>(i % width) * spacing,
                             y = static_cast<float>(i / width) * spacing;
@@ -107,8 +111,12 @@ void main(){fragment=texture(atlas,uv)*tint;})";
             }
             if (!rendered)
                 break;
-            const auto cpu = SDL_GetTicksNS() - start;
-            start = SDL_GetTicksNS();
+            uint64_t cpu{};
+            if (!veingine::examples::elapsed_ns(start, &cpu) || !veingine::examples::monotonic_ns(&start)) {
+                snprintf(error.message, sizeof(error.message), "monotonic clock failed");
+                rendered = false;
+                break;
+            }
             glClearColor(0, 0, 0, 1);
             glClear(GL_COLOR_BUFFER_BIT);
             const Viewport viewport{0, 0, static_cast<int>(side), static_cast<int>(side)};
@@ -122,9 +130,15 @@ void main(){fragment=texture(atlas,uv)*tint;})";
                 break;
             }
             render_finish();
+            uint64_t elapsed{};
+            if (!veingine::examples::elapsed_ns(start, &elapsed)) {
+                snprintf(error.message, sizeof(error.message), "monotonic clock failed");
+                rendered = false;
+                break;
+            }
             if (frame >= warmup) {
                 cpu_samples[frame - warmup] = static_cast<double>(cpu) / 1000000.0;
-                samples[frame - warmup] = static_cast<double>(SDL_GetTicksNS() - start) / 1000000.0;
+                samples[frame - warmup] = static_cast<double>(elapsed) / 1000000.0;
             }
         }
         if (!rendered || !read_rgba({0, 0, static_cast<int>(side), static_cast<int>(side)}, pixels,
@@ -134,8 +148,10 @@ void main(){fragment=texture(atlas,uv)*tint;})";
         for (size_t i = 0; i < static_cast<size_t>(side) * side; ++i)
             if (pixels[i * 4] || pixels[i * 4 + 1] || pixels[i * 4 + 2])
                 ++colored;
-        if (!colored)
+        if (!colored) {
+            snprintf(error.message, sizeof(error.message), "rendered no pixels");
             break;
+        }
         qsort(cpu_samples, frames, sizeof(double), compare);
         qsort(samples, frames, sizeof(double), compare);
         const auto p95 = (frames * 95 + 99) / 100 - 1;

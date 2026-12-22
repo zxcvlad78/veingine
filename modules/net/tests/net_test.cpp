@@ -6,6 +6,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <errno.h>
 
 using veingine::net::NetAddress;
 using veingine::net::NetMessage;
@@ -187,6 +188,10 @@ static void fragmentation_test() {
           memcmp(message.data, "abc", 3) == 0);
     wait_for(peer.socket, net_readable);
     CHECK(net_peer_receive(&peer, &message).status == net_protocol_error);
+    CHECK(!message.data && !message.size && !message.channel && !message.type);
+    message = {1, 2, bytes, 3};
+    CHECK(net_peer_receive(&peer, &message).status == net_protocol_error);
+    CHECK(!message.data && !message.size && !message.channel && !message.type);
     CHECK(net_peer_queue(&peer, 1, 2, nullptr, 0).status == net_protocol_error);
     net_close(&raw);
     net_peer_close(&peer);
@@ -414,15 +419,62 @@ static void attach_validation_test() {
     CHECK(net_peer_attach(&peer, &c, {8, 24}).status == net_invalid);
     CHECK(c.fd == tcp_fd && peer.socket.fd < 0);
     CHECK(fcntl(c.fd, F_SETFL, flags) == 0);
+    const int fd_flags = fcntl(c.fd, F_GETFD);
+    CHECK(fd_flags >= 0);
+    CHECK(fcntl(c.fd, F_SETFD, fd_flags & ~FD_CLOEXEC) == 0);
     CHECK(net_peer_attach(&peer, &c, {8, 24}).status == net_ok);
     CHECK(c.fd < 0 && peer.socket.fd == tcp_fd);
+    CHECK(fcntl(peer.socket.fd, F_GETFD) & FD_CLOEXEC);
     net_peer_close(&peer);
     net_close(&s);
     net_close(&listener);
 }
 
+static void ipv6_loopback_test() {
+    NetAddress local{}, remote{};
+    CHECK(net_address(&local, "::1", 0).status == net_ok);
+    NetSocket tx{}, rx{};
+    const auto opened = net_udp_open(&rx, &local);
+    if (opened.status == veingine::net::net_system_error &&
+        (opened.error == EAFNOSUPPORT || opened.error == EADDRNOTAVAIL)) {
+        puts("IPv6 loopback unavailable on this host; skipped");
+        return;
+    }
+    CHECK(opened.status == net_ok && net_udp_open(&tx, &local).status == net_ok);
+    CHECK(net_local_address(rx, &remote).status == net_ok && net_port(&remote) != 0);
+    CHECK(net_udp_send(tx, &remote, "v6", 2).status == net_ok);
+    char bytes[8]{};
+    NetAddress from{};
+    wait_for(rx, net_readable);
+    auto r = net_udp_receive(rx, &from, bytes, sizeof(bytes));
+    CHECK(r.status == net_ok && r.bytes == 2 && memcmp(bytes, "v6", 2) == 0);
+    CHECK(from.storage.ss_family == AF_INET6 && net_port(&from) != 0);
+    CHECK(net_udp_send(rx, &from, bytes, 2).status == net_ok);
+    wait_for(tx, net_readable);
+    r = net_udp_receive(tx, nullptr, bytes, sizeof(bytes));
+    CHECK(r.status == net_ok && r.bytes == 2 && memcmp(bytes, "v6", 2) == 0);
+    net_close(&rx);
+    net_close(&tx);
+
+    NetSocket listener{}, c{}, s{};
+    CHECK(net_tcp_listen(&listener, &local, 2).status == net_ok);
+    CHECK(net_local_address(listener, &remote).status == net_ok && net_port(&remote) != 0);
+    pair_at(listener, &remote, &c, &s);
+    send_exact(c, "tcp6", 4);
+    recv_exact(s, bytes, 4);
+    CHECK(memcmp(bytes, "tcp6", 4) == 0);
+    send_exact(s, bytes, 4);
+    recv_exact(c, bytes, 4);
+    CHECK(memcmp(bytes, "tcp6", 4) == 0);
+    net_close(&c);
+    net_close(&s);
+    net_close(&listener);
+    puts("IPv6 UDP and TCP loopback passed");
+}
+
 int main() {
     attach_validation_test();
+    ipv6_loopback_test();
     udp_test();
     peers_test();
     fragmentation_test();

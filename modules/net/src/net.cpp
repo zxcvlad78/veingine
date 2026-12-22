@@ -286,6 +286,14 @@ NetResult net_peer_attach(NetPeer *peer, NetSocket *socket, NetPeerConfig config
         free(tx);
         return result(net_system_error, 0, ENOMEM);
     }
+    const int descriptor_flags = fcntl(socket->fd, F_GETFD);
+    if (descriptor_flags < 0 ||
+        (!(descriptor_flags & FD_CLOEXEC) && fcntl(socket->fd, F_SETFD, descriptor_flags | FD_CLOEXEC) < 0)) {
+        const int error = errno;
+        free(rx);
+        free(tx);
+        return failed(error);
+    }
     *peer = {};
     peer->socket = *socket;
     socket->fd = -1;
@@ -372,12 +380,12 @@ NetResult net_peer_flush(NetPeer *peer) {
 }
 
 NetResult net_peer_receive(NetPeer *peer, NetMessage *message) {
-    NetResult r = peer_state(peer);
-    if (r.status != net_ok)
-        return r;
     if (!message)
         return result(net_invalid);
     *message = {};
+    NetResult r = peer_state(peer);
+    if (r.status != net_ok)
+        return r;
     for (;;) {
         while (peer->rx_count < peer->rx_target) {
             r = net_tcp_receive(peer->socket, peer->rx + peer->rx_count, peer->rx_target - peer->rx_count);

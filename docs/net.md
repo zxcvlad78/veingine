@@ -66,9 +66,10 @@ loopback interface; no external ports are exposed by the tests.
 `NetServer` owns its listener and a fixed maximum number of slots. Accepts at
 most one connection each poll when a slot is available; excess clients wait
 in the OS backlog or are rejected by the OS. Active and handshaking slots
-count toward the limit. Slots have monotonically incremented generation
-handles, preventing stale in-lifetime IDs from targeting a replacement
-connection. IDs are scoped to one server lifetime. A server poll visits peers
+count toward the limit. Every new transport receives a process-local,
+monotonically increasing nonzero 64-bit generation, never reused across
+servers, clients or reopens. The slot locates storage; generation validates
+identity. Exhaustion refuses a new connection instead of wrapping. A server poll visits peers
 round-robin and returns at most one event. The caller pumps each client and
 server using an increasing monotonic millisecond clock (do not use wall clock).
 

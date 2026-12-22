@@ -8,7 +8,8 @@ struct AudioStats {
     uint32_t playing, rejected;
     size_t allocated_bytes;
 };
-// One control-thread system per world/mixer; both must outlive it.
+// One control-thread system per world/mixer. World, mixer and server must
+// outlive it; clip_type must be registered with pcm_asset_loader for this mixer.
 AudioSystem *audio_system_create(ecs::EcsWorld *, audio::AudioMixer *, AudioComponents, uint32_t max_voices,
                                  const assets::AssetServer *, assets::AssetTypeId clip_type);
 void audio_system_destroy(AudioSystem *);

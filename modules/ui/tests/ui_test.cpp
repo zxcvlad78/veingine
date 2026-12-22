@@ -14,6 +14,17 @@ static void check(bool valid, const char *label) {
         exit(1);
     }
 }
+// Fixture style, deliberately supplied by the test rather than engine defaults.
+static constexpr UiStyle fixture_style{{0, 0, 0, 1},
+                                       {.2f, .2f, .2f, 1},
+                                       {.3f, .3f, .3f, 1},
+                                       {.4f, .4f, .4f, 1},
+                                       {1, 1, 1, 1},
+                                       {1, 1, 1, 1},
+                                       {0, 1, 1, 1},
+                                       8,
+                                       1,
+                                       6};
 static const UiGlyph glyphs[] = {{63, 5, 8, 0, 7, 6, {0, 0, .1f, .1f}},
                                  {0x410, 5, 8, 0, 7, 6, {.1f, 0, .1f, .1f}}};
 static const UiFont font{glyphs, 2, 12, 9, 1, 63};
@@ -22,8 +33,8 @@ static UiInput input(float x = 0, float y = 0, bool down = false, bool press = f
     return {{x, y}, 0, down, press, release, keys, text, text ? strlen(text) : 0};
 }
 static void lifecycle() {
-    check(!ui_create({5, 1, 2, 1, ui_style_dark()}), "invalid config");
-    auto *c = ui_create({4096, 256, 8, 1, ui_style_dark()});
+    check(!ui_create({5, 1, 2, 1, fixture_style}), "invalid config");
+    auto *c = ui_create({4096, 256, 8, 1, fixture_style});
     check(c, "create");
     size_t allocated = ui_stats(c).allocated_bytes;
     UiDrawData d{};
@@ -47,20 +58,20 @@ static void lifecycle() {
               ui_end(c) == UI_FRAME_STATE && ui_draw_data(c, &d) == UI_FRAME_STATE,
           "unbalanced clip rejects frame");
     ui_destroy(c);
-    c = ui_create({6, 1, 2, 1, ui_style_dark()});
+    c = ui_create({6, 1, 2, 1, fixture_style});
     check(c && ui_begin(c, {0, 0, 10, 10}, input()) == UI_OK && ui_fill(c, {0, 0, 4, 4}, red) &&
               !ui_fill(c, {4, 0, 4, 4}, red) && ui_end(c) == UI_LIMIT && ui_draw_data(c, &d) == UI_LIMIT &&
               d.vertex_count == 0,
           "bounded vertices no partial publish");
     ui_destroy(c);
-    c = ui_create({12, 1, 2, 1, ui_style_dark()});
+    c = ui_create({12, 1, 2, 1, fixture_style});
     check(c && ui_begin(c, {0, 0, 10, 10}, input()) == UI_OK && ui_fill(c, {0, 0, 4, 4}, red) &&
               !ui_image(c, {4, 0, 4, 4}, {0, 0, 1, 1}, 2, red) && ui_end(c) == UI_LIMIT,
           "bounded commands");
     ui_destroy(c);
 }
 static void interaction() {
-    auto *c = ui_create({4096, 256, 8, 1, ui_style_dark()});
+    auto *c = ui_create({4096, 256, 8, 1, fixture_style});
     check(c, "create interactions");
     UiRect button{0, 0, 50, 30};
     UiId id = ui_id("button"), other = ui_id("other");
@@ -117,7 +128,7 @@ static void interaction() {
     ui_destroy(c);
 }
 static void custom_control() {
-    auto *c = ui_create({4096, 256, 8, 1, ui_style_dark()});
+    auto *c = ui_create({4096, 256, 8, 1, fixture_style});
     check(c, "custom context");
     UiRect r{0, 0, 50, 30};
     UiId id = ui_id("custom");
@@ -164,7 +175,7 @@ static int compare(const void *a, const void *b) {
 }
 static void benchmark() {
     constexpr uint32_t count = 10000, rounds = 101, warmup = 10;
-    auto *c = ui_create({count * 6, 64, 4, 1, ui_style_dark()});
+    auto *c = ui_create({count * 6, 64, 4, 1, fixture_style});
     check(c, "benchmark context");
     size_t bytes = ui_stats(c).allocated_bytes;
     uint64_t time[rounds]{};
@@ -199,9 +210,13 @@ static void font_test(const char *path) {
     check(ui_font_build(&atlas, {path, 18, 512, 256, 200, ranges, 2, '?'}) == UI_OK && atlas.pixels &&
               atlas.font.glyph_count > 95,
           "real font build");
-    check(atlas.pixels[0] == 255 && atlas.pixels[3] == 255 &&
+    check(atlas.pixels[0] == 255 && atlas.pixels[1] == 0 &&
               ui_font_glyph(atlas.font, 0x410)->codepoint == 0x410,
           "atlas white texel/Cyrillic");
+    bool coverage = false;
+    for (size_t i = 1; i < size_t(atlas.width) * atlas.height; ++i)
+        coverage |= atlas.pixels[i] > 0;
+    check(coverage, "one-byte atlas coverage");
     const auto *meta = atlas.font.glyphs;
     ui_font_release_pixels(&atlas);
     check(!atlas.pixels && atlas.font.glyphs == meta && ui_measure_text(atlas.font, "ABC", 3).x > 0,

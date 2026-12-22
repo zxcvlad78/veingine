@@ -1,18 +1,18 @@
-#include "veingine/ecs/world.hpp"
-#include "veingine/ecs/entity.hpp"
+#include "../benchmark_util.hpp"
 #include "veingine/ecs/component.hpp"
+#include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/query.hpp"
-#include "veingine/jobs/pool.hpp"
+#include "veingine/ecs/world.hpp"
 #include "veingine/jobs/dispatch.hpp"
 #include "veingine/jobs/policy.hpp"
-#include "veingine/loop/driver.hpp"
+#include "veingine/jobs/pool.hpp"
 #include "veingine/loop/clock.hpp"
+#include "veingine/loop/driver.hpp"
 #include "veingine/schedule/schedule.hpp"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 using namespace veingine::ecs;
 using namespace veingine::jobs;
@@ -44,16 +44,10 @@ struct Demo {
     uint64_t fixed_ticks{}, updates{}, renders{}, parallel_batches{}, serial_batches{}, worker_ranges{};
     bool failed{};
 };
-static uint64_t ns() {
-    timespec t{};
-    if (clock_gettime(CLOCK_MONOTONIC, &t) != 0)
-        return 0;
-    return uint64_t(t.tv_sec) * 1000000000ull + uint64_t(t.tv_nsec);
-}
 static uint32_t number(const char *text, uint32_t max, bool allow_zero = false) {
-    char *end = nullptr;
-    unsigned long n = strtoul(text, &end, 10);
-    return end != text && !*end && (n || allow_zero) && n <= max ? static_cast<uint32_t>(n) : UINT32_MAX;
+    uint32_t value{};
+    return veingine::examples::bounded_decimal(text, max, &value) && (value || allow_zero) ? value
+                                                                                           : UINT32_MAX;
 }
 static int compare(const void *a, const void *b) {
     auto x = *static_cast<const uint64_t *>(a), y = *static_cast<const uint64_t *>(b);
@@ -113,15 +107,16 @@ static bool calibrate(JobPool *pool, uint32_t count, uint32_t iterations, JobRan
                 // Alternate order so one path does not always get a warmer cache.
                 const unsigned k = (run + pass) % 2;
                 JobStats stats{};
-                const auto start = ns();
+                uint64_t start{};
                 const JobMode mode = k ? job_parallel : job_serial;
-                if (job_parallel_for(pool, count, iterations ? iterations : 1, mode, fn, &kernels[k], &stats)
-                        .status != job_ok) {
+                if (!veingine::examples::monotonic_ns(&start) ||
+                    job_parallel_for(pool, count, iterations ? iterations : 1, mode, fn, &kernels[k], &stats)
+                            .status != job_ok ||
+                    !veingine::examples::elapsed_ns(start, &duration[k])) {
                     passed = false;
                     break;
                 }
-                duration[k] = ns() - start;
-                if (k)
+                if (k && run >= warmup)
                     worker_ranges += stats.worker_ranges;
             }
             if (!passed || memcmp(serial, parallel, size_t(count) * sizeof(Position)) != 0) {

@@ -1,4 +1,5 @@
 #include "veingine/renderer2d/instances.hpp"
+#include "draw.hpp"
 #include "veingine/graphics/detail/gl.hpp"
 #include "veingine/graphics/shader.hpp"
 #include <limits.h>
@@ -10,12 +11,13 @@ using graphics::shader_link_source;
 using graphics::Viewport;
 using graphics::detail::attribute;
 using graphics::detail::buffer_upload;
-using graphics::detail::error;
+using graphics::detail::gl_begin;
 using graphics::detail::gl_ok;
+using graphics::detail::render_fail;
 
 bool sprite_instance_batch_create(SpriteInstanceBatch *out, RenderError *e) {
     if (!out || out->vao || out->program)
-        return error(e, "invalid sprite batch");
+        return render_fail(e, "invalid sprite batch");
     const char *vs = R"(#version 330 core
 layout(location=0) in vec2 origin;layout(location=1) in vec2 axis_x;
 layout(location=2) in vec2 axis_y;layout(location=3) in vec2 uv_min;
@@ -62,34 +64,18 @@ void sprite_instance_batch_destroy(SpriteInstanceBatch *b) {
 }
 bool sprite_instance_batch_draw(SpriteInstanceBatch *b, uint32_t tex, const SpriteInstance *instances,
                                 size_t count, int w, int h, Viewport v, BlendMode blend, RenderError *e) {
-    if (!b || !b->vao || !tex || w <= 0 || h <= 0 || v.width <= 0 || v.height <= 0 || count > INT_MAX ||
-        count > static_cast<size_t>(PTRDIFF_MAX) / sizeof(SpriteInstance) || (count && !instances) ||
-        (blend != BlendMode::alpha && blend != BlendMode::opaque && blend != BlendMode::additive))
-        return error(e, "invalid sprite instance draw");
-    glViewport(v.x, v.y, v.width, v.height);
-    glDisable(GL_DEPTH_TEST);
-    glDisable(GL_CULL_FACE);
-    glDisable(GL_SCISSOR_TEST);
-    if (blend == BlendMode::opaque)
-        glDisable(GL_BLEND);
-    else {
-        glEnable(GL_BLEND);
-        glBlendEquation(GL_FUNC_ADD);
-        glBlendFuncSeparate(GL_SRC_ALPHA, blend == BlendMode::alpha ? GL_ONE_MINUS_SRC_ALPHA : GL_ONE, GL_ONE,
-                            blend == BlendMode::alpha ? GL_ONE_MINUS_SRC_ALPHA : GL_ONE);
-    }
-    glUseProgram(b->program);
-    glUniform2f(b->viewport_uniform, w, h);
-    glUniform1i(b->texture_uniform, 0);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, tex);
-    glBindVertexArray(b->vao);
-    glBindBuffer(GL_ARRAY_BUFFER, b->vbo);
+    if (!b || !b->vao || !tex || w <= 0 || h <= 0 || !detail::draw_valid(v, blend) || count > INT_MAX ||
+        count > static_cast<size_t>(PTRDIFF_MAX) / sizeof(SpriteInstance) || (count && !instances))
+        return render_fail(e, "invalid sprite instance draw");
+    if (!gl_begin(e))
+        return false;
+    detail::draw_setup(v, blend, nullptr, b->program, tex, b->vao, b->vbo, b->viewport_uniform,
+                       b->texture_uniform, w, h);
     const bool uploaded = buffer_upload(GL_ARRAY_BUFFER, instances, count * sizeof(SpriteInstance),
                                         &b->capacity, BufferUsage::stream, e);
     if (uploaded && count)
         glDrawArraysInstanced(GL_TRIANGLES, 0, 6, static_cast<GLsizei>(count));
-    glDisable(GL_BLEND);
+    detail::draw_finish();
     return uploaded && gl_ok(e, "sprite instance draw");
 }
 } // namespace veingine::renderer2d

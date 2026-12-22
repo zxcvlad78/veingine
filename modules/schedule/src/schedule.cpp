@@ -1,4 +1,5 @@
 #include "veingine/schedule/schedule.hpp"
+#include "veingine/ecs/component.hpp"
 #include "veingine/ecs/world.hpp"
 #include "veingine/jobs/dispatch.hpp"
 #include <stdlib.h>
@@ -25,8 +26,8 @@ struct Schedule {
     Access *access;
     Edge *edges;
     SystemId *order;
-    uint32_t *indegree;
-    bool *done, *result;
+    uint32_t *indegree, *position; // position == UINT32_MAX until placed in topological order
+    bool *result;
     Batch *batches;
     uint32_t system_count, access_count, edge_count, batch_count;
     uint32_t phase_begin[3], phase_end[3];
@@ -47,7 +48,7 @@ Schedule *schedule_create(ecs::EcsWorld *world, jobs::JobPool *pool, ScheduleCon
         return nullptr;
     size_t bytes = sizeof(Schedule);
     if (!account(bytes, cfg.max_systems,
-                 sizeof(System) + sizeof(SystemId) + sizeof(uint32_t) + 2 * sizeof(bool) + sizeof(Batch)) ||
+                 sizeof(System) + sizeof(SystemId) + 2 * sizeof(uint32_t) + sizeof(bool) + sizeof(Batch)) ||
         !account(bytes, cfg.max_accesses, sizeof(Access)) ||
         !account(bytes, cfg.max_order_edges, sizeof(Edge)))
         return nullptr;
@@ -66,10 +67,10 @@ Schedule *schedule_create(ecs::EcsWorld *world, jobs::JobPool *pool, ScheduleCon
                                    : nullptr;
     s->order = static_cast<SystemId *>(malloc(n * sizeof(SystemId)));
     s->indegree = static_cast<uint32_t *>(malloc(n * sizeof(uint32_t)));
-    s->done = static_cast<bool *>(malloc(n * sizeof(bool)));
+    s->position = static_cast<uint32_t *>(malloc(n * sizeof(uint32_t)));
     s->result = static_cast<bool *>(malloc(n * sizeof(bool)));
     s->batches = static_cast<Batch *>(malloc(n * sizeof(Batch)));
-    if (!s->systems || !s->order || !s->indegree || !s->done || !s->result || !s->batches ||
+    if (!s->systems || !s->order || !s->indegree || !s->position || !s->result || !s->batches ||
         (cfg.max_accesses && !s->access) || (cfg.max_order_edges && !s->edges)) {
         schedule_destroy(s);
         return nullptr;
@@ -85,7 +86,7 @@ void schedule_destroy(Schedule *s) {
     free(s->edges);
     free(s->order);
     free(s->indegree);
-    free(s->done);
+    free(s->position);
     free(s->result);
     free(s->batches);
     free(s);
@@ -97,11 +98,12 @@ ScheduleStatus schedule_add(Schedule *s, SystemDesc d, SystemId *out) {
         return SCHEDULE_BUSY;
     if (s->system_count == s->config.max_systems || d.access_count > s->config.max_accesses - s->access_count)
         return SCHEDULE_LIMIT;
-    const auto types = ecs::ecs_stats(s->world).components;
-    for (uint32_t i = 0; i < d.access_count; ++i)
-        if (d.access[i].component >= types || d.access[i].mode > AccessMode::Write ||
-            (i && d.access[i - 1].component >= d.access[i].component))
+    for (uint32_t i = 0; i < d.access_count; ++i) {
+        ecs::EcsComponentDesc component{};
+        if (!ecs::ecs_component_desc(s->world, d.access[i].component, &component) ||
+            d.access[i].mode > AccessMode::Write || (i && d.access[i - 1].component >= d.access[i].component))
             return SCHEDULE_INVALID;
+    }
     const auto offset = s->access_count;
     if (d.access_count) {
         memcpy(s->access + offset, d.access, size_t(d.access_count) * sizeof(Access));
@@ -157,9 +159,13 @@ static bool compatible(const Schedule *s, const Batch &batch, SystemId id) {
         const auto other = s->order[i];
         if (conflict(s->systems[other].desc, d))
             return false;
-        for (uint32_t j = 0; j < s->edge_count; ++j)
-            if (s->edges[j].before == other && s->edges[j].after == id)
-                return false;
+    }
+    // Every predecessor is already placed because id has zero indegree.
+    // Test membership by position; never rescan every edge for every neighbor.
+    for (uint32_t j = 0; j < s->edge_count; ++j) {
+        const auto edge = s->edges[j];
+        if (edge.after == id && s->position[edge.before] >= batch.begin)
+            return false;
     }
     return true;
 }
@@ -168,9 +174,10 @@ ScheduleStatus schedule_compile(Schedule *s) {
         return SCHEDULE_INVALID;
     if (s->running)
         return SCHEDULE_BUSY;
-    s->compiled = false;
+    if (s->compiled)
+        return SCHEDULE_OK;
     memset(s->indegree, 0, size_t(s->system_count) * sizeof(uint32_t));
-    memset(s->done, 0, size_t(s->system_count) * sizeof(bool));
+    memset(s->position, 0xff, size_t(s->system_count) * sizeof(uint32_t));
     for (uint32_t i = 0; i < s->edge_count; ++i)
         ++s->indegree[s->edges[i].after];
     s->batch_count = 0;
@@ -182,7 +189,7 @@ ScheduleStatus schedule_compile(Schedule *s) {
             SystemId next = UINT32_MAX;
             bool pending = false;
             for (SystemId i = 0; i < s->system_count; ++i) {
-                if (s->done[i] || s->systems[i].desc.phase != phase)
+                if (s->position[i] != UINT32_MAX || s->systems[i].desc.phase != phase)
                     continue;
                 pending = true;
                 if (!s->indegree[i]) {
@@ -203,8 +210,7 @@ ScheduleStatus schedule_compile(Schedule *s) {
                     b.estimated_cost = d.estimated_cost;
             } else
                 s->batches[s->batch_count++] = {phase, used, used + 1, d.parallel_safe, d.estimated_cost};
-            ++used;
-            s->done[next] = true;
+            s->position[next] = used++;
             for (uint32_t i = 0; i < s->edge_count; ++i)
                 if (s->edges[i].before == next)
                     --s->indegree[s->edges[i].after];

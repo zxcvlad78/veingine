@@ -1,5 +1,6 @@
-#include "veingine/renderer2d/sprite.hpp"
 #include "veingine/renderer2d/instances.hpp"
+#include "veingine/renderer2d/sprite.hpp"
+#include <float.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,6 +45,11 @@ int main() {
     CHECK(!sprite_push(&batch, s, &camera) && batch.count == 0);
     CHECK(!sprite_instance_emit(s, &camera, &instance));
     s.rotation = 0;
+    // One corner may overflow even though origin, both axes and opposite corner are finite.
+    const Sprite huge{{3e38f, 0}, {1.5e38f, 1.5e38f}, {0, 0}, 3.92699081699f, {0, 0}, {1, 1}, {1, 1, 1, 1}};
+    CHECK(!sprite_emit(huge, nullptr, expanded) && !sprite_instance_emit(huge, nullptr, &instance));
+    SpriteBuffer impossible{buffer, size_t(PTRDIFF_MAX) / sizeof(Vertex2D), SIZE_MAX};
+    CHECK(!sprite_push(&impossible, s, nullptr));
     constexpr size_t sprites = 10000;
     auto *storage = static_cast<Vertex2D *>(malloc(sprites * 6 * sizeof(Vertex2D)));
     CHECK(storage);

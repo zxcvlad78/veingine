@@ -2,6 +2,7 @@
 #include <string.h>
 namespace veingine::script {
 namespace {
+char payload_type_tag; // process-local type identity
 struct Decoded {
     const char *source, *name;
     size_t size;
@@ -45,5 +46,7 @@ void destroy(void *p, void *opaque) {
         script_release_ref(static_cast<ScriptVm *>(opaque), ref, nullptr, 0);
 }
 } // namespace
-assets::AssetLoader callback_asset_loader(ScriptVm *vm) { return {decode, finalize, destroy, vm}; }
+assets::AssetLoader callback_asset_loader(ScriptVm *vm) {
+    return {decode, finalize, destroy, vm, &payload_type_tag};
+}
 } // namespace veingine::script

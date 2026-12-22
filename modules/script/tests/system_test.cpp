@@ -74,6 +74,18 @@ int main() {
     check(ecs_set(w, e[0], instance, &in) == ECS_OK && ecs_set(w, e[1], instance, &in) == ECS_OK,
           "script data");
     c.remove = e[1];
+    EcsComponent fake_instance{};
+    check(ecs_register(w, {sizeof(ScriptInstance) - 1, alignof(ScriptInstance), ECS_ARCHETYPE},
+                       &fake_instance) == ECS_OK &&
+              !script_system_create(w, fake_instance, vm, 8, server, type) &&
+              !script_system_create(w, value, vm, 8, server, type),
+          "same-stride but wrong-sized script component is rejected");
+    assets::AssetTypeId wrong_type{};
+    auto wrong_loader = callback_asset_loader(vm);
+    wrong_loader.type_tag = nullptr;
+    check(assets::asset_register(server, wrong_loader, &wrong_type) == assets::ASSET_OK &&
+              !script_system_create(w, instance, vm, 8, server, wrong_type),
+          "reject incompatible resident asset type");
     auto *system = script_system_create(w, instance, vm, 8, server, type);
     auto *schedule = schedule_create(w, nullptr, {1, 0, 0});
     SystemId id{};
@@ -133,6 +145,16 @@ int main() {
               loop_frame(&loop, 4000000000, schedule_callbacks(schedule)) == LOOP_OK && c.called == 3 &&
               *static_cast<double *>(ecs_get(w, e[0], value)) == 4 && script_references_used(vm) == 1,
           "reload changes ECS callback with same handle");
+    // The SystemFrame contract makes tick valid only for Fixed. A non-Fixed
+    // caller may leave a non-null inactive field, which must not select delta.
+    in.phase = Phase::Update;
+    check(ecs_set(w, e[0], instance, &in) == ECS_OK, "switch to frame update");
+    const LoopTick inactive_tick{0, 9000000000, 0};
+    LoopFrame active_frame{};
+    active_frame.delta_ns = 500000000;
+    check(script_system_callback(w, {Phase::Update, &inactive_tick, &active_frame, nullptr}, system) &&
+              c.called == 4 && *static_cast<double *>(ecs_get(w, e[0], value)) == 5,
+          "update uses frame delta, not inactive tick");
     schedule_destroy(schedule);
     script_system_destroy(system);
     check(assets::asset_release(server, ref) == assets::ASSET_OK && script_references_used(vm) == 0,

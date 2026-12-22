@@ -43,8 +43,9 @@ static constexpr size_t stereo_frame_bytes = 2 * sizeof(float);
 static bool config_valid(const AudioConfig &c) {
     return c.sample_rate > 0 && c.sample_rate <= INT_MAX && c.max_clips > 0 && c.max_voices > 0 &&
            c.scratch_frames > 0 && c.scratch_frames <= INT_MAX / stereo_frame_bytes && c.max_pcm_bytes > 0 &&
-           c.max_clips <= SIZE_MAX / sizeof(AudioClip) && c.max_voices <= SIZE_MAX / sizeof(AudioVoice) &&
-           c.max_buses > 0 && c.max_buses <= SIZE_MAX / sizeof(float);
+           size_t(c.max_clips) <= SIZE_MAX / sizeof(AudioClip) &&
+           size_t(c.max_voices) <= SIZE_MAX / sizeof(AudioVoice) && c.max_buses > 0 &&
+           size_t(c.max_buses) <= SIZE_MAX / sizeof(float);
 }
 
 static bool lock(AudioMixer *m) { return !m->stream || SDL_LockAudioStream(m->stream); }
@@ -206,6 +207,13 @@ static bool wave_format(const uint8_t *p, uint32_t length, WaveFormat *w) {
         constexpr uint8_t guid_suffix[]{0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71};
         if (length < 40 || le16(p + 16) < 22 || static_cast<uint32_t>(le16(p + 16)) + 18 > length ||
             !le16(p + 18) || le16(p + 18) > w->bits || memcmp(p + 26, guid_suffix, sizeof(guid_suffix)))
+            return false;
+        // A nonzero WAVE channel mask defines actual speaker placement.
+        // This mixer supports only a centered mono signal or FL/FR stereo.
+        constexpr uint32_t front_left = 1u << 0, front_right = 1u << 1, front_center = 1u << 2;
+        const uint32_t mask = le32(p + 20);
+        if (mask && !((w->channels == 1 && mask == front_center) ||
+                      (w->channels == 2 && mask == (front_left | front_right))))
             return false;
         w->encoding = le16(p + 24);
         if (w->encoding == ieee_float && le16(p + 18) != w->bits)
@@ -493,13 +501,23 @@ bool audio_update_voice(AudioMixer *m, AudioVoiceId id, float volume, float pan,
         return false;
     auto *v = find_voice(m, id);
     if (v) {
-        v->volume = volume;
-        v->pan = pan;
+        // Spatial coefficients depend only on listener/source and gain controls,
+        // not routing. A stationary source need not redo sqrt/divide per ECS tick.
+        const bool changed = v->volume != volume || v->pan != pan || v->spatial != (source != nullptr) ||
+                             (source && (v->source.position.x != source->position.x ||
+                                         v->source.position.y != source->position.y ||
+                                         v->source.position.z != source->position.z ||
+                                         v->source.reference_distance != source->reference_distance ||
+                                         v->source.max_distance != source->max_distance));
         v->bus = bus;
-        v->spatial = source != nullptr;
-        if (source)
-            v->source = *source;
-        update_gain(m, v);
+        if (changed) {
+            v->volume = volume;
+            v->pan = pan;
+            v->spatial = source != nullptr;
+            if (source)
+                v->source = *source;
+            update_gain(m, v);
+        }
     }
     unlock(m);
     return v != nullptr;

@@ -1,10 +1,11 @@
 #include "veingine/renderer3d/visibility.hpp"
+#include <float.h>
 #include <math.h>
 
 namespace veingine::renderer3d {
 
 bool bounds_create(Bounds3D *out, const Vertex3D *v, size_t count) {
-    if (!out || !v || !count)
+    if (!out || !v || !count || count > size_t(PTRDIFF_MAX) / sizeof(Vertex3D))
         return false;
     Bounds3D b{};
     for (unsigned axis = 0; axis < 3; ++axis)
@@ -29,7 +30,7 @@ bool frustum_create(Frustum *out, const float m[16]) {
     for (unsigned axis = 0; axis < 3; ++axis)
         for (unsigned side = 0; side < 2; ++side)
             for (unsigned column = 0; column < 4; ++column) {
-                const float p = m[column * 4 + 3] + (side ? -1.0f : 1.0f) * m[column * 4 + axis];
+                const double p = double(m[column * 4 + 3]) + (side ? -1.0 : 1.0) * m[column * 4 + axis];
                 if (!isfinite(p))
                     return false;
                 f.planes[axis * 2 + side][column] = p;
@@ -39,17 +40,33 @@ bool frustum_create(Frustum *out, const float m[16]) {
 }
 bool frustum_visible(const Frustum &f, const Bounds3D &b, const float m[16]) {
     for (const auto &p : f.planes) {
-        float local[4];
+        double local[4];
         for (unsigned j = 0; j < 4; ++j)
             local[j] =
                 m ? p[0] * m[j * 4] + p[1] * m[j * 4 + 1] + p[2] * m[j * 4 + 2] + p[3] * m[j * 4 + 3] : p[j];
         // Positive supporting vertex gives the maximum signed plane distance.
-        // If it is outside, every point in the box is outside this plane.
-        float distance = local[3];
+        double distance = local[3];
         for (unsigned axis = 0; axis < 3; ++axis)
             distance += local[axis] * (local[axis] >= 0 ? b.max[axis] : b.min[axis]);
-        if (distance < 0)
-            return false;
+        if (distance < 0) {
+            // Bound cancellation in the local-plane transform as well as the
+            // support-point sum. Only possible rejections need this calculation.
+            double magnitude = 0;
+            for (unsigned j = 0; j < 4; ++j) {
+                double terms = fabs(p[j]);
+                if (m) {
+                    terms = 0;
+                    for (unsigned k = 0; k < 4; ++k)
+                        terms += fabs(p[k] * m[j * 4 + k]);
+                }
+                const double extent = j < 3 ? fmax(fabs(b.min[j]), fabs(b.max[j])) : 1;
+                magnitude += terms * extent;
+            }
+            // Each term passes through at most two products and a short sum;
+            // 16 epsilons conservatively cover these rounding operations.
+            if (distance < -16 * DBL_EPSILON * magnitude)
+                return false;
+        }
     }
     return true;
 }

@@ -124,12 +124,71 @@ static void layout_tests() {
     ui_tree_destroy(t);
     ecs_destroy(w);
 }
+static void grid_and_invalid_mapping() {
+    auto *w = ecs_create({32, 64, 16});
+    UiComponents ids{};
+    check(w && ui_register_components(w, &ids) == ECS_OK, "grid registry");
+    auto *t = ui_tree_create({32, 128, 1});
+    auto *ctx = ui_create({1024, 32, 8, 1, UiStyle{}});
+    check(t && ctx, "grid scratch");
+    Node root{};
+    root.display = Display::Grid;
+    GridTrack columns[66], rows[]{track_px(10)};
+    for (auto &column : columns)
+        column = track_px(1);
+    GridTemplate grid{columns, 66, rows, 1};
+    auto r = spawn(w, ids, root);
+    check(ecs_add(w, r, ids.grid, &grid) == ECS_OK, "grid 66 columns");
+    auto a = spawn(w, ids, {}, {r, 0});
+    auto b = spawn(w, ids, {}, {r, 1});
+    auto c = spawn(w, ids, {}, {r, 2});
+    const GridPlacement span{0, 0, 65, 1};
+    check(ecs_add(w, a, ids.placement, &span) == ECS_OK &&
+              ui_tree_layout(t, w, ids, {0, 0, 66, 10}) == TREE_LIMIT,
+          "packed grid full across word boundary");
+    check(ecs_despawn(w, c) == ECS_OK && ui_tree_layout(t, w, ids, {0, 0, 66, 10}) == TREE_OK &&
+              rect(computed(w, ids, b).rect, 65, 0, 1, 10),
+          "auto placement skips occupied second word");
+    UiComponents bad = ids;
+    bad.computed = ids.parent;
+    check(ui_tree_layout(t, w, bad, {0, 0, 66, 10}) == TREE_INVALID, "reject mismatched component layout");
+    EcsEntity failed{};
+    bad.node = ids.parent;
+    check(ui_node_spawn(w, bad, root, {}, &failed) == ECS_INVALID, "reject bad spawn ID without OOB read");
+    // A duplicated ID with identical layout must also be rejected.
+    bad = ids;
+    bad.border = ids.background;
+    check(ui_tree_layout(t, w, bad, {0, 0, 66, 10}) == TREE_INVALID, "reject aliased component IDs");
+    check(ecs_remove(w, a, ids.parent) == ECS_OK && ui_tree_layout(t, w, ids, {0, 0, 66, 10}) == TREE_INVALID,
+          "removed required parent rejected");
+    check(ecs_add(w, a, ids.parent, nullptr) == ECS_OK, "restore parent");
+    Parent parent{r, 0};
+    check(ecs_set(w, a, ids.parent, &parent) == ECS_OK, "restore hierarchy");
+    const UiFont font{nullptr, 0, 10, 8, 1, 0};
+    const Text text{"x", 1};
+    TextFont text_font{&font, 0};
+    BackgroundColor bg{{1, 0, 0, 1}};
+    check(ecs_add(w, r, ids.background, &bg) == ECS_OK && ecs_add(w, b, ids.text, &text) == ECS_OK &&
+              ecs_add(w, b, ids.text_font, &text_font) == ECS_OK &&
+              ui_tree_layout(t, w, ids, {0, 0, 66, 10}) == TREE_OK,
+          "valid draw layout");
+    // Nonstructural mutation makes text invalid after earlier background commands.
+    text_font.font = nullptr;
+    check(ecs_set(w, b, ids.text_font, &text_font) == ECS_OK && ui_begin(ctx, {0, 0, 66, 10}, {}) == UI_OK &&
+              ui_tree_draw(t, ctx) == TREE_DRAW_ERROR && ui_end(ctx) == UI_INVALID,
+          "invalid draw poisons frame");
+    UiDrawData draw{};
+    check(ui_draw_data(ctx, &draw) == UI_INVALID && draw.vertex_count == 0, "no partial tree publication");
+    ui_destroy(ctx);
+    ui_tree_destroy(t);
+    ecs_destroy(w);
+}
 static void interaction() {
     auto *w = ecs_create({100, 64, 16});
     UiComponents ids{};
     check(w && ui_register_components(w, &ids) == ECS_OK, "register interact");
     auto *t = ui_tree_create({100, 8, 20});
-    auto *ctx = ui_create({4096, 128, 8, 1, ui_style_dark()});
+    auto *ctx = ui_create({4096, 128, 8, 1, UiStyle{}});
     check(t && ctx, "create");
     Node root{};
     root.width = px(100);
@@ -198,7 +257,7 @@ static void bench() {
     UiComponents ids{};
     check(w && ui_register_components(w, &ids) == ECS_OK, "bench registry");
     auto *t = ui_tree_create({count + 1, 8, 20});
-    auto *ctx = ui_create({count * 6, 64, 4, 1, ui_style_dark()});
+    auto *ctx = ui_create({count * 6, 64, 4, 1, UiStyle{}});
     check(t && ctx, "bench setup");
     Node root{};
     root.width = px(100);
@@ -249,6 +308,7 @@ int main(int argc, char **argv) {
     }
     check(argc == 1, "args");
     layout_tests();
+    grid_and_invalid_mapping();
     interaction();
     puts("ECS UI tests passed");
 }

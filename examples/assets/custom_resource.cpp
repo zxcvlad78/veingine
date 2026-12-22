@@ -72,13 +72,15 @@ static bool update(a::AssetServer *server, a::AssetTypeId type, e::EcsWorld *wor
     }
     return status == e::ECS_END;
 }
-static void wait(a::AssetServer *server, a::AssetHandle h, uint64_t revision) {
+static void wait(a::AssetServer *server, a::AssetHandle h, uint64_t revision,
+                 a::AssetStatus expected = a::ASSET_OK) {
     for (unsigned i = 0; i < 2000; ++i) {
         a::asset_pump(server, 4);
         a::AssetInfo info{};
         check(a::asset_info(server, h, &info) == a::ASSET_OK, "info");
         if (!info.pending) {
-            check(info.state == a::ASSET_READY && info.revision == revision, "revision");
+            check(info.state == a::ASSET_READY && info.revision == revision && info.error.status == expected,
+                  "revision and load result");
             return;
         }
         usleep(1000);
@@ -106,10 +108,17 @@ int main() {
     e::EcsEntity objects[2]{};
     check(e::ecs_spawn_many(world, {&component, 1}, 2, objects) == e::ECS_OK, "entities");
     for (uint32_t i = 0; i < 2; ++i) {
+        // Each stored handle represents one explicitly retained lease. POD
+        // assignment is not an implicit refcount operation.
+        check(a::asset_retain(server, handle) == a::ASSET_OK, "retain entity curve");
         const CurveSample sample{handle, i, 0};
         check(e::ecs_set(world, objects[i], component, &sample) == e::ECS_OK, "component");
     }
+    check(a::asset_release(server, handle) == a::ASSET_OK, "transfer initial lease to entities");
     wait(server, handle, 1);
+    a::AssetInfo living{};
+    check(a::asset_info(server, handle, &living) == a::ASSET_OK && living.references == 2,
+          "two explicit component leases");
     check(update(server, type, world, component) &&
               static_cast<CurveSample *>(e::ecs_get(world, objects[1], component))->value == 7,
           "custom asset used by ECS");
@@ -119,9 +128,25 @@ int main() {
     check(update(server, type, world, component) &&
               static_cast<CurveSample *>(e::ecs_get(world, objects[1], component))->value == 17,
           "same ECS handles, new custom data");
-    check(a::asset_release(server, handle) == a::ASSET_OK && a::asset_stats(server).payload_bytes == 0,
-          "release all resource bytes");
+    // A malformed variable-sized payload must not invalidate existing ECS
+    // handles, publish a partial curve or increment its revision.
+    a::write_u32_le(bytes, UINT32_MAX);
+    check(a::asset_reload_memory(server, handle, bytes, sizeof(bytes)) == a::ASSET_OK, "malformed reload");
+    wait(server, handle, 2, a::ASSET_DECODE);
+    check(update(server, type, world, component) &&
+              static_cast<CurveSample *>(e::ecs_get(world, objects[1], component))->value == 17,
+          "failed reload preserves ECS consumers");
+    for (auto object : objects) {
+        const auto *sample = static_cast<const CurveSample *>(e::ecs_get(world, object, component));
+        check(sample, "curve component");
+        const auto lease = sample->curve;
+        check(e::ecs_despawn(world, object) == e::ECS_OK && a::asset_release(server, lease) == a::ASSET_OK,
+              "despawn and release entity curve");
+    }
+    check(a::asset_stats(server).payload_bytes == 0 && a::asset_get(server, handle, type) == nullptr,
+          "last entity releases all bytes");
     e::ecs_destroy(world);
     a::asset_server_destroy(server);
-    puts("Custom variable-sized resource: worker decode, ECS handle, revision 2 and full cleanup passed");
+    puts(
+        "Custom variable-sized resource: worker decode, ECS leases, rollback, revision 2 and cleanup passed");
 }

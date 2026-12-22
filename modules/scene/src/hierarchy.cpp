@@ -79,7 +79,7 @@ static uint32_t slot(const Hierarchy *h, ecs::EcsEntity e) {
     return i;
 }
 HierarchyStatus hierarchy_update(Hierarchy *h, ecs::EcsWorld *world, const SceneComponents &ids) {
-    if (!h || !world)
+    if (!h || !scene_components_valid(world, ids))
         return HIERARCHY_INVALID;
     ecs::EcsQuery q{};
     if (ecs::ecs_query_begin(world, {&ids.local, 1}, {}, &q) != ecs::ECS_OK)

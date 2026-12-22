@@ -128,6 +128,72 @@ static RpcEvent await(Fixture* fixture, unsigned endpoint, RpcEventKind kind, ui
     return {};
 }
 
+static void exclusive_poll_owner_test() {
+    NetServer server{};
+    NetClient client{};
+    NetAddress address{};
+    CHECK(net_address(&address, "127.0.0.1", 0).status == net_ok);
+    CHECK(net_server_open(&server, &address, 2, 1, net_config).status == net_ok);
+    CHECK(net_local_address(server.listener, &address).status == net_ok);
+    Rpc first{}, second{};
+    CHECK(rpc_open(&first, &server, config).status == net_ok);
+    CHECK(rpc_open(&second, &server, config).status == net_invalid);
+    veingine::session::NetSessionEvent session_event{};
+    CHECK(veingine::session::net_server_poll(&server, 0, &session_event).status == net_invalid);
+    rpc_close(&second);
+    CHECK(server.poll_owner == &first);
+    rpc_close(&first);
+    CHECK(!server.poll_owner && rpc_open(&second, &server, config).status == net_ok);
+    CHECK(net_client_open(&client, &address, net_config, 0).status == net_ok);
+    Rpc client_rpc{}, duplicate{};
+    CHECK(rpc_open(&client_rpc, &client, config).status == net_ok);
+    CHECK(rpc_open(&duplicate, &client, config).status == net_invalid);
+    CHECK(veingine::session::net_client_poll(&client, 0, &session_event).status == net_invalid);
+    rpc_close(&duplicate);
+    CHECK(client.poll_owner == &client_rpc);
+    // Closed transports remain borrowed until RPC closes; re-opening cannot silently replace them.
+    net_client_close(&client);
+    CHECK(net_client_open(&client, &address, net_config, 0).status == net_invalid);
+    net_server_close(&server);
+    CHECK(net_server_open(&server, &address, 2, 1, net_config).status == net_invalid);
+    rpc_close(&client_rpc);
+    rpc_close(&second);
+    CHECK(!client.poll_owner && !server.poll_owner);
+    CHECK(net_address(&address, "127.0.0.1", 0).status == net_ok);
+    CHECK(net_server_open(&server, &address, 2, 1, net_config).status == net_ok);
+    CHECK(net_local_address(server.listener, &address).status == net_ok);
+    CHECK(net_client_open(&client, &address, net_config, 0).status == net_ok);
+    CHECK(rpc_open(&first, &server, config).status == net_ok);
+    CHECK(rpc_open(&client_rpc, &client, config).status == net_ok);
+    rpc_close(&first);
+    rpc_close(&client_rpc);
+    net_client_close(&client);
+    net_server_close(&server);
+}
+
+static void stale_transport_identity_test() {
+    Fixture first{}, second{};
+    open_fixture(&first);
+    open_fixture(&second);
+    const NetPeerId old_server = first.server_peer[0], old_client = first.client_peer[0];
+    CHECK(old_client.generation == first.client[0].session.generation);
+    CHECK(second.client_peer[0].generation == second.client[0].session.generation);
+    RpcCallId rejected{999};
+    CHECK(rpc_call(&second.rpcs[0], old_server, echo, nullptr, 0, 1, 100, &rejected).status == net_invalid);
+    CHECK(rpc_call(&second.rpcs[1], old_client, echo, nullptr, 0, 1, 100, &rejected).status == net_invalid);
+    CHECK(rejected.value == 999);
+    close_fixture(&first);
+    open_fixture(&first);
+    CHECK(first.server_peer[0].generation != old_server.generation &&
+          first.client_peer[0].generation != old_client.generation);
+    CHECK(rpc_call(&first.rpcs[0], old_server, echo, nullptr, 0, 1, 100, &rejected).status == net_invalid);
+    CHECK(rpc_call(&first.rpcs[1], old_client, echo, nullptr, 0, 1, 100, &rejected).status == net_invalid);
+    CHECK(rejected.value == 999);
+    CHECK(rpc_call(&first.rpcs[1], first.client_peer[0], echo, nullptr, 0, 1, 100, &rejected).status == net_ok);
+    close_fixture(&first);
+    close_fixture(&second);
+}
+
 static void bidirectional_test() {
     Fixture fixture{};
     open_fixture(&fixture);
@@ -238,6 +304,20 @@ static void wire_and_bounds_test() {
     CHECK(net_server_send(&fixture.server, fixture.server_peer[0], config.channel, 2, wire, sizeof(wire)).status == net_ok);
     event = await(&fixture, 1, rpc_invalid_wire, 1);
     CHECK(event.transport.status == net_protocol_error);
+    CHECK(net_server_send(&fixture.server, fixture.server_peer[0], config.channel, 2, wire, 11).status == net_ok);
+    event = await(&fixture, 1, rpc_invalid_wire, 1);
+    CHECK(event.transport.status == net_protocol_error);
+    wire[7] = static_cast<uint8_t>(second.value);
+    wire[11] = 255; // invalid response status
+    CHECK(net_server_send(&fixture.server, fixture.server_peer[0], config.channel, 2, wire, sizeof(wire)).status == net_ok);
+    event = await(&fixture, 1, rpc_invalid_wire, 1);
+    CHECK(event.transport.status == net_protocol_error && rpc_pending(&client, false) == 1);
+    CHECK(net_server_send(&fixture.server, fixture.server_peer[0], config.channel, 3, wire, sizeof(wire)).status == net_ok);
+    event = await(&fixture, 1, rpc_invalid_wire, 1);
+    CHECK(event.transport.status == net_protocol_error);
+    CHECK(net_server_send(&fixture.server, fixture.server_peer[0], config.channel, 99, wire, sizeof(wire)).status == net_ok);
+    event = await(&fixture, 1, rpc_invalid_wire, 1);
+    CHECK(event.transport.status == net_protocol_error && rpc_pending(&client, false) == 1);
     // Duplicate inbound request ID from the same peer.
     wire[7] = static_cast<uint8_t>(call.value);
     wire[11] = static_cast<uint8_t>(echo.value);
@@ -299,6 +379,54 @@ static void transport_backpressure_test() {
     close_fixture(&fixture);
 }
 
+static void cancel_backpressure_test() {
+    Fixture fixture{};
+    open_fixture(&fixture);
+    Rpc& client = fixture.rpcs[1];
+    RpcCallId call{};
+    const NetPeerId peer = fixture.client_peer[0];
+    CHECK(rpc_call(&client, peer, echo, nullptr, 0, 1, 100, &call).status == net_ok);
+    RpcEvent event = await(&fixture, 0, rpc_request, 1);
+    CHECK(event.call.value == call.value);
+    uint8_t bytes[64]{};
+    CHECK(net_client_send(&fixture.client[0], 9, 1, bytes, 64).status == net_ok);
+    CHECK(net_client_send(&fixture.client[0], 9, 2, bytes, 48).status == net_ok);
+    CHECK(rpc_cancel(&client, peer, call).status == net_backpressure && rpc_pending(&client, false) == 1);
+    event = await(&fixture, 0, rpc_session_event, 1);
+    CHECK(event.session.message.channel == 9 && event.session.message.type == 1);
+    event = await(&fixture, 0, rpc_session_event, 1);
+    CHECK(event.session.message.channel == 9 && event.session.message.type == 2);
+    CHECK(rpc_cancel(&client, peer, call).status == net_ok && rpc_pending(&client, false) == 0);
+    event = await(&fixture, 0, rpc_cancelled, 1);
+    CHECK(event.call.value == call.value && rpc_pending(&fixture.rpcs[0], true) == 0);
+    close_fixture(&fixture);
+}
+
+static void direct_server_close_test() {
+    Fixture fixture{};
+    open_fixture(&fixture);
+    RpcCallId call{};
+    CHECK(rpc_call(&fixture.rpcs[0], fixture.server_peer[0], echo, nullptr, 0, 1, 100, &call).status == net_ok);
+    RpcEvent event = await(&fixture, 1, rpc_request, 1);
+    CHECK(event.call.value == call.value);
+    net_server_close(&fixture.server);
+    bool down[2]{}, pending_down = false;
+    for (unsigned attempt = 0; attempt < 8; ++attempt) {
+        CHECK(rpc_poll(&fixture.rpcs[0], 1, &event).status == net_ok);
+        if (event.kind == rpc_session_event) {
+            CHECK(event.session.kind == net_session_disconnected);
+            const unsigned i = same(event.peer, fixture.server_peer[0]) ? 0u : 1u;
+            CHECK(same(event.peer, fixture.server_peer[i]) && !down[i]);
+            down[i] = true;
+        } else if (event.kind == rpc_disconnected) {
+            CHECK(!pending_down && !event.incoming && event.call.value == call.value);
+            pending_down = true;
+        } else CHECK(event.kind == rpc_none);
+    }
+    CHECK(down[0] && down[1] && pending_down && !rpc_pending(&fixture.rpcs[0], false));
+    close_fixture(&fixture);
+}
+
 static void disconnect_test() {
     Fixture fixture{};
     open_fixture(&fixture);
@@ -310,12 +438,37 @@ static void disconnect_test() {
     event = await(&fixture, 0, rpc_request, 1);
     CHECK(event.call.value == inbound.value && event.incoming);
     net_client_close(&fixture.client[0]); // abrupt local disappearance; peer receives EOF
-    event = await(&fixture, 0, rpc_session_event, 1);
-    CHECK(event.session.kind == net_session_disconnected && same(event.peer, fixture.server_peer[0]));
-    event = await(&fixture, 0, rpc_disconnected, 1);
-    CHECK(event.call.value == call.value && !event.incoming && !rpc_pending(&fixture.rpcs[0], false));
-    event = await(&fixture, 0, rpc_disconnected, 1);
-    CHECK(event.call.value == inbound.value && event.incoming && !rpc_pending(&fixture.rpcs[0], true));
+    bool session_down[2]{}, outgoing_down[2]{}, incoming_down[2]{};
+    for (unsigned attempt = 0; attempt < 4000; ++attempt) {
+        for (unsigned i = 0; i < 2; ++i) {
+            CHECK(rpc_poll(&fixture.rpcs[i], 1, &event).status == net_ok);
+            if (event.kind == rpc_none)
+                continue;
+            const NetPeerId expected_peer = i ? fixture.client_peer[0] : fixture.server_peer[0];
+            CHECK(same(event.peer, expected_peer));
+            if (event.kind == rpc_session_event) {
+                CHECK(!session_down[i] && event.session.kind == net_session_disconnected);
+                session_down[i] = true;
+            } else {
+                CHECK(event.kind == rpc_disconnected && session_down[i]);
+                if (event.incoming) {
+                    CHECK(!incoming_down[i] && event.call.value == (i ? call.value : inbound.value));
+                    incoming_down[i] = true;
+                } else {
+                    CHECK(!outgoing_down[i] && event.call.value == (i ? inbound.value : call.value));
+                    outgoing_down[i] = true;
+                }
+            }
+        }
+        if (session_down[0] && session_down[1] && outgoing_down[0] && outgoing_down[1] &&
+            incoming_down[0] && incoming_down[1])
+            break;
+        usleep(100);
+    }
+    for (unsigned i = 0; i < 2; ++i) {
+        CHECK(session_down[i] && outgoing_down[i] && incoming_down[i]);
+        CHECK(!rpc_pending(&fixture.rpcs[i], true) && !rpc_pending(&fixture.rpcs[i], false));
+    }
     close_fixture(&fixture);
 }
 
@@ -364,10 +517,14 @@ static void benchmark() {
 }
 
 int main() {
+    stale_transport_identity_test();
+    exclusive_poll_owner_test();
     bidirectional_test();
     error_timeout_cancel_test();
     wire_and_bounds_test();
     transport_backpressure_test();
+    cancel_backpressure_test();
+    direct_server_close_test();
     disconnect_test();
     benchmark();
     puts("RPC bidirectional requests, errors, bounded slots, cancellation, timeout, isolation and wire validation passed");

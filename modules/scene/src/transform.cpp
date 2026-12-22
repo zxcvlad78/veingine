@@ -1,5 +1,6 @@
 #include "veingine/scene/transform.hpp"
 #include "veingine/ecs/component.hpp"
+#include "veingine/ecs/entity.hpp"
 #include "veingine/scene/visibility.hpp"
 #include <float.h>
 #include <math.h>
@@ -26,11 +27,21 @@ ecs::EcsStatus scene_register(ecs::EcsWorld *w, SceneComponents *out) {
         *out = ids;
     return status;
 }
+bool scene_components_valid(const ecs::EcsWorld *w, const SceneComponents &ids) {
+    return ecs::ecs_component_matches(w, ids.local,
+                                      {sizeof(Transform), alignof(Transform), ecs::ECS_ARCHETYPE}) &&
+           ecs::ecs_component_matches(
+               w, ids.global, {sizeof(GlobalTransform), alignof(GlobalTransform), ecs::ECS_ARCHETYPE}) &&
+           ecs::ecs_component_matches(w, ids.parent, {sizeof(Parent), alignof(Parent), ecs::ECS_ARCHETYPE}) &&
+           ecs::ecs_component_matches(w, ids.visibility,
+                                      {sizeof(Visibility), alignof(Visibility), ecs::ECS_SPARSE});
+}
 bool scene_visible(const ecs::EcsWorld *w, ecs::EcsEntity e, const SceneComponents &ids) {
-    if (!w)
+    if (!ecs::ecs_component_matches(w, ids.visibility,
+                                    {sizeof(Visibility), alignof(Visibility), ecs::ECS_SPARSE}))
         return false;
     const auto *v = static_cast<const Visibility *>(ecs::ecs_get_const(w, e, ids.visibility));
-    return !v || v->visible;
+    return v ? v->visible : ecs::ecs_alive(w, e);
 }
 static bool finite(Vec3 v) { return isfinite(v.x) && isfinite(v.y) && isfinite(v.z); }
 bool transform_matrix(const Transform &t, Matrix4 *out) {

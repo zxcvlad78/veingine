@@ -4,6 +4,7 @@
 #include <limits.h>
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
 namespace veingine::ui {
 uint32_t ui_utf8_next(const char *text, size_t bytes, size_t *offset) {
@@ -96,21 +97,17 @@ UiStatus ui_font_build(UiFontAtlas *out, const UiFontConfig &cfg) {
             return UI_LIMIT;
         count += n;
     }
-    if (count > SIZE_MAX / sizeof(UiGlyph) || size_t(cfg.atlas_width) > SIZE_MAX / 4 / cfg.atlas_height)
+    if (count > SIZE_MAX / sizeof(UiGlyph) || size_t(cfg.atlas_width) > SIZE_MAX / cfg.atlas_height)
         return UI_LIMIT;
-    size_t bytes = size_t(cfg.atlas_width) * cfg.atlas_height * 4;
-    auto *pixels = static_cast<uint8_t *>(malloc(bytes));
+    size_t bytes = size_t(cfg.atlas_width) * cfg.atlas_height;
+    auto *pixels = static_cast<uint8_t *>(calloc(bytes, 1));
     auto *glyphs = static_cast<UiGlyph *>(malloc(count * sizeof(UiGlyph)));
     if (!pixels || !glyphs) {
         free(pixels);
         free(glyphs);
         return UI_MEMORY;
     }
-    for (size_t i = 0; i < bytes; i += 4) {
-        pixels[i] = pixels[i + 1] = pixels[i + 2] = 255;
-        pixels[i + 3] = 0;
-    }
-    pixels[3] = 255; // reserved white texel at (0,0); glyphs start at (1,1)
+    pixels[0] = 255; // reserved opaque mask texel; glyphs start at (1,1)
     FT_Library lib{};
     FT_Face face{};
     UiStatus status = UI_FONT_ERROR;
@@ -167,11 +164,14 @@ UiStatus ui_font_build(UiFontAtlas *out, const UiFontConfig &cfg) {
                     }
                     for (uint32_t j = 0; j < h; ++j) {
                         const auto *row = bm.buffer + size_t(j) * uint32_t(bm.pitch);
-                        for (uint32_t i = 0; i < w; ++i) {
-                            uint8_t alpha = bm.pixel_mode == FT_PIXEL_MODE_MONO
-                                                ? ((row[i / 8] & (0x80u >> (i % 8))) ? 255 : 0)
-                                                : uint8_t((uint32_t(row[i]) * 255) / (bm.num_grays - 1));
-                            pixels[(size_t(y + j) * cfg.atlas_width + x + i) * 4 + 3] = alpha;
+                        auto *dst = pixels + size_t(y + j) * cfg.atlas_width + x;
+                        if (bm.pixel_mode == FT_PIXEL_MODE_GRAY && bm.num_grays == 256) {
+                            memcpy(dst, row, w);
+                        } else {
+                            for (uint32_t i = 0; i < w; ++i)
+                                dst[i] = bm.pixel_mode == FT_PIXEL_MODE_MONO
+                                             ? ((row[i / 8] & (0x80u >> (i % 8))) ? 255 : 0)
+                                             : uint8_t((uint32_t(row[i]) * 255) / (bm.num_grays - 1));
                         }
                     }
                     uv = {float(x) / cfg.atlas_width, float(y) / cfg.atlas_height, float(w) / cfg.atlas_width,

@@ -7,7 +7,7 @@ struct Bounds3D {
     float min[3], max[3];
 };
 struct Frustum {
-    float planes[6][4];
+    double planes[6][4]; // Avoid rounding extracted clip planes back to float.
 };
 // OpenGL clip coordinates: -w <= x,y,z <= w, column-major matrices.
 bool frustum_create(Frustum *, const float view_projection[16]);

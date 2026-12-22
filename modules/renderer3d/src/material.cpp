@@ -1,21 +1,19 @@
 #include "veingine/renderer3d/material.hpp"
+#include "veingine/graphics/detail/gl.hpp"
 #include "veingine/graphics/shader.hpp"
-#include <GL/glew.h>
 #include <math.h>
-#include <stdio.h>
 namespace veingine::renderer3d {
 using graphics::RenderError;
-using graphics::shader_link_source;
 using graphics::shader_destroy;
+using graphics::shader_link_source;
 
-static bool fail(RenderError *e, const char *message) {
-    if (e)
-        snprintf(e->message, sizeof(e->message), "%s", message);
-    return false;
-}
+using graphics::detail::gl_begin;
+using graphics::detail::gl_ok;
+using graphics::detail::render_fail;
+
 bool lit_program_create(LitProgram *out, RenderError *error) {
     if (!out || out->id)
-        return fail(error, "invalid lit program");
+        return render_fail(error, "invalid lit program");
     const char *vs = R"(#version 330 core
 layout(location=0) in vec3 position;
 layout(location=1) in vec3 color;
@@ -76,6 +74,10 @@ void main(){
     p.has_shadow = glGetUniformLocation(p.id, "has_shadow");
     p.light_matrix = glGetUniformLocation(p.id, "light_matrix");
     p.shadow_bias = glGetUniformLocation(p.id, "shadow_bias");
+    if (!gl_ok(error, "lit program uniforms")) {
+        lit_program_destroy(&p);
+        return false;
+    }
     *out = p;
     return true;
 }
@@ -96,17 +98,20 @@ static bool finite_array(const float *p, size_t count) {
 bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &material,
               const DirectionalLightParams &light, const DirectionalShadow *shadow, const float view[16],
               const float model[16], float frame_mix, bool instanced, RenderError *e) {
-    if (!p.id || !mesh.vao || (material.albedo && (!material.albedo->id || !mesh.textured)) ||
-        !finite_array(view, 16) || !finite_array(model, 16) || !finite_array(material.tint, 4) ||
-        !finite_array(light.direction, 3) || !finite_array(light.color, 3) ||
-        !finite_array(light.ambient, 3) || !isfinite(frame_mix) || frame_mix < 0 || frame_mix > 1)
-        return fail(e, "invalid lit draw");
+    if (!p.id || !mesh.vao || !mesh.layout_valid ||
+        (material.albedo && (!material.albedo->id || !mesh.textured)) || !finite_array(view, 16) ||
+        !finite_array(model, 16) || !finite_array(material.tint, 4) || !finite_array(light.direction, 3) ||
+        !finite_array(light.color, 3) || !finite_array(light.ambient, 3) || !isfinite(frame_mix) ||
+        frame_mix < 0 || frame_mix > 1)
+        return render_fail(e, "invalid lit draw");
     if (shadow && (!shadow->target || !shadow->target->depth || !finite_array(shadow->view_projection, 16) ||
                    !isfinite(shadow->bias) || shadow->bias < 0))
-        return fail(e, "invalid shadow");
+        return render_fail(e, "invalid shadow");
     const float length = hypotf(hypotf(light.direction[0], light.direction[1]), light.direction[2]);
     if (length <= 0 || !isfinite(length))
-        return fail(e, "invalid direction");
+        return render_fail(e, "invalid direction");
+    if (!gl_begin(e))
+        return false;
     glUseProgram(p.id);
     glUniformMatrix4fv(p.view, 1, GL_FALSE, view);
     glUniformMatrix4fv(p.model, 1, GL_FALSE, model);
@@ -134,9 +139,6 @@ bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &materia
         mesh_draw_instances(mesh, Primitive::triangles);
     else
         mesh_draw(mesh, Primitive::triangles);
-    const auto status = glGetError();
-    if (status != GL_NO_ERROR)
-        return fail(e, "OpenGL lit draw failed");
-    return true;
+    return gl_ok(e, "lit draw");
 }
 } // namespace veingine::renderer3d

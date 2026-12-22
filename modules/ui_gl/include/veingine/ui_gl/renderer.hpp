@@ -12,6 +12,7 @@ bool ui_gl_create(UiGlRenderer *, graphics::RenderError *);
 void ui_gl_destroy(UiGlRenderer *);
 // Data coordinates: logical top-left origin (0,0); viewport is physical GL pixels.
 // Client binds framebuffer; texture tokens are live GL texture IDs. Uploads the entire frame once.
+// Caller must handle pending GL errors before drawing (failure before state changes).
 // Sets viewport, program, texture unit 0, VAO, disables depth/cull; exits with blend/scissor disabled.
 bool ui_gl_draw(UiGlRenderer *, const ui::UiDrawData &, int logical_width, int logical_height,
                 graphics::Viewport, graphics::RenderError *);

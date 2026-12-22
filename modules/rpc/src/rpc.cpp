@@ -36,7 +36,8 @@ static bool same_peer(veingine::session::NetPeerId a, veingine::session::NetPeer
 
 static bool valid_rpc(const Rpc* rpc) {
     return rpc && rpc->outgoing && rpc->incoming && rpc->remotes && rpc->scratch &&
-           (rpc->server || rpc->client);
+           ((rpc->server && rpc->server->poll_owner == rpc) ||
+            (rpc->client && rpc->client->poll_owner == rpc));
 }
 
 static RpcRemote* remote_find(Rpc* rpc, veingine::session::NetPeerId id) {
@@ -128,24 +129,33 @@ static veingine::net::NetResult open_common(Rpc* rpc, RpcConfig config, veingine
 }
 
 veingine::net::NetResult rpc_open(Rpc* rpc, veingine::session::NetServer* server, RpcConfig config) {
-    if (!server || !server->slots || server->stopping || veingine::session::net_server_peer_count(server))
+    if (!server || !server->slots || server->stopping || server->poll_owner ||
+        veingine::session::net_server_peer_count(server))
         return result(veingine::net::net_invalid);
     veingine::net::NetResult r = open_common(rpc, config, server->config.buffers, server->capacity);
-    if (r.status == veingine::net::net_ok) rpc->server = server;
+    if (r.status == veingine::net::net_ok) {
+        rpc->server = server;
+        server->poll_owner = rpc;
+    }
     return r;
 }
 
 veingine::net::NetResult rpc_open(Rpc* rpc, veingine::session::NetClient* client, RpcConfig config) {
-    if (!client || (client->session.state != veingine::session::net_session_connecting &&
+    if (!client || client->poll_owner || (client->session.state != veingine::session::net_session_connecting &&
                     client->session.state != veingine::session::net_session_wait_welcome))
         return result(veingine::net::net_invalid);
     veingine::net::NetResult r = open_common(rpc, config, client->config.buffers, 1);
-    if (r.status == veingine::net::net_ok) rpc->client = client;
+    if (r.status == veingine::net::net_ok) {
+        rpc->client = client;
+        client->poll_owner = rpc;
+    }
     return r;
 }
 
 void rpc_close(Rpc* rpc) {
     if (!rpc) return;
+    if (rpc->server && rpc->server->poll_owner == rpc) rpc->server->poll_owner = nullptr;
+    if (rpc->client && rpc->client->poll_owner == rpc) rpc->client->poll_owner = nullptr;
     free(rpc->outgoing);
     free(rpc->incoming);
     free(rpc->remotes);
@@ -332,19 +342,47 @@ static void process_frame(Rpc* rpc, veingine::session::NetPeerId peer, veingine:
 veingine::net::NetResult rpc_poll(Rpc* rpc, uint64_t now, RpcEvent* event) {
     if (!valid_rpc(rpc) || !event) return result(veingine::net::net_invalid);
     *event = {};
+    // The session is borrowed. Detect invalid server capacity before indexing remote storage,
+    // and account for an abrupt local-client close (which has no underlying close event).
+    if (rpc->server && rpc->server->slots && rpc->server->capacity != rpc->remote_count)
+        return result(veingine::net::net_invalid);
+    if (rpc->server && !rpc->server->slots) {
+        // A directly closed server no longer produces transport events.
+        // Drain every remote and pending call before returning idle.
+        for (uint32_t slot = 0; slot < rpc->remote_count; ++slot) {
+            if (!rpc->remotes[slot].generation) continue;
+            const veingine::session::NetPeerId peer{slot, rpc->remotes[slot].generation};
+            mark_disconnect(rpc, peer);
+            event->kind = rpc_session_event;
+            event->peer = peer;
+            event->session.kind = veingine::session::net_session_disconnected;
+            event->session.peer = peer;
+            event->session.result = result(veingine::net::net_closed);
+            return result(veingine::net::net_ok);
+        }
+        process_slots(rpc, now, event);
+        return result(veingine::net::net_ok);
+    }
+    if (rpc->client && rpc->client->session.state == veingine::session::net_session_empty &&
+        rpc->remotes[0].generation) {
+        const veingine::session::NetPeerId peer{0, rpc->remotes[0].generation};
+        mark_disconnect(rpc, peer);
+        event->kind = rpc_session_event;
+        event->peer = peer;
+        event->session.kind = veingine::session::net_session_disconnected;
+        event->session.peer = peer;
+        event->session.result = result(veingine::net::net_closed);
+        return result(veingine::net::net_ok);
+    }
     if (process_slots(rpc, now, event)) return result(veingine::net::net_ok);
     veingine::session::NetSessionEvent session{};
-    const veingine::net::NetResult r = rpc->server ? veingine::session::net_server_poll(rpc->server, now, &session) :
-                                      veingine::session::net_client_poll(rpc->client, now, &session);
+    const veingine::net::NetResult r = rpc->server ? veingine::session::net_server_poll(rpc->server, now, &session, rpc) :
+                                      veingine::session::net_client_poll(rpc->client, now, &session, rpc);
     if (r.status != veingine::net::net_ok) return r;
     if (session.kind == veingine::session::net_session_none) return result(veingine::net::net_ok);
-    if (rpc->client) {
-        if (session.kind == veingine::session::net_session_connected) {
-            if (++rpc->client_generation == 0) ++rpc->client_generation;
-        }
-        session.peer = {0, rpc->client_generation};
-    }
     if (session.kind == veingine::session::net_session_connected) {
+        if (session.peer.slot >= rpc->remote_count || !session.peer.generation)
+            return result(veingine::net::net_invalid);
         rpc->remotes[session.peer.slot] = {session.peer.generation, 0};
     } else if (session.kind == veingine::session::net_session_disconnected || session.kind == veingine::session::net_session_timeout ||
                session.kind == veingine::session::net_session_fault || session.kind == veingine::session::net_session_version_mismatch) {

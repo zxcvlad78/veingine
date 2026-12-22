@@ -11,6 +11,10 @@ static UiRect inset(UiRect r, float p) {
 static void caption(UiContext *c, UiRect r, const UiFont &font, const char *label, bool centered) {
     if (!detail::active_frame(c) || !label)
         return;
+    if (!detail::rect_valid(r)) {
+        detail::fail(c, UI_INVALID);
+        return;
+    }
     auto visible = detail::intersection(r, c->clips[c->clip_count - 1]);
     if (visible.width <= 0 || visible.height <= 0 || !ui_push_clip(c, r))
         return;

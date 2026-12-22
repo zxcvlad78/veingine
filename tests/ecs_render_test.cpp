@@ -78,12 +78,40 @@ int main() {
               assets::asset_register(server, renderer3d::mesh_asset_loader(&mesh_settings), &mesh_type) ==
                   assets::ASSET_OK,
           "asset types");
+    check(!renderer2d::render_create(32, server, mesh_type) &&
+              !renderer3d::render_create(32, server, texture_type, mesh_type),
+          "wrong native asset types");
+    const assets::AssetTypeId foreign{0, texture_type.index};
+    check(!renderer2d::render_create(32, server, foreign) &&
+              !renderer3d::render_create(32, server, mesh_type, foreign),
+          "foreign native asset types");
     auto *render2 = renderer2d::render_create(32, server, texture_type);
     auto *render3 = renderer3d::render_create(32, server, mesh_type, texture_type);
-    check(world && hierarchy && render2 && render3 && scene_register(world, &scene) == ECS_OK &&
-              renderer2d::render_register(world, scene, &ids2) == ECS_OK &&
+    check(world && hierarchy && render2 && render3 && scene_register(world, &scene) == ECS_OK,
+          "register scene");
+    SceneComponents forged_scene = scene;
+    check(ecs_register(world, {sizeof(Transform) * 2, alignof(Transform), ECS_ARCHETYPE},
+                       &forged_scene.local) == ECS_OK,
+          "forged oversized scene local descriptor");
+    const uint32_t registered = ecs_stats(world).components;
+    check(renderer2d::render_register(world, forged_scene, &ids2) == ECS_INVALID &&
+              renderer3d::render_register(world, forged_scene, &ids3) == ECS_INVALID &&
+              ecs_stats(world).components == registered,
+          "reject oversized scene default before registration");
+    forged_scene = scene;
+    forged_scene.global = scene.local;
+    check(renderer2d::render_register(world, forged_scene, &ids2) == ECS_INVALID &&
+              renderer3d::render_register(world, forged_scene, &ids3) == ECS_INVALID &&
+              ecs_stats(world).components == registered,
+          "reject duplicate scene descriptors");
+    forged_scene = scene;
+    check(ecs_register(world, {sizeof(Transform), 1, ECS_ARCHETYPE}, &forged_scene.local) == ECS_OK &&
+              renderer2d::render_register(world, forged_scene, &ids2) == ECS_INVALID &&
+              renderer3d::render_register(world, forged_scene, &ids3) == ECS_INVALID,
+          "reject misaligned scene descriptor");
+    check(renderer2d::render_register(world, scene, &ids2) == ECS_OK &&
               renderer3d::render_register(world, scene, &ids3) == ECS_OK,
-          "register");
+          "register render components");
     auto bytes = renderer2d::render_stats(render2).allocated_bytes;
     renderer3d::Camera3D c3{1.0f, 1, .1f, 50};
     renderer3d::DirectionalLight light{{1, 1, 1}, {0, 0, 0}};
@@ -117,6 +145,10 @@ int main() {
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     check(renderer3d::render_draw(render3, world, ids3, camera3, sun, lit, nullptr, &error), "render 3d");
+    auto forged3 = ids3;
+    forged3.camera = ids3.light;
+    check(!renderer3d::render_draw(render3, world, forged3, camera3, sun, lit, nullptr, &error),
+          "reject forged render3 component IDs");
     auto stats3 = renderer3d::render_stats(render3);
     check(stats3.submitted == 2 && stats3.culled == 1 && stats3.draw_calls == 1, "3d culling and instancing");
     pixel(18, 31, 26, 51, 230);
@@ -207,6 +239,10 @@ int main() {
     // Previous 3D enabled culling; the 2D system must still draw.
     check(renderer2d::render_draw(render2, world, ids2, camera2, &batch, 64, 64, {0, 0, 64, 64}, &error),
           "render 2d");
+    auto forged2 = ids2;
+    forged2.camera = ids2.sprite;
+    check(!renderer2d::render_draw(render2, world, forged2, camera2, &batch, 64, 64, {0, 0, 64, 64}, &error),
+          "reject forged render2 component IDs");
     auto stats = renderer2d::render_stats(render2);
     check(stats.submitted == 2 && stats.culled == 1 && stats.draw_calls == 1 &&
               stats.allocated_bytes == bytes,

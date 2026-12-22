@@ -29,8 +29,8 @@ if (e::ecs_add(world, root, ids.background, &bg) != e::ECS_OK) return false;
 ```
 
 - `node.hpp`: layout-only Node, typed Auto/Px/Percent/Vw/Vh, edge sizes, min/max, aspect ratio, flex direction/grow/shrink/basis/justify/align, absolute and relative offsets, overflow and display. GridTemplate holds borrowed immutable row/column arrays with Auto/Px/Percent/Fr; GridPlacement specifies zero-based positions/spans or automatic placement.
-- `components.hpp`: Parent (generational handle, explicit sibling order; generation zero is root), BackgroundColor, BorderColor, BorderRadius, Text, TextFont, TextColor, TextLayout, ImageNode, Visibility, ScrollPosition, Interaction and ComputedNode. Text and font data are borrowed; keep them alive through layout and draw. Application theme values are typed data, not built-in content strings. Border widths affect layout; corner radii affect drawing. Display::None removes layout; Visibility=false hides a subtree without removing its layout.
-- `tree.hpp`: create tree with explicit maximum node and grid-track counts; all scratch memory is allocated once. Registration failure may partially consume component IDs: discard the incomplete setup and register in a fresh world. One owner thread; keep the world alive until tree no longer uses it.
+- `components.hpp`: Parent (generational handle, explicit sibling order; generation zero is root), BackgroundColor, BorderColor, BorderRadius, Text, TextFont, TextColor, TextLayout, ImageNode, Visibility, ScrollPosition, Interaction and ComputedNode. Text and font data are borrowed; keep them alive through layout and draw. Application theme values are typed data, not built-in content strings/palettes. Missing TextColor uses the caller-supplied UiStyle.text. Border widths affect layout; corner radii affect drawing. Display::None removes layout; Visibility=false hides a subtree without removing its layout.
+- `tree.hpp`: create tree with explicit maximum node and grid-track counts; all scratch memory is allocated once (packed grid occupancy, reused sort/preorder array, mutually exclusive flex/grid placement scratch). Registration failure may partially consume component IDs: discard the incomplete setup and register in a fresh world. One owner thread; keep the world alive until tree no longer uses it.
 
 ## Frame sequence
 
@@ -38,7 +38,7 @@ if (e::ecs_add(world, root, ids.background, &bg) != e::ECS_OK) return false;
 2. Call ui_tree_layout with viewport in logical pixels; invalid hierarchy, cycles, overflowing limits and invalid inputs return status without partially publishing computed geometry.
 3. Call ui_tree_interact with input snapshot. Frontmost visible pickable node wins; captured pointer follows entity generation. Interaction and ScrollPosition are updated, application decides what the input means.
 4. Update visual components; repeat layout if geometry/content/scroll changed. Rebuild if ECS structurally changed (stale snapshot rejected). Caller may reuse an unchanged layout.
-5. ui_begin, ui_tree_draw, ui_end; consume draw data via the chosen backend.
+5. ui_begin, ui_tree_draw, ui_end; consume draw data via the chosen backend. An invalid/stale tree invalidates the open draw frame; no partial stream is published.
 
 Layout traverses data in bounded reusable records, sorts only when sibling/root ordering requires it, runs intrinsic size bottom-up and positions top-down; no allocations in layout/interact/draw after setup. Commands merge through the original UI draw stream.
 

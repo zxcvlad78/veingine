@@ -6,6 +6,9 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/resource.h>
 
 using veingine::net::NetAddress;
 using veingine::net::NetResult;
@@ -278,9 +281,10 @@ static void session_pair(NetServer *server, NetClient *client, NetSessionConfig 
     NetSessionEvent event{};
     for (unsigned attempt = 0; attempt < 2000; ++attempt) {
         CHECK(net_client_poll(client, now, &event).status == net_ok);
-        if (event.kind == net_session_connected)
+        if (event.kind == net_session_connected) {
+            CHECK(event.peer.slot == 0 && event.peer.generation == client->session.generation);
             client_ready = true;
-        else
+        } else
             CHECK(event.kind == net_session_none);
         CHECK(net_server_poll(server, now, &event).status == net_ok);
         if (event.kind == net_session_connected)
@@ -487,7 +491,113 @@ static void saturated_shutdown_draining_test() {
     net_server_close(&server);
 }
 
+static void accept_exhaustion_test() {
+    NetServer server{};
+    NetClient client{};
+    NetAddress address{};
+    const NetSessionConfig config{{32, 64}, 1, 1000, 1000};
+    CHECK(net_address(&address, "127.0.0.1", 0).status == net_ok);
+    CHECK(net_server_open(&server, &address, 2, 2, config).status == net_ok);
+    CHECK(net_local_address(server.listener, &address).status == net_ok);
+    NetPeerId id{};
+    session_pair(&server, &client, config, &address, &id, 0);
+
+    NetSocket pending{};
+    const NetResult connection = net_tcp_connect(&pending, &address);
+    CHECK(connection.status == net_ok || connection.status == net_would_block);
+    wait_for(server.listener, net_readable);
+
+    // Per-process descriptor exhaustion only; do not change system limits.
+    rlimit original{}, limited{};
+    CHECK(getrlimit(RLIMIT_NOFILE, &original) == 0);
+    limited = original;
+    if (limited.rlim_cur > 64) limited.rlim_cur = 64;
+    CHECK(setrlimit(RLIMIT_NOFILE, &limited) == 0);
+    int fillers[64]{};
+    size_t count = 0;
+    for (;;) {
+        const int fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
+        if (fd < 0) {
+            CHECK(errno == EMFILE);
+            break;
+        }
+        CHECK(count < sizeof(fillers) / sizeof(fillers[0]));
+        fillers[count++] = fd;
+    }
+
+    CHECK(net_client_send(&client, 1, 7, "request", 7).status == net_ok);
+    NetSessionEvent event{};
+    CHECK(net_client_poll(&client, 1, &event).status == net_ok && event.kind == net_session_none);
+    for (;;) {
+        wait_for(server.slots[id.slot].peer.socket, net_readable);
+        const auto r = net_server_poll(&server, 1, &event);
+        if (event.kind == net_session_message) {
+            CHECK(r.status == net_ok && same_id(event.peer, id));
+            break;
+        }
+        CHECK(event.kind == net_session_none && r.status == veingine::net::net_system_error &&
+              r.error == EMFILE);
+    }
+    CHECK(event.message.size == 7 && memcmp(event.message.data, "request", 7) == 0);
+    CHECK(net_server_send(&server, id, 1, 8, "reply", 5).status == net_ok);
+    const auto accepted = net_server_poll(&server, 1, &event);
+    CHECK(accepted.status == veingine::net::net_system_error && accepted.error == EMFILE &&
+          event.kind == net_session_none);
+    do {
+        wait_for(client.session.peer.socket, net_readable);
+        CHECK(net_client_poll(&client, 1, &event).status == net_ok);
+        CHECK(event.kind == net_session_none || event.kind == net_session_message);
+    } while (event.kind == net_session_none);
+    CHECK(event.message.type == 8 && event.message.size == 5 && memcmp(event.message.data, "reply", 5) == 0);
+
+    for (size_t i = 0; i < count; ++i) close(fillers[i]);
+    CHECK(setrlimit(RLIMIT_NOFILE, &original) == 0);
+    net_close(&pending);
+    net_client_close(&client);
+    net_server_close(&server);
+}
+
+static void transport_identity_test() {
+    NetServer a{}, b{};
+    NetClient ca{}, cb{};
+    NetAddress local{}, addr_a{}, addr_b{};
+    const NetSessionConfig config{{32, 64}, 1, 1000, 1000};
+    CHECK(net_address(&local, "127.0.0.1", 0).status == net_ok);
+    CHECK(net_server_open(&a, &local, 2, 1, config).status == net_ok);
+    CHECK(net_server_open(&b, &local, 2, 1, config).status == net_ok);
+    CHECK(net_local_address(a.listener, &addr_a).status == net_ok);
+    CHECK(net_local_address(b.listener, &addr_b).status == net_ok);
+    NetPeerId aid{}, bid{};
+    session_pair(&a, &ca, config, &addr_a, &aid, 0);
+    session_pair(&b, &cb, config, &addr_b, &bid, 0);
+    CHECK(aid.slot == bid.slot && aid.generation != bid.generation);
+    const uint64_t old_client_generation = ca.session.generation;
+    CHECK(old_client_generation && old_client_generation != aid.generation &&
+          old_client_generation != bid.generation && old_client_generation != cb.session.generation);
+    CHECK(net_server_send(&a, bid, 1, 1, nullptr, 0).status == net_invalid);
+    CHECK(net_server_disconnect(&b, aid, 1).status == net_invalid);
+    CHECK(net_server_send(&b, {0, old_client_generation}, 1, 1, nullptr, 0).status == net_invalid);
+
+    net_client_close(&ca);
+    net_server_close(&a);
+    CHECK(net_server_open(&a, &local, 2, 1, config).status == net_ok);
+    CHECK(net_local_address(a.listener, &addr_a).status == net_ok);
+    NetPeerId replacement{};
+    session_pair(&a, &ca, config, &addr_a, &replacement, 1);
+    CHECK(replacement.slot == aid.slot && replacement.generation > aid.generation &&
+          replacement.generation > bid.generation && ca.session.generation > old_client_generation);
+    CHECK(net_server_send(&a, aid, 1, 1, nullptr, 0).status == net_invalid);
+    CHECK(net_server_disconnect(&a, aid, 2).status == net_invalid);
+    CHECK(net_server_send(&a, replacement, 1, 1, nullptr, 0).status == net_ok);
+    net_client_close(&ca);
+    net_client_close(&cb);
+    net_server_close(&a);
+    net_server_close(&b);
+}
+
 int main() {
+    transport_identity_test();
+    accept_exhaustion_test();
     saturated_shutdown_test();
     saturated_shutdown_draining_test();
     sessions_test();

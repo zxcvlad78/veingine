@@ -81,13 +81,16 @@ bool sprite_instance_emit(const Sprite &s, const View2D *camera, SpriteInstance 
     }
     const Point2 end{instance.origin.x + instance.axis_x.x + instance.axis_y.x,
                      instance.origin.y + instance.axis_x.y + instance.axis_y.y};
-    if (!finite(instance.origin) || !finite(instance.axis_x) || !finite(instance.axis_y) || !finite(end))
+    if (!finite(instance.origin) || !finite(instance.axis_x) || !finite(instance.axis_y) || !finite(end) ||
+        !finite({instance.origin.x + instance.axis_x.x, instance.origin.y + instance.axis_x.y}) ||
+        !finite({instance.origin.x + instance.axis_y.x, instance.origin.y + instance.axis_y.y}))
         return false;
     *out = instance;
     return true;
 }
 bool sprite_push(SpriteBuffer *b, const Sprite &s, const View2D *camera) {
-    if (!b || !b->vertices || b->count > b->capacity || b->capacity - b->count < 6)
+    if (!b || !b->vertices || b->count > b->capacity || b->capacity - b->count < 6 ||
+        b->count > size_t(PTRDIFF_MAX) / sizeof(Vertex2D) - 6)
         return false;
     if (!sprite_emit(s, camera, b->vertices + b->count))
         return false;

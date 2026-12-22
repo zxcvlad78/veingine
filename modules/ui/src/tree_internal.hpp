@@ -1,9 +1,19 @@
 #pragma once
+#include "internal.hpp"
 #include "veingine/ui/tree.hpp"
 namespace veingine::ui {
 constexpr uint32_t none = UINT32_MAX;
+struct FlexScratch {
+    float base, main, min_main, max_main, margin_start, margin_end, cross_start, cross_end;
+    double weight;
+    bool frozen;
+};
+struct GridScratch {
+    uint32_t row, col, row_span, col_span;
+    bool placed;
+};
 struct Record {
-    ecs::EcsEntity entity;
+    ecs::EcsEntity entity, parent_entity;
     const Node *node;
     ComputedNode *published;
     const GridTemplate *grid;
@@ -11,21 +21,23 @@ struct Record {
     const ScrollPosition *scroll;
     uint32_t parent, first, last, next;
     int32_t order;
-    bool visible, placed;
+    bool visible;
     ui::UiPoint intrinsic;
     ui::UiRect assigned;
     ComputedNode computed;
-    float base, main, cross, min_main, max_main, margin_start, margin_end, cross_start, cross_end;
-    double weight;
-    bool frozen;
-    uint32_t grid_row, grid_col, row_span, col_span;
+    // A node is placed by exactly one parent in either flex or grid flow.
+    // The top-down pass never reads the inactive alternative.
+    union {
+        FlexScratch flex;
+        GridScratch cell;
+    };
 };
 struct UiTree {
     UiTreeConfig config;
     Record *records;
-    uint32_t *hash, *sorted, *preorder;
+    uint32_t *hash, *preorder;
     float *columns, *rows, *column_offsets, *row_offsets;
-    uint8_t *occupied;
+    uint64_t *occupied;
     uint32_t hash_capacity, count, root_first, root_last;
     size_t bytes;
     ecs::EcsWorld *world;
@@ -39,8 +51,6 @@ namespace tree_detail {
 bool same(ecs::EcsEntity, ecs::EcsEntity);
 bool current(const UiTree *);
 TreeStatus layout(UiTree *);
-bool valid_rect(ui::UiRect);
-ui::UiRect intersection(ui::UiRect, ui::UiRect);
-bool contains(ui::UiRect, ui::UiPoint);
+float length(const UiTree *, Val, float available, float automatic);
 } // namespace tree_detail
 } // namespace veingine::ui

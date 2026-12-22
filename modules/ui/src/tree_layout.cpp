@@ -4,6 +4,27 @@
 #include <math.h>
 #include <string.h>
 namespace veingine::ui::tree_detail {
+float length(const UiTree *t, Val v, float available, float automatic) {
+    double x = automatic;
+    switch (v.unit) {
+    case Unit::Auto:
+        break;
+    case Unit::Px:
+        x = v.value;
+        break;
+    case Unit::Percent:
+        x = double(v.value) * available / 100;
+        break;
+    case Unit::Vw:
+        x = double(v.value) * t->viewport.width / 100;
+        break;
+    case Unit::Vh:
+        x = double(v.value) * t->viewport.height / 100;
+        break;
+    }
+    return fabs(x) <= FLT_MAX ? float(x) : NAN;
+}
+
 namespace {
 struct Sides {
     float top, right, bottom, left;
@@ -27,26 +48,6 @@ static bool node_ok(const Node &n) {
            n.justify_self <= Align::Stretch && n.justify_content <= Justify::SpaceEvenly &&
            n.position_type <= PositionType::Absolute && n.overflow_x <= Overflow::Scroll &&
            n.overflow_y <= Overflow::Scroll;
-}
-static float length(const UiTree *t, Val v, float available, float automatic) {
-    double x = automatic;
-    switch (v.unit) {
-    case Unit::Auto:
-        break;
-    case Unit::Px:
-        x = v.value;
-        break;
-    case Unit::Percent:
-        x = double(v.value) * available / 100;
-        break;
-    case Unit::Vw:
-        x = double(v.value) * t->viewport.width / 100;
-        break;
-    case Unit::Vh:
-        x = double(v.value) * t->viewport.height / 100;
-        break;
-    }
-    return fabs(x) <= FLT_MAX ? float(x) : NAN;
 }
 static Sides sides(const UiTree *t, Edges e, float width) {
     return {length(t, e.top, width, 0), length(t, e.right, width, 0), length(t, e.bottom, width, 0),
@@ -78,10 +79,10 @@ static float max_size(UiTree *t, const Node &n, bool x, float available) {
     return isfinite(lo) && isfinite(hi) ? fmaxf(lo, hi) : NAN;
 }
 static float clamp_size(UiTree *t, const Node &n, bool x, float available, float size) {
-    float lo = min_size(t, n, x, available), hi = max_size(t, n, x, available);
+    float lo = min_size(t, n, x, available), hi = length(t, maximum(n, x), available, FLT_MAX);
     if (!isfinite(lo) || !isfinite(hi) || !isfinite(size))
         return NAN;
-    return fmaxf(lo, fminf(hi, fmaxf(0, size)));
+    return fmaxf(lo, fminf(fmaxf(lo, hi), fmaxf(0, size)));
 }
 static float preferred(UiTree *t, const Record &r, bool x, float available) {
     return clamp_size(t, *r.node, x, available,
@@ -125,27 +126,42 @@ static TreeStatus grid_validate(const UiTree *t, const Record &r) {
             return TREE_INVALID;
     return TREE_OK;
 }
+// Packed row bitsets: spans are checked/marked a machine word at a time.
+static size_t grid_words(uint32_t cols) { return (size_t(cols) - 1) / 64 + 1; }
+static uint64_t span_mask(uint32_t word, uint32_t first, uint32_t last) {
+    const uint32_t lo = word == first / 64 ? first % 64 : 0;
+    const uint32_t hi = word == last / 64 ? last % 64 : 63;
+    return (UINT64_MAX << lo) & (UINT64_MAX >> (63 - hi));
+}
 static bool area_free(const UiTree *t, uint32_t cols, uint32_t row, uint32_t col, uint32_t rs, uint32_t cs) {
-    for (uint32_t y = row; y < row + rs; ++y)
-        for (uint32_t x = col; x < col + cs; ++x)
-            if (t->occupied[size_t(y) * cols + x])
+    const uint32_t last = col + cs - 1;
+    const size_t words = grid_words(cols);
+    for (uint32_t y = row; y < row + rs; ++y) {
+        const auto *bits = t->occupied + size_t(y) * words;
+        for (uint32_t w = col / 64; w <= last / 64; ++w)
+            if (bits[w] & span_mask(w, col, last))
                 return false;
+    }
     return true;
 }
 static void mark(UiTree *t, uint32_t cols, const Record &r) {
-    for (uint32_t y = r.grid_row; y < r.grid_row + r.row_span; ++y)
-        for (uint32_t x = r.grid_col; x < r.grid_col + r.col_span; ++x)
-            t->occupied[size_t(y) * cols + x] = 1;
+    const uint32_t last = r.cell.col + r.cell.col_span - 1;
+    const size_t words = grid_words(cols);
+    for (uint32_t y = r.cell.row; y < r.cell.row + r.cell.row_span; ++y) {
+        auto *bits = t->occupied + size_t(y) * words;
+        for (uint32_t w = r.cell.col / 64; w <= last / 64; ++w)
+            bits[w] |= span_mask(w, r.cell.col, last);
+    }
 }
 static TreeStatus place_grid(UiTree *t, Record &p) {
     auto status = grid_validate(t, p);
     if (status != TREE_OK)
         return status;
     uint32_t cols = p.grid->column_count, rows = p.grid->row_count;
-    memset(t->occupied, 0, size_t(cols) * rows);
+    memset(t->occupied, 0, grid_words(cols) * rows * sizeof(uint64_t));
     for (uint32_t i = p.first; i != none; i = t->records[i].next) {
         auto &r = t->records[i];
-        r.placed = false;
+        r.cell = {};
         if (!flow(r))
             continue;
         GridPlacement g = r.placement ? *r.placement : GridPlacement{};
@@ -153,33 +169,33 @@ static TreeStatus place_grid(UiTree *t, Record &p) {
             (g.column != none && g.column > cols - g.column_span) ||
             (g.row != none && g.row > rows - g.row_span))
             return TREE_INVALID;
-        r.row_span = g.row_span;
-        r.col_span = g.column_span;
-        r.grid_row = g.row;
-        r.grid_col = g.column;
+        r.cell.row_span = g.row_span;
+        r.cell.col_span = g.column_span;
+        r.cell.row = g.row;
+        r.cell.col = g.column;
         if (g.row != none && g.column != none) {
-            r.placed = true;
+            r.cell.placed = true;
             mark(t, cols, r);
         }
     }
     for (uint32_t i = p.first; i != none; i = t->records[i].next) {
         auto &r = t->records[i];
-        if (!flow(r) || r.placed)
+        if (!flow(r) || r.cell.placed)
             continue;
-        uint32_t y0 = r.grid_row == none ? 0 : r.grid_row,
-                 y1 = r.grid_row == none ? rows - r.row_span : r.grid_row,
-                 x0 = r.grid_col == none ? 0 : r.grid_col,
-                 x1 = r.grid_col == none ? cols - r.col_span : r.grid_col;
-        for (uint32_t y = y0; y <= y1 && !r.placed; ++y)
+        uint32_t y0 = r.cell.row == none ? 0 : r.cell.row,
+                 y1 = r.cell.row == none ? rows - r.cell.row_span : r.cell.row,
+                 x0 = r.cell.col == none ? 0 : r.cell.col,
+                 x1 = r.cell.col == none ? cols - r.cell.col_span : r.cell.col;
+        for (uint32_t y = y0; y <= y1 && !r.cell.placed; ++y)
             for (uint32_t x = x0; x <= x1; ++x)
-                if (area_free(t, cols, y, x, r.row_span, r.col_span)) {
-                    r.grid_row = y;
-                    r.grid_col = x;
-                    r.placed = true;
+                if (area_free(t, cols, y, x, r.cell.row_span, r.cell.col_span)) {
+                    r.cell.row = y;
+                    r.cell.col = x;
+                    r.cell.placed = true;
                     mark(t, cols, r);
                     break;
                 }
-        if (!r.placed)
+        if (!r.cell.placed)
             return TREE_LIMIT;
     }
     return TREE_OK;
@@ -206,7 +222,7 @@ static float tracks(UiTree *t, Record &p, bool x, float available, float parent_
         const auto &r = t->records[i];
         if (!flow(r))
             continue;
-        uint32_t begin = x ? r.grid_col : r.grid_row, span = x ? r.col_span : r.row_span;
+        uint32_t begin = x ? r.cell.col : r.cell.row, span = x ? r.cell.col_span : r.cell.row_span;
         auto m = sides(t, r.node->margin, parent_width);
         float want = (intrinsic ? natural_size(t, r, x) : preferred(t, r, x, available)) +
                      (x ? horizontal(m) : vertical(m));
@@ -241,8 +257,11 @@ static float tracks(UiTree *t, Record &p, bool x, float available, float parent_
         total += sizes[i];
         if (!isfinite(total) || total > FLT_MAX)
             return NAN;
-        if (i + 1 < n)
+        if (i + 1 < n) {
             total += gap;
+            if (total > FLT_MAX)
+                return NAN;
+        }
     }
     offsets[n] = float(total);
     return float(total);
@@ -347,6 +366,8 @@ static void relative(UiTree *t, Record &r, ui::UiRect base) {
 static TreeStatus absolute(UiTree *t, Record &r, ui::UiRect base, bool root) {
     auto &n = *r.node;
     auto m = sides(t, n.margin, base.width);
+    if (!finite(m))
+        return TREE_INVALID;
     float aw = fmaxf(0, base.width - horizontal(m)), ah = fmaxf(0, base.height - vertical(m));
     float l = length(t, n.left, base.width, 0), rr = length(t, n.right, base.width, 0),
           top = length(t, n.top, base.height, 0), bottom = length(t, n.bottom, base.height, 0);
@@ -370,7 +391,7 @@ static TreeStatus absolute(UiTree *t, Record &r, ui::UiRect base, bool root) {
         y += offset(t, n.top, n.bottom, base.height);
     }
     r.assigned = {x, y, w, h};
-    return valid_rect(r.assigned) ? TREE_OK : TREE_INVALID;
+    return detail::rect_valid(r.assigned) ? TREE_OK : TREE_INVALID;
 }
 static TreeStatus flex(UiTree *t, Record &p, ui::UiRect box) {
     const Node &n = *p.node;
@@ -388,19 +409,20 @@ static TreeStatus flex(UiTree *t, Record &p, ui::UiRect box) {
         auto m = sides(t, r.node->margin, box.width);
         if (!finite(m))
             return TREE_INVALID;
-        r.margin_start = x ? (rev ? m.right : m.left) : (rev ? m.bottom : m.top);
-        r.margin_end = x ? (rev ? m.left : m.right) : (rev ? m.top : m.bottom);
-        r.cross_start = x ? m.top : m.left;
-        r.cross_end = x ? m.bottom : m.right;
-        r.min_main = min_size(t, *r.node, x, avail);
-        r.max_main = max_size(t, *r.node, x, avail);
+        r.flex = {};
+        r.flex.margin_start = x ? (rev ? m.right : m.left) : (rev ? m.bottom : m.top);
+        r.flex.margin_end = x ? (rev ? m.left : m.right) : (rev ? m.top : m.bottom);
+        r.flex.cross_start = x ? m.top : m.left;
+        r.flex.cross_end = x ? m.bottom : m.right;
+        r.flex.min_main = min_size(t, *r.node, x, avail);
+        r.flex.max_main = max_size(t, *r.node, x, avail);
         float natural = preferred(t, r, x, avail);
-        r.base = clamp_size(t, *r.node, x, avail, length(t, r.node->flex_basis, avail, natural));
-        r.main = r.base;
-        r.frozen = false;
-        total += r.main + r.margin_start + r.margin_end;
+        r.flex.base = clamp_size(t, *r.node, x, avail, length(t, r.node->flex_basis, avail, natural));
+        r.flex.main = r.flex.base;
+        r.flex.frozen = false;
+        total += r.flex.main + r.flex.margin_start + r.flex.margin_end;
         ++count;
-        if (!isfinite(r.base) || !isfinite(r.min_main) || !isfinite(r.max_main))
+        if (!isfinite(r.flex.base) || !isfinite(r.flex.min_main) || !isfinite(r.flex.max_main))
             return TREE_INVALID;
     }
     total += count > 1 ? double(gap) * (count - 1) : 0;
@@ -411,10 +433,10 @@ static TreeStatus flex(UiTree *t, Record &p, ui::UiRect box) {
         double weights = 0;
         for (uint32_t i = p.first; i != none; i = t->records[i].next) {
             auto &r = t->records[i];
-            if (!flow(r) || r.frozen)
+            if (!flow(r) || r.flex.frozen)
                 continue;
-            r.weight = grow ? r.node->flex_grow : double(r.node->flex_shrink) * r.base;
-            weights += r.weight;
+            r.flex.weight = grow ? r.node->flex_grow : double(r.node->flex_shrink) * r.flex.base;
+            weights += r.flex.weight;
         }
         if (weights <= 0 || !isfinite(weights))
             break;
@@ -422,14 +444,14 @@ static TreeStatus flex(UiTree *t, Record &p, ui::UiRect box) {
         bool frozen = false;
         for (uint32_t i = p.first; i != none; i = t->records[i].next) {
             auto &r = t->records[i];
-            if (!flow(r) || r.frozen)
+            if (!flow(r) || r.flex.frozen)
                 continue;
-            double wanted = double(r.main) + free * r.weight / weights;
-            float clamped = float(fmax(r.min_main, fmin(r.max_main, wanted)));
-            used += double(clamped) - r.main;
-            r.main = clamped;
-            if (wanted < r.min_main || wanted > r.max_main) {
-                r.frozen = true;
+            double wanted = double(r.flex.main) + free * r.flex.weight / weights;
+            float clamped = float(fmax(r.flex.min_main, fmin(r.flex.max_main, wanted)));
+            used += double(clamped) - r.flex.main;
+            r.flex.main = clamped;
+            if (wanted < r.flex.min_main || wanted > r.flex.max_main) {
+                r.flex.frozen = true;
                 frozen = true;
             }
         }
@@ -441,7 +463,7 @@ static TreeStatus flex(UiTree *t, Record &p, ui::UiRect box) {
     for (uint32_t i = p.first; i != none; i = t->records[i].next) {
         auto &r = t->records[i];
         if (flow(r))
-            occupied += r.main + r.margin_start + r.margin_end;
+            occupied += r.flex.main + r.flex.margin_start + r.flex.margin_end;
     }
     float extra = float(fmax(0, double(avail) - occupied)), cursor = 0, between = gap;
     switch (n.justify_content) {
@@ -479,23 +501,23 @@ static TreeStatus flex(UiTree *t, Record &p, ui::UiRect box) {
             continue;
         }
         Align align = effective(r.node->align_self, n.align_items);
-        float available = fmaxf(0, other - r.cross_start - r.cross_end);
+        float available = fmaxf(0, other - r.flex.cross_start - r.flex.cross_end);
         float cross = preferred(t, r, !x, other);
         if (dimension(*r.node, !x).unit == Unit::Auto) {
             if (r.node->aspect_ratio > 0)
-                cross = x ? r.main / r.node->aspect_ratio : r.main * r.node->aspect_ratio;
+                cross = x ? r.flex.main / r.node->aspect_ratio : r.flex.main * r.node->aspect_ratio;
             else if (align == Align::Stretch)
                 cross = available;
         }
         cross = clamp_size(t, *r.node, !x, other, cross);
-        cursor += r.margin_start;
-        float mainpos = rev ? avail - cursor - r.main : cursor;
-        float crosspos = r.cross_start + align_offset(align, available - cross);
-        cursor += r.main + r.margin_end + between;
-        r.assigned = x ? ui::UiRect{box.x + mainpos, box.y + crosspos, r.main, cross}
-                       : ui::UiRect{box.x + crosspos, box.y + mainpos, cross, r.main};
+        cursor += r.flex.margin_start;
+        float mainpos = rev ? avail - cursor - r.flex.main : cursor;
+        float crosspos = r.flex.cross_start + align_offset(align, available - cross);
+        cursor += r.flex.main + r.flex.margin_end + between;
+        r.assigned = x ? ui::UiRect{box.x + mainpos, box.y + crosspos, r.flex.main, cross}
+                       : ui::UiRect{box.x + crosspos, box.y + mainpos, cross, r.flex.main};
         relative(t, r, box);
-        if (!valid_rect(r.assigned))
+        if (!detail::rect_valid(r.assigned))
             return TREE_INVALID;
     }
     return TREE_OK;
@@ -519,10 +541,10 @@ static TreeStatus grid(UiTree *t, Record &p, ui::UiRect box) {
                 return s;
             continue;
         }
-        uint32_t end_col = r.grid_col + r.col_span - 1, end_row = r.grid_row + r.row_span - 1;
-        ui::UiRect cell{box.x + t->column_offsets[r.grid_col], box.y + t->row_offsets[r.grid_row],
-                        t->column_offsets[end_col] + t->columns[end_col] - t->column_offsets[r.grid_col],
-                        t->row_offsets[end_row] + t->rows[end_row] - t->row_offsets[r.grid_row]};
+        uint32_t end_col = r.cell.col + r.cell.col_span - 1, end_row = r.cell.row + r.cell.row_span - 1;
+        ui::UiRect cell{box.x + t->column_offsets[r.cell.col], box.y + t->row_offsets[r.cell.row],
+                        t->column_offsets[end_col] + t->columns[end_col] - t->column_offsets[r.cell.col],
+                        t->row_offsets[end_row] + t->rows[end_row] - t->row_offsets[r.cell.row]};
         auto m = sides(t, r.node->margin, box.width);
         if (!finite(m))
             return TREE_INVALID;
@@ -540,14 +562,14 @@ static TreeStatus grid(UiTree *t, Record &p, ui::UiRect box) {
         r.assigned = {cell.x + m.left + align_offset(ax, aw - w), cell.y + m.top + align_offset(ay, ah - h),
                       w, h};
         relative(t, r, cell);
-        if (!valid_rect(r.assigned))
+        if (!detail::rect_valid(r.assigned))
             return TREE_INVALID;
     }
     return TREE_OK;
 }
 static ui::UiRect child_clip(const Record &p) {
     auto clip = p.computed.clip, content = p.computed.content;
-    auto overlap = intersection(clip, content);
+    auto overlap = detail::intersection(clip, content);
     if (p.node->overflow_x != Overflow::Visible) {
         clip.x = overlap.x;
         clip.width = overlap.width;
@@ -587,10 +609,11 @@ TreeStatus layout(UiTree *t) {
                       {},
                       r.visible && (!p || p->computed.visible),
                       true};
-        if (!valid_rect(r.computed.content) || !valid_rect(r.computed.clip))
+        if (!detail::rect_valid(r.computed.content) || !detail::rect_valid(r.computed.clip))
             return TREE_INVALID;
-        auto status =
-            n.display == Display::Grid ? grid(t, r, r.computed.content) : flex(t, r, r.computed.content);
+        auto status = n.display == Display::Grid ? grid(t, r, r.computed.content)
+                      : r.first != none          ? flex(t, r, r.computed.content)
+                                                 : TREE_OK;
         if (status != TREE_OK)
             return status;
         float right = r.computed.content.x + r.computed.content.width,
@@ -616,7 +639,7 @@ TreeStatus layout(UiTree *t) {
             auto &v = t->records[child];
             v.assigned.x -= c.scroll.x;
             v.assigned.y -= c.scroll.y;
-            if (v.node->display != Display::None && !valid_rect(v.assigned))
+            if (v.node->display != Display::None && !detail::rect_valid(v.assigned))
                 return TREE_INVALID;
         }
     }

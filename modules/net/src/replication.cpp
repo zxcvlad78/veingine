@@ -208,25 +208,32 @@ ReplicaStatus replica_encode(Replicator *r, uint64_t seq, void *packet, size_t c
     uint32_t patches = 0;
     for (uint32_t i = 0; i < r->bound; ++i) {
         const auto b = r->bindings[i];
-        uint32_t fields = 0;
-        for (uint32_t k = 0; k < r->fields; ++k)
-            if (ecs::ecs_has(r->world, b.entity, r->codecs[k].field.component))
-                ++fields;
-        if (fields > r->cfg.max_patches - patches || !write(w, b.id, 8) || !write(w, fields, 4))
+        if (!write(w, b.id, 8))
             return REPLICA_LIMIT;
-        patches += fields;
+        // Reserve the field-count word, then patch it after one pass over the schema.
+        // This avoids repeating ECS membership lookups just to count present fields.
+        uint8_t *count_word = w.bytes;
+        if (!write(w, 0, 4))
+            return REPLICA_LIMIT;
+        uint32_t fields = 0;
         for (uint32_t k = 0; k < r->fields; ++k) {
             const auto &f = r->codecs[k].field;
             const auto *value = ecs::ecs_get_const(r->world, b.entity, f.component);
             if (!value)
                 continue;
-            if (!write(w, f.wire_id, 4) || f.wire_size > w.remaining)
+            if (patches == r->cfg.max_patches || !write(w, f.wire_id, 4) || f.wire_size > w.remaining)
                 return REPLICA_LIMIT;
             if (!f.encode(value, w.bytes, f.wire_size))
                 return REPLICA_INVALID;
+            ++fields;
+            ++patches;
             w.bytes += f.wire_size;
             w.remaining -= f.wire_size;
         }
+        Writer count_writer{count_word, 4};
+        if (!write(count_writer, fields, 4))
+            return REPLICA_INVALID;
+
     }
     *written = available - w.remaining;
     r->stats.last_entities = r->bound;

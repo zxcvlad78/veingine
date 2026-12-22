@@ -120,8 +120,10 @@ bool valid_type(const AssetServer *s, AssetTypeId type) {
     return type.owner == s->owner && type.index && type.index <= s->type_count;
 }
 void destroy_value(AssetServer *s, uint32_t slot, void *value) {
+    if (!value)
+        return;
     const auto loader = s->types[s->slots[slot].type - 1];
-    if (value && loader.destroy) {
+    if (loader.destroy) {
         s->callback = true;
         loader.destroy(value, loader.user);
         s->callback = false;
@@ -138,7 +140,9 @@ void retire(AssetServer *s, uint32_t id) {
     destroy_value(s, id, slot.value);
     detail::arena_clear(&m.resident);
     detail::budget_free(s, m.key, m.length + 1);
-    const uint32_t generation = slot.generation + 1;
+    // Generation changes at final strong release (not deferred cleanup), so
+    // a canceled job revived by key cannot resurrect any old handle.
+    const uint32_t generation = slot.generation;
     slot = {};
     slot.generation = generation;
     slot.work = none;
@@ -204,7 +208,9 @@ AssetStatus request(AssetServer *s, AssetTypeId type, const char *path, uint64_t
     if (s->table[bucket]) {
         const uint32_t id = s->table[bucket] - 1;
         auto &slot = s->slots[id];
-        if (slot.references == UINT32_MAX)
+        // Zero generation retires an exhausted slot forever. It may still
+        // have a canceled pending job draining; don't reuse its identity.
+        if (!slot.generation || slot.references == UINT32_MAX)
             return ASSET_LIMIT;
         if (!slot.references && slot.work != none)
             __atomic_store_n(&s->work[slot.work].cancel_requested, false, __ATOMIC_RELEASE);
@@ -323,6 +329,44 @@ void publish(AssetServer *s, uint32_t index) {
 }
 } // namespace
 
+static void destroy_server(AssetServer *s) {
+    if (s->started) {
+        pthread_mutex_lock(&s->mutex);
+        s->stopping = true;
+        pthread_cond_broadcast(&s->available);
+        pthread_mutex_unlock(&s->mutex);
+        for (uint32_t i = 0; i < s->started; ++i)
+            pthread_join(s->workers[i], nullptr);
+    }
+    if (s->pending && s->work)
+        for (uint32_t i = 0; i < s->config.max_pending; ++i)
+            if (s->work[i].active)
+                detail::free_work_payload(s, s->work[i]);
+    if (s->entries && s->slots && s->meta)
+        for (uint32_t i = 0; i < s->config.max_assets; ++i)
+            if (s->meta[i].key) {
+                destroy_value(s, i, s->slots[i].value);
+                detail::arena_clear(&s->meta[i].resident);
+                detail::budget_free(s, s->meta[i].key, s->meta[i].length + 1);
+            }
+    if (s->cond_ready)
+        pthread_cond_destroy(&s->available);
+    if (s->mutex_ready)
+        pthread_mutex_destroy(&s->mutex);
+    if (s->root_fd >= 0)
+        close(s->root_fd);
+    free(s->slots);
+    free(s->meta);
+    free(s->types);
+    free(s->table);
+    free(s->scratch);
+    free(s->work);
+    free(s->jobs.items);
+    free(s->completed.items);
+    free(s->workers);
+    free(s);
+}
+
 AssetServer *asset_server_create(const AssetConfig &cfg) {
     if (!cfg.max_assets || cfg.max_assets > UINT32_MAX / 2 || !cfg.max_types || cfg.max_types == UINT32_MAX ||
         !cfg.max_pending || cfg.max_pending > cfg.max_assets || !cfg.worker_count ||
@@ -353,13 +397,15 @@ AssetServer *asset_server_create(const AssetConfig &cfg) {
     s->hash_capacity = hash_capacity;
     s->metadata_bytes = bytes;
     if (!s->owner) {
-        asset_server_destroy(s);
+        // No other resources have been acquired yet.
+        free(s);
         return nullptr;
     }
     if (cfg.root) {
         s->root_fd = open(cfg.root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
         if (s->root_fd < 0) {
-            asset_server_destroy(s);
+            // The root open failed before any other resource was acquired.
+            free(s);
             return nullptr;
         }
     }
@@ -374,7 +420,7 @@ AssetServer *asset_server_create(const AssetConfig &cfg) {
     s->workers = static_cast<pthread_t *>(malloc(size_t(cfg.worker_count) * sizeof(pthread_t)));
     if (!s->slots || !s->meta || !s->types || !s->table || !s->scratch || !s->work || !s->jobs.items ||
         !s->completed.items || !s->workers) {
-        asset_server_destroy(s);
+        destroy_server(s);
         return nullptr;
     }
     for (uint32_t i = 0; i < cfg.max_assets; ++i) {
@@ -385,18 +431,18 @@ AssetServer *asset_server_create(const AssetConfig &cfg) {
     for (uint32_t i = 0; i < cfg.max_pending; ++i)
         s->work[i].next = i + 1 == cfg.max_pending ? none : i + 1;
     if (pthread_mutex_init(&s->mutex, nullptr)) {
-        asset_server_destroy(s);
+        destroy_server(s);
         return nullptr;
     }
     s->mutex_ready = true;
     if (pthread_cond_init(&s->available, nullptr)) {
-        asset_server_destroy(s);
+        destroy_server(s);
         return nullptr;
     }
     s->cond_ready = true;
     for (uint32_t i = 0; i < cfg.worker_count; ++i) {
         if (pthread_create(&s->workers[i], nullptr, detail::worker, s)) {
-            asset_server_destroy(s);
+            destroy_server(s);
             return nullptr;
         }
         ++s->started;
@@ -404,43 +450,8 @@ AssetServer *asset_server_create(const AssetConfig &cfg) {
     return s;
 }
 void asset_server_destroy(AssetServer *s) {
-    if (!detail::owner(s))
-        return;
-    if (s->started) {
-        pthread_mutex_lock(&s->mutex);
-        s->stopping = true;
-        pthread_cond_broadcast(&s->available);
-        pthread_mutex_unlock(&s->mutex);
-        for (uint32_t i = 0; i < s->started; ++i)
-            pthread_join(s->workers[i], nullptr);
-    }
-    if (s->work)
-        for (uint32_t i = 0; i < s->config.max_pending; ++i)
-            if (s->work[i].active)
-                detail::free_work_payload(s, s->work[i]);
-    if (s->slots && s->meta)
-        for (uint32_t i = 0; i < s->config.max_assets; ++i)
-            if (s->meta[i].key) {
-                destroy_value(s, i, s->slots[i].value);
-                detail::arena_clear(&s->meta[i].resident);
-                detail::budget_free(s, s->meta[i].key, s->meta[i].length + 1);
-            }
-    if (s->cond_ready)
-        pthread_cond_destroy(&s->available);
-    if (s->mutex_ready)
-        pthread_mutex_destroy(&s->mutex);
-    if (s->root_fd >= 0)
-        close(s->root_fd);
-    free(s->slots);
-    free(s->meta);
-    free(s->types);
-    free(s->table);
-    free(s->scratch);
-    free(s->work);
-    free(s->jobs.items);
-    free(s->completed.items);
-    free(s->workers);
-    free(s);
+    if (detail::owner(s))
+        destroy_server(s);
 }
 AssetStatus asset_register(AssetServer *s, AssetLoader loader, AssetTypeId *out) {
     if (!s || !out || !loader.decode)
@@ -452,6 +463,10 @@ AssetStatus asset_register(AssetServer *s, AssetLoader loader, AssetTypeId *out)
     s->types[s->type_count] = loader;
     *out = {s->owner, ++s->type_count};
     return ASSET_OK;
+}
+bool asset_type_valid(const AssetServer *s, AssetTypeId type) { return s && valid_type(s, type); }
+bool asset_type_matches(const AssetServer *s, AssetTypeId type, const void *tag) {
+    return tag && asset_type_valid(s, type) && s->types[type.index - 1].type_tag == tag;
 }
 AssetStatus asset_request(AssetServer *s, AssetTypeId type, const char *path, uint64_t variant,
                           AssetHandle *out) {
@@ -483,6 +498,9 @@ AssetStatus asset_release(AssetServer *s, AssetHandle h) {
         return ASSET_STALE;
     auto &slot = s->slots[h.slot];
     if (!--slot.references) {
+        // Every last release invalidates the lease immediately, including
+        // while a worker still owns the slot's pending load.
+        ++slot.generation;
         if (slot.work == none)
             retire(s, h.slot);
         else
@@ -498,7 +516,9 @@ uint32_t asset_pump(AssetServer *s, uint32_t max_results) {
     if (!detail::owner(s))
         return 0;
     uint32_t count = 0;
-    while (count < max_results) {
+    // No pending or completed work implies no queue lock on idle frames.
+    // pending is owner-local; workers cannot transition zero to nonzero.
+    while (count < max_results && s->pending) {
         pthread_mutex_lock(&s->mutex);
         const uint32_t index =
             s->completed.count ? detail::queue_pop(s->completed, s->config.max_pending) : none;
