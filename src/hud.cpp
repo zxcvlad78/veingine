@@ -1,6 +1,7 @@
 #include "hud.hpp"
 #include <math.h>
 #include <veingine/render.hpp>
+#include <veingine/sprite.hpp>
 namespace rts::client {
 using glm::vec2;
 using glm::vec3;
@@ -324,13 +325,17 @@ void hud_page(HudState &s, const HudLayout &l, size_t count, int direction) {
 static void quad(Hud &h, Rect r, Rect uv, vec4 color) {
     if (r.w <= 0 || r.h <= 0)
         return;
-    const float x = r.x, y = r.y, X = x + r.w, Y = y + r.h, u = uv.x / h.atlas_width,
-                v = uv.y / h.atlas_height, U = (uv.x + uv.w) / h.atlas_width,
-                V = (uv.y + uv.h) / h.atlas_height;
-    const HudVertex vertices[] = {{{x, y}, {u, v}, color}, {{X, y}, {U, v}, color}, {{X, Y}, {U, V}, color},
-                                  {{x, y}, {u, v}, color}, {{X, Y}, {U, V}, color}, {{x, Y}, {u, V}, color}};
-    for (const auto &vertex : vertices)
-        push(h.vertices, vertex);
+    const float x = r.x, y = r.y, u = uv.x / h.atlas_width, v = uv.y / h.atlas_height,
+                U = (uv.x + uv.w) / h.atlas_width, V = (uv.y + uv.h) / h.atlas_height;
+    veingine::Sprite sprite{
+        {x, y}, {r.w, r.h}, {0, 0}, 0, {u, v}, {U, V}, {color.r, color.g, color.b, color.a}};
+    veingine::Vertex2D vertices[6]{};
+    if (!veingine::sprite_emit(sprite, nullptr, vertices))
+        fail("invalid UI sprite");
+    for (const auto &item : vertices)
+        push(h.vertices, HudVertex{{item.position[0], item.position[1]},
+                                   {item.uv[0], item.uv[1]},
+                                   {item.color[0], item.color[1], item.color[2], item.color[3]}});
 }
 static void rectangle(Hud &h, Rect r, vec4 tint) { quad(h, r, {.5f, .5f, 0, 0}, tint); }
 static void panel(Hud &h, Rect r, vec4 outer, vec4 inner, float edge) {

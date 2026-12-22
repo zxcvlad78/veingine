@@ -1,5 +1,6 @@
 #include "veingine/platform.hpp"
 #include "veingine/render.hpp"
+#include "veingine/sprite.hpp"
 #include <GL/glew.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -81,6 +82,34 @@ void main(){fragment=texture(atlas,uv)*tint;})";
     CHECK(pixel[0] >= 126 && pixel[0] <= 129 && pixel[2] >= 126 && pixel[2] <= 129);
     CHECK(batch2d_draw(&batch, texture.id, quad, 6, 64, 64, {0, 0, 64, 64}, &err));
     CHECK(batch.capacity >= sizeof(quad));
+    const Viewport clip{16, 16, 32, 32}, invalid_clip{0, 0, -1, 0};
+    glClear(GL_COLOR_BUFFER_BIT);
+    CHECK(!batch2d_draw(&batch, texture.id, quad, 6, 64, 64, {0, 0, 64, 64}, &err, BlendMode::opaque,
+                        &invalid_clip));
+    CHECK(batch2d_draw(&batch, texture.id, quad, 6, 64, 64, {0, 0, 64, 64}, &err, BlendMode::opaque, &clip));
+    CHECK(read_rgba({32, 32, 1, 1}, pixel, 4, &err));
+    CHECK(pixel[0] == 255 && pixel[2] == 0);
+    CHECK(read_rgba({8, 8, 1, 1}, pixel, 4, &err));
+    CHECK(pixel[0] == 0 && pixel[2] == 255);
+    glClear(GL_COLOR_BUFFER_BIT);
+    CHECK(batch2d_draw(&batch, texture.id, quad, 6, 64, 64, {0, 0, 64, 64}, &err, BlendMode::additive));
+    CHECK(read_rgba({32, 32, 1, 1}, pixel, 4, &err));
+    CHECK(pixel[0] >= 126 && pixel[0] <= 129 && pixel[2] == 255);
+    // 10,000 sprites, same texture, exactly one GPU draw. Last sprite touches the pixel tested.
+    const size_t count = 10000;
+    auto *large = static_cast<Vertex2D *>(malloc(count * sizeof(quad)));
+    CHECK(large);
+    for (size_t i = 0; i < count; ++i)
+        for (size_t j = 0; j < 6; ++j) {
+            large[i * 6 + j] = quad[j];
+            if (i + 1 != count)
+                large[i * 6 + j].position[0] -= 128;
+        }
+    glClear(GL_COLOR_BUFFER_BIT);
+    CHECK(batch2d_draw(&batch, texture.id, large, count * 6, 64, 64, {0, 0, 64, 64}, &err));
+    CHECK(read_rgba({32, 32, 1, 1}, pixel, 4, &err));
+    CHECK(pixel[0] >= 126 && pixel[0] <= 129 && pixel[2] >= 126 && pixel[2] <= 129);
+    free(large);
     CHECK(!read_rgba({0, 0, 64, 64}, pixel, 4, &err));
     printf("Veingine GPU: %s; indexed 3D, interpolation, 2D texture alpha, offscreen and rejection checks "
            "passed\n",

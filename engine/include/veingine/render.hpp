@@ -9,6 +9,7 @@ enum class TextureFormat { mask8, rgba8 };
 enum class TextureFilter { nearest, linear };
 enum class MeshUsage { immutable, stream };
 enum class Primitive { triangles, lines, points };
+enum class BlendMode { alpha, opaque, additive };
 struct Texture {
     uint32_t id{};
     int width{}, height{};
@@ -59,7 +60,8 @@ void mesh_draw(const Mesh3D &, Primitive);
 bool batch2d_create(Batch2D *, uint32_t program, RenderError *);
 void batch2d_destroy(Batch2D *); // program belongs to caller
 bool batch2d_draw(Batch2D *, uint32_t texture, const void *packed_vertices, size_t count, int logical_width,
-                  int logical_height, Viewport, RenderError *);
+                  int logical_height, Viewport, RenderError *, BlendMode = BlendMode::alpha,
+                  const Viewport *clip = nullptr);
 bool read_rgba(Viewport, void *pixels, size_t capacity, RenderError *);
 const char *render_device_name();
 void render_finish();

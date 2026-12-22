@@ -348,14 +348,29 @@ void batch2d_destroy(Batch2D *b) {
     }
 }
 bool batch2d_draw(Batch2D *b, uint32_t tex, const void *vertices, size_t count, int w, int h, Viewport v,
-                  RenderError *e) {
+                  RenderError *e, BlendMode blend, const Viewport *clip) {
     if (!b || !b->vao || !tex || w <= 0 || h <= 0 || v.width <= 0 || v.height <= 0 || count > INT_MAX ||
         count > static_cast<size_t>(PTRDIFF_MAX) / sizeof(Vertex2D) || (count && !vertices))
         return error(e, "invalid 2D batch");
+    if (blend != BlendMode::alpha && blend != BlendMode::opaque && blend != BlendMode::additive)
+        return error(e, "invalid blend mode");
+    if (clip && (clip->width < 0 || clip->height < 0))
+        return error(e, "invalid clip rectangle");
     glViewport(v.x, v.y, v.width, v.height);
     glDisable(GL_DEPTH_TEST);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    if (clip) {
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(clip->x, clip->y, clip->width, clip->height);
+    } else {
+        glDisable(GL_SCISSOR_TEST);
+    }
+    if (blend == BlendMode::opaque)
+        glDisable(GL_BLEND);
+    else {
+        glEnable(GL_BLEND);
+        glBlendEquation(GL_FUNC_ADD);
+        glBlendFunc(GL_SRC_ALPHA, blend == BlendMode::alpha ? GL_ONE_MINUS_SRC_ALPHA : GL_ONE);
+    }
     glUseProgram(b->program);
     glUniform2f(b->viewport_uniform, static_cast<float>(w), static_cast<float>(h));
     glUniform1i(b->texture_uniform, 0);
@@ -367,6 +382,7 @@ bool batch2d_draw(Batch2D *b, uint32_t tex, const void *vertices, size_t count, 
     if (count)
         glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(count));
     glDisable(GL_BLEND);
+    glDisable(GL_SCISSOR_TEST);
     return gl_ok(e, "2D batch");
 }
 bool read_rgba(Viewport v, void *pixels, size_t capacity, RenderError *e) {
