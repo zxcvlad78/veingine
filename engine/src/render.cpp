@@ -1,6 +1,7 @@
 #include "veingine/render.hpp"
 #include <GL/glew.h>
 #include <limits.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -236,6 +237,8 @@ void mesh_destroy(Mesh3D *m) {
             glDeleteBuffers(1, &m->vertices);
         if (m->indices)
             glDeleteBuffers(1, &m->indices);
+        if (m->instances)
+            glDeleteBuffers(1, &m->instances);
         if (m->vao)
             glDeleteVertexArrays(1, &m->vao);
         *m = {};
@@ -307,15 +310,60 @@ bool mesh_upload(Mesh3D *m, const void *vertices, size_t count, unsigned frames,
         return false;
     return mesh_select_frames(m, 0, 0, e);
 }
+static GLenum primitive_mode(Primitive primitive) {
+    return primitive == Primitive::lines    ? GL_LINES
+           : primitive == Primitive::points ? GL_POINTS
+                                            : GL_TRIANGLES;
+}
 void mesh_draw(const Mesh3D &m, Primitive primitive) {
-    GLenum mode = primitive == Primitive::lines    ? GL_LINES
-                  : primitive == Primitive::points ? GL_POINTS
-                                                   : GL_TRIANGLES;
+    GLenum mode = primitive_mode(primitive);
     glBindVertexArray(m.vao);
     if (m.index_count)
         glDrawElements(mode, m.index_count, GL_UNSIGNED_INT, nullptr);
     else
         glDrawArrays(mode, 0, m.vertex_count);
+}
+bool mesh_upload_instances(Mesh3D *m, const Instance3D *instances, size_t count, MeshUsage usage,
+                           RenderError *e) {
+    if (!m || !m->vao || count > INT_MAX || count > static_cast<size_t>(PTRDIFF_MAX) / sizeof(Instance3D) ||
+        (count && !instances))
+        return error(e, "invalid instance buffer");
+    for (size_t i = 0; i < count; ++i)
+        for (float value : instances[i].transform)
+            if (!isfinite(value))
+                return error(e, "non-finite instance transform");
+    if (!count) {
+        m->instance_count = 0;
+        return true;
+    }
+    glBindVertexArray(m->vao);
+    if (!m->instances) {
+        glGenBuffers(1, &m->instances);
+        glBindBuffer(GL_ARRAY_BUFFER, m->instances);
+        for (unsigned column = 0; column < 4; ++column) {
+            attribute(5 + column, 4, sizeof(Instance3D), column * 4 * sizeof(float));
+            glVertexAttribDivisor(5 + column, 1);
+        }
+    } else {
+        glBindBuffer(GL_ARRAY_BUFFER, m->instances);
+    }
+    buffer_upload(GL_ARRAY_BUFFER, instances, count * sizeof(Instance3D), &m->instance_capacity, usage);
+    if (!gl_ok(e, "instance upload")) {
+        m->instance_count = 0;
+        return false;
+    }
+    m->instance_count = static_cast<int>(count);
+    return true;
+}
+void mesh_draw_instances(const Mesh3D &m, Primitive primitive) {
+    if (!m.instance_count)
+        return;
+    glBindVertexArray(m.vao);
+    if (m.index_count)
+        glDrawElementsInstanced(primitive_mode(primitive), m.index_count, GL_UNSIGNED_INT, nullptr,
+                                m.instance_count);
+    else
+        glDrawArraysInstanced(primitive_mode(primitive), 0, m.vertex_count, m.instance_count);
 }
 bool batch2d_create(Batch2D *b, uint32_t program, RenderError *e) {
     if (!b || b->vao || !program)

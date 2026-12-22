@@ -4,6 +4,7 @@
 #include <glm/gtc/type_ptr.hpp>
 #include <math.h>
 #include <veingine/render.hpp>
+#include <veingine/visibility.hpp>
 namespace rts::client {
 using glm::mat4;
 using glm::vec2;
@@ -52,7 +53,7 @@ static void path_join(char *out, size_t cap, const char *root, const char *dir, 
 }
 struct Program {
     GLuint id{};
-    GLint projection{}, model{}, mix{}, lit{}, light{}, shadow_pass{}, shadow_map{}, eye{};
+    GLint projection{}, model{}, mix{}, lit{}, light{}, shadow_pass{}, shadow_map{}, eye{}, instanced{};
 };
 static Program make_program(const char *root, const VisualSettings &settings) {
     char vert[4096], frag[4096];
@@ -74,9 +75,11 @@ static Program make_program(const char *root, const VisualSettings &settings) {
     p.shadow_pass = glGetUniformLocation(p.id, "shadow_pass");
     p.shadow_map = glGetUniformLocation(p.id, "shadow_map");
     p.eye = glGetUniformLocation(p.id, "eye");
+    p.instanced = glGetUniformLocation(p.id, "instanced");
     return p;
 }
 static void object(const Program &p, const mat4 &transform, float blend, int lit) {
+    glUniform1i(p.instanced, 0);
     glUniformMatrix4fv(p.model, 1, GL_FALSE, glm::value_ptr(transform));
     glUniform1f(p.mix, blend);
     glUniform1i(p.lit, lit);
@@ -117,6 +120,7 @@ static ShadowMap make_shadows(int resolution) {
 }
 struct Mesh {
     veingine::Mesh3D gpu;
+    veingine::Bounds3D bounds{};
     float duration{1};
 };
 static void init_mesh(Mesh &m) {
@@ -158,6 +162,13 @@ static void mesh_file(Mesh &m, const char *path) {
                 if (!isfinite(v.p[j]) || !isfinite(v.c[j]) || !isfinite(v.n[j]))
                     fail("invalid vertex");
         m.duration = seconds;
+        for (int j = 0; j < 3; ++j)
+            m.bounds.min[j] = m.bounds.max[j] = data.data[0].p[j];
+        for (const auto &v : data)
+            for (int j = 0; j < 3; ++j) {
+                m.bounds.min[j] = min_value(m.bounds.min[j], v.p[j]);
+                m.bounds.max[j] = max_value(m.bounds.max[j], v.p[j]);
+            }
         load_mesh(m, data, GL_STATIC_DRAW, frames);
     } catch (...) {
         fclose(f);
@@ -401,6 +412,32 @@ Renderer *create_renderer(const char *root, const char *map, const Grid &g, cons
             fail("missing unit appearances");
         fclose(f);
         f = nullptr;
+        // Upload static instances once per distinct mesh. Keep the existing path for shaders
+        // which have not opted into the instance matrix input.
+        if (r->program.instanced >= 0) {
+            Array<veingine::Instance3D> instances{};
+            try {
+                for (auto &model : r->models) {
+                    clear(instances);
+                    for (const auto &prop : r->props) {
+                        if (prop.mesh != model.mesh)
+                            continue;
+                        veingine::Instance3D instance{};
+                        memcpy(instance.transform, glm::value_ptr(prop.transform),
+                               sizeof(instance.transform));
+                        push(instances, instance);
+                    }
+                    veingine::RenderError error{};
+                    if (!veingine::mesh_upload_instances(&model.mesh->gpu, instances.data, instances.size,
+                                                         veingine::MeshUsage::immutable, &error))
+                        fail("%s", error.message);
+                }
+            } catch (...) {
+                release(instances);
+                throw;
+            }
+            release(instances);
+        }
         auto center = vec3{g.width * .5f, 0, g.height * .5f};
         auto lv = glm::lookAt(center + glm::normalize(settings.sun) * settings.shadow_distance, center,
                               vec3{0, 1, 0});
@@ -418,15 +455,31 @@ Renderer *create_renderer(const char *root, const char *map, const Grid &g, cons
     }
     return r;
 }
-static void draw_world(Renderer &r) {
+static void draw_world(Renderer &r, const mat4 &view_projection) {
+    veingine::Frustum frustum{};
+    const bool valid = veingine::frustum_create(&frustum, glm::value_ptr(view_projection));
     object(r.program, mat4(1), 0, 2);
     draw_mesh(r.terrain);
-    for (auto &p : r.props) {
-        object(r.program, p.transform, 0, 1);
-        draw_mesh(*p.mesh);
+    if (r.program.instanced >= 0) {
+        object(r.program, mat4(1), 0, 1);
+        glUniform1i(r.program.instanced, 1);
+        for (auto &model : r.models)
+            if (model.mesh->gpu.instance_count) {
+                veingine::RenderError error{};
+                if (!veingine::mesh_select_frames(&model.mesh->gpu, 0, 0, &error))
+                    fail("%s", error.message);
+                veingine::mesh_draw_instances(model.mesh->gpu, veingine::Primitive::triangles);
+            }
+        glUniform1i(r.program.instanced, 0);
+    } else {
+        for (auto &p : r.props) {
+            object(r.program, p.transform, 0, 1);
+            draw_mesh(*p.mesh);
+        }
     }
     for (auto &item : r.unit_draws)
-        animated(*item.mesh, r.program, item.transform, item.time);
+        if (!valid || veingine::frustum_visible(frustum, item.mesh->bounds, glm::value_ptr(item.transform)))
+            animated(*item.mesh, r.program, item.transform, item.time);
 }
 static void bar(Vertices &v, const VisualSettings &s, vec3 p, float y, float fraction, vec3 tint_color) {
     auto a = p + vec3{-s.bar_halfwidth, y, 0}, b = p + vec3{s.bar_halfwidth, y + s.bar_height, 0};
@@ -477,7 +530,7 @@ void render(Renderer &r, const Simulation &world, const Camera &camera, Viewport
     glClear(GL_DEPTH_BUFFER_BIT);
     use(r.program, r.light);
     shadow(r.program, r.light, true);
-    draw_world(r);
+    draw_world(r, r.light);
     veingine::target_bind(nullptr);
     glBindTexture(GL_TEXTURE_2D, r.shadows.depth);
     glViewport(0, offset_y, pw, ph);
@@ -487,7 +540,7 @@ void render(Renderer &r, const Simulation &world, const Camera &camera, Viewport
     shadow(r.program, r.light, false);
     auto eye = camera_viewpoint(camera);
     glUniform3fv(r.program.eye, 1, glm::value_ptr(eye));
-    draw_world(r);
+    draw_world(r, view);
     clear(r.dynamic);
     for (const auto &u : sim_units(world)) {
         if (!sim_alive(world, u))

@@ -23,9 +23,11 @@ int main() {
 layout(location=0) in vec3 position;
 layout(location=1) in vec3 color;
 layout(location=3) in vec3 next_position;
+layout(location=5) in mat4 instance_transform;
+uniform bool instanced;
 uniform float frame_mix;
 out vec3 tint;
-void main(){gl_Position=vec4(mix(position,next_position,frame_mix),1.0);tint=color;})";
+void main(){vec4 p=vec4(mix(position,next_position,frame_mix),1.0);gl_Position=instanced?instance_transform*p:p;tint=color;})";
     const char *fs3 = R"(#version 330 core
 in vec3 tint;out vec4 fragment;void main(){fragment=vec4(tint,1.0);})";
     uint32_t program = 0;
@@ -56,6 +58,34 @@ in vec3 tint;out vec4 fragment;void main(){fragment=vec4(tint,1.0);})";
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     mesh_draw(mesh, Primitive::triangles);
     CHECK(read_rgba({32, 32, 1, 1}, pixel, 4, &err));
+    CHECK(pixel[2] < 5);
+    CHECK(mesh_select_frames(&mesh, 0, 0, &err));
+    glUniform1f(glGetUniformLocation(program, "frame_mix"), 0);
+    glUniform1i(glGetUniformLocation(program, "instanced"), 1);
+    const Instance3D transforms[] = {{{.25f, 0, 0, 0, 0, .25f, 0, 0, 0, 0, 1, 0, -.5f, 0, 0, 1}},
+                                     {{.25f, 0, 0, 0, 0, .25f, 0, 0, 0, 0, 1, 0, .5f, 0, 0, 1}}};
+    CHECK(mesh_upload_instances(&mesh, transforms, 2, MeshUsage::immutable, &err));
+    CHECK(!mesh_upload_instances(&mesh, nullptr, 2, MeshUsage::stream, &err));
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    mesh_draw_instances(mesh, Primitive::triangles);
+    CHECK(read_rgba({16, 32, 1, 1}, pixel, 4, &err));
+    CHECK(pixel[2] > 200);
+    CHECK(read_rgba({48, 32, 1, 1}, pixel, 4, &err));
+    CHECK(pixel[2] > 200);
+    CHECK(read_rgba({32, 32, 1, 1}, pixel, 4, &err));
+    CHECK(pixel[2] < 5);
+    // Switch to non-indexed mesh without recreating instance geometry.
+    CHECK(mesh_upload(&mesh, vertices, 3, 1, nullptr, 0, MeshUsage::stream, &err));
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    mesh_draw_instances(mesh, Primitive::triangles);
+    CHECK(read_rgba({16, 32, 1, 1}, pixel, 4, &err));
+    CHECK(pixel[2] > 200);
+    CHECK(read_rgba({48, 32, 1, 1}, pixel, 4, &err));
+    CHECK(pixel[2] > 200);
+    CHECK(mesh_upload_instances(&mesh, nullptr, 0, MeshUsage::stream, &err));
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    mesh_draw_instances(mesh, Primitive::triangles);
+    CHECK(read_rgba({16, 32, 1, 1}, pixel, 4, &err));
     CHECK(pixel[2] < 5);
     // Generic 2D UV layout and alpha blending into the same actual framebuffer.
     const char *vs2 = R"(#version 330 core

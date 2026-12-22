@@ -19,11 +19,11 @@ struct RenderTarget {
     int width{}, height{};
 };
 struct Mesh3D {
-    uint32_t vao{}, vertices{}, indices{};
-    int vertex_count{}, index_count{};
+    uint32_t vao{}, vertices{}, indices{}, instances{};
+    int vertex_count{}, index_count{}, instance_count{};
     unsigned frames{1}, frame_a{}, frame_b{};
     bool layout_valid{};
-    size_t capacity{}, index_capacity{};
+    size_t capacity{}, index_capacity{}, instance_capacity{};
 };
 struct Batch2D {
     uint32_t vao{}, vbo{}, program{};
@@ -36,6 +36,9 @@ struct Vertex2D {
 };
 struct Vertex3D {
     float position[3], color[3], normal[3];
+};
+struct Instance3D {
+    float transform[16]; // column-major affine matrix, shader locations 5..8
 };
 struct Viewport {
     int x, y, width, height;
@@ -57,6 +60,8 @@ bool mesh_upload(Mesh3D *, const void *packed_vertices, size_t vertex_count_per_
                  const uint32_t *indices, size_t index_count, MeshUsage, RenderError *);
 bool mesh_select_frames(Mesh3D *, unsigned first, unsigned next, RenderError *);
 void mesh_draw(const Mesh3D &, Primitive);
+bool mesh_upload_instances(Mesh3D *, const Instance3D *, size_t count, MeshUsage, RenderError *);
+void mesh_draw_instances(const Mesh3D &, Primitive);
 bool batch2d_create(Batch2D *, uint32_t program, RenderError *);
 void batch2d_destroy(Batch2D *); // program belongs to caller
 bool batch2d_draw(Batch2D *, uint32_t texture, const void *packed_vertices, size_t count, int logical_width,
