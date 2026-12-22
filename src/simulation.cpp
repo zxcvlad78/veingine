@@ -25,9 +25,11 @@ Scenario clone_scenario(const Scenario &s) {
             Unit c = u;
             c.path = {};
             c.combat.skills = {};
+            c.combat.statuses = {};
             try {
                 c.path = copy_array(u.path);
                 c.combat.skills = copy_array(u.combat.skills);
+                c.combat.statuses = copy_array(u.combat.statuses);
                 push(out.units, c);
             } catch (...) {
                 release(c.path);
@@ -384,7 +386,7 @@ void sim_step(Simulation &s) {
         u.cell = next;
         s.occupied.data[cell_index(g, next)] = u.id;
         ++u.next_path_cell;
-        u.move_ready = s.tick + static_cast<uint64_t>(max_value(1, u.combat.slow_period));
+        u.move_ready = s.tick + static_cast<uint64_t>(movement_interval(u.combat, s.rules, s.tick));
     }
     ++s.tick;
 }

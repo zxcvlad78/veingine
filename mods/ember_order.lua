@@ -1,13 +1,14 @@
 -- Optional example mod. Loading it explicitly adds a new skill and an AI rule.
-assert(rts.api_version == 1)
+assert(rts.api_version == 2)
+rts.status { id = "ember_order:searing", mechanic = "periodic_damage", harmful = true, indicator = true }
 rts.skill {
     id = "ember_order:ember_nova",
     points = 1, mana = 22, cooldown = 14, range = 6, radius = 2,
     target = "enemy", requires = { "cinder" },
     effects = {
-        { kind = "damage", amount = 18, duration = 0, condition = "always" },
-        { kind = "damage", amount = 12, duration = 0, condition = "burning" },
-        { kind = "burn", amount = 7, duration = 7, condition = "always" }
+        { kind = "damage", amount = 18, duration = 0 },
+        { kind = "damage", amount = 12, duration = 0, requires_status = "ignition" },
+        { kind = "status", status = "ember_order:searing", amount = 7, duration = 7 }
     }
 }
 -- A lightweight scripted opponent, using the same validated commands as the player.

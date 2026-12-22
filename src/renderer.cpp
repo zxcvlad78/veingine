@@ -91,14 +91,18 @@ struct Program {
     GLuint id{};
     GLint projection{}, model{}, mix{}, lit{}, light{}, shadow_pass{}, shadow_map{}, eye{};
 };
-static Program make_program(const char *root) {
+static Program make_program(const char *root, const VisualSettings &settings) {
     char path[4096];
     GLuint vs = 0, fs = 0;
     Program p{};
     try {
-        path_join(path, sizeof(path), root, "shaders", "debug", ".vert");
+        int n = snprintf(path, sizeof(path), "%s/%s", root, settings.vertex_shader);
+        if (n < 0 || static_cast<size_t>(n) >= sizeof(path))
+            fail("shader path too long");
         vs = compile_shader(GL_VERTEX_SHADER, path);
-        path_join(path, sizeof(path), root, "shaders", "debug", ".frag");
+        n = snprintf(path, sizeof(path), "%s/%s", root, settings.fragment_shader);
+        if (n < 0 || static_cast<size_t>(n) >= sizeof(path))
+            fail("shader path too long");
         fs = compile_shader(GL_FRAGMENT_SHADER, path);
         p.id = glCreateProgram();
         glAttachShader(p.id, vs);
@@ -416,7 +420,7 @@ Renderer *create_renderer(const char *root, const char *map, const Grid &g, cons
     Array<uint8_t> covered{};
     FILE *f = nullptr;
     try {
-        r->program = make_program(root);
+        r->program = make_program(root, settings);
         material_uniforms(r->program, settings);
         init_mesh(r->terrain);
         init_mesh(r->actors);
@@ -619,10 +623,20 @@ void render(Renderer &r, const Simulation &world, const Camera &camera, Viewport
             static_cast<float>(u.combat.health) / max_value(1, sim_rules(world).health), r.visual.hp_color);
         bar(r.dynamic, r.visual, p, r.visual.mana_height,
             static_cast<float>(u.combat.mana) / max_value(1, sim_rules(world).mana), r.visual.mana_color);
-        if (u.combat.shield > 0)
-            ring(r.dynamic, r.visual, p, r.visual.shield);
-        if (u.combat.burn > 0)
-            ring(r.dynamic, r.visual, p, r.visual.harm);
+        bool beneficial = false, harmful = false;
+        for (size_t i = 0; i < sim_rules(world).statuses.size; ++i) {
+            const auto &status = sim_rules(world).statuses.data[i];
+            if (status.indicator && status_active(u.combat, i, world.tick)) {
+                if (status.harmful)
+                    harmful = true;
+                else
+                    beneficial = true;
+            }
+        }
+        if (beneficial)
+            ring(r.dynamic, r.visual, p, r.visual.beneficial);
+        if (harmful)
+            ring(r.dynamic, r.visual, p, r.visual.harmful);
     }
     object(r.program, mat4(1), 0, 0);
     load_mesh(r.actors, r.dynamic, GL_STREAM_DRAW);

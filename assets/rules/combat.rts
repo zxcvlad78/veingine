@@ -1,24 +1,27 @@
 120 100 4 3 4 1
+status warded absorb_damage 0 1
+status ignition periodic_damage 1 1
+status hindrance movement_interval 1 0
 skill cinder 1 11 8 6 0 enemy 0 2
-damage 14 0 always
-burn 5 6 always
+damage 14 0 - -
+status 5 6 ignition -
 skill detonate 1 20 12 6 1 enemy 1 2
 cinder
-damage 16 0 always
-damage 24 0 burning
+damage 16 0 - -
+damage 24 0 - ignition
 skill frost 1 14 10 5 1 enemy 0 2
-damage 9 0 always
-slow 3 7 always
+damage 9 0 - -
+status 3 7 hindrance -
 skill mend 1 14 8 5 0 ally 0 1
-heal 32 0 always
+heal 32 0 - -
 skill ward 1 18 12 4 0 ally 0 1
-shield 45 12 always
-skill cleanse 1 10 9 4 0 ally 1 1
+status 45 12 warded -
+skill purification 1 10 9 4 0 ally 1 1
 mend
-cleanse 0 0 always
+cleanse 0 0 - -
 skill blast 2 24 15 5 2 enemy 0 1
-damage 35 0 always
+damage 35 0 - -
 skill sanctuary 2 28 20 4 2 ally 1 2
 ward
-shield 25 10 always
-heal 18 0 always
+status 25 10 warded -
+heal 18 0 - -

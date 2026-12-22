@@ -26,7 +26,7 @@ GPU/input smoke test: `./build/rts --smoke`.
 3. Frost — урон и замедление по области.
 4. Mend — лечение союзника.
 5. Ward — щит союзника.
-6. Cleanse — очищение от горения и замедления (требуется Mend).
+6. Purification — очищение от горения и замедления (требуется Mend).
 7. Blast — урон по широкой области, стоит 2 очка.
 8. Sanctuary — щит и лечение союзной группы (требуется Ward, стоит 2 очка).
 
@@ -44,3 +44,5 @@ GPU-замер: `./build/rts --benchmark 120` (время отправки ре�
 LuaJIT modding: [MODDING.md](MODDING.md). Пример: `./build/rts --mod mods/ember_order.lua`. Для сборки необходим LuaJIT 2.1.
 
 Собственный C++ — процедурный стиль: структуры, свободные функции, явное освобождение памяти, ограниченные типизированные шаблоны без STL и объектных иерархий. Проверка `procedural_style` входит в CTest. Внешние библиотеки: LuaJIT, SDL3, OpenGL/GLEW, GLM.
+
+Client/scenario visual and input profile: `assets/client.cfg`. Override using `--profile path/to/client.cfg`; authored skill and status definitions in `assets/rules/combat.rts` or Lua API v2.

@@ -14,22 +14,37 @@ EffectKind effect_from_name(const char *s) {
         return EffectKind::damage;
     if (same(s, "heal"))
         return EffectKind::heal;
-    if (same(s, "shield"))
-        return EffectKind::shield;
-    if (same(s, "burn"))
-        return EffectKind::burn;
-    if (same(s, "slow"))
-        return EffectKind::slow;
+    if (same(s, "status"))
+        return EffectKind::status;
     if (same(s, "cleanse"))
         return EffectKind::cleanse;
     fail("invalid effect: %s", s);
 }
-Condition condition_from_name(const char *s) {
-    if (same(s, "always"))
-        return Condition::always;
-    if (same(s, "burning"))
-        return Condition::burning;
-    fail("invalid condition: %s", s);
+StatusMechanic status_mechanic(const char *s) {
+    if (same(s, "absorb_damage"))
+        return StatusMechanic::absorb_damage;
+    if (same(s, "periodic_damage"))
+        return StatusMechanic::periodic_damage;
+    if (same(s, "movement_interval"))
+        return StatusMechanic::movement_interval;
+    fail("unknown status mechanic: %s", s);
+}
+size_t status_index(const CombatRules &r, const char *id) {
+    if (same(id, "-"))
+        return no_status;
+    for (size_t i = 0; i < r.statuses.size; ++i)
+        if (same(r.statuses.data[i].id, id))
+            return i;
+    fail("unknown status: %s", id);
+}
+void register_status(CombatRules &r, const StatusDefinition &status) {
+    const char *valid = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_:.";
+    if (!status.id[0] || strspn(status.id, valid) != strlen(status.id) || r.statuses.size >= 256)
+        fail("invalid status id");
+    for (const auto &item : r.statuses)
+        if (same(item.id, status.id))
+            fail("duplicate status id");
+    push(r.statuses, status);
 }
 size_t skill_index(const CombatRules &r, const char *id) {
     for (size_t i = 0; i < r.skills.size; ++i)
@@ -61,11 +76,15 @@ static void validate_skill(const CombatRules &r, const Skill &s, size_t index) {
     for (const auto &e : s.effects) {
         bounded(e.amount, 0, 1000000);
         bounded(e.duration, 0, 1000000);
-        if ((e.kind == EffectKind::burn || e.kind == EffectKind::shield || e.kind == EffectKind::slow) &&
-            !e.duration)
-            fail("temporary effect requires duration");
-        if (e.kind == EffectKind::slow && e.amount < 2)
-            fail("slow period must exceed one tick");
+        if (e.requires_status != no_status && e.requires_status >= r.statuses.size)
+            fail("invalid condition status");
+        if (e.kind == EffectKind::status) {
+            if (e.status >= r.statuses.size || !e.duration || !e.amount)
+                fail("status effect missing definition, duration or strength");
+            if (r.statuses.data[e.status].mechanic == StatusMechanic::movement_interval && e.amount < 2)
+                fail("movement interval must exceed one tick");
+        } else if (e.status != no_status || e.duration != 0)
+            fail("unexpected status or duration on immediate effect");
     }
 }
 void register_skill(CombatRules &r, Skill &s) {
@@ -89,12 +108,15 @@ void free_rules(CombatRules &r) {
     for (auto &s : r.skills)
         free_skill(s);
     release(r.skills);
+    release(r.statuses);
     r = {};
 }
 CombatRules clone_rules(const CombatRules &r) {
     CombatRules out = r;
     out.skills = {};
+    out.statuses = {};
     try {
+        out.statuses = copy_array(r.statuses);
         for (const auto &s : r.skills) {
             Skill copy = s;
             copy.prerequisites = {};
@@ -126,8 +148,19 @@ CombatRules read_combat_rules(FILE *f) {
         r.regen = integer(f, 0, 1000000);
         char t[256];
         while (token(f, t)) {
+            if (same(t, "status")) {
+                StatusDefinition def{};
+                required_token(f, t);
+                copy_string(def.id, sizeof(def.id), t);
+                required_token(f, t);
+                def.mechanic = status_mechanic(t);
+                def.harmful = integer(f, 0, 1);
+                def.indicator = integer(f, 0, 1);
+                register_status(r, def);
+                continue;
+            }
             if (!same(t, "skill"))
-                fail("expected skill");
+                fail("expected skill or status");
             required_token(f, t);
             copy_string(s.id, sizeof(s.id), t);
             s.points = integer(f, 1, 1000);
@@ -147,7 +180,9 @@ CombatRules read_combat_rules(FILE *f) {
                 const auto kind = effect_from_name(t);
                 const int amount = integer(f, 0, 1000000), duration = integer(f, 0, 1000000);
                 required_token(f, t);
-                push(s.effects, Effect{kind, amount, duration, condition_from_name(t)});
+                const size_t status = status_index(r, t);
+                required_token(f, t);
+                push(s.effects, Effect{kind, amount, duration, status, status_index(r, t)});
             }
             register_skill(r, s);
         }
@@ -163,11 +198,18 @@ Combatant make_combatant(const CombatRules &r) {
     c.health = r.health;
     c.mana = r.mana;
     c.points = r.points;
-    resize(c.skills, r.skills.size);
+    try {
+        resize(c.skills, r.skills.size);
+        resize(c.statuses, r.statuses.size);
+    } catch (...) {
+        free_combatant(c);
+        throw;
+    }
     return c;
 }
 void free_combatant(Combatant &c) {
     release(c.skills);
+    release(c.statuses);
     c = {};
 }
 bool learn_skill(Combatant &c, const CombatRules &r, size_t i) {
@@ -193,49 +235,52 @@ void spend_cast(Combatant &c, const Skill &s, size_t i, uint64_t tick) {
     c.mana -= s.mana;
     c.skills.data[i].ready_at = tick + static_cast<uint64_t>(s.cooldown);
 }
-static void damage(Combatant &c, int amount, int armor) {
+bool status_active(const Combatant &c, size_t i, uint64_t tick) {
+    return i < c.statuses.size && c.statuses.data[i].amount > 0 && c.statuses.data[i].until > tick;
+}
+int movement_interval(const Combatant &c, const CombatRules &r, uint64_t tick) {
+    int interval = 1;
+    for (size_t i = 0; i < r.statuses.size; ++i)
+        if (r.statuses.data[i].mechanic == StatusMechanic::movement_interval && status_active(c, i, tick))
+            interval = max_value(interval, c.statuses.data[i].amount);
+    return interval;
+}
+static void damage(Combatant &c, const CombatRules &r, int amount, int armor, uint64_t tick) {
     amount = max_value(0, amount - armor);
-    const int absorbed = min_value(amount, c.shield);
-    c.shield -= absorbed;
-    c.health = max_value(0, c.health - amount + absorbed);
+    for (size_t i = 0; i < r.statuses.size && amount > 0; ++i) {
+        if (r.statuses.data[i].mechanic != StatusMechanic::absorb_damage || !status_active(c, i, tick))
+            continue;
+        auto &state = c.statuses.data[i];
+        const int absorbed = min_value(amount, state.amount);
+        amount -= absorbed;
+        state.amount -= absorbed;
+    }
+    c.health = max_value(0, c.health - amount);
 }
 void apply_effect(Combatant &c, const CombatRules &r, const Effect &e, uint64_t tick) {
-    if (c.health <= 0 || (e.condition == Condition::burning && (c.burn_until <= tick || !c.burn)))
+    if (c.health <= 0 || (e.requires_status != no_status && !status_active(c, e.requires_status, tick)))
         return;
-    const auto end = tick + static_cast<uint64_t>(e.duration);
     switch (e.kind) {
     case EffectKind::damage:
-        damage(c, e.amount, r.armor);
+        damage(c, r, e.amount, r.armor, tick);
         break;
     case EffectKind::heal:
         c.health = min_value(r.health, c.health + e.amount);
         break;
-    case EffectKind::shield:
-        if (c.shield_until <= tick || e.amount > c.shield) {
-            c.shield = e.amount;
-            c.shield_until = end;
-        } else if (e.amount == c.shield)
-            c.shield_until = max_value(c.shield_until, end);
+    case EffectKind::status: {
+        auto &value = c.statuses.data[e.status];
+        const uint64_t end = tick + static_cast<uint64_t>(e.duration) +
+                             (r.statuses.data[e.status].mechanic == StatusMechanic::periodic_damage ? 1 : 0);
+        if (!status_active(c, e.status, tick) || e.amount > value.amount)
+            value = {e.amount, end};
+        else if (e.amount == value.amount)
+            value.until = max_value(value.until, end);
         break;
-    case EffectKind::burn:
-        if (c.burn_until <= tick || e.amount > c.burn) {
-            c.burn = e.amount;
-            c.burn_until = end + 1;
-        } else if (e.amount == c.burn)
-            c.burn_until = max_value(c.burn_until, end + 1);
-        break;
-    case EffectKind::slow:
-        if (c.slow_until <= tick || e.amount > c.slow_period) {
-            c.slow_period = e.amount;
-            c.slow_until = end;
-        } else if (e.amount == c.slow_period)
-            c.slow_until = max_value(c.slow_until, end);
-        break;
+    }
     case EffectKind::cleanse:
-        c.burn = 0;
-        c.burn_until = 0;
-        c.slow_period = 0;
-        c.slow_until = 0;
+        for (size_t i = 0; i < r.statuses.size; ++i)
+            if (r.statuses.data[i].harmful)
+                c.statuses.data[i] = {};
         break;
     }
 }
@@ -243,13 +288,11 @@ void tick_combatant(Combatant &c, const CombatRules &r, uint64_t tick) {
     if (c.health <= 0)
         return;
     c.mana = min_value(r.mana, c.mana + r.regen);
-    if (c.shield_until <= tick)
-        c.shield = 0;
-    if (c.burn_until <= tick)
-        c.burn = 0;
-    else if (c.burn > 0)
-        damage(c, c.burn, 0);
-    if (c.slow_until <= tick)
-        c.slow_period = 0;
+    for (size_t i = 0; i < c.statuses.size; ++i)
+        if (!status_active(c, i, tick))
+            c.statuses.data[i] = {};
+    for (size_t i = 0; i < r.statuses.size && c.health > 0; ++i)
+        if (r.statuses.data[i].mechanic == StatusMechanic::periodic_damage && status_active(c, i, tick))
+            damage(c, r, c.statuses.data[i].amount, 0, tick);
 }
 } // namespace rts

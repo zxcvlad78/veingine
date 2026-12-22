@@ -1,4 +1,4 @@
-# LuaJIT modding API v1
+# LuaJIT modding API v2
 
 The game uses the LuaJIT 2.1 C API. Native C++ remains authoritative for simulation, rendering and validation. Mods are explicit, local scripts, in load order.
 
@@ -10,7 +10,7 @@ The game uses the LuaJIT 2.1 C API. Native C++ remains authoritative for simulat
 
 ## Loading
 
-- `rts.api_version`: 1.
+- `rts.api_version`: 2. Version 1 was superseded before release; migrate effect kind burn/shield/slow to status and condition to requires_status.
 - `rts.skill{ id, points, mana, cooldown, range, radius, target, requires, effects }` registers a new skill. `requires` is an ordered array of previously registered skill IDs.
 - `rts.override_skill{ ... }` replaces an existing skill definition preserving its ID/index. Earlier prerequisites only; no cycles.
 - `rts.rules{ health, mana, points, armor, active_slots, regen }` sets starting match combat rules. Existing skill prices cannot exceed mana.
@@ -18,7 +18,8 @@ The game uses the LuaJIT 2.1 C API. Native C++ remains authoritative for simulat
 - `rts.tile(x, z, walkable)` changes passability at an unoccupied cell.
 - `rts.on_tick(function(tick) ... end)` registers a fixed-tick callback.
 
-Effects: damage, heal, shield, burn, slow, cleanse. Effect fields: kind, amount, duration (ticks), condition ("always" or "burning"). Target: "ally", "enemy", "self". Range and radius use current grid cells. Cooldown and duration are simulation ticks.
+Status definitions are data: `rts.status{ id, mechanic, harmful, indicator }`. Mechanics are the native scalar operations "absorb_damage", "periodic_damage", "movement_interval". IDs are arbitrary; registering a new status does not need a C++ change. 
+Effects: damage, heal, status, cleanse. Effect fields: kind, amount, duration (ticks); optional status ID for status application, optional requires_status ID for conditional effects. Cleanse removes statuses declared harmful, not particular named effects. Target: "ally", "enemy", "self". Range and radius use current grid cells. Cooldown and duration are simulation ticks.
 
 ## Fixed-tick scripts
 
@@ -33,6 +34,6 @@ Commands use native ownership and simulation checks, not unvalidated direct muta
 
 Only selected Lua libraries are opened. No FFI, OS, file/network API, package/require, dynamic code loading, bytecode, unordered pairs, random or debug API. Each VM has a 16 MiB allocation cap, instruction budget 200,000 per callback, bounded registration and commands. JIT compilation is deliberately disabled in these restricted VMs to let count hooks work; it does not affect the native rendering or simulation. LuaJIT is not an OS-level security boundary; run only trusted mods until further audit.
 
-The example mod adds Ember Nova and scripted opponent behavior. The current diagnostic UI only exposes skill indices 1–9 directly; the general skill tree/key binding UI, archetypes, custom effects, event subscriptions, resource packs, dependency/version manifests and networked determinism verification remain future work.
+The example mod adds Ember Nova and scripted opponent behavior. The current diagnostic UI only exposes skill indices 1–9 directly; the general skill tree/key binding UI, archetypes, more native primitives, event subscriptions, resource packs, dependency/version manifests and networked determinism verification remain future work.
 
 References: [LuaJIT C API](https://luajit.org/ext_c_api.html), [Lua 5.1 manual](https://www.lua.org/manual/5.1/manual.html).

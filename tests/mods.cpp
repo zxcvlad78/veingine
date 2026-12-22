@@ -3,13 +3,14 @@
 using namespace rts;
 static const char *map = "8 5 100\n........\n........\n........\n........\n........\n1 1 1\n2 3 1\n";
 static constexpr auto script = R"(
-assert(rts.api_version == 1)
+assert(rts.api_version == 2)
 assert(io==nil and os==nil and package==nil and require==nil and ffi==nil and jit==nil)
 assert(debug==nil and load==nil and loadstring==nil and coroutine==nil and pcall==nil)
 assert(math.random==nil and string.dump==nil)
+rts.status {id="test:bleeding",mechanic="periodic_damage",harmful=true,indicator=true}
 rts.skill {
  id="test:combo",points=1,mana=5,cooldown=2,range=5,radius=0,target="enemy",
- requires={"cinder"},effects={{kind="damage",amount=22,duration=0,condition="burning"}}
+ requires={"cinder"},effects={{kind="damage",amount=22,duration=0,requires_status="ignition"},{kind="status",status="test:bleeding",amount=2,duration=3}}
 }
 local scout=rts.spawn{owner=1,x=0,z=3}
 rts.tile(7,4,false)
@@ -33,7 +34,7 @@ int main(int argc, char **argv) {
     LuaMods first{}, second{};
     load_mod_source(first, "test mod", script, strlen(script), a, ar);
     load_mod_source(second, "test mod", script, strlen(script), b, br);
-    CHECK(ar.skills.size == 9 && a.units.size == 3 && !passable(a.grid, {7, 4}));
+    CHECK(ar.statuses.size == 4 && ar.skills.size == 9 && a.units.size == 3 && !passable(a.grid, {7, 4}));
     CHECK(same(ar.skills.data[ar.skills.size - 1].id, "test:combo"));
     Simulation s = create_simulation(a, ar), copy = create_simulation(b, br);
     for (int tick = 0; tick < 10; ++tick) {
@@ -49,6 +50,7 @@ int main(int argc, char **argv) {
         if (tick == 0) {
             CHECK(sim_units(s).data[0].combat.skills.data[8].learned);
             CHECK(sim_units(s).data[1].combat.health == 90);
+            CHECK(status_active(sim_units(s).data[1].combat, status_index(sim_rules(s), "test:bleeding"), 0));
         }
     }
     CHECK((sim_units(s).data[2].cell == Cell{6, 3}));
@@ -63,7 +65,7 @@ int main(int argc, char **argv) {
             failed = true;
         }
         CHECK(failed);
-        CHECK(broken.units.size == 2 && config.skills.size == 8);
+        CHECK(broken.units.size == 2 && config.skills.size == 8 && config.statuses.size == 3);
         free_mods(mod);
     };
     rejected("rts.spawn{owner=1,x=0,z=0};error('rollback')");
@@ -79,14 +81,14 @@ int main(int argc, char **argv) {
     const char *balance = R"(
       rts.rules{health=200,mana=120,points=5,armor=2,active_slots=5,regen=2}
       rts.override_skill{id="cinder",points=1,mana=3,cooldown=2,range=4,radius=0,target="enemy",
-         requires={},effects={{kind="damage",amount=40,duration=0,condition="always"}}}
+         requires={},effects={{kind="damage",amount=40,duration=0}}}
     )";
     load_mod_source(override, "balance", balance, strlen(balance), override_map, override_rules);
     CHECK(override_rules.health == 200 && override_rules.skills.size == 8 &&
           override_rules.skills.data[0].mana == 3 &&
           override_rules.skills.data[1].prerequisites.data[0] == 0);
     rejected(
-        R"(rts.override_skill{id="cinder",points=1,mana=0,cooldown=1,range=3,radius=0,target="enemy",requires={"detonate"},effects={{kind="damage",amount=1,duration=0,condition="always"}}})");
+        R"(rts.override_skill{id="cinder",points=1,mana=0,cooldown=1,range=3,radius=0,target="enemy",requires={"detonate"},effects={{kind="damage",amount=1,duration=0}}})");
     LuaMods bad_tick{};
     const char *bad = R"(
         rts.on_tick(function(tick)

@@ -63,6 +63,8 @@ ClientConfig read_client_config(FILE *f) {
     c.height = integer(f, 240, 8192);
     c.fps = integer(f, 1, 1000);
     c.vsync = integer(f, 0, 1);
+    expect(f, "window_title");
+    name(f, c.window_title, sizeof(c.window_title));
     expect(f, "camera");
     a.fov = real(f, 1, 178);
     a.near_plane = real(f, .001f, 100);
@@ -84,6 +86,9 @@ ClientConfig read_client_config(FILE *f) {
     c.skill_count = integer(f, 1, 64);
     for (size_t i = 0; i < c.skill_count; ++i)
         name(f, c.skill_keys[i], sizeof(c.skill_keys[i]));
+    expect(f, "modifiers");
+    name(f, c.learn_modifier, sizeof(c.learn_modifier));
+    name(f, c.select_modifier, sizeof(c.select_modifier));
     expect(f, "mouse");
     c.select_button = integer(f, 1, 32);
     c.order_button = integer(f, 1, 32);
@@ -121,6 +126,9 @@ ClientConfig read_client_config(FILE *f) {
     scatter(f, v.border);
     v.border.border = integer(f, 0, 100);
     v.border.clearance = integer(f, 0, 100);
+    expect(f, "shaders");
+    name(f, v.vertex_shader, sizeof(v.vertex_shader));
+    name(f, v.fragment_shader, sizeof(v.fragment_shader));
     expect(f, "sun");
     v.sun = vec3(f);
     if (glm::length(v.sun) < .001f)
@@ -155,10 +163,10 @@ ClientConfig read_client_config(FILE *f) {
     expect(f, "selection");
     v.ring_segments = integer(f, 3, 512);
     v.selection = indicator(f);
-    expect(f, "shield_indicator");
-    v.shield = indicator(f);
-    expect(f, "harm_indicator");
-    v.harm = indicator(f);
+    expect(f, "beneficial_indicator");
+    v.beneficial = indicator(f);
+    expect(f, "harmful_indicator");
+    v.harmful = indicator(f);
     expect(f, "bars");
     v.bar_halfwidth = real(f, .001f, 10);
     v.bar_height = real(f, .001f, 10);

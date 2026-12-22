@@ -24,6 +24,7 @@ struct IndicatorSettings {
     glm::vec3 color;
 };
 struct VisualSettings {
+    char vertex_shader[256], fragment_shader[256];
     TerrainSettings terrain;
     ScatterSettings blocked, border;
     glm::vec3 sun;
@@ -38,13 +39,13 @@ struct VisualSettings {
     glm::vec3 grain_weights, soil;
     float soil_weight, soil_start, soil_end;
     int ring_segments;
-    IndicatorSettings selection, shield, harm;
+    IndicatorSettings selection, beneficial, harmful;
     float bar_halfwidth, bar_height, bar_offset, hp_height, mana_height;
     glm::vec3 bar_back, hp_color, mana_color;
     float animation_phase;
 };
 struct ClientConfig {
-    char map[128], rules[256];
+    char map[128], rules[256], window_title[128];
     uint32_t player;
     int width, height, fps;
     bool vsync;
@@ -52,6 +53,7 @@ struct ClientConfig {
     float max_frame_delta;
     char keys[9][32];
     char skill_keys[64][32];
+    char learn_modifier[32], select_modifier[32];
     size_t skill_count;
     int select_button, order_button;
     float drag_threshold, click_radius, pick_height;

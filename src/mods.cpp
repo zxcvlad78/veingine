@@ -94,6 +94,38 @@ static void write_int(lua_State *l, const char *key, lua_Integer n) {
     lua_pushinteger(l, n);
     lua_setfield(l, -2, key);
 }
+static size_t lua_status_ref(lua_State *l, int table, const char *key, const CombatRules &rules) {
+    field(l, table, key);
+    if (lua_type(l, -1) == LUA_TNIL) {
+        lua_pop(l, 1);
+        return no_status;
+    }
+    char id[81];
+    string_at(l, -1, id, sizeof(id));
+    lua_pop(l, 1);
+    return status_index(rules, id);
+}
+static bool bool_field(lua_State *l, int table, const char *key) {
+    field(l, table, key);
+    if (lua_type(l, -1) != LUA_TBOOLEAN)
+        fail("expected boolean for %s", key);
+    bool value = lua_toboolean(l, -1);
+    lua_pop(l, 1);
+    return value;
+}
+static int lua_status(LuaVM &vm, lua_State *l) {
+    if (!vm.rules)
+        fail("status registration only during load");
+    StatusDefinition s{};
+    char text[81];
+    str_field(l, 1, "id", s.id, sizeof(s.id));
+    str_field(l, 1, "mechanic", text, sizeof(text));
+    s.mechanic = status_mechanic(text);
+    s.harmful = bool_field(l, 1, "harmful");
+    s.indicator = bool_field(l, 1, "indicator");
+    register_status(*vm.rules, s);
+    return 0;
+}
 static Skill parse_lua_skill(LuaVM &vm, lua_State *l) {
     if (!vm.rules)
         fail("skill registration only during load");
@@ -134,8 +166,9 @@ static Skill parse_lua_skill(LuaVM &vm, lua_State *l) {
             const auto kind = effect_from_name(text);
             const int amount = int_field(l, -1, "amount", 0, 1000000),
                       duration = int_field(l, -1, "duration", 0, 1000000);
-            str_field(l, -1, "condition", text, sizeof(text));
-            push(s.effects, Effect{kind, amount, duration, condition_from_name(text)});
+            const size_t status = lua_status_ref(l, -1, "status", r),
+                         required = lua_status_ref(l, -1, "requires_status", r);
+            push(s.effects, Effect{kind, amount, duration, status, required});
             lua_pop(l, 1);
         }
         lua_pop(l, 1);
@@ -323,7 +356,8 @@ static void setup(LuaVM &vm, const char *name) {
     lua_setfield(l, -2, "dump");
     lua_pop(l, 1);
     lua_newtable(l);
-    write_int(l, "api_version", 1);
+    write_int(l, "api_version", 2);
+    add(vm, "status", dispatch<lua_status>);
     add(vm, "skill", dispatch<lua_skill>);
     add(vm, "override_skill", dispatch<lua_override>);
     add(vm, "rules", dispatch<lua_rules>);

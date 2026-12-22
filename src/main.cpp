@@ -45,6 +45,17 @@ static const Unit *find_unit(const Simulation &world, uint32_t id) {
             return &u;
     return nullptr;
 }
+static SDL_Keymod modifier(const char *name) {
+    if (same(name, "Shift"))
+        return SDL_KMOD_SHIFT;
+    if (same(name, "Ctrl"))
+        return SDL_KMOD_CTRL;
+    if (same(name, "Alt"))
+        return SDL_KMOD_ALT;
+    if (same(name, "Gui"))
+        return SDL_KMOD_GUI;
+    fail("unknown control modifier: %s", name);
+}
 static int compare_double(const void *a, const void *b) {
     double x = *static_cast<const double *>(a), y = *static_cast<const double *>(b);
     return (x > y) - (x < y);
@@ -120,6 +131,8 @@ static int run(App &app, const char *root, bool smoke, const char *capture, int 
                   cfg.camera};
     const auto &terrain = cfg.visual.terrain;
     SDL_Scancode bindings[9], skill_bindings[64];
+    const SDL_Keymod learn_modifier = modifier(cfg.learn_modifier),
+                     select_modifier = modifier(cfg.select_modifier);
     for (size_t i = 0; i < 9; ++i) {
         bindings[i] = SDL_GetScancodeFromName(cfg.keys[i]);
         if (bindings[i] == SDL_SCANCODE_UNKNOWN)
@@ -191,7 +204,7 @@ static int run(App &app, const char *root, bool smoke, const char *capture, int 
             SDL_Event key{};
             key.type = SDL_EVENT_KEY_DOWN;
             key.key.scancode = skill_bindings[smoke_skill];
-            key.key.mod = SDL_KMOD_SHIFT;
+            key.key.mod = learn_modifier;
             if (!SDL_PushEvent(&key))
                 fail("%s", SDL_GetError());
             key.key.mod = SDL_KMOD_NONE;
@@ -206,7 +219,7 @@ static int run(App &app, const char *root, bool smoke, const char *capture, int 
             if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && selected.size) {
                 for (size_t index = 0; index < cfg.skill_count && index < rules.skills.size; ++index)
                     if (e.key.scancode == skill_bindings[index]) {
-                        if (e.key.mod & SDL_KMOD_SHIFT)
+                        if (e.key.mod & learn_modifier)
                             sim_learn(world, cfg.player, selected.data[0], index);
                         else
                             sim_cast(world, cfg.player, selected.data[0], index,
@@ -226,7 +239,7 @@ static int run(App &app, const char *root, bool smoke, const char *capture, int 
             if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.button == cfg.select_button && drag) {
                 mouse = {e.button.x, e.button.y};
                 drag = false;
-                if (!(SDL_GetModState() & SDL_KMOD_SHIFT))
+                if (!(SDL_GetModState() & select_modifier))
                     clear(selected);
                 const bool click = glm::length(mouse - start) < cfg.drag_threshold;
                 float closest = cfg.click_radius;

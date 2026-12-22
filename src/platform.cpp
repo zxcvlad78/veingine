@@ -18,7 +18,7 @@ Platform create_platform(const ClientConfig &s, bool hidden) {
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
-    p.window = SDL_CreateWindow("RTS Engine | development view", s.width, s.height,
+    p.window = SDL_CreateWindow(s.window_title, s.width, s.height,
                                 SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | (hidden ? SDL_WINDOW_HIDDEN : 0));
     if (!p.window) {
         destroy_platform(p);

@@ -3,12 +3,22 @@
 
 namespace rts {
 enum class Target { ally, enemy, self };
-enum class EffectKind { damage, heal, shield, burn, slow, cleanse };
-enum class Condition { always, burning };
+enum class EffectKind { damage, heal, status, cleanse };
+enum class StatusMechanic { absorb_damage, periodic_damage, movement_interval };
+inline constexpr size_t no_status = SIZE_MAX;
+struct StatusDefinition {
+    char id[81]{};
+    StatusMechanic mechanic{};
+    bool harmful{}, indicator{};
+};
+struct StatusState {
+    int amount{};
+    uint64_t until{};
+};
 struct Effect {
     EffectKind kind;
     int amount, duration;
-    Condition condition;
+    size_t status{no_status}, requires_status{no_status};
 };
 struct Skill {
     char id[81]{};
@@ -20,19 +30,24 @@ struct Skill {
 struct CombatRules {
     int health{}, mana{}, points{}, armor{}, active_slots{}, regen{};
     Array<Skill> skills;
+    Array<StatusDefinition> statuses;
 };
 struct SkillState {
     bool learned{};
     uint64_t ready_at{};
 };
 struct Combatant {
-    int health{}, mana{}, points{}, shield{}, burn{}, slow_period{};
-    uint64_t shield_until{}, burn_until{}, slow_until{};
+    int health{}, mana{}, points{};
+    Array<StatusState> statuses;
     Array<SkillState> skills;
 };
 Target target_from_name(const char *);
 EffectKind effect_from_name(const char *);
-Condition condition_from_name(const char *);
+StatusMechanic status_mechanic(const char *);
+size_t status_index(const CombatRules &, const char *);
+void register_status(CombatRules &, const StatusDefinition &);
+bool status_active(const Combatant &, size_t, uint64_t tick);
+int movement_interval(const Combatant &, const CombatRules &, uint64_t tick);
 size_t skill_index(const CombatRules &, const char *);
 void register_skill(CombatRules &, Skill &);
 void replace_skill(CombatRules &, Skill &);
