@@ -42,7 +42,7 @@ Scenario read_scenario(std::istream& input) {
         if (!(input >> c.x >> c.z) || !s.grid.passable(c) ||
             std::any_of(s.units.begin(),s.units.end(),[&](const Unit& u){return u.cell==c;}))
             throw std::runtime_error("invalid unit placement");
-        s.units.push_back({static_cast<std::uint32_t>(s.units.size()+1),owner,c,c,c,{}});
+        s.units.push_back({static_cast<std::uint32_t>(s.units.size()+1),owner,c,c,c,{},{},0});
     }
     if (!input.eof()) throw std::runtime_error("invalid unit record");
     return s;
@@ -80,7 +80,36 @@ std::vector<Cell> route(const Grid& g, Cell start, Cell goal) {
     return {};
 }
 
-Simulation::Simulation(Scenario scenario):scenario_(std::move(scenario)) {}
+Simulation::Simulation(Scenario scenario,CombatRules rules):scenario_(std::move(scenario)),rules_(std::move(rules)) {
+    if(rules_.health>0) for(auto& u:scenario_.units)u.combat=make_combatant(rules_);
+}
+void Simulation::learn(std::uint32_t owner,std::uint32_t unit,std::size_t skill) {
+    skill_orders_.push_back({owner,unit,skill,{},true});
+}
+void Simulation::cast(std::uint32_t owner,std::uint32_t unit,std::size_t skill,Cell target) {
+    skill_orders_.push_back({owner,unit,skill,target,false});
+}
+void Simulation::process_skills() {
+    auto& units=scenario_.units;
+    for(auto& u:units)tick_combatant(u.combat,rules_,tick_);
+    for(const auto& order:skill_orders_) {
+        auto source=std::find_if(units.begin(),units.end(),[&](const Unit& u){return u.id==order.unit&&u.owner==order.owner&&alive(u);});
+        if(source==units.end()||order.skill>=rules_.skills.size())continue;
+        if(order.learning){learn_skill(source->combat,rules_,order.skill);continue;}
+        if(!can_cast(source->combat,rules_,order.skill,tick_))continue;
+        const auto& skill=rules_.skills[order.skill];
+        const Cell center=skill.target==Target::self?source->cell:order.target;
+        if(!scenario_.grid.contains(center)||distance(source->cell,center)>skill.range)continue;
+        const auto matches=[&](const Unit& u){
+            return alive(u)&&distance(u.cell,center)<=skill.radius&&
+                (skill.target==Target::self?u.id==source->id:skill.target==Target::ally?u.owner==source->owner:u.owner!=source->owner);
+        };
+        if(!std::any_of(units.begin(),units.end(),matches))continue;
+        spend_cast(source->combat,skill,order.skill,tick_);
+        for(auto& u:units)if(matches(u))for(const auto& effect:skill.effects)apply_effect(u.combat,rules_,effect,tick_);
+    }
+    skill_orders_.clear();
+}
 void Simulation::move(std::uint32_t owner,std::span<const std::uint32_t> ids,Cell target) {
     if (!scenario_.grid.passable(target)||ids.empty()) return;
     Order o{owner,{ids.begin(),ids.end()},target};
@@ -90,12 +119,13 @@ void Simulation::move(std::uint32_t owner,std::span<const std::uint32_t> ids,Cel
 }
 
 void Simulation::step() {
+    if(rules_.health>0)process_skills();
     auto& units=scenario_.units;
     const auto& g=scenario_.grid;
     for (const Order& order:pending_) {
         std::vector<Cell> reserved;
         for (auto& u:units) {
-            if (u.owner!=order.owner || !std::binary_search(order.ids.begin(),order.ids.end(),u.id)) continue;
+            if (!alive(u)||u.owner!=order.owner || !std::binary_search(order.ids.begin(),order.ids.end(),u.id)) continue;
             // Expand from the requested tile in deterministic order to allocate separate destinations.
             std::queue<Cell> queue;
             std::vector<std::uint8_t> seen(g.solid.size());
@@ -103,7 +133,7 @@ void Simulation::step() {
             while (!queue.empty()) {
                 const Cell candidate=queue.front(); queue.pop();
                 const bool occupied=std::any_of(units.begin(),units.end(),[&](const Unit& v){
-                    return v.id!=u.id && v.cell==candidate &&
+                    return alive(v)&&v.id!=u.id && v.cell==candidate &&
                         (v.owner!=order.owner || !std::binary_search(order.ids.begin(),order.ids.end(),v.id));
                 });
                 if (!occupied && std::find(reserved.begin(),reserved.end(),candidate)==reserved.end()) {
@@ -125,15 +155,15 @@ void Simulation::step() {
     std::vector<std::uint32_t> occupied(g.solid.size());
     for (auto& u:units) {
         u.previous=u.cell;
-        occupied[g.index(u.cell)]=u.id;
+        if(alive(u))occupied[g.index(u.cell)]=u.id;
     }
     for (auto& u:units) {
-        if (u.path.empty()) continue;
+        if (!alive(u)||u.path.empty()||tick_<u.move_ready) continue;
         Cell next=u.path.front();
         if (occupied[g.index(next)]) {
             Grid avoidance=g;
             for (const auto& v:units)
-                if (v.id!=u.id) avoidance.solid[g.index(v.cell)]=1;
+                if (alive(v)&&v.id!=u.id) avoidance.solid[g.index(v.cell)]=1;
             auto alternate=route(avoidance,u.cell,u.goal);
             if (alternate.empty()) continue;
             u.path=std::move(alternate);next=u.path.front();
@@ -141,6 +171,7 @@ void Simulation::step() {
         occupied[g.index(u.cell)]=0;
         u.cell=next;occupied[g.index(next)]=u.id;
         u.path.erase(u.path.begin());
+        u.move_ready=tick_+static_cast<std::uint64_t>(std::max(1,u.combat.slow_period));
     }
     ++tick_;
 }

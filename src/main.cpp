@@ -126,7 +126,9 @@ bool selection_contains(const std::vector<std::uint32_t>& ids,std::uint32_t id) 
 int run(const std::filesystem::path& root,bool smoke,const std::filesystem::path& capture) {
     std::ifstream input(root/"maps/diagnostic.rts");
     if(!input) throw std::runtime_error("cannot open diagnostic map");
-    rts::Simulation world(rts::read_scenario(input));
+    std::ifstream rules_input(root/"rules/combat.rts");
+    if(!rules_input)throw std::runtime_error("cannot open combat rules");
+    rts::Simulation world(rts::read_scenario(input),rts::read_combat_rules(rules_input));
     Platform platform(smoke);
     Program program(root);
     Mesh terrain,actors,overlay;
@@ -142,12 +144,15 @@ int run(const std::filesystem::path& root,bool smoke,const std::filesystem::path
     Camera camera{{grid.width*.5f,0,grid.height*.5f},grid.height*.5f+.8f};
     std::vector<std::uint32_t> selected;
     bool running=true,drag=false; vec2 start{},mouse{};
+    SDL_GetMouseState(&mouse.x,&mouse.y);
     float accumulator=0;const float step=world.tick_ms()/1000.0f;
     Uint64 last=SDL_GetTicksNS();
     int frames=0,w=1,h=1;
     if(smoke && world.units().empty())throw std::runtime_error("smoke test requires at least one unit");
     const auto smoke_id=smoke?world.units().front().id:0u;
     const Cell smoke_destination{grid.width-2,grid.height-2};
+    std::uint32_t smoke_enemy=0;
+    bool smoke_cast=false;
     const auto push_mouse=[](Uint32 type,Uint8 button,vec2 pos) {
         SDL_Event event{};event.type=type;event.button.button=button;event.button.x=pos.x;event.button.y=pos.y;
         if(!SDL_PushEvent(&event))throw std::runtime_error(SDL_GetError());
@@ -164,9 +169,31 @@ int run(const std::filesystem::path& root,bool smoke,const std::filesystem::path
             push_mouse(SDL_EVENT_MOUSE_BUTTON_UP,SDL_BUTTON_LEFT,click);
             push_mouse(SDL_EVENT_MOUSE_BUTTON_DOWN,SDL_BUTTON_RIGHT,target);
         }
+        if(smoke && !smoke_cast && world.units().front().cell==smoke_destination){
+            const auto enemy=std::find_if(world.units().begin(),world.units().end(),[&](const auto& u){
+                return u.owner!=world.units().front().owner&&world.alive(u)&&
+                    std::abs(u.cell.x-smoke_destination.x)+std::abs(u.cell.z-smoke_destination.z)<=world.combat_rules().skills.front().range;
+            });
+            if(enemy==world.units().end())throw std::runtime_error("smoke requires enemy within skill range");
+            smoke_enemy=enemy->id;
+            const auto target=project(vec3{enemy->cell.x+.5f,0,enemy->cell.z+.5f},view,w,h);
+            SDL_Event motion{};motion.type=SDL_EVENT_MOUSE_MOTION;motion.motion.x=target.x;motion.motion.y=target.y;
+            if(!SDL_PushEvent(&motion))throw std::runtime_error(SDL_GetError());
+            SDL_Event key{};key.type=SDL_EVENT_KEY_DOWN;key.key.scancode=SDL_SCANCODE_1;key.key.mod=SDL_KMOD_SHIFT;
+            if(!SDL_PushEvent(&key))throw std::runtime_error(SDL_GetError());
+            key.key.mod=SDL_KMOD_NONE;if(!SDL_PushEvent(&key))throw std::runtime_error(SDL_GetError());
+            smoke_cast=true;
+        }
         SDL_Event e;
         while(SDL_PollEvent(&e)) {
             if(e.type==SDL_EVENT_QUIT || (e.type==SDL_EVENT_KEY_DOWN&&e.key.scancode==SDL_SCANCODE_ESCAPE)) running=false;
+            if(e.type==SDL_EVENT_KEY_DOWN&&!e.key.repeat&&!selected.empty()&&e.key.scancode>=SDL_SCANCODE_1&&e.key.scancode<=SDL_SCANCODE_9){
+                const auto index=static_cast<std::size_t>(e.key.scancode-SDL_SCANCODE_1);
+                if(index<world.combat_rules().skills.size()){
+                    if(e.key.mod&SDL_KMOD_SHIFT)world.learn(1,selected.front(),index);
+                    else world.cast(1,selected.front(),index,pick(mouse.x,mouse.y,view,w,h));
+                }
+            }
             if(e.type==SDL_EVENT_MOUSE_WHEEL) camera.zoom=std::clamp(camera.zoom-e.wheel.y*.65f,3.0f,26.0f);
             if(e.type==SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button==SDL_BUTTON_LEFT) {
                 drag=true;start=mouse={e.button.x,e.button.y};
@@ -177,7 +204,7 @@ int run(const std::filesystem::path& root,bool smoke,const std::filesystem::path
                 if(!(SDL_GetModState()&SDL_KMOD_SHIFT)) selected.clear();
                 const bool click=glm::length(mouse-start)<6;
                 float closest=24;std::uint32_t candidate=0;
-                for(const auto& u:world.units()) if(u.owner==1) {
+                for(const auto& u:world.units()) if(u.owner==1&&world.alive(u)) {
                     const vec2 p=project(position(u,accumulator/step)+vec3{0,.4f,0},view,w,h);
                     if(click){const float d=glm::length(p-mouse);if(d<closest){closest=d;candidate=u.id;}}
                     else if(p.x>=std::min(start.x,mouse.x)&&p.x<=std::max(start.x,mouse.x)&&p.y>=std::min(start.y,mouse.y)&&p.y<=std::max(start.y,mouse.y)&&!selection_contains(selected,u.id)) selected.push_back(u.id);
@@ -197,15 +224,40 @@ int run(const std::filesystem::path& root,bool smoke,const std::filesystem::path
         accumulator+=elapsed;
         while(accumulator>=step){world.step();accumulator-=step;}
         view=camera.matrix(w,h);
+        if(!selected.empty()){
+            const auto found=std::find_if(world.units().begin(),world.units().end(),[&](const auto& u){return u.id==selected.front();});
+            if(found!=world.units().end()){
+                const auto& c=found->combat;
+                std::string title="RTS | HP "+std::to_string(c.health)+" | Mana "+std::to_string(c.mana)+" | Points "+std::to_string(c.points)+" | ";
+                for(std::size_t i=0;i<c.skills.size()&&i<9;++i){
+                    title+=std::to_string(i+1)+":"+world.combat_rules().skills[i].id;
+                    if(c.skills[i].learned)title+="*";
+                    title+=" ";
+                }
+                SDL_SetWindowTitle(platform.window,title.c_str());
+            }
+        }
         int pw=1,ph=1;SDL_GetWindowSizeInPixels(platform.window,&pw,&ph);
         glViewport(0,0,pw,ph);glEnable(GL_DEPTH_TEST);glClearColor(.08f,.1f,.12f,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
         program.use(view);terrain.draw();
         Vertices dynamic;
         for(const auto& u:world.units()) {
+            if(!world.alive(u))continue;
             const auto p=position(u,accumulator/step);
             if(selection_contains(selected,u.id))ring(dynamic,p+vec3{0,.02f,0},{.4f,1.0f,.3f},.39f,.46f);
             const vec3 color=u.owner==1?vec3{.22f,.62f,.9f}:vec3{.85f,.25f,.2f};
             box(dynamic,p+vec3{-.25f,0,-.25f},p+vec3{.25f,.65f,.25f},color);
+            const auto health=static_cast<float>(u.combat.health)/world.combat_rules().health;
+            const auto energy=static_cast<float>(u.combat.mana)/std::max(1,world.combat_rules().mana);
+            const auto bar=[&](float y,float fraction,vec3 tint){
+                const auto a=p+vec3{-.34f,y,0},b=p+vec3{.34f,y+.06f,0};
+                quad(dynamic,a,{b.x,a.y,a.z},b,{a.x,b.y,a.z},{.09f,.09f,.09f});
+                const float end=a.x+.68f*fraction;
+                quad(dynamic,a+vec3{0,0,.002f},{end,a.y,a.z+.002f},{end,b.y,a.z+.002f},vec3{a.x,b.y,a.z+.002f},tint);
+            };
+            bar(.78f,health,{.22f,.9f,.3f});bar(.87f,energy,{.24f,.55f,1.0f});
+            if(u.combat.shield>0)ring(dynamic,p+vec3{0,.03f,0},{.4f,.8f,1.0f},.47f,.51f);
+            if(u.combat.burn>0)ring(dynamic,p+vec3{0,.04f,0},{1.0f,.45f,.13f},.51f,.56f);
         }
         actors.load(dynamic,GL_STREAM_DRAW);actors.draw();
         if(drag){
@@ -219,7 +271,10 @@ int run(const std::filesystem::path& root,bool smoke,const std::filesystem::path
             quad(edges,p({br.x-1,tl.y}),p({br.x,tl.y}),p(br),p({br.x-1,br.y}),c);
             glDisable(GL_DEPTH_TEST);program.use(mat4(1));overlay.load(edges,GL_STREAM_DRAW);overlay.draw();
         }
-        if(smoke && (world.units().front().cell==smoke_destination || frames==120)) {
+        if(smoke && (smoke_cast || frames==120)) {
+            const auto enemy=std::find_if(world.units().begin(),world.units().end(),[&](const auto& u){return u.id==smoke_enemy;});
+            if(enemy==world.units().end()||enemy->combat.health>=world.combat_rules().health||!world.units().front().combat.skills.front().learned)
+                throw std::runtime_error("skill learning/casting through SDL failed");
             if(!selection_contains(selected,smoke_id)||world.units().front().cell!=smoke_destination)
                 throw std::runtime_error("input-to-movement smoke test failed");
             glFinish();
@@ -238,7 +293,7 @@ int run(const std::filesystem::path& root,bool smoke,const std::filesystem::path
                 const bool saved=SDL_SaveBMP(surface,capture.string().c_str());SDL_DestroySurface(surface);
                 if(!saved)throw std::runtime_error(SDL_GetError());
             }
-            std::cout<<"Mouse selection and move command passed in "<<frames+1<<" frames; GPU: "<<glGetString(GL_RENDERER)<<"; sample RGB: "<<static_cast<int>(sample[0])<<","<<static_cast<int>(sample[1])<<","<<static_cast<int>(sample[2])<<"\n";
+            std::cout<<"Mouse selection, move, learn and cast passed in "<<frames+1<<" frames; GPU: "<<glGetString(GL_RENDERER)<<"; sample RGB: "<<static_cast<int>(sample[0])<<","<<static_cast<int>(sample[1])<<","<<static_cast<int>(sample[2])<<"\n";
             running=false;
         }
         SDL_GL_SwapWindow(platform.window);
