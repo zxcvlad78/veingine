@@ -1,0 +1,30 @@
+# High-contrast variant: pronounced outlines, larger text, and distinct active colors.
+# https://developer.gnome.org/hig/guidelines/ui-styling.html#high-contrast-mode
+name = High Contrast
+background = #000000
+header = #000000
+sidebar = #101010
+content = #000000
+card = #171717
+control = #202020
+hover = #373737
+pressed = #494949
+selected = #164D8A
+accent = #A6DBFF
+accent_text = #000000
+text = #FFFFFF
+muted = #D6D6D6
+border = #FFFFFF
+viewport = #080808
+grid = #808080
+axis = #FFFFFF
+axis_x = #FF9B8C
+axis_y = #8FF0A4
+axis_z = #99C1F1
+radius = 8
+spacing = 8
+padding = 12
+row_height = 36
+header_height = 52
+font_size = 16
+border_width = 2

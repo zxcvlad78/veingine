@@ -1,0 +1,33 @@
+# Adwaita-inspired original editor theme. UI color references:
+# https://gnome.pages.gitlab.gnome.org/libadwaita/doc/main/named-colors.html
+# https://developer.gnome.org/hig/guidelines/ui-styling.html
+# https://developer.gnome.org/hig/patterns/containers/header-bars.html
+# Logical-pixel metrics are adjustable; font size is not fixed by engine code.
+name = Adwaita Light
+background = #FAFAFA
+header = #FFFFFF
+sidebar = #EBEBEB
+content = #FFFFFF
+card = #FFFFFF
+control = #E4E4E4
+hover = #D8D8D8
+pressed = #CACACA
+selected = #C9DEFA
+accent = #1C71D8
+accent_text = #FFFFFF
+text = #282828
+muted = #555555
+border = #BDBDBD
+viewport = #E5E8ED
+grid = #BBC1C9
+axis = #7E8590
+axis_x = #A51D2D
+axis_y = #1A7349
+axis_z = #1C71D8
+radius = 8
+spacing = 6
+padding = 10
+row_height = 30
+header_height = 48
+font_size = 14
+border_width = 1

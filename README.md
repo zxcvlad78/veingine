@@ -94,6 +94,22 @@ one draw for an atlas batch. The general expanded batch remains available for
 arbitrary vertices/clipping and custom shaders.
 
 
+## Scene editor
+
+A standalone, ECS-first scene editor lives in [editor/](editor/README.md).
+Adwaita-inspired Light, Dark and High Contrast themes are external data files,
+with an in-app theme selector and custom theme support.
+
+```sh
+cmake --build build -j2
+./build/editor/veingine_editor --demo
+```
+
+Includes hierarchy, editable transform/name/parent/native mesh asset, 3D viewport
+with AABB picking, undo/redo and transactional scene save/load. The editor is
+not an engine module; build with `VEINGINE_EDITOR=OFF` to omit the application.
+See [editor scope and controls](editor/README.md).
+
 ## Independent example projects
 
 ```sh

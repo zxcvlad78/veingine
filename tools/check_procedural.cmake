@@ -1,7 +1,8 @@
 file(GLOB_RECURSE sources
     "${SOURCE_ROOT}/modules/*.cpp" "${SOURCE_ROOT}/modules/*.hpp"
     "${SOURCE_ROOT}/tests/*.cpp" "${SOURCE_ROOT}/tests/*.hpp"
-    "${SOURCE_ROOT}/examples/*.cpp" "${SOURCE_ROOT}/examples/*.hpp")
+    "${SOURCE_ROOT}/examples/*.cpp" "${SOURCE_ROOT}/examples/*.hpp"
+    "${SOURCE_ROOT}/editor/*.cpp" "${SOURCE_ROOT}/editor/*.hpp")
 if(NOT sources)
     message(FATAL_ERROR "No engine sources found")
 endif()

@@ -83,6 +83,15 @@ bool matrix_affine(const Matrix4 &m) {
             return false;
     return m.values[3] == 0 && m.values[7] == 0 && m.values[11] == 0 && m.values[15] == 1;
 }
+bool matrix_invertible(const Matrix4 &m) {
+    if (!matrix_affine(m))
+        return false;
+    const auto *v = m.values;
+    const double det = double(v[0]) * (double(v[5]) * v[10] - double(v[6]) * v[9]) -
+                       double(v[4]) * (double(v[1]) * v[10] - double(v[2]) * v[9]) +
+                       double(v[8]) * (double(v[1]) * v[6] - double(v[2]) * v[5]);
+    return isfinite(det) && det != 0;
+}
 bool matrix_compose(const Matrix4 &p, const Matrix4 &l, Matrix4 *out) {
     if (!out)
         return false;

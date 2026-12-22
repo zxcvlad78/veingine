@@ -67,7 +67,8 @@
 - [x] Независимый `ui_gl` adapter: один contiguous upload, scaled scissor и правильное alpha blending/cull control; standalone UI workbench с SDL вводом и реальным GPU pixel test. ASan/UBSan/LSan core, actual font, examples, aggregate.
 - [x] Bevy-inspired retained UI: Node и визуальные компоненты в ECS, typed dimensions, flex/grid, hierarchy/visibility/scroll/capture, draw без аллокаций в кадре; реальный GUI demo и GPU/sanitizer regression. CSS parser исключён.
 - [ ] Дополнить ECS UI при необходимости: flex wrap, implicit grid, dirty layout, keyboard focus/accessibility, shaping. Не приписывать текущей реализации полный Taffy.
-- [ ] Отдельный гибкий editor (не модуль игрового ядра): runtime-neutral scene/project model, generic component/asset descriptors, panels/inspector, 3D viewport & selection, commands/undo/redo, save/load. Использовать UI API; не возвращать сущности или контент RTS в engine.
+- [x] Первый рабочий standalone editor: ECS scene document, stable IDs/parent, имя/Transform/mesh asset, bounded history undo/redo, transactional save/load, hierarchy/inspector/viewport, real mesh AssetServer, AABB picking + selection outline, navigation, external Adwaita Light/Dark/High Contrast themes + custom theme popover. Проверка через реальные GPU и unit tests.
+- [ ] Расширить editor: generic component descriptors/serialization registry для пользовательских ECS типов, asset browser/import pipeline, viewport transform gizmos с одной undo transaction на gesture, multi-select, docking, native dialogs, focus/accessibility. Не делать game logic или UI editor модулем ядра.
 
 
 ## ECS-first runtime (уточнение владельца)
@@ -78,7 +79,7 @@
 - [x] ECS audio sources/listeners, script components и network snapshot replication на известных entity IDs; жизненный цикл локальных систем по entity handles. Сетевой транспорт, RPC и Lua VM — низкоуровневые ресурсы, не отдельные scene worlds.
 - [ ] Net replication: авторизованное создание/удаление remote entities, delta/interest, prediction/reconciliation и защищённый transport; текущая snapshot схема осознанно обновляет только заранее известные сущности.
 - [x] Интеграционный пример ECS runtime (Lua/движение → render/audio → TCP snapshot → UI), тесты удаления/смены компонентов, bounded scratch и один world на симуляцию.
-- [ ] Профилировать runtime под крупной реальной нагрузкой (dirty transforms/layout, audio batching, replication delta); editor поверх ECS.
+- [ ] Профилировать runtime под крупной реальной нагрузкой (dirty transforms/layout, audio batching, replication delta), масштабная нагрузка editor.
 
 
 ## Единые ECS модули (уточнение владельца)

@@ -99,15 +99,6 @@ bool valid_components(const ecs::EcsWorld *w, const RenderComponents &ids) {
                w, ids.light, {sizeof(DirectionalLight), alignof(DirectionalLight), ecs::ECS_ARCHETYPE});
 }
 bool finite(scene::Vec3 v) { return isfinite(v.x) && isfinite(v.y) && isfinite(v.z); }
-bool nonsingular(const scene::Matrix4 &m) {
-    if (!scene::matrix_affine(m))
-        return false;
-    const auto *v = m.values;
-    double det = double(v[0]) * (double(v[5]) * v[10] - double(v[6]) * v[9]) -
-                 double(v[4]) * (double(v[1]) * v[10] - double(v[2]) * v[9]) +
-                 double(v[8]) * (double(v[1]) * v[6] - double(v[2]) * v[5]);
-    return isfinite(det) && det != 0;
-}
 bool valid(const MeshRenderer &m, const Mesh3D &mesh, const graphics::Texture *tex) {
     if (!mesh.vao || !mesh.layout_valid || m.frame_a >= mesh.frames || m.frame_b >= mesh.frames ||
         !isfinite(m.frame_mix) || m.frame_mix < 0 || m.frame_mix > 1 || (tex && (!tex->id || !mesh.textured)))
@@ -197,7 +188,7 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
                 ++r->stats.unavailable;
                 continue;
             }
-            if (!valid(m, *mesh, tex) || !nonsingular(mat))
+            if (!valid(m, *mesh, tex) || !scene::matrix_invertible(mat))
                 return graphics::detail::render_fail(error, "invalid mesh component");
             if (m.has_bounds && !renderer3d::frustum_visible(frustum, m.bounds, mat.values)) {
                 ++r->stats.culled;

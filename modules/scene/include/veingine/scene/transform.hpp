@@ -30,6 +30,8 @@ ecs::EcsStatus scene_register(ecs::EcsWorld *, SceneComponents *);
 bool scene_components_valid(const ecs::EcsWorld *, const SceneComponents &);
 bool transform_matrix(const Transform &, Matrix4 *);
 bool matrix_affine(const Matrix4 &);
+// Finite affine matrix with nonzero linear determinant (normal matrix/inverse).
+bool matrix_invertible(const Matrix4 &);
 bool matrix_compose(const Matrix4 &parent, const Matrix4 &local, Matrix4 *);
 Vec3 transform_point(const Matrix4 &, Vec3);
 Vec3 transform_vector(const Matrix4 &, Vec3);
