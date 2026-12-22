@@ -23,6 +23,12 @@ struct ClientConfig {
     uint32_t window_width, window_height, hud_height, map_side, header_height;
     uint32_t tick_hz, frame_hz, max_catchup, route_count, flow_budget_mib, terrain_budget_mib;
     uint32_t workers, job_grain, job_min_items, job_min_cost, estimated_move_cost;
+    uint32_t inventory_stacks, inventory_terms, inventory_budget_mib, economy_budget_mib;
+    uint32_t shadow_resolution, shadow_pcf, ao_samples, terrain_texture_cells;
+    float exposure, ao_radius, ao_strength, ao_bias;
+    float sky[3], bounce[3], rim[3], fog[3], sun_rotation[4];
+    float rim_strength, rim_power, fog_density, fog_falloff, fog_base;
+    float shadow_extent, shadow_depth, shadow_bias;
     ClientPalette colors;
     const ClientSpawn *spawns;
     const ClientPlayer *players;

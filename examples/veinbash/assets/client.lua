@@ -2,8 +2,8 @@
 -- actual simulation definitions from veinbash.lua; no duplicate game rules.
 local spawn={}
 for i=0,3 do
- spawn[#spawn+1]={owner="covenant",definition="roadwarden",x=-29+i*2,z=15}
- spawn[#spawn+1]={owner="covenant",definition="salvager",x=-29+i*2,z=13}
+ spawn[#spawn+1]={owner="covenant",definition="roadwarden",x=-31+i*2,z=15}
+ spawn[#spawn+1]={owner="covenant",definition="salvager",x=-31-i*2,z=13}
  spawn[#spawn+1]={owner="wayfarers",definition="roadwarden",x=25+i*2,z=-13}
 end
 client_config{
@@ -15,10 +15,15 @@ client_config{
  },
  spawns=spawn,
  font="DejaVuSans.ttf", ruin_mesh="models/ruin.mesh",
- camera_height=22,camera_pitch=1.02,camera_fov=.90,min_height=6,max_height=48,
+ camera_height=34,camera_pitch=1.02,camera_fov=.90,min_height=12,max_height=70,
  camera_speed=17,zoom_step=.15,drag_threshold=7,pick_radius=13,
  window_width=1280,window_height=800,hud_height=136,map_side=110,header_height=38,
  tick_hz=60,frame_hz=60,max_catchup=4,route_count=8,flow_budget_mib=16,terrain_budget_mib=16,
+ inventory_stacks=512,inventory_terms=32,inventory_budget_mib=8,economy_budget_mib=4,
+ shadow_resolution=2048,shadow_extent=96,shadow_depth=180,shadow_bias=.0012,shadow_pcf=1,terrain_texture_cells=2,
+ exposure=1.05,ao_radius=1.1,ao_strength=.65,ao_bias=.035,ao_samples=12,
+ sun_rotation={-.4,.3,.12,.85},sky={.24,.32,.43},bounce={.13,.09,.055},rim={.37,.48,.65},fog={.16,.19,.23},
+ rim_strength=.09,rim_power=4,fog_density=.009,fog_falloff=.065,fog_base=0,
  workers=2,job_grain=256,job_min_items=1024,job_min_cost=65536,estimated_move_cost=64,
  input={"A","D","W","S","H","F","X"},
  colors={

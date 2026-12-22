@@ -53,3 +53,16 @@
 
 - [x] Lua terrain v2 (raster costs), shared clearance-aware flow fields and dynamic blockage, exact local spatial visitors, bulk actor spawn and authority-checked group commands with swept conflict rejection/replan; functional obstacle/terrain edit and concurrent collision regression, 100k actual movement / exact serial-parallel and stable requested storage. Ограничения: плоская сетка, консервативное избегание конфликтов вместо продвинутого crowd steering, один shared goal в scale test, не полная игровая симуляция. Этап 1 целиком ещё не закрыт.
 - [x] Первый отдельный 3D entry point на общем World/Actors, authored Lua N-player deployment, штаб/selection/move/picking, камера и HUD, actual GPU smoke и screenshot. Не закрывает этап 1: отряды/formation, качественный рельеф, визуал/анимации и массовый совмещённый render ещё впереди.
+
+### Уточнение графического минимума 23:32
+
+- [x] Базовый HDR RGBA16F/depth, ACES fitted + sRGB, hemisphere diffuse + rim, directional PCF, аналитический height/distance fog, depth-reconstructed SSAO; GPU readback regressions и интеграция в живой клиент прошли.
+- [ ] Художественная приёмка освещения: CSM для большой карты, cubemap/IBL при необходимости, стабильная SSAO фильтрация, замеры GPU по проходам и кадры на 30/50/70м. Текущий рендер не принят.
+- [ ] Каждая авторская PBR поверхность: albedo/normal/variable roughness/AO (можно ORM) -> полноценная фактура; Blender bevel, silhouette hierarchy 70/20/10, авторские пропорции, реальные GIMP/Blender source. Не считать миграцию старой low-poly модели финальной геометрией.
+- [ ] Data-driven реальный height field, согласованные физическая проходимость/позиции и terrain mesh, минимум 3–4 textured PBR слоёв height/slope/noise blending, пропсы/дороги без расхождения с симуляцией. Проверить кадры 30/50/70м, day/night, profiling.
+
+### Текущая экономика
+
+- [x] ECS inventory с реальными массой, количеством, инструментами и вместимостью; конечные залежи; логистика: маршрут → добыча по времени → перенос → фактическая передача на склад. Проверено 10 timber / 48 kg за 22.58 с simulated time через клиентский RMB. Проверки атомарности и полный склад, защита доступа к складу.
+- [ ] Реальное строительство производственных зданий, обучение/покупка/смена инструмента, видимый груз, длительные рецепты в игровой карте; текущие рецепты проверены только в тестовом сценарии.
+- [ ] Локальное обходное движение и ограниченный по времени повтор заказа при временном блокировании другим юнитом. Текущая консервативная система честно приостанавливает задачу, сохраняет груз; статичная стартовая расстановка исправлена, но это не crowd navigation.

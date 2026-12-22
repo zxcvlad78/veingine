@@ -25,7 +25,11 @@ return {
  resources={
   {id="timber",name="Timber",unit_mass=4.8},
   {id="stone",name="Darkstone",unit_mass=12},
-  {id="iron",name="Iron ore",unit_mass=7.8}
+  {id="iron",name="Iron ore",unit_mass=7.8},
+  {id="axe",name="Wood axe",unit_mass=1.6},
+  {id="pickaxe",name="Pickaxe",unit_mass=3.1},
+  {id="plank",name="Sawn plank",unit_mass=2.4},
+  {id="iron_ingot",name="Iron ingot",unit_mass=10}
  },
  actors={
   {id="roadwarden",name="Roadwarden",mesh="models/roadwarden.mesh",hp=120,speed=3.0,radius=.55},

@@ -1,0 +1,78 @@
+#pragma once
+#include "actors.hpp"
+#include "economy_content.hpp"
+#include "inventory.hpp"
+
+namespace veingine::examples::veinbash {
+struct Logistics;
+enum LogisticsStatus {
+    LOGISTICS_OK,
+    LOGISTICS_INVALID,
+    LOGISTICS_STALE,
+    LOGISTICS_OWNER,
+    LOGISTICS_TOOL,
+    LOGISTICS_NO_PATH,
+    LOGISTICS_BLOCKED,
+    LOGISTICS_CAPACITY,
+    LOGISTICS_LIMIT,
+    LOGISTICS_INSUFFICIENT,
+    LOGISTICS_INTERRUPTED
+};
+enum LogisticsPhase : uint8_t {
+    LOGISTICS_TO_DEPOSIT,
+    LOGISTICS_EXTRACTING,
+    LOGISTICS_TO_STORAGE,
+    LOGISTICS_DELIVERING,
+    LOGISTICS_COMPLETE,
+    LOGISTICS_PAUSED
+};
+struct LogisticsTask {
+    ecs::EcsEntity owner, deposit, storage;
+    uint32_t deposit_index;
+    RouteHandle route;
+    uint64_t elapsed_ns;
+    LogisticsPhase phase;
+    LogisticsStatus status;
+};
+enum RecipePhase : uint8_t { RECIPE_RUNNING, RECIPE_COMPLETE, RECIPE_PAUSED };
+struct RecipeTask {
+    ecs::EcsEntity owner;
+    uint32_t recipe;
+    uint64_t elapsed_ns;
+    RecipePhase phase;
+    LogisticsStatus status;
+};
+// Setup before bootstrap. World, actors and immutable definitions must outlive
+// logistics. Failed setup/initial inventory registration requires discarding
+// the partially bootstrapped world (no rollback of ECS registrations).
+Logistics *logistics_create(World *, Actors *, const EconomyDefinitions *, InventoryConfig);
+void logistics_destroy(Logistics *);
+InventoryLedger *logistics_inventory(Logistics *);
+InventoryStatus logistics_register_actor(Logistics *, ecs::EcsEntity);
+InventoryStatus logistics_register_building(Logistics *, ecs::EcsEntity);
+// Placement preflight: does not modify terrain or ECS. Ensures the candidate's
+// storage access goal has worker clearance, and its footprint cannot block an
+// existing storage access goal. The caller still validates building placement.
+bool logistics_storage_placement_clear(const Logistics *, uint32_t building_definition, float x, float z);
+void logistics_finish_bootstrap(Logistics *);
+ecs::EcsEntity logistics_deposit_entity(const Logistics *, uint32_t index);
+// Assignment replaces an old task only after authority/tool/targets validated;
+// route failure is explicit paused state. Cargo is never discarded.
+// External movement orders should cancel first. Different route or interruption
+// is detected automatically. Retry explicitly revalidates the current state.
+LogisticsStatus logistics_assign(Logistics *, ecs::EcsEntity owner, ecs::EcsEntity actor,
+                                 ecs::EcsEntity deposit, ecs::EcsEntity storage);
+LogisticsStatus logistics_cancel(Logistics *, ecs::EcsEntity owner, ecs::EcsEntity actor);
+LogisticsStatus logistics_retry(Logistics *, ecs::EcsEntity owner, ecs::EcsEntity actor);
+bool logistics_task(const Logistics *, ecs::EcsEntity actor, LogisticsTask *);
+// Fixed integer simulation interval, called after actors_tick, owner thread.
+// No stock transfer outside actual interaction distance. At most one timed
+// extraction batch/recipe batch per task per tick; unused route time is not work.
+bool logistics_tick(Logistics *, uint64_t dt_ns);
+// A single authored recipe batch, on its actual building definition.
+// Inputs must remain available on sampled work ticks; stock transition atomic.
+LogisticsStatus logistics_recipe_start(Logistics *, ecs::EcsEntity owner, ecs::EcsEntity building,
+                                       uint32_t recipe);
+LogisticsStatus logistics_recipe_cancel(Logistics *, ecs::EcsEntity owner, ecs::EcsEntity building);
+bool logistics_recipe_task(const Logistics *, ecs::EcsEntity building, RecipeTask *);
+} // namespace veingine::examples::veinbash

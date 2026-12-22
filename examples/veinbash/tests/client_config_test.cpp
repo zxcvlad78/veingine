@@ -33,6 +33,11 @@ local conf={title='Test',scenario_title='Test',players=players,spawns={{owner='e
  camera_height=18,camera_pitch=1.02,camera_fov=.90,min_height=6,max_height=48,camera_speed=17,zoom_step=.15,
  drag_threshold=7,pick_radius=13,window_width=1280,window_height=800,hud_height=136,map_side=110,header_height=38,
  tick_hz=60,frame_hz=60,max_catchup=4,route_count=8,flow_budget_mib=16,terrain_budget_mib=16,
+ inventory_stacks=512,inventory_terms=32,inventory_budget_mib=8,economy_budget_mib=4,
+ shadow_resolution=1024,shadow_extent=96,shadow_depth=180,shadow_bias=.0012,shadow_pcf=1,terrain_texture_cells=2,
+ exposure=1.05,ao_radius=1.1,ao_strength=.65,ao_bias=.035,ao_samples=12,
+ sun_rotation={-.4,.3,.12,.85},sky={.24,.32,.43},bounce={.13,.09,.055},rim={.37,.48,.65},fog={.16,.19,.23},
+ rim_strength=.09,rim_power=4,fog_density=.009,fog_falloff=.065,fog_base=0,
  workers=2,job_grain=256,job_min_items=1024,job_min_cost=65536,estimated_move_cost=64,
  input={'A','D','W','S','H','F','X'},colors={clear={0,0,0},light={1,1,1},ambient={1,1,1},ground={0,0,0},
  rough={0,0,0},blocked={0,0,0},ui_panel={0,0,0},ui_accent={1,1,1},ui_text={1,1,1},ui_muted={0,0,0},ui_warning={1,0,0}}}
@@ -40,7 +45,7 @@ local conf={title='Test',scenario_title='Test',players=players,spawns={{owner='e
     char source[4096]{};
     const char *variants[]{"client_config(conf)","conf.tick_hz=60.000001; client_config(conf)",
         "players.extra=players[1]; client_config(conf)","players[2]=nil; client_config(conf)",
-        "conf.spawns[2].owner='unknown'; client_config(conf)","players[1].controlled=true; client_config(conf)","players[1].id=players[2].id; client_config(conf)"};
+        "conf.sun_rotation={0,0,0,0}; client_config(conf)","conf.spawns[2].owner='unknown'; client_config(conf)","players[1].controlled=true; client_config(conf)","players[1].id=players[2].id; client_config(conf)"};
     for(unsigned i=0;i<sizeof(variants)/sizeof(*variants);++i){
         int n=snprintf(source,sizeof(source),"%s%s",prefix,variants[i]);
         check(n>0&&size_t(n)<sizeof(source),"fixture source");

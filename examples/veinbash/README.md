@@ -2,7 +2,7 @@
 
 Multiplayer/singleplayer dark fantasy 3D RTS on Veingine. [Design](DESIGN.md), [graphics standard](GRAPHICS_STYLE.md), [roadmap](ROADMAP.md), [progress](PROGRESS.md).
 
-Status: functional first 3D RTS client and shared game simulation. It loads authored data through AssetServer/LuaJIT, starts the scenario, lets the local player place a headquarters, select an actor or a group and issue real movement orders. Map uses authored terrain costs and blocker geometry, shared flow fields, batched actor spawn, ownership checks and swept non-overlap. This is not a finished game or final art: flat terrain, static low-poly models, no advanced crowd steering, shadows, animation, economy, combat or multiplayer game sessions yet. Test scenarios under `tests/fixtures/` contain test values and references only, not production balance or art.
+Status: functional first 3D RTS client and shared game simulation. It loads authored data through AssetServer/LuaJIT, starts the scenario, lets the local player place a headquarters, select an actor or a group and issue real movement orders. Map uses authored terrain costs and blocker geometry, shared flow fields, batched actor spawn, ownership checks and swept non-overlap. Finite resource extraction and storage logistics are simulated, and the visible client uses shared textured PBR materials, PCF shadows, HDR/ACES tone mapping, height/distance fog and depth-based SSAO. This is not a finished game or final art: flat terrain, legacy character geometry, no animation, advanced crowd steering, combat or multiplayer game sessions yet. Test scenarios under `tests/fixtures/` contain test values and references only, not production balance or art.
 
 Run the aggregate build:
 
@@ -11,7 +11,7 @@ cmake --build build --target veinbash_client -j2
 build/examples/veinbash/veinbash_client
 ```
 
-Left click to place HQ at the start; click/drag-select actors; right click to move. WASD pan, mouse wheel zoom, H suggested start, F focus, X stop. Controls and view/simulation configuration are authored in `assets/client.lua`. `--smoke` runs deterministic input/placement/selection/movement and real GPU pixel readback; `--capture path.bmp` writes an actual frame. Original asset generation is reproducible with `python3 assets/models/generate.py` from this directory. The supplied scenario is a small initial map, not an accepted art/scale benchmark. See [visual check](docs/screenshots/first-client.png).
+Left click to place HQ at the start; click/drag-select actors; right click to move or gather from a labelled finite resource site. Workers need equipped tools and automatically deliver actual cargo to your headquarters; full storage pauses the order. The current playable map has no smelting/workshop building yet. WASD pan, mouse wheel zoom, H suggested start, F focus, X stop. Controls and view/simulation configuration are authored in `assets/client.lua`. `--smoke` runs deterministic input/placement/selection/movement and real GPU pixel readback; `--capture path.bmp` writes an actual frame. Editable Blender/GIMP authoring files and reproducible export instructions: [art/material pipeline](docs/art-material-pass.md). The supplied scenario is a small initial map, not an accepted art/scale benchmark. See [visual check](docs/screenshots/first-client.png).
 
 Standalone build:
 

@@ -1,4 +1,6 @@
 #include "client_config.hpp"
+#include "client_visuals.hpp"
+#include <float.h>
 #include "veingine/script/native.hpp"
 #include <math.h>
 #include <limits.h>
@@ -142,6 +144,11 @@ int parse(lua_State *l) {
     N(zoom_step, .01f, 1);
     N(drag_threshold, 1, 100);
     N(pick_radius, 1, 100);
+    N(shadow_extent, 1, 10000);
+    N(shadow_depth, 1, 10000);
+    N(shadow_bias, 0, .1f);
+    N(exposure,.01f,16); N(ao_radius,.01f,100); N(ao_strength,0,1); N(ao_bias,0,c.ao_radius);
+    N(rim_strength,0,1); N(rim_power,1,16); N(fog_density,0,1); N(fog_falloff,0,1); N(fog_base,-1000,1000);
 #undef N
 #define I(k, lo, hi) c.k = integer(l, 1, #k, lo, hi)
     I(window_width, 960, 3840);
@@ -160,6 +167,11 @@ int parse(lua_State *l) {
     I(job_min_items, 1, 1000000);
     I(job_min_cost, 1, 100000000);
     I(estimated_move_cost, 1, 1000000);
+    I(inventory_stacks, 1, INT_MAX);
+    I(inventory_terms, 1, INT_MAX);
+    I(inventory_budget_mib, 1, 256);
+    I(economy_budget_mib, 1, 256);
+    I(shadow_resolution, 128, 8192); I(shadow_pcf,0,4); I(ao_samples,0,32); I(terrain_texture_cells,1,128);
 #undef I
     require(l, uint64_t(c.route_count) * c.flow_budget_mib <= 256,
             "aggregate route budget exceeds client limit");
@@ -180,6 +192,16 @@ int parse(lua_State *l) {
     RGB(ui_warning);
 #undef RGB
     lua_pop(l, 1);
+    require(l,array(l,1,"sun_rotation",4)==4,"sun quaternion");
+    double norm=0;
+    for(int i=0;i<4;++i){
+        lua_rawgeti(l,-1,i+1);const double v=lua_tonumber(l,-1);
+        require(l,lua_type(l,-1)==LUA_TNUMBER&&isfinite(v)&&fabs(v)<=1,"sun quaternion");
+        c.sun_rotation[i]=float(v);norm+=v*v;lua_pop(l,1);
+    }
+    lua_pop(l,1);require(l,norm>0,"zero sun quaternion");
+    for(float &v:c.sun_rotation)v=float(double(v)/sqrt(norm));
+    rgb(l,1,"sky",c.sky); rgb(l,1,"bounce",c.bounce); rgb(l,1,"rim",c.rim); rgb(l,1,"fog",c.fog);
     c.spawn_count = array(l, 1, "spawns", max_array_size<ClientSpawn>());
     require(l, c.spawn_count > 0, "empty initial deployment");
     auto *spawns = static_cast<ClientSpawn *>(
@@ -239,6 +261,103 @@ assets::AssetError decode(const assets::AssetInput &in, assets::AssetArena *aren
     *out = c;
     return {assets::ASSET_OK, 0};
 }
+// Visual definitions use the same validated Lua primitives as the view config,
+// but publish a separate immutable asset and no renderer handles.
+struct VisualParse { assets::AssetArena *arena; VisualConfig *out; bool assigned; };
+void optional_path(lua_State *l,int table,const char *key,char *dst,size_t cap) {
+    lua_getfield(l,table,key);
+    size_t n{}; require(l,lua_type(l,-1)==LUA_TSTRING,key);
+    const char *v=lua_tolstring(l,-1,&n);
+    require(l,v&&n<cap&&!memchr(v,0,n),key);
+    memcpy(dst,v,n);dst[n]=0;lua_pop(l,1);
+}
+bool find_material(const VisualConfig &c,const char *key,uint32_t *out) {
+    uint32_t lo=0,hi=c.material_count;
+    while(lo<hi){const uint32_t mid=lo+(hi-lo)/2;if(strcmp(c.materials[mid].id,key)<0)lo=mid+1;else hi=mid;}
+    if(lo==c.material_count||strcmp(c.materials[lo].id,key))return false;
+    *out=lo;return true;
+}
+int parse_visuals(lua_State *l) {
+    auto &p=*static_cast<VisualParse *>(script::script_native_context(l));
+    require(l,!p.assigned&&lua_istable(l,1),"one visual_config table required");
+    auto &c=*p.out;
+    c.material_count=array(l,1,"materials",max_array_size<VisualMaterialDef>());
+    require(l,c.material_count>0,"empty material list");
+    auto *materials=static_cast<VisualMaterialDef *>(assets::asset_allocate(p.arena,size_t(c.material_count)*sizeof(VisualMaterialDef),alignof(VisualMaterialDef)));
+    require(l,materials,"material budget");
+    for(uint32_t i=0;i<c.material_count;++i){
+        lua_rawgeti(l,-1,int(i+1));require(l,lua_istable(l,-1),"material table");const int t=lua_gettop(l);
+        auto &m=materials[i];m={};string(l,t,"id",m.id,sizeof(m.id));
+        optional_path(l,t,"albedo",m.albedo,sizeof(m.albedo));optional_path(l,t,"orm",m.orm,sizeof(m.orm));
+        optional_path(l,t,"normal",m.normal,sizeof(m.normal));
+        require(l,*m.albedo&&*m.orm&&*m.normal,"Veinbash requires albedo, ORM and normal maps");optional_path(l,t,"emissive_map",m.emissive_map,sizeof(m.emissive_map));
+        optional_path(l,t,"team_mask",m.team_mask,sizeof(m.team_mask));
+        m.metallic=number(l,t,"metallic",0,1);m.roughness=number(l,t,"roughness",0,1);m.ao=number(l,t,"ao",0,1);
+        m.normal_scale=number(l,t,"normal_scale",0,1);m.team_strength=number(l,t,"team_strength",0,1);
+        require(l,array(l,t,"emissive",3)==3,"emissive vector");
+        for(int j=0;j<3;++j){lua_rawgeti(l,-1,j+1);double v=lua_tonumber(l,-1);
+            require(l,lua_type(l,-1)==LUA_TNUMBER&&isfinite(v)&&v>=0&&v<=FLT_MAX,"emissive");m.emissive[j]=float(v);lua_pop(l,1);}
+        lua_pop(l,2);
+    }
+    lua_pop(l,1);
+    qsort(materials,c.material_count,sizeof(VisualMaterialDef),[](const void *a,const void *b){return strcmp(static_cast<const VisualMaterialDef *>(a)->id,static_cast<const VisualMaterialDef *>(b)->id);});
+    for(uint32_t i=1;i<c.material_count;++i)require(l,strcmp(materials[i-1].id,materials[i].id)!=0,"duplicate material id");
+    c.materials=materials;
+    char terrain[128]{};string(l,1,"terrain_material",terrain,sizeof(terrain));
+    require(l,find_material(c,terrain,&c.terrain_material),"unknown terrain material");
+    c.binding_count=array(l,1,"bindings",max_array_size<VisualBinding>());
+    require(l,c.binding_count>0,"empty mesh bindings");
+    auto *bindings=static_cast<VisualBinding *>(assets::asset_allocate(p.arena,size_t(c.binding_count)*sizeof(VisualBinding),alignof(VisualBinding)));
+    require(l,bindings,"binding budget");
+    for(uint32_t i=0;i<c.binding_count;++i){
+        lua_rawgeti(l,-1,int(i+1));require(l,lua_istable(l,-1),"binding table");const int t=lua_gettop(l);
+        auto &b=bindings[i];b={};string(l,t,"mesh",b.mesh,sizeof(b.mesh));char id[128]{};
+        string(l,t,"material",id,sizeof(id));require(l,find_material(c,id,&b.material),"unknown material binding");lua_pop(l,1);
+    }
+    lua_pop(l,1);
+    qsort(bindings,c.binding_count,sizeof(VisualBinding),[](const void *a,const void *b){return strcmp(static_cast<const VisualBinding *>(a)->mesh,static_cast<const VisualBinding *>(b)->mesh);});
+    for(uint32_t i=1;i<c.binding_count;++i)require(l,strcmp(bindings[i-1].mesh,bindings[i].mesh)!=0,"duplicate mesh binding");
+    c.bindings=bindings;
+    c.deposit_model_count=array(l,1,"deposit_models",max_array_size<VisualDepositModel>());
+    auto *models=static_cast<VisualDepositModel *>(assets::asset_allocate(p.arena,size_t(c.deposit_model_count)*sizeof(VisualDepositModel),alignof(VisualDepositModel)));
+    require(l,!c.deposit_model_count||models,"deposit model budget");
+    for(uint32_t i=0;i<c.deposit_model_count;++i){
+        lua_rawgeti(l,-1,int(i+1));require(l,lua_istable(l,-1),"deposit model table");
+        const int t=lua_gettop(l);auto &m=models[i];m={};
+        string(l,t,"resource",m.resource,sizeof(m.resource));string(l,t,"mesh",m.mesh,sizeof(m.mesh));
+        uint32_t material{};require(l,visual_find_material(c,m.mesh,&material),"deposit mesh binding missing");lua_pop(l,1);
+    }
+    lua_pop(l,1);
+    if(c.deposit_model_count)qsort(models,c.deposit_model_count,sizeof(VisualDepositModel),[](const void *a,const void *b){return strcmp(static_cast<const VisualDepositModel *>(a)->resource,static_cast<const VisualDepositModel *>(b)->resource);});
+    for(uint32_t i=1;i<c.deposit_model_count;++i)require(l,strcmp(models[i-1].resource,models[i].resource)!=0,"duplicate deposit resource model");
+    c.deposit_models=models;p.assigned=true;return 0;
+}
+assets::AssetError decode_visuals(const assets::AssetInput &in,assets::AssetArena *arena,void *,void **out) {
+    if(!in.bytes||!in.size||in.size>source_limit)return {assets::ASSET_DECODE,0};
+    auto *v=static_cast<VisualConfig *>(assets::asset_allocate(arena,sizeof(VisualConfig),alignof(VisualConfig)));
+    if(!v)return {assets::asset_allocation_status(arena),0};
+    *v={};VisualParse p{arena,v,false};char error[256]{};
+    auto *vm=script::script_create({8*1024*1024,source_limit,1000000},error,sizeof(error));
+    const bool ok=vm&&script::script_register(vm,nullptr,"visual_config",parse_visuals,&p,error,sizeof(error))==script::SCRIPT_OK&&
+        script::script_load(vm,in.path,reinterpret_cast<const char *>(in.bytes),in.size,error,sizeof(error))==script::SCRIPT_OK&&p.assigned;
+    script::script_destroy(vm);
+    if(!ok){fprintf(stderr,"Visual config: %s\n",error);return {assets::ASSET_DECODE,0};}
+    *out=v;return {assets::ASSET_OK,0};
+}
 } // namespace
 assets::AssetLoader client_config_loader() { return {decode, nullptr, nullptr, nullptr}; }
+assets::AssetLoader visual_config_loader() { return {decode_visuals,nullptr,nullptr,nullptr}; }
+const char *visual_find_deposit_model(const VisualConfig &c,const char *resource) {
+    if(!resource)return nullptr;
+    uint32_t lo=0,hi=c.deposit_model_count;
+    while(lo<hi){const uint32_t mid=lo+(hi-lo)/2;if(strcmp(c.deposit_models[mid].resource,resource)<0)lo=mid+1;else hi=mid;}
+    return lo<c.deposit_model_count&&!strcmp(c.deposit_models[lo].resource,resource)?c.deposit_models[lo].mesh:nullptr;
+}
+bool visual_find_material(const VisualConfig &c,const char *mesh,uint32_t *out) {
+    if(!mesh||!out)return false;
+    uint32_t lo=0,hi=c.binding_count;
+    while(lo<hi){const uint32_t mid=lo+(hi-lo)/2;if(strcmp(c.bindings[mid].mesh,mesh)<0)lo=mid+1;else hi=mid;}
+    if(lo==c.binding_count||strcmp(c.bindings[lo].mesh,mesh))return false;
+    *out=c.bindings[lo].material;return true;
+}
 } // namespace veingine::examples::veinbash

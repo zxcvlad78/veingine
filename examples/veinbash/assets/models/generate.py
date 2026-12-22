@@ -1,9 +1,18 @@
 #!/usr/bin/env python3
-"""Original Veinbash art: architectural ruin, armored traveler, field worker.
-All dimensions are metres, exported as native position/color/normal vertices."""
+"""Historical untextured Veinbash geometry fixture.
+
+For migration reproducibility only. The live art source is the editable
+Blender .blend; use blender_export.py for native game meshes. This script
+requires an explicit separate output directory and cannot replace live assets.
+"""
 from pathlib import Path
-import math, struct, random
-ROOT=Path(__file__).parent
+import math, struct, random, sys
+if len(sys.argv) != 2:
+    raise SystemExit("usage: generate.py /tmp/vein-art-legacy (historical fixture only)")
+ROOT=Path(sys.argv[1]).resolve()
+if ROOT == Path(__file__).parent.resolve():
+    raise SystemExit("refusing to overwrite live Blender-exported models")
+ROOT.mkdir(parents=True,exist_ok=True)
 def sub(a,b):return tuple(x-y for x,y in zip(a,b))
 def cross(a,b):return (a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0])
 def tri(data,a,b,c,k):
