@@ -1,179 +1,391 @@
 #include "simulation.hpp"
-#include <algorithm>
-#include <array>
-#include <cstdlib>
-#include <limits>
-#include <queue>
-#include <stdexcept>
-#include <string>
-#include <tuple>
-
 namespace rts {
-bool Grid::contains(Cell c) const {
-    return c.x >= 0 && c.x < width && c.z >= 0 && c.z < height;
+bool contains_cell(const Grid &g, Cell c) { return c.x >= 0 && c.x < g.width && c.z >= 0 && c.z < g.height; }
+int cell_index(const Grid &g, Cell c) { return c.z * g.width + c.x; }
+bool passable(const Grid &g, Cell c) { return contains_cell(g, c) && !g.solid.data[cell_index(g, c)]; }
+static const Cell neighbors[] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};
+static int distance(Cell a, Cell b) { return abs(a.x - b.x) + abs(a.z - b.z); }
+void free_scenario(Scenario &s) {
+    for (auto &u : s.units) {
+        release(u.path);
+        free_combatant(u.combat);
+    }
+    release(s.units);
+    release(s.grid.solid);
+    s = {};
 }
-int Grid::index(Cell c) const { return c.z * width + c.x; }
-bool Grid::passable(Cell c) const {
-    return contains(c) && solid[static_cast<std::size_t>(index(c))] == 0;
-}
-static constexpr std::array<Cell, 4> neighbors{{{1,0},{0,1},{-1,0},{0,-1}}};
-static int distance(Cell a, Cell b) { return std::abs(a.x-b.x) + std::abs(a.z-b.z); }
-
-Scenario read_scenario(std::istream& input) {
-    Scenario s;
-    if (!(input >> s.grid.width >> s.grid.height >> s.tick_ms) ||
-        s.grid.width < 1 || s.grid.width > 2048 || s.grid.height < 1 ||
-        s.grid.height > 2048 || s.tick_ms < 1 || s.tick_ms > 1000)
-        throw std::runtime_error("invalid map header");
-    s.grid.solid.resize(static_cast<std::size_t>(s.grid.width*s.grid.height));
-    for (int z=0; z<s.grid.height; ++z) {
-        std::string row;
-        if (!(input >> row) || static_cast<int>(row.size()) != s.grid.width)
-            throw std::runtime_error("invalid map row");
-        for (int x=0; x<s.grid.width; ++x) {
-            const char c=row[static_cast<std::size_t>(x)];
-            if (c!='.' && c!='#') throw std::runtime_error("invalid map tile");
-            s.grid.solid[static_cast<std::size_t>(s.grid.index({x,z}))]=c=='#';
+Scenario clone_scenario(const Scenario &s) {
+    Scenario out{};
+    out.tick_ms = s.tick_ms;
+    out.grid.width = s.grid.width;
+    out.grid.height = s.grid.height;
+    try {
+        out.grid.solid = copy_array(s.grid.solid);
+        for (const auto &u : s.units) {
+            Unit c = u;
+            c.path = {};
+            c.combat.skills = {};
+            try {
+                c.path = copy_array(u.path);
+                c.combat.skills = copy_array(u.combat.skills);
+                push(out.units, c);
+            } catch (...) {
+                release(c.path);
+                free_combatant(c.combat);
+                throw;
+            }
         }
+    } catch (...) {
+        free_scenario(out);
+        throw;
     }
-    std::uint32_t owner;
-    Cell c;
-    while (input >> owner) {
-        if (!(input >> c.x >> c.z) || !s.grid.passable(c) ||
-            std::any_of(s.units.begin(),s.units.end(),[&](const Unit& u){return u.cell==c;}))
-            throw std::runtime_error("invalid unit placement");
-        s.units.push_back({static_cast<std::uint32_t>(s.units.size()+1),owner,c,c,c,{},{},0});
+    return out;
+}
+Scenario read_scenario(FILE *f) {
+    Scenario s{};
+    try {
+        s.grid.width = integer(f, 1, 2048);
+        s.grid.height = integer(f, 1, 2048);
+        s.tick_ms = static_cast<unsigned>(integer(f, 1, 1000));
+        resize(s.grid.solid, static_cast<size_t>(s.grid.width * s.grid.height));
+        int newline = fgetc(f);
+        while (newline == ' ' || newline == '\t' || newline == '\r')
+            newline = fgetc(f);
+        if (newline != '\n')
+            fail("invalid map header");
+        char row[2051];
+        for (int z = 0; z < s.grid.height; ++z) {
+            if (!fgets(row, sizeof(row), f))
+                fail("missing map row");
+            size_t length = strcspn(row, "\r\n");
+            if (length != static_cast<size_t>(s.grid.width))
+                fail("invalid map row width");
+            for (int x = 0; x < s.grid.width; ++x) {
+                char c = row[x];
+                if (c != '#' && c != '.')
+                    fail("invalid map tile");
+                s.grid.solid.data[cell_index(s.grid, {x, z})] = c == '#';
+            }
+        }
+        char t[256];
+        while (token(f, t)) {
+            const auto owner = static_cast<uint32_t>(number(t, 1, INT_MAX));
+            const Cell c{integer(f, 0, s.grid.width - 1), integer(f, 0, s.grid.height - 1)};
+            if (!passable(s.grid, c) || s.units.size >= 65536)
+                fail("invalid unit placement");
+            for (const auto &u : s.units)
+                if (u.cell == c)
+                    fail("duplicate unit placement");
+            Unit u{};
+            u.id = static_cast<uint32_t>(s.units.size + 1);
+            u.owner = owner;
+            u.cell = u.previous = u.goal = c;
+            push(s.units, u);
+        }
+    } catch (...) {
+        free_scenario(s);
+        throw;
     }
-    if (!input.eof()) throw std::runtime_error("invalid unit record");
     return s;
 }
-
-std::vector<Cell> route(const Grid& g, Cell start, Cell goal) {
-    if (!g.passable(start)||!g.passable(goal)||start==goal) return {};
-    constexpr int infinity=std::numeric_limits<int>::max();
-    const auto count=g.solid.size();
-    std::vector<int> costs(count,infinity), parent(count,-1);
-    using Entry=std::tuple<int,int,int>; // total estimated cost, travelled cost, stable tile index
-    std::priority_queue<Entry,std::vector<Entry>,std::greater<>> open;
-    const int first=g.index(start), last=g.index(goal);
-    costs[first]=0;
-    open.emplace(distance(start,goal),0,first);
-    while (!open.empty()) {
-        auto [estimate,cost,i]=open.top(); open.pop(); (void)estimate;
-        if (cost!=costs[i]) continue;
-        if (i==last) {
-            std::vector<Cell> path;
-            for (int n=last;n!=first;n=parent[n]) path.push_back({n%g.width,n/g.width});
-            std::reverse(path.begin(),path.end());
-            return path;
-        }
-        const Cell at{i%g.width,i/g.width};
-        for (Cell delta:neighbors) {
-            const Cell next{at.x+delta.x,at.z+delta.z};
-            if (!g.passable(next)) continue;
-            const int j=g.index(next);
-            if (cost+1>=costs[j]) continue;
-            costs[j]=cost+1; parent[j]=i;
-            open.emplace(cost+1+distance(next,goal),cost+1,j);
-        }
+struct SearchNode {
+    int estimate, cost, index;
+};
+static bool less(SearchNode a, SearchNode b) {
+    if (a.estimate != b.estimate)
+        return a.estimate < b.estimate;
+    if (a.cost != b.cost)
+        return a.cost < b.cost;
+    return a.index < b.index;
+}
+static void heap_push(Array<SearchNode> &h, SearchNode n) {
+    push(h, n);
+    size_t i = h.size - 1;
+    while (i) {
+        size_t p = (i - 1) / 2;
+        if (!less(h.data[i], h.data[p]))
+            break;
+        swap_value(h.data[i], h.data[p]);
+        i = p;
     }
-    return {};
 }
-
-Simulation::Simulation(Scenario scenario,CombatRules rules):scenario_(std::move(scenario)),rules_(std::move(rules)),occupied_(scenario_.grid.solid.size()) {
-    if(rules_.health>0) for(auto& u:scenario_.units)u.combat=make_combatant(rules_);
-}
-void Simulation::learn(std::uint32_t owner,std::uint32_t unit,std::size_t skill) {
-    skill_orders_.push_back({owner,unit,skill,{},true});
-}
-void Simulation::cast(std::uint32_t owner,std::uint32_t unit,std::size_t skill,Cell target) {
-    skill_orders_.push_back({owner,unit,skill,target,false});
-}
-void Simulation::process_skills() {
-    auto& units=scenario_.units;
-    for(auto& u:units)tick_combatant(u.combat,rules_,tick_);
-    for(const auto& order:skill_orders_) {
-        auto source=std::find_if(units.begin(),units.end(),[&](const Unit& u){return u.id==order.unit&&u.owner==order.owner&&alive(u);});
-        if(source==units.end()||order.skill>=rules_.skills.size())continue;
-        if(order.learning){learn_skill(source->combat,rules_,order.skill);continue;}
-        if(!can_cast(source->combat,rules_,order.skill,tick_))continue;
-        const auto& skill=rules_.skills[order.skill];
-        const Cell center=skill.target==Target::self?source->cell:order.target;
-        if(!scenario_.grid.contains(center)||distance(source->cell,center)>skill.range)continue;
-        const auto matches=[&](const Unit& u){
-            return alive(u)&&distance(u.cell,center)<=skill.radius&&
-                (skill.target==Target::self?u.id==source->id:skill.target==Target::ally?u.owner==source->owner:u.owner!=source->owner);
-        };
-        if(!std::any_of(units.begin(),units.end(),matches))continue;
-        spend_cast(source->combat,skill,order.skill,tick_);
-        for(auto& u:units)if(matches(u))for(const auto& effect:skill.effects)apply_effect(u.combat,rules_,effect,tick_);
+static SearchNode heap_pop(Array<SearchNode> &h) {
+    SearchNode out = h.data[0];
+    h.data[0] = h.data[--h.size];
+    size_t i = 0;
+    for (;;) {
+        size_t a = i * 2 + 1, b = a + 1;
+        if (a >= h.size)
+            break;
+        size_t j = b < h.size && less(h.data[b], h.data[a]) ? b : a;
+        if (!less(h.data[j], h.data[i]))
+            break;
+        swap_value(h.data[j], h.data[i]);
+        i = j;
     }
-    skill_orders_.clear();
+    return out;
 }
-void Simulation::move(std::uint32_t owner,std::span<const std::uint32_t> ids,Cell target) {
-    if (!scenario_.grid.passable(target)||ids.empty()) return;
-    Order o{owner,{ids.begin(),ids.end()},target};
-    std::sort(o.ids.begin(),o.ids.end());
-    o.ids.erase(std::unique(o.ids.begin(),o.ids.end()),o.ids.end());
-    pending_.push_back(std::move(o));
+Array<Cell> route(const Grid &g, Cell start, Cell goal) {
+    Array<Cell> result{};
+    if (!passable(g, start) || !passable(g, goal) || start == goal)
+        return result;
+    Array<int> costs{}, parent{};
+    Array<SearchNode> heap{};
+    try {
+        resize(costs, g.solid.size);
+        resize(parent, g.solid.size);
+        for (size_t i = 0; i < costs.size; ++i) {
+            costs.data[i] = INT_MAX;
+            parent.data[i] = -1;
+        }
+        const int first = cell_index(g, start), last = cell_index(g, goal);
+        costs.data[first] = 0;
+        heap_push(heap, {distance(start, goal), 0, first});
+        while (heap.size) {
+            const auto n = heap_pop(heap);
+            if (n.cost != costs.data[n.index])
+                continue;
+            if (n.index == last) {
+                for (int i = last; i != first; i = parent.data[i])
+                    push(result, Cell{i % g.width, i / g.width});
+                for (size_t i = 0; i < result.size / 2; ++i)
+                    swap_value(result.data[i], result.data[result.size - 1 - i]);
+                break;
+            }
+            const Cell at{n.index % g.width, n.index / g.width};
+            for (Cell d : neighbors) {
+                const Cell c{at.x + d.x, at.z + d.z};
+                if (!passable(g, c))
+                    continue;
+                int i = cell_index(g, c);
+                if (n.cost + 1 >= costs.data[i])
+                    continue;
+                costs.data[i] = n.cost + 1;
+                parent.data[i] = n.index;
+                heap_push(heap, {n.cost + 1 + distance(c, goal), n.cost + 1, i});
+            }
+        }
+    } catch (...) {
+        release(costs);
+        release(parent);
+        release(heap);
+        release(result);
+        throw;
+    }
+    release(costs);
+    release(parent);
+    release(heap);
+    return result;
 }
-
-void Simulation::step() {
-    if(rules_.health>0)process_skills();
-    auto& units=scenario_.units;
-    const auto& g=scenario_.grid;
-    for (const Order& order:pending_) {
-        std::vector<Cell> reserved;
-        for (auto& u:units) {
-            if (!alive(u)||u.owner!=order.owner || !std::binary_search(order.ids.begin(),order.ids.end(),u.id)) continue;
-            // Expand from the requested tile in deterministic order to allocate separate destinations.
-            std::queue<Cell> queue;
-            std::vector<std::uint8_t> seen(g.solid.size());
-            queue.push(order.target); seen[g.index(order.target)]=1;
-            while (!queue.empty()) {
-                const Cell candidate=queue.front(); queue.pop();
-                const bool occupied=std::any_of(units.begin(),units.end(),[&](const Unit& v){
-                    return alive(v)&&v.id!=u.id && v.cell==candidate &&
-                        (v.owner!=order.owner || !std::binary_search(order.ids.begin(),order.ids.end(),v.id));
-                });
-                if (!occupied && std::find(reserved.begin(),reserved.end(),candidate)==reserved.end()) {
-                    auto path=route(g,u.cell,candidate);
-                    if (u.cell==candidate || !path.empty()) {
-                        u.goal=candidate;u.path=std::move(path);u.next_path_cell=0;reserved.push_back(candidate);break;
+Simulation create_simulation(Scenario &scenario, CombatRules &rules) {
+    Simulation s{};
+    s.scenario = scenario;
+    scenario = {};
+    s.rules = rules;
+    rules = {};
+    try {
+        resize(s.occupied, s.scenario.grid.solid.size);
+        if (s.rules.health)
+            for (auto &u : s.scenario.units)
+                u.combat = make_combatant(s.rules);
+    } catch (...) {
+        free_simulation(s);
+        throw;
+    }
+    return s;
+}
+Simulation create_simulation(Scenario &scenario) {
+    CombatRules r{};
+    return create_simulation(scenario, r);
+}
+void free_simulation(Simulation &s) {
+    for (auto &o : s.pending)
+        release(o.ids);
+    release(s.pending);
+    release(s.skill_orders);
+    release(s.occupied);
+    free_scenario(s.scenario);
+    free_rules(s.rules);
+    s = {};
+}
+static int compare_id(const void *a, const void *b) {
+    auto x = *static_cast<const uint32_t *>(a), y = *static_cast<const uint32_t *>(b);
+    return (x > y) - (x < y);
+}
+static bool selected_id(const Array<uint32_t> &ids, uint32_t id) {
+    size_t lo = 0, hi = ids.size;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (ids.data[mid] < id)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return lo < ids.size && ids.data[lo] == id;
+}
+void sim_move(Simulation &s, uint32_t owner, const uint32_t *ids, size_t count, Cell target) {
+    if (!passable(s.scenario.grid, target) || !count)
+        return;
+    MoveOrder o{owner, {}, target};
+    try {
+        resize(o.ids, count);
+        memcpy(o.ids.data, ids, count * sizeof(uint32_t));
+        qsort(o.ids.data, o.ids.size, sizeof(uint32_t), compare_id);
+        size_t unique = 0;
+        for (size_t i = 0; i < count; ++i)
+            if (!unique || o.ids.data[unique - 1] != o.ids.data[i])
+                o.ids.data[unique++] = o.ids.data[i];
+        o.ids.size = unique;
+        push(s.pending, o);
+    } catch (...) {
+        release(o.ids);
+        throw;
+    }
+}
+void sim_learn(Simulation &s, uint32_t owner, uint32_t unit, size_t skill) {
+    push(s.skill_orders, SkillOrder{owner, unit, skill, {}, true});
+}
+void sim_cast(Simulation &s, uint32_t owner, uint32_t unit, size_t skill, Cell target) {
+    push(s.skill_orders, SkillOrder{owner, unit, skill, target, false});
+}
+static bool matches(const Simulation &s, const Unit &source, const Unit &target, const Skill &skill,
+                    Cell center) {
+    return sim_alive(s, target) && distance(target.cell, center) <= skill.radius &&
+           (skill.target == Target::self   ? target.id == source.id
+            : skill.target == Target::ally ? target.owner == source.owner
+                                           : target.owner != source.owner);
+}
+static void process_skills(Simulation &s) {
+    auto &units = s.scenario.units;
+    for (auto &u : units)
+        tick_combatant(u.combat, s.rules, s.tick);
+    for (const auto &o : s.skill_orders) {
+        Unit *source = nullptr;
+        for (auto &u : units)
+            if (u.id == o.unit && u.owner == o.owner && sim_alive(s, u)) {
+                source = &u;
+                break;
+            }
+        if (!source || o.skill >= s.rules.skills.size)
+            continue;
+        if (o.learning) {
+            learn_skill(source->combat, s.rules, o.skill);
+            continue;
+        }
+        if (!can_cast(source->combat, s.rules, o.skill, s.tick))
+            continue;
+        const auto &skill = s.rules.skills.data[o.skill];
+        Cell center = skill.target == Target::self ? source->cell : o.target;
+        if (!contains_cell(s.scenario.grid, center) || distance(source->cell, center) > skill.range)
+            continue;
+        bool any = false;
+        for (const auto &u : units)
+            if (matches(s, *source, u, skill, center)) {
+                any = true;
+                break;
+            }
+        if (!any)
+            continue;
+        spend_cast(source->combat, skill, o.skill, s.tick);
+        for (auto &u : units)
+            if (matches(s, *source, u, skill, center))
+                for (const auto &e : skill.effects)
+                    apply_effect(u.combat, s.rules, e, s.tick);
+    }
+    clear(s.skill_orders);
+}
+static void assign_moves(Simulation &s) {
+    auto &units = s.scenario.units;
+    const auto &g = s.scenario.grid;
+    for (const auto &order : s.pending) {
+        Array<Cell> reserved{};
+        Array<Cell> queue{};
+        Array<uint8_t> seen{};
+        resize(seen, g.solid.size);
+        for (auto &u : units) {
+            if (!sim_alive(s, u) || u.owner != order.owner || !selected_id(order.ids, u.id))
+                continue;
+            clear(queue);
+            memset(seen.data, 0, seen.size);
+            push(queue, order.target);
+            seen.data[cell_index(g, order.target)] = 1;
+            for (size_t k = 0; k < queue.size; ++k) {
+                const Cell c = queue.data[k];
+                bool occupied = false;
+                for (const auto &v : units)
+                    if (sim_alive(s, v) && v.id != u.id && v.cell == c &&
+                        (v.owner != order.owner || !selected_id(order.ids, v.id))) {
+                        occupied = true;
+                        break;
                     }
+                if (!occupied && !contains(reserved, c)) {
+                    auto path = route(g, u.cell, c);
+                    if (u.cell == c || path.size) {
+                        release(u.path);
+                        u.path = path;
+                        u.goal = c;
+                        u.next_path_cell = 0;
+                        push(reserved, c);
+                        break;
+                    }
+                    release(path);
                 }
-                for (Cell d:neighbors) {
-                    const Cell n{candidate.x+d.x,candidate.z+d.z};
-                    if (g.passable(n) && !seen[g.index(n)]) {
-                        seen[g.index(n)]=1;queue.push(n);
+                for (Cell d : neighbors) {
+                    Cell n{c.x + d.x, c.z + d.z};
+                    if (passable(g, n) && !seen.data[cell_index(g, n)]) {
+                        seen.data[cell_index(g, n)] = 1;
+                        push(queue, n);
                     }
                 }
             }
         }
+        release(reserved);
+        release(queue);
+        release(seen);
     }
-    pending_.clear();
-    std::fill(occupied_.begin(),occupied_.end(),0);
-    auto& occupied=occupied_;
-    for (auto& u:units) {
-        u.previous=u.cell;
-        if(alive(u))occupied[g.index(u.cell)]=u.id;
+    for (auto &o : s.pending)
+        release(o.ids);
+    clear(s.pending);
+}
+void sim_step(Simulation &s) {
+    if (s.rules.health)
+        process_skills(s);
+    assign_moves(s);
+    auto &units = s.scenario.units;
+    const auto &g = s.scenario.grid;
+    memset(s.occupied.data, 0, s.occupied.size * sizeof(uint32_t));
+    for (auto &u : units) {
+        u.previous = u.cell;
+        if (sim_alive(s, u))
+            s.occupied.data[cell_index(g, u.cell)] = u.id;
     }
-    for (auto& u:units) {
-        if (!alive(u)||u.next_path_cell>=u.path.size()||tick_<u.move_ready) continue;
-        Cell next=u.path[u.next_path_cell];
-        if (occupied[g.index(next)]) {
-            Grid avoidance=g;
-            for (const auto& v:units)
-                if (alive(v)&&v.id!=u.id) avoidance.solid[g.index(v.cell)]=1;
-            auto alternate=route(avoidance,u.cell,u.goal);
-            if (alternate.empty()) continue;
-            u.path=std::move(alternate);u.next_path_cell=0;next=u.path.front();
+    for (auto &u : units) {
+        if (!sim_alive(s, u) || u.next_path_cell >= u.path.size || s.tick < u.move_ready)
+            continue;
+        Cell next = u.path.data[u.next_path_cell];
+        if (s.occupied.data[cell_index(g, next)]) {
+            Grid avoidance = g;
+            avoidance.solid = copy_array(g.solid);
+            for (const auto &v : units)
+                if (sim_alive(s, v) && v.id != u.id)
+                    avoidance.solid.data[cell_index(g, v.cell)] = 1;
+            auto alternate = route(avoidance, u.cell, u.goal);
+            release(avoidance.solid);
+            if (!alternate.size) {
+                release(alternate);
+                continue;
+            }
+            release(u.path);
+            u.path = alternate;
+            u.next_path_cell = 0;
+            next = u.path.data[0];
         }
-        occupied[g.index(u.cell)]=0;
-        u.cell=next;occupied[g.index(next)]=u.id;
+        s.occupied.data[cell_index(g, u.cell)] = 0;
+        u.cell = next;
+        s.occupied.data[cell_index(g, next)] = u.id;
         ++u.next_path_cell;
-        u.move_ready=tick_+static_cast<std::uint64_t>(std::max(1,u.combat.slow_period));
+        u.move_ready = s.tick + static_cast<uint64_t>(max_value(1, u.combat.slow_period));
     }
-    ++tick_;
+    ++s.tick;
 }
-}
+} // namespace rts

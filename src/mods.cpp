@@ -1,232 +1,453 @@
 #include "mods.hpp"
+#include <math.h>
 extern "C" {
-#include <lua.h>
 #include <lauxlib.h>
-#include <lualib.h>
+#include <lua.h>
 #include <luajit.h>
+#include <lualib.h>
 }
-#include <algorithm>
-#include <cmath>
-#include <cstdlib>
-#include <fstream>
-#include <limits>
-#include <stdexcept>
-#include <string>
-#include <vector>
-
 namespace rts {
-namespace {
-constexpr std::size_t memory_limit=16*1024*1024;
-constexpr std::size_t source_limit=1024*1024;
-constexpr int instruction_limit=200000;
-constexpr int hook_interval=1000;
-constexpr std::size_t command_limit=4096;
-
-enum class Op{move,learn,cast};
-struct Command{Op op;std::uint32_t owner,unit;std::size_t skill;Cell target;};
-
-std::string string_at(lua_State* l,int index){
-    if(lua_type(l,index)!=LUA_TSTRING)throw std::runtime_error("expected string");
-    std::size_t size=0;const char* value=lua_tolstring(l,index,&size);
-    if(size>256||std::string_view(value,size).find('\0')!=std::string_view::npos)throw std::runtime_error("invalid string");
-    return std::string(value,size);
+static constexpr size_t memory_limit = 16 * 1024 * 1024, source_limit = 1024 * 1024, command_limit = 4096;
+static constexpr int instruction_limit = 200000, hook_interval = 1000;
+enum class Op { move, learn, cast };
+struct Command {
+    Op op;
+    uint32_t owner, unit;
+    size_t skill;
+    Cell target;
+};
+struct LuaVM {
+    lua_State *state{};
+    size_t used{};
+    int budget{};
+    Scenario *scenario{};
+    CombatRules *rules{};
+    const Simulation *world{};
+    Array<int> callbacks;
+    Array<Command> commands;
+    char name[256]{};
+};
+static void *allocate(void *u, void *ptr, size_t old, size_t size) {
+    auto &vm = *static_cast<LuaVM *>(u);
+    if (!ptr)
+        old = 0;
+    if (!size) {
+        free(ptr);
+        vm.used -= min_value(vm.used, old);
+        return nullptr;
+    }
+    if (size > old && size - old > memory_limit - vm.used)
+        return nullptr;
+    auto *out = realloc(ptr, size);
+    if (out)
+        vm.used = vm.used - min_value(vm.used, old) + size;
+    return out;
 }
-int integer_at(lua_State* l,int index,int min,int max){
-    if(lua_type(l,index)!=LUA_TNUMBER)throw std::runtime_error("expected integer");
-    const double n=lua_tonumber(l,index);
-    if(!std::isfinite(n)||n<min||n>max||n!=std::floor(n))throw std::runtime_error("integer out of bounds");
+static void hook(lua_State *l, lua_Debug *) {
+    void *opaque = nullptr;
+    lua_getallocf(l, &opaque);
+    auto &vm = *static_cast<LuaVM *>(opaque);
+    vm.budget -= hook_interval;
+    if (vm.budget <= 0)
+        luaL_error(l, "instruction budget exceeded");
+}
+static void string_at(lua_State *l, int index, char *out, size_t capacity) {
+    if (lua_type(l, index) != LUA_TSTRING)
+        fail("expected string");
+    size_t n{};
+    const char *value = lua_tolstring(l, index, &n);
+    if (n >= capacity || memchr(value, 0, n))
+        fail("invalid string");
+    memcpy(out, value, n);
+    out[n] = 0;
+}
+static int integer_at(lua_State *l, int index, int lo, int hi) {
+    if (lua_type(l, index) != LUA_TNUMBER)
+        fail("expected integer");
+    double n = lua_tonumber(l, index);
+    if (!isfinite(n) || n < lo || n > hi || n != floor(n))
+        fail("integer out of bounds");
     return static_cast<int>(n);
 }
-int absolute(lua_State* l,int index){return index>0||index<=LUA_REGISTRYINDEX?index:lua_gettop(l)+index+1;}
-void field(lua_State* l,int table,const char* key){
-    table=absolute(l,table);if(lua_type(l,table)!=LUA_TTABLE)throw std::runtime_error("expected table");
-    lua_pushstring(l,key);lua_rawget(l,table);
+static int absolute(lua_State *l, int index) {
+    return index > 0 || index <= LUA_REGISTRYINDEX ? index : lua_gettop(l) + index + 1;
 }
-int int_field(lua_State* l,int i,const char* key,int min,int max){
-    field(l,i,key);auto value=integer_at(l,-1,min,max);lua_pop(l,1);return value;
+static void field(lua_State *l, int table, const char *key) {
+    table = absolute(l, table);
+    if (lua_type(l, table) != LUA_TTABLE)
+        fail("expected table");
+    lua_pushstring(l, key);
+    lua_rawget(l, table);
 }
-std::string str_field(lua_State* l,int i,const char* key){
-    field(l,i,key);auto value=string_at(l,-1);lua_pop(l,1);return value;
+static int int_field(lua_State *l, int i, const char *key, int lo, int hi) {
+    field(l, i, key);
+    int value = integer_at(l, -1, lo, hi);
+    lua_pop(l, 1);
+    return value;
 }
-std::size_t skill_id(const CombatRules& rules,std::string_view name){
-    auto it=std::find_if(rules.skills.begin(),rules.skills.end(),[&](const Skill& s){return s.id==name;});
-    if(it==rules.skills.end())throw std::runtime_error("unknown skill: "+std::string(name));
-    return static_cast<std::size_t>(it-rules.skills.begin());
+static void str_field(lua_State *l, int i, const char *key, char *out, size_t capacity) {
+    field(l, i, key);
+    string_at(l, -1, out, capacity);
+    lua_pop(l, 1);
 }
-void write_int(lua_State* l,const char* key,lua_Integer n){lua_pushinteger(l,n);lua_setfield(l,-2,key);}
-struct VM{
-    lua_State* state{};
-    std::size_t used{};
-    int budget{};
-    Scenario* scenario{};
-    CombatRules* rules{};
-    const Simulation* world{};
-    std::vector<int> callbacks;
-    std::vector<Command> commands;
-    std::string name;
-    static void* allocate(void* u,void* ptr,std::size_t old,std::size_t size){
-        auto& self=*static_cast<VM*>(u);if(!ptr)old=0;
-        if(!size){std::free(ptr);self.used-=std::min(self.used,old);return nullptr;}
-        if(size>old&&size-old>memory_limit-self.used)return nullptr;
-        auto* next=std::realloc(ptr,size);if(next)self.used=self.used-std::min(self.used,old)+size;
-        return next;
-    }
-    static void hook(lua_State* l,lua_Debug*){
-        void* opaque=nullptr;lua_getallocf(l,&opaque);auto& self=*static_cast<VM*>(opaque);
-        self.budget-=hook_interval;if(self.budget<=0)luaL_error(l,"instruction budget exceeded");
-    }
-    static VM& get(lua_State* l){return *static_cast<VM*>(lua_touserdata(l,lua_upvalueindex(1)));}
-    template<int(*Function)(VM&,lua_State*)>static int dispatch(lua_State* l){
-        try{return Function(get(l),l);}
-        catch(const std::exception& e){lua_pushstring(l,e.what());}
-        return lua_error(l);
-    }
-    void add(const char* key,lua_CFunction fn){lua_pushlightuserdata(state,this);lua_pushcclosure(state,fn,1);lua_setfield(state,-2,key);}
-    void unset(const char* key){lua_pushnil(state);lua_setglobal(state,key);}
-    void library(const char* name,lua_CFunction open){
-        lua_pushcfunction(state,open);lua_pushstring(state,name);lua_call(state,1,0);
-    }
-    explicit VM(std::string_view label):name(label){
-        state=lua_newstate(allocate,this);
-        if(!state)throw std::runtime_error("cannot allocate LuaJIT VM");
-        // Count hooks cover the interpreter; untrusted scripts must not enable the JIT or FFI.
-        luaJIT_setmode(state,0,LUAJIT_MODE_ENGINE|LUAJIT_MODE_OFF);
-        library("",luaopen_base);library(LUA_TABLIBNAME,luaopen_table);library(LUA_STRLIBNAME,luaopen_string);library(LUA_MATHLIBNAME,luaopen_math);
-        for(const char* key:{"dofile","loadfile","loadstring","load","require","module","collectgarbage","gcinfo","getfenv","setfenv","getmetatable","setmetatable","newproxy","pcall","xpcall","coroutine","debug","os","io","package","ffi","jit","print","pairs","next"})unset(key);
-        lua_getglobal(state,"math");lua_pushnil(state);lua_setfield(state,-2,"random");lua_pushnil(state);lua_setfield(state,-2,"randomseed");lua_pop(state,1);
-        lua_getglobal(state,"string");lua_pushnil(state);lua_setfield(state,-2,"dump");lua_pop(state,1);
-        lua_newtable(state);
-        write_int(state,"api_version",1);
-        add("skill",dispatch<register_lua_skill>);add("override_skill",dispatch<override_lua_skill>);add("rules",dispatch<configure_rules>);add("spawn",dispatch<spawn>);add("tile",dispatch<tile>);
-        add("on_tick",dispatch<on_tick>);add("units",dispatch<units>);add("move",dispatch<move>);add("learn",dispatch<learn>);add("cast",dispatch<cast>);
-        lua_setglobal(state,"rts");
-    }
-    ~VM(){if(state)lua_close(state);}
-    VM(const VM&)=delete;VM& operator=(const VM&)=delete;
-    void call(int args){
-        budget=instruction_limit;lua_sethook(state,hook,LUA_MASKCOUNT,hook_interval);
-        const int result=lua_pcall(state,args,0,0);
-        lua_sethook(state,nullptr,0,0);
-        if(result){const char* message=lua_tostring(state,-1);std::string error=message?message:"Lua error";lua_pop(state,1);throw std::runtime_error(name+": "+error);}
-    }
-    void load(std::string_view text,Scenario& s,CombatRules& r){
-        if(text.size()>source_limit)throw std::runtime_error("Lua source exceeds limit");
-        if(luaL_loadbufferx(state,text.data(),text.size(),name.c_str(),"t")){
-            const char* message=lua_tostring(state,-1);throw std::runtime_error(message?message:"Lua compilation failed");
+static void write_int(lua_State *l, const char *key, lua_Integer n) {
+    lua_pushinteger(l, n);
+    lua_setfield(l, -2, key);
+}
+static Skill parse_lua_skill(LuaVM &vm, lua_State *l) {
+    if (!vm.rules)
+        fail("skill registration only during load");
+    auto &r = *vm.rules;
+    Skill s{};
+    try {
+        char text[256];
+        str_field(l, 1, "id", s.id, sizeof(s.id));
+        s.points = int_field(l, 1, "points", 1, 1000);
+        s.mana = int_field(l, 1, "mana", 0, r.mana);
+        s.cooldown = int_field(l, 1, "cooldown", 1, 1000000);
+        s.range = int_field(l, 1, "range", 0, 4096);
+        s.radius = int_field(l, 1, "radius", 0, 4096);
+        str_field(l, 1, "target", text, sizeof(text));
+        s.target = target_from_name(text);
+        field(l, 1, "requires");
+        if (lua_type(l, -1) != LUA_TTABLE)
+            fail("requires must be an array");
+        size_t count = lua_objlen(l, -1);
+        if (count > 256)
+            fail("too many prerequisites");
+        for (size_t i = 1; i <= count; ++i) {
+            lua_rawgeti(l, -1, static_cast<int>(i));
+            string_at(l, -1, text, sizeof(text));
+            push(s.prerequisites, skill_index(r, text));
+            lua_pop(l, 1);
         }
-        scenario=&s;rules=&r;call(0);scenario=nullptr;rules=nullptr;
-    }
-    static Skill parse_lua_skill(VM& self,lua_State* l){
-        if(!self.rules)throw std::runtime_error("skill registration only during load");
-        auto& rules=*self.rules;Skill s;
-        s.id=str_field(l,1,"id");s.points=int_field(l,1,"points",1,1000);s.mana=int_field(l,1,"mana",0,rules.mana);
-        s.cooldown=int_field(l,1,"cooldown",1,1000000);s.range=int_field(l,1,"range",0,4096);s.radius=int_field(l,1,"radius",0,4096);
-        s.target=target_from_name(str_field(l,1,"target"));
-        field(l,1,"requires");
-        if(lua_type(l,-1)!=LUA_TTABLE)throw std::runtime_error("requires must be an array");
-        auto count=lua_objlen(l,-1);if(count>256)throw std::runtime_error("too many prerequisites");
-        for(std::size_t i=1;i<=count;++i){lua_rawgeti(l,-1,static_cast<int>(i));s.prerequisites.push_back(skill_id(rules,string_at(l,-1)));lua_pop(l,1);}
-        lua_pop(l,1);
-        field(l,1,"effects");if(lua_type(l,-1)!=LUA_TTABLE)throw std::runtime_error("effects must be an array");
-        count=lua_objlen(l,-1);if(!count||count>64)throw std::runtime_error("invalid effect count");
-        for(std::size_t i=1;i<=count;++i){
-            lua_rawgeti(l,-1,static_cast<int>(i));const auto kind=effect_from_name(str_field(l,-1,"kind"));
-            const auto amount=int_field(l,-1,"amount",0,1000000);const auto duration=int_field(l,-1,"duration",0,1000000);
-            const auto condition=condition_from_name(str_field(l,-1,"condition"));
-            s.effects.push_back({kind,amount,duration,condition});lua_pop(l,1);
+        lua_pop(l, 1);
+        field(l, 1, "effects");
+        if (lua_type(l, -1) != LUA_TTABLE)
+            fail("effects must be an array");
+        count = lua_objlen(l, -1);
+        if (!count || count > 64)
+            fail("invalid effect count");
+        for (size_t i = 1; i <= count; ++i) {
+            lua_rawgeti(l, -1, static_cast<int>(i));
+            str_field(l, -1, "kind", text, sizeof(text));
+            const auto kind = effect_from_name(text);
+            const int amount = int_field(l, -1, "amount", 0, 1000000),
+                      duration = int_field(l, -1, "duration", 0, 1000000);
+            str_field(l, -1, "condition", text, sizeof(text));
+            push(s.effects, Effect{kind, amount, duration, condition_from_name(text)});
+            lua_pop(l, 1);
         }
-        lua_pop(l,1);return s;
+        lua_pop(l, 1);
+    } catch (...) {
+        free_skill(s);
+        throw;
     }
-    static int register_lua_skill(VM& self,lua_State* l){auto s=parse_lua_skill(self,l);register_skill(*self.rules,std::move(s));return 0;}
-    static int override_lua_skill(VM& self,lua_State* l){auto s=parse_lua_skill(self,l);replace_skill(*self.rules,std::move(s));return 0;}
-    static int configure_rules(VM& self,lua_State* l){
-        if(!self.rules)throw std::runtime_error("rules only during load");
-        auto& r=*self.rules;
-        r.health=int_field(l,1,"health",1,1000000);
-        r.mana=int_field(l,1,"mana",0,1000000);
-        r.points=int_field(l,1,"points",0,1000);
-        r.armor=int_field(l,1,"armor",0,1000000);
-        r.active_slots=int_field(l,1,"active_slots",1,64);
-        r.regen=int_field(l,1,"regen",0,1000000);
-        for(const auto& skill:r.skills)if(skill.mana>r.mana)throw std::runtime_error("mana below existing skill cost");
-        return 0;
+    return s;
+}
+static int lua_skill(LuaVM &vm, lua_State *l) {
+    auto s = parse_lua_skill(vm, l);
+    try {
+        register_skill(*vm.rules, s);
+    } catch (...) {
+        free_skill(s);
+        throw;
     }
-    static int spawn(VM& self,lua_State* l){
-        if(!self.scenario)throw std::runtime_error("spawn only during load");
-        auto& s=*self.scenario;const auto owner=static_cast<std::uint32_t>(int_field(l,1,"owner",1,std::numeric_limits<int>::max()));
-        const Cell c{int_field(l,1,"x",0,s.grid.width-1),int_field(l,1,"z",0,s.grid.height-1)};
-        if(s.units.size()>=65536||!s.grid.passable(c)||std::any_of(s.units.begin(),s.units.end(),[&](const Unit& u){return u.cell==c;}))
-            throw std::runtime_error("invalid spawn");
-        const auto id=static_cast<std::uint32_t>(s.units.size()+1);
-        s.units.push_back({id,owner,c,c,c,{},{},0,0});lua_pushinteger(l,id);return 1;
+    return 0;
+}
+static int lua_override(LuaVM &vm, lua_State *l) {
+    auto s = parse_lua_skill(vm, l);
+    try {
+        replace_skill(*vm.rules, s);
+    } catch (...) {
+        free_skill(s);
+        throw;
     }
-    static int tile(VM& self,lua_State* l){
-        if(!self.scenario)throw std::runtime_error("tile only during load");
-        auto& s=*self.scenario;Cell c{integer_at(l,1,0,s.grid.width-1),integer_at(l,2,0,s.grid.height-1)};
-        if(lua_type(l,3)!=LUA_TBOOLEAN)throw std::runtime_error("expected walkable boolean");
-        const bool walkable=lua_toboolean(l,3);
-        if(!walkable&&std::any_of(s.units.begin(),s.units.end(),[&](const Unit& u){return u.cell==c;}))throw std::runtime_error("tile occupied");
-        s.grid.solid[s.grid.index(c)]=!walkable;return 0;
+    return 0;
+}
+static int lua_rules(LuaVM &vm, lua_State *l) {
+    if (!vm.rules)
+        fail("rules only during load");
+    auto &r = *vm.rules;
+    r.health = int_field(l, 1, "health", 1, 1000000);
+    r.mana = int_field(l, 1, "mana", 0, 1000000);
+    r.points = int_field(l, 1, "points", 0, 1000);
+    r.armor = int_field(l, 1, "armor", 0, 1000000);
+    r.active_slots = int_field(l, 1, "active_slots", 1, 64);
+    r.regen = int_field(l, 1, "regen", 0, 1000000);
+    for (const auto &skill : r.skills)
+        if (skill.mana > r.mana)
+            fail("mana below existing skill cost");
+    return 0;
+}
+static int lua_spawn(LuaVM &vm, lua_State *l) {
+    if (!vm.scenario)
+        fail("spawn only during load");
+    auto &s = *vm.scenario;
+    const auto owner = static_cast<uint32_t>(int_field(l, 1, "owner", 1, INT_MAX));
+    Cell c{int_field(l, 1, "x", 0, s.grid.width - 1), int_field(l, 1, "z", 0, s.grid.height - 1)};
+    if (s.units.size >= 65536 || !passable(s.grid, c))
+        fail("invalid spawn");
+    for (const auto &u : s.units)
+        if (u.cell == c)
+            fail("occupied spawn");
+    Unit u{};
+    u.id = static_cast<uint32_t>(s.units.size + 1);
+    u.owner = owner;
+    u.cell = u.previous = u.goal = c;
+    push(s.units, u);
+    lua_pushinteger(l, u.id);
+    return 1;
+}
+static int lua_tile(LuaVM &vm, lua_State *l) {
+    if (!vm.scenario)
+        fail("tile only during load");
+    auto &s = *vm.scenario;
+    Cell c{integer_at(l, 1, 0, s.grid.width - 1), integer_at(l, 2, 0, s.grid.height - 1)};
+    if (lua_type(l, 3) != LUA_TBOOLEAN)
+        fail("expected walkable boolean");
+    bool walkable = lua_toboolean(l, 3);
+    if (!walkable)
+        for (const auto &u : s.units)
+            if (u.cell == c)
+                fail("tile occupied");
+    s.grid.solid.data[cell_index(s.grid, c)] = !walkable;
+    return 0;
+}
+static int lua_on_tick(LuaVM &vm, lua_State *l) {
+    if (!vm.scenario || lua_type(l, 1) != LUA_TFUNCTION || vm.callbacks.size >= 16)
+        fail("invalid tick callback");
+    lua_pushvalue(l, 1);
+    push(vm.callbacks, luaL_ref(l, LUA_REGISTRYINDEX));
+    return 0;
+}
+static int lua_units(LuaVM &vm, lua_State *l) {
+    if (!vm.world)
+        fail("units only during tick");
+    const auto &units = sim_units(*vm.world);
+    lua_createtable(l, static_cast<int>(units.size), 0);
+    int i = 0;
+    for (const auto &u : units) {
+        lua_createtable(l, 0, 8);
+        write_int(l, "id", u.id);
+        write_int(l, "owner", u.owner);
+        write_int(l, "x", u.cell.x);
+        write_int(l, "z", u.cell.z);
+        write_int(l, "health", u.combat.health);
+        write_int(l, "mana", u.combat.mana);
+        write_int(l, "points", u.combat.points);
+        lua_pushboolean(l, sim_alive(*vm.world, u));
+        lua_setfield(l, -2, "alive");
+        lua_rawseti(l, -2, ++i);
     }
-    static int on_tick(VM& self,lua_State* l){
-        if(!self.scenario||lua_type(l,1)!=LUA_TFUNCTION||self.callbacks.size()>=16)throw std::runtime_error("invalid tick callback");
-        lua_pushvalue(l,1);self.callbacks.push_back(luaL_ref(l,LUA_REGISTRYINDEX));return 0;
+    return 1;
+}
+static Command order(LuaVM &vm, lua_State *l, Op op) {
+    if (!vm.world || vm.commands.size >= command_limit)
+        fail("command unavailable or limit exceeded");
+    Command c{op,
+              static_cast<uint32_t>(integer_at(l, 1, 1, INT_MAX)),
+              static_cast<uint32_t>(integer_at(l, 2, 1, INT_MAX)),
+              0,
+              {}};
+    if (op != Op::move) {
+        char id[81];
+        string_at(l, 3, id, sizeof(id));
+        c.skill = skill_index(sim_rules(*vm.world), id);
     }
-    static int units(VM& self,lua_State* l){
-        if(!self.world)throw std::runtime_error("units only during tick");
-        const auto& units=self.world->units();lua_createtable(l,static_cast<int>(units.size()),0);
-        int i=0;
-        for(const auto& u:units){
-            lua_createtable(l,0,8);write_int(l,"id",u.id);write_int(l,"owner",u.owner);write_int(l,"x",u.cell.x);write_int(l,"z",u.cell.z);
-            write_int(l,"health",u.combat.health);write_int(l,"mana",u.combat.mana);write_int(l,"points",u.combat.points);
-            lua_pushboolean(l,self.world->alive(u));lua_setfield(l,-2,"alive");lua_rawseti(l,-2,++i);
+    if (op != Op::learn) {
+        int arg = op == Op::move ? 3 : 4;
+        c.target = {integer_at(l, arg, 0, sim_grid(*vm.world).width - 1),
+                    integer_at(l, arg + 1, 0, sim_grid(*vm.world).height - 1)};
+    }
+    return c;
+}
+static int lua_move(LuaVM &vm, lua_State *l) {
+    push(vm.commands, order(vm, l, Op::move));
+    return 0;
+}
+static int lua_learn(LuaVM &vm, lua_State *l) {
+    push(vm.commands, order(vm, l, Op::learn));
+    return 0;
+}
+static int lua_cast(LuaVM &vm, lua_State *l) {
+    push(vm.commands, order(vm, l, Op::cast));
+    return 0;
+}
+template <int (*F)(LuaVM &, lua_State *)> static int dispatch(lua_State *l) {
+    try {
+        return F(*static_cast<LuaVM *>(lua_touserdata(l, lua_upvalueindex(1))), l);
+    } catch (const Error &e) {
+        lua_pushstring(l, e.message);
+    }
+    return lua_error(l);
+}
+static void add(LuaVM &vm, const char *key, lua_CFunction fn) {
+    lua_pushlightuserdata(vm.state, &vm);
+    lua_pushcclosure(vm.state, fn, 1);
+    lua_setfield(vm.state, -2, key);
+}
+static void library(lua_State *l, const char *name, lua_CFunction f) {
+    lua_pushcfunction(l, f);
+    lua_pushstring(l, name);
+    lua_call(l, 1, 0);
+}
+static void setup(LuaVM &vm, const char *name) {
+    copy_string(vm.name, sizeof(vm.name), name);
+    auto *l = lua_newstate(allocate, &vm);
+    vm.state = l;
+    if (!l)
+        fail("cannot allocate LuaJIT VM");
+    luaJIT_setmode(l, 0, LUAJIT_MODE_ENGINE | LUAJIT_MODE_OFF);
+    library(l, "", luaopen_base);
+    library(l, LUA_TABLIBNAME, luaopen_table);
+    library(l, LUA_STRLIBNAME, luaopen_string);
+    library(l, LUA_MATHLIBNAME, luaopen_math);
+    const char *denied[] = {
+        "dofile", "loadfile",  "loadstring", "load",         "require",      "module",   "collectgarbage",
+        "gcinfo", "getfenv",   "setfenv",    "getmetatable", "setmetatable", "newproxy", "pcall",
+        "xpcall", "coroutine", "debug",      "os",           "io",           "package",  "ffi",
+        "jit",    "print",     "pairs",      "next"};
+    for (auto key : denied) {
+        lua_pushnil(l);
+        lua_setglobal(l, key);
+    }
+    lua_getglobal(l, "math");
+    lua_pushnil(l);
+    lua_setfield(l, -2, "random");
+    lua_pushnil(l);
+    lua_setfield(l, -2, "randomseed");
+    lua_pop(l, 1);
+    lua_getglobal(l, "string");
+    lua_pushnil(l);
+    lua_setfield(l, -2, "dump");
+    lua_pop(l, 1);
+    lua_newtable(l);
+    write_int(l, "api_version", 1);
+    add(vm, "skill", dispatch<lua_skill>);
+    add(vm, "override_skill", dispatch<lua_override>);
+    add(vm, "rules", dispatch<lua_rules>);
+    add(vm, "spawn", dispatch<lua_spawn>);
+    add(vm, "tile", dispatch<lua_tile>);
+    add(vm, "on_tick", dispatch<lua_on_tick>);
+    add(vm, "units", dispatch<lua_units>);
+    add(vm, "move", dispatch<lua_move>);
+    add(vm, "learn", dispatch<lua_learn>);
+    add(vm, "cast", dispatch<lua_cast>);
+    lua_setglobal(l, "rts");
+}
+static void destroy(LuaVM *vm) {
+    if (!vm)
+        return;
+    if (vm->state)
+        lua_close(vm->state);
+    release(vm->callbacks);
+    release(vm->commands);
+    free(vm);
+}
+static void call(LuaVM &vm, int args) {
+    auto *l = vm.state;
+    vm.budget = instruction_limit;
+    lua_sethook(l, hook, LUA_MASKCOUNT, hook_interval);
+    const int result = lua_pcall(l, args, 0, 0);
+    lua_sethook(l, nullptr, 0, 0);
+    if (result) {
+        const char *msg = lua_tostring(l, -1);
+        fail("%s: %s", vm.name, msg ? msg : "Lua error");
+    }
+}
+void load_mod_source(LuaMods &mods, const char *name, const char *text, size_t length, Scenario &s,
+                     CombatRules &r) {
+    if (mods.scripts.size >= 64 || length > source_limit)
+        fail("mod/source count exceeded");
+    Scenario draft{};
+    CombatRules rules{};
+    auto *vm = static_cast<LuaVM *>(calloc(1, sizeof(LuaVM)));
+    if (!vm)
+        fail("out of memory");
+    try {
+        draft = clone_scenario(s);
+        rules = clone_rules(r);
+        setup(*vm, name);
+        if (luaL_loadbufferx(vm->state, text, length, vm->name, "t")) {
+            const char *msg = lua_tostring(vm->state, -1);
+            fail("%s", msg ? msg : "Lua compilation failed");
         }
-        return 1;
+        vm->scenario = &draft;
+        vm->rules = &rules;
+        call(*vm, 0);
+        vm->scenario = nullptr;
+        vm->rules = nullptr;
+        push(mods.scripts, vm);
+    } catch (...) {
+        destroy(vm);
+        free_scenario(draft);
+        free_rules(rules);
+        throw;
     }
-    Command order(lua_State* l,Op op){
-        if(!world||commands.size()>=command_limit)throw std::runtime_error("command unavailable or limit exceeded");
-        Command c{op,static_cast<std::uint32_t>(integer_at(l,1,1,std::numeric_limits<int>::max())),
-                  static_cast<std::uint32_t>(integer_at(l,2,1,std::numeric_limits<int>::max())),0,{}};
-        if(op!=Op::move)c.skill=skill_id(world->combat_rules(),string_at(l,3));
-        if(op!=Op::learn){int arg=op==Op::move?3:4;c.target={integer_at(l,arg,0,world->grid().width-1),integer_at(l,arg+1,0,world->grid().height-1)};}
-        return c;
+    free_scenario(s);
+    free_rules(r);
+    s = draft;
+    r = rules;
+}
+void load_mod(LuaMods &mods, const char *path, Scenario &s, CombatRules &r) {
+    FILE *f = open_file(path, "rb");
+    Array<char> text{};
+    try {
+        if (fseek(f, 0, SEEK_END))
+            fail("cannot seek mod");
+        const long n = ftell(f);
+        if (n < 0 || static_cast<size_t>(n) > source_limit || fseek(f, 0, SEEK_SET))
+            fail("invalid mod size");
+        resize(text, static_cast<size_t>(n));
+        if (fread(text.data, 1, text.size, f) != text.size)
+            fail("cannot read mod");
+        fclose(f);
+        f = nullptr;
+        const char *slash = strrchr(path, '/');
+        load_mod_source(mods, slash ? slash + 1 : path, text.data, text.size, s, r);
+    } catch (...) {
+        if (f)
+            fclose(f);
+        release(text);
+        throw;
     }
-    static int move(VM& self,lua_State* l){self.commands.push_back(self.order(l,Op::move));return 0;}
-    static int learn(VM& self,lua_State* l){self.commands.push_back(self.order(l,Op::learn));return 0;}
-    static int cast(VM& self,lua_State* l){self.commands.push_back(self.order(l,Op::cast));return 0;}
-    void tick(const Simulation& w){
-        world=&w;commands.clear();
-        try{for(auto ref:callbacks){lua_rawgeti(state,LUA_REGISTRYINDEX,ref);lua_pushnumber(state,static_cast<lua_Number>(w.tick()));call(1);}}
-        catch(...){world=nullptr;commands.clear();throw;}
-        world=nullptr;
-    }
-};
+    release(text);
 }
-struct LuaMods::Impl{std::vector<std::unique_ptr<VM>> scripts;};
-LuaMods::LuaMods():impl_(std::make_unique<Impl>()){}
-LuaMods::~LuaMods()=default;
-void LuaMods::load(const std::filesystem::path& path,Scenario& s,CombatRules& rules){
-    std::ifstream input(path,std::ios::binary|std::ios::ate);
-    if(!input||input.tellg()<0||input.tellg()>static_cast<std::streamoff>(source_limit))throw std::runtime_error("invalid mod file");
-    std::string text(static_cast<std::size_t>(input.tellg()),'\0');input.seekg(0);input.read(text.data(),static_cast<std::streamsize>(text.size()));
-    if(!input)throw std::runtime_error("cannot read mod");
-    load_source(path.filename().string(),text,s,rules);
-}
-void LuaMods::load_source(std::string_view name,std::string_view text,Scenario& s,CombatRules& rules){
-    if(impl_->scripts.size()>=64)throw std::runtime_error("mod count exceeded");
-    auto draft_s=s;auto draft_rules=rules;
-    auto vm=std::make_unique<VM>(name);vm->load(text,draft_s,draft_rules);
-    impl_->scripts.push_back(std::move(vm));
-    s=std::move(draft_s);rules=std::move(draft_rules);
-}
-void LuaMods::before_tick(Simulation& world){
-    for(auto& vm:impl_->scripts)vm->tick(world);
-    for(auto& vm:impl_->scripts)for(const auto& c:vm->commands){
-        switch(c.op){
-        case Op::move:world.move(c.owner,std::span(&c.unit,1),c.target);break;
-        case Op::learn:world.learn(c.owner,c.unit,c.skill);break;
-        case Op::cast:world.cast(c.owner,c.unit,c.skill,c.target);break;
+void mods_before_tick(LuaMods &mods, Simulation &world) {
+    for (auto *vm : mods.scripts) {
+        vm->world = &world;
+        clear(vm->commands);
+        try {
+            for (auto ref : vm->callbacks) {
+                lua_rawgeti(vm->state, LUA_REGISTRYINDEX, ref);
+                lua_pushnumber(vm->state, static_cast<lua_Number>(world.tick));
+                call(*vm, 1);
+            }
+        } catch (...) {
+            vm->world = nullptr;
+            clear(vm->commands);
+            throw;
         }
+        vm->world = nullptr;
     }
+    for (auto *vm : mods.scripts)
+        for (const auto &c : vm->commands)
+            switch (c.op) {
+            case Op::move:
+                sim_move(world, c.owner, &c.unit, 1, c.target);
+                break;
+            case Op::learn:
+                sim_learn(world, c.owner, c.unit, c.skill);
+                break;
+            case Op::cast:
+                sim_cast(world, c.owner, c.unit, c.skill, c.target);
+                break;
+            }
 }
+void free_mods(LuaMods &mods) {
+    for (auto *vm : mods.scripts)
+        destroy(vm);
+    release(mods.scripts);
 }
+} // namespace rts

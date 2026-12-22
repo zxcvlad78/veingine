@@ -1,60 +1,62 @@
 #pragma once
-#include <cstdint>
 #include "combat.hpp"
-#include <istream>
-#include <span>
-#include <vector>
-
 namespace rts {
 struct Cell {
     int x{}, z{};
-    bool operator==(const Cell&) const = default;
 };
+inline bool operator==(Cell a, Cell b) { return a.x == b.x && a.z == b.z; }
 struct Unit {
-    std::uint32_t id{};
-    std::uint32_t owner{};
+    uint32_t id{}, owner{};
     Cell cell{}, previous{}, goal{};
-    std::vector<Cell> path;
+    Array<Cell> path;
     Combatant combat;
-    std::uint64_t move_ready{};
-    std::size_t next_path_cell{};
+    uint64_t move_ready{};
+    size_t next_path_cell{};
 };
 struct Grid {
     int width{}, height{};
-    std::vector<std::uint8_t> solid;
-    bool contains(Cell c) const;
-    bool passable(Cell c) const;
-    int index(Cell c) const;
+    Array<uint8_t> solid;
 };
 struct Scenario {
     Grid grid;
-    std::vector<Unit> units;
+    Array<Unit> units;
     unsigned tick_ms{};
 };
-Scenario read_scenario(std::istream&);
-std::vector<Cell> route(const Grid&, Cell start, Cell goal);
-class Simulation {
-public:
-    explicit Simulation(Scenario scenario, CombatRules rules = {});
-    void move(std::uint32_t owner, std::span<const std::uint32_t> ids, Cell target);
-    void learn(std::uint32_t owner, std::uint32_t unit, std::size_t skill);
-    void cast(std::uint32_t owner, std::uint32_t unit, std::size_t skill, Cell target);
-    void step();
-    const Grid& grid() const { return scenario_.grid; }
-    const std::vector<Unit>& units() const { return scenario_.units; }
-    const CombatRules& combat_rules() const { return rules_; }
-    bool alive(const Unit& u) const { return rules_.health == 0 || u.combat.health > 0; }
-    unsigned tick_ms() const { return scenario_.tick_ms; }
-    std::uint64_t tick() const { return tick_; }
-private:
-    struct Order { std::uint32_t owner; std::vector<std::uint32_t> ids; Cell target; };
-    struct SkillOrder { std::uint32_t owner,unit; std::size_t skill; Cell target; bool learning; };
-    Scenario scenario_;
-    CombatRules rules_;
-    std::vector<SkillOrder> skill_orders_;
-    void process_skills();
-    std::vector<Order> pending_;
-    std::vector<std::uint32_t> occupied_;
-    std::uint64_t tick_{};
+bool contains_cell(const Grid &, Cell);
+bool passable(const Grid &, Cell);
+int cell_index(const Grid &, Cell);
+Scenario read_scenario(FILE *);
+Scenario clone_scenario(const Scenario &);
+void free_scenario(Scenario &);
+Array<Cell> route(const Grid &, Cell start, Cell goal);
+struct MoveOrder {
+    uint32_t owner;
+    Array<uint32_t> ids;
+    Cell target;
 };
-}
+struct SkillOrder {
+    uint32_t owner, unit;
+    size_t skill;
+    Cell target;
+    bool learning;
+};
+struct Simulation {
+    Scenario scenario;
+    CombatRules rules;
+    Array<MoveOrder> pending;
+    Array<SkillOrder> skill_orders;
+    Array<uint32_t> occupied;
+    uint64_t tick{};
+};
+Simulation create_simulation(Scenario &, CombatRules &);
+Simulation create_simulation(Scenario &);
+void free_simulation(Simulation &);
+void sim_move(Simulation &, uint32_t owner, const uint32_t *ids, size_t count, Cell);
+void sim_learn(Simulation &, uint32_t owner, uint32_t unit, size_t skill);
+void sim_cast(Simulation &, uint32_t owner, uint32_t unit, size_t skill, Cell target);
+void sim_step(Simulation &);
+inline const Grid &sim_grid(const Simulation &s) { return s.scenario.grid; }
+inline const Array<Unit> &sim_units(const Simulation &s) { return s.scenario.units; }
+inline const CombatRules &sim_rules(const Simulation &s) { return s.rules; }
+inline bool sim_alive(const Simulation &s, const Unit &u) { return !s.rules.health || u.combat.health > 0; }
+} // namespace rts

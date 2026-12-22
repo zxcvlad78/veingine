@@ -1,23 +1,12 @@
 #pragma once
 #include "simulation.hpp"
-#include <filesystem>
-#include <memory>
-#include <string_view>
-
 namespace rts {
-class LuaMods {
-public:
-    LuaMods();
-    ~LuaMods();
-    LuaMods(const LuaMods&)=delete;
-    LuaMods& operator=(const LuaMods&)=delete;
-    // Load explicitly selected source scripts; failed registration leaves content unchanged.
-    void load(const std::filesystem::path&,Scenario&,CombatRules&);
-    void load_source(std::string_view name,std::string_view source,Scenario&,CombatRules&);
-    // Invoke deterministic tick callbacks; validated commands enter the native sim.
-    void before_tick(Simulation&);
-private:
-    struct Impl;
-    std::unique_ptr<Impl> impl_;
+struct LuaVM;
+struct LuaMods {
+    Array<LuaVM *> scripts;
 };
-}
+void load_mod(LuaMods &, const char *path, Scenario &, CombatRules &);
+void load_mod_source(LuaMods &, const char *name, const char *text, size_t length, Scenario &, CombatRules &);
+void mods_before_tick(LuaMods &, Simulation &);
+void free_mods(LuaMods &);
+} // namespace rts

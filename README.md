@@ -42,3 +42,5 @@ Headless: `cmake -S . -B /tmp/rts-headless -G Ninja -DRTS_BUILD_CLIENT=OFF && cm
 GPU-замер: `./build/rts --benchmark 120` (время отправки рендера и завершения GPU, не FPS).
 
 LuaJIT modding: [MODDING.md](MODDING.md). Пример: `./build/rts --mod mods/ember_order.lua`. Для сборки необходим LuaJIT 2.1.
+
+Собственный C++ — процедурный стиль: структуры, свободные функции, явное освобождение памяти, ограниченные типизированные шаблоны без STL и объектных иерархий. Проверка `procedural_style` входит в CTest. Внешние библиотеки: LuaJIT, SDL3, OpenGL/GLEW, GLM.
