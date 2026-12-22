@@ -1,6 +1,6 @@
 #include "hud.hpp"
 #include <math.h>
-#include <veingine/render.hpp>
+#include <veingine/render2d.hpp>
 #include <veingine/sprite.hpp>
 namespace rts::client {
 using glm::vec2;

@@ -7,7 +7,8 @@ reenter it, destroy it, or throw C++ exceptions through Lua. Native Lua C API
 functions can use `script_native_context(state)` to read their registered
 pointer. Contexts must remain valid while a closure can be reached.
 
-- Set positive allocation, source-byte and instruction limits explicitly.
+- Set positive allocation and source-byte limits explicitly. Restricted policy
+  also requires a positive instruction limit; trusted policy requires zero.
   Set a bounded reference capacity if callbacks need persistent handles (zero disables them).
 - Register functions by their caller-supplied names and optional module.
   Existing names are not silently replaced.
@@ -41,7 +42,7 @@ pointer. Contexts must remain valid while a closure can be reached.
   commands (or destroy the failed VM). A failed call does not automatically
   roll back script state.
 - `script_call_refs` runs an explicit array of invocations in order, resets
-  the instruction budget for each, and reports the number that ran successfully
+  the instruction budget for each in restricted mode, and reports the number that ran successfully
   before the first failure. Calls after the failure never execute; successful
   earlier side effects are not reverted by the generic runtime.
 - For a flat native API table, register functions and publish scalar fields
@@ -54,9 +55,48 @@ pointer. Contexts must remain valid while a closure can be reached.
   object, not global variable names. Any native function that provides mutable
   data or mutates host state still represents an explicit trusted capability.
 
+## Policy selection
+
+The default `SCRIPT_RESTRICTED` is the appropriate mode for gameplay and
+mods that need limited capabilities. It requires a positive instruction limit
+and disables JIT so count hooks cannot be bypassed by compiled traces. Existing
+aggregate initializers with three or four fields remain restricted.
+
+Example explicit full-capability VM:
+
+```cpp
+ScriptLimits limits{memory_bytes, source_bytes, 0, reference_capacity, SCRIPT_TRUSTED};
+ScriptVm *vm = script_create(limits, error, error_capacity);
+```
+
+`SCRIPT_TRUSTED` enables LuaJIT compilation and opens its standard libraries,
+including OS, I/O, package loading, debug, coroutines, FFI through `require`,
+and script-controlled JIT options. The script can execute arbitrary code with
+the privileges of the engine process, including process exit, arbitrary file
+access and native code loading. Use only deliberately trusted local scripts.
+It is not a security or resource isolation mode. A nonzero
+`instructions_per_call` in trusted mode is rejected rather than ignored:
+JIT-compiled work cannot be reliably budgeted by interpreter count hooks.
+The engine does not install or remove hooks for trusted calls. Trusted scripts
+may manage their own hooks or JIT state, and may deliberately loop forever.
+They are not suitable for deterministic lockstep without a separate contract.
+
+Both modes use protected Lua C API calls for Lua errors, cap tracked Lua
+allocations plus native reference metadata, limit source bytes passed to
+`script_load`, and retain explicit callback reference limits. Trusted FFI,
+native libraries, JIT machine code allocation and other external process work
+are not necessarily accounted for by the Lua allocator, and may circumvent
+all resource limits. A loaded trusted script also has its own dynamic loaders,
+so direct host source limits are not transitive. Protected calls do not catch
+native crashes, process exits, infinite loops or arbitrary foreign code.
+Trusted mode does not promise read-only module sealing (debug/FFI could bypass
+it), and `script_seal_module` rejects trusted VMs. The generic native reference
+capture helper accepts callbacks executing on the owner state's stack, not
+independent Lua coroutine states.
+
 ## Restricted policy
 
-This implementation intentionally provides a restricted VM, not an unrestricted
+This policy intentionally provides a restricted VM, not an unrestricted
 LuaJIT shell. A narrow allowlist of base functions and the string/table/math
 libraries is available, excluding dynamic code loading, bytecode, OS/file
 access, FFI, package/require, debug, coroutines, metatable/environment access,
@@ -79,11 +119,26 @@ wall-clock/environment-dependent results to lockstep simulation.
 From repository root:
 
 ```sh
-c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -Iengine/include \
-  $(pkg-config --cflags luajit) engine/src/script.cpp engine/tests/script_test.cpp \
+c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -Iengine/modules/script/include \
+  $(pkg-config --cflags luajit) engine/modules/script/src/script.cpp engine/modules/script/tests/script_test.cpp \
   $(pkg-config --libs luajit) -o /tmp/veingine_script_test
 timeout 15 /tmp/veingine_script_test
 ```
 
 LuaJIT C API: https://luajit.org/ext_c_api.html ; Lua 5.1 API:
 https://www.lua.org/manual/5.1/manual.html .
+
+### Callback boundary benchmark
+
+```sh
+c++ -O2 -std=c++20 -Wall -Wextra -Wpedantic -Werror -Iengine/modules/script/include \
+  $(pkg-config --cflags luajit) engine/modules/script/src/script.cpp engine/modules/script/tests/script_test.cpp \
+  $(pkg-config --libs luajit) -o /tmp/veingine_script_test
+timeout 15 /tmp/veingine_script_test --benchmark
+```
+
+Both modes invoke the same pinned closure 100,000 times after 10,000 warm-up
+calls. Every call protects the Lua frame, marshals one integer argument and one
+result, runs a 16-iteration arithmetic loop, and contributes to a verified
+checksum. The reported duration is this specific single-threaded callback
+workload, including C API overhead, not a game-frame or general Lua speed claim.

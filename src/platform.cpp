@@ -3,7 +3,7 @@ namespace rts::client {
 void destroy_platform(Platform &p) { veingine::window_close(&p); }
 Platform create_platform(const ClientConfig &s, bool hidden) {
     Platform p{};
-    veingine::RenderError e{};
+    veingine::WindowError e{};
     veingine::WindowDesc desc{s.window_title, s.width, s.height, 3, 3, hidden ? 0 : s.vsync, hidden, true};
     if (!veingine::window_open(&p, desc, &e))
         fail("%s", e.message);

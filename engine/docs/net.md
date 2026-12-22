@@ -98,7 +98,52 @@ state sync remains a separate future layer.
 
 Use the engine build to integrate, or run the standalone regression:
 ```sh
-c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -O2 -Iengine/include \
-  engine/src/net.cpp engine/tests/net_test.cpp -o /tmp/veingine_net_test
+c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -O2 -Iengine/modules/net/include \
+  engine/modules/net/src/net.cpp engine/modules/net/tests/net_test.cpp -o /tmp/veingine_net_test
 /tmp/veingine_net_test
+```
+
+## Minimal two-client example
+
+The application owns serialization: here it defines a 32-bit unsigned integer
+payload using explicit network byte order. The engine does not interpret it.
+This example runs a server and two clients in one process on loopback. A
+production application drives the same calls from its own event loop.
+
+The complete compilable example is [session_demo.cpp](../modules/session/examples/session_demo.cpp).
+Run `veingine_session_demo` from the module build (also registered as a CTest).
+
+
+The example's tiny bounded messages fit its configured TX capacity; real
+applications must treat `net_backpressure` as retryable and preserve application
+messages until accepted. TCP retransmission is performed by the operating system,
+and TCP's ordered byte stream does not imply application acknowledgement.
+UDP datagrams are not made reliable by the TCP transport. The regression's
+controlled UDP omission, duplication and reordering are injected by the test
+sender; they demonstrate that no automatic application-level recovery occurs,
+not real network loss simulation.
+
+Latency diagnostics report nearest-rank p50/p95/p99/max from 256 loopback
+round trips after 32 warmups, with a 4-byte request and identical response.
+The samples measure a same-process ping/pong (including API calls, framing,
+polling and scheduling), not WAN latency or throughput. There are no performance
+threshold assertions. The test suite also sends 64 ordered variable-length frames
+with adversarial fragmentation, saturates a slow session while another peer
+completes 32 ordered round trips, and checks deterministic close timeout with a
+caller-controlled clock. Wrapped TX ring segments are sent together via
+`sendmsg` scatter/gather, avoiding extra tiny TCP writes and delayed ACK stalls.
+
+
+## Independent modules
+`veingine::net` owns endpoints, nonblocking sockets, TCP/UDP and bounded frames.
+`veingine::session` depends only on net and owns versioned connections, peer IDs,
+routing and shutdown. Build and test each independently:
+
+```sh
+cmake -S engine/modules/net -B /tmp/vein-net -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/vein-net -j2
+ctest --test-dir /tmp/vein-net --output-on-failure
+cmake -S engine/modules/session -B /tmp/vein-session -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/vein-session -j2
+ctest --test-dir /tmp/vein-session --output-on-failure
 ```

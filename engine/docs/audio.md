@@ -29,6 +29,31 @@ Linear resampling is a basic, predictable quality/performance tradeoff; downsamp
 
 ## Regression test
 
-`c++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror -Iengine/include engine/src/audio.cpp engine/tests/audio_test.cpp $(pkg-config --cflags --libs sdl3) -o /tmp/veingine-audio-test && /tmp/veingine-audio-test`
+`c++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror -Iengine/modules/audio/include engine/modules/audio/src/audio.cpp engine/modules/audio/tests/audio_test.cpp $(pkg-config --cflags --libs sdl3) -o /tmp/veingine-audio-test && /tmp/veingine-audio-test`
 
 The regression checks source ownership, invalid samples, memory/slot budgets, silence, interpolation per frame and across loop boundaries, independent stereo mixing, pan, gain, clipping, stale handles, unloading active voices, WAV decoding, listener orientation/position changes, attenuation, stereo point-source conversion, master/bus gain and routing, device enumeration/selection, and SDL device lifecycle. It forces SDL's dummy driver so the test cannot produce audible sound. Dummy driver callback operation proves end-to-end software submission; real device playback and latency have not been tested.
+
+## Standalone example and performance
+
+Build from repository root (one compiler process):
+
+```sh
+c++ -std=c++20 -O3 -Wall -Wextra -Wpedantic -Werror -Iengine/modules/audio/include engine/modules/audio/src/audio.cpp engine/modules/audio/examples/audio_demo.cpp $(pkg-config --cflags --libs sdl3) -o /tmp/veingine-audio-demo
+/tmp/veingine-audio-demo --dummy --list
+/tmp/veingine-audio-demo --dummy --play --device 0 --master 0.3 --bus 0.7 --milliseconds 300
+/tmp/veingine-audio-demo --benchmark
+```
+
+The example synthesizes short integral-period harmonic PCM tones, uses two independent buses and moves a point source from left to right. These tones are original diagnostic signals, not production sound assets. `--wav PATH` substitutes a supplied WAV for the moving source. `--list` does not open a device; `--play` explicitly starts playback, and `--dummy` keeps it silent. To hear it on actual speakers, a user can intentionally invoke `--play` without `--dummy`. `--device INDEX` selects the currently enumerated output by index (omitting it uses SDL default). No real speaker playback was triggered during verification.
+
+Benchmark: 48 kHz stereo output, 256-frame blocks (5.333 ms playback duration), 3 resident mono/stereo assets at 32 / 44.1 / 48 kHz, looping 16 / 64 / 128 voices with a mix of positional and ordinary routes. All clip and voice creation is outside the timing; each block is consumed with a nonzero checksum. Timing uses 64 warmup blocks and 512 measured blocks, sorted offline for p50 and p95. This measures the CPU-only mixing path and does not include device I/O, SDL conversion, rendering, game simulation, or frame scheduling. The mixer itself has no allocation calls on the timed path; this is not a claim about SDL's internal stream allocations.
+
+Recorded on the Arch desktop, release `-O3`, pinned CPU 2 (`taskset -c 2 /tmp/veingine-audio-demo --benchmark`):
+
+| Active voices | p50 | p95 | p95 share of block budget |
+|---:|---:|---:|---:|
+| 16 | 15.319 µs | 22.011 µs | 0.41% |
+| 64 | 57.791 µs | 59.626 µs | 1.12% |
+| 128 | 113.982 µs | 122.558 µs | 2.30% |
+
+These are one-run measurements, not hard latency limits. Dummy playback produced 9 additional callbacks and 9,216 frames in a 200 ms observation window at the 48 kHz source rate; 300 ms dummy example run submitted 15,360 frames over 15 callbacks with zero submission failures. The tests additionally check downsampling, fractional rate and chunk-boundary continuity, large loop-step wrapping, exact clip budget and voice capacity. Optimized and ASan/UBSan/leak test runs passed. Real-device buffer timing remains unverified.

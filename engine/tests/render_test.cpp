@@ -1,5 +1,7 @@
+#include "veingine/material.hpp"
 #include "veingine/platform.hpp"
-#include "veingine/render.hpp"
+#include "veingine/render2d.hpp"
+#include "veingine/render3d.hpp"
 #include "veingine/sprite.hpp"
 #include <GL/glew.h>
 #include <stdio.h>
@@ -15,7 +17,11 @@ using namespace veingine;
 int main() {
     RenderError err{};
     Window w{};
-    CHECK(window_open(&w, {"Veingine GPU test", 128, 96, 3, 3, 0, true, false}, &err));
+    WindowError window_error{};
+    if (!window_open(&w, {"Veingine GPU test", 128, 96, 3, 3, 0, true, false}, &window_error)) {
+        fprintf(stderr, "%s\n", window_error.message);
+        return 1;
+    }
     RenderTarget target{};
     CHECK(target_create(&target, 64, 64, true, true, TextureFilter::nearest, &err));
     target_bind(&target);
@@ -41,8 +47,8 @@ in vec3 tint;out vec4 fragment;void main(){fragment=vec4(tint,1.0);})";
     const uint32_t indices[] = {0, 1, 2}, bad[] = {0, 1, 3};
     Mesh3D mesh{};
     CHECK(mesh_create(&mesh, &err));
-    CHECK(!mesh_upload(&mesh, vertices, 3, 2, bad, 3, MeshUsage::immutable, &err));
-    CHECK(mesh_upload(&mesh, vertices, 3, 2, indices, 3, MeshUsage::immutable, &err));
+    CHECK(!mesh_upload(&mesh, vertices, 3, 2, bad, 3, BufferUsage::immutable, &err));
+    CHECK(mesh_upload(&mesh, vertices, 3, 2, indices, 3, BufferUsage::immutable, &err));
     CHECK(!mesh_select_frames(&mesh, 2, 0, &err));
     CHECK(mesh_select_frames(&mesh, 0, 1, &err));
     glUseProgram(program);
@@ -64,8 +70,8 @@ in vec3 tint;out vec4 fragment;void main(){fragment=vec4(tint,1.0);})";
     glUniform1i(glGetUniformLocation(program, "instanced"), 1);
     const Instance3D transforms[] = {{{.25f, 0, 0, 0, 0, .25f, 0, 0, 0, 0, 1, 0, -.5f, 0, 0, 1}},
                                      {{.25f, 0, 0, 0, 0, .25f, 0, 0, 0, 0, 1, 0, .5f, 0, 0, 1}}};
-    CHECK(mesh_upload_instances(&mesh, transforms, 2, MeshUsage::immutable, &err));
-    CHECK(!mesh_upload_instances(&mesh, nullptr, 2, MeshUsage::stream, &err));
+    CHECK(mesh_upload_instances(&mesh, transforms, 2, BufferUsage::immutable, &err));
+    CHECK(!mesh_upload_instances(&mesh, nullptr, 2, BufferUsage::stream, &err));
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     mesh_draw_instances(mesh, Primitive::triangles);
     CHECK(read_rgba({16, 32, 1, 1}, pixel, 4, &err));
@@ -75,18 +81,55 @@ in vec3 tint;out vec4 fragment;void main(){fragment=vec4(tint,1.0);})";
     CHECK(read_rgba({32, 32, 1, 1}, pixel, 4, &err));
     CHECK(pixel[2] < 5);
     // Switch to non-indexed mesh without recreating instance geometry.
-    CHECK(mesh_upload(&mesh, vertices, 3, 1, nullptr, 0, MeshUsage::stream, &err));
+    CHECK(mesh_upload(&mesh, vertices, 3, 1, nullptr, 0, BufferUsage::stream, &err));
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     mesh_draw_instances(mesh, Primitive::triangles);
     CHECK(read_rgba({16, 32, 1, 1}, pixel, 4, &err));
     CHECK(pixel[2] > 200);
     CHECK(read_rgba({48, 32, 1, 1}, pixel, 4, &err));
     CHECK(pixel[2] > 200);
-    CHECK(mesh_upload_instances(&mesh, nullptr, 0, MeshUsage::stream, &err));
+    CHECK(mesh_upload_instances(&mesh, nullptr, 0, BufferUsage::stream, &err));
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     mesh_draw_instances(mesh, Primitive::triangles);
     CHECK(read_rgba({16, 32, 1, 1}, pixel, 4, &err));
     CHECK(pixel[2] < 5);
+    // A real depth pass followed by textured directional lighting and shadows.
+    RenderTarget depth{};
+    CHECK(target_create(&depth, 64, 64, false, true, TextureFilter::nearest, &err));
+    target_bind(&depth);
+    glEnable(GL_DEPTH_TEST);
+    glClear(GL_DEPTH_BUFFER_BIT);
+    glUseProgram(program);
+    glUniform1i(glGetUniformLocation(program, "instanced"), 0);
+    mesh_draw(mesh, Primitive::triangles);
+    target_bind(&target);
+    const TexturedVertex3D surface[] = {{{{-.9f, -.9f, .2f}, {1, 1, 1}, {0, 0, 1}}, {0, 0}},
+                                        {{{.9f, -.9f, .2f}, {1, 1, 1}, {0, 0, 1}}, {1, 0}},
+                                        {{{0, .9f, .2f}, {1, 1, 1}, {0, 0, 1}}, {.5f, 1}}};
+    CHECK(mesh_upload_textured(&mesh, surface, 3, 1, indices, 3, BufferUsage::immutable, &err));
+    LitProgram lit{};
+    CHECK(lit_program_create(&lit, &err));
+    const unsigned char color_bytes[] = {128, 64, 32, 255};
+    Texture surface_texture{};
+    CHECK(texture_create(&surface_texture, 1, 1, TextureFormat::rgba8, TextureFilter::nearest, color_bytes,
+                         &err));
+    const float identity[] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    const Material3D mat{&surface_texture, {1, 1, 1, 1}};
+    const DirectionalLight light{{0, 0, 1}, {.75f, .75f, .75f}, {.25f, .25f, .25f}};
+    DirectionalShadow shadows{&depth, {}, .001f};
+    for (unsigned i = 0; i < 16; ++i)
+        shadows.view_projection[i] = identity[i];
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    CHECK(lit_draw(lit, mesh, mat, light, nullptr, identity, identity, 0, false, &err));
+    CHECK(read_rgba({32, 32, 1, 1}, pixel, 4, &err));
+    CHECK(pixel[0] == 128 && pixel[1] == 64 && pixel[2] == 32);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    CHECK(lit_draw(lit, mesh, mat, light, &shadows, identity, identity, 0, false, &err));
+    CHECK(read_rgba({32, 32, 1, 1}, pixel, 4, &err));
+    CHECK(pixel[0] == 32 && pixel[1] == 16 && pixel[2] == 8);
+    lit_program_destroy(&lit);
+    texture_destroy(&surface_texture);
+    target_destroy(&depth);
     // Generic 2D UV layout and alpha blending into the same actual framebuffer.
     const char *vs2 = R"(#version 330 core
 layout(location=0) in vec2 point;layout(location=1) in vec2 texcoord;layout(location=2) in vec4 color;

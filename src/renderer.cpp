@@ -3,7 +3,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <math.h>
-#include <veingine/render.hpp>
+#include <veingine/render3d.hpp>
 #include <veingine/visibility.hpp>
 namespace rts::client {
 using glm::mat4;
@@ -137,7 +137,7 @@ static void load_mesh(Mesh &m, const Vertices &v, GLenum mode, unsigned frames =
     veingine::RenderError e{};
     if (!veingine::mesh_upload(
             &m.gpu, v.data, v.size / frames, frames, nullptr, 0,
-            mode == GL_STATIC_DRAW ? veingine::MeshUsage::immutable : veingine::MeshUsage::stream, &e))
+            mode == GL_STATIC_DRAW ? veingine::BufferUsage::immutable : veingine::BufferUsage::stream, &e))
         fail("%s", e.message);
 }
 static void mesh_file(Mesh &m, const char *path) {
@@ -429,7 +429,7 @@ Renderer *create_renderer(const char *root, const char *map, const Grid &g, cons
                     }
                     veingine::RenderError error{};
                     if (!veingine::mesh_upload_instances(&model.mesh->gpu, instances.data, instances.size,
-                                                         veingine::MeshUsage::immutable, &error))
+                                                         veingine::BufferUsage::immutable, &error))
                         fail("%s", error.message);
                 }
             } catch (...) {

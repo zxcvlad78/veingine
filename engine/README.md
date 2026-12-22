@@ -2,21 +2,41 @@
 
 Standalone procedural C++20 game-engine library. No game-specific IDs, assets, STL containers or object hierarchy.
 
+## Modules
+
+Each directory in `modules/` is an independently configurable CMake project with its own public headers, implementation and tests. The aggregate target `veingine::veingine` only composes modules.
+
+| Module / CMake target | Responsibility | Dependencies |
+|---|---|---|
+| platform / veingine::platform | SDL3 window and GL context | SDL3, OpenGL, GLEW |
+| graphics / veingine::graphics | GLSL, GPU texture and render targets, buffer helpers/readback | OpenGL, GLEW |
+| renderer2d / veingine::renderer2d | sprite layout, camera, batching, blend/clip | graphics |
+| renderer3d / veingine::renderer3d | mesh/UV, instancing, visibility, directional material/shadows | graphics |
+| audio / veingine::audio | bounded audio mixer, spatial sources and device playback | SDL3 |
+| script / veingine::script | LuaJIT VM, protected calls and references | LuaJIT |
+| net / veingine::net | nonblocking socket and bounded frame transport | POSIX sockets |
+| session / veingine::session | version handshake, peer lifecycle, routing and controls | net |
+
+Public headers live in each module's `include/veingine/`. Native client code links only the module(s) it uses. No dependencies from engine modules to RTS.
+
 ## Build and tests
 
 ```sh
 cmake -S engine -B /tmp/veingine-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DVEINGINE_GPU_TESTS=ON
 cmake --build /tmp/veingine-build -j4
 ctest --test-dir /tmp/veingine-build --output-on-failure
+
+# Independently configure one project (only its dependencies are built)
+cmake -S engine/modules/renderer2d -B /tmp/vein-2d -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/vein-2d -j2
+ctest --test-dir /tmp/vein-2d --output-on-failure
 ```
 
-The GPU test needs a working display/GL context. A headless network/script/audio-test build can disable rendering with `-DVEINGINE_RENDER=OFF`; the audio module can be disabled with `-DVEINGINE_AUDIO=OFF`.
+GPU tests need a display/GL context. A headless network/script/audio-test aggregate build can disable rendering with `-DVEINGINE_RENDER=OFF`; audio can be disabled with `-DVEINGINE_AUDIO=OFF`.
+Current tested platform: Arch Linux x86_64, SDL3, OpenGL 3.3, GLEW, LuaJIT.
 
-Embed via `add_subdirectory(engine)` and link `veingine::veingine` (or veingine_render, veingine_audio, veingine_net, veingine_script separately). Public API is in include/veingine/. Current tested platform: Arch Linux x86_64, SDL3, OpenGL 3.3, GLEW, LuaJIT.
+- [Audio](docs/audio.md): offline PCM/WAV, spatial mixer, device API, benchmark/example.
+- [Network](docs/net.md): TCP/UDP, framing, sessions, routing, latency and two-client example.
+- [Script](docs/script.md): restricted default and explicit trusted LuaJIT, native modules and callback handles.
 
-- render.hpp: GPU mesh/frame interpolation inputs, textures, shaders, 2D dynamic batch, color/depth targets, readback; platform.hpp: SDL window/context.
-- [Audio](docs/audio.md): bounded stereo PCM/WAV mixer, voice handles, SDL3 stream.
-- [Network](docs/net.md): nonblocking TCP/UDP and bounded reliable TCP frame transport.
-- [Script](docs/script.md): independent restricted LuaJIT state and protected registration/calls.
-
-The RTS client uses the engine platform, 2D HUD batch, 3D mesh, shadow targets, program linking and generic Lua VM. Audio and network modules have independent verified examples/tests; full interactive client integration and additional rendering/network features are tracked in VEINGINE_ROADMAP.md. This is the first functional foundation, not a fully stabilized release.
+The RTS client uses the engine platform, 2D HUD batch, 3D mesh, shadow targets, program linking and generic Lua VM. See VEINGINE_ROADMAP.md at repository root for outstanding client integration and stabilization criteria. No claim of release readiness before all tests and acceptance criteria pass.
