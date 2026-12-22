@@ -43,7 +43,79 @@ static void wav_test(AudioMixer* mixer) {
     CHECK(!audio_load_wav(mixer, path).generation);
 }
 
+static void spatial_bus_test() {
+    CHECK(!audio_create({48000, 2, 4, 64, 128, 0}));
+    AudioMixer* mixer = audio_create({48000, 2, 4, 64, 128, 3});
+    CHECK(mixer);
+    const float mono[]{1};
+    const float stereo[]{0.6f, 0.2f};
+    const AudioClipId clip = audio_load_pcm(mixer, mono, 1, 1, 48000);
+    const AudioClipId clip2 = audio_load_pcm(mixer, stereo, 1, 2, 48000);
+    CHECK(clip.generation && clip2.generation);
+    CHECK(!audio_play_on_bus(mixer, clip, {1,0,true}, 3).generation);
+    CHECK(!audio_set_bus_gain(mixer, 3, 0.5f));
+    CHECK(!audio_set_master_gain(mixer, NAN));
+    CHECK(!audio_set_listener(mixer, {{0,0,0}, {0,0,0}}));
+    CHECK(!audio_play_spatial(mixer, clip, {1,0,true}, 1, {{2,0,0},1,1}).generation);
+    CHECK(!audio_play_spatial(mixer, clip, {1,0,true}, 1, {{NAN,0,0},1,5}).generation);
+    AudioVoiceId voice = audio_play_spatial(mixer, clip, {1,0,true}, 1, {{2,0,0},1,5});
+    CHECK(voice.generation);
+    float out[2];
+    CHECK(audio_mix(mixer, out, 1));
+    CHECK(near(out[0],0) && near(out[1],0.375f));
+    CHECK(audio_set_bus_gain(mixer, 1, 0.5f));
+    CHECK(audio_set_master_gain(mixer, 0.5f));
+    CHECK(audio_mix(mixer, out, 1));
+    CHECK(near(out[0],0) && near(out[1],0.09375f));
+    CHECK(audio_set_listener(mixer, {{0,0,0},{-2,0,0}})); // nonunit right accepted
+    CHECK(audio_mix(mixer, out, 1));
+    CHECK(near(out[0],0.09375f) && near(out[1],0));
+    CHECK(audio_set_listener(mixer, {{2,0,0},{1,0,0}})); // coincident source
+    CHECK(audio_mix(mixer, out, 1));
+    CHECK(near(out[0],0.25f) && near(out[1],0.25f));
+    CHECK(audio_set_voice_spatial(mixer, voice, {{7,0,0},1,5})); // exact range limit
+    CHECK(audio_mix(mixer, out, 1));
+    CHECK(out[0] == 0 && out[1] == 0);
+    CHECK(audio_is_playing(mixer, voice));
+    CHECK(audio_set_voice_bus(mixer, voice, 2));
+    CHECK(audio_set_voice_spatial(mixer, voice, {{2,0,1},1,5}));
+    CHECK(audio_mix(mixer, out, 1));
+    CHECK(near(out[0],0.5f) && near(out[1],0.5f));
+    CHECK(audio_set_voice_spatial(mixer, voice, {{2,0,-1},1,5})); // rear center
+    CHECK(audio_set_voice(mixer, voice, 1, -0.5f));
+    CHECK(audio_mix(mixer, out, 1));
+    CHECK(near(out[0],0.5f) && near(out[1],0.25f));
+    CHECK(audio_clear_voice_spatial(mixer, voice));
+    CHECK(audio_mix(mixer, out, 1));
+    CHECK(near(out[0],0.5f) && near(out[1],0.25f));
+    CHECK(audio_stop(mixer, voice));
+    CHECK(!audio_set_voice_spatial(mixer, voice, {{0,0,0},1,5}));
+    CHECK(!audio_set_voice_bus(mixer, voice, 0));
+    CHECK(!audio_clear_voice_spatial(mixer, voice));
+    const AudioVoiceId point = audio_play_spatial(mixer, clip2, {1,0,true}, 0, {{3,0,0},1,5});
+    CHECK(point.generation);
+    CHECK(audio_mix(mixer, out, 1));
+    CHECK(near(out[0],0) && near(out[1],0.2f)); // spatial stereo downmix
+    CHECK(audio_clear_voice_spatial(mixer, point));
+    CHECK(audio_mix(mixer, out, 1));
+    CHECK(near(out[0],0.3f) && near(out[1],0.1f)); // original stereo restored
+    CHECK(audio_stop(mixer, point));
+    CHECK(audio_set_bus_gain(mixer, 1, 0));
+    const AudioVoiceId muted = audio_play_on_bus(mixer, clip, {1,0,false}, 1);
+    CHECK(muted.generation);
+    CHECK(audio_mix(mixer, out, 1));
+    CHECK(out[0] == 0 && out[1] == 0 && !audio_is_playing(mixer, muted));
+    // Master gain is applied before saturation, not after it.
+    CHECK(audio_set_master_gain(mixer, 0.25f));
+    CHECK(audio_play_on_bus(mixer, clip, {1,0,true}, 0).generation);
+    CHECK(audio_play_on_bus(mixer, clip, {1,0,true}, 2).generation);
+    CHECK(audio_mix(mixer, out, 1));
+    CHECK(near(out[0],0.5f) && near(out[1],0.5f));
+    audio_destroy(mixer);
+}
+
 int main() {
+    spatial_bus_test();
     CHECK(!audio_create({0,1,1,1,1}));
     AudioMixer* mixer = audio_create({48000, 2, 2, 64, 64});
     CHECK(mixer);
@@ -101,12 +173,27 @@ int main() {
     wav_test(mixer);
     // Device test explicitly uses dummy SDL backend so no user audio is played.
     CHECK(SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy"));
+    size_t devices_count = 0;
+    CHECK(audio_list_devices(mixer, nullptr, 0, &devices_count) && devices_count > 0);
+    uint32_t device_id = 0;
+    CHECK(audio_list_devices(mixer, &device_id, 1, &devices_count) && device_id != 0);
+    size_t name_bytes = 0;
+    CHECK(audio_device_name(mixer, device_id, nullptr, 0, &name_bytes) && name_bytes > 1);
+    auto* name = static_cast<char*>(malloc(name_bytes));
+    CHECK(name);
+    CHECK(!audio_device_name(mixer, device_id, name, 1, &name_bytes));
+    CHECK(audio_device_name(mixer, device_id, name, name_bytes, &name_bytes));
+    CHECK(name[0] && name[name_bytes-1] == 0);
+    printf("Audio dummy device: %s (%u)\n", name, device_id);
+    free(name);
     const float tone[]{0.1f, 0.2f};
     const auto device_clip = audio_load_pcm(mixer, tone, 2, 1, 48000);
     CHECK(device_clip.generation);
     const auto device_voice = audio_play(mixer, device_clip, {1,0,true});
     CHECK(device_voice.generation);
-    CHECK(audio_open_device(mixer));
+    CHECK(!audio_open_device(mixer, SDL_AUDIO_DEVICE_DEFAULT_RECORDING));
+    CHECK(!audio_device_name(mixer, SDL_AUDIO_DEVICE_DEFAULT_RECORDING, nullptr, 0, &name_bytes));
+    CHECK(audio_open_device(mixer, device_id));
     CHECK(!audio_mix(mixer, out, 1));
     AudioBackendStats stats{};
     const Uint64 until = SDL_GetTicks() + 2000;
@@ -116,6 +203,10 @@ int main() {
     } while (stats.frames_submitted == 0 && SDL_GetTicks() < until);
     CHECK(stats.callbacks > 0 && stats.frames_submitted > 0 && stats.submit_failures == 0);
     CHECK(audio_set_voice(mixer, device_voice, 0.3f, -0.2f));
+    CHECK(audio_set_master_gain(mixer, 0.5f));
+    CHECK(audio_set_voice_spatial(mixer, device_voice, {{0,0,2},1,5}));
+    CHECK(audio_set_listener(mixer, {{4,0,0},{0,0,1}}));
+    CHECK(audio_set_bus_gain(mixer, 0, 0.2f));
     CHECK(audio_unload(mixer, device_clip));
     CHECK(!audio_is_playing(mixer, device_voice));
     audio_close_device(mixer);

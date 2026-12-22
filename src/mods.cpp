@@ -8,6 +8,7 @@ extern "C" {
 namespace rts {
 static constexpr size_t memory_limit = 16 * 1024 * 1024, source_limit = 1024 * 1024, command_limit = 4096;
 static constexpr int instruction_limit = 200000;
+static constexpr uint32_t callback_limit = 16;
 enum class Op { move, learn, cast };
 struct Command {
     Op op;
@@ -20,7 +21,7 @@ struct LuaVM {
     Scenario *scenario{};
     CombatRules *rules{};
     const Simulation *world{};
-    Array<int> callbacks;
+    Array<veingine::ScriptRef> callbacks;
     Array<Command> commands;
     char name[256]{};
 };
@@ -221,10 +222,12 @@ static int lua_tile(LuaVM &vm, lua_State *l) {
     return 0;
 }
 static int lua_on_tick(LuaVM &vm, lua_State *l) {
-    if (!vm.scenario || lua_type(l, 1) != LUA_TFUNCTION || vm.callbacks.size >= 16)
+    if (!vm.scenario || lua_type(l, 1) != LUA_TFUNCTION || vm.callbacks.size >= callback_limit)
         fail("invalid tick callback");
-    lua_pushvalue(l, 1);
-    push(vm.callbacks, luaL_ref(l, LUA_REGISTRYINDEX));
+    veingine::ScriptRef ref{};
+    if (veingine::script_capture_ref(l, 1, &ref) != veingine::SCRIPT_OK)
+        fail("cannot capture tick callback");
+    push(vm.callbacks, ref);
     return 0;
 }
 static int lua_units(LuaVM &vm, lua_State *l) {
@@ -302,8 +305,8 @@ static void set_api_version(lua_State *l, void *) {
 static void setup(LuaVM &vm, const char *name) {
     copy_string(vm.name, sizeof(vm.name), name);
     char error[512]{};
-    vm.backend =
-        veingine::script_create({memory_limit, source_limit, instruction_limit}, error, sizeof(error));
+    vm.backend = veingine::script_create({memory_limit, source_limit, instruction_limit, callback_limit},
+                                         error, sizeof(error));
     if (!vm.backend)
         fail("%s: %s", vm.name, error);
     add(vm, "status", dispatch<lua_status>);
@@ -320,6 +323,8 @@ static void setup(LuaVM &vm, const char *name) {
     if (veingine::script_protect(vm.backend, set_api_version, nullptr, error, sizeof(error)) !=
         veingine::SCRIPT_OK)
         fail("%s: %s", vm.name, error);
+    if (veingine::script_seal_module(vm.backend, "rts", error, sizeof(error)) != veingine::SCRIPT_OK)
+        fail("%s: %s", vm.name, error);
 }
 static void destroy(LuaVM *vm) {
     if (!vm)
@@ -329,15 +334,9 @@ static void destroy(LuaVM *vm) {
     release(vm->commands);
     free(vm);
 }
-struct TickCall {
-    int ref;
-    uint64_t tick;
-};
-static void call_tick(lua_State *l, void *opaque) {
-    auto *context = static_cast<TickCall *>(opaque);
-    lua_rawgeti(l, LUA_REGISTRYINDEX, context->ref);
-    lua_pushnumber(l, static_cast<lua_Number>(context->tick));
-    lua_call(l, 1, 0);
+static int tick_arguments(lua_State *l, void *opaque) {
+    lua_pushnumber(l, static_cast<lua_Number>(*static_cast<const uint64_t *>(opaque)));
+    return 1;
 }
 void load_mod_source(LuaMods &mods, const char *name, const char *text, size_t length, Scenario &s,
                      CombatRules &r) {
@@ -402,10 +401,10 @@ void mods_before_tick(LuaMods &mods, Simulation &world) {
         clear(vm->commands);
         try {
             for (auto ref : vm->callbacks) {
-                TickCall context{ref, world.tick};
+                uint64_t tick = world.tick;
                 char error[512]{};
-                if (veingine::script_protect(vm->backend, call_tick, &context, error, sizeof(error)) !=
-                    veingine::SCRIPT_OK)
+                if (veingine::script_call_ref(vm->backend, ref, tick_arguments, 0, nullptr, &tick, error,
+                                              sizeof(error)) != veingine::SCRIPT_OK)
                     fail("%s: %s", vm->name, error);
             }
         } catch (...) {

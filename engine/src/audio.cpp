@@ -13,19 +13,24 @@ struct AudioClip {
     uint32_t frames, channels, rate, generation;
 };
 struct AudioVoice {
-    uint32_t clip, generation;
+    uint32_t clip, generation, bus;
     double position, step;
-    float left, right;
-    bool active, loop;
+    float volume, pan, left, right;
+    AudioSpatial source;
+    bool active, loop, spatial;
 };
 struct AudioMixer {
     AudioConfig config;
     AudioClip* clips;
     AudioVoice* voices;
     float* scratch;
+    float* bus_gains;
+    float master_gain;
+    AudioListener listener;
     size_t pcm_bytes;
     SDL_AudioStream* stream;
     AudioBackendStats stats;
+    bool audio_initialized;
 };
 
 static constexpr size_t stereo_frame_bytes = 2 * sizeof(float);
@@ -35,7 +40,8 @@ static bool config_valid(const AudioConfig& c) {
            c.max_clips > 0 && c.max_voices > 0 && c.scratch_frames > 0 &&
            c.scratch_frames <= INT_MAX / stereo_frame_bytes && c.max_pcm_bytes > 0 &&
            c.max_clips <= SIZE_MAX / sizeof(AudioClip) &&
-           c.max_voices <= SIZE_MAX / sizeof(AudioVoice);
+           c.max_voices <= SIZE_MAX / sizeof(AudioVoice) &&
+           c.max_buses > 0 && c.max_buses <= SIZE_MAX / sizeof(float);
 }
 
 static bool lock(AudioMixer* m) {
@@ -57,10 +63,14 @@ AudioMixer* audio_create(const AudioConfig& config) {
     m->clips = static_cast<AudioClip*>(calloc(config.max_clips, sizeof(AudioClip)));
     m->voices = static_cast<AudioVoice*>(calloc(config.max_voices, sizeof(AudioVoice)));
     m->scratch = static_cast<float*>(malloc(config.scratch_frames * stereo_frame_bytes));
-    if (!m->clips || !m->voices || !m->scratch) {
+    m->bus_gains = static_cast<float*>(malloc(config.max_buses * sizeof(float)));
+    if (!m->clips || !m->voices || !m->scratch || !m->bus_gains) {
         audio_destroy(m);
         return nullptr;
     }
+    m->master_gain = 1.0f;
+    m->listener = {{0, 0, 0}, {1, 0, 0}};
+    for (uint32_t i = 0; i < config.max_buses; ++i) m->bus_gains[i] = 1.0f;
     for (uint32_t i = 0; i < config.max_clips; ++i) m->clips[i].generation = 1;
     for (uint32_t i = 0; i < config.max_voices; ++i) m->voices[i].generation = 1;
     return m;
@@ -69,10 +79,12 @@ AudioMixer* audio_create(const AudioConfig& config) {
 void audio_destroy(AudioMixer* m) {
     if (!m) return;
     audio_close_device(m);
+    if (m->audio_initialized) SDL_QuitSubSystem(SDL_INIT_AUDIO);
     if (m->clips) for (uint32_t i = 0; i < m->config.max_clips; ++i) free(m->clips[i].samples);
     free(m->clips);
     free(m->voices);
     free(m->scratch);
+    free(m->bus_gains);
     free(m);
 }
 
@@ -158,29 +170,131 @@ bool audio_unload(AudioMixer* m, AudioClipId id) {
     return true;
 }
 
-static bool valid_gain(float volume, float pan) {
-    return isfinite(volume) && isfinite(pan) && volume >= 0.0f && volume <= 1.0f && fabsf(pan) <= 1.0f;
+static bool valid_level(float gain) {
+    return isfinite(gain) && gain >= 0.0f && gain <= 1.0f;
 }
-static void set_gain(AudioVoice* v, float volume, float pan) {
+static bool valid_gain(float volume, float pan) {
+    return valid_level(volume) && isfinite(pan) && fabsf(pan) <= 1.0f;
+}
+static bool finite_vec(const AudioVec3& v) {
+    return isfinite(v.x) && isfinite(v.y) && isfinite(v.z);
+}
+static bool valid_source(const AudioSpatial& s) {
+    return finite_vec(s.position) && isfinite(s.reference_distance) &&
+           isfinite(s.max_distance) && s.reference_distance > 0.0f &&
+           s.max_distance > s.reference_distance;
+}
+static void update_gain(AudioMixer* m, AudioVoice* v) {
+    float volume = v->volume;
+    float pan = v->pan;
+    if (v->spatial) {
+        // Compute in double to cover every finite float coordinate, including
+        // differences whose magnitude would overflow float arithmetic.
+        const AudioVec3& p = v->source.position;
+        const AudioVec3& l = m->listener.position;
+        const double x = static_cast<double>(p.x) - l.x;
+        const double y = static_cast<double>(p.y) - l.y;
+        const double z = static_cast<double>(p.z) - l.z;
+        const double d = sqrt(x*x + y*y + z*z);
+        const double ref = v->source.reference_distance;
+        const double max = v->source.max_distance;
+        if (d >= max) volume = 0;
+        else if (d > ref) volume *= static_cast<float>((ref/d - ref/max) / (1.0 - ref/max));
+        if (d > 0.0) {
+            const AudioVec3& r = m->listener.right;
+            const float projection = static_cast<float>((x*r.x + y*r.y + z*r.z) / d);
+            pan = fminf(1.0f, fmaxf(-1.0f, pan + projection));
+        }
+    }
     v->left = volume * (pan > 0.0f ? 1.0f - pan : 1.0f);
     v->right = volume * (pan < 0.0f ? 1.0f + pan : 1.0f);
 }
-AudioVoiceId audio_play(AudioMixer* m, AudioClipId id, const AudioPlay& play) {
-    if (!m || !valid_gain(play.volume, play.pan) || !lock(m)) return {};
+static AudioVoiceId play_voice(AudioMixer* m, AudioClipId id, const AudioPlay& play,
+                               uint32_t bus, const AudioSpatial* source) {
+    if (!m || bus >= m->config.max_buses || !valid_gain(play.volume, play.pan) ||
+        (source && !valid_source(*source)) || !lock(m)) return {};
     const AudioClip* c = find_clip(m, id);
     if (!c) { unlock(m); return {}; }
     for (uint32_t i = 0; i < m->config.max_voices; ++i) {
         AudioVoice* v = m->voices + i;
         if (v->active || !v->generation) continue;
-        *v = {id.slot, v->generation, 0.0, static_cast<double>(c->rate) / m->config.sample_rate,
-              0.0f, 0.0f, true, play.loop};
-        set_gain(v, play.volume, play.pan);
+        const uint32_t generation = v->generation;
+        *v = {};
+        v->clip = id.slot;
+        v->generation = generation;
+        v->bus = bus;
+        v->step = static_cast<double>(c->rate) / m->config.sample_rate;
+        v->volume = play.volume;
+        v->pan = play.pan;
+        v->active = true;
+        v->loop = play.loop;
+        if (source) { v->source = *source; v->spatial = true; }
+        update_gain(m, v);
         AudioVoiceId result{i, v->generation};
         unlock(m);
         return result;
     }
     unlock(m);
     return {};
+}
+AudioVoiceId audio_play(AudioMixer* m, AudioClipId id, const AudioPlay& play) {
+    return play_voice(m, id, play, 0, nullptr);
+}
+AudioVoiceId audio_play_on_bus(AudioMixer* m, AudioClipId id, const AudioPlay& play, uint32_t bus) {
+    return play_voice(m, id, play, bus, nullptr);
+}
+AudioVoiceId audio_play_spatial(AudioMixer* m, AudioClipId id, const AudioPlay& play,
+                                uint32_t bus, const AudioSpatial& source) {
+    return play_voice(m, id, play, bus, &source);
+}
+bool audio_set_master_gain(AudioMixer* m, float gain) {
+    if (!m || !valid_level(gain) || !lock(m)) return false;
+    m->master_gain = gain;
+    unlock(m);
+    return true;
+}
+bool audio_set_bus_gain(AudioMixer* m, uint32_t bus, float gain) {
+    if (!m || bus >= m->config.max_buses || !valid_level(gain) || !lock(m)) return false;
+    m->bus_gains[bus] = gain;
+    unlock(m);
+    return true;
+}
+bool audio_set_voice_bus(AudioMixer* m, AudioVoiceId id, uint32_t bus) {
+    if (!m || bus >= m->config.max_buses || !lock(m)) return false;
+    AudioVoice* v = find_voice(m, id);
+    if (v) v->bus = bus;
+    unlock(m);
+    return v != nullptr;
+}
+bool audio_set_listener(AudioMixer* m, const AudioListener& listener) {
+    if (!m || !finite_vec(listener.position) || !finite_vec(listener.right)) return false;
+    const AudioVec3& right = listener.right;
+    const double x = right.x, y = right.y, z = right.z;
+    const double length = sqrt(x*x + y*y + z*z);
+    if (length == 0.0 || !lock(m)) return false;
+    m->listener = {listener.position, {static_cast<float>(x/length),
+                                       static_cast<float>(y/length),
+                                       static_cast<float>(z/length)}};
+    for (uint32_t i = 0; i < m->config.max_voices; ++i) {
+        AudioVoice* v = m->voices + i;
+        if (v->active && v->spatial) update_gain(m, v);
+    }
+    unlock(m);
+    return true;
+}
+bool audio_set_voice_spatial(AudioMixer* m, AudioVoiceId id, const AudioSpatial& source) {
+    if (!m || !valid_source(source) || !lock(m)) return false;
+    AudioVoice* v = find_voice(m, id);
+    if (v) { v->source = source; v->spatial = true; update_gain(m, v); }
+    unlock(m);
+    return v != nullptr;
+}
+bool audio_clear_voice_spatial(AudioMixer* m, AudioVoiceId id) {
+    if (!m || !lock(m)) return false;
+    AudioVoice* v = find_voice(m, id);
+    if (v) { v->spatial = false; update_gain(m, v); }
+    unlock(m);
+    return v != nullptr;
 }
 bool audio_stop(AudioMixer* m, AudioVoiceId id) {
     if (!m || !lock(m)) return false;
@@ -192,7 +306,7 @@ bool audio_stop(AudioMixer* m, AudioVoiceId id) {
 bool audio_set_voice(AudioMixer* m, AudioVoiceId id, float volume, float pan) {
     if (!m || !valid_gain(volume, pan) || !lock(m)) return false;
     AudioVoice* v = find_voice(m, id);
-    if (v) set_gain(v, volume, pan);
+    if (v) { v->volume = volume; v->pan = pan; update_gain(m, v); }
     unlock(m);
     return v != nullptr;
 }
@@ -210,15 +324,22 @@ static void mix(AudioMixer* m, float* stereo, size_t frames) {
         if (!v->active) continue;
         const AudioClip* c = m->clips + v->clip;
         double position = v->position;
+        const float gain = m->bus_gains[v->bus] * m->master_gain;
+        const float left_gain = v->left * gain;
+        const float right_gain = v->right * gain;
+        const uint32_t right_channel = c->channels - 1;
+        const bool point_stereo = v->spatial && c->channels == 2;
         for (size_t j = 0; j < frames; ++j) {
             const uint32_t a = static_cast<uint32_t>(position);
             const uint32_t b = a + 1 < c->frames ? a + 1 : (v->loop ? 0 : a);
             const float fraction = static_cast<float>(position - a);
             const float* x = c->samples + static_cast<size_t>(a) * c->channels;
             const float* y = c->samples + static_cast<size_t>(b) * c->channels;
-            const uint32_t right_channel = c->channels - 1;
-            stereo[2*j] += (x[0] + (y[0] - x[0]) * fraction) * v->left;
-            stereo[2*j+1] += (x[right_channel] + (y[right_channel] - x[right_channel]) * fraction) * v->right;
+            float left = x[0] + (y[0] - x[0]) * fraction;
+            float right = x[right_channel] + (y[right_channel] - x[right_channel]) * fraction;
+            if (point_stereo) left = right = (left + right) * 0.5f;
+            stereo[2*j] += left * left_gain;
+            stereo[2*j+1] += right * right_gain;
             position += v->step;
             if (position >= c->frames) {
                 if (!v->loop) { finish_voice(v); break; }
@@ -255,12 +376,43 @@ static void SDLCALL device_callback(void* userdata, SDL_AudioStream* stream, int
     }
 }
 
+static bool init_audio(AudioMixer* m) {
+    if (!m) return false;
+    if (m->audio_initialized) return true;
+    m->audio_initialized = SDL_InitSubSystem(SDL_INIT_AUDIO);
+    return m->audio_initialized;
+}
+bool audio_list_devices(AudioMixer* m, uint32_t* ids, size_t capacity, size_t* count) {
+    if (!count || (!ids && capacity) || !init_audio(m)) return false;
+    int n = 0;
+    SDL_AudioDeviceID* devices = SDL_GetAudioPlaybackDevices(&n);
+    if (!devices) return false;
+    *count = static_cast<size_t>(n);
+    const size_t size = capacity < *count ? capacity : *count;
+    for (size_t i = 0; i < size; ++i) ids[i] = devices[i];
+    SDL_free(devices);
+    return true;
+}
+bool audio_device_name(AudioMixer* m, uint32_t id, char* name, size_t capacity, size_t* required) {
+    if (!required || (!name && capacity) || !init_audio(m)) return false;
+    if (id && !SDL_IsAudioDevicePlayback(id)) return false;
+    const char* text = SDL_GetAudioDeviceName(id ? id : SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK);
+    if (!text) return false;
+    *required = strlen(text) + 1;
+    if (!name) return true;
+    if (capacity < *required) return false;
+    memcpy(name, text, *required);
+    return true;
+}
 bool audio_open_device(AudioMixer* m) {
-    if (!m || m->stream || !SDL_InitSubSystem(SDL_INIT_AUDIO)) return false;
+    return audio_open_device(m, 0);
+}
+bool audio_open_device(AudioMixer* m, uint32_t id) {
+    if (!m || m->stream || !init_audio(m) || (id && !SDL_IsAudioDevicePlayback(id))) return false;
     SDL_AudioSpec spec{SDL_AUDIO_F32, 2, static_cast<int>(m->config.sample_rate)};
     m->stats = {};
-    m->stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, device_callback, m);
-    if (!m->stream) { SDL_QuitSubSystem(SDL_INIT_AUDIO); return false; }
+    m->stream = SDL_OpenAudioDeviceStream(id ? id : SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, device_callback, m);
+    if (!m->stream) return false;
     if (!SDL_ResumeAudioStreamDevice(m->stream)) { audio_close_device(m); return false; }
     return true;
 }
@@ -268,7 +420,6 @@ void audio_close_device(AudioMixer* m) {
     if (!m || !m->stream) return;
     SDL_DestroyAudioStream(m->stream); // joins callback before returning
     m->stream = nullptr;
-    SDL_QuitSubSystem(SDL_INIT_AUDIO);
 }
 bool audio_backend_stats(AudioMixer* m, AudioBackendStats* stats) {
     if (!m || !stats || !lock(m)) return false;

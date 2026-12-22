@@ -70,6 +70,9 @@ int main(int argc, char **argv) {
     };
     rejected("rts.spawn{owner=1,x=0,z=0};error('rollback')");
     rejected("rts.tile(1,1,false)");
+    rejected("rts.spawn = nil");
+    rejected("rawset(rts, 'spawn', nil)");
+    rejected("for i=1,17 do rts.on_tick(function() end) end");
     rejected("while true do end");
     rejected("local t=string.rep('x', 32*1024*1024)");
     rejected("rts.skill{id='bad',points=1,mana=0,cooldown=1,range=1,radius=0,target='enemy',requires={'"

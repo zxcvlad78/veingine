@@ -1,6 +1,7 @@
 #include "veingine/script.hpp"
 
 #include <stdlib.h>
+#include <limits.h>
 #include <string.h>
 extern "C" {
 #include <lua.h>
@@ -11,14 +12,40 @@ extern "C" {
 
 namespace veingine {
 
+struct ReferenceSlot {
+    uint64_t generation;
+    uint32_t next;
+    bool active;
+};
+
+static char references_key;
+// Allocate a non-repeating process-local VM identity even across independent
+// owner threads. A recycled malloc address must never revive an old handle.
+static uint64_t next_vm_id;
+static uint64_t allocate_vm_id() {
+    uint64_t id = __atomic_load_n(&next_vm_id, __ATOMIC_RELAXED);
+    while (id != UINT64_MAX) {
+        if (__atomic_compare_exchange_n(&next_vm_id, &id, id + 1, false,
+                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+            return id + 1;
+    }
+    return 0;
+}
+static constexpr uint32_t no_slot = UINT32_MAX;
+
 struct ScriptVm {
     lua_State *state;
+    uint64_t id;
     ScriptLimits limits;
     size_t used;
     size_t peak;
     bool busy;
+    bool loaded;
     bool budget_hit;
     ScriptStatus load_status;
+    ReferenceSlot *references;
+    uint32_t free_slot;
+    uint32_t active_references;
 };
 
 static void write_error(char *out, size_t capacity, const char *message) {
@@ -67,7 +94,18 @@ static void remove_field(lua_State *state, const char *table, const char *key) {
     lua_pop(state, 1);
 }
 
-static void initialize(lua_State *state, void *) {
+static void reference_table(lua_State *state) {
+    lua_pushlightuserdata(state, &references_key);
+    lua_rawget(state, LUA_REGISTRYINDEX);
+}
+
+static void initialize(lua_State *state, void *user) {
+    auto *vm = static_cast<ScriptVm *>(user);
+    if (vm->limits.max_references) {
+        lua_pushlightuserdata(state, &references_key);
+        lua_createtable(state, static_cast<int>(vm->limits.max_references), 0);
+        lua_rawset(state, LUA_REGISTRYINDEX);
+    }
     // Whitelist base functions instead of granting all current/future globals.
     open_library(state, "", luaopen_base);
     const char *const allowed[] = {
@@ -138,7 +176,9 @@ ScriptStatus script_protect(ScriptVm *vm, ScriptTask task, void *user, char *err
 
 ScriptVm *script_create(ScriptLimits limits, char *error, size_t capacity) {
     write_error(error, capacity, "");
-    if (!limits.memory_bytes || !limits.source_bytes || limits.instructions_per_call <= 0) {
+    if (!limits.memory_bytes || !limits.source_bytes || limits.instructions_per_call <= 0
+        || limits.max_references >= static_cast<uint32_t>(INT_MAX)
+        || limits.max_references > limits.memory_bytes / sizeof(ReferenceSlot)) {
         write_error(error, capacity, "invalid script limits");
         return nullptr;
     }
@@ -147,14 +187,37 @@ ScriptVm *script_create(ScriptLimits limits, char *error, size_t capacity) {
         write_error(error, capacity, "script state allocation failed");
         return nullptr;
     }
+    vm->id = allocate_vm_id();
+    if (!vm->id) {
+        free(vm);
+        write_error(error, capacity, "script state identity exhausted");
+        return nullptr;
+    }
     vm->limits = limits;
+    vm->free_slot = no_slot;
+    if (limits.max_references) {
+        vm->references = static_cast<ReferenceSlot *>(calloc(limits.max_references, sizeof(ReferenceSlot)));
+        if (!vm->references) {
+            free(vm);
+            write_error(error, capacity, "script reference allocation failed");
+            return nullptr;
+        }
+        // Account for host-owned slot metadata in the same configured cap.
+        vm->used = vm->peak = static_cast<size_t>(limits.max_references) * sizeof(ReferenceSlot);
+        vm->free_slot = 0;
+        for (uint32_t i = 0; i < limits.max_references; ++i) {
+            vm->references[i].generation = 1;
+            vm->references[i].next = i + 1 < limits.max_references ? i + 1 : no_slot;
+        }
+    }
     vm->state = lua_newstate(allocate, vm);
     if (!vm->state) {
+        free(vm->references);
         free(vm);
         write_error(error, capacity, "Lua state allocation failed");
         return nullptr;
     }
-    if (script_protect(vm, initialize, nullptr, error, capacity) != SCRIPT_OK) {
+    if (script_protect(vm, initialize, vm, error, capacity) != SCRIPT_OK) {
         script_destroy(vm);
         return nullptr;
     }
@@ -164,6 +227,7 @@ ScriptVm *script_create(ScriptLimits limits, char *error, size_t capacity) {
 void script_destroy(ScriptVm *vm) {
     if (!vm || vm->busy) return;
     lua_close(vm->state);
+    free(vm->references);
     free(vm);
 }
 
@@ -193,6 +257,7 @@ ScriptStatus script_load(ScriptVm *vm, const char *name, const char *source, siz
         write_error(error, capacity, "invalid or oversized script source");
         return SCRIPT_INVALID;
     }
+    if (!vm->busy) vm->loaded = true;
     LoadContext context{vm, name, source, size};
     return script_protect(vm, load_source, &context, error, capacity);
 }
@@ -242,22 +307,173 @@ ScriptStatus script_register(ScriptVm *vm, const char *module, const char *name,
     return script_protect(vm, register_native, &context, error, capacity);
 }
 
+static int read_only(lua_State *state) {
+    return luaL_error(state, "read-only module");
+}
+
+static void seal_module(lua_State *state, void *user) {
+    const char *module = *static_cast<const char **>(user);
+    lua_pushstring(state, module);
+    lua_rawget(state, LUA_GLOBALSINDEX);
+    if (!lua_istable(state, -1) || lua_getmetatable(state, -1))
+        luaL_error(state, "module must be a plain table");
+    // Prevent transitive access to mutable tables/userdata through the proxy.
+    lua_pushnil(state);
+    while (lua_next(state, -2)) {
+        const int type = lua_type(state, -1);
+        if (lua_type(state, -2) != LUA_TSTRING ||
+            (type != LUA_TNUMBER && type != LUA_TSTRING && type != LUA_TBOOLEAN
+             && !lua_iscfunction(state, -1)))
+            luaL_error(state, "module fields must be named scalars or native functions");
+        lua_pop(state, 1);
+    }
+    lua_newuserdata(state, 0);
+    lua_newtable(state);
+    lua_pushvalue(state, -3);
+    lua_setfield(state, -2, "__index");
+    lua_pushcfunction(state, read_only);
+    lua_setfield(state, -2, "__newindex");
+    lua_pushboolean(state, 0);
+    lua_setfield(state, -2, "__metatable");
+    lua_setmetatable(state, -2);
+    lua_pushstring(state, module);
+    lua_pushvalue(state, -2);
+    lua_rawset(state, LUA_GLOBALSINDEX);
+}
+
+ScriptStatus script_seal_module(ScriptVm *vm, const char *module, char *error, size_t capacity) {
+    if (!vm || vm->loaded || !module || !*module) {
+        write_error(error, capacity, "module must be sealed before source execution");
+        return SCRIPT_INVALID;
+    }
+    return script_protect(vm, seal_module, &module, error, capacity);
+}
+
 void *script_native_context(lua_State *state) {
     return lua_touserdata(state, lua_upvalueindex(1));
 }
 
+static bool valid_ref(const ScriptVm *vm, ScriptRef ref) {
+    if (!vm || ref.vm_id != vm->id || ref.slot >= vm->limits.max_references)
+        return false;
+    const auto *slot = &vm->references[ref.slot];
+    return slot->active && slot->generation == ref.generation;
+}
+
+uint32_t script_references_used(const ScriptVm *vm) { return vm ? vm->active_references : 0; }
+
+ScriptStatus script_capture_ref(lua_State *state, int index, ScriptRef *out) {
+    if (!state || !out) return SCRIPT_INVALID;
+    *out = {};
+    void *context = nullptr;
+    if (lua_getallocf(state, &context) != allocate || !context)
+        return SCRIPT_INVALID;
+    auto *vm = static_cast<ScriptVm *>(context);
+    const int top = lua_gettop(state);
+    if (!vm->busy || vm->state != state || !index || index > top || index < -top
+        || !lua_isfunction(state, index)) return SCRIPT_INVALID;
+    if (vm->free_slot == no_slot) return SCRIPT_REFERENCE_LIMIT;
+    // Push function before table lookup so relative stack indices stay valid.
+    const uint32_t slot = vm->free_slot;
+    luaL_checkstack(state, 3, "callback reference");
+    lua_pushvalue(state, index);
+    reference_table(state);
+    lua_insert(state, -2);
+    lua_rawseti(state, -2, static_cast<int>(slot + 1));
+    lua_pop(state, 1);
+    // Mutate the free list only after publication succeeds.
+    auto *entry = &vm->references[slot];
+    vm->free_slot = entry->next;
+    entry->active = true;
+    ++vm->active_references;
+    *out = {vm->id, entry->generation, slot};
+    return SCRIPT_OK;
+}
+
+struct RefContext {
+    const char *name;
+    ScriptRef reference;
+    ScriptStatus status;
+};
+
+static void capture_global(lua_State *state, void *user) {
+    auto *context = static_cast<RefContext *>(user);
+    lua_pushstring(state, context->name);
+    lua_rawget(state, LUA_GLOBALSINDEX);
+    context->status = script_capture_ref(state, -1, &context->reference);
+}
+
+ScriptStatus script_ref_global(ScriptVm *vm, const char *name, ScriptRef *out,
+                               char *error, size_t capacity) {
+    if (!out || !name || !*name) {
+        write_error(error, capacity, "invalid reference request");
+        return SCRIPT_INVALID;
+    }
+    *out = {};
+    RefContext context{name, {}, SCRIPT_INVALID};
+    const ScriptStatus status = script_protect(vm, capture_global, &context, error, capacity);
+    if (status != SCRIPT_OK) return status;
+    if (context.status != SCRIPT_OK) {
+        write_error(error, capacity, context.status == SCRIPT_REFERENCE_LIMIT
+            ? "script reference limit exceeded" : "global is not a function");
+        return context.status;
+    }
+    *out = context.reference;
+    return SCRIPT_OK;
+}
+
+struct ReleaseContext {
+    ScriptVm *vm;
+    ScriptRef reference;
+};
+
+static void clear_reference(lua_State *state, void *user) {
+    auto *context = static_cast<ReleaseContext *>(user);
+    const auto *ref = &context->reference;
+    reference_table(state);
+    lua_pushnil(state);
+    lua_rawseti(state, -2, static_cast<int>(ref->slot + 1));
+    lua_pop(state, 1);
+    auto *vm = context->vm;
+    auto *slot = &vm->references[ref->slot];
+    slot->active = false;
+    --vm->active_references;
+    // A generation must never wrap onto a previously issued handle.
+    if (slot->generation != UINT64_MAX) {
+        ++slot->generation;
+        slot->next = vm->free_slot;
+        vm->free_slot = ref->slot;
+    }
+}
+
+ScriptStatus script_release_ref(ScriptVm *vm, ScriptRef ref, char *error, size_t capacity) {
+    if (!valid_ref(vm, ref)) {
+        write_error(error, capacity, "invalid or expired script reference");
+        return SCRIPT_INVALID;
+    }
+    ReleaseContext context{vm, ref};
+    return script_protect(vm, clear_reference, &context, error, capacity);
+}
+
 struct CallContext {
     const char *name;
+    ScriptRef reference;
     ScriptArguments arguments;
     int result_count;
     ScriptResults results;
     void *user;
 };
 
-static void call_global(lua_State *state, void *user) {
+static void invoke_callback(lua_State *state, void *user) {
     auto *call = static_cast<CallContext *>(user);
-    lua_pushstring(state, call->name);
-    lua_rawget(state, LUA_GLOBALSINDEX);
+    if (call->name) {
+        lua_pushstring(state, call->name);
+        lua_rawget(state, LUA_GLOBALSINDEX);
+    } else {
+        reference_table(state);
+        lua_rawgeti(state, -1, static_cast<int>(call->reference.slot + 1));
+        lua_remove(state, -2);
+    }
     if (!lua_isfunction(state, -1))
         luaL_error(state, "script global is not a function");
     int count = call->arguments ? call->arguments(state, call->user) : 0;
@@ -276,8 +492,37 @@ ScriptStatus script_call(ScriptVm *vm, const char *name, ScriptArguments argumen
         write_error(error, capacity, "invalid script call");
         return SCRIPT_INVALID;
     }
-    CallContext context{name, arguments, result_count, results, user};
-    return script_protect(vm, call_global, &context, error, capacity);
+    CallContext context{name, {}, arguments, result_count, results, user};
+    return script_protect(vm, invoke_callback, &context, error, capacity);
+}
+
+ScriptStatus script_call_ref(ScriptVm *vm, ScriptRef ref, ScriptArguments arguments,
+                             int result_count, ScriptResults results, void *user,
+                             char *error, size_t capacity) {
+    if (!valid_ref(vm, ref) || result_count < 0) {
+        write_error(error, capacity, "invalid or expired script reference");
+        return SCRIPT_INVALID;
+    }
+    CallContext context{nullptr, ref, arguments, result_count, results, user};
+    return script_protect(vm, invoke_callback, &context, error, capacity);
+}
+
+ScriptStatus script_call_refs(ScriptVm *vm, const ScriptInvocation *calls, size_t count,
+                             size_t *completed, char *error, size_t capacity) {
+    if (completed) *completed = 0;
+    write_error(error, capacity, "");
+    if (!vm || vm->busy || (count && !calls)) {
+        write_error(error, capacity, "invalid or reentrant script batch");
+        return SCRIPT_INVALID;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        const auto *call = &calls[i];
+        const ScriptStatus status = script_call_ref(vm, call->reference, call->arguments,
+            call->result_count, call->results, call->user, error, capacity);
+        if (status != SCRIPT_OK) return status;
+        if (completed) *completed = i + 1;
+    }
+    return SCRIPT_OK;
 }
 
 }

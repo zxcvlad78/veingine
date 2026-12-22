@@ -193,10 +193,169 @@ static void partial_write_test() {
     net_close(&listener);
 }
 
+static bool same_id(NetPeerId a, NetPeerId b) {
+    return a.slot == b.slot && a.generation == b.generation;
+}
+
+static void sessions_test() {
+    NetServer server{};
+    NetClient a{}, b{}, bad{}, replacement{};
+    NetAddress address{};
+    CHECK(net_address(&address, "127.0.0.1", 0).status == net_ok);
+    const NetSessionConfig config{{32, 48}, 7, 1000, 1000};
+    CHECK(net_server_open(&server, &address, 4, 3, config).status == net_ok);
+    CHECK(net_local_address(server.listener, &address).status == net_ok);
+    CHECK(net_client_open(&a, &address, config, 0).status == net_ok);
+    CHECK(net_client_open(&b, &address, config, 0).status == net_ok);
+    NetSessionConfig wrong = config;
+    ++wrong.version;
+    CHECK(net_client_open(&bad, &address, wrong, 0).status == net_ok);
+    NetSessionEvent event{};
+    NetPeerId ids[2]{};
+    bool a_up = false, b_up = false, bad_down = false, rejected = false;
+    unsigned server_up = 0;
+    uint64_t now = 0;
+    for (; now < 900 && !(a_up && b_up && bad_down && server_up == 2 && rejected && net_server_peer_count(&server) == 2); ++now) {
+        CHECK(net_server_poll(&server, now, &event).status == net_ok);
+        if (event.kind == net_session_connected) {
+            CHECK(server_up < 2);
+            ids[server_up++] = event.peer;
+        } else if (event.kind == net_session_version_mismatch) rejected = true;
+        else CHECK(event.kind == net_session_none);
+        CHECK(net_client_poll(&a, now, &event).status == net_ok);
+        if (event.kind == net_session_connected) a_up = true;
+        else CHECK(event.kind == net_session_none);
+        CHECK(net_client_poll(&b, now, &event).status == net_ok);
+        if (event.kind == net_session_connected) b_up = true;
+        else CHECK(event.kind == net_session_none);
+        CHECK(net_client_poll(&bad, now, &event).status == net_ok);
+        if (event.kind == net_session_version_mismatch) bad_down = true;
+        else CHECK(event.kind == net_session_none);
+        usleep(1000);
+    }
+    CHECK(a_up && b_up && bad_down && rejected && server_up == 2);
+    CHECK(net_server_peer_count(&server) == 2 && !same_id(ids[0], ids[1]));
+    CHECK(net_client_send(&a, 0, 1, nullptr, 0).status == net_invalid);
+    CHECK(net_client_send(&a, 1, 21, "a", 1).status == net_ok);
+    CHECK(net_client_send(&b, 1, 21, "b", 1).status == net_ok);
+    NetPeerId aid{}, bid{};
+    const uint64_t route_deadline = now + 800;
+    for (; now < route_deadline && (!aid.generation || !bid.generation); ++now) {
+        CHECK(net_client_poll(&a, now, &event).status == net_ok && event.kind == net_session_none);
+        CHECK(net_client_poll(&b, now, &event).status == net_ok && event.kind == net_session_none);
+        CHECK(net_server_poll(&server, now, &event).status == net_ok);
+        if (event.kind == net_session_message) {
+            CHECK(event.message.channel == 1 && event.message.type == 21 && event.message.size == 1);
+            if (*event.message.data == 'a') aid = event.peer;
+            else if (*event.message.data == 'b') bid = event.peer;
+            else CHECK(false);
+        } else CHECK(event.kind == net_session_none);
+        usleep(1000);
+    }
+    CHECK(aid.generation && bid.generation && !same_id(aid, bid));
+    CHECK(net_server_send(&server, aid, 2, 22, "only-a", 6).status == net_ok);
+    char big[32]{};
+    CHECK(net_server_broadcast(&server, 3, 23, big, sizeof(big)).status == net_backpressure);
+    CHECK(net_server_broadcast(&server, 3, 23, "both", 4).status == net_ok);
+    unsigned seen_a = 0, seen_b = 0;
+    const uint64_t delivery_deadline = now + 800;
+    for (; now < delivery_deadline && (seen_a != 2 || seen_b != 1); ++now) {
+        CHECK(net_server_poll(&server, now, &event).status == net_ok && event.kind == net_session_none);
+        CHECK(net_client_poll(&a, now, &event).status == net_ok);
+        if (event.kind == net_session_message) {
+            if (seen_a == 0) CHECK(event.message.type == 22 && event.message.size == 6 && memcmp(event.message.data, "only-a", 6) == 0);
+            else CHECK(seen_a == 1 && event.message.type == 23 && event.message.size == 4 && memcmp(event.message.data, "both", 4) == 0);
+            ++seen_a;
+        } else CHECK(event.kind == net_session_none);
+        CHECK(net_client_poll(&b, now, &event).status == net_ok);
+        if (event.kind == net_session_message) {
+            CHECK(seen_b == 0 && event.message.type == 23 && event.message.size == 4 && memcmp(event.message.data, "both", 4) == 0);
+            ++seen_b;
+        } else CHECK(event.kind == net_session_none);
+        usleep(1000);
+    }
+    CHECK(seen_a == 2 && seen_b == 1);
+    CHECK(net_client_disconnect(&a, now).status == net_ok);
+    bool a_down = false, server_a_down = false;
+    const uint64_t close_deadline = now + 800;
+    for (; now < close_deadline && !(a_down && server_a_down); ++now) {
+        CHECK(net_client_poll(&a, now, &event).status == net_ok);
+        if (event.kind == net_session_disconnected) a_down = true;
+        else CHECK(event.kind == net_session_none);
+        CHECK(net_server_poll(&server, now, &event).status == net_ok);
+        if (event.kind == net_session_disconnected) {
+            CHECK(same_id(event.peer, aid));
+            server_a_down = true;
+        } else CHECK(event.kind == net_session_none);
+        usleep(1000);
+    }
+    CHECK(a_down && server_a_down);
+    CHECK(net_server_send(&server, aid, 1, 1, nullptr, 0).status == net_invalid);
+    CHECK(net_client_open(&replacement, &address, config, now).status == net_ok);
+    bool replacement_up = false;
+    NetPeerId replacement_id{};
+    const uint64_t replacement_deadline = now + 800;
+    for (; now < replacement_deadline && (!replacement_up || !replacement_id.generation); ++now) {
+        CHECK(net_server_poll(&server, now, &event).status == net_ok);
+        if (event.kind == net_session_connected) replacement_id = event.peer;
+        else CHECK(event.kind == net_session_none);
+        CHECK(net_client_poll(&replacement, now, &event).status == net_ok);
+        if (event.kind == net_session_connected) replacement_up = true;
+        else CHECK(event.kind == net_session_none);
+        usleep(1000);
+    }
+    CHECK(replacement_up && replacement_id.slot == aid.slot && replacement_id.generation != aid.generation);
+    CHECK(net_server_send(&server, aid, 1, 1, nullptr, 0).status == net_invalid);
+    CHECK(net_server_shutdown(&server, now).status == net_ok);
+    bool b_down = false, replacement_down = false;
+    const uint64_t shutdown_deadline = now + 800;
+    for (; now < shutdown_deadline && !(b_down && replacement_down && !net_server_peer_count(&server)); ++now) {
+        CHECK(net_server_poll(&server, now, &event).status == net_ok);
+        CHECK(event.kind == net_session_none || event.kind == net_session_disconnected);
+        CHECK(net_client_poll(&b, now, &event).status == net_ok);
+        if (event.kind == net_session_disconnected) b_down = true;
+        else CHECK(event.kind == net_session_none);
+        CHECK(net_client_poll(&replacement, now, &event).status == net_ok);
+        if (event.kind == net_session_disconnected) replacement_down = true;
+        else CHECK(event.kind == net_session_none);
+        usleep(1000);
+    }
+    CHECK(b_down && replacement_down && net_server_peer_count(&server) == 0);
+    CHECK(server.listener.fd < 0);
+    net_client_close(&a);
+    net_client_close(&b);
+    net_client_close(&bad);
+    net_client_close(&replacement);
+    net_server_close(&server);
+}
+
+static void session_timeout_test() {
+    NetServer server{};
+    NetSocket raw{};
+    NetAddress address{};
+    NetSessionConfig config{{8, 24}, 1, 20, 20};
+    CHECK(net_address(&address, "127.0.0.1", 0).status == net_ok);
+    CHECK(net_server_open(&server, &address, 2, 1, config).status == net_ok);
+    CHECK(net_local_address(server.listener, &address).status == net_ok);
+    NetResult r = net_tcp_connect(&raw, &address);
+    CHECK(r.status == net_ok || r.status == net_would_block);
+    wait_for(server.listener, net_readable);
+    NetSessionEvent event{};
+    CHECK(net_server_poll(&server, 10, &event).status == net_ok && event.kind == net_session_none);
+    CHECK(net_server_peer_count(&server) == 1);
+    CHECK(net_server_poll(&server, 29, &event).status == net_ok && event.kind == net_session_none);
+    CHECK(net_server_poll(&server, 30, &event).status == net_ok && event.kind == net_session_timeout);
+    CHECK(net_server_peer_count(&server) == 0);
+    net_close(&raw);
+    net_server_close(&server);
+}
+
 int main() {
     udp_test();
     peers_test();
     fragmentation_test();
     partial_write_test();
-    puts("network: UDP, TCP, two peers, ring wrap, fragmentation, malformed/truncated frames and backpressure passed");
+    sessions_test();
+    session_timeout_test();
+    puts("network: UDP, TCP, two peers, ring wrap, fragmentation, malformed/truncated frames, backpressure, session handshake, routing, shutdown and timeout passed");
 }

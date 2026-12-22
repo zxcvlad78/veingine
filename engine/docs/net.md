@@ -49,12 +49,52 @@ and discard that peer. The caller must close the peer after terminal errors.
 Clean EOF at a frame boundary reports closed.
 
 TCP provides ordered reliable transport, not application-level acknowledgement
-or an exactly-once protocol. No handshake, encryption, authentication, session
+or an exactly-once protocol. No encryption, authentication, session
 resumption, RPC schema, replication, prediction, NAT traversal, reliable UDP,
 remote host discovery, DNS, rate limiting, or secure Internet deployment is
 implemented here. High-level framing is suitable for building such protocols;
 it is not a finished production multiplayer stack. Tests bind only the IPv4
 loopback interface; no external ports are exposed by the tests.
+
+## Session level
+
+`NetServer` owns its listener and a fixed maximum number of slots. Accepts at
+most one connection each poll when a slot is available; excess clients wait
+in the OS backlog or are rejected by the OS. Active and handshaking slots
+count toward the limit. Slots have monotonically incremented generation
+handles, preventing stale in-lifetime IDs from targeting a replacement
+connection. IDs are scoped to one server lifetime. A server poll visits peers
+round-robin and returns at most one event. The caller pumps each client and
+server using an increasing monotonic millisecond clock (do not use wall clock).
+
+Channel zero is reserved for the session protocol. A versioned client sends a
+hello with a network-order unsigned 32-bit version. The server replies with its
+version in a welcome or rejection frame; no application traffic is accepted
+before successful negotiation. Application channels are nonzero. Connected,
+message, disconnected, version mismatch, timeout, and transport/protocol fault
+events are explicit. A server observes a mismatch before rejection drains;
+the rejecting session occupies its slot until transport close or timeout.
+Returned event message bytes are borrowed; copy them before the next poll.
+
+Send targets an active peer. Broadcast either queues for every active peer or
+accepts none if any queue lacks room; all queue capacity and payload limits
+are explicit. An empty active set is a valid no-op. The caller must respond to
+backpressure by pumping polls and retrying. No hidden unbounded retry queue.
+
+Disconnect appends a control frame behind previously queued outbound frames;
+once those are written, the transport is half-closed and inbound bytes are
+drained until EOF or the configured close timeout. Application data received
+during local closing is discarded, and no new sends are accepted. This is
+transport shutdown, not delivery acknowledgement. Server shutdown stops
+accepting immediately, clears incomplete handshakes, and gracefully closes
+active peers; retry shutdown if backpressure was reported. Explicit
+`net_server_close` / `net_client_close` release ownership immediately and may
+drop unsent bytes. The handshake/close timeouts are configured separately;
+there is no idle timeout or keepalive policy.
+
+A version match only establishes protocol compatibility; neither peer is
+authenticated and no encryption or anti-abuse mechanism is present. Multiplayer
+state sync remains a separate future layer.
 
 Use the engine build to integrate, or run the standalone regression:
 ```sh
