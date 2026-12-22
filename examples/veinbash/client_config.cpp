@@ -377,7 +377,44 @@ int parse_visuals(lua_State *l) {
         s.x=number(l,t,"x",-FLT_MAX,FLT_MAX);s.z=number(l,t,"z",-FLT_MAX,FLT_MAX);
         s.scale=number(l,t,"scale",.01f,100);s.yaw=number(l,t,"yaw",-6.283186f,6.283186f);lua_pop(l,1);
     }
-    lua_pop(l,1);c.scenery=scenery;p.assigned=true;return 0;
+    lua_pop(l,1);c.scenery=scenery;
+    c.actor_rig_count=array(l,1,"actor_rigs",max_array_size<VisualActorRig>());
+    auto *rigs=static_cast<VisualActorRig *>(assets::asset_allocate(p.arena,size_t(c.actor_rig_count)*sizeof(VisualActorRig),alignof(VisualActorRig)));
+    require(l,!c.actor_rig_count||rigs,"actor rig budget");
+    for(uint32_t i=0;i<c.actor_rig_count;++i){
+        lua_rawgeti(l,-1,int(i+1));require(l,lua_istable(l,-1),"actor rig table");const int t=lua_gettop(l);
+        auto &r=rigs[i];r={};
+        string(l,t,"mesh",r.mesh,sizeof(r.mesh));string(l,t,"rig",r.rig,sizeof(r.rig));uint32_t m{};
+        require(l,visual_find_material(c,r.mesh,&m),"missing rig mesh binding");
+        r.idle_clip=integer(l,t,"idle_clip",1,INT_MAX)-1;r.move_clip=integer(l,t,"move_clip",1,INT_MAX)-1;
+        r.move_speed=number(l,t,"move_speed",.01f,100);r.transition_seconds=number(l,t,"transition_seconds",0,2);
+        r.forward_yaw=number(l,t,"forward_yaw",-6.283186f,6.283186f);
+        r.turn_speed=number(l,t,"turn_speed",.01f,100);
+        const char *keys[]{"bounds_min","bounds_max"};float *dest[]{r.bounds_min,r.bounds_max};
+        for(unsigned j=0;j<2;++j){
+            require(l,array(l,t,keys[j],3)==3,"rig bounds");
+            for(int k=0;k<3;++k){lua_rawgeti(l,-1,k+1);const double v=lua_tonumber(l,-1);
+                require(l,lua_type(l,-1)==LUA_TNUMBER&&isfinite(v)&&fabs(v)<=FLT_MAX,"rig bounds value");
+                dest[j][k]=float(v);lua_pop(l,1);}
+            lua_pop(l,1);
+        }
+        for(unsigned j=0;j<3;++j)require(l,r.bounds_min[j]<=r.bounds_max[j],"invalid rig bounds");
+        r.equipment_count=array(l,t,"equipment",max_array_size<VisualEquipmentDef>());
+        auto *items=static_cast<VisualEquipmentDef *>(assets::asset_allocate(p.arena,size_t(r.equipment_count)*sizeof(VisualEquipmentDef),alignof(VisualEquipmentDef)));
+        require(l,!r.equipment_count||items,"equipment budget");
+        for(uint32_t j=0;j<r.equipment_count;++j){
+            lua_rawgeti(l,-1,int(j+1));require(l,lua_istable(l,-1),"equipment visual");
+            const int it=lua_gettop(l);auto &e=items[j];e={};
+            string(l,it,"resource",e.resource,sizeof(e.resource));string(l,it,"mesh",e.mesh,sizeof(e.mesh));
+            require(l,visual_find_material(c,e.mesh,&m),"missing equipment mesh binding");lua_pop(l,1);
+        }
+        lua_pop(l,1);if(r.equipment_count)qsort(items,r.equipment_count,sizeof(VisualEquipmentDef),[](const void *a,const void *b){return strcmp(static_cast<const VisualEquipmentDef *>(a)->resource,static_cast<const VisualEquipmentDef *>(b)->resource);});
+        for(uint32_t j=1;j<r.equipment_count;++j)require(l,strcmp(items[j-1].resource,items[j].resource)!=0,"duplicate equipment resource");
+        r.equipment=items;lua_pop(l,1);
+    }
+    lua_pop(l,1);if(c.actor_rig_count)qsort(rigs,c.actor_rig_count,sizeof(VisualActorRig),[](const void *a,const void *b){return strcmp(static_cast<const VisualActorRig *>(a)->mesh,static_cast<const VisualActorRig *>(b)->mesh);});
+    for(uint32_t i=1;i<c.actor_rig_count;++i)require(l,strcmp(rigs[i-1].mesh,rigs[i].mesh)!=0,"duplicate actor rig mesh");
+    c.actor_rigs=rigs;p.assigned=true;return 0;
 }
 assets::AssetError decode_visuals(const assets::AssetInput &in,assets::AssetArena *arena,void *,void **out) {
     if(!in.bytes||!in.size||in.size>source_limit)return {assets::ASSET_DECODE,0};
@@ -394,6 +431,12 @@ assets::AssetError decode_visuals(const assets::AssetInput &in,assets::AssetAren
 } // namespace
 assets::AssetLoader client_config_loader() { return {decode, nullptr, nullptr, nullptr}; }
 assets::AssetLoader visual_config_loader() { return {decode_visuals,nullptr,nullptr,nullptr}; }
+const VisualActorRig *visual_find_actor_rig(const VisualConfig &c,const char *mesh) {
+    if(!mesh)return nullptr;
+    uint32_t lo=0,hi=c.actor_rig_count;
+    while(lo<hi){const uint32_t mid=lo+(hi-lo)/2;if(strcmp(c.actor_rigs[mid].mesh,mesh)<0)lo=mid+1;else hi=mid;}
+    return lo<c.actor_rig_count&&!strcmp(c.actor_rigs[lo].mesh,mesh)?c.actor_rigs+lo:nullptr;
+}
 const char *visual_find_deposit_model(const VisualConfig &c,const char *resource) {
     if(!resource)return nullptr;
     uint32_t lo=0,hi=c.deposit_model_count;

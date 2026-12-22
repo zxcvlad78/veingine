@@ -1,0 +1,652 @@
+"""Original modular roadwarden/salvager characters, authored in Blender.
+Actual articulated mesh parts, parent-first skeleton and editable walk actions.
+Native skinned body, separate equipment and rig palette exports. Run Blender --background --threads 2 --python-exit-code 1
+--python people_author.py. VEIN_PEOPLE_PREVIEW optionally writes QA image.
+"""
+from pathlib import Path
+import math
+import os
+import struct
+
+import bpy
+import bmesh
+from mathutils import Matrix, Vector
+
+ROOT=Path(__file__).resolve().parent
+REGIONS=("masonry","basalt","limestone","timber","steel","brass","team_cloth","leather",
+         "black_iron","slate","skin","banner","copper","rag","door","ash_stone")
+STRIDE,BORDER,TILE,SIZE=128,4,120,512
+
+
+def uv(region,u,v):
+    i=REGIONS.index(region)
+    return ((i%4*STRIDE+BORDER+.5+min(1,max(0,u))*(TILE-1))/SIZE,
+            (i//4*STRIDE+BORDER+.5+min(1,max(0,v))*(TILE-1))/SIZE)
+
+
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scene=bpy.context.scene
+scene.name="People | original articulated models"
+scene.unit_settings.system="METRIC"
+with bpy.data.libraries.load(str(ROOT/"sources"/"veinbash.blend"),link=False) as (source,dest):
+    dest.materials=["Veinbash | painted surface atlas"]
+surface=dest.materials[0]
+if not surface:raise RuntimeError("Shared painted PBR material unavailable")
+# Preserve shared ORM/normal/team nodes; apply authored per-loop tint after the
+# team modulation so the Blender preview uses the same visible palette.
+nodes,links=surface.node_tree.nodes,surface.node_tree.links
+bsdf=next(n for n in nodes if n.type=="BSDF_PRINCIPLED")
+base_input=bsdf.inputs["Base Color"]
+old=base_input.links[0].from_socket
+links.remove(base_input.links[0])
+tint=nodes.new("ShaderNodeVertexColor");tint.layer_name="Tint";tint.location=(-120,535)
+mul=nodes.new("ShaderNodeMixRGB");mul.blend_type="MULTIPLY";mul.inputs[0].default_value=1;mul.location=(85,290)
+links.new(old,mul.inputs[1]);links.new(tint.outputs["Color"],mul.inputs[2]);links.new(mul.outputs[0],base_input)
+
+
+def collection(name):
+    col=bpy.data.collections.new(name);scene.collection.children.link(col)
+    return col
+
+
+def mesh(col,rig,name,verts,faces,coords,colors,bone,smooth=True):
+    data=bpy.data.meshes.new(name);data.from_pydata(verts,[],faces);data.update()
+    obj=bpy.data.objects.new(name,data);col.objects.link(obj)
+    data.materials.append(surface);data.uv_layers.new(name="Authored atlas UV")
+    data.color_attributes.new(name="Tint",type="FLOAT_COLOR",domain="CORNER")
+    tex=data.uv_layers["Authored atlas UV"];tint=data.color_attributes["Tint"]
+    data.uv_layers.active=tex
+    for polygon in data.polygons:
+        p=polygon.index;polygon.use_smooth=smooth if isinstance(smooth,bool) else smooth[p]
+        for j,k in enumerate(polygon.loop_indices):
+            tex.data[k].uv=coords[p][j];tint.data[k].color=(*colors[p],1)
+    bm=bmesh.new();bm.from_mesh(data);bmesh.ops.recalc_face_normals(bm,faces=list(bm.faces));bm.to_mesh(data);bm.free()
+    data.update()
+    if isinstance(bone,str):
+        group=obj.vertex_groups.new(name=bone);group.add(list(range(len(data.vertices))),1,"REPLACE")
+    else:
+        groups={}
+        for i,v in enumerate(data.vertices):
+            for key,weight in bone(v.co):
+                if weight<=0:continue
+                if key not in groups:groups[key]=obj.vertex_groups.new(name=key)
+                groups[key].add([i],weight,"REPLACE")
+    mod=obj.modifiers.new("Anatomical armature skin","ARMATURE");mod.object=rig;mod.use_deform_preserve_volume=False
+    return obj
+
+
+def loft(col,rig,name,rings,region,bone,color,sides=14,soft=True,fold=0):
+    """Sculpted section profiles (z,cx,cy,rx,ry), real taper and curved silhouettes."""
+    v=[];f=[];tex=[];colors=[]
+    for k,(z,cx,cy,rx,ry) in enumerate(rings):
+        for j in range(sides):
+            a=math.tau*j/sides
+            perturb=1+fold*math.sin(3*a+k*1.7)
+            v.append((cx+rx*math.cos(a)*perturb,cy+ry*math.sin(a)*perturb,z))
+    for k in range(len(rings)-1):
+        for j in range(sides):
+            q=(j+1)%sides
+            a,b,d,e=k*sides+j,k*sides+q,(k+1)*sides+j,(k+1)*sides+q
+            f.append((a,b,e,d))
+            u0,u1=j/sides,(j+1)/sides;t0,t1=k/(len(rings)-1),(k+1)/(len(rings)-1)
+            tex.append([uv(region,u0,t0),uv(region,u1,t0),uv(region,u1,t1),uv(region,u0,t1)])
+            shade=.96+.04*math.sin(j*.8+k*.7)
+            colors.append(tuple(x*shade for x in color))
+    for k in (0,len(rings)-1):
+        ring=tuple(k*sides+j for j in range(sides));f.append(ring)
+        tex.append([uv(region,.5+.28*math.cos(j*math.tau/sides),.5+.28*math.sin(j*math.tau/sides)) for j in range(sides)])
+        colors.append(color)
+    return mesh(col,rig,name,v,f,tex,colors,bone,soft)
+
+
+def segment(col,rig,name,path,radii,region,bone,color,sides=12,fold=.025,soft=True):
+    """Tapered curved limb/handle profiles aligned to actual joint path."""
+    v=[];f=[];tex=[];colors=[]
+    path=[Vector(p) for p in path]
+    for k,p in enumerate(path):
+        axis=(path[min(k+1,len(path)-1)]-path[max(k-1,0)]).normalized()
+        a=axis.cross(Vector((0,1,0)))
+        if a.length<.05:a=axis.cross(Vector((1,0,0)))
+        a.normalize();b=axis.cross(a).normalized()
+        rx,ry=radii[k]
+        for j in range(sides):
+            angle=math.tau*j/sides
+            q=1+fold*math.sin(3*angle+k*1.2)
+            v.append(tuple(p+q*(a*rx*math.cos(angle)+b*ry*math.sin(angle))))
+    for k in range(len(path)-1):
+        for j in range(sides):
+            q=(j+1)%sides
+            f.append((k*sides+j,k*sides+q,(k+1)*sides+q,(k+1)*sides+j))
+            t0,t1=k/(len(path)-1),(k+1)/(len(path)-1)
+            tex.append([uv(region,j/sides,t0),uv(region,(j+1)/sides,t0),uv(region,(j+1)/sides,t1),uv(region,j/sides,t1)])
+            colors.append(color)
+    for k in (0,len(path)-1):
+        f.append(tuple(k*sides+j for j in range(sides)))
+        tex.append([uv(region,.5+.30*math.cos(j*math.tau/sides),.5+.30*math.sin(j*math.tau/sides)) for j in range(sides)])
+        colors.append(color)
+    return mesh(col,rig,name,v,f,tex,colors,bone,soft)
+
+
+def poly_shell(col,rig,name,profiles,region,bone,color,angles,thickness=.012):
+    """Curved closed armor/hood panel cut from asymmetric ring profiles.
+    Actual thickness, bevelled shoulder/edge profiles, no flat block body."""
+    n=len(angles);rows=len(profiles)
+    v=[];f=[];tex=[];colors=[]
+    for inner in (0,1):
+        for z,cx,cy,rx,ry in profiles:
+            for a in angles:
+                v.append((cx+(rx-inner*thickness)*math.cos(a),cy+(ry-inner*thickness)*math.sin(a),z))
+    stride=n*rows
+    def add(face,color):
+        f.append(face);coords=[]
+        for i in face:
+            q=i%stride;k,j=divmod(q,n)
+            coords.append(uv(region,j/(n-1),k/(rows-1)))
+        tex.append(coords);colors.append(color)
+    for offset in (0,stride):
+        for k in range(rows-1):
+            for j in range(n-1):
+                a=offset+k*n+j
+                add((a,a+1,a+n+1,a+n),color if not offset else tuple(x*.72 for x in color))
+    for k in (0,rows-1):
+        for j in range(n-1):
+            a=k*n+j;add((a,a+1,a+1+stride,a+stride),color)
+    for j in (0,n-1):
+        for k in range(rows-1):
+            a=k*n+j;add((a,a+n,a+n+stride,a+stride),color)
+    return mesh(col,rig,name,v,f,tex,colors,bone,True)
+
+
+def plate(col,rig,name,outline,depth,region,bone,color,axis=1,bevel=.13):
+    """Closed bevelled irregular planar panel with inset front and back faces."""
+    n=len(outline)
+    center=Vector(tuple(sum(p[i] for p in outline)/n for i in range(3)))
+    v=[];f=[];tex=[];colors=[]
+    for offset,scale in ((-depth*.5,1-bevel),(-depth*.36,1),(depth*.36,1),(depth*.5,1-bevel)):
+        for p in outline:
+            q=center+(Vector(p)-center)*scale;q[axis]+=offset;v.append(tuple(q))
+    axes=[i for i in range(3) if i!=axis]
+    lo=[min(p[i] for p in outline) for i in axes];hi=[max(p[i] for p in outline) for i in axes]
+    def add(face,shade):
+        f.append(face);tex.append([uv(region,.08+.84*(v[j][axes[0]]-lo[0])/max(.001,hi[0]-lo[0]),
+                          .08+.84*(v[j][axes[1]]-lo[1])/max(.001,hi[1]-lo[1])) for j in face])
+        colors.append(tuple(c*shade for c in color))
+    for k in range(3):
+        for j in range(n):
+            q=(j+1)%n;add((k*n+j,k*n+q,(k+1)*n+q,(k+1)*n+j),.80 if k==1 else 1)
+    add(tuple(range(n)),1);add(tuple(3*n+j for j in range(n)),.83)
+    return mesh(col,rig,name,v,f,tex,colors,bone,False)
+
+
+def make_rig(col,scale,bulk):
+    d=bpy.data.armatures.new(col.name+" | anatomy")
+    rig=bpy.data.objects.new(col.name+" | skeleton",d);col.objects.link(rig)
+    rig.show_in_front=True;d.display_type="STICK"
+    bpy.context.view_layer.objects.active=rig;rig.select_set(True);bpy.ops.object.mode_set(mode="EDIT")
+    def bone(name,head,tail,parent=None):
+        b=d.edit_bones.new(name);b.head=Vector(head)*scale;b.tail=Vector(tail)*scale
+        if parent:b.parent=d.edit_bones[parent]
+    bone("root",(0,0,0),(0,0,.24))
+    bone("pelvis",(0,0,.92),(0,0,1.08),"root")
+    bone("spine",(0,0,1.08),(0,0,1.32),"pelvis")
+    bone("chest",(0,0,1.32),(0,0,1.50),"spine")
+    bone("neck",(0,0,1.50),(0,0,1.61),"chest")
+    bone("head",(0,0,1.61),(0,0,1.82),"neck")
+    coords={}
+    for side,sign in (("L",-1),("R",1)):
+        sx=sign*(.258 if bulk else .225)
+        elbow=(sign*(.355 if bulk else .31),-.025 if sign>0 else .018,1.235)
+        wrist=(sign*(.386 if bulk else .34),-.105 if sign>0 else -.035,1.03)
+        shoulder=(sx,0,1.47)
+        hip=(sign*.118,0,.955);knee=(sign*.135,-.038,.515);ankle=(sign*.142,.012,.145)
+        bone("clavicle."+side,(0,0,1.44),shoulder,"chest")
+        bone("upper_arm."+side,shoulder,elbow,"clavicle."+side)
+        bone("forearm."+side,elbow,wrist,"upper_arm."+side)
+        bone("hand."+side,wrist,(wrist[0],wrist[1]-.02,wrist[2]-.115),"forearm."+side)
+        bone("thigh."+side,hip,knee,"pelvis");bone("shin."+side,knee,ankle,"thigh."+side)
+        bone("foot."+side,ankle,(ankle[0],-.15,.065),"shin."+side)
+        coords[side]=(shoulder,elbow,wrist,hip,knee,ankle)
+    bpy.ops.object.mode_set(mode="OBJECT");rig.select_set(False)
+    return rig,coords
+
+
+def blend_torso(z):
+    w=min(1,max(0,(z-1.10)/.22))
+    if z<1.10:return (("pelvis",1.),)
+    return (("spine",1-w),("chest",w))
+
+
+def person(name,scale,armored):
+    col=collection(name);rig,coords=make_rig(col,1,armored)
+    # Centered anatomical torso with real waist/small shoulders and gradual
+    # volume transitions. Clothing is an independent skinned layer.
+    cloth="team_cloth" if armored else "rag";cloth_tint=(.74,.81,.86) if armored else (.80,.74,.61)
+    body=[(.89,0,.012,.165,.118),(.99,0,.012,.188,.132),(1.095,0,0,.165,.123),
+          (1.23,0,0,.185,.126),(1.36,0,-.008,.225 if armored else .194,.147),
+          (1.455,0,0,.247 if armored else .214,.133),(1.50,0,.004,.187,.109),(1.535,0,0,.085,.081)]
+    loft(col,rig,"Tailored padded coat | anatomical torso",body,cloth,lambda p:blend_torso(p.z),cloth_tint,18,True,.045)
+    loft(col,rig,"Leather broad waist belt",[(1.038,0,0,.175,.132),(1.048,0,0,.183,.141),(1.112,0,0,.183,.141),(1.122,0,0,.174,.132)],"leather","pelvis",(.72,.61,.46),18)
+    plate(col,rig,"Forged belt clasp",[(-.042,-.148,1.055),(.045,-.148,1.055),(.045,-.148,1.109),(-.042,-.148,1.109)],.021,"brass","pelvis",(.88,.81,.65))
+    for s,sign in (("L",-1),("R",1)):
+        shoulder,elbow,wrist,hip,knee,ankle=coords[s]
+        # Gently bent layered limbs; actual shaped sections follow each bone.
+        a,b,c=map(Vector,(shoulder,elbow,wrist))
+        segment(col,rig,"Padded upper sleeve "+s,[a,a.lerp(b,.25),a.lerp(b,.62),b],
+                [(.102,.096),(.108,.105),(.081,.081),(.068,.070)],cloth,"upper_arm."+s,cloth_tint,12,.06)
+        segment(col,rig,"Fitted forearm wrapping "+s,[b,b.lerp(c,.24),b.lerp(c,.72),c],
+                [(.071,.072),(.075,.067),(.057,.054),(.048,.048)],"leather" if armored else "rag","forearm."+s,(.74,.67,.53),12,.065)
+        # Hands are contoured palms with curled distinct fingers and thumb.
+        x,y,z=wrist
+        hand="leather" if armored else "skin"
+        skin=(.78,.67,.51) if not armored else (.71,.61,.48)
+        loft(col,rig,"Hand palm "+s,[(z-.105,x,y-.007,.049,.036),(z-.072,x,y-.01,.052,.040),(z-.023,x,y,.048,.041),(z,x,y,.035,.034)],hand,"hand."+s,skin,12)
+        for j in range(4):
+            fx=x+(j-1.5)*.021
+            segment(col,rig,f"Curled finger {j+1} {s}",[(fx,y-.015,z-.074),(fx,y-.034,z-.111),(fx,y-.052,z-.102)],
+                    [(.013,.012),(.011,.011),(.009,.009)],hand,"hand."+s,skin,7)
+        segment(col,rig,"Thumb "+s,[(x-sign*.046,y-.002,z-.04),(x-sign*.056,y-.035,z-.063),(x-sign*.033,y-.047,z-.077)],
+                [(.019,.016),(.016,.014),(.011,.011)],hand,"hand."+s,skin,8)
+        h,k,l=map(Vector,(hip,knee,ankle))
+        trousers="rag" if not armored else "black_iron"
+        segment(col,rig,"Shaped trousers thigh "+s,[h,h.lerp(k,.23),h.lerp(k,.58),k],
+                [(.111,.111),(.117,.109),(.087,.087),(.071,.073)],trousers,"thigh."+s,(.66,.64,.59),14,.065)
+        segment(col,rig,"Tapered calf and gaiter "+s,[k,k.lerp(l,.28),k.lerp(l,.64),l],
+                [(.068,.069),(.088,.081),(.060,.060),(.049,.054)],"leather","shin."+s,(.66,.57,.45),14,.045)
+        x=ankle[0]
+        loft(col,rig,"Laced leather boot "+s,[(.016,x,-.053,.066,.132),(.037,x,-.056,.079,.139),
+                (.085,x,-.051,.077,.132),(.128,x,-.029,.068,.096),(.21,x,.005,.060,.070),(.27,x,.005,.074,.072)],
+                "leather","foot."+s,(.65,.55,.44),16,True)
+        loft(col,rig,"Layered sole "+s,[(.008,x,-.054,.069,.134),(.025,x,-.057,.079,.141),(.04,x,-.057,.080,.139)],
+                "black_iron","foot."+s,(.46,.43,.40),16,False)
+        # Distinct shoulder/leg/forearm armor panels vs cloth and straps.
+        if armored:
+            # Nested anatomical pauldron shell, thick bevelled edges.
+            sx=shoulder[0]
+            profiles=[(1.38,sx,0,.112,.127),(1.445,sx,0,.150,.145),(1.51,sx,0,.145,.136),(1.555,sx,0,.087,.09)]
+            angles=[-math.pi*.92+j*math.pi*1.84/14 for j in range(15)]
+            poly_shell(col,rig,"Layered shoulder pauldron "+s,profiles,"steel","upper_arm."+s,(.80,.85,.86),angles,.021)
+            loft(col,rig,"Closed forged pauldron crown "+s,[(1.52,sx,0,.108,.103),
+                 (1.55,sx,0,.096,.095),(1.575,sx*.99,0,.062,.060),(1.584,sx*.97,0,.022,.024)],
+                 "steel","upper_arm."+s,(.80,.85,.86),16,True)
+            profiles=[(1.315,sx*1.12,-.005,.098,.110),(1.36,sx*1.10,-.005,.132,.132),(1.405,sx*1.06,0,.133,.132)]
+            poly_shell(col,rig,"Overlapping shoulder lames "+s,profiles,"black_iron","upper_arm."+s,(.70,.78,.80),angles,.013)
+            # Forearm and knee plate follow the narrowed limbs, not boxes.
+            gx=(elbow[0]+wrist[0])*.5
+            plate(col,rig,"Forearm vambrace "+s,[(gx-.047,-.095,1.20),(gx+.049,-.095,1.20),
+                  (wrist[0]+.049,-.16,1.055),(wrist[0]-.043,-.16,1.055)],.027,"steel","forearm."+s,(.76,.81,.83),1,.10)
+            kx=knee[0]
+            plate(col,rig,"Rounded knee cop "+s,[(kx,-.121,.605),(kx+.075,-.104,.55),(kx+.067,-.126,.493),
+                  (kx,-.147,.447),(kx-.067,-.126,.493),(kx-.075,-.104,.55)],.036,"steel","shin."+s,(.79,.83,.85))
+            plate(col,rig,"Tapered shin defence "+s,[(kx-.046,-.105,.46),(kx+.046,-.105,.46),(x+.043,-.073,.245),(x-.043,-.073,.245)],
+                  .026,"black_iron","shin."+s,(.73,.79,.80))
+        else:
+            # Cloth calf ties, strap band and knee cloth patch.
+            for z in (.29,.37):
+                x2=x+(knee[0]-x)*(z-.145)/(.515-.145)
+                loft(col,rig,"Weathered gaiter tie "+s+str(z),[(z-.016,x2,0,.067,.067),(z+.016,x2,0,.069,.069)],
+                     "rag","shin."+s,(.89,.81,.62),12)
+            plate(col,rig,"Stitched knee patch "+s,[(knee[0]-.056,-.103,.56),(knee[0]+.052,-.103,.55),
+                (knee[0]+.050,-.12,.47),(knee[0]-.043,-.12,.47)],.012,"leather","shin."+s,(.79,.64,.48))
+        # Pouch attached to belt, visibly curved, separate flap.
+        px=sign*.174
+        loft(col,rig,"Hip satchel "+s,[(.94,px,.05,.058,.053),(.965,px,.05,.072,.062),(1.085,px,.05,.070,.062),(1.125,px,.043,.058,.050)],
+             "leather","pelvis",(.82,.67,.49),12,True,.05)
+        plate(col,rig,"Pouch folded flap "+s,[(px-.065,-.015,1.106),(px+.063,-.015,1.106),(px+.054,-.032,1.051),
+              (px,-.048,1.027),(px-.054,-.032,1.051)],.016,"leather","pelvis",(.82,.70,.54))
+    # Front/back body layers.
+    if armored:
+        profiles=[(1.12,0,-.012,.179,.149),(1.25,0,-.009,.210,.155),(1.38,0,-.011,.252,.183),
+                  (1.47,0,0,.237,.148),(1.50,0,0,.183,.111)]
+        front=[-math.pi+.10+j*(math.pi-.20)/16 for j in range(17)]
+        back=[.10+j*(math.pi-.20)/16 for j in range(17)]
+        poly_shell(col,rig,"Rounded fitted breastplate",profiles,"steel","chest",(.79,.83,.87),front,.023)
+        poly_shell(col,rig,"Fitted backplate",profiles,"black_iron","chest",(.75,.79,.83),back,.021)
+        for z,r in ((1.15,.185),(1.22,.195)):
+            poly_shell(col,rig,"Articulated abdominal lame "+str(z),[(z-.055,0,-.014,r,.15),(z,0,-.013,r+.012,.154)],
+                       "black_iron","spine",(.71,.78,.82),front,.017)
+        # Geometric pale contrast border, small iron crest rather than noisy decoration.
+        plate(col,rig,"Forged breastplate center ridge",[(0,-.201,1.45),(.034,-.198,1.37),(0,-.202,1.20),(-.034,-.198,1.37)],
+              .025,"steel","chest",(.87,.90,.92))
+        for sign in (-1,1):
+            segment(col,rig,"Shoulder chest edge",[(-.02*sign,-.127,1.50),(.101*sign,-.158,1.493),(.20*sign,-.133,1.44)],
+                    [(.014,.014),(.014,.014),(.012,.012)],"brass","chest",(.79,.73,.60),7)
+        # Dark blue tabard carries actual faction mask; hangs over hips.
+        plate(col,rig,"Split front tabard",[(-.115,-.154,1.08),(.114,-.154,1.08),(.105,-.145,.84),
+             (.015,-.15,.81),(0,-.16,.90),(-.014,-.15,.81),(-.106,-.145,.84)],.028,"team_cloth","pelvis",(.74,.82,.88),1,.035)
+    else:
+        front=[-math.pi+.08+j*(math.pi-.16)/14 for j in range(15)]
+        poly_shell(col,rig,"Weathered sleeveless leather jerkin",[(1.08,0,-.008,.178,.140),(1.26,0,-.012,.189,.149),
+            (1.40,0,-.013,.210,.150),(1.47,0,0,.203,.127)],"leather","chest",(.83,.71,.55),front,.016)
+        # Coarse cloth wraps around throat and hips, crossing worn belt harness.
+        segment(col,rig,"Coarse mantle chest wrap",[(-.18,-.045,1.42),(-.10,-.145,1.39),(.08,-.153,1.37),(.19,-.035,1.45)],
+            [(.044,.045),(.049,.044),(.045,.044),(.038,.037)],"rag","chest",(.80,.75,.62),12)
+        for sign in (-1,1):
+            points=[(sign*.175,-.082,1.47),(sign*.085,-.157,1.31),(-sign*.01,-.157,1.18),(-sign*.13,-.127,1.10)]
+            segment(col,rig,"Diagonal stitched harness "+str(sign),points,[(.026,.018)]*4,"leather","chest",(.62,.49,.35),8,.02)
+        plate(col,rig,"Ragged asymmetrical overskirt",[(-.16,-.138,1.07),(.16,-.138,1.07),(.15,-.13,.91),
+              (.07,-.147,.77),(0,-.15,.86),(-.09,-.145,.79),(-.155,-.12,.91)],.023,"rag","pelvis",(.73,.65,.51),1,.035)
+        plate(col,rig,"Small blue faction shoulder cloth",[(-.205,-.05,1.47),(-.10,-.12,1.45),(-.105,-.133,1.35),(-.195,-.11,1.39)],
+              .019,"team_cloth","chest",(.70,.77,.79))
+    # Head: neck + human cheek/jaw volume, subtle nose ridge and coherent
+    # face features (not oversized eyeballs). Scalp/hood/helmet are distinct.
+    loft(col,rig,"Neck collar anatomy",[(1.475,0,0,.069,.071),(1.53,0,-.004,.065,.067),(1.61,0,-.008,.070,.076)],
+         "skin","neck",(.80,.71,.60),16)
+    head=[(1.575,0,-.009,.064,.076),(1.602,0,-.026,.083,.086),(1.654,0,-.012,.102,.094),
+          (1.70,0,-.007,.106,.102),(1.744,0,.003,.106,.102),(1.785,0,.010,.100,.096),(1.825,0,.011,.078,.073),(1.842,0,.01,.042,.044)]
+    loft(col,rig,"Sculpted neck jaw cheek skull",head,"skin","head",(.88,.80,.69),22,True,.018)
+    # Actual modeled nose facets merge into the face volume.
+    plate(col,rig,"Anatomical nose",[(-.019,-.108,1.71),(.020,-.108,1.71),(.023,-.134,1.665),
+          (0,-.143,1.650),(-.025,-.134,1.665)],.026,"skin","head",(.90,.77,.65),1,.10)
+    for sign in (-1,1):
+        sx=sign*.043
+        # Narrow recessed surroundings, brow and eyes; no white spherical eyes.
+        plate(col,rig,"Narrow eye shadow "+str(sign),[(sx-.021,-.109,1.712),(sx+.021,-.109,1.715),
+            (sx+.018,-.111,1.699),(sx-.018,-.111,1.699)],.008,"rag","head",(.32,.29,.26),1,.10)
+        plate(col,rig,"Skin brow "+str(sign),[(sx-.028,-.105,1.731),(sx+.025,-.105,1.732),
+            (sx+.022,-.110,1.717),(sx-.022,-.110,1.717)],.009,"skin","head",(.67,.53,.42))
+    plate(col,rig,"Closed mouth seam",[(-.027,-.116,1.627),(.027,-.116,1.627),(.021,-.118,1.618),(-.021,-.118,1.618)],
+          .006,"skin","head",(.42,.27,.25))
+    if armored:
+        # Rounded helmet bowl, open face with nose guard and cheek guards.
+        loft(col,rig,"Riveted forged helmet crown",[(1.721,0,.014,.127,.123),(1.748,0,.015,.137,.134),
+             (1.798,0,.018,.137,.134),(1.850,0,.018,.114,.117),(1.895,0,.018,.072,.075),(1.924,0,.015,.022,.028)],
+             "steel","head",(.80,.84,.88),20,True)
+        rear=[-.07+j*(math.pi+.14)/16 for j in range(17)]
+        poly_shell(col,rig,"Helmet rear and side skirt",[(1.59,0,.012,.120,.119),(1.65,0,.015,.133,.128),
+             (1.744,0,.013,.137,.134)],"black_iron","head",(.70,.77,.80),rear,.018)
+        for sign in (-1,1):
+            plate(col,rig,"Curved helmet cheek guard "+str(sign),[(sign*.112,-.067,1.75),(sign*.069,-.101,1.746),
+                (sign*.064,-.127,1.611),(sign*.119,-.078,1.597),(sign*.138,-.036,1.67)],
+                  .021,"steel","head",(.77,.82,.85))
+        plate(col,rig,"Forged helmet nose guard",[(-.022,-.122,1.79),(.021,-.122,1.79),(.018,-.149,1.660),
+              (0,-.156,1.643),(-.019,-.149,1.660)],.023,"black_iron","head",(.85,.89,.92))
+        plate(col,rig,"Brow iron rim",[(-.115,-.101,1.755),(-.045,-.129,1.756),(.045,-.129,1.756),(.115,-.101,1.755),
+              (.107,-.11,1.735),(.037,-.141,1.735),(-.037,-.141,1.735),(-.107,-.11,1.735)],.014,"steel","head",(.83,.88,.90))
+    else:
+        # Draped hood leaves only face exposed, with real asymmetric rim.
+        rear=[-.23+j*(math.pi+.46)/20 for j in range(21)]
+        poly_shell(col,rig,"Deep rag hood drape",[(1.49,0,.020,.15,.13),(1.59,0,.017,.137,.122),
+             (1.70,0,.011,.122,.115),(1.79,0,.017,.120,.111),(1.86,0,.035,.075,.080),(1.875,0,.045,.022,.036)],
+             "rag","head",(.70,.65,.52),rear,.014)
+        loft(col,rig,"Hood crown and tailored peak",[(1.765,0,.014,.113,.113),(1.801,0,.024,.126,.116),
+             (1.855,0,.036,.087,.087),(1.895,0,.047,.025,.038),(1.903,0,.047,.01,.015)],"rag","head",(.77,.71,.58),18,True,.07)
+        for sign in (-1,1):
+            segment(col,rig,"Hood folded edge "+str(sign),[(sign*.119,-.018,1.55),(sign*.117,-.061,1.65),
+                (sign*.087,-.092,1.766),(sign*.038,-.100,1.81)],[(.021,.016),(.020,.016),(.018,.014),(.015,.012)],
+                "rag","head",(.82,.76,.63),9,.06)
+        # Scarf below chin for a practical dusty labourer.
+        segment(col,rig,"Dust scarf fold",[(-.10,-.04,1.58),(-.045,-.105,1.57),(.045,-.11,1.565),(.10,-.04,1.58)],
+                [(.035,.035),(.034,.026),(.034,.026),(.035,.035)],"rag","neck",(.76,.67,.52),12)
+    # Existing gameplay inventory: only a pickaxe or wood axe. Both attached
+    # to the right hand bone, no fake weapon/shield affordance.
+    before_tools={obj.name for obj in col.objects}
+    wrist=coords["R"][2];x,y,z=wrist
+    grip=Vector((x,y-.025,z-.065))
+    low=grip+Vector((.030,.028,-.66 if armored else -.48))
+    top=grip+Vector((.017,-.08,.58 if armored else .43))
+    segment(col,rig,"Carried seasoned tool handle",[low,low.lerp(top,.22),grip,low.lerp(top,.82),top],
+            [(.024,.022),(.028,.026),(.029,.026),(.025,.022),(.023,.021)],"timber","hand.R",(.91,.83,.68),12,.03)
+    tx,ty,tz=top
+    if armored:
+        # Curved pick head with pointed ends, forged thick central eye.
+        outline=[(tx-.34,ty,tz-.055),(tx-.205,ty,tz+.105),(tx-.08,ty,tz+.125),
+                 (tx+.10,ty,tz+.105),(tx+.29,ty,tz+.035),(tx+.35,ty,tz-.055),
+                 (tx+.16,ty,tz+.035),(tx+.04,ty,tz+.045),(tx-.075,ty,tz+.055),(tx-.21,ty,tz+.015)]
+        plate(col,rig,"Forged pickaxe head",outline,.052,"steel","hand.R",(.83,.87,.90),1,.035)
+    else:
+        outline=[(tx-.085,ty,tz+.065),(tx+.060,ty,tz+.075),(tx+.205,ty,tz+.105),
+                 (tx+.237,ty,tz+.018),(tx+.198,ty,tz-.146),(tx+.10,ty,tz-.085),(tx-.085,ty,tz-.038)]
+        plate(col,rig,"Forged wood axe broad blade",outline,.052,"steel","hand.R",(.83,.87,.90),1,.035)
+        plate(col,rig,"Honed axe cutting edge",[(tx+.203,ty-.030,tz+.096),(tx+.237,ty-.030,tz+.018),
+             (tx+.198,ty-.030,tz-.145),(tx+.176,ty-.030,tz-.132),(tx+.208,ty-.030,tz+.012)],
+             .012,"steel","hand.R",(.96,.97,.99),1,.025)
+    loft(col,rig,"Tool eye socket",[(tz-.055,tx,ty,.041,.039),(tz+.065,tx,ty,.044,.040)],
+         "black_iron","hand.R",(.71,.76,.78),12)
+    for obj in col.objects:
+        if obj.name not in before_tools:obj["equipped_tool"]="pickaxe" if armored else "axe"
+    # Scale the complete original geometry and skeleton consistently. Local
+    # vertices and bone rest lengths remain in metres; object transform is identity.
+    if scale != 1:
+        for obj in col.objects:
+            if obj.type=="MESH":
+                for v in obj.data.vertices:v.co*=scale
+                obj.data.update()
+        bpy.context.view_layer.objects.active=rig;rig.select_set(True);bpy.ops.object.mode_set(mode="EDIT")
+        for b in rig.data.edit_bones:b.head*=scale;b.tail*=scale
+        bpy.ops.object.mode_set(mode="OBJECT");rig.select_set(False)
+    return col,rig
+
+
+road,road_rig=person("roadwarden_rigged",1.045,True)
+worker,worker_rig=person("salvager_rigged",.975,False)
+
+
+def walk_action(rig,armored):
+    """Author a complete cyclic IK walk in place, with actual stance contact.
+    Forward is Blender -Y (engine +Z), no root translation. Foot target speed
+    during stance gives nominal clip speed; runtime scales playback separately.
+    """
+    rig.animation_data_create()
+    action=bpy.data.actions.new(rig.name+" | stance-contact walk")
+    action.use_fake_user=True
+    rig.animation_data.action=action
+    bones=rig.data.bones;pose=rig.pose.bones
+    scale=bones["thigh.L"].length/math.sqrt(.017**2+.038**2+.44**2)
+    stance=.60;half_stride=.34*scale
+    scene.render.fps=32
+    def orient(name,head,tail):
+        b=pose[name]
+        old=b.matrix.copy()
+        q=(b.tail-b.head).normalized().rotation_difference((tail-head).normalized())
+        m=q.to_matrix().to_4x4()@old;m.translation=head
+        b.matrix=m
+        bpy.context.view_layer.update()
+    low=[math.inf]*2;high=[-math.inf]*2
+    for frame in range(1,34):
+        phase=(frame-1)/32
+        scene.frame_set(frame)
+        for b in pose:
+            b.rotation_mode="QUATERNION";b.matrix_basis=Matrix.Identity(4)
+        bpy.context.view_layer.update()
+        targets={}
+        dz=-.045*scale
+        for side,offset in (("L",0),("R",.5)):
+            t=(phase+offset)%1
+            rest=bones["foot."+side].head_local.copy()
+            if t<=stance:
+                rest.y += (-1+2*t/stance)*half_stride
+            else:
+                q=(t-stance)/(1-stance)
+                # Swing accelerates/decelerates smoothly and clears terrain.
+                smooth=q*q*(3-2*q)
+                rest.y += (1-2*smooth)*half_stride
+                rest.z += .14*scale*math.sin(math.pi*q)
+            targets[side]=rest
+            hip=bones["thigh."+side].head_local
+            length=bones["thigh."+side].length+bones["shin."+side].length-.010*scale
+            horizontal=math.hypot(rest.x-hip.x,rest.y-hip.y)
+            max_height=rest.z+math.sqrt(max(0,length*length-horizontal*horizontal))
+            dz=min(dz,max_height-hip.z)
+        dz-=.007*scale*(1-math.cos(4*math.pi*phase))
+        pelvis=pose["pelvis"]
+        pelvis.location=pelvis.matrix.to_3x3().inverted()@Vector((0,0,dz))
+        bpy.context.view_layer.update()
+        for side,offset in (("L",0),("R",.5)):
+            hip=pose["thigh."+side].head.copy();ankle=targets[side]
+            delta=ankle-hip;distance=delta.length;axis=delta.normalized()
+            l1=bones["thigh."+side].length;l2=bones["shin."+side].length
+            a=(l1*l1-l2*l2+distance*distance)/(2*distance)
+            bend=Vector((0,-1,0));bend=(bend-axis*bend.dot(axis)).normalized()
+            knee=hip+axis*a+bend*math.sqrt(max(0,l1*l1-a*a))
+            orient("thigh."+side,hip,knee)
+            orient("shin."+side,pose["shin."+side].head.copy(),ankle)
+            foot=pose["foot."+side]
+            m=bones["foot."+side].matrix_local.copy();m.translation=ankle
+            foot.matrix=m
+            bpy.context.view_layer.update()
+            # Exact ankle target means entire bind-oriented boot sole remains
+            # horizontal at its original 8 mm clearance during stance.
+            if (foot.head-ankle).length>2e-5:
+                raise RuntimeError("IK foot target mismatch")
+            t=(phase+offset)%1
+            if t<=stance:
+                i=side=="R";low[i]=min(low[i],foot.head.y);high[i]=max(high[i],foot.head.y)
+            swing=math.sin(2*math.pi*t)
+            for name,val in (("upper_arm",(-.16 if armored and side=="R" else -.29)*swing),
+                             ("forearm",.07+.10*max(0,-swing))):
+                bone=pose[name+"."+side]
+                from mathutils import Quaternion
+                bone.rotation_quaternion=Quaternion((1,0,0),val)
+        # Keep torso mostly upright; gentle shoulder counter-sway without
+        # perturbing the leg parent or introducing artificial root motion.
+        chest=pose["chest"];chest.rotation_quaternion=Quaternion((0,1,0),.035*math.sin(2*math.pi*phase))
+        for b in pose:
+            b.keyframe_insert("location",frame=frame);b.keyframe_insert("rotation_quaternion",frame=frame)
+    rig.animation_data.action=None
+    for b in pose:b.matrix_basis=Matrix.Identity(4)
+    scene.frame_set(1);bpy.context.view_layer.update()
+    print(rig.name,"stance excursion",high[0]-low[0],high[1]-low[1],
+          "nominal forward m/s",2*half_stride/stance,flush=True)
+    return action
+road_walk=walk_action(road_rig,True);worker_walk=walk_action(worker_rig,False)
+
+
+def engine(v):return (v.x,v.z,-v.y)
+
+
+def export(col,rig,walk):
+    body_skin=bytearray();tool_skin=bytearray();lo=[math.inf]*3;hi=[-math.inf]*3;tris=0
+    bones=rig.data.bones
+    ordered=list(bones)
+    ids={b.name:i for i,b in enumerate(ordered)}
+    for i,b in enumerate(ordered):
+        if b.parent and ids[b.parent.name]>=i:raise RuntimeError("non-parent-first skeleton")
+    for obj in col.objects:
+        if obj.type!="MESH":continue
+        m=obj.data;m.calc_loop_triangles()
+        skin=tool_skin if obj.get("equipped_tool") else body_skin
+        tex=m.uv_layers["Authored atlas UV"];tint=m.color_attributes["Tint"]
+        matrix=obj.matrix_world.to_3x3().inverted().transposed()
+        for v in m.vertices:
+            weights=[g.weight for g in v.groups if obj.vertex_groups[g.group].name in bones]
+            if not weights or len(weights)>4 or abs(sum(weights)-1)>.0001:
+                raise RuntimeError(f"{obj.name}: invalid skin influences")
+        for tri in m.loop_triangles:
+            tris+=1
+            if tri.area<=1e-12:raise RuntimeError(f"{obj.name}: degenerate triangle {tri.area}")
+            for k in tri.loops:
+                p=engine(obj.matrix_world@m.vertices[m.loops[k].vertex_index].co)
+                n=engine((matrix@m.corner_normals[k].vector).normalized())
+                rgb=tuple(tint.data[k].color[:3]);t=tuple(tex.data[k].uv)
+                row=(*p,*rgb,*n,*t)
+                if not all(math.isfinite(x) for x in row) or any(x<0 or x>1 for x in t+rgb) or abs(math.hypot(*n)-1)>.001:
+                    raise RuntimeError(f"{obj.name}: invalid native vertex")
+                for i in range(3):lo[i]=min(lo[i],p[i]);hi[i]=max(hi[i],p[i])
+                vertex=m.vertices[m.loops[k].vertex_index]
+                influences=sorted(((ids[obj.vertex_groups[g.group].name],g.weight) for g in vertex.groups),
+                                  key=lambda item:item[0])
+                total=sum(weight for _,weight in influences)
+                joints=[i for i,_ in influences];weights=[w/total for _,w in influences]
+                joints += [0]*(4-len(joints));weights += [0.]*(4-len(weights))
+                skin.extend(struct.pack("<11f4I4f",*row,*joints,*weights))
+    # Body and equipped item have the same skeleton, in model coordinates.
+    # Presentation can show/hide the separate ECS renderable based on real
+    # inventory. No duplicate static runtime mesh is exported.
+    tool_name="roadwarden_pickaxe" if col.name=="roadwarden_rigged" else "salvager_axe"
+    for filename,payload in ((col.name,body_skin),(tool_name,tool_skin)):
+        if not payload or len(payload)%76:raise RuntimeError("invalid skinned mesh vertex count")
+        (ROOT/f"{filename}.skmesh").write_bytes(struct.pack("<4sIIII",b"VSKM",1,len(payload)//76,0,len(bones))+payload)
+        print(filename,"skinned triangles",len(payload)//(76*3),flush=True)
+    # Convert Blender mesh-local joint matrices to engine coordinates. Both
+    # bind and animated global matrices are conjugated by the same orthonormal
+    # basis transform; palette = animated global * inverse bind.
+    basis=Matrix(((1,0,0,0),(0,0,1,0),(0,-1,0,0),(0,0,0,1)))
+    inv_basis=basis.inverted()
+    bind=[b.matrix_local.inverted() for b in ordered]
+    def mat_bytes(m):
+        values=[float(m[r][c]) for r in range(3) for c in range(4)]
+        if not all(math.isfinite(x) for x in values):raise RuntimeError("non-finite rig matrix")
+        return struct.pack("<12f",*values)
+    rig_data=bytearray(struct.pack("<2I",len(bones),2))
+    for i,b in enumerate(ordered):
+        parent=ids[b.parent.name] if b.parent else 0xffffffff
+        rig_data.extend(struct.pack("<I",parent))
+        rig_data.extend(mat_bytes(basis@bind[i]@inv_basis))
+    # Clip 0 stationary bind pose; clip 1 authored cyclic walk at 32 Hz
+    # (frame 33 repeats frame 1, so only 32 samples are serialized).
+    rig_data.extend(struct.pack("<If",1,32.))
+    for b in ordered:rig_data.extend(mat_bytes(Matrix.Identity(4)))
+    # Measure actual skinned vertices over every sampled palette. Linear
+    # palette interpolation cannot exceed per-vertex endpoint extrema.
+    vertices=[]
+    for obj in col.objects:
+        if obj.type!="MESH":continue
+        tool=bool(obj.get("equipped_tool"))
+        for v in obj.data.vertices:
+            influences=[(ids[obj.vertex_groups[g.group].name],g.weight) for g in v.groups]
+            vertices.append((Vector(engine(v.co)),influences,int(tool)))
+    bounds=[[[math.inf]*3,[-math.inf]*3] for _ in range(2)]
+    def bound(palette):
+        for v,weights,tool in vertices:
+            p=Vector((0,0,0))
+            for joint,w in weights:p+=(palette[joint]@v)*w
+            lo,hi=bounds[tool]
+            for i in range(3):lo[i]=min(lo[i],p[i]);hi[i]=max(hi[i],p[i])
+    bound([Matrix.Identity(4) for _ in ordered])
+    rig.animation_data.action=walk
+    rig_data.extend(struct.pack("<If",32,32.))
+    for frame in range(1,33):
+        scene.frame_set(frame)
+        bpy.context.view_layer.update()
+        palette=[]
+        for i,b in enumerate(ordered):
+            matrix=basis@rig.pose.bones[b.name].matrix@bind[i]@inv_basis
+            palette.append(matrix);rig_data.extend(mat_bytes(matrix))
+        bound(palette)
+    print(col.name,"animated body bounds",bounds[0],"animated tool bounds",bounds[1],flush=True)
+    rig.animation_data.action=None
+    for b in rig.pose.bones:
+        b.matrix_basis=Matrix.Identity(4)
+    scene.frame_set(1);bpy.context.view_layer.update()
+    (ROOT/f"{col.name}.rig").write_bytes(rig_data)
+    print(col.name,tris,"triangles","bounds",lo,hi,"bones",len(bones),"rig bytes",len(rig_data),flush=True)
+
+
+export(road,road_rig,road_walk);export(worker,worker_rig,worker_walk)
+preview=bpy.data.scenes.new("QA | articulated people")
+bpy.context.window.scene=preview
+preview.unit_settings.system="METRIC"
+for col,x in ((road,-.83),(worker,.83)):
+    obj=bpy.data.objects.new(col.name+" review",None);obj.instance_type="COLLECTION";obj.instance_collection=col
+    obj.location=(x,0,0);preview.collection.objects.link(obj)
+plane=bpy.data.meshes.new("QA ground")
+plane.from_pydata([(-15,-15,-.014),(15,-15,-.014),(15,15,-.014),(-15,15,-.014)],[],[(0,1,2,3)])
+obj=bpy.data.objects.new("QA ground",plane);preview.collection.objects.link(obj)
+mat=bpy.data.materials.new("QA earth floor");mat.diffuse_color=(.105,.092,.073,1);obj.data.materials.append(mat)
+def light(name,loc,energy,size,color):
+    data=bpy.data.lights.new(name,"AREA");data.energy=energy;data.shape="DISK";data.size=size;data.color=color
+    obj=bpy.data.objects.new(name,data);preview.collection.objects.link(obj)
+    obj.location=loc;obj.rotation_euler=(Vector((0,0,1))-obj.location).to_track_quat("-Z","Y").to_euler()
+light("Cool diffuse skylight",(-2,-4,5),440,3,(.76,.88,1))
+light("Warm broken sunlight",(4,1,5),400,3,(1,.85,.67))
+preview.world=bpy.data.worlds.new("QA bright overcast");preview.world.use_nodes=True
+preview.world.node_tree.nodes["Background"].inputs[0].default_value=(.24,.25,.27,1)
+preview.world.node_tree.nodes["Background"].inputs[1].default_value=.55
+camera=bpy.data.cameras.new("Orthographic close review");camera.type="ORTHO";camera.ortho_scale=3.45
+obj=bpy.data.objects.new("Orthographic close review",camera);preview.collection.objects.link(obj)
+obj.location=(.55,-6,3.55)
+obj.rotation_euler=(Vector((0,0,1.03))-obj.location).to_track_quat("-Z","Y").to_euler()
+preview.camera=obj
+preview.render.engine="CYCLES";preview.cycles.samples=12;preview.cycles.use_denoising=True
+preview.render.resolution_x=960;preview.render.resolution_y=720;preview.render.resolution_percentage=100
+preview.render.threads_mode="FIXED";preview.render.threads=2;preview.view_settings.view_transform="AgX"
+bpy.ops.wm.save_as_mainfile(filepath=str(ROOT/"people.blend"))
+if os.environ.get("VEIN_PEOPLE_PREVIEW"):
+    preview.render.filepath=os.environ["VEIN_PEOPLE_PREVIEW"];bpy.ops.render.render(write_still=True)
+    road_rig.animation_data.action=road_walk;worker_rig.animation_data.action=worker_walk
+    preview.frame_set(9);bpy.context.view_layer.update()
+    preview.render.filepath=str(Path(os.environ["VEIN_PEOPLE_PREVIEW"]).with_stem("vein-people-walk"))
+    bpy.ops.render.render(write_still=True)
+    preview.frame_set(17);bpy.context.view_layer.update()
+    preview.render.filepath=str(Path(os.environ["VEIN_PEOPLE_PREVIEW"]).with_stem("vein-people-walk2"))
+    bpy.ops.render.render(write_still=True)

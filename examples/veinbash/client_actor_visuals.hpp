@@ -1,0 +1,17 @@
+#pragma once
+#include "client_assets.hpp"
+#include "world.hpp"
+#include "inventory.hpp"
+#include "veingine/renderer3d/components.hpp"
+namespace veingine::examples::veinbash {
+// Client-only presentation, on the same actor ECS and authoritative inventory.
+// Rig/pose resources are shared immutable AssetServer leases.
+struct ActorVisualComponents {ecs::EcsComponent animation,state;};
+bool actor_visual_register(World &,ActorVisualComponents *);
+bool actor_visual_attach(World &,const renderer3d::RenderComponents &,const ActorVisualComponents &,
+                         const ClientAssets &,InventoryLedger *,ecs::EcsEntity actor);
+bool actor_visual_equipment_matches(World &,const renderer3d::RenderComponents &,const ActorVisualComponents &,
+                                    const ClientAssets &,InventoryLedger *,ecs::EcsEntity,bool *visible);
+bool actor_visual_update(World &,const renderer3d::RenderComponents &,const ActorVisualComponents &,
+                         const ClientAssets &,InventoryLedger *,double dt);
+}

@@ -3,6 +3,8 @@
 #include "veingine/renderer3d/shadow.hpp"
 #include "veingine/renderer3d/post.hpp"
 #include "client_assets.hpp"
+#include "client_actor_visuals.hpp"
+#include "veingine/animation/player.hpp"
 #include "client_terrain.hpp"
 #include "client_profile.hpp"
 #include "veingine/assets/raw_bytes.hpp"
@@ -49,6 +51,7 @@ struct Client {
     jobs::JobPool jobs{};
     scene::Hierarchy *hierarchy{};
     r3::RenderComponents render_ids{};
+    ActorVisualComponents actor_visual_ids{};
     r3::RenderScratch *render{};
     r3::ShadowPass *shadow{};
     r3::PostPass *post{};
@@ -74,7 +77,7 @@ struct Client {
     float start_x{}, start_z{};
     int w = default_width, h = default_height, pw = default_width, ph = default_height;
     bool running{true}, smoke{}, failed{}, dragging{}, placing{true}, view_valid{}, target_valid{},
-        smoke_commanded{};
+        smoke_commanded{}, smoke_skin_animated{};
     char status[160]{};
 };
 bool same(ecs::EcsEntity a, ecs::EcsEntity b) { return a.index == b.index && a.generation == b.generation; }
@@ -173,7 +176,7 @@ bool create_world(Client &c) {
     if (!c.content || !c.config || !raw || !economy_resolve(*raw,*c.content,&c.economy,size_t(c.config->economy_budget_mib)*1024*1024,error,sizeof(error))) {
         fprintf(stderr,"Economy configuration: %s\n",error);return false;
     }
-    const uint64_t capacity = uint64_t(c.config->spawn_count) + 2 * uint64_t(c.config->player_count) +
+    const uint64_t capacity = 2 * uint64_t(c.config->spawn_count) + 2 * uint64_t(c.config->player_count) +
         c.economy.deposit_count + c.assets.scenery_count + c.content->object_count + 4;
     status(c, "Create authoritative ECS world and terrain overlay");
     if (capacity > UINT32_MAX ||
@@ -182,7 +185,8 @@ bool create_world(Client &c) {
         return false;
     status(c, "Register renderer components and hierarchy");
     c.hierarchy = scene::hierarchy_create(uint32_t(capacity));
-    if (!c.hierarchy || r3::render_register(c.world.ecs, c.world.scene, &c.render_ids) != ecs::ECS_OK)
+    if (!c.hierarchy || r3::render_register(c.world.ecs, c.world.scene, &c.render_ids) != ecs::ECS_OK||
+        !actor_visual_register(c.world,&c.actor_visual_ids))
         return false;
     status(c, "Resolve and create configured players");
     c.players = static_cast<PlayerView *>(calloc(c.config->player_count, sizeof(PlayerView)));
@@ -238,7 +242,8 @@ bool create_world(Client &c) {
     for (uint32_t i = 0; ok && i < c.config->spawn_count; ++i) {
         const auto faction = c.config->spawns[i].owner;
         ok = logistics_register_actor(c.logistics,entities[i])==INVENTORY_OK &&
-            attach(c, entities[i], c.assets.actors[spawns[i].definition], c.assets.actor_materials[spawns[i].definition], faction);
+            attach(c, entities[i], c.assets.actors[spawns[i].definition], c.assets.actor_materials[spawns[i].definition], faction)&&
+            actor_visual_attach(c.world,c.render_ids,c.actor_visual_ids,c.assets,logistics_inventory(c.logistics),entities[i]);
         if (faction == c.config->local_player && !c.first_actor.generation)
             c.first_actor = entities[i];
     }
@@ -317,8 +322,8 @@ bool init(Client &c, const char *root, const char *scenario, const char *view, c
             return false;
     }
     c.render =
-        r3::render_create(c.world.max_entities, c.assets.server, c.assets.mesh_type, c.assets.texture_type,c.assets.material_type);
-    c.shadow=r3::shadow_create(c.world.max_entities,int(c.config->shadow_resolution),c.assets.server,c.assets.mesh_type,c.assets.texture_type,&c.error,c.assets.material_type);
+        r3::render_create(c.world.max_entities, c.assets.server, c.assets.mesh_type, c.assets.texture_type,c.assets.material_type,c.config->spawn_count*2);
+    c.shadow=r3::shadow_create(c.world.max_entities,int(c.config->shadow_resolution),c.assets.server,c.assets.mesh_type,c.assets.texture_type,&c.error,c.assets.material_type,c.config->spawn_count*2);
     if (!gfx::texture_create(&c.font_texture, int(c.font.width), int(c.font.height),
                             gfx::TextureFormat::mask8, gfx::TextureFilter::linear, c.font.pixels, &c.error))
         return false;
@@ -422,11 +427,17 @@ const r3::Mesh3D *actor_mesh(Client &c, const Actor &a) {
     return static_cast<const r3::Mesh3D *>(
         assets::asset_get(c.assets.server, c.assets.actors[a.definition], c.assets.mesh_type));
 }
+const r3::Bounds3D *actor_bounds(Client &c,const Actor &a){
+    if(a.definition>=c.assets.actor_count)return nullptr;
+    const auto &skin=c.assets.skins[a.definition];
+    if(skin.rig.generation)return &skin.bounds;
+    const auto *mesh=actor_mesh(c,a);
+    return mesh&&mesh->has_bounds?&mesh->bounds:nullptr;
+}
 scene::Vec3 actor_center(Client &c, const Actor &a, const scene::Transform &t) {
-    auto p = t.translation;
-    const auto *m = actor_mesh(c, a);
-    if (m && m->has_bounds)
-        p.y += (m->bounds.min[1] + m->bounds.max[1]) * .5f;
+    auto p=t.translation;
+    const auto *bounds=actor_bounds(c,a);
+    if(bounds)p.y+=(bounds->min[1]+bounds->max[1])*.5f;
     return p;
 }
 bool intersect(const r3::Ray3D &ray, const r3::Bounds3D &bounds, double *distance) {
@@ -458,13 +469,13 @@ ecs::EcsEntity pick(Client &c, float x, float y) {
     visit_actors(c, [&](ecs::EcsEntity e, const Actor &a, const scene::Transform &t) {
         if (!same(a.owner, c.players[c.config->local_player].entity) || a.hp <= 0)
             return;
-        const auto *mesh = actor_mesh(c, a);
+        const auto *bounds = actor_bounds(c, a);
         const auto *global = static_cast<const scene::GlobalTransform *>(
             ecs::ecs_get_const(c.world.ecs, e, c.world.scene.global));
-        if (mesh && mesh->has_bounds && global) {
+        if (bounds && global) {
             r3::Bounds3D b{};
             double dist{};
-            if (r3::bounds_transform(&b, mesh->bounds, global->matrix.values) && intersect(ray, b, &dist) &&
+            if (r3::bounds_transform(&b, *bounds, global->matrix.values) && intersect(ray, b, &dist) &&
                 dist < depth) {
                 depth = dist;
                 hit = e;
@@ -573,10 +584,14 @@ bool view_input(Client &c, float x, float y, bool right) {
 }
 bool fixed(void *opaque, const loop::LoopTick *step) {
     auto &c = *static_cast<Client *>(opaque);
-    if (!actors_tick(c.actors, float(step->step_ns * 1e-9), c.jobs.state ? &c.jobs : nullptr) ||
-        !logistics_tick(c.logistics,step->step_ns)) {
-        c.failed = true;
-        return false;
+    if (!actors_tick(c.actors,float(step->step_ns*1e-9),c.jobs.state?&c.jobs:nullptr)){
+        status(c,"Actor movement update failed.");c.failed=true;return false;
+    }
+    if(!logistics_tick(c.logistics,step->step_ns)){
+        status(c,"Logistics update failed.");c.failed=true;return false;
+    }
+    if(!actor_visual_update(c.world,c.render_ids,c.actor_visual_ids,c.assets,logistics_inventory(c.logistics),double(step->step_ns)*1e-9)){
+        status(c,"Actor animation/equipment update failed.");c.failed=true;return false;
     }
     return true;
 }
@@ -701,8 +716,8 @@ bool hud(Client &c) {
             continue;
         r3::ScreenPoint3D pt{};
         auto v = t->translation;
-        const auto *m = actor_mesh(c, *a);
-        v.y += m && m->has_bounds ? m->bounds.max[1] + .12f : 1;
+        const auto *bounds=actor_bounds(c,*a);
+        v.y += bounds?bounds->max[1]+.12f:1;
         if (project(c, v, &pt) && pt.y > c.config->header_height && pt.y < c.h - c.config->hud_height) {
             tile(c, {pt.x - 20, pt.y, 40, 5}, panel, accent);
             ui::ui_fill(
@@ -824,6 +839,7 @@ bool draw(void *opaque, const loop::LoopFrame *) {
         return true;
     }
     if (!camera(c)) {
+        status(c,"Camera or hierarchy update failed.");
         c.failed = true;
         return false;
     }
@@ -999,7 +1015,8 @@ bool smoke_gather(Client &c,uint64_t step_ns) {
 } // namespace veingine::examples::veinbash
 int main(int argc, char **argv) {
     using namespace veingine::examples::veinbash;
-    bool smoke = false, profile = false;
+    bool smoke = false, profile = false, capture_focus=false;
+    const char *motion_prefix=nullptr;
     float capture_height=0;
     const char *capture_path = nullptr, *root = nullptr, *scenario = "veinbash.lua", *view = "client.lua";
     const char *economy="economy.lua",*visuals="visuals.lua";
@@ -1012,6 +1029,8 @@ int main(int argc, char **argv) {
             char *end{};capture_height=strtof(argv[++i],&end);
             if(!end||*end||!isfinite(capture_height)||capture_height<=0)return 2;
         }
+        else if(!strcmp(argv[i],"--capture-focus"))capture_focus=true;
+        else if(!strcmp(argv[i],"--capture-motion-prefix")&&i+1<argc)motion_prefix=argv[++i];
         else if (!strcmp(argv[i], "--capture") && i + 1 < argc)
             capture_path = argv[++i];
         else if (!strcmp(argv[i], "--assets") && i + 1 < argc)
@@ -1025,7 +1044,7 @@ int main(int argc, char **argv) {
         else
             return 2;
     }
-    if((profile||capture_height>0)&&!smoke)return 2;
+    if((profile||capture_height>0||capture_focus||motion_prefix)&&!smoke)return 2;
     char asset_root[1024]{};
     if (!root) {
         const char *base = SDL_GetBasePath();
@@ -1068,6 +1087,25 @@ int main(int argc, char **argv) {
                 ok = false;
                 break;
             }
+            const auto *a=actor(c,c.first_actor);
+            const auto *ap=static_cast<const veingine::animation::AnimationPlayer *>(veingine::ecs::ecs_get_const(c.world.ecs,c.first_actor,c.actor_visual_ids.animation));
+            const auto *pose=static_cast<const r3::SkinRenderer *>(veingine::ecs::ecs_get_const(c.world.ecs,c.first_actor,c.render_ids.skin));
+            if(a&&a->definition<c.assets.actor_count&&ap&&pose&&ap->ready&&
+               ap->clip==c.assets.skins[a->definition].move_clip&&pose->frame_a!=pose->frame_b)
+                c.smoke_skin_animated=true;
+            if(motion_prefix&&frames>0){
+                const uint32_t interval=c.config->tick_hz/4;
+                if(interval&&frames<=3*interval&&frames%interval==0){
+                    const auto *t=local(c,c.first_actor);char path[1024]{};
+                    const int n=snprintf(path,sizeof(path),"%s-%u.bmp",motion_prefix,frames/interval);
+                    if(!t||n<0||size_t(n)>=sizeof(path)){ok=false;break;}
+                    const float old_x=c.cx,old_z=c.cz,old_h=c.height;
+                    c.cx=t->translation.x;c.cz=t->translation.z;c.height=c.config->min_height;
+                    ok=draw(&c,nullptr)&&capture(c,path);
+                    c.cx=old_x;c.cz=old_z;c.height=old_h;
+                    if(!ok||!draw(&c,nullptr)){ok=false;break;}
+                }
+            }
             if (++frames >= c.config->tick_hz * 2) {
                 auto *t = local(c, c.first_actor);
                 auto stats = veingine::renderer3d::render_stats(c.render);
@@ -1075,12 +1113,29 @@ int main(int argc, char **argv) {
                     t ? hypotf(t->translation.x - c.start_x, t->translation.z - c.start_z) : 0;
                 ok = moved > map_cell_size(c.world.map) &&
                      c.players[c.config->local_player].headquarters.generation && c.selected == 1 &&
-                     stats.submitted > 4 && capture(c, nullptr);
+                     stats.submitted > 4 && c.smoke_skin_animated && capture(c, nullptr);
                 printf("Veinbash GPU: %u visible ECS meshes, %u draw calls; actor moved %.3fm via real "
                        "route; HQ + picking + order %s\n",
                        stats.submitted, stats.draw_calls, moved, ok ? "PASS" : "FAIL");
                 if(ok){
                     ok=smoke_gather(c,fixed_ns);
+                    if(ok){
+                        auto *stock=logistics_inventory(c.logistics);
+                        const auto owner=c.players[c.config->local_player].entity;
+                        const auto worker=c.selection[0];InventoryTotals totals{};bool shown{};
+                        // Test the same inventory mutation/runtime skin path, then restore
+                        // the original equipment before capture and cleanup.
+                        ok=inventory_totals(stock,worker,&totals)&&
+                           actor_visual_equipment_matches(c.world,c.render_ids,c.actor_visual_ids,c.assets,stock,worker,&shown)&&shown&&
+                           inventory_unequip(stock,owner,worker)==INVENTORY_OK&&
+                           actor_visual_update(c.world,c.render_ids,c.actor_visual_ids,c.assets,stock,double(fixed_ns)*1e-9)&&
+                           actor_visual_equipment_matches(c.world,c.render_ids,c.actor_visual_ids,c.assets,stock,worker,&shown)&&!shown&&
+                           inventory_equip(stock,owner,worker,totals.equipped)==INVENTORY_OK&&
+                           actor_visual_update(c.world,c.render_ids,c.actor_visual_ids,c.assets,stock,double(fixed_ns)*1e-9)&&
+                           actor_visual_equipment_matches(c.world,c.render_ids,c.actor_visual_ids,c.assets,stock,worker,&shown)&&shown;
+                        if(ok)puts("Veinbash GPU skinning: actual movement frames + equipped tool hide/restore PASS");
+                    }
+                    if(capture_focus&&c.selected){const auto *t=local(c,c.selection[0]);if(t){c.cx=t->translation.x;c.cz=t->translation.z;}}
                     if(capture_height>0)c.height=capture_height;
                     ok=ok&&draw(&c,nullptr)&&capture(c,capture_path);
                 }

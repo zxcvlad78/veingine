@@ -230,7 +230,7 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
         return false;
     auto &a = *out; // Settings are borrowed by loader, so never move this object.
     a.server = assets::asset_server_create(
-        {root, a.limits.max_entries + 64, 11, 8, 1, 1024, 16 * 1024 * 1024, 128 * 1024 * 1024, 4096});
+        {root, a.limits.max_entries + 64, 13, 8, 1, 1024, 16 * 1024 * 1024, 128 * 1024 * 1024, 4096});
     if (!a.server)
         return false;
     if (assets::asset_register(a.server, content_asset_loader(&a.limits), &a.content_type) !=
@@ -247,6 +247,8 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
         assets::asset_register(a.server,renderer3d::pbr_material_asset_loader(),&a.material_type)!=assets::ASSET_OK||
         assets::asset_register(a.server,graphics::texture_array_asset_loader(&a.texture_settings),&a.array_linear_type)!=assets::ASSET_OK||
         assets::asset_register(a.server,graphics::texture_array_asset_loader(&a.srgb_settings),&a.array_srgb_type)!=assets::ASSET_OK||
+        assets::asset_register(a.server,animation::rig_asset_loader(),&a.rig_type)!=assets::ASSET_OK||
+        assets::asset_register(a.server,renderer3d::skin_palette_asset_loader(),&a.skin_palette_type)!=assets::ASSET_OK||
         !request(a, a.content_type, scenario, &a.content) ||
         !request(a, a.config_type, view_config, &a.config)||
         !request(a,a.economy_type,economy_config,&a.economy)||
@@ -263,9 +265,10 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
     a.building_count = c->building_count;
     a.actors = static_cast<assets::AssetHandle *>(calloc(a.actor_count, sizeof(assets::AssetHandle)));
     a.buildings = static_cast<assets::AssetHandle *>(calloc(a.building_count, sizeof(assets::AssetHandle)));
+    a.skins=static_cast<ActorSkinAsset *>(calloc(a.actor_count,sizeof(ActorSkinAsset)));
     a.actor_materials=static_cast<assets::AssetHandle *>(calloc(a.actor_count,sizeof(assets::AssetHandle)));
     a.building_materials=static_cast<assets::AssetHandle *>(calloc(a.building_count,sizeof(assets::AssetHandle)));
-    if ((a.actor_count && (!a.actors||!a.actor_materials)) || (a.building_count && (!a.buildings||!a.building_materials)))
+    if ((a.actor_count && (!a.actors||!a.actor_materials||!a.skins)) || (a.building_count && (!a.buildings||!a.building_materials)))
         return false;
     char path[1024]{};
     // Copy each key while reading the server, release the borrowed pointer
@@ -278,6 +281,35 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
         strcpy(path, mesh);
         if (!load_bound_mesh(a,path,&a.actors[i],&a.actor_materials[i]))
             return false;
+        const auto *v=visuals(a);const auto *rig_def=v?visual_find_actor_rig(*v,path):nullptr;
+        if(!rig_def)continue;
+        // The native geometry and animation files are independent typed assets.
+        // Store only resident handles, never borrowed pointers across a request.
+        const auto def_copy=*rig_def;auto &skin=a.skins[i];
+        skin.idle_clip=def_copy.idle_clip;skin.move_clip=def_copy.move_clip;
+        skin.move_speed=def_copy.move_speed;skin.transition_seconds=def_copy.transition_seconds;
+        skin.forward_yaw=def_copy.forward_yaw;skin.turn_speed=def_copy.turn_speed;
+        memcpy(skin.bounds.min,def_copy.bounds_min,sizeof(skin.bounds.min));
+        memcpy(skin.bounds.max,def_copy.bounds_max,sizeof(skin.bounds.max));
+        if(!request(a,a.rig_type,def_copy.rig,&skin.rig)||!request(a,a.skin_palette_type,def_copy.rig,&skin.palette))return false;
+        const auto *rig=static_cast<const animation::RigData *>(assets::asset_get(a.server,skin.rig,a.rig_type));
+        const auto *palette=renderer3d::skin_palette_asset(a.server,skin.palette);
+        const auto *body=static_cast<const renderer3d::Mesh3D *>(assets::asset_get(a.server,a.actors[i],a.mesh_type));
+        if(!rig||!palette||!body||body->joint_count!=rig->joint_count||rig->joint_count!=palette->joint_count||
+           skin.idle_clip>=rig->clip_count||skin.move_clip>=rig->clip_count)return false;
+        skin.equipment_count=def_copy.equipment_count;
+        skin.equipment=static_cast<EquipmentMeshAsset *>(calloc(skin.equipment_count,sizeof(EquipmentMeshAsset)));
+        if(skin.equipment_count&&!skin.equipment)return false;
+        for(uint32_t j=0;j<skin.equipment_count;++j){
+            const auto *current=client_content(a);v=visuals(a);
+            const auto *rd=current&&v?visual_find_actor_rig(*v,current->actors[i].mesh):nullptr;
+            if(!rd||j>=rd->equipment_count)return false;
+            const auto item=rd->equipment[j];auto &e=skin.equipment[j];
+            if(!content_find_resource(*current,item.resource,&e.resource)||!load_bound_mesh(a,item.mesh,&e.mesh,&e.material))return false;
+            const auto *mesh=static_cast<const renderer3d::Mesh3D *>(assets::asset_get(a.server,e.mesh,a.mesh_type));
+            rig=static_cast<const animation::RigData *>(assets::asset_get(a.server,skin.rig,a.rig_type));
+            if(!mesh||!rig||mesh->joint_count!=rig->joint_count)return false;
+        }
     }
     for (uint32_t i = 0; i < a.building_count; ++i) {
         const auto *def = client_content(a);
@@ -332,6 +364,8 @@ void client_assets_destroy(ClientAssets *a) {
         return;
     assets::asset_server_destroy(a->server);
     free(a->deposit_meshes);free(a->deposit_materials);free(a->scenery_meshes);free(a->scenery_materials);
+    if(a->skins)for(uint32_t i=0;i<a->actor_count;++i)free(a->skins[i].equipment);
+    free(a->skins);
     free(a->binding_meshes);
     free(a->actors);
     free(a->buildings);

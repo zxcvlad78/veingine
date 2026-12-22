@@ -6,14 +6,25 @@
 #include "veingine/assets/server.hpp"
 #include "veingine/graphics/asset.hpp"
 #include "veingine/renderer3d/asset.hpp"
+#include "veingine/renderer3d/skin.hpp"
+#include "veingine/animation/asset.hpp"
 
 namespace veingine::examples::veinbash {
+struct EquipmentMeshAsset {uint32_t resource;assets::AssetHandle mesh,material;};
+struct ActorSkinAsset {
+    assets::AssetHandle rig,palette;
+    renderer3d::Bounds3D bounds;
+    uint32_t idle_clip,move_clip,equipment_count;
+    float move_speed,transition_seconds,forward_yaw,turn_speed;
+    EquipmentMeshAsset *equipment;
+};
 struct ClientAssets {
     assets::AssetServer *server{};
-    assets::AssetTypeId content_type{}, config_type{}, mesh_type{}, texture_type{}, raw_type{}, economy_type{}, visual_type{}, srgb_type{}, material_type{}, array_linear_type{}, array_srgb_type{};
+    assets::AssetTypeId content_type{}, config_type{}, mesh_type{}, texture_type{}, raw_type{}, economy_type{}, visual_type{}, srgb_type{}, material_type{}, array_linear_type{}, array_srgb_type{},rig_type{},skin_palette_type{};
     assets::AssetHandle content{}, config{}, terrain{}, minimap{}, font{}, economy{}, visuals{}, terrain_material{};
     assets::AssetHandle *actors{}, *buildings{}, *actor_materials{}, *building_materials{}, *materials{};
     assets::AssetHandle *deposit_meshes{}, *deposit_materials{}, *scenery_meshes{}, *scenery_materials{}, *binding_meshes{};
+    ActorSkinAsset *skins{};
     uint32_t actor_count{}, building_count{}, material_count{}, deposit_count{}, scenery_count{}, binding_count{};
     ContentLimits limits{4096, 16 * 1024 * 1024, 16 * 1024 * 1024, 1024 * 1024, 8000000};
     renderer3d::MeshAssetSettings mesh_settings{graphics::BufferUsage::immutable};

@@ -69,7 +69,7 @@ if(VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))
             add_subdirectory("../../modules/${module}" "${CMAKE_CURRENT_BINARY_DIR}/dependencies/${module}")
         endif()
     endforeach()
-    add_executable(veinbash_client client.cpp client_assets.cpp client_profile.cpp)
+    add_executable(veinbash_client client.cpp client_assets.cpp client_profile.cpp client_actor_visuals.cpp)
     target_compile_features(veinbash_client PRIVATE cxx_std_20)
     set_target_properties(veinbash_client PROPERTIES CXX_EXTENSIONS OFF)
     target_compile_options(veinbash_client PRIVATE -Wall -Wextra -Wpedantic)
@@ -77,6 +77,7 @@ if(VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))
         veingine::ui veingine::ui_gl veingine::loop)
     file(GLOB_RECURSE client_assets CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/assets"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/*.lua" "${CMAKE_CURRENT_SOURCE_DIR}/assets/*.mesh"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/*.skmesh" "${CMAKE_CURRENT_SOURCE_DIR}/assets/*.rig"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/*.tex" "${CMAKE_CURRENT_SOURCE_DIR}/assets/*.texarray" "${CMAKE_CURRENT_SOURCE_DIR}/assets/*.ttf"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/*.txt")
     foreach(asset IN LISTS client_assets)

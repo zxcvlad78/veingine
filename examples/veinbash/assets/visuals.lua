@@ -26,9 +26,11 @@ visual_config {
         {mesh="models/deadwood.mesh", material="surface"},
         {mesh="models/hearth.mesh", material="surface"},
         {mesh="models/ore_pile.mesh", material="surface"},
-        {mesh="models/roadwarden.mesh", material="surface"},
+        {mesh="models/roadwarden_rigged.skmesh", material="surface"},
+        {mesh="models/roadwarden_pickaxe.skmesh", material="surface"},
         {mesh="models/ruin.mesh", material="surface"},
-        {mesh="models/salvager.mesh", material="surface"},
+        {mesh="models/salvager_rigged.skmesh", material="surface"},
+        {mesh="models/salvager_axe.skmesh", material="surface"},
         {mesh="models/stone_cluster.mesh", material="surface"},
         {mesh="models/broken_timber.mesh", material="surface"},
         {mesh="models/dry_tuft.mesh", material="surface"},
@@ -74,6 +76,18 @@ visual_config {
       {mesh="models/dry_tuft.mesh",x=-34.2,z=-15.3,scale=.75,yaw=2.5},
       {mesh="models/stone_cluster.mesh",x=-42.1,z=10.2,scale=1.0,yaw=-.2},
       {mesh="models/broken_timber.mesh",x=-40.4,z=11.2,scale=.9,yaw=-.7}
+    },
+    actor_rigs={
+      -- Bounds union of actual sampled body+tool over rest and all walk
+      -- poses, padded 5mm for linear palette interpolation; no bind-pose cull.
+      {mesh="models/roadwarden_rigged.skmesh",rig="models/roadwarden_rigged.rig",
+       idle_clip=1,move_clip=2,move_speed=1.18433,transition_seconds=.16,forward_yaw=0,turn_speed=9,
+       bounds_min={-.522,.003,-.441},bounds_max={.818,2.016,.568},
+       equipment={{resource="pickaxe",mesh="models/roadwarden_pickaxe.skmesh"}}},
+      {mesh="models/salvager_rigged.skmesh",rig="models/salvager_rigged.rig",
+       idle_clip=1,move_clip=2,move_speed=1.105,transition_seconds=.16,forward_yaw=0,turn_speed=9,
+       bounds_min={-.431,.002,-.412},bounds_max={.628,1.861,.530},
+       equipment={{resource="axe",mesh="models/salvager_axe.skmesh"}}}
     },
     terrain_material="ground"
 }

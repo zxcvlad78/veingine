@@ -24,7 +24,17 @@ struct VisualMaterialDef {
 struct VisualBinding { char mesh[256]; uint32_t material; };
 struct VisualDepositModel { char resource[128], mesh[256]; };
 struct VisualScenery {char mesh[256];float x,z,scale,yaw;};
+struct VisualEquipmentDef {char resource[128],mesh[256];};
+struct VisualActorRig {
+    char mesh[256],rig[256];
+    uint32_t idle_clip,move_clip,equipment_count;
+    float move_speed,transition_seconds,forward_yaw,turn_speed;
+    float bounds_min[3],bounds_max[3];
+    const VisualEquipmentDef *equipment;
+};
 struct VisualConfig {
+    const VisualActorRig *actor_rigs;
+    uint32_t actor_rig_count;
     const VisualScenery *scenery;
     uint32_t scenery_count;
     const VisualDepositModel *deposit_models;
@@ -34,6 +44,7 @@ struct VisualConfig {
     uint32_t material_count, binding_count, terrain_material;
 };
 assets::AssetLoader visual_config_loader();
+const VisualActorRig *visual_find_actor_rig(const VisualConfig &,const char *mesh);
 const char *visual_find_deposit_model(const VisualConfig &, const char *resource);
 bool visual_find_binding(const VisualConfig &, const char *mesh,uint32_t *out);
 bool visual_find_material(const VisualConfig &, const char *mesh, uint32_t *out);

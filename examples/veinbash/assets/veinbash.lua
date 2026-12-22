@@ -134,8 +134,8 @@ return {
   {id="iron_ingot",name="Iron ingot",unit_mass=10}
  },
  actors={
-  {id="roadwarden",name="Roadwarden",mesh="models/roadwarden.mesh",hp=120,speed=3.0,radius=.55},
-  {id="salvager",name="Salvager",mesh="models/salvager.mesh",hp=85,speed=3.5,radius=.45}
+  {id="roadwarden",name="Roadwarden",mesh="models/roadwarden_rigged.skmesh",hp=120,speed=1.42,radius=.55},
+  {id="salvager",name="Salvager",mesh="models/salvager_rigged.skmesh",hp=85,speed=1.55,radius=.45}
  },
  buildings={
   {id="hearth",name="Cinder Hearth",mesh="models/hearth.mesh",hp=780,width=6,depth=6,foundation_max_height_delta=.05}
