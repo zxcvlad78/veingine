@@ -17,6 +17,7 @@ struct Unit {
     std::vector<Cell> path;
     Combatant combat;
     std::uint64_t move_ready{};
+    std::size_t next_path_cell{};
 };
 struct Grid {
     int width{}, height{};
@@ -53,6 +54,7 @@ private:
     std::vector<SkillOrder> skill_orders_;
     void process_skills();
     std::vector<Order> pending_;
+    std::vector<std::uint32_t> occupied_;
     std::uint64_t tick_{};
 };
 }

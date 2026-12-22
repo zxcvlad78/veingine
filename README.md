@@ -35,3 +35,8 @@ GPU/input smoke test: `./build/rts --smoke`.
 
 Графическое направление: [Dark fantasy](GRAPHICS_STYLE.md). Источники моделей: [ASSET_CREDITS.md](ASSET_CREDITS.md).
 Встроенные RTM1 меши можно воспроизвести из исходников через `python3 tools/bake_gltf.py` (NumPy, Pillow). Для обычной игры конвертер не нужен.
+
+Архитектура: `rts_sim` не зависит от окна и GPU; `rts_view` содержит математику камеры; platform управляет SDL; renderer управляет OpenGL; main связывает ввод, тики симуляции и рендер.
+
+Headless: `cmake -S . -B /tmp/rts-headless -G Ninja -DRTS_BUILD_CLIENT=OFF && cmake --build /tmp/rts-headless -j4 && ctest --test-dir /tmp/rts-headless`.
+GPU-замер: `./build/rts --benchmark 120` (время отправки рендера и завершения GPU, не FPS).

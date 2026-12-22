@@ -80,7 +80,7 @@ std::vector<Cell> route(const Grid& g, Cell start, Cell goal) {
     return {};
 }
 
-Simulation::Simulation(Scenario scenario,CombatRules rules):scenario_(std::move(scenario)),rules_(std::move(rules)) {
+Simulation::Simulation(Scenario scenario,CombatRules rules):scenario_(std::move(scenario)),rules_(std::move(rules)),occupied_(scenario_.grid.solid.size()) {
     if(rules_.health>0) for(auto& u:scenario_.units)u.combat=make_combatant(rules_);
 }
 void Simulation::learn(std::uint32_t owner,std::uint32_t unit,std::size_t skill) {
@@ -139,7 +139,7 @@ void Simulation::step() {
                 if (!occupied && std::find(reserved.begin(),reserved.end(),candidate)==reserved.end()) {
                     auto path=route(g,u.cell,candidate);
                     if (u.cell==candidate || !path.empty()) {
-                        u.goal=candidate;u.path=std::move(path);reserved.push_back(candidate);break;
+                        u.goal=candidate;u.path=std::move(path);u.next_path_cell=0;reserved.push_back(candidate);break;
                     }
                 }
                 for (Cell d:neighbors) {
@@ -152,25 +152,26 @@ void Simulation::step() {
         }
     }
     pending_.clear();
-    std::vector<std::uint32_t> occupied(g.solid.size());
+    std::fill(occupied_.begin(),occupied_.end(),0);
+    auto& occupied=occupied_;
     for (auto& u:units) {
         u.previous=u.cell;
         if(alive(u))occupied[g.index(u.cell)]=u.id;
     }
     for (auto& u:units) {
-        if (!alive(u)||u.path.empty()||tick_<u.move_ready) continue;
-        Cell next=u.path.front();
+        if (!alive(u)||u.next_path_cell>=u.path.size()||tick_<u.move_ready) continue;
+        Cell next=u.path[u.next_path_cell];
         if (occupied[g.index(next)]) {
             Grid avoidance=g;
             for (const auto& v:units)
                 if (alive(v)&&v.id!=u.id) avoidance.solid[g.index(v.cell)]=1;
             auto alternate=route(avoidance,u.cell,u.goal);
             if (alternate.empty()) continue;
-            u.path=std::move(alternate);next=u.path.front();
+            u.path=std::move(alternate);u.next_path_cell=0;next=u.path.front();
         }
         occupied[g.index(u.cell)]=0;
         u.cell=next;occupied[g.index(next)]=u.id;
-        u.path.erase(u.path.begin());
+        ++u.next_path_cell;
         u.move_ready=tick_+static_cast<std::uint64_t>(std::max(1,u.combat.slow_period));
     }
     ++tick_;
