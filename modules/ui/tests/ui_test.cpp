@@ -1,0 +1,228 @@
+#include "veingine/ui/context.hpp"
+#include "veingine/ui/draw.hpp"
+#include "veingine/ui/interaction.hpp"
+#include "veingine/ui/layout.hpp"
+#include "veingine/ui/widgets.hpp"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+using namespace veingine::ui;
+static void check(bool valid, const char *label) {
+    if (!valid) {
+        fprintf(stderr, "UI: %s\n", label);
+        exit(1);
+    }
+}
+static const UiGlyph glyphs[] = {{63, 5, 8, 0, 7, 6, {0, 0, .1f, .1f}},
+                                 {0x410, 5, 8, 0, 7, 6, {.1f, 0, .1f, .1f}}};
+static const UiFont font{glyphs, 2, 12, 9, 1, 63};
+static UiInput input(float x = 0, float y = 0, bool down = false, bool press = false, bool release = false,
+                     uint32_t keys = 0, const char *text = nullptr) {
+    return {{x, y}, 0, down, press, release, keys, text, text ? strlen(text) : 0};
+}
+static void lifecycle() {
+    check(!ui_create({5, 1, 2, 1, ui_style_dark()}), "invalid config");
+    auto *c = ui_create({4096, 256, 8, 1, ui_style_dark()});
+    check(c, "create");
+    size_t allocated = ui_stats(c).allocated_bytes;
+    UiDrawData d{};
+    check(ui_draw_data(c, &d) == UI_FRAME_STATE, "no initial frame");
+    check(ui_begin(c, {0, 0, 100, 100}, input()) == UI_OK, "begin");
+    const UiColor red{1, 0, 0, 1};
+    check(ui_fill(c, {0, 0, 10, 10}, red) && ui_fill(c, {10, 0, 10, 10}, red), "rect fills");
+    check(ui_push_clip(c, {0, 0, 20, 20}), "clip push");
+    check(ui_fill(c, {50, 50, 5, 5}, red) && ui_fill(c, {2, 2, 5, 5}, red), "culled and visible");
+    check(ui_pop_clip(c), "clip pop");
+    check(ui_layout_begin(c, {0, 0, 50, 50}, UI_VERTICAL, 2), "layout begin");
+    auto first = ui_layout_next(c, 10), second = ui_layout_next(c, 15);
+    check(first.y == 0 && second.y == 12 && ui_layout_remaining(c) == 21, "layout placement");
+    check(ui_layout_end(c), "layout end");
+    check(ui_end(c) == UI_OK && ui_draw_data(c, &d) == UI_OK && d.vertex_count == 18 &&
+              d.command_count == 2 && d.commands[0].count == 12 && d.commands[1].first == 12 &&
+              d.commands[1].clip.width == 20,
+          "batched command stream");
+    check(ui_stats(c).allocated_bytes == allocated, "no growth");
+    check(ui_begin(c, {0, 0, 100, 100}, input()) == UI_OK && ui_push_clip(c, {0, 0, 2, 2}) &&
+              ui_end(c) == UI_FRAME_STATE && ui_draw_data(c, &d) == UI_FRAME_STATE,
+          "unbalanced clip rejects frame");
+    ui_destroy(c);
+    c = ui_create({6, 1, 2, 1, ui_style_dark()});
+    check(c && ui_begin(c, {0, 0, 10, 10}, input()) == UI_OK && ui_fill(c, {0, 0, 4, 4}, red) &&
+              !ui_fill(c, {4, 0, 4, 4}, red) && ui_end(c) == UI_LIMIT && ui_draw_data(c, &d) == UI_LIMIT &&
+              d.vertex_count == 0,
+          "bounded vertices no partial publish");
+    ui_destroy(c);
+    c = ui_create({12, 1, 2, 1, ui_style_dark()});
+    check(c && ui_begin(c, {0, 0, 10, 10}, input()) == UI_OK && ui_fill(c, {0, 0, 4, 4}, red) &&
+              !ui_image(c, {4, 0, 4, 4}, {0, 0, 1, 1}, 2, red) && ui_end(c) == UI_LIMIT,
+          "bounded commands");
+    ui_destroy(c);
+}
+static void interaction() {
+    auto *c = ui_create({4096, 256, 8, 1, ui_style_dark()});
+    check(c, "create interactions");
+    UiRect button{0, 0, 50, 30};
+    UiId id = ui_id("button"), other = ui_id("other");
+    check(id && other && id != other, "id");
+    check(ui_begin(c, {0, 0, 100, 100}, input(10, 10, true, true)) == UI_OK &&
+              !ui_button(c, id, button, font, "OK") && ui_active(c) == id && ui_end(c) == UI_OK,
+          "press captures");
+    check(ui_begin(c, {0, 0, 100, 100}, input(10, 10, false, false, true)) == UI_OK &&
+              ui_button(c, id, button, font, "OK") && !ui_button(c, other, button, font, "other") &&
+              ui_end(c) == UI_OK && !ui_active(c),
+          "release only owner");
+    bool checked = false;
+    check(ui_begin(c, {0, 0, 100, 100}, input(10, 10, false, true, true)) == UI_OK &&
+              ui_checkbox(c, id, button, font, "check", &checked) && checked && ui_end(c) == UI_OK,
+          "fast click checkbox");
+    float val = 0;
+    check(ui_begin(c, {0, 0, 100, 100}, input(25, 10, true, true)) == UI_OK &&
+              ui_slider(c, id, button, 0, 10, &val) && val == 5 && ui_end(c) == UI_OK,
+          "slider press");
+    check(ui_begin(c, {0, 0, 100, 100}, input(90, 10, true)) == UI_OK &&
+              ui_slider(c, id, button, 0, 10, &val) && val == 10 && ui_end(c) == UI_OK,
+          "drag outside clamps");
+    check(ui_begin(c, {0, 0, 100, 100}, input(90, 10, false, false, true)) == UI_OK &&
+              !ui_slider(c, id, button, 0, 10, &val) && ui_end(c) == UI_OK,
+          "release slider");
+    char text[8] = "abc";
+    UiId edit = ui_id("edit");
+    check(ui_begin(c, {0, 0, 100, 100},
+                   input(10, 10, false, true, true, UI_SELECT_ALL, "\xD0\x90\xD0\x90")) == UI_OK,
+          "edit begin");
+    auto r = ui_text_input(c, edit, button, font, text, sizeof(text));
+    check(r.changed && r.focused && !strcmp(text, "\xD0\x90\xD0\x90") && ui_end(c) == UI_OK,
+          "UTF-8 select all replace");
+    check(ui_begin(c, {0, 0, 100, 100}, input(0, 0, false, false, false, UI_LEFT | UI_BACKSPACE)) == UI_OK,
+          "edit next");
+    r = ui_text_input(c, edit, button, font, text, sizeof(text));
+    check(r.changed && !strcmp(text, "\xD0\x90") && ui_end(c) == UI_OK, "delete scalar not byte");
+    check(ui_begin(c, {0, 0, 100, 100},
+                   input(0, 0, false, false, false, UI_END, "\xF0\x9F\x98\x80\xD0\x90")) == UI_OK,
+          "bounded paste begin");
+    r = ui_text_input(c, edit, button, font, text, sizeof(text));
+    check(r.changed && strlen(text) == 6 && ui_end(c) == UI_OK, "bounded insertion whole scalar");
+    check(ui_begin(c, {0, 0, 100, 100}, input(90, 90, true, true)) == UI_OK, "outside");
+    ui_text_input(c, edit, button, font, text, sizeof(text));
+    check(ui_end(c) == UI_OK && ui_focused(c) == 0, "outside clears focus");
+    float scroll = 0;
+    UiRect content{};
+    UiInput wheel = input(5, 5);
+    wheel.wheel_y = -8;
+    check(ui_begin(c, {0, 0, 100, 100}, wheel) == UI_OK &&
+              ui_scroll_begin(c, {0, 0, 50, 50}, 200, 20, &scroll, &content) && scroll == 150 &&
+              content.y == -150 && ui_scroll_end(c) && ui_end(c) == UI_OK,
+          "scroll bounds");
+    ui_destroy(c);
+}
+static void custom_control() {
+    auto *c = ui_create({4096, 256, 8, 1, ui_style_dark()});
+    check(c, "custom context");
+    UiRect r{0, 0, 50, 30};
+    UiId id = ui_id("custom");
+    check(ui_begin(c, {0, 0, 100, 100}, input(10, 10, true, true)) == UI_OK, "custom begin");
+    auto state = ui_control(c, id, r);
+    check(state.hovered && state.pressed && state.held && !state.clicked && ui_end(c) == UI_OK,
+          "custom press capture");
+    check(ui_begin(c, {0, 0, 100, 100}, input(90, 90, true)) == UI_OK, "custom drag begin");
+    state = ui_control(c, id, r);
+    check(!state.hovered && state.held && ui_end(c) == UI_OK, "custom drag outside");
+    check(ui_begin(c, {0, 0, 100, 100}, input(90, 90, false, false, true)) == UI_OK, "custom release begin");
+    state = ui_control(c, id, r);
+    check(state.released && !state.clicked && ui_end(c) == UI_OK, "custom outside release");
+    char text[32] = "abc";
+    size_t first = 99, last = 99;
+    check(ui_begin(c, {0, 0, 100, 100}, input(10, 10, false, true, true, UI_SELECT_ALL)) == UI_OK,
+          "selection begin");
+    auto edit = ui_text_input(c, id, r, font, text, sizeof(text));
+    check(edit.focused && ui_text_selection(c, id, &first, &last) && first == 0 && last == 3 &&
+              ui_end(c) == UI_OK,
+          "selected byte range");
+    ui_destroy(c);
+}
+static void utf8() {
+    const char text[] = "\xD0\x90\xF0\x9F\x98\x80";
+    size_t off = 0;
+    check(ui_utf8_next(text, 6, &off) == 0x410 && off == 2 && ui_utf8_next(text, 6, &off) == 0x1f600 &&
+              off == 6,
+          "decode scalars");
+    const char bad[] = "\xC0\xAF";
+    off = 0;
+    check(ui_utf8_next(bad, 2, &off) == 0xfffd && off == 1, "reject overlong");
+    check(ui_measure_text(font, "A\nA", 3).y == 24 && ui_measure_text(font, "A", 1).x == 6,
+          "fallback measure");
+}
+static uint64_t ns() {
+    timespec t{};
+    check(clock_gettime(CLOCK_MONOTONIC, &t) == 0, "clock");
+    return uint64_t(t.tv_sec) * 1000000000 + t.tv_nsec;
+}
+static int compare(const void *a, const void *b) {
+    auto x = *static_cast<const uint64_t *>(a), y = *static_cast<const uint64_t *>(b);
+    return (x > y) - (x < y);
+}
+static void benchmark() {
+    constexpr uint32_t count = 10000, rounds = 101, warmup = 10;
+    auto *c = ui_create({count * 6, 64, 4, 1, ui_style_dark()});
+    check(c, "benchmark context");
+    size_t bytes = ui_stats(c).allocated_bytes;
+    uint64_t time[rounds]{};
+    for (uint32_t r = 0; r < rounds + warmup; ++r) {
+        auto start = ns();
+        check(ui_begin(c, {0, 0, 1000, 1000}, input()) == UI_OK, "benchmark begin");
+        for (uint32_t i = 0; i < count; ++i)
+            check(ui_fill(c, {float(i % 100) * 10, float(i / 100) * 10, 10, 10}, {1, 1, 1, 1}),
+                  "benchmark quad");
+        UiDrawData d{};
+        check(ui_end(c) == UI_OK && ui_draw_data(c, &d) == UI_OK && d.vertex_count == count * 6 &&
+                  d.command_count == 1,
+              "benchmark one batch");
+        if (r >= warmup)
+            time[r - warmup] = ns() - start;
+    }
+    qsort(time, rounds, sizeof(uint64_t), compare);
+    check(ui_stats(c).allocated_bytes == bytes, "benchmark memory invariant");
+    printf("UI %u rectangles: p50 %.3f ms, p95 %.3f ms; %zu bytes, 1 command, no frame allocation\n", count,
+           time[rounds / 2] / 1e6, time[(rounds * 95 + 99) / 100 - 1] / 1e6, bytes);
+    ui_destroy(c);
+}
+static void font_test(const char *path) {
+    const UiCodepointRange ranges[] = {{32, 126}, {0x410, 0x44f}};
+    UiFontAtlas atlas{};
+    check(ui_font_build(&atlas, {path, 18, 8, 8, 200, ranges, 2, '?'}) == UI_LIMIT && !atlas.pixels &&
+              !atlas.font.glyphs,
+          "small atlas failure atomic");
+    const UiCodepointRange invalid[] = {{32, 126}, {100, 130}};
+    check(ui_font_build(&atlas, {path, 18, 512, 256, 200, invalid, 2, '?'}) == UI_INVALID,
+          "overlap ranges rejected");
+    check(ui_font_build(&atlas, {path, 18, 512, 256, 200, ranges, 2, '?'}) == UI_OK && atlas.pixels &&
+              atlas.font.glyph_count > 95,
+          "real font build");
+    check(atlas.pixels[0] == 255 && atlas.pixels[3] == 255 &&
+              ui_font_glyph(atlas.font, 0x410)->codepoint == 0x410,
+          "atlas white texel/Cyrillic");
+    const auto *meta = atlas.font.glyphs;
+    ui_font_release_pixels(&atlas);
+    check(!atlas.pixels && atlas.font.glyphs == meta && ui_measure_text(atlas.font, "ABC", 3).x > 0,
+          "release CPU atlas retains metrics");
+    ui_font_destroy(&atlas);
+    check(!atlas.font.glyphs && !atlas.pixels, "destroy clears handle");
+    puts("FreeType atlas tests passed");
+}
+int main(int argc, char **argv) {
+    if (argc == 3 && !strcmp(argv[1], "--font-test")) {
+        font_test(argv[2]);
+        return 0;
+    }
+    if (argc == 2 && !strcmp(argv[1], "--benchmark")) {
+        benchmark();
+        return 0;
+    }
+    check(argc == 1, "args");
+    lifecycle();
+    interaction();
+    custom_control();
+    utf8();
+    puts("UI core tests passed");
+}

@@ -58,3 +58,8 @@
 - [ ] R02/R03/R06/R08/R09: правильное RGBA alpha blending, 3D→2D cull state, READ/DRAW FBO restoration, version/swap interval failures, GL diagnostic boundary.
 - [ ] R07/R10/R11/R12/R13: conservative frustum, extreme projection, WAV channel layout, embedded NUL shader, корректный CLI parser и benchmark timing/counters.
 - [ ] P3/coverage: unique RPC poll owner, retirement generation wrap, OOM/pthread fault injection, network backpressure/malformed/IPv6 tests, GPU API readiness/mask/viewport contracts. Независимая проверка modules/headers/consumer build; packaging/dependency minimums при необходимости. Performance changes только после сравнительного замера.
+
+## UI для игр и будущего editor
+- [x] Независимый `ui` core: configurable bounded frame buffers, stable pointer IDs/capture, clip/layout/scroll, style, panel/image/text/button/checkbox/slider/UTF-8 single-line edit, выделение, custom control и draw stream. FreeType atlas с caller-defined диапазонами и fallback.
+- [x] Независимый `ui_gl` adapter: один contiguous upload, scaled scissor и правильное alpha blending/cull control; standalone UI workbench с SDL вводом и реальным GPU pixel test. ASan/UBSan/LSan core, actual font, examples, aggregate.
+- [ ] Отдельный гибкий editor (не модуль игрового ядра): runtime-neutral scene/project model, generic component/asset descriptors, panels/inspector, 3D viewport & selection, commands/undo/redo, save/load. Использовать UI API; не возвращать сущности или контент RTS в engine.

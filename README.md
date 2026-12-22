@@ -21,6 +21,8 @@ A test-enabled aggregate build compiles each header in its own otherwise empty t
 | loop / veingine::loop | fixed timestep, bounded catch-up, clock and frame pacing | POSIX clock |
 | jobs / veingine::jobs | persistent bounded worker pool and range dispatch | POSIX threads |
 | ecs / veingine::ecs | paged sparse sets, compact archetype SoA, arbitrary-length signatures, generational entities and queries | none |
+| ui / veingine::ui | bounded immediate-mode UI, layout, UTF-8 input, font atlas and draw commands | FreeType, no GL |
+| ui_gl / veingine::ui_gl | single-upload GL backend, clipped command batches | ui, graphics |
 | platform / veingine::platform | SDL3 window and GL context | SDL3, OpenGL, GLEW |
 | graphics / veingine::graphics | GLSL, GPU texture and render targets, buffer helpers/readback | OpenGL, GLEW |
 | renderer2d / veingine::renderer2d | sprite layout, camera, batching, blend/clip | graphics |
@@ -52,6 +54,7 @@ Current tested platform: Arch Linux x86_64, SDL3, OpenGL 3.3, GLEW, LuaJIT.
 - [Loop](docs/loop.md): fixed step, interpolation, pacing and clock injection.
 - [Jobs](docs/jobs.md): bounded worker pool, independent ranges, serial/parallel policy.
 - [ECS](docs/ecs.md): generational entities, hybrid storage, bulk spawn and batch queries.
+- [UI](docs/ui.md): renderer-independent widgets/interaction/layout, font atlas and GL backend. Run `build/examples/ui/veingine_ui_demo`.
 - [Audio](docs/audio.md): offline PCM/WAV, spatial mixer, device API, benchmark/example.
 - [Network](docs/net.md): TCP/UDP, framing, sessions, routing, latency and two-client example.
 - [RPC](docs/rpc.md): asynchronous procedures, caller-defined method IDs, payloads, bounded calls and error handling.

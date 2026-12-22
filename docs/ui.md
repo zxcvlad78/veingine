@@ -1,0 +1,57 @@
+# Veingine UI
+
+Two independent CMake projects: `veingine::ui` (renderer-agnostic immediate-mode UI, FreeType font builder) and `veingine::ui_gl` (OpenGL 3.3 backend using `veingine::graphics`). No SDL dependency inside UI core, no game/editor data, no mandatory OpenGL dependency for headless core. Public APIs have module namespaces and small responsibility-specific headers.
+
+## Lifetime, data and extension
+
+- `context.hpp`: explicit bounded `UiConfig{max_vertices,max_commands,max_depth,white_texture,style,white_uv}`; `ui_create` allocates all frame buffers once, `ui_destroy` frees them. Color and layout values are explicit `UiStyle`; optional `ui_style_dark()` returns a replaceable palette. Never copy the context; owner thread only. Input is a snapshot supplied by client, no SDL polling in core. `left_pressed`/`left_released` edges can both be true in one frame; maintain `left_down`. `UI_SHIFT` is a held modifier; other key bits are frame events. `UiInput.text` borrowed through end, must not alias editable text buffer. Escape clears focus.
+- `draw.hpp`: filled rectangles/borders, images (client texture token and UV rect), UTF-8 glyph quads, nested intersected clip rectangles in logical top-left coordinates. Consecutive commands sharing texture and clip merge; triangles in one contiguous vertex array; clip/command/vertex capacity explicit. If any frame exceeds capacity or has invalid data/unbalanced layout/clip, `ui_end` reports error and does not publish partial draw data. On failure reset next frame; UI state changes are not transactional. Caller renders `UiDrawData` after successful end; data valid until next successful begin.
+- `layout.hpp`: nested horizontal/vertical layouts allocate remaining-space-clamped rectangles with caller spacing, custom placement also possible; scroll region owns no model/state (caller-owned offset and content height); first hovered region takes wheel input. Use scroll clip and local content rect for widgets, custom content. No hidden persistent scene/editor hierarchy.
+- `interaction.hpp`: stable unique nonzero `UiId` from caller (`ui_id` convenience hash seeded by a scope). `ui_control` exposes hovered/pressed/held/released/clicked; custom widgets combine this with draw functions and app state. First eligible overlapping control owns pointer input, held goes outside bounds until release; do not invoke multiple controls with same ID in a frame. `ui_text_selection` returns focused field's byte range (clipboard plumbing belongs to caller).
+- `widgets.hpp`: panel, label, release-to-activate button, checkbox, clamped drag slider, single-line UTF-8 text field: mouse caret/drag selection, left/right/home/end, shift, select-all, backspace/delete, overflow-safe insertion of complete UTF-8 scalars, enter/escape, horizontal caret scrolling, focus cleared on outside click/omitted widget. Input and editable storage explicitly owned by app.
+- `font.hpp`: accepts caller-defined sorted immutable glyph metadata and texture; optional atlas builder uses FreeType from selected font path and sorted disjoint Unicode ranges, explicit dimensions/glyph budget/fallback. RGBA8 white RGB + coverage alpha with reserved white texel (0,0). Set texture after upload and `white_texture` to same atlas, `white_uv` to `{.5f/width,.5f/height}` to merge solids and text. `ui_font_release_pixels` after upload retains metrics, `ui_font_destroy` releases remaining data. UTF-8 decoder rejects overlong/surrogate/invalid sequences; scalar navigation, not full grapheme segmentation. Current layout is simple left-to-right glyph advances, no shaping/kerning/bidi/IME preedit; clients can use own glyph atlas. Glyphs missing from configured ranges fall back explicitly. No runtime font rasterization per frame.
+
+## Backend
+
+`veingine/ui_gl/renderer.hpp`: create/destroy with owning GL context current; client binds framebuffer. Logical frame origin `(0,0)` and pixel viewport passed separately, clip rectangles converted to GL scissor including pixel scaling and Y inversion. One contiguous VBO upload per nonempty frame, one draw per coalesced command; GL texture IDs passed as texture tokens. Backend checks range/ordering/count/clip validity before draw and explicitly sets alpha blend (separate alpha factors), disables depth/cull, sets scissor, program, active texture and VAO; exits with blend/scissor disabled. It is a pass-owning backend, not a GL state restoring wrapper. For transparent offscreen targets resulting RGB is composited; when subsequently blending the texture, use the appropriate premultiplied convention rather than treating it as uncomposited straight RGB. This backend avoids the known 2D alpha/cull issues in the older renderer2d paths; those audit tasks remain open.
+
+```cpp
+#include <veingine/ui/context.hpp>
+#include <veingine/ui/layout.hpp>
+#include <veingine/ui/widgets.hpp>
+#include <veingine/ui/draw.hpp>
+using namespace veingine::ui;
+// App already owns a white texture and a font/atlas.
+UiContext *ui = ui_create({65536, 1024, 16, white_texture, ui_style_dark()});
+// Every frame, fill UiInput from platform events; logical screen dimensions from client.
+if (ui_begin(ui, {0, 0, width, height}, input) == UI_OK) {
+    if (ui_layout_begin(ui, {20, 20, 240, 200}, UI_VERTICAL, 8)) {
+        if (ui_button(ui, ui_id("apply"), ui_layout_next(ui, 36), font, "Apply")) apply = true;
+        ui_checkbox(ui, ui_id("enabled"), ui_layout_next(ui, 36), font, "Enabled", &enabled);
+        ui_layout_end(ui);
+    }
+    UiDrawData data{};
+    if (ui_end(ui) == UI_OK && ui_draw_data(ui, &data) == UI_OK) {
+        // Forward to chosen backend with its own texture mapping and viewport.
+    }
+}
+```
+
+## Verification
+
+```sh
+cmake -S modules/ui -B /tmp/vein-ui -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/vein-ui -j2
+ctest --test-dir /tmp/vein-ui --output-on-failure
+# With a system font selected by Fontconfig (test path supplied by caller):
+/tmp/vein-ui/veingine_ui_test --font-test "$(fc-match -f '%{file}' sans-serif)"
+taskset -c 1 /tmp/vein-ui/veingine_ui_test --benchmark
+
+cmake -S examples/ui -B /tmp/vein-ui-demo -G Ninja -DCMAKE_BUILD_TYPE=Release -DVEINGINE_GPU_TESTS=ON
+cmake --build /tmp/vein-ui-demo -j2
+ctest --test-dir /tmp/vein-ui-demo --output-on-failure
+/tmp/vein-ui-demo/veingine_ui_demo
+/tmp/vein-ui-demo/veingine_ui_demo --smoke --capture /tmp/ui.bmp
+```
+
+Demo Fontconfig discovers system sans; `--font path.ttf` overrides it. Actual GPU smoke checks button counter, checkbox state and Russian UTF-8 text, draws and verifies bright glyph pixels, no tracked UI growth. Screenshot visually inspected 1120×700, actual glyphs including Cyrillic, scroll list, controls and preview. No hardcoded font paths in module. On CPU1, Release 10k rectangles × 101 samples after 10 warmups: p50 .329 ms, p95 .349 ms; 60k vertices, 1 command, 1,922,280 B tracked (does not include font or driver), constant across frames. Actual workbench 3,162 vertices/42 commands, 3,258,360 B reserved with 100k vertex capacity (client config). Timings CPU command generation, not GPU/FPS. Actual GPU pixel test checks HiDPI upper-left clip, outside pixels blue, correct alpha=255 even after GL cull state, rejects malformed draw stream. UI core ASan/UBSan/LSan including real font success and tiny-atlas rollback, independent UI GL/demo Release and aggregate 27/27. No claim of complete editor, docking/tree, accessibility or full input method support; these can be built on the public data and pointer APIs.

@@ -1,0 +1,219 @@
+#include "veingine/ui/font.hpp"
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#include <limits.h>
+#include <math.h>
+#include <stdlib.h>
+
+namespace veingine::ui {
+uint32_t ui_utf8_next(const char *text, size_t bytes, size_t *offset) {
+    if (!text || !offset || *offset >= bytes)
+        return 0;
+    size_t i = *offset;
+    const auto first = static_cast<uint8_t>(text[i]);
+    ++*offset;
+    if (first < 0x80)
+        return first;
+    uint32_t cp = 0, min = 0;
+    size_t count = 0;
+    if (first >= 0xc2 && first <= 0xdf) {
+        cp = first & 31;
+        count = 2;
+        min = 0x80;
+    } else if (first >= 0xe0 && first <= 0xef) {
+        cp = first & 15;
+        count = 3;
+        min = 0x800;
+    } else if (first >= 0xf0 && first <= 0xf4) {
+        cp = first & 7;
+        count = 4;
+        min = 0x10000;
+    } else
+        return 0xfffd;
+    if (count > bytes - i)
+        return 0xfffd;
+    for (size_t j = 1; j < count; ++j) {
+        auto c = static_cast<uint8_t>(text[i + j]);
+        if ((c & 0xc0) != 0x80)
+            return 0xfffd;
+        cp = (cp << 6) | (c & 63);
+    }
+    if (cp < min || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff))
+        return 0xfffd;
+    *offset = i + count;
+    return cp;
+}
+static const UiGlyph *find_glyph(const UiFont &font, uint32_t cp) {
+    if (!font.glyphs)
+        return nullptr;
+    uint32_t lo = 0, hi = font.glyph_count;
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        if (font.glyphs[mid].codepoint < cp)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return lo < font.glyph_count && font.glyphs[lo].codepoint == cp ? font.glyphs + lo : nullptr;
+}
+const UiGlyph *ui_font_glyph(const UiFont &font, uint32_t cp) {
+    auto *g = find_glyph(font, cp);
+    return g ? g : font.fallback ? find_glyph(font, font.fallback) : nullptr;
+}
+UiPoint ui_measure_text(const UiFont &font, const char *text, size_t bytes) {
+    if ((bytes && !text) || !isfinite(font.line_height) || font.line_height <= 0)
+        return {};
+    float x = 0, width = 0, height = font.line_height;
+    for (size_t offset = 0; offset < bytes;) {
+        auto cp = ui_utf8_next(text, bytes, &offset);
+        if (cp == '\n') {
+            width = fmaxf(width, x);
+            x = 0;
+            height += font.line_height;
+            continue;
+        }
+        if (cp == '\r')
+            continue;
+        auto *g = ui_font_glyph(font, cp);
+        if (g)
+            x += g->advance;
+    }
+    return {fmaxf(width, x), height};
+}
+UiStatus ui_font_build(UiFontAtlas *out, const UiFontConfig &cfg) {
+    if (!out || out->pixels || out->font.glyphs || !cfg.path || !cfg.pixel_height ||
+        cfg.pixel_height > INT_MAX || cfg.atlas_width < 3 || cfg.atlas_height < 3 || !cfg.ranges ||
+        !cfg.range_count || !cfg.max_glyphs)
+        return UI_INVALID;
+    size_t count = 0;
+    for (uint32_t i = 0; i < cfg.range_count; ++i) {
+        auto r = cfg.ranges[i];
+        if (r.first > r.last || r.last > 0x10ffff || (r.first <= 0xdfff && r.last >= 0xd800) ||
+            (i && cfg.ranges[i - 1].last >= r.first))
+            return UI_INVALID;
+        size_t n = size_t(r.last) - r.first + 1;
+        if (n > cfg.max_glyphs - count)
+            return UI_LIMIT;
+        count += n;
+    }
+    if (count > SIZE_MAX / sizeof(UiGlyph) || size_t(cfg.atlas_width) > SIZE_MAX / 4 / cfg.atlas_height)
+        return UI_LIMIT;
+    size_t bytes = size_t(cfg.atlas_width) * cfg.atlas_height * 4;
+    auto *pixels = static_cast<uint8_t *>(malloc(bytes));
+    auto *glyphs = static_cast<UiGlyph *>(malloc(count * sizeof(UiGlyph)));
+    if (!pixels || !glyphs) {
+        free(pixels);
+        free(glyphs);
+        return UI_MEMORY;
+    }
+    for (size_t i = 0; i < bytes; i += 4) {
+        pixels[i] = pixels[i + 1] = pixels[i + 2] = 255;
+        pixels[i + 3] = 0;
+    }
+    pixels[3] = 255; // reserved white texel at (0,0); glyphs start at (1,1)
+    FT_Library lib{};
+    FT_Face face{};
+    UiStatus status = UI_FONT_ERROR;
+    UiFont font{};
+    if (FT_Init_FreeType(&lib) == 0 && FT_New_Face(lib, cfg.path, 0, &face) == 0 &&
+        FT_Set_Pixel_Sizes(face, 0, cfg.pixel_height) == 0) {
+        font = {glyphs,
+                0,
+                float(face->size->metrics.height) / 64.0f,
+                float(face->size->metrics.ascender) / 64.0f,
+                0,
+                cfg.fallback};
+        status = font.line_height > 0 ? UI_OK : UI_FONT_ERROR;
+        uint32_t x = 1, y = 1, row_height = 0;
+        for (uint32_t range = 0; range < cfg.range_count && status == UI_OK; ++range) {
+            for (uint32_t cp = cfg.ranges[range].first; cp <= cfg.ranges[range].last; ++cp) {
+                FT_UInt index = FT_Get_Char_Index(face, cp);
+                if (!index)
+                    continue;
+                if (FT_Load_Glyph(face, index, FT_LOAD_RENDER) != 0) {
+                    status = UI_FONT_ERROR;
+                    break;
+                }
+                auto *slot = face->glyph;
+                const auto &bm = slot->bitmap;
+                uint32_t w = bm.width, h = bm.rows;
+                UiRect uv{};
+                if (w && h) {
+                    if (w > cfg.atlas_width - 2 || h > cfg.atlas_height - 2) {
+                        status = UI_LIMIT;
+                        break;
+                    }
+                    if (x >= cfg.atlas_width - 1 || w > cfg.atlas_width - 1 - x) {
+                        x = 1;
+                        if (row_height >= cfg.atlas_height - y - 1) {
+                            status = UI_LIMIT;
+                            break;
+                        }
+                        y += row_height + 1;
+                        row_height = 0;
+                    }
+                    if (h > cfg.atlas_height - 1 - y) {
+                        status = UI_LIMIT;
+                        break;
+                    }
+                    if (!bm.buffer || bm.pitch <= 0 ||
+                        (bm.pixel_mode != FT_PIXEL_MODE_GRAY && bm.pixel_mode != FT_PIXEL_MODE_MONO) ||
+                        (bm.pixel_mode == FT_PIXEL_MODE_GRAY &&
+                         (uint32_t(bm.pitch) < w || bm.num_grays < 2)) ||
+                        (bm.pixel_mode == FT_PIXEL_MODE_MONO && uint32_t(bm.pitch) < (size_t(w) + 7) / 8)) {
+                        status = UI_FONT_ERROR;
+                        break;
+                    }
+                    for (uint32_t j = 0; j < h; ++j) {
+                        const auto *row = bm.buffer + size_t(j) * uint32_t(bm.pitch);
+                        for (uint32_t i = 0; i < w; ++i) {
+                            uint8_t alpha = bm.pixel_mode == FT_PIXEL_MODE_MONO
+                                                ? ((row[i / 8] & (0x80u >> (i % 8))) ? 255 : 0)
+                                                : uint8_t((uint32_t(row[i]) * 255) / (bm.num_grays - 1));
+                            pixels[(size_t(y + j) * cfg.atlas_width + x + i) * 4 + 3] = alpha;
+                        }
+                    }
+                    uv = {float(x) / cfg.atlas_width, float(y) / cfg.atlas_height, float(w) / cfg.atlas_width,
+                          float(h) / cfg.atlas_height};
+                    x += w + 1;
+                    if (h > row_height)
+                        row_height = h;
+                }
+                glyphs[font.glyph_count++] = {cp,
+                                              float(w),
+                                              float(h),
+                                              float(slot->bitmap_left),
+                                              float(slot->bitmap_top),
+                                              float(slot->advance.x) / 64.0f,
+                                              uv};
+            }
+        }
+        if (status == UI_OK && (!font.glyph_count || (cfg.fallback && !find_glyph(font, cfg.fallback))))
+            status = UI_FONT_ERROR;
+    }
+    if (face)
+        FT_Done_Face(face);
+    if (lib)
+        FT_Done_FreeType(lib);
+    if (status != UI_OK) {
+        free(pixels);
+        free(glyphs);
+        return status;
+    }
+    *out = {font, pixels, cfg.atlas_width, cfg.atlas_height};
+    return UI_OK;
+}
+void ui_font_release_pixels(UiFontAtlas *atlas) {
+    if (atlas) {
+        free(atlas->pixels);
+        atlas->pixels = nullptr;
+    }
+}
+void ui_font_destroy(UiFontAtlas *atlas) {
+    if (!atlas)
+        return;
+    free(const_cast<UiGlyph *>(atlas->font.glyphs));
+    ui_font_release_pixels(atlas);
+    *atlas = {};
+}
+} // namespace veingine::ui

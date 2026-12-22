@@ -1,0 +1,41 @@
+#pragma once
+#include "veingine/ui/types.hpp"
+
+namespace veingine::ui {
+struct UiCodepointRange {
+    uint32_t first, last;
+}; // inclusive, sorted, disjoint
+struct UiGlyph {
+    uint32_t codepoint;
+    float width, height, bearing_x, bearing_y, advance;
+    UiRect uv;
+};
+struct UiFont {
+    const UiGlyph *glyphs; // sorted, immutable while in use
+    uint32_t glyph_count;
+    float line_height, ascent;
+    UiTexture texture;
+    uint32_t fallback; // 0 disables fallback
+};
+struct UiFontConfig {
+    const char *path;
+    uint32_t pixel_height, atlas_width, atlas_height, max_glyphs;
+    const UiCodepointRange *ranges;
+    uint32_t range_count, fallback;
+};
+// Optional FreeType builder; owns pixels and glyphs; initialize with {}. The caller uploads RGBA8
+// and writes font.texture before use. Texel (0,0) is white; set UiConfig.white_uv to its center.
+// No allocations during rendering.
+struct UiFontAtlas {
+    UiFont font;
+    uint8_t *pixels;
+    uint32_t width, height;
+};
+UiStatus ui_font_build(UiFontAtlas *, const UiFontConfig &);
+void ui_font_release_pixels(UiFontAtlas *); // after GPU upload; retains glyph metadata
+void ui_font_destroy(UiFontAtlas *);
+const UiGlyph *ui_font_glyph(const UiFont &, uint32_t codepoint);
+UiPoint ui_measure_text(const UiFont &, const char *, size_t bytes);
+// Advances by one valid UTF-8 scalar; malformed sequence consumes one byte as U+FFFD.
+uint32_t ui_utf8_next(const char *, size_t bytes, size_t *offset);
+} // namespace veingine::ui
