@@ -1,4 +1,5 @@
 #include "simulation.hpp"
+#include "mods.hpp"
 #include "platform.hpp"
 #include "renderer.hpp"
 #include "view.hpp"
@@ -16,12 +17,15 @@ using glm::vec2;using glm::vec3;using rts::Cell;
 bool selection_contains(const std::vector<std::uint32_t>& ids,std::uint32_t id) {
     return std::find(ids.begin(),ids.end(),id)!=ids.end();
 }
-int run(const std::filesystem::path& root,bool smoke,const std::filesystem::path& capture,int benchmark) {
+int run(const std::filesystem::path& root,bool smoke,const std::filesystem::path& capture,int benchmark,const std::vector<std::filesystem::path>& scripts) {
     std::ifstream input(root/"maps/diagnostic.rts");
     if(!input) throw std::runtime_error("cannot open diagnostic map");
     std::ifstream rules_input(root/"rules/combat.rts");
     if(!rules_input)throw std::runtime_error("cannot open combat rules");
-    rts::Simulation world(rts::read_scenario(input),rts::read_combat_rules(rules_input));
+    auto scenario=rts::read_scenario(input);auto rules=rts::read_combat_rules(rules_input);
+    rts::LuaMods mods;
+    for(const auto& script:scripts)mods.load(script,scenario,rules);
+    rts::Simulation world(std::move(scenario),std::move(rules));
     Platform platform(smoke||benchmark>0);
     Renderer renderer(root,"diagnostic",world.grid());
     const auto& grid=world.grid();
@@ -109,7 +113,7 @@ int run(const std::filesystem::path& root,bool smoke,const std::filesystem::path
         camera.center.x=std::clamp(camera.center.x,0.0f,static_cast<float>(grid.width));
         camera.center.z=std::clamp(camera.center.z,0.0f,static_cast<float>(grid.height));
         anim_time+=elapsed;accumulator+=elapsed;
-        while(accumulator>=step){world.step();accumulator-=step;}
+        while(accumulator>=step){mods.before_tick(world);world.step();accumulator-=step;}
         view=camera.matrix(w,h);
         if(!selected.empty()){
             const auto found=std::find_if(world.units().begin(),world.units().end(),[&](const auto& u){return u.id==selected.front();});
@@ -158,9 +162,9 @@ int run(const std::filesystem::path& root,bool smoke,const std::filesystem::path
 }
 int main(int argc,char** argv){
     try{
-        bool smoke=false;int benchmark=0;std::filesystem::path root="assets",capture;
-        for(int i=1;i<argc;++i){std::string_view arg=argv[i];if(arg=="--smoke")smoke=true;else if(arg=="--assets"&&i+1<argc)root=argv[++i];else if(arg=="--capture"&&i+1<argc)capture=argv[++i];else if(arg=="--benchmark"&&i+1<argc){benchmark=std::stoi(argv[++i]);if(benchmark<1||benchmark>2000)throw std::runtime_error("benchmark frame count out of range");}else throw std::runtime_error("unknown argument");}
+        bool smoke=false;int benchmark=0;std::vector<std::filesystem::path> scripts;std::filesystem::path root="assets",capture;
+        for(int i=1;i<argc;++i){std::string_view arg=argv[i];if(arg=="--smoke")smoke=true;else if(arg=="--assets"&&i+1<argc)root=argv[++i];else if(arg=="--capture"&&i+1<argc)capture=argv[++i];else if(arg=="--mod"&&i+1<argc)scripts.emplace_back(argv[++i]);else if(arg=="--benchmark"&&i+1<argc){benchmark=std::stoi(argv[++i]);if(benchmark<1||benchmark>2000)throw std::runtime_error("benchmark frame count out of range");}else throw std::runtime_error("unknown argument");}
         if(smoke&&benchmark)throw std::runtime_error("choose smoke or benchmark");
-        return run(root,smoke,capture,benchmark);
+        return run(root,smoke,capture,benchmark,scripts);
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

@@ -24,6 +24,11 @@ struct CombatRules {
     int health{}, mana{}, points{}, armor{}, active_slots{}, regen{};
     std::vector<Skill> skills;
 };
+Target target_from_name(const std::string&);
+EffectKind effect_from_name(const std::string&);
+Condition condition_from_name(const std::string&);
+void register_skill(CombatRules&,Skill);
+void replace_skill(CombatRules&,Skill);
 CombatRules read_combat_rules(std::istream&);
 struct SkillState {bool learned{};std::uint64_t ready_at{};};
 struct Combatant {

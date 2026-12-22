@@ -35,6 +35,39 @@ void damage(Combatant& c,int amount,int armor) {
     c.health=std::max(0,c.health-(amount-absorbed));
 }
 }
+Target target_from_name(const std::string& value){return parse_target(value);}
+EffectKind effect_from_name(const std::string& value){return parse_effect(value);}
+Condition condition_from_name(const std::string& value){
+    if(value=="always")return Condition::always;
+    if(value=="burning")return Condition::burning;
+    throw std::runtime_error("invalid effect condition");
+}
+namespace {
+void validate_skill(const CombatRules& r,const Skill& s,std::size_t index) {
+    if(s.id.empty()||s.id.size()>80||(index==r.skills.size()&&r.skills.size()>=256)||
+       s.id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_:.")!=std::string::npos)
+        throw std::runtime_error("invalid or excessive skill id");
+    for(std::size_t i=0;i<r.skills.size();++i)
+        if(i!=index&&r.skills[i].id==s.id)throw std::runtime_error("duplicate skill id");
+    bounded(s.points,1,1000);bounded(s.mana,0,r.mana);bounded(s.cooldown,1,1000000);
+    bounded(s.range,0,4096);bounded(s.radius,0,4096);
+    if(s.prerequisites.size()>256||s.effects.empty()||s.effects.size()>64)throw std::runtime_error("invalid skill lists");
+    for(auto i:s.prerequisites)if(i>=index)throw std::runtime_error("prerequisite must precede skill");
+    for(const auto& e:s.effects){
+        bounded(e.amount,0,1000000);bounded(e.duration,0,1000000);
+        if((e.kind==EffectKind::burn||e.kind==EffectKind::shield||e.kind==EffectKind::slow)&&!e.duration)
+            throw std::runtime_error("temporary effect requires duration");
+        if(e.kind==EffectKind::slow&&e.amount<2)throw std::runtime_error("slow period must exceed one tick");
+    }
+}
+}
+void register_skill(CombatRules& r,Skill s){validate_skill(r,s,r.skills.size());r.skills.push_back(std::move(s));}
+void replace_skill(CombatRules& r,Skill s){
+    auto old=std::find_if(r.skills.begin(),r.skills.end(),[&](const Skill& item){return item.id==s.id;});
+    if(old==r.skills.end())throw std::runtime_error("cannot override missing skill");
+    const auto index=static_cast<std::size_t>(old-r.skills.begin());
+    validate_skill(r,s,index);*old=std::move(s);
+}
 CombatRules read_combat_rules(std::istream& in) {
     CombatRules rules;
     read_checked(in,rules.health);read_checked(in,rules.mana);read_checked(in,rules.points);
@@ -69,7 +102,7 @@ CombatRules read_combat_rules(std::istream& in) {
             if(operation==EffectKind::slow && amount<2)throw std::runtime_error("slow period must exceed one tick");
             s.effects.push_back({operation,amount,duration,condition=="always"?Condition::always:Condition::burning});
         }
-        ids.emplace(s.id,rules.skills.size());rules.skills.push_back(std::move(s));
+        ids.emplace(s.id,rules.skills.size());register_skill(rules,std::move(s));
     }
     if(!in.eof())throw std::runtime_error("invalid combat file");
     return rules;

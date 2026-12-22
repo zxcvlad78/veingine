@@ -40,3 +40,5 @@ GPU/input smoke test: `./build/rts --smoke`.
 
 Headless: `cmake -S . -B /tmp/rts-headless -G Ninja -DRTS_BUILD_CLIENT=OFF && cmake --build /tmp/rts-headless -j4 && ctest --test-dir /tmp/rts-headless`.
 GPU-замер: `./build/rts --benchmark 120` (время отправки рендера и завершения GPU, не FPS).
+
+LuaJIT modding: [MODDING.md](MODDING.md). Пример: `./build/rts --mod mods/ember_order.lua`. Для сборки необходим LuaJIT 2.1.
