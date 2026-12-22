@@ -1,6 +1,6 @@
 # Veinbash
 
-Multiplayer/singleplayer dark fantasy 3D RTS on Veingine. [Design](DESIGN.md), [roadmap](ROADMAP.md), [progress](PROGRESS.md).
+Multiplayer/singleplayer dark fantasy 3D RTS on Veingine. [Design](DESIGN.md), [graphics standard](GRAPHICS_STYLE.md), [roadmap](ROADMAP.md), [progress](PROGRESS.md).
 
 Status: functional first 3D RTS client and shared game simulation. It loads authored data through AssetServer/LuaJIT, starts the scenario, lets the local player place a headquarters, select an actor or a group and issue real movement orders. Map uses authored terrain costs and blocker geometry, shared flow fields, batched actor spawn, ownership checks and swept non-overlap. This is not a finished game or final art: flat terrain, static low-poly models, no advanced crowd steering, shadows, animation, economy, combat or multiplayer game sessions yet. Test scenarios under `tests/fixtures/` contain test values and references only, not production balance or art.
 

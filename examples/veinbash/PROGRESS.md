@@ -43,3 +43,7 @@
 - Validation (guarded ≤4 CPU): Release 68/68 including 3D client, standalone visible `-Werror` 7/7, headless aggregate 43/43; scoped CPU ASan/UBSan/LSan 5/5 plus actual font fixture test passed direct LSan; GPU ASan/UBSan 1/1 without LSan due documented external GL issue; TSan raw asset 1/1 + prior movement 5/5, peak 67°C. Optional font fixture registered via `VEINGINE_TEST_FONT` and passed separate 1/1. No source/engine regressions asserted beyond these checks.
 - Как запустить: `build/examples/veinbash/veinbash_client` из текущего проекта. Следующий этап: качественное terrain/lighting/animation, отряды и продвижение от одной команды к экономической цепочке worker → добыча → доставка → storage/recipe; не изменять editor до релизного этапа.
 - Финальный повторный aggregate Release с явно подключённым независимым font fixture: **69/69**, 5.72s CTest, sampled CPU 58°C.
+
+## 2026-12-22 23:18 — точный художественный стандарт
+
+- Владелец задал визуальную формулу Warcraft III: Reforged / WoW / Dota 2 + Kenshi + Total War: Warhammer III, полустилизованный hand-painted PBR, камера 30–70 м, визуальный акцент экипировки +15–25%, цветовая иерархия, четыре фракционных направления, day/night, модульная экипировка/травмы/протезы/грузы и анти-референсы. `GRAPHICS_STYLE.md` фиксирует все эти требования, а также критерии визуальной проверки и измерения производительности. DESIGN/ROADMAP/README связаны с новым стандартом. Это изменение требований; визуал клиента `fc60a49` остаётся ранним и стандарт пока не выполнен.
