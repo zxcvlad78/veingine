@@ -246,6 +246,132 @@ static GLuint allocate_texture(int w, int h, TextureFormat format, TextureFilter
     return id;
 }
 
+// Keep the GPU-generated, correctly color-space-filtered RGB mip bytes. Only
+// alpha is rescaled from the histogram at each level, independently of other
+// levels/layers. This avoids accumulating alpha boosts while downsampling.
+// Fully transparent/opaque samples remain unchanged.
+static bool reweight_coverage(uint8_t *pixels, size_t count, unsigned channels,
+                              unsigned cutoff, long double desired) {
+    constexpr unsigned max_byte = UINT8_MAX;
+    size_t histogram[max_byte + 1]{};
+    const unsigned alpha = channels - 1;
+    for (size_t i = 0; i < count; ++i)
+        ++histogram[pixels[i * channels + alpha]];
+    size_t covered = 0;
+    unsigned best = cutoff;
+    long double best_error = static_cast<long double>(count) + 1;
+    for (unsigned threshold = max_byte; threshold > 0; --threshold) {
+        covered += histogram[threshold];
+        const long double diff = static_cast<long double>(covered) - desired;
+        const long double error = diff < 0 ? -diff : diff;
+        const unsigned distance = threshold > cutoff ? threshold - cutoff : cutoff - threshold;
+        const unsigned previous = best > cutoff ? best - cutoff : cutoff - best;
+        if (error < best_error || (error == best_error && distance < previous)) {
+            best_error = error;
+            best = threshold;
+        }
+    }
+    if (best == cutoff)
+        return false;
+    // Integer floor, not nearest rounding, so alpha < best never crosses the
+    // requested cutoff. Clamping preserves the two endpoints explicitly.
+    uint8_t remap[max_byte + 1]{};
+    for (unsigned i = 1; i < max_byte; ++i) {
+        const unsigned value = i * cutoff / best;
+        remap[i] = static_cast<uint8_t>(value < max_byte ? value : max_byte);
+    }
+    remap[max_byte] = max_byte;
+    for (size_t i = 0; i < count; ++i) {
+        auto &value = pixels[i * channels + alpha];
+        value = remap[value];
+    }
+    return true;
+}
+static bool valid_alpha_cutoff(TextureFilter filter, float cutoff) {
+    return cutoff >= 0 && cutoff <= 1 && (cutoff == 0 || filter == TextureFilter::trilinear);
+}
+// The caller has bound its new texture, forced unpack alignment, and generated
+// the whole mip chain. Use one scratch buffer no larger than the first lower mip
+// (<= half base area), plus one coverage ratio per layer. No runtime allocations.
+static bool preserve_mip_coverage(GLenum target, GLenum colors, int w, int h, int layers,
+                                  unsigned channels, const void *base, float cutoff,
+                                  RenderError *e) {
+    if (cutoff == 0 || (w == 1 && h == 1))
+        return true;
+    const size_t base_bytes = assets::texture_array_pixel_size(uint32_t(w), uint32_t(h),
+                                                               uint32_t(layers), channels);
+    const int first_w = w > 1 ? w / 2 : 1, first_h = h > 1 ? h / 2 : 1;
+    const size_t scratch_bytes = assets::texture_array_pixel_size(uint32_t(first_w), uint32_t(first_h),
+                                                                  uint32_t(layers), channels);
+    if (!base_bytes || !scratch_bytes || size_t(layers) > SIZE_MAX / sizeof(long double))
+        return render_fail(e, "invalid alpha mip storage size");
+    auto *pixels = static_cast<uint8_t *>(malloc(scratch_bytes));
+    auto *ratios = static_cast<long double *>(malloc(size_t(layers) * sizeof(long double)));
+    if (!pixels || !ratios) {
+        free(pixels);
+        free(ratios);
+        return render_fail(e, "alpha mip allocation failed");
+    }
+    // Match the shader's normalized alpha >= cutoff comparison.
+    unsigned cutoff_byte = 1;
+    while (float(cutoff_byte) / float(UINT8_MAX) < cutoff)
+        ++cutoff_byte;
+    const size_t base_count = base_bytes / size_t(layers) / channels;
+    const auto *source = static_cast<const uint8_t *>(base);
+    for (int layer = 0; layer < layers; ++layer) {
+        size_t covered = 0;
+        for (size_t i = 0; i < base_count; ++i)
+            covered += source[i * channels + channels - 1] >= cutoff_byte;
+        ratios[layer] = static_cast<long double>(covered) / base_count;
+        source += base_count * channels;
+    }
+    const auto old_pack = pixel_begin(true);
+    GLint image_height = 0, skip_images = 0;
+    if (target == GL_TEXTURE_2D_ARRAY) {
+        glGetIntegerv(GL_PACK_IMAGE_HEIGHT, &image_height);
+        glGetIntegerv(GL_PACK_SKIP_IMAGES, &skip_images);
+        glPixelStorei(GL_PACK_IMAGE_HEIGHT, 0);
+        glPixelStorei(GL_PACK_SKIP_IMAGES, 0);
+    }
+    bool ok = true;
+    w = first_w;
+    h = first_h;
+    for (GLint level = 1;; ++level) {
+        glGetTexImage(target, level, colors, GL_UNSIGNED_BYTE, pixels);
+        if (!gl_ok(e, "read generated alpha mip")) {
+            ok = false;
+            break;
+        }
+        const size_t count = size_t(w) * size_t(h);
+        bool changed = false;
+        for (int layer = 0; layer < layers; ++layer)
+            changed |= reweight_coverage(pixels + size_t(layer) * count * channels, count,
+                                         channels, cutoff_byte, ratios[layer] * count);
+        if (changed) {
+            if (target == GL_TEXTURE_2D)
+                glTexSubImage2D(target, level, 0, 0, w, h, colors, GL_UNSIGNED_BYTE, pixels);
+            else
+                glTexSubImage3D(target, level, 0, 0, 0, w, h, layers, colors, GL_UNSIGNED_BYTE, pixels);
+            if (!gl_ok(e, "upload rescaled alpha mip")) {
+                ok = false;
+                break;
+            }
+        }
+        if (w == 1 && h == 1)
+            break;
+        w = w > 1 ? w / 2 : 1;
+        h = h > 1 ? h / 2 : 1;
+    }
+    if (target == GL_TEXTURE_2D_ARRAY) {
+        glPixelStorei(GL_PACK_IMAGE_HEIGHT, image_height);
+        glPixelStorei(GL_PACK_SKIP_IMAGES, skip_images);
+    }
+    pixel_end(true, old_pack);
+    free(ratios);
+    free(pixels);
+    return ok;
+}
+
 static GLuint allocate_color_target(int w, int h, TargetColorFormat format, TextureFilter filter) {
     switch (format) {
     case TargetColorFormat::rgba8:
@@ -267,10 +393,11 @@ static GLuint allocate_depth_target(int w, int h) {
     return id;
 }
 bool texture_create(Texture *t, int w, int h, TextureFormat format, TextureFilter f, const void *bytes,
-                    RenderError *e) {
+                    RenderError *e, float alpha_cutoff) {
     if (!t || t->id || !texture_storage_channels(format) ||
         (f != TextureFilter::nearest && f != TextureFilter::linear &&
-         f != TextureFilter::trilinear) || (f == TextureFilter::trilinear && !bytes) || w <= 0 || h <= 0)
+         f != TextureFilter::trilinear) || (f == TextureFilter::trilinear && !bytes) ||
+        !valid_alpha_cutoff(f, alpha_cutoff) || w <= 0 || h <= 0)
         return render_fail(e, "invalid texture handle/size/filter/data");
     if (!gl_begin(e) || !dimensions(w, h, e))
         return false;
@@ -278,13 +405,19 @@ bool texture_create(Texture *t, int w, int h, TextureFormat format, TextureFilte
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &binding);
     const auto old = pixel_begin(false);
     GLuint id = allocate_texture(w, h, format, f, bytes);
+    bool coverage_ok = true;
+    if (id && alpha_cutoff > 0) {
+        coverage_ok = gl_ok(e, "texture mip generation") &&
+                      preserve_mip_coverage(GL_TEXTURE_2D, format == TextureFormat::mask8 ? GL_RED : GL_RGBA,
+                                            w, h, 1, texture_storage_channels(format), bytes, alpha_cutoff, e);
+    }
     pixel_end(false, old);
     glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(binding));
     const bool success = gl_ok(e, "texture upload");
-    if (!id || !success) {
+    if (!id || !success || !coverage_ok) {
         if (id)
             glDeleteTextures(1, &id);
-        if (success)
+        if (success && coverage_ok)
             render_fail(e, "texture generation failed");
         return false;
     }
@@ -299,7 +432,7 @@ void texture_destroy(Texture *t) {
     }
 }
 bool texture_array_create(TextureArray *out, int w, int h, int layers, TextureFormat format,
-                          TextureFilter f, const void *bytes, size_t byte_count, RenderError *e) {
+                          TextureFilter f, const void *bytes, size_t byte_count, RenderError *e, float alpha_cutoff) {
     GLenum internal_format{}, colors{};
     const size_t required = w > 0 && h > 0 && layers > 0
         ? assets::texture_array_pixel_size(static_cast<uint32_t>(w), static_cast<uint32_t>(h),
@@ -307,7 +440,8 @@ bool texture_array_create(TextureArray *out, int w, int h, int layers, TextureFo
         : 0;
     if (!out || out->id || !bytes || !required || byte_count != required ||
         !texture_gl_format(format, internal_format, colors) ||
-        (f != TextureFilter::nearest && f != TextureFilter::linear && f != TextureFilter::trilinear))
+        (f != TextureFilter::nearest && f != TextureFilter::linear && f != TextureFilter::trilinear) ||
+        !valid_alpha_cutoff(f, alpha_cutoff))
         return render_fail(e, "invalid texture array handle/size/filter/data");
     if (!gl_begin(e) || !dimensions(w, h, e))
         return false;
@@ -323,6 +457,7 @@ bool texture_array_create(TextureArray *out, int w, int h, int layers, TextureFo
     glPixelStorei(GL_UNPACK_IMAGE_HEIGHT, 0);
     glPixelStorei(GL_UNPACK_SKIP_IMAGES, 0);
     GLuint id = 0;
+    bool coverage_ok = true;
     glGenTextures(1, &id);
     if (id) {
         glBindTexture(GL_TEXTURE_2D_ARRAY, id);
@@ -335,15 +470,19 @@ bool texture_array_create(TextureArray *out, int w, int h, int layers, TextureFo
         }
         if (f == TextureFilter::trilinear)
             glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
+        if (alpha_cutoff > 0)
+            coverage_ok = gl_ok(e, "texture array mip generation") &&
+                          preserve_mip_coverage(GL_TEXTURE_2D_ARRAY, colors, w, h, layers,
+                                                texture_storage_channels(format), bytes, alpha_cutoff, e);
     }
     glPixelStorei(GL_UNPACK_IMAGE_HEIGHT, image_height);
     glPixelStorei(GL_UNPACK_SKIP_IMAGES, skip_images);
     pixel_end(false, old);
     glBindTexture(GL_TEXTURE_2D_ARRAY, static_cast<GLuint>(binding));
     const bool success = gl_ok(e, "texture array upload");
-    if (!id || !success) {
+    if (!id || !success || !coverage_ok) {
         if (id) glDeleteTextures(1, &id);
-        if (success) render_fail(e, "texture array generation failed");
+        if (success && coverage_ok) render_fail(e, "texture array generation failed");
         return false;
     }
     *out = {id, w, h, layers, format};

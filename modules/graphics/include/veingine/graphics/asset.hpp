@@ -10,7 +10,12 @@ namespace veingine::graphics {
 struct TextureAssetSettings {
     TextureFormat format;
     TextureFilter filter;
+    float alpha_cutoff{}; // fixed positive cutoff, or zero to disable
+    bool alpha_cutoff_from_variant{}; // variant holds float bits; fixed cutoff must be zero
 };
+// Canonical variant for a cutoff in [0,1] with alpha_cutoff_from_variant enabled.
+// Loader rejects invalid float bits and nonzero upper 32 bits.
+uint64_t texture_alpha_cutoff_variant(float cutoff);
 // Stable native identity tag for resident Texture payloads (not serialized).
 const void *texture_asset_type_tag();
 assets::AssetLoader texture_asset_loader(TextureAssetSettings *);

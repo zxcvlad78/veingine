@@ -546,6 +546,7 @@ bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, e
         if (ok) {
             ++s->stats.draw_calls;
             s->stats.submitted += end - i;
+            s->stats.triangles += detail::mesh_triangle_count(*key.mesh) * (end - i);
         }
         i = end;
     }

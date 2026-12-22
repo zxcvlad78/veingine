@@ -1,0 +1,187 @@
+#include "veingine/renderer3d/lod.hpp"
+#include "veingine/renderer3d/asset.hpp"
+#include "veingine/ecs/component.hpp"
+#include "veingine/ecs/entity.hpp"
+#include "veingine/ecs/query.hpp"
+#include "veingine/ecs/world.hpp"
+#include <stdio.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+namespace r=veingine::renderer3d;
+namespace a=veingine::assets;
+namespace e=veingine::ecs;
+namespace s=veingine::scene;
+static void check(bool valid,const char *label) {
+    if (!valid) { fprintf(stderr,"LOD scale: %s\n",label); exit(1); }
+}
+static double now() {
+    timespec t{};
+    check(clock_gettime(CLOCK_MONOTONIC,&t)==0,"monotonic clock");
+    return double(t.tv_sec)+double(t.tv_nsec)*1e-9;
+}
+// Real AssetServer typed handles with synthetic native mesh metadata only;
+// no GPU resource creation or draw. This measures selection, not render FPS.
+static a::AssetError decode(const a::AssetInput &in,a::AssetArena *arena,void *,void **out) {
+    if (in.size!=sizeof(r::Mesh3D)) return {a::ASSET_DECODE,0};
+    *out=a::asset_allocate(arena,in.size,alignof(r::Mesh3D));
+    if (!*out) return {a::asset_allocation_status(arena),0};
+    memcpy(*out,in.bytes,in.size);
+    return {a::ASSET_OK,0};
+}
+static a::AssetHandle request(a::AssetServer *server,a::AssetTypeId type,const char *name,int triangles) {
+    r::Mesh3D metadata{};
+    metadata.vao=1; metadata.layout_valid=true; metadata.frames=1;
+    metadata.vertex_count=triangles*3; metadata.has_bounds=true;
+    metadata.bounds={{-2,0,-2},{2,8,2}};
+    a::AssetHandle handle{};
+    check(a::asset_request_memory(server,type,name,0,&metadata,sizeof(metadata),&handle)==a::ASSET_OK,
+          "request synthetic metadata");
+    const double deadline=now()+5;
+    do {
+        a::asset_pump(server,4);
+        a::AssetInfo info{};
+        check(a::asset_info(server,handle,&info)==a::ASSET_OK,"asset info");
+        if (!info.pending) { check(info.state==a::ASSET_READY,"ready"); return handle; }
+        usleep(1000);
+    } while (now()<deadline);
+    check(false,"asset timeout");
+    return {};
+}
+int main() {
+    constexpr uint32_t count=100000;
+    auto *server=a::asset_server_create({nullptr,8,2,8,1,128,4096,65536,1024});
+    a::AssetTypeId type{};
+    check(server&&a::asset_register(server,{decode,nullptr,nullptr,nullptr,r::mesh_asset_type_tag()},&type)==a::ASSET_OK,
+          "typed test metadata loader");
+    const r::MeshLodLevel levels[]{{request(server,type,"high",6000),200},
+                                 {request(server,type,"mid",1800),70},
+                                 {request(server,type,"low",300),0}};
+    const r::MeshLodSet set{levels,3,{{-2,0,-2},{2,8,2}}};
+    check(r::lod_validate(server,type,set),"validated 3-level set");
+    auto undersized=set; undersized.bounds.max[1]=7;
+    check(!r::lod_validate(server,type,undersized),"reject insufficient common rigid bounds");
+    auto *world=e::ecs_create({count+1,16,16});
+    s::SceneComponents scene{};
+    r::RenderComponents ids{};
+    e::EcsComponent lod{};
+    check(world && s::scene_register(world,&scene)==e::ECS_OK &&
+          r::render_register(world,scene,&ids)==e::ECS_OK && r::lod_register(world,ids,&lod)==e::ECS_OK,
+          "ECS registration");
+    e::EcsEntity camera{};
+    check(e::ecs_spawn(world,{&ids.camera,1},&camera)==e::ECS_OK,"camera");
+    const r::Camera3D c{1,16.f/9,.1f,1000};
+    check(e::ecs_set(world,camera,ids.camera,&c)==e::ECS_OK,"camera data");
+    auto *cg=static_cast<s::GlobalTransform *>(e::ecs_get(world,camera,scene.global));
+    check(cg&&s::transform_matrix(s::Transform{},&cg->matrix),"camera matrix");
+    auto *entities=static_cast<e::EcsEntity *>(malloc(size_t(count)*sizeof(e::EcsEntity)));
+    check(entities&&e::ecs_spawn_many(world,{&lod,1},count,entities)==e::ECS_OK,"100k actual required mesh+LOD entities");
+    free(entities);
+    cg=static_cast<s::GlobalTransform *>(e::ecs_get(world,camera,scene.global));
+    check(cg!=nullptr,"reborrow camera after structural spawn");
+    // Populate already-computed world matrices through contiguous ECS batches;
+    // hierarchy generation is intentionally outside this selection measurement.
+    e::EcsQuery query{};
+    check(e::ecs_query_begin(world,{&lod,1},{},&query)==e::ECS_OK,"query matrix batches");
+    e::EcsBatch rows{};
+    uint32_t n=0;
+    while (e::ecs_query_next(&query,&rows)==e::ECS_OK) {
+        size_t stride{};
+        auto *transforms=static_cast<s::GlobalTransform *>(e::ecs_batch_column(&rows,scene.global,&stride));
+        check(transforms&&stride==sizeof(s::GlobalTransform),"global transform column");
+        for (uint32_t i=0;i<rows.count;++i,++n) {
+            s::Transform t{};
+            t.translation={float(n%500)-250,float(n%13)-6,-float(n/500)*2-12};
+            const float scale=.8f+.1f*float(n%7);
+            t.scale={scale,scale,scale};
+            check(s::transform_matrix(t,&transforms[i].matrix),"instance transform");
+        }
+    }
+    check(n==count,"all real ECS rows");
+    r::LodStats stats{};
+    check(r::lod_update(world,ids,lod,&set,1,server,type,camera,1080,&stats)&&
+          stats.entities==count&&stats.reduced>0&&stats.reduced<count&&stats.changed==count&&
+          stats.selected_triangles<stats.base_triangles,"actual first selection");
+    constexpr unsigned samples=9;
+    double ms[samples]{};
+    for (unsigned i=0;i<samples;++i) {
+        s::Transform t{}; t.translation.x=float(i)*.1f;
+        check(s::transform_matrix(t,&cg->matrix),"moving camera");
+        const double start=now();
+        check(r::lod_update(world,ids,lod,&set,1,server,type,camera,1080,&stats)&&stats.entities==count,
+              "scale selection");
+        ms[i]=(now()-start)*1000;
+    }
+    for (unsigned i=1;i<samples;++i)
+        for (unsigned j=i;j&&ms[j]<ms[j-1];--j) {
+            const double tmp=ms[j]; ms[j]=ms[j-1]; ms[j-1]=tmp;
+        }
+    printf("LOD 100k ECS (CPU-only synthetic typed metadata): p50 %.3f ms, max %.3f ms, %u lower meshes, "
+           "%llu -> %llu total theoretical triangles (not culled/submitted), ECS storage %.2f MiB\n",
+           ms[samples/2],ms[samples-1],stats.reduced,(unsigned long long)stats.base_triangles,
+           (unsigned long long)stats.selected_triangles,double(e::ecs_stats(world).allocated_bytes)/(1024*1024));
+    double production_ms[samples]{};
+    for(unsigned i=0;i<samples;++i){
+        s::Transform t{}; t.translation.x=float(i)*.1f;
+        check(s::transform_matrix(t,&cg->matrix),"moving camera without diagnostic stats");
+        const double start=now();
+        check(r::lod_update(world,ids,lod,&set,1,server,type,camera,1080),"production LOD selection");
+        production_ms[i]=(now()-start)*1000;
+    }
+    for(unsigned i=1;i<samples;++i)
+        for(unsigned j=i;j&&production_ms[j]<production_ms[j-1];--j){
+            const double tmp=production_ms[j];production_ms[j]=production_ms[j-1];production_ms[j-1]=tmp;
+        }
+    printf("LOD production path (stats disabled): p50 %.3f ms, max %.3f ms\n",
+           production_ms[samples/2],production_ms[samples-1]);
+    for(unsigned rotated=0;rotated<2;++rotated) {
+        check(e::ecs_query_begin(world,{&lod,1},{},&query)==e::ECS_OK,"reference query");
+        n=0;
+        if(rotated)
+            while(e::ecs_query_next(&query,&rows)==e::ECS_OK){
+                size_t stride{};
+                auto *transforms=static_cast<s::GlobalTransform *>(e::ecs_batch_column(&rows,scene.global,&stride));
+                check(transforms&&stride==sizeof(s::GlobalTransform),"rotated matrix column");
+                for(uint32_t i=0;i<rows.count;++i,++n){
+                    s::Transform t{};
+                    t.translation={float(n%500)-250,float(n%13)-6,-float(n/500)*2-12};
+                    const float angle=float(n%97)*.031f;
+                    t.rotation={0,sinf(angle),0,cosf(angle)};
+                    t.scale={.5f+.1f*float(n%7),.8f+.1f*float(n%9),1+.1f*float(n%5)};
+                    check(s::transform_matrix(t,&transforms[i].matrix),"rotated nonuniform transform");
+                }
+            }
+        constexpr float compare_height=1024;
+        const float camera_x=float(samples-1)*.1f;
+        r::Matrix4 vp{};
+        check(r::camera3d_matrix(&vp,{{camera_x,0,0},{camera_x,0,-1},{0,1,0},
+                                      c.vertical_fov,c.aspect,c.near_plane,c.far_plane}),"reference camera VP");
+        check(r::lod_update(world,ids,lod,&set,1,server,type,camera,compare_height,&stats),
+              "reference selection");
+        check(e::ecs_query_begin(world,{&lod,1},{},&query)==e::ECS_OK,"compare batch query");
+        n=0;
+        while(e::ecs_query_next(&query,&rows)==e::ECS_OK) {
+            size_t ms{},gs{};
+            const auto *selected=static_cast<const r::MeshRenderer *>(e::ecs_batch_column(&rows,ids.mesh,&ms));
+            const auto *transforms=static_cast<const s::GlobalTransform *>(e::ecs_batch_column(&rows,scene.global,&gs));
+            check(selected&&transforms&&ms==sizeof(r::MeshRenderer)&&gs==sizeof(s::GlobalTransform),
+                  "reference columns");
+            for(uint32_t i=0;i<rows.count;++i,++n){
+                double pixels{};
+                check(r::lod_projected_pixels(vp,transforms[i].matrix,set.bounds,compare_height*c.aspect,
+                                               compare_height,c.near_plane,&pixels),"exact reference size");
+                unsigned chosen=0; while(chosen+1<set.count&&pixels<levels[chosen].min_pixels) ++chosen;
+                const auto expected=levels[chosen].mesh,actual=selected[i].mesh;
+                check(actual.owner==expected.owner&&actual.slot==expected.slot&&actual.generation==expected.generation,
+                      "selected level matches exact projection");
+            }
+        }
+        check(n==count,"all reference rows checked");
+    }
+    puts("LOD 200k reference comparisons (including yaw and nonuniform scaling): exact selection match.");
+    e::ecs_destroy(world);
+    a::asset_server_destroy(server);
+}

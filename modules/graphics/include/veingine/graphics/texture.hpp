@@ -27,10 +27,15 @@ struct Texture {
 // Requires a current owner context. Input must point to at least width*height
 // tightly packed bytes (R8) or 4*width*height bytes (RGBA8/sRGB8-alpha8), or null to allocate
 // with nearest/linear only. Trilinear generates GPU mipmaps from the uploaded pixels.
-// Preserves the current unit's texture binding and unpack state. Pending caller GL
+// A positive alpha_cutoff (trilinear only) preserves approximate texel coverage
+// at that cutoff on lower mip levels. RGB and level zero are unchanged, and
+// fully opaque/transparent texels in generated levels stay so. Binary cutoff
+// ties/coarse mip resolution and bilinear/trilinear sampling prevent exact
+// screen coverage guarantees; do not use for ordinary blended transparency.
+// Preserves the current unit's texture binding and pack/unpack state. Pending caller GL
 // errors fail the operation before state changes, with a separate diagnostic.
 bool texture_create(Texture *, int width, int height, TextureFormat, TextureFilter, const void *bytes,
-                    RenderError *);
+                    RenderError *, float alpha_cutoff = 0);
 void texture_destroy(Texture *);
 
 } // namespace veingine::graphics

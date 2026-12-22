@@ -469,6 +469,7 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
             return false;
         ++r->stats.draw_calls;
         r->stats.submitted += end - i;
+        r->stats.triangles += detail::mesh_triangle_count(*m.mesh) * (end - i);
         i = end;
     }
     return true;

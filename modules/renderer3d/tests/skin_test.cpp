@@ -8,6 +8,8 @@
 #include "veingine/platform/window.hpp"
 #include "veingine/renderer3d/asset.hpp"
 #include "veingine/renderer3d/system.hpp"
+#include "veingine/renderer3d/lod.hpp"
+#include "veingine/renderer3d/shadow.hpp"
 #include "veingine/scene/hierarchy.hpp"
 #include <GL/glew.h>
 #include <stdio.h>
@@ -127,31 +129,58 @@ int main() {
     check(a::skinned_mesh_asset_encode(mesh_wire, sizeof(mesh_wire), vertices, 3, indices, 3, 2),
           "mesh encode");
     const auto mh = request(server, mesh_type, "test.skmesh", mesh_wire, sizeof(mesh_wire));
+    const uint32_t high_indices[]{0,1,2,0,1,2};
+    uint8_t high_wire[20 + sizeof(vertices) + sizeof(high_indices)]{};
+    check(a::skinned_mesh_asset_encode(high_wire, sizeof(high_wire), vertices, 3,
+                                      high_indices, 6, 2), "second level encode");
+    const auto high = request(server, mesh_type, "high.skmesh", high_wire, sizeof(high_wire));
+    const r::MeshLodLevel levels[]{{high,100},{mh,0}};
+    const r::MeshLodSet lod_set{levels,2,{{-1,-.3f,-.1f},{1,.3f,.1f}}};
+    check(r::lod_validate(server,mesh_type,lod_set), "same rig-layout LOD set");
+    const r::MeshLodLevel bad_levels[]{{high,0},{mh,0}}, growing_levels[]{{mh,100},{high,0}};
+    check(!r::lod_validate(server,mesh_type,{bad_levels,2,lod_set.bounds}) &&
+          !r::lod_validate(server,mesh_type,{levels,1,lod_set.bounds}) &&
+          !r::lod_validate(server,mesh_type,{growing_levels,2,lod_set.bounds}) &&
+          !r::lod_validate(server,palette_type,lod_set), "reject malformed levels/type");
+
     check(!r::skin_palette_asset(server, mh), "wrong resource type");
     auto *world = e::ecs_create({16, 16, 16});
     s::SceneComponents scene{};
     r::RenderComponents ids{};
+    e::EcsComponent lod{};
     auto *hierarchy = s::hierarchy_create(16);
     auto *scratch = r::render_create(16, server, mesh_type, texture_type, {}, 3);
     check(world && hierarchy && scratch && s::scene_register(world, &scene) == e::ECS_OK &&
-              r::render_register(world, scene, &ids) == e::ECS_OK,
+              r::render_register(world, scene, &ids) == e::ECS_OK &&
+              r::lod_register(world,ids,&lod)==e::ECS_OK,
           "systems");
     r::Camera3D camera{1, 1, .1f, 20};
     r::DirectionalLight light{{1, 1, 1}, {0, 0, 0}};
     auto eye = spawn(world, scene, ids.camera, &camera, {0, 0, 3});
     auto sun = spawn(world, scene, ids.light, &light, {});
     r::MeshRenderer mesh{};
-    mesh.mesh = mh;
+    mesh.mesh = high;
     const r::SkinRenderer skins[]{{ph, first, second, 0}, {ph, first, second, .5f}, {ph, first, second, 1}};
     for (const auto &skin : skins) {
-        const e::EcsComponent components[]{ids.mesh, ids.skin};
+        const e::EcsComponent components[]{ids.mesh, ids.skin, lod};
         e::EcsEntity actor{};
-        check(e::ecs_spawn(world, {components, 2}, &actor) == e::ECS_OK &&
+        check(e::ecs_spawn(world, {components, 3}, &actor) == e::ECS_OK &&
                   e::ecs_set(world, actor, ids.mesh, &mesh) == e::ECS_OK &&
                   e::ecs_set(world, actor, ids.skin, &skin) == e::ECS_OK,
               "skinned actor");
     }
     check(s::hierarchy_update(hierarchy, world, scene) == s::HIERARCHY_OK, "hierarchy update");
+    r::LodStats lod_stats{};
+    check(r::lod_update(world,ids,lod,&lod_set,1,server,mesh_type,eye,64,&lod_stats) &&
+          lod_stats.entities==3 && lod_stats.reduced==3 && lod_stats.changed==3 &&
+          lod_stats.base_triangles==6 && lod_stats.selected_triangles==3,
+          "actual ECS mesh selection and triangle counts");
+    check(r::lod_update(world,ids,lod,&lod_set,1,server,mesh_type,eye,64,&lod_stats) &&
+          lod_stats.changed==0, "stable LOD only changes mesh when needed");
+    auto *shadow=r::shadow_create(16,32,server,mesh_type,texture_type,&error,{},3);
+    const r::ShadowView sv{{0,0,0},5,5,5,.001f,true};
+    check(shadow && r::shadow_draw(shadow,world,ids,sun,sv,&error) &&
+          r::shadow_stats(shadow).triangles==3,"shadow uses selected low mesh");
     r::LitProgram lit{};
     g::RenderTarget target{};
     check(r::lit_program_create(&lit, &error) &&
@@ -161,12 +190,26 @@ int main() {
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     check(r::render_draw(scratch, world, ids, eye, sun, lit, nullptr, &error), "draw skinned batch");
-    check(r::render_stats(scratch).draw_calls == 1 && r::render_stats(scratch).submitted == 3,
+    check(r::render_stats(scratch).draw_calls == 1 && r::render_stats(scratch).submitted == 3 && r::render_stats(scratch).triangles == 3,
           "one draw, 3 independent samples");
     pixel(20, 31, true);
     pixel(32, 31, true);
     pixel(44, 31, true);
     pixel(8, 31, false);
+    auto *camera_transform=static_cast<s::Transform *>(e::ecs_get(world,eye,scene.local));
+    check(camera_transform!=nullptr,"camera transform");
+    camera_transform->translation.z=1;
+    check(s::hierarchy_update(hierarchy,world,scene)==s::HIERARCHY_OK &&
+          r::lod_update(world,ids,lod,&lod_set,1,server,mesh_type,eye,64,&lod_stats) &&
+          lod_stats.reduced==0 && lod_stats.changed==3 && lod_stats.selected_triangles==6,
+          "near camera restores finest detail");
+    check(r::shadow_draw(shadow,world,ids,sun,sv,&error) &&
+          r::shadow_stats(shadow).triangles==6,"shadow also uses high mesh");
+    g::target_bind(&target);
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    check(r::render_draw(scratch,world,ids,eye,sun,lit,nullptr,&error) &&
+          r::render_stats(scratch).triangles==6,"color pass uses same high mesh");
+    r::shadow_destroy(shadow);
     g::target_destroy(&target);
     r::lit_program_destroy(&lit);
     r::render_destroy(scratch);

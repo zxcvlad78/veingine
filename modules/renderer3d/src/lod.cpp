@@ -1,0 +1,228 @@
+#include "veingine/renderer3d/lod.hpp"
+#include "render_validation.hpp"
+#include "veingine/ecs/component.hpp"
+#include "veingine/ecs/query.hpp"
+#include "veingine/renderer3d/asset.hpp"
+#include <float.h>
+#include <math.h>
+
+namespace veingine::renderer3d {
+namespace {
+bool valid_bounds(const Bounds3D &b) {
+    for (unsigned i = 0; i < 3; ++i)
+        if (!isfinite(b.min[i]) || !isfinite(b.max[i]) || b.min[i] > b.max[i])
+            return false;
+    return true;
+}
+bool contains(const Bounds3D &outer, const Bounds3D &inner) {
+    if (!valid_bounds(inner))
+        return false;
+    for (unsigned i = 0; i < 3; ++i)
+        if (inner.min[i] < outer.min[i] || inner.max[i] > outer.max[i])
+            return false;
+    return true;
+}
+bool same(assets::AssetHandle a, assets::AssetHandle b) {
+    return a.owner == b.owner && a.slot == b.slot && a.generation == b.generation;
+}
+const Mesh3D *mesh(const assets::AssetServer *server, assets::AssetTypeId type,
+                   assets::AssetHandle h) {
+    return static_cast<const Mesh3D *>(assets::asset_get(server, h, type));
+}
+bool valid_mesh(const Mesh3D &m) {
+    return m.vao && m.layout_valid && m.frames && m.vertex_count > 0 && m.index_count >= 0;
+}
+bool validate_set(const assets::AssetServer *server, assets::AssetTypeId type, const MeshLodSet &set) {
+    if (!set.levels || !set.count || size_t(set.count) > size_t(PTRDIFF_MAX) / sizeof(MeshLodLevel) ||
+        !valid_bounds(set.bounds))
+        return false;
+    const Mesh3D *base{};
+    uint64_t previous_triangles = UINT64_MAX;
+    for (uint32_t i = 0; i < set.count; ++i) {
+        const auto &level = set.levels[i];
+        if (!isfinite(level.min_pixels) || level.min_pixels < 0 ||
+            (i && level.min_pixels >= set.levels[i-1].min_pixels) ||
+            (i + 1 == set.count ? level.min_pixels != 0 : level.min_pixels <= 0))
+            return false;
+        const auto *m = mesh(server, type, level.mesh);
+        if (!m || !valid_mesh(*m) ||
+            (!m->joint_count && (!m->has_bounds || !contains(set.bounds, m->bounds))))
+            return false;
+        const auto triangles = detail::mesh_triangle_count(*m);
+        if (!triangles || triangles > previous_triangles)
+            return false;
+        previous_triangles = triangles;
+        if (!base)
+            base = m;
+        else if (m->joint_count != base->joint_count || m->frames != base->frames ||
+                 m->textured != base->textured)
+            return false;
+    }
+    return true;
+}
+// One local-to-clip origin at the minimum corner and three increment vectors
+// for the other seven corners. Only X, Y and W are needed; Z clipping is not
+// involved in the sizing metric. Accumulate binary32 products in binary64.
+bool projected_pixels(const Matrix4 &vp, const scene::Matrix4 &m, const Bounds3D &b, double width,
+                      double height, double near, double *out) {
+    if (!scene::matrix_affine(m))
+        return false;
+    double origin[3]{}, delta[3][3]{};
+    const unsigned rows[]{0, 1, 3};
+    for (unsigned i = 0; i < 3; ++i) {
+        const unsigned r = rows[i];
+        origin[i] = vp.values[12+r];
+        for (unsigned k = 0; k < 3; ++k)
+            origin[i] += double(vp.values[4*k+r]) * m.values[12+k];
+        for (unsigned a = 0; a < 3; ++a) {
+            double coefficient = 0;
+            for (unsigned k = 0; k < 3; ++k)
+                coefficient += double(vp.values[4*k+r]) * m.values[4*a+k];
+            origin[i] += coefficient * b.min[a];
+            delta[i][a] = coefficient * (double(b.max[a]) - b.min[a]);
+        }
+    }
+    double xmin = INFINITY, ymin = INFINITY, xmax = -INFINITY, ymax = -INFINITY;
+    for (unsigned corner = 0; corner < 8; ++corner) {
+        double x = origin[0], y = origin[1], w = origin[2];
+        for (unsigned axis = 0; axis < 3; ++axis)
+            if (corner & (1u << axis)) {
+                x += delta[0][axis];
+                y += delta[1][axis];
+                w += delta[2][axis];
+            }
+        if (w <= near) {
+            *out = INFINITY;
+            return true;
+        }
+        const double inv = 1 / w;
+        x *= inv; y *= inv;
+        if (x < xmin) xmin = x;
+        if (x > xmax) xmax = x;
+        if (y < ymin) ymin = y;
+        if (y > ymax) ymax = y;
+    }
+    const double pixels = fmax((xmax - xmin) * width * .5, (ymax - ymin) * height * .5);
+    if (!isfinite(pixels))
+        return false;
+    *out = pixels;
+    return true;
+}
+uint32_t select(const MeshLodSet &set, double pixels) {
+    // At least the final, zero-threshold level must match.
+    uint32_t first = 0, last = set.count - 1;
+    while (first < last) {
+        const uint32_t mid = first + (last - first) / 2;
+        if (pixels >= set.levels[mid].min_pixels)
+            last = mid;
+        else
+            first = mid + 1;
+    }
+    return first;
+}
+Vec3 vec(scene::Vec3 p) { return {p.x, p.y, p.z}; }
+} // namespace
+ecs::EcsStatus lod_register(ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsComponent *id) {
+    if (!w || !id || !detail::render_components_valid(w, ids))
+        return ecs::ECS_INVALID;
+    ecs::EcsComponent result{};
+    auto status = ecs::ecs_register(w, {sizeof(MeshLod), alignof(MeshLod), ecs::ECS_ARCHETYPE}, &result);
+    if (status != ecs::ECS_OK)
+        return status;
+    const MeshRenderer renderer{};
+    status = ecs::ecs_require(w, result, ids.mesh, &renderer);
+    if (status == ecs::ECS_OK)
+        *id = result;
+    return status;
+}
+bool lod_validate(const assets::AssetServer *server, assets::AssetTypeId type, const MeshLodSet &set) {
+    return assets::asset_type_matches(server, type, mesh_asset_type_tag()) && validate_set(server, type, set);
+}
+bool lod_projected_pixels(const Matrix4 &vp, const scene::Matrix4 &m, const Bounds3D &b,
+                          float width, float height, float near, double *out) {
+    if (!out || !valid_bounds(b) || !isfinite(width) || !isfinite(height) || !isfinite(near) ||
+        width <= 0 || height <= 0 || near <= 0)
+        return false;
+    for (float v : vp.values)
+        if (!isfinite(v))
+            return false;
+    // Orthographic matrices have constant W and are not supported here.
+    if (!vp.values[3] && !vp.values[7] && !vp.values[11])
+        return false;
+    return projected_pixels(vp, m, b, width, height, near, out);
+}
+bool lod_update(ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsComponent lod,
+                const MeshLodSet *sets, uint32_t set_count, const assets::AssetServer *server,
+                assets::AssetTypeId type, ecs::EcsEntity camera, float height, LodStats *stats) {
+    if (!w || !detail::render_components_valid(w, ids) ||
+        !ecs::ecs_component_matches(w, lod, {sizeof(MeshLod), alignof(MeshLod), ecs::ECS_ARCHETYPE}) ||
+        !assets::asset_type_matches(server, type, mesh_asset_type_tag()) ||
+        (set_count && !sets) || size_t(set_count) > size_t(PTRDIFF_MAX) / sizeof(MeshLodSet) ||
+        !isfinite(height) || height <= 0)
+        return false;
+    const ecs::EcsComponent existing[]{ids.scene.local, ids.scene.global, ids.scene.parent,
+        ids.scene.visibility, ids.camera, ids.mesh, ids.light, ids.skin};
+    for (const auto id : existing)
+        if (lod == id)
+            return false;
+    const auto *c = static_cast<const Camera3D *>(ecs::ecs_get_const(w, camera, ids.camera));
+    const auto *cg = static_cast<const scene::GlobalTransform *>(ecs::ecs_get_const(w, camera, ids.scene.global));
+    if (!c || !cg || !scene::matrix_affine(cg->matrix))
+        return false;
+    const View3D view{vec(scene::transform_point(cg->matrix, {})),
+                      vec(scene::transform_point(cg->matrix, {0, 0, -1})),
+                      vec(scene::transform_vector(cg->matrix, {0, 1, 0})),
+                      c->vertical_fov, c->aspect, c->near_plane, c->far_plane};
+    Matrix4 vp{};
+    const double width = double(height) * c->aspect;
+    if (!camera3d_matrix(&vp, view) || !isfinite(width) || width <= 0)
+        return false;
+    for (uint32_t i = 0; i < set_count; ++i)
+        if (!validate_set(server, type, sets[i]))
+            return false;
+    ecs::EcsQuery query{};
+    if (ecs::ecs_query_begin(w, {&lod, 1}, {}, &query) != ecs::ECS_OK)
+        return false;
+    LodStats result{};
+    ecs::EcsBatch rows{};
+    ecs::EcsStatus status{};
+    while ((status = ecs::ecs_query_next(&query, &rows)) == ecs::ECS_OK) {
+        size_t ls{}, ms{}, gs{};
+        const auto *links = static_cast<const MeshLod *>(ecs::ecs_batch_column(&rows, lod, &ls));
+        auto *renderers = static_cast<MeshRenderer *>(ecs::ecs_batch_column(&rows, ids.mesh, &ms));
+        const auto *transforms = static_cast<const scene::GlobalTransform *>(
+            ecs::ecs_batch_column(&rows, ids.scene.global, &gs));
+        if (!links || !renderers || !transforms || ls != sizeof(MeshLod) || ms != sizeof(MeshRenderer) ||
+            gs != sizeof(scene::GlobalTransform))
+            return false;
+        for (uint32_t i = 0; i < rows.count; ++i) {
+            if (links[i].set >= set_count)
+                return false;
+            const auto &set = sets[links[i].set];
+            double pixels{};
+            if (!projected_pixels(vp, transforms[i].matrix, set.bounds, width, height, c->near_plane, &pixels))
+                return false;
+            const uint32_t level = select(set, pixels);
+            auto &renderer = renderers[i];
+            const auto h = set.levels[level].mesh;
+            const bool changed = !same(renderer.mesh, h);
+            if (stats) {
+                ++result.entities;
+                result.reduced += level != 0;
+                result.changed += changed;
+                result.base_triangles += detail::mesh_triangle_count(*mesh(server, type, set.levels[0].mesh));
+                result.selected_triangles += detail::mesh_triangle_count(*mesh(server, type, h));
+            }
+            if (changed)
+                renderer.mesh = h;
+            renderer.has_bounds = true;
+            renderer.bounds = set.bounds;
+        }
+    }
+    if (status != ecs::ECS_END)
+        return false;
+    if (stats)
+        *stats = result;
+    return true;
+}
+} // namespace veingine::renderer3d

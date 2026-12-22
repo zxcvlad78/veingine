@@ -6,6 +6,7 @@ struct RenderScratch;
 struct RenderStats {
     uint32_t submitted, culled, unavailable, draw_calls;
     size_t allocated_bytes;
+    uint64_t triangles{}; // actual submitted triangle primitives, including instances
 };
 // texture_type is the legacy albedo type. PBR dependencies use their actual
 // registered native texture payload tags (sRGB/linear/mask types may differ).

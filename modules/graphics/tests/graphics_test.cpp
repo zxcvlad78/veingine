@@ -199,6 +199,143 @@ static int mip_texture_test(veingine::graphics::RenderError &error) {
     return 0;
 }
 
+static int mip_coverage_test(veingine::graphics::RenderError &error) {
+    using namespace veingine::graphics;
+    namespace a = veingine::assets;
+    constexpr int width = 8, height = 8, channels = 4;
+    constexpr float cutoff = .75f;
+    // 2 fully opaque blocks, 6 half covered, 6 quarter covered, 2 empty.
+    // 26/64 base coverage -> 6.5/16 target coverage at mip 1. GPU ordinary
+    // averaging yields 2 blocks passing the cutoff; reweight yields 8.
+    uint8_t bytes[width * height * channels]{};
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) {
+            const int block = (y / 2) * (width / 2) + x / 2;
+            const int opaque = block < 2 ? 4 : block < 8 ? 2 : block < 14 ? 1 : 0;
+            auto *p = bytes + (y * width + x) * channels;
+            p[0] = uint8_t(21 * x + 17 * y); p[1] = uint8_t(13 * x + 31 * y); p[2] = uint8_t(8 * x + 19 * y);
+            p[3] = ((y % 2) * 2 + x % 2) < opaque ? 255 : 0;
+        }
+    Texture rejected{};
+    CHECK(!texture_create(&rejected, width, height, TextureFormat::rgba8, TextureFilter::linear,
+                          bytes, &error, cutoff));
+    CHECK(!texture_create(&rejected, width, height, TextureFormat::rgba8, TextureFilter::trilinear,
+                          bytes, &error, 1.1f));
+    CHECK(!rejected.id);
+
+    auto *server = a::asset_server_create({nullptr, 8, 1, 8, 1, 128, 4096, 32768, 256});
+    CHECK(server);
+    TextureAssetSettings settings{TextureFormat::srgb8_alpha8, TextureFilter::trilinear, 0, true};
+    a::AssetTypeId type{};
+    CHECK(a::asset_register(server, texture_asset_loader(&settings), &type) == a::ASSET_OK);
+    uint8_t native[8 + sizeof(bytes)]{width, 0, 0, 0, height, 0, 0, 0};
+    memcpy(native + 8, bytes, sizeof(bytes));
+    a::AssetHandle plain{}, corrected{}, duplicate{}, malformed{}, nonfinite{};
+    const uint64_t variant = texture_alpha_cutoff_variant(cutoff);
+    CHECK(variant && texture_alpha_cutoff_variant(0) == 0);
+    CHECK(a::asset_request_memory(server, type, "masked", 0, native, sizeof(native), &plain) == a::ASSET_OK);
+    CHECK(a::asset_request_memory(server, type, "masked", variant, native, sizeof(native), &corrected) == a::ASSET_OK);
+    CHECK(a::asset_request_memory(server, type, "masked", variant, native, sizeof(native), &duplicate) == a::ASSET_OK);
+    CHECK(corrected.slot != plain.slot && duplicate.slot == corrected.slot &&
+          duplicate.generation == corrected.generation);
+    CHECK(a::asset_request_memory(server, type, "masked", UINT64_C(1) << 32, native, sizeof(native),
+                                  &malformed) == a::ASSET_OK);
+    CHECK(a::asset_request_memory(server, type, "masked", UINT64_C(0x7fc00000), native, sizeof(native),
+                                  &nonfinite) == a::ASSET_OK);
+
+    // Pack/unpack/PBO state must survive the optional readback/upload path.
+    GLuint buffers[2]{};
+    glGenBuffers(2, buffers);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, buffers[0]);
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, buffers[1]);
+    glPixelStorei(GL_PACK_ALIGNMENT, 8); glPixelStorei(GL_PACK_ROW_LENGTH, 19);
+    glPixelStorei(GL_PACK_SKIP_ROWS, 2); glPixelStorei(GL_PACK_SKIP_PIXELS, 1);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 8); glPixelStorei(GL_UNPACK_ROW_LENGTH, 17);
+    glPixelStorei(GL_UNPACK_SKIP_ROWS, 3); glPixelStorei(GL_UNPACK_SKIP_PIXELS, 2);
+    GLint original = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &original);
+    const auto end = SDL_GetTicks() + 2000;
+    while (a::asset_stats(server).pending && SDL_GetTicks() < end) {
+        a::asset_pump(server, 4);
+        SDL_Delay(1);
+    }
+    CHECK(!a::asset_stats(server).pending);
+    a::AssetInfo info{};
+    const a::AssetHandle failed_handles[]{malformed, nonfinite};
+    for (auto bad : failed_handles) {
+        CHECK(a::asset_info(server, bad, &info) == a::ASSET_OK && info.state == a::ASSET_FAILED &&
+              info.error.status == a::ASSET_DECODE);
+    }
+    const auto *regular = static_cast<const Texture *>(a::asset_get(server, plain, type));
+    const auto *masked = static_cast<const Texture *>(a::asset_get(server, corrected, type));
+    CHECK(regular && masked && regular->id != masked->id);
+    GLint param = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &param); CHECK(param == original);
+    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &param); CHECK(param == GLint(buffers[0]));
+    glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &param); CHECK(param == GLint(buffers[1]));
+    glGetIntegerv(GL_PACK_ALIGNMENT, &param); CHECK(param == 8);
+    glGetIntegerv(GL_PACK_ROW_LENGTH, &param); CHECK(param == 19);
+    glGetIntegerv(GL_PACK_SKIP_ROWS, &param); CHECK(param == 2);
+    glGetIntegerv(GL_PACK_SKIP_PIXELS, &param); CHECK(param == 1);
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &param); CHECK(param == 8);
+    glGetIntegerv(GL_UNPACK_ROW_LENGTH, &param); CHECK(param == 17);
+    glGetIntegerv(GL_UNPACK_SKIP_ROWS, &param); CHECK(param == 3);
+    glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &param); CHECK(param == 2);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0); glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+    glDeleteBuffers(2, buffers);
+    glPixelStorei(GL_PACK_ALIGNMENT, 4); glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+    glPixelStorei(GL_PACK_SKIP_ROWS, 0); glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4); glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    glPixelStorei(GL_UNPACK_SKIP_ROWS, 0); glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+
+    uint8_t regular_pixels[sizeof(bytes)]{}, masked_pixels[sizeof(bytes)]{};
+    for (int level = 0, w = width, h = height;; ++level, w /= 2, h /= 2) {
+        glBindTexture(GL_TEXTURE_2D, regular->id);
+        glGetTexImage(GL_TEXTURE_2D, level, GL_RGBA, GL_UNSIGNED_BYTE, regular_pixels);
+        glBindTexture(GL_TEXTURE_2D, masked->id);
+        glGetTexImage(GL_TEXTURE_2D, level, GL_RGBA, GL_UNSIGNED_BYTE, masked_pixels);
+        unsigned regular_covered = 0, masked_covered = 0;
+        for (int i = 0; i < w * h; ++i) {
+            const uint8_t *r = regular_pixels + i * channels, *m = masked_pixels + i * channels;
+            CHECK(memcmp(r, m, 3) == 0);
+            if (r[3] == 0 || r[3] == 255) CHECK(r[3] == m[3]);
+            regular_covered += r[3] >= cutoff * 255;
+            masked_covered += m[3] >= cutoff * 255;
+        }
+        if (level == 0) CHECK(memcmp(masked_pixels, bytes, sizeof(bytes)) == 0 &&
+                              regular_covered == 26 && masked_covered == 26);
+        if (level == 1) CHECK(regular_covered == 2 && masked_covered == 8);
+        if (w == 1 && h == 1) break;
+    }
+
+    // Same coverage policy for a texture array, with independent layer ratios.
+    uint8_t layered[2 * sizeof(bytes)]{};
+    memcpy(layered, bytes, sizeof(bytes));
+    memcpy(layered + sizeof(bytes), bytes, sizeof(bytes));
+    for (unsigned i = sizeof(bytes) + 3; i < sizeof(layered); i += channels) layered[i] = 128;
+    TextureArray array{};
+    glPixelStorei(GL_PACK_IMAGE_HEIGHT, 9); glPixelStorei(GL_PACK_SKIP_IMAGES, 2);
+    CHECK(texture_array_create(&array, width, height, 2, TextureFormat::srgb8_alpha8, TextureFilter::trilinear,
+                               layered, sizeof(layered), &error, cutoff));
+    glGetIntegerv(GL_PACK_IMAGE_HEIGHT, &param); CHECK(param == 9);
+    glGetIntegerv(GL_PACK_SKIP_IMAGES, &param); CHECK(param == 2);
+    glPixelStorei(GL_PACK_IMAGE_HEIGHT, 0); glPixelStorei(GL_PACK_SKIP_IMAGES, 0);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, array.id);
+    glGetTexImage(GL_TEXTURE_2D_ARRAY, 1, GL_RGBA, GL_UNSIGNED_BYTE, layered);
+    constexpr int mip_count = (width / 2) * (height / 2);
+    glBindTexture(GL_TEXTURE_2D, masked->id);
+    glGetTexImage(GL_TEXTURE_2D, 1, GL_RGBA, GL_UNSIGNED_BYTE, masked_pixels);
+    CHECK(memcmp(layered, masked_pixels, mip_count * channels) == 0);
+    for (int i = 0; i < mip_count; ++i) CHECK(layered[(mip_count + i) * channels + 3] == 128);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+    texture_array_destroy(&array);
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(original));
+    a::asset_server_destroy(server);
+    CHECK(glGetError() == GL_NO_ERROR);
+    puts("GPU alpha mip coverage: 26/64 base, 2/16 ordinary vs 8/16 corrected; RGB unchanged, independent array layers");
+    return 0;
+}
+
 static int array_texture_test(veingine::graphics::RenderTarget &target,
                               veingine::graphics::RenderError &error) {
     using namespace veingine::graphics;
@@ -561,6 +698,7 @@ int main() {
     CHECK(fifo_rejected);
     CHECK(srgb_texture_test(target, error) == 0);
     CHECK(mip_texture_test(error) == 0);
+    CHECK(mip_coverage_test(error) == 0);
     CHECK(array_texture_test(target,error) == 0);
     CHECK(hdr_target_test(target, third, error) == 0);
     target_destroy(&other);

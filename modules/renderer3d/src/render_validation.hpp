@@ -3,6 +3,10 @@
 #include "veingine/renderer3d/components.hpp"
 
 namespace veingine::renderer3d::detail {
+inline uint64_t mesh_triangle_count(const Mesh3D &m) {
+    const int count = m.index_count > 0 ? m.index_count : m.vertex_count;
+    return count > 0 ? uint64_t(count) / 3 : 0;
+}
 bool render_components_valid(const ecs::EcsWorld *, const RenderComponents &);
 bool resolve_skin(const assets::AssetServer *, const Mesh3D &, const SkinRenderer &, const SkinPalette **,
                   uint32_t *texel_a, uint32_t *texel_b, bool *unavailable);

@@ -10,8 +10,10 @@ struct TextureArray {
 };
 // Requires exactly width*height*layers*channels bytes. Trilinear generates
 // mipmaps independently for each layer; spatial S/T wrap is GL_REPEAT.
-// Preserves array binding and unpack state.
+// A positive alpha_cutoff applies the texture_create coverage policy to each
+// layer independently. Preserves array binding and pack/unpack state.
 bool texture_array_create(TextureArray *, int width, int height, int layers, TextureFormat,
-                          TextureFilter, const void *bytes, size_t byte_count, RenderError *);
+                          TextureFilter, const void *bytes, size_t byte_count, RenderError *,
+                          float alpha_cutoff = 0);
 void texture_array_destroy(TextureArray *);
 } // namespace veingine::graphics
