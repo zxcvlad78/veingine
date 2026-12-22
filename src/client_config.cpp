@@ -186,6 +186,8 @@ ClientConfig read_client_config(FILE *f) {
     c.smoke_frames = integer(f, 1, 10000);
     expect(f, "benchmark_warmup");
     c.benchmark_warmup = integer(f, 0, 1000);
+    expect(f, "audio_profile");
+    name(f, c.audio_profile, sizeof(c.audio_profile));
     char extra[256];
     if (token(f, extra))
         fail("unexpected profile entry %s", extra);

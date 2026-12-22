@@ -1,6 +1,8 @@
 #include "view.hpp"
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/type_ptr.hpp>
 #include <math.h>
+#include <veingine/camera3d.hpp>
 namespace rts::client {
 using glm::mat4;
 using glm::vec2;
@@ -15,10 +17,15 @@ vec3 camera_viewpoint(const Camera &c) {
     return c.center + vec3{0, c.zoom * c.settings.height, c.zoom * c.settings.depth};
 }
 mat4 camera_matrix(const Camera &c, int w, int h) {
-    const float aspect = static_cast<float>(w) / static_cast<float>(h);
-    return glm::perspective(glm::radians(c.settings.fov), aspect, c.settings.near_plane,
-                            c.settings.far_plane) *
-           glm::lookAt(camera_viewpoint(c), c.center, vec3{0, 1, 0});
+    const auto eye = camera_viewpoint(c);
+    const veingine::Camera3D camera{
+        {eye.x, eye.y, eye.z},        {c.center.x, c.center.y, c.center.z},          {0, 1, 0},
+        glm::radians(c.settings.fov), static_cast<float>(w) / static_cast<float>(h), c.settings.near_plane,
+        c.settings.far_plane};
+    veingine::Matrix4 result{};
+    if (!veingine::camera3d_matrix(&result, camera))
+        fail("invalid camera");
+    return glm::make_mat4(result.values);
 }
 vec2 project(vec3 p, const mat4 &m, int w, int h) {
     vec4 clip = m * vec4(p, 1);

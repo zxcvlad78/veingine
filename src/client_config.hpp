@@ -45,7 +45,7 @@ struct VisualSettings {
     float animation_phase;
 };
 struct ClientConfig {
-    char map[128], rules[256], window_title[128];
+    char map[128], rules[256], window_title[128], audio_profile[256];
     uint32_t player;
     int width, height, fps;
     bool vsync;

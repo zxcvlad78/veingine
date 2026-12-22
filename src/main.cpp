@@ -1,3 +1,4 @@
+#include "client_audio.hpp"
 #include "hud.hpp"
 #include "mods.hpp"
 #include "platform.hpp"
@@ -17,10 +18,12 @@ struct App {
     Platform platform;
     Renderer *renderer{};
     Hud *hud{};
+    ClientAudio audio{};
     Array<uint32_t> selected;
     Array<double> timings;
 };
 static void cleanup(App &app) {
+    audio_dispose(app.audio);
     destroy_hud(app.hud);
     app.hud = nullptr;
     destroy_renderer(app.renderer);
@@ -102,6 +105,8 @@ static int run(App &app, const char *root, bool smoke, const char *capture, int 
     app.platform = create_platform(cfg, smoke || benchmark > 0);
     app.renderer = create_renderer(root, cfg.map, sim_grid(world), cfg.visual);
     app.hud = create_hud(root);
+    if (!benchmark)
+        audio_init(app.audio, root, cfg.audio_profile, smoke);
     HudState hud_state{};
     const auto &grid = sim_grid(world);
     const auto &units = sim_units(world);
@@ -260,6 +265,7 @@ static int run(App &app, const char *root, bool smoke, const char *capture, int 
                 mouse = {e.button.x, e.button.y};
                 const auto hit = hud_hit(*app.hud, layout, hud_state, rules.skills.size, mouse);
                 if (hit.kind != HudHitKind::outside) {
+                    audio_event(app.audio, SoundEvent::panel);
                     drag = false;
                     switch (hit.kind) {
                     case HudHitKind::map:
@@ -293,6 +299,8 @@ static int run(App &app, const char *root, bool smoke, const char *capture, int 
                     continue;
                 }
                 if (hud_state.armed != SIZE_MAX) {
+                    if (selected.size)
+                        audio_event(app.audio, SoundEvent::order);
                     if (selected.size)
                         sim_cast(world, cfg.player, selected.data[0], hud_state.armed,
                                  pick(terrain, mouse.x, mouse.y, view, w, h));
@@ -340,9 +348,11 @@ static int run(App &app, const char *root, bool smoke, const char *capture, int 
                 }
                 const auto hit =
                     hud_hit(*app.hud, layout, hud_state, rules.skills.size, {e.button.x, e.button.y});
-                if (hit.kind == HudHitKind::outside)
+                if (hit.kind == HudHitKind::outside && selected.size) {
+                    audio_event(app.audio, SoundEvent::order);
                     sim_move(world, cfg.player, selected.data, selected.size,
                              pick(terrain, e.button.x, e.button.y, view, w, h));
+                }
             }
         }
         const bool *keys = SDL_GetKeyboardState(nullptr);
@@ -393,6 +403,12 @@ static int run(App &app, const char *root, bool smoke, const char *capture, int 
                 fail("skill SDL test failed");
             if (!contains(selected, smoke_id) || smoke_unit->cell != destination)
                 fail("input movement smoke failed");
+            for (auto events : app.audio.audible_events)
+                if (!events)
+                    fail("audio input smoke failed");
+            printf("Offline input audio: panel=%u, order=%u nonzero blocks\n",
+                   app.audio.audible_events[static_cast<unsigned>(SoundEvent::panel)],
+                   app.audio.audible_events[static_cast<unsigned>(SoundEvent::order)]);
             finish_render();
             unsigned char sample[4]{};
             sample_pixel(pw / 2, ph - world_ph + world_ph / 2, sample);

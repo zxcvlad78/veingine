@@ -40,3 +40,11 @@ Current tested platform: Arch Linux x86_64, SDL3, OpenGL 3.3, GLEW, LuaJIT.
 - [Script](docs/script.md): restricted default and explicit trusted LuaJIT, native modules and callback handles.
 
 The RTS client uses the engine platform, 2D HUD batch, 3D mesh, shadow targets, program linking and generic Lua VM. See VEINGINE_ROADMAP.md at repository root for outstanding client integration and stabilization criteria. No claim of release readiness before all tests and acceptance criteria pass.
+
+### 3D sample
+
+```sh
+/tmp/veingine-build/modules/renderer3d/veingine_scene3d --instances 1024 --frames 120 --size 512 --capture /tmp/scene.bmp
+```
+
+The sample uses a native perspective camera, indexed textured meshes, a directional material and GPU instancing. It renders to an actual framebuffer and validates non-clear pixels. Timing is submit + GPU completion, **not application FPS**. See repository PROGRESS.md for measured workloads.

@@ -1,0 +1,122 @@
+#include "veingine/camera3d.hpp"
+#include <math.h>
+namespace veingine {
+static Vec3 sub(Vec3 a, Vec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+static float dot(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+static Vec3 cross(Vec3 a, Vec3 b) {
+    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+static bool finite(Vec3 p) { return isfinite(p.x) && isfinite(p.y) && isfinite(p.z); }
+static bool unit(Vec3 *v) {
+    const float l = hypotf(hypotf(v->x, v->y), v->z);
+    if (!(l > 0) || !isfinite(l))
+        return false;
+    v->x /= l;
+    v->y /= l;
+    v->z /= l;
+    return true;
+}
+static bool basis(Vec3 eye, Vec3 target, Vec3 up, Vec3 *f, Vec3 *r, Vec3 *u) {
+    if (!finite(eye) || !finite(target) || !finite(up))
+        return false;
+    *f = sub(target, eye);
+    if (!unit(f))
+        return false;
+    *r = cross(*f, up);
+    if (!unit(r))
+        return false;
+    *u = cross(*r, *f);
+    return true;
+}
+bool view_look_at(Matrix4 *out, Vec3 eye, Vec3 target, Vec3 up) {
+    Vec3 f{}, r{}, u{};
+    if (!out || !basis(eye, target, up, &f, &r, &u))
+        return false;
+    Matrix4 m{{r.x, u.x, -f.x, 0, r.y, u.y, -f.y, 0, r.z, u.z, -f.z, 0, -dot(r, eye), -dot(u, eye),
+               dot(f, eye), 1}};
+    for (float x : m.values)
+        if (!isfinite(x))
+            return false;
+    *out = m;
+    return true;
+}
+static bool perspective_valid(float fov, float aspect, float n, float f) {
+    constexpr float pi = 3.14159265358979323846f;
+    return isfinite(fov) && fov > 0 && fov < pi && isfinite(aspect) && aspect > 0 && isfinite(n) &&
+           isfinite(f) && n > 0 && f > n;
+}
+bool projection_perspective(Matrix4 *out, float fov, float aspect, float n, float f) {
+    if (!out || !perspective_valid(fov, aspect, n, f))
+        return false;
+    const float q = 1 / tanf(fov * .5f);
+    Matrix4 m{{q / aspect, 0, 0, 0, 0, q, 0, 0, 0, 0, (f + n) / (n - f), -1, 0, 0, (2 * f * n) / (n - f), 0}};
+    for (float x : m.values)
+        if (!isfinite(x))
+            return false;
+    *out = m;
+    return true;
+}
+bool projection_orthographic(Matrix4 *out, float l, float r, float b, float t, float n, float f) {
+    if (!out || !isfinite(l) || !isfinite(r) || !isfinite(b) || !isfinite(t) || !isfinite(n) ||
+        !isfinite(f) || !(r > l) || !(t > b) || !(f > n))
+        return false;
+    Matrix4 m{{2 / (r - l), 0, 0, 0, 0, 2 / (t - b), 0, 0, 0, 0, -2 / (f - n), 0, -(r + l) / (r - l),
+               -(t + b) / (t - b), -(f + n) / (f - n), 1}};
+    for (float x : m.values)
+        if (!isfinite(x))
+            return false;
+    *out = m;
+    return true;
+}
+Matrix4 matrix_multiply(const Matrix4 &a, const Matrix4 &b) {
+    Matrix4 m{};
+    for (unsigned col = 0; col < 4; ++col)
+        for (unsigned row = 0; row < 4; ++row) {
+            const float *x = b.values + col * 4;
+            m.values[col * 4 + row] = a.values[row] * x[0] + a.values[4 + row] * x[1] +
+                                      a.values[8 + row] * x[2] + a.values[12 + row] * x[3];
+        }
+    return m;
+}
+bool camera3d_matrix(Matrix4 *out, const Camera3D &c) {
+    Matrix4 view{}, projection{};
+    if (!out || !view_look_at(&view, c.eye, c.target, c.up) ||
+        !projection_perspective(&projection, c.vertical_fov, c.aspect, c.near_plane, c.far_plane))
+        return false;
+    const Matrix4 m = matrix_multiply(projection, view);
+    for (float x : m.values)
+        if (!isfinite(x))
+            return false;
+    *out = m;
+    return true;
+}
+bool project3d(ScreenPoint3D *out, const Matrix4 &m, Vec3 p, float w, float h) {
+    if (!out || !finite(p) || !isfinite(w) || !isfinite(h) || w <= 0 || h <= 0)
+        return false;
+    float clip[4];
+    for (unsigned i = 0; i < 4; ++i)
+        clip[i] = m.values[i] * p.x + m.values[4 + i] * p.y + m.values[8 + i] * p.z + m.values[12 + i];
+    if (!isfinite(clip[3]) || clip[3] <= 0)
+        return false;
+    ScreenPoint3D v{(clip[0] / clip[3] + 1) * w * .5f, (1 - clip[1] / clip[3]) * h * .5f, clip[2] / clip[3]};
+    if (!isfinite(v.x) || !isfinite(v.y) || !isfinite(v.depth))
+        return false;
+    *out = v;
+    return true;
+}
+bool camera3d_ray(Ray3D *out, const Camera3D &c, float x, float y, float w, float h) {
+    if (!out || !isfinite(x) || !isfinite(y) || !isfinite(w) || !isfinite(h) || w <= 0 || h <= 0 ||
+        !perspective_valid(c.vertical_fov, c.aspect, c.near_plane, c.far_plane))
+        return false;
+    Vec3 f{}, r{}, u{};
+    if (!basis(c.eye, c.target, c.up, &f, &r, &u))
+        return false;
+    const float half = tanf(c.vertical_fov * .5f), dx = (2 * x / w - 1) * half * c.aspect,
+                dy = (1 - 2 * y / h) * half;
+    Vec3 direction{f.x + r.x * dx + u.x * dy, f.y + r.y * dx + u.y * dy, f.z + r.z * dx + u.z * dy};
+    if (!unit(&direction))
+        return false;
+    *out = {c.eye, direction};
+    return true;
+}
+} // namespace veingine
