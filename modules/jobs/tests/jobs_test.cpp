@@ -1,0 +1,274 @@
+#include "veingine/jobs.hpp"
+#include <pthread.h>
+#include <sched.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+#include <unistd.h>
+
+using namespace veingine;
+#define CHECK(x)                                                                                             \
+    do {                                                                                                     \
+        if (!(x)) {                                                                                          \
+            fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x);                                          \
+            abort();                                                                                         \
+        }                                                                                                    \
+    } while (false)
+
+struct Counts {
+    unsigned *cells;
+    size_t length;
+};
+static void count_range(void *opaque, size_t begin, size_t end) {
+    auto *counts = static_cast<Counts *>(opaque);
+    CHECK(begin < end && end <= counts->length);
+    for (size_t i = begin; i < end; ++i)
+        __atomic_fetch_add(&counts->cells[i], 1u, __ATOMIC_RELAXED);
+}
+
+static void ranges_test() {
+    JobPool pool{};
+    CHECK(job_pool_open(&pool, {3, 5, 7, 32, 500}).status == job_ok);
+    CHECK(job_worker_count(&pool) == 3);
+    unsigned cells[103]{};
+    Counts counts{cells, 103};
+    JobStats stats{};
+    CHECK(job_parallel_for(&pool, 0, 100, job_parallel, count_range, &counts, &stats).status == job_ok);
+    CHECK(!stats.ranges);
+    CHECK(job_parallel_for(&pool, 8, 100, job_auto, count_range, &counts, &stats).status == job_ok);
+    CHECK(!stats.parallel && stats.caller_ranges == 1 && stats.ranges == 1);
+    CHECK(job_parallel_for(&pool, 103, 1, job_auto, count_range, &counts, &stats).status == job_ok);
+    CHECK(!stats.parallel && stats.worker_ranges == 0);
+    CHECK(job_parallel_for(&pool, 103, 100, job_auto, count_range, &counts, &stats).status == job_ok);
+    CHECK(stats.parallel && stats.ranges == 5 && stats.caller_ranges + stats.worker_ranges == 5);
+    CHECK(job_parallel_for(&pool, 103, UINT64_MAX, job_serial, count_range, &counts, &stats).status ==
+          job_ok);
+    CHECK(!stats.parallel && stats.caller_ranges == 1);
+    CHECK(job_parallel_for(&pool, 13, UINT64_MAX, job_parallel, count_range, &counts, &stats).status ==
+          job_ok);
+    CHECK(!stats.parallel); // fewer than two minimum-size ranges
+    for (size_t i = 0; i < 103; ++i)
+        CHECK(cells[i] == 3u + (i < 8) + (i < 13));
+    for (unsigned repeat = 0; repeat < 100; ++repeat) {
+        CHECK(job_parallel_for(&pool, 103, UINT64_MAX, job_parallel, count_range, &counts, &stats).status ==
+              job_ok);
+        CHECK(stats.parallel && stats.ranges == 5 && stats.caller_ranges + stats.worker_ranges == 5);
+    }
+    for (size_t i = 0; i < 103; ++i)
+        CHECK(cells[i] == 103u + (i < 8) + (i < 13));
+    CHECK(job_pool_open(&pool, {1, 1, 1, 0, 0}).status == job_invalid);
+    CHECK(job_pool_close(&pool).status == job_ok && !pool.state);
+    CHECK(job_pool_close(&pool).status == job_ok);
+    CHECK(job_pool_open(&pool, {0, 8, 1, 0, 0}).status == job_ok);
+    CHECK(job_worker_count(&pool) == 0);
+    CHECK(job_parallel_for(&pool, 103, 1, job_parallel, count_range, &counts, &stats).status == job_ok);
+    CHECK(!stats.parallel && stats.caller_ranges == 1 && !stats.worker_ranges);
+    CHECK(job_pool_close(&pool).status == job_ok);
+    CHECK(job_pool_open(&pool, {0, 0, 1, 0, 0}).status == job_invalid);
+    CHECK(job_pool_open(&pool, {0, 1, 0, 0, 0}).status == job_invalid);
+    CHECK(job_pool_open(&pool, {0, SIZE_MAX, 1, 0, 0}).status == job_invalid);
+}
+
+struct Nested {
+    JobPool *pool;
+    unsigned cells[41];
+    unsigned nested_calls;
+};
+static void nested_outer(void *opaque, size_t begin, size_t end) {
+    auto *data = static_cast<Nested *>(opaque);
+    Counts counts{data->cells + begin, end - begin};
+    JobStats stats{};
+    CHECK(job_parallel_for(data->pool, end - begin, 100, job_parallel, count_range, &counts, &stats).status ==
+          job_ok);
+    CHECK(!stats.parallel && stats.ranges == 1 && stats.caller_ranges == 1);
+    __atomic_fetch_add(&data->nested_calls, 1u, __ATOMIC_RELAXED);
+}
+
+static void nested_test() {
+    JobPool pool{};
+    CHECK(job_pool_open(&pool, {2, 8, 2, 0, 0}).status == job_ok);
+    Nested data{&pool, {}, 0};
+    JobStats stats{};
+    CHECK(job_parallel_for(&pool, 41, 100, job_parallel, nested_outer, &data, &stats).status == job_ok);
+    CHECK(stats.parallel && data.nested_calls == stats.ranges);
+    for (unsigned value : data.cells)
+        CHECK(value == 1);
+    JobPool other{};
+    CHECK(job_pool_open(&other, {1, 4, 1, 0, 0}).status == job_ok);
+    data = {&other, {}, 0};
+    CHECK(job_parallel_for(&pool, 41, 100, job_parallel, nested_outer, &data, &stats).status == job_ok);
+    CHECK(stats.parallel && data.nested_calls == stats.ranges);
+    for (unsigned value : data.cells)
+        CHECK(value == 1);
+    CHECK(job_pool_close(&other).status == job_ok);
+    CHECK(job_pool_close(&pool).status == job_ok);
+}
+
+struct Interval {
+    size_t begin, end;
+};
+struct Intervals {
+    Interval data[5];
+    unsigned count;
+};
+static void record_range(void *opaque, size_t begin, size_t end) {
+    auto *intervals = static_cast<Intervals *>(opaque);
+    const unsigned i = __atomic_fetch_add(&intervals->count, 1u, __ATOMIC_RELAXED);
+    CHECK(i < 5 && begin < end);
+    intervals->data[i] = {begin, end};
+}
+static int compare_intervals(const void *a, const void *b) {
+    const auto x = static_cast<const Interval *>(a)->begin;
+    const auto y = static_cast<const Interval *>(b)->begin;
+    return (x > y) - (x < y);
+}
+static void overflow_test() {
+    JobPool pool{};
+    CHECK(job_pool_open(&pool, {2, 5, 1, 2, UINT64_MAX}).status == job_ok);
+    Intervals intervals{};
+    JobStats stats{};
+    CHECK(job_parallel_for(&pool, SIZE_MAX, UINT64_MAX, job_auto, record_range, &intervals, &stats).status ==
+          job_ok);
+    CHECK(stats.parallel && intervals.count == 5);
+    qsort(intervals.data, intervals.count, sizeof(Interval), compare_intervals);
+    size_t cursor = 0;
+    for (const auto &range : intervals.data) {
+        CHECK(range.begin == cursor && range.end > range.begin);
+        cursor = range.end;
+    }
+    CHECK(cursor == SIZE_MAX);
+    CHECK(job_pool_close(&pool).status == job_ok);
+}
+
+struct Barrier {
+    unsigned entered;
+    unsigned release;
+    JobPool *pool;
+    JobResult result;
+    JobStats stats;
+};
+
+static void barrier_job(void *opaque, size_t, size_t) {
+    auto *data = static_cast<Barrier *>(opaque);
+    __atomic_fetch_add(&data->entered, 1u, __ATOMIC_RELEASE);
+    while (!__atomic_load_n(&data->release, __ATOMIC_ACQUIRE))
+        sched_yield();
+}
+
+static void *batch_thread(void *opaque) {
+    auto *data = static_cast<Barrier *>(opaque);
+    data->result = job_parallel_for(data->pool, 2, 1, job_parallel, barrier_job, data, &data->stats);
+    return nullptr;
+}
+
+static void busy_and_concurrency_test() {
+    JobPool pool{};
+    // One worker plus caller and test driver: at most three active threads.
+    CHECK(job_pool_open(&pool, {1, 2, 1, 0, 0}).status == job_ok);
+    Barrier barrier{0, 0, &pool, {}, {}};
+    pthread_t caller{};
+    CHECK(pthread_create(&caller, nullptr, batch_thread, &barrier) == 0);
+    // Both ranges must execute simultaneously before either is allowed to return.
+    for (unsigned attempt = 0; attempt < 4000 && __atomic_load_n(&barrier.entered, __ATOMIC_ACQUIRE) != 2;
+         ++attempt)
+        usleep(1000);
+    CHECK(__atomic_load_n(&barrier.entered, __ATOMIC_ACQUIRE) == 2);
+    CHECK(job_pool_close(&pool).status == job_busy);
+    JobStats stats{};
+    CHECK(job_parallel_for(&pool, 1, 1, job_serial, barrier_job, &barrier, &stats).status == job_busy);
+    __atomic_store_n(&barrier.release, 1u, __ATOMIC_RELEASE);
+    CHECK(pthread_join(caller, nullptr) == 0);
+    CHECK(barrier.result.status == job_ok && barrier.stats.parallel && barrier.stats.caller_ranges == 1 &&
+          barrier.stats.worker_ranges == 1);
+    CHECK(job_pool_close(&pool).status == job_ok);
+}
+
+static uint64_t ns() {
+    timespec t{};
+    CHECK(clock_gettime(CLOCK_MONOTONIC, &t) == 0);
+    return uint64_t(t.tv_sec) * 1000000000ull + uint64_t(t.tv_nsec);
+}
+
+struct Kernel {
+    uint64_t *out;
+    unsigned iterations;
+};
+static void kernel(void *opaque, size_t begin, size_t end) {
+    auto *data = static_cast<Kernel *>(opaque);
+    for (size_t i = begin; i < end; ++i) {
+        uint64_t x = i ^ 0xa529c75u;
+        for (unsigned j = 0; j < data->iterations; ++j) {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+        }
+        data->out[i] = x;
+    }
+}
+
+static int compare(const void *a, const void *b) {
+    const auto x = *static_cast<const uint64_t *>(a), y = *static_cast<const uint64_t *>(b);
+    return (x > y) - (x < y);
+}
+static void benchmark(JobPool *pool, size_t count, unsigned iterations, const char *label) {
+    auto *serial = static_cast<uint64_t *>(malloc(count * sizeof(uint64_t)));
+    auto *parallel = static_cast<uint64_t *>(malloc(count * sizeof(uint64_t)));
+    CHECK(serial && parallel);
+    Kernel s{serial, iterations}, p{parallel, iterations};
+    uint64_t times[2][48]{};
+    JobStats stats{};
+    // Interleave modes and reverse first mode each iteration to reduce drift bias.
+    for (size_t sample = 0; sample < 52; ++sample) {
+        for (unsigned step = 0; step < 2; ++step) {
+            const unsigned mode = (sample + step) % 2;
+            const uint64_t before = ns();
+            CHECK(job_parallel_for(pool, count, iterations, mode ? job_parallel : job_serial, kernel,
+                                   mode ? &p : &s, &stats)
+                      .status == job_ok);
+            const uint64_t elapsed = ns() - before;
+            CHECK(mode ? stats.parallel : !stats.parallel);
+            if (sample >= 4)
+                times[mode][sample - 4] = elapsed;
+        }
+        for (size_t i = 0; i < count; ++i)
+            CHECK(serial[i] == parallel[i]);
+    }
+    for (unsigned mode = 0; mode < 2; ++mode) {
+        qsort(times[mode], 48, sizeof(uint64_t), compare);
+        printf("%s %s: p50 %.3f us p95 %.3f us (%zu items, %u iterations each)\n", label,
+               mode ? "parallel" : "serial", times[mode][23] / 1000.0, times[mode][45] / 1000.0, count,
+               iterations);
+    }
+    CHECK(job_parallel_for(pool, count, iterations, job_auto, kernel, &p, &stats).status == job_ok);
+    printf("%s auto: %s (%zu ranges; caller %zu, workers %zu)\n", label,
+           stats.parallel ? "parallel" : "serial", stats.ranges, stats.caller_ranges, stats.worker_ranges);
+    free(serial);
+    free(parallel);
+}
+
+static void measured_policy_test() {
+    CHECK(job_choose_mode({100, 120, 70, 90, 3}, 10) == job_auto);
+    CHECK(job_choose_mode({100, 120, 70, 119, 3}, 10) == job_serial);
+    CHECK(job_choose_mode({100, 120, 101, 110, 3}, 0) == job_serial);
+    CHECK(job_choose_mode({100, 120, 70, 90, 0}, 10) == job_serial);
+    CHECK(job_choose_mode({0, 120, 70, 90, 3}, 10) == job_serial);
+    CHECK(job_choose_mode({100, 99, 70, 90, 3}, 10) == job_serial);
+    CHECK(job_choose_mode({100, 120, 70, 69, 3}, 10) == job_serial);
+    CHECK(job_choose_mode({100, 120, 70, 90, 3}, 100) == job_serial);
+    CHECK(job_choose_mode({UINT64_MAX, UINT64_MAX, UINT64_MAX / 2, UINT64_MAX / 2, 1}, 10) == job_auto);
+    CHECK(job_choose_mode({UINT64_MAX, UINT64_MAX, UINT64_MAX - 1, UINT64_MAX - 1, 1}, 10) == job_serial);
+}
+int main() {
+    measured_policy_test();
+    ranges_test();
+    nested_test();
+    overflow_test();
+    busy_and_concurrency_test();
+    JobPool pool{};
+    CHECK(job_pool_open(&pool, {3, 32, 16, 512, 16384}).status == job_ok);
+    benchmark(&pool, 64, 2, "small");
+    benchmark(&pool, 16384, 64, "large");
+    CHECK(job_pool_close(&pool).status == job_ok);
+    puts("job system: ranges, exact coverage, threshold, contention, nesting, worker counts and teardown "
+         "passed");
+}

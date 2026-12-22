@@ -143,3 +143,33 @@ sparse update 0.028/0.031 ms. ECS requested memory 61,756,368 bytes,
 process peak RSS 72,180 KiB, unchanged ECS allocation through measured queries.
 This is a small component workload, not game frame time. More tests and
 explicit API/64-component-limit documentation: [ecs.md](ecs.md).
+
+## Main loop and jobs extension
+
+veingine::loop independent core plus POSIX clock backend: exact fixed tick,
+bounded catch-up and frame clamps, interpolation, stop, pause/single-step,
+clock injection and absolute pacing. veingine::jobs: fixed persistent pool,
+explicit independent ranges, caller participates, measured mode helper selects
+parallel only when both p50/p95 justify it. The library cannot infer arbitrary
+data dependencies or guarantee a speedup for every workload.
+
+Independent module tests, ASan/UBSan/LSan for both, and TSan for jobs all passed.
+Root release 24/24; combined standalone example passed Release, ASan/UBSan/LSan
+and TSan. The same combined example's real clock path passed 10 frames with
+zero workers. Commands:
+
+```sh
+cmake -S examples/loop_jobs -B /tmp/vein-loop-jobs -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/vein-loop-jobs -j1
+ctest --test-dir /tmp/vein-loop-jobs --output-on-failure
+/tmp/vein-loop-jobs/veingine_loop_jobs_demo --entities 10000 --frames 60 --workers 3
+/tmp/vein-loop-jobs/veingine_loop_jobs_demo --entities 1000 --frames 10 --workers 0 --realtime
+```
+
+Measured 3 workers + caller, calibration on equivalent scratch input:
+10k entities light serial/parallel p50 0.005/0.010 ms, chosen serial; nonlinear
+1.733/0.496 ms, chosen parallel. 100k entities nonlinear 17.078/4.531 ms.
+No universal speedup or FPS claim; run calibration on representative data.
+
+See [loop.md](loop.md) and [jobs.md](jobs.md) for precise lifetime, pacing,
+ownership and thread-safety contracts.

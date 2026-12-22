@@ -34,3 +34,8 @@
 ## Дополнение: гибридная ECS
 - [x] Независимый ECS CMake project: generational Entity handles, sparse entity location, archetype SoA, отдельные sparse-set pools, перемещение между архетипами без потери данных, swap-and-pop, query фильтры, явное управление памятью и границами.
 - [x] Независимый пример в examples/ecs, агрегатная интеграция, тесты структурных изменений/лимитов/align/стабильности ссылок, sanitizer и измерение p50/p95 на плотном и sparse query.
+
+## Дополнение: main loop и job system
+- [x] Независимый main loop: монотонное время, fixed tick, interpolation, bounded catch-up/delta, управление stop/pacing и тестируемые callbacks; тесты синтетического и реального времени.
+- [x] Независимый job system: постоянный bounded worker pool, parallel ranges, serial для мелкой/невыгодной работы, конфигурируемый grain/порог, безопасный shutdown, вложенные вызовы без deadlock. Измерения serial vs parallel, проверка потокобезопасности и ограничений.
+- [x] Интеграционный пример examples/loop_jobs с ECS и выбором serial/parallel на основании замеров одинаковой нагрузки. Standalone/aggregate тесты и sanitizer.

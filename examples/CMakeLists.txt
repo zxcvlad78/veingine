@@ -18,3 +18,7 @@ endif()
 if(TARGET veingine::ecs)
     add_subdirectory(ecs)
 endif()
+
+if(TARGET veingine::loop AND TARGET veingine::jobs AND TARGET veingine::ecs)
+    add_subdirectory(loop_jobs)
+endif()

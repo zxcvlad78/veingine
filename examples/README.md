@@ -5,6 +5,7 @@ engine APIs; engine modules never depend on examples.
 
 | Project | Demonstration |
 |---|---|
+| loop_jobs | calibrated serial/parallel ECS systems on fixed simulation ticks |
 | ecs | hybrid archetype/sparse storage, migration, batch query and benchmark |
 | audio | offline mixing, spatial audio and dummy device playback |
 | renderer2d | atlas sprites, expanded and instanced batches |
@@ -28,3 +29,15 @@ not already defined, use `add_subdirectory("../../modules/<module>" ...)`
 with a separate binary directory. Optionally add the application to the
 aggregate examples CMake file and register its deterministic smoke test.
 Keep application assets inside the example, not in engine modules.
+
+### Loop + jobs + ECS
+
+```sh
+cmake -S examples/loop_jobs -B /tmp/vein-loop-jobs -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/vein-loop-jobs -j1
+/tmp/vein-loop-jobs/veingine_loop_jobs_demo --entities 10000 --frames 60 --workers 3
+```
+
+The example calibrates serial and parallel paths on identical scratch inputs,
+then runs ECS systems at fixed ticks. --realtime uses real monotonic pacing;
+the default synthetic clock is suitable for deterministic tests.

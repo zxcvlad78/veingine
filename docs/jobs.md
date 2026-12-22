@@ -1,0 +1,110 @@
+# Veingine jobs
+
+Independent procedural module `veingine::jobs` uses POSIX pthreads. A persistent
+worker pool executes explicitly independent index ranges. It neither discovers
+data dependencies nor automatically parallelizes arbitrary code. It does not
+run rendering/platform callbacks on background threads unless the caller
+explicitly submits thread-safe code.
+
+## API and ownership
+
+```cpp
+#include "veingine/jobs.hpp"
+using namespace veingine;
+
+static void transform(void* context, size_t begin, size_t end) {
+    float* data = static_cast<float*>(context);
+    for (size_t i = begin; i < end; ++i) data[i] *= 2.0f;
+}
+
+void process(float* data, size_t count) {
+    JobPool pool{};
+    // 3 workers + the caller; values are example workload calibration, not defaults.
+    const JobConfig config{3, 32, 128, 4096, 32768};
+    if (job_pool_open(&pool, config).status != job_ok) return;
+    JobStats stats{};
+    // The operation has no cross-index dependencies. Estimate work per item.
+    job_parallel_for(&pool, count, 1, job_auto, transform, data, &stats);
+    job_pool_close(&pool);
+}
+```
+
+Open the pool once at engine initialization, not per frame; the snippet shows
+explicit lifetime in a self-contained function. `worker_count` is the number of
+additional worker threads, so the caller plus 3 workers can use up to 4 cores.
+A configuration with zero workers is supported. Construction allocates state,
+worker handles and a fixed queue of ranges and starts persistent workers;
+submission does not allocate memory or create threads. An unsuccessful
+construction releases any partially initialized resources.
+
+`job_parallel_for` returns only when every range has finished. The caller also
+takes work from the queue. Ranges partition `[0,count)` without overlap; each
+index belongs to one range, and range sizes differ by at most one. A zero-length
+batch is a no-op. The callback must return normally, must not throw across the
+pthread entry point, and must be safe to run on any participating thread.
+Its context and all referenced storage must remain valid until completion.
+
+The caller is responsible for data dependencies, synchronization of shared
+writes, and thread-safety of APIs used inside callbacks. Typical safe work:
+per-entity transforms that write to disjoint arrays, independent particles,
+visibility checks and other computational kernels. Keep input polling,
+graphics submission, order-dependent gameplay, and state updates requiring
+main-thread affinity serial unless their API explicitly permits otherwise.
+
+Each pool accepts one concurrent top-level batch; independent submitters see
+`job_busy` rather than silently queueing an unbounded batch. Nested calls from
+callbacks run synchronously on the current thread, even when targeting a
+different pool; they do not consume queue capacity or wait for workers.
+Nested callbacks must not acquire dependencies that can deadlock externally.
+Explicit close returns busy while a top-level batch is running, otherwise
+signals workers, joins them, then releases resources. The owning application
+must serialize lifetime operations and keep pools alive until all callers
+(including nested callbacks) have returned; do not race a successful close
+against a new submission or copy an owning pool.
+
+## Performance policy
+
+- `job_auto`: parallel only if workers exist, the count can be split into at
+  least two ranges meeting the configured minimum grain, item count satisfies
+  `min_parallel_items`, and estimated total cost meets `min_parallel_cost`.
+  Estimated cost units are caller-defined. Checks avoid integer overflow.
+- `job_serial`: run once on caller, suitable for tiny jobs, stateful processing,
+  memory-bandwidth-bound kernels, or workload profiling.
+- `job_parallel`: bypass estimated threshold/minimum item checks for
+  calibration, but respect worker availability, minimum grain, bounded queue,
+  and nested serial fallback.
+
+The pool balances ranges and caps range count at `queue_capacity`; it does not
+allocate a task for every item. `JobStats.parallel` reports the selected
+scheduler path, not a guarantee of CPU overlap. `ranges`, `caller_ranges` and
+`worker_ranges` report actual work distribution. For example, on a very short
+parallel batch the caller may claim all ranges before another thread wakes.
+
+Calibrate grain and cost thresholds on the actual workload/hardware. Do not
+repeat a side-effectful operation merely to select a mode. The diagnostics
+compare identical pure compute kernels using the configured serial and
+parallel modes; real workloads have different memory and synchronization costs.
+The optional pure policy helper `job_choose_mode(JobTiming, minimum_gain_percent)`
+returns `job_auto` only when measured median **and** p95 beat serial by the
+requested margin and workers actually processed ranges. Invalid or insufficient
+measurements keep serial. It does not execute or profile callbacks itself.
+The independent `examples/loop_jobs` calibrates two workloads on identical
+scratch data before dispatching real ECS systems. There is no hidden timing
+heuristic, priority system, dependency graph or guarantee of arbitrary speedup.
+
+## Regression and benchmark
+
+```sh
+cmake -S modules/jobs -B /tmp/veingine-jobs -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/veingine-jobs -j1
+ctest --test-dir /tmp/veingine-jobs --output-on-failure
+/tmp/veingine-jobs/veingine_jobs_test
+```
+
+Standalone tests verify exact-once coverage including nonuniform and
+`SIZE_MAX` index ranges, bounded queue sizes, auto/forced policy, zero and
+multiple worker counts, repeated batches, nested same/cross-pool fallback,
+actual simultaneous execution, concurrent busy status, and teardown. The
+benchmarks interleave serial and parallel kernels over the same output arrays:
+four warmups, 48 measured samples each, p50/p95. No fixed latency/speedup
+assertions. Tests use at most three additional workers plus caller.
