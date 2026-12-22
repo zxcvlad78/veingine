@@ -49,3 +49,12 @@
 - [x] Собственный `veingine::<module>` namespace у всех 12 модулей; внешние типы явно квалифицированы, прежние плоские заголовки и API удалены без alias.
 - [x] Тематические самодостаточные заголовки в `include/veingine/<module>/`, миграция исходников, tests/examples/docs; platform/window.hpp оставлен одним компактным API.
 - [x] Автоматическая проверка layout/namespace и компиляция каждого заголовка отдельно с зависимостями его модуля; aggregate, standalone и headless sanitizer проходят.
+
+## Очередь после полного аудита 7fbc268
+
+См. [полный отчёт с воспроизведением и file:line](docs/code-review-2026-12-22.md). Все нижеперечисленные исправления ещё не выполнены, несмотря на зелёный CTest.
+
+- [ ] R01/R04/R05: accept starvation при EMFILE, truthful Lua budget status после native catch, audio owner identity (регрессионные тесты на каждый).
+- [ ] R02/R03/R06/R08/R09: правильное RGBA alpha blending, 3D→2D cull state, READ/DRAW FBO restoration, version/swap interval failures, GL diagnostic boundary.
+- [ ] R07/R10/R11/R12/R13: conservative frustum, extreme projection, WAV channel layout, embedded NUL shader, корректный CLI parser и benchmark timing/counters.
+- [ ] P3/coverage: unique RPC poll owner, retirement generation wrap, OOM/pthread fault injection, network backpressure/malformed/IPv6 tests, GPU API readiness/mask/viewport contracts. Независимая проверка modules/headers/consumer build; packaging/dependency minimums при необходимости. Performance changes только после сравнительного замера.
