@@ -227,6 +227,21 @@ static void interaction() {
           "wheel clamp");
     check(ui_tree_layout(t, w, ids, {0, 0, 120, 100}) == TREE_OK && near(computed(w, ids, b).rect.y, 10),
           "layout applies scroll");
+    // Raw caller offset can be larger than the current scroll range, e.g.
+    // after content shrinks. Wheel movement starts at the displayed offset.
+    ScrollPosition stale{0, 1000};
+    check(ecs_set(w, r, ids.scroll, &stale) == ECS_OK &&
+              ui_tree_layout(t, w, ids, {0, 0, 120, 100}) == TREE_OK &&
+              near(computed(w, ids, r).scroll.y, 30),
+          "stale scroll clamped in layout");
+    in.wheel_y = 1;
+    check(ui_tree_interact(t, in) == TREE_OK &&
+              near(static_cast<ScrollPosition *>(ecs_get(w, r, ids.scroll))->y, 10),
+          "wheel moves immediately from clamped tree offset");
+    stale.y = 30;
+    check(ecs_set(w, r, ids.scroll, &stale) == ECS_OK &&
+              ui_tree_layout(t, w, ids, {0, 0, 120, 100}) == TREE_OK,
+          "restore scroll fixture");
     check(ui_begin(ctx, {0, 0, 120, 100}, in) == UI_OK && ui_tree_draw(t, ctx) == TREE_OK &&
               ui_end(ctx) == UI_OK,
           "emit layout frame");

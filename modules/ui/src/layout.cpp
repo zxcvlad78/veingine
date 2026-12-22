@@ -52,12 +52,15 @@ bool ui_scroll_begin(UiContext *c, UiRect viewport, float height, float step, fl
     if (!offset || !content || !detail::rect_valid(viewport) || !isfinite(height) || height < 0 ||
         !isfinite(step) || step < 0 || !isfinite(*offset))
         return detail::fail(c, UI_INVALID);
-    double next = *offset;
-    if (!c->wheel_used && c->input.wheel_y && detail::hover(c, viewport)) {
+    const float max = fmaxf(0, height - viewport.height);
+    // The displayed scroll starts at the effective clamped offset. An old
+    // raw offset outside a newly resized content area must not eat the wheel.
+    double next = fmin(max, fmax(0, *offset));
+    if (!c->wheel_used && c->input.wheel_y && max > 0 && step > 0 && detail::hover(c, viewport)) {
         next -= double(c->input.wheel_y) * step;
         c->wheel_used = true;
     }
-    float max = fmaxf(0, height - viewport.height), clamped = float(fmin(fmax(next, 0), max));
+    const float clamped = float(fmin(fmax(next, 0), max));
     UiRect result{viewport.x, viewport.y - clamped, viewport.width, height};
     if (!detail::rect_valid(result))
         return detail::fail(c, UI_INVALID);

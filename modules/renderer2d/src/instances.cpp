@@ -16,7 +16,7 @@ using graphics::detail::gl_ok;
 using graphics::detail::render_fail;
 
 bool sprite_instance_batch_create(SpriteInstanceBatch *out, RenderError *e) {
-    if (!out || out->vao || out->program)
+    if (!out || out->vao || out->vbo || out->program)
         return render_fail(e, "invalid sprite batch");
     const char *vs = R"(#version 330 core
 layout(location=0) in vec2 origin;layout(location=1) in vec2 axis_x;
@@ -34,8 +34,21 @@ void main(){fragment=texture(atlas,uv)*tint;})";
         return false;
     b.viewport_uniform = glGetUniformLocation(b.program, "viewport");
     b.texture_uniform = glGetUniformLocation(b.program, "atlas");
+    const bool uniforms_ok = gl_ok(e, "sprite uniforms");
+    if (!uniforms_ok || b.viewport_uniform < 0 || b.texture_uniform < 0) {
+        if (uniforms_ok)
+            render_fail(e, "sprite shader missing uniforms");
+        sprite_instance_batch_destroy(&b);
+        return false;
+    }
     glGenVertexArrays(1, &b.vao);
     glGenBuffers(1, &b.vbo);
+    if (!b.vao || !b.vbo) {
+        if (gl_ok(e, "sprite buffer generation"))
+            render_fail(e, "sprite buffer generation failed");
+        sprite_instance_batch_destroy(&b);
+        return false;
+    }
     glBindVertexArray(b.vao);
     glBindBuffer(GL_ARRAY_BUFFER, b.vbo);
     const size_t offsets[] = {offsetof(SpriteInstance, origin), offsetof(SpriteInstance, axis_x),
@@ -64,7 +77,8 @@ void sprite_instance_batch_destroy(SpriteInstanceBatch *b) {
 }
 bool sprite_instance_batch_draw(SpriteInstanceBatch *b, uint32_t tex, const SpriteInstance *instances,
                                 size_t count, int w, int h, Viewport v, BlendMode blend, RenderError *e) {
-    if (!b || !b->vao || !tex || w <= 0 || h <= 0 || !detail::draw_valid(v, blend) || count > INT_MAX ||
+    if (!b || !b->vao || !b->vbo || !b->program || !tex || w <= 0 || h <= 0 ||
+        !detail::draw_valid(v, blend) || count > INT_MAX ||
         count > static_cast<size_t>(PTRDIFF_MAX) / sizeof(SpriteInstance) || (count && !instances))
         return render_fail(e, "invalid sprite instance draw");
     if (!gl_begin(e))

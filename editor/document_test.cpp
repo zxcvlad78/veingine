@@ -149,11 +149,15 @@ static void put_u64(unsigned char *dst, uint64_t value) {
 static void persistence() {
     char dir[] = "/tmp/veingine-document-test.XXXXXX";
     check(mkdtemp(dir), "temporary directory");
-    char good[256], bad[256], blocked[256];
+    char good[256], bad[256], blocked[256], fifo[256], symlink_path[256];
     snprintf(good, sizeof(good), "%s/scene.vein", dir);
     snprintf(bad, sizeof(bad), "%s/bad.vein", dir);
     snprintf(blocked, sizeof(blocked), "%s/directory", dir);
+    snprintf(fifo, sizeof(fifo), "%s/fifo.vein", dir);
+    snprintf(symlink_path, sizeof(symlink_path), "%s/link.vein", dir);
     check(mkdir(blocked, 0700) == 0, "blocked destination");
+    check(mkfifo(fifo, 0600) == 0 && symlink("scene.vein", symlink_path) == 0,
+          "special destination fixtures");
     auto *d = document_create(8, 8, 2, 3, 4);
     check(d, "create runtime reserves");
     auto a = add(d, make("Root", "assets/a.mesh", 0, 2));
@@ -173,6 +177,9 @@ static void persistence() {
           "atomic save and destination failure");
     struct stat status{};
     check(stat(blocked, &status) == 0 && S_ISDIR(status.st_mode), "failed save left destination intact");
+    check(!document_save(d, fifo) && lstat(fifo, &status) == 0 && S_ISFIFO(status.st_mode) &&
+              !document_save(d, symlink_path) && lstat(symlink_path, &status) == 0 && S_ISLNK(status.st_mode),
+          "save refuses to overwrite special files");
     unsigned char original[4096]{}, mutated[4096]{};
     const auto n = read_file(good, original, sizeof(original));
     auto *world = document_world(d);
@@ -232,6 +239,8 @@ static void persistence() {
     document_destroy(d);
     unlink(good);
     unlink(bad);
+    unlink(fifo);
+    unlink(symlink_path);
     rmdir(blocked);
     rmdir(dir);
 }

@@ -30,7 +30,9 @@ registered with its own decode/finalize/destroy functions.
   asset_type_matches before accepting a dynamic ID; an arbitrary untagged
   custom payload cannot be cast to a builtin resource. Compatible custom
   loaders may explicitly opt into the matching builtin token, promising its
-  resident layout and lifetime contract.
+  resident layout and lifetime contract. `asset_type_matches_context` additionally
+  compares the registered loader user pointer when a consumer requires the
+  exact owner context (for example a callback pinned to one Lua VM).
 - Each successful request/retain owns one ref. Explicitly release once.
   POD copies in ECS components are borrowed handles, **not** implicit refcount
   operations; application/asset catalog retains while used, releases after

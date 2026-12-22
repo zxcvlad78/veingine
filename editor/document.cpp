@@ -4,6 +4,7 @@
 #include "veingine/ecs/query.hpp"
 #include "veingine/ecs/world.hpp"
 #include "veingine/scene/hierarchy.hpp"
+#include <errno.h>
 #include <fcntl.h>
 #include <float.h>
 #include <stdio.h>
@@ -524,8 +525,14 @@ bool document_redo(Document *d) {
     ++d->revision;
     return true;
 }
+static bool regular_or_absent(const char *path) {
+    struct stat status{};
+    if (lstat(path, &status) == 0)
+        return S_ISREG(status.st_mode);
+    return errno == ENOENT;
+}
 bool document_save(const Document *d, const char *path) {
-    if (!d || !path || !*path)
+    if (!d || !path || !*path || !regular_or_absent(path))
         return false;
     constexpr char suffix[] = ".tmp.XXXXXX";
     const size_t n = strlen(path);
@@ -552,7 +559,9 @@ bool document_save(const Document *d, const char *path) {
             const int closed = fclose(file);
             ok = ok && closed == 0;
             if (ok)
-                ok = rename(temp, path) == 0;
+                // Recheck before publication. External concurrent replacement
+                // between this check and rename is outside the document's owner-thread contract.
+                ok = regular_or_absent(path) && rename(temp, path) == 0;
         } else
             close(fd);
         if (!ok)

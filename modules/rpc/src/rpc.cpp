@@ -9,16 +9,16 @@ namespace veingine::rpc {
 
 static constexpr size_t wire_header = 12;
 enum : uint16_t { request_type = 1, response_type, cancel_type };
-enum SlotState : uint8_t { slot_free, slot_pending, slot_auto_reply, slot_disconnected };
+enum SlotState : uint8_t { slot_pending, slot_auto_reply, slot_disconnected };
 
 struct RpcSlot {
-    SlotState state;
     veingine::session::NetPeerId peer;
     RpcCallId call;
-    RpcMethodId method;
     uint64_t start;
     uint64_t timeout;
+    RpcMethodId method;
     RpcStatus status;
+    SlotState state;
 };
 
 struct RpcRemote {
@@ -88,17 +88,19 @@ static veingine::net::NetResult send_frame(Rpc* rpc, veingine::session::NetPeerI
     return veingine::session::net_client_send(rpc->client, rpc->config.channel, type, rpc->scratch, wire_header + size);
 }
 
+// Live records are packed in [0,count); insertion and swap-removal do not
+// search capacity, allocate memory or retain pointers into a removed record.
 static RpcSlot* slot_find(RpcSlot* slots, uint32_t count, veingine::session::NetPeerId peer, RpcCallId call) {
     for (uint32_t i = 0; i < count; ++i)
-        if (slots[i].state != slot_free && slots[i].call.value == call.value && same_peer(slots[i].peer, peer))
+        if (slots[i].call.value == call.value && same_peer(slots[i].peer, peer))
             return &slots[i];
     return nullptr;
 }
 
-static RpcSlot* slot_free_find(RpcSlot* slots, uint32_t count) {
-    for (uint32_t i = 0; i < count; ++i)
-        if (slots[i].state == slot_free) return &slots[i];
-    return nullptr;
+static void slot_remove(RpcSlot* slots, uint32_t& count, RpcSlot* slot) {
+    const uint32_t last = --count;
+    if (slot != &slots[last])
+        *slot = slots[last];
 }
 
 static veingine::net::NetResult open_common(Rpc* rpc, RpcConfig config, veingine::net::NetPeerConfig buffers, uint32_t remotes) {
@@ -114,8 +116,8 @@ static veingine::net::NetResult open_common(Rpc* rpc, RpcConfig config, veingine
         if (!config.methods[i].value || (i && config.methods[i - 1].value >= config.methods[i].value))
             return result(veingine::net::net_invalid);
     }
-    rpc->outgoing = static_cast<RpcSlot*>(calloc(config.max_calls, sizeof(RpcSlot)));
-    rpc->incoming = static_cast<RpcSlot*>(calloc(config.max_calls, sizeof(RpcSlot)));
+    rpc->outgoing = static_cast<RpcSlot*>(malloc(size_t(config.max_calls) * sizeof(RpcSlot)));
+    rpc->incoming = static_cast<RpcSlot*>(malloc(size_t(config.max_calls) * sizeof(RpcSlot)));
     rpc->remotes = static_cast<RpcRemote*>(calloc(remotes, sizeof(RpcRemote)));
     rpc->scratch = static_cast<uint8_t*>(malloc(config.max_payload + wire_header));
     if (!rpc->outgoing || !rpc->incoming || !rpc->remotes || !rpc->scratch) {
@@ -124,6 +126,7 @@ static veingine::net::NetResult open_common(Rpc* rpc, RpcConfig config, veingine
     }
     rpc->config = config;
     rpc->remote_count = remotes;
+    rpc->outgoing_count = rpc->incoming_count = 0;
     rpc->next_call = 1;
     return result(veingine::net::net_ok);
 }
@@ -164,12 +167,7 @@ void rpc_close(Rpc* rpc) {
 }
 
 size_t rpc_pending(const Rpc* rpc, bool incoming) {
-    if (!valid_rpc(rpc)) return 0;
-    size_t count = 0;
-    const RpcSlot* slots = incoming ? rpc->incoming : rpc->outgoing;
-    for (uint32_t i = 0; i < rpc->config.max_calls; ++i)
-        if (slots[i].state != slot_free) ++count;
-    return count;
+    return valid_rpc(rpc) ? (incoming ? rpc->incoming_count : rpc->outgoing_count) : 0;
 }
 
 veingine::net::NetResult rpc_call(Rpc* rpc, veingine::session::NetPeerId peer, RpcMethodId method, const void* data, size_t size,
@@ -177,13 +175,12 @@ veingine::net::NetResult rpc_call(Rpc* rpc, veingine::session::NetPeerId peer, R
     if (!remote_find(rpc, peer) || !call || !method.value || !timeout || !rpc->next_call ||
         (!data && size) || size > rpc->config.max_payload)
         return result(veingine::net::net_invalid);
-    RpcSlot* slot = slot_free_find(rpc->outgoing, rpc->config.max_calls);
-    if (!slot) return result(veingine::net::net_backpressure);
+    if (rpc->outgoing_count == rpc->config.max_calls) return result(veingine::net::net_backpressure);
     const RpcCallId id{rpc->next_call};
     veingine::net::NetResult r = send_frame(rpc, peer, request_type, id, method.value, data, size);
     if (r.status != veingine::net::net_ok) return r;
     ++rpc->next_call; // never reuse IDs; after integer wrap, new calls are rejected.
-    *slot = {slot_pending, peer, id, method, now, timeout, rpc_success};
+    rpc->outgoing[rpc->outgoing_count++] = {peer, id, now, timeout, method, rpc_success, slot_pending};
     *call = id;
     return result(veingine::net::net_ok, size);
 }
@@ -192,21 +189,21 @@ veingine::net::NetResult rpc_reply(Rpc* rpc, veingine::session::NetPeerId peer, 
                     const void* data, size_t size) {
     if (!remote_find(rpc, peer) || !valid_status(status) || (!data && size) || size > rpc->config.max_payload)
         return result(veingine::net::net_invalid);
-    RpcSlot* slot = slot_find(rpc->incoming, rpc->config.max_calls, peer, call);
+    RpcSlot* slot = slot_find(rpc->incoming, rpc->incoming_count, peer, call);
     if (!slot || slot->state != slot_pending) return result(veingine::net::net_invalid);
     veingine::net::NetResult r = send_frame(rpc, peer, response_type, call, status, data, size);
     if (r.status != veingine::net::net_ok) return r;
-    *slot = {};
+    slot_remove(rpc->incoming, rpc->incoming_count, slot);
     return result(veingine::net::net_ok, size);
 }
 
 veingine::net::NetResult rpc_cancel(Rpc* rpc, veingine::session::NetPeerId peer, RpcCallId call) {
     if (!remote_find(rpc, peer)) return result(veingine::net::net_invalid);
-    RpcSlot* slot = slot_find(rpc->outgoing, rpc->config.max_calls, peer, call);
+    RpcSlot* slot = slot_find(rpc->outgoing, rpc->outgoing_count, peer, call);
     if (!slot || slot->state != slot_pending) return result(veingine::net::net_invalid);
     veingine::net::NetResult r = send_frame(rpc, peer, cancel_type, call, 0, nullptr, 0);
     if (r.status != veingine::net::net_ok) return r;
-    *slot = {};
+    slot_remove(rpc->outgoing, rpc->outgoing_count, slot);
     return result(veingine::net::net_ok);
 }
 
@@ -222,12 +219,12 @@ static void from_slot(RpcEvent* event, RpcEventKind kind, const RpcSlot* slot, b
 static bool process_slots(Rpc* rpc, uint64_t now, RpcEvent* event) {
     for (unsigned direction = 0; direction < 2; ++direction) {
         RpcSlot* slots = direction ? rpc->incoming : rpc->outgoing;
-        for (uint32_t i = 0; i < rpc->config.max_calls; ++i) {
+        uint32_t& count = direction ? rpc->incoming_count : rpc->outgoing_count;
+        for (uint32_t i = 0; i < count;) {
             RpcSlot* slot = &slots[i];
-            if (slot->state == slot_free) continue;
             if (slot->state == slot_disconnected) {
                 from_slot(event, rpc_disconnected, slot, direction != 0);
-                *slot = {};
+                slot_remove(slots, count, slot);
                 return true;
             }
             if (now >= slot->start && now - slot->start >= slot->timeout) {
@@ -236,19 +233,23 @@ static bool process_slots(Rpc* rpc, uint64_t now, RpcEvent* event) {
                 event->transport = direction ?
                     send_frame(rpc, slot->peer, response_type, slot->call, rpc_timed_out, nullptr, 0) :
                     send_frame(rpc, slot->peer, cancel_type, slot->call, 0, nullptr, 0);
-                *slot = {};
+                slot_remove(slots, count, slot);
                 return true;
             }
             if (slot->state == slot_auto_reply) {
                 const veingine::net::NetResult r = send_frame(rpc, slot->peer, response_type, slot->call, slot->status, nullptr, 0);
-                if (r.status == veingine::net::net_ok) *slot = {};
+                if (r.status == veingine::net::net_ok) {
+                    slot_remove(slots, count, slot);
+                    continue; // process the record swapped into this index
+                }
                 else if (r.status != veingine::net::net_backpressure) {
                     from_slot(event, rpc_disconnected, slot, true);
                     event->transport = r;
-                    *slot = {};
+                    slot_remove(slots, count, slot);
                     return true;
                 }
             }
+            ++i;
         }
     }
     return false;
@@ -258,12 +259,12 @@ static void mark_disconnect(Rpc* rpc, veingine::session::NetPeerId peer) {
     RpcRemote* remote = remote_find(rpc, peer);
     if (!remote) return;
     *remote = {};
-    for (uint32_t i = 0; i < rpc->config.max_calls; ++i) {
-        if (rpc->outgoing[i].state != slot_free && same_peer(rpc->outgoing[i].peer, peer))
+    for (uint32_t i = 0; i < rpc->outgoing_count; ++i)
+        if (same_peer(rpc->outgoing[i].peer, peer))
             rpc->outgoing[i].state = slot_disconnected;
-        if (rpc->incoming[i].state != slot_free && same_peer(rpc->incoming[i].peer, peer))
+    for (uint32_t i = 0; i < rpc->incoming_count; ++i)
+        if (same_peer(rpc->incoming[i].peer, peer))
             rpc->incoming[i].state = slot_disconnected;
-    }
 }
 
 static void invalid_wire(RpcEvent* event) {
@@ -290,19 +291,19 @@ static void process_frame(Rpc* rpc, veingine::session::NetPeerId peer, veingine:
         const RpcMethodId method{field};
         event->incoming = true;
         event->method = method;
-        RpcSlot* slot = slot_free_find(rpc->incoming, rpc->config.max_calls);
-        if (!slot) {
+        if (rpc->incoming_count == rpc->config.max_calls) {
             event->kind = rpc_overloaded;
             event->status = rpc_busy;
             event->transport = send_frame(rpc, peer, response_type, id, rpc_busy, nullptr, 0);
             return;
         }
-        *slot = {slot_pending, peer, id, method, now, rpc->config.incoming_timeout_ms, rpc_success};
+        RpcSlot* slot = &rpc->incoming[rpc->incoming_count++];
+        *slot = {peer, id, now, rpc->config.incoming_timeout_ms, method, rpc_success, slot_pending};
         if (!known_method(rpc, method)) {
             event->kind = rpc_unknown_method;
             event->status = rpc_method_not_found;
             event->transport = send_frame(rpc, peer, response_type, id, rpc_method_not_found, nullptr, 0);
-            if (event->transport.status == veingine::net::net_ok) *slot = {};
+            if (event->transport.status == veingine::net::net_ok) slot_remove(rpc->incoming, rpc->incoming_count, slot);
             else {
                 slot->state = slot_auto_reply;
                 slot->status = rpc_method_not_found;
@@ -316,7 +317,7 @@ static void process_frame(Rpc* rpc, veingine::session::NetPeerId peer, veingine:
     }
     if (msg.type == response_type) {
         if (!valid_status(field)) { invalid_wire(event); return; }
-        RpcSlot* slot = slot_find(rpc->outgoing, rpc->config.max_calls, peer, id);
+        RpcSlot* slot = slot_find(rpc->outgoing, rpc->outgoing_count, peer, id);
         if (!slot || slot->state != slot_pending) {
             event->kind = rpc_orphan_response;
             return;
@@ -325,15 +326,15 @@ static void process_frame(Rpc* rpc, veingine::session::NetPeerId peer, veingine:
         event->status = static_cast<RpcStatus>(field);
         event->data = payload;
         event->size = size;
-        *slot = {};
+        slot_remove(rpc->outgoing, rpc->outgoing_count, slot);
         return;
     }
     if (msg.type == cancel_type) {
         if (field || size) { invalid_wire(event); return; }
-        RpcSlot* slot = slot_find(rpc->incoming, rpc->config.max_calls, peer, id);
+        RpcSlot* slot = slot_find(rpc->incoming, rpc->incoming_count, peer, id);
         if (!slot || slot->state == slot_disconnected) return; // delayed cancellation after reply
         from_slot(event, rpc_cancelled, slot, true);
-        *slot = {};
+        slot_remove(rpc->incoming, rpc->incoming_count, slot);
         return;
     }
     invalid_wire(event);

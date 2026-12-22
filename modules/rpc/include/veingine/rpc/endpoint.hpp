@@ -22,6 +22,7 @@ struct Rpc {
     RpcRemote* remotes{};
     uint8_t* scratch{};
     uint32_t remote_count{};
+    uint32_t outgoing_count{}, incoming_count{};
     uint64_t next_call{};
 };
 

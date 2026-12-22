@@ -2,6 +2,7 @@
 #include "veingine/script/reference.hpp"
 #include "veingine/script/vm.hpp"
 #include <limits.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -231,6 +232,55 @@ static void allocation_stability_test() {
     script_destroy(vm);
 }
 
+struct ForeignProbe {
+    ScriptVm *vm;
+    ScriptRef reference;
+    int entered;
+};
+static void foreign_task(lua_State *, void *opaque) { ++static_cast<ForeignProbe *>(opaque)->entered; }
+
+static void *foreign_vm(void *opaque) {
+    auto &p = *static_cast<ForeignProbe *>(opaque);
+    char err[128]{};
+    ScriptRef result{};
+    const char source[] = "return function() end";
+    check(!script_is_owner(p.vm), "wrong owner identified");
+    check(script_protect(p.vm, foreign_task, &p, err, sizeof(err)) == SCRIPT_INVALID &&
+              script_load(p.vm, "foreign", source, sizeof(source) - 1, err, sizeof(err)) == SCRIPT_INVALID &&
+              script_load_ref(p.vm, "foreign", source, sizeof(source) - 1, &result, err, sizeof(err)) ==
+                  SCRIPT_INVALID &&
+              script_ref_global(p.vm, "unknown", &result, err, sizeof(err)) == SCRIPT_INVALID &&
+              script_call_ref(p.vm, p.reference, nullptr, 0, nullptr, nullptr, err, sizeof(err)) ==
+                  SCRIPT_INVALID &&
+              script_release_ref(p.vm, p.reference, err, sizeof(err)) == SCRIPT_INVALID &&
+              script_call_refs(p.vm, nullptr, 0, nullptr, err, sizeof(err)) == SCRIPT_INVALID &&
+              script_seal_module(p.vm, "unknown", err, sizeof(err)) == SCRIPT_INVALID,
+          "reject foreign VM access");
+    check(!script_memory_used(p.vm) && !script_memory_peak(p.vm) && !script_references_used(p.vm),
+          "reject foreign stats reads");
+    script_destroy(p.vm);
+    return nullptr;
+}
+static void thread_owner_test() {
+    char error[128]{};
+    auto *vm = script_create({1 << 20, 4096, 10000, 1}, error, sizeof(error));
+    check(vm && script_is_owner(vm), "owner VM created", error);
+    const char source[] = "return function() end";
+    ForeignProbe probe{vm, {}, 0};
+    check(script_load_ref(vm, "owner", source, sizeof(source) - 1, &probe.reference, error, sizeof(error)) ==
+              SCRIPT_OK,
+          "owner callback", error);
+    pthread_t thread{};
+    check(pthread_create(&thread, nullptr, foreign_vm, &probe) == 0 && pthread_join(thread, nullptr) == 0,
+          "probe thread");
+    check(!probe.entered && script_references_used(vm) == 1 &&
+              script_call_ref(vm, probe.reference, nullptr, 0, nullptr, nullptr, error, sizeof(error)) ==
+                  SCRIPT_OK,
+          "foreign calls leave owner VM live and unchanged", error);
+    check(script_release_ref(vm, probe.reference, error, sizeof(error)) == SCRIPT_OK, "owner release", error);
+    script_destroy(vm);
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--benchmark")) {
         run_benchmark(SCRIPT_RESTRICTED);
@@ -238,6 +288,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     check(argc == 1, "unknown argument");
+    thread_owner_test();
     char error[512]{};
     const ScriptLimits limits{1024 * 1024, 4096, 20000, 3};
     check(!script_create({1, 0, 0}, error, sizeof(error)), "invalid limits rejected");

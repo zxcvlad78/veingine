@@ -78,7 +78,8 @@ int main(int argc, char **argv) {
     a->max_objects = opt.max_objects;
     a->history = opt.history;
     const char *base = SDL_GetBasePath();
-    char themes[PATH_MAX], assets[PATH_MAX], sample[PATH_MAX], temp_dir[] = "/tmp/veingine-editor-XXXXXX";
+    char themes[PATH_MAX], assets[PATH_MAX], sample[PATH_MAX], temp_path[PATH_MAX]{},
+        temp_dir[] = "/tmp/veingine-editor-XXXXXX";
     if (!base || !join(themes, sizeof(themes), base, "themes") ||
         !join(assets, sizeof(assets), base, "assets") ||
         !join(sample, sizeof(sample), opt.asset_root ? opt.asset_root : assets, "sample.vein") ||
@@ -118,7 +119,8 @@ int main(int argc, char **argv) {
         ok = copy(a->path, sizeof(a->path), opt.project);
     if (ok && opt.smoke) {
         temp_created = mkdtemp(temp_dir) != nullptr;
-        ok = temp_created && join(a->path, sizeof(a->path), temp_dir, "scene.vein");
+        ok = temp_created && join(temp_path, sizeof(temp_path), temp_dir, "scene.vein") &&
+             copy(a->path, sizeof(a->path), temp_path);
     }
     if (!ok) {
         fprintf(stderr, "Editor initialization failed: %s\n", error.message);
@@ -143,9 +145,40 @@ int main(int argc, char **argv) {
     while (a->running && ok) {
         uint64_t started = SDL_GetTicksNS();
         u::UiInput in{};
+        int w = 0, h = 0, pw = 0, ph = 0;
+        auto sizes = [&] {
+            return p::window_sizes(a->window, &w, &h, &pw, &ph) && w > 0 && h > 0 && pw > 0 && ph > 0;
+        };
+        bool layout_ready = sizes();
+        auto refresh = [&] {
+            return editor_ui_sync(a->ui, a->doc, a->selected, a->focus, a->entry, a->cursor, a->all_selected,
+                                  a->path, a->status, dirty(*a)) &&
+                   editor_ui_layout(a->ui, w, h);
+        };
+        if (layout_ready && !a->has_layout && !refresh()) {
+            ok = false;
+            break;
+        }
+        // Deliver button edges with the coordinates belonging to that edge.
+        // Never collapse a press/release pair at different coordinates into a click.
+        auto dispatch = [&](u::UiInput event) {
+            if (!layout_ready)
+                return true;
+            Action click{};
+            if (!editor_ui_input(a->ui, event, &click))
+                return false;
+            const bool menu_before = a->theme_menu;
+            act(*a, click, event, error);
+            return (click.kind == ActionKind::none && event.wheel_y == 0 && menu_before == a->theme_menu) ||
+                   refresh();
+        };
+        if (opt.smoke && frame == 0 && !smoke_input_events(*a)) {
+            ok = false;
+            break;
+        }
         SDL_Event ev{};
         bool close_seen = false;
-        while (SDL_PollEvent(&ev)) {
+        while (ok && a->running && SDL_PollEvent(&ev)) {
             if (ev.type == SDL_EVENT_QUIT || ev.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
                 if (close_seen)
                     continue;
@@ -160,84 +193,112 @@ int main(int argc, char **argv) {
                 my = ev.motion.y;
                 if (drag == SDL_BUTTON_RIGHT)
                     viewport_orbit(a->viewport, ev.motion.xrel, ev.motion.yrel);
-                else if (drag == SDL_BUTTON_MIDDLE)
-                    viewport_pan(a->viewport, ev.motion.xrel, ev.motion.yrel);
+                else if (drag == SDL_BUTTON_MIDDLE && a->has_layout && a->last_view.width > 0 &&
+                         a->last_view.height > 0)
+                    viewport_pan(a->viewport, ev.motion.xrel * a->last_pixel_w / a->last_view.width,
+                                 ev.motion.yrel * a->last_pixel_h / a->last_view.height);
             } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
                 mx = ev.button.x;
                 my = ev.button.y;
                 if (ev.button.button == SDL_BUTTON_LEFT) {
                     down = true;
-                    in.left_pressed = true;
-                } else if (inside(a->last_view, mx, my))
+                    u::UiInput edge{};
+                    edge.mouse = {mx, my};
+                    edge.left_down = true;
+                    edge.left_pressed = true;
+                    ok = dispatch(edge);
+                } else if (a->has_layout && !a->theme_menu && inside(a->last_view, mx, my) &&
+                           (ev.button.button == SDL_BUTTON_RIGHT || ev.button.button == SDL_BUTTON_MIDDLE))
                     drag = ev.button.button;
             } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_UP) {
                 mx = ev.button.x;
                 my = ev.button.y;
                 if (ev.button.button == SDL_BUTTON_LEFT) {
+                    u::UiInput edge{};
+                    edge.mouse = {mx, my};
+                    edge.left_released = down;
                     down = false;
-                    in.left_released = true;
+                    ok = dispatch(edge);
                 }
                 if (drag == ev.button.button)
                     drag = 0;
             } else if (ev.type == SDL_EVENT_MOUSE_WHEEL) {
-                if (inside(a->last_view, mx, my))
-                    viewport_zoom(a->viewport, ev.wheel.y);
-                else
-                    in.wheel_y += ev.wheel.y;
+                mx = ev.wheel.mouse_x;
+                my = ev.wheel.mouse_y;
+                const float wheel = ev.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -ev.wheel.y : ev.wheel.y;
+                if (a->has_layout && !a->theme_menu && inside(a->last_view, mx, my))
+                    viewport_zoom(a->viewport, wheel);
+                else {
+                    u::UiInput scroll{};
+                    scroll.mouse = {mx, my};
+                    scroll.left_down = down;
+                    scroll.wheel_y = wheel;
+                    ok = dispatch(scroll);
+                }
             } else if (ev.type == SDL_EVENT_TEXT_INPUT)
                 insert_text(*a, ev.text.text);
-            else if (ev.type == SDL_EVENT_KEY_DOWN)
+            else if (ev.type == SDL_EVENT_KEY_DOWN) {
                 key(*a, ev.key, error);
-            else if (ev.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+                if (layout_ready)
+                    ok = refresh();
+            } else if (ev.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
                 down = false;
                 drag = 0;
-                in.left_released = true;
+                // Clear the active UI node without synthesizing a click.
+                u::UiInput cancel{};
+                cancel.mouse = {mx, my};
+                ok = dispatch(cancel);
+            } else if (ev.type == SDL_EVENT_WINDOW_RESIZED ||
+                       ev.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
+                layout_ready = sizes();
+                a->has_layout = false;
+                drag = 0;
+                down = false;
+                u::UiInput cancel{};
+                cancel.mouse = {mx, my};
+                if (layout_ready)
+                    ok = refresh() && dispatch(cancel);
             }
         }
         if (!a->running) {
             success = true;
             break;
         }
-        in.mouse = {mx, my};
-        in.left_down = down;
-        int w = 0, h = 0, pw = 0, ph = 0;
-        if (!p::window_sizes(a->window, &w, &h, &pw, &ph) || w <= 0 || h <= 0 || pw <= 0 || ph <= 0) {
+        if (!ok) {
+            fprintf(stderr, "UI input/layout failed\n");
+            break;
+        }
+        if (!sizes()) {
             SDL_Delay(16);
             continue;
         }
-        ok = editor_ui_sync(a->ui, a->doc, a->selected, a->focus, a->entry, a->cursor, a->all_selected,
-                            a->path, a->status, dirty(*a)) &&
-             editor_ui_layout(a->ui, w, h);
-        if (!ok) {
-            fprintf(stderr, "UI layout/sync failed\n");
+        layout_ready = true;
+        in.mouse = {mx, my};
+        in.left_down = down;
+        if (!refresh()) {
+            ok = false;
             break;
         }
         if (opt.smoke && !smoke_step(*a, frame, &in, error, initial_count, first.id)) {
             ok = false;
             break;
         }
-        Action click{};
-        ok = editor_ui_input(a->ui, in, &click);
-        if (!ok) {
-            fprintf(stderr, "UI input failed\n");
+        if (!dispatch(in) || (opt.smoke && !refresh())) {
+            fprintf(stderr, "UI updated layout failed\n");
+            ok = false;
             break;
         }
-        const bool menu_before = a->theme_menu;
-        act(*a, click, in, error);
-        if (opt.smoke || click.kind != ActionKind::none || in.wheel_y != 0 || menu_before != a->theme_menu) {
-            ok = editor_ui_sync(a->ui, a->doc, a->selected, a->focus, a->entry, a->cursor, a->all_selected,
-                                a->path, a->status, dirty(*a)) &&
-                 editor_ui_layout(a->ui, w, h);
-            if (!ok) {
-                fprintf(stderr, "UI updated layout failed\n");
-                break;
-            }
-        }
         auto view = editor_ui_viewport(a->ui);
-        int vw = int(fmaxf(1, roundf(view.width * float(pw) / w))),
-            vh = int(fmaxf(1, roundf(view.height * float(ph) / h)));
-        if (view.width <= 0 || view.height <= 0 ||
-            !viewport_draw(a->viewport, a->doc, vw, vh, a->selected, &error)) {
+        const double pixel_width = round(double(view.width) * pw / w);
+        const double pixel_height = round(double(view.height) * ph / h);
+        if (!(view.width > 0) || !(view.height > 0) || !isfinite(pixel_width) || !isfinite(pixel_height) ||
+            pixel_width > INT_MAX || pixel_height > INT_MAX) {
+            fprintf(stderr, "Viewport dimensions exceed integer pixel range\n");
+            ok = false;
+            break;
+        }
+        const int vw = int(fmax(1.0, pixel_width)), vh = int(fmax(1.0, pixel_height));
+        if (!viewport_draw(a->viewport, a->doc, vw, vh, a->selected, &error)) {
             fprintf(stderr, "Viewport: %s\n", error.message);
             ok = false;
             break;
@@ -288,8 +349,13 @@ int main(int argc, char **argv) {
                 break;
             }
         }
-        p::window_present(a->window);
-        ++frame;
+        if (!p::window_present(a->window, &we)) {
+            fprintf(stderr, "Window presentation: %s\n", we.message);
+            ok = false;
+            break;
+        }
+        if (opt.smoke)
+            ++frame;
         const uint64_t spent = SDL_GetTicksNS() - started;
         if (opt.smoke)
             SDL_Delay(1);
@@ -297,7 +363,8 @@ int main(int argc, char **argv) {
             SDL_DelayNS(16666667 - spent);
     }
     if (temp_created) {
-        unlink(a->path);
+        if (*temp_path)
+            unlink(temp_path);
         rmdir(temp_dir);
     }
     cleanup(*a);

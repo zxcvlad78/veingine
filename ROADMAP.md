@@ -90,3 +90,8 @@
 
 ## Повторный полный аудит 77be775
 - [x] Исправить stale AssetHandle/canceled revive, confined Linux file read и native payload types, ECS descriptor validation, bounded worker failure cleanup, RPC peer lifetime, UI invalid-frame и лишнюю память, прежние R01–R13. См. docs/code-review-2026-12-22-round2.md.
+
+
+## Третий полный аудит dd24010 (после editor)
+- [x] Закрыть подтверждённые дефекты owner-thread Lua, callback resource context, clock reentry, sparse filter, RPC live-prefix, graphics finite/file/handle guards, UI input/scroll/UTF-8/GL state, transactional editor New/Open, точность inspector, theme/save file guards, обновление build resources и event handling примеров. Добавлены регрессии, сравнительные измерения и проверка 17 самостоятельных CMake-модулей. См. [отчёт](docs/code-review-2026-12-22-round3.md).
+- [ ] Следующий отдельный этап: реальное масштабное профилирование editor/runtime и dirty-layout/transform propagation; готовить измеряемый benchmark реальных сцен, не менять алгоритмы без baseline. Дальнейшие задачи editor, asset pipeline, network lifecycle и packaging выше остаются открыты.

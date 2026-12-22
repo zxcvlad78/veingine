@@ -160,6 +160,10 @@ static bool update_audio(ecs::EcsWorld *, const sched::SystemFrame &, void *opaq
         d.audible |= fabsf(sample) > .001f;
     return true;
 }
+static bool healthy_session_event(const session::NetSessionEvent &event) {
+    return event.kind == session::net_session_none || event.kind == session::net_session_connected ||
+           event.kind == session::net_session_message;
+}
 static bool update_network(ecs::EcsWorld *, const sched::SystemFrame &, void *opaque) {
     auto &d = *static_cast<Runtime *>(opaque);
     const auto sent = session::replica_send_server(d.sender, &d.server, d.peer, 2, 1, ++d.sequence);
@@ -169,10 +173,12 @@ static bool update_network(ecs::EcsWorld *, const sched::SystemFrame &, void *op
     // smoke verification waits for its expected snapshot, with a bounded deadline.
     const auto deadline = SDL_GetTicks() + 100;
     do {
-        session::NetSessionEvent event{};
+        session::NetSessionEvent server_event{}, event{};
         const auto now = SDL_GetTicks();
-        if (session::net_server_poll(&d.server, now, &event).status != net::net_ok ||
-            session::net_client_poll(&d.client, now, &event).status != net::net_ok)
+        if (session::net_server_poll(&d.server, now, &server_event).status != net::net_ok ||
+            !healthy_session_event(server_event) ||
+            session::net_client_poll(&d.client, now, &event).status != net::net_ok ||
+            !healthy_session_event(event))
             return false;
         if (event.kind == session::net_session_message) {
             if (session::replica_receive(d.receiver, event, 2, 1) != net::REPLICA_OK)
@@ -189,7 +195,7 @@ static bool update_network(ecs::EcsWorld *, const sched::SystemFrame &, void *op
             return true;
         }
         if (!d.smoke)
-            return event.kind != session::net_session_disconnected;
+            return true;
         SDL_Delay(1);
     } while (SDL_GetTicks() < deadline);
     return false;
@@ -381,12 +387,12 @@ int main(int argc, char **argv) {
     const auto deadline = SDL_GetTicks() + 3000;
     while (SDL_GetTicks() < deadline && (!d.peer.generation || !connected)) {
         session::NetSessionEvent e{};
-        check(session::net_server_poll(&d.server, SDL_GetTicks(), &e).status == net::net_ok,
-              "server handshake");
+        check(session::net_server_poll(&d.server, SDL_GetTicks(), &e).status == net::net_ok &&
+                  healthy_session_event(e), "server handshake");
         if (e.kind == session::net_session_connected)
             d.peer = e.peer;
-        check(session::net_client_poll(&d.client, SDL_GetTicks(), &e).status == net::net_ok,
-              "client handshake");
+        check(session::net_client_poll(&d.client, SDL_GetTicks(), &e).status == net::net_ok &&
+                  healthy_session_event(e), "client handshake");
         connected |= e.kind == session::net_session_connected;
         SDL_Delay(1);
     }
@@ -430,10 +436,16 @@ int main(int argc, char **argv) {
         check(loop::loop_frame(&state, now, sched::schedule_callbacks(schedule)) == loop::LOOP_OK,
               d.error.message[0] ? d.error.message : script::script_system_error(scripts));
         if (!d.smoke) {
-            glBindFramebuffer(GL_READ_FRAMEBUFFER, d.target.framebuffer);
-            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-            glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-            platform::window_present(window);
+            int logical_width{}, logical_height{}, pixel_width{}, pixel_height{};
+            check(platform::window_sizes(window, &logical_width, &logical_height, &pixel_width, &pixel_height),
+                  "window dimensions");
+            if (pixel_width > 0 && pixel_height > 0) {
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, d.target.framebuffer);
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+                glBlitFramebuffer(0, 0, width, height, 0, 0, pixel_width, pixel_height, GL_COLOR_BUFFER_BIT,
+                                  GL_NEAREST);
+                check(platform::window_present(window, &we), we.message);
+            }
             const uint64_t spent = SDL_GetTicksNS() - now;
             if (spent < step)
                 SDL_DelayNS(step - spent);

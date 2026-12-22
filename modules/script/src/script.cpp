@@ -3,6 +3,7 @@
 #include "veingine/script/vm.hpp"
 
 #include <limits.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 extern "C" {
@@ -36,6 +37,7 @@ static constexpr uint32_t no_slot = UINT32_MAX;
 
 struct ScriptVm {
     lua_State *state;
+    pthread_t owner;
     uint64_t id;
     ScriptLimits limits;
     size_t used;
@@ -53,6 +55,8 @@ struct ScriptVm {
     uint32_t free_slot;
     uint32_t active_references;
 };
+
+bool script_is_owner(const ScriptVm *vm) { return vm && pthread_equal(vm->owner, pthread_self()); }
 
 static void write_error(char *out, size_t capacity, const char *message) {
     if (!out || !capacity)
@@ -172,8 +176,8 @@ static void initialize(lua_State *state, void *user) {
 
 ScriptStatus script_protect(ScriptVm *vm, ScriptTask task, void *user, char *error, size_t capacity) {
     write_error(error, capacity, "");
-    if (!vm || !task || vm->busy) {
-        write_error(error, capacity, "invalid or reentrant script call");
+    if (!script_is_owner(vm) || !task || vm->busy) {
+        write_error(error, capacity, "invalid, non-owner or reentrant script call");
         return SCRIPT_INVALID;
     }
     auto *state = vm->state;
@@ -237,6 +241,7 @@ ScriptVm *script_create(ScriptLimits limits, char *error, size_t capacity) {
         write_error(error, capacity, "script state allocation failed");
         return nullptr;
     }
+    vm->owner = pthread_self();
     vm->id = allocate_vm_id();
     if (!vm->id) {
         free(vm);
@@ -283,7 +288,7 @@ ScriptVm *script_create(ScriptLimits limits, char *error, size_t capacity) {
 }
 
 void script_destroy(ScriptVm *vm) {
-    if (!vm || vm->busy)
+    if (!script_is_owner(vm) || vm->busy)
         return;
     // A trusted userdata __gc callback may execute while lua_close runs.
     // Block recursive deletion, callback registration, and protected reentry.
@@ -294,8 +299,8 @@ void script_destroy(ScriptVm *vm) {
     free(vm);
 }
 
-size_t script_memory_used(const ScriptVm *vm) { return vm ? vm->used : 0; }
-size_t script_memory_peak(const ScriptVm *vm) { return vm ? vm->peak : 0; }
+size_t script_memory_used(const ScriptVm *vm) { return script_is_owner(vm) ? vm->used : 0; }
+size_t script_memory_peak(const ScriptVm *vm) { return script_is_owner(vm) ? vm->peak : 0; }
 
 struct LoadContext {
     ScriptVm *vm;
@@ -316,7 +321,7 @@ static void load_source(lua_State *state, void *user) {
 
 ScriptStatus script_load(ScriptVm *vm, const char *name, const char *source, size_t size, char *error,
                          size_t capacity) {
-    if (!vm || !name || !source || size > vm->limits.source_bytes) {
+    if (!script_is_owner(vm) || !name || !source || size > vm->limits.source_bytes) {
         write_error(error, capacity, "invalid or oversized script source");
         return SCRIPT_INVALID;
     }
@@ -403,7 +408,7 @@ static void seal_module(lua_State *state, void *user) {
 }
 
 ScriptStatus script_seal_module(ScriptVm *vm, const char *module, char *error, size_t capacity) {
-    if (!vm || vm->limits.policy != SCRIPT_RESTRICTED || vm->loaded || !module || !*module) {
+    if (!script_is_owner(vm) || vm->limits.policy != SCRIPT_RESTRICTED || vm->loaded || !module || !*module) {
         write_error(error, capacity, "module must be sealed in a restricted VM before source execution");
         return SCRIPT_INVALID;
     }
@@ -413,13 +418,15 @@ ScriptStatus script_seal_module(ScriptVm *vm, const char *module, char *error, s
 void *script_native_context(lua_State *state) { return lua_touserdata(state, lua_upvalueindex(1)); }
 
 static bool valid_ref(const ScriptVm *vm, ScriptRef ref) {
-    if (!vm || ref.vm_id != vm->id || ref.slot >= vm->limits.max_references)
+    if (!script_is_owner(vm) || ref.vm_id != vm->id || ref.slot >= vm->limits.max_references)
         return false;
     const auto *slot = &vm->references[ref.slot];
     return slot->active && slot->generation == ref.generation;
 }
 
-uint32_t script_references_used(const ScriptVm *vm) { return vm ? vm->active_references : 0; }
+uint32_t script_references_used(const ScriptVm *vm) {
+    return script_is_owner(vm) ? vm->active_references : 0;
+}
 
 ScriptStatus script_capture_ref(lua_State *state, int index, ScriptRef *out) {
     if (!state || !out)
@@ -429,9 +436,10 @@ ScriptStatus script_capture_ref(lua_State *state, int index, ScriptRef *out) {
     if (lua_getallocf(state, &context) != allocate || !context)
         return SCRIPT_INVALID;
     auto *vm = static_cast<ScriptVm *>(context);
+    if (!script_is_owner(vm) || !vm->busy || vm->closing || vm->state != state)
+        return SCRIPT_INVALID;
     const int top = lua_gettop(state);
-    if (!vm->busy || vm->closing || vm->state != state || !index || index > top || index < -top ||
-        !lua_isfunction(state, index))
+    if (!index || index > top || index < -top || !lua_isfunction(state, index))
         return SCRIPT_INVALID;
     if (vm->free_slot == no_slot)
         return SCRIPT_REFERENCE_LIMIT;
@@ -482,7 +490,7 @@ static void load_ref(lua_State *state, void *opaque) {
 }
 ScriptStatus script_load_ref(ScriptVm *vm, const char *name, const char *source, size_t size, ScriptRef *out,
                              char *error, size_t capacity) {
-    if (!vm || !name || !source || !out || size > vm->limits.source_bytes || vm->busy) {
+    if (!script_is_owner(vm) || !name || !source || !out || size > vm->limits.source_bytes || vm->busy) {
         write_error(error, capacity, "invalid or oversized script callback source");
         return SCRIPT_INVALID;
     }
@@ -628,7 +636,7 @@ ScriptStatus script_call_refs(ScriptVm *vm, const ScriptInvocation *calls, size_
     if (completed)
         *completed = 0;
     write_error(error, capacity, "");
-    if (!vm || vm->busy || (count && !calls)) {
+    if (!script_is_owner(vm) || vm->busy || (count && !calls)) {
         write_error(error, capacity, "invalid or reentrant script batch");
         return SCRIPT_INVALID;
     }

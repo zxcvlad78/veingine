@@ -10,6 +10,14 @@ static void check(bool valid, const char *label) {
     }
 }
 int main() {
+    check(percentile_index(1, 50) == 0 && percentile_index(2, 50) == 0 &&
+              percentile_index(3, 50) == 1 && percentile_index(100, 95) == 94 &&
+              percentile_index(SIZE_MAX, 100) == SIZE_MAX - 1,
+          "nearest-rank percentile without multiplication overflow");
+    uint64_t samples[]{3, UINT64_MAX, 0, 2};
+    qsort(samples, 4, sizeof(samples[0]), compare_samples<uint64_t>);
+    check(samples[0] == 0 && samples[1] == 2 && samples[2] == 3 && samples[3] == UINT64_MAX,
+          "sample comparator never subtracts overflowing values");
     uint32_t value = 123;
     const char *invalid[]{nullptr, "",   "-1",         "-18446744073709551615", "+1", " 1",
                           "1 ",    "1a", "4294967296", "18446744073709551616"};

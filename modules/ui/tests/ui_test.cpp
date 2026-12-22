@@ -127,6 +127,64 @@ static void interaction() {
           "scroll bounds");
     ui_destroy(c);
 }
+static void paste_and_scroll() {
+    auto *c = ui_create({4096, 256, 8, 1, fixture_style});
+    check(c, "paste/scroll context");
+    const UiId id = ui_id("paste");
+    const UiRect viewport{0, 0, 100, 100}, edit_box{0, 0, 80, 30};
+    // Long ASCII paste inserts at the middle while preserving a trailing suffix.
+    // The new implementation shifts that suffix once rather than once per byte.
+    char text[4096] = "suffix";
+    char incoming[2049];
+    memset(incoming, 'A', sizeof(incoming) - 1);
+    incoming[sizeof(incoming) - 1] = 0;
+    check(ui_begin(c, viewport, input(10, 10, false, true, true, UI_HOME, incoming)) == UI_OK,
+          "large paste begin");
+    auto edit = ui_text_input(c, id, edit_box, font, text, sizeof(text));
+    check(edit.changed && strlen(text) == 2048 + 6 && !strcmp(text + 2048, "suffix") && ui_end(c) == UI_OK,
+          "large paste preserves suffix");
+    for (size_t i = 0; i < 2048; ++i)
+        check(text[i] == 'A', "large paste contents");
+    // A selected string is retained when all incoming bytes are filtered;
+    // bounded paste skips controls/bad UTF-8 but stops at a scalar that will not fit.
+    char small[7] = "old";
+    check(ui_begin(c, viewport, input(0, 0, false, false, false, UI_SELECT_ALL, "\n\xff")) == UI_OK,
+          "invalid paste begin");
+    edit = ui_text_input(c, id, edit_box, font, small, sizeof(small));
+    check(!edit.changed && !strcmp(small, "old") && ui_end(c) == UI_OK, "invalid paste preserves selection");
+    check(ui_begin(c, viewport,
+                   input(0, 0, false, false, false, 0,
+                         "A\n\xD0\x90\xff"
+                         "B\xF0\x9F\x98\x80"
+                         "Z")) == UI_OK,
+          "mixed bounded paste begin");
+    edit = ui_text_input(c, id, edit_box, font, small, sizeof(small));
+    check(edit.changed &&
+              !strcmp(small, "A\xD0\x90"
+                             "B") &&
+              ui_end(c) == UI_OK,
+          "skip invalid scalars, stop before partial emoji and trailing Z");
+    // A stale raw offset after content shrink must not discard the first wheel event.
+    UiInput wheel = input(5, 5);
+    wheel.wheel_y = 1;
+    float scroll = 1000;
+    UiRect content{};
+    check(ui_begin(c, viewport, wheel) == UI_OK &&
+              ui_scroll_begin(c, {0, 0, 50, 50}, 100, 20, &scroll, &content) && scroll == 30 &&
+              content.y == -30 && ui_scroll_end(c) && ui_end(c) == UI_OK,
+          "scroll consumes wheel from effective clamped offset");
+    // A no-overflow or step-zero region cannot consume wheel needed by another region.
+    wheel.wheel_y = -1;
+    scroll = 0;
+    float inert = 0;
+    check(ui_begin(c, viewport, wheel) == UI_OK &&
+              ui_scroll_begin(c, {0, 0, 50, 50}, 20, 20, &inert, &content) && ui_scroll_end(c) &&
+              ui_scroll_begin(c, {0, 0, 50, 50}, 100, 0, &inert, &content) && ui_scroll_end(c) &&
+              ui_scroll_begin(c, {0, 0, 50, 50}, 100, 20, &scroll, &content) && scroll == 20 &&
+              ui_scroll_end(c) && ui_end(c) == UI_OK,
+          "inert scroll regions leave wheel available");
+    ui_destroy(c);
+}
 static void custom_control() {
     auto *c = ui_create({4096, 256, 8, 1, fixture_style});
     check(c, "custom context");
@@ -237,6 +295,7 @@ int main(int argc, char **argv) {
     check(argc == 1, "args");
     lifecycle();
     interaction();
+    paste_and_scroll();
     custom_control();
     utf8();
     puts("UI core tests passed");

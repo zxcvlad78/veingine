@@ -468,6 +468,9 @@ bool asset_type_valid(const AssetServer *s, AssetTypeId type) { return s && vali
 bool asset_type_matches(const AssetServer *s, AssetTypeId type, const void *tag) {
     return tag && asset_type_valid(s, type) && s->types[type.index - 1].type_tag == tag;
 }
+bool asset_type_matches_context(const AssetServer *s, AssetTypeId type, const void *tag, const void *user) {
+    return asset_type_matches(s, type, tag) && s->types[type.index - 1].user == user;
+}
 AssetStatus asset_request(AssetServer *s, AssetTypeId type, const char *path, uint64_t variant,
                           AssetHandle *out) {
     return request(s, type, path, variant, false, nullptr, 0, out);

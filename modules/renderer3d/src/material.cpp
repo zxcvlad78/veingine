@@ -1,7 +1,9 @@
 #include "veingine/renderer3d/material.hpp"
 #include "veingine/graphics/detail/gl.hpp"
 #include "veingine/graphics/shader.hpp"
+#include "veingine/scene/transform.hpp"
 #include <math.h>
+#include <string.h>
 namespace veingine::renderer3d {
 using graphics::RenderError;
 using graphics::shader_destroy;
@@ -74,7 +76,12 @@ void main(){
     p.has_shadow = glGetUniformLocation(p.id, "has_shadow");
     p.light_matrix = glGetUniformLocation(p.id, "light_matrix");
     p.shadow_bias = glGetUniformLocation(p.id, "shadow_bias");
-    if (!gl_ok(error, "lit program uniforms")) {
+    const bool uniforms_ok = gl_ok(error, "lit program uniforms");
+    if (!uniforms_ok || p.view < 0 || p.model < 0 || p.frame_mix < 0 || p.instanced < 0 || p.texture < 0 ||
+        p.textured < 0 || p.tint < 0 || p.light_direction < 0 || p.light_color < 0 || p.ambient < 0 ||
+        p.shadow_map < 0 || p.has_shadow < 0 || p.light_matrix < 0 || p.shadow_bias < 0) {
+        if (uniforms_ok)
+            render_fail(error, "lit shader missing uniforms");
         lit_program_destroy(&p);
         return false;
     }
@@ -104,6 +111,12 @@ bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &materia
         !finite_array(light.color, 3) || !finite_array(light.ambient, 3) || !isfinite(frame_mix) ||
         frame_mix < 0 || frame_mix > 1)
         return render_fail(e, "invalid lit draw");
+    if (!instanced) {
+        scene::Matrix4 transform{};
+        memcpy(transform.values, model, sizeof(transform.values));
+        if (!scene::matrix_invertible(transform))
+            return render_fail(e, "lit draw model must be nonsingular affine");
+    }
     if (shadow && (!shadow->target || !shadow->target->depth || !finite_array(shadow->view_projection, 16) ||
                    !isfinite(shadow->bias) || shadow->bias < 0))
         return render_fail(e, "invalid shadow");

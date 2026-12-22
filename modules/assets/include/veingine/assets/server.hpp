@@ -20,6 +20,8 @@ AssetStatus asset_register(AssetServer *, AssetLoader, AssetTypeId *);
 // Null tag never matches: untagged resources lack a declared native schema.
 bool asset_type_valid(const AssetServer *, AssetTypeId);
 bool asset_type_matches(const AssetServer *, AssetTypeId, const void *type_tag);
+// Backend-bound payloads additionally require the same registered loader context.
+bool asset_type_matches_context(const AssetServer *, AssetTypeId, const void *type_tag, const void *user);
 AssetStatus asset_request(AssetServer *, AssetTypeId, const char *path, uint64_t variant, AssetHandle *);
 // Memory input copied immediately, key uses same normalization but separate
 // identity from disk. A matching live key/type/variant reuses existing data.

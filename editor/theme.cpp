@@ -1,7 +1,10 @@
 #include "theme.hpp"
 #include "veingine/ui/font.hpp"
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace veingine::editor {
 namespace {
@@ -223,9 +226,20 @@ bool theme_parse(const char *source, size_t bytes, Theme *out, ThemeError *error
 bool theme_load(const char *path, Theme *out, ThemeError *error) {
     if (!path || !out)
         return fail(error, 0, "invalid theme path/output");
-    FILE *f = fopen(path, "rb");
-    if (!f)
+    const int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
         return fail(error, 0, "cannot open theme file");
+    struct stat info{};
+    if (fstat(fd, &info) || !S_ISREG(info.st_mode) || info.st_size <= 0 ||
+        uint64_t(info.st_size) > max_source_bytes) {
+        close(fd);
+        return fail(error, 0, "theme must be a bounded regular file");
+    }
+    FILE *f = fdopen(fd, "rb");
+    if (!f) {
+        close(fd);
+        return fail(error, 0, "cannot open theme stream");
+    }
     char data[max_source_bytes + 1];
     size_t count = fread(data, 1, sizeof(data), f);
     bool io_ok = !ferror(f);

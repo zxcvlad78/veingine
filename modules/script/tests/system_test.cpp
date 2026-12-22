@@ -86,6 +86,13 @@ int main() {
     check(assets::asset_register(server, wrong_loader, &wrong_type) == assets::ASSET_OK &&
               !script_system_create(w, instance, vm, 8, server, wrong_type),
           "reject incompatible resident asset type");
+    auto *other_vm = script_create({1 << 20, 4096, 10000, 8, SCRIPT_RESTRICTED}, error, sizeof(error));
+    check(other_vm && assets::asset_type_matches(server, type, callback_asset_loader(other_vm).type_tag) &&
+              !assets::asset_type_matches_context(server, type, callback_asset_loader(other_vm).type_tag,
+                                                  other_vm) &&
+              !script_system_create(w, instance, other_vm, 8, server, type),
+          "identical callback payload schema does not authorize another VM");
+    script_destroy(other_vm);
     auto *system = script_system_create(w, instance, vm, 8, server, type);
     auto *schedule = schedule_create(w, nullptr, {1, 0, 0});
     SystemId id{};

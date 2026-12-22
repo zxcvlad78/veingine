@@ -15,10 +15,6 @@
 using namespace veingine::graphics;
 using namespace veingine::platform;
 using namespace veingine::renderer3d;
-static int compare(const void *a, const void *b) {
-    const auto x = *static_cast<const double *>(a), y = *static_cast<const double *>(b);
-    return (x > y) - (x < y);
-}
 static void cube(TexturedVertex3D (&v)[24], uint32_t (&indices)[36]) {
     // Mathematical unit cube geometry: six faces, four independent UV/normal vertices each.
     const Vec3 corners[] = {{-.5f, -.5f, -.5f}, {.5f, -.5f, -.5f}, {.5f, .5f, -.5f}, {-.5f, .5f, -.5f},
@@ -143,10 +139,10 @@ int main(int argc, char **argv) {
             fprintf(stderr, "rendered no pixels\n");
             break;
         }
-        qsort(samples, frames, sizeof(double), compare);
+        qsort(samples, frames, sizeof(double), veingine::examples::compare_samples<double>);
         printf("%u indexed textured cubes, %ux%u, %u frames; nonclear pixels=%zu; p50=%.3f ms p95=%.3f ms "
                "(submit+GPU completion), instance bytes=%zu\n",
-               count, side, side, frames, visible, samples[frames / 2], samples[(frames * 95 + 99) / 100 - 1],
+               count, side, side, frames, visible, samples[veingine::examples::percentile_index(frames, 50)], samples[veingine::examples::percentile_index(frames, 95)],
                static_cast<size_t>(count) * sizeof(Instance3D));
         if (capture) {
             const size_t stride = static_cast<size_t>(side) * 4;

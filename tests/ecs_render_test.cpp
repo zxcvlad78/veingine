@@ -228,7 +228,7 @@ int main() {
     s.texture = texture;
     s.size = {16, 16};
     s.tint[1] = s.tint[2] = 0;
-    spawn(world, scene, ids2.sprite, &s, {8, 8, 0});
+    auto back = spawn(world, scene, ids2.sprite, &s, {8, 8, 0});
     s.tint[0] = 0;
     s.tint[1] = 1;
     s.order = 1;
@@ -249,6 +249,25 @@ int main() {
           "2d painter-order batching");
     pixel(9, 54, 255, 0, 0);
     pixel(16, 47, 0, 255, 0);
+    // Change the painter order repeatedly, then check the overlapping pixel.
+    // ECS row order stays unchanged, so the renderer must apply its sorted
+    // permutation afresh in every frame, including after reverting the order.
+    auto *back_sprite = static_cast<renderer2d::Sprite2D *>(ecs_get(world, back, ids2.sprite));
+    auto *front_sprite = static_cast<renderer2d::Sprite2D *>(ecs_get(world, front, ids2.sprite));
+    check(back_sprite && front_sprite, "sprite orders");
+    for (unsigned frame = 0; frame < 4; ++frame) {
+        back_sprite->order = frame % 2 == 0 ? 2 : 0;
+        glClear(GL_COLOR_BUFFER_BIT);
+        check(renderer2d::render_draw(render2, world, ids2, camera2, &batch, 64, 64, {0, 0, 64, 64}, &error),
+              "repeat reordered sprite draw");
+        if (frame % 2 == 0)
+            pixel(16, 47, 255, 0, 0);
+        else
+            pixel(16, 47, 0, 255, 0);
+        const auto reordered = renderer2d::render_stats(render2);
+        check(reordered.submitted == 2 && reordered.draw_calls == 1 && reordered.allocated_bytes == bytes,
+              "reordered batch stats unchanged");
+    }
     Visibility hidden{false};
     check(ecs_add(world, front, scene.visibility, &hidden) == ECS_OK &&
               hierarchy_update(hierarchy, world, scene) == HIERARCHY_OK,

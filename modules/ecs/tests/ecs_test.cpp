@@ -293,6 +293,31 @@ static void wide_types() {
               *static_cast<uint32_t *>(ecs_get(w, boundary[3], sparse_a)) == 3 &&
               !ecs_has(w, boundary[1], sparse_a),
           "cross-page sparse swap pop");
+    // Broad archetype requirements must stay correct across sparse filtering,
+    // both when the table and when a sparse pool drives iteration.
+    check(ecs_query_begin(w, wide, {&sparse_a, 1}, &q) == ECS_OK, "wide excluded sparse");
+    uint32_t seen = 0;
+    while (ecs_query_next(&q, &b) == ECS_OK)
+        for (uint32_t i = 0; i < b.count; ++i) {
+            check(same(b.entities[i], e[1]) || same(b.entities[i], e[2]), "wide sparse exclusion row");
+            ++seen;
+        }
+    check(seen == 2, "wide sparse exclusion population");
+    EcsComponent mixed[width + 2]{};
+    memcpy(mixed, ids, sizeof(ids));
+    mixed[width] = sparse_a;
+    const EcsComponent absent = 1;
+    check(ecs_query_begin(w, {mixed, width + 1}, {&absent, 1}, &q) == ECS_OK &&
+              ecs_query_next(&q, &b) == ECS_OK && b.count == 1 && same(b.entities[0], e[0]) &&
+              ecs_query_next(&q, &b) == ECS_END,
+          "wide required sparse, archetype exclusion");
+    mixed[width] = sparse_b;
+    mixed[width + 1] = sparse_a;
+    check(ecs_add(w, e[0], sparse_b, &value) == ECS_OK &&
+              ecs_query_begin(w, {mixed, width + 2}, {&absent, 1}, &q) == ECS_OK &&
+              ecs_query_next(&q, &b) == ECS_OK && b.count == 1 && same(b.entities[0], e[0]) &&
+              ecs_query_next(&q, &b) == ECS_END && ecs_remove(w, e[0], sparse_b) == ECS_OK,
+          "wide multiple required sparse, archetype exclusion");
     const EcsComponent req[]{ids[width - 1], sparse_a};
     check(ecs_query_begin(w, {req, 2}, {&sparse_b, 1}, &q) == ECS_OK && ecs_query_next(&q, &b) == ECS_OK &&
               b.count == 1 && same(b.entities[0], e[0]) && ecs_query_next(&q, &b) == ECS_END,

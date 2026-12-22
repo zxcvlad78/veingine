@@ -39,6 +39,8 @@ before the next simulation/render phase.
 
 ## Lifecycle and pacing
 
+The driver `now` and `sleep_until` callbacks use the same reentry guard as frame callbacks. A stop request from `now` does not execute another frame or sleep; resetting or recursively running the same LoopState from a driver callback is rejected.
+
 Zero-initialize caller-owned `LoopState` before first initialization. State
 and callbacks belong to one owner thread; do not modify state fields directly,
 reenter it, or throw exceptions from callbacks. A callback returning false

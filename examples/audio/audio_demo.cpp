@@ -35,10 +35,6 @@ static AudioClipId make_tone(AudioMixer *mixer, uint32_t rate, uint32_t channels
     return id;
 }
 
-static int compare_double(const void *a, const void *b) {
-    const double x = *static_cast<const double *>(a), y = *static_cast<const double *>(b);
-    return (x > y) - (x < y);
-}
 static bool bench(uint32_t voices) {
     // 256-frame output blocks are suitable for measuring a game audio mixer;
     // 48 kHz, three resident assets, differing rates/types and mixed spatial/UI
@@ -84,9 +80,9 @@ static bool bench(uint32_t voices) {
         }
     }
     if (ok && checksum > 0) {
-        qsort(times, repetitions, sizeof(*times), compare_double);
-        const double p50 = times[(repetitions * 50 + 99) / 100 - 1],
-                     p95 = times[(repetitions * 95 + 99) / 100 - 1];
+        qsort(times, repetitions, sizeof(*times), veingine::examples::compare_samples<double>);
+        const double p50 = times[veingine::examples::percentile_index(repetitions, 50)],
+                     p95 = times[veingine::examples::percentile_index(repetitions, 95)];
         printf("%3u voices: p50=%8.3f us, p95=%8.3f us, block budget=%8.3f us, checksum=%.3f\n", voices, p50,
                p95, block * 1000000.0 / rate, checksum);
     } else

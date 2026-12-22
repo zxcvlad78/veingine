@@ -49,10 +49,6 @@ static uint32_t number(const char *text, uint32_t max, bool allow_zero = false) 
     return veingine::examples::bounded_decimal(text, max, &value) && (value || allow_zero) ? value
                                                                                            : UINT32_MAX;
 }
-static int compare(const void *a, const void *b) {
-    auto x = *static_cast<const uint64_t *>(a), y = *static_cast<const uint64_t *>(b);
-    return (x > y) - (x < y);
-}
 static void light(void *opaque, size_t begin, size_t end) {
     auto &data = *static_cast<Kernel *>(opaque);
     for (size_t i = begin; i < end; ++i) {
@@ -130,12 +126,13 @@ static bool calibrate(JobPool *pool, uint32_t count, uint32_t iterations, JobRan
         }
         if (!passed)
             break;
-        qsort(a, samples, sizeof(uint64_t), compare);
-        qsort(b, samples, sizeof(uint64_t), compare);
-        const size_t p95 = (samples * 95 + 99) / 100 - 1;
-        *out = {a[samples / 2], a[p95], b[samples / 2], b[p95], false};
+        qsort(a, samples, sizeof(uint64_t), veingine::examples::compare_samples<uint64_t>);
+        qsort(b, samples, sizeof(uint64_t), veingine::examples::compare_samples<uint64_t>);
+        const size_t p50 = veingine::examples::percentile_index(samples, 50),
+                     p95 = veingine::examples::percentile_index(samples, 95);
+        *out = {a[p50], a[p95], b[p50], b[p95], false};
         out->choose_parallel =
-            job_choose_mode({a[samples / 2], a[p95], b[samples / 2], b[p95], worker_ranges}, margin) ==
+            job_choose_mode({a[p50], a[p95], b[p50], b[p95], worker_ranges}, margin) ==
             job_auto;
         ok = true;
     } while (false);

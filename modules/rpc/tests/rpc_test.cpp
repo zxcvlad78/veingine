@@ -73,15 +73,15 @@ static bool same(NetPeerId a, NetPeerId b) {
     return a.slot == b.slot && a.generation == b.generation;
 }
 
-static void open_fixture(Fixture* fixture) {
+static void open_fixture(Fixture* fixture, RpcConfig rpc_config = config) {
     NetAddress address{};
     CHECK(net_address(&address, "127.0.0.1", 0).status == net_ok);
     CHECK(net_server_open(&fixture->server, &address, 4, 2, net_config).status == net_ok);
     CHECK(net_local_address(fixture->server.listener, &address).status == net_ok);
-    CHECK(rpc_open(&fixture->rpcs[0], &fixture->server, config).status == net_ok);
+    CHECK(rpc_open(&fixture->rpcs[0], &fixture->server, rpc_config).status == net_ok);
     for (unsigned i = 0; i < 2; ++i) {
         CHECK(net_client_open(&fixture->client[i], &address, net_config, 0).status == net_ok);
-        CHECK(rpc_open(&fixture->rpcs[i+1], &fixture->client[i], config).status == net_ok);
+        CHECK(rpc_open(&fixture->rpcs[i+1], &fixture->client[i], rpc_config).status == net_ok);
         bool server_up = false, client_up = false;
         for (unsigned attempt = 0; attempt < 2000; ++attempt) {
             RpcEvent event{};
@@ -427,6 +427,46 @@ static void direct_server_close_test() {
     close_fixture(&fixture);
 }
 
+static void sparse_slot_churn_test() {
+    Fixture fixture{};
+    RpcConfig sparse = config;
+    sparse.max_calls = 4096;
+    open_fixture(&fixture, sparse);
+    Rpc& client = fixture.rpcs[1];
+    Rpc& server = fixture.rpcs[0];
+    const NetPeerId client_peer = fixture.client_peer[0], server_peer = fixture.server_peer[0];
+    for (unsigned repeat = 0; repeat < 32; ++repeat) {
+        RpcCallId calls[3]{};
+        for (auto& call : calls)
+            CHECK(rpc_call(&client, client_peer, echo, nullptr, 0, 1, 100, &call).status == net_ok);
+        for (const auto& call : calls) {
+            const RpcEvent event = await(&fixture, 0, rpc_request, 1);
+            CHECK(event.call.value == call.value && same(event.peer, server_peer));
+        }
+        CHECK(rpc_pending(&client, false) == 3 && rpc_pending(&server, true) == 3);
+        // Remove a middle entry, then its first and swapped-tail neighbours using IDs.
+        CHECK(rpc_reply(&server, server_peer, calls[1], rpc_success, nullptr, 0).status == net_ok);
+        RpcEvent event = await(&fixture, 1, rpc_response, 1);
+        CHECK(event.call.value == calls[1].value);
+        CHECK(rpc_pending(&client, false) == 2 && rpc_pending(&server, true) == 2);
+        CHECK(rpc_cancel(&client, client_peer, calls[0]).status == net_ok);
+        event = await(&fixture, 0, rpc_cancelled, 1);
+        CHECK(event.call.value == calls[0].value);
+        CHECK(rpc_pending(&client, false) == 1 && rpc_pending(&server, true) == 1);
+        CHECK(rpc_reply(&server, server_peer, calls[2], rpc_success, nullptr, 0).status == net_ok);
+        event = await(&fixture, 1, rpc_response, 1);
+        CHECK(event.call.value == calls[2].value);
+        CHECK(rpc_pending(&client, false) == 0 && rpc_pending(&server, true) == 0);
+        CHECK(rpc_reply(&server, server_peer, calls[1], rpc_success, nullptr, 0).status == net_invalid);
+    }
+    for (unsigned i = 0; i < 128; ++i) {
+        RpcEvent event{};
+        CHECK(rpc_poll(&server, 1, &event).status == net_ok && event.kind == rpc_none);
+        CHECK(rpc_poll(&client, 1, &event).status == net_ok && event.kind == rpc_none);
+    }
+    close_fixture(&fixture);
+}
+
 static void disconnect_test() {
     Fixture fixture{};
     open_fixture(&fixture);
@@ -516,7 +556,46 @@ static void benchmark() {
     close_fixture(&fixture);
 }
 
-int main() {
+static void idle_capacity_benchmark() {
+    Fixture small{}, large{};
+    RpcConfig sparse = config;
+    sparse.max_calls = 4096;
+    open_fixture(&small);
+    open_fixture(&large, sparse);
+    uint64_t times[2][128]{};
+    Fixture* fixtures[]{&small, &large};
+    for (unsigned sample = 0; sample < 144; ++sample) {
+        for (unsigned step = 0; step < 2; ++step) {
+            const unsigned mode = (sample + step) % 2;
+            RpcEvent event{};
+            const uint64_t start = ns();
+            for (unsigned poll = 0; poll < 32; ++poll) {
+                CHECK(rpc_poll(&fixtures[mode]->rpcs[0], 1, &event).status == net_ok &&
+                      event.kind == rpc_none);
+                CHECK(rpc_pending(&fixtures[mode]->rpcs[0], false) == 0);
+            }
+            const uint64_t elapsed = ns() - start;
+            if (sample >= 16) times[mode][sample - 16] = elapsed;
+        }
+    }
+    for (unsigned mode = 0; mode < 2; ++mode) {
+        qsort(times[mode], 128, sizeof(uint64_t), compare);
+        printf("RPC idle capacity %u: p50 %.3f us, p95 %.3f us per poll + pending count\n",
+               fixtures[mode]->rpcs[0].config.max_calls, times[mode][63] / 32000.0,
+               times[mode][121] / 32000.0);
+    }
+    close_fixture(&small);
+    close_fixture(&large);
+}
+
+int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--bench")) {
+        benchmark();
+        idle_capacity_benchmark();
+        return 0;
+    }
+    if (argc != 1)
+        return 2;
     stale_transport_identity_test();
     exclusive_poll_owner_test();
     bidirectional_test();
@@ -525,7 +604,7 @@ int main() {
     transport_backpressure_test();
     cancel_backpressure_test();
     direct_server_close_test();
+    sparse_slot_churn_test();
     disconnect_test();
-    benchmark();
     puts("RPC bidirectional requests, errors, bounded slots, cancellation, timeout, isolation and wire validation passed");
 }

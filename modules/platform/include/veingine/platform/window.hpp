@@ -19,6 +19,8 @@ struct WindowDesc {
 // or swap interval cannot be provided. No implicit adaptive-vsync fallback.
 bool window_open(Window *, const WindowDesc &, WindowError *);
 void window_close(Window *);
-void window_present(const Window &);
+// Requires this window's GL context current on the owner thread. Returns SDL
+// presentation failure instead of silently reporting a frame as submitted.
+bool window_present(const Window &, WindowError *error = nullptr);
 bool window_sizes(const Window &, int *w, int *h, int *pw, int *ph);
 } // namespace veingine::platform

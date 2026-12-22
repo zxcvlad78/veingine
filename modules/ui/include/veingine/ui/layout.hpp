@@ -8,7 +8,9 @@ bool ui_layout_begin(UiContext *, UiRect bounds, UiAxis, float spacing);
 UiRect ui_layout_next(UiContext *, float extent);
 float ui_layout_remaining(const UiContext *);
 bool ui_layout_end(UiContext *);
-// Caller owns offset; on wheel hover it is clamped, then content origin returned in content.
+// Caller owns offset; clamp to the current range before applying wheel motion,
+// then return content origin. A hovered region with no overflow or step zero
+// does not consume wheel input.
 // Calls push/pop clip only, so custom layout, controls and draw commands are usable inside.
 bool ui_scroll_begin(UiContext *, UiRect viewport, float content_height, float step, float *offset,
                      UiRect *content);

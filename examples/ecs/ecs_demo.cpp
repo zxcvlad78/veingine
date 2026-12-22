@@ -28,11 +28,6 @@ static uint32_t number(const char *text, uint32_t max) {
     return veingine::examples::bounded_decimal(text, max, &value) ? value : 0;
 }
 
-static int compare(const void *a, const void *b) {
-    const auto x = *static_cast<const uint64_t *>(a);
-    const auto y = *static_cast<const uint64_t *>(b);
-    return (x > y) - (x < y);
-}
 
 static bool initialize(EcsWorld *world, EcsComponent position, EcsComponent velocity, uint32_t count) {
     EcsQuery query{};
@@ -221,20 +216,21 @@ int main(int argc, char **argv) {
         }
         if (!valid)
             break;
-        qsort(dense_ns, frames, sizeof(uint64_t), compare);
-        qsort(sparse_ns, frames, sizeof(uint64_t), compare);
-        qsort(direct_ns, frames, sizeof(uint64_t), compare);
-        const uint32_t p95 = (frames * 95 + 99) / 100 - 1;
+        qsort(dense_ns, frames, sizeof(uint64_t), veingine::examples::compare_samples<uint64_t>);
+        qsort(sparse_ns, frames, sizeof(uint64_t), veingine::examples::compare_samples<uint64_t>);
+        qsort(direct_ns, frames, sizeof(uint64_t), veingine::examples::compare_samples<uint64_t>);
+        const size_t p50 = veingine::examples::percentile_index(frames, 50),
+                     p95 = veingine::examples::percentile_index(frames, 95);
         printf("ECS %u entities, %u archetypes, %u migrations, %u sparse markers; storage %zu B (%zu "
                "B/entity, tracked not RSS)\n",
                count, after.archetypes, migrated, sparse_count, after.allocated_bytes,
                after.allocated_bytes / count);
         printf("Dense SoA update p50/p95 %.3f/%.3f ms; sparse filtered scan p50/p95 %.3f/%.3f ms; %u frames "
                "after %u warmup, no allocation growth\n",
-               dense_ns[frames / 2] / 1000000.0, dense_ns[p95] / 1000000.0, sparse_ns[frames / 2] / 1000000.0,
+               dense_ns[p50] / 1000000.0, dense_ns[p95] / 1000000.0, sparse_ns[p50] / 1000000.0,
                sparse_ns[p95] / 1000000.0, frames, warmup);
         printf("Direct sparse pool update p50/p95 %.3f/%.3f ms (%u values, contiguous)\n",
-               direct_ns[frames / 2] / 1000000.0, direct_ns[p95] / 1000000.0, sparse_count);
+               direct_ns[p50] / 1000000.0, direct_ns[p95] / 1000000.0, sparse_count);
         ok = true;
     } while (false);
     free(entities);

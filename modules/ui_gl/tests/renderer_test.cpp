@@ -43,11 +43,34 @@ int main() {
     glEnable(GL_CULL_FACE);
     glFrontFace(GL_CCW);
     glCullFace(GL_BACK);
+    // Emulate preceding depth-only/stencil/wireframe pipeline state.
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+    glEnable(GL_STENCIL_TEST);
+    glStencilFunc(GL_NEVER, 0, ~0u);
+    glEnable(GL_RASTERIZER_DISCARD);
+    glEnable(GL_COLOR_LOGIC_OP);
+    glLogicOp(GL_CLEAR);
+    GLuint sampler{};
+    glGenSamplers(1, &sampler);
+    glBindSampler(0, sampler);
     check(ui_gl_draw(&r, data, 64, 64, {0, 0, 128, 128}, &e), e.message);
     unsigned char px[4]{};
     check(read_rgba({32, 96, 1, 1}, px, 4, &e) && px[0] >= 126 && px[0] <= 129 && px[2] >= 126 &&
               px[2] <= 129 && px[3] == 255,
           "alpha, culling, HiDPI upper-left");
+    GLint bound_sampler{}, polygon[2]{};
+    GLboolean write_mask[4]{};
+    glGetIntegerv(GL_SAMPLER_BINDING, &bound_sampler);
+    glGetIntegerv(GL_POLYGON_MODE, polygon);
+    glGetBooleanv(GL_COLOR_WRITEMASK, write_mask);
+    // Core profile sets both faces together; the active NVIDIA driver writes
+    // only the first entry. The pixel check above verifies filled geometry.
+    check(!bound_sampler && polygon[0] == GL_FILL && write_mask[0] &&
+              write_mask[1] && write_mask[2] && write_mask[3] && !glIsEnabled(GL_STENCIL_TEST) &&
+              !glIsEnabled(GL_RASTERIZER_DISCARD) && !glIsEnabled(GL_COLOR_LOGIC_OP),
+          "UI establishes its raster and sampling state");
+    glDeleteSamplers(1, &sampler);
     check(read_rgba({32, 32, 1, 1}, px, 4, &e) && px[0] == 0 && px[2] == 255, "bottom outside clip");
     check(read_rgba({96, 96, 1, 1}, px, 4, &e) && px[0] == 0 && px[2] == 255, "right outside clip");
     check(r.capacity >= data.vertex_count * sizeof(UiVertex), "frame VBO capacity");

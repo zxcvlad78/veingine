@@ -22,4 +22,5 @@ if(VEINGINE_TESTS AND VEINGINE_GPU_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_A
     add_executable(veingine_graphics_test tests/graphics_test.cpp)
     target_link_libraries(veingine_graphics_test PRIVATE veingine_graphics veingine_platform)
     add_test(NAME veingine_graphics_test COMMAND veingine_graphics_test)
+    set_tests_properties(veingine_graphics_test PROPERTIES TIMEOUT 20)
 endif()

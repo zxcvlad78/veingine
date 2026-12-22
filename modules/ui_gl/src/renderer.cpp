@@ -94,6 +94,13 @@ bool ui_gl_draw(UiGlRenderer *r, const ui::UiDrawData &data, int w, int h, graph
     glViewport(v.x, v.y, v.width, v.height);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
+    // UI uses filled triangles, independent of stencil/wireframe/depth-only
+    // passes and any rasterizer-discard setup used earlier in the frame.
+    glDisable(GL_STENCIL_TEST);
+    glDisable(GL_RASTERIZER_DISCARD);
+    glDisable(GL_COLOR_LOGIC_OP);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
     glEnable(GL_BLEND);
     glBlendEquation(GL_FUNC_ADD);
     glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
@@ -102,6 +109,7 @@ bool ui_gl_draw(UiGlRenderer *r, const ui::UiDrawData &data, int w, int h, graph
     glUniform2f(r->viewport_uniform, float(w), float(h));
     glUniform1i(r->texture_uniform, 0);
     glActiveTexture(GL_TEXTURE0);
+    glBindSampler(0, 0); // UI textures supply their own filtering/wrap state.
     glBindVertexArray(r->vao);
     glBindBuffer(GL_ARRAY_BUFFER, r->vbo);
     const bool uploaded = graphics::detail::buffer_upload(GL_ARRAY_BUFFER, data.vertices,

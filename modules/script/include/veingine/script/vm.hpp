@@ -5,6 +5,9 @@
 namespace veingine::script {
 
 // A single-thread-owned LuaJIT state. Restricted policy is the default.
+// VM must be destroyed by its creating thread, while that thread is alive.
+// Wrong-thread status calls return SCRIPT_INVALID; destroy is a no-op and
+// statistics return zero. Caller still synchronizes VM lifetime.
 struct ScriptVm;
 enum ScriptPolicy { SCRIPT_RESTRICTED, SCRIPT_TRUSTED };
 struct ScriptLimits {
@@ -29,6 +32,7 @@ enum ScriptStatus {
 
 ScriptVm *script_create(ScriptLimits limits, char *error, size_t error_capacity);
 void script_destroy(ScriptVm *vm);
+bool script_is_owner(const ScriptVm *vm);
 size_t script_memory_used(const ScriptVm *vm);
 size_t script_memory_peak(const ScriptVm *vm);
 

@@ -45,6 +45,10 @@ void begin_field(App &a, Field f) {
         return;
     if (!editor_ui_field_value(a.ui, f, a.entry, sizeof(a.entry)))
         return;
+    if (!copy(a.original_entry, sizeof(a.original_entry), a.entry))
+        return;
+    a.pending = ActionKind::none;
+    a.dirty_close = false;
     a.focus = f;
     a.cursor = strlen(a.entry);
     a.all_selected = true;
@@ -95,6 +99,11 @@ void insert_text(App &a, const char *input) {
 bool apply_field(App &a) {
     if (a.focus == Field::none)
         return true;
+    if (!strcmp(a.entry, a.original_entry)) {
+        close_field(a);
+        message(a, "No property change");
+        return true;
+    }
     if (a.focus == Field::file) {
         bool ok = copy(a.path, sizeof(a.path), a.entry);
         if (ok)
@@ -168,6 +177,8 @@ bool apply_field(App &a) {
         ok = document_edit(a.doc, o);
     if (ok) {
         close_field(a);
+        a.pending = ActionKind::none;
+        a.dirty_close = false;
         message(a, "Property updated");
     } else
         message(a, "Invalid property, parent cycle, path or value; edit not applied");

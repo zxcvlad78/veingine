@@ -26,7 +26,7 @@ TreeStatus ui_tree_interact(UiTree *t, const ui::UiInput &input) {
                     hot = r.entity;
             }
         }
-        if (!wheel && input.wheel_y && n.laid_out && n.visible &&
+        if (!wheel && input.wheel_y && t->config.scroll_step > 0 && n.laid_out && n.visible &&
             detail::contains(detail::intersection(n.rect, n.clip), input.mouse)) {
             auto *scroll = static_cast<ScrollPosition *>(ecs::ecs_get(t->world, r.entity, t->ids.scroll));
             if (scroll && (n.max_scroll.y > 0 || n.max_scroll.x > 0)) {
@@ -58,8 +58,8 @@ TreeStatus ui_tree_interact(UiTree *t, const ui::UiInput &input) {
         t->active = {};
     if (wheel) {
         float &offset = wheel_x ? wheel->x : wheel->y;
-        offset =
-            float(fmin(wheel_max, fmax(0, double(offset) - double(input.wheel_y) * t->config.scroll_step)));
+        const double current = fmin(wheel_max, fmax(0, offset));
+        offset = float(fmin(wheel_max, fmax(0, current - double(input.wheel_y) * t->config.scroll_step)));
     }
     return TREE_OK;
 }

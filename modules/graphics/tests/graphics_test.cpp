@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/stat.h>
 #define CHECK(x)                                                                                             \
     do {                                                                                                     \
         if (!(x)) {                                                                                          \
@@ -74,6 +75,7 @@ int main() {
     CHECK(pixel[0] >= 63 && pixel[0] <= 64 && pixel[1] >= 127 && pixel[1] <= 128 && pixel[2] >= 191 &&
           pixel[2] <= 192 && pixel[3] == 255);
     CHECK(!read_rgba({0, 0, 2, 2}, pixel, 4, &error));
+    CHECK(!read_rgba({INT32_MAX, 0, 1, 1}, pixel, sizeof(pixel), &error));
     GLuint pbo = 0;
     glGenBuffers(1, &pbo);
     glBindBuffer(GL_PIXEL_PACK_BUFFER, pbo);
@@ -152,6 +154,16 @@ int main() {
     unlink(fragment_file);
     CHECK(malformed_rejected && valid_linked && program);
     shader_destroy(&program);
+    char fifo_dir[] = "/tmp/veingine-shader-fifo-XXXXXX";
+    CHECK(mkdtemp(fifo_dir));
+    char fifo[sizeof(fifo_dir) + sizeof("/shader")];
+    snprintf(fifo, sizeof(fifo), "%s/shader", fifo_dir);
+    CHECK(mkfifo(fifo, 0600) == 0);
+    const bool fifo_rejected = !shader_link_files(fifo, fifo, &program, &error) && !program &&
+                               strstr(error.message, "invalid shader file or size");
+    unlink(fifo);
+    rmdir(fifo_dir);
+    CHECK(fifo_rejected);
     target_destroy(&other);
     target_destroy(&third);
     target_destroy(&target);

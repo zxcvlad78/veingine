@@ -1,3 +1,4 @@
+#include "../ui_input.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/query.hpp"
 #include "veingine/ecs/world.hpp"
@@ -8,6 +9,7 @@
 #include "veingine/ui_gl/renderer.hpp"
 #include <GL/glew.h>
 #include <fontconfig/fontconfig.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -291,6 +293,8 @@ static const char *font_path(FcConfig **fc, FcPattern **match) {
                : nullptr;
 }
 static bool capture(int w, int h, const char *path, RenderError *e) {
+    if (w <= 0 || h <= 0 || w > INT_MAX / 4 || size_t(w) > SIZE_MAX / 4 / size_t(h))
+        return false;
     size_t bytes = size_t(w) * h * 4;
     auto *pixels = static_cast<uint8_t *>(malloc(bytes));
     if (!pixels)
@@ -364,70 +368,95 @@ int main(int argc, char **argv) {
           "data registry");
     construct(demo);
     update(demo, {});
-    bool running = true, down = false, success = false;
-    float mx = 0, my = 0;
+    bool running = true, success = false, pending_cancel = false;
+    veingine::examples::UiEventState input_state{};
+    input_state.modifiers = SDL_GetModState();
     unsigned frames = 0;
     while (running) {
         uint64_t start = SDL_GetTicksNS();
-        UiInput in{};
-        SDL_Event ev{};
-        while (SDL_PollEvent(&ev)) {
-            if (ev.type == SDL_EVENT_QUIT || ev.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
-                running = false;
-            else if (ev.type == SDL_EVENT_MOUSE_MOTION) {
-                mx = ev.motion.x;
-                my = ev.motion.y;
-            } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_LEFT) {
-                mx = ev.button.x;
-                my = ev.button.y;
-                down = true;
-                in.left_pressed = true;
-            } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_UP && ev.button.button == SDL_BUTTON_LEFT) {
-                mx = ev.button.x;
-                my = ev.button.y;
-                down = false;
-                in.left_released = true;
-            } else if (ev.type == SDL_EVENT_MOUSE_WHEEL)
-                in.wheel_y += ev.wheel.y;
-            else if (ev.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
-                down = false;
-                in.left_released = true;
-            }
-        }
-        if (!running)
-            break;
-        in.mouse = {mx, my};
-        in.left_down = down;
+        namespace ex = veingine::examples;
         int w = 0, h = 0, pw = 0, ph = 0;
-        if (!window_sizes(window, &w, &h, &pw, &ph) || w <= 0 || h <= 0 || pw <= 0 || ph <= 0) {
+        auto sizes = [&] {
+            return window_sizes(window, &w, &h, &pw, &ph) && w > 0 && h > 0 && pw > 0 && ph > 0;
+        };
+        bool ready = sizes(), ok = true;
+        auto dispatch = [&](const UiInput &event) {
+            if (!ready) {
+                pending_cancel = true;
+                input_state.down = false;
+                return true;
+            }
+            const UiRect viewport{0, 0, float(w), float(h)};
+            if (ui_tree_layout(tree, demo.world, demo.ids, viewport) != TREE_OK ||
+                ui_tree_interact(tree, event) != TREE_OK)
+                return false;
+            update(demo, event);
+            return true;
+        };
+        auto deliver = [&](const SDL_Event &ev) {
+            // Cancel a capture left behind by a temporarily unavailable drawable
+            // before translating the next event, rather than dropping its new edge.
+            if (pending_cancel && ready) {
+                pending_cancel = false;
+                if (!dispatch(ex::ui_cancel(input_state)))
+                    return false;
+            }
+            UiInput event{};
+            const auto kind = ex::ui_event(input_state, ev, &event);
+            if (kind == ex::UiEventKind::close) {
+                running = false;
+                return true;
+            }
+            if (kind == ex::UiEventKind::resized) {
+                ready = sizes();
+                if (ready)
+                    pending_cancel = false; // event is already a cancellation
+            }
+            return kind == ex::UiEventKind::ignored || dispatch(event);
+        };
+
+        SDL_Event ev{};
+        while (ok && running && SDL_PollEvent(&ev))
+            ok = deliver(ev);
+        if (!running || !ok)
+            break;
+        ready = sizes();
+        if (!ready) {
+            pending_cancel = true;
+            input_state.down = false;
             SDL_Delay(16);
             continue;
         }
-        UiRect viewport{0, 0, float(w), float(h)};
+        if (pending_cancel) {
+            pending_cancel = false;
+            if (!dispatch(ex::ui_cancel(input_state)))
+                break;
+        }
+        const UiRect viewport{0, 0, float(w), float(h)};
         if (ui_tree_layout(tree, demo.world, demo.ids, viewport) != TREE_OK)
             break;
-        if (smoke) {
-            EcsEntity e = frames == 0 ? demo.inc : frames == 1 ? demo.toggle : demo.track;
-            auto *n = static_cast<ComputedNode *>(ecs_get(demo.world, e, demo.ids.computed));
-            if (frames <= 2)
-                in = {{n->rect.x + n->rect.width * (frames == 2 ? .25f : .5f),
-                       n->rect.y + n->rect.height * .5f},
-                      0,
-                      false,
-                      true,
-                      true,
-                      0,
-                      nullptr,
-                      0};
-            else
-                in = {};
+        if (smoke && frames <= 2) {
+            const EcsEntity e = frames == 0 ? demo.inc : frames == 1 ? demo.toggle : demo.track;
+            const auto *n = static_cast<const ComputedNode *>(ecs_get(demo.world, e, demo.ids.computed));
+            const UiPoint point{n->rect.x + n->rect.width * (frames == 2 ? .25f : .5f),
+                                n->rect.y + n->rect.height * .5f};
+            if (frames == 0) {
+                // Press outside, release inside, and focus loss during capture
+                // are not clicks even when queued in a single render frame.
+                SDL_Event lost{};
+                lost.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+                ok = deliver(ex::ui_button_event({-1, -1}, true)) &&
+                     deliver(ex::ui_button_event(point, false)) &&
+                     deliver(ex::ui_button_event(point, true)) && deliver(lost) &&
+                     deliver(ex::ui_button_event(point, false)) && demo.count == 0;
+            }
+            ok =
+                ok && deliver(ex::ui_button_event(point, true)) && deliver(ex::ui_button_event(point, false));
         }
-        if (ui_tree_interact(tree, in) != TREE_OK)
-            break;
-        update(demo, in);
-        if (ui_tree_layout(tree, demo.world, demo.ids, viewport) != TREE_OK ||
-            ui_begin(ctx, viewport, in) != UI_OK || ui_tree_draw(tree, ctx) != TREE_OK ||
-            ui_end(ctx) != UI_OK)
+        if (!ok || !dispatch(ex::ui_snapshot(input_state)) ||
+            ui_tree_layout(tree, demo.world, demo.ids, viewport) != TREE_OK ||
+            ui_begin(ctx, viewport, ex::ui_snapshot(input_state)) != UI_OK ||
+            ui_tree_draw(tree, ctx) != TREE_OK || ui_end(ctx) != UI_OK)
             break;
         UiDrawData data{};
         if (ui_draw_data(ctx, &data) != UI_OK)
@@ -447,7 +476,10 @@ int main(int argc, char **argv) {
         }
         if (!smoke && capture_path && frames == 0 && !capture(pw, ph, capture_path, &error))
             break;
-        window_present(window);
+        if (!window_present(window, &we)) {
+            fprintf(stderr, "%s\n", we.message);
+            break;
+        }
         ++frames;
         if (!smoke) {
             uint64_t elapsed = SDL_GetTicksNS() - start;

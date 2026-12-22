@@ -27,33 +27,26 @@ static bool valid_sprite(const Sprite &sprite, const View2D *camera) {
     return true;
 }
 bool sprite_emit(const Sprite &sprite, const View2D *camera, Vertex2D out[6]) {
-    if (!out || !valid_sprite(sprite, camera))
+    if (!out)
         return false;
-    const Point2 offset{sprite.pivot.x * sprite.size.x, sprite.pivot.y * sprite.size.y};
-    const float c = cosf(sprite.rotation), s = sinf(sprite.rotation);
-    const float camera_c = camera ? cosf(camera->rotation) : 1.0f;
-    const float camera_s = camera ? -sinf(camera->rotation) : 0.0f;
-    const Point2 local[] = {{0, 0}, {sprite.size.x, 0}, {sprite.size.x, sprite.size.y}, {0, sprite.size.y}};
-    Point2 p[4];
-    for (unsigned i = 0; i < 4; ++i) {
-        auto q = rotate({local[i].x - offset.x, local[i].y - offset.y}, c, s);
-        p[i] = {sprite.origin.x + offset.x + q.x, sprite.origin.y + offset.y + q.y};
-        if (camera) {
-            q = rotate({p[i].x - camera->center.x, p[i].y - camera->center.y}, camera_c, camera_s);
-            p[i] = {camera->viewport_center.x + q.x * camera->zoom,
-                    camera->viewport_center.y + q.y * camera->zoom};
-        }
-        if (!finite(p[i]))
-            return false;
-    }
-    const Point2 uv[] = {
-        sprite.uv_min, {sprite.uv_max.x, sprite.uv_min.y}, sprite.uv_max, {sprite.uv_min.x, sprite.uv_max.y}};
+    SpriteInstance instance{};
+    if (!sprite_instance_emit(sprite, camera, &instance))
+        return false;
+    const Point2 p[] = {instance.origin,
+                        {instance.origin.x + instance.axis_x.x, instance.origin.y + instance.axis_x.y},
+                        {instance.origin.x + instance.axis_x.x + instance.axis_y.x,
+                         instance.origin.y + instance.axis_x.y + instance.axis_y.y},
+                        {instance.origin.x + instance.axis_y.x, instance.origin.y + instance.axis_y.y}};
+    const Point2 uv[] = {instance.uv_min,
+                         {instance.uv_max.x, instance.uv_min.y},
+                         instance.uv_max,
+                         {instance.uv_min.x, instance.uv_max.y}};
     constexpr unsigned indices[] = {0, 1, 2, 0, 2, 3};
     for (unsigned i = 0; i < 6; ++i) {
         const auto j = indices[i];
         out[i] = {{p[j].x, p[j].y},
                   {uv[j].x, uv[j].y},
-                  {sprite.color[0], sprite.color[1], sprite.color[2], sprite.color[3]}};
+                  {instance.color[0], instance.color[1], instance.color[2], instance.color[3]}};
     }
     return true;
 }

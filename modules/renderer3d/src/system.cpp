@@ -12,10 +12,9 @@
 #include <string.h>
 namespace veingine::renderer3d {
 struct MeshKey {
-    uint32_t index;
     Mesh3D *mesh;
     Material3D material;
-    uint32_t frame_a, frame_b;
+    uint32_t index, frame_a, frame_b;
     float frame_mix;
 };
 struct RenderScratch {
@@ -197,9 +196,9 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
             if (count == r->max)
                 return graphics::detail::render_fail(error, "mesh render scratch limit");
             // Render pass owns backend mutation of mesh frame/instance caches; asset data remains pinned.
-            r->meshes[count] = {count,
-                                const_cast<Mesh3D *>(mesh),
+            r->meshes[count] = {const_cast<Mesh3D *>(mesh),
                                 {tex, {m.tint[0], m.tint[1], m.tint[2], m.tint[3]}},
+                                count,
                                 m.frame_a,
                                 m.frame_b,
                                 m.frame_mix};

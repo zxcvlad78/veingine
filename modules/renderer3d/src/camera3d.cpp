@@ -3,42 +3,33 @@
 #include <math.h>
 namespace veingine::renderer3d {
 
-static Vec3 sub(Vec3 a, Vec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
-static float dot(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-static Vec3 cross(Vec3 a, Vec3 b) {
-    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
-}
+static double dot(Vec3 a, Vec3 b) { return double(a.x) * b.x + double(a.y) * b.y + double(a.z) * b.z; }
 static bool finite(Vec3 p) { return isfinite(p.x) && isfinite(p.y) && isfinite(p.z); }
-static bool unit(Vec3 *v) {
-    const float l = hypotf(hypotf(v->x, v->y), v->z);
-    if (!(l > 0) || !isfinite(l))
+static bool unit(Vec3 *v, double x, double y, double z) {
+    const double length = hypot(hypot(x, y), z);
+    if (!(length > 0) || !isfinite(length))
         return false;
-    v->x /= l;
-    v->y /= l;
-    v->z /= l;
+    *v = {float(x / length), float(y / length), float(z / length)};
     return true;
+}
+static bool cross_unit(Vec3 a, Vec3 b, Vec3 *out) {
+    return unit(out, double(a.y) * b.z - double(a.z) * b.y, double(a.z) * b.x - double(a.x) * b.z,
+                double(a.x) * b.y - double(a.y) * b.x);
 }
 static bool basis(Vec3 eye, Vec3 target, Vec3 up, Vec3 *f, Vec3 *r, Vec3 *u) {
     if (!finite(eye) || !finite(target) || !finite(up))
         return false;
-    *f = sub(target, eye);
-    if (!unit(f))
-        return false;
-    *r = cross(*f, up);
-    if (!unit(r))
-        return false;
-    *u = cross(*r, *f);
-    return true;
+    return unit(f, double(target.x) - eye.x, double(target.y) - eye.y, double(target.z) - eye.z) &&
+           cross_unit(*f, up, r) && cross_unit(*r, *f, u);
 }
 bool view_look_at(Matrix4 *out, Vec3 eye, Vec3 target, Vec3 up) {
     Vec3 f{}, r{}, u{};
     if (!out || !basis(eye, target, up, &f, &r, &u))
         return false;
-    Matrix4 m{{r.x, u.x, -f.x, 0, r.y, u.y, -f.y, 0, r.z, u.z, -f.z, 0, -dot(r, eye), -dot(u, eye),
-               dot(f, eye), 1}};
-    for (float x : m.values)
-        if (!isfinite(x))
-            return false;
+    const double tx = -dot(r, eye), ty = -dot(u, eye), tz = dot(f, eye);
+    if (fabs(tx) > FLT_MAX || fabs(ty) > FLT_MAX || fabs(tz) > FLT_MAX)
+        return false;
+    Matrix4 m{{r.x, u.x, -f.x, 0, r.y, u.y, -f.y, 0, r.z, u.z, -f.z, 0, float(tx), float(ty), float(tz), 1}};
     *out = m;
     return true;
 }
@@ -115,14 +106,18 @@ bool camera3d_matrix(Matrix4 *out, const View3D &c) {
 bool project3d(ScreenPoint3D *out, const Matrix4 &m, Vec3 p, float w, float h) {
     if (!out || !finite(p) || !isfinite(w) || !isfinite(h) || w <= 0 || h <= 0)
         return false;
-    float clip[4];
+    double clip[4];
     for (unsigned i = 0; i < 4; ++i)
-        clip[i] = m.values[i] * p.x + m.values[4 + i] * p.y + m.values[8 + i] * p.z + m.values[12 + i];
+        clip[i] = double(m.values[i]) * p.x + double(m.values[4 + i]) * p.y + double(m.values[8 + i]) * p.z +
+                  m.values[12 + i];
     if (!isfinite(clip[3]) || clip[3] <= 0)
         return false;
-    ScreenPoint3D v{(clip[0] / clip[3] + 1) * w * .5f, (1 - clip[1] / clip[3]) * h * .5f, clip[2] / clip[3]};
-    if (!isfinite(v.x) || !isfinite(v.y) || !isfinite(v.depth))
+    const double x = (clip[0] / clip[3] + 1) * (double(w) * .5),
+                 y = (1 - clip[1] / clip[3]) * (double(h) * .5), depth = clip[2] / clip[3];
+    if (!isfinite(x) || !isfinite(y) || !isfinite(depth) || fabs(x) > FLT_MAX || fabs(y) > FLT_MAX ||
+        fabs(depth) > FLT_MAX)
         return false;
+    const ScreenPoint3D v{float(x), float(y), float(depth)};
     *out = v;
     return true;
 }
@@ -133,10 +128,10 @@ bool camera3d_ray(Ray3D *out, const View3D &c, float x, float y, float w, float 
     Vec3 f{}, r{}, u{};
     if (!basis(c.eye, c.target, c.up, &f, &r, &u))
         return false;
-    const float half = tanf(c.vertical_fov * .5f), dx = (2 * x / w - 1) * half * c.aspect,
-                dy = (1 - 2 * y / h) * half;
-    Vec3 direction{f.x + r.x * dx + u.x * dy, f.y + r.y * dx + u.y * dy, f.z + r.z * dx + u.z * dy};
-    if (!unit(&direction))
+    const double half = tan(double(c.vertical_fov) * .5), dx = (2 * double(x) / w - 1) * half * c.aspect,
+                 dy = (1 - 2 * double(y) / h) * half;
+    Vec3 direction{};
+    if (!unit(&direction, f.x + r.x * dx + u.x * dy, f.y + r.y * dx + u.y * dy, f.z + r.z * dx + u.z * dy))
         return false;
     *out = {c.eye, direction};
     return true;

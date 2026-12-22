@@ -3,7 +3,14 @@
 The `veingine::script` module is independent of the game and has no knowledge of units,
 simulation ticks, graphics, or game Lua APIs. The application owns the VM and
 all native callback contexts. A VM has one owner thread; callbacks may not
-reenter it, destroy it, or throw C++ exceptions through Lua. Native Lua C API
+reenter it, destroy it, or throw C++ exceptions through Lua. Public VM and
+ScriptSystem entry points enforce the creation thread (`script_is_owner`);
+foreign-thread requests reject before reading mutable VM/system state, queries
+return zero and destruction is a no-op. The owner must still synchronize
+lifetime against all outstanding callers. Raw `lua_State*` functions are only
+for trusted native callbacks on that owner thread. ScriptSystem accepts a
+callback AssetServer type only when both the schema token and loader context
+match the exact VM; it must outlive the loader and ScriptSystem. Native Lua C API
 functions can use `script_native_context(state)` to read their registered
 pointer. Contexts must remain valid while a closure can be reached.
 
@@ -137,7 +144,7 @@ From repository root:
 ```sh
 c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -Imodules/script/include \
   $(pkg-config --cflags luajit) modules/script/src/script.cpp modules/script/tests/script_test.cpp \
-  $(pkg-config --libs luajit) -o /tmp/veingine_script_test
+  $(pkg-config --libs luajit) -pthread -o /tmp/veingine_script_test
 timeout 15 /tmp/veingine_script_test
 ```
 
@@ -149,7 +156,7 @@ https://www.lua.org/manual/5.1/manual.html .
 ```sh
 c++ -O2 -std=c++20 -Wall -Wextra -Wpedantic -Werror -Imodules/script/include \
   $(pkg-config --cflags luajit) modules/script/src/script.cpp modules/script/tests/script_test.cpp \
-  $(pkg-config --libs luajit) -o /tmp/veingine_script_test
+  $(pkg-config --libs luajit) -pthread -o /tmp/veingine_script_test
 timeout 15 /tmp/veingine_script_test --benchmark
 ```
 

@@ -237,6 +237,55 @@ static void driver() {
               loop_run(&state, d, work, 2) == LOOP_OVERFLOW && state.stats.frames == 1 && !clock.sleeps,
           "pacing deadline overflow");
 }
+struct ReentrantClock {
+    LoopState *state;
+    uint64_t time;
+    unsigned reads, sleeps, stop_read;
+};
+static bool reentrant_now(void *user, uint64_t *out);
+static bool reentrant_sleep(void *user, uint64_t deadline);
+static void verify_driver_guard(ReentrantClock &clock) {
+    auto *state = clock.state;
+    check(loop_init(state, {1, 1, 1, 0}, 0) == LOOP_INVALID &&
+              loop_frame(state, state->last_ns, {}) == LOOP_INVALID &&
+              loop_run(state, {&clock, reentrant_now, reentrant_sleep}, {}, 1) == LOOP_INVALID &&
+              loop_pause(state, true, state->last_ns) == LOOP_INVALID &&
+              loop_step(state, {}) == LOOP_INVALID,
+          "clock callback cannot mutate or recursively drive loop");
+}
+static bool reentrant_now(void *user, uint64_t *out) {
+    auto &clock = *static_cast<ReentrantClock *>(user);
+    verify_driver_guard(clock);
+    if (++clock.reads == clock.stop_read)
+        loop_stop(clock.state);
+    *out = clock.time;
+    return true;
+}
+static bool reentrant_sleep(void *user, uint64_t deadline) {
+    auto &clock = *static_cast<ReentrantClock *>(user);
+    verify_driver_guard(clock);
+    ++clock.sleeps;
+    clock.time = deadline;
+    return true;
+}
+static void driver_reentry() {
+    LoopState state{};
+    ReentrantClock clock{&state, 0, 0, 0, 0};
+    LoopDriver d{&clock, reentrant_now, reentrant_sleep};
+    check(loop_init(&state, {10, 50, 4, 10}, 0) == LOOP_OK &&
+              loop_run(&state, d, {}, 2) == LOOP_OK && state.stats.frames == 2 &&
+              state.stats.ticks == 1 && clock.reads == 3 && clock.sleeps == 1 && !state.in_frame,
+          "driver callbacks blocked without corrupting outer loop");
+    clock = {&state, 0, 0, 0, 2};
+    check(loop_init(&state, {10, 50, 4, 10}, 0) == LOOP_OK &&
+              loop_run(&state, d, {}, 2) == LOOP_STOPPED && state.stats.frames == 1 &&
+              !clock.sleeps && !state.in_frame,
+          "stop in finish clock callback skips pacing wait");
+    clock = {&state, 0, 0, 0, 1};
+    check(loop_init(&state, {10, 50, 4, 10}, 0) == LOOP_OK &&
+              loop_run(&state, d, {}, 2) == LOOP_STOPPED && !state.stats.frames && !state.in_frame,
+          "stop in starting clock callback skips frame");
+}
 static uint32_t random_state = 0x9e3779b9;
 static uint32_t random_u32() {
     random_state ^= random_state << 13;
@@ -289,6 +338,7 @@ int main() {
     pause_and_stop();
     bounds();
     driver();
+    driver_reentry();
     random_schedules();
 #if defined(VEINGINE_LOOP_POSIX)
     real_clock();

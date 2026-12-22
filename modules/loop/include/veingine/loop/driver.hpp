@@ -13,6 +13,8 @@ struct LoopDriver {
 
 // max_frames == 0 runs until stop/error. With pacing, sleep_until is required.
 // Pacing deadlines are absolute timestamps in the same clock domain as now.
+// Clock callbacks may request loop_stop, but must not reinitialize or reenter
+// the same loop; those operations return LOOP_INVALID.
 LoopStatus loop_run(LoopState *state, LoopDriver driver, LoopCallbacks callbacks, uint64_t max_frames = 0);
 
 } // namespace veingine::loop

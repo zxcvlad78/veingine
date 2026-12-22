@@ -1,4 +1,5 @@
 #include "veingine/renderer3d/camera.hpp"
+#include "veingine/renderer3d/material.hpp"
 #include <float.h>
 #include <math.h>
 #include <stdio.h>
@@ -40,5 +41,30 @@ int main() {
     const float previous = m.values[0];
     CHECK(!projection_perspective(&m, nextafterf(3.14159265358979323846f, 0), FLT_MAX, 1, 2));
     CHECK(m.values[0] == previous);
+    // Logical viewport may be large: don't overflow intermediary 2*x or 2*w.
+    CHECK(camera3d_ray(&ray, camera, FLT_MAX, FLT_MAX * .5f, FLT_MAX, FLT_MAX));
+    CHECK(near(ray.direction.x, 2 / sqrtf(5)) && near(ray.direction.z, -1 / sqrtf(5)));
+    const Matrix4 identity{{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
+    CHECK(project3d(&p, identity, {1, -1, 0}, FLT_MAX, FLT_MAX) && p.x == FLT_MAX && p.y == FLT_MAX);
+    // Direction can be normalized even if subtracting finite endpoints would overflow float.
+    CHECK(view_look_at(&m, {-FLT_MAX, 0, 0}, {FLT_MAX, 0, 0}, {0, 1, 0}));
+    CHECK(m.values[2] == -1 && m.values[14] == -FLT_MAX);
+    veingine::graphics::RenderError error{};
+    Mesh3D incomplete{};
+    incomplete.vertices = 1;
+    CHECK(!mesh_create(&incomplete, &error) && incomplete.vertices == 1);
+    Mesh3D mesh{};
+    mesh.vao = 1;
+    mesh.layout_valid = true;
+    Instance3D projective{{1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
+    CHECK(!mesh_upload_instances(&mesh, &projective, 1, veingine::graphics::BufferUsage::stream, &error));
+    LitProgram program{};
+    program.id = 1;
+    const Material3D material{nullptr, {1, 1, 1, 1}};
+    const DirectionalLightParams light{{0, 1, 0}, {1, 1, 1}, {0, 0, 0}};
+    Matrix4 singular = identity;
+    singular.values[0] = 0;
+    CHECK(!lit_draw(program, mesh, material, light, nullptr, identity.values, singular.values, 0, false,
+                    &error));
     puts("Perspective, orthographic, look-at, project and camera ray passed");
 }

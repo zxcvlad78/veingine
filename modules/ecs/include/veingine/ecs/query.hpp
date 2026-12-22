@@ -9,7 +9,7 @@ struct EcsQuery {
     EcsTypes required, excluded;
     uint32_t archetype, row, sparse_driver, offset;
     uint32_t cached_table;
-    bool cached_match, sparse_excluded, sparse_filtered;
+    bool cached_match, sparse_excluded, sparse_required_multiple;
 };
 struct EcsBatch {
     const EcsEntity *entities;
@@ -18,6 +18,8 @@ struct EcsBatch {
     uint64_t version;
     uint32_t archetype, row, sparse_driver; // UINT32_MAX means archetype storage.
 };
+// The type arrays must remain immutable and alive until iteration ends.
+// Cursor/batch fields are read-only to callers.
 // Structural mutations, registration and capacity changes invalidate query,
 // batches and borrowed data. Setting existing values is not structural.
 // Do not use any of these after destroying their owner world.

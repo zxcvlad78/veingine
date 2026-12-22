@@ -114,11 +114,14 @@ static size_t boundary(const char *text, size_t bytes, size_t offset) {
         --offset;
     return offset;
 }
+static bool insertable(uint32_t cp, size_t bytes) {
+    return cp >= 32 && cp != 127 && (cp != 0xfffd || bytes == 3);
+}
 static bool valid_text(const char *text, size_t bytes) {
     for (size_t i = 0; i < bytes;) {
         size_t start = i;
         auto cp = ui_utf8_next(text, bytes, &i);
-        if (cp < 32 || cp == 127 || (cp == 0xfffd && i - start != 3))
+        if (!insertable(cp, i - start))
             return false;
     }
     return true;
@@ -216,21 +219,38 @@ UiEditResult ui_text_input(UiContext *c, UiId id, UiRect r, const UiFont &font, 
                 c->anchor = next(buffer, length, c->cursor);
             result.changed |= erase_selection(c, buffer, length);
         }
+        // A paste may contain many UTF-8 scalars. Count the accepted prefix
+        // first, then move the trailing text once instead of once per scalar.
+        const size_t selected = c->anchor > c->cursor ? c->anchor - c->cursor : c->cursor - c->anchor;
+        const size_t room = cap - 1 - (length - selected);
+        size_t accepted = 0, consumed = 0;
         for (size_t i = 0; i < c->input.text_bytes;) {
-            size_t start = i;
-            uint32_t cp = ui_utf8_next(c->input.text, c->input.text_bytes, &i);
-            size_t n = i - start;
-            if (cp < 32 || cp == 127 || (cp == 0xfffd && n != 3))
-                continue;
-            size_t selected = c->anchor > c->cursor ? c->anchor - c->cursor : c->cursor - c->anchor;
-            if (n > cap - 1 - (length - selected))
-                break;
+            const size_t start = i;
+            const uint32_t cp = ui_utf8_next(c->input.text, c->input.text_bytes, &i);
+            const size_t n = i - start;
+            if (insertable(cp, n)) {
+                if (n > room - accepted)
+                    break;
+                accepted += n;
+            }
+            consumed = i;
+        }
+        if (accepted) {
             erase_selection(c, buffer, length);
-            memmove(buffer + c->cursor + n, buffer + c->cursor, length - c->cursor + 1);
-            memcpy(buffer + c->cursor, c->input.text + start, n);
-            c->cursor += n;
+            memmove(buffer + c->cursor + accepted, buffer + c->cursor, length - c->cursor + 1);
+            size_t written = 0;
+            for (size_t i = 0; i < consumed;) {
+                const size_t start = i;
+                const uint32_t cp = ui_utf8_next(c->input.text, consumed, &i);
+                const size_t n = i - start;
+                if (insertable(cp, n)) {
+                    memcpy(buffer + c->cursor + written, c->input.text + start, n);
+                    written += n;
+                }
+            }
+            c->cursor += accepted;
             c->anchor = c->cursor;
-            length += n;
+            length += accepted;
             result.changed = true;
         }
         result.submitted = (keys & UI_ENTER) != 0;

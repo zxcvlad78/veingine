@@ -391,7 +391,7 @@ void display_field(EditorUi &d, Field id, const char *value, const char *entry) 
 }
 void float_field(EditorUi &d, Field f, float value, const char *entry) {
     char b[64];
-    snprintf(b, sizeof(b), "%.5g", double(value));
+    snprintf(b, sizeof(b), "%.9g", double(value));
     display_field(d, f, b, entry);
 }
 } // namespace

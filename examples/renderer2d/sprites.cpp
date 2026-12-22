@@ -14,10 +14,6 @@
 using namespace veingine::graphics;
 using namespace veingine::platform;
 using namespace veingine::renderer2d;
-static int compare(const void *a, const void *b) {
-    const auto x = *static_cast<const double *>(a), y = *static_cast<const double *>(b);
-    return (x > y) - (x < y);
-}
 int main(int argc, char **argv) {
     uint32_t count = 10000, frames = 120, side = 512;
     bool instanced = false;
@@ -152,13 +148,14 @@ void main(){fragment=texture(atlas,uv)*tint;})";
             snprintf(error.message, sizeof(error.message), "rendered no pixels");
             break;
         }
-        qsort(cpu_samples, frames, sizeof(double), compare);
-        qsort(samples, frames, sizeof(double), compare);
-        const auto p95 = (frames * 95 + 99) / 100 - 1;
+        qsort(cpu_samples, frames, sizeof(double), veingine::examples::compare_samples<double>);
+        qsort(samples, frames, sizeof(double), veingine::examples::compare_samples<double>);
+        const size_t p50 = veingine::examples::percentile_index(frames, 50),
+                     p95 = veingine::examples::percentile_index(frames, 95);
         printf("%u visible atlas sprites, %ux%u, %u frames; nonclear pixels=%zu; CPU emit p50/p95 %.3f/%.3f "
                "ms; GPU submit+finish p50/p95 %.3f/%.3f ms; vertex bytes=%zu\n",
-               count, side, side, frames, colored, cpu_samples[frames / 2], cpu_samples[p95],
-               samples[frames / 2], samples[p95],
+               count, side, side, frames, colored, cpu_samples[p50], cpu_samples[p95],
+               samples[p50], samples[p95],
                instanced ? static_cast<size_t>(count) * sizeof(SpriteInstance) : capacity * sizeof(Vertex2D));
         ok = true;
     } while (false);

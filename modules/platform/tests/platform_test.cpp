@@ -24,9 +24,10 @@ int main() {
     CHECK(window_sizes(window, &w, &h, &pw, &ph));
     CHECK(w == 128 && h == 96 && pw > 0 && ph > 0);
     CHECK(!window_open(&window, {"test", 128, 96, 3, 3, 0, true, true}, &error));
-    window_present(window);
+    CHECK(window_present(window, &error));
     window_close(&window);
     CHECK(!window.handle && !window.context);
+    CHECK(!window_present(window, &error));
     CHECK(window_open(&window, {"test", 64, 64, 3, 3, 0, true, false}, &error));
     window_close(&window);
     puts("Window/context creation, dimensions and reopen passed");

@@ -81,7 +81,10 @@ peer capacity, and a single scratch buffer of `12 + max_payload` bytes.
 No request/reply/cancel allocates memory per call. Configuration is rejected
 if its maximum wire frame cannot fit the underlying session payload/TX capacity.
 An empty method table allows outgoing calls but rejects all incoming methods.
-Pending slot lookup is linear in configured capacity; methods use binary search.
+Active calls occupy packed slot arrays, with constant-time append, removal and
+pending counts. Pending lookups and timeout sweeps visit only active records,
+not configured capacity; an empty poll skips slot scanning. Methods use binary
+search. Ordering between simultaneous terminal events is unspecified.
 
 The timeout starts at successful queueing (including time spent in the TX
 ring), or receipt for inbound work. Timeout releases the slot and emits
@@ -121,4 +124,6 @@ cancellation, caller and server timeouts, disconnect, malformed/duplicate
 wire messages, out-of-peer responses, pass-through channels, and a same-process
 loopback echo benchmark (32 warmups, 256 measured samples, nearest-rank
 p50/p95/p99/max). Timing values are diagnostics, not fixed performance assertions.
-No tests open public ports or require Internet access.
+The explicit `--bench` diagnostics also compare empty real-loopback RPC polls
+at capacities 2 and 4096, interleaving 128 samples per capacity (32 polls plus
+pending count per sample). No tests open public ports or require Internet access.

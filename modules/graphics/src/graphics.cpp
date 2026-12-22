@@ -3,21 +3,24 @@
 #include "veingine/graphics/shader.hpp"
 #include "veingine/graphics/target.hpp"
 #include "veingine/graphics/texture.hpp"
+#include <fcntl.h>
 #include <stdlib.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <string.h>
 namespace veingine::graphics {
 using detail::gl_begin;
 using detail::gl_ok;
 using detail::render_fail;
 
-static GLuint compile(GLenum type, const char *source, RenderError *e) {
+static GLuint compile(GLenum type, const char *source, RenderError *e, const GLint *length = nullptr) {
     GLuint shader = glCreateShader(type);
     if (!shader) {
         if (gl_ok(e, "shader creation"))
             render_fail(e, "glCreateShader failed");
         return 0;
     }
-    glShaderSource(shader, 1, &source, nullptr);
+    glShaderSource(shader, 1, &source, length);
     glCompileShader(shader);
     GLint ok = 0;
     glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
@@ -78,53 +81,61 @@ bool shader_link_source(const char *vertex, const char *fragment, uint32_t *out,
     }
     return link(vs, fs, out, e);
 }
-static char *read_shader(const char *path, RenderError *e) {
+static char *read_shader(const char *path, GLint *length, RenderError *e) {
     if (!path) {
         render_fail(e, "missing shader path");
         return nullptr;
     }
-    FILE *f = fopen(path, "rb");
-    if (!f) {
+    // Open without waiting on a FIFO. This is an explicit caller path, not
+    // an AssetServer root: only bounded regular files can supply GLSL bytes.
+    const int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) {
         render_fail(e, "cannot open shader");
         return nullptr;
     }
-    if (fseek(f, 0, SEEK_END)) {
-        fclose(f);
-        render_fail(e, "cannot seek shader");
+    struct stat status{};
+    constexpr off_t max_shader_bytes = 1024 * 1024;
+    if (fstat(fd, &status) || !S_ISREG(status.st_mode) || status.st_size <= 0 ||
+        status.st_size > max_shader_bytes) {
+        close(fd);
+        render_fail(e, "invalid shader file or size");
         return nullptr;
     }
-    long n = ftell(f);
-    if (n < 0 || n > 1024 * 1024 || fseek(f, 0, SEEK_SET)) {
-        fclose(f);
-        render_fail(e, "invalid shader size");
+    FILE *f = fdopen(fd, "rb");
+    if (!f) {
+        close(fd);
+        render_fail(e, "cannot read shader");
         return nullptr;
     }
-    char *data = static_cast<char *>(malloc(static_cast<size_t>(n) + 1));
+    const size_t bytes = static_cast<size_t>(status.st_size);
+    char *data = static_cast<char *>(malloc(bytes));
     if (!data) {
         fclose(f);
         render_fail(e, "out of memory");
         return nullptr;
     }
-    if (fread(data, 1, n, f) != static_cast<size_t>(n)) {
-        fclose(f);
+    const bool read_ok = fread(data, 1, bytes, f) == bytes && fgetc(f) == EOF && !ferror(f);
+    fclose(f);
+    if (!read_ok) {
         free(data);
-        render_fail(e, "cannot read shader");
+        render_fail(e, "cannot read complete shader");
         return nullptr;
     }
-    fclose(f);
-    if (memchr(data, 0, static_cast<size_t>(n))) {
+    if (memchr(data, 0, bytes)) {
         free(data);
         render_fail(e, "shader file contains embedded NUL");
         return nullptr;
     }
-    data[n] = 0;
+    *length = static_cast<GLint>(bytes);
     return data;
 }
 static GLuint compile_file(GLenum type, const char *path, RenderError *e) {
-    char *source = read_shader(path, e);
+    GLint length{};
+    char *source = read_shader(path, &length, e);
     if (!source)
         return 0;
-    GLuint shader = compile(type, source, e);
+    // Exact GL source length, no extra terminator allocation or tainted index.
+    GLuint shader = compile(type, source, e, &length);
     free(source);
     return shader;
 }
@@ -316,7 +327,8 @@ void target_bind(const RenderTarget *t) {
         glViewport(0, 0, t->width, t->height);
 }
 bool read_rgba(Viewport v, void *pixels, size_t capacity, RenderError *e) {
-    if (v.width <= 0 || v.height <= 0 || !pixels ||
+    if (v.width <= 0 || v.height <= 0 || !pixels || int64_t(v.x) + v.width > INT32_MAX ||
+        int64_t(v.y) + v.height > INT32_MAX ||
         static_cast<size_t>(v.width) > SIZE_MAX / static_cast<size_t>(v.height) / 4 ||
         capacity < static_cast<size_t>(v.width) * v.height * 4)
         return render_fail(e, "invalid readback");

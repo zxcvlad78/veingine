@@ -140,6 +140,7 @@ bool switch_theme(App &a, uint32_t index) {
     a.ui = ui;
     a.theme_index = index;
     a.theme_menu = false;
+    a.has_layout = false;
     close_field(a);
     return true;
 }
@@ -157,15 +158,21 @@ static bool new_doc(App &a, graphics::RenderError &err) {
     auto *d = document_create(a.max_objects, a.history, 2, 3, 4);
     if (!d)
         return false;
-    // The editable document stays valid independent of viewport resource creation.
+    // Keep authored scene and history alive until the candidate viewport binds.
+    if (!viewport_bind(a.viewport, d, &err)) {
+        document_destroy(d);
+        return false;
+    }
     document_destroy(a.doc);
     a.doc = d;
     a.selected = 0;
+    a.previous_failed = 0;
     a.path[0] = 0;
     a.saved_revision = document_revision(d);
     a.dirty_close = false;
     close_field(a);
-    return viewport_bind(a.viewport, a.doc, &err);
+    a.has_layout = false;
+    return true;
 }
 static bool confirm_discard(App &a, ActionKind kind) {
     if (!dirty(a))
@@ -195,6 +202,7 @@ void act(App &a, Action action, const ui::UiInput &in, graphics::RenderError &er
         a.pending = ActionKind::none;
     if (action.kind != ActionKind::field && a.focus != Field::none)
         close_field(a);
+    const uint64_t before_revision = document_revision(a.doc);
     switch (action.kind) {
     case ActionKind::create_document:
         if (confirm_discard(a, action.kind))
@@ -207,14 +215,21 @@ void act(App &a, Action action, const ui::UiInput &in, graphics::RenderError &er
             break;
         }
         if (confirm_discard(a, action.kind)) {
-            if (document_load(a.doc, a.path)) {
+            auto *candidate = document_create(a.max_objects, a.history, 2, 3, 4);
+            if (candidate && document_load(candidate, a.path) &&
+                viewport_bind(a.viewport, candidate, &error)) {
+                document_destroy(a.doc);
+                a.doc = candidate;
+                a.has_layout = false;
                 a.selected = 0;
+                a.previous_failed = 0;
                 a.saved_revision = document_revision(a.doc);
                 a.dirty_close = false;
-                changed_ok(a, viewport_bind(a.viewport, a.doc, &error), "Scene opened",
-                           "Scene opened; viewport bind failed");
-            } else
+                message(a, "Scene opened");
+            } else {
+                document_destroy(candidate);
                 message(a, "Open failed; current scene unchanged");
+            }
         }
         break;
     case ActionKind::save:
@@ -272,6 +287,9 @@ void act(App &a, Action action, const ui::UiInput &in, graphics::RenderError &er
             float x = (in.mouse.x - a.last_view.x) * a.last_pixel_w / a.last_view.width;
             float y = (in.mouse.y - a.last_view.y) * a.last_pixel_h / a.last_view.height;
             a.selected = viewport_pick(a.viewport, x, y);
+            Object selected{};
+            if (a.selected && !document_get(a.doc, a.selected, &selected))
+                a.selected = 0;
             message(a, a.selected ? "Entity selected in viewport" : "Selection cleared");
         }
         break;
@@ -282,9 +300,13 @@ void act(App &a, Action action, const ui::UiInput &in, graphics::RenderError &er
     default:
         break;
     }
+    if (document_revision(a.doc) != before_revision) {
+        a.pending = ActionKind::none;
+        a.dirty_close = false;
+    }
 }
 bool snapshot(int w, int h, const char *path, graphics::RenderError &e) {
-    if (w <= 0 || h <= 0 || size_t(w) > SIZE_MAX / 4 / size_t(h))
+    if (w <= 0 || h <= 0 || w > INT_MAX / 4 || size_t(w) > SIZE_MAX / 4 / size_t(h))
         return false;
     size_t n = size_t(w) * h * 4;
     auto *p = static_cast<uint8_t *>(malloc(n));
@@ -298,7 +320,7 @@ bool snapshot(int w, int h, const char *path, graphics::RenderError &e) {
             SDL_DestroySurface(s);
     }
     if (ok) {
-        uint32_t varied = 0;
+        size_t varied = 0;
         for (size_t i = 4; i < n; i += 4)
             varied += memcmp(p, p + i, 3) != 0;
         ok = varied > 1000;

@@ -148,6 +148,21 @@ LoopStatus loop_step(LoopState *state, LoopCallbacks callbacks) {
     return state->stopped ? LOOP_STOPPED : LOOP_OK;
 }
 
+// Clock callbacks run on the same owner thread as frame callbacks. Prevent
+// accidental reentry/reset of the state while the driver is measuring a frame.
+static bool driver_now(LoopState *state, LoopDriver driver, uint64_t *out) {
+    state->in_frame = true;
+    const bool ok = driver.now(driver.user, out);
+    state->in_frame = false;
+    return ok;
+}
+static bool driver_sleep(LoopState *state, LoopDriver driver, uint64_t deadline) {
+    state->in_frame = true;
+    const bool ok = driver.sleep_until(driver.user, deadline);
+    state->in_frame = false;
+    return ok;
+}
+
 LoopStatus loop_run(LoopState *state, LoopDriver driver, LoopCallbacks callbacks, uint64_t max_frames) {
     if (!state || !state->initialized || state->in_frame || !driver.now ||
         (state->config.frame_period_ns && !driver.sleep_until))
@@ -159,8 +174,10 @@ LoopStatus loop_run(LoopState *state, LoopDriver driver, LoopCallbacks callbacks
     uint64_t not_before = 0;
     while (!state->stopped) {
         uint64_t start{};
-        if (!driver.now(driver.user, &start))
+        if (!driver_now(state, driver, &start))
             return LOOP_CLOCK_ERROR;
+        if (state->stopped)
+            return LOOP_STOPPED;
         if (start < last_observed)
             return LOOP_CLOCK_REGRESSION;
         if (start < not_before)
@@ -176,14 +193,16 @@ LoopStatus loop_run(LoopState *state, LoopDriver driver, LoopCallbacks callbacks
             uint64_t finish{}, deadline{};
             if (!add(start, state->config.frame_period_ns, &deadline))
                 return LOOP_OVERFLOW;
-            if (!driver.now(driver.user, &finish))
+            if (!driver_now(state, driver, &finish))
                 return LOOP_CLOCK_ERROR;
+            if (state->stopped)
+                return LOOP_STOPPED;
             if (finish < start)
                 return LOOP_CLOCK_REGRESSION;
             last_observed = finish;
             // Do not spin or sleep after an overrun. Rebase next deadline on actual frame start.
             if (finish < deadline) {
-                if (!driver.sleep_until(driver.user, deadline))
+                if (!driver_sleep(state, driver, deadline))
                     return LOOP_CLOCK_ERROR;
                 // A successful sleeper must reach its absolute deadline.
                 not_before = deadline;

@@ -114,6 +114,16 @@ int main(int argc, char **argv) {
     check(ed::viewport_pick(v, resized_w / 2 + 15, resized_h / 2) == mesh_id,
           "pick actual mesh bounds outside origin marker radius");
     const size_t with_mesh = non_background(v, resized_w, resized_h, light.palette.viewport);
+    // A candidate with no runtime component/entity reserves cannot bind.
+    // The existing viewport must remain usable after the failed candidate is destroyed.
+    auto *invalid_candidate = ed::document_create(4, 8);
+    check(invalid_candidate && !ed::viewport_bind(v, invalid_candidate, &error),
+          "candidate bind fails without runtime reserves");
+    ed::document_destroy(invalid_candidate);
+    check(ed::viewport_draw(v, doc, resized_w, resized_h, mesh_id, &error) &&
+              ed::viewport_stats(v).meshes == 1 && ed::document_revision(doc) == revision &&
+              ed::viewport_pick(v, resized_w / 2, resized_h / 2) == mesh_id,
+          "failed candidate bind retained previous live scene and mesh");
     check(ed::document_get(doc, mesh_id, &mesh), "read mesh object");
     mesh.transform.scale.x = 0;
     check(ed::document_edit(doc, mesh) && ed::viewport_draw(v, doc, resized_w, resized_h, mesh_id, &error) &&

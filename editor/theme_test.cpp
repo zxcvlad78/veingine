@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 using namespace veingine::editor;
 
@@ -128,5 +130,14 @@ int main(int argc, char **argv) {
     memcpy(before, &current, sizeof(current));
     check(!theme_load(nullptr, &current, &error) && !memcmp(before, &current, sizeof(current)),
           "I/O failure transactional");
+    char dir[] = "/tmp/veingine-theme-XXXXXX";
+    check(mkdtemp(dir) != nullptr, "temporary theme fixture directory");
+    char fifo[128]{};
+    snprintf(fifo, sizeof(fifo), "%s/blocked.theme", dir);
+    check(mkfifo(fifo, 0600) == 0, "FIFO fixture");
+    check(!theme_load(fifo, &current, &error) && !memcmp(before, &current, sizeof(current)),
+          "FIFO theme rejected without blocking");
+    unlink(fifo);
+    rmdir(dir);
     puts("complete themed palettes, readable contrast and strict transactional parsing passed");
 }

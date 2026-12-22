@@ -27,7 +27,7 @@ struct App {
     uint32_t theme_count{}, theme_index{}, max_objects{}, history{};
     ObjectId selected{};
     Field focus{};
-    char entry[entry_capacity]{}, path[entry_capacity]{}, status[256]{};
+    char entry[entry_capacity]{}, original_entry[entry_capacity]{}, path[entry_capacity]{}, status[256]{};
     size_t cursor{};
     bool all_selected{}, running{true}, dirty_close{}, has_layout{}, theme_menu{};
     uint32_t previous_failed{};
@@ -55,6 +55,7 @@ void act(App &, Action, const ui::UiInput &, graphics::RenderError &);
 void key(App &, const SDL_KeyboardEvent &, graphics::RenderError &);
 bool snapshot(int w, int h, const char *path, graphics::RenderError &);
 void cleanup(App &);
+bool smoke_input_events(App &);
 bool smoke_step(App &, int frame, ui::UiInput *, graphics::RenderError &, uint32_t initial_count,
                 ObjectId first);
 } // namespace veingine::editor

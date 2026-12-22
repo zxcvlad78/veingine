@@ -1,8 +1,18 @@
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
 #include <time.h>
 
 namespace veingine::examples {
+// Nearest-rank percentile of sorted samples (count > 0, percentile 1..100).
+// Split the multiplication so even SIZE_MAX samples cannot overflow.
+inline size_t percentile_index(size_t count, unsigned percentile) {
+    return count / 100 * percentile + ((count % 100) * percentile + 99) / 100 - 1;
+}
+template <typename T> inline int compare_samples(const void *a, const void *b) {
+    const T x = *static_cast<const T *>(a), y = *static_cast<const T *>(b);
+    return (x > y) - (x < y);
+}
 // Strict decimal only (no sign, whitespace or wraparound). The caller sets
 // the accepted bound and whether zero is meaningful. Never modify out on error.
 inline bool bounded_decimal(const char *text, uint32_t max, uint32_t *out) {

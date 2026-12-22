@@ -12,8 +12,7 @@
 #include <string.h>
 namespace veingine::renderer2d {
 struct SpriteKey {
-    ecs::EcsEntity entity;
-    uint32_t index, texture;
+    uint32_t entity_index, index, texture;
     int32_t order;
     BlendMode blend;
 };
@@ -177,14 +176,14 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
             if (count == r->max)
                 return graphics::detail::render_fail(error, "sprite render scratch limit");
             const auto &s = sprites[i];
-            r->sprites[count] = {rows.entities[i], count, tex->id, s.order, s.blend};
+            r->sprites[count] = {rows.entities[i].index, count, tex->id, s.order, s.blend};
             r->sprite_instances[count++] = instance;
         }
     }
     if (status != ecs::ECS_END)
         return graphics::detail::render_fail(error, "stale sprite query");
     const bool sorted = graphics::detail::sort(r->sprites, count, [](const SpriteKey &a, const SpriteKey &b) {
-        return a.order != b.order ? a.order < b.order : a.entity.index < b.entity.index;
+        return a.order != b.order ? a.order < b.order : a.entity_index < b.entity_index;
     });
     if (sorted)
         for (uint32_t i = 0; i < count; ++i)

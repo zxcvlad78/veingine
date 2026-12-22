@@ -90,9 +90,11 @@ bool window_open(Window *out, const WindowDesc &s, WindowError *e) {
     *out = w;
     return true;
 }
-void window_present(const Window &w) {
-    if (w.handle)
-        SDL_GL_SwapWindow(w.handle);
+bool window_present(const Window &w, WindowError *e) {
+    if (!w.handle || !w.context || SDL_GL_GetCurrentWindow() != w.handle ||
+        SDL_GL_GetCurrentContext() != w.context)
+        return error(e, "window context is not current");
+    return SDL_GL_SwapWindow(w.handle) || error(e, SDL_GetError());
 }
 bool window_sizes(const Window &w, int *width, int *height, int *pw, int *ph) {
     return w.handle && SDL_GetWindowSize(w.handle, width, height) &&

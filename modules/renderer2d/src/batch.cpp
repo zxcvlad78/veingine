@@ -13,7 +13,7 @@ using graphics::detail::gl_ok;
 using graphics::detail::render_fail;
 
 bool batch2d_create(Batch2D *b, uint32_t program, RenderError *e) {
-    if (!b || b->vao || !program)
+    if (!b || b->vao || b->vbo || b->program || !program)
         return render_fail(e, "invalid batch");
     if (!gl_begin(e))
         return false;
@@ -27,6 +27,12 @@ bool batch2d_create(Batch2D *b, uint32_t program, RenderError *e) {
         return render_fail(e, "batch shader missing uniforms");
     glGenVertexArrays(1, &next.vao);
     glGenBuffers(1, &next.vbo);
+    if (!next.vao || !next.vbo) {
+        if (gl_ok(e, "batch buffer generation"))
+            render_fail(e, "batch buffer generation failed");
+        batch2d_destroy(&next);
+        return false;
+    }
     glBindVertexArray(next.vao);
     glBindBuffer(GL_ARRAY_BUFFER, next.vbo);
     attribute(0, 2, sizeof(Vertex2D), offsetof(Vertex2D, position));
@@ -50,7 +56,7 @@ void batch2d_destroy(Batch2D *b) {
 }
 bool batch2d_draw(Batch2D *b, uint32_t tex, const void *vertices, size_t count, int w, int h, Viewport v,
                   RenderError *e, BlendMode blend, const Viewport *clip) {
-    if (!b || !b->vao || !tex || w <= 0 || h <= 0 || count > INT_MAX ||
+    if (!b || !b->vao || !b->vbo || !b->program || !tex || w <= 0 || h <= 0 || count > INT_MAX ||
         count > static_cast<size_t>(PTRDIFF_MAX) / sizeof(Vertex2D) || (count && !vertices))
         return render_fail(e, "invalid 2D batch");
     if (!detail::draw_valid(v, blend))

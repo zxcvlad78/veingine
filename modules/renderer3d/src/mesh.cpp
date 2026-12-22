@@ -12,14 +12,17 @@ using graphics::detail::gl_ok;
 using graphics::detail::render_fail;
 
 bool mesh_create(Mesh3D *m, RenderError *e) {
-    if (!m || m->vao)
+    if (!m || m->vao || m->vertices || m->indices || m->instances)
         return render_fail(e, "mesh already initialized");
     if (!gl_begin(e))
         return false;
     Mesh3D next{};
     glGenVertexArrays(1, &next.vao);
     glGenBuffers(1, &next.vertices);
-    if (!gl_ok(e, "mesh creation")) {
+    const bool success = gl_ok(e, "mesh creation");
+    if (!success || !next.vao || !next.vertices) {
+        if (success)
+            render_fail(e, "mesh buffer generation failed");
         mesh_destroy(&next);
         return false;
     }
@@ -64,7 +67,7 @@ static bool select_frames(Mesh3D *m, unsigned a, unsigned b, RenderError *e) {
     return m->layout_valid;
 }
 bool mesh_select_frames(Mesh3D *m, unsigned a, unsigned b, RenderError *e) {
-    if (!m || !m->vao || a >= m->frames || b >= m->frames)
+    if (!m || !m->vao || !m->vertices || a >= m->frames || b >= m->frames)
         return render_fail(e, "invalid mesh frame");
     return gl_begin(e) && select_frames(m, a, b, e);
 }
@@ -75,8 +78,9 @@ static bool mesh_upload_impl(Mesh3D *m, const void *vertices, size_t count, unsi
                              const uint32_t *indices, size_t index_count, BufferUsage usage, bool textured,
                              RenderError *e) {
     const size_t stride = textured ? sizeof(TexturedVertex3D) : sizeof(Vertex3D);
-    if (!m || !m->vao || !frames || count > INT_MAX || index_count > INT_MAX || (count && !vertices) ||
-        (index_count && !indices) || count > static_cast<size_t>(PTRDIFF_MAX) / frames / stride ||
+    if (!m || !m->vao || !m->vertices || !frames || count > INT_MAX || index_count > INT_MAX ||
+        (count && !vertices) || (index_count && !indices) ||
+        count > static_cast<size_t>(PTRDIFF_MAX) / frames / stride ||
         index_count > static_cast<size_t>(PTRDIFF_MAX) / sizeof(uint32_t) || !valid_usage(usage))
         return render_fail(e, "invalid mesh upload");
     if (index_count)
@@ -91,9 +95,15 @@ static bool mesh_upload_impl(Mesh3D *m, const void *vertices, size_t count, unsi
     if (uploaded && index_count) {
         if (!m->indices)
             glGenBuffers(1, &m->indices);
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m->indices);
-        uploaded = buffer_upload(GL_ELEMENT_ARRAY_BUFFER, indices, index_count * sizeof(uint32_t),
-                                 &m->index_capacity, usage, e);
+        if (m->indices) {
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m->indices);
+            uploaded = buffer_upload(GL_ELEMENT_ARRAY_BUFFER, indices, index_count * sizeof(uint32_t),
+                                     &m->index_capacity, usage, e);
+        } else {
+            uploaded = false;
+            if (gl_ok(e, "mesh index buffer generation"))
+                render_fail(e, "mesh index buffer generation failed");
+        }
     }
     if (!uploaded) {
         m->vertex_count = m->index_count = 0;
@@ -145,10 +155,14 @@ bool mesh_upload_instances(Mesh3D *m, const Instance3D *instances, size_t count,
     if (!m || !m->vao || count > INT_MAX || count > static_cast<size_t>(PTRDIFF_MAX) / sizeof(Instance3D) ||
         (count && !instances) || !valid_usage(usage))
         return render_fail(e, "invalid instance buffer");
-    for (size_t i = 0; i < count; ++i)
-        for (float value : instances[i].transform)
+    for (size_t i = 0; i < count; ++i) {
+        const auto &transform = instances[i].transform;
+        for (float value : transform)
             if (!isfinite(value))
                 return render_fail(e, "non-finite instance transform");
+        if (transform[3] != 0 || transform[7] != 0 || transform[11] != 0 || transform[15] != 1)
+            return render_fail(e, "non-affine instance transform");
+    }
     if (!count) {
         m->instance_count = 0;
         return true;
@@ -159,6 +173,13 @@ bool mesh_upload_instances(Mesh3D *m, const Instance3D *instances, size_t count,
     const bool created = !m->instances;
     if (created) {
         glGenBuffers(1, &m->instances);
+        if (!m->instances) {
+            m->instance_count = 0;
+            m->instance_capacity = 0;
+            if (gl_ok(e, "instance buffer generation"))
+                render_fail(e, "instance buffer generation failed");
+            return false;
+        }
         glBindBuffer(GL_ARRAY_BUFFER, m->instances);
         for (unsigned column = 0; column < 4; ++column) {
             attribute(5 + column, 4, sizeof(Instance3D), column * 4 * sizeof(float));

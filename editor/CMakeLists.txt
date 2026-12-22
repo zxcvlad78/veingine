@@ -24,7 +24,21 @@ foreach(target IN ITEMS veingine_editor_document veingine_editor_theme veingine_
     target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
 endforeach()
 # App data, not a dependency of any engine module.
-file(COPY themes assets DESTINATION "${CMAKE_CURRENT_BINARY_DIR}")
+# Keep packaged data next to the executable for single- and multi-config
+# generators. Configure-only file(COPY) silently served obsolete resources
+# after editing a theme; copy_if_different also restores a missing build copy.
+file(GLOB_RECURSE editor_data CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/themes/*" "${CMAKE_CURRENT_SOURCE_DIR}/assets/*")
+set(editor_data_commands)
+foreach(path IN LISTS editor_data)
+    get_filename_component(directory "${path}" DIRECTORY)
+    list(APPEND editor_data_commands
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:veingine_editor>/${directory}"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/${path}" "$<TARGET_FILE_DIR:veingine_editor>/${path}")
+endforeach()
+add_custom_target(veingine_editor_data ${editor_data_commands} VERBATIM)
+add_dependencies(veingine_editor veingine_editor_data)
 if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
     enable_testing()
     add_executable(veingine_editor_document_test document_test.cpp)
@@ -40,6 +54,7 @@ if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
         "${CMAKE_CURRENT_SOURCE_DIR}/themes/adwaita-light.theme"
         "${CMAKE_CURRENT_SOURCE_DIR}/themes/adwaita-dark.theme"
         "${CMAKE_CURRENT_SOURCE_DIR}/themes/high-contrast.theme")
+    set_tests_properties(veingine_editor_document_test veingine_editor_theme_test PROPERTIES TIMEOUT 20)
     if(VEINGINE_GPU_TESTS)
         add_executable(veingine_editor_viewport_test viewport_test.cpp viewport.cpp)
         target_link_libraries(veingine_editor_viewport_test PRIVATE veingine_editor_document veingine_editor_theme

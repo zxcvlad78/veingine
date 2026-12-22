@@ -1025,17 +1025,22 @@ static bool table_matches(const EcsWorld *w, const EcsQuery &q, const Table &t) 
     return true;
 }
 static bool sparse_matches(const EcsWorld *w, const EcsQuery &q, EcsEntity e) {
-    for (uint32_t i = 0; i < q.required.count; ++i) {
-        auto id = q.required.ids[i];
-        if (id != q.sparse_driver && w->components[id].desc.storage == ECS_SPARSE &&
-            !sparse_index(w->components[id].sparse, e.index))
-            return false;
-    }
-    for (uint32_t i = 0; i < q.excluded.count; ++i) {
-        auto id = q.excluded.ids[i];
-        if (w->components[id].desc.storage == ECS_SPARSE && sparse_index(w->components[id].sparse, e.index))
-            return false;
-    }
+    // Archetype terms were checked once per table. In particular a broad
+    // archetype query with one excluded sparse term must not walk its entire
+    // required signature again for every candidate entity.
+    if (q.sparse_required_multiple)
+        for (uint32_t i = 0; i < q.required.count; ++i) {
+            auto id = q.required.ids[i];
+            if (id != q.sparse_driver && w->components[id].desc.storage == ECS_SPARSE &&
+                !sparse_index(w->components[id].sparse, e.index))
+                return false;
+        }
+    if (q.sparse_excluded)
+        for (uint32_t i = 0; i < q.excluded.count; ++i) {
+            auto id = q.excluded.ids[i];
+            if (w->components[id].desc.storage == ECS_SPARSE && sparse_index(w->components[id].sparse, e.index))
+                return false;
+        }
     return true;
 }
 EcsStatus ecs_query_begin(EcsWorld *w, EcsTypes required, EcsTypes excluded, EcsQuery *out) {
@@ -1065,7 +1070,7 @@ EcsStatus ecs_query_begin(EcsWorld *w, EcsTypes required, EcsTypes excluded, Ecs
     }
     for (uint32_t i = 0; i < excluded.count; ++i)
         q.sparse_excluded |= w->components[excluded.ids[i]].desc.storage == ECS_SPARSE;
-    q.sparse_filtered = sparse_required > 1 || q.sparse_excluded;
+    q.sparse_required_multiple = sparse_required > 1;
     *out = q;
     return ECS_OK;
 }
@@ -1100,7 +1105,7 @@ EcsStatus ecs_query_next(EcsQuery *query, EcsBatch *out) {
                 q.cached_table = l.table;
                 q.cached_match = table_matches(w, q, w->tables[l.table]);
             }
-            if (q.cached_match && (!q.sparse_filtered || sparse_matches(w, q, e))) {
+            if (q.cached_match && ((!q.sparse_required_multiple && !q.sparse_excluded) || sparse_matches(w, q, e))) {
                 batch(q, out, l.table, l.row, 1);
                 return ECS_OK;
             }

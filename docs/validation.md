@@ -31,7 +31,7 @@ ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
 cmake -S . -B /tmp/vein-san -G Ninja -DVEINGINE_GPU_TESTS=ON \
   -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS='-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined'
 cmake --build /tmp/vein-san -j2
-gpu='^(veingine_render_test|veingine_ecs_render_test|veingine_platform_test|veingine_graphics_test|veingine_ui_gl_test|veingine_scene2d|veingine_scene2d_instanced|veingine_scene3d|veingine_ui_primitives_demo|veingine_ui_demo|veingine_runtime_demo)$'
+gpu='^(veingine_render_test|veingine_ecs_render_test|veingine_platform_test|veingine_graphics_test|veingine_ui_gl_test|veingine_scene2d|veingine_scene2d_instanced|veingine_scene3d|veingine_ui_primitives_demo|veingine_ui_demo|veingine_runtime_demo|veingine_editor_viewport_test|veingine_editor_smoke|veingine_editor_smoke_light|veingine_editor_smoke_contrast)$'
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
   ctest --test-dir /tmp/vein-san --output-on-failure -E "$gpu"
 ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
@@ -181,3 +181,7 @@ ownership and thread-safety contracts.
 ## Module namespaces and split public API
 
 All 12 modules now have their own C++ namespace and `veingine/<module>/` include directory. The old flat namespace/headers are intentionally incompatible; recompile client code with the new includes. No algorithm changes. A test-enabled root build compiles 42 headers individually, each with the owning CMake target's include graph. `module_boundaries` checks header placement and namespace conventions. Release aggregate 24/24 (GPU on), 12 standalones 13/13 tests (GPU on), 7 independent examples 8/8 tests (GPU on). Headless ASan/UBSan/LSan including audio/examples: 15/15; GPU sanitizer not rerun for this header migration.
+
+## Latest audit after editor integration
+
+See [third full review](code-review-2026-12-22-round3.md): 50/50 aggregate Release, 25/25 standalone module tests across 17 projects, 6/6 standalone editor, 25/25 headless, 35 CPU ASan/UBSan/LSan + 15 real GPU ASan/UBSan, and 6 TSan tests. The GPU driver leak limitation above still applies.

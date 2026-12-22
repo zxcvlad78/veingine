@@ -15,6 +15,13 @@ using namespace veingine::renderer2d;
     } while (0)
 static bool near(float a, float b) { return fabsf(a - b) < .0001f; }
 int main() {
+    veingine::graphics::RenderError error{};
+    Batch2D incomplete_batch{};
+    incomplete_batch.vbo = 1;
+    CHECK(!batch2d_create(&incomplete_batch, 1, &error) && incomplete_batch.vbo == 1);
+    SpriteInstanceBatch incomplete_instances{};
+    incomplete_instances.vbo = 1;
+    CHECK(!sprite_instance_batch_create(&incomplete_instances, &error) && incomplete_instances.vbo == 1);
     Vertex2D buffer[6]{};
     SpriteBuffer batch{buffer, 0, 6};
     Sprite s{{10, 20}, {3, 5}, {0, 0}, 0, {.2f, .3f}, {.4f, .7f}, {.2f, .4f, .6f, 1}};
