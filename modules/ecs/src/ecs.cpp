@@ -5,10 +5,11 @@
 namespace veingine {
 
 static constexpr uint32_t none = UINT32_MAX;
-static constexpr uint32_t component_bits = sizeof(EcsMask) * 8;
+// 4 KiB sparse index pages; only touched pages are committed.
+static constexpr uint32_t page_rows = 4096 / sizeof(uint32_t);
 
 struct Location {
-    uint32_t generation, table, row, next;
+    uint32_t generation, table, row; // row doubles as free-list next when table == none.
 };
 struct Dense {
     EcsEntity *entities;
@@ -16,12 +17,16 @@ struct Dense {
 };
 struct Table {
     Dense dense;
-    EcsMask mask;
-    void *columns[component_bits];
+    EcsComponent *ids;
+    void **columns;
+    uint32_t count;
+    uint64_t hash;
 };
 struct Pool {
     Dense dense;
-    uint32_t *indices; // Dense row + 1; zero means absent.
+    uint32_t **pages; // Dense row + 1; zero means absent.
+    uint32_t active_slot;
+    size_t index_bytes;
     void *values;
 };
 struct Component {
@@ -33,12 +38,13 @@ struct EcsWorld {
     EcsConfig config;
     uint64_t version;
     uint32_t live, free_count, free_head, component_count, table_count;
-    EcsMask registered, sparse_mask;
+    uint32_t active_count, component_capacity;
+    EcsComponent *active_sparse, *scratch;
     Location *locations;
     Table *tables;
     uint32_t *table_hash; // Table ID + 1; zero means absent.
     size_t hash_capacity;
-    Component components[component_bits];
+    Component *components;
 };
 
 static bool multiply(size_t a, size_t b, size_t *out) {
@@ -83,22 +89,46 @@ static void initialize_row(void *data, const Component &c, uint32_t row, const v
     if (value)
         memcpy(target, value, c.desc.size);
 }
-static uint32_t first_bit(EcsMask mask) { return static_cast<uint32_t>(__builtin_ctzll(mask)); }
-EcsMask ecs_bit(EcsComponent component) { return component < component_bits ? EcsMask{1} << component : 0; }
-
-static size_t hash_mask(EcsMask mask, size_t capacity) {
-    // SplitMix64 finalizer distributes dense bitset signatures.
-    mask ^= mask >> 30;
-    mask *= UINT64_C(0xbf58476d1ce4e5b9);
-    mask ^= mask >> 27;
-    mask *= UINT64_C(0x94d049bb133111eb);
-    mask ^= mask >> 31;
-    return static_cast<size_t>(mask) & (capacity - 1);
+static uint32_t column_slot(const Table &t, EcsComponent id) {
+    // Small archetypes dominate; a short linear scan avoids binary branches.
+    uint32_t lo = 0, hi = t.count;
+    while (hi - lo > 8) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        if (t.ids[mid] < id)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    for (; lo < t.count && lo <= hi; ++lo) {
+        if (t.ids[lo] == id)
+            return lo;
+        if (t.ids[lo] > id)
+            break;
+    }
+    return none;
 }
-static size_t hash_slot(const EcsWorld *w, EcsMask mask) {
-    size_t i = hash_mask(mask, w->hash_capacity);
-    while (w->table_hash[i] && w->tables[w->table_hash[i] - 1].mask != mask)
+static uint64_t hash_types(EcsTypes types) {
+    uint64_t h = UINT64_C(0xcbf29ce484222325);
+    for (uint32_t i = 0; i < types.count; ++i) {
+        h ^= types.ids[i];
+        h *= UINT64_C(0x100000001b3);
+    }
+    // Finalize before masking the open-address hash table index.
+    h ^= h >> 30;
+    h *= UINT64_C(0xbf58476d1ce4e5b9);
+    h ^= h >> 27;
+    h *= UINT64_C(0x94d049bb133111eb);
+    return h ^ (h >> 31);
+}
+static size_t hash_slot(const EcsWorld *w, EcsTypes types, uint64_t hash) {
+    size_t i = static_cast<size_t>(hash) & (w->hash_capacity - 1);
+    while (w->table_hash[i]) {
+        const auto &t = w->tables[w->table_hash[i] - 1];
+        if (t.hash == hash && t.count == types.count &&
+            (!t.count || !memcmp(t.ids, types.ids, size_t(t.count) * sizeof(EcsComponent))))
+            break;
         i = (i + 1) & (w->hash_capacity - 1);
+    }
     return i;
 }
 static uint32_t grow(uint32_t current, uint32_t need, uint32_t limit) {
@@ -107,15 +137,29 @@ static uint32_t grow(uint32_t current, uint32_t need, uint32_t limit) {
         capacity = capacity > limit / 2 ? limit : capacity * 2;
     return capacity;
 }
-static bool valid_mask(const EcsWorld *w, EcsMask mask) { return !(mask & ~w->registered); }
-static bool table_mask(const EcsWorld *w, EcsMask mask) {
-    return valid_mask(w, mask) && !(mask & w->sparse_mask);
+static bool valid_types(const EcsWorld *w, EcsTypes types, bool table_only = false) {
+    if (types.count > w->component_count || (types.count && !types.ids))
+        return false;
+    for (uint32_t i = 0; i < types.count; ++i) {
+        auto id = types.ids[i];
+        if (id >= w->component_count || (i && types.ids[i - 1] >= id) ||
+            (table_only && w->components[id].desc.storage != ECS_ARCHETYPE))
+            return false;
+    }
+    return true;
 }
+static size_t page_count(const EcsWorld *w) { return (size_t(w->config.max_entities) - 1) / page_rows + 1; }
+static uint32_t sparse_index(const Pool &p, uint32_t id) {
+    if (!p.pages)
+        return 0;
+    const auto *page = p.pages[id / page_rows];
+    return page ? page[id % page_rows] : 0;
+}
+static uint32_t &index_ref(Pool &p, uint32_t id) { return p.pages[id / page_rows][id % page_rows]; }
 static bool mutable_world(const EcsWorld *w) { return w->version != UINT64_MAX; }
 
 EcsWorld *ecs_create(EcsConfig config) {
-    if (!config.max_entities || !config.max_components || config.max_components > component_bits ||
-        !config.max_archetypes)
+    if (!config.max_entities || !config.max_components || !config.max_archetypes)
         return nullptr;
     size_t desired{};
     if (!multiply(config.max_archetypes, 2, &desired))
@@ -142,16 +186,20 @@ EcsWorld *ecs_create(EcsConfig config) {
     w->free_count = config.max_entities;
     w->free_head = 0;
     for (uint32_t i = 0; i < config.max_entities; ++i)
-        w->locations[i] = {1, none, 0, i == config.max_entities - 1 ? none : i + 1};
+        w->locations[i] = {1, none, i == config.max_entities - 1 ? none : i + 1};
     w->table_count = 1;
-    w->table_hash[hash_slot(w, 0)] = 1;
+    w->tables[0].hash = hash_types({});
+    w->table_hash[hash_slot(w, {}, w->tables[0].hash)] = 1;
     return w;
 }
 
 static void release_table(Table &t) {
     free(t.dense.entities);
-    for (EcsMask mask = t.mask; mask; mask &= mask - 1)
-        free(t.columns[first_bit(mask)]);
+    if (t.columns)
+        for (uint32_t i = 0; i < t.count; ++i)
+            free(t.columns[i]);
+    free(t.columns);
+    free(t.ids);
 }
 void ecs_destroy(EcsWorld *w) {
     if (!w)
@@ -160,10 +208,17 @@ void ecs_destroy(EcsWorld *w) {
         release_table(w->tables[i]);
     for (uint32_t i = 0; i < w->component_count; ++i) {
         auto &pool = w->components[i].sparse;
-        free(pool.indices);
+        if (pool.pages) {
+            for (size_t i = 0; i < page_count(w); ++i)
+                free(pool.pages[i]);
+            free(pool.pages);
+        }
         free(pool.values);
         free(pool.dense.entities);
     }
+    free(w->scratch);
+    free(w->active_sparse);
+    free(w->components);
     free(w->table_hash);
     free(w->tables);
     free(w->locations);
@@ -178,20 +233,34 @@ EcsStatus ecs_register(EcsWorld *w, EcsComponentDesc desc, EcsComponent *out) {
         return ECS_INVALID;
     if (!mutable_world(w) || w->component_count == w->config.max_components)
         return ECS_LIMIT;
+    if (w->component_count == w->component_capacity) {
+        uint32_t capacity = grow(w->component_capacity, w->component_count + 1, w->config.max_components);
+        auto *components = static_cast<Component *>(array_allocate(capacity, sizeof(Component), false));
+        auto *active = static_cast<EcsComponent *>(array_allocate(capacity, sizeof(EcsComponent), false));
+        auto *scratch = static_cast<EcsComponent *>(array_allocate(capacity, sizeof(EcsComponent), false));
+        if (!components || !active || !scratch) {
+            free(components);
+            free(active);
+            free(scratch);
+            return ECS_MEMORY;
+        }
+        if (w->component_count)
+            memcpy(components, w->components, size_t(w->component_count) * sizeof(Component));
+        if (w->active_count)
+            memcpy(active, w->active_sparse, size_t(w->active_count) * sizeof(EcsComponent));
+        free(w->components);
+        free(w->active_sparse);
+        free(w->scratch);
+        w->components = components;
+        w->active_sparse = active;
+        w->scratch = scratch;
+        w->component_capacity = capacity;
+    }
     Component c{};
     c.desc = desc;
     c.stride = (desc.size + desc.alignment - 1) & ~(desc.alignment - 1);
-    if (desc.storage == ECS_SPARSE) {
-        c.sparse.indices =
-            static_cast<uint32_t *>(array_allocate(w->config.max_entities, sizeof(uint32_t), true));
-        if (!c.sparse.indices)
-            return ECS_MEMORY;
-    }
     uint32_t id = w->component_count++;
     w->components[id] = c;
-    w->registered |= ecs_bit(id);
-    if (desc.storage == ECS_SPARSE)
-        w->sparse_mask |= ecs_bit(id);
     *out = id;
     ++w->version;
     return ECS_OK;
@@ -203,47 +272,61 @@ static EcsStatus resize_table(EcsWorld *w, Table &t, uint32_t capacity) {
     auto *entities = static_cast<EcsEntity *>(array_allocate(capacity, sizeof(EcsEntity), false));
     if (!entities)
         return ECS_MEMORY;
-    void *columns[component_bits]{};
-    for (EcsMask mask = t.mask; mask; mask &= mask - 1) {
-        uint32_t c = first_bit(mask);
-        const auto &component = w->components[c];
+    auto **columns = t.count ? static_cast<void **>(array_allocate(t.count, sizeof(void *), true)) : nullptr;
+    if (t.count && !columns) {
+        free(entities);
+        return ECS_MEMORY;
+    }
+    for (uint32_t i = 0; i < t.count; ++i) {
+        const auto &component = w->components[t.ids[i]];
         if (!component.stride)
             continue;
-        columns[c] = column_allocate(capacity, component);
-        if (!columns[c]) {
-            for (void *column : columns)
-                free(column);
+        columns[i] = column_allocate(capacity, component);
+        if (!columns[i]) {
+            for (uint32_t j = 0; j < i; ++j)
+                free(columns[j]);
+            free(columns);
             free(entities);
             return ECS_MEMORY;
         }
         if (t.dense.count)
-            memcpy(columns[c], t.columns[c], component.stride * t.dense.count);
+            memcpy(columns[i], t.columns[i], component.stride * t.dense.count);
     }
     if (t.dense.count)
         memcpy(entities, t.dense.entities, sizeof(EcsEntity) * t.dense.count);
     free(t.dense.entities);
     t.dense.entities = entities;
-    for (EcsMask mask = t.mask; mask; mask &= mask - 1) {
-        uint32_t c = first_bit(mask);
-        free(t.columns[c]);
-        t.columns[c] = columns[c];
-    }
+    if (t.columns)
+        for (uint32_t i = 0; i < t.count; ++i)
+            free(t.columns[i]);
+    free(t.columns);
+    t.columns = columns;
     t.dense.capacity = capacity;
     return ECS_OK;
 }
 
-static EcsStatus ensure_table(EcsWorld *w, EcsMask mask, uint32_t additional, uint32_t reserve, uint32_t *out,
-                              bool *changed) {
-    size_t slot = hash_slot(w, mask);
+static EcsStatus ensure_table(EcsWorld *w, EcsTypes types, uint32_t additional, uint32_t reserve,
+                              uint32_t *out, bool *changed) {
+    uint64_t hash = hash_types(types);
+    size_t slot = hash_slot(w, types, hash);
     if (!w->table_hash[slot]) {
         if (w->table_count == w->config.max_archetypes)
             return ECS_LIMIT;
         Table fresh{};
-        fresh.mask = mask;
+        fresh.hash = hash;
+        fresh.count = types.count;
+        if (types.count) {
+            fresh.ids = static_cast<EcsComponent *>(array_allocate(types.count, sizeof(EcsComponent), false));
+            if (!fresh.ids)
+                return ECS_MEMORY;
+            memcpy(fresh.ids, types.ids, size_t(types.count) * sizeof(EcsComponent));
+        }
         uint32_t capacity = reserve > additional ? reserve : additional;
         EcsStatus status = resize_table(w, fresh, capacity);
-        if (status != ECS_OK)
+        if (status != ECS_OK) {
+            free(fresh.ids);
             return status;
+        }
         uint32_t index = w->table_count++;
         w->tables[index] = fresh;
         w->table_hash[slot] = index + 1;
@@ -296,20 +379,20 @@ static EcsStatus resize_pool(Component &c, uint32_t capacity) {
     return ECS_OK;
 }
 
-EcsStatus ecs_reserve(EcsWorld *w, EcsMask mask, uint32_t capacity) {
-    if (!w || !table_mask(w, mask))
+EcsStatus ecs_reserve(EcsWorld *w, EcsTypes types, uint32_t capacity) {
+    if (!w || !valid_types(w, types, true))
         return ECS_INVALID;
     if (!mutable_world(w) || capacity > w->config.max_entities)
         return ECS_LIMIT;
     bool changed{};
     uint32_t index{};
-    EcsStatus status = ensure_table(w, mask, 0, capacity, &index, &changed);
+    EcsStatus status = ensure_table(w, types, 0, capacity, &index, &changed);
     if (status == ECS_OK && changed)
         ++w->version;
     return status;
 }
 EcsStatus ecs_reserve_sparse(EcsWorld *w, EcsComponent component, uint32_t capacity) {
-    if (!w || component >= w->component_count || !(w->sparse_mask & ecs_bit(component)))
+    if (!w || component >= w->component_count || w->components[component].desc.storage != ECS_SPARSE)
         return ECS_INVALID;
     if (!mutable_world(w) || capacity > w->config.max_entities)
         return ECS_LIMIT;
@@ -322,6 +405,58 @@ EcsStatus ecs_reserve_sparse(EcsWorld *w, EcsComponent component, uint32_t capac
     return status;
 }
 
+EcsStatus ecs_reserve_sparse_range(EcsWorld *w, EcsComponent component, uint32_t first, uint32_t count) {
+    if (!w || component >= w->component_count || w->components[component].desc.storage != ECS_SPARSE)
+        return ECS_INVALID;
+    if (first > w->config.max_entities || count > w->config.max_entities - first || !mutable_world(w))
+        return ECS_LIMIT;
+    if (!count)
+        return ECS_OK;
+    auto &p = w->components[component].sparse;
+    const size_t begin = first / page_rows, end = size_t(first + count - 1) / page_rows + 1;
+    bool missing = !p.pages;
+    for (size_t i = begin; !missing && i < end; ++i)
+        missing = !p.pages[i];
+    if (!missing)
+        return ECS_OK;
+    auto **directory = p.pages;
+    if (!directory)
+        directory = static_cast<uint32_t **>(array_allocate(page_count(w), sizeof(uint32_t *), true));
+    if (!directory)
+        return ECS_MEMORY;
+    auto **staged = static_cast<uint32_t **>(array_allocate(end - begin, sizeof(uint32_t *), true));
+    if (!staged) {
+        if (!p.pages)
+            free(directory);
+        return ECS_MEMORY;
+    }
+    size_t bytes = 0;
+    for (size_t i = begin; i < end; ++i) {
+        if (directory[i])
+            continue;
+        size_t remaining = size_t(w->config.max_entities) - i * page_rows;
+        size_t rows = remaining < page_rows ? remaining : page_rows;
+        staged[i - begin] = static_cast<uint32_t *>(array_allocate(rows, sizeof(uint32_t), true));
+        if (!staged[i - begin]) {
+            for (size_t j = begin; j < i; ++j)
+                free(staged[j - begin]);
+            free(staged);
+            if (!p.pages)
+                free(directory);
+            return ECS_MEMORY;
+        }
+        bytes += rows * sizeof(uint32_t);
+    }
+    for (size_t i = begin; i < end; ++i)
+        if (staged[i - begin])
+            directory[i] = staged[i - begin];
+    free(staged);
+    p.pages = directory;
+    p.index_bytes += bytes;
+    ++w->version;
+    return ECS_OK;
+}
+
 bool ecs_alive(const EcsWorld *w, EcsEntity e) {
     if (!w || !e.generation || e.index >= w->config.max_entities)
         return false;
@@ -329,21 +464,55 @@ bool ecs_alive(const EcsWorld *w, EcsEntity e) {
     return l.generation == e.generation && l.table != none;
 }
 bool ecs_has(const EcsWorld *w, EcsEntity e, EcsComponent component) {
-    if (!ecs_alive(w, e) || component >= w->component_count)
+    if (!w || !e.generation || e.index >= w->config.max_entities || component >= w->component_count)
         return false;
     const auto &c = w->components[component];
-    return c.desc.storage == ECS_SPARSE
-               ? c.sparse.indices[e.index] != 0
-               : (w->tables[w->locations[e.index].table].mask & ecs_bit(component)) != 0;
+    if (c.desc.storage == ECS_SPARSE) {
+        // Membership owns a live generational handle in the dense pool.
+        // Do not fetch the separate location array on a sparse-only check.
+        const uint32_t index = sparse_index(c.sparse, e.index);
+        return index && c.sparse.dense.entities[index - 1].generation == e.generation;
+    }
+    const auto &l = w->locations[e.index];
+    return l.generation == e.generation && l.table != none &&
+           column_slot(w->tables[l.table], component) != none;
+}
+// Called after entity and type validation; lookup once even for zero-byte tags.
+static bool lookup(const EcsWorld *w, EcsEntity e, EcsComponent type, const void **data) {
+    const auto &c = w->components[type];
+    if (c.desc.storage == ECS_SPARSE) {
+        uint32_t index = sparse_index(c.sparse, e.index);
+        if (!index)
+            return false;
+        *data = at_const(c.sparse.values, c.stride, index - 1);
+        return true;
+    }
+    const auto &l = w->locations[e.index];
+    const auto &table = w->tables[l.table];
+    uint32_t slot = column_slot(table, type);
+    if (slot == none)
+        return false;
+    *data = at_const(table.columns[slot], c.stride, l.row);
+    return true;
 }
 const void *ecs_get_const(const EcsWorld *w, EcsEntity e, EcsComponent component) {
-    if (!ecs_has(w, e, component))
+    if (!w || !e.generation || e.index >= w->config.max_entities || component >= w->component_count)
         return nullptr;
     const auto &c = w->components[component];
-    if (c.desc.storage == ECS_SPARSE)
-        return at_const(c.sparse.values, c.stride, c.sparse.indices[e.index] - 1);
+    if (!c.stride)
+        return nullptr;
+    if (c.desc.storage == ECS_SPARSE) {
+        uint32_t index = sparse_index(c.sparse, e.index);
+        if (!index || c.sparse.dense.entities[index - 1].generation != e.generation)
+            return nullptr;
+        return at_const(c.sparse.values, c.stride, index - 1);
+    }
     const auto &l = w->locations[e.index];
-    return at_const(w->tables[l.table].columns[component], c.stride, l.row);
+    if (l.generation != e.generation || l.table == none)
+        return nullptr;
+    const auto &table = w->tables[l.table];
+    uint32_t slot = column_slot(table, component);
+    return slot != none ? at_const(table.columns[slot], c.stride, l.row) : nullptr;
 }
 void *ecs_get(EcsWorld *w, EcsEntity e, EcsComponent component) {
     return const_cast<void *>(ecs_get_const(w, e, component));
@@ -351,11 +520,12 @@ void *ecs_get(EcsWorld *w, EcsEntity e, EcsComponent component) {
 EcsStatus ecs_set(EcsWorld *w, EcsEntity e, EcsComponent component, const void *value) {
     if (!ecs_alive(w, e) || component >= w->component_count)
         return ECS_INVALID;
-    if (!ecs_has(w, e, component))
+    const void *data{};
+    if (!lookup(w, e, component, &data))
         return ECS_NOT_FOUND;
     size_t size = w->components[component].desc.size;
     if (size) {
-        void *target = ecs_get(w, e, component);
+        void *target = const_cast<void *>(data);
         if (value)
             memmove(target, value, size);
         else
@@ -364,8 +534,8 @@ EcsStatus ecs_set(EcsWorld *w, EcsEntity e, EcsComponent component, const void *
     return ECS_OK;
 }
 
-EcsStatus ecs_spawn_many(EcsWorld *w, EcsMask mask, uint32_t count, EcsEntity *out) {
-    if (!w || !table_mask(w, mask) || (count && !out))
+EcsStatus ecs_spawn_many(EcsWorld *w, EcsTypes types, uint32_t count, EcsEntity *out) {
+    if (!w || !valid_types(w, types, true) || (count && !out))
         return ECS_INVALID;
     if (!count)
         return ECS_OK;
@@ -373,31 +543,33 @@ EcsStatus ecs_spawn_many(EcsWorld *w, EcsMask mask, uint32_t count, EcsEntity *o
         return ECS_LIMIT;
     uint32_t index{};
     bool changed{};
-    EcsStatus status = ensure_table(w, mask, count, 0, &index, &changed);
+    EcsStatus status = ensure_table(w, types, count, 0, &index, &changed);
     if (status != ECS_OK)
         return status;
     auto &table = w->tables[index];
     for (uint32_t i = 0; i < count; ++i) {
         uint32_t id = w->free_head;
         auto &l = w->locations[id];
-        w->free_head = l.next;
+        w->free_head = l.row;
         EcsEntity e{id, l.generation};
         uint32_t row = table.dense.count++;
         table.dense.entities[row] = e;
         l.table = index;
         l.row = row;
-        for (EcsMask m = mask; m; m &= m - 1) {
-            uint32_t c = first_bit(m);
-            initialize_row(table.columns[c], w->components[c], row, nullptr);
-        }
+        // Zero bulk columns below, one contiguous write per component.
         out[i] = e;
+    }
+    for (uint32_t i = 0; i < table.count; ++i) {
+        const size_t stride = w->components[table.ids[i]].stride;
+        if (stride)
+            memset(at(table.columns[i], stride, table.dense.count - count), 0, stride * count);
     }
     w->live += count;
     w->free_count -= count;
     ++w->version;
     return ECS_OK;
 }
-EcsStatus ecs_spawn(EcsWorld *w, EcsMask mask, EcsEntity *out) { return ecs_spawn_many(w, mask, 1, out); }
+EcsStatus ecs_spawn(EcsWorld *w, EcsTypes types, EcsEntity *out) { return ecs_spawn_many(w, types, 1, out); }
 
 static void erase_table_row(EcsWorld *w, Table &table, uint32_t row) {
     uint32_t last = --table.dense.count;
@@ -406,21 +578,25 @@ static void erase_table_row(EcsWorld *w, Table &table, uint32_t row) {
     EcsEntity moved = table.dense.entities[last];
     table.dense.entities[row] = moved;
     w->locations[moved.index].row = row;
-    for (EcsMask m = table.mask; m; m &= m - 1) {
-        uint32_t c = first_bit(m);
-        copy_row(table.columns[c], row, table.columns[c], last, w->components[c].stride);
-    }
+    for (uint32_t i = 0; i < table.count; ++i)
+        copy_row(table.columns[i], row, table.columns[i], last, w->components[table.ids[i]].stride);
 }
-static void erase_sparse(Component &component, uint32_t id) {
+static void erase_sparse(EcsWorld *w, EcsComponent type, uint32_t id) {
+    auto &component = w->components[type];
     auto &p = component.sparse;
-    uint32_t row = p.indices[id] - 1;
+    uint32_t row = sparse_index(p, id) - 1;
     uint32_t last = --p.dense.count;
-    p.indices[id] = 0;
+    index_ref(p, id) = 0;
+    if (!p.dense.count) {
+        auto moved_type = w->active_sparse[--w->active_count];
+        w->active_sparse[p.active_slot] = moved_type;
+        w->components[moved_type].sparse.active_slot = p.active_slot;
+    }
     if (row == last)
         return;
     EcsEntity moved = p.dense.entities[last];
     p.dense.entities[row] = moved;
-    p.indices[moved.index] = row + 1;
+    index_ref(p, moved.index) = row + 1;
     copy_row(p.values, row, p.values, last, component.stride);
 }
 EcsStatus ecs_despawn(EcsWorld *w, EcsEntity e) {
@@ -429,16 +605,20 @@ EcsStatus ecs_despawn(EcsWorld *w, EcsEntity e) {
     if (!mutable_world(w))
         return ECS_LIMIT;
     auto &l = w->locations[e.index];
-    for (EcsMask m = w->sparse_mask; m; m &= m - 1) {
-        auto &c = w->components[first_bit(m)];
-        if (c.sparse.indices[e.index])
-            erase_sparse(c, e.index);
+    for (uint32_t i = 0; i < w->active_count;) {
+        auto type = w->active_sparse[i];
+        if (sparse_index(w->components[type].sparse, e.index)) {
+            erase_sparse(w, type, e.index);
+            if (!w->components[type].sparse.dense.count)
+                continue;
+        }
+        ++i;
     }
     erase_table_row(w, w->tables[l.table], l.row);
     l.table = none;
     if (l.generation != UINT32_MAX) {
         ++l.generation;
-        l.next = w->free_head;
+        l.row = w->free_head;
         w->free_head = e.index;
         ++w->free_count;
     }
@@ -447,24 +627,40 @@ EcsStatus ecs_despawn(EcsWorld *w, EcsEntity e) {
     return ECS_OK;
 }
 
-static EcsStatus migrate(EcsWorld *w, EcsEntity e, EcsMask new_mask, EcsComponent added,
-                         const void *initial) {
+static EcsStatus migrate(EcsWorld *w, EcsEntity e, EcsComponent type, bool adding, const void *initial) {
     auto &l = w->locations[e.index];
     auto &source = w->tables[l.table];
+    uint32_t n = 0;
+    bool inserted = false;
+    for (uint32_t i = 0; i < source.count; ++i) {
+        auto id = source.ids[i];
+        if (adding && !inserted && type < id) {
+            w->scratch[n++] = type;
+            inserted = true;
+        }
+        if (adding || id != type)
+            w->scratch[n++] = id;
+    }
+    if (adding && !inserted)
+        w->scratch[n++] = type;
+    EcsTypes types{w->scratch, n};
     uint32_t dest_index{};
     bool changed{};
-    EcsStatus status = ensure_table(w, new_mask, 1, 0, &dest_index, &changed);
+    EcsStatus status = ensure_table(w, types, 1, 0, &dest_index, &changed);
     if (status != ECS_OK)
         return status;
     auto &dest = w->tables[dest_index];
     uint32_t row = dest.dense.count++;
     dest.dense.entities[row] = e;
-    for (EcsMask m = new_mask; m; m &= m - 1) {
-        uint32_t c = first_bit(m);
-        if (c == added)
-            initialize_row(dest.columns[c], w->components[c], row, initial);
-        else
-            copy_row(dest.columns[c], row, source.columns[c], l.row, w->components[c].stride);
+    for (uint32_t i = 0, j = 0; i < dest.count; ++i) {
+        auto id = dest.ids[i];
+        if (adding && id == type)
+            initialize_row(dest.columns[i], w->components[id], row, initial);
+        else {
+            while (source.ids[j] < id)
+                ++j;
+            copy_row(dest.columns[i], row, source.columns[j++], l.row, w->components[id].stride);
+        }
     }
     erase_table_row(w, source, l.row);
     l.table = dest_index;
@@ -482,17 +678,45 @@ EcsStatus ecs_add(EcsWorld *w, EcsEntity e, EcsComponent component, const void *
         return ECS_LIMIT;
     auto &c = w->components[component];
     if (c.desc.storage == ECS_ARCHETYPE)
-        return migrate(w, e, w->tables[w->locations[e.index].table].mask | ecs_bit(component), component,
-                       initial);
+        return migrate(w, e, component, true, initial);
     auto &p = c.sparse;
+    const size_t page_id = e.index / page_rows;
+    auto **directory = p.pages;
+    if (!directory)
+        directory = static_cast<uint32_t **>(array_allocate(page_count(w), sizeof(uint32_t *), true));
+    if (!directory)
+        return ECS_MEMORY;
+    auto *page = directory[page_id];
+    const size_t remaining = size_t(w->config.max_entities) - page_id * page_rows;
+    const size_t rows = remaining < page_rows ? remaining : page_rows;
+    if (!page)
+        page = static_cast<uint32_t *>(array_allocate(rows, sizeof(uint32_t), true));
+    if (!page) {
+        if (!p.pages)
+            free(directory);
+        return ECS_MEMORY;
+    }
     if (p.dense.count == p.dense.capacity) {
         auto status = resize_pool(c, grow(p.dense.capacity, p.dense.count + 1, w->config.max_entities));
-        if (status != ECS_OK)
+        if (status != ECS_OK) {
+            if (!directory[page_id])
+                free(page);
+            if (!p.pages)
+                free(directory);
             return status;
+        }
+    }
+    if (!directory[page_id])
+        p.index_bytes += rows * sizeof(uint32_t);
+    directory[page_id] = page;
+    p.pages = directory;
+    if (!p.dense.count) {
+        p.active_slot = w->active_count;
+        w->active_sparse[w->active_count++] = component;
     }
     uint32_t row = p.dense.count++;
     p.dense.entities[row] = e;
-    p.indices[e.index] = row + 1;
+    index_ref(p, e.index) = row + 1;
     initialize_row(p.values, c, row, initial);
     ++w->version;
     return ECS_OK;
@@ -506,39 +730,67 @@ EcsStatus ecs_remove(EcsWorld *w, EcsEntity e, EcsComponent component) {
         return ECS_LIMIT;
     auto &c = w->components[component];
     if (c.desc.storage == ECS_ARCHETYPE)
-        return migrate(w, e, w->tables[w->locations[e.index].table].mask & ~ecs_bit(component), none,
-                       nullptr);
-    erase_sparse(c, e.index);
+        return migrate(w, e, component, false, nullptr);
+    erase_sparse(w, component, e.index);
     ++w->version;
     return ECS_OK;
 }
 
 static bool table_matches(const EcsWorld *w, const EcsQuery &q, const Table &t) {
-    EcsMask required = q.required & ~w->sparse_mask, excluded = q.excluded & ~w->sparse_mask;
-    return (t.mask & required) == required && !(t.mask & excluded);
-}
-static bool sparse_matches(const EcsWorld *w, const EcsQuery &q, EcsEntity e) {
-    for (EcsMask m = q.required & w->sparse_mask; m; m &= m - 1)
-        if (!w->components[first_bit(m)].sparse.indices[e.index])
+    for (uint32_t i = 0; i < q.required.count; ++i) {
+        auto id = q.required.ids[i];
+        if (w->components[id].desc.storage == ECS_ARCHETYPE && column_slot(t, id) == none)
             return false;
-    for (EcsMask m = q.excluded & w->sparse_mask; m; m &= m - 1)
-        if (w->components[first_bit(m)].sparse.indices[e.index])
+    }
+    for (uint32_t i = 0; i < q.excluded.count; ++i) {
+        auto id = q.excluded.ids[i];
+        if (w->components[id].desc.storage == ECS_ARCHETYPE && column_slot(t, id) != none)
             return false;
+    }
     return true;
 }
-EcsStatus ecs_query_begin(EcsWorld *w, EcsMask required, EcsMask excluded, EcsQuery *out) {
-    if (!w || !out || !valid_mask(w, required | excluded) || (required & excluded))
+static bool sparse_matches(const EcsWorld *w, const EcsQuery &q, EcsEntity e) {
+    for (uint32_t i = 0; i < q.required.count; ++i) {
+        auto id = q.required.ids[i];
+        if (id != q.sparse_driver && w->components[id].desc.storage == ECS_SPARSE &&
+            !sparse_index(w->components[id].sparse, e.index))
+            return false;
+    }
+    for (uint32_t i = 0; i < q.excluded.count; ++i) {
+        auto id = q.excluded.ids[i];
+        if (w->components[id].desc.storage == ECS_SPARSE && sparse_index(w->components[id].sparse, e.index))
+            return false;
+    }
+    return true;
+}
+EcsStatus ecs_query_begin(EcsWorld *w, EcsTypes required, EcsTypes excluded, EcsQuery *out) {
+    if (!w || !out || !valid_types(w, required) || !valid_types(w, excluded))
         return ECS_INVALID;
-    EcsQuery q{w, w->version, required, excluded, 0, 0, none, 0};
+    for (uint32_t i = 0, j = 0; i < required.count && j < excluded.count;) {
+        if (required.ids[i] == excluded.ids[j])
+            return ECS_INVALID;
+        if (required.ids[i] < excluded.ids[j])
+            ++i;
+        else
+            ++j;
+    }
+    EcsQuery q{w, w->version, required, excluded, 0, 0, none, 0, none, false, false, false};
     uint32_t shortest = UINT32_MAX;
-    for (EcsMask m = required & w->sparse_mask; m; m &= m - 1) {
-        uint32_t c = first_bit(m);
-        uint32_t count = w->components[c].sparse.dense.count;
+    uint32_t sparse_required = 0;
+    for (uint32_t i = 0; i < required.count; ++i) {
+        auto id = required.ids[i];
+        if (w->components[id].desc.storage != ECS_SPARSE)
+            continue;
+        ++sparse_required;
+        uint32_t count = w->components[id].sparse.dense.count;
         if (q.sparse_driver == none || count < shortest) {
-            q.sparse_driver = c;
+            q.sparse_driver = id;
             shortest = count;
         }
     }
+    for (uint32_t i = 0; i < excluded.count; ++i)
+        q.sparse_excluded |= w->components[excluded.ids[i]].desc.storage == ECS_SPARSE;
+    q.sparse_filtered = sparse_required > 1 || q.sparse_excluded;
     *out = q;
     return ECS_OK;
 }
@@ -548,16 +800,19 @@ static void batch(EcsQuery &q, EcsBatch *out, uint32_t table, uint32_t row, uint
 EcsStatus ecs_query_next(EcsQuery *query, EcsBatch *out) {
     if (!query || !query->world || !out)
         return ECS_INVALID;
-    *out = {};
     auto &q = *query;
     auto *w = q.world;
-    if (q.version != w->version)
+    if (q.version != w->version) {
+        *out = {};
         return ECS_STALE;
+    }
     if (q.sparse_driver != none) {
         const auto &pool = w->components[q.sparse_driver].sparse.dense;
-        if (q.required == ecs_bit(q.sparse_driver) && !q.excluded) {
-            if (q.offset >= pool.count)
+        if (q.required.count == 1 && !q.excluded.count) {
+            if (q.offset >= pool.count) {
+                *out = {};
                 return ECS_END;
+            }
             const uint32_t row = q.offset;
             q.offset = pool.count;
             *out = {pool.entities + row, pool.count - row, w, q.version, none, row, q.sparse_driver};
@@ -566,17 +821,26 @@ EcsStatus ecs_query_next(EcsQuery *query, EcsBatch *out) {
         while (q.offset < pool.count) {
             EcsEntity e = pool.entities[q.offset++];
             const auto &l = w->locations[e.index];
-            if (table_matches(w, q, w->tables[l.table]) && sparse_matches(w, q, e)) {
+            if (q.cached_table != l.table) {
+                q.cached_table = l.table;
+                q.cached_match = table_matches(w, q, w->tables[l.table]);
+            }
+            if (q.cached_match && (!q.sparse_filtered || sparse_matches(w, q, e))) {
                 batch(q, out, l.table, l.row, 1);
                 return ECS_OK;
             }
         }
+        *out = {};
         return ECS_END;
     }
-    const bool filtered = (q.excluded & w->sparse_mask) != 0;
+    const bool filtered = q.sparse_excluded;
     while (q.archetype < w->table_count) {
         const auto &t = w->tables[q.archetype];
-        if (q.row >= t.dense.count || !table_matches(w, q, t)) {
+        if (q.cached_table != q.archetype) {
+            q.cached_table = q.archetype;
+            q.cached_match = t.dense.count && table_matches(w, q, t);
+        }
+        if (q.row >= t.dense.count || !q.cached_match) {
             ++q.archetype;
             q.row = 0;
             continue;
@@ -597,6 +861,7 @@ EcsStatus ecs_query_next(EcsQuery *query, EcsBatch *out) {
             return ECS_OK;
         }
     }
+    *out = {};
     return ECS_END;
 }
 void *ecs_batch_column(const EcsBatch *b, EcsComponent c, size_t *stride) {
@@ -608,7 +873,7 @@ void *ecs_batch_column(const EcsBatch *b, EcsComponent c, size_t *stride) {
     if (b->version != w->version || c >= w->component_count)
         return nullptr;
     if (b->sparse_driver != none) {
-        if (b->archetype != none || b->sparse_driver != c || !(w->sparse_mask & ecs_bit(c)))
+        if (b->archetype != none || b->sparse_driver != c || w->components[c].desc.storage != ECS_SPARSE)
             return nullptr;
         const auto &component = w->components[c];
         const auto &pool = component.sparse;
@@ -636,11 +901,12 @@ void *ecs_batch_column(const EcsBatch *b, EcsComponent c, size_t *stride) {
             *stride = component.stride;
         return value;
     }
-    if (!(t.mask & ecs_bit(c)))
+    uint32_t slot = column_slot(t, c);
+    if (slot == none)
         return nullptr;
     if (stride)
         *stride = component.stride;
-    return at(t.columns[c], component.stride, b->row);
+    return at(t.columns[slot], component.stride, b->row);
 }
 static void add_bytes(size_t &total, size_t count, size_t size) {
     size_t bytes{};
@@ -656,15 +922,21 @@ EcsStats ecs_stats(const EcsWorld *w) {
     add_bytes(stats.allocated_bytes, w->config.max_entities, sizeof(Location));
     add_bytes(stats.allocated_bytes, w->config.max_archetypes, sizeof(Table));
     add_bytes(stats.allocated_bytes, w->hash_capacity, sizeof(uint32_t));
+    add_bytes(stats.allocated_bytes, w->component_capacity, sizeof(Component) + 2 * sizeof(EcsComponent));
     for (uint32_t i = 0; i < w->table_count; ++i) {
         const auto &t = w->tables[i];
+        add_bytes(stats.allocated_bytes, t.count, sizeof(EcsComponent) + (t.columns ? sizeof(void *) : 0));
         add_bytes(stats.allocated_bytes, t.dense.capacity, sizeof(EcsEntity));
-        for (EcsMask m = t.mask; m; m &= m - 1)
-            add_bytes(stats.allocated_bytes, t.dense.capacity, w->components[first_bit(m)].stride);
+        for (uint32_t j = 0; j < t.count; ++j)
+            add_bytes(stats.allocated_bytes, t.dense.capacity, w->components[t.ids[j]].stride);
     }
-    for (EcsMask m = w->sparse_mask; m; m &= m - 1) {
-        const auto &c = w->components[first_bit(m)];
-        add_bytes(stats.allocated_bytes, w->config.max_entities, sizeof(uint32_t));
+    for (uint32_t i = 0; i < w->component_count; ++i) {
+        const auto &c = w->components[i];
+        if (c.desc.storage != ECS_SPARSE)
+            continue;
+        if (c.sparse.pages)
+            add_bytes(stats.allocated_bytes, page_count(w), sizeof(uint32_t *));
+        add_bytes(stats.allocated_bytes, c.sparse.index_bytes, 1);
         add_bytes(stats.allocated_bytes, c.sparse.dense.capacity, sizeof(EcsEntity));
         add_bytes(stats.allocated_bytes, c.sparse.dense.capacity, c.stride);
     }

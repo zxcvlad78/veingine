@@ -7,9 +7,12 @@ component types.
 
 ## Storage and lifetime
 
-- A world has explicit entity, component and archetype capacities. Current
-  component signatures are one 64-bit bitset; `max_components` is configurable
-  from 1 through 64. No hidden limits. An empty archetype consumes one slot.
+- A world has explicit entity, component and archetype capacities. Component
+  IDs are `uint32_t`; signatures are sorted arrays of actual component IDs,
+  not machine-word bitsets. `max_components` is a caller-selected nonzero
+  upper bound; registry storage grows geometrically with registration, not
+  with the configured capacity. The practical limits are memory and the
+  configured counts, not 64 types. An empty archetype consumes one slot.
 - Generational `EcsEntity{index,generation}` handles are world-local. Despawn
   invalidates the handle; slot reuse increments generation; an exhausted
   generation retires the slot instead of wrapping. Do not mix handles across
@@ -21,22 +24,33 @@ component types.
   unless caller supplies initial bytes. Input and output buffers must be owned
   by the caller, not borrowed from ECS storage during structural mutation.
 - Archetype tables are dense SoA arrays of entities and per-component
-  columns. A signature hash indexes tables; a dense slot-to-location array
-  maps each live entity to its current table/row. Changing an archetype
+  columns. Each table stores only its actual component IDs and column pointers;
+  a signature hash indexes tables, with full equality on hash collisions.
+  A 12-byte slot-to-location record (generation/table/row) maps each live
+  entity to its current table/row; dead slots reuse row as free-list next. Changing an archetype
   component migrates only one row, preserving common components, and
   swap-removes the source row while repairing its moved entity location.
 - Each sparse component has its own dense entity array, aligned dense value
-  array and sparse entity-index-to-row map. Adding/removing it does not migrate
-  the entity's table. Swap-remove repairs the sparse map. Tags have no value
+  array and sparse entity-index-to-row map. The map uses lazy 4 KiB index pages
+  (the last page is sized to the remaining indices); unused types allocate no
+  map directory or pages. Adding/removing it does not migrate the entity's
+  table. Swap-remove repairs the sparse map. Despawn visits only currently
+  populated sparse pools; sparse membership validates generation directly in
+  the dense pool. Tags have no value
   allocation; `ecs_has` still reports membership.
 - Archetype signatures and allocated capacity are retained when empty;
   reserve before hot loops. Table growth allocates complete replacement
   storage before publication. Failed reserve, spawn or migration leaves the
   previous world, data and query versions intact. Adding/removing table
   components can fail if it would create another archetype beyond the cap.
-  Sparse maps consume one uint32 index per configured entity per sparse
-  component. `ecs_stats` reports requested live allocation sizes, excluding
-  malloc implementation overhead and caller buffers.
+  Dense reserves and sparse index-page reserves are independent:
+  `ecs_reserve_sparse` reserves dense rows; `ecs_reserve_sparse_range` commits
+  pages for a specified entity-index range. Reserve both to guarantee no
+  allocation when inserting into that range within the dense capacity. Pages
+  and capacities are retained for reuse until world destruction. A populated
+  sparse pool has a directory of one pointer per 1024 possible entities and
+  4 bytes per touched index (not per configured entity). `ecs_stats` reports
+  requested allocations, excluding allocator overhead and caller buffers.
 
 ## API and queries
 
@@ -47,14 +61,15 @@ EcsWorld *w = ecs_create({10000, 32, 128});
 EcsComponent p, v;
 ecs_register(w, {sizeof(Position), alignof(Position), ECS_ARCHETYPE}, &p);
 ecs_register(w, {sizeof(Velocity), alignof(Velocity), ECS_ARCHETYPE}, &v);
-EcsMask mask = ecs_bit(p) | ecs_bit(v);
-ecs_reserve(w, mask, 1000);
+const EcsComponent ids[]{p, v}; // IDs returned in registration order.
+const EcsTypes types{ids, 2};
+ecs_reserve(w, types, 1000);
 EcsEntity e{};
-ecs_spawn(w, mask, &e);
+ecs_spawn(w, types, &e);
 Velocity velocity{1, 0, 0};
 ecs_set(w, e, v, &velocity);
 EcsQuery q{};
-if (ecs_query_begin(w, mask, 0, &q) == ECS_OK) {
+if (ecs_query_begin(w, types, {}, &q) == ECS_OK) {
     EcsBatch batch{};
     while (ecs_query_next(&q, &batch) == ECS_OK) {
         size_t stride{};
@@ -67,8 +82,13 @@ ecs_destroy(w);
 ```
 
 Production callers check all statuses. Reserve and `ecs_spawn_many` allow
-bulk population of a table mask without per-entity allocations. A query
-specifies required and excluded bitsets and allocates no heap memory:
+bulk population of a table signature without per-entity allocations; values
+are zeroed column-by-column rather than per row. `EcsTypes` accepts a pointer
+and count, with sorted unique registered IDs; `{}` means empty. Unsorted,
+duplicate, unregistered or contradictory filters are rejected. Spawn/reserve
+copy signatures into new archetypes as needed. Query borrows the caller's
+immutable filter arrays until iteration ends or the query becomes stale; they
+must remain live. A query allocates no heap memory:
 
 - Archetype-only matches return whole contiguous table batches.
 - A pure query requiring exactly one sparse component without exclusions
@@ -76,7 +96,8 @@ specifies required and excluded bitsets and allocates no heap memory:
   Only that component's data column is directly available from the batch;
   use entity handles to look up other storage.
 - Mixed required sparse queries iterate the smallest required sparse pool
-  and test remaining components; matching entities are singleton table
+  and test remaining components; the current table match is cached and the
+  driver itself is not looked up again. Matching entities are singleton table
   batches. Excluded sparse-only filtering on archetype iteration returns
   contiguous runs of surviving rows. No temporary query arrays are allocated.
 - `ecs_batch_column` checks the current version and validates span bounds
@@ -89,8 +110,7 @@ query iteration reports `ECS_STALE`; set of an existing component changes no
 structure. `ECS_END` is normal end-of-query. Query order is storage order and
 may change after structural modifications; do not rely on stable order across
 swap-remove. The module intentionally does not provide parallel mutations,
-cross-world handle validation, component lifecycle callbacks, or unbounded
-component signatures. Native code must not hold or mutate a borrowed span
+cross-world handle validation or component lifecycle callbacks. Native code must not hold or mutate a borrowed span
 across a structural operation.
 
 ## Verification and performance
@@ -106,20 +126,41 @@ taskset -c 1 /tmp/veingine_ecs/veingine_ecs_test --benchmark
 
 Tests cover aligned byte columns, zero-sized tags, handle reuse/staleness,
 migration + sparse swap-remove, all storage caps and descriptor/overflow
-rollback, query filter/column correctness and invalidation, and 20,000
-deterministic random operations checked against an independent entity model.
+rollback, query filter/column correctness and invalidation, 4096 registered
+component IDs including a 129-column archetype, page boundaries, partial
+last page, index reservation, live registry growth, and two 20,000-operation
+randomized runs checked against an independent model (IDs 0–5 and IDs up to
+4095). 2048 sparse types registered with 256 populated pools at a million
+possible entities required 3,052,552 additional tracked bytes for the pools
+and one entity; inactive sparse types had no sparse map allocation.
 
-The optimized direct benchmark (GCC, -O2, logical CPU 1, 5 warmup rounds and
-31 samples per run) updated 50,000 rows of two Vec3 table columns, 5,000 mixed
-sparse rows, and 5,000 contiguous values in a sparse Vec3 pool. Three repeated
-runs on the current Arch workstation gave:
+### Before/after profile (2026-12-22)
 
-| Path | p50 | p95 |
+Compared commit `57059f1` against this change, GCC 16.2.1 `-O3 -DNDEBUG`,
+logical CPU 1, same `ecs_demo` workload with 1M entities, 3 archetypes,
+250k migrations, 62.5k sparse marks, 20 warmups and 120 measured frames.
+Five alternating before/after runs; medians across the runs:
+
+| Metric | Before | After |
 |---|---:|---:|
-| Dense archetype columns | 0.046 ms | 0.047–0.050 ms |
-| Mixed sparse + table | 0.069–0.070 ms | 0.073–0.077 ms |
-| Dense sparse-only pool | 0.002 ms | 0.002–0.003 ms |
+| Allocated ECS bytes | 61,756,368 | 57,758,564 |
+| Dense update p50/p95 | 1.490/1.747 ms | 1.483/1.704 ms |
+| Mixed sparse scan p50/p95 | 2.467/2.669 ms | 2.174/2.367 ms |
+| Direct sparse scan p50/p95 | 0.026/0.028 ms | 0.027/0.029 ms |
+| `perf` cache-misses:u | 132,324,067 | 125,618,670 |
+| L1-dcache-load-misses:u | 87,689,708 | 86,811,884 |
+| LLC-load-misses:u | 2,981,936 | 2,689,422 |
 
-Requested ECS allocation was 2,705,832 bytes before and after querying;
-benchmark process peak RSS 6,720–6,800 KiB including binary/caller buffers.
-These are workload-specific microbenchmarks, not FPS or universal performance.
+Counters cover the whole process including initialization and migrations,
+not solely the query loop. No query allocation growth. Dense/pure-sparse
+changes are small; mixed runtime and total cache misses declined in this
+workload. Timing varies with clock/load; not a universal speedup or FPS.
+A separate same-capacity rare-component benchmark (`max_entities=1M`,
+`max_components=32`, `max_archetypes=1024`, one entity holding all 32 sparse
+values of 4 bytes) measured requested bytes 144,561,640 → 12,441,848 (91.4%
+less); peak process RSS 19,460–19,524 → 15,720–15,784 KiB. Linux demand
+paging explains why requested bytes and RSS differ. Dense maps can consume
+nearly the old index size plus directory overhead if every page is touched;
+retain pages for predictable subsequent insertions. Despawn still scales with
+populated sparse type count; mixed queries still use random singleton access;
+no claim of eliminating all cache misses.

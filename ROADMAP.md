@@ -39,3 +39,8 @@
 - [x] Независимый main loop: монотонное время, fixed tick, interpolation, bounded catch-up/delta, управление stop/pacing и тестируемые callbacks; тесты синтетического и реального времени.
 - [x] Независимый job system: постоянный bounded worker pool, parallel ranges, serial для мелкой/невыгодной работы, конфигурируемый grain/порог, безопасный shutdown, вложенные вызовы без deadlock. Измерения serial vs parallel, проверка потокобезопасности и ограничений.
 - [x] Интеграционный пример examples/loop_jobs с ECS и выбором serial/parallel на основании замеров одинаковой нагрузки. Standalone/aggregate тесты и sanitizer.
+
+## Дополнение: масштабируемая ECS и оптимизация памяти
+- [x] Снять ограничение 64 типов: конфигурируемый реестр, списки component IDs произвольной длины, компактные сигнатуры, проверка 4096 типов и 129-column archetype.
+- [x] Уменьшить reserved memory и горячие обращения: ленивые sparse pages, 12-byte location, реестр по числу зарегистрированных типов, компактные column arrays, streaming bulk initialization, query cache и однократный lookup. Явное резервирование sparse страниц.
+- [x] Сравнить на одном железе старую и новую версию, аппаратные perf counters, память rare/dense workloads; regression, sanitizer и standalone/integration tests.

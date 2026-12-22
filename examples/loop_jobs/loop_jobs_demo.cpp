@@ -159,7 +159,8 @@ static bool dispatch(Demo &d, EcsBatch &batch, JobRangeFn fn, JobMode mode, floa
 static bool fixed(void *opaque, const LoopTick *tick) {
     auto &d = *static_cast<Demo *>(opaque);
     EcsQuery query{};
-    if (ecs_query_begin(d.world, ecs_bit(d.position) | ecs_bit(d.velocity), 0, &query) != ECS_OK)
+    const EcsComponent ids[]{d.position, d.velocity};
+    if (ecs_query_begin(d.world, {ids, 2}, {}, &query) != ECS_OK)
         return false;
     EcsBatch batch{};
     EcsStatus status;
@@ -244,13 +245,14 @@ int main(int argc, char **argv) {
             ecs_register(d.world, {sizeof(Velocity), alignof(Velocity), ECS_ARCHETYPE}, &d.velocity) !=
                 ECS_OK)
             break;
-        const EcsMask mask = ecs_bit(d.position) | ecs_bit(d.velocity);
-        if (ecs_reserve(d.world, mask, count) != ECS_OK ||
-            ecs_spawn_many(d.world, mask, count, entities) != ECS_OK)
+        const EcsComponent ids[]{d.position, d.velocity};
+        const EcsTypes types{ids, 2};
+        if (ecs_reserve(d.world, types, count) != ECS_OK ||
+            ecs_spawn_many(d.world, types, count, entities) != ECS_OK)
             break;
         EcsQuery init{};
         EcsBatch batch{};
-        if (ecs_query_begin(d.world, mask, 0, &init) != ECS_OK || ecs_query_next(&init, &batch) != ECS_OK ||
+        if (ecs_query_begin(d.world, types, {}, &init) != ECS_OK || ecs_query_next(&init, &batch) != ECS_OK ||
             batch.count != count)
             break;
         auto *p = static_cast<Position *>(ecs_batch_column(&batch, d.position, nullptr));

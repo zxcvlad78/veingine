@@ -142,7 +142,7 @@ p50/p95 1.574/1.910 ms, mixed sparse filter 2.568/2.794 ms, direct contiguous
 sparse update 0.028/0.031 ms. ECS requested memory 61,756,368 bytes,
 process peak RSS 72,180 KiB, unchanged ECS allocation through measured queries.
 This is a small component workload, not game frame time. More tests and
-explicit API/64-component-limit documentation: [ecs.md](ecs.md).
+original API baseline (superseded by arbitrary-length sorted signatures and lazy sparse pages): [ecs.md](ecs.md).
 
 ## Main loop and jobs extension
 
@@ -173,3 +173,9 @@ No universal speedup or FPS claim; run calibration on representative data.
 
 See [loop.md](loop.md) and [jobs.md](jobs.md) for precise lifetime, pacing,
 ownership and thread-safety contracts.
+
+## ECS signature and cache/memory refinement
+
+- `max_components` is a configured type limit rather than 64-bit mask width. Verified 4096 types, 129-column table, 40k deterministic operations with low/high IDs, live registry growth, sparse page boundaries/reservation, overflow and generation reuse.
+- Full aggregate 24/24 (GPU tests enabled), standalone ECS strict `-Werror` + ASan/UBSan/LSan 1/1; standalone ECS and loop/jobs examples Release 1/1 each.
+- Reproduce the 1M workload with `taskset -c 1 perf stat -e cache-misses,cache-references,L1-dcache-load-misses,LLC-load-misses -- build/examples/ecs/veingine_ecs_demo --entities 1000000 --frames 120`. Five alternating before/after comparisons and rare-type memory results are in [ecs.md](ecs.md).

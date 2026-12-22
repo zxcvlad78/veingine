@@ -7,6 +7,34 @@
 
 using namespace veingine;
 
+// The small independent model uses a bitset; production API uses lists.
+using EcsMask = uint64_t;
+static EcsMask ecs_bit(EcsComponent id) { return id < 64 ? EcsMask{1} << id : 0; }
+static EcsTypes to_types(EcsMask mask, EcsComponent *ids) {
+    uint32_t n = 0;
+    for (; mask; mask &= mask - 1)
+        ids[n++] = static_cast<uint32_t>(__builtin_ctzll(mask));
+    return {ids, n};
+}
+struct ModelQuery {
+    EcsQuery cursor;
+    EcsComponent req[64], exc[64];
+};
+static EcsStatus ecs_query_begin(EcsWorld *w, EcsMask req, EcsMask exc, ModelQuery *q) {
+    return ecs_query_begin(w, to_types(req, q->req), to_types(exc, q->exc), &q->cursor);
+}
+static EcsStatus ecs_query_next(ModelQuery *q, EcsBatch *out) { return ecs_query_next(&q->cursor, out); }
+static EcsStatus ecs_spawn_many(EcsWorld *w, EcsMask mask, uint32_t n, EcsEntity *out) {
+    EcsComponent ids[64];
+    return ecs_spawn_many(w, to_types(mask, ids), n, out);
+}
+static EcsStatus ecs_spawn(EcsWorld *w, EcsMask mask, EcsEntity *out) {
+    return ecs_spawn_many(w, mask, 1, out);
+}
+static EcsStatus ecs_reserve(EcsWorld *w, EcsMask mask, uint32_t n) {
+    EcsComponent ids[64];
+    return ecs_reserve(w, to_types(mask, ids), n);
+}
 static void check(bool valid, const char *description) {
     if (!valid) {
         fprintf(stderr, "ECS: %s\n", description);
@@ -31,7 +59,7 @@ struct Value {
 };
 
 static void lifecycle() {
-    check(!ecs_create({0, 1, 1}) && !ecs_create({1, 65, 1}) && !ecs_create({1, 1, 0}), "invalid world caps");
+    check(!ecs_create({0, 1, 1}) && !ecs_create({1, 0, 1}) && !ecs_create({1, 1, 0}), "invalid world caps");
     auto *w = ecs_create({128, 16, 32});
     check(w, "create world");
     EcsComponent pos = component(w, sizeof(Position), alignof(Position), ECS_ARCHETYPE);
@@ -80,7 +108,7 @@ static void lifecycle() {
           "sparse swap-pop repaired");
     check(ecs_add(w, a, sparse, &initial) == ECS_OK, "sparse row reuse");
 
-    EcsQuery q{};
+    ModelQuery q{};
     EcsBatch batch{};
     check(ecs_query_begin(w, p, 0, &q) == ECS_OK, "table query");
     check(ecs_query_next(&q, &batch) == ECS_OK && batch.count == 8, "contiguous archetype batch");
@@ -107,7 +135,7 @@ static void lifecycle() {
     check(!ecs_batch_column(&forged, sparse, nullptr), "forged sparse span rejected");
     EcsBatch sparse_old = batch;
     check(ecs_query_next(&q, &batch) == ECS_END, "pure sparse end");
-    check(ecs_query_begin(w, p | s | m, v, &q) == ECS_OK && q.sparse_driver == marker,
+    check(ecs_query_begin(w, p | s | m, v, &q) == ECS_OK && q.cursor.sparse_driver == marker,
           "smallest required sparse pool");
     check(ecs_query_next(&q, &batch) == ECS_OK && batch.count == 1 && same(batch.entities[0], a) &&
               static_cast<Position *>(ecs_batch_column(&batch, sparse, &stride))->xyz[0] == 77 &&
@@ -154,7 +182,7 @@ static void limits() {
         ids[i] = component(w, 0, 1, ECS_ARCHETYPE);
     EcsStats full = ecs_stats(w);
     check(ids[63] == 63 && ecs_bit(63) == (UINT64_C(1) << 63) && !ecs_bit(64),
-          "explicit 64-bit component capacity");
+          "independent reference bitset capacity");
     check(ecs_register(w, {0, 1, ECS_ARCHETYPE}, &rejected) == ECS_LIMIT && same_stats(full, ecs_stats(w)),
           "component cap rollback");
     EcsEntity entities[2]{};
@@ -162,7 +190,7 @@ static void limits() {
     check(ecs_reserve(w, mask, 2) == ECS_OK && ecs_spawn_many(w, mask, 2, entities) == ECS_OK,
           "max entity and archetype fill");
     EcsStats cap = ecs_stats(w);
-    EcsQuery q{};
+    ModelQuery q{};
     EcsBatch batch{};
     check(ecs_query_begin(w, mask, 0, &q) == ECS_OK, "query before failed mutations");
     EcsEntity extra{99, 99};
@@ -183,6 +211,143 @@ static void limits() {
     ecs_destroy(w);
 }
 
+static void wide_types() {
+    constexpr uint32_t type_count = 4096, population = 8193, width = 129;
+    auto *w = ecs_create({population, type_count, 12});
+    auto *small = ecs_create({population, 1, 12});
+    check(w && small && ecs_stats(w).allocated_bytes == ecs_stats(small).allocated_bytes,
+          "registry memory depends on registered types, not configured capacity");
+    ecs_destroy(small);
+    EcsComponent id{};
+    EcsComponent ids[width]{};
+    for (uint32_t i = 0, j = 0; i < type_count; ++i) {
+        const bool in_signature = i % 31 == 0 && j < width;
+        const bool sparse = i >= 4000;
+        check(ecs_register(w, {sizeof(uint32_t), alignof(uint32_t), sparse ? ECS_SPARSE : ECS_ARCHETYPE},
+                           &id) == ECS_OK &&
+                  id == i,
+              "register wide IDs");
+        if (in_signature)
+            ids[j++] = id;
+    }
+    check(ids[width - 1] == (width - 1) * 31, "signature spans many machine words");
+    const EcsTypes wide{ids, width};
+    EcsEntity e[3]{};
+    check(ecs_reserve(w, wide, 3) == ECS_OK && ecs_spawn_many(w, wide, 3, e) == ECS_OK, "spawn 129 columns");
+    for (uint32_t i = 0; i < width; ++i) {
+        uint32_t value = i + 1;
+        check(ecs_has(w, e[0], ids[i]) && ecs_set(w, e[0], ids[i], &value) == ECS_OK, "wide column lookup");
+    }
+    EcsQuery q{};
+    EcsBatch b{};
+    check(ecs_query_begin(w, wide, {}, &q) == ECS_OK && ecs_query_next(&q, &b) == ECS_OK && b.count == 3,
+          "wide query contiguous");
+    for (uint32_t i = 0; i < width; ++i) {
+        auto *v = static_cast<uint32_t *>(ecs_batch_column(&b, ids[i], nullptr));
+        check(v && v[0] == i + 1 && !v[1] && !v[2], "wide column zero and value");
+    }
+    const uint32_t edits[]{0, width / 2, width - 1};
+    for (auto i : edits) {
+        uint32_t value = i + 1;
+        check(ecs_remove(w, e[0], ids[i]) == ECS_OK && !ecs_has(w, e[0], ids[i]) &&
+                  ecs_add(w, e[0], ids[i], &value) == ECS_OK,
+              "wide migration first/middle/last");
+    }
+    for (uint32_t i = 0; i < width; ++i) {
+        auto *v = static_cast<const uint32_t *>(ecs_get_const(w, e[0], ids[i]));
+        check(v && *v == i + 1, "wide migration contents");
+    }
+    const EcsComponent duplicate[]{31, 31}, descending[]{62, 31}, unknown[]{type_count}, sparse[]{4095};
+    auto before = ecs_stats(w);
+    check(ecs_spawn(w, {duplicate, 2}, &e[1]) == ECS_INVALID &&
+              ecs_reserve(w, {descending, 2}, 1) == ECS_INVALID &&
+              ecs_query_begin(w, {unknown, 1}, {}, &q) == ECS_INVALID &&
+              ecs_query_begin(w, wide, {ids + 64, 1}, &q) == ECS_INVALID &&
+              ecs_spawn(w, {sparse, 1}, &e[1]) == ECS_INVALID && same_stats(before, ecs_stats(w)),
+          "invalid signatures atomic");
+    auto *rest = static_cast<EcsEntity *>(malloc(size_t(population - 3) * sizeof(EcsEntity)));
+    check(rest && ecs_spawn_many(w, {}, population - 3, rest) == ECS_OK, "populate sparse page boundary");
+    const EcsComponent sparse_a = 4095, sparse_b = 4094;
+    const EcsEntity boundary[]{e[0], rest[1023 - 3], rest[1024 - 3], rest[population - 4]};
+    check(ecs_reserve_sparse(w, sparse_a, 4) == ECS_OK &&
+              ecs_reserve_sparse_range(w, sparse_a, 0, population) == ECS_OK,
+          "reserve all index pages when requested");
+    before = ecs_stats(w);
+    for (uint32_t i = 0; i < 4; ++i)
+        check(ecs_add(w, boundary[i], sparse_a, &i) == ECS_OK, "sparse page insertion");
+    check(ecs_stats(w).allocated_bytes == before.allocated_bytes, "reserved sparse insert no growth");
+    uint32_t value = 99;
+    before = ecs_stats(w);
+    check(ecs_add(w, boundary[3], sparse_b, &value) == ECS_OK &&
+              ecs_stats(w).allocated_bytes - before.allocated_bytes < 1024,
+          "only final partial index page allocated");
+    check(ecs_remove(w, boundary[1], sparse_a) == ECS_OK &&
+              *static_cast<uint32_t *>(ecs_get(w, boundary[3], sparse_a)) == 3 &&
+              !ecs_has(w, boundary[1], sparse_a),
+          "cross-page sparse swap pop");
+    const EcsComponent req[]{ids[width - 1], sparse_a};
+    check(ecs_query_begin(w, {req, 2}, {&sparse_b, 1}, &q) == ECS_OK && ecs_query_next(&q, &b) == ECS_OK &&
+              b.count == 1 && same(b.entities[0], e[0]) && ecs_query_next(&q, &b) == ECS_END,
+          "high mixed query/exclusion");
+    check(ecs_despawn(w, boundary[3]) == ECS_OK && !ecs_alive(w, boundary[3]),
+          "despawn across active sparse pools");
+    EcsEntity reused{};
+    check(ecs_spawn(w, {}, &reused) == ECS_OK && reused.index == boundary[3].index &&
+              !ecs_has(w, reused, sparse_a) && !ecs_has(w, reused, sparse_b),
+          "high sparse membership cleared on reuse");
+    check(ecs_add(w, reused, sparse_b, &value) == ECS_OK && ecs_despawn(w, reused) == ECS_OK,
+          "reactivate empty sparse pool");
+    check(ecs_reserve_sparse_range(w, sparse_a, population - 1, 2) == ECS_LIMIT,
+          "out of bounds range rejected");
+    free(rest);
+    ecs_destroy(w);
+
+    w = ecs_create({1000000, 2048, 1024});
+    check(w, "rare sparse memory world");
+    for (uint32_t i = 0; i < 2048; ++i)
+        component(w, sizeof(uint32_t), alignof(uint32_t), ECS_SPARSE);
+    before = ecs_stats(w);
+    check(ecs_spawn(w, {}, &reused) == ECS_OK, "rare sparse entity");
+    for (uint32_t i = 0; i < 256; ++i)
+        check(ecs_add(w, reused, 2047 - i, &i) == ECS_OK, "rare sparse types");
+    size_t added = ecs_stats(w).allocated_bytes - before.allocated_bytes;
+    check(added < 4 * 1024 * 1024 && ecs_despawn(w, reused) == ECS_OK,
+          "rare sparse uses pages, active pools despawn");
+    check(ecs_spawn(w, {}, &reused) == ECS_OK, "rare sparse recycled entity");
+    for (uint32_t i = 0; i < 2048; ++i)
+        check(!ecs_has(w, reused, i), "all rare sparse membership cleared");
+    printf("Wide ECS: %u registered sparse types, 256 populated pools, additional %zu tracked bytes\n", 2048u,
+           added);
+    ecs_destroy(w);
+}
+
+static void registry_growth() {
+    auto *w = ecs_create({4, 1024, 4});
+    check(w, "registry growth world");
+    auto p = component(w, sizeof(int), alignof(int), ECS_ARCHETYPE);
+    auto s = component(w, sizeof(int), alignof(int), ECS_SPARSE);
+    EcsEntity e{};
+    int value = 42;
+    check(ecs_spawn(w, {&p, 1}, &e) == ECS_OK && ecs_set(w, e, p, &value) == ECS_OK &&
+              ecs_add(w, e, s, &value) == ECS_OK,
+          "registry growth existing rows");
+    EcsQuery q{};
+    EcsBatch b{};
+    check(ecs_query_begin(w, {&p, 1}, {}, &q) == ECS_OK && ecs_query_next(&q, &b) == ECS_OK,
+          "query before registry reallocation");
+    for (uint32_t i = 2; i < 1023; ++i)
+        component(w, 0, 1, ECS_ARCHETYPE);
+    auto huge = component(w, SIZE_MAX / 2 + 1, 1, ECS_SPARSE);
+    check(ecs_query_next(&q, &b) == ECS_STALE && *static_cast<int *>(ecs_get(w, e, p)) == value &&
+              *static_cast<int *>(ecs_get(w, e, s)) == value,
+          "growth preserves existing data and invalidates query");
+    auto before = ecs_stats(w);
+    check(ecs_reserve_sparse(w, huge, 2) == ECS_MEMORY && same_stats(before, ecs_stats(w)),
+          "overflow sparse dense atomic");
+    check(ecs_despawn(w, e) == ECS_OK, "growth preserves active sparse directory");
+    ecs_destroy(w);
+}
+
 static uint32_t random_state = 0x12345678;
 static uint32_t random_u32() {
     random_state ^= random_state << 13;
@@ -196,13 +361,22 @@ struct Model {
     EcsMask mask;
     int values[6];
 };
-static void stress() {
+static void stress(bool wide) {
     constexpr uint32_t cap = 128, components = 6, rounds = 20000;
-    auto *w = ecs_create({cap, components, 16});
-    check(w, "stress world");
+    const EcsComponent high[]{63, 64, 127, 1023, 2047, 4095};
+    EcsComponent types[components]{};
     for (uint32_t i = 0; i < components; ++i)
-        check(component(w, sizeof(int), alignof(int), i < 4 ? ECS_ARCHETYPE : ECS_SPARSE) == i,
-              "component order");
+        types[i] = wide ? high[i] : i;
+    auto *w = ecs_create({cap, types[components - 1] + 1, 16});
+    check(w, "stress world");
+    for (uint32_t i = 0, j = 0; i <= types[components - 1]; ++i) {
+        if (j < components && i == types[j]) {
+            check(component(w, sizeof(int), alignof(int), j < 4 ? ECS_ARCHETYPE : ECS_SPARSE) == i,
+                  "component order");
+            ++j;
+        } else
+            component(w, 0, 1, ECS_ARCHETYPE);
+    }
     Model model[cap]{};
     uint32_t alive = 0;
     for (uint32_t round = 0; round < rounds; ++round) {
@@ -211,25 +385,30 @@ static void stress() {
         if (op == 0 && alive < cap) {
             EcsEntity e{};
             EcsMask mask = random_u32() & 15;
-            check(ecs_spawn(w, mask, &e) == ECS_OK && !model[e.index].alive, "random spawn");
+            EcsComponent ids[components];
+            uint32_t n = 0;
+            for (uint32_t k = 0; k < components; ++k)
+                if (mask & ecs_bit(k))
+                    ids[n++] = types[k];
+            check(ecs_spawn(w, {ids, n}, &e) == ECS_OK && !model[e.index].alive, "random spawn");
             model[e.index] = {true, e, mask, {}};
             ++alive;
         } else if (m.alive) {
             int value = static_cast<int>(random_u32() & 65535);
             EcsMask bit = ecs_bit(c);
             if (op == 1) {
-                EcsStatus status = ecs_add(w, m.entity, c, &value);
+                EcsStatus status = ecs_add(w, m.entity, types[c], &value);
                 check(status == ((m.mask & bit) ? ECS_EXISTS : ECS_OK), "random add");
                 if (!(m.mask & bit)) {
                     m.mask |= bit;
                     m.values[c] = value;
                 }
             } else if (op == 2) {
-                EcsStatus status = ecs_remove(w, m.entity, c);
+                EcsStatus status = ecs_remove(w, m.entity, types[c]);
                 check(status == ((m.mask & bit) ? ECS_OK : ECS_NOT_FOUND), "random remove");
                 m.mask &= ~bit;
             } else if (op == 3) {
-                EcsStatus status = ecs_set(w, m.entity, c, &value);
+                EcsStatus status = ecs_set(w, m.entity, types[c], &value);
                 check(status == ((m.mask & bit) ? ECS_OK : ECS_NOT_FOUND), "random set");
                 if (m.mask & bit)
                     m.values[c] = value;
@@ -243,9 +422,17 @@ static void stress() {
         if (round % 13 == 0) {
             EcsMask required = random_u32() & 63, excluded = (random_u32() & 63) & ~required;
             EcsQuery q{};
+            EcsComponent req[components], exc[components];
+            uint32_t rn = 0, en = 0;
+            for (uint32_t k = 0; k < components; ++k) {
+                if (required & ecs_bit(k))
+                    req[rn++] = types[k];
+                if (excluded & ecs_bit(k))
+                    exc[en++] = types[k];
+            }
             EcsBatch b{};
             bool seen[cap]{};
-            check(ecs_query_begin(w, required, excluded, &q) == ECS_OK, "random begin");
+            check(ecs_query_begin(w, {req, rn}, {exc, en}, &q) == ECS_OK, "random begin");
             EcsStatus status{};
             while ((status = ecs_query_next(&q, &b)) == ECS_OK) {
                 for (uint32_t i = 0; i < b.count; ++i) {
@@ -267,8 +454,9 @@ static void stress() {
                 check(ecs_alive(w, r.entity), "random alive");
                 for (uint32_t j = 0; j < components; ++j) {
                     bool present = r.mask & ecs_bit(j);
-                    const auto *v = static_cast<const int *>(ecs_get_const(w, r.entity, j));
-                    check(ecs_has(w, r.entity, j) == present && (!!v) == present && (!v || *v == r.values[j]),
+                    const auto *v = static_cast<const int *>(ecs_get_const(w, r.entity, types[j]));
+                    check(ecs_has(w, r.entity, types[j]) == present && (!!v) == present &&
+                              (!v || *v == r.values[j]),
                           "random entity value");
                 }
             }
@@ -319,7 +507,7 @@ static void benchmark() {
     uint64_t table_ns[rounds]{}, sparse_ns[rounds]{}, pool_ns[rounds]{};
     size_t allocated = ecs_stats(w).allocated_bytes;
     for (uint32_t round = 0; round < rounds + warmup; ++round) {
-        EcsQuery q{};
+        ModelQuery q{};
         EcsBatch b{};
         uint32_t visited = 0;
         uint64_t start = now_ns();
@@ -386,6 +574,9 @@ int main(int argc, char **argv) {
     check(argc == 1, "unexpected argument");
     lifecycle();
     limits();
-    stress();
+    wide_types();
+    registry_growth();
+    stress(false);
+    stress(true);
     puts("Veingine ECS tests passed");
 }

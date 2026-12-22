@@ -10,7 +10,7 @@ Each directory in `modules/` is an independently configurable CMake project with
 |---|---|---|
 | loop / veingine::loop | fixed timestep, bounded catch-up, clock and frame pacing | POSIX clock |
 | jobs / veingine::jobs | persistent bounded worker pool and range dispatch | POSIX threads |
-| ecs / veingine::ecs | sparse sets, archetype SoA, generational entities and queries | none |
+| ecs / veingine::ecs | paged sparse sets, compact archetype SoA, arbitrary-length signatures, generational entities and queries | none |
 | platform / veingine::platform | SDL3 window and GL context | SDL3, OpenGL, GLEW |
 | graphics / veingine::graphics | GLSL, GPU texture and render targets, buffer helpers/readback | OpenGL, GLEW |
 | renderer2d / veingine::renderer2d | sprite layout, camera, batching, blend/clip | graphics |

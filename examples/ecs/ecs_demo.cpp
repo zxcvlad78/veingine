@@ -41,7 +41,8 @@ static int compare(const void *a, const void *b) {
 
 static bool initialize(EcsWorld *world, EcsComponent position, EcsComponent velocity, uint32_t count) {
     EcsQuery query{};
-    if (ecs_query_begin(world, ecs_bit(position) | ecs_bit(velocity), 0, &query) != ECS_OK)
+    const EcsComponent ids[]{position, velocity};
+    if (ecs_query_begin(world, {ids, 2}, {}, &query) != ECS_OK)
         return false;
     EcsBatch batch{};
     EcsStatus status;
@@ -60,7 +61,8 @@ static bool initialize(EcsWorld *world, EcsComponent position, EcsComponent velo
 
 static bool step(EcsWorld *world, EcsComponent position, EcsComponent velocity, uint32_t count) {
     EcsQuery query{};
-    if (ecs_query_begin(world, ecs_bit(position) | ecs_bit(velocity), 0, &query) != ECS_OK)
+    const EcsComponent ids[]{position, velocity};
+    if (ecs_query_begin(world, {ids, 2}, {}, &query) != ECS_OK)
         return false;
     EcsStatus status;
     EcsBatch batch{};
@@ -84,7 +86,8 @@ static bool step(EcsWorld *world, EcsComponent position, EcsComponent velocity, 
 static bool sparse_scan(EcsWorld *world, EcsComponent position, EcsComponent marker, uint32_t count,
                         uint32_t tick) {
     EcsQuery query{};
-    if (ecs_query_begin(world, ecs_bit(position) | ecs_bit(marker), 0, &query) != ECS_OK)
+    const EcsComponent ids[]{position, marker};
+    if (ecs_query_begin(world, {ids, 2}, {}, &query) != ECS_OK)
         return false;
     EcsBatch batch{};
     EcsStatus status;
@@ -105,7 +108,7 @@ static bool sparse_scan(EcsWorld *world, EcsComponent position, EcsComponent mar
 // A sparse-only query can stream the dense pool without archetype row lookups.
 static bool sparse_update(EcsWorld *world, EcsComponent marker, uint32_t count) {
     EcsQuery query{};
-    if (ecs_query_begin(world, ecs_bit(marker), 0, &query) != ECS_OK)
+    if (ecs_query_begin(world, {&marker, 1}, {}, &query) != ECS_OK)
         return false;
     EcsBatch batch{};
     EcsStatus status;
@@ -151,9 +154,10 @@ int main(int argc, char **argv) {
             ecs_register(world, {sizeof(Mass), alignof(Mass), ECS_ARCHETYPE}, &mass) != ECS_OK ||
             ecs_register(world, {sizeof(SparseMark), alignof(SparseMark), ECS_SPARSE}, &marker) != ECS_OK)
             break;
-        const EcsMask moving = ecs_bit(position) | ecs_bit(velocity);
+        const EcsComponent ids[]{position, velocity, mass};
+        const EcsTypes moving{ids, 2};
         if (ecs_reserve(world, moving, count) != ECS_OK ||
-            ecs_reserve(world, moving | ecs_bit(mass), (count + 3) / 4) != ECS_OK ||
+            ecs_reserve(world, EcsTypes{ids, 3}, (count + 3) / 4) != ECS_OK ||
             ecs_reserve_sparse(world, marker, (count + 15) / 16) != ECS_OK ||
             ecs_spawn_many(world, moving, count, entities) != ECS_OK)
             break;
