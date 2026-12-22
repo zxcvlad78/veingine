@@ -1,0 +1,434 @@
+#include "veingine/assets/server.hpp"
+#include <errno.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+using namespace veingine::assets;
+
+static void check(bool valid, const char *label) {
+    if (!valid) {
+        fprintf(stderr, "AssetServer: %s\n", label);
+        exit(1);
+    }
+}
+static uint64_t ns() {
+    timespec t{};
+    check(clock_gettime(CLOCK_MONOTONIC, &t) == 0, "clock");
+    return uint64_t(t.tv_sec) * 1000000000 + uint64_t(t.tv_nsec);
+}
+static AssetConfig config(const char *root = nullptr) {
+    return {root, 32, 4, 4, 2, 256, 4096, 1024 * 1024, 256};
+}
+struct alignas(64) Decoded {
+    uint64_t value;
+    uint64_t *nested;
+};
+struct Resident {
+    uint64_t value;
+};
+struct Context {
+    pthread_t owner;
+    uint32_t decodes, finalizes, destroys, active, peak;
+    bool gate;
+};
+static AssetError decode(const AssetInput &input, AssetArena *arena, void *opaque, void **out) {
+    auto &c = *static_cast<Context *>(opaque);
+    check(!pthread_equal(pthread_self(), c.owner), "decode executes off owner");
+    __atomic_add_fetch(&c.decodes, 1, __ATOMIC_RELAXED);
+    const auto active = __atomic_add_fetch(&c.active, 1, __ATOMIC_RELAXED);
+    uint32_t peak = __atomic_load_n(&c.peak, __ATOMIC_RELAXED);
+    while (active > peak &&
+           !__atomic_compare_exchange_n(&c.peak, &peak, active, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+    }
+    while (__atomic_load_n(&c.gate, __ATOMIC_ACQUIRE))
+        usleep(100);
+    __atomic_sub_fetch(&c.active, 1, __ATOMIC_RELAXED);
+    if (input.size != 1)
+        return {ASSET_DECODE, 99};
+    auto *d = static_cast<Decoded *>(asset_allocate(arena, sizeof(Decoded), alignof(Decoded)));
+    auto *nested = static_cast<uint64_t *>(asset_allocate(arena, sizeof(uint64_t), alignof(uint64_t)));
+    if (!d || !nested)
+        return {asset_allocation_status(arena), 0};
+    check(reinterpret_cast<uintptr_t>(d) % alignof(Decoded) == 0, "aligned allocation");
+    *nested = input.bytes[0] + input.variant;
+    *d = {*nested, nested};
+    *out = d;
+    return {ASSET_OK, 0};
+}
+static AssetError finalize(const void *opaque, AssetArena *arena, void *user, void **out) {
+    auto &c = *static_cast<Context *>(user);
+    check(pthread_equal(pthread_self(), c.owner), "finalize owner thread");
+    ++c.finalizes;
+    const auto &d = *static_cast<const Decoded *>(opaque);
+    check(d.value == *d.nested, "nested staging valid");
+    auto *value = static_cast<Resident *>(asset_allocate(arena, sizeof(Resident), alignof(Resident)));
+    if (!value)
+        return {asset_allocation_status(arena), 0};
+    *value = {d.value};
+    *out = value;
+    return d.value == 13 ? AssetError{ASSET_FINALIZE, 13} : AssetError{ASSET_OK, 0};
+}
+static void destroy(void *opaque, void *user) {
+    auto &c = *static_cast<Context *>(user);
+    check(pthread_equal(pthread_self(), c.owner) && opaque, "destroy owner thread");
+    ++c.destroys;
+}
+static void drain(AssetServer *s) {
+    const auto deadline = ns() + UINT64_C(5000000000);
+    while (asset_stats(s).pending && ns() < deadline) {
+        asset_pump(s, 1);
+        usleep(100);
+    }
+    check(!asset_stats(s).pending, "async completion timeout");
+}
+static AssetInfo info(AssetServer *s, AssetHandle h) {
+    AssetInfo i{};
+    check(asset_info(s, h, &i) == ASSET_OK, "asset info");
+    return i;
+}
+static uint64_t value(AssetServer *s, AssetHandle h, AssetTypeId type) {
+    const auto *v = asset_get(s, TypedAssetHandle<Resident>{h, type});
+    check(v, "resident value");
+    return v->value;
+}
+static bool same(AssetHandle a, AssetHandle b) {
+    return a.owner == b.owner && a.slot == b.slot && a.generation == b.generation;
+}
+static void write_file(const char *path, uint8_t byte, bool empty = false) {
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    check(fd >= 0, "fixture open");
+    if (!empty)
+        check(write(fd, &byte, 1) == 1, "fixture write");
+    check(close(fd) == 0, "fixture close");
+}
+static void lifecycle() {
+    char dir[] = "/tmp/vein-assets-XXXXXX";
+    check(mkdtemp(dir), "fixture dir");
+    char path[512], symlink_path[512], fifo[512];
+    snprintf(path, sizeof(path), "%s/asset", dir);
+    snprintf(symlink_path, sizeof(symlink_path), "%s/escape", dir);
+    snprintf(fifo, sizeof(fifo), "%s/fifo", dir);
+    write_file(path, 7);
+    check(symlink("/etc/passwd", symlink_path) == 0 && mkfifo(fifo, 0600) == 0, "fixture special files");
+    Context c{};
+    c.owner = pthread_self();
+    auto *s = asset_server_create(config(dir));
+    auto *other = asset_server_create(config());
+    check(s && other, "servers");
+    AssetTypeId type{}, raw{}, foreign{};
+    check(asset_register(s, {decode, finalize, destroy, &c}, &type) == ASSET_OK &&
+              asset_register(s, {decode, nullptr, nullptr, &c}, &raw) == ASSET_OK &&
+              asset_register(other, {decode, finalize, destroy, &c}, &foreign) == ASSET_OK,
+          "custom loaders");
+    AssetHandle a{}, alias{}, variant{}, mem{}, cpu{}, invalid{};
+    __atomic_store_n(&c.gate, true, __ATOMIC_RELEASE);
+    const uint8_t local = 8;
+    check(asset_request(s, type, "asset", 0, &a) == ASSET_OK &&
+              asset_request(s, type, "./x//../asset", 0, &alias) == ASSET_OK && same(a, alias),
+          "inflight dedup");
+    check(asset_request(s, type, "asset", 1, &variant) == ASSET_OK && !same(a, variant) &&
+              asset_request_memory(s, type, "asset", 0, &local, 1, &mem) == ASSET_OK && !same(a, mem) &&
+              asset_request(s, raw, "asset", 0, &cpu) == ASSET_OK,
+          "key includes source,type,variant");
+    check(asset_request(s, type, "new", 0, &invalid) == ASSET_LIMIT &&
+              asset_request(s, foreign, "asset", 0, &invalid) == ASSET_INVALID &&
+              asset_request(s, type, "../asset", 0, &invalid) == ASSET_INVALID &&
+              asset_request(s, type, "/asset", 0, &invalid) == ASSET_INVALID &&
+              asset_request(s, type, "a\\b", 0, &invalid) == ASSET_INVALID,
+          "bounds/path/foreign validation");
+    const auto deadline = ns() + UINT64_C(5000000000);
+    while (__atomic_load_n(&c.peak, __ATOMIC_RELAXED) < 2 && ns() < deadline)
+        usleep(100);
+    check(__atomic_load_n(&c.peak, __ATOMIC_RELAXED) == 2, "independent workers");
+    check(asset_get(s, a, type) == nullptr && info(s, a).references == 2 && info(s, a).pending &&
+              asset_pump(s, 8) == 0,
+          "loading publication boundary");
+    __atomic_store_n(&c.gate, false, __ATOMIC_RELEASE);
+    drain(s);
+    check(c.decodes == 4 && c.finalizes == 3 && value(s, a, type) == 7 && value(s, variant, type) == 8 &&
+              value(s, mem, type) == 8,
+          "four actual loads");
+    const auto *decoded = static_cast<const Decoded *>(asset_get(s, cpu, raw));
+    check(decoded && decoded->nested && *decoded->nested == 7, "CPU-only arena retention");
+    check(!asset_get(s, a, raw) && !asset_get(other, a, foreign) && asset_retain(other, a) == ASSET_STALE,
+          "typed and owner identity");
+    const auto *previous = asset_get(s, a, type);
+    write_file(path, 13);
+    check(asset_reload(s, a) == ASSET_OK && asset_reload(s, a) == ASSET_BUSY &&
+              asset_get(s, a, type) == previous && info(s, a).pending,
+          "ready during reload");
+    drain(s);
+    check(asset_get(s, a, type) == previous && info(s, a).revision == 1 &&
+              info(s, a).error.status == ASSET_FINALIZE && info(s, a).error.detail == 13 && c.destroys == 1,
+          "failed finalize rollback, old version survives");
+    write_file(path, 19);
+    check(asset_reload(s, a) == ASSET_OK, "reload retry");
+    drain(s);
+    check(value(s, a, type) == 19 && info(s, a).revision == 2 && c.destroys == 2, "successful swap");
+    write_file(path, 0, true);
+    check(asset_reload(s, a) == ASSET_OK, "decode failure reload");
+    drain(s);
+    check(value(s, a, type) == 19 && info(s, a).error.status == ASSET_DECODE && info(s, a).revision == 2,
+          "failed decode preserves resident");
+    uint8_t updated = 25;
+    check(asset_reload_memory(s, mem, &updated, 1) == ASSET_OK && asset_reload(s, mem) == ASSET_INVALID,
+          "memory reload");
+    updated = 99;
+    drain(s);
+    check(value(s, mem, type) == 25, "memory copy immutable");
+    check(asset_release(s, alias) == ASSET_OK && info(s, a).references == 1 &&
+              asset_release(s, a) == ASSET_OK && asset_release(s, a) == ASSET_STALE && !asset_get(s, a, type),
+          "release/stale");
+    AssetHandle sy{}, fi{};
+    check(asset_request(s, type, "escape", 0, &sy) == ASSET_OK &&
+              asset_request(s, type, "fifo", 0, &fi) == ASSET_OK,
+          "special file request");
+    drain(s);
+    check(info(s, sy).state == ASSET_FAILED && info(s, sy).error.status == ASSET_IO &&
+              info(s, fi).state == ASSET_FAILED && info(s, fi).error.status == ASSET_IO,
+          "escape/FIFO rejected");
+    check(asset_release(s, sy) == ASSET_OK && asset_release(s, fi) == ASSET_OK &&
+              asset_release(s, mem) == ASSET_OK && asset_release(s, cpu) == ASSET_OK &&
+              asset_release(s, variant) == ASSET_OK && asset_stats(s).payload_bytes == 0 &&
+              asset_stats(s).entries == 0,
+          "all lifetime bytes reclaimed");
+
+    // Releasing pending jobs never publishes/finalizes; retaining via key before
+    // completion safely revives the same handle. Recycled slots have new generation.
+    __atomic_store_n(&c.gate, true, __ATOMIC_RELEASE);
+    AssetHandle canceled{}, revived{}, revived_alias{};
+    check(asset_request_memory(s, type, "cancel", 0, &local, 1, &canceled) == ASSET_OK &&
+              asset_request_memory(s, type, "revive", 0, &local, 1, &revived) == ASSET_OK &&
+              asset_release(s, canceled) == ASSET_OK && asset_release(s, revived) == ASSET_OK &&
+              asset_request_memory(s, type, "revive", 0, nullptr, 0, &revived_alias) == ASSET_OK &&
+              same(revived, revived_alias) && asset_retain(s, canceled) == ASSET_STALE,
+          "cancel/revive");
+    const auto f_before = c.finalizes;
+    __atomic_store_n(&c.gate, false, __ATOMIC_RELEASE);
+    drain(s);
+    check(c.finalizes == f_before + 1 && asset_get(s, canceled, type) == nullptr &&
+              value(s, revived_alias, type) == 8,
+          "cancel skips owner finalize");
+    check(asset_release(s, revived_alias) == ASSET_OK && asset_stats(s).payload_bytes == 0,
+          "revived release");
+    // Repeated churn exercises open-address deletion and generation reuse.
+    for (unsigned round = 0; round < 128; ++round) {
+        char keys[4][32];
+        AssetHandle h[4]{};
+        for (unsigned i = 0; i < 4; ++i) {
+            snprintf(keys[i], sizeof(keys[i]), "%u/%u", round, i);
+            check(asset_request_memory(s, type, keys[i], 0, &local, 1, &h[i]) == ASSET_OK, "churn request");
+        }
+        drain(s);
+        check(asset_release(s, h[1]) == ASSET_OK && asset_release(s, h[0]) == ASSET_OK, "churn delete");
+        AssetHandle hit{};
+        check(asset_request_memory(s, type, keys[2], 0, nullptr, 0, &hit) == ASSET_OK && same(hit, h[2]),
+              "probe chain survives deletion");
+        check(asset_release(s, hit) == ASSET_OK && asset_release(s, h[3]) == ASSET_OK &&
+                  asset_release(s, h[2]) == ASSET_OK && asset_stats(s).payload_bytes == 0,
+              "churn reclaim");
+    }
+    asset_server_destroy(other);
+    asset_server_destroy(s);
+    check(unlink(path) == 0 && unlink(symlink_path) == 0 && unlink(fifo) == 0 && rmdir(dir) == 0,
+          "fixtures cleanup");
+}
+static void canceled_queue() {
+    Context c{};
+    c.owner = pthread_self();
+    auto cfg = config();
+    cfg.worker_count = 1;
+    auto *s = asset_server_create(cfg);
+    AssetTypeId type{};
+    check(s && asset_register(s, {decode, finalize, destroy, &c}, &type) == ASSET_OK, "cancel setup");
+    const uint8_t byte = 17;
+    AssetHandle first{}, canceled{}, revived{}, sentinel{}, alias{};
+    __atomic_store_n(&c.gate, true, __ATOMIC_RELEASE);
+    check(asset_request_memory(s, type, "first", 0, &byte, 1, &first) == ASSET_OK, "first load");
+    const auto deadline1 = ns() + UINT64_C(5000000000);
+    while (!__atomic_load_n(&c.active, __ATOMIC_RELAXED) && ns() < deadline1)
+        usleep(100);
+    check(__atomic_load_n(&c.active, __ATOMIC_RELAXED) == 1, "worker blocked");
+    check(asset_request_memory(s, type, "skip", 0, &byte, 1, &canceled) == ASSET_OK &&
+              asset_release(s, canceled) == ASSET_OK &&
+              asset_request_memory(s, type, "revive", 0, &byte, 1, &revived) == ASSET_OK &&
+              asset_release(s, revived) == ASSET_OK &&
+              asset_request_memory(s, type, "sentinel", 0, &byte, 1, &sentinel) == ASSET_OK,
+          "queue cancellation");
+    __atomic_store_n(&c.gate, false, __ATOMIC_RELEASE);
+    const auto deadline2 = ns() + UINT64_C(5000000000);
+    while (__atomic_load_n(&c.decodes, __ATOMIC_RELAXED) < 2 && ns() < deadline2)
+        usleep(100);
+    // FIFO single worker has reached sentinel: both canceled jobs were skipped.
+    check(__atomic_load_n(&c.decodes, __ATOMIC_RELAXED) == 2 &&
+              asset_request_memory(s, type, "revive", 0, nullptr, 0, &alias) == ASSET_OK &&
+              same(revived, alias),
+          "revive skipped job");
+    check(asset_pump(s, 0) == 0 && c.finalizes == 0, "bounded pump zero");
+    check(asset_pump(s, 1) == 1 && c.finalizes == 1, "bounded single completion");
+    drain(s);
+    check(c.decodes == 3 && c.finalizes == 3 && value(s, alias, type) == 17 &&
+              asset_get(s, canceled, type) == nullptr,
+          "revival reused original source; canceled skipped");
+    check(asset_release(s, first) == ASSET_OK && asset_release(s, sentinel) == ASSET_OK &&
+              asset_release(s, alias) == ASSET_OK && asset_stats(s).payload_bytes == 0,
+          "no skipped payload leaks");
+    // Destroy with in-flight/queued resources; join and release without finalize.
+    check(asset_request_memory(s, type, "shutdown/a", 0, &byte, 1, &first) == ASSET_OK &&
+              asset_request_memory(s, type, "shutdown/b", 0, &byte, 1, &sentinel) == ASSET_OK,
+          "pending shutdown");
+    asset_server_destroy(s);
+    check(c.finalizes == 3, "pending shutdown never finalizes");
+}
+static AssetError foreign_decode(const AssetInput &, AssetArena *, void *, void **out) {
+    static uint64_t external;
+    *out = &external;
+    return {ASSET_OK, 0};
+}
+static AssetError wrong_finalize(const void *decoded, AssetArena *, void *, void **out) {
+    *out = const_cast<void *>(decoded);
+    return {ASSET_OK, 0};
+}
+static AssetError overflow_decode(const AssetInput &, AssetArena *arena, void *, void **out) {
+    *out = asset_allocate(arena, SIZE_MAX, 64);
+    return {asset_allocation_status(arena), 0};
+}
+static void bad_outputs() {
+    Context c{};
+    c.owner = pthread_self();
+    auto *s = asset_server_create(config());
+    AssetTypeId external{}, wrong{}, overflow{};
+    check(s && asset_register(s, {foreign_decode, nullptr, nullptr, nullptr}, &external) == ASSET_OK &&
+              asset_register(s, {decode, wrong_finalize, nullptr, &c}, &wrong) == ASSET_OK &&
+              asset_register(s, {overflow_decode, nullptr, nullptr, nullptr}, &overflow) == ASSET_OK,
+          "bad output setup");
+    AssetHandle a{}, b{}, d{};
+    const uint8_t byte = 4;
+    check(asset_request_memory(s, external, "external", 0, nullptr, 0, &a) == ASSET_OK &&
+              asset_request_memory(s, wrong, "wrong", 0, &byte, 1, &b) == ASSET_OK &&
+              asset_request_memory(s, overflow, "overflow", 0, nullptr, 0, &d) == ASSET_OK,
+          "bad output jobs");
+    drain(s);
+    check(info(s, a).error.status == ASSET_DECODE && info(s, a).state == ASSET_FAILED &&
+              info(s, b).error.status == ASSET_FINALIZE && info(s, b).state == ASSET_FAILED &&
+              info(s, d).error.status == ASSET_LIMIT && info(s, d).state == ASSET_FAILED,
+          "foreign arena outputs and arithmetic overflow reject");
+    check(!asset_get(s, a, external) && !asset_get(s, b, wrong) && asset_release(s, a) == ASSET_OK &&
+              asset_release(s, b) == ASSET_OK && asset_release(s, d) == ASSET_OK &&
+              asset_stats(s).payload_bytes == 0,
+          "invalid output reclaim");
+    asset_server_destroy(s);
+}
+static AssetError oversize(const AssetInput &, AssetArena *arena, void *, void **out) {
+    *out = asset_allocate(arena, 1000000, 64);
+    return {*out ? ASSET_OK : asset_allocation_status(arena), 0};
+}
+static void limits() {
+    AssetConfig cfg = config();
+    cfg.max_payload_bytes = 128;
+    cfg.max_assets = 2;
+    cfg.max_pending = 2;
+    cfg.worker_count = 1;
+    auto *s = asset_server_create(cfg);
+    check(s, "budget server");
+    AssetTypeId t{};
+    check(asset_register(s, {oversize, nullptr, nullptr, nullptr}, &t) == ASSET_OK, "oversize loader");
+    AssetHandle a{}, b{};
+    uint8_t bytes[128]{};
+    check(asset_request_memory(s, t, "b", 0, bytes, sizeof(bytes), &b) == ASSET_LIMIT &&
+              asset_stats(s).payload_bytes == 0 && asset_stats(s).entries == 0,
+          "failed enqueue rolls back");
+    check(asset_request_memory(s, t, "a", 0, nullptr, 0, &a) == ASSET_OK, "oversize async");
+    drain(s);
+    check(info(s, a).state == ASSET_FAILED && info(s, a).error.status == ASSET_LIMIT &&
+              asset_stats(s).payload_peak <= cfg.max_payload_bytes,
+          "allocator budget enforced");
+    check(asset_release(s, a) == ASSET_OK && asset_stats(s).payload_bytes == 0, "budget reclaim");
+    asset_server_destroy(s);
+}
+static AssetError integer_decode(const AssetInput &in, AssetArena *arena, void *, void **out) {
+    if (in.size != sizeof(uint64_t))
+        return {ASSET_DECODE, 0};
+    auto *v = static_cast<uint64_t *>(asset_allocate(arena, sizeof(uint64_t), alignof(uint64_t)));
+    if (!v)
+        return {asset_allocation_status(arena), 0};
+    memcpy(v, in.bytes, sizeof(*v));
+    *out = v;
+    return {ASSET_OK, 0};
+}
+static int compare_u64(const void *a, const void *b) {
+    const auto x = *static_cast<const uint64_t *>(a), y = *static_cast<const uint64_t *>(b);
+    return (x > y) - (x < y);
+}
+static void benchmark() {
+    constexpr uint32_t count = 10000;
+    AssetConfig cfg{nullptr, count, 1, 128, 2, 64, 64, 8 * 1024 * 1024, 32};
+    auto *s = asset_server_create(cfg);
+    AssetTypeId type{};
+    check(s && asset_register(s, {integer_decode, nullptr, nullptr, nullptr}, &type) == ASSET_OK,
+          "benchmark setup");
+    auto *handles = static_cast<AssetHandle *>(malloc(count * sizeof(AssetHandle)));
+    check(handles, "benchmark handles");
+    const auto load_begin = ns();
+    for (uint32_t i = 0; i < count; ++i) {
+        char path[32];
+        snprintf(path, sizeof(path), "asset/%u", i);
+        const uint64_t val = i;
+        for (;;) {
+            auto status = asset_request_memory(s, type, path, 0, &val, sizeof(val), &handles[i]);
+            if (status == ASSET_OK)
+                break;
+            check(status == ASSET_LIMIT, "benchmark request");
+            asset_pump(s, 128);
+        }
+    }
+    drain(s);
+    const auto load_ns = ns() - load_begin;
+    const auto stats = asset_stats(s);
+    constexpr uint32_t repetitions = 20, visits = 1000000;
+    uint64_t samples[repetitions]{}, checksum = 0;
+    for (uint32_t run = 0; run < repetitions; ++run) {
+        const auto start = ns();
+        for (uint32_t i = 0; i < visits; ++i) {
+            const uint32_t index = (i * 7919u) % count;
+            const auto *val = static_cast<const uint64_t *>(asset_get(s, handles[index], type));
+            check(val, "benchmark get");
+            checksum += *val;
+        }
+        samples[run] = ns() - start;
+    }
+    qsort(samples, repetitions, sizeof(uint64_t), compare_u64);
+    const auto after = asset_stats(s);
+    check(checksum && stats.payload_bytes == after.payload_bytes &&
+              stats.metadata_bytes == after.metadata_bytes && stats.publications == count,
+          "hot get allocation-free");
+    printf("AssetServer CPU: %u unique resources, load %.2f ms; %u x %u lookups p50 %.2f ns p95 %.2f ns; "
+           "metadata %zu bytes, payload %zu bytes, peak %zu bytes, checksum %llu\n",
+           count, double(load_ns) / 1e6, repetitions, visits, double(samples[repetitions / 2]) / visits,
+           double(samples[repetitions * 95 / 100 - 1]) / visits, stats.metadata_bytes, stats.payload_bytes,
+           stats.payload_peak, static_cast<unsigned long long>(checksum));
+    for (uint32_t i = 0; i < count; ++i)
+        check(asset_release(s, handles[i]) == ASSET_OK, "benchmark release");
+    check(asset_stats(s).payload_bytes == 0, "benchmark reclaim");
+    free(handles);
+    asset_server_destroy(s);
+}
+int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--benchmark")) {
+        benchmark();
+        return 0;
+    }
+    check(argc == 1, "arguments");
+    lifecycle();
+    canceled_queue();
+    bad_outputs();
+    limits();
+    puts("AssetServer: real asynchronous file and memory loading, custom types, lifetime, reload, budget, "
+         "path and worker tests passed");
+}

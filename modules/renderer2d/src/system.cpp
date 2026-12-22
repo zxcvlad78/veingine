@@ -3,6 +3,7 @@
 #include "veingine/ecs/query.hpp"
 #include "veingine/graphics/detail/error.hpp"
 #include "veingine/graphics/detail/sort.hpp"
+#include "veingine/graphics/texture.hpp"
 #include "veingine/renderer2d/camera.hpp"
 #include "veingine/scene/visibility.hpp"
 #include <math.h>
@@ -17,6 +18,8 @@ struct SpriteKey {
 };
 struct RenderScratch {
     uint32_t max;
+    const assets::AssetServer *assets;
+    assets::AssetTypeId texture_type;
     SpriteKey *sprites;
     SpriteInstance *sprite_instances, *sprite_sorted;
     RenderStats stats;
@@ -41,14 +44,17 @@ ecs::EcsStatus render_register(ecs::EcsWorld *w, const scene::SceneComponents &s
     *out = ids;
     return ecs::ECS_OK;
 }
-RenderScratch *render_create(uint32_t max) {
-    if (!max ||
+RenderScratch *render_create(uint32_t max, const assets::AssetServer *server,
+                             assets::AssetTypeId texture_type) {
+    if (!max || !server || !texture_type.index ||
         size_t(max) > (SIZE_MAX - sizeof(RenderScratch)) / (sizeof(SpriteKey) + 2 * sizeof(SpriteInstance)))
         return nullptr;
     auto *r = static_cast<RenderScratch *>(calloc(1, sizeof(RenderScratch)));
     if (!r)
         return nullptr;
     r->max = max;
+    r->assets = server;
+    r->texture_type = texture_type;
     r->stats.allocated_bytes =
         sizeof(RenderScratch) + size_t(max) * (sizeof(SpriteKey) + 2 * sizeof(SpriteInstance));
     r->sprites = static_cast<SpriteKey *>(malloc(size_t(max) * sizeof(SpriteKey)));
@@ -73,9 +79,8 @@ namespace {
 bool finite(renderer2d::Point2 p) { return isfinite(p.x) && isfinite(p.y); }
 bool project_sprite(const Sprite2D &s, const scene::Matrix4 &m, const View2D &cam,
                     renderer2d::SpriteInstance *out) {
-    if (!scene::matrix_affine(m) || !s.texture || !finite(s.size) || s.size.x < 0 || s.size.y < 0 ||
-        !finite(s.anchor) || !finite(s.uv_min) || !finite(s.uv_max) ||
-        s.blend > renderer2d::BlendMode::additive)
+    if (!scene::matrix_affine(m) || !finite(s.size) || s.size.x < 0 || s.size.y < 0 || !finite(s.anchor) ||
+        !finite(s.uv_min) || !finite(s.uv_max) || s.blend > renderer2d::BlendMode::additive)
         return false;
     for (auto v : s.tint)
         if (!isfinite(v) || v < 0 || v > 1)
@@ -120,7 +125,7 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
     ecs::EcsQuery query{};
     if (ecs::ecs_query_begin(w, {&ids.sprite, 1}, {}, &query) != ecs::ECS_OK)
         return graphics::detail::render_fail(error, "sprite query");
-    r->stats = {0, 0, 0, r->stats.allocated_bytes};
+    r->stats = {0, 0, 0, 0, r->stats.allocated_bytes};
     uint32_t count = 0;
     ecs::EcsBatch rows{};
     ecs::EcsStatus status{};
@@ -136,6 +141,12 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
                 ++r->stats.culled;
                 continue;
             }
+            const auto *tex = static_cast<const graphics::Texture *>(
+                assets::asset_get(r->assets, sprites[i].texture, r->texture_type));
+            if (!tex || !tex->id) {
+                ++r->stats.unavailable;
+                continue;
+            }
             renderer2d::SpriteInstance instance{};
             if (!project_sprite(sprites[i], transforms[i].matrix, cam, &instance))
                 return graphics::detail::render_fail(error, "invalid sprite component");
@@ -146,7 +157,7 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
             if (count == r->max)
                 return graphics::detail::render_fail(error, "sprite render scratch limit");
             const auto &s = sprites[i];
-            r->sprites[count] = {rows.entities[i], count, s.texture, s.order, s.blend};
+            r->sprites[count] = {rows.entities[i], count, tex->id, s.order, s.blend};
             r->sprite_instances[count++] = instance;
         }
     }

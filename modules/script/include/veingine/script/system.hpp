@@ -1,11 +1,12 @@
 #pragma once
+#include "veingine/assets/server.hpp"
 #include "veingine/schedule/system.hpp"
 #include "veingine/script/reference.hpp"
 namespace veingine::script {
-// Borrowed pinned Lua function. VM must remain live and ref must not be released
-// while an instance uses it. Shared functions receive a generational Entity ID.
+// Borrowed asset handle to a pinned Lua function. Shared functions receive a
+// generational Entity ID. Owner must retain asset until references are no longer used.
 struct ScriptInstance {
-    script::ScriptRef callback;
+    assets::AssetHandle callback;
     schedule::Phase phase = schedule::Phase::Update;
     int32_t order{};
     bool enabled = true;
@@ -17,7 +18,8 @@ struct ScriptStats {
     size_t allocated_bytes;
 };
 ScriptSystem *script_system_create(ecs::EcsWorld *, ecs::EcsComponent instance, script::ScriptVm *,
-                                   uint32_t max_instances);
+                                   uint32_t max_instances, const assets::AssetServer *,
+                                   assets::AssetTypeId callback_type);
 void script_system_destroy(ScriptSystem *);
 ScriptStats script_system_stats(const ScriptSystem *);
 // Stable (order, entity ID) snapshot, revalidate before each call. Function args:

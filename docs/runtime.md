@@ -6,7 +6,7 @@ scene, no UI-specific global world. Register component IDs during initialization
 The same entity can own Transform, MeshRenderer, AudioSource, ScriptInstance,
 NetworkIdentity, and user components. Dependencies use ecs_require.
 Low-level GPU objects, SDL callback/mixer, LuaJIT VM, TCP/UDP socket, RPC endpoint,
-job pool and per-system scratch remain explicit owned resources, not fake
+job pool, AssetServer and per-system scratch remain explicit owned resources, not fake
 entities. Their raw APIs are useful for standalone tools and backend tests.
 
 ## Systems and order
@@ -29,7 +29,7 @@ See [scene](scene.md), [ECS](ecs.md), [UI ECS](ui_tree.md).
 
 `veingine::audio` owns the ECS audio system and mixer; depends on scene. AudioSource requires
 AudioPlayback and identity Transform. Listener is a tag requiring Transform.
-Configure clip handle, volume/pan/bus, requested/loop/spatial and reference/max
+Configure clip AssetHandle (a resident AudioClipId), volume/pan/bus, requested/loop/spatial and reference/max
 distances; increment revision for explicit replay. System-owned AudioPlayback
 exposes runtime handle and status; don't write its bookkeeping members.
 Create one control system per world/mixer and update after hierarchy. It uses
@@ -38,14 +38,12 @@ under one mixer lock, stops voices whose source/component/entity disappears
 at next update, and doesn't restart a completed one-shot unless explicitly
 requested again. Voice capacity is bounded; unavailable request reports
 Rejected and retries. The active binding list is backend resource cleanup,
-not a second scene. Destroy the system before world and mixer. Mixer-local
+not a second scene. Destroy the system before world and mixer; PCM AssetServer must release clips before mixer destruction. Mixer-local
 handles now include stable owner ID (foreign or destroyed mixer handle rejected).
 
 ## Lua ECS
 
-`veingine::script` owns ECS script instances and LuaJIT VM; depends on schedule. ScriptInstance holds an
-explicitly pinned borrowed ScriptRef, execution phase, order and enabled flag.
-The VM owns the function reference; release only once no instance uses it.
+`veingine::script` owns ECS script instances and LuaJIT VM; depends on schedule. ScriptInstance holds a callback AssetHandle, execution phase, order and enabled flag. AssetServer owns a pinned ScriptRef via callback_asset_loader in the borrowed VM. Release assets before destroying VM.
 System snapshots entity/ref pairs in bounded memory, sorts order then entity
 ID, revalidates before each protected callback (native callback may change
 ECS structure or despawn other entities). Arguments are local entity index,
@@ -88,7 +86,7 @@ ctest --test-dir /tmp/vein-runtime --output-on-failure
 /tmp/vein-runtime/veingine_runtime_demo
 ```
 
-The example binds only ephemeral localhost TCP. One ECS entity has mesh,
+The example uses a single AssetServer for mesh, sprite texture, PCM and Lua callback, and binds only ephemeral localhost TCP. One ECS entity has mesh,
 audio, script and network data: Lua modifies Transform and Counter in fixed
 system; hierarchy and audio systems are updated, state crosses real TCP to a
 second world with its own local IDs, received Counter drives Node width in

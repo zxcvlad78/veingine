@@ -1,4 +1,5 @@
 #pragma once
+#include "veingine/assets/types.hpp"
 #include "veingine/renderer3d/material.hpp"
 #include "veingine/renderer3d/visibility.hpp"
 #include "veingine/scene/transform.hpp"
@@ -8,8 +9,8 @@ struct Camera3D {
     float vertical_fov, aspect, near_plane, far_plane;
 };
 struct MeshRenderer {
-    Mesh3D *mesh;
-    Material3D material;
+    assets::AssetHandle mesh, albedo; // zero albedo means untextured
+    float tint[4]{1, 1, 1, 1};
     Bounds3D bounds;
     uint32_t frame_a{}, frame_b{};
     float frame_mix{};

@@ -19,9 +19,9 @@ and Parent, write GlobalTransform. No automatic dirty propagation yet.
 
 `veingine::renderer2d` and `veingine::renderer3d` contain their own ECS rendering systems, not a second world or separate adapter module.
 Uses the same SceneComponents supplied by caller. Register once:
-- Sprite2D: size, local anchor, UV, tint, texture, painter order, blend.
+- Sprite2D: size, local anchor, UV, tint, texture AssetHandle, painter order, blend.
   Camera2D component: zoom and logical viewport center, position/rotation from Transform. View2D is the low-level projection math descriptor.
-- MeshRenderer: mesh resource pointer, material, optional local bounds,
+- MeshRenderer: mesh/albedo AssetHandle, material tint, optional local bounds,
   animation frame pair/mix; Camera3D derives eye/-Z forward/+Y up from Transform; View3D is its derived math descriptor.
   DirectionalLight uses +Z direction, color and ambient.
 - scene::Visibility: optional shared sparse false excludes from rendering. Despawn or
@@ -31,7 +31,7 @@ After hierarchy_update, renderer2d::render_draw or renderer3d::render_draw queri
 columns directly. Screen bounds/frustum culling; bounded scratch; a
 no-sort fast path, otherwise allocation-free heapsort. 2D preserves painter
 order and groups adjacent same texture/blend. 3D groups compatible *opaque*
-mesh/material/frame data into instanced draw calls. Resource ownership
+mesh/material/frame data into instanced draw calls. AssetServer is borrowed by each renderer; resolve typed handles at extraction. Missing assets are skipped and counted as unavailable. Resource ownership
 remains explicit: meshes, textures, shaders, device/context, and shadow
 targets must stay live. The caller binds target and configures 3D pass
 (depth/viewport/culling); 2D backend establishes its own blend/culling state.
@@ -47,3 +47,5 @@ GPU test: real 3D camera + frustum + two triangle instances in one draw;
 offscreen third skipped. Despawn/remove draw no pixels. Two overlapping
 sprites from same texture render in painter order in one instanced draw,
 offscreen third skipped, visibility toggling reveals underlying sprite.
+
+See [AssetServer](assets.md) for native mesh/texture loading and tested hot reload without ECS rewrites.

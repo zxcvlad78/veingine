@@ -1,12 +1,14 @@
 #pragma once
+#include "veingine/assets/server.hpp"
 #include "veingine/renderer3d/components.hpp"
 namespace veingine::renderer3d {
 struct RenderScratch;
 struct RenderStats {
-    uint32_t submitted, culled, draw_calls;
+    uint32_t submitted, culled, unavailable, draw_calls;
     size_t allocated_bytes;
 };
-RenderScratch *render_create(uint32_t max_visible);
+RenderScratch *render_create(uint32_t max_visible, const assets::AssetServer *, assets::AssetTypeId mesh_type,
+                             assets::AssetTypeId texture_type);
 void render_destroy(RenderScratch *);
 RenderStats render_stats(const RenderScratch *);
 // Borrow backend and target. Call after scene hierarchy update, on GL owner

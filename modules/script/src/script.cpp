@@ -452,6 +452,60 @@ ScriptStatus script_capture_ref(lua_State *state, int index, ScriptRef *out) {
     return SCRIPT_OK;
 }
 
+struct LoadRefContext {
+    ScriptVm *vm;
+    const char *name, *source;
+    size_t size;
+    ScriptRef reference;
+    ScriptStatus status;
+};
+static void load_ref(lua_State *state, void *opaque) {
+    auto &c = *static_cast<LoadRefContext *>(opaque);
+    const int rc = luaL_loadbufferx(state, c.source, c.size, c.name, "t");
+    if (rc) {
+        c.vm->load_status = rc == LUA_ERRMEM ? SCRIPT_MEMORY : SCRIPT_SYNTAX;
+        lua_error(state);
+    }
+    // Each callback asset has its own global namespace; standard libraries and
+    // registered native APIs are inherited. A failed reload cannot overwrite a
+    // previous asset's own globals merely by assigning a top-level variable.
+    lua_newtable(state);
+    lua_pushvalue(state, -1);
+    lua_setfield(state, -2, "_G");
+    lua_newtable(state);
+    lua_pushvalue(state, LUA_GLOBALSINDEX);
+    lua_setfield(state, -2, "__index");
+    lua_setmetatable(state, -2);
+    lua_setfenv(state, -2);
+    lua_call(state, 0, 1);
+    c.status = script_capture_ref(state, -1, &c.reference);
+}
+ScriptStatus script_load_ref(ScriptVm *vm, const char *name, const char *source, size_t size, ScriptRef *out,
+                             char *error, size_t capacity) {
+    if (!vm || !name || !source || !out || size > vm->limits.source_bytes || vm->busy) {
+        write_error(error, capacity, "invalid or oversized script callback source");
+        return SCRIPT_INVALID;
+    }
+    *out = {};
+    vm->loaded = true;
+    LoadRefContext context{vm, name, source, size, {}, SCRIPT_INVALID};
+    auto result = script_protect(vm, load_ref, &context, error, capacity);
+    if (result != SCRIPT_OK) {
+        // A caught budget error can leave the outer protected call successful
+        // enough to pin a reference before the budget latch is reported.
+        if (context.reference.generation)
+            script_release_ref(vm, context.reference, nullptr, 0);
+        return result;
+    }
+    if (context.status != SCRIPT_OK) {
+        write_error(error, capacity,
+                    context.status == SCRIPT_REFERENCE_LIMIT ? "script reference limit exceeded"
+                                                             : "chunk must return a function");
+        return context.status;
+    }
+    *out = context.reference;
+    return SCRIPT_OK;
+}
 struct RefContext {
     const char *name;
     ScriptRef reference;

@@ -1,4 +1,5 @@
 #pragma once
+#include "veingine/assets/server.hpp"
 #include "veingine/audio/mixer.hpp"
 #include "veingine/audio/source.hpp"
 namespace veingine::audio {
@@ -8,7 +9,8 @@ struct AudioStats {
     size_t allocated_bytes;
 };
 // One control-thread system per world/mixer; both must outlive it.
-AudioSystem *audio_system_create(ecs::EcsWorld *, audio::AudioMixer *, AudioComponents, uint32_t max_voices);
+AudioSystem *audio_system_create(ecs::EcsWorld *, audio::AudioMixer *, AudioComponents, uint32_t max_voices,
+                                 const assets::AssetServer *, assets::AssetTypeId clip_type);
 void audio_system_destroy(AudioSystem *);
 AudioStats audio_system_stats(const AudioSystem *);
 // Optional listener entity (generation zero retains the mixer's current listener).

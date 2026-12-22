@@ -3,7 +3,9 @@
 #include "veingine/ecs/world.hpp"
 #include "veingine/loop/core.hpp"
 #include "veingine/schedule/schedule.hpp"
+#include "veingine/script/asset.hpp"
 #include "veingine/script/system.hpp"
+#include <unistd.h>
 extern "C" {
 #include <lua.h>
 }
@@ -14,6 +16,7 @@ using namespace veingine::ecs;
 using namespace veingine::script;
 using namespace veingine::schedule;
 using namespace veingine::loop;
+namespace assets = veingine::assets;
 static void check(bool valid, const char *label) {
     if (!valid) {
         fprintf(stderr, "Script ECS: %s\n", label);
@@ -51,10 +54,19 @@ int main() {
     check(vm, error);
     Context c{w, value, {}, 0};
     check(script_register(vm, nullptr, "native_tick", tick, &c, error, sizeof(error)) == SCRIPT_OK, error);
-    const char *code = "function step(i,g,dt) native_tick(i,g,dt) end";
-    check(script_load(vm, "test", code, strlen(code), error, sizeof(error)) == SCRIPT_OK, error);
-    ScriptRef ref{};
-    check(script_ref_global(vm, "step", &ref, error, sizeof(error)) == SCRIPT_OK, error);
+    auto *server = assets::asset_server_create({nullptr, 8, 2, 4, 1, 128, 4096, 65536, 256});
+    assets::AssetTypeId type{};
+    assets::AssetHandle ref{};
+    const char *code = "step_size=1; return function(i,g,dt) native_tick(i,g,dt*step_size) end";
+    check(server && assets::asset_register(server, callback_asset_loader(vm), &type) == assets::ASSET_OK &&
+              assets::asset_request_memory(server, type, "test/step.lua", 0, code, strlen(code), &ref) ==
+                  assets::ASSET_OK,
+          "callback asset");
+    for (unsigned i = 0; i < 2000 && !assets::asset_get(server, ref, type); ++i) {
+        assets::asset_pump(server, 4);
+        usleep(1000);
+    }
+    check(assets::asset_get(server, ref, type) && script_references_used(vm) == 1, "pinned callback");
     const EcsComponent types[]{instance, value};
     EcsEntity e[2]{};
     check(ecs_spawn_many(w, {types, 2}, 2, e) == ECS_OK, "entities");
@@ -62,7 +74,7 @@ int main() {
     check(ecs_set(w, e[0], instance, &in) == ECS_OK && ecs_set(w, e[1], instance, &in) == ECS_OK,
           "script data");
     c.remove = e[1];
-    auto *system = script_system_create(w, instance, vm, 8);
+    auto *system = script_system_create(w, instance, vm, 8, server, type);
     auto *schedule = schedule_create(w, nullptr, {1, 0, 0});
     SystemId id{};
     check(system && schedule &&
@@ -81,9 +93,51 @@ int main() {
     check(ecs_set(w, e[0], instance, &in) == ECS_OK &&
               loop_frame(&loop, 2000000000, schedule_callbacks(schedule)) == LOOP_OK && c.called == 1,
           "disabled");
+    const char *bad = "step_size=999; return 123";
+    check(assets::asset_reload_memory(server, ref, bad, strlen(bad)) == assets::ASSET_OK,
+          "invalid callback reload");
+    bool failed = false;
+    for (unsigned i = 0; i < 2000; ++i) {
+        assets::asset_pump(server, 4);
+        assets::AssetInfo info{};
+        check(assets::asset_info(server, ref, &info) == assets::ASSET_OK, "info");
+        if (!info.pending) {
+            failed = info.state == assets::ASSET_READY && info.revision == 1 &&
+                     info.error.status == assets::ASSET_FINALIZE;
+            break;
+        }
+        usleep(1000);
+    }
+    check(failed && script_references_used(vm) == 1, "failed reload keeps old callback");
+    in.enabled = true;
+    check(ecs_set(w, e[0], instance, &in) == ECS_OK &&
+              loop_frame(&loop, 3000000000, schedule_callbacks(schedule)) == LOOP_OK && c.called == 2 &&
+              *static_cast<double *>(ecs_get(w, e[0], value)) == 2,
+          "failed reload did not change previous script globals");
+
+    const char *replacement = "return function(i,g,dt) native_tick(i,g,dt*2) end";
+    check(assets::asset_reload_memory(server, ref, replacement, strlen(replacement)) == assets::ASSET_OK,
+          "callback reload");
+    for (unsigned i = 0; i < 2000; ++i) {
+        assets::asset_pump(server, 4);
+        assets::AssetInfo info{};
+        check(assets::asset_info(server, ref, &info) == assets::ASSET_OK, "info");
+        if (!info.pending) {
+            check(info.revision == 2 && info.error.status == assets::ASSET_OK, "reload revision");
+            break;
+        }
+        usleep(1000);
+    }
+    in.enabled = true;
+    check(ecs_set(w, e[0], instance, &in) == ECS_OK &&
+              loop_frame(&loop, 4000000000, schedule_callbacks(schedule)) == LOOP_OK && c.called == 3 &&
+              *static_cast<double *>(ecs_get(w, e[0], value)) == 4 && script_references_used(vm) == 1,
+          "reload changes ECS callback with same handle");
     schedule_destroy(schedule);
     script_system_destroy(system);
-    check(script_release_ref(vm, ref, error, sizeof(error)) == SCRIPT_OK, error);
+    check(assets::asset_release(server, ref) == assets::ASSET_OK && script_references_used(vm) == 0,
+          "asset release unpins callback");
+    assets::asset_server_destroy(server);
     script_destroy(vm);
     ecs_destroy(w);
     puts("ECS LuaJIT script system passed");

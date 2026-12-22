@@ -1,0 +1,27 @@
+#pragma once
+#include <stdint.h>
+#include <string.h>
+namespace veingine::assets {
+// Caller validates remaining length. Native resource formats are explicitly LE,
+// not host structs or pointer serialization.
+inline uint32_t read_u32_le(const uint8_t *p) {
+    return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
+}
+inline void write_u32_le(uint8_t *p, uint32_t v) {
+    for (unsigned i = 0; i < 4; ++i)
+        p[i] = uint8_t(v >> (i * 8));
+}
+inline float read_f32_le(const uint8_t *p) {
+    static_assert(sizeof(float) == sizeof(uint32_t));
+    uint32_t bits = read_u32_le(p);
+    float value{};
+    memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+inline void write_f32_le(uint8_t *p, float value) {
+    static_assert(sizeof(float) == sizeof(uint32_t));
+    uint32_t bits{};
+    memcpy(&bits, &value, sizeof(value));
+    write_u32_le(p, bits);
+}
+} // namespace veingine::assets

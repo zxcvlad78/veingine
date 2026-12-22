@@ -1,0 +1,47 @@
+#pragma once
+#include "veingine/assets/loader.hpp"
+
+namespace veingine::assets {
+
+struct AssetServer;
+struct AssetConfig {
+    const char *root; // captured directory descriptor; null disables file I/O
+    uint32_t max_assets, max_types, max_pending, worker_count;
+    size_t max_path_bytes, max_source_bytes, max_payload_bytes, arena_block_bytes;
+};
+// One owner thread: requests, registry, reference counts, pump, destruction.
+// Workers only perform IO+decode. Read-only get/info may run concurrently with
+// each other if owner does not mutate server and has retained the handles.
+AssetServer *asset_server_create(const AssetConfig &);
+void asset_server_destroy(AssetServer *);
+AssetStatus asset_register(AssetServer *, AssetLoader, AssetTypeId *);
+AssetStatus asset_request(AssetServer *, AssetTypeId, const char *path, uint64_t variant, AssetHandle *);
+// Memory input copied immediately, key uses same normalization but separate
+// identity from disk. A matching live key/type/variant reuses existing data.
+AssetStatus asset_request_memory(AssetServer *, AssetTypeId, const char *key, uint64_t variant,
+                                 const void *bytes, size_t size, AssetHandle *);
+AssetStatus asset_retain(AssetServer *, AssetHandle);
+// Final release skips an abandoned queued job, or discards a running job on
+// completion; it does not forcibly interrupt user decode callbacks.
+AssetStatus asset_release(AssetServer *, AssetHandle);
+// Same handle; old ready resource remains accessible until successful pump.
+// Failed reload preserves old revision. A second pending operation is BUSY.
+AssetStatus asset_reload(AssetServer *, AssetHandle);
+AssetStatus asset_reload_memory(AssetServer *, AssetHandle, const void *bytes, size_t size);
+// Nonblocking owner-side completion processing, at most max_results.
+// Finalize/destroy callbacks must be nonreentrant and execute on owner thread.
+uint32_t asset_pump(AssetServer *, uint32_t max_results);
+// O(1), no heap allocation, string lookup or locks. Borrowed until next mutation.
+const void *asset_get(const AssetServer *, AssetHandle, AssetTypeId expected);
+AssetStatus asset_info(const AssetServer *, AssetHandle, AssetInfo *);
+AssetStats asset_stats(const AssetServer *);
+
+template <typename T> struct TypedAssetHandle {
+    AssetHandle handle;
+    AssetTypeId type;
+};
+template <typename T> const T *asset_get(const AssetServer *server, TypedAssetHandle<T> handle) {
+    return static_cast<const T *>(asset_get(server, handle.handle, handle.type));
+}
+
+} // namespace veingine::assets

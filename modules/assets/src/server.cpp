@@ -1,0 +1,545 @@
+#include "internal.hpp"
+#include <errno.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+namespace veingine::assets {
+namespace detail {
+bool owner(const AssetServer *s) {
+    return s && pthread_equal(s->owner_thread, pthread_self()) && !s->callback;
+}
+} // namespace detail
+namespace {
+using detail::none;
+static uint64_t next_owner;
+uint64_t allocate_owner() {
+    uint64_t id = __atomic_load_n(&next_owner, __ATOMIC_RELAXED);
+    while (id != UINT64_MAX) {
+        if (__atomic_compare_exchange_n(&next_owner, &id, id + 1, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+            return id + 1;
+    }
+    return 0;
+}
+bool account(size_t &n, size_t count, size_t item) {
+    if (count > (SIZE_MAX - n) / item)
+        return false;
+    n += count * item;
+    return true;
+}
+bool normalize(AssetServer *s, const char *path, size_t *length) {
+    if (!path || !*path || *path == '/')
+        return false;
+    // Bounded input scan prevents long untrusted aliases and scratch overflow.
+    if (strnlen(path, s->config.max_path_bytes) == s->config.max_path_bytes)
+        return false;
+    size_t written = 0;
+    while (*path) {
+        const char *start = path;
+        while (*path && *path != '/') {
+            if (*path == '\\')
+                return false;
+            ++path;
+        }
+        const size_t n = size_t(path - start);
+        if (n == 2 && start[0] == '.' && start[1] == '.') {
+            if (!written)
+                return false;
+            while (written && s->scratch[written - 1] != '/')
+                --written;
+            if (written)
+                --written;
+        } else if (n && !(n == 1 && start[0] == '.')) {
+            if (written)
+                s->scratch[written++] = '/';
+            memcpy(s->scratch + written, start, n);
+            written += n;
+        }
+        if (*path)
+            ++path;
+    }
+    if (!written)
+        return false;
+    s->scratch[written] = 0;
+    *length = written;
+    return true;
+}
+uint64_t key_hash(const char *key, size_t n, uint32_t type, uint64_t variant, bool memory) {
+    uint64_t h = UINT64_C(0xcbf29ce484222325);
+    for (size_t i = 0; i < n; ++i) {
+        h ^= static_cast<uint8_t>(key[i]);
+        h *= UINT64_C(0x100000001b3);
+    }
+    h ^= variant;
+    h *= UINT64_C(0x100000001b3);
+    h ^= type;
+    h *= UINT64_C(0x100000001b3);
+    h ^= memory;
+    h ^= h >> 30;
+    h *= UINT64_C(0xbf58476d1ce4e5b9);
+    h ^= h >> 27;
+    h *= UINT64_C(0x94d049bb133111eb);
+    return h ^ (h >> 31);
+}
+uint32_t key_slot(const AssetServer *s, uint64_t hash, size_t length, uint32_t type, uint64_t variant,
+                  bool memory) {
+    const uint32_t mask = s->hash_capacity - 1;
+    uint32_t i = uint32_t(hash) & mask;
+    while (s->table[i]) {
+        const uint32_t id = s->table[i] - 1;
+        const auto &m = s->meta[id];
+        if (m.hash == hash && m.length == length && m.variant == variant && m.memory == memory &&
+            s->slots[id].type == type && !memcmp(m.key, s->scratch, length))
+            break;
+        i = (i + 1) & mask;
+    }
+    return i;
+}
+void unlink_key(AssetServer *s, uint32_t slot) {
+    const uint32_t mask = s->hash_capacity - 1;
+    uint32_t hole = uint32_t(s->meta[slot].hash) & mask;
+    while (s->table[hole] != slot + 1)
+        hole = (hole + 1) & mask;
+    for (uint32_t i = (hole + 1) & mask; s->table[i]; i = (i + 1) & mask) {
+        const uint32_t ideal = uint32_t(s->meta[s->table[i] - 1].hash) & mask;
+        if (((i - ideal) & mask) > ((hole - ideal) & mask)) {
+            s->table[hole] = s->table[i];
+            hole = i;
+        }
+    }
+    s->table[hole] = 0;
+}
+const Slot *lookup(const AssetServer *s, AssetHandle h) {
+    if (!s || h.owner != s->owner || !h.generation || h.slot >= s->config.max_assets)
+        return nullptr;
+    const auto &slot = s->slots[h.slot];
+    return slot.generation == h.generation && slot.references ? &slot : nullptr;
+}
+bool valid_type(const AssetServer *s, AssetTypeId type) {
+    return type.owner == s->owner && type.index && type.index <= s->type_count;
+}
+void destroy_value(AssetServer *s, uint32_t slot, void *value) {
+    const auto loader = s->types[s->slots[slot].type - 1];
+    if (value && loader.destroy) {
+        s->callback = true;
+        loader.destroy(value, loader.user);
+        s->callback = false;
+    }
+}
+void retire(AssetServer *s, uint32_t id) {
+    auto &slot = s->slots[id];
+    auto &m = s->meta[id];
+    unlink_key(s, id);
+    if (slot.state == ASSET_READY)
+        --s->ready;
+    else if (slot.state == ASSET_FAILED)
+        --s->failed;
+    destroy_value(s, id, slot.value);
+    detail::arena_clear(&m.resident);
+    detail::budget_free(s, m.key, m.length + 1);
+    const uint32_t generation = slot.generation + 1;
+    slot = {};
+    slot.generation = generation;
+    slot.work = none;
+    m = {};
+    if (generation) {
+        m.next = s->free_slot;
+        s->free_slot = id;
+    }
+    --s->entries;
+}
+AssetStatus enqueue(AssetServer *s, uint32_t slot, const void *input, size_t size) {
+    if (s->free_work == none)
+        return ASSET_LIMIT;
+    uint8_t *copy = nullptr;
+    if (s->meta[slot].memory && size) {
+        AssetStatus status;
+        copy = static_cast<uint8_t *>(detail::budget_alloc(s, size, &status));
+        if (!copy)
+            return status;
+        memcpy(copy, input, size);
+    }
+    const uint32_t index = s->free_work;
+    auto &w = s->work[index];
+    s->free_work = w.next;
+    w = {};
+    w.active = true;
+    w.slot = slot;
+    w.input = copy;
+    w.input_size = size;
+    w.arena.server = s;
+    s->slots[slot].work = index;
+    ++s->pending;
+    pthread_mutex_lock(&s->mutex);
+    detail::queue_push(s->jobs, s->config.max_pending, index);
+    pthread_cond_signal(&s->available);
+    pthread_mutex_unlock(&s->mutex);
+    return ASSET_OK;
+}
+void recycle_work(AssetServer *s, uint32_t index) {
+    auto &w = s->work[index];
+    detail::free_work_payload(s, w);
+    w = {};
+    w.next = s->free_work;
+    s->free_work = index;
+    --s->pending;
+}
+AssetStatus request(AssetServer *s, AssetTypeId type, const char *path, uint64_t variant, bool memory,
+                    const void *bytes, size_t size, AssetHandle *out) {
+    if (!s || !out)
+        return ASSET_INVALID;
+    if (!detail::owner(s))
+        return ASSET_BUSY;
+    if (!valid_type(s, type) || (!memory && s->root_fd < 0) || (size && !bytes))
+        return ASSET_INVALID;
+    if (size > s->config.max_source_bytes)
+        return ASSET_LIMIT;
+    size_t length;
+    if (!normalize(s, path, &length))
+        return ASSET_INVALID;
+    ++s->requests;
+    const uint64_t hash = key_hash(s->scratch, length, type.index, variant, memory);
+    const uint32_t bucket = key_slot(s, hash, length, type.index, variant, memory);
+    if (s->table[bucket]) {
+        const uint32_t id = s->table[bucket] - 1;
+        auto &slot = s->slots[id];
+        if (slot.references == UINT32_MAX)
+            return ASSET_LIMIT;
+        if (!slot.references && slot.work != none)
+            __atomic_store_n(&s->work[slot.work].cancel_requested, false, __ATOMIC_RELEASE);
+        ++slot.references;
+        ++s->hits;
+        *out = {s->owner, id, slot.generation};
+        return ASSET_OK;
+    }
+    if (s->free_slot == none || s->free_work == none)
+        return ASSET_LIMIT;
+    AssetStatus status;
+    auto *key = static_cast<char *>(detail::budget_alloc(s, length + 1, &status));
+    if (!key)
+        return status;
+    memcpy(key, s->scratch, length + 1);
+    const uint32_t id = s->free_slot;
+    auto &slot = s->slots[id];
+    auto &meta = s->meta[id];
+    s->free_slot = meta.next;
+    const uint32_t generation = slot.generation;
+    slot = {nullptr, generation, 1, type.index, none, ASSET_LOADING, {ASSET_OK, 0}};
+    meta = {key, length, hash, variant, 0, {s, nullptr, ASSET_OK}, none, memory};
+    s->table[bucket] = id + 1;
+    ++s->entries;
+    status = enqueue(s, id, bytes, size);
+    if (status != ASSET_OK) {
+        retire(s, id);
+        return status;
+    }
+    *out = {s->owner, id, generation};
+    return ASSET_OK;
+}
+AssetStatus reload(AssetServer *s, AssetHandle h, bool memory, const void *bytes, size_t size) {
+    if (!s)
+        return ASSET_INVALID;
+    if (!detail::owner(s))
+        return ASSET_BUSY;
+    const auto *slot = lookup(s, h);
+    if (!slot)
+        return ASSET_STALE;
+    if (memory != s->meta[h.slot].memory || (size && !bytes))
+        return ASSET_INVALID;
+    if (size > s->config.max_source_bytes || s->meta[h.slot].revision == UINT64_MAX)
+        return ASSET_LIMIT;
+    if (slot->work != none)
+        return ASSET_BUSY;
+    return enqueue(s, h.slot, bytes, size);
+}
+void publish(AssetServer *s, uint32_t index) {
+    auto &w = s->work[index];
+    const uint32_t id = w.slot;
+    auto &slot = s->slots[id];
+    auto &meta = s->meta[id];
+    if (!slot.references) {
+        slot.work = none;
+        recycle_work(s, index);
+        retire(s, id);
+        return;
+    }
+    if (w.skipped) {
+        // Revival after a worker skipped an abandoned queued job: resubmit
+        // the same work item, including its original memory input. No new
+        // capacity or bytes are reserved.
+        w.skipped = false;
+        __atomic_store_n(&w.cancel_requested, false, __ATOMIC_RELEASE);
+        pthread_mutex_lock(&s->mutex);
+        detail::queue_push(s->jobs, s->config.max_pending, index);
+        pthread_cond_signal(&s->available);
+        pthread_mutex_unlock(&s->mutex);
+        return;
+    }
+    slot.work = none;
+    const auto &loader = s->types[slot.type - 1];
+    AssetError result = w.result;
+    AssetArena resident{s, nullptr, ASSET_OK};
+    void *value = nullptr;
+    if (result.status == ASSET_OK) {
+        if (loader.finalize) {
+            s->callback = true;
+            result = loader.finalize(w.decoded, &resident, loader.user, &value);
+            s->callback = false;
+            if (result.status == ASSET_OK && !detail::arena_owns(&resident, value))
+                result = {ASSET_FINALIZE, 0};
+        } else {
+            resident = w.arena;
+            w.arena = {s, nullptr, ASSET_OK};
+            value = w.decoded;
+        }
+    }
+    slot.error = result;
+    if (result.status == ASSET_OK) {
+        if (slot.state == ASSET_READY)
+            destroy_value(s, id, slot.value);
+        else {
+            if (slot.state == ASSET_FAILED)
+                --s->failed;
+            ++s->ready;
+        }
+        detail::arena_clear(&meta.resident);
+        meta.resident = resident;
+        slot.value = value;
+        slot.state = ASSET_READY;
+        ++meta.revision;
+        ++s->publications;
+    } else {
+        if (value && detail::arena_owns(&resident, value))
+            destroy_value(s, id, value);
+        detail::arena_clear(&resident);
+        if (slot.state != ASSET_READY && slot.state != ASSET_FAILED) {
+            slot.state = ASSET_FAILED;
+            ++s->failed;
+        }
+        ++s->failures;
+    }
+    recycle_work(s, index);
+}
+} // namespace
+
+AssetServer *asset_server_create(const AssetConfig &cfg) {
+    if (!cfg.max_assets || cfg.max_assets > UINT32_MAX / 2 || !cfg.max_types || cfg.max_types == UINT32_MAX ||
+        !cfg.max_pending || cfg.max_pending > cfg.max_assets || !cfg.worker_count ||
+        cfg.worker_count > cfg.max_pending || cfg.max_path_bytes < 2 || !cfg.max_source_bytes ||
+        !cfg.max_payload_bytes || !cfg.arena_block_bytes)
+        return nullptr;
+    uint32_t hash_capacity = 1;
+    while (hash_capacity < cfg.max_assets * 2) {
+        if (hash_capacity > UINT32_MAX / 2)
+            return nullptr;
+        hash_capacity *= 2;
+    }
+    size_t bytes = sizeof(AssetServer);
+    if (!account(bytes, cfg.max_assets, sizeof(Slot) + sizeof(Metadata)) ||
+        !account(bytes, cfg.max_types, sizeof(AssetLoader)) ||
+        !account(bytes, hash_capacity, sizeof(uint32_t)) ||
+        !account(bytes, cfg.max_pending, sizeof(Work) + 2 * sizeof(uint32_t)) ||
+        !account(bytes, cfg.worker_count, sizeof(pthread_t)) || !account(bytes, cfg.max_path_bytes, 1))
+        return nullptr;
+    auto *s = static_cast<AssetServer *>(calloc(1, sizeof(AssetServer)));
+    if (!s)
+        return nullptr;
+    s->config = cfg;
+    s->config.root = nullptr;
+    s->owner = allocate_owner();
+    s->owner_thread = pthread_self();
+    s->root_fd = -1;
+    s->hash_capacity = hash_capacity;
+    s->metadata_bytes = bytes;
+    if (!s->owner) {
+        asset_server_destroy(s);
+        return nullptr;
+    }
+    if (cfg.root) {
+        s->root_fd = open(cfg.root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (s->root_fd < 0) {
+            asset_server_destroy(s);
+            return nullptr;
+        }
+    }
+    s->slots = static_cast<Slot *>(calloc(cfg.max_assets, sizeof(Slot)));
+    s->meta = static_cast<Metadata *>(calloc(cfg.max_assets, sizeof(Metadata)));
+    s->types = static_cast<AssetLoader *>(malloc(size_t(cfg.max_types) * sizeof(AssetLoader)));
+    s->table = static_cast<uint32_t *>(calloc(hash_capacity, sizeof(uint32_t)));
+    s->scratch = static_cast<char *>(malloc(cfg.max_path_bytes));
+    s->work = static_cast<Work *>(calloc(cfg.max_pending, sizeof(Work)));
+    s->jobs.items = static_cast<uint32_t *>(malloc(size_t(cfg.max_pending) * sizeof(uint32_t)));
+    s->completed.items = static_cast<uint32_t *>(malloc(size_t(cfg.max_pending) * sizeof(uint32_t)));
+    s->workers = static_cast<pthread_t *>(malloc(size_t(cfg.worker_count) * sizeof(pthread_t)));
+    if (!s->slots || !s->meta || !s->types || !s->table || !s->scratch || !s->work || !s->jobs.items ||
+        !s->completed.items || !s->workers) {
+        asset_server_destroy(s);
+        return nullptr;
+    }
+    for (uint32_t i = 0; i < cfg.max_assets; ++i) {
+        s->slots[i].generation = 1;
+        s->slots[i].work = none;
+        s->meta[i].next = i + 1 == cfg.max_assets ? none : i + 1;
+    }
+    for (uint32_t i = 0; i < cfg.max_pending; ++i)
+        s->work[i].next = i + 1 == cfg.max_pending ? none : i + 1;
+    if (pthread_mutex_init(&s->mutex, nullptr)) {
+        asset_server_destroy(s);
+        return nullptr;
+    }
+    s->mutex_ready = true;
+    if (pthread_cond_init(&s->available, nullptr)) {
+        asset_server_destroy(s);
+        return nullptr;
+    }
+    s->cond_ready = true;
+    for (uint32_t i = 0; i < cfg.worker_count; ++i) {
+        if (pthread_create(&s->workers[i], nullptr, detail::worker, s)) {
+            asset_server_destroy(s);
+            return nullptr;
+        }
+        ++s->started;
+    }
+    return s;
+}
+void asset_server_destroy(AssetServer *s) {
+    if (!detail::owner(s))
+        return;
+    if (s->started) {
+        pthread_mutex_lock(&s->mutex);
+        s->stopping = true;
+        pthread_cond_broadcast(&s->available);
+        pthread_mutex_unlock(&s->mutex);
+        for (uint32_t i = 0; i < s->started; ++i)
+            pthread_join(s->workers[i], nullptr);
+    }
+    if (s->work)
+        for (uint32_t i = 0; i < s->config.max_pending; ++i)
+            if (s->work[i].active)
+                detail::free_work_payload(s, s->work[i]);
+    if (s->slots && s->meta)
+        for (uint32_t i = 0; i < s->config.max_assets; ++i)
+            if (s->meta[i].key) {
+                destroy_value(s, i, s->slots[i].value);
+                detail::arena_clear(&s->meta[i].resident);
+                detail::budget_free(s, s->meta[i].key, s->meta[i].length + 1);
+            }
+    if (s->cond_ready)
+        pthread_cond_destroy(&s->available);
+    if (s->mutex_ready)
+        pthread_mutex_destroy(&s->mutex);
+    if (s->root_fd >= 0)
+        close(s->root_fd);
+    free(s->slots);
+    free(s->meta);
+    free(s->types);
+    free(s->table);
+    free(s->scratch);
+    free(s->work);
+    free(s->jobs.items);
+    free(s->completed.items);
+    free(s->workers);
+    free(s);
+}
+AssetStatus asset_register(AssetServer *s, AssetLoader loader, AssetTypeId *out) {
+    if (!s || !out || !loader.decode)
+        return ASSET_INVALID;
+    if (!detail::owner(s))
+        return ASSET_BUSY;
+    if (s->type_count == s->config.max_types)
+        return ASSET_LIMIT;
+    s->types[s->type_count] = loader;
+    *out = {s->owner, ++s->type_count};
+    return ASSET_OK;
+}
+AssetStatus asset_request(AssetServer *s, AssetTypeId type, const char *path, uint64_t variant,
+                          AssetHandle *out) {
+    return request(s, type, path, variant, false, nullptr, 0, out);
+}
+AssetStatus asset_request_memory(AssetServer *s, AssetTypeId type, const char *key, uint64_t variant,
+                                 const void *bytes, size_t size, AssetHandle *out) {
+    return request(s, type, key, variant, true, bytes, size, out);
+}
+AssetStatus asset_retain(AssetServer *s, AssetHandle h) {
+    if (!s)
+        return ASSET_INVALID;
+    if (!detail::owner(s))
+        return ASSET_BUSY;
+    const auto *slot = lookup(s, h);
+    if (!slot)
+        return ASSET_STALE;
+    if (slot->references == UINT32_MAX)
+        return ASSET_LIMIT;
+    ++s->slots[h.slot].references;
+    return ASSET_OK;
+}
+AssetStatus asset_release(AssetServer *s, AssetHandle h) {
+    if (!s)
+        return ASSET_INVALID;
+    if (!detail::owner(s))
+        return ASSET_BUSY;
+    if (!lookup(s, h))
+        return ASSET_STALE;
+    auto &slot = s->slots[h.slot];
+    if (!--slot.references) {
+        if (slot.work == none)
+            retire(s, h.slot);
+        else
+            __atomic_store_n(&s->work[slot.work].cancel_requested, true, __ATOMIC_RELEASE);
+    }
+    return ASSET_OK;
+}
+AssetStatus asset_reload(AssetServer *s, AssetHandle h) { return reload(s, h, false, nullptr, 0); }
+AssetStatus asset_reload_memory(AssetServer *s, AssetHandle h, const void *bytes, size_t size) {
+    return reload(s, h, true, bytes, size);
+}
+uint32_t asset_pump(AssetServer *s, uint32_t max_results) {
+    if (!detail::owner(s))
+        return 0;
+    uint32_t count = 0;
+    while (count < max_results) {
+        pthread_mutex_lock(&s->mutex);
+        const uint32_t index =
+            s->completed.count ? detail::queue_pop(s->completed, s->config.max_pending) : none;
+        pthread_mutex_unlock(&s->mutex);
+        if (index == none)
+            break;
+        publish(s, index);
+        ++count;
+    }
+    return count;
+}
+const void *asset_get(const AssetServer *s, AssetHandle h, AssetTypeId expected) {
+    const auto *slot = lookup(s, h);
+    return slot && expected.owner == s->owner && expected.index == slot->type && slot->state == ASSET_READY
+               ? slot->value
+               : nullptr;
+}
+AssetStatus asset_info(const AssetServer *s, AssetHandle h, AssetInfo *out) {
+    if (!out)
+        return ASSET_INVALID;
+    const auto *slot = lookup(s, h);
+    if (!slot)
+        return ASSET_STALE;
+    *out = {
+        slot->state, slot->work != none, slot->references, {s->owner, slot->type}, s->meta[h.slot].revision,
+        slot->error};
+    return ASSET_OK;
+}
+AssetStats asset_stats(const AssetServer *s) {
+    if (!s)
+        return {};
+    return {s->entries,
+            s->pending,
+            s->ready,
+            s->failed,
+            s->requests,
+            s->hits,
+            s->publications,
+            s->failures,
+            __atomic_load_n(&s->payload_bytes, __ATOMIC_RELAXED),
+            __atomic_load_n(&s->payload_peak, __ATOMIC_RELAXED),
+            s->metadata_bytes};
+}
+} // namespace veingine::assets

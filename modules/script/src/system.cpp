@@ -12,27 +12,32 @@ ecs::EcsStatus script_register_component(ecs::EcsWorld *w, ecs::EcsComponent *id
 }
 struct Entry {
     ecs::EcsEntity entity;
-    script::ScriptRef ref;
+    assets::AssetHandle ref;
     int32_t order;
 };
 struct ScriptSystem {
     ecs::EcsWorld *world;
     script::ScriptVm *vm;
+    const assets::AssetServer *assets;
+    assets::AssetTypeId callback_type;
     ecs::EcsComponent instance;
     uint32_t max, invoked, skipped;
     Entry *entries;
     bool running;
     char error[512];
 };
-ScriptSystem *script_system_create(ecs::EcsWorld *w, ecs::EcsComponent id, script::ScriptVm *vm,
-                                   uint32_t max) {
-    if (!w || !vm || !max || size_t(max) > (SIZE_MAX - sizeof(ScriptSystem)) / sizeof(Entry))
+ScriptSystem *script_system_create(ecs::EcsWorld *w, ecs::EcsComponent id, script::ScriptVm *vm, uint32_t max,
+                                   const assets::AssetServer *server, assets::AssetTypeId callback_type) {
+    if (!w || !vm || !server || !callback_type.index || !max ||
+        size_t(max) > (SIZE_MAX - sizeof(ScriptSystem)) / sizeof(Entry))
         return nullptr;
     auto *s = static_cast<ScriptSystem *>(calloc(1, sizeof(ScriptSystem)));
     if (!s)
         return nullptr;
     s->world = w;
     s->vm = vm;
+    s->assets = server;
+    s->callback_type = callback_type;
     s->instance = id;
     s->max = max;
     s->entries = static_cast<Entry *>(malloc(size_t(max) * sizeof(Entry)));
@@ -97,8 +102,8 @@ static int arguments(lua_State *lua, void *opaque) {
     lua_pushnumber(lua, double(a.delta) / 1e9);
     return 3;
 }
-static bool same(script::ScriptRef a, script::ScriptRef b) {
-    return a.vm_id == b.vm_id && a.generation == b.generation && a.slot == b.slot;
+static bool same(assets::AssetHandle a, assets::AssetHandle b) {
+    return a.owner == b.owner && a.generation == b.generation && a.slot == b.slot;
 }
 static script::ScriptStatus invalid(char *error, size_t capacity, const char *reason) {
     if (error && capacity)
@@ -143,8 +148,15 @@ script::ScriptStatus script_system_run(ScriptSystem *s, schedule::Phase phase, u
             continue;
         }
         // No borrowed ECS pointers retained during callback; native API may structurally mutate.
+        const auto *ref =
+            static_cast<const script::ScriptRef *>(assets::asset_get(s->assets, e.ref, s->callback_type));
+        if (!ref) {
+            ++s->skipped;
+            continue;
+        }
+        const auto callback = *ref;
         Args a{e.entity, delta};
-        result = script::script_call_ref(s->vm, e.ref, arguments, 0, nullptr, &a, error, capacity);
+        result = script::script_call_ref(s->vm, callback, arguments, 0, nullptr, &a, error, capacity);
         if (result != script::SCRIPT_OK)
             break;
         ++s->invoked;

@@ -83,4 +83,5 @@
 ## Единые ECS модули (уточнение владельца)
 
 - [x] Убрать пять параллельных *_ecs модулей: UI Node внутри ui, sound sources внутри audio, ScriptInstance внутри script, NetworkIdentity/codec snapshots внутри net, ECS render system отдельно внутри renderer2d/renderer3d. Общая scene::Visibility. Session transport helper в session, без цикла. Без alias и старых targets.
-- [ ] AssetServer: кастомные типы и загрузчики, bounded асинхронный I/O/decode, owner-thread finalize, refcount cache, typed handles, reload, budget, тесты и ECS integration.
+- [x] AssetServer: кастомные типы и загрузчики, bounded асинхронный I/O/decode, owner-thread finalize, refcount cache, typed handles, reload, budget, тесты и ECS integration (mesh/texture/PCM/Lua).
+- [ ] Дополнить asset pipeline: explicit dependency graph, watcher/priorities, GPU byte/time-budget streaming, UI font/image assets, общепринятые codecs/importers.

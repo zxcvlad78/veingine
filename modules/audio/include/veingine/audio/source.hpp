@@ -1,9 +1,10 @@
 #pragma once
+#include "veingine/assets/types.hpp"
 #include "veingine/audio/spatial.hpp"
 #include "veingine/scene/transform.hpp"
 namespace veingine::audio {
 struct AudioSource {
-    audio::AudioClipId clip;
+    assets::AssetHandle clip;
     float volume = 1, pan{};
     float reference_distance{}, max_distance{};
     uint32_t bus{}, revision{}; // increment revision to replay/restart

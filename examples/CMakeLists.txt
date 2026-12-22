@@ -29,3 +29,7 @@ endif()
 if(TARGET veingine::renderer2d AND TARGET veingine::renderer3d AND TARGET veingine::audio AND TARGET veingine::script AND TARGET veingine::net AND TARGET veingine::ui_gl)
     add_subdirectory(runtime)
 endif()
+
+if(TARGET veingine::assets AND TARGET veingine::ecs)
+    add_subdirectory(assets)
+endif()

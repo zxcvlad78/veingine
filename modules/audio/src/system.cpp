@@ -5,7 +5,7 @@
 #include <stdlib.h>
 namespace veingine::audio {
 ecs::EcsStatus audio_register_components(ecs::EcsWorld *w, const scene::SceneComponents &scene,
-                                  AudioComponents *out) {
+                                         AudioComponents *out) {
     if (!w || !out)
         return ecs::ECS_INVALID;
     AudioComponents ids{scene, {}, {}, {}};
@@ -35,6 +35,8 @@ struct AudioSystem {
     ecs::EcsWorld *world;
     audio::AudioMixer *mixer;
     AudioComponents ids;
+    const assets::AssetServer *assets;
+    assets::AssetTypeId clip_type;
     Binding *bindings;
     uint32_t max, count, rejected;
     audio::AudioListener listener;
@@ -50,8 +52,10 @@ static bool same(audio::AudioVec3 a, audio::AudioVec3 b) { return a.x == b.x && 
 static AudioPlayback *playback(AudioSystem *s, ecs::EcsEntity e) {
     return static_cast<AudioPlayback *>(ecs::ecs_get(s->world, e, s->ids.playback));
 }
-AudioSystem *audio_system_create(ecs::EcsWorld *w, audio::AudioMixer *m, AudioComponents ids, uint32_t max) {
-    if (!w || !m || !max || size_t(max) > (SIZE_MAX - sizeof(AudioSystem)) / sizeof(Binding))
+AudioSystem *audio_system_create(ecs::EcsWorld *w, audio::AudioMixer *m, AudioComponents ids, uint32_t max,
+                                 const assets::AssetServer *server, assets::AssetTypeId clip_type) {
+    if (!w || !m || !server || !clip_type.index || !max ||
+        size_t(max) > (SIZE_MAX - sizeof(AudioSystem)) / sizeof(Binding))
         return nullptr;
     auto *s = static_cast<AudioSystem *>(calloc(1, sizeof(AudioSystem)));
     if (!s)
@@ -59,6 +63,8 @@ AudioSystem *audio_system_create(ecs::EcsWorld *w, audio::AudioMixer *m, AudioCo
     s->world = w;
     s->mixer = m;
     s->ids = ids;
+    s->assets = server;
+    s->clip_type = clip_type;
     s->max = max;
     s->bindings = static_cast<Binding *>(malloc(size_t(max) * sizeof(Binding)));
     if (!s->bindings) {
@@ -97,8 +103,8 @@ AudioStats audio_system_stats(const AudioSystem *s) {
     return s ? AudioStats{s->count, s->rejected, sizeof(AudioSystem) + s->max * sizeof(Binding)}
              : AudioStats{};
 }
-static bool matches(const AudioSource &a, const AudioPlayback &p) {
-    return same(a.clip, p.clip) && a.revision == p.revision && a.loop == p.loop;
+static bool matches(const AudioSource &a, const AudioPlayback &p, audio::AudioClipId clip) {
+    return same(clip, p.clip) && a.revision == p.revision && a.loop == p.loop;
 }
 static audio::AudioVec3 vec(scene::Vec3 v) { return {v.x, v.y, v.z}; }
 bool audio_system_update(AudioSystem *s, ecs::EcsEntity listener) {
@@ -125,7 +131,10 @@ bool audio_system_update(AudioSystem *s, ecs::EcsEntity listener) {
         const auto b = s->bindings[i];
         const auto *a = static_cast<const AudioSource *>(ecs::ecs_get_const(w, b.entity, ids.source));
         const auto *p = playback(s, b.entity);
-        if (!a || !p || !same(p->voice, b.voice) || !a->requested || !matches(*a, *p))
+        const auto *clip =
+            a ? static_cast<const audio::AudioClipId *>(assets::asset_get(s->assets, a->clip, s->clip_type))
+              : nullptr;
+        if (!a || !p || !clip || !same(p->voice, b.voice) || !a->requested || !matches(*a, *p, *clip))
             erase(s, i, true);
         else if (!audio::audio_is_playing(s->mixer, b.voice))
             erase(s, i, false);
@@ -155,14 +164,21 @@ bool audio_system_update(AudioSystem *s, ecs::EcsEntity listener) {
                 p = {};
                 continue;
             }
-            if (!matches(a, p)) {
+            const auto *clip =
+                static_cast<const audio::AudioClipId *>(assets::asset_get(s->assets, a.clip, s->clip_type));
+            if (!clip || !clip->generation) {
+                p.status = Playback::Rejected;
+                ++s->rejected;
+                continue;
+            }
+            if (!matches(a, p, *clip)) {
                 p = {};
-                p.clip = a.clip;
+                p.clip = *clip;
                 p.revision = a.revision;
                 p.loop = a.loop;
             }
-            if (!a.clip.generation || !isfinite(a.volume) || a.volume < 0 || a.volume > 1 ||
-                !isfinite(a.pan) || a.pan < -1 || a.pan > 1)
+            if (!isfinite(a.volume) || a.volume < 0 || a.volume > 1 || !isfinite(a.pan) || a.pan < -1 ||
+                a.pan > 1)
                 return false;
             audio::AudioSpatial spatial{};
             if (a.spatial) {
@@ -184,8 +200,8 @@ bool audio_system_update(AudioSystem *s, ecs::EcsEntity listener) {
                 continue; // completed one-shot, no implicit replay
             if (s->count < s->max) {
                 const audio::AudioPlay play{a.volume, a.pan, a.loop};
-                auto voice = a.spatial ? audio::audio_play_spatial(s->mixer, a.clip, play, a.bus, spatial)
-                                       : audio::audio_play_on_bus(s->mixer, a.clip, play, a.bus);
+                auto voice = a.spatial ? audio::audio_play_spatial(s->mixer, *clip, play, a.bus, spatial)
+                                       : audio::audio_play_on_bus(s->mixer, *clip, play, a.bus);
                 if (voice.generation) {
                     s->bindings[s->count++] = {batch.entities[i], voice};
                     p.voice = voice;

@@ -1,9 +1,11 @@
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/world.hpp"
+#include "veingine/graphics/asset.hpp"
 #include "veingine/graphics/device.hpp"
 #include "veingine/platform/window.hpp"
 #include "veingine/renderer2d/system.hpp"
+#include "veingine/renderer3d/asset.hpp"
 #include "veingine/renderer3d/system.hpp"
 #include "veingine/scene/hierarchy.hpp"
 #include "veingine/scene/visibility.hpp"
@@ -15,6 +17,7 @@ using namespace veingine::scene;
 using namespace veingine::ecs;
 using namespace veingine::graphics;
 using namespace veingine::platform;
+namespace assets = veingine::assets;
 namespace renderer2d = veingine::renderer2d;
 namespace renderer3d = veingine::renderer3d;
 static RenderError error{};
@@ -23,6 +26,20 @@ static void check(bool valid, const char *label) {
         fprintf(stderr, "Render ECS: %s (%s)\n", label, error.message);
         exit(1);
     }
+}
+static void ready(assets::AssetServer *server, assets::AssetHandle h) {
+    const auto deadline = SDL_GetTicks() + 2000;
+    while (SDL_GetTicks() < deadline) {
+        assets::asset_pump(server, 4);
+        assets::AssetInfo info{};
+        check(assets::asset_info(server, h, &info) == assets::ASSET_OK, "asset info");
+        if (!info.pending) {
+            check(info.state == assets::ASSET_READY, "asset ready");
+            return;
+        }
+        SDL_Delay(1);
+    }
+    check(false, "asset timeout");
 }
 static EcsEntity spawn(EcsWorld *w, const SceneComponents &ids, EcsComponent type, const void *data,
                        Vec3 pos) {
@@ -51,8 +68,18 @@ int main() {
     renderer2d::RenderComponents ids2{};
     renderer3d::RenderComponents ids3{};
     auto *hierarchy = hierarchy_create(32);
-    auto *render2 = renderer2d::render_create(32);
-    auto *render3 = renderer3d::render_create(32);
+    auto *server = assets::asset_server_create({nullptr, 8, 2, 8, 1, 128, 1 << 20, 2 << 20, 4096});
+    TextureAssetSettings texture_settings{TextureFormat::rgba8, TextureFilter::nearest};
+    renderer3d::MeshAssetSettings mesh_settings{BufferUsage::immutable};
+    assets::AssetTypeId texture_type{}, mesh_type{};
+    check(server &&
+              assets::asset_register(server, texture_asset_loader(&texture_settings), &texture_type) ==
+                  assets::ASSET_OK &&
+              assets::asset_register(server, renderer3d::mesh_asset_loader(&mesh_settings), &mesh_type) ==
+                  assets::ASSET_OK,
+          "asset types");
+    auto *render2 = renderer2d::render_create(32, server, texture_type);
+    auto *render3 = renderer3d::render_create(32, server, mesh_type, texture_type);
     check(world && hierarchy && render2 && render3 && scene_register(world, &scene) == ECS_OK &&
               renderer2d::render_register(world, scene, &ids2) == ECS_OK &&
               renderer3d::render_register(world, scene, &ids3) == ECS_OK,
@@ -62,18 +89,20 @@ int main() {
     renderer3d::DirectionalLight light{{1, 1, 1}, {0, 0, 0}};
     auto camera3 = spawn(world, scene, ids3.camera, &c3, {0, 0, 3});
     auto sun = spawn(world, scene, ids3.light, &light, {0, 0, 0});
-    renderer3d::Mesh3D mesh{};
     renderer3d::LitProgram lit{};
     const renderer3d::Vertex3D verts[]{{{-.3f, -.3f, 0}, {.1f, .2f, .9f}, {0, 0, 1}},
                                        {{.3f, -.3f, 0}, {.1f, .2f, .9f}, {0, 0, 1}},
                                        {{0, .3f, 0}, {.1f, .2f, .9f}, {0, 0, 1}}};
-    check(renderer3d::mesh_create(&mesh, &error) &&
-              renderer3d::mesh_upload(&mesh, verts, 3, 1, nullptr, 0, BufferUsage::immutable, &error) &&
+    uint8_t mesh_wire[16 + sizeof(verts)]{};
+    assets::AssetHandle mesh{};
+    check(renderer3d::mesh_asset_encode(mesh_wire, sizeof(mesh_wire), verts, 3, 1, nullptr, 0, false) &&
+              assets::asset_request_memory(server, mesh_type, "test/triangle", 0, mesh_wire,
+                                           sizeof(mesh_wire), &mesh) == assets::ASSET_OK &&
               renderer3d::lit_program_create(&lit, &error),
-          "mesh and shader");
+          "mesh asset and shader");
+    ready(server, mesh);
     renderer3d::MeshRenderer m{};
-    m.mesh = &mesh;
-    m.material = {nullptr, {1, 1, 1, 1}};
+    m.mesh = mesh;
     check(renderer3d::bounds_create(&m.bounds, verts, 3), "bounds");
     m.has_bounds = true;
     auto left = spawn(world, scene, ids3.mesh, &m, {-.7f, 0, 0});
@@ -93,6 +122,28 @@ int main() {
     pixel(18, 31, 26, 51, 230);
     pixel(46, 31, 26, 51, 230);
     pixel(32, 31, 0, 0, 0);
+    // Bad mesh payload must not replace the live GPU mesh or the ECS handle.
+    mesh_wire[12] = 2;
+    check(assets::asset_reload_memory(server, mesh, mesh_wire, sizeof(mesh_wire)) == assets::ASSET_OK,
+          "bad mesh reload queued");
+    bool failed = false;
+    for (unsigned i = 0; i < 2000; ++i) {
+        assets::asset_pump(server, 4);
+        assets::AssetInfo info{};
+        check(assets::asset_info(server, mesh, &info) == assets::ASSET_OK, "mesh info");
+        if (!info.pending) {
+            failed = info.state == assets::ASSET_READY && info.revision == 1 &&
+                     info.error.status == assets::ASSET_DECODE;
+            break;
+        }
+        SDL_Delay(1);
+    }
+    check(failed, "old GPU mesh stays ready");
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    check(renderer3d::render_draw(render3, world, ids3, camera3, sun, lit, nullptr, &error),
+          "render old mesh");
+    pixel(18, 31, 26, 51, 230);
+
     check(ecs_remove(world, right, ids3.mesh) == ECS_OK && ecs_despawn(world, left) == ECS_OK &&
               hierarchy_update(hierarchy, world, scene) == HIERARCHY_OK,
           "remove entities");
@@ -103,16 +154,46 @@ int main() {
     pixel(18, 31, 0, 0, 0);
     pixel(46, 31, 0, 0, 0);
 
-    const unsigned char white[]{255, 255, 255, 255};
-    Texture tex{};
+    uint8_t image[]{1, 0, 0, 0, 1, 0, 0, 0, 255, 255, 255, 255};
+    assets::AssetHandle texture{};
     renderer2d::SpriteInstanceBatch batch{};
-    check(texture_create(&tex, 1, 1, TextureFormat::rgba8, TextureFilter::nearest, white, &error) &&
+    check(assets::asset_request_memory(server, texture_type, "test/white", 0, image, sizeof(image),
+                                       &texture) == assets::ASSET_OK &&
               renderer2d::sprite_instance_batch_create(&batch, &error),
-          "sprite backend");
+          "sprite asset backend");
+    ready(server, texture);
+    const renderer3d::TexturedVertex3D textured[]{{{{-.3f, -.3f, 0}, {1, 1, 1}, {0, 0, 1}}, {0, 0}},
+                                                  {{{.3f, -.3f, 0}, {1, 1, 1}, {0, 0, 1}}, {1, 0}},
+                                                  {{{0, .3f, 0}, {1, 1, 1}, {0, 0, 1}}, {.5f, 1}}};
+    const uint32_t indices[]{0, 1, 2};
+    uint8_t textured_wire[16 + sizeof(textured) + sizeof(indices)]{};
+    assets::AssetHandle textured_mesh{};
+    check(renderer3d::mesh_asset_encode(textured_wire, sizeof(textured_wire), textured, 3, 1, indices, 3,
+                                        true) &&
+              assets::asset_request_memory(server, mesh_type, "test/textured", 0, textured_wire,
+                                           sizeof(textured_wire), &textured_mesh) == assets::ASSET_OK,
+          "textured asset");
+    ready(server, textured_mesh);
+    renderer3d::MeshRenderer textured_renderer{};
+    textured_renderer.mesh = textured_mesh;
+    textured_renderer.albedo = texture;
+    auto textured_entity = spawn(world, scene, ids3.mesh, &textured_renderer, {0, 0, 0});
+    check(hierarchy_update(hierarchy, world, scene) == HIERARCHY_OK, "textured transform");
+    glEnable(GL_DEPTH_TEST);
+    glEnable(GL_CULL_FACE);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    check(renderer3d::render_draw(render3, world, ids3, camera3, sun, lit, nullptr, &error) &&
+              renderer3d::render_stats(render3).submitted == 1,
+          "textured indexed mesh asset");
+    pixel(32, 31, 255, 255, 255);
+    check(ecs_despawn(world, textured_entity) == ECS_OK &&
+              assets::asset_release(server, textured_mesh) == assets::ASSET_OK,
+          "release textured asset");
+
     renderer2d::Camera2D c2{{0, 0}, 1};
     auto camera2 = spawn(world, scene, ids2.camera, &c2, {0, 0, 0});
     renderer2d::Sprite2D s{};
-    s.texture = tex.id;
+    s.texture = texture;
     s.size = {16, 16};
     s.tint[1] = s.tint[2] = 0;
     spawn(world, scene, ids2.sprite, &s, {8, 8, 0});
@@ -140,14 +221,29 @@ int main() {
     check(renderer2d::render_draw(render2, world, ids2, camera2, &batch, 64, 64, {0, 0, 64, 64}, &error),
           "visibility update");
     pixel(16, 47, 255, 0, 0);
+    image[8] = image[9] = image[10] = 128;
+    check(assets::asset_reload_memory(server, texture, image, sizeof(image)) == assets::ASSET_OK,
+          "texture reload");
+    ready(server, texture);
+    glClear(GL_COLOR_BUFFER_BIT);
+    check(renderer2d::render_draw(render2, world, ids2, camera2, &batch, 64, 64, {0, 0, 64, 64}, &error),
+          "asset handle updated without ECS rewrite");
+    pixel(16, 47, 128, 0, 0);
+    check(assets::asset_release(server, texture) == assets::ASSET_OK, "release asset");
+    glClear(GL_COLOR_BUFFER_BIT);
+    check(renderer2d::render_draw(render2, world, ids2, camera2, &batch, 64, 64, {0, 0, 64, 64}, &error) &&
+              renderer2d::render_stats(render2).submitted == 0 &&
+              renderer2d::render_stats(render2).unavailable == 2,
+          "stale asset skipped");
+    pixel(16, 47, 0, 0, 0);
     renderer2d::sprite_instance_batch_destroy(&batch);
-    texture_destroy(&tex);
     renderer3d::lit_program_destroy(&lit);
-    renderer3d::mesh_destroy(&mesh);
+    check(assets::asset_release(server, mesh) == assets::ASSET_OK, "release mesh asset");
     renderer2d::render_destroy(render2);
     renderer3d::render_destroy(render3);
     hierarchy_destroy(hierarchy);
     ecs_destroy(world);
+    assets::asset_server_destroy(server);
     target_destroy(&target);
     window_close(&window);
     puts("ECS GPU: camera, transform, culling, 2D order and 3D instancing, removal/visibility passed");

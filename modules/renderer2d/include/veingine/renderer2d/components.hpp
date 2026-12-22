@@ -1,4 +1,5 @@
 #pragma once
+#include "veingine/assets/types.hpp"
 #include "veingine/renderer2d/instances.hpp"
 #include "veingine/scene/transform.hpp"
 
@@ -11,7 +12,7 @@ struct Sprite2D {
     Point2 size, anchor; // local normalized anchor relative to Transform origin
     Point2 uv_min{}, uv_max{1, 1};
     float tint[4]{1, 1, 1, 1};
-    uint32_t texture;
+    assets::AssetHandle texture;
     int32_t order;
     BlendMode blend = BlendMode::alpha;
 };

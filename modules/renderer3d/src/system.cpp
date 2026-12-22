@@ -11,10 +11,15 @@
 namespace veingine::renderer3d {
 struct MeshKey {
     uint32_t index;
-    const MeshRenderer *mesh;
+    Mesh3D *mesh;
+    Material3D material;
+    uint32_t frame_a, frame_b;
+    float frame_mix;
 };
 struct RenderScratch {
     uint32_t max;
+    const assets::AssetServer *assets;
+    assets::AssetTypeId mesh_type, texture_type;
     MeshKey *meshes;
     Instance3D *mesh_instances, *mesh_sorted;
     RenderStats stats;
@@ -41,13 +46,18 @@ ecs::EcsStatus render_register(ecs::EcsWorld *w, const scene::SceneComponents &s
     *out = ids;
     return ecs::ECS_OK;
 }
-RenderScratch *render_create(uint32_t max) {
-    if (!max || size_t(max) > (SIZE_MAX - sizeof(RenderScratch)) / (sizeof(MeshKey) + 2 * sizeof(Instance3D)))
+RenderScratch *render_create(uint32_t max, const assets::AssetServer *server, assets::AssetTypeId mesh_type,
+                             assets::AssetTypeId texture_type) {
+    if (!max || !server || !mesh_type.index || !texture_type.index ||
+        size_t(max) > (SIZE_MAX - sizeof(RenderScratch)) / (sizeof(MeshKey) + 2 * sizeof(Instance3D)))
         return nullptr;
     auto *r = static_cast<RenderScratch *>(calloc(1, sizeof(RenderScratch)));
     if (!r)
         return nullptr;
     r->max = max;
+    r->assets = server;
+    r->mesh_type = mesh_type;
+    r->texture_type = texture_type;
     r->stats.allocated_bytes =
         sizeof(RenderScratch) + size_t(max) * (sizeof(MeshKey) + 2 * sizeof(Instance3D));
     r->meshes = static_cast<MeshKey *>(malloc(size_t(max) * sizeof(MeshKey)));
@@ -79,12 +89,11 @@ bool nonsingular(const scene::Matrix4 &m) {
                  double(v[8]) * (double(v[1]) * v[6] - double(v[2]) * v[5]);
     return isfinite(det) && det != 0;
 }
-bool valid(const MeshRenderer &m) {
-    if (!m.mesh || !m.mesh->vao || !m.mesh->layout_valid || m.frame_a >= m.mesh->frames ||
-        m.frame_b >= m.mesh->frames || !isfinite(m.frame_mix) || m.frame_mix < 0 || m.frame_mix > 1 ||
-        (m.material.albedo && (!m.material.albedo->id || !m.mesh->textured)))
+bool valid(const MeshRenderer &m, const Mesh3D &mesh, const graphics::Texture *tex) {
+    if (!mesh.vao || !mesh.layout_valid || m.frame_a >= mesh.frames || m.frame_b >= mesh.frames ||
+        !isfinite(m.frame_mix) || m.frame_mix < 0 || m.frame_mix > 1 || (tex && (!tex->id || !mesh.textured)))
         return false;
-    for (auto c : m.material.tint)
+    for (float c : m.tint)
         if (!isfinite(c))
             return false;
     if (m.has_bounds)
@@ -93,7 +102,7 @@ bool valid(const MeshRenderer &m) {
                 return false;
     return true;
 }
-int compare(const MeshRenderer &a, const MeshRenderer &b) {
+int compare(const MeshKey &a, const MeshKey &b) {
     if (a.mesh != b.mesh)
         return uintptr_t(a.mesh) < uintptr_t(b.mesh) ? -1 : 1;
     if (a.material.albedo != b.material.albedo)
@@ -142,7 +151,7 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
     ecs::EcsQuery query{};
     if (ecs::ecs_query_begin(w, {&ids.mesh, 1}, {}, &query) != ecs::ECS_OK)
         return graphics::detail::render_fail(error, "mesh query");
-    r->stats = {0, 0, 0, r->stats.allocated_bytes};
+    r->stats = {0, 0, 0, 0, r->stats.allocated_bytes};
     uint32_t count = 0;
     ecs::EcsBatch rows{};
     ecs::EcsStatus status{};
@@ -160,7 +169,16 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
                 ++r->stats.culled;
                 continue;
             }
-            if (!valid(m) || !nonsingular(mat))
+            const auto *mesh =
+                static_cast<const Mesh3D *>(assets::asset_get(r->assets, m.mesh, r->mesh_type));
+            const auto *tex = m.albedo.generation ? static_cast<const graphics::Texture *>(assets::asset_get(
+                                                        r->assets, m.albedo, r->texture_type))
+                                                  : nullptr;
+            if (!mesh || (m.albedo.generation && !tex)) {
+                ++r->stats.unavailable;
+                continue;
+            }
+            if (!valid(m, *mesh, tex) || !nonsingular(mat))
                 return graphics::detail::render_fail(error, "invalid mesh component");
             if (m.has_bounds && !renderer3d::frustum_visible(frustum, m.bounds, mat.values)) {
                 ++r->stats.culled;
@@ -168,14 +186,20 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
             }
             if (count == r->max)
                 return graphics::detail::render_fail(error, "mesh render scratch limit");
-            r->meshes[count] = {count, &m};
+            // Render pass owns backend mutation of mesh frame/instance caches; asset data remains pinned.
+            r->meshes[count] = {count,
+                                const_cast<Mesh3D *>(mesh),
+                                {tex, {m.tint[0], m.tint[1], m.tint[2], m.tint[3]}},
+                                m.frame_a,
+                                m.frame_b,
+                                m.frame_mix};
             memcpy(r->mesh_instances[count++].transform, mat.values, sizeof(mat.values));
         }
     }
     if (status != ecs::ECS_END)
         return graphics::detail::render_fail(error, "stale mesh query");
     const bool sorted = graphics::detail::sort(
-        r->meshes, count, [](const MeshKey &a, const MeshKey &b) { return compare(*a.mesh, *b.mesh) < 0; });
+        r->meshes, count, [](const MeshKey &a, const MeshKey &b) { return compare(a, b) < 0; });
     if (sorted)
         for (uint32_t i = 0; i < count; ++i)
             r->mesh_sorted[i] = r->mesh_instances[r->meshes[i].index];
@@ -183,9 +207,9 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
     scene::Matrix4 identity{};
     scene::transform_matrix(scene::Transform{}, &identity);
     for (uint32_t i = 0; i < count;) {
-        const auto &m = *r->meshes[i].mesh;
+        const auto &m = r->meshes[i];
         uint32_t end = i + 1;
-        while (end < count && !compare(m, *r->meshes[end].mesh))
+        while (end < count && !compare(m, r->meshes[end]))
             ++end;
         if (!renderer3d::mesh_select_frames(m.mesh, m.frame_a, m.frame_b, error))
             return false;

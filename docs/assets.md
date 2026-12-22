@@ -1,0 +1,139 @@
+# AssetServer
+
+Independent, headless CMake module `modules/assets`, target
+`veingine::assets`, namespace `veingine::assets`. Only POSIX threads/files.
+Typed resources are shared service data; ECS entities hold handles, never own a
+second scene registry. No extension list or hardcoded content. Every type is
+registered with its own decode/finalize/destroy functions.
+
+## Request, lookup and lifetime
+
+- Create AssetServer using explicit maximum entries, types, outstanding work,
+  worker count, normalized path capacity, source size, CPU payload budget,
+  arena block size, and optional root directory. Null root means memory-only.
+- Register a loader via asset_register (type IDs include server identity).
+  asset_request(type, path, variant) uses disk; asset_request_memory copies the
+  caller bytes for asynchronous decode. Deduplicate by (type, normalized key,
+  variant, disk/memory). A duplicate request retains the existing handle,
+  does not parse/copy/load another resource. Different variants are independent.
+  Slash and dot paths normalize; traversal above root, absolute paths and
+  symlink/FIFO sources are rejected. This is rooted local file access, not
+  an OS sandbox for arbitrary native loaders.
+- AssetHandle is 16 bytes: owner, slot, generation. asset_get(server, handle,
+  expected_type) is a direct, allocation-free, lock-free lookup, rejects stale,
+  released, foreign and wrong-type handles. Template TypedAssetHandle<T> is a
+  convenience pairing with the caller-registered dynamic type ID.
+- Each successful request/retain owns one ref. Explicitly release once.
+  POD copies in ECS components are borrowed handles, **not** implicit refcount
+  operations; application/asset catalog retains while used, releases after
+  last use. Access no raw payload pointer across asset_pump/release/reload;
+  resolve at point of use. An absent/loading/stale handle is not a fabricated
+  fallback: render counts unavailable, audio waits/rejects, script skips.
+- Last release retires ready work immediately or cancels pending publication.
+  Queued work can be skipped; a deduplicated request can revive a still-live
+  pending key (same handle and original copied input). Running native decode
+  is cooperative; no forced thread cancellation. On reuse, generation changes;
+  generation wrap retires the slot. No cross-server reuse.
+- asset_reload / asset_reload_memory use the same handle. Old READY value and
+  revision remain readable throughout staging, replaced only on successful
+  owner pump. Failure leaves old resident and error/status in AssetInfo.
+  No implicit file watcher/dependency graph. Last release reclaims CPU storage
+  and invokes registered external resource destructor.
+
+## Threading and memory
+
+Dedicated bounded persistent I/O/decode workers; they never create GL objects,
+touch Lua VM/mixer or mutate ECS. Queue mutex covers only push/pop, not
+read/decode. The owner calls asset_pump(server, max_results) at a safe frame
+boundary, typically an exclusive Update system, before consumers. This
+bounds publication count, not the duration of a custom finalize (GPU upload or
+Lua compile must fit caller budget). No wait for I/O in render loop.
+Read-only parallel asset_get/info are allowed while owner is not mutating
+and handles are retained. Loader settings/user data outlive server, immutable
+or thread-safe when accessed by workers. Finalizers and destructors are
+nonreentrant owner-thread callbacks. Destroy server after users and before
+GPU context, Lua VM, mixer or loader context; shutdown joins active workers.
+
+Decode uses a monotonic AssetArena, copies retained bytes from borrowed input.
+Optional finalize builds a separate resident in another arena; decoded
+staging reclaimed immediately, resident stable until reload/release.
+Without finalize the decode arena becomes resident. Use asset_allocate for
+aligned custom payload allocation; output must be arena-owned.
+Failed finalize must clean up external resources or return a valid resident
+object for destroy. Explicit max_payload_bytes budgets CPU input buffers,
+keys, arena blocks and padding, with atomic bounds across workers. Metadata
+arrays fixed at creation; measured separately. External GPU/VM/audio
+allocations are owned and budgeted by respective services, not counted
+as CPU asset arena bytes. No object constructors/destructors are implicit:
+backend ownership is the registered destructor contract.
+
+## Custom types
+
+The independent examples/assets demo implements a custom variable-length
+Curve resource and ordinary ECS component containing an AssetHandle. It
+registers only its decode callback, no engine registration code changes:
+
+```cpp
+// Custom format and allocator chosen by application:
+veingine::assets::AssetTypeId curve_type{};
+auto status = veingine::assets::asset_register(server, {curve_decode, nullptr, nullptr, nullptr}, &curve_type);
+// Check status, then acquire with asset_request or asset_request_memory.
+// Later after asset_pump:
+auto *curve = veingine::assets::asset_get(server,
+    veingine::assets::TypedAssetHandle<Curve>{component.curve, curve_type});
+```
+
+The example verifies custom arena-owned arrays and a hot reload without
+rewriting ECS components. The same API serves the built-in resource loaders:
+
+| Module | Loader | Decoded input | Resident payload |
+|---|---|---|---|
+| graphics | texture_asset_loader | LE u32 width/height + mask8 or RGBA8 bytes, explicit settings | Texture GL resource |
+| renderer3d | mesh_asset_loader | LE u32 counts/frames/layout, f32 vertex attributes and u32 indices; optional UV | Mesh3D GL resource |
+| audio | pcm_asset_loader | LE u32 rate/channels/frames + interleaved f32 | mixer-owned AudioClipId |
+| script | callback_asset_loader | Lua text chunk returning a function | VM-owned pinned ScriptRef |
+
+These loaders support file/memory source with documented native formats; no
+claim of PNG/glTF/WAV importer coverage via AssetServer yet. Custom codecs can
+register any data format. ECS Sprite2D/MeshRenderer/AudioSource/ScriptInstance
+store AssetHandle and resolve using explicit expected resource type IDs in
+their systems; no content pointers cached by entities. Mesh GL instance/frame
+cache is owner-only backend mutation. Hot reload texture/PCM/script function
+affects same entities; old resource persists on failure. Lua callback chunk
+gets per-asset globals and inherits registered APIs; external native/library
+side effects are not a transactional sandbox. Font atlas and UI draw tokens
+remain explicit backend resources; migrating them to managed asset loaders is
+a separate task.
+
+## Build and verification
+
+```sh
+cmake -S modules/assets -B /tmp/vein-assets -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/vein-assets -j2
+ctest --test-dir /tmp/vein-assets --output-on-failure
+/tmp/vein-assets/veingine_assets_test --benchmark
+cmake -S examples/assets -B /tmp/vein-custom-resource -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/vein-custom-resource -j2
+/tmp/vein-custom-resource/veingine_assets_demo
+```
+
+Benchmark on Arch, cores 1/2/3 (two workers + owner), 10k unique 8-byte
+in-memory custom assets, bounded 128 outstanding work and 32-byte blocks.
+Final run: 20.16 ms for all requests/load/publication, 20 × 1M randomized
+handle lookups p50/p95 9.88/10.10 ns; metadata 1,261,808 B, resident+keys
+748,890 B, payload peak 748,898 B, all reclaimed after release. Earlier run
+12.51 ms and 9.72/10.31 ns. This is a tiny CPU resource microbenchmark, not
+disk throughput, game FPS, GPU upload time or universal performance.
+
+Tests: file and memory loading, key normalization, path escape/symlink/FIFO,
+wrong server/type, refcount/cancellation/revive, bounds/memory/alignment,
+queue/pump limit, failed/successful reload, shutdown, bad output pointer,
+thread identity, all bytes reclaimed. Actual GPU integration tests verify
+texture replacement in pixels and rejected malformed mesh reload, indexed
+textured mesh, audio PCM reload and Lua callback reload using unchanged ECS
+handles. Standalone ASan/UBSan/LSan core, audio and script; full aggregate GPU
+and network integration smoke.
+
+Future: explicit dependency graph/leases, file watcher and load priorities,
+frame-budgeted GPU streaming, more image/model/font/audio codecs. Use
+measured budgets and tests before adding abstraction.

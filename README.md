@@ -4,7 +4,7 @@ Standalone procedural C++20 game-engine library. No game-specific IDs, assets, S
 
 ## ECS-first architecture
 
-The engine runtime uses one ECS world for scene/component data. UI, renderers, audio, script and network own their ECS public APIs directly; no separate adapter modules or compatibility namespaces. Low-level device and transport services remain explicit resources; runtime integration milestones are tracked in ROADMAP.md. ECS supports transitive [required components](docs/ecs.md#required-components), used by retained UI. [Schedule](docs/schedule.md) drives fixed/update/render systems from the main loop. [Scene and render ECS](docs/scene.md) provide shared transforms and component-driven 2D/3D drawing. [ECS runtime](docs/runtime.md) connects scripts, spatial audio and replication to the same entities; `examples/runtime` verifies the complete path.
+The engine runtime uses one ECS world for scene/component data. UI, renderers, audio, script and network own their ECS public APIs directly; no separate adapter modules or compatibility namespaces. AssetServer is a shared service, ECS references resources through typed generational handles. Low-level device and transport services remain explicit resources; runtime integration milestones are tracked in ROADMAP.md. ECS supports transitive [required components](docs/ecs.md#required-components), used by retained UI. [Schedule](docs/schedule.md) drives fixed/update/render systems from the main loop. [Scene and render ECS](docs/scene.md) provide shared transforms and component-driven 2D/3D drawing. [ECS runtime](docs/runtime.md) connects scripts, spatial audio and replication to the same entities; `examples/runtime` verifies the complete path.
 
 ## Modules
 
@@ -25,16 +25,17 @@ A test-enabled aggregate build compiles each header in its own otherwise empty t
 | loop / veingine::loop | fixed timestep, bounded catch-up, clock and frame pacing | POSIX clock |
 | jobs / veingine::jobs | persistent bounded worker pool and range dispatch | POSIX threads |
 | schedule / veingine::schedule | ECS fixed/update/render systems, access-aware task batches | ecs, loop, jobs |
+| assets / veingine::assets | async typed custom resources, bounded arenas, cached generational handles and reload | POSIX threads/files |
 | ecs / veingine::ecs | paged sparse sets, compact archetype SoA, arbitrary-length signatures, generational entities and queries | none |
 | scene / veingine::scene | ECS local/global transforms and hierarchy | ecs |
 | ui / veingine::ui | ECS Node tree, layout, interaction and draw primitives, UTF-8/font atlas | ecs, FreeType, no GL |
 | ui_gl / veingine::ui_gl | single-upload GL backend, clipped command batches | ui, graphics |
 | platform / veingine::platform | SDL3 window and GL context | SDL3, OpenGL, GLEW |
-| graphics / veingine::graphics | GLSL, GPU texture and render targets, buffer helpers/readback | OpenGL, GLEW |
+| graphics / veingine::graphics | GLSL, GPU texture and render targets, buffer helpers/readback, native texture assets | OpenGL, GLEW, assets |
 | renderer2d / veingine::renderer2d | ECS camera/sprite systems, batching, blend/clip | scene, graphics |
 | renderer3d / veingine::renderer3d | ECS camera/mesh/light systems, instancing, visibility, material/shadows | scene, graphics |
-| audio / veingine::audio | ECS sources/listeners, bounded mixer and device playback | scene, SDL3 |
-| script / veingine::script | ECS script instances, LuaJIT VM and protected calls | schedule, LuaJIT |
+| audio / veingine::audio | ECS sources/listeners, bounded mixer and device playback, PCM assets | scene, assets, SDL3 |
+| script / veingine::script | ECS script instances, LuaJIT VM and protected calls, callback assets | schedule, assets, LuaJIT |
 | net / veingine::net | ECS snapshots/codecs, nonblocking sockets and bounded transport | ecs, POSIX sockets |
 | session / veingine::session | version handshake, peer lifecycle, routing, ECS snapshot transport | net |
 | rpc / veingine::rpc | asynchronous bidirectional remote procedure calls, status and cancellation | session |
@@ -59,6 +60,7 @@ Current tested platform: Arch Linux x86_64, SDL3, OpenGL 3.3, GLEW, LuaJIT.
 
 - [Loop](docs/loop.md): fixed step, interpolation, pacing and clock injection.
 - [Jobs](docs/jobs.md): bounded worker pool, independent ranges, serial/parallel policy.
+- [AssetServer](docs/assets.md): custom typed loader registration, async I/O and owner finalize, ECS AssetHandle, reload and measured memory/performance. Run `build/examples/assets/veingine_assets_demo`.
 - [ECS](docs/ecs.md): generational entities, hybrid storage, bulk spawn and batch queries.
 - [ECS UI](docs/ui_tree.md): Bevy-inspired typed components and retained tree. Run `build/examples/ui/veingine_ui_demo`.
 - [UI](docs/ui.md): low-level drawing primitives and GL backend. Diagnostic `build/examples/ui_primitives/veingine_ui_primitives_demo`.

@@ -15,6 +15,9 @@ struct ScriptRef {
 // On success the reference pins that function; output must be new storage.
 // Capture may raise a Lua allocation error in the surrounding protected call.
 ScriptStatus script_capture_ref(lua_State *state, int index, ScriptRef *out);
+// Compile text chunk in the VM's policy, execute it and pin its returned function.
+ScriptStatus script_load_ref(ScriptVm *, const char *name, const char *source, size_t size, ScriptRef *out,
+                             char *error, size_t capacity);
 ScriptStatus script_ref_global(ScriptVm *vm, const char *name, ScriptRef *out, char *error,
                                size_t error_capacity);
 ScriptStatus script_release_ref(ScriptVm *vm, ScriptRef reference, char *error, size_t error_capacity);

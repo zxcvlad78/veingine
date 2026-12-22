@@ -1,14 +1,18 @@
+#include "veingine/audio/asset.hpp"
 #include "veingine/audio/system.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/world.hpp"
+#include "veingine/graphics/asset.hpp"
 #include "veingine/graphics/device.hpp"
 #include "veingine/loop/core.hpp"
 #include "veingine/platform/window.hpp"
 #include "veingine/renderer2d/system.hpp"
+#include "veingine/renderer3d/asset.hpp"
 #include "veingine/renderer3d/system.hpp"
 #include "veingine/scene/hierarchy.hpp"
 #include "veingine/schedule/schedule.hpp"
+#include "veingine/script/asset.hpp"
 #include "veingine/script/system.hpp"
 #include "veingine/session/replication.hpp"
 #include "veingine/ui/tree.hpp"
@@ -22,6 +26,7 @@
 extern "C" {
 #include <lua.h>
 }
+namespace assets = veingine::assets;
 namespace ecs = veingine::ecs;
 namespace scene = veingine::scene;
 namespace sched = veingine::schedule;
@@ -62,7 +67,9 @@ struct Runtime {
     ui::UiContext *ui_context{};
     ug::UiGlRenderer ui_gl{};
     r2::SpriteInstanceBatch sprites{};
-    r3::Mesh3D mesh{};
+    assets::AssetServer *assets{};
+    assets::AssetTypeId texture_type{}, mesh_type{}, clip_type{}, script_type{};
+    assets::AssetHandle mesh{}, sprite_texture{}, clip_asset{}, script_asset{};
     r3::LitProgram program{};
     gfx::RenderTarget target{};
     gfx::Texture white{};
@@ -77,6 +84,20 @@ static void check(bool valid, const char *label) {
         fprintf(stderr, "Runtime: %s\n", label);
         exit(1);
     }
+}
+static void ready(assets::AssetServer *server, assets::AssetHandle h) {
+    const auto deadline = SDL_GetTicks() + 2000;
+    while (SDL_GetTicks() < deadline) {
+        assets::asset_pump(server, 4);
+        assets::AssetInfo info{};
+        check(assets::asset_info(server, h, &info) == assets::ASSET_OK, "asset info");
+        if (!info.pending) {
+            check(info.state == assets::ASSET_READY, "asset ready");
+            return;
+        }
+        SDL_Delay(1);
+    }
+    check(false, "asset timeout");
 }
 static ecs::EcsEntity spawn(Runtime &d, ecs::EcsComponent id, const void *data, scene::Vec3 p) {
     ecs::EcsEntity e{};
@@ -113,6 +134,11 @@ static int native_tick(lua_State *l) {
         t->translation.x = sinf(float(*counter) * .03f) * .7f;
     }
     return 0;
+}
+static bool update_assets(ecs::EcsWorld *, const sched::SystemFrame &, void *opaque) {
+    auto &d = *static_cast<Runtime *>(opaque);
+    assets::asset_pump(d.assets, 4); // explicit publication budget on owner thread
+    return true;
 }
 static bool update_scene(ecs::EcsWorld *w, const sched::SystemFrame &, void *opaque) {
     auto &d = *static_cast<Runtime *>(opaque);
@@ -207,8 +233,17 @@ int main(int argc, char **argv) {
               ecs::ecs_register(d.remote, {4, 4, ecs::ECS_ARCHETYPE}, &d.remote_counter) == ecs::ECS_OK,
           "service types");
     d.hierarchy = scene::hierarchy_create(32);
-    d.graphics2 = r2::render_create(32);
-    d.graphics3 = r3::render_create(32);
+    d.assets = assets::asset_server_create({nullptr, 16, 8, 8, 1, 128, 1 << 20, 4 << 20, 4096});
+    gfx::TextureAssetSettings texture_settings{gfx::TextureFormat::rgba8, gfx::TextureFilter::nearest};
+    r3::MeshAssetSettings mesh_settings{gfx::BufferUsage::immutable};
+    check(d.assets &&
+              assets::asset_register(d.assets, gfx::texture_asset_loader(&texture_settings),
+                                     &d.texture_type) == assets::ASSET_OK &&
+              assets::asset_register(d.assets, r3::mesh_asset_loader(&mesh_settings), &d.mesh_type) ==
+                  assets::ASSET_OK,
+          "asset loaders");
+    d.graphics2 = r2::render_create(32, d.assets, d.texture_type);
+    d.graphics3 = r3::render_create(32, d.assets, d.mesh_type, d.texture_type);
     d.tree = ue::ui_tree_create({16, 4, 20});
     const unsigned char white[]{255, 255, 255, 255};
     check(
@@ -216,16 +251,24 @@ int main(int argc, char **argv) {
             gfx::target_create(&d.target, width, height, true, true, gfx::TextureFilter::nearest, &d.error) &&
             gfx::texture_create(&d.white, 1, 1, gfx::TextureFormat::rgba8, gfx::TextureFilter::nearest, white,
                                 &d.error) &&
-            r2::sprite_instance_batch_create(&d.sprites, &d.error) && r3::mesh_create(&d.mesh, &d.error) &&
+            r2::sprite_instance_batch_create(&d.sprites, &d.error) &&
             r3::lit_program_create(&d.program, &d.error) && ug::ui_gl_create(&d.ui_gl, &d.error),
         "graphics resources");
     const r3::Vertex3D verts[]{{{-.45f, -.45f, 0}, {.15f, .65f, .95f}, {0, 0, 1}},
                                {{.45f, -.45f, 0}, {.15f, .65f, .95f}, {0, 0, 1}},
                                {{0, .55f, 0}, {.15f, .65f, .95f}, {0, 0, 1}}};
-    check(r3::mesh_upload(&d.mesh, verts, 3, 1, nullptr, 0, gfx::BufferUsage::immutable, &d.error), "mesh");
+    uint8_t mesh_bytes[16 + sizeof(verts)]{};
+    uint8_t image[]{1, 0, 0, 0, 1, 0, 0, 0, 255, 255, 255, 255};
+    check(r3::mesh_asset_encode(mesh_bytes, sizeof(mesh_bytes), verts, 3, 1, nullptr, 0, false) &&
+              assets::asset_request_memory(d.assets, d.mesh_type, "runtime/triangle", 0, mesh_bytes,
+                                           sizeof(mesh_bytes), &d.mesh) == assets::ASSET_OK &&
+              assets::asset_request_memory(d.assets, d.texture_type, "runtime/sprite", 0, image,
+                                           sizeof(image), &d.sprite_texture) == assets::ASSET_OK,
+          "GPU assets");
+    ready(d.assets, d.mesh);
+    ready(d.assets, d.sprite_texture);
     r3::MeshRenderer mesh{};
-    mesh.mesh = &d.mesh;
-    mesh.material = {nullptr, {1, 1, 1, 1}};
+    mesh.mesh = d.mesh;
     d.player = spawn(d, d.render3.mesh, &mesh, {0, 0, 0});
     spawn(d, d.render3.mesh, &mesh, {1, 0, 0});
     r3::Camera3D c3{1.1f, float(width) / height, .1f, 50};
@@ -236,7 +279,7 @@ int main(int argc, char **argv) {
     d.camera2 = spawn(d, d.render2.camera, &c2, {0, 0, 0});
     r2::Sprite2D sprite{};
     sprite.size = {40, 40};
-    sprite.texture = d.white.id;
+    sprite.texture = d.sprite_texture;
     sprite.tint[0] = .9f;
     sprite.tint[1] = .5f;
     sprite.tint[2] = .15f;
@@ -262,12 +305,20 @@ int main(int argc, char **argv) {
     for (unsigned i = 0; i < 64; ++i)
         pcm[i] = sinf(float(i) * .1f) * .2f;
     ae::AudioSource source{};
-    source.clip = audio::audio_load_pcm(d.mixer, pcm, 64, 1, 48000);
+    uint8_t pcm_bytes[12 + sizeof(pcm)]{};
+    check(assets::asset_register(d.assets, audio::pcm_asset_loader(d.mixer), &d.clip_type) ==
+                  assets::ASSET_OK &&
+              audio::pcm_asset_encode(pcm_bytes, sizeof(pcm_bytes), pcm, 64, 1, 48000) &&
+              assets::asset_request_memory(d.assets, d.clip_type, "runtime/tone", 0, pcm_bytes,
+                                           sizeof(pcm_bytes), &d.clip_asset) == assets::ASSET_OK,
+          "audio asset");
+    ready(d.assets, d.clip_asset);
+    source.clip = d.clip_asset;
     source.requested = true;
     source.loop = true;
     check(ecs::ecs_add(d.world, d.player, d.audio.source, &source) == ecs::ECS_OK, "audio on same entity");
     d.listener = spawn(d, d.audio.listener, nullptr, {0, 0, 0});
-    d.sound = ae::audio_system_create(d.world, d.mixer, d.audio, 4);
+    d.sound = ae::audio_system_create(d.world, d.mixer, d.audio, 4, d.assets, d.clip_type);
     check(d.sound, "audio system");
     char error[256]{};
     auto *vm =
@@ -276,12 +327,14 @@ int main(int argc, char **argv) {
     check(script::script_register(vm, nullptr, "native_tick", native_tick, &d, error, sizeof(error)) ==
               script::SCRIPT_OK,
           error);
-    const char *code = "function tick(i,g,dt) native_tick(i,g) end";
-    check(script::script_load(vm, "runtime", code, strlen(code), error, sizeof(error)) == script::SCRIPT_OK,
-          error);
-    script::ScriptRef ref{};
-    check(script::script_ref_global(vm, "tick", &ref, error, sizeof(error)) == script::SCRIPT_OK, error);
-    se::ScriptInstance script_instance{ref, sched::Phase::Fixed, 0, true};
+    const char *code = "return function(i,g,dt) native_tick(i,g) end";
+    check(assets::asset_register(d.assets, script::callback_asset_loader(vm), &d.script_type) ==
+                  assets::ASSET_OK &&
+              assets::asset_request_memory(d.assets, d.script_type, "runtime/tick.lua", 0, code, strlen(code),
+                                           &d.script_asset) == assets::ASSET_OK,
+          "script asset");
+    ready(d.assets, d.script_asset);
+    se::ScriptInstance script_instance{d.script_asset, sched::Phase::Fixed, 0, true};
     ne::NetworkIdentity stable{1};
     uint32_t counter = 0;
     check(ecs::ecs_add(d.world, d.player, instance, &script_instance) == ecs::ECS_OK &&
@@ -291,7 +344,7 @@ int main(int argc, char **argv) {
               ecs::ecs_set(d.remote, d.replica, remote_id, &stable) == ecs::ECS_OK &&
               ecs::ecs_add(d.remote, d.replica, d.remote_counter, &counter) == ecs::ECS_OK,
           "script/network on same local entity");
-    auto *scripts = se::script_system_create(d.world, instance, vm, 8);
+    auto *scripts = se::script_system_create(d.world, instance, vm, 8, d.assets, d.script_type);
     check(scripts, "script system");
     const ne::Field a{1, d.counter, 4, encode, decode}, b{1, d.remote_counter, 4, encode, decode};
     d.sender = ne::replica_create(d.world, netid, &a, 1, {8, 8, 256, 256});
@@ -317,12 +370,14 @@ int main(int argc, char **argv) {
         SDL_Delay(1);
     }
     check(connected && d.peer.generation, "connected");
-    auto *schedule = sched::schedule_create(d.world, nullptr, {5, 0, 4});
-    sched::SystemId ids[5]{};
+    auto *schedule = sched::schedule_create(d.world, nullptr, {6, 0, 4});
+    sched::SystemId ids[6]{};
     check(schedule &&
               sched::schedule_add(
                   schedule, {sched::Phase::Fixed, se::script_system_callback, scripts, nullptr, 0, false, 0},
                   &ids[0]) == sched::SCHEDULE_OK &&
+              sched::schedule_add(schedule, {sched::Phase::Update, update_assets, &d, nullptr, 0, false, 0},
+                                  &ids[5]) == sched::SCHEDULE_OK &&
               sched::schedule_add(schedule, {sched::Phase::Update, update_scene, &d, nullptr, 0, false, 0},
                                   &ids[1]) == sched::SCHEDULE_OK &&
               sched::schedule_add(schedule, {sched::Phase::Update, update_audio, &d, nullptr, 0, false, 0},
@@ -331,6 +386,7 @@ int main(int argc, char **argv) {
                                   &ids[3]) == sched::SCHEDULE_OK &&
               sched::schedule_add(schedule, {sched::Phase::Render, render_frame, &d, nullptr, 0, false, 0},
                                   &ids[4]) == sched::SCHEDULE_OK &&
+              sched::schedule_before(schedule, ids[5], ids[1]) == sched::SCHEDULE_OK &&
               sched::schedule_before(schedule, ids[1], ids[2]) == sched::SCHEDULE_OK &&
               sched::schedule_compile(schedule) == sched::SCHEDULE_OK,
           "schedule");
@@ -368,10 +424,9 @@ int main(int argc, char **argv) {
     }
     sched::schedule_destroy(schedule);
     se::script_system_destroy(scripts);
-    script::script_release_ref(vm, ref, error, sizeof(error));
-    script::script_destroy(vm);
+
     ae::audio_system_destroy(d.sound);
-    audio::audio_destroy(d.mixer);
+
     ne::replica_destroy(d.receiver);
     ne::replica_destroy(d.sender);
     session::net_client_close(&d.client);
@@ -385,7 +440,13 @@ int main(int argc, char **argv) {
     ecs::ecs_destroy(d.remote);
     ecs::ecs_destroy(d.world);
     r3::lit_program_destroy(&d.program);
-    r3::mesh_destroy(&d.mesh);
+    assets::asset_release(d.assets, d.script_asset);
+    assets::asset_release(d.assets, d.clip_asset);
+    assets::asset_release(d.assets, d.mesh);
+    assets::asset_release(d.assets, d.sprite_texture);
+    assets::asset_server_destroy(d.assets);
+    script::script_destroy(vm);
+    audio::audio_destroy(d.mixer);
     r2::sprite_instance_batch_destroy(&d.sprites);
     gfx::texture_destroy(&d.white);
     gfx::target_destroy(&d.target);
