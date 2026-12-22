@@ -18,7 +18,8 @@ client_config{
  camera_height=30,camera_pitch=1.04,camera_fov=.82,min_height=12,max_height=70,
  camera_speed=17,zoom_step=.15,drag_threshold=7,pick_radius=13,
  window_width=1280,window_height=800,hud_height=136,map_side=110,header_height=38,
- tick_hz=60,frame_hz=60,max_catchup=4,route_count=8,flow_budget_mib=16,terrain_budget_mib=16,
+ -- Simulation ticks and maximum render FPS are independent.
+ tick_hz=60,frame_hz=60,background_frame_hz=20,max_catchup=4,route_count=8,flow_budget_mib=16,terrain_budget_mib=16,
  inventory_stacks=512,inventory_terms=32,inventory_budget_mib=8,economy_budget_mib=4,
  shadow_resolution=2048,shadow_extent=96,shadow_depth=180,shadow_bias=.00065,shadow_pcf=1,terrain_texture_cells=2,
  exposure=.90,sun_intensity=2.7,ao_radius=1.1,ao_strength=.72,ao_bias=.035,ao_samples=12,

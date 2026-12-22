@@ -78,6 +78,8 @@ struct Client {
     int w = default_width, h = default_height, pw = default_width, ph = default_height;
     bool running{true}, smoke{}, failed{}, dragging{}, placing{true}, view_valid{}, target_valid{},
         smoke_commanded{}, smoke_skin_animated{};
+    uint64_t last_draw_ns{}, min_draw_interval_ns{UINT64_MAX};
+    uint32_t paced_draws{};
     char status[160]{};
 };
 bool same(ecs::EcsEntity a, ecs::EcsEntity b) { return a.index == b.index && a.generation == b.generation; }
@@ -833,6 +835,28 @@ bool hud(Client &c) {
 }
 bool draw(void *opaque, const loop::LoopFrame *) {
     auto &c = *static_cast<Client *>(opaque);
+    // Every render entry, including diagnostic captures, obeys the configured cap.
+    // Inactive windows need fewer GPU submissions; minimized windows need none.
+    const SDL_WindowFlags flags = SDL_GetWindowFlags(c.window.handle);
+    const uint32_t hz = !c.smoke && !(flags & SDL_WINDOW_INPUT_FOCUS)
+                            ? c.config->background_frame_hz : c.config->frame_hz;
+    constexpr uint64_t ns_per_second = 1000000000ULL;
+    const uint64_t period = (ns_per_second + hz - 1) / hz;
+    uint64_t started = SDL_GetTicksNS();
+    if (c.last_draw_ns) {
+        while (started - c.last_draw_ns < period) {
+            SDL_DelayNS(period - (started - c.last_draw_ns));
+            started = SDL_GetTicksNS();
+        }
+        if (c.smoke && started - c.last_draw_ns < c.min_draw_interval_ns)
+            c.min_draw_interval_ns = started - c.last_draw_ns;
+    }
+    c.last_draw_ns = started;
+    if (c.smoke) ++c.paced_draws;
+    if (!c.smoke && (flags & SDL_WINDOW_MINIMIZED)) {
+        c.view_valid = false;
+        return true;
+    }
     if (!pl::window_sizes(c.window, &c.w, &c.h, &c.pw, &c.ph) || c.w <= 0 || c.h <= 0 || c.pw <= 0 ||
         c.ph <= 0) {
         c.view_valid = false;
@@ -1061,8 +1085,9 @@ int main(int argc, char **argv) {
     }
     if(capture_height>0&&(capture_height<c.config->min_height||capture_height>c.config->max_height)){cleanup(c);return 2;}
     if(profile&&!profile_create(&c.profile,size_t(c.config->tick_hz)*2+1)){cleanup(c);return 1;}
-    const uint64_t fixed_ns = 1000000000ULL / c.config->tick_hz,
-                   frame_ns = 1000000000ULL / c.config->frame_hz;
+    const uint64_t fixed_ns = 1000000000ULL / c.config->tick_hz;
+    printf("Veinbash frame cap: %u FPS foreground / %u FPS background (simulation %u Hz)\n",
+           c.config->frame_hz, c.config->background_frame_hz, c.config->tick_hz);
     veingine::loop::LoopState state{};
     uint64_t now = SDL_GetTicksNS();
     bool ok = veingine::loop::loop_init(
@@ -1145,13 +1170,17 @@ int main(int argc, char **argv) {
             ok = capture(c, capture_path);
             capture_path = nullptr;
         }
-        if (!pl::window_present(c.window, &c.window_error)) {
+        if ((smoke || c.view_valid) && !pl::window_present(c.window, &c.window_error)) {
             ok = false;
             break;
         }
-        const auto elapsed = SDL_GetTicksNS() - started;
-        if (!smoke && elapsed < frame_ns)
-            SDL_DelayNS(frame_ns - elapsed);
+    }
+    if (smoke && ok) {
+        const uint64_t period = (1000000000ULL + c.config->frame_hz - 1) / c.config->frame_hz;
+        ok = c.paced_draws > 1 && c.min_draw_interval_ns >= period;
+        printf("Veinbash frame pacing: %u draw starts, minimum %.3f ms (cap %u FPS) %s\n",
+               c.paced_draws, double(c.min_draw_interval_ns) * 1e-6,
+               c.config->frame_hz, ok ? "PASS" : "FAIL");
     }
     if (!ok)
         fprintf(stderr, "Veinbash: %s %s (%s)\n", c.window_error.message, c.error.message, c.status);

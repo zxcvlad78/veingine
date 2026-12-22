@@ -21,7 +21,7 @@ struct ClientConfig {
     float camera_height, camera_pitch, camera_fov, min_height, max_height, camera_speed, zoom_step,
         drag_threshold, pick_radius;
     uint32_t window_width, window_height, hud_height, map_side, header_height;
-    uint32_t tick_hz, frame_hz, max_catchup, route_count, flow_budget_mib, terrain_budget_mib;
+    uint32_t tick_hz, frame_hz, background_frame_hz, max_catchup, route_count, flow_budget_mib, terrain_budget_mib;
     uint32_t workers, job_grain, job_min_items, job_min_cost, estimated_move_cost;
     uint32_t inventory_stacks, inventory_terms, inventory_budget_mib, economy_budget_mib;
     uint32_t shadow_resolution, shadow_pcf, ao_samples, terrain_texture_cells;

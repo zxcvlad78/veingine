@@ -157,6 +157,7 @@ int parse(lua_State *l) {
     I(header_height, 30, 80);
     I(tick_hz, 15, 240);
     I(frame_hz, 20, 240);
+    I(background_frame_hz, 1, c.frame_hz);
     I(max_catchup, 1, 8);
     I(route_count, 1, 64);
     I(flow_budget_mib, 1, 64);
