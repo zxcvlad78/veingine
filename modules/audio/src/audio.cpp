@@ -1,4 +1,8 @@
-#include "veingine/audio.hpp"
+#include "veingine/audio/mixer.hpp"
+#include "veingine/audio/clip.hpp"
+#include "veingine/audio/voice.hpp"
+#include "veingine/audio/spatial.hpp"
+#include "veingine/audio/device.hpp"
 
 #include <SDL3/SDL.h>
 #include <limits.h>
@@ -6,7 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-namespace veingine {
+namespace veingine::audio {
 
 struct AudioClip {
     float *samples;
@@ -642,4 +646,4 @@ bool audio_backend_stats(AudioMixer *m, AudioBackendStats *stats) {
     return true;
 }
 
-} // namespace veingine
+} // namespace veingine::audio

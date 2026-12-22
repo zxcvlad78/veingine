@@ -1,11 +1,14 @@
-#include "veingine/ecs.hpp"
+#include "veingine/ecs/world.hpp"
+#include "veingine/ecs/entity.hpp"
+#include "veingine/ecs/component.hpp"
+#include "veingine/ecs/query.hpp"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
 #include <time.h>
 
-using namespace veingine;
+using namespace veingine::ecs;
 
 // The small independent model uses a bitset; production API uses lists.
 using EcsMask = uint64_t;

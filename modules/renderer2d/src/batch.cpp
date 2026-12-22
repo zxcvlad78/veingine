@@ -1,7 +1,15 @@
-#include "veingine/detail/gl.hpp"
-#include "veingine/render2d.hpp"
+#include "veingine/graphics/detail/gl.hpp"
+#include "veingine/renderer2d/batch.hpp"
 #include <limits.h>
-namespace veingine {
+namespace veingine::renderer2d {
+using graphics::RenderError;
+using graphics::Viewport;
+using graphics::BufferUsage;
+using graphics::detail::error;
+using graphics::detail::gl_ok;
+using graphics::detail::attribute;
+using graphics::detail::buffer_upload;
+
 bool batch2d_create(Batch2D *b, uint32_t program, RenderError *e) {
     if (!b || b->vao || !program)
         return error(e, "invalid batch");
@@ -71,4 +79,4 @@ bool batch2d_draw(Batch2D *b, uint32_t tex, const void *vertices, size_t count, 
     glDisable(GL_SCISSOR_TEST);
     return uploaded && gl_ok(e, "2D batch");
 }
-} // namespace veingine
+} // namespace veingine::renderer2d

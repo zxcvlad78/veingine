@@ -1,4 +1,8 @@
-#include "veingine/audio.hpp"
+#include "veingine/audio/mixer.hpp"
+#include "veingine/audio/clip.hpp"
+#include "veingine/audio/voice.hpp"
+#include "veingine/audio/spatial.hpp"
+#include "veingine/audio/device.hpp"
 
 #include <SDL3/SDL.h>
 #include <errno.h>
@@ -7,7 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-using namespace veingine;
+using namespace veingine::audio;
 
 // Standalone diagnostic data, not game assets. A one-second integral-period
 // harmonic tone avoids a discontinuity when looping and needs no source files.

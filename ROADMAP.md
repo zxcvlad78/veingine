@@ -44,3 +44,8 @@
 - [x] Снять ограничение 64 типов: конфигурируемый реестр, списки component IDs произвольной длины, компактные сигнатуры, проверка 4096 типов и 129-column archetype.
 - [x] Уменьшить reserved memory и горячие обращения: ленивые sparse pages, 12-byte location, реестр по числу зарегистрированных типов, компактные column arrays, streaming bulk initialization, query cache и однократный lookup. Явное резервирование sparse страниц.
 - [x] Сравнить на одном железе старую и новую версию, аппаратные perf counters, память rare/dense workloads; regression, sanitizer и standalone/integration tests.
+
+## Дополнение: пространства имён и структура публичного API
+- [x] Собственный `veingine::<module>` namespace у всех 12 модулей; внешние типы явно квалифицированы, прежние плоские заголовки и API удалены без alias.
+- [x] Тематические самодостаточные заголовки в `include/veingine/<module>/`, миграция исходников, tests/examples/docs; platform/window.hpp оставлен одним компактным API.
+- [x] Автоматическая проверка layout/namespace и компиляция каждого заголовка отдельно с зависимостями его модуля; aggregate, standalone и headless sanitizer проходят.

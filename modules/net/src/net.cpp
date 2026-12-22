@@ -1,4 +1,4 @@
-#include "veingine/net.hpp"
+#include "veingine/net/peer.hpp"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -9,7 +9,7 @@
 #include <string.h>
 #include <unistd.h>
 
-namespace veingine {
+namespace veingine::net {
 
 static NetResult result(NetStatus status, size_t bytes = 0, int error = 0) { return {status, bytes, error}; }
 
@@ -411,4 +411,4 @@ NetResult net_peer_receive(NetPeer *peer, NetMessage *message) {
     }
 }
 
-} // namespace veingine
+} // namespace veingine::net

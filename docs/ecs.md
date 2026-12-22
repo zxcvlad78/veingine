@@ -54,7 +54,15 @@ component types.
 
 ## API and queries
 
+The C++ namespace is `veingine::ecs`. Include `world.hpp` for ownership, `entity.hpp` for entity lifecycle, `component.hpp` for component operations, and `query.hpp` for batch queries, all under `veingine/ecs/`.
+
 ```cpp
+#include <veingine/ecs/world.hpp>
+#include <veingine/ecs/entity.hpp>
+#include <veingine/ecs/component.hpp>
+#include <veingine/ecs/query.hpp>
+using namespace veingine::ecs;
+
 struct Position { float x, y, z; };
 struct Velocity { float x, y, z; };
 EcsWorld *w = ecs_create({10000, 32, 128});

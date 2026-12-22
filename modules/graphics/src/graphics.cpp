@@ -1,7 +1,14 @@
-#include "veingine/detail/gl.hpp"
+#include "veingine/graphics/detail/gl.hpp"
+#include "veingine/graphics/shader.hpp"
+#include "veingine/graphics/texture.hpp"
+#include "veingine/graphics/target.hpp"
+#include "veingine/graphics/device.hpp"
 #include <stdlib.h>
 #include <string.h>
-namespace veingine {
+namespace veingine::graphics {
+using detail::error;
+using detail::gl_ok;
+
 static GLuint compile(GLenum type, const char *source, RenderError *e) {
     GLuint shader = glCreateShader(type);
     if (!shader) {
@@ -254,4 +261,4 @@ bool read_rgba(Viewport v, void *pixels, size_t capacity, RenderError *e) {
 }
 const char *render_device_name() { return reinterpret_cast<const char *>(glGetString(GL_RENDERER)); }
 void render_finish() { glFinish(); }
-} // namespace veingine
+} // namespace veingine::graphics

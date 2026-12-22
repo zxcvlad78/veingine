@@ -1,7 +1,7 @@
-#include "veingine/camera3d.hpp"
+#include "veingine/renderer3d/camera.hpp"
 #include <math.h>
 #include <stdio.h>
-using namespace veingine;
+using namespace veingine::renderer3d;
 #define CHECK(x)                                                                                             \
     do {                                                                                                     \
         if (!(x)) {                                                                                          \

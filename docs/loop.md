@@ -77,7 +77,7 @@ thread-priority change, or frame limiter in addition to the configured driver.
 ## Example
 
 ```cpp
-using namespace veingine;
+using namespace veingine::loop;
 uint64_t initial{};
 LoopState state{};
 if (!loop_monotonic_now(nullptr, &initial)) return 1;
@@ -89,7 +89,11 @@ LoopDriver driver{nullptr, loop_monotonic_now, loop_sleep_until};
 LoopStatus result = loop_run(&state, driver, callbacks);
 ```
 
-All callback signatures and config fields are in `veingine/loop.hpp`.
+All symbols live in `veingine::loop`. Public headers are split by responsibility:
+- `veingine/loop/callbacks.hpp`: fixed tick, frame and callback signatures.
+- `veingine/loop/core.hpp`: configuration, state and manual frame/step/stop/pause.
+- `veingine/loop/driver.hpp`: injected clock/sleeper and continuous loop driver.
+- `veingine/loop/clock.hpp`: optional POSIX monotonic clock and sleeper.
 The example relies on the Linux/POSIX backend; the fixed/update/render
 functions are defined by the application and return true to continue.
 

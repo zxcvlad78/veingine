@@ -1,13 +1,21 @@
-#include "veingine/ecs.hpp"
-#include "veingine/jobs.hpp"
-#include "veingine/loop.hpp"
+#include "veingine/ecs/world.hpp"
+#include "veingine/ecs/entity.hpp"
+#include "veingine/ecs/component.hpp"
+#include "veingine/ecs/query.hpp"
+#include "veingine/jobs/pool.hpp"
+#include "veingine/jobs/dispatch.hpp"
+#include "veingine/jobs/policy.hpp"
+#include "veingine/loop/driver.hpp"
+#include "veingine/loop/clock.hpp"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
-using namespace veingine;
+using namespace veingine::ecs;
+using namespace veingine::jobs;
+using namespace veingine::loop;
 struct Position {
     float x, y, z;
 };

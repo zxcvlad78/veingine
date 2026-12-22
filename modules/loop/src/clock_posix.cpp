@@ -1,8 +1,8 @@
-#include "veingine/loop.hpp"
+#include "veingine/loop/clock.hpp"
 #include <errno.h>
 #include <time.h>
 
-namespace veingine {
+namespace veingine::loop {
 static constexpr uint64_t ns_per_second = UINT64_C(1000000000);
 
 bool loop_monotonic_now(void *, uint64_t *out) {
@@ -31,4 +31,4 @@ bool loop_sleep_until(void *, uint64_t absolute_ns) {
     } while (result == EINTR);
     return result == 0;
 }
-} // namespace veingine
+} // namespace veingine::loop

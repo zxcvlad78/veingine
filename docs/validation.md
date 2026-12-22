@@ -179,3 +179,7 @@ ownership and thread-safety contracts.
 - `max_components` is a configured type limit rather than 64-bit mask width. Verified 4096 types, 129-column table, 40k deterministic operations with low/high IDs, live registry growth, sparse page boundaries/reservation, overflow and generation reuse.
 - Full aggregate 24/24 (GPU tests enabled), standalone ECS strict `-Werror` + ASan/UBSan/LSan 1/1; standalone ECS and loop/jobs examples Release 1/1 each.
 - Reproduce the 1M workload with `taskset -c 1 perf stat -e cache-misses,cache-references,L1-dcache-load-misses,LLC-load-misses -- build/examples/ecs/veingine_ecs_demo --entities 1000000 --frames 120`. Five alternating before/after comparisons and rare-type memory results are in [ecs.md](ecs.md).
+
+## Module namespaces and split public API
+
+All 12 modules now have their own C++ namespace and `veingine/<module>/` include directory. The old flat namespace/headers are intentionally incompatible; recompile client code with the new includes. No algorithm changes. A test-enabled root build compiles 42 headers individually, each with the owning CMake target's include graph. `module_boundaries` checks header placement and namespace conventions. Release aggregate 24/24 (GPU on), 12 standalones 13/13 tests (GPU on), 7 independent examples 8/8 tests (GPU on). Headless ASan/UBSan/LSan including audio/examples: 15/15; GPU sanitizer not rerun for this header migration.

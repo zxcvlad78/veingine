@@ -1,4 +1,5 @@
-#include "veingine/session.hpp"
+#include "veingine/session/server.hpp"
+#include "veingine/session/client.hpp"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -6,7 +7,45 @@
 #include <time.h>
 #include <unistd.h>
 
-using namespace veingine;
+using veingine::net::NetAddress;
+using veingine::net::NetResult;
+using veingine::net::NetSocket;
+using veingine::net::net_address;
+using veingine::net::net_backpressure;
+using veingine::net::net_close;
+using veingine::net::net_error;
+using veingine::net::net_hangup;
+using veingine::net::net_invalid;
+using veingine::net::net_local_address;
+using veingine::net::net_ok;
+using veingine::net::net_poll;
+using veingine::net::net_readable;
+using veingine::net::net_tcp_connect;
+using veingine::net::net_would_block;
+using veingine::session::NetClient;
+using veingine::session::NetPeerId;
+using veingine::session::NetServer;
+using veingine::session::NetSessionConfig;
+using veingine::session::NetSessionEvent;
+using veingine::session::net_client_close;
+using veingine::session::net_client_disconnect;
+using veingine::session::net_client_open;
+using veingine::session::net_client_poll;
+using veingine::session::net_client_send;
+using veingine::session::net_server_broadcast;
+using veingine::session::net_server_close;
+using veingine::session::net_server_disconnect;
+using veingine::session::net_server_open;
+using veingine::session::net_server_peer_count;
+using veingine::session::net_server_poll;
+using veingine::session::net_server_send;
+using veingine::session::net_server_shutdown;
+using veingine::session::net_session_connected;
+using veingine::session::net_session_disconnected;
+using veingine::session::net_session_message;
+using veingine::session::net_session_none;
+using veingine::session::net_session_timeout;
+using veingine::session::net_session_version_mismatch;
 
 #define CHECK(expression)                                                                                    \
     do {                                                                                                     \

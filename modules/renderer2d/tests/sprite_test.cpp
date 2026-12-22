@@ -1,9 +1,10 @@
-#include "veingine/sprite.hpp"
+#include "veingine/renderer2d/sprite.hpp"
+#include "veingine/renderer2d/instances.hpp"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
-using namespace veingine;
+using namespace veingine::renderer2d;
 #define CHECK(x)                                                                                             \
     do {                                                                                                     \
         if (!(x)) {                                                                                          \

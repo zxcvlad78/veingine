@@ -1,7 +1,8 @@
-#include "veingine/visibility.hpp"
+#include "veingine/renderer3d/visibility.hpp"
 #include <math.h>
 
-namespace veingine {
+namespace veingine::renderer3d {
+
 bool bounds_create(Bounds3D *out, const Vertex3D *v, size_t count) {
     if (!out || !v || !count)
         return false;
@@ -52,4 +53,4 @@ bool frustum_visible(const Frustum &f, const Bounds3D &b, const float m[16]) {
     }
     return true;
 }
-} // namespace veingine
+} // namespace veingine::renderer3d

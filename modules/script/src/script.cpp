@@ -1,4 +1,6 @@
-#include "veingine/script.hpp"
+#include "veingine/script/native.hpp"
+#include "veingine/script/reference.hpp"
+#include "veingine/script/vm.hpp"
 
 #include <limits.h>
 #include <stdlib.h>
@@ -10,7 +12,7 @@ extern "C" {
 #include <lualib.h>
 }
 
-namespace veingine {
+namespace veingine::script {
 
 struct ReferenceSlot {
     uint64_t generation;
@@ -587,4 +589,4 @@ ScriptStatus script_call_refs(ScriptVm *vm, const ScriptInvocation *calls, size_
     return SCRIPT_OK;
 }
 
-} // namespace veingine
+} // namespace veingine::script

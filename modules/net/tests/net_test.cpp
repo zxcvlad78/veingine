@@ -1,4 +1,4 @@
-#include "veingine/net.hpp"
+#include "veingine/net/peer.hpp"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -7,7 +7,42 @@
 #include <unistd.h>
 #include <fcntl.h>
 
-using namespace veingine;
+using veingine::net::NetAddress;
+using veingine::net::NetMessage;
+using veingine::net::NetPeer;
+using veingine::net::NetPeerConfig;
+using veingine::net::NetResult;
+using veingine::net::NetSocket;
+using veingine::net::net_address;
+using veingine::net::net_backpressure;
+using veingine::net::net_close;
+using veingine::net::net_closed;
+using veingine::net::net_error;
+using veingine::net::net_hangup;
+using veingine::net::net_invalid;
+using veingine::net::net_local_address;
+using veingine::net::net_ok;
+using veingine::net::net_peer_attach;
+using veingine::net::net_peer_close;
+using veingine::net::net_peer_flush;
+using veingine::net::net_peer_queue;
+using veingine::net::net_peer_receive;
+using veingine::net::net_poll;
+using veingine::net::net_port;
+using veingine::net::net_protocol_error;
+using veingine::net::net_readable;
+using veingine::net::net_tcp_accept;
+using veingine::net::net_tcp_connect;
+using veingine::net::net_tcp_finish_connect;
+using veingine::net::net_tcp_listen;
+using veingine::net::net_tcp_receive;
+using veingine::net::net_tcp_send;
+using veingine::net::net_truncated;
+using veingine::net::net_udp_open;
+using veingine::net::net_udp_receive;
+using veingine::net::net_udp_send;
+using veingine::net::net_would_block;
+using veingine::net::net_writable;
 
 #define CHECK(expression)                                                                                    \
     do {                                                                                                     \

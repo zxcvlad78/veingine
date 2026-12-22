@@ -1,11 +1,18 @@
-#include "veingine/platform.hpp"
-#include "veingine/sprite.hpp"
+#include "veingine/platform/window.hpp"
+#include "veingine/renderer2d/sprite.hpp"
+#include "veingine/renderer2d/instances.hpp"
+#include "veingine/graphics/shader.hpp"
+#include "veingine/graphics/texture.hpp"
+#include "veingine/graphics/target.hpp"
+#include "veingine/graphics/device.hpp"
 #include <GL/glew.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-using namespace veingine;
+using namespace veingine::graphics;
+using namespace veingine::platform;
+using namespace veingine::renderer2d;
 static int compare(const void *a, const void *b) {
     const auto x = *static_cast<const double *>(a), y = *static_cast<const double *>(b);
     return (x > y) - (x < y);

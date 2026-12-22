@@ -1,9 +1,11 @@
-#include "veingine/loop.hpp"
+#include "veingine/loop/clock.hpp"
+#include "veingine/loop/core.hpp"
+#include "veingine/loop/driver.hpp"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 
-using namespace veingine;
+using namespace veingine::loop;
 
 static void check(bool valid, const char *description) {
     if (!valid) {

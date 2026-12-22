@@ -1,4 +1,6 @@
-#include "veingine/jobs.hpp"
+#include "veingine/jobs/pool.hpp"
+#include "veingine/jobs/dispatch.hpp"
+#include "veingine/jobs/policy.hpp"
 #include <pthread.h>
 #include <sched.h>
 #include <stdio.h>
@@ -6,7 +8,7 @@
 #include <time.h>
 #include <unistd.h>
 
-using namespace veingine;
+using namespace veingine::jobs;
 #define CHECK(x)                                                                                             \
     do {                                                                                                     \
         if (!(x)) {                                                                                          \

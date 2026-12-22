@@ -1,0 +1,31 @@
+#pragma once
+#include "veingine/ecs/types.hpp"
+
+namespace veingine::ecs {
+
+struct EcsQuery {
+    EcsWorld *world;
+    uint64_t version;
+    EcsTypes required, excluded;
+    uint32_t archetype, row, sparse_driver, offset;
+    uint32_t cached_table;
+    bool cached_match, sparse_excluded, sparse_filtered;
+};
+struct EcsBatch {
+    const EcsEntity *entities;
+    uint32_t count;
+    EcsWorld *world;
+    uint64_t version;
+    uint32_t archetype, row, sparse_driver; // UINT32_MAX means archetype storage.
+};
+// Structural mutations, registration and capacity changes invalidate query,
+// batches and borrowed data. Setting existing values is not structural.
+// Do not use any of these after destroying their owner world.
+EcsStatus ecs_query_begin(EcsWorld *world, EcsTypes required, EcsTypes excluded, EcsQuery *out);
+EcsStatus ecs_query_next(EcsQuery *query, EcsBatch *out);
+// Values contiguous with returned stride. A pure single-required-sparse
+// query exposes its dense pool; mixed sparse queries emit singleton table rows.
+// Missing, tag, noncontiguous or stale columns return nullptr.
+void *ecs_batch_column(const EcsBatch *batch, EcsComponent component, size_t *stride);
+
+} // namespace veingine::ecs

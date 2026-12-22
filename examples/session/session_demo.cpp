@@ -1,4 +1,5 @@
-#include "veingine/session.hpp"
+#include "veingine/session/server.hpp"
+#include "veingine/session/client.hpp"
 #include <arpa/inet.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -7,7 +8,27 @@
 #include <time.h>
 #include <unistd.h>
 
-using namespace veingine;
+using veingine::net::NetAddress;
+using veingine::net::net_address;
+using veingine::net::net_local_address;
+using veingine::net::net_ok;
+using veingine::session::NetClient;
+using veingine::session::NetServer;
+using veingine::session::NetSessionConfig;
+using veingine::session::NetSessionEvent;
+using veingine::session::net_client_close;
+using veingine::session::net_client_open;
+using veingine::session::net_client_poll;
+using veingine::session::net_client_send;
+using veingine::session::net_server_close;
+using veingine::session::net_server_open;
+using veingine::session::net_server_peer_count;
+using veingine::session::net_server_poll;
+using veingine::session::net_server_send;
+using veingine::session::net_server_shutdown;
+using veingine::session::net_session_connected;
+using veingine::session::net_session_message;
+using veingine::session::net_session_none;
 
 static void check(bool valid) {
     if (!valid)

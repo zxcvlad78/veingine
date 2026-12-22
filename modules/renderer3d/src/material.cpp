@@ -1,8 +1,13 @@
-#include "veingine/material.hpp"
+#include "veingine/renderer3d/material.hpp"
+#include "veingine/graphics/shader.hpp"
 #include <GL/glew.h>
 #include <math.h>
 #include <stdio.h>
-namespace veingine {
+namespace veingine::renderer3d {
+using graphics::RenderError;
+using graphics::shader_link_source;
+using graphics::shader_destroy;
+
 static bool fail(RenderError *e, const char *message) {
     if (e)
         snprintf(e->message, sizeof(e->message), "%s", message);
@@ -134,4 +139,4 @@ bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &materia
         return fail(e, "OpenGL lit draw failed");
     return true;
 }
-} // namespace veingine
+} // namespace veingine::renderer3d

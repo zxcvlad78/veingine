@@ -1,8 +1,15 @@
-#include "veingine/detail/gl.hpp"
-#include "veingine/render3d.hpp"
+#include "veingine/graphics/detail/gl.hpp"
+#include "veingine/renderer3d/mesh.hpp"
 #include <limits.h>
 #include <math.h>
-namespace veingine {
+namespace veingine::renderer3d {
+using graphics::RenderError;
+using graphics::BufferUsage;
+using graphics::detail::error;
+using graphics::detail::gl_ok;
+using graphics::detail::attribute;
+using graphics::detail::buffer_upload;
+
 bool mesh_create(Mesh3D *m, RenderError *e) {
     if (!m || m->vao)
         return error(e, "mesh already initialized");
@@ -151,4 +158,4 @@ void mesh_draw_instances(const Mesh3D &m, Primitive primitive) {
     else
         glDrawArraysInstanced(primitive_mode(primitive), 0, m.vertex_count, m.instance_count);
 }
-} // namespace veingine
+} // namespace veingine::renderer3d

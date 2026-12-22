@@ -1,8 +1,12 @@
-#include "veingine/ecs.hpp"
+#include "veingine/ecs/world.hpp"
+#include "veingine/ecs/entity.hpp"
+#include "veingine/ecs/component.hpp"
+#include "veingine/ecs/query.hpp"
 #include <stdlib.h>
 #include <string.h>
 
-namespace veingine {
+namespace veingine::ecs {
+
 
 static constexpr uint32_t none = UINT32_MAX;
 // 4 KiB sparse index pages; only touched pages are committed.
@@ -942,4 +946,4 @@ EcsStats ecs_stats(const EcsWorld *w) {
     }
     return stats;
 }
-} // namespace veingine
+} // namespace veingine::ecs

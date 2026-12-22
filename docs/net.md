@@ -1,5 +1,10 @@
 # Networking
 
+Public C++ namespaces and headers:
+
+- `veingine::net`: `<veingine/net/socket.hpp>` for UDP/TCP sockets, addresses and polling; `<veingine/net/peer.hpp>` for framed TCP peers.
+- `veingine::session`: `<veingine/session/types.hpp>` for shared session configuration/events/IDs; `<veingine/session/server.hpp>` for the server and `<veingine/session/client.hpp>` for the client.
+
 Linux/POSIX transport with nonblocking IPv4/IPv6 TCP and UDP sockets. An explicit
 `NetSocket` initialized with `{}` owns one descriptor; `net_close` releases it.
 Do not copy an owning socket to another owner. Open/listen/accept require a

@@ -4,7 +4,17 @@ Standalone procedural C++20 game-engine library. No game-specific IDs, assets, S
 
 ## Modules
 
-Each directory in `modules/` is an independently configurable CMake project with its own public headers, implementation and tests. The aggregate target `veingine::veingine` only composes modules.
+Each directory in `modules/` is an independently configurable CMake project with its own public headers, implementation and tests. The aggregate target `veingine::veingine` only composes modules. Each C++ API uses its own `veingine::<module>` namespace and responsibility-specific headers under `veingine/<module>/`. There is no flat namespace or monolithic public header; include only what the caller needs. For example:
+
+```cpp
+#include <veingine/ecs/world.hpp>
+#include <veingine/ecs/entity.hpp>
+#include <veingine/ecs/query.hpp>
+#include <veingine/jobs/dispatch.hpp>
+// veingine::ecs::ecs_create(...), veingine::jobs::job_parallel_for(...)
+```
+
+A test-enabled aggregate build compiles each header in its own otherwise empty translation unit using the owning module's dependencies.
 
 | Module / CMake target | Responsibility | Dependencies |
 |---|---|---|

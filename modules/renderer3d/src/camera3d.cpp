@@ -1,6 +1,7 @@
-#include "veingine/camera3d.hpp"
+#include "veingine/renderer3d/camera.hpp"
 #include <math.h>
-namespace veingine {
+namespace veingine::renderer3d {
+
 static Vec3 sub(Vec3 a, Vec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
 static float dot(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 static Vec3 cross(Vec3 a, Vec3 b) {
@@ -119,4 +120,4 @@ bool camera3d_ray(Ray3D *out, const Camera3D &c, float x, float y, float w, floa
     *out = {c.eye, direction};
     return true;
 }
-} // namespace veingine
+} // namespace veingine::renderer3d

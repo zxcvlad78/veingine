@@ -1,13 +1,19 @@
-#include "veingine/camera3d.hpp"
-#include "veingine/material.hpp"
-#include "veingine/platform.hpp"
-#include "veingine/render3d.hpp"
+#include "veingine/renderer3d/camera.hpp"
+#include "veingine/renderer3d/material.hpp"
+#include "veingine/graphics/shader.hpp"
+#include "veingine/graphics/texture.hpp"
+#include "veingine/graphics/target.hpp"
+#include "veingine/graphics/device.hpp"
+#include "veingine/platform/window.hpp"
+#include "veingine/renderer3d/mesh.hpp"
 #include <GL/glew.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-using namespace veingine;
+using namespace veingine::graphics;
+using namespace veingine::platform;
+using namespace veingine::renderer3d;
 static int compare(const void *a, const void *b) {
     const auto x = *static_cast<const double *>(a), y = *static_cast<const double *>(b);
     return (x > y) - (x < y);

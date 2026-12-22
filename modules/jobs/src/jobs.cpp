@@ -1,9 +1,12 @@
-#include "veingine/jobs.hpp"
+#include "veingine/jobs/pool.hpp"
+#include "veingine/jobs/dispatch.hpp"
+#include "veingine/jobs/policy.hpp"
 #include <errno.h>
 #include <pthread.h>
 #include <stdlib.h>
 
-namespace veingine {
+namespace veingine::jobs {
+
 
 struct JobRange {
     size_t begin, end;
@@ -252,4 +255,4 @@ JobResult job_parallel_for(JobPool *pool, size_t count, uint64_t cost, JobMode m
     return result(job_ok);
 }
 
-} // namespace veingine
+} // namespace veingine::jobs

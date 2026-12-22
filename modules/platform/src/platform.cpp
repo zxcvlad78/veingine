@@ -1,7 +1,8 @@
-#include "veingine/platform.hpp"
+#include "veingine/platform/window.hpp"
 #include <GL/glew.h>
 #include <stdio.h>
-namespace veingine {
+namespace veingine::platform {
+
 static bool error(WindowError *e, const char *text) {
     if (e)
         snprintf(e->message, sizeof(e->message), "%s", text);
@@ -64,4 +65,4 @@ bool window_sizes(const Window &w, int *width, int *height, int *pw, int *ph) {
     return w.handle && SDL_GetWindowSize(w.handle, width, height) &&
            SDL_GetWindowSizeInPixels(w.handle, pw, ph);
 }
-} // namespace veingine
+} // namespace veingine::platform

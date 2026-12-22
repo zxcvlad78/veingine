@@ -1,7 +1,8 @@
-#include "veingine/loop.hpp"
+#include "veingine/loop/core.hpp"
+#include "veingine/loop/driver.hpp"
 #include <math.h>
 
-namespace veingine {
+namespace veingine::loop {
 
 static bool add(uint64_t a, uint64_t b, uint64_t *out) {
     if (b > UINT64_MAX - a)
@@ -192,4 +193,4 @@ LoopStatus loop_run(LoopState *state, LoopDriver driver, LoopCallbacks callbacks
     return LOOP_STOPPED;
 }
 
-} // namespace veingine
+} // namespace veingine::loop

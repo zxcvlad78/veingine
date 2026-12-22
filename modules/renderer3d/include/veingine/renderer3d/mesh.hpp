@@ -1,0 +1,34 @@
+#pragma once
+#include "veingine/graphics/types.hpp"
+namespace veingine::renderer3d {
+enum class Primitive { triangles, lines, points };
+struct Mesh3D {
+    uint32_t vao{}, vertices{}, indices{}, instances{};
+    int vertex_count{}, index_count{}, instance_count{};
+    unsigned frames{1}, frame_a{}, frame_b{};
+    bool layout_valid{}, textured{};
+    size_t capacity{}, index_capacity{}, instance_capacity{};
+};
+struct Vertex3D {
+    float position[3], color[3], normal[3];
+};
+struct TexturedVertex3D {
+    Vertex3D vertex;
+    float uv[2];
+};
+struct Instance3D {
+    float transform[16]; // column-major affine matrix, shader locations 5..8
+};
+bool mesh_create(Mesh3D *, graphics::RenderError *);
+void mesh_destroy(Mesh3D *);
+bool mesh_upload(Mesh3D *, const void *packed_vertices, size_t vertex_count_per_frame, unsigned frames,
+                 const uint32_t *indices, size_t index_count, graphics::BufferUsage, graphics::RenderError *);
+bool mesh_upload_textured(Mesh3D *, const TexturedVertex3D *, size_t vertex_count_per_frame, unsigned frames,
+                          const uint32_t *indices, size_t index_count, graphics::BufferUsage,
+                          graphics::RenderError *);
+bool mesh_select_frames(Mesh3D *, unsigned first, unsigned next, graphics::RenderError *);
+void mesh_draw(const Mesh3D &, Primitive);
+bool mesh_upload_instances(Mesh3D *, const Instance3D *, size_t count, graphics::BufferUsage,
+                           graphics::RenderError *);
+void mesh_draw_instances(const Mesh3D &, Primitive);
+} // namespace veingine::renderer3d

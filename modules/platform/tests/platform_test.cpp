@@ -1,4 +1,4 @@
-#include "veingine/platform.hpp"
+#include "veingine/platform/window.hpp"
 #include <stdio.h>
 #define CHECK(x)                                                                                             \
     do {                                                                                                     \
@@ -8,7 +8,7 @@
         }                                                                                                    \
     } while (0)
 int main() {
-    using namespace veingine;
+    using namespace veingine::platform;
     Window window{};
     WindowError error{};
     CHECK(!window_open(&window, {"test", 0, 96, 3, 3, 0, true, true}, &error));

@@ -1,5 +1,8 @@
-#include "veingine/graphics.hpp"
-#include "veingine/platform.hpp"
+#include "veingine/graphics/device.hpp"
+#include "veingine/graphics/shader.hpp"
+#include "veingine/graphics/target.hpp"
+#include "veingine/graphics/texture.hpp"
+#include "veingine/platform/window.hpp"
 #include <GL/glew.h>
 #include <stdio.h>
 #define CHECK(x)                                                                                             \
@@ -10,7 +13,8 @@
         }                                                                                                    \
     } while (0)
 int main() {
-    using namespace veingine;
+    using namespace veingine::graphics;
+    using namespace veingine::platform;
     Window window{};
     WindowError window_error{};
     RenderError error{};

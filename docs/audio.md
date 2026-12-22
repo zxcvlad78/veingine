@@ -2,6 +2,18 @@
 
 The module is independent of applications, renderer and Lua VM. It owns a bounded stereo mixer. An application supplies sample rate, maximum clip/voice/bus counts, scratch frames and resident PCM budget. All functions use plain data and explicit lifetimes.
 
+## Public API
+
+All types and functions are in `veingine::audio`. Include only the headers needed:
+
+- `veingine/audio/mixer.hpp`: mixer ownership/configuration, bus and master gain, offline mixing.
+- `veingine/audio/clip.hpp`: PCM/WAV clips and lifetime.
+- `veingine/audio/voice.hpp`: voice playback, gain, routing, lifetime.
+- `veingine/audio/spatial.hpp`: listener and positional source controls.
+- `veingine/audio/device.hpp`: SDL playback device selection and statistics.
+
+Each header can be included independently. The previous flat `veingine/audio.hpp` and `veingine`-level audio symbols have been removed; no compatibility aliases remain.
+
 ## Lifecycle
 
 1. `audio_create(config)` allocates clip/voice tables and callback scratch buffer. Failure returns `nullptr`.

@@ -1,4 +1,8 @@
-#include "veingine/audio.hpp"
+#include "veingine/audio/mixer.hpp"
+#include "veingine/audio/clip.hpp"
+#include "veingine/audio/voice.hpp"
+#include "veingine/audio/spatial.hpp"
+#include "veingine/audio/device.hpp"
 
 #include <SDL3/SDL.h>
 #include <limits.h>
@@ -8,7 +12,7 @@
 #include <string.h>
 #include <unistd.h>
 
-using namespace veingine;
+using namespace veingine::audio;
 
 #define CHECK(condition)                                                                                     \
     do {                                                                                                     \

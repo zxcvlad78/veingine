@@ -50,6 +50,7 @@ if(VEINGINE_EXAMPLES)
 endif()
 
 if(VEINGINE_TESTS)
+    include(tools/check_public_headers.cmake)
     add_test(NAME procedural_style COMMAND "${CMAKE_COMMAND}" "-DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_procedural.cmake")
     add_test(NAME module_boundaries COMMAND "${CMAKE_COMMAND}" "-DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_module_boundaries.cmake")
 endif()

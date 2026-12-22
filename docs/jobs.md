@@ -8,9 +8,12 @@ explicitly submits thread-safe code.
 
 ## API and ownership
 
+`pool.hpp` owns lifetime and configuration; `dispatch.hpp` defines range dispatch; `policy.hpp` selects a dispatch mode from measurements. All declarations are in `veingine::jobs`.
+
 ```cpp
-#include "veingine/jobs.hpp"
-using namespace veingine;
+#include "veingine/jobs/pool.hpp"
+#include "veingine/jobs/dispatch.hpp"
+using namespace veingine::jobs;
 
 static void transform(void* context, size_t begin, size_t end) {
     float* data = static_cast<float*>(context);

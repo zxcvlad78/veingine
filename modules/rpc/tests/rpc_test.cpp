@@ -1,11 +1,59 @@
-#include "veingine/rpc.hpp"
+#include "veingine/rpc/endpoint.hpp"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
 
-using namespace veingine;
+using veingine::net::NetAddress;
+using veingine::net::net_address;
+using veingine::net::net_backpressure;
+using veingine::net::net_invalid;
+using veingine::net::net_local_address;
+using veingine::net::net_ok;
+using veingine::net::net_protocol_error;
+using veingine::session::NetClient;
+using veingine::session::NetPeerId;
+using veingine::session::NetServer;
+using veingine::session::NetSessionConfig;
+using veingine::session::net_client_close;
+using veingine::session::net_client_open;
+using veingine::session::net_client_send;
+using veingine::session::net_server_close;
+using veingine::session::net_server_open;
+using veingine::session::net_server_send;
+using veingine::session::net_session_connected;
+using veingine::session::net_session_disconnected;
+using veingine::session::net_session_message;
+using veingine::rpc::Rpc;
+using veingine::rpc::RpcCallId;
+using veingine::rpc::RpcConfig;
+using veingine::rpc::RpcEvent;
+using veingine::rpc::RpcEventKind;
+using veingine::rpc::RpcMethodId;
+using veingine::rpc::rpc_application_error;
+using veingine::rpc::rpc_busy;
+using veingine::rpc::rpc_call;
+using veingine::rpc::rpc_cancel;
+using veingine::rpc::rpc_cancelled;
+using veingine::rpc::rpc_close;
+using veingine::rpc::rpc_disconnected;
+using veingine::rpc::rpc_invalid_wire;
+using veingine::rpc::rpc_method_not_found;
+using veingine::rpc::rpc_none;
+using veingine::rpc::rpc_open;
+using veingine::rpc::rpc_orphan_response;
+using veingine::rpc::rpc_overloaded;
+using veingine::rpc::rpc_pending;
+using veingine::rpc::rpc_poll;
+using veingine::rpc::rpc_reply;
+using veingine::rpc::rpc_request;
+using veingine::rpc::rpc_response;
+using veingine::rpc::rpc_session_event;
+using veingine::rpc::rpc_success;
+using veingine::rpc::rpc_timed_out;
+using veingine::rpc::rpc_timeout;
+using veingine::rpc::rpc_unknown_method;
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); abort(); } } while (false)
 
 static constexpr RpcMethodId echo{7}, fail{8};

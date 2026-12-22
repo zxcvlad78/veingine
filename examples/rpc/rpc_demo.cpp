@@ -1,4 +1,4 @@
-#include "veingine/rpc.hpp"
+#include "veingine/rpc/endpoint.hpp"
 #include <arpa/inet.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -6,7 +6,33 @@
 #include <time.h>
 #include <unistd.h>
 
-using namespace veingine;
+using veingine::net::NetAddress;
+using veingine::net::net_address;
+using veingine::net::net_local_address;
+using veingine::net::net_ok;
+using veingine::session::NetClient;
+using veingine::session::NetServer;
+using veingine::session::NetSessionConfig;
+using veingine::session::net_client_close;
+using veingine::session::net_client_open;
+using veingine::session::net_server_close;
+using veingine::session::net_server_open;
+using veingine::session::net_session_connected;
+using veingine::rpc::Rpc;
+using veingine::rpc::RpcCallId;
+using veingine::rpc::RpcConfig;
+using veingine::rpc::RpcEvent;
+using veingine::rpc::RpcMethodId;
+using veingine::rpc::rpc_call;
+using veingine::rpc::rpc_close;
+using veingine::rpc::rpc_none;
+using veingine::rpc::rpc_open;
+using veingine::rpc::rpc_poll;
+using veingine::rpc::rpc_reply;
+using veingine::rpc::rpc_request;
+using veingine::rpc::rpc_response;
+using veingine::rpc::rpc_session_event;
+using veingine::rpc::rpc_success;
 
 static void check(bool valid) {
     if (!valid) abort();

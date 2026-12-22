@@ -1,6 +1,8 @@
-#include "veingine/script.hpp"
-#include <stdio.h>
+#include "veingine/script/native.hpp"
+#include "veingine/script/reference.hpp"
+#include "veingine/script/vm.hpp"
 #include <limits.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -8,7 +10,7 @@ extern "C" {
 #include <lauxlib.h>
 #include <lua.h>
 }
-using namespace veingine;
+using namespace veingine::script;
 
 static void check(bool valid, const char *description, const char *error = "") {
     if (!valid) {
@@ -70,9 +72,7 @@ struct ClosingProbe {
     int nested_calls;
 };
 
-static void nested_task(lua_State *, void *user) {
-    ++static_cast<ClosingProbe *>(user)->nested_calls;
-}
+static void nested_task(lua_State *, void *user) { ++static_cast<ClosingProbe *>(user)->nested_calls; }
 
 static int closing_finalizer(lua_State *state) {
     auto *probe = static_cast<ClosingProbe *>(script_native_context(state));
@@ -130,14 +130,18 @@ static void trusted_test() {
     check(script_release_ref(vm, ref, error, sizeof(error)) == SCRIPT_OK, "trusted callback release", error);
     check(script_memory_peak(vm) <= 8 * 1024 * 1024, "tracked allocation cap");
     ClosingProbe probe{vm, SCRIPT_OK, SCRIPT_OK, 0, 0};
-    check(script_register(vm, "native", "closing", closing_finalizer, &probe, error, sizeof(error)) == SCRIPT_OK,
+    check(script_register(vm, "native", "closing", closing_finalizer, &probe, error, sizeof(error)) ==
+              SCRIPT_OK,
           "register close finalizer", error);
     check(load(vm,
-          "closing_object=newproxy(true); getmetatable(closing_object).__gc=function() native.closing(function() end) end",
-          error, sizeof(error)) == SCRIPT_OK, "trusted close finalizer", error);
+               "closing_object=newproxy(true); getmetatable(closing_object).__gc=function() "
+               "native.closing(function() end) end",
+               error, sizeof(error)) == SCRIPT_OK,
+          "trusted close finalizer", error);
     script_destroy(vm);
-    check(probe.finalizers == 1 && probe.nested_calls == 0 && probe.reentry_status == SCRIPT_INVALID
-          && probe.capture_status == SCRIPT_INVALID, "finalizers cannot reenter closing VM");
+    check(probe.finalizers == 1 && probe.nested_calls == 0 && probe.reentry_status == SCRIPT_INVALID &&
+              probe.capture_status == SCRIPT_INVALID,
+          "finalizers cannot reenter closing VM");
 }
 
 struct BenchData {
@@ -202,7 +206,8 @@ static void allocation_stability_test() {
     char error[512]{};
     auto *vm = script_create({1024 * 1024, 4096, 20000, 1}, error, sizeof(error));
     check(vm, "allocation-stability VM", error);
-    check(load(vm, "function f() end", error, sizeof(error)) == SCRIPT_OK, "allocation-stability source", error);
+    check(load(vm, "function f() end", error, sizeof(error)) == SCRIPT_OK, "allocation-stability source",
+          error);
     ScriptRef ref{};
     check(script_ref_global(vm, "f", &ref, error, sizeof(error)) == SCRIPT_OK,
           "allocation-stability callback", error);
@@ -287,7 +292,8 @@ int main(int argc, char **argv) {
               SCRIPT_RUNTIME,
           "argument stack error", error);
     check(script_call(vm, "step", push_arguments, INT_MAX, nullptr, &sample, error, sizeof(error)) ==
-          SCRIPT_RUNTIME, "unrepresentable result stack rejected", error);
+              SCRIPT_RUNTIME,
+          "unrepresentable result stack rejected", error);
     check(script_call(vm, "missing", nullptr, 0, nullptr, nullptr, error, sizeof(error)) == SCRIPT_RUNTIME,
           "missing global", error);
     check(script_call(vm, "failure", nullptr, 0, nullptr, nullptr, error, sizeof(error)) == SCRIPT_RUNTIME &&

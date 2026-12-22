@@ -4,7 +4,11 @@ Asynchronous bidirectional request/response over established Veingine TCP
 sessions. The engine is independent of application methods and payload schemas.
 Server and client both issue calls and both may handle callbacks. RPC is
 a separate module (`veingine::rpc`) depending only on `veingine::session`
-and its underlying `veingine::net`.
+and its underlying `veingine::net`. Public C++ API is in namespace
+`veingine::rpc`: include `<veingine/rpc/types.hpp>` for identifiers,
+configuration and events, or `<veingine/rpc/endpoint.hpp>` for the owning RPC
+context and operations. Dependent session and transport types retain their
+own namespaces.
 
 ## Ownership and usage
 

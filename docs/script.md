@@ -1,6 +1,6 @@
 # Veingine scripting (LuaJIT)
 
-`veingine/script.hpp` is independent of the game and has no knowledge of units,
+The `veingine::script` module is independent of the game and has no knowledge of units,
 simulation ticks, graphics, or game Lua APIs. The application owns the VM and
 all native callback contexts. A VM has one owner thread; callbacks may not
 reenter it, destroy it, or throw C++ exceptions through Lua. Native Lua C API
@@ -27,6 +27,16 @@ pointer. Contexts must remain valid while a closure can be reached.
   allocator plus the bounded native reference-slot metadata; it is not process RSS. Lua-created state can remain
   changed after an error; applications requiring atomicity must stage native
   commands and commit only after a successful call.
+
+## Public headers
+
+All symbols live in `veingine::script`. Include only the API needed:
+- `veingine/script/vm.hpp`: VM creation/destruction, policy, limits, status,
+  memory accounting, source loading.
+- `veingine/script/native.hpp`: protected native tasks, native registration,
+  argument/result bridges, named invocation and restricted-module sealing.
+- `veingine/script/reference.hpp`: persistent callback handles, reference
+  capture/release, invocation and ordered batches (depends on native API).
 
 ## Stable callback lifetime and native modules
 
@@ -70,6 +80,7 @@ aggregate initializers with three or four fields remain restricted.
 Example explicit full-capability VM:
 
 ```cpp
+using namespace veingine::script;
 ScriptLimits limits{memory_bytes, source_bytes, 0, reference_capacity, SCRIPT_TRUSTED};
 ScriptVm *vm = script_create(limits, error, error_capacity);
 ```

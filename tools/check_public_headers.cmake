@@ -1,0 +1,23 @@
+# Each public header is compiled in an otherwise empty translation unit using
+# only its owning module's target and transitive dependencies.
+file(GLOB module_dirs LIST_DIRECTORIES true "${CMAKE_CURRENT_SOURCE_DIR}/modules/*")
+foreach(module IN LISTS module_dirs)
+    get_filename_component(name "${module}" NAME)
+    if(NOT TARGET veingine::${name})
+        continue()
+    endif()
+    file(GLOB_RECURSE headers CONFIGURE_DEPENDS RELATIVE "${module}/include"
+        "${module}/include/veingine/${name}/*.hpp")
+    set(units)
+    foreach(header IN LISTS headers)
+        set(unit "${CMAKE_CURRENT_BINARY_DIR}/header_checks/${header}.cpp")
+        file(GENERATE OUTPUT "${unit}" CONTENT "#include <${header}>\n")
+        set_source_files_properties("${unit}" PROPERTIES GENERATED TRUE)
+        list(APPEND units "${unit}")
+    endforeach()
+    if(units)
+        add_library(veingine_headers_${name} OBJECT ${units})
+        target_link_libraries(veingine_headers_${name} PRIVATE veingine::${name})
+        target_compile_features(veingine_headers_${name} PRIVATE cxx_std_20)
+    endif()
+endforeach()

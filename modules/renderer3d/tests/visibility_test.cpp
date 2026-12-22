@@ -1,8 +1,8 @@
-#include "veingine/visibility.hpp"
+#include "veingine/renderer3d/visibility.hpp"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
-using namespace veingine;
+using namespace veingine::renderer3d;
 #define CHECK(x)                                                                                             \
     do {                                                                                                     \
         if (!(x)) {                                                                                          \

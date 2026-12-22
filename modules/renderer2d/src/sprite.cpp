@@ -1,6 +1,8 @@
-#include "veingine/sprite.hpp"
+#include "veingine/renderer2d/sprite.hpp"
+#include "veingine/renderer2d/instances.hpp"
 #include <math.h>
-namespace veingine {
+namespace veingine::renderer2d {
+
 static bool finite(Point2 p) { return isfinite(p.x) && isfinite(p.y); }
 static Point2 rotate(Point2 p, float c, float s) { return {c * p.x - s * p.y, s * p.x + c * p.y}; }
 Point2 camera2d_project(const Camera2D &c, Point2 p) {
@@ -96,4 +98,4 @@ void sprite_reset(SpriteBuffer *b) {
     if (b)
         b->count = 0;
 }
-} // namespace veingine
+} // namespace veingine::renderer2d

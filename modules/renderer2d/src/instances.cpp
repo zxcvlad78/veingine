@@ -1,7 +1,18 @@
-#include "veingine/detail/gl.hpp"
-#include "veingine/sprite.hpp"
+#include "veingine/graphics/detail/gl.hpp"
+#include "veingine/graphics/shader.hpp"
+#include "veingine/renderer2d/instances.hpp"
 #include <limits.h>
-namespace veingine {
+namespace veingine::renderer2d {
+using graphics::RenderError;
+using graphics::Viewport;
+using graphics::BufferUsage;
+using graphics::shader_link_source;
+using graphics::shader_destroy;
+using graphics::detail::error;
+using graphics::detail::gl_ok;
+using graphics::detail::attribute;
+using graphics::detail::buffer_upload;
+
 bool sprite_instance_batch_create(SpriteInstanceBatch *out, RenderError *e) {
     if (!out || out->vao || out->program)
         return error(e, "invalid sprite batch");
@@ -79,4 +90,4 @@ bool sprite_instance_batch_draw(SpriteInstanceBatch *b, uint32_t tex, const Spri
     glDisable(GL_BLEND);
     return uploaded && gl_ok(e, "sprite instance draw");
 }
-} // namespace veingine
+} // namespace veingine::renderer2d
