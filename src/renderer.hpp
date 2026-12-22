@@ -9,7 +9,7 @@ struct SelectionBox {
     glm::vec2 start, end;
 };
 struct Renderer;
-Renderer *create_renderer(const char *assets, const char *map, const Grid &);
+Renderer *create_renderer(const char *assets, const char *map, const Grid &, const VisualSettings &);
 void destroy_renderer(Renderer *);
 void render(Renderer &, const Simulation &, const Camera &, Viewport, const Array<uint32_t> &selection,
             SelectionBox, float alpha, float time);

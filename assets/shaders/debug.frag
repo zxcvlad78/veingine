@@ -7,6 +7,9 @@ uniform int lit;
 uniform int shadow_pass;
 uniform sampler2D shadow_map;
 uniform vec3 eye;
+uniform vec3 sun_direction, light_parameters, warm_color, cool_color, fog_color, grain_weights, soil_color, soil_parameters;
+uniform vec4 fog_parameters;
+uniform vec2 shadow_bias, texture_frequency;
 out vec4 fragment;
 float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float noise(vec2 p){
@@ -16,7 +19,7 @@ float noise(vec2 p){
 float visibility(vec3 n,vec3 sun){
     vec3 uv=light_position.xyz/light_position.w*0.5+0.5;
     if(any(lessThan(uv,vec3(0)))||any(greaterThan(uv,vec3(1))))return 1.0;
-    float bias=max(0.00055,0.0016*(1.0-max(dot(n,sun),0.0)));
+    float bias=max(shadow_bias.x,shadow_bias.y*(1.0-max(dot(n,sun),0.0)));
     vec2 texel=1.0/vec2(textureSize(shadow_map,0));
     float result=0.0;
     for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x){
@@ -29,23 +32,23 @@ void main() {
     if(shadow_pass!=0){fragment=vec4(0);return;}
     if(lit==0){fragment=vec4(tint,1.0);return;}
     vec3 n=normalize(surface_normal);
-    vec3 sun=normalize(vec3(-0.65,0.9,0.45));
+    vec3 sun=normalize(sun_direction);
     float diffuse=max(dot(n,sun),0.0);
-    float ambient=0.38+0.16*max(n.y,0.0);
-    vec3 warm=vec3(1.0,0.89,0.75);
-    vec3 cool=vec3(0.70,0.83,1.0);
+    float ambient=light_parameters.x+light_parameters.y*max(n.y,0.0);
+    vec3 warm=warm_color;
+    vec3 cool=cool_color;
     vec3 color=tint;
     if(lit==2){
-        float grain=noise(world_position.xz*25.0);
-        float patch=noise(world_position.xz*1.6);
-        color*=0.82+0.16*grain+0.18*patch;
-        color=mix(color,vec3(.27,.23,.17),0.42*smoothstep(.57,.86,patch));
+        float grain=noise(world_position.xz*texture_frequency.x);
+        float patch=noise(world_position.xz*texture_frequency.y);
+        color*=grain_weights.x+grain_weights.y*grain+grain_weights.z*patch;
+        color=mix(color,soil_color,soil_parameters.x*smoothstep(soil_parameters.y,soil_parameters.z,patch));
     }
     float luma=dot(color,vec3(.2126,.7152,.0722));
-    color=mix(vec3(luma),color,.67);
-    color*=cool*ambient+warm*diffuse*.66*visibility(n,sun);
+    color=mix(vec3(luma),color,fog_parameters.w);
+    color*=cool*ambient+warm*diffuse*light_parameters.z*visibility(n,sun);
     float distance_to_eye=length(world_position-eye);
-    float fog=smoothstep(14.0,40.0,distance_to_eye)*.68;
-    color=mix(color,vec3(.24,.29,.31),fog);
+    float fog=smoothstep(fog_parameters.x,fog_parameters.y,distance_to_eye)*fog_parameters.z;
+    color=mix(color,fog_color,fog);
     fragment=vec4(color,1.0);
 }

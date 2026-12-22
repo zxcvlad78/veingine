@@ -9,7 +9,7 @@ void destroy_platform(Platform &p) {
     SDL_Quit();
     p = {};
 }
-Platform create_platform(bool hidden) {
+Platform create_platform(const ClientConfig &s, bool hidden) {
     Platform p{};
     if (!SDL_Init(SDL_INIT_VIDEO))
         fail("%s", SDL_GetError());
@@ -18,7 +18,7 @@ Platform create_platform(bool hidden) {
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
-    p.window = SDL_CreateWindow("RTS Engine | development view", 1100, 760,
+    p.window = SDL_CreateWindow("RTS Engine | development view", s.width, s.height,
                                 SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | (hidden ? SDL_WINDOW_HIDDEN : 0));
     if (!p.window) {
         destroy_platform(p);
@@ -37,7 +37,7 @@ Platform create_platform(bool hidden) {
     }
     while (glGetError() != GL_NO_ERROR) {
     }
-    SDL_GL_SetSwapInterval(hidden ? 0 : 1);
+    SDL_GL_SetSwapInterval(hidden ? 0 : s.vsync);
     return p;
 }
 void save_bmp(const char *path, unsigned char *pixels, int width, int height) {

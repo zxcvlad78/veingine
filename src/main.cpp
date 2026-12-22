@@ -50,7 +50,7 @@ static int compare_double(const void *a, const void *b) {
     return (x > y) - (x < y);
 }
 static void title(SDL_Window *window, const Simulation &world, const Array<uint32_t> &selected,
-                  char *previous, size_t capacity) {
+                  char *previous, size_t capacity, size_t slot_count) {
     if (!selected.size)
         return;
     const Unit *u = find_unit(world, selected.data[0]);
@@ -61,7 +61,7 @@ static void title(SDL_Window *window, const Simulation &world, const Array<uint3
     int n = snprintf(text, sizeof(text), "RTS | HP %d | Mana %d | Points %d | ", c.health, c.mana, c.points);
     if (n < 0 || static_cast<size_t>(n) >= sizeof(text))
         return;
-    for (size_t i = 0; i < c.skills.size && i < 9; ++i) {
+    for (size_t i = 0; i < c.skills.size && i < slot_count; ++i) {
         int count = snprintf(text + n, sizeof(text) - n, "%zu:%s%s ", i + 1,
                              sim_rules(world).skills.data[i].id, c.skills.data[i].learned ? "*" : "");
         if (count < 0 || static_cast<size_t>(count) >= sizeof(text) - n)
@@ -73,9 +73,10 @@ static void title(SDL_Window *window, const Simulation &world, const Array<uint3
         copy_string(previous, capacity, text);
     }
 }
-static void load_content(App &a, const char *root, const Array<const char *> &scripts) {
+static void load_content(App &a, const char *root, const ClientConfig &cfg,
+                         const Array<const char *> &scripts) {
     char path[4096];
-    int n = snprintf(path, sizeof(path), "%s/maps/diagnostic.rts", root);
+    int n = snprintf(path, sizeof(path), "%s/maps/%s.rts", root, cfg.map);
     if (n < 0 || static_cast<size_t>(n) >= sizeof(path))
         fail("asset path too long");
     FILE *f = open_file(path, "r");
@@ -86,7 +87,7 @@ static void load_content(App &a, const char *root, const Array<const char *> &sc
         throw;
     }
     fclose(f);
-    n = snprintf(path, sizeof(path), "%s/rules/combat.rts", root);
+    n = snprintf(path, sizeof(path), "%s/%s", root, cfg.rules);
     if (n < 0 || static_cast<size_t>(n) >= sizeof(path))
         fail("asset path too long");
     f = open_file(path, "r");
@@ -102,18 +103,33 @@ static void load_content(App &a, const char *root, const Array<const char *> &sc
     a.world = create_simulation(a.scenario, a.rules);
 }
 static int run(App &app, const char *root, bool smoke, const char *capture, int benchmark,
-               const Array<const char *> &scripts) {
-    load_content(app, root, scripts);
+               const Array<const char *> &scripts, const ClientConfig &cfg) {
+    load_content(app, root, cfg, scripts);
     auto &world = app.world;
     auto &selected = app.selected;
     auto &timings = app.timings;
-    app.platform = create_platform(smoke || benchmark > 0);
-    app.renderer = create_renderer(root, "diagnostic", sim_grid(world));
+    app.platform = create_platform(cfg, smoke || benchmark > 0);
+    app.renderer = create_renderer(root, cfg.map, sim_grid(world), cfg.visual);
     const auto &grid = sim_grid(world);
     const auto &units = sim_units(world);
     const auto &rules = sim_rules(world);
     float anim_time = 0;
-    Camera camera{{grid.width * .5f, 0, grid.height * .5f}, grid.height * .5f + .8f};
+    Camera camera{{grid.width * .5f, 0, grid.height * .5f},
+                  clamp_value(grid.height * cfg.camera.start_factor + cfg.camera.start_offset,
+                              cfg.camera.min_zoom, cfg.camera.max_zoom),
+                  cfg.camera};
+    const auto &terrain = cfg.visual.terrain;
+    SDL_Scancode bindings[9], skill_bindings[64];
+    for (size_t i = 0; i < 9; ++i) {
+        bindings[i] = SDL_GetScancodeFromName(cfg.keys[i]);
+        if (bindings[i] == SDL_SCANCODE_UNKNOWN)
+            fail("unknown control key %s", cfg.keys[i]);
+    }
+    for (size_t i = 0; i < cfg.skill_count; ++i) {
+        skill_bindings[i] = SDL_GetScancodeFromName(cfg.skill_keys[i]);
+        if (skill_bindings[i] == SDL_SCANCODE_UNKNOWN)
+            fail("unknown skill key");
+    }
     char previous_title[1024]{};
     bool running = true, drag = false;
     vec2 start{}, mouse{};
@@ -125,40 +141,47 @@ static int run(App &app, const char *root, bool smoke, const char *capture, int 
     reserve(timings, static_cast<size_t>(benchmark));
     if (smoke && !units.size)
         fail("smoke requires at least one unit");
-    const auto smoke_id = smoke ? units.data[0].id : 0u;
-    const Cell destination{grid.width - 2, grid.height - 2};
+    const Unit *smoke_unit = smoke ? find_unit(world, cfg.smoke_unit) : nullptr;
+    if (smoke && (!smoke_unit || smoke_unit->owner != cfg.player))
+        fail("invalid smoke fixture unit");
+    const auto smoke_id = cfg.smoke_unit;
+    const Cell destination{cfg.smoke_x, cfg.smoke_z};
+    const size_t smoke_skill = smoke ? skill_index(rules, cfg.smoke_skill) : 0;
+    if (smoke && smoke_skill >= cfg.skill_count)
+        fail("smoke skill has no binding");
     uint32_t smoke_enemy = 0;
     bool smoke_cast = false;
     while (running) {
         const Uint64 now = SDL_GetTicksNS();
-        const float elapsed = smoke           ? step
-                              : benchmark > 0 ? 1.0f / 60.0f
-                                              : min_value(.2f, static_cast<float>(now - last) * 1e-9f);
+        const float elapsed = smoke ? step
+                              : benchmark > 0
+                                  ? 1.0f / cfg.fps
+                                  : min_value(cfg.max_frame_delta, static_cast<float>(now - last) * 1e-9f);
         last = now;
         SDL_GetWindowSize(app.platform.window, &w, &h);
         w = max_value(w, 1);
         h = max_value(h, 1);
         auto view = camera_matrix(camera, w, h);
         if (smoke && frames == 0) {
-            auto click = project(position(units.data[0], 0) + vec3{0, .7f, 0}, view, w, h);
-            auto target = project(ground(destination.x + .5f, destination.z + .5f), view, w, h);
-            push_mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, click);
-            push_mouse(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, click);
-            push_mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_RIGHT, target);
+            auto click = project(position(terrain, *smoke_unit, 0) + vec3{0, cfg.pick_height, 0}, view, w, h);
+            auto target = project(ground(terrain, destination.x + .5f, destination.z + .5f), view, w, h);
+            push_mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, cfg.select_button, click);
+            push_mouse(SDL_EVENT_MOUSE_BUTTON_UP, cfg.select_button, click);
+            push_mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, cfg.order_button, target);
         }
-        if (smoke && !smoke_cast && units.data[0].cell == destination) {
+        if (smoke && !smoke_cast && smoke_unit->cell == destination) {
             const Unit *enemy = nullptr;
             for (const auto &u : units)
-                if (u.owner != units.data[0].owner && sim_alive(world, u) &&
+                if (u.owner != cfg.player && sim_alive(world, u) &&
                     abs(u.cell.x - destination.x) + abs(u.cell.z - destination.z) <=
-                        rules.skills.data[0].range) {
+                        rules.skills.data[smoke_skill].range) {
                     enemy = &u;
                     break;
                 }
             if (!enemy)
                 fail("smoke requires enemy within skill range");
             smoke_enemy = enemy->id;
-            auto target = project(ground(enemy->cell.x + .5f, enemy->cell.z + .5f), view, w, h);
+            auto target = project(ground(terrain, enemy->cell.x + .5f, enemy->cell.z + .5f), view, w, h);
             SDL_Event motion{};
             motion.type = SDL_EVENT_MOUSE_MOTION;
             motion.motion.x = target.x;
@@ -167,7 +190,7 @@ static int run(App &app, const char *root, bool smoke, const char *capture, int 
                 fail("%s", SDL_GetError());
             SDL_Event key{};
             key.type = SDL_EVENT_KEY_DOWN;
-            key.key.scancode = SDL_SCANCODE_1;
+            key.key.scancode = skill_bindings[smoke_skill];
             key.key.mod = SDL_KMOD_SHIFT;
             if (!SDL_PushEvent(&key))
                 fail("%s", SDL_GetError());
@@ -178,38 +201,41 @@ static int run(App &app, const char *root, bool smoke, const char *capture, int 
         }
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
-            if (e.type == SDL_EVENT_QUIT ||
-                (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_ESCAPE))
+            if (e.type == SDL_EVENT_QUIT || (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == bindings[0]))
                 running = false;
-            if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && selected.size &&
-                e.key.scancode >= SDL_SCANCODE_1 && e.key.scancode <= SDL_SCANCODE_9) {
-                size_t index = static_cast<size_t>(e.key.scancode - SDL_SCANCODE_1);
-                if (index < rules.skills.size) {
-                    if (e.key.mod & SDL_KMOD_SHIFT)
-                        sim_learn(world, 1, selected.data[0], index);
-                    else
-                        sim_cast(world, 1, selected.data[0], index, pick(mouse.x, mouse.y, view, w, h));
-                }
+            if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && selected.size) {
+                for (size_t index = 0; index < cfg.skill_count && index < rules.skills.size; ++index)
+                    if (e.key.scancode == skill_bindings[index]) {
+                        if (e.key.mod & SDL_KMOD_SHIFT)
+                            sim_learn(world, cfg.player, selected.data[0], index);
+                        else
+                            sim_cast(world, cfg.player, selected.data[0], index,
+                                     pick(terrain, mouse.x, mouse.y, view, w, h));
+                        break;
+                    }
             }
             if (e.type == SDL_EVENT_MOUSE_WHEEL)
-                camera.zoom = clamp_value(camera.zoom - e.wheel.y * .65f, 3.0f, 26.0f);
-            if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT) {
+                camera.zoom = clamp_value(camera.zoom - e.wheel.y * cfg.camera.zoom_step, cfg.camera.min_zoom,
+                                          cfg.camera.max_zoom);
+            if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == cfg.select_button) {
                 drag = true;
                 start = mouse = {e.button.x, e.button.y};
             }
             if (e.type == SDL_EVENT_MOUSE_MOTION)
                 mouse = {e.motion.x, e.motion.y};
-            if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.button == SDL_BUTTON_LEFT && drag) {
+            if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.button == cfg.select_button && drag) {
                 mouse = {e.button.x, e.button.y};
                 drag = false;
                 if (!(SDL_GetModState() & SDL_KMOD_SHIFT))
                     clear(selected);
-                const bool click = glm::length(mouse - start) < 6;
-                float closest = 24;
+                const bool click = glm::length(mouse - start) < cfg.drag_threshold;
+                float closest = cfg.click_radius;
                 uint32_t candidate = 0;
                 for (const auto &u : units)
-                    if (u.owner == 1 && sim_alive(world, u)) {
-                        vec2 p = project(position(u, accumulator / step) + vec3{0, .7f, 0}, view, w, h);
+                    if (u.owner == cfg.player && sim_alive(world, u)) {
+                        vec2 p =
+                            project(position(terrain, u, accumulator / step) + vec3{0, cfg.pick_height, 0},
+                                    view, w, h);
                         if (click) {
                             float d = glm::length(p - mouse);
                             if (d < closest) {
@@ -224,18 +250,19 @@ static int run(App &app, const char *root, bool smoke, const char *capture, int 
                 if (candidate && !contains(selected, candidate))
                     push(selected, candidate);
             }
-            if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_RIGHT)
-                sim_move(world, 1, selected.data, selected.size, pick(e.button.x, e.button.y, view, w, h));
+            if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == cfg.order_button)
+                sim_move(world, cfg.player, selected.data, selected.size,
+                         pick(terrain, e.button.x, e.button.y, view, w, h));
         }
         const bool *keys = SDL_GetKeyboardState(nullptr);
-        float pan = camera.zoom * elapsed;
-        if (keys[SDL_SCANCODE_A] || keys[SDL_SCANCODE_LEFT])
+        float pan = camera.zoom * elapsed * cfg.camera.pan_speed;
+        if (keys[bindings[1]] || keys[bindings[2]])
             camera.center.x -= pan;
-        if (keys[SDL_SCANCODE_D] || keys[SDL_SCANCODE_RIGHT])
+        if (keys[bindings[3]] || keys[bindings[4]])
             camera.center.x += pan;
-        if (keys[SDL_SCANCODE_W] || keys[SDL_SCANCODE_UP])
+        if (keys[bindings[5]] || keys[bindings[6]])
             camera.center.z -= pan;
-        if (keys[SDL_SCANCODE_S] || keys[SDL_SCANCODE_DOWN])
+        if (keys[bindings[7]] || keys[bindings[8]])
             camera.center.z += pan;
         camera.center.x = clamp_value(camera.center.x, 0.0f, static_cast<float>(grid.width));
         camera.center.z = clamp_value(camera.center.z, 0.0f, static_cast<float>(grid.height));
@@ -246,7 +273,7 @@ static int run(App &app, const char *root, bool smoke, const char *capture, int 
             sim_step(world);
             accumulator -= step;
         }
-        title(app.platform.window, world, selected, previous_title, sizeof(previous_title));
+        title(app.platform.window, world, selected, previous_title, sizeof(previous_title), cfg.skill_count);
         int pw = 1, ph = 1;
         SDL_GetWindowSizeInPixels(app.platform.window, &pw, &ph);
         auto render_start = SDL_GetTicksNS();
@@ -254,7 +281,7 @@ static int run(App &app, const char *root, bool smoke, const char *capture, int 
                accumulator / step, anim_time);
         if (benchmark > 0) {
             finish_render();
-            if (frames >= 20)
+            if (frames >= cfg.benchmark_warmup)
                 push(timings, static_cast<double>(SDL_GetTicksNS() - render_start) / 1e6);
             if (static_cast<int>(timings.size) == benchmark) {
                 qsort(timings.data, timings.size, sizeof(double), compare_double);
@@ -265,12 +292,12 @@ static int run(App &app, const char *root, bool smoke, const char *capture, int 
                 running = false;
             }
         }
-        if (smoke && (smoke_cast || frames == 120)) {
+        if (smoke && (smoke_cast || frames == cfg.smoke_frames)) {
             auto *enemy = find_unit(world, smoke_enemy);
             if (!enemy || enemy->combat.health >= rules.health ||
-                !units.data[0].combat.skills.data[0].learned)
+                !smoke_unit->combat.skills.data[smoke_skill].learned)
                 fail("skill SDL test failed");
-            if (!contains(selected, smoke_id) || units.data[0].cell != destination)
+            if (!contains(selected, smoke_id) || smoke_unit->cell != destination)
                 fail("input movement smoke failed");
             finish_render();
             unsigned char sample[4]{};
@@ -296,7 +323,7 @@ static int run(App &app, const char *root, bool smoke, const char *capture, int 
         ++frames;
         if (!smoke && benchmark == 0) {
             const auto frame_ns = SDL_GetTicksNS() - now;
-            constexpr Uint64 target = 1000000000ull / 60;
+            const Uint64 target = 1000000000ull / static_cast<unsigned>(cfg.fps);
             if (frame_ns < target)
                 SDL_DelayNS(target - frame_ns);
         }
@@ -311,6 +338,7 @@ int main(int argc, char **argv) {
         bool smoke = false;
         int benchmark = 0;
         const char *root = "assets";
+        const char *profile_path = nullptr;
         const char *capture = nullptr;
         for (int i = 1; i < argc; ++i) {
             const char *arg = argv[i];
@@ -318,6 +346,8 @@ int main(int argc, char **argv) {
                 smoke = true;
             else if (same(arg, "--assets") && i + 1 < argc)
                 root = argv[++i];
+            else if (same(arg, "--profile") && i + 1 < argc)
+                profile_path = argv[++i];
             else if (same(arg, "--capture") && i + 1 < argc)
                 capture = argv[++i];
             else if (same(arg, "--mod") && i + 1 < argc)
@@ -329,7 +359,20 @@ int main(int argc, char **argv) {
         }
         if (smoke && benchmark)
             fail("choose smoke or benchmark");
-        result = run(app, root, smoke, capture, benchmark, scripts);
+        char default_path[4096];
+        int path_size = snprintf(default_path, sizeof(default_path), "%s/client.cfg", root);
+        if (path_size < 0 || static_cast<size_t>(path_size) >= sizeof(default_path))
+            fail("profile path too long");
+        FILE *file = open_file(profile_path ? profile_path : default_path, "r");
+        ClientConfig cfg{};
+        try {
+            cfg = read_client_config(file);
+        } catch (...) {
+            fclose(file);
+            throw;
+        }
+        fclose(file);
+        result = run(app, root, smoke, capture, benchmark, scripts, cfg);
     } catch (const Error &e) {
         fprintf(stderr, "%s\n", e.message);
         result = 1;

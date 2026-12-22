@@ -9,7 +9,7 @@ using glm::vec2;
 using glm::vec3;
 using glm::vec4;
 static constexpr float pi = 3.14159265358979323846f;
-static constexpr int shadow_resolution = 2048;
+
 struct Vertex {
     vec3 p, c, n;
 };
@@ -26,17 +26,20 @@ static void quad(Vertices &v, vec3 a, vec3 b, vec3 c, vec3 d, vec3 color) {
     tri(v, a, b, c, color);
     tri(v, a, c, d, color);
 }
-static void ring(Vertices &v, vec3 pos, vec3 tint, float inner, float outer) {
-    constexpr int segments = 32;
+static void ring(Vertices &v, const VisualSettings &settings, vec3 pos, const IndicatorSettings &indicator) {
+    const int segments = settings.ring_segments;
+    const auto tint = indicator.color;
+    const float inner = indicator.inner, outer = indicator.outer;
+    pos.y += indicator.y;
     for (int i = 0; i < segments; ++i) {
         float a = 2 * pi * static_cast<float>(i) / segments,
               b = 2 * pi * static_cast<float>(i + 1) / segments;
         vec3 u{cosf(a), 0, sinf(a)}, w{cosf(b), 0, sinf(b)};
         vec3 a0 = pos + u * inner, a1 = pos + u * outer, b1 = pos + w * outer, b0 = pos + w * inner;
-        float offset = pos.y - terrain_height(pos.x, pos.z);
+        float offset = pos.y - terrain_height(settings.terrain, pos.x, pos.z);
         vec3 *points[] = {&a0, &a1, &b1, &b0};
         for (auto *q : points)
-            q->y = terrain_height(q->x, q->z) + offset;
+            q->y = terrain_height(settings.terrain, q->x, q->z) + offset;
         quad(v, a0, a1, b1, b0, tint);
     }
 }
@@ -144,10 +147,25 @@ static void shadow(const Program &p, const mat4 &matrix, bool depth) {
     glUniform1i(p.shadow_pass, depth);
     glUniform1i(p.shadow_map, 0);
 }
+static void material_uniforms(const Program &p, const VisualSettings &s) {
+    glUseProgram(p.id);
+    glUniform3fv(glGetUniformLocation(p.id, "sun_direction"), 1, glm::value_ptr(s.sun));
+    glUniform3f(glGetUniformLocation(p.id, "light_parameters"), s.ambient, s.ambient_up, s.diffuse);
+    glUniform3fv(glGetUniformLocation(p.id, "warm_color"), 1, glm::value_ptr(s.warm));
+    glUniform3fv(glGetUniformLocation(p.id, "cool_color"), 1, glm::value_ptr(s.cool));
+    glUniform4f(glGetUniformLocation(p.id, "fog_parameters"), s.fog_start, s.fog_end, s.fog_strength,
+                s.saturation);
+    glUniform3fv(glGetUniformLocation(p.id, "fog_color"), 1, glm::value_ptr(s.fog_color));
+    glUniform2f(glGetUniformLocation(p.id, "shadow_bias"), s.bias_min, s.bias_slope);
+    glUniform2fv(glGetUniformLocation(p.id, "texture_frequency"), 1, glm::value_ptr(s.texture_frequency));
+    glUniform3fv(glGetUniformLocation(p.id, "grain_weights"), 1, glm::value_ptr(s.grain_weights));
+    glUniform3fv(glGetUniformLocation(p.id, "soil_color"), 1, glm::value_ptr(s.soil));
+    glUniform3f(glGetUniformLocation(p.id, "soil_parameters"), s.soil_weight, s.soil_start, s.soil_end);
+}
 struct ShadowMap {
     GLuint fbo{}, texture{};
 };
-static ShadowMap make_shadows() {
+static ShadowMap make_shadows(int shadow_resolution) {
     ShadowMap s{};
     glGenFramebuffers(1, &s.fbo);
     glGenTextures(1, &s.texture);
@@ -299,6 +317,7 @@ struct Road {
     float width;
 };
 struct Renderer {
+    VisualSettings visual{};
     Program program;
     Mesh terrain, actors, overlay;
     ShadowMap shadows;
@@ -336,26 +355,32 @@ static Mesh *get_model(Renderer &r, const char *root, const char *name) {
 static void place(Renderer &r, const char *root, const char *name, float x, float z, float scale,
                   float angle) {
     auto transform =
-        glm::scale(glm::rotate(glm::translate(mat4(1), ground(x, z)), angle, vec3{0, 1, 0}), vec3(scale));
+        glm::scale(glm::rotate(glm::translate(mat4(1), ground(r.visual.terrain, x, z)), angle, vec3{0, 1, 0}),
+                   vec3(scale));
     push(r.props, Prop{get_model(r, root, name), transform});
 }
-static vec3 tint(const Array<Road> &roads, float x, float z) {
-    float variation = .5f + .28f * sinf(x * .77f + z * .31f) + .15f * cosf(z * 2.7f - x * 1.6f);
-    auto color = glm::mix(vec3{.19f, .23f, .16f}, vec3{.32f, .37f, .25f}, variation);
+static vec3 tint(const TerrainSettings &settings, const Array<Road> &roads, float x, float z) {
+    float variation = settings.variation_base +
+                      settings.variation_sine * sinf(x * settings.variation_x + z * settings.variation_z) +
+                      settings.variation_cos * cosf(z * settings.cos_z - x * settings.cos_x);
+    auto color = glm::mix(settings.low, settings.high, variation);
     const vec2 p{x, z};
     float weight = 0;
     for (const auto &r : roads) {
         auto v = r.b - r.a;
         float t = clamp_value(glm::dot(p - r.a, v) / glm::dot(v, v), 0.0f, 1.0f);
         float d = glm::length(p - r.a - t * v);
-        weight = max_value(weight, 1.0f - glm::smoothstep(r.width * .42f, r.width * 1.35f, d));
+        weight = max_value(
+            weight, 1.0f - glm::smoothstep(r.width * settings.path_inner, r.width * settings.path_outer, d));
     }
-    return glm::mix(color, vec3{.32f, .27f, .20f}, weight * .85f);
+    return glm::mix(color, settings.path, weight * settings.path_strength);
 }
-static void terrain_vertex(Vertices &v, const Array<Road> &roads, vec3 p) {
-    auto n = glm::normalize(glm::cross(ground(p.x, p.z + .05f) - ground(p.x, p.z - .05f),
-                                       ground(p.x + .05f, p.z) - ground(p.x - .05f, p.z)));
-    push(v, Vertex{p, tint(roads, p.x, p.z), n});
+static void terrain_vertex(Vertices &v, const TerrainSettings &settings, const Array<Road> &roads, vec3 p) {
+    auto n = glm::normalize(glm::cross(ground(settings, p.x, p.z + settings.normal_delta) -
+                                           ground(settings, p.x, p.z - settings.normal_delta),
+                                       ground(settings, p.x + settings.normal_delta, p.z) -
+                                           ground(settings, p.x - settings.normal_delta, p.z)));
+    push(v, Vertex{p, tint(settings, roads, p.x, p.z), n});
 }
 void destroy_renderer(Renderer *r) {
     if (!r)
@@ -383,18 +408,20 @@ void destroy_renderer(Renderer *r) {
         glDeleteProgram(r->program.id);
     delete r;
 }
-Renderer *create_renderer(const char *root, const char *map, const Grid &g) {
+Renderer *create_renderer(const char *root, const char *map, const Grid &g, const VisualSettings &settings) {
     auto *r = new Renderer{};
+    r->visual = settings;
     Vertices tiles{};
     Array<Road> roads{};
     Array<uint8_t> covered{};
     FILE *f = nullptr;
     try {
         r->program = make_program(root);
+        material_uniforms(r->program, settings);
         init_mesh(r->terrain);
         init_mesh(r->actors);
         init_mesh(r->overlay);
-        r->shadows = make_shadows();
+        r->shadows = make_shadows(settings.shadow_resolution);
         char path[4096];
         path_join(path, sizeof(path), root, "maps", map, ".paths");
         f = open_file(path, "r");
@@ -408,17 +435,18 @@ Renderer *create_renderer(const char *root, const char *map, const Grid &g) {
             fail("invalid paths");
         fclose(f);
         f = nullptr;
-        constexpr float spacing = .5f;
-        for (float z = -14; z < g.height + 14; z += spacing)
-            for (float x = -14; x < g.width + 14; x += spacing) {
-                auto a = ground(x, z), b = ground(x, z + spacing), c = ground(x + spacing, z + spacing),
-                     d = ground(x + spacing, z);
-                terrain_vertex(tiles, roads, a);
-                terrain_vertex(tiles, roads, b);
-                terrain_vertex(tiles, roads, c);
-                terrain_vertex(tiles, roads, a);
-                terrain_vertex(tiles, roads, c);
-                terrain_vertex(tiles, roads, d);
+        const float spacing = settings.terrain.spacing;
+        for (float z = -settings.terrain.border; z < g.height + settings.terrain.border; z += spacing)
+            for (float x = -settings.terrain.border; x < g.width + settings.terrain.border; x += spacing) {
+                auto a = ground(settings.terrain, x, z), b = ground(settings.terrain, x, z + spacing),
+                     c = ground(settings.terrain, x + spacing, z + spacing),
+                     d = ground(settings.terrain, x + spacing, z);
+                terrain_vertex(tiles, settings.terrain, roads, a);
+                terrain_vertex(tiles, settings.terrain, roads, b);
+                terrain_vertex(tiles, settings.terrain, roads, c);
+                terrain_vertex(tiles, settings.terrain, roads, a);
+                terrain_vertex(tiles, settings.terrain, roads, c);
+                terrain_vertex(tiles, settings.terrain, roads, d);
             }
         load_mesh(r->terrain, tiles, GL_STATIC_DRAW);
         release(tiles);
@@ -451,20 +479,29 @@ Renderer *create_renderer(const char *root, const char *map, const Grid &g) {
                 if (!passable(g, {x, z}) && !covered.data[cell_index(g, {x, z})]) {
                     unsigned hash =
                         static_cast<unsigned>(x * 73856093u) ^ static_cast<unsigned>(z * 19349663u);
-                    place(*r, root, hash % 4 == 0 ? "rock_single_C" : "tree_single_B", x + .5f, z + .5f,
-                          .65f + float(hash % 9) * .025f, float(hash % 360) * pi / 180);
+                    place(*r, root,
+                          hash % settings.blocked.variant == 0 ? settings.blocked.a : settings.blocked.b,
+                          x + .5f, z + .5f,
+                          settings.blocked.scale +
+                              float(hash % settings.blocked.steps) * settings.blocked.increment,
+                          float(hash % 360) * pi / 180);
                 }
         release(covered);
-        for (int z = -7; z <= g.height + 7; ++z)
-            for (int x = -7; x <= g.width + 7; ++x) {
-                if (contains_cell(g, {x, z}) || contains_cell(g, {x + 1, z}) ||
-                    contains_cell(g, {x - 1, z}) || contains_cell(g, {x, z + 1}) ||
-                    contains_cell(g, {x, z - 1}))
+        for (int z = -settings.border.border; z <= g.height + settings.border.border; ++z)
+            for (int x = -settings.border.border; x <= g.width + settings.border.border; ++x) {
+                if (contains_cell(g, {x, z}) || contains_cell(g, {x + settings.border.clearance, z}) ||
+                    contains_cell(g, {x - settings.border.clearance, z}) ||
+                    contains_cell(g, {x, z + settings.border.clearance}) ||
+                    contains_cell(g, {x, z - settings.border.clearance}))
                     continue;
                 unsigned hash = static_cast<unsigned>(x) * 73856093u ^ static_cast<unsigned>(z) * 19349663u;
-                if (hash % 5 == 0)
-                    place(*r, root, hash % 3 == 0 ? "tree_single_A" : "tree_single_B", x + .5f, z + .5f,
-                          .75f + float(hash % 13) * .045f, float(hash % 360) * pi / 180);
+                if (hash % settings.border.density == 0)
+                    place(*r, root,
+                          hash % settings.border.variant == 0 ? settings.border.a : settings.border.b,
+                          x + .5f, z + .5f,
+                          settings.border.scale +
+                              float(hash % settings.border.steps) * settings.border.increment,
+                          float(hash % 360) * pi / 180);
             }
         path_join(path, sizeof(path), root, "maps", map, ".units");
         f = open_file(path, "r");
@@ -485,9 +522,11 @@ Renderer *create_renderer(const char *root, const char *map, const Grid &g) {
         fclose(f);
         f = nullptr;
         auto center = vec3{g.width * .5f, 0, g.height * .5f};
-        auto lv = glm::lookAt(center + glm::normalize(vec3{-.65f, .9f, .45f}) * 32.0f, center, vec3{0, 1, 0});
-        float extent = max_value(g.width, g.height) * .85f;
-        r->light = glm::ortho(-extent, extent, -extent, extent, .1f, 70.0f) * lv;
+        auto lv = glm::lookAt(center + glm::normalize(settings.sun) * settings.shadow_distance, center,
+                              vec3{0, 1, 0});
+        float extent = max_value(g.width, g.height) * settings.shadow_extent;
+        r->light =
+            glm::ortho(-extent, extent, -extent, extent, settings.shadow_near, settings.shadow_far) * lv;
     } catch (...) {
         if (f)
             fclose(f);
@@ -509,12 +548,12 @@ static void draw_world(Renderer &r) {
     for (auto &item : r.unit_draws)
         animated(*item.mesh, r.program, item.transform, item.time);
 }
-static void bar(Vertices &v, vec3 p, float y, float fraction, vec3 tint_color) {
-    auto a = p + vec3{-.34f, y, 0}, b = p + vec3{.34f, y + .06f, 0};
-    quad(v, a, {b.x, a.y, a.z}, b, {a.x, b.y, a.z}, {.09f, .09f, .09f});
-    float end = a.x + .68f * fraction;
-    quad(v, a + vec3{0, 0, .002f}, {end, a.y, a.z + .002f}, {end, b.y, a.z + .002f}, {a.x, b.y, a.z + .002f},
-         tint_color);
+static void bar(Vertices &v, const VisualSettings &s, vec3 p, float y, float fraction, vec3 tint_color) {
+    auto a = p + vec3{-s.bar_halfwidth, y, 0}, b = p + vec3{s.bar_halfwidth, y + s.bar_height, 0};
+    quad(v, a, {b.x, a.y, a.z}, b, {a.x, b.y, a.z}, s.bar_back);
+    float end = a.x + 2 * s.bar_halfwidth * fraction;
+    quad(v, a + vec3{0, 0, s.bar_offset}, {end, a.y, a.z + s.bar_offset}, {end, b.y, a.z + s.bar_offset},
+         {a.x, b.y, a.z + s.bar_offset}, tint_color);
 }
 static vec3 ndc(vec2 p, int w, int h) { return {2 * p.x / w - 1, 1 - 2 * p.y / h, 0}; }
 void render(Renderer &r, const Simulation &world, const Camera &camera, Viewport vp,
@@ -534,7 +573,7 @@ void render(Renderer &r, const Simulation &world, const Camera &camera, Viewport
             }
         if (!a)
             fail("missing appearance for owner");
-        auto p = position(u, alpha);
+        auto p = position(r.visual.terrain, u, alpha);
         bool moving = u.previous != u.cell;
         if (u.id >= r.heading.size) {
             resize(r.heading, u.id + 1);
@@ -548,12 +587,13 @@ void render(Renderer &r, const Simulation &world, const Camera &camera, Viewport
             r.heading_set.data[u.id] = 1;
         }
         auto pose = glm::rotate(glm::translate(mat4(1), p), r.heading.data[u.id], vec3{0, 1, 0});
-        push(r.unit_draws, UnitDraw{moving ? a->walk : a->idle, pose, time + u.id * .19f});
+        push(r.unit_draws,
+             UnitDraw{moving ? a->walk : a->idle, pose, time + u.id * r.visual.animation_phase});
     }
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, 0);
     glBindFramebuffer(GL_FRAMEBUFFER, r.shadows.fbo);
-    glViewport(0, 0, shadow_resolution, shadow_resolution);
+    glViewport(0, 0, r.visual.shadow_resolution, r.visual.shadow_resolution);
     glClear(GL_DEPTH_BUFFER_BIT);
     use(r.program, r.light);
     shadow(r.program, r.light, true);
@@ -561,7 +601,7 @@ void render(Renderer &r, const Simulation &world, const Camera &camera, Viewport
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glBindTexture(GL_TEXTURE_2D, r.shadows.texture);
     glViewport(0, 0, pw, ph);
-    glClearColor(.24f, .29f, .31f, 1);
+    glClearColor(r.visual.fog_color.r, r.visual.fog_color.g, r.visual.fog_color.b, 1);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     use(r.program, view);
     shadow(r.program, r.light, false);
@@ -572,17 +612,17 @@ void render(Renderer &r, const Simulation &world, const Camera &camera, Viewport
     for (const auto &u : sim_units(world)) {
         if (!sim_alive(world, u))
             continue;
-        auto p = position(u, alpha);
+        auto p = position(r.visual.terrain, u, alpha);
         if (contains(selection, u.id))
-            ring(r.dynamic, p + vec3{0, .02f, 0}, {.4f, 1.0f, .3f}, .39f, .46f);
-        bar(r.dynamic, p, 1.48f, static_cast<float>(u.combat.health) / max_value(1, sim_rules(world).health),
-            {.22f, .9f, .3f});
-        bar(r.dynamic, p, 1.57f, static_cast<float>(u.combat.mana) / max_value(1, sim_rules(world).mana),
-            {.24f, .55f, 1.0f});
+            ring(r.dynamic, r.visual, p, r.visual.selection);
+        bar(r.dynamic, r.visual, p, r.visual.hp_height,
+            static_cast<float>(u.combat.health) / max_value(1, sim_rules(world).health), r.visual.hp_color);
+        bar(r.dynamic, r.visual, p, r.visual.mana_height,
+            static_cast<float>(u.combat.mana) / max_value(1, sim_rules(world).mana), r.visual.mana_color);
         if (u.combat.shield > 0)
-            ring(r.dynamic, p + vec3{0, .03f, 0}, {.4f, .8f, 1.0f}, .47f, .51f);
+            ring(r.dynamic, r.visual, p, r.visual.shield);
         if (u.combat.burn > 0)
-            ring(r.dynamic, p + vec3{0, .04f, 0}, {1.0f, .45f, .13f}, .51f, .56f);
+            ring(r.dynamic, r.visual, p, r.visual.harm);
     }
     object(r.program, mat4(1), 0, 0);
     load_mesh(r.actors, r.dynamic, GL_STREAM_DRAW);
@@ -591,7 +631,7 @@ void render(Renderer &r, const Simulation &world, const Camera &camera, Viewport
         clear(r.edges);
         vec2 tl{min_value(box.start.x, box.end.x), min_value(box.start.y, box.end.y)},
             br{max_value(box.start.x, box.end.x), max_value(box.start.y, box.end.y)};
-        vec3 c{.4f, 1, .3f};
+        vec3 c = r.visual.selection.color;
         quad(r.edges, ndc(tl, w, h), ndc({br.x, tl.y}, w, h), ndc({br.x, tl.y + 1}, w, h),
              ndc({tl.x, tl.y + 1}, w, h), c);
         quad(r.edges, ndc({tl.x, br.y - 1}, w, h), ndc({br.x, br.y - 1}, w, h), ndc(br, w, h),
