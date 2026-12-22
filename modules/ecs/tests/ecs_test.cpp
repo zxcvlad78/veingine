@@ -260,13 +260,13 @@ static void wide_types() {
         auto *v = static_cast<const uint32_t *>(ecs_get_const(w, e[0], ids[i]));
         check(v && *v == i + 1, "wide migration contents");
     }
-    const EcsComponent duplicate[]{31, 31}, descending[]{62, 31}, unknown[]{type_count}, sparse[]{4095};
+    const EcsComponent duplicate[]{31, 31}, descending[]{62, 31}, unknown[]{type_count};
     auto before = ecs_stats(w);
     check(ecs_spawn(w, {duplicate, 2}, &e[1]) == ECS_INVALID &&
               ecs_reserve(w, {descending, 2}, 1) == ECS_INVALID &&
               ecs_query_begin(w, {unknown, 1}, {}, &q) == ECS_INVALID &&
               ecs_query_begin(w, wide, {ids + 64, 1}, &q) == ECS_INVALID &&
-              ecs_spawn(w, {sparse, 1}, &e[1]) == ECS_INVALID && same_stats(before, ecs_stats(w)),
+              same_stats(before, ecs_stats(w)),
           "invalid signatures atomic");
     auto *rest = static_cast<EcsEntity *>(malloc(size_t(population - 3) * sizeof(EcsEntity)));
     check(rest && ecs_spawn_many(w, {}, population - 3, rest) == ECS_OK, "populate sparse page boundary");

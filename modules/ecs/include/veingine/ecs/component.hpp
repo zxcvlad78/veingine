@@ -10,6 +10,12 @@ struct EcsComponentDesc {
     EcsStorage storage;
 };
 EcsStatus ecs_register(EcsWorld *world, EcsComponentDesc desc, EcsComponent *out);
+// Register an insertion-time dependency before the requiring component has ever
+// been inserted. default_value is copied now (null = zero bytes).
+// Dependencies are transitive; explicit/existing values win; direct requirements
+// beat indirect ones. Duplicate edges and cycles are rejected.
+EcsStatus ecs_require(EcsWorld *world, EcsComponent requiring, EcsComponent required,
+                      const void *default_value = nullptr);
 // Dense capacity and sparse index pages can be reserved independently.
 EcsStatus ecs_reserve_sparse(EcsWorld *world, EcsComponent component, uint32_t capacity);
 EcsStatus ecs_reserve_sparse_range(EcsWorld *world, EcsComponent component, uint32_t first_index,

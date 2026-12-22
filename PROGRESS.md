@@ -302,3 +302,12 @@
 - 10 000 дочерних Node, один CPU, 101 замер после 5 прогревочных: оптимизация сортировки/простых прямоугольников снизила layout p50 3.340→2.783 ms и draw 2.290→1.353 ms. Финальный повтор после дополнительных проверок: layout 2.838/4.185 ms, draw 1.396/2.070 ms (p50/p95); scratch 2 531 744 B, ECS 3 522 436 B, 60 000 вершин/1 команда, объёмы памяти постоянны. Это CPU microbenchmark полного пересчёта/эмиссии, не FPS.
 - Release aggregate CTest 29/29, включая procedural_style/module_boundaries, GPU и оба UI demo; standalone ui_ecs CMake + -Werror, ASan/UBSan/LSan 1/1; standalone example Release GPU 1/1. Сборка -j2, после замера CPU 59°C.
 - Документация `docs/ui_ecs.md`, правила архитектуры и ROADMAP обновлены. Это подход Bevy, а не полная реализация Taffy: wrap, implicit tracks, dirty tracking, focus/advanced text, transforms/z-index пока отсутствуют. Следующий этап по поручению владельца — отдельный editor поверх ECS UI; не возвращать RTS в ядро.
+
+
+## 2026-12-22 — ECS required components
+
+- По запросу владельца аналог Bevy require: `ecs_require(world, A, B, default_bytes)`; копирует default, автоматически вставляет B и замыкание зависимостей при spawn/add A. Работает в обоих видах хранения. Явное/существующее значение важнее; напрямую заданный default важнее косвенного, равная глубина решается порядком ID/регистрации.
+- Граф проверяет цикл итеративно, не ограничен 64 типами: тест цепочки из 4096 компонентов. Дубликат и поздняя регистрация отклоняются. Один перенос archetype row на всё замыкание; sparse storage подготовлено до появления membership. Ошибка capacity/overflow оставляет membership/выходные handles неизменными. При успешном расширении буферов до последующей ошибки прежние borrowed pointers инвалидируются.
+- Lazy workspace только для структурных операций, сброс touched IDs, маленькие сигнатуры merge, большие — линейный scan. Reserve + sparse page reserve: bulk insertion без увеличения tracked allocated bytes. Запросы не обходят граф. Node в ui_ecs автоматически требует ComputedNode/Parent.
+- Проверены: direct vs inherited default и существующие/явные значения, mixed bulk, удаление, stale query, graph cycle, max archetype/overflow failure, deep chain. Общий CTest 30/30, standalone ECS ASan/UBSan/LSan + -Werror 2/2. Dense query 50k p50/p95 0.027/0.027 ms; mixed 5k 0.058/0.061 ms; sparse dense 5k 0.002/0.002 ms (один CPU). После тестов 64°C.
+- README/AGENTS/ROADMAP: цель ECS-first для всего runtime. Required components — первый завершённый этап; scheduler и ECS-адаптеры остальных модулей пока не завершены.

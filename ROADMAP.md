@@ -65,3 +65,12 @@
 - [x] Bevy-inspired retained UI: Node и визуальные компоненты в ECS, typed dimensions, flex/grid, hierarchy/visibility/scroll/capture, draw без аллокаций в кадре; реальный GUI demo и GPU/sanitizer regression. CSS parser исключён.
 - [ ] Дополнить ECS UI при необходимости: flex wrap, implicit grid, dirty layout, keyboard focus/accessibility, shaping. Не приписывать текущей реализации полный Taffy.
 - [ ] Отдельный гибкий editor (не модуль игрового ядра): runtime-neutral scene/project model, generic component/asset descriptors, panels/inspector, 3D viewport & selection, commands/undo/redo, save/load. Использовать UI API; не возвращать сущности или контент RTS в engine.
+
+
+## ECS-first runtime (уточнение владельца)
+
+- [x] Required components: транзитивный граф, archetype/sparse, default bytes, существующее/явное значение важнее, цикл/дубликат/поздняя регистрация отклоняются. Атомарная вставка, bulk, reserve; Node UI использует зависимости.
+- [ ] Система расписаний ECS: fixed/update/render, зависимости, безопасные группы независимых систем, job pool только при выгоде; структурные изменения owner thread, тесты порядка и конфликтов.
+- [ ] ECS scene/transform, 2D и 3D render components и extraction/systems поверх существующих backend API; камеры, visibility, материалы, batching без дублирующего списка игровых объектов.
+- [ ] ECS audio sources/listeners, script components и network replication; жизненный цикл по entity handles. Сетевой транспорт, RPC и Lua VM остаются низкоуровневыми ресурсами, не отдельными scene worlds.
+- [ ] Интеграционный пример полного ECS runtime (движение → render/audio/script/network/UI), тесты удаления/смены компонентов, профилирование и проверка отсутствия дублирующих entity stores.

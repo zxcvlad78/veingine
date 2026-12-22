@@ -119,6 +119,12 @@ ecs::EcsStatus ui_ecs_register(ecs::EcsWorld *world, UiComponents *out) {
         if (s != ecs::ECS_OK)
             return s;
     }
+    auto status = ecs::ecs_require(world, ids.node, ids.computed);
+    if (status != ecs::ECS_OK)
+        return status;
+    status = ecs::ecs_require(world, ids.node, ids.parent);
+    if (status != ecs::ECS_OK)
+        return status;
     *out = ids;
     return ecs::ECS_OK;
 }
@@ -126,9 +132,8 @@ ecs::EcsStatus ui_node_spawn(ecs::EcsWorld *world, const UiComponents &ids, cons
                              ecs::EcsEntity *out) {
     if (!out)
         return ecs::ECS_INVALID;
-    ecs::EcsComponent types[] = {ids.node, ids.computed, ids.parent};
     ecs::EcsEntity e{};
-    auto s = ecs::ecs_spawn(world, {types, 3}, &e);
+    auto s = ecs::ecs_spawn(world, {&ids.node, 1}, &e);
     if (s != ecs::ECS_OK)
         return s;
     if ((s = ecs::ecs_set(world, e, ids.node, &node)) != ecs::ECS_OK ||

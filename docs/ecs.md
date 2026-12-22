@@ -21,7 +21,7 @@ component types.
   archetype/sparse storage choice. Zero-sized tags require alignment 1.
   Components are trivially copyable POD; no constructors/destructors are run.
   Strides are size rounded up to alignment. Data starts zeroed on spawn/add
-  unless caller supplies initial bytes. Input and output buffers must be owned
+  unless caller supplies initial bytes or a required-component default. Input and output buffers must be owned
   by the caller, not borrowed from ECS storage during structural mutation.
 - Archetype tables are dense SoA arrays of entities and per-component
   columns. Each table stores only its actual component IDs and column pointers;
@@ -33,15 +33,13 @@ component types.
 - Each sparse component has its own dense entity array, aligned dense value
   array and sparse entity-index-to-row map. The map uses lazy 4 KiB index pages
   (the last page is sized to the remaining indices); unused types allocate no
-  map directory or pages. Adding/removing it does not migrate the entity's
-  table. Swap-remove repairs the sparse map. Despawn visits only currently
+  map directory or pages. Adding/removing it does not migrate the entity's table unless insertion also requires archetype components. Swap-remove repairs the sparse map. Despawn visits only currently
   populated sparse pools; sparse membership validates generation directly in
   the dense pool. Tags have no value
   allocation; `ecs_has` still reports membership.
 - Archetype signatures and allocated capacity are retained when empty;
   reserve before hot loops. Table growth allocates complete replacement
-  storage before publication. Failed reserve, spawn or migration leaves the
-  previous world, data and query versions intact. Adding/removing table
+  storage before publication. Failed operations never publish partial entities or component membership. A multi-storage preflight may retain successfully prepared capacity and invalidate borrowed columns/query versions even if a later allocation fails. Adding/removing table
   components can fail if it would create another archetype beyond the cap.
   Dense reserves and sparse index-page reserves are independent:
   `ecs_reserve_sparse` reserves dense rows; `ecs_reserve_sparse_range` commits
@@ -51,6 +49,39 @@ component types.
   sparse pool has a directory of one pointer per 1024 possible entities and
   4 bytes per touched index (not per configured entity). `ecs_stats` reports
   requested allocations, excluding allocator overhead and caller buffers.
+
+## Required components
+
+Inspired by [Bevy required components](https://docs.rs/bevy/latest/bevy/prelude/trait.Component.html).
+Register dependencies with `ecs_require(world, requiring, required, default_bytes)`
+during module initialization, before the requiring component has ever been
+inserted (including indirectly). The optional default bytes are copied at
+registration; null means zero and tags have no bytes. For example:
+
+```cpp
+Transform transform_default{ /* actual caller-defined data */ };
+EcsStatus status = ecs_require(world, mesh_renderer, transform_id, &transform_default);
+// Adding mesh_renderer adds Transform too if absent; existing Transform survives.
+```
+
+IDs are ordinary component IDs. Both archetype and sparse dependencies work,
+including transitive dependencies across either storage. Explicitly requested
+components and existing values win. Defaults for missing components use
+shortest dependency path first; equal-depth ties use ascending root IDs and
+edge registration order. Duplicate direct edges return ECS_EXISTS, cycles
+(including self edges) return ECS_INVALID, and late registration returns
+ECS_LIMIT. No recursion. This is insertion-time behavior: removing a requester
+does not remove dependencies, and explicitly removing a dependency is legal.
+No arbitrary constructor callbacks or destructor ownership are implied.
+
+All missing components are prepared before publication; one final archetype
+migration (not one per dependency), sparse membership committed after preflight.
+Bulk spawn supports mixed explicit IDs and their dependency closure; reserve
+prepares final archetype and dense sparse pools, while index pages can be
+pre-reserved via ecs_reserve_sparse_range. A reusable lazily allocated
+workspace tracks only touched IDs between traversals; simple existing
+archetype-only spawn/add retains its original path. No dependency checks in
+query iteration. Dependency metadata and copied values count in ecs_stats.
 
 ## API and queries
 

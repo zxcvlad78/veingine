@@ -4,7 +4,7 @@
 
 ## Components and example
 
-Register once in the application-owned ECS world (allow 16 component registrations); IDs belong to that world. The convenience function spawns Node, ComputedNode and Parent; all optional components can be added with the normal ECS API.
+Register once in the application-owned ECS world (allow 16 component registrations); IDs belong to that world. Node declares ComputedNode and Parent through ecs_require. Spawning or adding Node automatically inserts both if absent. The convenience function sets authored Node/Parent values; all optional components can be added with the normal ECS API.
 
 ```cpp
 #include <veingine/ui_ecs/tree.hpp>

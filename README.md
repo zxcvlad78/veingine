@@ -2,6 +2,10 @@
 
 Standalone procedural C++20 game-engine library. No game-specific IDs, assets, STL containers or object hierarchy.
 
+## ECS-first architecture
+
+The engine runtime uses one ECS world for scene/component data. Low-level device and transport services remain explicit resources; runtime integration milestones are tracked in ROADMAP.md. ECS supports transitive [required components](docs/ecs.md#required-components), used by retained UI.
+
 ## Modules
 
 Each directory in `modules/` is an independently configurable CMake project with its own public headers, implementation and tests. The aggregate target `veingine::veingine` only composes modules. Each C++ API uses its own `veingine::<module>` namespace and responsibility-specific headers under `veingine/<module>/`. There is no flat namespace or monolithic public header; include only what the caller needs. For example:

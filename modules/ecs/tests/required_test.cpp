@@ -1,0 +1,125 @@
+#include "veingine/ecs/component.hpp"
+#include "veingine/ecs/entity.hpp"
+#include "veingine/ecs/query.hpp"
+#include "veingine/ecs/world.hpp"
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+#include <string.h>
+
+using namespace veingine::ecs;
+static void check(bool valid, const char *label) {
+    if (!valid) {
+        fprintf(stderr, "Required ECS: %s\n", label);
+        exit(1);
+    }
+}
+static EcsComponent reg(EcsWorld *w, EcsStorage storage, bool tag = false) {
+    EcsComponent id{};
+    check(ecs_register(w, {tag ? 0u : sizeof(int), tag ? 1u : alignof(int), storage}, &id) == ECS_OK,
+          "register");
+    return id;
+}
+static int read(EcsWorld *w, EcsEntity e, EcsComponent c) {
+    auto *v = static_cast<const int *>(ecs_get_const(w, e, c));
+    check(v, "missing value");
+    return *v;
+}
+static void graph() {
+    auto *w = ecs_create({32, 4096, 8});
+    check(w, "world");
+    auto a = reg(w, ECS_ARCHETYPE), b = reg(w, ECS_SPARSE), c = reg(w, ECS_ARCHETYPE),
+         d = reg(w, ECS_SPARSE), tag = reg(w, ECS_ARCHETYPE, true), extra = reg(w, ECS_SPARSE);
+    int ten = 10, twenty = 20, thirty = 30;
+    check(ecs_require(w, a, b, &ten) == ECS_OK && ecs_require(w, b, c, &twenty) == ECS_OK &&
+              ecs_require(w, a, c, &thirty) == ECS_OK && ecs_require(w, c, d, &ten) == ECS_OK &&
+              ecs_require(w, d, tag) == ECS_OK, "transitive graph");
+    check(ecs_require(w, a, b) == ECS_EXISTS && ecs_require(w, tag, a) == ECS_INVALID &&
+              ecs_require(w, d, d) == ECS_INVALID, "duplicate and cycles");
+    thirty = -1; // copied registration bytes, not borrowed
+    EcsEntity existing{};
+    check(ecs_spawn(w, {}, &existing) == ECS_OK && ecs_add(w, existing, c, &twenty) == ECS_OK,
+          "prepare existing dependencies");
+    const auto tables = ecs_stats(w).archetypes;
+    EcsQuery q{};
+    check(ecs_query_begin(w, {}, {}, &q) == ECS_OK &&
+              ecs_add(w, existing, a, &ten) == ECS_OK, "add entire closure");
+    EcsBatch batch{};
+    check(ecs_query_next(&q, &batch) == ECS_STALE, "query invalidated");
+    check(ecs_stats(w).archetypes == tables + 1, "single final archetype migration");
+    check(read(w, existing, a) == 10 && read(w, existing, b) == 10 && read(w, existing, c) == 20 &&
+              read(w, existing, d) == 10 && ecs_has(w, existing, tag), "existing data wins");
+    check(ecs_require(w, a, extra) == ECS_LIMIT && ecs_require(w, c, extra) == ECS_LIMIT,
+          "late registration rejected for explicit and required types");
+    // Reserve all sparse data and pages; then populate a mixed bundle without growing.
+    const EcsComponent roots[]{a, extra};
+    check(ecs_reserve(w, {roots, 2}, 12) == ECS_OK &&
+              ecs_reserve_sparse_range(w, b, 0, 32) == ECS_OK &&
+              ecs_reserve_sparse_range(w, d, 0, 32) == ECS_OK &&
+              ecs_reserve_sparse_range(w, extra, 0, 32) == ECS_OK, "reserve closure");
+    auto bytes = ecs_stats(w).allocated_bytes;
+    EcsEntity entities[8]{};
+    check(ecs_spawn_many(w, {roots, 2}, 8, entities) == ECS_OK, "mixed bulk spawn");
+    check(ecs_stats(w).allocated_bytes == bytes, "reserved closure allocation-free");
+    for (auto e : entities)
+        check(read(w, e, a) == 0 && read(w, e, b) == 10 && read(w, e, c) == 30 &&
+                  read(w, e, d) == 10 && read(w, e, extra) == 0 && ecs_has(w, e, tag),
+              "direct default wins, transitive sparse/tag and explicit zero");
+    EcsComponent explicit_roots[]{a, c};
+    EcsEntity e{};
+    check(ecs_spawn(w, {explicit_roots, 2}, &e) == ECS_OK && read(w, e, c) == 0,
+          "explicit root wins over defaults");
+    check(ecs_remove(w, e, a) == ECS_OK && ecs_has(w, e, c) && ecs_has(w, e, b),
+          "removing requester does not remove existing dependencies");
+    check(ecs_despawn(w, e) == ECS_OK && !ecs_has(w, e, b), "despawn sparse dependencies");
+    ecs_destroy(w);
+}
+static void failures() {
+    auto *w = ecs_create({4, 8, 1}); // empty archetype only
+    auto a = reg(w, ECS_SPARSE), b = reg(w, ECS_ARCHETYPE);
+    check(ecs_require(w, a, b) == ECS_OK, "failure graph");
+    EcsEntity e{};
+    check(ecs_spawn(w, {}, &e) == ECS_OK, "empty spawn");
+    EcsQuery q{};
+    check(ecs_query_begin(w, {}, {}, &q) == ECS_OK && ecs_add(w, e, a, nullptr) == ECS_LIMIT &&
+              !ecs_has(w, e, a) && !ecs_has(w, e, b), "failed add publishes no dependency");
+    EcsBatch batch{};
+    check(ecs_query_next(&q, &batch) == ECS_STALE, "failed preflight invalidates changed capacity");
+    EcsEntity out[2]{{77, 88}, {99, 100}};
+    check(ecs_spawn_many(w, {&a, 1}, 2, out) == ECS_LIMIT && ecs_stats(w).entities == 1 &&
+              out[0].index == 77 && out[1].generation == 100, "failed bulk publishes no handles");
+    ecs_destroy(w);
+
+    w = ecs_create({8, 8, 8});
+    a = reg(w, ECS_ARCHETYPE);
+    b = reg(w, ECS_SPARSE);
+    EcsComponent huge{};
+    check(ecs_register(w, {SIZE_MAX / 2 + 1, 1, ECS_SPARSE}, &huge) == ECS_OK &&
+              ecs_require(w, a, b) == ECS_OK && ecs_require(w, a, huge) == ECS_OK, "overflow graph");
+    check(ecs_spawn_many(w, {&a, 1}, 2, out) == ECS_MEMORY && ecs_stats(w).entities == 0,
+          "overflow sparse reserve no partial entities");
+    ecs_destroy(w);
+}
+static void wide() {
+    constexpr uint32_t n = 4096;
+    auto *w = ecs_create({2, n, 4});
+    check(w, "wide world");
+    EcsComponent last{};
+    for (uint32_t i = 0; i < n; ++i)
+        last = reg(w, ECS_ARCHETYPE, true);
+    for (uint32_t i = 0; i + 1 < n; ++i)
+        check(ecs_require(w, i, i + 1) == ECS_OK, "deep chain");
+    check(ecs_require(w, last, 0) == ECS_INVALID, "deep cycle");
+    EcsComponent root = 0;
+    EcsEntity e{};
+    check(ecs_spawn(w, {&root, 1}, &e) == ECS_OK && ecs_stats(w).archetypes == 2, "deep one table");
+    for (uint32_t i = 0; i < n; ++i)
+        check(ecs_has(w, e, i), "deep membership");
+    ecs_destroy(w);
+}
+int main() {
+    graph();
+    failures();
+    wide();
+    puts("Required components: mixed storage, precedence, cycles, deep dependency graph and atomic failures passed");
+}

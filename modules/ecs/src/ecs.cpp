@@ -33,10 +33,17 @@ struct Pool {
     size_t index_bytes;
     void *values;
 };
+struct Requirement {
+    EcsComponent type;
+    const void *value; // owned copy for a direct edge, borrowed for traversal
+};
 struct Component {
     EcsComponentDesc desc;
     size_t stride;
     Pool sparse;
+    Requirement *requirements;
+    uint32_t requirement_count;
+    bool used;
 };
 struct EcsWorld {
     EcsConfig config;
@@ -49,6 +56,9 @@ struct EcsWorld {
     uint32_t *table_hash; // Table ID + 1; zero means absent.
     size_t hash_capacity;
     Component *components;
+    Requirement *require_queue;
+    uint32_t *require_marks;
+    uint32_t require_capacity, require_count;
 };
 
 static bool multiply(size_t a, size_t b, size_t *out) {
@@ -141,13 +151,12 @@ static uint32_t grow(uint32_t current, uint32_t need, uint32_t limit) {
         capacity = capacity > limit / 2 ? limit : capacity * 2;
     return capacity;
 }
-static bool valid_types(const EcsWorld *w, EcsTypes types, bool table_only = false) {
+static bool valid_types(const EcsWorld *w, EcsTypes types) {
     if (types.count > w->component_count || (types.count && !types.ids))
         return false;
     for (uint32_t i = 0; i < types.count; ++i) {
         auto id = types.ids[i];
-        if (id >= w->component_count || (i && types.ids[i - 1] >= id) ||
-            (table_only && w->components[id].desc.storage != ECS_ARCHETYPE))
+        if (id >= w->component_count || (i && types.ids[i - 1] >= id))
             return false;
     }
     return true;
@@ -211,7 +220,11 @@ void ecs_destroy(EcsWorld *w) {
     for (uint32_t i = 0; i < w->table_count; ++i)
         release_table(w->tables[i]);
     for (uint32_t i = 0; i < w->component_count; ++i) {
-        auto &pool = w->components[i].sparse;
+        auto &component = w->components[i];
+        for (uint32_t j = 0; j < component.requirement_count; ++j)
+            free(const_cast<void *>(component.requirements[j].value));
+        free(component.requirements);
+        auto &pool = component.sparse;
         if (pool.pages) {
             for (size_t i = 0; i < page_count(w); ++i)
                 free(pool.pages[i]);
@@ -220,6 +233,8 @@ void ecs_destroy(EcsWorld *w) {
         free(pool.values);
         free(pool.dense.entities);
     }
+    free(w->require_queue);
+    free(w->require_marks);
     free(w->scratch);
     free(w->active_sparse);
     free(w->components);
@@ -268,6 +283,136 @@ EcsStatus ecs_register(EcsWorld *w, EcsComponentDesc desc, EcsComponent *out) {
     *out = id;
     ++w->version;
     return ECS_OK;
+}
+
+// Cold structural path: one reusable BFS workspace, only allocated when needed.
+static bool require_workspace(EcsWorld *w) {
+    if (w->require_capacity >= w->component_count)
+        return true;
+    const auto cap = w->component_capacity;
+    auto *queue = static_cast<Requirement *>(array_allocate(cap, sizeof(Requirement), false));
+    auto *marks = static_cast<uint32_t *>(array_allocate(cap, sizeof(uint32_t), true));
+    if (!queue || !marks) {
+        free(queue);
+        free(marks);
+        return false;
+    }
+    free(w->require_queue);
+    free(w->require_marks);
+    w->require_queue = queue;
+    w->require_marks = marks;
+    w->require_capacity = cap;
+    w->require_count = 0;
+    return true;
+}
+static bool expands(const EcsWorld *w, EcsTypes types) {
+    for (uint32_t i = 0; i < types.count; ++i) {
+        const auto &c = w->components[types.ids[i]];
+        if (c.requirement_count || c.desc.storage == ECS_SPARSE)
+            return true;
+    }
+    return false;
+}
+static bool collect_requirements(EcsWorld *w, EcsTypes roots, const void *single_initial, uint32_t *count) {
+    if (!require_workspace(w))
+        return false;
+    for (uint32_t i = 0; i < w->require_count; ++i)
+        w->require_marks[w->require_queue[i].type] = 0;
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < roots.count; ++i) {
+        const auto id = roots.ids[i];
+        w->require_queue[n++] = {id, roots.count == 1 ? single_initial : nullptr};
+        w->require_marks[id] = n;
+    }
+    // Multi-source BFS: explicit roots first, then shortest dependency path.
+    // Equal-depth ties use root ID and registration order.
+    for (uint32_t i = 0; i < n; ++i) {
+        const auto &c = w->components[w->require_queue[i].type];
+        for (uint32_t j = 0; j < c.requirement_count; ++j) {
+            const auto edge = c.requirements[j];
+            if (!w->require_marks[edge.type]) {
+                w->require_queue[n++] = edge;
+                w->require_marks[edge.type] = n;
+            }
+        }
+    }
+    w->require_count = n;
+    *count = n;
+    return true;
+}
+EcsStatus ecs_require(EcsWorld *w, EcsComponent requiring, EcsComponent required, const void *value) {
+    if (!w || requiring >= w->component_count || required >= w->component_count || requiring == required)
+        return ECS_INVALID;
+    auto &source = w->components[requiring];
+    if (source.used || !mutable_world(w))
+        return ECS_LIMIT;
+    for (uint32_t i = 0; i < source.requirement_count; ++i)
+        if (source.requirements[i].type == required)
+            return ECS_EXISTS;
+    uint32_t count{};
+    if (!collect_requirements(w, {&required, 1}, nullptr, &count))
+        return ECS_MEMORY;
+    if (w->require_marks[requiring])
+        return ECS_INVALID;
+    const size_t size = w->components[required].desc.size;
+    void *copy = nullptr;
+    if (size && value) {
+        copy = malloc(size);
+        if (!copy)
+            return ECS_MEMORY;
+        memcpy(copy, value, size);
+    }
+    const size_t n = size_t(source.requirement_count) + 1;
+    auto *edges = static_cast<Requirement *>(array_allocate(n, sizeof(Requirement), false));
+    if (!edges) {
+        free(copy);
+        return ECS_MEMORY;
+    }
+    if (source.requirement_count)
+        memcpy(edges, source.requirements, source.requirement_count * sizeof(Requirement));
+    edges[n - 1] = {required, copy};
+    free(source.requirements);
+    source.requirements = edges;
+    ++source.requirement_count;
+    ++w->version;
+    return ECS_OK;
+}
+static EcsTypes required_table(EcsWorld *w, const Table *existing = nullptr) {
+    uint32_t n = existing ? existing->count : 0;
+    // Small closure: merge only touched IDs. For wide bundles, a linear scan
+    // of the registry avoids quadratic insertion moves.
+    if (uint64_t(w->require_count) * (uint64_t(n) + w->require_count) < w->component_count) {
+        if (n)
+            memcpy(w->scratch, existing->ids, size_t(n) * sizeof(EcsComponent));
+        for (uint32_t i = 0; i < w->require_count; ++i) {
+            EcsComponent id = w->require_queue[i].type;
+            if (w->components[id].desc.storage != ECS_ARCHETYPE)
+                continue;
+            uint32_t j = 0;
+            while (j < n && w->scratch[j] < id)
+                ++j;
+            if (j < n && w->scratch[j] == id)
+                continue;
+            memmove(w->scratch + j + 1, w->scratch + j, size_t(n - j) * sizeof(EcsComponent));
+            w->scratch[j] = id;
+            ++n;
+        }
+    } else {
+        n = 0;
+        uint32_t j = 0;
+        for (uint32_t i = 0; i < w->component_count; ++i) {
+            bool present = existing && j < existing->count && existing->ids[j] == i;
+            if (present)
+                ++j;
+            if (present || (w->require_marks[i] && w->components[i].desc.storage == ECS_ARCHETYPE))
+                w->scratch[n++] = i;
+        }
+    }
+    return {w->scratch, n};
+}
+static const void *required_value(const EcsWorld *w, EcsComponent id) {
+    const auto mark = w->require_marks[id];
+    return mark ? w->require_queue[mark - 1].value : nullptr;
 }
 
 static EcsStatus resize_table(EcsWorld *w, Table &t, uint32_t capacity) {
@@ -383,15 +528,78 @@ static EcsStatus resize_pool(Component &c, uint32_t capacity) {
     return ECS_OK;
 }
 
+// Prepare sparse storage without publishing membership. Any successful capacity
+// change invalidates borrowed columns even if a later preflight operation fails.
+static EcsStatus prepare_sparse(EcsWorld *w, EcsComponent type, uint32_t capacity,
+                                EcsEntity entity, uint32_t spawn_count, bool &changed) {
+    auto &c = w->components[type];
+    auto &p = c.sparse;
+    if (capacity > p.dense.capacity) {
+        auto status = resize_pool(c, grow(p.dense.capacity, capacity, w->config.max_entities));
+        if (status != ECS_OK)
+            return status;
+        changed = true;
+    }
+    if (!entity.generation && !spawn_count)
+        return ECS_OK; // reserve only dense storage
+    if (!p.pages) {
+        p.pages = static_cast<uint32_t **>(array_allocate(page_count(w), sizeof(uint32_t *), true));
+        if (!p.pages)
+            return ECS_MEMORY;
+        changed = true;
+    }
+    uint32_t id = entity.generation ? entity.index : w->free_head;
+    const uint32_t count = entity.generation ? 1 : spawn_count;
+    for (uint32_t i = 0; i < count; ++i) {
+        size_t page = id / page_rows;
+        if (!p.pages[page]) {
+            size_t remaining = size_t(w->config.max_entities) - page * page_rows;
+            size_t rows = remaining < page_rows ? remaining : page_rows;
+            p.pages[page] = static_cast<uint32_t *>(array_allocate(rows, sizeof(uint32_t), true));
+            if (!p.pages[page])
+                return ECS_MEMORY;
+            p.index_bytes += rows * sizeof(uint32_t);
+            changed = true;
+        }
+        if (!entity.generation)
+            id = w->locations[id].row;
+    }
+    return ECS_OK;
+}
+static void insert_prepared_sparse(EcsWorld *w, EcsComponent type, EcsEntity e, const void *value) {
+    auto &c = w->components[type];
+    auto &p = c.sparse;
+    if (!p.dense.count) {
+        p.active_slot = w->active_count;
+        w->active_sparse[w->active_count++] = type;
+    }
+    uint32_t row = p.dense.count++;
+    p.dense.entities[row] = e;
+    index_ref(p, e.index) = row + 1;
+    initialize_row(p.values, c, row, value);
+    c.used = true;
+}
 EcsStatus ecs_reserve(EcsWorld *w, EcsTypes types, uint32_t capacity) {
-    if (!w || !valid_types(w, types, true))
+    if (!w || !valid_types(w, types))
         return ECS_INVALID;
     if (!mutable_world(w) || capacity > w->config.max_entities)
         return ECS_LIMIT;
     bool changed{};
-    uint32_t index{};
-    EcsStatus status = ensure_table(w, types, 0, capacity, &index, &changed);
-    if (status == ECS_OK && changed)
+    uint32_t index{}, n{};
+    EcsStatus status = ECS_OK;
+    if (expands(w, types)) {
+        if (!collect_requirements(w, types, nullptr, &n))
+            return ECS_MEMORY;
+        types = required_table(w);
+        for (uint32_t i = 0; i < n && status == ECS_OK; ++i) {
+            const auto id = w->require_queue[i].type;
+            if (w->components[id].desc.storage == ECS_SPARSE)
+                status = prepare_sparse(w, id, capacity, {}, 0, changed);
+        }
+    }
+    if (status == ECS_OK)
+        status = ensure_table(w, types, 0, capacity, &index, &changed);
+    if (changed)
         ++w->version;
     return status;
 }
@@ -539,17 +747,33 @@ EcsStatus ecs_set(EcsWorld *w, EcsEntity e, EcsComponent component, const void *
 }
 
 EcsStatus ecs_spawn_many(EcsWorld *w, EcsTypes types, uint32_t count, EcsEntity *out) {
-    if (!w || !valid_types(w, types, true) || (count && !out))
+    if (!w || !valid_types(w, types) || (count && !out))
         return ECS_INVALID;
     if (!count)
         return ECS_OK;
     if (!mutable_world(w) || count > w->free_count)
         return ECS_LIMIT;
-    uint32_t index{};
+    uint32_t index{}, n{};
     bool changed{};
-    EcsStatus status = ensure_table(w, types, count, 0, &index, &changed);
-    if (status != ECS_OK)
+    EcsStatus status = ECS_OK;
+    if (expands(w, types)) {
+        if (!collect_requirements(w, types, nullptr, &n))
+            return ECS_MEMORY;
+        types = required_table(w);
+        for (uint32_t i = 0; i < n && status == ECS_OK; ++i) {
+            const auto id = w->require_queue[i].type;
+            const auto &c = w->components[id];
+            if (c.desc.storage == ECS_SPARSE)
+                status = prepare_sparse(w, id, c.sparse.dense.count + count, {}, count, changed);
+        }
+    }
+    if (status == ECS_OK)
+        status = ensure_table(w, types, count, 0, &index, &changed);
+    if (status != ECS_OK) {
+        if (changed)
+            ++w->version;
         return status;
+    }
     auto &table = w->tables[index];
     for (uint32_t i = 0; i < count; ++i) {
         uint32_t id = w->free_head;
@@ -560,13 +784,24 @@ EcsStatus ecs_spawn_many(EcsWorld *w, EcsTypes types, uint32_t count, EcsEntity 
         table.dense.entities[row] = e;
         l.table = index;
         l.row = row;
-        // Zero bulk columns below, one contiguous write per component.
         out[i] = e;
     }
     for (uint32_t i = 0; i < table.count; ++i) {
-        const size_t stride = w->components[table.ids[i]].stride;
-        if (stride)
-            memset(at(table.columns[i], stride, table.dense.count - count), 0, stride * count);
+        auto id = table.ids[i];
+        auto &c = w->components[id];
+        c.used = true;
+        const void *value = n ? required_value(w, id) : nullptr;
+        if (c.stride && value) {
+            for (uint32_t row = table.dense.count - count; row < table.dense.count; ++row)
+                initialize_row(table.columns[i], c, row, value);
+        } else if (c.stride)
+            memset(at(table.columns[i], c.stride, table.dense.count - count), 0, c.stride * count);
+    }
+    for (uint32_t i = 0; i < n; ++i) {
+        const auto edge = w->require_queue[i];
+        if (w->components[edge.type].desc.storage == ECS_SPARSE)
+            for (uint32_t j = 0; j < count; ++j)
+                insert_prepared_sparse(w, edge.type, out[j], edge.value);
     }
     w->live += count;
     w->free_count -= count;
@@ -673,6 +908,56 @@ static EcsStatus migrate(EcsWorld *w, EcsEntity e, EcsComponent type, bool addin
     return ECS_OK;
 }
 
+// Insert the complete closure in one table migration, after reserving every
+// missing sparse pool/page. Existing component bytes are never overwritten.
+static EcsStatus add_required(EcsWorld *w, EcsEntity e, EcsComponent type, const void *initial) {
+    uint32_t n{};
+    if (!collect_requirements(w, {&type, 1}, initial, &n))
+        return ECS_MEMORY;
+    auto &l = w->locations[e.index];
+    auto &source = w->tables[l.table];
+    EcsTypes types = required_table(w, &source);
+    bool changed{};
+    EcsStatus status = ECS_OK;
+    for (uint32_t i = 0; i < n && status == ECS_OK; ++i) {
+        auto id = w->require_queue[i].type;
+        auto &c = w->components[id];
+        if (c.desc.storage == ECS_SPARSE && !ecs_has(w, e, id))
+            status = prepare_sparse(w, id, c.sparse.dense.count + 1, e, 0, changed);
+    }
+    uint32_t dest_index = l.table;
+    if (status == ECS_OK && types.count != source.count)
+        status = ensure_table(w, types, 1, 0, &dest_index, &changed);
+    if (status != ECS_OK) {
+        if (changed)
+            ++w->version;
+        return status;
+    }
+    if (dest_index != l.table) {
+        auto &dest = w->tables[dest_index];
+        const uint32_t row = dest.dense.count++;
+        dest.dense.entities[row] = e;
+        for (uint32_t i = 0, j = 0; i < dest.count; ++i) {
+            const auto id = dest.ids[i];
+            auto &c = w->components[id];
+            if (j < source.count && source.ids[j] == id)
+                copy_row(dest.columns[i], row, source.columns[j++], l.row, c.stride);
+            else
+                initialize_row(dest.columns[i], c, row, required_value(w, id));
+            c.used = true;
+        }
+        erase_table_row(w, source, l.row);
+        l.table = dest_index;
+        l.row = row;
+    }
+    for (uint32_t i = 0; i < n; ++i) {
+        const auto edge = w->require_queue[i];
+        if (w->components[edge.type].desc.storage == ECS_SPARSE && !ecs_has(w, e, edge.type))
+            insert_prepared_sparse(w, edge.type, e, edge.value);
+    }
+    ++w->version;
+    return ECS_OK;
+}
 EcsStatus ecs_add(EcsWorld *w, EcsEntity e, EcsComponent component, const void *initial) {
     if (!ecs_alive(w, e) || component >= w->component_count)
         return ECS_INVALID;
@@ -681,49 +966,21 @@ EcsStatus ecs_add(EcsWorld *w, EcsEntity e, EcsComponent component, const void *
     if (!mutable_world(w))
         return ECS_LIMIT;
     auto &c = w->components[component];
-    if (c.desc.storage == ECS_ARCHETYPE)
-        return migrate(w, e, component, true, initial);
-    auto &p = c.sparse;
-    const size_t page_id = e.index / page_rows;
-    auto **directory = p.pages;
-    if (!directory)
-        directory = static_cast<uint32_t **>(array_allocate(page_count(w), sizeof(uint32_t *), true));
-    if (!directory)
-        return ECS_MEMORY;
-    auto *page = directory[page_id];
-    const size_t remaining = size_t(w->config.max_entities) - page_id * page_rows;
-    const size_t rows = remaining < page_rows ? remaining : page_rows;
-    if (!page)
-        page = static_cast<uint32_t *>(array_allocate(rows, sizeof(uint32_t), true));
-    if (!page) {
-        if (!p.pages)
-            free(directory);
-        return ECS_MEMORY;
+    if (c.requirement_count)
+        return add_required(w, e, component, initial);
+    if (c.desc.storage == ECS_ARCHETYPE) {
+        auto status = migrate(w, e, component, true, initial);
+        if (status == ECS_OK)
+            c.used = true;
+        return status;
     }
-    if (p.dense.count == p.dense.capacity) {
-        auto status = resize_pool(c, grow(p.dense.capacity, p.dense.count + 1, w->config.max_entities));
-        if (status != ECS_OK) {
-            if (!directory[page_id])
-                free(page);
-            if (!p.pages)
-                free(directory);
-            return status;
-        }
-    }
-    if (!directory[page_id])
-        p.index_bytes += rows * sizeof(uint32_t);
-    directory[page_id] = page;
-    p.pages = directory;
-    if (!p.dense.count) {
-        p.active_slot = w->active_count;
-        w->active_sparse[w->active_count++] = component;
-    }
-    uint32_t row = p.dense.count++;
-    p.dense.entities[row] = e;
-    index_ref(p, e.index) = row + 1;
-    initialize_row(p.values, c, row, initial);
-    ++w->version;
-    return ECS_OK;
+    bool changed{};
+    auto status = prepare_sparse(w, component, c.sparse.dense.count + 1, e, 0, changed);
+    if (status == ECS_OK)
+        insert_prepared_sparse(w, component, e, initial);
+    if (changed || status == ECS_OK)
+        ++w->version;
+    return status;
 }
 EcsStatus ecs_remove(EcsWorld *w, EcsEntity e, EcsComponent component) {
     if (!ecs_alive(w, e) || component >= w->component_count)
@@ -927,6 +1184,7 @@ EcsStats ecs_stats(const EcsWorld *w) {
     add_bytes(stats.allocated_bytes, w->config.max_archetypes, sizeof(Table));
     add_bytes(stats.allocated_bytes, w->hash_capacity, sizeof(uint32_t));
     add_bytes(stats.allocated_bytes, w->component_capacity, sizeof(Component) + 2 * sizeof(EcsComponent));
+    add_bytes(stats.allocated_bytes, w->require_capacity, sizeof(Requirement) + sizeof(uint32_t));
     for (uint32_t i = 0; i < w->table_count; ++i) {
         const auto &t = w->tables[i];
         add_bytes(stats.allocated_bytes, t.count, sizeof(EcsComponent) + (t.columns ? sizeof(void *) : 0));
@@ -936,6 +1194,10 @@ EcsStats ecs_stats(const EcsWorld *w) {
     }
     for (uint32_t i = 0; i < w->component_count; ++i) {
         const auto &c = w->components[i];
+        add_bytes(stats.allocated_bytes, c.requirement_count, sizeof(Requirement));
+        for (uint32_t j = 0; j < c.requirement_count; ++j)
+            if (c.requirements[j].value)
+                add_bytes(stats.allocated_bytes, w->components[c.requirements[j].type].desc.size, 1);
         if (c.desc.storage != ECS_SPARSE)
             continue;
         if (c.sparse.pages)
