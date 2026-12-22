@@ -451,3 +451,5 @@
 - Final aggregate Release with configured optional font source equivalence fixture: **69/69** tests, CTest 5.72s, sampled peak 58°C.
 
 - Новый точный арт-стандарт Veinbash: `examples/veinbash/GRAPHICS_STYLE.md` (Semi-Stylized Hand-Painted PBR, читаемость 30–70м, Warcraft III Reforged/WoW/Dota2 + Kenshi + Total War Warhammer III; faction data, modular equipment/injuries/prosthetics, day/night). Задачи общего render pipeline и проверки кадров добавлены в игровой ROADMAP, код пока не изменён.
+
+- Veinbash `a8d15c6`: материальное строительство, физические перевозки, рецепты лесопилки и плавильни. Headless -Werror 54/54, scoped ASan/UBSan/LSan 6/6; независимый Cloud standalone -Werror 15/15 и реальный OpenGL производственный smoke PASS. Подробные проверки в `examples/veinbash/PROGRESS.md`; без нагрузки GPU владельца, 60 FPS cap сохранён.
