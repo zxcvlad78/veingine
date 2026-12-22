@@ -3,6 +3,8 @@
 #include "veingine/graphics/shader.hpp"
 #include "veingine/graphics/target.hpp"
 #include "veingine/graphics/texture.hpp"
+#include "veingine/graphics/texture_array.hpp"
+#include "veingine/assets/texture.hpp"
 #include <fcntl.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -165,13 +167,13 @@ static bool dimensions(int w, int h, RenderError *e) {
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_size);
     return (w > 0 && h > 0 && w <= max_size && h <= max_size) || render_fail(e, "invalid texture size");
 }
-static void texture_parameters(TextureFilter f, GLint wrap) {
+static void texture_parameters(TextureFilter f, GLint wrap, GLenum target = GL_TEXTURE_2D) {
     const GLint mag = f == TextureFilter::nearest ? GL_NEAREST : GL_LINEAR;
     const GLint min = f == TextureFilter::trilinear ? GL_LINEAR_MIPMAP_LINEAR : mag;
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, min);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, mag);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
+    glTexParameteri(target, GL_TEXTURE_MIN_FILTER, min);
+    glTexParameteri(target, GL_TEXTURE_MAG_FILTER, mag);
+    glTexParameteri(target, GL_TEXTURE_WRAP_S, wrap);
+    glTexParameteri(target, GL_TEXTURE_WRAP_T, wrap);
 }
 // The public API takes CPU memory, not a PBO offset. Force tightly packed rows
 // even when a client has customized GL pixel-store state, then restore it.
@@ -218,15 +220,19 @@ static GLuint allocate_storage(int w, int h, GLenum internal_format, GLenum colo
     return id;
 }
 
+static bool texture_gl_format(TextureFormat format, GLenum &internal_format, GLenum &colors) {
+    switch (format) {
+    case TextureFormat::mask8: internal_format = GL_R8; colors = GL_RED; return true;
+    case TextureFormat::rgba8: internal_format = GL_RGBA8; colors = GL_RGBA; return true;
+    case TextureFormat::srgb8_alpha8: internal_format = GL_SRGB8_ALPHA8; colors = GL_RGBA; return true;
+    default: return false;
+    }
+}
 static GLuint allocate_texture(int w, int h, TextureFormat format, TextureFilter filter,
                                const void *bytes) {
     GLenum internal_format{}, colors{};
-    switch (format) {
-    case TextureFormat::mask8: internal_format = GL_R8; colors = GL_RED; break;
-    case TextureFormat::rgba8: internal_format = GL_RGBA8; colors = GL_RGBA; break;
-    case TextureFormat::srgb8_alpha8: internal_format = GL_SRGB8_ALPHA8; colors = GL_RGBA; break;
-    default: return 0;
-    }
+    if (!texture_gl_format(format, internal_format, colors))
+        return 0;
     const GLuint id = allocate_storage(w, h, internal_format, colors, GL_UNSIGNED_BYTE,
                                        filter, GL_CLAMP_TO_EDGE, bytes);
     if (id && format == TextureFormat::mask8) {
@@ -289,6 +295,63 @@ void texture_destroy(Texture *t) {
     if (t) {
         if (t->id)
             glDeleteTextures(1, &t->id);
+        *t = {};
+    }
+}
+bool texture_array_create(TextureArray *out, int w, int h, int layers, TextureFormat format,
+                          TextureFilter f, const void *bytes, size_t byte_count, RenderError *e) {
+    GLenum internal_format{}, colors{};
+    const size_t required = w > 0 && h > 0 && layers > 0
+        ? assets::texture_array_pixel_size(static_cast<uint32_t>(w), static_cast<uint32_t>(h),
+                                           static_cast<uint32_t>(layers), texture_storage_channels(format))
+        : 0;
+    if (!out || out->id || !bytes || !required || byte_count != required ||
+        !texture_gl_format(format, internal_format, colors) ||
+        (f != TextureFilter::nearest && f != TextureFilter::linear && f != TextureFilter::trilinear))
+        return render_fail(e, "invalid texture array handle/size/filter/data");
+    if (!gl_begin(e) || !dimensions(w, h, e))
+        return false;
+    GLint max_layers = 0;
+    glGetIntegerv(GL_MAX_ARRAY_TEXTURE_LAYERS, &max_layers);
+    if (layers > max_layers)
+        return render_fail(e, "invalid texture array layer count");
+    GLint binding = 0, image_height = 0, skip_images = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D_ARRAY, &binding);
+    glGetIntegerv(GL_UNPACK_IMAGE_HEIGHT, &image_height);
+    glGetIntegerv(GL_UNPACK_SKIP_IMAGES, &skip_images);
+    const auto old = pixel_begin(false);
+    glPixelStorei(GL_UNPACK_IMAGE_HEIGHT, 0);
+    glPixelStorei(GL_UNPACK_SKIP_IMAGES, 0);
+    GLuint id = 0;
+    glGenTextures(1, &id);
+    if (id) {
+        glBindTexture(GL_TEXTURE_2D_ARRAY, id);
+        glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, static_cast<GLint>(internal_format), w, h, layers,
+                     0, colors, GL_UNSIGNED_BYTE, bytes);
+        texture_parameters(f, GL_REPEAT, GL_TEXTURE_2D_ARRAY);
+        if (format == TextureFormat::mask8) {
+            const GLint swizzle[]{GL_ONE, GL_ONE, GL_ONE, GL_RED};
+            glTexParameteriv(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_SWIZZLE_RGBA, swizzle);
+        }
+        if (f == TextureFilter::trilinear)
+            glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
+    }
+    glPixelStorei(GL_UNPACK_IMAGE_HEIGHT, image_height);
+    glPixelStorei(GL_UNPACK_SKIP_IMAGES, skip_images);
+    pixel_end(false, old);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, static_cast<GLuint>(binding));
+    const bool success = gl_ok(e, "texture array upload");
+    if (!id || !success) {
+        if (id) glDeleteTextures(1, &id);
+        if (success) render_fail(e, "texture array generation failed");
+        return false;
+    }
+    *out = {id, w, h, layers, format};
+    return true;
+}
+void texture_array_destroy(TextureArray *t) {
+    if (t) {
+        if (t->id) glDeleteTextures(1, &t->id);
         *t = {};
     }
 }

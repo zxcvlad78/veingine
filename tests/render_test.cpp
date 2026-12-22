@@ -286,6 +286,78 @@ in vec3 tint;out vec4 fragment;void main(){fragment=vec4(tint,1.0);})";
     texture_destroy(&orm);
     texture_destroy(&emission_srgb);
     texture_destroy(&base_srgb);
+    // Four isolated array layers. Selection is driven by actual world
+    // height/slope, not alpha/color atlas coordinates or material names.
+    TextureArray layer_albedo{}, layer_orm{}, layer_normal{};
+    const uint8_t layer_colors[]{255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255};
+    const uint8_t layer_properties[]{255, 255, 0, 0, 255, 255, 0, 255, 255, 255, 0, 128, 255, 255, 0, 128};
+    const uint8_t layer_normals[]{128, 128, 255, 255, 128, 128, 255, 255,
+                                  128, 128, 255, 255, 128, 128, 255, 255};
+    CHECK(texture_array_create(&layer_albedo, 1, 1, 4, TextureFormat::srgb8_alpha8, TextureFilter::nearest,
+                               layer_colors, sizeof(layer_colors), &err));
+    CHECK(texture_array_create(&layer_orm, 1, 1, 4, TextureFormat::rgba8, TextureFilter::nearest,
+                               layer_properties, sizeof(layer_properties), &err));
+    CHECK(texture_array_create(&layer_normal, 1, 1, 4, TextureFormat::rgba8, TextureFilter::nearest,
+                               layer_normals, sizeof(layer_normals), &err));
+    Material3D layered{nullptr, {1, 1, 1, 1}};
+    layered.pbr.enabled = true;
+    layered.layer_blend.enabled = true;
+    layered.layer_blend.world_uv = false;
+    layered.layer_blend.relief_width = 0;
+    layered.layer_albedo = &layer_albedo;
+    layered.layer_orm = &layer_orm;
+    layered.layer_normal = &layer_normal;
+    const float lower[]{-1, -.3f, 0, .3f}, upper[]{-.3f, 0, .3f, 1};
+    for (unsigned i = 0; i < 4; ++i) {
+        layered.layer_blend.layers[i].height_min = lower[i];
+        layered.layer_blend.layers[i].height_max = upper[i];
+    }
+    auto draw_layer = [&]() {
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        CHECK(lit_draw(lit, mesh, layered, ambient_only, nullptr, identity, identity, 0, false, &err, eye));
+    };
+    draw_layer();
+    CHECK(read_rgba({32, 8, 1, 1}, pixel, 4, &err) && pixel[0] == 255 && !pixel[1] && !pixel[2]);
+    CHECK(read_rgba({32, 24, 1, 1}, pixel, 4, &err) && !pixel[0] && pixel[1] == 255 && !pixel[2]);
+    CHECK(read_rgba({32, 36, 1, 1}, pixel, 4, &err) && !pixel[0] && !pixel[1] && pixel[2] == 255);
+    CHECK(read_rgba({32, 48, 1, 1}, pixel, 4, &err) && pixel[0] == 255 && pixel[1] == 255 && pixel[2] == 255);
+    layered.layer_blend.layers[0].height_max = 0;
+    layered.layer_blend.layers[0].height_width = .2f;
+    layered.layer_blend.layers[1].height_min = 0;
+    layered.layer_blend.layers[1].height_max = 1;
+    layered.layer_blend.layers[1].height_width = .2f;
+    layered.layer_blend.layers[2].weight = layered.layer_blend.layers[3].weight = 0;
+    draw_layer();
+    CHECK(read_rgba({32, 31, 1, 1}, pixel, 4, &err) && pixel[0] > 100 && pixel[0] < 155 && pixel[1] > 100 &&
+          pixel[1] < 155 && !pixel[2]);
+    // Relief-alpha favors the higher layer within the overlapping region.
+    layered.layer_blend.relief_width = .1f;
+    layered.layer_blend.relief_strength = 1;
+    draw_layer();
+    CHECK(read_rgba({32, 31, 1, 1}, pixel, 4, &err) && !pixel[0] && pixel[1] == 255 && !pixel[2]);
+    // Surface lies in XY, so slope is vertical relative to default +Y up.
+    layered.layer_blend.relief_width = 0;
+    for (unsigned i = 0; i < 2; ++i) {
+        layered.layer_blend.layers[i].height_min = -1;
+        layered.layer_blend.layers[i].height_max = 1;
+    }
+    layered.layer_blend.layers[0].slope_max = .2f;
+    layered.layer_blend.layers[1].slope_min = .8f;
+    draw_layer();
+    CHECK(read_rgba({32, 32, 1, 1}, pixel, 4, &err) && !pixel[0] && pixel[1] == 255 && !pixel[2]);
+    // No authored coverage: explicit fallback layer, not a game-specific default.
+    layered.layer_blend.layers[1].slope_max = .9f;
+    layered.layer_blend.fallback_layer = 3;
+    draw_layer();
+    CHECK(read_rgba({32, 32, 1, 1}, pixel, 4, &err) && pixel[0] == 255 && pixel[1] == 255 && pixel[2] == 255);
+    layered.albedo = &surface_texture;
+    CHECK(!lit_draw(lit, mesh, layered, ambient_only, nullptr, identity, identity, 0, false, &err, eye));
+    layered.albedo = nullptr;
+    layered.layer_normal = nullptr;
+    CHECK(!lit_draw(lit, mesh, layered, ambient_only, nullptr, identity, identity, 0, false, &err, eye));
+    texture_array_destroy(&layer_normal);
+    texture_array_destroy(&layer_orm);
+    texture_array_destroy(&layer_albedo);
     lit_program_destroy(&lit);
     texture_destroy(&surface_texture);
     target_destroy(&depth);

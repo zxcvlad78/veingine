@@ -1,4 +1,5 @@
 #include "veingine/assets/mesh.hpp"
+#include "veingine/assets/texture.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/world.hpp"
@@ -57,6 +58,45 @@ static a::AssetHandle quad(a::AssetServer *server, a::AssetTypeId type, const ch
     check(false, "mesh timeout");
     return {};
 }
+static void wait_asset(a::AssetServer *server, a::AssetHandle handle) {
+    const auto started = SDL_GetTicks();
+    while (SDL_GetTicks() - started < 3000) {
+        a::asset_pump(server, 4);
+        a::AssetInfo info{};
+        check(a::asset_info(server, handle, &info) == a::ASSET_OK, "asset info");
+        if (!info.pending) {
+            check(info.state == a::ASSET_READY, "asset resident");
+            return;
+        }
+        SDL_Delay(1);
+    }
+    check(false, "asset timeout");
+}
+static a::AssetHandle material_asset(a::AssetServer *server, a::AssetTypeId type, const char *key,
+                                     const r::PbrMaterialAsset &descriptor) {
+    const size_t size = r::pbr_material_asset_size();
+    auto *bytes = malloc(size);
+    a::AssetHandle handle{};
+    check(bytes && r::pbr_material_asset_encode(bytes, size, descriptor) &&
+              a::asset_request_memory(server, type, key, 0, bytes, size, &handle) == a::ASSET_OK,
+          "request material descriptor");
+    free(bytes);
+    wait_asset(server, handle);
+    return handle;
+}
+static a::AssetHandle array_asset(a::AssetServer *server, a::AssetTypeId type, const char *key,
+                                  uint32_t layers) {
+    uint8_t pixels[16]{};
+    const a::TextureArrayData data{1, 1, layers, 4, pixels, size_t(layers) * 4};
+    uint8_t bytes[12 + sizeof(pixels)]{};
+    const size_t size = a::texture_array_native_size(1, 1, layers, 4);
+    a::AssetHandle handle{};
+    check(size <= sizeof(bytes) && a::texture_array_encode_native(data, bytes, size) &&
+              a::asset_request_memory(server, type, key, 0, bytes, size, &handle) == a::ASSET_OK,
+          "request layer array");
+    wait_asset(server, handle);
+    return handle;
+}
 static e::EcsEntity spawn(e::EcsWorld *w, const r::RenderComponents &ids, e::EcsComponent component,
                           const void *value, s::Vec3 translation, s::Quaternion rotation = {0, 0, 0, 1}) {
     e::EcsEntity entity{};
@@ -92,41 +132,40 @@ int main() {
     p::WindowError we{};
     check(p::window_open(&window, {"Directional shadow regression", 256, 256, 3, 3, 0, true, false}, &we),
           we.message);
-    auto *server = a::asset_server_create({nullptr, 8, 3, 4, 1, 128, 1024 * 1024, 4 * 1024 * 1024, 4096});
+    auto *server = a::asset_server_create({nullptr, 16, 5, 4, 1, 128, 1024 * 1024, 4 * 1024 * 1024, 4096});
     r::MeshAssetSettings mesh_settings{g::BufferUsage::immutable};
     g::TextureAssetSettings texture_settings{g::TextureFormat::rgba8, g::TextureFilter::nearest};
-    a::AssetTypeId mesh_type{}, texture_type{}, material_type{};
+    g::TextureAssetSettings srgb_settings{g::TextureFormat::srgb8_alpha8, g::TextureFilter::nearest};
+    a::AssetTypeId mesh_type{}, texture_type{}, material_type{}, srgb_array_type{}, linear_array_type{};
     check(server &&
               a::asset_register(server, r::mesh_asset_loader(&mesh_settings), &mesh_type) == a::ASSET_OK &&
               a::asset_register(server, g::texture_asset_loader(&texture_settings), &texture_type) ==
                   a::ASSET_OK &&
-              a::asset_register(server, r::pbr_material_asset_loader(), &material_type) == a::ASSET_OK,
+              a::asset_register(server, r::pbr_material_asset_loader(), &material_type) == a::ASSET_OK &&
+              a::asset_register(server, g::texture_array_asset_loader(&srgb_settings), &srgb_array_type) ==
+                  a::ASSET_OK &&
+              a::asset_register(server, g::texture_array_asset_loader(&texture_settings),
+                                &linear_array_type) == a::ASSET_OK,
           "assets");
     const auto floor = quad(server, mesh_type, "floor", 6, 1);
     const auto blocker = quad(server, mesh_type, "blocker", .9f, 2);
     r::PbrMaterialAsset absent_dependency{};
     absent_dependency.albedo = floor; // deliberately not a texture
-    uint8_t material_bytes[256]{};
-    const size_t material_size = r::pbr_material_asset_size();
-    a::AssetHandle material{};
-    check(material_size <= sizeof(material_bytes) &&
-              r::pbr_material_asset_encode(material_bytes, material_size, absent_dependency) &&
-              a::asset_request_memory(server, material_type, "material/missing", 0, material_bytes,
-                                      material_size, &material) == a::ASSET_OK,
-          "request shared material");
-    const auto started = SDL_GetTicks();
-    bool material_ready = false;
-    while (SDL_GetTicks() - started < 3000) {
-        a::asset_pump(server, 4);
-        a::AssetInfo info{};
-        check(a::asset_info(server, material, &info) == a::ASSET_OK, "material info");
-        if (!info.pending) {
-            material_ready = info.state == a::ASSET_READY;
-            break;
-        }
-        SDL_Delay(1);
-    }
-    check(material_ready, "material descriptor resident");
+    const auto material = material_asset(server, material_type, "material/missing", absent_dependency);
+    r::PbrMaterialAsset layered{};
+    layered.layer_blend.enabled = true;
+    layered.layer_albedo = floor; // deliberately a mesh, not a texture array
+    const auto linear = array_asset(server, linear_array_type, "array/linear", 4);
+    const auto gamma = array_asset(server, srgb_array_type, "array/srgb", 4);
+    const auto short_array = array_asset(server, linear_array_type, "array/short", 3);
+    layered.layer_orm = linear;
+    layered.layer_normal = linear;
+    const auto missing_array = material_asset(server, material_type, "material/missing-array", layered);
+    layered.layer_albedo = gamma;
+    layered.layer_normal = short_array;
+    const auto invalid_array = material_asset(server, material_type, "material/short-array", layered);
+    layered.layer_normal = linear;
+    const auto valid_layered = material_asset(server, material_type, "material/valid-layered", layered);
 
     auto *world = e::ecs_create({16, 16, 16});
     s::SceneComponents scene{};
@@ -266,6 +305,22 @@ int main() {
               r::shadow_stats(shadow).unavailable == 1 && r::shadow_stats(shadow).submitted == 2 &&
               fabs(depth_at(*r::shadow_result(shadow), {-.9f, 0, .2f}) - plain_depth) < .01f,
           "unavailable shared PBR texture does not cast invisible shadow");
+    unavailable.material = missing_array;
+    check(e::ecs_set(world, first, ids.mesh, &unavailable) == e::ECS_OK &&
+              r::shadow_draw(shadow, world, ids, light_entity, view, &error) &&
+              r::shadow_stats(shadow).unavailable == 1 && r::shadow_stats(shadow).submitted == 2 &&
+              fabs(depth_at(*r::shadow_result(shadow), {-.9f, 0, .2f}) - plain_depth) < .01f,
+          "unavailable layered PBR array does not cast invisible shadow");
+    unavailable.material = invalid_array;
+    check(e::ecs_set(world, first, ids.mesh, &unavailable) == e::ECS_OK &&
+              !r::shadow_draw(shadow, world, ids, light_entity, view, &error) && !r::shadow_result(shadow),
+          "resident array with invalid layer count rejected");
+    unavailable.material = valid_layered;
+    check(e::ecs_set(world, first, ids.mesh, &unavailable) == e::ECS_OK &&
+              r::shadow_draw(shadow, world, ids, light_entity, view, &error) &&
+              r::shadow_stats(shadow).submitted == 3 && r::shadow_stats(shadow).unavailable == 0 &&
+              fabs(depth_at(*r::shadow_result(shadow), {-.9f, 0, .2f}) - occluded_depth) < .01f,
+          "valid layered caster restores shadow");
     auto bad = caster;
     bad.frame_b = 2;
     check(e::ecs_set(world, first, ids.mesh, &bad) == e::ECS_OK &&

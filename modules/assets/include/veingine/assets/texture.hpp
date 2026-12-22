@@ -12,4 +12,17 @@ struct TextureData {
 // bytes. Channels (1 or 4) are supplied by the registered asset type.
 // Copy into a single arena allocation; output only changes on success.
 AssetError texture_decode_native(const AssetInput &, AssetArena *, uint32_t channels, TextureData **out);
+// Texture arrays have the same dimensions and channel layout on every layer.
+struct TextureArrayData {
+    uint32_t width, height, layers, channels;
+    const uint8_t *pixels;
+    size_t byte_count;
+};
+// Native format: LE u32 width, height, layer count, then packed layer pixels.
+// Zero means invalid or overflowing dimensions/channels.
+size_t texture_array_pixel_size(uint32_t width, uint32_t height, uint32_t layers, uint32_t channels);
+size_t texture_array_native_size(uint32_t width, uint32_t height, uint32_t layers, uint32_t channels);
+bool texture_array_encode_native(const TextureArrayData &, void *out, size_t capacity);
+AssetError texture_array_decode_native(const AssetInput &, AssetArena *, uint32_t channels,
+                                       TextureArrayData **out);
 } // namespace veingine::assets

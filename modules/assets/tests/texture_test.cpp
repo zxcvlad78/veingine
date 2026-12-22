@@ -40,10 +40,43 @@ static void reject(a::AssetServer *s, a::AssetTypeId type, const void *bytes, si
           "malformed native image rejected");
     check(a::asset_release(s, h) == a::ASSET_OK, "release failure");
 }
+static a::AssetError decode_array(const a::AssetInput &input, a::AssetArena *arena, void *opaque, void **out) {
+    a::TextureArrayData *data{};
+    const auto result = a::texture_array_decode_native(input, arena, *static_cast<const uint32_t *>(opaque), &data);
+    if (result.status == a::ASSET_OK)
+        *out = data;
+    return result;
+}
+static void array_test(a::AssetServer *server, a::AssetTypeId array) {
+    uint8_t bytes[]{0, 1, 2, 3, 4, 5, 6, 7};
+    a::TextureArrayData source{2, 2, 2, 1, bytes, sizeof(bytes)};
+    uint8_t encoded[3 * sizeof(uint32_t) + sizeof(bytes)]{};
+    check(a::texture_array_pixel_size(2, 2, 2, 1) == sizeof(bytes) &&
+          a::texture_array_native_size(2, 2, 2, 1) == sizeof(encoded), "array size");
+    check(!a::texture_array_native_size(UINT32_MAX, UINT32_MAX, UINT32_MAX, 4) &&
+          !a::texture_array_native_size(1,1,0,1) && !a::texture_array_native_size(1,1,1,3),
+          "array overflow and invalid dimensions/channels");
+    check(!a::texture_array_encode_native(source, encoded, sizeof(encoded)-1) &&
+          a::texture_array_encode_native(source, encoded, sizeof(encoded)), "array encode capacity");
+    auto h = request(server, array, encoded, sizeof(encoded));
+    const auto *d = static_cast<const a::TextureArrayData *>(a::asset_get(server, h, array));
+    check(d && d->width == 2 && d->height == 2 && d->layers == 2 && d->channels == 1 &&
+          d->byte_count == sizeof(bytes) && !memcmp(d->pixels, bytes, sizeof(bytes)), "array roundtrip");
+    encoded[12] = 255;
+    check(d->pixels[0] == 0, "array pixels owned independently");
+    check(a::asset_release(server, h) == a::ASSET_OK, "release array");
+    reject(server, array, encoded, sizeof(encoded)-1);
+    a::write_u32_le(encoded + 8, 0);
+    reject(server, array, encoded, sizeof(encoded));
+    a::write_u32_le(encoded + 8, UINT32_MAX);
+    a::write_u32_le(encoded, UINT32_MAX);
+    a::write_u32_le(encoded + 4, UINT32_MAX);
+    reject(server, array, encoded, sizeof(encoded));
+}
 int main() {
-    auto *server = a::asset_server_create({nullptr, 4, 3, 4, 1, 128, 4096, 4096, 256});
+    auto *server = a::asset_server_create({nullptr, 4, 4, 4, 1, 128, 4096, 4096, 256});
     uint32_t rgba_channels = 4, mask_channels = 1, invalid_channels = 3;
-    a::AssetTypeId rgba{}, mask{}, invalid{};
+    a::AssetTypeId rgba{}, mask{}, invalid{}, array{};
     check(server &&
               a::asset_register(server, {decode, nullptr, nullptr, &rgba_channels}, &rgba) == a::ASSET_OK &&
               a::asset_register(server, {decode, nullptr, nullptr, &mask_channels}, &mask) == a::ASSET_OK &&
@@ -81,6 +114,9 @@ int main() {
     a::write_u32_le(image, 0);
     a::write_u32_le(image + 4, 1);
     reject(server, rgba, image, sizeof(image));
+    check(a::asset_register(server, {decode_array, nullptr, nullptr, &mask_channels}, &array) == a::ASSET_OK,
+          "register array decoder");
+    array_test(server, array);
     check(!a::asset_stats(server).payload_bytes, "all texture payload bytes released");
     a::asset_server_destroy(server);
     puts("CPU native texture: RGBA/mask, exact length, overflow, ownership");

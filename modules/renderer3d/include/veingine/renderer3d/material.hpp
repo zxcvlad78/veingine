@@ -2,6 +2,7 @@
 #include "veingine/assets/loader.hpp"
 #include "veingine/graphics/target.hpp"
 #include "veingine/graphics/texture.hpp"
+#include "veingine/graphics/texture_array.hpp"
 #include "veingine/renderer3d/mesh.hpp"
 
 namespace veingine::renderer3d {
@@ -13,6 +14,24 @@ struct PbrFactors {
     float metallic{}, roughness{.5f}, ao{1}, normal_scale{1}, team_strength{1};
     float emissive[3]{}, team_color[3]{1, 1, 1};
 };
+// Four generic material layers; array index is the authored ordering.
+// Height is world units along environment.up. Slope is 1-|N_geo dot up|,
+// 0 horizontal and 1 vertical. Widths soften the edges of each interval.
+// UV scale means repeats/world unit for world_uv (XZ projection), otherwise a
+// multiplier of the mesh UV. Existing UV is preferred for steep surfaces.
+struct PbrLayerRule {
+    float height_min{}, height_max{}, height_width{};
+    float slope_min{}, slope_max{1}, slope_width{};
+    float uv_scale{1}, weight{1};
+};
+struct PbrLayerBlend {
+    bool enabled{}, world_uv{true};
+    uint32_t fallback_layer{}; // Explicit layer when no authored rule covers a fragment.
+    float relief_width{.2f}, relief_strength{1}, noise_frequency{}, noise_strength{};
+    float macro_frequency{}, macro_strength{};
+    PbrLayerRule layers[4]{};
+};
+bool pbr_layer_blend_valid(const PbrLayerBlend &);
 // Shared immutable runtime PBR resource. Referenced texture leases are
 // owned by the caller and must outlive the material and referencing entities.
 // Handles are process-local; this memory descriptor is not a durable file format.
@@ -21,6 +40,8 @@ struct PbrMaterialAsset {
     bool encode_srgb{};
     float metallic{}, roughness{.5f}, ao{1}, normal_scale{1}, team_strength{1};
     float emissive[3]{};
+    PbrLayerBlend layer_blend{};
+    assets::AssetHandle layer_albedo{}, layer_orm{}, layer_normal{};
 };
 const void *pbr_material_asset_type_tag();
 assets::AssetLoader pbr_material_asset_loader();
@@ -35,6 +56,8 @@ struct LitProgram {
         pbr_maps{}, orm{}, normal_map{}, emissive_map{}, team_mask{};
     int hemisphere{}, environment_up{}, sky{}, ground{}, rim_color{}, rim_settings{}, fog_color{},
         fog_settings{}, shadow_pcf_radius{};
+    int layer_enabled{}, layer_mode{}, layer_height{}, layer_slope{}, layer_settings{}, layer_macro{},
+        layer_albedo{}, layer_orm{}, layer_normal{};
 };
 struct Material3D {
     const graphics::Texture *albedo;
@@ -44,6 +67,10 @@ struct Material3D {
     // ORM R=occlusion/G=perceptual roughness/B=metallic; normal RGB tangent-space;
     // team_mask alpha (mask8 compatible). Missing maps use authored scalar factors.
     const graphics::Texture *orm{}, *normal{}, *emissive_map{}, *team_mask{};
+    // Four equally-sized array layers. ORM alpha stores normalized relief
+    // height, not opacity; array albedo alpha is unused in layered mode.
+    PbrLayerBlend layer_blend{};
+    const graphics::TextureArray *layer_albedo{}, *layer_orm{}, *layer_normal{};
 };
 // Shared scene lighting, all RGB values linear. Hemisphere is diffuse sky/
 // ground irradiance, not cubemap IBL. Rim is an explicit stylized additive term.
@@ -83,6 +110,7 @@ void lit_program_destroy(LitProgram *);
 // Optional hemisphere/rim/height fog affect the PBR path before output encoding.
 // PCF depth comparisons apply to either shading mode.
 bool pbr_factors_valid(const PbrFactors &);
+bool pbr_layer_textures_valid(const Material3D &);
 bool lit_draw(const LitProgram &, const Mesh3D &, const Material3D &, const DirectionalLightParams &,
               const DirectionalShadow *, const float view_projection[16], const float model[16],
               float frame_mix, bool instanced, graphics::RenderError *,

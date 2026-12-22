@@ -8,4 +8,9 @@ bool mesh_geometry_valid(const MeshRenderer &, const Mesh3D &, const scene::Matr
 // PBR dependencies may use separately registered sRGB/linear/mask loaders.
 // Verify actual resident type tag before interpreting the payload.
 const graphics::Texture *texture_asset(const assets::AssetServer *, assets::AssetHandle);
+const graphics::TextureArray *texture_array_asset(const assets::AssetServer *, assets::AssetHandle);
+// Shared color/depth material validation. False+unavailable means a missing
+// resource (skip both passes); false+!unavailable means invalid material.
+bool resolve_pbr_material(const assets::AssetServer *, const PbrMaterialAsset &, Material3D *,
+                          bool *unavailable);
 } // namespace veingine::renderer3d::detail

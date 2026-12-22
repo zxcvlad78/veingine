@@ -259,24 +259,22 @@ const DirectionalShadow *shadow_result(const ShadowPass *s) { return s && s->rea
 namespace {
 struct ReadyCache {
     const PbrMaterialAsset *material{};
-    bool available{};
+    bool valid{}, unavailable{}, needs_uv{};
 };
 bool texture_ready(const ShadowPass &s, assets::AssetHandle h) {
     return !h.generation || assets::asset_get(s.assets, h, s.texture_type) != nullptr;
 }
-bool material_ready(const ShadowPass &s, const PbrMaterialAsset &material, ReadyCache *cache) {
+void resolve_material(const ShadowPass &s, const PbrMaterialAsset &material, ReadyCache *cache) {
     if (cache->material == &material)
-        return cache->available;
+        return;
+    *cache = {};
     cache->material = &material;
-    cache->available = true;
-    const assets::AssetHandle textures[]{material.albedo, material.orm, material.normal,
-                                         material.emissive_map, material.team_mask};
-    for (auto h : textures)
-        if (h.generation && !detail::texture_asset(s.assets, h)) {
-            cache->available = false;
-            break;
-        }
-    return cache->available;
+    Material3D resolved{};
+    cache->valid = detail::resolve_pbr_material(s.assets, material, &resolved, &cache->unavailable);
+    if (cache->valid)
+        cache->needs_uv = resolved.albedo || resolved.orm || resolved.normal || resolved.emissive_map ||
+                          resolved.team_mask ||
+                          (resolved.layer_blend.enabled && !resolved.layer_blend.world_uv);
 }
 } // namespace
 bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsEntity light,
@@ -344,10 +342,17 @@ bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, e
                     return render_fail(e, "invalid shared shadow material reference");
                 const auto *material = static_cast<const PbrMaterialAsset *>(
                     assets::asset_get(s->assets, m.material, s->material_type));
-                if (!material || !material_ready(*s, *material, &cache)) {
+                if (!material) {
                     ++s->stats.unavailable;
                     continue;
                 }
+                resolve_material(*s, *material, &cache);
+                if (cache.unavailable) {
+                    ++s->stats.unavailable;
+                    continue;
+                }
+                if (!cache.valid || (cache.needs_uv && !mesh->textured))
+                    return render_fail(e, "invalid shared shadow material");
             }
             if (count == s->max)
                 return render_fail(e, "shadow scratch limit");

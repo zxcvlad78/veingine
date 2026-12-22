@@ -1,4 +1,5 @@
 #include "veingine/assets/mesh.hpp"
+#include "veingine/assets/texture.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/world.hpp"
@@ -69,13 +70,13 @@ int main() {
     renderer2d::RenderComponents ids2{};
     renderer3d::RenderComponents ids3{};
     auto *hierarchy = hierarchy_create(32);
-    auto *server = assets::asset_server_create({nullptr, 8, 6, 8, 1, 128, 1 << 20, 2 << 20, 4096});
+    auto *server = assets::asset_server_create({nullptr, 8, 8, 8, 1, 128, 1 << 20, 2 << 20, 4096});
     TextureAssetSettings texture_settings{TextureFormat::rgba8, TextureFilter::nearest};
     TextureAssetSettings srgb_settings{TextureFormat::srgb8_alpha8, TextureFilter::nearest};
     TextureAssetSettings mask_settings{TextureFormat::mask8, TextureFilter::nearest};
     renderer3d::MeshAssetSettings mesh_settings{BufferUsage::immutable};
     assets::AssetTypeId texture_type{}, mesh_type{}, mesh_file_type{}, material_type{}, srgb_type{},
-        mask_type{};
+        mask_type{}, srgb_array_type{}, linear_array_type{};
     check(server &&
               assets::asset_register(server, texture_asset_loader(&texture_settings), &texture_type) ==
                   assets::ASSET_OK &&
@@ -88,7 +89,11 @@ int main() {
               assets::asset_register(server, texture_asset_loader(&srgb_settings), &srgb_type) ==
                   assets::ASSET_OK &&
               assets::asset_register(server, texture_asset_loader(&mask_settings), &mask_type) ==
-                  assets::ASSET_OK,
+                  assets::ASSET_OK &&
+              assets::asset_register(server, texture_array_asset_loader(&srgb_settings), &srgb_array_type) ==
+                  assets::ASSET_OK &&
+              assets::asset_register(server, texture_array_asset_loader(&texture_settings),
+                                     &linear_array_type) == assets::ASSET_OK,
           "asset types");
     check(!renderer2d::render_create(32, server, mesh_type) &&
               !renderer3d::render_create(32, server, texture_type, mesh_type),
@@ -350,6 +355,69 @@ int main() {
               assets::asset_release(server, team_mask) == assets::ASSET_OK &&
               assets::asset_release(server, srgb_texture) == assets::ASSET_OK,
           "release shared material and texture dependencies");
+    const uint8_t layer_colors[]{255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255};
+    const uint8_t layer_properties[]{255, 255, 0, 0, 255, 255, 0, 255, 255, 255, 0, 128, 255, 255, 0, 128};
+    const uint8_t layer_normals[]{128, 128, 255, 255, 128, 128, 255, 255,
+                                  128, 128, 255, 255, 128, 128, 255, 255};
+    const uint8_t *layer_source[]{layer_colors, layer_properties, layer_normals};
+    const assets::AssetTypeId array_types[]{srgb_array_type, linear_array_type, linear_array_type};
+    const char *array_paths[]{"test/layer-color", "test/layer-orm", "test/layer-normal"};
+    assets::AssetHandle arrays[3]{}, layered_asset{};
+    uint8_t array_wire[12 + sizeof(layer_colors)]{};
+    for (unsigned i = 0; i < 3; ++i) {
+        const assets::TextureArrayData data{1, 1, 4, 4, layer_source[i], sizeof(layer_colors)};
+        check(assets::texture_array_encode_native(data, array_wire, sizeof(array_wire)) &&
+                  assets::asset_request_memory(server, array_types[i], array_paths[i], 0, array_wire,
+                                               sizeof(array_wire), &arrays[i]) == assets::ASSET_OK,
+              "native shared material texture arrays");
+        ready(server, arrays[i]);
+    }
+    renderer3d::PbrMaterialAsset layered{};
+    layered.layer_blend.enabled = true;
+    layered.layer_blend.layers[0].height_min = -1;
+    layered.layer_blend.layers[0].height_max = 1;
+    for (unsigned i = 1; i < 4; ++i)
+        layered.layer_blend.layers[i].weight = 0;
+    layered.layer_albedo = arrays[0];
+    layered.layer_orm = arrays[1];
+    layered.layer_normal = arrays[2];
+    material_bytes = static_cast<uint8_t *>(malloc(material_size));
+    check(material_bytes && renderer3d::pbr_material_asset_encode(material_bytes, material_size, layered) &&
+              assets::asset_request_memory(server, material_type, "test/layered-material", 0, material_bytes,
+                                           material_size, &layered_asset) == assets::ASSET_OK,
+          "encoded layered shared material");
+    ready(server, layered_asset);
+    const auto *resident_layered = static_cast<const renderer3d::PbrMaterialAsset *>(
+        assets::asset_get(server, layered_asset, material_type));
+    check(resident_layered && resident_layered->layer_blend.enabled &&
+              resident_layered->layer_blend.layers[0].height_min == -1 &&
+              resident_layered->layer_blend.layers[1].weight == 0,
+          "layer rule round-trip");
+    layered.albedo = arrays[0]; // Ordinary maps and array maps cannot be mixed.
+    check(!renderer3d::pbr_material_asset_encode(material_bytes, material_size, layered),
+          "mixed layered descriptor rejected");
+    free(material_bytes);
+    textured_renderer.material = layered_asset;
+    check(ecs_set(world, textured_entity, ids3.mesh, &textured_renderer) == ECS_OK,
+          "assign layered material");
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    check(renderer3d::render_draw(render3, world, ids3, camera3, sun, lit, nullptr, &error) &&
+              renderer3d::render_stats(render3).submitted == 1,
+          "resolve separately typed array dependencies and draw layered entity");
+    uint8_t layer_pixel[4]{};
+    check(read_rgba({32, 31, 1, 1}, layer_pixel, 4, &error) && layer_pixel[0] > layer_pixel[1] + 20 &&
+              layer_pixel[0] > layer_pixel[2] + 20,
+          "layered ECS pixel is selected red layer");
+    check(assets::asset_release(server, arrays[2]) == assets::ASSET_OK, "release array dependency");
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    check(renderer3d::render_draw(render3, world, ids3, camera3, sun, lit, nullptr, &error) &&
+              renderer3d::render_stats(render3).submitted == 0 &&
+              renderer3d::render_stats(render3).unavailable == 1,
+          "stale layered dependency skips drawing");
+    check(assets::asset_release(server, layered_asset) == assets::ASSET_OK &&
+              assets::asset_release(server, arrays[0]) == assets::ASSET_OK &&
+              assets::asset_release(server, arrays[1]) == assets::ASSET_OK,
+          "release layered material and arrays");
     check(ecs_despawn(world, textured_entity) == ECS_OK &&
               assets::asset_release(server, textured_mesh) == assets::ASSET_OK,
           "release textured asset");

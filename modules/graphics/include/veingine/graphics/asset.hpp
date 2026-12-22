@@ -1,6 +1,7 @@
 #pragma once
 #include "veingine/assets/loader.hpp"
 #include "veingine/graphics/texture.hpp"
+#include "veingine/graphics/texture_array.hpp"
 namespace veingine::graphics {
 // GPU backend for the native texture format decoded by veingine::assets.
 // Register a loader with caller-owned immutable settings; finalization on GL owner.
@@ -13,4 +14,7 @@ struct TextureAssetSettings {
 // Stable native identity tag for resident Texture payloads (not serialized).
 const void *texture_asset_type_tag();
 assets::AssetLoader texture_asset_loader(TextureAssetSettings *);
+// Array loader consumes native LE width,height,layers + packed pixel data.
+const void *texture_array_asset_type_tag();
+assets::AssetLoader texture_array_asset_loader(TextureAssetSettings *);
 } // namespace veingine::graphics

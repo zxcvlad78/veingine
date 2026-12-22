@@ -1,4 +1,5 @@
 #include "veingine/assets/server.hpp"
+#include "veingine/assets/texture.hpp"
 #include "veingine/graphics/asset.hpp"
 #include "veingine/graphics/device.hpp"
 #include "veingine/graphics/shader.hpp"
@@ -195,6 +196,131 @@ static int mip_texture_test(veingine::graphics::RenderError &error) {
     texture_destroy(&legacy);
     CHECK(glGetError() == GL_NO_ERROR);
     puts("GPU opt-in trilinear NPOT mip chain, asset loader and legacy filtering passed");
+    return 0;
+}
+
+static int array_texture_test(veingine::graphics::RenderTarget &target,
+                              veingine::graphics::RenderError &error) {
+    using namespace veingine::graphics;
+    namespace a = veingine::assets;
+    constexpr int width = 4, height = 2, layers = 2, channels = 4;
+    uint8_t bytes[width * height * layers * channels];
+    for (unsigned i = 0; i < sizeof(bytes); ++i) bytes[i] = i < sizeof(bytes) / 2 ? 128 : 255;
+    TextureArray direct{}, rejected{};
+    CHECK(!texture_array_create(&rejected, width, height, layers, TextureFormat::srgb8_alpha8,
+                                TextureFilter::trilinear, bytes, sizeof(bytes) - 1, &error));
+    CHECK(!rejected.id);
+    glPixelStorei(GL_UNPACK_IMAGE_HEIGHT, 9);
+    glPixelStorei(GL_UNPACK_SKIP_IMAGES, 2);
+    CHECK(texture_array_create(&direct, width, height, layers, TextureFormat::srgb8_alpha8,
+                               TextureFilter::trilinear, bytes, sizeof(bytes), &error));
+    GLint param = 0;
+    glGetIntegerv(GL_UNPACK_IMAGE_HEIGHT, &param);
+    CHECK(param == 9);
+    glGetIntegerv(GL_UNPACK_SKIP_IMAGES, &param);
+    CHECK(param == 2);
+    glPixelStorei(GL_UNPACK_IMAGE_HEIGHT, 0);
+    glPixelStorei(GL_UNPACK_SKIP_IMAGES, 0);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, direct.id);
+
+    uint8_t encoded[sizeof(bytes) + 3 * sizeof(uint32_t)]{};
+    const a::TextureArrayData decoded{width, height, layers, channels, bytes, sizeof(bytes)};
+    CHECK(a::texture_array_native_size(width,height,layers,channels) == sizeof(encoded));
+    CHECK(a::texture_array_encode_native(decoded, encoded, sizeof(encoded)));
+    char dir[] = "/tmp/veingine-array-XXXXXX";
+    CHECK(mkdtemp(dir));
+    char path[sizeof(dir) + sizeof("/array.tex")];
+    snprintf(path, sizeof(path), "%s/array.tex", dir);
+    FILE *file = fopen(path, "wb");
+    CHECK(file);
+    CHECK(fwrite(encoded, 1, sizeof(encoded), file) == sizeof(encoded));
+    CHECK(fclose(file) == 0);
+    auto *server = a::asset_server_create({dir, 3, 1, 3, 1, 128, 4096, 32768, 256});
+    CHECK(server);
+    TextureAssetSettings settings{TextureFormat::srgb8_alpha8, TextureFilter::trilinear};
+    a::AssetTypeId type{};
+    CHECK(a::asset_register(server, texture_array_asset_loader(&settings), &type) == a::ASSET_OK);
+    CHECK(a::asset_type_matches(server, type, texture_array_asset_type_tag()) &&
+          !a::asset_type_matches(server, type, texture_asset_type_tag()));
+    a::AssetHandle memory{}, disk{}, malformed{};
+    CHECK(a::asset_request_memory(server, type, "array", 0, encoded, sizeof(encoded), &memory) == a::ASSET_OK);
+    CHECK(a::asset_request(server, type, "array.tex", 0, &disk) == a::ASSET_OK);
+    CHECK(a::asset_request_memory(server, type, "bad", 0, encoded, sizeof(encoded)-1, &malformed) == a::ASSET_OK);
+    a::AssetInfo info{};
+    auto end = SDL_GetTicks() + 2000;
+    while (a::asset_stats(server).pending && SDL_GetTicks() < end) {
+        a::asset_pump(server, 3);
+        SDL_Delay(1);
+    }
+    CHECK(!a::asset_stats(server).pending);
+    CHECK(a::asset_info(server, malformed, &info) == a::ASSET_OK && info.state == a::ASSET_FAILED &&
+          info.error.status == a::ASSET_DECODE);
+    const auto *from_memory = static_cast<const TextureArray *>(a::asset_get(server, memory, type));
+    const auto *from_disk = static_cast<const TextureArray *>(a::asset_get(server, disk, type));
+    CHECK(from_memory && from_disk && from_memory->id != from_disk->id);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D_ARRAY, &param);
+    CHECK(param == static_cast<GLint>(direct.id));
+
+    uint32_t program{};
+    CHECK(shader_link_source(
+        "#version 330 core\n"
+        "void main(){vec2 p[3]=vec2[](vec2(-1,-1),vec2(3,-1),vec2(-1,3));"
+        "gl_Position=vec4(p[gl_VertexID],0,1);}",
+        "#version 330 core\n"
+        "uniform sampler2DArray tex;uniform float layer;out vec4 color;"
+        "void main(){color=textureLod(tex,vec3(3.125,-2.5,layer),2.0);}",
+        &program, &error));
+    GLuint vao = 0;
+    glGenVertexArrays(1, &vao);
+    target_bind(&target);
+    glViewport(0,0,target.width,target.height);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    glDisable(GL_FRAMEBUFFER_SRGB);
+    glBindVertexArray(vao);
+    glUseProgram(program);
+    const GLint layer_loc = glGetUniformLocation(program, "layer");
+    CHECK(layer_loc >= 0);
+    glUniform1i(glGetUniformLocation(program, "tex"), 0);
+    glActiveTexture(GL_TEXTURE0);
+    const TextureArray *textures[]{&direct, from_memory, from_disk};
+    for (const auto *t : textures) {
+        CHECK(t->id && t->width == width && t->height == height && t->layers == layers &&
+              t->format == TextureFormat::srgb8_alpha8);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, t->id);
+        glGetTexParameteriv(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, &param);
+        CHECK(param == GL_LINEAR_MIPMAP_LINEAR);
+        glGetTexParameteriv(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, &param);
+        CHECK(param == GL_REPEAT);
+        glGetTexLevelParameteriv(GL_TEXTURE_2D_ARRAY, 0, GL_TEXTURE_INTERNAL_FORMAT, &param);
+        CHECK(param == GL_SRGB8_ALPHA8);
+        glGetTexLevelParameteriv(GL_TEXTURE_2D_ARRAY, 2, GL_TEXTURE_WIDTH, &param);
+        CHECK(param == 1);
+        glGetTexLevelParameteriv(GL_TEXTURE_2D_ARRAY, 2, GL_TEXTURE_DEPTH, &param);
+        CHECK(param == layers);
+        uint8_t pixel[4]{};
+        glUniform1f(layer_loc, 0);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        CHECK(read_rgba({0,0,1,1},pixel,sizeof(pixel),&error));
+        for (unsigned i=0;i<3;++i) CHECK(pixel[i] >= 53 && pixel[i] <= 57);
+        CHECK(pixel[3] == 128);
+        glUniform1f(layer_loc, 1);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        CHECK(read_rgba({0,0,1,1},pixel,sizeof(pixel),&error));
+        for (unsigned i=0;i<4;++i) CHECK(pixel[i] == 255);
+    }
+    glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+    glUseProgram(0);
+    glBindVertexArray(0);
+    glDeleteVertexArrays(1,&vao);
+    shader_destroy(&program);
+    a::asset_server_destroy(server);
+    texture_array_destroy(&direct);
+    CHECK(!direct.id && !direct.layers && direct.format == TextureFormat::invalid);
+    unlink(path);
+    rmdir(dir);
+    CHECK(glGetError() == GL_NO_ERROR);
+    puts("GPU native texture array: memory/file, layers, sRGB, repeating trilinear mips");
     return 0;
 }
 
@@ -435,6 +561,7 @@ int main() {
     CHECK(fifo_rejected);
     CHECK(srgb_texture_test(target, error) == 0);
     CHECK(mip_texture_test(error) == 0);
+    CHECK(array_texture_test(target,error) == 0);
     CHECK(hdr_target_test(target, third, error) == 0);
     target_destroy(&other);
     target_destroy(&third);

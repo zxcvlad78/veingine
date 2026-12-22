@@ -123,6 +123,66 @@ const graphics::Texture *texture_asset(const assets::AssetServer *server, assets
         return nullptr;
     return static_cast<const graphics::Texture *>(assets::asset_get(server, handle, info.type));
 }
+const graphics::TextureArray *texture_array_asset(const assets::AssetServer *server,
+                                                  assets::AssetHandle handle) {
+    assets::AssetInfo info{};
+    if (!handle.generation || assets::asset_info(server, handle, &info) != assets::ASSET_OK ||
+        !assets::asset_type_matches(server, info.type, graphics::texture_array_asset_type_tag()))
+        return nullptr;
+    return static_cast<const graphics::TextureArray *>(assets::asset_get(server, handle, info.type));
+}
+bool resolve_pbr_material(const assets::AssetServer *server, const PbrMaterialAsset &asset, Material3D *out,
+                          bool *unavailable) {
+    if (!server || !out || !unavailable)
+        return false;
+    *out = {};
+    auto &m = *out;
+    m.pbr.enabled = true;
+    m.pbr.encode_srgb = asset.encode_srgb;
+    m.pbr.metallic = asset.metallic;
+    m.pbr.roughness = asset.roughness;
+    m.pbr.ao = asset.ao;
+    m.pbr.normal_scale = asset.normal_scale;
+    m.pbr.team_strength = asset.team_strength;
+    memcpy(m.pbr.emissive, asset.emissive, sizeof(m.pbr.emissive));
+    *unavailable = false;
+    if (!pbr_factors_valid(m.pbr))
+        return false;
+    using graphics::TextureFormat;
+    const assets::AssetHandle handles[]{asset.albedo, asset.orm, asset.normal, asset.emissive_map,
+                                        asset.team_mask};
+    const graphics::Texture **slots[]{&m.albedo, &m.orm, &m.normal, &m.emissive_map, &m.team_mask};
+    for (unsigned i = 0; i < 5; ++i) {
+        if (!handles[i].generation)
+            continue;
+        const auto *map = texture_asset(server, handles[i]);
+        if (!map) {
+            *unavailable = true;
+            return false;
+        }
+        const auto format = i == 0 || i == 3 ? TextureFormat::srgb8_alpha8 : TextureFormat::rgba8;
+        if (!map->id || (map->format != format && !(i == 4 && map->format == TextureFormat::mask8)))
+            return false;
+        *slots[i] = map;
+    }
+    m.layer_blend = asset.layer_blend;
+    const assets::AssetHandle arrays[]{asset.layer_albedo, asset.layer_orm, asset.layer_normal};
+    const graphics::TextureArray **array_slots[]{&m.layer_albedo, &m.layer_orm, &m.layer_normal};
+    if (m.layer_blend.enabled)
+        for (unsigned i = 0; i < 3; ++i) {
+            const auto *array = texture_array_asset(server, arrays[i]);
+            if (!array) {
+                *unavailable = true;
+                return false;
+            }
+            *array_slots[i] = array;
+        }
+    else if (arrays[0].generation || arrays[1].generation || arrays[2].generation)
+        return false;
+    if (!pbr_layer_textures_valid(m))
+        return false;
+    return true;
+}
 } // namespace detail
 namespace {
 bool finite(scene::Vec3 v) { return isfinite(v.x) && isfinite(v.y) && isfinite(v.z); }
@@ -141,39 +201,9 @@ bool resolve_pbr(RenderScratch *r, const PbrMaterialAsset *asset, MaterialCache 
     }
     *cache = {};
     cache->asset = asset;
-    cache->available = true;
-    auto &m = cache->value;
-    m.pbr.enabled = true;
-    m.pbr.encode_srgb = asset->encode_srgb;
-    m.pbr.metallic = asset->metallic;
-    m.pbr.roughness = asset->roughness;
-    m.pbr.ao = asset->ao;
-    m.pbr.normal_scale = asset->normal_scale;
-    m.pbr.team_strength = asset->team_strength;
-    memcpy(m.pbr.emissive, asset->emissive, sizeof(m.pbr.emissive));
-    *unavailable = false;
-    if (!pbr_factors_valid(m.pbr))
-        return false;
-    using graphics::TextureFormat;
-    const assets::AssetHandle handles[]{asset->albedo, asset->orm, asset->normal, asset->emissive_map,
-                                        asset->team_mask};
-    const graphics::Texture **slots[]{&m.albedo, &m.orm, &m.normal, &m.emissive_map, &m.team_mask};
-    for (unsigned i = 0; i < 5; ++i) {
-        if (!handles[i].generation)
-            continue;
-        const auto *map = detail::texture_asset(r->assets, handles[i]);
-        if (!map) {
-            *unavailable = true;
-            cache->available = false;
-            return false;
-        }
-        const auto format = i == 0 || i == 3 ? TextureFormat::srgb8_alpha8 : TextureFormat::rgba8;
-        if (!map->id || (map->format != format && !(i == 4 && map->format == TextureFormat::mask8)))
-            return false;
-        *slots[i] = map;
-    }
-    cache->valid = true;
-    return true;
+    cache->valid = detail::resolve_pbr_material(r->assets, *asset, &cache->value, unavailable);
+    cache->available = !*unavailable;
+    return cache->valid;
 }
 int compare(const MeshKey &a, const MeshKey &b) {
     if (a.mesh != b.mesh)
@@ -287,8 +317,9 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
                     return graphics::detail::render_fail(error, "invalid shared PBR material");
                 }
                 const auto &resolved = material_cache.value;
-                if (!mesh->textured && (resolved.albedo || resolved.orm || resolved.normal ||
-                                        resolved.emissive_map || resolved.team_mask))
+                if (!mesh->textured &&
+                    (resolved.albedo || resolved.orm || resolved.normal || resolved.emissive_map ||
+                     resolved.team_mask || (resolved.layer_blend.enabled && !resolved.layer_blend.world_uv)))
                     return graphics::detail::render_fail(error, "PBR map requires textured mesh");
                 for (float c : m.tint)
                     if (c < 0 || c > 1)
