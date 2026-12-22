@@ -19,6 +19,8 @@ void content_destroy(Content *c) {
     free(const_cast<ActorDef *>(c->actors));
     free(const_cast<BuildingDef *>(c->buildings));
     free(const_cast<StartSite *>(c->starts));
+    free(const_cast<MapObject *>(c->objects));
+    free(const_cast<MapPath *>(c->paths));
     free(const_cast<char *>(c->strings));
     free(const_cast<uint16_t *>(c->terrain.costs));
     free(const_cast<float *>(c->terrain.heights));
@@ -189,9 +191,14 @@ template <size_t N> void keys(lua_State *l, int table, const char *const (&allow
         lua_pop(l, 1);
     }
 }
-uint32_t array(lua_State *l, Parse &p, int parent, const char *name, uint32_t expected) {
+uint32_t array(lua_State *l, Parse &p, int parent, const char *name, uint32_t expected,
+               bool optional = false) {
     field(l, parent, name);
     const int table = lua_gettop(l);
+    if (optional && lua_isnil(l, table)) {
+        require(l, !p.copying || expected == 0, "internal absent array size mismatch");
+        return 0; // caller still pops the field
+    }
     require(l, lua_type(l, table) == LUA_TTABLE, name);
     const size_t size = lua_objlen(l, table);
     require(l, size < size_t(INT_MAX) && size <= p.limits->max_entries, "definition count exceeded");
@@ -360,6 +367,66 @@ void terrain(lua_State *l, Parse &p, int map) {
             if(!terrain_cell_walkable(def,i))
                 const_cast<uint16_t *>(def.costs)[i]=0;
 }
+void map_objects(lua_State *l, Parse &p, int map) {
+    auto &data = p.data;
+    data.object_count = array(l, p, map, "objects", data.object_count, true);
+    const int list = lua_gettop(l);
+    const double half_w = double(data.terrain.columns) * data.terrain.cell_size / 2;
+    const double half_d = double(data.terrain.rows) * data.terrain.cell_size / 2;
+    for (uint32_t i = 0; i < data.object_count; ++i) {
+        lua_rawgeti(l, list, int(i + 1));
+        const int t = lua_gettop(l);
+        const char *const allowed[]{"mesh", "x", "z", "yaw", "scale", "width", "depth"};
+        keys(l, t, allowed);
+        const MapObject object{string_field(l, p, t, "mesh", StringKind::path, true),
+                               number_field(l, t, "x", false),
+                               number_field(l, t, "z", false),
+                               number_field(l, t, "yaw", false),
+                               number_field(l, t, "scale", true),
+                               number_field(l, t, "width", false, true),
+                               number_field(l, t, "depth", false, true)};
+        const double left = double(object.x) - double(object.width) / 2;
+        const double right = double(object.x) + double(object.width) / 2;
+        const double bottom = double(object.z) - double(object.depth) / 2;
+        const double top = double(object.z) + double(object.depth) / 2;
+        require(l, object.x >= -half_w && object.x < half_w &&
+                       object.z >= -half_d && object.z < half_d &&
+                       ((object.width == 0 && object.depth == 0) ||
+                        (object.width > 0 && object.depth > 0 && left < right && bottom < top &&
+                         left >= -half_w && right <= half_w && bottom >= -half_d && top <= half_d)),
+                "invalid static object footprint or position");
+        if (p.copying)
+            const_cast<MapObject *>(data.objects)[i] = object;
+        lua_pop(l, 1);
+    }
+    lua_pop(l, 1);
+}
+void map_paths(lua_State *l, Parse &p, int map) {
+    auto &data = p.data;
+    data.path_count = array(l, p, map, "paths", data.path_count, true);
+    const int list = lua_gettop(l);
+    const double half_w = double(data.terrain.columns) * data.terrain.cell_size / 2;
+    const double half_d = double(data.terrain.rows) * data.terrain.cell_size / 2;
+    for (uint32_t i = 0; i < data.path_count; ++i) {
+        lua_rawgeti(l, list, int(i + 1));
+        const int t = lua_gettop(l);
+        const char *const allowed[]{"x0", "z0", "x1", "z1", "width", "cost"};
+        keys(l, t, allowed);
+        MapPath path{number_field(l, t, "x0", false), number_field(l, t, "z0", false),
+                     number_field(l, t, "x1", false), number_field(l, t, "z1", false),
+                     number_field(l, t, "width", true), 0};
+        const uint32_t cost = dimension(l, t, "cost");
+        require(l, cost <= UINT16_MAX && (path.x0 != path.x1 || path.z0 != path.z1) &&
+                       path.x0 >= -half_w && path.x0 < half_w && path.x1 >= -half_w && path.x1 < half_w &&
+                       path.z0 >= -half_d && path.z0 < half_d && path.z1 >= -half_d && path.z1 < half_d,
+                "invalid path segment or cost");
+        path.cost = uint16_t(cost);
+        if (p.copying)
+            const_cast<MapPath *>(data.paths)[i] = path;
+        lua_pop(l, 1);
+    }
+    lua_pop(l, 1);
+}
 void parse_tables(lua_State *l, Parse &p, int root) {
     const char *const allowed[]{"version", "resources", "actors", "buildings", "map"};
     keys(l, root, allowed);
@@ -374,9 +441,11 @@ void parse_tables(lua_State *l, Parse &p, int root) {
                                        p.data.building_count);
     field(l, root, "map");
     const int map = lua_gettop(l);
-    const char *const map_keys[]{"columns", "rows", "cell_size", "costs", "starts", "heights", "max_gradient"};
+    const char *const map_keys[]{"columns", "rows", "cell_size", "costs", "starts", "heights", "max_gradient", "objects", "paths"};
     keys(l, map, map_keys);
     terrain(l, p, map);
+    map_objects(l, p, map);
+    map_paths(l, p, map);
     definitions<StartSite, start>(l, p, map, "starts", const_cast<StartSite *>(p.data.starts),
                                   p.data.start_count);
     require(l, p.data.start_count > 0, "map must define at least one start site");
@@ -415,6 +484,8 @@ void parse_content(lua_State *l, void *opaque) {
     account<ActorDef>(l, p, p.data.actor_count);
     account<BuildingDef>(l, p, p.data.building_count);
     account<StartSite>(l, p, p.data.start_count);
+    account<MapObject>(l, p, p.data.object_count);
+    account<MapPath>(l, p, p.data.path_count);
     const uint32_t terrain_count = p.data.terrain.columns * p.data.terrain.rows;
     account<uint16_t>(l, p, terrain_count);
     account<float>(l,p,p.height_count);
@@ -424,6 +495,8 @@ void parse_content(lua_State *l, void *opaque) {
     p.data.actors = allocate<ActorDef>(l, p, p.data.actor_count);
     p.data.buildings = allocate<BuildingDef>(l, p, p.data.building_count);
     p.data.starts = allocate<StartSite>(l, p, p.data.start_count);
+    p.data.objects = allocate<MapObject>(l, p, p.data.object_count);
+    p.data.paths = allocate<MapPath>(l, p, p.data.path_count);
     p.data.strings = static_cast<char *>(allocate_bytes(l, p, p.string_bytes, alignof(char)));
     p.copying = true;
     parse_tables(l, p, root);

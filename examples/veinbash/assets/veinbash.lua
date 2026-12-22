@@ -1,31 +1,93 @@
 -- Original Veinbash scenario. Content schema v2, no renderer-specific fields.
 -- Scenario dimensions and world-space obstacle authoring (metres).
 local columns, rows, cell_size = 72, 56, 2
+-- Cost is traversal effort, not an art-type ID. Authored paths reduce it.
 local costs={}
-for i=1,columns*rows do costs[i]=1 end
-local function cell(wx,wz)
- local x=math.floor(wx/cell_size+columns*.5)
- local z=math.floor(wz/cell_size+rows*.5)
- if x>=0 and x<columns and z>=0 and z<rows then return 1+x+z*columns end
-end
-local function block(wx,wz,cost)
- local i=cell(wx,wz)
- if i and costs[i]~=0 then costs[i]=cost end
-end
--- Ancient collapsed wall with three traversable breaches.
-for z=3,28 do
- if not ((z>=7 and z<=10) or (z>=15 and z<=18) or (z>=24 and z<=26)) then
-  local wz=-31+2*z
-  block(-1,wz,0)
-  if z%3==0 then block(1,wz,0) end
+for i=1,columns*rows do costs[i]=2 end
+local paths={}
+local function path(points,width)
+ for i=1,#points-1 do
+  local a,b=points[i],points[i+1]
+  paths[#paths+1]={x0=a[1],z0=a[2],x1=b[1],z1=b[2],width=width,cost=1}
  end
 end
--- Sparse debris on both sides of the old basin road.
-for z=4,27 do
- if z%4==0 then block(-27,-31+2*z,0);block(27,-31+2*z,0) end
+-- Connected, gently bending roads; the identical segments affect actual
+-- navigation and the terrain layer-control mask at startup.
+path({{-63,9},{-49,10},{-37,7},{-31,10},{-27,14},{-22,14},{-17,10},{-12,7},{-2,3},{10,-3},{23,-8},{36,-7},{51,-10},{66,-7}},3.8)
+path({{-27,14},{-28,16},{-31,20},{-38,29},{-40,41}},2.8)
+path({{-22,14},{-17,13},{-13,17},{-6,29},{4,42}},2.7)
+path({{-31,7},{-36,2},{-43,-7},{-47,-20},{-54,-37}},2.5)
+path({{23,-8},{27,-15},{33,-26},{43,-39}},2.8)
+
+local function path_clear(x,z,clearance)
+ for _,p in ipairs(paths) do
+  local radius=p.width*.5+clearance
+  if x>=math.min(p.x0,p.x1)-radius and x<=math.max(p.x0,p.x1)+radius and
+     z>=math.min(p.z0,p.z1)-radius and z<=math.max(p.z0,p.z1)+radius then
+   local vx,vz=p.x1-p.x0,p.z1-p.z0
+   local px,pz=x-p.x0,z-p.z0
+   local t=math.max(0,math.min(1,(px*vx+pz*vz)/(vx*vx+vz*vz)))
+   if (px-t*vx)^2+(pz-t*vz)^2<radius*radius then return false end
+  end
+ end
+ return true
 end
-for z=12,23 do for x=17,23 do
- if (x+z)%4==0 then block(-39+x*2,-31+z*2,2) end
+-- Original forest composition, seed and density belong to this scenario.
+-- These are authoring parameters, not engine-coded species or placement rules.
+local forest_patches={
+ {x=-49,z=-7,rx=21,rz=26}, {x=-47,z=28,rx=21,rz=21},
+ {x=-41,z=1,rx=13,rz=12}, {x=-24,z=-8,rx=14,rz=10}, {x=-7,z=15,rx=13,rz=15},
+ {x=-25,z=-28,rx=27,rz=19},{x=-4,z=-17,rx=17,rz=18},
+ {x=-5,z=28,rx=24,rz=23}, {x=22,z=28,rx=21,rz=21},
+ {x=51,z=11,rx=23,rz=26}, {x=45,z=-37,rx=24,rz=17},
+ {x=6,z=-42,rx=29,rz=14},{x=-58,z=-43,rx=15,rz=14}
+}
+local clearings={{x=-23,z=8,rx=14,rz=11},{x=23,z=-8,rx=17,rz=14},{x=-33,z=15,rx=9,rz=5}}
+local function inside(x,z,p)
+ return ((x-p.x)/p.rx)^2+((z-p.z)/p.rz)^2<1
+end
+local seed=987123
+local function random()
+ seed=(seed*48271)%2147483647
+ return seed/2147483647
+end
+local objects={}
+local function object(mesh,x,z,scale,yaw,foot)
+ objects[#objects+1]={mesh=mesh,x=x,z=z,scale=scale,yaw=yaw,width=foot,depth=foot}
+end
+-- Distinct dense crowns frame the clearing. Only root/trunk footprint blocks;
+-- canopy extends above the actual navigable terrain.
+local tree_step=4.4
+for gz=-52,52,tree_step do for gx=-68,68,tree_step do
+ local x,z=gx+(random()-.5)*1.7,gz+(random()-.5)*1.7
+ local wooded=false
+ for _,p in ipairs(forest_patches) do if inside(x,z,p) then wooded=true;break end end
+ for _,p in ipairs(clearings) do if inside(x,z,p) then wooded=false;break end end
+ if wooded and path_clear(x,z,1.8) and random()<.88 then
+  local scale=.83+random()*.42
+  local spruce=random()<.64
+  object(spruce and "models/forest_spruce.mesh" or "models/forest_pine.mesh",
+         x,z,scale,(random()*2-1)*math.pi,(spruce and 1.0 or 1.2)*scale)
+ end
+end end
+-- Low visual grass tufts in irregular dense banks along the roads and around
+-- the forest edge. They are intentionally nonblocking, unlike trunks.
+local grass_patches={
+ {x=-37,z=-3,rx=17,rz=12},{x=-34,z=17,rx=17,rz=13},
+ {x=-9,z=6,rx=15,rz=16},{x=-9,z=24,rx=15,rz=15},
+ {x=15,z=-4,rx=17,rz=11},{x=33,z=-5,rx=16,rz=15},
+ {x=-23,z=-9,rx=19,rz=10}
+}
+local grass_step=.95
+for gz=-24,36,grass_step do for gx=-52,48,grass_step do
+ local x,z=gx+(random()-.5)*.8,gz+(random()-.5)*.8
+ local visible=false
+ for _,p in ipairs(grass_patches) do if inside(x,z,p) then visible=true;break end end
+ if visible and path_clear(x,z,-.05) and random()<.68 and
+    not (math.abs(x+23)<3.8 and math.abs(z-8)<3.8) and
+    not (math.abs(x-23)<3.8 and math.abs(z+8)<3.8) then
+  object("models/forest_grass.mesh",x,z,.65+random()*.65,(random()*2-1)*math.pi,0)
+ end
 end end
 -- Authored world elevations in metres at shared vertices. Broad ridges and
 -- basins; smooth transition around settlement platforms. No renderer-only hills.
@@ -79,7 +141,7 @@ return {
   {id="hearth",name="Cinder Hearth",mesh="models/hearth.mesh",hp=780,width=6,depth=6,foundation_max_height_delta=.05}
  },
  map={
-  columns=columns,rows=rows,cell_size=cell_size,costs=costs,heights=heights,max_gradient=.85,
+  columns=columns,rows=rows,cell_size=cell_size,costs=costs,heights=heights,max_gradient=.85,objects=objects,paths=paths,
   starts={
    {id="west_basin",building="hearth",x=-23,z=8},
    {id="east_rise",building="hearth",x=23,z=-8}

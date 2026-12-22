@@ -7,6 +7,75 @@
 #include <math.h>
 
 namespace veingine::examples::veinbash {
+namespace {
+bool static_paths(TerrainMap *map, const Content &content) {
+    if (content.path_count && !content.paths)
+        return false;
+    const uint32_t columns = map_columns(map), rows = map_rows(map);
+    const double cell_size = map_cell_size(map);
+    const double half_w = columns * cell_size / 2, half_d = rows * cell_size / 2;
+    for (uint32_t i = 0; i < content.path_count; ++i) {
+        const auto &p = content.paths[i];
+        uint32_t endpoint{};
+        if (!p.cost || !isfinite(p.width) || p.width <= 0 ||
+            !map_world_to_cell(map, p.x0, p.z0, &endpoint) || !map_world_to_cell(map, p.x1, p.z1, &endpoint))
+            return false;
+        const double dx = double(p.x1) - p.x0, dz = double(p.z1) - p.z0;
+        const double length2 = dx * dx + dz * dz, radius = double(p.width) / 2;
+        if (!(length2 > 0))
+            return false;
+        // Conservative bounding rectangle; exact capsule test below.
+        const uint32_t x0 = uint32_t(fmax(0., floor((fmin(p.x0, p.x1) - radius + half_w) / cell_size)));
+        const uint32_t x1 = uint32_t(fmin(columns, ceil((fmax(p.x0, p.x1) + radius + half_w) / cell_size)));
+        const uint32_t z0 = uint32_t(fmax(0., floor((fmin(p.z0, p.z1) - radius + half_d) / cell_size)));
+        const uint32_t z1 = uint32_t(fmin(rows, ceil((fmax(p.z0, p.z1) + radius + half_d) / cell_size)));
+        for (uint32_t z = z0; z < z1; ++z)
+            for (uint32_t x = x0; x < x1; ++x) {
+                const uint32_t cell = x + z * columns;
+                uint16_t cost{};
+                if (!map_cell_cost(map, cell, &cost))
+                    return false;
+                if (!cost || cost <= p.cost)
+                    continue;
+                float px{}, pz{};
+                if (!map_cell_center(map, cell, &px, &pz))
+                    return false;
+                const double cx = double(px) - p.x0, cz = double(pz) - p.z0;
+                const double t = fmax(0., fmin(1., (cx * dx + cz * dz) / length2));
+                const double ax = cx - t * dx, az = cz - t * dz;
+                if (ax * ax + az * az <= radius * radius && !map_set_cost(map, cell, p.cost))
+                    return false;
+            }
+    }
+    return true;
+}
+bool static_obstacles(TerrainMap *map, const Content &content) {
+    if ((content.object_count && !content.objects) || (content.start_count && !content.starts))
+        return false;
+    for (uint32_t i = 0; i < content.object_count; ++i) {
+        const auto &o = content.objects[i];
+        uint32_t cell{};
+        if (!o.mesh || !*o.mesh || !isfinite(o.scale) || o.scale <= 0 || !isfinite(o.yaw) ||
+            !map_world_to_cell(map, o.x, o.z, &cell))
+            return false;
+        if (o.width == 0 && o.depth == 0)
+            continue;
+        if (!map_block_footprint(map, o.x, o.z, o.width, o.depth, true))
+            return false;
+    }
+    // Starts are checked against the exact same effective footprint raster
+    // as actor movement and buildings, after static geometry is installed.
+    for (uint32_t i = 0; content.object_count && i < content.start_count; ++i) {
+        const auto &start = content.starts[i];
+        if (start.building >= content.building_count)
+            return false;
+        const auto &building = content.buildings[start.building];
+        if (!map_footprint_clear(map, start.x, start.z, building.width, building.depth))
+            return false;
+    }
+    return true;
+}
+} // namespace
 bool world_create(World *out, const Content *content, WorldConfig config) {
     if (!out || out->ecs || !content || !content->buildings || !content->building_count ||
         !isfinite(content->map_width) || !isfinite(content->map_depth) ||
@@ -18,7 +87,8 @@ bool world_create(World *out, const Content *content, WorldConfig config) {
     next.max_entities = config.ecs.max_entities;
     if (!next.ecs) return false;
     next.map = map_create(content->terrain, config.terrain_bytes);
-    if (!next.map || scene::scene_register(next.ecs, &next.scene) != ecs::ECS_OK ||
+    if (!next.map || !static_obstacles(next.map, *content) || !static_paths(next.map, *content) ||
+        scene::scene_register(next.ecs, &next.scene) != ecs::ECS_OK ||
         ecs::ecs_register(next.ecs, {sizeof(Player), alignof(Player), ecs::ECS_ARCHETYPE},
                           &next.player) != ecs::ECS_OK ||
         ecs::ecs_register(next.ecs, {sizeof(Building), alignof(Building), ecs::ECS_ARCHETYPE},

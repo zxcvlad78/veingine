@@ -10,7 +10,7 @@ from pathlib import Path
 import math
 import sys
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image
 
 # Inclusive opposing edges in the exported 512-square tile are obtained
 # by appending an exact duplicate edge to a periodic 511-square core.
@@ -180,49 +180,57 @@ def soil(seed):
     return col,height,rough,ao,np.zeros_like(broad),broad,crack
 
 
-def tufts(rng,coverage):
-    """Brush-shaped groups of short broad leaves, painted in repeating-safe layers."""
-    mask=Image.new("L",(N,N),0)
-    d=ImageDraw.Draw(mask)
-    for _ in range(220):
-        cx,cy=int(rng.integers(N)),int(rng.integers(N))
-        if rng.random()>coverage[cy,cx]**1.5:
-            continue
-        width=float(rng.uniform(6,15));length=float(rng.uniform(10,25))
-        directions=int(rng.integers(3,6))
-        phase=float(rng.uniform(0,math.tau))
-        for i in range(directions):
-            angle=phase+(i/(directions-1)-.5)*1.9+rng.uniform(-.24,.24)
-            ux,uy=math.cos(angle),math.sin(angle)
-            l=length*float(rng.uniform(.53,1.0));w=width*float(rng.uniform(.32,.54))
-            poly=[(cx-uy*w*.5,cy+ux*w*.5),(cx+ux*l*.50-uy*w*.28,cy+uy*l*.50+ux*w*.28),
-                  (cx+ux*l,cy+uy*l),(cx+ux*l*.45+uy*w*.33,cy+uy*l*.45-ux*w*.33),
-                  (cx+uy*w*.5,cy-ux*w*.5)]
-            intensity=int(rng.integers(100,211))
-            # Paint wrapping geometry on every neighboring torus image.
-            for ox in (-N,0,N):
-                for oy in (-N,0,N):
-                    d.polygon([(x+ox,y+oy) for x,y in poly],fill=intensity)
-    return np.asarray(mask,dtype=np.float32)/255
-
-
 def moss(seed):
+    """Dense small grass blades with gently varying fields of leaf colour.
+
+    Same 4m reference period: individual 3–11px leaves correspond to
+    ~2.4–8.6cm projected length. Physical relief follows each blade
+    ridge, while the broad colour field differentiates tucked moss mats
+    from young light grass without artificial cast lighting.
+    """
     rng=np.random.default_rng(seed)
     broad,mid=fields(rng)
-    cover=smooth(.64*broad+.36*mid,.31,.63)
-    dirt=palette((101,85,59),(127,111,76),broad,mid,13)
-    green=mix(colour((58,72,48)),colour((100,112,68)),smooth(.55*mid+.45*broad,.25,.79))
-    col=mix(dirt,green,cover)
-    mat=cover*smooth(value_field(rng,14),.21,.78)
-    tu=tufts(rng,cover)
-    # Leaf tips differ in pigment, not directional illumination; no fake cast shadow.
-    col=mix(col,colour((108,120,72)),tu*.55)
-    height=.033+.027*cover+.009*mat+.014*tu
-    rough=220+23*cover-13*tu
-    ao=231+9*cover-12*tu
-    pebble_pass(rng,col,height,rough,ao,1-cover,70,(5,14),
-                [(117,111,87),(96,95,75),(137,125,93)],lift=.009)
-    return col,height,rough,ao,np.zeros_like(broad),broad,cover
+    cover=smooth(.74*broad+.26*mid,.17,.58)
+    pigment=smooth(.60*broad+.40*mid,.22,.79)
+    dirt=palette((83,68,43),(119,102,61),broad,mid,12)
+    green=mix(colour((42,83,27)),colour((98,142,52)),pigment)
+    green+=(value_field(rng,31)-.5)[...,None]*12
+    col=mix(dirt,green,.72+.28*cover)
+    height=.036+.013*cover+.007*(mid-.5)
+    rough=219-17*cover+9*mid
+    ao=221+18*cover
+    leaves=np.zeros_like(height)
+    # Clump seed centers vary in density and heading. Pack blade-shaped
+    # profiles, rather than high-frequency random pixel speckles.
+    for _ in range(1650):
+        cx,cy=int(rng.integers(N)),int(rng.integers(N))
+        if rng.random()>.25+.75*cover[cy,cx]:
+            continue
+        phase=float(rng.uniform(0,math.tau))
+        count=int(rng.integers(4,8))
+        for i in range(count):
+            angle=phase+(i/(count-1)-.5)*2.65+float(rng.uniform(-.35,.35))
+            dx,dy=math.cos(angle),math.sin(angle)
+            l=float(rng.uniform(3.2,10.8));w=float(rng.uniform(.64,1.48))
+            jx,jy=int(rng.integers(-2,3)),int(rng.integers(-2,3))
+            idx,(xx,yy)=periodic_local(cx+jx,cy+jy,int(math.ceil(l+2)))
+            u=(xx*dx+yy*dy)/l
+            v=-xx*dy+yy*dx+float(rng.uniform(-.8,.8))*u*u
+            half=w*np.maximum(.04,1-smooth(u,.15,1))
+            shape=smooth(u,-.10,.10)*(1-smooth(u,.89,1.05))
+            ridge=(1-smooth(abs(v),half*.18,half+.40))*shape
+            core=(1-smooth(abs(v),0,half+.35))*shape
+            v0=float(rng.uniform(0,1))
+            base=colour((37+42*v0,77+57*v0,22+26*v0))
+            tip=colour((83+28*v0,128+36*v0,35+23*v0))
+            leaf=mix(base,tip,smooth(u,.1,.97))
+            # Blade tip pigment and a central height ridge follow actual leaf geometry.
+            col[idx]=mix(col[idx],leaf,ridge*.82)
+            height[idx]=np.maximum(height[idx],.039+.012*cover[idx]+.010*core)
+            rough[idx]=rough[idx]*(1-ridge*.78)+(183+30*v0)*ridge*.78
+            ao[idx]=ao[idx]*(1-ridge*.45)+(226+14*v0)*ridge*.45
+            leaves[idx]=np.maximum(leaves[idx],ridge)
+    return col,height,rough,ao,np.zeros_like(broad),broad,leaves
 
 
 def stone(seed):
@@ -299,10 +307,12 @@ def material(name, generator, seed):
 
 
 if __name__=="__main__":
-    if len(sys.argv)!=2:
-        raise SystemExit("usage: paint_terrain.py /tmp/vein-terrain-material-input")
+    if len(sys.argv) not in (2,3) or (len(sys.argv)==3 and sys.argv[2] not in ("ash","soil","moss","stone")):
+        raise SystemExit("usage: paint_terrain.py /tmp/vein-terrain-material-input [ash|soil|moss|stone]")
     OUT=Path(sys.argv[1]).resolve();OUT.mkdir(parents=True,exist_ok=True)
     for name,generator,seed in (("ash",ash,67102),("soil",soil,37291),
                                 ("moss",moss,51827),("stone",stone,93814)):
+        if len(sys.argv)==3 and sys.argv[2]!=name:
+            continue
         material(name,generator,seed)
         print(name,"generated six editable material-source maps",flush=True)

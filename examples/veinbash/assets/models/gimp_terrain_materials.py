@@ -32,6 +32,9 @@ ASSETS=Path(os.environ["VEIN_ART_ASSETS"])
 WORK=ASSETS/"texture_sources"
 NATIVE=ASSETS/"textures"
 MODE=os.environ.get("VEIN_TERRAIN_MODE","export")
+REBUILD_LAYER=os.environ.get("VEIN_TERRAIN_REBUILD_LAYER")
+if REBUILD_LAYER is not None and (MODE!="build" or REBUILD_LAYER not in ORDER):
+    raise RuntimeError("VEIN_TERRAIN_REBUILD_LAYER requires build mode and a valid layer key")
 if MODE not in ("build","export"):
     raise RuntimeError("VEIN_TERRAIN_MODE must be build or export")
 WORK.mkdir(exist_ok=True)
@@ -97,7 +100,7 @@ def channel_bytes(image, name, channel):
 
 packed={channel:bytearray(struct.pack("<3I",SIZE,SIZE,len(ORDER))) for channel in MAPS}
 for name in ORDER:
-    image=build(name) if MODE=="build" else read(name)
+    image=build(name) if MODE=="build" and (REBUILD_LAYER is None or name==REBUILD_LAYER) else read(name)
     for channel in MAPS:
         packed[channel].extend(channel_bytes(image,name,channel))
     image.delete()

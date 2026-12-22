@@ -1,4 +1,5 @@
 #include "client_assets.hpp"
+#include "client_terrain_paint.hpp"
 #include "veingine/assets/binary.hpp"
 #include "veingine/assets/mesh.hpp"
 #include "veingine/assets/raw_bytes.hpp"
@@ -51,15 +52,8 @@ bool terrain_asset(ClientAssets &a) {
         for (uint32_t z = 0; ok&&z < map.rows; ++z)
             for (uint32_t x = 0; ok&&x < map.columns; ++x) {
                 const auto idx = x + z * map.columns;
-                const uint16_t cost = map.costs[idx];
-                const float *base = cost == 0 ? cfg->colors.blocked : cost > 1 ? cfg->colors.rough : cfg->colors.ground;
-                // The authored ground map carries hue/value and weathering;
-                // terrain palette only modulates surface categories relative to ground.
-                float tint[3]{};
-                for(unsigned channel=0;channel<3;++channel)
-                    tint[channel]=cfg->colors.ground[channel]>0?fminf(1,base[channel]/cfg->colors.ground[channel]):1;
-                // Material variation samples shared grid vertices, so equal-cost
-                // adjacent cells have no artificial checkerboard seams.
+                // Material rules and generated control map determine colour;
+                // navigation costs are not a hidden colour/category switch.
                 constexpr unsigned vx[]{0, 0, 1, 0, 1, 1}, vz[]{0, 1, 1, 0, 1, 0};
                 const float px = float(x) * map.cell_size - c->map_width * .5f,
                             pz = float(z) * map.cell_size - c->map_depth * .5f;
@@ -72,7 +66,7 @@ bool terrain_asset(ClientAssets &a) {
                     if(!terrain_vertex_height(map,x+vx[i],z+vz[i],&elevation)){ok=false;break;}
                     const auto *n=normals[i/3];
                     vertices[out++] = {{{xx[i],elevation,zz[i]},
-                                        {tint[0],tint[1],tint[2]}, {n[0],n[1],n[2]}},
+                                        {1,1,1}, {n[0],n[1],n[2]}},
                                        {float(x%cfg->terrain_texture_cells+vx[i])/cfg->terrain_texture_cells,
                                         float(z%cfg->terrain_texture_cells+vz[i])/cfg->terrain_texture_cells}};
                 }
@@ -109,6 +103,27 @@ bool minimap_asset(ClientAssets &a) {
             data[8 + i * 4 + j] = uint8_t(roundf(base[j] * 255));
         data[8 + i * 4 + 3] = 255;
     }
+    // Mini-map path coverage uses the actual same authored center-lines and
+    // widths. Low resolution deliberately communicates regional navigability.
+    uint8_t *paths{};size_t path_bytes{};
+    if(c->path_count&&path_control_texture(*c,1.f/map.cell_size,map.cell_size,0,a.limits.max_host_bytes,&paths,&path_bytes)){
+        if(path_bytes==size)for(size_t i=0;i<count;++i){
+            const float blend=float(paths[8+i*4])/255;
+            if(map.costs[i])for(unsigned j=0;j<3;++j)
+                data[8+i*4+j]=uint8_t(roundf(data[8+i*4+j]*(1-blend)+cfg->colors.map_path[j]*255*blend));
+        }
+        free(paths);
+    }
+    for(uint32_t i=0;i<c->object_count;++i){
+        const auto &o=c->objects[i];if(o.width<=0||o.depth<=0)continue;
+        const double cell=map.cell_size;
+        const int x0=int(fmax(0.,floor((o.x-o.width*.5+c->map_width*.5)/cell))),
+                  x1=int(fmin(map.columns,ceil((o.x+o.width*.5+c->map_width*.5)/cell))),
+                  z0=int(fmax(0.,floor((o.z-o.depth*.5+c->map_depth*.5)/cell))),
+                  z1=int(fmin(map.rows,ceil((o.z+o.depth*.5+c->map_depth*.5)/cell)));
+        for(int z=z0;z<z1;++z)for(int x=x0;x<x1;++x)for(unsigned j=0;j<3;++j)
+            data[8+(size_t(z)*map.columns+x)*4+j]=uint8_t(roundf(cfg->colors.map_obstacle[j]*255));
+    }
     const bool ok = assets::asset_request_memory(a.server, a.texture_type, "generated/minimap", 0, data, size,
                                                  &a.minimap) == assets::ASSET_OK &&
                     ready(a, a.minimap);
@@ -135,6 +150,7 @@ bool create_materials(ClientAssets &a) {
         const auto *current=visuals(a);if(!current){ok=false;break;}
         const auto value=current->materials[i];
         renderer3d::PbrMaterialAsset m{};m.encode_srgb=false;
+        m.alpha_cutoff=value.alpha_cutoff;m.double_sided=value.double_sided;
         m.metallic=value.metallic;m.roughness=value.roughness;m.ao=value.ao;
         m.normal_scale=value.normal_scale;m.team_strength=value.team_strength;
         memcpy(m.emissive,value.emissive,sizeof(m.emissive));
@@ -147,6 +163,18 @@ bool create_materials(ClientAssets &a) {
             for(unsigned k=0;k<4;++k){
                 const auto &r=src.rules[k];
                 b.layers[k]={r.height_min,r.height_max,r.height_width,r.slope_min,r.slope_max,r.slope_width,r.uv_scale,r.weight};
+            }
+            if(src.path_control){
+                const auto *c=client_content(a);
+                uint8_t *pixels{};size_t bytes{};
+                if(!c||!path_control_texture(*c,src.control_density,src.path_fade,src.path_layer,a.limits.max_host_bytes,&pixels,&bytes)){ok=false;break;}
+                b.control_origin[0]=-c->map_width*.5f;b.control_origin[1]=-c->map_depth*.5f;
+                b.control_extent[0]=c->map_width;b.control_extent[1]=c->map_depth;b.control_strength=src.control_strength;
+                char control_key[256]{};const int n=snprintf(control_key,sizeof(control_key),"generated/path_control/%s.tex",value.id);
+                const bool loaded=n>0&&size_t(n)<sizeof(control_key)&&
+                    assets::asset_request_memory(a.server,a.texture_type,control_key,0,pixels,bytes,&m.layer_control)==assets::ASSET_OK&&ready(a,m.layer_control);
+                free(pixels);
+                if(!loaded){ok=false;break;}
             }
             if(!request(a,a.array_srgb_type,src.albedo,&m.layer_albedo)||
                !request(a,a.array_linear_type,src.orm,&m.layer_orm)||
@@ -169,10 +197,15 @@ bool create_materials(ClientAssets &a) {
     if(!ok||!v||v->terrain_material>=a.material_count)return false;
     a.terrain_material=a.materials[v->terrain_material];return true;
 }
-bool bind_material(const ClientAssets &a,const char *mesh,assets::AssetHandle *out){
-    const auto *v=visuals(a);uint32_t id{};
-    if(!v||!visual_find_material(*v,mesh,&id)||id>=a.material_count){fprintf(stderr,"Missing material binding: %s\n",mesh);return false;}
-    *out=a.materials[id];return true;
+bool load_bound_mesh(ClientAssets &a,const char *mesh,assets::AssetHandle *out,assets::AssetHandle *material) {
+    const auto *v=visuals(a);uint32_t index{};
+    if(!v||!visual_find_binding(*v,mesh,&index)||index>=a.binding_count||v->bindings[index].material>=a.material_count){
+        fprintf(stderr,"Missing material binding: %s\n",mesh);return false;}
+    *material=a.materials[v->bindings[index].material];
+    // Each distinct mesh acquires exactly one lease. Thousands of authored
+    // scene instances share that handle; no per-instance asset requests.
+    if(!a.binding_meshes[index].generation&&!request(a,a.mesh_type,mesh,&a.binding_meshes[index]))return false;
+    *out=a.binding_meshes[index];return true;
 }
 } // namespace
 const Content *client_content(const ClientAssets &a) {
@@ -182,6 +215,12 @@ const EconomyContent *client_economy(const ClientAssets &a) {
     return static_cast<const EconomyContent *>(assets::asset_get(a.server,a.economy,a.economy_type));
 }
 const VisualConfig *client_visuals(const ClientAssets &a){return visuals(a);}
+bool client_bound_mesh(const ClientAssets &a,const char *name,assets::AssetHandle *mesh,assets::AssetHandle *material) {
+    const auto *v=visuals(a);uint32_t index{};
+    if(!mesh||!material||!v||!visual_find_binding(*v,name,&index)||index>=a.binding_count||
+       v->bindings[index].material>=a.material_count||!a.binding_meshes[index].generation)return false;
+    *mesh=a.binding_meshes[index];*material=a.materials[v->bindings[index].material];return true;
+}
 const ClientConfig *client_config(const ClientAssets &a) {
     return static_cast<const ClientConfig *>(assets::asset_get(a.server, a.config, a.config_type));
 }
@@ -216,6 +255,10 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
     const auto *c = client_content(a);
     if (!c)
         return false;
+    const auto *draw_config=visuals(a);if(!draw_config)return false;
+    a.binding_count=draw_config->binding_count;
+    a.binding_meshes=static_cast<assets::AssetHandle *>(calloc(a.binding_count,sizeof(assets::AssetHandle)));
+    if(a.binding_count&&!a.binding_meshes)return false;
     a.actor_count = c->actor_count;
     a.building_count = c->building_count;
     a.actors = static_cast<assets::AssetHandle *>(calloc(a.actor_count, sizeof(assets::AssetHandle)));
@@ -233,7 +276,7 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
         if (strlen(mesh) >= sizeof(path))
             return false;
         strcpy(path, mesh);
-        if (!bind_material(a,path,&a.actor_materials[i]) || !request(a, a.mesh_type, path, &a.actors[i]))
+        if (!load_bound_mesh(a,path,&a.actors[i],&a.actor_materials[i]))
             return false;
     }
     for (uint32_t i = 0; i < a.building_count; ++i) {
@@ -242,8 +285,17 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
         if (strlen(mesh) >= sizeof(path))
             return false;
         strcpy(path, mesh);
-        if (!bind_material(a,path,&a.building_materials[i]) || !request(a, a.mesh_type, path, &a.buildings[i]))
+        if (!load_bound_mesh(a,path,&a.buildings[i],&a.building_materials[i]))
             return false;
+    }
+    c=client_content(a);if(!c)return false;
+    const uint32_t object_count=c->object_count;
+    for(uint32_t i=0;i<object_count;++i){
+        c=client_content(a);if(!c)return false;
+        const char *mesh=c->objects[i].mesh;
+        if(!mesh||strlen(mesh)>=sizeof(path))return false;
+        strcpy(path,mesh);assets::AssetHandle mh{},mat{};
+        if(!load_bound_mesh(a,path,&mh,&mat))return false;
     }
     const auto *econ=client_economy(a);
     if(!econ)return false;
@@ -257,7 +309,7 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
         const char *mesh=visual_find_deposit_model(*v,raw->deposits[i].resource);
         if(!mesh||strlen(mesh)>=sizeof(path)){fprintf(stderr,"Missing deposit model\n");return false;}
         strcpy(path,mesh);
-        if(!bind_material(a,path,&a.deposit_materials[i])||!request(a,a.mesh_type,path,&a.deposit_meshes[i]))return false;
+        if(!load_bound_mesh(a,path,&a.deposit_meshes[i],&a.deposit_materials[i]))return false;
     }
     const auto *v=visuals(a);if(!v)return false;
     a.scenery_count=v->scenery_count;
@@ -267,15 +319,11 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
     for(uint32_t i=0;i<a.scenery_count;++i){
         v=visuals(a);if(!v)return false;
         strcpy(path,v->scenery[i].mesh);
-        if(!bind_material(a,path,&a.scenery_materials[i])||!request(a,a.mesh_type,path,&a.scenery_meshes[i]))return false;
+        if(!load_bound_mesh(a,path,&a.scenery_meshes[i],&a.scenery_materials[i]))return false;
     }
     const auto *cfg = client_config(a);
     if (!cfg)
         return false;
-    strcpy(path, cfg->ruin_mesh);
-    if (!bind_material(a,path,&a.ruin_material) || !request(a, a.mesh_type, path, &a.ruin)) return false;
-    cfg = client_config(a);
-    if (!cfg) return false;
     strcpy(path, cfg->font);
     return request(a, a.raw_type, path, &a.font) && terrain_asset(a) && minimap_asset(a);
 }
@@ -284,6 +332,7 @@ void client_assets_destroy(ClientAssets *a) {
         return;
     assets::asset_server_destroy(a->server);
     free(a->deposit_meshes);free(a->deposit_materials);free(a->scenery_meshes);free(a->scenery_materials);
+    free(a->binding_meshes);
     free(a->actors);
     free(a->buildings);
     free(a->actor_materials);free(a->building_materials);free(a->materials);

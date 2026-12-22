@@ -94,7 +94,6 @@ int parse(lua_State *l) {
     string(l, 1, "title", c.title, sizeof(c.title));
     string(l, 1, "scenario_title", c.scenario_title, sizeof(c.scenario_title));
     string(l, 1, "font", c.font, sizeof(c.font));
-    string(l, 1, "ruin_mesh", c.ruin_mesh, sizeof(c.ruin_mesh));
     c.player_count = array(l, 1, "players", max_array_size<ClientPlayer>());
     require(l, c.player_count > 0, "at least one player required");
     auto *players = static_cast<ClientPlayer *>(assets::asset_allocate(
@@ -147,7 +146,7 @@ int parse(lua_State *l) {
     N(shadow_extent, 1, 10000);
     N(shadow_depth, 1, 10000);
     N(shadow_bias, 0, .1f);
-    N(exposure,.01f,16); N(ao_radius,.01f,100); N(ao_strength,0,1); N(ao_bias,0,c.ao_radius);
+    N(exposure,.01f,16); N(sun_intensity,0,32); N(ao_radius,.01f,100); N(ao_strength,0,1); N(ao_bias,0,c.ao_radius);
     N(rim_strength,0,1); N(rim_power,1,16); N(fog_density,0,1); N(fog_falloff,0,1); N(fog_base,-1000,1000);
 #undef N
 #define I(k, lo, hi) c.k = integer(l, 1, #k, lo, hi)
@@ -190,6 +189,7 @@ int parse(lua_State *l) {
     RGB(ui_text);
     RGB(ui_muted);
     RGB(ui_warning);
+    RGB(map_path); RGB(map_obstacle);
 #undef RGB
     lua_pop(l, 1);
     require(l,array(l,1,"sun_rotation",4)==4,"sun quaternion");
@@ -298,6 +298,14 @@ int parse_visuals(lua_State *l) {
             string(l,lt,"albedo",b.albedo,sizeof(b.albedo));string(l,lt,"orm",b.orm,sizeof(b.orm));string(l,lt,"normal",b.normal,sizeof(b.normal));
             lua_getfield(l,lt,"world_uv");require(l,lua_isboolean(l,-1),"world_uv");b.world_uv=lua_toboolean(l,-1);lua_pop(l,1);
             b.fallback_layer=integer(l,lt,"fallback_layer",1,4)-1;
+            lua_getfield(l,lt,"path_control");
+            if(!lua_isnil(l,-1)){
+                require(l,lua_istable(l,-1),"path control table");const int pt=lua_gettop(l);
+                b.path_control=true;b.path_layer=integer(l,pt,"layer",1,4)-1;
+                b.control_density=number(l,pt,"pixels_per_metre",.1f,64);
+                b.path_fade=number(l,pt,"edge_fade",.01f,100);b.control_strength=number(l,pt,"strength",.001f,1);
+            }
+            lua_pop(l,1);
 #define L(k,lo,hi) b.k=number(l,lt,#k,lo,hi)
             L(relief_width,.001f,1);L(relief_strength,0,1);L(noise_frequency,0,100);L(noise_strength,0,1);L(macro_frequency,0,100);L(macro_strength,0,1);
 #undef L
@@ -316,6 +324,11 @@ int parse_visuals(lua_State *l) {
         optional_path(l,t,"team_mask",m.team_mask,sizeof(m.team_mask));
         m.metallic=number(l,t,"metallic",0,1);m.roughness=number(l,t,"roughness",0,1);m.ao=number(l,t,"ao",0,1);
         m.normal_scale=number(l,t,"normal_scale",0,1);m.team_strength=number(l,t,"team_strength",0,1);
+        lua_getfield(l,t,"alpha_cutoff");
+        if(!lua_isnil(l,-1)){const double v=lua_tonumber(l,-1);require(l,lua_type(l,-1)==LUA_TNUMBER&&isfinite(v)&&v>=0&&v<=1,"alpha cutoff");m.alpha_cutoff=float(v);}
+        lua_pop(l,1);lua_getfield(l,t,"double_sided");
+        if(!lua_isnil(l,-1)){require(l,lua_isboolean(l,-1),"double_sided");m.double_sided=lua_toboolean(l,-1);}
+        lua_pop(l,1);require(l,!m.layered.enabled||m.alpha_cutoff==0,"layered alpha cutout unsupported");
         require(l,array(l,t,"emissive",3)==3,"emissive vector");
         for(int j=0;j<3;++j){lua_rawgeti(l,-1,j+1);double v=lua_tonumber(l,-1);
             require(l,lua_type(l,-1)==LUA_TNUMBER&&isfinite(v)&&v>=0&&v<=FLT_MAX,"emissive");m.emissive[j]=float(v);lua_pop(l,1);}
@@ -387,11 +400,15 @@ const char *visual_find_deposit_model(const VisualConfig &c,const char *resource
     while(lo<hi){const uint32_t mid=lo+(hi-lo)/2;if(strcmp(c.deposit_models[mid].resource,resource)<0)lo=mid+1;else hi=mid;}
     return lo<c.deposit_model_count&&!strcmp(c.deposit_models[lo].resource,resource)?c.deposit_models[lo].mesh:nullptr;
 }
-bool visual_find_material(const VisualConfig &c,const char *mesh,uint32_t *out) {
+bool visual_find_binding(const VisualConfig &c,const char *mesh,uint32_t *out) {
     if(!mesh||!out)return false;
     uint32_t lo=0,hi=c.binding_count;
     while(lo<hi){const uint32_t mid=lo+(hi-lo)/2;if(strcmp(c.bindings[mid].mesh,mesh)<0)lo=mid+1;else hi=mid;}
     if(lo==c.binding_count||strcmp(c.bindings[lo].mesh,mesh))return false;
-    *out=c.bindings[lo].material;return true;
+    *out=lo;return true;
+}
+bool visual_find_material(const VisualConfig &c,const char *mesh,uint32_t *out) {
+    uint32_t index{};if(!out||!visual_find_binding(c,mesh,&index))return false;
+    *out=c.bindings[index].material;return true;
 }
 } // namespace veingine::examples::veinbash

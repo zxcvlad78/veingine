@@ -9,6 +9,8 @@ struct VisualLayerRule {
 struct VisualLayerBlend {
     bool enabled,world_uv;
     uint32_t fallback_layer;
+    bool path_control; uint32_t path_layer;
+    float control_density,path_fade,control_strength;
     float relief_width,relief_strength,noise_frequency,noise_strength,macro_frequency,macro_strength;
     char albedo[256],orm[256],normal[256];
     VisualLayerRule rules[4]; // renderer layer contract; order corresponds to authored arrays
@@ -16,7 +18,8 @@ struct VisualLayerBlend {
 struct VisualMaterialDef {
     VisualLayerBlend layered;
     char id[128], albedo[256], orm[256], normal[256], emissive_map[256], team_mask[256];
-    float metallic, roughness, ao, normal_scale, team_strength, emissive[3];
+    float metallic, roughness, ao, normal_scale, team_strength, emissive[3],alpha_cutoff;
+    bool double_sided;
 };
 struct VisualBinding { char mesh[256]; uint32_t material; };
 struct VisualDepositModel { char resource[128], mesh[256]; };
@@ -32,5 +35,6 @@ struct VisualConfig {
 };
 assets::AssetLoader visual_config_loader();
 const char *visual_find_deposit_model(const VisualConfig &, const char *resource);
+bool visual_find_binding(const VisualConfig &, const char *mesh,uint32_t *out);
 bool visual_find_material(const VisualConfig &, const char *mesh, uint32_t *out);
 } // namespace veingine::examples::veinbash

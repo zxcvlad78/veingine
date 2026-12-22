@@ -28,7 +28,7 @@ constexpr char economy[] =
     "interact_range=1}},"
     "recipes={{id='cut',building='mill',duration_ns=2000000000,inputs={{resource='wood',quantity=1}},"
     "outputs={{resource='board',quantity=2}}}}}";
-const ContentLimits limits{4096, 1 << 20, 4 << 20, 1 << 16, 2000000};
+const ContentLimits limits{4096, 1 << 20, 4 << 20, 1 << 16, 8000000};
 const EconomyContent *load(a::AssetServer *server, a::AssetTypeId type, const char *key, const char *text,
                            a::AssetHandle *h, a::AssetInfo *info) {
     check(a::asset_request_memory(server, type, key, 0, text, strlen(text), h) == a::ASSET_OK, "request");

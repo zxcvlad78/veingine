@@ -26,6 +26,20 @@ struct StartSite {
     uint32_t building; // index into buildings
     float x, z;        // world position on the centered map
 };
+// Authored static world object. Uniform visual scale and yaw in radians.
+// width/depth are final world-space axis-aligned footprint metres, not scaled
+// again by the renderer. Both zero means a passable decoration; otherwise both
+// are strictly positive. Authored order remains stable for presentation.
+struct MapObject {
+    const char *mesh;
+    float x, z, yaw, scale, width, depth;
+};
+// Full-width capsule around an authored segment, clipped at map bounds.
+// Cost is a positive upper bound: paths never increase/reopen blocked cells.
+struct MapPath {
+    float x0, z0, x1, z1, width;
+    uint16_t cost;
+};
 struct Content {
     const ResourceDef *resources;
     uint32_t resource_count;
@@ -39,9 +53,13 @@ struct Content {
     TerrainDefinition terrain;
     const char *strings;    // single pool owns all definition strings
     size_t allocated_bytes; // persistent requested array and string bytes
+    const MapObject *objects{};
+    uint32_t object_count{};
+    const MapPath *paths{};
+    uint32_t path_count{};
 };
 struct ContentLimits {
-    uint32_t max_entries; // aggregate resources + actors + buildings + start sites
+    uint32_t max_entries; // aggregate resources + actors + buildings + start sites + map objects + paths
     size_t max_host_bytes;
     size_t lua_memory_bytes;
     size_t max_source_bytes;

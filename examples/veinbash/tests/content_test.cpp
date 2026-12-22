@@ -90,6 +90,51 @@ int main(int argc, char **argv) {
             "nonfinite height");
         content_destroy(&elevated);
     }
+    {
+        constexpr char object_source[] =
+            "return {version=2,resources={},actors={},buildings={{id='hall',name='Hall',mesh='hall.mesh',hp=1,width=1,depth=1}},"
+            "map={columns=4,rows=4,cell_size=2,costs={1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},"
+            "starts={{id='start',building='hall',x=-3,z=-3}},"
+            "objects={{mesh='trees/one.mesh',x=1,z=1,yaw=.4,scale=2,width=.7,depth=.9},"
+            "{mesh='plants/one.mesh',x=3,z=1,yaw=0,scale=1,width=0,depth=0}},"
+            "paths={{x0=-3,z0=1,x1=3,z1=1,width=2,cost=1}}}}";
+        Content layout{};
+        check(load(&layout, object_source, error, sizeof(error)) && layout.object_count == 2 &&
+                  layout.path_count == 1 && !strcmp(layout.objects[0].mesh, "trees/one.mesh") &&
+                  layout.objects[0].width == .7f && layout.objects[0].scale == 2 &&
+                  layout.objects[1].width == 0 && layout.paths[0].width == 2,
+              "ordered map layout loaded", error);
+        const auto *old_objects = layout.objects;
+        const auto *old_paths = layout.paths;
+        const char *prefix =
+            "return {version=2,resources={},actors={},buildings={{id='hall',name='Hall',mesh='hall.mesh',hp=1,width=.4,depth=.4}},"
+            "map={columns=2,rows=2,cell_size=2,costs={1,1,1,1},starts={{id='start',building='hall',x=-1,z=-1}},";
+        const char *bad[]{
+            "objects={{mesh='tree.mesh',x=0,z=0,yaw=0,scale=1,width=0,depth=1}}}}",
+            "objects={{mesh='tree.mesh',x=1.9,z=0,yaw=0,scale=1,width=1,depth=1}}}}",
+            "objects={{mesh='tree.mesh',x=0,z=0,yaw=0,scale=0,width=0,depth=0}}}}",
+            "objects={{mesh='tree.mesh',x=0,z=0,yaw=0/0,scale=1,width=0,depth=0}}}}",
+            "objects={{mesh='../tree.mesh',x=0,z=0,yaw=0,scale=1,width=0,depth=0}}}}",
+            "paths={{x0=0,z0=0,x1=0,z1=0,width=1,cost=1}}}}",
+            "paths={{x0=0,z0=0,x1=1,z1=0,width=1,cost=0}}}}",
+            "paths={{x0=0,z0=0,x1=1,z1=0,width=1,cost=65536}}}}"
+        };
+        char rejected[1024];
+        for (const char *tail : bad) {
+            const int n = snprintf(rejected, sizeof(rejected), "%s%s", prefix, tail);
+            check(n > 0 && size_t(n) < sizeof(rejected), "fixture size");
+            invalid(&layout, rejected, "invalid static object/path schema");
+            check(layout.objects == old_objects && layout.paths == old_paths, "map layout rollback");
+        }
+        auto small = limits;
+        small.max_entries = 4;
+        check(!load(&layout, object_source, error, sizeof(error), small) &&
+                  layout.objects == old_objects && layout.paths == old_paths,
+              "objects and paths count against aggregate limits");
+        content_destroy(&layout);
+        check(!layout.objects && !layout.paths && !layout.object_count && !layout.path_count,
+              "layout ownership destroyed");
+    }
     invalid(&c, "return {version=7}", "unsupported format version");
     invalid(&c,
             "return "

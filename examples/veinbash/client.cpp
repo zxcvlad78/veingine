@@ -173,12 +173,8 @@ bool create_world(Client &c) {
     if (!c.content || !c.config || !raw || !economy_resolve(*raw,*c.content,&c.economy,size_t(c.config->economy_budget_mib)*1024*1024,error,sizeof(error))) {
         fprintf(stderr,"Economy configuration: %s\n",error);return false;
     }
-    const auto &map = c.content->terrain;
-    uint64_t blocked = 0;
-    for (uint64_t i = 0; i < uint64_t(map.columns) * map.rows; ++i)
-        blocked += map.costs[i] == 0;
-    const uint64_t capacity =
-        uint64_t(c.config->spawn_count) + blocked + 2 * uint64_t(c.config->player_count) + c.economy.deposit_count + c.assets.scenery_count + 4;
+    const uint64_t capacity = uint64_t(c.config->spawn_count) + 2 * uint64_t(c.config->player_count) +
+        c.economy.deposit_count + c.assets.scenery_count + c.content->object_count + 4;
     status(c, "Create authoritative ECS world and terrain overlay");
     if (capacity > UINT32_MAX ||
         !world_create(&c.world, c.content,
@@ -254,18 +250,11 @@ bool create_world(Client &c) {
     status(c, "Attach generated terrain mesh");
     if (!renderable(c, c.assets.terrain, c.assets.terrain_material, 0, 0, 1,false))
         return false;
-    // Blocker models correspond to actual impassable terrain cells; not a
-    // separate invisible obstacle set. Navigation still uses its real map.
-    status(c, "Attach authored blocked-cell ruin meshes");
-    for (uint32_t i = 0; i < map_cell_count(c.world.map); ++i) {
-        uint16_t cost{};
-        float x{}, z{};
-        if (!map_base_cost(c.world.map, i, &cost) || !map_cell_center(c.world.map, i, &x, &z))
-            return false;
-        // A steep triangle is its own obstacle, not a fictional ruin.
-        if (!cost && terrain_cell_walkable(map,i) &&
-            !renderable(c, c.assets.ruin, c.assets.ruin_material, x, z, map.cell_size))
-            return false;
+    status(c,"Attach authored world objects");
+    for(uint32_t i=0;i<c.content->object_count;++i){
+        const auto &object=c.content->objects[i];assets::AssetHandle mesh{},material{};
+        if(!client_bound_mesh(c.assets,object.mesh,&mesh,&material)||
+           !renderable(c,mesh,material,object.x,object.z,object.scale,true,object.yaw))return false;
     }
     const auto *visual=client_visuals(c.assets);
     if(!visual||visual->scenery_count!=c.assets.scenery_count)return false;
@@ -279,7 +268,7 @@ bool create_world(Client &c) {
         ecs::ecs_spawn(c.world.ecs, {&c.render_ids.light, 1}, &c.light) != ecs::ECS_OK)
         return false;
     r3::DirectionalLight light{};
-    memcpy(light.color, c.config->colors.light, sizeof(light.color));
+    for(unsigned i=0;i<3;++i)light.color[i]=c.config->colors.light[i]*c.config->sun_intensity;
     memcpy(light.ambient, c.config->colors.ambient, sizeof(light.ambient));
     auto &env=light.environment;
     env.hemisphere=true;

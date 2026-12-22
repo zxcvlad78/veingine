@@ -11,11 +11,11 @@ namespace veingine::examples::veinbash {
 struct ClientAssets {
     assets::AssetServer *server{};
     assets::AssetTypeId content_type{}, config_type{}, mesh_type{}, texture_type{}, raw_type{}, economy_type{}, visual_type{}, srgb_type{}, material_type{}, array_linear_type{}, array_srgb_type{};
-    assets::AssetHandle content{}, config{}, terrain{}, ruin{}, minimap{}, font{}, economy{}, visuals{}, terrain_material{}, ruin_material{};
+    assets::AssetHandle content{}, config{}, terrain{}, minimap{}, font{}, economy{}, visuals{}, terrain_material{};
     assets::AssetHandle *actors{}, *buildings{}, *actor_materials{}, *building_materials{}, *materials{};
-    assets::AssetHandle *deposit_meshes{}, *deposit_materials{}, *scenery_meshes{}, *scenery_materials{};
-    uint32_t actor_count{}, building_count{}, material_count{}, deposit_count{}, scenery_count{};
-    ContentLimits limits{4096, 16 * 1024 * 1024, 16 * 1024 * 1024, 1024 * 1024, 2000000};
+    assets::AssetHandle *deposit_meshes{}, *deposit_materials{}, *scenery_meshes{}, *scenery_materials{}, *binding_meshes{};
+    uint32_t actor_count{}, building_count{}, material_count{}, deposit_count{}, scenery_count{}, binding_count{};
+    ContentLimits limits{4096, 16 * 1024 * 1024, 16 * 1024 * 1024, 1024 * 1024, 8000000};
     renderer3d::MeshAssetSettings mesh_settings{graphics::BufferUsage::immutable};
     graphics::TextureAssetSettings texture_settings{graphics::TextureFormat::rgba8,
                                                     graphics::TextureFilter::trilinear};
@@ -30,4 +30,5 @@ const Content *client_content(const ClientAssets &);
 const ClientConfig *client_config(const ClientAssets &);
 const EconomyContent *client_economy(const ClientAssets &);
 const VisualConfig *client_visuals(const ClientAssets &);
+bool client_bound_mesh(const ClientAssets &,const char *name,assets::AssetHandle *mesh,assets::AssetHandle *material);
 } // namespace veingine::examples::veinbash

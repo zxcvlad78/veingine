@@ -6,19 +6,21 @@ visual_config {
          metallic=1,roughness=1,ao=1,normal_scale=.7,team_strength=0,emissive={0,0,0},
          layers={
            albedo="textures/vein_terrain_albedo.texarray",orm="textures/vein_terrain_orm.texarray",normal="textures/vein_terrain_normal.texarray",
-           world_uv=true,fallback_layer=2,relief_width=.3,relief_strength=.65,
+           world_uv=true,fallback_layer=2,relief_width=.3,relief_strength=.40,
+           path_control={layer=2,pixels_per_metre=5,edge_fade=1.2,strength=1},
            noise_frequency=.11,noise_strength=.45,macro_frequency=.043,macro_strength=.23,
            -- Array order authored by terrain material export: ash, soil, moss, stone.
            rules={
-             {height_min=-10,height_max=-.4,height_width=1.6,slope_min=0,slope_max=.22,slope_width=.10,uv_scale=.25,weight=1},
-             {height_min=-2,height_max=2.1,height_width=1.5,slope_min=0,slope_max=.32,slope_width=.12,uv_scale=.25,weight=.8},
-             {height_min=.15,height_max=4.8,height_width=1.5,slope_min=0,slope_max=.13,slope_width=.12,uv_scale=.25,weight=1},
-             {height_min=.9,height_max=14,height_width=1.9,slope_min=.08,slope_max=1,slope_width=.15,uv_scale=.25,weight=1}
+             {height_min=-10,height_max=-2.3,height_width=1.1,slope_min=0,slope_max=.22,slope_width=.10,uv_scale=.25,weight=.65},
+             {height_min=-3,height_max=.5,height_width=1.2,slope_min=0,slope_max=.32,slope_width=.12,uv_scale=.25,weight=.22},
+             {height_min=-1.9,height_max=5.8,height_width=1.5,slope_min=0,slope_max=.2,slope_width=.13,uv_scale=.25,weight=1},
+             {height_min=.6,height_max=14,height_width=1.9,slope_min=.13,slope_max=1,slope_width=.12,uv_scale=.25,weight=.8}
            }
          }},
         {id="surface", albedo="textures/vein_surface_albedo.tex", orm="textures/vein_surface_orm.tex",
          normal="textures/vein_surface_normal.tex", emissive_map="", team_mask="textures/vein_surface_team.tex",
-         metallic=1, roughness=1, ao=1, normal_scale=.75, team_strength=.85, emissive={0,0,0}}
+         metallic=1, roughness=1, ao=1, normal_scale=.75, team_strength=.85, emissive={0,0,0}},
+        {id="forest",albedo="textures/vein_forest_albedo.tex",orm="textures/vein_forest_orm.tex",normal="textures/vein_forest_normal.tex",emissive_map="",team_mask="",metallic=1,roughness=1,ao=1,normal_scale=.7,team_strength=0,emissive={0,0,0},alpha_cutoff=.36,double_sided=true}
     },
     bindings = {
         {mesh="models/deadwood.mesh", material="surface"},
@@ -29,7 +31,10 @@ visual_config {
         {mesh="models/salvager.mesh", material="surface"},
         {mesh="models/stone_cluster.mesh", material="surface"},
         {mesh="models/broken_timber.mesh", material="surface"},
-        {mesh="models/dry_tuft.mesh", material="surface"}
+        {mesh="models/dry_tuft.mesh", material="surface"},
+        {mesh="models/forest_spruce.mesh",material="forest"},
+        {mesh="models/forest_pine.mesh",material="forest"},
+        {mesh="models/forest_grass.mesh",material="forest"}
     },
     deposit_models = {
         {resource="iron", mesh="models/ore_pile.mesh"},

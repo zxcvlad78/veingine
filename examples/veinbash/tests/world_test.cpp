@@ -7,6 +7,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 namespace v = veingine::examples::veinbash;
 namespace e = veingine::ecs;
@@ -18,7 +19,61 @@ static void check(bool valid, const char *description) {
 static bool same(e::EcsEntity lhs, e::EcsEntity rhs) {
     return lhs.index == rhs.index && lhs.generation == rhs.generation;
 }
+static void static_layout() {
+    // All layout coordinates are authored. Two positive footprints overlap
+    // the same cell; the decoration must not block its own cell. A path runs
+    // through both and through an originally blocked terrain cell.
+    constexpr char source[] =
+        "return {version=2,resources={},actors={},buildings={{id='hall',name='Hall',mesh='hall.mesh',hp=1,width=.4,depth=.4}},"
+        "map={columns=4,rows=4,cell_size=2,costs={3,3,3,3,3,3,3,3,0,3,3,3,3,3,3,3},"
+        "starts={{id='start',building='hall',x=-3,z=-3}},"
+        "objects={{mesh='tree.mesh',x=1,z=1,yaw=0,scale=2,width=.6,depth=.6},"
+        "{mesh='rock.mesh',x=1.2,z=1,yaw=1,scale=1,width=.6,depth=.6},"
+        "{mesh='herb.mesh',x=3,z=1,yaw=0,scale=1,width=0,depth=0}},"
+        "paths={{x0=-3,z0=1,x1=3,z1=1,width=1,cost=1}}}}";
+    v::Content c{};
+    v::ContentLimits limits{64,65536,1<<20,65536,100000};
+    char error[256]{};
+    check(v::content_load(&c, source, sizeof(source)-1, limits, error, sizeof(error)), "layout fixture");
+    v::World w{};
+    const v::WorldConfig cfg{{8,16,16}, 1<<20};
+    check(v::world_create(&w, &c, cfg), "layout world");
+    uint16_t cost{}, base{};
+    uint32_t tree{}, passable{}, path{}, blocked{}, offpath{};
+    check(v::map_world_to_cell(w.map,1,1,&tree) &&
+          v::map_world_to_cell(w.map,3,1,&passable) &&
+          v::map_world_to_cell(w.map,-1,1,&path) &&
+          v::map_world_to_cell(w.map,-3,1,&blocked) &&
+          v::map_world_to_cell(w.map,1,3,&offpath), "layout cells");
+    check(v::map_cell_cost(w.map,tree,&cost)&&cost==0&&v::map_base_cost(w.map,tree,&base)&&base==3,
+          "static overlap blocks and path never modifies obstacle cell");
+    check(v::map_cell_cost(w.map,passable,&cost)&&cost==1&&
+          v::map_footprint_clear(w.map,3,1,.4,.4), "decoration passable and path cheaper");
+    check(v::map_cell_cost(w.map,path,&cost)&&cost==1&&v::map_cell_cost(w.map,blocked,&cost)&&cost==0&&
+          v::map_cell_cost(w.map,offpath,&cost)&&cost==3, "path constrained to traversable capsule");
+    check(c.terrain.costs[path]==3&&c.terrain.costs[tree]==3, "content remains immutable");
+    e::EcsEntity owner{}, building{};
+    check(v::world_add_player(&w,0,&owner)==e::ECS_OK&&
+          v::world_place_headquarters(&w,owner,1,1,&building)==v::PLACEMENT_BLOCKED,
+          "visible static object blocks construction");
+    check(v::world_place_headquarters(&w,owner,3,1,&building)==v::PLACEMENT_OK&&
+          v::world_remove_building(&w,building)&&v::map_cell_cost(w.map,tree,&cost)&&cost==0&&
+          v::map_cell_cost(w.map,passable,&cost)&&cost==1,"dynamic overlay removal preserves static/path state");
+    v::world_destroy(&w);
+    // A manually supplied static object over an authored start cannot publish a
+    // world. Validation uses the real raster, not an approximate pairwise test.
+    const auto *original=c.objects;
+    v::MapObject bad{"tree.mesh",-3,-3,0,1,.6,.6};
+    c.objects=&bad;
+    const auto n=c.object_count;
+    c.object_count=1;
+    check(!v::world_create(&w,&c,cfg)&&!w.ecs&&!w.map,"blocked authored start fails world transactionally");
+    c.objects=original;
+    c.object_count=n;
+    v::content_destroy(&c);
+}
 int main(int argc, char **argv) {
+    static_layout();
     check(argc == 3, "scenario root and key required");
     // These are test input budgets, not game defaults or definition count limits.
     v::ContentLimits limits{10000, 16 * 1024 * 1024, 16 * 1024 * 1024, 1024 * 1024, 1000000};

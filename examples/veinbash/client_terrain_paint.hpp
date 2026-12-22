@@ -1,0 +1,9 @@
+#pragma once
+#include "content.hpp"
+namespace veingine::examples::veinbash {
+// Generated linear RGBA8 control map. Each authored path contributes a
+// smoothly faded capsule, same centerline/width as traversal cost. Caller owns
+// returned native texture bytes; zero means retain procedural material weights.
+bool path_control_texture(const Content &,float pixels_per_metre,float edge_fade,
+                          uint32_t layer,size_t byte_budget,uint8_t **bytes,size_t *size);
+}
