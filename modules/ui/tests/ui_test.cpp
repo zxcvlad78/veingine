@@ -3,6 +3,8 @@
 #include "veingine/ui/interaction.hpp"
 #include "veingine/ui/layout.hpp"
 #include "veingine/ui/widgets.hpp"
+#include <float.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -256,6 +258,33 @@ static void benchmark() {
            time[rounds / 2] / 1e6, time[(rounds * 95 + 99) / 100 - 1] / 1e6, bytes);
     ui_destroy(c);
 }
+static void malformed_font_metrics() {
+    const UiRect viewport{0, 0, 100, 100};
+    const UiColor white{1, 1, 1, 1};
+    auto *ctx = ui_create({4096, 256, 8, 1, fixture_style});
+    check(ctx, "font validation context");
+    UiFont bad = font;
+    bad.line_height = 0;
+    check(ui_measure_text(bad, "A", 1).y == 0, "invalid line height rejected");
+    bad = font;
+    bad.glyphs = nullptr;
+    check(ui_measure_text(bad, "A", 1).y == 0 && ui_begin(ctx, viewport, {}) == UI_OK &&
+              !ui_text(ctx, bad, {0, 0}, "A", 1, white) && ui_end(ctx) == UI_INVALID,
+          "nonzero glyph count without storage rejected");
+    UiGlyph glyph = glyphs[0];
+    bad = {&glyph, 1, 12, 9, 1, 63};
+    glyph.width = NAN;
+    check(ui_measure_text(bad, "?", 1).y == 0 && ui_begin(ctx, viewport, {}) == UI_OK &&
+              !ui_text(ctx, bad, {0, 0}, "?", 1, white) && ui_end(ctx) == UI_INVALID,
+          "NaN dimension cannot silently suppress glyph");
+    glyph = glyphs[0];
+    glyph.advance = FLT_MAX;
+    check(ui_measure_text(bad, "??", 2).y == 0, "overflowing text extent rejected");
+    bad = font;
+    bad.nominal_size = NAN;
+    check(ui_measure_text(bad, "A", 1).y == 0, "invalid nominal font scale rejected");
+    ui_destroy(ctx);
+}
 static void font_test(const char *path) {
     const UiCodepointRange ranges[] = {{32, 126}, {0x410, 0x44f}};
     UiFontAtlas atlas{};
@@ -298,5 +327,6 @@ int main(int argc, char **argv) {
     paste_and_scroll();
     custom_control();
     utf8();
+    malformed_font_metrics();
     puts("UI core tests passed");
 }

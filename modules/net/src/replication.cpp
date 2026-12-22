@@ -315,9 +315,12 @@ ReplicaStatus replica_apply(Replicator *r, const void *packet, size_t size) {
     return REPLICA_OK;
 }
 ReplicaStatus replica_encode_view(Replicator *r, uint64_t sequence, const void **packet, size_t *written) {
+    if (packet)
+        *packet = nullptr;
+    if (written)
+        *written = 0;
     if (!r || !packet || !written)
         return REPLICA_INVALID;
-    *packet = nullptr;
     auto status = replica_encode(r, sequence, r->packet, r->cfg.max_packet_bytes, written);
     if (status == REPLICA_OK)
         *packet = r->packet;

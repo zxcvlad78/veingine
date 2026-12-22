@@ -53,6 +53,21 @@ int main() {
     check(mesh_asset_size(3, 2, 3, false) == sizeof(bytes) &&
               mesh_asset_encode(bytes, sizeof(bytes), verts, 3, 2, indices, 3, false),
           "portable indexed encoding");
+    uint8_t unchanged[sizeof(bytes)];
+    memcpy(unchanged, bytes, sizeof(bytes));
+    const uint32_t invalid_indices[]{0, 1, 3};
+    check(!mesh_asset_encode(bytes, sizeof(bytes), verts, 3, 2, invalid_indices, 3, false) &&
+              !memcmp(bytes, unchanged, sizeof(bytes)),
+          "encoder invalid index rollback");
+    MeshVertex invalid_vertices[6];
+    memcpy(invalid_vertices, verts, sizeof(verts));
+    invalid_vertices[5].normal[2] = INFINITY;
+    check(!mesh_asset_encode(bytes, sizeof(bytes), invalid_vertices, 3, 2, indices, 3, false) &&
+              !memcmp(bytes, unchanged, sizeof(bytes)),
+          "encoder nonfinite rollback");
+    check(!mesh_asset_encode(bytes, sizeof(bytes), bytes + 16, 3, 2, indices, 3, false) &&
+              !memcmp(bytes, unchanged, sizeof(bytes)),
+          "encoder overlapping buffers rejected");
     auto h = request(s, raw, "binary/no_suffix", bytes, sizeof(bytes));
     const auto *mesh = asset_get(s, TypedAssetHandle<MeshData>{h, raw});
     check(mesh && mesh->count == 3 && mesh->frames == 2 && mesh->index_count == 3 && !mesh->textured &&

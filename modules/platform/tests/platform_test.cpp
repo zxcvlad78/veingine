@@ -24,6 +24,12 @@ int main() {
     CHECK(window_sizes(window, &w, &h, &pw, &ph));
     CHECK(w == 128 && h == 96 && pw > 0 && ph > 0);
     CHECK(!window_open(&window, {"test", 128, 96, 3, 3, 0, true, true}, &error));
+    Window second{};
+    // A non-existent GL version is a deterministic failure; the first
+    // window's current context and video-subsystem lease must survive.
+    CHECK(!window_open(&second, {"unsupported", 64, 64, 255, 0, 0, true, false}, &error));
+    CHECK(!second.handle && !second.context && SDL_GL_GetCurrentWindow() == window.handle &&
+          SDL_GL_GetCurrentContext() == window.context);
     CHECK(window_present(window, &error));
     window_close(&window);
     CHECK(!window.handle && !window.context);

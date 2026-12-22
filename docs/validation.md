@@ -189,3 +189,7 @@ See [third full review](code-review-2026-12-22-round3.md): 50/50 aggregate Relea
 ## Schema, level and CPU geometry ownership
 
 Root Release 55/55; headless Release `-Werror` 31/31. Independent Release `-Werror`: schema 1/1, level 2/2, assets 5/5, renderer3d 2/2. Clang ASan/UBSan: CPU 40/40 (LSan enabled), GPU 15/15 (LSan disabled only for the existing external driver/SDL issue). Direct OBJ and portable mesh decode are headless tests; GPU tests exercise the asset adapter.
+
+## Fourth audit after asset boundaries
+
+Release aggregate 58/58; headless Release -Werror 34/34; all 19 standalone modules Release -Werror 33/33. ASan/UBSan 43 CPU incl LSan, 15 GPU excl LSan (existing external driver finding). TSan 11/11 in assets/jobs/schedule/script. Clang Static Analyzer 25 production TUs, one init-failure diagnostic resolved and rerun clean. See `docs/code-review-2026-12-22-round4.md` for exact defects and measured schedule compile results.

@@ -39,5 +39,6 @@ ReplicaStatus replica_encode(Replicator *, uint64_t sequence, void *packet, size
 // structural edits; validate and decode entire packet before any mutation.
 ReplicaStatus replica_apply(Replicator *, const void *packet, size_t size);
 // Encodes into the replicator's bounded packet buffer. View borrowed until next encode_view.
+// Both outputs are cleared on failure when supplied.
 ReplicaStatus replica_encode_view(Replicator *, uint64_t sequence, const void **packet, size_t *written);
 } // namespace veingine::net

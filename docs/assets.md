@@ -101,14 +101,16 @@ rewriting ECS components. The same API serves the built-in resource loaders:
 
 | Module | Loader | Decoded input | Resident payload |
 |---|---|---|---|
-| graphics | texture_asset_loader | LE u32 width/height + mask8 or RGBA8 bytes, explicit settings | Texture GL resource |
+| assets | texture_decode_native | LE u32 width/height + mask8 or RGBA8 bytes, explicit channels | Arena-owned `TextureData` |
+| graphics | texture_asset_loader | CPU data decoded by assets; GPU finalization only | Texture GL resource |
 | assets | mesh_source_loader | Native `.mesh` or triangulated `.obj`; CPU validation, all-frame local AABB | Arena-owned `MeshData` |
 | renderer3d | mesh_asset_loader / mesh_file_asset_loader | CPU data decoded by `assets`; owner-only GPU finalization | Mesh3D GL resource |
-| audio | pcm_asset_loader | LE u32 rate/channels/frames + interleaved f32 | mixer-owned AudioClipId |
+| assets | pcm_decode_native / pcm_decode_wav | LE native PCM or strict mono/stereo WAV | Arena-owned `PcmData` |
+| audio | pcm_asset_loader / wav_asset_loader | CPU PCM decoded by assets; mixer finalization only | mixer-owned AudioClipId |
 | script | callback_asset_loader | Lua text chunk returning a function | VM-owned pinned ScriptRef |
 
 R8 mask textures sample as white RGB with coverage alpha, by GL texture swizzle (no per-sprite shader branch). These loaders support file/memory source with documented native formats; no
-claim of PNG/glTF/WAV importer coverage via AssetServer yet. Custom codecs can
+claim of PNG/glTF importer coverage yet. Strict WAV import and native PCM encode/decode are CPU asset APIs; `audio::wav_asset_loader` publishes a mixer clip. Custom codecs can
 register any data format. ECS Sprite2D/MeshRenderer/AudioSource/ScriptInstance
 store AssetHandle and resolve using explicit expected resource type IDs in
 their systems; no content pointers cached by entities. Mesh GL instance/frame

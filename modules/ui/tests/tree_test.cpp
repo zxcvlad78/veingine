@@ -172,6 +172,24 @@ static void grid_and_invalid_mapping() {
               ecs_add(w, b, ids.text_font, &text_font) == ECS_OK &&
               ui_tree_layout(t, w, ids, {0, 0, 66, 10}) == TREE_OK,
           "valid draw layout");
+    const auto old_rect = computed(w, ids, b).rect;
+    UiFont malformed = font;
+    malformed.line_height = 0;
+    text_font.font = &malformed;
+    check(ecs_set(w, b, ids.text_font, &text_font) == ECS_OK &&
+              ui_tree_layout(t, w, ids, {0, 0, 66, 10}) == TREE_INVALID &&
+              rect(computed(w, ids, b).rect, old_rect.x, old_rect.y, old_rect.width, old_rect.height),
+          "invalid font metrics do not publish zero-size layout");
+    text_font.font = &font;
+    TextLayout align{static_cast<TextAlign>(255), false};
+    check(ecs_set(w, b, ids.text_font, &text_font) == ECS_OK &&
+              ecs_add(w, b, ids.text_layout, &align) == ECS_OK &&
+              ui_tree_layout(t, w, ids, {0, 0, 66, 10}) == TREE_INVALID,
+          "invalid text alignment rejected in layout");
+    align.align = TextAlign::Left;
+    check(ecs_set(w, b, ids.text_layout, &align) == ECS_OK &&
+              ui_tree_layout(t, w, ids, {0, 0, 66, 10}) == TREE_OK,
+          "restore valid text layout");
     // Nonstructural mutation makes text invalid after earlier background commands.
     text_font.font = nullptr;
     check(ecs_set(w, b, ids.text_font, &text_font) == ECS_OK && ui_begin(ctx, {0, 0, 66, 10}, {}) == UI_OK &&

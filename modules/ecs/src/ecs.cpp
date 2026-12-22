@@ -99,9 +99,14 @@ static void initialize_row(void *data, const Component &c, uint32_t row, const v
     if (!c.stride)
         return;
     void *target = at(data, c.stride, row);
-    memset(target, 0, c.stride);
-    if (value)
-        memcpy(target, value, c.desc.size);
+    if (!value) {
+        memset(target, 0, c.stride);
+        return;
+    }
+    memcpy(target, value, c.desc.size);
+    // Keep deterministic padding without writing the payload twice.
+    if (c.stride != c.desc.size)
+        memset(static_cast<unsigned char *>(target) + c.desc.size, 0, c.stride - c.desc.size);
 }
 static uint32_t column_slot(const Table &t, EcsComponent id) {
     // Small archetypes dominate; a short linear scan avoids binary branches.
@@ -1038,7 +1043,8 @@ static bool sparse_matches(const EcsWorld *w, const EcsQuery &q, EcsEntity e) {
     if (q.sparse_excluded)
         for (uint32_t i = 0; i < q.excluded.count; ++i) {
             auto id = q.excluded.ids[i];
-            if (w->components[id].desc.storage == ECS_SPARSE && sparse_index(w->components[id].sparse, e.index))
+            if (w->components[id].desc.storage == ECS_SPARSE &&
+                sparse_index(w->components[id].sparse, e.index))
                 return false;
         }
     return true;
@@ -1105,7 +1111,8 @@ EcsStatus ecs_query_next(EcsQuery *query, EcsBatch *out) {
                 q.cached_table = l.table;
                 q.cached_match = table_matches(w, q, w->tables[l.table]);
             }
-            if (q.cached_match && ((!q.sparse_required_multiple && !q.sparse_excluded) || sparse_matches(w, q, e))) {
+            if (q.cached_match &&
+                ((!q.sparse_required_multiple && !q.sparse_excluded) || sparse_matches(w, q, e))) {
                 batch(q, out, l.table, l.row, 1);
                 return ECS_OK;
             }

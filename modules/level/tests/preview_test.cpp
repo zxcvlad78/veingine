@@ -1,4 +1,6 @@
 #include "veingine/ecs/component.hpp"
+#include "veingine/ecs/entity.hpp"
+#include "veingine/ecs/world.hpp"
 #include "veingine/level/preview.hpp"
 #include <stdio.h>
 #include <stdlib.h>
@@ -51,6 +53,18 @@ static bool visit(void *user) {
     check(!lv::preview_begin(c.preview, c.doc, c.selected) &&
               lv::preview_apply(c.preview, c.doc, a.transform, visit, &c) == lv::PreviewResult::unavailable,
           "reentrant calls rejected without touching active scope");
+    auto proposed = a;
+    proposed.transform.translation.x = 100;
+    lv::ObjectId unused = 42;
+    ecs::EcsEntity existing{};
+    check(lv::document_entity(c.doc, c.child, &existing) && !lv::document_edit(c.doc, proposed) &&
+              !lv::document_remove(c.doc, c.child) && !lv::document_add(c.doc, proposed, &unused) &&
+              unused == 42 && !lv::document_undo(c.doc) && !lv::document_redo(c.doc) &&
+              ecs::ecs_despawn(lv::document_world(c.doc), existing) != ecs::ECS_OK,
+          "visitor cannot mutate authored document or ECS structure");
+    lv::document_destroy(c.doc);
+    check(lv::document_revision(c.doc) == c.revision && same(global(c.doc, c.child), child),
+          "document destruction is rejected during preview");
     return c.return_value;
 }
 int main() {
@@ -96,6 +110,11 @@ int main() {
               same(global(doc, child_id), child_before),
           "failed visitor restores original globals");
     context.return_value = true;
+    check(ecs::ecs_lock_structure(lv::document_world(doc)), "external structure barrier");
+    check(lv::preview_apply(preview, doc, move, visit, &context) == lv::PreviewResult::unavailable &&
+              context.visits == 1 && same(global(doc, selected_id), selected_before),
+          "preview never publishes into a locked world");
+    ecs::ecs_unlock_structure(lv::document_world(doc));
     check(lv::preview_apply(preview, doc, move, visit, &context) == lv::PreviewResult::completed &&
               context.visits == 2 && same(global(doc, selected_id), selected_before) &&
               same(global(doc, child_id), child_before) && lv::document_revision(doc) == context.revision,

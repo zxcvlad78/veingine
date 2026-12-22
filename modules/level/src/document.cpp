@@ -16,6 +16,31 @@ void release(State &s) {
     free(s.custom_ids);
     s = {};
 }
+static int compare_schema_keys(const void *a, const void *b) {
+    return strcmp((*static_cast<const veingine::schema::Schema *const *>(a))->key,
+                  (*static_cast<const veingine::schema::Schema *const *>(b))->key);
+}
+static bool unique_schema_keys(const veingine::schema::Schema *custom, uint32_t count) {
+    if (count < 2)
+        return true;
+    if (size_t(count) > SIZE_MAX / sizeof(const veingine::schema::Schema *))
+        return false;
+    auto **ordered = static_cast<const veingine::schema::Schema **>(
+        malloc(size_t(count) * sizeof(const veingine::schema::Schema *)));
+    if (!ordered)
+        return false;
+    for (uint32_t i = 0; i < count; ++i)
+        ordered[i] = &custom[i];
+    qsort(ordered, count, sizeof(*ordered), compare_schema_keys);
+    bool unique = true;
+    for (uint32_t i = 1; i < count; ++i)
+        if (!strcmp(ordered[i - 1]->key, ordered[i]->key)) {
+            unique = false;
+            break;
+        }
+    free(ordered);
+    return unique;
+}
 bool create_state(State &s, uint32_t capacity, uint32_t extra_entities, uint32_t extra_components,
                   uint32_t extra_archetypes, const veingine::schema::Schema *custom, uint32_t custom_count) {
     if (!capacity || size_t(capacity) > SIZE_MAX / sizeof(Index) || extra_entities > UINT32_MAX - capacity ||
@@ -30,11 +55,10 @@ bool create_state(State &s, uint32_t capacity, uint32_t extra_entities, uint32_t
         for (const auto &builtin : builtins)
             if (!strcmp(schema.key, builtin.key))
                 return false;
-        for (uint32_t j = 0; j < i; ++j)
-            if (!strcmp(schema.key, custom[j].key))
-                return false;
         s.snapshot_bytes += schema.storage.size + 1;
     }
+    if (!unique_schema_keys(custom, custom_count))
+        return false;
     const uint32_t authored = document_authored_archetype_capacity(capacity, custom, custom_count);
     if (!authored || authored > UINT32_MAX - 1 - extra_archetypes)
         return false;
@@ -312,6 +336,16 @@ static bool remove(State &s, ObjectId id) {
 }
 } // namespace detail
 using namespace detail;
+// A recycled allocation/world pointer must never validate an earlier preview.
+static uint64_t next_document_identity;
+static uint64_t allocate_document_identity() {
+    uint64_t id = __atomic_load_n(&next_document_identity, __ATOMIC_RELAXED);
+    while (id != UINT64_MAX)
+        if (__atomic_compare_exchange_n(&next_document_identity, &id, id + 1, false, __ATOMIC_RELAXED,
+                                        __ATOMIC_RELAXED))
+            return id + 1;
+    return 0;
+}
 
 uint32_t document_authored_archetype_capacity(uint32_t capacity, const veingine::schema::Schema *custom,
                                               uint32_t count) {
@@ -348,6 +382,11 @@ Document *document_create(uint32_t max_objects, uint32_t history_limit, uint32_t
     auto *d = static_cast<Document *>(calloc(1, sizeof(Document)));
     if (!d)
         return nullptr;
+    d->identity = allocate_document_identity();
+    if (!d->identity) {
+        free(d);
+        return nullptr;
+    }
     d->history_limit = history_limit;
     d->extra_entities = extra_entities;
     d->extra_components = extra_components;
@@ -359,7 +398,11 @@ Document *document_create(uint32_t max_objects, uint32_t history_limit, uint32_t
     if ((history_limit && !d->history) ||
         !create_state(d->state, max_objects, extra_entities, extra_components, extra_archetypes, custom,
                       custom_count)) {
-        document_destroy(d);
+        // The document has not been published and its history ring is empty.
+        // Init failure cleanup must not depend on the public preview guard.
+        release(d->state);
+        free(d->history);
+        free(d);
         return nullptr;
     }
     return d;
@@ -376,7 +419,7 @@ void detail::clear_history(Document *d) {
     d->history_head = d->history_count = d->cursor = 0;
 }
 void document_destroy(Document *d) {
-    if (!d)
+    if (!d || d->preview_active)
         return;
     release(d->state);
     clear_history(d);
@@ -400,7 +443,9 @@ bool document_object_at(const Document *d, uint32_t at, Object *out) {
 bool document_entity(const Document *d, ObjectId id, ecs::EcsEntity *out) {
     return d && entity_for(d->state, id, out);
 }
-bool detail::mutable_document(const Document *d) { return d && d->revision != UINT64_MAX; }
+bool detail::mutable_document(const Document *d) {
+    return d && !d->preview_active && d->revision != UINT64_MAX;
+}
 static uint32_t history_slot(const Document *d, uint32_t cursor) {
     return static_cast<uint32_t>((uint64_t(d->history_head) + cursor) % d->history_limit);
 }

@@ -1,6 +1,6 @@
 #pragma once
-#include "veingine/level/document.hpp"
 #include "theme.hpp"
+#include "veingine/level/document.hpp"
 #include "veingine/ui/draw.hpp"
 #include "veingine/ui/tree.hpp"
 
@@ -45,16 +45,22 @@ struct UiBuild {
     ui::UiPoint white_uv;
     const char *const *theme_names;
     uint32_t theme_count, active_theme;
-    const veingine::level::Document *document; // Registry is unchanged across subsequent document replacements.
+    const veingine::level::Document
+        *document; // Registry is unchanged across subsequent document replacements.
     const char *const *asset_paths;
     uint32_t asset_count;
 };
 // UI ECS is editor-owned and never serialized with editable scene entities.
 EditorUi *editor_ui_create(const UiBuild &);
 void editor_ui_destroy(EditorUi *);
-bool editor_ui_sync(EditorUi *, const veingine::level::Document *, veingine::level::ObjectId selected, Field focus, const char *entry,
-                    size_t cursor, bool all_selected, const char *path, const char *status, bool dirty);
+bool editor_ui_sync(EditorUi *, const veingine::level::Document *, veingine::level::ObjectId selected,
+                    Field focus, const char *entry, size_t cursor, bool all_selected, const char *path,
+                    const char *status, bool dirty);
 bool editor_ui_layout(EditorUi *, int width, int height);
+struct EditorUiStats {
+    uint64_t layouts, interactions, draw_streams;
+};
+EditorUiStats editor_ui_stats(const EditorUi *);
 bool editor_ui_theme_menu(EditorUi *, bool visible);
 bool editor_ui_asset_menu(EditorUi *, bool visible);
 void editor_ui_tool(EditorUi *, ActionKind);

@@ -67,7 +67,8 @@ namespace veingine::level {
 struct Document {
     detail::State state;
     ObjectId next_id;
-    uint64_t revision;
+    uint64_t revision, identity;
+    bool preview_active;
     detail::Change *history;
     uint32_t history_limit, history_head, history_count, cursor;
     uint32_t extra_entities, extra_components, extra_archetypes;

@@ -1,4 +1,5 @@
 #include "veingine/assets/catalog.hpp"
+#include "internal.hpp"
 
 #include <dirent.h>
 #include <errno.h>
@@ -122,6 +123,12 @@ bool enumerate(AssetCatalog *catalog, DIR *root, Directory *stack, char *path, u
                uint32_t max_depth, size_t path_bytes, char *error, size_t capacity) {
     size_t depth = 0;
     stack[0] = {root, 0};
+    const int root_fd = dirfd(root);
+    if (root_fd < 0) {
+        message(error, capacity, "asset root descriptor unavailable", errno);
+        closedir(root);
+        return false;
+    }
     bool ok = false;
     for (;;) {
         auto &frame = stack[depth];
@@ -178,11 +185,34 @@ bool enumerate(AssetCatalog *catalog, DIR *root, Directory *stack, char *path, u
         memcpy(path + end, name, length + 1);
         end += length;
 
+        if (!directory && catalog->count == max_files) {
+            message(error, capacity, "asset file count limit exceeded");
+            break;
+        }
+        if (directory && depth == max_depth) {
+            message(error, capacity, "asset directory depth limit exceeded");
+            break;
+        }
+        // A pinned child directory may be moved outside the root after opening.
+        // Resolve every candidate from the original root, not just its pinned
+        // parent fd, and compare the inode before returning names or descending.
+        const int flags = directory ? O_RDONLY | O_DIRECTORY | O_CLOEXEC : O_PATH | O_CLOEXEC;
+        const int fd = detail::open_confined_path(root_fd, path, uint64_t(flags));
+        if (fd < 0) {
+            message(error, capacity, "asset entry changed or escaped during enumeration", errno);
+            break;
+        }
+        struct stat actual{};
+        const int rc = fstat(fd, &actual);
+        if (rc < 0 || (directory ? !S_ISDIR(actual.st_mode) : !S_ISREG(actual.st_mode)) ||
+            actual.st_dev != expected.st_dev || actual.st_ino != expected.st_ino) {
+            const int saved = rc < 0 ? errno : EAGAIN;
+            close(fd);
+            message(error, capacity, "asset entry changed during enumeration", saved);
+            break;
+        }
         if (!directory) {
-            if (catalog->count == max_files) {
-                message(error, capacity, "asset file count limit exceeded");
-                break;
-            }
+            close(fd);
             char *copy = static_cast<char *>(malloc(end + 1));
             if (!copy) {
                 message(error, capacity, "asset path allocation failed", ENOMEM);
@@ -191,25 +221,6 @@ bool enumerate(AssetCatalog *catalog, DIR *root, Directory *stack, char *path, u
             memcpy(copy, path, end + 1);
             catalog->paths[catalog->count++] = copy;
             continue;
-        }
-
-        if (depth == max_depth) {
-            message(error, capacity, "asset directory depth limit exceeded");
-            break;
-        }
-        const int fd = openat(parent, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
-        if (fd < 0) {
-            message(error, capacity, "asset subdirectory open failed", errno);
-            break;
-        }
-        struct stat actual{};
-        const int rc = fstat(fd, &actual);
-        if (rc < 0 || !S_ISDIR(actual.st_mode) || actual.st_dev != expected.st_dev ||
-            actual.st_ino != expected.st_ino) {
-            const int saved = rc < 0 ? errno : EAGAIN;
-            close(fd);
-            message(error, capacity, "asset directory changed during enumeration", saved);
-            break;
         }
         DIR *child = fdopendir(fd);
         if (!child) {
@@ -233,8 +244,7 @@ AssetCatalog *asset_catalog_create(const char *root, uint32_t max_files, uint32_
                                    size_t max_path_bytes, char *error, size_t capacity) {
     message(error, capacity, "");
     if (!root || !*root || !max_files || max_path_bytes < 2 ||
-        size_t(max_files) > SIZE_MAX / sizeof(char *) ||
-        size_t(max_files) > SIZE_MAX / max_path_bytes ||
+        size_t(max_files) > SIZE_MAX / sizeof(char *) || size_t(max_files) > SIZE_MAX / max_path_bytes ||
         uint64_t(max_depth) + 1 > SIZE_MAX / sizeof(Directory)) {
         message(error, capacity, "invalid asset catalog limits");
         return nullptr;
@@ -267,8 +277,8 @@ AssetCatalog *asset_catalog_create(const char *root, uint32_t max_files, uint32_
         asset_catalog_destroy(catalog);
         return nullptr;
     }
-    const bool success = enumerate(catalog, directory, stack, path, max_files, max_depth,
-                                   max_path_bytes, error, capacity);
+    const bool success =
+        enumerate(catalog, directory, stack, path, max_files, max_depth, max_path_bytes, error, capacity);
     free(stack);
     free(path);
     if (!success) {

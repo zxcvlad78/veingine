@@ -412,8 +412,12 @@ bool document_load(Document *d, const char *path) {
         o.parent = 0; // forward parent references resolved after population
         ok = insert(staging, o, mesh_present, version == 1 ? nullptr : codec.snapshot);
     }
-    if (ok)
-        ok = fgetc(file) == EOF && !ferror(file);
+    if (ok) {
+        struct stat after{};
+        ok = fgetc(file) == EOF && !ferror(file) && fstat(fd, &after) == 0 && info.st_size == after.st_size &&
+             info.st_mtim.tv_sec == after.st_mtim.tv_sec && info.st_mtim.tv_nsec == after.st_mtim.tv_nsec &&
+             info.st_ctim.tv_sec == after.st_ctim.tv_sec && info.st_ctim.tv_nsec == after.st_ctim.tv_nsec;
+    }
     if (fclose(file) != 0)
         ok = false;
     for (uint32_t i = 0; ok && i < count; ++i) {

@@ -472,7 +472,36 @@ static void ipv6_loopback_test() {
     puts("IPv6 UDP and TCP loopback passed");
 }
 
+static void connect_completion_test() {
+    // Linux marks an idle TCP socket writable/hung-up with SO_ERROR=0.
+    // That is not a successful connection.
+    NetSocket idle{socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0)};
+    CHECK(idle.fd >= 0);
+    CHECK(net_tcp_finish_connect(idle).status != net_ok);
+    unsigned events = net_readable;
+    CHECK(net_poll({}, net_readable, 0, &events).status == net_invalid && !events);
+
+    // Keep an ephemeral port bound without listening so no other process can
+    // race this deterministic refused connection.
+    NetAddress local{};
+    CHECK(net_address(&local, "127.0.0.1", 0).status == net_ok);
+    CHECK(bind(idle.fd, reinterpret_cast<const sockaddr *>(&local.storage), local.size) == 0);
+    CHECK(net_local_address(idle, &local).status == net_ok);
+    NetSocket pending{};
+    const auto initial = net_tcp_connect(&pending, &local);
+    CHECK(initial.status != net_ok);
+    if (initial.status == net_would_block) {
+        wait_for(pending, net_writable);
+        CHECK(net_tcp_finish_connect(pending).status != net_ok);
+        // SO_ERROR has now been consumed; the old implementation returned success.
+        CHECK(net_tcp_finish_connect(pending).status != net_ok);
+    }
+    net_close(&pending);
+    net_close(&idle);
+}
+
 int main() {
+    connect_completion_test();
     attach_validation_test();
     ipv6_loopback_test();
     udp_test();

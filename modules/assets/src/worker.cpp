@@ -27,24 +27,24 @@ void free_work_payload(AssetServer *s, Work &w) {
     arena_clear(&w.arena);
     w.decoded = nullptr;
 }
-// A single confined path walk prevents intermediate directory-rename escapes
-// between separate openat operations. Pin with O_PATH and inspect the inode
-// before opening for data, so an attacker cannot make a device/FIFO open cause
-// side effects before fstat. Reopen through the owned procfs descriptor, not
-// the mutable original path. No insecure compatibility fallback.
-static int open_file(int root, const char *path) {
+int open_confined_path(int root, const char *path, uint64_t flags) {
     if (root < 0) {
         errno = EBADF;
         return -1;
     }
-    const open_how how{O_PATH | O_CLOEXEC, 0, RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS};
+    const open_how how{flags, 0, RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS};
     long result;
     do {
         result = syscall(SYS_openat2, root, path, &how, sizeof(how));
     } while (result < 0 && errno == EINTR);
-    if (result < 0)
+    return result < 0 ? -1 : static_cast<int>(result);
+}
+// Pin the confined inode before opening for data, so a device/FIFO cannot
+// cause side effects before fstat. No insecure compatibility fallback.
+static int open_file(int root, const char *path) {
+    const int pinned = open_confined_path(root, path, O_PATH | O_CLOEXEC);
+    if (pinned < 0)
         return -1;
-    const int pinned = static_cast<int>(result);
     struct stat expected{};
     if (fstat(pinned, &expected) < 0) {
         const int error = errno;

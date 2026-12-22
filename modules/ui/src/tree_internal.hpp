@@ -52,5 +52,6 @@ bool same(ecs::EcsEntity, ecs::EcsEntity);
 bool current(const UiTree *);
 TreeStatus layout(UiTree *);
 float length(const UiTree *, Val, float available, float automatic);
+bool text_scale(const TextFont *, float *);
 } // namespace tree_detail
 } // namespace veingine::ui

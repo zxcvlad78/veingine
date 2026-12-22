@@ -60,6 +60,22 @@ void property_tests() {
     copy[1] = properties[1];
     bad.storage.alignment = 3;
     check(!schema_valid(bad), "invalid alignment");
+    Values defaults{};
+    bad = schema;
+    bad.initial = &defaults;
+    check(schema_valid(bad), "valid default payload");
+    defaults.a = INFINITY;
+    check(!schema_valid(bad), "reject nonfinite default");
+    defaults.a = 0;
+    memset(defaults.h, 'x', sizeof(defaults.h));
+    check(!schema_valid(bad), "reject unterminated default text");
+    memset(defaults.h, 0, sizeof(defaults.h));
+    defaults.h[0] = char(0xff);
+    check(!schema_valid(bad), "reject invalid UTF-8 default");
+    defaults.h[0] = 0;
+    const unsigned char invalid_bool = 2;
+    memcpy(&defaults.g, &invalid_bool, 1);
+    check(!schema_valid(bad), "reject malformed default boolean");
     const char *valid[] = {
         "1.25e-3", "-0",    "-2147483648", "4294967295", "-9223372036854775808", "18446744073709551615",
         "true",    "Привет"};

@@ -21,6 +21,7 @@ struct MeshData {
 // Native format: LE u32 count, frames, index_count, layout (0/1), finite LE
 // f32 attributes and LE u32 indices. Encoded size zero means invalid counts.
 size_t mesh_asset_size(size_t count, unsigned frames, size_t index_count, bool textured);
+// Rejects overlapping input/output buffers; failure leaves output unchanged.
 bool mesh_asset_encode(void *output, size_t capacity, const void *vertices, size_t count, unsigned frames,
                        const uint32_t *indices, size_t index_count, bool textured);
 // Decode into arena-owned normalized CPU data. Output only changes on success.

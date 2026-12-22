@@ -49,6 +49,16 @@ int main() {
     // Direction can be normalized even if subtracting finite endpoints would overflow float.
     CHECK(view_look_at(&m, {-FLT_MAX, 0, 0}, {FLT_MAX, 0, 0}, {0, 1, 0}));
     CHECK(m.values[2] == -1 && m.values[14] == -FLT_MAX);
+    // Two individually overflowing float products cancel exactly. Matrix
+    // multiplication must not manufacture NaN when the result is representable.
+    Matrix4 a = identity, b = identity;
+    a.values[0] = a.values[4] = FLT_MAX;
+    b.values[0] = 2;
+    b.values[1] = -2;
+    const auto product = matrix_multiply(a, b);
+    CHECK(product.values[0] == 0 && product.values[1] == -2);
+    b.values[1] = 0;
+    CHECK(isinf(matrix_multiply(a, b).values[0]));
     veingine::graphics::RenderError error{};
     Mesh3D incomplete{};
     incomplete.vertices = 1;

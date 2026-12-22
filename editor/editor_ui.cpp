@@ -58,7 +58,8 @@ struct EditorUi {
     uint64_t revision{};
     const veingine::level::Document *previous_doc{};
     EcsComponent clickable{};
-    uint32_t theme_count{}, active_theme{}, asset_count{}, field_count{}, schema_count{}, capacity{}, row_count{};
+    uint32_t theme_count{}, active_theme{}, asset_count{}, field_count{}, schema_count{}, capacity{},
+        row_count{};
     Field focus{};
     int width{}, height{};
     EcsEntity viewport{}, title{}, status{}, count_label{}, selection_label{};
@@ -66,6 +67,11 @@ struct EditorUi {
     UiComponents ids{};
     ActionKind active_tool{ActionKind::gizmo_translate};
     bool all_selected{}, initialized{}, ok{true};
+    bool layout_dirty{true}, input_dirty{true}, draw_dirty{true};
+    UiPoint last_mouse{};
+    bool last_down{};
+    uint32_t last_texture{};
+    EditorUiStats stats{};
     char count_text[64]{}, title_text[96]{}, theme_text[96]{}, selection_text[128]{}, status_text[256]{};
 };
 namespace {
@@ -75,8 +81,14 @@ void add(EditorUi &d, EcsEntity e, EcsComponent id, const void *value) {
         d.ok = ecs_add(d.world, e, id, value) == ECS_OK;
 }
 void set(EditorUi &d, EcsEntity e, EcsComponent id, const void *value) {
-    if (d.ok)
+    if (d.ok) {
         d.ok = ecs_set(d.world, e, id, value) == ECS_OK;
+        if (d.ok) {
+            d.draw_dirty = true;
+            if (id == d.ids.node || id == d.ids.text || id == d.ids.scroll)
+                d.layout_dirty = true;
+        }
+    }
 }
 EcsEntity node(EditorUi &d, EcsEntity p, int32_t order, Node n) {
     EcsEntity e{};
@@ -144,8 +156,8 @@ void clickable(EditorUi &d, EcsEntity e, Action a, Tone tone) {
     add(d, e, d.ids.interaction, &in);
     add(d, e, d.clickable, &b);
 }
-EcsEntity button(EditorUi &d, EcsEntity p, int order, const char *value, Action a, Tone tone,
-                 float width = 0, bool grow = true) {
+EcsEntity button(EditorUi &d, EcsEntity p, int order, const char *value, Action a, Tone tone, float width = 0,
+                 bool grow = true) {
     const auto &m = d.theme->metrics;
     const auto &c = d.theme->palette;
     Node n = fixed_height(m.row_height);
@@ -199,7 +211,8 @@ void display(EditorUi &d, EcsEntity e, bool visible) {
         set(d, e, d.ids.node, &n);
     }
 }
-void schema_panel(EditorUi &d, EcsEntity parent, int32_t order, const veingine::schema::Schema &schema, uint32_t index) {
+void schema_panel(EditorUi &d, EcsEntity parent, int32_t order, const veingine::schema::Schema &schema,
+                  uint32_t index) {
     const auto &m = d.theme->metrics;
     const auto &c = d.theme->palette;
     auto &view = d.schemas[index];
@@ -376,7 +389,8 @@ void construct(EditorUi &d, const veingine::level::Document *document) {
     add(d, right, d.ids.scroll, &scroll);
     label(d, right, 0, "Inspector", c.text, m.font_size * 1.18f, m.row_height);
     d.selection_label = label(d, right, 1, d.selection_text, c.muted, m.font_size * .9f, m.row_height * .75f);
-    d.duplicate = button(d, right, 2, "Duplicate entity", {ActionKind::duplicate, 0}, Tone::control, 0, false);
+    d.duplicate =
+        button(d, right, 2, "Duplicate entity", {ActionKind::duplicate, 0}, Tone::control, 0, false);
     display(d, d.duplicate, false);
     for (uint32_t i = 0; i < d.schema_count; ++i)
         schema_panel(d, right, int32_t(i) + 3, *veingine::level::document_schema(document, i), i);
@@ -412,7 +426,8 @@ void construct(EditorUi &d, const veingine::level::Document *document) {
     paint(d, d.theme_menu, c.card, m.radius, true);
     add(d, d.theme_menu, d.ids.scroll, &scroll);
     for (uint32_t i = 0; i < d.theme_count; ++i)
-        button(d, d.theme_menu, int32_t(i), d.theme_names[i], {ActionKind::theme_choose, i}, Tone::theme_row, 0, false);
+        button(d, d.theme_menu, int32_t(i), d.theme_names[i], {ActionKind::theme_choose, i}, Tone::theme_row,
+               0, false);
     menu.width = px(m.font_size * 26);
     d.asset_menu = node(d, r, 4, menu);
     paint(d, d.asset_menu, c.card, m.radius, true);
@@ -429,6 +444,13 @@ void construct(EditorUi &d, const veingine::level::Document *document) {
     }
 }
 void copy(char *dst, size_t cap, const char *source) { snprintf(dst, cap, "%s", source ? source : ""); }
+void update_text(EditorUi &d, EcsEntity e, char *dst, size_t cap, const char *src) {
+    if (strcmp(dst, src ? src : "") != 0) {
+        copy(dst, cap, src);
+        set_text(d, e, dst);
+    }
+}
+
 void display_field(EditorUi &d, Field id, const char *entry) {
     const uint32_t index = uint32_t(id);
     if (!d.fields || index >= d.field_count) {
@@ -501,6 +523,7 @@ EditorUi *editor_ui_create(const UiBuild &build) {
     if (!d)
         return nullptr;
     d->ok = true;
+    d->layout_dirty = d->input_dirty = d->draw_dirty = true;
     d->active_tool = ActionKind::gizmo_translate;
     d->capacity = build.max_objects;
     d->theme = build.theme;
@@ -560,14 +583,18 @@ void editor_ui_destroy(EditorUi *d) {
     free(d->schemas);
     free(d);
 }
-bool editor_ui_sync(EditorUi *d, const veingine::level::Document *doc, veingine::level::ObjectId selected, Field focus, const char *entry,
-                    size_t cursor, bool all_selected, const char *path, const char *status, bool dirty) {
+bool editor_ui_sync(EditorUi *d, const veingine::level::Document *doc, veingine::level::ObjectId selected,
+                    Field focus, const char *entry, size_t cursor, bool all_selected, const char *path,
+                    const char *status, bool dirty) {
     if (!d || !d->ok || !doc || veingine::level::document_schema_count(doc) != d->schema_count ||
         uint32_t(focus) >= d->field_count)
         return false;
     const auto previous_focus = d->focus;
     const bool inspector_changed = !d->initialized || d->previous_doc != doc ||
-                                   d->revision != veingine::level::document_revision(doc) || d->selected != selected;
+                                   d->revision != veingine::level::document_revision(doc) ||
+                                   d->selected != selected;
+    if (d->selected != selected || previous_focus != focus || d->all_selected != all_selected)
+        d->input_dirty = true;
     d->selected = selected;
     d->focus = focus;
     d->cursor = cursor;
@@ -582,13 +609,14 @@ bool editor_ui_sync(EditorUi *d, const veingine::level::Document *doc, veingine:
         while (title_bytes && ((uint8_t(name[title_bytes]) & 0xc0) == 0x80))
             --title_bytes;
     }
-    snprintf(d->title_text, sizeof(d->title_text), "%.*s%s  |  Veingine Editor", int(title_bytes), name,
-             dirty ? "  •" : "");
-    copy(d->status_text, sizeof(d->status_text), status);
-    snprintf(d->count_text, sizeof(d->count_text), "%u entities", veingine::level::document_count(doc));
-    set_text(*d, d->title, d->title_text);
-    set_text(*d, d->status, d->status_text);
-    set_text(*d, d->count_label, d->count_text);
+    char title[sizeof(d->title_text)]{}, count_text[sizeof(d->count_text)]{},
+        status_text[sizeof(d->status_text)]{};
+    snprintf(title, sizeof(title), "%.*s%s  |  Veingine Editor", int(title_bytes), name, dirty ? "  •" : "");
+    copy(status_text, sizeof(status_text), status);
+    snprintf(count_text, sizeof(count_text), "%u entities", veingine::level::document_count(doc));
+    update_text(*d, d->title, d->title_text, sizeof(d->title_text), title);
+    update_text(*d, d->status, d->status_text, sizeof(d->status_text), status_text);
+    update_text(*d, d->count_label, d->count_text, sizeof(d->count_text), count_text);
     if (d->previous_doc != doc || d->revision != veingine::level::document_revision(doc) || !d->initialized) {
         d->row_count = veingine::level::document_count(doc);
         if (d->row_count > d->capacity)
@@ -670,14 +698,15 @@ bool editor_ui_sync(EditorUi *d, const veingine::level::Document *doc, veingine:
         d->previous_doc = doc;
         d->initialized = true;
     }
-    veingine::level::Object o{};
-    const bool valid = selected && veingine::level::document_get(doc, selected, &o);
-    if (valid)
-        snprintf(d->selection_text, sizeof(d->selection_text), "Entity #%llu", (unsigned long long)selected);
-    else
-        copy(d->selection_text, sizeof(d->selection_text), "No entity selected");
-    set_text(*d, d->selection_label, d->selection_text);
     if (inspector_changed) {
+        veingine::level::Object o{};
+        const bool valid = selected && veingine::level::document_get(doc, selected, &o);
+        char selection[sizeof(d->selection_text)]{};
+        if (valid)
+            snprintf(selection, sizeof(selection), "Entity #%llu", (unsigned long long)selected);
+        else
+            copy(selection, sizeof(selection), "No entity selected");
+        update_text(*d, d->selection_label, d->selection_text, sizeof(d->selection_text), selection);
         display(*d, d->duplicate, valid);
         for (uint32_t i = 0; i < d->schema_count; ++i) {
             auto &view = d->schemas[i];
@@ -692,7 +721,8 @@ bool editor_ui_sync(EditorUi *d, const veingine::level::Document *doc, veingine:
             for (uint32_t j = 0; j < view.property_count && view.present; ++j) {
                 const auto field_id = view.first_field + j;
                 auto &field_view = d->fields[field_id];
-                if (!veingine::level::document_property_text(doc, selected, i, j, field_view.value, sizeof(field_view.value)))
+                if (!veingine::level::document_property_text(doc, selected, i, j, field_view.value,
+                                                             sizeof(field_view.value)))
                     return false;
                 display_field(*d, Field(field_id), entry);
             }
@@ -726,23 +756,43 @@ bool editor_ui_asset_menu(EditorUi *d, bool visible) {
     return d->ok;
 }
 void editor_ui_tool(EditorUi *d, ActionKind tool) {
-    if (d && (tool == ActionKind::gizmo_translate || tool == ActionKind::gizmo_rotate ||
-              tool == ActionKind::gizmo_scale))
+    if (d && d->active_tool != tool &&
+        (tool == ActionKind::gizmo_translate || tool == ActionKind::gizmo_rotate ||
+         tool == ActionKind::gizmo_scale)) {
         d->active_tool = tool;
+        d->input_dirty = true;
+    }
 }
 bool editor_ui_layout(EditorUi *d, int width, int height) {
     if (!d || !d->ok || width <= 0 || height <= 0)
         return false;
+    if (!d->layout_dirty && width == d->width && height == d->height)
+        return true;
+    if (ui_tree_layout(d->tree, d->world, d->ids, {0, 0, float(width), float(height)}) != TREE_OK)
+        return false;
     d->width = width;
     d->height = height;
-    return ui_tree_layout(d->tree, d->world, d->ids, {0, 0, float(width), float(height)}) == TREE_OK;
+    d->layout_dirty = false;
+    d->input_dirty = d->draw_dirty = true;
+    ++d->stats.layouts;
+    return true;
 }
 bool editor_ui_input(EditorUi *d, const UiInput &in, Action *clicked) {
     if (!d || !clicked)
         return false;
     *clicked = {};
+    if (!d->input_dirty && !d->layout_dirty && !in.left_pressed && !in.left_released && !in.wheel_y &&
+        in.mouse.x == d->last_mouse.x && in.mouse.y == d->last_mouse.y && in.left_down == d->last_down)
+        return d->ok;
     if (ui_tree_interact(d->tree, in) != TREE_OK)
         return false;
+    ++d->stats.interactions;
+    d->last_mouse = in.mouse;
+    d->last_down = in.left_down;
+    // Clear transient pressed/released/clicked outputs on the next input.
+    d->input_dirty = in.left_pressed || in.left_released;
+    if (in.wheel_y)
+        d->layout_dirty = true;
     EcsQuery q{};
     EcsBatch b{};
     EcsComponent ids[] = {d->clickable};
@@ -761,7 +811,8 @@ bool editor_ui_input(EditorUi *d, const UiInput &in, Action *clicked) {
                 *clicked = a->action;
             if (a->tone == Tone::viewport)
                 continue;
-            const auto *computed = static_cast<const ComputedNode *>(ecs_get_const(d->world, e, d->ids.computed));
+            const auto *computed =
+                static_cast<const ComputedNode *>(ecs_get_const(d->world, e, d->ids.computed));
             if (!computed || !computed->laid_out || !computed->visible || computed->clip.width <= 0 ||
                 computed->clip.height <= 0)
                 continue;
@@ -769,7 +820,8 @@ bool editor_ui_input(EditorUi *d, const UiInput &in, Action *clicked) {
                                 ? UiColor{}
                             : a->tone == Tone::suggested ? c.accent
                                                          : c.control;
-            const bool selected = a->action.kind == d->active_tool || (a->tone == Tone::theme_row && a->action.value == d->active_theme) ||
+            const bool selected = a->action.kind == d->active_tool ||
+                                  (a->tone == Tone::theme_row && a->action.value == d->active_theme) ||
                                   (a->tone == Tone::row && a->action.value < d->row_count &&
                                    d->rows[a->action.value].id == d->selected);
             const bool focused = a->tone == Tone::field && a->action.value == uint32_t(d->focus);
@@ -779,13 +831,17 @@ bool editor_ui_input(EditorUi *d, const UiInput &in, Action *clicked) {
                 color = c.pressed;
             else if (a->tone != Tone::suggested && state->hovered)
                 color = c.hover;
-            const auto *old = static_cast<const BackgroundColor *>(ecs_get_const(d->world, e, d->ids.background));
+            const auto *old =
+                static_cast<const BackgroundColor *>(ecs_get_const(d->world, e, d->ids.background));
             BackgroundColor bg{color};
             if (!old || memcmp(old, &bg, sizeof(bg)))
                 set(*d, e, d->ids.background, &bg);
             if (a->tone == Tone::field) {
                 BorderColor border{focused ? c.accent : c.border};
-                set(*d, e, d->ids.border, &border);
+                const auto *old_border =
+                    static_cast<const BorderColor *>(ecs_get_const(d->world, e, d->ids.border));
+                if (!old_border || memcmp(&old_border->color, &border.color, sizeof(UiColor)))
+                    set(*d, e, d->ids.border, &border);
             }
         }
     return result == ECS_END && d->ok;
@@ -860,8 +916,13 @@ bool editor_ui_reveal_action(EditorUi *d, Action action) {
                 delta = a + size - b - extent;
             return fminf(max, fmaxf(0, current + delta));
         };
-        scroll->x = move(computed->scroll.x, computed->max_scroll.x, r.x, r.width, box.x, box.width);
-        scroll->y = move(computed->scroll.y, computed->max_scroll.y, r.y, r.height, box.y, box.height);
+        const float x = move(computed->scroll.x, computed->max_scroll.x, r.x, r.width, box.x, box.width);
+        const float y = move(computed->scroll.y, computed->max_scroll.y, r.y, r.height, box.y, box.height);
+        if (scroll->x != x || scroll->y != y) {
+            scroll->x = x;
+            scroll->y = y;
+            d->layout_dirty = true;
+        }
         return true;
     }
     return visible.width > 0 && visible.height > 0;
@@ -869,14 +930,24 @@ bool editor_ui_reveal_action(EditorUi *d, Action action) {
 veingine::level::ObjectId editor_ui_row_id(const EditorUi *d, uint32_t index) {
     return d && index < d->row_count ? d->rows[index].id : 0;
 }
+EditorUiStats editor_ui_stats(const EditorUi *d) { return d ? d->stats : EditorUiStats{}; }
 bool editor_ui_draw(EditorUi *d, uint32_t tex, const UiInput &in, UiDrawData *out) {
-    if (!d || !out || !tex)
+    if (!d || !d->ok || !out || !tex || d->layout_dirty)
         return false;
-    ImageNode image{tex, {0, 1, 1, -1}, {0, 0}, {1, 1, 1, 1}};
-    set(*d, d->viewport, d->ids.image, &image);
-    return d->ok && ui_begin(d->context, {0, 0, float(d->width), float(d->height)}, in) == UI_OK &&
-           ui_tree_draw(d->tree, d->context) == TREE_OK && ui_end(d->context) == UI_OK &&
-           ui_draw_data(d->context, out) == UI_OK;
+    if (d->last_texture != tex) {
+        ImageNode image{tex, {0, 1, 1, -1}, {0, 0}, {1, 1, 1, 1}};
+        set(*d, d->viewport, d->ids.image, &image);
+        d->last_texture = tex;
+    }
+    if (!d->draw_dirty)
+        return ui_draw_data(d->context, out) == UI_OK;
+    if (!d->ok || ui_begin(d->context, {0, 0, float(d->width), float(d->height)}, in) != UI_OK ||
+        ui_tree_draw(d->tree, d->context) != TREE_OK || ui_end(d->context) != UI_OK ||
+        ui_draw_data(d->context, out) != UI_OK)
+        return false;
+    d->draw_dirty = false;
+    ++d->stats.draw_streams;
+    return true;
 }
 bool editor_ui_property_at(const EditorUi *d, Field id, uint32_t *schema, uint32_t *property) {
     const uint32_t n = uint32_t(id);

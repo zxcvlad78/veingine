@@ -1,4 +1,5 @@
 #include "veingine/assets/mesh.hpp"
+#include "veingine/assets/pcm.hpp"
 #include "veingine/audio/asset.hpp"
 #include "veingine/audio/system.hpp"
 #include "veingine/ecs/component.hpp"
@@ -327,7 +328,7 @@ int main(int argc, char **argv) {
     uint8_t pcm_bytes[12 + sizeof(pcm)]{};
     check(assets::asset_register(d.assets, audio::pcm_asset_loader(d.mixer), &d.clip_type) ==
                   assets::ASSET_OK &&
-              audio::pcm_asset_encode(pcm_bytes, sizeof(pcm_bytes), pcm, 64, 1, 48000) &&
+              assets::pcm_asset_encode(pcm_bytes, sizeof(pcm_bytes), pcm, 64, 1, 48000) &&
               assets::asset_request_memory(d.assets, d.clip_type, "runtime/tone", 0, pcm_bytes,
                                            sizeof(pcm_bytes), &d.clip_asset) == assets::ASSET_OK,
           "audio asset");

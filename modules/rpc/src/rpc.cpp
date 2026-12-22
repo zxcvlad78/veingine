@@ -341,8 +341,9 @@ static void process_frame(Rpc* rpc, veingine::session::NetPeerId peer, veingine:
 }
 
 veingine::net::NetResult rpc_poll(Rpc* rpc, uint64_t now, RpcEvent* event) {
-    if (!valid_rpc(rpc) || !event) return result(veingine::net::net_invalid);
+    if (!event) return result(veingine::net::net_invalid);
     *event = {};
+    if (!valid_rpc(rpc)) return result(veingine::net::net_invalid);
     // The session is borrowed. Detect invalid server capacity before indexing remote storage,
     // and account for an abrupt local-client close (which has no underlying close event).
     if (rpc->server && rpc->server->slots && rpc->server->capacity != rpc->remote_count)

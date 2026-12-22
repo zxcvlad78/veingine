@@ -103,9 +103,8 @@ bool ui_text_scaled(UiContext *c, const UiFont &font, UiPoint pos, const char *t
                     UiColor color, float scale) {
     if (!detail::active_frame(c))
         return false;
-    if ((bytes && !text) || !font.texture || !isfinite(font.line_height) || font.line_height <= 0 ||
-        !isfinite(font.ascent) || !isfinite(scale) || scale <= 0 || !isfinite(pos.x) || !isfinite(pos.y) ||
-        !detail::color_valid(color))
+    if ((bytes && !text) || !font.texture || !detail::font_metrics_valid(font) || !isfinite(scale) ||
+        scale <= 0 || !isfinite(pos.x) || !isfinite(pos.y) || !detail::color_valid(color))
         return detail::fail(c, UI_INVALID);
     const float line = font.line_height * scale;
     float x = pos.x, y = pos.y + font.ascent * scale;
@@ -125,6 +124,8 @@ bool ui_text_scaled(UiContext *c, const UiFont &font, UiPoint pos, const char *t
         auto *g = ui_font_glyph(font, cp);
         if (!g)
             continue;
+        if (!detail::glyph_metrics_valid(*g))
+            return detail::fail(c, UI_INVALID);
         if (g->width > 0 && g->height > 0 &&
             !detail::quad(
                 c, {x + g->bearing_x * scale, y - g->bearing_y * scale, g->width * scale, g->height * scale},

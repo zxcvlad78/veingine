@@ -17,9 +17,10 @@ void preview_destroy(Preview *);
 // Capture the selected subtree in parent-first order. No document mutation.
 bool preview_begin(Preview *, Document *, ObjectId);
 // Compute all candidate globals, publish them only during visitor, then restore
-// original byte-identical globals even if visitor fails. The visitor must not
-// throw, mutate authored data or affected components, structurally change the
-// ECS world, destroy the document/preview, or invoke preview recursively.
+// original byte-identical globals even if visitor fails. Document mutations,
+// destruction, nested previews and structural ECS APIs are blocked during
+// the visitor. The visitor must not throw, directly mutate affected components,
+// unlock/destroy the borrowed ECS world, or otherwise violate its ownership.
 // Local Transforms, hierarchy, revision and history are never changed here.
 PreviewResult preview_apply(Preview *, Document *, const scene::Transform &, PreviewVisitor, void *user);
 

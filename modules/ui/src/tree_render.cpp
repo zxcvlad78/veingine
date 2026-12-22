@@ -111,13 +111,10 @@ TreeStatus ui_tree_draw(UiTree *t, ui::UiContext *ctx) {
                     static_cast<const TextColor *>(ecs::ecs_get_const(t->world, r.entity, t->ids.text_color));
                 auto *layout = static_cast<const TextLayout *>(
                     ecs::ecs_get_const(t->world, r.entity, t->ids.text_layout));
-                if (!font || !font->font || !isfinite(font->size) || font->size < 0 ||
-                    (layout && layout->align > TextAlign::Right))
+                float scale{};
+                if (!tree_detail::text_scale(font, &scale) || (layout && layout->align > TextAlign::Right))
                     ok = false;
                 else {
-                    float native = font->font->nominal_size > 0 ? font->font->nominal_size
-                                                                : font->font->line_height,
-                          scale = font->size > 0 && native > 0 ? font->size / native : 1;
                     ui::UiPoint pos{n.content.x, n.content.y};
                     if (layout && (layout->align != TextAlign::Left || layout->vertical_center)) {
                         auto measured = ui::ui_measure_text(*font->font, text->bytes, text->length);

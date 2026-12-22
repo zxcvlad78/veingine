@@ -139,7 +139,17 @@ static void exclusive_poll_owner_test() {
     CHECK(rpc_open(&first, &server, config).status == net_ok);
     CHECK(rpc_open(&second, &server, config).status == net_invalid);
     veingine::session::NetSessionEvent session_event{};
+    const uint8_t sentinel = 7;
+    session_event.kind = net_session_message;
+    session_event.message = {1, 2, &sentinel, 1};
     CHECK(veingine::session::net_server_poll(&server, 0, &session_event).status == net_invalid);
+    CHECK(session_event.kind == veingine::session::net_session_none && !session_event.message.data);
+    RpcEvent rpc_event{};
+    rpc_event.kind = rpc_response;
+    rpc_event.data = &sentinel;
+    rpc_event.size = 1;
+    CHECK(rpc_poll(&second, 0, &rpc_event).status == net_invalid);
+    CHECK(rpc_event.kind == rpc_none && !rpc_event.data && !rpc_event.size);
     rpc_close(&second);
     CHECK(server.poll_owner == &first);
     rpc_close(&first);
@@ -148,7 +158,10 @@ static void exclusive_poll_owner_test() {
     Rpc client_rpc{}, duplicate{};
     CHECK(rpc_open(&client_rpc, &client, config).status == net_ok);
     CHECK(rpc_open(&duplicate, &client, config).status == net_invalid);
+    session_event.kind = net_session_message;
+    session_event.message = {1, 2, &sentinel, 1};
     CHECK(veingine::session::net_client_poll(&client, 0, &session_event).status == net_invalid);
+    CHECK(session_event.kind == veingine::session::net_session_none && !session_event.message.data);
     rpc_close(&duplicate);
     CHECK(client.poll_owner == &client_rpc);
     // Closed transports remain borrowed until RPC closes; re-opening cannot silently replace them.

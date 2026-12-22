@@ -1,4 +1,5 @@
 #include "veingine/assets/binary.hpp"
+#include "veingine/assets/pcm.hpp"
 #include "veingine/audio/asset.hpp"
 #include "veingine/audio/system.hpp"
 #include "veingine/ecs/component.hpp"
@@ -55,7 +56,7 @@ int main() {
           "foreign voice rejected");
     audio_destroy(other);
     check(audio_unload(m, clip), "unload owner test clip");
-    auto *server = assets::asset_server_create({nullptr, 8, 2, 4, 1, 128, 4096, 65536, 256});
+    auto *server = assets::asset_server_create({nullptr, 8, 3, 4, 1, 128, 4096, 65536, 256});
     assets::AssetTypeId clip_type{};
     assets::AssetHandle pcm_handle{};
     uint8_t bytes[12 + sizeof(samples)]{};
@@ -63,12 +64,12 @@ int main() {
     memset(bytes, 0x7a, sizeof(bytes));
     memset(untouched, 0x7a, sizeof(untouched));
     const float invalid_pcm[]{.5f, NAN, .5f, .5f};
-    check(!pcm_asset_encode(bytes, sizeof(bytes), samples, 4, 1, UINT32_MAX) &&
-              !pcm_asset_encode(bytes, sizeof(bytes), invalid_pcm, 4, 1, 48000) &&
+    check(!assets::pcm_asset_encode(bytes, sizeof(bytes), samples, 4, 1, UINT32_MAX) &&
+              !assets::pcm_asset_encode(bytes, sizeof(bytes), invalid_pcm, 4, 1, 48000) &&
               !memcmp(bytes, untouched, sizeof(bytes)),
           "PCM encoder rejects invalid rate/sample without partial writes");
     check(server && assets::asset_register(server, pcm_asset_loader(m), &clip_type) == assets::ASSET_OK &&
-              pcm_asset_encode(bytes, sizeof(bytes), samples, 4, 1, 48000) &&
+              assets::pcm_asset_encode(bytes, sizeof(bytes), samples, 4, 1, 48000) &&
               assets::asset_request_memory(server, clip_type, "test/pcm", 0, bytes, sizeof(bytes),
                                            &pcm_handle) == assets::ASSET_OK,
           "asset source");
@@ -77,6 +78,25 @@ int main() {
         usleep(1000);
     }
     check(assets::asset_get(server, pcm_handle, clip_type), "loaded PCM");
+    const uint8_t wave[]{'R', 'I', 'F', 'F', 40,  0,   0,   0,   'W',  'A',  'V', 'E', 'f', 'm',  't', ' ',
+                         16,  0,   0,   0,   1,   0,   1,   0,   0x80, 0xbb, 0,   0,   0,   0x77, 1,   0,
+                         2,   0,   16,  0,   'd', 'a', 't', 'a', 4,    0,    0,   0,   0,   0x80, 0,   0x40};
+    assets::AssetTypeId wave_type{};
+    assets::AssetHandle wave_handle{};
+    check(assets::asset_register(server, wav_asset_loader(m), &wave_type) == assets::ASSET_OK &&
+              assets::asset_request_memory(server, wave_type, "test/wav", 0, wave, sizeof(wave),
+                                           &wave_handle) == assets::ASSET_OK,
+          "worker WAV asset request");
+    for (unsigned i = 0; i < 2000 && !assets::asset_get(server, wave_handle, wave_type); ++i) {
+        assets::asset_pump(server, 4);
+        usleep(1000);
+    }
+    auto *wave_clip = static_cast<const AudioClipId *>(assets::asset_get(server, wave_handle, wave_type));
+    check(wave_clip && audio_play(m, *wave_clip, {1, 0, false}).generation, "finalized WAV mixer clip");
+    float wave_pcm[4]{};
+    check(audio_mix(m, wave_pcm, 2) && fabsf(wave_pcm[0] + 1) < .001f && fabsf(wave_pcm[2] - .5f) < .001f &&
+              assets::asset_release(server, wave_handle) == assets::ASSET_OK,
+          "WAV samples and unload through asset server");
     // Handcrafted invalid rate must fail on the worker, before mixer upload.
     uint8_t bad_bytes[sizeof(bytes)];
     memcpy(bad_bytes, bytes, sizeof(bytes));
@@ -145,7 +165,7 @@ int main() {
         check(id.generation, "reserve clip slot");
     }
     const auto old_clip = *static_cast<const AudioClipId *>(assets::asset_get(server, pcm_handle, clip_type));
-    check(pcm_asset_encode(bytes, sizeof(bytes), softer, 4, 1, 48000) &&
+    check(assets::pcm_asset_encode(bytes, sizeof(bytes), softer, 4, 1, 48000) &&
               assets::asset_reload_memory(server, pcm_handle, bytes, sizeof(bytes)) == assets::ASSET_OK,
           "reload with no spare mixer slot");
     bool reload_failed = false;
@@ -165,7 +185,7 @@ int main() {
           "failed reload preserves old mixer clip and active voice");
     for (auto id : fillers)
         check(audio_unload(m, id), "release reserved slot");
-    check(pcm_asset_encode(bytes, sizeof(bytes), softer, 4, 1, 48000) &&
+    check(assets::pcm_asset_encode(bytes, sizeof(bytes), softer, 4, 1, 48000) &&
               assets::asset_reload_memory(server, pcm_handle, bytes, sizeof(bytes)) == assets::ASSET_OK,
           "reload PCM");
     for (unsigned i = 0; i < 2000; ++i) {

@@ -69,6 +69,14 @@ static void mixed_fields_test() {
           *static_cast<uint32_t *>(ecs_get(w, first, b)) == 3, "mixed field decode");
     check(replica_encode(limited, 2, bytes, sizeof(bytes), &written) == REPLICA_LIMIT && written == 0,
           "patch limit still enforced");
+    const void *view = bytes;
+    written = sizeof(bytes);
+    check(replica_encode_view(nullptr, 1, &view, &written) == REPLICA_INVALID && !view && !written,
+          "invalid replica clears borrowed outputs");
+    view = bytes;
+    written = sizeof(bytes);
+    check(replica_encode_view(r, 0, &view, &written) == REPLICA_INVALID && !view && !written,
+          "invalid sequence clears borrowed outputs");
     replica_destroy(limited);
     replica_destroy(r);
     ecs_destroy(w);

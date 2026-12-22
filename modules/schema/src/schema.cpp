@@ -150,6 +150,31 @@ int compare_schemas(const void *a, const void *b) {
                   (*static_cast<const Schema *const *>(b))->key);
 }
 bool equal(const char *a, const char *b) { return !strcmp(a, b); }
+bool valid_text(const char *text, size_t capacity, size_t *length) {
+    const size_t n = strnlen(text, capacity);
+    if (n == capacity || !utf8(text, n))
+        return false;
+    if (length)
+        *length = n;
+    return true;
+}
+bool valid_initial(const Property &p, const void *value) {
+    if (!value)
+        return true;
+    const auto *bytes = static_cast<const uint8_t *>(value) + p.offset;
+    switch (p.type) {
+    case PropertyType::f32:
+        return isfinite(load<float>(bytes));
+    case PropertyType::f64:
+        return isfinite(load<double>(bytes));
+    case PropertyType::boolean:
+        return *bytes <= 1;
+    case PropertyType::text:
+        return valid_text(reinterpret_cast<const char *>(bytes), p.text_capacity, nullptr);
+    default:
+        return true;
+    }
+}
 } // namespace
 
 bool schema_valid(const Schema &s) {
@@ -171,7 +196,8 @@ bool schema_valid(const Schema &s) {
         const auto &p = s.properties[i];
         const Width w = width(p);
         if (!key_valid(p.key) || !label_valid(p.label) || !w.size || p.offset > d.size ||
-            w.size > d.size - p.offset || p.offset % w.alignment || d.alignment < w.alignment) {
+            w.size > d.size - p.offset || p.offset % w.alignment || d.alignment < w.alignment ||
+            !valid_initial(p, s.initial)) {
             ok = false;
             break;
         }
@@ -261,10 +287,14 @@ bool property_parse(const Property &p, void *component, const char *text) {
             return false;
         const bool single = p.type == PropertyType::f32;
         // Parse directly into target precision: no double-rounding via f64.
+        errno = 0;
         double v = single ? double(strtof_l(text, nullptr, locale)) : strtod_l(text, nullptr, locale);
+        const int parse_error = errno;
         freelocale(locale);
-        // Keep representable subnormals, reject underflow-to-zero and overflow.
-        if (!isfinite(v) || (v == 0 && nonzero))
+        // Directed floating rounding may saturate at the finite maximum on
+        // overflow, so inspect ERANGE as well as finiteness. Keep subnormals.
+        if (!isfinite(v) || (v == 0 && nonzero) ||
+            (parse_error == ERANGE && fabs(v) >= (single ? double(FLT_MAX) : DBL_MAX)))
             return false;
         if (single)
             store(dst, float(v));
@@ -288,8 +318,7 @@ bool property_format(const Property &p, const void *component, char *out, size_t
     switch (p.type) {
     case PropertyType::text:
         s = reinterpret_cast<const char *>(src);
-        n = strnlen(s, p.text_capacity);
-        if (n == p.text_capacity || !utf8(s, n))
+        if (!valid_text(s, p.text_capacity, &n))
             return false;
         break;
     case PropertyType::boolean:

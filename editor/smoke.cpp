@@ -165,6 +165,38 @@ bool smoke_step(App &a, int frame, ui::UiInput *in, graphics::RenderError &err, 
         click = {ActionKind::gizmo_rotate, 0}; break;
     case 41: click = {ActionKind::gizmo_scale, 0}; break;
     case 42: click = {ActionKind::gizmo_translate, 0}; break;
+    case 43: {
+        int w{}, h{}, pw{}, ph{};
+        if (!platform::window_sizes(a.window, &w, &h, &pw, &ph))
+            return false;
+        ui::UiInput idle{};
+        idle.mouse = {-1, -1};
+        Action action{};
+        ui::UiDrawData first_draw{}, cached{};
+        const auto texture = viewport_texture(a.viewport);
+        if (!editor_ui_input(a.ui, idle, &action) || action.kind != ActionKind::none ||
+            !editor_ui_draw(a.ui, texture, idle, &first_draw))
+            return false;
+        const auto before = editor_ui_stats(a.ui);
+        for (unsigned i = 0; i < 8; ++i)
+            if (!editor_ui_sync(a.ui, a.doc, a.selected, a.focus, a.entry, a.cursor, a.all_selected, a.path,
+                                a.status, dirty(a)) ||
+                !editor_ui_layout(a.ui, w, h) || !editor_ui_input(a.ui, idle, &action) ||
+                action.kind != ActionKind::none || !editor_ui_draw(a.ui, texture, idle, &cached))
+                return false;
+        const auto after = editor_ui_stats(a.ui);
+        if (before.layouts != after.layouts || before.interactions != after.interactions ||
+            before.draw_streams != after.draw_streams || first_draw.vertices != cached.vertices ||
+            first_draw.vertex_count != cached.vertex_count) {
+            fprintf(stderr, "Unchanged editor frames rebuilt UI layout, input or draw stream\n");
+            return false;
+        }
+        // A different layout size invalidates the cache exactly once.
+        if (!editor_ui_layout(a.ui, w + 1, h) || editor_ui_stats(a.ui).layouts != after.layouts + 1 ||
+            !editor_ui_layout(a.ui, w, h))
+            return false;
+        break;
+    }
     default: break;
     }
     if (click.kind != ActionKind::none) {

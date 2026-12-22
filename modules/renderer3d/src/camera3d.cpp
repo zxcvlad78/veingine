@@ -86,8 +86,13 @@ Matrix4 matrix_multiply(const Matrix4 &a, const Matrix4 &b) {
     for (unsigned col = 0; col < 4; ++col)
         for (unsigned row = 0; row < 4; ++row) {
             const float *x = b.values + col * 4;
-            m.values[col * 4 + row] = a.values[row] * x[0] + a.values[4 + row] * x[1] +
-                                      a.values[8 + row] * x[2] + a.values[12 + row] * x[3];
+            // Float products can overflow before cancelling to a small
+            // representable result. Accumulate in double before narrowing.
+            const double value = double(a.values[row]) * x[0] + double(a.values[4 + row]) * x[1] +
+                                 double(a.values[8 + row]) * x[2] + double(a.values[12 + row]) * x[3];
+            m.values[col * 4 + row] = value > FLT_MAX    ? INFINITY
+                                      : value < -FLT_MAX ? -INFINITY
+                                                         : float(value);
         }
     return m;
 }

@@ -16,7 +16,8 @@ struct WindowDesc {
     bool hidden, resizable;
 };
 // Opens a current GL context, fails without changing output if requested version
-// or swap interval cannot be provided. No implicit adaptive-vsync fallback.
+// or swap interval cannot be provided. On failure restore any previously
+// current context. No implicit adaptive-vsync fallback.
 bool window_open(Window *, const WindowDesc &, WindowError *);
 void window_close(Window *);
 // Requires this window's GL context current on the owner thread. Returns SDL

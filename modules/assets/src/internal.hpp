@@ -63,6 +63,13 @@ struct AssetServer {
 };
 namespace detail {
 inline constexpr uint32_t none = UINT32_MAX;
+inline bool ranges_overlap(const void *a, size_t an, const void *b, size_t bn) {
+    if (!an || !bn)
+        return false;
+    const uintptr_t x = reinterpret_cast<uintptr_t>(a), y = reinterpret_cast<uintptr_t>(b);
+    // Difference comparison avoids overflowing a pointer-sized end address.
+    return x <= y ? y - x < an : x - y < bn;
+}
 enum class MeshInputFormat : uint8_t { unknown, native, obj };
 MeshInputFormat mesh_input_format(const char *path);
 bool owner(const AssetServer *);
@@ -74,5 +81,7 @@ void queue_push(Queue &, uint32_t, uint32_t);
 uint32_t queue_pop(Queue &, uint32_t);
 void *worker(void *);
 void free_work_payload(AssetServer *, Work &);
+// Linux confined root-relative path walk, shared by worker and catalog.
+int open_confined_path(int root, const char *path, uint64_t flags);
 } // namespace detail
 } // namespace veingine::assets

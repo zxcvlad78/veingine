@@ -279,13 +279,18 @@ static TreeStatus intrinsic(UiTree *t, Record &r) {
     ui::UiPoint size{};
     if (auto *text = static_cast<const Text *>(ecs::ecs_get_const(t->world, r.entity, t->ids.text))) {
         auto *font = static_cast<const TextFont *>(ecs::ecs_get_const(t->world, r.entity, t->ids.text_font));
-        if (!font || !font->font || !isfinite(font->size) || font->size < 0 || (text->length && !text->bytes))
+        float scale{};
+        if (!text_scale(font, &scale) || (text->length && !text->bytes))
             return TREE_INVALID;
-        float native = font->font->nominal_size > 0 ? font->font->nominal_size : font->font->line_height;
-        float scale = font->size > 0 && native > 0 ? font->size / native : 1;
+        const auto *align =
+            static_cast<const TextLayout *>(ecs::ecs_get_const(t->world, r.entity, t->ids.text_layout));
+        if (align && align->align > TextAlign::Right)
+            return TREE_INVALID;
         size = ui::ui_measure_text(*font->font, text->bytes, text->length);
         size.x *= scale;
         size.y *= scale;
+        if (!isfinite(size.x) || !isfinite(size.y) || size.y <= 0)
+            return TREE_INVALID;
     }
     if (auto *image = static_cast<const ImageNode *>(ecs::ecs_get_const(t->world, r.entity, t->ids.image))) {
         if (!isfinite(image->intrinsic.x) || !isfinite(image->intrinsic.y) || image->intrinsic.x < 0 ||
@@ -581,6 +586,14 @@ static ui::UiRect child_clip(const Record &p) {
     return clip;
 }
 } // namespace
+bool text_scale(const TextFont *font, float *scale) {
+    if (!font || !font->font || !detail::font_metrics_valid(*font->font) || !isfinite(font->size) ||
+        font->size < 0)
+        return false;
+    const float native = font->font->nominal_size > 0 ? font->font->nominal_size : font->font->line_height;
+    *scale = font->size > 0 ? font->size / native : 1;
+    return isfinite(*scale) && *scale > 0;
+}
 TreeStatus layout(UiTree *t) {
     for (uint32_t i = t->count; i > 0; --i) {
         auto &r = t->records[t->preorder[i - 1]];

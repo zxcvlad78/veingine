@@ -43,6 +43,7 @@ NetResult net_udp_send(NetSocket socket, const NetAddress *destination, const vo
 NetResult net_udp_receive(NetSocket socket, NetAddress *source, void *data, size_t capacity);
 NetResult net_tcp_listen(NetSocket *out, const NetAddress *local, int backlog);
 NetResult net_tcp_connect(NetSocket *out, const NetAddress *remote);
+// Confirms an actual connected peer, not just a writable descriptor with no pending error.
 NetResult net_tcp_finish_connect(NetSocket socket);
 NetResult net_tcp_accept(NetSocket listener, NetSocket *out, NetAddress *remote);
 NetResult net_tcp_send(NetSocket socket, const void *data, size_t size);

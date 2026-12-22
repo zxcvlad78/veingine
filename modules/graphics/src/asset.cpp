@@ -1,46 +1,37 @@
 #include "veingine/graphics/asset.hpp"
-#include "veingine/assets/binary.hpp"
+#include "veingine/assets/texture.hpp"
 #include <limits.h>
-#include <string.h>
 namespace veingine::graphics {
 namespace {
 uint8_t texture_tag;
-struct Decoded {
-    int width, height;
-    const void *pixels;
-};
 assets::AssetError decode(const assets::AssetInput &in, assets::AssetArena *arena, void *opaque, void **out) {
     const auto *settings = static_cast<const TextureAssetSettings *>(opaque);
-    if (!settings || in.size < 8 || !in.bytes ||
-        (settings->format != TextureFormat::mask8 && settings->format != TextureFormat::rgba8) ||
+    if (!settings || (settings->format != TextureFormat::mask8 && settings->format != TextureFormat::rgba8) ||
         (settings->filter != TextureFilter::nearest && settings->filter != TextureFilter::linear))
         return {assets::ASSET_DECODE, 0};
-    uint32_t w = assets::read_u32_le(in.bytes), h = assets::read_u32_le(in.bytes + 4);
-    size_t channels = settings->format == TextureFormat::mask8 ? 1 : 4;
-    if (!w || !h || w > INT_MAX || h > INT_MAX || size_t(w) > SIZE_MAX / h ||
-        size_t(w) * h > SIZE_MAX / channels || size_t(w) * h * channels != in.size - 8)
-        return {assets::ASSET_DECODE, 0};
-    auto *d = static_cast<Decoded *>(assets::asset_allocate(arena, sizeof(Decoded), alignof(Decoded)));
-    if (!d)
-        return {assets::asset_allocation_status(arena), 0};
-    auto *pixels = assets::asset_allocate(arena, in.size - 8, alignof(uint8_t));
-    if (!pixels)
-        return {assets::asset_allocation_status(arena), 0};
-    memcpy(pixels, in.bytes + 8, in.size - 8);
-    *d = {int(w), int(h), pixels};
-    *out = d;
-    return {assets::ASSET_OK, 0};
+    assets::TextureData *data{};
+    const auto result =
+        assets::texture_decode_native(in, arena, settings->format == TextureFormat::mask8 ? 1 : 4, &data);
+    if (result.status == assets::ASSET_OK)
+        *out = data;
+    return result;
 }
 assets::AssetError finalize(const void *decoded, assets::AssetArena *arena, void *opaque, void **out) {
-    const auto &d = *static_cast<const Decoded *>(decoded);
+    if (!decoded || !opaque)
+        return {assets::ASSET_FINALIZE, 0};
+    const auto &d = *static_cast<const assets::TextureData *>(decoded);
     const auto &settings = *static_cast<const TextureAssetSettings *>(opaque);
+    if (d.width > INT_MAX || d.height > INT_MAX || (d.channels != 1 && d.channels != 4))
+        return {assets::ASSET_FINALIZE, 0};
+    const auto format = d.channels == 1 ? TextureFormat::mask8 : TextureFormat::rgba8;
     auto *t = static_cast<Texture *>(assets::asset_allocate(arena, sizeof(Texture), alignof(Texture)));
     if (!t)
         return {assets::asset_allocation_status(arena), 0};
     *t = {};
     *out = t;
     RenderError error{};
-    if (!texture_create(t, d.width, d.height, settings.format, settings.filter, d.pixels, &error))
+    if (!texture_create(t, static_cast<int>(d.width), static_cast<int>(d.height), format, settings.filter,
+                        d.pixels, &error))
         return {assets::ASSET_FINALIZE, 0};
     return {assets::ASSET_OK, 0};
 }

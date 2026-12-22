@@ -3,6 +3,7 @@
 #include "veingine/ecs/world.hpp"
 #include "veingine/level/document.hpp"
 #include <float.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -347,6 +348,12 @@ static void generic_components() {
               document_authored_archetype_capacity(1, nullptr, 0) == 1 &&
               !document_authored_archetype_capacity(8, nullptr, 3),
           "runtime reserve uses exact authored signature budget");
+    Custom invalid_default{};
+    invalid_default.mass = INFINITY;
+    auto invalid_schema = custom_schemas[0];
+    invalid_schema.initial = &invalid_default;
+    check(!document_create(8, 24, 0, 0, 0, &invalid_schema, 1),
+          "document rejects invalid native schema default");
     auto *d = document_create(8, 24, 2, 3, 4, custom_schemas, 3);
     check(d && document_schema_count(d) == 7 && document_schema(d, sample) == &custom_schemas[0] &&
               document_schema(d, 0)->required && !document_schema(d, mesh)->required &&

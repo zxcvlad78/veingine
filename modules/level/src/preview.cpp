@@ -1,5 +1,7 @@
 #include "veingine/level/preview.hpp"
+#include "document_detail.hpp"
 #include "veingine/ecs/component.hpp"
+#include "veingine/ecs/world.hpp"
 #include <stdlib.h>
 #include <string.h>
 
@@ -26,7 +28,7 @@ struct Preview {
     Document *doc;
     ecs::EcsWorld *world;
     ecs::EcsComponent global;
-    uint64_t revision;
+    uint64_t revision, identity;
     scene::Matrix4 parent;
     bool busy;
 };
@@ -70,7 +72,7 @@ bool preview_begin(Preview *p, Document *doc, ObjectId selected) {
         return false;
     p->count = 0;
     p->doc = nullptr;
-    if (!doc || !selected || document_count(doc) > p->max)
+    if (!doc || doc->preview_active || !selected || document_count(doc) > p->max)
         return false;
     auto *world = document_world(doc);
     if (!world)
@@ -138,12 +140,14 @@ bool preview_begin(Preview *p, Document *doc, ObjectId selected) {
     p->world = world;
     p->global = ids.global;
     p->revision = document_revision(doc);
+    p->identity = doc->identity;
     p->parent = parent;
     p->count = count;
     return true;
 }
 static bool restore(Preview *p, Document *doc, uint32_t count) {
-    if (document_world(doc) != p->world || document_revision(doc) != p->revision)
+    if (doc->identity != p->identity || document_world(doc) != p->world ||
+        document_revision(doc) != p->revision)
         return false; // Contract violation: do not overwrite newly authored state.
     bool ok = true;
     for (uint32_t i = 0; i < count; ++i) {
@@ -158,7 +162,8 @@ static bool restore(Preview *p, Document *doc, uint32_t count) {
 }
 PreviewResult preview_apply(Preview *p, Document *doc, const scene::Transform &proposed,
                             PreviewVisitor visitor, void *user) {
-    if (!p || p->busy || !doc || !visitor || p->doc != doc || !p->count || p->world != document_world(doc) ||
+    if (!p || p->busy || !doc || doc->preview_active || !visitor || p->doc != doc || !p->count ||
+        p->identity != doc->identity || p->world != document_world(doc) ||
         p->revision != document_revision(doc))
         return PreviewResult::unavailable;
     scene::Matrix4 root_local{};
@@ -176,17 +181,27 @@ PreviewResult preview_apply(Preview *p, Document *doc, const scene::Transform &p
             (entry.invertible && !scene::matrix_invertible(entry.candidate.matrix)))
             return PreviewResult::unavailable;
     }
+    // Prevent any document mutation/replacement and any normal structural ECS
+    // API from invalidating the snapshot while derived globals are published.
+    if (!ecs::ecs_lock_structure(p->world))
+        return PreviewResult::unavailable;
+    p->busy = doc->preview_active = true;
     for (uint32_t i = 0; i < p->count; ++i) {
         const auto &entry = p->entries[i];
         auto *global = static_cast<scene::GlobalTransform *>(ecs::ecs_get(p->world, entry.entity, p->global));
-        if (!global)
-            return restore(p, doc, i) ? PreviewResult::unavailable : PreviewResult::restoration_failed;
+        if (!global) {
+            const bool restored = restore(p, doc, i);
+            p->busy = doc->preview_active = false;
+            ecs::ecs_unlock_structure(p->world);
+            return restored ? PreviewResult::unavailable : PreviewResult::restoration_failed;
+        }
         *global = entry.candidate;
     }
-    p->busy = true;
     const bool visited = visitor(user);
-    p->busy = false;
-    if (!restore(p, doc, p->count))
+    const bool restored = restore(p, doc, p->count);
+    p->busy = doc->preview_active = false;
+    ecs::ecs_unlock_structure(p->world);
+    if (!restored)
         return PreviewResult::restoration_failed;
     return visited ? PreviewResult::completed : PreviewResult::visitor_failed;
 }

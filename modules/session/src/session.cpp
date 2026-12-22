@@ -258,9 +258,11 @@ size_t net_server_peer_count(const NetServer *server) {
 
 veingine::net::NetResult net_server_poll(NetServer *server, uint64_t now, NetSessionEvent *event,
                                          const void *poll_owner) {
-    if (!server || !server->slots || !event || server->poll_owner != poll_owner)
+    if (!event)
         return result(veingine::net::net_invalid);
     *event = {};
+    if (!server || !server->slots || server->poll_owner != poll_owner)
+        return result(veingine::net::net_invalid);
     veingine::net::NetResult accept_error = result(veingine::net::net_ok);
     if (!server->stopping) {
         // Accept at most one peer per poll; when full, let the bounded OS backlog reject or wait.
@@ -406,9 +408,11 @@ void net_client_close(NetClient *client) {
 
 veingine::net::NetResult net_client_poll(NetClient *client, uint64_t now, NetSessionEvent *event,
                                          const void *poll_owner) {
-    if (!client || !event || client->poll_owner != poll_owner)
+    if (!event)
         return result(veingine::net::net_invalid);
     *event = {};
+    if (!client || client->poll_owner != poll_owner)
+        return result(veingine::net::net_invalid);
     const NetPeerId id{0, client->session.generation};
     const auto r = session_step(&client->session, client->config, now, event);
     if (r.status == veingine::net::net_ok && event->kind != net_session_none)

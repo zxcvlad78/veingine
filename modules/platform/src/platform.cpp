@@ -19,6 +19,17 @@ void window_close(Window *w) {
         SDL_QuitSubSystem(SDL_INIT_VIDEO);
     *w = {};
 }
+static bool failed_window(Window *candidate, SDL_Window *previous_window, SDL_GLContext previous,
+                          WindowError *e) {
+    window_close(candidate);
+    // Creating a second context makes it current. If its initialization fails,
+    // the already-open window must not lose its current context as a side effect.
+    if (previous &&
+        (SDL_GL_GetCurrentContext() != previous || SDL_GL_GetCurrentWindow() != previous_window) &&
+        !SDL_GL_MakeCurrent(previous_window, previous))
+        return error(e, SDL_GetError());
+    return false;
+}
 bool window_open(Window *out, const WindowDesc &s, WindowError *e) {
     if (!out || out->handle || out->context || s.width <= 0 || s.height <= 0 || !s.title || s.gl_major < 3 ||
         s.gl_minor < 0 || (s.gl_major == 3 && s.gl_minor < 3) ||
@@ -26,6 +37,8 @@ bool window_open(Window *out, const WindowDesc &s, WindowError *e) {
         return error(e, "invalid window description");
     if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
         return error(e, SDL_GetError());
+    SDL_Window *previous_window = SDL_GL_GetCurrentWindow();
+    SDL_GLContext previous = SDL_GL_GetCurrentContext();
     if (!SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, s.gl_major) ||
         !SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, s.gl_minor) ||
         !SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE) ||
@@ -46,27 +59,23 @@ bool window_open(Window *out, const WindowDesc &s, WindowError *e) {
     w.context = SDL_GL_CreateContext(w.handle);
     if (!w.context) {
         error(e, SDL_GetError());
-        window_close(&w);
-        return false;
+        return failed_window(&w, previous_window, previous, e);
     }
     glewExperimental = GL_TRUE;
     auto result = glewInit();
     if (result != GLEW_OK && result != GLEW_ERROR_NO_GLX_DISPLAY) {
         error(e, reinterpret_cast<const char *>(glewGetErrorString(result)));
-        window_close(&w);
-        return false;
+        return failed_window(&w, previous_window, previous, e);
     }
     if (!GLEW_VERSION_3_3) {
         error(e, "OpenGL 3.3 or later required");
-        window_close(&w);
-        return false;
+        return failed_window(&w, previous_window, previous, e);
     }
     GLenum status = GL_NO_ERROR;
     while ((status = glGetError()) != GL_NO_ERROR) {
         if (status == GL_CONTEXT_LOST) {
             error(e, "OpenGL context lost during initialization");
-            window_close(&w);
-            return false;
+            return failed_window(&w, previous_window, previous, e);
         }
     }
     GLint major = 0, minor = 0;
@@ -74,8 +83,7 @@ bool window_open(Window *out, const WindowDesc &s, WindowError *e) {
     glGetIntegerv(GL_MINOR_VERSION, &minor);
     if (glGetError() != GL_NO_ERROR || major < s.gl_major || (major == s.gl_major && minor < s.gl_minor)) {
         error(e, "requested OpenGL version unavailable");
-        window_close(&w);
-        return false;
+        return failed_window(&w, previous_window, previous, e);
     }
     // Some backends cannot change interval. Accept this only when the
     // actual interval can be determined and already equals the request.
@@ -83,8 +91,7 @@ bool window_open(Window *out, const WindowDesc &s, WindowError *e) {
         int actual = 0;
         if (!SDL_GL_GetSwapInterval(&actual) || actual != s.swap_interval) {
             error(e, "requested swap interval unavailable");
-            window_close(&w);
-            return false;
+            return failed_window(&w, previous_window, previous, e);
         }
     }
     *out = w;

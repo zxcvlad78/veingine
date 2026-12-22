@@ -86,6 +86,61 @@ static bool log_order(EcsWorld *, const SystemFrame &, void *opaque) {
     count_order[order_count++] = *static_cast<uint32_t *>(opaque);
     return true;
 }
+struct IndexedWork {
+    uint32_t id;
+    uint32_t *order, *count, capacity;
+};
+static bool log_index(EcsWorld *, const SystemFrame &, void *opaque) {
+    auto &work = *static_cast<IndexedWork *>(opaque);
+    if (*work.count == work.capacity)
+        return false;
+    work.order[(*work.count)++] = work.id;
+    return true;
+}
+static void layered_dependencies(EcsWorld *w) {
+    constexpr uint32_t width = 8, layers = 8, n = width * layers;
+    constexpr uint32_t edge_limit = (layers - 1) * width * width;
+    auto *s = schedule_create(w, nullptr, {n + 1, 0, edge_limit + 1});
+    uint32_t order[n + 1]{}, count = 0;
+    IndexedWork work[n + 1]{};
+    SystemId ids[n + 1]{};
+    check(s, "create layered graph");
+    for (uint32_t i = 0; i < n; ++i) {
+        work[i] = {i, order, &count, n + 1};
+        check(schedule_add(s, {Phase::Fixed, log_index, work + i, nullptr, 0, true, 0}, ids + i) ==
+                  SCHEDULE_OK,
+              "register layered system");
+    }
+    // Reverse-registration layers: every parent in a high-ID layer must
+    // finish before each successor in the adjacent low-ID layer.
+    for (uint32_t i = width; i < n; i += width)
+        for (uint32_t a = i; a < i + width; ++a)
+            for (uint32_t b = i - width; b < i; ++b) {
+                check(schedule_before(s, ids[a], ids[b]) == SCHEDULE_OK &&
+                          schedule_before(s, ids[a], ids[b]) == SCHEDULE_OK,
+                      "all edges and duplicate idempotence");
+            }
+    const LoopTick tick{1, 1, 1};
+    const auto bytes = schedule_stats(s).allocated_bytes;
+    check(schedule_compile(s) == SCHEDULE_OK && schedule_stats(s).batches == layers &&
+              schedule_run(s, {Phase::Fixed, &tick, nullptr, nullptr}) == SCHEDULE_OK && count == n,
+          "layered graph compiles to exact dependency barriers");
+    for (uint32_t i = 0; i < n; ++i)
+        check(order[i] == n - width * (1 + i / width) + i % width, "stable order across reversed layers");
+    // A system appended after compilation has its own initialized adjacency
+    // head and can depend on the previously final layer.
+    count = 0;
+    work[n] = {n, order, &count, n + 1};
+    check(schedule_add(s, {Phase::Fixed, log_index, work + n, nullptr, 0, true, 0}, ids + n) == SCHEDULE_OK &&
+              schedule_before(s, ids[width - 1], ids[n]) == SCHEDULE_OK &&
+              schedule_before(s, ids[width - 1], ids[n]) == SCHEDULE_OK &&
+              schedule_before(s, ids[n], ids[0]) == SCHEDULE_LIMIT && schedule_compile(s) == SCHEDULE_OK &&
+              schedule_stats(s).batches == layers + 1 &&
+              schedule_run(s, {Phase::Fixed, &tick, nullptr, nullptr}) == SCHEDULE_OK && count == n + 1 &&
+              order[n] == n && schedule_stats(s).allocated_bytes == bytes,
+          "recompile appended node and edge capacity without allocation");
+    schedule_destroy(s);
+}
 int main() {
     auto *w = ecs_create({64, 8, 8});
     check(w, "world");
@@ -178,6 +233,7 @@ int main() {
           "failed callback stops later batch and releases structural lock");
     ecs_unlock_structure(w);
     schedule_destroy(s);
+    layered_dependencies(w);
     ecs_destroy(w);
     puts("Schedule: stable ordering, conflicts, parallel policy, structural lock, phase integration, cycle "
          "and stop passed");

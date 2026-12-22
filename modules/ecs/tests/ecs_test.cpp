@@ -61,6 +61,33 @@ struct Value {
     int n;
 };
 
+static void initialized_padding() {
+    auto *w = ecs_create({8, 8, 8});
+    check(w, "padding world");
+    const auto a = component(w, 3, 8, ECS_ARCHETYPE);
+    const auto b = component(w, 3, 8, ECS_SPARSE);
+    const auto root = component(w, 0, 1, ECS_ARCHETYPE);
+    const unsigned char value[]{0x12, 0x34, 0x56};
+    const unsigned char expected[]{0x12, 0x34, 0x56, 0, 0, 0, 0, 0};
+    check(ecs_require(w, root, a, value) == ECS_OK && ecs_require(w, root, b, value) == ECS_OK,
+          "padded required defaults");
+    EcsEntity e{};
+    check(ecs_spawn(w, {}, &e) == ECS_OK && ecs_add(w, e, a, value) == ECS_OK &&
+              ecs_add(w, e, b, value) == ECS_OK && !memcmp(ecs_get(w, e, a), expected, sizeof(expected)) &&
+              !memcmp(ecs_get(w, e, b), expected, sizeof(expected)),
+          "direct initialized payload and deterministic alignment padding");
+    check(ecs_despawn(w, e) == ECS_OK && ecs_spawn(w, {&root, 1}, &e) == ECS_OK &&
+              !memcmp(ecs_get(w, e, a), expected, sizeof(expected)) &&
+              !memcmp(ecs_get(w, e, b), expected, sizeof(expected)),
+          "required insertion preserves payload and padding");
+    check(ecs_remove(w, e, root) == ECS_OK && ecs_remove(w, e, b) == ECS_OK &&
+              ecs_add(w, e, b, nullptr) == ECS_OK && !memcmp(ecs_get(w, e, a), expected, sizeof(expected)),
+          "migration preserves initialized row");
+    const unsigned char zeros[8]{};
+    check(!memcmp(ecs_get(w, e, b), zeros, sizeof(zeros)), "null initial value still zeros full row");
+    ecs_destroy(w);
+}
+
 static void lifecycle() {
     check(!ecs_create({0, 1, 1}) && !ecs_create({1, 0, 1}) && !ecs_create({1, 1, 0}), "invalid world caps");
     auto *w = ecs_create({128, 16, 32});
@@ -606,6 +633,7 @@ int main(int argc, char **argv) {
     }
     check(argc == 1, "unexpected argument");
     lifecycle();
+    initialized_padding();
     limits();
     wide_types();
     registry_growth();

@@ -23,7 +23,8 @@ struct Schema {
     uint32_t property_count;
     bool required; // Structural authored component: cannot be removed.
 };
-// Descriptor validation rejects malformed/overlapping/out-of-bounds fields.
+// Descriptor validation rejects malformed/overlapping/out-of-bounds fields
+// and invalid reflected defaults (finite scalar, boolean and UTF-8 text).
 bool schema_valid(const Schema &);
 bool property_format(const Property &, const void *component, char *out, size_t capacity);
 bool property_parse(const Property &, void *component, const char *text);

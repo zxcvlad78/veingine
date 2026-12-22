@@ -1,6 +1,7 @@
 #pragma once
 #include "veingine/ui/context.hpp"
 #include "veingine/ui/draw.hpp"
+#include "veingine/ui/font.hpp"
 #include "veingine/ui/layout.hpp"
 
 namespace veingine::ui {
@@ -29,6 +30,8 @@ bool active_frame(UiContext *);
 bool fail(UiContext *, UiStatus);
 bool rect_valid(UiRect);
 bool color_valid(UiColor);
+bool font_metrics_valid(const UiFont &);
+bool glyph_metrics_valid(const UiGlyph &);
 UiRect intersection(UiRect, UiRect);
 bool contains(UiRect, UiPoint);
 bool hover(UiContext *, UiRect);

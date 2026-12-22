@@ -1,3 +1,4 @@
+#include "../src/internal.hpp"
 #include "veingine/assets/catalog.hpp"
 
 #include <fcntl.h>
@@ -9,7 +10,13 @@
 
 using namespace veingine::assets;
 
-#define CHECK(x) do { if (!(x)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); abort(); } } while (false)
+#define CHECK(x)                                                                                             \
+    do {                                                                                                     \
+        if (!(x)) {                                                                                          \
+            fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x);                                          \
+            abort();                                                                                         \
+        }                                                                                                    \
+    } while (false)
 
 static void file_at(int directory, const char *path) {
     int fd = openat(directory, path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
@@ -41,8 +48,8 @@ int main() {
     char error[128]{};
     auto *catalog = asset_catalog_create(root, 6, 2, 64, error, sizeof(error));
     CHECK(catalog && !*error && asset_catalog_count(catalog) == 6);
-    const char *expected[]{".hidden", "a.unknown", "normal", "z/a", "z/deep/item",
-                          "\xd1\x84\xd0\xb0\xd0\xb9\xd0\xbb"};
+    const char *expected[]{".hidden", "a.unknown",   "normal",
+                           "z/a",     "z/deep/item", "\xd1\x84\xd0\xb0\xd0\xb9\xd0\xbb"};
     const char *const *paths = asset_catalog_paths(catalog);
     CHECK(paths);
     for (uint32_t i = 0; i < 6; ++i)
@@ -80,6 +87,19 @@ int main() {
     CHECK(!asset_catalog_create(root, 0, 2, 64, error, sizeof(error)) && strstr(error, "limits"));
     CHECK(!asset_catalog_create(root, 6, 2, 1, error, sizeof(error)) && strstr(error, "limits"));
 
+    // Reproduce the pinned-parent escape: openat/fstatat through the child fd
+    // remains valid after moving it OUTSIDE root. Root-confined resolution
+    // must reject that path rather than publish the detached directory's names.
+    char other[] = "/tmp/veingine-catalog-outside-XXXXXX";
+    CHECK(mkdtemp(other));
+    const int outside = open(other, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    const int child = openat(fd, "z", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    CHECK(outside >= 0 && child >= 0 && renameat(fd, "z", outside, "moved") == 0);
+    struct stat detached{};
+    CHECK(fstatat(child, "a", &detached, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(detached.st_mode));
+    CHECK(detail::open_confined_path(fd, "z/a", O_PATH | O_CLOEXEC) < 0);
+    CHECK(renameat(outside, "moved", fd, "z") == 0 && close(child) == 0 && close(outside) == 0 &&
+          rmdir(other) == 0);
     CHECK(unlinkat(fd, "z/deep/item", 0) == 0);
     CHECK(unlinkat(fd, "z/deep/pipe", 0) == 0);
     CHECK(unlinkat(fd, "z/deep", AT_REMOVEDIR) == 0);

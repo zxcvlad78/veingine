@@ -1,4 +1,4 @@
-#include "veingine/ui/font.hpp"
+#include "internal.hpp"
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include <limits.h>
@@ -61,8 +61,20 @@ const UiGlyph *ui_font_glyph(const UiFont &font, uint32_t cp) {
     auto *g = find_glyph(font, cp);
     return g ? g : font.fallback ? find_glyph(font, font.fallback) : nullptr;
 }
+namespace detail {
+bool font_metrics_valid(const UiFont &font) {
+    return (!font.glyph_count || font.glyphs) && isfinite(font.line_height) && font.line_height > 0 &&
+           isfinite(font.ascent) && isfinite(font.nominal_size) && font.nominal_size >= 0;
+}
+bool glyph_metrics_valid(const UiGlyph &g) {
+    return isfinite(g.width) && g.width >= 0 && isfinite(g.height) && g.height >= 0 &&
+           isfinite(g.bearing_x) && isfinite(g.bearing_y) && isfinite(g.advance) && g.advance >= 0 &&
+           isfinite(g.uv.x) && isfinite(g.uv.y) && isfinite(g.uv.width) && isfinite(g.uv.height) &&
+           isfinite(g.uv.x + g.uv.width) && isfinite(g.uv.y + g.uv.height);
+}
+} // namespace detail
 UiPoint ui_measure_text(const UiFont &font, const char *text, size_t bytes) {
-    if ((bytes && !text) || !isfinite(font.line_height) || font.line_height <= 0)
+    if ((bytes && !text) || !detail::font_metrics_valid(font))
         return {};
     float x = 0, width = 0, height = font.line_height;
     for (size_t offset = 0; offset < bytes;) {
@@ -71,13 +83,20 @@ UiPoint ui_measure_text(const UiFont &font, const char *text, size_t bytes) {
             width = fmaxf(width, x);
             x = 0;
             height += font.line_height;
+            if (!isfinite(height))
+                return {};
             continue;
         }
         if (cp == '\r')
             continue;
         auto *g = ui_font_glyph(font, cp);
-        if (g)
+        if (g) {
+            if (!detail::glyph_metrics_valid(*g))
+                return {};
             x += g->advance;
+            if (!isfinite(x))
+                return {};
+        }
     }
     return {fmaxf(width, x), height};
 }

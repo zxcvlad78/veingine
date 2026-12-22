@@ -25,25 +25,35 @@ bool mesh_asset_encode(void *output, size_t capacity, const void *vertices, size
     const size_t n = mesh_asset_size(count, frames, index_count, textured);
     if (!n || !output || !vertices || capacity < n || (index_count && !indices))
         return false;
+    const size_t scalars = count * frames * (textured ? 11 : 9);
+    const auto *data = static_cast<const uint8_t *>(vertices);
+    if (detail::ranges_overlap(output, n, vertices, scalars * sizeof(float)) ||
+        detail::ranges_overlap(output, n, indices, index_count * sizeof(uint32_t)))
+        return false;
+    // Explicit encoder/export is a cold path. Validate completely before
+    // publishing bytes so malformed assets cannot leave a partial output.
+    for (size_t i = 0; i < scalars; ++i) {
+        float v{};
+        memcpy(&v, data + i * sizeof(float), sizeof(v));
+        if (!isfinite(v))
+            return false;
+    }
+    for (size_t i = 0; i < index_count; ++i)
+        if (indices[i] >= count)
+            return false;
     auto *p = static_cast<uint8_t *>(output);
     write_u32_le(p, uint32_t(count));
     write_u32_le(p + 4, frames);
     write_u32_le(p + 8, uint32_t(index_count));
     write_u32_le(p + 12, textured ? 1 : 0);
     p += 16;
-    const size_t scalars = count * frames * (textured ? 11 : 9);
-    const auto *data = static_cast<const uint8_t *>(vertices);
     for (size_t i = 0; i < scalars; ++i) {
         float v{};
         memcpy(&v, data + i * sizeof(float), sizeof(v));
-        if (!isfinite(v))
-            return false;
         write_f32_le(p, v);
         p += 4;
     }
     for (size_t i = 0; i < index_count; ++i) {
-        if (indices[i] >= count)
-            return false;
         write_u32_le(p, indices[i]);
         p += 4;
     }

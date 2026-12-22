@@ -178,7 +178,15 @@ NetResult net_tcp_finish_connect(NetSocket socket) {
     socklen_t size = sizeof(error);
     if (getsockopt(socket.fd, SOL_SOCKET, SO_ERROR, &error, &size) < 0)
         return failed(errno);
-    return error ? failed(error) : result(net_ok);
+    if (error)
+        return failed(error);
+    // SO_ERROR reads consume pending failures; zero alone does not establish
+    // a connection (an idle or previously failed socket may also be writable).
+    sockaddr_storage remote{};
+    socklen_t remote_size = sizeof(remote);
+    if (getpeername(socket.fd, reinterpret_cast<sockaddr *>(&remote), &remote_size) < 0)
+        return failed(errno);
+    return result(net_ok);
 }
 
 NetResult net_tcp_accept(NetSocket listener, NetSocket *out, NetAddress *remote) {
@@ -222,9 +230,11 @@ NetResult net_tcp_receive(NetSocket socket, void *data, size_t capacity) {
 }
 
 NetResult net_poll(NetSocket socket, unsigned interests, int timeout_ms, unsigned *events) {
-    if (socket.fd < 0 || !events || timeout_ms < -1 || (interests & ~(net_readable | net_writable)))
+    if (!events)
         return result(net_invalid);
     *events = 0;
+    if (socket.fd < 0 || timeout_ms < -1 || (interests & ~(net_readable | net_writable)))
+        return result(net_invalid);
     pollfd fd{socket.fd, 0, 0};
     if (interests & net_readable)
         fd.events |= POLLIN;
