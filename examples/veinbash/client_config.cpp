@@ -348,7 +348,25 @@ int parse_visuals(lua_State *l) {
     for(uint32_t i=0;i<c.binding_count;++i){
         lua_rawgeti(l,-1,int(i+1));require(l,lua_istable(l,-1),"binding table");const int t=lua_gettop(l);
         auto &b=bindings[i];b={};string(l,t,"mesh",b.mesh,sizeof(b.mesh));char id[128]{};
-        string(l,t,"material",id,sizeof(id));require(l,find_material(c,id,&b.material),"unknown material binding");lua_pop(l,1);
+        string(l,t,"material",id,sizeof(id));require(l,find_material(c,id,&b.material),"unknown material binding");
+        lua_getfield(l,t,"lods");const bool has_lods=!lua_isnil(l,-1);lua_pop(l,1);
+        if(has_lods){
+            b.lod_count=array(l,t,"lods",max_array_size<VisualLodLevel>());
+            require(l,b.lod_count>=2,"LOD list needs base and reduced mesh");
+            auto *levels=static_cast<VisualLodLevel *>(assets::asset_allocate(p.arena,size_t(b.lod_count)*sizeof(VisualLodLevel),alignof(VisualLodLevel)));
+            require(l,levels,"LOD list budget");b.lods=levels;
+            for(uint32_t j=0;j<b.lod_count;++j){
+                lua_rawgeti(l,-1,int(j+1));require(l,lua_istable(l,-1),"LOD level table");const int lt=lua_gettop(l);
+                auto &level=levels[j];level={};string(l,lt,"mesh",level.mesh,sizeof(level.mesh));
+                level.min_pixels=number(l,lt,"min_pixels",0,FLT_MAX);
+                require(l,j+1==b.lod_count?level.min_pixels==0:level.min_pixels>0,"last LOD threshold must be zero");
+                require(l,j?level.min_pixels<levels[j-1].min_pixels:!strcmp(level.mesh,b.mesh),"LOD thresholds descending; first mesh matches binding");
+                for(uint32_t k=0;k<j;++k)require(l,strcmp(level.mesh,levels[k].mesh)!=0,"duplicate LOD mesh");
+                lua_pop(l,1);
+            }
+            lua_pop(l,1);
+        }
+        lua_pop(l,1);
     }
     lua_pop(l,1);
     qsort(bindings,c.binding_count,sizeof(VisualBinding),[](const void *a,const void *b){return strcmp(static_cast<const VisualBinding *>(a)->mesh,static_cast<const VisualBinding *>(b)->mesh);});

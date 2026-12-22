@@ -21,7 +21,8 @@ struct VisualMaterialDef {
     float metallic, roughness, ao, normal_scale, team_strength, emissive[3],alpha_cutoff;
     bool double_sided;
 };
-struct VisualBinding { char mesh[256]; uint32_t material; };
+struct VisualLodLevel { char mesh[256]; float min_pixels; };
+struct VisualBinding { char mesh[256]; uint32_t material, lod_count; const VisualLodLevel *lods; };
 struct VisualDepositModel { char resource[128], mesh[256]; };
 struct VisualScenery {char mesh[256];float x,z,scale,yaw;};
 struct VisualEquipmentDef {char resource[128],mesh[256];};

@@ -7,6 +7,7 @@
 #include "veingine/graphics/asset.hpp"
 #include "veingine/renderer3d/asset.hpp"
 #include "veingine/renderer3d/skin.hpp"
+#include "veingine/renderer3d/lod.hpp"
 #include "veingine/animation/asset.hpp"
 
 namespace veingine::examples::veinbash {
@@ -25,12 +26,14 @@ struct ClientAssets {
     assets::AssetHandle *actors{}, *buildings{}, *actor_materials{}, *building_materials{}, *materials{};
     assets::AssetHandle *deposit_meshes{}, *deposit_materials{}, *scenery_meshes{}, *scenery_materials{}, *binding_meshes{};
     ActorSkinAsset *skins{};
+    renderer3d::MeshLodSet *lod_sets{};
+    uint32_t lod_count{};
     uint32_t actor_count{}, building_count{}, material_count{}, deposit_count{}, scenery_count{}, binding_count{};
     ContentLimits limits{4096, 16 * 1024 * 1024, 16 * 1024 * 1024, 1024 * 1024, 8000000};
     renderer3d::MeshAssetSettings mesh_settings{graphics::BufferUsage::immutable};
     graphics::TextureAssetSettings texture_settings{graphics::TextureFormat::rgba8,
                                                     graphics::TextureFilter::trilinear};
-    graphics::TextureAssetSettings srgb_settings{graphics::TextureFormat::srgb8_alpha8, graphics::TextureFilter::trilinear};
+    graphics::TextureAssetSettings srgb_settings{graphics::TextureFormat::srgb8_alpha8, graphics::TextureFilter::trilinear,0,true};
 };
 // Call with current GL context. Preloads all resources before caller borrows
 // Content and config; server remains read-only throughout the World lifetime.
@@ -41,5 +44,6 @@ const Content *client_content(const ClientAssets &);
 const ClientConfig *client_config(const ClientAssets &);
 const EconomyContent *client_economy(const ClientAssets &);
 const VisualConfig *client_visuals(const ClientAssets &);
+bool client_mesh_lod(const ClientAssets &,assets::AssetHandle mesh,uint32_t *set);
 bool client_bound_mesh(const ClientAssets &,const char *name,assets::AssetHandle *mesh,assets::AssetHandle *material);
 } // namespace veingine::examples::veinbash

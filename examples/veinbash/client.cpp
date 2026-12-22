@@ -51,6 +51,8 @@ struct Client {
     jobs::JobPool jobs{};
     scene::Hierarchy *hierarchy{};
     r3::RenderComponents render_ids{};
+    ecs::EcsComponent lod_id{};
+    r3::LodStats lod_stats{};
     ActorVisualComponents actor_visual_ids{};
     r3::RenderScratch *render{};
     r3::ShadowPass *shadow{};
@@ -99,13 +101,19 @@ bool file_path(char *out, size_t cap, const char *root, const char *name) {
     int n = snprintf(out, cap, "%s%s%s", root, root[strlen(root) - 1] == '/' ? "" : "/", name);
     return n >= 0 && size_t(n) < cap;
 }
+bool attach_lod(Client &c,ecs::EcsEntity e,assets::AssetHandle mesh){
+    uint32_t set{};
+    if(!client_mesh_lod(c.assets,mesh,&set))return true;
+    const r3::MeshLod lod{set};
+    return ecs::ecs_add(c.world.ecs,e,c.lod_id,&lod)==ecs::ECS_OK;
+}
 bool attach(Client &c, ecs::EcsEntity entity, assets::AssetHandle mesh, assets::AssetHandle material, uint32_t faction) {
     r3::MeshRenderer draw{};
     draw.mesh = mesh;
     draw.material = material;
     if (faction < c.config->player_count)
         memcpy(draw.team_color, c.config->players[faction].tint, 3 * sizeof(float));
-    return ecs::ecs_add(c.world.ecs, entity, c.render_ids.mesh, &draw) == ecs::ECS_OK;
+    return ecs::ecs_add(c.world.ecs, entity, c.render_ids.mesh, &draw) == ecs::ECS_OK && attach_lod(c,entity,mesh);
 }
 bool renderable(Client &c, assets::AssetHandle mesh, assets::AssetHandle material, float x, float z, float scale, bool ground_anchor=true,float yaw=0) {
     ecs::EcsEntity e{};
@@ -121,7 +129,7 @@ bool renderable(Client &c, assets::AssetHandle mesh, assets::AssetHandle materia
     t.scale = {scale, scale, scale};
     t.rotation={0,sinf(yaw*.5f),0,cosf(yaw*.5f)};
     return ecs::ecs_set(c.world.ecs, e, c.render_ids.mesh, &draw) == ecs::ECS_OK &&
-           ecs::ecs_set(c.world.ecs, e, c.world.scene.local, &t) == ecs::ECS_OK;
+           ecs::ecs_set(c.world.ecs, e, c.world.scene.local, &t) == ecs::ECS_OK && attach_lod(c,e,mesh);
 }
 bool place(Client &c, unsigned side, float x, float z) {
     const uint32_t definition=c.players[side].start->building;
@@ -188,7 +196,7 @@ bool create_world(Client &c) {
     status(c, "Register renderer components and hierarchy");
     c.hierarchy = scene::hierarchy_create(uint32_t(capacity));
     if (!c.hierarchy || r3::render_register(c.world.ecs, c.world.scene, &c.render_ids) != ecs::ECS_OK||
-        !actor_visual_register(c.world,&c.actor_visual_ids))
+        r3::lod_register(c.world.ecs,c.render_ids,&c.lod_id)!=ecs::ECS_OK || !actor_visual_register(c.world,&c.actor_visual_ids))
         return false;
     status(c, "Resolve and create configured players");
     c.players = static_cast<PlayerView *>(calloc(c.config->player_count, sizeof(PlayerView)));
@@ -868,6 +876,9 @@ bool draw(void *opaque, const loop::LoopFrame *) {
         return false;
     }
     c.view_valid = true;
+    if(!r3::lod_update(c.world.ecs,c.render_ids,c.lod_id,c.assets.lod_sets,c.assets.lod_count,c.assets.server,c.assets.mesh_type,c.camera,float(c.ph),c.smoke?&c.lod_stats:nullptr)){
+        status(c,"LOD selection failed.");c.failed=true;return false;
+    }
     if(c.hdr.width!=c.pw||c.hdr.height!=c.ph){
         gfx::RenderTarget replacement{};
         if(!gfx::target_create(&replacement,c.pw,c.ph,gfx::TargetColorFormat::rgba16f,true,gfx::TextureFilter::nearest,&c.error)){c.failed=true;return false;}
@@ -1163,6 +1174,17 @@ int main(int argc, char **argv) {
                     if(capture_focus&&c.selected){const auto *t=local(c,c.selection[0]);if(t){c.cx=t->translation.x;c.cz=t->translation.z;}}
                     if(capture_height>0)c.height=capture_height;
                     ok=ok&&draw(&c,nullptr)&&capture(c,capture_path);
+                    if(ok&&c.assets.lod_count){
+                        printf("Veinbash LOD: %u/%u reduced; %llu -> %llu managed triangles (all LOD entities)\n",
+                               c.lod_stats.reduced,c.lod_stats.entities,
+                               (unsigned long long)c.lod_stats.base_triangles,(unsigned long long)c.lod_stats.selected_triangles);
+                        ok=c.lod_stats.entities>0&&c.lod_stats.selected_triangles<=c.lod_stats.base_triangles;
+                    }
+                    if(ok){
+                        const auto color=r3::render_stats(c.render),shadow=r3::shadow_stats(c.shadow);
+                        printf("Veinbash GPU geometry: %llu color, %llu shadow submitted triangles\n",
+                               (unsigned long long)color.triangles,(unsigned long long)shadow.triangles);
+                    }
                 }
                 break;
             }

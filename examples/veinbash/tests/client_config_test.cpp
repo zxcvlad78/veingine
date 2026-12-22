@@ -1,4 +1,5 @@
 #include "client_config.hpp"
+#include "client_visuals.hpp"
 #include "asset_wait.hpp"
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,7 +11,7 @@ static void check(bool valid,const char *label) {
 }
 int main(int argc,char **argv){
     check(argc==3,"config root/key arguments");
-    auto *server=a::asset_server_create({argv[1],3,1,1,1,1024,64*1024,4*1024*1024,4096});
+    auto *server=a::asset_server_create({argv[1],3,2,1,1,1024,64*1024,4*1024*1024,4096});
     a::AssetTypeId type{};a::AssetHandle handle{};a::AssetInfo info{};
     check(server&&a::asset_register(server,v::client_config_loader(),&type)==a::ASSET_OK &&
           a::asset_request(server,type,argv[2],0,&handle)==a::ASSET_OK &&
@@ -59,6 +60,29 @@ local conf={title='Test',scenario_title='Test',players=players,spawns={{owner='e
                   !strcmp(c->players[c->spawns[0].owner].id,"east"),"three arbitrary players and stable owner references");
         }else check(info.state==a::ASSET_FAILED&&!a::asset_get(server,handle,type),"invalid view config rejected");
         check(a::asset_release(server,handle)==a::ASSET_OK,"fixture release");
+    }
+    a::AssetTypeId visual_type{};
+    check(a::asset_register(server,v::visual_config_loader(),&visual_type)==a::ASSET_OK,"register visual schema");
+    const char visual_prefix[]=R"LUA(
+local levels={{mesh="body.mesh",min_pixels=100},{mesh="body_mid.mesh",min_pixels=30},{mesh="body_low.mesh",min_pixels=0}}
+local conf={materials={{id="surface",albedo="a.tex",orm="o.tex",normal="n.tex",emissive_map="",team_mask="",metallic=1,roughness=1,ao=1,
+normal_scale=1,team_strength=0,emissive={0,0,0}}},bindings={{mesh="body.mesh",material="surface",lods=levels}},
+deposit_models={},scenery={},actor_rigs={},terrain_material="surface"}
+)LUA";
+    const char *lod_variants[]{"visual_config(conf)","levels[1].mesh='wrong.mesh'; visual_config(conf)",
+        "levels[2].min_pixels=100; visual_config(conf)","levels[3].min_pixels=1; visual_config(conf)",
+        "levels[2].mesh=levels[1].mesh; visual_config(conf)","levels[2]=nil; visual_config(conf)"};
+    for(unsigned i=0;i<sizeof(lod_variants)/sizeof(*lod_variants);++i){
+        const int n=snprintf(source,sizeof(source),"%s%s",visual_prefix,lod_variants[i]);
+        check(n>0&&size_t(n)<sizeof(source),"visual fixture source");
+        check(a::asset_request_memory(server,visual_type,"lod_fixture.lua",i,source,size_t(n),&handle)==a::ASSET_OK&&
+              veinbash_test::wait_asset(server,handle,&info,5000),"LOD fixture completion");
+        if(i==0){
+            const auto *visual=static_cast<const v::VisualConfig *>(a::asset_get(server,handle,visual_type));
+            check(visual&&visual->binding_count==1&&visual->bindings[0].lod_count==3&&
+                  visual->bindings[0].lods[1].min_pixels==30,"arbitrary authored LOD thresholds");
+        }else check(info.state==a::ASSET_FAILED,"malformed LOD table rejected");
+        check(a::asset_release(server,handle)==a::ASSET_OK,"LOD fixture release");
     }
     check(!a::asset_stats(server).payload_bytes,"all config arena storage reclaimed");
     a::asset_server_destroy(server);

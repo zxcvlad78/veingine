@@ -24,8 +24,8 @@ bool ready(ClientAssets &a, assets::AssetHandle handle) {
     }
     return false;
 }
-bool request(ClientAssets &a, assets::AssetTypeId type, const char *path, assets::AssetHandle *out) {
-    const auto status = assets::asset_request(a.server, type, path, 0, out);
+bool request(ClientAssets &a, assets::AssetTypeId type, const char *path, assets::AssetHandle *out,uint64_t variant=0) {
+    const auto status = assets::asset_request(a.server, type, path, variant, out);
     if (status != assets::ASSET_OK || !ready(a, *out)) {
         fprintf(stderr, "Asset unavailable: %s\n", path);
         return false;
@@ -134,8 +134,8 @@ bool minimap_asset(ClientAssets &a) {
 const VisualConfig *visuals(const ClientAssets &a) {
     return static_cast<const VisualConfig *>(assets::asset_get(a.server,a.visuals,a.visual_type));
 }
-bool optional_texture(ClientAssets &a,assets::AssetTypeId type,const char *path,assets::AssetHandle *out) {
-    return !*path || request(a,type,path,out);
+bool optional_texture(ClientAssets &a,assets::AssetTypeId type,const char *path,assets::AssetHandle *out,uint64_t variant=0) {
+    return !*path || request(a,type,path,out,variant);
 }
 bool create_materials(ClientAssets &a) {
     const auto *v=visuals(a);if(!v)return false;
@@ -182,7 +182,7 @@ bool create_materials(ClientAssets &a) {
         }
         char key[256]{};const int n=snprintf(key,sizeof(key),"generated/material/%s",value.id);
         ok=n>0&&size_t(n)<sizeof(key)&&
-            optional_texture(a,a.srgb_type,value.albedo,&m.albedo)&&
+            optional_texture(a,a.srgb_type,value.albedo,&m.albedo,graphics::texture_alpha_cutoff_variant(value.alpha_cutoff))&&
             optional_texture(a,a.texture_type,value.orm,&m.orm)&&
             optional_texture(a,a.texture_type,value.normal,&m.normal)&&
             optional_texture(a,a.srgb_type,value.emissive_map,&m.emissive_map)&&
@@ -207,7 +207,50 @@ bool load_bound_mesh(ClientAssets &a,const char *mesh,assets::AssetHandle *out,a
     if(!a.binding_meshes[index].generation&&!request(a,a.mesh_type,mesh,&a.binding_meshes[index]))return false;
     *out=a.binding_meshes[index];return true;
 }
+bool create_mesh_lods(ClientAssets &a){
+    const auto *v=visuals(a);if(!v)return false;
+    for(uint32_t i=0;i<v->binding_count;++i)if(v->bindings[i].lod_count)++a.lod_count;
+    a.lod_sets=static_cast<renderer3d::MeshLodSet *>(calloc(a.lod_count,sizeof(renderer3d::MeshLodSet)));
+    if(a.lod_count&&!a.lod_sets)return false;
+    uint32_t out=0;
+    for(uint32_t i=0;i<a.binding_count;++i){
+        v=visuals(a);if(!v)return false;
+        const auto &binding=v->bindings[i];if(!binding.lod_count)continue;
+        const uint32_t count=binding.lod_count;
+        auto *levels=static_cast<renderer3d::MeshLodLevel *>(calloc(count,sizeof(renderer3d::MeshLodLevel)));
+        if(!levels)return false;
+        auto &set=a.lod_sets[out++];set.levels=levels;set.count=count;
+        const auto *rig=visual_find_actor_rig(*v,binding.mesh);const bool skinned=rig!=nullptr;
+        if(skinned){memcpy(set.bounds.min,rig->bounds_min,sizeof(set.bounds.min));memcpy(set.bounds.max,rig->bounds_max,sizeof(set.bounds.max));}
+        for(uint32_t j=0;j<count;++j){
+            v=visuals(a);if(!v||v->bindings[i].lod_count!=count)return false;
+            const auto def=v->bindings[i].lods[j];levels[j].min_pixels=def.min_pixels;
+            if(j==0){assets::AssetHandle material{};if(!load_bound_mesh(a,def.mesh,&levels[j].mesh,&material))return false;}
+            else if(!request(a,a.mesh_type,def.mesh,&levels[j].mesh))return false;
+            const auto *mesh=static_cast<const renderer3d::Mesh3D *>(assets::asset_get(a.server,levels[j].mesh,a.mesh_type));
+            if(!mesh||(!skinned&&!mesh->has_bounds)||(skinned!=(mesh->joint_count!=0)))return false;
+            if(!skinned){
+                for(unsigned k=0;k<3;++k){
+                    if(!j||mesh->bounds.min[k]<set.bounds.min[k])set.bounds.min[k]=mesh->bounds.min[k];
+                    if(!j||mesh->bounds.max[k]>set.bounds.max[k])set.bounds.max[k]=mesh->bounds.max[k];
+                }
+            }
+        }
+        if(!renderer3d::lod_validate(a.server,a.mesh_type,set)){
+            fprintf(stderr,"Invalid mesh LOD set %u\n",i);return false;
+        }
+    }
+    return out==a.lod_count;
+}
 } // namespace
+bool client_mesh_lod(const ClientAssets &a,assets::AssetHandle mesh,uint32_t *set){
+    if(!set||!mesh.generation)return false;
+    for(uint32_t i=0;i<a.lod_count;++i){
+        const auto base=a.lod_sets[i].levels[0].mesh;
+        if(mesh.owner==base.owner&&mesh.slot==base.slot&&mesh.generation==base.generation){*set=i;return true;}
+    }
+    return false;
+}
 const Content *client_content(const ClientAssets &a) {
     return static_cast<const Content *>(assets::asset_get(a.server, a.content, a.content_type));
 }
@@ -357,7 +400,7 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
     if (!cfg)
         return false;
     strcpy(path, cfg->font);
-    return request(a, a.raw_type, path, &a.font) && terrain_asset(a) && minimap_asset(a);
+    return request(a, a.raw_type, path, &a.font) && terrain_asset(a) && minimap_asset(a) && create_mesh_lods(a);
 }
 void client_assets_destroy(ClientAssets *a) {
     if (!a)
@@ -366,6 +409,8 @@ void client_assets_destroy(ClientAssets *a) {
     free(a->deposit_meshes);free(a->deposit_materials);free(a->scenery_meshes);free(a->scenery_materials);
     if(a->skins)for(uint32_t i=0;i<a->actor_count;++i)free(a->skins[i].equipment);
     free(a->skins);
+    if(a->lod_sets)for(uint32_t i=0;i<a->lod_count;++i)free(const_cast<renderer3d::MeshLodLevel *>(a->lod_sets[i].levels));
+    free(a->lod_sets);
     free(a->binding_meshes);
     free(a->actors);
     free(a->buildings);

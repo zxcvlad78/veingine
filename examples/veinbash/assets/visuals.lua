@@ -26,16 +26,28 @@ visual_config {
         {mesh="models/deadwood.mesh", material="surface"},
         {mesh="models/hearth.mesh", material="surface"},
         {mesh="models/ore_pile.mesh", material="surface"},
-        {mesh="models/roadwarden_rigged.skmesh", material="surface"},
+        {mesh="models/roadwarden_rigged.skmesh",material="surface",lods={
+           {mesh="models/roadwarden_rigged.skmesh",min_pixels=100},
+           {mesh="models/roadwarden_rigged_lod1.skmesh",min_pixels=42},
+           {mesh="models/roadwarden_rigged_lod2.skmesh",min_pixels=0}}},
         {mesh="models/roadwarden_pickaxe.skmesh", material="surface"},
         {mesh="models/ruin.mesh", material="surface"},
-        {mesh="models/salvager_rigged.skmesh", material="surface"},
+        {mesh="models/salvager_rigged.skmesh",material="surface",lods={
+           {mesh="models/salvager_rigged.skmesh",min_pixels=100},
+           {mesh="models/salvager_rigged_lod1.skmesh",min_pixels=42},
+           {mesh="models/salvager_rigged_lod2.skmesh",min_pixels=0}}},
         {mesh="models/salvager_axe.skmesh", material="surface"},
         {mesh="models/stone_cluster.mesh", material="surface"},
         {mesh="models/broken_timber.mesh", material="surface"},
         {mesh="models/dry_tuft.mesh", material="surface"},
-        {mesh="models/forest_spruce.mesh",material="forest"},
-        {mesh="models/forest_pine.mesh",material="forest"},
+        {mesh="models/forest_spruce.mesh",material="forest",lods={
+           {mesh="models/forest_spruce.mesh",min_pixels=340},
+           {mesh="models/forest_spruce_lod1.mesh",min_pixels=170},
+           {mesh="models/forest_spruce_lod2.mesh",min_pixels=0}}},
+        {mesh="models/forest_pine.mesh",material="forest",lods={
+           {mesh="models/forest_pine.mesh",min_pixels=340},
+           {mesh="models/forest_pine_lod1.mesh",min_pixels=170},
+           {mesh="models/forest_pine_lod2.mesh",min_pixels=0}}},
         {mesh="models/forest_grass.mesh",material="forest"}
     },
     deposit_models = {
