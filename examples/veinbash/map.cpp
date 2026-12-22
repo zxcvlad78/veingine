@@ -114,9 +114,10 @@ bool normal_for(Heights h, bool upper, double size, float normal[3]) {
     return true;
 }
 TerrainDefinition definition(const TerrainMap *m) {
-    return {m->columns, m->rows, m->cell_size, m->base, m->heights, m->max_gradient};
+    return {m->columns, m->rows, m->cell_size, m->base, m->heights, m->max_gradient,
+            m->water_enabled,m->water_level};
 }
-bool cell_walkable(const TerrainDefinition &def, uint32_t cell) {
+bool slope_walkable(const TerrainDefinition &def, uint32_t cell) {
     if (!def.heights)
         return true;
     const Heights h = corners(def, cell);
@@ -125,16 +126,118 @@ bool cell_walkable(const TerrainDefinition &def, uint32_t cell) {
     return gradient(h, true, def.cell_size, &dx, &dz) && dx * dx + dz * dz <= limit &&
         gradient(h, false, def.cell_size, &dx, &dz) && dx * dx + dz * dz <= limit;
 }
+bool flooded(const TerrainDefinition &def, uint32_t cell) {
+    if (!def.water_enabled)
+        return false;
+    const auto h = corners(def,cell);
+    return h.a < def.water_level || h.b < def.water_level || h.c < def.water_level || h.d < def.water_level;
+}
+bool ground_walkable(const TerrainDefinition &def,uint32_t cell) {
+    return !flooded(def,cell) && slope_walkable(def,cell);
+}
+bool bridge_shape(const TerrainDefinition &def,const BridgeDef &b) {
+    return b.x0 < b.x1 && b.z0 < b.z1 && b.x1 <= def.columns && b.z1 <= def.rows &&
+        isfinite(b.height) && b.cost;
+}
+const BridgeDef *bridge_at(const TerrainDefinition &def,uint32_t cell) {
+    const uint32_t x=cell%def.columns,z=cell/def.columns;
+    for(uint32_t i=0;i<def.bridge_count;++i) {
+        const auto &b=def.bridges[i];
+        if(x>=b.x0&&x<b.x1&&z>=b.z0&&z<b.z1) return &b;
+    }
+    return nullptr;
+}
+bool bridge_edge_matches(const TerrainDefinition &def,uint32_t x,uint32_t z,uint32_t nx,uint32_t nz,float height) {
+    const size_t stride=size_t(def.columns)+1;
+    const float h0=def.heights?def.heights[size_t(z)*stride+x]:0;
+    const float h1=def.heights?def.heights[size_t(nz)*stride+nx]:0;
+    return h0==height&&h1==height;
+}
+bool bridge_boundary(const TerrainDefinition &def,const BridgeDef &b,bool along_x,bool high) {
+    const uint32_t extent=along_x?def.columns:def.rows;
+    const uint32_t boundary=along_x?(high?b.x1:b.x0):(high?b.z1:b.z0);
+    const bool approach=b.along_x==along_x;
+    if((!high&&boundary==0)||(high&&boundary==extent)) return !approach;
+    const uint32_t neighbor=high?boundary:boundary-1;
+    const uint32_t first=along_x?b.z0:b.x0,last=along_x?b.z1:b.x1;
+    for(uint32_t i=first;i<last;++i) {
+        const uint32_t cell=along_x?neighbor+i*def.columns:i+neighbor*def.columns;
+        const bool accessible=def.costs[cell]&&ground_walkable(def,cell);
+        if(approach&&!accessible) return false;
+        // Every traversable departure must be physically continuous, including
+        // the sides. Otherwise units could step off a raised deck into air.
+        if(accessible && !(along_x?
+                bridge_edge_matches(def,boundary,i,boundary,i+1,b.height):
+                bridge_edge_matches(def,i,boundary,i+1,boundary,b.height))) return false;
+    }
+    return true;
+}
+bool bridges_valid(const TerrainDefinition &def,uint32_t count) {
+    if((def.bridge_count&&!def.bridges)||def.bridge_count>count ||
+       size_t(def.bridge_count)>size_t(PTRDIFF_MAX)/sizeof(BridgeDef)) return false;
+    for(uint32_t i=0;i<def.bridge_count;++i) {
+        const auto &b=def.bridges[i];
+        if(!bridge_shape(def,b)||(def.water_enabled&&b.height<=def.water_level)) return false;
+        // No overlapping or touching deck rectangles (including corners).
+        // Adjacent decks of different elevation would permit discontinuous steps.
+        for(uint32_t j=0;j<i;++j) {
+            const auto &other=def.bridges[j];
+            if(b.x0<=other.x1&&other.x0<=b.x1&&b.z0<=other.z1&&other.z0<=b.z1) return false;
+        }
+        for(uint32_t z=b.z0;z<b.z1;++z)
+            for(uint32_t x=b.x0;x<b.x1;++x) {
+                const uint32_t cell=x+z*def.columns;
+                const auto h=corners(def,cell);
+                // A bridge cannot reopen a separately authored obstruction or
+                // intersect the terrain above its deck.
+                if(!def.costs[cell]||h.a>b.height||h.b>b.height||h.c>b.height||h.d>b.height)
+                    return false;
+            }
+        if(!bridge_boundary(def,b,true,false)||!bridge_boundary(def,b,true,true)||
+           !bridge_boundary(def,b,false,false)||!bridge_boundary(def,b,false,true)) return false;
+    }
+    return true;
+}
+bool surface_valid(const TerrainDefinition &def,uint32_t *count) {
+    if(!def.costs||!terrain_dimensions(def.columns,def.rows,def.cell_size,count,nullptr,nullptr) ||
+       !isfinite(def.water_level)||(!def.water_enabled&&def.water_level!=0)) return false;
+    if(def.heights) {
+        uint32_t vertices{};
+        if(!isfinite(def.max_gradient)||def.max_gradient<=0||!terrain_vertex_count(def,&vertices)) return false;
+        for(uint32_t i=0;i<vertices;++i) if(!isfinite(def.heights[i])) return false;
+    } else if(def.max_gradient!=0) return false;
+    return bridges_valid(def,*count);
+}
+void write_surface_costs(const TerrainDefinition &def,uint32_t count,uint16_t *out) {
+    for(uint32_t i=0;i<count;++i) out[i]=ground_walkable(def,i)?def.costs[i]:0;
+    for(uint32_t i=0;i<def.bridge_count;++i){
+        const auto &b=def.bridges[i];
+        for(uint32_t z=b.z0;z<b.z1;++z)
+            for(uint32_t x=b.x0;x<b.x1;++x) out[x+z*def.columns]=b.cost;
+    }
+}
+// Runtime cost changes may close a bridge/approach but cannot reopen a
+// previously blocked side of a raised deck into a discontinuous edge.
+bool deck_neighbors_continuous(const TerrainMap &m,uint32_t cell) {
+    if(!m.decks)return true;
+    const auto def=definition(&m);
+    const uint32_t x=cell%m.columns,z=cell/m.columns;
+    if(x&&isfinite(m.decks[cell-1])&&!bridge_edge_matches(def,x,z,x,z+1,m.decks[cell-1]))return false;
+    if(x+1<m.columns&&isfinite(m.decks[cell+1])&&!bridge_edge_matches(def,x+1,z,x+1,z+1,m.decks[cell+1]))return false;
+    if(z&&isfinite(m.decks[cell-m.columns])&&!bridge_edge_matches(def,x,z,x+1,z,m.decks[cell-m.columns]))return false;
+    if(z+1<m.rows&&isfinite(m.decks[cell+m.columns])&&!bridge_edge_matches(def,x,z+1,x+1,z+1,m.decks[cell+m.columns]))return false;
+    return true;
+}
 double interpolate(Heights h, double u, double v) {
     return v >= u ? h.a + v*(h.b-h.a) + u*(h.c-h.b) : h.a + u*(h.d-h.a) + v*(h.c-h.d);
 }
-bool sample(const TerrainDefinition &def, float x, float z, float *height, float normal[3]) {
+bool sample(const TerrainDefinition &def, float x, float z, float *height, float normal[3],const float *decks=nullptr) {
     if (!height || !isfinite(x) || !isfinite(z))
         return false;
     const double size = def.cell_size, hw = double(def.columns) * size / 2, hd = double(def.rows) * size / 2;
     if (double(x) < -hw || double(x) >= hw || double(z) < -hd || double(z) >= hd)
         return false;
-    if (!def.heights) {
+    if (!def.heights && !decks) {
         *height = 0;
         if (normal) { normal[0] = normal[2] = 0; normal[1] = 1; }
         return true;
@@ -143,9 +246,15 @@ bool sample(const TerrainDefinition &def, float x, float z, float *height, float
     const double col = floor(fx), row = floor(fz);
     if (col < 0 || row < 0 || col >= def.columns || row >= def.rows)
         return false;
+    const uint32_t cell=uint32_t(col)+uint32_t(row)*def.columns;
+    if(decks&&isfinite(decks[cell])) {
+        *height=decks[cell];
+        if(normal){normal[0]=normal[2]=0;normal[1]=1;}
+        return true;
+    }
     const double u = fx - col, v = fz - row;
     const bool upper = v >= u;
-    const auto h = corners(def, uint32_t(col) + uint32_t(row) * def.columns);
+    const auto h = corners(def, cell);
     const double y = interpolate(h, u, v);
     if (!isfinite(y) || fabs(y) > FLT_MAX || (normal && !normal_for(h, upper, size, normal)))
         return false;
@@ -158,17 +267,38 @@ bool terrain_triangle_normal(const TerrainDefinition &def, uint32_t cell, bool u
     return normal && terrain_dimensions(def.columns, def.rows, def.cell_size, &count, nullptr, nullptr) &&
         cell < count && normal_for(corners(def, cell), upper, def.cell_size, normal);
 }
+bool terrain_cell_flooded(const TerrainDefinition &def,uint32_t cell) {
+    uint32_t count{};
+    return terrain_dimensions(def.columns,def.rows,def.cell_size,&count,nullptr,nullptr)&&
+        cell<count&&isfinite(def.water_level)&&flooded(def,cell);
+}
+bool terrain_bridge_rect(const TerrainDefinition &def,const BridgeDef &b,float *x0,float *z0,float *x1,float *z1) {
+    if(!x0||!z0||!x1||!z1||!terrain_dimensions(def.columns,def.rows,def.cell_size,nullptr,nullptr,nullptr)||
+       !bridge_shape(def,b)) return false;
+    const double size=def.cell_size,hc=double(def.columns)*.5,hr=double(def.rows)*.5;
+    *x0=float((b.x0-hc)*size);*z0=float((b.z0-hr)*size);
+    *x1=float((b.x1-hc)*size);*z1=float((b.z1-hr)*size);
+    return true;
+}
 bool terrain_cell_walkable(const TerrainDefinition &def, uint32_t cell) {
     uint32_t count{};
     return terrain_dimensions(def.columns, def.rows, def.cell_size, &count, nullptr, nullptr) && cell < count &&
-        (!def.heights || (isfinite(def.max_gradient) && def.max_gradient > 0)) && cell_walkable(def, cell);
+        (!def.heights || (isfinite(def.max_gradient) && def.max_gradient > 0)) &&
+        isfinite(def.water_level)&&(!def.bridge_count||def.bridges)&&
+        (bridge_at(def,cell)||ground_walkable(def,cell));
+}
+bool terrain_apply_surface_costs(const TerrainDefinition &def,uint16_t *out) {
+    uint32_t count{};
+    if(!out||!surface_valid(def,&count)) return false;
+    write_surface_costs(def,count,out);
+    return true;
 }
 bool terrain_sample(const TerrainDefinition &def, float x, float z, float *height, float normal[3]) {
     return terrain_dimensions(def.columns, def.rows, def.cell_size, nullptr, nullptr, nullptr) &&
         sample(def, x, z, height, normal);
 }
 bool map_sample(const TerrainMap *map, float x, float z, float *height, float normal[3]) {
-    return map && sample(definition(map), x, z, height, normal);
+    return map && sample(definition(map), x, z, height, normal,map->decks);
 }
 bool terrain_foundation_clear(const TerrainDefinition &def, float x, float z, float width, float depth,
                               float max_height_delta) {
@@ -177,6 +307,15 @@ bool terrain_foundation_clear(const TerrainDefinition &def, float x, float z, fl
         !terrain_dimensions(def.columns, def.rows, def.cell_size, nullptr, nullptr, nullptr) ||
         !rectangle(def.columns, def.rows, def.cell_size, x, z, width, depth, &rect))
         return false;
+    if(!isfinite(def.water_level)||(def.bridge_count&&!def.bridges))return false;
+    for(uint32_t i=0;i<def.bridge_count;++i){
+        const auto &b=def.bridges[i];
+        if(rect.x0<b.x1&&b.x0<rect.x1&&rect.z0<b.z1&&b.z0<rect.z1)return false;
+    }
+    if(def.water_enabled)
+        for(uint32_t zc=rect.z0;zc<rect.z1;++zc)
+            for(uint32_t xc=rect.x0;xc<rect.x1;++xc)
+                if(flooded(def,xc+zc*def.columns))return false;
     if (!def.heights)
         return true;
     const double size = def.cell_size;
@@ -209,7 +348,15 @@ bool terrain_foundation_clear(const TerrainDefinition &def, float x, float z, fl
     return true;
 }
 bool map_foundation_clear(const TerrainMap *map, float x, float z, float width, float depth, float delta) {
-    return map && terrain_foundation_clear(definition(map), x, z, width, depth, delta);
+    if(!map)return false;
+    if(map->decks){
+        CellRect rect{};
+        if(!rectangle(map->columns,map->rows,map->cell_size,x,z,width,depth,&rect))return false;
+        for(uint32_t zc=rect.z0;zc<rect.z1;++zc)
+            for(uint32_t xc=rect.x0;xc<rect.x1;++xc)
+                if(isfinite(map->decks[xc+zc*map->columns]))return false;
+    }
+    return terrain_foundation_clear(definition(map), x, z, width, depth, delta);
 }
 bool terrain_footprint_clear(const TerrainDefinition &def, float x, float z, float width, float depth) {
     CellRect rect{};
@@ -217,7 +364,7 @@ bool terrain_footprint_clear(const TerrainDefinition &def, float x, float z, flo
         !rectangle(def.columns, def.rows, def.cell_size, x, z, width, depth, &rect) ||
         !clear(def.costs, nullptr, def.columns, rect))
         return false;
-    if (def.heights)
+    if (def.heights||def.water_enabled||def.bridge_count)
         for (uint32_t zc = rect.z0; zc < rect.z1; ++zc)
             for (uint32_t xc = rect.x0; xc < rect.x1; ++xc)
                 if (!terrain_cell_walkable(def, xc + zc * def.columns))
@@ -235,18 +382,20 @@ TerrainMap *map_create(const TerrainDefinition &def, size_t max_bytes) {
         if (!isfinite(def.max_gradient) || def.max_gradient <= 0 ||
             !terrain_vertex_count(def, &vertices) || size_t(vertices) > (max_bytes - bytes) / sizeof(float))
             return nullptr;
-        for (uint32_t i = 0; i < vertices; ++i)
-            if (!isfinite(def.heights[i]))
-                return nullptr;
         bytes += size_t(vertices) * sizeof(float);
     } else if (def.max_gradient != 0)
         return nullptr;
+    if(def.bridge_count) {
+        if(size_t(count)>(max_bytes-bytes)/sizeof(float))return nullptr;
+        bytes+=size_t(count)*sizeof(float);
+    }
+    if(!surface_valid(def,&count))return nullptr;
     static_assert(sizeof(TerrainMap) % alignof(float) == 0 && 2 * sizeof(uint16_t) % alignof(float) == 0);
     auto *map = static_cast<TerrainMap *>(malloc(bytes));
     if (!map)
         return nullptr;
     *map = {def.columns, def.rows, count, 0, def.cell_size, identity(), 1, nullptr, nullptr, nullptr,
-            def.max_gradient, vertices};
+            def.max_gradient, vertices,def.water_enabled,def.water_level,nullptr};
     if (!map->identity) {
         free(map);
         return nullptr;
@@ -257,19 +406,25 @@ TerrainMap *map_create(const TerrainDefinition &def, size_t max_bytes) {
         map->heights = reinterpret_cast<float *>(map->overlay + count);
         memcpy(map->heights, def.heights, size_t(vertices) * sizeof(float));
     }
-    memcpy(map->base, def.costs, size_t(count) * sizeof(uint16_t));
+    write_surface_costs(def,count,map->base);
     memset(map->overlay, 0, size_t(count) * sizeof(uint16_t));
-    for (uint32_t i = 0; i < count; ++i) {
-        if (!cell_walkable(def, i))
-            map->base[i] = 0;
-        map->weighted_count += map->base[i] > 1;
+    if(def.bridge_count){
+        map->decks=reinterpret_cast<float *>(map->overlay+count)+vertices;
+        for(uint32_t i=0;i<count;++i)map->decks[i]=NAN;
+        for(uint32_t i=0;i<def.bridge_count;++i){
+            const auto &b=def.bridges[i];
+            for(uint32_t z=b.z0;z<b.z1;++z)
+                for(uint32_t x=b.x0;x<b.x1;++x)map->decks[x+z*def.columns]=b.height;
+        }
     }
+    for (uint32_t i = 0; i < count; ++i)
+        map->weighted_count += map->base[i] > 1;
     return map;
 }
 void map_destroy(TerrainMap *map) { free(map); }
 size_t map_allocated_bytes(const TerrainMap *map) {
     return map ? sizeof(TerrainMap) + size_t(map->count) * 2 * sizeof(uint16_t) +
-        size_t(map->vertex_count) * sizeof(float) : 0;
+        size_t(map->vertex_count) * sizeof(float) + (map->decks?size_t(map->count)*sizeof(float):0) : 0;
 }
 uint32_t map_cell_count(const TerrainMap *map) { return map ? map->count : 0; }
 uint32_t map_columns(const TerrainMap *map) { return map ? map->columns : 0; }
@@ -312,7 +467,8 @@ bool map_base_cost(const TerrainMap *map, uint32_t cell, uint16_t *cost) {
     return true;
 }
 bool map_set_cost(TerrainMap *map, uint32_t cell, uint16_t cost) {
-    if (!map || cell >= map->count || (cost && !cell_walkable(definition(map), cell)))
+    if (!map || cell >= map->count || (cost && !(map->decks&&isfinite(map->decks[cell])) &&
+         (!ground_walkable(definition(map), cell)||!deck_neighbors_continuous(*map,cell))))
         return false;
     const uint16_t before = map->base[cell];
     if (before == cost)

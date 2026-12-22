@@ -24,6 +24,7 @@ void content_destroy(Content *c) {
     free(const_cast<char *>(c->strings));
     free(const_cast<uint16_t *>(c->terrain.costs));
     free(const_cast<float *>(c->terrain.heights));
+    free(const_cast<BridgeDef *>(c->terrain.bridges));
     *c = {};
 }
 namespace {
@@ -362,10 +363,46 @@ void terrain(lua_State *l, Parse &p, int map) {
     }
     require(l,seen==vertices,"terrain heights contain holes");
     lua_pop(l,1);
+}
+uint32_t grid_index(lua_State *l,int table,const char *name,uint32_t maximum) {
+    field(l,table,name);
+    require(l,lua_type(l,-1)==LUA_TNUMBER,name);
+    const double n=lua_tonumber(l,-1);
+    lua_pop(l,1);
+    require(l,n>=0&&n<=maximum&&floor(n)==n,name);
+    return uint32_t(n);
+}
+void map_surfaces(lua_State *l,Parse &p,int map) {
+    auto &def=p.data.terrain;
+    field(l,map,"water_level");
+    def.water_enabled=!lua_isnil(l,-1);
+    lua_pop(l,1);
+    def.water_level=def.water_enabled?number_field(l,map,"water_level",false):0;
+    def.bridge_count=array(l,p,map,"bridges",def.bridge_count,true);
+    const int list=lua_gettop(l);
+    for(uint32_t i=0;i<def.bridge_count;++i) {
+        lua_rawgeti(l,list,int(i+1));
+        const int t=lua_gettop(l);
+        const char *const allowed[]{"x0","z0","x1","z1","height","cost","along_x"};
+        keys(l,t,allowed);
+        BridgeDef b{};
+        b.x0=grid_index(l,t,"x0",def.columns);b.x1=grid_index(l,t,"x1",def.columns);
+        b.z0=grid_index(l,t,"z0",def.rows);b.z1=grid_index(l,t,"z1",def.rows);
+        b.height=number_field(l,t,"height",false);
+        const uint32_t cost=dimension(l,t,"cost");
+        require(l,cost<=UINT16_MAX&&b.x0<b.x1&&b.z0<b.z1,"invalid bridge rectangle or cost");
+        b.cost=uint16_t(cost);
+        field(l,t,"along_x");
+        require(l,lua_type(l,-1)==LUA_TBOOLEAN,"bridge along_x must be boolean");
+        b.along_x=lua_toboolean(l,-1)!=0;
+        lua_pop(l,1);
+        if(p.copying)const_cast<BridgeDef *>(def.bridges)[i]=b;
+        lua_pop(l,1);
+    }
+    lua_pop(l,1);
     if(p.copying)
-        for(uint32_t i=0;i<count;++i)
-            if(!terrain_cell_walkable(def,i))
-                const_cast<uint16_t *>(def.costs)[i]=0;
+        require(l,terrain_apply_surface_costs(def,const_cast<uint16_t *>(def.costs)),
+                "invalid water/bridge surface, overlap, obstruction, elevation or inaccessible approach");
 }
 void map_objects(lua_State *l, Parse &p, int map) {
     auto &data = p.data;
@@ -441,9 +478,10 @@ void parse_tables(lua_State *l, Parse &p, int root) {
                                        p.data.building_count);
     field(l, root, "map");
     const int map = lua_gettop(l);
-    const char *const map_keys[]{"columns", "rows", "cell_size", "costs", "starts", "heights", "max_gradient", "objects", "paths"};
+    const char *const map_keys[]{"columns", "rows", "cell_size", "costs", "starts", "heights", "max_gradient", "objects", "paths", "water_level", "bridges"};
     keys(l, map, map_keys);
     terrain(l, p, map);
+    map_surfaces(l,p,map);
     map_objects(l, p, map);
     map_paths(l, p, map);
     definitions<StartSite, start>(l, p, map, "starts", const_cast<StartSite *>(p.data.starts),
@@ -486,10 +524,12 @@ void parse_content(lua_State *l, void *opaque) {
     account<StartSite>(l, p, p.data.start_count);
     account<MapObject>(l, p, p.data.object_count);
     account<MapPath>(l, p, p.data.path_count);
+    account<BridgeDef>(l,p,p.data.terrain.bridge_count);
     const uint32_t terrain_count = p.data.terrain.columns * p.data.terrain.rows;
     account<uint16_t>(l, p, terrain_count);
     account<float>(l,p,p.height_count);
     p.data.terrain.heights = allocate<float>(l,p,p.height_count);
+    p.data.terrain.bridges = allocate<BridgeDef>(l,p,p.data.terrain.bridge_count);
     p.data.terrain.costs = allocate<uint16_t>(l, p, terrain_count);
     p.data.resources = allocate<ResourceDef>(l, p, p.data.resource_count);
     p.data.actors = allocate<ActorDef>(l, p, p.data.actor_count);

@@ -47,7 +47,8 @@ ActorStatus acquire_route(Actors *a, uint32_t goal, float radius, RouteHandle *o
                 for (uint32_t j = 0; j < a->count; ++j)
                     if (a->rows[j].order->route.index == i &&
                         a->rows[j].order->route.generation == route.generation)
-                        a->rows[j].order->waypoint = no_waypoint;
+                        { a->rows[j].order->waypoint = no_waypoint;
+                          a->rows[j].order->detour_goal = no_waypoint; }
             }
             if (!route.valid) return ACTORS_NO_PATH;
             *out = {i, route.generation};
@@ -90,7 +91,7 @@ bool paths_overlap(const spatial::Point &a, const spatial::Point &a_end,
     return cx * cx + cz * cz < radius * radius;
 }
 bool identical_position(const spatial::Point &a, const spatial::Point &b) { return a.x == b.x && a.z == b.z; }
-struct Visit { const Actors *a; uint32_t row; bool proposals; };
+struct Visit { const Actors *a; uint32_t row; };
 bool less_entity(ecs::EcsEntity a, ecs::EcsEntity b) {
     return a.index < b.index || (a.index == b.index && a.generation < b.generation);
 }
@@ -98,11 +99,107 @@ bool nonconflicting(const spatial::Point *other, void *opaque) {
     const auto &v = *static_cast<const Visit *>(opaque);
     const uint32_t j = uint32_t(other->key), i = v.row;
     if (i == j) return true;
-    if (v.proposals && !less_entity(v.a->rows[j].entity, v.a->rows[i].entity)) return true;
+    if (!less_entity(v.a->rows[j].entity, v.a->rows[i].entity)) return true;
     const auto &b = v.a->old_positions[j];
-    const auto &b_end = v.proposals ? v.a->proposed[j] : b;
+    const auto &b_end = v.a->proposed[j];
     return !paths_overlap(v.a->old_positions[i], v.a->proposed[i], b, b_end,
                           double(v.a->rows[i].radius) + v.a->rows[j].radius);
+}
+enum SweepStatus { SWEEP_CLEAR, SWEEP_TERRAIN, SWEEP_STATIONARY, SWEEP_OTHER };
+struct StationaryVisit {
+    const Actors *a;
+    const spatial::Point *from, *to;
+    uint32_t row;
+    bool stationary{};
+};
+bool clear_stationary_sweep(const spatial::Point *other,void *opaque) {
+    auto &v=*static_cast<StationaryVisit *>(opaque);
+    const uint32_t j=uint32_t(other->key);
+    if(j==v.row)return true;
+    const auto &b=v.a->old_positions[j];
+    if(!paths_overlap(*v.from,*v.to,b,b,double(v.a->rows[v.row].radius)+v.a->rows[j].radius))
+        return true;
+    // Route handle is immutable during parallel planning. Do not read another
+    // actor's concurrently updated waypoint/detour state.
+    v.stationary=!v.a->rows[j].order->route.generation;
+    return false;
+}
+SweepStatus sweep(const Actors *a,uint32_t i,const spatial::Point &from,const spatial::Point &to) {
+    const double dx=double(to.x)-from.x,dz=double(to.z)-from.z;
+    const double center_x=double(from.x)+dx*.5,center_z=double(from.z)+dz*.5;
+    const float mid_x=float(center_x),mid_z=float(center_z);
+    const double ex=fabs(double(mid_x)-center_x),ez=fabs(double(mid_z)-center_z);
+    const float radius=a->rows[i].radius;
+    const float swept_w=detail::conservative_radius(2.*radius+fabs(dx)+2.*ex);
+    const float swept_d=detail::conservative_radius(2.*radius+fabs(dz)+2.*ez);
+    if(!map_footprint_clear(a->world->map,mid_x,mid_z,swept_w,swept_d))return SWEEP_TERRAIN;
+    const float search=detail::conservative_radius(double(radius)+a->max_radius+
+        length(dx,dz)*.5+length(ex,ez));
+    StationaryVisit visit{a,&from,&to,i};
+    const auto result=spatial::grid_visit_radius(a->grid,mid_x,mid_z,search,clear_stationary_sweep,&visit);
+    if(result.status!=spatial::SPATIAL_OK)return SWEEP_OTHER;
+    return !result.stopped?SWEEP_CLEAR:visit.stationary?SWEEP_STATIONARY:SWEEP_OTHER;
+}
+struct DetourResult { uint32_t goal, waypoint; };
+// This bounded spatial-work budget is deliberately not a gameplay radius.
+// It repairs nearby occupied flow waypoints without a full pathfinder per unit.
+constexpr uint32_t detour_ring=2,detour_side=2*detour_ring+1,detour_cells=detour_side*detour_side;
+struct DetourNode { uint32_t cell, first; };
+// Breadth-first local graph over cell centers, plus virtual actual start.
+// Every explored edge checks the same swept terrain and spatial collision
+// used for real movement. Stable cardinal neighbor order breaks ties.
+bool detour(const Actors *a,uint32_t row,const RouteSlot &route,uint32_t cell,uint32_t desired,DetourResult *out) {
+    const auto *map=a->world->map;
+    const auto &p=a->old_positions[row];
+    const uint32_t columns=map_columns(map),rows=map_rows(map),cx=cell%columns,cz=cell/columns;
+    const uint32_t x0=cx>detour_ring?cx-detour_ring:0,z0=cz>detour_ring?cz-detour_ring:0;
+    const uint32_t x1=uint32_t(fmin(double(columns),double(cx)+detour_ring+1));
+    const uint32_t z1=uint32_t(fmin(double(rows),double(cz)+detour_ring+1));
+    bool seen[detour_cells]{};
+    DetourNode queue[detour_cells]{};
+    uint32_t head=0,tail=0,unused{};
+    uint64_t initial{};
+    if(flow_next(route.field,map,cell,&unused,&initial)==FlowStatus::unreachable)return false;
+    auto enqueue=[&](uint32_t next,const spatial::Point &from,uint32_t first) {
+        const uint32_t x=next%columns,z=next/columns;
+        if(x<x0||x>=x1||z<z0||z>=z1)return;
+        const uint32_t index=(x-x0)+(z-z0)*detour_side;
+        if(seen[index])return;
+        uint32_t ignored{};
+        const auto status=flow_next(route.field,map,next,&ignored);
+        if(status!=FlowStatus::step&&status!=FlowStatus::reached)return;
+        spatial::Point to{row,0,0};
+        if(!map_cell_center(map,next,&to.x,&to.z)||sweep(a,row,from,to)!=SWEEP_CLEAR)return;
+        seen[index]=true;
+        if(first==no_waypoint&&!identical_position(p,to))first=next;
+        queue[tail++]={next,first}; // each local cell enqueued at most once
+    };
+    auto adjacent=[&](uint32_t from,const spatial::Point &position,uint32_t first) {
+        const uint32_t x=from%columns,z=from/columns;
+        if(z>z0)enqueue(from-columns,position,first);
+        if(x+1<x1)enqueue(from+1,position,first);
+        if(z+1<z1)enqueue(from+columns,position,first);
+        if(x>x0)enqueue(from-1,position,first);
+    };
+    // A unit may be between centers when a collision is first encountered.
+    // Prefer a direct safe step to an adjacent center; current center remains
+    // another valid edge to retreat around a close blocker.
+    adjacent(cell,p,no_waypoint);
+    enqueue(cell,p,no_waypoint);
+    while(head<tail){
+        const auto n=queue[head++];
+        uint64_t distance{};
+        const auto status=flow_next(route.field,map,n.cell,&unused,&distance);
+        if(n.first!=no_waypoint&&(status==FlowStatus::step||status==FlowStatus::reached)&&
+           (desired==no_waypoint?distance<initial:n.cell==desired)){
+            *out={n.cell,n.first};
+            return true;
+        }
+        spatial::Point center{row,0,0};
+        if(!map_cell_center(map,n.cell,&center.x,&center.z))return false;
+        adjacent(n.cell,center,n.first);
+    }
+    return false;
 }
 struct TickContext { Actors *a; double dt; };
 void plan_moves(void *opaque, size_t begin, size_t end) {
@@ -126,50 +223,57 @@ void plan_moves(void *opaque, size_t begin, size_t end) {
             a->states[i] = MOVE_NO_PATH; continue;
         }
         if (flow == FlowStatus::stale) { a->states[i] = MOVE_STALE; continue; }
-        float x{}, z{};
-        uint32_t waypoint = row.order->waypoint;
-        bool have_center = false;
-        if (waypoint == no_waypoint) {
-            // Finish entering the current cell before following the next
-            // orthogonal edge. Never cut a corner through a blocked cell.
-            if (!map_cell_center(a->world->map, cell, &x, &z)) { a->states[i] = MOVE_STALE; continue; }
-            waypoint = (p.x == x && p.z == z) ? next : cell;
-            have_center = waypoint == cell;
-            row.order->waypoint = waypoint;
+        float x{},z{};
+        uint32_t waypoint=row.order->waypoint;
+        if(waypoint==no_waypoint){
+            if(row.order->detour_goal!=no_waypoint){
+                DetourResult repair{};
+                if(!detour(a,i,*route,cell,row.order->detour_goal,&repair)){
+                    row.order->detour_goal=no_waypoint;
+                    a->states[i]=MOVE_BLOCKED;
+                    continue;
+                }
+                waypoint=repair.waypoint;
+            }else{
+                // Ordinary flow keeps the original orthogonal cell-centered path.
+                if(!map_cell_center(a->world->map,cell,&x,&z)){a->states[i]=MOVE_STALE;continue;}
+                waypoint=(p.x==x&&p.z==z)?next:cell;
+            }
+            row.order->waypoint=waypoint;
         }
-        if (!have_center && !map_cell_center(a->world->map, waypoint, &x, &z)) { a->states[i] = MOVE_STALE; continue; }
-        const double dx = double(x) - p.x, dz = double(z) - p.z, distance = length(dx, dz);
-        if (distance == 0) {
-            row.order->waypoint = no_waypoint;
-            a->states[i] = waypoint == route->goal ? MOVE_ARRIVED : MOVE_TRAVELLING;
+        if(!map_cell_center(a->world->map,waypoint,&x,&z)){a->states[i]=MOVE_STALE;continue;}
+        const double budget=double(a->world->content->actors[row.actor->definition].speed)*ctx.dt;
+        if(budget<=0){a->states[i]=MOVE_BLOCKED;continue;}
+        auto &proposal=a->proposed[i];
+        auto advance=[&](){
+            const double dx=double(x)-p.x,dz=double(z)-p.z,distance=length(dx,dz);
+            if(distance<=budget){proposal.x=x;proposal.z=z;}
+            else{proposal.x=float(double(p.x)+dx*(budget/distance));
+                 proposal.z=float(double(p.z)+dz*(budget/distance));}
+        };
+        if(p.x==x&&p.z==z){
+            row.order->waypoint=no_waypoint;
+            if(waypoint==row.order->detour_goal)row.order->detour_goal=no_waypoint;
+            a->states[i]=waypoint==route->goal?MOVE_ARRIVED:MOVE_TRAVELLING;
             continue;
         }
-        const double budget = double(a->world->content->actors[row.actor->definition].speed) * ctx.dt;
-        if (budget <= 0) { a->states[i] = MOVE_BLOCKED; continue; }
-        auto &proposal = a->proposed[i];
-        if (distance <= budget) { proposal.x = x; proposal.z = z; }
-        else { proposal.x = float(double(p.x) + dx * (budget / distance));
-               proposal.z = float(double(p.z) + dz * (budget / distance)); }
-        if (identical_position(p, proposal)) { a->states[i] = MOVE_BLOCKED; continue; }
-        const double step_x = double(proposal.x) - p.x, step_z = double(proposal.z) - p.z;
-        const float mid_x = float(double(p.x) + step_x * .5), mid_z = float(double(p.z) + step_z * .5);
-        // Conservative swept footprint in terrain cells (including radius).
-        const float swept_w = detail::conservative_radius(2. * row.radius + fabs(step_x) +
-            2. * fabs(double(mid_x) - (double(p.x) + step_x * .5)));
-        const float swept_d = detail::conservative_radius(2. * row.radius + fabs(step_z) +
-            2. * fabs(double(mid_z) - (double(p.z) + step_z * .5)));
-        if (!map_footprint_clear(a->world->map, mid_x, mid_z, swept_w, swept_d)) {
-            proposal = p; a->states[i] = MOVE_BLOCKED; continue;
+        advance();
+        if(identical_position(p,proposal)){a->states[i]=MOVE_BLOCKED;continue;}
+        auto status=sweep(a,i,p,proposal);
+        if(status==SWEEP_STATIONARY){
+            DetourResult repair{};
+            // On a changed stationary obstruction first try to preserve the
+            // existing repair target; otherwise find a new progress cell.
+            if(detour(a,i,*route,cell,row.order->detour_goal,&repair)||
+               (row.order->detour_goal!=no_waypoint&&detour(a,i,*route,cell,no_waypoint,&repair))){
+                row.order->detour_goal=repair.goal;
+                row.order->waypoint=waypoint=repair.waypoint;
+                if(!map_cell_center(a->world->map,waypoint,&x,&z)){a->states[i]=MOVE_STALE;continue;}
+                advance();
+                status=identical_position(p,proposal)?SWEEP_OTHER:sweep(a,i,p,proposal);
+            }
         }
-        const double step = length(step_x, step_z);
-        const double midpoint_error = length(double(mid_x) - (double(p.x) + step_x * .5),
-                                            double(mid_z) - (double(p.z) + step_z * .5));
-        const float radius = detail::conservative_radius(double(row.radius) + a->max_radius + step * .5 + midpoint_error);
-        Visit visit{a, i, false};
-        const auto result = spatial::grid_visit_radius(a->grid, mid_x, mid_z, radius, nonconflicting, &visit);
-        if (result.status != spatial::SPATIAL_OK || result.stopped) {
-            proposal = p; a->states[i] = MOVE_BLOCKED; continue;
-        }
+        if(status!=SWEEP_CLEAR){proposal=p;a->states[i]=MOVE_BLOCKED;continue;}
         const bool reached = proposal.x == x && proposal.z == z;
         a->states[i] = reached && waypoint == route->goal ? MOVE_ARRIVED : MOVE_TRAVELLING;
         a->accepted[i] = proposal_valid | (reached ? proposal_reached_waypoint : 0);
@@ -183,7 +287,7 @@ void resolve_moves(void *opaque, size_t begin, size_t end) {
         const auto &p = a->proposed[i];
         const auto step = length(double(p.x) - a->old_positions[i].x, double(p.z) - a->old_positions[i].z);
         const float radius = detail::conservative_radius(double(a->rows[i].radius) + a->max_radius + step + a->max_step);
-        Visit visit{a, i, true};
+        Visit visit{a, i};
         const auto result = spatial::grid_visit_radius(a->grid, p.x, p.z, radius, nonconflicting, &visit);
         if (result.status != spatial::SPATIAL_OK || result.stopped) {
             a->accepted[i] = 0;
@@ -212,7 +316,8 @@ bool update_routes(Actors *a) {
     // One dense pass even when many fields were rebuilt; no route × actors scan.
     for (uint32_t j = 0; j < a->count; ++j)
         if (auto *route = route_slot(a, a->rows[j].order->route); route && route->replanned)
-            a->rows[j].order->waypoint = no_waypoint;
+            { a->rows[j].order->waypoint = no_waypoint;
+              a->rows[j].order->detour_goal = no_waypoint; }
     return true;
 }
 } // namespace
@@ -284,15 +389,18 @@ bool actors_tick(Actors *a, float dt, jobs::JobPool *pool) {
                 if (!map_sample(a->world->map,p.x,p.z,&elevation)) { ok=false; break; }
                 row.transform->translation = {p.x,elevation,p.z};
                 ++stats.moved;
-                if (a->accepted[i] & proposal_reached_waypoint) row.order->waypoint = no_waypoint;
+                if (a->accepted[i] & proposal_reached_waypoint) {
+                    if(row.order->waypoint==row.order->detour_goal)row.order->detour_goal=no_waypoint;
+                    row.order->waypoint = no_waypoint;
+                }
             }
             row.order->state = a->states[i];
             switch (row.order->state) {
             case MOVE_TRAVELLING: ++stats.travelling; break;
             case MOVE_BLOCKED: ++stats.blocked; break;
             case MOVE_NO_PATH: ++stats.unreachable; break;
-            case MOVE_ARRIVED: ++stats.arrived; row.order->route = {}; break;
-            case MOVE_STALE: row.order->route = {}; break;
+            case MOVE_ARRIVED: ++stats.arrived; row.order->route = {}; row.order->detour_goal=no_waypoint; break;
+            case MOVE_STALE: row.order->route = {}; row.order->detour_goal=no_waypoint; break;
             case MOVE_IDLE: break;
             }
         }

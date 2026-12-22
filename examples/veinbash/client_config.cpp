@@ -341,6 +341,16 @@ int parse_visuals(lua_State *l) {
     c.materials=materials;
     char terrain[128]{};string(l,1,"terrain_material",terrain,sizeof(terrain));
     require(l,find_material(c,terrain,&c.terrain_material),"unknown terrain material");
+    lua_getfield(l,1,"water");
+    if(!lua_isnil(l,-1)){
+        require(l,lua_istable(l,-1),"water visual table");const int wt=lua_gettop(l);
+        char material[128]{};string(l,wt,"material",material,sizeof(material));
+        require(l,find_material(c,material,&c.water.material),"unknown water material");
+        c.water.style.depth_range=number(l,wt,"depth_range",.001f,10000);
+        rgb(l,wt,"shallow",c.water.style.shallow);rgb(l,wt,"deep",c.water.style.deep);
+        rgb(l,wt,"minimap",c.water.minimap);c.water.enabled=true;
+    }
+    lua_pop(l,1);
     c.binding_count=array(l,1,"bindings",max_array_size<VisualBinding>());
     require(l,c.binding_count>0,"empty mesh bindings");
     auto *bindings=static_cast<VisualBinding *>(assets::asset_allocate(p.arena,size_t(c.binding_count)*sizeof(VisualBinding),alignof(VisualBinding)));
@@ -372,6 +382,20 @@ int parse_visuals(lua_State *l) {
     qsort(bindings,c.binding_count,sizeof(VisualBinding),[](const void *a,const void *b){return strcmp(static_cast<const VisualBinding *>(a)->mesh,static_cast<const VisualBinding *>(b)->mesh);});
     for(uint32_t i=1;i<c.binding_count;++i)require(l,strcmp(bindings[i-1].mesh,bindings[i].mesh)!=0,"duplicate mesh binding");
     c.bindings=bindings;
+    lua_getfield(l,1,"bridges");const bool bridge_visuals=!lua_isnil(l,-1);lua_pop(l,1);
+    if(bridge_visuals){
+        c.bridge_count=array(l,1,"bridges",max_array_size<VisualBridge>());
+        auto *items=static_cast<VisualBridge *>(assets::asset_allocate(p.arena,size_t(c.bridge_count)*sizeof(VisualBridge),alignof(VisualBridge)));
+        require(l,!c.bridge_count||items,"bridge visual budget");c.bridges=items;
+        for(uint32_t i=0;i<c.bridge_count;++i){
+            lua_rawgeti(l,-1,int(i+1));require(l,lua_istable(l,-1),"bridge visual");const int t=lua_gettop(l);
+            auto &b=items[i];b={};string(l,t,"mesh",b.mesh,sizeof(b.mesh));
+            b.span=number(l,t,"span",.001f,10000);b.lane=number(l,t,"lane",.001f,10000);
+            uint32_t material{};require(l,visual_find_material(c,b.mesh,&material),"missing bridge mesh binding");
+            lua_pop(l,1);
+        }
+        lua_pop(l,1);
+    }
     c.deposit_model_count=array(l,1,"deposit_models",max_array_size<VisualDepositModel>());
     auto *models=static_cast<VisualDepositModel *>(assets::asset_allocate(p.arena,size_t(c.deposit_model_count)*sizeof(VisualDepositModel),alignof(VisualDepositModel)));
     require(l,!c.deposit_model_count||models,"deposit model budget");

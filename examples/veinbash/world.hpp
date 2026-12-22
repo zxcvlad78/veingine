@@ -32,7 +32,12 @@ struct Actor {
 };
 struct RouteHandle { uint32_t index, generation; };
 enum MoveState : uint8_t { MOVE_IDLE, MOVE_TRAVELLING, MOVE_ARRIVED, MOVE_BLOCKED, MOVE_NO_PATH, MOVE_STALE };
-struct MoveOrder { RouteHandle route; uint32_t waypoint; MoveState state; };
+struct MoveOrder {
+    RouteHandle route;
+    uint32_t waypoint;
+    MoveState state;
+    uint32_t detour_goal{UINT32_MAX}; // local repair target; invalidated with shared route
+};
 struct Building {
     uint32_t definition;
     ecs::EcsEntity owner;

@@ -1,5 +1,6 @@
 #include "client_assets.hpp"
 #include "client_terrain_paint.hpp"
+#include "client_water.hpp"
 #include "veingine/assets/binary.hpp"
 #include "veingine/assets/mesh.hpp"
 #include "veingine/assets/raw_bytes.hpp"
@@ -81,10 +82,23 @@ bool terrain_asset(ClientAssets &a) {
     free(encoded);
     return ok;
 }
+bool water_asset(ClientAssets &a){
+    const auto *c=client_content(a);const auto *v=client_visuals(a);
+    if(!c||!v)return false;
+    if(!c->terrain.water_enabled)return true;
+    if(!v->water.enabled||v->water.material>=a.material_count)return false;
+    uint8_t *bytes{};size_t size{};
+    if(!water_surface_mesh(c->terrain,v->water.style,a.limits.max_host_bytes,&bytes,&size))return false;
+    a.water_material=a.materials[v->water.material];
+    if(!size)return true;
+    const bool ok=assets::asset_request_memory(a.server,a.mesh_type,"generated/water.mesh",0,bytes,size,&a.water_mesh)==assets::ASSET_OK&&ready(a,a.water_mesh);
+    free(bytes);return ok;
+}
 bool minimap_asset(ClientAssets &a) {
     const auto *c = client_content(a);
     const auto *cfg = client_config(a);
-    if (!c || !cfg)
+    const auto *visual=client_visuals(a);
+    if (!c || !cfg || !visual)
         return false;
     const auto &map = c->terrain;
     const uint64_t count = uint64_t(map.columns) * map.rows;
@@ -98,7 +112,9 @@ bool minimap_asset(ClientAssets &a) {
     assets::write_u32_le(data + 4, map.rows);
     for (size_t i = 0; i < count; ++i) {
         const auto cost = map.costs[i];
-        const float *base = !cost ? cfg->colors.blocked : cost > 1 ? cfg->colors.rough : cfg->colors.ground;
+        const bool flooded=map.water_enabled&&terrain_cell_flooded(map,uint32_t(i));
+        const float *base = flooded ? (cost?cfg->colors.map_path:visual->water.minimap) :
+            !cost ? cfg->colors.blocked : cost > 1 ? cfg->colors.rough : cfg->colors.ground;
         for (unsigned j = 0; j < 3; ++j)
             data[8 + i * 4 + j] = uint8_t(roundf(base[j] * 255));
         data[8 + i * 4 + 3] = 255;
@@ -364,6 +380,22 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
             return false;
     }
     c=client_content(a);if(!c)return false;
+    const auto *bridge_visuals=visuals(a);
+    if(!bridge_visuals||bridge_visuals->bridge_count!=c->terrain.bridge_count)return false;
+    a.bridge_count=c->terrain.bridge_count;
+    a.bridge_meshes=static_cast<assets::AssetHandle *>(calloc(a.bridge_count,sizeof(assets::AssetHandle)));
+    a.bridge_materials=static_cast<assets::AssetHandle *>(calloc(a.bridge_count,sizeof(assets::AssetHandle)));
+    if(a.bridge_count&&(!a.bridge_meshes||!a.bridge_materials))return false;
+    for(uint32_t i=0;i<a.bridge_count;++i){
+        bridge_visuals=visuals(a);if(!bridge_visuals)return false;
+        const auto bridge=bridge_visuals->bridges[i];
+        if(!load_bound_mesh(a,bridge.mesh,&a.bridge_meshes[i],&a.bridge_materials[i]))return false;
+        const auto *mesh=static_cast<const renderer3d::Mesh3D *>(assets::asset_get(a.server,a.bridge_meshes[i],a.mesh_type));
+        if(!mesh||!mesh->has_bounds||mesh->joint_count||mesh->bounds.min[0]>-bridge.span*.5f||
+           mesh->bounds.max[0]<bridge.span*.5f||mesh->bounds.min[2]>-bridge.lane*.5f||
+           mesh->bounds.max[2]<bridge.lane*.5f)return false;
+    }
+    c=client_content(a);if(!c)return false;
     const uint32_t object_count=c->object_count;
     for(uint32_t i=0;i<object_count;++i){
         c=client_content(a);if(!c)return false;
@@ -400,7 +432,7 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
     if (!cfg)
         return false;
     strcpy(path, cfg->font);
-    return request(a, a.raw_type, path, &a.font) && terrain_asset(a) && minimap_asset(a) && create_mesh_lods(a);
+    return request(a, a.raw_type, path, &a.font) && terrain_asset(a) && water_asset(a) && minimap_asset(a) && create_mesh_lods(a);
 }
 void client_assets_destroy(ClientAssets *a) {
     if (!a)
@@ -412,6 +444,7 @@ void client_assets_destroy(ClientAssets *a) {
     if(a->lod_sets)for(uint32_t i=0;i<a->lod_count;++i)free(const_cast<renderer3d::MeshLodLevel *>(a->lod_sets[i].levels));
     free(a->lod_sets);
     free(a->binding_meshes);
+    free(a->bridge_meshes);free(a->bridge_materials);
     free(a->actors);
     free(a->buildings);
     free(a->actor_materials);free(a->building_materials);free(a->materials);

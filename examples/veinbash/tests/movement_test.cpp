@@ -117,6 +117,32 @@ static void logic() {
     v::actors_destroy(actors); v::world_destroy(&w); v::content_destroy(&content);
     printf("Navigation detour in %u ticks; placement, command authority, stale goal and swept conflict passed.\n",ticks);
 }
+static void stationary_detour() {
+    v::Content content{};scenario(&content,16,12,1,false);
+    v::World w{};check(v::world_create(&w,&content,{{16,16,16},1024*1024}),"stationary detour world");
+    auto *actors=v::actors_create(&w,{8,4,1024*1024,64});
+    e::EcsEntity owner{},pair[2]{};
+    check(actors&&v::world_add_player(&w,0,&owner)==e::ECS_OK,"stationary detour player");
+    const v::ActorSpawn spawn[]{{owner,0,-5.5f,.5f},{owner,0,-4.5f,.5f}};
+    check(v::actors_spawn(actors,spawn,2,pair)==v::ACTORS_OK&&
+          v::actors_move(actors,owner,pair,1,-1.5f,.5f)==v::ACTORS_OK,"stationary blocker route");
+    bool deviated=false,active_repair=false;
+    for(unsigned i=0;i<80&&order(w,pair[0]).state!=v::MOVE_ARRIVED;++i){
+        const auto before=pos(w,pair[0]);
+        check(v::actors_tick(actors,.2f),"detour tick");
+        const auto after=pos(w,pair[0]),blocker=pos(w,pair[1]);
+        check(hypotf(after.x-before.x,after.z-before.z)<=.40001f&&
+              hypotf(after.x-blocker.x,after.z-blocker.z)>=.7f-1e-6f&&
+              same_pos(blocker,{-4.5f,0,.5f}),"safe swept detour without moving stationary actor");
+        deviated|=after.z!=.5f;
+        active_repair|=order(w,pair[0]).detour_goal!=UINT32_MAX;
+        check(order(w,pair[0]).state!=v::MOVE_BLOCKED,"local route avoids pausing logistics");
+    }
+    check(deviated&&active_repair&&order(w,pair[0]).state==v::MOVE_ARRIVED&&
+          same_pos(pos(w,pair[0]),{-1.5f,0,.5f})&&order(w,pair[0]).detour_goal==UINT32_MAX,
+          "persistent local route resumes shared flow and clears repair state");
+    v::actors_destroy(actors);v::world_destroy(&w);v::content_destroy(&content);
+}
 struct CollisionCheck { const sp::Point *self; double min2; };
 static bool separated(const sp::Point *other, void *opaque) {
     const auto &c=*static_cast<const CollisionCheck *>(opaque);
@@ -238,7 +264,7 @@ static void elevated() {
     v::actors_destroy(actors);v::world_destroy(&w);v::content_destroy(&content);
 }
 int main(int argc,char **argv){
-    if(argc==1){logic();elevated();return 0;}
+    if(argc==1){logic();elevated();stationary_detour();return 0;}
     check(argc==3 && !strcmp(argv[1],"--scale"),"usage: movement_test [--scale count]");
     char *end{}; unsigned long n=strtoul(argv[2],&end,10); check(*argv[2]&&!*end&&n<=UINT32_MAX,"unit count");
     scale(uint32_t(n));

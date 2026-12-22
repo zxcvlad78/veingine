@@ -65,13 +65,29 @@ bool static_obstacles(TerrainMap *map, const Content &content) {
     }
     // Starts are checked against the exact same effective footprint raster
     // as actor movement and buildings, after static geometry is installed.
-    for (uint32_t i = 0; content.object_count && i < content.start_count; ++i) {
+    for (uint32_t i = 0; i < content.start_count; ++i) {
         const auto &start = content.starts[i];
         if (start.building >= content.building_count)
             return false;
         const auto &building = content.buildings[start.building];
-        if (!map_footprint_clear(map, start.x, start.z, building.width, building.depth))
+        if (!map_footprint_clear(map, start.x, start.z, building.width, building.depth) ||
+            !map_foundation_clear(map,start.x,start.z,building.width,building.depth,building.foundation_max_height_delta))
             return false;
+    }
+    return true;
+}
+// Initial authored blockers may not silently seal either approach or deck.
+// Dynamic gameplay can later close/reopen them through normal overlay rules.
+bool static_crossings_clear(const TerrainMap *map,const TerrainDefinition &def) {
+    for(uint32_t i=0;i<def.bridge_count;++i){
+        const auto &b=def.bridges[i];
+        const uint32_t x0=b.x0-(b.along_x?1u:0u),x1=b.x1+(b.along_x?1u:0u);
+        const uint32_t z0=b.z0-(b.along_x?0u:1u),z1=b.z1+(b.along_x?0u:1u);
+        for(uint32_t z=z0;z<z1;++z)
+            for(uint32_t x=x0;x<x1;++x){
+                uint16_t cost{};
+                if(!map_cell_cost(map,x+z*def.columns,&cost)||!cost)return false;
+            }
     }
     return true;
 }
@@ -88,7 +104,7 @@ bool world_create(World *out, const Content *content, WorldConfig config) {
     if (!next.ecs) return false;
     next.map = map_create(content->terrain, config.terrain_bytes);
     if (!next.map || !static_obstacles(next.map, *content) || !static_paths(next.map, *content) ||
-        scene::scene_register(next.ecs, &next.scene) != ecs::ECS_OK ||
+        !static_crossings_clear(next.map,content->terrain) || scene::scene_register(next.ecs, &next.scene) != ecs::ECS_OK ||
         ecs::ecs_register(next.ecs, {sizeof(Player), alignof(Player), ecs::ECS_ARCHETYPE},
                           &next.player) != ecs::ECS_OK ||
         ecs::ecs_register(next.ecs, {sizeof(Building), alignof(Building), ecs::ECS_ARCHETYPE},

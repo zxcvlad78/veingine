@@ -59,7 +59,7 @@ struct Content {
     uint32_t path_count{};
 };
 struct ContentLimits {
-    uint32_t max_entries; // aggregate resources + actors + buildings + start sites + map objects + paths
+    uint32_t max_entries; // aggregate resources + actors + buildings + start sites + map objects + paths + bridges
     size_t max_host_bytes;
     size_t lua_memory_bytes;
     size_t max_source_bytes;

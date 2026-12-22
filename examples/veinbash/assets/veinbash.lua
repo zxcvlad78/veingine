@@ -1,6 +1,35 @@
 -- Original Veinbash scenario. Content schema v2, no renderer-specific fields.
 -- Scenario dimensions and world-space obstacle authoring (metres).
 local columns, rows, cell_size = 72, 56, 2
+-- One continuous water datum and one grid-aligned crossing authored in the
+-- scenario. The deck is a separate surface; the channel remains beneath it.
+local water_level=-1.9
+local crossing={x=0,z=4,half_length=6,half_width=2,height=-.5,cost=1}
+local function smooth(t)
+ t=math.max(0,math.min(1,t))
+ return t*t*(3-2*t)
+end
+-- Narrow meanders open into shallow bays. Ease into a straight reach at the
+-- bridge, so its banks have exact shared edge heights across the deck.
+local function river_shape(z)
+ local dz=z-crossing.z
+ local away=smooth((math.abs(dz)-4)/12)
+ local center=crossing.x+away*(7*math.sin(dz*.068)+4*math.sin(dz*.160))
+ local half=4.5+away*(-.9+.55*math.sin(z*.11)+.4*math.cos(z*.21))
+ local bank=1.5+away*(1.9+.45*math.sin(z*.09))
+ return center,half,bank,away
+end
+local function bank_clear(x,z,margin)
+ local center,half=river_shape(z)
+ return math.abs(x-center)>half+margin
+end
+local bridge={
+ x0=(crossing.x-crossing.half_length)/cell_size+columns*.5,
+ x1=(crossing.x+crossing.half_length)/cell_size+columns*.5,
+ z0=(crossing.z-crossing.half_width)/cell_size+rows*.5,
+ z1=(crossing.z+crossing.half_width)/cell_size+rows*.5,
+ height=crossing.height,cost=crossing.cost,along_x=true
+}
 -- Cost is traversal effort, not an art-type ID. Authored paths reduce it.
 local costs={}
 for i=1,columns*rows do costs[i]=2 end
@@ -13,11 +42,14 @@ local function path(points,width)
 end
 -- Connected, gently bending roads; the identical segments affect actual
 -- navigation and the terrain layer-control mask at startup.
-path({{-63,9},{-49,10},{-37,7},{-31,10},{-27,14},{-22,14},{-17,10},{-12,7},{-2,3},{10,-3},{23,-8},{36,-7},{51,-10},{66,-7}},3.8)
+path({{-63,9},{-49,10},{-37,7},{-31,10},{-27,14},{-22,14},{-17,10},{-12,7},
+      {crossing.x-9,crossing.z},{crossing.x-crossing.half_length,crossing.z},
+      {crossing.x+crossing.half_length,crossing.z},{crossing.x+9,crossing.z},
+      {15,-1},{20,-3},{26,-3},{31,-7},{36,-7},{51,-10},{66,-7}},3.8)
 path({{-27,14},{-28,16},{-31,20},{-38,29},{-40,41}},2.8)
-path({{-22,14},{-17,13},{-13,17},{-6,29},{4,42}},2.7)
+path({{-22,14},{-17,13},{-14,18},{-19,28},{-16,39},{-18,44}},2.7)
 path({{-31,7},{-36,2},{-43,-7},{-47,-20},{-54,-37}},2.5)
-path({{23,-8},{27,-15},{33,-26},{43,-39}},2.8)
+path({{26,-3},{29,-15},{33,-26},{43,-39}},2.8)
 
 local function path_clear(x,z,clearance)
  for _,p in ipairs(paths) do
@@ -63,7 +95,7 @@ for gz=-52,52,tree_step do for gx=-68,68,tree_step do
  local wooded=false
  for _,p in ipairs(forest_patches) do if inside(x,z,p) then wooded=true;break end end
  for _,p in ipairs(clearings) do if inside(x,z,p) then wooded=false;break end end
- if wooded and path_clear(x,z,1.8) and random()<.88 then
+ if wooded and bank_clear(x,z,2.4) and path_clear(x,z,1.8) and random()<.88 then
   local scale=.83+random()*.42
   local spruce=random()<.64
   object(spruce and "models/forest_spruce.mesh" or "models/forest_pine.mesh",
@@ -83,7 +115,7 @@ for gz=-24,36,grass_step do for gx=-52,48,grass_step do
  local x,z=gx+(random()-.5)*.8,gz+(random()-.5)*.8
  local visible=false
  for _,p in ipairs(grass_patches) do if inside(x,z,p) then visible=true;break end end
- if visible and path_clear(x,z,-.05) and random()<.68 and
+ if visible and bank_clear(x,z,.55) and path_clear(x,z,-.05) and random()<.68 and
     not (math.abs(x+23)<3.8 and math.abs(z-8)<3.8) and
     not (math.abs(x-23)<3.8 and math.abs(z+8)<3.8) then
   object("models/forest_grass.mesh",x,z,.65+random()*.65,(random()*2-1)*math.pi,0)
@@ -95,14 +127,18 @@ local hills={
  {x=-14,z=-15,rx=25,rz=20,h=3.0},
  {x=2,z=6,rx=21,rz=25,h=4.8},
  {x=26,z=18,rx=24,rz=19,h=2.8},
- {x=-34,z=-6,rx=16,rz=19,h=-1.7},
+ {x=-34,z=-6,rx=16,rz=19,h=-.95},
  {x=33,z=-25,rx=22,rz=14,h=2.3},
  {x=-5,z=29,rx=22,rz=12,h=2.0},
  {x=-53,z=22,rx=24,rz=28,h=4.5},
  {x=51,z=13,rx=26,rz=25,h=3.0},
  {x=-42,z=-33,rx=29,rz=19,h=4.2},
  {x=17,z=47,rx=36,rz=22,h=3.5},
- {x=16,z=-45,rx=40,rz=21,h=2.8}
+ {x=16,z=-45,rx=40,rz=21,h=2.8},
+ {x=-63,z=-27,rx=11,rz=18,h=5.1},
+ {x=42,z=34,rx=10,rz=17,h=5.2},
+ {x=56,z=35,rx=15,rz=12,h=3.0},
+ {x=-28,z=44,rx=14,rz=10,h=2.5}
 }
 local starts_height={{x=-23,z=8,h=-.65},{x=23,z=-8,h=.6}}
 local heights={}
@@ -113,6 +149,29 @@ for z=0,rows do for x=0,columns do
  for _,b in ipairs(hills) do
   local q=((wx-b.x)/b.rx)^2+((wz-b.z)/b.rz)^2
   if q<1 then h=h+b.h*(1-q)^2 end
+ end
+ -- Original hills are cut by a continuously curved valley. The bed gently
+ -- deepens from the shoreline, while a second blend joins the high ground.
+ -- Outside the valley the terrain is untouched.
+ local center,half,bank,away=river_shape(wz)
+ local distance=math.abs(wx-center)
+ local bed=water_level-1.6-.18*math.sin(wz*.17)
+ local bank_height=crossing.height+away*(.30*math.sin(wz*.14)-.18*math.cos(wz*.08))
+ if distance<half then
+  h=bed+(water_level-bed)*smooth(distance/half)
+ elseif distance<half+bank then
+  h=water_level+(bank_height-water_level)*smooth((distance-half)/bank)
+ elseif distance<half+bank+8 then
+  local t=smooth((distance-half-bank)/8)
+  h=bank_height+(h-bank_height)*t
+ end
+ -- Dry, level end approaches meet the deck without steps, preserving the
+ -- submerged channel between them. Fade the approach terrace outside the
+ -- shared grid edges in both axes; river geometry beneath deck stays intact.
+ local ex,ez=math.abs(wx-crossing.x),math.abs(wz-crossing.z)
+ if ex>=crossing.half_length and ex<crossing.half_length+10 and ez<crossing.half_width+6 then
+  local t=(1-smooth((ex-crossing.half_length-4)/6))*(1-smooth((ez-crossing.half_width)/6))
+  h=h+(crossing.height-h)*t
  end
  for _,site in ipairs(starts_height) do
   local r=math.sqrt((wx-site.x)^2+(wz-site.z)^2)
@@ -141,7 +200,8 @@ return {
   {id="hearth",name="Cinder Hearth",mesh="models/hearth.mesh",hp=780,width=6,depth=6,foundation_max_height_delta=.05}
  },
  map={
-  columns=columns,rows=rows,cell_size=cell_size,costs=costs,heights=heights,max_gradient=.85,objects=objects,paths=paths,
+  columns=columns,rows=rows,cell_size=cell_size,costs=costs,heights=heights,max_gradient=.85,
+  water_level=water_level,bridges={bridge},objects=objects,paths=paths,
   starts={
    {id="west_basin",building="hearth",x=-23,z=8},
    {id="east_rise",building="hearth",x=23,z=-8}

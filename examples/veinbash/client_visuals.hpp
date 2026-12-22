@@ -1,5 +1,6 @@
 #pragma once
 #include "veingine/assets/loader.hpp"
+#include "client_water.hpp"
 
 namespace veingine::examples::veinbash {
 // Immutable authoring data, independent of engine/backend asset handles.
@@ -33,7 +34,12 @@ struct VisualActorRig {
     float bounds_min[3],bounds_max[3];
     const VisualEquipmentDef *equipment;
 };
+struct VisualWater { WaterSurfaceStyle style; float minimap[3]; uint32_t material; bool enabled; };
+struct VisualBridge { char mesh[256]; float span, lane; };
 struct VisualConfig {
+    VisualWater water;
+    const VisualBridge *bridges;
+    uint32_t bridge_count;
     const VisualActorRig *actor_rigs;
     uint32_t actor_rig_count;
     const VisualScenery *scenery;

@@ -84,6 +84,12 @@ deposit_models={},scenery={},actor_rigs={},terrain_material="surface"}
         }else check(info.state==a::ASSET_FAILED,"malformed LOD table rejected");
         check(a::asset_release(server,handle)==a::ASSET_OK,"LOD fixture release");
     }
+    check(a::asset_request(server,visual_type,"visuals.lua",0,&handle)==a::ASSET_OK&&
+          veinbash_test::wait_asset(server,handle,&info,5000)&&info.state==a::ASSET_READY,"shipped visual config");
+    const auto *visual=static_cast<const v::VisualConfig *>(a::asset_get(server,handle,visual_type));
+    check(visual&&visual->water.enabled&&visual->water.material<visual->material_count&&visual->bridge_count>0&&
+          visual->bridges[0].span>0&&visual->bridges[0].lane>0,"shipped water and bridge visual definitions");
+    check(a::asset_release(server,handle)==a::ASSET_OK,"release shipped visuals");
     check(!a::asset_stats(server).payload_bytes,"all config arena storage reclaimed");
     a::asset_server_destroy(server);
     puts("Veinbash view config: authored N-player content and malformed input regressions passed.");

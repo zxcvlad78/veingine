@@ -20,9 +20,13 @@ visual_config {
         {id="surface", albedo="textures/vein_surface_albedo.tex", orm="textures/vein_surface_orm.tex",
          normal="textures/vein_surface_normal.tex", emissive_map="", team_mask="textures/vein_surface_team.tex",
          metallic=1, roughness=1, ao=1, normal_scale=.75, team_strength=.85, emissive={0,0,0}},
+        {id="water",albedo="textures/vein_water_albedo.tex",orm="textures/vein_water_orm.tex",
+         normal="textures/vein_water_normal.tex",emissive_map="",team_mask="",metallic=1,
+         roughness=1,ao=1,normal_scale=.7,team_strength=0,emissive={0,0,0}},
         {id="forest",albedo="textures/vein_forest_albedo.tex",orm="textures/vein_forest_orm.tex",normal="textures/vein_forest_normal.tex",emissive_map="",team_mask="",metallic=1,roughness=1,ao=1,normal_scale=.7,team_strength=0,emissive={0,0,0},alpha_cutoff=.36,double_sided=true}
     },
     bindings = {
+        {mesh="models/bridge.mesh", material="surface"},
         {mesh="models/deadwood.mesh", material="surface"},
         {mesh="models/hearth.mesh", material="surface"},
         {mesh="models/ore_pile.mesh", material="surface"},
@@ -101,5 +105,7 @@ visual_config {
        bounds_min={-.431,.002,-.412},bounds_max={.628,1.861,.530},
        equipment={{resource="axe",mesh="models/salvager_axe.skmesh"}}}
     },
+    water={material="water",depth_range=1.8,shallow={1,.98,.85},deep={.28,.48,.9},minimap={.10,.28,.48}},
+    bridges={{mesh="models/bridge.mesh",span=12,lane=4}},
     terrain_material="ground"
 }

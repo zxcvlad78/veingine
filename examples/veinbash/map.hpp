@@ -3,6 +3,15 @@
 #include <stdint.h>
 
 namespace veingine::examples::veinbash {
+// An authored horizontal elevated crossing, expressed in integer terrain cells.
+// The upper X/Z edges are exclusive; along_x selects the two required dry
+// approaches. Deck height is the actual walk surface in metres.
+struct BridgeDef {
+    uint32_t x0, z0, x1, z1;
+    float height;
+    uint16_t cost;
+    bool along_x;
+};
 // Immutable authored terrain. Row-major costs: cell = x + z * columns.
 // Zero is blocked, positive values are relative costs to enter the cell.
 struct TerrainDefinition {
@@ -11,6 +20,10 @@ struct TerrainDefinition {
     const uint16_t *costs;
     const float *heights{}; // vertices, row-major (columns+1)*(rows+1), metres
     float max_gradient{}; // rise/run; positive finite when heights are present
+    bool water_enabled{};
+    float water_level{};
+    const BridgeDef *bridges{};
+    uint32_t bridge_count{};
 };
 bool terrain_dimensions(uint32_t columns, uint32_t rows, float cell_size, uint32_t *count, float *width,
                         float *depth);
@@ -18,7 +31,17 @@ bool terrain_dimensions(uint32_t columns, uint32_t rows, float cell_size, uint32
 bool terrain_vertex_count(const TerrainDefinition &, uint32_t *count);
 bool terrain_vertex_height(const TerrainDefinition &, uint32_t x, uint32_t z, float *height);
 bool terrain_triangle_normal(const TerrainDefinition &, uint32_t cell, bool upper, float normal[3]);
-bool terrain_cell_walkable(const TerrainDefinition &, uint32_t cell); // slope only
+// Raw ground flooding (any vertex strictly below the datum), ignoring decks.
+bool terrain_cell_flooded(const TerrainDefinition &, uint32_t cell);
+bool terrain_bridge_rect(const TerrainDefinition &, const BridgeDef &, float *x0, float *z0,
+                         float *x1, float *z1);
+// Physical surface passability, excluding authored/dynamic costs. Decks
+// supersede ground slope/flooding; call on a validated definition.
+bool terrain_cell_walkable(const TerrainDefinition &, uint32_t cell);
+// Validate all ground/bridge data and write effective terrain costs. Input
+// and output may be the same array; no allocation, no writes on failure.
+bool terrain_apply_surface_costs(const TerrainDefinition &, uint16_t *out);
+// Raw heightfield, not the overlaid walk surface; use map_sample for actors.
 bool terrain_sample(const TerrainDefinition &, float x, float z, float *height, float normal[3] = nullptr);
 bool terrain_foundation_clear(const TerrainDefinition &, float x, float z, float width, float depth, float max_height_delta);
 bool terrain_footprint_clear(const TerrainDefinition &, float x, float z, float width, float depth);

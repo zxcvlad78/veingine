@@ -9,6 +9,9 @@ struct TerrainMap {
     float *heights;
     float max_gradient;
     uint32_t vertex_count;
+    bool water_enabled;
+    float water_level;
+    float *decks; // optional O(1) lookup; NaN means no bridge on this cell
 };
 namespace detail {
 inline uint16_t effective_cost(const TerrainMap &m, uint32_t cell) {

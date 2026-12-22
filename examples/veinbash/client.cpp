@@ -6,6 +6,7 @@
 #include "client_actor_visuals.hpp"
 #include "veingine/animation/player.hpp"
 #include "client_terrain.hpp"
+#include "client_water.hpp"
 #include "client_profile.hpp"
 #include "veingine/assets/raw_bytes.hpp"
 #include "veingine/ecs/component.hpp"
@@ -115,21 +116,19 @@ bool attach(Client &c, ecs::EcsEntity entity, assets::AssetHandle mesh, assets::
         memcpy(draw.team_color, c.config->players[faction].tint, 3 * sizeof(float));
     return ecs::ecs_add(c.world.ecs, entity, c.render_ids.mesh, &draw) == ecs::ECS_OK && attach_lod(c,entity,mesh);
 }
-bool renderable(Client &c, assets::AssetHandle mesh, assets::AssetHandle material, float x, float z, float scale, bool ground_anchor=true,float yaw=0) {
+bool renderable_transform(Client &c,assets::AssetHandle mesh,assets::AssetHandle material,const scene::Transform &t){
     ecs::EcsEntity e{};
-    if (ecs::ecs_spawn(c.world.ecs, {&c.render_ids.mesh, 1}, &e) != ecs::ECS_OK)
-        return false;
-    r3::MeshRenderer draw{};
-    draw.mesh = mesh;
-    draw.material = material;
-    scene::Transform t{};
-    float elevation{};
+    if(ecs::ecs_spawn(c.world.ecs,{&c.render_ids.mesh,1},&e)!=ecs::ECS_OK)return false;
+    r3::MeshRenderer draw{};draw.mesh=mesh;draw.material=material;
+    return ecs::ecs_set(c.world.ecs,e,c.render_ids.mesh,&draw)==ecs::ECS_OK &&
+           ecs::ecs_set(c.world.ecs,e,c.world.scene.local,&t)==ecs::ECS_OK && attach_lod(c,e,mesh);
+}
+bool renderable(Client &c,assets::AssetHandle mesh,assets::AssetHandle material,float x,float z,float scale,bool ground_anchor=true,float yaw=0){
+    scene::Transform t{};float elevation{};
     if(ground_anchor&&!map_sample(c.world.map,x,z,&elevation))return false;
-    t.translation = {x, elevation, z};
-    t.scale = {scale, scale, scale};
+    t.translation={x,elevation,z};t.scale={scale,scale,scale};
     t.rotation={0,sinf(yaw*.5f),0,cosf(yaw*.5f)};
-    return ecs::ecs_set(c.world.ecs, e, c.render_ids.mesh, &draw) == ecs::ECS_OK &&
-           ecs::ecs_set(c.world.ecs, e, c.world.scene.local, &t) == ecs::ECS_OK && attach_lod(c,e,mesh);
+    return renderable_transform(c,mesh,material,t);
 }
 bool place(Client &c, unsigned side, float x, float z) {
     const uint32_t definition=c.players[side].start->building;
@@ -187,7 +186,7 @@ bool create_world(Client &c) {
         fprintf(stderr,"Economy configuration: %s\n",error);return false;
     }
     const uint64_t capacity = 2 * uint64_t(c.config->spawn_count) + 2 * uint64_t(c.config->player_count) +
-        c.economy.deposit_count + c.assets.scenery_count + c.content->object_count + 4;
+        c.economy.deposit_count + c.assets.scenery_count + c.content->object_count + c.assets.bridge_count + uint64_t(c.assets.water_mesh.generation!=0) + 4;
     status(c, "Create authoritative ECS world and terrain overlay");
     if (capacity > UINT32_MAX ||
         !world_create(&c.world, c.content,
@@ -265,6 +264,20 @@ bool create_world(Client &c) {
     status(c, "Attach generated terrain mesh");
     if (!renderable(c, c.assets.terrain, c.assets.terrain_material, 0, 0, 1,false))
         return false;
+    status(c,"Attach actual water surface and bridge decks");
+    if(c.assets.water_mesh.generation&&!renderable(c,c.assets.water_mesh,c.assets.water_material,0,0,1,false))return false;
+    const auto *bridges=client_visuals(c.assets);
+    if(!bridges||bridges->bridge_count!=c.content->terrain.bridge_count)return false;
+    for(uint32_t i=0;i<c.assets.bridge_count;++i){
+        const auto &b=c.content->terrain.bridges[i];const auto &art=bridges->bridges[i];
+        float x0{},z0{},x1{},z1{};
+        if(!terrain_bridge_rect(c.content->terrain,b,&x0,&z0,&x1,&z1))return false;
+        scene::Transform t{};t.translation={(x0+x1)*.5f,b.height,(z0+z1)*.5f};
+        const float span=b.along_x?x1-x0:z1-z0,lane=b.along_x?z1-z0:x1-x0;
+        t.scale={span/art.span,1,lane/art.lane};
+        if(!b.along_x){const float sin45=sqrtf(.5f);t.rotation={0,sin45,0,sin45};}
+        if(!renderable_transform(c,c.assets.bridge_meshes[i],c.assets.bridge_materials[i],t))return false;
+    }
     status(c,"Attach authored world objects");
     for(uint32_t i=0;i<c.content->object_count;++i){
         const auto &object=c.content->objects[i];assets::AssetHandle mesh{},material{};
@@ -408,7 +421,7 @@ bool ground(Client &c, float x, float y, float *gx, float *gz) {
     if (!c.view_valid || !r3::camera3d_ray(&ray, c.view, x, y, float(c.w), float(c.h)))return false;
     const float o[]{ray.origin.x,ray.origin.y,ray.origin.z},d[]{ray.direction.x,ray.direction.y,ray.direction.z};
     double t{};
-    if(!terrain_raycast(c.content->terrain,o,d,&t))return false;
+    if(!world_surface_raycast(c.content->terrain,o,d,&t))return false;
     *gx = float(double(o[0])+double(d[0])*t);
     *gz = float(double(o[2])+double(d[2])*t);
     uint32_t cell{};

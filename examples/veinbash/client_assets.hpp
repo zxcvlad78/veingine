@@ -22,9 +22,11 @@ struct ActorSkinAsset {
 struct ClientAssets {
     assets::AssetServer *server{};
     assets::AssetTypeId content_type{}, config_type{}, mesh_type{}, texture_type{}, raw_type{}, economy_type{}, visual_type{}, srgb_type{}, material_type{}, array_linear_type{}, array_srgb_type{},rig_type{},skin_palette_type{};
-    assets::AssetHandle content{}, config{}, terrain{}, minimap{}, font{}, economy{}, visuals{}, terrain_material{};
+    assets::AssetHandle content{}, config{}, terrain{}, minimap{}, font{}, economy{}, visuals{}, terrain_material{}, water_mesh{}, water_material{};
     assets::AssetHandle *actors{}, *buildings{}, *actor_materials{}, *building_materials{}, *materials{};
     assets::AssetHandle *deposit_meshes{}, *deposit_materials{}, *scenery_meshes{}, *scenery_materials{}, *binding_meshes{};
+    assets::AssetHandle *bridge_meshes{}, *bridge_materials{};
+    uint32_t bridge_count{};
     ActorSkinAsset *skins{};
     renderer3d::MeshLodSet *lod_sets{};
     uint32_t lod_count{};
