@@ -1,11 +1,14 @@
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
+#include "veingine/ecs/query.hpp"
 #include "veingine/ecs/world.hpp"
 #include "veingine/scene/hierarchy.hpp"
 #include "veingine/scene/visibility.hpp"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <time.h>
 
 using namespace veingine::ecs;
 using namespace veingine::scene;
@@ -29,7 +32,151 @@ static Matrix4 matrix(EcsWorld *w, const SceneComponents &ids, EcsEntity e) {
     return g->matrix;
 }
 static bool near(float a, float b) { return fabsf(a - b) < .001f; }
-int main() {
+static uint64_t nanoseconds() {
+    timespec t{};
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return uint64_t(t.tv_sec) * 1000000000 + uint64_t(t.tv_nsec);
+}
+static int compare_double(const void *a, const void *b) {
+    const double x = *static_cast<const double *>(a), y = *static_cast<const double *>(b);
+    return (x > y) - (x < y);
+}
+static void bench(uint32_t count) {
+    auto *w = ecs_create({count, 8, 8});
+    SceneComponents ids{};
+    auto *h = hierarchy_create(count);
+    check(w && h && scene_register(w, &ids) == ECS_OK, "benchmark allocation");
+    EcsEntity root{};
+    for (uint32_t i = 0; i < count; ++i) {
+        Transform t{};
+        t.translation = {float(i % 1000), 0, float(i / 1000)};
+        const auto e = spawn(w, ids, t);
+        if (!i)
+            root = e;
+    }
+    const char *names[]{"identity roots", "rotated roots", "mixed (1% parented)"};
+    constexpr unsigned warmup = 10, samples = 51;
+    for (unsigned workload = 0; workload < 3; ++workload) {
+        double times[samples]{};
+        for (unsigned frame = 0; frame < warmup + samples; ++frame) {
+            EcsQuery q{};
+            EcsBatch batch{};
+            check(ecs_query_begin(w, {&ids.local, 1}, {}, &q) == ECS_OK, "benchmark query");
+            EcsStatus status{};
+            while ((status = ecs_query_next(&q, &batch)) == ECS_OK) {
+                size_t ls{}, ps{};
+                auto *locals = static_cast<Transform *>(ecs_batch_column(&batch, ids.local, &ls));
+                auto *parents = static_cast<Parent *>(ecs_batch_column(&batch, ids.parent, &ps));
+                check(locals && parents && ls == sizeof(Transform) && ps == sizeof(Parent),
+                      "benchmark columns");
+                for (uint32_t i = 0; i < batch.count; ++i) {
+                    locals[i].translation.x += .125f;
+                    if (workload == 1)
+                        locals[i].rotation = {0, float(i % 17 + 1) * .03f, 0, 1};
+                    if (workload == 2 && frame == 0)
+                        parents[i].entity =
+                            (batch.entities[i].index != root.index && batch.entities[i].index % 100 == 0)
+                                ? root
+                                : EcsEntity{};
+                }
+            }
+            check(status == ECS_END, "benchmark traversal");
+            const uint64_t start = nanoseconds();
+            check(hierarchy_update(h, w, ids) == HIERARCHY_OK, "benchmark hierarchy");
+            const uint64_t elapsed = nanoseconds() - start;
+            if (frame >= warmup)
+                times[frame - warmup] = double(elapsed) / 1000000.0;
+        }
+        qsort(times, samples, sizeof(times[0]), compare_double);
+        check(hierarchy_stats(h).nodes == count, "benchmark updated all nodes");
+        printf("%s N=%u p50=%.3fms p95=%.3fms scratch=%zu B\n", names[workload], count, times[samples / 2],
+               times[(samples * 95 + 99) / 100 - 1], hierarchy_stats(h).allocated_bytes);
+    }
+    hierarchy_destroy(h);
+    ecs_destroy(w);
+}
+static void batch_transactions() {
+    auto *w = ecs_create({16, 8, 8});
+    auto *h = hierarchy_create(16);
+    SceneComponents ids{};
+    EcsComponent marker_a{}, marker_b{};
+    check(w && h && scene_register(w, &ids) == ECS_OK &&
+              ecs_register(w, {sizeof(uint32_t), alignof(uint32_t), ECS_ARCHETYPE}, &marker_a) == ECS_OK &&
+              ecs_register(w, {sizeof(uint32_t), alignof(uint32_t), ECS_ARCHETYPE}, &marker_b) == ECS_OK,
+          "multi-archetype hierarchy fixture");
+    constexpr unsigned count = 6;
+    EcsEntity entities[count]{};
+    Transform local[count]{};
+    Matrix4 original[count]{};
+    for (unsigned i = 0; i < count; ++i) {
+        local[i].translation.x = float(i + 1);
+        entities[i] = spawn(w, ids, local[i]);
+    }
+    const uint32_t marker = 1;
+    check(ecs_add(w, entities[2], marker_a, &marker) == ECS_OK &&
+              ecs_add(w, entities[3], marker_a, &marker) == ECS_OK &&
+              ecs_add(w, entities[4], marker_b, &marker) == ECS_OK &&
+              ecs_add(w, entities[5], marker_b, &marker) == ECS_OK,
+          "three query batches");
+    // Root-only publication covers all batches. A real quaternion with a
+    // negative/nonunit scalar still denotes identity; preserve signed scales.
+    local[0].rotation = {0, 0, 0, -3};
+    local[0].scale = {-2, 3, 4};
+    check(ecs_set(w, entities[0], ids.local, &local[0]) == ECS_OK &&
+              hierarchy_update(h, w, ids) == HIERARCHY_OK,
+          "root-only dense publish");
+    for (unsigned i = 0; i < count; ++i) {
+        original[i] = matrix(w, ids, entities[i]);
+        check(original[i].values[12] == local[i].translation.x, "all batches committed");
+    }
+    check(original[0].values[0] == -2 && original[0].values[5] == 3 && original[0].values[10] == 4,
+          "identity quaternion preserves nonuniform signed scale");
+    // A bad transform in the final batch must reject all publication ranges.
+    local[0].translation.x = 100;
+    local[5].rotation = {0, 0, 0, 0};
+    check(ecs_set(w, entities[0], ids.local, &local[0]) == ECS_OK &&
+              ecs_set(w, entities[5], ids.local, &local[5]) == ECS_OK &&
+              hierarchy_update(h, w, ids) == HIERARCHY_INVALID,
+          "late invalid root rejected transactionally");
+    for (unsigned i = 0; i < count; ++i) {
+        auto after = matrix(w, ids, entities[i]);
+        check(!memcmp(&after, &original[i], sizeof(after)), "no partial root publication");
+    }
+    local[5].rotation = {0, 0, 0, 1};
+    local[0].translation.x = 1;
+    local[0].scale = {1, 1, 1};
+    const Parent parent5{entities[5]}, parent0{entities[0]}, none{};
+    check(ecs_set(w, entities[5], ids.local, &local[5]) == ECS_OK &&
+              ecs_set(w, entities[0], ids.local, &local[0]) == ECS_OK &&
+              ecs_set(w, entities[0], ids.parent, &parent5) == ECS_OK &&
+              ecs_set(w, entities[3], ids.parent, &parent0) == ECS_OK &&
+              hierarchy_update(h, w, ids) == HIERARCHY_OK,
+          "expand ranges backwards and compose cross-batch parents");
+    check(matrix(w, ids, entities[0]).values[12] == 7 && matrix(w, ids, entities[3]).values[12] == 11 &&
+              matrix(w, ids, entities[5]).values[12] == 6,
+          "parent after child and grandchild in distinct batches");
+    for (unsigned i = 0; i < count; ++i)
+        original[i] = matrix(w, ids, entities[i]);
+    check(ecs_set(w, entities[5], ids.parent, &parent0) == ECS_OK &&
+              hierarchy_update(h, w, ids) == HIERARCHY_CYCLE,
+          "cross-batch cycle rejected");
+    for (unsigned i = 0; i < count; ++i) {
+        auto after = matrix(w, ids, entities[i]);
+        check(!memcmp(&after, &original[i], sizeof(after)), "no partial parented publication");
+    }
+    check(ecs_set(w, entities[5], ids.parent, &none) == ECS_OK &&
+              ecs_set(w, entities[0], ids.parent, &none) == ECS_OK &&
+              ecs_set(w, entities[3], ids.parent, &none) == ECS_OK &&
+              hierarchy_update(h, w, ids) == HIERARCHY_OK && matrix(w, ids, entities[3]).values[12] == 4,
+          "return to root-only range staging");
+    hierarchy_destroy(h);
+    ecs_destroy(w);
+}
+int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--benchmark")) {
+        bench(100000);
+        return 0;
+    }
     auto *w = ecs_create({32, 8, 8});
     SceneComponents ids{};
     check(w && scene_register(w, &ids) == ECS_OK && scene_components_valid(w, ids), "register");
@@ -85,5 +232,6 @@ int main() {
           "missing computed dependency rejected");
     hierarchy_destroy(h);
     ecs_destroy(w);
+    batch_transactions();
     puts("Scene transform/hierarchy passed");
 }

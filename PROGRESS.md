@@ -433,3 +433,8 @@
 - Уточнение Veinbash от владельца: Kenshi — референс мира после конца, индивидуального развития, пленников/экономики людей, настоящей экипировки и визуальной читаемости. Требования обновлены в игровых DESIGN/ROADMAP/PROGRESS; ядро без изменений.
 
 - Veinbash: дополнены требования анатомии, локальных травм/функциональных последствий, медицины и протезов; проверяемые подзадачи в игровом ROADMAP. Код ядра не менялся.
+
+## 2026-12-22 23:02 — оптимизация scene по реальной потребности Veinbash
+
+- 100k root transforms: убраны избыточные записи metadata и матричные вычисления для identity quaternion, contiguous staging и один publication range на ECS batch; parented hierarchy расширяет metadata в существующей памяти и сохраняет транзакционную валидацию. Отдельная регрессия для трёх archetypes, ошибочной последней матрицы, cross-batch parents, cycle и возврата root-only.
+- Arch GCC -O3 CPU1, 100000 changing transforms, 10 warmups/51 samples: root identity p50/p95 3.837/4.334 → 1.142/1.848 ms; rotated 4.081/4.536 → 3.561/3.781; 1% parented 6.147/6.988 → 5.924/6.453. Scratch 11 048 624 → 11 048 632 B (+8). Воспроизводимо `build/modules/scene/veingine_scene_test --benchmark`; детали docs/scene.md. Не FPS. Aggregate Release 66/66, scoped ASan/UBSan/LSan 7/7 включая scene, пик 68°C.

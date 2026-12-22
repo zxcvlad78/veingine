@@ -48,6 +48,14 @@ bool transform_matrix(const Transform &t, Matrix4 *out) {
     if (!out || !finite(t.translation) || !finite(t.scale))
         return false;
     const auto q = t.rotation;
+    // A real quaternion with no vector part represents identity regardless
+    // of the finite nonzero scalar magnitude. Keep exact TRS validation while
+    // avoiding normalization and nine rotation products for unrotated roots.
+    if (q.x == 0 && q.y == 0 && q.z == 0 && isfinite(q.w) && q.w != 0) {
+        *out = {{t.scale.x, 0, 0, 0, 0, t.scale.y, 0, 0, 0, 0, t.scale.z, 0, t.translation.x, t.translation.y,
+                 t.translation.z, 1}};
+        return true;
+    }
     const double n = double(q.x) * q.x + double(q.y) * q.y + double(q.z) * q.z + double(q.w) * q.w;
     if (!isfinite(n) || n <= 0)
         return false;

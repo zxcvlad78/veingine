@@ -49,3 +49,15 @@ sprites from same texture render in painter order in one instanced draw,
 offscreen third skipped, visibility toggling reveals underlying sprite.
 
 See [AssetServer](assets.md) for native mesh/texture loading and tested hot reload without ECS rewrites.
+
+## Large root-transform updates
+
+Hierarchy updates validate every local transform and parent relationship before publication. Root-only scenes stage matrices in contiguous storage and one publication range per nonempty ECS batch, then copy validated matrices per range. If parent relationships are present, staged batch metadata expands backwards into the existing per-node reservation before resolving ancestry. Exact identity quaternion (finite nonzero scalar, zero vector part) uses direct scale/translation. This preserves transactional error behavior, requires no runtime allocation and avoids redundant per-node metadata writes on common root-only scenes.
+
+Reproduce the CPU micro-benchmark:
+
+```sh
+taskset -c 1 build/modules/scene/veingine_scene_test --benchmark
+```
+
+100,000 changing ECS transforms, GCC Release -O3, 10 warmups and 51 timed samples, pinned one core: p50/p95 before → after (ms): identity roots 3.837/4.334 → 1.142/1.848; rotated roots 4.081/4.536 → 3.561/3.781; 1% parented 6.147/6.988 → 5.924/6.453. Requested scratch 11,048,624 → 11,048,632 bytes. Multi-batch transactional/cycle regression verifies no partial publication. These are transform timings, not full game frames or GPU FPS.
