@@ -11,6 +11,8 @@ struct JobStats {
     size_t caller_ranges;
     size_t worker_ranges;
 };
+// Policy-only prediction; no submission/locking. Pool configuration must remain live.
+bool job_would_parallel(const JobPool *pool, size_t count, uint64_t estimated_cost_per_item, JobMode mode);
 JobResult job_parallel_for(JobPool *pool, size_t count, uint64_t estimated_cost_per_item, JobMode mode,
                            JobRangeFn fn, void *context, JobStats *stats = nullptr);
 

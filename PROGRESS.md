@@ -311,3 +311,12 @@
 - Lazy workspace только для структурных операций, сброс touched IDs, маленькие сигнатуры merge, большие — линейный scan. Reserve + sparse page reserve: bulk insertion без увеличения tracked allocated bytes. Запросы не обходят граф. Node в ui_ecs автоматически требует ComputedNode/Parent.
 - Проверены: direct vs inherited default и существующие/явные значения, mixed bulk, удаление, stale query, graph cycle, max archetype/overflow failure, deep chain. Общий CTest 30/30, standalone ECS ASan/UBSan/LSan + -Werror 2/2. Dense query 50k p50/p95 0.027/0.027 ms; mixed 5k 0.058/0.061 ms; sparse dense 5k 0.002/0.002 ms (один CPU). После тестов 64°C.
 - README/AGENTS/ROADMAP: цель ECS-first для всего runtime. Required components — первый завершённый этап; scheduler и ECS-адаптеры остальных модулей пока не завершены.
+
+
+## 2026-12-22 — ECS scheduler
+
+- Отдельный CMake project `modules/schedule`, namespace veingine::schedule, только ecs/loop/jobs. Bounded storage; registration + стабильная топологическая сортировка same-phase dependencies; fixed/update/render, группы независимых систем по read/write, барьеры при конфликте, явной зависимости и exclusive owner-thread system.
+- ECS structural lock предотвращает spawn/add/remove/register/reserve/despawn параллельными callbacks; доступ к данным раздельных компонентов разрешён. Access declaration — контракт (не sandbox для указателей C++). Job auto использует существующие thresholds/grain; если serial выгоднее, вызывается напрямую, вложенные data-parallel jobs не блокируются искусственно. Callback failure останавливает следующие группы.
+- Существующий examples/loop_jobs использует schedule_callbacks в реальном main loop. 60 кадров/60 fixed ticks, 10k entities, 60 serial/60 parallel batches, 480 worker ranges, 440488 tracked ECS bytes без роста. Калибровка: light serial 0.006/0.008ms vs parallel 0.009/0.012ms (p50/p95), heavy 1.735/1.884ms vs 0.621/0.758ms; выбор serial/parallel соответственно.
+- CTest 31/31; standalone schedule -Werror + ASan/UBSan/LSan 1/1. Проверены конфликтующие/независимые системы, топологический порядок, структурный lock, phases, cycle/stop. После замеров 52°C. Документация docs/schedule.md.
+- Следующий этап: общий transform/scene, render ECS systems; затем audio/script/network интеграция.

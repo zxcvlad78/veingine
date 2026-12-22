@@ -7,6 +7,7 @@
 #include "veingine/jobs/policy.hpp"
 #include "veingine/loop/driver.hpp"
 #include "veingine/loop/clock.hpp"
+#include "veingine/schedule/schedule.hpp"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,6 +17,7 @@
 using namespace veingine::ecs;
 using namespace veingine::jobs;
 using namespace veingine::loop;
+using namespace veingine::schedule;
 struct Position {
     float x, y, z;
 };
@@ -35,6 +37,7 @@ struct Timing {
 struct Demo {
     EcsWorld *world{};
     JobPool pool{};
+    Schedule *schedule{};
     EcsComponent position{}, velocity{};
     uint32_t count{}, iterations{};
     JobMode light_mode = job_serial, heavy_mode = job_serial;
@@ -164,7 +167,8 @@ static bool dispatch(Demo &d, EcsBatch &batch, JobRangeFn fn, JobMode mode, floa
     d.worker_ranges += stats.worker_ranges;
     return true; // synchronous barrier: no ECS structural mutation while ranges execute
 }
-static bool fixed(void *opaque, const LoopTick *tick) {
+static bool fixed(EcsWorld *, const SystemFrame &frame, void *opaque) {
+    const auto *tick = frame.tick;
     auto &d = *static_cast<Demo *>(opaque);
     EcsQuery query{};
     const EcsComponent ids[]{d.position, d.velocity};
@@ -189,7 +193,8 @@ static bool fixed(void *opaque, const LoopTick *tick) {
     ++d.fixed_ticks;
     return true;
 }
-static bool update(void *opaque, const LoopFrame *frame) {
+static bool update(EcsWorld *, const SystemFrame &system_frame, void *opaque) {
+    const auto *frame = system_frame.frame;
     auto &d = *static_cast<Demo *>(opaque);
     if (frame->delta_ns == 0 && frame->raw_delta_ns != 0) {
         d.failed = true;
@@ -198,7 +203,8 @@ static bool update(void *opaque, const LoopFrame *frame) {
     ++d.updates;
     return true;
 }
-static bool render(void *opaque, const LoopFrame *frame) {
+static bool render(EcsWorld *, const SystemFrame &system_frame, void *opaque) {
+    const auto *frame = system_frame.frame;
     auto &d = *static_cast<Demo *>(opaque);
     if (!isfinite(frame->alpha) || frame->alpha < 0 || frame->alpha >= 1) {
         d.failed = true;
@@ -280,7 +286,16 @@ int main(int argc, char **argv) {
         print_timing("nonlinear compute", heavy_time);
         LoopState loop{};
         LoopConfig config{step_ns, step_ns * 4, 4, realtime ? step_ns : 0};
-        const LoopCallbacks callbacks{&d, fixed, update, render};
+        d.schedule = schedule_create(d.world, &d.pool, {3, 2, 0});
+        const Access access[]{{d.position, AccessMode::Write}, {d.velocity, AccessMode::Read}};
+        SystemId id{};
+        if (!d.schedule ||
+            schedule_add(d.schedule, {Phase::Fixed, fixed, &d, access, 2, true, count}, &id) != SCHEDULE_OK ||
+            schedule_add(d.schedule, {Phase::Update, update, &d, nullptr, 0, false, 0}, &id) != SCHEDULE_OK ||
+            schedule_add(d.schedule, {Phase::Render, render, &d, nullptr, 0, false, 0}, &id) != SCHEDULE_OK ||
+            schedule_compile(d.schedule) != SCHEDULE_OK)
+            break;
+        const LoopCallbacks callbacks = schedule_callbacks(d.schedule);
         uint64_t tick = 1000;
         if (realtime && !loop_monotonic_now(nullptr, &tick))
             break;
@@ -324,6 +339,7 @@ int main(int argc, char **argv) {
                bytes);
         ok = true;
     } while (false);
+    schedule_destroy(d.schedule);
     if (d.pool.state)
         job_pool_close(&d.pool);
     ecs_destroy(d.world);

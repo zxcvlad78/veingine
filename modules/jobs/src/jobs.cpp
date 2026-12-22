@@ -185,6 +185,10 @@ static size_t parallel_ranges(const JobConfig &config, size_t count, uint64_t co
     return ranges > 1 ? ranges : 1;
 }
 
+bool job_would_parallel(const JobPool *pool, size_t count, uint64_t cost, JobMode mode) {
+    return pool && pool->state && count && mode <= job_parallel &&
+           parallel_ranges(pool->state->config, count, cost, mode) > 1;
+}
 JobResult job_parallel_for(JobPool *pool, size_t count, uint64_t cost, JobMode mode, JobRangeFn fn,
                            void *context, JobStats *stats) {
     if (stats)

@@ -70,7 +70,7 @@
 ## ECS-first runtime (уточнение владельца)
 
 - [x] Required components: транзитивный граф, archetype/sparse, default bytes, существующее/явное значение важнее, цикл/дубликат/поздняя регистрация отклоняются. Атомарная вставка, bulk, reserve; Node UI использует зависимости.
-- [ ] Система расписаний ECS: fixed/update/render, зависимости, безопасные группы независимых систем, job pool только при выгоде; структурные изменения owner thread, тесты порядка и конфликтов.
+- [x] Система расписаний ECS: fixed/update/render, зависимости, безопасные группы независимых систем, job pool только при выгоде; структурные изменения owner thread, тесты порядка и конфликтов.
 - [ ] ECS scene/transform, 2D и 3D render components и extraction/systems поверх существующих backend API; камеры, visibility, материалы, batching без дублирующего списка игровых объектов.
 - [ ] ECS audio sources/listeners, script components и network replication; жизненный цикл по entity handles. Сетевой транспорт, RPC и Lua VM остаются низкоуровневыми ресурсами, не отдельными scene worlds.
 - [ ] Интеграционный пример полного ECS runtime (движение → render/audio/script/network/UI), тесты удаления/смены компонентов, профилирование и проверка отсутствия дублирующих entity stores.

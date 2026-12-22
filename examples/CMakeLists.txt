@@ -19,7 +19,7 @@ if(TARGET veingine::ecs)
     add_subdirectory(ecs)
 endif()
 
-if(TARGET veingine::loop AND TARGET veingine::jobs AND TARGET veingine::ecs)
+if(TARGET veingine::schedule)
     add_subdirectory(loop_jobs)
 endif()
 if(TARGET veingine::ui_gl AND TARGET veingine::platform)

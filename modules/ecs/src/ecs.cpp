@@ -59,6 +59,7 @@ struct EcsWorld {
     Requirement *require_queue;
     uint32_t *require_marks;
     uint32_t require_capacity, require_count;
+    bool structure_locked;
 };
 
 static bool multiply(size_t a, size_t b, size_t *out) {
@@ -169,7 +170,17 @@ static uint32_t sparse_index(const Pool &p, uint32_t id) {
     return page ? page[id % page_rows] : 0;
 }
 static uint32_t &index_ref(Pool &p, uint32_t id) { return p.pages[id / page_rows][id % page_rows]; }
-static bool mutable_world(const EcsWorld *w) { return w->version != UINT64_MAX; }
+static bool mutable_world(const EcsWorld *w) { return !w->structure_locked && w->version != UINT64_MAX; }
+bool ecs_lock_structure(EcsWorld *w) {
+    if (!w || w->structure_locked)
+        return false;
+    w->structure_locked = true;
+    return true;
+}
+void ecs_unlock_structure(EcsWorld *w) {
+    if (w)
+        w->structure_locked = false;
+}
 
 EcsWorld *ecs_create(EcsConfig config) {
     if (!config.max_entities || !config.max_components || !config.max_archetypes)

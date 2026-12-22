@@ -17,5 +17,11 @@ struct EcsStats {
 EcsWorld *ecs_create(EcsConfig config);
 void ecs_destroy(EcsWorld *world);
 EcsStats ecs_stats(const EcsWorld *world);
+// Owner-thread barrier around concurrent nonstructural component access.
+// All structural mutation APIs reject the operation while locked. The owner
+// must join workers before unlocking. Disjoint component access is the caller's
+// responsibility. Never destroy the world while a lock is held.
+bool ecs_lock_structure(EcsWorld *world);
+void ecs_unlock_structure(EcsWorld *world);
 
 } // namespace veingine::ecs
