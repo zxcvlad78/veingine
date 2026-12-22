@@ -212,7 +212,7 @@ void free_combatant(Combatant &c) {
     release(c.statuses);
     c = {};
 }
-bool learn_skill(Combatant &c, const CombatRules &r, size_t i) {
+bool can_learn_skill(const Combatant &c, const CombatRules &r, size_t i) {
     if (c.health <= 0 || i >= r.skills.size || c.skills.data[i].learned || c.points < r.skills.data[i].points)
         return false;
     int count = 0;
@@ -223,6 +223,11 @@ bool learn_skill(Combatant &c, const CombatRules &r, size_t i) {
     for (size_t p : r.skills.data[i].prerequisites)
         if (!c.skills.data[p].learned)
             return false;
+    return true;
+}
+bool learn_skill(Combatant &c, const CombatRules &r, size_t i) {
+    if (!can_learn_skill(c, r, i))
+        return false;
     c.points -= r.skills.data[i].points;
     c.skills.data[i].learned = true;
     return true;

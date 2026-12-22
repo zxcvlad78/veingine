@@ -1,3 +1,4 @@
+#include "hud.hpp"
 #include "mods.hpp"
 #include "platform.hpp"
 #include "renderer.hpp"
@@ -15,10 +16,13 @@ struct App {
     Simulation world;
     Platform platform;
     Renderer *renderer{};
+    Hud *hud{};
     Array<uint32_t> selected;
     Array<double> timings;
 };
 static void cleanup(App &app) {
+    destroy_hud(app.hud);
+    app.hud = nullptr;
     destroy_renderer(app.renderer);
     app.renderer = nullptr;
     if (app.platform.window)
@@ -60,30 +64,6 @@ static int compare_double(const void *a, const void *b) {
     double x = *static_cast<const double *>(a), y = *static_cast<const double *>(b);
     return (x > y) - (x < y);
 }
-static void title(SDL_Window *window, const Simulation &world, const Array<uint32_t> &selected,
-                  char *previous, size_t capacity, size_t slot_count) {
-    if (!selected.size)
-        return;
-    const Unit *u = find_unit(world, selected.data[0]);
-    if (!u)
-        return;
-    const auto &c = u->combat;
-    char text[1024];
-    int n = snprintf(text, sizeof(text), "RTS | HP %d | Mana %d | Points %d | ", c.health, c.mana, c.points);
-    if (n < 0 || static_cast<size_t>(n) >= sizeof(text))
-        return;
-    for (size_t i = 0; i < c.skills.size && i < slot_count; ++i) {
-        int count = snprintf(text + n, sizeof(text) - n, "%zu:%s%s ", i + 1,
-                             sim_rules(world).skills.data[i].id, c.skills.data[i].learned ? "*" : "");
-        if (count < 0 || static_cast<size_t>(count) >= sizeof(text) - n)
-            break;
-        n += count;
-    }
-    if (!same(text, previous)) {
-        SDL_SetWindowTitle(window, text);
-        copy_string(previous, capacity, text);
-    }
-}
 static void load_content(App &a, const char *root, const ClientConfig &cfg,
                          const Array<const char *> &scripts) {
     char path[4096];
@@ -121,6 +101,8 @@ static int run(App &app, const char *root, bool smoke, const char *capture, int 
     auto &timings = app.timings;
     app.platform = create_platform(cfg, smoke || benchmark > 0);
     app.renderer = create_renderer(root, cfg.map, sim_grid(world), cfg.visual);
+    app.hud = create_hud(root);
+    HudState hud_state{};
     const auto &grid = sim_grid(world);
     const auto &units = sim_units(world);
     const auto &rules = sim_rules(world);
@@ -143,14 +125,14 @@ static int run(App &app, const char *root, bool smoke, const char *capture, int 
         if (skill_bindings[i] == SDL_SCANCODE_UNKNOWN)
             fail("unknown skill key");
     }
-    char previous_title[1024]{};
+
     bool running = true, drag = false;
     vec2 start{}, mouse{};
     SDL_GetMouseState(&mouse.x, &mouse.y);
     float accumulator = 0;
     const float step = world.scenario.tick_ms / 1000.0f;
     Uint64 last = SDL_GetTicksNS();
-    int frames = 0, w = 1, h = 1;
+    int frames = 0, w = 1, h = 1, total_height = 1;
     reserve(timings, static_cast<size_t>(benchmark));
     if (smoke && !units.size)
         fail("smoke requires at least one unit");
@@ -163,7 +145,7 @@ static int run(App &app, const char *root, bool smoke, const char *capture, int 
     if (smoke && smoke_skill >= cfg.skill_count)
         fail("smoke skill has no binding");
     uint32_t smoke_enemy = 0;
-    bool smoke_cast = false;
+    bool smoke_cast = false, smoke_learn = false;
     while (running) {
         const Uint64 now = SDL_GetTicksNS();
         const float elapsed = smoke ? step
@@ -171,18 +153,67 @@ static int run(App &app, const char *root, bool smoke, const char *capture, int 
                                   ? 1.0f / cfg.fps
                                   : min_value(cfg.max_frame_delta, static_cast<float>(now - last) * 1e-9f);
         last = now;
-        SDL_GetWindowSize(app.platform.window, &w, &h);
+        SDL_GetWindowSize(app.platform.window, &w, &total_height);
         w = max_value(w, 1);
-        h = max_value(h, 1);
+        total_height = max_value(total_height, 1);
+        const auto layout = hud_layout(*app.hud, w, total_height);
+        h = layout.world_height;
         auto view = camera_matrix(camera, w, h);
         if (smoke && frames == 0) {
+            HudState trial{};
+            const size_t page_count = static_cast<size_t>(layout.columns * layout.rows);
+            hud_page(trial, layout, page_count * 3, 1);
+            const auto card_hit = hud_hit(*app.hud, layout, trial, page_count * 3,
+                                          hud_skill_center(layout, page_count, trial.page));
+            if (card_hit.kind != HudHitKind::skill || card_hit.skill != page_count)
+                fail("HUD paging or hit test failed");
+            const auto prev_hit =
+                hud_hit(*app.hud, layout, trial, page_count * 3,
+                        {layout.prev.x + layout.prev.w * .5f, layout.prev.y + layout.prev.h * .5f});
+            if (prev_hit.kind != HudHitKind::previous)
+                fail("HUD page button failed");
+            if (rules.skills.size > page_count) {
+                vec2 button{layout.next.x + layout.next.w * .5f, layout.next.y + layout.next.h * .5f};
+                push_mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, cfg.select_button, button);
+                push_mouse(SDL_EVENT_MOUSE_BUTTON_UP, cfg.select_button, button);
+            }
+            // Drive the minimap through the same actual pointer events used in normal play.
+            vec2 map_point{layout.map.x + layout.map.w * .25f, layout.map.y + layout.map.h * .25f};
+            push_mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, cfg.select_button, map_point);
+            push_mouse(SDL_EVENT_MOUSE_BUTTON_UP, cfg.select_button, map_point);
+        }
+        if (smoke && frames == 1) {
+            if (rules.skills.size > static_cast<size_t>(layout.columns * layout.rows)) {
+                if (hud_state.page != 1)
+                    fail("HUD live page advance failed");
+                vec2 button{layout.prev.x + layout.prev.w * .5f, layout.prev.y + layout.prev.h * .5f};
+                push_mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, cfg.select_button, button);
+                push_mouse(SDL_EVENT_MOUSE_BUTTON_UP, cfg.select_button, button);
+            }
+            if (fabsf(camera.center.x - grid.width * .25f) > .02f ||
+                fabsf(camera.center.z - grid.height * .25f) > .02f)
+                fail("HUD minimap camera failed");
+            vec2 map_point{layout.map.x + layout.map.w * .5f, layout.map.y + layout.map.h * .5f};
+            push_mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, cfg.select_button, map_point);
+            push_mouse(SDL_EVENT_MOUSE_BUTTON_UP, cfg.select_button, map_point);
+        }
+        if (smoke && frames == 2) {
+            if (hud_state.page != 0)
+                fail("HUD live page rewind failed");
             auto click = project(position(terrain, *smoke_unit, 0) + vec3{0, cfg.pick_height, 0}, view, w, h);
             auto target = project(ground(terrain, destination.x + .5f, destination.z + .5f), view, w, h);
             push_mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, cfg.select_button, click);
             push_mouse(SDL_EVENT_MOUSE_BUTTON_UP, cfg.select_button, click);
             push_mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, cfg.order_button, target);
         }
-        if (smoke && !smoke_cast && smoke_unit->cell == destination) {
+        if (smoke && !smoke_learn && smoke_unit->cell == destination) {
+            hud_state.page = smoke_skill / static_cast<size_t>(layout.columns * layout.rows);
+            auto center = hud_skill_center(layout, smoke_skill, hud_state.page);
+            push_mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, cfg.select_button, center);
+            push_mouse(SDL_EVENT_MOUSE_BUTTON_UP, cfg.select_button, center);
+            smoke_learn = true;
+        } else if (smoke && smoke_learn && !smoke_cast &&
+                   smoke_unit->combat.skills.data[smoke_skill].learned) {
             const Unit *enemy = nullptr;
             for (const auto &u : units)
                 if (u.owner != cfg.player && sim_alive(world, u) &&
@@ -195,21 +226,11 @@ static int run(App &app, const char *root, bool smoke, const char *capture, int 
                 fail("smoke requires enemy within skill range");
             smoke_enemy = enemy->id;
             auto target = project(ground(terrain, enemy->cell.x + .5f, enemy->cell.z + .5f), view, w, h);
-            SDL_Event motion{};
-            motion.type = SDL_EVENT_MOUSE_MOTION;
-            motion.motion.x = target.x;
-            motion.motion.y = target.y;
-            if (!SDL_PushEvent(&motion))
-                fail("%s", SDL_GetError());
-            SDL_Event key{};
-            key.type = SDL_EVENT_KEY_DOWN;
-            key.key.scancode = skill_bindings[smoke_skill];
-            key.key.mod = learn_modifier;
-            if (!SDL_PushEvent(&key))
-                fail("%s", SDL_GetError());
-            key.key.mod = SDL_KMOD_NONE;
-            if (!SDL_PushEvent(&key))
-                fail("%s", SDL_GetError());
+            auto center = hud_skill_center(layout, smoke_skill, hud_state.page);
+            push_mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, cfg.select_button, center);
+            push_mouse(SDL_EVENT_MOUSE_BUTTON_UP, cfg.select_button, center);
+            push_mouse(SDL_EVENT_MOUSE_BUTTON_DOWN, cfg.select_button, target);
+            push_mouse(SDL_EVENT_MOUSE_BUTTON_UP, cfg.select_button, target);
             smoke_cast = true;
         }
         SDL_Event e;
@@ -227,12 +248,60 @@ static int run(App &app, const char *root, bool smoke, const char *capture, int 
                         break;
                     }
             }
-            if (e.type == SDL_EVENT_MOUSE_WHEEL)
-                camera.zoom = clamp_value(camera.zoom - e.wheel.y * cfg.camera.zoom_step, cfg.camera.min_zoom,
-                                          cfg.camera.max_zoom);
+            if (e.type == SDL_EVENT_MOUSE_WHEEL) {
+                const auto hit = hud_hit(*app.hud, layout, hud_state, rules.skills.size, mouse);
+                if (hit.kind == HudHitKind::outside)
+                    camera.zoom = clamp_value(camera.zoom - e.wheel.y * cfg.camera.zoom_step,
+                                              cfg.camera.min_zoom, cfg.camera.max_zoom);
+                else
+                    hud_page(hud_state, layout, rules.skills.size, e.wheel.y < 0 ? 1 : -1);
+            }
             if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == cfg.select_button) {
+                mouse = {e.button.x, e.button.y};
+                const auto hit = hud_hit(*app.hud, layout, hud_state, rules.skills.size, mouse);
+                if (hit.kind != HudHitKind::outside) {
+                    drag = false;
+                    switch (hit.kind) {
+                    case HudHitKind::map:
+                        camera.center.x = hit.map_point.x * grid.width;
+                        camera.center.z = hit.map_point.y * grid.height;
+                        break;
+                    case HudHitKind::previous:
+                        hud_page(hud_state, layout, rules.skills.size, -1);
+                        break;
+                    case HudHitKind::next:
+                        hud_page(hud_state, layout, rules.skills.size, 1);
+                        break;
+                    case HudHitKind::skill:
+                        if (selected.size) {
+                            const auto *u = find_unit(world, selected.data[0]);
+                            if (u && sim_alive(world, *u) && u->owner == cfg.player) {
+                                if (!u->combat.skills.data[hit.skill].learned)
+                                    sim_learn(world, cfg.player, u->id, hit.skill);
+                                else if (can_cast(u->combat, rules, hit.skill, world.tick)) {
+                                    if (rules.skills.data[hit.skill].target == Target::self)
+                                        sim_cast(world, cfg.player, u->id, hit.skill, u->cell);
+                                    else
+                                        hud_state.armed = hit.skill;
+                                }
+                            }
+                        }
+                        break;
+                    default:
+                        break;
+                    }
+                    continue;
+                }
+                if (hud_state.armed != SIZE_MAX) {
+                    if (selected.size)
+                        sim_cast(world, cfg.player, selected.data[0], hud_state.armed,
+                                 pick(terrain, mouse.x, mouse.y, view, w, h));
+                    hud_state.armed = SIZE_MAX;
+                    drag = false;
+                    continue;
+                }
                 drag = true;
-                start = mouse = {e.button.x, e.button.y};
+                start = mouse;
             }
             if (e.type == SDL_EVENT_MOUSE_MOTION)
                 mouse = {e.motion.x, e.motion.y};
@@ -241,6 +310,7 @@ static int run(App &app, const char *root, bool smoke, const char *capture, int 
                 drag = false;
                 if (!(SDL_GetModState() & select_modifier))
                     clear(selected);
+                hud_state.armed = SIZE_MAX;
                 const bool click = glm::length(mouse - start) < cfg.drag_threshold;
                 float closest = cfg.click_radius;
                 uint32_t candidate = 0;
@@ -263,9 +333,17 @@ static int run(App &app, const char *root, bool smoke, const char *capture, int 
                 if (candidate && !contains(selected, candidate))
                     push(selected, candidate);
             }
-            if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == cfg.order_button)
-                sim_move(world, cfg.player, selected.data, selected.size,
-                         pick(terrain, e.button.x, e.button.y, view, w, h));
+            if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == cfg.order_button) {
+                if (hud_state.armed != SIZE_MAX) {
+                    hud_state.armed = SIZE_MAX;
+                    continue;
+                }
+                const auto hit =
+                    hud_hit(*app.hud, layout, hud_state, rules.skills.size, {e.button.x, e.button.y});
+                if (hit.kind == HudHitKind::outside)
+                    sim_move(world, cfg.player, selected.data, selected.size,
+                             pick(terrain, e.button.x, e.button.y, view, w, h));
+            }
         }
         const bool *keys = SDL_GetKeyboardState(nullptr);
         float pan = camera.zoom * elapsed * cfg.camera.pan_speed;
@@ -286,12 +364,15 @@ static int run(App &app, const char *root, bool smoke, const char *capture, int 
             sim_step(world);
             accumulator -= step;
         }
-        title(app.platform.window, world, selected, previous_title, sizeof(previous_title), cfg.skill_count);
+
         int pw = 1, ph = 1;
         SDL_GetWindowSizeInPixels(app.platform.window, &pw, &ph);
         auto render_start = SDL_GetTicksNS();
-        render(*app.renderer, world, camera, {w, h, pw, ph}, selected, {drag, start, mouse},
-               accumulator / step, anim_time);
+        const int world_ph = max_value(1, ph * h / total_height);
+        render(*app.renderer, world, camera, {w, h, pw, world_ph, ph - world_ph}, selected,
+               {drag, start, mouse}, accumulator / step, anim_time);
+        render_hud(*app.hud, layout, hud_state, world, camera, selected, cfg.player, mouse, w, total_height,
+                   pw, ph);
         if (benchmark > 0) {
             finish_render();
             if (frames >= cfg.benchmark_warmup)
@@ -314,7 +395,7 @@ static int run(App &app, const char *root, bool smoke, const char *capture, int 
                 fail("input movement smoke failed");
             finish_render();
             unsigned char sample[4]{};
-            sample_pixel(pw / 2, ph / 2, sample);
+            sample_pixel(pw / 2, ph - world_ph + world_ph / 2, sample);
             if (sample[1] < 40)
                 fail("graphics smoke failed");
             if (capture) {
@@ -327,9 +408,9 @@ static int run(App &app, const char *root, bool smoke, const char *capture, int 
                 }
                 release(pixels);
             }
-            printf(
-                "Mouse selection, move, learn and cast passed in %d frames; GPU: %s; sample RGB: %d,%d,%d\n",
-                frames + 1, gpu_name(), sample[0], sample[1], sample[2]);
+            printf("Mouse selection, move, HUD learn and cast passed in %d frames; GPU: %s; sample RGB: "
+                   "%d,%d,%d\n",
+                   frames + 1, gpu_name(), sample[0], sample[1], sample[2]);
             running = false;
         }
         SDL_GL_SwapWindow(app.platform.window);

@@ -2,7 +2,7 @@
 #include "view.hpp"
 namespace rts::client {
 struct Viewport {
-    int width, height, pixel_width, pixel_height;
+    int width, height, pixel_width, pixel_height, pixel_offset_y{};
 };
 struct SelectionBox {
     bool visible;

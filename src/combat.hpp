@@ -57,6 +57,7 @@ CombatRules clone_rules(const CombatRules &);
 CombatRules read_combat_rules(FILE *);
 Combatant make_combatant(const CombatRules &);
 void free_combatant(Combatant &);
+bool can_learn_skill(const Combatant &, const CombatRules &, size_t);
 bool learn_skill(Combatant &, const CombatRules &, size_t);
 bool can_cast(const Combatant &, const CombatRules &, size_t, uint64_t);
 void spend_cast(Combatant &, const Skill &, size_t, uint64_t);

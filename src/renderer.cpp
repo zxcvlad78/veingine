@@ -1,4 +1,5 @@
 #include "renderer.hpp"
+#include "gl_program.hpp"
 #include <GL/glew.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
@@ -49,91 +50,28 @@ static void path_join(char *out, size_t cap, const char *root, const char *dir, 
     if (n < 0 || static_cast<size_t>(n) >= cap)
         fail("asset path too long");
 }
-static GLuint compile_shader(GLenum type, const char *path) {
-    FILE *f = open_file(path, "rb");
-    Array<char> source{};
-    GLuint shader{};
-    try {
-        if (fseek(f, 0, SEEK_END))
-            fail("cannot seek shader");
-        long n = ftell(f);
-        if (n < 0 || n > 1024 * 1024 || fseek(f, 0, SEEK_SET))
-            fail("invalid shader");
-        resize(source, static_cast<size_t>(n) + 1);
-        if (fread(source.data, 1, n, f) != static_cast<size_t>(n))
-            fail("cannot read shader");
-        source.data[n] = 0;
-        fclose(f);
-        f = nullptr;
-        shader = glCreateShader(type);
-        const char *text = source.data;
-        glShaderSource(shader, 1, &text, nullptr);
-        glCompileShader(shader);
-        GLint ok = 0;
-        glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
-        if (!ok) {
-            char log[2048]{};
-            glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
-            fail("%s", log);
-        }
-    } catch (...) {
-        if (f)
-            fclose(f);
-        release(source);
-        if (shader)
-            glDeleteShader(shader);
-        throw;
-    }
-    release(source);
-    return shader;
-}
 struct Program {
     GLuint id{};
     GLint projection{}, model{}, mix{}, lit{}, light{}, shadow_pass{}, shadow_map{}, eye{};
 };
 static Program make_program(const char *root, const VisualSettings &settings) {
-    char path[4096];
-    GLuint vs = 0, fs = 0;
+    char vert[4096], frag[4096];
+    int n = snprintf(vert, sizeof(vert), "%s/%s", root, settings.vertex_shader);
+    if (n < 0 || static_cast<size_t>(n) >= sizeof(vert))
+        fail("shader path too long");
+    n = snprintf(frag, sizeof(frag), "%s/%s", root, settings.fragment_shader);
+    if (n < 0 || static_cast<size_t>(n) >= sizeof(frag))
+        fail("shader path too long");
     Program p{};
-    try {
-        int n = snprintf(path, sizeof(path), "%s/%s", root, settings.vertex_shader);
-        if (n < 0 || static_cast<size_t>(n) >= sizeof(path))
-            fail("shader path too long");
-        vs = compile_shader(GL_VERTEX_SHADER, path);
-        n = snprintf(path, sizeof(path), "%s/%s", root, settings.fragment_shader);
-        if (n < 0 || static_cast<size_t>(n) >= sizeof(path))
-            fail("shader path too long");
-        fs = compile_shader(GL_FRAGMENT_SHADER, path);
-        p.id = glCreateProgram();
-        glAttachShader(p.id, vs);
-        glAttachShader(p.id, fs);
-        glLinkProgram(p.id);
-        GLint ok = 0;
-        glGetProgramiv(p.id, GL_LINK_STATUS, &ok);
-        if (!ok) {
-            char log[2048]{};
-            glGetProgramInfoLog(p.id, sizeof(log), nullptr, log);
-            fail("%s", log);
-        }
-        p.projection = glGetUniformLocation(p.id, "view_projection");
-        p.model = glGetUniformLocation(p.id, "model");
-        p.mix = glGetUniformLocation(p.id, "frame_mix");
-        p.lit = glGetUniformLocation(p.id, "lit");
-        p.light = glGetUniformLocation(p.id, "light_view_projection");
-        p.shadow_pass = glGetUniformLocation(p.id, "shadow_pass");
-        p.shadow_map = glGetUniformLocation(p.id, "shadow_map");
-        p.eye = glGetUniformLocation(p.id, "eye");
-    } catch (...) {
-        if (vs)
-            glDeleteShader(vs);
-        if (fs)
-            glDeleteShader(fs);
-        if (p.id)
-            glDeleteProgram(p.id);
-        throw;
-    }
-    glDeleteShader(vs);
-    glDeleteShader(fs);
+    p.id = link_program(vert, frag);
+    p.projection = glGetUniformLocation(p.id, "view_projection");
+    p.model = glGetUniformLocation(p.id, "model");
+    p.mix = glGetUniformLocation(p.id, "frame_mix");
+    p.lit = glGetUniformLocation(p.id, "lit");
+    p.light = glGetUniformLocation(p.id, "light_view_projection");
+    p.shadow_pass = glGetUniformLocation(p.id, "shadow_pass");
+    p.shadow_map = glGetUniformLocation(p.id, "shadow_map");
+    p.eye = glGetUniformLocation(p.id, "eye");
     return p;
 }
 static void object(const Program &p, const mat4 &transform, float blend, int lit) {
@@ -562,7 +500,7 @@ static void bar(Vertices &v, const VisualSettings &s, vec3 p, float y, float fra
 static vec3 ndc(vec2 p, int w, int h) { return {2 * p.x / w - 1, 1 - 2 * p.y / h, 0}; }
 void render(Renderer &r, const Simulation &world, const Camera &camera, Viewport vp,
             const Array<uint32_t> &selection, SelectionBox box, float alpha, float time) {
-    const auto [w, h, pw, ph] = vp;
+    const auto [w, h, pw, ph, offset_y] = vp;
     const auto view = camera_matrix(camera, w, h);
     glEnable(GL_DEPTH_TEST);
     clear(r.unit_draws);
@@ -604,7 +542,7 @@ void render(Renderer &r, const Simulation &world, const Camera &camera, Viewport
     draw_world(r);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glBindTexture(GL_TEXTURE_2D, r.shadows.texture);
-    glViewport(0, 0, pw, ph);
+    glViewport(0, offset_y, pw, ph);
     glClearColor(r.visual.fog_color.r, r.visual.fog_color.g, r.visual.fog_color.b, 1);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     use(r.program, view);
