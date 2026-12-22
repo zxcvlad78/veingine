@@ -1,5 +1,6 @@
 #include "veingine/renderer3d/asset.hpp"
 #include "veingine/assets/mesh.hpp"
+#include "veingine/assets/skinned_mesh.hpp"
 #include <string.h>
 
 namespace veingine::renderer3d {
@@ -13,9 +14,17 @@ assets::AssetError decode(const assets::AssetInput &in, assets::AssetArena *aren
         *out = data;
     return status;
 }
+assets::AssetError decode_skinned(const assets::AssetInput &in, assets::AssetArena *arena, void *,
+                                  void **out) {
+    assets::SkinnedMeshData *data{};
+    const auto status = assets::skinned_mesh_decode_native(in, arena, &data);
+    if (status.status == assets::ASSET_OK)
+        *out = data;
+    return status;
+}
 assets::AssetError decode_file(const assets::AssetInput &in, assets::AssetArena *arena, void *, void **out) {
-    assets::MeshData *data{};
-    const auto status = assets::mesh_decode_file(in, arena, &data);
+    assets::MeshGeometryData *data{};
+    const auto status = assets::mesh_decode_geometry_file(in, arena, &data);
     if (status.status == assets::ASSET_OK)
         *out = data;
     return status;
@@ -46,6 +55,35 @@ assets::AssetError finalize(const void *data, assets::AssetArena *arena, void *o
     }
     return {ok ? assets::ASSET_OK : assets::ASSET_FINALIZE, 0};
 }
+assets::AssetError finalize_skinned(const void *data, assets::AssetArena *arena, void *opaque, void **out) {
+    if (!data || !opaque)
+        return {assets::ASSET_FINALIZE, 0};
+    const auto &d = *static_cast<const assets::SkinnedMeshData *>(data);
+    const auto usage = static_cast<MeshAssetSettings *>(opaque)->usage;
+    if (usage != graphics::BufferUsage::immutable && usage != graphics::BufferUsage::stream)
+        return {assets::ASSET_FINALIZE, 0};
+    auto *m = static_cast<Mesh3D *>(assets::asset_allocate(arena, sizeof(Mesh3D), alignof(Mesh3D)));
+    if (!m)
+        return {assets::asset_allocation_status(arena), 0};
+    *m = {};
+    *out = m;
+    graphics::RenderError error{};
+    if (!mesh_create(m, &error) ||
+        !mesh_upload_skinned(m, d.vertices, d.count, d.indices, d.index_count, d.joint_count, usage, &error))
+        return {assets::ASSET_FINALIZE, 0};
+    // Bind-pose bounds cannot cull arbitrary animated skin; require an explicit
+    // conservative MeshRenderer override until animation bounds are authored.
+    return {assets::ASSET_OK, 0};
+}
+assets::AssetError finalize_file(const void *data, assets::AssetArena *arena, void *opaque, void **out) {
+    if (!data)
+        return {assets::ASSET_FINALIZE, 0};
+    const auto &d = *static_cast<const assets::MeshGeometryData *>(data);
+    if (bool(d.rigid) == bool(d.skinned))
+        return {assets::ASSET_FINALIZE, 0};
+    return d.skinned ? finalize_skinned(d.skinned, arena, opaque, out)
+                     : finalize(d.rigid, arena, opaque, out);
+}
 void destroy(void *p, void *) { mesh_destroy(static_cast<Mesh3D *>(p)); }
 } // namespace
 const void *mesh_asset_type_tag() {
@@ -55,7 +93,10 @@ const void *mesh_asset_type_tag() {
 assets::AssetLoader mesh_asset_loader(MeshAssetSettings *settings) {
     return {decode, finalize, destroy, settings, mesh_asset_type_tag()};
 }
+assets::AssetLoader skinned_mesh_asset_loader(MeshAssetSettings *settings) {
+    return {decode_skinned, finalize_skinned, destroy, settings, mesh_asset_type_tag()};
+}
 assets::AssetLoader mesh_file_asset_loader(MeshAssetSettings *settings) {
-    return {decode_file, finalize, destroy, settings, mesh_asset_type_tag()};
+    return {decode_file, finalize_file, destroy, settings, mesh_asset_type_tag()};
 }
 } // namespace veingine::renderer3d

@@ -26,6 +26,12 @@ layout(location=3) in vec3 next_position;
 layout(location=4) in vec3 next_normal;
 layout(location=5) in mat4 instance_transform;
 layout(location=9) in vec2 uv_in;
+layout(location=10) in uvec4 joints;
+layout(location=11) in vec4 weights;
+layout(location=12) in uvec2 skin_offsets;
+layout(location=13) in float skin_mix;
+uniform samplerBuffer skin_palette;
+uniform bool skin_enabled;
 uniform mat4 view_projection,model,light_matrix;
 uniform float frame_mix;
 uniform bool instanced;
@@ -34,9 +40,25 @@ out vec2 uv;
 out vec4 light_clip;
 void main(){
     mat4 transform=instanced?instance_transform:model;
-    vec4 world=transform*vec4(mix(position,next_position,frame_mix),1.0);
+    vec3 local_position=mix(position,next_position,frame_mix);
+    vec3 local_normal=mix(normal,next_normal,frame_mix);
+    if(skin_enabled){
+        vec4 rows[3]=vec4[3](vec4(0),vec4(0),vec4(0));
+        for(int j=0;j<4;++j){
+            if(weights[j]==0.0) continue;
+            uint first=skin_offsets.x+joints[j]*3u;
+            uint second=skin_offsets.y+joints[j]*3u;
+            for(uint r=0u;r<3u;++r)
+                rows[r]+=weights[j]*mix(texelFetch(skin_palette,int(first+r)),
+                                       texelFetch(skin_palette,int(second+r)),skin_mix);
+        }
+        local_position=vec3(dot(rows[0],vec4(position,1)),dot(rows[1],vec4(position,1)),
+                            dot(rows[2],vec4(position,1)));
+        local_normal=transpose(mat3(rows[0].xyz,rows[1].xyz,rows[2].xyz))*normal;
+    }
+    vec4 world=transform*vec4(local_position,1.0);
     gl_Position=view_projection*world;
-    n=transpose(inverse(mat3(transform)))*mix(normal,next_normal,frame_mix);
+    n=transpose(inverse(mat3(transform)))*local_normal;
     tint_vertex=color; uv=uv_in; world_position=world.xyz; light_clip=light_matrix*world;
 })";
     const char *fs = R"(#version 330 core
@@ -323,6 +345,8 @@ void main(){
     p.layer_control = glGetUniformLocation(p.id, "layer_control");
     p.control_bounds = glGetUniformLocation(p.id, "control_bounds");
     p.control_strength = glGetUniformLocation(p.id, "control_strength");
+    p.skin_enabled = glGetUniformLocation(p.id, "skin_enabled");
+    p.skin_palette = glGetUniformLocation(p.id, "skin_palette");
     const bool uniforms_ok = gl_ok(error, "lit program uniforms");
     if (!uniforms_ok || p.view < 0 || p.model < 0 || p.frame_mix < 0 || p.instanced < 0 || p.texture < 0 ||
         p.textured < 0 || p.tint < 0 || p.light_direction < 0 || p.light_color < 0 || p.ambient < 0 ||
@@ -334,7 +358,8 @@ void main(){
         p.shadow_pcf_radius < 0 || p.layer_enabled < 0 || p.layer_mode < 0 || p.layer_height < 0 ||
         p.layer_slope < 0 || p.layer_settings < 0 || p.layer_macro < 0 || p.layer_albedo < 0 ||
         p.layer_orm < 0 || p.layer_normal < 0 || p.alpha_cutoff < 0 || p.double_sided < 0 ||
-        p.layer_control < 0 || p.control_bounds < 0 || p.control_strength < 0) {
+        p.layer_control < 0 || p.control_bounds < 0 || p.control_strength < 0 || p.skin_enabled < 0 ||
+        p.skin_palette < 0) {
         if (uniforms_ok)
             render_fail(error, "lit shader missing uniforms");
         lit_program_destroy(&p);
@@ -584,13 +609,18 @@ bool pbr_layer_textures_valid(const Material3D &m) {
 bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &material,
               const DirectionalLightParams &light, const DirectionalShadow *shadow, const float view[16],
               const float model[16], float frame_mix, bool instanced, RenderError *e,
-              const float camera_position[3]) {
+              const float camera_position[3], const SkinPalette *palette) {
     if (!p.id || !mesh.vao || !mesh.layout_valid ||
         (material.albedo && (!material.albedo->id || !mesh.textured)) || !finite_array(view, 16) ||
         !finite_array(model, 16) || !finite_array(material.tint, 4) || !finite_array(light.direction, 3) ||
         !finite_array(light.color, 3) || !finite_array(light.ambient, 3) || !isfinite(frame_mix) ||
         frame_mix < 0 || frame_mix > 1)
         return render_fail(e, "invalid lit draw");
+    if (bool(mesh.joint_count) != bool(palette) ||
+        (palette && (!instanced || !mesh.instance_skin_layout || !mesh.instance_layout_valid ||
+                     mesh.instance_count <= 0 || !palette->texture || !palette->buffer ||
+                     palette->joint_count != mesh.joint_count)))
+        return render_fail(e, "invalid skin palette or instance layout");
     if (!pbr_layer_textures_valid(material) ||
         (material.layer_blend.enabled && !material.layer_blend.world_uv && !mesh.textured))
         return render_fail(e, "invalid layered PBR textures");
@@ -639,6 +669,12 @@ bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &materia
     glUniformMatrix4fv(p.model, 1, GL_FALSE, model);
     glUniform1f(p.frame_mix, frame_mix);
     glUniform1i(p.instanced, instanced);
+    glUniform1i(p.skin_enabled, palette != nullptr);
+    glUniform1i(p.skin_palette, 10);
+    if (palette) {
+        glActiveTexture(GL_TEXTURE10);
+        glBindTexture(GL_TEXTURE_BUFFER, palette->texture);
+    }
     glUniform4fv(p.tint, 1, material.tint);
     glUniform3f(p.light_direction, light.direction[0] / length, light.direction[1] / length,
                 light.direction[2] / length);

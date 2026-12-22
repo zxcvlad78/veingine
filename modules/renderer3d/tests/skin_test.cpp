@@ -1,0 +1,178 @@
+#include "veingine/assets/binary.hpp"
+#include "veingine/assets/skinned_mesh.hpp"
+#include "veingine/ecs/component.hpp"
+#include "veingine/ecs/entity.hpp"
+#include "veingine/ecs/world.hpp"
+#include "veingine/graphics/asset.hpp"
+#include "veingine/graphics/device.hpp"
+#include "veingine/platform/window.hpp"
+#include "veingine/renderer3d/asset.hpp"
+#include "veingine/renderer3d/system.hpp"
+#include "veingine/scene/hierarchy.hpp"
+#include <GL/glew.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+namespace a = veingine::assets;
+namespace r = veingine::renderer3d;
+namespace g = veingine::graphics;
+namespace e = veingine::ecs;
+namespace s = veingine::scene;
+namespace p = veingine::platform;
+static g::RenderError error{};
+static void check(bool condition, const char *label) {
+    if (!condition) {
+        fprintf(stderr, "Skin: %s (%s)\n", label, error.message);
+        exit(1);
+    }
+}
+static a::AssetHandle request(a::AssetServer *server, a::AssetTypeId type, const char *name,
+                              const void *bytes, size_t size) {
+    a::AssetHandle h{};
+    check(a::asset_request_memory(server, type, name, 0, bytes, size, &h) == a::ASSET_OK, "request");
+    const auto start = SDL_GetTicks();
+    while (SDL_GetTicks() - start < 3000) {
+        a::asset_pump(server, 4);
+        a::AssetInfo info{};
+        check(a::asset_info(server, h, &info) == a::ASSET_OK, "asset info");
+        if (!info.pending) {
+            check(info.state == a::ASSET_READY, "ready");
+            return h;
+        }
+        SDL_Delay(1);
+    }
+    check(false, "asset timeout");
+    return {};
+}
+static void write_matrix(uint8_t *&at, float x) {
+    const float matrix[]{1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0};
+    for (float v : matrix) {
+        a::write_f32_le(at, v);
+        at += 4;
+    }
+}
+static e::EcsEntity spawn(e::EcsWorld *w, const s::SceneComponents &scene, e::EcsComponent type,
+                          const void *data, s::Vec3 pos) {
+    e::EcsEntity entity{};
+    check(e::ecs_spawn(w, {&type, 1}, &entity) == e::ECS_OK && e::ecs_set(w, entity, type, data) == e::ECS_OK,
+          "spawn");
+    auto *transform = static_cast<s::Transform *>(e::ecs_get(w, entity, scene.local));
+    check(transform != nullptr, "required transform");
+    transform->translation = pos;
+    return entity;
+}
+static void pixel(int x, int y, bool visible) {
+    uint8_t rgba[4]{};
+    check(g::read_rgba({x, y, 1, 1}, rgba, sizeof(rgba), &error), "read");
+    check(visible ? rgba[0] > 240 && rgba[1] < 5 && rgba[2] < 5 : rgba[0] < 5 && rgba[1] < 5 && rgba[2] < 5,
+          "deformed triangle pixel");
+}
+int main() {
+    p::Window window{};
+    p::WindowError we{};
+    check(p::window_open(&window, {"Skin palette", 64, 64, 3, 3, 0, true, false}, &we), we.message);
+    auto *server = a::asset_server_create({nullptr, 8, 4, 8, 1, 128, 4096, 65536, 1024});
+    g::TextureAssetSettings texture_settings{g::TextureFormat::rgba8, g::TextureFilter::nearest};
+    r::MeshAssetSettings mesh_settings{g::BufferUsage::immutable};
+    a::AssetTypeId texture_type{}, mesh_type{}, palette_type{};
+    check(server &&
+              a::asset_register(server, g::texture_asset_loader(&texture_settings), &texture_type) ==
+                  a::ASSET_OK &&
+              a::asset_register(server, r::mesh_file_asset_loader(&mesh_settings), &mesh_type) ==
+                  a::ASSET_OK &&
+              a::asset_register(server, r::skin_palette_asset_loader(), &palette_type) == a::ASSET_OK,
+          "register");
+    // Two clips with one and two frames, 2 joints: only the second joint translates.
+    uint8_t rig[8 + 2 * 52 + 2 * 8 + 3 * 2 * 48]{};
+    auto *at = rig;
+    a::write_u32_le(at, 2);
+    a::write_u32_le(at + 4, 2);
+    at += 8;
+    a::write_u32_le(at, UINT32_MAX);
+    at += 4;
+    write_matrix(at, 0);
+    a::write_u32_le(at, 0);
+    at += 4;
+    write_matrix(at, 0);
+    a::write_u32_le(at, 1);
+    a::write_f32_le(at + 4, 30);
+    at += 8;
+    write_matrix(at, 0);
+    write_matrix(at, 0);
+    a::write_u32_le(at, 2);
+    a::write_f32_le(at + 4, 30);
+    at += 8;
+    write_matrix(at, 0);
+    write_matrix(at, .8f);
+    write_matrix(at, 0);
+    write_matrix(at, -.8f);
+    check(at == rig + sizeof(rig), "wire size");
+    const auto ph = request(server, palette_type, "test.rig", rig, sizeof(rig));
+    const auto *palette = r::skin_palette_asset(server, ph);
+    uint32_t first{}, second{}, x{}, y{};
+    check(palette && palette->joint_count == 2 && palette->frame_count == 3 &&
+              r::skin_palette_frame(*palette, 1, 0, &first) && first == 1 &&
+              r::skin_palette_frame(*palette, 1, 1, &second) && second == 2 &&
+              r::skin_palette_offsets(*palette, 2, first, second, .5f, &x, &y) && x == 6 && y == 12 &&
+              !r::skin_palette_frame(*palette, 0, 1, &x) &&
+              !r::skin_palette_offsets(*palette, 3, first, second, .5f, &x, &y) &&
+              !r::skin_palette_offsets(*palette, 2, first, 3, .5f, &x, &y),
+          "validated clip/offset metadata");
+    const a::SkinnedMeshVertex vertices[]{
+        {{{{-.18f, -.2f, 0}, {1, 0, 0}, {0, 0, 1}}, {0, 0}}, {0, 1, 0, 0}, {.25f, .75f, 0, 0}},
+        {{{{.18f, -.2f, 0}, {1, 0, 0}, {0, 0, 1}}, {1, 0}}, {0, 1, 0, 0}, {.25f, .75f, 0, 0}},
+        {{{{0, .2f, 0}, {1, 0, 0}, {0, 0, 1}}, {.5f, 1}}, {0, 1, 0, 0}, {.25f, .75f, 0, 0}}};
+    const uint32_t indices[]{0, 1, 2};
+    uint8_t mesh_wire[20 + sizeof(vertices) + sizeof(indices)]{};
+    check(a::skinned_mesh_asset_encode(mesh_wire, sizeof(mesh_wire), vertices, 3, indices, 3, 2),
+          "mesh encode");
+    const auto mh = request(server, mesh_type, "test.skmesh", mesh_wire, sizeof(mesh_wire));
+    check(!r::skin_palette_asset(server, mh), "wrong resource type");
+    auto *world = e::ecs_create({16, 16, 16});
+    s::SceneComponents scene{};
+    r::RenderComponents ids{};
+    auto *hierarchy = s::hierarchy_create(16);
+    auto *scratch = r::render_create(16, server, mesh_type, texture_type, {}, 3);
+    check(world && hierarchy && scratch && s::scene_register(world, &scene) == e::ECS_OK &&
+              r::render_register(world, scene, &ids) == e::ECS_OK,
+          "systems");
+    r::Camera3D camera{1, 1, .1f, 20};
+    r::DirectionalLight light{{1, 1, 1}, {0, 0, 0}};
+    auto eye = spawn(world, scene, ids.camera, &camera, {0, 0, 3});
+    auto sun = spawn(world, scene, ids.light, &light, {});
+    r::MeshRenderer mesh{};
+    mesh.mesh = mh;
+    const r::SkinRenderer skins[]{{ph, first, second, 0}, {ph, first, second, .5f}, {ph, first, second, 1}};
+    for (const auto &skin : skins) {
+        const e::EcsComponent components[]{ids.mesh, ids.skin};
+        e::EcsEntity actor{};
+        check(e::ecs_spawn(world, {components, 2}, &actor) == e::ECS_OK &&
+                  e::ecs_set(world, actor, ids.mesh, &mesh) == e::ECS_OK &&
+                  e::ecs_set(world, actor, ids.skin, &skin) == e::ECS_OK,
+              "skinned actor");
+    }
+    check(s::hierarchy_update(hierarchy, world, scene) == s::HIERARCHY_OK, "hierarchy update");
+    r::LitProgram lit{};
+    g::RenderTarget target{};
+    check(r::lit_program_create(&lit, &error) &&
+              g::target_create(&target, 64, 64, true, true, g::TextureFilter::nearest, &error),
+          "render targets");
+    g::target_bind(&target);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    check(r::render_draw(scratch, world, ids, eye, sun, lit, nullptr, &error), "draw skinned batch");
+    check(r::render_stats(scratch).draw_calls == 1 && r::render_stats(scratch).submitted == 3,
+          "one draw, 3 independent samples");
+    pixel(20, 31, true);
+    pixel(32, 31, true);
+    pixel(44, 31, true);
+    pixel(8, 31, false);
+    g::target_destroy(&target);
+    r::lit_program_destroy(&lit);
+    r::render_destroy(scratch);
+    s::hierarchy_destroy(hierarchy);
+    e::ecs_destroy(world);
+    a::asset_server_destroy(server);
+    p::window_close(&window);
+    puts("Skin: actual weighted GPU deformation, independent interpolated samples in one ECS draw");
+}

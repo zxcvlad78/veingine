@@ -47,7 +47,9 @@ static bool select_frames(Mesh3D *m, unsigned a, unsigned b, RenderError *e) {
         return true;
     glBindVertexArray(m->vao);
     glBindBuffer(GL_ARRAY_BUFFER, m->vertices);
-    const size_t stride = m->textured ? sizeof(TexturedVertex3D) : sizeof(Vertex3D);
+    const size_t stride = m->joint_count ? sizeof(assets::SkinnedMeshVertex)
+                          : m->textured  ? sizeof(TexturedVertex3D)
+                                         : sizeof(Vertex3D);
     const size_t base = static_cast<size_t>(a) * m->vertex_count * stride,
                  next = static_cast<size_t>(b) * m->vertex_count * stride;
     attribute(0, 3, static_cast<int>(stride), base + offsetof(Vertex3D, position));
@@ -59,6 +61,17 @@ static bool select_frames(Mesh3D *m, unsigned a, unsigned b, RenderError *e) {
         attribute(9, 2, static_cast<int>(stride), base + offsetof(TexturedVertex3D, uv));
     else
         glDisableVertexAttribArray(9);
+    if (m->joint_count) {
+        glVertexAttribIPointer(10, 4, GL_UNSIGNED_INT, static_cast<int>(stride),
+                               reinterpret_cast<void *>(base + offsetof(assets::SkinnedMeshVertex, joints)));
+        glEnableVertexAttribArray(10);
+        attribute(11, 4, static_cast<int>(stride), base + offsetof(assets::SkinnedMeshVertex, weights));
+    } else {
+        glDisableVertexAttribArray(10);
+        glDisableVertexAttribArray(11);
+        glDisableVertexAttribArray(12);
+        glDisableVertexAttribArray(13);
+    }
     m->layout_valid = gl_ok(e, "mesh frame layout");
     if (m->layout_valid) {
         m->frame_a = a;
@@ -76,8 +89,10 @@ static bool valid_usage(BufferUsage usage) {
 }
 static bool mesh_upload_impl(Mesh3D *m, const void *vertices, size_t count, unsigned frames,
                              const uint32_t *indices, size_t index_count, BufferUsage usage, bool textured,
-                             RenderError *e) {
-    const size_t stride = textured ? sizeof(TexturedVertex3D) : sizeof(Vertex3D);
+                             uint32_t joint_count, RenderError *e) {
+    const size_t stride = joint_count ? sizeof(assets::SkinnedMeshVertex)
+                          : textured  ? sizeof(TexturedVertex3D)
+                                      : sizeof(Vertex3D);
     if (!m || !m->vao || !m->vertices || !frames || count > INT_MAX || index_count > INT_MAX ||
         (count && !vertices) || (index_count && !indices) ||
         count > static_cast<size_t>(PTRDIFF_MAX) / frames / stride ||
@@ -114,21 +129,35 @@ static bool mesh_upload_impl(Mesh3D *m, const void *vertices, size_t count, unsi
         m->layout_valid = false;
         return false;
     }
-    if (m->vertex_count != static_cast<int>(count) || m->frames != frames || m->textured != textured)
+    if (m->vertex_count != static_cast<int>(count) || m->frames != frames || m->textured != textured ||
+        m->joint_count != joint_count)
         m->layout_valid = false;
     m->vertex_count = static_cast<int>(count);
     m->frames = frames;
     m->textured = textured;
+    if (m->joint_count != joint_count) {
+        m->instance_count = 0;
+        m->instance_layout_valid = false;
+    }
+    m->joint_count = joint_count;
     m->index_count = static_cast<int>(index_count);
     return select_frames(m, 0, 0, e);
 }
 bool mesh_upload(Mesh3D *m, const void *vertices, size_t count, unsigned frames, const uint32_t *indices,
                  size_t index_count, BufferUsage usage, RenderError *e) {
-    return mesh_upload_impl(m, vertices, count, frames, indices, index_count, usage, false, e);
+    return mesh_upload_impl(m, vertices, count, frames, indices, index_count, usage, false, 0, e);
 }
 bool mesh_upload_textured(Mesh3D *m, const TexturedVertex3D *vertices, size_t count, unsigned frames,
                           const uint32_t *indices, size_t index_count, BufferUsage usage, RenderError *e) {
-    return mesh_upload_impl(m, vertices, count, frames, indices, index_count, usage, true, e);
+    return mesh_upload_impl(m, vertices, count, frames, indices, index_count, usage, true, 0, e);
+}
+bool mesh_upload_skinned(Mesh3D *m, const assets::SkinnedMeshVertex *vertices, size_t count,
+                         const uint32_t *indices, size_t index_count, uint32_t joint_count, BufferUsage usage,
+                         RenderError *e) {
+    if (!assets::skinned_mesh_asset_size(count, index_count, joint_count) ||
+        !assets::skinned_mesh_vertices_valid(vertices, count, joint_count))
+        return render_fail(e, "invalid skinned mesh vertices or joints");
+    return mesh_upload_impl(m, vertices, count, 1, indices, index_count, usage, true, joint_count, e);
 }
 static bool primitive_mode(Primitive primitive, GLenum &mode) {
     switch (primitive) {
@@ -154,19 +183,16 @@ void mesh_draw(const Mesh3D &m, Primitive primitive) {
     else
         glDrawArrays(mode, 0, m.vertex_count);
 }
-bool mesh_upload_instances(Mesh3D *m, const Instance3D *instances, size_t count, BufferUsage usage,
-                           RenderError *e) {
-    if (!m || !m->vao || count > INT_MAX || count > static_cast<size_t>(PTRDIFF_MAX) / sizeof(Instance3D) ||
-        (count && !instances) || !valid_usage(usage))
-        return render_fail(e, "invalid instance buffer");
-    for (size_t i = 0; i < count; ++i) {
-        const auto &transform = instances[i].transform;
-        for (float value : transform)
-            if (!isfinite(value))
-                return render_fail(e, "non-finite instance transform");
-        if (transform[3] != 0 || transform[7] != 0 || transform[11] != 0 || transform[15] != 1)
-            return render_fail(e, "non-affine instance transform");
-    }
+namespace {
+bool instance_transform_valid(const Instance3D &instance) {
+    const auto &transform = instance.transform;
+    for (float value : transform)
+        if (!isfinite(value))
+            return false;
+    return transform[3] == 0 && transform[7] == 0 && transform[11] == 0 && transform[15] == 1;
+}
+bool upload_instances(Mesh3D *m, const void *instances, size_t count, size_t stride, bool skin,
+                      BufferUsage usage, RenderError *e) {
     if (!count) {
         m->instance_count = 0;
         return true;
@@ -175,40 +201,84 @@ bool mesh_upload_instances(Mesh3D *m, const Instance3D *instances, size_t count,
         return false;
     glBindVertexArray(m->vao);
     const bool created = !m->instances;
-    if (created) {
+    if (created)
         glGenBuffers(1, &m->instances);
-        if (!m->instances) {
-            m->instance_count = 0;
-            m->instance_capacity = 0;
-            if (gl_ok(e, "instance buffer generation"))
-                render_fail(e, "instance buffer generation failed");
-            return false;
-        }
-        glBindBuffer(GL_ARRAY_BUFFER, m->instances);
+    if (!m->instances) {
+        m->instance_count = 0;
+        m->instance_capacity = 0;
+        m->instance_layout_valid = false;
+        if (gl_ok(e, "instance buffer generation"))
+            render_fail(e, "instance buffer generation failed");
+        return false;
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, m->instances);
+    if (created || !m->instance_layout_valid || m->instance_skin_layout != skin) {
         for (unsigned column = 0; column < 4; ++column) {
-            attribute(5 + column, 4, sizeof(Instance3D), column * 4 * sizeof(float));
+            attribute(5 + column, 4, int(stride), column * 4 * sizeof(float));
             glVertexAttribDivisor(5 + column, 1);
         }
-    } else
-        glBindBuffer(GL_ARRAY_BUFFER, m->instances);
-    if (!buffer_upload(GL_ARRAY_BUFFER, instances, count * sizeof(Instance3D), &m->instance_capacity, usage,
-                       e)) {
-        if (created) {
-            // Retry must recreate the instance attribute bindings, not assume a
-            // partially initialized VAO has a complete layout.
-            glDeleteBuffers(1, &m->instances);
-            m->instances = 0;
-            m->instance_capacity = 0;
+        if (skin) {
+            glVertexAttribIPointer(12, 2, GL_UNSIGNED_INT, int(stride),
+                                   reinterpret_cast<void *>(offsetof(SkinInstance3D, frame_a)));
+            glEnableVertexAttribArray(12);
+            glVertexAttribDivisor(12, 1);
+            attribute(13, 1, int(stride), offsetof(SkinInstance3D, mix));
+            glVertexAttribDivisor(13, 1);
+        } else {
+            glDisableVertexAttribArray(12);
+            glVertexAttribDivisor(12, 0);
+            glDisableVertexAttribArray(13);
+            glVertexAttribDivisor(13, 0);
         }
+        if (!gl_ok(e, "instance attribute layout")) {
+            m->instance_count = 0;
+            m->instance_layout_valid = false;
+            return false;
+        }
+        m->instance_skin_layout = skin;
+        m->instance_layout_valid = true;
+    }
+    if (!buffer_upload(GL_ARRAY_BUFFER, instances, count * stride, &m->instance_capacity, usage, e)) {
         m->instance_count = 0;
         return false;
     }
-    m->instance_count = static_cast<int>(count);
+    m->instance_count = int(count);
     return true;
+}
+} // namespace
+bool mesh_upload_instances(Mesh3D *m, const Instance3D *instances, size_t count, BufferUsage usage,
+                           RenderError *e) {
+    if (!m || !m->vao || m->joint_count || count > INT_MAX ||
+        count > static_cast<size_t>(PTRDIFF_MAX) / sizeof(Instance3D) || (count && !instances) ||
+        !valid_usage(usage))
+        return render_fail(e, "invalid rigid instance buffer");
+    for (size_t i = 0; i < count; ++i)
+        if (!instance_transform_valid(instances[i]))
+            return render_fail(e, "invalid instance affine transform");
+    return upload_instances(m, instances, count, sizeof(Instance3D), false, usage, e);
+}
+bool mesh_upload_skin_instances(Mesh3D *m, const SkinInstance3D *instances, size_t count, BufferUsage usage,
+                                RenderError *e) {
+    static_assert(offsetof(SkinInstance3D, instance) == 0 &&
+                  offsetof(SkinInstance3D, frame_b) == offsetof(SkinInstance3D, frame_a) + sizeof(uint32_t));
+    if (!m || !m->vao || !m->joint_count || count > INT_MAX ||
+        count > size_t(PTRDIFF_MAX) / sizeof(SkinInstance3D) || (count && !instances) || !valid_usage(usage))
+        return render_fail(e, "invalid skin instance buffer");
+    const uint64_t frame_texels = uint64_t(m->joint_count) * 3;
+    for (size_t i = 0; i < count; ++i) {
+        const auto &s = instances[i];
+        if (!instance_transform_valid(s.instance) || !isfinite(s.mix) || s.mix < 0 || s.mix > 1 ||
+            s.frame_a % frame_texels || s.frame_b % frame_texels ||
+            uint64_t(s.frame_a) + frame_texels - 1 > INT_MAX ||
+            uint64_t(s.frame_b) + frame_texels - 1 > INT_MAX)
+            return render_fail(e, "invalid skin instance pose or affine transform");
+    }
+    return upload_instances(m, instances, count, sizeof(SkinInstance3D), true, usage, e);
 }
 void mesh_draw_instances(const Mesh3D &m, Primitive primitive) {
     GLenum mode{};
-    if (!m.vao || !m.vertex_count || !m.layout_valid || !m.instance_count || !primitive_mode(primitive, mode))
+    if (!m.vao || !m.vertex_count || !m.layout_valid || !m.instance_count || !m.instance_layout_valid ||
+        m.instance_skin_layout != bool(m.joint_count) || !primitive_mode(primitive, mode))
         return;
     glBindVertexArray(m.vao);
     if (m.index_count)

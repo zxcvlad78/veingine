@@ -4,6 +4,8 @@
 
 namespace veingine::renderer3d::detail {
 bool render_components_valid(const ecs::EcsWorld *, const RenderComponents &);
+bool resolve_skin(const assets::AssetServer *, const Mesh3D &, const SkinRenderer &, const SkinPalette **,
+                  uint32_t *texel_a, uint32_t *texel_b, bool *unavailable);
 bool mesh_geometry_valid(const MeshRenderer &, const Mesh3D &, const scene::Matrix4 &);
 // PBR dependencies may use separately registered sRGB/linear/mask loaders.
 // Verify actual resident type tag before interpreting the payload.

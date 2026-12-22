@@ -41,10 +41,15 @@ struct ShadowKey {
     float mix;
     GLuint alpha_texture;
     float alpha_cutoff, alpha_tint;
+    const SkinPalette *palette;
+    uint32_t skin_a, skin_b;
+    float skin_mix;
 };
 int compare(const ShadowKey &a, const ShadowKey &b) {
     if (a.mesh != b.mesh)
         return uintptr_t(a.mesh) < uintptr_t(b.mesh) ? -1 : 1;
+    if (a.palette != b.palette)
+        return uintptr_t(a.palette) < uintptr_t(b.palette) ? -1 : 1;
     if (a.frame_a != b.frame_a)
         return a.frame_a < b.frame_a ? -1 : 1;
     if (a.frame_b != b.frame_b)
@@ -63,6 +68,7 @@ struct ShadowProgram {
     uint32_t id{};
     GLint light_vp{-1}, model{-1}, mix{-1}, instanced{-1};
     GLint albedo{-1}, textured{-1}, alpha_cutoff{-1}, alpha_tint{-1};
+    GLint skin_enabled{-1}, palette{-1};
 };
 bool program_create(ShadowProgram &p, graphics::RenderError *e) {
     const char *vs = R"(#version 330 core
@@ -70,13 +76,29 @@ layout(location=0) in vec3 position;
 layout(location=3) in vec3 next_position;
 layout(location=5) in mat4 instance_transform;
 layout(location=9) in vec2 uv_in;
+layout(location=10) in uvec4 joints;
+layout(location=11) in vec4 weights;
+layout(location=12) in uvec2 skin_frames;
+layout(location=13) in float skin_mix;
 uniform mat4 light_vp,model;
 uniform float frame_mix;
-uniform bool instanced;
+uniform bool instanced,skin_enabled;
+uniform samplerBuffer skin_palette;
 out vec2 uv;
+vec4 skin_position(vec3 position){
+    vec4 rows[3]=vec4[3](vec4(0.),vec4(0.),vec4(0.));
+    for(int j=0;j<4;++j){
+        if(weights[j]==0.)continue;
+        uint offset=joints[j]*3u;
+        for(uint r=0u;r<3u;++r) rows[r]+=weights[j]*mix(texelFetch(skin_palette,int(skin_frames.x+offset+r)),texelFetch(skin_palette,int(skin_frames.y+offset+r)),skin_mix);
+    }
+    vec4 p=vec4(position,1.);
+    return vec4(dot(rows[0],p),dot(rows[1],p),dot(rows[2],p),1.);
+}
 void main(){
     uv=uv_in;
-    gl_Position=light_vp*(instanced?instance_transform:model)*vec4(mix(position,next_position,frame_mix),1.0);
+    vec4 p=skin_enabled?skin_position(position):vec4(mix(position,next_position,frame_mix),1.0);
+    gl_Position=light_vp*(instanced?instance_transform:model)*p;
 })";
     const char *fs = R"(#version 330 core
 in vec2 uv;
@@ -96,10 +118,13 @@ void main(){
     p.textured = glGetUniformLocation(p.id, "textured");
     p.alpha_cutoff = glGetUniformLocation(p.id, "alpha_cutoff");
     p.alpha_tint = glGetUniformLocation(p.id, "alpha_tint");
+    p.skin_enabled = glGetUniformLocation(p.id, "skin_enabled");
+    p.palette = glGetUniformLocation(p.id, "skin_palette");
     if (!gl_ok(e, "shadow program uniforms"))
         return false;
     return (p.light_vp >= 0 && p.model >= 0 && p.mix >= 0 && p.instanced >= 0 && p.albedo >= 0 &&
-            p.textured >= 0 && p.alpha_cutoff >= 0 && p.alpha_tint >= 0) ||
+            p.textured >= 0 && p.alpha_cutoff >= 0 && p.alpha_tint >= 0 && p.skin_enabled >= 0 &&
+            p.palette >= 0) ||
            render_fail(e, "shadow shader missing uniforms");
 }
 // Depth pass must not inherit scissor/rasterizer state from color or UI passes.
@@ -113,7 +138,7 @@ struct SavedState {
     GLint read{}, draw{}, viewport[4]{}, program{}, vao{}, array{}, depth_func{}, polygon_mode[2]{};
     GLboolean depth_mask{}, enabled[sizeof(changed_enables) / sizeof(changed_enables[0])]{};
     GLdouble depth_range[2]{}, depth_clear{};
-    GLint active_texture{}, texture0{};
+    GLint active_texture{}, texture0{}, palette10{};
     GLint clip_count{};
     uint64_t clip_mask{};
 };
@@ -134,6 +159,8 @@ bool save_state(SavedState &s, graphics::RenderError *e) {
     glGetIntegerv(GL_ACTIVE_TEXTURE, &s.active_texture);
     glActiveTexture(GL_TEXTURE0);
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &s.texture0);
+    glActiveTexture(GL_TEXTURE10);
+    glGetIntegerv(GL_TEXTURE_BINDING_BUFFER, &s.palette10);
     glActiveTexture(GLenum(s.active_texture));
     glGetIntegerv(GL_MAX_CLIP_DISTANCES, &s.clip_count);
     if (!gl_ok(e, "shadow state capture"))
@@ -170,6 +197,8 @@ bool restore(const SavedState &s, graphics::RenderError *e) {
     glBindBuffer(GL_ARRAY_BUFFER, GLuint(s.array));
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, GLuint(s.texture0));
+    glActiveTexture(GL_TEXTURE10);
+    glBindTexture(GL_TEXTURE_BUFFER, GLuint(s.palette10));
     glActiveTexture(GLenum(s.active_texture));
     glDepthMask(s.depth_mask);
     glDepthFunc(GLenum(s.depth_func));
@@ -221,11 +250,12 @@ bool shadow_view_projection(Matrix4 *out, Vec3 towards, const ShadowView &v, int
     return true;
 }
 struct ShadowPass {
-    uint32_t max{};
+    uint32_t max{}, max_skinned{};
     const assets::AssetServer *assets{};
     assets::AssetTypeId mesh_type{}, texture_type{}, material_type{};
     ShadowKey *keys{};
-    Instance3D *instances{}, *sorted{};
+    Instance3D *instances{};
+    void *batch{}; // shared scratch, max(rigid capacity, skin capacity) in bytes
     graphics::RenderTarget target{};
     ShadowProgram program{};
     RenderStats stats{};
@@ -234,15 +264,15 @@ struct ShadowPass {
 };
 ShadowPass *shadow_create(uint32_t max, int resolution, const assets::AssetServer *server,
                           assets::AssetTypeId mesh_type, assets::AssetTypeId texture_type,
-                          graphics::RenderError *e, assets::AssetTypeId material_type) {
-    constexpr size_t stride = sizeof(ShadowKey) + 2 * sizeof(Instance3D);
-    if (!max || max > uint32_t(INT_MAX) || resolution <= 0 || !server ||
+                          graphics::RenderError *e, assets::AssetTypeId material_type, uint32_t max_skinned) {
+    constexpr size_t max_stride = sizeof(ShadowKey) + sizeof(Instance3D) + sizeof(SkinInstance3D);
+    if (!max || max_skinned > max || max > uint32_t(INT_MAX) || resolution <= 0 || !server ||
         !assets::asset_type_matches(server, mesh_type, mesh_asset_type_tag()) ||
         !assets::asset_type_matches(server, texture_type, graphics::texture_asset_type_tag()) ||
         (material_type.index &&
          !assets::asset_type_matches(server, material_type, pbr_material_asset_type_tag())) ||
         (!material_type.index && material_type.owner) ||
-        size_t(max) > (SIZE_MAX - sizeof(ShadowPass)) / stride) {
+        size_t(max) > (SIZE_MAX - sizeof(ShadowPass)) / max_stride) {
         render_fail(e, "invalid shadow pass capacity or mesh type");
         return nullptr;
     }
@@ -254,15 +284,20 @@ ShadowPass *shadow_create(uint32_t max, int resolution, const assets::AssetServe
         return nullptr;
     }
     s->max = max;
+    s->max_skinned = max_skinned;
     s->assets = server;
     s->mesh_type = mesh_type;
     s->texture_type = texture_type;
     s->material_type = material_type;
-    s->stats.allocated_bytes = sizeof(ShadowPass) + size_t(max) * stride;
+    const size_t rigid_bytes = size_t(max) * sizeof(Instance3D),
+                 skin_bytes = size_t(max_skinned) * sizeof(SkinInstance3D);
+    const size_t batch_bytes = rigid_bytes > skin_bytes ? rigid_bytes : skin_bytes;
+    s->stats.allocated_bytes =
+        sizeof(ShadowPass) + size_t(max) * (sizeof(ShadowKey) + sizeof(Instance3D)) + batch_bytes;
     s->keys = static_cast<ShadowKey *>(malloc(size_t(max) * sizeof(ShadowKey)));
     s->instances = static_cast<Instance3D *>(malloc(size_t(max) * sizeof(Instance3D)));
-    s->sorted = static_cast<Instance3D *>(malloc(size_t(max) * sizeof(Instance3D)));
-    if (!s->keys || !s->instances || !s->sorted) {
+    s->batch = malloc(batch_bytes);
+    if (!s->keys || !s->instances || !s->batch) {
         render_fail(e, "shadow pass scratch allocation failed");
         shadow_destroy(s);
         return nullptr;
@@ -282,7 +317,7 @@ void shadow_destroy(ShadowPass *s) {
     graphics::target_destroy(&s->target);
     free(s->keys);
     free(s->instances);
-    free(s->sorted);
+    free(s->batch);
     free(s);
 }
 RenderStats shadow_stats(const ShadowPass *s) { return s ? s->stats : RenderStats{}; }
@@ -334,13 +369,16 @@ bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, e
         return render_fail(e, "invalid shadow light volume");
     ecs::EcsQuery q{};
     ecs::EcsBatch b{};
-    uint32_t count = 0;
+    uint32_t count = 0, skinned_count = 0;
     if (ecs::ecs_query_begin(w, {&ids.mesh, 1}, {}, &q) != ecs::ECS_OK)
         return render_fail(e, "shadow mesh query");
     ecs::EcsStatus status{};
     ReadyCache cache{};
     while ((status = ecs::ecs_query_next(&q, &b)) == ecs::ECS_OK) {
-        size_t ms{}, gs{};
+        size_t ms{}, gs{}, ss{};
+        const auto *skins = static_cast<const SkinRenderer *>(ecs::ecs_batch_column(&b, ids.skin, &ss));
+        if (skins && ss != sizeof(SkinRenderer))
+            return render_fail(e, "invalid shadow skin column");
         const auto *renderers = static_cast<const MeshRenderer *>(ecs::ecs_batch_column(&b, ids.mesh, &ms));
         const auto *transforms =
             static_cast<const scene::GlobalTransform *>(ecs::ecs_batch_column(&b, ids.scene.global, &gs));
@@ -399,16 +437,42 @@ bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, e
                     alpha_texture = cache.alpha_texture;
                 }
             }
+            const SkinPalette *palette{};
+            uint32_t skin_a{}, skin_b{};
+            float skin_mix{};
+            const SkinRenderer *skin = skins ? &skins[i] : nullptr;
+            if (mesh->joint_count) {
+                if (!skin)
+                    return render_fail(e, "skinned shadow mesh missing pose");
+                bool unavailable{};
+                if (!detail::resolve_skin(s->assets, *mesh, *skin, &palette, &skin_a, &skin_b,
+                                          &unavailable)) {
+                    if (unavailable) {
+                        ++s->stats.unavailable;
+                        continue;
+                    }
+                    return render_fail(e, "invalid skinned shadow pose");
+                }
+                if (skinned_count == s->max_skinned)
+                    return render_fail(e, "skinned shadow scratch limit");
+                ++skinned_count;
+                skin_mix = skin->mix;
+            } else if (skin)
+                return render_fail(e, "skin component on rigid shadow mesh");
             if (count == s->max)
                 return render_fail(e, "shadow scratch limit");
             s->keys[count] = {const_cast<Mesh3D *>(mesh),
                               count,
                               m.frame_a,
                               m.frame_b,
-                              m.frame_mix,
+                              palette ? 0.0f : m.frame_mix,
                               alpha_texture,
                               alpha_cutoff,
-                              alpha_tint};
+                              alpha_tint,
+                              palette,
+                              skin_a,
+                              skin_b,
+                              skin_mix};
             memcpy(s->instances[count++].transform, mat.values, sizeof(mat.values));
         }
     }
@@ -416,10 +480,6 @@ bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, e
         return render_fail(e, "stale shadow mesh query");
     const bool sorted = graphics::detail::sort(
         s->keys, count, [](const ShadowKey &a, const ShadowKey &b) { return compare(a, b) < 0; });
-    if (sorted)
-        for (uint32_t i = 0; i < count; ++i)
-            s->sorted[i] = s->instances[s->keys[i].index];
-    const auto *instances = sorted ? s->sorted : s->instances;
     if (!gl_begin(e))
         return false;
     SavedState state{};
@@ -431,6 +491,7 @@ bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, e
         glUseProgram(s->program.id);
         glUniformMatrix4fv(s->program.light_vp, 1, GL_FALSE, vp.values);
         glUniform1i(s->program.albedo, 0);
+        glUniform1i(s->program.palette, 10);
         glActiveTexture(GL_TEXTURE0);
         ok = gl_ok(e, "shadow projection");
     }
@@ -440,13 +501,36 @@ bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, e
         uint32_t end = i + 1;
         while (end < count && !compare(key, s->keys[end]))
             ++end;
-        const bool instanced = end - i > 1;
+        const bool skinned = key.palette != nullptr;
+        const bool instanced = skinned || end - i > 1;
         ok = mesh_select_frames(key.mesh, key.frame_a, key.frame_b, e);
-        if (ok && instanced)
-            ok = mesh_upload_instances(key.mesh, instances + i, end - i, graphics::BufferUsage::stream, e);
+        if (ok && instanced) {
+            if (skinned) {
+                auto *batch = static_cast<SkinInstance3D *>(s->batch);
+                for (uint32_t j = i; j < end; ++j) {
+                    const auto &k = s->keys[j];
+                    batch[j - i] = {s->instances[k.index], k.skin_a, k.skin_b, k.skin_mix};
+                }
+                ok = mesh_upload_skin_instances(key.mesh, batch, end - i, graphics::BufferUsage::stream, e);
+            } else if (sorted) {
+                auto *batch = static_cast<Instance3D *>(s->batch);
+                for (uint32_t j = i; j < end; ++j)
+                    batch[j - i] = s->instances[s->keys[j].index];
+                ok = mesh_upload_instances(key.mesh, batch, end - i, graphics::BufferUsage::stream, e);
+            } else
+                ok = mesh_upload_instances(key.mesh, s->instances + i, end - i, graphics::BufferUsage::stream,
+                                           e);
+        }
         if (!ok)
             break;
-        glUniformMatrix4fv(s->program.model, 1, GL_FALSE, instanced ? identity : instances[i].transform);
+        glUniformMatrix4fv(s->program.model, 1, GL_FALSE,
+                           instanced ? identity : s->instances[key.index].transform);
+        glUniform1i(s->program.skin_enabled, skinned);
+        if (skinned) {
+            glActiveTexture(GL_TEXTURE10);
+            glBindTexture(GL_TEXTURE_BUFFER, key.palette->texture);
+            glActiveTexture(GL_TEXTURE0);
+        }
         glUniform1f(s->program.mix, key.mix);
         glUniform1i(s->program.instanced, instanced);
         glUniform1f(s->program.alpha_cutoff, key.alpha_cutoff);

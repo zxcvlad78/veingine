@@ -1,3 +1,4 @@
+#include "veingine/renderer3d/components.hpp"
 #include "app.hpp"
 #include "veingine/graphics/device.hpp"
 #include <dirent.h>
@@ -166,7 +167,7 @@ veingine::level::Document *create_document(const App &a) {
     // The viewport can add a runtime MeshRenderer to any authored signature.
     if (!authored || authored > UINT32_MAX - 4)
         return nullptr;
-    return veingine::level::document_create(a.max_objects, a.history, 2, 3, authored + 4, schemas, count);
+    return veingine::level::document_create(a.max_objects, a.history, 2, veingine::renderer3d::runtime_component_count, authored + 4, schemas, count);
 }
 static bool new_doc(App &a, graphics::RenderError &err) {
     auto *d = create_document(a);

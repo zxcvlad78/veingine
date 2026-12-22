@@ -84,8 +84,52 @@ static a::AssetHandle cutout_mesh(a::AssetServer *server, a::AssetTypeId type) {
     const size_t size = a::mesh_asset_size(6, 1, 0, true);
     a::AssetHandle h{};
     check(size <= sizeof(bytes) && a::mesh_asset_encode(bytes, size, verts, 6, 1, nullptr, 0, true) &&
-              a::asset_request_memory(server, type, "cutout/mesh", 0, bytes, size, &h) == a::ASSET_OK,
+              a::asset_request_memory(server, type, "cutout/mesh.mesh", 0, bytes, size, &h) == a::ASSET_OK,
           "cutout mesh");
+    wait_asset(server, h);
+    return h;
+}
+static a::AssetHandle skin_mesh(a::AssetServer *server, a::AssetTypeId type) {
+    const float xy[6][2]{{-.45f, -.45f}, {-.45f, .45f}, {.45f, .45f},
+                         {-.45f, -.45f}, {.45f, .45f},  {.45f, -.45f}};
+    a::SkinnedMeshVertex vertices[6]{};
+    for (unsigned i = 0; i < 6; ++i)
+        vertices[i] = {{{{xy[i][0], 0, xy[i][1]}, {1, 1, 1}, {0, 1, 0}}, {0, 0}}, {0, 0, 0, 0}, {1, 0, 0, 0}};
+    uint8_t bytes[20 + sizeof(vertices)]{};
+    a::AssetHandle h{};
+    check(a::skinned_mesh_asset_encode(bytes, sizeof(bytes), vertices, 6, nullptr, 0, 1) &&
+              a::asset_request_memory(server, type, "skinned/quad.skmesh", 0, bytes, sizeof(bytes), &h) ==
+                  a::ASSET_OK,
+          "skinned quad");
+    wait_asset(server, h);
+    return h;
+}
+static a::AssetHandle skin_palette(a::AssetServer *server, a::AssetTypeId type) {
+    // One joint, two authored affine baked frames. Frame1 moves +0.8m X.
+    uint8_t bytes[8 + 52 + 8 + 96]{};
+    auto *p = bytes;
+    a::write_u32_le(p, 1);
+    a::write_u32_le(p + 4, 1);
+    p += 8;
+    a::write_u32_le(p, UINT32_MAX);
+    p += 4;
+    const float identity[]{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    for (float x : identity) {
+        a::write_f32_le(p, x);
+        p += 4;
+    }
+    a::write_u32_le(p, 2);
+    a::write_f32_le(p + 4, 1);
+    p += 8;
+    for (unsigned f = 0; f < 2; ++f)
+        for (unsigned i = 0; i < 12; ++i) {
+            a::write_f32_le(p, i == 3 ? .8f * float(f) : identity[i]);
+            p += 4;
+        }
+    a::AssetHandle h{};
+    check(a::asset_request_memory(server, type, "skinned/palette", 0, bytes, sizeof(bytes), &h) ==
+              a::ASSET_OK,
+          "palette asset");
     wait_asset(server, h);
     return h;
 }
@@ -161,25 +205,27 @@ int main() {
     p::WindowError we{};
     check(p::window_open(&window, {"Directional shadow regression", 256, 256, 3, 3, 0, true, false}, &we),
           we.message);
-    auto *server = a::asset_server_create({nullptr, 20, 6, 4, 1, 128, 1024 * 1024, 4 * 1024 * 1024, 4096});
+    auto *server = a::asset_server_create({nullptr, 24, 8, 4, 1, 128, 1024 * 1024, 4 * 1024 * 1024, 4096});
     r::MeshAssetSettings mesh_settings{g::BufferUsage::immutable};
     g::TextureAssetSettings texture_settings{g::TextureFormat::rgba8, g::TextureFilter::nearest};
     g::TextureAssetSettings srgb_settings{g::TextureFormat::srgb8_alpha8, g::TextureFilter::nearest};
     a::AssetTypeId mesh_type{}, texture_type{}, material_type{}, srgb_array_type{}, linear_array_type{},
-        srgb_type{};
-    check(server &&
-              a::asset_register(server, r::mesh_asset_loader(&mesh_settings), &mesh_type) == a::ASSET_OK &&
-              a::asset_register(server, g::texture_asset_loader(&texture_settings), &texture_type) ==
-                  a::ASSET_OK &&
-              a::asset_register(server, r::pbr_material_asset_loader(), &material_type) == a::ASSET_OK &&
-              a::asset_register(server, g::texture_asset_loader(&srgb_settings), &srgb_type) == a::ASSET_OK &&
-              a::asset_register(server, g::texture_array_asset_loader(&srgb_settings), &srgb_array_type) ==
-                  a::ASSET_OK &&
-              a::asset_register(server, g::texture_array_asset_loader(&texture_settings),
-                                &linear_array_type) == a::ASSET_OK,
-          "assets");
-    const auto floor = quad(server, mesh_type, "floor", 6, 1);
-    const auto blocker = quad(server, mesh_type, "blocker", .9f, 2);
+        srgb_type{}, palette_type{};
+    check(
+        server &&
+            a::asset_register(server, r::mesh_file_asset_loader(&mesh_settings), &mesh_type) == a::ASSET_OK &&
+            a::asset_register(server, r::skin_palette_asset_loader(), &palette_type) == a::ASSET_OK &&
+            a::asset_register(server, g::texture_asset_loader(&texture_settings), &texture_type) ==
+                a::ASSET_OK &&
+            a::asset_register(server, r::pbr_material_asset_loader(), &material_type) == a::ASSET_OK &&
+            a::asset_register(server, g::texture_asset_loader(&srgb_settings), &srgb_type) == a::ASSET_OK &&
+            a::asset_register(server, g::texture_array_asset_loader(&srgb_settings), &srgb_array_type) ==
+                a::ASSET_OK &&
+            a::asset_register(server, g::texture_array_asset_loader(&texture_settings), &linear_array_type) ==
+                a::ASSET_OK,
+        "assets");
+    const auto floor = quad(server, mesh_type, "floor.mesh", 6, 1);
+    const auto blocker = quad(server, mesh_type, "blocker.mesh", .9f, 2);
     r::PbrMaterialAsset absent_dependency{};
     absent_dependency.albedo = floor; // deliberately not a texture
     const auto material = material_asset(server, material_type, "material/missing", absent_dependency);
@@ -204,6 +250,8 @@ int main() {
     alpha_descriptor.double_sided = true;
     const auto alpha_material =
         material_asset(server, material_type, "material/alpha-cutout", alpha_descriptor);
+    const auto skin_geometry = skin_mesh(server, mesh_type);
+    const auto palette = skin_palette(server, palette_type);
 
     auto *world = e::ecs_create({16, 16, 16});
     s::SceneComponents scene{};
@@ -234,7 +282,7 @@ int main() {
     constexpr float half_sqrt = .7071067811865475f;
     auto light_entity = spawn(world, ids, ids.light, &light, {0, 0, 0}, {-half_sqrt, 0, 0, half_sqrt});
     check(s::hierarchy_update(hierarchy, world, scene) == s::HIERARCHY_OK, "scene globals");
-    auto *shadow = r::shadow_create(6, 128, server, mesh_type, texture_type, &error, material_type);
+    auto *shadow = r::shadow_create(6, 128, server, mesh_type, texture_type, &error, material_type, 2);
     auto *render = r::render_create(6, server, mesh_type, texture_type, material_type);
     r::LitProgram lit{};
     g::RenderTarget target{};
@@ -393,6 +441,46 @@ int main() {
               fabs(depth_at(*r::shadow_result(shadow), {-.75f, 0, 0}) - occluded_depth) < .01f,
           "alpha tint separates instance groups and removes fully discarded shadow");
     check(e::ecs_set(world, second, ids.mesh, &caster) == e::ECS_OK, "restore second caster");
+    r::MeshRenderer posed{};
+    posed.mesh = skin_geometry;
+    const r::SkinRenderer pose_a{palette, 0, 1, .5f}, pose_b{palette, 1, 1, 0};
+    check(e::ecs_set(world, first, ids.mesh, &posed) == e::ECS_OK &&
+              e::ecs_set(world, second, ids.mesh, &posed) == e::ECS_OK &&
+              e::ecs_add(world, first, ids.skin, &pose_a) == e::ECS_OK &&
+              e::ecs_add(world, second, ids.skin, &pose_b) == e::ECS_OK,
+          "skinned ECS casters");
+    check(s::hierarchy_update(hierarchy, world, scene) == s::HIERARCHY_OK, "refresh skinned transforms");
+    check(r::shadow_draw(shadow, world, ids, light_entity, view, &error) &&
+              r::shadow_stats(shadow).draw_calls == 2 && r::shadow_stats(shadow).submitted == 3,
+          "different animation frames share one palette draw");
+    auto *limited_skin = r::shadow_create(6, 32, server, mesh_type, texture_type, &error, material_type, 1);
+    check(limited_skin && !r::shadow_draw(limited_skin, world, ids, light_entity, view, &error) &&
+              !r::shadow_result(limited_skin),
+          "explicit skinned caster capacity enforced");
+    r::shadow_destroy(limited_skin);
+    const auto *posed_shadow = r::shadow_result(shadow);
+    check(fabs(depth_at(*posed_shadow, {-1.25f, 0, 0}) - plain_depth) < .01f &&
+              fabs(depth_at(*posed_shadow, {-.4f, 0, 0}) - occluded_depth) < .01f &&
+              fabs(depth_at(*posed_shadow, {1.0f, 0, 0}) - plain_depth) < .01f &&
+              fabs(depth_at(*posed_shadow, {2.0f, 0, 0}) - occluded_depth) < .01f,
+          "actual animated shadow geometry matches two offset poses");
+    auto missing_pose = pose_a;
+    missing_pose.palette = floor;
+    check(e::ecs_set(world, first, ids.skin, &missing_pose) == e::ECS_OK &&
+              r::shadow_draw(shadow, world, ids, light_entity, view, &error) &&
+              r::shadow_stats(shadow).unavailable == 1,
+          "wrong native palette type skips caster");
+    auto invalid_pose = pose_a;
+    invalid_pose.frame_b = 2;
+    check(e::ecs_set(world, first, ids.skin, &invalid_pose) == e::ECS_OK &&
+              !r::shadow_draw(shadow, world, ids, light_entity, view, &error) && !r::shadow_result(shadow),
+          "invalid palette frame rejects shadow");
+    check(e::ecs_remove(world, first, ids.skin) == e::ECS_OK &&
+              e::ecs_remove(world, second, ids.skin) == e::ECS_OK &&
+              e::ecs_set(world, second, ids.mesh, &caster) == e::ECS_OK &&
+              e::ecs_set(world, first, ids.mesh, &caster) == e::ECS_OK &&
+              s::hierarchy_update(hierarchy, world, scene) == s::HIERARCHY_OK,
+          "restore rigid casters");
     auto bad = caster;
     bad.frame_b = 2;
     check(e::ecs_set(world, first, ids.mesh, &bad) == e::ECS_OK &&

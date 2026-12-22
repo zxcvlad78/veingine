@@ -20,13 +20,16 @@ struct MeshKey {
     float tint[4];
     uint32_t index, frame_a, frame_b;
     float frame_mix;
+    const SkinPalette *palette;
+    const SkinRenderer *skin;
 };
 struct RenderScratch {
-    uint32_t max;
+    uint32_t max, max_skinned;
     const assets::AssetServer *assets;
     assets::AssetTypeId mesh_type, texture_type, material_type;
     MeshKey *meshes;
     Instance3D *mesh_instances, *mesh_sorted;
+    SkinInstance3D *skin_batch;
     RenderStats stats;
 };
 ecs::EcsStatus render_register(ecs::EcsWorld *w, const scene::SceneComponents &scene, RenderComponents *out) {
@@ -48,32 +51,46 @@ ecs::EcsStatus render_register(ecs::EcsWorld *w, const scene::SceneComponents &s
         if (status != ecs::ECS_OK)
             return status;
     }
+    const auto skin_status =
+        ecs::ecs_register(w, {sizeof(SkinRenderer), alignof(SkinRenderer), ecs::ECS_ARCHETYPE}, &ids.skin);
+    if (skin_status != ecs::ECS_OK)
+        return skin_status;
     *out = ids;
     return ecs::ECS_OK;
 }
 RenderScratch *render_create(uint32_t max, const assets::AssetServer *server, assets::AssetTypeId mesh_type,
-                             assets::AssetTypeId texture_type, assets::AssetTypeId material_type) {
-    if (!max || !server || !assets::asset_type_matches(server, mesh_type, mesh_asset_type_tag()) ||
+                             assets::AssetTypeId texture_type, assets::AssetTypeId material_type,
+                             uint32_t max_skinned) {
+    if (!max || max_skinned > max || !server ||
+        !assets::asset_type_matches(server, mesh_type, mesh_asset_type_tag()) ||
         !assets::asset_type_matches(server, texture_type, graphics::texture_asset_type_tag()) ||
         (material_type.index &&
          !assets::asset_type_matches(server, material_type, pbr_material_asset_type_tag())) ||
         (!material_type.index && material_type.owner) ||
-        size_t(max) > (SIZE_MAX - sizeof(RenderScratch)) / (sizeof(MeshKey) + 2 * sizeof(Instance3D)))
+        size_t(max) > (SIZE_MAX - sizeof(RenderScratch)) / (sizeof(MeshKey) + 2 * sizeof(Instance3D)) ||
+        size_t(max_skinned) >
+            (SIZE_MAX - sizeof(RenderScratch) - size_t(max) * (sizeof(MeshKey) + 2 * sizeof(Instance3D))) /
+                sizeof(SkinInstance3D))
         return nullptr;
     auto *r = static_cast<RenderScratch *>(calloc(1, sizeof(RenderScratch)));
     if (!r)
         return nullptr;
     r->max = max;
+    r->max_skinned = max_skinned;
     r->assets = server;
     r->mesh_type = mesh_type;
     r->texture_type = texture_type;
     r->material_type = material_type;
-    r->stats.allocated_bytes =
-        sizeof(RenderScratch) + size_t(max) * (sizeof(MeshKey) + 2 * sizeof(Instance3D));
+    r->stats.allocated_bytes = sizeof(RenderScratch) +
+                               size_t(max) * (sizeof(MeshKey) + 2 * sizeof(Instance3D)) +
+                               size_t(max_skinned) * sizeof(SkinInstance3D);
     r->meshes = static_cast<MeshKey *>(malloc(size_t(max) * sizeof(MeshKey)));
     r->mesh_instances = static_cast<Instance3D *>(malloc(size_t(max) * sizeof(Instance3D)));
     r->mesh_sorted = static_cast<Instance3D *>(malloc(size_t(max) * sizeof(Instance3D)));
-    if (!r->meshes || !r->mesh_instances || !r->mesh_sorted) {
+    r->skin_batch = max_skinned
+                        ? static_cast<SkinInstance3D *>(malloc(size_t(max_skinned) * sizeof(SkinInstance3D)))
+                        : nullptr;
+    if (!r->meshes || !r->mesh_instances || !r->mesh_sorted || (max_skinned && !r->skin_batch)) {
         render_destroy(r);
         return nullptr;
     }
@@ -85,6 +102,7 @@ void render_destroy(RenderScratch *r) {
     free(r->meshes);
     free(r->mesh_instances);
     free(r->mesh_sorted);
+    free(r->skin_batch);
     free(r);
 }
 RenderStats render_stats(const RenderScratch *r) { return r ? r->stats : RenderStats{}; }
@@ -92,7 +110,7 @@ namespace detail {
 bool render_components_valid(const ecs::EcsWorld *w, const RenderComponents &ids) {
     const ecs::EcsComponent components[]{
         ids.scene.local, ids.scene.global, ids.scene.parent, ids.scene.visibility,
-        ids.camera,      ids.mesh,         ids.light};
+        ids.camera,      ids.mesh,         ids.light,        ids.skin};
     for (size_t i = 0; i < sizeof(components) / sizeof(components[0]); ++i)
         for (size_t j = 0; j < i; ++j)
             if (components[i] == components[j])
@@ -103,7 +121,27 @@ bool render_components_valid(const ecs::EcsWorld *w, const RenderComponents &ids
            ecs::ecs_component_matches(w, ids.mesh,
                                       {sizeof(MeshRenderer), alignof(MeshRenderer), ecs::ECS_ARCHETYPE}) &&
            ecs::ecs_component_matches(
-               w, ids.light, {sizeof(DirectionalLight), alignof(DirectionalLight), ecs::ECS_ARCHETYPE});
+               w, ids.light, {sizeof(DirectionalLight), alignof(DirectionalLight), ecs::ECS_ARCHETYPE}) &&
+           ecs::ecs_component_matches(w, ids.skin,
+                                      {sizeof(SkinRenderer), alignof(SkinRenderer), ecs::ECS_ARCHETYPE});
+}
+bool resolve_skin(const assets::AssetServer *server, const Mesh3D &mesh, const SkinRenderer &skin,
+                  const SkinPalette **out, uint32_t *a, uint32_t *b, bool *unavailable) {
+    if (!out || !a || !b || !unavailable)
+        return false;
+    *out = nullptr;
+    *unavailable = false;
+    if (!mesh.joint_count || !skin.palette.generation || !isfinite(skin.mix) || skin.mix < 0 || skin.mix > 1)
+        return false;
+    const auto *palette = skin_palette_asset(server, skin.palette);
+    if (!palette) {
+        *unavailable = true;
+        return false;
+    }
+    if (!skin_palette_offsets(*palette, mesh.joint_count, skin.frame_a, skin.frame_b, skin.mix, a, b))
+        return false;
+    *out = palette;
+    return true;
 }
 bool mesh_geometry_valid(const MeshRenderer &m, const Mesh3D &mesh, const scene::Matrix4 &mat) {
     if (!mesh.vao || !mesh.layout_valid || m.frame_a >= mesh.frames || m.frame_b >= mesh.frames ||
@@ -230,6 +268,8 @@ int compare(const MeshKey &a, const MeshKey &b) {
         for (unsigned i = 0; i < 3; ++i)
             if (const int c = compare_value(a.team[i], b.team[i]))
                 return c;
+    if (a.palette != b.palette)
+        return compare_value(uintptr_t(a.palette), uintptr_t(b.palette));
     if (a.frame_a != b.frame_a)
         return a.frame_a < b.frame_a ? -1 : 1;
     if (a.frame_b != b.frame_b)
@@ -273,12 +313,15 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
     if (ecs::ecs_query_begin(w, {&ids.mesh, 1}, {}, &query) != ecs::ECS_OK)
         return graphics::detail::render_fail(error, "mesh query");
     r->stats = {0, 0, 0, 0, r->stats.allocated_bytes};
-    uint32_t count = 0;
+    uint32_t count = 0, skinned_count = 0;
     MaterialCache material_cache{};
     ecs::EcsBatch rows{};
     ecs::EcsStatus status{};
     while ((status = ecs::ecs_query_next(&query, &rows)) == ecs::ECS_OK) {
-        size_t ms{}, gs{};
+        size_t ms{}, gs{}, ss{};
+        const auto *skins = static_cast<const SkinRenderer *>(ecs::ecs_batch_column(&rows, ids.skin, &ss));
+        if (skins && ss != sizeof(SkinRenderer))
+            return graphics::detail::render_fail(error, "invalid skin column");
         auto *meshes = static_cast<const MeshRenderer *>(ecs::ecs_batch_column(&rows, ids.mesh, &ms));
         auto *transforms =
             static_cast<const scene::GlobalTransform *>(ecs::ecs_batch_column(&rows, ids.scene.global, &gs));
@@ -340,6 +383,23 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
                     team = m.team_color;
                 }
             }
+            const SkinPalette *palette{};
+            const SkinRenderer *skin = skins ? &skins[i] : nullptr;
+            if (mesh->joint_count) {
+                uint32_t a{}, b{};
+                bool unavailable{};
+                if (!skin || !detail::resolve_skin(r->assets, *mesh, *skin, &palette, &a, &b, &unavailable)) {
+                    if (unavailable) {
+                        ++r->stats.unavailable;
+                        continue;
+                    }
+                    return graphics::detail::render_fail(error, "invalid skinned mesh reference");
+                }
+                if (skinned_count == r->max_skinned)
+                    return graphics::detail::render_fail(error, "skinned render scratch limit");
+                ++skinned_count;
+            } else if (skin)
+                return graphics::detail::render_fail(error, "skin component on rigid mesh");
             if (count == r->max)
                 return graphics::detail::render_fail(error, "mesh render scratch limit");
             // Render pass owns backend mutation of mesh frame/instance caches; asset data remains pinned.
@@ -351,7 +411,9 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
                                 count,
                                 m.frame_a,
                                 m.frame_b,
-                                m.frame_mix};
+                                m.frame_mix,
+                                palette,
+                                skin};
             memcpy(r->mesh_instances[count++].transform, mat.values, sizeof(mat.values));
         }
     }
@@ -373,9 +435,22 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
             ++end;
         if (!renderer3d::mesh_select_frames(m.mesh, m.frame_a, m.frame_b, error))
             return false;
-        const bool instanced = end - i > 1;
-        if (instanced && !renderer3d::mesh_upload_instances(m.mesh, instances + i, end - i,
-                                                            graphics::BufferUsage::stream, error))
+        const bool instanced = m.palette || end - i > 1;
+        if (m.palette) {
+            for (uint32_t j = i; j < end; ++j) {
+                const auto &skin = *r->meshes[j].skin;
+                auto &payload = r->skin_batch[j - i];
+                payload.instance = instances[j];
+                if (!skin_palette_offsets(*m.palette, m.mesh->joint_count, skin.frame_a, skin.frame_b,
+                                          skin.mix, &payload.frame_a, &payload.frame_b))
+                    return graphics::detail::render_fail(error, "skin pose changed during draw");
+                payload.mix = skin.mix;
+            }
+            if (!mesh_upload_skin_instances(m.mesh, r->skin_batch, end - i, graphics::BufferUsage::stream,
+                                            error))
+                return false;
+        } else if (instanced && !mesh_upload_instances(m.mesh, instances + i, end - i,
+                                                       graphics::BufferUsage::stream, error))
             return false;
         Material3D material{};
         if (m.pbr) {
@@ -390,7 +465,7 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
         memcpy(material.tint, m.tint, sizeof(material.tint));
         if (!renderer3d::lit_draw(program, *m.mesh, material, lighting, shadow, vp.values,
                                   instanced ? identity.values : instances[i].transform, m.frame_mix,
-                                  instanced, error, camera_position))
+                                  instanced, error, camera_position, m.palette))
             return false;
         ++r->stats.draw_calls;
         r->stats.submitted += end - i;

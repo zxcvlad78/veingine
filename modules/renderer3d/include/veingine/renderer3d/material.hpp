@@ -4,6 +4,7 @@
 #include "veingine/graphics/texture.hpp"
 #include "veingine/graphics/texture_array.hpp"
 #include "veingine/renderer3d/mesh.hpp"
+#include "veingine/renderer3d/skin.hpp"
 
 namespace veingine::renderer3d {
 // Explicit material modes. The legacy directional path is retained for existing
@@ -66,6 +67,7 @@ struct LitProgram {
         fog_settings{}, shadow_pcf_radius{};
     int layer_enabled{}, layer_mode{}, layer_height{}, layer_slope{}, layer_settings{}, layer_macro{},
         layer_albedo{}, layer_orm{}, layer_normal{};
+    int skin_enabled{}, skin_palette{};
     int alpha_cutoff{}, double_sided{}, layer_control{}, control_bounds{}, control_strength{};
 };
 struct Material3D {
@@ -127,5 +129,5 @@ bool pbr_layer_textures_valid(const Material3D &);
 bool lit_draw(const LitProgram &, const Mesh3D &, const Material3D &, const DirectionalLightParams &,
               const DirectionalShadow *, const float view_projection[16], const float model[16],
               float frame_mix, bool instanced, graphics::RenderError *,
-              const float camera_position[3] = nullptr);
+              const float camera_position[3] = nullptr, const SkinPalette *palette = nullptr);
 } // namespace veingine::renderer3d

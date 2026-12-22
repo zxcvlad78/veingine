@@ -1,3 +1,4 @@
+#include "veingine/renderer3d/components.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/graphics/device.hpp"
 #include "veingine/platform/window.hpp"
@@ -136,7 +137,7 @@ int main(int argc, char **argv) {
     check(p::window_open(&window, {"Viewport regression", 320, 240, 3, 3, 0, true, false}, &window_error),
           window_error.message);
     constexpr int width = 320, height = 240;
-    auto *doc = veingine::level::document_create(4, 8, 2, 3, 4);
+    auto *doc = veingine::level::document_create(4, 8, 2, veingine::renderer3d::runtime_component_count, 4);
     auto *v = ed::viewport_create(argv[1], 4, &error);
     check(doc && v && ed::viewport_set_theme(v, dark.palette) && ed::viewport_bind(v, doc, &error),
           "viewport initialization");
@@ -315,7 +316,7 @@ int main(int argc, char **argv) {
         {"test.a", "A", nullptr, nullptr, {0, 1, veingine::ecs::ECS_ARCHETYPE}, 0, false},
         {"test.b", "B", nullptr, nullptr, {0, 1, veingine::ecs::ECS_ARCHETYPE}, 0, false}};
     const uint32_t authored = veingine::level::document_authored_archetype_capacity(4, kinds, 2);
-    auto *level = veingine::level::document_create(4, 16, 2, 3, authored + 4, kinds, 2);
+    auto *level = veingine::level::document_create(4, 16, 2, veingine::renderer3d::runtime_component_count, authored + 4, kinds, 2);
     check(level && authored == 4, "archetype capacity for level and render variants");
     veingine::level::ObjectId entities[4]{};
     for (uint32_t i = 0; i < 4; ++i) {
