@@ -297,6 +297,38 @@ static void font_test(const char *path) {
     check(ui_font_build(&atlas, {path, 18, 512, 256, 200, ranges, 2, '?'}) == UI_OK && atlas.pixels &&
               atlas.font.glyph_count > 95,
           "real font build");
+    FILE *source = fopen(path, "rb");
+    check(source && fseek(source, 0, SEEK_END) == 0, "font fixture seek");
+    const long length = ftell(source);
+    check(length > 0 && fseek(source, 0, SEEK_SET) == 0, "font fixture length");
+    auto *bytes = static_cast<uint8_t *>(malloc(size_t(length)));
+    check(bytes && fread(bytes, 1, size_t(length), source) == size_t(length) && fclose(source) == 0,
+          "font fixture bytes");
+    UiFontConfig cfg{nullptr, 18, 512, 256, 200, ranges, 2, '?'};
+    UiFontAtlas memory{};
+    const uint8_t invalid_bytes[] = {0, 1, 2, 3};
+    check(ui_font_build_memory(&memory, nullptr, 4, cfg) == UI_INVALID &&
+              ui_font_build_memory(&memory, invalid_bytes, 0, cfg) == UI_INVALID &&
+              ui_font_build_memory(&memory, invalid_bytes, sizeof(invalid_bytes), cfg) == UI_FONT_ERROR &&
+              !memory.pixels && !memory.font.glyphs,
+          "invalid memory source leaves atlas reset");
+    check(ui_font_build_memory(&memory, bytes, size_t(length), cfg) == UI_OK &&
+              memory.font.glyph_count == atlas.font.glyph_count && memory.width == atlas.width &&
+              memory.height == atlas.height && memory.font.line_height == atlas.font.line_height &&
+              !memcmp(memory.pixels, atlas.pixels, size_t(atlas.width) * atlas.height),
+          "memory rasterization matches direct font");
+    const auto *memory_pixels = memory.pixels;
+    check(ui_font_build_memory(&memory, bytes, size_t(length), cfg) == UI_INVALID &&
+              memory.pixels == memory_pixels,
+          "live atlas rebuild rejected without mutation");
+    memset(bytes, 0, size_t(length));
+    free(bytes);
+    check(ui_font_glyph(memory.font, 0x410)->codepoint == 0x410 &&
+              ui_measure_text(memory.font, "ABC", 3).x == ui_measure_text(atlas.font, "ABC", 3).x &&
+              !memcmp(memory.pixels, atlas.pixels, size_t(atlas.width) * atlas.height),
+          "memory atlas independent of source lifetime");
+    ui_font_destroy(&memory);
+    check(!memory.pixels && !memory.font.glyphs && !memory.width, "memory atlas destroyed");
     check(atlas.pixels[0] == 255 && atlas.pixels[1] == 0 &&
               ui_font_glyph(atlas.font, 0x410)->codepoint == 0x410,
           "atlas white texel/Cyrillic");

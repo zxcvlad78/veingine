@@ -1,4 +1,5 @@
 #include "veingine/assets/server.hpp"
+#include "veingine/assets/raw_bytes.hpp"
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -369,6 +370,54 @@ static void bad_outputs() {
           "invalid output reclaim");
     asset_server_destroy(s);
 }
+static void raw_bytes() {
+    auto cfg = config();
+    auto *s = asset_server_create(cfg);
+    check(s, "raw byte server");
+    auto loader = raw_bytes_asset_loader();
+    AssetTypeId type{}, other{};
+    check(loader.type_tag && asset_register(s, loader, &type) == ASSET_OK &&
+              asset_register(s, {loader.decode, nullptr, nullptr, nullptr}, &other) == ASSET_OK &&
+              asset_type_matches(s, type, raw_bytes_asset_loader().type_tag) &&
+              !asset_type_matches(s, other, loader.type_tag),
+          "raw byte payload type identity");
+    uint8_t bytes[] = {7, 0, 255, 42};
+    AssetHandle handle{}, empty{};
+    check(asset_request_memory(s, type, "bytes", 0, bytes, sizeof(bytes), &handle) == ASSET_OK &&
+              asset_request_memory(s, type, "empty", 0, nullptr, 0, &empty) == ASSET_OK,
+          "raw byte requests");
+    memset(bytes, 0, sizeof(bytes));
+    drain(s);
+    const auto *raw = asset_get(s, TypedAssetHandle<RawBytes>{handle, type});
+    const auto *zero = asset_get(s, TypedAssetHandle<RawBytes>{empty, type});
+    check(raw && raw->size == sizeof(bytes) && raw->bytes[0] == 7 && raw->bytes[1] == 0 &&
+              raw->bytes[2] == 255 && raw->bytes[3] == 42 && zero && !zero->size && !zero->bytes,
+          "raw bytes own immutable copy including empty");
+    check(asset_reload_memory(s, handle, bytes, sizeof(bytes)) == ASSET_OK, "raw byte reload");
+    memset(bytes, 1, sizeof(bytes));
+    drain(s);
+    raw = asset_get(s, TypedAssetHandle<RawBytes>{handle, type});
+    check(raw && raw->size == sizeof(bytes) && !raw->bytes[0] && !raw->bytes[3],
+          "raw byte reload independent source");
+    check(asset_release(s, empty) == ASSET_OK && asset_release(s, handle) == ASSET_OK &&
+              !asset_get(s, TypedAssetHandle<RawBytes>{handle, type}) && !asset_stats(s).payload_bytes,
+          "raw byte release reclaims arena");
+    asset_server_destroy(s);
+
+    cfg.max_payload_bytes = 128;
+    s = asset_server_create(cfg);
+    check(s && asset_register(s, loader, &type) == ASSET_OK, "raw byte limited server");
+    uint8_t limited[96]{};
+    check(asset_request_memory(s, type, "limited", 0, limited, sizeof(limited), &handle) == ASSET_OK,
+          "raw byte source fits initial budget");
+    drain(s);
+    check(info(s, handle).state == ASSET_FAILED && info(s, handle).error.status == ASSET_LIMIT &&
+              !asset_get(s, TypedAssetHandle<RawBytes>{handle, type}) &&
+              asset_stats(s).payload_bytes == sizeof("limited"),
+          "raw byte decode budget failure retains only the live entry key");
+    check(asset_release(s, handle) == ASSET_OK && !asset_stats(s).payload_bytes, "raw byte failed release");
+    asset_server_destroy(s);
+}
 static AssetError oversize(const AssetInput &, AssetArena *arena, void *, void **out) {
     *out = asset_allocate(arena, 1000000, 64);
     return {*out ? ASSET_OK : asset_allocation_status(arena), 0};
@@ -514,6 +563,7 @@ int main(int argc, char **argv) {
     canceled_queue();
     bad_outputs();
     limits();
+    raw_bytes();
     rejected_decode_reclaims_before_pump();
     puts("AssetServer: real asynchronous file and memory loading, custom types, lifetime, reload, budget, "
          "path and worker tests passed");

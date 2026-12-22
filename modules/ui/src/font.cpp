@@ -100,8 +100,9 @@ UiPoint ui_measure_text(const UiFont &font, const char *text, size_t bytes) {
     }
     return {fmaxf(width, x), height};
 }
-UiStatus ui_font_build(UiFontAtlas *out, const UiFontConfig &cfg) {
-    if (!out || out->pixels || out->font.glyphs || !cfg.path || !cfg.pixel_height ||
+static UiStatus build_font(UiFontAtlas *out, const UiFontConfig &cfg, const uint8_t *source,
+                           size_t source_size) {
+    if (!out || out->pixels || out->font.glyphs || (!source && !cfg.path) || !cfg.pixel_height ||
         cfg.pixel_height > INT_MAX || cfg.atlas_width < 3 || cfg.atlas_height < 3 || !cfg.ranges ||
         !cfg.range_count || !cfg.max_glyphs)
         return UI_INVALID;
@@ -131,7 +132,9 @@ UiStatus ui_font_build(UiFontAtlas *out, const UiFontConfig &cfg) {
     FT_Face face{};
     UiStatus status = UI_FONT_ERROR;
     UiFont font{};
-    if (FT_Init_FreeType(&lib) == 0 && FT_New_Face(lib, cfg.path, 0, &face) == 0 &&
+    if (FT_Init_FreeType(&lib) == 0 &&
+        (source ? FT_New_Memory_Face(lib, source, static_cast<FT_Long>(source_size), 0, &face)
+                : FT_New_Face(lib, cfg.path, 0, &face)) == 0 &&
         FT_Set_Pixel_Sizes(face, 0, cfg.pixel_height) == 0) {
         font = {glyphs,
                 0,
@@ -222,6 +225,16 @@ UiStatus ui_font_build(UiFontAtlas *out, const UiFontConfig &cfg) {
     }
     *out = {font, pixels, cfg.atlas_width, cfg.atlas_height};
     return UI_OK;
+}
+UiStatus ui_font_build(UiFontAtlas *out, const UiFontConfig &cfg) {
+    return build_font(out, cfg, nullptr, 0);
+}
+UiStatus ui_font_build_memory(UiFontAtlas *out, const uint8_t *bytes, size_t size, const UiFontConfig &cfg) {
+    if (!bytes || !size)
+        return UI_INVALID;
+    if (size > size_t(LONG_MAX))
+        return UI_LIMIT;
+    return build_font(out, cfg, bytes, size);
 }
 void ui_font_release_pixels(UiFontAtlas *atlas) {
     if (atlas) {

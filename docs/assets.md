@@ -170,3 +170,9 @@ and network integration smoke.
 Future: explicit dependency graph/leases, file watcher and load priorities,
 frame-budgeted GPU streaming, more image/model/font/audio codecs. Use
 measured budgets and tests before adding abstraction.
+
+### Raw-byte sources
+
+`veingine/assets/raw_bytes.hpp` provides `raw_bytes_asset_loader()` and immutable `RawBytes {const uint8_t *bytes; size_t size;}`. Register it with AssetServer when an owner-side consumer needs unparsed source content, e.g. a font face. Decode copies the validated `AssetInput` into one arena allocation (header and bytes); empty input is represented by null bytes and size zero. The loader declares a distinct payload type, uses the existing global budget and owner lifetime, and needs neither backend finalization nor a custom destructor. Do not retain the pointer through release, pump, reload or server destruction. Failed reload preserves the earlier revision; failed initial decode releases source/arena storage (the live entry key remains until its final release).
+
+Veinbash requests a rooted `.ttf` through this loader, passes the resident view to `ui_font_build_memory` synchronously, releases the temporary font source and only then creates a world borrowing immutable scenario data. No direct file read in the game client. Tests verify typed registration, independent input ownership, empty and binary sources, reload, budget refusal and final payload reclamation.

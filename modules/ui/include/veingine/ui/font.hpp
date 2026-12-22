@@ -35,6 +35,9 @@ struct UiFontAtlas {
     uint32_t width, height;
 };
 UiStatus ui_font_build(UiFontAtlas *, const UiFontConfig &);
+// Uses borrowed font bytes only during this call; config.path is ignored.
+// On failure the output is unchanged, as with ui_font_build.
+UiStatus ui_font_build_memory(UiFontAtlas *, const uint8_t *bytes, size_t size, const UiFontConfig &);
 void ui_font_release_pixels(UiFontAtlas *); // after GPU upload; retains glyph metadata
 void ui_font_destroy(UiFontAtlas *);
 const UiGlyph *ui_font_glyph(const UiFont &, uint32_t codepoint);
