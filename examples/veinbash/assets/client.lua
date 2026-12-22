@@ -1,0 +1,30 @@
+-- Client-only view, initial deployment and controls. Stable keys resolve the
+-- actual simulation definitions from veinbash.lua; no duplicate game rules.
+local spawn={}
+for i=0,3 do
+ spawn[#spawn+1]={owner="covenant",definition="roadwarden",x=-29+i*2,z=15}
+ spawn[#spawn+1]={owner="covenant",definition="salvager",x=-29+i*2,z=13}
+ spawn[#spawn+1]={owner="wayfarers",definition="roadwarden",x=25+i*2,z=-13}
+end
+client_config{
+ title="VEINBASH | Reach of the Fallen",
+ scenario_title="Reach of the Fallen",
+ players={
+  {id="covenant",start="west_basin",tint={.68,.88,1},controlled=true},
+  {id="wayfarers",start="east_rise",tint={1,.48,.33},controlled=false}
+ },
+ spawns=spawn,
+ font="DejaVuSans.ttf", ruin_mesh="models/ruin.mesh",
+ camera_height=22,camera_pitch=1.02,camera_fov=.90,min_height=6,max_height=48,
+ camera_speed=17,zoom_step=.15,drag_threshold=7,pick_radius=13,
+ window_width=1280,window_height=800,hud_height=136,map_side=110,header_height=38,
+ tick_hz=60,frame_hz=60,max_catchup=4,route_count=8,flow_budget_mib=16,terrain_budget_mib=16,
+ workers=2,job_grain=256,job_min_items=1024,job_min_cost=65536,estimated_move_cost=64,
+ input={"A","D","W","S","H","F","X"},
+ colors={
+  clear={.037,.048,.061},light={.91,.86,.75},ambient={.46,.51,.51},
+  ground={.155,.188,.161},rough={.23,.215,.18},blocked={.25,.27,.25},
+  ui_panel={.045,.065,.076},ui_accent={.78,.65,.38},ui_text={.84,.87,.80},
+  ui_muted={.39,.53,.52},ui_warning={.95,.36,.25}
+ }
+}

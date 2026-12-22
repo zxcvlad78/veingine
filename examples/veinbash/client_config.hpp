@@ -1,0 +1,34 @@
+#pragma once
+#include "veingine/assets/loader.hpp"
+
+namespace veingine::examples::veinbash {
+struct ClientSpawn {
+    char definition[128];
+    uint32_t owner; // resolved index into the authored player list
+    float x, z;
+};
+struct ClientPlayer {
+    char id[128], start[128];
+    float tint[3];
+    bool controlled;
+};
+struct ClientPalette {
+    float clear[3], light[3], ambient[3], ground[3], rough[3], blocked[3], ui_panel[3], ui_accent[3],
+        ui_text[3], ui_muted[3], ui_warning[3];
+};
+struct ClientConfig {
+    char title[128], scenario_title[128], font[128], ruin_mesh[128], input[7][32];
+    float camera_height, camera_pitch, camera_fov, min_height, max_height, camera_speed, zoom_step,
+        drag_threshold, pick_radius;
+    uint32_t window_width, window_height, hud_height, map_side, header_height;
+    uint32_t tick_hz, frame_hz, max_catchup, route_count, flow_budget_mib, terrain_budget_mib;
+    uint32_t workers, job_grain, job_min_items, job_min_cost, estimated_move_cost;
+    ClientPalette colors;
+    const ClientSpawn *spawns;
+    const ClientPlayer *players;
+    uint32_t spawn_count, player_count, local_player;
+};
+// Client data is independent of the authoritative Content schema. Loader parses
+// a restricted Lua configuration once into an arena; no file reading in client.
+assets::AssetLoader client_config_loader();
+} // namespace veingine::examples::veinbash

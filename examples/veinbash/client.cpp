@@ -1,0 +1,914 @@
+#include "actors.hpp"
+#include "client_assets.hpp"
+#include "veingine/assets/raw_bytes.hpp"
+#include "veingine/ecs/component.hpp"
+#include "veingine/ecs/entity.hpp"
+#include "veingine/ecs/query.hpp"
+#include "veingine/graphics/device.hpp"
+#include "veingine/loop/core.hpp"
+#include "veingine/platform/window.hpp"
+#include "veingine/renderer3d/camera.hpp"
+#include "veingine/renderer3d/system.hpp"
+#include "veingine/renderer3d/visibility.hpp"
+#include "veingine/scene/hierarchy.hpp"
+#include "veingine/ui/context.hpp"
+#include "veingine/ui/draw.hpp"
+#include "veingine/ui/font.hpp"
+#include "veingine/ui_gl/renderer.hpp"
+#include <GL/glew.h>
+#include <limits.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+namespace veingine::examples::veinbash {
+namespace r3 = renderer3d;
+namespace gfx = graphics;
+namespace pl = platform;
+namespace ug = ui_gl;
+namespace {
+constexpr int default_width = 1280, default_height = 800;
+struct PlayerView {
+    ecs::EcsEntity entity, headquarters;
+    const StartSite *start;
+};
+struct Client {
+    ClientAssets assets{};
+    const Content *content{};
+    const ClientConfig *config{};
+    World world{};
+    Actors *actors{};
+    jobs::JobPool jobs{};
+    scene::Hierarchy *hierarchy{};
+    r3::RenderComponents render_ids{};
+    r3::RenderScratch *render{};
+    r3::LitProgram lit{};
+    PlayerView *players{};
+    uint32_t *owner_index{};
+    ecs::EcsEntity camera{}, light{}, first_actor{};
+    ecs::EcsEntity *selection{};
+    uint32_t selected{};
+    pl::Window window{};
+    gfx::RenderError error{};
+    pl::WindowError window_error{};
+    ui::UiFontAtlas font{};
+    gfx::Texture font_texture{};
+    ui::UiContext *hud{};
+    ug::UiGlRenderer hud_gl{};
+    SDL_Scancode keys[7]{};
+    r3::View3D view{};
+    r3::Matrix4 vp{};
+    float cx{}, cz{}, height{}, mx{}, my{}, press_x{}, press_y{}, target_x{}, target_z{};
+    float start_x{}, start_z{};
+    int w = default_width, h = default_height, pw = default_width, ph = default_height;
+    bool running{true}, smoke{}, failed{}, dragging{}, placing{true}, view_valid{}, target_valid{},
+        smoke_commanded{};
+    char status[160]{};
+};
+bool same(ecs::EcsEntity a, ecs::EcsEntity b) { return a.index == b.index && a.generation == b.generation; }
+void status(Client &c, const char *s) { snprintf(c.status, sizeof(c.status), "%s", s); }
+float clamp(float x, float low, float high) { return fminf(high, fmaxf(low, x)); }
+scene::Transform *local(Client &c, ecs::EcsEntity e) {
+    return static_cast<scene::Transform *>(ecs::ecs_get(c.world.ecs, e, c.world.scene.local));
+}
+const Actor *actor(Client &c, ecs::EcsEntity e) {
+    return static_cast<const Actor *>(ecs::ecs_get_const(c.world.ecs, e, c.world.actor));
+}
+
+ui::UiColor color(const float p[3], float a = 1) { return {p[0], p[1], p[2], a}; }
+bool file_path(char *out, size_t cap, const char *root, const char *name) {
+    if (!root || !*root || !name || !*name)
+        return false;
+    int n = snprintf(out, cap, "%s%s%s", root, root[strlen(root) - 1] == '/' ? "" : "/", name);
+    return n >= 0 && size_t(n) < cap;
+}
+bool attach(Client &c, ecs::EcsEntity entity, assets::AssetHandle mesh, uint32_t faction) {
+    r3::MeshRenderer draw{};
+    draw.mesh = mesh;
+    if (faction < c.config->player_count)
+        memcpy(draw.tint, c.config->players[faction].tint, 3 * sizeof(float));
+    return ecs::ecs_add(c.world.ecs, entity, c.render_ids.mesh, &draw) == ecs::ECS_OK;
+}
+bool renderable(Client &c, assets::AssetHandle mesh, float x, float z, float scale) {
+    ecs::EcsEntity e{};
+    if (ecs::ecs_spawn(c.world.ecs, {&c.render_ids.mesh, 1}, &e) != ecs::ECS_OK)
+        return false;
+    r3::MeshRenderer draw{};
+    draw.mesh = mesh;
+    scene::Transform t{};
+    t.translation = {x, 0, z};
+    t.scale = {scale, scale, scale};
+    return ecs::ecs_set(c.world.ecs, e, c.render_ids.mesh, &draw) == ecs::ECS_OK &&
+           ecs::ecs_set(c.world.ecs, e, c.world.scene.local, &t) == ecs::ECS_OK;
+}
+bool place(Client &c, unsigned side, float x, float z) {
+    ecs::EcsEntity entity{};
+    const auto result = world_place_headquarters(&c.world, c.players[side].entity, x, z, &entity);
+    if (result != PLACEMENT_OK) {
+        switch (result) {
+        case PLACEMENT_BLOCKED:
+            status(c, "Blocked terrain: choose a clear footprint.");
+            break;
+        case PLACEMENT_OCCUPIED:
+            status(c, "Footprint occupied.");
+            break;
+        case PLACEMENT_OUTSIDE_MAP:
+            status(c, "Footprint outside the map.");
+            break;
+        default:
+            status(c, "Placement rejected.");
+            break;
+        }
+        return false;
+    }
+    const auto *b = static_cast<const Building *>(ecs::ecs_get_const(c.world.ecs, entity, c.world.building));
+    if (!b || b->definition >= c.assets.building_count ||
+        !attach(c, entity, c.assets.buildings[b->definition], side)) {
+        c.failed = true;
+        return false; // Authoritative placement succeeded: stop rather than lie about visual state.
+    }
+    c.players[side].headquarters = entity;
+    if (side == c.config->local_player) {
+        c.placing = false;
+        status(c, "Settlement founded. Select your people and issue movement orders.");
+    }
+    return true;
+}
+bool create_world(Client &c) {
+    status(c, "Resolve resident content");
+    c.content = client_content(c.assets);
+    c.config = client_config(c.assets);
+    if (!c.content || !c.config)
+        return false;
+    const auto &map = c.content->terrain;
+    uint64_t blocked = 0;
+    for (uint64_t i = 0; i < uint64_t(map.columns) * map.rows; ++i)
+        blocked += map.costs[i] == 0;
+    const uint64_t capacity =
+        uint64_t(c.config->spawn_count) + blocked + 2 * uint64_t(c.config->player_count) + 4;
+    status(c, "Create authoritative ECS world and terrain overlay");
+    if (capacity > UINT32_MAX ||
+        !world_create(&c.world, c.content,
+                      {{uint32_t(capacity), 32, 48}, size_t(c.config->terrain_budget_mib) * 1024 * 1024}))
+        return false;
+    status(c, "Register renderer components and hierarchy");
+    c.hierarchy = scene::hierarchy_create(uint32_t(capacity));
+    if (!c.hierarchy || r3::render_register(c.world.ecs, c.world.scene, &c.render_ids) != ecs::ECS_OK)
+        return false;
+    status(c, "Resolve and create configured players");
+    c.players = static_cast<PlayerView *>(calloc(c.config->player_count, sizeof(PlayerView)));
+    c.owner_index = static_cast<uint32_t *>(calloc(c.world.max_entities, sizeof(uint32_t)));
+    if (!c.players || !c.owner_index)
+        return false;
+    for (uint32_t i = 0; i < c.config->player_count; ++i) {
+        uint32_t index{};
+        if (!content_find_start(*c.content, c.config->players[i].start, &index))
+            return false;
+        c.players[i].start = &c.content->starts[index];
+        if (world_add_player(&c.world, c.players[i].start->building, &c.players[i].entity) != ecs::ECS_OK)
+            return false;
+        if (c.players[i].entity.index >= c.world.max_entities)
+            return false;
+        c.owner_index[c.players[i].entity.index] = i + 1;
+    }
+    status(c, "Place configured nonlocal headquarters");
+    for (uint32_t i = 0; i < c.config->player_count; ++i)
+        if (i != c.config->local_player && !place(c, i, c.players[i].start->x, c.players[i].start->z))
+            return false;
+    status(c, "Create actor runtime and job pool");
+    c.actors = actors_create(&c.world, {c.config->spawn_count, c.config->route_count,
+                                        size_t(c.config->flow_budget_mib) * 1024 * 1024,
+                                        c.config->estimated_move_cost});
+    if (c.config->workers &&
+        jobs::job_pool_open(&c.jobs, {c.config->workers, size_t(c.config->workers + 1) * 4,
+                                      c.config->job_grain, c.config->job_min_items, c.config->job_min_cost})
+                .status != jobs::job_ok)
+        return false;
+    c.selection = static_cast<ecs::EcsEntity *>(calloc(c.config->spawn_count, sizeof(ecs::EcsEntity)));
+    auto *spawns = static_cast<ActorSpawn *>(calloc(c.config->spawn_count, sizeof(ActorSpawn)));
+    auto *entities = static_cast<ecs::EcsEntity *>(calloc(c.config->spawn_count, sizeof(ecs::EcsEntity)));
+    bool ok = c.actors && c.selection && spawns && entities;
+    for (uint32_t i = 0; ok && i < c.config->spawn_count; ++i) {
+        const auto &s = c.config->spawns[i];
+        uint32_t index{};
+        ok = content_find_actor(*c.content, s.definition, &index);
+        spawns[i] = {c.players[s.owner].entity, index, s.x, s.z};
+    }
+    status(c, "Spawn authored actor deployment");
+    if (ok) {
+        const auto result = actors_spawn(c.actors, spawns, c.config->spawn_count, entities);
+        if (result != ACTORS_OK)
+            fprintf(stderr, "Actor deployment status=%u\n", unsigned(result));
+        ok = result == ACTORS_OK;
+    }
+    for (uint32_t i = 0; ok && i < c.config->spawn_count; ++i) {
+        const auto faction = c.config->spawns[i].owner;
+        ok = attach(c, entities[i], c.assets.actors[spawns[i].definition], faction);
+        if (faction == c.config->local_player && !c.first_actor.generation)
+            c.first_actor = entities[i];
+    }
+    free(spawns);
+    free(entities);
+    if (!ok)
+        return false;
+    status(c, "Attach generated terrain mesh");
+    if (!renderable(c, c.assets.terrain, 0, 0, 1))
+        return false;
+    // Blocker models correspond to actual impassable terrain cells; not a
+    // separate invisible obstacle set. Navigation still uses its real map.
+    status(c, "Attach authored blocked-cell ruin meshes");
+    for (uint32_t i = 0; i < map_cell_count(c.world.map); ++i) {
+        uint16_t cost{};
+        float x{}, z{};
+        if (!map_base_cost(c.world.map, i, &cost) || !map_cell_center(c.world.map, i, &x, &z))
+            return false;
+        if (!cost && !renderable(c, c.assets.ruin, x, z, map.cell_size))
+            return false;
+    }
+    status(c, "Create camera and directional light");
+    if (ecs::ecs_spawn(c.world.ecs, {&c.render_ids.camera, 1}, &c.camera) != ecs::ECS_OK ||
+        ecs::ecs_spawn(c.world.ecs, {&c.render_ids.light, 1}, &c.light) != ecs::ECS_OK)
+        return false;
+    r3::DirectionalLight light{};
+    memcpy(light.color, c.config->colors.light, sizeof(light.color));
+    memcpy(light.ambient, c.config->colors.ambient, sizeof(light.ambient));
+    if (ecs::ecs_set(c.world.ecs, c.light, c.render_ids.light, &light) != ecs::ECS_OK)
+        return false;
+    auto *lt = local(c, c.light);
+    if (!lt)
+        return false;
+    lt->rotation = {-.4f, .3f, .12f, .85f};
+    c.cx = c.players[c.config->local_player].start->x;
+    c.cz = c.players[c.config->local_player].start->z;
+    c.height = c.config->camera_height;
+    status(c, "Choose the site of your headquarters. Left click to place; H centers the suggested site.");
+    return true;
+}
+bool init(Client &c, const char *root, const char *scenario, const char *view) {
+    // Load configuration after creating an owning GL context, then set the
+    // authored title. This prevents a second bootstrap asset registry.
+    if (!pl::window_open(&c.window, {"Veinbash", c.w, c.h, 3, 3, 0, c.smoke, true}, &c.window_error))
+        return false;
+    status(c, "Preload content, models and client configuration");
+    if (!client_assets_create(&c.assets, root, scenario, view)) return false;
+    status(c, "Rasterize the font from confined AssetServer bytes");
+    const auto *font_data = static_cast<const assets::RawBytes *>(
+        assets::asset_get(c.assets.server, c.assets.font, c.assets.raw_type));
+    const ui::UiCodepointRange glyphs[] = {{32, 126}};
+    if (!font_data || ui::ui_font_build_memory(&c.font, font_data->bytes, font_data->size,
+        {nullptr, 22, 512, 512, 128, glyphs, 1, '?'}) != ui::UI_OK) return false;
+    // Atlas owns its raster/glyph data. Release temporary source bytes before
+    // creating the world, which borrows content for a frozen read-only phase.
+    font_data = nullptr;
+    if (assets::asset_release(c.assets.server, c.assets.font) != assets::ASSET_OK) return false;
+    c.assets.font = {};
+    if (!create_world(c)) return false;
+    status(c, "Configure window, camera controls and HUD");
+    SDL_SetWindowTitle(c.window.handle, c.config->title);
+    SDL_SetWindowSize(c.window.handle, int(c.config->window_width), int(c.config->window_height));
+    SDL_SetWindowMinimumSize(c.window.handle, 960, 640);
+    for (unsigned i = 0; i < 7; ++i) {
+        c.keys[i] = SDL_GetScancodeFromName(c.config->input[i]);
+        if (c.keys[i] == SDL_SCANCODE_UNKNOWN)
+            return false;
+    }
+    c.render =
+        r3::render_create(c.world.max_entities, c.assets.server, c.assets.mesh_type, c.assets.texture_type);
+    if (!gfx::texture_create(&c.font_texture, int(c.font.width), int(c.font.height),
+                            gfx::TextureFormat::mask8, gfx::TextureFilter::linear, c.font.pixels, &c.error))
+        return false;
+    c.font.font.texture = c.font_texture.id;
+    ui::ui_font_release_pixels(&c.font);
+    c.hud = ui::ui_create({65536, 4096, 8, c.font_texture.id, {}, {.5f / c.font.width, .5f / c.font.height}});
+    const bool ready = c.render && c.hud && r3::lit_program_create(&c.lit, &c.error) &&
+                       ug::ui_gl_create(&c.hud_gl, &c.error);
+    if (ready)
+        status(c, "Choose the site of your headquarters. Left click to place; site key centers suggestion.");
+    return ready;
+}
+void cleanup(Client &c) {
+    ui::ui_destroy(c.hud);
+    if (c.window.context) {
+        ug::ui_gl_destroy(&c.hud_gl);
+        gfx::texture_destroy(&c.font_texture);
+        r3::lit_program_destroy(&c.lit);
+    }
+    ui::ui_font_destroy(&c.font);
+    r3::render_destroy(c.render);
+    scene::hierarchy_destroy(c.hierarchy);
+    if (c.jobs.state)
+        jobs::job_pool_close(&c.jobs);
+    actors_destroy(c.actors);
+    world_destroy(&c.world);
+    free(c.selection);
+    free(c.players);
+    free(c.owner_index);
+    client_assets_destroy(&c.assets);
+    pl::window_close(&c.window);
+}
+bool camera(Client &c) {
+    auto *t = local(c, c.camera);
+    if (!t)
+        return false;
+    const auto &cfg = *c.config;
+    const float h = c.height, p = cfg.camera_pitch;
+    t->translation = {c.cx, h, c.cz + h / tanf(p)};
+    t->rotation = {-sinf(p * .5f), 0, 0, cosf(p * .5f)};
+    const float far_plane = 4 * fmaxf(c.content->map_width, c.content->map_depth) + cfg.max_height * 3;
+    r3::Camera3D cam{cfg.camera_fov, float(c.pw) / c.ph, .15f, far_plane};
+    c.view = {{t->translation.x, t->translation.y, t->translation.z},
+              {c.cx, 0, c.cz},
+              {0, 1, 0},
+              cam.vertical_fov,
+              cam.aspect,
+              cam.near_plane,
+              cam.far_plane};
+    return ecs::ecs_set(c.world.ecs, c.camera, c.render_ids.camera, &cam) == ecs::ECS_OK &&
+           scene::hierarchy_update(c.hierarchy, c.world.ecs, c.world.scene) == scene::HIERARCHY_OK &&
+           r3::camera3d_matrix(&c.vp, c.view);
+}
+bool project(Client &c, scene::Vec3 p, r3::ScreenPoint3D *o) {
+    return c.view_valid && r3::project3d(o, c.vp, {p.x, p.y, p.z}, float(c.w), float(c.h)) &&
+           o->depth >= -1 && o->depth <= 1;
+}
+bool ground(Client &c, float x, float y, float *gx, float *gz) {
+    r3::Ray3D ray{};
+    if (!c.view_valid || !r3::camera3d_ray(&ray, c.view, x, y, float(c.w), float(c.h)) ||
+        ray.direction.y >= -.00001f)
+        return false;
+    const float t = -ray.origin.y / ray.direction.y;
+    *gx = ray.origin.x + ray.direction.x * t;
+    *gz = ray.origin.z + ray.direction.z * t;
+    uint32_t cell{};
+    return map_world_to_cell(c.world.map, *gx, *gz, &cell);
+}
+template <typename F> void visit_actors(Client &c, F f) {
+    const ecs::EcsComponent ids[]{c.world.scene.local, c.world.actor};
+    ecs::EcsQuery q{};
+    ecs::EcsBatch b{};
+    if (ecs::ecs_query_begin(c.world.ecs, {ids, 2}, {}, &q) != ecs::ECS_OK)
+        return;
+    while (ecs::ecs_query_next(&q, &b) == ecs::ECS_OK) {
+        size_t sa{}, st{};
+        auto *values = static_cast<const Actor *>(ecs::ecs_batch_column(&b, c.world.actor, &sa));
+        auto *positions =
+            static_cast<const scene::Transform *>(ecs::ecs_batch_column(&b, c.world.scene.local, &st));
+        if (!values || !positions || sa != sizeof(Actor) || st != sizeof(scene::Transform))
+            return;
+        for (uint32_t i = 0; i < b.count; ++i)
+            f(b.entities[i], values[i], positions[i]);
+    }
+}
+const r3::Mesh3D *actor_mesh(Client &c, const Actor &a) {
+    if (a.definition >= c.assets.actor_count)
+        return nullptr;
+    return static_cast<const r3::Mesh3D *>(
+        assets::asset_get(c.assets.server, c.assets.actors[a.definition], c.assets.mesh_type));
+}
+scene::Vec3 actor_center(Client &c, const Actor &a, const scene::Transform &t) {
+    auto p = t.translation;
+    const auto *m = actor_mesh(c, a);
+    if (m && m->has_bounds)
+        p.y += (m->bounds.min[1] + m->bounds.max[1]) * .5f;
+    return p;
+}
+bool intersect(const r3::Ray3D &ray, const r3::Bounds3D &bounds, double *distance) {
+    const float o[]{ray.origin.x, ray.origin.y, ray.origin.z},
+        d[]{ray.direction.x, ray.direction.y, ray.direction.z};
+    double near = 0, far = INFINITY;
+    for (unsigned i = 0; i < 3; ++i) {
+        if (!d[i]) {
+            if (o[i] < bounds.min[i] || o[i] > bounds.max[i])
+                return false;
+            continue;
+        }
+        double a = (double(bounds.min[i]) - o[i]) / d[i], b = (double(bounds.max[i]) - o[i]) / d[i];
+        near = fmax(near, fmin(a, b));
+        far = fmin(far, fmax(a, b));
+        if (near > far)
+            return false;
+    }
+    *distance = near;
+    return true;
+}
+ecs::EcsEntity pick(Client &c, float x, float y) {
+    r3::Ray3D ray{};
+    if (!c.view_valid || !r3::camera3d_ray(&ray, c.view, x, y, float(c.w), float(c.h)))
+        return {};
+    ecs::EcsEntity hit{}, tolerance{};
+    double depth = INFINITY;
+    float nearest = c.config->pick_radius * c.config->pick_radius;
+    visit_actors(c, [&](ecs::EcsEntity e, const Actor &a, const scene::Transform &t) {
+        if (!same(a.owner, c.players[c.config->local_player].entity) || a.hp <= 0)
+            return;
+        const auto *mesh = actor_mesh(c, a);
+        const auto *global = static_cast<const scene::GlobalTransform *>(
+            ecs::ecs_get_const(c.world.ecs, e, c.world.scene.global));
+        if (mesh && mesh->has_bounds && global) {
+            r3::Bounds3D b{};
+            double dist{};
+            if (r3::bounds_transform(&b, mesh->bounds, global->matrix.values) && intersect(ray, b, &dist) &&
+                dist < depth) {
+                depth = dist;
+                hit = e;
+            }
+        }
+        r3::ScreenPoint3D p{};
+        if (project(c, actor_center(c, a, t), &p)) {
+            float dx = p.x - x, dy = p.y - y, d = dx * dx + dy * dy;
+            if (d < nearest) {
+                nearest = d;
+                tolerance = e;
+            }
+        }
+    });
+    return hit.generation ? hit : tolerance;
+}
+bool contains(const Client &c, ecs::EcsEntity e) {
+    for (uint32_t i = 0; i < c.selected; ++i)
+        if (same(c.selection[i], e))
+            return true;
+    return false;
+}
+void select_one(Client &c, ecs::EcsEntity e, bool add) {
+    if (!add)
+        c.selected = 0;
+    if (e.generation && !contains(c, e) && c.selected < c.config->spawn_count)
+        c.selection[c.selected++] = e;
+}
+void select_box(Client &c, float x, float y, bool add) {
+    if (!add)
+        c.selected = 0;
+    const float l = fminf(c.press_x, x), r = fmaxf(c.press_x, x), t = fminf(c.press_y, y),
+                b = fmaxf(c.press_y, y);
+    visit_actors(c, [&](ecs::EcsEntity e, const Actor &a, const scene::Transform &tr) {
+        if (!same(a.owner, c.players[c.config->local_player].entity) || a.hp <= 0)
+            return;
+        r3::ScreenPoint3D p{};
+        if (project(c, actor_center(c, a, tr), &p) && p.x >= l && p.x <= r && p.y >= t && p.y <= b)
+            select_one(c, e, true);
+    });
+}
+bool issue_move(Client &c, float x, float y) {
+    float gx{}, gz{};
+    if (!c.selected || !ground(c, x, y, &gx, &gz)) {
+        status(c, "Select people and choose a map destination.");
+        return false;
+    }
+    const auto result =
+        actors_move(c.actors, c.players[c.config->local_player].entity, c.selection, c.selected, gx, gz);
+    if (result != ACTORS_OK) {
+        status(c, result == ACTORS_NO_PATH ? "No navigable route to this destination."
+                                           : "Movement order rejected.");
+        return false;
+    }
+    c.target_x = gx;
+    c.target_z = gz;
+    c.target_valid = true;
+    status(c, "Movement order issued.");
+    return true;
+}
+ui::UiRect minimap(const Client &c) {
+    return {12, float(c.h) - c.config->hud_height + 12, float(c.config->map_side), float(c.config->map_side)};
+}
+bool inside(ui::UiRect r, float x, float y) {
+    return x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height;
+}
+void pan_to(Client &c, float x, float z) {
+    c.cx = clamp(x, -c.content->map_width * .5f, c.content->map_width * .5f);
+    c.cz = clamp(z, -c.content->map_depth * .5f, c.content->map_depth * .5f);
+}
+bool view_input(Client &c, float x, float y, bool right) {
+    if (!c.view_valid)
+        return false;
+    const auto map = minimap(c);
+    if (inside(map, x, y)) {
+        pan_to(c, (x - map.x) / map.width * c.content->map_width - c.content->map_width * .5f,
+               (y - map.y) / map.height * c.content->map_depth - c.content->map_depth * .5f);
+        return true;
+    }
+    if (y < c.config->header_height || y > c.h - c.config->hud_height)
+        return false;
+    if (right)
+        return issue_move(c, x, y);
+    if (c.placing) {
+        float gx{}, gz{};
+        return ground(c, x, y, &gx, &gz) && place(c, c.config->local_player, gx, gz);
+    }
+    return false;
+}
+bool fixed(void *opaque, const loop::LoopTick *step) {
+    auto &c = *static_cast<Client *>(opaque);
+    if (!actors_tick(c.actors, float(step->step_ns * 1e-9), c.jobs.state ? &c.jobs : nullptr)) {
+        c.failed = true;
+        return false;
+    }
+    return true;
+}
+bool update(void *opaque, const loop::LoopFrame *frame) {
+    auto &c = *static_cast<Client *>(opaque);
+    if (c.smoke)
+        return true;
+    SDL_Event event{};
+    while (SDL_PollEvent(&event)) {
+        if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+            c.running = false;
+            return false;
+        }
+        if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST || event.type == SDL_EVENT_WINDOW_RESIZED ||
+            event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
+            c.dragging = false;
+            c.view_valid = false;
+        } else if (event.type == SDL_EVENT_MOUSE_MOTION) {
+            c.mx = event.motion.x;
+            c.my = event.motion.y;
+        } else if (event.type == SDL_EVENT_MOUSE_WHEEL) {
+            float delta = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event.wheel.y : event.wheel.y;
+            c.height = clamp(c.height * expf(-c.config->zoom_step * delta), c.config->min_height,
+                             c.config->max_height);
+        } else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+            c.mx = event.button.x;
+            c.my = event.button.y;
+            if (event.button.button == SDL_BUTTON_LEFT) {
+                if (c.placing || inside(minimap(c), c.mx, c.my))
+                    view_input(c, c.mx, c.my, false);
+                else if (c.view_valid && c.my >= c.config->header_height &&
+                         c.my < c.h - c.config->hud_height) {
+                    c.dragging = true;
+                    c.press_x = c.mx;
+                    c.press_y = c.my;
+                }
+            } else if (event.button.button == SDL_BUTTON_RIGHT)
+                view_input(c, c.mx, c.my, true);
+        } else if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_LEFT &&
+                   c.dragging) {
+            c.dragging = false;
+            bool add = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
+            if (hypotf(event.button.x - c.press_x, event.button.y - c.press_y) > c.config->drag_threshold)
+                select_box(c, event.button.x, event.button.y, add);
+            else if (event.button.y >= c.config->header_height && event.button.y < c.h - c.config->hud_height)
+                select_one(c, pick(c, event.button.x, event.button.y), add);
+        } else if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
+            auto key = event.key.scancode;
+            if (key == SDL_SCANCODE_ESCAPE) {
+                c.selected = 0;
+                c.dragging = false;
+            } else if (key == c.keys[4]) {
+                pan_to(c, c.players[c.config->local_player].start->x,
+                       c.players[c.config->local_player].start->z);
+            } else if (key == c.keys[5] && c.selected) {
+                const auto *t = local(c, c.selection[0]);
+                if (t)
+                    pan_to(c, t->translation.x, t->translation.z);
+            } else if (key == c.keys[6] && c.selected) {
+                if (actors_stop(c.actors, c.players[c.config->local_player].entity, c.selection,
+                                c.selected) == ACTORS_OK) {
+                    c.target_valid = false;
+                    status(c, "Orders canceled.");
+                }
+            }
+        }
+    }
+    const bool *keys = SDL_GetKeyboardState(nullptr);
+    float distance = float(frame->delta_ns * 1e-9) * c.config->camera_speed;
+    pan_to(c, c.cx + distance * (int(keys[c.keys[1]]) - int(keys[c.keys[0]])),
+           c.cz + distance * (int(keys[c.keys[3]]) - int(keys[c.keys[2]])));
+    return !c.failed;
+}
+void text(Client &c, float x, float y, const char *s, ui::UiColor ink, float scale = .8f) {
+    ui::ui_text_scaled(c.hud, c.font.font, {x, y}, s, strlen(s), ink, scale);
+}
+void tile(Client &c, ui::UiRect r, ui::UiColor fill, ui::UiColor edge) {
+    ui::ui_fill(c.hud, r, fill);
+    ui::ui_border(c.hud, r, 1, edge);
+}
+void marker(Client &c, float x, float z, ui::UiColor ink) {
+    r3::ScreenPoint3D p{};
+    if (project(c, {x, .06f, z}, &p)) {
+        ui::ui_fill(c.hud, {p.x - 9, p.y - 1, 18, 2}, ink);
+        ui::ui_fill(c.hud, {p.x - 1, p.y - 9, 2, 18}, ink);
+    }
+}
+ui::UiColor owner_color(const Client &c, ecs::EcsEntity owner) {
+    if (owner.index < c.world.max_entities && c.owner_index[owner.index]) {
+        const uint32_t i = c.owner_index[owner.index] - 1;
+        if (i < c.config->player_count && same(owner, c.players[i].entity))
+            return color(c.config->players[i].tint);
+    }
+    return color(c.config->colors.ui_muted);
+}
+bool hud(Client &c) {
+    const auto &p = c.config->colors;
+    if (ui::ui_begin(c.hud, {0, 0, float(c.w), float(c.h)}, {}) != ui::UI_OK)
+        return false;
+    const auto panel = color(p.ui_panel, .98f), accent = color(p.ui_accent), ink = color(p.ui_text),
+               muted = color(p.ui_muted), friendly = color(c.config->players[c.config->local_player].tint),
+               enemy = color(p.ui_warning);
+    // Selection indicators are derived from actual actor ECS positions/HP and
+    // mesh height, not from separately simulated proxies.
+    for (uint32_t i = 0; i < c.selected; ++i) {
+        auto e = c.selection[i];
+        const auto *a = actor(c, e);
+        const auto *t = local(c, e);
+        if (!a || !t)
+            continue;
+        r3::ScreenPoint3D pt{};
+        auto v = t->translation;
+        const auto *m = actor_mesh(c, *a);
+        v.y += m && m->has_bounds ? m->bounds.max[1] + .12f : 1;
+        if (project(c, v, &pt) && pt.y > c.config->header_height && pt.y < c.h - c.config->hud_height) {
+            tile(c, {pt.x - 20, pt.y, 40, 5}, panel, accent);
+            ui::ui_fill(
+                c.hud,
+                {pt.x - 19, pt.y + 1, 38 * clamp(a->hp / c.content->actors[a->definition].hp, 0, 1), 3},
+                friendly);
+        }
+        marker(c, t->translation.x, t->translation.z, accent);
+    }
+    if (c.target_valid)
+        marker(c, c.target_x, c.target_z, accent);
+    if (c.placing) {
+        marker(c, c.players[c.config->local_player].start->x, c.players[c.config->local_player].start->z,
+               accent);
+        float x{}, z{};
+        if (c.my > c.config->header_height && c.my < c.h - c.config->hud_height &&
+            ground(c, c.mx, c.my, &x, &z)) {
+            const auto &b = c.content->buildings[c.players[c.config->local_player].start->building];
+            const float dx = b.width * .5f, dz = b.depth * .5f;
+            const bool clear = map_footprint_clear(c.world.map, x, z, b.width, b.depth);
+            // Four projected footprint corners show the exact authored extents.
+            for (unsigned i = 0; i < 4; ++i)
+                marker(c, x + (i & 1 ? dx : -dx), z + (i & 2 ? dz : -dz), clear ? accent : enemy);
+        }
+    }
+    if (c.dragging) {
+        ui::UiRect box{fminf(c.press_x, c.mx), fminf(c.press_y, c.my), fabsf(c.mx - c.press_x),
+                       fabsf(c.my - c.press_y)};
+        if (box.width > 1 && box.height > 1)
+            tile(c, box, color(p.ui_accent, .12f), accent);
+    }
+    tile(c, {0, 0, float(c.w), float(c.config->header_height)}, panel, muted);
+    text(c, 16, 7, c.config->scenario_title, accent, 1);
+    char line[320];
+    auto stats = actors_stats(c.actors);
+    snprintf(line, sizeof(line), "People  %u  |  Moving  %u  |  Selected  %u", stats.actors, stats.travelling,
+             c.selected);
+    text(c, float(c.w) - 390, 9, line, ink, .76f);
+    const float y = c.h - c.config->hud_height;
+    tile(c, {0, y, float(c.w), float(c.config->hud_height)}, panel, muted);
+    const auto map = minimap(c);
+    tile(c, map, color(p.ground), muted);
+    // Static minimap texels were generated from the actual terrain costs,
+    // uploaded once through AssetServer; only mobile blips change each frame.
+    const auto *map_texture = static_cast<const gfx::Texture *>(
+        assets::asset_get(c.assets.server, c.assets.minimap, c.assets.texture_type));
+    if (!map_texture)
+        return false;
+    ui::ui_image(c.hud, map, {0, 0, 1, 1}, map_texture->id, {1, 1, 1, 1});
+    visit_actors(c, [&](ecs::EcsEntity, const Actor &a, const scene::Transform &t) {
+        const float px = map.x + (t.translation.x / c.content->map_width + .5f) * map.width,
+                    pz = map.y + (t.translation.z / c.content->map_depth + .5f) * map.height;
+        ui::ui_fill(c.hud, {px - 1.5f, pz - 1.5f, 3, 3}, owner_color(c, a.owner));
+    });
+    for (uint32_t i = 0; i < c.config->player_count; ++i)
+        if (const auto *t = local(c, c.players[i].headquarters)) {
+            const float px = map.x + (t->translation.x / c.content->map_width + .5f) * map.width,
+                        pz = map.y + (t->translation.z / c.content->map_depth + .5f) * map.height;
+            ui::ui_fill(c.hud, {px - 2.5f, pz - 2.5f, 5, 5}, color(c.config->players[i].tint));
+        }
+    float mx = map.x + (c.cx / c.content->map_width + .5f) * map.width,
+          mz = map.y + (c.cz / c.content->map_depth + .5f) * map.height;
+    ui::ui_border(c.hud, {mx - 10, mz - 7, 20, 14}, 1, accent);
+    const float info_x = float(c.config->map_side) + 28;
+    text(c, info_x, y + c.config->hud_height * .09f, c.placing ? "FOUND YOUR SETTLEMENT" : "LOCAL COMMAND",
+         accent, .94f);
+    if (c.selected) {
+        const auto *a = actor(c, c.selection[0]);
+        if (a) {
+            const auto &d = c.content->actors[a->definition];
+            snprintf(line, sizeof(line), "%s  |  HP %.0f / %.0f  |  Speed %.1f m/s", d.name, a->hp, d.hp,
+                     d.speed);
+            text(c, info_x, y + c.config->hud_height * .32f, line, ink, .78f);
+        }
+    } else
+        text(c, info_x, y + c.config->hud_height * .32f, c.status, ink, .76f);
+    if (c.selected)
+        text(c, info_x, y + c.config->hud_height * .52f, c.status, muted, .70f);
+    snprintf(line, sizeof(line), "%s/%s/%s/%s pan  |  wheel zoom  |  %s site  |  %s focus  |  %s stop",
+             c.config->input[0], c.config->input[1], c.config->input[2], c.config->input[3],
+             c.config->input[4], c.config->input[5], c.config->input[6]);
+    text(c, info_x, y + c.config->hud_height * .74f, line, muted, .68f);
+    text(c, float(c.w) - 345, y + c.config->hud_height * .74f, "Left / drag select  |  Right move", ink,
+         .68f);
+    ui::UiDrawData draw{};
+    return ui::ui_end(c.hud) == ui::UI_OK && ui::ui_draw_data(c.hud, &draw) == ui::UI_OK &&
+           ug::ui_gl_draw(&c.hud_gl, draw, c.w, c.h, {0, 0, c.pw, c.ph}, &c.error);
+}
+bool draw(void *opaque, const loop::LoopFrame *) {
+    auto &c = *static_cast<Client *>(opaque);
+    if (!pl::window_sizes(c.window, &c.w, &c.h, &c.pw, &c.ph) || c.w <= 0 || c.h <= 0 || c.pw <= 0 ||
+        c.ph <= 0) {
+        c.view_valid = false;
+        return true;
+    }
+    if (!camera(c)) {
+        c.failed = true;
+        return false;
+    }
+    c.view_valid = true;
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, c.pw, c.ph);
+    glEnable(GL_DEPTH_TEST);
+    glEnable(GL_CULL_FACE);
+    glDisable(GL_BLEND);
+    glDisable(GL_SCISSOR_TEST);
+    glDepthMask(GL_TRUE);
+    const auto *bg = c.config->colors.clear;
+    glClearColor(bg[0], bg[1], bg[2], 1);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    bool ok =
+        r3::render_draw(c.render, c.world.ecs, c.render_ids, c.camera, c.light, c.lit, nullptr, &c.error) &&
+        hud(c);
+    c.failed |= !ok;
+    return ok;
+}
+bool capture(Client &c, const char *path) {
+    if (c.pw <= 0 || c.ph <= 0 || c.pw > INT_MAX / 4 || size_t(c.pw) > SIZE_MAX / 4 / size_t(c.ph))
+        return false;
+    const size_t bytes = size_t(c.pw) * c.ph * 4;
+    auto *data = static_cast<uint8_t *>(malloc(bytes));
+    bool ok = data && gfx::read_rgba({0, 0, c.pw, c.ph}, data, bytes, &c.error);
+    if (ok) {
+        size_t varied = 0;
+        const auto *bg = c.config->colors.clear;
+        const int clear[]{int(roundf(bg[0] * 255)), int(roundf(bg[1] * 255)), int(roundf(bg[2] * 255))};
+        const int bottom = int(double(c.config->hud_height) * c.ph / c.h);
+        const int top = c.ph - int(double(c.config->header_height) * c.ph / c.h);
+        for (int y = bottom; y < top; ++y)
+            for (int x = 0; x < c.pw; ++x) {
+                const size_t index = (size_t(y) * c.pw + x) * 4;
+                varied += abs(int(data[index]) - clear[0]) > 2 || abs(int(data[index + 1]) - clear[1]) > 2 ||
+                          abs(int(data[index + 2]) - clear[2]) > 2;
+            }
+        ok = varied > 1000;
+    }
+    if (ok && path) {
+        auto *s = SDL_CreateSurfaceFrom(c.pw, c.ph, SDL_PIXELFORMAT_RGBA32, data, c.pw * 4);
+        ok = s && SDL_FlipSurface(s, SDL_FLIP_VERTICAL) && SDL_SaveBMP(s, path);
+        if (s)
+            SDL_DestroySurface(s);
+    }
+    free(data);
+    return ok;
+}
+bool smoke_command(Client &c) {
+    if (!c.view_valid)
+        return false;
+    r3::ScreenPoint3D click{};
+    if (!project(c,
+                 {c.players[c.config->local_player].start->x, 0, c.players[c.config->local_player].start->z},
+                 &click) ||
+        !view_input(c, click.x, click.y, false) || !c.players[c.config->local_player].headquarters.generation)
+        return false;
+    const auto *a = actor(c, c.first_actor);
+    const auto *t = local(c, c.first_actor);
+    if (!a || !t)
+        return false;
+    if (!project(c, actor_center(c, *a, *t), &click))
+        return false;
+    r3::ScreenPoint3D second{};
+    ecs::EcsEntity second_actor{};
+    visit_actors(c, [&](ecs::EcsEntity e, const Actor &a, const scene::Transform &t) {
+        if (!second_actor.generation && !same(e, c.first_actor) &&
+            same(a.owner, c.players[c.config->local_player].entity) &&
+            project(c, actor_center(c, a, t), &second) && second.x >= 0 && second.x < c.w &&
+            second.y > c.config->header_height && second.y < c.h - c.config->hud_height)
+            second_actor = e;
+    });
+    if (!second_actor.generation)
+        return false;
+    c.press_x = fminf(click.x, second.x) - 2;
+    c.press_y = fminf(click.y, second.y) - 2;
+    select_box(c, fmaxf(click.x, second.x) + 2, fmaxf(click.y, second.y) + 2, false);
+    if (!contains(c, c.first_actor) || !contains(c, second_actor))
+        return false;
+    auto picked = pick(c, click.x, click.y);
+    if (!same(picked, c.first_actor))
+        return false;
+    select_one(c, picked, false);
+    c.start_x = t->translation.x;
+    c.start_z = t->translation.z;
+    // Find an open cell near this real actor. No content ID or fixed game
+    // coordinates are built into the test.
+    uint32_t from{};
+    if (!map_world_to_cell(c.world.map, c.start_x, c.start_z, &from))
+        return false;
+    const uint32_t columns = map_columns(c.world.map), rows = map_rows(c.world.map);
+    const int dx[]{-3, 3, 0, 0}, dz[]{0, 0, -3, 3};
+    const int sx = int(from % columns), sz = int(from / columns);
+    for (unsigned i = 0; i < 4; ++i) {
+        int x = sx + dx[i], z = sz + dz[i];
+        if (x < 0 || z < 0 || x >= int(columns) || z >= int(rows))
+            continue;
+        float gx{}, gz{};
+        if (!map_cell_center(c.world.map, uint32_t(x) + uint32_t(z) * columns, &gx, &gz))
+            continue;
+        if (project(c, {gx, 0, gz}, &click) && click.y > c.config->header_height &&
+            click.y < c.h - c.config->hud_height && issue_move(c, click.x, click.y)) {
+            c.smoke_commanded = true;
+            return true;
+        }
+    }
+    return false;
+}
+} // namespace
+} // namespace veingine::examples::veinbash
+int main(int argc, char **argv) {
+    using namespace veingine::examples::veinbash;
+    bool smoke = false;
+    const char *capture_path = nullptr, *root = nullptr, *scenario = "veinbash.lua", *view = "client.lua";
+    for (int i = 1; i < argc; ++i) {
+        if (!strcmp(argv[i], "--smoke"))
+            smoke = true;
+        else if (!strcmp(argv[i], "--capture") && i + 1 < argc)
+            capture_path = argv[++i];
+        else if (!strcmp(argv[i], "--assets") && i + 1 < argc)
+            root = argv[++i];
+        else if (!strcmp(argv[i], "--scenario") && i + 1 < argc)
+            scenario = argv[++i];
+        else if (!strcmp(argv[i], "--view") && i + 1 < argc)
+            view = argv[++i];
+        else
+            return 2;
+    }
+    char asset_root[1024]{};
+    if (!root) {
+        const char *base = SDL_GetBasePath();
+        if (!base || !file_path(asset_root, sizeof(asset_root), base, "assets"))
+            return 1;
+        root = asset_root;
+    }
+    Client c{};
+    c.smoke = smoke;
+    if (!init(c, root, scenario, view)) {
+        fprintf(stderr, "Veinbash init: %s %s (%s)\n", c.window_error.message, c.error.message, c.status);
+        cleanup(c);
+        return 1;
+    }
+    const uint64_t fixed_ns = 1000000000ULL / c.config->tick_hz,
+                   frame_ns = 1000000000ULL / c.config->frame_hz;
+    veingine::loop::LoopState state{};
+    uint64_t now = SDL_GetTicksNS();
+    bool ok = veingine::loop::loop_init(
+                  &state, {fixed_ns, fixed_ns * c.config->max_catchup, c.config->max_catchup, 0}, now) ==
+              veingine::loop::LOOP_OK;
+    uint32_t frames = 0;
+    while (ok && c.running) {
+        const uint64_t started = SDL_GetTicksNS();
+        now = smoke ? now + fixed_ns : started;
+        auto result = veingine::loop::loop_frame(&state, now, {&c, fixed, update, draw});
+        if (result == veingine::loop::LOOP_STOPPED) {
+            ok = !c.failed && !c.running;
+            break;
+        }
+        if (result != veingine::loop::LOOP_OK) {
+            ok = false;
+            break;
+        }
+        if (smoke) {
+            if (!c.smoke_commanded && !smoke_command(c)) {
+                fprintf(stderr, "Veinbash smoke command failed: %s\n", c.status);
+                ok = false;
+                break;
+            }
+            if (++frames >= c.config->tick_hz * 2) {
+                auto *t = local(c, c.first_actor);
+                auto stats = veingine::renderer3d::render_stats(c.render);
+                const float moved =
+                    t ? hypotf(t->translation.x - c.start_x, t->translation.z - c.start_z) : 0;
+                ok = moved > map_cell_size(c.world.map) &&
+                     c.players[c.config->local_player].headquarters.generation && c.selected == 1 &&
+                     stats.submitted > 4 && capture(c, capture_path);
+                printf("Veinbash GPU: %u visible ECS meshes, %u draw calls; actor moved %.3fm via real "
+                       "route; HQ + picking + order %s\n",
+                       stats.submitted, stats.draw_calls, moved, ok ? "PASS" : "FAIL");
+                break;
+            }
+        } else if (capture_path) {
+            ok = capture(c, capture_path);
+            capture_path = nullptr;
+        }
+        if (!pl::window_present(c.window, &c.window_error)) {
+            ok = false;
+            break;
+        }
+        const auto elapsed = SDL_GetTicksNS() - started;
+        if (!smoke && elapsed < frame_ns)
+            SDL_DelayNS(frame_ns - elapsed);
+    }
+    if (!ok)
+        fprintf(stderr, "Veinbash: %s %s (%s)\n", c.window_error.message, c.error.message, c.status);
+    cleanup(c);
+    return ok ? 0 : 1;
+}

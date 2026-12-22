@@ -1,0 +1,59 @@
+#include "client_config.hpp"
+#include "asset_wait.hpp"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+namespace v = veingine::examples::veinbash;
+namespace a = veingine::assets;
+static void check(bool valid,const char *label) {
+    if(!valid){fprintf(stderr,"Veinbash client configuration: %s\n",label);exit(1);}
+}
+int main(int argc,char **argv){
+    check(argc==3,"config root/key arguments");
+    auto *server=a::asset_server_create({argv[1],3,1,1,1,1024,64*1024,4*1024*1024,4096});
+    a::AssetTypeId type{};a::AssetHandle handle{};a::AssetInfo info{};
+    check(server&&a::asset_register(server,v::client_config_loader(),&type)==a::ASSET_OK &&
+          a::asset_request(server,type,argv[2],0,&handle)==a::ASSET_OK &&
+          veinbash_test::wait_asset(server,handle,&info,5000) && info.state==a::ASSET_READY,
+          "authored client configuration through AssetServer");
+    const auto *c=static_cast<const v::ClientConfig *>(a::asset_get(server,handle,type));
+    check(c&&c->player_count&&c->local_player<c->player_count&&c->spawn_count,"validated dynamic definitions");
+    unsigned controlled=0;
+    for(uint32_t i=0;i<c->player_count;++i) controlled+=c->players[i].controlled;
+    check(controlled==1,"one local controlled player");
+    for(uint32_t i=0;i<c->spawn_count;++i) check(c->spawns[i].owner<c->player_count,"spawn owner resolution");
+    check(a::asset_release(server,handle)==a::ASSET_OK,"release configuration");
+    // Use real Lua schema, including an independently authored three-player fixture.
+    const char prefix[]=R"LUA(
+local players={{id='north',start='n',tint={1,0,0},controlled=false},
+{id='west',start='w',tint={0,1,0},controlled=true},
+{id='east',start='e',tint={0,0,1},controlled=false}}
+local conf={title='Test',scenario_title='Test',players=players,spawns={{owner='east',definition='unit',x=0,z=0},
+ {owner='west',definition='unit',x=2,z=2}},font='a.ttf',ruin_mesh='a.mesh',
+ camera_height=18,camera_pitch=1.02,camera_fov=.90,min_height=6,max_height=48,camera_speed=17,zoom_step=.15,
+ drag_threshold=7,pick_radius=13,window_width=1280,window_height=800,hud_height=136,map_side=110,header_height=38,
+ tick_hz=60,frame_hz=60,max_catchup=4,route_count=8,flow_budget_mib=16,terrain_budget_mib=16,
+ workers=2,job_grain=256,job_min_items=1024,job_min_cost=65536,estimated_move_cost=64,
+ input={'A','D','W','S','H','F','X'},colors={clear={0,0,0},light={1,1,1},ambient={1,1,1},ground={0,0,0},
+ rough={0,0,0},blocked={0,0,0},ui_panel={0,0,0},ui_accent={1,1,1},ui_text={1,1,1},ui_muted={0,0,0},ui_warning={1,0,0}}}
+)LUA";
+    char source[4096]{};
+    const char *variants[]{"client_config(conf)","conf.tick_hz=60.000001; client_config(conf)",
+        "players.extra=players[1]; client_config(conf)","players[2]=nil; client_config(conf)",
+        "conf.spawns[2].owner='unknown'; client_config(conf)","players[1].controlled=true; client_config(conf)","players[1].id=players[2].id; client_config(conf)"};
+    for(unsigned i=0;i<sizeof(variants)/sizeof(*variants);++i){
+        int n=snprintf(source,sizeof(source),"%s%s",prefix,variants[i]);
+        check(n>0&&size_t(n)<sizeof(source),"fixture source");
+        check(a::asset_request_memory(server,type,"view_fixture.lua",i,source,size_t(n),&handle)==a::ASSET_OK&&
+              veinbash_test::wait_asset(server,handle,&info,5000),"fixture asset completion");
+        if(i==0){
+            c=static_cast<const v::ClientConfig *>(a::asset_get(server,handle,type));
+            check(c&&c->player_count==3&&!strcmp(c->players[c->local_player].id,"west")&&
+                  !strcmp(c->players[c->spawns[0].owner].id,"east"),"three arbitrary players and stable owner references");
+        }else check(info.state==a::ASSET_FAILED&&!a::asset_get(server,handle,type),"invalid view config rejected");
+        check(a::asset_release(server,handle)==a::ASSET_OK,"fixture release");
+    }
+    check(!a::asset_stats(server).payload_bytes,"all config arena storage reclaimed");
+    a::asset_server_destroy(server);
+    puts("Veinbash view config: authored N-player content and malformed input regressions passed.");
+}

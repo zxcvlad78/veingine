@@ -8,6 +8,13 @@
 namespace veingine::examples::veinbash {
 namespace {
 constexpr uint32_t no_waypoint = UINT32_MAX; // sentinel, never a valid terrain cell
+// Scratch flag bits, not gameplay state. A successful proposal carries whether
+// it landed exactly on its current waypoint into the publication phase.
+constexpr uint8_t proposal_valid = 1, proposal_reached_waypoint = 2;
+// Endpoints originate as finite binary32 world coordinates. Their differences
+// and squared sum are far inside binary64 range; no hypot overflow scaling
+// is needed in this hot loop.
+double length(double x, double z) { return sqrt(x * x + z * z); }
 bool owns(const World &w, ecs::EcsEntity owner, ecs::EcsEntity entity, float *radius) {
     const auto *actor = static_cast<const Actor *>(ecs::ecs_get_const(w.ecs, entity, w.actor));
     if (!actor || !detail::same(actor->owner, owner) || actor->definition >= w.content->actor_count ||
@@ -121,15 +128,17 @@ void plan_moves(void *opaque, size_t begin, size_t end) {
         if (flow == FlowStatus::stale) { a->states[i] = MOVE_STALE; continue; }
         float x{}, z{};
         uint32_t waypoint = row.order->waypoint;
+        bool have_center = false;
         if (waypoint == no_waypoint) {
             // Finish entering the current cell before following the next
             // orthogonal edge. Never cut a corner through a blocked cell.
             if (!map_cell_center(a->world->map, cell, &x, &z)) { a->states[i] = MOVE_STALE; continue; }
             waypoint = (p.x == x && p.z == z) ? next : cell;
+            have_center = waypoint == cell;
             row.order->waypoint = waypoint;
         }
-        if (!map_cell_center(a->world->map, waypoint, &x, &z)) { a->states[i] = MOVE_STALE; continue; }
-        const double dx = double(x) - p.x, dz = double(z) - p.z, distance = sqrt(dx * dx + dz * dz);
+        if (!have_center && !map_cell_center(a->world->map, waypoint, &x, &z)) { a->states[i] = MOVE_STALE; continue; }
+        const double dx = double(x) - p.x, dz = double(z) - p.z, distance = length(dx, dz);
         if (distance == 0) {
             row.order->waypoint = no_waypoint;
             a->states[i] = waypoint == route->goal ? MOVE_ARRIVED : MOVE_TRAVELLING;
@@ -152,8 +161,8 @@ void plan_moves(void *opaque, size_t begin, size_t end) {
         if (!map_footprint_clear(a->world->map, mid_x, mid_z, swept_w, swept_d)) {
             proposal = p; a->states[i] = MOVE_BLOCKED; continue;
         }
-        const double step = sqrt(step_x * step_x + step_z * step_z);
-        const double midpoint_error = hypot(double(mid_x) - (double(p.x) + step_x * .5),
+        const double step = length(step_x, step_z);
+        const double midpoint_error = length(double(mid_x) - (double(p.x) + step_x * .5),
                                             double(mid_z) - (double(p.z) + step_z * .5));
         const float radius = detail::conservative_radius(double(row.radius) + a->max_radius + step * .5 + midpoint_error);
         Visit visit{a, i, false};
@@ -161,8 +170,9 @@ void plan_moves(void *opaque, size_t begin, size_t end) {
         if (result.status != spatial::SPATIAL_OK || result.stopped) {
             proposal = p; a->states[i] = MOVE_BLOCKED; continue;
         }
-        a->states[i] = (proposal.x == x && proposal.z == z && waypoint == route->goal) ? MOVE_ARRIVED : MOVE_TRAVELLING;
-        a->accepted[i] = 1;
+        const bool reached = proposal.x == x && proposal.z == z;
+        a->states[i] = reached && waypoint == route->goal ? MOVE_ARRIVED : MOVE_TRAVELLING;
+        a->accepted[i] = proposal_valid | (reached ? proposal_reached_waypoint : 0);
     }
 }
 void resolve_moves(void *opaque, size_t begin, size_t end) {
@@ -171,7 +181,7 @@ void resolve_moves(void *opaque, size_t begin, size_t end) {
         const uint32_t i = uint32_t(n);
         if (!a->accepted[i]) continue;
         const auto &p = a->proposed[i];
-        const auto step = hypot(double(p.x) - a->old_positions[i].x, double(p.z) - a->old_positions[i].z);
+        const auto step = length(double(p.x) - a->old_positions[i].x, double(p.z) - a->old_positions[i].z);
         const float radius = detail::conservative_radius(double(a->rows[i].radius) + a->max_radius + step + a->max_step);
         Visit visit{a, i, true};
         const auto result = spatial::grid_visit_radius(a->grid, p.x, p.z, radius, nonconflicting, &visit);
@@ -257,7 +267,7 @@ bool actors_tick(Actors *a, float dt, jobs::JobPool *pool) {
     if (ok) {
         double max_step = 0;
         for (uint32_t i = 0; i < a->count; ++i)
-            if (a->accepted[i]) max_step = fmax(max_step, hypot(double(a->proposed[i].x) - a->old_positions[i].x,
+            if (a->accepted[i]) max_step = fmax(max_step, length(double(a->proposed[i].x) - a->old_positions[i].x,
                                                                double(a->proposed[i].z) - a->old_positions[i].z));
         a->max_step = detail::conservative_radius(max_step);
         if (max_step > 0) ok = detail::rebuild(a, a->proposed, a->count) && dispatch(a, pool, resolve_moves, a);
@@ -272,9 +282,7 @@ bool actors_tick(Actors *a, float dt, jobs::JobPool *pool) {
                 const auto &p = a->proposed[i];
                 row.transform->translation.x = p.x; row.transform->translation.z = p.z;
                 ++stats.moved;
-                float wx{}, wz{};
-                if (map_cell_center(a->world->map, row.order->waypoint, &wx, &wz) && p.x == wx && p.z == wz)
-                    row.order->waypoint = no_waypoint;
+                if (a->accepted[i] & proposal_reached_waypoint) row.order->waypoint = no_waypoint;
             }
             row.order->state = a->states[i];
             switch (row.order->state) {
