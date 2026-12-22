@@ -84,7 +84,7 @@ void main(){fragment=texture(atlas,uv)*tint;})";
         target_bind(&target);
         const unsigned width = static_cast<unsigned>(ceilf(sqrtf(static_cast<float>(count))));
         const float spacing = static_cast<float>(side) / width;
-        const Camera2D camera{{side * .5f, side * .5f}, {side * .5f, side * .5f}, 1, 0};
+        const View2D camera{{side * .5f, side * .5f}, {side * .5f, side * .5f}, 1, 0};
         SpriteBuffer buffer{vertices, 0, capacity};
         constexpr unsigned warmup = 20;
         bool rendered = true;

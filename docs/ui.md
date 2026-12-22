@@ -1,8 +1,8 @@
 # Veingine UI
 
-For retained, Bevy-inspired component-driven layouts, see [ECS UI](ui_ecs.md). Use this lower-level immediate API for custom drawing and widgets.
+For retained, Bevy-inspired component-driven layouts, see [ECS UI](ui_tree.md). Use this lower-level immediate API for custom drawing and widgets.
 
-Two independent CMake projects: `veingine::ui` (renderer-agnostic immediate-mode UI, FreeType font builder) and `veingine::ui_gl` (OpenGL 3.3 backend using `veingine::graphics`). No SDL dependency inside UI core, no game/editor data, no mandatory OpenGL dependency for headless core. Public APIs have module namespaces and small responsibility-specific headers.
+The UI module owns ECS UI and low-level drawing. Two independent CMake projects: `veingine::ui` (renderer-agnostic ECS tree and drawing primitives, FreeType font builder) and `veingine::ui_gl` (OpenGL 3.3 backend using `veingine::graphics`). No SDL dependency inside UI core, no game/editor data, no mandatory OpenGL dependency for headless core. Public APIs have module namespaces and small responsibility-specific headers.
 
 ## Lifetime, data and extension
 

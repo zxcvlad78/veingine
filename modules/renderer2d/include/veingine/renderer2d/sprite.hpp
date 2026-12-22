@@ -15,8 +15,8 @@ struct SpriteBuffer {
     size_t count, capacity;
 };
 // The caller owns memory. Six vertices per sprite; no allocation or partial append on failure.
-bool sprite_emit(const Sprite &, const Camera2D *camera, Vertex2D out[6]);
-bool sprite_push(SpriteBuffer *, const Sprite &, const Camera2D *camera);
+bool sprite_emit(const Sprite &, const View2D *camera, Vertex2D out[6]);
+bool sprite_push(SpriteBuffer *, const Sprite &, const View2D *camera);
 void sprite_reset(SpriteBuffer *);
 
 } // namespace veingine::renderer2d

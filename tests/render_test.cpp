@@ -124,7 +124,7 @@ in vec3 tint;out vec4 fragment;void main(){fragment=vec4(tint,1.0);})";
                          &err));
     const float identity[] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     const Material3D mat{&surface_texture, {1, 1, 1, 1}};
-    const DirectionalLight light{{0, 0, 1}, {.75f, .75f, .75f}, {.25f, .25f, .25f}};
+    const DirectionalLightParams light{{0, 0, 1}, {.75f, .75f, .75f}, {.25f, .25f, .25f}};
     DirectionalShadow shadows{&depth, {}, .001f};
     for (unsigned i = 0; i < 16; ++i)
         shadows.view_projection[i] = identity[i];

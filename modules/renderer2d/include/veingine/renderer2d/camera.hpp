@@ -6,12 +6,12 @@ namespace veingine::renderer2d {
 struct Point2 {
     float x{}, y{};
 };
-struct Camera2D {
+struct View2D {
     Point2 center;
     Point2 viewport_center;
     float zoom, rotation;
 };
-Point2 camera2d_project(const Camera2D &, Point2);
-Point2 camera2d_unproject(const Camera2D &, Point2);
+Point2 camera2d_project(const View2D &, Point2);
+Point2 camera2d_unproject(const View2D &, Point2);
 
 } // namespace veingine::renderer2d

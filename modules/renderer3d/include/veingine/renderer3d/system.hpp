@@ -1,0 +1,17 @@
+#pragma once
+#include "veingine/renderer3d/components.hpp"
+namespace veingine::renderer3d {
+struct RenderScratch;
+struct RenderStats {
+    uint32_t submitted, culled, draw_calls;
+    size_t allocated_bytes;
+};
+RenderScratch *render_create(uint32_t max_visible);
+void render_destroy(RenderScratch *);
+RenderStats render_stats(const RenderScratch *);
+// Borrow backend and target. Call after scene hierarchy update, on GL owner
+// thread; query current world, no second scene ownership or CPU frame alloc.
+bool render_draw(RenderScratch *, ecs::EcsWorld *, const RenderComponents &, ecs::EcsEntity camera,
+                 ecs::EcsEntity light, const LitProgram &, const DirectionalShadow *,
+                 graphics::RenderError *);
+} // namespace veingine::renderer3d

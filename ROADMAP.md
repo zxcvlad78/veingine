@@ -78,3 +78,9 @@
 - [ ] Net replication: авторизованное создание/удаление remote entities, delta/interest, prediction/reconciliation и защищённый transport; текущая snapshot схема осознанно обновляет только заранее известные сущности.
 - [x] Интеграционный пример ECS runtime (Lua/движение → render/audio → TCP snapshot → UI), тесты удаления/смены компонентов, bounded scratch и один world на симуляцию.
 - [ ] Профилировать runtime под крупной реальной нагрузкой (dirty transforms/layout, audio batching, replication delta); editor поверх ECS.
+
+
+## Единые ECS модули (уточнение владельца)
+
+- [x] Убрать пять параллельных *_ecs модулей: UI Node внутри ui, sound sources внутри audio, ScriptInstance внутри script, NetworkIdentity/codec snapshots внутри net, ECS render system отдельно внутри renderer2d/renderer3d. Общая scene::Visibility. Session transport helper в session, без цикла. Без alias и старых targets.
+- [ ] AssetServer: кастомные типы и загрузчики, bounded асинхронный I/O/decode, owner-thread finalize, refcount cache, typed handles, reload, budget, тесты и ECS integration.

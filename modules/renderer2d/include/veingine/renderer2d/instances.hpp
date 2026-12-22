@@ -13,7 +13,7 @@ struct SpriteInstanceBatch {
     int viewport_uniform{}, texture_uniform{};
     size_t capacity{};
 };
-bool sprite_instance_emit(const Sprite &, const Camera2D *camera, SpriteInstance *);
+bool sprite_instance_emit(const Sprite &, const View2D *camera, SpriteInstance *);
 bool sprite_instance_batch_create(SpriteInstanceBatch *, graphics::RenderError *);
 void sprite_instance_batch_destroy(SpriteInstanceBatch *);
 bool sprite_instance_batch_draw(SpriteInstanceBatch *, uint32_t texture, const SpriteInstance *, size_t count,

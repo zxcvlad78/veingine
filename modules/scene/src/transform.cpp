@@ -1,5 +1,6 @@
 #include "veingine/scene/transform.hpp"
 #include "veingine/ecs/component.hpp"
+#include "veingine/scene/visibility.hpp"
 #include <float.h>
 #include <math.h>
 namespace veingine::scene {
@@ -15,12 +16,21 @@ ecs::EcsStatus scene_register(ecs::EcsWorld *w, SceneComponents *out) {
     if (status == ecs::ECS_OK)
         status = ecs::ecs_register(w, {sizeof(Parent), alignof(Parent), ecs::ECS_ARCHETYPE}, &ids.parent);
     if (status == ecs::ECS_OK)
+        status =
+            ecs::ecs_register(w, {sizeof(Visibility), alignof(Visibility), ecs::ECS_SPARSE}, &ids.visibility);
+    if (status == ecs::ECS_OK)
         status = ecs::ecs_require(w, ids.local, ids.global);
     if (status == ecs::ECS_OK)
         status = ecs::ecs_require(w, ids.local, ids.parent);
     if (status == ecs::ECS_OK)
         *out = ids;
     return status;
+}
+bool scene_visible(const ecs::EcsWorld *w, ecs::EcsEntity e, const SceneComponents &ids) {
+    if (!w)
+        return false;
+    const auto *v = static_cast<const Visibility *>(ecs::ecs_get_const(w, e, ids.visibility));
+    return !v || v->visible;
 }
 static bool finite(Vec3 v) { return isfinite(v.x) && isfinite(v.y) && isfinite(v.z); }
 bool transform_matrix(const Transform &t, Matrix4 *out) {

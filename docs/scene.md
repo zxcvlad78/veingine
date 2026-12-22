@@ -17,17 +17,17 @@ A flat scene skips parent lookup. Scratch allocated once, no frame allocation.
 Run in ECS schedule after gameplay movement and before extraction; read local
 and Parent, write GlobalTransform. No automatic dirty propagation yet.
 
-`veingine::render_ecs` is the render-facing ECS adapter, not a second world.
+`veingine::renderer2d` and `veingine::renderer3d` contain their own ECS rendering systems, not a second world or separate adapter module.
 Uses the same SceneComponents supplied by caller. Register once:
 - Sprite2D: size, local anchor, UV, tint, texture, painter order, blend.
-  Camera2D: zoom and logical viewport center, position/rotation from Transform.
+  Camera2D component: zoom and logical viewport center, position/rotation from Transform. View2D is the low-level projection math descriptor.
 - MeshRenderer: mesh resource pointer, material, optional local bounds,
-  animation frame pair/mix; camera derives eye/-Z forward/+Y up from Transform.
+  animation frame pair/mix; Camera3D derives eye/-Z forward/+Y up from Transform; View3D is its derived math descriptor.
   DirectionalLight uses +Z direction, color and ambient.
-- Visibility: optional sparse false excludes from rendering. Despawn or
+- scene::Visibility: optional shared sparse false excludes from rendering. Despawn or
   remove a render component immediately excludes from next frame.
 
-After hierarchy_update, render_2d or render_3d queries current entity
+After hierarchy_update, renderer2d::render_draw or renderer3d::render_draw queries current entity
 columns directly. Screen bounds/frustum culling; bounded scratch; a
 no-sort fast path, otherwise allocation-free heapsort. 2D preserves painter
 order and groups adjacent same texture/blend. 3D groups compatible *opaque*

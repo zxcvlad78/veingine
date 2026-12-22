@@ -94,7 +94,7 @@ static bool finite_array(const float *p, size_t count) {
     return true;
 }
 bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &material,
-              const DirectionalLight &light, const DirectionalShadow *shadow, const float view[16],
+              const DirectionalLightParams &light, const DirectionalShadow *shadow, const float view[16],
               const float model[16], float frame_mix, bool instanced, RenderError *e) {
     if (!p.id || !mesh.vao || (material.albedo && (!material.albedo->id || !mesh.textured)) ||
         !finite_array(view, 16) || !finite_array(model, 16) || !finite_array(material.tint, 4) ||

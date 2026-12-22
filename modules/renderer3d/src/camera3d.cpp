@@ -79,7 +79,7 @@ Matrix4 matrix_multiply(const Matrix4 &a, const Matrix4 &b) {
         }
     return m;
 }
-bool camera3d_matrix(Matrix4 *out, const Camera3D &c) {
+bool camera3d_matrix(Matrix4 *out, const View3D &c) {
     Matrix4 view{}, projection{};
     if (!out || !view_look_at(&view, c.eye, c.target, c.up) ||
         !projection_perspective(&projection, c.vertical_fov, c.aspect, c.near_plane, c.far_plane))
@@ -105,7 +105,7 @@ bool project3d(ScreenPoint3D *out, const Matrix4 &m, Vec3 p, float w, float h) {
     *out = v;
     return true;
 }
-bool camera3d_ray(Ray3D *out, const Camera3D &c, float x, float y, float w, float h) {
+bool camera3d_ray(Ray3D *out, const View3D &c, float x, float y, float w, float h) {
     if (!out || !isfinite(x) || !isfinite(y) || !isfinite(w) || !isfinite(h) || w <= 0 || h <= 0 ||
         !perspective_valid(c.vertical_fov, c.aspect, c.near_plane, c.far_plane))
         return false;

@@ -23,11 +23,11 @@ device/VM/socket state. Suggested frame sequence:
    present. Keep the GL owner thread. Recompute hierarchy after moving an
    entity and before any audio/render consumer.
 
-See [scene](scene.md), [ECS](ecs.md), [UI ECS](ui_ecs.md).
+See [scene](scene.md), [ECS](ecs.md), [UI ECS](ui_tree.md).
 
 ## Audio ECS
 
-`veingine::audio_ecs` depends on scene + audio. AudioSource requires
+`veingine::audio` owns the ECS audio system and mixer; depends on scene. AudioSource requires
 AudioPlayback and identity Transform. Listener is a tag requiring Transform.
 Configure clip handle, volume/pan/bus, requested/loop/spatial and reference/max
 distances; increment revision for explicit replay. System-owned AudioPlayback
@@ -43,7 +43,7 @@ handles now include stable owner ID (foreign or destroyed mixer handle rejected)
 
 ## Lua ECS
 
-`veingine::script_ecs` depends on schedule + script. ScriptInstance holds an
+`veingine::script` owns ECS script instances and LuaJIT VM; depends on schedule. ScriptInstance holds an
 explicitly pinned borrowed ScriptRef, execution phase, order and enabled flag.
 The VM owns the function reference; release only once no instance uses it.
 System snapshots entity/ref pairs in bounded memory, sorts order then entity
@@ -58,7 +58,7 @@ entity, no hidden script object world.
 
 ## Network ECS
 
-`veingine::net_ecs` depends on ecs + session. NetworkIdentity is application
+`veingine::net` owns ECS replication codecs and sockets; depends on ECS. The session module provides snapshot transport helpers without a dependency cycle. NetworkIdentity is application
 assigned stable nonzero u64, independent of world-local entity/component IDs.
 Field schema maps caller-defined wire IDs to ECS component IDs, explicit
 fixed-size encode/decode callbacks. Wire order is big-endian: u64 sequence,

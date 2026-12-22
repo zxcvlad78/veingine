@@ -26,7 +26,7 @@ int main() {
     s.rotation = 3.14159265358979323846f / 2;
     CHECK(sprite_push(&batch, s, nullptr));
     CHECK(near(buffer[0].position[0], 14) && near(buffer[0].position[1], 21));
-    Camera2D camera{{1, 2}, {640, 360}, 2, .3f};
+    View2D camera{{1, 2}, {640, 360}, 2, .3f};
     const auto projected = camera2d_project(camera, {10, 9});
     const auto unprojected = camera2d_unproject(camera, projected);
     CHECK(near(unprojected.x, 10) && near(unprojected.y, 9));

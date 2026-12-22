@@ -99,12 +99,12 @@ int main(int argc, char **argv) {
         }
         if (!mesh_upload_instances(&mesh, instances, count, BufferUsage::immutable, &error))
             break;
-        const Camera3D camera{{extent, extent, extent}, {0, 0, 0}, {0, 1, 0}, .86f, 1, .1f, extent * 5};
+        const View3D camera{{extent, extent, extent}, {0, 0, 0}, {0, 1, 0}, .86f, 1, .1f, extent * 5};
         Matrix4 view{};
         if (!camera3d_matrix(&view, camera))
             break;
         const float identity[] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-        const DirectionalLight light{{-.5f, 1, .5f}, {.75f, .75f, .75f}, {.25f, .25f, .25f}};
+        const DirectionalLightParams light{{-.5f, 1, .5f}, {.75f, .75f, .75f}, {.25f, .25f, .25f}};
         const Material3D mat{&albedo, {1, 1, 1, 1}};
         target_bind(&target);
         glEnable(GL_DEPTH_TEST);

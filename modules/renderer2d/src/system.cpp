@@ -1,0 +1,177 @@
+#include "veingine/renderer2d/system.hpp"
+#include "veingine/ecs/component.hpp"
+#include "veingine/ecs/query.hpp"
+#include "veingine/graphics/detail/error.hpp"
+#include "veingine/graphics/detail/sort.hpp"
+#include "veingine/renderer2d/camera.hpp"
+#include "veingine/scene/visibility.hpp"
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+namespace veingine::renderer2d {
+struct SpriteKey {
+    ecs::EcsEntity entity;
+    uint32_t index, texture;
+    int32_t order;
+    BlendMode blend;
+};
+struct RenderScratch {
+    uint32_t max;
+    SpriteKey *sprites;
+    SpriteInstance *sprite_instances, *sprite_sorted;
+    RenderStats stats;
+};
+ecs::EcsStatus render_register(ecs::EcsWorld *w, const scene::SceneComponents &scene, RenderComponents *out) {
+    if (!w || !out)
+        return ecs::ECS_INVALID;
+    RenderComponents ids{};
+    ids.scene = scene;
+    const ecs::EcsComponentDesc descs[]{{sizeof(Camera2D), alignof(Camera2D), ecs::ECS_ARCHETYPE},
+                                        {sizeof(Sprite2D), alignof(Sprite2D), ecs::ECS_ARCHETYPE}};
+    ecs::EcsComponent *slots[]{&ids.camera, &ids.sprite};
+    const scene::Transform identity{};
+    for (unsigned i = 0; i < 2; ++i) {
+        auto status = ecs::ecs_register(w, descs[i], slots[i]);
+        if (status != ecs::ECS_OK)
+            return status;
+        status = ecs::ecs_require(w, *slots[i], scene.local, &identity);
+        if (status != ecs::ECS_OK)
+            return status;
+    }
+    *out = ids;
+    return ecs::ECS_OK;
+}
+RenderScratch *render_create(uint32_t max) {
+    if (!max ||
+        size_t(max) > (SIZE_MAX - sizeof(RenderScratch)) / (sizeof(SpriteKey) + 2 * sizeof(SpriteInstance)))
+        return nullptr;
+    auto *r = static_cast<RenderScratch *>(calloc(1, sizeof(RenderScratch)));
+    if (!r)
+        return nullptr;
+    r->max = max;
+    r->stats.allocated_bytes =
+        sizeof(RenderScratch) + size_t(max) * (sizeof(SpriteKey) + 2 * sizeof(SpriteInstance));
+    r->sprites = static_cast<SpriteKey *>(malloc(size_t(max) * sizeof(SpriteKey)));
+    r->sprite_instances = static_cast<SpriteInstance *>(malloc(size_t(max) * sizeof(SpriteInstance)));
+    r->sprite_sorted = static_cast<SpriteInstance *>(malloc(size_t(max) * sizeof(SpriteInstance)));
+    if (!r->sprites || !r->sprite_instances || !r->sprite_sorted) {
+        render_destroy(r);
+        return nullptr;
+    }
+    return r;
+}
+void render_destroy(RenderScratch *r) {
+    if (!r)
+        return;
+    free(r->sprites);
+    free(r->sprite_instances);
+    free(r->sprite_sorted);
+    free(r);
+}
+RenderStats render_stats(const RenderScratch *r) { return r ? r->stats : RenderStats{}; }
+namespace {
+bool finite(renderer2d::Point2 p) { return isfinite(p.x) && isfinite(p.y); }
+bool project_sprite(const Sprite2D &s, const scene::Matrix4 &m, const View2D &cam,
+                    renderer2d::SpriteInstance *out) {
+    if (!scene::matrix_affine(m) || !s.texture || !finite(s.size) || s.size.x < 0 || s.size.y < 0 ||
+        !finite(s.anchor) || !finite(s.uv_min) || !finite(s.uv_max) ||
+        s.blend > renderer2d::BlendMode::additive)
+        return false;
+    for (auto v : s.tint)
+        if (!isfinite(v) || v < 0 || v > 1)
+            return false;
+    const auto p0 = scene::transform_point(m, {-s.anchor.x * s.size.x, -s.anchor.y * s.size.y, 0});
+    const auto vx = scene::transform_vector(m, {s.size.x, 0, 0}),
+               vy = scene::transform_vector(m, {0, s.size.y, 0});
+    const float c = cosf(cam.rotation) * cam.zoom, sn = sinf(cam.rotation) * cam.zoom;
+    const auto origin = renderer2d::camera2d_project(cam, {p0.x, p0.y});
+    const renderer2d::Point2 ax{vx.x * c + vx.y * sn, -vx.x * sn + vx.y * c},
+        ay{vy.x * c + vy.y * sn, -vy.x * sn + vy.y * c};
+    if (!finite(origin) || !finite(ax) || !finite(ay) || !finite({origin.x + ax.x, origin.y + ax.y}) ||
+        !finite({origin.x + ay.x, origin.y + ay.y}) ||
+        !finite({origin.x + ax.x + ay.x, origin.y + ax.y + ay.y}))
+        return false;
+    *out = {origin, ax, ay, s.uv_min, s.uv_max, {s.tint[0], s.tint[1], s.tint[2], s.tint[3]}};
+    return true;
+}
+bool offscreen(const renderer2d::SpriteInstance &i, int w, int h) {
+    const float minx = i.origin.x + fminf(0, i.axis_x.x) + fminf(0, i.axis_y.x),
+                maxx = i.origin.x + fmaxf(0, i.axis_x.x) + fmaxf(0, i.axis_y.x),
+                miny = i.origin.y + fminf(0, i.axis_x.y) + fminf(0, i.axis_y.y),
+                maxy = i.origin.y + fmaxf(0, i.axis_x.y) + fmaxf(0, i.axis_y.y);
+    return maxx <= 0 || maxy <= 0 || minx >= w || miny >= h;
+}
+} // namespace
+bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsEntity camera,
+                 renderer2d::SpriteInstanceBatch *batch, int width, int height, graphics::Viewport viewport,
+                 graphics::RenderError *error) {
+    if (!r || !w || !batch || width <= 0 || height <= 0)
+        return graphics::detail::render_fail(error, "invalid ECS 2D render");
+    const auto *c = static_cast<const Camera2D *>(ecs::ecs_get_const(w, camera, ids.camera));
+    const auto *g =
+        static_cast<const scene::GlobalTransform *>(ecs::ecs_get_const(w, camera, ids.scene.global));
+    if (!c || !g || !scene::matrix_affine(g->matrix) || !finite(c->viewport_center) || !isfinite(c->zoom) ||
+        c->zoom <= 0 || hypotf(g->matrix.values[0], g->matrix.values[1]) <= 0)
+        return graphics::detail::render_fail(error, "invalid ECS camera 2D");
+    const View2D cam{{g->matrix.values[12], g->matrix.values[13]},
+                     c->viewport_center,
+                     c->zoom,
+                     atan2f(g->matrix.values[1], g->matrix.values[0])};
+    ecs::EcsQuery query{};
+    if (ecs::ecs_query_begin(w, {&ids.sprite, 1}, {}, &query) != ecs::ECS_OK)
+        return graphics::detail::render_fail(error, "sprite query");
+    r->stats = {0, 0, 0, r->stats.allocated_bytes};
+    uint32_t count = 0;
+    ecs::EcsBatch rows{};
+    ecs::EcsStatus status{};
+    while ((status = ecs::ecs_query_next(&query, &rows)) == ecs::ECS_OK) {
+        size_t ss{}, gs{};
+        auto *sprites = static_cast<const Sprite2D *>(ecs::ecs_batch_column(&rows, ids.sprite, &ss));
+        auto *transforms =
+            static_cast<const scene::GlobalTransform *>(ecs::ecs_batch_column(&rows, ids.scene.global, &gs));
+        if (!sprites || !transforms || ss != sizeof(Sprite2D) || gs != sizeof(scene::GlobalTransform))
+            return graphics::detail::render_fail(error, "sprite missing global transform");
+        for (uint32_t i = 0; i < rows.count; ++i) {
+            if (!scene::scene_visible(w, rows.entities[i], ids.scene)) {
+                ++r->stats.culled;
+                continue;
+            }
+            renderer2d::SpriteInstance instance{};
+            if (!project_sprite(sprites[i], transforms[i].matrix, cam, &instance))
+                return graphics::detail::render_fail(error, "invalid sprite component");
+            if (offscreen(instance, width, height)) {
+                ++r->stats.culled;
+                continue;
+            }
+            if (count == r->max)
+                return graphics::detail::render_fail(error, "sprite render scratch limit");
+            const auto &s = sprites[i];
+            r->sprites[count] = {rows.entities[i], count, s.texture, s.order, s.blend};
+            r->sprite_instances[count++] = instance;
+        }
+    }
+    if (status != ecs::ECS_END)
+        return graphics::detail::render_fail(error, "stale sprite query");
+    const bool sorted = graphics::detail::sort(r->sprites, count, [](const SpriteKey &a, const SpriteKey &b) {
+        return a.order != b.order ? a.order < b.order : a.entity.index < b.entity.index;
+    });
+    if (sorted)
+        for (uint32_t i = 0; i < count; ++i)
+            r->sprite_sorted[i] = r->sprite_instances[r->sprites[i].index];
+    const auto *instances = sorted ? r->sprite_sorted : r->sprite_instances;
+    // Preserve painter order; merge only adjacent same material/texture.
+    for (uint32_t i = 0; i < count;) {
+        const auto key = r->sprites[i];
+        uint32_t end = i + 1;
+        while (end < count && r->sprites[end].texture == key.texture && r->sprites[end].blend == key.blend)
+            ++end;
+        if (!renderer2d::sprite_instance_batch_draw(batch, key.texture, instances + i, end - i, width, height,
+                                                    viewport, key.blend, error))
+            return false;
+        ++r->stats.draw_calls;
+        r->stats.submitted += end - i;
+        i = end;
+    }
+    return true;
+}
+} // namespace veingine::renderer2d

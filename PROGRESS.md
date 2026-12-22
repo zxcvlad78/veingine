@@ -343,3 +343,11 @@
 - Все верхнеуровневые runtime подсистемы теперь имеют ECS путь; низкоуровневые ресурсы/драйверы остаются самостоятельными, не копируют сцены. README/AGENTS/docs/runtime.md/ROADMAP обновлены. Следующие задачи: полный editor, оставшиеся review issues, масштабное профилирование и расширение network lifecycle.
 
 - Headless aggregate Release -Werror (VEINGINE_RENDER=OFF, VEINGINE_AUDIO=OFF): CTest 20/20, CPU после тестов 61°C.
+
+
+## 2026-12-22 — объединение ECS с основными модулями
+
+- По уточнению владельца удалены отдельные ui_ecs/audio_ecs/script_ecs/net_ecs/render_ecs. Все компоненты, системы и тесты перенесены в ui/audio/script/net/renderer2d/renderer3d. Отдельных targets/namespaces/aliases нет; низкоуровневые операции внутри тех же модулей. UI основной пример examples/ui теперь retained ECS; низкоуровневая проверка primitives отдельно как пример, не модуль.
+- Renderer2D и Renderer3D используют один scene Transform и scene::Visibility, но каждый owns своих камеры/renderer components/scratch; низкоуровневые View2D/View3D/DirectionalLightParams явно отделены от ECS-компонентов. Общий allocation-free sort helper. Net snapshot codec в net, session transport helpers в session (отсутствие циклической зависимости).
+- Пересобрано на Arch, общий CTest 38/38 (включая отдельную проверку snapshot codec и TCP), интеграционный GPU/TCP/PCM/Lua/UI smoke: 6 replicated ticks, 1 3D draw, 1 2D draw, PCM yes, 1 UI command. После проверки 59°C; пользовательские compile_commands.json/out сохранены.
+- Документы и примеры мигрированы без legacy namespaces. Следом отдельный AssetServer как ресурс, не дублирующий ECS world.

@@ -5,16 +5,16 @@ namespace veingine::renderer2d {
 
 static bool finite(Point2 p) { return isfinite(p.x) && isfinite(p.y); }
 static Point2 rotate(Point2 p, float c, float s) { return {c * p.x - s * p.y, s * p.x + c * p.y}; }
-Point2 camera2d_project(const Camera2D &c, Point2 p) {
+Point2 camera2d_project(const View2D &c, Point2 p) {
     const auto q = rotate({p.x - c.center.x, p.y - c.center.y}, cosf(c.rotation), -sinf(c.rotation));
     return {c.viewport_center.x + q.x * c.zoom, c.viewport_center.y + q.y * c.zoom};
 }
-Point2 camera2d_unproject(const Camera2D &c, Point2 p) {
+Point2 camera2d_unproject(const View2D &c, Point2 p) {
     const auto q = rotate({(p.x - c.viewport_center.x) / c.zoom, (p.y - c.viewport_center.y) / c.zoom},
                           cosf(c.rotation), sinf(c.rotation));
     return {c.center.x + q.x, c.center.y + q.y};
 }
-static bool valid_sprite(const Sprite &sprite, const Camera2D *camera) {
+static bool valid_sprite(const Sprite &sprite, const View2D *camera) {
     if (!finite(sprite.origin) || !finite(sprite.size) || !finite(sprite.pivot) || !finite(sprite.uv_min) ||
         !finite(sprite.uv_max) || sprite.size.x < 0 || sprite.size.y < 0 || !isfinite(sprite.rotation))
         return false;
@@ -26,7 +26,7 @@ static bool valid_sprite(const Sprite &sprite, const Camera2D *camera) {
         return false;
     return true;
 }
-bool sprite_emit(const Sprite &sprite, const Camera2D *camera, Vertex2D out[6]) {
+bool sprite_emit(const Sprite &sprite, const View2D *camera, Vertex2D out[6]) {
     if (!out || !valid_sprite(sprite, camera))
         return false;
     const Point2 offset{sprite.pivot.x * sprite.size.x, sprite.pivot.y * sprite.size.y};
@@ -57,7 +57,7 @@ bool sprite_emit(const Sprite &sprite, const Camera2D *camera, Vertex2D out[6]) 
     }
     return true;
 }
-bool sprite_instance_emit(const Sprite &s, const Camera2D *camera, SpriteInstance *out) {
+bool sprite_instance_emit(const Sprite &s, const View2D *camera, SpriteInstance *out) {
     if (!out || !valid_sprite(s, camera))
         return false;
     const Point2 offset{s.pivot.x * s.size.x, s.pivot.y * s.size.y};
@@ -86,7 +86,7 @@ bool sprite_instance_emit(const Sprite &s, const Camera2D *camera, SpriteInstanc
     *out = instance;
     return true;
 }
-bool sprite_push(SpriteBuffer *b, const Sprite &s, const Camera2D *camera) {
+bool sprite_push(SpriteBuffer *b, const Sprite &s, const View2D *camera) {
     if (!b || !b->vertices || b->count > b->capacity || b->capacity - b->count < 6)
         return false;
     if (!sprite_emit(s, camera, b->vertices + b->count))

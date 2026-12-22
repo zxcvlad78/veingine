@@ -11,7 +11,7 @@ using namespace veingine::renderer3d;
     } while (0)
 static bool near(float a, float b) { return fabsf(a - b) < .0001f; }
 int main() {
-    const Camera3D camera{{1, 2, 3}, {1, 2, 2}, {0, 1, 0}, 1.57079632679f, 2, 1, 10};
+    const View3D camera{{1, 2, 3}, {1, 2, 2}, {0, 1, 0}, 1.57079632679f, 2, 1, 10};
     Matrix4 m{};
     CHECK(camera3d_matrix(&m, camera));
     ScreenPoint3D p{};

@@ -22,7 +22,7 @@ struct Parent {
     ecs::EcsEntity entity{};
 }; // zero generation denotes root
 struct SceneComponents {
-    ecs::EcsComponent local, global, parent;
+    ecs::EcsComponent local, global, parent, visibility;
 };
 // Transform requires GlobalTransform and Parent. Register before spawning.
 ecs::EcsStatus scene_register(ecs::EcsWorld *, SceneComponents *);
