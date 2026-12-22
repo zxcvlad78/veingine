@@ -431,3 +431,5 @@
 - Veinbash: первая реальная authored data загрузка через AssetServer/LuaJIT (520 generated definitions, stable keys, budgets, immutable arena, rollback, confined file input), ECS placement two players + dynamic building definitions, valid footprint on flat map and collision/ownership checks, no duplicate file service; separate CMake and aggregate regression. Release 62/62, standalone -Werror 2/2, ASan/UBSan/LSan scoped 4/4. Подробности в `examples/veinbash/PROGRESS.md`. No playable 3D build yet; no changes to engine modules or editor necessary for this step.
 
 - Уточнение Veinbash от владельца: Kenshi — референс мира после конца, индивидуального развития, пленников/экономики людей, настоящей экипировки и визуальной читаемости. Требования обновлены в игровых DESIGN/ROADMAP/PROGRESS; ядро без изменений.
+
+- Veinbash: дополнены требования анатомии, локальных травм/функциональных последствий, медицины и протезов; проверяемые подзадачи в игровом ROADMAP. Код ядра не менялся.
