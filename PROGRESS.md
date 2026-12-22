@@ -216,3 +216,6 @@
 - Повторены раздельные configure/build/CTest финальной версии всех 8 CMake-проектов: platform 1/1, graphics 1/1, renderer2d 3/3, renderer3d 3/3, audio 2/2, script 1/1, net 1/1, session 2/2. Все прошли.
 - Заключительный root release CTest 21/21, обычный RTS smoke и Ember Order smoke: по 32 кадра, panel=4/order=2 ненулевых PCM блока; GPU кадр AE=0. CPU после проверки 54°C. Git: изменения игрока в assets/maps/diagnostic.rts не включены, все собственные изменения зафиксированы.
 - AGREED V0.1 CORE ACCEPTANCE COMPLETE: независимые CMake-проекты, 2D/3D, audio, LuaJIT trusted/restricted, low/high networking, реальный клиент, профилирование, подробный PROGRESS, регрессии и sanitizer проверка с документированной внешней оговоркой. План закрыт в VEINGINE_ROADMAP.md. Это не готовая RTS и не заявление о поддержке любого ОС/API/сетевой безопасности; дальнейшие расширения — отдельные задачи.
+
+### Очистка после миграции
+- Удалены 23 устаревших артефакта Ninja и пустые каталоги engine/include, engine/src, engine/examples. Текущие модули, тесты, assets и Git не затронуты. Повторный cleandead: 0 файлов; CTest 21/21.
