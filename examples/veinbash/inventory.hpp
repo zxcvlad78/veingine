@@ -78,7 +78,7 @@ InventoryStatus inventory_extract(InventoryLedger *, ecs::EcsEntity owner, ecs::
                                   ecs::EcsEntity deposit, uint64_t quantity);
 // Explicit recipe transition after caller verifies completed processing time.
 // Each list sorted strictly by resource ID; positive amounts, at least one
-// input. A resource may appear in both lists. Last equipped tool cannot leave
+// input. Zero outputs atomically consume materials (e.g. completed construction). A resource may appear in both lists. Last equipped tool cannot leave
 // inventory via transfer or recipe; unequip first.
 InventoryStatus inventory_convert(InventoryLedger *, ecs::EcsEntity owner, ecs::EcsEntity container,
                                   const ResourceAmount *inputs, uint32_t input_count,

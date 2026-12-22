@@ -34,10 +34,13 @@ struct Fixture {
     v::World w;
     v::Actors *actors;
     v::Logistics *log;
-    e::EcsEntity owner, other, worker, unarmed, store, mill;
+    e::EcsEntity owner, other, worker, unarmed, store, mill, site;
     uint32_t timber, tool, plank;
 };
-static void fixture(Fixture &f, bool storage_full) {
+struct HaulSeed {
+    uint64_t source_timber{}, carried_timber{}, site_planks{}, site_timber{};
+};
+static void fixture(Fixture &f, bool storage_full, const HaulSeed *haul = nullptr) {
     char error[256]{};
     check(v::content_load(&f.c, source, sizeof(source) - 1, limits, error, sizeof(error)), "content");
     uint32_t worker{}, unarmed{}, store{}, mill{};
@@ -77,6 +80,9 @@ static void fixture(Fixture &f, bool storage_full) {
     check(v::world_place_headquarters(&f.w, f.owner, -5.5f, -5.5f, &f.store) == v::PLACEMENT_OK &&
               v::world_place_headquarters(&f.w, f.other, -5.5f, 5.5f, &f.mill) == v::PLACEMENT_OK,
           "buildings");
+    if (haul)
+        check(v::world_place_building(&f.w, f.owner, mill, 5.5f, -5.5f, &f.site) == v::PLACEMENT_OK,
+              "owned unfinished site");
     const v::ActorSpawn spawn{f.owner, worker, -1.5f, -5.5f}, bare{f.owner, unarmed, -1.5f, 0.5f};
     check(v::actors_spawn(f.actors, &spawn, 1, &f.worker) == v::ACTORS_OK &&
               v::actors_spawn(f.actors, &bare, 1, &f.unarmed) == v::ACTORS_OK,
@@ -91,6 +97,21 @@ static void fixture(Fixture &f, bool storage_full) {
         check(v::inventory_seed(stock, f.owner, f.store, {f.plank, 1}) == v::INVENTORY_OK, "full store");
     check(v::inventory_seed(stock, f.other, f.mill, {f.timber, 2}) == v::INVENTORY_OK,
           "recipe initial input");
+    if (haul) {
+        check(v::logistics_register_building(f.log, f.site) == v::INVENTORY_OK, "site inventory");
+        if (haul->source_timber)
+            check(v::inventory_seed(stock, f.owner, f.store, {f.timber, haul->source_timber}) == v::INVENTORY_OK,
+                  "haul source stock");
+        if (haul->carried_timber)
+            check(v::inventory_seed(stock, f.owner, f.worker, {f.timber, haul->carried_timber}) == v::INVENTORY_OK,
+                  "preexisting stock");
+        if (haul->site_planks)
+            check(v::inventory_seed(stock, f.owner, f.site, {f.plank, haul->site_planks}) == v::INVENTORY_OK,
+                  "haul destination capacity");
+        if (haul->site_timber)
+            check(v::inventory_seed(stock, f.owner, f.site, {f.timber, haul->site_timber}) == v::INVENTORY_OK,
+                  "site source stock");
+    }
     v::logistics_finish_bootstrap(f.log);
 }
 static uint64_t qty(const Fixture &f, e::EcsEntity entity, uint32_t resource) {
@@ -206,6 +227,14 @@ static void placement() {
     check(v::logistics_storage_placement_clear(f.log,def,0.5f,8.5f), "clear access");
     check(!v::logistics_storage_placement_clear(f.log,def,8.5f,0.5f), "outside access");
     check(!v::logistics_storage_placement_clear(f.log,def,-3.5f,-5.5f), "protect existing storage access");
+    check(!v::logistics_storage_placement_clear(f.log,def,2.8f,-5.5f), "protect rasterized deposit footprint");
+    auto *deposit = static_cast<s::Transform *>(e::ecs_get(
+        f.w.ecs, v::logistics_deposit_entity(f.log, 0), f.w.scene.local));
+    check(deposit, "actual deposit transform");
+    deposit->translation.x = 4.5f;
+    check(v::logistics_storage_placement_clear(f.log,def,2.5f,-5.5f) &&
+              !v::logistics_storage_placement_clear(f.log,def,4.5f,-5.5f),
+          "resource footprint follows actual deposit position");
     check(v::map_revision(f.w.map)==revision, "placement preflight does not mutate terrain");
     uint32_t cell{};
     check(v::map_world_to_cell(f.w.map,2.5f,8.5f,&cell) && v::map_set_cost(f.w.map,cell,0),
@@ -216,9 +245,226 @@ static void placement() {
     check(!v::logistics_storage_placement_clear(f.log,def,0.f,8.5f), "access inside rasterized candidate");
     shutdown(f);
 }
+static bool at(const Fixture &f, v::LogisticsAccess point) {
+    const auto p = pos(f, f.worker);
+    return hypot(double(p.x) - point.x, double(p.z) - point.z) <= double(point.range) + 1e-5;
+}
+static v::LogisticsTask haul_task(const Fixture &f) {
+    v::LogisticsTask t{};
+    check(v::logistics_task(f.log, f.worker, &t) && t.kind == v::LOGISTICS_HAUL &&
+              t.resource == f.timber && t.delivered <= t.requested && t.loaded <= t.requested - t.delivered,
+          "finite haul task accounting");
+    return t;
+}
+static void haul_complete() {
+    Fixture f{};
+    const HaulSeed seed{7, 1, 0, 0};
+    fixture(f, false, &seed);
+    v::LogisticsAccess source{}, destination{};
+    check(v::logistics_building_access(f.log, f.owner, f.store, &source) &&
+              v::logistics_building_access(f.log, f.owner, f.site, &destination) &&
+              source.x == -3.5f && source.z == -5.5f && destination.x == 7.5f && destination.z == -5.5f,
+          "actual owned building access, including unfinished");
+    check(!v::logistics_building_access(f.log, f.other, f.site, &destination), "foreign access rejected");
+    check(v::logistics_haul(f.log, f.other, f.worker, f.store, f.site, {f.timber, 4}) == v::LOGISTICS_OWNER &&
+              v::logistics_haul(f.log, f.owner, f.worker, f.mill, f.site, {f.timber, 4}) == v::LOGISTICS_OWNER &&
+              v::logistics_haul(f.log, f.owner, f.worker, f.store, f.mill, {f.timber, 4}) == v::LOGISTICS_OWNER,
+          "actor, source and destination owner checks");
+    check(v::logistics_haul(f.log, f.owner, f.worker, f.store, f.store, {f.timber, 1}) == v::LOGISTICS_INVALID &&
+              v::logistics_haul(f.log, f.owner, f.worker, f.store, f.site, {f.timber, 0}) == v::LOGISTICS_INVALID,
+          "distinct containers and positive request");
+    check(v::logistics_haul(f.log, f.owner, f.worker, f.store, f.site, {f.timber, 4}) == v::LOGISTICS_OK,
+          "haul exact finite requested amount");
+    check(qty(f, f.store, f.timber) == 7 && qty(f, f.worker, f.timber) == 1 && qty(f, f.site, f.timber) == 0,
+          "assignment has no remote effect");
+    uint64_t prev_source = 7, prev_destination = 0;
+    unsigned loads = 0;
+    v::LogisticsTask t{};
+    for (unsigned i = 0; i < 900; ++i) {
+        tick(f);
+        const uint64_t left = qty(f, f.store, f.timber), carried = qty(f, f.worker, f.timber),
+                       delivered = qty(f, f.site, f.timber);
+        t = haul_task(f);
+        if (left != prev_source) {
+            check(at(f, source) && left + 1 == prev_source, "actual source access and actor capacity-bounded pickup");
+            ++loads;
+            prev_source = left;
+        }
+        if (delivered != prev_destination) {
+            check(at(f, destination) && delivered == prev_destination + 1, "actual destination access");
+            prev_destination = delivered;
+        }
+        check(left + carried + delivered == 8 && carried == 1 + t.loaded && delivered == t.delivered &&
+                  qty(f, f.worker, f.tool) == 1,
+              "physical conservation, existing cargo and equipped tool preserved");
+        if (t.phase == v::LOGISTICS_COMPLETE || t.phase == v::LOGISTICS_PAUSED)
+            break;
+    }
+    check(t.phase == v::LOGISTICS_COMPLETE && t.requested == 4 && t.delivered == 4 && !t.loaded &&
+              loads == 4 && qty(f, f.store, f.timber) == 3 && qty(f, f.worker, f.timber) == 1,
+          "exact one-shot request via four real loads; no extra or preexisting cargo");
+    check(v::logistics_recipe_start(f.log, f.owner, f.site, 0) == v::LOGISTICS_BLOCKED,
+          "unfinished site receives cargo but cannot start a recipe");
+    auto *site = static_cast<v::Building *>(e::ecs_get(f.w.ecs, f.site, f.w.building));
+    check(site && !site->finished, "unfinished site");
+    site->finished = true;
+    check(v::logistics_recipe_start(f.log, f.owner, f.site, 0) == v::LOGISTICS_OK, "finished facility works");
+    tick(f);
+    site->finished = false;
+    tick(f);
+    v::RecipeTask recipe{};
+    check(v::logistics_recipe_task(f.log, f.site, &recipe) && recipe.phase == v::RECIPE_PAUSED &&
+              recipe.status == v::LOGISTICS_BLOCKED && !recipe.elapsed_ns &&
+              qty(f, f.site, f.timber) == 4 && qty(f, f.site, f.plank) == 0,
+          "recipe stops before consuming materials if facility becomes unfinished");
+    shutdown(f);
+}
+static void haul_full_retry() {
+    Fixture f{};
+    const HaulSeed seed{4, 0, 19, 0};
+    fixture(f, false, &seed);
+    check(v::logistics_haul(f.log, f.owner, f.worker, f.store, f.site, {f.timber, 2}) == v::LOGISTICS_OK,
+          "haul towards limited destination");
+    v::LogisticsTask t{};
+    for (unsigned i = 0; i < 300; ++i) {
+        tick(f);
+        t = haul_task(f);
+        if (t.phase == v::LOGISTICS_PAUSED || t.phase == v::LOGISTICS_COMPLETE)
+            break;
+    }
+    check(t.phase == v::LOGISTICS_PAUSED && t.status == v::LOGISTICS_CAPACITY && t.loaded == 1 &&
+              t.delivered == 1 && qty(f, f.worker, f.timber) == 1 && qty(f, f.site, f.timber) == 1 &&
+              qty(f, f.store, f.timber) == 2,
+          "only available space unloaded; remaining cargo is retained");
+    check(v::logistics_retry(f.log, f.owner, f.worker) == v::LOGISTICS_OK, "retry at full destination");
+    tick(f);
+    check(haul_task(f).phase == v::LOGISTICS_PAUSED && qty(f, f.worker, f.timber) == 1,
+          "retry does not fabricate capacity or cargo");
+    // Ledger mutation represents another verified transaction freeing a slot,
+    // not a player command that bypasses the hauling distance checks.
+    check(v::inventory_transfer(v::logistics_inventory(f.log), f.owner, f.site, f.store, {f.plank, 1}) ==
+              v::INVENTORY_OK,
+          "free destination slot");
+    check(v::logistics_retry(f.log, f.owner, f.worker) == v::LOGISTICS_OK, "retry exact residual");
+    tick(f);
+    t = haul_task(f);
+    check(t.phase == v::LOGISTICS_COMPLETE && t.delivered == 2 && !t.loaded && qty(f, f.site, f.timber) == 2 &&
+              qty(f, f.worker, f.timber) == 0 && qty(f, f.store, f.timber) == 2,
+          "partial unload resumed without duplicate pickup or delivery");
+    shutdown(f);
+}
+static void haul_interrupted() {
+    Fixture f{};
+    const HaulSeed seed{3, 0, 0, 0};
+    fixture(f, false, &seed);
+    check(v::logistics_haul(f.log, f.owner, f.worker, f.store, f.site, {f.timber, 2}) == v::LOGISTICS_OK,
+          "assign hauling");
+    v::LogisticsTask t{};
+    for (unsigned i = 0; i < 100; ++i) {
+        tick(f);
+        t = haul_task(f);
+        if (t.loaded) break;
+    }
+    check(t.loaded == 2 && t.phase == v::LOGISTICS_TO_STORAGE && qty(f, f.worker, f.timber) == 2,
+          "load exists before interruption");
+    check(v::actors_move(f.actors, f.owner, &f.worker, 1, -6.5f, 0.5f) == v::ACTORS_OK, "manual order");
+    tick(f);
+    t = haul_task(f);
+    check(t.phase == v::LOGISTICS_PAUSED && t.status == v::LOGISTICS_INTERRUPTED && t.loaded == 2 &&
+              qty(f, f.worker, f.timber) == 2 && qty(f, f.site, f.timber) == 0,
+          "manual route change pauses, not teleports");
+    check(v::logistics_cancel(f.log, f.owner, f.worker) == v::LOGISTICS_OK &&
+              !v::logistics_task(f.log, f.worker, &t) && qty(f, f.worker, f.timber) == 2,
+          "cancel retains ordinary cargo and removes task");
+    // Replacing a gather order with a valid hauling order is one shared sparse
+    // task, never two jobs racing over the same actor. Its full inventory
+    // means the new order pauses without discarding already held timber.
+    check(v::logistics_assign(f.log, f.owner, f.worker, v::logistics_deposit_entity(f.log, 0), f.store) ==
+              v::LOGISTICS_OK,
+          "new gather order can carry existing stock");
+    check(v::logistics_haul(f.log, f.owner, f.worker, f.store, f.site, {f.timber, 1}) == v::LOGISTICS_CAPACITY,
+          "haul replaces gather but refuses a full actor");
+    t = haul_task(f);
+    check(t.phase == v::LOGISTICS_PAUSED && !t.loaded && qty(f, f.worker, f.timber) == 2,
+          "new task cannot claim old cargo");
+    shutdown(f);
+}
+static void haul_stale(bool source_removed) {
+    Fixture f{};
+    const HaulSeed seed{source_removed ? 0u : 2u, 0, 0, source_removed ? 2u : 0u};
+    fixture(f, false, &seed);
+    const auto source = source_removed ? f.site : f.store;
+    const auto destination = source_removed ? f.store : f.site;
+    check(v::logistics_haul(f.log, f.owner, f.worker, source, destination, {f.timber, 2}) == v::LOGISTICS_OK,
+          "assign stale-target fixture");
+    v::LogisticsTask t{};
+    for (unsigned i = 0; i < 200; ++i) {
+        tick(f);
+        t = haul_task(f);
+        if (t.loaded) break;
+    }
+    check(t.loaded == 2 && qty(f, f.worker, f.timber) == 2 && qty(f, f.site, f.timber) == 0,
+          "load before site removal");
+    check(v::inventory_detach(v::logistics_inventory(f.log), f.site, f.owner) == v::INVENTORY_OK &&
+              v::world_remove_building(&f.w, f.site),
+          "remove empty site with inventory detached and terrain restored");
+    for (unsigned i = 0; i < 300; ++i) {
+        tick(f);
+        t = haul_task(f);
+        if (t.phase == v::LOGISTICS_COMPLETE || t.phase == v::LOGISTICS_PAUSED) break;
+    }
+    if (source_removed)
+        check(t.phase == v::LOGISTICS_COMPLETE && t.delivered == 2 && qty(f, f.store, f.timber) == 2 &&
+                  qty(f, f.worker, f.timber) == 0,
+              "source invalidated after pickup does not discard load or prevent delivery");
+    else
+        check(t.phase == v::LOGISTICS_PAUSED && t.status == v::LOGISTICS_STALE && t.loaded == 2 &&
+                  qty(f, f.worker, f.timber) == 2,
+              "destination invalidated leaves cargo on actual carrier");
+    shutdown(f);
+}
+static void haul_stock_race() {
+    Fixture f{};
+    const HaulSeed seed{3, 0, 0, 0};
+    fixture(f, false, &seed);
+    check(v::logistics_haul(f.log, f.owner, f.worker, f.store, f.site, {f.timber, 3}) == v::LOGISTICS_OK,
+          "assign without remote reservation");
+    // A competing legitimate transaction consumes stock before pickup.
+    check(v::inventory_transfer(v::logistics_inventory(f.log), f.owner, f.store, f.unarmed, {f.timber, 2}) ==
+              v::INVENTORY_OK,
+          "competing stock consumer");
+    v::LogisticsTask t{};
+    for (unsigned i = 0; i < 350; ++i) {
+        tick(f);
+        t = haul_task(f);
+        if (t.phase == v::LOGISTICS_COMPLETE || t.phase == v::LOGISTICS_PAUSED) break;
+    }
+    check(t.phase == v::LOGISTICS_PAUSED && t.status == v::LOGISTICS_INSUFFICIENT && t.delivered == 1 &&
+              !t.loaded && qty(f, f.site, f.timber) == 1 && qty(f, f.unarmed, f.timber) == 2,
+          "actual source state only; no fabricated stock");
+    check(v::inventory_transfer(v::logistics_inventory(f.log), f.owner, f.unarmed, f.store, {f.timber, 2}) ==
+              v::INVENTORY_OK &&
+              v::logistics_retry(f.log, f.owner, f.worker) == v::LOGISTICS_OK,
+          "replenish source and retry remaining amount");
+    for (unsigned i = 0; i < 350; ++i) {
+        tick(f);
+        t = haul_task(f);
+        if (t.phase == v::LOGISTICS_COMPLETE || t.phase == v::LOGISTICS_PAUSED) break;
+    }
+    check(t.phase == v::LOGISTICS_COMPLETE && t.delivered == 3 && qty(f, f.site, f.timber) == 3 &&
+              !qty(f, f.worker, f.timber) && !qty(f, f.store, f.timber),
+          "finite exact order resumes after source replenishment");
+    shutdown(f);
+}
 int main() {
     placement();
     delivery(false);
     delivery(true);
+    haul_complete();
+    haul_full_retry();
+    haul_interrupted();
+    haul_stale(true);
+    haul_stale(false);
+    haul_stock_race();
     puts("logistics tests passed");
 }

@@ -24,6 +24,9 @@ struct BuildingEconomyDef {
     uint64_t capacity_units;
     double capacity_kg;
     float access_x, access_z, interact_range;
+    uint64_t construction_ns{};
+    const EconomyQuantityDef *construction_inputs{};
+    uint32_t construction_input_count{};
 };
 struct DepositDef {
     const char *id, *resource, *required_tool;
@@ -66,6 +69,9 @@ struct EconomyBuilding {
     uint64_t capacity_units;
     double capacity_kg;
     float access_x, access_z, interact_range;
+    uint64_t construction_ns{};
+    const ResourceAmount *construction_inputs{};
+    uint32_t construction_input_count{};
 };
 struct EconomyDeposit {
     uint32_t resource, required_tool;

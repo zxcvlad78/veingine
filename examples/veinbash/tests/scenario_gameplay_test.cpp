@@ -1,6 +1,8 @@
 #include "asset_wait.hpp"
 #include "client_config.hpp"
 #include "logistics.hpp"
+#include "construction.hpp"
+#include <math.h>
 #include "veingine/ecs/component.hpp"
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,6 +40,8 @@ int main(int argc,char **argv){
     auto *actors=v::actors_create(&world,{cfg->spawn_count,cfg->route_count,size_t(cfg->flow_budget_mib)*1024*1024,cfg->estimated_move_cost});
     auto *log=actors?v::logistics_create(&world,actors,&economy,{cfg->inventory_stacks,cfg->inventory_terms,size_t(cfg->inventory_budget_mib)*1024*1024}):nullptr;
     check(actors&&log,"actual logistics runtime");
+    auto *construction=v::construction_create(&world,actors,log,&economy);
+    check(construction!=nullptr,"actual construction runtime");
     auto *players=static_cast<e::EcsEntity *>(calloc(cfg->player_count,sizeof(e::EcsEntity)));
     auto *hq=static_cast<e::EcsEntity *>(calloc(cfg->player_count,sizeof(e::EcsEntity)));
     auto *spawns=static_cast<v::ActorSpawn *>(calloc(cfg->spawn_count,sizeof(v::ActorSpawn)));
@@ -104,7 +108,131 @@ int main(int argc,char **argv){
     check(quantity>before&&deck_samples&&extracted&&return_deck&&v::inventory_integrity(stock),"far-bank extraction, round-trip crossing and actual storage delivery");
     printf("Shipped gameplay: %u units, %u players, %.2fs; %u bridge samples, %llu units harvested across river and delivered.\n",
            cfg->spawn_count,cfg->player_count,double(steps+1)*double(step_ns)*1e-9,deck_samples,(unsigned long long)(quantity-before));
+    check(v::logistics_cancel(log,owner,worker)==v::LOGISTICS_OK,"stop completed cross-river order");
+    auto tick=[&](){
+        return v::actors_tick(actors,float(double(step_ns)*1e-9))&&v::logistics_tick(log,step_ns)&&
+            v::construction_tick(construction,step_ns);
+    };
+    auto move_away=[&](e::EcsEntity unit,e::EcsEntity from){
+        v::LogisticsAccess access{};
+        check(v::logistics_building_access(log,owner,from,&access),"storage access for relocation");
+        const auto *actor=static_cast<const v::Actor *>(e::ecs_get_const(world.ecs,unit,world.actor));
+        check(actor!=nullptr,"relocating worker");
+        const float radius=c->actors[actor->definition].radius,step=v::map_cell_size(world.map);
+        for(unsigned ring=1;ring<=3;++ring)for(int dz=-int(ring);dz<=int(ring);++dz)for(int dx=-int(ring);dx<=int(ring);++dx){
+            if(abs(dx)!=int(ring)&&abs(dz)!=int(ring))continue;
+            const float x=access.x+dx*step,z=access.z+dz*step;
+            if(hypotf(x-access.x,z-access.z)<access.range+2*radius||
+               !v::map_footprint_clear(world.map,x,z,2*radius,2*radius))continue;
+            if(v::actors_move(actors,owner,&unit,1,x,z)!=v::ACTORS_OK)continue;
+            for(uint32_t t=0;t<10*cfg->tick_hz;++t){
+                check(tick(),"real relocation tick");
+                const auto *move=static_cast<const v::MoveOrder *>(e::ecs_get_const(world.ecs,unit,world.movement));
+                if(move&&move->state==v::MOVE_ARRIVED){v::actors_stop(actors,owner,&unit,1);return true;}
+                if(!move||move->state==v::MOVE_BLOCKED||move->state==v::MOVE_NO_PATH)break;
+            }
+        }
+        return false;
+    };
+    check(move_away(worker,storage),"clear HQ access with real movement");
+    uint32_t completed_recipes=0;
+    for(uint32_t recipe_id=0;recipe_id<economy.recipe_count;++recipe_id){
+        if(!economy.buildings[economy.recipes[recipe_id].building].construction_ns)continue;
+        const auto &recipe=economy.recipes[recipe_id];const auto &build=economy.buildings[recipe.building];
+        const auto *hq_transform=static_cast<const s::Transform *>(e::ecs_get_const(world.ecs,storage,world.scene.local));
+        check(hq_transform!=nullptr,"HQ transform");
+        const auto hq_pos=hq_transform->translation;
+        e::EcsEntity site{};
+        const float cell_size=v::map_cell_size(world.map);
+        for(unsigned ring=3;ring<12&&!site.generation;++ring)
+            for(int dz=-int(ring);dz<=int(ring)&&!site.generation;++dz)
+                for(int dx=-int(ring);dx<=int(ring)&&!site.generation;++dx){
+                    if(abs(dx)!=int(ring)&&abs(dz)!=int(ring))continue;
+                    uint32_t cell{};float x{},z{};
+                    if(!v::map_world_to_cell(world.map,hq_pos.x+float(dx)*cell_size,hq_pos.z+float(dz)*cell_size,&cell)||
+                       !v::map_cell_center(world.map,cell,&x,&z))continue;
+                    if(v::construction_place(construction,owner,recipe.building,x,z,&site)!=v::CONSTRUCTION_OK)site={};
+                }
+        check(site.generation,"place real workshop site near HQ");
+        const auto *site_pos=static_cast<const s::Transform *>(e::ecs_get_const(world.ecs,site,world.scene.local));
+        check(site_pos!=nullptr,"site transform");const auto site_center=site_pos->translation;
+        check(v::logistics_recipe_start(log,owner,site,recipe_id)!=v::LOGISTICS_OK&&
+              v::construction_assign(construction,owner,worker,site)!=v::CONSTRUCTION_OK,"unbuilt and empty site rejects work/recipe");
+        e::EcsEntity builder{};
+        auto collect=[&](v::ResourceAmount term){
+            uint64_t have{};check(v::inventory_quantity(stock,site,term.resource,&have),"site stock");
+            if(have>=term.quantity)return true;
+            uint32_t selected=UINT32_MAX,dep=UINT32_MAX;double best=INFINITY;
+            for(uint32_t i=0;i<cfg->spawn_count;++i){
+                if(cfg->spawns[i].owner!=cfg->local_player)continue;
+                const auto tool=economy.actors[spawns[i].definition].equipped_tool;
+                for(uint32_t j=0;j<economy.deposit_count;++j){
+                    const auto &d=economy.deposits[j];if(d.resource!=term.resource||d.required_tool!=tool)continue;
+                    const auto *pos=static_cast<const s::Transform *>(e::ecs_get_const(world.ecs,units[i],world.scene.local));
+                    if(!pos)continue;
+                    const double distance=hypot(double(d.x)-site_center.x,double(d.z)-site_center.z)+
+                        hypot(double(d.x)-pos->translation.x,double(d.z)-pos->translation.z);
+                    if(distance<best){best=distance;selected=i;dep=j;}
+                }
+            }
+            if(selected==UINT32_MAX)return false;
+            builder=units[selected];
+            const auto assigned=v::logistics_assign(log,owner,builder,v::logistics_deposit_entity(log,dep),site);
+            if(assigned!=v::LOGISTICS_OK){fprintf(stderr,"Assign %u resource %u site %.1f %.1f\n",unsigned(assigned),term.resource,site_center.x,site_center.z);return false;}
+            for(uint32_t i=0;i<360*cfg->tick_hz;++i){
+                if(!tick()||!v::inventory_quantity(stock,site,term.resource,&have))return false;
+                if(have>=term.quantity){
+                    v::logistics_cancel(log,owner,builder);
+                    return true;
+                }
+                v::LogisticsTask t{};if(!v::logistics_task(log,builder,&t)||t.phase==v::LOGISTICS_PAUSED){
+                    const auto *p=static_cast<const s::Transform *>(e::ecs_get_const(world.ecs,builder,world.scene.local));
+                    fprintf(stderr,"Site supply paused resource=%u qty=%llu status=%u pos=%.2f %.2f\n",term.resource,(unsigned long long)have,unsigned(t.status),p?p->translation.x:0,p?p->translation.z:0);
+                    return false;
+                }
+            }
+            fprintf(stderr,"Material delivery timed out: resource %u, site %.1f %.1f\n",term.resource,site_center.x,site_center.z);
+            return false;
+        };
+        for(uint32_t i=0;i<build.construction_input_count;++i){
+            check(collect(build.construction_inputs[i]),"physically gather construction material");
+            if(i+1<build.construction_input_count)check(move_away(builder,site),"clear site access between deliveries");
+        }
+        check(builder.generation&&v::construction_assign(construction,owner,builder,site)==v::CONSTRUCTION_OK,"assign worker at site");
+        bool finished=false;uint64_t used_ticks=0;
+        for(;used_ticks<(build.construction_ns/step_ns+120*cfg->tick_hz);++used_ticks){
+            check(tick(),"actual construction tick");
+            const auto *b=static_cast<const v::Building *>(e::ecs_get_const(world.ecs,site,world.building));
+            if(b&&b->finished){finished=true;break;}
+        }
+        check(finished,"real workshop built");
+        check(move_away(builder,site),"clear production access");
+        for(uint32_t i=0;i<recipe.input_count;++i){
+            check(collect(recipe.inputs[i]),"physically supply recipe input");
+            if(builder.generation)check(move_away(builder,site),"clear input access");
+        }
+        uint64_t initial_output{},produced{};
+        check(v::inventory_quantity(stock,site,recipe.outputs[0].resource,&initial_output)&&
+              v::logistics_recipe_start(log,owner,site,recipe_id)==v::LOGISTICS_OK,"start actual recipe after construction");
+        for(uint64_t i=0;i<recipe.duration_ns/step_ns+2;++i)check(tick(),"timed recipe tick");
+        check(v::inventory_quantity(stock,site,recipe.outputs[0].resource,&produced)&&produced==initial_output+recipe.outputs[0].quantity,"finished production yields counted output");
+        uint64_t prior_hq{},after_hq{};
+        check(v::inventory_quantity(stock,storage,recipe.outputs[0].resource,&prior_hq)&&
+              v::logistics_haul(log,owner,builder,site,storage,recipe.outputs[0])==v::LOGISTICS_OK,"actual output haul");
+        for(uint32_t i=0;i<360*cfg->tick_hz;++i){
+            check(tick()&&v::inventory_quantity(stock,storage,recipe.outputs[0].resource,&after_hq),"haul tick");
+            if(after_hq>prior_hq)break;
+            v::LogisticsTask t{};if(!v::logistics_task(log,builder,&t)||t.phase==v::LOGISTICS_PAUSED)break;
+        }
+        check(after_hq==prior_hq+recipe.outputs[0].quantity&&v::inventory_integrity(stock),"finished products physically hauled to HQ");
+        printf("Shipped production: site at %.1f,%.1f, real construction %.2fs incl. approach, %llu %s produced and hauled to HQ.\n",
+               site_center.x,site_center.z,double(used_ticks+1)*double(step_ns)*1e-9,
+               (unsigned long long)recipe.outputs[0].quantity,c->resources[recipe.outputs[0].resource].name);
+        check(v::logistics_cancel(log,owner,builder)==v::LOGISTICS_OK&&move_away(builder,storage),"clear HQ access for later production");
+        ++completed_recipes;
+    }
+    check(completed_recipes>=2,"all authored production recipes built, produced and hauled");
     free(units);free(spawns);free(hq);free(players);
-    v::logistics_destroy(log);v::actors_destroy(actors);v::world_destroy(&world);v::economy_definitions_destroy(&economy);
+    v::construction_destroy(construction);v::logistics_destroy(log);v::actors_destroy(actors);v::world_destroy(&world);v::economy_definitions_destroy(&economy);
     a::asset_server_destroy(server);
 }

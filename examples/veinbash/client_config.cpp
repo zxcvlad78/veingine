@@ -133,6 +133,11 @@ int parse(lua_State *l) {
         lua_pop(l, 1);
     }
     lua_pop(l, 1);
+    require(l,array(l,1,"production_input",4)==4,"four production control keys required");
+    for(int i=0;i<4;++i){
+        lua_rawgeti(l,-1,i+1);string_at(l,-1,c.production_input[i],sizeof(c.production_input[i]));lua_pop(l,1);
+    }
+    lua_pop(l,1);
 #define N(k, lo, hi) c.k = number(l, 1, #k, lo, hi)
     N(camera_pitch, .45f, 1.5f);
     N(camera_fov, .35f, 1.5f);
@@ -171,6 +176,7 @@ int parse(lua_State *l) {
     I(inventory_terms, 1, INT_MAX);
     I(inventory_budget_mib, 1, 256);
     I(economy_budget_mib, 1, 256);
+    I(construction_limit, 0, 4096);
     I(shadow_resolution, 128, 8192); I(shadow_pcf,0,4); I(ao_samples,0,32); I(terrain_texture_cells,1,128);
 #undef I
     require(l, uint64_t(c.route_count) * c.flow_budget_mib <= 256,
@@ -382,6 +388,20 @@ int parse_visuals(lua_State *l) {
     qsort(bindings,c.binding_count,sizeof(VisualBinding),[](const void *a,const void *b){return strcmp(static_cast<const VisualBinding *>(a)->mesh,static_cast<const VisualBinding *>(b)->mesh);});
     for(uint32_t i=1;i<c.binding_count;++i)require(l,strcmp(bindings[i-1].mesh,bindings[i].mesh)!=0,"duplicate mesh binding");
     c.bindings=bindings;
+    lua_getfield(l,1,"construction_sites");const bool sites=!lua_isnil(l,-1);lua_pop(l,1);
+    if(sites){
+        c.site_count=array(l,1,"construction_sites",max_array_size<VisualConstructionSite>());
+        auto *items=static_cast<VisualConstructionSite *>(assets::asset_allocate(p.arena,size_t(c.site_count)*sizeof(VisualConstructionSite),alignof(VisualConstructionSite)));
+        require(l,!c.site_count||items,"construction visuals budget");c.sites=items;
+        for(uint32_t i=0;i<c.site_count;++i){
+            lua_rawgeti(l,-1,int(i+1));require(l,lua_istable(l,-1),"construction visual");const int t=lua_gettop(l);
+            auto &b=items[i];b={};string(l,t,"building",b.building,sizeof(b.building));string(l,t,"mesh",b.mesh,sizeof(b.mesh));
+            uint32_t material{};require(l,visual_find_material(c,b.mesh,&material),"missing construction site mesh binding");lua_pop(l,1);
+        }
+        lua_pop(l,1);
+        if(c.site_count)qsort(items,c.site_count,sizeof(VisualConstructionSite),[](const void *a,const void *b){return strcmp(static_cast<const VisualConstructionSite *>(a)->building,static_cast<const VisualConstructionSite *>(b)->building);});
+        for(uint32_t i=1;i<c.site_count;++i)require(l,strcmp(items[i-1].building,items[i].building)!=0,"duplicate construction visual");
+    }
     lua_getfield(l,1,"bridges");const bool bridge_visuals=!lua_isnil(l,-1);lua_pop(l,1);
     if(bridge_visuals){
         c.bridge_count=array(l,1,"bridges",max_array_size<VisualBridge>());

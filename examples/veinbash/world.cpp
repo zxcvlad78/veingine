@@ -145,14 +145,22 @@ ecs::EcsStatus world_add_player(World *world, uint32_t definition, ecs::EcsEntit
     *out = entity;
     return ecs::ECS_OK;
 }
-PlacementStatus world_place_headquarters(World *world, ecs::EcsEntity owner, float x, float z,
-                                         ecs::EcsEntity *out) {
+namespace {
+bool same(ecs::EcsEntity a,ecs::EcsEntity b){return a.index==b.index&&a.generation==b.generation;}
+PlacementStatus place_building(World *world, ecs::EcsEntity owner,uint32_t definition,float x,float z,
+                               bool headquarters,ecs::EcsEntity *out) {
     if (out) *out = {};
     if (!world || !world->ecs || !out || !isfinite(x) || !isfinite(z)) return PLACEMENT_INVALID;
     const auto *player = static_cast<const Player *>(ecs::ecs_get_const(world->ecs, owner, world->player));
     if (!player || player->starting_building >= world->content->building_count) return PLACEMENT_INVALID;
-    if (player->headquarters.generation) return PLACEMENT_ALREADY_PLACED;
-    const uint32_t definition = player->starting_building;
+    if(headquarters){
+        if(player->headquarters.generation)return PLACEMENT_ALREADY_PLACED;
+        definition=player->starting_building;
+    }else{
+        const auto *hq=static_cast<const Building *>(ecs::ecs_get_const(world->ecs,player->headquarters,world->building));
+        if(!hq||!same(hq->owner,owner)||!hq->finished||hq->hp<=0||definition==player->starting_building||
+           definition>=world->content->building_count)return PLACEMENT_INVALID;
+    }
     const auto &def = world->content->buildings[definition];
     // Use double for bounds and distances to avoid overflow of finite float inputs.
     const double half_width = double(def.width) * .5, half_depth = double(def.depth) * .5;
@@ -205,7 +213,7 @@ PlacementStatus world_place_headquarters(World *world, ecs::EcsEntity owner, flo
     ecs::EcsEntity entity{};
     if (ecs::ecs_spawn(world->ecs, {&world->building, 1}, &entity) != ecs::ECS_OK)
         return PLACEMENT_LIMIT;
-    const Building building{definition, owner, def.hp};
+    const Building building{definition, owner, def.hp, headquarters};
     scene::Transform transform{};
     transform.translation = {x, elevation, z};
     const Player updated{definition, entity};
@@ -218,13 +226,20 @@ PlacementStatus world_place_headquarters(World *world, ecs::EcsEntity owner, flo
         ecs::ecs_despawn(world->ecs, entity);
         return PLACEMENT_LIMIT;
     }
-    if (ecs::ecs_set(world->ecs, owner, world->player, &updated) != ecs::ECS_OK) {
+    if (headquarters && ecs::ecs_set(world->ecs, owner, world->player, &updated) != ecs::ECS_OK) {
         map_block_footprint(world->map, x, z, def.width, def.depth, false);
         ecs::ecs_despawn(world->ecs, entity);
         return PLACEMENT_INVALID;
     }
     *out = entity;
     return PLACEMENT_OK;
+}
+ } // namespace
+PlacementStatus world_place_headquarters(World *world,ecs::EcsEntity owner,float x,float z,ecs::EcsEntity *out) {
+    return place_building(world,owner,0,x,z,true,out);
+}
+PlacementStatus world_place_building(World *world,ecs::EcsEntity owner,uint32_t definition,float x,float z,ecs::EcsEntity *out) {
+    return place_building(world,owner,definition,x,z,false,out);
 }
 bool world_remove_building(World *world, ecs::EcsEntity entity) {
     if (!world || !world->ecs) return false;

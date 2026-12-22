@@ -42,6 +42,7 @@ struct Building {
     uint32_t definition;
     ecs::EcsEntity owner;
     float hp;
+    bool finished{true}; // HQ initially finished; other sites require construction
 };
 enum PlacementStatus {
     PLACEMENT_OK,
@@ -62,6 +63,10 @@ ecs::EcsStatus world_add_player(World *, uint32_t starting_building, ecs::EcsEnt
 // boundaries are allowed if the conservative terrain-cell overlay permits it.
 PlacementStatus world_place_headquarters(World *, ecs::EcsEntity player, float x, float z,
                                          ecs::EcsEntity *out);
+// Low-level authoritative site placement: requires a live owned HQ, and
+// always creates an unfinished site. Construction owns economy/stock checks.
+PlacementStatus world_place_building(World *, ecs::EcsEntity player, uint32_t definition,
+                                     float x, float z, ecs::EcsEntity *out);
 // Removal must restore the terrain overlay. Do not despawn buildings directly.
 bool world_remove_building(World *, ecs::EcsEntity);
 } // namespace veingine::examples::veinbash

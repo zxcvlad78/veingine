@@ -327,7 +327,9 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
     a.skins=static_cast<ActorSkinAsset *>(calloc(a.actor_count,sizeof(ActorSkinAsset)));
     a.actor_materials=static_cast<assets::AssetHandle *>(calloc(a.actor_count,sizeof(assets::AssetHandle)));
     a.building_materials=static_cast<assets::AssetHandle *>(calloc(a.building_count,sizeof(assets::AssetHandle)));
-    if ((a.actor_count && (!a.actors||!a.actor_materials||!a.skins)) || (a.building_count && (!a.buildings||!a.building_materials)))
+    a.site_meshes=static_cast<assets::AssetHandle *>(calloc(a.building_count,sizeof(assets::AssetHandle)));
+    a.site_materials=static_cast<assets::AssetHandle *>(calloc(a.building_count,sizeof(assets::AssetHandle)));
+    if ((a.actor_count && (!a.actors||!a.actor_materials||!a.skins)) || (a.building_count && (!a.buildings||!a.building_materials||!a.site_meshes||!a.site_materials)))
         return false;
     char path[1024]{};
     // Copy each key while reading the server, release the borrowed pointer
@@ -378,6 +380,14 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
         strcpy(path, mesh);
         if (!load_bound_mesh(a,path,&a.buildings[i],&a.building_materials[i]))
             return false;
+    }
+    const auto *site_visual=visuals(a);if(!site_visual)return false;
+    const uint32_t sites=site_visual->site_count;
+    for(uint32_t i=0;i<sites;++i){
+        c=client_content(a);site_visual=visuals(a);if(!c||!site_visual)return false;
+        const auto definition=site_visual->sites[i];uint32_t index{};
+        if(!content_find_building(*c,definition.building,&index)||index>=a.building_count||
+           !load_bound_mesh(a,definition.mesh,&a.site_meshes[index],&a.site_materials[index]))return false;
     }
     c=client_content(a);if(!c)return false;
     const auto *bridge_visuals=visuals(a);
@@ -444,7 +454,7 @@ void client_assets_destroy(ClientAssets *a) {
     if(a->lod_sets)for(uint32_t i=0;i<a->lod_count;++i)free(const_cast<renderer3d::MeshLodLevel *>(a->lod_sets[i].levels));
     free(a->lod_sets);
     free(a->binding_meshes);
-    free(a->bridge_meshes);free(a->bridge_materials);
+    free(a->bridge_meshes);free(a->bridge_materials);free(a->site_meshes);free(a->site_materials);
     free(a->actors);
     free(a->buildings);
     free(a->actor_materials);free(a->building_materials);free(a->materials);

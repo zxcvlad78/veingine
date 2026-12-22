@@ -171,13 +171,29 @@ ActorEconomyDef actor(lua_State *l, Parse &p, int t) {
     return {key(l, p, t, "actor"), integer(l, t, "capacity_units", false), mass(l, t, "capacity_kg"),
             key(l, p, t, "equipped_tool", true)};
 }
+EconomyQuantityDef quantity(lua_State *l, Parse &p, int t) {
+    const char *const allowed[]{"resource", "quantity"};
+    keys(l, t, allowed);
+    return {key(l, p, t, "resource"), integer(l, t, "quantity", true)};
+}
 BuildingEconomyDef building(lua_State *l, Parse &p, int t) {
     const char *const allowed[]{"building", "capacity_units", "capacity_kg",
-                                "access_x", "access_z",       "interact_range"};
+                                "access_x", "access_z", "interact_range","construction"};
     keys(l, t, allowed);
-    return {key(l, p, t, "building"),      integer(l, t, "capacity_units", false),
-            mass(l, t, "capacity_kg"),     real(l, t, "access_x", false),
+    BuildingEconomyDef b{key(l, p, t, "building"), integer(l, t, "capacity_units", false),
+            mass(l, t, "capacity_kg"), real(l, t, "access_x", false),
             real(l, t, "access_z", false), real(l, t, "interact_range", true)};
+    field(l,t,"construction");
+    if(!lua_isnil(l,-1)){
+        const int c=lua_gettop(l);
+        const char *const fields[]{"duration_ns","inputs"};
+        keys(l,c,fields);
+        b.construction_ns=integer(l,c,"duration_ns",true);
+        b.construction_inputs=definitions<EconomyQuantityDef,quantity>(l,p,c,"inputs",b.construction_input_count);
+        expect(l,b.construction_input_count>0,"construction requires materials");
+    }
+    lua_pop(l,1);
+    return b;
 }
 DepositDef deposit(lua_State *l, Parse &p, int t) {
     const char *const allowed[]{"id", "resource",       "required_tool", "x",
@@ -191,11 +207,6 @@ DepositDef deposit(lua_State *l, Parse &p, int t) {
             real(l, t, "x", false),
             real(l, t, "z", false),
             real(l, t, "interact_range", true)};
-}
-EconomyQuantityDef quantity(lua_State *l, Parse &p, int t) {
-    const char *const allowed[]{"resource", "quantity"};
-    keys(l, t, allowed);
-    return {key(l, p, t, "resource"), integer(l, t, "quantity", true)};
 }
 RecipeDef recipe(lua_State *l, Parse &p, int t) {
     const char *const allowed[]{"id", "building", "duration_ns", "inputs", "outputs"};
@@ -314,9 +325,11 @@ bool quantity_list(const Content &c, const EconomyQuantityDef *source, uint32_t 
                    const EconomyBuilding &store) {
     uint64_t units = 0;
     double mass_kg = 0;
+    if(count&&(!source||!out))return false;
     for (uint32_t i = 0; i < count; ++i) {
         uint32_t res;
-        if (!content_find_resource(c, source[i].resource, &res) || source[i].quantity > UINT64_MAX - units)
+        if (!content_find_resource(c, source[i].resource, &res) || !source[i].quantity ||
+            (i&&out[i-1].resource>=res) || source[i].quantity > UINT64_MAX - units)
             return false;
         units += source[i].quantity;
         mass_kg += double(source[i].quantity) * c.resources[res].unit_mass;
@@ -371,7 +384,21 @@ const char *resolve(EconomyDefinitions &out, const EconomyContent &d, const Cont
         if (fabsf(b.access_x) <= def.width / 2 && fabsf(b.access_z) <= def.depth / 2)
             return "building access lies inside footprint";
         buildings[i] = {b.capacity_units, b.capacity_kg, b.access_x, b.access_z, b.interact_range};
+        if(bool(b.construction_ns)!=bool(b.construction_input_count)||
+           bool(b.construction_inputs)!=bool(b.construction_input_count))
+            return "invalid construction inputs/duration";
+        if(b.construction_ns){
+            auto *inputs=resolve_array<ResourceAmount>(out,max,b.construction_input_count);
+            buildings[i].construction_ns=b.construction_ns;
+            buildings[i].construction_inputs=inputs;
+            buildings[i].construction_input_count=b.construction_input_count;
+            if(!inputs||!quantity_list(c,b.construction_inputs,b.construction_input_count,inputs,buildings[i]))
+                return "construction materials exceed capacity or unknown resource";
+        }
     }
+    for(uint32_t i=0;i<c.start_count;++i)
+        if(c.starts[i].building>=c.building_count||buildings[c.starts[i].building].construction_ns)
+            return "starting building must not require construction";
     for (uint32_t i = 0; i < d.deposit_count; ++i) {
         const auto &dep = d.deposits[i];
         uint32_t res, tool;
@@ -417,6 +444,8 @@ void economy_definitions_destroy(EconomyDefinitions *d) {
         }
     free(const_cast<EconomyRecipe *>(d->recipes));
     free(const_cast<EconomyDeposit *>(d->deposits));
+    if(d->buildings)for(uint32_t i=0;i<d->building_count;++i)
+        free(const_cast<ResourceAmount *>(d->buildings[i].construction_inputs));
     free(const_cast<EconomyBuilding *>(d->buildings));
     free(const_cast<EconomyActor *>(d->actors));
     free(const_cast<EconomyTool *>(d->tools));

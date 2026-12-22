@@ -27,6 +27,9 @@ visual_config {
     },
     bindings = {
         {mesh="models/bridge.mesh", material="surface"},
+        {mesh="models/sawmill.mesh",material="surface"},
+        {mesh="models/smelter.mesh",material="surface"},
+        {mesh="models/construction_site.mesh",material="surface"},
         {mesh="models/deadwood.mesh", material="surface"},
         {mesh="models/hearth.mesh", material="surface"},
         {mesh="models/ore_pile.mesh", material="surface"},
@@ -56,7 +59,8 @@ visual_config {
     },
     deposit_models = {
         {resource="iron", mesh="models/ore_pile.mesh"},
-        {resource="timber", mesh="models/deadwood.mesh"}
+        {resource="timber", mesh="models/deadwood.mesh"},
+        {resource="stone", mesh="models/stone_cluster.mesh"}
     },
     -- Low, non-blocking decoration authored beside paths and away from the
     -- main foundations; actual collision/nav obstacles remain in the map.
@@ -107,5 +111,9 @@ visual_config {
     },
     water={material="water",depth_range=1.8,shallow={1,.98,.85},deep={.28,.48,.9},minimap={.10,.28,.48}},
     bridges={{mesh="models/bridge.mesh",span=12,lane=4}},
+    construction_sites={
+      {building="sawmill",mesh="models/construction_site.mesh"},
+      {building="smelter",mesh="models/construction_site.mesh"}
+    },
     terrain_material="ground"
 }

@@ -25,7 +25,7 @@ struct ClientAssets {
     assets::AssetHandle content{}, config{}, terrain{}, minimap{}, font{}, economy{}, visuals{}, terrain_material{}, water_mesh{}, water_material{};
     assets::AssetHandle *actors{}, *buildings{}, *actor_materials{}, *building_materials{}, *materials{};
     assets::AssetHandle *deposit_meshes{}, *deposit_materials{}, *scenery_meshes{}, *scenery_materials{}, *binding_meshes{};
-    assets::AssetHandle *bridge_meshes{}, *bridge_materials{};
+    assets::AssetHandle *bridge_meshes{}, *bridge_materials{},*site_meshes{},*site_materials{};
     uint32_t bridge_count{};
     ActorSkinAsset *skins{};
     renderer3d::MeshLodSet *lod_sets{};

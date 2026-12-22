@@ -35,9 +35,12 @@ struct VisualActorRig {
     const VisualEquipmentDef *equipment;
 };
 struct VisualWater { WaterSurfaceStyle style; float minimap[3]; uint32_t material; bool enabled; };
+struct VisualConstructionSite {char building[128],mesh[256];};
 struct VisualBridge { char mesh[256]; float span, lane; };
 struct VisualConfig {
     VisualWater water;
+    const VisualConstructionSite *sites;
+    uint32_t site_count;
     const VisualBridge *bridges;
     uint32_t bridge_count;
     const VisualActorRig *actor_rigs;

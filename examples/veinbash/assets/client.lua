@@ -20,13 +20,14 @@ client_config{
  window_width=1280,window_height=800,hud_height=136,map_side=110,header_height=38,
  -- Simulation ticks and maximum render FPS are independent.
  tick_hz=60,frame_hz=60,background_frame_hz=20,max_catchup=4,route_count=8,flow_budget_mib=16,terrain_budget_mib=16,
- inventory_stacks=512,inventory_terms=32,inventory_budget_mib=8,economy_budget_mib=4,
+ inventory_stacks=512,inventory_terms=32,inventory_budget_mib=8,economy_budget_mib=4,construction_limit=64,
  shadow_resolution=2048,shadow_extent=96,shadow_depth=180,shadow_bias=.00065,shadow_pcf=1,terrain_texture_cells=2,
  exposure=.90,sun_intensity=2.7,ao_radius=1.1,ao_strength=.72,ao_bias=.035,ao_samples=12,
  sun_rotation={-.4,.3,.12,.85},sky={.14,.20,.27},bounce={.075,.055,.034},rim={.32,.42,.55},fog={.10,.125,.15},
  rim_strength=.04,rim_power=4,fog_density=.0045,fog_falloff=.065,fog_base=0,
  workers=2,job_grain=256,job_min_items=1024,job_min_cost=65536,estimated_move_cost=64,
  input={"A","D","W","S","H","F","X"},
+ production_input={"B","R","T","V"},
  colors={
   clear={.037,.048,.061},light={.99,.91,.77},ambient={.09,.12,.15},
   ground={.155,.188,.161},rough={.23,.215,.18},blocked={.25,.27,.25},

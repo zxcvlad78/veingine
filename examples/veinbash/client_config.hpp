@@ -17,13 +17,13 @@ struct ClientPalette {
         ui_text[3], ui_muted[3], ui_warning[3], map_path[3],map_obstacle[3];
 };
 struct ClientConfig {
-    char title[128], scenario_title[128], font[128], input[7][32];
+    char title[128], scenario_title[128], font[128], input[7][32], production_input[4][32];
     float camera_height, camera_pitch, camera_fov, min_height, max_height, camera_speed, zoom_step,
         drag_threshold, pick_radius;
     uint32_t window_width, window_height, hud_height, map_side, header_height;
     uint32_t tick_hz, frame_hz, background_frame_hz, max_catchup, route_count, flow_budget_mib, terrain_budget_mib;
     uint32_t workers, job_grain, job_min_items, job_min_cost, estimated_move_cost;
-    uint32_t inventory_stacks, inventory_terms, inventory_budget_mib, economy_budget_mib;
+    uint32_t inventory_stacks, inventory_terms, inventory_budget_mib, economy_budget_mib, construction_limit;
     uint32_t shadow_resolution, shadow_pcf, ao_samples, terrain_texture_cells;
     float exposure, ao_radius, ao_strength, ao_bias, sun_intensity;
     float sky[3], bounce[3], rim[3], fog[3], sun_rotation[4];

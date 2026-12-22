@@ -82,10 +82,7 @@ bool has_tool(const Logistics *l, ecs::EcsEntity actor, uint32_t tool) {
     return inventory_totals(l->stock, actor, &totals) && totals.equipped == tool &&
            inventory_quantity(l->stock, actor, tool, &quantity) && quantity > 0;
 }
-struct Point {
-    float x, z, range;
-};
-bool deposit_point(const Logistics *l, const LogisticsTask &t, Point *p) {
+bool deposit_point(const Logistics *l, const LogisticsTask &t, LogisticsAccess *p) {
     const auto *index = get<uint32_t>(l, t.deposit, l->deposit_index);
     const auto *tr = get<scene::Transform>(l, t.deposit, l->world->scene.local);
     if (!index || *index != t.deposit_index || !tr || *index >= l->defs->deposit_count)
@@ -94,22 +91,36 @@ bool deposit_point(const Logistics *l, const LogisticsTask &t, Point *p) {
     *p = {tr->translation.x, tr->translation.z, d.interact_range};
     return isfinite(p->x) && isfinite(p->z);
 }
-bool building_access(const EconomyBuilding &def, const scene::Transform &tr, Point *p) {
+bool building_access(const EconomyBuilding &def, const scene::Transform &tr, LogisticsAccess *p) {
     // Building placement is currently unrotated. Use actual local transform
     // for author-defined access offset even when a client later rotates it.
     scene::Matrix4 m{};
     if (!scene::transform_matrix(tr, &m))
         return false;
     const auto target = scene::transform_point(m, {def.access_x, 0, def.access_z});
+    if (!isfinite(target.x) || !isfinite(target.z) || !isfinite(def.interact_range) || def.interact_range <= 0)
+        return false;
     *p = {target.x, target.z, def.interact_range};
-    return isfinite(p->x) && isfinite(p->z);
+    return true;
 }
-bool storage_point(const Logistics *l, const LogisticsTask &t, Point *p) {
-    const auto *b = building_owned(l, t.storage, t.owner);
-    const auto *tr = get<scene::Transform>(l, t.storage, l->world->scene.local);
+bool building_point(const Logistics *l, ecs::EcsEntity owner, ecs::EcsEntity entity, LogisticsAccess *p) {
+    const auto *b = building_owned(l, entity, owner);
+    const auto *tr = get<scene::Transform>(l, entity, l->world->scene.local);
     return b && tr && building_access(l->defs->buildings[b->definition], *tr, p);
 }
-bool near(const Logistics *l, ecs::EcsEntity actor, Point p) {
+bool storage_point(const Logistics *l, const LogisticsTask &t, LogisticsAccess *p) {
+    return building_point(l, t.owner, t.storage, p);
+}
+bool source_point(const Logistics *l, const LogisticsTask &t, LogisticsAccess *p) {
+    return t.kind == LOGISTICS_HAUL ? building_point(l, t.owner, t.deposit, p) : deposit_point(l, t, p);
+}
+LogisticsPhase source_travel(const LogisticsTask &t) {
+    return t.kind == LOGISTICS_HAUL ? LOGISTICS_TO_SOURCE : LOGISTICS_TO_DEPOSIT;
+}
+LogisticsPhase source_work(const LogisticsTask &t) {
+    return t.kind == LOGISTICS_HAUL ? LOGISTICS_LOADING : LOGISTICS_EXTRACTING;
+}
+bool near(const Logistics *l, ecs::EcsEntity actor, LogisticsAccess p) {
     const auto *tr = get<scene::Transform>(l, actor, l->world->scene.local);
     if (!tr)
         return false;
@@ -128,8 +139,8 @@ bool stop_owned_route(Logistics *l, ecs::EcsEntity actor, const LogisticsTask &t
     return actors_stop(l->actors, t.owner, &actor, 1) == ACTORS_OK;
 }
 LogisticsStatus start_route(Logistics *l, ecs::EcsEntity actor, LogisticsTask &t, bool storage) {
-    Point p{};
-    if (!(storage ? storage_point(l, t, &p) : deposit_point(l, t, &p))) {
+    LogisticsAccess p{};
+    if (!(storage ? storage_point(l, t, &p) : source_point(l, t, &p))) {
         pause(t, LOGISTICS_STALE);
         return t.status;
     }
@@ -141,7 +152,7 @@ LogisticsStatus start_route(Logistics *l, ecs::EcsEntity actor, LogisticsTask &t
             return t.status;
         }
         t.route = {};
-        t.phase = storage ? LOGISTICS_DELIVERING : LOGISTICS_EXTRACTING;
+        t.phase = storage ? LOGISTICS_DELIVERING : source_work(t);
         return LOGISTICS_OK;
     }
     const auto result = route_status(actors_move(l->actors, t.owner, &actor, 1, p.x, p.z));
@@ -150,7 +161,7 @@ LogisticsStatus start_route(Logistics *l, ecs::EcsEntity actor, LogisticsTask &t
         return result;
     }
     t.route = get<MoveOrder>(l, actor, l->world->movement)->route;
-    t.phase = storage ? LOGISTICS_TO_STORAGE : LOGISTICS_TO_DEPOSIT;
+    t.phase = storage ? LOGISTICS_TO_STORAGE : source_travel(t);
     return LOGISTICS_OK;
 }
 uint64_t elapsed(uint64_t a, uint64_t b) { return b > UINT64_MAX - a ? UINT64_MAX : a + b; }
@@ -176,12 +187,118 @@ uint64_t cargo(const Logistics *l, ecs::EcsEntity actor, uint32_t res) {
         --q;
     return q;
 }
+bool haul_amount_valid(const Logistics *l, const LogisticsTask &t) {
+    return t.requested && t.resource < l->world->content->resource_count &&
+           t.delivered <= t.requested && t.loaded <= t.requested - t.delivered;
+}
+LogisticsStatus resume_haul(Logistics *l, ecs::EcsEntity actor, LogisticsTask &t) {
+    if (!haul_amount_valid(l, t)) {
+        pause(t, LOGISTICS_INVALID);
+        return t.status;
+    }
+    InventoryTotals totals{};
+    if (!actor_owned(l, actor, t.owner) || !building_owned(l, t.storage, t.owner) ||
+        !inventory_totals(l->stock, actor, &totals) || !inventory_totals(l->stock, t.storage, &totals)) {
+        pause(t, LOGISTICS_STALE);
+        return t.status;
+    }
+    if (t.loaded) {
+        // Only units actually picked up by this order count toward delivery.
+        // External inventory mutations can interrupt it, never create cargo.
+        if (cargo(l, actor, t.resource) < t.loaded) {
+            pause(t, LOGISTICS_INTERRUPTED);
+            return t.status;
+        }
+        // A vanished source need not prevent safe delivery of an existing
+        // physical load. Revalidate it before attempting another trip.
+        return start_route(l, actor, t, true);
+    }
+    if (t.delivered == t.requested) {
+        t.phase = LOGISTICS_COMPLETE;
+        t.status = LOGISTICS_OK;
+        return LOGISTICS_OK;
+    }
+    if (!building_owned(l, t.deposit, t.owner) || !inventory_totals(l->stock, t.deposit, &totals)) {
+        pause(t, LOGISTICS_STALE);
+        return t.status;
+    }
+    if (!cargo(l, t.deposit, t.resource)) {
+        pause(t, LOGISTICS_INSUFFICIENT);
+        return t.status;
+    }
+    if (!available(l, actor, t.resource)) {
+        pause(t, LOGISTICS_CAPACITY);
+        return t.status;
+    }
+    return start_route(l, actor, t, false);
+}
+void tick_haul_work(Logistics *l, ecs::EcsEntity actor, LogisticsTask &t, bool storage) {
+    if (!haul_amount_valid(l, t)) {
+        pause(t, LOGISTICS_INVALID);
+        return;
+    }
+    if (storage) {
+        if (!t.loaded || cargo(l, actor, t.resource) < t.loaded) {
+            pause(t, LOGISTICS_INTERRUPTED);
+            return;
+        }
+        const uint64_t amount = min(t.loaded, available(l, t.storage, t.resource));
+        if (!amount) {
+            pause(t, LOGISTICS_CAPACITY);
+            return;
+        }
+        const auto result = status(inventory_transfer(l->stock, t.owner, actor, t.storage, {t.resource, amount}));
+        if (result != LOGISTICS_OK) {
+            pause(t, result);
+            return;
+        }
+        t.loaded -= amount;
+        t.delivered += amount;
+        if (t.loaded) {
+            pause(t, LOGISTICS_CAPACITY);
+            return;
+        }
+        resume_haul(l, actor, t);
+        return;
+    }
+    if (t.loaded || t.delivered == t.requested) {
+        pause(t, LOGISTICS_INVALID);
+        return;
+    }
+    uint64_t source_stock{};
+    if (!inventory_quantity(l->stock, t.deposit, t.resource, &source_stock)) {
+        pause(t, LOGISTICS_STALE);
+        return;
+    }
+    const uint64_t eligible = cargo(l, t.deposit, t.resource);
+    if (!eligible) {
+        pause(t, source_stock ? LOGISTICS_TOOL : LOGISTICS_INSUFFICIENT);
+        return;
+    }
+    const uint64_t room = available(l, actor, t.resource);
+    if (!room) {
+        pause(t, LOGISTICS_CAPACITY);
+        return;
+    }
+    const uint64_t amount = min(t.requested - t.delivered, min(eligible, room));
+    // Stock is checked at the access point, not reserved at assignment. Other
+    // actors/recipes may have consumed it while the carrier was travelling.
+    const auto result = status(inventory_transfer(l->stock, t.owner, t.deposit, actor, {t.resource, amount}));
+    if (result != LOGISTICS_OK) {
+        pause(t, result);
+        return;
+    }
+    t.loaded = amount;
+    start_route(l, actor, t, true);
+}
 LogisticsStatus resume(Logistics *l, ecs::EcsEntity actor, LogisticsTask &t) {
+    if (t.kind == LOGISTICS_HAUL)
+        return resume_haul(l, actor, t);
     if (!actor_owned(l, actor, t.owner) || !building_owned(l, t.storage, t.owner)) {
         pause(t, LOGISTICS_STALE);
         return t.status;
     }
-    Point p{};
+    LogisticsAccess p{};
     if (!deposit_point(l, t, &p)) {
         pause(t, LOGISTICS_STALE);
         return t.status;
@@ -218,15 +335,15 @@ void tick_task(Logistics *l, ecs::EcsEntity actor, LogisticsTask &t, uint64_t dt
         pause(t, LOGISTICS_STALE);
         return;
     }
-    Point p{};
+    LogisticsAccess p{};
     const bool storage = t.phase == LOGISTICS_TO_STORAGE || t.phase == LOGISTICS_DELIVERING;
-    if (!(storage ? storage_point(l, t, &p) : deposit_point(l, t, &p))) {
+    if (!(storage ? storage_point(l, t, &p) : source_point(l, t, &p))) {
         stop_owned_route(l, actor, t);
         pause(t, LOGISTICS_STALE);
         return;
     }
     const auto *m = get<MoveOrder>(l, actor, l->world->movement);
-    const bool travelling = t.phase == LOGISTICS_TO_STORAGE || t.phase == LOGISTICS_TO_DEPOSIT;
+    const bool travelling = t.phase == LOGISTICS_TO_STORAGE || t.phase == source_travel(t);
     const bool arrived_here = m && travelling && m->state == MOVE_ARRIVED && !m->route.generation && near(l,actor,p);
     if (!m || (!same(m->route, t.route) && !arrived_here)) {
         pause(t, LOGISTICS_INTERRUPTED);
@@ -240,7 +357,7 @@ void tick_task(Logistics *l, ecs::EcsEntity actor, LogisticsTask &t, uint64_t dt
                 return;
             }
             t.route = {};
-            t.phase = storage ? LOGISTICS_DELIVERING : LOGISTICS_EXTRACTING;
+            t.phase = storage ? LOGISTICS_DELIVERING : source_work(t);
             t.elapsed_ns = 0;
         } else if (m->state == MOVE_BLOCKED || m->state == MOVE_ARRIVED) {
             stop_owned_route(l, actor, t);
@@ -254,6 +371,10 @@ void tick_task(Logistics *l, ecs::EcsEntity actor, LogisticsTask &t, uint64_t dt
     }
     if (!near(l, actor, p) || m->state != MOVE_IDLE) {
         pause(t, LOGISTICS_INTERRUPTED);
+        return;
+    }
+    if (t.kind == LOGISTICS_HAUL) {
+        tick_haul_work(l, actor, t, storage);
         return;
     }
     const auto &d = l->defs->deposits[t.deposit_index];
@@ -324,6 +445,12 @@ void tick_recipe(Logistics *l, ecs::EcsEntity e, RecipeTask &t, uint64_t dt) {
         t.elapsed_ns = 0;
         return;
     }
+    if (!b->finished) {
+        t.phase = RECIPE_PAUSED;
+        t.status = LOGISTICS_BLOCKED;
+        t.elapsed_ns = 0;
+        return;
+    }
     const auto &r = l->defs->recipes[t.recipe];
     if (!recipe_inputs(l, e, r)) {
         t.phase = RECIPE_PAUSED;
@@ -337,6 +464,24 @@ void tick_recipe(Logistics *l, ecs::EcsEntity e, RecipeTask &t, uint64_t dt) {
             inventory_convert(l->stock, t.owner, e, r.inputs, r.input_count, r.outputs, r.output_count));
         t.phase = t.status == LOGISTICS_OK ? RECIPE_COMPLETE : RECIPE_PAUSED;
     }
+}
+LogisticsStatus assign_task(Logistics *l, ecs::EcsEntity actor, LogisticsTask t) {
+    auto *existing = mut<LogisticsTask>(l, actor, l->task);
+    const bool inserted = !existing;
+    if (inserted) {
+        if (ecs::ecs_add(l->world->ecs, actor, l->task, &t) != ecs::ECS_OK)
+            return LOGISTICS_LIMIT;
+        existing = mut<LogisticsTask>(l, actor, l->task);
+    }
+    if (!existing || actors_stop(l->actors, t.owner, &actor, 1) != ACTORS_OK) {
+        if (inserted)
+            ecs::ecs_remove(l->world->ecs, actor, l->task);
+        return LOGISTICS_INVALID;
+    }
+    // Existing load is ordinary physical inventory. Replacing/cancelling
+    // a task cannot delete it; only the old order's accounting is replaced.
+    *existing = t;
+    return resume(l, actor, *existing);
 }
 } // namespace
 Logistics *logistics_create(World *w, Actors *actors, const EconomyDefinitions *d, InventoryConfig cfg) {
@@ -429,6 +574,20 @@ bool logistics_storage_placement_clear(const Logistics *l, uint32_t definition, 
     const auto *map = l->world->map;
     const auto &content = *l->world->content;
     const auto &candidate = content.buildings[definition];
+    // Keep each physical deposit's occupied cell clear. This is common
+    // authoritative placement preflight for HQ and construction, not a UI
+    // check driven by stale authored coordinates.
+    const float cell_size = map_cell_size(map);
+    for (uint32_t i = 0; i < l->defs->deposit_count; ++i) {
+        const auto *tr = get<scene::Transform>(l, l->deposits[i], l->world->scene.local);
+        uint32_t cell{};
+        float dx{}, dz{};
+        if (!tr || !map_world_to_cell(map, tr->translation.x, tr->translation.z, &cell) ||
+            !map_cell_center(map, cell, &dx, &dz) ||
+            map_footprints_share_cells(map, x, z, candidate.width, candidate.depth,
+                                      dx, dz, cell_size, cell_size))
+            return false;
+    }
     // Storage paths are shared by all actors with cargo capacity. Match the
     // conservative square clearance used by the movement/flow field.
     float diameter = 0;
@@ -440,7 +599,7 @@ bool logistics_storage_placement_clear(const Logistics *l, uint32_t definition, 
     auto access_clear = [&](const EconomyBuilding &def, const scene::Transform &tr, bool own) {
         if (!def.capacity_units || def.capacity_kg <= 0)
             return true;
-        Point p{};
+        LogisticsAccess p{};
         uint32_t goal{};
         float gx{}, gz{};
         if (!building_access(def, tr, &p) || !map_world_to_cell(map, p.x, p.z, &goal) ||
@@ -479,6 +638,10 @@ bool logistics_storage_placement_clear(const Logistics *l, uint32_t definition, 
     }
     return result == ecs::ECS_END;
 }
+bool logistics_building_access(const Logistics *l, ecs::EcsEntity owner, ecs::EcsEntity building,
+                               LogisticsAccess *out) {
+    return l && out && building_point(l, owner, building, out);
+}
 void logistics_finish_bootstrap(Logistics *l) {
     if (l) {
         l->sealed = true;
@@ -504,21 +667,32 @@ LogisticsStatus logistics_assign(Logistics *l, ecs::EcsEntity owner, ecs::EcsEnt
     if (!has_tool(l, actor, d.required_tool))
         return LOGISTICS_TOOL;
     LogisticsTask t{owner, deposit, storage, *index, {}, 0, LOGISTICS_PAUSED, LOGISTICS_OK};
-    Point p{};
+    t.resource = d.resource;
+    LogisticsAccess p{};
     if (!deposit_point(l, t, &p) || !storage_point(l, t, &p))
         return LOGISTICS_STALE;
-    auto *existing = mut<LogisticsTask>(l, actor, l->task);
-    if (!existing) {
-        if (ecs::ecs_add(l->world->ecs, actor, l->task, &t) != ecs::ECS_OK)
-            return LOGISTICS_LIMIT;
-        existing = mut<LogisticsTask>(l, actor, l->task);
-    }
-    if (!existing)
+    return assign_task(l, actor, t);
+}
+LogisticsStatus logistics_haul(Logistics *l, ecs::EcsEntity owner, ecs::EcsEntity actor,
+                               ecs::EcsEntity source, ecs::EcsEntity destination, ResourceAmount amount) {
+    if (!l || !l->sealed || !amount.quantity || amount.resource >= l->world->content->resource_count ||
+        same(source, destination))
         return LOGISTICS_INVALID;
-    if (actors_stop(l->actors, owner, &actor, 1) != ACTORS_OK)
+    if (!actor_owned(l, actor, owner) || !building_owned(l, source, owner) ||
+        !building_owned(l, destination, owner))
+        return LOGISTICS_OWNER;
+    InventoryTotals totals{};
+    if (!inventory_totals(l->stock, actor, &totals) || !inventory_totals(l->stock, source, &totals) ||
+        !inventory_totals(l->stock, destination, &totals))
         return LOGISTICS_INVALID;
-    *existing = t;
-    return resume(l, actor, *existing);
+    LogisticsTask t{owner, source, destination, UINT32_MAX, {}, 0, LOGISTICS_PAUSED, LOGISTICS_OK};
+    t.kind = LOGISTICS_HAUL;
+    t.resource = amount.resource;
+    t.requested = amount.quantity;
+    LogisticsAccess p{};
+    if (!source_point(l, t, &p) || !storage_point(l, t, &p))
+        return LOGISTICS_STALE;
+    return assign_task(l, actor, t);
 }
 LogisticsStatus logistics_cancel(Logistics *l, ecs::EcsEntity owner, ecs::EcsEntity actor) {
     if (!l)
@@ -539,7 +713,8 @@ LogisticsStatus logistics_retry(Logistics *l, ecs::EcsEntity owner, ecs::EcsEnti
         return LOGISTICS_INVALID;
     if (actors_stop(l->actors, owner, &actor, 1) != ACTORS_OK)
         return LOGISTICS_INVALID;
-    if (t->status == LOGISTICS_CAPACITY && cargo(l, actor, l->defs->deposits[t->deposit_index].resource))
+    if (t->kind == LOGISTICS_GATHER && t->status == LOGISTICS_CAPACITY &&
+        cargo(l, actor, t->resource))
         return start_route(l, actor, *t, true);
     return resume(l, actor, *t);
 }
@@ -559,6 +734,8 @@ LogisticsStatus logistics_recipe_start(Logistics *l, ecs::EcsEntity owner, ecs::
     const auto *b = building_owned(l, e, owner);
     if (!b)
         return LOGISTICS_OWNER;
+    if (!b->finished)
+        return LOGISTICS_BLOCKED;
     const auto &r = l->defs->recipes[recipe];
     if (r.building != b->definition || !r.duration_ns)
         return LOGISTICS_INVALID;

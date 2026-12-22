@@ -24,16 +24,27 @@ enum LogisticsPhase : uint8_t {
     LOGISTICS_TO_STORAGE,
     LOGISTICS_DELIVERING,
     LOGISTICS_COMPLETE,
-    LOGISTICS_PAUSED
+    LOGISTICS_PAUSED,
+    LOGISTICS_TO_SOURCE,
+    LOGISTICS_LOADING
 };
+enum LogisticsKind : uint8_t { LOGISTICS_GATHER, LOGISTICS_HAUL };
 struct LogisticsTask {
+    // deposit is the gather deposit or the haul source building; storage is
+    // always the destination building.
     ecs::EcsEntity owner, deposit, storage;
     uint32_t deposit_index;
     RouteHandle route;
     uint64_t elapsed_ns;
     LogisticsPhase phase;
     LogisticsStatus status;
+    LogisticsKind kind{LOGISTICS_GATHER};
+    uint32_t resource{}; // actual requested/deposited resource
+    // Haul only: finite amount, current physical load, total already delivered.
+    // Previously held actor stock never counts toward picked-up/delivered units.
+    uint64_t requested{}, loaded{}, delivered{};
 };
+struct LogisticsAccess { float x, z, range; };
 enum RecipePhase : uint8_t { RECIPE_RUNNING, RECIPE_COMPLETE, RECIPE_PAUSED };
 struct RecipeTask {
     ecs::EcsEntity owner;
@@ -52,8 +63,13 @@ InventoryStatus logistics_register_actor(Logistics *, ecs::EcsEntity);
 InventoryStatus logistics_register_building(Logistics *, ecs::EcsEntity);
 // Placement preflight: does not modify terrain or ECS. Ensures the candidate's
 // storage access goal has worker clearance, and its footprint cannot block an
-// existing storage access goal. The caller still validates building placement.
+// existing storage access goal or occupied deposit cell. The caller still
+// validates building placement.
 bool logistics_storage_placement_clear(const Logistics *, uint32_t building_definition, float x, float z);
+// Actual transformed access point for a live owned building (including an
+// unfinished construction site with authored access). No mutation.
+bool logistics_building_access(const Logistics *, ecs::EcsEntity owner, ecs::EcsEntity building,
+                               LogisticsAccess *out);
 void logistics_finish_bootstrap(Logistics *);
 ecs::EcsEntity logistics_deposit_entity(const Logistics *, uint32_t index);
 // Assignment replaces an old task only after authority/tool/targets validated;
@@ -62,6 +78,12 @@ ecs::EcsEntity logistics_deposit_entity(const Logistics *, uint32_t index);
 // is detected automatically. Retry explicitly revalidates the current state.
 LogisticsStatus logistics_assign(Logistics *, ecs::EcsEntity owner, ecs::EcsEntity actor,
                                  ecs::EcsEntity deposit, ecs::EcsEntity storage);
+// Finite transfer order between owned physical building inventories. May
+// require multiple trips; source stock is not reserved remotely. Cargo is
+// transferred only at actual access range and preserved on cancellation,
+// insufficient stock, full destination, interrupted movement or stale targets.
+LogisticsStatus logistics_haul(Logistics *, ecs::EcsEntity owner, ecs::EcsEntity actor,
+                               ecs::EcsEntity source, ecs::EcsEntity destination, ResourceAmount);
 LogisticsStatus logistics_cancel(Logistics *, ecs::EcsEntity owner, ecs::EcsEntity actor);
 LogisticsStatus logistics_retry(Logistics *, ecs::EcsEntity owner, ecs::EcsEntity actor);
 bool logistics_task(const Logistics *, ecs::EcsEntity actor, LogisticsTask *);

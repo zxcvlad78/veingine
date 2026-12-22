@@ -143,18 +143,20 @@ SweepStatus sweep(const Actors *a,uint32_t i,const spatial::Point &from,const sp
 struct DetourResult { uint32_t goal, waypoint; };
 // This bounded spatial-work budget is deliberately not a gameplay radius.
 // It repairs nearby occupied flow waypoints without a full pathfinder per unit.
-constexpr uint32_t detour_ring=2,detour_side=2*detour_ring+1,detour_cells=detour_side*detour_side;
+constexpr uint32_t detour_near_ring=2,detour_max_ring=4,
+    detour_side=2*detour_max_ring+1,detour_cells=detour_side*detour_side;
 struct DetourNode { uint32_t cell, first; };
 // Breadth-first local graph over cell centers, plus virtual actual start.
 // Every explored edge checks the same swept terrain and spatial collision
 // used for real movement. Stable cardinal neighbor order breaks ties.
-bool detour(const Actors *a,uint32_t row,const RouteSlot &route,uint32_t cell,uint32_t desired,DetourResult *out) {
+bool detour_search(const Actors *a,uint32_t row,const RouteSlot &route,uint32_t cell,uint32_t desired,
+                   uint32_t ring,DetourResult *out) {
     const auto *map=a->world->map;
     const auto &p=a->old_positions[row];
     const uint32_t columns=map_columns(map),rows=map_rows(map),cx=cell%columns,cz=cell/columns;
-    const uint32_t x0=cx>detour_ring?cx-detour_ring:0,z0=cz>detour_ring?cz-detour_ring:0;
-    const uint32_t x1=uint32_t(fmin(double(columns),double(cx)+detour_ring+1));
-    const uint32_t z1=uint32_t(fmin(double(rows),double(cz)+detour_ring+1));
+    const uint32_t x0=cx>ring?cx-ring:0,z0=cz>ring?cz-ring:0;
+    const uint32_t x1=uint32_t(fmin(double(columns),double(cx)+ring+1));
+    const uint32_t z1=uint32_t(fmin(double(rows),double(cz)+ring+1));
     bool seen[detour_cells]{};
     DetourNode queue[detour_cells]{};
     uint32_t head=0,tail=0,unused{};
@@ -200,6 +202,12 @@ bool detour(const Actors *a,uint32_t row,const RouteSlot &route,uint32_t cell,ui
         adjacent(n.cell,center,n.first);
     }
     return false;
+}
+bool detour(const Actors *a,uint32_t row,const RouteSlot &route,uint32_t cell,uint32_t desired,DetourResult *out) {
+    // Pay only for the small neighborhood on ordinary encounters. A deeper
+    // stationary formation can require one wider, still strictly bounded repair.
+    return detour_search(a,row,route,cell,desired,detour_near_ring,out)||
+           detour_search(a,row,route,cell,desired,detour_max_ring,out);
 }
 struct TickContext { Actors *a; double dt; };
 void plan_moves(void *opaque, size_t begin, size_t end) {
