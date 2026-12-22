@@ -7,21 +7,36 @@ namespace detail {
 static bool equal(UiRect a, UiRect b) {
     return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
 }
-bool quad(UiContext *c, UiRect r, UiRect uv, UiTexture tex, UiColor color) {
+bool append(UiContext *c, const UiVertex *vertices, uint32_t count, UiTexture tex) {
     if (!active_frame(c))
         return false;
-    if (!rect_valid(r) || !rect_valid(uv) || !tex || !color_valid(color))
-        return fail(c, UI_INVALID);
-    UiRect clip = c->clips[c->clip_count - 1], vis = intersection(r, clip);
-    if (vis.width <= 0 || vis.height <= 0 || color.a == 0)
+    if (!count)
+        return true;
+    UiRect clip = c->clips[c->clip_count - 1];
+    if (clip.width <= 0 || clip.height <= 0)
         return true;
     bool merge = c->command_count && c->commands[c->command_count - 1].texture == tex &&
                  equal(c->commands[c->command_count - 1].clip, clip);
-    if (c->config.max_vertices - c->vertex_count < 6 ||
+    if (count > c->config.max_vertices - c->vertex_count ||
         (!merge && c->command_count == c->config.max_commands))
         return fail(c, UI_LIMIT);
     if (!merge)
         c->commands[c->command_count++] = {tex, clip, c->vertex_count, 0};
+    for (uint32_t i = 0; i < count; ++i)
+        c->vertices[c->vertex_count++] = vertices[i];
+    c->commands[c->command_count - 1].count += count;
+    return true;
+}
+bool quad(UiContext *c, UiRect r, UiRect uv, UiTexture tex, UiColor color) {
+    if (!active_frame(c))
+        return false;
+    // UV extents may be negative for flipped render-target images.
+    if (!rect_valid(r) || !isfinite(uv.x) || !isfinite(uv.y) || !isfinite(uv.width) || !isfinite(uv.height) ||
+        !isfinite(uv.x + uv.width) || !isfinite(uv.y + uv.height) || !tex || !color_valid(color))
+        return fail(c, UI_INVALID);
+    UiRect clip = c->clips[c->clip_count - 1], vis = intersection(r, clip);
+    if (vis.width <= 0 || vis.height <= 0 || color.a == 0)
+        return true;
     const float x = r.x, y = r.y, X = x + r.width, Y = y + r.height, u = uv.x, v = uv.y, U = u + uv.width,
                 V = v + uv.height;
     UiVertex vertices[] = {{{x, y}, {u, v}, {color.r, color.g, color.b, color.a}},
@@ -30,10 +45,7 @@ bool quad(UiContext *c, UiRect r, UiRect uv, UiTexture tex, UiColor color) {
                            {{x, y}, {u, v}, {color.r, color.g, color.b, color.a}},
                            {{X, Y}, {U, V}, {color.r, color.g, color.b, color.a}},
                            {{x, Y}, {u, V}, {color.r, color.g, color.b, color.a}}};
-    for (const auto &vertex : vertices)
-        c->vertices[c->vertex_count++] = vertex;
-    c->commands[c->command_count - 1].count += 6;
-    return true;
+    return append(c, vertices, 6, tex);
 }
 } // namespace detail
 UiStatus ui_draw_data(const UiContext *c, UiDrawData *out) {
@@ -86,18 +98,20 @@ bool ui_border(UiContext *c, UiRect r, float thickness, UiColor color) {
            ui_fill(c, {r.x, r.y + t, t, r.height - 2 * t}, color) &&
            ui_fill(c, {r.x + r.width - t, r.y + t, t, r.height - 2 * t}, color);
 }
-bool ui_text(UiContext *c, const UiFont &font, UiPoint pos, const char *text, size_t bytes, UiColor color) {
+bool ui_text_scaled(UiContext *c, const UiFont &font, UiPoint pos, const char *text, size_t bytes,
+                    UiColor color, float scale) {
     if (!detail::active_frame(c))
         return false;
     if ((bytes && !text) || !font.texture || !isfinite(font.line_height) || font.line_height <= 0 ||
-        !isfinite(font.ascent) || !isfinite(pos.x) || !isfinite(pos.y) || !detail::color_valid(color))
+        !isfinite(font.ascent) || !isfinite(scale) || scale <= 0 || !isfinite(pos.x) || !isfinite(pos.y) ||
+        !detail::color_valid(color))
         return detail::fail(c, UI_INVALID);
-    float x = pos.x, y = pos.y + font.ascent;
+    float x = pos.x, y = pos.y + font.ascent * scale;
     for (size_t offset = 0; offset < bytes;) {
         uint32_t cp = ui_utf8_next(text, bytes, &offset);
         if (cp == '\n') {
             x = pos.x;
-            y += font.line_height;
+            y += font.line_height * scale;
             continue;
         }
         if (cp == '\r')
@@ -106,13 +120,17 @@ bool ui_text(UiContext *c, const UiFont &font, UiPoint pos, const char *text, si
         if (!g)
             continue;
         if (g->width > 0 && g->height > 0 &&
-            !detail::quad(c, {x + g->bearing_x, y - g->bearing_y, g->width, g->height}, g->uv, font.texture,
-                          color))
+            !detail::quad(
+                c, {x + g->bearing_x * scale, y - g->bearing_y * scale, g->width * scale, g->height * scale},
+                g->uv, font.texture, color))
             return false;
-        x += g->advance;
+        x += g->advance * scale;
         if (!isfinite(x) || !isfinite(y))
             return detail::fail(c, UI_INVALID);
     }
     return true;
+}
+bool ui_text(UiContext *c, const UiFont &font, UiPoint pos, const char *text, size_t bytes, UiColor color) {
+    return ui_text_scaled(c, font, pos, text, bytes, color, 1);
 }
 } // namespace veingine::ui

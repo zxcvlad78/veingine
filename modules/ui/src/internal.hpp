@@ -35,5 +35,6 @@ bool hover(UiContext *, UiRect);
 bool interact(UiContext *, UiId, UiRect);
 UiColor control_color(const UiContext *, UiId);
 bool quad(UiContext *, UiRect, UiRect uv, UiTexture, UiColor);
+bool append(UiContext *, const UiVertex *, uint32_t count, UiTexture);
 } // namespace detail
 } // namespace veingine::ui

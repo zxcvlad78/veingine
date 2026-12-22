@@ -122,7 +122,8 @@ UiStatus ui_font_build(UiFontAtlas *out, const UiFontConfig &cfg) {
                 float(face->size->metrics.height) / 64.0f,
                 float(face->size->metrics.ascender) / 64.0f,
                 0,
-                cfg.fallback};
+                cfg.fallback,
+                float(cfg.pixel_height)};
         status = font.line_height > 0 ? UI_OK : UI_FONT_ERROR;
         uint32_t x = 1, y = 1, row_height = 0;
         for (uint32_t range = 0; range < cfg.range_count && status == UI_OK; ++range) {

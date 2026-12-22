@@ -62,4 +62,6 @@
 ## UI для игр и будущего editor
 - [x] Независимый `ui` core: configurable bounded frame buffers, stable pointer IDs/capture, clip/layout/scroll, style, panel/image/text/button/checkbox/slider/UTF-8 single-line edit, выделение, custom control и draw stream. FreeType atlas с caller-defined диапазонами и fallback.
 - [x] Независимый `ui_gl` adapter: один contiguous upload, scaled scissor и правильное alpha blending/cull control; standalone UI workbench с SDL вводом и реальным GPU pixel test. ASan/UBSan/LSan core, actual font, examples, aggregate.
+- [x] Bevy-inspired retained UI: Node и визуальные компоненты в ECS, typed dimensions, flex/grid, hierarchy/visibility/scroll/capture, draw без аллокаций в кадре; реальный GUI demo и GPU/sanitizer regression. CSS parser исключён.
+- [ ] Дополнить ECS UI при необходимости: flex wrap, implicit grid, dirty layout, keyboard focus/accessibility, shaping. Не приписывать текущей реализации полный Taffy.
 - [ ] Отдельный гибкий editor (не модуль игрового ядра): runtime-neutral scene/project model, generic component/asset descriptors, panels/inspector, 3D viewport & selection, commands/undo/redo, save/load. Использовать UI API; не возвращать сущности или контент RTS в engine.

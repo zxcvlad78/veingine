@@ -15,7 +15,8 @@ struct UiFont {
     uint32_t glyph_count;
     float line_height, ascent;
     UiTexture texture;
-    uint32_t fallback; // 0 disables fallback
+    uint32_t fallback;    // 0 disables fallback
+    float nominal_size{}; // raster height in logical pixels; 0 uses line_height
 };
 struct UiFontConfig {
     const char *path;

@@ -24,4 +24,6 @@ bool ui_fill(UiContext *, UiRect, UiColor);
 bool ui_image(UiContext *, UiRect, UiRect uv, UiTexture, UiColor tint);
 bool ui_border(UiContext *, UiRect, float thickness, UiColor);
 bool ui_text(UiContext *, const UiFont &, UiPoint top_left, const char *text, size_t bytes, UiColor);
+bool ui_text_scaled(UiContext *, const UiFont &, UiPoint top_left, const char *text, size_t bytes, UiColor,
+                    float scale);
 } // namespace veingine::ui
