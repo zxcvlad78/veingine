@@ -6,8 +6,14 @@ struct ScheduleConfig {
     uint32_t max_systems, max_accesses, max_order_edges;
 };
 enum ScheduleStatus {
-    SCHEDULE_OK, SCHEDULE_INVALID, SCHEDULE_LIMIT, SCHEDULE_CYCLE, SCHEDULE_UNCOMPILED,
-    SCHEDULE_BUSY, SCHEDULE_STOP, SCHEDULE_JOB_ERROR
+    SCHEDULE_OK,
+    SCHEDULE_INVALID,
+    SCHEDULE_LIMIT,
+    SCHEDULE_CYCLE,
+    SCHEDULE_UNCOMPILED,
+    SCHEDULE_BUSY,
+    SCHEDULE_STOP,
+    SCHEDULE_JOB_ERROR
 };
 struct ScheduleStats {
     uint32_t systems, batches;

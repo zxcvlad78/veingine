@@ -54,8 +54,10 @@
 
 См. [полный отчёт с воспроизведением и file:line](docs/code-review-2026-12-22.md). Все нижеперечисленные исправления ещё не выполнены, несмотря на зелёный CTest.
 
-- [ ] R01/R04/R05: accept starvation при EMFILE, truthful Lua budget status после native catch, audio owner identity (регрессионные тесты на каждый).
-- [ ] R02/R03/R06/R08/R09: правильное RGBA alpha blending, 3D→2D cull state, READ/DRAW FBO restoration, version/swap interval failures, GL diagnostic boundary.
+- [ ] R01: accept starvation при EMFILE.
+- [x] R04/R05: truthful Lua budget status после native catch и audio owner identity; регрессионные тесты.
+- [x] R02/R03: правильное RGBA alpha blending, 3D→2D cull state.
+- [ ] R06/R08/R09: READ/DRAW FBO restoration, version/swap interval failures, GL diagnostic boundary.
 - [ ] R07/R10/R11/R12/R13: conservative frustum, extreme projection, WAV channel layout, embedded NUL shader, корректный CLI parser и benchmark timing/counters.
 - [ ] P3/coverage: unique RPC poll owner, retirement generation wrap, OOM/pthread fault injection, network backpressure/malformed/IPv6 tests, GPU API readiness/mask/viewport contracts. Независимая проверка modules/headers/consumer build; packaging/dependency minimums при необходимости. Performance changes только после сравнительного замера.
 
@@ -72,5 +74,7 @@
 - [x] Required components: транзитивный граф, archetype/sparse, default bytes, существующее/явное значение важнее, цикл/дубликат/поздняя регистрация отклоняются. Атомарная вставка, bulk, reserve; Node UI использует зависимости.
 - [x] Система расписаний ECS: fixed/update/render, зависимости, безопасные группы независимых систем, job pool только при выгоде; структурные изменения owner thread, тесты порядка и конфликтов.
 - [x] ECS scene/transform, 2D и 3D render components и extraction/systems поверх существующих backend API; камеры, visibility, материалы, batching без дублирующего списка игровых объектов.
-- [ ] ECS audio sources/listeners, script components и network replication; жизненный цикл по entity handles. Сетевой транспорт, RPC и Lua VM остаются низкоуровневыми ресурсами, не отдельными scene worlds.
-- [ ] Интеграционный пример полного ECS runtime (движение → render/audio/script/network/UI), тесты удаления/смены компонентов, профилирование и проверка отсутствия дублирующих entity stores.
+- [x] ECS audio sources/listeners, script components и network snapshot replication на известных entity IDs; жизненный цикл локальных систем по entity handles. Сетевой транспорт, RPC и Lua VM — низкоуровневые ресурсы, не отдельные scene worlds.
+- [ ] Net replication: авторизованное создание/удаление remote entities, delta/interest, prediction/reconciliation и защищённый transport; текущая snapshot схема осознанно обновляет только заранее известные сущности.
+- [x] Интеграционный пример ECS runtime (Lua/движение → render/audio → TCP snapshot → UI), тесты удаления/смены компонентов, bounded scratch и один world на симуляцию.
+- [ ] Профилировать runtime под крупной реальной нагрузкой (dirty transforms/layout, audio batching, replication delta); editor поверх ECS.

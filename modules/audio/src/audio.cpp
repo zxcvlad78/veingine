@@ -1,8 +1,8 @@
-#include "veingine/audio/mixer.hpp"
 #include "veingine/audio/clip.hpp"
-#include "veingine/audio/voice.hpp"
-#include "veingine/audio/spatial.hpp"
 #include "veingine/audio/device.hpp"
+#include "veingine/audio/mixer.hpp"
+#include "veingine/audio/spatial.hpp"
+#include "veingine/audio/voice.hpp"
 
 #include <SDL3/SDL.h>
 #include <limits.h>
@@ -24,6 +24,7 @@ struct AudioVoice {
     bool active, loop, spatial;
 };
 struct AudioMixer {
+    uint64_t id;
     AudioConfig config;
     AudioClip *clips;
     AudioVoice *voices;
@@ -56,12 +57,26 @@ static uint32_t next_generation(uint32_t generation) {
     return generation; // Wrapped slots are permanently retired to prevent ABA.
 }
 
+static uint64_t next_mixer_id;
+static uint64_t allocate_mixer_id() {
+    uint64_t id = __atomic_load_n(&next_mixer_id, __ATOMIC_RELAXED);
+    while (id != UINT64_MAX)
+        if (__atomic_compare_exchange_n(&next_mixer_id, &id, id + 1, false, __ATOMIC_RELAXED,
+                                        __ATOMIC_RELAXED))
+            return id + 1;
+    return 0;
+}
 AudioMixer *audio_create(const AudioConfig &config) {
     if (!config_valid(config))
         return nullptr;
     auto *m = static_cast<AudioMixer *>(calloc(1, sizeof(AudioMixer)));
     if (!m)
         return nullptr;
+    m->id = allocate_mixer_id();
+    if (!m->id) {
+        free(m);
+        return nullptr;
+    }
     m->config = config;
     m->clips = static_cast<AudioClip *>(calloc(config.max_clips, sizeof(AudioClip)));
     m->voices = static_cast<AudioVoice *>(calloc(config.max_voices, sizeof(AudioVoice)));
@@ -99,13 +114,13 @@ void audio_destroy(AudioMixer *m) {
 }
 
 static AudioClip *find_clip(AudioMixer *m, AudioClipId id) {
-    if (!id.generation || id.slot >= m->config.max_clips)
+    if (id.owner != m->id || !id.generation || id.slot >= m->config.max_clips)
         return nullptr;
     AudioClip *c = m->clips + id.slot;
     return c->samples && c->generation == id.generation ? c : nullptr;
 }
 static AudioVoice *find_voice(AudioMixer *m, AudioVoiceId id) {
-    if (!id.generation || id.slot >= m->config.max_voices)
+    if (id.owner != m->id || !id.generation || id.slot >= m->config.max_voices)
         return nullptr;
     AudioVoice *v = m->voices + id.slot;
     return v->active && v->generation == id.generation ? v : nullptr;
@@ -140,7 +155,7 @@ static AudioClipId publish_clip(AudioMixer *m, uint32_t slot, float *samples, ui
     AudioClip *c = m->clips + slot;
     *c = {samples, frames, channels, rate, c->generation};
     m->pcm_bytes += bytes;
-    const AudioClipId id{slot, c->generation};
+    const AudioClipId id{slot, c->generation, m->id};
     unlock(m);
     return id;
 }
@@ -400,7 +415,7 @@ static AudioVoiceId play_voice(AudioMixer *m, AudioClipId id, const AudioPlay &p
             v->spatial = true;
         }
         update_gain(m, v);
-        AudioVoiceId result{i, v->generation};
+        AudioVoiceId result{i, v->generation, m->id};
         unlock(m);
         return result;
     }
@@ -466,6 +481,24 @@ bool audio_set_voice_spatial(AudioMixer *m, AudioVoiceId id, const AudioSpatial 
     if (v) {
         v->source = source;
         v->spatial = true;
+        update_gain(m, v);
+    }
+    unlock(m);
+    return v != nullptr;
+}
+bool audio_update_voice(AudioMixer *m, AudioVoiceId id, float volume, float pan, uint32_t bus,
+                        const AudioSpatial *source) {
+    if (!m || !valid_gain(volume, pan) || bus >= m->config.max_buses || (source && !valid_source(*source)) ||
+        !lock(m))
+        return false;
+    auto *v = find_voice(m, id);
+    if (v) {
+        v->volume = volume;
+        v->pan = pan;
+        v->bus = bus;
+        v->spatial = source != nullptr;
+        if (source)
+            v->source = *source;
         update_gain(m, v);
     }
     unlock(m);

@@ -24,6 +24,9 @@ AudioVoiceId audio_play_spatial(AudioMixer *mixer, AudioClipId clip, const Audio
                                 const AudioSpatial &source);
 bool audio_set_listener(AudioMixer *mixer, const AudioListener &listener);
 bool audio_set_voice_spatial(AudioMixer *mixer, AudioVoiceId voice, const AudioSpatial &source);
+// Update all control parameters under one backend lock; null source = nonspatial.
+bool audio_update_voice(AudioMixer *, AudioVoiceId, float volume, float pan, uint32_t bus,
+                        const AudioSpatial *source);
 bool audio_clear_voice_spatial(AudioMixer *mixer, AudioVoiceId voice);
 
 } // namespace veingine::audio

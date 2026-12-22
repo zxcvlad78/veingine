@@ -1,0 +1,388 @@
+#include "veingine/audio_ecs/system.hpp"
+#include "veingine/ecs/component.hpp"
+#include "veingine/ecs/entity.hpp"
+#include "veingine/ecs/world.hpp"
+#include "veingine/graphics/device.hpp"
+#include "veingine/loop/core.hpp"
+#include "veingine/net_ecs/replication.hpp"
+#include "veingine/platform/window.hpp"
+#include "veingine/render_ecs/render.hpp"
+#include "veingine/scene/hierarchy.hpp"
+#include "veingine/schedule/schedule.hpp"
+#include "veingine/script_ecs/system.hpp"
+#include "veingine/ui_ecs/tree.hpp"
+#include "veingine/ui_gl/renderer.hpp"
+#include <GL/glew.h>
+#include <arpa/inet.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+extern "C" {
+#include <lua.h>
+}
+namespace ecs = veingine::ecs;
+namespace scene = veingine::scene;
+namespace sched = veingine::schedule;
+namespace re = veingine::render_ecs;
+namespace r2 = veingine::renderer2d;
+namespace r3 = veingine::renderer3d;
+namespace ae = veingine::audio_ecs;
+namespace audio = veingine::audio;
+namespace se = veingine::script_ecs;
+namespace script = veingine::script;
+namespace ne = veingine::net_ecs;
+namespace net = veingine::net;
+namespace session = veingine::session;
+namespace ui = veingine::ui;
+namespace ue = veingine::ui_ecs;
+namespace ug = veingine::ui_gl;
+namespace gfx = veingine::graphics;
+namespace platform = veingine::platform;
+namespace loop = veingine::loop;
+constexpr int width = 640, height = 360;
+struct Runtime {
+    ecs::EcsWorld *world{}, *remote{};
+    scene::SceneComponents scene{};
+    re::RenderComponents render{};
+    ae::AudioComponents audio{};
+    ue::UiComponents ui{};
+    ecs::EcsComponent counter{}, remote_counter{};
+    ecs::EcsEntity player{}, camera2{}, camera3{}, sun{}, listener{}, bar{}, replica{};
+    scene::Hierarchy *hierarchy{};
+    re::RenderScratch *graphics{};
+    ae::AudioSystem *sound{};
+    ne::Replicator *sender{}, *receiver{};
+    session::NetServer server{};
+    session::NetClient client{};
+    session::NetPeerId peer{};
+    ue::UiTree *tree{};
+    ui::UiContext *ui_context{};
+    ug::UiGlRenderer ui_gl{};
+    r2::SpriteInstanceBatch sprites{};
+    r3::Mesh3D mesh{};
+    r3::LitProgram program{};
+    gfx::RenderTarget target{};
+    gfx::Texture white{};
+    gfx::RenderError error{};
+    uint64_t sequence{};
+    uint32_t received{}, draw2{}, draw3{};
+    bool audible{}, smoke{};
+    audio::AudioMixer *mixer{};
+};
+static void check(bool valid, const char *label) {
+    if (!valid) {
+        fprintf(stderr, "Runtime: %s\n", label);
+        exit(1);
+    }
+}
+static ecs::EcsEntity spawn(Runtime &d, ecs::EcsComponent id, const void *data, scene::Vec3 p) {
+    ecs::EcsEntity e{};
+    check(ecs::ecs_spawn(d.world, {&id, 1}, &e) == ecs::ECS_OK &&
+              ecs::ecs_set(d.world, e, id, data) == ecs::ECS_OK,
+          "entity");
+    auto *t = static_cast<scene::Transform *>(ecs::ecs_get(d.world, e, d.scene.local));
+    check(t, "required Transform");
+    t->translation = p;
+    return e;
+}
+static bool encode(const void *p, uint8_t *wire, size_t n) {
+    if (n != 4)
+        return false;
+    const uint32_t value = htonl(*static_cast<const uint32_t *>(p));
+    memcpy(wire, &value, 4);
+    return true;
+}
+static bool decode(const uint8_t *wire, size_t n, void *p) {
+    if (n != 4)
+        return false;
+    uint32_t v{};
+    memcpy(&v, wire, 4);
+    *static_cast<uint32_t *>(p) = ntohl(v);
+    return true;
+}
+static int native_tick(lua_State *l) {
+    auto &d = *static_cast<Runtime *>(script::script_native_context(l));
+    ecs::EcsEntity e{uint32_t(lua_tonumber(l, 1)), uint32_t(lua_tonumber(l, 2))};
+    auto *counter = static_cast<uint32_t *>(ecs::ecs_get(d.world, e, d.counter));
+    auto *t = static_cast<scene::Transform *>(ecs::ecs_get(d.world, e, d.scene.local));
+    if (counter && t) {
+        ++*counter;
+        t->translation.x = sinf(float(*counter) * .03f) * .7f;
+    }
+    return 0;
+}
+static bool update_scene(ecs::EcsWorld *w, const sched::SystemFrame &, void *opaque) {
+    auto &d = *static_cast<Runtime *>(opaque);
+    return scene::hierarchy_update(d.hierarchy, w, d.scene) == scene::HIERARCHY_OK;
+}
+static bool update_audio(ecs::EcsWorld *, const sched::SystemFrame &, void *opaque) {
+    auto &d = *static_cast<Runtime *>(opaque);
+    if (!ae::audio_system_update(d.sound, d.listener))
+        return false;
+    float pcm[128]{};
+    if (!audio::audio_mix(d.mixer, pcm, 64))
+        return false;
+    for (float sample : pcm)
+        d.audible |= fabsf(sample) > .001f;
+    return true;
+}
+static bool update_network(ecs::EcsWorld *, const sched::SystemFrame &, void *opaque) {
+    auto &d = *static_cast<Runtime *>(opaque);
+    if (ne::replica_send_server(d.sender, &d.server, d.peer, 2, 1, ++d.sequence).status != net::net_ok)
+        return false;
+    // The smoke uses a bounded loopback pump; normal demo uses the same local-only transport.
+    const auto deadline = SDL_GetTicks() + 100;
+    while (SDL_GetTicks() < deadline) {
+        session::NetSessionEvent event{};
+        const auto now = SDL_GetTicks();
+        if (session::net_server_poll(&d.server, now, &event).status != net::net_ok ||
+            session::net_client_poll(&d.client, now, &event).status != net::net_ok)
+            return false;
+        if (event.kind == session::net_session_message) {
+            if (ne::replica_receive(d.receiver, event, 2, 1) != ne::REPLICA_OK)
+                return false;
+            d.received =
+                *static_cast<const uint32_t *>(ecs::ecs_get_const(d.remote, d.replica, d.remote_counter));
+            auto *node = static_cast<ue::Node *>(ecs::ecs_get(d.world, d.bar, d.ui.node));
+            if (!node)
+                return false;
+            node->width = ue::percent(float(d.received % 100));
+            return true;
+        }
+        SDL_Delay(1);
+    }
+    return false;
+}
+static bool render_frame(ecs::EcsWorld *w, const sched::SystemFrame &, void *opaque) {
+    auto &d = *static_cast<Runtime *>(opaque);
+    gfx::target_bind(&d.target);
+    glViewport(0, 0, width, height);
+    glEnable(GL_DEPTH_TEST);
+    glEnable(GL_CULL_FACE);
+    glDisable(GL_BLEND);
+    glDisable(GL_SCISSOR_TEST);
+    glClearColor(.035f, .055f, .08f, 1);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    if (!re::render_3d(d.graphics, w, d.render, d.camera3, d.sun, d.program, nullptr, &d.error))
+        return false;
+    d.draw3 = re::render_stats(d.graphics).draw_calls;
+    if (!re::render_2d(d.graphics, w, d.render, d.camera2, &d.sprites, width, height, {0, 0, width, height},
+                       &d.error))
+        return false;
+    d.draw2 = re::render_stats(d.graphics).draw_calls;
+    if (ue::ui_tree_layout(d.tree, w, d.ui, {0, 0, width, height}) != ue::TREE_OK ||
+        ui::ui_begin(d.ui_context, {0, 0, width, height}, {}) != ui::UI_OK ||
+        ue::ui_tree_draw(d.tree, d.ui_context) != ue::TREE_OK || ui::ui_end(d.ui_context) != ui::UI_OK)
+        return false;
+    ui::UiDrawData draw{};
+    return ui::ui_draw_data(d.ui_context, &draw) == ui::UI_OK &&
+           ug::ui_gl_draw(&d.ui_gl, draw, width, height, {0, 0, width, height}, &d.error);
+}
+int main(int argc, char **argv) {
+    Runtime d{};
+    d.smoke = argc == 2 && !strcmp(argv[1], "--smoke");
+    if (argc > 1 && !d.smoke)
+        return 2;
+    platform::Window window{};
+    platform::WindowError we{};
+    check(
+        platform::window_open(&window, {"Veingine ECS runtime", width, height, 3, 3, 0, d.smoke, false}, &we),
+        we.message);
+    d.world = ecs::ecs_create({32, 64, 32});
+    d.remote = ecs::ecs_create({8, 8, 8});
+    check(d.world && d.remote && scene::scene_register(d.world, &d.scene) == ecs::ECS_OK &&
+              re::render_register(d.world, d.scene, &d.render) == ecs::ECS_OK &&
+              ae::audio_ecs_register(d.world, d.scene, &d.audio) == ecs::ECS_OK &&
+              ue::ui_ecs_register(d.world, &d.ui) == ecs::ECS_OK,
+          "world components");
+    ecs::EcsComponent instance{}, netid{}, remote_id{};
+    check(se::script_ecs_register(d.world, &instance) == ecs::ECS_OK &&
+              ne::net_ecs_register(d.world, &netid) == ecs::ECS_OK &&
+              ne::net_ecs_register(d.remote, &remote_id) == ecs::ECS_OK &&
+              ecs::ecs_register(d.world, {4, 4, ecs::ECS_ARCHETYPE}, &d.counter) == ecs::ECS_OK &&
+              ecs::ecs_register(d.remote, {4, 4, ecs::ECS_ARCHETYPE}, &d.remote_counter) == ecs::ECS_OK,
+          "service types");
+    d.hierarchy = scene::hierarchy_create(32);
+    d.graphics = re::render_create({32, 32});
+    d.tree = ue::ui_tree_create({16, 4, 20});
+    const unsigned char white[]{255, 255, 255, 255};
+    check(
+        d.hierarchy && d.graphics && d.tree &&
+            gfx::target_create(&d.target, width, height, true, true, gfx::TextureFilter::nearest, &d.error) &&
+            gfx::texture_create(&d.white, 1, 1, gfx::TextureFormat::rgba8, gfx::TextureFilter::nearest, white,
+                                &d.error) &&
+            r2::sprite_instance_batch_create(&d.sprites, &d.error) && r3::mesh_create(&d.mesh, &d.error) &&
+            r3::lit_program_create(&d.program, &d.error) && ug::ui_gl_create(&d.ui_gl, &d.error),
+        "graphics resources");
+    const r3::Vertex3D verts[]{{{-.45f, -.45f, 0}, {.15f, .65f, .95f}, {0, 0, 1}},
+                               {{.45f, -.45f, 0}, {.15f, .65f, .95f}, {0, 0, 1}},
+                               {{0, .55f, 0}, {.15f, .65f, .95f}, {0, 0, 1}}};
+    check(r3::mesh_upload(&d.mesh, verts, 3, 1, nullptr, 0, gfx::BufferUsage::immutable, &d.error), "mesh");
+    re::MeshRenderer mesh{};
+    mesh.mesh = &d.mesh;
+    mesh.material = {nullptr, {1, 1, 1, 1}};
+    d.player = spawn(d, d.render.mesh, &mesh, {0, 0, 0});
+    spawn(d, d.render.mesh, &mesh, {1, 0, 0});
+    re::Camera3D c3{1.1f, float(width) / height, .1f, 50};
+    d.camera3 = spawn(d, d.render.camera3d, &c3, {0, 0, 3});
+    re::DirectionalLight light{{1, 1, 1}, {0, 0, 0}};
+    d.sun = spawn(d, d.render.light, &light, {0, 0, 0});
+    re::Camera2D c2{{0, 0}, 1};
+    d.camera2 = spawn(d, d.render.camera2d, &c2, {0, 0, 0});
+    re::Sprite2D sprite{};
+    sprite.size = {40, 40};
+    sprite.texture = d.white.id;
+    sprite.tint[0] = .9f;
+    sprite.tint[1] = .5f;
+    sprite.tint[2] = .15f;
+    spawn(d, d.render.sprite, &sprite, {24, 280, 0});
+    d.ui_context = ui::ui_create({4096, 32, 8, d.white.id, ui::ui_style_dark()});
+    ue::Node root{};
+    root.width = ue::px(width);
+    root.height = ue::px(24);
+    ecs::EcsEntity panel{};
+    ue::BackgroundColor bg{{.1f, .14f, .2f, 1}}, accent{{.15f, .8f, .55f, 1}};
+    ue::Node bar{};
+    bar.width = ue::percent(0);
+    bar.height = ue::px(24);
+    bar.flex_shrink = 0;
+    check(d.ui_context && ue::ui_node_spawn(d.world, d.ui, root, {}, &panel) == ecs::ECS_OK &&
+              ecs::ecs_add(d.world, panel, d.ui.background, &bg) == ecs::ECS_OK &&
+              ue::ui_node_spawn(d.world, d.ui, bar, {panel, 0}, &d.bar) == ecs::ECS_OK &&
+              ecs::ecs_add(d.world, d.bar, d.ui.background, &accent) == ecs::ECS_OK,
+          "ECS UI");
+    d.mixer = audio::audio_create({48000, 4, 4, 64, 32768, 1});
+    check(d.mixer, "mixer");
+    float pcm[64];
+    for (unsigned i = 0; i < 64; ++i)
+        pcm[i] = sinf(float(i) * .1f) * .2f;
+    ae::AudioSource source{};
+    source.clip = audio::audio_load_pcm(d.mixer, pcm, 64, 1, 48000);
+    source.requested = true;
+    source.loop = true;
+    check(ecs::ecs_add(d.world, d.player, d.audio.source, &source) == ecs::ECS_OK, "audio on same entity");
+    d.listener = spawn(d, d.audio.listener, nullptr, {0, 0, 0});
+    d.sound = ae::audio_system_create(d.world, d.mixer, d.audio, 4);
+    check(d.sound, "audio system");
+    char error[256]{};
+    auto *vm =
+        script::script_create({1 << 20, 4096, 10000, 8, script::SCRIPT_RESTRICTED}, error, sizeof(error));
+    check(vm, error);
+    check(script::script_register(vm, nullptr, "native_tick", native_tick, &d, error, sizeof(error)) ==
+              script::SCRIPT_OK,
+          error);
+    const char *code = "function tick(i,g,dt) native_tick(i,g) end";
+    check(script::script_load(vm, "runtime", code, strlen(code), error, sizeof(error)) == script::SCRIPT_OK,
+          error);
+    script::ScriptRef ref{};
+    check(script::script_ref_global(vm, "tick", &ref, error, sizeof(error)) == script::SCRIPT_OK, error);
+    se::ScriptInstance script_instance{ref, sched::Phase::Fixed, 0, true};
+    ne::NetworkIdentity stable{1};
+    uint32_t counter = 0;
+    check(ecs::ecs_add(d.world, d.player, instance, &script_instance) == ecs::ECS_OK &&
+              ecs::ecs_add(d.world, d.player, netid, &stable) == ecs::ECS_OK &&
+              ecs::ecs_add(d.world, d.player, d.counter, &counter) == ecs::ECS_OK &&
+              ecs::ecs_spawn(d.remote, {&remote_id, 1}, &d.replica) == ecs::ECS_OK &&
+              ecs::ecs_set(d.remote, d.replica, remote_id, &stable) == ecs::ECS_OK &&
+              ecs::ecs_add(d.remote, d.replica, d.remote_counter, &counter) == ecs::ECS_OK,
+          "script/network on same local entity");
+    auto *scripts = se::script_system_create(d.world, instance, vm, 8);
+    check(scripts, "script system");
+    const ne::Field a{1, d.counter, 4, encode, decode}, b{1, d.remote_counter, 4, encode, decode};
+    d.sender = ne::replica_create(d.world, netid, &a, 1, {8, 8, 256, 256});
+    d.receiver = ne::replica_create(d.remote, remote_id, &b, 1, {8, 8, 256, 256});
+    net::NetAddress address{};
+    session::NetSessionConfig cfg{{256, 512}, 1, 2000, 1000};
+    check(d.sender && d.receiver && net::net_address(&address, "127.0.0.1", 0).status == net::net_ok &&
+              session::net_server_open(&d.server, &address, 4, 1, cfg).status == net::net_ok &&
+              net::net_local_address(d.server.listener, &address).status == net::net_ok &&
+              session::net_client_open(&d.client, &address, cfg, SDL_GetTicks()).status == net::net_ok,
+          "localhost session");
+    bool connected = false;
+    const auto deadline = SDL_GetTicks() + 3000;
+    while (SDL_GetTicks() < deadline && (!d.peer.generation || !connected)) {
+        session::NetSessionEvent e{};
+        check(session::net_server_poll(&d.server, SDL_GetTicks(), &e).status == net::net_ok,
+              "server handshake");
+        if (e.kind == session::net_session_connected)
+            d.peer = e.peer;
+        check(session::net_client_poll(&d.client, SDL_GetTicks(), &e).status == net::net_ok,
+              "client handshake");
+        connected |= e.kind == session::net_session_connected;
+        SDL_Delay(1);
+    }
+    check(connected && d.peer.generation, "connected");
+    auto *schedule = sched::schedule_create(d.world, nullptr, {5, 0, 4});
+    sched::SystemId ids[5]{};
+    check(schedule &&
+              sched::schedule_add(
+                  schedule, {sched::Phase::Fixed, se::script_system_callback, scripts, nullptr, 0, false, 0},
+                  &ids[0]) == sched::SCHEDULE_OK &&
+              sched::schedule_add(schedule, {sched::Phase::Update, update_scene, &d, nullptr, 0, false, 0},
+                                  &ids[1]) == sched::SCHEDULE_OK &&
+              sched::schedule_add(schedule, {sched::Phase::Update, update_audio, &d, nullptr, 0, false, 0},
+                                  &ids[2]) == sched::SCHEDULE_OK &&
+              sched::schedule_add(schedule, {sched::Phase::Update, update_network, &d, nullptr, 0, false, 0},
+                                  &ids[3]) == sched::SCHEDULE_OK &&
+              sched::schedule_add(schedule, {sched::Phase::Render, render_frame, &d, nullptr, 0, false, 0},
+                                  &ids[4]) == sched::SCHEDULE_OK &&
+              sched::schedule_before(schedule, ids[1], ids[2]) == sched::SCHEDULE_OK &&
+              sched::schedule_compile(schedule) == sched::SCHEDULE_OK,
+          "schedule");
+    loop::LoopState state{};
+    constexpr uint64_t step = 16666667;
+    check(loop::loop_init(&state, {step, step * 4, 4, 0}, 0) == loop::LOOP_OK, "loop");
+    bool running = true;
+    for (uint32_t frame = 0; running && (!d.smoke || frame < 6); ++frame) {
+        SDL_Event e{};
+        while (SDL_PollEvent(&e))
+            if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
+                running = false;
+        if (!running)
+            break;
+        check(loop::loop_frame(&state, uint64_t(frame + 1) * step, sched::schedule_callbacks(schedule)) ==
+                  loop::LOOP_OK,
+              d.error.message[0] ? d.error.message : se::script_system_error(scripts));
+        if (!d.smoke) {
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, d.target.framebuffer);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+            glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+            platform::window_present(window);
+            SDL_Delay(16);
+        }
+    }
+    if (d.smoke) {
+        gfx::target_bind(&d.target);
+        unsigned char pixel[4]{};
+        check(d.received == 6 && d.draw3 == 1 && d.draw2 == 1 && d.audible &&
+                  ae::audio_system_stats(d.sound).playing == 1 &&
+                  gfx::read_rgba({5, height - 5, 1, 1}, pixel, 4, &d.error) && pixel[1] > 150,
+              "Lua → ECS transform/render + audio + replication → UI pixel");
+        printf("Runtime: %u replicated ticks, 3D draws=%u 2D draws=%u, audio PCM=%s, UI=%u commands\n",
+               d.received, d.draw3, d.draw2, d.audible ? "yes" : "no", ui::ui_stats(d.ui_context).commands);
+    }
+    sched::schedule_destroy(schedule);
+    se::script_system_destroy(scripts);
+    script::script_release_ref(vm, ref, error, sizeof(error));
+    script::script_destroy(vm);
+    ae::audio_system_destroy(d.sound);
+    audio::audio_destroy(d.mixer);
+    ne::replica_destroy(d.receiver);
+    ne::replica_destroy(d.sender);
+    session::net_client_close(&d.client);
+    session::net_server_close(&d.server);
+    ui::ui_destroy(d.ui_context);
+    ue::ui_tree_destroy(d.tree);
+    ug::ui_gl_destroy(&d.ui_gl);
+    re::render_destroy(d.graphics);
+    scene::hierarchy_destroy(d.hierarchy);
+    ecs::ecs_destroy(d.remote);
+    ecs::ecs_destroy(d.world);
+    r3::lit_program_destroy(&d.program);
+    r3::mesh_destroy(&d.mesh);
+    r2::sprite_instance_batch_destroy(&d.sprites);
+    gfx::texture_destroy(&d.white);
+    gfx::target_destroy(&d.target);
+    platform::window_close(&window);
+}

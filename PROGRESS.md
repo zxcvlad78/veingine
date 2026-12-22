@@ -331,3 +331,15 @@
 - docs/scene.md: границы и порядок вызова; PBR, transparent 3D ordering и automatic dirty transforms пока вне scope. Следующий этап audio/script/network через ECS.
 
 - Render ECS standalone Release, -Werror, GPU 1/1; температура после сборки 60°C.
+
+
+## 2026-12-22 — ECS-first runtime: аудио, LuaJIT, сеть, интеграция
+
+- audio_ecs: AudioSource/AudioPlayback/Listener требуют общий scene Transform; источник следует данным ECS, пространственная позиция из GlobalTransform, громкость/панорама/bus обновляются за один lock. Удалённый source/despawn останавливает backend voice на следующем update; completed one-shot не перезапускается без revision/toggle. Cleanup bookkeeping bounded, не отдельная scene. R05 закрыт: mixer owner ID в clip/voice handles; чужие handle проверяются.
+- script_ecs: ScriptInstance — pinned ref, phase/order/enabled; стабильная snapshot очереди, revalidate генерации перед native/Lua; Lua получает entity index/generation/delta и может менять ECS через зарегистрированный native API. Проверено изменение POD и despawn соседа из callback. R04 закрыт: budget latch проверяется даже когда native lua_pcall поймал ошибку.
+- net_ecs: NetworkIdentity независим от entity index и component ID; явная wire schema с чистыми encode/decode, big endian, sequence, bounded preallocated buffers, целиком staged decode до публикации. Тест разных entity/component IDs у сервера и клиента, sparse→archetype, malformed/truncated/out-of-range/unknown/stale reject без частичного применения. Реальный TCP loopback доставил обновление. Существующие mirrored entities назначает приложение; lifecycle replication/delta/prediction/auth ещё не реализованы.
+- Новый отдельный examples/runtime демонстрирует один ECS world симуляции: Lua меняет Transform и Counter, hierarchy/audio и 2D/3D extraction, TCP snapshot во второй клиентский world, принятый Counter меняет ECS UI Node.width. GPU и PCM проверены. Вывод smoke: 6 replicated ticks, 3D draws=1, 2D draws=1, audio PCM=yes, UI=1 commands. Это диагностический example, не production session loop.
+- CTest 37/37 на Arch, включая GPU и настоящий TCP localhost. Самостоятельные audio_ecs/script_ecs/net_ecs ASan/UBSan/LSan + -Werror: 1/1 каждый; independent runtime Release -Werror GPU 1/1. Регрессия 2D alpha проверяет RGBA. Сборка -j2, после standalone 63°C.
+- Все верхнеуровневые runtime подсистемы теперь имеют ECS путь; низкоуровневые ресурсы/драйверы остаются самостоятельными, не копируют сцены. README/AGENTS/docs/runtime.md/ROADMAP обновлены. Следующие задачи: полный editor, оставшиеся review issues, масштабное профилирование и расширение network lifecycle.
+
+- Headless aggregate Release -Werror (VEINGINE_RENDER=OFF, VEINGINE_AUDIO=OFF): CTest 20/20, CPU после тестов 61°C.

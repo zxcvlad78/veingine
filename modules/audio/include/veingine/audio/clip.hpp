@@ -7,10 +7,11 @@ namespace veingine::audio {
 struct AudioMixer;
 struct AudioClipId {
     uint32_t slot, generation;
+    uint64_t owner;
 };
 
 // Copies mono/stereo float PCM. Samples must be finite and in [-1,1].
-// Zero generation denotes an invalid handle. Stale handles are rejected.
+// Zero generation denotes an invalid handle. Stale and foreign mixer handles are rejected.
 AudioClipId audio_load_pcm(AudioMixer *mixer, const float *samples, uint32_t frames, uint32_t channels,
                            uint32_t sample_rate);
 // Little-endian RIFF/WAVE PCM8/16/24/32 or float32, mono/stereo; validates

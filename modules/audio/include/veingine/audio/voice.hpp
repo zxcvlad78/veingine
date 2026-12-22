@@ -7,6 +7,7 @@ namespace veingine::audio {
 
 struct AudioVoiceId {
     uint32_t slot, generation;
+    uint64_t owner;
 };
 struct AudioPlay {
     float volume; // [0,1]

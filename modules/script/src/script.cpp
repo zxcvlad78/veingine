@@ -200,13 +200,14 @@ ScriptStatus script_protect(ScriptVm *vm, ScriptTask task, void *user, char *err
     if (restricted)
         lua_sethook(state, nullptr, 0, 0);
     ScriptStatus status = SCRIPT_OK;
-    if (result) {
+    if (vm->budget_hit) {
+        write_error(error, capacity, "instruction budget exceeded");
+        status = SCRIPT_BUDGET;
+    } else if (result) {
         const char *message =
             lua_type(state, -1) == LUA_TSTRING ? lua_tostring(state, -1) : "Lua error (non-string)";
         write_error(error, capacity, message);
-        if (vm->budget_hit)
-            status = SCRIPT_BUDGET;
-        else if (result == LUA_ERRMEM)
+        if (result == LUA_ERRMEM)
             status = SCRIPT_MEMORY;
         else if (vm->load_status != SCRIPT_OK)
             status = vm->load_status;

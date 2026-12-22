@@ -255,6 +255,11 @@ void ecs_destroy(EcsWorld *w) {
     free(w);
 }
 
+bool ecs_component_desc(const EcsWorld *w, EcsComponent id, EcsComponentDesc *out) {
+    if (!w || !out || id>=w->component_count) return false;
+    *out=w->components[id].desc;
+    return true;
+}
 EcsStatus ecs_register(EcsWorld *w, EcsComponentDesc desc, EcsComponent *out) {
     if (!w || !out || !desc.alignment || (desc.alignment & (desc.alignment - 1)) ||
         (!desc.size && desc.alignment != 1) ||

@@ -4,8 +4,8 @@
 #include "veingine/ecs/world.hpp"
 #include <stdio.h>
 #include <stdlib.h>
-#include <time.h>
 #include <string.h>
+#include <time.h>
 
 using namespace veingine::ecs;
 static void check(bool valid, const char *label) {
@@ -28,42 +28,45 @@ static int read(EcsWorld *w, EcsEntity e, EcsComponent c) {
 static void graph() {
     auto *w = ecs_create({32, 4096, 8});
     check(w, "world");
-    auto a = reg(w, ECS_ARCHETYPE), b = reg(w, ECS_SPARSE), c = reg(w, ECS_ARCHETYPE),
-         d = reg(w, ECS_SPARSE), tag = reg(w, ECS_ARCHETYPE, true), extra = reg(w, ECS_SPARSE);
+    auto a = reg(w, ECS_ARCHETYPE), b = reg(w, ECS_SPARSE), c = reg(w, ECS_ARCHETYPE), d = reg(w, ECS_SPARSE),
+         tag = reg(w, ECS_ARCHETYPE, true), extra = reg(w, ECS_SPARSE);
     int ten = 10, twenty = 20, thirty = 30;
     check(ecs_require(w, a, b, &ten) == ECS_OK && ecs_require(w, b, c, &twenty) == ECS_OK &&
               ecs_require(w, a, c, &thirty) == ECS_OK && ecs_require(w, c, d, &ten) == ECS_OK &&
-              ecs_require(w, d, tag) == ECS_OK, "transitive graph");
+              ecs_require(w, d, tag) == ECS_OK,
+          "transitive graph");
     check(ecs_require(w, a, b) == ECS_EXISTS && ecs_require(w, tag, a) == ECS_INVALID &&
-              ecs_require(w, d, d) == ECS_INVALID, "duplicate and cycles");
+              ecs_require(w, d, d) == ECS_INVALID,
+          "duplicate and cycles");
     thirty = -1; // copied registration bytes, not borrowed
     EcsEntity existing{};
     check(ecs_spawn(w, {}, &existing) == ECS_OK && ecs_add(w, existing, c, &twenty) == ECS_OK,
           "prepare existing dependencies");
     const auto tables = ecs_stats(w).archetypes;
     EcsQuery q{};
-    check(ecs_query_begin(w, {}, {}, &q) == ECS_OK &&
-              ecs_add(w, existing, a, &ten) == ECS_OK, "add entire closure");
+    check(ecs_query_begin(w, {}, {}, &q) == ECS_OK && ecs_add(w, existing, a, &ten) == ECS_OK,
+          "add entire closure");
     EcsBatch batch{};
     check(ecs_query_next(&q, &batch) == ECS_STALE, "query invalidated");
     check(ecs_stats(w).archetypes == tables + 1, "single final archetype migration");
     check(read(w, existing, a) == 10 && read(w, existing, b) == 10 && read(w, existing, c) == 20 &&
-              read(w, existing, d) == 10 && ecs_has(w, existing, tag), "existing data wins");
+              read(w, existing, d) == 10 && ecs_has(w, existing, tag),
+          "existing data wins");
     check(ecs_require(w, a, extra) == ECS_LIMIT && ecs_require(w, c, extra) == ECS_LIMIT,
           "late registration rejected for explicit and required types");
     // Reserve all sparse data and pages; then populate a mixed bundle without growing.
     const EcsComponent roots[]{a, extra};
-    check(ecs_reserve(w, {roots, 2}, 12) == ECS_OK &&
-              ecs_reserve_sparse_range(w, b, 0, 32) == ECS_OK &&
+    check(ecs_reserve(w, {roots, 2}, 12) == ECS_OK && ecs_reserve_sparse_range(w, b, 0, 32) == ECS_OK &&
               ecs_reserve_sparse_range(w, d, 0, 32) == ECS_OK &&
-              ecs_reserve_sparse_range(w, extra, 0, 32) == ECS_OK, "reserve closure");
+              ecs_reserve_sparse_range(w, extra, 0, 32) == ECS_OK,
+          "reserve closure");
     auto bytes = ecs_stats(w).allocated_bytes;
     EcsEntity entities[8]{};
     check(ecs_spawn_many(w, {roots, 2}, 8, entities) == ECS_OK, "mixed bulk spawn");
     check(ecs_stats(w).allocated_bytes == bytes, "reserved closure allocation-free");
     for (auto e : entities)
-        check(read(w, e, a) == 0 && read(w, e, b) == 10 && read(w, e, c) == 30 &&
-                  read(w, e, d) == 10 && read(w, e, extra) == 0 && ecs_has(w, e, tag),
+        check(read(w, e, a) == 0 && read(w, e, b) == 10 && read(w, e, c) == 30 && read(w, e, d) == 10 &&
+                  read(w, e, extra) == 0 && ecs_has(w, e, tag),
               "direct default wins, transitive sparse/tag and explicit zero");
     EcsComponent explicit_roots[]{a, c};
     EcsEntity e{};
@@ -82,12 +85,14 @@ static void failures() {
     check(ecs_spawn(w, {}, &e) == ECS_OK, "empty spawn");
     EcsQuery q{};
     check(ecs_query_begin(w, {}, {}, &q) == ECS_OK && ecs_add(w, e, a, nullptr) == ECS_LIMIT &&
-              !ecs_has(w, e, a) && !ecs_has(w, e, b), "failed add publishes no dependency");
+              !ecs_has(w, e, a) && !ecs_has(w, e, b),
+          "failed add publishes no dependency");
     EcsBatch batch{};
     check(ecs_query_next(&q, &batch) == ECS_STALE, "failed preflight invalidates changed capacity");
     EcsEntity out[2]{{77, 88}, {99, 100}};
     check(ecs_spawn_many(w, {&a, 1}, 2, out) == ECS_LIMIT && ecs_stats(w).entities == 1 &&
-              out[0].index == 77 && out[1].generation == 100, "failed bulk publishes no handles");
+              out[0].index == 77 && out[1].generation == 100,
+          "failed bulk publishes no handles");
     ecs_destroy(w);
 
     w = ecs_create({8, 8, 8});
@@ -95,7 +100,8 @@ static void failures() {
     b = reg(w, ECS_SPARSE);
     EcsComponent huge{};
     check(ecs_register(w, {SIZE_MAX / 2 + 1, 1, ECS_SPARSE}, &huge) == ECS_OK &&
-              ecs_require(w, a, b) == ECS_OK && ecs_require(w, a, huge) == ECS_OK, "overflow graph");
+              ecs_require(w, a, b) == ECS_OK && ecs_require(w, a, huge) == ECS_OK,
+          "overflow graph");
     check(ecs_spawn_many(w, {&a, 1}, 2, out) == ECS_MEMORY && ecs_stats(w).entities == 0,
           "overflow sparse reserve no partial entities");
     ecs_destroy(w);
@@ -121,5 +127,6 @@ int main() {
     graph();
     failures();
     wide();
-    puts("Required components: mixed storage, precedence, cycles, deep dependency graph and atomic failures passed");
+    puts("Required components: mixed storage, precedence, cycles, deep dependency graph and atomic failures "
+         "passed");
 }

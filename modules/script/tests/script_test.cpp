@@ -26,6 +26,13 @@ struct Sample {
     int second;
 };
 
+static void catch_budget(lua_State *state, void *user) {
+    auto *caught = static_cast<int *>(user);
+    lua_getglobal(state, "spin");
+    *caught = lua_pcall(state, 0, 0, 0);
+    if (*caught)
+        lua_pop(state, 1);
+}
 static int twice(lua_State *state) {
     auto *sample = static_cast<Sample *>(script_native_context(state));
     ++sample->calls;
@@ -304,6 +311,13 @@ int main(int argc, char **argv) {
     check(script_call(vm, "loop", nullptr, 0, nullptr, nullptr, error, sizeof(error)) == SCRIPT_BUDGET,
           "loop budget", error);
     check(load(vm, "while true do end", error, sizeof(error)) == SCRIPT_BUDGET, "load budget", error);
+    check(load(vm, "function spin() while true do end end", error, sizeof(error)) == SCRIPT_OK,
+          "native catch setup", error);
+    int caught = 0;
+    check(script_protect(vm, catch_budget, &caught, error, sizeof(error)) == SCRIPT_BUDGET && caught &&
+              strstr(error, "budget"),
+          "native caught instruction budget still reported", error);
+
     check(load(vm, "local =", error, sizeof(error)) == SCRIPT_SYNTAX, "syntax error", error);
     const char bytecode[] = {'\x1b', 'L', 'J'};
     check(script_load(vm, "binary", bytecode, sizeof(bytecode), error, sizeof(error)) == SCRIPT_SYNTAX,

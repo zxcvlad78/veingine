@@ -10,6 +10,7 @@ struct EcsComponentDesc {
     EcsStorage storage;
 };
 EcsStatus ecs_register(EcsWorld *world, EcsComponentDesc desc, EcsComponent *out);
+bool ecs_component_desc(const EcsWorld *, EcsComponent, EcsComponentDesc *out);
 // Register an insertion-time dependency before the requiring component has ever
 // been inserted. default_value is copied now (null = zero bytes).
 // Dependencies are transitive; explicit/existing values win; direct requirements

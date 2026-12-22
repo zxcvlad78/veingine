@@ -12,9 +12,9 @@ struct Access {
 };
 struct SystemFrame {
     Phase phase;
-    const loop::LoopTick *tick; // valid only for Fixed
+    const loop::LoopTick *tick;   // valid only for Fixed
     const loop::LoopFrame *frame; // valid only for Update/Render
-    jobs::JobPool *jobs; // nested work uses existing pool
+    jobs::JobPool *jobs;          // nested work uses existing pool
 };
 using SystemFn = bool (*)(ecs::EcsWorld *, const SystemFrame &, void *);
 using SystemId = uint32_t;
@@ -24,7 +24,7 @@ struct SystemDesc {
     void *user;
     const Access *access;
     uint32_t access_count;
-    bool parallel_safe; // false: exclusive owner-thread system (may structurally edit)
+    bool parallel_safe;      // false: exclusive owner-thread system (may structurally edit)
     uint64_t estimated_cost; // work units for existing job auto policy
 };
 } // namespace veingine::schedule

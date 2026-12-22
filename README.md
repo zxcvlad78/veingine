@@ -4,7 +4,7 @@ Standalone procedural C++20 game-engine library. No game-specific IDs, assets, S
 
 ## ECS-first architecture
 
-The engine runtime uses one ECS world for scene/component data. Low-level device and transport services remain explicit resources; runtime integration milestones are tracked in ROADMAP.md. ECS supports transitive [required components](docs/ecs.md#required-components), used by retained UI. [Schedule](docs/schedule.md) drives fixed/update/render systems from the main loop. [Scene and render ECS](docs/scene.md) provide shared transforms and component-driven 2D/3D drawing.
+The engine runtime uses one ECS world for scene/component data. Low-level device and transport services remain explicit resources; runtime integration milestones are tracked in ROADMAP.md. ECS supports transitive [required components](docs/ecs.md#required-components), used by retained UI. [Schedule](docs/schedule.md) drives fixed/update/render systems from the main loop. [Scene and render ECS](docs/scene.md) provide shared transforms and component-driven 2D/3D drawing. [ECS runtime](docs/runtime.md) connects scripts, spatial audio and replication to the same entities; `examples/runtime` verifies the complete path.
 
 ## Modules
 
@@ -35,6 +35,9 @@ A test-enabled aggregate build compiles each header in its own otherwise empty t
 | graphics / veingine::graphics | GLSL, GPU texture and render targets, buffer helpers/readback | OpenGL, GLEW |
 | renderer2d / veingine::renderer2d | sprite layout, camera, batching, blend/clip | graphics |
 | renderer3d / veingine::renderer3d | mesh/UV, instancing, visibility, directional material/shadows | graphics |
+| audio_ecs / veingine::audio_ecs | ECS audio source/listener lifecycle and transforms | scene, audio |
+| script_ecs / veingine::script_ecs | ordered protected LuaJIT entity callbacks | schedule, script |
+| net_ecs / veingine::net_ecs | explicit codec-based ECS snapshots over sessions | ecs, session |
 | audio / veingine::audio | bounded audio mixer, spatial sources and device playback | SDL3 |
 | script / veingine::script | LuaJIT VM, protected calls and references | LuaJIT |
 | net / veingine::net | nonblocking socket and bounded frame transport | POSIX sockets |

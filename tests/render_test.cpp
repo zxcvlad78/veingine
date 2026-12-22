@@ -161,7 +161,7 @@ void main(){fragment=texture(atlas,uv)*tint;})";
     glClear(GL_COLOR_BUFFER_BIT);
     CHECK(batch2d_draw(&batch, texture.id, quad, 6, 64, 64, {0, 0, 64, 64}, &err));
     CHECK(read_rgba({32, 32, 1, 1}, pixel, 4, &err));
-    CHECK(pixel[0] >= 126 && pixel[0] <= 129 && pixel[2] >= 126 && pixel[2] <= 129);
+    CHECK(pixel[0] >= 126 && pixel[0] <= 129 && pixel[2] >= 126 && pixel[2] <= 129 && pixel[3] == 255);
     CHECK(batch2d_draw(&batch, texture.id, quad, 6, 64, 64, {0, 0, 64, 64}, &err));
     CHECK(batch.capacity >= sizeof(quad));
     unsigned char expanded_pixels[64 * 64 * 4], instance_pixels[64 * 64 * 4];
@@ -207,7 +207,7 @@ void main(){fragment=texture(atlas,uv)*tint;})";
     glClear(GL_COLOR_BUFFER_BIT);
     CHECK(batch2d_draw(&batch, texture.id, large, count * 6, 64, 64, {0, 0, 64, 64}, &err));
     CHECK(read_rgba({32, 32, 1, 1}, pixel, 4, &err));
-    CHECK(pixel[0] >= 126 && pixel[0] <= 129 && pixel[2] >= 126 && pixel[2] <= 129);
+    CHECK(pixel[0] >= 126 && pixel[0] <= 129 && pixel[2] >= 126 && pixel[2] <= 129 && pixel[3] == 255);
     free(large);
     CHECK(!read_rgba({0, 0, 64, 64}, pixel, 4, &err));
     printf("Veingine GPU: %s; indexed 3D, interpolation, 2D texture alpha, offscreen and rejection checks "

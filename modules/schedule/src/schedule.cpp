@@ -5,8 +5,12 @@
 #include <string.h>
 
 namespace veingine::schedule {
-struct Edge { SystemId before, after; };
-struct System { SystemDesc desc; };
+struct Edge {
+    SystemId before, after;
+};
+struct System {
+    SystemDesc desc;
+};
 struct Batch {
     Phase phase;
     uint32_t begin, end;
@@ -42,8 +46,8 @@ Schedule *schedule_create(ecs::EcsWorld *world, jobs::JobPool *pool, ScheduleCon
     if (!world || !cfg.max_systems)
         return nullptr;
     size_t bytes = sizeof(Schedule);
-    if (!account(bytes, cfg.max_systems, sizeof(System) + sizeof(SystemId) + sizeof(uint32_t) +
-                                         2 * sizeof(bool) + sizeof(Batch)) ||
+    if (!account(bytes, cfg.max_systems,
+                 sizeof(System) + sizeof(SystemId) + sizeof(uint32_t) + 2 * sizeof(bool) + sizeof(Batch)) ||
         !account(bytes, cfg.max_accesses, sizeof(Access)) ||
         !account(bytes, cfg.max_order_edges, sizeof(Edge)))
         return nullptr;
@@ -56,8 +60,10 @@ Schedule *schedule_create(ecs::EcsWorld *world, jobs::JobPool *pool, ScheduleCon
     s->bytes = bytes;
     const size_t n = cfg.max_systems;
     s->systems = static_cast<System *>(malloc(n * sizeof(System)));
-    s->access = cfg.max_accesses ? static_cast<Access *>(malloc(size_t(cfg.max_accesses) * sizeof(Access))) : nullptr;
-    s->edges = cfg.max_order_edges ? static_cast<Edge *>(malloc(size_t(cfg.max_order_edges) * sizeof(Edge))) : nullptr;
+    s->access =
+        cfg.max_accesses ? static_cast<Access *>(malloc(size_t(cfg.max_accesses) * sizeof(Access))) : nullptr;
+    s->edges = cfg.max_order_edges ? static_cast<Edge *>(malloc(size_t(cfg.max_order_edges) * sizeof(Edge)))
+                                   : nullptr;
     s->order = static_cast<SystemId *>(malloc(n * sizeof(SystemId)));
     s->indegree = static_cast<uint32_t *>(malloc(n * sizeof(uint32_t)));
     s->done = static_cast<bool *>(malloc(n * sizeof(bool)));
@@ -231,8 +237,8 @@ ScheduleStatus schedule_run(Schedule *s, const SystemFrame &supplied) {
         return SCHEDULE_INVALID;
     if (s->running)
         return SCHEDULE_BUSY;
-    if (!valid_phase(supplied.phase) ||
-        (supplied.phase == Phase::Fixed ? (!supplied.tick || supplied.frame) : (!supplied.frame || supplied.tick)))
+    if (!valid_phase(supplied.phase) || (supplied.phase == Phase::Fixed ? (!supplied.tick || supplied.frame)
+                                                                        : (!supplied.frame || supplied.tick)))
         return s->last = SCHEDULE_INVALID;
     if (!s->compiled)
         return s->last = SCHEDULE_UNCOMPILED;
@@ -251,7 +257,8 @@ ScheduleStatus schedule_run(Schedule *s, const SystemFrame &supplied) {
                 return finish(s, SCHEDULE_BUSY);
             jobs::JobStats stats{};
             if (jobs::job_would_parallel(s->pool, count, b.estimated_cost, jobs::job_auto)) {
-                const auto r = jobs::job_parallel_for(s->pool, count, b.estimated_cost, jobs::job_auto, run_range, &run, &stats);
+                const auto r = jobs::job_parallel_for(s->pool, count, b.estimated_cost, jobs::job_auto,
+                                                      run_range, &run, &stats);
                 if (r.status != jobs::job_ok) {
                     ecs::ecs_unlock_structure(s->world);
                     return finish(s, SCHEDULE_JOB_ERROR);
@@ -287,13 +294,16 @@ ScheduleStats schedule_stats(const Schedule *s) {
 }
 ScheduleStatus schedule_last_status(const Schedule *s) { return s ? s->last : SCHEDULE_INVALID; }
 static bool fixed(void *opaque, const loop::LoopTick *tick) {
-    return schedule_run(static_cast<Schedule *>(opaque), {Phase::Fixed, tick, nullptr, nullptr}) == SCHEDULE_OK;
+    return schedule_run(static_cast<Schedule *>(opaque), {Phase::Fixed, tick, nullptr, nullptr}) ==
+           SCHEDULE_OK;
 }
 static bool update(void *opaque, const loop::LoopFrame *frame) {
-    return schedule_run(static_cast<Schedule *>(opaque), {Phase::Update, nullptr, frame, nullptr}) == SCHEDULE_OK;
+    return schedule_run(static_cast<Schedule *>(opaque), {Phase::Update, nullptr, frame, nullptr}) ==
+           SCHEDULE_OK;
 }
 static bool render(void *opaque, const loop::LoopFrame *frame) {
-    return schedule_run(static_cast<Schedule *>(opaque), {Phase::Render, nullptr, frame, nullptr}) == SCHEDULE_OK;
+    return schedule_run(static_cast<Schedule *>(opaque), {Phase::Render, nullptr, frame, nullptr}) ==
+           SCHEDULE_OK;
 }
 loop::LoopCallbacks schedule_callbacks(Schedule *s) { return {s, fixed, update, render}; }
 } // namespace veingine::schedule
