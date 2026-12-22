@@ -79,7 +79,7 @@ struct Client {
     float cx{}, cz{}, height{}, mx{}, my{}, press_x{}, press_y{}, target_x{}, target_z{};
     float start_x{}, start_z{};
     int w = default_width, h = default_height, pw = default_width, ph = default_height;
-    bool running{true}, smoke{}, failed{}, dragging{}, placing{true}, view_valid{}, target_valid{},
+    bool running{true}, smoke{}, visible_smoke{}, failed{}, dragging{}, placing{true}, view_valid{}, target_valid{},
         smoke_commanded{}, smoke_skin_animated{};
     uint64_t last_draw_ns{}, min_draw_interval_ns{UINT64_MAX};
     uint32_t paced_draws{};
@@ -319,7 +319,7 @@ bool create_world(Client &c) {
 bool init(Client &c, const char *root, const char *scenario, const char *view, const char *economy, const char *visuals) {
     // Load configuration after creating an owning GL context, then set the
     // authored title. This prevents a second bootstrap asset registry.
-    if (!pl::window_open(&c.window, {"Veinbash", c.w, c.h, 3, 3, 0, c.smoke, true}, &c.window_error))
+    if (!pl::window_open(&c.window, {"Veinbash", c.w, c.h, 3, 3, 0, c.smoke&&!c.visible_smoke, true}, &c.window_error))
         return false;
     status(c, "Preload content, models and client configuration");
     if (!client_assets_create(&c.assets, root, scenario, view, economy, visuals)) return false;
@@ -620,7 +620,7 @@ bool fixed(void *opaque, const loop::LoopTick *step) {
 }
 bool update(void *opaque, const loop::LoopFrame *frame) {
     auto &c = *static_cast<Client *>(opaque);
-    if (c.smoke)
+    if (c.smoke && !c.visible_smoke)
         return true;
     SDL_Event event{};
     while (SDL_PollEvent(&event)) {
@@ -628,6 +628,7 @@ bool update(void *opaque, const loop::LoopFrame *frame) {
             c.running = false;
             return false;
         }
+        if(c.smoke)continue; // visible smoke accepts close/quit, not user gameplay input
         if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST || event.type == SDL_EVENT_WINDOW_RESIZED ||
             event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
             c.dragging = false;
@@ -683,6 +684,7 @@ bool update(void *opaque, const loop::LoopFrame *frame) {
             }
         }
     }
+    if(c.smoke)return true;
     const bool *keys = SDL_GetKeyboardState(nullptr);
     float distance = float(frame->delta_ns * 1e-9) * c.config->camera_speed;
     pan_to(c, c.cx + distance * (int(keys[c.keys[1]]) - int(keys[c.keys[0]])),
@@ -874,8 +876,9 @@ bool draw(void *opaque, const loop::LoopFrame *) {
     }
     c.last_draw_ns = started;
     if (c.smoke) ++c.paced_draws;
-    if (!c.smoke && (flags & SDL_WINDOW_MINIMIZED)) {
+    if ((!c.smoke || c.visible_smoke) && (flags & SDL_WINDOW_MINIMIZED)) {
         c.view_valid = false;
+        if(c.visible_smoke){c.running=false;return false;}
         return true;
     }
     if (!pl::window_sizes(c.window, &c.w, &c.h, &c.pw, &c.ph) || c.w <= 0 || c.h <= 0 || c.pw <= 0 ||
@@ -1063,7 +1066,7 @@ bool smoke_gather(Client &c,uint64_t step_ns) {
 } // namespace veingine::examples::veinbash
 int main(int argc, char **argv) {
     using namespace veingine::examples::veinbash;
-    bool smoke = false, profile = false, capture_focus=false;
+    bool smoke = false, visible_smoke=false, profile = false, capture_focus=false;
     const char *motion_prefix=nullptr;
     float capture_height=0;
     const char *capture_path = nullptr, *root = nullptr, *scenario = "veinbash.lua", *view = "client.lua";
@@ -1071,6 +1074,8 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--smoke"))
             smoke = true;
+        else if (!strcmp(argv[i], "--visible-smoke"))
+            visible_smoke = true;
         else if (!strcmp(argv[i], "--profile"))
             profile = true;
         else if(!strcmp(argv[i],"--capture-height")&&i+1<argc){
@@ -1092,7 +1097,7 @@ int main(int argc, char **argv) {
         else
             return 2;
     }
-    if((profile||capture_height>0||capture_focus||motion_prefix)&&!smoke)return 2;
+    if((visible_smoke||profile||capture_height>0||capture_focus||motion_prefix)&&!smoke)return 2;
     char asset_root[1024]{};
     if (!root) {
         const char *base = SDL_GetBasePath();
@@ -1102,6 +1107,7 @@ int main(int argc, char **argv) {
     }
     Client c{};
     c.smoke = smoke;
+    c.visible_smoke=visible_smoke;
     if (!init(c, root, scenario, view, economy, visuals)) {
         fprintf(stderr, "Veinbash init: %s %s (%s)\n", c.window_error.message, c.error.message, c.status);
         cleanup(c);
@@ -1210,7 +1216,7 @@ int main(int argc, char **argv) {
             break;
         }
     }
-    if (smoke && ok) {
+    if (smoke && ok && c.running) {
         const uint64_t period = (1000000000ULL + c.config->frame_hz - 1) / c.config->frame_hz;
         ok = c.paced_draws > 1 && c.min_draw_interval_ns >= period;
         printf("Veinbash frame pacing: %u draw starts, minimum %.3f ms (cap %u FPS) %s\n",
@@ -1219,7 +1225,8 @@ int main(int argc, char **argv) {
     }
     if (!ok)
         fprintf(stderr, "Veinbash: %s %s (%s)\n", c.window_error.message, c.error.message, c.status);
-    if(profile&&ok)profile_report(&c.profile);
+    if(visible_smoke&&!c.running&&ok)puts("Veinbash visible smoke stopped by window close/minimize. No QA acceptance.");
+    if(profile&&ok&&c.running)profile_report(&c.profile);
     cleanup(c);
     return ok ? 0 : 1;
 }
