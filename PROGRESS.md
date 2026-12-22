@@ -420,3 +420,8 @@
 - Aggregate Release 58/58; headless Release -Werror 34/34; Clang -Werror ASan/UBSan 43 CPU incl LSan, 15 GPU excl LSan (known external SDL/GL issue). All tests passed; sampled build peak 69°C. Independent module builds in progress.
 - Повторная независимая сборка всех 19 modules Release -Werror: суммарно 33/33 standalone CTest (включая GPU там, где применимо), peak 70°C. Общее ядро 58/58 и headless 34/34. Финальный статический/потоковый контроль перед Git.
 - Clang Static Analyzer 25 production translation units: одна диагностика потенциальной утечки на init-failure (guard preview); непубликованный документ теперь очищается непосредственно. Повторный analyzer без предупреждений, Release повторно 58/58, level ASan/UBSan/LSan 2/2. ThreadSanitizer 11/11 в assets/jobs/schedule/script. Работа по текущему аудиту завершена. RTS остаётся на паузе, не входят в коммит.
+
+## 2026-12-22 22:38 — новая концепция Veinbash
+
+- Владелец определил game design (Warcraft III + Factorio, dark fantasy, одиночный/сетевой режим, полноценная логистика, 100k+ активных юнитов и расширяемые определения), а также разрешил параллельно улучшать движок по необходимости.
+- Созданы `examples/veinbash/DESIGN.md`, `ROADMAP.md`, `PROGRESS.md`. Подробные требования, архитектурные границы и acceptance для отдельных механик/нагрузки зафиксированы. Это документация; геймплей не реализован и масштаб не подтверждён. Старый черновик не менялся, редактор остаётся отложенным.
