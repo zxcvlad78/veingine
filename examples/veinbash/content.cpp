@@ -1,0 +1,425 @@
+#include "content.hpp"
+#include "veingine/script/native.hpp"
+#include <float.h>
+#include <limits.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+extern "C" {
+#include <lauxlib.h>
+#include <lua.h>
+}
+
+namespace veingine::examples::veinbash {
+void content_destroy(Content *c) {
+    if (!c)
+        return;
+    free(const_cast<ResourceDef *>(c->resources));
+    free(const_cast<ActorDef *>(c->actors));
+    free(const_cast<BuildingDef *>(c->buildings));
+    free(const_cast<StartSite *>(c->starts));
+    free(const_cast<char *>(c->strings));
+    *c = {};
+}
+namespace {
+template <typename T> bool find(const T *defs, uint32_t count, const char *id, uint32_t *index) {
+    if (!id || !index || (count && !defs))
+        return false;
+    uint32_t lo = 0, hi = count;
+    while (lo < hi) {
+        const uint32_t mid = lo + (hi - lo) / 2;
+        if (strcmp(defs[mid].id, id) < 0)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    if (lo == count || strcmp(defs[lo].id, id))
+        return false;
+    *index = lo;
+    return true;
+}
+void message(char *error, size_t capacity, const char *text) {
+    if (error && capacity)
+        snprintf(error, capacity, "%s", text);
+}
+bool valid_limits(const ContentLimits &l) {
+    return l.max_entries && l.max_entries < uint32_t(INT_MAX) && l.max_host_bytes && l.lua_memory_bytes &&
+           l.max_source_bytes && l.instruction_budget > 0;
+}
+struct Parse {
+    Content data;
+    const ContentLimits *limits;
+    const char *source;
+    size_t source_size, string_bytes, written;
+    uint32_t entries;
+    bool copying;
+    assets::AssetArena *arena;
+    assets::AssetStatus allocation_error;
+};
+void require(lua_State *l, bool condition, const char *reason) {
+    if (!condition)
+        luaL_error(l, "%s", reason);
+}
+void field(lua_State *l, int table, const char *key) {
+    lua_pushstring(l, key);
+    lua_rawget(l, table);
+}
+bool key_valid(const char *text, size_t n) {
+    if (!n)
+        return false;
+    for (size_t i = 0; i < n; ++i) {
+        const char c = text[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' ||
+              c == '-' || c == '.' || c == ':'))
+            return false;
+    }
+    return true;
+}
+bool text_valid(const char *text, size_t n) {
+    if (!n)
+        return false;
+    const auto *p = reinterpret_cast<const uint8_t *>(text);
+    for (size_t i = 0; i < n;) {
+        const uint8_t first = p[i++];
+        uint32_t cp = first, minimum = 0;
+        unsigned rest = 0;
+        if (first < 0x80) {
+        } else if (first >= 0xc2 && first <= 0xdf) {
+            cp = first & 0x1f;
+            minimum = 0x80;
+            rest = 1;
+        } else if (first >= 0xe0 && first <= 0xef) {
+            cp = first & 0x0f;
+            minimum = 0x800;
+            rest = 2;
+        } else if (first >= 0xf0 && first <= 0xf4) {
+            cp = first & 7;
+            minimum = 0x10000;
+            rest = 3;
+        } else
+            return false;
+        if (rest > n - i)
+            return false;
+        for (unsigned j = 0; j < rest; ++j) {
+            const uint8_t next = p[i++];
+            if ((next & 0xc0) != 0x80)
+                return false;
+            cp = (cp << 6) | (next & 0x3f);
+        }
+        if (cp < minimum || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) || cp < 0x20 ||
+            (cp >= 0x7f && cp <= 0x9f))
+            return false;
+    }
+    return true;
+}
+bool path_valid(const char *text, size_t n) {
+    if (!text_valid(text, n))
+        return false;
+    size_t start = 0;
+    for (size_t i = 0; i <= n; ++i) {
+        if (i < n && (text[i] == '\\' || text[i] == ':'))
+            return false;
+        if (i == n || text[i] == '/') {
+            const size_t count = i - start;
+            if (!count || (count == 1 && text[start] == '.') ||
+                (count == 2 && text[start] == '.' && text[start + 1] == '.'))
+                return false;
+            start = i + 1;
+        }
+    }
+    return true;
+}
+enum struct StringKind { key, label, path };
+const char *string_field(lua_State *l, Parse &p, int table, const char *key, StringKind kind, bool retain) {
+    field(l, table, key);
+    require(l, lua_type(l, -1) == LUA_TSTRING, key);
+    size_t size = 0;
+    const char *text = lua_tolstring(l, -1, &size);
+    const bool valid = kind == StringKind::key    ? key_valid(text, size)
+                       : kind == StringKind::path ? path_valid(text, size)
+                                                  : text_valid(text, size);
+    require(l, valid, key);
+    const char *result = text;
+    if (retain) {
+        if (!p.copying) {
+            require(l, size < p.limits->max_host_bytes - p.string_bytes, "definition string budget exceeded");
+            p.string_bytes += size + 1;
+        } else {
+            require(l, size < p.string_bytes - p.written, "internal string size mismatch");
+            char *dst = const_cast<char *>(p.data.strings) + p.written;
+            memcpy(dst, text, size + 1);
+            result = dst;
+            p.written += size + 1;
+        }
+    }
+    lua_pop(l, 1);
+    return result;
+}
+float number_field(lua_State *l, int table, const char *key, bool positive, bool nonnegative = false) {
+    field(l, table, key);
+    require(l, lua_type(l, -1) == LUA_TNUMBER, key);
+    const double n = lua_tonumber(l, -1);
+    lua_pop(l, 1);
+    require(l, isfinite(n) && n >= -double(FLT_MAX) && n <= double(FLT_MAX), key);
+    const float value = float(n);
+    require(l, (!positive || value > 0) && (!nonnegative || n >= 0) && (n == 0 || value != 0), key);
+    return value;
+}
+template <size_t N> void keys(lua_State *l, int table, const char *const (&allowed)[N]) {
+    require(l, lua_type(l, table) == LUA_TTABLE, "expected definition table");
+    lua_pushnil(l);
+    while (lua_next(l, table)) {
+        require(l, lua_type(l, -2) == LUA_TSTRING, "non-string definition field");
+        size_t size = 0;
+        const char *key = lua_tolstring(l, -2, &size);
+        bool known = false;
+        for (const char *name : allowed)
+            known |= strlen(name) == size && !memcmp(name, key, size);
+        require(l, known, "unknown definition field");
+        lua_pop(l, 1);
+    }
+}
+uint32_t array(lua_State *l, Parse &p, int parent, const char *name, uint32_t expected) {
+    field(l, parent, name);
+    const int table = lua_gettop(l);
+    require(l, lua_type(l, table) == LUA_TTABLE, name);
+    const size_t size = lua_objlen(l, table);
+    require(l, size < size_t(INT_MAX) && size <= p.limits->max_entries, "definition count exceeded");
+    uint32_t n = 0;
+    lua_pushnil(l);
+    while (lua_next(l, table)) {
+        require(l, lua_type(l, -2) == LUA_TNUMBER, "array has non-index field");
+        const double key = lua_tonumber(l, -2);
+        require(l, key >= 1 && key <= double(size) && floor(key) == key && lua_type(l, -1) == LUA_TTABLE,
+                "definitions must be dense arrays of tables");
+        lua_pop(l, 1);
+        ++n;
+    }
+    require(l, n == size, "definition array has holes");
+    if (p.copying)
+        require(l, n == expected, "internal array size mismatch");
+    else {
+        require(l, n <= p.limits->max_entries - p.entries, "aggregate definition count exceeded");
+        p.entries += n;
+    }
+    return n;
+}
+template <typename T> int compare(const void *a, const void *b) {
+    return strcmp(static_cast<const T *>(a)->id, static_cast<const T *>(b)->id);
+}
+template <typename T> void sort(lua_State *l, T *data, uint32_t count) {
+    if (count < 2)
+        return;
+    qsort(data, count, sizeof(T), compare<T>);
+    for (uint32_t i = 1; i < count; ++i)
+        require(l, strcmp(data[i - 1].id, data[i].id) != 0, "duplicate stable definition ID");
+}
+ResourceDef resource(lua_State *l, Parse &p, int t) {
+    const char *const allowed[]{"id", "name", "unit_mass"};
+    keys(l, t, allowed);
+    return {string_field(l, p, t, "id", StringKind::key, true),
+            string_field(l, p, t, "name", StringKind::label, true), number_field(l, t, "unit_mass", true)};
+}
+ActorDef actor(lua_State *l, Parse &p, int t) {
+    const char *const allowed[]{"id", "name", "mesh", "hp", "speed", "radius"};
+    keys(l, t, allowed);
+    return {string_field(l, p, t, "id", StringKind::key, true),
+            string_field(l, p, t, "name", StringKind::label, true),
+            string_field(l, p, t, "mesh", StringKind::path, true),
+            number_field(l, t, "hp", true),
+            number_field(l, t, "speed", false, true),
+            number_field(l, t, "radius", true)};
+}
+BuildingDef building(lua_State *l, Parse &p, int t) {
+    const char *const allowed[]{"id", "name", "mesh", "hp", "width", "depth"};
+    keys(l, t, allowed);
+    return {string_field(l, p, t, "id", StringKind::key, true),
+            string_field(l, p, t, "name", StringKind::label, true),
+            string_field(l, p, t, "mesh", StringKind::path, true),
+            number_field(l, t, "hp", true),
+            number_field(l, t, "width", true),
+            number_field(l, t, "depth", true)};
+}
+StartSite start(lua_State *l, Parse &p, int t) {
+    const char *const allowed[]{"id", "building", "x", "z"};
+    keys(l, t, allowed);
+    StartSite s{};
+    s.id = string_field(l, p, t, "id", StringKind::key, true);
+    const char *building_id = string_field(l, p, t, "building", StringKind::key, false);
+    s.x = number_field(l, t, "x", false);
+    s.z = number_field(l, t, "z", false);
+    if (p.copying) {
+        require(l, find(p.data.buildings, p.data.building_count, building_id, &s.building),
+                "start references unknown building");
+        const auto &b = p.data.buildings[s.building];
+        require(l,
+                fabs(double(s.x)) + double(b.width) / 2 <= double(p.data.map_width) / 2 &&
+                    fabs(double(s.z)) + double(b.depth) / 2 <= double(p.data.map_depth) / 2,
+                "start building footprint outside map");
+    }
+    return s;
+}
+template <typename T, T (*Read)(lua_State *, Parse &, int)>
+void definitions(lua_State *l, Parse &p, int parent, const char *name, T *data, uint32_t &count) {
+    count = array(l, p, parent, name, count);
+    const int table = lua_gettop(l);
+    for (uint32_t i = 0; i < count; ++i) {
+        lua_rawgeti(l, table, int(i + 1));
+        T def = Read(l, p, lua_gettop(l));
+        lua_pop(l, 1);
+        if (p.copying)
+            data[i] = def;
+    }
+    lua_pop(l, 1);
+    if (p.copying)
+        sort(l, data, count);
+}
+void parse_tables(lua_State *l, Parse &p, int root) {
+    const char *const allowed[]{"version", "resources", "actors", "buildings", "map"};
+    keys(l, root, allowed);
+    field(l, root, "version");
+    require(l, lua_type(l, -1) == LUA_TNUMBER && lua_tonumber(l, -1) == 1, "unsupported content version");
+    lua_pop(l, 1);
+    definitions<ResourceDef, resource>(l, p, root, "resources", const_cast<ResourceDef *>(p.data.resources),
+                                       p.data.resource_count);
+    definitions<ActorDef, actor>(l, p, root, "actors", const_cast<ActorDef *>(p.data.actors),
+                                 p.data.actor_count);
+    definitions<BuildingDef, building>(l, p, root, "buildings", const_cast<BuildingDef *>(p.data.buildings),
+                                       p.data.building_count);
+    field(l, root, "map");
+    const int map = lua_gettop(l);
+    const char *const map_keys[]{"width", "depth", "starts"};
+    keys(l, map, map_keys);
+    p.data.map_width = number_field(l, map, "width", true);
+    p.data.map_depth = number_field(l, map, "depth", true);
+    definitions<StartSite, start>(l, p, map, "starts", const_cast<StartSite *>(p.data.starts),
+                                  p.data.start_count);
+    require(l, p.data.start_count > 0, "map must define at least one start site");
+    lua_pop(l, 1);
+}
+template <typename T> void account(lua_State *l, Parse &p, uint32_t count) {
+    require(l, size_t(count) <= (p.limits->max_host_bytes - p.data.allocated_bytes) / sizeof(T),
+            "definition storage budget exceeded");
+    p.data.allocated_bytes += size_t(count) * sizeof(T);
+}
+void *allocate_bytes(lua_State *l, Parse &p, size_t size, size_t alignment) {
+    if (!size)
+        return nullptr;
+    void *data = p.arena ? assets::asset_allocate(p.arena, size, alignment) : malloc(size);
+    if (!data) {
+        p.allocation_error = p.arena ? assets::asset_allocation_status(p.arena) : assets::ASSET_MEMORY;
+        luaL_error(l, "definition allocation failed");
+    }
+    return data;
+}
+template <typename T> T *allocate(lua_State *l, Parse &p, uint32_t count) {
+    return static_cast<T *>(allocate_bytes(l, p, size_t(count) * sizeof(T), alignof(T)));
+}
+void parse_content(lua_State *l, void *opaque) {
+    auto &p = *static_cast<Parse *>(opaque);
+    if (luaL_loadbufferx(l, p.source, p.source_size, "veinbash-content", "t") != 0)
+        lua_error(l);
+    lua_call(l, 0, 1);
+    require(l, lua_type(l, -1) == LUA_TTABLE, "content chunk must return a table");
+    const int root = lua_gettop(l);
+    // Cold first pass validates and measures every array/string; one exact
+    // allocation per immutable array and one string pool follow.
+    parse_tables(l, p, root);
+    p.data.allocated_bytes = p.string_bytes;
+    account<ResourceDef>(l, p, p.data.resource_count);
+    account<ActorDef>(l, p, p.data.actor_count);
+    account<BuildingDef>(l, p, p.data.building_count);
+    account<StartSite>(l, p, p.data.start_count);
+    p.data.resources = allocate<ResourceDef>(l, p, p.data.resource_count);
+    p.data.actors = allocate<ActorDef>(l, p, p.data.actor_count);
+    p.data.buildings = allocate<BuildingDef>(l, p, p.data.building_count);
+    p.data.starts = allocate<StartSite>(l, p, p.data.start_count);
+    p.data.strings = static_cast<char *>(allocate_bytes(l, p, p.string_bytes, alignof(char)));
+    p.copying = true;
+    parse_tables(l, p, root);
+    require(l, p.written == p.string_bytes, "internal string accounting mismatch");
+}
+script::ScriptStatus run_parse(Parse &p, char *error, size_t capacity) {
+    const auto &limits = *p.limits;
+    auto *vm = script::script_create(
+        {limits.lua_memory_bytes, limits.max_source_bytes, limits.instruction_budget}, error, capacity);
+    if (!vm)
+        return script::SCRIPT_MEMORY;
+    const auto status = script::script_protect(vm, parse_content, &p, error, capacity);
+    script::script_destroy(vm);
+    return status;
+}
+assets::AssetError decode_content(const assets::AssetInput &in, assets::AssetArena *arena, void *user,
+                                  void **out) {
+    const auto *limits = static_cast<const ContentLimits *>(user);
+    if (!arena || !out || !limits || !valid_limits(*limits))
+        return {assets::ASSET_INVALID, 0};
+    const char *suffix = in.path ? strrchr(in.path, '.') : nullptr;
+    if (!in.bytes || !in.size || !suffix || strcmp(suffix, ".lua"))
+        return {assets::ASSET_DECODE, 0};
+    if (in.size > limits->max_source_bytes)
+        return {assets::ASSET_LIMIT, 0};
+    Parse p{};
+    p.source = reinterpret_cast<const char *>(in.bytes);
+    p.source_size = in.size;
+    p.limits = limits;
+    p.arena = arena;
+    const auto status = run_parse(p, nullptr, 0);
+    if (status != script::SCRIPT_OK) {
+        if (p.allocation_error != assets::ASSET_OK)
+            return {p.allocation_error, int(status)};
+        if (status == script::SCRIPT_MEMORY)
+            return {assets::ASSET_MEMORY, int(status)};
+        if (status == script::SCRIPT_BUDGET)
+            return {assets::ASSET_LIMIT, int(status)};
+        return {assets::ASSET_DECODE, int(status)};
+    }
+    auto *resident = static_cast<Content *>(assets::asset_allocate(arena, sizeof(Content), alignof(Content)));
+    if (!resident)
+        return {assets::asset_allocation_status(arena), 0};
+    *resident = p.data;
+    *out = resident;
+    return {assets::ASSET_OK, 0};
+}
+} // namespace
+
+const void *content_asset_type_tag() {
+    static uint8_t tag{};
+    return &tag;
+}
+assets::AssetLoader content_asset_loader(const ContentLimits *limits) {
+    return {decode_content, nullptr, nullptr, const_cast<ContentLimits *>(limits), content_asset_type_tag()};
+}
+bool content_find_resource(const Content &c, const char *id, uint32_t *index) {
+    return find(c.resources, c.resource_count, id, index);
+}
+bool content_find_actor(const Content &c, const char *id, uint32_t *index) {
+    return find(c.actors, c.actor_count, id, index);
+}
+bool content_find_building(const Content &c, const char *id, uint32_t *index) {
+    return find(c.buildings, c.building_count, id, index);
+}
+bool content_find_start(const Content &c, const char *id, uint32_t *index) {
+    return find(c.starts, c.start_count, id, index);
+}
+bool content_load(Content *out, const char *source, size_t size, const ContentLimits &limits, char *error,
+                  size_t capacity) {
+    if (!out || !source || !size || !valid_limits(limits) || size > limits.max_source_bytes) {
+        message(error, capacity, "invalid or oversized content source/limits");
+        return false;
+    }
+    Parse p{};
+    p.source = source;
+    p.source_size = size;
+    p.limits = &limits;
+    const auto status = run_parse(p, error, capacity);
+    if (status != script::SCRIPT_OK) {
+        content_destroy(&p.data);
+        return false;
+    }
+    content_destroy(out);
+    *out = p.data;
+    return true;
+}
+} // namespace veingine::examples::veinbash

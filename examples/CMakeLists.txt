@@ -33,3 +33,7 @@ endif()
 if(TARGET veingine::assets AND TARGET veingine::ecs)
     add_subdirectory(assets)
 endif()
+
+if(TARGET veingine::scene AND TARGET veingine::script)
+    add_subdirectory(veinbash)
+endif()
