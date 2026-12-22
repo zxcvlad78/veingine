@@ -2,6 +2,7 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
 #include <stdlib.h>
@@ -258,8 +259,25 @@ static NetResult peer_fail(NetPeer *peer, NetResult r) {
 
 NetResult net_peer_attach(NetPeer *peer, NetSocket *socket, NetPeerConfig config) {
     if (!peer || !socket || socket->fd < 0 || peer->socket.fd >= 0 || peer->rx || peer->tx ||
-        config.max_payload > UINT32_MAX || config.max_payload > SIZE_MAX - net_frame_header_size ||
+        config.max_payload > UINT32_MAX || config.max_payload > SSIZE_MAX - net_frame_header_size ||
         config.tx_capacity < net_frame_header_size || config.tx_capacity > SSIZE_MAX)
+        return result(net_invalid);
+    // Session pumps must never block or reinterpret datagrams as TCP frames.
+    int value{};
+    socklen_t value_size = sizeof(value);
+    if (getsockopt(socket->fd, SOL_SOCKET, SO_PROTOCOL, &value, &value_size) < 0)
+        return failed(errno);
+    if (value != IPPROTO_TCP)
+        return result(net_invalid);
+    value_size = sizeof(value);
+    if (getsockopt(socket->fd, SOL_SOCKET, SO_ACCEPTCONN, &value, &value_size) < 0)
+        return failed(errno);
+    if (value)
+        return result(net_invalid);
+    const int flags = fcntl(socket->fd, F_GETFL);
+    if (flags < 0)
+        return failed(errno);
+    if (!(flags & O_NONBLOCK))
         return result(net_invalid);
     uint8_t *rx = static_cast<uint8_t *>(malloc(config.max_payload + net_frame_header_size));
     uint8_t *tx = static_cast<uint8_t *>(malloc(config.tx_capacity));

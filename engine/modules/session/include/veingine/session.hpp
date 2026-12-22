@@ -48,6 +48,7 @@ struct NetSession {
     NetSessionState state = net_session_empty;
     uint64_t started_ms{};
     uint64_t generation{};
+    bool disconnect_pending{};
     bool write_shutdown{};
     bool read_shutdown{};
 };
@@ -76,7 +77,8 @@ NetResult net_server_send(NetServer *server, NetPeerId peer, uint16_t channel, u
 NetResult net_server_broadcast(NetServer *server, uint16_t channel, uint16_t type, const void *data,
                                size_t size);
 NetResult net_server_disconnect(NetServer *server, NetPeerId peer, uint64_t now_ms);
-// Stops accepting; drains each established peer. Retry on backpressure after polling.
+// Stops accepting immediately and starts a bounded close for each established peer.
+// Poll until all peers have disconnected or timed out.
 NetResult net_server_shutdown(NetServer *server, uint64_t now_ms);
 size_t net_server_peer_count(const NetServer *server);
 NetResult net_client_open(NetClient *client, const NetAddress *remote, NetSessionConfig config,

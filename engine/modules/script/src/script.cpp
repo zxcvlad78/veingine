@@ -39,7 +39,12 @@ struct ScriptVm {
     size_t used;
     size_t peak;
     bool busy;
+    bool closing;
     bool loaded;
+    bool dispatcher_ready;
+    int dispatcher_ref;
+    ScriptTask active_task;
+    void *active_user;
     bool budget_hit;
     ScriptStatus load_status;
     ReferenceSlot *references;
@@ -102,7 +107,7 @@ static void reference_table(lua_State *state) {
     lua_rawget(state, LUA_REGISTRYINDEX);
 }
 
-static void initialize(lua_State *state, void *user) {
+static void initialize_environment(lua_State *state, void *user) {
     auto *vm = static_cast<ScriptVm *>(user);
     if (vm->limits.max_references) {
         lua_pushlightuserdata(state, &references_key);
@@ -140,16 +145,27 @@ static void initialize(lua_State *state, void *user) {
         luaL_error(state, "cannot disable JIT");
 }
 
-struct ProtectedTask {
-    ScriptTask task;
-    void *user;
-};
-
 static int protected_entry(lua_State *state) {
-    auto *context = static_cast<ProtectedTask *>(lua_touserdata(state, 1));
+    void *context = nullptr;
+    lua_getallocf(state, &context);
+    auto *vm = static_cast<ScriptVm *>(context);
     lua_settop(state, 0);
-    context->task(state, context->user);
+    vm->active_task(state, vm->active_user);
     return 0;
+}
+
+static void release_bootstrap_ref(lua_State *state, void *user) {
+    auto *vm = static_cast<ScriptVm *>(user);
+    luaL_unref(state, LUA_REGISTRYINDEX, vm->dispatcher_ref);
+    vm->dispatcher_ref = LUA_NOREF;
+}
+
+static void initialize(lua_State *state, void *user) {
+    auto *vm = static_cast<ScriptVm *>(user);
+    initialize_environment(state, user);
+    // Construct the reusable C dispatcher inside the protected initial call.
+    lua_pushcfunction(state, protected_entry);
+    vm->dispatcher_ref = luaL_ref(state, LUA_REGISTRYINDEX);
 }
 
 ScriptStatus script_protect(ScriptVm *vm, ScriptTask task, void *user, char *error, size_t capacity) {
@@ -163,11 +179,22 @@ ScriptStatus script_protect(ScriptVm *vm, ScriptTask task, void *user, char *err
     vm->busy = true;
     vm->budget_hit = false;
     vm->load_status = SCRIPT_OK;
-    ProtectedTask context{task, user};
+    vm->active_task = task;
+    vm->active_user = user;
     const bool restricted = vm->limits.policy == SCRIPT_RESTRICTED;
     if (restricted)
         lua_sethook(state, instruction_hook, LUA_MASKCOUNT, vm->limits.instructions_per_call);
-    const int result = lua_cpcall(state, protected_entry, &context);
+    // The owner stack permanently pins one dispatcher, and this outer frame
+    // has at least Lua's initial stack capacity. Copying that existing value
+    // does not allocate or run code outside the protected call. Bootstrap is
+    // the only lua_cpcall (which otherwise allocates a C closure each time).
+    int result;
+    if (vm->dispatcher_ready) {
+        lua_pushvalue(state, 1);
+        result = lua_pcall(state, 0, 0, 0);
+    } else {
+        result = lua_cpcall(state, protected_entry, nullptr);
+    }
     if (restricted)
         lua_sethook(state, nullptr, 0, 0);
     ScriptStatus status = SCRIPT_OK;
@@ -185,6 +212,8 @@ ScriptStatus script_protect(ScriptVm *vm, ScriptTask task, void *user, char *err
             status = SCRIPT_RUNTIME;
     }
     lua_settop(state, top);
+    vm->active_task = nullptr;
+    vm->active_user = nullptr;
     vm->busy = false;
     return status;
 }
@@ -239,12 +268,24 @@ ScriptVm *script_create(ScriptLimits limits, char *error, size_t capacity) {
         script_destroy(vm);
         return nullptr;
     }
+    // Fetch the already allocated dispatcher into the permanent owner stack
+    // while no script is running. It stays reachable even amid Lua GC.
+    lua_rawgeti(vm->state, LUA_REGISTRYINDEX, vm->dispatcher_ref);
+    vm->dispatcher_ready = true;
+    if (script_protect(vm, release_bootstrap_ref, vm, error, capacity) != SCRIPT_OK) {
+        script_destroy(vm);
+        return nullptr;
+    }
     return vm;
 }
 
 void script_destroy(ScriptVm *vm) {
     if (!vm || vm->busy)
         return;
+    // A trusted userdata __gc callback may execute while lua_close runs.
+    // Block recursive deletion, callback registration, and protected reentry.
+    vm->closing = true;
+    vm->busy = true;
     lua_close(vm->state);
     free(vm->references);
     free(vm);
@@ -386,7 +427,7 @@ ScriptStatus script_capture_ref(lua_State *state, int index, ScriptRef *out) {
         return SCRIPT_INVALID;
     auto *vm = static_cast<ScriptVm *>(context);
     const int top = lua_gettop(state);
-    if (!vm->busy || vm->state != state || !index || index > top || index < -top ||
+    if (!vm->busy || vm->closing || vm->state != state || !index || index > top || index < -top ||
         !lua_isfunction(state, index))
         return SCRIPT_INVALID;
     if (vm->free_slot == no_slot)

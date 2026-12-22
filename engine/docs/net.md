@@ -24,8 +24,8 @@ Port zero permits an OS-assigned ephemeral local port.
 
 ## Message level
 
-Attach an established TCP socket to `NetPeer` with explicit `max_payload` and
-`tx_capacity` limits. Ownership moves only on success. A peer allocates its RX
+Attach an established or pending nonblocking TCP socket to `NetPeer` with explicit `max_payload` and
+`tx_capacity` limits. Ownership moves only on success; UDP, blocking sockets, and TCP listeners are rejected before allocation. A peer allocates its RX
 buffer (maximum payload + 8) and TX ring once; queue/flush/receive allocate no
 additional storage. Peer objects must not be copied and are not thread-safe.
 
@@ -81,13 +81,17 @@ accepts none if any queue lacks room; all queue capacity and payload limits
 are explicit. An empty active set is a valid no-op. The caller must respond to
 backpressure by pumping polls and retrying. No hidden unbounded retry queue.
 
-Disconnect appends a control frame behind previously queued outbound frames;
-once those are written, the transport is half-closed and inbound bytes are
-drained until EOF or the configured close timeout. Application data received
+Disconnect starts closing immediately, including when its TX ring is full.
+A pending disconnect flag defers queueing the control frame until there is
+space behind previously queued outbound data, without any extra allocation.
+Once those are written, the transport is half-closed and inbound bytes are
+drained until EOF or the configured close timeout. The timeout starts at the
+close request, even if the disconnect frame could not yet be queued. Application data received
 during local closing is discarded, and no new sends are accepted. This is
 transport shutdown, not delivery acknowledgement. Server shutdown stops
 accepting immediately, clears incomplete handshakes, and gracefully closes
-active peers; retry shutdown if backpressure was reported. Explicit
+active peers; no application retry is necessary for a full TX buffer, but
+polling must continue until completion or timeout. Explicit
 `net_server_close` / `net_client_close` release ownership immediately and may
 drop unsent bytes. The handshake/close timeouts are configured separately;
 there is no idle timeout or keepalive policy.

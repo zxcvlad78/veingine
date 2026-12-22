@@ -111,21 +111,43 @@ static void finish_voice(AudioVoice *v) {
     v->generation = next_generation(v->generation);
 }
 
+// Reserve only a slot/accounting budget, not storage or a lock. A single
+// control thread owns clip publication; playback cannot change these fields.
+static bool clip_capacity(AudioMixer *m, uint32_t frames, uint32_t channels, uint32_t rate, uint32_t *slot,
+                          size_t *bytes) {
+    if (!m || !frames || (channels != 1 && channels != 2) || !rate || rate > INT_MAX ||
+        frames > SIZE_MAX / (channels * sizeof(float)))
+        return false;
+    *bytes = static_cast<size_t>(frames) * channels * sizeof(float);
+    if (*bytes > m->config.max_pcm_bytes - m->pcm_bytes)
+        return false;
+    *slot = 0;
+    while (*slot < m->config.max_clips && (m->clips[*slot].samples || !m->clips[*slot].generation))
+        ++*slot;
+    return *slot < m->config.max_clips;
+}
+
+static AudioClipId publish_clip(AudioMixer *m, uint32_t slot, float *samples, uint32_t frames,
+                                uint32_t channels, uint32_t rate, size_t bytes) {
+    if (!lock(m)) {
+        free(samples);
+        return {};
+    }
+    AudioClip *c = m->clips + slot;
+    *c = {samples, frames, channels, rate, c->generation};
+    m->pcm_bytes += bytes;
+    const AudioClipId id{slot, c->generation};
+    unlock(m);
+    return id;
+}
+
 AudioClipId audio_load_pcm(AudioMixer *m, const float *samples, uint32_t frames, uint32_t channels,
                            uint32_t rate) {
-    if (!m || !samples || !frames || (channels != 1 && channels != 2) || !rate || rate > INT_MAX ||
-        frames > SIZE_MAX / (channels * sizeof(float)))
+    uint32_t slot;
+    size_t bytes;
+    if (!samples || !clip_capacity(m, frames, channels, rate, &slot, &bytes))
         return {};
-    const size_t count = static_cast<size_t>(frames) * channels;
-    const size_t bytes = count * sizeof(float);
-    // Only the owning control thread changes clip storage and accounting.
-    if (bytes > m->config.max_pcm_bytes - m->pcm_bytes)
-        return {};
-    uint32_t slot = 0;
-    while (slot < m->config.max_clips && (m->clips[slot].samples || !m->clips[slot].generation))
-        ++slot;
-    if (slot == m->config.max_clips)
-        return {};
+    const size_t count = bytes / sizeof(float);
     for (size_t i = 0; i < count; ++i) {
         if (!isfinite(samples[i]) || fabsf(samples[i]) > 1.0f)
             return {};
@@ -134,43 +156,158 @@ AudioClipId audio_load_pcm(AudioMixer *m, const float *samples, uint32_t frames,
     if (!copy)
         return {};
     memcpy(copy, samples, bytes);
-    if (!lock(m)) {
-        free(copy);
-        return {};
-    }
-    AudioClip *c = m->clips + slot;
-    *c = {copy, frames, channels, rate, c->generation};
-    m->pcm_bytes += bytes;
-    AudioClipId id{slot, c->generation};
-    unlock(m);
-    return id;
+    return publish_clip(m, slot, copy, frames, channels, rate, bytes);
 }
 
+// Read a bounded little-endian RIFF/WAVE PCM or IEEE float stream. Unlike a
+// full-file decoder, this validates the decoded PCM size BEFORE allocation.
+struct WaveFormat {
+    uint16_t encoding, channels, bits, align;
+    uint32_t rate;
+    uint64_t data_offset;
+    uint32_t data_bytes;
+};
+static uint16_t le16(const uint8_t *p) {
+    return static_cast<uint16_t>(p[0] | static_cast<uint16_t>(p[1]) << 8);
+}
+static uint32_t le32(const uint8_t *p) {
+    return static_cast<uint32_t>(p[0]) | static_cast<uint32_t>(p[1]) << 8 |
+           static_cast<uint32_t>(p[2]) << 16 | static_cast<uint32_t>(p[3]) << 24;
+}
+static bool wave_format(const uint8_t *p, uint32_t length, WaveFormat *w) {
+    constexpr uint16_t pcm = 1, ieee_float = 3, extensible = 0xfffe;
+    w->encoding = le16(p);
+    w->channels = le16(p + 2);
+    w->rate = le32(p + 4);
+    const uint32_t byte_rate = le32(p + 8);
+    w->align = le16(p + 12);
+    w->bits = le16(p + 14);
+    if (w->encoding == extensible) {
+        // KSDATAFORMAT_SUBTYPE_PCM / IEEE_FLOAT share GUID suffix.
+        constexpr uint8_t guid_suffix[]{0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71};
+        if (length < 40 || le16(p + 16) < 22 || static_cast<uint32_t>(le16(p + 16)) + 18 > length ||
+            !le16(p + 18) || le16(p + 18) > w->bits || memcmp(p + 26, guid_suffix, sizeof(guid_suffix)))
+            return false;
+        w->encoding = le16(p + 24);
+        if (w->encoding == ieee_float && le16(p + 18) != w->bits)
+            return false;
+    }
+    if ((w->channels != 1 && w->channels != 2) || !w->rate || w->rate > INT_MAX)
+        return false;
+    const bool integer =
+        w->encoding == pcm && (w->bits == 8 || w->bits == 16 || w->bits == 24 || w->bits == 32);
+    if (!integer && !(w->encoding == ieee_float && w->bits == 32))
+        return false;
+    return w->align == w->channels * (w->bits / 8) && static_cast<uint64_t>(w->rate) * w->align == byte_rate;
+}
+static bool parse_wave(SDL_IOStream *io, WaveFormat *w) {
+    const Sint64 size = SDL_GetIOSize(io);
+    uint8_t header[12];
+    if (size < static_cast<Sint64>(sizeof(header)) ||
+        SDL_ReadIO(io, header, sizeof(header)) != sizeof(header) || memcmp(header, "RIFF", 4) ||
+        memcmp(header + 8, "WAVE", 4))
+        return false;
+    const uint64_t end = static_cast<uint64_t>(le32(header + 4)) + 8;
+    if (end < sizeof(header) || end > static_cast<uint64_t>(size))
+        return false;
+    bool have_fmt = false, have_data = false;
+    uint64_t offset = sizeof(header);
+    while (offset < end) {
+        if (end - offset < 8 ||
+            SDL_SeekIO(io, static_cast<Sint64>(offset), SDL_IO_SEEK_SET) != static_cast<Sint64>(offset))
+            return false;
+        uint8_t chunk[8];
+        if (SDL_ReadIO(io, chunk, sizeof(chunk)) != sizeof(chunk))
+            return false;
+        const uint32_t length = le32(chunk + 4);
+        const uint64_t payload = offset + sizeof(chunk);
+        const uint64_t next = payload + length + (length & 1u);
+        if (next > end)
+            return false;
+        if (!memcmp(chunk, "fmt ", 4)) {
+            uint8_t fmt[40]{};
+            const size_t read = length < sizeof(fmt) ? length : sizeof(fmt);
+            if (have_fmt || length < 16 || SDL_ReadIO(io, fmt, read) != read || !wave_format(fmt, length, w))
+                return false;
+            have_fmt = true;
+        } else if (!memcmp(chunk, "data", 4)) {
+            if (have_data)
+                return false;
+            w->data_offset = payload;
+            w->data_bytes = length;
+            have_data = true;
+        }
+        offset = next;
+    }
+    return have_fmt && have_data && w->data_bytes && w->data_bytes % w->align == 0;
+}
+static float wave_sample(const uint8_t *p, const WaveFormat &w) {
+    if (w.encoding == 3) { // IEEE float32 RIFF
+        static_assert(sizeof(float) == sizeof(uint32_t));
+        const uint32_t bits = le32(p);
+        float value;
+        memcpy(&value, &bits, sizeof(value));
+        return value;
+    }
+    switch (w.bits) {
+    case 8:
+        return (static_cast<int>(p[0]) - 128) / 128.0f;
+    case 16:
+        return static_cast<int16_t>(le16(p)) / 32768.0f;
+    case 24: {
+        const uint32_t bits = static_cast<uint32_t>(p[0]) | static_cast<uint32_t>(p[1]) << 8 |
+                              static_cast<uint32_t>(p[2]) << 16;
+        return static_cast<int32_t>(bits << 8) / 2147483648.0f;
+    }
+    case 32:
+        return static_cast<int32_t>(le32(p)) / 2147483648.0f;
+    }
+    return NAN; // Unreachable after format validation.
+}
+static bool decode_wave(SDL_IOStream *io, const WaveFormat &w, float *out) {
+    if (SDL_SeekIO(io, static_cast<Sint64>(w.data_offset), SDL_IO_SEEK_SET) !=
+        static_cast<Sint64>(w.data_offset))
+        return false;
+    uint8_t buffer[4096]; // bounded scratch, not a decoded-file-sized allocation
+    const uint32_t sample_bytes = w.bits / 8;
+    const size_t capacity = sizeof(buffer) / sample_bytes;
+    size_t remaining = w.data_bytes / sample_bytes;
+    while (remaining) {
+        const size_t count = remaining < capacity ? remaining : capacity;
+        if (SDL_ReadIO(io, buffer, count * sample_bytes) != count * sample_bytes)
+            return false;
+        for (size_t i = 0; i < count; ++i) {
+            const float value = wave_sample(buffer + i * sample_bytes, w);
+            if (!isfinite(value) || fabsf(value) > 1.0f)
+                return false;
+            out[i] = value;
+        }
+        out += count;
+        remaining -= count;
+    }
+    return true;
+}
 AudioClipId audio_load_wav(AudioMixer *m, const char *path) {
     if (!m || !path)
         return {};
-    SDL_AudioSpec src{};
-    Uint8 *input = nullptr;
-    Uint32 length = 0;
-    if (!SDL_LoadWAV(path, &src, &input, &length))
+    SDL_IOStream *io = SDL_IOFromFile(path, "rb");
+    if (!io)
         return {};
-    AudioClipId id{};
-    // Keep source rate; the mixer performs the same resampling for PCM and WAV.
-    if (length <= INT_MAX && src.freq > 0 && (src.channels == 1 || src.channels == 2)) {
-        SDL_AudioSpec dst{SDL_AUDIO_F32, src.channels, src.freq};
-        Uint8 *output = nullptr;
-        int bytes = 0;
-        const int frame_bytes = src.channels * static_cast<int>(sizeof(float));
-        if (SDL_ConvertAudioSamples(&src, input, static_cast<int>(length), &dst, &output, &bytes)) {
-            if (bytes > 0 && bytes % frame_bytes == 0) {
-                id = audio_load_pcm(m, reinterpret_cast<const float *>(output),
-                                    static_cast<uint32_t>(bytes / frame_bytes), src.channels, src.freq);
-            }
-            SDL_free(output);
-        }
+    WaveFormat w{};
+    uint32_t slot;
+    size_t bytes;
+    if (!parse_wave(io, &w) || !clip_capacity(m, w.data_bytes / w.align, w.channels, w.rate, &slot, &bytes)) {
+        SDL_CloseIO(io);
+        return {};
     }
-    SDL_free(input);
-    return id;
+    auto *samples = static_cast<float *>(malloc(bytes));
+    const bool decoded = samples && decode_wave(io, w, samples);
+    SDL_CloseIO(io);
+    if (!decoded) {
+        free(samples);
+        return {};
+    }
+    return publish_clip(m, slot, samples, w.data_bytes / w.align, w.channels, w.rate, bytes);
 }
 
 bool audio_unload(AudioMixer *m, AudioClipId id) {

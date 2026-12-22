@@ -11,7 +11,7 @@ enum : uint16_t { control_hello = 1, control_welcome, control_reject, control_di
 
 static bool valid_session_config(NetSessionConfig config) {
     return config.buffers.max_payload >= sizeof(uint32_t) && config.buffers.max_payload <= UINT32_MAX &&
-           config.buffers.max_payload <= SIZE_MAX - net_frame_header_size &&
+           config.buffers.max_payload <= SSIZE_MAX - net_frame_header_size &&
            config.buffers.tx_capacity >= net_frame_header_size + sizeof(uint32_t) &&
            config.buffers.tx_capacity <= SSIZE_MAX && config.handshake_timeout_ms && config.close_timeout_ms;
 }
@@ -78,7 +78,16 @@ static NetResult session_step(NetSession *session, NetSessionConfig config, uint
     if (r.status != net_ok && r.status != net_would_block)
         return session_fault(session, event, r);
     if (closing) {
-        if (!session->peer.tx_count && !session->write_shutdown) {
+        if (session->disconnect_pending) {
+            // Reserve no extra memory. Queue the disconnect frame as soon as the existing
+            // bounded TX buffer has room, even if it was completely full at close request.
+            r = net_peer_queue(&session->peer, control_channel, control_disconnect, nullptr, 0);
+            if (r.status == net_ok)
+                session->disconnect_pending = false;
+            else if (r.status != net_backpressure)
+                return session_fault(session, event, r);
+        }
+        if (!session->peer.tx_count && !session->disconnect_pending && !session->write_shutdown) {
             r = net_tcp_shutdown_write(session->peer.socket);
             if (r.status != net_ok)
                 return session_fault(session, event, r);
@@ -174,8 +183,9 @@ static NetResult session_disconnect(NetSession *session, uint64_t now) {
     if (session->state != net_session_active)
         return result(net_invalid);
     const NetResult r = net_peer_queue(&session->peer, control_channel, control_disconnect, nullptr, 0);
-    if (r.status != net_ok)
+    if (r.status != net_ok && r.status != net_backpressure)
         return r;
+    session->disconnect_pending = r.status == net_backpressure;
     session->state = net_session_closing;
     session->started_ms = now;
     return result(net_ok);
@@ -313,21 +323,18 @@ NetResult net_server_shutdown(NetServer *server, uint64_t now) {
         return result(net_invalid);
     server->stopping = true;
     net_close(&server->listener);
-    bool blocked = false;
     for (uint32_t i = 0; i < server->capacity; ++i) {
         NetSession *session = &server->slots[i];
         if (session->state == net_session_active) {
             const NetResult r = session_disconnect(session, now);
-            if (r.status == net_backpressure)
-                blocked = true;
-            else if (r.status != net_ok)
+            if (r.status != net_ok)
                 return r;
         } else if (session->state != net_session_empty && session->state != net_session_closing &&
                    session->state != net_session_rejecting) {
             session_clear(session);
         }
     }
-    return result(blocked ? net_backpressure : net_ok);
+    return result(net_ok);
 }
 
 NetResult net_client_open(NetClient *client, const NetAddress *remote, NetSessionConfig config,

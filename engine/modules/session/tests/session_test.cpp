@@ -374,7 +374,83 @@ static void slow_peer_test() {
     net_server_close(&server);
 }
 
+static void saturated_shutdown_test() {
+    NetServer server{};
+    NetClient client{};
+    NetAddress address{};
+    constexpr size_t payload_size = 512 * 1024;
+    NetSessionConfig config{{payload_size, payload_size + 8}, 1, 1000, 50};
+    CHECK(net_address(&address, "127.0.0.1", 0).status == net_ok);
+    CHECK(net_server_open(&server, &address, 2, 1, config).status == net_ok);
+    CHECK(net_local_address(server.listener, &address).status == net_ok);
+    NetPeerId id{};
+    session_pair(&server, &client, config, &address, &id, 0);
+    const int buffer = 4096;
+    CHECK(setsockopt(server.slots[id.slot].peer.socket.fd, SOL_SOCKET, SO_SNDBUF, &buffer,
+                     sizeof(buffer)) == 0);
+    CHECK(setsockopt(client.session.peer.socket.fd, SOL_SOCKET, SO_RCVBUF, &buffer,
+                     sizeof(buffer)) == 0);
+    void *payload = calloc(1, payload_size);
+    CHECK(payload);
+    CHECK(net_server_send(&server, id, 1, 1, payload, payload_size).status == net_ok);
+    CHECK(server.slots[id.slot].peer.tx_count == config.buffers.tx_capacity);
+    // Server shutdown must start even with a full TX queue.
+    CHECK(net_server_shutdown(&server, 1).status == net_ok);
+    CHECK(net_server_send(&server, id, 1, 2, nullptr, 0).status == net_invalid);
+    NetSessionEvent event{};
+    CHECK(net_server_poll(&server, 50, &event).status == net_ok && event.kind == net_session_none);
+    CHECK(net_server_poll(&server, 51, &event).status == net_ok && event.kind == net_session_timeout);
+    CHECK(same_id(event.peer, id) && net_server_peer_count(&server) == 0);
+    free(payload);
+    net_client_close(&client);
+    net_server_close(&server);
+}
+
+static void saturated_shutdown_draining_test() {
+    NetServer server{};
+    NetClient client{};
+    NetAddress address{};
+    const NetSessionConfig config{{32, 40}, 1, 1000, 1000};
+    CHECK(net_address(&address, "127.0.0.1", 0).status == net_ok);
+    CHECK(net_server_open(&server, &address, 2, 1, config).status == net_ok);
+    CHECK(net_local_address(server.listener, &address).status == net_ok);
+    NetPeerId id{};
+    session_pair(&server, &client, config, &address, &id, 0);
+    uint8_t bytes[32]{};
+    for (unsigned i = 0; i < sizeof(bytes); ++i)
+        bytes[i] = static_cast<uint8_t>(i);
+    CHECK(net_server_send(&server, id, 1, 1, bytes, sizeof(bytes)).status == net_ok);
+    CHECK(server.slots[id.slot].peer.tx_count == config.buffers.tx_capacity);
+    CHECK(net_server_shutdown(&server, 1).status == net_ok);
+    bool delivered = false, client_closed = false, server_closed = false;
+    NetSessionEvent event{};
+    for (unsigned attempt = 0; attempt < 2000; ++attempt) {
+        CHECK(net_server_poll(&server, 1, &event).status == net_ok);
+        if (event.kind == net_session_disconnected) {
+            CHECK(same_id(event.peer, id));
+            server_closed = true;
+        } else CHECK(event.kind == net_session_none);
+        CHECK(net_client_poll(&client, 1, &event).status == net_ok);
+        if (event.kind == net_session_message) {
+            CHECK(!delivered && event.message.size == sizeof(bytes) &&
+                  memcmp(event.message.data, bytes, sizeof(bytes)) == 0);
+            delivered = true;
+        } else if (event.kind == net_session_disconnected) {
+            CHECK(delivered);
+            client_closed = true;
+        } else CHECK(event.kind == net_session_none);
+        if (delivered && client_closed && server_closed)
+            break;
+        usleep(1000);
+    }
+    CHECK(delivered && client_closed && server_closed && net_server_peer_count(&server) == 0);
+    net_client_close(&client);
+    net_server_close(&server);
+}
+
 int main() {
+    saturated_shutdown_test();
+    saturated_shutdown_draining_test();
     sessions_test();
     session_timeout_test();
     high_level_latency_test();

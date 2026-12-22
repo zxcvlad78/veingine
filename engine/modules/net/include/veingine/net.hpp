@@ -80,7 +80,8 @@ struct NetPeer {
     int error{};
 };
 
-// Transfers socket ownership only on success. A zero-initialized peer can be reused after close.
+// Transfers ownership of a nonblocking, non-listening TCP socket only on success.
+// The connection must be established or pending. A zero-initialized peer can be reused after close.
 NetResult net_peer_attach(NetPeer *peer, NetSocket *socket, NetPeerConfig config);
 void net_peer_close(NetPeer *peer);
 NetResult net_peer_queue(NetPeer *peer, uint16_t channel, uint16_t type, const void *data, size_t size);

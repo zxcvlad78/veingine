@@ -12,16 +12,20 @@ Point2 camera2d_unproject(const Camera2D &c, Point2 p) {
                           cosf(c.rotation), sinf(c.rotation));
     return {c.center.x + q.x, c.center.y + q.y};
 }
-bool sprite_emit(const Sprite &sprite, const Camera2D *camera, Vertex2D out[6]) {
-    if (!out || !finite(sprite.origin) || !finite(sprite.size) || !finite(sprite.pivot) ||
-        !finite(sprite.uv_min) || !finite(sprite.uv_max) || sprite.size.x < 0 || sprite.size.y < 0 ||
-        !isfinite(sprite.rotation))
+static bool valid_sprite(const Sprite &sprite, const Camera2D *camera) {
+    if (!finite(sprite.origin) || !finite(sprite.size) || !finite(sprite.pivot) || !finite(sprite.uv_min) ||
+        !finite(sprite.uv_max) || sprite.size.x < 0 || sprite.size.y < 0 || !isfinite(sprite.rotation))
         return false;
     for (float c : sprite.color)
         if (!isfinite(c) || c < 0 || c > 1)
             return false;
     if (camera && (!finite(camera->center) || !finite(camera->viewport_center) ||
                    !isfinite(camera->rotation) || !isfinite(camera->zoom) || camera->zoom <= 0))
+        return false;
+    return true;
+}
+bool sprite_emit(const Sprite &sprite, const Camera2D *camera, Vertex2D out[6]) {
+    if (!out || !valid_sprite(sprite, camera))
         return false;
     const Point2 offset{sprite.pivot.x * sprite.size.x, sprite.pivot.y * sprite.size.y};
     const float c = cosf(sprite.rotation), s = sinf(sprite.rotation);
@@ -49,6 +53,35 @@ bool sprite_emit(const Sprite &sprite, const Camera2D *camera, Vertex2D out[6]) 
                   {uv[j].x, uv[j].y},
                   {sprite.color[0], sprite.color[1], sprite.color[2], sprite.color[3]}};
     }
+    return true;
+}
+bool sprite_instance_emit(const Sprite &s, const Camera2D *camera, SpriteInstance *out) {
+    if (!out || !valid_sprite(s, camera))
+        return false;
+    const Point2 offset{s.pivot.x * s.size.x, s.pivot.y * s.size.y};
+    const float c = cosf(s.rotation), r = sinf(s.rotation);
+    const auto rotated = rotate({-offset.x, -offset.y}, c, r);
+    SpriteInstance instance{{s.origin.x + offset.x + rotated.x, s.origin.y + offset.y + rotated.y},
+                            {s.size.x * c, s.size.x * r},
+                            {-s.size.y * r, s.size.y * c},
+                            s.uv_min,
+                            s.uv_max,
+                            {s.color[0], s.color[1], s.color[2], s.color[3]}};
+    if (camera) {
+        const float cc = cosf(camera->rotation), cr = -sinf(camera->rotation);
+        const auto origin =
+            rotate({instance.origin.x - camera->center.x, instance.origin.y - camera->center.y}, cc, cr);
+        const auto x = rotate(instance.axis_x, cc, cr), y = rotate(instance.axis_y, cc, cr);
+        instance.origin = {camera->viewport_center.x + origin.x * camera->zoom,
+                           camera->viewport_center.y + origin.y * camera->zoom};
+        instance.axis_x = {x.x * camera->zoom, x.y * camera->zoom};
+        instance.axis_y = {y.x * camera->zoom, y.y * camera->zoom};
+    }
+    const Point2 end{instance.origin.x + instance.axis_x.x + instance.axis_y.x,
+                     instance.origin.y + instance.axis_x.y + instance.axis_y.y};
+    if (!finite(instance.origin) || !finite(instance.axis_x) || !finite(instance.axis_y) || !finite(end))
+        return false;
+    *out = instance;
     return true;
 }
 bool sprite_push(SpriteBuffer *b, const Sprite &s, const Camera2D *camera) {

@@ -17,7 +17,12 @@ pointer. Contexts must remain valid while a closure can be reached.
   table construction or custom data structures, use `script_protect`.
 - Errors return a status and an optional caller-provided copied diagnostic.
   Syntax/bytecode rejection, budget exhaustion and allocator failure are
-  separately reported. Every protected operation restores its original stack.
+  separately reported. Every protected operation restores the original owner
+  stack. Initialization allocates and pins the protected C dispatcher once;
+  later calls reuse it with `lua_pcall`, without allocating another closure
+  per invocation. A native finalizer running during `lua_close` cannot reenter,
+  capture a callback, or recursively destroy that VM; keep native callback
+  contexts alive until destruction returns.
 - The allocation cap counts successful allocations requested through LuaJIT's
   allocator plus the bounded native reference-slot metadata; it is not process RSS. Lua-created state can remain
   changed after an error; applications requiring atomicity must stage native
@@ -142,3 +147,25 @@ calls. Every call protects the Lua frame, marshals one integer argument and one
 result, runs a 16-iteration arithmetic loop, and contributes to a verified
 checksum. The reported duration is this specific single-threaded callback
 workload, including C API overhead, not a game-frame or general Lua speed claim.
+
+### Stabilization measurements (current Arch checkout, single logical CPU)
+
+The pre-fix close regression reproduced a trusted Lua userdata finalizer
+reentering the VM during destruction. The close state now rejects it; the test
+also checks that no nested native task executes and callback capture fails.
+Additional regressions reject oversized reference capacities and impossible
+result stack sizes, and verify that 10,000 calls of a warmed empty pinned
+function leave both tracked allocation and peak unchanged.
+
+With the same optimized compiler flags and benchmark workload, three runs on
+one logical CPU gave the following medians before and after dispatcher reuse:
+
+| Policy | Before / 100k | After / 100k | Tracked peak before → after |
+|---|---:|---:|---:|
+| Restricted | 24.360 ms | 20.867 ms | 5,306,682 → 26,970 bytes |
+| Trusted JIT | 11.508 ms | 8.690 ms | 5,318,766 → 38,718 bytes |
+
+These are measured callback-boundary results, not process RSS or FPS. The
+wrapper and regression executable also passed AddressSanitizer and
+UndefinedBehaviorSanitizer with leak detection; the system-provided LuaJIT
+library itself was not rebuilt with sanitizers.

@@ -236,8 +236,8 @@ static Mesh *get_model(Renderer &r, const char *root, const char *name) {
     char path[4096];
     path_join(path, sizeof(path), root, "meshes", name, ".rtm");
     model.mesh = new Mesh{};
-    init_mesh(*model.mesh);
     try {
+        init_mesh(*model.mesh);
         mesh_file(*model.mesh, path);
         push(r.models, model);
     } catch (...) {

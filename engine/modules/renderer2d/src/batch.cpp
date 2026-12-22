@@ -63,11 +63,12 @@ bool batch2d_draw(Batch2D *b, uint32_t tex, const void *vertices, size_t count, 
     glBindTexture(GL_TEXTURE_2D, tex);
     glBindVertexArray(b->vao);
     glBindBuffer(GL_ARRAY_BUFFER, b->vbo);
-    buffer_upload(GL_ARRAY_BUFFER, vertices, count * sizeof(Vertex2D), &b->capacity, BufferUsage::stream);
-    if (count)
+    const bool uploaded = buffer_upload(GL_ARRAY_BUFFER, vertices, count * sizeof(Vertex2D), &b->capacity,
+                                        BufferUsage::stream, e);
+    if (uploaded && count)
         glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(count));
     glDisable(GL_BLEND);
     glDisable(GL_SCISSOR_TEST);
-    return gl_ok(e, "2D batch");
+    return uploaded && gl_ok(e, "2D batch");
 }
 } // namespace veingine

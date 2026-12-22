@@ -1,5 +1,6 @@
 #include "veingine/script.hpp"
 #include <stdio.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -61,6 +62,27 @@ static ScriptStatus load(ScriptVm *vm, const char *source, char *error, size_t c
     return script_load(vm, "test", source, strlen(source), error, capacity);
 }
 
+struct ClosingProbe {
+    ScriptVm *vm;
+    ScriptStatus reentry_status;
+    ScriptStatus capture_status;
+    int finalizers;
+    int nested_calls;
+};
+
+static void nested_task(lua_State *, void *user) {
+    ++static_cast<ClosingProbe *>(user)->nested_calls;
+}
+
+static int closing_finalizer(lua_State *state) {
+    auto *probe = static_cast<ClosingProbe *>(script_native_context(state));
+    ++probe->finalizers;
+    probe->reentry_status = script_protect(probe->vm, nested_task, probe, nullptr, 0);
+    ScriptRef captured{};
+    probe->capture_status = script_capture_ref(state, 1, &captured);
+    return 0;
+}
+
 static void trusted_test() {
     char error[512]{};
     check(!script_create({1024 * 1024, 4096, 20000, 1, SCRIPT_TRUSTED}, error, sizeof(error)),
@@ -107,7 +129,15 @@ static void trusted_test() {
           "trusted VM reusable after errors", error);
     check(script_release_ref(vm, ref, error, sizeof(error)) == SCRIPT_OK, "trusted callback release", error);
     check(script_memory_peak(vm) <= 8 * 1024 * 1024, "tracked allocation cap");
+    ClosingProbe probe{vm, SCRIPT_OK, SCRIPT_OK, 0, 0};
+    check(script_register(vm, "native", "closing", closing_finalizer, &probe, error, sizeof(error)) == SCRIPT_OK,
+          "register close finalizer", error);
+    check(load(vm,
+          "closing_object=newproxy(true); getmetatable(closing_object).__gc=function() native.closing(function() end) end",
+          error, sizeof(error)) == SCRIPT_OK, "trusted close finalizer", error);
     script_destroy(vm);
+    check(probe.finalizers == 1 && probe.nested_calls == 0 && probe.reentry_status == SCRIPT_INVALID
+          && probe.capture_status == SCRIPT_INVALID, "finalizers cannot reenter closing VM");
 }
 
 struct BenchData {
@@ -168,6 +198,27 @@ static void run_benchmark(ScriptPolicy policy) {
     script_destroy(vm);
 }
 
+static void allocation_stability_test() {
+    char error[512]{};
+    auto *vm = script_create({1024 * 1024, 4096, 20000, 1}, error, sizeof(error));
+    check(vm, "allocation-stability VM", error);
+    check(load(vm, "function f() end", error, sizeof(error)) == SCRIPT_OK, "allocation-stability source", error);
+    ScriptRef ref{};
+    check(script_ref_global(vm, "f", &ref, error, sizeof(error)) == SCRIPT_OK,
+          "allocation-stability callback", error);
+    for (int i = 0; i < 128; ++i)
+        check(script_call_ref(vm, ref, nullptr, 0, nullptr, nullptr, error, sizeof(error)) == SCRIPT_OK,
+              "allocation-stability warmup", error);
+    const size_t peak = script_memory_peak(vm);
+    const size_t used = script_memory_used(vm);
+    for (int i = 0; i < 10000; ++i)
+        check(script_call_ref(vm, ref, nullptr, 0, nullptr, nullptr, error, sizeof(error)) == SCRIPT_OK,
+              "allocation-stability repeated", error);
+    check(script_memory_peak(vm) == peak && script_memory_used(vm) == used,
+          "empty pinned callbacks allocate no tracked bytes after warmup");
+    script_destroy(vm);
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--benchmark")) {
         run_benchmark(SCRIPT_RESTRICTED);
@@ -179,6 +230,8 @@ int main(int argc, char **argv) {
     const ScriptLimits limits{1024 * 1024, 4096, 20000, 3};
     check(!script_create({1, 0, 0}, error, sizeof(error)), "invalid limits rejected");
     check(!script_create({1, 1, 1}, error, sizeof(error)), "initial memory limit enforced");
+    check(!script_create({4096, 4096, 20000, UINT32_MAX}, error, sizeof(error)),
+          "oversized reference capacity rejected");
     for (size_t cap = 4096; cap <= 65536; cap *= 2) {
         auto *small = script_create({cap, 4096, 20000}, error, sizeof(error));
         if (small) {
@@ -233,6 +286,8 @@ int main(int argc, char **argv) {
     check(script_call(vm, "step", invalid_arguments, 0, nullptr, &sample, error, sizeof(error)) ==
               SCRIPT_RUNTIME,
           "argument stack error", error);
+    check(script_call(vm, "step", push_arguments, INT_MAX, nullptr, &sample, error, sizeof(error)) ==
+          SCRIPT_RUNTIME, "unrepresentable result stack rejected", error);
     check(script_call(vm, "missing", nullptr, 0, nullptr, nullptr, error, sizeof(error)) == SCRIPT_RUNTIME,
           "missing global", error);
     check(script_call(vm, "failure", nullptr, 0, nullptr, nullptr, error, sizeof(error)) == SCRIPT_RUNTIME &&
@@ -341,5 +396,6 @@ int main(int argc, char **argv) {
           "destroyed VM handle denied", error);
     script_destroy(recreated);
     trusted_test();
+    allocation_stability_test();
     puts("Veingine LuaJIT scripting passed");
 }

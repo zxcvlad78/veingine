@@ -6,6 +6,7 @@
 #include <GL/glew.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 using namespace veingine;
 #define CHECK(x)                                                                                             \
     do {                                                                                                     \
@@ -155,6 +156,23 @@ void main(){fragment=texture(atlas,uv)*tint;})";
     CHECK(pixel[0] >= 126 && pixel[0] <= 129 && pixel[2] >= 126 && pixel[2] <= 129);
     CHECK(batch2d_draw(&batch, texture.id, quad, 6, 64, 64, {0, 0, 64, 64}, &err));
     CHECK(batch.capacity >= sizeof(quad));
+    unsigned char expanded_pixels[64 * 64 * 4], instance_pixels[64 * 64 * 4];
+    glClear(GL_COLOR_BUFFER_BIT);
+    CHECK(batch2d_draw(&batch, texture.id, quad, 6, 64, 64, {0, 0, 64, 64}, &err));
+    CHECK(read_rgba({0, 0, 64, 64}, expanded_pixels, sizeof(expanded_pixels), &err));
+    SpriteInstanceBatch sprite_batch{};
+    CHECK(sprite_instance_batch_create(&sprite_batch, &err));
+    SpriteInstance instance{};
+    const Sprite sprite{{0, 0}, {64, 64}, {0, 0}, 0, {0, 0}, {1, 1}, {1, 1, 1, .5f}};
+    CHECK(sprite_instance_emit(sprite, nullptr, &instance));
+    glClear(GL_COLOR_BUFFER_BIT);
+    CHECK(sprite_instance_batch_draw(&sprite_batch, texture.id, &instance, 1, 64, 64, {0, 0, 64, 64},
+                                     BlendMode::alpha, &err));
+    CHECK(read_rgba({0, 0, 64, 64}, instance_pixels, sizeof(instance_pixels), &err));
+    CHECK(!memcmp(expanded_pixels, instance_pixels, sizeof(expanded_pixels)));
+    CHECK(!sprite_instance_batch_draw(&sprite_batch, texture.id, nullptr, 1, 64, 64, {0, 0, 64, 64},
+                                      BlendMode::alpha, &err));
+    sprite_instance_batch_destroy(&sprite_batch);
     const Viewport clip{16, 16, 32, 32}, invalid_clip{0, 0, -1, 0};
     glClear(GL_COLOR_BUFFER_BIT);
     CHECK(!batch2d_draw(&batch, texture.id, quad, 6, 64, 64, {0, 0, 64, 64}, &err, BlendMode::opaque,

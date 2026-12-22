@@ -48,3 +48,17 @@ The RTS client uses the engine platform, 2D HUD batch, 3D mesh, shadow targets, 
 ```
 
 The sample uses a native perspective camera, indexed textured meshes, a directional material and GPU instancing. It renders to an actual framebuffer and validates non-clear pixels. Timing is submit + GPU completion, **not application FPS**. See repository PROGRESS.md for measured workloads.
+
+See [validation and scope limits](docs/validation.md) for reproducible independent
+builds, sanitizer procedures and measured workloads.
+
+### 2D sample
+
+```sh
+/tmp/veingine-build/modules/renderer2d/veingine_scene2d --sprites 10000 --frames 120 --size 512
+/tmp/veingine-build/modules/renderer2d/veingine_scene2d --instanced --sprites 10000 --frames 120 --size 512
+```
+
+The compact instance path uses 56 bytes per sprite (vs 192 expanded vertex bytes);
+one draw for an atlas batch. The general expanded batch remains available for
+arbitrary vertices/clipping and custom shaders.

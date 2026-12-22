@@ -71,16 +71,19 @@ static bool mesh_upload_impl(Mesh3D *m, const void *vertices, size_t count, unsi
     m->frames = frames;
     m->textured = textured;
     m->index_count = static_cast<int>(index_count);
-    buffer_upload(GL_ARRAY_BUFFER, vertices, count * frames * stride, &m->capacity, usage);
-    if (index_count) {
+    bool uploaded = buffer_upload(GL_ARRAY_BUFFER, vertices, count * frames * stride, &m->capacity, usage, e);
+    if (uploaded && index_count) {
         if (!m->indices)
             glGenBuffers(1, &m->indices);
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m->indices);
-        buffer_upload(GL_ELEMENT_ARRAY_BUFFER, indices, index_count * sizeof(uint32_t), &m->index_capacity,
-                      usage);
+        uploaded = buffer_upload(GL_ELEMENT_ARRAY_BUFFER, indices, index_count * sizeof(uint32_t),
+                                 &m->index_capacity, usage, e);
     }
-    if (!gl_ok(e, "mesh upload"))
+    if (!uploaded) {
+        m->vertex_count = m->index_count = 0;
+        m->layout_valid = false;
         return false;
+    }
     return mesh_select_frames(m, 0, 0, e);
 }
 bool mesh_upload(Mesh3D *m, const void *vertices, size_t count, unsigned frames, const uint32_t *indices,
@@ -97,6 +100,8 @@ static GLenum primitive_mode(Primitive primitive) {
                                             : GL_TRIANGLES;
 }
 void mesh_draw(const Mesh3D &m, Primitive primitive) {
+    if (!m.vao || !m.vertex_count || !m.layout_valid)
+        return;
     GLenum mode = primitive_mode(primitive);
     glBindVertexArray(m.vao);
     if (m.index_count)
@@ -128,8 +133,8 @@ bool mesh_upload_instances(Mesh3D *m, const Instance3D *instances, size_t count,
     } else {
         glBindBuffer(GL_ARRAY_BUFFER, m->instances);
     }
-    buffer_upload(GL_ARRAY_BUFFER, instances, count * sizeof(Instance3D), &m->instance_capacity, usage);
-    if (!gl_ok(e, "instance upload")) {
+    if (!buffer_upload(GL_ARRAY_BUFFER, instances, count * sizeof(Instance3D), &m->instance_capacity, usage,
+                       e)) {
         m->instance_count = 0;
         return false;
     }
@@ -137,7 +142,7 @@ bool mesh_upload_instances(Mesh3D *m, const Instance3D *instances, size_t count,
     return true;
 }
 void mesh_draw_instances(const Mesh3D &m, Primitive primitive) {
-    if (!m.instance_count)
+    if (!m.vao || !m.vertex_count || !m.layout_valid || !m.instance_count)
         return;
     glBindVertexArray(m.vao);
     if (m.index_count)

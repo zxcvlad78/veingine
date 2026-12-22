@@ -33,6 +33,11 @@ bool shader_link_source(const char *vertex, const char *fragment, uint32_t *out,
         return false;
     }
     GLuint p = glCreateProgram();
+    if (!p) {
+        glDeleteShader(vs);
+        glDeleteShader(fs);
+        return error(e, "glCreateProgram failed");
+    }
     glAttachShader(p, vs);
     glAttachShader(p, fs);
     glLinkProgram(p);
@@ -119,20 +124,51 @@ static void texture_parameters(TextureFilter f, GLint wrap) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
 }
+// The public API takes CPU memory, not a PBO offset. Force tightly packed rows
+// even when a client has customized GL pixel-store state, then restore it.
+struct PixelTransfer {
+    GLint alignment{}, row_length{}, skip_rows{}, skip_pixels{}, buffer{};
+};
+static PixelTransfer pixel_begin(bool pack) {
+    const GLenum alignment = pack ? GL_PACK_ALIGNMENT : GL_UNPACK_ALIGNMENT,
+                 row = pack ? GL_PACK_ROW_LENGTH : GL_UNPACK_ROW_LENGTH,
+                 skip_rows = pack ? GL_PACK_SKIP_ROWS : GL_UNPACK_SKIP_ROWS,
+                 skip_pixels = pack ? GL_PACK_SKIP_PIXELS : GL_UNPACK_SKIP_PIXELS,
+                 binding = pack ? GL_PIXEL_PACK_BUFFER_BINDING : GL_PIXEL_UNPACK_BUFFER_BINDING,
+                 target = pack ? GL_PIXEL_PACK_BUFFER : GL_PIXEL_UNPACK_BUFFER;
+    PixelTransfer old{};
+    glGetIntegerv(alignment, &old.alignment);
+    glGetIntegerv(row, &old.row_length);
+    glGetIntegerv(skip_rows, &old.skip_rows);
+    glGetIntegerv(skip_pixels, &old.skip_pixels);
+    glGetIntegerv(binding, &old.buffer);
+    glBindBuffer(target, 0);
+    glPixelStorei(alignment, 1);
+    glPixelStorei(row, 0);
+    glPixelStorei(skip_rows, 0);
+    glPixelStorei(skip_pixels, 0);
+    return old;
+}
+static void pixel_end(bool pack, const PixelTransfer &old) {
+    glPixelStorei(pack ? GL_PACK_ALIGNMENT : GL_UNPACK_ALIGNMENT, old.alignment);
+    glPixelStorei(pack ? GL_PACK_ROW_LENGTH : GL_UNPACK_ROW_LENGTH, old.row_length);
+    glPixelStorei(pack ? GL_PACK_SKIP_ROWS : GL_UNPACK_SKIP_ROWS, old.skip_rows);
+    glPixelStorei(pack ? GL_PACK_SKIP_PIXELS : GL_UNPACK_SKIP_PIXELS, old.skip_pixels);
+    glBindBuffer(pack ? GL_PIXEL_PACK_BUFFER : GL_PIXEL_UNPACK_BUFFER, old.buffer);
+}
 bool texture_create(Texture *t, int w, int h, TextureFormat format, TextureFilter f, const void *bytes,
                     RenderError *e) {
-    if (!t || t->id || !dimensions(w, h, e))
+    if (!t || t->id || (format != TextureFormat::mask8 && format != TextureFormat::rgba8) ||
+        (f != TextureFilter::nearest && f != TextureFilter::linear) || !dimensions(w, h, e))
         return error(e, "invalid texture handle/size");
     GLuint id = 0;
     glGenTextures(1, &id);
     glBindTexture(GL_TEXTURE_2D, id);
-    GLint old = 0;
-    glGetIntegerv(GL_UNPACK_ALIGNMENT, &old);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    const auto old = pixel_begin(false);
     const GLenum colors = format == TextureFormat::mask8 ? GL_RED : GL_RGBA;
     glTexImage2D(GL_TEXTURE_2D, 0, format == TextureFormat::mask8 ? GL_R8 : GL_RGBA8, w, h, 0, colors,
                  GL_UNSIGNED_BYTE, bytes);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, old);
+    pixel_end(false, old);
     texture_parameters(f, GL_CLAMP_TO_EDGE);
     if (!gl_ok(e, "texture upload")) {
         glDeleteTextures(1, &id);
@@ -149,7 +185,8 @@ void texture_destroy(Texture *t) {
     }
 }
 bool target_create(RenderTarget *out, int w, int h, bool color, bool depth, TextureFilter f, RenderError *e) {
-    if (!out || out->framebuffer || (!color && !depth) || !dimensions(w, h, e))
+    if (!out || out->framebuffer || (!color && !depth) ||
+        (f != TextureFilter::nearest && f != TextureFilter::linear) || !dimensions(w, h, e))
         return error(e, "invalid target");
     RenderTarget t{};
     t.width = w;
@@ -172,7 +209,9 @@ bool target_create(RenderTarget *out, int w, int h, bool color, bool depth, Text
     if (depth) {
         glGenTextures(1, &t.depth);
         glBindTexture(GL_TEXTURE_2D, t.depth);
+        const auto old = pixel_begin(false);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, w, h, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+        pixel_end(false, old);
         texture_parameters(TextureFilter::nearest, GL_CLAMP_TO_BORDER);
         const float border[] = {1, 1, 1, 1};
         glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, border);
@@ -208,7 +247,9 @@ bool read_rgba(Viewport v, void *pixels, size_t capacity, RenderError *e) {
         static_cast<size_t>(v.width) > SIZE_MAX / static_cast<size_t>(v.height) / 4 ||
         capacity < static_cast<size_t>(v.width) * v.height * 4)
         return error(e, "invalid readback");
+    const auto old = pixel_begin(true);
     glReadPixels(v.x, v.y, v.width, v.height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    pixel_end(true, old);
     return gl_ok(e, "readback");
 }
 const char *render_device_name() { return reinterpret_cast<const char *>(glGetString(GL_RENDERER)); }

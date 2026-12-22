@@ -29,9 +29,19 @@ int main() {
     const auto projected = camera2d_project(camera, {10, 9});
     const auto unprojected = camera2d_unproject(camera, projected);
     CHECK(near(unprojected.x, 10) && near(unprojected.y, 9));
+    Vertex2D expanded[6]{};
+    SpriteInstance instance{};
+    CHECK(sprite_emit(s, &camera, expanded));
+    CHECK(sprite_instance_emit(s, &camera, &instance));
+    CHECK(near(instance.origin.x, expanded[0].position[0]) &&
+          near(instance.origin.y, expanded[0].position[1]));
+    CHECK(near(instance.origin.x + instance.axis_x.x + instance.axis_y.x, expanded[2].position[0]));
+    CHECK(near(instance.origin.y + instance.axis_x.y + instance.axis_y.y, expanded[2].position[1]));
+    CHECK(near(instance.uv_min.x, s.uv_min.x) && near(instance.uv_max.y, s.uv_max.y));
     sprite_reset(&batch);
     s.rotation = NAN;
     CHECK(!sprite_push(&batch, s, &camera) && batch.count == 0);
+    CHECK(!sprite_instance_emit(s, &camera, &instance));
     s.rotation = 0;
     constexpr size_t sprites = 10000;
     auto *storage = static_cast<Vertex2D *>(malloc(sprites * 6 * sizeof(Vertex2D)));

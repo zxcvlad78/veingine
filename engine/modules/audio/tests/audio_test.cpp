@@ -1,9 +1,11 @@
 #include "veingine/audio.hpp"
 
 #include <SDL3/SDL.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 using namespace veingine;
@@ -15,6 +17,32 @@ using namespace veingine;
             abort();                                                                                         \
         }                                                                                                    \
     } while (false)
+
+// Observe SDL-side peak allocation size without changing engine allocators.
+// Hooks are installed before any SDL operation, and remain thread-safe when the
+// later dummy audio tests start their callback thread.
+static SDL_AtomicInt largest_sdl_allocation{};
+static void record_allocation(size_t bytes) {
+    const int size = bytes > INT_MAX ? INT_MAX : static_cast<int>(bytes);
+    int old = SDL_GetAtomicInt(&largest_sdl_allocation);
+    while (old < size && !SDL_CompareAndSwapAtomicInt(&largest_sdl_allocation, old, size))
+        old = SDL_GetAtomicInt(&largest_sdl_allocation);
+}
+static void *SDLCALL tracked_malloc(size_t size) {
+    record_allocation(size);
+    return malloc(size);
+}
+static void *SDLCALL tracked_calloc(size_t count, size_t size) {
+    if (size && count > SIZE_MAX / size)
+        return nullptr;
+    record_allocation(count * size);
+    return calloc(count, size);
+}
+static void *SDLCALL tracked_realloc(void *ptr, size_t size) {
+    record_allocation(size);
+    return realloc(ptr, size);
+}
+static void SDLCALL tracked_free(void *ptr) { free(ptr); }
 
 static bool near(float a, float b) { return fabsf(a - b) < 0.0001f; }
 
@@ -46,6 +74,133 @@ static void wav_test(AudioMixer *mixer) {
     stereo_is(out, expected, 4, 1, 1);
     CHECK(audio_unload(mixer, clip));
     CHECK(!audio_load_wav(mixer, path).generation);
+}
+
+static void put16(uint8_t *p, uint16_t n) {
+    p[0] = static_cast<uint8_t>(n);
+    p[1] = static_cast<uint8_t>(n >> 8);
+}
+static void put32(uint8_t *p, uint32_t n) {
+    put16(p, static_cast<uint16_t>(n));
+    put16(p + 2, static_cast<uint16_t>(n >> 16));
+}
+static AudioClipId load_wav_fixture(AudioMixer *mixer, const uint8_t *bytes, size_t count) {
+    char path[] = "/tmp/veingine-wav-XXXXXX";
+    const int fd = mkstemp(path);
+    CHECK(fd >= 0);
+    CHECK(write(fd, bytes, count) == static_cast<ssize_t>(count));
+    CHECK(close(fd) == 0);
+    const AudioClipId result = audio_load_wav(mixer, path);
+    CHECK(unlink(path) == 0);
+    return result;
+}
+static size_t wave_fixture(uint8_t *out, uint16_t encoding, uint16_t channels, uint16_t bits,
+                           const uint8_t *pcm, uint32_t length) {
+    // Include a padded unknown chunk and a data-before-format arrangement.
+    memcpy(out, "RIFF", 4);
+    memcpy(out + 8, "WAVEJUNK", 8);
+    put32(out + 16, 1);
+    out[20] = 0xfe;
+    out[21] = 0;
+    memcpy(out + 22, "data", 4);
+    put32(out + 26, length);
+    memcpy(out + 30, pcm, length);
+    size_t off = 30 + length;
+    if (length & 1u)
+        out[off++] = 0;
+    memcpy(out + off, "fmt ", 4);
+    const uint32_t format_size = encoding == 0xfffe ? 40 : 16;
+    put32(out + off + 4, format_size);
+    uint8_t *fmt = out + off + 8;
+    memset(fmt, 0, format_size);
+    put16(fmt, encoding);
+    put16(fmt + 2, channels);
+    put32(fmt + 4, 48000);
+    put32(fmt + 8, 48000 * channels * (bits / 8));
+    put16(fmt + 12, channels * (bits / 8));
+    put16(fmt + 14, bits);
+    if (encoding == 0xfffe) {
+        put16(fmt + 16, 22);
+        put16(fmt + 18, bits);
+        const uint8_t subtype[]{1, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71};
+        memcpy(fmt + 24, subtype, sizeof(subtype));
+    }
+    off += 8 + format_size;
+    put32(out + 4, static_cast<uint32_t>(off - 8));
+    return off;
+}
+static void wav_validation_test() {
+    AudioMixer *mixer = audio_create({48000, 1, 1, 8, 16});
+    CHECK(mixer);
+    uint8_t wav[128]{};
+    float out[8];
+    const uint8_t pcm8[]{0, 128, 255};
+    size_t size = wave_fixture(wav, 1, 1, 8, pcm8, sizeof(pcm8));
+    auto id = load_wav_fixture(mixer, wav, size);
+    CHECK(id.generation);
+    CHECK(audio_play(mixer, id, {1, 0, false}).generation);
+    CHECK(audio_mix(mixer, out, 3));
+    const float expected8[]{-1, 0, 127.0f / 128};
+    stereo_is(out, expected8, 3, 1, 1);
+    CHECK(audio_unload(mixer, id));
+    const uint8_t pcm24[]{0, 0, 0x80, 0, 0, 0x40};
+    size = wave_fixture(wav, 0xfffe, 2, 24, pcm24, sizeof(pcm24));
+    id = load_wav_fixture(mixer, wav, size);
+    CHECK(id.generation);
+    CHECK(audio_play(mixer, id, {1, 0, false}).generation);
+    CHECK(audio_mix(mixer, out, 1));
+    CHECK(near(out[0], -1) && near(out[1], 0.5f));
+    CHECK(audio_unload(mixer, id));
+    wav[size - 1] ^= 1; // corrupt subtype GUID
+    CHECK(!load_wav_fixture(mixer, wav, size).generation);
+    const uint8_t fp[]{0, 0, 0x80, 0xbf, 0, 0, 0x00, 0x3f}; // -1, 0.5
+    size = wave_fixture(wav, 3, 1, 32, fp, sizeof(fp));
+    id = load_wav_fixture(mixer, wav, size);
+    CHECK(id.generation);
+    CHECK(audio_play(mixer, id, {1, 0, false}).generation);
+    CHECK(audio_mix(mixer, out, 2));
+    const float expected32[]{-1, 0.5f};
+    stereo_is(out, expected32, 2, 1, 1);
+    CHECK(audio_unload(mixer, id));
+    wav[33] = 0x7f; // first sample becomes 0x7f800000 (+infinity)
+    CHECK(!load_wav_fixture(mixer, wav, size).generation);
+    const uint8_t full[]{0, 128, 255, 1, 2}; // 5 float frames would exceed 16-byte budget
+    size = wave_fixture(wav, 1, 1, 8, full, sizeof(full));
+    CHECK(!load_wav_fixture(mixer, wav, size).generation);
+    size = wave_fixture(wav, 1, 1, 8, pcm8, sizeof(pcm8));
+    CHECK(!load_wav_fixture(mixer, wav, size - 1).generation); // RIFF extent exceeds file
+    put32(wav + 26, UINT32_MAX);                               // invalid data extent, overflow-resistant
+    CHECK(!load_wav_fixture(mixer, wav, size).generation);
+    size = wave_fixture(wav, 1, 2, 16, pcm8, sizeof(pcm8)); // incomplete frame
+    CHECK(!load_wav_fixture(mixer, wav, size).generation);
+    size = wave_fixture(wav, 1, 1, 8, pcm8, sizeof(pcm8));
+    memcpy(wav + size, "data", 4);
+    put32(wav + size + 4, 0); // duplicate data chunk
+    put32(wav + 4, static_cast<uint32_t>(size));
+    CHECK(!load_wav_fixture(mixer, wav, size + 8).generation);
+    size = wave_fixture(wav, 1, 1, 8, pcm8, sizeof(pcm8));
+    id = load_wav_fixture(mixer, wav, size); // rejection never consumes slot/budget
+    CHECK(id.generation && audio_unload(mixer, id));
+    // Oversized sparse WAV. The previous SDL_LoadWAV implementation made
+    // a file-sized decoder allocation before checking the 16-byte budget.
+    constexpr uint32_t payload = 1024 * 1024;
+    uint8_t header[]{'R', 'I', 'F', 'F', 36, 0, 16,  0,   'W', 'A',  'V',  'E', 'f', 'm', 't',
+                     ' ', 16,  0,   0,   0,  1, 0,   1,   0,   0x80, 0xbb, 0,   0,   0,   0x77,
+                     1,   0,   2,   0,   16, 0, 'd', 'a', 't', 'a',  0,    0,   16,  0};
+    put32(header + 4, payload + 36);
+    put32(header + 40, payload);
+    char path[] = "/tmp/veingine-wav-budget-XXXXXX";
+    const int fd = mkstemp(path);
+    CHECK(fd >= 0);
+    CHECK(write(fd, header, sizeof(header)) == static_cast<ssize_t>(sizeof(header)));
+    CHECK(ftruncate(fd, payload + sizeof(header)) == 0 && close(fd) == 0);
+    SDL_SetAtomicInt(&largest_sdl_allocation, 0);
+    CHECK(!audio_load_wav(mixer, path).generation);
+    const int largest = SDL_GetAtomicInt(&largest_sdl_allocation);
+    CHECK(largest >= 0 && static_cast<uint32_t>(largest) < payload);
+    CHECK(unlink(path) == 0);
+    printf("WAV budget: 16-byte PCM budget, 1 MiB source rejected, peak SDL allocation=%d bytes\n", largest);
+    audio_destroy(mixer);
 }
 
 static void spatial_bus_test() {
@@ -165,6 +320,8 @@ static void resample_limit_test() {
 }
 
 int main() {
+    CHECK(SDL_SetMemoryFunctions(tracked_malloc, tracked_calloc, tracked_realloc, tracked_free));
+    wav_validation_test();
     spatial_bus_test();
     resample_limit_test();
     CHECK(!audio_create({0, 1, 1, 1, 1}));

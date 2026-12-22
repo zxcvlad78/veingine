@@ -5,6 +5,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <fcntl.h>
 
 using namespace veingine;
 
@@ -356,7 +357,37 @@ static void udp_injected_fault_test() {
     net_close(&rx);
 }
 
+static void attach_validation_test() {
+    NetAddress local{};
+    NetSocket udp{};
+    CHECK(net_address(&local, "127.0.0.1", 0).status == net_ok);
+    CHECK(net_udp_open(&udp, &local).status == net_ok);
+    NetPeer peer{};
+    const int udp_fd = udp.fd;
+    CHECK(net_peer_attach(&peer, &udp, {8, 24}).status == net_invalid);
+    CHECK(udp.fd == udp_fd && peer.socket.fd < 0 && !peer.rx && !peer.tx);
+    net_close(&udp);
+    NetSocket listener = listener_at(&local), c{}, s{};
+    const int listener_fd = listener.fd;
+    CHECK(net_peer_attach(&peer, &listener, {8, 24}).status == net_invalid);
+    CHECK(listener.fd == listener_fd && peer.socket.fd < 0);
+    pair_at(listener, &local, &c, &s);
+    const int flags = fcntl(c.fd, F_GETFL);
+    CHECK(flags >= 0);
+    CHECK(fcntl(c.fd, F_SETFL, flags & ~O_NONBLOCK) == 0);
+    const int tcp_fd = c.fd;
+    CHECK(net_peer_attach(&peer, &c, {8, 24}).status == net_invalid);
+    CHECK(c.fd == tcp_fd && peer.socket.fd < 0);
+    CHECK(fcntl(c.fd, F_SETFL, flags) == 0);
+    CHECK(net_peer_attach(&peer, &c, {8, 24}).status == net_ok);
+    CHECK(c.fd < 0 && peer.socket.fd == tcp_fd);
+    net_peer_close(&peer);
+    net_close(&s);
+    net_close(&listener);
+}
+
 int main() {
+    attach_validation_test();
     udp_test();
     peers_test();
     fragmentation_test();
