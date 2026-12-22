@@ -2,9 +2,20 @@
 -- ORM factors multiply authored maps. Team colour is provided by affiliation.
 visual_config {
     materials = {
-        {id="ground", albedo="textures/vein_ground_albedo.tex", orm="textures/vein_ground_orm.tex",
-         normal="textures/vein_ground_normal.tex", emissive_map="", team_mask="",
-         metallic=1, roughness=1, ao=1, normal_scale=.6, team_strength=0, emissive={0,0,0}},
+        {id="ground", albedo="",orm="",normal="",emissive_map="",team_mask="",
+         metallic=1,roughness=1,ao=1,normal_scale=.7,team_strength=0,emissive={0,0,0},
+         layers={
+           albedo="textures/vein_terrain_albedo.texarray",orm="textures/vein_terrain_orm.texarray",normal="textures/vein_terrain_normal.texarray",
+           world_uv=true,fallback_layer=2,relief_width=.3,relief_strength=.65,
+           noise_frequency=.11,noise_strength=.45,macro_frequency=.043,macro_strength=.23,
+           -- Array order authored by terrain material export: ash, soil, moss, stone.
+           rules={
+             {height_min=-10,height_max=-.4,height_width=1.6,slope_min=0,slope_max=.22,slope_width=.10,uv_scale=.25,weight=1},
+             {height_min=-2,height_max=2.1,height_width=1.5,slope_min=0,slope_max=.32,slope_width=.12,uv_scale=.25,weight=.8},
+             {height_min=.15,height_max=4.8,height_width=1.5,slope_min=0,slope_max=.13,slope_width=.12,uv_scale=.25,weight=1},
+             {height_min=.9,height_max=14,height_width=1.9,slope_min=.08,slope_max=1,slope_width=.15,uv_scale=.25,weight=1}
+           }
+         }},
         {id="surface", albedo="textures/vein_surface_albedo.tex", orm="textures/vein_surface_orm.tex",
          normal="textures/vein_surface_normal.tex", emissive_map="", team_mask="textures/vein_surface_team.tex",
          metallic=1, roughness=1, ao=1, normal_scale=.75, team_strength=.85, emissive={0,0,0}}
@@ -15,11 +26,49 @@ visual_config {
         {mesh="models/ore_pile.mesh", material="surface"},
         {mesh="models/roadwarden.mesh", material="surface"},
         {mesh="models/ruin.mesh", material="surface"},
-        {mesh="models/salvager.mesh", material="surface"}
+        {mesh="models/salvager.mesh", material="surface"},
+        {mesh="models/stone_cluster.mesh", material="surface"},
+        {mesh="models/broken_timber.mesh", material="surface"},
+        {mesh="models/dry_tuft.mesh", material="surface"}
     },
     deposit_models = {
         {resource="iron", mesh="models/ore_pile.mesh"},
         {resource="timber", mesh="models/deadwood.mesh"}
+    },
+    -- Low, non-blocking decoration authored beside paths and away from the
+    -- main foundations; actual collision/nav obstacles remain in the map.
+    scenery = {
+      {mesh="models/stone_cluster.mesh",x=-28.4,z=4.2,scale=.85,yaw=.4},
+      {mesh="models/stone_cluster.mesh",x=-26.9,z=6.2,scale=.7,yaw=2.4},
+      {mesh="models/broken_timber.mesh",x=-20.8,z=3.7,scale=.9,yaw=1.2},
+      {mesh="models/dry_tuft.mesh",x=-27.4,z=9.0,scale=.8,yaw=.8},
+      {mesh="models/dry_tuft.mesh",x=-28.0,z=9.7,scale=1.05,yaw=2.4},
+      {mesh="models/dry_tuft.mesh",x=-27.7,z=10.4,scale=.55,yaw=1.7},
+      {mesh="models/stone_cluster.mesh",x=-20.3,z=12.8,scale=.7,yaw=-1.3},
+      {mesh="models/broken_timber.mesh",x=-18.2,z=9.7,scale=.85,yaw=1.9},
+      {mesh="models/dry_tuft.mesh",x=-18.9,z=8.6,scale=1.2,yaw=-2.2},
+      {mesh="models/dry_tuft.mesh",x=-17.8,z=8.2,scale=.75,yaw=.9},
+      {mesh="models/stone_cluster.mesh",x=-12.0,z=6.2,scale=1.0,yaw=2.9},
+      {mesh="models/broken_timber.mesh",x=-9.2,z=7.8,scale=.75,yaw=-.8},
+      {mesh="models/dry_tuft.mesh",x=-10.3,z=8.2,scale=.8,yaw=.3},
+      {mesh="models/stone_cluster.mesh",x=-3.3,z=3.8,scale=1.0,yaw=-.5},
+      {mesh="models/dry_tuft.mesh",x=-4.1,z=4.7,scale=.7,yaw=2.2},
+      {mesh="models/broken_timber.mesh",x=-2.6,z=9.5,scale=.8,yaw=-2.1},
+      {mesh="models/stone_cluster.mesh",x=5.8,z=3.9,scale=.9,yaw=1.7},
+      {mesh="models/dry_tuft.mesh",x=7.1,z=4.4,scale=.85,yaw=-.9},
+      {mesh="models/dry_tuft.mesh",x=7.5,z=5.1,scale=.65,yaw=.5},
+      {mesh="models/broken_timber.mesh",x=12.1,z=-4.1,scale=.9,yaw=1.4},
+      {mesh="models/stone_cluster.mesh",x=18.0,z=-6.2,scale=1.0,yaw=-1.7},
+      {mesh="models/dry_tuft.mesh",x=18.8,z=-5.4,scale=.9,yaw=2.4},
+      {mesh="models/dry_tuft.mesh",x=18.8,z=-4.8,scale=.7,yaw=.4},
+      {mesh="models/stone_cluster.mesh",x=27.8,z=-9.8,scale=.8,yaw=-1.4},
+      {mesh="models/broken_timber.mesh",x=29.2,z=-10.1,scale=.7,yaw=.9},
+      {mesh="models/dry_tuft.mesh",x=30.2,z=-12.1,scale=1.1,yaw=-2.6},
+      {mesh="models/dry_tuft.mesh",x=31.3,z=-11.8,scale=.65,yaw=.8},
+      {mesh="models/stone_cluster.mesh",x=-38,z=-12.7,scale=.9,yaw=2.0},
+      {mesh="models/dry_tuft.mesh",x=-34.2,z=-15.3,scale=.75,yaw=2.5},
+      {mesh="models/stone_cluster.mesh",x=-42.1,z=10.2,scale=1.0,yaw=-.2},
+      {mesh="models/broken_timber.mesh",x=-40.4,z=11.2,scale=.9,yaw=-.7}
     },
     terrain_material="ground"
 }

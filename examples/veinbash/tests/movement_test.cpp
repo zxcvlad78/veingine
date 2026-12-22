@@ -204,8 +204,41 @@ static void scale(uint32_t count) {
     for(unsigned side=0;side<2;++side){ v::actors_destroy(runtime[side]);v::world_destroy(&worlds[side]);free(entities[side]); }
     free(spawn); v::content_destroy(&content);
 }
+static void elevated() {
+    constexpr char source[]=
+        "local costs,heights={},{}; for i=1,32 do costs[i]=1 end;"
+        "for z=0,4 do for x=0,8 do heights[#heights+1]=3+math.max(0,x-2)*.25 end end;"
+        "return {version=2,resources={},actors={{id='walker',name='Walker',mesh='walker.mesh',hp=100,speed=2,radius=.35}},"
+        "buildings={{id='hall',name='Hall',mesh='hall.mesh',hp=100,width=1,depth=1}},"
+        "map={columns=8,rows=4,cell_size=1,costs=costs,heights=heights,max_gradient=.5,"
+        "starts={{id='start',building='hall',x=-2.5,z=-.5}}}}";
+    const v::ContentLimits limits{1000,1<<20,4<<20,sizeof(source),100000};
+    char error[512]{};
+    v::Content content{};
+    check(v::content_load(&content,source,sizeof(source)-1,limits,error,sizeof(error)),"elevated content");
+    v::World w{};check(v::world_create(&w,&content,{{16,16,16},1<<20}),"elevated world");
+    auto *actors=v::actors_create(&w,{4,4,1<<20,64});check(actors,"elevated actors");
+    e::EcsEntity owner{},other{},hall{},unit{};
+    check(v::world_add_player(&w,0,&owner)==e::ECS_OK &&
+          v::world_add_player(&w,0,&other)==e::ECS_OK,"elevated players");
+    check(v::world_place_headquarters(&w,other,1.5f,-.5f,&hall)==v::PLACEMENT_BLOCKED &&
+          v::world_place_headquarters(&w,owner,-2.5f,-.5f,&hall)==v::PLACEMENT_OK &&
+          pos(w,hall).y==3,"foundation validation and elevated building");
+    const v::ActorSpawn spawn{owner,0,-1.5f,.5f};
+    check(v::actors_spawn(actors,&spawn,1,&unit)==v::ACTORS_OK &&
+          pos(w,unit).y==3.125f && v::actors_move(actors,owner,&unit,1,2.5f,.5f)==v::ACTORS_OK,
+          "elevated spawn and order");
+    for(unsigned i=0;i<60 && order(w,unit).state!=v::MOVE_ARRIVED;++i) {
+        check(v::actors_tick(actors,.1f),"elevated tick");
+        const auto p=pos(w,unit);
+        check(fabsf(p.y-(3+fmaxf(0,p.x+2)*.25f))<1e-6f,"actor feet on authoritative height");
+    }
+    check(order(w,unit).state==v::MOVE_ARRIVED && same_pos(pos(w,unit),{2.5f,4.125f,.5f}),
+          "elevated destination");
+    v::actors_destroy(actors);v::world_destroy(&w);v::content_destroy(&content);
+}
 int main(int argc,char **argv){
-    if(argc==1){logic();return 0;}
+    if(argc==1){logic();elevated();return 0;}
     check(argc==3 && !strcmp(argv[1],"--scale"),"usage: movement_test [--scale count]");
     char *end{}; unsigned long n=strtoul(argv[2],&end,10); check(*argv[2]&&!*end&&n<=UINT32_MAX,"unit count");
     scale(uint32_t(n));

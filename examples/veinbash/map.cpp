@@ -69,37 +69,207 @@ bool terrain_dimensions(uint32_t columns, uint32_t rows, float cell_size, uint32
         *depth = float(d);
     return true;
 }
+bool terrain_vertex_count(const TerrainDefinition &def, uint32_t *count) {
+    if (!count || !terrain_dimensions(def.columns, def.rows, def.cell_size, nullptr, nullptr, nullptr))
+        return false;
+    const uint64_t vertices = (uint64_t(def.columns) + 1) * (uint64_t(def.rows) + 1);
+    if (vertices > UINT32_MAX)
+        return false;
+    *count = uint32_t(vertices);
+    return true;
+}
+bool terrain_vertex_height(const TerrainDefinition &def, uint32_t x, uint32_t z, float *height) {
+    if (!height || x > def.columns || z > def.rows ||
+        !terrain_dimensions(def.columns, def.rows, def.cell_size, nullptr, nullptr, nullptr))
+        return false;
+    const float h = def.heights ? def.heights[size_t(z) * (size_t(def.columns) + 1) + x] : 0;
+    if (!isfinite(h))
+        return false;
+    *height = h;
+    return true;
+}
+namespace {
+struct Heights {
+    double a, b, c, d; // (0,0), (0,1), (1,1), (1,0)
+};
+Heights corners(const TerrainDefinition &def, uint32_t cell) {
+    if (!def.heights)
+        return {};
+    const uint32_t x = cell % def.columns, z = cell / def.columns;
+    const size_t stride = size_t(def.columns) + 1;
+    const float *p = def.heights + size_t(z) * stride + x;
+    return {p[0], p[stride], p[stride + 1], p[1]};
+}
+bool gradient(Heights h, bool upper, double size, double *dx, double *dz) {
+    *dx = (upper ? h.c - h.b : h.d - h.a) / size;
+    *dz = (upper ? h.b - h.a : h.c - h.d) / size;
+    return isfinite(*dx) && isfinite(*dz);
+}
+bool normal_for(Heights h, bool upper, double size, float normal[3]) {
+    double dx{}, dz{};
+    if (!gradient(h, upper, size, &dx, &dz))
+        return false;
+    const double inv = 1. / sqrt(1. + dx * dx + dz * dz);
+    normal[0] = float(-dx * inv); normal[1] = float(inv); normal[2] = float(-dz * inv);
+    return true;
+}
+TerrainDefinition definition(const TerrainMap *m) {
+    return {m->columns, m->rows, m->cell_size, m->base, m->heights, m->max_gradient};
+}
+bool cell_walkable(const TerrainDefinition &def, uint32_t cell) {
+    if (!def.heights)
+        return true;
+    const Heights h = corners(def, cell);
+    double dx{}, dz{};
+    const double limit = double(def.max_gradient) * def.max_gradient;
+    return gradient(h, true, def.cell_size, &dx, &dz) && dx * dx + dz * dz <= limit &&
+        gradient(h, false, def.cell_size, &dx, &dz) && dx * dx + dz * dz <= limit;
+}
+double interpolate(Heights h, double u, double v) {
+    return v >= u ? h.a + v*(h.b-h.a) + u*(h.c-h.b) : h.a + u*(h.d-h.a) + v*(h.c-h.d);
+}
+bool sample(const TerrainDefinition &def, float x, float z, float *height, float normal[3]) {
+    if (!height || !isfinite(x) || !isfinite(z))
+        return false;
+    const double size = def.cell_size, hw = double(def.columns) * size / 2, hd = double(def.rows) * size / 2;
+    if (double(x) < -hw || double(x) >= hw || double(z) < -hd || double(z) >= hd)
+        return false;
+    if (!def.heights) {
+        *height = 0;
+        if (normal) { normal[0] = normal[2] = 0; normal[1] = 1; }
+        return true;
+    }
+    const double fx = (double(x) + hw) / size, fz = (double(z) + hd) / size;
+    const double col = floor(fx), row = floor(fz);
+    if (col < 0 || row < 0 || col >= def.columns || row >= def.rows)
+        return false;
+    const double u = fx - col, v = fz - row;
+    const bool upper = v >= u;
+    const auto h = corners(def, uint32_t(col) + uint32_t(row) * def.columns);
+    const double y = interpolate(h, u, v);
+    if (!isfinite(y) || fabs(y) > FLT_MAX || (normal && !normal_for(h, upper, size, normal)))
+        return false;
+    *height = float(y);
+    return true;
+}
+}
+bool terrain_triangle_normal(const TerrainDefinition &def, uint32_t cell, bool upper, float normal[3]) {
+    uint32_t count{};
+    return normal && terrain_dimensions(def.columns, def.rows, def.cell_size, &count, nullptr, nullptr) &&
+        cell < count && normal_for(corners(def, cell), upper, def.cell_size, normal);
+}
+bool terrain_cell_walkable(const TerrainDefinition &def, uint32_t cell) {
+    uint32_t count{};
+    return terrain_dimensions(def.columns, def.rows, def.cell_size, &count, nullptr, nullptr) && cell < count &&
+        (!def.heights || (isfinite(def.max_gradient) && def.max_gradient > 0)) && cell_walkable(def, cell);
+}
+bool terrain_sample(const TerrainDefinition &def, float x, float z, float *height, float normal[3]) {
+    return terrain_dimensions(def.columns, def.rows, def.cell_size, nullptr, nullptr, nullptr) &&
+        sample(def, x, z, height, normal);
+}
+bool map_sample(const TerrainMap *map, float x, float z, float *height, float normal[3]) {
+    return map && sample(definition(map), x, z, height, normal);
+}
+bool terrain_foundation_clear(const TerrainDefinition &def, float x, float z, float width, float depth,
+                              float max_height_delta) {
+    CellRect rect{};
+    if (!isfinite(max_height_delta) || max_height_delta < 0 ||
+        !terrain_dimensions(def.columns, def.rows, def.cell_size, nullptr, nullptr, nullptr) ||
+        !rectangle(def.columns, def.rows, def.cell_size, x, z, width, depth, &rect))
+        return false;
+    if (!def.heights)
+        return true;
+    const double size = def.cell_size;
+    const double left = (double(x) - double(width)/2 + double(def.columns)*size/2)/size;
+    const double right = (double(x) + double(width)/2 + double(def.columns)*size/2)/size;
+    const double bottom = (double(z) - double(depth)/2 + double(def.rows)*size/2)/size;
+    const double top = (double(z) + double(depth)/2 + double(def.rows)*size/2)/size;
+    double lo = INFINITY, hi = -INFINITY;
+    for (uint32_t row = rect.z0; row < rect.z1; ++row)
+        for (uint32_t col = rect.x0; col < rect.x1; ++col) {
+            const auto h = corners(def, col + row * def.columns);
+            const double u0 = fmax(0.,left-col), u1 = fmin(1.,right-col);
+            const double v0 = fmax(0.,bottom-row), v1 = fmin(1.,top-row);
+            const double diagonal0 = fmax(u0,v0), diagonal1 = fmin(u1,v1);
+            // Within the clipped rectangle, extrema lie at its corners or
+            // where the cell's triangle diagonal crosses its boundary.
+            const double values[]{interpolate(h,u0,v0),interpolate(h,u0,v1),
+                interpolate(h,u1,v0),interpolate(h,u1,v1),
+                interpolate(h, diagonal0 <= diagonal1 ? diagonal0 : u0,
+                               diagonal0 <= diagonal1 ? diagonal0 : v0),
+                interpolate(h, diagonal0 <= diagonal1 ? diagonal1 : u1,
+                               diagonal0 <= diagonal1 ? diagonal1 : v1)};
+            for (double value : values) {
+                if (!isfinite(value)) return false;
+                lo = fmin(lo,value); hi = fmax(hi,value);
+            }
+            if (hi-lo > max_height_delta)
+                return false;
+        }
+    return true;
+}
+bool map_foundation_clear(const TerrainMap *map, float x, float z, float width, float depth, float delta) {
+    return map && terrain_foundation_clear(definition(map), x, z, width, depth, delta);
+}
 bool terrain_footprint_clear(const TerrainDefinition &def, float x, float z, float width, float depth) {
     CellRect rect{};
-    return def.costs && terrain_dimensions(def.columns, def.rows, def.cell_size, nullptr, nullptr, nullptr) &&
-           rectangle(def.columns, def.rows, def.cell_size, x, z, width, depth, &rect) &&
-           clear(def.costs, nullptr, def.columns, rect);
+    if (!def.costs || !terrain_dimensions(def.columns, def.rows, def.cell_size, nullptr, nullptr, nullptr) ||
+        !rectangle(def.columns, def.rows, def.cell_size, x, z, width, depth, &rect) ||
+        !clear(def.costs, nullptr, def.columns, rect))
+        return false;
+    if (def.heights)
+        for (uint32_t zc = rect.z0; zc < rect.z1; ++zc)
+            for (uint32_t xc = rect.x0; xc < rect.x1; ++xc)
+                if (!terrain_cell_walkable(def, xc + zc * def.columns))
+                    return false;
+    return true;
 }
 TerrainMap *map_create(const TerrainDefinition &def, size_t max_bytes) {
-    uint32_t count{};
+    uint32_t count{}, vertices{};
     if (!def.costs || !terrain_dimensions(def.columns, def.rows, def.cell_size, &count, nullptr, nullptr) ||
         max_bytes < sizeof(TerrainMap) ||
         size_t(count) > (max_bytes - sizeof(TerrainMap)) / (2 * sizeof(uint16_t)))
         return nullptr;
-    auto *map = static_cast<TerrainMap *>(malloc(sizeof(TerrainMap) + size_t(count) * 2 * sizeof(uint16_t)));
+    size_t bytes = sizeof(TerrainMap) + size_t(count) * 2 * sizeof(uint16_t);
+    if (def.heights) {
+        if (!isfinite(def.max_gradient) || def.max_gradient <= 0 ||
+            !terrain_vertex_count(def, &vertices) || size_t(vertices) > (max_bytes - bytes) / sizeof(float))
+            return nullptr;
+        for (uint32_t i = 0; i < vertices; ++i)
+            if (!isfinite(def.heights[i]))
+                return nullptr;
+        bytes += size_t(vertices) * sizeof(float);
+    } else if (def.max_gradient != 0)
+        return nullptr;
+    static_assert(sizeof(TerrainMap) % alignof(float) == 0 && 2 * sizeof(uint16_t) % alignof(float) == 0);
+    auto *map = static_cast<TerrainMap *>(malloc(bytes));
     if (!map)
         return nullptr;
-    *map = {def.columns, def.rows, count, 0, def.cell_size, identity(), 1, nullptr, nullptr};
+    *map = {def.columns, def.rows, count, 0, def.cell_size, identity(), 1, nullptr, nullptr, nullptr,
+            def.max_gradient, vertices};
     if (!map->identity) {
         free(map);
         return nullptr;
     }
     map->base = reinterpret_cast<uint16_t *>(map + 1);
     map->overlay = map->base + count;
+    if (vertices) {
+        map->heights = reinterpret_cast<float *>(map->overlay + count);
+        memcpy(map->heights, def.heights, size_t(vertices) * sizeof(float));
+    }
     memcpy(map->base, def.costs, size_t(count) * sizeof(uint16_t));
     memset(map->overlay, 0, size_t(count) * sizeof(uint16_t));
-    for (uint32_t i = 0; i < count; ++i)
+    for (uint32_t i = 0; i < count; ++i) {
+        if (!cell_walkable(def, i))
+            map->base[i] = 0;
         map->weighted_count += map->base[i] > 1;
+    }
     return map;
 }
 void map_destroy(TerrainMap *map) { free(map); }
 size_t map_allocated_bytes(const TerrainMap *map) {
-    return map ? sizeof(TerrainMap) + size_t(map->count) * 2 * sizeof(uint16_t) : 0;
+    return map ? sizeof(TerrainMap) + size_t(map->count) * 2 * sizeof(uint16_t) +
+        size_t(map->vertex_count) * sizeof(float) : 0;
 }
 uint32_t map_cell_count(const TerrainMap *map) { return map ? map->count : 0; }
 uint32_t map_columns(const TerrainMap *map) { return map ? map->columns : 0; }
@@ -142,7 +312,7 @@ bool map_base_cost(const TerrainMap *map, uint32_t cell, uint16_t *cost) {
     return true;
 }
 bool map_set_cost(TerrainMap *map, uint32_t cell, uint16_t cost) {
-    if (!map || cell >= map->count)
+    if (!map || cell >= map->count || (cost && !cell_walkable(definition(map), cell)))
         return false;
     const uint16_t before = map->base[cell];
     if (before == cost)

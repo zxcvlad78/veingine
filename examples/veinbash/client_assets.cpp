@@ -48,8 +48,8 @@ bool terrain_asset(ClientAssets &a) {
     bool ok = vertices && encoded;
     if (ok) {
         size_t out = 0;
-        for (uint32_t z = 0; z < map.rows; ++z)
-            for (uint32_t x = 0; x < map.columns; ++x) {
+        for (uint32_t z = 0; ok&&z < map.rows; ++z)
+            for (uint32_t x = 0; ok&&x < map.columns; ++x) {
                 const auto idx = x + z * map.columns;
                 const uint16_t cost = map.costs[idx];
                 const float *base = cost == 0 ? cfg->colors.blocked : cost > 1 ? cfg->colors.rough : cfg->colors.ground;
@@ -65,20 +65,19 @@ bool terrain_asset(ClientAssets &a) {
                             pz = float(z) * map.cell_size - c->map_depth * .5f;
                 const float xx[] = {px, px, px + map.cell_size, px, px + map.cell_size, px + map.cell_size};
                 const float zz[] = {pz, pz + map.cell_size, pz + map.cell_size, pz, pz + map.cell_size, pz};
+                float normals[2][3]{};
+                if(!terrain_triangle_normal(map,idx,true,normals[0])||!terrain_triangle_normal(map,idx,false,normals[1])){ok=false;break;}
                 for (unsigned i = 0; i < 6; ++i) {
-                    const uint64_t index =
-                        uint64_t(x + vx[i]) + uint64_t(z + vz[i]) * (uint64_t(map.columns) + 1);
-                    uint32_t hash = uint32_t(index) * UINT32_C(2654435761);
-                    hash ^= hash >> 16;
-                    const float variation = .90f + .20f * float(hash & 255) / 255;
-                    vertices[out++] = {{{xx[i], 0, zz[i]},
-                                       {fminf(1, tint[0] * variation), fminf(1, tint[1] * variation),
-                                        fminf(1, tint[2] * variation)}, {0, 1, 0}},
+                    float elevation{};
+                    if(!terrain_vertex_height(map,x+vx[i],z+vz[i],&elevation)){ok=false;break;}
+                    const auto *n=normals[i/3];
+                    vertices[out++] = {{{xx[i],elevation,zz[i]},
+                                        {tint[0],tint[1],tint[2]}, {n[0],n[1],n[2]}},
                                        {float(x%cfg->terrain_texture_cells+vx[i])/cfg->terrain_texture_cells,
                                         float(z%cfg->terrain_texture_cells+vz[i])/cfg->terrain_texture_cells}};
                 }
             }
-        ok = assets::mesh_asset_encode(encoded, bytes, vertices, size_t(count), 1, nullptr, 0, true);
+        ok = ok&&out==count&&assets::mesh_asset_encode(encoded, bytes, vertices, size_t(count), 1, nullptr, 0, true);
     }
     free(vertices);
     if (ok)
@@ -139,6 +138,20 @@ bool create_materials(ClientAssets &a) {
         m.metallic=value.metallic;m.roughness=value.roughness;m.ao=value.ao;
         m.normal_scale=value.normal_scale;m.team_strength=value.team_strength;
         memcpy(m.emissive,value.emissive,sizeof(m.emissive));
+        if(value.layered.enabled){
+            const auto &src=value.layered;auto &b=m.layer_blend;
+            b.enabled=true;b.world_uv=src.world_uv;b.fallback_layer=src.fallback_layer;
+            b.relief_width=src.relief_width;b.relief_strength=src.relief_strength;
+            b.noise_frequency=src.noise_frequency;b.noise_strength=src.noise_strength;
+            b.macro_frequency=src.macro_frequency;b.macro_strength=src.macro_strength;
+            for(unsigned k=0;k<4;++k){
+                const auto &r=src.rules[k];
+                b.layers[k]={r.height_min,r.height_max,r.height_width,r.slope_min,r.slope_max,r.slope_width,r.uv_scale,r.weight};
+            }
+            if(!request(a,a.array_srgb_type,src.albedo,&m.layer_albedo)||
+               !request(a,a.array_linear_type,src.orm,&m.layer_orm)||
+               !request(a,a.array_linear_type,src.normal,&m.layer_normal)){ok=false;break;}
+        }
         char key[256]{};const int n=snprintf(key,sizeof(key),"generated/material/%s",value.id);
         ok=n>0&&size_t(n)<sizeof(key)&&
             optional_texture(a,a.srgb_type,value.albedo,&m.albedo)&&
@@ -168,6 +181,7 @@ const Content *client_content(const ClientAssets &a) {
 const EconomyContent *client_economy(const ClientAssets &a) {
     return static_cast<const EconomyContent *>(assets::asset_get(a.server,a.economy,a.economy_type));
 }
+const VisualConfig *client_visuals(const ClientAssets &a){return visuals(a);}
 const ClientConfig *client_config(const ClientAssets &a) {
     return static_cast<const ClientConfig *>(assets::asset_get(a.server, a.config, a.config_type));
 }
@@ -177,7 +191,7 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
         return false;
     auto &a = *out; // Settings are borrowed by loader, so never move this object.
     a.server = assets::asset_server_create(
-        {root, a.limits.max_entries + 64, 9, 8, 1, 1024, 16 * 1024 * 1024, 128 * 1024 * 1024, 4096});
+        {root, a.limits.max_entries + 64, 11, 8, 1, 1024, 16 * 1024 * 1024, 128 * 1024 * 1024, 4096});
     if (!a.server)
         return false;
     if (assets::asset_register(a.server, content_asset_loader(&a.limits), &a.content_type) !=
@@ -192,6 +206,8 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
         assets::asset_register(a.server,visual_config_loader(),&a.visual_type)!=assets::ASSET_OK||
         assets::asset_register(a.server,graphics::texture_asset_loader(&a.srgb_settings),&a.srgb_type)!=assets::ASSET_OK||
         assets::asset_register(a.server,renderer3d::pbr_material_asset_loader(),&a.material_type)!=assets::ASSET_OK||
+        assets::asset_register(a.server,graphics::texture_array_asset_loader(&a.texture_settings),&a.array_linear_type)!=assets::ASSET_OK||
+        assets::asset_register(a.server,graphics::texture_array_asset_loader(&a.srgb_settings),&a.array_srgb_type)!=assets::ASSET_OK||
         !request(a, a.content_type, scenario, &a.content) ||
         !request(a, a.config_type, view_config, &a.config)||
         !request(a,a.economy_type,economy_config,&a.economy)||
@@ -243,6 +259,16 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
         strcpy(path,mesh);
         if(!bind_material(a,path,&a.deposit_materials[i])||!request(a,a.mesh_type,path,&a.deposit_meshes[i]))return false;
     }
+    const auto *v=visuals(a);if(!v)return false;
+    a.scenery_count=v->scenery_count;
+    a.scenery_meshes=static_cast<assets::AssetHandle *>(calloc(a.scenery_count,sizeof(assets::AssetHandle)));
+    a.scenery_materials=static_cast<assets::AssetHandle *>(calloc(a.scenery_count,sizeof(assets::AssetHandle)));
+    if(a.scenery_count&&(!a.scenery_meshes||!a.scenery_materials))return false;
+    for(uint32_t i=0;i<a.scenery_count;++i){
+        v=visuals(a);if(!v)return false;
+        strcpy(path,v->scenery[i].mesh);
+        if(!bind_material(a,path,&a.scenery_materials[i])||!request(a,a.mesh_type,path,&a.scenery_meshes[i]))return false;
+    }
     const auto *cfg = client_config(a);
     if (!cfg)
         return false;
@@ -257,7 +283,7 @@ void client_assets_destroy(ClientAssets *a) {
     if (!a)
         return;
     assets::asset_server_destroy(a->server);
-    free(a->deposit_meshes);free(a->deposit_materials);
+    free(a->deposit_meshes);free(a->deposit_materials);free(a->scenery_meshes);free(a->scenery_materials);
     free(a->actors);
     free(a->buildings);
     free(a->actor_materials);free(a->building_materials);free(a->materials);

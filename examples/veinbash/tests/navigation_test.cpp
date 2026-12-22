@@ -200,6 +200,34 @@ void compare_reference() {
     flow_destroy(field);
     map_destroy(map);
 }
+void heightfield() {
+    const uint16_t costs[]{1,1};
+    float heights[]{0,0,4,0,1,4};
+    const TerrainDefinition def{2,1,1,costs,heights,2};
+    uint32_t count{};
+    float y{},normal[3]{};
+    check(terrain_vertex_count(def,&count) && count==6 &&
+          terrain_vertex_height(def,2,1,&y) && y==4 &&
+          !terrain_vertex_height(def,3,1,&y),"inclusive vertex indexing");
+    auto *map=map_create(def,budget);
+    check(map && map_sample(map,-.75f,.25f,&y,normal) && fabsf(y-.25f)<1e-6f &&
+          fabsf(normal[0]+sqrtf(.5f))<1e-6f && fabsf(normal[1]-sqrtf(.5f))<1e-6f &&
+          normal[2]==0,"triangle z>=x exact height and normal");
+    check(map_sample(map,-.25f,-.25f,&y,normal) && fabsf(y-.25f)<1e-6f &&
+          normal[0]==0 && fabsf(normal[2]+sqrtf(.5f))<1e-6f,"triangle x>z exact");
+    check(map_sample(map,-.5f,0,&y) && y==.5f &&
+          !map_sample(map,1,0,&y) && y==.5f,"diagonal continuity and half-open bounds");
+    uint16_t cost{};
+    check(map_base_cost(map,1,&cost) && !cost && !map_set_cost(map,1,1) &&
+          !map_footprint_clear(map,.5f,0,.2f,.2f),"steep cell blocked permanently");
+    check(map_foundation_clear(map,-.75f,-.25f,.2f,.2f,.21f) &&
+          !map_foundation_clear(map,-.75f,-.25f,.2f,.2f,.19f),"clipped foundation extrema");
+    const auto bytes=map_allocated_bytes(map);
+    check(!map_create(def,bytes-1),"height storage budget included");
+    heights[0]=NAN;
+    check(!map_create(def,budget) && map_sample(map,-1,-.5f,&y) && y==0,"map owns validated immutable height copy");
+    map_destroy(map);
+}
 } // namespace
 int main() {
     const uint16_t one[]{1};
@@ -207,6 +235,7 @@ int main() {
               !map_create({1, 1, NAN, one}, budget) && !map_create({1, 1, 1, one}, 1) &&
               !flow_create(0, budget) && !flow_create(10, 1),
           "invalid configuration and memory budgets");
+    heightfield();
     obstacles();
     weighted();
     radius();

@@ -9,9 +9,18 @@ struct TerrainDefinition {
     uint32_t columns, rows;
     float cell_size;
     const uint16_t *costs;
+    const float *heights{}; // vertices, row-major (columns+1)*(rows+1), metres
+    float max_gradient{}; // rise/run; positive finite when heights are present
 };
 bool terrain_dimensions(uint32_t columns, uint32_t rows, float cell_size, uint32_t *count, float *width,
                         float *depth);
+// All triangles use the (0,0) to (1,1) diagonal, first triangle z>=x.
+bool terrain_vertex_count(const TerrainDefinition &, uint32_t *count);
+bool terrain_vertex_height(const TerrainDefinition &, uint32_t x, uint32_t z, float *height);
+bool terrain_triangle_normal(const TerrainDefinition &, uint32_t cell, bool upper, float normal[3]);
+bool terrain_cell_walkable(const TerrainDefinition &, uint32_t cell); // slope only
+bool terrain_sample(const TerrainDefinition &, float x, float z, float *height, float normal[3] = nullptr);
+bool terrain_foundation_clear(const TerrainDefinition &, float x, float z, float width, float depth, float max_height_delta);
 bool terrain_footprint_clear(const TerrainDefinition &, float x, float z, float width, float depth);
 
 // One owner-thread resource per simulation world, not a component per actor.
@@ -19,6 +28,7 @@ bool terrain_footprint_clear(const TerrainDefinition &, float x, float z, float 
 // overlay. Read queries require no allocations/locks, and can be concurrent
 // during a read-only phase; mutations invalidate all previously built flows.
 struct TerrainMap;
+bool map_sample(const TerrainMap *, float x, float z, float *height, float normal[3] = nullptr);
 TerrainMap *map_create(const TerrainDefinition &, size_t max_bytes);
 void map_destroy(TerrainMap *);
 size_t map_allocated_bytes(const TerrainMap *); // requested object and cell arrays
@@ -36,6 +46,7 @@ bool map_cell_cost(const TerrainMap *, uint32_t cell, uint16_t *cost); // effect
 bool map_base_cost(const TerrainMap *, uint32_t cell, uint16_t *cost);
 bool map_set_cost(TerrainMap *, uint32_t cell, uint16_t cost);
 // Positive-area footprint intersections; touching blocked edges is allowed.
+bool map_foundation_clear(const TerrainMap *, float x, float z, float width, float depth, float max_height_delta);
 bool map_footprint_clear(const TerrainMap *, float x, float z, float width, float depth);
 // True when two valid in-map rectangles rasterize to any shared grid cell,
 // even if their continuous footprints do not touch.

@@ -3,13 +3,27 @@
 
 namespace veingine::examples::veinbash {
 // Immutable authoring data, independent of engine/backend asset handles.
+struct VisualLayerRule {
+    float height_min,height_max,height_width,slope_min,slope_max,slope_width,uv_scale,weight;
+};
+struct VisualLayerBlend {
+    bool enabled,world_uv;
+    uint32_t fallback_layer;
+    float relief_width,relief_strength,noise_frequency,noise_strength,macro_frequency,macro_strength;
+    char albedo[256],orm[256],normal[256];
+    VisualLayerRule rules[4]; // renderer layer contract; order corresponds to authored arrays
+};
 struct VisualMaterialDef {
+    VisualLayerBlend layered;
     char id[128], albedo[256], orm[256], normal[256], emissive_map[256], team_mask[256];
     float metallic, roughness, ao, normal_scale, team_strength, emissive[3];
 };
 struct VisualBinding { char mesh[256]; uint32_t material; };
 struct VisualDepositModel { char resource[128], mesh[256]; };
+struct VisualScenery {char mesh[256];float x,z,scale,yaw;};
 struct VisualConfig {
+    const VisualScenery *scenery;
+    uint32_t scenery_count;
     const VisualDepositModel *deposit_models;
     uint32_t deposit_model_count;
     const VisualMaterialDef *materials;

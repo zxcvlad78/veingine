@@ -6,6 +6,9 @@ struct TerrainMap {
     float cell_size;
     uint64_t identity, revision;
     uint16_t *base, *overlay;
+    float *heights;
+    float max_gradient;
+    uint32_t vertex_count;
 };
 namespace detail {
 inline uint16_t effective_cost(const TerrainMap &m, uint32_t cell) {

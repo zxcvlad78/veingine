@@ -280,7 +280,9 @@ bool actors_tick(Actors *a, float dt, jobs::JobPool *pool) {
             auto &row = a->rows[i];
             if (a->accepted[i]) {
                 const auto &p = a->proposed[i];
-                row.transform->translation.x = p.x; row.transform->translation.z = p.z;
+                float elevation{};
+                if (!map_sample(a->world->map,p.x,p.z,&elevation)) { ok=false; break; }
+                row.transform->translation = {p.x,elevation,p.z};
                 ++stats.moved;
                 if (a->accepted[i] & proposal_reached_waypoint) row.order->waypoint = no_waypoint;
             }

@@ -95,7 +95,10 @@ PlacementStatus world_place_headquarters(World *world, ecs::EcsEntity owner, flo
         }
     }
     if (status != ecs::ECS_END) return PLACEMENT_INVALID;
-    if (!map_footprint_clear(world->map, x, z, def.width, def.depth)) return PLACEMENT_BLOCKED;
+    float elevation{};
+    if (!map_footprint_clear(world->map, x, z, def.width, def.depth) ||
+        !map_foundation_clear(world->map,x,z,def.width,def.depth,def.foundation_max_height_delta) ||
+        !map_sample(world->map,x,z,&elevation)) return PLACEMENT_BLOCKED;
     // Initial placement also rejects a footprint containing a live actor.
     const ecs::EcsComponent actors[] = {world->scene.local, world->actor};
     if (ecs::ecs_query_begin(world->ecs, {actors, 2}, {}, &query) != ecs::ECS_OK) return PLACEMENT_INVALID;
@@ -118,7 +121,7 @@ PlacementStatus world_place_headquarters(World *world, ecs::EcsEntity owner, flo
         return PLACEMENT_LIMIT;
     const Building building{definition, owner, def.hp};
     scene::Transform transform{};
-    transform.translation = {x, 0, z};
+    transform.translation = {x, elevation, z};
     const Player updated{definition, entity};
     if (ecs::ecs_set(world->ecs, entity, world->building, &building) != ecs::ECS_OK ||
         ecs::ecs_set(world->ecs, entity, world->scene.local, &transform) != ecs::ECS_OK) {

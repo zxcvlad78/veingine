@@ -3,6 +3,8 @@
 #include "veingine/renderer3d/shadow.hpp"
 #include "veingine/renderer3d/post.hpp"
 #include "client_assets.hpp"
+#include "client_terrain.hpp"
+#include "client_profile.hpp"
 #include "veingine/assets/raw_bytes.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
@@ -51,6 +53,7 @@ struct Client {
     r3::ShadowPass *shadow{};
     r3::PostPass *post{};
     gfx::RenderTarget hdr{};
+    ClientProfile profile{};
     r3::LitProgram lit{};
     PlayerView *players{};
     uint32_t *owner_index{};
@@ -99,7 +102,7 @@ bool attach(Client &c, ecs::EcsEntity entity, assets::AssetHandle mesh, assets::
         memcpy(draw.team_color, c.config->players[faction].tint, 3 * sizeof(float));
     return ecs::ecs_add(c.world.ecs, entity, c.render_ids.mesh, &draw) == ecs::ECS_OK;
 }
-bool renderable(Client &c, assets::AssetHandle mesh, assets::AssetHandle material, float x, float z, float scale) {
+bool renderable(Client &c, assets::AssetHandle mesh, assets::AssetHandle material, float x, float z, float scale, bool ground_anchor=true,float yaw=0) {
     ecs::EcsEntity e{};
     if (ecs::ecs_spawn(c.world.ecs, {&c.render_ids.mesh, 1}, &e) != ecs::ECS_OK)
         return false;
@@ -107,8 +110,11 @@ bool renderable(Client &c, assets::AssetHandle mesh, assets::AssetHandle materia
     draw.mesh = mesh;
     draw.material = material;
     scene::Transform t{};
-    t.translation = {x, 0, z};
+    float elevation{};
+    if(ground_anchor&&!map_sample(c.world.map,x,z,&elevation))return false;
+    t.translation = {x, elevation, z};
     t.scale = {scale, scale, scale};
+    t.rotation={0,sinf(yaw*.5f),0,cosf(yaw*.5f)};
     return ecs::ecs_set(c.world.ecs, e, c.render_ids.mesh, &draw) == ecs::ECS_OK &&
            ecs::ecs_set(c.world.ecs, e, c.world.scene.local, &t) == ecs::ECS_OK;
 }
@@ -172,7 +178,7 @@ bool create_world(Client &c) {
     for (uint64_t i = 0; i < uint64_t(map.columns) * map.rows; ++i)
         blocked += map.costs[i] == 0;
     const uint64_t capacity =
-        uint64_t(c.config->spawn_count) + blocked + 2 * uint64_t(c.config->player_count) + c.economy.deposit_count + 4;
+        uint64_t(c.config->spawn_count) + blocked + 2 * uint64_t(c.config->player_count) + c.economy.deposit_count + c.assets.scenery_count + 4;
     status(c, "Create authoritative ECS world and terrain overlay");
     if (capacity > UINT32_MAX ||
         !world_create(&c.world, c.content,
@@ -246,7 +252,7 @@ bool create_world(Client &c) {
         return false;
     logistics_finish_bootstrap(c.logistics);
     status(c, "Attach generated terrain mesh");
-    if (!renderable(c, c.assets.terrain, c.assets.terrain_material, 0, 0, 1))
+    if (!renderable(c, c.assets.terrain, c.assets.terrain_material, 0, 0, 1,false))
         return false;
     // Blocker models correspond to actual impassable terrain cells; not a
     // separate invisible obstacle set. Navigation still uses its real map.
@@ -256,8 +262,17 @@ bool create_world(Client &c) {
         float x{}, z{};
         if (!map_base_cost(c.world.map, i, &cost) || !map_cell_center(c.world.map, i, &x, &z))
             return false;
-        if (!cost && !renderable(c, c.assets.ruin, c.assets.ruin_material, x, z, map.cell_size))
+        // A steep triangle is its own obstacle, not a fictional ruin.
+        if (!cost && terrain_cell_walkable(map,i) &&
+            !renderable(c, c.assets.ruin, c.assets.ruin_material, x, z, map.cell_size))
             return false;
+    }
+    const auto *visual=client_visuals(c.assets);
+    if(!visual||visual->scenery_count!=c.assets.scenery_count)return false;
+    for(uint32_t i=0;i<visual->scenery_count;++i){
+        const auto &s=visual->scenery[i];uint32_t cell{};
+        if(!map_world_to_cell(c.world.map,s.x,s.z,&cell)||
+           !renderable(c,c.assets.scenery_meshes[i],c.assets.scenery_materials[i],s.x,s.z,s.scale,true,s.yaw))return false;
     }
     status(c, "Create camera and directional light");
     if (ecs::ecs_spawn(c.world.ecs, {&c.render_ids.camera, 1}, &c.camera) != ecs::ECS_OK ||
@@ -334,6 +349,7 @@ void cleanup(Client &c) {
         ug::ui_gl_destroy(&c.hud_gl);
         gfx::texture_destroy(&c.font_texture);
         r3::lit_program_destroy(&c.lit);
+        profile_destroy(&c.profile);
         r3::post_destroy(c.post);
         gfx::target_destroy(&c.hdr);
     }
@@ -359,12 +375,14 @@ bool camera(Client &c) {
         return false;
     const auto &cfg = *c.config;
     const float h = c.height, p = cfg.camera_pitch;
-    t->translation = {c.cx, h, c.cz + h / tanf(p)};
+    float elevation{};
+    if(!map_sample(c.world.map,c.cx,c.cz,&elevation))return false;
+    t->translation = {c.cx, elevation+h, c.cz + h / tanf(p)};
     t->rotation = {-sinf(p * .5f), 0, 0, cosf(p * .5f)};
     const float far_plane = 4 * fmaxf(c.content->map_width, c.content->map_depth) + cfg.max_height * 3;
     r3::Camera3D cam{cfg.camera_fov, float(c.pw) / c.ph, .15f, far_plane};
     c.view = {{t->translation.x, t->translation.y, t->translation.z},
-              {c.cx, 0, c.cz},
+              {c.cx, elevation, c.cz},
               {0, 1, 0},
               cam.vertical_fov,
               cam.aspect,
@@ -378,14 +396,17 @@ bool project(Client &c, scene::Vec3 p, r3::ScreenPoint3D *o) {
     return c.view_valid && r3::project3d(o, c.vp, {p.x, p.y, p.z}, float(c.w), float(c.h)) &&
            o->depth >= -1 && o->depth <= 1;
 }
+bool project_ground(Client &c,float x,float z,r3::ScreenPoint3D *o,float offset=0) {
+    float h{};return map_sample(c.world.map,x,z,&h)&&project(c,{x,h+offset,z},o);
+}
 bool ground(Client &c, float x, float y, float *gx, float *gz) {
     r3::Ray3D ray{};
-    if (!c.view_valid || !r3::camera3d_ray(&ray, c.view, x, y, float(c.w), float(c.h)) ||
-        ray.direction.y >= -.00001f)
-        return false;
-    const float t = -ray.origin.y / ray.direction.y;
-    *gx = ray.origin.x + ray.direction.x * t;
-    *gz = ray.origin.z + ray.direction.z * t;
+    if (!c.view_valid || !r3::camera3d_ray(&ray, c.view, x, y, float(c.w), float(c.h)))return false;
+    const float o[]{ray.origin.x,ray.origin.y,ray.origin.z},d[]{ray.direction.x,ray.direction.y,ray.direction.z};
+    double t{};
+    if(!terrain_raycast(c.content->terrain,o,d,&t))return false;
+    *gx = float(double(o[0])+double(d[0])*t);
+    *gz = float(double(o[2])+double(d[2])*t);
     uint32_t cell{};
     return map_world_to_cell(c.world.map, *gx, *gz, &cell);
 }
@@ -538,8 +559,9 @@ bool inside(ui::UiRect r, float x, float y) {
     return x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height;
 }
 void pan_to(Client &c, float x, float z) {
-    c.cx = clamp(x, -c.content->map_width * .5f, c.content->map_width * .5f);
-    c.cz = clamp(z, -c.content->map_depth * .5f, c.content->map_depth * .5f);
+    const float w=c.content->map_width*.5f,d=c.content->map_depth*.5f;
+    c.cx=clamp(x,-w,nextafterf(w,-INFINITY));
+    c.cz=clamp(z,-d,nextafterf(d,-INFINITY));
 }
 bool view_input(Client &c, float x, float y, bool right) {
     if (!c.view_valid)
@@ -649,7 +671,7 @@ void tile(Client &c, ui::UiRect r, ui::UiColor fill, ui::UiColor edge) {
 }
 void marker(Client &c, float x, float z, ui::UiColor ink) {
     r3::ScreenPoint3D p{};
-    if (project(c, {x, .06f, z}, &p)) {
+    if (project_ground(c,x,z,&p,.06f)) {
         ui::ui_fill(c.hud, {p.x - 9, p.y - 1, 18, 2}, ink);
         ui::ui_fill(c.hud, {p.x - 1, p.y - 9, 2, 18}, ink);
     }
@@ -675,7 +697,7 @@ bool hud(Client &c) {
     for(uint32_t i=0;i<c.economy.deposit_count;++i){
         const auto &d=c.economy.deposits[i];uint64_t left{};r3::ScreenPoint3D at{};
         if(!inventory_deposit_remaining(stock,logistics_deposit_entity(c.logistics,i),&left)||
-            !project(c,{d.x,0,d.z},&at)||at.y<c.config->header_height||at.y>c.h-c.config->hud_height)continue;
+            !project_ground(c,d.x,d.z,&at)||at.y<c.config->header_height||at.y>c.h-c.config->hud_height)continue;
         char label[144]{};
         snprintf(label,sizeof(label),"%s: %llu",c.content->resources[d.resource].name,(unsigned long long)left);
         text(c,at.x,at.y,label,left?accent:muted,.75f);
@@ -712,7 +734,8 @@ bool hud(Client &c) {
             const auto &b = c.content->buildings[c.players[c.config->local_player].start->building];
             const float dx = b.width * .5f, dz = b.depth * .5f;
             const bool clear = map_footprint_clear(c.world.map, x, z, b.width, b.depth)&&
-                logistics_storage_placement_clear(c.logistics,c.players[c.config->local_player].start->building,x,z);
+                logistics_storage_placement_clear(c.logistics,c.players[c.config->local_player].start->building,x,z)&&
+                map_foundation_clear(c.world.map,x,z,b.width,b.depth,b.foundation_max_height_delta);
             // Four projected footprint corners show the exact authored extents.
             for (unsigned i = 0; i < 4; ++i)
                 marker(c, x + (i & 1 ? dx : -dx), z + (i & 2 ? dz : -dz), clear ? accent : enemy);
@@ -832,20 +855,26 @@ bool draw(void *opaque, const loop::LoopFrame *) {
     glClearColor(bg[0], bg[1], bg[2], 1);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glDisable(GL_FRAMEBUFFER_SRGB); // scene radiance remains linear until post
-    const r3::ShadowView sv{{c.cx,0,c.cz},c.config->shadow_extent,c.config->shadow_extent,c.config->shadow_depth,c.config->shadow_bias,true};
+    const r3::ShadowView sv{{c.cx,c.view.target.y,c.cz},c.config->shadow_extent,c.config->shadow_extent,c.config->shadow_depth,c.config->shadow_bias,true};
+    profile_mark(c.profile,ProfileBoundary::start);
     bool ok=r3::shadow_draw(c.shadow,c.world.ecs,c.render_ids,c.light,sv,&c.error);
+    profile_mark(c.profile,ProfileBoundary::shadow_end);
     if(ok){
         const auto *result=r3::shadow_result(c.shadow);
         if(!result)ok=false;
         else {auto shadow=*result;shadow.pcf_radius=c.config->shadow_pcf;
             ok=r3::render_draw(c.render,c.world.ecs,c.render_ids,c.camera,c.light,c.lit,&shadow,&c.error);}
     }
+    profile_mark(c.profile,ProfileBoundary::color_end);
     r3::Matrix4 projection{};
     const auto &v=c.view;
     const r3::PostSettings post{c.config->exposure,c.config->ao_radius,c.config->ao_strength,c.config->ao_bias,c.config->ao_samples};
     gfx::target_bind(nullptr);
     ok=ok&&r3::projection_perspective(&projection,v.vertical_fov,v.aspect,v.near_plane,v.far_plane)&&
-        r3::post_draw(c.post,c.hdr,nullptr,c.pw,c.ph,projection,post,&c.error)&&hud(c);
+        r3::post_draw(c.post,c.hdr,nullptr,c.pw,c.ph,projection,post,&c.error);
+    profile_mark(c.profile,ProfileBoundary::post_end);
+    ok=ok&&hud(c);profile_mark(c.profile,ProfileBoundary::ui_end);
+    ok=ok&&profile_collect(&c.profile);
     c.failed |= !ok;
     return ok;
 }
@@ -883,9 +912,8 @@ bool smoke_command(Client &c) {
     if (!c.view_valid)
         return false;
     r3::ScreenPoint3D click{};
-    if (!project(c,
-                 {c.players[c.config->local_player].start->x, 0, c.players[c.config->local_player].start->z},
-                 &click) ||
+    if (!project_ground(c,c.players[c.config->local_player].start->x,
+                 c.players[c.config->local_player].start->z,&click) ||
         !view_input(c, click.x, click.y, false) || !c.players[c.config->local_player].headquarters.generation)
         return false;
     const auto *a = actor(c, c.first_actor);
@@ -931,7 +959,7 @@ bool smoke_command(Client &c) {
         float gx{}, gz{};
         if (!map_cell_center(c.world.map, uint32_t(x) + uint32_t(z) * columns, &gx, &gz))
             continue;
-        if (project(c, {gx, 0, gz}, &click) && click.y > c.config->header_height &&
+        if (project_ground(c,gx,gz,&click) && click.y > c.config->header_height &&
             click.y < c.h - c.config->hud_height && issue_move(c, click.x, click.y)) {
             c.smoke_commanded = true;
             return true;
@@ -951,7 +979,7 @@ bool smoke_gather(Client &c,uint64_t step_ns) {
             const auto &d=c.economy.deposits[i];
             if(totals.equipped!=d.required_tool)continue;
             r3::ScreenPoint3D p{};
-            if(!project(c,{d.x,0,d.z},&p)||p.x<0||p.x>=c.w||p.y<c.config->header_height||p.y>=c.h-c.config->hud_height)continue;
+            if(!project_ground(c,d.x,d.z,&p)||p.x<0||p.x>=c.w||p.y<c.config->header_height||p.y>=c.h-c.config->hud_height)continue;
             const float distance=hypotf(t.translation.x-d.x,t.translation.z-d.z);
             if(distance<nearest){nearest=distance;worker=e;deposit=i;}
         }
@@ -959,7 +987,7 @@ bool smoke_gather(Client &c,uint64_t step_ns) {
     if(!worker.generation||deposit>=c.economy.deposit_count)return false;
     const auto &d=c.economy.deposits[deposit];r3::ScreenPoint3D p{};
     select_one(c,worker,false);
-    if(!project(c,{d.x,0,d.z},&p)||!view_input(c,p.x,p.y,true))return false;
+    if(!project_ground(c,d.x,d.z,&p)||!view_input(c,p.x,p.y,true))return false;
     uint64_t before{},quantity{};
     if(!inventory_quantity(stock,player.headquarters,d.resource,&before))return false;
     // A real worker has to gather several units, carry them, and deliver.
@@ -982,12 +1010,19 @@ bool smoke_gather(Client &c,uint64_t step_ns) {
 } // namespace veingine::examples::veinbash
 int main(int argc, char **argv) {
     using namespace veingine::examples::veinbash;
-    bool smoke = false;
+    bool smoke = false, profile = false;
+    float capture_height=0;
     const char *capture_path = nullptr, *root = nullptr, *scenario = "veinbash.lua", *view = "client.lua";
     const char *economy="economy.lua",*visuals="visuals.lua";
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--smoke"))
             smoke = true;
+        else if (!strcmp(argv[i], "--profile"))
+            profile = true;
+        else if(!strcmp(argv[i],"--capture-height")&&i+1<argc){
+            char *end{};capture_height=strtof(argv[++i],&end);
+            if(!end||*end||!isfinite(capture_height)||capture_height<=0)return 2;
+        }
         else if (!strcmp(argv[i], "--capture") && i + 1 < argc)
             capture_path = argv[++i];
         else if (!strcmp(argv[i], "--assets") && i + 1 < argc)
@@ -1001,6 +1036,7 @@ int main(int argc, char **argv) {
         else
             return 2;
     }
+    if((profile||capture_height>0)&&!smoke)return 2;
     char asset_root[1024]{};
     if (!root) {
         const char *base = SDL_GetBasePath();
@@ -1015,6 +1051,8 @@ int main(int argc, char **argv) {
         cleanup(c);
         return 1;
     }
+    if(capture_height>0&&(capture_height<c.config->min_height||capture_height>c.config->max_height)){cleanup(c);return 2;}
+    if(profile&&!profile_create(&c.profile,size_t(c.config->tick_hz)*2+1)){cleanup(c);return 1;}
     const uint64_t fixed_ns = 1000000000ULL / c.config->tick_hz,
                    frame_ns = 1000000000ULL / c.config->frame_hz;
     veingine::loop::LoopState state{};
@@ -1052,7 +1090,11 @@ int main(int argc, char **argv) {
                 printf("Veinbash GPU: %u visible ECS meshes, %u draw calls; actor moved %.3fm via real "
                        "route; HQ + picking + order %s\n",
                        stats.submitted, stats.draw_calls, moved, ok ? "PASS" : "FAIL");
-                if(ok)ok=smoke_gather(c,fixed_ns)&&draw(&c,nullptr)&&capture(c,capture_path);
+                if(ok){
+                    ok=smoke_gather(c,fixed_ns);
+                    if(capture_height>0)c.height=capture_height;
+                    ok=ok&&draw(&c,nullptr)&&capture(c,capture_path);
+                }
                 break;
             }
         } else if (capture_path) {
@@ -1069,6 +1111,7 @@ int main(int argc, char **argv) {
     }
     if (!ok)
         fprintf(stderr, "Veinbash: %s %s (%s)\n", c.window_error.message, c.error.message, c.status);
+    if(profile&&ok)profile_report(&c.profile);
     cleanup(c);
     return ok ? 0 : 1;
 }

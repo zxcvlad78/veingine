@@ -71,6 +71,25 @@ int main(int argc, char **argv) {
           "IDs are indices not numeric name suffixes, persistent budget");
     uint32_t unchanged = 99;
     check(!content_find_actor(c, "unknown", &unchanged) && unchanged == 99, "missing key preserves output");
+    {
+        Content elevated{};
+        constexpr char terrain[] =
+            "return {version=2,resources={},actors={},buildings={{id='hall',name='Hall',mesh='hall.mesh',hp=1,width=1,depth=1}},"
+            "map={columns=2,rows=1,cell_size=2,costs={1,1},heights={3,3,10,3,3,10},max_gradient=1,starts={{id='start',building='hall',x=-1,z=0}}}}";
+        check(load(&elevated,terrain,error,sizeof(error)) && elevated.terrain.heights &&
+              elevated.terrain.costs[0]==1 && elevated.terrain.costs[1]==0 &&
+              elevated.terrain.max_gradient==1,"height schema and derived slope costs",error);
+        invalid(&elevated,
+            "return {version=2,resources={},actors={},buildings={},map={columns=1,rows=1,cell_size=1,costs={1},heights={0,0,0,0}}}",
+            "heights require max_gradient");
+        invalid(&elevated,
+            "return {version=2,resources={},actors={},buildings={},map={columns=1,rows=1,cell_size=1,costs={1},heights={0,0,0},max_gradient=1}}",
+            "malformed height count");
+        invalid(&elevated,
+            "return {version=2,resources={},actors={},buildings={},map={columns=1,rows=1,cell_size=1,costs={1},heights={0,0,0,0/0},max_gradient=1}}",
+            "nonfinite height");
+        content_destroy(&elevated);
+    }
     invalid(&c, "return {version=7}", "unsupported format version");
     invalid(&c,
             "return "

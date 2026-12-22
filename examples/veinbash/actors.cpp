@@ -141,7 +141,12 @@ ActorStatus actors_spawn(Actors *a, const ActorSpawn *spawns, uint32_t count, ec
     for (uint32_t i = 0; i < count; ++i) {
         const auto &spawn = spawns[i];
         scene::Transform transform{};
-        transform.translation = {spawn.x, 0, spawn.z};
+        float elevation{};
+        if (!map_sample(w.map,spawn.x,spawn.z,&elevation)) {
+            for (uint32_t j = 0; j < count; ++j) ecs::ecs_despawn(w.ecs, a->spawned[j]);
+            return ACTORS_INVALID;
+        }
+        transform.translation = {spawn.x, elevation, spawn.z};
         const Actor actor{spawn.definition, spawn.owner, w.content->actors[spawn.definition].hp};
         if (ecs::ecs_set(w.ecs, a->spawned[i], w.actor, &actor) != ecs::ECS_OK ||
             ecs::ecs_set(w.ecs, a->spawned[i], w.scene.local, &transform) != ecs::ECS_OK) {

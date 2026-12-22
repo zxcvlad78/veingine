@@ -290,7 +290,29 @@ int parse_visuals(lua_State *l) {
         auto &m=materials[i];m={};string(l,t,"id",m.id,sizeof(m.id));
         optional_path(l,t,"albedo",m.albedo,sizeof(m.albedo));optional_path(l,t,"orm",m.orm,sizeof(m.orm));
         optional_path(l,t,"normal",m.normal,sizeof(m.normal));
-        require(l,*m.albedo&&*m.orm&&*m.normal,"Veinbash requires albedo, ORM and normal maps");optional_path(l,t,"emissive_map",m.emissive_map,sizeof(m.emissive_map));
+        lua_getfield(l,t,"layers");
+        if(lua_isnil(l,-1))require(l,*m.albedo&&*m.orm&&*m.normal,"Veinbash requires albedo, ORM and normal maps");
+        else {
+            require(l,lua_istable(l,-1)&&!*m.albedo&&!*m.orm&&!*m.normal,"layer maps are exclusive");
+            const int lt=lua_gettop(l);auto &b=m.layered;b.enabled=true;
+            string(l,lt,"albedo",b.albedo,sizeof(b.albedo));string(l,lt,"orm",b.orm,sizeof(b.orm));string(l,lt,"normal",b.normal,sizeof(b.normal));
+            lua_getfield(l,lt,"world_uv");require(l,lua_isboolean(l,-1),"world_uv");b.world_uv=lua_toboolean(l,-1);lua_pop(l,1);
+            b.fallback_layer=integer(l,lt,"fallback_layer",1,4)-1;
+#define L(k,lo,hi) b.k=number(l,lt,#k,lo,hi)
+            L(relief_width,.001f,1);L(relief_strength,0,1);L(noise_frequency,0,100);L(noise_strength,0,1);L(macro_frequency,0,100);L(macro_strength,0,1);
+#undef L
+            require(l,array(l,lt,"rules",4)==4,"four authored layer rules required");
+            for(int j=0;j<4;++j){
+                lua_rawgeti(l,-1,j+1);require(l,lua_istable(l,-1),"layer rule");const int rt=lua_gettop(l);auto &r=b.rules[j];
+#define R(k,lo,hi) r.k=number(l,rt,#k,lo,hi)
+                R(height_min,-100000,100000);R(height_max,r.height_min,100000);R(height_width,.001f,100000);
+                R(slope_min,0,1);R(slope_max,r.slope_min,1);R(slope_width,.001f,1);R(uv_scale,.00001f,100);R(weight,0,1);
+#undef R
+                lua_pop(l,1);
+            }
+            lua_pop(l,1);
+        }
+        lua_pop(l,1);optional_path(l,t,"emissive_map",m.emissive_map,sizeof(m.emissive_map));
         optional_path(l,t,"team_mask",m.team_mask,sizeof(m.team_mask));
         m.metallic=number(l,t,"metallic",0,1);m.roughness=number(l,t,"roughness",0,1);m.ao=number(l,t,"ao",0,1);
         m.normal_scale=number(l,t,"normal_scale",0,1);m.team_strength=number(l,t,"team_strength",0,1);
@@ -330,7 +352,19 @@ int parse_visuals(lua_State *l) {
     lua_pop(l,1);
     if(c.deposit_model_count)qsort(models,c.deposit_model_count,sizeof(VisualDepositModel),[](const void *a,const void *b){return strcmp(static_cast<const VisualDepositModel *>(a)->resource,static_cast<const VisualDepositModel *>(b)->resource);});
     for(uint32_t i=1;i<c.deposit_model_count;++i)require(l,strcmp(models[i-1].resource,models[i].resource)!=0,"duplicate deposit resource model");
-    c.deposit_models=models;p.assigned=true;return 0;
+    c.deposit_models=models;
+    c.scenery_count=array(l,1,"scenery",max_array_size<VisualScenery>());
+    auto *scenery=static_cast<VisualScenery *>(assets::asset_allocate(p.arena,size_t(c.scenery_count)*sizeof(VisualScenery),alignof(VisualScenery)));
+    require(l,!c.scenery_count||scenery,"scenery budget");
+    for(uint32_t i=0;i<c.scenery_count;++i){
+        lua_rawgeti(l,-1,int(i+1));require(l,lua_istable(l,-1),"scenery table");
+        const int t=lua_gettop(l);auto &s=scenery[i];s={};
+        string(l,t,"mesh",s.mesh,sizeof(s.mesh));uint32_t m{};
+        require(l,visual_find_material(c,s.mesh,&m),"missing scenery binding");
+        s.x=number(l,t,"x",-FLT_MAX,FLT_MAX);s.z=number(l,t,"z",-FLT_MAX,FLT_MAX);
+        s.scale=number(l,t,"scale",.01f,100);s.yaw=number(l,t,"yaw",-6.283186f,6.283186f);lua_pop(l,1);
+    }
+    lua_pop(l,1);c.scenery=scenery;p.assigned=true;return 0;
 }
 assets::AssetError decode_visuals(const assets::AssetInput &in,assets::AssetArena *arena,void *,void **out) {
     if(!in.bytes||!in.size||in.size>source_limit)return {assets::ASSET_DECODE,0};

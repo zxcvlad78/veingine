@@ -370,7 +370,9 @@ Logistics *logistics_create(World *w, Actors *actors, const EconomyDefinitions *
         const auto &def = d->deposits[i];
         auto &e = l->deposits[i];
         scene::Transform tr{};
-        tr.translation = {def.x, 0, def.z};
+        float elevation{};
+        if(!map_sample(w->map,def.x,def.z,&elevation)){logistics_destroy(l);return nullptr;}
+        tr.translation = {def.x, elevation, def.z};
         uint32_t cell{};
         if (!def.work_ns || !def.quantity || !isfinite(def.interact_range) || def.interact_range <= 0 ||
             !map_world_to_cell(w->map, def.x, def.z, &cell) ||

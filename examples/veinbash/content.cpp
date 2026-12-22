@@ -21,6 +21,7 @@ void content_destroy(Content *c) {
     free(const_cast<StartSite *>(c->starts));
     free(const_cast<char *>(c->strings));
     free(const_cast<uint16_t *>(c->terrain.costs));
+    free(const_cast<float *>(c->terrain.heights));
     *c = {};
 }
 namespace {
@@ -55,6 +56,7 @@ struct Parse {
     size_t source_size, string_bytes, written;
     uint32_t entries;
     bool copying;
+    uint32_t height_count;
     assets::AssetArena *arena;
     assets::AssetStatus allocation_error;
 };
@@ -167,6 +169,12 @@ float number_field(lua_State *l, int table, const char *key, bool positive, bool
     require(l, (!positive || value > 0) && (!nonnegative || n >= 0) && (n == 0 || value != 0), key);
     return value;
 }
+float optional_nonnegative(lua_State *l,int table,const char *name) {
+    field(l, table, name);
+    const bool absent = lua_isnil(l,-1);
+    lua_pop(l,1);
+    return absent ? 0 : number_field(l, table, name, false, true);
+}
 template <size_t N> void keys(lua_State *l, int table, const char *const (&allowed)[N]) {
     require(l, lua_type(l, table) == LUA_TTABLE, "expected definition table");
     lua_pushnil(l);
@@ -233,14 +241,14 @@ ActorDef actor(lua_State *l, Parse &p, int t) {
             number_field(l, t, "radius", true)};
 }
 BuildingDef building(lua_State *l, Parse &p, int t) {
-    const char *const allowed[]{"id", "name", "mesh", "hp", "width", "depth"};
+    const char *const allowed[]{"id", "name", "mesh", "hp", "width", "depth", "foundation_max_height_delta"};
     keys(l, t, allowed);
     return {string_field(l, p, t, "id", StringKind::key, true),
             string_field(l, p, t, "name", StringKind::label, true),
             string_field(l, p, t, "mesh", StringKind::path, true),
             number_field(l, t, "hp", true),
             number_field(l, t, "width", true),
-            number_field(l, t, "depth", true)};
+            number_field(l, t, "depth", true), optional_nonnegative(l,t,"foundation_max_height_delta")};
 }
 StartSite start(lua_State *l, Parse &p, int t) {
     const char *const allowed[]{"id", "building", "x", "z"};
@@ -256,6 +264,8 @@ StartSite start(lua_State *l, Parse &p, int t) {
         const auto &b = p.data.buildings[s.building];
         require(l, terrain_footprint_clear(p.data.terrain, s.x, s.z, b.width, b.depth),
                 "start building footprint outside map or blocked terrain");
+        require(l, terrain_foundation_clear(p.data.terrain,s.x,s.z,b.width,b.depth,b.foundation_max_height_delta),
+                "start building foundation too uneven");
     }
     return s;
 }
@@ -314,6 +324,41 @@ void terrain(lua_State *l, Parse &p, int map) {
     }
     require(l, seen == count, "terrain costs contain holes");
     lua_pop(l, 1);
+    field(l,map,"heights");
+    if (lua_isnil(l,-1)) {
+        lua_pop(l,1);
+        field(l,map,"max_gradient");
+        require(l,lua_isnil(l,-1),"max_gradient requires heights");
+        lua_pop(l,1);
+        return;
+    }
+    const int height_table=lua_gettop(l);
+    uint32_t vertices{};
+    require(l,terrain_vertex_count(def,&vertices) && size_t(vertices)<=p.limits->max_host_bytes/sizeof(float) &&
+            lua_istable(l,height_table) && lua_objlen(l,height_table)==vertices,
+            "terrain heights must match (columns+1)*(rows+1)");
+    def.max_gradient = number_field(l,map,"max_gradient",true);
+    require(l,!p.copying || p.height_count==vertices,"terrain vertex count changed");
+    p.height_count=vertices;
+    seen=0;
+    lua_pushnil(l);
+    while(lua_next(l,height_table)) {
+        require(l,lua_type(l,-2)==LUA_TNUMBER && lua_type(l,-1)==LUA_TNUMBER,"height indices/values must be numbers");
+        const double index=lua_tonumber(l,-2),value=lua_tonumber(l,-1);
+        require(l,index>=1 && index<=vertices && floor(index)==index && isfinite(value) &&
+                fabs(value)<=FLT_MAX,"invalid terrain height");
+        const float h=float(value);
+        require(l,value==0 || h!=0,"height underflow");
+        if(p.copying) const_cast<float *>(def.heights)[uint32_t(index)-1]=h;
+        ++seen;
+        lua_pop(l,1);
+    }
+    require(l,seen==vertices,"terrain heights contain holes");
+    lua_pop(l,1);
+    if(p.copying)
+        for(uint32_t i=0;i<count;++i)
+            if(!terrain_cell_walkable(def,i))
+                const_cast<uint16_t *>(def.costs)[i]=0;
 }
 void parse_tables(lua_State *l, Parse &p, int root) {
     const char *const allowed[]{"version", "resources", "actors", "buildings", "map"};
@@ -329,7 +374,7 @@ void parse_tables(lua_State *l, Parse &p, int root) {
                                        p.data.building_count);
     field(l, root, "map");
     const int map = lua_gettop(l);
-    const char *const map_keys[]{"columns", "rows", "cell_size", "costs", "starts"};
+    const char *const map_keys[]{"columns", "rows", "cell_size", "costs", "starts", "heights", "max_gradient"};
     keys(l, map, map_keys);
     terrain(l, p, map);
     definitions<StartSite, start>(l, p, map, "starts", const_cast<StartSite *>(p.data.starts),
@@ -372,6 +417,8 @@ void parse_content(lua_State *l, void *opaque) {
     account<StartSite>(l, p, p.data.start_count);
     const uint32_t terrain_count = p.data.terrain.columns * p.data.terrain.rows;
     account<uint16_t>(l, p, terrain_count);
+    account<float>(l,p,p.height_count);
+    p.data.terrain.heights = allocate<float>(l,p,p.height_count);
     p.data.terrain.costs = allocate<uint16_t>(l, p, terrain_count);
     p.data.resources = allocate<ResourceDef>(l, p, p.data.resource_count);
     p.data.actors = allocate<ActorDef>(l, p, p.data.actor_count);
