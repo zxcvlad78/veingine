@@ -188,10 +188,10 @@ AssetError measure(Lines lines, Counts *counts) {
     return {ASSET_OK, 0};
 }
 template <typename T> T *allocate(AssetArena *a, size_t count) {
-    if (!count)
+    if (!count || count > SIZE_MAX / sizeof(T)) {
+        a->status = count ? ASSET_LIMIT : ASSET_INVALID;
         return nullptr;
-    if (count > SIZE_MAX / sizeof(T))
-        return nullptr;
+    }
     return static_cast<T *>(asset_allocate(a, count * sizeof(T), alignof(T)));
 }
 bool normalize(double x, double y, double z, Vec3 *out) {
@@ -332,7 +332,9 @@ AssetError import_obj_mesh(const AssetInput &in, AssetArena *arena, AssetInput *
     AssetArena staging{arena->server, nullptr, ASSET_OK};
     MeshData *mesh{};
     auto result = decode_obj_mesh(in, &staging, &mesh);
-    if (result.status == ASSET_OK) {
+    if (result.status == ASSET_OK && !mesh)
+        result = error(0);
+    if (result.status == ASSET_OK && mesh) {
         const size_t bytes = mesh_asset_size(mesh->count, mesh->frames, mesh->index_count, mesh->textured);
         auto *encoded = allocate<uint8_t>(arena, bytes);
         if (!encoded)

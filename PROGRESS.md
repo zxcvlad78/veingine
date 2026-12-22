@@ -408,3 +408,5 @@
 - Финальный агрегат Release после переноса CPU mesh/OBJ: 55/55 tests, 73°C peak sampled. OBJ direct decode allocates typed data directly, без промежуточного native blob; isolated 1000-triangle budget 224401 → 116641 B peak (−48%), same resident 108329 B.
 - Владелец изменил приоритет: завершить текущую стабилизацию, отложить дальнейшее развитие editor; 3D dark fantasy RTS разрабатывать внутри `examples/dark_fantasy_rts`, не в ядре.
 - Headless Release -Werror 31/31; standalone schema 1/1, level 2/2, assets 5/5, renderer3d 2/2. Clang -Werror ASan/UBSan: CPU 40/40 с LSan; GPU 15/15 без LSan (известный external SDL/GL leak, см. docs/validation.md).
+
+- Статический анализ Clang новых CPU modules: защитил OBJ importer от ложного ASSET_OK при отказе выделения/нулевом указателе. Повторный analyzer чист, Release 55/55 и ASan/UBSan/LSan mesh 2/2.
