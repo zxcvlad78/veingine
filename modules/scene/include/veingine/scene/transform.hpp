@@ -1,0 +1,34 @@
+#pragma once
+#include "veingine/ecs/types.hpp"
+namespace veingine::scene {
+struct Vec3 {
+    float x, y, z;
+};
+struct Quaternion {
+    float x, y, z, w;
+};
+struct Matrix4 {
+    float values[16];
+}; // column-major affine
+struct Transform {
+    Vec3 translation{};
+    Quaternion rotation{0, 0, 0, 1};
+    Vec3 scale{1, 1, 1};
+};
+struct GlobalTransform {
+    Matrix4 matrix;
+};
+struct Parent {
+    ecs::EcsEntity entity{};
+}; // zero generation denotes root
+struct SceneComponents {
+    ecs::EcsComponent local, global, parent;
+};
+// Transform requires GlobalTransform and Parent. Register before spawning.
+ecs::EcsStatus scene_register(ecs::EcsWorld *, SceneComponents *);
+bool transform_matrix(const Transform &, Matrix4 *);
+bool matrix_affine(const Matrix4 &);
+bool matrix_compose(const Matrix4 &parent, const Matrix4 &local, Matrix4 *);
+Vec3 transform_point(const Matrix4 &, Vec3);
+Vec3 transform_vector(const Matrix4 &, Vec3);
+} // namespace veingine::scene

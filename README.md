@@ -4,7 +4,7 @@ Standalone procedural C++20 game-engine library. No game-specific IDs, assets, S
 
 ## ECS-first architecture
 
-The engine runtime uses one ECS world for scene/component data. Low-level device and transport services remain explicit resources; runtime integration milestones are tracked in ROADMAP.md. ECS supports transitive [required components](docs/ecs.md#required-components), used by retained UI. [Schedule](docs/schedule.md) drives fixed/update/render systems from the main loop.
+The engine runtime uses one ECS world for scene/component data. Low-level device and transport services remain explicit resources; runtime integration milestones are tracked in ROADMAP.md. ECS supports transitive [required components](docs/ecs.md#required-components), used by retained UI. [Schedule](docs/schedule.md) drives fixed/update/render systems from the main loop. [Scene and render ECS](docs/scene.md) provide shared transforms and component-driven 2D/3D drawing.
 
 ## Modules
 
@@ -26,6 +26,8 @@ A test-enabled aggregate build compiles each header in its own otherwise empty t
 | jobs / veingine::jobs | persistent bounded worker pool and range dispatch | POSIX threads |
 | schedule / veingine::schedule | ECS fixed/update/render systems, access-aware task batches | ecs, loop, jobs |
 | ecs / veingine::ecs | paged sparse sets, compact archetype SoA, arbitrary-length signatures, generational entities and queries | none |
+| scene / veingine::scene | ECS local/global transforms and hierarchy | ecs |
+| render_ecs / veingine::render_ecs | ECS camera, sprite, mesh and light extraction, culling and batches | scene, renderer2d, renderer3d |
 | ui / veingine::ui | bounded immediate-mode UI, layout, UTF-8 input, font atlas and draw commands | FreeType, no GL |
 | ui_ecs / veingine::ui_ecs | retained ECS UI, typed Node and visual components, flex/grid, input | ui, ecs |
 | ui_gl / veingine::ui_gl | single-upload GL backend, clipped command batches | ui, graphics |

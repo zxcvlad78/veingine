@@ -1,14 +1,14 @@
-#include "veingine/graphics/detail/gl.hpp"
 #include "veingine/renderer2d/batch.hpp"
+#include "veingine/graphics/detail/gl.hpp"
 #include <limits.h>
 namespace veingine::renderer2d {
+using graphics::BufferUsage;
 using graphics::RenderError;
 using graphics::Viewport;
-using graphics::BufferUsage;
-using graphics::detail::error;
-using graphics::detail::gl_ok;
 using graphics::detail::attribute;
 using graphics::detail::buffer_upload;
+using graphics::detail::error;
+using graphics::detail::gl_ok;
 
 bool batch2d_create(Batch2D *b, uint32_t program, RenderError *e) {
     if (!b || b->vao || !program)
@@ -51,6 +51,7 @@ bool batch2d_draw(Batch2D *b, uint32_t tex, const void *vertices, size_t count, 
         return error(e, "invalid clip rectangle");
     glViewport(v.x, v.y, v.width, v.height);
     glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
     if (clip) {
         glEnable(GL_SCISSOR_TEST);
         glScissor(clip->x, clip->y, clip->width, clip->height);
@@ -62,7 +63,8 @@ bool batch2d_draw(Batch2D *b, uint32_t tex, const void *vertices, size_t count, 
     else {
         glEnable(GL_BLEND);
         glBlendEquation(GL_FUNC_ADD);
-        glBlendFunc(GL_SRC_ALPHA, blend == BlendMode::alpha ? GL_ONE_MINUS_SRC_ALPHA : GL_ONE);
+        glBlendFuncSeparate(GL_SRC_ALPHA, blend == BlendMode::alpha ? GL_ONE_MINUS_SRC_ALPHA : GL_ONE, GL_ONE,
+                            blend == BlendMode::alpha ? GL_ONE_MINUS_SRC_ALPHA : GL_ONE);
     }
     glUseProgram(b->program);
     glUniform2f(b->viewport_uniform, static_cast<float>(w), static_cast<float>(h));

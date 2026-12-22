@@ -1,17 +1,17 @@
+#include "veingine/renderer2d/instances.hpp"
 #include "veingine/graphics/detail/gl.hpp"
 #include "veingine/graphics/shader.hpp"
-#include "veingine/renderer2d/instances.hpp"
 #include <limits.h>
 namespace veingine::renderer2d {
-using graphics::RenderError;
-using graphics::Viewport;
 using graphics::BufferUsage;
-using graphics::shader_link_source;
+using graphics::RenderError;
 using graphics::shader_destroy;
-using graphics::detail::error;
-using graphics::detail::gl_ok;
+using graphics::shader_link_source;
+using graphics::Viewport;
 using graphics::detail::attribute;
 using graphics::detail::buffer_upload;
+using graphics::detail::error;
+using graphics::detail::gl_ok;
 
 bool sprite_instance_batch_create(SpriteInstanceBatch *out, RenderError *e) {
     if (!out || out->vao || out->program)
@@ -68,13 +68,15 @@ bool sprite_instance_batch_draw(SpriteInstanceBatch *b, uint32_t tex, const Spri
         return error(e, "invalid sprite instance draw");
     glViewport(v.x, v.y, v.width, v.height);
     glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
     glDisable(GL_SCISSOR_TEST);
     if (blend == BlendMode::opaque)
         glDisable(GL_BLEND);
     else {
         glEnable(GL_BLEND);
         glBlendEquation(GL_FUNC_ADD);
-        glBlendFunc(GL_SRC_ALPHA, blend == BlendMode::alpha ? GL_ONE_MINUS_SRC_ALPHA : GL_ONE);
+        glBlendFuncSeparate(GL_SRC_ALPHA, blend == BlendMode::alpha ? GL_ONE_MINUS_SRC_ALPHA : GL_ONE, GL_ONE,
+                            blend == BlendMode::alpha ? GL_ONE_MINUS_SRC_ALPHA : GL_ONE);
     }
     glUseProgram(b->program);
     glUniform2f(b->viewport_uniform, w, h);

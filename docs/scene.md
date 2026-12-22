@@ -1,0 +1,49 @@
+# ECS scene and rendering
+
+`veingine::scene` is headless (depends on ecs only). Transform is a POD TRS
+(translation, quaternion XYZW, scale); it requires GlobalTransform and Parent.
+Parent uses generational entity handles. Zero generation means a root.
+Register once with scene_register, set Transform to authored values after
+explicit spawn (ECS explicit components are byte-zeroed), or add an authored
+Transform. Render camera/renderable/light dependencies use an identity TRS
+default. GlobalTransform stores one common column-major matrix, used by both
+2D and 3D. A 2D entity uses the XY plane.
+
+Hierarchy update computes local matrices, resolves parents iteratively using
+a bounded hash and ancestry stack, stages results and publishes after a
+successful traversal. Invalid quaternions, invalid/stale/missing parents,
+cycles and limits reject the whole update; there is no recursive call stack.
+A flat scene skips parent lookup. Scratch allocated once, no frame allocation.
+Run in ECS schedule after gameplay movement and before extraction; read local
+and Parent, write GlobalTransform. No automatic dirty propagation yet.
+
+`veingine::render_ecs` is the render-facing ECS adapter, not a second world.
+Uses the same SceneComponents supplied by caller. Register once:
+- Sprite2D: size, local anchor, UV, tint, texture, painter order, blend.
+  Camera2D: zoom and logical viewport center, position/rotation from Transform.
+- MeshRenderer: mesh resource pointer, material, optional local bounds,
+  animation frame pair/mix; camera derives eye/-Z forward/+Y up from Transform.
+  DirectionalLight uses +Z direction, color and ambient.
+- Visibility: optional sparse false excludes from rendering. Despawn or
+  remove a render component immediately excludes from next frame.
+
+After hierarchy_update, render_2d or render_3d queries current entity
+columns directly. Screen bounds/frustum culling; bounded scratch; a
+no-sort fast path, otherwise allocation-free heapsort. 2D preserves painter
+order and groups adjacent same texture/blend. 3D groups compatible *opaque*
+mesh/material/frame data into instanced draw calls. Resource ownership
+remains explicit: meshes, textures, shaders, device/context, and shadow
+targets must stay live. The caller binds target and configures 3D pass
+(depth/viewport/culling); 2D backend establishes its own blend/culling state.
+Camera/light entities chosen by the caller, no hidden active camera global.
+GPU driver buffer growth is independently governed by low-level backend.
+No retained game-object list, invisible fallback mesh, or content IDs.
+
+Scope: this adds actual ECS scene and render paths; low-level renderer APIs
+stay available for custom tools/backends. No PBR pipeline, transparent 3D
+sorting, automatic dirty update, asset manager or render graph implied.
+
+GPU test: real 3D camera + frustum + two triangle instances in one draw;
+offscreen third skipped. Despawn/remove draw no pixels. Two overlapping
+sprites from same texture render in painter order in one instanced draw,
+offscreen third skipped, visibility toggling reveals underlying sprite.

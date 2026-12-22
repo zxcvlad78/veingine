@@ -320,3 +320,14 @@
 - Существующий examples/loop_jobs использует schedule_callbacks в реальном main loop. 60 кадров/60 fixed ticks, 10k entities, 60 serial/60 parallel batches, 480 worker ranges, 440488 tracked ECS bytes без роста. Калибровка: light serial 0.006/0.008ms vs parallel 0.009/0.012ms (p50/p95), heavy 1.735/1.884ms vs 0.621/0.758ms; выбор serial/parallel соответственно.
 - CTest 31/31; standalone schedule -Werror + ASan/UBSan/LSan 1/1. Проверены конфликтующие/независимые системы, топологический порядок, структурный lock, phases, cycle/stop. После замеров 52°C. Документация docs/schedule.md.
 - Следующий этап: общий transform/scene, render ECS systems; затем audio/script/network интеграция.
+
+
+## 2026-12-22 — общая ECS сцена и 2D/3D рендер
+
+- Новые independent scene и render_ecs. Transform TRS требует GlobalTransform/Parent; одна матрица для 2D/3D. Иерархия итеративная, generational parent, staging all-or-nothing, preallocated hash/stack, flat fast path. Неверный parent/cycle/invalid matrix отклоняется без частичного publish.
+- Камеры, Sprite2D, MeshRenderer, DirectionalLight и Visibility — ECS-компоненты. Renderable/camera/light требуют identity Transform. Рендер напрямую обходит query, не хранит вторую сцену. 2D painter order, screen culling, adjacent same texture/blend batches; 3D frustum и instancing по mesh/material/frame. Bounded scratch, no sort/copy для уже упорядоченных ключей. GL backend остаётся ресурсом.
+- Исправлены R02/R03 из предыдущего review в обоих 2D draw paths: separate alpha blend и отключение 3D culling state перед 2D. GPU test смешанный 3D→2D.
+- Фактический GPU test: 2 видимых 3D entity / 1 instanced draw, 1 culled; удаление компонент/сущности убирает пиксели. 2 overlapping sprite entities / 1 draw, 1 culled, смена Visibility видна в пикселях. CTest 33/33. Scene standalone -Werror ASan/UBSan/LSan 1/1.
+- docs/scene.md: границы и порядок вызова; PBR, transparent 3D ordering и automatic dirty transforms пока вне scope. Следующий этап audio/script/network через ECS.
+
+- Render ECS standalone Release, -Werror, GPU 1/1; температура после сборки 60°C.
