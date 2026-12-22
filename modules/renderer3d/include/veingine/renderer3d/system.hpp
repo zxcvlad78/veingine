@@ -7,8 +7,10 @@ struct RenderStats {
     uint32_t submitted, culled, unavailable, draw_calls;
     size_t allocated_bytes;
 };
+// texture_type is the legacy albedo type. PBR dependencies use their actual
+// registered native texture payload tags (sRGB/linear/mask types may differ).
 RenderScratch *render_create(uint32_t max_visible, const assets::AssetServer *, assets::AssetTypeId mesh_type,
-                             assets::AssetTypeId texture_type);
+                             assets::AssetTypeId texture_type, assets::AssetTypeId material_type = {});
 void render_destroy(RenderScratch *);
 RenderStats render_stats(const RenderScratch *);
 // Borrow backend and target. Call after scene hierarchy update, on GL owner

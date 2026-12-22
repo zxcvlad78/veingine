@@ -1,30 +1,73 @@
 #pragma once
+#include "veingine/assets/loader.hpp"
 #include "veingine/graphics/target.hpp"
 #include "veingine/graphics/texture.hpp"
 #include "veingine/renderer3d/mesh.hpp"
 
 namespace veingine::renderer3d {
-// Minimal linear-space directional material. Lights/material coefficients belong
-// to the client. A custom shader can use the same mesh input layout directly.
+// Explicit material modes. The legacy directional path is retained for existing
+// clients; metallic-roughness PBR is selected by enabling PbrFactors.
+struct PbrFactors {
+    bool enabled{};
+    bool encode_srgb{}; // Explicit LDR output only; do not enable framebuffer sRGB at the same time.
+    float metallic{}, roughness{.5f}, ao{1}, normal_scale{1}, team_strength{1};
+    float emissive[3]{}, team_color[3]{1, 1, 1};
+};
+// Shared immutable runtime PBR resource. Referenced texture leases are
+// owned by the caller and must outlive the material and referencing entities.
+// Handles are process-local; this memory descriptor is not a durable file format.
+struct PbrMaterialAsset {
+    assets::AssetHandle albedo{}, orm{}, normal{}, emissive_map{}, team_mask{};
+    bool encode_srgb{};
+    float metallic{}, roughness{.5f}, ao{1}, normal_scale{1}, team_strength{1};
+    float emissive[3]{};
+};
+const void *pbr_material_asset_type_tag();
+assets::AssetLoader pbr_material_asset_loader();
+size_t pbr_material_asset_size();
+bool pbr_material_asset_encode(void *, size_t capacity, const PbrMaterialAsset &);
 struct LitProgram {
     uint32_t id{};
     int view{}, model{}, frame_mix{}, instanced{}, texture{}, textured{}, tint{};
     int light_direction{}, light_color{}, ambient{}, shadow_map{}, has_shadow{}, light_matrix{},
         shadow_bias{};
+    int pbr_enabled{}, pbr_encode{}, eye{}, pbr_scalar{}, pbr_emissive{}, pbr_team{}, team_strength{},
+        pbr_maps{}, orm{}, normal_map{}, emissive_map{}, team_mask{};
+    int hemisphere{}, environment_up{}, sky{}, ground{}, rim_color{}, rim_settings{}, fog_color{},
+        fog_settings{}, shadow_pcf_radius{};
 };
 struct Material3D {
     const graphics::Texture *albedo;
     float tint[4];
+    PbrFactors pbr{};
+    // PBR texture inputs: base color/emissive are sRGB color, other maps linear.
+    // ORM R=occlusion/G=perceptual roughness/B=metallic; normal RGB tangent-space;
+    // team_mask alpha (mask8 compatible). Missing maps use authored scalar factors.
+    const graphics::Texture *orm{}, *normal{}, *emissive_map{}, *team_mask{};
 };
+// Shared scene lighting, all RGB values linear. Hemisphere is diffuse sky/
+// ground irradiance, not cubemap IBL. Rim is an explicit stylized additive term.
+// Fog density has units 1/world-unit at fog_base_height, fog_height_falloff
+// has units 1/world-unit along up. Zero density disables fog.
+struct EnvironmentLight {
+    bool hemisphere{};
+    float up[3]{0, 1, 0};
+    float sky[3]{}, ground[3]{}, rim_color[3]{};
+    float rim_strength{}, rim_power{4};
+    float fog_color[3]{}, fog_density{}, fog_height_falloff{}, fog_base_height{};
+};
+bool environment_light_valid(const EnvironmentLight &);
 struct DirectionalLightParams {
     float direction[3]; // from surface towards light
     float color[3];
     float ambient[3];
+    EnvironmentLight environment{};
 };
 struct DirectionalShadow {
     const graphics::RenderTarget *target; // completed depth-only render
     float view_projection[16];
     float bias;
+    uint32_t pcf_radius{}; // Depth texels, 0=hard, 1=3x3; maximum 4=9x9.
 };
 bool lit_program_create(LitProgram *, graphics::RenderError *);
 void lit_program_destroy(LitProgram *);
@@ -32,7 +75,16 @@ void lit_program_destroy(LitProgram *);
 // view_projection and model are column-major. Non-instanced model is nonsingular affine.
 // For instanced lit rendering every uploaded instance must be nonsingular affine;
 // caller validates nonsingularity before upload (the CPU instance payload is not retained).
+// PBR requires camera_position (world-space eye XYZ). Tint, vertex color,
+// team color and lights are linear; emissive is linear radiance. PBR outputs
+// linear RGB unless explicitly encoding sRGB for an LDR destination. Direct
+// GGX/Smith/Schlick shading, no image-based lighting; roughness has a numeric
+// minimum for the finite microfacet lobe. Normal maps need nondegenerate UVs.
+// Optional hemisphere/rim/height fog affect the PBR path before output encoding.
+// PCF depth comparisons apply to either shading mode.
+bool pbr_factors_valid(const PbrFactors &);
 bool lit_draw(const LitProgram &, const Mesh3D &, const Material3D &, const DirectionalLightParams &,
               const DirectionalShadow *, const float view_projection[16], const float model[16],
-              float frame_mix, bool instanced, graphics::RenderError *);
+              float frame_mix, bool instanced, graphics::RenderError *,
+              const float camera_position[3] = nullptr);
 } // namespace veingine::renderer3d

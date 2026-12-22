@@ -15,9 +15,13 @@ struct MeshRenderer {
     uint32_t frame_a{}, frame_b{};
     float frame_mix{};
     bool has_bounds{};
+    // Optional shared PBR material. When assigned, legacy albedo must be zero.
+    assets::AssetHandle material{};
+    float team_color[3]{1, 1, 1}; // Linear per-instance mask tint.
 };
 struct DirectionalLight {
     float color[3], ambient[3];
+    EnvironmentLight environment{};
 };
 struct RenderComponents {
     scene::SceneComponents scene;

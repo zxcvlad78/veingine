@@ -69,17 +69,26 @@ int main() {
     renderer2d::RenderComponents ids2{};
     renderer3d::RenderComponents ids3{};
     auto *hierarchy = hierarchy_create(32);
-    auto *server = assets::asset_server_create({nullptr, 8, 3, 8, 1, 128, 1 << 20, 2 << 20, 4096});
+    auto *server = assets::asset_server_create({nullptr, 8, 6, 8, 1, 128, 1 << 20, 2 << 20, 4096});
     TextureAssetSettings texture_settings{TextureFormat::rgba8, TextureFilter::nearest};
+    TextureAssetSettings srgb_settings{TextureFormat::srgb8_alpha8, TextureFilter::nearest};
+    TextureAssetSettings mask_settings{TextureFormat::mask8, TextureFilter::nearest};
     renderer3d::MeshAssetSettings mesh_settings{BufferUsage::immutable};
-    assets::AssetTypeId texture_type{}, mesh_type{}, mesh_file_type{};
+    assets::AssetTypeId texture_type{}, mesh_type{}, mesh_file_type{}, material_type{}, srgb_type{},
+        mask_type{};
     check(server &&
               assets::asset_register(server, texture_asset_loader(&texture_settings), &texture_type) ==
                   assets::ASSET_OK &&
               assets::asset_register(server, renderer3d::mesh_asset_loader(&mesh_settings), &mesh_type) ==
                   assets::ASSET_OK &&
               assets::asset_register(server, renderer3d::mesh_file_asset_loader(&mesh_settings),
-                                     &mesh_file_type) == assets::ASSET_OK,
+                                     &mesh_file_type) == assets::ASSET_OK &&
+              assets::asset_register(server, renderer3d::pbr_material_asset_loader(), &material_type) ==
+                  assets::ASSET_OK &&
+              assets::asset_register(server, texture_asset_loader(&srgb_settings), &srgb_type) ==
+                  assets::ASSET_OK &&
+              assets::asset_register(server, texture_asset_loader(&mask_settings), &mask_type) ==
+                  assets::ASSET_OK,
           "asset types");
     check(!renderer2d::render_create(32, server, mesh_type) &&
               !renderer3d::render_create(32, server, texture_type, mesh_type),
@@ -89,7 +98,7 @@ int main() {
               !renderer3d::render_create(32, server, mesh_type, foreign),
           "foreign native asset types");
     auto *render2 = renderer2d::render_create(32, server, texture_type);
-    auto *render3 = renderer3d::render_create(32, server, mesh_type, texture_type);
+    auto *render3 = renderer3d::render_create(32, server, mesh_type, texture_type, material_type);
     check(world && hierarchy && render2 && render3 && scene_register(world, &scene) == ECS_OK,
           "register scene");
     SceneComponents forged_scene = scene;
@@ -181,6 +190,56 @@ int main() {
     pixel(18, 31, 26, 51, 230);
     pixel(46, 31, 26, 51, 230);
     pixel(32, 31, 0, 0, 0);
+    auto *left_material = static_cast<renderer3d::MeshRenderer *>(ecs_get(world, left, ids3.mesh));
+    auto *right_material = static_cast<renderer3d::MeshRenderer *>(ecs_get(world, right, ids3.mesh));
+    check(left_material && right_material, "PBR material components");
+    renderer3d::PbrMaterialAsset descriptor{};
+    const size_t material_size = renderer3d::pbr_material_asset_size();
+    auto *material_bytes = static_cast<uint8_t *>(malloc(material_size));
+    assets::AssetHandle shared{}, metal{};
+    check(material_bytes &&
+              renderer3d::pbr_material_asset_encode(material_bytes, material_size, descriptor) &&
+              assets::asset_request_memory(server, material_type, "test/shared-material", 0, material_bytes,
+                                           material_size, &shared) == assets::ASSET_OK,
+          "shared PBR material resource");
+    ready(server, shared);
+    left_material->material = right_material->material = shared;
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    check(renderer3d::render_draw(render3, world, ids3, camera3, sun, lit, nullptr, &error) &&
+              renderer3d::render_stats(render3).submitted == 2 &&
+              renderer3d::render_stats(render3).draw_calls == 1,
+          "shared PBR material retains instancing");
+    // Team tint is irrelevant without a mask and must not split this batch.
+    right_material->team_color[0] = 0;
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    check(renderer3d::render_draw(render3, world, ids3, camera3, sun, lit, nullptr, &error) &&
+              renderer3d::render_stats(render3).draw_calls == 1,
+          "unmasked team tint does not split shared material");
+    descriptor.metallic = .9f;
+    check(renderer3d::pbr_material_asset_encode(material_bytes, material_size, descriptor) &&
+              assets::asset_request_memory(server, material_type, "test/metal-material", 0, material_bytes,
+                                           material_size, &metal) == assets::ASSET_OK,
+          "distinct PBR material resource");
+    ready(server, metal);
+    right_material->material = metal;
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    check(renderer3d::render_draw(render3, world, ids3, camera3, sun, lit, nullptr, &error) &&
+              renderer3d::render_stats(render3).submitted == 2 &&
+              renderer3d::render_stats(render3).draw_calls == 2,
+          "distinct shared material assets split batches");
+    descriptor.metallic = 2;
+    check(!renderer3d::pbr_material_asset_encode(material_bytes, material_size, descriptor),
+          "invalid PBR factor rejected before publication");
+    free(material_bytes);
+    check(assets::asset_release(server, metal) == assets::ASSET_OK, "release material");
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    check(renderer3d::render_draw(render3, world, ids3, camera3, sun, lit, nullptr, &error) &&
+              renderer3d::render_stats(render3).submitted == 1 &&
+              renderer3d::render_stats(render3).unavailable == 1,
+          "stale material reference skipped");
+    left_material->material = right_material->material = {};
+    right_material->team_color[0] = 1;
+    check(assets::asset_release(server, shared) == assets::ASSET_OK, "release shared material");
     // Bad mesh payload must not replace the live GPU mesh or the ECS handle.
     mesh_wire[12] = 2;
     check(assets::asset_reload_memory(server, mesh, mesh_wire, sizeof(mesh_wire)) == assets::ASSET_OK,
@@ -246,6 +305,51 @@ int main() {
               renderer3d::render_stats(render3).submitted == 1,
           "textured indexed mesh asset");
     pixel(32, 31, 255, 255, 255);
+    assets::AssetHandle srgb_texture{}, team_mask{}, masked_material{};
+    const uint8_t mask_wire[]{1, 0, 0, 0, 1, 0, 0, 0, 255};
+    check(assets::asset_request_memory(server, srgb_type, "test/white-srgb", 0, image, sizeof(image),
+                                       &srgb_texture) == assets::ASSET_OK &&
+              assets::asset_request_memory(server, mask_type, "test/team-mask", 0, mask_wire,
+                                           sizeof(mask_wire), &team_mask) == assets::ASSET_OK,
+          "separate sRGB and coverage loader types");
+    ready(server, srgb_texture);
+    ready(server, team_mask);
+    renderer3d::PbrMaterialAsset masked{};
+    masked.albedo = srgb_texture;
+    masked.team_mask = team_mask;
+    material_bytes = static_cast<uint8_t *>(malloc(material_size));
+    check(material_bytes && renderer3d::pbr_material_asset_encode(material_bytes, material_size, masked) &&
+              assets::asset_request_memory(server, material_type, "test/masked-material", 0, material_bytes,
+                                           material_size, &masked_material) == assets::ASSET_OK,
+          "shared texture-dependent material");
+    free(material_bytes);
+    ready(server, masked_material);
+    textured_renderer.albedo = {};
+    textured_renderer.material = masked_material;
+    textured_renderer.team_color[1] = textured_renderer.team_color[2] = 0;
+    check(ecs_set(world, textured_entity, ids3.mesh, &textured_renderer) == ECS_OK, "assign masked material");
+    textured_renderer.team_color[0] = 0;
+    textured_renderer.team_color[2] = 1;
+    auto blue_entity = spawn(world, scene, ids3.mesh, &textured_renderer, {.7f, 0, 0});
+    check(hierarchy_update(hierarchy, world, scene) == HIERARCHY_OK, "masked mesh transforms");
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    check(renderer3d::render_draw(render3, world, ids3, camera3, sun, lit, nullptr, &error) &&
+              renderer3d::render_stats(render3).submitted == 2 &&
+              renderer3d::render_stats(render3).draw_calls == 2,
+          "separate loader type maps resolve and masked team colors split batches");
+    textured_renderer.team_color[0] = 1;
+    textured_renderer.team_color[2] = 0;
+    check(ecs_set(world, blue_entity, ids3.mesh, &textured_renderer) == ECS_OK, "same team tint");
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    check(renderer3d::render_draw(render3, world, ids3, camera3, sun, lit, nullptr, &error) &&
+              renderer3d::render_stats(render3).submitted == 2 &&
+              renderer3d::render_stats(render3).draw_calls == 1,
+          "same shared material and masked team tint batch together");
+    check(ecs_despawn(world, blue_entity) == ECS_OK &&
+              assets::asset_release(server, masked_material) == assets::ASSET_OK &&
+              assets::asset_release(server, team_mask) == assets::ASSET_OK &&
+              assets::asset_release(server, srgb_texture) == assets::ASSET_OK,
+          "release shared material and texture dependencies");
     check(ecs_despawn(world, textured_entity) == ECS_OK &&
               assets::asset_release(server, textured_mesh) == assets::ASSET_OK,
           "release textured asset");

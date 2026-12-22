@@ -18,6 +18,273 @@
             return 1;                                                                                        \
         }                                                                                                    \
     } while (0)
+static int srgb_texture_test(veingine::graphics::RenderTarget &target, veingine::graphics::RenderError &error) {
+    using namespace veingine::graphics;
+    namespace assets = veingine::assets;
+
+    // Legacy native bytes: little-endian width=2,height=1 + two RGBA texels.
+    // The same bytes must remain valid for explicit linear and sRGB asset registrations.
+    const uint8_t bytes[]{2, 0, 0, 0, 1, 0, 0, 0, 128, 128, 128, 64, 255, 255, 255, 192};
+    TextureAssetSettings srgb_settings{TextureFormat::srgb8_alpha8, TextureFilter::trilinear};
+    TextureAssetSettings linear_settings{TextureFormat::rgba8, TextureFilter::linear};
+    TextureAssetSettings invalid_settings{TextureFormat::invalid, TextureFilter::linear};
+    auto *server = assets::asset_server_create({nullptr, 3, 3, 3, 1, 128, 4096, 16384, 256});
+    CHECK(server);
+    assets::AssetTypeId srgb_type{}, linear_type{}, invalid_type{};
+    CHECK(assets::asset_register(server, texture_asset_loader(&srgb_settings), &srgb_type) == assets::ASSET_OK);
+    CHECK(assets::asset_register(server, texture_asset_loader(&linear_settings), &linear_type) == assets::ASSET_OK);
+    CHECK(assets::asset_register(server, texture_asset_loader(&invalid_settings), &invalid_type) == assets::ASSET_OK);
+    assets::AssetHandle srgb_handle{}, linear_handle{}, invalid_handle{};
+    CHECK(assets::asset_request_memory(server, srgb_type, "colors", 0, bytes, sizeof(bytes), &srgb_handle) ==
+          assets::ASSET_OK);
+    CHECK(assets::asset_request_memory(server, linear_type, "colors", 0, bytes, sizeof(bytes), &linear_handle) ==
+          assets::ASSET_OK);
+    CHECK(assets::asset_request_memory(server, invalid_type, "colors", 0, bytes, sizeof(bytes), &invalid_handle) ==
+          assets::ASSET_OK);
+    assets::AssetInfo a{}, b{}, bad{};
+    const auto deadline = SDL_GetTicks() + 2000;
+    do {
+        assets::asset_pump(server, 3);
+        CHECK(assets::asset_info(server, srgb_handle, &a) == assets::ASSET_OK &&
+              assets::asset_info(server, linear_handle, &b) == assets::ASSET_OK &&
+              assets::asset_info(server, invalid_handle, &bad) == assets::ASSET_OK);
+        if (!a.pending && !b.pending && !bad.pending)
+            break;
+        SDL_Delay(1);
+    } while (SDL_GetTicks() < deadline);
+    CHECK(!a.pending && !b.pending && !bad.pending &&
+          a.state == assets::ASSET_READY && b.state == assets::ASSET_READY &&
+          bad.state == assets::ASSET_FAILED && bad.error.status == assets::ASSET_DECODE);
+    const auto *srgb = static_cast<const Texture *>(assets::asset_get(server, srgb_handle, srgb_type));
+    const auto *linear = static_cast<const Texture *>(assets::asset_get(server, linear_handle, linear_type));
+    CHECK(srgb && linear && srgb->id && linear->id && srgb->width == 2 && srgb->height == 1);
+    CHECK(srgb->format == TextureFormat::srgb8_alpha8 && linear->format == TextureFormat::rgba8);
+    CHECK(!assets::asset_get(server, invalid_handle, invalid_type));
+
+    GLint internal = 0;
+    glBindTexture(GL_TEXTURE_2D, srgb->id);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_INTERNAL_FORMAT, &internal);
+    CHECK(internal == GL_SRGB8_ALPHA8);
+    GLint param = 0;
+    glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, &param);
+    CHECK(param == GL_LINEAR_MIPMAP_LINEAR);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 1, GL_TEXTURE_WIDTH, &param);
+    CHECK(param == 1);
+    glBindTexture(GL_TEXTURE_2D, linear->id);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_INTERNAL_FORMAT, &internal);
+    CHECK(internal == GL_RGBA8);
+
+    Texture invalid{};
+    CHECK(!texture_create(&invalid, 2, 1, TextureFormat::invalid, TextureFilter::linear, bytes + 8, &error));
+    CHECK(!invalid.id && invalid.format == TextureFormat::invalid);
+    CHECK(texture_storage_channels(TextureFormat::mask8) == 1 &&
+          texture_storage_channels(TextureFormat::srgb8_alpha8) == 4 &&
+          !texture_storage_channels(TextureFormat::invalid));
+
+    uint32_t program{};
+    CHECK(shader_link_source(
+        "#version 330 core\n"
+        "void main(){ vec2 p[3]=vec2[](vec2(-1,-1),vec2(3,-1),vec2(-1,3));"
+        "gl_Position=vec4(p[gl_VertexID],0,1); }",
+        "#version 330 core\n"
+        "uniform sampler2D tex; uniform float u; out vec4 color;"
+        "void main(){ color=texture(tex,vec2(u,0.5)); }",
+        &program, &error));
+    GLuint vao = 0;
+    glGenVertexArrays(1, &vao);
+    CHECK(vao);
+    target_bind(&target);
+    glViewport(0, 0, target.width, target.height);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_FRAMEBUFFER_SRGB); // output target is linear RGBA8
+    glBindVertexArray(vao);
+    glUseProgram(program);
+    const GLint u = glGetUniformLocation(program, "u");
+    const GLint tex = glGetUniformLocation(program, "tex");
+    CHECK(u >= 0 && tex >= 0);
+    glUniform1i(tex, 0);
+    glActiveTexture(GL_TEXTURE0);
+    unsigned char pixel[4]{};
+    glBindTexture(GL_TEXTURE_2D, srgb->id);
+    glUniform1f(u, .25f); // exact first texel center
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    CHECK(read_rgba({0, 0, 1, 1}, pixel, sizeof(pixel), &error));
+    // sRGB 128/255 decodes to ~0.216 (55/255), alpha must stay 64.
+    for (unsigned i = 0; i < 3; ++i) CHECK(pixel[i] >= 53 && pixel[i] <= 57);
+    CHECK(pixel[3] == 64);
+
+    glUniform1f(u, .5f); // half-way: decode BEFORE linear interpolation
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    CHECK(read_rgba({0, 0, 1, 1}, pixel, sizeof(pixel), &error));
+    for (unsigned i = 0; i < 3; ++i) CHECK(pixel[i] >= 153 && pixel[i] <= 157);
+    CHECK(pixel[3] >= 127 && pixel[3] <= 129);
+
+    glBindTexture(GL_TEXTURE_2D, linear->id);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    CHECK(read_rgba({0, 0, 1, 1}, pixel, sizeof(pixel), &error));
+    for (unsigned i = 0; i < 3; ++i) CHECK(pixel[i] >= 190 && pixel[i] <= 193);
+    CHECK(pixel[3] >= 127 && pixel[3] <= 129);
+
+    glUseProgram(0);
+    glBindVertexArray(0);
+    glDeleteVertexArrays(1, &vao);
+    shader_destroy(&program);
+    CHECK(assets::asset_release(server, srgb_handle) == assets::ASSET_OK &&
+          assets::asset_release(server, linear_handle) == assets::ASSET_OK &&
+          assets::asset_release(server, invalid_handle) == assets::ASSET_OK);
+    assets::asset_server_destroy(server);
+    CHECK(glGetError() == GL_NO_ERROR);
+    puts("GPU sRGB asset metadata, linear alpha and decode-before-filter sampling passed");
+    return 0;
+}
+
+static int mip_texture_test(veingine::graphics::RenderError &error) {
+    using namespace veingine::graphics;
+    // NPOT image: rectangular mip levels are 7x3, 3x1, 1x1.
+    constexpr int width = 7, height = 3;
+    uint8_t bytes[width * height * 4];
+    for (unsigned i = 0; i < sizeof(bytes); ++i) bytes[i] = 92;
+    GLint original = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &original);
+    Texture mip{}, legacy{}, rejected{};
+    CHECK(!texture_create(&rejected, width, height, TextureFormat::rgba8,
+                          TextureFilter::trilinear, nullptr, &error));
+    CHECK(!rejected.id);
+    RenderTarget target{};
+    CHECK(!target_create(&target, width, height, TargetColorFormat::rgba16f, true,
+                         TextureFilter::trilinear, &error));
+    CHECK(!target_create(&target, width, height, true, true, TextureFilter::trilinear, &error));
+    CHECK(!target.framebuffer && !target.color && !target.depth);
+    CHECK(texture_create(&mip, width, height, TextureFormat::rgba8, TextureFilter::trilinear,
+                         bytes, &error));
+    GLint param = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &param);
+    CHECK(param == original);
+    glBindTexture(GL_TEXTURE_2D, mip.id);
+    glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, &param);
+    CHECK(param == GL_LINEAR_MIPMAP_LINEAR);
+    glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, &param);
+    CHECK(param == GL_LINEAR);
+    int w = width, h = height;
+    for (int level = 0;; ++level) {
+        GLint lw = 0, lh = 0;
+        glGetTexLevelParameteriv(GL_TEXTURE_2D, level, GL_TEXTURE_WIDTH, &lw);
+        glGetTexLevelParameteriv(GL_TEXTURE_2D, level, GL_TEXTURE_HEIGHT, &lh);
+        CHECK(lw == w && lh == h);
+        if (w == 1 && h == 1) {
+            uint8_t pixel[4]{};
+            glGetTexImage(GL_TEXTURE_2D, level, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+            for (unsigned i = 0; i < sizeof(pixel); ++i) CHECK(pixel[i] == 92);
+            break;
+        }
+        w = w > 1 ? w / 2 : 1;
+        h = h > 1 ? h / 2 : 1;
+    }
+    CHECK(texture_create(&legacy, width, height, TextureFormat::rgba8, TextureFilter::linear,
+                         bytes, &error));
+    glBindTexture(GL_TEXTURE_2D, legacy.id);
+    glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, &param);
+    CHECK(param == GL_LINEAR);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 1, GL_TEXTURE_WIDTH, &param);
+    CHECK(param == 0);
+    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(original));
+    texture_destroy(&mip);
+    texture_destroy(&legacy);
+    CHECK(glGetError() == GL_NO_ERROR);
+    puts("GPU opt-in trilinear NPOT mip chain, asset loader and legacy filtering passed");
+    return 0;
+}
+
+static int hdr_target_test(veingine::graphics::RenderTarget &legacy,
+                           veingine::graphics::RenderTarget &depth_only,
+                           veingine::graphics::RenderError &error) {
+    using namespace veingine::graphics;
+    CHECK(legacy.color_format == TargetColorFormat::rgba8 && legacy.color && legacy.depth);
+    CHECK(depth_only.color_format == TargetColorFormat::none && !depth_only.color && depth_only.depth);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, legacy.framebuffer);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, depth_only.framebuffer);
+    glBindTexture(GL_TEXTURE_2D, legacy.color);
+
+    RenderTarget hdr{}, rejected{};
+    CHECK(!target_create(&rejected, 16, 16, static_cast<TargetColorFormat>(255), true,
+                         TextureFilter::linear, &error));
+    CHECK(!rejected.framebuffer && !rejected.color && !rejected.depth &&
+          rejected.color_format == TargetColorFormat::none);
+    CHECK(!target_create(&rejected, 16, 16, TargetColorFormat::none, false,
+                         TextureFilter::linear, &error));
+    CHECK(target_create(&hdr, 16, 16, TargetColorFormat::rgba16f, true, TextureFilter::linear, &error));
+    CHECK(hdr.color_format == TargetColorFormat::rgba16f && hdr.color && hdr.depth &&
+          hdr.width == 16 && hdr.height == 16);
+    GLint draw = 0, read = 0, bound = 0, internal = 0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
+    CHECK(draw == static_cast<GLint>(legacy.framebuffer) &&
+          read == static_cast<GLint>(depth_only.framebuffer) &&
+          bound == static_cast<GLint>(legacy.color));
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_INTERNAL_FORMAT, &internal);
+    CHECK(internal == GL_RGBA8);
+    glBindTexture(GL_TEXTURE_2D, hdr.color);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_INTERNAL_FORMAT, &internal);
+    CHECK(internal == GL_RGBA16F);
+    glBindTexture(GL_TEXTURE_2D, hdr.depth);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_INTERNAL_FORMAT, &internal);
+    CHECK(internal == GL_DEPTH_COMPONENT24);
+
+    uint32_t program{};
+    CHECK(shader_link_source(
+        "#version 330 core\n"
+        "void main(){ vec2 p[3]=vec2[](vec2(-1,-1),vec2(3,-1),vec2(-1,3));"
+        "gl_Position=vec4(p[gl_VertexID],0,1); }",
+        "#version 330 core\n"
+        "out vec4 color; void main(){color=vec4(4.0,2.0,0.625,1.0);gl_FragDepth=0.25;}",
+        &program, &error));
+    GLuint vao = 0;
+    glGenVertexArrays(1, &vao);
+    CHECK(vao);
+    glBindVertexArray(vao);
+    glUseProgram(program);
+    glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_FRAMEBUFFER_SRGB);
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_TRUE);
+    glDepthFunc(GL_LESS);
+    glClearDepth(1);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        const auto &active = pass ? legacy : hdr;
+        target_bind(&active);
+        CHECK(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE);
+        glViewport(0, 0, active.width, active.height);
+        glClearColor(0, 0, 0, 0);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        float rgba[4]{}, depth = 0;
+        glReadPixels(0, 0, 1, 1, GL_RGBA, GL_FLOAT, rgba);
+        glReadPixels(0, 0, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &depth);
+        if (!pass) {
+            CHECK(rgba[0] > 3.99f && rgba[0] < 4.01f && rgba[1] > 1.99f && rgba[1] < 2.01f);
+        } else {
+            CHECK(rgba[0] == 1 && rgba[1] == 1);
+        }
+        CHECK(rgba[2] > .62f && rgba[2] < .63f && rgba[3] == 1);
+        CHECK(depth > .249f && depth < .251f && glGetError() == GL_NO_ERROR);
+    }
+    glUseProgram(0);
+    glBindVertexArray(0);
+    glDeleteVertexArrays(1, &vao);
+    shader_destroy(&program);
+    target_destroy(&hdr);
+    CHECK(!hdr.framebuffer && !hdr.color && !hdr.depth && hdr.color_format == TargetColorFormat::none);
+    puts("GPU HDR RGBA16F color preserves values above 1; depth and legacy RGBA8 passed");
+    return 0;
+}
+
 int main() {
     using namespace veingine::graphics;
     using namespace veingine::platform;
@@ -109,6 +376,7 @@ int main() {
     CHECK(!texture_create(&t, 1, 1, TextureFormat::rgba8, TextureFilter::nearest, pixel, &error));
     CHECK(strstr(error.message, "pending OpenGL error") && !t.id && glGetError() == GL_NO_ERROR);
     CHECK(texture_create(&t, 1, 1, TextureFormat::rgba8, TextureFilter::nearest, pixel, &error));
+    CHECK(t.format == TextureFormat::rgba8);
     glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &state);
     CHECK(state == static_cast<GLint>(pbo));
     glGetIntegerv(GL_UNPACK_ROW_LENGTH, &state);
@@ -124,6 +392,7 @@ int main() {
     CHECK(downloaded[0] == pixel[0] && downloaded[1] == pixel[1] && downloaded[2] == pixel[2] &&
           downloaded[3] == pixel[3]);
     texture_destroy(&t);
+    CHECK(t.format == TextureFormat::invalid && !t.id);
     glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
     glDeleteBuffers(1, &pbo);
     uint32_t program = 0;
@@ -164,6 +433,9 @@ int main() {
     unlink(fifo);
     rmdir(fifo_dir);
     CHECK(fifo_rejected);
+    CHECK(srgb_texture_test(target, error) == 0);
+    CHECK(mip_texture_test(error) == 0);
+    CHECK(hdr_target_test(target, third, error) == 0);
     target_destroy(&other);
     target_destroy(&third);
     target_destroy(&target);

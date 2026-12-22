@@ -1,0 +1,299 @@
+#include "veingine/assets/mesh.hpp"
+#include "veingine/ecs/component.hpp"
+#include "veingine/ecs/entity.hpp"
+#include "veingine/ecs/world.hpp"
+#include "veingine/graphics/asset.hpp"
+#include "veingine/graphics/device.hpp"
+#include "veingine/platform/window.hpp"
+#include "veingine/renderer3d/asset.hpp"
+#include "veingine/renderer3d/shadow.hpp"
+#include "veingine/scene/hierarchy.hpp"
+#include "veingine/scene/visibility.hpp"
+#include <GL/glew.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+namespace r = veingine::renderer3d;
+namespace a = veingine::assets;
+namespace e = veingine::ecs;
+namespace s = veingine::scene;
+namespace g = veingine::graphics;
+namespace p = veingine::platform;
+static g::RenderError error{};
+static void check(bool valid, const char *label) {
+    if (!valid) {
+        fprintf(stderr, "shadow GPU: %s (%s)\n", label, error.message);
+        exit(1);
+    }
+}
+static a::AssetHandle quad(a::AssetServer *server, a::AssetTypeId type, const char *key, float size,
+                           unsigned frames) {
+    r::Vertex3D verts[12]{};
+    for (unsigned frame = 0; frame < frames; ++frame) {
+        const float h = size * .5f, x = float(frame) * .2f;
+        const float p[6][3]{{x - h, 0, -h}, {x - h, 0, h}, {x + h, 0, h},
+                            {x - h, 0, -h}, {x + h, 0, h}, {x + h, 0, -h}};
+        for (unsigned i = 0; i < 6; ++i)
+            verts[frame * 6 + i] = {{p[i][0], p[i][1], p[i][2]}, {1, 1, 1}, {0, 1, 0}};
+    }
+    unsigned char bytes[16 + sizeof(verts)]{};
+    const size_t n = a::mesh_asset_size(6, frames, 0, false);
+    a::AssetHandle handle{};
+    check(n <= sizeof(bytes) && a::mesh_asset_encode(bytes, n, verts, 6, frames, nullptr, 0, false) &&
+              a::asset_request_memory(server, type, key, 0, bytes, n, &handle) == a::ASSET_OK,
+          "request quad mesh");
+    const auto started = SDL_GetTicks();
+    while (SDL_GetTicks() - started < 3000) {
+        a::asset_pump(server, 4);
+        a::AssetInfo info{};
+        check(a::asset_info(server, handle, &info) == a::ASSET_OK, "mesh info");
+        if (!info.pending) {
+            check(info.state == a::ASSET_READY, "mesh uploaded");
+            return handle;
+        }
+        SDL_Delay(1);
+    }
+    check(false, "mesh timeout");
+    return {};
+}
+static e::EcsEntity spawn(e::EcsWorld *w, const r::RenderComponents &ids, e::EcsComponent component,
+                          const void *value, s::Vec3 translation, s::Quaternion rotation = {0, 0, 0, 1}) {
+    e::EcsEntity entity{};
+    s::Transform t{};
+    t.translation = translation;
+    t.rotation = rotation;
+    check(e::ecs_spawn(w, {&component, 1}, &entity) == e::ECS_OK &&
+              e::ecs_set(w, entity, component, value) == e::ECS_OK &&
+              e::ecs_set(w, entity, ids.scene.local, &t) == e::ECS_OK,
+          "ECS entity");
+    return entity;
+}
+static float depth_at(const r::DirectionalShadow &shadow, r::Vec3 p) {
+    r::Matrix4 vp{};
+    memcpy(vp.values, shadow.view_projection, sizeof(vp.values));
+    r::ScreenPoint3D pt{};
+    check(r::project3d(&pt, vp, p, float(shadow.target->width), float(shadow.target->height)),
+          "project shadow sample");
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, shadow.target->framebuffer);
+    float depth = 0;
+    glReadPixels(int(pt.x), shadow.target->height - 1 - int(pt.y), 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT,
+                 &depth);
+    check(glGetError() == GL_NO_ERROR, "depth readback");
+    return depth;
+}
+static void color_at(const g::RenderTarget &target, const r::Matrix4 &vp, r::Vec3 p, uint8_t pixel[4]) {
+    r::ScreenPoint3D pt{};
+    check(r::project3d(&pt, vp, p, float(target.width), float(target.height)), "project color sample");
+    check(g::read_rgba({int(pt.x), target.height - 1 - int(pt.y), 1, 1}, pixel, 4, &error), "color readback");
+}
+int main() {
+    p::Window window{};
+    p::WindowError we{};
+    check(p::window_open(&window, {"Directional shadow regression", 256, 256, 3, 3, 0, true, false}, &we),
+          we.message);
+    auto *server = a::asset_server_create({nullptr, 8, 3, 4, 1, 128, 1024 * 1024, 4 * 1024 * 1024, 4096});
+    r::MeshAssetSettings mesh_settings{g::BufferUsage::immutable};
+    g::TextureAssetSettings texture_settings{g::TextureFormat::rgba8, g::TextureFilter::nearest};
+    a::AssetTypeId mesh_type{}, texture_type{}, material_type{};
+    check(server &&
+              a::asset_register(server, r::mesh_asset_loader(&mesh_settings), &mesh_type) == a::ASSET_OK &&
+              a::asset_register(server, g::texture_asset_loader(&texture_settings), &texture_type) ==
+                  a::ASSET_OK &&
+              a::asset_register(server, r::pbr_material_asset_loader(), &material_type) == a::ASSET_OK,
+          "assets");
+    const auto floor = quad(server, mesh_type, "floor", 6, 1);
+    const auto blocker = quad(server, mesh_type, "blocker", .9f, 2);
+    r::PbrMaterialAsset absent_dependency{};
+    absent_dependency.albedo = floor; // deliberately not a texture
+    uint8_t material_bytes[256]{};
+    const size_t material_size = r::pbr_material_asset_size();
+    a::AssetHandle material{};
+    check(material_size <= sizeof(material_bytes) &&
+              r::pbr_material_asset_encode(material_bytes, material_size, absent_dependency) &&
+              a::asset_request_memory(server, material_type, "material/missing", 0, material_bytes,
+                                      material_size, &material) == a::ASSET_OK,
+          "request shared material");
+    const auto started = SDL_GetTicks();
+    bool material_ready = false;
+    while (SDL_GetTicks() - started < 3000) {
+        a::asset_pump(server, 4);
+        a::AssetInfo info{};
+        check(a::asset_info(server, material, &info) == a::ASSET_OK, "material info");
+        if (!info.pending) {
+            material_ready = info.state == a::ASSET_READY;
+            break;
+        }
+        SDL_Delay(1);
+    }
+    check(material_ready, "material descriptor resident");
+
+    auto *world = e::ecs_create({16, 16, 16});
+    s::SceneComponents scene{};
+    r::RenderComponents ids{};
+    auto *hierarchy = s::hierarchy_create(16);
+    check(world && hierarchy && s::scene_register(world, &scene) == e::ECS_OK &&
+              r::render_register(world, scene, &ids) == e::ECS_OK,
+          "world");
+    r::MeshRenderer receiver{};
+    receiver.mesh = floor;
+    spawn(world, ids, ids.mesh, &receiver, {0, 0, 0});
+    r::MeshRenderer caster{};
+    caster.mesh = blocker;
+    caster.frame_a = 0;
+    caster.frame_b = 1;
+    caster.frame_mix = .5f;
+    const auto first = spawn(world, ids, ids.mesh, &caster, {-1, 1, 0});
+    spawn(world, ids, ids.mesh, &caster, {1, 1, 0});
+    spawn(world, ids, ids.mesh, &caster, {100, 1, 0});
+    const auto hidden = spawn(world, ids, ids.mesh, &caster, {0, 1, 0});
+    s::Visibility invisible{false};
+    check(e::ecs_add(world, hidden, scene.visibility, &invisible) == e::ECS_OK, "hidden caster");
+    const r::Camera3D camera{1.0f, 1, .1f, 30};
+    const float pitch = atan2f(3, 6);
+    auto camera_entity =
+        spawn(world, ids, ids.camera, &camera, {0, 3, 6}, {-sinf(pitch * .5f), 0, 0, cosf(pitch * .5f)});
+    const r::DirectionalLight light{{.85f, .85f, .85f}, {.10f, .10f, .10f}};
+    constexpr float half_sqrt = .7071067811865475f;
+    auto light_entity = spawn(world, ids, ids.light, &light, {0, 0, 0}, {-half_sqrt, 0, 0, half_sqrt});
+    check(s::hierarchy_update(hierarchy, world, scene) == s::HIERARCHY_OK, "scene globals");
+    auto *shadow = r::shadow_create(6, 128, server, mesh_type, texture_type, &error, material_type);
+    auto *render = r::render_create(6, server, mesh_type, texture_type, material_type);
+    r::LitProgram lit{};
+    g::RenderTarget target{};
+    check(shadow && render && r::lit_program_create(&lit, &error) &&
+              g::target_create(&target, 256, 256, true, true, g::TextureFilter::nearest, &error),
+          "GPU resources");
+    const r::ShadowView view{{0, 0, 0}, 8, 8, 8, .002f, true};
+    check(!r::shadow_result(shadow), "unrendered resource invalid");
+    // Deliberately hostile caller state: this pass owns its depth settings but
+    // must return framebuffer, viewport, shader/mesh bindings and GL state.
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, target.framebuffer);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    glViewport(3, 4, 50, 60);
+    glUseProgram(lit.id);
+    GLuint sentinel_vao{}, sentinel_buffer{};
+    glGenVertexArrays(1, &sentinel_vao);
+    glGenBuffers(1, &sentinel_buffer);
+    glBindVertexArray(sentinel_vao);
+    glBindBuffer(GL_ARRAY_BUFFER, sentinel_buffer);
+    glDisable(GL_DEPTH_TEST);
+    glEnable(GL_SCISSOR_TEST);
+    glEnable(GL_CULL_FACE);
+    glEnable(GL_RASTERIZER_DISCARD);
+    glEnable(GL_CLIP_DISTANCE0);
+    glDepthMask(GL_FALSE);
+    glDepthFunc(GL_GREATER);
+    glClearDepth(.25);
+    glDepthRange(.2, .8);
+    glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+    check(r::shadow_draw(shadow, world, ids, light_entity, view, &error), "directional depth pass");
+    const auto *done = r::shadow_result(shadow);
+    const auto stats = r::shadow_stats(shadow);
+    check(done && done->target->color == 0 && done->target->depth && stats.submitted == 3 &&
+              stats.culled == 2 && stats.draw_calls == 2 && stats.unavailable == 0,
+          "depth-only output, cull and instance grouping");
+    GLint draw_binding{}, read_binding{}, viewport[4]{}, current{}, func{}, mode[2]{}, vao{}, buffer{};
+    GLboolean mask{};
+    GLdouble clear{}, range[2]{};
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw_binding);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read_binding);
+    glGetIntegerv(GL_VIEWPORT, viewport);
+    glGetIntegerv(GL_CURRENT_PROGRAM, &current);
+    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao);
+    glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &buffer);
+    glGetIntegerv(GL_DEPTH_FUNC, &func);
+    glGetIntegerv(GL_POLYGON_MODE, mode);
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &mask);
+    glGetDoublev(GL_DEPTH_CLEAR_VALUE, &clear);
+    glGetDoublev(GL_DEPTH_RANGE, range);
+    check(draw_binding == int(target.framebuffer) && read_binding == 0 && viewport[0] == 3 &&
+              viewport[1] == 4 && viewport[2] == 50 && viewport[3] == 60 && current == int(lit.id) &&
+              vao == int(sentinel_vao) && buffer == int(sentinel_buffer) && func == GL_GREATER &&
+              mode[0] == GL_LINE && !mask && fabs(clear - .25) < 1e-6 && fabs(range[0] - .2) < 1e-6 &&
+              fabs(range[1] - .8) < 1e-6 && !glIsEnabled(GL_DEPTH_TEST) && glIsEnabled(GL_SCISSOR_TEST) &&
+              glIsEnabled(GL_CULL_FACE) && glIsEnabled(GL_RASTERIZER_DISCARD) &&
+              glIsEnabled(GL_CLIP_DISTANCE0),
+          "caller GL state restored");
+    glBindVertexArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glDeleteVertexArrays(1, &sentinel_vao);
+    glDeleteBuffers(1, &sentinel_buffer);
+    glDisable(GL_CLIP_DISTANCE0);
+    glDisable(GL_RASTERIZER_DISCARD);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_CULL_FACE);
+    glDepthMask(GL_TRUE);
+    glDepthFunc(GL_LESS);
+    glDepthRange(0, 1);
+    glClearDepth(1);
+    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+    glEnable(GL_DEPTH_TEST);
+    const float occluded_depth = depth_at(*done, {-.9f, 0, .2f}), plain_depth = depth_at(*done, {0, 0, 1.5f}),
+                clear_depth = depth_at(*done, {3.7f, 0, 3.7f});
+    check(occluded_depth < plain_depth - .05f && plain_depth < .99f && clear_depth > .99f,
+          "actual depth geometry and untouched texels");
+    r::Matrix4 camera_vp{};
+    check(r::camera3d_matrix(&camera_vp, {{0, 3, 6}, {0, 0, 0}, {0, 1, 0}, camera.vertical_fov, 1, .1f, 30}),
+          "camera projection");
+    uint8_t shadowed[4]{}, unshadowed[4]{}, plain_shadow[4]{}, plain_lit[4]{};
+    auto color_pass = [&](const r::DirectionalShadow *resource, uint8_t shadow_pixel[4],
+                          uint8_t lit_pixel[4]) {
+        g::target_bind(&target);
+        glViewport(0, 0, 256, 256);
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        check(r::render_draw(render, world, ids, camera_entity, light_entity, lit, resource, &error),
+              "color pass");
+        color_at(target, camera_vp, {-.9f, 0, .2f}, shadow_pixel);
+        color_at(target, camera_vp, {0, 0, 1.5f}, lit_pixel);
+    };
+    color_pass(done, shadowed, plain_shadow);
+    color_pass(nullptr, unshadowed, plain_lit);
+    check(int(unshadowed[0]) - int(shadowed[0]) > 15 && abs(int(plain_lit[0]) - int(plain_shadow[0])) <= 2,
+          "shadow darkens actual receiver only, unoccluded receiver unchanged");
+    auto unavailable = caster;
+    unavailable.albedo = floor; // deliberately wrong asset type: no color material is available
+    check(e::ecs_set(world, first, ids.mesh, &unavailable) == e::ECS_OK &&
+              r::shadow_draw(shadow, world, ids, light_entity, view, &error) &&
+              r::shadow_stats(shadow).unavailable == 1 && r::shadow_stats(shadow).submitted == 2 &&
+              fabs(depth_at(*r::shadow_result(shadow), {-.9f, 0, .2f}) - plain_depth) < .01f,
+          "unavailable color material does not cast an invisible shadow");
+    unavailable = caster;
+    unavailable.material = material;
+    check(e::ecs_set(world, first, ids.mesh, &unavailable) == e::ECS_OK &&
+              r::shadow_draw(shadow, world, ids, light_entity, view, &error) &&
+              r::shadow_stats(shadow).unavailable == 1 && r::shadow_stats(shadow).submitted == 2 &&
+              fabs(depth_at(*r::shadow_result(shadow), {-.9f, 0, .2f}) - plain_depth) < .01f,
+          "unavailable shared PBR texture does not cast invisible shadow");
+    auto bad = caster;
+    bad.frame_b = 2;
+    check(e::ecs_set(world, first, ids.mesh, &bad) == e::ECS_OK &&
+              !r::shadow_draw(shadow, world, ids, light_entity, view, &error) && !r::shadow_result(shadow),
+          "invalid frame rejected and stale shadow invalidated");
+    check(e::ecs_set(world, first, ids.mesh, &caster) == e::ECS_OK &&
+              r::shadow_draw(shadow, world, ids, light_entity, view, &error) && r::shadow_result(shadow),
+          "corrected frame restores shadow");
+    glEnable(GLenum(0xdead)); // caller error must invalidate the result before changing GL state
+    check(!r::shadow_draw(shadow, world, ids, light_entity, view, &error) && !r::shadow_result(shadow) &&
+              strstr(error.message, "pending OpenGL") && glGetError() == GL_NO_ERROR,
+          "pending caller GL error reported without stale publication");
+    check(r::shadow_draw(shadow, world, ids, light_entity, view, &error) && r::shadow_result(shadow),
+          "retry after pending error");
+    auto *small = r::shadow_create(1, 32, server, mesh_type, texture_type, &error);
+    check(small && !r::shadow_draw(small, world, ids, light_entity, view, &error) && !r::shadow_result(small),
+          "bounded scratch rejects overflow");
+    r::shadow_destroy(small);
+    r::shadow_destroy(shadow);
+    r::render_destroy(render);
+    r::lit_program_destroy(&lit);
+    g::target_destroy(&target);
+    s::hierarchy_destroy(hierarchy);
+    e::ecs_destroy(world);
+    a::asset_server_destroy(server);
+    p::window_close(&window);
+    printf("Directional shadow GPU: depth occluded %.4f, floor %.4f; receiver brightness %u -> %u, plain %u "
+           "-> %u; %u draws/%u instances; GL state and failures verified.\n",
+           occluded_depth, plain_depth, unshadowed[0], shadowed[0], plain_lit[0], plain_shadow[0],
+           stats.draw_calls, stats.submitted);
+}

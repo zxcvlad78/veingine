@@ -1,4 +1,5 @@
 #include "veingine/renderer3d/system.hpp"
+#include "render_validation.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/query.hpp"
 #include "veingine/graphics/asset.hpp"
@@ -13,14 +14,17 @@
 namespace veingine::renderer3d {
 struct MeshKey {
     Mesh3D *mesh;
-    Material3D material;
+    const graphics::Texture *albedo;
+    const PbrMaterialAsset *pbr;
+    const float *team; // Borrowed ECS tint only when shared material has a team mask.
+    float tint[4];
     uint32_t index, frame_a, frame_b;
     float frame_mix;
 };
 struct RenderScratch {
     uint32_t max;
     const assets::AssetServer *assets;
-    assets::AssetTypeId mesh_type, texture_type;
+    assets::AssetTypeId mesh_type, texture_type, material_type;
     MeshKey *meshes;
     Instance3D *mesh_instances, *mesh_sorted;
     RenderStats stats;
@@ -48,9 +52,12 @@ ecs::EcsStatus render_register(ecs::EcsWorld *w, const scene::SceneComponents &s
     return ecs::ECS_OK;
 }
 RenderScratch *render_create(uint32_t max, const assets::AssetServer *server, assets::AssetTypeId mesh_type,
-                             assets::AssetTypeId texture_type) {
+                             assets::AssetTypeId texture_type, assets::AssetTypeId material_type) {
     if (!max || !server || !assets::asset_type_matches(server, mesh_type, mesh_asset_type_tag()) ||
         !assets::asset_type_matches(server, texture_type, graphics::texture_asset_type_tag()) ||
+        (material_type.index &&
+         !assets::asset_type_matches(server, material_type, pbr_material_asset_type_tag())) ||
+        (!material_type.index && material_type.owner) ||
         size_t(max) > (SIZE_MAX - sizeof(RenderScratch)) / (sizeof(MeshKey) + 2 * sizeof(Instance3D)))
         return nullptr;
     auto *r = static_cast<RenderScratch *>(calloc(1, sizeof(RenderScratch)));
@@ -60,6 +67,7 @@ RenderScratch *render_create(uint32_t max, const assets::AssetServer *server, as
     r->assets = server;
     r->mesh_type = mesh_type;
     r->texture_type = texture_type;
+    r->material_type = material_type;
     r->stats.allocated_bytes =
         sizeof(RenderScratch) + size_t(max) * (sizeof(MeshKey) + 2 * sizeof(Instance3D));
     r->meshes = static_cast<MeshKey *>(malloc(size_t(max) * sizeof(MeshKey)));
@@ -80,8 +88,8 @@ void render_destroy(RenderScratch *r) {
     free(r);
 }
 RenderStats render_stats(const RenderScratch *r) { return r ? r->stats : RenderStats{}; }
-namespace {
-bool valid_components(const ecs::EcsWorld *w, const RenderComponents &ids) {
+namespace detail {
+bool render_components_valid(const ecs::EcsWorld *w, const RenderComponents &ids) {
     const ecs::EcsComponent components[]{
         ids.scene.local, ids.scene.global, ids.scene.parent, ids.scene.visibility,
         ids.camera,      ids.mesh,         ids.light};
@@ -97,14 +105,10 @@ bool valid_components(const ecs::EcsWorld *w, const RenderComponents &ids) {
            ecs::ecs_component_matches(
                w, ids.light, {sizeof(DirectionalLight), alignof(DirectionalLight), ecs::ECS_ARCHETYPE});
 }
-bool finite(scene::Vec3 v) { return isfinite(v.x) && isfinite(v.y) && isfinite(v.z); }
-bool valid(const MeshRenderer &m, const Mesh3D &mesh, const graphics::Texture *tex) {
+bool mesh_geometry_valid(const MeshRenderer &m, const Mesh3D &mesh, const scene::Matrix4 &mat) {
     if (!mesh.vao || !mesh.layout_valid || m.frame_a >= mesh.frames || m.frame_b >= mesh.frames ||
-        !isfinite(m.frame_mix) || m.frame_mix < 0 || m.frame_mix > 1 || (tex && (!tex->id || !mesh.textured)))
+        !isfinite(m.frame_mix) || m.frame_mix < 0 || m.frame_mix > 1 || !scene::matrix_invertible(mat))
         return false;
-    for (float c : m.tint)
-        if (!isfinite(c))
-            return false;
     const auto *bounds = m.has_bounds ? &m.bounds : mesh.has_bounds ? &mesh.bounds : nullptr;
     if (bounds)
         for (unsigned i = 0; i < 3; ++i)
@@ -112,14 +116,81 @@ bool valid(const MeshRenderer &m, const Mesh3D &mesh, const graphics::Texture *t
                 return false;
     return true;
 }
+const graphics::Texture *texture_asset(const assets::AssetServer *server, assets::AssetHandle handle) {
+    assets::AssetInfo info{};
+    if (!handle.generation || assets::asset_info(server, handle, &info) != assets::ASSET_OK ||
+        !assets::asset_type_matches(server, info.type, graphics::texture_asset_type_tag()))
+        return nullptr;
+    return static_cast<const graphics::Texture *>(assets::asset_get(server, handle, info.type));
+}
+} // namespace detail
+namespace {
+bool finite(scene::Vec3 v) { return isfinite(v.x) && isfinite(v.y) && isfinite(v.z); }
+template <typename T> int compare_value(T a, T b) { return a < b ? -1 : a > b ? 1 : 0; }
+struct MaterialCache {
+    const PbrMaterialAsset *asset{};
+    Material3D value{};
+    bool available{}, valid{};
+};
+// The render pass never pumps/releases assets; one-entry cache avoids redoing
+// every texture lookup/validation for adjacent instances of a shared material.
+bool resolve_pbr(RenderScratch *r, const PbrMaterialAsset *asset, MaterialCache *cache, bool *unavailable) {
+    if (cache->asset == asset) {
+        *unavailable = !cache->available;
+        return cache->valid;
+    }
+    *cache = {};
+    cache->asset = asset;
+    cache->available = true;
+    auto &m = cache->value;
+    m.pbr.enabled = true;
+    m.pbr.encode_srgb = asset->encode_srgb;
+    m.pbr.metallic = asset->metallic;
+    m.pbr.roughness = asset->roughness;
+    m.pbr.ao = asset->ao;
+    m.pbr.normal_scale = asset->normal_scale;
+    m.pbr.team_strength = asset->team_strength;
+    memcpy(m.pbr.emissive, asset->emissive, sizeof(m.pbr.emissive));
+    *unavailable = false;
+    if (!pbr_factors_valid(m.pbr))
+        return false;
+    using graphics::TextureFormat;
+    const assets::AssetHandle handles[]{asset->albedo, asset->orm, asset->normal, asset->emissive_map,
+                                        asset->team_mask};
+    const graphics::Texture **slots[]{&m.albedo, &m.orm, &m.normal, &m.emissive_map, &m.team_mask};
+    for (unsigned i = 0; i < 5; ++i) {
+        if (!handles[i].generation)
+            continue;
+        const auto *map = detail::texture_asset(r->assets, handles[i]);
+        if (!map) {
+            *unavailable = true;
+            cache->available = false;
+            return false;
+        }
+        const auto format = i == 0 || i == 3 ? TextureFormat::srgb8_alpha8 : TextureFormat::rgba8;
+        if (!map->id || (map->format != format && !(i == 4 && map->format == TextureFormat::mask8)))
+            return false;
+        *slots[i] = map;
+    }
+    cache->valid = true;
+    return true;
+}
 int compare(const MeshKey &a, const MeshKey &b) {
     if (a.mesh != b.mesh)
         return uintptr_t(a.mesh) < uintptr_t(b.mesh) ? -1 : 1;
-    if (a.material.albedo != b.material.albedo)
-        return uintptr_t(a.material.albedo) < uintptr_t(b.material.albedo) ? -1 : 1;
+    if (a.albedo != b.albedo)
+        return uintptr_t(a.albedo) < uintptr_t(b.albedo) ? -1 : 1;
     for (unsigned i = 0; i < 4; ++i)
-        if (a.material.tint[i] != b.material.tint[i])
-            return a.material.tint[i] < b.material.tint[i] ? -1 : 1;
+        if (a.tint[i] != b.tint[i])
+            return a.tint[i] < b.tint[i] ? -1 : 1;
+    if (a.pbr != b.pbr)
+        return compare_value(uintptr_t(a.pbr), uintptr_t(b.pbr));
+    // Identical shared material => same mask presence. Team tint only affects
+    // the key when the shader samples a team mask.
+    if (a.team && b.team)
+        for (unsigned i = 0; i < 3; ++i)
+            if (const int c = compare_value(a.team[i], b.team[i]))
+                return c;
     if (a.frame_a != b.frame_a)
         return a.frame_a < b.frame_a ? -1 : 1;
     if (a.frame_b != b.frame_b)
@@ -133,7 +204,7 @@ renderer3d::Vec3 vec(scene::Vec3 v) { return {v.x, v.y, v.z}; }
 bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsEntity camera,
                  ecs::EcsEntity light, const renderer3d::LitProgram &program,
                  const renderer3d::DirectionalShadow *shadow, graphics::RenderError *error) {
-    if (!r || !w || !program.id || !valid_components(w, ids))
+    if (!r || !w || !program.id || !detail::render_components_valid(w, ids))
         return graphics::detail::render_fail(error, "invalid ECS 3D render");
     const auto *c = static_cast<const Camera3D *>(ecs::ecs_get_const(w, camera, ids.camera));
     const auto *cg =
@@ -151,7 +222,8 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
         return graphics::detail::render_fail(error, "bad light direction");
     const DirectionalLightParams lighting{{direction.x, direction.y, direction.z},
                                           {l->color[0], l->color[1], l->color[2]},
-                                          {l->ambient[0], l->ambient[1], l->ambient[2]}};
+                                          {l->ambient[0], l->ambient[1], l->ambient[2]},
+                                          l->environment};
     const View3D view{vec(eye),  vec(target),   vec(up),     c->vertical_fov,
                       c->aspect, c->near_plane, c->far_plane};
     renderer3d::Matrix4 vp{};
@@ -163,6 +235,7 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
         return graphics::detail::render_fail(error, "mesh query");
     r->stats = {0, 0, 0, 0, r->stats.allocated_bytes};
     uint32_t count = 0;
+    MaterialCache material_cache{};
     ecs::EcsBatch rows{};
     ecs::EcsStatus status{};
     while ((status = ecs::ecs_query_next(&query, &rows)) == ecs::ECS_OK) {
@@ -188,18 +261,53 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
                 ++r->stats.unavailable;
                 continue;
             }
-            if (!valid(m, *mesh, tex) || !scene::matrix_invertible(mat))
+            if (!detail::mesh_geometry_valid(m, *mesh, mat) || (tex && (!tex->id || !mesh->textured)))
                 return graphics::detail::render_fail(error, "invalid mesh component");
+            for (float c : m.tint)
+                if (!isfinite(c))
+                    return graphics::detail::render_fail(error, "invalid mesh tint");
             const auto *bounds = m.has_bounds ? &m.bounds : mesh->has_bounds ? &mesh->bounds : nullptr;
             if (bounds && !renderer3d::frustum_visible(frustum, *bounds, mat.values)) {
                 ++r->stats.culled;
                 continue;
             }
+            const PbrMaterialAsset *pbr{};
+            const float *team{};
+            if (m.material.generation) {
+                if (m.albedo.generation || !r->material_type.index)
+                    return graphics::detail::render_fail(error, "invalid shared material reference");
+                pbr = static_cast<const PbrMaterialAsset *>(
+                    assets::asset_get(r->assets, m.material, r->material_type));
+                bool unavailable{};
+                if (!pbr || !resolve_pbr(r, pbr, &material_cache, &unavailable)) {
+                    if (!pbr || unavailable) {
+                        ++r->stats.unavailable;
+                        continue;
+                    }
+                    return graphics::detail::render_fail(error, "invalid shared PBR material");
+                }
+                const auto &resolved = material_cache.value;
+                if (!mesh->textured && (resolved.albedo || resolved.orm || resolved.normal ||
+                                        resolved.emissive_map || resolved.team_mask))
+                    return graphics::detail::render_fail(error, "PBR map requires textured mesh");
+                for (float c : m.tint)
+                    if (c < 0 || c > 1)
+                        return graphics::detail::render_fail(error, "invalid PBR tint");
+                if (resolved.team_mask) {
+                    for (float c : m.team_color)
+                        if (!isfinite(c) || c < 0 || c > 1)
+                            return graphics::detail::render_fail(error, "invalid team color");
+                    team = m.team_color;
+                }
+            }
             if (count == r->max)
                 return graphics::detail::render_fail(error, "mesh render scratch limit");
             // Render pass owns backend mutation of mesh frame/instance caches; asset data remains pinned.
             r->meshes[count] = {const_cast<Mesh3D *>(mesh),
-                                {tex, {m.tint[0], m.tint[1], m.tint[2], m.tint[3]}},
+                                tex,
+                                pbr,
+                                team,
+                                {m.tint[0], m.tint[1], m.tint[2], m.tint[3]},
                                 count,
                                 m.frame_a,
                                 m.frame_b,
@@ -217,6 +325,7 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
     const auto *instances = sorted ? r->mesh_sorted : r->mesh_instances;
     scene::Matrix4 identity{};
     scene::transform_matrix(scene::Transform{}, &identity);
+    const float camera_position[]{eye.x, eye.y, eye.z};
     for (uint32_t i = 0; i < count;) {
         const auto &m = r->meshes[i];
         uint32_t end = i + 1;
@@ -228,9 +337,20 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
         if (instanced && !renderer3d::mesh_upload_instances(m.mesh, instances + i, end - i,
                                                             graphics::BufferUsage::stream, error))
             return false;
-        if (!renderer3d::lit_draw(program, *m.mesh, m.material, lighting, shadow, vp.values,
+        Material3D material{};
+        if (m.pbr) {
+            bool unavailable{};
+            if (!resolve_pbr(r, m.pbr, &material_cache, &unavailable))
+                return graphics::detail::render_fail(error, "PBR asset changed during draw");
+            material = material_cache.value;
+            if (m.team)
+                memcpy(material.pbr.team_color, m.team, sizeof(material.pbr.team_color));
+        } else
+            material.albedo = m.albedo;
+        memcpy(material.tint, m.tint, sizeof(material.tint));
+        if (!renderer3d::lit_draw(program, *m.mesh, material, lighting, shadow, vp.values,
                                   instanced ? identity.values : instances[i].transform, m.frame_mix,
-                                  instanced, error))
+                                  instanced, error, camera_position))
             return false;
         ++r->stats.draw_calls;
         r->stats.submitted += end - i;

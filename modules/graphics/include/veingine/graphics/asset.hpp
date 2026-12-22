@@ -4,6 +4,8 @@
 namespace veingine::graphics {
 // GPU backend for the native texture format decoded by veingine::assets.
 // Register a loader with caller-owned immutable settings; finalization on GL owner.
+// Native pixel bytes are unchanged: color-space interpretation is explicit in
+// format, and the resident Texture records that exact format.
 struct TextureAssetSettings {
     TextureFormat format;
     TextureFilter filter;

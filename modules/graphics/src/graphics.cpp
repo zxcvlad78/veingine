@@ -165,10 +165,11 @@ static bool dimensions(int w, int h, RenderError *e) {
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_size);
     return (w > 0 && h > 0 && w <= max_size && h <= max_size) || render_fail(e, "invalid texture size");
 }
-static GLint filter(TextureFilter f) { return f == TextureFilter::linear ? GL_LINEAR : GL_NEAREST; }
 static void texture_parameters(TextureFilter f, GLint wrap) {
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter(f));
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter(f));
+    const GLint mag = f == TextureFilter::nearest ? GL_NEAREST : GL_LINEAR;
+    const GLint min = f == TextureFilter::trilinear ? GL_LINEAR_MIPMAP_LINEAR : mag;
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, min);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, mag);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
 }
@@ -205,43 +206,72 @@ static void pixel_end(bool pack, const PixelTransfer &old) {
     glBindBuffer(pack ? GL_PIXEL_PACK_BUFFER : GL_PIXEL_UNPACK_BUFFER, old.buffer);
 }
 // GL owner, tightly packed or null CPU pixels; caller owns binding restoration.
-static GLuint allocate_texture(int w, int h, TextureFormat format, TextureFilter f, const void *bytes,
-                               bool depth) {
+static GLuint allocate_storage(int w, int h, GLenum internal_format, GLenum colors, GLenum type,
+                               TextureFilter filter, GLenum wrap, const void *bytes) {
     GLuint id = 0;
     glGenTextures(1, &id);
     if (!id)
         return 0;
     glBindTexture(GL_TEXTURE_2D, id);
-    if (depth) {
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, w, h, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
-        texture_parameters(TextureFilter::nearest, GL_CLAMP_TO_BORDER);
+    glTexImage2D(GL_TEXTURE_2D, 0, static_cast<GLint>(internal_format), w, h, 0, colors, type, bytes);
+    texture_parameters(filter, wrap);
+    return id;
+}
+
+static GLuint allocate_texture(int w, int h, TextureFormat format, TextureFilter filter,
+                               const void *bytes) {
+    GLenum internal_format{}, colors{};
+    switch (format) {
+    case TextureFormat::mask8: internal_format = GL_R8; colors = GL_RED; break;
+    case TextureFormat::rgba8: internal_format = GL_RGBA8; colors = GL_RGBA; break;
+    case TextureFormat::srgb8_alpha8: internal_format = GL_SRGB8_ALPHA8; colors = GL_RGBA; break;
+    default: return 0;
+    }
+    const GLuint id = allocate_storage(w, h, internal_format, colors, GL_UNSIGNED_BYTE,
+                                       filter, GL_CLAMP_TO_EDGE, bytes);
+    if (id && format == TextureFormat::mask8) {
+        // Define mask sampling once in texture state: white RGB, stored coverage
+        // in alpha. All sprite/UI shaders use the same path, with no draw branches.
+        const GLint swizzle[]{GL_ONE, GL_ONE, GL_ONE, GL_RED};
+        glTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_RGBA, swizzle);
+    }
+    if (id && filter == TextureFilter::trilinear)
+        glGenerateMipmap(GL_TEXTURE_2D);
+    return id;
+}
+
+static GLuint allocate_color_target(int w, int h, TargetColorFormat format, TextureFilter filter) {
+    switch (format) {
+    case TargetColorFormat::rgba8:
+        return allocate_storage(w, h, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, filter, GL_CLAMP_TO_EDGE, nullptr);
+    case TargetColorFormat::rgba16f:
+        return allocate_storage(w, h, GL_RGBA16F, GL_RGBA, GL_FLOAT, filter, GL_CLAMP_TO_EDGE, nullptr);
+    default:
+        return 0;
+    }
+}
+
+static GLuint allocate_depth_target(int w, int h) {
+    const GLuint id = allocate_storage(w, h, GL_DEPTH_COMPONENT24, GL_DEPTH_COMPONENT, GL_FLOAT,
+                                       TextureFilter::nearest, GL_CLAMP_TO_BORDER, nullptr);
+    if (id) {
         const float border[] = {1, 1, 1, 1};
         glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, border);
-    } else {
-        const GLenum colors = format == TextureFormat::mask8 ? GL_RED : GL_RGBA;
-        glTexImage2D(GL_TEXTURE_2D, 0, format == TextureFormat::mask8 ? GL_R8 : GL_RGBA8, w, h, 0, colors,
-                     GL_UNSIGNED_BYTE, bytes);
-        texture_parameters(f, GL_CLAMP_TO_EDGE);
-        if (format == TextureFormat::mask8) {
-            // Define mask sampling once in texture state: white RGB, stored coverage
-            // in alpha. All sprite/UI shaders use the same path, with no draw branches.
-            const GLint swizzle[]{GL_ONE, GL_ONE, GL_ONE, GL_RED};
-            glTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_RGBA, swizzle);
-        }
     }
     return id;
 }
 bool texture_create(Texture *t, int w, int h, TextureFormat format, TextureFilter f, const void *bytes,
                     RenderError *e) {
-    if (!t || t->id || (format != TextureFormat::mask8 && format != TextureFormat::rgba8) ||
-        (f != TextureFilter::nearest && f != TextureFilter::linear) || w <= 0 || h <= 0)
-        return render_fail(e, "invalid texture handle/size");
+    if (!t || t->id || !texture_storage_channels(format) ||
+        (f != TextureFilter::nearest && f != TextureFilter::linear &&
+         f != TextureFilter::trilinear) || (f == TextureFilter::trilinear && !bytes) || w <= 0 || h <= 0)
+        return render_fail(e, "invalid texture handle/size/filter/data");
     if (!gl_begin(e) || !dimensions(w, h, e))
         return false;
     GLint binding = 0;
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &binding);
     const auto old = pixel_begin(false);
-    GLuint id = allocate_texture(w, h, format, f, bytes, false);
+    GLuint id = allocate_texture(w, h, format, f, bytes);
     pixel_end(false, old);
     glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(binding));
     const bool success = gl_ok(e, "texture upload");
@@ -252,7 +282,7 @@ bool texture_create(Texture *t, int w, int h, TextureFormat format, TextureFilte
             render_fail(e, "texture generation failed");
         return false;
     }
-    *t = {id, w, h};
+    *t = {id, w, h, format};
     return true;
 }
 void texture_destroy(Texture *t) {
@@ -262,8 +292,12 @@ void texture_destroy(Texture *t) {
         *t = {};
     }
 }
-bool target_create(RenderTarget *out, int w, int h, bool color, bool depth, TextureFilter f, RenderError *e) {
+bool target_create(RenderTarget *out, int w, int h, TargetColorFormat format, bool depth,
+                   TextureFilter f, RenderError *e) {
+    const bool color = format != TargetColorFormat::none;
     if (!out || out->framebuffer || out->color || out->depth || (!color && !depth) ||
+        (format != TargetColorFormat::none && format != TargetColorFormat::rgba8 &&
+         format != TargetColorFormat::rgba16f) ||
         (f != TextureFilter::nearest && f != TextureFilter::linear) || w <= 0 || h <= 0)
         return render_fail(e, "invalid target");
     if (!gl_begin(e) || !dimensions(w, h, e))
@@ -271,6 +305,7 @@ bool target_create(RenderTarget *out, int w, int h, bool color, bool depth, Text
     RenderTarget t{};
     t.width = w;
     t.height = h;
+    t.color_format = format;
     GLint draw = 0, read = 0, texture = 0;
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
@@ -281,7 +316,7 @@ bool target_create(RenderTarget *out, int w, int h, bool color, bool depth, Text
         glBindFramebuffer(GL_FRAMEBUFFER, t.framebuffer);
         const auto old = pixel_begin(false);
         if (color) {
-            t.color = allocate_texture(w, h, TextureFormat::rgba8, f, nullptr, false);
+            t.color = allocate_color_target(w, h, format, f);
             if (t.color)
                 glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t.color, 0);
         } else {
@@ -289,7 +324,7 @@ bool target_create(RenderTarget *out, int w, int h, bool color, bool depth, Text
             glReadBuffer(GL_NONE);
         }
         if (depth) {
-            t.depth = allocate_texture(w, h, TextureFormat::rgba8, f, nullptr, true);
+            t.depth = allocate_depth_target(w, h);
             if (t.depth)
                 glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, t.depth, 0);
         }
@@ -309,6 +344,11 @@ bool target_create(RenderTarget *out, int w, int h, bool color, bool depth, Text
     }
     *out = t;
     return true;
+}
+bool target_create(RenderTarget *out, int w, int h, bool color, bool depth, TextureFilter f,
+                   RenderError *e) {
+    return target_create(out, w, h, color ? TargetColorFormat::rgba8 : TargetColorFormat::none,
+                         depth, f, e);
 }
 void target_destroy(RenderTarget *t) {
     if (t) {
