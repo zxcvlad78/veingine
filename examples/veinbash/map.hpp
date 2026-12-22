@@ -1,0 +1,48 @@
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+namespace veingine::examples::veinbash {
+// Immutable authored terrain. Row-major costs: cell = x + z * columns.
+// Zero is blocked, positive values are relative costs to enter the cell.
+struct TerrainDefinition {
+    uint32_t columns, rows;
+    float cell_size;
+    const uint16_t *costs;
+};
+bool terrain_dimensions(uint32_t columns, uint32_t rows, float cell_size, uint32_t *count, float *width,
+                        float *depth);
+bool terrain_footprint_clear(const TerrainDefinition &, float x, float z, float width, float depth);
+
+// One owner-thread resource per simulation world, not a component per actor.
+// Starts from immutable terrain; dynamic blockage is a separate refcounted
+// overlay. Read queries require no allocations/locks, and can be concurrent
+// during a read-only phase; mutations invalidate all previously built flows.
+struct TerrainMap;
+TerrainMap *map_create(const TerrainDefinition &, size_t max_bytes);
+void map_destroy(TerrainMap *);
+size_t map_allocated_bytes(const TerrainMap *); // requested object and cell arrays
+uint32_t map_cell_count(const TerrainMap *);
+uint32_t map_columns(const TerrainMap *);
+uint32_t map_rows(const TerrainMap *);
+float map_cell_size(const TerrainMap *);
+float map_width(const TerrainMap *);
+float map_depth(const TerrainMap *);
+uint64_t map_revision(const TerrainMap *);
+// Centered coordinates; min edges inclusive, max edges exclusive.
+bool map_world_to_cell(const TerrainMap *, float x, float z, uint32_t *cell);
+bool map_cell_center(const TerrainMap *, uint32_t cell, float *x, float *z);
+bool map_cell_cost(const TerrainMap *, uint32_t cell, uint16_t *cost); // effective
+bool map_base_cost(const TerrainMap *, uint32_t cell, uint16_t *cost);
+bool map_set_cost(TerrainMap *, uint32_t cell, uint16_t cost);
+// Positive-area footprint intersections; touching blocked edges is allowed.
+bool map_footprint_clear(const TerrainMap *, float x, float z, float width, float depth);
+// True when two valid in-map rectangles rasterize to any shared grid cell,
+// even if their continuous footprints do not touch.
+bool map_footprints_share_cells(const TerrainMap *, float ax, float az, float aw, float ad, float bx,
+                                float bz, float bw, float bd);
+// Block/unblock all intersected cells atomically, retaining underlying costs.
+// Each successful block must be paired with the same rectangle on removal;
+// overlapping owners contribute independent counts and cannot erase terrain.
+bool map_block_footprint(TerrainMap *, float x, float z, float width, float depth, bool blocked);
+} // namespace veingine::examples::veinbash

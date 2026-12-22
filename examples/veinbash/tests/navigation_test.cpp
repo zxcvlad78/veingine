@@ -1,0 +1,216 @@
+#include "../map.hpp"
+#include "../navigation.hpp"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+using namespace veingine::examples::veinbash;
+namespace {
+void check(bool valid, const char *label) {
+    if (!valid) {
+        fprintf(stderr, "Veinbash navigation: %s\n", label);
+        exit(1);
+    }
+}
+constexpr size_t budget = 1 << 20;
+TerrainMap *make(const uint16_t *costs, uint32_t columns, uint32_t rows) {
+    auto *map = map_create({columns, rows, 1, costs}, budget);
+    check(map, "create map");
+    return map;
+}
+uint64_t trace(FlowField *field, TerrainMap *map, uint32_t start, uint32_t goal) {
+    uint32_t cell = start;
+    uint64_t accumulated = 0, expected = 0;
+    for (uint32_t i = 0; i < map_cell_count(map); ++i) {
+        uint32_t next = UINT32_MAX;
+        uint64_t distance = UINT64_MAX;
+        const auto status = flow_next(field, map, cell, &next, &distance);
+        if (!i)
+            expected = distance;
+        if (status == FlowStatus::reached) {
+            check(cell == goal && next == goal && distance == 0 && accumulated == expected,
+                  "trace reached exact goal with optimal cost");
+            return accumulated;
+        }
+        check(status == FlowStatus::step && next < map_cell_count(map), "trace step");
+        const auto cols = map_columns(map);
+        const int dx = int(cell % cols) - int(next % cols), dz = int(cell / cols) - int(next / cols);
+        check(abs(dx) + abs(dz) == 1, "orthogonal step never crosses a row boundary");
+        uint16_t cost = 0;
+        uint32_t after{};
+        uint64_t remaining{};
+        check(map_cell_cost(map, next, &cost) && cost &&
+                  (flow_next(field, map, next, &after, &remaining) == FlowStatus::step || next == goal) &&
+                  distance == uint64_t(cost) + remaining,
+              "strictly descending shortest route");
+        accumulated += cost;
+        cell = next;
+    }
+    check(false, "route cycle");
+    return 0;
+}
+void obstacles() {
+    uint16_t costs[25];
+    for (auto &c : costs)
+        c = 1;
+    for (uint32_t z = 0; z < 4; ++z)
+        costs[2 + 5 * z] = 0;
+    auto *map = make(costs, 5, 5);
+    auto *field = flow_create(25, budget);
+    check(map_footprints_share_cells(map, -2.25f, 0, .25f, .25f, -1.75f, 0, .25f, .25f),
+          "geometrically separate footprints share raster cell");
+    check(!map_footprints_share_cells(map, -1.75f, 0, .5f, .5f, -1.25f, 0, .5f, .5f),
+          "touching grid boundary does not share cells");
+
+    check(field && flow_build(field, map, 4), "build shared field around ridge");
+    check(trace(field, map, 0, 4) == 12 && trace(field, map, 15, 4) == 9,
+          "multiple starts share one optimal field");
+    uint32_t cell = 77;
+    check(map_world_to_cell(map, -2.5f, -2.5f, &cell) && cell == 0 &&
+              !map_world_to_cell(map, 2.5f, 0, &cell) && cell == 0 && !map_world_to_cell(map, NAN, 0, &cell),
+          "inclusive minimum, exclusive maximum, invalid coordinates");
+    for (uint32_t i = 0; i < 25; ++i) {
+        float x{}, z{};
+        check(map_cell_center(map, i, &x, &z) && map_world_to_cell(map, x, z, &cell) && cell == i,
+              "cell-center roundtrip");
+    }
+    const auto revision = map_revision(map);
+    check(map_set_cost(map, 22, 0) && map_revision(map) == revision + 1 && map_set_cost(map, 22, 0) &&
+              map_revision(map) == revision + 1,
+          "effective terrain change bumps revision once");
+    uint32_t next = 71;
+    uint64_t distance = 92;
+    check(flow_next(field, map, 0, &next, &distance) == FlowStatus::stale && next == 71 && distance == 92,
+          "stale field never exposes old step");
+    check(flow_build(field, map, 4) &&
+              flow_next(field, map, 0, &next, &distance) == FlowStatus::unreachable && next == 71 &&
+              distance == 92,
+          "sealed ridge no path");
+    auto *foreign = make(costs, 5, 5);
+    check(flow_next(field, foreign, 0, &next) == FlowStatus::stale, "foreign map identity rejected");
+    map_destroy(foreign);
+    check(map_set_cost(map, 22, 7), "restore weighted gap base terrain");
+    float x{}, z{};
+    check(map_cell_center(map, 22, &x, &z) && map_footprint_clear(map, x, z, 1, 1), "gap footprint clear");
+    check(map_block_footprint(map, x, z, 1, 1, true) && map_block_footprint(map, x, z, 1, 1, true),
+          "overlapping blockers");
+    uint16_t effective = 0, base = 0;
+    check(map_cell_cost(map, 22, &effective) && !effective && map_base_cost(map, 22, &base) && base == 7,
+          "dynamic overlay preserves base terrain cost");
+    check(map_block_footprint(map, x, z, 1, 1, false) && map_cell_cost(map, 22, &effective) && !effective,
+          "remove only one blocker");
+    check(map_block_footprint(map, x, z, 1, 1, false) && map_cell_cost(map, 22, &effective) && effective == 7,
+          "last blocker restores base cost");
+    const auto rev = map_revision(map);
+    check(!map_block_footprint(map, x, z, 1, 1, false) && map_revision(map) == rev &&
+              !map_block_footprint(map, x, z, 100, 1, true) && map_revision(map) == rev,
+          "overlay failure atomic");
+    check(!flow_build(field, map, 2) && flow_next(field, map, 0, &next) == FlowStatus::invalid,
+          "blocked goal invalidates old field");
+    flow_destroy(field);
+    map_destroy(map);
+}
+void weighted() {
+    const uint16_t costs[]{1, 9, 1, 1, 1, 1};
+    auto *map = make(costs, 3, 2);
+    auto *field = flow_create(6, budget);
+    uint32_t next{};
+    check(field && flow_build(field, map, 2) && flow_next(field, map, 0, &next) == FlowStatus::step &&
+              next == 3,
+          "weighted search chooses cheap detour");
+    check(trace(field, map, 0, 2) == 4 && trace(field, map, 1, 2) == 1, "edge cost is destination cost");
+    flow_destroy(field);
+    map_destroy(map);
+}
+void radius() {
+    uint16_t costs[49];
+    for (auto &cost : costs)
+        cost = 1;
+    for (uint32_t z = 0; z < 7; ++z)
+        if (z != 3)
+            costs[3 + z * 7] = 0;
+    auto *map = make(costs, 7, 7);
+    auto *field = flow_create(49, budget);
+    const uint32_t start = 1 + 3 * 7, target = 5 + 3 * 7;
+    uint32_t next{};
+    check(flow_build(field, map, target, .5f) && trace(field, map, start, target) == 4,
+          "exactly one-cell-wide footprint fits gap");
+    check(flow_build(field, map, target, .51f) &&
+              flow_next(field, map, start, &next) == FlowStatus::unreachable,
+          "larger footprint cannot pass one-cell gap");
+    check(flow_build(field, map, target, 0) && trace(field, map, start, target) == 4, "point route restored");
+    check(!flow_build(field, map, target, NAN) && !flow_build(field, map, target, 100),
+          "invalid clearance rejected");
+    check(!map_footprint_clear(map, 0, 0, 1.02f, 1.02f) && map_footprint_clear(map, 0, 0, 1, 1),
+          "actual footprint respects blocked boundary contact");
+    flow_destroy(field);
+    map_destroy(map);
+}
+void compare_reference() {
+    // Independent Bellman-Ford reference on a small deterministic weighted
+    // terrain validates all reachable starts and several different goals.
+    constexpr uint32_t cols = 8, rows = 7, count = cols * rows;
+    uint16_t costs[count];
+    uint32_t random = 17;
+    for (auto &c : costs) {
+        random = random * 1664525u + 1013904223u;
+        c = uint16_t((random >> 24) % 10);
+    }
+    auto *map = make(costs, cols, rows);
+    auto *field = flow_create(count, budget);
+    for (uint32_t goal = 0; goal < count; goal += 11) {
+        check(map_set_cost(map, goal, 1), "reference passable goal");
+        costs[goal] = 1;
+        uint64_t reference[count];
+        for (auto &d : reference)
+            d = UINT64_MAX;
+        reference[goal] = 0;
+        for (uint32_t pass = 0; pass < count; ++pass) {
+            bool changed = false;
+            for (uint32_t from = 0; from < count; ++from) {
+                if (!costs[from])
+                    continue;
+                const uint32_t x = from % cols, z = from / cols;
+                const uint32_t neighbors[]{x ? from - 1 : count, x + 1 < cols ? from + 1 : count,
+                                           z ? from - cols : count, z + 1 < rows ? from + cols : count};
+                for (uint32_t to : neighbors)
+                    if (to < count && costs[to] && reference[to] != UINT64_MAX &&
+                        reference[to] + costs[to] < reference[from]) {
+                        reference[from] = reference[to] + costs[to];
+                        changed = true;
+                    }
+            }
+            if (!changed)
+                break;
+        }
+        check(flow_build(field, map, goal), "reference field build");
+        for (uint32_t from = 0; from < count; ++from) {
+            uint32_t next = 97;
+            uint64_t d = 98;
+            const auto result = flow_next(field, map, from, &next, &d);
+            if (reference[from] == UINT64_MAX)
+                check(result == FlowStatus::unreachable && next == 97 && d == 98,
+                      "reference disconnected cell");
+            else
+                check((result == FlowStatus::step || result == FlowStatus::reached) && d == reference[from] &&
+                          trace(field, map, from, goal) == d,
+                      "matches independent shortest-path cost");
+        }
+    }
+    flow_destroy(field);
+    map_destroy(map);
+}
+} // namespace
+int main() {
+    const uint16_t one[]{1};
+    check(!map_create({0, 1, 1, one}, budget) && !map_create({UINT32_MAX, UINT32_MAX, 1, one}, budget) &&
+              !map_create({1, 1, NAN, one}, budget) && !map_create({1, 1, 1, one}, 1) &&
+              !flow_create(0, budget) && !flow_create(10, 1),
+          "invalid configuration and memory budgets");
+    obstacles();
+    weighted();
+    radius();
+    compare_reference();
+    puts("Veinbash navigation: shared shortest paths, weighted/blocked cells, clearance, stale and overlay "
+         "verified");
+}

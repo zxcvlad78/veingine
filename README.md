@@ -28,6 +28,7 @@ A test-enabled aggregate build checks the actual acyclic CMake module graph and 
 | assets / veingine::assets | async typed resources, bounded arenas, cached handles, reload, rooted catalog, CPU mesh format/import and metadata | POSIX threads; Linux 5.6+ and procfs for disk |
 | ecs / veingine::ecs | paged sparse sets, compact archetype SoA, arbitrary-length signatures, generational entities and queries | none |
 | schema / veingine::schema | registered POD component descriptors, typed properties, external project schema parsing | ecs |
+| spatial / veingine::spatial | bounded XZ point index, stable exact radius queries and read-only job visitors | none |
 | scene / veingine::scene | ECS local/global transforms and hierarchy | ecs |
 | level / veingine::level | authored ECS level, stable entity IDs, component operations, history, portable level codec and scoped transform preview | scene, schema |
 | ui / veingine::ui | ECS Node tree, layout, interaction and draw primitives, UTF-8/font atlas | ecs, FreeType, no GL |
@@ -64,6 +65,7 @@ Current tested platform: Arch Linux x86_64, SDL3, OpenGL 3.3, GLEW, LuaJIT.
 - [Jobs](docs/jobs.md): bounded worker pool, independent ranges, serial/parallel policy.
 - [AssetServer](docs/assets.md): custom typed loader registration, async I/O and owner finalize, ECS AssetHandle, reload and measured memory/performance. Run `build/examples/assets/veingine_assets_demo`.
 - [ECS](docs/ecs.md): generational entities, hybrid storage, bulk spawn and batch queries.
+- [Spatial](docs/spatial.md): bounded point snapshot and local radius queries.
 - [Schema](docs/schema.md): typed project descriptors; [Level](modules/level/include/veingine/level/document.hpp): reusable ECS-authored level model, codec and history, no dependency on the editor.
 - [ECS UI](docs/ui_tree.md): Bevy-inspired typed components and retained tree. Run `build/examples/ui/veingine_ui_demo`.
 - [UI](docs/ui.md): low-level drawing primitives and GL backend. Diagnostic `build/examples/ui_primitives/veingine_ui_primitives_demo`.

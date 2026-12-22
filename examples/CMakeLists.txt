@@ -34,6 +34,6 @@ if(TARGET veingine::assets AND TARGET veingine::ecs)
     add_subdirectory(assets)
 endif()
 
-if(TARGET veingine::scene AND TARGET veingine::script)
+if(TARGET veingine::scene AND TARGET veingine::script AND TARGET veingine::spatial)
     add_subdirectory(veinbash)
 endif()

@@ -1,0 +1,44 @@
+#pragma once
+#include "actors.hpp"
+#include "navigation.hpp"
+#include "veingine/spatial/grid.hpp"
+
+namespace veingine::examples::veinbash {
+struct ActorRow {
+    ecs::EcsEntity entity;
+    scene::Transform *transform;
+    const Actor *actor;
+    MoveOrder *order;
+    float radius;
+};
+struct RouteSlot {
+    FlowField *field;
+    uint32_t goal, generation;
+    float radius;
+    uint64_t revision;
+    bool active, valid, replanned;
+};
+struct Actors {
+    World *world;
+    ActorRuntimeConfig config;
+    spatial::Grid *grid;
+    ActorRow *rows;
+    spatial::Point *old_positions, *proposed;
+    MoveState *states;
+    uint8_t *accepted;
+    RouteSlot *routes;
+    ecs::EcsEntity *spawned;
+    uint32_t count;
+    float max_radius, max_step;
+    uint64_t last_map_revision;
+    bool has_route;
+    ActorRuntimeStats stats;
+};
+namespace detail {
+bool collect(Actors *);
+bool same(ecs::EcsEntity, ecs::EcsEntity);
+bool rebuild(Actors *, const spatial::Point *, uint32_t);
+bool candidate_overlaps(const Actors *, uint32_t index, uint32_t count);
+float conservative_radius(double);
+} // namespace detail
+} // namespace veingine::examples::veinbash

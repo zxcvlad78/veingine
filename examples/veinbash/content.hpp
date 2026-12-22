@@ -1,4 +1,5 @@
 #pragma once
+#include "map.hpp"
 #include "veingine/assets/loader.hpp"
 #include <stddef.h>
 #include <stdint.h>
@@ -33,7 +34,8 @@ struct Content {
     uint32_t building_count;
     const StartSite *starts;
     uint32_t start_count;
-    float map_width, map_depth;
+    float map_width, map_depth; // derived from terrain dimensions
+    TerrainDefinition terrain;
     const char *strings;    // single pool owns all definition strings
     size_t allocated_bytes; // persistent requested array and string bytes
 };
@@ -45,7 +47,7 @@ struct ContentLimits {
     int instruction_budget;
 };
 
-// Standalone bootstrap/test: load a restricted LuaJIT text chunk returning a version=1 content table.
+// Standalone bootstrap/test: load a restricted LuaJIT text chunk returning a version=2 content table.
 // On failure the previously initialized Content remains unchanged. Initialize
 // output with {} or use a previously returned value; free with content_destroy.
 bool content_load(Content *, const char *source, size_t size, const ContentLimits &, char *error,

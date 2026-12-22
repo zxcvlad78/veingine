@@ -20,6 +20,7 @@ void content_destroy(Content *c) {
     free(const_cast<BuildingDef *>(c->buildings));
     free(const_cast<StartSite *>(c->starts));
     free(const_cast<char *>(c->strings));
+    free(const_cast<uint16_t *>(c->terrain.costs));
     *c = {};
 }
 namespace {
@@ -253,10 +254,8 @@ StartSite start(lua_State *l, Parse &p, int t) {
         require(l, find(p.data.buildings, p.data.building_count, building_id, &s.building),
                 "start references unknown building");
         const auto &b = p.data.buildings[s.building];
-        require(l,
-                fabs(double(s.x)) + double(b.width) / 2 <= double(p.data.map_width) / 2 &&
-                    fabs(double(s.z)) + double(b.depth) / 2 <= double(p.data.map_depth) / 2,
-                "start building footprint outside map");
+        require(l, terrain_footprint_clear(p.data.terrain, s.x, s.z, b.width, b.depth),
+                "start building footprint outside map or blocked terrain");
     }
     return s;
 }
@@ -275,11 +274,52 @@ void definitions(lua_State *l, Parse &p, int parent, const char *name, T *data, 
     if (p.copying)
         sort(l, data, count);
 }
+uint32_t dimension(lua_State *l, int table, const char *name) {
+    field(l, table, name);
+    require(l, lua_type(l, -1) == LUA_TNUMBER, name);
+    const double n = lua_tonumber(l, -1);
+    lua_pop(l, 1);
+    require(l, n >= 1 && n <= UINT32_MAX && floor(n) == n, name);
+    return uint32_t(n);
+}
+void terrain(lua_State *l, Parse &p, int map) {
+    auto &def = p.data.terrain;
+    def.columns = dimension(l, map, "columns");
+    def.rows = dimension(l, map, "rows");
+    def.cell_size = number_field(l, map, "cell_size", true);
+    uint32_t count = 0;
+    require(l,
+            terrain_dimensions(def.columns, def.rows, def.cell_size, &count, &p.data.map_width,
+                               &p.data.map_depth),
+            "invalid terrain extent or cell size");
+    require(l, size_t(count) <= p.limits->max_host_bytes / sizeof(uint16_t), "terrain byte budget exceeded");
+    field(l, map, "costs");
+    const int table = lua_gettop(l);
+    require(l, lua_type(l, table) == LUA_TTABLE && lua_objlen(l, table) == count,
+            "terrain costs must be a dense row-major array matching dimensions");
+    uint32_t seen = 0;
+    lua_pushnil(l);
+    while (lua_next(l, table)) {
+        require(l, lua_type(l, -2) == LUA_TNUMBER && lua_type(l, -1) == LUA_TNUMBER,
+                "terrain indices and costs must be numbers");
+        const double index = lua_tonumber(l, -2), cost = lua_tonumber(l, -1);
+        require(l,
+                index >= 1 && index <= count && floor(index) == index && cost >= 0 && cost <= UINT16_MAX &&
+                    floor(cost) == cost,
+                "invalid terrain index or movement cost");
+        if (p.copying)
+            const_cast<uint16_t *>(def.costs)[uint32_t(index) - 1] = uint16_t(cost);
+        ++seen;
+        lua_pop(l, 1);
+    }
+    require(l, seen == count, "terrain costs contain holes");
+    lua_pop(l, 1);
+}
 void parse_tables(lua_State *l, Parse &p, int root) {
     const char *const allowed[]{"version", "resources", "actors", "buildings", "map"};
     keys(l, root, allowed);
     field(l, root, "version");
-    require(l, lua_type(l, -1) == LUA_TNUMBER && lua_tonumber(l, -1) == 1, "unsupported content version");
+    require(l, lua_type(l, -1) == LUA_TNUMBER && lua_tonumber(l, -1) == 2, "unsupported content version");
     lua_pop(l, 1);
     definitions<ResourceDef, resource>(l, p, root, "resources", const_cast<ResourceDef *>(p.data.resources),
                                        p.data.resource_count);
@@ -289,10 +329,9 @@ void parse_tables(lua_State *l, Parse &p, int root) {
                                        p.data.building_count);
     field(l, root, "map");
     const int map = lua_gettop(l);
-    const char *const map_keys[]{"width", "depth", "starts"};
+    const char *const map_keys[]{"columns", "rows", "cell_size", "costs", "starts"};
     keys(l, map, map_keys);
-    p.data.map_width = number_field(l, map, "width", true);
-    p.data.map_depth = number_field(l, map, "depth", true);
+    terrain(l, p, map);
     definitions<StartSite, start>(l, p, map, "starts", const_cast<StartSite *>(p.data.starts),
                                   p.data.start_count);
     require(l, p.data.start_count > 0, "map must define at least one start site");
@@ -331,6 +370,9 @@ void parse_content(lua_State *l, void *opaque) {
     account<ActorDef>(l, p, p.data.actor_count);
     account<BuildingDef>(l, p, p.data.building_count);
     account<StartSite>(l, p, p.data.start_count);
+    const uint32_t terrain_count = p.data.terrain.columns * p.data.terrain.rows;
+    account<uint16_t>(l, p, terrain_count);
+    p.data.terrain.costs = allocate<uint16_t>(l, p, terrain_count);
     p.data.resources = allocate<ResourceDef>(l, p, p.data.resource_count);
     p.data.actors = allocate<ActorDef>(l, p, p.data.actor_count);
     p.data.buildings = allocate<BuildingDef>(l, p, p.data.building_count);

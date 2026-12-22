@@ -1,0 +1,212 @@
+#include "actors.hpp"
+#include "content.hpp"
+#include "map.hpp"
+#include "veingine/ecs/component.hpp"
+#include "veingine/ecs/entity.hpp"
+#include "veingine/jobs/pool.hpp"
+#include "veingine/spatial/grid.hpp"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+namespace v = veingine::examples::veinbash;
+namespace e = veingine::ecs;
+namespace j = veingine::jobs;
+namespace s = veingine::scene;
+namespace sp = veingine::spatial;
+static void check(bool valid, const char *description) {
+    if (!valid) { fprintf(stderr, "Veinbash movement: %s\n", description); exit(1); }
+}
+static s::Vec3 pos(const v::World &w, e::EcsEntity entity) {
+    const auto *t = static_cast<const s::Transform *>(e::ecs_get_const(w.ecs, entity, w.scene.local));
+    check(t, "transform"); return t->translation;
+}
+static v::MoveOrder order(const v::World &w, e::EcsEntity entity) {
+    const auto *m = static_cast<const v::MoveOrder *>(e::ecs_get_const(w.ecs, entity, w.movement));
+    check(m, "move order"); return *m;
+}
+static bool same_pos(s::Vec3 a, s::Vec3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
+static uint64_t now_ns() {
+    timespec t{}; check(clock_gettime(CLOCK_MONOTONIC, &t) == 0, "clock");
+    return uint64_t(t.tv_sec) * 1000000000 + uint64_t(t.tv_nsec);
+}
+static void scenario(v::Content *content, uint32_t cols, uint32_t rows, float size, bool obstacle) {
+    // Test-authored data, not a balance preset. The same validated Lua schema as the game is exercised.
+    char source[4096]{};
+    int n = snprintf(source, sizeof(source),
+       "local w,h,sz=%u,%u,%.9g; local costs={} for i=1,w*h do costs[i]=1 end;"
+       "%s return {version=2,resources={},actors={{id='walker',name='Walker',mesh='walker.mesh',hp=100,speed=2,radius=.35}},"
+       "buildings={{id='hall',name='Hall',mesh='hall.mesh',hp=100,width=1,depth=1}},"
+       "map={columns=w,rows=h,cell_size=sz,costs=costs,starts={{id='start',building='hall',x=-sz*w/2+sz,z=-sz*h/2+sz}}}}",
+       cols, rows, double(size), obstacle ? "for z=0,h-2 do costs[math.floor(w/2)+z*w+1]=0 end;" : "");
+    check(n > 0 && size_t(n) < sizeof(source), "format fixture");
+    const v::ContentLimits limits{1000000, 64*1024*1024, 64*1024*1024, sizeof(source), 20000000};
+    char error[512]{};
+    if (!v::content_load(content, source, size_t(n), limits, error, sizeof(error))) {
+        fprintf(stderr, "%s\n", error); exit(1);
+    }
+}
+static void logic() {
+    v::Content content{}; scenario(&content, 16, 12, 1, true);
+    v::World w{}; check(v::world_create(&w, &content, {{32,16,16}, 1024*1024}), "world create");
+    auto *actors = v::actors_create(&w, {16, 4, 1024*1024, 64}); check(actors, "runtime create");
+    e::EcsEntity player{}, enemy{}, unit{}, other{};
+    check(v::world_add_player(&w, 0, &player) == e::ECS_OK && v::world_add_player(&w, 0, &enemy) == e::ECS_OK,
+          "players");
+    v::ActorSpawn spawn{player,0,-5.5f,-3.5f};
+    check(v::actors_spawn(actors,&spawn,1,&unit) == v::ACTORS_OK, "spawn unit");
+    e::EcsEntity sentinel{UINT32_MAX, UINT32_MAX};
+    check(v::actors_spawn(actors,&spawn,1,&sentinel) == v::ACTORS_OCCUPIED && sentinel.generation == UINT32_MAX,
+          "overlapping spawn rejected transactionally");
+    v::ActorSpawn blocked{player,0,.5f,-3.5f};
+    check(v::actors_spawn(actors,&blocked,1,&sentinel) == v::ACTORS_OCCUPIED,
+          "blocked terrain rejected");
+    check(v::actors_move(actors,enemy,&unit,1,5.5f,-3.5f) == v::ACTORS_INVALID &&
+          order(w,unit).state == v::MOVE_IDLE, "unauthorized command rejected");
+    check(v::actors_move(actors,player,&unit,1,.5f,-3.5f) == v::ACTORS_NO_PATH,
+          "blocked destination rejected");
+    check(v::actors_move(actors,player,&unit,1,5.5f,-3.5f) == v::ACTORS_OK, "route around ridge");
+    bool crossed_gap = false;
+    uint32_t ticks = 0;
+    for (; ticks < 250 && order(w,unit).state != v::MOVE_ARRIVED; ++ticks) {
+        const auto before = pos(w,unit);
+        check(v::actors_tick(actors,.2f), "fixed movement tick");
+        const auto after = pos(w,unit);
+        check(hypot(double(after.x)-before.x,double(after.z)-before.z) <= .40001, "no teleport");
+        check(v::map_footprint_clear(w.map,after.x,after.z,.7f,.7f), "unit kept off blocked terrain");
+        if (after.x >= .0f && after.x <= 1.f && after.z > 5.f) crossed_gap = true;
+    }
+    check(crossed_gap && order(w,unit).state == v::MOVE_ARRIVED && same_pos(pos(w,unit),{5.5f,0,-3.5f}),
+          "reached goal only via open ridge gap");
+    // Blocking a previously accepted goal forces replan; it cannot use a stale route.
+    check(v::actors_move(actors,player,&unit,1,6.5f,-3.5f) == v::ACTORS_OK, "second order");
+    uint32_t goal{}; check(v::map_world_to_cell(w.map,6.5f,-3.5f,&goal), "goal cell");
+    auto before_block = pos(w,unit);
+    check(v::map_set_cost(w.map,goal,0) && v::actors_tick(actors,.2f) &&
+          order(w,unit).state == v::MOVE_NO_PATH && same_pos(before_block,pos(w,unit)), "stale route cannot advance");
+    check(v::map_set_cost(w.map,goal,1), "open goal");
+    for (unsigned i=0; i<10 && order(w,unit).state != v::MOVE_ARRIVED; ++i)
+        check(v::actors_tick(actors,.2f), "replanned route");
+    check(order(w,unit).state == v::MOVE_ARRIVED, "route resumes after edit");
+    // Oncoming agents are never allowed to cross one another inside a tick.
+    v::ActorSpawn opposite{enemy,0,4.5f,-3.5f};
+    check(v::actors_spawn(actors,&opposite,1,&other) == v::ACTORS_OK, "opposite spawn");
+    check(v::actors_move(actors,player,&unit,1,4.5f,-3.5f) == v::ACTORS_OK &&
+          v::actors_move(actors,enemy,&other,1,6.5f,-3.5f) == v::ACTORS_OK, "opposite orders");
+    for (unsigned i=0;i<20;++i) {
+        check(v::actors_tick(actors,.5f), "conflict tick");
+        const auto p=pos(w,unit), q=pos(w,other);
+        check(hypot(double(p.x)-q.x,double(p.z)-q.z) >= .7 - 1e-6 && p.x >= q.x,
+              "no overlap or pass-through");
+    }
+    check(v::actors_stop(actors,player,&unit,1) == v::ACTORS_OK && order(w,unit).state == v::MOVE_IDLE,
+          "cancel order");
+    // Two perpendicular trajectories simultaneously claim one empty cell.
+    // The lower stable entity handle wins; the loser remains at its old position.
+    v::ActorSpawn convergence[]{{player,0,-5.5f,-4.5f},{player,0,-4.5f,-5.5f}};
+    e::EcsEntity pair[2]{};
+    check(v::actors_spawn(actors,convergence,2,pair)==v::ACTORS_OK &&
+          v::actors_move(actors,player,pair,2,-4.5f,-4.5f)==v::ACTORS_OK &&
+          v::actors_tick(actors,.5f),"simultaneous target cell conflict");
+    const uint32_t winner=pair[0].index<pair[1].index?0:1, loser=1-winner;
+    check(same_pos(pos(w,pair[winner]),{-4.5f,0,-4.5f}) && order(w,pair[winner]).state==v::MOVE_ARRIVED &&
+          same_pos(pos(w,pair[loser]),{convergence[loser].x,0,convergence[loser].z}) &&
+          order(w,pair[loser]).state==v::MOVE_BLOCKED,"stable conflict arbitration without overlap");
+    v::actors_destroy(actors); v::world_destroy(&w); v::content_destroy(&content);
+    printf("Navigation detour in %u ticks; placement, command authority, stale goal and swept conflict passed.\n",ticks);
+}
+struct CollisionCheck { const sp::Point *self; double min2; };
+static bool separated(const sp::Point *other, void *opaque) {
+    const auto &c=*static_cast<const CollisionCheck *>(opaque);
+    if(other->key==c.self->key) return true;
+    const double dx=double(other->x)-c.self->x,dz=double(other->z)-c.self->z;
+    return dx*dx+dz*dz>=c.min2;
+}
+static void scale(uint32_t count) {
+    // Real game movement code, dense but initially disjoint agents. No combat/graphics.
+    // Layout chosen for the fixture; no runtime content or entity-count cap in code.
+    const uint32_t columns=512, rows=512;
+    check(count && count <= columns*(rows-2), "scale fixture capacity");
+    v::Content content{}; scenario(&content,columns,rows,2,false);
+    v::World worlds[2]{}; v::Actors *runtime[2]{}; e::EcsEntity *entities[2]{};
+    auto *spawn = static_cast<v::ActorSpawn *>(malloc(size_t(count)*sizeof(v::ActorSpawn)));
+    check(spawn, "scale spawns");
+    for (unsigned side=0; side<2; ++side) {
+        auto &w = worlds[side];
+        check(v::world_create(&w,&content,{{count+1,16,16},16*1024*1024}), "scale world");
+        runtime[side]=v::actors_create(&w,{count,1,16*1024*1024,64}); check(runtime[side],"scale runtime");
+        entities[side]=static_cast<e::EcsEntity *>(malloc(size_t(count)*sizeof(e::EcsEntity)));
+        e::EcsEntity player{}; check(entities[side] && v::world_add_player(&w,0,&player)==e::ECS_OK,"scale players");
+        for (uint32_t i=0; i<count; ++i) {
+            float x{},z{}; check(v::map_cell_center(w.map,i,&x,&z),"scale cell");
+            spawn[i]={player,0,x,z};
+        }
+        check(v::actors_spawn(runtime[side],spawn,count,entities[side])==v::ACTORS_OK,"bulk spawn all live actors");
+        float x{},z{}; check(v::map_cell_center(w.map,columns*rows-1,&x,&z),"scale target");
+        check(v::actors_move(runtime[side],player,entities[side],count,x,z)==v::ACTORS_OK,"shared flow command");
+    }
+    j::JobPool pool{}; check(j::job_pool_open(&pool,{2,16,256,512,1024}).status==j::job_ok,"jobs");
+    constexpr unsigned samples=10; uint64_t elapsed[2][samples]{};
+    const size_t initial_bytes=e::ecs_stats(worlds[0].ecs).allocated_bytes;
+    const auto initial_runtime=v::actors_stats(runtime[0]);
+    uint64_t total_moved=0;
+    for (unsigned tick=0;tick<samples;++tick) {
+        for (unsigned side=0;side<2;++side) {
+            const uint64_t start=now_ns();
+            check(v::actors_tick(runtime[side],.05f,side?&pool:nullptr),"scale movement tick");
+            elapsed[side][tick]=now_ns()-start;
+        }
+        const auto a=v::actors_stats(runtime[0]), b=v::actors_stats(runtime[1]);
+        check(a.actors==count && a.moved==b.moved && a.blocked==b.blocked && a.travelling==b.travelling,
+              "identical unit processing counts");
+        total_moved+=a.moved;
+    }
+    check(total_moved>uint64_t(count)*samples/2,"majority of live actors actually moved");
+    for (uint32_t i=0;i<count;++i) {
+        const auto a=pos(worlds[0],entities[0][i]), b=pos(worlds[1],entities[1][i]);
+        const auto oa=order(worlds[0],entities[0][i]), ob=order(worlds[1],entities[1][i]);
+        check(same_pos(a,b) && oa.state==ob.state && oa.waypoint==ob.waypoint &&
+              oa.route.index==ob.route.index && oa.route.generation==ob.route.generation,
+              "serial and parallel exact movement state");
+    }
+    check(e::ecs_stats(worlds[0].ecs).allocated_bytes==initial_bytes &&
+          e::ecs_stats(worlds[1].ecs).allocated_bytes==initial_bytes,"ECS storage stable");
+    auto *points=static_cast<sp::Point *>(malloc(size_t(count)*sizeof(sp::Point)));
+    auto *grid=sp::grid_create({-content.map_width*.5f,-content.map_depth*.5f,content.terrain.cell_size,
+                              columns,rows,count});
+    check(points && grid,"independent separation index");
+    for(uint32_t i=0;i<count;++i){const auto p=pos(worlds[0],entities[0][i]);points[i]={i,p.x,p.z};}
+    check(sp::grid_rebuild(grid,points,count)==sp::SPATIAL_OK,"verify final spatial snapshot");
+    const double diameter=double(content.actors[0].radius)*2;
+    for(uint32_t i=0;i<count;++i){
+        CollisionCheck c{points+i,diameter*diameter};
+        auto r=sp::grid_visit_radius(grid,points[i].x,points[i].z,nextafterf(float(diameter),INFINITY),separated,&c);
+        check(r.status==sp::SPATIAL_OK&&!r.stopped,"final circles do not overlap");
+    }
+    sp::grid_destroy(grid);free(points);
+    auto stats=v::actors_stats(runtime[0]);
+    check(stats.route_bytes==initial_runtime.route_bytes && stats.spatial_bytes==initial_runtime.spatial_bytes &&
+          stats.scratch_bytes==initial_runtime.scratch_bytes && stats.terrain_bytes==initial_runtime.terrain_bytes,
+          "runtime reserved storage stable");
+    for (unsigned side=0;side<2;++side) {
+        for (unsigned i=1;i<samples;++i) {
+            auto val=elapsed[side][i]; unsigned p=i;
+            while (p && elapsed[side][p-1]>val) {elapsed[side][p]=elapsed[side][p-1];--p;}
+            elapsed[side][p]=val;
+        }
+    }
+    printf("%u live actors, %llu actual moves, ECS %zu bytes, spatial %zu bytes, scratch %zu bytes, route %zu bytes, terrain %zu bytes; p50/p95 serial %.3f/%.3f ms, jobs %.3f/%.3f ms\n",
+           count,(unsigned long long)total_moved,initial_bytes,stats.spatial_bytes,stats.scratch_bytes,stats.route_bytes,stats.terrain_bytes,
+           elapsed[0][samples/2-1]/1e6,elapsed[0][samples-1]/1e6,elapsed[1][samples/2-1]/1e6,elapsed[1][samples-1]/1e6);
+    check(j::job_pool_close(&pool).status==j::job_ok,"close jobs");
+    for(unsigned side=0;side<2;++side){ v::actors_destroy(runtime[side]);v::world_destroy(&worlds[side]);free(entities[side]); }
+    free(spawn); v::content_destroy(&content);
+}
+int main(int argc,char **argv){
+    if(argc==1){logic();return 0;}
+    check(argc==3 && !strcmp(argv[1],"--scale"),"usage: movement_test [--scale count]");
+    char *end{}; unsigned long n=strtoul(argv[2],&end,10); check(*argv[2]&&!*end&&n<=UINT32_MAX,"unit count");
+    scale(uint32_t(n));
+}

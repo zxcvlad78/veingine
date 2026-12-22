@@ -109,3 +109,8 @@
 ## Veinbash — игровое приложение, отдельное от ядра
 
 Концепция владельца от 22.12.2026: 3D dark fantasy RTS (Warcraft III + Factorio), SP/MP, 100 000+ одновременно активных юнитов. Игровые требования и этапы находятся в [examples/veinbash/DESIGN.md](examples/veinbash/DESIGN.md) и [examples/veinbash/ROADMAP.md](examples/veinbash/ROADMAP.md). Развивать необходимые общие возможности ядра параллельно, по результатам игрового нагрузочного теста или выявленной общей потребности. Игровые правила/контент не попадают в modules; editor остаётся отложенным. Не считать предыдущий черновик RTS готовой реализацией Veinbash.
+
+## Пространственный индекс (общее требование Veinbash)
+
+- [x] `modules/spatial`: независимый bounded XZ grid, stable exact radius/count/visitor queries и конкурентный immutable snapshot; O(cells+N) rebuild с повторным использованием памяти, атомарный отказ, standalone и sanitizer, локальный benchmark 100k. Игровые маршруты, выбор целей и разрешение конфликтов остаются в игровом клиенте, не в движке. [Контракт](docs/spatial.md).
+- [x] Ускорение `scene::hierarchy_update` для массовых root transforms без ослабления validation/transactionality; повторный benchmark 100k и regression. [Замеры](docs/scene.md).

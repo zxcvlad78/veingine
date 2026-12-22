@@ -30,13 +30,16 @@ constexpr char generated[] =
     "'..i,mesh='b/'..i..'.mesh',hp=100,width=1,depth=1};"
     " starts[#starts+1]={id='start:'..i,building='building:'..i,x=i,z=0};"
     "end;"
+    "local costs={}; for i=1,22500 do costs[i]=1 end;"
     "return "
-    "{version=1,resources=resources,actors=actors,buildings=buildings,map={width=300,depth=300,starts=starts}"
+    "{version=2,resources=resources,actors=actors,buildings=buildings,map={columns=150,rows=150,cell_size=2,"
+    "costs=costs,starts=starts}"
     "}";
-constexpr char minimal[] = "return "
-                           "{version=1,resources={},actors={},buildings={{id='hall',name='Hall',mesh='hall."
-                           "mesh',hp=100,width=4,depth=4}},"
-                           "map={width=20,depth=20,starts={{id='start',building='hall',x=0,z=0}}}}";
+constexpr char minimal[] =
+    "return "
+    "{version=2,resources={},actors={},buildings={{id='hall',name='Hall',mesh='hall."
+    "mesh',hp=100,width=4,depth=4}},"
+    "map={columns=2,rows=2,cell_size=10,costs={1,1,1,1},starts={{id='start',building='hall',x=0,z=0}}}}";
 void invalid(Content *c, const char *source, const char *label) {
     char error[256]{};
     const auto *old_strings = c->strings;
@@ -52,7 +55,10 @@ int main(int argc, char **argv) {
     char error[512]{};
     Content c{};
     check(load(&c, generated, error, sizeof(error)), "arbitrary generated definitions", error);
-    check(c.resource_count == 130 && c.actor_count == 130 && c.building_count == 130 && c.start_count == 130,
+    check(c.resource_count == 130 && c.actor_count == 130 && c.building_count == 130 &&
+              c.start_count == 130 && c.terrain.columns == 150 && c.terrain.rows == 150 &&
+              c.terrain.cell_size == 2 && c.map_width == 300 && c.map_depth == 300 &&
+              c.terrain.costs[22499] == 1,
           "no fixed 32-element definition cap");
     uint32_t resource = UINT32_MAX, actor = UINT32_MAX, building = UINT32_MAX, start = UINT32_MAX;
     check(content_find_resource(c, "res:42", &resource) && content_find_actor(c, "actor:42", &actor) &&
@@ -66,53 +72,82 @@ int main(int argc, char **argv) {
     uint32_t unchanged = 99;
     check(!content_find_actor(c, "unknown", &unchanged) && unchanged == 99, "missing key preserves output");
     invalid(&c, "return {version=7}", "unsupported format version");
-    invalid(&c, "return {version=1,resources={},actors={},buildings={},map={width=10,depth=10,starts={}}}",
+    invalid(&c,
+            "return "
+            "{version=2,resources={},actors={},buildings={},map={columns=2,rows=2,cell_size=10,costs={1,1,1},"
+            "starts={}}}",
+            "terrain wrong length");
+    invalid(&c,
+            "return "
+            "{version=2,resources={},actors={},buildings={},map={columns=1,rows=1,cell_size=10,costs={-1},"
+            "starts={}}}",
+            "negative terrain cost");
+    invalid(&c,
+            "return "
+            "{version=2,resources={},actors={},buildings={},map={columns=1,rows=1,cell_size=0,costs={1},"
+            "starts={}}}",
+            "invalid cell size");
+    invalid(&c,
+            "return "
+            "{version=2,resources={},actors={},buildings={{id='hall',name='Hall',mesh='hall.mesh',hp=100,"
+            "width=4,depth=4}},map={columns=2,rows=2,cell_size=10,costs={1,1,1,0},starts={{id='start',"
+            "building='hall',x=0,z=0}}}}",
+            "start footprint crosses blocked terrain");
+
+    invalid(&c,
+            "return "
+            "{version=2,resources={},actors={},buildings={},map={columns=1,rows=1,cell_size=10,costs={1},"
+            "starts={}}}",
             "missing start site");
     invalid(&c,
             "return "
-            "{version=1,resources={{id='r',name='R',unit_mass=1},{id='r',name='Duplicate',unit_mass=1}},"
+            "{version=2,resources={{id='r',name='R',unit_mass=1},{id='r',name='Duplicate',unit_mass=1}},"
             "actors={},buildings={{id='hall',name='Hall',mesh='hall.mesh',hp=100,width=4,depth=4}},map={"
-            "width=20,depth=20,starts={{id='start',building='hall',x=0,z=0}}}}",
+            "columns=2,rows=2,cell_size=10,costs={1,1,1,1},starts={{id='start',building='hall',x=0,z=0}}}}",
             "duplicate definition key");
     invalid(&c,
             "return "
-            "{version=1,resources={[2]={id='r',name='R',unit_mass=1}},actors={},buildings={},map={width=10,"
-            "depth=10,starts={}}}",
+            "{version=2,resources={[2]={id='r',name='R',unit_mass=1}},actors={},buildings={},map={columns=1,"
+            "rows=1,cell_size=10,costs={1},starts={}}}",
             "array hole");
     invalid(&c,
             "return "
-            "{version=1,resources={},actors={},buildings={{id='hall',name='Hall',mesh='hall.mesh',hp=100,"
-            "width=4,depth=4}},map={width=20,depth=20,starts={{id='start',building='missing',x=0,z=0}}}}",
+            "{version=2,resources={},actors={},buildings={{id='hall',name='Hall',mesh='hall.mesh',hp=100,"
+            "width=4,depth=4}},map={columns=2,rows=2,cell_size=10,costs={1,1,1,1},starts={{id='start',"
+            "building='missing',x=0,z=0}}}}",
             "unknown start building reference");
     invalid(&c,
             "return "
-            "{version=1,resources={},actors={},buildings={{id='hall',name='Hall',mesh='hall.mesh',hp=100,"
-            "width=4,depth=4}},map={width=20,depth=20,starts={{id='start',building='hall',x=9,z=0}}}}",
+            "{version=2,resources={},actors={},buildings={{id='hall',name='Hall',mesh='hall.mesh',hp=100,"
+            "width=4,depth=4}},map={columns=2,rows=2,cell_size=10,costs={1,1,1,1},starts={{id='start',"
+            "building='hall',x=9,z=0}}}}",
             "building footprint outside map");
     invalid(&c,
             "return "
-            "{version=1,resources={{id='r',name='R',unit_mass=0/"
-            "0}},actors={},buildings={},map={width=10,depth=10,starts={}}}",
+            "{version=2,resources={{id='r',name='R',unit_mass=0/"
+            "0}},actors={},buildings={},map={columns=1,rows=1,cell_size=10,costs={1},starts={}}}",
             "nonfinite numeric value");
     invalid(&c,
             "return "
-            "{version=1,resources={{id='r',name='R',unit_mass='1'}},actors={},buildings={},map={width=10,"
-            "depth=10,starts={}}}",
+            "{version=2,resources={{id='r',name='R',unit_mass='1'}},actors={},buildings={},map={columns=1,"
+            "rows=1,cell_size=10,costs={1},starts={}}}",
             "numeric string rejected");
     invalid(&c,
             "return "
-            "{version=1,resources={},actors={},buildings={{id='hall',name='Hall',mesh='../"
-            "escape.mesh',hp=100,width=4,depth=4}},map={width=20,depth=20,starts={{id='start',building='hall'"
+            "{version=2,resources={},actors={},buildings={{id='hall',name='Hall',mesh='../"
+            "escape.mesh',hp=100,width=4,depth=4}},map={columns=2,rows=2,cell_size=10,costs={1,1,1,1},starts="
+            "{{id='start',building='hall'"
             ",x=0,z=0}}}}",
             "unsafe resource path");
     invalid(&c,
             "return "
-            "{version=1,resources={{id='r',name='R',unit_mass=1,unused=true}},actors={},buildings={},map={"
-            "width=10,depth=10,starts={}}}",
+            "{version=2,resources={{id='r',name='R',unit_mass=1,unused=true}},actors={},buildings={},map={"
+            "columns=1,rows=1,cell_size=10,costs={1},starts={}}}",
             "unknown property not silently ignored");
     invalid(&c,
-            "return {version=1,resources={{id='bad "
-            "id',name='R',unit_mass=1}},actors={},buildings={},map={width=10,depth=10,starts={}}}",
+            "return {version=2,resources={{id='bad "
+            "id',name='R',unit_mass=1}},actors={},buildings={},map={columns=1,rows=1,cell_size=10,costs={1},"
+            "starts={}}}",
             "invalid stable key");
     invalid(&c, "while true do end", "restricted instruction budget");
     const auto *old = c.strings;

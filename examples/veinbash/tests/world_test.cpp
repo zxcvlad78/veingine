@@ -39,10 +39,11 @@ int main(int argc, char **argv) {
     // Both players use the same definition; scenario data determines the footprint.
     const uint32_t definition = content.starts[0].building;
     const auto &def = content.buildings[definition];
+    const float start_x = content.starts[0].x, start_z = content.starts[0].z;
     check(content.map_width > def.width * 4 && content.map_depth > def.depth * 4,
           "fixture map has room for separated starts");
     v::World world{};
-    check(v::world_create(&world, &content, {4, 16, 16}), "world create");
+    check(v::world_create(&world, &content, {{4, 16, 16}, limits.max_host_bytes}), "world create");
     e::EcsEntity a{}, b{}, first{}, second{}, invalid{1,1};
     check(v::world_add_player(&world, definition, &a) == e::ECS_OK &&
           v::world_add_player(&world, definition, &b) == e::ECS_OK, "create two players");
@@ -53,12 +54,12 @@ int main(int argc, char **argv) {
     check(v::world_place_headquarters(&world, a, NAN, 0, &invalid) == v::PLACEMENT_INVALID,
           "reject nonfinite coordinate");
     check(e::ecs_stats(world.ecs).entities == 2, "failures create no entity");
-    check(v::world_place_headquarters(&world, a, 0, 0, &first) == v::PLACEMENT_OK, "free position accepted");
-    check(v::world_place_headquarters(&world, a, def.width*2, 0, &invalid) == v::PLACEMENT_ALREADY_PLACED,
+    check(v::world_place_headquarters(&world, a, start_x, start_z, &first) == v::PLACEMENT_OK, "free position accepted");
+    check(v::world_place_headquarters(&world, a, start_x + def.width*2, start_z, &invalid) == v::PLACEMENT_ALREADY_PLACED,
           "one initial headquarters per player");
-    check(v::world_place_headquarters(&world, b, def.width*.5f, 0, &invalid) == v::PLACEMENT_OCCUPIED,
+    check(v::world_place_headquarters(&world, b, start_x + def.width*.5f, start_z, &invalid) == v::PLACEMENT_OCCUPIED,
           "overlapping footprints rejected");
-    check(v::world_place_headquarters(&world, b, def.width*1.5f, 0, &second) == v::PLACEMENT_OK,
+    check(v::world_place_headquarters(&world, b, start_x + def.width*1.5f, start_z, &second) == v::PLACEMENT_OK,
           "different location accepted");
     const auto *p = static_cast<const v::Player *>(e::ecs_get_const(world.ecs, b, world.player));
     const auto *building = static_cast<const v::Building *>(e::ecs_get_const(world.ecs, second, world.building));
@@ -68,12 +69,12 @@ int main(int argc, char **argv) {
     check(hierarchy && s::hierarchy_update(hierarchy, world.ecs, world.scene) == s::HIERARCHY_OK,
           "real spatial scene hierarchy");
     const auto *global = static_cast<const s::GlobalTransform *>(e::ecs_get_const(world.ecs, second, world.scene.global));
-    check(global && global->matrix.values[12] == def.width*1.5f, "derived world position");
+    check(global && global->matrix.values[12] == start_x + def.width*1.5f, "derived world position");
     check(e::ecs_stats(world.ecs).entities == 4, "exactly two players and two buildings");
     check(v::world_add_player(&world, definition, &invalid) == e::ECS_LIMIT && !invalid.generation,
           "capacity refusal preserves state");
-    check(e::ecs_despawn(world.ecs, first) == e::ECS_OK &&
-          v::world_place_headquarters(&world, a, 0, 0, &invalid) == v::PLACEMENT_ALREADY_PLACED,
+    check(v::world_remove_building(&world, first) &&
+          v::world_place_headquarters(&world, a, start_x, start_z, &invalid) == v::PLACEMENT_ALREADY_PLACED,
           "destruction does not restore free initial headquarters");
     s::hierarchy_destroy(hierarchy);
     v::world_destroy(&world);

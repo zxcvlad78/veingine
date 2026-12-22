@@ -41,3 +41,5 @@
 - [x] Воспроизводимый базовый benchmark текущего ECS/Schedule/Jobs на 100k, побитовое совпадение и стабильная память (не игровой workload).
 - [x] Авторитетная операция начального размещения на плоской карте для двух игроков: свободные координаты, размеры из данных, проверка полного footprint, перекрытия, владение и derived Transform.
 - [ ] Реальный общий runtime и 3D entry point, terrain + пространственный индекс, управление/маршруты и отряды. Дальнейшие пункты очереди не выполнены.
+
+- [x] Lua terrain v2 (raster costs), shared clearance-aware flow fields and dynamic blockage, exact local spatial visitors, bulk actor spawn and authority-checked group commands with swept conflict rejection/replan; functional obstacle/terrain edit and concurrent collision regression, 100k actual movement / exact serial-parallel and stable requested storage. Ограничения: плоская сетка, консервативное избегание конфликтов вместо продвинутого crowd steering, один shared goal в scale test, не полная игровая симуляция. Этап 1 целиком ещё не закрыт.
