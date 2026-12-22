@@ -1,6 +1,6 @@
 #include "hud.hpp"
-#include "gl_program.hpp"
 #include <math.h>
+#include <veingine/render.hpp>
 namespace rts::client {
 using glm::vec2;
 using glm::vec3;
@@ -39,9 +39,9 @@ struct Hud {
     Array<Icon> icons;
     Array<SkillArt> art;
     Array<HudVertex> vertices;
-    GLuint program{}, vao{}, vbo{}, atlas{};
-    GLint viewport{}, sampler{};
-    size_t capacity{};
+    uint32_t program{};
+    veingine::Batch2D batch;
+    veingine::Texture atlas;
     unsigned atlas_width{}, atlas_height{};
     float font_size{}, ascent{};
 };
@@ -164,14 +164,9 @@ static const Glyph *find_glyph(const Hud &hud, unsigned code) {
 void destroy_hud(Hud *h) {
     if (!h)
         return;
-    if (h->atlas)
-        glDeleteTextures(1, &h->atlas);
-    if (h->vbo)
-        glDeleteBuffers(1, &h->vbo);
-    if (h->vao)
-        glDeleteVertexArrays(1, &h->vao);
-    if (h->program)
-        glDeleteProgram(h->program);
+    veingine::texture_destroy(&h->atlas);
+    veingine::batch2d_destroy(&h->batch);
+    veingine::shader_destroy(&h->program);
     release(h->glyphs);
     release(h->icons);
     release(h->art);
@@ -201,15 +196,11 @@ Hud *create_hud(const char *root) {
             fail("invalid atlas size");
         fclose(f);
         f = nullptr;
-        glGenTextures(1, &h->atlas);
-        glBindTexture(GL_TEXTURE_2D, h->atlas);
-        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, h->atlas_width, h->atlas_height, 0, GL_RED, GL_UNSIGNED_BYTE,
-                     data.data);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        veingine::RenderError error{};
+        if (!veingine::texture_create(&h->atlas, h->atlas_width, h->atlas_height,
+                                      veingine::TextureFormat::mask8, veingine::TextureFilter::linear,
+                                      data.data, &error))
+            fail("%s", error.message);
         release(data);
         path(file, sizeof(file), root, h->style.meta);
         f = open_file(file, "r");
@@ -259,22 +250,9 @@ Hud *create_hud(const char *root) {
         f = nullptr;
         path(vert, sizeof(vert), root, h->style.vertex_shader);
         path(frag, sizeof(frag), root, h->style.fragment_shader);
-        h->program = link_program(vert, frag);
-        h->viewport = glGetUniformLocation(h->program, "viewport");
-        h->sampler = glGetUniformLocation(h->program, "atlas");
-        glGenVertexArrays(1, &h->vao);
-        glGenBuffers(1, &h->vbo);
-        glBindVertexArray(h->vao);
-        glBindBuffer(GL_ARRAY_BUFFER, h->vbo);
-        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(HudVertex),
-                              reinterpret_cast<void *>(offsetof(HudVertex, p)));
-        glEnableVertexAttribArray(0);
-        glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(HudVertex),
-                              reinterpret_cast<void *>(offsetof(HudVertex, uv)));
-        glEnableVertexAttribArray(1);
-        glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof(HudVertex),
-                              reinterpret_cast<void *>(offsetof(HudVertex, color)));
-        glEnableVertexAttribArray(2);
+        if (!veingine::shader_link_files(vert, frag, &h->program, &error) ||
+            !veingine::batch2d_create(&h->batch, h->program, &error))
+            fail("%s", error.message);
     } catch (...) {
         if (f)
             fclose(f);
@@ -524,24 +502,10 @@ void render_hud(Hud &h, const HudLayout &l, const HudState &state, const Simulat
         centered(h, {r.x, r.y + r.h - small - scale * 3, r.w, small}, small, status,
                  available ? s.accent : s.muted);
     }
-    glViewport(0, 0, pw, ph);
-    glDisable(GL_DEPTH_TEST);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glUseProgram(h.program);
-    glUniform2f(h.viewport, w, height);
-    glUniform1i(h.sampler, 0);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, h.atlas);
-    glBindVertexArray(h.vao);
-    glBindBuffer(GL_ARRAY_BUFFER, h.vbo);
-    const size_t size = h.vertices.size * sizeof(HudVertex);
-    if (size > h.capacity) {
-        h.capacity = max_value(size, h.capacity * 2);
-        glBufferData(GL_ARRAY_BUFFER, h.capacity, nullptr, GL_STREAM_DRAW);
-    }
-    glBufferSubData(GL_ARRAY_BUFFER, 0, size, h.vertices.data);
-    glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(h.vertices.size));
-    glDisable(GL_BLEND);
+    static_assert(sizeof(HudVertex) == sizeof(veingine::Vertex2D));
+    veingine::RenderError error{};
+    if (!veingine::batch2d_draw(&h.batch, h.atlas.id, h.vertices.data, h.vertices.size, w, height,
+                                {0, 0, pw, ph}, &error))
+        fail("%s", error.message);
 }
 } // namespace rts::client

@@ -1,12 +1,9 @@
 #pragma once
 #include "base.hpp"
 #include "client_config.hpp"
-#include <SDL3/SDL.h>
+#include <veingine/platform.hpp>
 namespace rts::client {
-struct Platform {
-    SDL_Window *window{};
-    SDL_GLContext context{};
-};
+using Platform = veingine::Window;
 Platform create_platform(const ClientConfig &, bool hidden);
 void destroy_platform(Platform &);
 void save_bmp(const char *, unsigned char *, int width, int height);

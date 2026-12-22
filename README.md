@@ -1,3 +1,7 @@
+# Veingine + RTS client
+
+Veingine — самостоятельная библиотека игрового движка. См. [engine/README.md](engine/README.md) и [VEINGINE_ROADMAP.md](VEINGINE_ROADMAP.md).
+
 # RTS Engine
 
 Собственный C++20 движок для оригинальной 3D RTS, вдохновлённой Warcraft III.

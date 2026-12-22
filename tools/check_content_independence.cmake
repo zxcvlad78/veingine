@@ -1,5 +1,5 @@
 # The current game's authored IDs may not appear as string literals in engine source.
-file(GLOB_RECURSE sources "${SOURCE_ROOT}/src/*.cpp" "${SOURCE_ROOT}/src/*.hpp" "${SOURCE_ROOT}/assets/shaders/*")
+file(GLOB_RECURSE sources "${SOURCE_ROOT}/src/*.cpp" "${SOURCE_ROOT}/src/*.hpp" "${SOURCE_ROOT}/assets/shaders/*" "${SOURCE_ROOT}/engine/*.cpp" "${SOURCE_ROOT}/engine/*.hpp")
 set(ids)
 file(STRINGS "${SOURCE_ROOT}/assets/rules/combat.rts" rules)
 foreach(line IN LISTS rules)

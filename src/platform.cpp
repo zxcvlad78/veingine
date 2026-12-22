@@ -1,43 +1,12 @@
 #include "platform.hpp"
-#include <GL/glew.h>
 namespace rts::client {
-void destroy_platform(Platform &p) {
-    if (p.context)
-        SDL_GL_DestroyContext(p.context);
-    if (p.window)
-        SDL_DestroyWindow(p.window);
-    SDL_Quit();
-    p = {};
-}
+void destroy_platform(Platform &p) { veingine::window_close(&p); }
 Platform create_platform(const ClientConfig &s, bool hidden) {
     Platform p{};
-    if (!SDL_Init(SDL_INIT_VIDEO))
-        fail("%s", SDL_GetError());
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
-    p.window = SDL_CreateWindow(s.window_title, s.width, s.height,
-                                SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | (hidden ? SDL_WINDOW_HIDDEN : 0));
-    if (!p.window) {
-        destroy_platform(p);
-        fail("%s", SDL_GetError());
-    }
-    p.context = SDL_GL_CreateContext(p.window);
-    if (!p.context) {
-        destroy_platform(p);
-        fail("%s", SDL_GetError());
-    }
-    glewExperimental = GL_TRUE;
-    auto result = glewInit();
-    if (result != GLEW_OK && !GLEW_VERSION_3_3) {
-        destroy_platform(p);
-        fail("%s", glewGetErrorString(result));
-    }
-    while (glGetError() != GL_NO_ERROR) {
-    }
-    SDL_GL_SetSwapInterval(hidden ? 0 : s.vsync);
+    veingine::RenderError e{};
+    veingine::WindowDesc desc{s.window_title, s.width, s.height, 3, 3, hidden ? 0 : s.vsync, hidden, true};
+    if (!veingine::window_open(&p, desc, &e))
+        fail("%s", e.message);
     return p;
 }
 void save_bmp(const char *path, unsigned char *pixels, int width, int height) {

@@ -141,3 +141,21 @@
 - Проверены 800×600, 1100×760, 1920×1080; просмотрены фактические кадры 800×600 и 1100×760. Проверена загрузка мода с 33 навыками, переключение следующей и предыдущей страниц реальными кликами и последующее применение. Пример Ember Order тоже работает.
 - В 1100×760 на 7 юнитах: CPU submit + glFinish скрытого окна, 120 кадров — медиана 0,764 мс, p95 0,893 мс (с UI, не полный FPS). Температура CPU после замеров 50°C.
 - Проверенный кадр: [2026-12-22-hud.png](docs/screenshots/2026-12-22-hud.png). Следующие задачи: полноценное дерево навыков, независимые archetype-ресурсы юнитов и боевые приказы.
+
+## 2026-12-22 — Veingine: расширение цели
+
+- Владелец задал полноценное автономно разрабатываемое игровое ядро Veingine: 2D, 3D, звук, LuaJIT, low/high-level networking, чистый быстрый процедурный код.
+- Принято решение выделить engine/ с независимым public API и оставить существующую RTS как клиент. Создан VEINGINE_ROADMAP.md с критериями сквозной проверки и стабилизации.
+- Независимыми задачами параллельно запущены звук, сеть и LuaJIT; они не редактируют общие файлы CMake/RTS. Главная задача — самостоятельная сборка и выделение общего OpenGL/SDL ядра.
+
+### Veingine, этап 1 — рабочая самостоятельная основа
+
+- CMake project Veingine, модульный public API в engine/include/veingine, standalone CMake -S engine, aggregate target veingine::veingine. Не зависит от RTS Sim/Combat/assets. Unity build не используется.
+- Render: вынесены SDL3 window/context, проверяемая компиляция и линковка GLSL, текстуры R8/RGBA8, 2D batched input, индексные/неиндексные 3D меши с двумя кадровыми layout для интерполяции, color/depth framebuffer и readback. Индексы и размеры валидируются, буферы переиспользуются. Независимый GPU-тест рисует 3D индексный треугольник, проверяет первый/второй кадр, недопустимый индекс/шейдер, реальную 2D alpha-композицию в FBO и readback.
+- RTS теперь использует Veingine для SDL, 2D HUD, 3D мешей, shadow map, общих шейдеров и чтения кадра. Дублирующие GL helpers удалены; кадр ImageMagick AE=0 пикселей относительно предыдущей проверенной RTS.
+- Audio lane: bounded stereo mixer PCM/WAV, линейный resampling, gain/pan/loop/stop, generation handles, SDL3 callback stream и статистика, собственный микшер без heap в горячем пути. Проверен SDL dummy callback, ASan/UBSan/leaks; реальное устройство и латентность пока не проверены (не выдавать за hardware test).
+- Net lane: IPv4/IPv6 endpoints, nonblocking TCP/UDP, poll, would-block/error/EOF/truncation, bounded TCP framing (payload length/channel/type), TX ring buffer/backpressure. Проверены два peer, wrap, malformed/truncated frames, частичная отправка 512 KiB, реальный IPv4 loopback, IPv6 адрес parsing only; ASan/UBSan прошли. Сессии, handshake/auth/репликация и проверка потерь требуют продолжения.
+- Script lane: независимый LuaJIT VM, protected source/register/call, native context, memory/instruction budgets, безопасный restricted режим без FFI/OS, 1024 вызова, OOM/loop и восстановление. RTS моды используют общий Veingine VM и защищённые registry callbacks; прежний sandbox allocator/hook удалён из игры. Не претендует на OS isolation или контроль инструкций внутри C-библиотек.
+- При интеграции CTest audio изначально упал из-за двойного выставления SDL dummy hint в окружении и тесте; убрано конфликтующее выставление, не скрыт тест.
+- Проверка общей сборки: CTest 9/9, отдельный Veingine GPU-test на GTX 1650 SUPER прошёл, RTS smoke с Lua-модом прошёл. Полностью независимая fresh standalone -S engine -DVEINGINE_GPU_TESTS=ON, -j4: CTest 4/4 (реальные network, script, audio dummy, 2D/3D GPU). CPU после сборки 47°C.
+- VEINGINE_ROADMAP.md: независимая сборка и публичные точки входа закрыты. Остальные модули только функциональный первый слой; 2D sprites/camera/large batch, 3D material/layout/culling/instancing, audio-device/real client, high-level session/replication и общая нагрузочная стабилизация остаются. Автономный цикл активен, продолжать по верхнему незавершённому пункту.

@@ -1,9 +1,9 @@
 #include "renderer.hpp"
-#include "gl_program.hpp"
 #include <GL/glew.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <math.h>
+#include <veingine/render.hpp>
 namespace rts::client {
 using glm::mat4;
 using glm::vec2;
@@ -63,7 +63,9 @@ static Program make_program(const char *root, const VisualSettings &settings) {
     if (n < 0 || static_cast<size_t>(n) >= sizeof(frag))
         fail("shader path too long");
     Program p{};
-    p.id = link_program(vert, frag);
+    veingine::RenderError error{};
+    if (!veingine::shader_link_files(vert, frag, &p.id, &error))
+        fail("%s", error.message);
     p.projection = glGetUniformLocation(p.id, "view_projection");
     p.model = glGetUniformLocation(p.id, "model");
     p.mix = glGetUniformLocation(p.id, "frame_mix");
@@ -104,94 +106,35 @@ static void material_uniforms(const Program &p, const VisualSettings &s) {
     glUniform3fv(glGetUniformLocation(p.id, "soil_color"), 1, glm::value_ptr(s.soil));
     glUniform3f(glGetUniformLocation(p.id, "soil_parameters"), s.soil_weight, s.soil_start, s.soil_end);
 }
-struct ShadowMap {
-    GLuint fbo{}, texture{};
-};
-static ShadowMap make_shadows(int shadow_resolution) {
+using ShadowMap = veingine::RenderTarget;
+static ShadowMap make_shadows(int resolution) {
     ShadowMap s{};
-    glGenFramebuffers(1, &s.fbo);
-    glGenTextures(1, &s.texture);
-    glBindTexture(GL_TEXTURE_2D, s.texture);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, shadow_resolution, shadow_resolution, 0,
-                 GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
-    const float border[] = {1, 1, 1, 1};
-    glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, border);
-    glBindFramebuffer(GL_FRAMEBUFFER, s.fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, s.texture, 0);
-    glDrawBuffer(GL_NONE);
-    glReadBuffer(GL_NONE);
-    bool ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    if (!ok) {
-        glDeleteTextures(1, &s.texture);
-        glDeleteFramebuffers(1, &s.fbo);
-        fail("shadow map incomplete");
-    }
+    veingine::RenderError error{};
+    if (!veingine::target_create(&s, resolution, resolution, false, true, veingine::TextureFilter::nearest,
+                                 &error))
+        fail("%s", error.message);
     return s;
 }
 struct Mesh {
-    GLuint vao{}, vbo{};
-    GLsizei count{};
-    unsigned frames{1}, frame_a{}, frame_b{};
-    bool layout_valid{};
-    size_t capacity{};
+    veingine::Mesh3D gpu;
     float duration{1};
 };
 static void init_mesh(Mesh &m) {
-    glGenVertexArrays(1, &m.vao);
-    glGenBuffers(1, &m.vbo);
+    veingine::RenderError e{};
+    if (!veingine::mesh_create(&m.gpu, &e))
+        fail("%s", e.message);
 }
 static void free_mesh(Mesh &m) {
-    if (m.vbo)
-        glDeleteBuffers(1, &m.vbo);
-    if (m.vao)
-        glDeleteVertexArrays(1, &m.vao);
+    veingine::mesh_destroy(&m.gpu);
     m = {};
 }
-static void attrib(unsigned loc, size_t offset) {
-    glVertexAttribPointer(loc, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<void *>(offset));
-    glEnableVertexAttribArray(loc);
-}
-static void layout(Mesh &m, unsigned a, unsigned b) {
-    glBindVertexArray(m.vao);
-    glBindBuffer(GL_ARRAY_BUFFER, m.vbo);
-    if (m.layout_valid && a == m.frame_a && b == m.frame_b)
-        return;
-    m.frame_a = a;
-    m.frame_b = b;
-    m.layout_valid = true;
-    const auto base = static_cast<size_t>(a) * m.count * sizeof(Vertex),
-               next = static_cast<size_t>(b) * m.count * sizeof(Vertex);
-    attrib(0, base + offsetof(Vertex, p));
-    attrib(1, base + offsetof(Vertex, c));
-    attrib(2, base + offsetof(Vertex, n));
-    attrib(3, next + offsetof(Vertex, p));
-    attrib(4, next + offsetof(Vertex, n));
-}
 static void load_mesh(Mesh &m, const Vertices &v, GLenum mode, unsigned frames = 1) {
-    m.frames = frames;
-    auto count = static_cast<GLsizei>(v.size / frames);
-    if (count != m.count)
-        m.layout_valid = false;
-    m.count = count;
-    size_t size = v.size * sizeof(Vertex);
-    glBindBuffer(GL_ARRAY_BUFFER, m.vbo);
-    if (mode == GL_STATIC_DRAW) {
-        glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(size), v.data, mode);
-        m.capacity = size;
-    } else {
-        if (size > m.capacity) {
-            m.capacity = max_value(size, m.capacity * 2);
-            glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(m.capacity), nullptr, mode);
-        }
-        if (size)
-            glBufferSubData(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(size), v.data);
-    }
-    layout(m, 0, 0);
+    static_assert(sizeof(Vertex) == sizeof(veingine::Vertex3D));
+    veingine::RenderError e{};
+    if (!veingine::mesh_upload(
+            &m.gpu, v.data, v.size / frames, frames, nullptr, 0,
+            mode == GL_STATIC_DRAW ? veingine::MeshUsage::immutable : veingine::MeshUsage::stream, &e))
+        fail("%s", e.message);
 }
 static void mesh_file(Mesh &m, const char *path) {
     FILE *f = open_file(path, "rb");
@@ -224,14 +167,13 @@ static void mesh_file(Mesh &m, const char *path) {
     fclose(f);
     release(data);
 }
-static void draw_mesh(const Mesh &m) {
-    glBindVertexArray(m.vao);
-    glDrawArrays(GL_TRIANGLES, 0, m.count);
-}
+static void draw_mesh(const Mesh &m) { veingine::mesh_draw(m.gpu, veingine::Primitive::triangles); }
 static void animated(Mesh &m, const Program &p, const mat4 &model, float time) {
-    float phase = fmodf(max_value(0.0f, time), m.duration) / m.duration * m.frames;
-    auto a = static_cast<unsigned>(phase) % m.frames;
-    layout(m, a, (a + 1) % m.frames);
+    float phase = fmodf(max_value(0.0f, time), m.duration) / m.duration * m.gpu.frames;
+    auto a = static_cast<unsigned>(phase) % m.gpu.frames;
+    veingine::RenderError e{};
+    if (!veingine::mesh_select_frames(&m.gpu, a, (a + 1) % m.gpu.frames, &e))
+        fail("%s", e.message);
     object(p, model, phase - floorf(phase), 1);
     draw_mesh(m);
 }
@@ -342,12 +284,8 @@ void destroy_renderer(Renderer *r) {
     free_mesh(r->terrain);
     free_mesh(r->actors);
     free_mesh(r->overlay);
-    if (r->shadows.texture)
-        glDeleteTextures(1, &r->shadows.texture);
-    if (r->shadows.fbo)
-        glDeleteFramebuffers(1, &r->shadows.fbo);
-    if (r->program.id)
-        glDeleteProgram(r->program.id);
+    veingine::target_destroy(&r->shadows);
+    veingine::shader_destroy(&r->program.id);
     delete r;
 }
 Renderer *create_renderer(const char *root, const char *map, const Grid &g, const VisualSettings &settings) {
@@ -534,14 +472,14 @@ void render(Renderer &r, const Simulation &world, const Camera &camera, Viewport
     }
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, 0);
-    glBindFramebuffer(GL_FRAMEBUFFER, r.shadows.fbo);
+    veingine::target_bind(&r.shadows);
     glViewport(0, 0, r.visual.shadow_resolution, r.visual.shadow_resolution);
     glClear(GL_DEPTH_BUFFER_BIT);
     use(r.program, r.light);
     shadow(r.program, r.light, true);
     draw_world(r);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glBindTexture(GL_TEXTURE_2D, r.shadows.texture);
+    veingine::target_bind(nullptr);
+    glBindTexture(GL_TEXTURE_2D, r.shadows.depth);
     glViewport(0, offset_y, pw, ph);
     glClearColor(r.visual.fog_color.r, r.visual.fog_color.g, r.visual.fog_color.b, 1);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -600,15 +538,15 @@ void render(Renderer &r, const Simulation &world, const Camera &camera, Viewport
     }
 }
 void sample_pixel(int x, int y, unsigned char out[4]) {
-    glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, out);
-    if (glGetError() != GL_NO_ERROR)
-        fail("readback failed");
+    veingine::RenderError e{};
+    if (!veingine::read_rgba({x, y, 1, 1}, out, 4, &e))
+        fail("%s", e.message);
 }
 Array<unsigned char> capture_frame(int w, int h) {
     Array<unsigned char> pixels{};
     resize(pixels, static_cast<size_t>(w) * h * 4);
-    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data);
-    if (glGetError() != GL_NO_ERROR) {
+    veingine::RenderError e{};
+    if (!veingine::read_rgba({0, 0, w, h}, pixels.data, pixels.size, &e)) {
         release(pixels);
         fail("graphics capture failed");
     }
@@ -618,6 +556,6 @@ Array<unsigned char> capture_frame(int w, int h) {
             swap_value(pixels.data[y * row + x], pixels.data[(h - 1 - y) * row + x]);
     return pixels;
 }
-const char *gpu_name() { return reinterpret_cast<const char *>(glGetString(GL_RENDERER)); }
-void finish_render() { glFinish(); }
+const char *gpu_name() { return veingine::render_device_name(); }
+void finish_render() { veingine::render_finish(); }
 } // namespace rts::client

@@ -1,0 +1,64 @@
+# Networking
+
+Linux/POSIX transport with nonblocking IPv4/IPv6 TCP and UDP sockets. An explicit
+`NetSocket` initialized with `{}` owns one descriptor; `net_close` releases it.
+Do not copy an owning socket to another owner. Open/listen/accept require a
+closed destination. Addresses accept numeric IPv4/IPv6 literals (no DNS).
+Port zero permits an OS-assigned ephemeral local port.
+
+## Low level
+
+- `net_udp_open`, `net_udp_send`, `net_udp_receive`: datagram boundaries are
+  preserved. A zero-byte datagram is valid; truncated datagrams are reported
+  with the number of bytes actually copied. UDP itself provides no delivery
+  guarantee or ordering.
+- `net_tcp_listen`, `net_tcp_accept`, `net_tcp_connect`: explicit bind/listen,
+  accept, and asynchronous connection initiation. For a pending connection,
+  wait for readiness with `net_poll` and call `net_tcp_finish_connect`.
+  Close an unsuccessful connection; do not retry completion on a failed fd.
+- `net_tcp_send` and `net_tcp_receive`: report transferred bytes. A partial
+  transfer is valid, and the caller must keep track of the remaining bytes.
+  EOF is distinguished from temporary unavailability.
+- `net_poll`: one socket, timeout in milliseconds, returns readiness bits;
+  zero bits mean timeout, and error/hangup may accompany readable data.
+
+## Message level
+
+Attach an established TCP socket to `NetPeer` with explicit `max_payload` and
+`tx_capacity` limits. Ownership moves only on success. A peer allocates its RX
+buffer (maximum payload + 8) and TX ring once; queue/flush/receive allocate no
+additional storage. Peer objects must not be copied and are not thread-safe.
+
+Wire format (8-byte fixed header, network byte order):
+
+| Field | Width |
+| -- | -- |
+| Payload length (excluding header) | 4 bytes, unsigned |
+| Application-defined channel | 2 bytes, unsigned |
+| Application-defined message type | 2 bytes, unsigned |
+| Payload | specified length |
+
+Zero-length payloads are valid. Queueing copies an entire frame or returns
+backpressure without accepting any bytes. A frame larger than configured
+limits is rejected immediately. Flush retains unsent bytes and reports bytes
+transferred during that call. Receive returns exactly one complete frame or
+would-block while retaining partial header/payload. A returned payload points
+into the peer buffer and remains valid only until the next receive/close.
+An oversized frame or EOF mid-frame reports terminal protocol failure; close
+and discard that peer. The caller must close the peer after terminal errors.
+Clean EOF at a frame boundary reports closed.
+
+TCP provides ordered reliable transport, not application-level acknowledgement
+or an exactly-once protocol. No handshake, encryption, authentication, session
+resumption, RPC schema, replication, prediction, NAT traversal, reliable UDP,
+remote host discovery, DNS, rate limiting, or secure Internet deployment is
+implemented here. High-level framing is suitable for building such protocols;
+it is not a finished production multiplayer stack. Tests bind only the IPv4
+loopback interface; no external ports are exposed by the tests.
+
+Use the engine build to integrate, or run the standalone regression:
+```sh
+c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -O2 -Iengine/include \
+  engine/src/net.cpp engine/tests/net_test.cpp -o /tmp/veingine_net_test
+/tmp/veingine_net_test
+```

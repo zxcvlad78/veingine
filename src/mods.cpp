@@ -1,14 +1,13 @@
 #include "mods.hpp"
 #include <math.h>
+#include <veingine/script.hpp>
 extern "C" {
 #include <lauxlib.h>
 #include <lua.h>
-#include <luajit.h>
-#include <lualib.h>
 }
 namespace rts {
 static constexpr size_t memory_limit = 16 * 1024 * 1024, source_limit = 1024 * 1024, command_limit = 4096;
-static constexpr int instruction_limit = 200000, hook_interval = 1000;
+static constexpr int instruction_limit = 200000;
 enum class Op { move, learn, cast };
 struct Command {
     Op op;
@@ -17,9 +16,7 @@ struct Command {
     Cell target;
 };
 struct LuaVM {
-    lua_State *state{};
-    size_t used{};
-    int budget{};
+    veingine::ScriptVm *backend{};
     Scenario *scenario{};
     CombatRules *rules{};
     const Simulation *world{};
@@ -27,30 +24,6 @@ struct LuaVM {
     Array<Command> commands;
     char name[256]{};
 };
-static void *allocate(void *u, void *ptr, size_t old, size_t size) {
-    auto &vm = *static_cast<LuaVM *>(u);
-    if (!ptr)
-        old = 0;
-    if (!size) {
-        free(ptr);
-        vm.used -= min_value(vm.used, old);
-        return nullptr;
-    }
-    if (size > old && size - old > memory_limit - vm.used)
-        return nullptr;
-    auto *out = realloc(ptr, size);
-    if (out)
-        vm.used = vm.used - min_value(vm.used, old) + size;
-    return out;
-}
-static void hook(lua_State *l, lua_Debug *) {
-    void *opaque = nullptr;
-    lua_getallocf(l, &opaque);
-    auto &vm = *static_cast<LuaVM *>(opaque);
-    vm.budget -= hook_interval;
-    if (vm.budget <= 0)
-        luaL_error(l, "instruction budget exceeded");
-}
 static void string_at(lua_State *l, int index, char *out, size_t capacity) {
     if (lua_type(l, index) != LUA_TSTRING)
         fail("expected string");
@@ -309,54 +282,30 @@ static int lua_cast(LuaVM &vm, lua_State *l) {
 }
 template <int (*F)(LuaVM &, lua_State *)> static int dispatch(lua_State *l) {
     try {
-        return F(*static_cast<LuaVM *>(lua_touserdata(l, lua_upvalueindex(1))), l);
+        return F(*static_cast<LuaVM *>(veingine::script_native_context(l)), l);
     } catch (const Error &e) {
         lua_pushstring(l, e.message);
     }
     return lua_error(l);
 }
 static void add(LuaVM &vm, const char *key, lua_CFunction fn) {
-    lua_pushlightuserdata(vm.state, &vm);
-    lua_pushcclosure(vm.state, fn, 1);
-    lua_setfield(vm.state, -2, key);
+    char error[512]{};
+    if (veingine::script_register(vm.backend, "rts", key, fn, &vm, error, sizeof(error)) !=
+        veingine::SCRIPT_OK)
+        fail("%s: %s", vm.name, error);
 }
-static void library(lua_State *l, const char *name, lua_CFunction f) {
-    lua_pushcfunction(l, f);
-    lua_pushstring(l, name);
-    lua_call(l, 1, 0);
+static void set_api_version(lua_State *l, void *) {
+    lua_getglobal(l, "rts");
+    write_int(l, "api_version", 2);
+    lua_pop(l, 1);
 }
 static void setup(LuaVM &vm, const char *name) {
     copy_string(vm.name, sizeof(vm.name), name);
-    auto *l = lua_newstate(allocate, &vm);
-    vm.state = l;
-    if (!l)
-        fail("cannot allocate LuaJIT VM");
-    luaJIT_setmode(l, 0, LUAJIT_MODE_ENGINE | LUAJIT_MODE_OFF);
-    library(l, "", luaopen_base);
-    library(l, LUA_TABLIBNAME, luaopen_table);
-    library(l, LUA_STRLIBNAME, luaopen_string);
-    library(l, LUA_MATHLIBNAME, luaopen_math);
-    const char *denied[] = {
-        "dofile", "loadfile",  "loadstring", "load",         "require",      "module",   "collectgarbage",
-        "gcinfo", "getfenv",   "setfenv",    "getmetatable", "setmetatable", "newproxy", "pcall",
-        "xpcall", "coroutine", "debug",      "os",           "io",           "package",  "ffi",
-        "jit",    "print",     "pairs",      "next"};
-    for (auto key : denied) {
-        lua_pushnil(l);
-        lua_setglobal(l, key);
-    }
-    lua_getglobal(l, "math");
-    lua_pushnil(l);
-    lua_setfield(l, -2, "random");
-    lua_pushnil(l);
-    lua_setfield(l, -2, "randomseed");
-    lua_pop(l, 1);
-    lua_getglobal(l, "string");
-    lua_pushnil(l);
-    lua_setfield(l, -2, "dump");
-    lua_pop(l, 1);
-    lua_newtable(l);
-    write_int(l, "api_version", 2);
+    char error[512]{};
+    vm.backend =
+        veingine::script_create({memory_limit, source_limit, instruction_limit}, error, sizeof(error));
+    if (!vm.backend)
+        fail("%s: %s", vm.name, error);
     add(vm, "status", dispatch<lua_status>);
     add(vm, "skill", dispatch<lua_skill>);
     add(vm, "override_skill", dispatch<lua_override>);
@@ -368,27 +317,27 @@ static void setup(LuaVM &vm, const char *name) {
     add(vm, "move", dispatch<lua_move>);
     add(vm, "learn", dispatch<lua_learn>);
     add(vm, "cast", dispatch<lua_cast>);
-    lua_setglobal(l, "rts");
+    if (veingine::script_protect(vm.backend, set_api_version, nullptr, error, sizeof(error)) !=
+        veingine::SCRIPT_OK)
+        fail("%s: %s", vm.name, error);
 }
 static void destroy(LuaVM *vm) {
     if (!vm)
         return;
-    if (vm->state)
-        lua_close(vm->state);
+    veingine::script_destroy(vm->backend);
     release(vm->callbacks);
     release(vm->commands);
     free(vm);
 }
-static void call(LuaVM &vm, int args) {
-    auto *l = vm.state;
-    vm.budget = instruction_limit;
-    lua_sethook(l, hook, LUA_MASKCOUNT, hook_interval);
-    const int result = lua_pcall(l, args, 0, 0);
-    lua_sethook(l, nullptr, 0, 0);
-    if (result) {
-        const char *msg = lua_tostring(l, -1);
-        fail("%s: %s", vm.name, msg ? msg : "Lua error");
-    }
+struct TickCall {
+    int ref;
+    uint64_t tick;
+};
+static void call_tick(lua_State *l, void *opaque) {
+    auto *context = static_cast<TickCall *>(opaque);
+    lua_rawgeti(l, LUA_REGISTRYINDEX, context->ref);
+    lua_pushnumber(l, static_cast<lua_Number>(context->tick));
+    lua_call(l, 1, 0);
 }
 void load_mod_source(LuaMods &mods, const char *name, const char *text, size_t length, Scenario &s,
                      CombatRules &r) {
@@ -403,13 +352,12 @@ void load_mod_source(LuaMods &mods, const char *name, const char *text, size_t l
         draft = clone_scenario(s);
         rules = clone_rules(r);
         setup(*vm, name);
-        if (luaL_loadbufferx(vm->state, text, length, vm->name, "t")) {
-            const char *msg = lua_tostring(vm->state, -1);
-            fail("%s", msg ? msg : "Lua compilation failed");
-        }
         vm->scenario = &draft;
         vm->rules = &rules;
-        call(*vm, 0);
+        char error[512]{};
+        if (veingine::script_load(vm->backend, vm->name, text, length, error, sizeof(error)) !=
+            veingine::SCRIPT_OK)
+            fail("%s: %s", vm->name, error);
         vm->scenario = nullptr;
         vm->rules = nullptr;
         push(mods.scripts, vm);
@@ -454,9 +402,11 @@ void mods_before_tick(LuaMods &mods, Simulation &world) {
         clear(vm->commands);
         try {
             for (auto ref : vm->callbacks) {
-                lua_rawgeti(vm->state, LUA_REGISTRYINDEX, ref);
-                lua_pushnumber(vm->state, static_cast<lua_Number>(world.tick));
-                call(*vm, 1);
+                TickCall context{ref, world.tick};
+                char error[512]{};
+                if (veingine::script_protect(vm->backend, call_tick, &context, error, sizeof(error)) !=
+                    veingine::SCRIPT_OK)
+                    fail("%s: %s", vm->name, error);
             }
         } catch (...) {
             vm->world = nullptr;

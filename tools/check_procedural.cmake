@@ -1,6 +1,7 @@
 file(GLOB_RECURSE sources
     "${SOURCE_ROOT}/src/*.cpp" "${SOURCE_ROOT}/src/*.hpp"
-    "${SOURCE_ROOT}/tests/*.cpp" "${SOURCE_ROOT}/tests/*.hpp")
+    "${SOURCE_ROOT}/tests/*.cpp" "${SOURCE_ROOT}/tests/*.hpp"
+    "${SOURCE_ROOT}/engine/*.cpp" "${SOURCE_ROOT}/engine/*.hpp")
 foreach(path IN LISTS sources)
     file(READ "${path}" code)
     if(code MATCHES "(^|[^A-Za-z0-9_])std::" OR

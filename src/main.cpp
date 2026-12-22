@@ -25,7 +25,7 @@ static void cleanup(App &app) {
     app.hud = nullptr;
     destroy_renderer(app.renderer);
     app.renderer = nullptr;
-    if (app.platform.window)
+    if (app.platform.handle)
         destroy_platform(app.platform);
     free_simulation(app.world);
     free_mods(app.mods);
@@ -153,7 +153,7 @@ static int run(App &app, const char *root, bool smoke, const char *capture, int 
                                   ? 1.0f / cfg.fps
                                   : min_value(cfg.max_frame_delta, static_cast<float>(now - last) * 1e-9f);
         last = now;
-        SDL_GetWindowSize(app.platform.window, &w, &total_height);
+        SDL_GetWindowSize(app.platform.handle, &w, &total_height);
         w = max_value(w, 1);
         total_height = max_value(total_height, 1);
         const auto layout = hud_layout(*app.hud, w, total_height);
@@ -366,7 +366,7 @@ static int run(App &app, const char *root, bool smoke, const char *capture, int 
         }
 
         int pw = 1, ph = 1;
-        SDL_GetWindowSizeInPixels(app.platform.window, &pw, &ph);
+        SDL_GetWindowSizeInPixels(app.platform.handle, &pw, &ph);
         auto render_start = SDL_GetTicksNS();
         const int world_ph = max_value(1, ph * h / total_height);
         render(*app.renderer, world, camera, {w, h, pw, world_ph, ph - world_ph}, selected,
@@ -413,7 +413,7 @@ static int run(App &app, const char *root, bool smoke, const char *capture, int 
                    frames + 1, gpu_name(), sample[0], sample[1], sample[2]);
             running = false;
         }
-        SDL_GL_SwapWindow(app.platform.window);
+        veingine::window_present(app.platform);
         ++frames;
         if (!smoke && benchmark == 0) {
             const auto frame_ns = SDL_GetTicksNS() - now;
