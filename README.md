@@ -8,6 +8,7 @@ Each directory in `modules/` is an independently configurable CMake project with
 
 | Module / CMake target | Responsibility | Dependencies |
 |---|---|---|
+| ecs / veingine::ecs | sparse sets, archetype SoA, generational entities and queries | none |
 | platform / veingine::platform | SDL3 window and GL context | SDL3, OpenGL, GLEW |
 | graphics / veingine::graphics | GLSL, GPU texture and render targets, buffer helpers/readback | OpenGL, GLEW |
 | renderer2d / veingine::renderer2d | sprite layout, camera, batching, blend/clip | graphics |
@@ -36,6 +37,7 @@ ctest --test-dir /tmp/vein-2d --output-on-failure
 GPU tests need a display/GL context. A headless network/script/audio-test aggregate build can disable rendering with `-DVEINGINE_RENDER=OFF`; audio can be disabled with `-DVEINGINE_AUDIO=OFF`.
 Current tested platform: Arch Linux x86_64, SDL3, OpenGL 3.3, GLEW, LuaJIT.
 
+- [ECS](docs/ecs.md): generational entities, hybrid storage, bulk spawn and batch queries.
 - [Audio](docs/audio.md): offline PCM/WAV, spatial mixer, device API, benchmark/example.
 - [Network](docs/net.md): TCP/UDP, framing, sessions, routing, latency and two-client example.
 - [RPC](docs/rpc.md): asynchronous procedures, caller-defined method IDs, payloads, bounded calls and error handling.

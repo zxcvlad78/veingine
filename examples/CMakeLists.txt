@@ -14,3 +14,7 @@ endif()
 if(TARGET veingine::rpc)
     add_subdirectory(rpc)
 endif()
+
+if(TARGET veingine::ecs)
+    add_subdirectory(ecs)
+endif()

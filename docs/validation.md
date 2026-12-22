@@ -122,3 +122,24 @@ cmake -S . -B /tmp/vein-libs -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DVEINGINE_TESTS=OFF -DVEINGINE_EXAMPLES=OFF
 cmake --build /tmp/vein-libs -j2
 ```
+
+## ECS extension
+
+Independent `veingine::ecs` and `examples/ecs` projects, plus aggregate tests:
+21/21 release, module and example respectively 1/1 standalone ASan/UBSan/LSan.
+The example can be measured with:
+
+```sh
+cmake -S examples/ecs -B /tmp/vein-ecs-demo -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/vein-ecs-demo -j1
+ctest --test-dir /tmp/vein-ecs-demo --output-on-failure
+taskset -c 1 /tmp/vein-ecs-demo/veingine_ecs_demo --entities 1000000 --frames 120
+```
+
+Measured on one logical CPU: one million entities (three archetypes, 250,000
+structural migrations beforehand, 62,500 sparse values). Dense SoA update
+p50/p95 1.574/1.910 ms, mixed sparse filter 2.568/2.794 ms, direct contiguous
+sparse update 0.028/0.031 ms. ECS requested memory 61,756,368 bytes,
+process peak RSS 72,180 KiB, unchanged ECS allocation through measured queries.
+This is a small component workload, not game frame time. More tests and
+explicit API/64-component-limit documentation: [ecs.md](ecs.md).

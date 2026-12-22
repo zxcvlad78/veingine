@@ -5,6 +5,7 @@ engine APIs; engine modules never depend on examples.
 
 | Project | Demonstration |
 |---|---|
+| ecs | hybrid archetype/sparse storage, migration, batch query and benchmark |
 | audio | offline mixing, spatial audio and dummy device playback |
 | renderer2d | atlas sprites, expanded and instanced batches |
 | renderer3d | indexed textured meshes, perspective camera, GPU instances |
