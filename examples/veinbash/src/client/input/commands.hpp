@@ -14,6 +14,12 @@ struct CommandCapabilities {
     uint32_t gather_tool{inventory_no_tool};
 };
 enum class OrderMode { context,move,haul,attack,gather,construct };
+OrderMode action_target_mode(HudAction);
+CursorRole preview_order_cursor(Client &,float x,float y,uint32_t hovered_deposit,double deposit_depth,bool control);
+bool action_has_choices(HudAction);
+enum class ChoiceIcon : uint8_t { none,resource,actor,building };
+struct ChoiceDisplay {const char *name{};ChoiceIcon icon{};uint32_t index{};};
+ChoiceDisplay choice_display(const Client &,HudAction,uint32_t index);
 constexpr uint32_t choice_rows=5;
 void cycle_resource(Client &);
 void cycle_recipe(Client &);

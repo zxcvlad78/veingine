@@ -368,14 +368,11 @@ bool hud(Client &c){
         for(uint32_t row=0;row<choice_rows;++row){
             const auto i=choice_index(c,c.choice_offset+row);if(i==UINT32_MAX)break;
             const auto box=choice_cell(popup,row);
-            const char *name="";uint32_t tile_id=art.fallback;
-            switch(c.choice_mode){
-                case HUD_BUILD:name=prefab_name(*c.content->buildings[i]);tile_id=building_icon(i);break;
-                case HUD_RECIPE:{const auto &r=c.match->economy.recipes[i];name=prefab_name(*c.content->resources[r.outputs[0].resource]);tile_id=resource_icon(r.outputs[0].resource);break;}
-                case HUD_TRAIN:{const auto &r=c.match->economy.recruitments[i];name=prefab_name(*c.content->actors[r.actor]);tile_id=actor_icon(r.actor);break;}
-                case HUD_TOOL:{const auto r=c.match->economy.tools[i].resource;name=prefab_name(*c.content->resources[r]);tile_id=resource_icon(r);break;}
-                default:break;
-            }
+            const auto item=choice_display(c,c.choice_mode,i);const char *name=item.name?item.name:"";
+            uint32_t tile_id=art.fallback;
+            switch(item.icon){case ChoiceIcon::building:tile_id=building_icon(item.index);break;
+                case ChoiceIcon::resource:tile_id=resource_icon(item.index);break;
+                case ChoiceIcon::actor:tile_id=actor_icon(item.index);break;case ChoiceIcon::none:break;}
             tile(c,box,{.035f,.04f,.04f,.94f},hud_contains(box,c.mx,c.my)?accent:muted);
             icon(tile_id,{box.x+2,box.y+2,36,36});
             clipped_text({box.x+46,box.y+9,box.width-51,25},name,ink,.76f);

@@ -82,37 +82,10 @@ void world_overlay(Client &c){
     if(c.selected_deposit!=UINT32_MAX&&!deposit_available(c,c.selected_deposit))c.selected_deposit=UINT32_MAX;
     // Inspect only the actual object under the cursor. Dense harvestable forests
     // must not turn into a wall of floating resource labels.
-    const uint32_t hovered_deposit=c.my>=c.config->header_height&&c.my<c.h-c.config->hud_height?
-        pick_deposit(c,c.mx,c.my):UINT32_MAX;
-    c.cursor_role=CURSOR_DEFAULT;
-    if(c.my>=c.config->header_height&&c.my<c.h-c.config->hud_height){
-        if(c.command_mode==HUD_HAUL)c.cursor_role=CURSOR_HAUL;
-        else if(c.command_mode==HUD_MOVE||c.selection.count)c.cursor_role=CURSOR_MOVE;
-        else if(hovered_deposit!=UINT32_MAX)c.cursor_role=CURSOR_INSPECT;
-        if(c.selection.count&&hovered_deposit!=UINT32_MAX&&(c.command_mode==HUD_ACTION_COUNT||c.command_mode==HUD_GATHER)){
-            const auto &d=c.match->economy.deposits[hovered_deposit];
-            bool equipped=false;
-            for(uint32_t i=0;i<c.selection.count;++i){
-                if(eligible_order(c,c.selection.entries[i],ORDER_GATHER,d.required_tool)){equipped=true;break;}
-            }
-            c.cursor_role=equipped?CURSOR_GATHER:CURSOR_INVALID;
-            if(equipped&&d.required_tool<c.content->resource_count){
-                const auto &art=c.config->cursor_art;
-                for(uint32_t i=0;i<art.tool_count;++i)
-                    if(!strcmp(art.tools[i].key,c.content->resources[d.required_tool]->id))c.cursor_role=CursorRole(art.tools[i].tile);
-            }
-        }
-        double enemy_depth=INFINITY,building_depth=INFINITY,source_depth=INFINITY;
-        const auto target=pick_building(c,c.mx,c.my,&building_depth);BuildingView b_data{};const auto *b=owned_building(c,target,&b_data);
-        const auto hostile=pick(c,c.mx,c.my,&enemy_depth,true);
-        if(hovered_deposit!=UINT32_MAX)pick_deposit(c,c.mx,c.my,&source_depth);
-        if(b&&c.selection.count&&c.command_mode==HUD_ACTION_COUNT)c.cursor_role=b->finished?CURSOR_MOVE:CURSOR_CONSTRUCT;
-        if(c.command_mode==HUD_GATHER&&hovered_deposit==UINT32_MAX)c.cursor_role=CURSOR_INVALID;
-        if(c.command_mode==HUD_CONSTRUCT)c.cursor_role=b&&!b->finished?CURSOR_CONSTRUCT:CURSOR_INVALID;
-        if(c.command_mode==HUD_ATTACK)c.cursor_role=hostile.generation&&action_enabled(c,HUD_ATTACK)?CURSOR_ATTACK:CURSOR_INVALID;
-        else if(c.command_mode==HUD_ACTION_COUNT&&c.selection.count&&hostile.generation&&enemy_depth<building_depth&&enemy_depth<source_depth)
-            c.cursor_role=action_enabled(c,HUD_ATTACK)?CURSOR_ATTACK:CURSOR_INVALID;
-    }
+    double source_depth=INFINITY;
+    const bool pointer_world=c.my>=c.config->header_height&&c.my<c.h-c.config->hud_height;
+    const uint32_t hovered_deposit=pointer_world?pick_deposit(c,c.mx,c.my,&source_depth):UINT32_MAX;
+    c.cursor_role=pointer_world?preview_order_cursor(c,c.mx,c.my,hovered_deposit,source_depth,(SDL_GetModState()&SDL_KMOD_CTRL)!=0):CURSOR_DEFAULT;
     if(hovered_deposit!=UINT32_MAX){
         const auto &d=c.match->economy.deposits[hovered_deposit];uint64_t left{};
         if(inventory_deposit_remaining(stock,logistics_deposit_entity(c.match->logistics,hovered_deposit),&left)){

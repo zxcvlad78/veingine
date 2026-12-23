@@ -146,7 +146,7 @@ bool view_input(Client &c, float x, float y, bool right) {
     }
     if(y>=c.h-c.config->hud_height){
         if(!right){const auto act=hud_hit(layout,x,y);
-            if(act==HUD_BUILD||act==HUD_RECIPE||act==HUD_TRAIN||act==HUD_TOOL)return open_choices(c,act);
+            if(action_has_choices(act))return open_choices(c,act);
             if(act!=HUD_ACTION_COUNT)return invoke_action(c,act);
             if(roster_click(c,layout,x,y)||stock_click(c,x,y,false))return true;}
         else if(stock_click(c,x,y,true))return true;
@@ -154,8 +154,7 @@ bool view_input(Client &c, float x, float y, bool right) {
     }
     if(y<c.config->header_height)return false;
     if(!right&&c.command_mode!=HUD_ACTION_COUNT){
-        const auto mode=c.command_mode==HUD_ATTACK?OrderMode::attack:c.command_mode==HUD_HAUL?OrderMode::haul:
-            c.command_mode==HUD_GATHER?OrderMode::gather:c.command_mode==HUD_CONSTRUCT?OrderMode::construct:OrderMode::move;
+        const auto mode=action_target_mode(c.command_mode);
         const bool ok=issue_move(c,x,y,mode,(SDL_GetModState()&SDL_KMOD_SHIFT)!=0);if(ok)c.command_mode=HUD_ACTION_COUNT;return ok;
     }
     if (right){

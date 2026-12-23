@@ -220,7 +220,18 @@ bool smoke_command(Client &c) {
         if (!map_cell_center(c.match->world.map, uint32_t(x) + uint32_t(z) * columns, &gx, &gz))
             continue;
         if (project_ground(c,gx,gz,&click) && click.y > c.config->header_height &&
-            click.y < c.h - c.config->hud_height && smoke_click_action(c,HUD_MOVE)&&view_input(c,click.x,click.y,false)) {
+            click.y < c.h - c.config->hud_height && smoke_click_action(c,HUD_MOVE)) {
+            // Preview the exact forced ground command without adopting a queue.
+            const auto stats=ecs::ecs_stats(c.match->world.ecs);
+            OrderView before{},after{};
+            const bool had_queue=orders_view(c.match->orders,c.diagnostics.first_actor,&before);
+            if(preview_order_cursor(c,click.x,click.y,UINT32_MAX,INFINITY,false)!=CURSOR_MOVE||
+               orders_view(c.match->orders,c.diagnostics.first_actor,&after)!=had_queue||
+               (had_queue&&(after.active!=before.active||after.pending!=before.pending))||
+               ecs::ecs_stats(c.match->world.ecs).allocated_bytes!=stats.allocated_bytes)return false;
+            if(!view_input(c,click.x,click.y,false))continue;
+            if(!orders_view(c.match->orders,c.diagnostics.first_actor,&after)||!after.active)return false;
+            puts("Veinbash input: cursor preview and real order dispatch agree, preview is read-only PASS");
             c.diagnostics.commanded = true;
             puts("Veinbash HUD: actual Order button + destination PASS");
             return true;

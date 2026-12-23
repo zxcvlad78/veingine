@@ -79,17 +79,25 @@ ActorCommandFacts actor_command_facts(Client &c,ecs::EcsEntity e){
     LogisticsTask task{};f.retry=logistics_task(c.match->logistics,e,&task)&&task.phase==LOGISTICS_PAUSED;
     return f;
 }
-bool eligible_order(Client &c,ecs::EcsEntity actor,OrderKind kind,uint32_t required_tool){
-    const auto f=actor_command_facts(c,actor);
-    if(!f.owned)return false;
-    switch(kind){
-    case ORDER_MOVE:case ORDER_STORAGE_MOVE:case ORDER_CONSTRUCT:return f.move;
-    case ORDER_GATHER:return f.move&&f.carry&&(required_tool==inventory_no_tool||inventory_has_equipped(logistics_inventory(c.match->logistics),actor,required_tool));
-    case ORDER_HAUL:return f.move&&f.carry;
-    case ORDER_ATTACK:return f.attack;
-    case ORDER_STOP:return true;
-    }
-    return false;
+namespace {
+bool eligible_native_order(Client &,ecs::EcsEntity,OrderKind,uint32_t);
+bool order_uses_tool(OrderKind);
+const char *order_name(const Client &,OrderKind);
+const char *order_error(OrderKind,uint32_t);
+bool order_marker(OrderKind);
+bool order_hostile(OrderKind);
+}
+bool eligible_order(Client &c,ecs::EcsEntity actor,OrderKind kind,uint32_t tool){return eligible_native_order(c,actor,kind,tool);}
+namespace {
+bool command_tool(const Client &c,const OrderCommand &command,uint32_t deposit_index,uint32_t *required){
+    *required=inventory_no_tool;
+    if(!order_uses_tool(command.kind))return true;
+    if(deposit_index>=c.match->economy.deposit_count||logistics_deposit_entity(c.match->logistics,deposit_index)!=command.source)return false;
+    *required=c.match->economy.deposits[deposit_index].required_tool;return true;
+}
+bool target_eligible(Client &c,ecs::EcsEntity actor,const OrderCommand &command,uint32_t required){
+    return eligible_order(c,actor,command.kind,required)&&match_order_can_issue(c.match,c.match->players[c.local_player].entity,actor,command);
+}
 }
 bool submit_order(Client &c,OrderCommand command,bool append,uint32_t count=0,uint32_t deposit_index=UINT32_MAX){
     selection_prune(c.selection,selectable,&c);
@@ -97,108 +105,106 @@ bool submit_order(Client &c,OrderCommand command,bool append,uint32_t count=0,ui
     if(!c.selection.count){status(c,"Select people first.");return false;}
     const uint32_t selected=c.selection.count;
     if(!count||count>selected)count=selected;
-    uint32_t required_tool=inventory_no_tool;
-    if(command.kind==ORDER_GATHER){
-        if(deposit_index>=c.match->economy.deposit_count||(logistics_deposit_entity(c.match->logistics,deposit_index) != command.source)){
-            status(c,"Resource is no longer available.");return false;
-        }
-        required_tool=c.match->economy.deposits[deposit_index].required_tool;
-    }
+    uint32_t required_tool{};
+    if(!command_tool(c,command,deposit_index,&required_tool)){status(c,"Resource is no longer available.");return false;}
     uint32_t eligible=0;
     for(uint32_t i=0;i<selected&&eligible<count;++i){
         const auto e=c.selection.entries[i];
-        if(eligible_order(c,e,command.kind,required_tool))c.command_members[eligible++]=e;
+        if(target_eligible(c,e,command,required_tool))c.command_members[eligible++]=e;
     }
-    if(!eligible){status(c,command.kind==ORDER_GATHER?"No selected unit has a suitable equipped tool.":"No selected unit can perform this order.");return false;}
+    if(!eligible){status(c,order_uses_tool(command.kind)?"No selected unit has a suitable equipped tool.":"No selected unit can perform this order.");return false;}
     const auto r=match_issue(c.match,owner,c.command_members,eligible,command,append);
     if(r.status==ORDER_INTERNAL){c.failed=true;return false;}
     if(!r.accepted){
         const char *reason="Order unavailable";
         if(r.status==ORDER_LIMIT)reason="Order queue capacity reached";
         else if(r.status==ORDER_OWNER)reason="Select your own living units";
-        else if(command.kind==ORDER_MOVE||command.kind==ORDER_STORAGE_MOVE){
-            if(r.native_status==ACTORS_NO_PATH)reason="No navigable route";
-            else if(r.native_status==ACTORS_OCCUPIED)reason="Destination occupied";
-            else if(r.native_status==ACTORS_LIMIT)reason="All route slots are busy";
-        }else if(command.kind==ORDER_CONSTRUCT){
-            if(r.native_status==CONSTRUCTION_INSUFFICIENT)reason="Supply construction materials first";
-            else if(r.native_status==CONSTRUCTION_BUSY)reason="Construction site already assigned";
-        }else if(command.kind==ORDER_GATHER&&r.native_status==LOGISTICS_TOOL)reason="Equip a suitable tool first";
-        else if(command.kind==ORDER_ATTACK&&r.native_status==COMBAT_TARGET_LOST)reason="Target no longer visible";
+        else if(const auto *specific=order_error(command.kind,r.native_status))reason=specific;
         snprintf(c.status,sizeof(c.status),"%s. Previous orders kept.",reason);return false;
     }
-    if(command.kind==ORDER_STOP){c.target_valid=false;status(c,"Orders canceled for selected units.");return true;}
-    const char *name=command.kind==ORDER_ATTACK?"Attack":command.kind==ORDER_GATHER?"Gather/deliver":
-        command.kind==ORDER_HAUL?"Haul":command.kind==ORDER_CONSTRUCT?"Construction":"Move";
+    if(!order_marker(command.kind)){c.target_valid=false;status(c,action_name(c,HUD_STOP));return true;}
+    const char *name=order_name(c,command.kind);
     if(r.accepted<selected)snprintf(c.status,sizeof(c.status),"%s %s for %u/%u units; others kept their orders.",name,append?"queued":"issued",r.accepted,selected);
     else if(!append&&r.native_status)snprintf(c.status,sizeof(c.status),"%s accepted; check the unit's work status.",name);
     else snprintf(c.status,sizeof(c.status),"%s %s for %u unit%s.",name,append?"queued":"issued",r.accepted,r.accepted==1?"":"s");
     c.target_x=command.x;c.target_z=command.z;
-    if(const auto *t=local(c,command.kind==ORDER_GATHER?command.source:command.target)){
+    if(const auto *t=local(c,order_uses_tool(command.kind)?command.source:command.target)){
         c.target_x=t->translation.x;c.target_z=t->translation.z;
     }
-    c.target_valid=true;c.target_hostile=command.kind==ORDER_ATTACK;c.target_age=0;
+    c.target_valid=true;c.target_hostile=order_hostile(command.kind);c.target_age=0;
     return true;
 }
-bool issue_world_order(Client &c,float gx,float gz,ecs::EcsEntity to_storage,uint32_t picked,bool screen_pick,bool append){
-    selection_prune(c.selection,selectable,&c);
+namespace {
+struct TargetIntent {OrderCommand command{};uint32_t deposit{UINT32_MAX},limit{};const char *error{};bool valid{};};
+TargetIntent target(OrderCommand c,uint32_t limit=0,uint32_t deposit=UINT32_MAX){return {c,deposit,limit,nullptr,true};}
+TargetIntent invalid_target(const char *error){TargetIntent t{};t.error=error;return t;}
+TargetIntent ground_intent(Client &c,float gx,float gz,ecs::EcsEntity to_storage,uint32_t deposit,bool screen_pick){
     const auto storage=owned_building(c,c.delivery_target)?c.delivery_target:local_headquarters(c);
-    uint32_t deposit=picked;double nearest=INFINITY;
+    double nearest=INFINITY;
     for(uint32_t i=0;!screen_pick&&i<c.match->economy.deposit_count;++i){
         LogisticsAccess d{};if(!logistics_deposit_access(c.match->logistics,i,&d))continue;
         const double dx=double(gx)-d.x,dz=double(gz)-d.z,dist=dx*dx+dz*dz;
         if(deposit_available(c,i)&&dist<=double(d.range)*d.range&&dist<nearest){deposit=i;nearest=dist;}
     }
     if(!to_storage.generation&&deposit!=UINT32_MAX){
-        if(!storage.generation){status(c,"Choose an owned delivery building.");return false;}
-        return submit_order(c,{ORDER_GATHER,logistics_deposit_entity(c.match->logistics,deposit),storage,{},gx,gz},append,0,deposit);
+        if(!storage.generation)return invalid_target("Choose an owned delivery building.");
+        return target({ORDER_GATHER,logistics_deposit_entity(c.match->logistics,deposit),storage,{},gx,gz},0,deposit);
     }
-    if(to_storage.generation)return submit_order(c,{ORDER_STORAGE_MOVE,{},to_storage,{},gx,gz},append);
-    return submit_order(c,{ORDER_MOVE,{},{},{},gx,gz},append);
+    if(to_storage.generation)return target({ORDER_STORAGE_MOVE,{},to_storage,{},gx,gz});
+    return target({ORDER_MOVE,{},{},{},gx,gz});
 }
-bool issue_move(Client &c,float x,float y,OrderMode mode,bool append){
+TargetIntent screen_intent(Client &c,float x,float y,OrderMode mode,bool control,uint32_t deposit,double deposit_depth){
     const auto owner=c.match->players[c.local_player].entity;
     const bool forced_haul=mode==OrderMode::haul,forced_move=mode==OrderMode::move;
-    double building_depth=INFINITY,deposit_depth=INFINITY,enemy_depth=INFINITY;
-    auto target=pick_building(c,x,y,&building_depth);
-    const auto deposit=pick_deposit(c,x,y,&deposit_depth);
+    double building_depth=INFINITY,enemy_depth=INFINITY;
+    auto building=pick_building(c,x,y,&building_depth);
     const auto enemy=pick(c,x,y,&enemy_depth,true);
     if(mode==OrderMode::attack){
-        if(!enemy.generation){status(c,"Select a visible enemy.");return false;}
-        return submit_order(c,{ORDER_ATTACK,{},enemy},append);
+        if(!enemy.generation)return invalid_target("Select a visible enemy.");
+        return target({ORDER_ATTACK,{},enemy});
     }
     if(mode==OrderMode::gather){
-        if(deposit==UINT32_MAX){status(c,"Select a visible resource matching the equipped tool.");return false;}
-        LogisticsAccess d{};if(!logistics_deposit_access(c.match->logistics,deposit,&d))return false;
-        return issue_world_order(c,d.x,d.z,{},deposit,true,append);
+        if(deposit==UINT32_MAX)return invalid_target("Select a visible resource matching the equipped tool.");
+        LogisticsAccess d{};if(!logistics_deposit_access(c.match->logistics,deposit,&d))return invalid_target("Resource is no longer available.");
+        return ground_intent(c,d.x,d.z,{},deposit,true);
     }
     if(mode==OrderMode::construct){
-        BuildingView b_data{};const auto *b=owned_building(c,target,&b_data);
-        if(!b||b->finished){status(c,"Choose an owned unfinished construction site.");return false;}
-        return submit_order(c,{ORDER_CONSTRUCT,{},target},append,1);
+        BuildingView b_data{};const auto *b=owned_building(c,building,&b_data);
+        if(!b||b->finished)return invalid_target("Choose an owned unfinished construction site.");
+        return target({ORDER_CONSTRUCT,{},building},1);
     }
-    if(mode==OrderMode::context&&enemy.generation&&c.selection.count&&
-       enemy_depth<building_depth&&enemy_depth<deposit_depth)return submit_order(c,{ORDER_ATTACK,{},enemy},append);
-    if(mode==OrderMode::context&&deposit!=UINT32_MAX&&deposit_depth<building_depth)target={};
-    if(!forced_move&&c.selection.count&&target.generation){
-        BuildingView b_data{};const auto *b=owned_building(c,target,&b_data);
-        if((forced_haul||(SDL_GetModState()&SDL_KMOD_CTRL))&&c.haul_resource<c.content->resource_count&&
-           owned_building(c,c.haul_source)&&(c.haul_source != target)){
+    if(mode==OrderMode::context&&enemy.generation&&c.selection.count&&enemy_depth<building_depth&&enemy_depth<deposit_depth)
+        return target({ORDER_ATTACK,{},enemy});
+    if(mode==OrderMode::context&&deposit!=UINT32_MAX&&deposit_depth<building_depth)building={};
+    if(!forced_move&&c.selection.count&&building.generation){
+        BuildingView b_data{};const auto *b=owned_building(c,building,&b_data);
+        if((forced_haul||control)&&c.haul_resource<c.content->resource_count&&owned_building(c,c.haul_source)&&(c.haul_source!=building)){
             auto *stock=logistics_inventory(c.match->logistics);uint64_t quantity{};
-            if(!inventory_quantity(stock,c.haul_source,c.haul_resource,&quantity)||!quantity){
-                status(c,"Choose an available resource in the source building.");return false;}
-            return submit_order(c,{ORDER_HAUL,c.haul_source,target,{c.haul_resource,quantity}},append,1);
+            if(!inventory_quantity(stock,c.haul_source,c.haul_resource,&quantity)||!quantity)
+                return invalid_target("Choose an available resource in the source building.");
+            return target({ORDER_HAUL,c.haul_source,building,{c.haul_resource,quantity}},1);
         }
-        if(forced_haul){status(c,"Choose a different owned delivery building with actual source cargo.");return false;}
-        if(b&&!b->finished)return submit_order(c,{ORDER_CONSTRUCT,{},target},append,1);
+        if(forced_haul)return invalid_target("Choose a different owned delivery building with actual source cargo.");
+        if(b&&!b->finished)return target({ORDER_CONSTRUCT,{},building},1);
     }
-    if(forced_haul){status(c,"Click an owned building as the haul destination.");return false;}
+    if(forced_haul)return invalid_target("Click an owned building as the haul destination.");
     float gx{},gz{};LogisticsAccess access{};
-    const bool to_storage=!forced_move&&target.generation&&c.selection.count&&logistics_building_access(c.match->logistics,owner,target,&access);
+    const bool to_storage=!forced_move&&building.generation&&c.selection.count&&logistics_building_access(c.match->logistics,owner,building,&access);
     if(to_storage){gx=access.x;gz=access.z;}
-    if(!c.selection.count||(!to_storage&&!ground(c,x,y,&gx,&gz))){
-        status(c,"Select people and choose a map destination.");return false;}
-    return issue_world_order(c,gx,gz,to_storage?target:ecs::EcsEntity{},(to_storage||forced_move)?UINT32_MAX:deposit,true,append);
+    if(!c.selection.count||(!to_storage&&!ground(c,x,y,&gx,&gz)))return invalid_target("Select people and choose a map destination.");
+    return ground_intent(c,gx,gz,to_storage?building:ecs::EcsEntity{},(to_storage||forced_move)?UINT32_MAX:deposit,true);
+}
+bool submit_intent(Client &c,const TargetIntent &t,bool append){
+    if(!t.valid){status(c,t.error);return false;}
+    return submit_order(c,t.command,append,t.limit,t.deposit);
+}
+}
+bool issue_world_order(Client &c,float gx,float gz,ecs::EcsEntity to_storage,uint32_t picked,bool screen_pick,bool append){
+    selection_prune(c.selection,selectable,&c);return submit_intent(c,ground_intent(c,gx,gz,to_storage,picked,screen_pick),append);
+}
+bool issue_move(Client &c,float x,float y,OrderMode mode,bool append){
+    selection_prune(c.selection,selectable,&c);double depth=INFINITY;const auto deposit=pick_deposit(c,x,y,&depth);
+    return submit_intent(c,screen_intent(c,x,y,mode,(SDL_GetModState()&SDL_KMOD_CTRL)!=0,deposit,depth),append);
 }
 bool found_suggested(Client &c){
     if(!needs_headquarters(c))return false;
@@ -251,55 +257,180 @@ bool any_actual_tool(Client &c){
     for(uint32_t i=0;i<c.match->economy.tool_count;++i)if(actual_tool(c,c.match->economy.tools[i].resource))return true;
     return false;
 }
+namespace {
+enum Fact : uint32_t { F_OWNED=1u<<0,F_MOVE=1u<<1,F_ATTACK=1u<<2,F_GATHER=1u<<3,F_HAUL=1u<<4,F_CONSTRUCT=1u<<5,
+    F_TOOL=1u<<6,F_EQUIP=1u<<7,F_RETRY=1u<<8,F_FOCUS=1u<<9,F_FOUND=1u<<10,F_CENTER=1u<<11,F_CARGO=1u<<12,
+    F_RECIPES=1u<<13,F_RECIPE_SELECTED=1u<<14,F_TRAINING=1u<<15,F_TRAIN_SELECTED=1u<<16,F_TRAIN_ACTIVE=1u<<17 };
+struct ChoiceProvider {uint32_t (*count)(const Client &);bool (*available)(Client &,uint32_t);void (*choose)(Client &,uint32_t);ChoiceDisplay (*display)(const Client &,uint32_t);};
+uint32_t building_count(const Client &c){return c.match->economy.building_count;}
+uint32_t recipe_count(const Client &c){return c.match->economy.recipe_count;}
+uint32_t training_count(const Client &c){return c.match->economy.recruitment_count;}
+uint32_t tool_count(const Client &c){return c.match->economy.tool_count;}
+bool building_choice(Client &c,uint32_t i){return i<building_count(c)&&c.match->economy.buildings[i]->construction_ns;}
+bool recipe_choice(Client &c,uint32_t i){BuildingView data{};const auto *b=owned_building(c,c.selected_building,&data);return b&&b->finished&&i<recipe_count(c)&&c.match->economy.recipes[i].building==b->definition;}
+bool training_choice(Client &c,uint32_t i){BuildingView data{};const auto *b=owned_building(c,c.selected_building,&data);return b&&b->finished&&i<training_count(c)&&c.match->economy.recruitments[i].building==b->definition;}
+bool tool_choice(Client &c,uint32_t i){return i<tool_count(c)&&actual_tool(c,c.match->economy.tools[i].resource);}
+void choose_building(Client &c,uint32_t i){c.build_definition=i;c.selected_building={};c.selected_deposit=UINT32_MAX;selection_clear(c.selection);status(c,"Left-click a green building footprint; right-click to cancel.");}
+void choose_recipe(Client &c,uint32_t i){c.recipe_choice=i;c.recruitment_choice=UINT32_MAX;}
+void choose_training(Client &c,uint32_t i){c.recruitment_choice=i;}
+void choose_tool(Client &c,uint32_t i){c.equipment_choice=c.match->economy.tools[i].resource;}
+ChoiceDisplay display_building(const Client &c,uint32_t i){return {prefab_name(*c.content->buildings[i]),ChoiceIcon::building,i};}
+ChoiceDisplay display_recipe(const Client &c,uint32_t i){const auto r=c.match->economy.recipes[i].outputs[0].resource;return {prefab_name(*c.content->resources[r]),ChoiceIcon::resource,r};}
+ChoiceDisplay display_training(const Client &c,uint32_t i){const auto a=c.match->economy.recruitments[i].actor;return {prefab_name(*c.content->actors[a]),ChoiceIcon::actor,a};}
+ChoiceDisplay display_tool(const Client &c,uint32_t i){const auto r=c.match->economy.tools[i].resource;return {prefab_name(*c.content->resources[r]),ChoiceIcon::resource,r};}
+constexpr ChoiceProvider build_choices{building_count,building_choice,choose_building,display_building};
+constexpr ChoiceProvider recipe_choices{recipe_count,recipe_choice,choose_recipe,display_recipe};
+constexpr ChoiceProvider train_choices{training_count,training_choice,choose_training,display_training};
+constexpr ChoiceProvider tool_choices{tool_count,tool_choice,choose_tool,display_tool};
+bool invoke_target(Client &c,HudAction a){c.command_mode=a;status(c,action_help(c,a));return true;}
+bool invoke_stop(Client &c,HudAction){return submit_order(c,{ORDER_STOP},false);}
+bool invoke_build(Client &c,HudAction){cycle_build(c);return true;}
+bool invoke_recipe(Client &c,HudAction){c.recruitment_choice=UINT32_MAX;cycle_recipe(c);return true;}
+bool invoke_train(Client &c,HudAction){cycle_recruitment(c);return true;}
+bool invoke_cargo(Client &c,HudAction){cycle_resource(c);return true;}
+bool invoke_found(Client &c,HudAction){return found_suggested(c);}
+bool invoke_center(Client &c,HudAction){pan_to(c,c.match->players[c.local_player].start->x,c.match->players[c.local_player].start->z);return true;}
+bool invoke_focus(Client &c,HudAction){focus_selection(c);return true;}
+bool invoke_tool(Client &c,HudAction){
+    const uint32_t count=tool_count(c);if(!count)return false;uint32_t start=count-1;
+    for(uint32_t i=0;i<count;++i)if(c.match->economy.tools[i].resource==c.equipment_choice){start=i;break;}
+    for(uint32_t i=1;i<=count;++i){const auto r=c.match->economy.tools[(uint64_t(start)+i)%count].resource;if(actual_tool(c,r)){c.equipment_choice=r;return true;}}
+    return false;
+}
+bool invoke_facility(Client &c,HudAction a,ImmediateKind kind,uint32_t choice){
+    const auto owner=c.match->players[c.local_player].entity;
+    const auto r=match_execute_immediate(c.match,owner,kind,{c.selected_building,{},choice});
+    snprintf(c.status,sizeof(c.status),"%s: %s (%u).",action_name(c,a),r.accepted?"accepted":"rejected",r.native_status);return r.accepted;
+}
+bool invoke_produce(Client &c,HudAction a){return invoke_facility(c,a,IMMEDIATE_RECIPE,c.recipe_choice);}
+bool invoke_recruit(Client &c,HudAction a){return invoke_facility(c,a,IMMEDIATE_RECRUIT,c.recruitment_choice);}
+bool invoke_cancel_train(Client &c,HudAction a){return invoke_facility(c,a,IMMEDIATE_CANCEL_RECRUIT,0);}
+bool invoke_equip(Client &c,HudAction a){
+    uint32_t equipped=0,last_code=unsigned(INVENTORY_INVALID);const auto owner=c.match->players[c.local_player].entity;
+    for(uint32_t i=0;i<c.selection.count;++i){const auto e=c.selection.entries[i];const auto f=actor_command_facts(c,e);uint32_t slot{};
+        if(!f.owned||!f.carry||!eligible_equipment(c,e,c.equipment_choice,&slot))continue;
+        const auto r=match_execute_immediate(c.match,owner,IMMEDIATE_EQUIP_SLOT,{e,c.haul_source,c.equipment_choice,slot});equipped+=r.accepted;last_code=r.native_status;
+    }
+    snprintf(c.status,sizeof(c.status),"%s: %u/%u (status %u).",action_name(c,a),equipped,c.selection.count,last_code);return equipped!=0;
+}
+bool invoke_retry(Client &c,HudAction a){
+    uint32_t resumed=0;const auto owner=c.match->players[c.local_player].entity;
+    for(uint32_t i=0;i<c.selection.count;++i)if(actor_command_facts(c,c.selection.entries[i]).retry)
+        resumed+=match_execute_immediate(c.match,owner,IMMEDIATE_RETRY_LOGISTICS,{c.selection.entries[i]}).accepted;
+    snprintf(c.status,sizeof(c.status),"%s: %u/%u. Carried cargo preserved.",action_name(c,a),resumed,c.selection.count);return resumed!=0;
+}
+bool always(Client &){return true;}
+constexpr OrderKind no_order=static_cast<OrderKind>(UINT8_MAX);
+enum ActorNeed : uint8_t { N_OWNED=1,N_MOVE=2,N_ATTACK=4,N_CARRY=8 };
+const char *move_error(uint32_t s){return s==ACTORS_NO_PATH?"No navigable route":s==ACTORS_OCCUPIED?"Destination occupied":s==ACTORS_LIMIT?"All route slots are busy":nullptr;}
+const char *construct_error(uint32_t s){return s==CONSTRUCTION_INSUFFICIENT?"Supply construction materials first":s==CONSTRUCTION_BUSY?"Construction site already assigned":nullptr;}
+const char *gather_error(uint32_t s){return s==LOGISTICS_TOOL?"Equip a suitable tool first":nullptr;}
+const char *attack_error(uint32_t s){return s==COMBAT_TARGET_LOST?"Target no longer visible":nullptr;}
+struct UiActionHandler {HudAction kind;uint32_t need;OrderMode mode;OrderKind order;CursorRole cursor;
+    bool (*global)(Client &);bool (*invoke)(Client &,HudAction);const ChoiceProvider *choices;
+    uint8_t actor_need{};bool tool{},marker{},hostile{};const char *(*error)(uint32_t){};};
+// One native local intent registration owns presentation availability, target
+// mode/cursor, invocation and optional choice provider. Authored metadata may
+// hide/reorder rows but never grants the actual match command permission.
+constexpr UiActionHandler action_handlers[]{
+    {HUD_MOVE,F_MOVE,OrderMode::move,ORDER_MOVE,CURSOR_MOVE,nullptr,invoke_target,nullptr,N_MOVE,false,true,false,move_error},
+    {HUD_STOP,F_OWNED,OrderMode::context,ORDER_STOP,CURSOR_DEFAULT,nullptr,invoke_stop,nullptr,N_OWNED,false,false,false,nullptr},
+    {HUD_BUILD,0,OrderMode::context,no_order,CURSOR_DEFAULT,player_build_available,invoke_build,&build_choices},
+    {HUD_RECIPE,F_RECIPES,OrderMode::context,no_order,CURSOR_DEFAULT,nullptr,invoke_recipe,&recipe_choices},
+    {HUD_START_RECIPE,F_RECIPE_SELECTED,OrderMode::context,no_order,CURSOR_DEFAULT,nullptr,invoke_produce,nullptr},
+    {HUD_TRAIN,F_TRAINING,OrderMode::context,no_order,CURSOR_DEFAULT,nullptr,invoke_train,&train_choices},
+    {HUD_START_TRAIN,F_TRAIN_SELECTED,OrderMode::context,no_order,CURSOR_DEFAULT,nullptr,invoke_recruit,nullptr},
+    {HUD_CANCEL_TRAIN,F_TRAIN_ACTIVE,OrderMode::context,no_order,CURSOR_DEFAULT,nullptr,invoke_cancel_train,nullptr},
+    {HUD_TOOL,F_TOOL,OrderMode::context,no_order,CURSOR_DEFAULT,nullptr,invoke_tool,&tool_choices},
+    {HUD_EQUIP,F_EQUIP,OrderMode::context,no_order,CURSOR_DEFAULT,nullptr,invoke_equip,nullptr},
+    {HUD_HAUL,F_HAUL,OrderMode::haul,ORDER_HAUL,CURSOR_HAUL,nullptr,invoke_target,nullptr,N_MOVE|N_CARRY,false,true,false,nullptr},
+    {HUD_RETRY,F_RETRY,OrderMode::context,no_order,CURSOR_DEFAULT,nullptr,invoke_retry,nullptr},
+    {HUD_FOUND,F_FOUND,OrderMode::context,no_order,CURSOR_DEFAULT,nullptr,invoke_found,nullptr},
+    {HUD_CARGO,F_CARGO,OrderMode::context,no_order,CURSOR_DEFAULT,nullptr,invoke_cargo,nullptr},
+    {HUD_CENTER,F_CENTER,OrderMode::context,no_order,CURSOR_DEFAULT,always,invoke_center,nullptr},
+    {HUD_ATTACK,F_ATTACK,OrderMode::attack,ORDER_ATTACK,CURSOR_ATTACK,nullptr,invoke_target,nullptr,N_ATTACK,false,true,true,attack_error},
+    {HUD_GATHER,F_GATHER,OrderMode::gather,ORDER_GATHER,CURSOR_GATHER,nullptr,invoke_target,nullptr,N_MOVE|N_CARRY,true,true,false,gather_error},
+    {HUD_CONSTRUCT,F_CONSTRUCT,OrderMode::construct,ORDER_CONSTRUCT,CURSOR_CONSTRUCT,nullptr,invoke_target,nullptr,N_MOVE,false,true,false,construct_error},
+    {HUD_FOCUS,F_FOCUS,OrderMode::context,no_order,CURSOR_DEFAULT,nullptr,invoke_focus,nullptr}};
+constexpr bool actions_valid(){
+    if(sizeof(action_handlers)/sizeof(*action_handlers)!=HUD_ACTION_COUNT)return false;
+    for(uint32_t i=0;i<HUD_ACTION_COUNT;++i){const auto &a=action_handlers[i];if(a.kind!=HudAction(i)||!a.invoke||(!a.need&&!a.global))return false;
+        if(a.mode!=OrderMode::context&&(a.order==no_order||a.cursor==CURSOR_DEFAULT||a.invoke!=invoke_target))return false;
+        if((a.order!=no_order)!=bool(a.actor_need))return false;}
+    return true;
+}
+static_assert(actions_valid());
+const UiActionHandler *action_handler(HudAction a){return a<HUD_ACTION_COUNT?action_handlers+uint32_t(a):nullptr;}
+const UiActionHandler *order_action(OrderKind kind){
+    if(kind==ORDER_STORAGE_MOVE)kind=ORDER_MOVE;
+    if(kind==no_order)return nullptr;
+    for(const auto &a:action_handlers)if(a.order==kind)return &a;
+    return nullptr;
+}
+bool eligible_native_order(Client &c,ecs::EcsEntity actor,OrderKind kind,uint32_t tool){
+    const auto *h=order_action(kind);if(!h||!h->actor_need)return false;
+    const auto f=actor_command_facts(c,actor);if(!f.owned)return false;
+    uint8_t facts=N_OWNED;if(f.move)facts|=N_MOVE;if(f.attack)facts|=N_ATTACK;if(f.carry)facts|=N_CARRY;
+    return (facts&h->actor_need)==h->actor_need&&(!h->tool||tool==inventory_no_tool||inventory_has_equipped(logistics_inventory(c.match->logistics),actor,tool));
+}
+bool order_uses_tool(OrderKind kind){const auto *h=order_action(kind);return h&&h->tool;}
+const char *order_name(const Client &c,OrderKind kind){const auto *h=order_action(kind);return h&&c.config->actions[h->kind].present?action_name(c,h->kind):order_key(kind);}
+const char *order_error(OrderKind kind,uint32_t status){const auto *h=order_action(kind);return h&&h->error?h->error(status):nullptr;}
+bool order_marker(OrderKind kind){const auto *h=order_action(kind);return h&&h->marker;}
+bool order_hostile(OrderKind kind){const auto *h=order_action(kind);return h&&h->hostile;}
+
+const ChoiceProvider *choice_provider(HudAction a){const auto *h=action_handler(a);return h?h->choices:nullptr;}
+}
+OrderMode action_target_mode(HudAction a){const auto *h=action_handler(a);return h?h->mode:OrderMode::context;}
+bool action_has_choices(HudAction a){return choice_provider(a)!=nullptr;}
+CursorRole preview_order_cursor(Client &c,float x,float y,uint32_t deposit,double depth,bool control){
+    if(!c.selection.count)return deposit==UINT32_MAX?CURSOR_DEFAULT:CURSOR_INSPECT;
+    const auto intent=screen_intent(c,x,y,action_target_mode(c.command_mode),control,deposit,depth);
+    uint32_t tool{};if(!intent.valid||!command_tool(c,intent.command,intent.deposit,&tool))return CURSOR_INVALID;
+    bool eligible=false;for(uint32_t i=0;i<c.selection.count&&!eligible;++i)eligible=target_eligible(c,c.selection.entries[i],intent.command,tool);
+    if(!eligible)return CURSOR_INVALID;
+    const auto *h=order_action(intent.command.kind);if(!h)return CURSOR_INVALID;
+    if(h->cursor==CURSOR_GATHER&&tool<c.content->resource_count){const auto &art=c.config->cursor_art;
+        for(uint32_t i=0;i<art.tool_count;++i)if(!strcmp(art.tools[i].key,c.content->resources[tool]->id))return CursorRole(art.tools[i].tile);}
+    return h->cursor;
+}
 CommandCapabilities command_capabilities(Client &c){
     CommandCapabilities result{};
-    auto add=[&](HudAction act,uint32_t count=1){if(c.config->actions[act].present){result.mask|=hud_action_bit(act);result.eligible[act]+=count;}};
-    if(needs_headquarters(c)){add(HUD_FOUND);add(HUD_CENTER);return result;}
+    auto add=[&](uint32_t facts){for(uint32_t i=0;i<c.config->action_count;++i){const auto &h=*action_handler(c.config->action_order[i]);
+        if(h.need&&(facts&h.need)==h.need){result.mask|=hud_action_bit(h.kind);++result.eligible[h.kind];}}};
+    if(needs_headquarters(c)){add(F_FOUND|F_CENTER);return result;}
     if(c.selection.count){
         BuildingView haul_source_data{};const auto *haul_source=owned_building(c,c.haul_source,&haul_source_data);
         const bool haul=haul_source&&world_alive(c.match->world,c.haul_source)&&actual_resource(c,c.haul_source,c.haul_resource);
-        const bool tool=any_actual_tool(c);
-        bool first_gather=true;
-        for(uint32_t i=0;i<c.selection.count;++i){
-            const auto f=actor_command_facts(c,c.selection.entries[i]);
-            if(!f.owned)continue;
-            add(HUD_STOP);add(HUD_FOCUS);
-            if(f.move){add(HUD_MOVE);if(c.pending_count)add(HUD_CONSTRUCT);}
-            if(f.attack)add(HUD_ATTACK);
-            if(f.gather){
-                add(HUD_GATHER);
-                if(first_gather){result.gather_tool=f.gather_tool;first_gather=false;}
-                else if(result.gather_tool!=f.gather_tool)result.gather_tool=inventory_no_tool;
-            }
-            if(f.move&&f.carry&&haul)add(HUD_HAUL);
-            if(f.carry&&tool)add(HUD_TOOL);
-            uint32_t slot{};
-            if(f.carry&&eligible_equipment(c,c.selection.entries[i],c.equipment_choice,&slot))add(HUD_EQUIP);
-            if(f.retry)add(HUD_RETRY);
+        const bool tool=any_actual_tool(c);bool first_gather=true;
+        for(uint32_t i=0;i<c.selection.count;++i){const auto f=actor_command_facts(c,c.selection.entries[i]);if(!f.owned)continue;
+            uint32_t facts=F_OWNED|F_FOCUS;
+            if(f.move){facts|=F_MOVE;if(c.pending_count)facts|=F_CONSTRUCT;}
+            if(f.attack)facts|=F_ATTACK;
+            if(f.gather){facts|=F_GATHER;if(first_gather){result.gather_tool=f.gather_tool;first_gather=false;}
+                else if(result.gather_tool!=f.gather_tool)result.gather_tool=inventory_no_tool;}
+            if(f.move&&f.carry&&haul)facts|=F_HAUL;
+            if(f.carry&&tool)facts|=F_TOOL;
+            uint32_t slot{};if(f.carry&&eligible_equipment(c,c.selection.entries[i],c.equipment_choice,&slot))facts|=F_EQUIP;
+            if(f.retry){facts|=F_RETRY;}add(facts);
         }
     }else if(BuildingView b_data{};world_building_view(c.match->world,c.selected_building,&b_data)&&owned_building(c,c.selected_building)&&world_alive(c.match->world,c.selected_building)){
-        const auto *b=&b_data;
-        add(HUD_FOCUS);
-        InventoryTotals totals{};
-        if(inventory_totals(logistics_inventory(c.match->logistics),c.selected_building,&totals)&&totals.stacks)add(HUD_CARGO);
+        const auto *b=&b_data;uint32_t facts=F_FOCUS;InventoryTotals totals{};
+        if(inventory_totals(logistics_inventory(c.match->logistics),c.selected_building,&totals)&&totals.stacks)facts|=F_CARGO;
         if(b->finished){
-            for(uint32_t i=0;i<c.match->economy.recipe_count;++i)if(c.match->economy.recipes[i].building==b->definition){add(HUD_RECIPE);break;}
-            if(c.recipe_choice<c.match->economy.recipe_count&&c.match->economy.recipes[c.recipe_choice].building==b->definition)add(HUD_START_RECIPE);
-            for(uint32_t i=0;i<c.match->economy.recruitment_count;++i)if(c.match->economy.recruitments[i].building==b->definition){add(HUD_TRAIN);break;}
-            if(c.recruitment_choice<c.match->economy.recruitment_count&&c.match->economy.recruitments[c.recruitment_choice].building==b->definition)add(HUD_START_TRAIN);
-            RecruitmentTask task{};
-            if(recruitment_task(c.match->recruitment,c.selected_building,&task)&&task.phase!=RECRUITMENT_COMPLETE)add(HUD_CANCEL_TRAIN);
-            if(any_actual_tool(c))add(HUD_TOOL);
-        }
-    }else if(local(c,c.selected_building)||c.selected_deposit<c.match->economy.deposit_count)add(HUD_FOCUS);
+            for(uint32_t i=0;i<c.match->economy.recipe_count;++i)if(c.match->economy.recipes[i].building==b->definition){facts|=F_RECIPES;break;}
+            if(recipe_choice(c,c.recipe_choice))facts|=F_RECIPE_SELECTED;
+            for(uint32_t i=0;i<c.match->economy.recruitment_count;++i)if(c.match->economy.recruitments[i].building==b->definition){facts|=F_TRAINING;break;}
+            if(training_choice(c,c.recruitment_choice))facts|=F_TRAIN_SELECTED;
+            RecruitmentTask task{};if(recruitment_task(c.match->recruitment,c.selected_building,&task)&&task.phase!=RECRUITMENT_COMPLETE)facts|=F_TRAIN_ACTIVE;
+            if(any_actual_tool(c))facts|=F_TOOL;
+        }add(facts);
+    }else if(local(c,c.selected_building)||c.selected_deposit<c.match->economy.deposit_count)add(F_FOCUS);
     return result;
 }
 bool action_enabled(Client &c,HudAction act){
-    if(act>=HUD_ACTION_COUNT||!c.config->actions[act].present)return false;
-    if(act==HUD_BUILD)return player_build_available(c);
-    // H remains a global camera shortcut after founding.
-    if(act==HUD_CENTER)return true;
-    return (command_capabilities(c).mask&hud_action_bit(act))!=0;
+    const auto *h=action_handler(act);if(!h||!c.config->actions[act].present)return false;
+    return h->global?h->global(c):(command_capabilities(c).mask&hud_action_bit(act))!=0;
 }
 HudLayout command_layout(Client &c,const CommandCapabilities &caps){
     auto layout=hud_layout(float(c.w),float(c.h),*c.config);
@@ -312,19 +443,9 @@ const char *action_help(const Client &c,HudAction a){return a<HUD_ACTION_COUNT?c
 const char *action_key(const Client &c,HudAction a){return a<HUD_ACTION_COUNT?c.config->actions[a].hint:"";}
 // Direct authored choice menu. The same index lookup drives click and rendering;
 // no copied recipe/building data or arbitrary key dispatch.
-uint32_t choice_count(const Client &c,HudAction mode){
-    switch(mode){case HUD_BUILD:return c.match->economy.building_count;
-    case HUD_RECIPE:return c.match->economy.recipe_count;
-    case HUD_TRAIN:return c.match->economy.recruitment_count;
-    case HUD_TOOL:return c.match->economy.tool_count;default:return 0;}
-}
-bool choice_available(Client &c,HudAction mode,uint32_t i){
-    BuildingView b_data{};const auto *b=owned_building(c,c.selected_building,&b_data);
-    switch(mode){case HUD_BUILD:return i<c.match->economy.building_count&&c.match->economy.buildings[i]->construction_ns;
-    case HUD_RECIPE:return b&&b->finished&&i<c.match->economy.recipe_count&&c.match->economy.recipes[i].building==b->definition;
-    case HUD_TRAIN:return b&&b->finished&&i<c.match->economy.recruitment_count&&c.match->economy.recruitments[i].building==b->definition;
-    case HUD_TOOL:return i<c.match->economy.tool_count&&actual_tool(c,c.match->economy.tools[i].resource);default:return false;}
-}
+uint32_t choice_count(const Client &c,HudAction mode){const auto *p=choice_provider(mode);return p?p->count(c):0;}
+bool choice_available(Client &c,HudAction mode,uint32_t i){const auto *p=choice_provider(mode);return p&&p->available(c,i);}
+ChoiceDisplay choice_display(const Client &c,HudAction mode,uint32_t i){const auto *p=choice_provider(mode);return p&&i<p->count(c)?p->display(c,i):ChoiceDisplay{};}
 uint32_t choice_total(Client &c){
     uint32_t total=0;for(uint32_t i=0;i<choice_count(c,c.choice_mode);++i)total+=choice_available(c,c.choice_mode,i);return total;
 }
@@ -339,14 +460,8 @@ ui::UiRect choice_panel(const Client &c,const HudLayout &layout){
 ui::UiRect choice_cell(ui::UiRect panel,uint32_t row){return {panel.x+12,panel.y+25+row*42,panel.width-24,40};}
 bool choose_entry(Client &c,uint32_t i){
     if(!choice_available(c,c.choice_mode,i))return false;
-    switch(c.choice_mode){
-    case HUD_BUILD:c.build_definition=i;c.selected_building={};c.selected_deposit=UINT32_MAX;selection_clear(c.selection);
-        status(c,"Left-click a green building footprint; right-click to cancel.");break;
-    case HUD_RECIPE:c.recipe_choice=i;c.recruitment_choice=UINT32_MAX;break;
-    case HUD_TRAIN:c.recruitment_choice=i;break;
-    case HUD_TOOL:c.equipment_choice=c.match->economy.tools[i].resource;break;
-    default:return false;
-    }
+    const auto *provider=choice_provider(c.choice_mode);if(!provider)return false;
+    provider->choose(c,i);
     c.choice_mode=HUD_ACTION_COUNT;c.choice_offset=0;return true;
 }
 bool choice_click(Client &c,const HudLayout &layout,float x,float y){
@@ -358,55 +473,15 @@ bool choice_click(Client &c,const HudLayout &layout,float x,float y){
     return true;
 }
 bool open_choices(Client &c,HudAction action){
-    if(!action_enabled(c,action))return false;
+    if(!action_has_choices(action)||!action_enabled(c,action))return false;
     c.command_mode=HUD_ACTION_COUNT;
     if(c.choice_mode==action){c.choice_mode=HUD_ACTION_COUNT;return true;}
     c.choice_mode=action;c.choice_offset=0;return true;
 }
 bool invoke_action(Client &c,HudAction action){
-    if(!action_enabled(c,action)){status(c,action_help(c,action));return false;}
-    c.command_mode=HUD_ACTION_COUNT;c.choice_mode=HUD_ACTION_COUNT;const auto owner=c.match->players[c.local_player].entity;
-    switch(action){
-    case HUD_MOVE:case HUD_HAUL:case HUD_ATTACK:case HUD_GATHER:case HUD_CONSTRUCT:c.command_mode=action;status(c,action_help(c,action));return true;
-    case HUD_STOP:
-        return submit_order(c,{ORDER_STOP},false);
-    case HUD_BUILD:cycle_build(c);return true;
-    case HUD_RECIPE:c.recruitment_choice=UINT32_MAX;cycle_recipe(c);return true;
-    case HUD_START_RECIPE:{const auto r=match_recipe_start(c.match,owner,c.selected_building,c.recipe_choice);
-        snprintf(c.status,sizeof(c.status),"Recipe: %s (%u).",r==LOGISTICS_OK?"started":"rejected",unsigned(r));return r==LOGISTICS_OK;}
-    case HUD_CARGO:cycle_resource(c);return true;
-    case HUD_TRAIN:cycle_recruitment(c);return true;
-    case HUD_START_TRAIN:{const auto r=match_recruitment_start(c.match,owner,c.selected_building,c.recruitment_choice);
-        snprintf(c.status,sizeof(c.status),"Training: %s (%u).",r==RECRUITMENT_OK?"started/retried":"rejected",unsigned(r));return r==RECRUITMENT_OK;}
-    case HUD_CANCEL_TRAIN:{const auto r=match_recruitment_cancel(c.match,owner,c.selected_building);
-        snprintf(c.status,sizeof(c.status),"Cancel training: %s (%u).",r==RECRUITMENT_OK?"cancelled":"rejected",unsigned(r));return r==RECRUITMENT_OK;}
-    case HUD_TOOL:{
-        const uint32_t count=c.match->economy.tool_count;uint32_t start=count-1;
-        for(uint32_t i=0;i<count;++i)if(c.match->economy.tools[i].resource==c.equipment_choice){start=i;break;}
-        for(uint32_t i=1;i<=count;++i){const auto r=c.match->economy.tools[(uint64_t(start)+i)%count].resource;
-            if(actual_tool(c,r)){c.equipment_choice=r;return true;}}
-        return false;
-    }
-    case HUD_EQUIP:{
-        uint32_t equipped=0,last_code=unsigned(INVENTORY_INVALID);
-        for(uint32_t i=0;i<c.selection.count;++i){
-            const auto e=c.selection.entries[i];const auto f=actor_command_facts(c,e);uint32_t slot{};
-            if(!f.owned||!f.carry||!eligible_equipment(c,e,c.equipment_choice,&slot))continue;
-            const auto result=match_equip_slot(c.match,owner,e,c.haul_source,slot,c.equipment_choice);
-            equipped+=result==INVENTORY_OK;last_code=unsigned(result);
-        }
-        snprintf(c.status,sizeof(c.status),"Equipped %u/%u units (status %u). Carried stock or physical warehouse access.",equipped,c.selection.count,last_code);return equipped!=0;
-    }
-    case HUD_RETRY:{
-        uint32_t resumed=0;for(uint32_t i=0;i<c.selection.count;++i)if(actor_command_facts(c,c.selection.entries[i]).retry)
-            resumed+=match_retry_logistics(c.match,owner,c.selection.entries[i])==LOGISTICS_OK;
-        snprintf(c.status,sizeof(c.status),"Resumed %u/%u orders; carried cargo preserved.",resumed,c.selection.count);return resumed!=0;
-    }
-    case HUD_FOUND:return found_suggested(c);
-    case HUD_CENTER:pan_to(c,c.match->players[c.local_player].start->x,c.match->players[c.local_player].start->z);return true;
-    case HUD_FOCUS:focus_selection(c);return true;
-    default:return false;
-    }
+    const auto *h=action_handler(action);
+    if(!h||!action_enabled(c,action)){status(c,action_help(c,action));return false;}
+    c.command_mode=HUD_ACTION_COUNT;c.choice_mode=HUD_ACTION_COUNT;return h->invoke(c,action);
 }
 HudAction key_action(const Client &c,SDL_Scancode key){
     if(key==SDL_SCANCODE_UNKNOWN)return HUD_ACTION_COUNT;
