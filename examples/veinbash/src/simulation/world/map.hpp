@@ -73,6 +73,9 @@ bool map_base_cost(const TerrainMap *, uint32_t cell, uint16_t *cost);
 bool map_set_cost(TerrainMap *, uint32_t cell, uint16_t cost);
 // Positive-area footprint intersections; touching blocked edges is allowed.
 bool map_foundation_clear(const TerrainMap *, float x, float z, float width, float depth, float max_height_delta);
+// Direct binary64 bounds from actual movement endpoints. Positive-area
+// overlap only; exact contact with blocked cell or map boundary is allowed.
+bool map_bounds_clear(const TerrainMap *,double left,double bottom,double right,double top);
 bool map_footprint_clear(const TerrainMap *, float x, float z, float width, float depth);
 // True when two valid in-map rectangles rasterize to any shared grid cell,
 // even if their continuous footprints do not touch.

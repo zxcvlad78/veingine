@@ -1,3 +1,4 @@
+#include "content/match_config.hpp"
 #include "content/client_visuals.hpp"
 #include "content/client_config.hpp"
 #include "content/lua_read.hpp"
@@ -380,21 +381,15 @@ assets::AssetError decode_visuals(const assets::AssetInput &in,assets::AssetAren
 }
 } // namespace
 assets::AssetLoader visual_config_loader() { return {decode_visuals,nullptr,nullptr,nullptr}; }
-bool visual_appearance_code(const VisualActorRig &rig,const ClientSpawn &spawn,uint64_t *out){
-    if(!out)return false;
-    if(!spawn.appearance_count){*out=UINT64_MAX;return true;}
-    if(spawn.appearance_count!=rig.cosmetic_count||!spawn.appearance||!rig.cosmetics)return false;
-    uint64_t code=0,multiplier=1;
-    for(uint32_t i=0;i<rig.cosmetic_count;++i){
-        const auto &group=rig.cosmetics[i];const auto &selected=spawn.appearance[i];
-        if(strcmp(group.id,selected.group)||!group.choice_count||multiplier>UINT64_MAX/group.choice_count)return false;
-        uint32_t choice=0;
-        while(choice<group.choice_count&&strcmp(group.choices[choice].id,selected.choice))++choice;
-        if(choice==group.choice_count)return false;
-        code+=multiplier*choice;multiplier*=group.choice_count;
+bool visual_appearance_matches(const VisualActorRig &rig,const AppearanceLayout *layout){
+    if(!layout)return rig.cosmetic_count==0;
+    if(rig.cosmetic_count!=layout->count||rig.cosmetic_combinations!=layout->combinations)return false;
+    for(uint32_t i=0;i<layout->count;++i){
+        const auto &native=layout->groups[i];const auto &art=rig.cosmetics[i];
+        if(strcmp(native.id,art.id)||native.count!=art.choice_count)return false;
+        for(uint32_t j=0;j<native.count;++j)if(strcmp(native.choices[j].id,art.choices[j].id))return false;
     }
-    if(multiplier!=rig.cosmetic_combinations)return false;
-    *out=code;return true;
+    return true;
 }
 const VisualActorRig *visual_find_actor_rig(const VisualConfig &c,const char *mesh) {
     if(!mesh)return nullptr;

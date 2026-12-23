@@ -89,6 +89,12 @@ bool inventory_choose_slot(const InventoryLedger *,ecs::EcsEntity actor,uint32_t
 // Missing resource in a valid stock is quantity zero; invalid leaves out unchanged.
 bool inventory_quantity(const InventoryLedger *, ecs::EcsEntity container, uint32_t resource, uint64_t *out);
 bool inventory_totals(const InventoryLedger *, ecs::EcsEntity container, InventoryTotals *out);
+// Owner-scoped, bounded read of actual nonempty stacks in ascending resource order.
+// A successful call fills exactly totals.stacks rows and computes totals in the
+// same validated pass; no allocation. On failure totals is unchanged and scratch
+// rows are unspecified (never use them until success).
+bool inventory_read_stacks(const InventoryLedger *,ecs::EcsEntity owner,ecs::EcsEntity container,
+                           ResourceAmount *rows,uint32_t row_capacity,InventoryTotals *totals);
 // Largest incoming quantity within the exact ledger unit/mass semantics;
 // does not reserve a pool slot (a transfer can atomically free one).
 bool inventory_available(const InventoryLedger *, ecs::EcsEntity container, uint32_t resource, uint64_t *out);

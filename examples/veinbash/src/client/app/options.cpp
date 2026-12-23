@@ -49,6 +49,7 @@ bool parse_options(int argc,const char *const *argv,RunOptions *out){
             o.scenario = argv[++i];
         else if (!strcmp(argv[i], "--view") && i + 1 < argc)
             o.view = argv[++i];
+        else if(!strcmp(argv[i],"--match")&&i+1<argc)o.match=argv[++i];
         else if(!strcmp(argv[i],"--economy")&&i+1<argc)o.economy=argv[++i];
         else if(!strcmp(argv[i],"--visuals")&&i+1<argc)o.visuals=argv[++i];
         else if(!strcmp(argv[i],"--environment")&&i+1<argc)o.environment=argv[++i];

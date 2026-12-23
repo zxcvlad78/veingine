@@ -6,11 +6,30 @@
 #include "client/audio/audio.hpp"
 #include "client/render/impact_fx.hpp"
 #include "veingine/graphics/device.hpp"
+#include "veingine/scene/hierarchy.hpp"
 #include <GL/glew.h>
 #include <limits.h>
 #include <stdlib.h>
 
 namespace veingine::examples::veinbash::client {
+namespace {
+// The listener keeps its last valid camera pose when no drawable surface is
+// available, but simulation sources, climate and playback still advance.
+// This path submits no graphics work while minimized.
+bool advance_audio(Client &c,double seconds,bool drawable){
+    const auto *weather=environment_sample(c.match->environment);
+    if(!weather||!client_audio_environment(c.audio,weather->night,weather->rain,weather->wind,seconds)){
+        status(c,"Audio environment update failed.");c.failed=true;return false;
+    }
+    if(!(drawable?camera_hierarchy(c):scene::hierarchy_update(c.hierarchy,c.match->world.ecs,c.match->world.scene)==scene::HIERARCHY_OK)){
+        status(c,"Hierarchy update failed.");c.failed=true;return false;
+    }
+    if(!client_audio_frame(c.audio,seconds)){
+        status(c,"Audio mixer update failed.");c.failed=true;return false;
+    }
+    return true;
+}
+}
 bool draw(void *opaque, const loop::LoopFrame *frame) {
     auto &c = *static_cast<Client *>(opaque);
     // Every render entry, including diagnostic captures, obeys the configured cap.
@@ -32,31 +51,27 @@ bool draw(void *opaque, const loop::LoopFrame *frame) {
     const uint64_t previous_draw=c.last_draw_ns;
     c.last_draw_ns = started;
     if (c.smoke) ++c.diagnostics.paced_draws;
+    const double audio_seconds=frame?double(frame->delta_ns)*1e-9:
+        previous_draw?double(started-previous_draw)*1e-9:1./hz;
     if ((!c.smoke || c.visible_smoke) && (flags & SDL_WINDOW_MINIMIZED)) {
         c.view_valid = false;
         if(c.visible_smoke){c.running=false;return false;}
-        return true;
+        return advance_audio(c,audio_seconds,false);
     }
     if (!pl::window_sizes(c.window, &c.w, &c.h, &c.pw, &c.ph) || c.w <= 0 || c.h <= 0 || c.pw <= 0 ||
         c.ph <= 0) {
         c.view_valid = false;
-        return true;
+        return advance_audio(c,audio_seconds,false);
     }
     if(!fog_present(c)){status(c,"Fog presentation failed.");c.failed=true;return false;}
     if(!camera_pose(c)){status(c,"Camera update failed.");c.failed=true;return false;}
-    const double audio_seconds=frame?double(frame->delta_ns)*1e-9:
-        previous_draw?double(started-previous_draw)*1e-9:1./hz;
     const auto *weather=environment_sample(c.match->environment);
     // Set listener and source poses before the single shared ECS hierarchy pass.
-    if(!weather||!client_audio_environment(c.audio,weather->night,weather->rain,weather->wind,audio_seconds)){
-        status(c,"Audio environment update failed.");c.failed=true;return false;
-    }
-    if(!camera_hierarchy(c)){status(c,"Hierarchy update failed.");c.failed=true;return false;}
+    if(!advance_audio(c,audio_seconds,true))return false;
     c.view_valid=true;
-    if(!client_audio_frame(c.audio,audio_seconds)){
-        status(c,"Audio mixer update failed.");c.failed=true;return false;
-    }
-    if(!r3::lod_update(c.match->world.ecs,c.render_ids,c.lod_id,c.assets.lod_sets,c.assets.lod_count,c.assets.server,c.assets.mesh_type,c.camera,float(c.ph),c.smoke?&c.lod_stats:nullptr)){
+    if(!client_prepare_lods(c.assets)||
+       !r3::lod_update_prepared(c.match->world.ecs,c.render_ids,c.lod_id,c.assets.prepared_lods,c.assets.server,
+                               c.camera,float(c.ph),c.smoke?&c.lod_stats:nullptr)){
         status(c,"LOD selection failed.");c.failed=true;return false;
     }
     if(c.hdr.width!=c.pw||c.hdr.height!=c.ph){

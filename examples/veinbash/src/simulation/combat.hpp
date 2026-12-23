@@ -49,5 +49,7 @@ bool combat_task(const Combat *,ecs::EcsEntity actor,CombatTask *out);
 // are collected first and applied once per target in deterministic order.
 // HP0 stops movement and preserves the ECS entity/inventory for the future
 // actual death/corpse lifecycle.
-bool combat_tick(Combat *,uint64_t dt_ns,CombatVisible visible=nullptr,void *context=nullptr);
+// Optional output is set only after a successful tick: a live target died.
+// The match refreshes derived sight after deaths, before dispatching commands.
+bool combat_tick(Combat *,uint64_t dt_ns,CombatVisible visible=nullptr,void *context=nullptr,bool *death=nullptr);
 } // namespace veingine::examples::veinbash

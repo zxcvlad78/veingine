@@ -248,6 +248,27 @@ void bounded() {
     inventory_destroy(l);
     ecs::ecs_destroy(w);
 }
+void stock_rows(){
+    auto c=content();auto *w=ecs::ecs_create({8,8,8});auto *l=inventory_create(w,&c,{8,4,budget});
+    check(w&&l,"row fixture");const auto owner=spawn(w),other=spawn(w),stock=spawn(w),empty=spawn(w);
+    check(inventory_attach(l,stock,owner,{20,100})==INVENTORY_OK&&inventory_attach(l,empty,owner,{20,100})==INVENTORY_OK&&
+          inventory_seed(l,owner,stock,{4,2})==INVENTORY_OK&&inventory_seed(l,owner,stock,{1,3})==INVENTORY_OK&&
+          inventory_seed(l,owner,stock,{0,1})==INVENTORY_OK,"seed out of order");
+    ResourceAmount rows[5]{};InventoryTotals totals{};
+    check(inventory_read_stacks(l,owner,stock,rows,5,&totals)&&totals.stacks==3&&totals.units==6&&totals.mass_kg==19&&
+          rows[0].resource==0&&rows[0].quantity==1&&rows[1].resource==1&&rows[1].quantity==3&&rows[2].resource==4&&rows[2].quantity==2,
+          "one-pass sorted actual rows and totals");
+    InventoryTotals unchanged{};unchanged.units=123;
+    check(!inventory_read_stacks(l,other,stock,rows,5,&unchanged)&&unchanged.units==123&&
+          !inventory_read_stacks(l,owner,stock,rows,2,&unchanged)&&unchanged.units==123&&
+          !inventory_read_stacks(l,owner,stock,nullptr,0,&unchanged)&&unchanged.units==123&&
+          inventory_read_stacks(l,owner,empty,nullptr,0,&unchanged)&&unchanged.stacks==0,
+          "owner and bounds rejection, empty valid, no published partial totals");
+    check(inventory_transfer(l,owner,stock,empty,{1,3})==INVENTORY_OK&&
+          inventory_read_stacks(l,owner,stock,rows,5,&totals)&&totals.stacks==2&&rows[1].resource==4,
+          "live mutation reflected in fresh read, no stale stock rows");
+    inventory_destroy(l);ecs::ecs_destroy(w);
+}
 void ownership_capture(){
     auto c=content();auto *w=ecs::ecs_create({8,8,8});ecs::EcsComponent owner_id{};
     check(w&&ecs::ecs_register(w,{sizeof(Owner),alignof(Owner),ecs::ECS_ARCHETYPE},&owner_id)==ecs::ECS_OK,"shared owner component");
@@ -266,6 +287,7 @@ int main() {
     check(w && !inventory_create(w, &c, {10, 10, 1}) && !inventory_create(w, &c, {0, 10, budget}),
           "explicit bounded config validation");
     ecs::ecs_destroy(w);
+    stock_rows();
     ownership_capture();
     arbitrary_equipment();
     economy();

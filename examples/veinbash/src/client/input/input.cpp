@@ -17,16 +17,25 @@ ui::UiRect stock_slot(const HudLayout &layout,uint32_t index){
     return {layout.inventory.x+float(index%cols)*(item_size+item_gap),layout.inventory.y+float(index/cols)*(item_size+item_gap),item_size,item_size};
 }
 ecs::EcsEntity displayed_stock(Client &c){
-    if(c.selection.count&&actor(c,c.selection.entries[0]))return c.selection.entries[0];
+    if(c.selection.count&&selectable(&c,c.selection.entries[0]))return c.selection.entries[0];
     if(owned_building(c,c.selected_building))return c.selected_building;
     return {};
 }
-uint32_t stock_offset(Client &c,const HudLayout &layout,ecs::EcsEntity container){
-    InventoryTotals totals{};
-    if(!container.generation||!inventory_totals(logistics_inventory(c.match->logistics),container,&totals))return c.inventory_offset=0;
-    const uint32_t cap=stock_capacity(layout);
-    const uint32_t max=totals.stacks>cap?totals.stacks-cap:0;
-    return c.inventory_offset=c.inventory_offset<max?c.inventory_offset:max;
+bool read_stock(Client &c,ecs::EcsEntity entity,InventoryTotals *out){
+    c.hud_stock_entity={};c.hud_stock_offset=c.hud_stock_count=0;
+    return entity.generation&&inventory_read_stacks(logistics_inventory(c.match->logistics),
+        c.match->players[c.local_player].entity,entity,c.hud_stock_rows,c.content->resource_count,out);
+}
+bool present_stock_page(Client &c,const HudLayout &layout,ecs::EcsEntity container,StockPage *out){
+    if(!out)return false;
+    StockPage page{};if(!read_stock(c,container,&page.totals)){c.inventory_offset=0;return false;}
+    page.capacity=stock_capacity(layout);
+    const uint32_t max=page.totals.stacks>page.capacity?page.totals.stacks-page.capacity:0;
+    page.offset=c.inventory_offset=c.inventory_offset<max?c.inventory_offset:max;
+    const uint32_t remaining=page.totals.stacks-page.offset;
+    page.count=remaining<page.capacity?remaining:page.capacity;
+    c.hud_stock_entity=container;c.hud_stock_offset=page.offset;c.hud_stock_count=page.count;
+    *out=page;return true;
 }
 bool group_bar_visible(const Client &c){
     if(needs_headquarters(c))return false;
@@ -51,6 +60,10 @@ bool roster_click(Client &c,const HudLayout &layout,float x,float y){
 }
 bool inventory_scroll(Client &c,float x,float y,float delta){
     const auto layout=hud_layout(float(c.w),float(c.h),*c.config);
+    if(hud_contains(layout.top_resources,x,y)){
+        const auto page=hud_resource_page(layout,c.content->resource_count,c.resource_offset);
+        c.resource_offset=delta?hud_resource_page_step(page,delta<0):page.offset;return true;
+    }
     if(c.choice_mode!=HUD_ACTION_COUNT&&hud_contains(choice_panel(c,layout),x,y)){
         const uint32_t total=choice_total(c),max=total>choice_rows?total-choice_rows:0;
         c.choice_offset=uint32_t(fmin(double(max),fmax(0.,double(c.choice_offset)+(delta<0?1.:-1.))));return true;
@@ -63,8 +76,11 @@ bool inventory_scroll(Client &c,float x,float y,float delta){
     }
     if(!hud_contains(layout.inventory_frame,x,y))return false;
     const auto e=displayed_stock(c);
+    // Scrolling only schedules the next presentation; preserve the currently
+    // visible resource identities until the next successful draw.
     InventoryTotals totals{};if(!e.generation||!inventory_totals(logistics_inventory(c.match->logistics),e,&totals))return true;
-    const uint32_t cap=stock_capacity(layout),max=totals.stacks>cap?totals.stacks-cap:0,offset=stock_offset(c,layout,e);
+    const uint32_t cap=stock_capacity(layout),max=totals.stacks>cap?totals.stacks-cap:0;
+    const uint32_t offset=c.inventory_offset<max?c.inventory_offset:max;
     const int64_t next=int64_t(offset)+(delta<0?int64_t(stock_columns(layout)):-int64_t(stock_columns(layout)));
     c.inventory_offset=uint32_t(fmin(double(max),fmax(0.,double(next))));
     return true;
@@ -73,32 +89,32 @@ bool stock_click(Client &c,float x,float y,bool right){
     const auto container=displayed_stock(c);
     if(!container.generation||needs_headquarters(c)||c.build_definition!=UINT32_MAX)return false;
     const auto layout=hud_layout(float(c.w),float(c.h),*c.config);
-    auto *stock=logistics_inventory(c.match->logistics);uint32_t slot=0;const uint32_t offset=stock_offset(c,layout,container);
-    for(uint32_t r=0;r<c.content->resource_count;++r){
-        uint64_t count{};if(!inventory_quantity(stock,container,r,&count)||!count)continue;
-        if(slot++<offset)continue;
-        if(slot-offset>stock_capacity(layout))break;
-        const auto box=stock_slot(layout,slot-offset-1);
+    if(container!=c.hud_stock_entity)return false;
+    auto *stock=logistics_inventory(c.match->logistics);
+    for(uint32_t slot=0;slot<c.hud_stock_count;++slot){
+        const auto box=stock_slot(layout,slot);
         if(!hud_contains(box,x,y))continue;
+        const uint32_t r=c.hud_stock_rows[c.hud_stock_offset+slot].resource;uint64_t count{};
+        // A tick can remove/reorder stacks between presentation and click.
+        // Resolve only the originally displayed resource; never redirect the
+        // click to another stack now occupying the same ordinal.
+        if(!inventory_quantity(stock,container,r,&count)||!count){status(c,"Displayed stock changed. Select an available item.");return true;}
         if(right){
             if(!selectable(&c,container))return false;
-            OrderView orders{};
-            const auto *motion=static_cast<const MoveOrder *>(ecs::ecs_get_const(c.match->world.ecs,container,c.match->world.movement));
-            if((orders_view(c.match->orders,container,&orders)&&(orders.active||orders.pending))||
-               (motion&&(motion->state==MOVE_TRAVELLING||motion->state==MOVE_BLOCKED))){status(c,"Stop orders before changing equipment.");return true;}
-            const auto owner=c.match->players[c.config->local_player].entity;
+            const auto owner=c.match->players[c.local_player].entity;
+            if(!match_can_change_equipment(*c.match,owner,container)){status(c,"Stop orders before changing equipment.");return true;}
             const InventoryEquipmentSlot *slots{};uint32_t n{};
             if(inventory_equipment_layout(stock,container,&slots,&n))for(uint32_t j=0;j<n;++j){
                 uint32_t equipped{};
                 if(inventory_slot_resource(stock,container,j,&equipped)&&equipped==r){
-                    const auto result=inventory_unequip_slot(stock,owner,container,j);
+                    const auto result=match_unequip_slot(c.match,owner,container,j);
                     snprintf(c.status,sizeof(c.status),"%s: %s (%u). Item stays in inventory.",slots[j].id,
                              result==INVENTORY_OK?"unequipped":"rejected",unsigned(result));return true;
                 }
             }
             InventoryTotals totals{};
             if(inventory_totals(stock,container,&totals)&&totals.equipped==r){
-                const auto result=inventory_unequip(stock,owner,container);
+                const auto result=match_unequip(c.match,owner,container);
                 snprintf(c.status,sizeof(c.status),"Working tool: %s (%u). Item stays in inventory.",
                          result==INVENTORY_OK?"unequipped":"rejected",unsigned(result));return true;
             }
@@ -117,6 +133,11 @@ bool view_input(Client &c, float x, float y, bool right) {
         return false;
     const auto layout=command_layout(c);
     if(!right&&hud_contains(layout.global_build,x,y))return open_choices(c,HUD_BUILD);
+    if(!right&&hud_contains(layout.top_resources,x,y)){
+        const auto page=hud_resource_page(layout,c.content->resource_count,c.resource_offset);
+        if(hud_contains(page.previous,x,y)){c.resource_offset=hud_resource_page_step(page,false);return true;}
+        if(hud_contains(page.next,x,y)){c.resource_offset=hud_resource_page_step(page,true);return true;}
+    }
     if(!right&&choice_click(c,layout,x,y))return true;
     if(right&&c.choice_mode!=HUD_ACTION_COUNT){c.choice_mode=HUD_ACTION_COUNT;return true;}
     const auto group=hud_group_hit(layout,x,y);
@@ -153,7 +174,7 @@ bool view_input(Client &c, float x, float y, bool right) {
     }
     if (needs_headquarters(c)||c.build_definition!=UINT32_MAX) {
         float gx{},gz{};if(!ground(c,x,y,&gx,&gz))return false;
-        const auto player=c.config->local_player,definition=needs_headquarters(c)?c.match->players[player].start->building:c.build_definition;
+        const auto player=c.local_player,definition=needs_headquarters(c)?c.match->players[player].start->building:c.build_definition;
         const auto choice=snap_placement(c,definition,gx,gz,needs_headquarters(c));
         if(choice.status!=PLACEMENT_OK){status(c,placement_label(choice.status));return false;}
         return needs_headquarters(c)?place(c,player,choice.x,choice.z):place_site(c,definition,choice.x,choice.z);

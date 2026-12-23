@@ -279,16 +279,17 @@ void construct(EditorUi &d, const veingine::level::Document *document) {
     button(d, h, 0, "New", {ActionKind::create_document, 0}, Tone::flat, m.font_size * 4);
     button(d, h, 1, "Open", {ActionKind::open, 0}, Tone::flat, m.font_size * 4);
     button(d, h, 2, "Save", {ActionKind::save, 0}, Tone::suggested, m.font_size * 4);
-    button(d, h, 3, "Undo", {ActionKind::undo, 0}, Tone::flat, m.font_size * 4);
-    button(d, h, 4, "Redo", {ActionKind::redo, 0}, Tone::flat, m.font_size * 4);
+    button(d, h, 3, "Save As", {ActionKind::save_as, 0}, Tone::flat, m.font_size * 5.5f);
+    button(d, h, 4, "Undo", {ActionKind::undo, 0}, Tone::flat, m.font_size * 4);
+    button(d, h, 5, "Redo", {ActionKind::redo, 0}, Tone::flat, m.font_size * 4);
     Node title = fixed_height(m.row_height);
     title.flex_grow = 1;
     title.min_width = px(0);
     title.overflow_x = Overflow::Clip;
-    d.title = node(d, h, 5, title);
+    d.title = node(d, h, 6, title);
     text(d, d.title, d.title_text, c.text, m.font_size * 1.12f, TextAlign::Center);
-    button(d, h, 6, "Assets", {ActionKind::assets, 0}, Tone::control, m.font_size * 6);
-    d.theme_button = button(d, h, 7, d.theme_text, {ActionKind::theme, 0}, Tone::control, m.font_size * 12);
+    button(d, h, 7, "Assets", {ActionKind::assets, 0}, Tone::control, m.font_size * 6);
+    d.theme_button = button(d, h, 8, d.theme_text, {ActionKind::theme, 0}, Tone::control, m.font_size * 12);
     Node main = horizontal(0);
     main.flex_grow = 1;
     main.min_height = px(0);
@@ -402,9 +403,9 @@ void construct(EditorUi &d, const veingine::level::Document *document) {
     auto footer = node(d, r, 2, bottom);
     paint(d, footer, c.header, 0, true);
     Node filelabel = fixed_height(m.row_height);
-    filelabel.width = px(m.font_size * 5);
+    filelabel.width = px(m.font_size * 10);
     auto fl = node(d, footer, 0, filelabel);
-    text(d, fl, "Scene file", c.muted, m.font_size * .92f);
+    text(d, fl, "Open / Save As path", c.muted, m.font_size * .92f);
     field(d, footer, 1, Field::file, m.font_size * 30);
     Node st = fixed_height(m.row_height);
     st.flex_grow = 1;
@@ -584,7 +585,7 @@ void editor_ui_destroy(EditorUi *d) {
     free(d);
 }
 bool editor_ui_sync(EditorUi *d, const veingine::level::Document *doc, veingine::level::ObjectId selected,
-                    Field focus, const char *entry, size_t cursor, bool all_selected, const char *path,
+                    Field focus, const char *entry, size_t cursor, bool all_selected, const char *document_path,const char *draft_path,
                     const char *status, bool dirty) {
     if (!d || !d->ok || !doc || veingine::level::document_schema_count(doc) != d->schema_count ||
         uint32_t(focus) >= d->field_count)
@@ -599,7 +600,7 @@ bool editor_ui_sync(EditorUi *d, const veingine::level::Document *doc, veingine:
     d->focus = focus;
     d->cursor = cursor;
     d->all_selected = all_selected;
-    const char *name = path && *path ? path : "Untitled";
+    const char *name = document_path && *document_path ? document_path : "Untitled";
     if (const char *slash = strrchr(name, '/'))
         name = slash + 1;
     // Keep a complete UTF-8 scalar at the bounded title buffer boundary.
@@ -729,7 +730,7 @@ bool editor_ui_sync(EditorUi *d, const veingine::level::Document *doc, veingine:
         }
     }
     auto &file = d->fields[uint32_t(Field::file)];
-    copy(file.value, sizeof(file.value), path);
+    copy(file.value, sizeof(file.value), draft_path);
     display_field(*d, Field::file, entry);
     if (!inspector_changed) {
         if (previous_focus != focus && uint32_t(previous_focus) >= first_property_field)

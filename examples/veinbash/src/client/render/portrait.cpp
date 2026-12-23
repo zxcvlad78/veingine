@@ -105,13 +105,14 @@ bool client_portrait_draw(ClientPortrait *p,const World &w,const r3::RenderCompo
                           uint64_t now_ns,double visual_seconds,gfx::RenderError *error){
     if(!p||!p->scratch||!post||!w.ecs)return fail(error,"uninitialized renderer");
     if(!selected.generation||!scene::scene_visible(w.ecs,selected,w.scene)){p->ready=false;p->entity={};return true;}
-    const auto *mesh=static_cast<const r3::MeshRenderer *>(ecs::ecs_get_const(w.ecs,selected,ids.mesh));
-    const auto *global=static_cast<const scene::GlobalTransform *>(ecs::ecs_get_const(w.ecs,selected,w.scene.global));
+    const auto body=actor_mode?actor_visual_body(w,visual,selected):selected;
+    const auto *mesh=static_cast<const r3::MeshRenderer *>(ecs::ecs_get_const(w.ecs,body,ids.mesh));
+    const auto *global=static_cast<const scene::GlobalTransform *>(ecs::ecs_get_const(w.ecs,body,w.scene.global));
     if(!mesh||!global){p->ready=false;p->entity={};return true;}
     const auto period=(UINT64_C(1000000000)+p->settings.refresh_hz-1)/p->settings.refresh_hz;
     if(p->ready&&(p->entity == selected)&&now_ns>=p->rendered_ns&&now_ns-p->rendered_ns<period)return true;
     p->ready=false;p->entity={};
-    auto *items=p->items;items[0]={selected,finest(w,a,lod,selected)};
+    auto *items=p->items;items[0]={body,finest(w,a,lod,body)};
     const auto selected_mesh=items[0].mesh_override.generation?items[0].mesh_override:mesh->mesh;
     const auto *native=static_cast<const r3::Mesh3D *>(assets::asset_get(a.server,selected_mesh,a.mesh_type));
     if(!native)return true; // resource may be unavailable, no stale display

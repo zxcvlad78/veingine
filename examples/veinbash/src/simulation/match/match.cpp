@@ -1,4 +1,5 @@
 #include "simulation/match/match.hpp"
+#include "veingine/jobs/dispatch.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/query.hpp"
@@ -113,7 +114,8 @@ MatchRuntime *match_create(const Content *content,const EconomyContent *economy,
         if(world_add_player(&m->world,player.start->building,&player.entity)!=ecs::ECS_OK||player.entity.index>=m->world.max_entities)return fail("Player creation failed");
         m->owner_index[player.entity.index]=i+1;
     }
-    m->actors=actors_create(&m->world,config.actors);if(!m->actors)return fail("Actor runtime creation failed");
+    auto actor_config=config.actors;actor_config.appearances=config.appearances;actor_config.appearance_count=config.appearance_count;
+    m->actors=actors_create(&m->world,actor_config);if(!m->actors)return fail("Actor runtime creation failed");
     m->logistics=logistics_create(&m->world,m->actors,&m->economy,config.inventory);if(!m->logistics)return fail("Logistics runtime creation failed");
     m->construction=construction_create(&m->world,m->actors,m->logistics,&m->economy,config.construction_limit);
     m->recruitment=recruitment_create(&m->world,m->actors,m->logistics,&m->economy);
@@ -121,7 +123,11 @@ MatchRuntime *match_create(const Content *content,const EconomyContent *economy,
     if(!m->construction||!m->recruitment||!m->combat)return fail("Work/combat runtime creation failed");
     m->orders=orders_create(&m->world,m->actors,m->logistics,m->construction,m->combat,config.actors.max_actors,config.pending_orders,config.order_bytes,m->economy.blocked_retry_ns);
     if(!m->orders)return fail("Order runtime creation failed");
-    if(config.jobs.worker_count&&jobs::job_pool_open(&m->jobs,config.jobs).status!=jobs::job_ok)return fail("Job pool creation failed");
+    if(config.jobs.worker_count&&!jobs::job_config_valid(config.jobs))return fail("Invalid job policy");
+    // Match currently dispatches actor work only. This upper bound cannot
+    // satisfy the exact shared auto policy in a small match; avoid idle threads.
+    if(jobs::job_config_would_parallel(config.jobs,config.actors.max_actors,config.actors.estimated_move_cost,jobs::job_auto)&&
+       jobs::job_pool_open(&m->jobs,config.jobs).status!=jobs::job_ok)return fail("Job pool creation failed");
     for(uint32_t i=0;i<config.player_count;++i)if(config.players[i].place_at_start){
         const auto &player=m->players[i];ecs::EcsEntity headquarters{};
         if(place_headquarters(*m,player.entity,player.start->x,player.start->z,&headquarters,false)!=PLACEMENT_OK)return fail("Authored headquarters placement failed");
@@ -131,7 +137,14 @@ MatchRuntime *match_create(const Content *content,const EconomyContent *economy,
         bool valid=true;
         for(uint32_t i=0;i<config.spawn_count&&valid;++i){const auto &s=config.spawns[i];uint32_t actor{};
             valid=s.player<config.player_count&&content_find_actor(*content,s.prefab,&actor);
-            if(valid)spawns[i]={m->players[s.player].entity,actor,s.x,s.z,s.body_scale,s.appearance_seed,s.appearance_code};}
+            if(valid){
+                uint64_t code=s.appearance_code;
+                const auto *appearance=prefab_appearance(*content->actors[actor]);
+                const auto *layout=appearance?match_appearance_layout(config,appearance->race):nullptr;
+                if(s.appearance_count)valid=code==UINT64_MAX&&match_appearance_code(layout,s.appearance,s.appearance_count,&code);
+                if(valid&&config.appearance_count&&code!=UINT64_MAX)valid=layout?code<layout->combinations:code==0;
+                spawns[i]={m->players[s.player].entity,actor,s.x,s.z,s.body_scale,s.appearance_seed,code};
+            }}
         const auto result=valid?actors_spawn(m->actors,spawns,config.spawn_count,m->initial_entities):ACTORS_INVALID;
         free(spawns);if(result!=ACTORS_OK)return fail("Authored actor deployment failed");
         for(uint32_t i=0;i<config.spawn_count;++i)if(logistics_register_actor(m->logistics,m->initial_entities[i])!=INVENTORY_OK)return fail("Initial item registration failed");
@@ -154,15 +167,32 @@ void match_destroy(MatchRuntime *m){
 }
 bool match_tick(MatchRuntime *m){
     if(!m||m->failed||m->tick==UINT64_MAX)return false;
-    const auto dt=m->step_ns;
+    const auto dt=m->step_ns;bool killed=false;
     if(!environment_tick(m->environment,dt)||!actors_tick(m->actors,float(double(dt)*1e-9),m->jobs.state?&m->jobs:nullptr)||
        !logistics_tick(m->logistics,dt)||!construction_tick(m->construction,dt)||!recruitment_tick(m->recruitment,dt)||
-       !fog_update(m->fog,m->world,sight(*m))||!combat_tick(m->combat,dt,match_target_visible,m)){
+       !fog_update(m->fog,m->world,sight(*m))||!combat_tick(m->combat,dt,match_target_visible,m,&killed)||
+       (killed&&!fog_update(m->fog,m->world,sight(*m)))){
         m->failed=true;return false;
     }
     if(!capture_frames(*m)){clear_frames(*m);++m->dropped_frames;}
     if(!orders_tick(m->orders,dt,match_target_visible,m)){m->failed=true;return false;}
     ++m->tick;return true;
+}
+const AppearanceLayout *match_appearance_layout(const MatchConfig &config,const char *race){
+    return appearance_layout_find(config.appearances,config.appearance_count,race);
+}
+bool match_appearance_code(const AppearanceLayout *layout,const MatchAppearanceChoice *selected,uint32_t count,uint64_t *out){
+    if(!layout||!selected||!out||count!=layout->count||!count)return false;
+    uint64_t code=0,multiplier=1;
+    for(uint32_t i=0;i<count;++i){
+        const auto &group=layout->groups[i];uint32_t choice=0;
+        if(strcmp(group.id,selected[i].group)||!group.count||multiplier>UINT64_MAX/group.count)return false;
+        while(choice<group.count&&strcmp(group.choices[choice].id,selected[i].choice))++choice;
+        if(choice==group.count)return false;
+        code+=multiplier*choice;multiplier*=group.count;
+    }
+    if(multiplier!=layout->combinations)return false;
+    *out=code;return true;
 }
 bool match_player_index(const MatchRuntime &m,ecs::EcsEntity owner,uint32_t *out){
     if(!out||!owner.generation||owner.index>=m.world.max_entities||!m.owner_index)return false;
@@ -178,12 +208,59 @@ bool match_target_visible(void *context,ecs::EcsEntity owner,ecs::EcsEntity targ
 }
 OrderResult match_issue(MatchRuntime *m,ecs::EcsEntity owner,const ecs::EcsEntity *members,uint32_t count,OrderCommand command,bool append){
     if(!m||m->failed)return {ORDER_INVALID,0,count,0};
+    uint32_t player{};if(!match_player_index(*m,owner,&player))return {ORDER_OWNER,0,count,0};
     return orders_issue(m->orders,owner,members,count,command,append,match_target_visible,m);
 }
+namespace {
+bool accepts_command(const MatchRuntime *m,ecs::EcsEntity owner){
+    uint32_t player{};return m&&!m->failed&&match_player_index(*m,owner,&player);
+}
+bool owned_live_mover(const MatchRuntime &m,ecs::EcsEntity owner,ecs::EcsEntity actor){
+    return world_motion(m.world,actor)&&world_alive(m.world,actor)&&world_owner(m.world,actor)==owner;
+}
+}
+bool match_can_change_equipment(const MatchRuntime &m,ecs::EcsEntity owner,ecs::EcsEntity actor){
+    if(!accepts_command(&m,owner)||!owned_live_mover(m,owner,actor))return false;
+    OrderView queue{};const auto *move=get<MoveOrder>(m,actor,m.world.movement);
+    return move&&!move->route.generation&&move->state!=MOVE_TRAVELLING&&move->state!=MOVE_BLOCKED&&
+           !(orders_view(m.orders,actor,&queue)&&(queue.active||queue.pending));
+}
+LogisticsStatus match_recipe_start(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity building,uint32_t recipe){
+    return accepts_command(m,owner)?logistics_recipe_start(m->logistics,owner,building,recipe):LOGISTICS_OWNER;
+}
+RecruitmentStatus match_recruitment_start(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity building,uint32_t recruitment){
+    return accepts_command(m,owner)?recruitment_start(m->recruitment,owner,building,recruitment):RECRUITMENT_OWNER;
+}
+RecruitmentStatus match_recruitment_cancel(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity building){
+    return accepts_command(m,owner)?recruitment_cancel(m->recruitment,owner,building):RECRUITMENT_OWNER;
+}
+LogisticsStatus match_equip_tool(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity storage,uint32_t resource){
+    if(!accepts_command(m,owner)||!owned_live_mover(*m,owner,actor))return LOGISTICS_OWNER;
+    return match_can_change_equipment(*m,owner,actor)?logistics_equip_from_storage(m->logistics,owner,actor,storage,resource):LOGISTICS_BLOCKED;
+}
+InventoryStatus match_equip_slot(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity storage,uint32_t slot,uint32_t resource){
+    if(!accepts_command(m,owner)||!owned_live_mover(*m,owner,actor))return INVENTORY_OWNER;
+    return match_can_change_equipment(*m,owner,actor)?logistics_equip_slot_from_storage(m->logistics,owner,actor,storage,slot,resource):INVENTORY_INVALID;
+}
+InventoryStatus match_unequip(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor){
+    if(!accepts_command(m,owner)||!owned_live_mover(*m,owner,actor))return INVENTORY_OWNER;
+    return match_can_change_equipment(*m,owner,actor)?inventory_unequip(logistics_inventory(m->logistics),owner,actor):INVENTORY_INVALID;
+}
+InventoryStatus match_unequip_slot(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,uint32_t slot){
+    if(!accepts_command(m,owner)||!owned_live_mover(*m,owner,actor))return INVENTORY_OWNER;
+    return match_can_change_equipment(*m,owner,actor)?inventory_unequip_slot(logistics_inventory(m->logistics),owner,actor,slot):INVENTORY_INVALID;
+}
+LogisticsStatus match_retry_logistics(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor){
+    if(!accepts_command(m,owner)||!owned_live_mover(*m,owner,actor))return LOGISTICS_OWNER;
+    // A retry is a continuation of paused work, not permission to override an
+    // unrelated active/queued command or a route issued after it paused.
+    if(!match_can_change_equipment(*m,owner,actor))return LOGISTICS_INTERRUPTED;
+    return logistics_retry(m->logistics,owner,actor);
+}
 PlacementStatus match_check_placement(const MatchRuntime &m,ecs::EcsEntity owner,uint32_t definition,float x,float z,bool hq){return placement(m,owner,definition,x,z,hq,true);}
-PlacementStatus match_place_headquarters(MatchRuntime *m,ecs::EcsEntity owner,float x,float z,ecs::EcsEntity *out){return m?place_headquarters(*m,owner,x,z,out,true):PLACEMENT_INVALID;}
+PlacementStatus match_place_headquarters(MatchRuntime *m,ecs::EcsEntity owner,float x,float z,ecs::EcsEntity *out){return accepts_command(m,owner)?place_headquarters(*m,owner,x,z,out,true):PLACEMENT_INVALID;}
 ConstructionStatus match_place_site(MatchRuntime *m,ecs::EcsEntity owner,uint32_t definition,float x,float z,ecs::EcsEntity *out){
-    if(!m||!out)return CONSTRUCTION_INVALID;
+    if(!out||!accepts_command(m,owner))return CONSTRUCTION_INVALID;
     const auto checked=placement(*m,owner,definition,x,z,false,true);
     if(checked!=PLACEMENT_OK)return checked==PLACEMENT_LIMIT?CONSTRUCTION_LIMIT:checked==PLACEMENT_INVALID?CONSTRUCTION_INVALID:CONSTRUCTION_PLACEMENT;
     return construction_place(m->construction,owner,definition,x,z,out);

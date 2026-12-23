@@ -558,8 +558,23 @@ static void actual_body_scale(){
           tr->scale.y==a->body_scale&&tr->scale.z==a->body_scale,"physical radius and visible transform share individual scale");
     v::actors_destroy(actors);v::world_destroy(&w);v::content_destroy(&content);
 }
+static void exact_corridor(float radius,bool fits){
+    v::Content content{};scenario(&content,12,8,1,false);v::World w{};
+    check(v::world_create(&w,&content,{{16,32,32},1<<20}),"one-cell physical corridor");
+    for(uint32_t row=0;row<8;++row)if(row!=4)for(uint32_t col=0;col<12;++col)check(v::map_set_cost(w.map,col+row*12,0),"corridor block");
+    auto *actors=v::actors_create(&w,{4,2,1<<20,64,4,8});e::EcsEntity owner{},unit{};
+    const v::ActorSpawn spawn{{},0,-4.5f,.5f};
+    check(actors&&v::world_add_player(&w,0,&owner)==e::ECS_OK,"corridor owner");auto actual=spawn;actual.owner=owner;
+    check(v::actors_spawn(actors,&actual,1,&unit)==v::ACTORS_OK,"real actor in narrow corridor");
+    const v::Motion motion{2,radius};check(e::ecs_set(w.ecs,unit,w.motion,&motion)==e::ECS_OK,"adjacent representable native radius");
+    const auto result=v::actors_move(actors,owner,&unit,1,4.5f,.5f);
+    check((result==v::ACTORS_OK)==fits,"flow clearance equals actual radius contact rule");
+    if(fits){for(uint32_t i=0;i<100&&order(w,unit).state!=v::MOVE_ARRIVED;++i){check(v::actors_tick(actors,.1f),"physical corridor tick");check(pos(w,unit).z==.5f,"no lateral escape from exact-width corridor");}
+        check(order(w,unit).state==v::MOVE_ARRIVED&&pos(w,unit).x==4.5f,"actual swept motion traverses exact-width corridor");}
+    v::actors_destroy(actors);v::world_destroy(&w);v::content_destroy(&content);
+}
 int main(int argc,char **argv){
-    if(argc==1){straight_targets();access_near_side();actual_body_scale();equal_cost_corner();logic();elevated();stationary_detour();retained_detour_repair();physical_detour_radius();blocked_player_click();formation_through_gap();return 0;}
+    if(argc==1){exact_corridor(nextafterf(.5f,0),true);exact_corridor(.5f,true);exact_corridor(nextafterf(.5f,INFINITY),false);straight_targets();access_near_side();actual_body_scale();equal_cost_corner();logic();elevated();stationary_detour();retained_detour_repair();physical_detour_radius();blocked_player_click();formation_through_gap();return 0;}
     check(argc==3 && (!strcmp(argv[1],"--scale")||!strcmp(argv[1],"--formation-scale")),"usage: movement_test [--scale|--formation-scale count]");
     char *end{}; unsigned long n=strtoul(argv[2],&end,10); check(*argv[2]&&!*end&&n<=UINT32_MAX,"unit count");
     scale(uint32_t(n),!strcmp(argv[1],"--formation-scale"));

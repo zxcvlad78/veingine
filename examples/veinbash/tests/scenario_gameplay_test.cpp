@@ -1,5 +1,5 @@
 #include "asset_wait.hpp"
-#include "content/client_config.hpp"
+#include "content/match_config.hpp"
 #include "simulation/economy/logistics.hpp"
 #include "simulation/economy/construction.hpp"
 #include "simulation/economy/recruitment.hpp"
@@ -27,20 +27,23 @@ int main(int argc,char **argv){
     auto *server=a::asset_server_create({argv[1],5,3,2,1,1024,16*1024*1024,32*1024*1024,4096});
     a::AssetTypeId ct{},vt{},et{};
     check(server&&a::asset_register(server,v::content_asset_loader(&limits),&ct)==a::ASSET_OK&&
-          a::asset_register(server,v::client_config_loader(),&vt)==a::ASSET_OK&&
+          a::asset_register(server,v::match_config_loader(),&vt)==a::ASSET_OK&&
           a::asset_register(server,v::economy_content_asset_loader(&limits),&et)==a::ASSET_OK,"loaders");
-    const auto ch=request(server,ct,"veinbash.lua"),vh=request(server,vt,"client.lua"),eh=request(server,et,"economy.lua");
+    const auto ch=request(server,ct,"veinbash.lua"),vh=request(server,vt,"match.lua"),eh=request(server,et,"economy.lua");
     const auto *c=static_cast<const v::Content *>(a::asset_get(server,ch,ct));
-    const auto *cfg=static_cast<const v::ClientConfig *>(a::asset_get(server,vh,vt));
+    const auto *cfg=static_cast<const v::MatchConfig *>(a::asset_get(server,vh,vt));
     const auto *raw=static_cast<const v::EconomyContent *>(a::asset_get(server,eh,et));
     v::EconomyDefinitions economy{};char error[256]{};
     check(c&&cfg&&raw&&v::economy_resolve(*raw,*c,&economy,16*1024*1024,error,sizeof(error)),"resolved authored content");
     check(c->terrain.bridge_count>0&&cfg->player_count>0&&cfg->spawn_count>0,"crossing and deployment");
+    uint32_t local_player=UINT32_MAX;
+    for(uint32_t i=0;i<cfg->player_count;++i)if(!cfg->players[i].place_at_start){local_player=i;break;}
+    check(local_player!=UINT32_MAX,"authored manual HQ player");
     v::World world{};
-    const uint64_t capacity=uint64_t(c->object_count)+cfg->actor_limit+uint64_t(cfg->construction_limit)+cfg->player_count*2ULL+economy.deposit_count+4;
-    check(capacity<=UINT32_MAX&&v::world_create(&world,c,{{uint32_t(capacity),32,48},size_t(cfg->terrain_budget_mib)*1024*1024}),"actual world");
-    auto *actors=v::actors_create(&world,{cfg->actor_limit,cfg->route_count,size_t(cfg->flow_budget_mib)*1024*1024,cfg->estimated_move_cost,cfg->detour_near_metres,cfg->detour_max_metres});
-    auto *log=actors?v::logistics_create(&world,actors,&economy,{cfg->inventory_stacks,cfg->inventory_terms,size_t(cfg->inventory_budget_mib)*1024*1024}):nullptr;
+    const uint64_t capacity=uint64_t(c->object_count)+cfg->actors.max_actors+uint64_t(cfg->construction_limit)+cfg->player_count*2ULL+economy.deposit_count+4;
+    check(capacity<=UINT32_MAX&&v::world_create(&world,c,{{uint32_t(capacity),32,48},cfg->world.terrain_bytes}),"actual world");
+    auto *actors=v::actors_create(&world,cfg->actors);
+    auto *log=actors?v::logistics_create(&world,actors,&economy,cfg->inventory):nullptr;
     check(actors&&log,"actual logistics runtime");
     auto *construction=v::construction_create(&world,actors,log,&economy,cfg->construction_limit);
     auto *training=v::recruitment_create(&world,actors,log,&economy);
@@ -60,8 +63,8 @@ int main(int argc,char **argv){
     }
     for(uint32_t i=0;i<cfg->spawn_count;++i){
         const auto &sp=cfg->spawns[i];uint32_t definition{};
-        check(sp.owner<cfg->player_count&&v::content_find_actor(*c,sp.definition,&definition),"spawn definition");
-        spawns[i]={players[sp.owner],definition,sp.x,sp.z,sp.body_scale,sp.appearance_seed};
+        check(sp.player<cfg->player_count&&v::content_find_actor(*c,sp.prefab,&definition),"spawn definition");
+        spawns[i]={players[sp.player],definition,sp.x,sp.z,sp.body_scale,sp.appearance_seed};
     }
     check(v::actors_spawn(actors,spawns,cfg->spawn_count,units)==v::ACTORS_OK,"actual deployment");
     for(uint32_t i=0;i<cfg->spawn_count;++i)check(v::logistics_register_actor(log,units[i])==v::INVENTORY_OK,"unit inventory");
@@ -74,12 +77,12 @@ int main(int argc,char **argv){
     // The scenario now contains many harvest sources. Choose a real
     // reachable far-bank source by a shared static route field rooted at
     // each eligible worker, rather than assuming authored list order.
-    auto *probe=v::flow_create(v::map_cell_count(world.map),size_t(cfg->flow_budget_mib)*1024*1024);
+    auto *probe=v::flow_create(v::map_cell_count(world.map),cfg->actors.max_flow_bytes);
     check(probe!=nullptr,"far-bank reachability field");
     const double cell_size=v::map_cell_size(world.map);
     const uint32_t columns=v::map_columns(world.map),rows=v::map_rows(world.map);
     for(uint32_t i=0;i<cfg->spawn_count;++i){
-        if(cfg->spawns[i].owner!=cfg->local_player)continue;
+        if(cfg->spawns[i].player!=local_player)continue;
         const auto tool=economy.actors[spawns[i].definition].equipped_tool;
         uint32_t current{};
         v::ActorView body_data{};const auto *body=v::world_actor_view(world,units[i],&body_data);
@@ -107,13 +110,13 @@ int main(int argc,char **argv){
     }
     v::flow_destroy(probe);
     check(chosen!=UINT32_MAX,"authored local worker with compatible tool and far-bank deposit");
-    const auto worker=units[chosen],owner=players[cfg->local_player],storage=hq[cfg->local_player];
+    const auto worker=units[chosen],owner=players[local_player],storage=hq[local_player];
     const auto res=economy.deposits[deposit].resource;
     uint64_t before{},quantity{};
     check(v::inventory_quantity(stock,storage,res,&before)&&
           v::logistics_assign(log,owner,worker,v::logistics_deposit_entity(log,deposit),storage)==v::LOGISTICS_OK,"assign real far-bank gathering");
-    const uint64_t step_ns=1000000000ULL/cfg->tick_hz;
-    const uint64_t max_ticks=240ULL*cfg->tick_hz;
+    const uint64_t step_ns=cfg->step_ns;
+    const uint64_t max_ticks=240ULL*(1000000000ULL/cfg->step_ns);
     uint64_t steps=0;uint32_t deck_samples=0;bool extracted=false,return_deck=false;
     for(;steps<max_ticks;++steps){
         check(v::actors_tick(actors,float(double(step_ns)*1e-9))&&v::logistics_tick(log,step_ns),"actual tick");
@@ -153,7 +156,7 @@ int main(int argc,char **argv){
             if(hypotf(x-access.x,z-access.z)<access.range+2*radius||
                !v::map_footprint_clear(world.map,x,z,2*radius,2*radius))continue;
             if(v::actors_move(actors,owner,&unit,1,x,z)!=v::ACTORS_OK)continue;
-            for(uint32_t t=0;t<10*cfg->tick_hz;++t){
+            for(uint32_t t=0;t<10*(1000000000ULL/cfg->step_ns);++t){
                 check(tick(),"real relocation tick");
                 const auto *move=static_cast<const v::MoveOrder *>(e::ecs_get_const(world.ecs,unit,world.movement));
                 if(move&&move->state==v::MOVE_ARRIVED){v::actors_stop(actors,owner,&unit,1);return true;}
@@ -197,7 +200,7 @@ int main(int argc,char **argv){
             if(have>=term.quantity)return true;
             uint32_t selected=UINT32_MAX,dep=UINT32_MAX;double best=INFINITY;
             for(uint32_t i=0;i<cfg->spawn_count;++i){
-                if(cfg->spawns[i].owner!=cfg->local_player)continue;
+                if(cfg->spawns[i].player!=local_player)continue;
                 const auto tool=economy.actors[spawns[i].definition].equipped_tool;
                 for(uint32_t j=0;j<economy.deposit_count;++j){
                     const auto &d=economy.deposits[j];uint64_t left{};
@@ -233,7 +236,7 @@ int main(int argc,char **argv){
                 fprintf(stderr,"legal source cells %u\n",legal);
                 return false;
             }
-            for(uint32_t i=0;i<360*cfg->tick_hz;++i){
+            for(uint32_t i=0;i<360*(1000000000ULL/cfg->step_ns);++i){
                 if(!tick()||!v::inventory_quantity(stock,site,term.resource,&have))return false;
                 if(have>=term.quantity){
                     v::logistics_cancel(log,owner,builder);
@@ -254,7 +257,7 @@ int main(int argc,char **argv){
         }
         check(builder.generation&&v::construction_assign(construction,owner,builder,site)==v::CONSTRUCTION_OK,"assign worker at site");
         bool finished=false;uint64_t used_ticks=0;
-        for(;used_ticks<(build.construction_ns/step_ns+120*cfg->tick_hz);++used_ticks){
+        for(;used_ticks<(build.construction_ns/step_ns+120*(1000000000ULL/cfg->step_ns));++used_ticks){
             check(tick(),"actual construction tick");
             v::BuildingView b_data{};const auto *b=v::world_building_view(world,site,&b_data);
             if(b&&b->finished){finished=true;break;}
@@ -273,7 +276,7 @@ int main(int argc,char **argv){
         uint64_t prior_hq{},after_hq{};
         check(v::inventory_quantity(stock,storage,recipe.outputs[0].resource,&prior_hq)&&
               v::logistics_haul(log,owner,builder,site,storage,recipe.outputs[0])==v::LOGISTICS_OK,"actual output haul");
-        for(uint32_t i=0;i<360*cfg->tick_hz;++i){
+        for(uint32_t i=0;i<360*(1000000000ULL/cfg->step_ns);++i){
             check(tick()&&v::inventory_quantity(stock,storage,recipe.outputs[0].resource,&after_hq),"haul tick");
             if(after_hq>prior_hq)break;
             v::LogisticsTask t{};if(!v::logistics_task(log,builder,&t)||t.phase==v::LOGISTICS_PAUSED)break;
@@ -313,7 +316,7 @@ int main(int argc,char **argv){
         const auto *ht=static_cast<const s::Transform *>(e::ecs_get_const(world.ecs,storage,world.scene.local));
         check(ht!=nullptr,"training HQ position");
         for(uint32_t j=0;j<cfg->spawn_count;++j){
-            if(cfg->spawns[j].owner!=cfg->local_player)continue;
+            if(cfg->spawns[j].player!=local_player)continue;
             v::InventoryTotals held{};check(v::inventory_totals(stock,units[j],&held),"worker stock");
             const auto *pos=static_cast<const s::Transform *>(e::ecs_get_const(world.ecs,units[j],world.scene.local));
             if(!pos)continue;
@@ -329,7 +332,7 @@ int main(int argc,char **argv){
         }
         check(unit_index!=UINT32_MAX&&v::logistics_assign(log,owner,units[unit_index],
               v::logistics_deposit_entity(log,dep),storage)==v::LOGISTICS_OK,"assign real training material delivery");
-        for(uint64_t j=0;j<360*cfg->tick_hz;++j){
+        for(uint64_t j=0;j<360*(1000000000ULL/cfg->step_ns);++j){
             check(tick()&&v::inventory_quantity(stock,storage,required.resource,&have),"training material tick");
             if(have>=required.quantity)break;
             v::LogisticsTask t{};check(v::logistics_task(log,units[unit_index],&t)&&t.phase!=v::LOGISTICS_PAUSED,"training material order");
@@ -379,7 +382,7 @@ int main(int argc,char **argv){
     check(v::inventory_quantity(stock,storage,harvested,&initial_harvest)&&
           v::logistics_assign(log,owner,completed.spawned,v::logistics_deposit_entity(log,work_deposit),storage)==v::LOGISTICS_OK,
           "newborn actual gather assignment");
-    for(uint64_t i=0;i<360*cfg->tick_hz;++i){
+    for(uint64_t i=0;i<360*(1000000000ULL/cfg->step_ns);++i){
         check(tick()&&v::inventory_quantity(stock,storage,harvested,&final_harvest),"newborn actual work tick");
         if(final_harvest>initial_harvest)break;
         v::LogisticsTask t{};check(v::logistics_task(log,completed.spawned,&t)&&t.phase!=v::LOGISTICS_PAUSED,"newborn gather route");

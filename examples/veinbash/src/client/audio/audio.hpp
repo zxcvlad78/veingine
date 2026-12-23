@@ -12,6 +12,7 @@ using AudioPcmSink = bool (*)(void *,const float *stereo,size_t frames);
 struct ClientAudioStats {
     uint64_t footsteps{},path_footsteps{},ground_footsteps{},bridge_footsteps{},extractions{},pickups{},drops{},depletions{},emitted{},dropped{},group_limited{};
     uint64_t mixed_frames{},clipped_samples{}; // offline QA only
+    uint64_t zone_searches{},zone_distance_tests{}; // actual closest-cluster work
     float mixed_peak{},frame_rms{},preclip_peak{};
     float environment_gain[2]{}; // aggregate recorded day/night layer gain
     float recorded_rain_gain{},recorded_wind_gain{},recorded_water_gain{};

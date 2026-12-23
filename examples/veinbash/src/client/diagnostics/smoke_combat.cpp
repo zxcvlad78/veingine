@@ -8,7 +8,7 @@
 
 namespace veingine::examples::veinbash::client {
 bool smoke_combat(Client &c,uint64_t step_ns){
-    const auto owner=c.match->players[c.config->local_player].entity,unit=c.selection.count?c.selection.entries[0]:c.diagnostics.first_actor;
+    const auto owner=c.match->players[c.local_player].entity,unit=c.selection.count?c.selection.entries[0]:c.diagnostics.first_actor;
     ActorView a_data{};const auto *a=actor(c,unit,&a_data);const auto *start=local(c,unit);if(!a||!start)return false;
     const auto &def=*c.content->actors[a->definition];
     ecs::EcsEntity target{};double nearest=INFINITY;
@@ -22,7 +22,7 @@ bool smoke_combat(Client &c,uint64_t step_ns){
     // cell within sight of a hostile group, not a teleport or visibility grant.
     const auto where=enemy->translation;
     uint32_t current{};if(!map_world_to_cell(c.match->world.map,start->translation.x,start->translation.z,&current))return false;
-    auto *flow=flow_create(map_cell_count(c.match->world.map),size_t(c.config->flow_budget_mib)*1024*1024);
+    auto *flow=flow_create(map_cell_count(c.match->world.map),c.match_config->actors.max_flow_bytes);
     if(!flow)return false;
     const float radius=actor_collision_radius(c.match->world,unit);
     if(!flow_build(flow,c.match->world.map,current,radius)){flow_destroy(flow);return false;}

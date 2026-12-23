@@ -1,5 +1,6 @@
 #include "client/app/world_runtime.hpp"
 #include "client/app/util.hpp"
+#include "client/assets/lod.hpp"
 #include "client/render/view.hpp"
 #include "client/input/select_input.hpp"
 #include "simulation/actors/actors.hpp"
@@ -24,16 +25,29 @@ bool attach_lod(Client &c,ecs::EcsEntity e,assets::AssetHandle mesh){
     const r3::MeshLod lod{set};
     return ecs::ecs_add(c.match->world.ecs,e,c.lod_id,&lod)==ecs::ECS_OK;
 }
+static r3::MeshRenderer draw_for_faction(const Client &c,assets::AssetHandle mesh,assets::AssetHandle material,uint32_t faction){
+    r3::MeshRenderer draw{};
+    draw.mesh=mesh;draw.material=material;
+    if(faction<c.match_config->player_count)memcpy(draw.team_color,c.config->player_colors[faction].tint,3*sizeof(float));
+    return draw;
+}
 bool attach(Client &c, ecs::EcsEntity entity, assets::AssetHandle mesh, assets::AssetHandle material, uint32_t faction) {
     const scene::Visibility shown{true};
     if(!mesh.generation)return !material.generation&&ecs::ecs_add(c.match->world.ecs,entity,c.match->world.scene.visibility,&shown)==ecs::ECS_OK;
-    r3::MeshRenderer draw{};
-    draw.mesh = mesh;
-    draw.material = material;
-    if (faction < c.config->player_count)
-        memcpy(draw.team_color, c.config->players[faction].tint, 3 * sizeof(float));
-    return ecs::ecs_add(c.match->world.ecs, entity, c.render_ids.mesh, &draw) == ecs::ECS_OK &&
+    const auto draw=draw_for_faction(c,mesh,material,faction);
+    return ecs::ecs_add(c.match->world.ecs,entity,c.render_ids.mesh,&draw)==ecs::ECS_OK &&
         ecs::ecs_add(c.match->world.ecs,entity,c.match->world.scene.visibility,&shown)==ecs::ECS_OK&&attach_lod(c,entity,mesh);
+}
+static bool attach_actor(Client &c,ecs::EcsEntity entity,uint32_t definition,uint32_t faction){
+    if(definition>=c.assets.actor_count)return false;
+    const auto mesh=c.assets.actors[definition],material=c.assets.actor_materials[definition];
+    if(!c.assets.skins[definition].rig.generation)return attach(c,entity,mesh,material,faction);
+    const scene::Visibility shown{true};
+    if(!mesh.generation||ecs::ecs_add(c.match->world.ecs,entity,c.match->world.scene.visibility,&shown)!=ecs::ECS_OK)return false;
+    const auto draw=draw_for_faction(c,mesh,material,faction);
+    if(actor_visual_attach(c.match->world,c.render_ids,c.actor_visual_ids,c.assets,logistics_inventory(c.match->logistics),entity,draw))return true;
+    ecs::ecs_remove(c.match->world.ecs,entity,c.match->world.scene.visibility);
+    return false;
 }
 bool renderable_transform(Client &c,assets::AssetHandle mesh,assets::AssetHandle material,const scene::Transform &t){
     ecs::EcsEntity e{};
@@ -50,7 +64,7 @@ bool renderable(Client &c,assets::AssetHandle mesh,assets::AssetHandle material,
     return renderable_transform(c,mesh,material,t);
 }
 PlacementStatus placement_preview(Client &c,uint32_t definition,float x,float z,bool initial){
-    return match_check_placement(*c.match,c.match->players[c.config->local_player].entity,definition,x,z,initial);
+    return match_check_placement(*c.match,c.match->players[c.local_player].entity,definition,x,z,initial);
 }
 PlacementChoice snap_placement(Client &c,uint32_t definition,float x,float z,bool initial){
     if(!c.snap_enabled)return {x,z,placement_preview(c,definition,x,z,initial)};
@@ -98,7 +112,7 @@ bool place(Client &c, unsigned side, float x, float z) {
         c.failed = true;
         return false; // Authoritative placement succeeded: stop rather than lie about visual state.
     }
-    if (side == c.config->local_player) {
+    if (side == c.local_player) {
         status(c, "Settlement founded. Select your people and issue movement orders.");
     }
     return true;
@@ -130,40 +144,24 @@ bool create_world(Client &c) {
     c.environment_config=static_cast<const EnvironmentConfig *>(assets::asset_get(c.assets.server,c.assets.environment,c.assets.environment_type));
     const auto *raw=client_economy(c.assets);
     char error[512]{};
-    if(!c.content||!c.config||!c.environment_config||!raw)return false;
+    c.match_config=client_match_config(c.assets);
+    if(!c.content||!c.config||!c.match_config||!c.environment_config||!raw||
+       !client_view_bind(*c.config,*c.match_config,&c.local_player))return false;
+    const auto &cfg=*c.match_config;
+    if(!client_pacing_valid(*c.config,cfg)){fprintf(stderr,"Client frame pacing exceeds match fixed-tick catch-up budget\n");return false;}
     uint32_t other_objects=0;
     for(uint32_t i=0;i<c.content->object_count;++i)if(!c.content->objects[i].resource)++other_objects;
-    const uint64_t capacity=uint64_t(actor_visual_capacity(c.assets))*c.config->actor_limit+2*uint64_t(c.config->player_count)+
-        c.assets.deposit_count+c.assets.scenery_count+other_objects+c.assets.bridge_count+uint64_t(c.assets.water_mesh.generation!=0)+c.config->construction_limit+5+client_audio_entity_capacity(c.audio);
-    if(capacity>UINT32_MAX)return false;
-    auto *players=static_cast<MatchPlayerDef *>(calloc(c.config->player_count,sizeof(MatchPlayerDef)));
-    auto *spawns=static_cast<MatchSpawnDef *>(calloc(c.config->spawn_count,sizeof(MatchSpawnDef)));
-    bool ok=players&&(!c.config->spawn_count||spawns);
-    for(uint32_t i=0;ok&&i<c.config->player_count;++i){
-        const auto &p=c.config->players[i];players[i]={p.id,p.start,p.place_at_start};
-    }
-    for(uint32_t i=0;ok&&i<c.config->spawn_count;++i){
-        const auto &s=c.config->spawns[i];uint64_t appearance=UINT64_MAX;uint32_t index{};
-        ok=content_find_actor(*c.content,s.definition,&index);
-        if(ok&&s.appearance_count){
-            const auto *visual=client_visuals(c.assets);
-            const auto *rig=visual?visual_find_actor_rig(*visual,prefab_mesh(*c.content->actors[index])):nullptr;
-            ok=rig&&visual_appearance_code(*rig,s,&appearance);
-        }
-        spawns[i]={s.definition,s.owner,s.x,s.z,s.body_scale,s.appearance_seed,appearance};
-    }
-    const size_t mib=1024*1024;
-    const MatchConfig cfg{{{uint32_t(capacity),64,96},size_t(c.config->terrain_budget_mib)*mib},
-        {c.config->actor_limit,c.config->route_count,size_t(c.config->flow_budget_mib)*mib,c.config->estimated_move_cost,c.config->detour_near_metres,c.config->detour_max_metres},
-        {c.config->inventory_stacks,c.config->inventory_terms,size_t(c.config->inventory_budget_mib)*mib},
-        {c.config->workers,size_t(c.config->workers+1)*4,c.config->job_grain,c.config->job_min_items,c.config->job_min_cost},
-        size_t(c.config->economy_budget_mib)*mib,size_t(c.config->fog_budget_mib)*mib,size_t(c.config->order_queue_budget_mib)*mib,
-        c.config->construction_limit,c.config->order_queue_capacity,1000000000ULL/c.config->tick_hz,
-        players,c.config->player_count,spawns,c.config->spawn_count};
-    const uint64_t observation_bytes=uint64_t(c.config->actor_limit)*sizeof(MatchActorFrame)+capacity*sizeof(uint32_t);
+    const auto actor_capacity=actor_visual_world_capacity(c.assets);
+    if(!actor_capacity)return false;
+    const uint64_t required=uint64_t(actor_capacity)*cfg.actors.max_actors+2*uint64_t(cfg.player_count)+
+        c.assets.deposit_count+c.assets.scenery_count+other_objects+c.assets.bridge_count+uint64_t(c.assets.water_mesh.generation!=0)+cfg.construction_limit+5+client_audio_entity_capacity(c.audio);
+    // Transitional shared ECS presentation is admitted only within the
+    // authoritative configured budget; it cannot change the match settings.
+    const auto capacity=cfg.world.ecs.max_entities;
+    if(required>capacity){fprintf(stderr,"Presentation exceeds configured match ECS capacity\n");return false;}
+    const uint64_t observation_bytes=uint64_t(cfg.actors.max_actors)*sizeof(MatchActorFrame)+uint64_t(capacity)*sizeof(uint32_t);
     status(c,"Create authoritative match");
-    if(ok)c.match=match_create(c.content,raw,c.environment_config,cfg,{observation_bytes<=SIZE_MAX?size_t(observation_bytes):0},error,sizeof(error));
-    free(players);free(spawns);
+    c.match=match_create(c.content,raw,c.environment_config,cfg,{observation_bytes<=SIZE_MAX?size_t(observation_bytes):0},error,sizeof(error));
     if(!c.match){fprintf(stderr,"Match configuration: %s\n",error);return false;}
     if(c.assets.deposit_count!=c.match->economy.deposit_count)return false;
     status(c,"Register presentation components and hierarchy");
@@ -174,8 +172,8 @@ bool create_world(Client &c) {
     c.deposit_bounds_valid=static_cast<uint8_t *>(calloc(c.match->economy.deposit_count,1));
     c.deposit_seen=static_cast<uint8_t *>(calloc(c.match->economy.deposit_count,1));
     if(c.match->economy.deposit_count&&(!c.deposit_bounds||!c.deposit_bounds_valid||!c.deposit_seen))return false;
-    c.pending_sites=static_cast<ecs::EcsEntity *>(calloc(c.config->construction_limit,sizeof(ecs::EcsEntity)));
-    if(c.config->construction_limit&&!c.pending_sites)return false;
+    c.pending_sites=static_cast<ecs::EcsEntity *>(calloc(c.match_config->construction_limit,sizeof(ecs::EcsEntity)));
+    if(c.match_config->construction_limit&&!c.pending_sites)return false;
     for(uint32_t i=0;i<c.match->economy.building_count;++i)
         if(c.match->economy.buildings[i].construction_ns&&c.assets.buildings[i].generation&&!c.assets.site_meshes[i].generation)return false;
     for(uint32_t i=0;i<c.match->economy.deposit_count;++i)
@@ -188,9 +186,9 @@ bool create_world(Client &c) {
             if(!attach(c,player->headquarters,c.assets.buildings[def],c.assets.building_materials[def],i))return false;
         }
     }
-    if(!selection_create(&c.selection,c.config->actor_limit,c.match->world.max_entities,c.config->group_count))return false;
-    c.new_actors=static_cast<ecs::EcsEntity *>(calloc(c.config->actor_limit,sizeof(ecs::EcsEntity)));
-    c.command_members=static_cast<ecs::EcsEntity *>(calloc(c.config->actor_limit,sizeof(ecs::EcsEntity)));
+    if(!selection_create(&c.selection,c.match_config->actors.max_actors,c.match->world.max_entities,c.config->group_count))return false;
+    c.new_actors=static_cast<ecs::EcsEntity *>(calloc(c.match_config->actors.max_actors,sizeof(ecs::EcsEntity)));
+    c.command_members=static_cast<ecs::EcsEntity *>(calloc(c.match_config->actors.max_actors,sizeof(ecs::EcsEntity)));
     c.gather_tools=static_cast<uint8_t *>(calloc(c.content->resource_count,1));
     if(!c.new_actors||!c.command_members||(c.content->resource_count&&!c.gather_tools))return false;
     for(uint32_t i=0;i<c.match->economy.deposit_count;++i){
@@ -201,10 +199,9 @@ bool create_world(Client &c) {
     for(uint32_t i=0;i<c.match->initial_count;++i){
         const auto entity=c.match->initial_entities[i];ActorView actor{};
         if(!world_actor_view(c.match->world,entity,&actor))return false;
-        const auto faction=c.config->spawns[i].owner,definition=actor.definition;
-        if(!attach(c,entity,c.assets.actors[definition],c.assets.actor_materials[definition],faction)||
-           !actor_visual_attach(c.match->world,c.render_ids,c.actor_visual_ids,c.assets,logistics_inventory(c.match->logistics),entity))return false;
-        if(faction==c.config->local_player&&!c.diagnostics.first_actor.generation)c.diagnostics.first_actor=entity;
+        const auto faction=c.match_config->spawns[i].player,definition=actor.definition;
+        if(!attach_actor(c,entity,definition,faction))return false;
+        if(faction==c.local_player&&!c.diagnostics.first_actor.generation)c.diagnostics.first_actor=entity;
     }
     c.rendered_actors=c.match->initial_count;
     status(c, "Attach generated terrain mesh");
@@ -242,8 +239,8 @@ bool create_world(Client &c) {
         ecs::ecs_spawn(c.match->world.ecs, {&c.render_ids.light, 1}, &c.light) != ecs::ECS_OK)
         return false;
     if(!apply_environment(c))return false;
-    c.cx = c.match->players[c.config->local_player].start->x;
-    c.cz = c.match->players[c.config->local_player].start->z;
+    c.cx = c.match->players[c.local_player].start->x;
+    c.cz = c.match->players[c.local_player].start->z;
     c.height = c.config->camera_height;
     status(c, "Found HQ first. Choose green ground.");
     return true;
@@ -251,12 +248,12 @@ bool create_world(Client &c) {
 bool refresh_recruits(Client &c){
     const uint32_t live=actors_stats(c.match->actors).actors;
     if(live==c.rendered_actors)return true;
-    if(live<c.rendered_actors||live>c.config->actor_limit)return false;
+    if(live<c.rendered_actors||live>c.match_config->actors.max_actors)return false;
     ecs::EcsQuery query{};ecs::EcsBatch batch{};
     if(ecs::ecs_query_begin(c.match->world.ecs,{&c.match->world.motion,1},{&c.match->world.scene.visibility,1},&query)!=ecs::ECS_OK)return false;
     uint32_t count=0;ecs::EcsStatus result{};
     while((result=ecs::ecs_query_next(&query,&batch))==ecs::ECS_OK){
-        if(batch.count>c.config->actor_limit-count)return false;
+        if(batch.count>c.match_config->actors.max_actors-count)return false;
         memcpy(c.new_actors+count,batch.entities,size_t(batch.count)*sizeof(ecs::EcsEntity));count+=batch.count;
     }
     if(result!=ecs::ECS_END||count!=live-c.rendered_actors)return false;
@@ -265,10 +262,9 @@ bool refresh_recruits(Client &c){
         const auto e=c.new_actors[i];ActorView a_data{};const auto *a=actor(c,e,&a_data);
         if(!a||a->definition>=c.assets.actor_count||a->owner.index>=c.match->world.max_entities)return false;
         const uint32_t encoded=c.match->owner_index[a->owner.index];
-        if(!encoded||encoded>c.config->player_count||(a->owner != c.match->players[encoded-1].entity))return false;
+        if(!encoded||encoded>c.match_config->player_count||(a->owner != c.match->players[encoded-1].entity))return false;
         const uint32_t definition=a->definition;
-        if(!attach(c,e,c.assets.actors[definition],c.assets.actor_materials[definition],encoded-1)||
-           !actor_visual_attach(c.match->world,c.render_ids,c.actor_visual_ids,c.assets,logistics_inventory(c.match->logistics),e))return false;
+        if(!attach_actor(c,e,definition,encoded-1))return false;
     }
     c.rendered_actors=live;
     status(c,"Training completed. New workers need real equipment.");
@@ -276,7 +272,7 @@ bool refresh_recruits(Client &c){
 }
 bool place_site(Client &c,uint32_t definition,float x,float z){
     if(!construction_remaining(c.match->construction)||definition>=c.assets.building_count||!surveyed(c,x,z))return false;
-    ecs::EcsEntity site{};const uint32_t side=c.config->local_player;
+    ecs::EcsEntity site{};const uint32_t side=c.local_player;
     const auto s=match_place_site(c.match,c.match->players[side].entity,definition,x,z,&site);
     if(s!=CONSTRUCTION_OK){snprintf(c.status,sizeof(c.status),"Construction placement rejected (%u).",unsigned(s));return false;}
     if(!attach(c,site,c.assets.site_meshes[definition],c.assets.site_materials[definition],side)){
@@ -290,14 +286,8 @@ bool refresh_sites(Client &c){
         const auto e=c.pending_sites[i];BuildingView b_data{};const auto *b=owned_building(c,e,&b_data);
         if(!b)return false;
         if(!b->finished){++i;continue;}
-        auto *draw=static_cast<r3::MeshRenderer *>(ecs::ecs_get(c.match->world.ecs,e,c.render_ids.mesh));
         const auto mesh=c.assets.buildings[b->definition],material=c.assets.building_materials[b->definition];
-        if(mesh.generation){if(!draw)return false;draw->mesh=mesh;draw->material=material;}
-        else if(draw){
-            // A nonvisual final prefab need not keep its temporary scaffold.
-            if(ecs::ecs_has(c.match->world.ecs,e,c.lod_id)&&ecs::ecs_remove(c.match->world.ecs,e,c.lod_id)!=ecs::ECS_OK)return false;
-            if(ecs::ecs_remove(c.match->world.ecs,e,c.render_ids.mesh)!=ecs::ECS_OK)return false;
-        }
+        if(!client_replace_lod_mesh(c.assets,c.match->world.ecs,e,c.render_ids.mesh,c.lod_id,mesh,material))return false;
         c.pending_sites[i]=c.pending_sites[--c.pending_count];
         status(c,"Construction completed. Select the facility and start a recipe.");
     }

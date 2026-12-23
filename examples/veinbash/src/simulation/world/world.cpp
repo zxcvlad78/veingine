@@ -211,7 +211,7 @@ PlacementStatus check_placement(const World *world,ecs::EcsEntity owner,uint32_t
         definition=player->starting_building;
     }else{
         BuildingView hq_data{};const auto *hq=world_building_view(*world,player->headquarters,&hq_data);
-        if(!hq||(hq->owner != owner)||!hq->finished||world_health(*world,player->headquarters)<=0||definition==player->starting_building||
+        if(!hq||(hq->owner != owner)||!hq->finished||!world_alive(*world,player->headquarters)||definition==player->starting_building||
            definition>=world->content->building_count)return PLACEMENT_INVALID;
     }
     const auto &def = *world->content->buildings[definition];

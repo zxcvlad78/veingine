@@ -8,12 +8,26 @@
 #include "veingine/ui/font.hpp"
 #include "veingine/ui_gl/renderer.hpp"
 #include "viewport.hpp"
+#include <sys/stat.h>
 namespace veingine::editor {
 constexpr uint32_t default_object_limit = 128, default_history_limit = 128, theme_limit = 32;
 constexpr size_t entry_capacity = 512;
 struct ThemeEntry {
     Theme theme;
     char filename[256];
+};
+struct PendingAssetChoice {
+    assets::AssetHandle lease{};
+    uint64_t generation{}, revision{};
+    veingine::level::ObjectId selected{};
+    Field focus{};
+    char path[entry_capacity]{}, entry[entry_capacity]{};
+    bool accepted{};
+};
+struct SaveConfirmation {
+    char path[entry_capacity]{};
+    uint64_t generation{},revision{};
+    struct stat target{};
 };
 struct App {
     platform::Window window{};
@@ -29,13 +43,16 @@ struct App {
     Viewport *viewport{};
     ViewportRuntime runtimes[2]{}; // current and staging document companions
     uint32_t runtime_index{};
+    PendingAssetChoice asset_choice{};
     EditorUi *ui{};
     ThemeEntry themes[theme_limit]{};
     const char *theme_names[theme_limit]{};
     uint32_t theme_count{}, theme_index{}, max_objects{}, history{};
     veingine::level::ObjectId selected{};
     Field focus{};
-    char entry[entry_capacity]{}, original_entry[entry_capacity]{}, path[entry_capacity]{}, status[256]{};
+    char entry[entry_capacity]{}, original_entry[entry_capacity]{}, document_path[entry_capacity]{},
+        draft_path[entry_capacity]{}, status[256]{};
+    SaveConfirmation save_confirmation{};
     size_t cursor{};
     bool all_selected{}, running{true}, dirty_close{}, has_layout{}, theme_menu{}, asset_menu{};
     uint32_t previous_failed{};
@@ -60,6 +77,8 @@ void begin_field(App &, Field);
 void insert_text(App &, const char *);
 bool apply_field(App &);
 bool inside(ui::UiRect, float x, float y);
+void cancel_asset_choice(App &);
+void poll_asset_choice(App &);
 void act(App &, Action, const ui::UiInput &, graphics::RenderError &);
 void key(App &, const SDL_KeyboardEvent &, graphics::RenderError &);
 bool snapshot(int w, int h, const char *path, graphics::RenderError &);

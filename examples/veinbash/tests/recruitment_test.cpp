@@ -22,8 +22,8 @@ return {version=3,prefabs={{id='wood',components={identity={name='Wood'},item_ma
 {id='metal',components={identity={name='Metal'},item_mass={unit_mass=3}}},
 {id='axe',components={identity={name='Axe'},item_mass={unit_mass=3}}},
 {id='pick',components={identity={name='Pick'},item_mass={unit_mass=9}}},
-{id='worker',components={identity={name='Worker'},mesh={key='worker.mesh'},health={hp=100},motion={speed=2,radius=.35}}},
-{id='hall',components={identity={name='Hall'},mesh={key='hall.mesh'},health={hp=100},footprint={width=2,depth=2}}},
+{id='worker',components={identity={name='Worker'},mesh={key='worker.mesh'},health={hp=100},motion={speed=2,radius=.35},appearance={race='human',scale_min=.9,scale_max=1.1}}},
+{id='hall',components={identity={name='Hall'},mesh={key='hall.mesh'},footprint={width=2,depth=2}}},
 {id='mill',components={identity={name='Mill'},mesh={key='mill.mesh'},health={hp=100},footprint={width=2,depth=2}}}},
  map={columns=12,rows=12,cell_size=2,costs=costs,starts={{id='start',building='hall',x=-7,z=-1}}}}
 )LUA";
@@ -188,28 +188,50 @@ int main(){
           task(recruit,hq).status==v::RECRUITMENT_LIMIT&&qty(stock,hq,wood)==capacity_wood&&
           qty(stock,hq,board)==capacity_board&&v::actors_stats(actors).actors==2&&v::inventory_integrity(stock),"actor limit costs nothing; inventory intact");
     v::recruitment_destroy(recruit);v::logistics_destroy(log);v::actors_destroy(actors);v::world_destroy(&w);
-    // Force final multi-input conversion failure with a one-term scratch
-    // budget. The transient spawned ECS entity must disappear and its empty
-    // stock detach; no materials or actor capacity leak.
-    check(v::world_create(&w,&c,{{32,32,32},1<<20}),"rollback world");
-    actors=v::actors_create(&w,{1,2,1<<20,64});log=v::logistics_create(&w,actors,&defs,{8,1,1<<20});
-    recruit=v::recruitment_create(&w,actors,log,&defs);stock=v::logistics_inventory(log);
-    check(actors&&log&&recruit&&v::world_add_player(&w,hall,&owner)==e::ECS_OK&&
-          v::world_place_headquarters(&w,owner,-7,-1,&hq)==v::PLACEMENT_OK&&
-          v::logistics_register_building(log,hq)==v::INVENTORY_OK&&
-          v::inventory_seed(stock,owner,hq,{wood,2})==v::INVENTORY_OK&&v::inventory_seed(stock,owner,hq,{board,1})==v::INVENTORY_OK,
-          "rollback initial stock");
-    v::RecruitmentTask unstarted{};
-    check(!v::logistics_bootstrap_finished(log)&&v::recruitment_start(recruit,owner,hq,0)==v::RECRUITMENT_INVALID&&
-          !v::recruitment_task(recruit,hq,&unstarted)&&qty(stock,hq,wood)==2&&qty(stock,hq,board)==1,
-          "sufficient bootstrap materials cannot authorize runtime training before seal");
-    v::logistics_finish_bootstrap(log);
-    check(v::logistics_bootstrap_finished(log)&&v::recruitment_start(recruit,owner,hq,0)==v::RECRUITMENT_OK&&v::recruitment_tick(recruit,1000000000)&&
-          task(recruit,hq).status==v::RECRUITMENT_INVALID&&v::actors_stats(actors).actors==0&&
-          qty(stock,hq,wood)==2&&qty(stock,hq,board)==1&&v::inventory_integrity(stock),"commit failure rolls back actor and stock");
-    const v::ActorSpawn probe{owner,worker,-5,-1};e::EcsEntity probe_actor{};
-    check(v::actors_spawn(actors,&probe,1,&probe_actor)==v::ACTORS_OK,"rollback releases actor slot and physical access");
-    v::recruitment_destroy(recruit);v::logistics_destroy(log);v::actors_destroy(actors);v::world_destroy(&w);
+    // Two control-equivalent worlds: a two-term payment fails after the
+    // private spawn because the ledger has one conversion scratch term. The
+    // next successful one-term hire must receive exactly the same individual
+    // seed/body/appearance as a run without the failed attempt.
+    const v::EconomyRecruitment variants[]{defs.recruitments[0],
+        {hall,worker,defs.recruitments[0].duration_ns,defs.recruitments[0].inputs,1}};
+    auto constrained=defs;constrained.recruitments=variants;constrained.recruitment_count=2;
+    const v::AppearanceOption choices[]{{"bald"},{"braid"},{"cropped"}};
+    const v::AppearanceGroup groups[]{{"hair",choices,3}};
+    const v::AppearanceLayout layouts[]{{"human",groups,1,3}};
+    v::ActorView outcomes[2]{};float radii[2]{};
+    for(uint32_t attempt=0;attempt<2;++attempt){
+        check(v::world_create(&w,&c,{{32,32,32},1<<20}),"rollback world");
+        v::ActorRuntimeConfig actor_cfg{1,2,1<<20,64};
+        actor_cfg.appearances=layouts;actor_cfg.appearance_count=1;
+        actors=v::actors_create(&w,actor_cfg);log=v::logistics_create(&w,actors,&constrained,{8,1,1<<20});
+        recruit=v::recruitment_create(&w,actors,log,&constrained);stock=v::logistics_inventory(log);
+        check(actors&&log&&recruit&&v::world_add_player(&w,hall,&owner)==e::ECS_OK&&
+              v::world_place_headquarters(&w,owner,-7,-1,&hq)==v::PLACEMENT_OK&&
+              v::logistics_register_building(log,hq)==v::INVENTORY_OK&&
+              v::inventory_seed(stock,owner,hq,{wood,2})==v::INVENTORY_OK&&v::inventory_seed(stock,owner,hq,{board,1})==v::INVENTORY_OK,
+              "rollback initial stock");
+        v::RecruitmentTask unstarted{};
+        check(!v::logistics_bootstrap_finished(log)&&v::recruitment_start(recruit,owner,hq,0)==v::RECRUITMENT_INVALID&&
+              !v::recruitment_task(recruit,hq,&unstarted)&&qty(stock,hq,wood)==2&&qty(stock,hq,board)==1,
+              "sufficient bootstrap materials cannot authorize runtime training before seal");
+        v::logistics_finish_bootstrap(log);
+        if(attempt){
+            const auto entities=e::ecs_stats(w.ecs).entities;
+            check(v::logistics_bootstrap_finished(log)&&v::recruitment_start(recruit,owner,hq,0)==v::RECRUITMENT_OK&&v::recruitment_tick(recruit,1000000000)&&
+                  task(recruit,hq).status==v::RECRUITMENT_INVALID&&!task(recruit,hq).spawned.generation&&v::actors_stats(actors).actors==0&&
+                  e::ecs_stats(w.ecs).entities==entities&&qty(stock,hq,wood)==2&&qty(stock,hq,board)==1&&v::inventory_integrity(stock),
+                  "commit failure rolls back actor and stock");
+        }
+        check(v::recruitment_start(recruit,owner,hq,1)==v::RECRUITMENT_OK&&v::recruitment_tick(recruit,1000000000)&&
+              task(recruit,hq).phase==v::RECRUITMENT_COMPLETE,"actual next one-term hire succeeds after rollback");
+        const auto newborn=task(recruit,hq).spawned;
+        check(v::world_actor_view(w,newborn,&outcomes[attempt])!=nullptr&&v::inventory_integrity(stock),"next actual actor and stock");
+        radii[attempt]=v::actor_collision_radius(w,newborn);
+        v::recruitment_destroy(recruit);v::logistics_destroy(log);v::actors_destroy(actors);v::world_destroy(&w);
+    }
+    check(outcomes[0].appearance_seed==outcomes[1].appearance_seed&&outcomes[0].appearance_code==outcomes[1].appearance_code&&
+          outcomes[0].body_scale==outcomes[1].body_scale&&radii[0]==radii[1]&&radii[0]>0,
+          "failed recruitment does not advance individual appearance or physical radius");
     v::economy_definitions_destroy(&defs);check(a::asset_release(server,handle)==a::ASSET_OK,"release");
     a::asset_server_destroy(server);v::content_destroy(&c);
     puts("Recruitment/training, atomic equipment and physical work PASS");

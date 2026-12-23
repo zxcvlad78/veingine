@@ -1,4 +1,5 @@
 #include "content/client_config.hpp"
+#include "content/match_config.hpp"
 #include "content/lua_read.hpp"
 #include <float.h>
 #include "veingine/script/native.hpp"
@@ -100,48 +101,33 @@ int parse(lua_State *l) {
     auto &p = *static_cast<Parse *>(script::script_native_context(l));
     require(l, !p.assigned && lua_istable(l, 1), "one client_config table required");
     auto &c = *p.out;
+    lua_read::keys(l,1,{"title","scenario_title","font","hud_art","cursor_art","portrait","local_player","player_colors",
+        "input","production_input","group_input","edge_pan_pixels","order_marker_seconds","placement_snap_radius","placement_grid_radius","selection_ring_padding","selection_ring_width",
+        "snap_toggle_input","placement_snap_enabled","camera_pitch","camera_fov","min_height","max_height","camera_height","camera_speed","zoom_step","drag_threshold","pick_radius",
+        "shadow_extent","shadow_caster_margin","shadow_depth","shadow_bias","exposure","sun_intensity","ao_radius","ao_strength","ao_bias","fog_memory_darkness",
+        "rim_strength","rim_power","fog_density","fog_falloff","fog_base","group_double_click_ms","window_width","window_height","hud_height","map_side","header_height",
+        "frame_hz","background_frame_hz","max_catchup","shadow_resolution","shadow_pcf","ao_samples","terrain_texture_cells","colors","sun_rotation","sky","bounce","rim","fog"});
     string(l, 1, "title", c.title, sizeof(c.title));
     string(l, 1, "scenario_title", c.scenario_title, sizeof(c.scenario_title));
     string(l, 1, "font", c.font, sizeof(c.font));
     parse_hud_art(l,p,c.hud_art);
     parse_cursor_art(l,p,c.cursor_art);
     parse_portrait(l,c.portrait);
-    c.player_count = array(l, 1, "players", max_array_size<ClientPlayer>());
-    require(l, c.player_count > 0, "at least one player required");
-    auto *players = static_cast<ClientPlayer *>(assets::asset_allocate(
-        p.arena, size_t(c.player_count) * sizeof(ClientPlayer), alignof(ClientPlayer)));
-    require(l, players != nullptr, "player budget exceeded");
-    uint32_t local_count = 0;
-    for (uint32_t i = 0; i < c.player_count; ++i) {
-        lua_rawgeti(l, -1, int(i + 1));
-        require(l, lua_istable(l, -1), "player table");
-        int t = lua_gettop(l);
-        auto &player = players[i];
-        player = {};
-        string(l, t, "id", player.id, sizeof(player.id));
-        string(l, t, "start", player.start, sizeof(player.start));
-        rgb(l, t, "tint", player.tint);
-        lua_read::field(l, t, "controlled");
-        require(l, lua_type(l, -1) == LUA_TBOOLEAN, "player controlled flag");
-        player.controlled = lua_toboolean(l, -1);
-        lua_pop(l, 1);
-        lua_read::field(l,t,"place_at_start");
-        require(l,lua_type(l,-1)==LUA_TBOOLEAN,"player initial placement policy");
-        player.place_at_start=lua_toboolean(l,-1);
-        lua_pop(l,1);
-        if (player.controlled) ++local_count;
-        lua_pop(l, 1);
+    string(l,1,"local_player",c.local_player_id,sizeof(c.local_player_id));
+    require(l,lua_read::key_valid(c.local_player_id,strlen(c.local_player_id)),"invalid local player id");
+    c.color_count=array(l,1,"player_colors",max_array_size<ClientPlayerColor>());
+    auto *colors=static_cast<ClientPlayerColor *>(assets::asset_allocate(p.arena,size_t(c.color_count)*sizeof(ClientPlayerColor),alignof(ClientPlayerColor)));
+    require(l,c.color_count&&colors,"player color budget");
+    for(uint32_t i=0;i<c.color_count;++i){
+        lua_rawgeti(l,-1,int(i+1));const int t=lua_gettop(l);
+        lua_read::keys(l,t,{"id","tint"});
+        string(l,t,"id",colors[i].id,sizeof(colors[i].id));require(l,lua_read::key_valid(colors[i].id,strlen(colors[i].id)),"invalid player color id");
+        rgb(l,t,"tint",colors[i].tint);lua_pop(l,1);
     }
-    lua_pop(l, 1);
-    require(l, local_count == 1, "one locally controlled player required");
-    qsort(players, c.player_count, sizeof(ClientPlayer), [](const void *a, const void *b) {
-        return strcmp(static_cast<const ClientPlayer *>(a)->id, static_cast<const ClientPlayer *>(b)->id);
-    });
-    for (uint32_t i = 0; i < c.player_count; ++i) {
-        if (i) require(l, strcmp(players[i-1].id, players[i].id) != 0, "duplicate player id");
-        if (players[i].controlled) c.local_player = i;
-    }
-    c.players = players;
+    lua_pop(l,1);
+    qsort(colors,c.color_count,sizeof(*colors),[](const void *a,const void *b){return strcmp(static_cast<const ClientPlayerColor *>(a)->id,static_cast<const ClientPlayerColor *>(b)->id);});
+    for(uint32_t i=1;i<c.color_count;++i)require(l,strcmp(colors[i-1].id,colors[i].id),"duplicate player color");
+    c.player_colors=colors;
     require(l, array(l, 1, "input", INPUT_CONTROL_COUNT) == INPUT_CONTROL_COUNT, "input control keys required");
     for (unsigned i = 0; i < INPUT_CONTROL_COUNT; ++i) {
         lua_rawgeti(l, -1, int(i + 1));
@@ -164,7 +150,6 @@ int parse(lua_State *l) {
 #define N(k, lo, hi) c.k = lua_read::real(l, 1, #k, lo, hi)
     N(edge_pan_pixels,0,64);
     N(order_marker_seconds,.1f,10);
-    N(detour_near_metres,.1f,16); N(detour_max_metres,c.detour_near_metres,16);
     N(placement_snap_radius,0,20); N(placement_grid_radius,1,20); N(selection_ring_padding,0,2); N(selection_ring_width,1,8);
     string(l,1,"snap_toggle_input",c.snap_toggle_input,sizeof(c.snap_toggle_input));
     lua_read::field(l,1,"placement_snap_enabled");require(l,lua_isboolean(l,-1),"placement snap flag");c.placement_snap_enabled=lua_toboolean(l,-1);lua_pop(l,1);
@@ -185,34 +170,15 @@ int parse(lua_State *l) {
     N(rim_strength,0,1); N(rim_power,1,16); N(fog_density,0,1); N(fog_falloff,0,1); N(fog_base,-1000,1000);
 #undef N
 #define I(k, lo, hi) c.k = integer(l, 1, #k, lo, hi)
-    I(group_double_click_ms,100,1000); I(order_queue_capacity,1,128); I(order_queue_budget_mib,1,256);
+    I(group_double_click_ms,100,1000);
     I(window_width, 960, 3840);
     I(window_height, 640, 2160);
     I(hud_height, 120, 240);
     I(map_side, 64, c.hud_height - 24);
     I(header_height, 30, 80);
-    I(tick_hz, 15, 240);
-    I(frame_hz, 20, 240);
-    I(background_frame_hz, 1, c.frame_hz);
-    I(max_catchup, 1, 8);
-    I(route_count, 1, 64);
-    I(flow_budget_mib, 1, 64);
-    I(terrain_budget_mib, 1, 64);
-    I(fog_budget_mib,1,256);
-    I(workers, 0, 3);
-    I(job_grain, 1, 65536);
-    I(job_min_items, 1, 1000000);
-    I(job_min_cost, 1, 100000000);
-    I(estimated_move_cost, 1, 1000000);
-    I(inventory_stacks, 1, INT_MAX);
-    I(inventory_terms, 1, INT_MAX);
-    I(inventory_budget_mib, 1, 256);
-    I(economy_budget_mib, 1, 256);
-    I(construction_limit, 0, 4096); I(actor_limit,1,100000);
+    I(frame_hz,20,240);I(background_frame_hz,1,c.frame_hz);I(max_catchup,1,8);
     I(shadow_resolution, 128, 8192); I(shadow_pcf,0,4); I(ao_samples,0,32); I(terrain_texture_cells,1,128);
 #undef I
-    require(l, uint64_t(c.route_count) * c.flow_budget_mib <= 256,
-            "aggregate route budget exceeds client limit");
     lua_read::field(l, 1, "colors");
     require(l, lua_istable(l, -1), "colors");
     int color = lua_gettop(l);
@@ -242,55 +208,6 @@ int parse(lua_State *l) {
     lua_pop(l,1);require(l,norm>0,"zero sun quaternion");
     for(float &v:c.sun_rotation)v=float(double(v)/sqrt(norm));
     rgb(l,1,"sky",c.sky); rgb(l,1,"bounce",c.bounce); rgb(l,1,"rim",c.rim); rgb(l,1,"fog",c.fog);
-    c.spawn_count = array(l, 1, "spawns", max_array_size<ClientSpawn>());
-    require(l, c.spawn_count > 0 && c.spawn_count <= c.actor_limit, "invalid initial deployment size");
-    auto *spawns = static_cast<ClientSpawn *>(
-        assets::asset_allocate(p.arena, size_t(c.spawn_count) * sizeof(ClientSpawn), alignof(ClientSpawn)));
-    require(l, spawns != nullptr, "spawn budget exceeded");
-    uint32_t local = 0;
-    for (uint32_t i = 0; i < c.spawn_count; ++i) {
-        lua_rawgeti(l, -1, int(i + 1));
-        require(l, lua_istable(l, -1), "spawn table");
-        int t = lua_gettop(l);
-        auto &s = spawns[i];
-        s = {};
-        string(l, t, "definition", s.definition, sizeof(s.definition));
-        char owner[128]{};
-        string(l, t, "owner", owner, sizeof(owner));
-        uint32_t lo = 0, hi = c.player_count;
-        while (lo < hi) {
-            const uint32_t mid = lo + (hi - lo) / 2;
-            if (strcmp(c.players[mid].id, owner) < 0) lo = mid + 1;
-            else hi = mid;
-        }
-        require(l, lo < c.player_count && !strcmp(c.players[lo].id, owner), "unknown spawn owner");
-        s.owner = lo;
-        local += s.owner == c.local_player;
-        s.x = lua_read::real(l, t, "x", -1e6f, 1e6f);
-        s.z = lua_read::real(l, t, "z", -1e6f, 1e6f);
-        lua_read::field(l,t,"body_scale");const bool has_scale=!lua_isnil(l,-1);lua_pop(l,1);
-        if(has_scale)s.body_scale=lua_read::real(l,t,"body_scale",.000001f,FLT_MAX);
-        lua_read::field(l,t,"appearance_seed");const bool has_seed=!lua_isnil(l,-1);lua_pop(l,1);
-        if(has_seed)s.appearance_seed=integer(l,t,"appearance_seed",1,INT_MAX);
-        lua_read::field(l,t,"appearance");const bool has_appearance=!lua_isnil(l,-1);lua_pop(l,1);
-        if(has_appearance){
-            s.appearance_count=array(l,t,"appearance",max_array_size<AppearanceChoice>());
-            auto *choices=static_cast<AppearanceChoice *>(assets::asset_allocate(p.arena,size_t(s.appearance_count)*sizeof(AppearanceChoice),alignof(AppearanceChoice)));
-            require(l,!s.appearance_count||choices,"appearance choice budget");s.appearance=choices;
-            for(uint32_t j=0;j<s.appearance_count;++j){
-                lua_rawgeti(l,-1,int(j+1));require(l,lua_istable(l,-1),"appearance choice table");const int at=lua_gettop(l);
-                auto &choice=choices[j];choice={};string(l,at,"group",choice.group,sizeof(choice.group));
-                string(l,at,"choice",choice.choice,sizeof(choice.choice));lua_pop(l,1);
-            }
-            lua_pop(l,1);
-            if(s.appearance_count)qsort(choices,s.appearance_count,sizeof(AppearanceChoice),[](const void *a,const void *b){return strcmp(static_cast<const AppearanceChoice *>(a)->group,static_cast<const AppearanceChoice *>(b)->group);});
-            for(uint32_t j=1;j<s.appearance_count;++j)require(l,strcmp(choices[j-1].group,choices[j].group),"duplicate appearance group");
-        }
-        lua_pop(l, 1);
-    }
-    lua_pop(l, 1);
-    require(l, local > 0, "no local deployment");
-    c.spawns = spawns;
     p.assigned = true;
     return 0;
 }
@@ -321,4 +238,21 @@ assets::AssetError decode(const assets::AssetInput &in, assets::AssetArena *aren
 }
 } // namespace
 assets::AssetLoader client_config_loader() { return {decode, nullptr, nullptr, nullptr}; }
+bool client_pacing_valid(const ClientConfig &view,const MatchConfig &match){
+    if(!view.frame_hz||!view.background_frame_hz||view.background_frame_hz>view.frame_hz||!view.max_catchup||
+       !match.step_ns||match.step_ns>UINT64_MAX/view.max_catchup)return false;
+    constexpr uint64_t ns_per_second=1000000000;
+    const uint64_t slow_period=(ns_per_second+view.background_frame_hz-1)/view.background_frame_hz;
+    return slow_period<=match.step_ns*view.max_catchup;
+}
+bool client_view_bind(const ClientConfig &view,const MatchConfig &match,uint32_t *out){
+    if(!out||!view.player_colors||!match.players||view.color_count!=match.player_count)return false;
+    uint32_t local=UINT32_MAX;
+    for(uint32_t i=0;i<match.player_count;++i){
+        if(strcmp(view.player_colors[i].id,match.players[i].id))return false;
+        if(!strcmp(view.local_player_id,match.players[i].id))local=i;
+    }
+    if(local==UINT32_MAX)return false;
+    *out=local;return true;
+}
 } // namespace veingine::examples::veinbash

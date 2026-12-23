@@ -222,6 +222,16 @@ void radius() {
     flow_destroy(field);
     map_destroy(map);
 }
+void fractional_grid_clearance(){
+    constexpr uint32_t cols=7,rows=5;uint16_t costs[cols*rows];for(uint32_t i=0;i<cols*rows;++i)costs[i]=i%9?1:0;
+    const float size=.3f;auto *map=map_create({cols,rows,size,costs},budget);auto *field=flow_create(cols*rows,budget);
+    check(map&&field,"fractional grid");
+    const float radii[]{nextafterf(size*.5f,0),size*.5f,nextafterf(size*.5f,INFINITY),size*1.5f};
+    for(float radius:radii)for(uint32_t cell=0;cell<cols*rows;++cell){float x{},z{};check(map_cell_center(map,cell,&x,&z),"physical center");
+        const bool physical=map_bounds_clear(map,double(x)-radius,double(z)-radius,double(x)+radius,double(z)+radius);
+        check(flow_build(field,map,cell,radius)==physical,"fractional grid field and actual rounded center raster agree");}
+    flow_destroy(field);map_destroy(map);
+}
 void compare_reference() {
     // Independent Bellman-Ford reference on a small deterministic weighted
     // terrain validates all reachable starts and several different goals.
@@ -356,6 +366,7 @@ int main() {
     occupancy_transactions();occupancy_reference();
     weighted();
     radius();
+    fractional_grid_clearance();
     compare_reference();
     shared_tree_destinations();
     puts("Veinbash navigation: shared shortest paths, weighted/blocked cells, clearance, stale and overlay "

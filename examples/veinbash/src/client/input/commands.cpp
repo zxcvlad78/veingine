@@ -82,7 +82,7 @@ bool eligible_order(const ActorCommandFacts &f,OrderKind kind,uint32_t required_
 }
 bool submit_order(Client &c,OrderCommand command,bool append,uint32_t count=0,uint32_t deposit_index=UINT32_MAX){
     selection_prune(c.selection,selectable,&c);
-    const auto owner=c.match->players[c.config->local_player].entity;
+    const auto owner=c.match->players[c.local_player].entity;
     if(!c.selection.count){status(c,"Select people first.");return false;}
     const uint32_t selected=c.selection.count;
     if(!count||count>selected)count=selected;
@@ -145,7 +145,7 @@ bool issue_world_order(Client &c,float gx,float gz,ecs::EcsEntity to_storage,uin
     return submit_order(c,{ORDER_MOVE,{},{},{},gx,gz},append);
 }
 bool issue_move(Client &c,float x,float y,OrderMode mode,bool append){
-    const auto owner=c.match->players[c.config->local_player].entity;
+    const auto owner=c.match->players[c.local_player].entity;
     const bool forced_haul=mode==OrderMode::haul,forced_move=mode==OrderMode::move;
     double building_depth=INFINITY,deposit_depth=INFINITY,enemy_depth=INFINITY;
     auto target=pick_building(c,x,y,&building_depth);
@@ -189,16 +189,16 @@ bool issue_move(Client &c,float x,float y,OrderMode mode,bool append){
 }
 bool found_suggested(Client &c){
     if(!needs_headquarters(c))return false;
-    const auto *start=c.match->players[c.config->local_player].start;
+    const auto *start=c.match->players[c.local_player].start;
     pan_to(c,start->x,start->z);
     const auto preflight=placement_preview(c,start->building,start->x,start->z,true);
     if(preflight!=PLACEMENT_OK){status(c,placement_label(preflight));return false;}
-    return place(c,c.config->local_player,start->x,start->z);
+    return place(c,c.local_player,start->x,start->z);
 }
 bool player_build_available(Client &c){
     if(needs_headquarters(c)||!construction_remaining(c.match->construction))return false;
     BuildingView hq_data{};const auto *hq=owned_building(c,local_headquarters(c),&hq_data);
-    if(!hq||!(world_health(c.match->world,local_headquarters(c))>0)||!hq->finished)return false;
+    if(!hq||!world_alive(c.match->world,local_headquarters(c))||!hq->finished)return false;
     for(uint32_t i=0;i<c.match->economy.building_count;++i)if(c.match->economy.buildings[i].construction_ns)return true;
     return false;
 }
@@ -225,7 +225,7 @@ bool equipment_resource(const Client &c,uint32_t resource){
 }
 bool warehouse_resource(Client &c,uint32_t resource){
     BuildingView source_data{};const auto *source=owned_building(c,c.haul_source,&source_data);
-    return source&&world_health(c.match->world,c.haul_source)>0&&source->finished&&actual_resource(c,c.haul_source,resource);
+    return source&&world_alive(c.match->world,c.haul_source)&&source->finished&&actual_resource(c,c.haul_source,resource);
 }
 bool actual_tool(Client &c,uint32_t resource){
     if(!authored_tool(c,resource))return false;
@@ -250,7 +250,7 @@ CommandCapabilities command_capabilities(Client &c){
     if(needs_headquarters(c)){add(HUD_FOUND);add(HUD_CENTER);return result;}
     if(c.selection.count){
         BuildingView haul_source_data{};const auto *haul_source=owned_building(c,c.haul_source,&haul_source_data);
-        const bool haul=haul_source&&world_health(c.match->world,c.haul_source)>0&&actual_resource(c,c.haul_source,c.haul_resource);
+        const bool haul=haul_source&&world_alive(c.match->world,c.haul_source)&&actual_resource(c,c.haul_source,c.haul_resource);
         const bool tool=any_actual_tool(c);
         bool first_gather=true;
         for(uint32_t i=0;i<c.selection.count;++i){
@@ -407,20 +407,20 @@ bool open_choices(Client &c,HudAction action){
 }
 bool invoke_action(Client &c,HudAction action){
     if(!action_enabled(c,action)){status(c,action_help(action));return false;}
-    c.command_mode=HUD_ACTION_COUNT;c.choice_mode=HUD_ACTION_COUNT;const auto owner=c.match->players[c.config->local_player].entity;
+    c.command_mode=HUD_ACTION_COUNT;c.choice_mode=HUD_ACTION_COUNT;const auto owner=c.match->players[c.local_player].entity;
     switch(action){
     case HUD_MOVE:case HUD_HAUL:case HUD_ATTACK:case HUD_GATHER:case HUD_CONSTRUCT:c.command_mode=action;status(c,action_help(action));return true;
     case HUD_STOP:
         return submit_order(c,{ORDER_STOP},false);
     case HUD_BUILD:cycle_build(c);return true;
     case HUD_RECIPE:c.recruitment_choice=UINT32_MAX;cycle_recipe(c);return true;
-    case HUD_START_RECIPE:{const auto r=logistics_recipe_start(c.match->logistics,owner,c.selected_building,c.recipe_choice);
+    case HUD_START_RECIPE:{const auto r=match_recipe_start(c.match,owner,c.selected_building,c.recipe_choice);
         snprintf(c.status,sizeof(c.status),"Recipe: %s (%u).",r==LOGISTICS_OK?"started":"rejected",unsigned(r));return r==LOGISTICS_OK;}
     case HUD_CARGO:cycle_resource(c);return true;
     case HUD_TRAIN:cycle_recruitment(c);return true;
-    case HUD_START_TRAIN:{const auto r=recruitment_start(c.match->recruitment,owner,c.selected_building,c.recruitment_choice);
+    case HUD_START_TRAIN:{const auto r=match_recruitment_start(c.match,owner,c.selected_building,c.recruitment_choice);
         snprintf(c.status,sizeof(c.status),"Training: %s (%u).",r==RECRUITMENT_OK?"started/retried":"rejected",unsigned(r));return r==RECRUITMENT_OK;}
-    case HUD_CANCEL_TRAIN:{const auto r=recruitment_cancel(c.match->recruitment,owner,c.selected_building);
+    case HUD_CANCEL_TRAIN:{const auto r=match_recruitment_cancel(c.match,owner,c.selected_building);
         snprintf(c.status,sizeof(c.status),"Cancel training: %s (%u).",r==RECRUITMENT_OK?"cancelled":"rejected",unsigned(r));return r==RECRUITMENT_OK;}
     case HUD_TOOL:{
         const uint32_t count=c.match->economy.tool_count;uint32_t start=count-1;
@@ -435,10 +435,10 @@ bool invoke_action(Client &c,HudAction action){
             const auto e=c.selection.entries[i];const auto f=actor_command_facts(c,e);uint32_t slot{};
             if(!f.owned||!f.carry||!eligible_equipment(c,e,c.equipment_choice,&slot))continue;
             if(slot==UINT32_MAX){
-                const auto result=logistics_equip_from_storage(c.match->logistics,owner,e,c.haul_source,c.equipment_choice);
+                const auto result=match_equip_tool(c.match,owner,e,c.haul_source,c.equipment_choice);
                 equipped+=result==LOGISTICS_OK;last_code=unsigned(result);kind="tool";
             }else{
-                const auto result=logistics_equip_slot_from_storage(c.match->logistics,owner,e,c.haul_source,slot,c.equipment_choice);
+                const auto result=match_equip_slot(c.match,owner,e,c.haul_source,slot,c.equipment_choice);
                 equipped+=result==INVENTORY_OK;last_code=unsigned(result);kind="equipment";
             }
         }
@@ -446,11 +446,11 @@ bool invoke_action(Client &c,HudAction action){
     }
     case HUD_RETRY:{
         uint32_t resumed=0;for(uint32_t i=0;i<c.selection.count;++i)if(actor_command_facts(c,c.selection.entries[i]).retry)
-            resumed+=logistics_retry(c.match->logistics,owner,c.selection.entries[i])==LOGISTICS_OK;
+            resumed+=match_retry_logistics(c.match,owner,c.selection.entries[i])==LOGISTICS_OK;
         snprintf(c.status,sizeof(c.status),"Resumed %u/%u orders; carried cargo preserved.",resumed,c.selection.count);return resumed!=0;
     }
     case HUD_FOUND:return found_suggested(c);
-    case HUD_CENTER:pan_to(c,c.match->players[c.config->local_player].start->x,c.match->players[c.config->local_player].start->z);return true;
+    case HUD_CENTER:pan_to(c,c.match->players[c.local_player].start->x,c.match->players[c.local_player].start->z);return true;
     case HUD_FOCUS:focus_selection(c);return true;
     default:return false;
     }

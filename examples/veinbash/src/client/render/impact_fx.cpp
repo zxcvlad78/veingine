@@ -176,7 +176,7 @@ bool client_impact_fx_tick(ClientImpactFx *fx,uint64_t dt,ImpactVisible visible,
         const auto *positions=static_cast<const scene::Transform *>(ecs::ecs_batch_column(&b,w.scene.local,&ts));
         if(!positions||ts!=sizeof(scene::Transform))return false;
         for(uint32_t i=0;i<b.count;++i){
-            if(world_health(w,b.entities[i])<=0)continue;
+            if(!world_alive(w,b.entities[i]))continue;
             LogisticsTask task{};
             if(!match_observed_logistics(match,fx->logistics,b.entities[i],&task)||task.commit.kind!=LOGISTICS_COMMIT_EXTRACT||
                task.commit.tick!=tick||!task.commit.amount||task.resource>=w.content->resource_count)continue;

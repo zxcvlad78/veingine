@@ -40,9 +40,43 @@ size_t flow_allocated_bytes(const FlowField *field) {
     return field ? sizeof(FlowField) + size_t(field->capacity) * stride : 0;
 }
 namespace {
+// Non-power-of-two grids can round binary32 actual cell centres off their
+// mathematical centres. Use the same axis raster as movement at those actual
+// positions. Existing scratch arrays provide O(cells) prefix windows, no heap.
+bool exact_clearance(FlowField &field,const TerrainMap &map,float radius){
+    auto spans=[&](uint32_t count){for(uint32_t i=0;i<count;++i){
+        const float center=float((double(i)+.5-double(count)*.5)*map.cell_size);
+        uint32_t first{},end{};
+        field.distance[i]=detail::axis_cells(count,map.cell_size,double(center)-radius,double(center)+radius,&first,&end)?
+            (uint64_t(first)<<32)|end:UINT64_MAX;
+    }};
+    spans(map.columns);
+    for(uint32_t z=0;z<map.rows;++z){
+        const auto base=z*map.columns;uint32_t sum=0;
+        for(uint32_t x=0;x<map.columns;++x){sum+=!detail::effective_cost(map,base+x);field.heap[x]=sum;}
+        for(uint32_t x=0;x<map.columns;++x){const auto span=field.distance[x];
+            if(span==UINT64_MAX){field.position[base+x]=1;continue;}
+            const uint32_t first=uint32_t(span>>32),end=uint32_t(span);
+            field.position[base+x]=field.heap[end-1]-(first?field.heap[first-1]:0);
+        }
+    }
+    spans(map.rows);
+    for(uint32_t x=0;x<map.columns;++x){uint32_t sum=0;
+        for(uint32_t z=0;z<map.rows;++z){sum+=field.position[x+z*map.columns];field.heap[z]=sum;}
+        for(uint32_t z=0;z<map.rows;++z){const auto span=field.distance[z];const uint32_t cell=x+z*map.columns;
+            if(span==UINT64_MAX){field.passable[cell]=false;continue;}
+            const uint32_t first=uint32_t(span>>32),end=uint32_t(span);
+            field.passable[cell]=field.heap[end-1]==(first?field.heap[first-1]:0);
+        }
+    }
+    return true;
+}
 bool clearance(FlowField &field, const TerrainMap &map, float radius) {
     if (!isfinite(radius) || radius < 0)
         return false;
+    int exponent{};
+    if(radius>0&&frexpf(map.cell_size,&exponent)!=.5f)return exact_clearance(field,map,radius);
+    // Power-of-two cell sizes have exactly representable binary32 centres.
     // A neighbor cell intersects a square centered on this cell when its
     // near edge lies strictly inside the radius. Exact boundary contact is OK.
     const double extent = fmax(0, ceil(double(radius) / map.cell_size - .5));

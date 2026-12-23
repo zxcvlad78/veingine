@@ -23,7 +23,7 @@ bool init(Client &c, const RunOptions &options) {
     if(!config || !pl::window_open(&c.window,{config->title,int(config->window_width),int(config->window_height),
                             3,3,0,c.smoke&&!c.visible_smoke,true},&c.window_error)) return false;
     status(c,"Preload content and visual assets into the same registry");
-    if(!client_assets_preload(&c.assets,options.scenario,options.economy,options.visuals,options.environment)) return false;
+    if(!client_assets_preload(&c.assets,options.scenario,options.match,options.economy,options.visuals,options.environment)) return false;
     status(c, "Rasterize the font from confined AssetServer bytes");
     const auto *font_data = static_cast<const assets::RawBytes *>(
         assets::asset_get(c.assets.server, c.assets.font, c.assets.raw_type));
@@ -39,11 +39,14 @@ bool init(Client &c, const RunOptions &options) {
         !client_impact_fx_load(&c.impact_fx,c.assets.server,c.assets.srgb_type,options.impact_fx,&c.error)||!create_world(c)) return false;
     if(!client_audio_attach(c.audio,&c.match->world,c.match->logistics,c.camera,!c.smoke,&c.match->economy)||
        !client_impact_fx_attach(c.impact_fx,&c.match->world,c.match->logistics))return false;
+    if(size_t(c.content->resource_count)>SIZE_MAX/sizeof(ResourceAmount))return false;
+    c.hud_stock_rows=static_cast<ResourceAmount *>(calloc(c.content->resource_count,sizeof(ResourceAmount)));
+    if(c.content->resource_count&&!c.hud_stock_rows)return false;
     c.fog_pixels=static_cast<uint8_t *>(malloc(map_cell_count(c.match->world.map)));
     if(!c.fog_pixels||!fog_present(c)||
        !gfx::texture_create(&c.fog_texture,int(map_columns(c.match->world.map)),int(map_rows(c.match->world.map)),
           gfx::TextureFormat::mask8,gfx::TextureFilter::linear,c.fog_pixels,&c.error))return false;
-    c.fog_uploaded=fog_revision(c.match->fog,c.config->local_player);
+    c.fog_uploaded=fog_revision(c.match->fog,c.local_player);
     const size_t marker_bytes=size_t(map_cell_count(c.match->world.map))*4;
     c.map_marks=static_cast<uint8_t *>(calloc(marker_bytes,1));
     c.map_marks_previous=static_cast<uint8_t *>(calloc(marker_bytes,1));
@@ -78,8 +81,8 @@ bool init(Client &c, const RunOptions &options) {
         for(uint32_t j=0;j<i;++j)if(c.group_keys[i]==c.group_keys[j])return false;
     }
     c.render =
-        r3::render_create(c.match->world.max_entities, c.assets.server, c.assets.mesh_type, c.assets.texture_type,c.assets.material_type,c.config->actor_limit*actor_visual_capacity(c.assets));
-    c.shadow=r3::shadow_create(c.match->world.max_entities,int(c.config->shadow_resolution),c.assets.server,c.assets.mesh_type,c.assets.texture_type,&c.error,c.assets.material_type,c.config->actor_limit*actor_visual_capacity(c.assets));
+        r3::render_create(c.match->world.max_entities, c.assets.server, c.assets.mesh_type, c.assets.texture_type,c.assets.material_type,c.match_config->actors.max_actors*actor_visual_capacity(c.assets));
+    c.shadow=r3::shadow_create(c.match->world.max_entities,int(c.config->shadow_resolution),c.assets.server,c.assets.mesh_type,c.assets.texture_type,&c.error,c.assets.material_type,c.match_config->actors.max_actors*actor_visual_capacity(c.assets));
     if (!gfx::texture_create(&c.font_texture, int(c.font.width), int(c.font.height),
                             gfx::TextureFormat::mask8, gfx::TextureFilter::linear, c.font.pixels, &c.error))
         return false;
@@ -119,7 +122,7 @@ void cleanup(Client &c) {
     scene::hierarchy_destroy(c.hierarchy);
     client_audio_detach(c.audio);
     match_destroy(c.match);c.match=nullptr;
-    free(c.fog_pixels);free(c.map_marks);free(c.map_marks_previous);
+    free(c.fog_pixels);free(c.map_marks);free(c.map_marks_previous);free(c.hud_stock_rows);
     selection_destroy(&c.selection);free(c.pending_sites);free(c.new_actors);free(c.command_members);free(c.gather_tools);
     client_assets_destroy(&c.assets);
     client_audio_destroy(c.audio);

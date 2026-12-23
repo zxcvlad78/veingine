@@ -2,6 +2,7 @@
 #include "app.hpp"
 #include "veingine/graphics/device.hpp"
 #include <dirent.h>
+#include <errno.h>
 #include <fontconfig/fontconfig.h>
 #include <limits.h>
 #include <math.h>
@@ -188,7 +189,8 @@ static bool new_doc(App &a, graphics::RenderError &err) {
     a.doc = d;
     a.selected = 0;
     a.previous_failed = 0;
-    a.path[0] = 0;
+    a.document_path[0] = a.draft_path[0] = 0;
+    a.save_confirmation={};
     a.saved_revision = veingine::level::document_revision(d);
     a.dirty_close = false;
     close_field(a);
@@ -206,8 +208,96 @@ static bool confirm_discard(App &a, ActionKind kind) {
     message(a, "Unsaved changes. Repeat this action to discard them.");
     return false;
 }
+static bool same_target(const struct stat &a,const struct stat &b){
+    return a.st_dev==b.st_dev&&a.st_ino==b.st_ino&&a.st_size==b.st_size&&
+           a.st_mtim.tv_sec==b.st_mtim.tv_sec&&a.st_mtim.tv_nsec==b.st_mtim.tv_nsec&&
+           a.st_ctim.tv_sec==b.st_ctim.tv_sec&&a.st_ctim.tv_nsec==b.st_ctim.tv_nsec&&
+           a.st_mode==b.st_mode;
+}
+static void save_scene(App &a,ActionKind action){
+    const bool save_as=action==ActionKind::save_as||!a.document_path[0];
+    const char *target=save_as?a.draft_path:a.document_path;
+    if(!*target){
+        begin_field(a,Field::file);
+        message(a,"Enter a scene file path, then Save As (or Save for an untitled scene)");
+        return;
+    }
+    const bool different=!a.document_path[0]||strcmp(target,a.document_path);
+    bool create_new=false;
+    if(different){
+        struct stat info{};
+        if(lstat(target,&info)==0){
+            if(!S_ISREG(info.st_mode)){
+                a.pending=ActionKind::none;a.save_confirmation={};
+                message(a,"Save As rejected: target is not a regular file");return;
+            }
+            auto &confirm=a.save_confirmation;
+            const auto generation=veingine::level::document_world_generation(a.doc);
+            const auto revision=veingine::level::document_revision(a.doc);
+            if(a.pending!=action||strcmp(confirm.path,target)||confirm.generation!=generation||
+               confirm.revision!=revision||!same_target(confirm.target,info)){
+                confirm={};
+                if(!copy(confirm.path,sizeof(confirm.path),target))return;
+                confirm.target=info;confirm.generation=generation;confirm.revision=revision;
+                a.pending=action;
+                message(a,action==ActionKind::save_as?
+                    "Save As target exists. Repeat Save As to replace it.":
+                    "Target exists. Repeat Save to replace it.");
+                return;
+            }
+        }else if(errno==ENOENT)create_new=true;
+        else{
+            a.pending=ActionKind::none;a.save_confirmation={};
+            message(a,"Save As target could not be inspected");return;
+        }
+    }
+    a.pending=ActionKind::none;a.save_confirmation={};
+    const bool ok=create_new?veingine::level::document_save_new(a.doc,target):
+                              veingine::level::document_save(a.doc,target);
+    if(!ok){message(a,"Save failed; previous file unchanged");return;}
+    // Only publish the new working path after the file publication succeeds.
+    if(different)copy(a.document_path,sizeof(a.document_path),target);
+    a.saved_revision=veingine::level::document_revision(a.doc);
+    a.dirty_close=false;
+    message(a,different?"Scene saved as new working file":
+             strcmp(a.document_path,a.draft_path)?"Current scene saved; Open / Save As path unchanged":"Scene saved");
+}
 bool inside(ui::UiRect r, float x, float y) {
     return r.width > 0 && r.height > 0 && x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height;
+}
+void cancel_asset_choice(App &a){
+    viewport_asset_release(a.viewport,a.asset_choice.lease);
+    a.asset_choice={};
+}
+void poll_asset_choice(App &a){
+    auto &choice=a.asset_choice;
+    if(!choice.lease.generation||choice.accepted)return;
+    if(!a.doc||choice.generation!=veingine::level::document_world_generation(a.doc)||
+        choice.revision!=veingine::level::document_revision(a.doc)||choice.selected!=a.selected||
+        choice.focus!=a.focus||strcmp(choice.entry,a.entry)){
+        cancel_asset_choice(a);
+        message(a,"Asset assignment canceled: selection or property changed");
+        return;
+    }
+    assets::AssetState state{};
+    const auto status=viewport_asset_poll(a.viewport,choice.lease,&state);
+    if(status!=assets::ASSET_OK||state==assets::ASSET_FAILED){
+        cancel_asset_choice(a);
+        message(a,"Asset could not be decoded by the selected resource loader; property unchanged");
+        return;
+    }
+    if(state!=assets::ASSET_READY)return;
+    if(!copy(a.entry,sizeof(a.entry),choice.path)){cancel_asset_choice(a);return;}
+    a.cursor=strlen(a.entry);a.all_selected=false;
+    if(!apply_field(a)){
+        copy(a.entry,sizeof(a.entry),choice.entry);
+        a.cursor=strlen(a.entry);
+        cancel_asset_choice(a);
+        return;
+    }
+    // The following scene draw can retain the same ready asset, avoiding
+    // release/redecode between validated assignment and renderer binding.
+    choice.accepted=true;
 }
 void act(App &a, Action action, const ui::UiInput &in, graphics::RenderError &error) {
     if (a.theme_menu && action.kind != ActionKind::theme && action.kind != ActionKind::theme_choose) {
@@ -227,10 +317,15 @@ void act(App &a, Action action, const ui::UiInput &in, graphics::RenderError &er
     }
     if (action.kind == ActionKind::none)
         return;
+    if(action.kind!=ActionKind::asset_choose)cancel_asset_choice(a);
     if (viewport_gizmo_active(a.viewport))
         viewport_gizmo_end(a.viewport, a.doc, false);
-    if (action.kind != a.pending)
+    if (action.kind != a.pending){
         a.pending = ActionKind::none;
+        a.save_confirmation={};
+    }
+    if(a.focus==Field::file&&(action.kind==ActionKind::open||action.kind==ActionKind::save||action.kind==ActionKind::save_as)
+       &&!apply_field(a))return;
     if (action.kind != ActionKind::field && action.kind != ActionKind::assets &&
         action.kind != ActionKind::asset_choose && a.focus != Field::none)
         close_field(a);
@@ -241,7 +336,7 @@ void act(App &a, Action action, const ui::UiInput &in, graphics::RenderError &er
             changed_ok(a, new_doc(a, error), "New scene", "Could not create document");
         break;
     case ActionKind::open:
-        if (!*a.path) {
+        if (!*a.draft_path) {
             begin_field(a, Field::file);
             message(a, "Enter scene file path, then Open");
             break;
@@ -251,12 +346,14 @@ void act(App &a, Action action, const ui::UiInput &in, graphics::RenderError &er
             const uint32_t candidate_index=a.runtime_index^1u;
             auto &runtime=a.runtimes[candidate_index];
             runtime={};
-            if (candidate && veingine::level::document_load(candidate, a.path) &&
+            if (candidate && veingine::level::document_load(candidate, a.draft_path) &&
                 viewport_bind(a.viewport, candidate, &runtime, &error)) {
                 veingine::level::document_destroy(a.doc);
                 a.runtimes[a.runtime_index]={};
                 a.runtime_index=candidate_index;
                 a.doc = candidate;
+                copy(a.document_path,sizeof(a.document_path),a.draft_path);
+                a.pending=ActionKind::none;a.save_confirmation={};
                 a.has_layout = false;
                 a.selected = 0;
                 a.previous_failed = 0;
@@ -266,22 +363,13 @@ void act(App &a, Action action, const ui::UiInput &in, graphics::RenderError &er
             } else {
                 veingine::level::document_destroy(candidate);
                 runtime={};
-                message(a, "Open failed; current scene unchanged");
+                message(a, "Open failed; current scene and Save destination unchanged");
             }
         }
         break;
     case ActionKind::save:
-        if (!*a.path) {
-            begin_field(a, Field::file);
-            message(a, "Enter scene file path, then Save");
-            break;
-        }
-        if (veingine::level::document_save(a.doc, a.path)) {
-            a.saved_revision = veingine::level::document_revision(a.doc);
-            a.dirty_close = false;
-            message(a, "Scene saved");
-        } else
-            message(a, "Save failed; previous file unchanged");
+    case ActionKind::save_as:
+        save_scene(a,action.kind);
         break;
     case ActionKind::undo:
         changed_ok(a, veingine::level::document_undo(a.doc), "Undo", "Nothing to undo");
@@ -332,16 +420,31 @@ void act(App &a, Action action, const ui::UiInput &in, graphics::RenderError &er
         const char *path = paths[action.value];
         uint32_t schema{}, property{};
         const veingine::schema::Schema *desc = nullptr;
-        if (editor_ui_property_at(a.ui, a.focus, &schema, &property) &&
-            (desc = veingine::level::document_schema(a.doc, schema)) && property < desc->property_count &&
-            desc->properties[property].type == veingine::schema::PropertyType::text && copy(a.entry, sizeof(a.entry), path)) {
-            a.cursor = strlen(a.entry);
-            a.all_selected = false;
-            apply_field(a);
-        } else if (SDL_SetClipboardText(path))
-            message(a, "Relative asset path copied; paste into a property");
-        else
-            message(a, "Could not copy asset path");
+        cancel_asset_choice(a);
+        const veingine::schema::Property *field=nullptr;
+        if(editor_ui_property_at(a.ui,a.focus,&schema,&property)&&
+           (desc=veingine::level::document_schema(a.doc,schema))&&property<desc->property_count)
+            field=&desc->properties[property];
+        if(!field||!field->asset_kind||!viewport_asset_kind_supported(a.viewport,field->asset_kind)){
+            if(SDL_SetClipboardText(path))message(a,field&&field->asset_kind?
+                "No editor loader for this resource kind; path copied, property unchanged":
+                "Select an asset-reference property; path copied, property unchanged");
+            else message(a,"Could not copy asset path");
+            break;
+        }
+        auto &choice=a.asset_choice;
+        if(!a.selected||!veingine::schema::property_asset_path_valid(*field,path)||
+            !copy(choice.path,sizeof(choice.path),path)||!copy(choice.entry,sizeof(choice.entry),a.entry)){
+            cancel_asset_choice(a);message(a,"Invalid asset reference path; property unchanged");break;
+        }
+        const auto status=viewport_asset_request(a.viewport,field->asset_kind,choice.path,&choice.lease);
+        if(status!=assets::ASSET_OK){
+            cancel_asset_choice(a);message(a,"Asset request rejected; property unchanged");break;
+        }
+        choice.generation=veingine::level::document_world_generation(a.doc);
+        choice.revision=veingine::level::document_revision(a.doc);
+        choice.selected=a.selected;choice.focus=a.focus;
+        message(a,"Validating asset; property unchanged until loader succeeds");
         break;
     }
     case ActionKind::component_add:
@@ -431,6 +534,7 @@ void act(App &a, Action action, const ui::UiInput &in, graphics::RenderError &er
     }
     if (veingine::level::document_revision(a.doc) != before_revision) {
         a.pending = ActionKind::none;
+        a.save_confirmation={};
         a.dirty_close = false;
     }
 }
@@ -458,6 +562,7 @@ bool snapshot(int w, int h, const char *path, graphics::RenderError &e) {
     return ok;
 }
 void cleanup(App &a) {
+    cancel_asset_choice(a);
     editor_ui_destroy(a.ui);
     viewport_destroy(a.viewport);
     veingine::level::document_destroy(a.doc);

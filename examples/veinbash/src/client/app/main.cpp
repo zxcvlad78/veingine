@@ -25,10 +25,10 @@ int main(int argc,char **argv){
         cleanup(c);return 1;
     }
     if(o.capture_height>0&&(o.capture_height<c.config->min_height||o.capture_height>c.config->max_height)){cleanup(c);return 2;}
-    if(o.profile&&!profile_create(&c.profile,size_t(c.config->tick_hz)*2+1)){cleanup(c);return 1;}
+    if(o.profile&&!profile_create(&c.profile,size_t(uint32_t(1000000000ULL/c.match_config->step_ns))*2+1)){cleanup(c);return 1;}
     const uint64_t fixed_ns=c.match->step_ns;
     printf("Veinbash frame cap: %u FPS foreground / %u FPS background (simulation %u Hz)\n",
-           c.config->frame_hz,c.config->background_frame_hz,c.config->tick_hz);
+           c.config->frame_hz,c.config->background_frame_hz,uint32_t(1000000000ULL/c.match_config->step_ns));
     veingine::loop::LoopState state{};
     uint64_t now=SDL_GetTicksNS();
     bool ok=veingine::loop::loop_init(&state,{fixed_ns,fixed_ns*c.config->max_catchup,c.config->max_catchup,0},now)==veingine::loop::LOOP_OK;

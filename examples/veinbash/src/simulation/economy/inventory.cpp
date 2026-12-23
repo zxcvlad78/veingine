@@ -166,7 +166,7 @@ bool within(const Container &c, const Totals &t) {
 // Validates the actual linked contents and returns sorted insertion location.
 // Stack ownership and bounded traversal prevent stale/corrupt indices being used.
 bool scan(const InventoryLedger *l, ecs::EcsEntity entity, const Container &c, uint32_t sought, Totals *total,
-          Search *search) {
+          Search *search,ResourceAmount *rows=nullptr,uint32_t row_capacity=0) {
     Totals t{};
     Search result{none, none};
     uint32_t previous = none, at = c.head;
@@ -177,6 +177,10 @@ bool scan(const InventoryLedger *l, ecs::EcsEntity entity, const Container &c, u
         if ((s.container != entity) || (previous != none && l->stacks[previous].resource >= s.resource) ||
             !add_totals(l, t, s.resource, s.quantity))
             return false;
+        if(rows){
+            if(t.stacks>row_capacity)return false;
+            rows[t.stacks-1]={s.resource,s.quantity};
+        }
         if (s.resource == sought) {
             result.found = at;
             result.previous = previous;
@@ -407,13 +411,24 @@ bool inventory_available(const InventoryLedger *l, ecs::EcsEntity entity, uint32
     }
     *out=lo;return true;
 }
+static InventoryTotals stock_totals(const InventoryLedger *l,ecs::EcsEntity entity,const Container &c,const Totals &t){
+    const auto *tool=equipped(l,entity);
+    return {t.units,double(t.mass),t.stacks,tool?tool->resource:inventory_no_tool,c.capacity,c.equipment_count+uint32_t(tool!=nullptr)};
+}
 bool inventory_totals(const InventoryLedger *l, ecs::EcsEntity entity, InventoryTotals *out) {
     const auto *c = container(l, entity);
     Totals t{};
     if (!out || !c || !ecs::ecs_alive(l->world,ledger_owner(l,entity)) || !scan(l, entity, *c, none, &t, nullptr))
         return false;
-    const auto *tool = equipped(l, entity);
-    *out = {t.units,double(t.mass),t.stacks,tool?tool->resource:inventory_no_tool,c->capacity,c->equipment_count+uint32_t(tool!=nullptr)};
+    *out=stock_totals(l,entity,*c,t);
+    return true;
+}
+bool inventory_read_stacks(const InventoryLedger *l,ecs::EcsEntity owner,ecs::EcsEntity entity,
+                           ResourceAmount *rows,uint32_t capacity,InventoryTotals *out){
+    const auto *c=container(l,entity);Totals total{};
+    if(!out||!c||!owner.generation||!ecs::ecs_alive(l->world,owner)||ledger_owner(l,entity)!=owner||
+       (capacity&&!rows)||!scan(l,entity,*c,none,&total,nullptr,rows,capacity)||total.stacks>capacity)return false;
+    *out=stock_totals(l,entity,*c,total);
     return true;
 }
 InventoryStats inventory_stats(const InventoryLedger *l) {

@@ -63,10 +63,10 @@ static v::MoveOrder move(Fixture &f,e::EcsEntity actor){
 static s::Vec3 pos(Fixture &f,e::EcsEntity actor){
     const auto *m=static_cast<const s::Transform *>(e::ecs_get_const(f.w.ecs,actor,f.w.scene.local));check(m,"position");return m->translation;
 }
-static void tick(Fixture &f){
+static void tick(Fixture &f,v::CombatVisible visible=nullptr,void *context=nullptr){
     const auto p=pos(f,f.units[0]);
     check(v::actors_tick(f.actors,.1f)&&v::logistics_tick(f.log,100000000)&&v::construction_tick(f.construction,100000000)&&
-          v::combat_tick(f.combat,100000000)&&v::orders_tick(f.orders,100000000),"fixed authoritative systems + queue");
+          v::combat_tick(f.combat,100000000)&&v::orders_tick(f.orders,100000000,visible,context),"fixed authoritative systems + queue");
     const auto q=pos(f,f.units[0]);check(hypotf(q.x-p.x,q.z-p.z)<=.30002f,"no teleport");
 }
 static v::OrderResult issue(Fixture &f,v::OrderCommand c,bool append,uint32_t count=1){
@@ -206,4 +206,41 @@ static void stale_player(){
           "index reuse gives no authority over old actor");
     shutdown(f);
 }
-int main(){moves();gather_attack();stale_target();temporary_limit();ownership_and_reissue();transfer_during_pursuit();stale_player();puts("ECS orders: budget, owner, shared FIFO, transactional rejection, selected Stop, full gather and attack, stale target PASS");}
+static void storage_group(bool crowded){
+    Fixture f{};setup(f);v::LogisticsAccess access{};
+    if(crowded)f.building_def[0].interact_range=.3f;
+    check(v::logistics_building_access(f.log,f.owner,f.store,&access),"actual storage access range");
+    e::EcsEntity blocker{};
+    if(crowded){const v::ActorSpawn spawn{f.owner,0,access.x,access.z};check(v::actors_spawn(f.actors,&spawn,1,&blocker)==v::ACTORS_OK,"only access slot physically occupied");}
+    check(issue(f,{v::ORDER_STORAGE_MOVE,{},f.store},false,2).accepted==2,"group storage order accepted with physical reservations/waiting");
+    if(!crowded)check(move(f,f.units[0]).destination!=move(f,f.units[1]).destination,"distinct storage access slots, not shared exact point");
+    check(issue(f,{v::ORDER_MOVE,{},{},{},2.5f,-.5f},true,2).accepted==2,"append successor to each storage order");
+    bool done[2]{};uint32_t finished=0;
+    for(uint32_t frame=0;frame<250;++frame){
+        tick(f);finished=0;
+        for(uint32_t i=0;i<2;++i){const auto q=view(f,f.units[i]);
+            if(q.terminal_valid&&q.terminal_kind==v::ORDER_STORAGE_MOVE&&!done[i]){
+                done[i]=true;
+                if(crowded)check(q.terminal_status==v::ORDER_REJECTED,"permanently occupied access terminates visibly");
+                else {const auto p=pos(f,f.units[i]);check(q.terminal_status==v::ORDER_COMPLETED&&hypotf(p.x-access.x,p.z-access.z)<=access.range,"real arrival before next queued order starts");}
+            }
+            finished+=!q.active&&!q.pending&&q.last==v::ORDER_COMPLETED&&pos(f,f.units[i]).x>1;
+        }
+        if(finished==2)break;
+    }
+    check(done[0]&&done[1]&&finished==2,"all storage orders terminate and queued successors proceed");
+    shutdown(f);
+}
+static bool test_visibility(void *context,e::EcsEntity,e::EcsEntity){return *static_cast<bool *>(context);}
+static void gather_visibility(){
+    Fixture f{};setup(f);bool visible=false;const auto source=v::logistics_deposit_entity(f.log,0);
+    const v::OrderCommand gather{v::ORDER_GATHER,source,f.store},attack_building{v::ORDER_ATTACK,{},f.opponent_store};
+    check(v::orders_issue(f.orders,f.owner,f.units,1,gather,false,test_visibility,&visible).status==v::ORDER_REJECTED&&
+          v::orders_issue(f.orders,f.owner,f.units,1,gather,true,test_visibility,&visible).status==v::ORDER_REJECTED,"hidden gather rejected on direct and queued submission");
+    visible=true;check(v::orders_issue(f.orders,f.owner,f.units,1,attack_building,true,test_visibility,&visible).status==v::ORDER_REJECTED,"stationary building is not eligible for current mobile combat");
+    check(v::orders_issue(f.orders,f.owner,f.units,1,gather,true,test_visibility,&visible).accepted==1,"visible resource queued");visible=false;
+    for(uint32_t i=0;i<400;++i){tick(f,test_visibility,&visible);const auto q=view(f,f.units[0]);if(!q.active&&!q.pending)break;}
+    uint64_t remaining{};check(v::inventory_deposit_remaining(v::logistics_inventory(f.log),source,&remaining)&&remaining==0&&view(f,f.units[0]).last==v::ORDER_COMPLETED,"accepted exploration-authorized gather persists after loss of sight");
+    shutdown(f);
+}
+int main(){storage_group(false);storage_group(true);gather_visibility();moves();gather_attack();stale_target();temporary_limit();ownership_and_reissue();transfer_during_pursuit();stale_player();puts("ECS orders: budget, owner, shared FIFO, transactional rejection, selected Stop, full gather and attack, stale target PASS");}

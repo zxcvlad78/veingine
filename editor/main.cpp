@@ -149,11 +149,12 @@ int main(int argc, char **argv) {
     if (ok)
         ok = viewport_bind(a->viewport, a->doc, &a->runtimes[a->runtime_index], &error) && switch_theme(*a, a->theme_index);
     if (ok && opt.project)
-        ok = copy(a->path, sizeof(a->path), opt.project);
+        ok = copy(a->document_path, sizeof(a->document_path), opt.project) &&
+             copy(a->draft_path, sizeof(a->draft_path), opt.project);
     if (ok && opt.smoke) {
         temp_created = mkdtemp(temp_dir) != nullptr;
         ok = temp_created && join(temp_path, sizeof(temp_path), temp_dir, "scene.vein") &&
-             copy(a->path, sizeof(a->path), temp_path);
+             copy(a->draft_path, sizeof(a->draft_path), temp_path);
     }
     if (!ok) {
         fprintf(stderr, "Editor initialization failed: %s\n", error.message);
@@ -164,7 +165,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     a->saved_revision = veingine::level::document_revision(a->doc);
-    message(*a, "Ready • Ctrl+S Save   Ctrl+O Open");
+    message(*a, "Ready • Ctrl+S Save  Ctrl+Shift+S Save As  Ctrl+O Open");
     uint32_t initial_count = veingine::level::document_count(a->doc);
     veingine::level::Object first{};
     if (initial_count)
@@ -185,7 +186,7 @@ int main(int argc, char **argv) {
         bool layout_ready = sizes();
         auto refresh = [&] {
             return editor_ui_sync(a->ui, a->doc, a->selected, a->focus, a->entry, a->cursor, a->all_selected,
-                                  a->path, a->status, dirty(*a)) &&
+                                  a->document_path,a->draft_path, a->status, dirty(*a)) &&
                    editor_ui_layout(a->ui, w, h);
         };
         if (layout_ready && !a->has_layout && !refresh()) {
@@ -349,6 +350,7 @@ int main(int argc, char **argv) {
         layout_ready = true;
         in.mouse = {mx, my};
         in.left_down = down;
+        poll_asset_choice(*a);
         if (!refresh()) {
             ok = false;
             break;
@@ -377,6 +379,7 @@ int main(int argc, char **argv) {
             ok = false;
             break;
         }
+        if(a->asset_choice.accepted)cancel_asset_choice(*a);
         a->last_view = view;
         a->last_pixel_w = vw;
         a->last_pixel_h = vh;

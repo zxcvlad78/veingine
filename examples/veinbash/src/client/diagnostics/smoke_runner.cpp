@@ -13,7 +13,7 @@ bool smoke_frame(Client &c,const RunOptions &o,uint64_t fixed_ns,uint32_t *frame
     if(!frame_count||!finished)return false;
     *finished=false;auto &frames=*frame_count;bool ok=true;
     if(!c.diagnostics.commanded&&o.ui_capture){
-        const auto *site=c.match->players[c.config->local_player].start;r3::ScreenPoint3D point{};
+        const auto *site=c.match->players[c.local_player].start;r3::ScreenPoint3D point{};
         if(!project_ground(c,site->x,site->z,&point)){return false;}
         c.mx=point.x;c.my=point.y;
         if(!draw(&c,nullptr)||!capture(c,o.ui_capture)){return false;}
@@ -24,12 +24,12 @@ bool smoke_frame(Client &c,const RunOptions &o,uint64_t fixed_ns,uint32_t *frame
     }
     ActorView a_data{};const auto *a=actor(c,c.diagnostics.first_actor,&a_data);
     const auto *ap=static_cast<const veingine::animation::AnimationPlayer *>(veingine::ecs::ecs_get_const(c.match->world.ecs,c.diagnostics.first_actor,c.actor_visual_ids.animation));
-    const auto *pose=static_cast<const r3::SkinRenderer *>(veingine::ecs::ecs_get_const(c.match->world.ecs,c.diagnostics.first_actor,c.render_ids.skin));
+    const auto *pose=static_cast<const r3::SkinRenderer *>(veingine::ecs::ecs_get_const(c.match->world.ecs,actor_visual_body(c.match->world,c.actor_visual_ids,c.diagnostics.first_actor),c.render_ids.skin));
     if(a&&a->definition<c.assets.actor_count&&ap&&pose&&ap->ready&&
        ap->clip==c.assets.skins[a->definition].move_clip&&pose->frame_a!=pose->frame_b)
         c.diagnostics.skin_animated=true;
     if(o.motion_prefix&&frames>0){
-        const uint32_t interval=c.config->tick_hz/4;
+        const uint32_t interval=uint32_t(1000000000ULL/c.match_config->step_ns)/4;
         if(interval&&frames<=3*interval&&frames%interval==0){
             const auto *t=local(c,c.diagnostics.first_actor);char path[1024]{};
             const int n=snprintf(path,sizeof(path),"%s-%u.bmp",o.motion_prefix,frames/interval);
@@ -41,7 +41,7 @@ bool smoke_frame(Client &c,const RunOptions &o,uint64_t fixed_ns,uint32_t *frame
             if(!ok||!draw(&c,nullptr))return false;
         }
     }
-    if (++frames >= c.config->tick_hz * 2) {
+    if (++frames >= uint32_t(1000000000ULL/c.match_config->step_ns) * 2) {
         auto *t = local(c, c.diagnostics.first_actor);
         auto stats = veingine::renderer3d::render_stats(c.render);
         const float moved =
@@ -56,7 +56,7 @@ bool smoke_frame(Client &c,const RunOptions &o,uint64_t fixed_ns,uint32_t *frame
             ok=o.environment_smoke?smoke_environment(c,fixed_ns,o.environment_capture):o.orders_smoke?smoke_order_fifo(c,fixed_ns,o.orders_capture):o.combat_smoke?smoke_combat(c,fixed_ns):o.crowd_smoke?smoke_crowd(c,fixed_ns,o.cargo_capture):smoke_gather(c,fixed_ns,o.cargo_capture);
             if(ok&&!o.crowd_smoke&&!o.combat_smoke&&!o.orders_smoke&&!o.environment_smoke){
                 auto *stock=logistics_inventory(c.match->logistics);
-                const auto owner=c.match->players[c.config->local_player].entity;
+                const auto owner=c.match->players[c.local_player].entity;
                 const auto worker=c.selection.entries[0];InventoryTotals totals{};bool shown{};
                 // Test the same inventory mutation/runtime skin path, then restore
                 // the original equipment before capture and cleanup.

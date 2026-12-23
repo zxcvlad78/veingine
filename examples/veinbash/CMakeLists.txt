@@ -8,6 +8,7 @@ foreach(module IN ITEMS scene script spatial ecsdb)
 endforeach()
 # Authoritative gameplay and its immutable source schemas. No view or GL.
 add_library(veinbash_sim STATIC
+    src/content/match_config.cpp
     src/content/content.cpp
     src/content/prefab.cpp
     src/content/economy_content.cpp
@@ -109,6 +110,10 @@ if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
     target_compile_options(veinbash_environment_test PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME veinbash_environment_test COMMAND veinbash_environment_test "${CMAKE_CURRENT_SOURCE_DIR}/assets")
     set_tests_properties(veinbash_environment_test PROPERTIES TIMEOUT 20)
+    add_executable(veinbash_match_config_test tests/match_config_test.cpp)
+    target_link_libraries(veinbash_match_config_test PRIVATE veinbash_sim)
+    target_compile_options(veinbash_match_config_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME veinbash_match_config_test COMMAND veinbash_match_config_test "${CMAKE_CURRENT_SOURCE_DIR}/assets")
     add_executable(veinbash_match_runtime_test tests/match_runtime_test.cpp)
     target_link_libraries(veinbash_match_runtime_test PRIVATE veinbash_sim)
     target_compile_options(veinbash_match_runtime_test PRIVATE -Wall -Wextra -Wpedantic)
@@ -139,7 +144,7 @@ if(VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))
         src/client/app/main.cpp src/client/app/options.cpp src/client/app/lifecycle.cpp src/client/app/runtime.cpp src/client/app/world_runtime.cpp
         src/client/render/view.cpp src/client/input/select_input.cpp src/client/input/commands.cpp src/client/input/input.cpp
         src/client/render/render.cpp src/client/ui/minimap.cpp src/client/ui/minimap_data.cpp src/client/ui/world_overlay.cpp src/client/ui/hud_view.cpp
-        src/client/assets/assets.cpp src/client/diagnostics/profile.cpp src/client/render/actor_visuals.cpp src/client/ui/hud.cpp src/client/render/portrait.cpp src/client/audio/audio.cpp src/client/audio/definition.cpp src/client/render/weather_fx.cpp src/client/render/impact_fx.cpp
+        src/client/assets/assets.cpp src/client/assets/lod.cpp src/client/diagnostics/profile.cpp src/client/render/actor_visuals.cpp src/client/ui/hud.cpp src/client/render/portrait.cpp src/client/audio/audio.cpp src/client/audio/definition.cpp src/client/render/weather_fx.cpp src/client/render/impact_fx.cpp
         src/client/diagnostics/smoke_common.cpp src/client/diagnostics/smoke_input.cpp src/client/diagnostics/smoke_environment.cpp src/client/diagnostics/smoke_harvest.cpp
         src/client/diagnostics/smoke_combat.cpp src/client/diagnostics/smoke_economy.cpp src/client/diagnostics/smoke_runner.cpp)
     target_compile_features(veinbash_client PRIVATE cxx_std_20)
@@ -156,6 +161,13 @@ if(VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))
         configure_file("assets/${asset}" "${CMAKE_CURRENT_BINARY_DIR}/assets/${asset}" COPYONLY)
     endforeach()
     if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
+        add_executable(veinbash_actor_visual_test tests/actor_visual_test.cpp
+            src/client/render/actor_visuals.cpp src/client/assets/lod.cpp)
+        target_link_libraries(veinbash_actor_visual_test PRIVATE veinbash_sim veingine::renderer3d)
+        target_compile_features(veinbash_actor_visual_test PRIVATE cxx_std_20)
+        target_compile_options(veinbash_actor_visual_test PRIVATE -Wall -Wextra -Wpedantic)
+        add_test(NAME veinbash_actor_visual_test COMMAND veinbash_actor_visual_test)
+        set_tests_properties(veinbash_actor_visual_test PROPERTIES TIMEOUT 20)
         add_executable(veinbash_minimap_data_test tests/minimap_data_test.cpp src/client/ui/minimap_data.cpp)
         target_link_libraries(veinbash_minimap_data_test PRIVATE veinbash_view)
         target_compile_features(veinbash_minimap_data_test PRIVATE cxx_std_20)

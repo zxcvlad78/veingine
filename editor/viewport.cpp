@@ -1,5 +1,6 @@
 #include "viewport.hpp"
 #include "veingine/assets/server.hpp"
+#include "veingine/assets/mesh.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/world.hpp"
@@ -874,6 +875,35 @@ bool viewport_draw(Viewport *v, veingine::level::Document *doc, int width, int h
 }
 uint32_t viewport_texture(const Viewport *v) { return v ? v->target.color : 0; }
 ViewportStats viewport_stats(const Viewport *v) { return v ? v->stats : ViewportStats{}; }
+bool viewport_asset_kind_supported(const Viewport *v,const char *kind){
+    // Only the actual mesh loader is currently exposed to the authored level.
+    // Other schema kinds remain valid portable references but have no editor
+    // chooser validation adapter yet.
+    return v&&kind&&!strcmp(kind,assets::mesh_asset_kind)&&
+        assets::asset_type_matches(v->assets,v->mesh_type,renderer3d::mesh_asset_type_tag());
+}
+assets::AssetStatus viewport_asset_request(Viewport *v,const char *kind,const char *path,assets::AssetHandle *out){
+    if(!viewport_asset_kind_supported(v,kind))return assets::ASSET_INVALID;
+    return assets::asset_request(v->assets,v->mesh_type,path,0,out);
+}
+assets::AssetStatus viewport_asset_poll(Viewport *v,assets::AssetHandle handle,assets::AssetState *state){
+    if(!v||!state)return assets::ASSET_INVALID;
+    assets::AssetInfo info{};
+    auto status=assets::asset_info(v->assets,handle,&info);
+    if(status!=assets::ASSET_OK)return status;
+    if(info.pending){
+        // Bounded owner-thread finalize; normal draw also pumps this server.
+        assets::asset_pump(v->assets,1);
+        status=assets::asset_info(v->assets,handle,&info);
+        if(status!=assets::ASSET_OK)return status;
+    }
+    *state=info.state;
+    return info.state==assets::ASSET_FAILED?info.error.status:assets::ASSET_OK;
+}
+void viewport_asset_release(Viewport *v,assets::AssetHandle handle){
+    if(v&&handle.generation)assets::asset_release(v->assets,handle);
+}
+
 veingine::level::ObjectId viewport_pick(const Viewport *v, float x, float y) {
     if (!v || !v->document || v->world_generation != veingine::level::document_world_generation(v->document) ||
         !v->pick_valid || !isfinite(x) || !isfinite(y) || x < 0 || y < 0 || x >= v->target.width ||

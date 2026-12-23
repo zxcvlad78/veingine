@@ -21,7 +21,7 @@ template <typename T> const T *get(const Construction *c,ecs::EcsEntity e,ecs::E
 bool headquarters(const Construction *c,ecs::EcsEntity owner) {
     const auto *p=get<Player>(c,owner,c->world->player);
     BuildingView b_data{};const auto *b=p?world_building_view(*c->world,p->headquarters,&b_data):nullptr;
-    return b&&(b->owner == owner)&&b->finished&&world_health(*c->world,p->headquarters)>0;
+    return b&&(b->owner == owner)&&b->finished&&world_alive(*c->world,p->headquarters);
 }
 bool owns_actor(const Construction *c,ecs::EcsEntity owner,ecs::EcsEntity worker) {
     return world_motion(*c->world,worker)&&world_owner(*c->world,worker)==owner&&world_alive(*c->world,worker)&&
@@ -29,7 +29,7 @@ bool owns_actor(const Construction *c,ecs::EcsEntity owner,ecs::EcsEntity worker
 }
 const BuildingView *owned_site(const Construction *c,ecs::EcsEntity owner,ecs::EcsEntity site,BuildingView *out) {
     const auto *b=world_building_view(*c->world,site,out);
-    return b&&(b->owner == owner)&&world_health(*c->world,site)>0&&!b->finished&&b->definition<c->defs->building_count&&
+    return b&&(b->owner == owner)&&world_alive(*c->world,site)&&!b->finished&&b->definition<c->defs->building_count&&
         c->defs->buildings[b->definition].construction_ns?b:nullptr;
 }
 bool owned_site(const Construction *c,ecs::EcsEntity owner,ecs::EcsEntity site){BuildingView v{};return owned_site(c,owner,site,&v)!=nullptr;}

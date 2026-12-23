@@ -24,7 +24,7 @@ void choose_building(Client &c,ecs::EcsEntity e){
 bool contains(const Client &c, ecs::EcsEntity e) {return selection_contains(c.selection,e);}
 bool selectable(void *ctx,ecs::EcsEntity e){
     auto &c=*static_cast<Client *>(ctx);ActorView a_data{};const auto *a=actor(c,e,&a_data);
-    return a&&world_alive(c.match->world,e)&&(a->owner == c.match->players[c.config->local_player].entity);
+    return a&&world_alive(c.match->world,e)&&(a->owner == c.match->players[c.local_player].entity);
 }
 void select_one(Client &c, ecs::EcsEntity e, bool add) {
     c.selected_building={};c.selected_deposit=UINT32_MAX;c.inventory_offset=0;c.selection_offset=0;c.choice_mode=HUD_ACTION_COUNT;
@@ -38,7 +38,7 @@ void select_box(Client &c, float x, float y, bool add) {
                 b = fminf(c.h-c.config->hud_height,fmaxf(c.press_y, y));
     visit_actors(c, [&](ecs::EcsEntity e, const ActorView &a, const scene::Transform &tr) {
         if(a.definition>=c.assets.actor_count||!c.assets.actors[a.definition].generation)return;
-        if ((a.owner != c.match->players[c.config->local_player].entity) || !world_alive(c.match->world,e))return;
+        if ((a.owner != c.match->players[c.local_player].entity) || !world_alive(c.match->world,e))return;
         r3::ScreenPoint3D p{};
         if (project(c, actor_center(c, a, tr), &p) && p.x >= l && p.x <= r && p.y >= t && p.y <= b)
             selection_add(c.selection,e);
@@ -49,7 +49,7 @@ void select_type(Client &c,ecs::EcsEntity clicked,bool add){
     const uint32_t definition=selected->definition;
     select_one(c,clicked,add);
     visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &t){
-        if(a.definition!=definition||!world_alive(c.match->world,e)||(a.owner != c.match->players[c.config->local_player].entity))return;
+        if(a.definition!=definition||!world_alive(c.match->world,e)||(a.owner != c.match->players[c.local_player].entity))return;
         r3::ScreenPoint3D p{};
         if(project(c,actor_center(c,a,t),&p)&&p.x>=0&&p.x<c.w&&p.y>=c.config->header_height&&p.y<c.h-c.config->hud_height)
             selection_add(c.selection,e);

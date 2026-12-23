@@ -169,9 +169,19 @@ bool load_bound_mesh(ClientAssets &a,const char *mesh,assets::AssetHandle *out,a
 }
 bool create_mesh_lods(ClientAssets &a){
     const auto *v=visuals(a);if(!v)return false;
-    for(uint32_t i=0;i<v->binding_count;++i)if(v->bindings[i].lod_count)++a.lod_count;
+    for(uint32_t i=0;i<v->binding_count;++i){
+        const auto count=v->bindings[i].lod_count;
+        if(!count)continue;
+        if(count>size_t(PTRDIFF_MAX)/sizeof(*a.lod_triangles)-a.lod_triangle_capacity)return false;
+        a.lod_triangle_capacity+=count;
+        ++a.lod_count;
+    }
     a.lod_sets=static_cast<renderer3d::MeshLodSet *>(calloc(a.lod_count,sizeof(renderer3d::MeshLodSet)));
-    if(a.lod_count&&!a.lod_sets)return false;
+    if(a.lod_count){
+        a.lod_offsets=static_cast<size_t *>(calloc(a.lod_count,sizeof(*a.lod_offsets)));
+        a.lod_triangles=static_cast<uint64_t *>(calloc(a.lod_triangle_capacity,sizeof(*a.lod_triangles)));
+        if(!a.lod_sets||!a.lod_offsets||!a.lod_triangles)return false;
+    }
     uint32_t out=0;
     for(uint32_t i=0;i<a.binding_count;++i){
         v=visuals(a);if(!v)return false;
@@ -217,21 +227,10 @@ bool create_mesh_lods(ClientAssets &a){
             assets::asset_get(a.server,a.materials[material_index],a.material_type));
         if(!material||(material->bend.amplitude>0&&(skinned||
             !renderer3d::pbr_bend_bounds(&set.bounds,set.bounds,material->bend))))return false;
-        if(!renderer3d::lod_validate(a.server,a.mesh_type,set)){
-            fprintf(stderr,"Invalid mesh LOD set %u\n",i);return false;
-        }
     }
-    return out==a.lod_count;
+    return out==a.lod_count&&client_prepare_lods(a);
 }
 } // namespace
-bool client_mesh_lod(const ClientAssets &a,assets::AssetHandle mesh,uint32_t *set){
-    if(!set||!mesh.generation)return false;
-    for(uint32_t i=0;i<a.lod_count;++i){
-        const auto base=a.lod_sets[i].levels[0].mesh;
-        if(mesh.owner==base.owner&&mesh.slot==base.slot&&mesh.generation==base.generation){*set=i;return true;}
-    }
-    return false;
-}
 const Content *client_content(const ClientAssets &a) {
     return static_cast<const Content *>(assets::asset_get(a.server, a.content, a.content_type));
 }
@@ -251,17 +250,20 @@ const ClientConfig *client_config(const ClientAssets &a) {
 bool client_assets_open(ClientAssets *out, const char *root, const char *view_config) {
     if (!out || out->server || !root || !view_config) return false;
     auto &a = *out; // Settings are borrowed by loader, so never move this object.
-    // Immutable client setup registers 15 visual/content loaders, 2 audio
+    // Immutable client setup registers 16 visual/content loaders, 2 audio
     // loaders and 1 authored particle definition. This is a technical registry cap.
-    constexpr uint32_t startup_types=15+2+1;
+    constexpr uint32_t startup_types=16+2+1;
     a.server = assets::asset_server_create(
         {root, a.limits.max_entries + 128, startup_types, 8, 1, 1024, 16 * 1024 * 1024, 128 * 1024 * 1024, 4096});
     return a.server && assets::asset_register(a.server, client_config_loader(), &a.config_type)==assets::ASSET_OK &&
            request_ready(a.server,a.config_type,view_config,&a.config);
 }
-bool client_assets_preload(ClientAssets *out, const char *scenario, const char *economy_config,
+const MatchConfig *client_match_config(const ClientAssets &a){
+    return static_cast<const MatchConfig *>(assets::asset_get(a.server,a.match,a.match_type));
+}
+bool client_assets_preload(ClientAssets *out,const char *scenario,const char *match_config,const char *economy_config,
                            const char *visual_config, const char *environment_config) {
-    if (!out || !out->server || !scenario || !economy_config || !visual_config || !environment_config || !client_config(*out)) return false;
+    if (!out || !out->server || !scenario || !match_config || !economy_config || !visual_config || !environment_config || !client_config(*out)) return false;
     auto &a = *out;
     if (assets::asset_register(a.server, content_asset_loader(&a.limits), &a.content_type) !=
             assets::ASSET_OK ||
@@ -280,6 +282,8 @@ bool client_assets_preload(ClientAssets *out, const char *scenario, const char *
         assets::asset_register(a.server,renderer3d::skin_palette_asset_loader(),&a.skin_palette_type)!=assets::ASSET_OK||
         assets::asset_register(a.server,graphics::texture_asset_loader(&a.hud_settings),&a.hud_texture_type)!=assets::ASSET_OK||
         assets::asset_register(a.server,environment_config_loader(),&a.environment_type)!=assets::ASSET_OK||
+        assets::asset_register(a.server,match_config_loader(),&a.match_type)!=assets::ASSET_OK||
+        !request_ready(a.server,a.match_type,match_config,&a.match)||
         !request_ready(a.server,a.environment_type,environment_config,&a.environment)||
         !request_ready(a.server, a.content_type, scenario, &a.content) ||
         !request_ready(a.server,a.economy_type,economy_config,&a.economy)||
@@ -316,7 +320,12 @@ bool client_assets_preload(ClientAssets *out, const char *scenario, const char *
         if (!load_bound_mesh(a,path,&a.actors[i],&a.actor_materials[i]))
             return false;
         const auto *v=visuals(a);const auto *rig_def=v?visual_find_actor_rig(*v,path):nullptr;
-        if(!rig_def)continue;
+        const auto *match=client_match_config(a);
+        const auto *current_prefab=client_content(a)->actors[i];
+        const auto *appearance=prefab_appearance(*current_prefab);
+        const auto *layout=match&&appearance?match_appearance_layout(*match,appearance->race):nullptr;
+        if(!rig_def){if(layout&&layout->count)return false;continue;}
+        if(!visual_appearance_matches(*rig_def,layout))return false;
         // The native geometry and animation files are independent typed assets.
         // Store only resident handles, never borrowed pointers across a request.
         const auto def_copy=*rig_def;auto &skin=a.skins[i];
@@ -566,6 +575,7 @@ void client_assets_destroy(ClientAssets *a) {
     free(a->skins);
     if(a->lod_sets)for(uint32_t i=0;i<a->lod_count;++i)free(const_cast<renderer3d::MeshLodLevel *>(a->lod_sets[i].levels));
     free(a->lod_sets);
+    free(a->lod_offsets);free(a->lod_triangles);
     free(a->binding_meshes);
     free(a->bridge_meshes);free(a->bridge_materials);free(a->site_meshes);free(a->site_materials);
     free(a->actors);

@@ -24,7 +24,7 @@ RecruitmentTask *task(const Recruitment *r,ecs::EcsEntity e){
 }
 const BuildingView *owned(const Recruitment *r,ecs::EcsEntity owner,ecs::EcsEntity e,BuildingView *out){
     const auto *b=world_building_view(*r->world,e,out);
-    return b&&world_health(*r->world,e)>0&&(b->owner == owner)&&get<Player>(r,owner,r->world->player)&&
+    return b&&world_alive(*r->world,e)&&(b->owner == owner)&&get<Player>(r,owner,r->world->player)&&
            b->definition<r->defs->building_count?b:nullptr;
 }
 bool owned(const Recruitment *r,ecs::EcsEntity owner,ecs::EcsEntity e){BuildingView b{};return owned(r,owner,e,&b)!=nullptr;}
@@ -86,23 +86,26 @@ bool complete(Recruitment *r,ecs::EcsEntity building){
            hypot(double(x)-p.x,double(z)-p.z)>p.range){wait(t,RECRUITMENT_BLOCKED);}
         else {
             const ActorSpawn spawn{t.owner,def.actor,x,z};ecs::EcsEntity newborn{};
-            const auto placed=actors_spawn(r->actors,&spawn,1,&newborn);
+            struct Setup {Recruitment *r;ecs::EcsEntity owner,building;const EconomyRecruitment *def;InventoryStatus status;};
+            Setup setup{r,t.owner,building,&def,INVENTORY_OK};
+            const ActorSpawnSetup hooks{&setup,[](void *opaque,ecs::EcsEntity e){
+                auto &s=*static_cast<Setup *>(opaque);
+                s.status=logistics_register_recruited_actor(s.r->logistics,e);
+                if(s.status==INVENTORY_OK)s.status=inventory_convert(logistics_inventory(s.r->logistics),s.owner,s.building,
+                    s.def->inputs,s.def->input_count,nullptr,0);
+                return s.status==INVENTORY_OK;
+            },[](void *opaque,ecs::EcsEntity e){
+                auto &s=*static_cast<Setup *>(opaque);auto *ledger=logistics_inventory(s.r->logistics);
+                InventoryTotals totals{};
+                return !inventory_totals(ledger,e,&totals)||inventory_detach(ledger,e,s.owner)==INVENTORY_OK;
+            }};
+            const auto placed=actors_spawn_with(r->actors,spawn,hooks,&newborn);
+            if(placed==ACTORS_INTERNAL)return false;
             if(placed!=ACTORS_OK){
                 wait(t,placed==ACTORS_OCCUPIED?RECRUITMENT_BLOCKED:
-                       placed==ACTORS_LIMIT?RECRUITMENT_LIMIT:RECRUITMENT_INVALID);
-            }else{
-                auto *ledger=logistics_inventory(r->logistics);
-                const auto registration=logistics_register_recruited_actor(r->logistics,newborn);
-                const auto consumed=registration==INVENTORY_OK?
-                    inventory_convert(ledger,t.owner,building,def.inputs,def.input_count,nullptr,0):registration;
-                if(consumed!=INVENTORY_OK){
-                    InventoryTotals totals{};
-                    if(inventory_totals(ledger,newborn,&totals)&&
-                       inventory_detach(ledger,newborn,t.owner)!=INVENTORY_OK)return false;
-                    if(!actors_discard_unpublished(r->actors,newborn))return false;
-                    wait(t,inventory_status(consumed));
-                }else{t.elapsed_ns=def.duration_ns;t.spawned=newborn;t.phase=RECRUITMENT_COMPLETE;t.status=RECRUITMENT_OK;}
-            }
+                       placed==ACTORS_LIMIT?RECRUITMENT_LIMIT:
+                       placed==ACTORS_SETUP_REJECTED?inventory_status(setup.status):RECRUITMENT_INVALID);
+            }else{t.elapsed_ns=def.duration_ns;t.spawned=newborn;t.phase=RECRUITMENT_COMPLETE;t.status=RECRUITMENT_OK;}
         }
     }
     auto *out=task(r,building);

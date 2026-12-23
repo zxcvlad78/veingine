@@ -37,6 +37,12 @@ bool viewport_draw(Viewport *, veingine::level::Document *, int width, int heigh
 // OpenGL texture V is flipped compared to the editor's top-left UI coordinates.
 uint32_t viewport_texture(const Viewport *);
 ViewportStats viewport_stats(const Viewport *);
+// Asset chooser uses the viewport's registered loader (not filename guesses).
+// A ready validation lease is retained by the caller until assignment/draw.
+bool viewport_asset_kind_supported(const Viewport *,const char *kind);
+assets::AssetStatus viewport_asset_request(Viewport *,const char *kind,const char *path,assets::AssetHandle *);
+assets::AssetStatus viewport_asset_poll(Viewport *,assets::AssetHandle,assets::AssetState *);
+void viewport_asset_release(Viewport *,assets::AssetHandle);
 // Pick visible origin markers first, then nearest ray hit of actual mesh world AABBs
 // (coarse, not triangles), in local top-left pixels of the last successful draw.
 veingine::level::ObjectId viewport_pick(const Viewport *, float local_x, float local_y);

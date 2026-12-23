@@ -162,7 +162,8 @@ void actors_destroy(Actors *a) {
     free(a->routes); free(a->spawned); free(a->formation_members); free(a->access_claims); free(a);
 }
 ActorRuntimeStats actors_stats(const Actors *a) { return a ? a->stats : ActorRuntimeStats{}; }
-ActorStatus actors_spawn(Actors *a, const ActorSpawn *spawns, uint32_t count, ecs::EcsEntity *out) {
+static ActorStatus spawn(Actors *a,const ActorSpawn *spawns,uint32_t count,ActorSpawnSetup setup,ecs::EcsEntity *out) {
+    if(setup.prepare&&(!setup.rollback||count!=1))return ACTORS_INVALID;
     if (!a || a->access_batch || !spawns || !count || !out || !detail::collect(a)) return ACTORS_INVALID;
     if (count > a->config.max_actors - a->count||count>UINT64_MAX-a->appearance_serial) return ACTORS_LIMIT;
     auto &w = *a->world;
@@ -172,6 +173,9 @@ ActorStatus actors_spawn(Actors *a, const ActorSpawn *spawns, uint32_t count, ec
         if (!ecs::ecs_has(w.ecs, spawn.owner, w.player) || spawn.definition >= w.content->actor_count ||
             !isfinite(spawn.x) || !isfinite(spawn.z)) return ACTORS_INVALID;
         const auto &def=*w.content->actors[spawn.definition];
+        const auto *appearance=prefab_appearance(def);
+        const auto *layout=appearance?appearance_layout_find(a->config.appearances,a->config.appearance_count,appearance->race):nullptr;
+        if((layout&&!layout->combinations)||(spawn.appearance_code!=UINT64_MAX&&spawn.appearance_code>=(layout?layout->combinations:1)))return ACTORS_INVALID;
         const auto seed=appearance_seed(spawn,a->appearance_serial+i+1);
         const float scale=spawn_scale(def,spawn,seed);
         const auto radius=actor_collision_radius(def,scale);
@@ -208,7 +212,10 @@ ActorStatus actors_spawn(Actors *a, const ActorSpawn *spawns, uint32_t count, ec
         const auto seed=appearance_seed(spawn,a->appearance_serial+i+1);
         const float scale=spawn_scale(def,spawn,seed);
         transform.scale={scale,scale,scale};
-        const Owner owner{spawn.owner};const IndividualAppearance appearance{seed,spawn.appearance_code};
+        const auto *appearance_def=prefab_appearance(def);
+        const auto *layout=appearance_def?appearance_layout_find(a->config.appearances,a->config.appearance_count,appearance_def->race):nullptr;
+        const uint64_t code=spawn.appearance_code==UINT64_MAX?(layout?seed%layout->combinations:0):spawn.appearance_code;
+        const Owner owner{spawn.owner};const IndividualAppearance appearance{seed,code};
         const MoveOrder idle{};
         if (ecs::ecs_set(w.ecs,a->spawned[i],w.owner,&owner)!=ecs::ECS_OK||
             ecs::ecs_set(w.ecs,a->spawned[i],w.appearance,&appearance)!=ecs::ECS_OK||
@@ -218,17 +225,21 @@ ActorStatus actors_spawn(Actors *a, const ActorSpawn *spawns, uint32_t count, ec
             return ACTORS_INVALID;
         }
     }
+    if(setup.prepare&&!setup.prepare(setup.context,a->spawned[0])){
+        const auto newborn=a->spawned[0];
+        if(!setup.rollback(setup.context,newborn)||ecs::ecs_despawn(w.ecs,newborn)!=ecs::ECS_OK)return ACTORS_INTERNAL;
+        return ACTORS_SETUP_REJECTED;
+    }
     memcpy(out, a->spawned, size_t(count) * sizeof(ecs::EcsEntity));
     a->stats.actors = total;
     a->appearance_serial+=count;
     return ACTORS_OK;
 }
-bool actors_discard_unpublished(Actors *a,ecs::EcsEntity e){
-    if(!a||a->access_batch||!world_motion(*a->world,e))return false;
-    const auto *m=static_cast<const MoveOrder *>(ecs::ecs_get_const(a->world->ecs,e,a->world->movement));
-    if(!m||m->state!=MOVE_IDLE||m->route.generation||!a->stats.actors)return false;
-    if(ecs::ecs_despawn(a->world->ecs,e)!=ecs::ECS_OK)return false;
-    --a->stats.actors;
-    return true;
+ActorStatus actors_spawn(Actors *a,const ActorSpawn *spawns,uint32_t count,ecs::EcsEntity *out){
+    return spawn(a,spawns,count,{},out);
+}
+ActorStatus actors_spawn_with(Actors *a,const ActorSpawn &definition,ActorSpawnSetup setup,ecs::EcsEntity *out){
+    if(!setup.prepare||!setup.rollback)return ACTORS_INVALID;
+    return spawn(a,&definition,1,setup,out);
 }
 } // namespace veingine::examples::veinbash

@@ -42,7 +42,8 @@ struct Zone {
     ZoneDef definition;
     Anchor *anchors;
     ZoneSlot *slots;
-    uint32_t *desired;
+    uint32_t *desired;double *distances;
+    scene::Vec3 last_listener;bool selection_valid;
     uint32_t columns,rows,first_emitter,day_clip,night_clip,layers;
     float group_m,climate[2];
 };
@@ -175,7 +176,9 @@ bool create_zone(ClientAudio *a,Zone &z){
     z.anchors=static_cast<Anchor *>(calloc(size_t(z.columns)*z.rows,sizeof(Anchor)));
     z.slots=static_cast<ZoneSlot *>(calloc(z.definition.max_sources,sizeof(ZoneSlot)));
     z.desired=static_cast<uint32_t *>(malloc(size_t(z.definition.max_sources)*sizeof(uint32_t)));
-    if(!z.anchors||!z.slots||!z.desired)return false;
+    if(size_t(z.definition.max_sources)>SIZE_MAX/sizeof(double))return false;
+    z.distances=static_cast<double *>(malloc(size_t(z.definition.max_sources)*sizeof(double)));
+    if(!z.anchors||!z.slots||!z.desired||!z.distances)return false;
     if(z.definition.kind==ZONE_OBJECTS){
         for(uint32_t i=0;i<c.object_count;++i){
             const auto &object=c.objects[i];if(!bound_mesh(z,object.mesh))continue;
@@ -218,41 +221,41 @@ bool update_zone(ClientAudio *a,Zone &z,const scene::Vec3 &listener,float night,
     // A listener move cannot restart the weather envelope. It is shared by
     // all local slots and independent of cluster membership.
     for(uint32_t j=0;j<2;++j)z.climate[j]+=(climate[j]-z.climate[j])*factor;
-    const uint32_t anchors=z.columns*z.rows;
-    // Closest actual occupied clusters, with stable index tie break. Slots
-    // retain their role while selected. Replacement never waits for a
-    // weather envelope; the short PCM coefficient ramp removes clicks
-    // while continuing the recorded loop at its existing playback phase.
-    for(uint32_t i=0;i<count;++i){
-        uint32_t chosen=UINT32_MAX;double best=INFINITY;
+    if(!z.selection_valid||listener.x!=z.last_listener.x||listener.y!=z.last_listener.y||listener.z!=z.last_listener.z){
+        z.last_listener=listener;z.selection_valid=true;++a->stats.zone_searches;
+        // Evaluate each occupied cluster exactly once. A sorted bounded nearest
+        // list keeps ties in original stable anchor-index order; no heap or
+        // allocation in frame path. Stationary listener and unchanged sources
+        // reuse the assigned slots while climate continues smoothing below.
+        for(uint32_t i=0;i<count;++i){z.desired[i]=UINT32_MAX;z.distances[i]=INFINITY;}
+        const uint32_t anchors=z.columns*z.rows;
         for(uint32_t k=0;k<anchors;++k){
             const auto &anchor=z.anchors[k];if(!anchor.count)continue;
-            bool used=false;for(uint32_t j=0;j<i;++j)used|=z.desired[j]==k;
-            if(used)continue;
             const double dx=anchor.x/anchor.count-listener.x,dz=anchor.z/anchor.count-listener.z;
             const double dy=anchor.y/anchor.count+def.height_m-listener.y;
-            const double d=dx*dx+dy*dy+dz*dz;
-            if(d<best){best=d;chosen=k;}
+            const double d=dx*dx+dy*dy+dz*dz;++a->stats.zone_distance_tests;
+            if(!(d<z.distances[count-1]))continue;
+            uint32_t i=count-1;
+            while(i&&d<z.distances[i-1]){z.distances[i]=z.distances[i-1];z.desired[i]=z.desired[i-1];--i;}
+            z.distances[i]=d;z.desired[i]=k;
         }
-        z.desired[i]=chosen;
-    }
-    for(uint32_t i=0;i<count;++i){
-        auto &slot=z.slots[i];slot.selected=false;
-        if(slot.anchor==UINT32_MAX)continue;
-        for(uint32_t j=0;j<count;++j)if(z.desired[j]==slot.anchor){
-            slot.selected=true;z.desired[j]=UINT32_MAX;break;
+        for(uint32_t i=0;i<count;++i){
+            auto &slot=z.slots[i];slot.selected=false;
+            if(slot.anchor==UINT32_MAX)continue;
+            for(uint32_t j=0;j<count;++j)if(z.desired[j]==slot.anchor){
+                slot.selected=true;z.desired[j]=UINT32_MAX;break;
+            }
         }
-    }
-    for(uint32_t i=0;i<count;++i){
-        auto &slot=z.slots[i];
-        if(!slot.selected){
-            // Reuse a departing voice immediately, even during continuous
-            // fast pan (< one cluster per rendered frame). No old cluster
-            // may hold a slot needed by an audible replacement.
+        for(uint32_t i=0;i<count;++i){
+            auto &slot=z.slots[i];if(slot.selected)continue;
+            // Reuse a departing voice immediately, preserving recorded phase.
             for(uint32_t j=0;j<count;++j)if(z.desired[j]!=UINT32_MAX){
                 slot.anchor=z.desired[j];z.desired[j]=UINT32_MAX;slot.selected=true;break;
             }
         }
+    }
+    for(uint32_t i=0;i<count;++i){
+        auto &slot=z.slots[i];
         if(slot.selected)slot.fade=1;
         else if(slot.anchor!=UINT32_MAX){
             // Only a genuinely removed source without any replacement (e.g.
@@ -296,7 +299,7 @@ void retire_object(ClientAudio *a,uint32_t deposit){
         auto &z=a->zones[i];if(!bound_mesh(z,object.mesh))continue;
         const uint32_t k=anchor_index(a,z,object.x,object.z);if(k==UINT32_MAX)continue;
         auto &anchor=z.anchors[k];if(!anchor.count)continue;
-        anchor.x-=object.x;anchor.y-=elevation;anchor.z-=object.z;--anchor.count;
+        anchor.x-=object.x;anchor.y-=elevation;anchor.z-=object.z;--anchor.count;z.selection_valid=false;
         if(!anchor.count)anchor={};
     }
 }
@@ -561,7 +564,7 @@ void client_audio_destroy(ClientAudio *a){
     if(!a)return;
     audio::audio_destroy(a->mixer);
     for(uint32_t i=0;a->zones&&i<a->zone_count;++i){
-        free(const_cast<PathDef *>(a->zones[i].definition.meshes));free(a->zones[i].anchors);free(a->zones[i].slots);free(a->zones[i].desired);
+        free(const_cast<PathDef *>(a->zones[i].definition.meshes));free(a->zones[i].anchors);free(a->zones[i].slots);free(a->zones[i].desired);free(a->zones[i].distances);
     }
     free(a->groups);free(a->zones);free(a->events);free(a->clips);free(a->emitters);free(a->actors);free(a->depletion_generations);free(a->surface);free(a->mix);free(a);
 }

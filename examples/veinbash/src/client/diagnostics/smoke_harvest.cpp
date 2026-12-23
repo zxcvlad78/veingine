@@ -12,7 +12,7 @@
 namespace veingine::examples::veinbash::client {
 bool smoke_gather(Client &c,uint64_t step_ns,const char *cargo_capture) {
     auto *stock=logistics_inventory(c.match->logistics);
-    const auto &player=c.match->players[c.config->local_player];
+    const auto &player=c.match->players[c.local_player];
     uint32_t deposit=UINT32_MAX;ecs::EcsEntity worker{};float nearest=INFINITY;
     visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &t){
         if((a.owner != player.entity))return;
@@ -131,7 +131,7 @@ bool smoke_gather(Client &c,uint64_t step_ns,const char *cargo_capture) {
 bool smoke_crowd(Client &c,uint64_t step_ns,const char *cargo_capture){
     constexpr uint32_t count=3; // diagnostic fixture size, not a game cap
     auto *stock=logistics_inventory(c.match->logistics);
-    const auto owner=c.match->players[c.config->local_player].entity,hq=local_headquarters(c);
+    const auto owner=c.match->players[c.local_player].entity,hq=local_headquarters(c);
     uint32_t deposit=UINT32_MAX;ecs::EcsEntity workers[count]{};
     double best=INFINITY;
     for(uint32_t d=0;d<c.match->economy.deposit_count;++d){

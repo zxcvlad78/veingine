@@ -42,6 +42,8 @@ struct Client {
     const EnvironmentConfig *environment_config{};
     const Content *content{};
     const ClientConfig *config{};
+    const MatchConfig *match_config{};
+    uint32_t local_player{};
     gfx::Texture fog_texture{},minimap_marks{};
     uint8_t *fog_pixels{},*map_marks{},*map_marks_previous{};
     uint64_t fog_uploaded{};
@@ -61,6 +63,9 @@ struct Client {
     Selection selection{};
     ecs::EcsEntity *pending_sites{},*new_actors{},*command_members{};
     uint8_t *gather_tools{};bool gather_no_tool{};
+    ResourceAmount *hud_stock_rows{};uint32_t resource_offset{};
+    // Published inventory row identities from the last HUD presentation.
+    ecs::EcsEntity hud_stock_entity{};uint32_t hud_stock_offset{},hud_stock_count{};
     ecs::EcsEntity selected_building{},delivery_target{},haul_source{};
     uint32_t selected_deposit{UINT32_MAX};
     uint32_t selection_offset{},pending_count{},build_definition{UINT32_MAX},recipe_choice{UINT32_MAX},haul_resource{UINT32_MAX},recruitment_choice{UINT32_MAX},equipment_choice{UINT32_MAX},rendered_actors{},inventory_offset{};

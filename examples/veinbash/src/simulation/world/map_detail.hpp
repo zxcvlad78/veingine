@@ -14,6 +14,8 @@ struct TerrainMap {
     float *decks; // optional O(1) lookup; NaN means no bridge on this cell
 };
 namespace detail {
+// Exact axis raster using the same grid edge comparisons as all map footprints.
+bool axis_cells(uint32_t count,float cell_size,double low,double high,uint32_t *first,uint32_t *end);
 inline uint16_t effective_cost(const TerrainMap &m, uint32_t cell) {
     return m.overlay[cell] ? 0 : m.base[cell];
 }

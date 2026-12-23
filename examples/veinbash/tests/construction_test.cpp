@@ -19,8 +19,8 @@ return {version=3,prefabs={{id='wood',components={identity={name='Wood'},item_ma
 {id='ore',components={identity={name='Ore'},item_mass={unit_mass=3}}},
 {id='board',components={identity={name='Board'},item_mass={unit_mass=1}}},
 {id='worker',components={identity={name='Worker'},mesh={key='worker.mesh'},health={hp=100},motion={speed=2,radius=.35}}},
-{id='hall',components={identity={name='Hall'},mesh={key='hall.mesh'},health={hp=100},footprint={width=2,depth=2}}},
-{id='mill',components={identity={name='Mill'},mesh={key='mill.mesh'},health={hp=100},footprint={width=2,depth=2}}}},
+{id='hall',components={identity={name='Hall'},mesh={key='hall.mesh'},footprint={width=2,depth=2}}},
+{id='mill',components={identity={name='Mill'},mesh={key='mill.mesh'},footprint={width=2,depth=2}}}},
  map={columns=12,rows=12,cell_size=2,costs=costs,starts={{id='start',building='hall',x=-7,z=-1}}}}
 )LUA";
 constexpr char economy[]=R"LUA(
@@ -93,7 +93,8 @@ int main(){
     e::EcsEntity owner{},enemy{},hq{},worker{},site{};
     check(v::world_add_player(&world,hall,&owner)==e::ECS_OK&&v::world_add_player(&world,hall,&enemy)==e::ECS_OK&&
           v::world_place_headquarters(&world,owner,-7,-1,&hq)==v::PLACEMENT_OK&&
-          v::logistics_register_building(log,hq)==v::INVENTORY_OK&&building(world,hq)->finished,"initial HQ finished");
+          v::logistics_register_building(log,hq)==v::INVENTORY_OK&&building(world,hq)->finished&&
+          v::world_alive(world,hq)&&!e::ecs_has(world.ecs,hq,world.health),"healthless HQ is finished and usable");
     const v::ActorSpawn spawn{owner,0,-5,-1};
     check(v::actors_spawn(actors,&spawn,1,&worker)==v::ACTORS_OK&&
           v::logistics_register_actor(log,worker)==v::INVENTORY_OK,"actual worker");
@@ -106,7 +107,8 @@ int main(){
           v::construction_place(c,owner,mill,7,7,&site)==v::CONSTRUCTION_PLACEMENT&&!site.generation,
           "reject unauthorized/free/deposit-covered sites");
     check(v::construction_place(c,owner,mill,3,-1,&site)==v::CONSTRUCTION_OK&&
-          !building(world,site)->finished&&qty(stock,site,wood)==0&&qty(stock,site,ore)==0,
+          !building(world,site)->finished&&v::world_alive(world,site)&&!e::ecs_has(world.ecs,site,world.health)&&
+          qty(stock,site,wood)==0&&qty(stock,site,ore)==0,
           "actual empty unfinished site");
     e::EcsEntity rejected{};
     check(v::construction_remaining(c)==0 &&

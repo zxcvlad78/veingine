@@ -31,7 +31,7 @@ struct VisualDepositModel { char resource[128], mesh[256]; };
 struct VisualScenery {char mesh[256];float x,z,scale,yaw;};
 struct VisualEquipmentDef {char resource[128],mesh[256];uint32_t work_clip;float work_contact;};
 struct VisualWearableDef {char slot[128],resource[128],mesh[256];};
-struct ClientSpawn;
+struct AppearanceLayout;
 struct VisualCosmeticChoiceDef {char id[128],mesh[256];};
 struct VisualCosmeticDef {char id[128],hidden_by_slot[128];const VisualCosmeticChoiceDef *choices;uint32_t choice_count;};
 struct VisualActorRig {
@@ -68,7 +68,7 @@ struct VisualConfig {
 assets::AssetLoader visual_config_loader();
 const VisualActorRig *visual_find_actor_rig(const VisualConfig &,const char *mesh);
 // Named authored choices must cover all groups; no explicit list uses random seeded appearance.
-bool visual_appearance_code(const VisualActorRig &,const ClientSpawn &,uint64_t *out);
+bool visual_appearance_matches(const VisualActorRig &,const AppearanceLayout *);
 const char *visual_find_deposit_model(const VisualConfig &, const char *resource);
 bool visual_find_binding(const VisualConfig &, const char *mesh,uint32_t *out);
 bool visual_find_material(const VisualConfig &, const char *mesh, uint32_t *out);

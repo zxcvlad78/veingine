@@ -8,6 +8,10 @@ struct HudLayout {
     uint32_t group_count;
 };
 HudLayout hud_layout(float width,float height,const ClientConfig &);
+struct HudResourcePage {ui::UiRect cells,previous,next;uint32_t offset,count,total;float stride;};
+// One geometry contract for visible top resource rows and page controls.
+HudResourcePage hud_resource_page(const HudLayout &,uint32_t total,uint32_t offset);
+uint32_t hud_resource_page_step(const HudResourcePage &,bool forward);
 ui::UiRect hud_map_fit(ui::UiRect,float world_width,float world_depth);
 // Font metric-aware single-line label: vertical centering, bounded shrinking,
 // UTF-8 scalar-safe ellipsis rather than clipping half a glyph.

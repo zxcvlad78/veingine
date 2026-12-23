@@ -45,7 +45,7 @@ bool smoke_choose_entry(Client &c,HudAction mode,uint32_t index){
     return view_input(c,box.x+box.width*.5f,box.y+box.height*.5f,false)&&c.choice_mode==HUD_ACTION_COUNT;
 }
 bool smoke_fog(Client &c){
-    const auto player=c.config->local_player;
+    const auto player=c.local_player;
     const auto *state=fog_cells(c.match->fog,player);
     uint32_t unknown=0,visible=0,explored=0,hidden=0;
     for(uint32_t i=0;i<map_cell_count(c.match->world.map);++i){
@@ -84,7 +84,7 @@ bool smoke_command(Client &c) {
     ecs::EcsEntity second_actor{};
     visit_actors(c, [&](ecs::EcsEntity e, const ActorView &a, const scene::Transform &t) {
         if (!second_actor.generation && (e != c.diagnostics.first_actor) &&
-            (a.owner == c.match->players[c.config->local_player].entity) &&
+            (a.owner == c.match->players[c.local_player].entity) &&
             project(c, actor_center(c, a, t), &second) && second.x >= 0 && second.x < c.w &&
             second.y > c.config->header_height && second.y < c.h - c.config->hud_height)
             second_actor = e;
@@ -186,9 +186,9 @@ bool smoke_command(Client &c) {
         for(uint32_t r=0;r<item;++r){uint64_t n{};if(!inventory_quantity(stock,c.diagnostics.first_actor,r,&n))return false;ordinal+=n!=0;}
         const auto inventory_layout=command_layout(c);
         if(ordinal>=stock_capacity(inventory_layout))c.inventory_offset=ordinal;
-        const auto offset=stock_offset(c,inventory_layout,c.diagnostics.first_actor);
-        if(ordinal<offset||ordinal-offset>=stock_capacity(inventory_layout))return false;
-        const auto box=stock_slot(inventory_layout,ordinal-offset);
+        StockPage page{};if(!present_stock_page(c,inventory_layout,c.diagnostics.first_actor,&page)||
+            ordinal<page.offset||ordinal-page.offset>=page.count)return false;
+        const auto box=stock_slot(inventory_layout,ordinal-page.offset);
         if(!view_input(c,box.x+box.width*.5f,box.y+box.height*.5f,true)||
             !inventory_slot_resource(stock,c.diagnostics.first_actor,slot,&item)||item!=inventory_no_item)return false;
         item=original_item;
@@ -238,7 +238,7 @@ bool smoke_order_fifo(Client &c,uint64_t step_ns,const char *capture_path){
     const auto *map=c.match->world.map;uint32_t current{};
     const float cell_size=map_cell_size(map);
     if(!map_world_to_cell(map,origin.x,origin.z,&current))return false;
-    auto *flow=flow_create(map_cell_count(map),size_t(c.config->flow_budget_mib)*1024*1024);
+    auto *flow=flow_create(map_cell_count(map),c.match_config->actors.max_flow_bytes);
     if(!flow)return false;
     if(!flow_build(flow,map,current,radius)){flow_destroy(flow);return false;}
     struct Point{float x,z;uint64_t rank;};

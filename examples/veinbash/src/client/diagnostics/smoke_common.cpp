@@ -58,7 +58,7 @@ bool smoke_tick(Client &c,uint64_t step_ns){
             if(subject.generation||a.definition>=c.assets.actor_count)return;
             const auto &skin=c.assets.skins[a.definition];
             const auto *player=static_cast<const animation::AnimationPlayer *>(ecs::ecs_get_const(c.match->world.ecs,e,c.actor_visual_ids.animation));
-            const auto *pose=static_cast<const r3::SkinRenderer *>(ecs::ecs_get_const(c.match->world.ecs,e,c.render_ids.skin));
+            const auto *pose=static_cast<const r3::SkinRenderer *>(ecs::ecs_get_const(c.match->world.ecs,actor_visual_body(c.match->world,c.actor_visual_ids,e),c.render_ids.skin));
             if(!player||!pose||!player->ready||player->clip>=64||player->clip==skin.idle_clip||player->clip==skin.move_clip||
                player->time<.3||pose->frame_a==pose->frame_b||(c.diagnostics.captured_work_clips&(1ULL<<player->clip)))return;
             subject=e;clip=player->clip;

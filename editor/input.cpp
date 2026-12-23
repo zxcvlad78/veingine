@@ -31,11 +31,13 @@ void begin_field(App &a, Field f) {
         return;
     if (a.focus == f)
         return;
-    if (!editor_ui_field_value(a.ui, f, a.entry, sizeof(a.entry)))
+    if (f==Field::file?!copy(a.entry,sizeof(a.entry),a.draft_path):
+                       !editor_ui_field_value(a.ui, f, a.entry, sizeof(a.entry)))
         return;
     if (!copy(a.original_entry, sizeof(a.original_entry), a.entry))
         return;
     a.pending = ActionKind::none;
+    a.save_confirmation={};
     a.dirty_close = false;
     a.focus = f;
     a.cursor = strlen(a.entry);
@@ -101,9 +103,13 @@ bool apply_field(App &a) {
         return true;
     }
     if (a.focus == Field::file) {
-        bool ok = copy(a.path, sizeof(a.path), a.entry);
-        if (ok)
+        bool ok = copy(a.draft_path, sizeof(a.draft_path), a.entry);
+        if (ok){
+            a.pending=ActionKind::none;
+            a.save_confirmation={};
             close_field(a);
+            message(a,"Path entered. Use Open or Save As; Save writes the current document.");
+        }
         return ok;
     }
     uint32_t schema{}, property{};
@@ -134,6 +140,7 @@ void key(App &a, const SDL_KeyboardEvent &key, graphics::RenderError &e) {
         const auto k = key.scancode;
         if (k == SDL_SCANCODE_ESCAPE) {
             close_field(a);
+            a.pending=ActionKind::none;a.save_confirmation={};
             message(a, "Edit canceled");
             return;
         }
@@ -191,7 +198,7 @@ void key(App &a, const SDL_KeyboardEvent &key, graphics::RenderError &e) {
         return;
     }
     if (ctrl && key.scancode == SDL_SCANCODE_S)
-        command(ActionKind::save);
+        command((key.mod & SDL_KMOD_SHIFT)?ActionKind::save_as:ActionKind::save);
     else if (ctrl && key.scancode == SDL_SCANCODE_O)
         command(ActionKind::open);
     else if (ctrl && key.scancode == SDL_SCANCODE_N)
@@ -209,6 +216,7 @@ void key(App &a, const SDL_KeyboardEvent &key, graphics::RenderError &e) {
     else if (!ctrl && key.scancode == SDL_SCANCODE_S)
         command(ActionKind::gizmo_scale);
     else if (key.scancode == SDL_SCANCODE_ESCAPE) {
+        a.pending=ActionKind::none;a.save_confirmation={};
         if (a.theme_menu) {
             a.theme_menu = false;
             editor_ui_theme_menu(a.ui, false);

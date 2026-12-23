@@ -11,8 +11,8 @@ namespace veingine::examples::veinbash::client {
 ui::UiColor owner_color(const Client &c, ecs::EcsEntity owner) {
     if (owner.index < c.match->world.max_entities && c.match->owner_index[owner.index]) {
         const uint32_t i = c.match->owner_index[owner.index] - 1;
-        if (i < c.config->player_count && (owner == c.match->players[i].entity))
-            return color(c.config->players[i].tint);
+        if (i < c.match_config->player_count && (owner == c.match->players[i].entity))
+            return color(c.config->player_colors[i].tint);
     }
     return color(c.config->colors.ui_muted);
 }
@@ -20,8 +20,8 @@ bool update_minimap_marks(Client &c){
     const auto &terrain=c.content->terrain;
     const size_t bytes=size_t(map_cell_count(c.match->world.map))*4;
     memset(c.map_marks,0,bytes);
-    const auto owner=c.match->players[c.config->local_player].entity;
-    const auto *fog=fog_cells(c.match->fog,c.config->local_player);
+    const auto owner=c.match->players[c.local_player].entity;
+    const auto *fog=fog_cells(c.match->fog,c.local_player);
     const auto memory=c.config->fog_memory_darkness;
     const auto &palette=c.config->colors;
     bool ok=true;
@@ -64,10 +64,10 @@ bool update_minimap_marks(Client &c){
         stamp(rect,rgb,priority,friendly?nullptr:fog);
     };
     visit_buildings(c,[&](ecs::EcsEntity e,const BuildingView &b,const scene::Transform &t){
-        if(world_health(c.match->world,e)<=0||b.definition>=c.content->building_count)return;
+        if(!world_alive(c.match->world,e)||b.definition>=c.content->building_count)return;
         const auto &def=*c.content->buildings[b.definition];marker(e,b.owner,t,true,prefab_width(def),prefab_depth(def));
     });
-    visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &t){if(world_health(c.match->world,e)>0)marker(e,a.owner,t,false,0,0);});
+    visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &t){if(world_alive(c.match->world,e))marker(e,a.owner,t,false,0,0);});
     if(!ok)return false;
     if(!memcmp(c.map_marks,c.map_marks_previous,bytes))return true;
     if(!gfx::texture_update(c.minimap_marks,c.map_marks,bytes,&c.error))return false;

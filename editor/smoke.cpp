@@ -1,5 +1,7 @@
 #include "app.hpp"
 #include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
 #include <string.h>
 namespace veingine::editor {
 bool smoke_input_events(App &a) {
@@ -65,6 +67,75 @@ static bool property_equals(App &a, veingine::level::ObjectId id, uint32_t index
         }
     return false;
 }
+static bool smoke_save_paths(App &a,graphics::RenderError &err){
+    if(!a.document_path[0]||dirty(a))return false;
+    char working[entry_capacity]{},bad[entry_capacity]{};
+    if(!copy(working,sizeof(working),a.document_path))return false;
+    const int written=snprintf(bad,sizeof(bad),"%s.bad.XXXXXX",working);
+    if(written<0||size_t(written)>=sizeof(bad))return false;
+    const int fd=mkstemp(bad);
+    if(fd<0)return false;
+    constexpr char old_bytes[]="Invalid B, preserve these exact bytes";
+    constexpr char changed_bytes[]="An external edit to B";
+    bool ok=write(fd,old_bytes,sizeof(old_bytes))==ssize_t(sizeof(old_bytes));
+    ok=close(fd)==0&&ok;
+    auto bytes_equal=[&](const char *bytes,size_t size){
+        FILE *f=fopen(bad,"rb");if(!f)return false;
+        char data[128]{};const auto n=fread(data,1,sizeof(data),f);
+        const bool same=n==size&&!ferror(f)&&!memcmp(data,bytes,size);
+        return fclose(f)==0&&same;
+    };
+    auto draft=[&](const char *path){
+        begin_field(a,Field::file);
+        if(a.focus!=Field::file)return false;
+        insert_text(a,path);return apply_field(a);
+    };
+    const auto revision=veingine::level::document_revision(a.doc);
+    const auto generation=veingine::level::document_world_generation(a.doc);
+    if(ok)ok=draft(bad)&&!strcmp(a.document_path,working)&&!strcmp(a.draft_path,bad);
+    if(ok){
+        act(a,{ActionKind::open,0},{},err);
+        ok=!strcmp(a.document_path,working)&&!strcmp(a.draft_path,bad)&&
+            veingine::level::document_world_generation(a.doc)==generation&&
+            veingine::level::document_revision(a.doc)==revision;
+    }
+    if(ok){
+        act(a,{ActionKind::save,0},{},err);
+        ok=!strcmp(a.document_path,working)&&bytes_equal(old_bytes,sizeof(old_bytes));
+    }
+    if(ok){
+        act(a,{ActionKind::save_as,0},{},err);
+        ok=a.pending==ActionKind::save_as&&!strcmp(a.document_path,working)&&bytes_equal(old_bytes,sizeof(old_bytes));
+    }
+    if(ok){
+        FILE *f=fopen(bad,"wb");
+        if(!f)ok=false;
+        else{const bool wrote=fwrite(changed_bytes,1,sizeof(changed_bytes),f)==sizeof(changed_bytes);ok=fclose(f)==0&&wrote;}
+    }
+    if(ok){
+        // A changed target invalidates the first confirmation.
+        act(a,{ActionKind::save_as,0},{},err);
+        ok=a.pending==ActionKind::save_as&&!strcmp(a.document_path,working)&&bytes_equal(changed_bytes,sizeof(changed_bytes));
+    }
+    if(ok){
+        act(a,{ActionKind::save_as,0},{},err);
+        ok=a.pending==ActionKind::none&&!strcmp(a.document_path,bad)&&!dirty(a)&&
+           !bytes_equal(changed_bytes,sizeof(changed_bytes));
+    }
+    if(ok){
+        // The confirmed destination is a real level; reopen it, then return
+        // to the original smoke document for subsequent interaction checks.
+        act(a,{ActionKind::open,0},{},err);
+        ok=!strcmp(a.document_path,bad)&&veingine::level::document_world_generation(a.doc)!=generation;
+    }
+    if(ok){
+        ok=draft(working);
+        if(ok){act(a,{ActionKind::open,0},{},err);ok=!strcmp(a.document_path,working)&&!dirty(a);}
+    }
+    unlink(bad);
+    if(!ok)fprintf(stderr,"Save/Open destination regression: %s\n",a.status);
+    return ok;
+}
 bool smoke_step(App &a, int frame, ui::UiInput *in, graphics::RenderError &err, uint32_t initial_count,
                 veingine::level::ObjectId first) {
     const auto name = field_for(a, schema_index(a.doc, "name"), "name");
@@ -110,7 +181,9 @@ bool smoke_step(App &a, int frame, ui::UiInput *in, graphics::RenderError &err, 
     case 13: click = {ActionKind::theme, 0}; break;
     case 14: click = {ActionKind::theme_choose, (a.theme_index + 1) % a.theme_count}; break;
     case 15: click = {ActionKind::save, 0}; break;
-    case 16: click = {ActionKind::open, 0}; break;
+    case 16:
+        if(!smoke_save_paths(a,err))return false;
+        click = {ActionKind::open, 0}; break;
     case 17: click = {ActionKind::select, 0}; break;
     case 18: click = {ActionKind::focus, 0}; break;
     case 19: {
@@ -147,7 +220,39 @@ bool smoke_step(App &a, int frame, ui::UiInput *in, graphics::RenderError &err, 
     case 28: click = {ActionKind::component_add, light}; break;
     case 29: edit_field(enabled); break;
     case 30: if (!enter(enabled, "false")) return false; break;
-    case 31: edit_field(mesh); break;
+    case 31: {
+        const auto *const *paths=veingine::assets::asset_catalog_paths(a.assets);
+        const auto count=veingine::assets::asset_catalog_count(a.assets);
+        uint32_t model=UINT32_MAX,incompatible=UINT32_MAX;
+        for(uint32_t i=0;i<count;++i){
+            if(!strcmp(paths[i],"example.obj"))model=i;
+            if(!strcmp(paths[i],"project.schema"))incompatible=i;
+        }
+        if(model==UINT32_MAX||incompatible==UINT32_MAX)return false;
+        char prior_name[entry_capacity]{},prior_mesh[entry_capacity]{};
+        if(!veingine::level::document_property_text(a.doc,first,schema_index(a.doc,"name"),0,prior_name,sizeof(prior_name))||
+           !veingine::level::document_property_text(a.doc,first,schema_index(a.doc,"mesh"),0,prior_mesh,sizeof(prior_mesh)))return false;
+        const auto before=veingine::level::document_revision(a.doc);
+        begin_field(a,name);
+        act(a,{ActionKind::assets,0},{},err);
+        act(a,{ActionKind::asset_choose,model},{},err);
+        if(a.asset_choice.lease.generation||!property_equals(a,first,schema_index(a.doc,"name"),"name",prior_name))return false;
+        close_field(a);begin_field(a,mesh);
+        act(a,{ActionKind::assets,0},{},err);
+        act(a,{ActionKind::asset_choose,incompatible},{},err);
+        if(!a.asset_choice.lease.generation)return false;
+        for(unsigned i=0;a.asset_choice.lease.generation&&!a.asset_choice.accepted&&i<2000;++i){
+            poll_asset_choice(a);SDL_Delay(1);
+        }
+        if(a.asset_choice.lease.generation||!property_equals(a,first,schema_index(a.doc,"mesh"),"path",prior_mesh))return false;
+        act(a,{ActionKind::assets,0},{},err);
+        act(a,{ActionKind::asset_choose,model},{},err);
+        if(!a.asset_choice.lease.generation)return false;
+        close_field(a);poll_asset_choice(a);
+        if(a.asset_choice.lease.generation||veingine::level::document_revision(a.doc)!=before||
+           !property_equals(a,first,schema_index(a.doc,"mesh"),"path",prior_mesh))return false;
+        edit_field(mesh);break;
+    }
     case 32: click = {ActionKind::assets, 0}; break;
     case 33: {
         const auto *const *paths = veingine::assets::asset_catalog_paths(a.assets);
@@ -157,6 +262,11 @@ bool smoke_step(App &a, int frame, ui::UiInput *in, graphics::RenderError &err, 
         click = {ActionKind::asset_choose, index}; break;
     }
     case 34:
+        // Async validation uses the real loader, so this test waits only
+        // for its bounded lease, not an arbitrary frame delay.
+        for(unsigned i=0;a.asset_choice.lease.generation&&!a.asset_choice.accepted&&i<2000;++i){
+            poll_asset_choice(a);SDL_Delay(1);
+        }
         if (!property_equals(a, first, schema_index(a.doc, "mesh"), "path", "example.obj") ||
             !property_equals(a, first, light, "enabled", "false")) return false;
         click = {ActionKind::assets, 0}; break;
@@ -190,7 +300,7 @@ bool smoke_step(App &a, int frame, ui::UiInput *in, graphics::RenderError &err, 
             return false;
         const auto before = editor_ui_stats(a.ui);
         for (unsigned i = 0; i < 8; ++i)
-            if (!editor_ui_sync(a.ui, a.doc, a.selected, a.focus, a.entry, a.cursor, a.all_selected, a.path,
+            if (!editor_ui_sync(a.ui, a.doc, a.selected, a.focus, a.entry, a.cursor, a.all_selected, a.document_path,a.draft_path,
                                 a.status, dirty(a)) ||
                 !editor_ui_layout(a.ui, w, h) || !editor_ui_input(a.ui, idle, &action) ||
                 action.kind != ActionKind::none || !editor_ui_draw(a.ui, texture, idle, &cached))

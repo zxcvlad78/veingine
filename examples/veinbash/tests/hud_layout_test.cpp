@@ -67,6 +67,16 @@ int main(){
           tall.x==55&&tall.y==20&&tall.width==90&&tall.height==180,"actual rectangular map aspect, letterbox centered");
     cfg.hud_height=240;cfg.map_side=216;
     const auto cramped=v::hud_layout(960,640,cfg);
+    const auto many=v::hud_resource_page(cramped,1000,0);
+    check(many.count>0&&many.count<1000&&many.offset==0&&many.previous.width>0&&many.next.width>0&&
+          within(many.previous,cramped.top_resources)&&within(many.next,cramped.top_resources)&&within(many.cells,cramped.top_resources),
+          "large catalogue at minimum window remains visible and pageable");
+    const auto second=v::hud_resource_page(cramped,1000,v::hud_resource_page_step(many,true));
+    const auto last=v::hud_resource_page(cramped,1000,UINT32_MAX);
+    check(second.offset==many.count&&v::hud_resource_page_step(second,false)==0&&last.offset+last.count==1000&&
+          v::hud_resource_page_step(last,true)==last.offset&&last.stride>0,"page controls clamp and expose all resources");
+    const auto small=v::hud_resource_page(cramped,3,UINT32_MAX);
+    check(small.count==3&&!small.offset&&!small.previous.width&&!small.next.width,"fit catalogue uses entire header without controls");
     check(within(cramped.details,cramped.details_frame)&&cramped.details_frame.width>=960*.29f-1&&
           within(cramped.status,cramped.details_frame),"max HUD height reserves usable details even at minimum window width");
     const ui::UiGlyph glyphs[]{{'.',4,4,0,4,4,{0,0,1,1}},{'A',8,8,0,8,8,{0,0,1,1}},{0x410,8,8,0,8,8,{0,0,1,1}}};

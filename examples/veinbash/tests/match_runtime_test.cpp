@@ -18,7 +18,7 @@ local costs={} for i=1,20*20 do costs[i]=1 end
 return {version=3,prefabs={
 {id='axe',components={identity={name='Axe'},item_mass={unit_mass=1}}},
 {id='timber',components={identity={name='Timber'},item_mass={unit_mass=2}}},
-{id='worker',components={identity={name='Worker'},mesh={key='worker.mesh'},health={hp=90},motion={speed=2,radius=.2},vision={sight=16}}},
+{id='worker',components={identity={name='Worker'},mesh={key='worker.mesh'},health={hp=90},motion={speed=2,radius=.2},vision={sight=16},attack={damage=100,reach=2.8,period_ns=100000000,impact_ns=100000000}}},
 {id='hall',components={identity={name='Hall'},mesh={key='hall.mesh'},health={hp=100},footprint={width=1,depth=1},vision={sight=5}}}},
 map={columns=20,rows=20,cell_size=1,costs=costs,starts={{id='west',building='hall',x=-5.5,z=-5.5},{id='east',building='hall',x=5.5,z=5.5}}}}
 )LUA";
@@ -108,8 +108,16 @@ int main(int argc,char **argv){
         check(v::match_place_headquarters(m,owner,5.5f,5.5f,&out)==v::PLACEMENT_OK&&out.generation,"valid retry of manual headquarters");
         const auto blue=m->players[0].entity;const auto *p=get<v::Player>(*m,blue,m->world.player);check(p&&p->headquarters.generation,"authored automatic headquarters");
         const auto worker=m->initial_entities[0],source=v::logistics_deposit_entity(m->logistics,0);
+        const auto initial_stock=digest(*m);
+        check(v::match_can_change_equipment(*m,blue,worker)&&!v::match_can_change_equipment(*m,owner,worker)&&
+              v::match_unequip(m,owner,worker)==v::INVENTORY_OWNER&&digest(*m)==initial_stock,
+              "immediate equipment actions reject foreign actor without mutation");
         v::OrderCommand gather{v::ORDER_GATHER,source,p->headquarters};
         check(v::match_issue(m,blue,&worker,1,gather,false).accepted==1,"physical gather order");
+        const auto active=digest(*m);
+        check(!v::match_can_change_equipment(*m,blue,worker)&&v::match_unequip(m,blue,worker)!=v::INVENTORY_OK&&
+              v::match_retry_logistics(m,blue,worker)==v::LOGISTICS_INTERRUPTED&&digest(*m)==active,
+              "immediate action cannot override executing orders");
         v::OrderCommand move{v::ORDER_MOVE,{},{},{},-6.5f,-3.5f};
         check(v::match_issue(m,blue,&worker,1,move,true).accepted==1,"queued move after gather");
         check(!v::match_issue(m,owner,&worker,1,move,false).accepted,"foreign order rejected");
@@ -126,6 +134,22 @@ int main(int argc,char **argv){
     const auto *blue=get<v::Player>(*headless,headless->players[0].entity,headless->world.player);uint64_t delivered{};
     check(extraction&&delivery&&blue&&v::inventory_quantity(v::logistics_inventory(headless->logistics),blue->headquarters,timber,&delivered)&&delivered==3,"actual extraction and delivery journal survives queue dispatch");
     for(auto *m:all){check(v::inventory_integrity(v::logistics_inventory(m->logistics)),"inventory integrity");v::match_destroy(m);}
+    // A kill in the current fixed tick must revoke the scout's sole sight
+    // before orders or the client can use the completed match state.
+    const v::MatchSpawnDef duel_spawns[]{{"worker",0,-3.5f,-4.5f},{"worker",1,-1.5f,-4.5f}};
+    auto duel_config=config;duel_config.spawns=duel_spawns;duel_config.spawn_count=2;
+    auto *duel=v::match_create(&content,raw,weather,duel_config,{},error,sizeof(error));check(duel,"scout duel",error);
+    const auto scout=duel->initial_entities[0],attacker=duel->initial_entities[1];
+    const auto scout_owner=duel->players[0].entity,enemy_owner=duel->players[1].entity;
+    constexpr float sight_x=2.5f,sight_z=-4.5f;
+    check(v::match_visible(*duel,scout_owner,sight_x,sight_z),"scout reveals beyond HQ sight");
+    check(v::match_issue(duel,enemy_owner,&attacker,1,{v::ORDER_ATTACK,{},scout},false).accepted==1,"duel attack assigned");
+    check(v::match_tick(duel)&&v::world_health(duel->world,scout)>0&&v::match_visible(*duel,scout_owner,sight_x,sight_z),"windup preserves sight");
+    check(v::match_tick(duel)&&!v::world_alive(duel->world,scout)&&
+          !v::match_visible(*duel,scout_owner,sight_x,sight_z)&&
+          v::fog_point(duel->fog,duel->world,0,sight_x,sight_z)==v::FOG_EXPLORED,
+          "lethal impact revokes exclusive sight in same tick, preserves explored history");
+    v::match_destroy(duel);
     a::asset_server_destroy(server);v::content_destroy(&content);
     puts("MatchRuntime: CPU-only deterministic authority, explicit deployment, placement rollback preflight, actual gather/drop and observation failure independence PASS");
 }

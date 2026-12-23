@@ -14,7 +14,7 @@
 
 namespace veingine::examples::veinbash::client {
 bool smoke_production(Client &c,uint64_t step_ns,bool haul_outputs){
-    const auto owner=c.match->players[c.config->local_player].entity,headquarters=local_headquarters(c);
+    const auto owner=c.match->players[c.local_player].entity,headquarters=local_headquarters(c);
     auto *stock=logistics_inventory(c.match->logistics);
     auto tick=[&](){return smoke_tick(c,step_ns);};
     if(c.selection.count&&
@@ -197,11 +197,17 @@ bool smoke_training(Client &c,uint64_t step_ns){
     if(!inventory_totals(stock,task.spawned,&totals)||totals.units||totals.equipped!=inventory_no_tool||
        !actor_visual_equipment_matches(c.match->world,c.render_ids,c.actor_visual_ids,c.assets,stock,task.spawned,&shown)||shown)return false;
     // Select the real crafted stock item by clicking its visible slot.
-    choose_building(c,hq);uint32_t slot=0;bool picked=false;
-    for(uint32_t r=0;r<c.content->resource_count;++r){
-        uint64_t qty{};if(!inventory_quantity(stock,hq,r,&qty)||!qty)continue;
-        const auto box=stock_slot(hud_layout(float(c.w),float(c.h),*c.config),slot++);
-        if(r==tool){picked=view_input(c,box.x+box.width*.5f,box.y+box.height*.5f,false);break;}
+    choose_building(c,hq);bool picked=false;
+    const auto inventory_layout=command_layout(c);
+    StockPage page{};if(!present_stock_page(c,inventory_layout,hq,&page))return false;
+    for(uint32_t i=0;i<page.totals.stacks;++i){
+        if(c.hud_stock_rows[i].resource!=tool)continue;
+        if(i<page.offset||i-page.offset>=page.count){
+            c.inventory_offset=i;if(!present_stock_page(c,inventory_layout,hq,&page))return false;
+        }
+        if(i<page.offset||i-page.offset>=page.count)return false;
+        const auto box=stock_slot(inventory_layout,i-page.offset);
+        picked=view_input(c,box.x+box.width*.5f,box.y+box.height*.5f,false);break;
     }
     if(!picked||c.equipment_choice!=tool)return false;
     select_one(c,task.spawned,false);

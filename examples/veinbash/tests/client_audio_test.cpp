@@ -200,14 +200,19 @@ static void camera_jump_test(const char *root){
               s::hierarchy_update(hierarchy,w.ecs,w.scene)==s::HIERARCHY_OK&&
               v::client_audio_frame(audio,dt),"publish current camera and actual recorded PCM");
     };
-    for(uint32_t i=0;i<50;++i)frame(.1);
+    frame(.1);const auto prepared=v::client_audio_stats(audio);
+    for(uint32_t i=1;i<50;++i)frame(.1);
     const auto before=v::client_audio_stats(audio);check(before.frame_rms>0,"initial forest audible");
+    check(prepared.zone_searches&&prepared.zone_distance_tests&&before.zone_searches==prepared.zone_searches&&
+          before.zone_distance_tests==prepared.zone_distance_tests,"49 stationary frames perform zero additional anchor searches");
     TailProbe probe{};probe.skip=v::client_audio_sample_rate(audio)/200; // authored 5 ms
     check(v::client_audio_capture(audio,tail_sink,&probe),"PCM probe");
     listener.translation.x=82;
     check(e::ecs_set(w.ecs,camera,w.scene.local,&listener)==e::ECS_OK,"jump 164 metres");
     frame(.02);
     const auto moved=v::client_audio_stats(audio);
+    check(moved.zone_searches>before.zone_searches&&moved.zone_distance_tests>before.zone_distance_tests,
+          "listener movement refreshes actual nearest cluster selection");
     check(probe.frames==v::client_audio_sample_rate(audio)/50&&probe.energy>0&&moved.frame_rms>.001f&&
           moved.emitted==before.emitted,"new nearby forest audible within first 20 ms, same recording instances");
     const double jump_rms=sqrt(probe.energy/(2*(probe.frames-probe.skip)));
@@ -322,9 +327,12 @@ int main(int argc,char **argv){
           "only persistent recorded landscape layers during idle");
     stage("calm");
     const float calm=stats.frame_rms,day=stats.environment_gain[0];const uint64_t loops=stats.emitted;
+    const auto zone_searches_before_storm=stats.zone_searches,zone_distance_before_storm=stats.zone_distance_tests;
     night=1;rain=1;wind=1;
     for(uint32_t i=0;i<50;++i)tick();
     stats=v::client_audio_stats(audio);
+    check(stats.zone_searches==zone_searches_before_storm&&stats.zone_distance_tests==zone_distance_before_storm,
+          "weather gain change does not rescan stationary source clusters");
     check(stats.emitted==loops&&stats.environment_gain[0]<day&&stats.environment_gain[1]>0&&
           stats.recorded_rain_gain>.5f&&stats.recorded_wind_gain>.3f&&stats.frame_rms>calm&&!stats.footsteps,
           "recorded night/storm gain and mixed energy increase without replay");

@@ -19,6 +19,8 @@ struct OrderView {
     uint32_t pending{};
     OrderStatus last{};
     uint32_t native_status{};
+    // Last terminal command is retained even when the next queued command starts.
+    bool terminal_valid{};OrderKind terminal_kind{};OrderStatus terminal_status{};uint32_t terminal_native_status{};
 };
 // Capacity is authored pending orders per actor. Reserve ECS sparse pages
 // and queue row storage up front; budget also bounds dispatch grouping scratch.

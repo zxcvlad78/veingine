@@ -65,21 +65,28 @@ bool hud(Client &c){
         clipped_text({box.x+4,box.y+1,13,14},key,accent,.50f);
     }
     const auto headquarters=local_headquarters(c);
-    const auto resources=layout.top_resources;
-    const float stride=c.content->resource_count?resources.width/c.content->resource_count:0;
-    for(uint32_t r=0;r<c.content->resource_count;++r){
-        const float px=resources.x+stride*r;
-        if(stride<18)break;
-        const float size=fminf(resources.height,stride*.48f);
-        const ui::UiRect box{px,resources.y+(resources.height-size)*.5f,size,size};icon(resource_icon(r),box);
-        uint64_t qty{};
-        if(inventory_quantity(stock,headquarters,r,&qty))snprintf(line,sizeof(line),"%llu",(unsigned long long)qty);
-        else snprintf(line,sizeof(line),"-");
-        clipped_text({px+size+4,resources.y,stride-size-6,resources.height},line,ink,.72f);
-        if(hud_contains({px,resources.y,stride,resources.height},c.mx,c.my))snprintf(hover,sizeof(hover),"%s in headquarters: %s",prefab_name(*c.content->resources[r]),line);
+    const auto page=hud_resource_page(layout,c.content->resource_count,c.resource_offset);
+    c.resource_offset=page.offset;
+    InventoryTotals headquarters_totals{};const bool has_stock=read_stock(c,headquarters,&headquarters_totals);
+    uint32_t row=0;
+    for(uint32_t slot=0;slot<page.count;++slot){
+        const uint32_t r=page.offset+slot;const float px=page.cells.x+page.stride*slot;
+        const float size=fminf(page.cells.height,page.stride*.48f);
+        const ui::UiRect box{px,page.cells.y+(page.cells.height-size)*.5f,size,size};icon(resource_icon(r),box);
+        while(has_stock&&row<headquarters_totals.stacks&&c.hud_stock_rows[row].resource<r)++row;
+        const uint64_t qty=has_stock&&row<headquarters_totals.stacks&&c.hud_stock_rows[row].resource==r?c.hud_stock_rows[row].quantity:0;
+        if(has_stock)snprintf(line,sizeof(line),"%llu",(unsigned long long)qty);else snprintf(line,sizeof(line),"-");
+        clipped_text({px+size+4,page.cells.y,fmaxf(0,page.stride-size-6),page.cells.height},line,ink,.72f);
+        if(hud_contains({px,page.cells.y,page.stride,page.cells.height},c.mx,c.my))snprintf(hover,sizeof(hover),"%s in headquarters: %s",prefab_name(*c.content->resources[r]),line);
+    }
+    if(page.previous.width>0){
+        clipped_text(page.previous,"<",page.offset?accent:muted,.85f);
+        clipped_text(page.next,">",page.offset+page.count<page.total?accent:muted,.85f);
+        if(hud_contains(page.previous,c.mx,c.my)||hud_contains(page.next,c.mx,c.my))
+            snprintf(hover,sizeof(hover),"Resources %u-%u / %u | Click arrows or scroll",page.offset+1,page.offset+page.count,page.total);
     }
     uint32_t people=0;
-    visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &){if((a.owner == c.match->players[c.config->local_player].entity)&&world_health(c.match->world,e)>0)++people;});
+    visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &){if((a.owner == c.match->players[c.local_player].entity)&&world_alive(c.match->world,e))++people;});
     const auto pop=layout.top_population;const float pop_icon=fminf(pop.width,pop.height);
     icon(art.population,{pop.x,pop.y,pop_icon,pop_icon});
     snprintf(line,sizeof(line),"%u people",people);
@@ -104,7 +111,7 @@ bool hud(Client &c){
     const auto *source=c.selected_deposit<c.match->economy.deposit_count?c.match->economy.deposits+c.selected_deposit:nullptr;
     uint32_t portrait=art.fallback;float hp=0,max_hp=0;
     const char *heading="SETTLEMENT";
-    if(needs_headquarters(c)){const uint32_t d=c.match->players[c.config->local_player].start->building;portrait=building_icon(d);heading="FOUND YOUR SETTLEMENT";}
+    if(needs_headquarters(c)){const uint32_t d=c.match->players[c.local_player].start->building;portrait=building_icon(d);heading="FOUND YOUR SETTLEMENT";}
     else if(c.build_definition<c.content->building_count){portrait=building_icon(c.build_definition);heading=prefab_name(*c.content->buildings[c.build_definition]);}
     else if(chosen){portrait=actor_icon(chosen->definition);heading=prefab_name(*c.content->actors[chosen->definition]);hp=world_health(c.match->world,c.selection.entries[0]);max_hp=prefab_hp(*c.content->actors[chosen->definition]);}
     else if(source){portrait=resource_icon(source->resource);heading=prefab_name(*c.content->resources[source->resource]);}
@@ -147,7 +154,10 @@ bool hud(Client &c){
             const float max_hp=prefab_hp(*c.content->actors[a->definition]);
             if(max_hp>0)bar({box.x+2,box.y+box.height-6,box.width-4,5},world_health(c.match->world,e)/max_hp,color(p.ui_valid));
             if(i+offset==0)ui::ui_border(c.hud,box,2,accent);
-            if(hud_contains(box,c.mx,c.my))snprintf(hover,sizeof(hover),"%s | HP %.0f | Click: focus, Shift: remove",prefab_name(*c.content->actors[a->definition]),world_health(c.match->world,e));
+            if(hud_contains(box,c.mx,c.my)){
+                if(max_hp>0)snprintf(hover,sizeof(hover),"%s | HP %.0f | Click: focus, Shift: remove",prefab_name(*c.content->actors[a->definition]),world_health(c.match->world,e));
+                else snprintf(hover,sizeof(hover),"%s | Click: focus, Shift: remove",prefab_name(*c.content->actors[a->definition]));
+            }
         }
     }else if(chosen){
         InventoryTotals totals{};LogisticsTask task{};
@@ -275,15 +285,14 @@ bool hud(Client &c){
     clipped_text(layout.inventory_heading,
         source?"RESOURCE":owned_building(c,container)?"WAREHOUSE":"INVENTORY",accent,.70f);
     if(container.generation&&c.build_definition==UINT32_MAX&&!needs_headquarters(c)){
-        uint32_t slot=0;const uint32_t offset=stock_offset(c,layout,container),cap=stock_capacity(layout);
+        StockPage inventory{};const bool valid_stock=present_stock_page(c,layout,container,&inventory);
+        const uint32_t offset=inventory.offset,cap=inventory.capacity;
         // Empty presentation cells make the stock browser readable. They
         // are not fabricated gameplay inventory slots/capacity.
         for(uint32_t i=0;i<cap;++i)icon(art.frame[HUD_SLOT],stock_slot(layout,i),{.63f,.63f,.63f,1});
-        for(uint32_t r=0;r<c.content->resource_count;++r){
-            uint64_t count{};if(!inventory_quantity(stock,container,r,&count)||!count)continue;
-            if(slot++<offset)continue;
-            if(slot-offset>cap)break;
-            const auto box=stock_slot(layout,slot-offset-1);
+        for(uint32_t slot=0;valid_stock&&slot<inventory.count;++slot){
+            const auto row=c.hud_stock_rows[offset+slot];const uint32_t r=row.resource;const uint64_t count=row.quantity;
+            const auto box=stock_slot(layout,slot);
             item(r,box,count,0,false);
             uint64_t worn{};
             if(actor(c,container)&&inventory_equipped_quantity(stock,container,r,&worn)&&worn){
@@ -306,8 +315,8 @@ bool hud(Client &c){
             }
             if((owned_building(c,container)&&c.haul_resource==r)||c.equipment_choice==r)ui::ui_border(c.hud,box,2,accent);
         }
-        InventoryTotals totals{};
-        if(inventory_totals(stock,container,&totals)){
+        if(valid_stock){
+            const auto &totals=inventory.totals;
             snprintf(line,sizeof(line),"%.1f / %.1f kg",totals.mass_kg,totals.capacity.mass_kg);
             clipped_text({layout.inventory.x,layout.inventory_frame.y+layout.inventory_frame.height-31,layout.inventory.width,20},line,ink,.68f);
             if(totals.stacks>cap){

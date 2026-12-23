@@ -77,7 +77,7 @@ void placement_grid(Client &c,uint32_t definition,float x,float z,bool initial,c
 void world_overlay(Client &c){
     const auto &p=c.config->colors;
     const auto panel=color(p.ui_panel,.98f),accent=color(p.ui_accent),
-        friendly=color(c.config->players[c.config->local_player].tint),enemy=color(p.ui_warning);
+        friendly=color(c.config->player_colors[c.local_player].tint),enemy=color(p.ui_warning);
     auto *stock=logistics_inventory(c.match->logistics);
     if(c.selected_deposit!=UINT32_MAX&&!deposit_available(c,c.selected_deposit))c.selected_deposit=UINT32_MAX;
     // Inspect only the actual object under the cursor. Dense harvestable forests
@@ -176,7 +176,7 @@ void world_overlay(Client &c){
         }
     }
     if(needs_headquarters(c)||c.build_definition!=UINT32_MAX){
-        const auto *start=c.match->players[c.config->local_player].start;
+        const auto *start=c.match->players[c.local_player].start;
         const uint32_t definition=needs_headquarters(c)?start->building:c.build_definition;
         const auto &def=*c.content->buildings[definition];
         auto outline=[&](float x,float z,ui::UiColor tint){

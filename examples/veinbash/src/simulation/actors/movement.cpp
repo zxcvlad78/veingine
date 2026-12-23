@@ -138,13 +138,10 @@ bool clear_stationary_sweep(const spatial::Point *other,void *opaque) {
     return false;
 }
 bool terrain_sweep(const TerrainMap *map,float radius,const spatial::Point &from,const spatial::Point &to){
-    const double dx=double(to.x)-from.x,dz=double(to.z)-from.z;
-    const double cx=double(from.x)+dx*.5,cz=double(from.z)+dz*.5;
-    const float mx=float(cx),mz=float(cz);
-    const double ex=fabs(double(mx)-cx),ez=fabs(double(mz)-cz);
-    return map_footprint_clear(map,mx,mz,
-        detail::conservative_radius(2.*radius+fabs(dx)+2.*ex),
-        detail::conservative_radius(2.*radius+fabs(dz)+2.*ez));
+    // World positions and radius originate as binary32; binary64 endpoint
+    // bounds avoid rounding up a width and accidentally rejecting contact.
+    return map_bounds_clear(map,fmin(double(from.x),to.x)-radius,fmin(double(from.z),to.z)-radius,
+                            fmax(double(from.x),to.x)+radius,fmax(double(from.z),to.z)+radius);
 }
 SweepStatus sweep_actors(const Actors *a,uint32_t i,const spatial::Point &from,const spatial::Point &to,uint32_t *blocking=nullptr){
     if(blocking)*blocking=UINT32_MAX;

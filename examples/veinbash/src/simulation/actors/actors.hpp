@@ -1,5 +1,6 @@
 #pragma once
 #include "simulation/world/world.hpp"
+#include "content/appearance.hpp"
 #include "veingine/jobs/pool.hpp"
 
 namespace veingine::examples::veinbash {
@@ -12,6 +13,7 @@ struct ActorRuntimeConfig {
     // 2/4 cell technical budgets for existing callers. Explicit values must
     // be finite, positive, ordered and fit the bounded 16-cell scratch radius.
     float detour_near_metres{}, detour_max_metres{};
+    const AppearanceLayout *appearances{};uint32_t appearance_count{};
 };
 struct ActorSpawn {
     ecs::EcsEntity owner;
@@ -21,7 +23,7 @@ struct ActorSpawn {
     uint64_t appearance_seed{}; // zero uses deterministic spawn sequence
     uint64_t appearance_code{UINT64_MAX}; // automatic unless explicitly authored
 };
-enum ActorStatus { ACTORS_OK, ACTORS_INVALID, ACTORS_LIMIT, ACTORS_OCCUPIED, ACTORS_NO_PATH };
+enum ActorStatus { ACTORS_OK, ACTORS_INVALID, ACTORS_LIMIT, ACTORS_OCCUPIED, ACTORS_NO_PATH, ACTORS_SETUP_REJECTED, ACTORS_INTERNAL };
 struct ActorRuntimeStats {
     uint32_t actors, travelling, moved, blocked, arrived, unreachable;
     size_t scratch_bytes, spatial_bytes, route_bytes, terrain_bytes;
@@ -36,10 +38,12 @@ ActorRuntimeStats actors_stats(const Actors *);
 // Atomic batch spawn; all positions/owners/definitions/circles checked before
 // ECS mutation. Caller provides count output slots, values unchanged on failure.
 ActorStatus actors_spawn(Actors *, const ActorSpawn *, uint32_t count, ecs::EcsEntity *out);
-// Roll back a just-spawned, still unpublished idle entity after its caller
-// failed a transaction. Caller must detach any newly attached empty stock.
-// Not a general gameplay despawn/death API.
-bool actors_discard_unpublished(Actors *,ecs::EcsEntity);
+// Single private spawn transaction. Setup may attach state to the newborn,
+// but must not re-enter Actors, publish the handle, or mutate other actors.
+// A false prepare triggers rollback (undo any attached state) and despawn;
+// success alone advances the appearance sequence and publishes the handle.
+struct ActorSpawnSetup {void *context;bool (*prepare)(void *,ecs::EcsEntity);bool (*rollback)(void *,ecs::EcsEntity);};
+ActorStatus actors_spawn_with(Actors *,const ActorSpawn &,ActorSpawnSetup,ecs::EcsEntity *out);
 // Shared flow field to the cell containing the selected point. A group can use
 // a common route, conservative maximum radius; authorization is per actor owner.
 // Commands with invalid targets or actors do not replace the previous orders.

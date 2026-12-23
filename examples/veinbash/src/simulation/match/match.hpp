@@ -12,6 +12,7 @@ struct MatchSpawnDef {
     const char *prefab;uint32_t player;
     float x,z,body_scale{};
     uint64_t appearance_seed{},appearance_code{UINT64_MAX};
+    const MatchAppearanceChoice *appearance{};uint32_t appearance_count{};
 };
 struct MatchConfig {
     WorldConfig world;ActorRuntimeConfig actors;InventoryConfig inventory;jobs::JobConfig jobs;
@@ -19,6 +20,7 @@ struct MatchConfig {
     uint32_t construction_limit,pending_orders;uint64_t step_ns;
     const MatchPlayerDef *players;uint32_t player_count;
     const MatchSpawnDef *spawns;uint32_t spawn_count;
+    const AppearanceLayout *appearances{};uint32_t appearance_count{};
 };
 struct MatchPlayer {ecs::EcsEntity entity;const StartSite *start;char id[128];};
 // Observation-only action snapshot, captured before queued orders can replace
@@ -48,10 +50,23 @@ void match_destroy(MatchRuntime *);
 // One fixed authored interval independent of observer availability. Internal
 // simulation failure stops further ticks; observation failure never does.
 bool match_tick(MatchRuntime *);
+const AppearanceLayout *match_appearance_layout(const MatchConfig &,const char *race);
+bool match_appearance_code(const AppearanceLayout *,const MatchAppearanceChoice *,uint32_t count,uint64_t *out);
 bool match_player_index(const MatchRuntime &,ecs::EcsEntity owner,uint32_t *out);
 bool match_visible(const MatchRuntime &,ecs::EcsEntity owner,float x,float z);
 bool match_target_visible(void *context,ecs::EcsEntity owner,ecs::EcsEntity target);
 OrderResult match_issue(MatchRuntime *,ecs::EcsEntity owner,const ecs::EcsEntity *,uint32_t count,OrderCommand,bool append);
+// Immediate player actions share match lifetime/owner checks and the same
+// busy-state policy in UI, local play and future remote command dispatch.
+bool match_can_change_equipment(const MatchRuntime &,ecs::EcsEntity owner,ecs::EcsEntity actor);
+LogisticsStatus match_recipe_start(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity building,uint32_t recipe);
+RecruitmentStatus match_recruitment_start(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity building,uint32_t recruitment);
+RecruitmentStatus match_recruitment_cancel(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity building);
+LogisticsStatus match_equip_tool(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity storage,uint32_t resource);
+InventoryStatus match_equip_slot(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity storage,uint32_t slot,uint32_t resource);
+InventoryStatus match_unequip(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity actor);
+InventoryStatus match_unequip_slot(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity actor,uint32_t slot);
+LogisticsStatus match_retry_logistics(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity actor);
 PlacementStatus match_check_placement(const MatchRuntime &,ecs::EcsEntity owner,uint32_t definition,float x,float z,bool headquarters);
 PlacementStatus match_place_headquarters(MatchRuntime *,ecs::EcsEntity owner,float x,float z,ecs::EcsEntity *out);
 ConstructionStatus match_place_site(MatchRuntime *,ecs::EcsEntity owner,uint32_t definition,float x,float z,ecs::EcsEntity *out);

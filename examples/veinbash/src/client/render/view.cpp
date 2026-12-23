@@ -10,7 +10,7 @@
 namespace veingine::examples::veinbash::client {
 float current_sight(const Client &c){const auto *sample=environment_sample(c.match->environment);return sample?sample->tone.sight:1.f;}
 bool surveyed(const Client &c,float x,float z){
-    return match_visible(*c.match,c.match->players[c.config->local_player].entity,x,z);
+    return match_visible(*c.match,c.match->players[c.local_player].entity,x,z);
 }
 bool camera_view(Client &c) {
     if(c.pw<=0||c.ph<=0)return false;
@@ -99,7 +99,7 @@ ecs::EcsEntity pick(Client &c, float x, float y,double *hit_depth,bool hostile) 
     double depth = INFINITY;
     float nearest = c.config->pick_radius * c.config->pick_radius;
     visit_actors(c, [&](ecs::EcsEntity e, const ActorView &a, const scene::Transform &t) {
-        const bool friendly=(a.owner == c.match->players[c.config->local_player].entity);
+        const bool friendly=(a.owner == c.match->players[c.local_player].entity);
         if(a.definition>=c.assets.actor_count||!c.assets.actors[a.definition].generation||friendly==hostile||!world_alive(c.match->world,e)||(hostile&&!surveyed(c,t.translation.x,t.translation.z)))return;
         const auto *bounds = actor_bounds(c, a);
         const auto *global = static_cast<const scene::GlobalTransform *>(
@@ -127,11 +127,11 @@ ecs::EcsEntity pick(Client &c, float x, float y,double *hit_depth,bool hostile) 
 }
 const BuildingView *owned_building(Client &c,ecs::EcsEntity e,BuildingView *out){
     const auto *b=world_building_view(c.match->world,e,out);
-    return b&&(b->owner == c.match->players[c.config->local_player].entity)&&b->definition<c.assets.building_count?b:nullptr;
+    return b&&(b->owner == c.match->players[c.local_player].entity)&&b->definition<c.assets.building_count?b:nullptr;
 }
 bool owned_building(Client &c,ecs::EcsEntity e){BuildingView b{};return owned_building(c,e,&b)!=nullptr;}
 bool fog_present(Client &c){
-    const auto owner=c.match->players[c.config->local_player].entity;
+    const auto owner=c.match->players[c.local_player].entity;
     bool ok=true;
     auto show=[&](ecs::EcsEntity e,bool visible){
         auto *v=static_cast<scene::Visibility *>(ecs::ecs_get(c.match->world.ecs,e,c.match->world.scene.visibility));
@@ -147,7 +147,7 @@ bool fog_present(Client &c){
     for(uint32_t i=0;i<c.match->economy.deposit_count;++i){
         const auto &d=c.match->economy.deposits[i];
         const auto e=logistics_deposit_entity(c.match->logistics,i);
-        const auto visibility=fog_point(c.match->fog,c.match->world,c.config->local_player,d.x,d.z);
+        const auto visibility=fog_point(c.match->fog,c.match->world,c.local_player,d.x,d.z);
         if(visibility==FOG_VISIBLE){
             uint64_t left{};
             if(!inventory_deposit_remaining(logistics_inventory(c.match->logistics),e,&left)){ok=false;continue;}
@@ -157,9 +157,9 @@ bool fog_present(Client &c){
         // consult hidden current stock (which could reveal foreign work).
         show(e,visibility!=FOG_UNKNOWN&&c.deposit_seen[i]);
     }
-    const auto revision=fog_revision(c.match->fog,c.config->local_player);
+    const auto revision=fog_revision(c.match->fog,c.local_player);
     if(revision!=c.fog_uploaded){
-        const auto *cells=fog_cells(c.match->fog,c.config->local_player);
+        const auto *cells=fog_cells(c.match->fog,c.local_player);
         const uint8_t memory=uint8_t(lroundf(c.config->fog_memory_darkness*UINT8_MAX));
         for(uint32_t i=0;i<map_cell_count(c.match->world.map);++i)
             c.fog_pixels[i]=cells[i]==FOG_UNKNOWN?UINT8_MAX:cells[i]==FOG_EXPLORED?memory:0;
@@ -176,7 +176,7 @@ ecs::EcsEntity pick_building(Client &c,float x,float y,double *hit_depth){
     r3::Ray3D ray{};if(!c.view_valid||!r3::camera3d_ray(&ray,c.view,x,y,float(c.w),float(c.h)))return {};
     ecs::EcsEntity hit{};double depth=INFINITY;
     visit_buildings(c,[&](ecs::EcsEntity e,const BuildingView &b,const scene::Transform &){
-        if((b.owner != c.match->players[c.config->local_player].entity)||b.definition>=c.assets.building_count)return;
+        if((b.owner != c.match->players[c.local_player].entity)||b.definition>=c.assets.building_count)return;
         const auto h=b.finished?c.assets.buildings[b.definition]:c.assets.site_meshes[b.definition];
         const auto *mesh=static_cast<const r3::Mesh3D *>(assets::asset_get(c.assets.server,h,c.assets.mesh_type));
         const auto *global=static_cast<const scene::GlobalTransform *>(ecs::ecs_get_const(c.match->world.ecs,e,c.match->world.scene.global));

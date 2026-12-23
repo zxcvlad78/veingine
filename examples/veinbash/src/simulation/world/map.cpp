@@ -16,26 +16,15 @@ uint64_t identity() {
     return 0;
 }
 using CellRect=TerrainCellRect;
-bool rectangle(uint32_t columns, uint32_t rows, float size, float x, float z, float width, float depth,
-               CellRect *out) {
-    if (!isfinite(x) || !isfinite(z) || !isfinite(width) || !isfinite(depth) || width <= 0 || depth <= 0)
-        return false;
-    const double half_w = double(columns) * size / 2, half_d = double(rows) * size / 2;
-    const double left = double(x) - double(width) / 2, right = double(x) + double(width) / 2;
-    const double bottom = double(z) - double(depth) / 2, top = double(z) + double(depth) / 2;
-    if (left < -half_w || right > half_w || bottom < -half_d || top > half_d ||
-        !(left < right && bottom < top))
-        return false;
-    // Compute in cell coordinates; bounds guard casts and clamp only the
-    // rounding noise of an already checked inclusive outer edge.
-    const double x0 = fmax(0, floor((left + half_w) / size));
-    const double z0 = fmax(0, floor((bottom + half_d) / size));
-    const double x1 = fmin(columns, ceil((right + half_w) / size));
-    const double z1 = fmin(rows, ceil((top + half_d) / size));
-    if (!(x0 < x1 && z0 < z1))
-        return false;
-    *out = {uint32_t(x0), uint32_t(z0), uint32_t(x1), uint32_t(z1)};
-    return true;
+bool bounds_rectangle(uint32_t columns,uint32_t rows,float size,double left,double bottom,double right,double top,CellRect *out){
+    CellRect rect{};
+    if(!detail::axis_cells(columns,size,left,right,&rect.x0,&rect.x1)||!detail::axis_cells(rows,size,bottom,top,&rect.z0,&rect.z1))return false;
+    *out=rect;return true;
+}
+bool rectangle(uint32_t columns,uint32_t rows,float size,float x,float z,float width,float depth,CellRect *out){
+    if(!isfinite(x)||!isfinite(z)||!isfinite(width)||!isfinite(depth)||width<=0||depth<=0)return false;
+    return bounds_rectangle(columns,rows,size,double(x)-double(width)*.5,double(z)-double(depth)*.5,
+                            double(x)+double(width)*.5,double(z)+double(depth)*.5,out);
 }
 bool clear(const uint16_t *costs, const uint16_t *overlay, uint32_t columns, CellRect rect) {
     for (uint32_t z = rect.z0; z < rect.z1; ++z)
@@ -48,6 +37,23 @@ bool clear(const uint16_t *costs, const uint16_t *overlay, uint32_t columns, Cel
 }
 } // namespace
 
+bool detail::axis_cells(uint32_t count,float size,double low,double high,uint32_t *first,uint32_t *end){
+    if(!count||!first||!end||!isfinite(size)||!(size>0)||!isfinite(low)||!isfinite(high)||!(low<high))return false;
+    const double half=double(count)*size*.5;
+    if(low< -half||high>half)return false;
+    // Divide only to estimate the cell, then compare with the exact grid
+    // edges. Integer axis count and binary32 cell size fit binary64 products;
+    // no epsilon/nextafter inflation at a mathematically touching boundary.
+    auto edge=[&](uint32_t i){return double(i)*size-half;};
+    uint32_t lo=uint32_t(fmax(0.,fmin(double(count),floor((low+half)/size))));
+    uint32_t hi=uint32_t(fmax(0.,fmin(double(count),ceil((high+half)/size))));
+    if(lo&&low<edge(lo))--lo;
+    else if(lo<count&&low>=edge(lo+1))++lo;
+    if(hi<count&&high>edge(hi))++hi;
+    else if(hi&&high<=edge(hi-1))--hi;
+    if(lo>=hi||hi>count)return false;
+    *first=lo;*end=hi;return true;
+}
 bool terrain_dimensions(uint32_t columns, uint32_t rows, float cell_size, uint32_t *count, float *width,
                         float *depth) {
     // World positions are binary32. Bound axis counts to leave at least one
@@ -482,6 +488,10 @@ bool map_set_cost(TerrainMap *map, uint32_t cell, uint16_t cost) {
     map->base[cell] = cost;
     ++map->revision;
     return true;
+}
+bool map_bounds_clear(const TerrainMap *map,double left,double bottom,double right,double top){
+    CellRect rect{};return map&&bounds_rectangle(map->columns,map->rows,map->cell_size,left,bottom,right,top,&rect)&&
+        clear(map->base,map->overlay,map->columns,rect);
 }
 bool map_footprint_clear(const TerrainMap *map, float x, float z, float width, float depth) {
     CellRect rect{};

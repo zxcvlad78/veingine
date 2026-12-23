@@ -277,7 +277,7 @@ void sort_hits(CombatHit *hits,uint32_t count){
         sift_hits(hits,0,end-1);
     }
 }
-bool apply_hits(Combat *c){
+bool apply_hits(Combat *c,bool &death){
     sort_hits(c->hits,c->hit_count);
     for(uint32_t first=0;first<c->hit_count;){
         const auto target=c->hits[first].target;
@@ -293,7 +293,7 @@ bool apply_hits(Combat *c){
             // Corpses keep their real inventory and footprint. Stop any
             // residual movement (including unrelated work) before HP0.
             if(actors_stop(c->actors,actor(c,target)->owner,&target,1)!=ACTORS_OK)return false;
-            victim->hp=0;
+            victim->hp=0;death=true;
         }else victim->hp=float(double(victim->hp)-damage);
         first=last;
     }
@@ -379,8 +379,10 @@ bool combat_task(const Combat *c,ecs::EcsEntity e,CombatTask *out){
     if(!t)return false;
     *out=*t;return true;
 }
-bool combat_tick(Combat *c,uint64_t dt,CombatVisible visible,void *context){
+bool combat_tick(Combat *c,uint64_t dt,CombatVisible visible,void *context,bool *death){
+    if(death)*death=false;
     if(!c||!dt||!actors_access_begin(c->actors))return false;
+    bool killed=false;
     c->hit_count=0;
     ecs::EcsQuery q{};ecs::EcsBatch batch{};
     bool good=ecs::ecs_query_begin(c->world->ecs,{&c->task,1},{},&q)==ecs::ECS_OK;
@@ -393,9 +395,10 @@ bool combat_tick(Combat *c,uint64_t dt,CombatVisible visible,void *context){
             good=advance(c,batch.entities[i],tasks[i],dt,visible,context);
     }
     good=good&&result==ecs::ECS_END;
-    if(good&&c->hit_count)good=apply_hits(c)&&finish_dead_tasks(c);
+    if(good&&c->hit_count)good=apply_hits(c,killed)&&finish_dead_tasks(c);
     c->hit_count=0;
     actors_access_end(c->actors);
+    if(good&&death)*death=killed;
     return good;
 }
 } // namespace veingine::examples::veinbash

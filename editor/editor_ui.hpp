@@ -11,6 +11,7 @@ enum class ActionKind : uint8_t {
     create_document,
     open,
     save,
+    save_as,
     undo,
     redo,
     theme,
@@ -54,7 +55,7 @@ struct UiBuild {
 EditorUi *editor_ui_create(const UiBuild &);
 void editor_ui_destroy(EditorUi *);
 bool editor_ui_sync(EditorUi *, const veingine::level::Document *, veingine::level::ObjectId selected,
-                    Field focus, const char *entry, size_t cursor, bool all_selected, const char *path,
+                    Field focus, const char *entry, size_t cursor, bool all_selected, const char *document_path,const char *draft_path,
                     const char *status, bool dirty);
 bool editor_ui_layout(EditorUi *, int width, int height);
 struct EditorUiStats {

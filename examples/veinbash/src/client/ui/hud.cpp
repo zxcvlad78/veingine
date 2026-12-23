@@ -92,6 +92,28 @@ void hud_commands(HudLayout *l,HudActionMask mask,bool global_build){
     const float size=fminf(l->top_title.width,l->top_title.height);
     l->global_build=global_build&&size>0?ui::UiRect{l->top_title.x+l->top_title.width-size,l->top_title.y,size,size}:ui::UiRect{};
 }
+HudResourcePage hud_resource_page(const HudLayout &layout,uint32_t total,uint32_t offset){
+    HudResourcePage page{};page.total=total;page.cells=layout.top_resources;
+    if(!total||page.cells.width<=0||page.cells.height<=0)return page;
+    // Reserve room for an icon and text relative to the authored header height.
+    const float minimum=fmaxf(1,page.cells.height*1.5f);
+    if(double(page.cells.width)/total<minimum&&total>1){
+        const float button=fminf(page.cells.height,page.cells.width/3);
+        page.previous={page.cells.x,page.cells.y,button,page.cells.height};
+        page.next={page.cells.x+page.cells.width-button,page.cells.y,button,page.cells.height};
+        page.cells.x+=button;page.cells.width-=2*button;
+    }
+    const double fit=floor(double(page.cells.width)/minimum);
+    page.count=fit>=total?total:fit>1?uint32_t(fit):1;
+    const uint32_t max=total-page.count;page.offset=offset<max?offset:max;
+    page.stride=page.cells.width/page.count;return page;
+}
+uint32_t hud_resource_page_step(const HudResourcePage &page,bool forward){
+    if(!page.count||page.count>=page.total)return 0;
+    const uint32_t max=page.total-page.count;
+    if(forward)return page.count>max-page.offset?max:page.offset+page.count;
+    return page.offset>page.count?page.offset-page.count:0;
+}
 bool hud_contains(ui::UiRect r,float x,float y){return x>=r.x&&y>=r.y&&x<r.x+r.width&&y<r.y+r.height;}
 bool hud_world_marker_visible(float x,float y,float width,float height,uint32_t header,uint32_t bottom,float margin){
     return x>=-margin&&x<=width+margin&&y>=float(header)-margin&&y<=height-float(bottom)+margin;
