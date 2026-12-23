@@ -1,5 +1,6 @@
 #pragma once
 #include "veingine/assets/loader.hpp"
+#include "veingine/assets/skeleton_layout.hpp"
 #include "veingine/assets/server.hpp"
 #include "veingine/graphics/types.hpp"
 
@@ -12,6 +13,7 @@ struct SkinClip {
 struct SkinPalette {
     uint32_t texture{}, buffer{}, joint_count{}, frame_count{}, clip_count{};
     const SkinClip *clips{};
+    assets::SkeletonLayoutId skeleton{};
 };
 const void *skin_palette_asset_type_tag();
 assets::AssetLoader skin_palette_asset_loader();

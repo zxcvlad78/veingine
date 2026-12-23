@@ -129,7 +129,8 @@ bool resolve_skin(const assets::AssetServer *server, const Mesh3D &mesh, const S
         *unavailable = true;
         return false;
     }
-    if (!skin_palette_offsets(*palette, mesh.joint_count, skin.frame_a, skin.frame_b, skin.mix, a, b))
+    if (!assets::skeleton_layout_matches(mesh.skeleton,palette->skeleton) ||
+        !skin_palette_offsets(*palette, mesh.joint_count, skin.frame_a, skin.frame_b, skin.mix, a, b))
         return false;
     *out = palette;
     return true;

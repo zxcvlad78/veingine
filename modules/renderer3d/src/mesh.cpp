@@ -140,6 +140,7 @@ static bool mesh_upload_impl(Mesh3D *m, const void *vertices, size_t count, unsi
         m->instance_layout_valid = false;
     }
     m->joint_count = joint_count;
+    m->skeleton={}; // direct upload carries no verified bind layout
     m->index_count = static_cast<int>(index_count);
     return select_frames(m, 0, 0, e);
 }

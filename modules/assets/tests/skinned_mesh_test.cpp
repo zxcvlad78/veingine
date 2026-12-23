@@ -1,3 +1,4 @@
+#include "../../../tests/skeleton_fixture.hpp"
 #include "veingine/assets/binary.hpp"
 #include "veingine/assets/server.hpp"
 #include "veingine/assets/skinned_mesh.hpp"
@@ -54,7 +55,7 @@ int main() {
           "tagged source loader");
     const auto h = request(server, type, bytes, sizeof(bytes));
     const auto *mesh = static_cast<const a::SkinnedMeshData *>(a::asset_get(server, h, type));
-    check(mesh && mesh->count == 3 && mesh->index_count == 3 && mesh->joint_count == 2 &&
+    check(mesh && mesh->count == 3 && mesh->index_count == 3 && mesh->joint_count == 2 && !a::skeleton_layout_known(mesh->layout) &&
               !memcmp(mesh->vertices, vertices, sizeof(vertices)) &&
               !memcmp(mesh->indices, indices, sizeof(indices)) && mesh->bounds_min[0] == -1 &&
               mesh->bounds_min[2] == -4 && mesh->bounds_max[0] == 2 && mesh->bounds_max[1] == 3,
@@ -100,6 +101,35 @@ int main() {
         a::write_u32_le(bytes + m.offset, m.value);
         reject(server, type, bytes, sizeof(bytes));
     }
+    uint8_t bind[2*skeleton_fixture::record]{};
+    skeleton_fixture::layout(bind);
+    a::SkeletonLayoutId id{},other{};
+    check(a::skeleton_layout_decode({bind,sizeof(bind)},2,&id),"ordered layout");
+    a::write_f32_le(bind+8,-0.f);
+    check(a::skeleton_layout_decode({bind,sizeof(bind)},2,&other)&&a::skeleton_layout_matches(id,other),
+          "signed zero canonicalization");
+    bind[56]='b';bind[sizeof(bind)-1]='a';
+    check(a::skeleton_layout_decode({bind,sizeof(bind)},2,&other)&&!a::skeleton_layout_matches(id,other),
+          "same parent and rest but swapped keys incompatible");
+    skeleton_fixture::layout(bind);
+    a::write_u32_le(bind+skeleton_fixture::record,UINT32_MAX);
+    check(a::skeleton_layout_decode({bind,sizeof(bind)},2,&other)&&!a::skeleton_layout_matches(id,other),
+          "same keys and count but different parent incompatible");
+    skeleton_fixture::layout(bind);
+    a::write_f32_le(bind+skeleton_fixture::record+16,.25f);
+    check(a::skeleton_layout_decode({bind,sizeof(bind)},2,&other)&&!a::skeleton_layout_matches(id,other),
+          "same keys and count but different bind incompatible");
+    uint8_t bound[24+sizeof(bind)+sizeof(vertices)+sizeof(indices)]{};
+    check(a::skinned_mesh_asset_encode(bound,sizeof(bound),vertices,3,indices,3,2,{bind,sizeof(bind)}),"V2 encode");
+    const auto ready=request(server,type,bound,sizeof(bound));
+    mesh=static_cast<const a::SkinnedMeshData *>(a::asset_get(server,ready,type));
+    check(mesh&&a::skeleton_layout_matches(mesh->layout,other),"V2 exact identity through AssetServer");
+    check(a::asset_release(server,ready)==a::ASSET_OK,"release V2");
+    bound[24+sizeof(bind)-1]=bound[24+56];
+    reject(server,type,bound,sizeof(bound)); // duplicate key
+    skeleton_fixture::layout(bind);
+    a::write_f32_le(bind+4,0);
+    check(!a::skeleton_layout_decode({bind,sizeof(bind)},2,&other),"singular bind rejected");
     a::asset_server_destroy(server);
     puts("VSKM codec: exact weights/joints/vertices, bounds, overflow and malformed wire rejected");
 }

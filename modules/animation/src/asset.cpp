@@ -1,6 +1,7 @@
 #include "veingine/animation/asset.hpp"
 #include "veingine/assets/binary.hpp"
 #include <math.h>
+#include <string.h>
 
 namespace veingine::animation {
 namespace {
@@ -9,6 +10,7 @@ constexpr size_t word = sizeof(uint32_t);
 constexpr size_t matrix_bytes = 12 * sizeof(float);
 constexpr size_t joint_bytes = word + matrix_bytes;
 constexpr size_t header_bytes = 2 * word;
+constexpr size_t header_v2 = 5 * word;
 constexpr size_t clip_header_bytes = 2 * word;
 bool read_matrix(const uint8_t *p, AffineMatrix &out) {
     for (unsigned i = 0; i < 12; ++i) {
@@ -27,15 +29,20 @@ assets::AssetError decode(const assets::AssetInput &input, assets::AssetArena *a
     using namespace assets;
     if (!arena || !out) return {ASSET_INVALID,0};
     if (!input.bytes || input.size < header_bytes) return {ASSET_DECODE,0};
-    const uint32_t joints = read_u32_le(input.bytes), clips = read_u32_le(input.bytes+word);
-    const uint8_t *cursor = input.bytes + header_bytes;
-    size_t remaining = input.size - header_bytes;
-    if (!joints || !clips || joints > remaining / joint_bytes ||
-        sizeof(Joint) > SIZE_MAX / joints)
+    const bool versioned=!memcmp(input.bytes,"VRIG",4);
+    if(versioned&&(input.size<header_v2||read_u32_le(input.bytes+4)!=2))return {ASSET_DECODE,0};
+    const size_t header=versioned?header_v2:header_bytes;
+    const auto *counts=input.bytes+(versioned?2*word:0);
+    const uint32_t joints=read_u32_le(counts),clips=read_u32_le(counts+word);
+    const uint8_t *cursor=input.bytes+header;
+    size_t remaining=input.size-header;
+    if(!joints||!clips||joints>remaining/joint_bytes||sizeof(Joint)>SIZE_MAX/joints)return {ASSET_DECODE,0};
+    const uint8_t *joint_start=cursor;
+    const size_t layout_bytes=versioned?read_u32_le(input.bytes+4*word):size_t(joints)*joint_bytes;
+    SkeletonLayoutId layout{};
+    if(layout_bytes>remaining||(versioned&&!skeleton_layout_decode({cursor,layout_bytes},joints,&layout)))
         return {ASSET_DECODE,0};
-    const uint8_t *joint_start = cursor;
-    cursor += size_t(joints)*joint_bytes;
-    remaining -= size_t(joints)*joint_bytes;
+    cursor+=layout_bytes;remaining-=layout_bytes;
     if (clips > remaining / clip_header_bytes || sizeof(Clip) > SIZE_MAX / clips)
         return {ASSET_DECODE,0};
     // Validate all frame counts and exact total input before any arena allocation.
@@ -71,7 +78,7 @@ assets::AssetError decode(const assets::AssetInput &input, assets::AssetArena *a
         if ((joint.parent != root_joint && joint.parent >= k) ||
             !read_matrix(cursor+word,joint.inverse_bind) || !invertible(joint.inverse_bind))
             return {ASSET_DECODE,0};
-        cursor += joint_bytes;
+        cursor+=joint_bytes+(versioned?word+read_u32_le(cursor+joint_bytes):0);
     }
     cursor = clip_start;
     size_t offset = 0;
@@ -86,7 +93,7 @@ assets::AssetError decode(const assets::AssetInput &input, assets::AssetArena *a
         }
         offset += count;
     }
-    *rig = {joints,clips,joint_data,clip_data};
+    *rig = {joints,clips,joint_data,clip_data,layout};
     *out = rig;
     return {ASSET_OK,0};
 }

@@ -29,8 +29,8 @@ ecs::EcsStatus lod_register(ecs::EcsWorld *, const RenderComponents &, ecs::EcsC
 // All levels must be resident typed meshes with identical frame/vertex layout
 // and joint count, with non-increasing triangle counts. Rigid native bounds must
 // be contained in the common bounds.
-// For skins the author must also ensure the same joint mapping/inverse bind
-// and conservative animation bounds; joint count alone cannot prove this.
+// Skins must have the same verified layout identity at every level; author
+// the conservative bounds for all playable poses separately.
 bool lod_validate(const assets::AssetServer *, assets::AssetTypeId mesh_type, const MeshLodSet &);
 // Largest width/height of the projected local AABB in viewport pixels.
 // A perspective VP is required (clip W is positive view depth). Bounds that

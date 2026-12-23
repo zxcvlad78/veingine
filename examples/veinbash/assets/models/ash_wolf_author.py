@@ -7,6 +7,7 @@ from mathutils import Matrix, Vector, Quaternion
 P=Path(__file__).resolve().parent
 sys.path.insert(0,str(P))
 import lod_author as export
+from skeleton_v2 import layout_from_armature, rig_header
 export.bpy=bpy
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -336,12 +337,8 @@ bpy.context.view_layer.update()
 if stats["stance_err_max_m"]>.006 or stats["ik_clamp_max_m"]>.008:raise RuntimeError(stats)
 print("CHECK",len(rest),"bones; stance_err/clamp",stats,"nominal m/s",2*arch["half_stride_m"]/arch["stance"],flush=True)
 
-native=bytearray(struct.pack("<2I",len(rest),len(clips)))
-for b in rest:
-    parent=ids[b.parent.name] if b.parent else 0xffffffff
-    if b.parent and parent>=ids[b.name]:raise RuntimeError("nonparent-first skeleton")
-    inv=basis@b.matrix_local.inverted()@ibasis
-    native.extend(struct.pack("<I12f",parent,*[inv[r][c] for r in range(3) for c in range(4)]))
+layout=layout_from_armature(rig.data)
+native=bytearray(rig_header(layout,len(clips)))
 for frames in clips:
     if not np.isfinite(frames).all():raise RuntimeError("nonfinite clip")
     native.extend(struct.pack("<If",len(frames),arch["rate"]))
@@ -361,7 +358,7 @@ for i,ratio in enumerate((1,.47,.23)):
         drawn.append(model)
     data=export.payload(drawn,ids)
     name="ash_wolf"+(f"_lod{i}" if i else "")+".skmesh"
-    export.write_indexed(P/name,data,len(rest))
+    export.write_indexed(P/name,data,layout)
     v=np.frombuffer(data,dtype=dtype)
     xyz=np.hstack((v["pos"],np.ones((len(v),1),np.float32)))
     for pal in all_pts:

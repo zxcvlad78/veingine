@@ -8,6 +8,9 @@ import math
 import struct
 
 ROOT = Path(__file__).resolve().parent
+import sys
+sys.path.insert(0,str(ROOT))
+from skeleton_v2 import layout_from_armature, skin_header
 UV, TINT = "Authored atlas UV", "Tint"
 MESH_ROW = struct.Struct("<11f")
 SKIN_ROW = struct.Struct("<11f4I4f")
@@ -171,14 +174,14 @@ def index_payload(data, stride):
     return unique, struct.pack(f"<{len(indices)}I", *indices)
 
 
-def write_indexed(path, data, joint_count=None):
-    stride = MESH_ROW.size if joint_count is None else SKIN_ROW.size
+def write_indexed(path, data, layout=None):
+    stride = MESH_ROW.size if layout is None else SKIN_ROW.size
     vertices, indices = index_payload(data, stride)
     vertex_count, index_count = len(vertices) // stride, len(indices) // 4
-    if joint_count is None:
+    if layout is None:
         header = struct.pack("<4I", vertex_count, 1, index_count, 1)
     else:
-        header = struct.pack("<4sIIII", b"VSKM", 1, vertex_count, index_count, joint_count)
+        header = skin_header(layout, vertex_count, index_count)
     path.write_bytes(header + vertices + indices)
     print(path.name, index_count // 3, "triangles", vertex_count, "exact unique vertices",
           f"{len(data)} -> {len(vertices) + len(indices)} payload bytes", flush=True)
@@ -225,6 +228,7 @@ def people():
     for name in ("roadwarden_rigged", "salvager_rigged"):
         source = bpy.data.collections[name]
         rig = next(obj for obj in source.objects if obj.type == "ARMATURE")
+        layout=layout_from_armature(rig.data)
         joint_ids = {b.name: i for i, b in enumerate(rig.data.bones)}
         for b in rig.data.bones:
             if b.parent and joint_ids[b.parent.name] >= joint_ids[b.name]:
@@ -242,7 +246,7 @@ def people():
                     objects.append(result)
                 data=payload(objects,joint_ids)
                 key=name if slot=="body" else f"{role}_{slot}"
-                write_indexed(ROOT/f"{key}_lod{level}.skmesh",data,len(joint_ids))
+                write_indexed(ROOT/f"{key}_lod{level}.skmesh",data,layout)
                 for obj in objects:bpy.data.objects.remove(obj,do_unlink=True)
 
 

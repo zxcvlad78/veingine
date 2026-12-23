@@ -1,3 +1,4 @@
+#include "../../../tests/skeleton_fixture.hpp"
 #include "asset_wait.hpp"
 #include "client/render/actor_visuals.hpp"
 #include "client/assets/lod.hpp"
@@ -30,12 +31,18 @@ template<typename T> static a::AssetError decoded(a::AssetArena *arena,const T &
     if(!p)return {a::asset_allocation_status(arena),0};
     *p=value;*out=p;return {a::ASSET_OK,0};
 }
+static a::SkeletonLayoutId skeleton(){
+    uint8_t bind[skeleton_fixture::record]{};
+    skeleton_fixture::layout(bind);a::SkeletonLayoutId id{};
+    check(a::skeleton_layout_decode({bind,sizeof(bind)},1,&id),"fixture skeleton");
+    return id;
+}
 static a::AssetError rig(const a::AssetInput &,a::AssetArena *arena,void *,void **out){
-    return decoded(arena,an::RigData{1,2,&joint,clips},out);
+    return decoded(arena,an::RigData{1,2,&joint,clips,skeleton()},out);
 }
 static a::AssetError palette(const a::AssetInput &,a::AssetArena *arena,void *,void **out){
     // CPU fixture has valid timing metadata, no graphics context or GL handles.
-    return decoded(arena,r::SkinPalette{0,0,1,4,2,palette_clips},out);
+    return decoded(arena,r::SkinPalette{0,0,1,4,2,palette_clips,skeleton()},out);
 }
 static a::AssetHandle request(a::AssetServer *server,a::AssetTypeId type,const char *key){
     const char byte{};a::AssetHandle handle{};
@@ -140,7 +147,7 @@ int main(){
     check(assets.server&&a::asset_register(assets.server,{rig,nullptr,nullptr,nullptr,an::rig_asset_type_tag()},&assets.rig_type)==a::ASSET_OK&&
           a::asset_register(assets.server,{palette,nullptr,nullptr,nullptr,r::skin_palette_asset_type_tag()},&assets.skin_palette_type)==a::ASSET_OK,
           "register test-only CPU asset loaders");
-    v::ActorSkinAsset skin{};
+    v::ActorSkinAsset skin{};skin.skeleton=skeleton();
     skin.rig=request(assets.server,assets.rig_type,"rig");
     skin.palette=request(assets.server,assets.skin_palette_type,"palette");
     skin.idle_clip=0;skin.move_clip=1;skin.move_speed=1;skin.move_clip_seconds=1;skin.turn_speed=4;

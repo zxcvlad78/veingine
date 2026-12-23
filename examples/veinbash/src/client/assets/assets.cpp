@@ -344,7 +344,10 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
         const auto *palette=renderer3d::skin_palette_asset(a.server,skin.palette);
         const auto *body=static_cast<const renderer3d::Mesh3D *>(assets::asset_get(a.server,a.actors[i],a.mesh_type));
         if(!rig||!palette||!body||body->joint_count!=rig->joint_count||rig->joint_count!=palette->joint_count||
+           !assets::skeleton_layout_matches(body->skeleton,rig->layout)||
+           !assets::skeleton_layout_matches(rig->layout,palette->skeleton)||
            skin.idle_clip>=rig->clip_count||skin.move_clip>=rig->clip_count)return false;
+        skin.skeleton=rig->layout;
         const auto duration=[&](uint32_t clip,float *seconds){
             *seconds=0;
             if(clip==UINT32_MAX)return true;
@@ -373,7 +376,8 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
             if(!content_find_resource(*current,item.resource,&e.resource)||!load_bound_mesh(a,item.mesh,&e.mesh,&e.material))return false;
             const auto *mesh=static_cast<const renderer3d::Mesh3D *>(assets::asset_get(a.server,e.mesh,a.mesh_type));
             rig=static_cast<const animation::RigData *>(assets::asset_get(a.server,skin.rig,a.rig_type));
-            if(!mesh||!rig||mesh->joint_count!=rig->joint_count){fprintf(stderr,"Cargo rig mismatch: %s\n",item.mesh);return false;}
+            if(!mesh||!rig||mesh->joint_count!=rig->joint_count||
+               !assets::skeleton_layout_matches(mesh->skeleton,skin.skeleton)){fprintf(stderr,"Cargo rig mismatch: %s\n",item.mesh);return false;}
         }
         // Wearables are independently weighted meshes, restricted to a real
         // inventory slot and an allowed authored item of this actor definition.
@@ -398,7 +402,8 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
                !load_bound_mesh(a,item.mesh,&out.mesh,&out.material))return false;
             const auto *mesh=static_cast<const renderer3d::Mesh3D *>(assets::asset_get(a.server,out.mesh,a.mesh_type));
             rig=static_cast<const animation::RigData *>(assets::asset_get(a.server,skin.rig,a.rig_type));
-            if(!mesh||!rig||mesh->joint_count!=rig->joint_count||!duration(out.work_clip,&out.work_clip_seconds)){fprintf(stderr,"Wearable rig mismatch: %s\n",item.mesh);return false;}
+            if(!mesh||!rig||mesh->joint_count!=rig->joint_count||
+               !assets::skeleton_layout_matches(mesh->skeleton,skin.skeleton)||!duration(out.work_clip,&out.work_clip_seconds)){fprintf(stderr,"Wearable rig mismatch: %s\n",item.mesh);return false;}
         }
         if(skin.wearable_count)qsort(skin.wearables,skin.wearable_count,sizeof(WearableMeshAsset),[](const void *x,const void *y){
             const auto &a=*static_cast<const WearableMeshAsset *>(x),&b=*static_cast<const WearableMeshAsset *>(y);
@@ -442,7 +447,8 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
                 if(!load_bound_mesh(a,item.mesh,&choice.mesh,&choice.material))return false;
                 const auto *mesh=static_cast<const renderer3d::Mesh3D *>(assets::asset_get(a.server,choice.mesh,a.mesh_type));
                 rig=static_cast<const animation::RigData *>(assets::asset_get(a.server,skin.rig,a.rig_type));
-                if(!mesh||!rig||mesh->joint_count!=rig->joint_count)return false;
+                if(!mesh||!rig||mesh->joint_count!=rig->joint_count||
+               !assets::skeleton_layout_matches(mesh->skeleton,skin.skeleton))return false;
             }
         }
     }

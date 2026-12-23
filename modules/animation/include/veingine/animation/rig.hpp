@@ -1,4 +1,5 @@
 #pragma once
+#include "veingine/assets/skeleton_layout.hpp"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -19,6 +20,7 @@ struct RigData {
     uint32_t joint_count, clip_count;
     const Joint *joints;
     const Clip *clips;
+    assets::SkeletonLayoutId layout{};
 };
 struct Sample { uint32_t frame0, frame1; float fraction; };
 struct PaletteView {

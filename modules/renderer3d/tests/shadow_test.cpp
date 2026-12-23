@@ -1,3 +1,4 @@
+#include "../../../tests/skeleton_fixture.hpp"
 #include "veingine/assets/binary.hpp"
 #include "veingine/assets/mesh.hpp"
 #include "veingine/assets/texture.hpp"
@@ -95,9 +96,11 @@ static a::AssetHandle skin_mesh(a::AssetServer *server, a::AssetTypeId type) {
     a::SkinnedMeshVertex vertices[6]{};
     for (unsigned i = 0; i < 6; ++i)
         vertices[i] = {{{{xy[i][0], 0, xy[i][1]}, {1, 1, 1}, {0, 1, 0}}, {0, 0}}, {0, 0, 0, 0}, {1, 0, 0, 0}};
-    uint8_t bytes[20 + sizeof(vertices)]{};
+    uint8_t bind[skeleton_fixture::record]{};
+    skeleton_fixture::layout(bind);
+    uint8_t bytes[24+sizeof(bind)+sizeof(vertices)]{};
     a::AssetHandle h{};
-    check(a::skinned_mesh_asset_encode(bytes, sizeof(bytes), vertices, 6, nullptr, 0, 1) &&
+    check(a::skinned_mesh_asset_encode(bytes, sizeof(bytes), vertices,6,nullptr,0,1,{bind,sizeof(bind)})&&
               a::asset_request_memory(server, type, "skinned/quad.skmesh", 0, bytes, sizeof(bytes), &h) ==
                   a::ASSET_OK,
           "skinned quad");
@@ -106,18 +109,11 @@ static a::AssetHandle skin_mesh(a::AssetServer *server, a::AssetTypeId type) {
 }
 static a::AssetHandle skin_palette(a::AssetServer *server, a::AssetTypeId type) {
     // One joint, two authored affine baked frames. Frame1 moves +0.8m X.
-    uint8_t bytes[8 + 52 + 8 + 96]{};
-    auto *p = bytes;
-    a::write_u32_le(p, 1);
-    a::write_u32_le(p + 4, 1);
-    p += 8;
-    a::write_u32_le(p, UINT32_MAX);
-    p += 4;
+    uint8_t bind[skeleton_fixture::record]{};
+    skeleton_fixture::layout(bind);
+    uint8_t bytes[20+sizeof(bind)+8+96]{};
+    auto *p=skeleton_fixture::rig_header(bytes,bind,1);
     const float identity[]{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
-    for (float x : identity) {
-        a::write_f32_le(p, x);
-        p += 4;
-    }
     a::write_u32_le(p, 2);
     a::write_f32_le(p + 4, 1);
     p += 8;

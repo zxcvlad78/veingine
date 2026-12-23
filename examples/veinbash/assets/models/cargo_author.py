@@ -2,24 +2,25 @@
 
 Run Blender --background --threads 2 --python-exit-code 1 --python cargo_author.py.
 No rendered output, no GPU use, no modification to existing people/rig/material
-assets. Exports shared chest-bound meshes for actors with the verified matching
-joint order of roadwarden and salvager. Coordinate space: metres, Blender +Y
+assets. Exports distinct bind-space geometry for each authored human rig. Coordinate space: metres, Blender +Y
 back, +Z up; engine -Z back, +Y up. A load represents the cargo resource type,
 not its exact count; inventory remains authoritative.
 """
 from pathlib import Path
 import math
 import struct
+import sys
 import bpy
 import bmesh
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 ROOT=Path(__file__).resolve().parent
+sys.path.insert(0,str(ROOT))
+from skeleton_v2 import layout_from_armature, rig_read, skin_header
 REGIONS=("masonry","basalt","limestone","timber","steel","brass","team_cloth","leather",
          "black_iron","slate","skin","banner","copper","rag","door","ash_stone")
 STRIDE,BORDER,TILE,SIZE=128,4,120,512
 ROW=struct.Struct('<11f4I4f')
-HEADER=struct.Struct('<4sIIII')
 UV='Authored atlas UV';TINT='Tint'
 
 
@@ -37,16 +38,19 @@ with bpy.data.libraries.load(str(ROOT/'sources/veinbash.blend'),link=False) as (
     dst.materials=['Veinbash | painted surface atlas']
 surface=dst.materials[0]
 if not surface:raise RuntimeError('missing painted PBR atlas')
+profiles=("roadwarden","salvager")
 with bpy.data.libraries.load(str(ROOT/'people.blend'),link=False) as (src,dst):
-    dst.armatures=[n for n in src.armatures if n.startswith(('roadwarden_rigged','salvager_rigged'))]
-rigs=dst.armatures
-orders=[tuple(b.name for b in a.bones) for a in rigs]
-if len(orders)!=2 or orders[0]!=orders[1]:raise RuntimeError('cargo requires compatible shared skeletal layout')
-JOINTS=len(orders[0]);CHEST=orders[0].index('chest')
-for name in ('roadwarden_rigged','salvager_rigged'):
-    if struct.unpack_from('<I',(ROOT/f'{name}.rig').read_bytes())[0]!=JOINTS:raise RuntimeError('native rig joint count disagrees')
-print('Verified shared chest joint',CHEST,'of',JOINTS,flush=True)
-rig=bpy.data.objects.new('Bind rig reference',rigs[0]);scene.collection.objects.link(rig)
+    dst.collections=[name+"_rigged" for name in profiles]
+rigs={profile:next(obj.data for obj in col.objects if obj.type=="ARMATURE")
+      for profile,col in zip(profiles,dst.collections)}
+layouts={profile:layout_from_armature(armature) for profile,armature in rigs.items()}
+for profile,layout in layouts.items():
+    if rig_read((ROOT/(profile+"_rigged.rig")).read_bytes())[0]!=layout:
+        raise RuntimeError("cargo authoring bind layout differs: "+profile)
+source=rigs["roadwarden"]
+if not all("chest" in a.bones for a in rigs.values()):
+    raise RuntimeError("authored cargo socket absent")
+rig=bpy.data.objects.new('Bind rig reference',source);scene.collection.objects.link(rig)
 rig.hide_render=True;rig.hide_set(True)
 # Vertex-colour multiplier in editable preview, identical to runtime Tint.
 nodes,links=surface.node_tree.nodes,surface.node_tree.links
@@ -250,30 +254,38 @@ def make_ingot():
 def engine(v):return (v.x,v.z,-v.y)
 
 
-def export(c):
+def export(c,profile):
+    target=rigs[profile]
+    chest=list(target.bones).index(target.bones["chest"])
+    place=(Matrix.Identity(4) if target==source else
+           target.bones["chest"].matrix_local @ source.bones["chest"].matrix_local.inverted())
+    normal=place.to_3x3().inverted().transposed()
     unique=bytearray();indices=[];lookup={};raw=[]
     for obj in c.objects:
         m=obj.data;m.calc_loop_triangles();region=REGIONS.index(obj['material_region'])
         for tri in m.loop_triangles:
             if tri.area<=1e-10:raise RuntimeError('degenerate cargo source '+obj.name)
             for k in tri.loops:
-                vertex=m.vertices[m.loops[k].vertex_index];p=engine(vertex.co)
-                n=engine(m.corner_normals[k].vector.normalized());rgb=tuple(m.color_attributes[TINT].data[k].color[:3]);uv=tuple(m.uv_layers[UV].data[k].uv)
+                vertex=m.vertices[m.loops[k].vertex_index];p=engine(place@vertex.co)
+                n=engine((normal@m.corner_normals[k].vector).normalized());rgb=tuple(m.color_attributes[TINT].data[k].color[:3]);uv=tuple(m.uv_layers[UV].data[k].uv)
                 vals=(*p,*rgb,*n,*uv)
                 if not all(math.isfinite(x) for x in vals) or abs(math.hypot(*n)-1)>.001:raise RuntimeError('invalid native cargo vertex')
                 if any(not 0<=x<=1 for x in (*rgb,*uv)) or int(uv[0]*4)+int(uv[1]*4)*4!=region:raise RuntimeError('wrong cargo material tile')
-                record=ROW.pack(*vals,CHEST,0,0,0,1.,0.,0.,0.);raw.append(record)
+                record=ROW.pack(*vals,chest,0,0,0,1.,0.,0.,0.);raw.append(record)
                 index=lookup.get(record)
                 if index is None:index=len(unique)//ROW.size;lookup[record]=index;unique.extend(record)
                 indices.append(index)
     if b''.join(unique[i*ROW.size:(i+1)*ROW.size] for i in indices)!=b''.join(raw):raise RuntimeError('indexing changed attributes')
-    (ROOT/(c.name+'.skmesh')).write_bytes(HEADER.pack(b'VSKM',1,len(unique)//ROW.size,len(indices),JOINTS)+unique+struct.pack(f'<{len(indices)}I',*indices))
+    name=f"{profile}_{c.name}.skmesh"
+    (ROOT/name).write_bytes(skin_header(layouts[profile],len(unique)//ROW.size,len(indices))+unique+
+                            struct.pack(f"<{len(indices)}I",*indices))
     print(c.name, len(indices)//3,'triangles',len(unique)//ROW.size,'vertices',len(unique)+len(indices)*4,'bytes',flush=True)
 
 
-for c in (make_timber(),make_iron(),make_stone(),make_plank(),make_ingot()):export(c)
+for collection in (make_timber(),make_iron(),make_stone(),make_plank(),make_ingot()):
+    for profile in profiles:export(collection,profile)
 # Stage the authored alternatives separately for convenient Blender review.
-# Runtime exports above retain the common rest-space coordinates.
+# Native exports transform the source design into the actual target bind space.
 preview=bpy.data.scenes.new('QA | cargo alternatives')
 bpy.context.window.scene=preview
 for i,name in enumerate(('cargo_timber','cargo_iron','cargo_stone','cargo_plank','cargo_iron_ingot')):

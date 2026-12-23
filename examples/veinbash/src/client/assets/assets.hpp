@@ -19,6 +19,7 @@ struct CosmeticChoiceAsset {assets::AssetHandle mesh,material;};
 struct CosmeticGroupAsset {uint32_t hidden_by_slot,choice_count;CosmeticChoiceAsset *choices;};
 struct ActorSkinAsset {
     assets::AssetHandle rig,palette;
+    assets::SkeletonLayoutId skeleton{};
     renderer3d::Bounds3D bounds,cargo_bounds;
     uint32_t idle_clip,move_clip,construct_clip,handle_clip,attack_clip,cargo_count;
     float move_speed,transition_seconds,forward_yaw,turn_speed,attack_clip_seconds,move_clip_seconds,handle_clip_seconds,pickup_contact,drop_contact;

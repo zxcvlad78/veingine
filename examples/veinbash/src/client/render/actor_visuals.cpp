@@ -199,7 +199,9 @@ template<typename Attachment> bool attachment_matches(PresentationWorld &p,const
 bool palette_sample(const ClientAssets &assets,const ActorSkinAsset &skin,const animation::AnimationPlayer &player,
                     uint32_t *a,uint32_t *b){
     const auto *palette=r3::skin_palette_asset(assets.server,skin.palette);
-    return palette&&player.ready&&r3::skin_palette_frame(*palette,player.clip,player.sample.frame0,a)&&
+    const auto *rig=static_cast<const animation::RigData *>(assets::asset_get(assets.server,skin.rig,assets.rig_type));
+    return palette&&rig&&assets::skeleton_layout_matches(skin.skeleton,rig->layout)&&
+           assets::skeleton_layout_matches(skin.skeleton,palette->skeleton)&&player.ready&&r3::skin_palette_frame(*palette,player.clip,player.sample.frame0,a)&&
            r3::skin_palette_frame(*palette,player.clip,player.sample.frame1,b);
 }
 } // namespace

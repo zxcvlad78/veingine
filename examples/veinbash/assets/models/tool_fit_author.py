@@ -14,6 +14,7 @@ from mathutils import Matrix
 ROOT=Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT))
 from lod_author import payload, source_regions, write_indexed
+from skeleton_v2 import layout_from_armature
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene=bpy.context.scene
@@ -49,7 +50,7 @@ def fit(donor,destination,resource,path):
         copy['valid_atlas_regions']=source_regions(copy,4)
         objects.append(copy)
     if len(objects)<2 or maximum>2e-6 or not math.isfinite(maximum):raise RuntimeError('bad fitted hand-space transfer')
-    write_indexed(ROOT/(path+'.skmesh'),payload(objects,ids),len(ids))
+    write_indexed(ROOT/(path+'.skmesh'),payload(objects,ids),layout_from_armature(bind_ref.data))
     print(path,'grip-space scale',scale,'max fit error m',maximum,'objects',len(objects),flush=True)
 
 

@@ -1,14 +1,22 @@
 -- Original Veinbash materials. Base/emissive are sRGB; ORM/normal/mask linear.
 -- ORM factors multiply authored maps. Team colour is provided by affiliation.
--- Same compatible chest bind and material atlas, validated across both rigs.
-local cargo = {
-    {resource="timber",mesh="models/cargo_timber.skmesh"},
-    {resource="iron",mesh="models/cargo_iron.skmesh"},
-    {resource="stone",mesh="models/cargo_stone.skmesh"},
-    {resource="plank",mesh="models/cargo_plank.skmesh"},
-    {resource="iron_ingot",mesh="models/cargo_iron_ingot.skmesh"}
+-- Original attachment shape has distinct native bind-space exports per rig.
+local function cargo(profile)
+    return {
+        {resource="timber",mesh="models/"..profile.."_cargo_timber.skmesh"},
+        {resource="iron",mesh="models/"..profile.."_cargo_iron.skmesh"},
+        {resource="stone",mesh="models/"..profile.."_cargo_stone.skmesh"},
+        {resource="plank",mesh="models/"..profile.."_cargo_plank.skmesh"},
+        {resource="iron_ingot",mesh="models/"..profile.."_cargo_iron_ingot.skmesh"}
+    }
+end
+local function cargo_binding(profile,key)
+    return {mesh="models/"..profile.."_cargo_"..key..".skmesh",material="surface"}
+end
+local cargo_bounds={
+    roadwarden={min={-.625624,.739442,-.610919}, max={.596964,1.645449,.407472}},
+    salvager={min={-.622493,.667733,-.609248}, max={.594164,1.553049,.397194}}
 }
-local cargo_min,cargo_max={-.626,.739,-.615},{.603,1.646,.420}
 -- Each clothing layer is an independent original rigged asset, not a baked
 -- body surface. Same fitted skeleton/LOD transition as the matching base.
 local function wardrobe_binding(profile,piece)
@@ -96,11 +104,11 @@ visual_config {
         {mesh="models/roadwarden_pickaxe.skmesh", material="surface"},
         {mesh="models/roadwarden_axe.skmesh",material="surface"},
         {mesh="models/salvager_pickaxe.skmesh",material="surface"},
-        {mesh="models/cargo_timber.skmesh",material="surface"},
-        {mesh="models/cargo_iron.skmesh",material="surface"},
-        {mesh="models/cargo_stone.skmesh",material="surface"},
-        {mesh="models/cargo_plank.skmesh",material="surface"},
-        {mesh="models/cargo_iron_ingot.skmesh",material="surface"},
+        cargo_binding("roadwarden","timber"),cargo_binding("salvager","timber"),
+        cargo_binding("roadwarden","iron"),cargo_binding("salvager","iron"),
+        cargo_binding("roadwarden","stone"),cargo_binding("salvager","stone"),
+        cargo_binding("roadwarden","plank"),cargo_binding("salvager","plank"),
+        cargo_binding("roadwarden","iron_ingot"),cargo_binding("salvager","iron_ingot"),
         {mesh="models/ruin.mesh", material="surface"},
         {mesh="models/salvager_rigged.skmesh",material="surface",lods={
            {mesh="models/salvager_rigged.skmesh",min_pixels=100},
@@ -153,7 +161,8 @@ visual_config {
        footfall_phases={0,.5},pickup_contact=.81,drop_contact=.43,
        bounds_min={-.652,-.005,-.509},bounds_max={.854,2.383,1.108},
        wearables=wardrobe("roadwarden"),cosmetics=hair("roadwarden"),
-       cargo=cargo,cargo_bounds_min=cargo_min,cargo_bounds_max=cargo_max},
+       cargo=cargo("roadwarden"),
+       cargo_bounds_min=cargo_bounds.roadwarden.min,cargo_bounds_max=cargo_bounds.roadwarden.max},
       {mesh="models/salvager_rigged.skmesh",rig="models/salvager_rigged.rig",
        idle_clip=1,move_clip=2,construct_clip=5,handle_clip=6,attack_clip=7,move_speed=1.105,transition_seconds=.16,forward_yaw=0,turn_speed=9,
        -- Baked stance-contact markers (frames 0 and 16 of 32 Hz walk).
@@ -161,7 +170,8 @@ visual_config {
        footfall_phases={0,.5},pickup_contact=.81,drop_contact=.43,
        bounds_min={-.609,-.005,-.475},bounds_max={.797,2.224,1.034},
        wearables=wardrobe("salvager"),cosmetics=hair("salvager"),
-       cargo=cargo,cargo_bounds_min=cargo_min,cargo_bounds_max=cargo_max},
+       cargo=cargo("salvager"),
+       cargo_bounds_min=cargo_bounds.salvager.min,cargo_bounds_max=cargo_bounds.salvager.max},
       -- Original 27-joint quadruped rig: no reuse of human work clips or
       -- equipment. Four actual stance contacts, 2/3 metre per second nominal.
       {mesh="models/ash_wolf.skmesh",rig="models/ash_wolf.rig",

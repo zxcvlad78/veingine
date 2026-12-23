@@ -18,6 +18,7 @@ struct Mesh3D {
     Bounds3D bounds{};
     uint32_t joint_count{}; // zero rigid; otherwise one bind-pose frame
     bool instance_layout_valid{}, instance_skin_layout{};
+    assets::SkeletonLayoutId skeleton{};
 };
 struct Vertex3D {
     float position[3], color[3], normal[3];

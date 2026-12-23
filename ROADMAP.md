@@ -190,7 +190,7 @@
 - [x] #19 copied snapshot batch, native10/10+paired 32-trial build count96→3, no per-actor added buffers; Cloud109/109 and actual full/crowd/combat/queue. Common allocation-free game sort and editor SRP real editor tests pass.
 - [x] #4 recruit rollback; #20 pool creation with shared auto policy; #28 valid fixed-tick catch-up pacing; #8 optional Health, #29 after-death sight; native/Cloud regressions.
 - [x] #21 resolved visual bindings; #30 clear/rebind stale LOD and actual world-facing visual child; native/Cloud.
-- [ ] #16 versioned stable ordered joint identities/rest and actual per-rig compatible assets (2 people rigs same joint count, different19/20 bind matrices; shared cargo needs true per-rig export).
+- [x] #16 strict VRIG/VSKM V2 ordered identity/topology/bind and actual per-rig export, 51 skmesh/3 rig, all authored original clips preserved, 34/34 native plus Cloud110/110 including actual GL skin/shadow/LOD; real salvager cargo frame inspected, full/recruit/crowd/combat PASS.
 - [x] #22/#32 shared inventory listing and presented row identity/paging; #27 minimized audio update; #24 actual nearest anchor work/counters, cached stationary selection. Native/Cloud.
 - [ ] #23 measure minimap idle cost and improve dirty updates without wasteful duplicate state.
 - [x] #15 one authoritative map placement/harvest/Transform/native footprint and exact occupancy stamp, same entity on depletion; no old coordinate/UI authority, native31/31+Cloud108/108 full/crowd/combat.

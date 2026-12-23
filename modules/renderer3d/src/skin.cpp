@@ -46,7 +46,7 @@ assets::AssetError finalize(const void *decoded, assets::AssetArena *arena, void
         assets::asset_allocate(arena, size_t(rig.clip_count) * sizeof(SkinClip), alignof(SkinClip)));
     if (!clips)
         return {assets::asset_allocation_status(arena), 0};
-    *p = {0, 0, rig.joint_count, static_cast<uint32_t>(frames), rig.clip_count, clips};
+    *p = {0, 0, rig.joint_count, static_cast<uint32_t>(frames), rig.clip_count,clips,rig.layout};
     *out = p;
     glGenBuffers(1, &p->buffer);
     glGenTextures(1, &p->texture);

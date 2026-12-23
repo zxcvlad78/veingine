@@ -17,6 +17,9 @@ from mathutils import Matrix, Vector, Quaternion
 import numpy as np
 
 ROOT=Path(__file__).resolve().parent
+import sys
+sys.path.insert(0,str(ROOT))
+from skeleton_v2 import layout_from_armature, rig_header, rig_read, skin_read
 RATE=32.
 CLIPS=(('chop',40),('mine',48),('construct',40),('handle',32))
 BASIS=Matrix(((1,0,0,0),(0,0,1,0),(0,-1,0,0),(0,0,0,1)))
@@ -318,23 +321,23 @@ def work_action(rig,kind,count):
 
 
 def base_records(path):
-    data=path.read_bytes();j,c=struct.unpack_from('<2I',data)
-    if j!=20 or c not in (2,6):raise RuntimeError('unexpected original rig, inspect before changing')
-    start=8+52*j;clips=[];p=start
+    data=path.read_bytes();layout,c,start=rig_read(data);j,_=layout
+    if c not in (2,6,7):raise RuntimeError('unexpected original rig, inspect before changing')
+    clips=[];p=start
     for _ in range(2):
         count,rate=struct.unpack_from('<If',data,p);p+=8
         clips.append(np.frombuffer(data,dtype='<f4',count=count*j*12,offset=p).reshape(count,j,3,4));p+=count*j*48
     if clips[0].shape[0]!=1 or clips[1].shape[0]!=32:raise RuntimeError('original idle/walk sample counts changed')
-    return data[:4]+struct.pack('<I',6)+data[8:p],clips
+    return rig_header(layout,6)+data[start:p],clips
 
 
-def mesh_bounds(paths,palettes):
+def mesh_bounds(paths,palettes,expected_layout):
     lo=np.full(3,np.inf);hi=np.full(3,-np.inf)
     dtype=np.dtype([('pos','<f4',(3,)),('attrs','<f4',(8,)),('joints','<u4',(4,)),('weights','<f4',(4,))])
     for path in paths:
-        raw=path.read_bytes();magic,version,n,k,j=struct.unpack_from('<4sIIII',raw)
-        if magic!=b'VSKM' or version!=1 or j!=20:raise RuntimeError('wrong skinned mesh '+path.name)
-        data=np.frombuffer(raw,dtype=dtype,count=n,offset=20);pos=np.hstack((data['pos'],np.ones((n,1),dtype=np.float32)))
+        raw=path.read_bytes();layout,n,k,start=skin_read(raw)
+        if layout!=expected_layout:raise RuntimeError("mismatched bind layout "+path.name)
+        data=np.frombuffer(raw,dtype=dtype,count=n,offset=start);pos=np.hstack((data['pos'],np.ones((n,1),dtype=np.float32)))
         # All original/high and reduced, both tools, all cargo props; exact
         # skin weighted vertices in every palette, not approximate joint AABBs.
         for p in palettes:
@@ -348,6 +351,8 @@ def export_all():
     for name,rig in rigs.items():
         if tuple(b.name for b in rig.data.bones)!=tuple(b.name for b in next(iter(rigs.values())).data.bones):raise RuntimeError('shared rig layout diverged')
         path=ROOT/(name+'.rig');header,base=base_records(path);native=bytearray(header);actions=[];all_frames=list(base)
+        layout=layout_from_armature(rig.data)
+        if rig_read(path.read_bytes())[0]!=layout:raise RuntimeError("work source bind layout differs")
         for kind,count in CLIPS:
             palette,action,ok=work_action(rig,kind,count)
             if not ok:errors.append(rig.name+' '+kind)
@@ -358,8 +363,8 @@ def export_all():
         meshes += [ROOT / f"{stem}_{piece}{suffix}.skmesh"
                    for piece in ("torso","legs","boots","headwear")
                    for suffix in ("","_lod1","_lod2")]
-        lo,hi=mesh_bounds(meshes,palettes)
-        c_lo,c_hi=mesh_bounds(sorted(ROOT.glob('cargo_*.skmesh')),palettes);cargo_lo=np.minimum(cargo_lo,c_lo);cargo_hi=np.maximum(cargo_hi,c_hi)
+        lo,hi=mesh_bounds(meshes,palettes,layout)
+        c_lo,c_hi=mesh_bounds(sorted(ROOT.glob(stem+'_cargo_*.skmesh')),palettes,layout);cargo_lo=np.minimum(cargo_lo,c_lo);cargo_hi=np.maximum(cargo_hi,c_hi)
         print(name,'body + both tools + LOD conservative padded min/max',np.round(lo-.006,6),np.round(hi+.006,6),'total frames',len(palettes),flush=True)
         print(name,'cargo padded min/max',np.round(c_lo-.006,6),np.round(c_hi+.006,6),flush=True)
         pending.append((path,native))

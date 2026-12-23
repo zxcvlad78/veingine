@@ -46,7 +46,8 @@ bool validate_set(const assets::AssetServer *server, assets::AssetTypeId type, c
             return false;
         const auto *m = mesh(server, type, level.mesh);
         if (!m || !valid_mesh(*m) ||
-            (!m->joint_count && (!m->has_bounds || !contains(set.bounds, m->bounds))))
+            (m->joint_count?!assets::skeleton_layout_known(m->skeleton):
+                            (!m->has_bounds||!contains(set.bounds,m->bounds))))
             return false;
         const auto triangles = detail::mesh_triangle_count(*m);
         if (!triangles || triangles > previous_triangles)
@@ -56,7 +57,8 @@ bool validate_set(const assets::AssetServer *server, assets::AssetTypeId type, c
         if (!base)
             base = m;
         else if (m->joint_count != base->joint_count || m->frames != base->frames ||
-                 m->textured != base->textured)
+                 m->textured != base->textured ||
+                 (m->joint_count&&!assets::skeleton_layout_matches(m->skeleton,base->skeleton)))
             return false;
     }
     return true;

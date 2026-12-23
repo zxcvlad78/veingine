@@ -34,21 +34,23 @@ work.GUIDES['attack']=(
 
 
 def first_six(path):
-    data=path.read_bytes();j,c=struct.unpack_from('<2I',data)
-    if j!=20 or c not in (6,7):raise RuntimeError('expected first six work clips before melee')
-    p=8+j*52;clips=[];counts=[]
+    data=path.read_bytes();layout,c,start=work.rig_read(data);j,_=layout
+    if c not in (6,7):raise RuntimeError('expected first six work clips before melee')
+    p=start;clips=[];counts=[]
     for _ in range(6):
         n,rate=struct.unpack_from('<If',data,p);p+=8;counts.append(n)
         if rate!=32.:raise RuntimeError('previous clip rates changed')
         clips.append(np.frombuffer(data,dtype='<f4',count=n*j*12,offset=p).reshape(n,j,3,4));p+=n*j*48
     if counts!=[1,32,40,48,40,32]:raise RuntimeError('prior work clip layout changed')
-    return data[:4]+struct.pack('<I',7)+data[8:p],clips
+    return work.rig_header(layout,7)+data[start:p],clips
 
 
 def export():
     pending=[];cargo_lo=np.full(3,np.inf);cargo_hi=np.full(3,-np.inf)
     for name,rig in work.rigs.items():
         path=ROOT/(name+'.rig');header,previous=first_six(path)
+        layout=work.layout_from_armature(rig.data)
+        if work.rig_read(path.read_bytes())[0]!=layout:raise RuntimeError("attack source bind layout differs")
         palette,action,ok=work.work_action(rig,'attack',COUNT)
         if not ok:raise RuntimeError('melee IK/continuity failed '+rig.name)
         native=header+struct.pack('<If',COUNT,work.RATE)+palette.astype('<f4').tobytes()
@@ -57,7 +59,7 @@ def export():
         meshes += [ROOT / f"{stem}_{piece}{suffix}.skmesh"
                    for piece in ("torso","legs","boots","headwear")
                    for suffix in ("","_lod1","_lod2")]
-        lo,hi=work.mesh_bounds(meshes,all_frames);c_lo,c_hi=work.mesh_bounds(sorted(ROOT.glob('cargo_*.skmesh')),all_frames)
+        lo,hi=work.mesh_bounds(meshes,all_frames,layout);c_lo,c_hi=work.mesh_bounds(sorted(ROOT.glob(stem+'_cargo_*.skmesh')),all_frames,layout)
         cargo_lo=np.minimum(cargo_lo,c_lo);cargo_hi=np.maximum(cargo_hi,c_hi)
         print(name,'all 7 clip body+tools+LOD padded',np.round(lo-.006,6),np.round(hi+.006,6),'frames',len(all_frames),flush=True)
         print(name,'all 7 clip cargo padded',np.round(c_lo-.006,6),np.round(c_hi+.006,6),flush=True)

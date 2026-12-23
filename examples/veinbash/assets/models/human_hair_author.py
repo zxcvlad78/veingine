@@ -6,6 +6,7 @@ from mathutils import Vector
 P=Path(__file__).resolve().parent
 sys.path.insert(0,str(P))
 import lod_author as ex;ex.bpy=bpy
+from skeleton_v2 import layout_from_armature, rig_read
 bpy.ops.wm.open_mainfile(filepath=str(P/"people.blend"))
 scene=bpy.data.scenes["People | original articulated models"]
 bpy.context.window.scene=scene
@@ -105,10 +106,10 @@ for role in ("roadwarden","salvager"):
                  [(.018,.014),(.024,.015),(.005,.004)],joints,long)
         doc=f"{role}_hair_{style}"
         data=ex.payload(list(col.objects),joints)
-        ex.write_indexed(P/(doc+".skmesh"),data,len(joints))
+        ex.write_indexed(P/(doc+".skmesh"),data,layout_from_armature(rig.data))
         source_root=(P/"live_models") if (P/"live_models").is_dir() else P
         rig_data=(source_root/(role+"_rigged.rig")).read_bytes()
-        j,n=__import__("struct").unpack_from("<2I",rig_data);p=8+52*j
+        layout,n,p=rig_read(rig_data);j,_=layout
         rows=[]
         for _ in range(n):
             m,_=__import__("struct").unpack_from("<If",rig_data,p);p+=8

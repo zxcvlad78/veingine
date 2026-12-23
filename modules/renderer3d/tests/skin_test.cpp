@@ -1,3 +1,4 @@
+#include "../../../tests/skeleton_fixture.hpp"
 #include "veingine/assets/binary.hpp"
 #include "veingine/assets/skinned_mesh.hpp"
 #include "veingine/ecs/component.hpp"
@@ -85,17 +86,10 @@ int main() {
               a::asset_register(server, r::skin_palette_asset_loader(), &palette_type) == a::ASSET_OK,
           "register");
     // Two clips with one and two frames, 2 joints: only the second joint translates.
-    uint8_t rig[8 + 2 * 52 + 2 * 8 + 3 * 2 * 48]{};
-    auto *at = rig;
-    a::write_u32_le(at, 2);
-    a::write_u32_le(at + 4, 2);
-    at += 8;
-    a::write_u32_le(at, UINT32_MAX);
-    at += 4;
-    write_matrix(at, 0);
-    a::write_u32_le(at, 0);
-    at += 4;
-    write_matrix(at, 0);
+    uint8_t bind[2*skeleton_fixture::record]{};
+    skeleton_fixture::layout(bind);
+    uint8_t rig[20+sizeof(bind)+2*8+3*2*48]{};
+    auto *at=skeleton_fixture::rig_header(rig,bind,2);
     a::write_u32_le(at, 1);
     a::write_f32_le(at + 4, 30);
     at += 8;
@@ -125,18 +119,25 @@ int main() {
         {{{{.18f, -.2f, 0}, {1, 0, 0}, {0, 0, 1}}, {1, 0}}, {0, 1, 0, 0}, {.25f, .75f, 0, 0}},
         {{{{0, .2f, 0}, {1, 0, 0}, {0, 0, 1}}, {.5f, 1}}, {0, 1, 0, 0}, {.25f, .75f, 0, 0}}};
     const uint32_t indices[]{0, 1, 2};
-    uint8_t mesh_wire[20 + sizeof(vertices) + sizeof(indices)]{};
-    check(a::skinned_mesh_asset_encode(mesh_wire, sizeof(mesh_wire), vertices, 3, indices, 3, 2),
+    uint8_t mesh_wire[24+sizeof(bind)+sizeof(vertices)+sizeof(indices)]{};
+    check(a::skinned_mesh_asset_encode(mesh_wire, sizeof(mesh_wire), vertices,3,indices,3,2,{bind,sizeof(bind)}),
           "mesh encode");
     const auto mh = request(server, mesh_type, "test.skmesh", mesh_wire, sizeof(mesh_wire));
     const uint32_t high_indices[]{0,1,2,0,1,2};
-    uint8_t high_wire[20 + sizeof(vertices) + sizeof(high_indices)]{};
+    uint8_t high_wire[24+sizeof(bind)+sizeof(vertices)+sizeof(high_indices)]{};
     check(a::skinned_mesh_asset_encode(high_wire, sizeof(high_wire), vertices, 3,
-                                      high_indices, 6, 2), "second level encode");
+                                      high_indices,6,2,{bind,sizeof(bind)}), "second level encode");
     const auto high = request(server, mesh_type, "high.skmesh", high_wire, sizeof(high_wire));
     const r::MeshLodLevel levels[]{{high,100},{mh,0}};
     const r::MeshLodSet lod_set{levels,2,{{-1,-.3f,-.1f},{1,.3f,.1f}}};
     check(r::lod_validate(server,mesh_type,lod_set), "same rig-layout LOD set");
+    bind[56]='b';bind[sizeof(bind)-1]='a';
+    check(a::skinned_mesh_asset_encode(mesh_wire,sizeof(mesh_wire),vertices,3,indices,3,2,{bind,sizeof(bind)}),
+          "encode same-count but swapped joint identity");
+    const auto mismatched=request(server,mesh_type,"wrong.skmesh",mesh_wire,sizeof(mesh_wire));
+    const r::MeshLodLevel wrong_layout[]{{high,100},{mismatched,0}};
+    check(!r::lod_validate(server,mesh_type,{wrong_layout,2,lod_set.bounds}),"reject incompatible LOD");
+
     const r::MeshLodLevel bad_levels[]{{high,0},{mh,0}}, growing_levels[]{{mh,100},{high,0}};
     check(!r::lod_validate(server,mesh_type,{bad_levels,2,lod_set.bounds}) &&
           !r::lod_validate(server,mesh_type,{levels,1,lod_set.bounds}) &&
@@ -229,6 +230,11 @@ int main() {
     glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
     check(r::render_draw(scratch,world,ids,eye,sun,lit,nullptr,&error) &&
           r::render_stats(scratch).triangles==6,"color pass uses same high mesh");
+    auto wrong=*static_cast<const r::MeshRenderer *>(e::ecs_get_const(world,selected,ids.mesh));
+    wrong.mesh=mismatched;
+    check(e::ecs_set(world,selected,ids.mesh,&wrong)==e::ECS_OK&&
+          !r::render_draw(scratch,world,ids,eye,sun,lit,nullptr,&error)&&
+          !r::shadow_draw(shadow,world,ids,sun,sv,&error),"both draw passes reject same-count incompatible layout");
     r::shadow_destroy(shadow);
     g::target_destroy(&target);
     r::lit_program_destroy(&lit);

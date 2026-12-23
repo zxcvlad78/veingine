@@ -7,12 +7,15 @@ from pathlib import Path
 import math
 import os
 import struct
+import sys
 
 import bpy
 import bmesh
 from mathutils import Matrix, Quaternion, Vector
 
 ROOT=Path(__file__).resolve().parent
+sys.path.insert(0,str(ROOT))
+from skeleton_v2 import layout_from_armature, rig_header, skin_header
 REGIONS=("masonry","basalt","limestone","timber","steel","brass","team_cloth","leather",
          "black_iron","slate","skin","banner","copper","rag","door","ash_stone")
 STRIDE,BORDER,TILE,SIZE=128,4,120,512
@@ -757,10 +760,11 @@ def export(col,rig,walk):
     tool_name="roadwarden_pickaxe" if col.name=="roadwarden_rigged" else "salvager_axe"
     role=col.name.removesuffix("_rigged")
     names={"body":col.name,"tool":tool_name,**{slot:f"{role}_{slot}" for slot in ("torso","legs","boots","headwear")}}
+    layout=layout_from_armature(rig.data)
     for slot,payload in layers.items():
         filename=names[slot]
         if not payload or len(payload)%76:raise RuntimeError("invalid skinned mesh vertex count")
-        (ROOT/f"{filename}.skmesh").write_bytes(struct.pack("<4sIIII",b"VSKM",1,len(payload)//76,0,len(bones))+payload)
+        (ROOT/f"{filename}.skmesh").write_bytes(skin_header(layout,len(payload)//76,0)+payload)
         print(filename,"skinned triangles",len(payload)//(76*3),flush=True)
     # Convert Blender mesh-local joint matrices to engine coordinates. Both
     # bind and animated global matrices are conjugated by the same orthonormal
@@ -772,11 +776,7 @@ def export(col,rig,walk):
         values=[float(m[r][c]) for r in range(3) for c in range(4)]
         if not all(math.isfinite(x) for x in values):raise RuntimeError("non-finite rig matrix")
         return struct.pack("<12f",*values)
-    rig_data=bytearray(struct.pack("<2I",len(bones),2))
-    for i,b in enumerate(ordered):
-        parent=ids[b.parent.name] if b.parent else 0xffffffff
-        rig_data.extend(struct.pack("<I",parent))
-        rig_data.extend(mat_bytes(basis@bind[i]@inv_basis))
+    rig_data=bytearray(rig_header(layout,2))
     # Clip 0 stationary bind pose; clip 1 authored cyclic walk at 32 Hz
     # (frame 33 repeats frame 1, so only 32 samples are serialized).
     rig_data.extend(struct.pack("<If",1,32.))
