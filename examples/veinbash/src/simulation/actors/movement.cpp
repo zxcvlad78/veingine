@@ -1,6 +1,8 @@
 #include "simulation/actors/actor_detail.hpp"
 #include "content/content.hpp"
 #include "veingine/ecs/component.hpp"
+#include "veingine/ecs/entity.hpp"
+#include "veingine/ecs/query.hpp"
 #include "veingine/jobs/dispatch.hpp"
 #include <math.h>
 #include <float.h>
@@ -45,6 +47,27 @@ void mark_active(Actors *a) {
     for (uint32_t i = 0; i < a->count; ++i)
         if (auto *slot = route_slot(a, a->rows[i].order->route)) slot->active = true;
 }
+// Command-phase route bookkeeping must not overwrite access snapshot rows
+// (their immutable spatial grid indexes those rows), nor dereference native
+// columns borrowed before task structural mutations. Fresh query scope only.
+template<typename Visit> bool visit_live_orders(Actors *a,Visit visit){
+    const auto &w=*a->world;const ecs::EcsComponent ids[]{w.scene.local,w.movement,w.motion};
+    ecs::EcsQuery query{};ecs::EcsBatch batch{};
+    if(ecs::ecs_query_begin(w.ecs,{ids,3},{},&query)!=ecs::ECS_OK)return false;
+    ecs::EcsStatus status{};
+    while((status=ecs::ecs_query_next(&query,&batch))==ecs::ECS_OK){
+        size_t stride{};auto *orders=static_cast<MoveOrder *>(ecs::ecs_batch_column(&batch,w.movement,&stride));
+        if(!orders||stride!=sizeof(MoveOrder))return false;
+        for(uint32_t i=0;i<batch.count;++i)visit(batch.entities[i],orders[i]);
+    }
+    return status==ecs::ECS_END;
+}
+bool mark_active_live(Actors *a){
+    for(uint32_t i=0;i<a->config.max_routes;++i)a->routes[i].active=false;
+    return visit_live_orders(a,[&](ecs::EcsEntity,MoveOrder &order){
+        if(auto *slot=route_slot(a,order.route))slot->active=true;
+    });
+}
 // Caller owns the world/map. Cache only shared
 // target+clearance pairs; unused slots retain allocated scratch for reuse.
 ActorStatus acquire_route(Actors *a, uint32_t goal, float radius, RouteHandle *out) {
@@ -58,14 +81,13 @@ ActorStatus acquire_route(Actors *a, uint32_t goal, float radius, RouteHandle *o
         if (route.generation && route.goal == goal && route.clearance_key == clearance) {
             bump(a->stats.route_cache_hits);
             if (route.revision != revision) {
-                if (!detail::collect(a)) return ACTORS_INVALID;
                 route.valid = rebuild_route(a,route,a->world->map,true);
                 route.revision = revision;
-                for (uint32_t j = 0; j < a->count; ++j)
-                    if (a->rows[j].order->route.index == i &&
-                        a->rows[j].order->route.generation == route.generation)
-                        { a->rows[j].order->waypoint = no_waypoint;
-                          a->rows[j].order->detour_goal = no_waypoint;a->rows[j].order->detour_steps=0;a->rows[j].order->direct_checked=false; }
+                if(!visit_live_orders(a,[&](ecs::EcsEntity,MoveOrder &order){
+                    if(order.route.index==i&&order.route.generation==route.generation){
+                        order.waypoint=no_waypoint;order.detour_goal=no_waypoint;order.detour_steps=0;order.direct_checked=false;
+                    }
+                }))return ACTORS_INVALID;
             }
             if (!route.valid) return ACTORS_NO_PATH;
             *out = {i, route.generation};
@@ -76,8 +98,7 @@ ActorStatus acquire_route(Actors *a, uint32_t goal, float radius, RouteHandle *o
     // Free slots and same-goal cache hits never scan the population. Only a
     // full cache needs to reconcile live orders before reclaiming a field.
     if (free_slot == UINT32_MAX) {
-        if (!detail::collect(a)) return ACTORS_INVALID;
-        mark_active(a);
+        if(!mark_active_live(a))return ACTORS_INVALID;
         for (uint32_t i = 0; i < a->config.max_routes; ++i)
             if (!a->routes[i].active && a->routes[i].generation != UINT32_MAX) { free_slot = i; break; }
     }
@@ -593,18 +614,16 @@ ActorStatus nearest_anchor(Actors *a,ecs::EcsEntity member,float x,float z,float
 // order. Reclaim an exclusively selected handle only after the new route
 // and all formation slots have been validated in a separate transient field.
 uint32_t exclusively_selected_route(Actors *a,uint32_t count){
-    if(!detail::collect(a))return no_waypoint;
+    for(uint32_t i=0;i<a->config.max_routes;++i){a->routes[i].selected_only=true;a->routes[i].active=false;}
+    if(!visit_live_orders(a,[&](ecs::EcsEntity entity,MoveOrder &order){
+        if(auto *route=route_slot(a,order.route)){
+            route->active=true;
+            if(!selected(a,count,entity))route->selected_only=false;
+        }
+    }))return no_waypoint;
     for(uint32_t slot=0;slot<a->config.max_routes;++slot){
         const auto &r=a->routes[slot];
-        if(!r.generation||r.generation==UINT32_MAX)continue;
-        bool used=false,foreign=false;
-        for(uint32_t i=0;i<a->count;++i){
-            const auto &row=a->rows[i];
-            if(row.order->route.index!=slot||row.order->route.generation!=r.generation)continue;
-            if(!selected(a,count,row.entity)){foreign=true;break;}
-            used=true;
-        }
-        if(used&&!foreign)return slot;
+        if(r.generation!=UINT32_MAX&&r.active&&r.selected_only)return slot;
     }
     return no_waypoint;
 }
@@ -644,6 +663,9 @@ struct FormationVisit {const Actors *a;uint32_t count;float x,z,radius;};
 bool formation_clear(const spatial::Point *point,void *opaque){
     const auto &q=*static_cast<const FormationVisit *>(opaque);
     const auto &row=q.a->rows[point->key];
+    // Snapshot stores full generational identity; fail closed if an external
+    // caller broke the batch contract by despawning an indexed actor.
+    if(q.a->access_ready&&!ecs::ecs_alive(q.a->world->ecs,row.entity))return false;
     if(selected(q.a,q.count,row.entity))return true;
     const double dx=double(point->x)-q.x,dz=double(point->z)-q.z;
     const double r=double(q.radius)+row.radius;
@@ -658,16 +680,22 @@ bool prepare_access_snapshot(Actors *a){
         if(!a->access_claims)return false;
         a->stats.scratch_bytes+=size_t(cells)*sizeof(uint32_t);
     }else for(uint32_t i=0;i<cells;++i)a->access_claims[i]=0;
-    if(!detail::collect(a)||!detail::rebuild(a,a->old_positions,a->count))return false;
+    bump(a->stats.access_snapshot_builds);
+    if(!detail::collect(a))return false;
+    bool valid=detail::rebuild(a,a->old_positions,a->count);
     for(uint32_t i=0;i<a->count;++i){
-        const auto &order=*a->rows[i].order;
-        if(const auto *route=route_slot(a,order.route)){
-            const uint32_t cell=destination(*route,order);
-            if(cell>=cells||a->access_claims[cell]==UINT32_MAX)return false;
-            ++a->access_claims[cell];
+        auto &row=a->rows[i];
+        if(valid)if(const auto *route=route_slot(a,row.order->route)){
+            const uint32_t cell=destination(*route,*row.order);
+            if(cell>=cells||a->access_claims[cell]==UINT32_MAX)valid=false;
+            else ++a->access_claims[cell];
         }
+        // Repurpose the existing movement scratch: only copied entity, radius,
+        // and old_positions remain usable in the command phase. No extra O(N)
+        // buffer and no borrowed column can survive a task insert/remove.
+        row.order=nullptr;row.transform=nullptr;
     }
-    a->access_ready=true;return true;
+    a->access_ready=valid;return valid;
 }
 uint32_t actor_reserved_cell(Actors *a,ecs::EcsEntity actor){
     const auto *order=static_cast<const MoveOrder *>(ecs::ecs_get_const(a->world->ecs,actor,a->world->movement));
@@ -851,6 +879,9 @@ ActorStatus actors_move_formation(Actors *a,ecs::EcsEntity owner,const ecs::EcsE
         if(status!=FlowStatus::step&&status!=FlowStatus::reached)return fail(ACTORS_NO_PATH);
         a->formation_members[i]={entity,cost,-forward_z*t->translation.x+forward_x*t->translation.z};
     }
+    // A formation rebuild may reorder the shared scratch even on failure.
+    // Invalidate any earlier access snapshot before touching those buffers.
+    a->access_ready=false;
     if(!detail::collect(a)||!detail::rebuild(a,a->old_positions,a->count))return fail(ACTORS_INVALID);
     // Preserve others' pending targets (including exact-point logistics
     // access) without a second grid allocation. Reuse proposal keys during

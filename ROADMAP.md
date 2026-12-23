@@ -187,7 +187,7 @@
 - [x] #1 сохранить правильный файл при неудачном Open / Save As; #26 prepared codec lookup/offset; typed asset binding; actual Cloud UI 3 themes/save-path/chooser, native+sanitizer.
 - [x] #2 storage group reservation/progress/explicit terminal; #6 authoritative gather visibility; #7 exact shared physical/path geometry; native31/31+Cloud108/108 and extended scenarios.
 - [x] #18 exact route clearance cache measured native10/10; Cloud basic/full/crowd/queue actual PASS; matched 8→1 fields (-87.5% bytes), p50 3.103→.563ms.
-- [ ] #19 copied snapshot batch implemented, native10/10+paired 32-trial build count96→3, no per-actor added buffers; actual Cloud stage6 pending.
+- [x] #19 copied snapshot batch, native10/10+paired 32-trial build count96→3, no per-actor added buffers; Cloud109/109 and actual full/crowd/combat/queue. Common allocation-free game sort and editor SRP real editor tests pass.
 - [x] #4 recruit rollback; #20 pool creation with shared auto policy; #28 valid fixed-tick catch-up pacing; #8 optional Health, #29 after-death sight; native/Cloud regressions.
 - [x] #21 resolved visual bindings; #30 clear/rebind stale LOD and actual world-facing visual child; native/Cloud.
 - [ ] #16 versioned stable ordered joint identities/rest and actual per-rig compatible assets (2 people rigs same joint count, different19/20 bind matrices; shared cargo needs true per-rig export).

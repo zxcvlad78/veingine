@@ -30,6 +30,7 @@ struct ActorRuntimeStats {
     // Lifetime counters, saturating; cache_full includes requests for which
     // a selected-only transactional replacement subsequently succeeds.
     uint64_t route_requests{},route_cache_hits{},route_builds{},route_rebuilds{},route_cache_full{};
+    uint64_t access_snapshot_builds{}; // actual spatial+reservation rebuild attempts
 };
 // One runtime for one authoritative world. ECS owns all persistent actor state.
 // This object owns bounded route caches and reusable spatial/simulation scratch.
@@ -59,7 +60,10 @@ ActorStatus actors_move(Actors *, ecs::EcsEntity owner, const ecs::EcsEntity *, 
 ActorStatus actors_move_formation(Actors *,ecs::EcsEntity owner,const ecs::EcsEntity *,uint32_t count,float x,float z);
 // A logistics tick may batch owner-thread access commands against one actual
 // spatial snapshot and updated cell reservations. No actor spawn/despawn/tick
-// while a batch is open. Standalone commands open/close a temporary batch.
+// or external mutation of actor Transform/Motion/MoveOrder membership/values
+// while open. Task structural mutations are permitted: the cached snapshot
+// retains only generation-bearing handles and copied physical data, never
+// borrowed ECS columns. Standalone commands open/close a temporary batch.
 bool actors_access_begin(Actors *);
 void actors_access_end(Actors *);
 // Reserve a reachable, unoccupied physical cell center strictly within the

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 project(veinbash LANGUAGES CXX)
 option(VEINGINE_TESTS "Build tests" ON)
-foreach(module IN ITEMS scene script spatial ecsdb)
+foreach(module IN ITEMS scene script spatial ecsdb algorithm)
     if(NOT TARGET veingine::${module})
         add_subdirectory("../../modules/${module}" "${CMAKE_CURRENT_BINARY_DIR}/dependencies/${module}")
     endif()
@@ -29,7 +29,7 @@ add_library(veinbash_sim STATIC
     src/simulation/economy/construction.cpp
     src/simulation/economy/recruitment.cpp)
 target_include_directories(veinbash_sim PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(veinbash_sim PUBLIC veingine::scene veingine::script veingine::spatial veingine::jobs veingine::ecsdb)
+target_link_libraries(veinbash_sim PUBLIC veingine::scene veingine::script veingine::spatial veingine::jobs veingine::ecsdb PRIVATE veingine::algorithm)
 target_compile_features(veinbash_sim PUBLIC cxx_std_20)
 target_compile_options(veinbash_sim PRIVATE -Wall -Wextra -Wpedantic)
 set_target_properties(veinbash_sim PROPERTIES CXX_EXTENSIONS OFF)

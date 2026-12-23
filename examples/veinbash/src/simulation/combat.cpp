@@ -1,4 +1,5 @@
 #include "simulation/combat.hpp"
+#include "veingine/algorithm/heap_sort.hpp"
 #include "content/content.hpp"
 #include "simulation/world/map.hpp"
 #include "veingine/ecs/component.hpp"
@@ -261,24 +262,8 @@ bool hit_less(const CombatHit &a,const CombatHit &b){
     if(a.target.generation!=b.target.generation)return a.target.generation<b.target.generation;
     return a.attacker_index<b.attacker_index;
 }
-void hit_swap(CombatHit &a,CombatHit &b){const CombatHit tmp=a;a=b;b=tmp;}
-void sift_hits(CombatHit *hits,uint32_t root,uint32_t count){
-    while(root<count/2){
-        uint32_t child=root*2+1;
-        if(child+1<count&&hit_less(hits[child],hits[child+1]))++child;
-        if(!hit_less(hits[root],hits[child]))return;
-        hit_swap(hits[root],hits[child]);root=child;
-    }
-}
-void sort_hits(CombatHit *hits,uint32_t count){
-    for(uint32_t i=count/2;i>0;--i)sift_hits(hits,i-1,count);
-    for(uint32_t end=count;end>1;--end){
-        hit_swap(hits[0],hits[end-1]);
-        sift_hits(hits,0,end-1);
-    }
-}
 bool apply_hits(Combat *c,bool &death){
-    sort_hits(c->hits,c->hit_count);
+    algorithm::heap_sort(c->hits,c->hit_count,hit_less);
     for(uint32_t first=0;first<c->hit_count;){
         const auto target=c->hits[first].target;
         double damage=0;

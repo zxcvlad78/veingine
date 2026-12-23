@@ -1,4 +1,5 @@
 #include "simulation/orders.hpp"
+#include "veingine/algorithm/heap_sort.hpp"
 #include "content/content.hpp"
 #include "simulation/world/map.hpp"
 #include "veingine/ecs/component.hpp"
@@ -101,7 +102,7 @@ bool adopt(Orders *o,ecs::EcsEntity e,Queue &q){
     else if(m&&m->route.generation){q.active={ORDER_MOVE};q.route=m->route;q.running=true;}
     return true;
 }
-bool invalidate_owner(Orders *o,ecs::EcsEntity e,Queue &q,ecs::EcsEntity owner){
+bool invalidate_owner(Orders *o,ecs::EcsEntity e,ecs::EcsEntity owner){
     const auto *m=get<MoveOrder>(o,e,o->world->movement);
     if(m&&((m->route.generation&&(m->authorized_owner != owner))||
            (!m->route.generation&&m->state==MOVE_STALE))){
@@ -116,15 +117,16 @@ bool invalidate_owner(Orders *o,ecs::EcsEntity e,Queue &q,ecs::EcsEntity owner){
     ConstructionTask construction{};
     if(site.generation&&construction_task(o->construction,site,&construction)&&
        (construction.owner != owner)&&construction_cancel_worker(o->construction,owner,e,false)!=CONSTRUCTION_OK)return false;
-    q={};q.owner=owner;q.last=ORDER_INTERRUPTED;
+    auto *q=queue(o,e);if(!q)return false;
+    *q={};q->owner=owner;q->last=ORDER_INTERRUPTED;
     // A replacement installed by the new owner outside this dispatcher is
     // not stale. Adopt it rather than stopping it or starting pending work.
-    return adopt(o,e,q);
+    return adopt(o,e,*q);
 }
 bool ensure(Orders *o,ecs::EcsEntity owner,ecs::EcsEntity e){
     if(auto *q=queue(o,e)){
         if((q->owner == owner))return true;
-        return invalidate_owner(o,e,*q,owner);
+        return invalidate_owner(o,e,owner);
     }
     if(ecs::ecs_add(o->world->ecs,e,o->component,nullptr)!=ecs::ECS_OK)return false;
     auto *q=queue(o,e);if(!q)return false;q->owner=owner;return adopt(o,e,*q);
@@ -144,6 +146,7 @@ bool dispatch_one(Orders *o,ecs::EcsEntity e,const OrderCommand &c,CombatVisible
     }
     if(!accepted)return false;
     if(!cancel_other(o,owner,e,c.kind)){*fatal=true;return false;}
+    q=queue(o,e);if(!q){*fatal=true;return false;}
     activate(o,e,*q,c,*native);return true;
 }
 bool dispatch_storage(Orders *o,ecs::EcsEntity owner,ecs::EcsEntity e,const OrderCommand &c,
@@ -288,15 +291,7 @@ bool less(Ready a,Ready b){
     if(a.ticket!=b.ticket)return a.ticket<b.ticket;
     return a.entity.index<b.entity.index;
 }
-void sift(Ready *a,uint32_t root,uint32_t count){
-    while(root<count/2){uint32_t child=root*2+1;if(child+1<count&&less(a[child],a[child+1]))++child;
-        if(!less(a[root],a[child]))return;
-        const auto t=a[root];a[root]=a[child];a[child]=t;root=child;}
-}
-void sort(Ready *a,uint32_t count){
-    for(uint32_t i=count/2;i>0;--i)sift(a,i-1,count);
-    for(uint32_t i=count;i>1;--i){const auto t=a[0];a[0]=a[i-1];a[i-1]=t;sift(a,0,i-1);}
-}
+
 }
 Orders *orders_create(World *w,Actors *actors,Logistics *log,Construction *construct,Combat *combat,
                       uint32_t ac,uint32_t pc,size_t budget,uint64_t retry_ns){
@@ -355,9 +350,11 @@ OrderResult orders_issue(Orders *o,ecs::EcsEntity owner,const ecs::EcsEntity *un
         }
         return {ORDER_OK,count,0};
     }
+    if(move_kind(command.kind))for(uint32_t i=0;i<count;++i)
+        if(!valid(o,owner,units[i],command,visible,context))return {ORDER_REJECTED,0,count};
+    if(!actors_access_begin(o->actors))return {ORDER_INTERNAL,0,count};
     bool fatal=false;uint32_t accepted=0,native=0;
     if(move_kind(command.kind)){
-        for(uint32_t i=0;i<count;++i)if(!valid(o,owner,units[i],command,visible,context))return {ORDER_REJECTED,0,count};
         if(dispatch_move(o,owner,units,count,command,&native,&fatal)){
             for(uint32_t i=0;i<count;++i){auto *q=queue(o,units[i]);q->head=q->count=0;}
             accepted=count;
@@ -369,10 +366,10 @@ OrderResult orders_issue(Orders *o,ecs::EcsEntity owner,const ecs::EcsEntity *un
         }
         if(fatal)break;
     }
+    actors_access_end(o->actors);
     return {fatal?ORDER_INTERNAL:accepted?ORDER_OK:ORDER_REJECTED,accepted,count-accepted,native};
 }
-bool orders_tick(Orders *o,uint64_t dt,CombatVisible visible,void *context){
-    if(!o||!dt)return false;
+static bool tick_orders(Orders *o,uint64_t dt,CombatVisible visible,void *context){
     ecs::EcsQuery query{};
     if(ecs::ecs_query_begin(o->world->ecs,{&o->component,1},{},&query)!=ecs::ECS_OK)return false;
     ecs::EcsBatch batch{};ecs::EcsStatus status{};uint32_t count=0,transfers=0;
@@ -403,9 +400,9 @@ bool orders_tick(Orders *o,uint64_t dt,CombatVisible visible,void *context){
     // ECS structural task removal only after the queue query is complete.
     for(uint32_t i=0;i<transfers;++i){
         const auto e=o->group[i];auto *q=queue(o,e);const auto *a=get<Owner>(o,e,o->world->owner);
-        if(!a||!q||!invalidate_owner(o,e,*q,a->owner))return false;
+        if(!a||!q||!invalidate_owner(o,e,a->owner))return false;
     }
-    sort(o->ready,count);
+    algorithm::heap_sort(o->ready,count,less);
     for(uint32_t i=0;i<count;){
         uint32_t end=i+1;while(end<count&&o->ready[end].ticket==o->ready[i].ticket)++end;
         const auto *initial=queue(o,o->ready[i].entity);if(!initial||!initial->count)return false;
@@ -420,10 +417,14 @@ bool orders_tick(Orders *o,uint64_t dt,CombatVisible visible,void *context){
             // current visibility both here and during combat.
             if(!valid(o,owner,e,command,visible,context,false)){pop(o,*q);q->active=command;terminal(*q,ORDER_REJECTED,0);continue;}
             if(move_kind(command.kind))o->group[groups++]=e;
-            else if(command.kind==ORDER_STORAGE_MOVE?dispatch_storage(o,owner,e,command,&native,&fatal):
-                dispatch_one(o,e,command,visible,context,&native,&fatal))pop(o,*q);
-            else if(retryable(command.kind,native))wait(o,*q,native);
-            else{pop(o,*q);q->active=command;terminal(*q,ORDER_REJECTED,native);}
+            else{
+                const bool accepted=command.kind==ORDER_STORAGE_MOVE?dispatch_storage(o,owner,e,command,&native,&fatal):
+                    dispatch_one(o,e,command,visible,context,&native,&fatal);
+                q=queue(o,e);if(!q)return false;
+                if(accepted)pop(o,*q);
+                else if(retryable(command.kind,native))wait(o,*q,native);
+                else{pop(o,*q);q->active=command;terminal(*q,ORDER_REJECTED,native);}
+            }
             if(fatal)return false;
         }
         if(groups){
@@ -440,6 +441,10 @@ bool orders_tick(Orders *o,uint64_t dt,CombatVisible visible,void *context){
         i=end;
     }
     return true;
+}
+bool orders_tick(Orders *o,uint64_t dt,CombatVisible visible,void *context){
+    if(!o||!dt||!actors_access_begin(o->actors))return false;
+    const bool ok=tick_orders(o,dt,visible,context);actors_access_end(o->actors);return ok;
 }
 bool orders_view(const Orders *o,ecs::EcsEntity e,OrderView *out){
     if(!o||!out)return false;

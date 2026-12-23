@@ -7,6 +7,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 namespace v=veingine::examples::veinbash;
 namespace e=veingine::ecs;
 namespace s=veingine::scene;
@@ -244,4 +245,64 @@ static void gather_visibility(){
     uint64_t remaining{};check(v::inventory_deposit_remaining(v::logistics_inventory(f.log),source,&remaining)&&remaining==0&&view(f,f.units[0]).last==v::ORDER_COMPLETED,"accepted exploration-authorized gather persists after loss of sight");
     shutdown(f);
 }
-int main(){storage_group(false);storage_group(true);gather_visibility();moves();gather_attack();stale_target();temporary_limit();ownership_and_reissue();transfer_during_pursuit();stale_player();puts("ECS orders: budget, owner, shared FIFO, transactional rejection, selected Stop, full gather and attack, stale target PASS");}
+static uint64_t ns_now(){timespec t{};check(clock_gettime(CLOCK_MONOTONIC,&t)==0,"monotonic clock");return uint64_t(t.tv_sec)*1000000000+t.tv_nsec;}
+static void group_access_batch(){
+    // Distinct independently controlled 32 real units, two owned structures,
+    // actual finite resource and enemy. Task components insert/remove between
+    // access commands while the same generation-bearing snapshot is reused.
+    constexpr char data[]="local costs={} for i=1,4096 do costs[i]=1 end return {version=3,prefabs={"
+        "{id='axe',components={identity={name='Axe'},item_mass={unit_mass=1}}},"
+        "{id='timber',components={identity={name='Timber'},item_mass={unit_mass=1}}},"
+        "{id='worker',components={inventory_capacity={units=8,mass_kg=8},health={hp=14},motion={speed=3,radius=.2},attack={damage=7,reach=1.2,period_ns=200000000,impact_ns=200000000}}},"
+        "{id='hq',components={inventory_capacity={units=128,mass_kg=128},interaction_access={offset_x=0,offset_z=0,range=6},health={hp=100},footprint={width=1,depth=1}}},"
+        "{id='warehouse',components={inventory_capacity={units=128,mass_kg=128},interaction_access={offset_x=0,offset_z=0,range=6},health={hp=100},footprint={width=1,depth=1}}}},"
+        "map={columns=64,rows=64,cell_size=1,costs=costs,starts={{id='hall',building='hq',x=-16.5,z=-8.5}}}}";
+    v::Content c{};v::World w{};char error[256]{};
+    const v::ContentLimits lim{4096,1<<20,4<<20,1<<16,1000000};
+    check(v::content_load(&c,data,sizeof(data)-1,lim,error,sizeof(error)),error);
+    uint32_t wood{},axe{},hq{},warehouse{},worker{};
+    check(v::content_find_resource(c,"timber",&wood)&&v::content_find_resource(c,"axe",&axe)&&
+          v::content_find_building(c,"hq",&hq)&&v::content_find_building(c,"warehouse",&warehouse)&&v::content_find_actor(c,"worker",&worker),"group content ids");
+    v::EconomyPrefab native[5]{};const v::EconomyPrefab *actor_defs[1]{},*building_defs[2]{};
+    const v::EconomyDeposit deposit{wood,axe,128,400000000,12.5f,8.5f,6};
+    v::EconomyDefinitions economy{};check(veinbash_test::economy_fixture(c,economy,native,actor_defs,building_defs),"native group capabilities");
+    native[c.actors[worker]-c.prefabs].equipped_tool=axe;
+    economy.deposits=&deposit;economy.deposit_count=1;economy.blocked_retry_ns=500000000;
+    check(v::world_create(&w,&c,{{96,32,32},1<<20}),"group world");
+    auto *actors=v::actors_create(&w,{40,2,1<<20,64,4,8});auto *log=v::logistics_create(&w,actors,&economy,{128,4,1<<20});
+    auto *construction=v::construction_create(&w,actors,log,&economy,w.max_entities);auto *combat=v::combat_create(&w,actors,economy.blocked_retry_ns);
+    auto *orders=v::orders_create(&w,actors,log,construction,combat,40,2,1<<20,economy.blocked_retry_ns);
+    e::EcsEntity owner{},enemy{},store{},dest{},target{},ids[32]{};
+    check(actors&&log&&construction&&combat&&orders&&v::world_add_player(&w,hq,&owner)==e::ECS_OK&&v::world_add_player(&w,hq,&enemy)==e::ECS_OK,"group systems");
+    check(v::world_place_headquarters(&w,owner,-16.5f,-8.5f,&store)==v::PLACEMENT_OK&&
+          v::world_place_building(&w,owner,warehouse,16.5f,-8.5f,&dest)==v::PLACEMENT_OK,"group actual storages");
+    v::ActorSpawn spawn[33]{};for(uint32_t i=0;i<32;++i)spawn[i]={owner,worker,-8.5f+float(i%8),-.5f+float(i/8)};
+    spawn[32]={enemy,worker,20.5f,20.5f};
+    check(v::actors_spawn(actors,spawn,32,ids)==v::ACTORS_OK&&v::actors_spawn(actors,spawn+32,1,&target)==v::ACTORS_OK,"group real units");
+    for(auto id:ids)check(v::logistics_register_actor(log,id)==v::INVENTORY_OK,"group actor stock");
+    check(v::logistics_register_building(log,store)==v::INVENTORY_OK&&v::logistics_register_building(log,dest)==v::INVENTORY_OK&&
+          v::inventory_seed(v::logistics_inventory(log),owner,store,{wood,96})==v::INVENTORY_OK,"group initial warehouse stock");
+    v::logistics_finish_bootstrap(log);const auto dep=v::logistics_deposit_entity(log,0);
+    auto advance=[&](v::OrderCommand c,bool append,uint64_t expected){
+        const auto before=v::actors_stats(actors).access_snapshot_builds;const auto start=ns_now();
+        check(v::orders_issue(orders,owner,ids,32,c,append).accepted==32,"all group commands accepted");
+        if(append)check(v::orders_tick(orders,100000000),"queued ticket launches ready group");
+        const auto duration=ns_now()-start;
+        check(v::actors_stats(actors).access_snapshot_builds-before==expected,"one copied snapshot per real access command batch");
+        for(uint32_t i=0;i<32;++i){v::OrderView q{};check(v::orders_view(orders,ids[i],&q)&&q.kind==c.kind&&q.active==(c.kind!=v::ORDER_STOP),"real authoritative queue state");
+            if(c.kind==v::ORDER_GATHER||c.kind==v::ORDER_HAUL){v::LogisticsTask t{};check(v::logistics_task(log,ids[i],&t)&&t.route.generation,"actual installed travel");
+                const auto *m=static_cast<const v::MoveOrder *>(e::ecs_get_const(w.ecs,ids[i],w.movement));check(m&&m->route==t.route&&m->destination!=UINT32_MAX,"task owns exact reservation");
+                for(uint32_t j=0;j<i;++j){const auto *other=static_cast<const v::MoveOrder *>(e::ecs_get_const(w.ecs,ids[j],w.movement));check(other&&m->destination!=other->destination,"distinct group access destinations");}
+            }
+            if(c.kind==v::ORDER_ATTACK){v::CombatTask t{};v::LogisticsTask old{};check(v::combat_task(combat,ids[i],&t)&&t.target==target&&!v::logistics_task(log,ids[i],&old),"real combat task replaces logistics structurally");}
+        }
+        return duration;
+    };
+    const auto gather=advance({v::ORDER_GATHER,dep,store},false,1);
+    const auto attack=advance({v::ORDER_ATTACK,{},target},false,0);
+    const auto haul=advance({v::ORDER_HAUL,store,dest,{wood,1}},false,1);
+    advance({v::ORDER_STOP},false,0);advance({v::ORDER_GATHER,dep,store},true,1);
+    printf("32-command actual group dispatch: gather %.3fms, attack %.3fms, haul %.3fms; direct and queued snapshot reuse\n",double(gather)/1e6,double(attack)/1e6,double(haul)/1e6);
+    v::orders_destroy(orders);v::combat_destroy(combat);v::construction_destroy(construction);v::logistics_destroy(log);v::actors_destroy(actors);v::world_destroy(&w);v::content_destroy(&c);
+}
+int main(){group_access_batch();storage_group(false);storage_group(true);gather_visibility();moves();gather_attack();stale_target();temporary_limit();ownership_and_reissue();transfer_during_pursuit();stale_player();puts("ECS orders: budget, owner, shared FIFO, transactional rejection, selected Stop, full gather and attack, stale target PASS");}

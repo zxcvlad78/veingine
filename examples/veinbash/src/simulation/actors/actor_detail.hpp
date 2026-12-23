@@ -16,7 +16,7 @@ struct RouteSlot {
     uint32_t goal, generation;
     float radius; // exemplar for rebuilding the identical clearance graph
     uint64_t clearance_key,revision;
-    bool active, valid, replanned, tree;
+    bool active, valid, replanned, tree, selected_only;
 };
 struct FormationMember {
     ecs::EcsEntity entity;
