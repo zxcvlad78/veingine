@@ -388,6 +388,9 @@ int main(int argc, char **argv) {
         if (stats.failed && stats.failed != a->previous_failed)
             message(*a, "Mesh unavailable: check asset path, format or singular transform");
         a->previous_failed = stats.failed;
+        if(stats.reload_failed&&stats.reload_failed!=a->previous_reload_failed)
+            message(*a,"Mesh reload failed; last valid geometry retained");
+        a->previous_reload_failed=stats.reload_failed;
         u::UiDrawData draw{};
         ok = editor_ui_draw(a->ui, viewport_texture(a->viewport), in, &draw);
         if (!ok) {

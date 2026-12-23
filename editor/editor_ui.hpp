@@ -29,6 +29,7 @@ enum class ActionKind : uint8_t {
     assets,
     asset_choose,
     refresh_assets,
+    reload_meshes,
     gizmo_translate,
     gizmo_rotate,
     gizmo_scale

@@ -76,6 +76,7 @@ Viewport *viewport_create(const char *asset_root, uint32_t max_objects, graphics
     v->max = max_objects;
     v->bindings = static_cast<Binding *>(calloc(max_objects, sizeof(Binding)));
     v->next = static_cast<Binding *>(calloc(max_objects, sizeof(Binding)));
+    v->reloads = static_cast<assets::AssetHandle *>(calloc(max_objects, sizeof(assets::AssetHandle)));
     v->markers = static_cast<Marker *>(malloc(size_t(max_objects) * sizeof(Marker)));
     v->bounds = static_cast<PickBounds *>(calloc(max_objects, sizeof(PickBounds)));
     v->preview = veingine::level::preview_create(max_objects);
@@ -85,7 +86,7 @@ Viewport *viewport_create(const char *asset_root, uint32_t max_objects, graphics
     v->assets = assets::asset_server_create({asset_root, max_objects * 2, 2, max_objects * 2, 1,
                                              sizeof(veingine::level::Object::mesh), source_budget,
                                              payload_budget, 4096});
-    if (!v->bindings || !v->next || !v->markers || !v->marker_vertices || !v->bounds || !v->preview ||
+    if (!v->bindings || !v->next || !v->reloads || !v->markers || !v->marker_vertices || !v->bounds || !v->preview ||
         !v->assets ||
         assets::asset_register(v->assets, renderer3d::mesh_file_asset_loader(&v->mesh_settings), &v->mesh_type) !=
             assets::ASSET_OK ||
@@ -145,6 +146,7 @@ bool viewport_destroy(Viewport *v) {
     veingine::level::preview_destroy(v->preview);
     free(v->bounds);
     free(v->markers);
+    free(v->reloads);
     free(v->next);
     free(v->bindings);
     free(v);

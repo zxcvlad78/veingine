@@ -370,11 +370,12 @@ void construct(EditorUi &d, const veingine::level::Document *document) {
     paint(d, d.asset_menu, c.card, m.radius, true);
     add(d, d.asset_menu, d.ids.scroll, &scroll);
     label(d, d.asset_menu, 0, "Project assets", c.text, m.font_size, m.row_height);
-    button(d, d.asset_menu, 1, "Refresh assets", {ActionKind::refresh_assets, 0}, Tone::control, 0, false);
+    button(d, d.asset_menu, 1, "Refresh catalog", {ActionKind::refresh_assets, 0}, Tone::control, 0, false);
+    button(d, d.asset_menu, 2, "Reload scene meshes", {ActionKind::reload_meshes, 0}, Tone::control, 0, false);
     if (!d.asset_count)
-        label(d, d.asset_menu, 2, "No assets", c.muted, m.font_size, m.row_height);
+        label(d, d.asset_menu, 3, "No assets", c.muted, m.font_size, m.row_height);
     for (uint32_t i = 0; i < d.asset_count; ++i) {
-        auto row = button(d, d.asset_menu, int32_t(i) + 2, d.asset_paths[i], {ActionKind::asset_choose, i},
+        auto row = button(d, d.asset_menu, int32_t(i) + 3, d.asset_paths[i], {ActionKind::asset_choose, i},
                           Tone::flat, 0, false);
         TextLayout align{TextAlign::Left, true};
         set(d, row, d.ids.text_layout, &align);

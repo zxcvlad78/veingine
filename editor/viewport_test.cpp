@@ -127,6 +127,41 @@ static bool begin_handle(ed::Viewport *v, veingine::level::Document *doc, veingi
         }
     return false;
 }
+static void mesh_reload(const ed::ThemePalette &palette){
+    // Never edit a project asset: use a confined temporary fixture directory.
+    char dir[]="/tmp/veingine-mesh-reload-XXXXXX";check(mkdtemp(dir),"reload fixture root");
+    char file[128]{};snprintf(file,sizeof(file),"%s/reload.obj",dir);
+    auto write=[&](const char *bytes){FILE *f=fopen(file,"wb");check(f,"reload fixture file");
+        check(fputs(bytes,f)>=0&&fclose(f)==0,"reload fixture write");};
+    auto *doc=veingine::level::document_create(2,4,2,veingine::renderer3d::runtime_component_count,4);
+    ed::ViewportRuntime rt{};auto *v=ed::viewport_create(dir,2,&error);
+    check(doc&&v&&ed::viewport_set_theme(v,palette)&&ed::viewport_bind(v,doc,&rt,&error),"reload viewport");
+    veingine::level::Object mesh{};strcpy(mesh.name,"Reload");strcpy(mesh.mesh,"reload.obj");
+    veingine::level::ObjectId first{},second{};check(veingine::level::document_add(doc,mesh,&first),"reload first");
+    mesh.transform.translation.x=2;check(veingine::level::document_add(doc,mesh,&second),"shared reload second");
+    const auto revision=veingine::level::document_revision(doc);
+    constexpr int w=320,h=240;
+    auto wait=[&](uint32_t ready,uint32_t failed,uint32_t reload_failed){
+        for(unsigned n=0;n<2000;++n){check(ed::viewport_draw(v,doc,w,h,first,&error),"reload draw");
+            const auto st=ed::viewport_stats(v);
+            if(st.meshes==ready&&st.failed==failed&&st.reload_failed==reload_failed&&!st.loading&&!st.reloading)return;
+            SDL_Delay(1);
+        }
+        check(false,"reload result timeout");
+    };
+    wait(0,2,0); // absent resource has a failed shared live lease
+    write("v -1 0 -1\nv -1 0 1\nv 1 0 1\nv 1 0 -1\nf 1 2 3\nf 1 3 4\n");
+    check(ed::viewport_reload_assets(v),"reload absent resource after repair");wait(2,0,0);
+    const auto before=non_background(v,w,h,palette.viewport);
+    write("not a mesh\n");check(ed::viewport_reload_assets(v),"reload invalid replacement");wait(2,0,2);
+    check(non_background(v,w,h,palette.viewport)==before,"failed reload retains actual old pixels");
+    write("v -.2 0 -.2\nv -.2 0 .2\nv .2 0 .2\nv .2 0 -.2\nf 1 2 3\nf 1 3 4\n");
+    check(ed::viewport_reload_assets(v),"reload smaller valid mesh");wait(2,0,0);
+    check(non_background(v,w,h,palette.viewport)<before&&veingine::level::document_revision(doc)==revision,
+          "successful reload updates rasterized geometry without authored edit");
+    check(ed::viewport_destroy(v),"destroy reload view");veingine::level::document_destroy(doc);
+    unlink(file);rmdir(dir);
+}
 int main(int argc, char **argv) {
     if (argc != 4) {
         fprintf(stderr, "usage: viewport_test ASSET_ROOT DARK_THEME LIGHT_THEME\n");
@@ -138,6 +173,7 @@ int main(int argc, char **argv) {
     p::WindowError window_error{};
     check(p::window_open(&window, {"Viewport regression", 320, 240, 3, 3, 0, true, false}, &window_error),
           window_error.message);
+    mesh_reload(dark.palette);
     constexpr int width = 320, height = 240;
     auto *doc = veingine::level::document_create(4, 8, 2, veingine::renderer3d::runtime_component_count, 4);
     ed::ViewportRuntime doc_runtime{},level_runtime{},invalid_runtime{};

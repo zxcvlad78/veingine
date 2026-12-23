@@ -70,6 +70,9 @@ struct Viewport {
     renderer3d::View3D view{};
     renderer3d::Vertex3D *marker_vertices{};
     assets::AssetServer *assets{};
+    assets::AssetHandle *reloads{};
+    uint32_t reload_head{}, reload_count{}, reload_submit_failed{};
+    bool asset_pumped_elsewhere{};
     assets::AssetTypeId mesh_type{}, texture_type{};
     renderer3d::MeshAssetSettings mesh_settings{graphics::BufferUsage::immutable};
     graphics::TextureAssetSettings texture_settings{graphics::TextureFormat::rgba8,

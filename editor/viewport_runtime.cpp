@@ -5,6 +5,7 @@
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/world.hpp"
 #include <string.h>
+#include <stdlib.h>
 
 namespace veingine::editor {
 using namespace viewport_detail;
@@ -42,6 +43,7 @@ bool viewport_unbind(Viewport *v) {
         if (ecs::ecs_alive(world,v->light) && ecs::ecs_despawn(world,v->light) != ecs::ECS_OK) return false;
     }
     release_all(v);
+    v->reload_head=v->reload_count=v->reload_submit_failed=0;
     if (v->runtime && v->runtime->attached == v) v->runtime->attached = nullptr;
     v->runtime = nullptr;
     v->document = nullptr;
@@ -193,8 +195,54 @@ static bool sync_document(Viewport *v, veingine::level::Document *doc, graphics:
     v->markers_dirty = v->gizmo_dirty = true;
     return true;
 }
+static int handle_order(const void *p,const void *q){
+    const auto &a=*static_cast<const assets::AssetHandle *>(p),&b=*static_cast<const assets::AssetHandle *>(q);
+    if(a.slot!=b.slot)return a.slot<b.slot?-1:1;
+    return a.generation<b.generation?-1:a.generation>b.generation?1:0;
+}
+bool viewport_reload_assets(Viewport *v){
+    if(!v||!v->document||v->world_generation!=level::document_world_generation(v->document))return false;
+    v->reload_head=v->reload_count=v->reload_submit_failed=0;
+    // All handles belong to this viewport's AssetServer. Capture unique
+    // generations, not borrowed payloads or additional ownership. A later
+    // edit may retire one of them before dispatch; stale handles are skipped.
+    for(uint32_t i=0;i<v->count;++i){
+        auto &b=v->bindings[i];
+        if(b.asset.generation)v->reloads[v->reload_count++]=b.asset;
+        else if(b.path[0]){b.request=assets::ASSET_BUSY;v->synced=false;}
+    }
+    qsort(v->reloads,v->reload_count,sizeof(*v->reloads),handle_order);
+    uint32_t count=0;
+    for(uint32_t i=0;i<v->reload_count;++i)
+        if(!count||handle_order(&v->reloads[count-1],&v->reloads[i]))v->reloads[count++]=v->reloads[i];
+    v->reload_count=count;
+    v->stats.reloading=count;
+    v->stats.reload_failed=0;
+    return true;
+}
+static bool dispatch_reloads(Viewport *v){
+    bool changed=false;
+    // A previous initial load/reload may still be pending. Preserve the
+    // explicit fresh-read request until that operation completes. Queue-full
+    // retries happen only while work can free capacity; an exhausted revision
+    // or other terminal refusal is reported, not retried forever.
+    for(uint32_t n=0;n<pump_budget&&v->reload_head<v->reload_count;++n){
+        const auto h=v->reloads[v->reload_head];assets::AssetInfo info{};
+        const auto status=assets::asset_info(v->assets,h,&info);
+        if(status==assets::ASSET_OK){
+            if(info.pending)break;
+            const auto result=assets::asset_reload(v->assets,h);
+            if(result==assets::ASSET_BUSY||(result==assets::ASSET_LIMIT&&assets::asset_stats(v->assets).pending))break;
+            if(result!=assets::ASSET_OK)++v->reload_submit_failed;
+        }else if(status!=assets::ASSET_STALE)++v->reload_submit_failed;
+        ++v->reload_head;changed=true;
+    }
+    return changed;
+}
 static void update_stats(Viewport *v) {
     v->stats.meshes = v->stats.loading = v->stats.failed = 0;
+    v->stats.reloading=v->reload_count-v->reload_head;
+    v->stats.reload_failed=v->reload_submit_failed;
     const bool jobs_pending = assets::asset_stats(v->assets).pending != 0;
     for (uint32_t i = 0; i < v->count; ++i) {
         const auto &b = v->bindings[i];
@@ -206,8 +254,11 @@ static void update_stats(Viewport *v) {
         }
         assets::AssetInfo info{};
         if (b.asset.generation && assets::asset_info(v->assets, b.asset, &info) == assets::ASSET_OK) {
-            if (info.state == assets::ASSET_READY)
+            if (info.state == assets::ASSET_READY){
                 ++v->stats.meshes;
+                if(info.pending)++v->stats.reloading;
+                else if(info.error.status!=assets::ASSET_OK)++v->stats.reload_failed;
+            }
             else if (info.pending)
                 ++v->stats.loading;
             else
@@ -219,13 +270,15 @@ static void update_stats(Viewport *v) {
     }
 }
 bool viewport_detail::refresh_scene(Viewport *v,level::Document *doc,graphics::RenderError *error){
-    const uint32_t pumped = assets::asset_pump(v->assets, pump_budget);
+    const bool pumped = assets::asset_pump(v->assets, pump_budget)!=0 || v->asset_pumped_elsewhere;
+    v->asset_pumped_elsewhere=false;
+    bool changed=false;
     if (!v->synced || v->revision != veingine::level::document_revision(doc)) {
         if (!sync_document(v, doc, error))
             return false;
-        update_stats(v);
+        changed=true;
     } else if (pumped) {
-        v->markers_dirty = true; // newly ready geometry changes bounds
+        v->markers_dirty = v->gizmo_dirty = true; // newly ready geometry changes bounds
         // A bounded queue may have been full during an edit. Retry only after
         // completions free capacity; never restart failed disk/format requests each frame.
         for (uint32_t i = 0; i < v->count; ++i) {
@@ -235,8 +288,10 @@ bool viewport_detail::refresh_scene(Viewport *v,level::Document *doc,graphics::R
                 !apply_binding(v, b, error))
                 return false;
         }
-        update_stats(v);
+        changed=true;
     }
+    changed=dispatch_reloads(v)||changed;
+    if(changed)update_stats(v);
     return true;
 }
 bool viewport_asset_kind_supported(const Viewport *v,const char *kind){
@@ -257,7 +312,7 @@ assets::AssetStatus viewport_asset_poll(Viewport *v,assets::AssetHandle handle,a
     if(status!=assets::ASSET_OK)return status;
     if(info.pending){
         // Bounded owner-thread finalize; normal draw also pumps this server.
-        assets::asset_pump(v->assets,1);
+        if(assets::asset_pump(v->assets,1))v->asset_pumped_elsewhere=true;
         status=assets::asset_info(v->assets,handle,&info);
         if(status!=assets::ASSET_OK)return status;
     }

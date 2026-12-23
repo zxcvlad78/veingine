@@ -19,6 +19,7 @@ struct ViewportRuntime {
 };
 struct ViewportStats {
     uint32_t meshes, loading, failed, markers;
+    uint32_t reloading, reload_failed; // old ready meshes remain visible during/after reload failure
 };
 // GL owner thread. Asset root is borrowed only during creation; the AssetServer
 // captures it. The editor loads Veingine native mesh assets relative to that root.
@@ -37,6 +38,10 @@ bool viewport_draw(Viewport *, veingine::level::Document *, int width, int heigh
 // OpenGL texture V is flipped compared to the editor's top-left UI coordinates.
 uint32_t viewport_texture(const Viewport *);
 ViewportStats viewport_stats(const Viewport *);
+// Explicitly re-read currently bound mesh paths, including failed loads.
+// Same shared handle is queued once, while bounded owner-thread draw pumps it.
+// No document mutation; failed reload preserves the last ready mesh.
+bool viewport_reload_assets(Viewport *);
 // Asset chooser uses the viewport's registered loader (not filename guesses).
 // A ready validation lease is retained by the caller until assignment/draw.
 bool viewport_asset_kind_supported(const Viewport *,const char *kind);

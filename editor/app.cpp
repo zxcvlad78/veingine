@@ -308,7 +308,7 @@ void act(App &a, Action action, const ui::UiInput &in, graphics::RenderError &er
         return;
     }
     if (a.asset_menu && action.kind != ActionKind::assets && action.kind != ActionKind::asset_choose &&
-        action.kind != ActionKind::refresh_assets) {
+        action.kind != ActionKind::refresh_assets && action.kind != ActionKind::reload_meshes) {
         if (action.kind != ActionKind::none || in.left_released) {
             a.asset_menu = false;
             editor_ui_asset_menu(a.ui, false);
@@ -464,6 +464,9 @@ void act(App &a, Action action, const ui::UiInput &in, graphics::RenderError &er
             message(a, "Could not duplicate entity");
         break;
     }
+    case ActionKind::reload_meshes:
+        message(a,viewport_reload_assets(a.viewport)?"Scene mesh reload queued":"Mesh reload unavailable");
+        break;
     case ActionKind::gizmo_translate:
         viewport_gizmo_mode(a.viewport, GizmoMode::translate);
         a.active_tool = action.kind;

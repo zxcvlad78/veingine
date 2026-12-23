@@ -7,7 +7,7 @@
 namespace veingine::editor {
 namespace ui_detail {
 constexpr uint32_t first_property_field = 2;
-constexpr uint32_t fixed_node_budget = 64, max_ui_nodes = 16384;
+constexpr uint32_t fixed_node_budget = 65, max_ui_nodes = 16384;
 constexpr size_t entry_capacity = 512;
 enum class Tone : uint8_t { flat, control, suggested, field, row, theme_row, viewport };
 struct Clickable {
