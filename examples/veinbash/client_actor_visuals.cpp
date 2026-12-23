@@ -11,7 +11,7 @@ namespace veingine::examples::veinbash {
 namespace {
 namespace r3=renderer3d;
 struct VisualMotion {
-    ecs::EcsEntity tool{},cargo{};
+    ecs::EcsEntity tool{},cargo{},work_site{};
     float x{},z{},yaw{},fade_elapsed{};
     uint32_t previous_frame{},fade_from{};
     bool blending{};
@@ -154,8 +154,16 @@ bool actor_visual_cargo_matches(World &w,const r3::RenderComponents &ids,const A
     return attachment_matches(w,ids,state->cargo,cargo,*pose,visible);
 }
 bool actor_visual_update(World &w,const renderer3d::RenderComponents &ids,const ActorVisualComponents &visual,
-                         const ClientAssets &assets,InventoryLedger *stock,double dt){
+                         const ClientAssets &assets,InventoryLedger *stock,double dt,const Logistics *logistics,
+                         const EconomyDefinitions *economy,const Construction *construction,const ecs::EcsEntity *sites,uint32_t site_count){
     if(!isfinite(dt)||dt<=0||!stock){fprintf(stderr,"Visual tick invalid dt/stock\n");return false;}
+    if(construction)for(uint32_t i=0;i<site_count;++i){
+        ConstructionTask work{};
+        if(construction_task(construction,sites[i],&work)&&work.phase==CONSTRUCTION_WORKING){
+            auto *state=get<VisualMotion>(w,work.worker,visual.state);
+            if(state)state->work_site=sites[i];
+        }
+    }
     const ecs::EcsComponent types[]{w.actor,w.scene.local,visual.animation,visual.state,ids.skin};
     // ECS query IDs must be sorted; keep column lookup order separate.
     ecs::EcsComponent required[5]{};
@@ -183,8 +191,28 @@ bool actor_visual_update(World &w,const renderer3d::RenderComponents &ids,const 
             const float dx=t.translation.x-m.x,dz=t.translation.z-m.z;
             m.x=t.translation.x;m.z=t.translation.z;
             const double distance=hypot(double(dx),double(dz));const bool moved=distance>0;
-            if(moved){
-                const float target=atan2f(dx,dz)+skin.forward_yaw;
+            uint32_t action=skin.idle_clip;
+            ecs::EcsEntity target_entity=m.work_site;m.work_site={};
+            if(target_entity.generation)action=skin.construct_clip;
+            else if(logistics&&economy){
+                LogisticsTask task{};
+                if(logistics_task(logistics,batch.entities[i],&task)){
+                    if(task.phase==LOGISTICS_EXTRACTING&&task.deposit_index<economy->deposit_count){
+                        action=skin.handle_clip;target_entity=task.deposit;
+                        const auto tool=economy->deposits[task.deposit_index].required_tool;
+                        for(uint32_t j=0;j<skin.equipment_count;++j)if(skin.equipment[j].resource==tool){
+                            action=skin.equipment[j].work_clip;break;
+                        }
+                    }else if(task.phase==LOGISTICS_LOADING||task.phase==LOGISTICS_DELIVERING){
+                        action=skin.handle_clip;target_entity=task.phase==LOGISTICS_LOADING?task.deposit:task.storage;
+                    }
+                }
+            }
+            const auto *target_transform=get<scene::Transform>(w,target_entity,w.scene.local);
+            const float face_x=moved?dx:target_transform?target_transform->translation.x-t.translation.x:0;
+            const float face_z=moved?dz:target_transform?target_transform->translation.z-t.translation.z:0;
+            if(face_x!=0||face_z!=0){
+                const float target=atan2f(face_x,face_z)+skin.forward_yaw;
                 // Bounded shortest-arc turn, rather than snapping every grid step.
                 const float delta=atan2f(sinf(target-m.yaw),cosf(target-m.yaw));
                 const float turn=float(dt*skin.turn_speed);
@@ -192,7 +220,7 @@ bool actor_visual_update(World &w,const renderer3d::RenderComponents &ids,const 
                 m.yaw=atan2f(sinf(next),cosf(next));
                 t.rotation={0,sinf(m.yaw*.5f),0,cosf(m.yaw*.5f)};
             }
-            const uint32_t clip=moved?skin.move_clip:skin.idle_clip;
+            const uint32_t clip=moved?skin.move_clip:action;
             if(p.clip!=clip){p.clip=clip;p.time=0;m.fade_from=m.previous_frame;m.fade_elapsed=0;m.blending=skin.transition_seconds>0;}
             p.rate=moved?float(distance/(dt*skin.move_speed)):1;
             if(!animation::animation_player_update(&p,assets.server,assets.rig_type,dt)){fprintf(stderr,"Animation sample failed: clip=%u rate=%g t=%g\n",p.clip,p.rate,p.time);return false;}

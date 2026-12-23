@@ -370,9 +370,15 @@ const char *resolve(EconomyDefinitions &out, const EconomyContent &d, const Cont
     auto *buildings = resolve_array<EconomyBuilding>(out, max, c.building_count);
     out.buildings = buildings;
     out.building_count = c.building_count;
-    auto *deposits = resolve_array<EconomyDeposit>(out, max, d.deposit_count);
+    if(c.object_count&&!c.objects)return "missing world objects";
+    uint32_t deposit_count=d.deposit_count;
+    for(uint32_t i=0;i<c.object_count;++i)if(c.objects[i].resource){
+        if(deposit_count==UINT32_MAX)return "deposit count overflow";
+        ++deposit_count;
+    }
+    auto *deposits = resolve_array<EconomyDeposit>(out, max, deposit_count);
     out.deposits = deposits;
-    out.deposit_count = d.deposit_count;
+    out.deposit_count = deposit_count;
     auto *recipes = resolve_array<EconomyRecipe>(out, max, d.recipe_count);
     out.recipes = recipes;
     out.recipe_count = d.recipe_count;
@@ -380,7 +386,7 @@ const char *resolve(EconomyDefinitions &out, const EconomyContent &d, const Cont
     out.recruitments=recruitments;
     out.recruitment_count=d.recruitment_count;
     if ((d.tool_count && !tools) || (c.actor_count && !actors) || (c.building_count && !buildings) ||
-        (d.deposit_count && !deposits) || (d.recipe_count && !recipes) ||
+        (deposit_count && !deposits) || (d.recipe_count && !recipes) ||
         (d.recruitment_count && (!d.recruitments || !recruitments)))
         return "resolved economy allocation";
     for (uint32_t i = 0; i < d.tool_count; ++i)
@@ -434,6 +440,18 @@ const char *resolve(EconomyDefinitions &out, const EconomyContent &d, const Cont
                 return "deposit inside starting building footprint";
         }
         deposits[i] = {res, tool, dep.quantity, dep.work_ns, dep.x, dep.z, dep.interact_range};
+    }
+    uint32_t next_deposit=d.deposit_count;
+    for(uint32_t i=0;i<c.object_count;++i){
+        const auto &o=c.objects[i];
+        if(!o.resource)continue;
+        uint32_t res{},tool{};
+        if(!content_find_resource(c,o.resource,&res)||!tool_index(d,c,o.required_tool,&tool))
+            return "unknown map object resource or required tool";
+        if(!o.quantity||!o.work_ns||!isfinite(o.interact_range)||o.interact_range<=0||
+           !isfinite(o.x)||!isfinite(o.z))
+            return "invalid map object harvest definition";
+        deposits[next_deposit++]={res,tool,o.quantity,o.work_ns,o.x,o.z,o.interact_range,i};
     }
     for (uint32_t i = 0; i < d.recipe_count; ++i) {
         const auto &recipe = d.recipes[i];

@@ -35,6 +35,9 @@ struct StartSite {
 struct MapObject {
     const char *mesh;
     float x, z, yaw, scale, width, depth;
+    const char *resource{}, *required_tool{}; // optional resource source
+    uint64_t quantity{}, work_ns{};
+    float interact_range{};
 };
 // Full-width capsule around an authored segment, clipped at map bounds.
 // Cost is a positive upper bound: paths never increase/reopen blocked cells.

@@ -404,6 +404,15 @@ void map_surfaces(lua_State *l,Parse &p,int map) {
         require(l,terrain_apply_surface_costs(def,const_cast<uint16_t *>(def.costs)),
                 "invalid water/bridge surface, overlap, obstruction, elevation or inaccessible approach");
 }
+uint64_t object_integer(lua_State *l,int table,const char *name){
+    field(l,table,name);
+    require(l,lua_type(l,-1)==LUA_TNUMBER,name);
+    const double n=lua_tonumber(l,-1);
+    lua_pop(l,1);
+    // LuaJIT numbers represent integer quantities exactly only through 2^53.
+    require(l,n>0&&n<=9007199254740991.&&floor(n)==n,name);
+    return uint64_t(n);
+}
 void map_objects(lua_State *l, Parse &p, int map) {
     auto &data = p.data;
     data.object_count = array(l, p, map, "objects", data.object_count, true);
@@ -413,15 +422,28 @@ void map_objects(lua_State *l, Parse &p, int map) {
     for (uint32_t i = 0; i < data.object_count; ++i) {
         lua_rawgeti(l, list, int(i + 1));
         const int t = lua_gettop(l);
-        const char *const allowed[]{"mesh", "x", "z", "yaw", "scale", "width", "depth"};
+        const char *const allowed[]{"mesh", "x", "z", "yaw", "scale", "width", "depth", "harvest"};
         keys(l, t, allowed);
-        const MapObject object{string_field(l, p, t, "mesh", StringKind::path, true),
+        MapObject object{string_field(l, p, t, "mesh", StringKind::path, true),
                                number_field(l, t, "x", false),
                                number_field(l, t, "z", false),
                                number_field(l, t, "yaw", false),
                                number_field(l, t, "scale", true),
                                number_field(l, t, "width", false, true),
                                number_field(l, t, "depth", false, true)};
+        field(l,t,"harvest");
+        if(!lua_isnil(l,-1)){
+            const int h=lua_gettop(l);
+            const char *const fields[]{"resource","required_tool","quantity","work_ns","interact_range"};
+            keys(l,h,fields);
+            object.resource=string_field(l,p,h,"resource",StringKind::key,true);
+            field(l,h,"required_tool");const bool tool= !lua_isnil(l,-1);lua_pop(l,1);
+            if(tool)object.required_tool=string_field(l,p,h,"required_tool",StringKind::key,true);
+            object.quantity=object_integer(l,h,"quantity");
+            object.work_ns=object_integer(l,h,"work_ns");
+            object.interact_range=number_field(l,h,"interact_range",true);
+        }
+        lua_pop(l,1);
         const double left = double(object.x) - double(object.width) / 2;
         const double right = double(object.x) + double(object.width) / 2;
         const double bottom = double(object.z) - double(object.depth) / 2;

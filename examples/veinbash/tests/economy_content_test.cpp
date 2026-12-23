@@ -19,6 +19,8 @@ constexpr char content[] = "return {version=2,resources={{id='wood',name='Wood',
                            "actors={{id='worker',name='Worker',mesh='worker.mesh',hp=1,speed=1,radius=.2}},"
                            "buildings={{id='mill',name='Mill',mesh='mill.mesh',hp=1,width=2,depth=2}},"
                            "map={columns=4,rows=4,cell_size=10,costs={1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},"
+                           "objects={{mesh='tree.mesh',x=15,z=5,yaw=.5,scale=1.2,width=1,depth=1,"
+                           "harvest={resource='wood',required_tool='tool',quantity=7,work_ns=1000000000,interact_range=3}}},"
                            "starts={{id='start',building='mill',x=0,z=0}}}}";
 constexpr char economy[] =
     "return {version=1,blocked_retry_ns=1500000000,tools={{resource='tool'}},"
@@ -62,6 +64,9 @@ int main(int argc, char **argv) {
           "resource lookup");
     check(d.actor_count == 1 && d.actors[0].equipped_tool == tool && d.deposits[0].resource == wood &&
               d.deposits[0].required_tool == tool && d.deposits[0].quantity == 100 &&
+              d.deposit_count==2&&d.deposits[0].object_index==UINT32_MAX&&d.deposits[1].object_index==0&&
+              d.deposits[1].resource==wood&&d.deposits[1].required_tool==tool&&d.deposits[1].quantity==7&&
+              d.deposits[1].x==15&&d.deposits[1].z==5&&d.deposits[1].interact_range==3&&
               d.recipes[0].inputs[0].resource == wood && d.recipes[0].outputs[0].resource == board &&
               d.recipes[0].outputs[0].quantity == 2 && d.recruitment_count == 1 && d.blocked_retry_ns == 1500000000ULL &&
               d.recruitments[0].building == 0 && d.recruitments[0].actor == 0 &&
@@ -139,7 +144,10 @@ int main(int argc, char **argv) {
         auto *authored = a::asset_get(server, a::TypedAssetHandle<Content>{ch, ct});
         raw = a::asset_get(server, a::TypedAssetHandle<EconomyContent>{h, type});
         check(authored && raw && economy_resolve(*raw, *authored, &d, 1 << 20, error, sizeof(error)), error);
-        check(d.deposit_count > 0, "authored finite deposits");
+        check(d.deposit_count==authored->object_count&&raw->deposit_count==0&&d.deposit_count>0,
+              "every authored map object is a real finite harvest source, no duplicate standalone piles");
+        for(uint32_t i=0;i<d.deposit_count;++i)
+            check(d.deposits[i].object_index==i&&d.deposits[i].quantity>0,"one source per actual authored object");
         economy_definitions_destroy(&d);
         check(a::asset_release(server, h) == a::ASSET_OK && a::asset_release(server, ch) == a::ASSET_OK,
               "authored release");

@@ -251,6 +251,28 @@ bool detour(const Actors *a,uint32_t row,const RouteSlot &route,uint32_t cell,ui
     return detour_search(a,row,route,cell,desired,detour_near_ring,out)||
            detour_search(a,row,route,cell,desired,detour_max_ring,out);
 }
+// Two real cardinal flow edges can be replaced by one straight swept
+// diagonal only on an equal-cost, completely open corner. This keeps road
+// weighting and bridge clearance intact while avoiding a mechanical 90° turn.
+uint32_t smooth_corner(const Actors *a,uint32_t row,const RouteSlot &route,uint32_t cell,uint32_t next,uint32_t target){
+    if(cell==next||next==target)return next;
+    const auto *map=a->world->map;
+    uint32_t after{};
+    if(flow_step_to(route.field,map,next,target,&after)!=FlowStatus::step)return next;
+    const uint32_t cols=map_columns(map);
+    const int64_t dx=int64_t(after%cols)-int64_t(cell%cols),dz=int64_t(after/cols)-int64_t(cell/cols);
+    if(llabs(dx)!=1||llabs(dz)!=1)return next;
+    const uint32_t alternate=(next%cols==cell%cols)?uint32_t(int64_t(cell)+dx):uint32_t(int64_t(cell)+dz*cols);
+    uint16_t cost{},other{};
+    if(!map_cell_cost(map,cell,&cost)||!cost||
+       !map_cell_cost(map,next,&other)||other!=cost||
+       !map_cell_cost(map,after,&other)||other!=cost||
+       !map_cell_cost(map,alternate,&other)||other!=cost)return next;
+    spatial::Point endpoint{row,0,0};
+    if(!map_cell_center(map,after,&endpoint.x,&endpoint.z)||
+       sweep(a,row,a->old_positions[row],endpoint)!=SWEEP_CLEAR)return next;
+    return after;
+}
 struct TickContext { Actors *a; double dt; };
 void plan_moves(void *opaque, size_t begin, size_t end) {
     const auto &ctx = *static_cast<const TickContext *>(opaque);
@@ -292,9 +314,8 @@ void plan_moves(void *opaque, size_t begin, size_t end) {
                 row.order->detour_goal=repair.goal;
                 waypoint=repair.waypoint;
             }else{
-                // Ordinary flow keeps the original orthogonal cell-centered path.
                 if(!map_cell_center(a->world->map,cell,&x,&z)){a->states[i]=MOVE_STALE;continue;}
-                waypoint=(p.x==x&&p.z==z)?next:cell;
+                waypoint=(p.x==x&&p.z==z)?smooth_corner(a,i,*route,cell,next,target):cell;
             }
             row.order->waypoint=waypoint;
         }

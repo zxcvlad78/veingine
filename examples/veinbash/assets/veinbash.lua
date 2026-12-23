@@ -84,8 +84,9 @@ local function random()
  return seed/2147483647
 end
 local objects={}
-local function object(mesh,x,z,scale,yaw,foot)
- objects[#objects+1]={mesh=mesh,x=x,z=z,scale=scale,yaw=yaw,width=foot,depth=foot}
+local function object(mesh,x,z,scale,yaw,foot,resource,quantity,work,range,tool)
+ objects[#objects+1]={mesh=mesh,x=x,z=z,scale=scale,yaw=yaw,width=foot,depth=foot,
+  harvest={resource=resource,quantity=quantity,work_ns=work,interact_range=range,required_tool=tool}}
 end
 -- Distinct dense crowns frame the clearing. Only root/trunk footprint blocks;
 -- canopy extends above the actual navigable terrain.
@@ -99,7 +100,7 @@ for gz=-52,52,tree_step do for gx=-68,68,tree_step do
   local scale=.83+random()*.42
   local spruce=random()<.64
   object(spruce and "models/forest_spruce.mesh" or "models/forest_pine.mesh",
-         x,z,scale,(random()*2-1)*math.pi,(spruce and 1.0 or 1.2)*scale)
+         x,z,scale,(random()*2-1)*math.pi,(spruce and 1.0 or 1.2)*scale,"timber",math.floor(40*scale^3),1800000000,2.8,"axe")
  end
 end end
 -- Low visual grass tufts in irregular dense banks along the roads and around
@@ -118,15 +119,24 @@ for gz=-24,36,grass_step do for gx=-52,48,grass_step do
  if visible and bank_clear(x,z,.55) and path_clear(x,z,-.05) and random()<.68 and
     not (math.abs(x+23)<3.8 and math.abs(z-8)<3.8) and
     not (math.abs(x-23)<3.8 and math.abs(z+8)<3.8) then
-  object("models/forest_grass_dense.mesh",x,z,.65+random()*.65,(random()*2-1)*math.pi,0)
+  object("models/forest_grass_dense.mesh",x,z,.65+random()*.65,(random()*2-1)*math.pi,0,"fiber",1,1000000000,1.2)
  end
 end end
 -- Major rock formations: visually chunky terrain landmarks. Full conservative
 -- footprint is authored from native bounds (diameter 3.866 m), not passable art.
-object("models/rock_ridge.mesh",-38,-5,1.05,.20,4.10)
-object("models/rock_ridge.mesh",-42,24,1.15,-.65,4.50)
-object("models/rock_ridge.mesh",16,18,.90,1.15,3.55)
-object("models/rock_ridge.mesh",37,-20,1.05,.65,4.10)
+object("models/rock_ridge.mesh",-38,-5,1.05,.20,4.10,"stone",240,2200000000,4.5,"pickaxe")
+object("models/rock_ridge.mesh",-42,24,1.15,-.65,4.50,"stone",320,2200000000,4.8,"pickaxe")
+object("models/rock_ridge.mesh",16,18,.90,1.15,3.55,"stone",160,2200000000,4.2,"pickaxe")
+object("models/rock_ridge.mesh",37,-20,1.05,.65,4.10,"stone",240,2200000000,4.5,"pickaxe")
+-- Standing trees near settlements replace the former disconnected timber
+-- pile. Each is a single rooted harvest entity with finite physical stock.
+object("models/forest_pine.mesh",-33,6,1.12,.28,1.344,"timber",56,1800000000,2.8,"axe")
+object("models/forest_spruce.mesh",33,-5,1.15,-.42,1.15,"timber",60,1800000000,2.8,"axe")
+-- Exposed mineral seams: the matching native outcrop is the resource entity.
+object("models/deposit_ore_outcrop.mesh",-17,13,1,0,1.5,"iron",120,2300000000,2.8,"pickaxe")
+object("models/deposit_ore_outcrop.mesh",17,-13,1,0,1.5,"iron",90,2300000000,2.8,"pickaxe")
+object("models/deposit_stone_outcrop.mesh",-13,17,1,0,1.5,"stone",180,2200000000,2.8,"pickaxe")
+object("models/deposit_stone_outcrop.mesh",27,-15,1,0,1.5,"stone",150,2200000000,2.8,"pickaxe")
 -- Authored world elevations in metres at shared vertices. Broad ridges and
 -- basins; smooth transition around settlement platforms. No renderer-only hills.
 local hills={
@@ -148,21 +158,35 @@ local hills={
 }
 local starts_height={{x=-23,z=8,h=-.65},{x=23,z=-8,h=.6}}
 local heights={}
-for z=0,rows do for x=0,columns do
- local wx=(x-columns*.5)*cell_size
+-- Raster rows share the same river cross-section and hill Z contribution.
+-- Preserve authored hill order and equations, but skip a hill entirely when
+-- its Z term already reaches one. Smaller cells no longer repeat the same
+-- trigonometry and longitudinal divisions at every vertex.
+local row_hills,row_q,row_start_z={},{},{}
+for z=0,rows do
  local wz=(z-rows*.5)*cell_size
- local h=-.7
+ local center,half,bank,away=river_shape(wz)
+ local bed=water_level-1.6-.18*math.sin(wz*.17)
+ local bank_height=crossing.height+away*(.30*math.sin(wz*.14)-.18*math.cos(wz*.08))
+ local ez=math.abs(wz-crossing.z)
+ local count=0
  for _,b in ipairs(hills) do
-  local q=((wx-b.x)/b.rx)^2+((wz-b.z)/b.rz)^2
+  local q=((wz-b.z)/b.rz)^2
+  if q<1 then count=count+1;row_hills[count]=b;row_q[count]=q end
+ end
+ for i,site in ipairs(starts_height) do row_start_z[i]=(wz-site.z)^2 end
+ for x=0,columns do
+ local wx=(x-columns*.5)*cell_size
+ local h=-.7
+ for i=1,count do
+  local b=row_hills[i]
+  local q=((wx-b.x)/b.rx)^2+row_q[i]
   if q<1 then h=h+b.h*(1-q)^2 end
  end
  -- Original hills are cut by a continuously curved valley. The bed gently
  -- deepens from the shoreline, while a second blend joins the high ground.
  -- Outside the valley the terrain is untouched.
- local center,half,bank,away=river_shape(wz)
  local distance=math.abs(wx-center)
- local bed=water_level-1.6-.18*math.sin(wz*.17)
- local bank_height=crossing.height+away*(.30*math.sin(wz*.14)-.18*math.cos(wz*.08))
  if distance<half then
   h=bed+(water_level-bed)*smooth(distance/half)
  elseif distance<half+bank then
@@ -174,13 +198,13 @@ for z=0,rows do for x=0,columns do
  -- Dry, level end approaches meet the deck without steps, preserving the
  -- submerged channel between them. Fade the approach terrace outside the
  -- shared grid edges in both axes; river geometry beneath deck stays intact.
- local ex,ez=math.abs(wx-crossing.x),math.abs(wz-crossing.z)
+ local ex=math.abs(wx-crossing.x)
  if ex>=crossing.half_length and ex<crossing.half_length+10 and ez<crossing.half_width+6 then
   local t=(1-smooth((ex-crossing.half_length-4)/6))*(1-smooth((ez-crossing.half_width)/6))
   h=h+(crossing.height-h)*t
  end
- for _,site in ipairs(starts_height) do
-  local r=math.sqrt((wx-site.x)^2+(wz-site.z)^2)
+ for i,site in ipairs(starts_height) do
+  local r=math.sqrt((wx-site.x)^2+row_start_z[i])
   local t=math.max(0,math.min(1,(r-7)/7))
   t=t*t*(3-2*t)
   h=site.h+(h-site.h)*t
@@ -191,6 +215,7 @@ return {
  version=2,
  resources={
   {id="timber",name="Timber",unit_mass=4.8},
+  {id="fiber",name="Plant fiber",unit_mass=.1},
   {id="stone",name="Darkstone",unit_mass=12},
   {id="iron",name="Iron ore",unit_mass=7.8},
   {id="axe",name="Wood axe",unit_mass=1.6},

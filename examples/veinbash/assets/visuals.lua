@@ -8,7 +8,7 @@ local cargo = {
     {resource="plank",mesh="models/cargo_plank.skmesh"},
     {resource="iron_ingot",mesh="models/cargo_iron_ingot.skmesh"}
 }
-local cargo_min,cargo_max={-.452,.839,-.485},{.442,1.645,.210}
+local cargo_min,cargo_max={-.595,.739,-.615},{.603,1.646,.398}
 visual_config {
     materials = {
         {id="ground", albedo="",orm="",normal="",emissive_map="",team_mask="",
@@ -81,53 +81,19 @@ visual_config {
         {resource="timber", mesh="models/deadwood.mesh"},
         {resource="stone", mesh="models/deposit_stone_outcrop.mesh"}
     },
-    -- Low, non-blocking decoration authored beside paths and away from the
-    -- main foundations; actual collision/nav obstacles remain in the map.
-    scenery = {
-      {mesh="models/stone_cluster.mesh",x=-28.4,z=4.2,scale=.85,yaw=.4},
-      {mesh="models/stone_cluster.mesh",x=-26.9,z=6.2,scale=.7,yaw=2.4},
-      {mesh="models/broken_timber.mesh",x=-20.8,z=3.7,scale=.9,yaw=1.2},
-      {mesh="models/dry_tuft.mesh",x=-27.4,z=9.0,scale=.8,yaw=.8},
-      {mesh="models/dry_tuft.mesh",x=-28.0,z=9.7,scale=1.05,yaw=2.4},
-      {mesh="models/dry_tuft.mesh",x=-27.7,z=10.4,scale=.55,yaw=1.7},
-      {mesh="models/stone_cluster.mesh",x=-20.3,z=12.8,scale=.7,yaw=-1.3},
-      {mesh="models/broken_timber.mesh",x=-18.2,z=9.7,scale=.85,yaw=1.9},
-      {mesh="models/dry_tuft.mesh",x=-18.9,z=8.6,scale=1.2,yaw=-2.2},
-      {mesh="models/dry_tuft.mesh",x=-17.8,z=8.2,scale=.75,yaw=.9},
-      {mesh="models/stone_cluster.mesh",x=-12.0,z=6.2,scale=1.0,yaw=2.9},
-      {mesh="models/broken_timber.mesh",x=-9.2,z=7.8,scale=.75,yaw=-.8},
-      {mesh="models/dry_tuft.mesh",x=-10.3,z=8.2,scale=.8,yaw=.3},
-      {mesh="models/stone_cluster.mesh",x=-3.3,z=3.8,scale=1.0,yaw=-.5},
-      {mesh="models/dry_tuft.mesh",x=-4.1,z=4.7,scale=.7,yaw=2.2},
-      {mesh="models/broken_timber.mesh",x=-2.6,z=9.5,scale=.8,yaw=-2.1},
-      {mesh="models/stone_cluster.mesh",x=5.8,z=3.9,scale=.9,yaw=1.7},
-      {mesh="models/dry_tuft.mesh",x=7.1,z=4.4,scale=.85,yaw=-.9},
-      {mesh="models/dry_tuft.mesh",x=7.5,z=5.1,scale=.65,yaw=.5},
-      {mesh="models/broken_timber.mesh",x=12.1,z=-4.1,scale=.9,yaw=1.4},
-      {mesh="models/stone_cluster.mesh",x=18.0,z=-6.2,scale=1.0,yaw=-1.7},
-      {mesh="models/dry_tuft.mesh",x=18.8,z=-5.4,scale=.9,yaw=2.4},
-      {mesh="models/dry_tuft.mesh",x=18.8,z=-4.8,scale=.7,yaw=.4},
-      {mesh="models/stone_cluster.mesh",x=27.8,z=-9.8,scale=.8,yaw=-1.4},
-      {mesh="models/broken_timber.mesh",x=29.2,z=-10.1,scale=.7,yaw=.9},
-      {mesh="models/dry_tuft.mesh",x=30.2,z=-12.1,scale=1.1,yaw=-2.6},
-      {mesh="models/dry_tuft.mesh",x=31.3,z=-11.8,scale=.65,yaw=.8},
-      {mesh="models/stone_cluster.mesh",x=-38,z=-12.7,scale=.9,yaw=2.0},
-      {mesh="models/dry_tuft.mesh",x=-34.2,z=-15.3,scale=.75,yaw=2.5},
-      {mesh="models/stone_cluster.mesh",x=-42.1,z=10.2,scale=1.0,yaw=-.2},
-      {mesh="models/broken_timber.mesh",x=-40.4,z=11.2,scale=.9,yaw=-.7}
-    },
+    scenery = {},
     actor_rigs={
       -- Bounds union of actual sampled body+tool over rest and all walk
       -- poses, padded 5mm for linear palette interpolation; no bind-pose cull.
       {mesh="models/roadwarden_rigged.skmesh",rig="models/roadwarden_rigged.rig",
-       idle_clip=1,move_clip=2,move_speed=1.18433,transition_seconds=.16,forward_yaw=0,turn_speed=9,
-       bounds_min={-.522,.003,-.441},bounds_max={.818,2.016,.568},
-       equipment={{resource="pickaxe",mesh="models/roadwarden_pickaxe.skmesh"},{resource="axe",mesh="models/roadwarden_axe.skmesh"}},
+       idle_clip=1,move_clip=2,construct_clip=5,handle_clip=6,move_speed=1.18433,transition_seconds=.16,forward_yaw=0,turn_speed=9,
+       bounds_min={-.528,.000,-.509},bounds_max={.854,2.383,1.086},
+       equipment={{resource="pickaxe",work_clip=4,mesh="models/roadwarden_pickaxe.skmesh"},{resource="axe",work_clip=3,mesh="models/roadwarden_axe.skmesh"}},
        cargo=cargo,cargo_bounds_min=cargo_min,cargo_bounds_max=cargo_max},
       {mesh="models/salvager_rigged.skmesh",rig="models/salvager_rigged.rig",
-       idle_clip=1,move_clip=2,move_speed=1.105,transition_seconds=.16,forward_yaw=0,turn_speed=9,
-       bounds_min={-.431,.002,-.412},bounds_max={.727,1.861,.530},
-       equipment={{resource="axe",mesh="models/salvager_axe.skmesh"},{resource="pickaxe",mesh="models/salvager_pickaxe.skmesh"}},
+       idle_clip=1,move_clip=2,construct_clip=5,handle_clip=6,move_speed=1.105,transition_seconds=.16,forward_yaw=0,turn_speed=9,
+       bounds_min={-.452,-.001,-.475},bounds_max={.797,2.224,1.013},
+       equipment={{resource="axe",work_clip=3,mesh="models/salvager_axe.skmesh"},{resource="pickaxe",work_clip=4,mesh="models/salvager_pickaxe.skmesh"}},
        cargo=cargo,cargo_bounds_min=cargo_min,cargo_bounds_max=cargo_max}
     },
     water={material="water",depth_range=1.8,shallow={1,.98,.85},deep={.28,.48,.9},minimap={.10,.28,.48}},

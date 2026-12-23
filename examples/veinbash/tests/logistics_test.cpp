@@ -22,7 +22,8 @@ static constexpr char source[] =
     "{id='unarmed',name='Unarmed',mesh='worker.mesh',hp=100,speed=3,radius=.2}},"
     "buildings={{id='sawmill',name='Sawmill',mesh='sawmill.mesh',hp=100,width=1,depth=1},"
     "{id='store',name='Store',mesh='store.mesh',hp=100,width=1,depth=1}},"
-    "map={columns=20,rows=20,cell_size=1,costs=costs,starts={{id='hall',building='store',x=-5.5,z=-5.5}}}}";
+    "map={columns=20,rows=20,cell_size=1,costs=costs,objects=harvest and {{mesh='tree.mesh',x=3.5,z=-5.5,yaw=.4,scale=1.2,width=.8,depth=.8,"
+    "harvest={resource='timber',required_tool='axe',quantity=5,work_ns=400000000,interact_range=1.8}}} or {},starts={{id='hall',building='store',x=-5.5,z=-5.5}}}}";
 struct Fixture {
     v::Content c;
     v::EconomyActor actors_def[2];
@@ -40,9 +41,11 @@ struct Fixture {
 struct HaulSeed {
     uint64_t source_timber{}, carried_timber{}, site_planks{}, site_timber{};
 };
-static void fixture(Fixture &f, bool storage_full, const HaulSeed *haul = nullptr,uint64_t retry_ns=0,bool crowd=false,bool close=false) {
+static void fixture(Fixture &f, bool storage_full, const HaulSeed *haul = nullptr,uint64_t retry_ns=0,bool crowd=false,bool close=false,bool harvest=false) {
     char error[256]{};
-    check(v::content_load(&f.c, source, sizeof(source) - 1, limits, error, sizeof(error)), "content");
+    char authored[sizeof(source)+64]{};
+    const int size=snprintf(authored,sizeof(authored),"local harvest=%s %s",harvest?"true":"false",source);
+    check(size>0&&size<int(sizeof(authored))&&v::content_load(&f.c,authored,size_t(size),limits,error,sizeof(error)),"content");
     uint32_t worker{}, unarmed{}, store{}, mill{};
     check(
         v::content_find_resource(f.c, "timber", &f.timber) && v::content_find_resource(f.c, "axe", &f.tool) &&
@@ -59,6 +62,7 @@ static void fixture(Fixture &f, bool storage_full, const HaulSeed *haul = nullpt
     f.buildings[store] = {storage_full ? 1u : 20u, 50, 2, 0, range};
     f.buildings[mill] = {20, 50, 2, 0, range};
     f.deposits[0] = {f.timber, f.tool, crowd?12u:5u, UINT64_C(400000000), 3.5f, -5.5f, range};
+    if(harvest){const auto &o=f.c.objects[0];f.deposits[0]={f.timber,f.tool,o.quantity,o.work_ns,o.x,o.z,o.interact_range,0};}
     f.deposits[1] = {f.timber, f.tool, 5, UINT64_C(400000000), 3.5f, 5.5f, 1.1f};
     f.inputs[0] = {f.timber, 2};
     f.outputs[0] = {f.plank, 3};
@@ -601,7 +605,38 @@ static void opposing_close_haul(){
     check(done==2&&qty(f,f.store,f.timber)==2&&qty(f,f.site,f.timber)==2,"opposing close hauls resolve circular wait and complete");
     shutdown(f);
 }
+static void harvest_tree(bool overlap){
+    Fixture f{};
+    fixture(f,false,nullptr,2000000000,false,false,true);
+    const auto &o=f.c.objects[0];
+    const auto dep=v::logistics_deposit_entity(f.log,0);
+    const auto *tr=static_cast<const s::Transform *>(e::ecs_get_const(f.w.ecs,dep,f.w.scene.local));
+    check(tr&&tr->translation.x==o.x&&tr->translation.z==o.z&&tr->scale.x==o.scale&&
+        fabsf(tr->rotation.y-sinf(o.yaw*.5f))<.00001f,"harvest resource entity carries actual tree transform");
+    check(!v::map_footprint_clear(f.w.map,o.x,o.z,o.width,o.depth),"standing tree blocks physical footprint");
+    if(overlap)check(v::map_block_footprint(f.w.map,o.x,o.z,o.width,o.depth,true),"independent coincident blocker");
+    check(v::logistics_assign(f.log,f.owner,f.unarmed,dep,f.store)==v::LOGISTICS_TOOL,"tree requires actual axe");
+    check(v::logistics_assign(f.log,f.owner,f.worker,dep,f.store)==v::LOGISTICS_OK,"assign standing tree");
+    for(uint32_t i=0;i<1000&&qty(f,f.store,f.timber)<5;++i){
+        tick(f);
+        check(remaining(f,0)+qty(f,f.store,f.timber)+qty(f,f.worker,f.timber)==5,"finite tree stock conserved");
+        if(remaining(f,0))check(!v::map_footprint_clear(f.w.map,o.x,o.z,o.width,o.depth),"no early obstacle release");
+    }
+    check(remaining(f,0)==0&&qty(f,f.store,f.timber)==5&&qty(f,f.worker,f.timber)==0&&remaining(f,1)==5,
+          "only exact tree source harvested and physically delivered");
+    if(overlap){
+        check(!v::map_footprint_clear(f.w.map,o.x,o.z,o.width,o.depth),"tree depletion preserves independent blocker");
+        check(v::map_block_footprint(f.w.map,o.x,o.z,o.width,o.depth,false),"release independent blocker");
+    }
+    check(v::map_footprint_clear(f.w.map,o.x,o.z,o.width,o.depth),"exhausted tree reopens terrain");
+    const auto revision=v::map_revision(f.w.map);
+    check(v::logistics_assign(f.log,f.owner,f.worker,dep,f.store)==v::LOGISTICS_OK,"exhausted source cannot extract");
+    tick(f);
+    check(v::map_revision(f.w.map)==revision&&qty(f,f.store,f.timber)==5,"no repeat footprint release or resource mint");
+    shutdown(f);
+}
 int main() {
+    harvest_tree(false);harvest_tree(true);
     placement();
     delivery(false);
     delivery(true);

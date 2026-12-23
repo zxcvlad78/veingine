@@ -390,6 +390,29 @@ def smelter(im):
     poly(im,[(78,87),(99,82),(101,96),(78,103)],(48,56,54),(27,35,34),1)
     line(im,[(82,90),(95,87),(96,94),(82,98)],(184,124,56),1.5)
 
+def fiber_bundle(im):
+    """Harvested bast/reed fibers: recognizable golden tuft, not a wood log."""
+    # Broad twine bundle with split and torn tips. Each coarse stalk is an
+    # individually lit faceted strip; the narrow cord creates a clear waist.
+    strands=[([(22,22),(35,38),(46,70),(48,101),(39,111),(32,76)],(157,111,52)),
+             ([(35,19),(45,33),(54,65),(55,105),(48,111),(42,71)],(188,141,63)),
+             ([(52,15),(60,35),(65,66),(62,104),(55,113),(55,69)],(201,157,76)),
+             ([(67,16),(75,34),(75,68),(70,107),(63,112),(63,63)],(167,125,56)),
+             ([(90,19),(90,42),(86,72),(78,108),(70,112),(76,67)],(193,149,67)),
+             ([(109,26),(101,51),(92,77),(84,107),(76,110),(84,70)],(163,118,55))]
+    for i,(p,c) in enumerate(strands):
+        relief(im,p,c,222+i,cut=2,strength=5)
+        line(im,[p[0],p[1],p[2]],(239,204,117),1.1)
+    # Smaller soft torn bast ends, no photo-level high-frequency detail.
+    for p in [[(24,28),(39,66),(49,94)],[(46,24),(54,60),(56,109)],[(72,24),(69,61),(66,105)],[(99,34),(87,68),(81,105)]]:
+        line(im,p,(242,212,131),1.4)
+    relief(im,[(35,59),(88,60),(91,69),(83,80),(42,77),(35,69)],(94,57,29),250,cut=3,strength=7)
+    for p in [[(37,63),(86,64)],[(38,68),(86,69)],[(41,73),(84,75)]]:line(im,p,(212,160,79),2.0)
+    relief(im,[(62,61),(75,63),(77,73),(68,78),(57,74),(57,66)],(167,109,48),251,cut=2,strength=5)
+    line(im,[(64,77),(58,89),(46,91)],(127,76,37),3)
+    line(im,[(72,77),(79,87),(92,88)],(153,101,47),3)
+
+
 def center_site(im):
     # Original compass sight; geometric, readable at 32 pixels.
     ell(im,(27,27,101,101),(17,31,29),(47,46,26),2)
@@ -420,6 +443,7 @@ def main():
     w=slot((43,46,32),132);workshop(w);tiles.append(w)
     w=slot((47,42,36),133);smelter(w);tiles.append(w)
     w=slot((35,53,42),134);center_site(w);tiles.append(w)
+    w=slot((45,54,30),135);fiber_bundle(w);tiles.append(w)
     atlas=Image.new('RGBA',(1024,1024),(14,18,19,255))
     for i,tile in enumerate(tiles):
         art=tile.resize((128,128),Image.Resampling.LANCZOS)

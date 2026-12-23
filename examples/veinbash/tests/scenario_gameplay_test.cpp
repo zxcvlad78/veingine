@@ -3,6 +3,7 @@
 #include "logistics.hpp"
 #include "construction.hpp"
 #include "recruitment.hpp"
+#include "navigation.hpp"
 #include <math.h>
 #include "veingine/ecs/component.hpp"
 #include <stdio.h>
@@ -69,17 +70,41 @@ int main(int argc,char **argv){
     check(v::terrain_bridge_rect(c->terrain,bridge,&x0,&z0,&x1,&z1),"deck rect");
     auto *stock=v::logistics_inventory(log);
     uint32_t chosen=UINT32_MAX,deposit=UINT32_MAX;
-    for(uint32_t i=0;i<cfg->spawn_count&&chosen==UINT32_MAX;++i){
+    uint64_t shortest=UINT64_MAX;
+    // The scenario now contains many harvest sources. Choose a real
+    // reachable far-bank source by a shared static route field rooted at
+    // each eligible worker, rather than assuming authored list order.
+    auto *probe=v::flow_create(v::map_cell_count(world.map),size_t(cfg->flow_budget_mib)*1024*1024);
+    check(probe!=nullptr,"far-bank reachability field");
+    const double cell_size=v::map_cell_size(world.map);
+    const uint32_t columns=v::map_columns(world.map),rows=v::map_rows(world.map);
+    for(uint32_t i=0;i<cfg->spawn_count;++i){
         if(cfg->spawns[i].owner!=cfg->local_player)continue;
         const auto tool=economy.actors[spawns[i].definition].equipped_tool;
+        uint32_t current{};
+        if(!v::map_world_to_cell(world.map,spawns[i].x,spawns[i].z,&current)||
+           !v::flow_build(probe,world.map,current,c->actors[spawns[i].definition].radius))continue;
         for(uint32_t j=0;j<economy.deposit_count;++j){
             const auto &d=economy.deposits[j];
             const bool opposite=bridge.along_x?
-                (spawns[i].x<x0&&d.x>x1)||(spawns[i].x>x1&&d.x<x0):
-                (spawns[i].z<z0&&d.z>z1)||(spawns[i].z>z1&&d.z<z0);
-            if(tool==d.required_tool&&opposite){chosen=i;deposit=j;break;}
+                (spawns[i].x<x0&&d.x-d.interact_range>x1)||(spawns[i].x>x1&&d.x+d.interact_range<x0):
+                (spawns[i].z<z0&&d.z-d.interact_range>z1)||(spawns[i].z>z1&&d.z+d.interact_range<z0);
+            if(tool!=d.required_tool||!opposite)continue;
+            const double cx=double(d.x)/cell_size+columns*.5,cz=double(d.z)/cell_size+rows*.5;
+            const double extent=d.interact_range/cell_size;
+            const uint32_t min_x=uint32_t(fmax(0.,floor(cx-extent))),max_x=uint32_t(fmin(columns-1.,floor(cx+extent)));
+            const uint32_t min_z=uint32_t(fmax(0.,floor(cz-extent))),max_z=uint32_t(fmin(rows-1.,floor(cz+extent)));
+            for(uint32_t z=min_z;z<=max_z;++z)for(uint32_t x=min_x;x<=max_x;++x){
+                const uint32_t cell=x+z*columns;float px{},pz{};uint32_t next{};uint64_t cost{};
+                if(!v::map_cell_center(world.map,cell,&px,&pz)||hypot(double(px)-d.x,double(pz)-d.z)>d.interact_range)continue;
+                const auto reachable=v::flow_next(probe,world.map,cell,&next,&cost);
+                if((reachable==v::FlowStatus::step||reachable==v::FlowStatus::reached)&&cost<shortest){
+                    shortest=cost;chosen=i;deposit=j;
+                }
+            }
         }
     }
+    v::flow_destroy(probe);
     check(chosen!=UINT32_MAX,"authored local worker with compatible tool and far-bank deposit");
     const auto worker=units[chosen],owner=players[cfg->local_player],storage=hq[cfg->local_player];
     const auto res=economy.deposits[deposit].resource;
@@ -169,7 +194,9 @@ int main(int argc,char **argv){
                 if(cfg->spawns[i].owner!=cfg->local_player)continue;
                 const auto tool=economy.actors[spawns[i].definition].equipped_tool;
                 for(uint32_t j=0;j<economy.deposit_count;++j){
-                    const auto &d=economy.deposits[j];if(d.resource!=term.resource||d.required_tool!=tool)continue;
+                    const auto &d=economy.deposits[j];uint64_t left{};
+                    if(d.resource!=term.resource||d.required_tool!=tool||
+                       !v::inventory_deposit_remaining(stock,v::logistics_deposit_entity(log,j),&left)||!left)continue;
                     const auto *pos=static_cast<const s::Transform *>(e::ecs_get_const(world.ecs,units[i],world.scene.local));
                     if(!pos)continue;
                     const double distance=hypot(double(d.x)-site_center.x,double(d.z)-site_center.z)+
@@ -267,7 +294,9 @@ int main(int argc,char **argv){
             if(!pos)continue;
             for(uint32_t k=0;k<economy.deposit_count;++k){
                 const auto &d=economy.deposits[k];
-                if(d.resource!=required.resource||d.required_tool!=held.equipped)continue;
+                uint64_t left{};
+                if(d.resource!=required.resource||d.required_tool!=held.equipped||
+                   !v::inventory_deposit_remaining(stock,v::logistics_deposit_entity(log,k),&left)||!left)continue;
                 double length=hypot(double(pos->translation.x)-d.x,double(pos->translation.z)-d.z)+
                               hypot(double(ht->translation.x)-d.x,double(ht->translation.z)-d.z);
                 if(length<best){best=length;unit_index=j;dep=k;}

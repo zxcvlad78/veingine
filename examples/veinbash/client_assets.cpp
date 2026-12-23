@@ -352,6 +352,7 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
         // Store only resident handles, never borrowed pointers across a request.
         const auto def_copy=*rig_def;auto &skin=a.skins[i];
         skin.idle_clip=def_copy.idle_clip;skin.move_clip=def_copy.move_clip;
+        skin.construct_clip=def_copy.construct_clip;skin.handle_clip=def_copy.handle_clip;
         skin.move_speed=def_copy.move_speed;skin.transition_seconds=def_copy.transition_seconds;
         skin.forward_yaw=def_copy.forward_yaw;skin.turn_speed=def_copy.turn_speed;
         memcpy(skin.bounds.min,def_copy.bounds_min,sizeof(skin.bounds.min));
@@ -361,7 +362,7 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
         const auto *palette=renderer3d::skin_palette_asset(a.server,skin.palette);
         const auto *body=static_cast<const renderer3d::Mesh3D *>(assets::asset_get(a.server,a.actors[i],a.mesh_type));
         if(!rig||!palette||!body||body->joint_count!=rig->joint_count||rig->joint_count!=palette->joint_count||
-           skin.idle_clip>=rig->clip_count||skin.move_clip>=rig->clip_count)return false;
+           skin.idle_clip>=rig->clip_count||skin.move_clip>=rig->clip_count||skin.construct_clip>=rig->clip_count||skin.handle_clip>=rig->clip_count)return false;
         memcpy(skin.cargo_bounds.min,def_copy.cargo_bounds_min,sizeof(skin.cargo_bounds.min));
         memcpy(skin.cargo_bounds.max,def_copy.cargo_bounds_max,sizeof(skin.cargo_bounds.max));
         skin.equipment_count=def_copy.equipment_count;skin.cargo_count=def_copy.cargo_count;
@@ -376,13 +377,13 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
                 const auto *current=client_content(a);v=visuals(a);
                 const auto *rd=current&&v?visual_find_actor_rig(*v,current->actors[i].mesh):nullptr;
                 if(!rd||j>=(kind?rd->cargo_count:rd->equipment_count))return false;
-                const auto item=kind?rd->cargo[j]:rd->equipment[j];auto &e=items[j];
+                const auto item=kind?rd->cargo[j]:rd->equipment[j];auto &e=items[j];e.work_clip=item.work_clip;
                 if(!content_find_resource(*current,item.resource,&e.resource)||!load_bound_mesh(a,item.mesh,&e.mesh,&e.material))return false;
                 const auto *mesh=static_cast<const renderer3d::Mesh3D *>(assets::asset_get(a.server,e.mesh,a.mesh_type));
                 rig=static_cast<const animation::RigData *>(assets::asset_get(a.server,skin.rig,a.rig_type));
                 // Animated meshes intentionally have no renderer bind-pose
                 // bounds. Use the validated authored all-pose bounds above.
-                if(!mesh||!rig||mesh->joint_count!=rig->joint_count){
+                if(!mesh||!rig||mesh->joint_count!=rig->joint_count||(!kind&&e.work_clip>=rig->clip_count)){
                     fprintf(stderr,"Attachment rig mismatch: %s\n",item.mesh);return false;
                 }
             }
@@ -432,17 +433,27 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
     }
     const auto *econ=client_economy(a);
     if(!econ)return false;
-    a.deposit_count=econ->deposit_count;
+    const uint32_t legacy_count=econ->deposit_count;
+    a.deposit_count=legacy_count;
+    c=client_content(a);if(!c)return false;
+    for(uint32_t i=0;i<c->object_count;++i)if(c->objects[i].resource)++a.deposit_count;
     a.deposit_meshes=static_cast<assets::AssetHandle *>(calloc(a.deposit_count,sizeof(assets::AssetHandle)));
     a.deposit_materials=static_cast<assets::AssetHandle *>(calloc(a.deposit_count,sizeof(assets::AssetHandle)));
     if(a.deposit_count&&(!a.deposit_meshes||!a.deposit_materials))return false;
-    for(uint32_t i=0;i<a.deposit_count;++i){
+    for(uint32_t i=0;i<legacy_count;++i){
         const auto *raw=client_economy(a);const auto *v=visuals(a);
         if(!raw||!v)return false;
         const char *mesh=visual_find_deposit_model(*v,raw->deposits[i].resource);
         if(!mesh||strlen(mesh)>=sizeof(path)){fprintf(stderr,"Missing deposit model\n");return false;}
         strcpy(path,mesh);
         if(!load_bound_mesh(a,path,&a.deposit_meshes[i],&a.deposit_materials[i]))return false;
+    }
+    c=client_content(a);if(!c)return false;
+    uint32_t deposit_index=legacy_count;
+    for(uint32_t i=0;i<c->object_count;++i){
+        const auto &object=c->objects[i];if(!object.resource)continue;
+        if(!client_bound_mesh(a,object.mesh,&a.deposit_meshes[deposit_index],&a.deposit_materials[deposit_index]))return false;
+        ++deposit_index;
     }
     const auto *v=visuals(a);if(!v)return false;
     a.scenery_count=v->scenery_count;
@@ -457,6 +468,15 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
     const auto *cfg = client_config(a);
     if (!cfg)
         return false;
+    for(uint32_t i=0;i<CURSOR_COUNT;++i){
+        cfg=client_config(a);if(!cfg)return false;
+        strcpy(path,cfg->cursor_art.paths[i]);
+        if(!request(a,a.hud_texture_type,path,&a.cursors[i]))return false;
+        cfg=client_config(a);
+        const auto *tex=static_cast<const graphics::Texture *>(assets::asset_get(a.server,a.cursors[i],a.hud_texture_type));
+        if(!cfg||!tex||tex->width<=int(cfg->cursor_art.hot_x)||tex->height<=int(cfg->cursor_art.hot_y))return false;
+    }
+    cfg=client_config(a);if(!cfg)return false;
     strcpy(path, cfg->font);
     if(!request(a,a.raw_type,path,&a.font))return false;
     cfg=client_config(a);

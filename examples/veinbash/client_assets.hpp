@@ -11,11 +11,11 @@
 #include "veingine/animation/asset.hpp"
 
 namespace veingine::examples::veinbash {
-struct EquipmentMeshAsset {uint32_t resource;assets::AssetHandle mesh,material;};
+struct EquipmentMeshAsset {uint32_t resource,work_clip;assets::AssetHandle mesh,material;};
 struct ActorSkinAsset {
     assets::AssetHandle rig,palette;
     renderer3d::Bounds3D bounds,cargo_bounds;
-    uint32_t idle_clip,move_clip,equipment_count,cargo_count;
+    uint32_t idle_clip,move_clip,construct_clip,handle_clip,equipment_count,cargo_count;
     float move_speed,transition_seconds,forward_yaw,turn_speed;
     EquipmentMeshAsset *equipment,*cargo;
 };
@@ -23,6 +23,7 @@ struct ClientAssets {
     assets::AssetServer *server{};
     assets::AssetTypeId content_type{}, config_type{}, mesh_type{}, texture_type{}, raw_type{}, economy_type{}, visual_type{}, srgb_type{}, material_type{}, array_linear_type{}, array_srgb_type{},rig_type{},skin_palette_type{}, hud_texture_type{};
     assets::AssetHandle content{}, config{}, terrain{}, minimap{}, font{}, economy{}, visuals{}, terrain_material{}, water_mesh{}, water_material{}, hud_atlas{};
+    assets::AssetHandle cursors[CURSOR_COUNT]{};
     assets::AssetHandle *actors{}, *buildings{}, *actor_materials{}, *building_materials{}, *materials{};
     assets::AssetHandle *deposit_meshes{}, *deposit_materials{}, *scenery_meshes{}, *scenery_materials{}, *binding_meshes{};
     assets::AssetHandle *bridge_meshes{}, *bridge_materials{},*site_meshes{},*site_materials{};

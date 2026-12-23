@@ -31,8 +31,8 @@ local players={{id='north',start='n',tint={1,0,0},controlled=false},
 {id='west',start='w',tint={0,1,0},controlled=true},
 {id='east',start='e',tint={0,0,1},controlled=false}}
 local conf={title='Test',scenario_title='Test',players=players,spawns={{owner='east',definition='unit',x=0,z=0},
- {owner='west',definition='unit',x=2,z=2}},font='a.ttf',hud_art={atlas='ui.tex',columns=8,rows=8,tile_size=128,padding=2,frame={0,1,2,3,4,5,6,7},actions={8,9,10,11,12,13,12,14,15,16,17,18,19,17,34},population=25,fallback=31,resources={{key='example',tile=20}},actors={},buildings={}},
- camera_height=18,camera_pitch=1.02,camera_fov=.90,min_height=6,max_height=48,camera_speed=17,zoom_step=.15,edge_pan_pixels=10,order_marker_seconds=1.4,group_double_click_ms=300,group_input={"1","2","3","4","5","6","7","8","9","0"},
+ {owner='west',definition='unit',x=2,z=2}},font='a.ttf',cursor_art={paths={"ui/cursors/default.tex","ui/cursors/move.tex","ui/cursors/gather.tex","ui/cursors/gather_wood.tex","ui/cursors/gather_ore.tex","ui/cursors/construct.tex","ui/cursors/haul.tex","ui/cursors/inspect.tex","ui/cursors/invalid.tex"},hot_x=5,hot_y=4,tools={{key="axe",tile=3},{key="pickaxe",tile=4}}},hud_art={atlas='ui.tex',columns=8,rows=8,tile_size=128,padding=2,frame={0,1,2,3,4,5,6,7},actions={8,9,10,11,12,13,12,14,15,16,17,18,19,17,34},population=25,fallback=31,resources={{key='example',tile=20}},actors={},buildings={}},
+ camera_height=18,camera_pitch=1.02,camera_fov=.90,min_height=6,max_height=48,camera_speed=17,zoom_step=.15,edge_pan_pixels=10,order_marker_seconds=1.4,placement_snap_radius=6,group_double_click_ms=300,group_input={"1","2","3","4","5","6","7","8","9","0"},
  drag_threshold=7,pick_radius=13,window_width=1280,window_height=800,hud_height=136,map_side=110,header_height=38,
  tick_hz=60,frame_hz=60,background_frame_hz=20,max_catchup=4,route_count=8,flow_budget_mib=16,terrain_budget_mib=16,fog_budget_mib=8,fog_memory_darkness=.64,
  inventory_stacks=512,inventory_terms=32,inventory_budget_mib=8,economy_budget_mib=4,construction_limit=8,actor_limit=24,
@@ -89,9 +89,9 @@ deposit_models={},scenery={},actor_rigs={},terrain_material="surface"}
     const char attachment_fixture[]=R"LUA(
 conf.bindings[2]={mesh='tool.skmesh',material='surface'}
 conf.bindings[3]={mesh='load.skmesh',material='surface'}
-local rig={mesh='body.mesh',rig='body.rig',idle_clip=1,move_clip=2,move_speed=1,transition_seconds=.2,
+local rig={mesh='body.mesh',rig='body.rig',idle_clip=1,move_clip=2,construct_clip=5,handle_clip=6,move_speed=1,transition_seconds=.2,
 forward_yaw=0,turn_speed=1,bounds_min={-1,0,-1},bounds_max={1,2,1},
-equipment={{resource='tool',mesh='tool.skmesh'}},
+equipment={{resource='tool',mesh='tool.skmesh',work_clip=3}},
 cargo={{resource='ore',mesh='load.skmesh'}},cargo_bounds_min={-.5,.8,-.5},cargo_bounds_max={.5,1.8,.5}}
 conf.actor_rigs={rig}
 )LUA";

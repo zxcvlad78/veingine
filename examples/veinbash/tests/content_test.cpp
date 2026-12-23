@@ -115,6 +115,11 @@ int main(int argc, char **argv) {
             "objects={{mesh='tree.mesh',x=0,z=0,yaw=0,scale=0,width=0,depth=0}}}}",
             "objects={{mesh='tree.mesh',x=0,z=0,yaw=0/0,scale=1,width=0,depth=0}}}}",
             "objects={{mesh='../tree.mesh',x=0,z=0,yaw=0,scale=1,width=0,depth=0}}}}",
+            "objects={{mesh='tree.mesh',x=0,z=0,yaw=0,scale=1,width=1,depth=1,harvest=false}}}}",
+            "objects={{mesh='tree.mesh',x=0,z=0,yaw=0,scale=1,width=1,depth=1,harvest={resource='wood',quantity=0,work_ns=1,interact_range=2}}}}}",
+            "objects={{mesh='tree.mesh',x=0,z=0,yaw=0,scale=1,width=1,depth=1,harvest={resource='wood',quantity=1.5,work_ns=1,interact_range=2}}}}}",
+            "objects={{mesh='tree.mesh',x=0,z=0,yaw=0,scale=1,width=1,depth=1,harvest={resource='wood',quantity=1,work_ns=0,interact_range=2}}}}}",
+            "objects={{mesh='tree.mesh',x=0,z=0,yaw=0,scale=1,width=1,depth=1,harvest={resource='wood',quantity=1,work_ns=1,interact_range=-2}}}}}",
             "paths={{x0=0,z0=0,x1=0,z1=0,width=1,cost=1}}}}",
             "paths={{x0=0,z0=0,x1=1,z1=0,width=1,cost=0}}}}",
             "paths={{x0=0,z0=0,x1=1,z1=0,width=1,cost=65536}}}}"

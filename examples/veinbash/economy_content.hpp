@@ -86,6 +86,7 @@ struct EconomyDeposit {
     uint32_t resource, required_tool;
     uint64_t quantity, work_ns;
     float x, z, interact_range;
+    uint32_t object_index{UINT32_MAX}; // actual map object; legacy free-standing deposit uses sentinel
 };
 struct EconomyRecipe {
     uint32_t building;

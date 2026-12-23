@@ -413,8 +413,29 @@ static void elevated() {
           "elevated destination");
     v::actors_destroy(actors);v::world_destroy(&w);v::content_destroy(&content);
 }
+static void equal_cost_corner(){
+    v::Content content{};scenario(&content,12,12,1,false);
+    v::World w{};check(v::world_create(&w,&content,{{8,16,16},1<<20}),"corner world");
+    auto *actors=v::actors_create(&w,{4,4,1<<20,64});
+    e::EcsEntity owner{},unit{};
+    const v::ActorSpawn spawn{owner,0,-.5f,-.5f};
+    check(actors&&v::world_add_player(&w,0,&owner)==e::ECS_OK,"corner owner");
+    auto actual=spawn;actual.owner=owner;
+    check(v::actors_spawn(actors,&actual,1,&unit)==v::ACTORS_OK&&v::actors_move(actors,owner,&unit,1,.5f,.5f)==v::ACTORS_OK,"diagonal order");
+    check(v::actors_tick(actors,.2f),"diagonal tick");
+    const auto at=pos(w,unit);
+    check(at.x>-.5f&&at.z>-.5f&&hypotf(at.x+.5f,at.z+.5f)<=.40001f,"smooth diagonal on open equal-cost corner");
+    for(unsigned i=0;i<20&&order(w,unit).state!=v::MOVE_ARRIVED;++i)check(v::actors_tick(actors,.2f),"smooth route");
+    check(same_pos(pos(w,unit),{.5f,0,.5f}),"smooth route arrival");
+    uint32_t blocked{};check(v::map_world_to_cell(w.map,.5f,-.5f,&blocked)&&v::map_set_cost(w.map,blocked,0),"block corner");
+    check(v::actors_move(actors,owner,&unit,1,-.5f,-.5f)==v::ACTORS_OK&&v::actors_tick(actors,.2f),"obstructed corner order");
+    const auto p=pos(w,unit);
+    check(p.z==.5f||p.x==.5f,"must not cut blocked corner");
+    v::actors_destroy(actors);v::world_destroy(&w);v::content_destroy(&content);
+    puts("Smooth equal-cost diagonal and blocked-corner preservation PASS");
+}
 int main(int argc,char **argv){
-    if(argc==1){logic();elevated();stationary_detour();retained_detour_repair();blocked_player_click();formation_through_gap();return 0;}
+    if(argc==1){equal_cost_corner();logic();elevated();stationary_detour();retained_detour_repair();blocked_player_click();formation_through_gap();return 0;}
     check(argc==3 && (!strcmp(argv[1],"--scale")||!strcmp(argv[1],"--formation-scale")),"usage: movement_test [--scale|--formation-scale count]");
     char *end{}; unsigned long n=strtoul(argv[2],&end,10); check(*argv[2]&&!*end&&n<=UINT32_MAX,"unit count");
     scale(uint32_t(n),!strcmp(argv[1],"--formation-scale"));

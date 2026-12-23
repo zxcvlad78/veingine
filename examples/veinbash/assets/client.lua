@@ -22,12 +22,13 @@ client_config{
   actions={8,9,10,11,12,13,12,14,15,16,17,18,19,17,34},
   population=25,fallback=31,
   resources={{key="timber",tile=20},{key="stone",tile=21},{key="iron",tile=22},{key="plank",tile=23},
-   {key="iron_ingot",tile=24},{key="axe",tile=26},{key="pickaxe",tile=27}},
+   {key="iron_ingot",tile=24},{key="axe",tile=26},{key="pickaxe",tile=27},{key="fiber",tile=35}},
   actors={{key="roadwarden",tile=29},{key="salvager",tile=30}},
   buildings={{key="hearth",tile=28},{key="sawmill",tile=32},{key="smelter",tile=33}}
  },
+ cursor_art={paths={"ui/cursors/default.tex","ui/cursors/move.tex","ui/cursors/gather.tex","ui/cursors/gather_wood.tex","ui/cursors/gather_ore.tex","ui/cursors/construct.tex","ui/cursors/haul.tex","ui/cursors/inspect.tex","ui/cursors/invalid.tex"},hot_x=5,hot_y=4,tools={{key="axe",tile=3},{key="pickaxe",tile=4}}},
  camera_height=25,camera_pitch=1.04,camera_fov=.82,min_height=12,max_height=70,
- camera_speed=17,zoom_step=.15,edge_pan_pixels=10,order_marker_seconds=1.4,group_double_click_ms=300,group_input={"1","2","3","4","5","6","7","8","9","0"},drag_threshold=7,pick_radius=13,
+ camera_speed=17,zoom_step=.15,edge_pan_pixels=10,order_marker_seconds=1.4,placement_snap_radius=6,group_double_click_ms=300,group_input={"1","2","3","4","5","6","7","8","9","0"},drag_threshold=7,pick_radius=13,
  window_width=1280,window_height=800,hud_height=208,map_side=180,header_height=46,
  -- Simulation ticks and maximum render FPS are independent.
  tick_hz=60,frame_hz=60,background_frame_hz=20,max_catchup=4,route_count=8,flow_budget_mib=16,terrain_budget_mib=16,fog_budget_mib=8,fog_memory_darkness=.64,

@@ -124,6 +124,26 @@ void parse_hud_art(lua_State *l,Parse &p,HudArt &art){
     }
     lua_pop(l,1);
 }
+void parse_cursor_art(lua_State *l,Parse &p,CursorArt &art){
+    lua_getfield(l,1,"cursor_art");require(l,lua_istable(l,-1),"cursor art");
+    const int t=lua_gettop(l);
+    art.hot_x=integer(l,t,"hot_x",0,255);art.hot_y=integer(l,t,"hot_y",0,255);
+    require(l,array(l,t,"paths",CURSOR_COUNT)==CURSOR_COUNT,"cursor paths");
+    for(uint32_t i=0;i<CURSOR_COUNT;++i){
+        lua_rawgeti(l,-1,int(i+1));string_at(l,-1,art.paths[i],sizeof(art.paths[i]));lua_pop(l,1);
+    }
+    lua_pop(l,1);
+    art.tool_count=array(l,t,"tools",max_array_size<HudIcon>());
+    auto *items=static_cast<HudIcon *>(assets::asset_allocate(p.arena,size_t(art.tool_count)*sizeof(HudIcon),alignof(HudIcon)));
+    require(l,!art.tool_count||items,"cursor tool budget");
+    for(uint32_t i=0;i<art.tool_count;++i){
+        lua_rawgeti(l,-1,int(i+1));require(l,lua_istable(l,-1),"cursor tool");
+        const int it=lua_gettop(l);string(l,it,"key",items[i].key,sizeof(items[i].key));
+        items[i].tile=integer(l,it,"tile",CURSOR_GATHER,CURSOR_ORE);lua_pop(l,1);
+        for(uint32_t j=0;j<i;++j)require(l,strcmp(items[i].key,items[j].key)!=0,"duplicate cursor tool");
+    }
+    art.tools=items;lua_pop(l,2);
+}
 int parse(lua_State *l) {
     auto &p = *static_cast<Parse *>(script::script_native_context(l));
     require(l, !p.assigned && lua_istable(l, 1), "one client_config table required");
@@ -132,6 +152,7 @@ int parse(lua_State *l) {
     string(l, 1, "scenario_title", c.scenario_title, sizeof(c.scenario_title));
     string(l, 1, "font", c.font, sizeof(c.font));
     parse_hud_art(l,p,c.hud_art);
+    parse_cursor_art(l,p,c.cursor_art);
     c.player_count = array(l, 1, "players", max_array_size<ClientPlayer>());
     require(l, c.player_count > 0, "at least one player required");
     auto *players = static_cast<ClientPlayer *>(assets::asset_allocate(
@@ -186,6 +207,7 @@ int parse(lua_State *l) {
 #define N(k, lo, hi) c.k = number(l, 1, #k, lo, hi)
     N(edge_pan_pixels,0,64);
     N(order_marker_seconds,.1f,10);
+    N(placement_snap_radius,0,20);
     N(camera_pitch, .45f, 1.5f);
     N(camera_fov, .35f, 1.5f);
     N(min_height, 1, 100);
@@ -513,6 +535,7 @@ int parse_visuals(lua_State *l) {
         string(l,t,"mesh",r.mesh,sizeof(r.mesh));string(l,t,"rig",r.rig,sizeof(r.rig));uint32_t m{};
         require(l,visual_find_material(c,r.mesh,&m),"missing rig mesh binding");
         r.idle_clip=integer(l,t,"idle_clip",1,INT_MAX)-1;r.move_clip=integer(l,t,"move_clip",1,INT_MAX)-1;
+        r.construct_clip=integer(l,t,"construct_clip",1,INT_MAX)-1;r.handle_clip=integer(l,t,"handle_clip",1,INT_MAX)-1;
         r.move_speed=number(l,t,"move_speed",.01f,100);r.transition_seconds=number(l,t,"transition_seconds",0,2);
         r.forward_yaw=number(l,t,"forward_yaw",-6.283186f,6.283186f);
         r.turn_speed=number(l,t,"turn_speed",.01f,100);
@@ -536,7 +559,9 @@ int parse_visuals(lua_State *l) {
                 lua_rawgeti(l,-1,int(j+1));require(l,lua_istable(l,-1),"attachment visual");
                 const int it=lua_gettop(l);auto &e=items[j];e={};
                 string(l,it,"resource",e.resource,sizeof(e.resource));string(l,it,"mesh",e.mesh,sizeof(e.mesh));
-                require(l,visual_find_material(c,e.mesh,&m),"missing attachment mesh binding");lua_pop(l,1);
+                require(l,visual_find_material(c,e.mesh,&m),"missing attachment mesh binding");
+                if(slot==0)e.work_clip=integer(l,it,"work_clip",1,INT_MAX)-1;
+                lua_pop(l,1);
             }
             lua_pop(l,1);
             if(count)qsort(items,count,sizeof(VisualEquipmentDef),[](const void *a,const void *b){return strcmp(static_cast<const VisualEquipmentDef *>(a)->resource,static_cast<const VisualEquipmentDef *>(b)->resource);});

@@ -16,14 +16,9 @@ return {
   {building="smelter",capacity_units=120,capacity_kg=650,access_x=0,access_z=6,interact_range=1.7,
    construction={duration_ns=15000000000,inputs={{resource="stone",quantity=16},{resource="timber",quantity=6},{resource="iron",quantity=4}}}}
  },
- deposits={
-  {id="basin_timber",resource="timber",required_tool="axe",quantity=240,work_ns=1800000000,x=-31,z=7,interact_range=1.7},
-  {id="basin_iron",resource="iron",required_tool="pickaxe",quantity=120,work_ns=2300000000,x=-17,z=13,interact_range=1.7},
-  {id="rise_timber",resource="timber",required_tool="axe",quantity=170,work_ns=1800000000,x=31,z=-7,interact_range=1.7},
-  {id="rise_iron",resource="iron",required_tool="pickaxe",quantity=90,work_ns=2300000000,x=17,z=-13,interact_range=1.7},
-  {id="basin_stone",resource="stone",required_tool="pickaxe",quantity=180,work_ns=2200000000,x=-13,z=17,interact_range=1.7},
-  {id="rise_stone",resource="stone",required_tool="pickaxe",quantity=150,work_ns=2200000000,x=27,z=-15,interact_range=1.7}
- },
+ -- Harvest sources are authored on the actual map objects, not duplicated
+ -- as standalone piles. Legacy non-object deposit list remains supported.
+ deposits={},
  recipes={
   {id="saw_planks",building="sawmill",duration_ns=4000000000,
    inputs={{resource="timber",quantity=2}},outputs={{resource="plank",quantity=4}}},

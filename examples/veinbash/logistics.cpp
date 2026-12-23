@@ -501,8 +501,21 @@ void tick_task(Logistics *l, ecs::EcsEntity actor, LogisticsTask &t, uint64_t dt
     const uint64_t amount = min(t.elapsed_ns / d.work_ns, min(left, room));
     if (!amount)
         return;
+    // The final physical extraction opens the object's original navigation
+    // footprint, not neighbouring owners' overlays. Release before committing
+    // stock; on the (normally impossible) transfer failure restore exactly
+    // that footprint. The ledger remains as an exhausted source for cargo
+    // already en route and other orders referring to this entity.
+    const MapObject *object=amount==left&&d.object_index!=UINT32_MAX?
+        &l->world->content->objects[d.object_index]:nullptr;
+    const bool blocking=object&&object->width>0;
+    if(blocking&&!map_block_footprint(l->world->map,object->x,object->z,object->width,object->depth,false)){
+        pause(t,LOGISTICS_INVALID);
+        return;
+    }
     const auto s = status(inventory_extract(l->stock, t.owner, actor, t.deposit, amount));
     if (s != LOGISTICS_OK) {
+        if(blocking)map_block_footprint(l->world->map,object->x,object->z,object->width,object->depth,true);
         pause(t, s);
         return;
     }
@@ -601,6 +614,15 @@ Logistics *logistics_create(World *w, Actors *actors, const EconomyDefinitions *
         float elevation{};
         if(!map_sample(w->map,def.x,def.z,&elevation)){logistics_destroy(l);return nullptr;}
         tr.translation = {def.x, elevation, def.z};
+        if(def.object_index!=UINT32_MAX){
+            if(def.object_index>=w->content->object_count||!w->content->objects){logistics_destroy(l);return nullptr;}
+            const auto &object=w->content->objects[def.object_index];
+            if(!object.resource||object.x!=def.x||object.z!=def.z){
+                logistics_destroy(l);return nullptr;
+            }
+            tr.scale={object.scale,object.scale,object.scale};
+            tr.rotation={0,sinf(object.yaw*.5f),0,cosf(object.yaw*.5f)};
+        }
         uint32_t cell{};
         if (!def.work_ns || !def.quantity || !isfinite(def.interact_range) || def.interact_range <= 0 ||
             !map_world_to_cell(w->map, def.x, def.z, &cell) ||
@@ -670,6 +692,13 @@ bool logistics_storage_placement_clear(const Logistics *l, uint32_t definition, 
     // check driven by stale authored coordinates.
     const float cell_size = map_cell_size(map);
     for (uint32_t i = 0; i < l->defs->deposit_count; ++i) {
+        const auto &d=l->defs->deposits[i];
+        // Harvestable object footprints are already checked by the actual
+        // map overlay. Passable vegetation must not become an invisible wall.
+        if(d.object_index!=UINT32_MAX)continue;
+        uint64_t remaining{};
+        if(!inventory_deposit_remaining(l->stock,l->deposits[i],&remaining))return false;
+        if(!remaining)continue;
         const auto *tr = get<scene::Transform>(l, l->deposits[i], l->world->scene.local);
         uint32_t cell{};
         float dx{}, dz{};

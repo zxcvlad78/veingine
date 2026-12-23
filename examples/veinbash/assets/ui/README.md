@@ -40,3 +40,26 @@ Rebuild: `python3 paint_chronicle.py` (Pillow + numpy). To re-render both portra
 |32|sawmill portrait|
 |33|smelter portrait|
 |34|center suggested site|
+|35|harvested fiber / bound bast bundle|
+
+## Cursor art
+
+Original transparent 48×48 forged gauntlet and fantasy order badges in
+`cursors/`; all use the same zero-based hotspot **(5, 4)** in top-down pixels.
+Render stars/action pointers with SDL color cursors; use RGBA8 bytes after the
+same 8-byte little-endian width/height header. The full cursor image is
+9224 bytes. `python3 paint_cursors.py` reproduces both the editable painted
+assets' PNG previews and native files with Pillow only (CPU, 4× supersampling).
+No proprietary game art is used. `preview.png` is a contact sheet, not a cursor.
+
+| File stem | Cursor meaning |
+|---|---|
+| `default` | extended metal gauntlet index pointer |
+| `move` | destination compass reticle |
+| `gather` | crossed gathering tools |
+| `gather_wood` | axe |
+| `gather_ore` | pickaxe |
+| `construct` | smith hammer |
+| `haul` | leather satchel |
+| `inspect` | magnifying lens / contextual inspection |
+| `invalid` | red blocked-order pointer and strike-through |

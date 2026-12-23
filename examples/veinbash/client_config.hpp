@@ -24,6 +24,8 @@ enum HudAction : uint8_t {
 };
 enum HudFrame : uint8_t { HUD_PANEL,HUD_HRAIL,HUD_VRAIL,HUD_TL,HUD_TR,HUD_BL,HUD_BR,HUD_SLOT,HUD_FRAME_COUNT };
 struct HudIcon { char key[128]; uint32_t tile; };
+enum CursorRole : uint8_t { CURSOR_DEFAULT,CURSOR_MOVE,CURSOR_GATHER,CURSOR_WOOD,CURSOR_ORE,CURSOR_CONSTRUCT,CURSOR_HAUL,CURSOR_INSPECT,CURSOR_INVALID,CURSOR_COUNT };
+struct CursorArt { char paths[CURSOR_COUNT][128]; uint32_t hot_x,hot_y; const HudIcon *tools; uint32_t tool_count; };
 struct HudArt {
     char atlas[256];
     uint32_t columns,rows,tile_size,padding,frame[HUD_FRAME_COUNT],actions[HUD_ACTION_COUNT],population,fallback;
@@ -35,7 +37,7 @@ struct ClientConfig {
     char title[128], scenario_title[128], font[128], input[8][32], production_input[PRODUCTION_CONTROL_COUNT][32];
     char group_input[max_control_groups][32];
     uint32_t group_count, group_double_click_ms;
-    float edge_pan_pixels, order_marker_seconds;
+    float edge_pan_pixels, order_marker_seconds, placement_snap_radius;
     float camera_height, camera_pitch, camera_fov, min_height, max_height, camera_speed, zoom_step,
         drag_threshold, pick_radius;
     uint32_t window_width, window_height, hud_height, map_side, header_height;
@@ -51,6 +53,7 @@ struct ClientConfig {
     float fog_memory_darkness;
     ClientPalette colors;
     HudArt hud_art;
+    CursorArt cursor_art;
     const ClientSpawn *spawns;
     const ClientPlayer *players;
     uint32_t spawn_count, player_count, local_player;
