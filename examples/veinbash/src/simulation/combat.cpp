@@ -89,13 +89,11 @@ bool valid_destination(void *opaque,float x,float z){
     float y{};
     return map_sample(d.map,x,z,&y)&&within_strike(d.map,{x,y,z},d.target,d.range);
 }
-bool valid_attack(const PrefabDefinition &d){
-    return prefab_attack_period_ns(d)&&prefab_attack_impact_ns(d)&&prefab_attack_impact_ns(d)<=prefab_attack_period_ns(d)&&isfinite(prefab_attack_damage(d))&&prefab_attack_damage(d)>0&&
-        isfinite(prefab_attack_reach(d))&&prefab_attack_reach(d)>0;
+bool valid_attack(const Attack *d){
+    return d&&d->period_ns&&d->impact_ns&&d->impact_ns<=d->period_ns&&isfinite(d->damage)&&d->damage>0&&isfinite(d->reach)&&d->reach>0;
 }
-double reach(const Combat *c,const Actor &a,const Actor &b){
-    const auto &d=*c->world->content->actors[a.definition];
-    return double(actor_collision_radius(*c->world->content,a))+prefab_attack_reach(d)+actor_collision_radius(*c->world->content,b);
+double reach(const Combat *c,ecs::EcsEntity a,ecs::EcsEntity b,const Attack &d){
+    return double(actor_collision_radius(*c->world,a))+d.reach+actor_collision_radius(*c->world,b);
 }
 bool stop_owned(Combat *c,ecs::EcsEntity e,CombatTask &t){
     const auto *m=get<MoveOrder>(c,e,c->world->movement);
@@ -148,14 +146,14 @@ CombatStatus movement_status(ActorStatus status){
 bool advance(Combat *c,ecs::EcsEntity e,CombatTask &t,uint64_t dt,CombatVisible visible,void *context){
     if(t.phase==COMBAT_COMPLETE||t.phase==COMBAT_PAUSED)return true;
     const auto *a=actor(c,e);
-    if(!a||(a->owner != t.owner)||!(a->hp>0))return end(c,e,t,COMBAT_PAUSED,COMBAT_OWNER);
-    const auto &definition=*c->world->content->actors[a->definition];
+    if(!a||(a->owner != t.owner)||!(world_health(*c->world,e)>0))return end(c,e,t,COMBAT_PAUSED,COMBAT_OWNER);
+    const auto *definition=world_attack(*c->world,e);
     const auto *p=position(c,e);
     const auto *b=actor(c,t.target);
     const auto *target=position(c,t.target);
     if(!valid_attack(definition)||!p||!b||!target||(a->owner == b->owner)||
        (visible&&!visible(context,t.owner,t.target)))return end(c,e,t,COMBAT_PAUSED,COMBAT_TARGET_LOST);
-    if(!(b->hp>0))return end(c,e,t,COMBAT_COMPLETE,COMBAT_OK);
+    if(!(world_health(*c->world,t.target)>0))return end(c,e,t,COMBAT_COMPLETE,COMBAT_OK);
     const auto *m=get<MoveOrder>(c,e,c->world->movement);
     if(!m)return false;
     // The old movement order cannot be resurrected after the dispatcher
@@ -164,7 +162,7 @@ bool advance(Combat *c,ecs::EcsEntity e,CombatTask &t,uint64_t dt,CombatVisible 
        (t.route.generation&&(m->route != t.route)&&
         !((m->state==MOVE_ARRIVED||m->state==MOVE_STALE)&&!m->route.generation)))
         return end(c,e,t,COMBAT_PAUSED,COMBAT_INTERRUPTED);
-    const auto range=reach(c,*a,*b);
+    const auto range=reach(c,e,t.target,*definition);
     if(!isfinite(range)||range>FLT_MAX)return end(c,e,t,COMBAT_PAUSED,COMBAT_INVALID);
     const auto target_position=target->translation;
     if(within_strike(c->world->map,p->translation,target_position,range)){
@@ -177,7 +175,7 @@ bool advance(Combat *c,ecs::EcsEntity e,CombatTask &t,uint64_t dt,CombatVisible 
             t.failed_count=0;
             return true;
         }
-        const uint64_t period=prefab_attack_period_ns(definition),impact=prefab_attack_impact_ns(definition);
+        const uint64_t period=definition->period_ns,impact=definition->impact_ns;
         uint64_t hits=dt/period;
         const uint64_t remainder=dt%period,needed=period-t.elapsed_ns;
         // A complete cycle always contains one impact. For a partial cycle,
@@ -192,7 +190,7 @@ bool advance(Combat *c,ecs::EcsEntity e,CombatTask &t,uint64_t dt,CombatVisible 
         // publication pass cannot retroactively suppress a simultaneous
         // strike by its victim.
         if(c->hit_count>=c->hit_capacity)return false;
-        c->hits[c->hit_count++]={t.target,e.index,double(hits)*prefab_attack_damage(definition)};
+        c->hits[c->hit_count++]={t.target,e.index,double(hits)*definition->damage};
         return true;
     }
     // A moving target may invalidate a slot. Keep an actually progressing
@@ -211,7 +209,7 @@ bool advance(Combat *c,ecs::EcsEntity e,CombatTask &t,uint64_t dt,CombatVisible 
             // cell approach distance. The combat access batch shares one
             // lazy spatial snapshot; distant travelling actors skip it.
             const double to_slot=hypot(double(gx)-p->translation.x,double(gz)-p->translation.z);
-            const bool near_slot=to_slot<=double(map_cell_size(map))+prefab_radius(definition);
+            const bool near_slot=to_slot<=double(map_cell_size(map))+actor_collision_radius(*c->world,e);
             if((m->state==MOVE_BLOCKED||near_slot)&&
                !actors_access_target_available(c->actors,e,target_position.x,target_position.z,float(range))){
                 remember_failed(t,map,target_position,t.reserved_slot);
@@ -288,12 +286,12 @@ bool apply_hits(Combat *c){
         // No structural mutation or other HP writer is permitted inside the
         // fixed combat interval, so this is the same live target all these
         // attacks were evaluated against. A target is written exactly once.
-        auto *victim=static_cast<Actor *>(ecs::ecs_get(c->world->ecs,target,c->world->actor));
+        auto *victim=static_cast<Health *>(ecs::ecs_get(c->world->ecs,target,c->world->health));
         if(!victim||!(victim->hp>0)||!isfinite(damage)||!(damage>0))return false;
         if(damage>=victim->hp){
             // Corpses keep their real inventory and footprint. Stop any
             // residual movement (including unrelated work) before HP0.
-            if(actors_stop(c->actors,victim->owner,&target,1)!=ACTORS_OK)return false;
+            if(actors_stop(c->actors,actor(c,target)->owner,&target,1)!=ACTORS_OK)return false;
             victim->hp=0;
         }else victim->hp=float(double(victim->hp)-damage);
         first=last;
@@ -315,9 +313,9 @@ bool finish_dead_tasks(Combat *c){
             const auto *target=actor(c,t.target),*self=actor(c,e);
             // A mutual kill completes both accepted attacks; death with a
             // still-living enemy instead terminates the attacker's own task.
-            if(target&&!(target->hp>0)){
+            if(target&&!(world_health(*c->world,t.target)>0)){
                 if(!end(c,e,t,COMBAT_COMPLETE,COMBAT_OK))return false;
-            }else if(!self||!(self->hp>0)){
+            }else if(!self||!(world_health(*c->world,e)>0)){
                 if(!end(c,e,t,COMBAT_PAUSED,COMBAT_OWNER))return false;
             }
         }
@@ -343,12 +341,12 @@ CombatStatus combat_assign(Combat *c,ecs::EcsEntity owner,ecs::EcsEntity e,ecs::
                            CombatVisible visible,void *context){
     if(!c||(e == enemy))return COMBAT_INVALID;
     const auto *a=actor(c,e),*b=actor(c,enemy);
-    if(!a||!(a->hp>0)||(owner != a->owner))return COMBAT_OWNER;
-    if(!b||!(b->hp>0)||(owner == b->owner)||!position(c,e)||!position(c,enemy)||
+    if(!a||!(world_health(*c->world,e)>0)||(owner != a->owner))return COMBAT_OWNER;
+    if(!b||!(world_health(*c->world,enemy)>0)||(owner == b->owner)||!position(c,e)||!position(c,enemy)||
        (visible&&!visible(context,owner,enemy)))return COMBAT_TARGET_LOST;
-    const auto &def=*c->world->content->actors[a->definition];
+    const auto *def=world_attack(*c->world,e);
     if(!valid_attack(def))return COMBAT_NO_ATTACK;
-    if(!isfinite(reach(c,*a,*b))||reach(c,*a,*b)>FLT_MAX)return COMBAT_INVALID;
+    if(!isfinite(reach(c,e,enemy,*def))||reach(c,e,enemy,*def)>FLT_MAX)return COMBAT_INVALID;
     CombatTask previous{};
     const bool had=combat_task(c,e,&previous);
     // Reserve/create the order before replacing movement; restore the old

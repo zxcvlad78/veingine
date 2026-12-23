@@ -110,7 +110,7 @@ ecs::EcsEntity pick(Client &c, float x, float y,double *hit_depth,bool hostile) 
     float nearest = c.config->pick_radius * c.config->pick_radius;
     visit_actors(c, [&](ecs::EcsEntity e, const Actor &a, const scene::Transform &t) {
         const bool friendly=(a.owner == c.players[c.config->local_player].entity);
-        if(friendly==hostile||a.hp<=0||(hostile&&!surveyed(c,t.translation.x,t.translation.z)))return;
+        if(friendly==hostile||world_health(c.world,e)<=0||(hostile&&!surveyed(c,t.translation.x,t.translation.z)))return;
         const auto *bounds = actor_bounds(c, a);
         const auto *global = static_cast<const scene::GlobalTransform *>(
             ecs::ecs_get_const(c.world.ecs, e, c.world.scene.global));

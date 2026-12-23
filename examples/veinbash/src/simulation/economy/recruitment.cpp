@@ -24,7 +24,7 @@ RecruitmentTask *task(const Recruitment *r,ecs::EcsEntity e){
 }
 const Building *owned(const Recruitment *r,ecs::EcsEntity owner,ecs::EcsEntity e){
     const auto *b=get<Building>(r,e,r->world->building);
-    return b&&b->hp>0&&(b->owner == owner)&&get<Player>(r,owner,r->world->player)&&
+    return b&&world_health(*r->world,e)>0&&(b->owner == owner)&&get<Player>(r,owner,r->world->player)&&
            b->definition<r->defs->building_count?b:nullptr;
 }
 bool materials(const Recruitment *r,ecs::EcsEntity e,const EconomyRecruitment &def){

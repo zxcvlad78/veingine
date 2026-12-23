@@ -21,16 +21,16 @@ template <typename T> const T *get(const Construction *c,ecs::EcsEntity e,ecs::E
 bool headquarters(const Construction *c,ecs::EcsEntity owner) {
     const auto *p=get<Player>(c,owner,c->world->player);
     const auto *b=p?get<Building>(c,p->headquarters,c->world->building):nullptr;
-    return b&&(b->owner == owner)&&b->finished&&b->hp>0;
+    return b&&(b->owner == owner)&&b->finished&&world_health(*c->world,p->headquarters)>0;
 }
 bool owns_actor(const Construction *c,ecs::EcsEntity owner,ecs::EcsEntity worker) {
     const auto *a=get<Actor>(c,worker,c->world->actor);
-    return a&&(a->owner == owner)&&a->hp>0&&a->definition<c->defs->actor_count&&
+    return a&&(a->owner == owner)&&world_health(*c->world,worker)>0&&a->definition<c->defs->actor_count&&
         get<Player>(c,owner,c->world->player);
 }
 const Building *owned_site(const Construction *c,ecs::EcsEntity owner,ecs::EcsEntity site) {
     const auto *b=get<Building>(c,site,c->world->building);
-    return b&&(b->owner == owner)&&b->hp>0&&!b->finished&&b->definition<c->defs->building_count&&
+    return b&&(b->owner == owner)&&world_health(*c->world,site)>0&&!b->finished&&b->definition<c->defs->building_count&&
         c->defs->buildings[b->definition].construction_ns?b:nullptr;
 }
 ConstructionTask *task(const Construction *c,ecs::EcsEntity site) {

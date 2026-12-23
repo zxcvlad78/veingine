@@ -13,7 +13,7 @@ bool smoke_combat(Client &c,uint64_t step_ns){
     const auto &def=*c.content->actors[a->definition];
     ecs::EcsEntity target{};double nearest=INFINITY;
     visit_actors(c,[&](ecs::EcsEntity e,const Actor &other,const scene::Transform &t){
-        if((other.owner == owner)||other.hp<=0)return;
+        if((other.owner == owner)||world_health(c.world,e)<=0)return;
         const double d=hypot(double(t.translation.x)-start->translation.x,double(t.translation.z)-start->translation.z);
         if(d<nearest){nearest=d;target=e;}
     });
@@ -24,7 +24,7 @@ bool smoke_combat(Client &c,uint64_t step_ns){
     uint32_t current{};if(!map_world_to_cell(c.world.map,start->translation.x,start->translation.z,&current))return false;
     auto *flow=flow_create(map_cell_count(c.world.map),size_t(c.config->flow_budget_mib)*1024*1024);
     if(!flow)return false;
-    const float radius=actor_collision_radius(*c.content,*a);
+    const float radius=actor_collision_radius(c.world,unit);
     if(!flow_build(flow,c.world.map,current,radius)){flow_destroy(flow);return false;}
     uint32_t chosen=UINT32_MAX;uint64_t cost=UINT64_MAX;float gx{},gz{};
     const float vision=prefab_sight(def)*.65f;
@@ -54,7 +54,7 @@ bool smoke_combat(Client &c,uint64_t step_ns){
        !project(c,actor_center(c,*visible_target,*target_position),&click))return false;
     target=pick(c,click.x,click.y,nullptr,true);
     const auto *victim=actor(c,target);if(!target.generation||!victim)return false;
-    const float before=victim->hp;
+    const float before=world_health(c.world,target);
     if(!smoke_click_action(c,HUD_ATTACK)||!view_input(c,click.x,click.y,false))return false;
     bool struck=false,captured=false;
     for(uint64_t i=0;i<90000000000ULL/step_ns;++i){
@@ -66,12 +66,12 @@ bool smoke_combat(Client &c,uint64_t step_ns){
             c.cx=(p->translation.x+q->translation.x)*.5f;c.cz=(p->translation.z+q->translation.z)*.5f;c.height=c.config->min_height;
             captured=draw(&c,nullptr)&&capture(c,c.diagnostics.combat_capture);if(!captured)return false;
         }
-        if(victim->hp<before){struck=victim->hp==fmaxf(0,before-prefab_attack_damage(def));break;}
+        if(world_health(c.world,target)<before){struck=world_health(c.world,target)==fmaxf(0,before-prefab_attack_damage(def));break;}
     }
     if(!struck||(c.diagnostics.combat_capture&&!captured)||!smoke_click_action(c,HUD_STOP))return false;
     CombatTask stopped{};
     if(combat_task(c.combat,unit,&stopped))return false;
-    printf("Veinbash input/combat: scout, actual Attack button + hostile click, %.1f->%.1f HP, Stop PASS\n",before,actor(c,target)->hp);
+    printf("Veinbash input/combat: scout, actual Attack button + hostile click, %.1f->%.1f HP, Stop PASS\n",before,world_health(c.world,target));
     return true;
 }
 

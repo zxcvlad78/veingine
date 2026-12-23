@@ -234,7 +234,7 @@ bool smoke_order_fifo(Client &c,uint64_t step_ns,const char *capture_path){
     if(!a||!t)return false;
     const auto origin=t->translation;
     const auto &def=*c.content->actors[a->definition];
-    const float radius=actor_collision_radius(*c.content,*a);
+    const float radius=actor_collision_radius(c.world,unit);
     const auto *map=c.world.map;uint32_t current{};
     const float cell_size=map_cell_size(map);
     if(!map_world_to_cell(map,origin.x,origin.z,&current))return false;
@@ -252,8 +252,8 @@ bool smoke_order_fifo(Client &c,uint64_t step_ns,const char *capture_path){
         const auto route=flow_next(flow,map,cell,&next,&rank);
         if(route!=FlowStatus::step)continue;
         bool occupied=false;
-        visit_actors(c,[&](ecs::EcsEntity e,const Actor &body,const scene::Transform &tr){
-            if((e != unit)&&hypotf(x-tr.translation.x,z-tr.translation.z)<radius+actor_collision_radius(*c.content,body)+cell_size)occupied=true;
+        visit_actors(c,[&](ecs::EcsEntity e,const Actor &,const scene::Transform &tr){
+            if((e != unit)&&hypotf(x-tr.translation.x,z-tr.translation.z)<radius+actor_collision_radius(c.world,e)+cell_size)occupied=true;
         });
         if(occupied)continue;
         for(unsigned j=0;j<3;++j)if(rank<points[j].rank){

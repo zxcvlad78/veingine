@@ -1,4 +1,6 @@
 #include "content/content.hpp"
+#include "simulation/world/world.hpp"
+#include "veingine/ecs/component.hpp"
 #include "asset_wait.hpp"
 #include "veingine/assets/mesh.hpp"
 #include "veingine/assets/server.hpp"
@@ -91,6 +93,21 @@ return {version=3,prefabs={
         const auto *value=static_cast<const Custom *>(prefab_component(moddable.prefabs[i],custom));
         check(value&&reinterpret_cast<uintptr_t>(value)%alignof(Custom)==0&&value->weight==3.25f&&
               prefab_component(moddable.prefabs[i],tag)&&prefab_component(moddable.prefabs[j],tag)&&!prefab_component(moddable.prefabs[j],custom),"over-aligned custom payload and zero-size tags");
+        namespace e=veingine::ecs;
+        World world{};check(world_create(&world,&moddable,{{8,32,32},1<<20}),"live prefab component registry");
+        e::EcsEntity owner{},hall{},marker{};
+        check(world_add_player(&world,0,&owner)==e::ECS_OK&&world_place_headquarters(&world,owner,0,0,&hall)==PLACEMENT_OK,"actual composed hall");
+        check(world_spawn_prefab(world,moddable.prefabs[j],{},1,&marker)==e::ECS_OK,"tag-only runtime entity without actor/building assumptions");
+        const auto *custom_binding=veingine::ecsdb::database_find(world.prefab_database,custom.key);
+        const auto *tag_binding=veingine::ecsdb::database_find(world.prefab_database,tag.key);
+        check(custom_binding&&tag_binding&&e::ecs_has(world.ecs,hall,world.footprint)&&e::ecs_has(world.ecs,hall,world.health)&&
+              !e::ecs_has(world.ecs,hall,world.motion)&&e::ecs_has(world.ecs,hall,tag_binding->component)&&
+              e::ecs_has(world.ecs,marker,tag_binding->component)&&!e::ecs_has(world.ecs,marker,world.health)&&
+              !e::ecs_has(world.ecs,marker,world.actor)&&!e::ecs_has(world.ecs,marker,world.building),"actual ECS capability membership");
+        auto *runtime=static_cast<Custom *>(e::ecs_get(world.ecs,hall,custom_binding->component));
+        check(runtime&&runtime->weight==3.25f,"native custom payload");runtime->weight=7.f;
+        check(value->weight==3.25f&&runtime->weight==7.f,"runtime custom component does not mutate prefab source");
+        world_destroy(&world);
         content_destroy(&moddable);
     }
     uint32_t unchanged = 99;

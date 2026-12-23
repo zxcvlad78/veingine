@@ -2,6 +2,8 @@
 
 #include "veingine/ecs/world.hpp"
 #include "veingine/scene/transform.hpp"
+#include "content/prefab.hpp"
+#include "veingine/ecsdb/database.hpp"
 
 namespace veingine::examples::veinbash {
 struct Content;
@@ -19,6 +21,9 @@ struct World {
     const Content *content{};
     scene::SceneComponents scene{};
     ecs::EcsComponent player{}, building{}, actor{}, movement{};
+    ecs::EcsComponent health{}, motion{}, vision{}, attack{}, footprint{};
+    ecsdb::Database *prefab_database{};
+    ecsdb::Draft *prefab_draft{};
     TerrainMap *map{};
     uint32_t max_entities{};
 };
@@ -29,12 +34,17 @@ struct Player {
 struct Actor {
     uint32_t definition;
     ecs::EcsEntity owner;
-    float hp;
     float body_scale{1}; // actual authored individual scale, shared by renderer and physics
     uint64_t appearance_seed{};
     uint64_t appearance_code{UINT64_MAX}; // automatic unless explicitly authored
 };
 float actor_collision_radius(const Content &,const Actor &);
+float actor_collision_radius(const World &,ecs::EcsEntity);
+float world_health(const World &,ecs::EcsEntity);
+const Motion *world_motion(const World &,ecs::EcsEntity);
+const Attack *world_attack(const World &,ecs::EcsEntity);
+// Spawn actual authored native payloads and native-only runtime metadata in one archetype.
+ecs::EcsStatus world_spawn_prefab(World &,const PrefabDefinition &,ecs::EcsTypes extras,uint32_t count,ecs::EcsEntity *out);
 float actor_max_collision_radius(const PrefabDefinition &);
 struct RouteHandle { uint32_t index, generation; };
 constexpr bool operator==(RouteHandle lhs, RouteHandle rhs) {
@@ -54,7 +64,6 @@ struct MoveOrder {
 struct Building {
     uint32_t definition;
     ecs::EcsEntity owner;
-    float hp;
     bool finished{true}; // HQ initially finished; other sites require construction
 };
 enum PlacementStatus {

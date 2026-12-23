@@ -61,7 +61,7 @@ static AudioPlayback *playback(AudioSystem *s, ecs::EcsEntity e) {
 }
 AudioSystem *audio_system_create(ecs::EcsWorld *w, audio::AudioMixer *m, AudioComponents ids, uint32_t max,
                                  const assets::AssetServer *server, assets::AssetTypeId clip_type) {
-    if (!w || !m || !server || !assets::asset_type_matches(server, clip_type, pcm_asset_loader(m).type_tag) ||
+    if (!w || !m || !server || !assets::asset_type_matches_context(server, clip_type, pcm_asset_loader(m).type_tag, m) ||
         !max || !valid_components(w, ids) || size_t(max) > (SIZE_MAX - sizeof(AudioSystem)) / sizeof(Binding))
         return nullptr;
     auto *s = static_cast<AudioSystem *>(calloc(1, sizeof(AudioSystem)));

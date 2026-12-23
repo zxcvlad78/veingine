@@ -61,7 +61,6 @@ int main() {
     auto other_voice = audio_play(other, foreign, {1, 0, true});
     check(voice.generation && other_voice.generation && !audio_stop(m, other_voice) && audio_stop(m, voice),
           "foreign voice rejected");
-    audio_destroy(other);
     check(audio_unload(m, clip), "unload owner test clip");
     auto *server = assets::asset_server_create({nullptr, 8, 3, 4, 1, 128, 4096, 65536, 256});
     assets::AssetTypeId clip_type{};
@@ -153,6 +152,15 @@ int main() {
     check(assets::asset_register(server, wrong_loader, &wrong_type) == assets::ASSET_OK &&
               !audio_system_create(w, m, ids, 4, server, wrong_type),
           "reject incompatible resident asset type");
+    // PCM and WAV share the same resident type token, but the handle is
+    // owned by the mixer used by the loader. A mismatched ECS system must
+    // fail at creation, not silently reject every later source.
+    check(assets::asset_type_matches(server, clip_type, pcm_asset_loader(other).type_tag) &&
+              !assets::asset_type_matches_context(server, clip_type, pcm_asset_loader(other).type_tag, other) &&
+              !audio_system_create(w, other, ids, 4, server, clip_type) &&
+              !audio_system_create(w, other, ids, 4, server, wave_type),
+          "reject same-schema PCM/WAV assets owned by another mixer");
+    audio_destroy(other);
     auto *s = audio_system_create(w, m, ids, 4, server, clip_type);
     check(s, "system");
     check(hierarchy_update(h, w, scene) == HIERARCHY_OK && audio_system_update(s, listener),

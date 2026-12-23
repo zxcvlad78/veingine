@@ -132,7 +132,7 @@ int main(int argc,char **argv) {
           !v::terrain_cell_walkable(def,water)&&v::terrain_cell_walkable(def,deck),"raw flooding and deck override");
     check(v::terrain_sample(def,-1,-1,&raw)&&raw==-2,"underlying raw ground retained");
     v::World w{};
-    check(v::world_create(&w,&c,{{32,16,16},1024*1024}),"authoritative world");
+    check(v::world_create(&w,&c,{{32,32,32},1024*1024}),"authoritative world");
     check(v::map_sample(w.map,-1,-1,&walk,normal)&&walk==1&&normal[0]==0&&normal[1]==1&&normal[2]==0&&
           v::map_sample(w.map,-1,-5,&walk)&&walk==-2,"actual elevated walk surface only on deck");
     check(cost(w.map,water)==0&&cost(w.map,deck)==1&&!v::map_set_cost(w.map,water,1),
@@ -194,16 +194,16 @@ int main(int argc,char **argv) {
     }
     v::Content sealed{};
     check(load(&sealed,"m.objects={{mesh='block.mesh',x=-5,z=0,yaw=0,scale=1,width=1,depth=1}}",error,sizeof(error))&&
-          !v::world_create(&w,&sealed,{{32,16,16},1024*1024}),"static blocker may not seal initial bridge approach");
+          !v::world_create(&w,&sealed,{{32,32,32},1024*1024}),"static blocker may not seal initial bridge approach");
     v::content_destroy(&sealed);
-    check(load(&sealed,"m.bridges=nil",error,sizeof(error))&&v::world_create(&w,&sealed,{{32,16,16},1024*1024}),
+    check(load(&sealed,"m.bridges=nil",error,sizeof(error))&&v::world_create(&w,&sealed,{{32,32,32},1024*1024}),
           "same map without bridge");
     flow=v::flow_create(48,1024*1024);
     check(flow&&v::flow_build(flow,w.map,right,.35f)&&
           v::flow_next(flow,w.map,left,&next)==v::FlowStatus::unreachable,"without deck no route across water");
     v::flow_destroy(flow);v::world_destroy(&w);v::content_destroy(&sealed);
     check(load(&sealed,"m.water_level=nil; for x=2,5 do costs[x+8+1]=0; costs[x+32+1]=0 end",error,sizeof(error))&&
-          v::world_create(&w,&sealed,{{32,16,16},1024*1024}),"dry elevated deck with blocked sides",error);
+          v::world_create(&w,&sealed,{{32,32,32},1024*1024}),"dry elevated deck with blocked sides",error);
     check(!v::map_set_cost(w.map,3+8,1),"cannot reopen a discontinuous formerly blocked side");
     v::world_destroy(&w);v::content_destroy(&sealed);
     const float flat_heights[]{0,0,0,0};const uint16_t flat_cost[]{1};

@@ -20,10 +20,10 @@ constexpr uint8_t proposal_valid = 1, proposal_reached_waypoint = 2;
 double length(double x, double z) { return sqrt(x * x + z * z); }
 bool owns(const World &w, ecs::EcsEntity owner, ecs::EcsEntity entity, float *radius,bool allow_dead=false) {
     const auto *actor = static_cast<const Actor *>(ecs::ecs_get_const(w.ecs, entity, w.actor));
-    if (!actor || (!allow_dead&&!(actor->hp>0)) || (actor->owner != owner) || actor->definition >= w.content->actor_count ||
+    if (!actor || (!allow_dead&&!(world_health(w,entity)>0)) || (actor->owner != owner) || actor->definition >= w.content->actor_count ||
         !ecs::ecs_has(w.ecs, entity, w.movement)) return false;
     if (radius){
-        *radius=actor_collision_radius(*w.content,*actor);
+        *radius=actor_collision_radius(w,entity);
         if(!isfinite(*radius))return false;
     }
     return true;
@@ -386,7 +386,7 @@ void plan_moves(void *opaque, size_t begin, size_t end) {
         if (!row.order->route.generation) continue;
         // An ownership change invalidates the previously authorized route
         // before any motion, even if the command dispatcher has not run yet.
-        if(!(row.actor->hp>0)||(row.actor->owner != row.order->authorized_owner)||
+        if(!(row.hp>0)||(row.actor->owner != row.order->authorized_owner)||
            !ecs::ecs_has(a->world->ecs,row.order->authorized_owner,a->world->player)){
             a->states[i]=MOVE_STALE;continue;
         }
@@ -425,7 +425,7 @@ void plan_moves(void *opaque, size_t begin, size_t end) {
             row.order->waypoint=waypoint;
         }
         if(!map_cell_center(a->world->map,waypoint,&x,&z)){a->states[i]=MOVE_STALE;continue;}
-        const double budget=double(prefab_speed(*a->world->content->actors[row.actor->definition]))*ctx.dt;
+        const double budget=double(row.speed)*ctx.dt;
         if(budget<=0){a->states[i]=MOVE_BLOCKED;continue;}
         auto &proposal=a->proposed[i];
         auto advance=[&](){
@@ -1022,7 +1022,8 @@ bool actors_route_stalled(const Actors *a,ecs::EcsEntity actor,uint64_t dt,uint6
     RouteProgress p{};
     bool improved=false;
     if(actors_route_progress(a,actor,&p)){
-        const auto speed=prefab_speed(*a->world->content->actors[body->definition]);
+        const auto *motion=world_motion(*a->world,actor);if(!motion)return true;
+        const auto speed=motion->speed;
         const double threshold=fmax(DBL_EPSILON,fmin(double(map_cell_size(a->world->map))*.25,
             double(speed)*double(retry)*1e-9*.25));
         if(p.rank<t.best_rank){

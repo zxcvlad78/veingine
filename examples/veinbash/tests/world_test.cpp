@@ -30,7 +30,7 @@ static void static_layout() {
     char error[256]{};
     check(v::content_load(&c, source, sizeof(source)-1, limits, error, sizeof(error)), "layout fixture");
     v::World w{};
-    const v::WorldConfig cfg{{8,16,16}, 1<<20};
+    const v::WorldConfig cfg{{8,32,32}, 1<<20};
     check(v::world_create(&w, &c, cfg), "layout world");
     uint16_t cost{}, base{};
     uint32_t tree{}, passable{}, path{}, blocked{}, offpath{};
@@ -120,7 +120,7 @@ int main(int argc, char **argv) {
     const auto *p = static_cast<const v::Player *>(e::ecs_get_const(world.ecs, b, world.player));
     const auto *building = static_cast<const v::Building *>(e::ecs_get_const(world.ecs, second, world.building));
     check(p && building && (p->headquarters == second) && (building->owner == b) &&
-          building->definition == definition && building->hp == prefab_hp(def), "authoritative instance state");
+          building->definition == definition && v::world_health(world,second)==prefab_hp(def), "authoritative instance state");
     auto *hierarchy = s::hierarchy_create(4);
     check(hierarchy && s::hierarchy_update(hierarchy, world.ecs, world.scene) == s::HIERARCHY_OK,
           "real spatial scene hierarchy");

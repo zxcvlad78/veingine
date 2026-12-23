@@ -9,7 +9,7 @@ struct ActorRow {
     scene::Transform *transform;
     const Actor *actor;
     MoveOrder *order;
-    float radius;
+    float radius,speed,hp;
 };
 struct RouteSlot {
     FlowField *field;

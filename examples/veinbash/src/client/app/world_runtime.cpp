@@ -153,7 +153,7 @@ bool create_world(Client &c) {
     status(c, "Create authoritative ECS world and terrain overlay");
     if (capacity > UINT32_MAX ||
         !world_create(&c.world, c.content,
-                      {{uint32_t(capacity), 32, 48}, size_t(c.config->terrain_budget_mib) * 1024 * 1024}))
+                      {{uint32_t(capacity), 64, 96}, size_t(c.config->terrain_budget_mib) * 1024 * 1024}))
         return false;
     if(!environment_create(&c.environment,c.world.ecs,c.environment_config))return false;
     status(c, "Register renderer components and hierarchy");

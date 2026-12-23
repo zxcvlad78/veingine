@@ -51,7 +51,7 @@ static void scenario(v::Content *content, uint32_t cols, uint32_t rows, float si
 }
 static void logic() {
     v::Content content{}; scenario(&content, 16, 12, 1, true);
-    v::World w{}; check(v::world_create(&w, &content, {{32,16,16}, 1024*1024}), "world create");
+    v::World w{}; check(v::world_create(&w, &content, {{32,32,32}, 1024*1024}), "world create");
     auto *actors = v::actors_create(&w, {16, 4, 1024*1024, 64}); check(actors, "runtime create");
     e::EcsEntity player{}, enemy{}, unit{}, other{};
     check(v::world_add_player(&w, 0, &player) == e::ECS_OK && v::world_add_player(&w, 0, &enemy) == e::ECS_OK,
@@ -120,7 +120,7 @@ static void logic() {
 }
 static void stationary_detour() {
     v::Content content{};scenario(&content,16,12,1,false);
-    v::World w{};check(v::world_create(&w,&content,{{16,16,16},1024*1024}),"stationary detour world");
+    v::World w{};check(v::world_create(&w,&content,{{16,32,32},1024*1024}),"stationary detour world");
     auto *actors=v::actors_create(&w,{8,4,1024*1024,64});
     e::EcsEntity owner{},pair[2]{};
     check(actors&&v::world_add_player(&w,0,&owner)==e::ECS_OK,"stationary detour player");
@@ -181,7 +181,7 @@ static void physical_detour_radius() {
 }
 static void retained_detour_repair() {
     v::Content content{};scenario(&content,16,12,1,false);
-    v::World w{};check(v::world_create(&w,&content,{{16,16,16},1024*1024}),"retained repair world");
+    v::World w{};check(v::world_create(&w,&content,{{16,32,32},1024*1024}),"retained repair world");
     auto *actors=v::actors_create(&w,{8,4,1024*1024,64});
     e::EcsEntity owner{},entities[3]{};
     check(actors&&v::world_add_player(&w,0,&owner)==e::ECS_OK,"retained repair player");
@@ -224,7 +224,7 @@ static void retained_detour_repair() {
 }
 static void blocked_player_click(){
     v::Content content{};scenario(&content,16,12,1,true);
-    v::World w{};check(v::world_create(&w,&content,{{16,16,16},1024*1024}),"blocked click world");
+    v::World w{};check(v::world_create(&w,&content,{{16,32,32},1024*1024}),"blocked click world");
     auto *actors=v::actors_create(&w,{8,1,1024*1024,64});e::EcsEntity owner{},ids[2]{};
     check(actors&&v::world_add_player(&w,0,&owner)==e::ECS_OK,"blocked click runtime");
     const v::ActorSpawn initial[]{{owner,0,-5.5f,-3.5f},{owner,0,-5.5f,-2.5f}};
@@ -258,7 +258,7 @@ static void formation_through_gap(){
     // left all but one stuck; distinct destinations must all be reached.
     constexpr uint32_t members=6;
     v::Content content{};scenario(&content,16,12,1,true);
-    v::World w{};check(v::world_create(&w,&content,{{24,16,16},1024*1024}),"formation world");
+    v::World w{};check(v::world_create(&w,&content,{{24,32,32},1024*1024}),"formation world");
     auto *actors=v::actors_create(&w,{12,1,1024*1024,64});
     e::EcsEntity owner{},enemy{},ids[members]{},foreign{},blocker{};
     check(actors&&v::world_add_player(&w,0,&owner)==e::ECS_OK&&v::world_add_player(&w,0,&enemy)==e::ECS_OK,
@@ -337,7 +337,7 @@ static void scale(uint32_t count,bool formation=false) {
     check(spawn, "scale spawns");
     for (unsigned side=0; side<2; ++side) {
         auto &w = worlds[side];
-        check(v::world_create(&w,&content,{{count+1,16,16},16*1024*1024}), "scale world");
+        check(v::world_create(&w,&content,{{count+1,32,32},16*1024*1024}), "scale world");
         runtime[side]=v::actors_create(&w,{count,1,16*1024*1024,64}); check(runtime[side],"scale runtime");
         entities[side]=static_cast<e::EcsEntity *>(malloc(size_t(count)*sizeof(e::EcsEntity)));
         e::EcsEntity player{}; check(entities[side] && v::world_add_player(&w,0,&player)==e::ECS_OK,"scale players");
@@ -427,7 +427,7 @@ static void elevated() {
     char error[512]{};
     v::Content content{};
     check(v::content_load(&content,source,sizeof(source)-1,limits,error,sizeof(error)),"elevated content");
-    v::World w{};check(v::world_create(&w,&content,{{16,16,16},1<<20}),"elevated world");
+    v::World w{};check(v::world_create(&w,&content,{{16,32,32},1<<20}),"elevated world");
     auto *actors=v::actors_create(&w,{4,4,1<<20,64});check(actors,"elevated actors");
     e::EcsEntity owner{},other{},hall{},unit{};
     check(v::world_add_player(&w,0,&owner)==e::ECS_OK &&
@@ -450,7 +450,7 @@ static void elevated() {
 }
 static void equal_cost_corner(){
     v::Content content{};scenario(&content,12,12,1,false);
-    v::World w{};check(v::world_create(&w,&content,{{8,16,16},1<<20}),"corner world");
+    v::World w{};check(v::world_create(&w,&content,{{8,32,32},1<<20}),"corner world");
     auto *actors=v::actors_create(&w,{4,4,1<<20,64});
     e::EcsEntity owner{},unit{};
     const v::ActorSpawn spawn{owner,0,-.5f,-.5f};
@@ -474,7 +474,7 @@ static void equal_cost_corner(){
 // slopes, exact physical arrivals and bounded integrated travel distance.
 static void straight_targets(){
     v::Content content{};scenario(&content,40,40,1,false);
-    v::World w{};check(v::world_create(&w,&content,{{16,16,16},1<<20}),"straight world");
+    v::World w{};check(v::world_create(&w,&content,{{16,32,32},1<<20}),"straight world");
     auto *actors=v::actors_create(&w,{4,4,1<<20,64,4,8});
     e::EcsEntity owner{},unit{};
     check(actors&&v::world_add_player(&w,0,&owner)==e::ECS_OK,"straight owner");
@@ -505,7 +505,7 @@ static void straight_targets(){
 // the common anchor and circling back around the object.
 static void access_near_side(){
     v::Content content{};scenario(&content,24,24,1,false);
-    v::World w{};check(v::world_create(&w,&content,{{16,16,16},1<<20}),"access world");
+    v::World w{};check(v::world_create(&w,&content,{{16,32,32},1<<20}),"access world");
     check(v::map_block_footprint(w.map,.5f,.5f,2,2,true),"solid interaction target");
     auto *actors=v::actors_create(&w,{8,1,1<<20,64,4,8});
     e::EcsEntity owner{},ids[4]{};
@@ -540,7 +540,7 @@ static void access_near_side(){
 }
 static void actual_body_scale(){
     v::Content content{};scenario(&content,16,12,1,false,true);
-    v::World w{};check(v::world_create(&w,&content,{{16,16,16},1<<20}),"scaled body world");
+    v::World w{};check(v::world_create(&w,&content,{{16,32,32},1<<20}),"scaled body world");
     auto *actors=v::actors_create(&w,{8,4,1<<20,64});
     e::EcsEntity owner{},large{},small{};
     check(actors&&v::world_add_player(&w,0,&owner)==e::ECS_OK,"scaled owner");

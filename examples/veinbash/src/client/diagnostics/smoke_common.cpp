@@ -16,7 +16,7 @@ bool smoke_audio_contact_timing(Client &c,const ClientAudioStats &before){
     uint64_t extracts{},pickups{},drops{},steps{},contacts{};
     bool valid=true;const auto tick=logistics_tick_id(c.logistics);
     visit_actors(c,[&](ecs::EcsEntity e,const Actor &actor,const scene::Transform &pos){
-        if(!valid||actor.hp<=0||!surveyed(c,pos.translation.x,pos.translation.z))return;
+        if(!valid||world_health(c.world,e)<=0||!surveyed(c,pos.translation.x,pos.translation.z))return;
         uint32_t feet{};if(actor_visual_footfalls(c.world,c.actor_visual_ids,e,&feet))steps+=feet;
         LogisticsTask task{};
         if(!logistics_task(c.logistics,e,&task)||task.commit.tick!=tick||!task.commit.amount)return;
@@ -86,7 +86,7 @@ bool smoke_park(Client &c,ecs::EcsEntity owner,ecs::EcsEntity worker,float avoid
     const auto *a=actor(c,worker);const auto *position=local(c,worker);
     if(!a||!position)return false;
     const auto original=position->translation;
-    const float radius=actor_collision_radius(*c.content,*a),cell=map_cell_size(c.world.map);
+    const float radius=actor_collision_radius(c.world,worker),cell=map_cell_size(c.world.map);
     constexpr int ring=5;struct Candidate{float x,z,distance;uint16_t cost;uint32_t key;};
     Candidate options[(ring*2+1)*(ring*2+1)]{};uint32_t count=0;
     for(int dz=-ring;dz<=ring;++dz)for(int dx=-ring;dx<=ring;++dx){
@@ -96,8 +96,8 @@ bool smoke_park(Client &c,ecs::EcsEntity owner,ecs::EcsEntity worker,float avoid
            hypotf(x-avoid_x,z-avoid_z)<clearance+radius||
            !map_footprint_clear(c.world.map,x,z,2*radius,2*radius))continue;
         bool occupied=false;
-        visit_actors(c,[&](ecs::EcsEntity e,const Actor &other,const scene::Transform &t){
-            if((e != worker)&&hypotf(x-t.translation.x,z-t.translation.z)<radius+actor_collision_radius(*c.content,other)+cell*.5f)occupied=true;
+        visit_actors(c,[&](ecs::EcsEntity e,const Actor &,const scene::Transform &t){
+            if((e != worker)&&hypotf(x-t.translation.x,z-t.translation.z)<radius+actor_collision_radius(c.world,e)+cell*.5f)occupied=true;
         });
         visit_buildings(c,[&](ecs::EcsEntity e,const Building &other,const scene::Transform &){
             LogisticsAccess p{};
@@ -143,7 +143,7 @@ bool smoke_clear_traffic(Client &c,ecs::EcsEntity owner,ecs::EcsEntity worker,ui
     const auto at=p->translation;const float cell=map_cell_size(c.world.map);
     ecs::EcsEntity blocker{};float nearest=3*cell;
     visit_actors(c,[&](ecs::EcsEntity e,const Actor &a,const scene::Transform &t){
-        if((e == worker)||(a.owner != owner)||a.hp<=0)return;
+        if((e == worker)||(a.owner != owner)||world_health(c.world,e)<=0)return;
         const auto *m=static_cast<const MoveOrder *>(ecs::ecs_get_const(c.world.ecs,e,c.world.movement));
         LogisticsTask task{};
         if(!m||m->route.generation||(logistics_task(c.logistics,e,&task)&&task.phase!=LOGISTICS_COMPLETE))return;

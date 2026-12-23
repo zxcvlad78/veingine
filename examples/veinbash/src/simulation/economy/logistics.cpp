@@ -29,14 +29,14 @@ bool live_owner(const Logistics *l, ecs::EcsEntity owner) {
 }
 const Actor *actor_owned(const Logistics *l, ecs::EcsEntity actor, ecs::EcsEntity owner) {
     const auto *a = get<Actor>(l, actor, l->world->actor);
-    return a && a->hp > 0 && (a->owner == owner) && live_owner(l, owner) &&
+    return a && world_health(*l->world,actor)>0 && (a->owner == owner) && live_owner(l, owner) &&
                    a->definition < l->defs->actor_count
                ? a
                : nullptr;
 }
 const Building *building_owned(const Logistics *l, ecs::EcsEntity b, ecs::EcsEntity owner) {
     const auto *v = get<Building>(l, b, l->world->building);
-    return v && v->hp > 0 && (v->owner == owner) && live_owner(l, owner) &&
+    return v && world_health(*l->world,b)>0 && (v->owner == owner) && live_owner(l, owner) &&
                    v->definition < l->defs->building_count
                ? v
                : nullptr;

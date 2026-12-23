@@ -143,11 +143,11 @@ void world_overlay(Client &c){
             tile(c, {pt.x - 20, pt.y, 40, 5}, panel, accent);
             ui::ui_fill(
                 c.hud,
-                {pt.x - 19, pt.y + 1, 38 * clamp(a->hp / prefab_hp(*c.content->actors[a->definition]), 0, 1), 3},
+                {pt.x - 19, pt.y + 1, 38 * clamp(world_health(c.world,c.selection.entries[i]) / prefab_hp(*c.content->actors[a->definition]), 0, 1), 3},
                 friendly);
         }
         // Warcraft-style continuous green ring at foot level.
-        const float radius=actor_collision_radius(*c.content,*a)+c.config->selection_ring_padding;
+        const float radius=actor_collision_radius(c.world,c.selection.entries[i])+c.config->selection_ring_padding;
         selection_ring(c,t->translation.x,t->translation.z,radius,color(p.ui_valid),ring_samples);
     }
     if(c.selected_deposit<c.economy.deposit_count){

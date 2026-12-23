@@ -38,7 +38,7 @@ static void fixture(Fixture &f,float x,float z,float tx,float tz,bool early=fals
           prefab_attack_damage(*f.content.actors[lancer])==7&&prefab_attack_reach(*f.content.actors[lancer])==2.8f&&
           prefab_attack_period_ns(*f.content.actors[lancer])==200000000&&prefab_attack_impact_ns(*f.content.actors[lancer])==(early?120000000ULL:200000000ULL)&&prefab_attack_period_ns(*f.content.actors[worker])==0,
           "attack fields resolved and optional no-attack definition");
-    check(v::world_create(&f.world,&f.content,{{32,16,16},1<<20}),"world");
+    check(v::world_create(&f.world,&f.content,{{32,32,32},1<<20}),"world");
     f.actors=v::actors_create(&f.world,{wide?16u:8u,8,1<<20,64,wide?4.f:0.f,wide?8.f:0.f});
     f.combat=v::combat_create(&f.world,f.actors,600000000);
     check(f.actors&&f.combat&&v::world_add_player(&f.world,0,&f.owner)==e::ECS_OK&&
@@ -54,7 +54,7 @@ static void shutdown(Fixture &f){
     v::world_destroy(&f.world);v::content_destroy(&f.content);
 }
 static float hp(const Fixture &f,e::EcsEntity entity){
-    const auto *a=static_cast<const v::Actor *>(e::ecs_get_const(f.world.ecs,entity,f.world.actor));
+    const auto *a=static_cast<const v::Health *>(e::ecs_get_const(f.world.ecs,entity,f.world.health));
     check(a,"actor HP");return a->hp;
 }
 static s::Vec3 pos(const Fixture &f,e::EcsEntity entity){
@@ -299,7 +299,19 @@ static void deleted_owner(){
           !move(f,f.unit).route.generation&&hp(f,f.target)==14,"defunct owner loses movement and combat authority");
     shutdown(f);
 }
-int main(){deleted_owner();impact_phase();
+static void runtime_attack_capability(){
+    Fixture f{};fixture(f,-.5f,-.5f,.5f,-.5f);
+    check(e::ecs_remove(f.world.ecs,f.unit,f.world.attack)==e::ECS_OK&&
+          v::combat_assign(f.combat,f.owner,f.unit,f.target)==v::COMBAT_NO_ATTACK,
+          "removing actual Attack disables authored attack capability");
+    const v::Attack changed{3,2.8f,200000000,100000000};
+    check(e::ecs_add(f.world.ecs,f.unit,f.world.attack,&changed)==e::ECS_OK&&
+          v::combat_assign(f.combat,f.owner,f.unit,f.target)==v::COMBAT_OK&&
+          v::combat_tick(f.combat,100000000)&&v::combat_tick(f.combat,100000000)&&hp(f,f.target)==11,
+          "runtime Attack payload directly controls hit damage and timing");
+    shutdown(f);
+}
+int main(){runtime_attack_capability();deleted_owner();impact_phase();
     malformed();timed_and_lifecycle();pursuit_and_interruption();wall_and_hidden_target();blocked_destination_recovery();sustained_detour_pursuit();
     simultaneous_lethal(false);simultaneous_lethal(true);
     aggregated_lethal(false);aggregated_lethal(true);

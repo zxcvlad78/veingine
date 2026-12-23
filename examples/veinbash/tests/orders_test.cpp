@@ -132,7 +132,7 @@ static void stale_target(){
     bool rejected=false;
     for(unsigned i=0;i<250;++i){tick(f);const auto q=view(f,f.units[0]);rejected|=q.last==v::ORDER_REJECTED;
         if(!q.active&&!q.pending)break;}
-    const auto *victim=static_cast<const v::Actor *>(e::ecs_get_const(f.w.ecs,f.target,f.w.actor));
+    const auto *victim=static_cast<const v::Health *>(e::ecs_get_const(f.w.ecs,f.target,f.w.health));
     check(rejected&&view(f,f.units[0]).last==v::ORDER_COMPLETED&&pos(f,f.units[0]).x>2&&victim&&victim->hp==14,
           "stale target skipped; reused entity untouched and next move starts");
     shutdown(f);
@@ -176,7 +176,7 @@ static void transfer_during_pursuit(){
     const auto previous=pos(f,f.units[0]);
     auto *a=static_cast<v::Actor *>(e::ecs_get(f.w.ecs,f.units[0],f.w.actor));check(a,"actor");a->owner=f.enemy;
     tick(f);const auto after=pos(f,f.units[0]);
-    const auto *victim=static_cast<const v::Actor *>(e::ecs_get_const(f.w.ecs,f.target,f.w.actor));
+    const auto *victim=static_cast<const v::Health *>(e::ecs_get_const(f.w.ecs,f.target,f.w.health));
     check(previous.x==after.x&&previous.z==after.z&&move(f,f.units[0]).state==v::MOVE_IDLE&&
           !v::combat_task(f.combat,f.units[0],&attack)&&!view(f,f.units[0]).active&&!view(f,f.units[0]).pending&&
           victim&&victim->hp==14,"ownership change clears matching pursuit/task without old attack or move");

@@ -62,15 +62,20 @@ static void emitter(Fog *f,const World &w,ecs::EcsEntity owner,scene::Vec3 p,dou
     const float r=float(fmin(sight/map_cell_size(w.map),hypot(double(f->cols),double(f->rows))));
     auto &v=f->current[size_t(i-1)*f->cells+cell];v=fmaxf(v,r);
 }
-template<typename T,typename F> static bool collect(Fog *f,const World &w,ecs::EcsComponent id,F sight,float sight_scale){
-    const ecs::EcsComponent ids[]{w.scene.local,id};ecs::EcsQuery q{};ecs::EcsBatch b{};
-    if(ecs::ecs_query_begin(w.ecs,{ids,2},{},&q)!=ecs::ECS_OK)return false;
+template<typename T> static bool collect(Fog *f,const World &w,ecs::EcsComponent id,float sight_scale){
+    const ecs::EcsComponent ids[]{w.scene.local,id,w.health,w.vision};ecs::EcsQuery q{};ecs::EcsBatch b{};
+    if(ecs::ecs_query_begin(w.ecs,{ids,4},{},&q)!=ecs::ECS_OK)return false;
     ecs::EcsStatus result;
     while((result=ecs::ecs_query_next(&q,&b))==ecs::ECS_OK){
-        size_t a{},t{};const auto *v=static_cast<const T *>(ecs::ecs_batch_column(&b,id,&a));
+        size_t a{},t{},h{},s{};const auto *v=static_cast<const T *>(ecs::ecs_batch_column(&b,id,&a));
         const auto *p=static_cast<const scene::Transform *>(ecs::ecs_batch_column(&b,w.scene.local,&t));
-        if(!v||!p||a!=sizeof(T)||t!=sizeof(scene::Transform))return false;
-        for(uint32_t i=0;i<b.count;++i)if(v[i].hp>0)emitter(f,w,v[i].owner,p[i].translation,double(sight(v[i]))*sight_scale);
+        const auto *hp=static_cast<const Health *>(ecs::ecs_batch_column(&b,w.health,&h));
+        const auto *sight=static_cast<const Vision *>(ecs::ecs_batch_column(&b,w.vision,&s));
+        if(!v||!p||!hp||!sight||a!=sizeof(T)||t!=sizeof(scene::Transform)||h!=sizeof(Health)||s!=sizeof(Vision))return false;
+        for(uint32_t i=0;i<b.count;++i){
+            if constexpr (__is_same(T,Building)){if(!v[i].finished)continue;}
+            if(hp[i].hp>0)emitter(f,w,v[i].owner,p[i].translation,double(sight[i].sight)*sight_scale);
+        }
     }
     return result==ecs::ECS_END;
 }
@@ -110,8 +115,7 @@ bool fog_update(Fog *f,const World &w,float sight_scale){
         const auto owner=f->owners[i];
         f->owner_index[owner.index]=ecs::ecs_alive(w.ecs,owner)&&ecs::ecs_get_const(w.ecs,owner,w.player)?i+1:0;
     }
-    if(!collect<Actor>(f,w,w.actor,[&](const Actor &a){return a.definition<w.content->actor_count?prefab_sight(*w.content->actors[a.definition]):0.f;},sight_scale)||
-       !collect<Building>(f,w,w.building,[&](const Building &b){return b.finished&&b.definition<w.content->building_count?prefab_sight(*w.content->buildings[b.definition]):0.f;},sight_scale))return false;
+    if(!collect<Actor>(f,w,w.actor,sight_scale)||!collect<Building>(f,w,w.building,sight_scale))return false;
     for(uint32_t p=0;p<f->players;++p){
         const auto *src=f->current+size_t(p)*f->cells;auto *old=f->previous+size_t(p)*f->cells;
         if(!memcmp(src,old,size_t(f->cells)*sizeof(float)))continue;

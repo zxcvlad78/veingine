@@ -372,7 +372,7 @@ bool actor_visual_update(World &w,const renderer3d::RenderComponents &ids,const 
             if(combat){
                 CombatTask order{};
                 if(combat_task(combat,batch.entities[i],&order)&&order.phase==COMBAT_STRIKING){
-                    const auto period=prefab_attack_period_ns(*w.content->actors[actors[i].definition]);
+                    const auto *weapon=world_attack(w,batch.entities[i]);const auto period=weapon?weapon->period_ns:0;
                     if(!period||skin.attack_clip==UINT32_MAX)return false;
                     action=skin.attack_clip;target_entity=order.target;attacking=true;
                     attack_time=double(order.elapsed_ns)/period*skin.attack_clip_seconds;
@@ -399,7 +399,7 @@ bool actor_visual_update(World &w,const renderer3d::RenderComponents &ids,const 
             const bool sync_work=work_sync&&!moved&&!sync_attack;
             if(sync_attack)p.time=attack_time;
             else if(sync_work)p.time=work_time;
-            if(moved&&actors[i].hp>0)m.footfalls=walk_contact_crossings(p.time,dt*p.rate,skin.move_clip_seconds,
+            if(moved&&world_health(w,batch.entities[i])>0)m.footfalls=walk_contact_crossings(p.time,dt*p.rate,skin.move_clip_seconds,
                 skin.footfall_phases,skin.footfall_count);
             // The committed contact pose must not be hidden behind a blend
             // from idle, even when the action immediately releases its task.

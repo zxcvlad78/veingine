@@ -47,12 +47,12 @@ Queue *queue(const Orders *o,ecs::EcsEntity e){
 }
 const Actor *owned(const Orders *o,ecs::EcsEntity owner,ecs::EcsEntity e){
     const auto *a=get<Actor>(o,e,o->world->actor);
-    return a&&a->hp>0&&a->definition<o->world->content->actor_count&&(a->owner == owner)&&
+    return a&&world_health(*o->world,e)>0&&a->definition<o->world->content->actor_count&&(a->owner == owner)&&
         get<Player>(o,owner,o->world->player)?a:nullptr;
 }
 bool building(const Orders *o,ecs::EcsEntity owner,ecs::EcsEntity e){
     const auto *b=get<Building>(o,e,o->world->building);
-    return b&&b->hp>0&&b->definition<o->world->content->building_count&&(b->owner == owner);
+    return b&&world_health(*o->world,e)>0&&b->definition<o->world->content->building_count&&(b->owner == owner);
 }
 bool valid(const Orders *o,ecs::EcsEntity owner,ecs::EcsEntity e,const OrderCommand &c,
            CombatVisible visible,void *context){
@@ -66,8 +66,8 @@ bool valid(const Orders *o,ecs::EcsEntity owner,ecs::EcsEntity e,const OrderComm
         c.amount.quantity&&c.amount.resource<o->world->content->resource_count;
     case ORDER_ATTACK:{
         const auto *b=get<Actor>(o,c.target,o->world->actor);
-        const auto &d=*o->world->content->actors[a->definition];
-        return b&&b->hp>0&&(b->owner != owner)&&prefab_attack_period_ns(d)&&prefab_attack_damage(d)>0&&prefab_attack_reach(d)>0&&
+        const auto *d=world_attack(*o->world,e);
+        return b&&world_health(*o->world,c.target)>0&&(b->owner != owner)&&d&&d->period_ns&&d->damage>0&&d->reach>0&&
                (!visible||visible(context,owner,c.target));
     }
     case ORDER_CONSTRUCT:{
@@ -322,7 +322,7 @@ bool orders_tick(Orders *o,uint64_t dt,CombatVisible visible,void *context){
             if(!owned(o,q.owner,e)){
                 q.running=false;q.count=q.head=0;q.last=ORDER_INTERRUPTED;q.retry_ns=0;
                 const auto *a=get<Actor>(o,e,o->world->actor);
-                if(a&&a->hp>0&&(a->owner != q.owner)&&owned(o,a->owner,e)){
+                if(a&&world_health(*o->world,e)>0&&(a->owner != q.owner)&&owned(o,a->owner,e)){
                     if(transfers>=o->actors_capacity)return false;
                     o->group[transfers++]=e;
                 }

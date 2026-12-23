@@ -49,7 +49,7 @@ bool smoke_gather(Client &c,uint64_t step_ns,const char *cargo_capture) {
     }
     ecs::EcsEntity unsuitable{};
     visit_actors(c,[&](ecs::EcsEntity e,const Actor &a,const scene::Transform &){
-        if(!unsuitable.generation&&(e != worker)&&(a.owner == player.entity)&&a.hp>0&&
+        if(!unsuitable.generation&&(e != worker)&&(a.owner == player.entity)&&world_health(c.world,e)>0&&
            !eligible_order(actor_command_facts(c,e),ORDER_GATHER,d.required_tool))unsuitable=e;
     });
     MoveOrder unchanged{};LogisticsTask old_task{};bool had_task=false;
@@ -139,7 +139,7 @@ bool smoke_crowd(Client &c,uint64_t step_ns,const char *cargo_capture){
         if(def.required_tool==inventory_no_tool||!project_deposit(c,d,&p))continue;
         ecs::EcsEntity candidate[count]{};double distances[count]{INFINITY,INFINITY,INFINITY};
         visit_actors(c,[&](ecs::EcsEntity e,const Actor &a,const scene::Transform &t){
-            if((a.owner != owner)||a.hp<=0)return;
+            if((a.owner != owner)||world_health(c.world,e)<=0)return;
             InventoryTotals totals{};
             if(!inventory_totals(stock,e,&totals)||totals.equipped!=def.required_tool)return;
             const double dist=hypot(double(t.translation.x)-def.x,double(t.translation.z)-def.z);

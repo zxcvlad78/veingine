@@ -56,9 +56,10 @@ ActorCommandFacts actor_command_facts(Client &c,ecs::EcsEntity e){
     ActorCommandFacts f{};
     if(!selectable(&c,e))return f;
     const auto *a=actor(c,e);if(!a||a->definition>=c.content->actor_count)return f;
-    const auto &def=*c.content->actors[a->definition];f.owned=true;
-    f.move=prefab_speed(def)>0;
-    f.attack=prefab_attack_damage(def)>0&&prefab_attack_reach(def)>0&&prefab_attack_period_ns(def)&&prefab_attack_impact_ns(def);
+    f.owned=true;
+    const auto *motion=world_motion(c.world,e);const auto *attack=world_attack(c.world,e);
+    f.move=motion&&motion->speed>0;
+    f.attack=attack&&attack->damage>0&&attack->reach>0&&attack->period_ns&&attack->impact_ns;
     InventoryTotals totals{};
     if(inventory_totals(logistics_inventory(c.logistics),e,&totals)){
         f.equipped=totals.equipped;
@@ -197,7 +198,7 @@ bool found_suggested(Client &c){
 bool player_build_available(Client &c){
     if(needs_headquarters(c)||!construction_remaining(c.construction))return false;
     const auto *hq=owned_building(c,local_headquarters(c));
-    if(!hq||!(hq->hp>0)||!hq->finished)return false;
+    if(!hq||!(world_health(c.world,local_headquarters(c))>0)||!hq->finished)return false;
     for(uint32_t i=0;i<c.economy.building_count;++i)if(c.economy.buildings[i].construction_ns)return true;
     return false;
 }
@@ -224,7 +225,7 @@ bool equipment_resource(const Client &c,uint32_t resource){
 }
 bool warehouse_resource(Client &c,uint32_t resource){
     const auto *source=owned_building(c,c.haul_source);
-    return source&&source->hp>0&&source->finished&&actual_resource(c,c.haul_source,resource);
+    return source&&world_health(c.world,c.haul_source)>0&&source->finished&&actual_resource(c,c.haul_source,resource);
 }
 bool actual_tool(Client &c,uint32_t resource){
     if(!authored_tool(c,resource))return false;
@@ -249,7 +250,7 @@ CommandCapabilities command_capabilities(Client &c){
     if(needs_headquarters(c)){add(HUD_FOUND);add(HUD_CENTER);return result;}
     if(c.selection.count){
         const auto *haul_source=owned_building(c,c.haul_source);
-        const bool haul=haul_source&&haul_source->hp>0&&actual_resource(c,c.haul_source,c.haul_resource);
+        const bool haul=haul_source&&world_health(c.world,c.haul_source)>0&&actual_resource(c,c.haul_source,c.haul_resource);
         const bool tool=any_actual_tool(c);
         bool first_gather=true;
         for(uint32_t i=0;i<c.selection.count;++i){
@@ -269,7 +270,7 @@ CommandCapabilities command_capabilities(Client &c){
             if(f.carry&&eligible_equipment(c,c.selection.entries[i],c.equipment_choice,&slot))add(HUD_EQUIP);
             if(f.retry)add(HUD_RETRY);
         }
-    }else if(const auto *b=owned_building(c,c.selected_building);b&&b->hp>0){
+    }else if(const auto *b=owned_building(c,c.selected_building);b&&world_health(c.world,c.selected_building)>0){
         add(HUD_FOCUS);
         InventoryTotals totals{};
         if(inventory_totals(logistics_inventory(c.logistics),c.selected_building,&totals)&&totals.stacks)add(HUD_CARGO);
