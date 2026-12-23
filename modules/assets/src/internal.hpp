@@ -1,5 +1,6 @@
 #pragma once
 #include "veingine/assets/server.hpp"
+#include "veingine/assets/pack.hpp"
 #include <pthread.h>
 
 namespace veingine::assets {
@@ -43,6 +44,7 @@ struct AssetServer {
     uint64_t owner;
     pthread_t owner_thread;
     int root_fd;
+    AssetPack *pack;
     Slot *slots;
     Metadata *meta;
     AssetLoader *types;
@@ -63,6 +65,8 @@ struct AssetServer {
 };
 namespace detail {
 inline constexpr uint32_t none = UINT32_MAX;
+bool normalize_path(const char *,char *,size_t,size_t *);
+bool valid_path_utf8(const char *);
 inline bool ranges_overlap(const void *a, size_t an, const void *b, size_t bn) {
     if (!an || !bn)
         return false;

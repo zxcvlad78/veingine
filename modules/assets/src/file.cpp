@@ -12,6 +12,82 @@
 #include <unistd.h>
 
 namespace veingine::assets::detail {
+bool normalize_path(const char *path,char *scratch,size_t cap,size_t *length) {
+    if (!path || !*path || *path == '/')
+        return false;
+    // Bounded input scan prevents long untrusted aliases and scratch overflow.
+    if (strnlen(path, cap) == cap)
+        return false;
+    size_t written = 0;
+    while (*path) {
+        const char *start = path;
+        while (*path && *path != '/') {
+            if (*path == '\\')
+                return false;
+            ++path;
+        }
+        const size_t n = size_t(path - start);
+        if (n == 2 && start[0] == '.' && start[1] == '.') {
+            if (!written)
+                return false;
+            while (written && scratch[written - 1] != '/')
+                --written;
+            if (written)
+                --written;
+        } else if (n && !(n == 1 && start[0] == '.')) {
+            if (written)
+                scratch[written++] = '/';
+            memcpy(scratch + written, start, n);
+            written += n;
+        }
+        if (*path)
+            ++path;
+    }
+    if (!written)
+        return false;
+    scratch[written] = 0;
+    *length = written;
+    return true;
+}
+
+bool valid_path_utf8(const char *name) {
+    const auto *p = reinterpret_cast<const uint8_t *>(name);
+    while (*p) {
+        const uint8_t first = *p++;
+        if (first < 0x80) {
+            // AssetServer's canonical keys reject backslash.
+            if (first == '\\')
+                return false;
+            continue;
+        }
+        unsigned remaining;
+        uint32_t value, minimum;
+        if (first >= 0xc2 && first <= 0xdf) {
+            remaining = 1;
+            value = first & 0x1f;
+            minimum = 0x80;
+        } else if (first >= 0xe0 && first <= 0xef) {
+            remaining = 2;
+            value = first & 0x0f;
+            minimum = 0x800;
+        } else if (first >= 0xf0 && first <= 0xf4) {
+            remaining = 3;
+            value = first & 0x07;
+            minimum = 0x10000;
+        } else
+            return false;
+        while (remaining--) {
+            const uint8_t next = *p++;
+            if ((next & 0xc0) != 0x80)
+                return false;
+            value = (value << 6) | (next & 0x3f);
+        }
+        if (value < minimum || value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff))
+            return false;
+    }
+    return true;
+}
+
 int open_confined_path(int root, const char *path, uint64_t flags) {
     if (root < 0) {
         errno = EBADF;

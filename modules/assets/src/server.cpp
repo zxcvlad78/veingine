@@ -28,43 +28,6 @@ bool account(size_t &n, size_t count, size_t item) {
     n += count * item;
     return true;
 }
-bool normalize(AssetServer *s, const char *path, size_t *length) {
-    if (!path || !*path || *path == '/')
-        return false;
-    // Bounded input scan prevents long untrusted aliases and scratch overflow.
-    if (strnlen(path, s->config.max_path_bytes) == s->config.max_path_bytes)
-        return false;
-    size_t written = 0;
-    while (*path) {
-        const char *start = path;
-        while (*path && *path != '/') {
-            if (*path == '\\')
-                return false;
-            ++path;
-        }
-        const size_t n = size_t(path - start);
-        if (n == 2 && start[0] == '.' && start[1] == '.') {
-            if (!written)
-                return false;
-            while (written && s->scratch[written - 1] != '/')
-                --written;
-            if (written)
-                --written;
-        } else if (n && !(n == 1 && start[0] == '.')) {
-            if (written)
-                s->scratch[written++] = '/';
-            memcpy(s->scratch + written, start, n);
-            written += n;
-        }
-        if (*path)
-            ++path;
-    }
-    if (!written)
-        return false;
-    s->scratch[written] = 0;
-    *length = written;
-    return true;
-}
 uint64_t key_hash(const char *key, size_t n, uint32_t type, uint64_t variant, bool memory) {
     uint64_t h = UINT64_C(0xcbf29ce484222325);
     for (size_t i = 0; i < n; ++i) {
@@ -195,12 +158,12 @@ AssetStatus request(AssetServer *s, AssetTypeId type, const char *path, uint64_t
         return ASSET_INVALID;
     if (!detail::owner(s))
         return ASSET_BUSY;
-    if (!valid_type(s, type) || (!memory && s->root_fd < 0) || (size && !bytes))
+    if (!valid_type(s, type) || (!memory && s->root_fd < 0 && !s->pack) || (size && !bytes))
         return ASSET_INVALID;
     if (size > s->config.max_source_bytes)
         return ASSET_LIMIT;
     size_t length;
-    if (!normalize(s, path, &length))
+    if (!detail::normalize_path(path,s->scratch,s->config.max_path_bytes,&length))
         return ASSET_INVALID;
     ++s->requests;
     const uint64_t hash = key_hash(s->scratch, length, type.index, variant, memory);
@@ -356,6 +319,7 @@ static void destroy_server(AssetServer *s) {
         pthread_mutex_destroy(&s->mutex);
     if (s->root_fd >= 0)
         close(s->root_fd);
+    asset_pack_close(s->pack);
     free(s->slots);
     free(s->meta);
     free(s->types);
@@ -451,6 +415,17 @@ AssetServer *asset_server_create(const AssetConfig &cfg) {
     }
     return s;
 }
+AssetServer *asset_server_create_packed(const AssetConfig &cfg,const char *path,const PackLimits &limits){
+    if(cfg.root||limits.max_path_bytes!=cfg.max_path_bytes||limits.max_file_bytes>cfg.max_source_bytes)return nullptr;
+    AssetPack *pack{};
+    if(asset_pack_open(path,limits,&pack).status!=ASSET_OK)return nullptr;
+    auto *s=asset_server_create(cfg);
+    if(!s){asset_pack_close(pack);return nullptr;}
+    const size_t size=asset_pack_metadata_bytes(pack);
+    if(size>SIZE_MAX-s->metadata_bytes){asset_pack_close(pack);asset_server_destroy(s);return nullptr;}
+    s->pack=pack;s->metadata_bytes+=size;return s;
+}
+
 void asset_server_destroy(AssetServer *s) {
     if (detail::owner(s))
         destroy_server(s);

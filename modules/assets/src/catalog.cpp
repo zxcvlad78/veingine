@@ -32,43 +32,6 @@ void message(char *error, size_t capacity, const char *reason, int system_error 
         snprintf(error, capacity, "%s", reason);
 }
 
-bool valid_component(const char *name) {
-    const auto *p = reinterpret_cast<const uint8_t *>(name);
-    while (*p) {
-        const uint8_t first = *p++;
-        if (first < 0x80) {
-            // AssetServer's canonical keys reject backslash.
-            if (first == '\\' || first == '/')
-                return false;
-            continue;
-        }
-        unsigned remaining;
-        uint32_t value, minimum;
-        if (first >= 0xc2 && first <= 0xdf) {
-            remaining = 1;
-            value = first & 0x1f;
-            minimum = 0x80;
-        } else if (first >= 0xe0 && first <= 0xef) {
-            remaining = 2;
-            value = first & 0x0f;
-            minimum = 0x800;
-        } else if (first >= 0xf0 && first <= 0xf4) {
-            remaining = 3;
-            value = first & 0x07;
-            minimum = 0x10000;
-        } else
-            return false;
-        while (remaining--) {
-            const uint8_t next = *p++;
-            if ((next & 0xc0) != 0x80)
-                return false;
-            value = (value << 6) | (next & 0x3f);
-        }
-        if (value < minimum || value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff))
-            return false;
-    }
-    return true;
-}
 
 void sift(char **paths, uint32_t root, uint32_t count) {
     while (root < count / 2) {
@@ -167,7 +130,7 @@ bool enumerate(AssetCatalog *catalog, DIR *root, Directory *stack, char *path, u
         if (!directory && !S_ISREG(expected.st_mode))
             continue;
 
-        if (!valid_component(name)) {
+        if (!detail::valid_path_utf8(name)) {
             message(error, capacity, "asset path is not a canonical UTF-8 path");
             break;
         }

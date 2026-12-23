@@ -25,6 +25,17 @@ void free_work_payload(AssetServer *s, Work &w) {
     w.decoded = nullptr;
 }
 static AssetError read_file(AssetServer *s, Work &work, const char *path) {
+    if(s->pack){
+        const auto *e=asset_pack_find(s->pack,path);if(!e)return {ASSET_IO,ENOENT};
+        if(e->size>s->config.max_source_bytes||e->size>SIZE_MAX)return {ASSET_LIMIT,0};
+        const size_t size=size_t(e->size);
+        if(size){
+            AssetStatus status;work.input=static_cast<uint8_t *>(budget_alloc(s,size,&status));
+            if(!work.input)return {status,0};
+            work.input_size=size;
+        }
+        return asset_pack_read(s->pack,path,work.input,size);
+    }
     const int fd = reopen_regular(open_confined_path(s->root_fd, path, O_PATH | O_CLOEXEC));
     if (fd < 0)
         return {ASSET_IO, errno};

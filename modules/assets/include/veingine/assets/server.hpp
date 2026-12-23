@@ -4,6 +4,7 @@
 namespace veingine::assets {
 
 struct AssetServer;
+struct PackLimits;
 struct AssetConfig {
     const char *root; // captured directory descriptor; null disables file I/O
                       // Linux openat2 + procfs required for path-confined disk reads
@@ -14,6 +15,8 @@ struct AssetConfig {
 // Workers only perform IO+decode. Read-only get/info may run concurrently with
 // each other if owner does not mutate server and has retained the handles.
 AssetServer *asset_server_create(const AssetConfig &);
+// Config root must be null; mount immutable package for ordinary requests.
+AssetServer *asset_server_create_packed(const AssetConfig &,const char *,const PackLimits &);
 void asset_server_destroy(AssetServer *);
 AssetStatus asset_register(AssetServer *, AssetLoader, AssetTypeId *);
 // Owner-local registry validation (same threading contract as get/info).
