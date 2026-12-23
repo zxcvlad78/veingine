@@ -237,6 +237,10 @@ OrderResult match_issue(MatchRuntime *m,ecs::EcsEntity owner,const ecs::EcsEntit
     uint32_t player{};if(!match_player_index(*m,owner,&player))return {ORDER_OWNER,0,count,0};
     return orders_issue(m->orders,owner,members,count,command,append,match_target_visible,m);
 }
+OrderResult match_issue_key(MatchRuntime *m,ecs::EcsEntity owner,const ecs::EcsEntity *members,uint32_t count,const char *key,OrderCommand command,bool append){
+    if(!order_kind(key,&command.kind))return {ORDER_INVALID,0,count,0};
+    return match_issue(m,owner,members,count,command,append);
+}
 namespace {
 bool accepts_command(const MatchRuntime *m,ecs::EcsEntity owner){
     uint32_t player{};return m&&!m->failed&&match_player_index(*m,owner,&player);

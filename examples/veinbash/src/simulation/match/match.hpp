@@ -58,6 +58,9 @@ bool match_player_index(const MatchRuntime &,ecs::EcsEntity owner,uint32_t *out)
 bool match_visible(const MatchRuntime &,ecs::EcsEntity owner,float x,float z);
 bool match_target_visible(void *context,ecs::EcsEntity owner,ecs::EcsEntity target);
 OrderResult match_issue(MatchRuntime *,ecs::EcsEntity owner,const ecs::EcsEntity *,uint32_t count,OrderCommand,bool append);
+// Stable-key local entry point; the same authoritative dispatcher and owner
+// checks as the temporary native enum adapter. No wire identities implied.
+OrderResult match_issue_key(MatchRuntime *,ecs::EcsEntity owner,const ecs::EcsEntity *,uint32_t count,const char *key,OrderCommand,bool append);
 // Immediate player actions share match lifetime/owner checks and the same
 // busy-state policy in UI, local play and future remote command dispatch.
 bool match_can_change_equipment(const MatchRuntime &,ecs::EcsEntity owner,ecs::EcsEntity actor);

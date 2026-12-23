@@ -6,6 +6,7 @@
 #include "veingine/ecs/query.hpp"
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
 namespace veingine::examples::veinbash {
 namespace {
@@ -54,38 +55,64 @@ bool owned(const Orders *o,ecs::EcsEntity owner,ecs::EcsEntity e){
 bool building(const Orders *o,ecs::EcsEntity owner,ecs::EcsEntity e){
     return ecs::ecs_has(o->world->ecs,e,o->world->footprint)&&world_alive(*o->world,e)&&world_owner(*o->world,e)==owner;
 }
-bool valid(const Orders *o,ecs::EcsEntity owner,ecs::EcsEntity e,const OrderCommand &c,
-           CombatVisible visible,void *context,bool accepting=true){
-    if(!owned(o,owner,e))return false;
-    switch(c.kind){
-    case ORDER_MOVE:{uint32_t cell{};return map_world_to_cell(o->world->map,c.x,c.z,&cell);}
-    case ORDER_STORAGE_MOVE:return building(o,owner,c.target);
-    case ORDER_GATHER:{uint64_t left{};return (!accepting||!visible||visible(context,owner,c.source))&&building(o,owner,c.target)&&
-        inventory_deposit_remaining(logistics_inventory(o->logistics),c.source,&left)&&left>0;}
-    case ORDER_HAUL:return building(o,owner,c.source)&&building(o,owner,c.target)&&(c.source != c.target)&&
-        c.amount.quantity&&c.amount.resource<o->world->content->resource_count;
-    case ORDER_ATTACK:{
-        const auto *b=get<Owner>(o,c.target,o->world->owner);
-        const auto *d=world_attack(*o->world,e);
-        return b&&world_motion(*o->world,c.target)&&get<Player>(o,b->owner,o->world->player)&&
-               world_health(*o->world,e)>0&&world_health(*o->world,c.target)>0&&b->owner!=owner&&d&&
-               d->period_ns&&d->impact_ns&&d->impact_ns<=d->period_ns&&isfinite(d->damage)&&d->damage>0&&isfinite(d->reach)&&d->reach>0&&
-               (!visible||visible(context,owner,c.target));
-    }
-    case ORDER_CONSTRUCT:{
-        ConstructionTask t{};return building(o,owner,c.target)&&construction_task(o->construction,c.target,&t)&&t.phase!=CONSTRUCTION_COMPLETE;}
-    case ORDER_STOP:return true;
-    }
-    return false;
+// Local native behaviour registration, not a network or Lua contract. Each
+// descriptor owns its authorization, actual subsystem call, observation,
+// retry policy and preserved task channel. No string comparison in a tick.
+enum TaskChannel : uint8_t { TASK_NONE,TASK_LOGISTICS,TASK_CONSTRUCTION,TASK_COMBAT };
+using Authorize=bool (*)(const Orders *,ecs::EcsEntity,ecs::EcsEntity,const OrderCommand &,CombatVisible,void *,bool);
+using Dispatch=bool (*)(Orders *,ecs::EcsEntity,ecs::EcsEntity,const OrderCommand &,CombatVisible,void *,uint32_t *,bool *,bool *);
+using GroupDispatch=ActorStatus (*)(Orders *,ecs::EcsEntity,const ecs::EcsEntity *,uint32_t,const OrderCommand &);
+using Observe=bool (*)(Orders *,ecs::EcsEntity,Queue &,uint64_t);
+struct OrderHandler {
+    OrderKind kind; // checked temporary enum adapter, not protocol identity
+    const char *key;
+    Authorize authorize;
+    Dispatch dispatch;
+    GroupDispatch group;
+    Observe observe;
+    bool (*retryable)(uint32_t);
+    TaskChannel keep;
+    bool append,running;
+};
+const OrderHandler *handler(OrderKind);
+bool authorize_move(const Orders *o,ecs::EcsEntity,ecs::EcsEntity,const OrderCommand &c,CombatVisible,void *,bool){
+    uint32_t cell{};return map_world_to_cell(o->world->map,c.x,c.z,&cell);
 }
-bool cancel_other(Orders *o,ecs::EcsEntity owner,ecs::EcsEntity e,OrderKind keep){
-    if(keep!=ORDER_CONSTRUCT&&construction_cancel_worker(o->construction,owner,e,false)!=CONSTRUCTION_OK)return false;
-    if(keep!=ORDER_GATHER&&keep!=ORDER_HAUL&&logistics_cancel(o->logistics,owner,e,false)!=LOGISTICS_OK)return false;
-    if(keep!=ORDER_ATTACK&&combat_cancel(o->combat,owner,e,false)!=COMBAT_OK)return false;
+bool authorize_storage(const Orders *o,ecs::EcsEntity owner,ecs::EcsEntity,const OrderCommand &c,CombatVisible,void *,bool){
+    return building(o,owner,c.target);
+}
+bool authorize_gather(const Orders *o,ecs::EcsEntity owner,ecs::EcsEntity,const OrderCommand &c,CombatVisible visible,void *context,bool accepting){
+    uint64_t left{};return (!accepting||!visible||visible(context,owner,c.source))&&building(o,owner,c.target)&&
+        inventory_deposit_remaining(logistics_inventory(o->logistics),c.source,&left)&&left>0;
+}
+bool authorize_haul(const Orders *o,ecs::EcsEntity owner,ecs::EcsEntity,const OrderCommand &c,CombatVisible,void *,bool){
+    return building(o,owner,c.source)&&building(o,owner,c.target)&&(c.source != c.target)&&
+        c.amount.quantity&&c.amount.resource<o->world->content->resource_count;
+}
+bool authorize_attack(const Orders *o,ecs::EcsEntity owner,ecs::EcsEntity e,const OrderCommand &c,CombatVisible visible,void *context,bool){
+    const auto *b=get<Owner>(o,c.target,o->world->owner);
+    const auto *d=world_attack(*o->world,e);
+    return b&&world_motion(*o->world,c.target)&&get<Player>(o,b->owner,o->world->player)&&
+           world_health(*o->world,e)>0&&world_health(*o->world,c.target)>0&&b->owner!=owner&&d&&
+           d->period_ns&&d->impact_ns&&d->impact_ns<=d->period_ns&&isfinite(d->damage)&&d->damage>0&&isfinite(d->reach)&&d->reach>0&&
+           (!visible||visible(context,owner,c.target));
+}
+bool authorize_construct(const Orders *o,ecs::EcsEntity owner,ecs::EcsEntity,const OrderCommand &c,CombatVisible,void *,bool){
+    ConstructionTask t{};return building(o,owner,c.target)&&construction_task(o->construction,c.target,&t)&&t.phase!=CONSTRUCTION_COMPLETE;
+}
+bool authorize_stop(const Orders *,ecs::EcsEntity,ecs::EcsEntity,const OrderCommand &,CombatVisible,void *,bool){return true;}
+bool valid(const Orders *o,const OrderHandler &h,ecs::EcsEntity owner,ecs::EcsEntity e,const OrderCommand &c,
+           CombatVisible visible,void *context,bool accepting=true){
+    return owned(o,owner,e)&&h.authorize(o,owner,e,c,visible,context,accepting);
+}
+bool cancel_other(Orders *o,ecs::EcsEntity owner,ecs::EcsEntity e,TaskChannel keep){
+    if(keep!=TASK_CONSTRUCTION&&construction_cancel_worker(o->construction,owner,e,false)!=CONSTRUCTION_OK)return false;
+    if(keep!=TASK_LOGISTICS&&logistics_cancel(o->logistics,owner,e,false)!=LOGISTICS_OK)return false;
+    if(keep!=TASK_COMBAT&&combat_cancel(o->combat,owner,e,false)!=COMBAT_OK)return false;
     return true;
 }
-void activate(Orders *o,ecs::EcsEntity e,Queue &q,const OrderCommand &c,uint32_t native){
-    q.active=c;q.running=c.kind!=ORDER_STOP;q.native_status=native;q.last=ORDER_OK;q.route={};q.retry_ns=0;
+void activate(Orders *o,ecs::EcsEntity e,Queue &q,const OrderHandler &h,const OrderCommand &c,uint32_t native){
+    q.active=c;q.running=h.running;q.native_status=native;q.last=ORDER_OK;q.route={};q.retry_ns=0;
     q.progress={};q.failed_access={};q.storage_wait_ns=0;q.storage_waiting=false;
     if(const auto *m=get<MoveOrder>(o,e,o->world->movement))q.route=m->route;
 }
@@ -131,62 +158,65 @@ bool ensure(Orders *o,ecs::EcsEntity owner,ecs::EcsEntity e){
     if(ecs::ecs_add(o->world->ecs,e,o->component,nullptr)!=ecs::ECS_OK)return false;
     auto *q=queue(o,e);if(!q)return false;q->owner=owner;return adopt(o,e,*q);
 }
-bool dispatch_one(Orders *o,ecs::EcsEntity e,const OrderCommand &c,CombatVisible visible,void *context,
-                  uint32_t *native,bool *fatal){
-    auto *q=queue(o,e);if(!q)return false;
-    const auto owner=q->owner;
-    bool accepted=false;
-    switch(c.kind){
-    case ORDER_GATHER:*native=logistics_assign(o->logistics,owner,e,c.source,c.target,&accepted);break;
-    case ORDER_HAUL:*native=logistics_haul(o->logistics,owner,e,c.source,c.target,c.amount,&accepted);break;
-    case ORDER_ATTACK:*native=combat_assign(o->combat,owner,e,c.target,visible,context);accepted=*native==COMBAT_OK;break;
-    case ORDER_CONSTRUCT:*native=construction_assign(o->construction,owner,e,c.target,true);accepted=*native==CONSTRUCTION_OK;break;
-    case ORDER_STOP:*native=actors_stop(o->actors,owner,&e,1);accepted=*native==ACTORS_OK;break;
-    default:return false;
-    }
-    if(!accepted)return false;
-    if(!cancel_other(o,owner,e,c.kind)){*fatal=true;return false;}
-    q=queue(o,e);if(!q){*fatal=true;return false;}
-    activate(o,e,*q,c,*native);return true;
+bool dispatch_gather(Orders *o,ecs::EcsEntity owner,ecs::EcsEntity e,const OrderCommand &c,CombatVisible,void *,uint32_t *native,bool *,bool *){
+    bool accepted=false;*native=logistics_assign(o->logistics,owner,e,c.source,c.target,&accepted);return accepted;
 }
-bool dispatch_storage(Orders *o,ecs::EcsEntity owner,ecs::EcsEntity e,const OrderCommand &c,
-                      uint32_t *native,bool *fatal){
+bool dispatch_haul(Orders *o,ecs::EcsEntity owner,ecs::EcsEntity e,const OrderCommand &c,CombatVisible,void *,uint32_t *native,bool *,bool *){
+    bool accepted=false;*native=logistics_haul(o->logistics,owner,e,c.source,c.target,c.amount,&accepted);return accepted;
+}
+bool dispatch_attack(Orders *o,ecs::EcsEntity owner,ecs::EcsEntity e,const OrderCommand &c,CombatVisible visible,void *context,uint32_t *native,bool *,bool *){
+    *native=combat_assign(o->combat,owner,e,c.target,visible,context);return *native==COMBAT_OK;
+}
+bool dispatch_construct(Orders *o,ecs::EcsEntity owner,ecs::EcsEntity e,const OrderCommand &c,CombatVisible,void *,uint32_t *native,bool *,bool *){
+    *native=construction_assign(o->construction,owner,e,c.target,true);return *native==CONSTRUCTION_OK;
+}
+bool dispatch_stop(Orders *o,ecs::EcsEntity owner,ecs::EcsEntity e,const OrderCommand &,CombatVisible,void *,uint32_t *native,bool *,bool *){
+    *native=actors_stop(o->actors,owner,&e,1);return *native==ACTORS_OK;
+}
+bool dispatch_storage(Orders *o,ecs::EcsEntity owner,ecs::EcsEntity e,const OrderCommand &c,CombatVisible,void *,
+                      uint32_t *native,bool *waiting,bool *fatal){
     LogisticsAccess access{};
     if(!logistics_building_access(o->logistics,owner,c.target,&access)){*native=ACTORS_INVALID;return false;}
     *native=actors_move_access(o->actors,owner,e,access.x,access.z,access.range);
-    const bool waiting=*native==ACTORS_OCCUPIED||*native==ACTORS_LIMIT;
-    if(*native!=ACTORS_OK&&!waiting)return false;
+    *waiting=*native==ACTORS_OCCUPIED||*native==ACTORS_LIMIT;
+    if(*native!=ACTORS_OK&&!*waiting)return false;
     // Accepted congestion is an explicit waiting order. Move to a real
     // staging slot outside the interaction circle when available; otherwise
     // stop without occupying another worker's destination on a fake path.
-    if(waiting&&actors_leave_access(o->actors,owner,e,access.x,access.z,access.range)!=ACTORS_OK&&
+    if(*waiting&&actors_leave_access(o->actors,owner,e,access.x,access.z,access.range)!=ACTORS_OK&&
        actors_stop(o->actors,owner,&e,1)!=ACTORS_OK){*fatal=true;return false;}
-    if(!cancel_other(o,owner,e,c.kind)){*fatal=true;return false;}
-    auto *q=queue(o,e);if(!q){*fatal=true;return false;}
-    activate(o,e,*q,c,*native);
+    return true;
+}
+ActorStatus dispatch_move(Orders *o,ecs::EcsEntity owner,const ecs::EcsEntity *group,uint32_t count,const OrderCommand &c){
+    return actors_move_formation(o->actors,owner,group,count,c.x,c.z);
+}
+bool dispatch_one(Orders *o,const OrderHandler &h,ecs::EcsEntity e,const OrderCommand &c,CombatVisible visible,void *context,
+                  uint32_t *native,bool *fatal){
+    auto *q=queue(o,e);if(!q||!h.dispatch)return false;
+    const auto owner=q->owner;bool waiting=false;
+    if(!h.dispatch(o,owner,e,c,visible,context,native,&waiting,fatal))return false;
+    if(!cancel_other(o,owner,e,h.keep)){*fatal=true;return false;}
+    q=queue(o,e);if(!q){*fatal=true;return false;}
+    activate(o,e,*q,h,c,*native);
     if(waiting){q->storage_waiting=true;q->last=ORDER_WAITING;}
     return true;
 }
-bool dispatch_move(Orders *o,ecs::EcsEntity owner,const ecs::EcsEntity *group,uint32_t count,const OrderCommand &c,
-                   uint32_t *native,bool *fatal){
-    *native=actors_move_formation(o->actors,owner,group,count,c.x,c.z);
+bool dispatch_group(Orders *o,const OrderHandler &h,ecs::EcsEntity owner,const ecs::EcsEntity *group,uint32_t count,const OrderCommand &c,
+                    uint32_t *native,bool *fatal){
+    if(!h.group)return false;
+    *native=h.group(o,owner,group,count,c);
     if(*native!=ACTORS_OK)return false;
     for(uint32_t i=0;i<count;++i){
-        if(!cancel_other(o,owner,group[i],c.kind)){*fatal=true;return false;}
+        if(!cancel_other(o,owner,group[i],h.keep)){*fatal=true;return false;}
         auto *q=queue(o,group[i]);if(!q){*fatal=true;return false;}
-        activate(o,group[i],*q,c,*native);
+        activate(o,group[i],*q,h,c,*native);
     }
     return true;
 }
-bool move_kind(OrderKind kind){return kind==ORDER_MOVE;}
-bool retryable(OrderKind kind,uint32_t status){
-    if(move_kind(kind)||kind==ORDER_STORAGE_MOVE)return status==ACTORS_LIMIT||status==ACTORS_OCCUPIED;
-    if(kind==ORDER_CONSTRUCT)return status==CONSTRUCTION_BUSY||status==CONSTRUCTION_INSUFFICIENT||
-        status==CONSTRUCTION_BLOCKED||status==CONSTRUCTION_LIMIT;
-    if(kind==ORDER_GATHER||kind==ORDER_HAUL)return status==LOGISTICS_LIMIT;
-    if(kind==ORDER_ATTACK)return status==COMBAT_LIMIT;
-    return false;
-}
+bool retry_move(uint32_t status){return status==ACTORS_LIMIT||status==ACTORS_OCCUPIED;}
+bool retry_construct(uint32_t status){return status==CONSTRUCTION_BUSY||status==CONSTRUCTION_INSUFFICIENT||status==CONSTRUCTION_BLOCKED||status==CONSTRUCTION_LIMIT;}
+bool retry_logistics(uint32_t status){return status==LOGISTICS_LIMIT;}
+bool retry_attack(uint32_t status){return status==COMBAT_LIMIT;}
 void wait(Orders *o,Queue &q,uint32_t native){
     q.last=ORDER_WAITING;q.native_status=native;q.retry_ns=o->blocked_retry_ns;
 }
@@ -240,58 +270,86 @@ bool observe_storage(Orders *o,ecs::EcsEntity e,Queue &q,uint64_t dt){
     }
     return true;
 }
-bool observe(Orders *o,ecs::EcsEntity e,Queue &q,uint64_t dt){
-    if(!q.running)return true;
-    const auto &c=q.active;
-    switch(c.kind){
-    case ORDER_STORAGE_MOVE:return observe_storage(o,e,q,dt);
-    case ORDER_MOVE:{
-        const auto *m=get<MoveOrder>(o,e,o->world->movement);
-        if(m&&m->state==MOVE_ARRIVED&&!m->route.generation)terminal(q,ORDER_COMPLETED,ACTORS_OK);
-        else if(m&&((m->state==MOVE_STALE&&!m->route.generation)||(m->state==MOVE_NO_PATH&&(m->route==q.route)))){
-            if(actors_stop(o->actors,q.owner,&e,1)!=ACTORS_OK)return false;
-            terminal(q,ORDER_REJECTED,ACTORS_NO_PATH);
-        }else if(!m||m->route!=q.route)terminal(q,ORDER_INTERRUPTED,ACTORS_INVALID);
-        break;
-    }
-    case ORDER_GATHER:case ORDER_HAUL:{
-        LogisticsTask t{};
-        if(!logistics_task(o->logistics,e,&t)||(t.deposit != c.source)||(t.storage != c.target)||
-           t.kind!=(c.kind==ORDER_HAUL?LOGISTICS_HAUL:LOGISTICS_GATHER)||
-           (c.kind==ORDER_HAUL&&(t.resource!=c.amount.resource||t.requested!=c.amount.quantity)))
-            terminal(q,ORDER_INTERRUPTED,LOGISTICS_INTERRUPTED);
-        else if(t.phase==LOGISTICS_COMPLETE&&!t.release_pending)terminal(q,ORDER_COMPLETED,LOGISTICS_OK);
-        else if(t.phase==LOGISTICS_PAUSED){
-            q.native_status=t.status;
-            if(t.status==LOGISTICS_STALE||t.status==LOGISTICS_OWNER||t.status==LOGISTICS_INVALID||t.status==LOGISTICS_INTERRUPTED)
-                terminal(q,ORDER_REJECTED,t.status);
-        }
-        break;
-    }
-    case ORDER_ATTACK:{
-        CombatTask t{};
-        if(!combat_task(o->combat,e,&t)||(t.target != c.target))terminal(q,ORDER_INTERRUPTED,COMBAT_INTERRUPTED);
-        else if(t.phase==COMBAT_COMPLETE)terminal(q,ORDER_COMPLETED,t.status);
-        else if(t.phase==COMBAT_PAUSED)terminal(q,ORDER_REJECTED,t.status);
-        else q.native_status=t.status;
-        break;
-    }
-    case ORDER_CONSTRUCT:{
-        ConstructionTask t{};
-        if(!construction_task(o->construction,c.target,&t))terminal(q,ORDER_REJECTED,CONSTRUCTION_INVALID);
-        else if(t.phase==CONSTRUCTION_COMPLETE)terminal(q,ORDER_COMPLETED,t.status);
-        else if((t.worker != e))terminal(q,t.phase==CONSTRUCTION_PAUSED?ORDER_REJECTED:ORDER_INTERRUPTED,t.status);
-        break;
-    }
-    case ORDER_STOP:terminal(q,ORDER_COMPLETED,0);break;
+bool observe_move(Orders *o,ecs::EcsEntity e,Queue &q,uint64_t){
+    const auto *m=get<MoveOrder>(o,e,o->world->movement);
+    if(m&&m->state==MOVE_ARRIVED&&!m->route.generation)terminal(q,ORDER_COMPLETED,ACTORS_OK);
+    else if(m&&((m->state==MOVE_STALE&&!m->route.generation)||(m->state==MOVE_NO_PATH&&(m->route==q.route)))){
+        if(actors_stop(o->actors,q.owner,&e,1)!=ACTORS_OK)return false;
+        terminal(q,ORDER_REJECTED,ACTORS_NO_PATH);
+    }else if(!m||m->route!=q.route)terminal(q,ORDER_INTERRUPTED,ACTORS_INVALID);
+    return true;
+}
+bool observe_logistics(Orders *o,ecs::EcsEntity e,Queue &q,LogisticsKind kind){
+    const auto &c=q.active;LogisticsTask t{};
+    if(!logistics_task(o->logistics,e,&t)||(t.deposit != c.source)||(t.storage != c.target)||
+       t.kind!=kind||(kind==LOGISTICS_HAUL&&(t.resource!=c.amount.resource||t.requested!=c.amount.quantity)))
+        terminal(q,ORDER_INTERRUPTED,LOGISTICS_INTERRUPTED);
+    else if(t.phase==LOGISTICS_COMPLETE&&!t.release_pending)terminal(q,ORDER_COMPLETED,LOGISTICS_OK);
+    else if(t.phase==LOGISTICS_PAUSED){
+        q.native_status=t.status;
+        if(t.status==LOGISTICS_STALE||t.status==LOGISTICS_OWNER||t.status==LOGISTICS_INVALID||t.status==LOGISTICS_INTERRUPTED)
+            terminal(q,ORDER_REJECTED,t.status);
     }
     return true;
+}
+bool observe_gather(Orders *o,ecs::EcsEntity e,Queue &q,uint64_t){return observe_logistics(o,e,q,LOGISTICS_GATHER);}
+bool observe_haul(Orders *o,ecs::EcsEntity e,Queue &q,uint64_t){return observe_logistics(o,e,q,LOGISTICS_HAUL);}
+bool observe_attack(Orders *o,ecs::EcsEntity e,Queue &q,uint64_t){
+    CombatTask t{};
+    if(!combat_task(o->combat,e,&t)||(t.target != q.active.target))terminal(q,ORDER_INTERRUPTED,COMBAT_INTERRUPTED);
+    else if(t.phase==COMBAT_COMPLETE)terminal(q,ORDER_COMPLETED,t.status);
+    else if(t.phase==COMBAT_PAUSED)terminal(q,ORDER_REJECTED,t.status);
+    else q.native_status=t.status;
+    return true;
+}
+bool observe_construct(Orders *o,ecs::EcsEntity e,Queue &q,uint64_t){
+    ConstructionTask t{};
+    if(!construction_task(o->construction,q.active.target,&t))terminal(q,ORDER_REJECTED,CONSTRUCTION_INVALID);
+    else if(t.phase==CONSTRUCTION_COMPLETE)terminal(q,ORDER_COMPLETED,t.status);
+    else if((t.worker != e))terminal(q,t.phase==CONSTRUCTION_PAUSED?ORDER_REJECTED:ORDER_INTERRUPTED,t.status);
+    return true;
+}
+// Ordered only for the temporary OrderKind adapter. Keys are the stable
+// identity; no wire ordinals are inferred from this local table.
+constexpr OrderHandler handlers[]{
+    {ORDER_MOVE,"order.move",authorize_move,nullptr,dispatch_move,observe_move,retry_move,TASK_NONE,true,true},
+    {ORDER_STORAGE_MOVE,"order.storage_move",authorize_storage,dispatch_storage,nullptr,observe_storage,retry_move,TASK_NONE,true,true},
+    {ORDER_GATHER,"order.gather",authorize_gather,dispatch_gather,nullptr,observe_gather,retry_logistics,TASK_LOGISTICS,true,true},
+    {ORDER_HAUL,"order.haul",authorize_haul,dispatch_haul,nullptr,observe_haul,retry_logistics,TASK_LOGISTICS,true,true},
+    {ORDER_ATTACK,"order.attack",authorize_attack,dispatch_attack,nullptr,observe_attack,retry_attack,TASK_COMBAT,true,true},
+    {ORDER_CONSTRUCT,"order.construct",authorize_construct,dispatch_construct,nullptr,observe_construct,retry_construct,TASK_CONSTRUCTION,true,true},
+    {ORDER_STOP,"order.stop",authorize_stop,dispatch_stop,nullptr,nullptr,nullptr,TASK_NONE,false,false}};
+constexpr bool registered_handlers_valid(){
+    if(sizeof(handlers)/sizeof(*handlers)!=ORDER_STOP+1)return false;
+    for(uint32_t i=0;i<sizeof(handlers)/sizeof(*handlers);++i){
+        const auto &h=handlers[i];
+        if(h.kind!=OrderKind(i)||!h.key||!*h.key||!h.authorize||bool(h.dispatch)==bool(h.group)||
+           h.running!=bool(h.observe)||h.append!=bool(h.retryable))return false;
+        for(uint32_t j=0;j<i;++j){
+            const char *a=h.key,*b=handlers[j].key;
+            while(*a&&*a==*b){++a;++b;}
+            if(*a==*b)return false;
+        }
+    }
+    return true;
+}
+static_assert(registered_handlers_valid());
+const OrderHandler *handler(OrderKind kind){return uint32_t(kind)<sizeof(handlers)/sizeof(*handlers)?handlers+uint32_t(kind):nullptr;}
+bool observe(Orders *o,ecs::EcsEntity e,Queue &q,uint64_t dt){
+    if(!q.running)return true;
+    const auto *h=handler(q.active.kind);return h&&h->observe&&h->observe(o,e,q,dt);
 }
 bool less(Ready a,Ready b){
     if(a.ticket!=b.ticket)return a.ticket<b.ticket;
     return a.entity.index<b.entity.index;
 }
 
+}
+const char *order_key(OrderKind kind){const auto *h=handler(kind);return h?h->key:nullptr;}
+bool order_kind(const char *key,OrderKind *out){
+    if(!key||!out)return false;
+    for(uint32_t i=0;i<sizeof(handlers)/sizeof(*handlers);++i)if(!strcmp(handlers[i].key,key)){*out=handlers[i].kind;return true;}
+    return false;
 }
 Orders *orders_create(World *w,Actors *actors,Logistics *log,Construction *construct,Combat *combat,
                       uint32_t ac,uint32_t pc,size_t budget,uint64_t retry_ns){
@@ -325,7 +383,8 @@ Orders *orders_create(World *w,Actors *actors,Logistics *log,Construction *const
 void orders_destroy(Orders *o){if(o){free(o->ready);free(o->group);free(o->seen);free(o);}}
 OrderResult orders_issue(Orders *o,ecs::EcsEntity owner,const ecs::EcsEntity *units,uint32_t count,
                          OrderCommand command,bool append,CombatVisible visible,void *context){
-    if(!o||!units||!count||count>o->actors_capacity||!get<Player>(o,owner,o->world->player)||o->ticket==UINT64_MAX)
+    const auto *h=handler(command.kind);
+    if(!h||!o||!units||!count||count>o->actors_capacity||!get<Player>(o,owner,o->world->player)||o->ticket==UINT64_MAX)
         return {ORDER_INVALID};
     if(++o->stamp==0){for(uint32_t i=0;i<o->world->max_entities;++i)o->seen[i]=0;o->stamp=1;}
     for(uint32_t i=0;i<count;++i){
@@ -334,12 +393,18 @@ OrderResult orders_issue(Orders *o,ecs::EcsEntity owner,const ecs::EcsEntity *un
             return {ORDER_OWNER,0,count};
         o->seen[e.index]=o->stamp;
     }
-    if(command.kind==ORDER_STOP)append=false;
+    append=append&&h->append;
+    // Reject malformed group/queued commands before creating or adopting
+    // queue rows. Preserve partial acceptance of existing direct singles.
+    if(append||h->group)for(uint32_t i=0;i<count;++i){
+        if(!valid(o,*h,owner,units[i],command,visible,context))return {ORDER_REJECTED,0,count};
+        const auto *q=queue(o,units[i]);
+        if(append&&q&&q->owner==owner&&q->count>=o->pending_capacity)return {ORDER_LIMIT,0,count};
+    }
     for(uint32_t i=0;i<count;++i)if(!ensure(o,owner,units[i]))return {ORDER_LIMIT,0,count};
     if(append){
         for(uint32_t i=0;i<count;++i){
             const auto *q=queue(o,units[i]);
-            if(!valid(o,owner,units[i],command,visible,context))return {ORDER_REJECTED,0,count};
             if(q->count>=o->pending_capacity)return {ORDER_LIMIT,0,count};
         }
         const uint64_t ticket=++o->ticket;
@@ -350,24 +415,26 @@ OrderResult orders_issue(Orders *o,ecs::EcsEntity owner,const ecs::EcsEntity *un
         }
         return {ORDER_OK,count,0};
     }
-    if(move_kind(command.kind))for(uint32_t i=0;i<count;++i)
-        if(!valid(o,owner,units[i],command,visible,context))return {ORDER_REJECTED,0,count};
     if(!actors_access_begin(o->actors))return {ORDER_INTERNAL,0,count};
     bool fatal=false;uint32_t accepted=0,native=0;
-    if(move_kind(command.kind)){
-        if(dispatch_move(o,owner,units,count,command,&native,&fatal)){
+    if(h->group){
+        if(dispatch_group(o,*h,owner,units,count,command,&native,&fatal)){
             for(uint32_t i=0;i<count;++i){auto *q=queue(o,units[i]);q->head=q->count=0;}
             accepted=count;
         }
     }else for(uint32_t i=0;i<count;++i){
-        if(valid(o,owner,units[i],command,visible,context)&&(command.kind==ORDER_STORAGE_MOVE?
-           dispatch_storage(o,owner,units[i],command,&native,&fatal):dispatch_one(o,units[i],command,visible,context,&native,&fatal))){
+        if(valid(o,*h,owner,units[i],command,visible,context)&&dispatch_one(o,*h,units[i],command,visible,context,&native,&fatal)){
             auto *q=queue(o,units[i]);q->head=q->count=0;++accepted;
         }
         if(fatal)break;
     }
     actors_access_end(o->actors);
     return {fatal?ORDER_INTERNAL:accepted?ORDER_OK:ORDER_REJECTED,accepted,count-accepted,native};
+}
+OrderResult orders_issue_key(Orders *o,ecs::EcsEntity owner,const ecs::EcsEntity *units,uint32_t count,
+                             const char *key,OrderCommand command,bool append,CombatVisible visible,void *context){
+    if(!order_kind(key,&command.kind))return {ORDER_INVALID};
+    return orders_issue(o,owner,units,count,command,append,visible,context);
 }
 static bool tick_orders(Orders *o,uint64_t dt,CombatVisible visible,void *context){
     ecs::EcsQuery query{};
@@ -407,6 +474,7 @@ static bool tick_orders(Orders *o,uint64_t dt,CombatVisible visible,void *contex
         uint32_t end=i+1;while(end<count&&o->ready[end].ticket==o->ready[i].ticket)++end;
         const auto *initial=queue(o,o->ready[i].entity);if(!initial||!initial->count)return false;
         const auto command=entries(const_cast<Queue *>(initial))[initial->head].command;const auto owner=initial->owner;
+        const auto *h=handler(command.kind);if(!h||!h->append||!h->retryable)return false;
         uint32_t groups=0,native=0;bool fatal=false;
         for(uint32_t j=i;j<end;++j){
             const auto e=o->ready[j].entity;auto *q=queue(o,e);
@@ -415,25 +483,24 @@ static bool tick_orders(Orders *o,uint64_t dt,CombatVisible visible,void *contex
             // source can be approached/harvested after losing sight; still revalidate
             // live resource stock, ownership and target generation. Attack requires
             // current visibility both here and during combat.
-            if(!valid(o,owner,e,command,visible,context,false)){pop(o,*q);q->active=command;terminal(*q,ORDER_REJECTED,0);continue;}
-            if(move_kind(command.kind))o->group[groups++]=e;
+            if(!valid(o,*h,owner,e,command,visible,context,false)){pop(o,*q);q->active=command;terminal(*q,ORDER_REJECTED,0);continue;}
+            if(h->group)o->group[groups++]=e;
             else{
-                const bool accepted=command.kind==ORDER_STORAGE_MOVE?dispatch_storage(o,owner,e,command,&native,&fatal):
-                    dispatch_one(o,e,command,visible,context,&native,&fatal);
+                const bool accepted=dispatch_one(o,*h,e,command,visible,context,&native,&fatal);
                 q=queue(o,e);if(!q)return false;
                 if(accepted)pop(o,*q);
-                else if(retryable(command.kind,native))wait(o,*q,native);
+                else if(h->retryable(native))wait(o,*q,native);
                 else{pop(o,*q);q->active=command;terminal(*q,ORDER_REJECTED,native);}
             }
             if(fatal)return false;
         }
         if(groups){
-            const bool accepted=dispatch_move(o,owner,o->group,groups,command,&native,&fatal);
+            const bool accepted=dispatch_group(o,*h,owner,o->group,groups,command,&native,&fatal);
             if(fatal)return false;
             for(uint32_t j=0;j<groups;++j){
                 auto &q=*queue(o,o->group[j]);
                 if(accepted)pop(o,q);
-                else if(retryable(command.kind,native))wait(o,q,native);
+                else if(h->retryable(native))wait(o,q,native);
                 else{pop(o,q);q.active=command;terminal(q,ORDER_REJECTED,native);}
             }
         }

@@ -307,4 +307,27 @@ static void group_access_batch(){
     printf("32-command actual group dispatch: gather %.3fms, attack %.3fms, haul %.3fms; direct and queued snapshot reuse\n",double(gather)/1e6,double(attack)/1e6,double(haul)/1e6);
     v::orders_destroy(orders);v::combat_destroy(combat);v::construction_destroy(construction);v::logistics_destroy(log);v::actors_destroy(actors);v::world_destroy(&w);v::content_destroy(&c);
 }
-int main(){group_access_batch();storage_group(false);storage_group(true);gather_visibility();moves();gather_attack();stale_target();temporary_limit();ownership_and_reissue();transfer_during_pursuit();stale_player();puts("ECS orders: budget, owner, shared FIFO, transactional rejection, selected Stop, full gather and attack, stale target PASS");}
+static void registered_commands(){
+    Fixture f{};setup(f);v::OrderView q{};
+    const auto before=e::ecs_stats(f.w.ecs);
+    for(uint32_t i=0;i<=v::ORDER_STOP;++i){const auto candidate=static_cast<v::OrderKind>(i);v::OrderKind resolved{};
+        check(v::order_key(candidate)&&v::order_kind(v::order_key(candidate),&resolved)&&resolved==candidate,"every registered key round trips");}
+    v::OrderKind kind{};check(v::order_kind("order.move",&kind)&&kind==v::ORDER_MOVE&&v::order_key(kind)&&
+          !v::order_kind("unknown.command",&kind)&&!v::order_key(static_cast<v::OrderKind>(255)),"stable key resolution");
+    check(v::orders_issue_key(f.orders,f.owner,f.units,1,"unknown.command",{},false).status==v::ORDER_INVALID&&
+          issue(f,{static_cast<v::OrderKind>(255)},false).status==v::ORDER_INVALID&&
+          issue(f,{v::ORDER_MOVE,{},{},{},100,100},true).status==v::ORDER_REJECTED&&
+          !v::orders_view(f.orders,f.units[0],&q)&&e::ecs_stats(f.w.ecs).allocated_bytes==before.allocated_bytes,
+          "unknown key/ordinal and invalid queue do not allocate or adopt rows");
+    const v::OrderCommand move_payload{v::ORDER_STOP,{},{},{},2.5f,.5f};
+    check(v::orders_issue_key(f.orders,f.enemy,f.units,2,"order.move",move_payload,true).status==v::ORDER_OWNER&&
+          v::orders_issue_key(f.orders,f.owner,f.units,2,"order.move",move_payload,false).accepted==2,
+          "same owned group formation through registered key");
+    check(move(f,f.units[0]).route==move(f,f.units[1]).route&&move(f,f.units[0]).route.generation,"actual shared route");
+    check(v::orders_issue_key(f.orders,f.owner,f.units,2,"order.move",move_payload,true).accepted==2&&
+          v::orders_issue_key(f.orders,f.owner,f.units,1,"order.stop",{},true).accepted==1&&
+          !view(f,f.units[0]).active&&!view(f,f.units[0]).pending&&view(f,f.units[1]).pending==1&&
+          move(f,f.units[0]).state==v::MOVE_IDLE,"registered stop overrides append, only selected worker");
+    shutdown(f);
+}
+int main(){registered_commands();group_access_batch();storage_group(false);storage_group(true);gather_visibility();moves();gather_attack();stale_target();temporary_limit();ownership_and_reissue();transfer_during_pursuit();stale_player();puts("ECS orders: budget, owner, shared FIFO, transactional rejection, selected Stop, full gather and attack, stale target PASS");}

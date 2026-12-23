@@ -11,6 +11,10 @@ struct OrderCommand {
     ResourceAmount amount{};
     float x{},z{};
 };
+// Stable local command keys. OrderKind and OrderCommand are temporary native
+// adapters for existing callers; neither is a portable wire schema.
+const char *order_key(OrderKind);
+bool order_kind(const char *key,OrderKind *out);
 enum OrderStatus : uint8_t { ORDER_OK,ORDER_INVALID,ORDER_OWNER,ORDER_LIMIT,ORDER_REJECTED,ORDER_INTERRUPTED,ORDER_COMPLETED,ORDER_INTERNAL,ORDER_WAITING };
 struct OrderResult { OrderStatus status{}; uint32_t accepted{},rejected{},native_status{}; };
 struct OrderView {
@@ -29,6 +33,9 @@ Orders *orders_create(World *,Actors *,Logistics *,Construction *,Combat *,
 void orders_destroy(Orders *);
 OrderResult orders_issue(Orders *,ecs::EcsEntity owner,const ecs::EcsEntity *,uint32_t count,
                          OrderCommand,bool append,CombatVisible=nullptr,void *context=nullptr);
+// Key replaces the temporary local kind field; there is one native payload.
+OrderResult orders_issue_key(Orders *,ecs::EcsEntity owner,const ecs::EcsEntity *,uint32_t count,
+                             const char *key,OrderCommand,bool append,CombatVisible=nullptr,void *context=nullptr);
 // Run after authoritative movement/work/combat. The queue only observes
 // actual terminal state and dispatches; no duplicate movement or damage.
 bool orders_tick(Orders *,uint64_t dt_ns,CombatVisible=nullptr,void *context=nullptr);
