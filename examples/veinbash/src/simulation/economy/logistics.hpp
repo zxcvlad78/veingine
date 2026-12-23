@@ -86,13 +86,6 @@ bool logistics_storage_placement_clear(const Logistics *, uint32_t building_defi
 // unfinished construction site with authored access). No mutation.
 bool logistics_building_access(const Logistics *, ecs::EcsEntity owner, ecs::EcsEntity building,
                                LogisticsAccess *out);
-// Source must be a live finished owned storage, actor stationary at its actual
-// access point, with no pending logistics task (including paused work),
-// and requested resource an authored tool. Already-held tools
-// are equipped without taking another copy; otherwise consume exactly one
-// stock item via the ledger's atomic transfer-and-equip transition.
-LogisticsStatus logistics_equip_from_storage(Logistics *,ecs::EcsEntity owner,ecs::EcsEntity actor,
-                                             ecs::EcsEntity storage,uint32_t resource);
 // Equip an already-carried unreserved item directly; otherwise atomically
 // transfer and reserve one compatible item at an actual owned storage access.
 InventoryStatus logistics_equip_slot_from_storage(Logistics *,ecs::EcsEntity owner,ecs::EcsEntity actor,

@@ -21,9 +21,6 @@ struct Deposit {
     uint64_t remaining;
     uint32_t resource, required_tool;
 };
-struct EquippedTool {
-    uint32_t resource;
-};
 struct Stack {
     uint64_t quantity; // zero = free
     ecs::EcsEntity container;
@@ -59,7 +56,7 @@ InventoryStatus status(ecs::EcsStatus s) {
 struct InventoryLedger {
     ecs::EcsWorld *world;
     const Content *content;
-    ecs::EcsComponent stock, deposit, equipped,owner,capacity;
+    ecs::EcsComponent stock, deposit,owner,capacity;
     uint32_t max_stacks, max_terms, free_head, free_count;
     Stack *stacks;
     Change *changes;
@@ -97,9 +94,6 @@ InventoryStatus authorized(InventoryLedger *l, ecs::EcsEntity entity, ecs::EcsEn
     *out = c;
     return INVENTORY_OK;
 }
-const EquippedTool *equipped(const InventoryLedger *l, ecs::EcsEntity entity) {
-    return static_cast<const EquippedTool *>(ecs::ecs_get_const(l->world, entity, l->equipped));
-}
 bool slot_allows(const InventoryLedger *l,const Container &c,uint32_t slot,uint32_t resource){
     if(slot>=c.slot_count||!resource_valid(l,resource))return false;
     const auto &s=c.slots[slot];
@@ -134,8 +128,6 @@ bool scan_equipment(const InventoryLedger *l,ecs::EcsEntity actor,const Containe
         n+=e.resource==resource;previous=at;++count;
     }
     if(count!=c.equipment_count)return false;
-    const auto *tool=equipped(l,actor);
-    n+=tool&&tool->resource==resource;
     if(search)*search=found;
     if(reserved)*reserved=n;
     return true;
@@ -324,16 +316,16 @@ InventoryLedger *inventory_create(ecs::EcsWorld *world, const Content *content, 
     for (uint32_t i = 0; i < config.max_stacks; ++i)
         l->stacks[i] = {0, {}, 0, i + 1 == config.max_stacks ? none : i + 1};
     const ecs::EcsComponentDesc ownership{sizeof(Owner),alignof(Owner),ecs::ECS_ARCHETYPE};
-    ecs::EcsComponentDesc defs[5]{{sizeof(Container),alignof(Container),ecs::ECS_SPARSE},
-        {sizeof(Deposit),alignof(Deposit),ecs::ECS_SPARSE},{sizeof(EquippedTool),alignof(EquippedTool),ecs::ECS_SPARSE}};
-    uint32_t count=3;const bool standalone_owner=owner==none,standalone_capacity=capacity_id==none;
+    ecs::EcsComponentDesc defs[4]{{sizeof(Container),alignof(Container),ecs::ECS_SPARSE},
+        {sizeof(Deposit),alignof(Deposit),ecs::ECS_SPARSE}};
+    uint32_t count=2;const bool standalone_owner=owner==none,standalone_capacity=capacity_id==none;
     const uint32_t owner_index=count;if(standalone_owner)defs[count++]=ownership;
     const uint32_t capacity_index=count;if(standalone_capacity)defs[count++]=inventory_capacity_schema.storage;
-    ecs::EcsComponent ids[5]{};
+    ecs::EcsComponent ids[4]{};
     if((!standalone_owner&&!ecs::ecs_component_matches(world,owner,ownership))||
        (!standalone_capacity&&!ecs::ecs_component_matches(world,capacity_id,inventory_capacity_schema.storage))||
        ecs::ecs_register_bundle(world,defs,count,nullptr,0,ids)!=ecs::ECS_OK){free(l);return nullptr;}
-    l->stock=ids[0];l->deposit=ids[1];l->equipped=ids[2];
+    l->stock=ids[0];l->deposit=ids[1];
     l->owner=standalone_owner?ids[owner_index]:owner;l->capacity=standalone_capacity?ids[capacity_index]:capacity_id;
     return l;
 }
@@ -370,7 +362,7 @@ InventoryStatus inventory_detach(InventoryLedger *l, ecs::EcsEntity entity, ecs:
         return result;
     if (c->head != none)
         return INVENTORY_NOT_EMPTY;
-    if (equipped(l, entity)||c->equipment_count||c->equipment_head!=none)
+    if (c->equipment_count||c->equipment_head!=none)
         return INVENTORY_TOOL;
     const bool own_capacity=c->owns_capacity;
     const auto removed=ecs::ecs_remove(l->world,entity,l->stock);
@@ -432,8 +424,7 @@ bool inventory_available(const InventoryLedger *l, ecs::EcsEntity entity, uint32
     *out=lo;return true;
 }
 static InventoryTotals stock_totals(const InventoryLedger *l,ecs::EcsEntity entity,const Container &c,const Totals &t){
-    const auto *tool=equipped(l,entity);
-    return {t.units,double(t.mass),t.stacks,tool?tool->resource:inventory_no_tool,*capacity(l,entity),c.equipment_count+uint32_t(tool!=nullptr)};
+    return {t.units,double(t.mass),t.stacks,*capacity(l,entity),c.equipment_count};
 }
 bool inventory_totals(const InventoryLedger *l, ecs::EcsEntity entity, InventoryTotals *out) {
     const auto *c = container(l, entity);
@@ -496,10 +487,7 @@ bool inventory_integrity(const InventoryLedger *l) {
                 return false;
             equipped_reachable+=c[j].equipment_count;
             if(equipped_reachable>l->max_equipment)return false;
-            const auto *tool=equipped(l,actor);
             uint64_t amount=0,reserved=0;
-            if(tool&&(!inventory_quantity(l,actor,tool->resource,&amount)||
-                !scan_equipment(l,actor,c[j],none,tool->resource,nullptr,&reserved)||reserved>amount))return false;
             for(uint32_t at=c[j].equipment_head;at!=none;at=l->equipment[at].next){
                 const auto resource=l->equipment[at].resource;
                 if(!inventory_quantity(l,actor,resource,&amount)||
@@ -512,7 +500,7 @@ bool inventory_integrity(const InventoryLedger *l) {
 }
 namespace {
 InventoryStatus transfer(InventoryLedger *l, ecs::EcsEntity owner, ecs::EcsEntity src,
-                         ecs::EcsEntity dst, ResourceAmount amount, bool equip_target,uint32_t equip_slot=none) {
+                         ecs::EcsEntity dst, ResourceAmount amount, uint32_t equip_slot=none) {
     if ((src == dst) || !amount.quantity || !resource_valid(l, amount.resource))
         return INVENTORY_INVALID;
     Container *a{}, *b{};
@@ -536,7 +524,7 @@ InventoryStatus transfer(InventoryLedger *l, ecs::EcsEntity owner, ecs::EcsEntit
     if (result != INVENTORY_OK)
         return result;
     Search target_slot{};
-    const bool slot_target=equip_target&&equip_slot!=none;
+    const bool slot_target=equip_slot!=none;
     if(slot_target){
         uint64_t target_reserved{};
         if(!slot_allows(l,*b,equip_slot,amount.resource))return INVENTORY_TOOL;
@@ -545,15 +533,6 @@ InventoryStatus transfer(InventoryLedger *l, ecs::EcsEntity owner, ecs::EcsEntit
         const uint64_t available=(bs.found==none?0:l->stacks[bs.found].quantity)+amount.quantity;
         const bool same=target_slot.found!=none&&l->equipment[target_slot.found].resource==amount.resource;
         if(target_reserved>available||(!same&&target_reserved==available))return INVENTORY_INSUFFICIENT;
-    }else if(equip_target){
-        // Both containers and pool capacity have been checked. The only
-        // remaining fallible step is inserting/updating another sparse set;
-        // does not mutate or relocate the container sparse set. Once it
-        // succeeds the stock transition cannot fail.
-        const EquippedTool next{amount.resource};
-        result=status(equipped(l,dst)?ecs::ecs_set(l->world,dst,l->equipped,&next):
-                      ecs::ecs_add(l->world,dst,l->equipped,&next));
-        if(result!=INVENTORY_OK)return result;
     }
     // All checks complete: removal can provide the exact pool slot required
     // by the destination even if the bounded stack pool was full.
@@ -565,45 +544,12 @@ InventoryStatus transfer(InventoryLedger *l, ecs::EcsEntity owner, ecs::EcsEntit
 } // namespace
 InventoryStatus inventory_transfer(InventoryLedger *l, ecs::EcsEntity owner, ecs::EcsEntity src,
                                    ecs::EcsEntity dst, ResourceAmount amount) {
-    return transfer(l,owner,src,dst,amount,false);
-}
-InventoryStatus inventory_transfer_and_equip(InventoryLedger *l,ecs::EcsEntity owner,ecs::EcsEntity src,
-                                              ecs::EcsEntity actor,uint32_t resource){
-    return transfer(l,owner,src,actor,{resource,1},true);
+    return transfer(l,owner,src,dst,amount);
 }
 InventoryStatus inventory_transfer_and_equip_slot(InventoryLedger *l,ecs::EcsEntity owner,ecs::EcsEntity src,
                                               ecs::EcsEntity actor,uint32_t slot,uint32_t resource){
     if(slot==none)return INVENTORY_INVALID;
-    return transfer(l,owner,src,actor,{resource,1},true,slot);
-}
-InventoryStatus inventory_equip(InventoryLedger *l, ecs::EcsEntity owner, ecs::EcsEntity actor,
-                                uint32_t resource) {
-    if (!resource_valid(l, resource))
-        return INVENTORY_INVALID;
-    Container *c{};
-    auto result = authorized(l, actor, owner, &c);
-    if (result != INVENTORY_OK)
-        return result;
-    Search search{};
-    if (!scan(l, actor, *c, resource, nullptr, &search))
-        return INVENTORY_INVALID;
-    if (search.found == none)
-        return INVENTORY_INSUFFICIENT;
-    uint64_t reserved{};
-    if(!scan_equipment(l,actor,*c,none,resource,nullptr,&reserved))return INVENTORY_INVALID;
-    const auto *previous=equipped(l,actor);
-    if(previous&&previous->resource==resource)return INVENTORY_OK;
-    if(l->stacks[search.found].quantity<=reserved)return INVENTORY_TOOL;
-    const EquippedTool tool{resource};
-    return status(equipped(l, actor) ? ecs::ecs_set(l->world, actor, l->equipped, &tool)
-                                     : ecs::ecs_add(l->world, actor, l->equipped, &tool));
-}
-InventoryStatus inventory_unequip(InventoryLedger *l, ecs::EcsEntity owner, ecs::EcsEntity actor) {
-    Container *c{};
-    auto result = authorized(l, actor, owner, &c);
-    if (result != INVENTORY_OK)
-        return result;
-    return equipped(l, actor) ? status(ecs::ecs_remove(l->world, actor, l->equipped)) : INVENTORY_OK;
+    return transfer(l,owner,src,actor,{resource,1},slot);
 }
 InventoryStatus inventory_equip_slot(InventoryLedger *l,ecs::EcsEntity owner,ecs::EcsEntity actor,uint32_t slot,uint32_t resource){
     Container *c{};auto result=authorized(l,actor,owner,&c);
@@ -637,6 +583,11 @@ bool inventory_slot_resource(const InventoryLedger *l,ecs::EcsEntity actor,uint3
 bool inventory_equipped_quantity(const InventoryLedger *l,ecs::EcsEntity actor,uint32_t resource,uint64_t *out){
     const auto *c=container(l,actor);
     return out&&c&&resource_valid(l,resource)&&scan_equipment(l,actor,*c,none,resource,nullptr,out);
+}
+bool inventory_has_equipped(const InventoryLedger *l,ecs::EcsEntity actor,uint32_t resource){
+    uint64_t held{},reserved{};
+    return inventory_equipped_quantity(l,actor,resource,&reserved)&&reserved&&
+           inventory_quantity(l,actor,resource,&held)&&reserved<=held;
 }
 bool inventory_equipment_layout(const InventoryLedger *l,ecs::EcsEntity actor,const InventoryEquipmentSlot **slots,uint32_t *count){
     const auto *c=container(l,actor);
@@ -751,10 +702,7 @@ InventoryStatus inventory_extract(InventoryLedger *l, ecs::EcsEntity owner, ecs:
     if (quantity > deposit->remaining)
         return INVENTORY_INSUFFICIENT;
     if (deposit->required_tool != inventory_no_tool) {
-        uint64_t tools = 0;
-        const auto *tool = equipped(l, actor);
-        if (!tool || tool->resource != deposit->required_tool ||
-            !inventory_quantity(l, actor, tool->resource, &tools) || !tools)
+        if (!inventory_has_equipped(l,actor,deposit->required_tool))
             return INVENTORY_TOOL;
     }
     result = supply(l, owner, actor, {deposit->resource, quantity});
@@ -805,7 +753,7 @@ InventoryStatus inventory_convert(InventoryLedger *l, ecs::EcsEntity owner, ecs:
         const uint64_t after = before - consume + produce;
         uint64_t reserved{};
         if(!scan_equipment(l,entity,*c,none,resource,nullptr,&reserved))return INVENTORY_INVALID;
-        if(after<reserved)return INVENTORY_TOOL;
+        if(reserved>before||consume>before-reserved)return INVENTORY_TOOL;
         removed += before && !after;
         added += !before && after;
         if (after && !add_totals(l, final, resource, after))

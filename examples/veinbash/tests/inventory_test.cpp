@@ -49,13 +49,14 @@ Content content() {
 void arbitrary_equipment(){
     auto c=content();auto *w=ecs::ecs_create({16,8,8});
     auto *l=inventory_create(w,&c,{16,8,budget,3});check(w&&l,"equipment ledger");
-    const auto owner=spawn(w),actor=spawn(w),recruit=spawn(w),storage=spawn(w),foreign=spawn(w),stranger=spawn(w);
+    const auto owner=spawn(w),actor=spawn(w),recruit=spawn(w),storage=spawn(w),foreign=spawn(w),stranger=spawn(w),deposit=spawn(w);
     const uint32_t allowed[]{4};
     const InventoryEquipmentSlot slots[]{{"left",allowed,1,4},{"right",allowed,1,4}};
     check(inventory_attach(l,actor,owner,{8,20},slots,2)==INVENTORY_OK&&
           inventory_attach(l,recruit,owner,{8,20},slots,2)==INVENTORY_OK&&
           inventory_attach(l,storage,owner,{99,100})==INVENTORY_OK&&
-          inventory_attach(l,foreign,stranger,{8,20},slots,2)==INVENTORY_OK,"arbitrary slot layouts");
+          inventory_attach(l,foreign,stranger,{8,20},slots,2)==INVENTORY_OK&&
+          inventory_add_deposit(l,deposit,1,2,4)==INVENTORY_OK,"arbitrary slot layouts");
     check(inventory_seed_slots(l,owner,actor)==INVENTORY_OK&&qty(l,actor,4)==2&&
           inventory_seed(l,owner,storage,{0,2})==INVENTORY_OK&&inventory_seed(l,owner,storage,{4,2})==INVENTORY_OK,
           "real starter units in multiple slots and available warehouse stock");
@@ -66,7 +67,8 @@ void arbitrary_equipment(){
           inventory_totals(l,actor,&totals)&&totals.equipped_slots==2,"two actual units reserved");
     const ResourceAmount consume[]{{4,1}};
     check(inventory_transfer(l,owner,actor,storage,{4,1})==INVENTORY_TOOL&&
-          inventory_convert(l,owner,actor,consume,1,nullptr,0)==INVENTORY_TOOL&&qty(l,actor,4)==2,
+          inventory_convert(l,owner,actor,consume,1,nullptr,0)==INVENTORY_TOOL&&
+          inventory_convert(l,owner,actor,consume,1,consume,1)==INVENTORY_TOOL&&qty(l,actor,4)==2,
           "reserved units cannot leave by transfer or recipe");
     inventory_finish_bootstrap(l);
     check(inventory_seed_slots(l,owner,recruit)==INVENTORY_SEALED&&qty(l,recruit,4)==0&&
@@ -87,6 +89,12 @@ void arbitrary_equipment(){
           inventory_choose_slot(l,recruit,4,&slot)&&slot==0&&inventory_integrity(l),
           "unequip keeps item; actual transfer frees shared slot; another unit equips it");
     check(inventory_equip_slot(l,owner,foreign,0,4)==INVENTORY_OWNER,"foreign actor denied");
+    check(inventory_has_equipped(l,recruit,4)&&inventory_extract(l,owner,recruit,deposit,1)==INVENTORY_OK&&
+          inventory_unequip_slot(l,owner,recruit,0)==INVENTORY_OK&&
+          inventory_has_equipped(l,recruit,4)&&inventory_extract(l,owner,recruit,deposit,1)==INVENTORY_OK&&
+          inventory_unequip_slot(l,owner,recruit,1)==INVENTORY_OK&&!inventory_has_equipped(l,recruit,4)&&
+          qty(l,recruit,4)==2&&qty(l,recruit,1)==2&&inventory_integrity(l),
+          "either authored slot supplies tool capability and release retains both real items");
     inventory_destroy(l);ecs::ecs_destroy(w);
     w=ecs::ecs_create({8,8,8});l=inventory_create(w,&c,{8,4,budget,1});
     const auto player=spawn(w),limited=spawn(w);
@@ -103,7 +111,9 @@ void economy() {
     check(w && l && inventory_stats(l).allocated_bytes > 0, "create ledger");
     const auto owner = spawn(w), other_owner = spawn(w), worker = spawn(w), stock = spawn(w),
                foreign = spawn(w), deposit = spawn(w);
-    check(inventory_attach(l, worker, owner, {5, 20}) == INVENTORY_OK &&
+    const uint32_t allowed[]{3,4};
+    const InventoryEquipmentSlot slots[]{{"held",allowed,2}};
+    check(inventory_attach(l, worker, owner, {5, 20},slots,1) == INVENTORY_OK &&
               inventory_attach(l, stock, owner, {100, 1000}) == INVENTORY_OK &&
               inventory_attach(l, foreign, other_owner, {100, 1000}) == INVENTORY_OK &&
               inventory_add_deposit(l, deposit, 1, 10, 3) == INVENTORY_OK,
@@ -116,14 +126,14 @@ void economy() {
               inventory_extract(l, owner, worker, deposit, 1) == INVENTORY_TOOL &&
               remaining(l, deposit) == 10,
           "no magic stock or unequipped extraction");
-    check(inventory_equip(l, owner, worker, 4) == INVENTORY_INSUFFICIENT &&
-              inventory_equip(l, owner, worker, 3) == INVENTORY_OK &&
+    check(inventory_equip_slot(l, owner, worker, 0, 4) == INVENTORY_INSUFFICIENT &&
+              inventory_equip_slot(l, owner, worker, 0, 3) == INVENTORY_OK &&
               inventory_extract(l, owner, worker, deposit, 2) == INVENTORY_OK && qty(l, worker, 1) == 2 &&
               remaining(l, deposit) == 8,
           "actual item enables extraction");
     InventoryTotals totals{};
     check(inventory_totals(l, worker, &totals) && totals.units == 3 && totals.mass_kg == 13 &&
-              totals.equipped == 3 && totals.stacks == 2,
+              inventory_has_equipped(l,worker,3)&&totals.equipped_slots==1 && totals.stacks == 2,
           "quantity and physical mass include carried tool");
     check(inventory_extract(l, owner, worker, deposit, 2) == INVENTORY_CAPACITY && qty(l, worker, 1) == 2 &&
               remaining(l, deposit) == 8,
@@ -135,12 +145,12 @@ void economy() {
     check(inventory_transfer(l, owner, worker, stock, {1, 2}) == INVENTORY_OK && qty(l, worker, 1) == 0 &&
               qty(l, stock, 1) == 2 && remaining(l, deposit) == 8,
           "physical transfer conserves ore");
-    check(inventory_unequip(l, owner, worker) == INVENTORY_OK &&
+    check(inventory_unequip_slot(l, owner, worker, 0) == INVENTORY_OK &&
               inventory_transfer(l, owner, worker, stock, {3, 1}) == INVENTORY_OK &&
               inventory_extract(l, owner, worker, deposit, 1) == INVENTORY_TOOL && qty(l, stock, 3) == 1,
           "unequip allows physical transfer; no capability remains");
     check(inventory_transfer(l, owner, stock, worker, {3, 1}) == INVENTORY_OK &&
-              inventory_equip(l, owner, worker, 3) == INVENTORY_OK,
+              inventory_equip_slot(l, owner, worker, 0, 3) == INVENTORY_OK,
           "tool can be received and equipped again");
     const ResourceAmount consume[]{{1, 2}}, product[]{{2, 1}};
     check(inventory_convert(l, owner, stock, consume, 1, product, 1) == INVENTORY_OK &&
@@ -165,7 +175,7 @@ void economy() {
           "nonempty stock cannot detach; ledger integrity");
     // All unprocessed ore plus the two already converted equals original deposit.
     check(remaining(l, deposit) + qty(l, stock, 1) + qty(l, worker, 1) + 2 == 10, "deposit conservation");
-    check(inventory_unequip(l, owner, worker) == INVENTORY_OK &&
+    check(inventory_unequip_slot(l, owner, worker, 0) == INVENTORY_OK &&
               inventory_transfer(l, owner, worker, stock, {3, 1}) == INVENTORY_OK &&
               inventory_detach(l, worker, owner) == INVENTORY_OK &&
               ecs::ecs_despawn(w, worker) == ecs::ECS_OK && inventory_integrity(l),

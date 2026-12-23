@@ -200,7 +200,6 @@ bool create_mesh_lods(ClientAssets &a){
             for(uint32_t j=0;j<rig.cosmetic_count&&!bound;++j)
                 for(uint32_t k=0;k<rig.cosmetics[j].choice_count&&!bound;++k)
                     bound=!strcmp(rig.cosmetics[j].choices[k].mesh,binding.mesh);
-            for(uint32_t j=0;j<rig.equipment_count&&!bound;++j)bound=!strcmp(rig.equipment[j].mesh,binding.mesh);
             for(uint32_t j=0;j<rig.cargo_count&&!bound;++j)bound=!strcmp(rig.cargo[j].mesh,binding.mesh);
             if(!bound)continue;
             for(unsigned k=0;k<3;++k){
@@ -363,32 +362,18 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
            !duration(skin.handle_clip,&skin.handle_clip_seconds))return false;
         memcpy(skin.cargo_bounds.min,def_copy.cargo_bounds_min,sizeof(skin.cargo_bounds.min));
         memcpy(skin.cargo_bounds.max,def_copy.cargo_bounds_max,sizeof(skin.cargo_bounds.max));
-        skin.equipment_count=def_copy.equipment_count;skin.cargo_count=def_copy.cargo_count;
-        const uint32_t counts[]{skin.equipment_count,skin.cargo_count};
-        EquipmentMeshAsset **slots[]{&skin.equipment,&skin.cargo};
-        for(unsigned kind=0;kind<2;++kind){
-            const uint32_t count=counts[kind];
-            auto *items=static_cast<EquipmentMeshAsset *>(calloc(count,sizeof(EquipmentMeshAsset)));
-            *slots[kind]=items;
-            if(count&&!items)return false;
-            for(uint32_t j=0;j<count;++j){
-                const auto *current=client_content(a);v=visuals(a);
-                const auto *rd=current&&v?visual_find_actor_rig(*v,prefab_mesh(*current->actors[i])):nullptr;
-                if(!rd||j>=(kind?rd->cargo_count:rd->equipment_count))return false;
-                const auto item=kind?rd->cargo[j]:rd->equipment[j];auto &e=items[j];e.work_clip=item.work_clip;e.work_contact=item.work_contact;
-                if(!content_find_resource(*current,item.resource,&e.resource)||!load_bound_mesh(a,item.mesh,&e.mesh,&e.material))return false;
-                const auto *mesh=static_cast<const renderer3d::Mesh3D *>(assets::asset_get(a.server,e.mesh,a.mesh_type));
-                rig=static_cast<const animation::RigData *>(assets::asset_get(a.server,skin.rig,a.rig_type));
-                // Animated meshes intentionally have no renderer bind-pose
-                // bounds. Use the validated authored all-pose bounds above.
-                if(!mesh||!rig||mesh->joint_count!=rig->joint_count||(!kind&&e.work_clip>=rig->clip_count)){
-                    fprintf(stderr,"Attachment rig mismatch: %s\n",item.mesh);return false;
-                }
-                if(!kind){
-                    const auto &work=rig->clips[e.work_clip];e.work_clip_seconds=float(work.frame_count)/work.sample_rate;
-                    if(!isfinite(e.work_clip_seconds)||!(e.work_clip_seconds>0))return false;
-                }
-            }
+        skin.cargo_count=def_copy.cargo_count;
+        skin.cargo=static_cast<CargoMeshAsset *>(calloc(skin.cargo_count,sizeof(CargoMeshAsset)));
+        if(skin.cargo_count&&!skin.cargo)return false;
+        for(uint32_t j=0;j<skin.cargo_count;++j){
+            const auto *current=client_content(a);v=visuals(a);
+            const auto *rd=current&&v?visual_find_actor_rig(*v,prefab_mesh(*current->actors[i])):nullptr;
+            if(!rd||j>=rd->cargo_count)return false;
+            const auto item=rd->cargo[j];auto &e=skin.cargo[j];
+            if(!content_find_resource(*current,item.resource,&e.resource)||!load_bound_mesh(a,item.mesh,&e.mesh,&e.material))return false;
+            const auto *mesh=static_cast<const renderer3d::Mesh3D *>(assets::asset_get(a.server,e.mesh,a.mesh_type));
+            rig=static_cast<const animation::RigData *>(assets::asset_get(a.server,skin.rig,a.rig_type));
+            if(!mesh||!rig||mesh->joint_count!=rig->joint_count){fprintf(stderr,"Cargo rig mismatch: %s\n",item.mesh);return false;}
         }
         // Wearables are independently weighted meshes, restricted to a real
         // inventory slot and an allowed authored item of this actor definition.
@@ -408,12 +393,12 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
             if(slot==actor.slot_count)return false;
             bool allowed=false;
             for(uint32_t k=0;k<actor.slots[slot].item_count;++k)allowed|=!strcmp(actor.slots[slot].items[k],item.resource);
-            auto &out=skin.wearables[j];out.slot=slot;
+            auto &out=skin.wearables[j];out.slot=slot;out.work_clip=item.work_clip;out.work_contact=item.work_contact;
             if(!allowed||!content_find_resource(*current,item.resource,&out.resource)||
                !load_bound_mesh(a,item.mesh,&out.mesh,&out.material))return false;
             const auto *mesh=static_cast<const renderer3d::Mesh3D *>(assets::asset_get(a.server,out.mesh,a.mesh_type));
             rig=static_cast<const animation::RigData *>(assets::asset_get(a.server,skin.rig,a.rig_type));
-            if(!mesh||!rig||mesh->joint_count!=rig->joint_count){fprintf(stderr,"Wearable rig mismatch: %s\n",item.mesh);return false;}
+            if(!mesh||!rig||mesh->joint_count!=rig->joint_count||!duration(out.work_clip,&out.work_clip_seconds)){fprintf(stderr,"Wearable rig mismatch: %s\n",item.mesh);return false;}
         }
         if(skin.wearable_count)qsort(skin.wearables,skin.wearable_count,sizeof(WearableMeshAsset),[](const void *x,const void *y){
             const auto &a=*static_cast<const WearableMeshAsset *>(x),&b=*static_cast<const WearableMeshAsset *>(y);
@@ -569,7 +554,7 @@ void client_assets_destroy(ClientAssets *a) {
     free(a->deposit_meshes);free(a->deposit_materials);free(a->scenery_meshes);free(a->scenery_materials);
     if(a->skins)for(uint32_t i=0;i<a->actor_count;++i){
         auto &skin=a->skins[i];
-        free(skin.equipment);free(skin.cargo);free(skin.wearables);free(skin.footfall_phases);
+        free(skin.cargo);free(skin.wearables);free(skin.footfall_phases);
         if(skin.cosmetics)for(uint32_t j=0;j<skin.cosmetic_count;++j)free(skin.cosmetics[j].choices);
         free(skin.cosmetics);
     }

@@ -12,6 +12,17 @@ namespace v=veingine::examples::veinbash;
 namespace a=veingine::assets;
 namespace e=veingine::ecs;
 namespace s=veingine::scene;
+// A test chooses a real bootstrap item used by an authored harvest
+// source; equipment remains in the explicit layout and actual runtime slot.
+static uint32_t starter_tool(const v::EconomyDefinitions &economy,uint32_t actor){
+    const auto &layout=*economy.actors[actor];
+    for(uint32_t i=0;i<layout.slot_count;++i){
+        const auto item=layout.slots[i].initial;
+        if(item==v::inventory_no_item)continue;
+        for(uint32_t j=0;j<economy.deposit_count;++j)if(economy.deposits[j].required_tool==item)return item;
+    }
+    return v::inventory_no_item;
+}
 static void check(bool valid,const char *label){
     if(!valid){fprintf(stderr,"Shipped gameplay: %s\n",label);exit(1);}
 }
@@ -83,7 +94,6 @@ int main(int argc,char **argv){
     const uint32_t columns=v::map_columns(world.map),rows=v::map_rows(world.map);
     for(uint32_t i=0;i<cfg->spawn_count;++i){
         if(cfg->spawns[i].player!=local_player)continue;
-        const auto tool=economy.actors[spawns[i].definition]->equipped_tool;
         uint32_t current{};
         v::ActorView body_data{};const auto *body=v::world_actor_view(world,units[i],&body_data);
         if(!body||!v::map_world_to_cell(world.map,spawns[i].x,spawns[i].z,&current)||
@@ -93,7 +103,7 @@ int main(int argc,char **argv){
             const bool opposite=bridge.along_x?
                 (spawns[i].x<x0&&d.x-d.interact_range>x1)||(spawns[i].x>x1&&d.x+d.interact_range<x0):
                 (spawns[i].z<z0&&d.z-d.interact_range>z1)||(spawns[i].z>z1&&d.z+d.interact_range<z0);
-            if(tool!=d.required_tool||!opposite)continue;
+            if(d.required_tool==v::inventory_no_tool||!v::inventory_has_equipped(stock,units[i],d.required_tool)||!opposite)continue;
             const double cx=double(d.x)/cell_size+columns*.5,cz=double(d.z)/cell_size+rows*.5;
             const double extent=d.interact_range/cell_size;
             const uint32_t min_x=uint32_t(fmax(0.,floor(cx-extent))),max_x=uint32_t(fmin(columns-1.,floor(cx+extent)));
@@ -201,10 +211,9 @@ int main(int argc,char **argv){
             uint32_t selected=UINT32_MAX,dep=UINT32_MAX;double best=INFINITY;
             for(uint32_t i=0;i<cfg->spawn_count;++i){
                 if(cfg->spawns[i].player!=local_player)continue;
-                const auto tool=economy.actors[spawns[i].definition]->equipped_tool;
                 for(uint32_t j=0;j<economy.deposit_count;++j){
                     const auto &d=economy.deposits[j];uint64_t left{};
-                    if(d.resource!=term.resource||d.required_tool!=tool||
+                    if(d.resource!=term.resource||(d.required_tool!=v::inventory_no_tool&&!v::inventory_has_equipped(stock,units[i],d.required_tool))||
                        !v::inventory_deposit_remaining(stock,v::logistics_deposit_entity(log,j),&left)||!left)continue;
                     const auto *pos=static_cast<const s::Transform *>(e::ecs_get_const(world.ecs,units[i],world.scene.local));
                     if(!pos)continue;
@@ -298,7 +307,7 @@ int main(int argc,char **argv){
     uint32_t recruit=UINT32_MAX,missing_best=UINT32_MAX;
     for(uint32_t i=0;i<economy.recruitment_count;++i){
         const auto &r=economy.recruitments[i];
-        if(r.building!=building||economy.actors[r.actor]->equipped_tool==v::inventory_no_tool)continue;
+        if(r.building!=building||starter_tool(economy,r.actor)==v::inventory_no_tool)continue;
         uint32_t missing=0;
         for(uint32_t j=0;j<r.input_count;++j){
             uint64_t have{};check(v::inventory_quantity(stock,storage,r.inputs[j].resource,&have),"check training stock");
@@ -323,7 +332,7 @@ int main(int argc,char **argv){
             for(uint32_t k=0;k<economy.deposit_count;++k){
                 const auto &d=economy.deposits[k];
                 uint64_t left{};
-                if(d.resource!=required.resource||d.required_tool!=held.equipped||
+                if(d.resource!=required.resource||(d.required_tool!=v::inventory_no_tool&&!v::inventory_has_equipped(stock,units[j],d.required_tool))||
                    !v::inventory_deposit_remaining(stock,v::logistics_deposit_entity(log,k),&left)||!left)continue;
                 double length=hypot(double(pos->translation.x)-d.x,double(pos->translation.z)-d.z)+
                               hypot(double(ht->translation.x)-d.x,double(ht->translation.z)-d.z);
@@ -341,7 +350,7 @@ int main(int argc,char **argv){
               move_away(units[unit_index],storage),"deliver training resource and clear actual access");
     }
     // A real crafted tool, not an item seeded after bootstrap.
-    const uint32_t tool=economy.actors[training_def.actor]->equipped_tool;
+    const uint32_t tool=starter_tool(economy,training_def.actor);
     uint32_t craft=UINT32_MAX;
     for(uint32_t i=0;i<economy.recipe_count;++i){
         const auto &r=economy.recipes[i];
@@ -360,10 +369,11 @@ int main(int argc,char **argv){
     v::RecruitmentTask completed{};v::InventoryTotals newborn{};
     check(v::recruitment_task(training,storage,&completed)&&completed.phase==v::RECRUITMENT_COMPLETE&&
           completed.spawned.generation&&v::actors_stats(actors).actors==before_population+1&&
-          v::inventory_totals(stock,completed.spawned,&newborn)&&!newborn.units&&newborn.equipped==v::inventory_no_tool,
+          v::inventory_totals(stock,completed.spawned,&newborn)&&!newborn.units&&newborn.equipped_slots==0,
           "actual trained empty worker");
-    check(v::logistics_equip_from_storage(log,owner,completed.spawned,storage,tool)==v::LOGISTICS_OK&&
-          v::inventory_totals(stock,completed.spawned,&newborn)&&newborn.equipped==tool&&
+    uint32_t equip_slot{};check(v::inventory_choose_slot(stock,completed.spawned,tool,&equip_slot),"authored compatible slot");
+    check(v::logistics_equip_slot_from_storage(log,owner,completed.spawned,storage,equip_slot,tool)==v::INVENTORY_OK&&
+          v::inventory_totals(stock,completed.spawned,&newborn)&&v::inventory_has_equipped(stock,completed.spawned,tool)&&
           v::inventory_quantity(stock,storage,tool,&tools_before)&&tools_before+1==tools_after,
           "physical new worker equip uses crafted warehouse stock");
     // The recruited person must actually work with its new item.
@@ -372,7 +382,7 @@ int main(int argc,char **argv){
     check(born!=nullptr,"newborn world transform");
     for(uint32_t i=0;i<economy.deposit_count;++i){
         const auto &d=economy.deposits[i];uint64_t remaining{};
-        if(d.required_tool!=tool||!v::inventory_deposit_remaining(stock,v::logistics_deposit_entity(log,i),&remaining)||!remaining)continue;
+        if(d.required_tool!=tool||!v::inventory_has_equipped(stock,completed.spawned,tool)||!v::inventory_deposit_remaining(stock,v::logistics_deposit_entity(log,i),&remaining)||!remaining)continue;
         const double length=hypot(double(born->translation.x)-d.x,double(born->translation.z)-d.z);
         if(length<distance){distance=length;work_deposit=i;}
     }

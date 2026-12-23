@@ -57,15 +57,27 @@ bool smoke_frame(Client &c,const RunOptions &o,uint64_t fixed_ns,uint32_t *frame
             if(ok&&!o.crowd_smoke&&!o.combat_smoke&&!o.orders_smoke&&!o.environment_smoke){
                 auto *stock=logistics_inventory(c.match->logistics);
                 const auto owner=c.match->players[c.local_player].entity;
-                const auto worker=c.selection.entries[0];InventoryTotals totals{};bool shown{};
+                const auto worker=c.selection.entries[0];bool shown{};
+                const auto *prefab=world_prefab(c.match->world,worker);ActorView actor{};
+                uint32_t slot=UINT32_MAX,item=UINT32_MAX;
+                if(prefab&&world_actor_view(c.match->world,worker,&actor)&&actor.definition<c.assets.actor_count){
+                    const auto &skin=c.assets.skins[actor.definition];
+                    for(uint32_t j=0;j<skin.wearable_count;++j){
+                        const auto &w=skin.wearables[j];uint32_t held{};
+                        if(w.work_clip!=UINT32_MAX&&inventory_slot_resource(stock,worker,w.slot,&held)&&held==w.resource){
+                            slot=w.slot;item=w.resource;break;
+                        }
+                    }
+                }
                 // Test the same inventory mutation/runtime skin path, then restore
                 // the original equipment before capture and cleanup.
-                ok=inventory_totals(stock,worker,&totals)&&
+                ok=slot!=UINT32_MAX&&item!=UINT32_MAX&&
+                   match_issue(c.match,owner,&worker,1,{ORDER_STOP},false).accepted==1&&
                    actor_visual_equipment_matches(c.present,c.match->world,c.render_ids,c.actor_visual_ids,c.assets,stock,worker,&shown)&&shown&&
-                   inventory_unequip(stock,owner,worker)==INVENTORY_OK&&
+                   match_unequip_slot(c.match,owner,worker,slot)==INVENTORY_OK&&
                    actor_visual_update(c.present,c.match->world,c.render_ids,c.actor_visual_ids,c.assets,stock,double(fixed_ns)*1e-9)&&
                    actor_visual_equipment_matches(c.present,c.match->world,c.render_ids,c.actor_visual_ids,c.assets,stock,worker,&shown)&&!shown&&
-                   inventory_equip(stock,owner,worker,totals.equipped)==INVENTORY_OK&&
+                   match_equip_slot(c.match,owner,worker,{},slot,item)==INVENTORY_OK&&
                    actor_visual_update(c.present,c.match->world,c.render_ids,c.actor_visual_ids,c.assets,stock,double(fixed_ns)*1e-9)&&
                    actor_visual_equipment_matches(c.present,c.match->world,c.render_ids,c.actor_visual_ids,c.assets,stock,worker,&shown)&&shown;
                 if(ok)puts("Veinbash GPU skinning: actual movement frames + equipped tool hide/restore PASS");

@@ -20,7 +20,7 @@ bool smoke_gather(Client &c,uint64_t step_ns,const char *cargo_capture) {
         if(!inventory_totals(stock,e,&totals))return;
         for(uint32_t i=0;i<c.match->economy.deposit_count;++i){
             const auto &d=c.match->economy.deposits[i];
-            if(totals.equipped!=d.required_tool)continue;
+            if(d.required_tool==inventory_no_tool||!inventory_has_equipped(stock,e,d.required_tool))continue;
             r3::ScreenPoint3D p{};
             if(!project_deposit(c,i,&p))continue;
             LogisticsAccess access{};if(!logistics_deposit_access(c.match->logistics,i,&access))continue;
@@ -52,7 +52,7 @@ bool smoke_gather(Client &c,uint64_t step_ns,const char *cargo_capture) {
     ecs::EcsEntity unsuitable{};
     visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &){
         if(!unsuitable.generation&&(e != worker)&&(a.owner == player.entity)&&world_health(c.match->world,e)>0&&
-           !eligible_order(actor_command_facts(c,e),ORDER_GATHER,d.required_tool))unsuitable=e;
+           !eligible_order(c,e,ORDER_GATHER,d.required_tool))unsuitable=e;
     });
     MoveOrder unchanged{};LogisticsTask old_task{};bool had_task=false;
     if(unsuitable.generation){
@@ -103,7 +103,8 @@ bool smoke_gather(Client &c,uint64_t step_ns,const char *cargo_capture) {
             const auto *anim=static_cast<const animation::AnimationPlayer *>(ecs::ecs_get_const(c.present.ecs,presentation_proxy(c.present,worker),c.actor_visual_ids.animation));
             if(a&&anim&&anim->ready&&a->definition<c.assets.actor_count){
                 const auto &skin=c.assets.skins[a->definition];uint32_t clip=skin.handle_clip;
-                for(uint32_t j=0;j<skin.equipment_count;++j)if(skin.equipment[j].resource==d.required_tool)clip=skin.equipment[j].work_clip;
+                const auto *item=actor_equipped_work_visual(skin,stock,worker,d.required_tool);
+                if(item)clip=item->work_clip;else if(d.required_tool!=inventory_no_tool)clip=UINT32_MAX;
                 work_seen|=anim->clip==clip;
             }
         }
@@ -143,7 +144,7 @@ bool smoke_crowd(Client &c,uint64_t step_ns,const char *cargo_capture){
         visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &t){
             if((a.owner != owner)||world_health(c.match->world,e)<=0)return;
             InventoryTotals totals{};
-            if(!inventory_totals(stock,e,&totals)||totals.equipped!=def.required_tool)return;
+            if(!inventory_totals(stock,e,&totals)||!inventory_has_equipped(stock,e,def.required_tool))return;
             const double dist=hypot(double(t.translation.x)-source_point.x,double(t.translation.z)-source_point.z);
             for(uint32_t n=0;n<count;++n)if(dist<distances[n]){
                 for(uint32_t j=count-1;j>n;--j){candidate[j]=candidate[j-1];distances[j]=distances[j-1];}

@@ -219,11 +219,18 @@ bool owned_live_mover(const MatchRuntime &m,ecs::EcsEntity owner,ecs::EcsEntity 
     return world_motion(m.world,actor)&&world_alive(m.world,actor)&&world_owner(m.world,actor)==owner;
 }
 }
-bool match_can_change_equipment(const MatchRuntime &m,ecs::EcsEntity owner,ecs::EcsEntity actor){
+namespace {
+bool idle_order_actor(const MatchRuntime &m,ecs::EcsEntity owner,ecs::EcsEntity actor){
     if(!accepts_command(&m,owner)||!owned_live_mover(m,owner,actor))return false;
     OrderView queue{};const auto *move=get<MoveOrder>(m,actor,m.world.movement);
-    return move&&!move->route.generation&&move->state!=MOVE_TRAVELLING&&move->state!=MOVE_BLOCKED&&
+    return move&&!move->route.generation&&(move->state==MOVE_IDLE||move->state==MOVE_ARRIVED)&&
            !(orders_view(m.orders,actor,&queue)&&(queue.active||queue.pending));
+}
+}
+bool match_can_change_equipment(const MatchRuntime &m,ecs::EcsEntity owner,ecs::EcsEntity actor){
+    LogisticsTask task{};
+    return idle_order_actor(m,owner,actor)&&
+           (!logistics_task(m.logistics,actor,&task)||task.phase==LOGISTICS_COMPLETE);
 }
 LogisticsStatus match_recipe_start(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity building,uint32_t recipe){
     return accepts_command(m,owner)?logistics_recipe_start(m->logistics,owner,building,recipe):LOGISTICS_OWNER;
@@ -234,17 +241,9 @@ RecruitmentStatus match_recruitment_start(MatchRuntime *m,ecs::EcsEntity owner,e
 RecruitmentStatus match_recruitment_cancel(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity building){
     return accepts_command(m,owner)?recruitment_cancel(m->recruitment,owner,building):RECRUITMENT_OWNER;
 }
-LogisticsStatus match_equip_tool(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity storage,uint32_t resource){
-    if(!accepts_command(m,owner)||!owned_live_mover(*m,owner,actor))return LOGISTICS_OWNER;
-    return match_can_change_equipment(*m,owner,actor)?logistics_equip_from_storage(m->logistics,owner,actor,storage,resource):LOGISTICS_BLOCKED;
-}
 InventoryStatus match_equip_slot(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity storage,uint32_t slot,uint32_t resource){
     if(!accepts_command(m,owner)||!owned_live_mover(*m,owner,actor))return INVENTORY_OWNER;
     return match_can_change_equipment(*m,owner,actor)?logistics_equip_slot_from_storage(m->logistics,owner,actor,storage,slot,resource):INVENTORY_INVALID;
-}
-InventoryStatus match_unequip(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor){
-    if(!accepts_command(m,owner)||!owned_live_mover(*m,owner,actor))return INVENTORY_OWNER;
-    return match_can_change_equipment(*m,owner,actor)?inventory_unequip(logistics_inventory(m->logistics),owner,actor):INVENTORY_INVALID;
 }
 InventoryStatus match_unequip_slot(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,uint32_t slot){
     if(!accepts_command(m,owner)||!owned_live_mover(*m,owner,actor))return INVENTORY_OWNER;
@@ -254,7 +253,7 @@ LogisticsStatus match_retry_logistics(MatchRuntime *m,ecs::EcsEntity owner,ecs::
     if(!accepts_command(m,owner)||!owned_live_mover(*m,owner,actor))return LOGISTICS_OWNER;
     // A retry is a continuation of paused work, not permission to override an
     // unrelated active/queued command or a route issued after it paused.
-    if(!match_can_change_equipment(*m,owner,actor))return LOGISTICS_INTERRUPTED;
+    if(!idle_order_actor(*m,owner,actor))return LOGISTICS_INTERRUPTED;
     return logistics_retry(m->logistics,owner,actor);
 }
 PlacementStatus match_check_placement(const MatchRuntime &m,ecs::EcsEntity owner,uint32_t definition,float x,float z,bool hq){return placement(m,owner,definition,x,z,hq,true);}

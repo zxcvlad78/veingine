@@ -24,7 +24,6 @@ struct EconomySlotDef {
 struct InventoryLayoutDef {
     const char *prefab;
     InventoryCapacity legacy_capacity{};
-    const char *equipped_tool;
     const EconomySlotDef *slots{};uint32_t slot_count{};
 };
 struct ConstructionPlanDef {
@@ -54,7 +53,7 @@ struct RecruitmentDef {
 };
 struct EconomyContent {
     uint32_t version;
-    const ToolDef *tools;
+    const ToolDef *tools; // v1 migration only, never runtime classification
     uint32_t tool_count;
     const InventoryLayoutDef *layouts;
     uint32_t layout_count;
@@ -86,7 +85,6 @@ struct EconomyTool {
 struct EconomyPrefab {
     const InventoryCapacity *capacity{};
     const InteractionAccess *access{};
-    uint32_t equipped_tool{inventory_no_tool};
     const InventoryEquipmentSlot *slots{};uint32_t slot_count{};
     uint64_t construction_ns{};
     const ResourceAmount *construction_inputs{};

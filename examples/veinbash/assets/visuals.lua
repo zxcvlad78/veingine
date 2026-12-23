@@ -24,6 +24,9 @@ local function wardrobe(profile)
     local item=profile.."_"..part[2]
     result[#result+1]={slot=part[1],resource=item,mesh="models/"..item..".skmesh"}
   end
+  -- Authored held slot uses the same rig and actual item as every layer.
+  result[#result+1]={slot="held",resource="axe",work_clip=3,work_contact=.58,mesh="models/"..profile.."_axe.skmesh"}
+  result[#result+1]={slot="held",resource="pickaxe",work_clip=4,work_contact=.62,mesh="models/"..profile.."_pickaxe.skmesh"}
   return result
 end
 -- Intrinsic hair is not inventory. Helmet/hood occlusion derives from the
@@ -150,7 +153,6 @@ visual_config {
        footfall_phases={0,.5},pickup_contact=.81,drop_contact=.43,
        bounds_min={-.652,-.005,-.509},bounds_max={.854,2.383,1.108},
        wearables=wardrobe("roadwarden"),cosmetics=hair("roadwarden"),
-       equipment={{resource="pickaxe",work_clip=4,work_contact=.62,mesh="models/roadwarden_pickaxe.skmesh"},{resource="axe",work_clip=3,work_contact=.58,mesh="models/roadwarden_axe.skmesh"}},
        cargo=cargo,cargo_bounds_min=cargo_min,cargo_bounds_max=cargo_max},
       {mesh="models/salvager_rigged.skmesh",rig="models/salvager_rigged.rig",
        idle_clip=1,move_clip=2,construct_clip=5,handle_clip=6,attack_clip=7,move_speed=1.105,transition_seconds=.16,forward_yaw=0,turn_speed=9,
@@ -159,14 +161,13 @@ visual_config {
        footfall_phases={0,.5},pickup_contact=.81,drop_contact=.43,
        bounds_min={-.609,-.005,-.475},bounds_max={.797,2.224,1.034},
        wearables=wardrobe("salvager"),cosmetics=hair("salvager"),
-       equipment={{resource="axe",work_clip=3,work_contact=.58,mesh="models/salvager_axe.skmesh"},{resource="pickaxe",work_clip=4,work_contact=.62,mesh="models/salvager_pickaxe.skmesh"}},
        cargo=cargo,cargo_bounds_min=cargo_min,cargo_bounds_max=cargo_max},
       -- Original 27-joint quadruped rig: no reuse of human work clips or
       -- equipment. Four actual stance contacts, 2/3 metre per second nominal.
       {mesh="models/ash_wolf.skmesh",rig="models/ash_wolf.rig",
        idle_clip=1,move_clip=2,attack_clip=3,move_speed=.666667,transition_seconds=.12,forward_yaw=0,turn_speed=9,
        footfall_phases={0,.25,.5,.75},bounds_min={-.259,-.008,-.990},bounds_max={.265,1.132,1.016},
-       equipment={},cargo={}}
+       cargo={}}
     },
     water={material="water",depth_range=1.8,shallow={1,.98,.85},deep={.28,.48,.9},minimap={.10,.28,.48}},
     bridges={{mesh="models/bridge.mesh",span=12,lane=4}},

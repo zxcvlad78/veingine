@@ -72,10 +72,7 @@ LogisticsStatus route_status(ActorStatus s) {
 bool has_tool(const Logistics *l, ecs::EcsEntity actor, uint32_t tool) {
     if (tool == inventory_no_tool)
         return true;
-    InventoryTotals totals{};
-    uint64_t quantity{};
-    return inventory_totals(l->stock, actor, &totals) && totals.equipped == tool &&
-           inventory_quantity(l->stock, actor, tool, &quantity) && quantity > 0;
+    return inventory_has_equipped(l->stock,actor,tool);
 }
 bool deposit_point(const Logistics *l, const LogisticsTask &t, LogisticsAccess *p) {
     const auto *index = get<uint32_t>(l, t.deposit, l->deposit_index);
@@ -225,12 +222,8 @@ uint64_t cargo(const Logistics *l, ecs::EcsEntity actor, uint32_t res) {
     uint64_t q{};
     if (!inventory_quantity(l->stock, actor, res, &q))
         return 0;
-    InventoryTotals totals{};
-    // Never deliver the single equipped item if its resource also happens
-    // to be the deposited resource.
-    if (q && inventory_totals(l->stock, actor, &totals) && totals.equipped == res)
-        --q;
-    return q;
+    uint64_t reserved{};
+    return inventory_equipped_quantity(l->stock,actor,res,&reserved)&&reserved<=q?q-reserved:0;
 }
 bool haul_amount_valid(const Logistics *l, const LogisticsTask &t) {
     return t.requested && t.resource < l->world->content->resource_count &&
@@ -655,17 +648,14 @@ static InventoryStatus attach_inventory(Logistics *l,ecs::EcsEntity e,bool seed)
     const bool add_access=!access&&legacy&&definition->access;
     if(add_access&&ecs::ecs_add(l->world->ecs,e,l->world->interaction_access,definition->access)!=ecs::ECS_OK)return INVENTORY_LIMIT;
     if(!has_cap){
-        if(!definition->slot_count&&definition->equipped_tool==inventory_no_tool)return INVENTORY_OK;
+        if(!definition->slot_count)return INVENTORY_OK;
         if(add_access)ecs::ecs_remove(l->world->ecs,e,l->world->interaction_access);
         return INVENTORY_INVALID;
     }
     auto result=inventory_attach(l->stock,e,owner,value,definition->slots,definition->slot_count);
     if(result!=INVENTORY_OK){if(add_access)ecs::ecs_remove(l->world->ecs,e,l->world->interaction_access);return result;}
     if(!seed)return INVENTORY_OK;
-    result=inventory_seed_slots(l->stock,owner,e);
-    if(result!=INVENTORY_OK||definition->equipped_tool==inventory_no_tool)return result;
-    result=inventory_seed(l->stock,owner,e,{definition->equipped_tool,1});
-    return result==INVENTORY_OK?inventory_equip(l->stock,owner,e,definition->equipped_tool):result;
+    return inventory_seed_slots(l->stock,owner,e);
 }
 InventoryStatus logistics_register_actor(Logistics *l,ecs::EcsEntity e){
     if(!l||l->sealed)return l?INVENTORY_SEALED:INVENTORY_INVALID;
@@ -789,33 +779,17 @@ bool logistics_building_access(const Logistics *l, ecs::EcsEntity owner, ecs::Ec
                                LogisticsAccess *out) {
     return l && out && building_point(l, owner, building, out);
 }
-LogisticsStatus logistics_equip_from_storage(Logistics *l,ecs::EcsEntity owner,ecs::EcsEntity actor,
-                                             ecs::EcsEntity storage,uint32_t resource){
-    if(!l||!l->sealed)return LOGISTICS_INVALID;
-    BuildingView b_data{};const auto *b=building_owned(l,storage,owner,&b_data);
-    if(!b||!actor_owned(l,actor,owner))return LOGISTICS_OWNER;
-    if(!b->finished)return LOGISTICS_BLOCKED;
-    bool authored_tool=false;
-    for(uint32_t i=0;i<l->defs->tool_count;++i)
-        if(l->defs->tools[i].resource==resource){authored_tool=true;break;}
-    if(!authored_tool)return LOGISTICS_TOOL;
-    LogisticsAccess p{};
-    const auto *m=get<MoveOrder>(l,actor,l->world->movement);
-    if(!m||m->route.generation||(m->state!=MOVE_IDLE&&m->state!=MOVE_ARRIVED)||
-       !building_point(l,owner,storage,&p)||!near(l,actor,p))return LOGISTICS_BLOCKED;
-    const auto *t=get<LogisticsTask>(l,actor,l->task);
-    if(t&&t->phase!=LOGISTICS_COMPLETE)return LOGISTICS_INTERRUPTED;
-    uint64_t held{};InventoryTotals store{};
-    if(!inventory_totals(l->stock,storage,&store)||!inventory_quantity(l->stock,actor,resource,&held))
-        return LOGISTICS_INVALID;
-    return status(held?inventory_equip(l->stock,owner,actor,resource):
-                  inventory_transfer_and_equip(l->stock,owner,storage,actor,resource));
-}
 InventoryStatus logistics_equip_slot_from_storage(Logistics *l,ecs::EcsEntity owner,ecs::EcsEntity actor,
                                                  ecs::EcsEntity storage,uint32_t slot,uint32_t resource){
     if(!l||!l->sealed)return INVENTORY_INVALID;
     if(!actor_owned(l,actor,owner))return INVENTORY_OWNER;
     if(!inventory_slot_accepts(l->stock,actor,slot,resource))return INVENTORY_TOOL;
+    const auto *m=get<MoveOrder>(l,actor,l->world->movement);
+    const auto *t=get<LogisticsTask>(l,actor,l->task);
+    // Carried stock may be reserved by paused logistics. Releasing it from
+    // order accounting requires cancel/complete, not a local equip bypass.
+    if(!m||m->route.generation||(m->state!=MOVE_IDLE&&m->state!=MOVE_ARRIVED)||
+       (t&&t->phase!=LOGISTICS_COMPLETE))return INVENTORY_INVALID;
     uint32_t current{};uint64_t held{},reserved{};
     if(!inventory_slot_resource(l->stock,actor,slot,&current)||
        !inventory_quantity(l->stock,actor,resource,&held)||
@@ -823,11 +797,8 @@ InventoryStatus logistics_equip_slot_from_storage(Logistics *l,ecs::EcsEntity ow
     if(current==resource||held>reserved)return inventory_equip_slot(l->stock,owner,actor,slot,resource);
     BuildingView b_data{};const auto *b=building_owned(l,storage,owner,&b_data);
     if(!b)return INVENTORY_OWNER;
-    const auto *m=get<MoveOrder>(l,actor,l->world->movement);
-    const auto *t=get<LogisticsTask>(l,actor,l->task);
     LogisticsAccess p{};
-    if(!b->finished||!m||m->route.generation||(m->state!=MOVE_IDLE&&m->state!=MOVE_ARRIVED)||
-       (t&&t->phase!=LOGISTICS_COMPLETE)||!building_point(l,owner,storage,&p)||!near(l,actor,p))
+    if(!b->finished||!building_point(l,owner,storage,&p)||!near(l,actor,p))
         return INVENTORY_INVALID;
     return inventory_transfer_and_equip_slot(l->stock,owner,storage,actor,slot,resource);
 }

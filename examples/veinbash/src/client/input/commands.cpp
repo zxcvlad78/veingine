@@ -62,18 +62,29 @@ ActorCommandFacts actor_command_facts(Client &c,ecs::EcsEntity e){
     f.attack=attack&&attack->damage>0&&attack->reach>0&&attack->period_ns&&attack->impact_ns;
     InventoryTotals totals{};
     if(inventory_totals(logistics_inventory(c.match->logistics),e,&totals)){
-        f.equipped=totals.equipped;
         f.carry=totals.capacity.units>0&&totals.capacity.mass_kg>0;
-        f.gather=f.carry&&f.move&&(c.gather_no_tool||(f.equipped<c.content->resource_count&&c.gather_tools[f.equipped]));
+        const auto *stock=logistics_inventory(c.match->logistics);
+        const InventoryEquipmentSlot *slots{};uint32_t count{};bool has_tool=false,ambiguous=false;
+        if(inventory_equipment_layout(stock,e,&slots,&count))for(uint32_t i=0;i<count;++i){
+            uint32_t item{};
+            if(!inventory_slot_resource(stock,e,i,&item)||item>=c.content->resource_count||
+               !c.gather_tools[item])continue;
+            if(has_tool&&f.gather_tool!=item)ambiguous=true;
+            else f.gather_tool=item;
+            has_tool=true;
+        }
+        if(ambiguous)f.gather_tool=inventory_no_tool;
+        f.gather=f.carry&&f.move&&(c.gather_no_tool||has_tool);
     }
     LogisticsTask task{};f.retry=logistics_task(c.match->logistics,e,&task)&&task.phase==LOGISTICS_PAUSED;
     return f;
 }
-bool eligible_order(const ActorCommandFacts &f,OrderKind kind,uint32_t required_tool){
+bool eligible_order(Client &c,ecs::EcsEntity actor,OrderKind kind,uint32_t required_tool){
+    const auto f=actor_command_facts(c,actor);
     if(!f.owned)return false;
     switch(kind){
     case ORDER_MOVE:case ORDER_STORAGE_MOVE:case ORDER_CONSTRUCT:return f.move;
-    case ORDER_GATHER:return f.move&&f.carry&&(required_tool==inventory_no_tool||f.equipped==required_tool);
+    case ORDER_GATHER:return f.move&&f.carry&&(required_tool==inventory_no_tool||inventory_has_equipped(logistics_inventory(c.match->logistics),actor,required_tool));
     case ORDER_HAUL:return f.move&&f.carry;
     case ORDER_ATTACK:return f.attack;
     case ORDER_STOP:return true;
@@ -96,7 +107,7 @@ bool submit_order(Client &c,OrderCommand command,bool append,uint32_t count=0,ui
     uint32_t eligible=0;
     for(uint32_t i=0;i<selected&&eligible<count;++i){
         const auto e=c.selection.entries[i];
-        if(eligible_order(actor_command_facts(c,e),command.kind,required_tool))c.command_members[eligible++]=e;
+        if(eligible_order(c,e,command.kind,required_tool))c.command_members[eligible++]=e;
     }
     if(!eligible){status(c,command.kind==ORDER_GATHER?"No selected unit has a suitable equipped tool.":"No selected unit can perform this order.");return false;}
     const auto r=match_issue(c.match,owner,c.command_members,eligible,command,append);
@@ -209,13 +220,8 @@ bool actual_resource(Client &c,ecs::EcsEntity container,uint32_t resource){
     return container.generation&&resource<c.content->resource_count&&
         inventory_quantity(logistics_inventory(c.match->logistics),container,resource,&qty)&&qty;
 }
-bool authored_tool(const Client &c,uint32_t resource){
-    for(uint32_t i=0;i<c.match->economy.tool_count;++i)if(c.match->economy.tools[i].resource==resource)return true;
-    return false;
-}
 bool equipment_resource(const Client &c,uint32_t resource){
     if(resource>=c.content->resource_count)return false;
-    if(authored_tool(c,resource))return true;
     for(uint32_t i=0;i<c.match->economy.actor_count;++i){
         const auto &a=*c.match->economy.actors[i];
         for(uint32_t j=0;j<a.slot_count;++j){
@@ -229,18 +235,17 @@ bool warehouse_resource(Client &c,uint32_t resource){
     BuildingView source_data{};const auto *source=owned_building(c,c.haul_source,&source_data);
     return source&&world_alive(c.match->world,c.haul_source)&&source->finished&&actual_resource(c,c.haul_source,resource);
 }
-bool actual_tool(Client &c,uint32_t resource){
-    if(!authored_tool(c,resource))return false;
-    if(warehouse_resource(c,resource))return true;
-    for(uint32_t i=0;i<c.selection.count;++i)
-        if(selectable(&c,c.selection.entries[i])&&actual_resource(c,c.selection.entries[i],resource))return true;
-    return false;
-}
 bool eligible_equipment(Client &c,ecs::EcsEntity e,uint32_t resource,uint32_t *slot){
     if(resource>=c.content->resource_count||!selectable(&c,e)||
        (!actual_resource(c,e,resource)&&!warehouse_resource(c,resource)))return false;
-    if(authored_tool(c,resource)){*slot=UINT32_MAX;return true;}
     return inventory_choose_slot(logistics_inventory(c.match->logistics),e,resource,slot);
+}
+bool actual_tool(Client &c,uint32_t resource){
+    for(uint32_t i=0;i<c.selection.count;++i){
+        uint32_t slot{};
+        if(eligible_equipment(c,c.selection.entries[i],resource,&slot))return true;
+    }
+    return false;
 }
 bool any_actual_tool(Client &c){
     for(uint32_t i=0;i<c.match->economy.tool_count;++i)if(actual_tool(c,c.match->economy.tools[i].resource))return true;
@@ -263,8 +268,8 @@ CommandCapabilities command_capabilities(Client &c){
             if(f.attack)add(HUD_ATTACK);
             if(f.gather){
                 add(HUD_GATHER);
-                if(first_gather){result.gather_tool=f.equipped;first_gather=false;}
-                else if(result.gather_tool!=f.equipped)result.gather_tool=inventory_no_tool;
+                if(first_gather){result.gather_tool=f.gather_tool;first_gather=false;}
+                else if(result.gather_tool!=f.gather_tool)result.gather_tool=inventory_no_tool;
             }
             if(f.move&&f.carry&&haul)add(HUD_HAUL);
             if(f.carry&&tool)add(HUD_TOOL);
@@ -432,19 +437,14 @@ bool invoke_action(Client &c,HudAction action){
         return false;
     }
     case HUD_EQUIP:{
-        uint32_t equipped=0,last_code=unsigned(LOGISTICS_INVALID);const char *kind="tool";
+        uint32_t equipped=0,last_code=unsigned(INVENTORY_INVALID);
         for(uint32_t i=0;i<c.selection.count;++i){
             const auto e=c.selection.entries[i];const auto f=actor_command_facts(c,e);uint32_t slot{};
             if(!f.owned||!f.carry||!eligible_equipment(c,e,c.equipment_choice,&slot))continue;
-            if(slot==UINT32_MAX){
-                const auto result=match_equip_tool(c.match,owner,e,c.haul_source,c.equipment_choice);
-                equipped+=result==LOGISTICS_OK;last_code=unsigned(result);kind="tool";
-            }else{
-                const auto result=match_equip_slot(c.match,owner,e,c.haul_source,slot,c.equipment_choice);
-                equipped+=result==INVENTORY_OK;last_code=unsigned(result);kind="equipment";
-            }
+            const auto result=match_equip_slot(c.match,owner,e,c.haul_source,slot,c.equipment_choice);
+            equipped+=result==INVENTORY_OK;last_code=unsigned(result);
         }
-        snprintf(c.status,sizeof(c.status),"Equipped %u/%u units (%s status %u). Carried stock or physical warehouse access.",equipped,c.selection.count,kind,last_code);return equipped!=0;
+        snprintf(c.status,sizeof(c.status),"Equipped %u/%u units (status %u). Carried stock or physical warehouse access.",equipped,c.selection.count,last_code);return equipped!=0;
     }
     case HUD_RETRY:{
         uint32_t resumed=0;for(uint32_t i=0;i<c.selection.count;++i)if(actor_command_facts(c,c.selection.entries[i]).retry)

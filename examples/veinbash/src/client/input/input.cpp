@@ -112,12 +112,6 @@ bool stock_click(Client &c,float x,float y,bool right){
                              result==INVENTORY_OK?"unequipped":"rejected",unsigned(result));return true;
                 }
             }
-            InventoryTotals totals{};
-            if(inventory_totals(stock,container,&totals)&&totals.equipped==r){
-                const auto result=match_unequip(c.match,owner,container);
-                snprintf(c.status,sizeof(c.status),"Working tool: %s (%u). Item stays in inventory.",
-                         result==INVENTORY_OK?"unequipped":"rejected",unsigned(result));return true;
-            }
             return false;
         }
         if(owned_building(c,container)){c.haul_source=container;c.haul_resource=r;}

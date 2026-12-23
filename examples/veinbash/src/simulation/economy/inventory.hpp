@@ -30,9 +30,9 @@ struct InventoryConfig {
 struct InventoryTotals {
     uint64_t units;
     double mass_kg;
-    uint32_t stacks, equipped; // equipped resource or inventory_no_tool
+    uint32_t stacks;
     InventoryCapacity capacity;
-    uint32_t equipped_slots{}; // occupied generic slots plus working tool
+    uint32_t equipped_slots{}; // occupied authored slots
 };
 struct InventoryStats {
     uint32_t used_stacks, max_stacks;
@@ -82,6 +82,7 @@ bool inventory_slot_resource(const InventoryLedger *,ecs::EcsEntity actor,uint32
 bool inventory_equipped_quantity(const InventoryLedger *,ecs::EcsEntity actor,uint32_t resource,uint64_t *out);
 // Read-only authored slot layout and suitability. UI can choose explicitly,
 // or select first empty compatible slot (then first occupied compatible).
+bool inventory_has_equipped(const InventoryLedger *,ecs::EcsEntity actor,uint32_t resource);
 bool inventory_equipment_layout(const InventoryLedger *,ecs::EcsEntity actor,const InventoryEquipmentSlot **slots,uint32_t *count);
 bool inventory_slot_accepts(const InventoryLedger *,ecs::EcsEntity actor,uint32_t slot,uint32_t resource);
 bool inventory_choose_slot(const InventoryLedger *,ecs::EcsEntity actor,uint32_t resource,uint32_t *slot);
@@ -104,16 +105,9 @@ bool inventory_integrity(const InventoryLedger *); // cold full ECS/pool audit
 // distance and work time. Every failed mutation leaves quantities unchanged.
 InventoryStatus inventory_transfer(InventoryLedger *, ecs::EcsEntity owner, ecs::EcsEntity src,
                                    ecs::EcsEntity dst, ResourceAmount);
-// Transfer precisely one existing resource and equip it atomically. No stock or
-// equipment changes on failure, even when adding the sparse equipped component
-// would exceed the ECS memory budget. Previous equipment remains held.
-InventoryStatus inventory_transfer_and_equip(InventoryLedger *, ecs::EcsEntity owner, ecs::EcsEntity src,
-                                              ecs::EcsEntity actor, uint32_t resource);
+// Transfer one actual resource into an explicit compatible slot atomically.
 InventoryStatus inventory_transfer_and_equip_slot(InventoryLedger *,ecs::EcsEntity owner,ecs::EcsEntity src,
                                                    ecs::EcsEntity actor,uint32_t slot,uint32_t resource);
-InventoryStatus inventory_equip(InventoryLedger *, ecs::EcsEntity owner, ecs::EcsEntity actor,
-                                uint32_t resource);
-InventoryStatus inventory_unequip(InventoryLedger *, ecs::EcsEntity owner, ecs::EcsEntity actor);
 // Neutral finite stock in a deposit entity. Required tool is a real resource
 // that must be equipped and still held by the actor, or inventory_no_tool.
 InventoryStatus inventory_add_deposit(InventoryLedger *, ecs::EcsEntity, uint32_t resource,
@@ -123,7 +117,7 @@ InventoryStatus inventory_extract(InventoryLedger *, ecs::EcsEntity owner, ecs::
                                   ecs::EcsEntity deposit, uint64_t quantity);
 // Explicit recipe transition after caller verifies completed processing time.
 // Each list sorted strictly by resource ID; positive amounts, at least one
-// input. Zero outputs atomically consume materials (e.g. completed construction). A resource may appear in both lists. Last equipped tool cannot leave
+// input. Zero outputs atomically consume materials (e.g. completed construction). A resource may appear in both lists. Reserved equipment cannot leave
 // inventory via transfer or recipe; unequip first.
 InventoryStatus inventory_convert(InventoryLedger *, ecs::EcsEntity owner, ecs::EcsEntity container,
                                   const ResourceAmount *inputs, uint32_t input_count,

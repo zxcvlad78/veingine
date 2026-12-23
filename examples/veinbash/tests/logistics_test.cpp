@@ -38,7 +38,7 @@ struct Fixture {
     v::Actors *actors;
     v::Logistics *log;
     e::EcsEntity owner, other, worker, unarmed, store, mill, site, crew[3];
-    uint32_t timber, tool, plank;
+    uint32_t timber, tool, plank;v::InventoryEquipmentSlot slot;
 };
 struct HaulSeed {
     uint64_t source_timber{}, carried_timber{}, site_planks{}, site_timber{};
@@ -59,7 +59,8 @@ static void fixture(Fixture &f, bool storage_full, const HaulSeed *haul = nullpt
             v::content_find_building(f.c, "store", &store) && v::content_find_building(f.c, "sawmill", &mill),
         "stable keys");
     check(veinbash_test::economy_fixture(f.c,f.defs,f.native,f.actors_def,f.buildings),"native capabilities");
-    f.native[f.c.actors[worker]-f.c.prefabs].equipped_tool=f.tool;
+    f.slot={"held",&f.tool,1,f.tool};
+    auto &equipment=f.native[f.c.actors[worker]-f.c.prefabs];equipment.slots=&f.slot;equipment.slot_count=1;
     f.deposits[0] = {f.timber, f.tool, crowd?12u:5u, UINT64_C(400000000), 3.5f, -5.5f, range};
     if(harvest){const auto &o=f.c.objects[0];f.deposits[0]={f.timber,f.tool,o.quantity,o.work_ns,o.x,o.z,o.interact_range,0};}
     f.deposits[1] = {f.timber, f.tool, 5, UINT64_C(400000000), 3.5f, 5.5f, 1.1f};

@@ -29,8 +29,8 @@ return {version=3,prefabs={{id='wood',components={identity={name='Wood'},item_ma
 )LUA";
 constexpr char economy[]=R"LUA(
 local cost={{resource='wood',quantity=2},{resource='board',quantity=1}}
-return {version=2,tools={{resource='axe'},{resource='pick'}},
- equipment_layouts={{prefab='worker',equipped_tool='axe'}},
+return {version=2,
+ equipment_layouts={{prefab='worker',slots={{id='held',items={'axe','pick'},initial='axe'}}}},
  construction_plans={{prefab='mill',
              construction={duration_ns=1000000000,inputs={{resource='wood',quantity=1}}}}},
  deposits={{id='forest',resource='wood',required_tool='axe',x=-1,z=3,interact_range=.4,quantity=10,work_ns=100000000}},
@@ -146,12 +146,12 @@ int main(){
     v::InventoryTotals totals{};
     check(state&&state->owner.index==owner.index&&state->owner.generation==owner.generation&&state->definition==worker&&
           tr&&tr->translation.x==-5&&tr->translation.z==-1&&v::inventory_totals(stock,actor,&totals)&&
-          totals.units==0&&totals.equipped==v::inventory_no_tool,"physical ECS newborn has no magical tools");
+          totals.units==0&&totals.equipped_slots==0,"physical ECS newborn has no magical tools");
     const auto deposit=v::logistics_deposit_entity(log,0);
     check(v::logistics_assign(log,owner,actor,deposit,hq)==v::LOGISTICS_TOOL&&
-          v::logistics_equip_from_storage(log,enemy,actor,hq,axe)==v::LOGISTICS_OWNER&&
-          v::logistics_equip_from_storage(log,owner,blocker,hq,axe)==v::LOGISTICS_BLOCKED&&
-          v::logistics_equip_from_storage(log,owner,actor,hq,wood)==v::LOGISTICS_TOOL,"no remote/unauthorized/invalid equipment or mining");
+          v::logistics_equip_slot_from_storage(log,enemy,actor,hq,0,axe)==v::INVENTORY_OWNER&&
+          v::logistics_equip_slot_from_storage(log,owner,blocker,hq,0,pick)==v::INVENTORY_INVALID&&
+          v::logistics_equip_slot_from_storage(log,owner,actor,hq,0,wood)==v::INVENTORY_TOOL,"no remote/unauthorized/invalid equipment or mining");
     // A real paused haul already loaded the last crafted tool into the
     // newborn inventory. The tool is still reserved cargo until the owner
     // explicitly cancels the order, even while the actor is stationary.
@@ -161,19 +161,19 @@ int main(){
           "loaded haul interrupted while still at source access");
     v::LogisticsTask paused{};
     check(v::logistics_task(log,actor,&paused)&&paused.phase==v::LOGISTICS_PAUSED&&paused.loaded==1&&
-          v::logistics_equip_from_storage(log,owner,actor,hq,axe)==v::LOGISTICS_INTERRUPTED&&
-          v::inventory_totals(stock,actor,&totals)&&totals.equipped==v::inventory_no_tool&&
+          v::logistics_equip_slot_from_storage(log,owner,actor,hq,0,axe)==v::INVENTORY_INVALID&&
+          v::inventory_totals(stock,actor,&totals)&&totals.equipped_slots==0&&
           qty(stock,hq,axe)==0&&qty(stock,actor,axe)==1,"paused loaded haul cannot equip its reserved cargo");
     check(v::logistics_cancel(log,owner,actor)==v::LOGISTICS_OK&&
           v::inventory_transfer(stock,owner,actor,hq,{axe,1})==v::INVENTORY_OK,
           "cancel releases order accounting and return tool at actual storage access");
-    check(v::logistics_equip_from_storage(log,owner,actor,hq,axe)==v::LOGISTICS_OK&&
-          qty(stock,hq,axe)==0&&qty(stock,actor,axe)==1&&v::inventory_totals(stock,actor,&totals)&&totals.equipped==axe,
+    check(v::logistics_equip_slot_from_storage(log,owner,actor,hq,0,axe)==v::INVENTORY_OK&&
+          qty(stock,hq,axe)==0&&qty(stock,actor,axe)==1&&v::inventory_totals(stock,actor,&totals)&&v::inventory_has_equipped(stock,actor,axe),
           "real purchased tool transferred and equipped");
-    check(v::logistics_equip_from_storage(log,owner,actor,hq,pick)==v::LOGISTICS_CAPACITY&&
-          qty(stock,hq,pick)==1&&qty(stock,actor,pick)==0&&v::inventory_totals(stock,actor,&totals)&&totals.equipped==axe,
+    check(v::logistics_equip_slot_from_storage(log,owner,actor,hq,0,pick)==v::INVENTORY_CAPACITY&&
+          qty(stock,hq,pick)==1&&qty(stock,actor,pick)==0&&v::inventory_totals(stock,actor,&totals)&&v::inventory_has_equipped(stock,actor,axe),
           "failed swap preserves prior equipment and both stocks");
-    check(v::logistics_equip_from_storage(log,owner,actor,hq,axe)==v::LOGISTICS_OK&&qty(stock,actor,axe)==1,
+    check(v::logistics_equip_slot_from_storage(log,owner,actor,hq,0,axe)==v::INVENTORY_OK&&qty(stock,actor,axe)==1,
           "already held tool equip does not duplicate stock");
     const auto before=qty(stock,hq,wood);
     check(v::logistics_assign(log,owner,actor,deposit,hq)==v::LOGISTICS_OK,"trained equipped actor earns real resource");

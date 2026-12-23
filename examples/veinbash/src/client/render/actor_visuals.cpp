@@ -13,7 +13,7 @@ namespace veingine::examples::veinbash {
 namespace {
 namespace r3=renderer3d;
 struct VisualMotion {
-    ecs::EcsEntity body{},tool{},cargo{},wearables{},work_site{},extraction_source{};
+    ecs::EcsEntity body{},cargo{},wearables{},work_site{},extraction_source{};
     uint32_t wearable_count{},definition{};
     float x{},z{},yaw{},fade_elapsed{};
     uint32_t previous_frame{},fade_from{},footfalls{};
@@ -54,20 +54,12 @@ bool attachment_visual(PresentationWorld &p,const r3::RenderComponents &ids,ecs:
     mesh->mesh=choice;mesh->material=material;
     return true;
 }
-bool selected_attachment(const World &w,InventoryLedger *ledger,const ActorSkinAsset &skin,ecs::EcsEntity actor,
-                         const EquipmentMeshAsset **tool,const EquipmentMeshAsset **cargo){
-    *tool=nullptr;*cargo=nullptr;
-    if(!skin.equipment_count&&!skin.cargo_count)return true;
+bool selected_cargo(const World &w,InventoryLedger *ledger,const ActorSkinAsset &skin,ecs::EcsEntity actor,
+                    const CargoMeshAsset **cargo){
+    *cargo=nullptr;
+    if(!skin.cargo_count)return true;
     InventoryTotals stock{};
     if(!inventory_totals(ledger,actor,&stock))return false;
-    for(uint32_t i=0;i<skin.equipment_count;++i){
-        const auto &e=skin.equipment[i];
-        if(e.resource!=stock.equipped)continue;
-        uint64_t count{};
-        if(!inventory_quantity(ledger,actor,e.resource,&count))return false;
-        if(count)*tool=&e;
-        break;
-    }
     // A representative bundle depicts the dominant carried material. The
     // ledger, not the current order, determines whether cargo appears.
     double mass=0;
@@ -93,9 +85,8 @@ const WearableMeshAsset *find_wearable(const ActorSkinAsset &skin,uint32_t slot,
 bool update_attachments(PresentationWorld &p,const World &w,const r3::RenderComponents &ids,const ActorVisualComponents &visual,
                         const ClientAssets &assets,InventoryLedger *ledger,const ActorSkinAsset &skin,
                         ecs::EcsEntity actor,const VisualMotion &state,const r3::SkinRenderer &pose){
-    const EquipmentMeshAsset *tool{},*cargo{};
-    if(!selected_attachment(w,ledger,skin,actor,&tool,&cargo)||
-       !attachment_visual(p,ids,state.tool,tool?tool->mesh:assets::AssetHandle{},tool?tool->material:assets::AssetHandle{},pose)||
+    const CargoMeshAsset *cargo{};
+    if(!selected_cargo(w,ledger,skin,actor,&cargo)||
        !attachment_visual(p,ids,state.cargo,cargo?cargo->mesh:assets::AssetHandle{},cargo?cargo->material:assets::AssetHandle{},pose))return false;
     auto child=state.wearables;uint32_t n=0;
     while(child.generation){
@@ -183,7 +174,6 @@ bool spawn_cosmetics(PresentationWorld &p,const r3::RenderComponents &ids,const 
     return code==0;
 }
 void discard_parts(PresentationWorld &p,const ActorVisualComponents &visual,const VisualMotion &state){
-    if(state.tool.generation)ecs::ecs_despawn(p.ecs,state.tool);
     if(state.cargo.generation)ecs::ecs_despawn(p.ecs,state.cargo);
     auto child=state.wearables;
     for(uint32_t i=0;child.generation&&i<state.wearable_count;++i){
@@ -191,8 +181,8 @@ void discard_parts(PresentationWorld &p,const ActorVisualComponents &visual,cons
         const auto next=layer->next;ecs::ecs_despawn(p.ecs,child);child=next;
     }
 }
-bool attachment_matches(PresentationWorld &p,const r3::RenderComponents &ids,ecs::EcsEntity child,
-                        const EquipmentMeshAsset *expected,const r3::SkinRenderer &pose,bool *visible){
+template<typename Attachment> bool attachment_matches(PresentationWorld &p,const r3::RenderComponents &ids,ecs::EcsEntity child,
+                        const Attachment *expected,const r3::SkinRenderer &pose,bool *visible){
     if(!child.generation){*visible=false;return expected==nullptr;}
     const auto *v=get<scene::Visibility>(p,child,p.scene.visibility);
     if(!v||v->visible!=(expected!=nullptr))return false;
@@ -213,6 +203,16 @@ bool palette_sample(const ClientAssets &assets,const ActorSkinAsset &skin,const 
            r3::skin_palette_frame(*palette,player.clip,player.sample.frame1,b);
 }
 } // namespace
+const WearableMeshAsset *actor_equipped_work_visual(const ActorSkinAsset &skin,const InventoryLedger *stock,
+                                                    ecs::EcsEntity actor,uint32_t resource){
+    if(resource==inventory_no_tool)return nullptr;
+    for(uint32_t i=0;i<skin.wearable_count;++i){
+        const auto &item=skin.wearables[i];uint32_t equipped{};
+        if(item.resource==resource&&item.work_clip!=UINT32_MAX&&
+           inventory_slot_resource(stock,actor,item.slot,&equipped)&&equipped==resource)return &item;
+    }
+    return nullptr;
+}
 ecs::EcsEntity actor_visual_body(const PresentationWorld &p,const ActorVisualComponents &visual,ecs::EcsEntity actor){
     const auto proxy=presentation_proxy(p,actor);
     const auto *state=static_cast<const VisualMotion *>(ecs::ecs_get_const(p.ecs,proxy,visual.state));
@@ -223,7 +223,7 @@ uint32_t actor_visual_world_capacity(const ClientAssets &assets){
     for(uint32_t i=0;i<assets.actor_count;++i){
         const auto &s=assets.skins[i];
         if(!s.rig.generation)continue;
-        const uint64_t n=2ull+uint64_t(s.equipment_count!=0)+uint64_t(s.cargo_count!=0)+s.wearable_slot_count+s.cosmetic_count;
+        const uint64_t n=2ull+uint64_t(s.cargo_count!=0)+s.wearable_slot_count+s.cosmetic_count;
         if(n>UINT32_MAX)return 0;
         if(n>result)result=uint32_t(n);
     }
@@ -233,7 +233,7 @@ uint32_t actor_visual_capacity(const ClientAssets &assets){
     uint32_t result=1;
     for(uint32_t i=0;i<assets.actor_count;++i){
         const auto &s=assets.skins[i];
-        const uint64_t n=1ull+uint64_t(s.equipment_count!=0)+uint64_t(s.cargo_count!=0)+s.wearable_slot_count+s.cosmetic_count;
+        const uint64_t n=1ull+uint64_t(s.cargo_count!=0)+s.wearable_slot_count+s.cosmetic_count;
         if(n>UINT32_MAX)return 0;
         if(n>result)result=uint32_t(n);
     }
@@ -245,10 +245,9 @@ bool actor_visual_parts(const PresentationWorld &p,const ActorVisualComponents &
     const auto proxy=presentation_proxy(p,actor);
     const auto *state=static_cast<const VisualMotion *>(ecs::ecs_get_const(p.ecs,proxy,visual.state));
     if(!state){*count=0;return true;}
-    const uint64_t total=uint64_t(state->tool.generation!=0)+uint64_t(state->cargo.generation!=0)+state->wearable_count;
+    const uint64_t total=uint64_t(state->cargo.generation!=0)+state->wearable_count;
     if(total>UINT32_MAX||(out&&capacity<total))return false;
     uint32_t n=0;
-    if(state->tool.generation){if(out)out[n]=state->tool;++n;}
     if(state->cargo.generation){if(out)out[n]=state->cargo;++n;}
     auto child=state->wearables;
     for(uint32_t i=0;i<state->wearable_count;++i){
@@ -313,8 +312,7 @@ bool actor_visual_attach(PresentationWorld &p,const World &w,const renderer3d::R
        ecs::ecs_set(p.ecs,state.body,p.scene.visibility,&shown)!=ecs::ECS_OK||
        (visual.lod!=UINT32_MAX&&client_mesh_lod(assets,mesh.mesh,&lod.set)&&
         ecs::ecs_add(p.ecs,state.body,visual.lod,&lod)!=ecs::ECS_OK))return fail();
-    if((skin.equipment_count&&!spawn_attachment(p,ids,state.body,mesh,render_pose,skin.equipment[0].mesh,skin.equipment[0].material,skin.bounds,&state.tool))||
-       (skin.cargo_count&&!spawn_attachment(p,ids,state.body,mesh,render_pose,skin.cargo[0].mesh,skin.cargo[0].material,skin.cargo_bounds,&state.cargo))||
+    if((skin.cargo_count&&!spawn_attachment(p,ids,state.body,mesh,render_pose,skin.cargo[0].mesh,skin.cargo[0].material,skin.cargo_bounds,&state.cargo))||
        !spawn_wearables(p,ids,visual,assets,skin,state.body,mesh,render_pose,state)||
        !spawn_cosmetics(p,ids,visual,assets,skin,state.body,mesh,render_pose,appearance_code,state)||
        !update_attachments(p,w,ids,visual,assets,stock,skin,actor,state,render_pose))return fail();
@@ -330,8 +328,24 @@ bool actor_visual_equipment_matches(PresentationWorld &p,const World &w,const r3
     const auto *pose=get<r3::SkinRenderer>(p,actor_visual_body(p,visual,e),ids.skin);
     if(!a||!state||!pose||a->definition>=assets.actor_count)return false;
     const auto &skin=assets.skins[a->definition];
-    const EquipmentMeshAsset *tool{},*cargo{};
-    return selected_attachment(w,stock,skin,e,&tool,&cargo)&&attachment_matches(p,ids,state->tool,tool,*pose,visible);
+    *visible=false;
+    auto child=state->wearables;
+    for(uint32_t n=0;n<state->wearable_count;++n){
+        const auto *layer=get<WearableVisual>(p,child,visual.wearable);if(!layer)return false;
+        if(!layer->cosmetic){
+            bool work_slot=false;
+            for(uint32_t j=0;j<skin.wearable_count;++j)if(skin.wearables[j].slot==layer->slot&&skin.wearables[j].work_clip!=UINT32_MAX){work_slot=true;break;}
+            if(work_slot){
+                uint32_t item{};bool shown{};
+                if(!inventory_slot_resource(stock,e,layer->slot,&item))return false;
+                const auto *expected=find_wearable(skin,layer->slot,item);
+                if(!attachment_matches(p,ids,child,expected,*pose,&shown))return false;
+                *visible|=shown&&expected&&expected->work_clip!=UINT32_MAX;
+            }
+        }
+        child=layer->next;
+    }
+    return !child.generation;
 }
 bool actor_visual_cargo_matches(PresentationWorld &p,const World &w,const r3::RenderComponents &ids,const ActorVisualComponents &visual,
                                 const ClientAssets &assets,InventoryLedger *stock,ecs::EcsEntity e,bool *visible,uint32_t *resource){
@@ -340,8 +354,8 @@ bool actor_visual_cargo_matches(PresentationWorld &p,const World &w,const r3::Re
     const auto *pose=get<r3::SkinRenderer>(p,actor_visual_body(p,visual,e),ids.skin);
     if(!a||!state||!pose||a->definition>=assets.actor_count)return false;
     const auto &skin=assets.skins[a->definition];
-    const EquipmentMeshAsset *tool{},*cargo{};
-    if(!selected_attachment(w,stock,skin,e,&tool,&cargo))return false;
+    const CargoMeshAsset *cargo{};
+    if(!selected_cargo(w,stock,skin,e,&cargo))return false;
     *resource=cargo?cargo->resource:UINT32_MAX;
     return attachment_matches(p,ids,state->cargo,cargo,*pose,visible);
 }
@@ -408,9 +422,10 @@ bool actor_visual_update(PresentationWorld &p,const World &w,const renderer3d::R
                         action=skin.handle_clip;target_entity=task.deposit;
                         const auto &deposit=economy->deposits[task.deposit_index];
                         float marker=skin.pickup_contact,duration=skin.handle_clip_seconds;
-                        for(uint32_t j=0;j<skin.equipment_count;++j)if(skin.equipment[j].resource==deposit.required_tool){
-                            action=skin.equipment[j].work_clip;marker=skin.equipment[j].work_contact;
-                            duration=skin.equipment[j].work_clip_seconds;break;
+                        if(deposit.required_tool!=inventory_no_tool){
+                            const auto *item=actor_equipped_work_visual(skin,stock,actors[i],deposit.required_tool);
+                            action=item?item->work_clip:UINT32_MAX;
+                            if(item){marker=item->work_contact;duration=item->work_clip_seconds;}
                         }
                         work_sync=action!=UINT32_MAX;extracting_now=work_sync;
                         if(!work_sync){action=skin.idle_clip;target_entity={};}

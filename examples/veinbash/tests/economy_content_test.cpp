@@ -65,7 +65,7 @@ int main(int argc, char **argv) {
     check(content_find_resource(c, "wood", &wood) && content_find_resource(c, "tool", &tool) &&
               content_find_resource(c, "board", &board),
           "resource lookup");
-    check(d.actor_count == 1 && d.actors[0]->equipped_tool == tool && d.deposits[0].resource == wood &&
+    check(d.actor_count == 1 && d.actors[0]->slot_count==1&&d.actors[0]->slots[0].initial==tool && d.deposits[0].resource == wood &&
               d.deposits[0].required_tool == tool && d.deposits[0].quantity == 100 &&
               d.deposit_count==2&&d.deposits[0].object_index==UINT32_MAX&&d.deposits[1].object_index==0&&
               d.deposits[1].resource==wood&&d.deposits[1].required_tool==tool&&d.deposits[1].quantity==7&&
@@ -162,7 +162,7 @@ return {version=3,prefabs={
  inventory_capacity={units=4,mass_kg=10},interaction_access={offset_x=2,offset_z=0,range=1}}}},
  map={columns=4,rows=4,cell_size=2,costs=costs,starts={{id='start',building='bare',x=-3,z=-3}}}}
 )LUA";
-    const char mixed_economy[]=R"LUA(return {version=2,tools={},equipment_layouts={
+    const char mixed_economy[]=R"LUA(return {version=2,equipment_layouts={
 {prefab='mixed',slots={{id='pouch',items={'item'}}}}},construction_plans={},deposits={},recipes={}})LUA";
     check(content_load(&mixed,mixed_content,strlen(mixed_content),limits,error,sizeof(error)),"optional native capabilities");
     raw=load(server,type,"mixed.lua",mixed_economy,&h,&info);
@@ -210,9 +210,9 @@ return {version=3,prefabs={
     logistics_destroy(log);actors_destroy(actors);world_destroy(&world);
     economy_definitions_destroy(&d);check(a::asset_release(server,h)==a::ASSET_OK,"release mixed layout");
     const char *invalid_native[]={
-        "return {version=2,tools={},equipment_layouts={{prefab='animal',slots={{id='pouch',items={'item'}}}}},construction_plans={},deposits={},recipes={}}",
-        "return {version=2,tools={},equipment_layouts={},construction_plans={{prefab='bare',construction={duration_ns=1,inputs={{resource='item',quantity=1}}}}},deposits={},recipes={}}",
-        "return {version=2,tools={},equipment_layouts={},construction_plans={},deposits={},recipes={{id='r',building='bare',duration_ns=1,inputs={{resource='item',quantity=1}},outputs={{resource='item',quantity=1}}}}}"};
+        "return {version=2,equipment_layouts={{prefab='animal',slots={{id='pouch',items={'item'}}}}},construction_plans={},deposits={},recipes={}}",
+        "return {version=2,equipment_layouts={},construction_plans={{prefab='bare',construction={duration_ns=1,inputs={{resource='item',quantity=1}}}}},deposits={},recipes={}}",
+        "return {version=2,equipment_layouts={},construction_plans={},deposits={},recipes={{id='r',building='bare',duration_ns=1,inputs={{resource='item',quantity=1}},outputs={{resource='item',quantity=1}}}}}"};
     for(const char *text:invalid_native){
         raw=load(server,type,"invalid-native.lua",text,&h,&info);
         check(raw&&!economy_resolve(*raw,mixed,&d,1<<20,error,sizeof(error))&&!d.allocated_bytes,"reject missing native capacity/access required by action");

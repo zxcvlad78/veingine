@@ -110,6 +110,7 @@ int main(){
     constexpr char source[]=
         "return {version=3,prefabs={"
         "{id='worker',components={identity={name='Worker'},motion={speed=1,radius=.25}}},"
+        "{id='item',components={identity={name='Item'},item_mass={unit_mass=1}}},"
         "{id='hall',components={identity={name='Hall'},footprint={width=.4,depth=.4}}}},"
         "map={columns=4,rows=4,cell_size=2,costs={1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},"
         "starts={{id='start',building='hall',x=-3,z=-3}}}}";
@@ -128,6 +129,12 @@ int main(){
     check(v::world_spawn_prefab(world,*content.actors[worker],{&world.scene.local,1},1,&actor)==e::ECS_OK,"spawn root");
     auto *stock=v::inventory_create(world.ecs,&content,{8,4,1<<20},world.owner,world.inventory_capacity);
     check(stock,"stock ledger");
+    e::EcsEntity owner{};uint32_t item{};
+    check(e::ecs_spawn(world.ecs,{nullptr,0},&owner)==e::ECS_OK&&
+          v::content_find_resource(content,"item",&item),"slot fixture owner/item");
+    const v::InventoryEquipmentSlot slots[]{{"left",&item,1,item},{"right",&item,1,item}};
+    check(v::inventory_attach(stock,actor,owner,{4,4},slots,2)==v::INVENTORY_OK&&
+          v::inventory_seed_slots(stock,owner,actor)==v::INVENTORY_OK,"two actual same-resource equipment slots");
     v::ClientAssets assets{};
     assets.server=a::asset_server_create({nullptr,8,3,8,1,128,4096,65536,1024});
     check(assets.server&&a::asset_register(assets.server,{rig,nullptr,nullptr,nullptr,an::rig_asset_type_tag()},&assets.rig_type)==a::ASSET_OK&&
@@ -138,6 +145,15 @@ int main(){
     skin.palette=request(assets.server,assets.skin_palette_type,"palette");
     skin.idle_clip=0;skin.move_clip=1;skin.move_speed=1;skin.move_clip_seconds=1;skin.turn_speed=4;
     skin.cosmetic_combinations=1;
+    // Independent slot-specific authored meshes and work clips. Handles are
+    // CPU fixture identities; actual GPU mesh skins are verified by smoke.
+    v::WearableMeshAsset wearables[2]{};
+    for(uint32_t i=0;i<2;++i){
+        wearables[i].slot=i;wearables[i].resource=item;wearables[i].mesh=skin.rig;
+        wearables[i].mesh.slot+=i;wearables[i].material=skin.palette;
+        wearables[i].work_clip=i;wearables[i].work_contact=.5f;wearables[i].work_clip_seconds=1;
+    }
+    skin.wearables=wearables;skin.wearable_count=skin.wearable_slot_count=2;
     float stance=.25f;skin.footfall_phases=&stance;skin.footfall_count=1;
     assets.actor_count=1;assets.skins=&skin;
     s::Transform transform{};
@@ -148,6 +164,22 @@ int main(){
           v::presentation_bind(present,actor,&proxy)==e::ECS_OK&&
           e::ecs_add(world.ecs,actor,world.appearance,&appearance)==e::ECS_OK&&
           v::actor_visual_attach(present,world,render,visual,assets,stock,actor,draw),"attach body");
+    bool shown{};uint32_t parts{};
+    check(v::actor_visual_parts(present,visual,actor,nullptr,0,&parts)&&parts==2&&
+          v::actor_visual_equipment_matches(present,world,render,visual,assets,stock,actor,&shown)&&shown&&
+          v::actor_equipped_work_visual(skin,stock,actor,item)==wearables,
+          "both independent slot meshes and first real matching work clip");
+    check(v::inventory_unequip_slot(stock,owner,actor,0)==v::INVENTORY_OK&&
+          v::actor_visual_update(present,world,render,visual,assets,stock,.01)&&
+          v::actor_visual_equipment_matches(present,world,render,visual,assets,stock,actor,&shown)&&shown&&
+          v::actor_equipped_work_visual(skin,stock,actor,item)==wearables+1,
+          "same resource in another slot still renders and selects its own clip");
+    uint64_t held_items{};
+    check(v::inventory_unequip_slot(stock,owner,actor,1)==v::INVENTORY_OK&&
+          v::actor_visual_update(present,world,render,visual,assets,stock,.01)&&
+          v::actor_visual_equipment_matches(present,world,render,visual,assets,stock,actor,&shown)&&!shown&&
+          !v::actor_equipped_work_visual(skin,stock,actor,item)&&v::inventory_quantity(stock,actor,item,&held_items)&&held_items==2,
+          "unequipped physical items retained, both meshes hidden and no work clip");
     const auto body=v::actor_visual_body(present,visual,actor);
     const auto *parent=static_cast<const s::Parent *>(e::ecs_get_const(present.ecs,body,present.scene.parent));
     const auto *root=static_cast<const s::Transform *>(e::ecs_get_const(world.ecs,actor,world.scene.local));

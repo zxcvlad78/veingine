@@ -30,6 +30,7 @@ bool actor_visual_register(PresentationWorld &,ActorVisualComponents *,ecs::EcsC
 bool actor_visual_detach(PresentationWorld &,const ActorVisualComponents &,ecs::EcsEntity proxy);
 bool actor_visual_attach(PresentationWorld &,const World &,const renderer3d::RenderComponents &,const ActorVisualComponents &,
                          const ClientAssets &,InventoryLedger *,ecs::EcsEntity actor,const renderer3d::MeshRenderer &);
+const WearableMeshAsset *actor_equipped_work_visual(const ActorSkinAsset &,const InventoryLedger *,ecs::EcsEntity,uint32_t resource);
 bool actor_visual_equipment_matches(PresentationWorld &,const World &,const renderer3d::RenderComponents &,const ActorVisualComponents &,
                                     const ClientAssets &,InventoryLedger *,ecs::EcsEntity,bool *visible);
 bool actor_visual_cargo_matches(PresentationWorld &,const World &,const renderer3d::RenderComponents &,const ActorVisualComponents &,

@@ -27,8 +27,10 @@ bool smoke_audio_contact_timing(Client &c,const ClientAudioStats &before){
             ++extracts;
             if(task.deposit_index>=c.match->economy.deposit_count){valid=false;return;}
             const auto tool=c.match->economy.deposits[task.deposit_index].required_tool;
-            for(uint32_t i=0;i<skin.equipment_count;++i)if(skin.equipment[i].resource==tool){
-                const auto &eq=skin.equipment[i];clip=eq.work_clip;contact=eq.work_contact*eq.work_clip_seconds;break;
+            if(tool!=inventory_no_tool){
+                const auto *eq=actor_equipped_work_visual(skin,logistics_inventory(c.match->logistics),e,tool);
+                if(!eq){valid=false;return;}
+                clip=eq->work_clip;contact=eq->work_contact*eq->work_clip_seconds;
             }
         }else if(task.commit.kind==LOGISTICS_COMMIT_PICKUP)++pickups;
         else if(task.commit.kind==LOGISTICS_COMMIT_DROP){++drops;contact=skin.drop_contact*skin.handle_clip_seconds;}

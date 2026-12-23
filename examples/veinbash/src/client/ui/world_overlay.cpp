@@ -93,7 +93,7 @@ void world_overlay(Client &c){
             const auto &d=c.match->economy.deposits[hovered_deposit];
             bool equipped=false;
             for(uint32_t i=0;i<c.selection.count;++i){
-                if(eligible_order(actor_command_facts(c,c.selection.entries[i]),ORDER_GATHER,d.required_tool)){equipped=true;break;}
+                if(eligible_order(c,c.selection.entries[i],ORDER_GATHER,d.required_tool)){equipped=true;break;}
             }
             c.cursor_role=equipped?CURSOR_GATHER:CURSOR_INVALID;
             if(equipped&&d.required_tool<c.content->resource_count){

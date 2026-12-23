@@ -6,16 +6,17 @@ return {
  blocked_retry_ns=2000000000,
  -- Physical batch loading/unloading, one authored handling cycle.
  handling_ns=1000000000,
- tools={{resource="axe"},{resource="pickaxe"}},
  equipment_layouts={
   -- Each bootstrap garment is a real quantity, reserved by an authored slot.
   -- Recruited actors receive only the empty layout and must acquire gear.
-  {prefab="roadwarden",equipped_tool="pickaxe",slots={
+  {prefab="roadwarden",slots={
+   {id="held",items={"axe","pickaxe"},initial="pickaxe"},
    {id="torso",items={"roadwarden_torso"},initial="roadwarden_torso"},
    {id="legs",items={"roadwarden_legs"},initial="roadwarden_legs"},
    {id="feet",items={"roadwarden_boots"},initial="roadwarden_boots"},
    {id="head",items={"roadwarden_headwear"},initial="roadwarden_headwear"}}},
-  {prefab="salvager",equipped_tool="axe",slots={
+  {prefab="salvager",slots={
+   {id="held",items={"axe","pickaxe"},initial="axe"},
    {id="torso",items={"salvager_torso"},initial="salvager_torso"},
    {id="legs",items={"salvager_legs"},initial="salvager_legs"},
    {id="feet",items={"salvager_boots"},initial="salvager_boots"},

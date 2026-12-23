@@ -137,19 +137,34 @@ EconomySlotDef slot(lua_State *l,Parse &p,int t){
     s.items=items;return s;
 }
 InventoryLayoutDef layout(lua_State *l,Parse &p,int t){
-    InventoryLayoutDef a{};
+    InventoryLayoutDef a{};const char *legacy_tool=nullptr;
     if(p.data.version==1){
         const char *const fields[]{"actor","capacity_units","capacity_kg","equipped_tool","slots"};keys(l,t,fields);
         a.prefab=key(l,p,t,"actor");a.legacy_capacity={integer(l,t,"capacity_units",false),mass(l,t,"capacity_kg")};
         require(l,bool(a.legacy_capacity.units)==bool(a.legacy_capacity.mass_kg>0),"legacy capacity pair");
+        legacy_tool=key(l,p,t,"equipped_tool",true);
     }else{
-        const char *const fields[]{"prefab","equipped_tool","slots"};keys(l,t,fields);
+        const char *const fields[]{"prefab","slots"};keys(l,t,fields);
         a.prefab=key(l,p,t,"prefab");
     }
-    a.equipped_tool=key(l,p,t,"equipped_tool",true);
     field(l,t,"slots");const bool supplied=!lua_isnil(l,-1);lua_pop(l,1);
     if(supplied)a.slots=definitions<EconomySlotDef,slot>(l,p,t,"slots",a.slot_count);
-    require(l,p.data.version==1||a.slot_count||a.equipped_tool,"empty layout is absent, not a row");
+    // Only the explicit v1 migration knows the old special slot. Its raw
+    // definition is converted once into the normal immutable slot layout.
+    if(legacy_tool){
+        require(l,p.data.tool_count&&p.data.tools,"legacy tool catalog required");
+        bool found=false;
+        for(uint32_t i=0;i<p.data.tool_count;++i)found|=!strcmp(legacy_tool,p.data.tools[i].resource);
+        require(l,found,"unknown legacy equipped tool");
+        if(a.slot_count==UINT32_MAX)luaL_error(l,"legacy slot count overflow");
+        auto *merged=allocate<EconomySlotDef>(l,p,size_t(a.slot_count)+1);
+        for(uint32_t i=0;i<a.slot_count;++i)merged[i]=a.slots[i];
+        auto **items=allocate<const char *>(l,p,p.data.tool_count);
+        for(uint32_t i=0;i<p.data.tool_count;++i)items[i]=p.data.tools[i].resource;
+        merged[a.slot_count++]={"legacy_held_tool",items,p.data.tool_count,legacy_tool};
+        sort_keys(l,merged,a.slot_count);a.slots=merged;
+    }
+    require(l,p.data.version==1||a.slot_count,"empty layout is absent, not a row");
     return a;
 }
 EconomyQuantityDef quantity(lua_State *l, Parse &p, int t) {
@@ -231,9 +246,9 @@ void parse(lua_State *l, void *opaque) {
     if(d.version==1){
         const char *const fields[]{"version","tools","actors","buildings","deposits","recipes","recruitments","blocked_retry_ns","handling_ns"};keys(l,root,fields);
     }else{
-        const char *const fields[]{"version","tools","equipment_layouts","construction_plans","deposits","recipes","recruitments","blocked_retry_ns","handling_ns"};keys(l,root,fields);
+        const char *const fields[]{"version","equipment_layouts","construction_plans","deposits","recipes","recruitments","blocked_retry_ns","handling_ns"};keys(l,root,fields);
     }
-    d.tools=definitions<ToolDef,tool>(l,p,root,"tools",d.tool_count);
+    if(d.version==1)d.tools=definitions<ToolDef,tool>(l,p,root,"tools",d.tool_count);
     d.layouts=definitions<InventoryLayoutDef,layout>(l,p,root,d.version==1?"actors":"equipment_layouts",d.layout_count);
     d.plans=definitions<ConstructionPlanDef,plan>(l,p,root,d.version==1?"buildings":"construction_plans",d.plan_count);
     d.deposits = definitions<DepositDef, deposit>(l, p, root, "deposits", d.deposit_count);
@@ -318,6 +333,7 @@ bool tool_index(const EconomyContent &data, const Content &content, const char *
         *out = UINT32_MAX;
         return true;
     }
+    if(data.version==2)return content_find_resource(content,key,out);
     uint32_t lo = 0, hi = data.tool_count;
     while (lo < hi) {
         const uint32_t mid = lo + (hi - lo) / 2;
@@ -363,7 +379,6 @@ const char *resolve(EconomyDefinitions &out, const EconomyContent &d, const Cont
     out.allocated_bytes = sizeof(EconomyDefinitions);
     if(d.version!=1&&d.version!=2)return "unsupported economy version";
     if((d.layout_count&&!d.layouts)||(d.plan_count&&!d.plans)||(c.prefab_count&&!c.prefabs))return "missing economy/prefab records";
-    auto *tools=resolve_array<EconomyTool>(out,max,d.tool_count);out.tools=tools;out.tool_count=d.tool_count;
     auto *prefabs=resolve_array<EconomyPrefab>(out,max,c.prefab_count);out.prefabs=prefabs;out.prefab_count=c.prefab_count;
     auto **actors=resolve_array<const EconomyPrefab *>(out,max,c.actor_count);out.actors=actors;out.actor_count=c.actor_count;
     auto **buildings=resolve_array<const EconomyPrefab *>(out,max,c.building_count);out.buildings=buildings;out.building_count=c.building_count;
@@ -382,13 +397,14 @@ const char *resolve(EconomyDefinitions &out, const EconomyContent &d, const Cont
     auto *recruitments=resolve_array<EconomyRecruitment>(out,max,d.recruitment_count);
     out.recruitments=recruitments;
     out.recruitment_count=d.recruitment_count;
-    if ((d.tool_count&&!tools)||(c.prefab_count&&!prefabs)||(c.actor_count&&!actors) || (c.building_count && !buildings) ||
+    if ((c.prefab_count&&!prefabs)||(c.actor_count&&!actors) || (c.building_count && !buildings) ||
         (deposit_count && !deposits) || (d.recipe_count && !recipes) ||
         (d.recruitment_count && (!d.recruitments || !recruitments)))
         return "resolved economy allocation";
-    for (uint32_t i = 0; i < d.tool_count; ++i)
-        if (!content_find_resource(c, d.tools[i].resource, &tools[i].resource))
-            return "unknown tool resource";
+    for(uint32_t i=0;i<d.tool_count;++i){
+        uint32_t resource{};
+        if(!content_find_resource(c,d.tools[i].resource,&resource))return "unknown legacy tool resource";
+    }
     // Validate every authoring reference once, independent of category.
     for(uint32_t i=0;i<d.layout_count;++i){uint32_t index{};if(!content_find_prefab(c,d.layouts[i].prefab,&index))return "unknown inventory layout prefab";}
     for(uint32_t i=0;i<d.plan_count;++i){uint32_t index{};if(!content_find_prefab(c,d.plans[i].prefab,&index))return "unknown construction plan prefab";}
@@ -411,18 +427,13 @@ const char *resolve(EconomyDefinitions &out, const EconomyContent &d, const Cont
         const auto *shape=prefab_footprint(def);
         if(shape&&native.access&&fabsf(native.access->offset_x)<=shape->width*.5f&&fabsf(native.access->offset_z)<=shape->depth*.5f)
             return "interaction access lies inside footprint";
-        uint32_t equipped=inventory_no_tool;
-        if(a&&!tool_index(d,c,a->equipped_tool,&equipped))return "unknown equipped item";
-        native.equipped_tool=equipped;
-        if(equipped!=inventory_no_tool&&(!native.capacity||prefab_unit_mass(*c.resources[equipped])>native.capacity->mass_kg))
-            return "initial tool exceeds inventory capacity";
         if(a&&a->slot_count){
             if(!a->slots||!native.capacity)return "equipment slots require inventory capacity";
             auto *slots=resolve_array<InventoryEquipmentSlot>(out,max,a->slot_count);
             if(!slots)return "equipment slot allocation";
             native.slots=slots;native.slot_count=a->slot_count;
-            uint64_t units=equipped!=inventory_no_tool?1:0;
-            long double mass=equipped!=inventory_no_tool?prefab_unit_mass(*c.resources[equipped]):0;
+            uint64_t units=0;
+            long double mass=0;
             for(uint32_t j=0;j<a->slot_count;++j){
                 const auto &s=a->slots[j];
                 if(!s.id||!*s.id||!s.items||!s.item_count||(j&&strcmp(a->slots[j-1].id,s.id)>=0))
@@ -489,6 +500,20 @@ const char *resolve(EconomyDefinitions &out, const EconomyContent &d, const Cont
            !isfinite(o.x)||!isfinite(o.z))
             return "invalid map object harvest definition";
         deposits[next_deposit++]={res,tool,o.quantity,o.work_ns,o.x,o.z,o.interact_range,i};
+    }
+    // A cold projection of actual harvest requirements, not another authored
+    // item category. Sorted unique IDs are used only for the tool-choice HUD.
+    const uint32_t tool_capacity=deposit_count<c.resource_count?deposit_count:c.resource_count;
+    auto *tools=resolve_array<EconomyTool>(out,max,tool_capacity);
+    if(tool_capacity&&!tools)return "harvest tool choices allocation";
+    out.tools=tools;
+    for(uint32_t i=0;i<deposit_count;++i){
+        const uint32_t item=deposits[i].required_tool;if(item==inventory_no_tool)continue;
+        uint32_t j=0;while(j<out.tool_count&&tools[j].resource<item)++j;
+        if(j<out.tool_count&&tools[j].resource==item)continue;
+        if(out.tool_count>=tool_capacity)return "harvest tool choices overflow";
+        memmove(tools+j+1,tools+j,size_t(out.tool_count-j)*sizeof(*tools));
+        tools[j]={item};++out.tool_count;
     }
     for (uint32_t i = 0; i < d.recipe_count; ++i) {
         const auto &recipe = d.recipes[i];

@@ -62,9 +62,7 @@ bool match_can_change_equipment(const MatchRuntime &,ecs::EcsEntity owner,ecs::E
 LogisticsStatus match_recipe_start(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity building,uint32_t recipe);
 RecruitmentStatus match_recruitment_start(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity building,uint32_t recruitment);
 RecruitmentStatus match_recruitment_cancel(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity building);
-LogisticsStatus match_equip_tool(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity storage,uint32_t resource);
 InventoryStatus match_equip_slot(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity storage,uint32_t slot,uint32_t resource);
-InventoryStatus match_unequip(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity actor);
 InventoryStatus match_unequip_slot(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity actor,uint32_t slot);
 LogisticsStatus match_retry_logistics(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity actor);
 PlacementStatus match_check_placement(const MatchRuntime &,ecs::EcsEntity owner,uint32_t definition,float x,float z,bool headquarters);

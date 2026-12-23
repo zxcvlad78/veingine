@@ -279,29 +279,21 @@ int parse_visuals(lua_State *l) {
             lua_pop(l,1);
         }
         for(unsigned j=0;j<3;++j)require(l,r.bounds_min[j]<=r.bounds_max[j],"invalid rig bounds");
-        const char *attachment_keys[]{"equipment","cargo"};
-        uint32_t *counts[]{&r.equipment_count,&r.cargo_count};
-        const VisualEquipmentDef **dest_items[]{&r.equipment,&r.cargo};
-        for(unsigned slot=0;slot<2;++slot){
-            const uint32_t count=array(l,t,attachment_keys[slot],max_array_size<VisualEquipmentDef>());
-            auto *items=static_cast<VisualEquipmentDef *>(assets::asset_allocate(p.arena,size_t(count)*sizeof(VisualEquipmentDef),alignof(VisualEquipmentDef)));
-            require(l,!count||items,"attachment budget");
-            for(uint32_t j=0;j<count;++j){
-                lua_rawgeti(l,-1,int(j+1));require(l,lua_istable(l,-1),"attachment visual");
-                const int it=lua_gettop(l);auto &e=items[j];e={};
-                string(l,it,"resource",e.resource,sizeof(e.resource));string(l,it,"mesh",e.mesh,sizeof(e.mesh));
-                require(l,visual_find_material(c,e.mesh,&m),"missing attachment mesh binding");
-                if(slot==0){
-                    e.work_clip=integer(l,it,"work_clip",1,INT_MAX)-1;
-                    e.work_contact=lua_read::real(l,it,"work_contact",.001f,.999f);
-                }
-                lua_pop(l,1);
-            }
-            lua_pop(l,1);
-            if(count)qsort(items,count,sizeof(VisualEquipmentDef),[](const void *a,const void *b){return strcmp(static_cast<const VisualEquipmentDef *>(a)->resource,static_cast<const VisualEquipmentDef *>(b)->resource);});
-            for(uint32_t j=1;j<count;++j)require(l,strcmp(items[j-1].resource,items[j].resource)!=0,"duplicate attachment resource");
-            *counts[slot]=count;*dest_items[slot]=items;
+        r.cargo_count=array(l,t,"cargo",max_array_size<VisualCargoDef>());
+        auto *items=static_cast<VisualCargoDef *>(assets::asset_allocate(p.arena,size_t(r.cargo_count)*sizeof(VisualCargoDef),alignof(VisualCargoDef)));
+        require(l,!r.cargo_count||items,"cargo attachment budget");r.cargo=items;
+        for(uint32_t j=0;j<r.cargo_count;++j){
+            lua_rawgeti(l,-1,int(j+1));require(l,lua_istable(l,-1),"cargo visual");
+            const int it=lua_gettop(l);auto &e=items[j];e={};
+            string(l,it,"resource",e.resource,sizeof(e.resource));string(l,it,"mesh",e.mesh,sizeof(e.mesh));
+            require(l,visual_find_material(c,e.mesh,&m),"missing cargo mesh binding");lua_pop(l,1);
         }
+        lua_pop(l,1);
+        if(r.cargo_count)qsort(items,r.cargo_count,sizeof(VisualCargoDef),[](const void *a,const void *b){
+            return strcmp(static_cast<const VisualCargoDef *>(a)->resource,static_cast<const VisualCargoDef *>(b)->resource);
+        });
+        for(uint32_t j=1;j<r.cargo_count;++j)require(l,strcmp(items[j-1].resource,items[j].resource)!=0,"duplicate cargo resource");
+        lua_read::field(l,t,"equipment");require(l,lua_isnil(l,-1),"equipment visuals require explicit wearable slots");lua_pop(l,1);
         lua_read::field(l,t,"wearables");const bool supplied=!lua_isnil(l,-1);lua_pop(l,1);
         if(supplied){
             r.wearable_count=array(l,t,"wearables",max_array_size<VisualWearableDef>());
@@ -311,7 +303,13 @@ int parse_visuals(lua_State *l) {
                 lua_rawgeti(l,-1,int(j+1));require(l,lua_istable(l,-1),"wearable mesh");const int wt=lua_gettop(l);
                 auto &e=wearables[j];e={};string(l,wt,"slot",e.slot,sizeof(e.slot));
                 string(l,wt,"resource",e.resource,sizeof(e.resource));string(l,wt,"mesh",e.mesh,sizeof(e.mesh));
-                require(l,visual_find_material(c,e.mesh,&m),"missing wearable mesh binding");lua_pop(l,1);
+                require(l,visual_find_material(c,e.mesh,&m),"missing wearable mesh binding");
+                lua_read::field(l,wt,"work_clip");const bool work=!lua_isnil(l,-1);lua_pop(l,1);
+                lua_read::field(l,wt,"work_contact");const bool contact=!lua_isnil(l,-1);lua_pop(l,1);
+                require(l,work==contact,"work clip and contact must be paired");
+                e.work_clip=work?integer(l,wt,"work_clip",1,INT_MAX)-1:UINT32_MAX;
+                if(work)e.work_contact=lua_read::real(l,wt,"work_contact",.001f,.999f);
+                lua_pop(l,1);
             }
             lua_pop(l,1);
             if(r.wearable_count)qsort(wearables,r.wearable_count,sizeof(VisualWearableDef),[](const void *a,const void *b){

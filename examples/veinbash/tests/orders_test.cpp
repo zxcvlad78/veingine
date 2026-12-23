@@ -25,14 +25,15 @@ struct Fixture {
     v::EconomyDeposit deposit[1]{};v::EconomyDefinitions economy{};
     v::Actors *actors{};v::Logistics *log{};v::Construction *construction{};v::Combat *combat{};v::Orders *orders{};
     e::EcsEntity owner{},enemy{},store{},opponent_store{},units[2]{},target{};
-    uint32_t timber{},axe{};
+    uint32_t timber{},axe{};v::InventoryEquipmentSlot slot{};
 };
 static void setup(Fixture &f,uint32_t route_count=8){
     char error[256]{};const v::ContentLimits limits{4096,1<<20,4<<20,1<<16,1000000};
     check(v::content_load(&f.c,source,sizeof(source)-1,limits,error,sizeof(error)),"content");
     check(v::content_find_resource(f.c,"timber",&f.timber)&&v::content_find_resource(f.c,"axe",&f.axe),"authored resources");
     check(veinbash_test::economy_fixture(f.c,f.economy,f.native,f.actor_def,f.building_def),"native capabilities");
-    f.native[f.c.actors[0]-f.c.prefabs].equipped_tool=f.axe;
+    f.slot={"held",&f.axe,1,f.axe};
+    auto &equipment=f.native[f.c.actors[0]-f.c.prefabs];equipment.slots=&f.slot;equipment.slot_count=1;
     f.deposit[0]={f.timber,f.axe,5,400000000,3.5f,-5.5f,1.1f};
     f.economy.deposits=f.deposit;f.economy.deposit_count=1;
     f.economy.blocked_retry_ns=500000000;
@@ -266,7 +267,8 @@ static void group_access_batch(){
     v::EconomyPrefab native[5]{};const v::EconomyPrefab *actor_defs[1]{},*building_defs[2]{};
     const v::EconomyDeposit deposit{wood,axe,128,400000000,12.5f,8.5f,6};
     v::EconomyDefinitions economy{};check(veinbash_test::economy_fixture(c,economy,native,actor_defs,building_defs),"native group capabilities");
-    native[c.actors[worker]-c.prefabs].equipped_tool=axe;
+    const v::InventoryEquipmentSlot slot{"held",&axe,1,axe};
+    auto &equipment=native[c.actors[worker]-c.prefabs];equipment.slots=&slot;equipment.slot_count=1;
     economy.deposits=&deposit;economy.deposit_count=1;economy.blocked_retry_ns=500000000;
     check(v::world_create(&w,&c,{{96,32,32},1<<20}),"group world");
     auto *actors=v::actors_create(&w,{40,2,1<<20,64,4,8});auto *log=v::logistics_create(&w,actors,&economy,{128,4,1<<20});

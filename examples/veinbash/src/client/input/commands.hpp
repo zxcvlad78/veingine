@@ -6,7 +6,7 @@
 namespace veingine::examples::veinbash::client {
 struct ActorCommandFacts {
     bool owned{},move{},attack{},carry{},gather{},retry{};
-    uint32_t equipped{inventory_no_tool};
+    uint32_t gather_tool{inventory_no_tool};
 };
 struct CommandCapabilities {
     HudActionMask mask{};
@@ -18,7 +18,7 @@ constexpr uint32_t choice_rows=5;
 void cycle_resource(Client &);
 void cycle_recipe(Client &);
 ActorCommandFacts actor_command_facts(Client &,ecs::EcsEntity);
-bool eligible_order(const ActorCommandFacts &,OrderKind,uint32_t required_tool);
+bool eligible_order(Client &,ecs::EcsEntity actor,OrderKind,uint32_t required_tool);
 bool issue_world_order(Client &,float gx,float gz,ecs::EcsEntity to_storage={},uint32_t picked=UINT32_MAX,bool screen_pick=false,bool append=false);
 bool issue_move(Client &,float x,float y,OrderMode mode=OrderMode::context,bool append=false);
 CommandCapabilities command_capabilities(Client &);

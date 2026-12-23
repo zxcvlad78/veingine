@@ -73,7 +73,7 @@ bool smoke_production(Client &c,uint64_t step_ns,bool haul_outputs){
                 for(uint32_t i=0;i<c.match->economy.deposit_count;++i){
                     const auto &d=c.match->economy.deposits[i];
                     uint64_t left{};
-                    if(d.resource!=amount.resource||d.required_tool!=totals.equipped||
+                    if(d.resource!=amount.resource||(d.required_tool!=inventory_no_tool&&!inventory_has_equipped(stock,e,d.required_tool))||
                        !inventory_deposit_remaining(stock,logistics_deposit_entity(c.match->logistics,i),&left)||left<amount.quantity-have)continue;
                     LogisticsAccess access{};if(!logistics_deposit_access(c.match->logistics,i,&access))continue;
                     const float distance=hypotf(t.translation.x-access.x,t.translation.z-access.z)+hypotf(where.x-access.x,where.z-access.z);
@@ -160,7 +160,11 @@ bool smoke_training(Client &c,uint64_t step_ns){
     for(uint32_t i=0;i<c.match->economy.recruitment_count;++i){
         const auto &r=c.match->economy.recruitments[i];
         if(r.building==building&&affordable(r.inputs,r.input_count)&&r.actor<c.assets.actor_count&&
-           c.assets.skins[r.actor].equipment_count){choice=i;break;}
+           c.assets.skins[r.actor].wearable_count){
+            const auto &skin=c.assets.skins[r.actor];
+            for(uint32_t j=0;j<skin.wearable_count;++j)if(skin.wearables[j].work_clip!=UINT32_MAX){choice=i;break;}
+            if(choice!=UINT32_MAX)break;
+        }
     }
     if(choice==UINT32_MAX)return false;
     const auto &def=c.match->economy.recruitments[choice];
@@ -171,9 +175,11 @@ bool smoke_training(Client &c,uint64_t step_ns){
     for(uint32_t i=0;i<c.match->economy.recipe_count;++i){
         const auto &r=c.match->economy.recipes[i];
         if(r.building!=building||!r.output_count||!affordable(r.inputs,r.input_count))continue;
-        for(uint32_t j=0;j<skin.equipment_count;++j)if(skin.equipment[j].resource==r.outputs[0].resource){
-            if(recipe==UINT32_MAX||r.outputs[0].resource!=c.match->economy.actors[def.actor]->equipped_tool){
-                recipe=i;tool=r.outputs[0].resource;
+        for(uint32_t j=0;j<skin.wearable_count;++j)if(skin.wearables[j].work_clip!=UINT32_MAX&&skin.wearables[j].resource==r.outputs[0].resource){
+            const auto &binding=skin.wearables[j];const auto &layout=*c.match->economy.actors[def.actor];
+            if(binding.slot>=layout.slot_count)return false;
+            if(recipe==UINT32_MAX||layout.slots[binding.slot].initial!=binding.resource){
+                recipe=i;tool=binding.resource;
             }
         }
     }
@@ -195,7 +201,7 @@ bool smoke_training(Client &c,uint64_t step_ns){
         fprintf(stderr,"Recruitment smoke failed phase=%u status=%u\n",unsigned(task.phase),unsigned(task.status));return false;
     }
     InventoryTotals totals{};bool shown{};
-    if(!inventory_totals(stock,task.spawned,&totals)||totals.units||totals.equipped!=inventory_no_tool||
+    if(!inventory_totals(stock,task.spawned,&totals)||totals.units||totals.equipped_slots!=0||
        !actor_visual_equipment_matches(c.present,c.match->world,c.render_ids,c.actor_visual_ids,c.assets,stock,task.spawned,&shown)||shown)return false;
     // Select the real crafted stock item by clicking its visible slot.
     choose_building(c,hq);bool picked=false;

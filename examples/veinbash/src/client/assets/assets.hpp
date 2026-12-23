@@ -13,18 +13,18 @@
 #include "veingine/animation/asset.hpp"
 
 namespace veingine::examples::veinbash {
-struct EquipmentMeshAsset {uint32_t resource,work_clip;float work_contact,work_clip_seconds;assets::AssetHandle mesh,material;};
-struct WearableMeshAsset {uint32_t slot,resource;assets::AssetHandle mesh,material;};
+struct CargoMeshAsset {uint32_t resource;assets::AssetHandle mesh,material;};
+struct WearableMeshAsset {uint32_t slot,resource;assets::AssetHandle mesh,material;uint32_t work_clip{UINT32_MAX};float work_contact{},work_clip_seconds{};};
 struct CosmeticChoiceAsset {assets::AssetHandle mesh,material;};
 struct CosmeticGroupAsset {uint32_t hidden_by_slot,choice_count;CosmeticChoiceAsset *choices;};
 struct ActorSkinAsset {
     assets::AssetHandle rig,palette;
     renderer3d::Bounds3D bounds,cargo_bounds;
-    uint32_t idle_clip,move_clip,construct_clip,handle_clip,attack_clip,equipment_count,cargo_count;
+    uint32_t idle_clip,move_clip,construct_clip,handle_clip,attack_clip,cargo_count;
     float move_speed,transition_seconds,forward_yaw,turn_speed,attack_clip_seconds,move_clip_seconds,handle_clip_seconds,pickup_contact,drop_contact;
     float *footfall_phases;
     uint32_t footfall_count;
-    EquipmentMeshAsset *equipment,*cargo;
+    CargoMeshAsset *cargo;
     WearableMeshAsset *wearables;uint32_t wearable_count,wearable_slot_count;
     CosmeticGroupAsset *cosmetics;uint32_t cosmetic_count;uint64_t cosmetic_combinations;
 };

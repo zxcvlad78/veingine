@@ -26,7 +26,7 @@ return {version=3,prefabs={{id='wood',components={identity={name='Wood'},item_ma
 constexpr char economy[]=R"LUA(
 local mill={prefab='mill',
  construction={duration_ns=1000000000,inputs={{resource='wood',quantity=3},{resource='ore',quantity=2}}}}
-return {version=2,blocked_retry_ns=2000000000,tools={},equipment_layouts={},
+return {version=2,blocked_retry_ns=2000000000,equipment_layouts={},
  construction_plans={mill},deposits={{id='forest',resource='wood',x=7,z=7,interact_range=1,quantity=10,work_ns=100}},
  recipes={{id='saw',building='mill',duration_ns=1000000000,inputs={{resource='wood',quantity=1}},outputs={{resource='board',quantity=1}}}}}
 )LUA";

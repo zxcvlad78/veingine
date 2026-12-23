@@ -162,8 +162,7 @@ bool hud(Client &c){
     }else if(chosen){
         InventoryTotals totals{};LogisticsTask task{};
         if(inventory_totals(stock,c.selection.entries[0],&totals)){
-            const char *tool=totals.equipped<c.content->resource_count?prefab_name(*c.content->resources[totals.equipped]):"Unarmed";
-            snprintf(line,sizeof(line),"%u selected  |  %.1f m/s  |  %s",c.selection.count,world_motion(c.match->world,c.selection.entries[0])->speed,tool);detail(25,line,ink);
+            snprintf(line,sizeof(line),"%u selected  |  %.1f m/s  |  %u equipped",c.selection.count,world_motion(c.match->world,c.selection.entries[0])->speed,totals.equipped_slots);detail(25,line,ink);
             const auto worker=c.selection.entries[0];
             const auto *move=static_cast<const MoveOrder *>(ecs::ecs_get_const(c.match->world.ecs,worker,c.match->world.movement));
             const char *phase=move&&move->route.generation?(move->state==MOVE_BLOCKED?"Waiting for path":"Moving"):"Idle";

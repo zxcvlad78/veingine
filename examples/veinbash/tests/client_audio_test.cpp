@@ -114,7 +114,8 @@ static void crowd_test(const char *root,const char *capture_path){
     v::EconomyDeposit deposits[count]{};
     for(uint32_t i=0;i<count;++i){const auto &o=c.objects[i];deposits[i]={resource,tool,o.quantity,o.work_ns,o.x,o.z,o.interact_range,i};}
     v::EconomyDefinitions defs{};check(veinbash_test::economy_fixture(c,defs,native,actors_def,buildings),"native audio fixture capabilities");
-    native[c.actors[0]-c.prefabs].equipped_tool=tool;
+    const v::InventoryEquipmentSlot slot{"held",&tool,1,tool};
+    auto &equipment=native[c.actors[0]-c.prefabs];equipment.slots=&slot;equipment.slot_count=1;
     defs.deposits=deposits;defs.deposit_count=count;defs.blocked_retry_ns=2000000000;defs.handling_ns=200000000;
     v::World w{};const uint32_t capacity=2*count+16;
     check(v::world_create(&w,&c,{{capacity,48,48},1<<20}),"crowd actual world");
@@ -283,7 +284,8 @@ int main(int argc,char **argv){
     const auto &obj=c.objects[0];v::EconomyDeposit deposit[]{ {resource,tool,obj.quantity,obj.work_ns,obj.x,obj.z,obj.interact_range,0},
         {fiber,v::inventory_no_tool,2,400000000,9.5f,.5f,1.1f} };
     v::EconomyDefinitions defs{};check(veinbash_test::economy_fixture(c,defs,native,actors_def,buildings),"native audio fixture capabilities");
-    native[c.actors[0]-c.prefabs].equipped_tool=tool;
+    const v::InventoryEquipmentSlot slot{"held",&tool,1,tool};
+    auto &equipment=native[c.actors[0]-c.prefabs];equipment.slots=&slot;equipment.slot_count=1;
     defs.deposits=deposit;defs.deposit_count=2;defs.blocked_retry_ns=2000000000;defs.handling_ns=200000000;
     v::World w{};const uint32_t capacity=32;
     check(v::world_create(&w,&c,{{capacity,48,48},1<<20}),"world");

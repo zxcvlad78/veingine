@@ -26,7 +26,7 @@ return {version=3,prefabs={
 map={columns=20,rows=20,cell_size=1,costs=costs,starts={{id='west',building='hall',x=-5.5,z=-5.5},{id='east',building='hall',x=5.5,z=5.5}}}}
 )LUA";
 constexpr char economy[]=R"LUA(return {version=2,blocked_retry_ns=2000000000,handling_ns=200000000,
- tools={{resource='axe'}},equipment_layouts={{prefab='worker',equipped_tool='axe'}},
+ equipment_layouts={{prefab='worker',slots={{id='held',items={'axe'},initial='axe'}}}},
  construction_plans={},
  deposits={{id='grove',resource='timber',required_tool='axe',quantity=3,work_ns=200000000,x=-.5,z=-5.5,interact_range=1.1}},recipes={}})LUA";
 const v::ContentLimits limits{4096,1<<20,4<<20,1<<16,1000000};
@@ -72,7 +72,7 @@ static uint64_t digest(const v::MatchRuntime &m){
         const auto *construction=get<v::ConstructionState>(m,entity,m.world.construction_state);add(h,construction!=nullptr);if(construction)add(h,construction->finished);
         const auto *move=get<v::MoveOrder>(m,entity,m.world.movement);add(h,move!=nullptr);if(move){add(h,move->route.index);add(h,move->route.generation);add(h,move->waypoint);add(h,move->state);add(h,move->detour_goal);add(h,move->destination);add(h,move->detour_steps);ent(h,move->authorized_owner);add(h,move->direct_checked);}
         v::InventoryTotals totals{};const bool has=v::inventory_totals(stock,entity,&totals);add(h,has);
-        if(has){add(h,totals.units);dp(h,totals.mass_kg);add(h,totals.capacity.units);dp(h,totals.capacity.mass_kg);add(h,totals.equipped);add(h,totals.equipped_slots);for(uint32_t r=0;r<m.world.content->resource_count;++r){uint64_t n{},reserved{};check(v::inventory_quantity(stock,entity,r,&n)&&v::inventory_equipped_quantity(stock,entity,r,&reserved),"stock digest");add(h,n);add(h,reserved);}}
+        if(has){add(h,totals.units);dp(h,totals.mass_kg);add(h,totals.capacity.units);dp(h,totals.capacity.mass_kg);add(h,totals.equipped_slots);for(uint32_t r=0;r<m.world.content->resource_count;++r){uint64_t n{},reserved{};check(v::inventory_quantity(stock,entity,r,&n)&&v::inventory_equipped_quantity(stock,entity,r,&reserved),"stock digest");add(h,n);add(h,reserved);}}
         v::LogisticsTask log{};const bool has_log=v::logistics_task(m.logistics,entity,&log);add(h,has_log);if(has_log){ent(h,log.owner);ent(h,log.deposit);ent(h,log.storage);add(h,log.deposit_index);add(h,log.elapsed_ns);add(h,log.phase);add(h,log.status);add(h,log.kind);add(h,log.resource);add(h,log.requested);add(h,log.loaded);add(h,log.delivered);add(h,log.commit.tick);add(h,log.commit.amount);add(h,log.commit.kind);add(h,log.commit.depleted);}
         v::CombatTask combat{};const bool has_combat=v::combat_task(m.combat,entity,&combat);add(h,has_combat);if(has_combat){ent(h,combat.owner);ent(h,combat.target);add(h,combat.elapsed_ns);add(h,combat.retry_ns);add(h,combat.phase);add(h,combat.status);}
         v::ConstructionTask site{};const bool has_site=v::construction_task(m.construction,entity,&site);add(h,has_site);if(has_site){ent(h,site.owner);ent(h,site.worker);add(h,site.elapsed_ns);add(h,site.phase);add(h,site.status);}
@@ -160,12 +160,12 @@ int main(int argc,char **argv){
         const auto worker=m->initial_entities[0],source=v::logistics_deposit_entity(m->logistics,0);
         const auto initial_stock=digest(*m);
         check(v::match_can_change_equipment(*m,blue,worker)&&!v::match_can_change_equipment(*m,owner,worker)&&
-              v::match_unequip(m,owner,worker)==v::INVENTORY_OWNER&&digest(*m)==initial_stock,
+              v::match_unequip_slot(m,owner,worker,0)==v::INVENTORY_OWNER&&digest(*m)==initial_stock,
               "immediate equipment actions reject foreign actor without mutation");
         v::OrderCommand gather{v::ORDER_GATHER,source,p->headquarters};
         check(v::match_issue(m,blue,&worker,1,gather,false).accepted==1,"physical gather order");
         const auto active=digest(*m);
-        check(!v::match_can_change_equipment(*m,blue,worker)&&v::match_unequip(m,blue,worker)!=v::INVENTORY_OK&&
+        check(!v::match_can_change_equipment(*m,blue,worker)&&v::match_unequip_slot(m,blue,worker,0)!=v::INVENTORY_OK&&
               v::match_retry_logistics(m,blue,worker)==v::LOGISTICS_INTERRUPTED&&digest(*m)==active,
               "immediate action cannot override executing orders");
         v::OrderCommand move{v::ORDER_MOVE,{},{},{},-6.5f,-3.5f};
