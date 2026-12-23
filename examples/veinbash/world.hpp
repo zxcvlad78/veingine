@@ -51,7 +51,8 @@ enum PlacementStatus {
     PLACEMENT_OUTSIDE_MAP,
     PLACEMENT_OCCUPIED,
     PLACEMENT_BLOCKED,
-    PLACEMENT_LIMIT
+    PLACEMENT_LIMIT,
+    PLACEMENT_UNSEEN
 };
 
 bool world_create(World *, const Content *, WorldConfig);

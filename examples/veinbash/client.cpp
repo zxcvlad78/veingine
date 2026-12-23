@@ -1,4 +1,6 @@
 #include "actors.hpp"
+#include "fog.hpp"
+#include "veingine/scene/visibility.hpp"
 #include "logistics.hpp"
 #include "construction.hpp"
 #include "recruitment.hpp"
@@ -49,6 +51,10 @@ struct Client {
     const Content *content{};
     const ClientConfig *config{};
     World world{};
+    Fog *fog{};
+    gfx::Texture fog_texture{};
+    uint8_t *fog_pixels{};
+    uint64_t fog_uploaded{};
     Actors *actors{};
     EconomyDefinitions economy{};
     Logistics *logistics{};
@@ -92,6 +98,10 @@ struct Client {
     uint32_t paced_draws{};
     char status[160]{};
 };
+bool fog_present(Client &);
+bool surveyed(const Client &c,float x,float z){
+    return c.fog&&fog_point(c.fog,c.world,c.config->local_player,x,z)==FOG_VISIBLE;
+}
 bool same(ecs::EcsEntity a, ecs::EcsEntity b) { return a.index == b.index && a.generation == b.generation; }
 void status(Client &c, const char *s) { snprintf(c.status, sizeof(c.status), "%s", s); }
 float clamp(float x, float low, float high) { return fminf(high, fmaxf(low, x)); }
@@ -121,7 +131,9 @@ bool attach(Client &c, ecs::EcsEntity entity, assets::AssetHandle mesh, assets::
     draw.material = material;
     if (faction < c.config->player_count)
         memcpy(draw.team_color, c.config->players[faction].tint, 3 * sizeof(float));
-    return ecs::ecs_add(c.world.ecs, entity, c.render_ids.mesh, &draw) == ecs::ECS_OK && attach_lod(c,entity,mesh);
+    const scene::Visibility shown{true};
+    return ecs::ecs_add(c.world.ecs, entity, c.render_ids.mesh, &draw) == ecs::ECS_OK &&
+        ecs::ecs_add(c.world.ecs,entity,c.world.scene.visibility,&shown)==ecs::ECS_OK&&attach_lod(c,entity,mesh);
 }
 bool renderable_transform(Client &c,assets::AssetHandle mesh,assets::AssetHandle material,const scene::Transform &t){
     ecs::EcsEntity e{};
@@ -140,6 +152,7 @@ bool renderable(Client &c,assets::AssetHandle mesh,assets::AssetHandle material,
 PlacementStatus placement_preview(Client &c,uint32_t definition,float x,float z,bool initial){
     const auto owner=c.players[c.config->local_player].entity;
     if(definition>=c.content->building_count)return PLACEMENT_INVALID;
+    if(c.fog&&!surveyed(c,x,z))return PLACEMENT_UNSEEN;
     if(!initial&&c.created_sites>=c.config->construction_limit)return PLACEMENT_LIMIT;
     const auto valid=initial?world_check_headquarters_placement(&c.world,owner,x,z):
                              world_check_building_placement(&c.world,owner,definition,x,z);
@@ -153,12 +166,14 @@ const char *placement_label(PlacementStatus p){
     case PLACEMENT_BLOCKED:return "Terrain or storage access blocked";
     case PLACEMENT_OUTSIDE_MAP:return "Outside map";
     case PLACEMENT_LIMIT:return "Construction limit reached";
+    case PLACEMENT_UNSEEN:return "Explore this area first";
     case PLACEMENT_ALREADY_PLACED:return "Headquarters already placed";
     default:return "Invalid placement";
     }
 }
 bool place(Client &c, unsigned side, float x, float z) {
     const uint32_t definition=c.players[side].start->building;
+    if(c.fog&&side==c.config->local_player&&!surveyed(c,x,z)){status(c,"Explore this area first.");return false;}
     if(!logistics_storage_placement_clear(c.logistics,definition,x,z)){status(c,"Storage access blocked or outside map.");return false;}
     ecs::EcsEntity entity{};
     const auto result = world_place_headquarters(&c.world, c.players[side].entity, x, z, &entity);
@@ -187,6 +202,7 @@ bool place(Client &c, unsigned side, float x, float z) {
         return false; // Authoritative placement succeeded: stop rather than lie about visual state.
     }
     c.players[side].headquarters = entity;
+    if(c.fog&&!fog_update(c.fog,c.world)){c.failed=true;return false;}
     if (side == c.config->local_player) {
         c.placing = false;
         status(c, "Settlement founded. Select your people and issue movement orders.");
@@ -362,6 +378,16 @@ bool init(Client &c, const char *root, const char *scenario, const char *view, c
     if (assets::asset_release(c.assets.server, c.assets.font) != assets::ASSET_OK) return false;
     c.assets.font = {};
     if (!create_world(c)) return false;
+    auto *owners=static_cast<ecs::EcsEntity *>(calloc(c.config->player_count,sizeof(ecs::EcsEntity)));
+    if(!owners)return false;
+    for(uint32_t i=0;i<c.config->player_count;++i)owners[i]=c.players[i].entity;
+    c.fog=fog_create(c.world,owners,c.config->player_count,size_t(c.config->fog_budget_mib)*1024*1024);
+    free(owners);
+    c.fog_pixels=static_cast<uint8_t *>(malloc(map_cell_count(c.world.map)));
+    if(!c.fog||!c.fog_pixels||!fog_update(c.fog,c.world)||!fog_present(c)||
+       !gfx::texture_create(&c.fog_texture,int(map_columns(c.world.map)),int(map_rows(c.world.map)),
+          gfx::TextureFormat::mask8,gfx::TextureFilter::linear,c.fog_pixels,&c.error))return false;
+    c.fog_uploaded=fog_revision(c.fog,c.config->local_player);
     status(c, "Configure window, camera controls and HUD");
     SDL_SetWindowTitle(c.window.handle, c.config->title);
     SDL_SetWindowSize(c.window.handle, int(c.config->window_width), int(c.config->window_height));
@@ -399,6 +425,7 @@ void cleanup(Client &c) {
     if (c.window.context) {
         ug::ui_gl_destroy(&c.hud_gl);
         gfx::texture_destroy(&c.font_texture);
+        gfx::texture_destroy(&c.fog_texture);
         r3::lit_program_destroy(&c.lit);
         profile_destroy(&c.profile);
         r3::post_destroy(c.post);
@@ -414,6 +441,7 @@ void cleanup(Client &c) {
     construction_destroy(c.construction);
     logistics_destroy(c.logistics);
     actors_destroy(c.actors);
+    fog_destroy(c.fog);free(c.fog_pixels);
     world_destroy(&c.world);
     economy_definitions_destroy(&c.economy);
     free(c.selection);free(c.pending_sites);free(c.new_actors);
@@ -567,6 +595,38 @@ template<typename F> void visit_buildings(Client &c,F f){
         for(uint32_t i=0;i<batch.count;++i)f(batch.entities[i],b[i],t[i]);
     }
 }
+bool fog_present(Client &c){
+    const auto owner=c.players[c.config->local_player].entity;
+    bool ok=true;
+    auto show=[&](ecs::EcsEntity e,bool visible){
+        auto *v=static_cast<scene::Visibility *>(ecs::ecs_get(c.world.ecs,e,c.world.scene.visibility));
+        if(!v){ok=false;return;}
+        v->visible=visible;
+    };
+    visit_actors(c,[&](ecs::EcsEntity e,const Actor &a,const scene::Transform &t){
+        show(e,same(a.owner,owner)||surveyed(c,t.translation.x,t.translation.z));
+    });
+    visit_buildings(c,[&](ecs::EcsEntity e,const Building &b,const scene::Transform &t){
+        show(e,same(b.owner,owner)||surveyed(c,t.translation.x,t.translation.z));
+    });
+    for(uint32_t i=0;i<c.economy.deposit_count;++i){
+        const auto &d=c.economy.deposits[i];
+        show(logistics_deposit_entity(c.logistics,i),surveyed(c,d.x,d.z));
+    }
+    const auto revision=fog_revision(c.fog,c.config->local_player);
+    if(revision!=c.fog_uploaded){
+        const auto *cells=fog_cells(c.fog,c.config->local_player);
+        const uint8_t memory=uint8_t(lroundf(c.config->fog_memory_darkness*UINT8_MAX));
+        for(uint32_t i=0;i<map_cell_count(c.world.map);++i)
+            c.fog_pixels[i]=cells[i]==FOG_UNKNOWN?UINT8_MAX:cells[i]==FOG_EXPLORED?memory:0;
+        // Initial upload happens once, thereafter only on a changed grid.
+        if(c.fog_texture.id){
+            ok=gfx::texture_update(c.fog_texture,c.fog_pixels,map_cell_count(c.world.map),&c.error)&&ok;
+            if(ok)c.fog_uploaded=revision;
+        }
+    }
+    return ok;
+}
 ecs::EcsEntity pick_building(Client &c,float x,float y){
     r3::Ray3D ray{};if(!c.view_valid||!r3::camera3d_ray(&ray,c.view,x,y,float(c.w),float(c.h)))return {};
     ecs::EcsEntity hit{};double depth=INFINITY;
@@ -662,7 +722,7 @@ void cycle_build(Client &c){
     c.build_definition=UINT32_MAX;
 }
 bool place_site(Client &c,uint32_t definition,float x,float z){
-    if(c.created_sites>=c.config->construction_limit||definition>=c.assets.building_count)return false;
+    if(c.created_sites>=c.config->construction_limit||definition>=c.assets.building_count||!surveyed(c,x,z))return false;
     ecs::EcsEntity site{};const uint32_t side=c.config->local_player;
     const auto s=construction_place(c.construction,c.players[side].entity,definition,x,z,&site);
     if(s!=CONSTRUCTION_OK){snprintf(c.status,sizeof(c.status),"Construction placement rejected (%u).",unsigned(s));return false;}
@@ -761,7 +821,7 @@ bool issue_move(Client &c, float x, float y,bool forced_haul=false) {
     uint32_t deposit=UINT32_MAX;double nearest=INFINITY;
     for(uint32_t i=0;i<c.economy.deposit_count;++i){
         const auto &d=c.economy.deposits[i];const double dx=double(gx)-d.x,dz=double(gz)-d.z,dist=dx*dx+dz*dz;
-        if(dist<=double(d.interact_range)*d.interact_range&&dist<nearest){deposit=i;nearest=dist;}
+        if(surveyed(c,d.x,d.z)&&dist<=double(d.interact_range)*d.interact_range&&dist<nearest){deposit=i;nearest=dist;}
     }
     if(!to_storage&&deposit!=UINT32_MAX && storage.generation){
         uint32_t assigned=0;
@@ -1015,6 +1075,7 @@ bool fixed(void *opaque, const loop::LoopTick *step) {
     if(!actor_visual_update(c.world,c.render_ids,c.actor_visual_ids,c.assets,logistics_inventory(c.logistics),double(step->step_ns)*1e-9)){
         status(c,"Actor animation/equipment update failed.");c.failed=true;return false;
     }
+    if(!fog_update(c.fog,c.world)){status(c,"Fog visibility update failed.");c.failed=true;return false;}
     return true;
 }
 bool update(void *opaque, const loop::LoopFrame *frame) {
@@ -1117,7 +1178,7 @@ bool hud(Client &c) {
     auto *stock=logistics_inventory(c.logistics);
     for(uint32_t i=0;i<c.economy.deposit_count;++i){
         const auto &d=c.economy.deposits[i];uint64_t left{};r3::ScreenPoint3D at{};
-        if(!inventory_deposit_remaining(stock,logistics_deposit_entity(c.logistics,i),&left)||
+        if(!surveyed(c,d.x,d.z)||!inventory_deposit_remaining(stock,logistics_deposit_entity(c.logistics,i),&left)||
             !project_ground(c,d.x,d.z,&at)||at.y<c.config->header_height||at.y>c.h-c.config->hud_height)continue;
         char label[144]{};
         snprintf(label,sizeof(label),"%s: %llu",c.content->resources[d.resource].name,(unsigned long long)left);
@@ -1178,7 +1239,7 @@ bool hud(Client &c) {
             r3::ScreenPoint3D pt{};
             if(project_ground(c,start->x,start->z,&pt)){
                 char label[144];snprintf(label,sizeof(label),"SUGGESTED HQ [%s]",c.config->input[7]);
-                tile(c,{pt.x-8,pt.y-30,175,25},panel,tint);
+                tile(c,{pt.x-8,pt.y-30,ui::ui_measure_text(c.font.font,label,strlen(label)).x*.71f+16,25},panel,tint);
                 text(c,pt.x,pt.y-27,label,tint,.71f);
             }
         }
@@ -1265,12 +1326,15 @@ bool hud(Client &c) {
     hud_frame(c.hud,tex,art,layout.inventory_frame);
     const auto map=layout.map;
     ui::ui_image(c.hud,map,{0,0,1,1},map_texture->id,white);
-    visit_actors(c,[&](ecs::EcsEntity,const Actor &a,const scene::Transform &t){
+    ui::ui_image(c.hud,map,{0,0,1,1},c.fog_texture.id,{0,0,0,1});
+    visit_actors(c,[&](ecs::EcsEntity e,const Actor &a,const scene::Transform &t){
+        if(!scene::scene_visible(c.world.ecs,e,c.world.scene))return;
         const float px=map.x+(t.translation.x/c.content->map_width+.5f)*map.width,
                     pz=map.y+(t.translation.z/c.content->map_depth+.5f)*map.height;
         ui::ui_fill(c.hud,{px-1.5f,pz-1.5f,3,3},owner_color(c,a.owner));
     });
-    visit_buildings(c,[&](ecs::EcsEntity,const Building &b,const scene::Transform &t){
+    visit_buildings(c,[&](ecs::EcsEntity e,const Building &b,const scene::Transform &t){
+        if(!scene::scene_visible(c.world.ecs,e,c.world.scene))return;
         const float px=map.x+(t.translation.x/c.content->map_width+.5f)*map.width,
                     pz=map.y+(t.translation.z/c.content->map_depth+.5f)*map.height;
         ui::ui_fill(c.hud,{px-2.5f,pz-2.5f,5,5},owner_color(c,b.owner));
@@ -1454,6 +1518,7 @@ bool draw(void *opaque, const loop::LoopFrame *) {
         c.view_valid = false;
         return true;
     }
+    if(!fog_present(c)){status(c,"Fog presentation failed.");c.failed=true;return false;}
     if (!camera(c)) {
         status(c,"Camera or hierarchy update failed.");
         c.failed = true;
@@ -1492,7 +1557,9 @@ bool draw(void *opaque, const loop::LoopFrame *) {
     profile_mark(c.profile,ProfileBoundary::color_end);
     r3::Matrix4 projection{};
     const auto &v=c.view;
-    const r3::PostSettings post{c.config->exposure,c.config->ao_radius,c.config->ao_strength,c.config->ao_bias,c.config->ao_samples};
+    r3::GroundMask mask{c.fog_texture,{},-c.content->map_width*.5f,-c.content->map_depth*.5f,c.content->map_width,c.content->map_depth};
+    ok=ok&&r3::view_look_at(&mask.view,v.eye,v.target,v.up);
+    const r3::PostSettings post{c.config->exposure,c.config->ao_radius,c.config->ao_strength,c.config->ao_bias,c.config->ao_samples,&mask};
     gfx::target_bind(nullptr);
     ok=ok&&r3::projection_perspective(&projection,v.vertical_fov,v.aspect,v.near_plane,v.far_plane)&&
         r3::post_draw(c.post,c.hdr,nullptr,c.pw,c.ph,projection,post,&c.error);
@@ -1537,6 +1604,25 @@ bool smoke_click_action(Client &c,HudAction act){
     const auto box=layout.command_cells[act];
     const float x=box.x+box.width*.5f,y=box.y+box.height*.5f;
     return hud_hit(layout,x,y)==act&&view_input(c,x,y,false);
+}
+bool smoke_fog(Client &c){
+    const auto player=c.config->local_player;
+    const auto *state=fog_cells(c.fog,player);
+    uint32_t unknown=0,visible=0,explored=0,hidden=0;
+    for(uint32_t i=0;i<map_cell_count(c.world.map);++i){
+        unknown+=state[i]==FOG_UNKNOWN;visible+=state[i]==FOG_VISIBLE;explored+=state[i]==FOG_EXPLORED;
+    }
+    bool correct=true;const auto owner=c.players[player].entity;
+    auto verify=[&](ecs::EcsEntity e,ecs::EcsEntity side,const scene::Transform &t){
+        const bool expected=same(side,owner)||surveyed(c,t.translation.x,t.translation.z);
+        correct&=scene::scene_visible(c.world.ecs,e,c.world.scene)==expected;
+        if(!expected)++hidden;
+    };
+    visit_actors(c,[&](ecs::EcsEntity e,const Actor &a,const scene::Transform &t){verify(e,a.owner,t);});
+    visit_buildings(c,[&](ecs::EcsEntity e,const Building &b,const scene::Transform &t){verify(e,b.owner,t);});
+    printf("Veinbash fog: %u visible, %u explored, %u unseen cells, %u hidden foreign entities; %s\n",
+           visible,explored,unknown,hidden,correct?"PASS":"FAIL");
+    return correct&&visible>0&&unknown>0;
 }
 bool smoke_command(Client &c) {
     if (!c.view_valid)
@@ -2000,7 +2086,7 @@ int main(int argc, char **argv) {
             break;
         }
         if (smoke) {
-            if (!c.smoke_commanded && ((ui_capture&&!capture(c,ui_capture))||!smoke_command(c))) {
+            if (!c.smoke_commanded && (!smoke_fog(c)||(ui_capture&&!capture(c,ui_capture))||!smoke_command(c))) {
                 fprintf(stderr, "Veinbash smoke command failed: %s\n", c.status);
                 ok = false;
                 break;
@@ -2063,7 +2149,7 @@ int main(int argc, char **argv) {
                     }
                     if(capture_focus&&c.selected){const auto *t=local(c,c.selection[0]);if(t){c.cx=t->translation.x;c.cz=t->translation.z;}}
                     if(capture_height>0)c.height=capture_height;
-                    ok=ok&&draw(&c,nullptr)&&capture(c,capture_path);
+                    ok=ok&&draw(&c,nullptr)&&smoke_fog(c)&&capture(c,capture_path);
                     if(ok&&c.assets.lod_count){
                         printf("Veinbash LOD: %u/%u reduced; %llu -> %llu managed triangles (all LOD entities)\n",
                                c.lod_stats.reduced,c.lod_stats.entities,

@@ -43,6 +43,8 @@ struct ClientConfig {
     float sky[3], bounce[3], rim[3], fog[3], sun_rotation[4];
     float rim_strength, rim_power, fog_density, fog_falloff, fog_base;
     float shadow_extent, shadow_depth, shadow_bias;
+    uint32_t fog_budget_mib;
+    float fog_memory_darkness;
     ClientPalette colors;
     HudArt hud_art;
     const ClientSpawn *spawns;

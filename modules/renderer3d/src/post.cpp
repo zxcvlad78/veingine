@@ -14,7 +14,7 @@ constexpr GLenum caps[]{
     GL_SAMPLE_COVERAGE,    GL_SAMPLE_MASK,      GL_DITHER};
 constexpr size_t cap_count = sizeof(caps) / sizeof(caps[0]);
 struct State {
-    GLint draw{}, read{}, program{}, vao{}, viewport[4]{}, active{}, texture[2]{}, sampler[2]{}, polygon[2]{};
+    GLint draw{}, read{}, program{}, vao{}, viewport[4]{}, active{}, texture[3]{}, sampler[3]{}, polygon[2]{};
     GLboolean enabled[cap_count]{}, mask[4]{}, blend{};
     GLint clip_count{};
     uint64_t clip_mask{};
@@ -39,7 +39,7 @@ bool capture(State &s, graphics::RenderError *e) {
     for (GLint i = 0; i < s.clip_count; ++i)
         if (glIsEnabled(GL_CLIP_DISTANCE0 + GLenum(i)))
             s.clip_mask |= UINT64_C(1) << i;
-    for (unsigned i = 0; i < 2; ++i) {
+    for (unsigned i = 0; i < 3; ++i) {
         glActiveTexture(GL_TEXTURE0 + i);
         glGetIntegerv(GL_TEXTURE_BINDING_2D, &s.texture[i]);
         glGetIntegerv(GL_SAMPLER_BINDING, &s.sampler[i]);
@@ -65,7 +65,7 @@ bool restore(const State &s, graphics::RenderError *e) {
     glViewport(s.viewport[0], s.viewport[1], s.viewport[2], s.viewport[3]);
     glUseProgram(GLuint(s.program));
     glBindVertexArray(GLuint(s.vao));
-    for (unsigned i = 0; i < 2; ++i) {
+    for (unsigned i = 0; i < 3; ++i) {
         glActiveTexture(GL_TEXTURE0 + i);
         glBindTexture(GL_TEXTURE_2D, GLuint(s.texture[i]));
         glBindSampler(i, GLuint(s.sampler[i]));
@@ -109,7 +109,10 @@ void main(){ vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2); uv=p; gl_Position=ve
 const char *fragment = R"(#version 330 core
 in vec2 uv;
 out vec4 color;
-uniform sampler2D hdr_color,scene_depth;
+uniform sampler2D hdr_color,scene_depth,ground_mask;
+uniform mat4 mask_view;
+uniform vec4 mask_extent;
+uniform bool mask_enabled;
 uniform mat4 projection;
 uniform float exposure,ao_radius,ao_strength,ao_bias;
 uniform int ao_samples;
@@ -164,12 +167,21 @@ float obscurance(){
 // https://knarkowicz.wordpress.com/2016/01/06/aces-filmic-tone-mapping-curve/
 vec3 aces(vec3 x){ x=clamp(x,vec3(0.),vec3(65504.)); return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.); }
 vec3 srgb(vec3 x){return mix(1.055*pow(x,vec3(1./2.4))-.055,12.92*x,lessThanEqual(x,vec3(.0031308)));}
-void main(){vec4 c=texture(hdr_color,uv);color=vec4(srgb(aces(max(c.rgb,0.)*(1.-obscurance())*exposure)),clamp(c.a,0.,1.));}
+float ground_darkness(){
+    if(!mask_enabled)return 0.;
+    float d=texture(scene_depth,uv).r;
+    if(d>=1.)return 0.;
+    vec3 world=transpose(mat3(mask_view))*(reconstruct(uv,d)-mask_view[3].xyz);
+    vec2 q=(world.xz-mask_extent.xy)/mask_extent.zw;
+    if(any(lessThan(q,vec2(0.)))||any(greaterThanEqual(q,vec2(1.))))return 1.;
+    return texture(ground_mask,q).a;
+}
+void main(){vec4 c=texture(hdr_color,uv);color=vec4(srgb(aces(max(c.rgb,0.)*(1.-obscurance())*exposure))*(1.-ground_darkness()),clamp(c.a,0.,1.));}
 )";
 } // namespace
 struct PostPass {
     GLuint program{}, vao{}, sampler{};
-    GLint color{}, depth{}, projection{}, exposure{}, radius{}, strength{}, bias{}, samples{};
+    GLint color{}, depth{}, projection{}, exposure{}, radius{}, strength{}, bias{}, samples{}, mask{}, mask_view{}, mask_extent{}, mask_enabled{};
 };
 PostPass *post_create(graphics::RenderError *e) {
     if (!gl_begin(e))
@@ -191,6 +203,10 @@ PostPass *post_create(graphics::RenderError *e) {
     p->strength = glGetUniformLocation(p->program, "ao_strength");
     p->bias = glGetUniformLocation(p->program, "ao_bias");
     p->samples = glGetUniformLocation(p->program, "ao_samples");
+    p->mask=glGetUniformLocation(p->program,"ground_mask");
+    p->mask_view=glGetUniformLocation(p->program,"mask_view");
+    p->mask_extent=glGetUniformLocation(p->program,"mask_extent");
+    p->mask_enabled=glGetUniformLocation(p->program,"mask_enabled");
     glGenVertexArrays(1, &p->vao);
     glGenSamplers(1, &p->sampler);
     glSamplerParameteri(p->sampler, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -200,7 +216,7 @@ PostPass *post_create(graphics::RenderError *e) {
     glSamplerParameteri(p->sampler, GL_TEXTURE_COMPARE_MODE, GL_NONE);
     if (!gl_ok(e, "post create") || !p->vao || !p->sampler || p->color < 0 || p->depth < 0 ||
         p->projection < 0 || p->exposure < 0 || p->radius < 0 || p->strength < 0 || p->bias < 0 ||
-        p->samples < 0) {
+        p->samples < 0 || p->mask<0 || p->mask_view<0 || p->mask_extent<0 || p->mask_enabled<0) {
         post_destroy(p);
         return nullptr;
     }
@@ -229,6 +245,21 @@ bool post_draw(PostPass *p, const graphics::RenderTarget &hdr, const graphics::R
         settings.ao_strength < 0 || settings.ao_strength > 1 || !isfinite(settings.ao_bias) ||
         settings.ao_bias < 0 || settings.ao_bias >= settings.ao_radius || settings.ao_samples > 32)
         return render_fail(e, "invalid post target, projection or settings");
+    const auto *mask=settings.ground_mask;
+    if(mask){
+        if(!mask->texture.id||mask->texture.format!=graphics::TextureFormat::mask8||
+           mask->texture.width<=0||mask->texture.height<=0||mask->texture.id==hdr.depth||mask->texture.id==hdr.color||
+           (dst&&(mask->texture.id==dst->color||mask->texture.id==dst->depth))||
+           !isfinite(mask->min_x)||!isfinite(mask->min_z)||!isfinite(mask->width)||!isfinite(mask->depth)||
+           !(mask->width>0)||!(mask->depth>0))return render_fail(e,"invalid ground mask");
+        for(float v:mask->view.values)if(!isfinite(v))return render_fail(e,"invalid mask view");
+        const auto *v=mask->view.values;
+        if(v[3]!=0||v[7]!=0||v[11]!=0||v[15]!=1)return render_fail(e,"non-affine mask view");
+        for(unsigned i=0;i<3;++i)for(unsigned j=i;j<3;++j){
+            double dot=0;for(unsigned k=0;k<3;++k)dot+=double(v[i*4+k])*v[j*4+k];
+            if(fabs(dot-double(i==j))>1e-4)return render_fail(e,"non-rigid mask view");
+        }
+    }
     if (!gl_begin(e))
         return false;
     State state{};
@@ -253,6 +284,15 @@ bool post_draw(PostPass *p, const graphics::RenderTarget &hdr, const graphics::R
         glUniform1f(p->strength, settings.ao_strength);
         glUniform1f(p->bias, settings.ao_bias);
         glUniform1i(p->samples, GLint(settings.ao_samples));
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D,mask?mask->texture.id:hdr.color);
+        glBindSampler(2,p->sampler);
+        glUniform1i(p->mask,2);
+        glUniform1i(p->mask_enabled,mask!=nullptr);
+        if(mask){
+            glUniformMatrix4fv(p->mask_view,1,GL_FALSE,mask->view.values);
+            glUniform4f(p->mask_extent,mask->min_x,mask->min_z,mask->width,mask->depth);
+        }
         glDrawArrays(GL_TRIANGLES, 0, 3);
         ok = gl_ok(e, "post draw");
     } else

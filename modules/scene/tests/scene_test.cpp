@@ -191,10 +191,10 @@ int main(int argc, char **argv) {
     local.translation = {1, 0, 0};
     auto e = spawn(w, ids, local, p);
     auto child = spawn(w, ids, local, e);
-    check(scene_visible(w, p, ids) && scene_visible(w, e, ids), "absent visibility on live entity");
+    check(scene_visible(w, p, ids) && scene_visible(w, e, ids) && scene_visible(w, child, ids), "absent visibility on live entity");
     Visibility hidden{false};
-    check(ecs_add(w, e, ids.visibility, &hidden) == ECS_OK && !scene_visible(w, e, ids) &&
-              ecs_remove(w, e, ids.visibility) == ECS_OK && scene_visible(w, e, ids),
+    check(ecs_add(w, e, ids.visibility, &hidden) == ECS_OK && !scene_visible(w, e, ids) && !scene_visible(w, child, ids) &&
+              ecs_remove(w, e, ids.visibility) == ECS_OK && scene_visible(w, e, ids) && scene_visible(w, child, ids),
           "visibility toggles");
     check(hierarchy_update(h, w, ids) == HIERARCHY_OK, "hierarchy update");
     const auto c = matrix(w, ids, child);
@@ -213,12 +213,12 @@ int main(int argc, char **argv) {
           "forged visibility mapping rejected");
     auto bytes = hierarchy_stats(h).allocated_bytes;
     Parent cycle{child};
-    check(ecs_set(w, p, ids.parent, &cycle) == ECS_OK && hierarchy_update(h, w, ids) == HIERARCHY_CYCLE &&
+    check(ecs_set(w, p, ids.parent, &cycle) == ECS_OK && hierarchy_update(h, w, ids) == HIERARCHY_CYCLE && !scene_visible(w,child,ids) &&
               near(matrix(w, ids, child).values[13], 4),
           "cycle does not publish");
     Parent no_parent{};
     check(ecs_set(w, p, ids.parent, &no_parent) == ECS_OK && ecs_despawn(w, p) == ECS_OK &&
-              hierarchy_update(h, w, ids) == HIERARCHY_INVALID,
+              hierarchy_update(h, w, ids) == HIERARCHY_INVALID && !scene_visible(w,child,ids),
           "stale parent rejected");
     check(!scene_visible(w, p, ids) && !scene_visible(w, {}, ids), "invalid and stale entities invisible");
     auto reused = spawn(w, ids, Transform{});

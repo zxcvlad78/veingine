@@ -190,6 +190,7 @@ int parse(lua_State *l) {
     N(shadow_depth, 1, 10000);
     N(shadow_bias, 0, .1f);
     N(exposure,.01f,16); N(sun_intensity,0,32); N(ao_radius,.01f,100); N(ao_strength,0,1); N(ao_bias,0,c.ao_radius);
+    N(fog_memory_darkness,0,1);
     N(rim_strength,0,1); N(rim_power,1,16); N(fog_density,0,1); N(fog_falloff,0,1); N(fog_base,-1000,1000);
 #undef N
 #define I(k, lo, hi) c.k = integer(l, 1, #k, lo, hi)
@@ -205,6 +206,7 @@ int parse(lua_State *l) {
     I(route_count, 1, 64);
     I(flow_budget_mib, 1, 64);
     I(terrain_budget_mib, 1, 64);
+    I(fog_budget_mib,1,256);
     I(workers, 0, 3);
     I(job_grain, 1, 65536);
     I(job_min_items, 1, 1000000);

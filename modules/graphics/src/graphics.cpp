@@ -424,6 +424,29 @@ bool texture_create(Texture *t, int w, int h, TextureFormat format, TextureFilte
     *t = {id, w, h, format};
     return true;
 }
+bool texture_update(const Texture &t,const void *bytes,size_t size,RenderError *e){
+    GLenum internal{},format{};
+    const unsigned channels=texture_storage_channels(t.format);
+    if(!t.id||!bytes||!channels||t.width<=0||t.height<=0||
+       size_t(t.width)>SIZE_MAX/channels/size_t(t.height)||
+       size!=size_t(t.width)*t.height*channels||!texture_gl_format(t.format,internal,format))
+        return render_fail(e,"invalid texture update");
+    if(!gl_begin(e))return false;
+    GLint binding{},filter{},w{},h{},actual{};
+    glGetIntegerv(GL_TEXTURE_BINDING_2D,&binding);
+    glBindTexture(GL_TEXTURE_2D,t.id);
+    glGetTexParameteriv(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,&filter);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_WIDTH,&w);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_HEIGHT,&h);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_INTERNAL_FORMAT,&actual);
+    bool ok=gl_ok(e,"texture update validation");
+    if(ok&&(w!=t.width||h!=t.height||GLenum(actual)!=internal||(filter!=GL_NEAREST&&filter!=GL_LINEAR)))
+        ok=render_fail(e,"texture update requires matching non-mipmapped storage");
+    if(ok){const auto old=pixel_begin(false);glTexSubImage2D(GL_TEXTURE_2D,0,0,0,w,h,format,GL_UNSIGNED_BYTE,bytes);
+        pixel_end(false,old);ok=gl_ok(e,"texture update pixels");}
+    glBindTexture(GL_TEXTURE_2D,GLuint(binding));
+    return gl_ok(e,"texture update restore")&&ok;
+}
 void texture_destroy(Texture *t) {
     if (t) {
         if (t->id)

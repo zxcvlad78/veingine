@@ -34,7 +34,7 @@ local conf={title='Test',scenario_title='Test',players=players,spawns={{owner='e
  {owner='west',definition='unit',x=2,z=2}},font='a.ttf',hud_art={atlas='ui.tex',columns=8,rows=8,tile_size=128,padding=2,frame={0,1,2,3,4,5,6,7},actions={8,9,10,11,12,13,12,14,15,16,17,18,19,17,34},population=25,fallback=31,resources={{key='example',tile=20}},actors={},buildings={}},
  camera_height=18,camera_pitch=1.02,camera_fov=.90,min_height=6,max_height=48,camera_speed=17,zoom_step=.15,
  drag_threshold=7,pick_radius=13,window_width=1280,window_height=800,hud_height=136,map_side=110,header_height=38,
- tick_hz=60,frame_hz=60,background_frame_hz=20,max_catchup=4,route_count=8,flow_budget_mib=16,terrain_budget_mib=16,
+ tick_hz=60,frame_hz=60,background_frame_hz=20,max_catchup=4,route_count=8,flow_budget_mib=16,terrain_budget_mib=16,fog_budget_mib=8,fog_memory_darkness=.64,
  inventory_stacks=512,inventory_terms=32,inventory_budget_mib=8,economy_budget_mib=4,construction_limit=8,actor_limit=24,
  shadow_resolution=1024,shadow_extent=96,shadow_depth=180,shadow_bias=.0012,shadow_pcf=1,terrain_texture_cells=2,
  exposure=1.05,sun_intensity=1,ao_radius=1.1,ao_strength=.65,ao_bias=.035,ao_samples=12,
@@ -46,7 +46,7 @@ local conf={title='Test',scenario_title='Test',players=players,spawns={{owner='e
 )LUA";
     char source[4096]{};
     const char *variants[]{"conf.frame_hz=30; client_config(conf)","conf.tick_hz=60.000001; client_config(conf)",
-        "conf.frame_hz=0; client_config(conf)","conf.background_frame_hz=61; client_config(conf)",
+        "conf.fog_memory_darkness=1.1; client_config(conf)","conf.fog_budget_mib=0; client_config(conf)","conf.frame_hz=0; client_config(conf)","conf.background_frame_hz=61; client_config(conf)",
         "conf.hud_art.actions[1]=100; client_config(conf)","conf.hud_art.padding=64; client_config(conf)","conf.hud_art.resources[2]=conf.hud_art.resources[1]; client_config(conf)",
         "conf.actor_limit=1; client_config(conf)","conf.production_input[10]=nil; client_config(conf)",
         "players.extra=players[1]; client_config(conf)","players[2]=nil; client_config(conf)",

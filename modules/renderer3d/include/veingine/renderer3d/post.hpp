@@ -2,10 +2,16 @@
 #include "veingine/graphics/target.hpp"
 #include "veingine/renderer3d/camera.hpp"
 namespace veingine::renderer3d {
+struct GroundMask {
+    graphics::Texture texture; // borrowed mask8, alpha is display-space black overlay
+    Matrix4 view; // world to view rigid camera transform
+    float min_x,min_z,width,depth;
+};
 struct PostSettings {
     float exposure;                        // positive linear radiance multiplier
     float ao_radius, ao_strength, ao_bias; // view metres, [0,1], view metres
     uint32_t ao_samples;                   // 0 disables AO; maximum 32
+    const GroundMask *ground_mask{};       // optional world-space darkening
 };
 struct PostPass;
 PostPass *post_create(graphics::RenderError *);

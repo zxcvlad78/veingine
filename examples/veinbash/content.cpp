@@ -239,24 +239,24 @@ ResourceDef resource(lua_State *l, Parse &p, int t) {
             string_field(l, p, t, "name", StringKind::label, true), number_field(l, t, "unit_mass", true)};
 }
 ActorDef actor(lua_State *l, Parse &p, int t) {
-    const char *const allowed[]{"id", "name", "mesh", "hp", "speed", "radius"};
+    const char *const allowed[]{"id", "name", "mesh", "hp", "speed", "radius", "sight"};
     keys(l, t, allowed);
     return {string_field(l, p, t, "id", StringKind::key, true),
             string_field(l, p, t, "name", StringKind::label, true),
             string_field(l, p, t, "mesh", StringKind::path, true),
             number_field(l, t, "hp", true),
             number_field(l, t, "speed", false, true),
-            number_field(l, t, "radius", true)};
+            number_field(l, t, "radius", true), optional_nonnegative(l,t,"sight")};
 }
 BuildingDef building(lua_State *l, Parse &p, int t) {
-    const char *const allowed[]{"id", "name", "mesh", "hp", "width", "depth", "foundation_max_height_delta"};
+    const char *const allowed[]{"id", "name", "mesh", "hp", "width", "depth", "foundation_max_height_delta", "sight"};
     keys(l, t, allowed);
     return {string_field(l, p, t, "id", StringKind::key, true),
             string_field(l, p, t, "name", StringKind::label, true),
             string_field(l, p, t, "mesh", StringKind::path, true),
             number_field(l, t, "hp", true),
             number_field(l, t, "width", true),
-            number_field(l, t, "depth", true), optional_nonnegative(l,t,"foundation_max_height_delta")};
+            number_field(l, t, "depth", true), optional_nonnegative(l,t,"foundation_max_height_delta"), optional_nonnegative(l,t,"sight")};
 }
 StartSite start(lua_State *l, Parse &p, int t) {
     const char *const allowed[]{"id", "building", "x", "z"};

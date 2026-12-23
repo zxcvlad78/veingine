@@ -33,3 +33,12 @@ No gameplay type-count constants; resource/actor/building/start definitions are 
 The independent 100k synthetic core scale benchmark is documented in [loop_jobs](../loop_jobs/README.md); it is not a measure of game simulation or FPS.
 
 Movement regression: `build/examples/veinbash/veinbash_movement_test` checks real orders and navigation around obstacles; `--scale 100000` runs ten fixed ticks on 100k actual actor entities with serial and parallel state equality. Current terrain uses the real heightfield, raster blockage is conservative, and congestion is resolved by stopping conflicts rather than advanced steering. Neither this test nor the engine-only benchmark represents a complete game frame. See PROGRESS.md.
+
+Fog of war: each actor/building definition can author a `sight` distance in
+metres (zero disables that source). Each player owns a terrain-cell visibility
+map: unknown, remembered terrain, current vision. `fog_memory_darkness` controls
+remembered terrain dimming; `fog_budget_mib` caps simulation allocation. Moving
+people reveal new ground; foreign actors/buildings, their attached visuals,
+resource quantities and minimap markers are hidden without current sight.
+Initial version is radial coverage on the terrain grid; terrain/obstacle LOS
+and server-side network replication filtering are not implemented yet.

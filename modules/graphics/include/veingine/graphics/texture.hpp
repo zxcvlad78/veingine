@@ -36,6 +36,9 @@ struct Texture {
 // errors fail the operation before state changes, with a separate diagnostic.
 bool texture_create(Texture *, int width, int height, TextureFormat, TextureFilter, const void *bytes,
                     RenderError *, float alpha_cutoff = 0);
+// Replace the entire base image of a nearest/linear texture; rejects mipmapped
+// textures. Byte extent and caller GL pixel/binding state are validated.
+bool texture_update(const Texture &, const void *bytes, size_t byte_count, RenderError *);
 void texture_destroy(Texture *);
 
 } // namespace veingine::graphics

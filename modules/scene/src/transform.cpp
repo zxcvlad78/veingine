@@ -38,10 +38,22 @@ bool scene_components_valid(const ecs::EcsWorld *w, const SceneComponents &ids) 
 }
 bool scene_visible(const ecs::EcsWorld *w, ecs::EcsEntity e, const SceneComponents &ids) {
     if (!ecs::ecs_component_matches(w, ids.visibility,
-                                    {sizeof(Visibility), alignof(Visibility), ecs::ECS_SPARSE}))
+                                    {sizeof(Visibility), alignof(Visibility), ecs::ECS_SPARSE}) ||
+        !ecs::ecs_component_matches(w, ids.parent,{sizeof(Parent),alignof(Parent),ecs::ECS_ARCHETYPE}))
         return false;
-    const auto *v = static_cast<const Visibility *>(ecs::ecs_get_const(w, e, ids.visibility));
-    return v ? v->visible : ecs::ecs_alive(w, e);
+    // Inherit visibility along the actual ECS hierarchy. Brent cycle
+    // detection fails closed for malformed hierarchies without scratch.
+    auto checkpoint=e; uint64_t power=1, distance=0;
+    for(;;){
+        if(!ecs::ecs_alive(w,e))return false;
+        const auto *v=static_cast<const Visibility *>(ecs::ecs_get_const(w,e,ids.visibility));
+        if(v&&!v->visible)return false;
+        const auto *parent=static_cast<const Parent *>(ecs::ecs_get_const(w,e,ids.parent));
+        if(!parent||!parent->entity.generation)return true;
+        e=parent->entity;
+        if(e.index==checkpoint.index&&e.generation==checkpoint.generation)return false;
+        if(++distance==power){checkpoint=e;power*=2;distance=0;}
+    }
 }
 static bool finite(Vec3 v) { return isfinite(v.x) && isfinite(v.y) && isfinite(v.z); }
 bool transform_matrix(const Transform &t, Matrix4 *out) {

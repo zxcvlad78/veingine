@@ -15,11 +15,13 @@ struct ResourceDef {
 struct ActorDef {
     const char *id, *name, *mesh;
     float hp, speed, radius; // hp, m/s, m
+    float sight{}; // view radius, metres; zero means no vision
 };
 struct BuildingDef {
     const char *id, *name, *mesh;
     float hp, width, depth; // hp and footprint dimensions in metres
     float foundation_max_height_delta{}; // permitted vertical variation, metres
+    float sight{}; // finished building view radius, metres
 };
 struct StartSite {
     const char *id;

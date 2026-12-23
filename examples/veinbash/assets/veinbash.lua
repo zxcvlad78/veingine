@@ -193,13 +193,13 @@ return {
   {id="iron_ingot",name="Iron ingot",unit_mass=10}
  },
  actors={
-  {id="roadwarden",name="Roadwarden",mesh="models/roadwarden_rigged.skmesh",hp=120,speed=1.42,radius=.55},
-  {id="salvager",name="Salvager",mesh="models/salvager_rigged.skmesh",hp=85,speed=1.55,radius=.45}
+  {id="roadwarden",name="Roadwarden",mesh="models/roadwarden_rigged.skmesh",hp=120,speed=1.42,radius=.55,sight=18},
+  {id="salvager",name="Salvager",mesh="models/salvager_rigged.skmesh",hp=85,speed=1.55,radius=.45,sight=16}
  },
  buildings={
-  {id="hearth",name="Cinder Hearth",mesh="models/hearth.mesh",hp=780,width=6,depth=6,foundation_max_height_delta=.05},
-  {id="sawmill",name="Timber Workshop",mesh="models/sawmill.mesh",hp=420,width=6,depth=6,foundation_max_height_delta=.3},
-  {id="smelter",name="Iron Smelter",mesh="models/smelter.mesh",hp=560,width=6,depth=6,foundation_max_height_delta=.3}
+  {id="hearth",name="Cinder Hearth",mesh="models/hearth.mesh",hp=780,width=6,depth=6,foundation_max_height_delta=.05,sight=26},
+  {id="sawmill",name="Timber Workshop",mesh="models/sawmill.mesh",hp=420,width=6,depth=6,foundation_max_height_delta=.3,sight=12},
+  {id="smelter",name="Iron Smelter",mesh="models/smelter.mesh",hp=560,width=6,depth=6,foundation_max_height_delta=.3,sight=12}
  },
  map={
   columns=columns,rows=rows,cell_size=cell_size,costs=costs,heights=heights,max_gradient=.85,

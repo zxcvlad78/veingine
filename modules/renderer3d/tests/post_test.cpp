@@ -125,6 +125,29 @@ void main(){const vec2 v[6]=vec2[6](vec2(0,0),vec2(1,0),vec2(1,1),vec2(0,0),vec2
           "distant plane and background unchanged");
     printf("HDR RGB %.3f %.3f %.3f -> %d %d %d; contact darkening %d levels\n", src[0], src[1], src[2],
            get(before, 20, 64, 0), get(before, 20, 64, 1), get(before, 20, 64, 2), contact);
+    // Three ground-world mask texels, sampled from actual reconstructed depth.
+    const uint8_t darkness[]{255,160,0};
+    g::Texture fog{};
+    check(g::texture_create(&fog,3,1,g::TextureFormat::mask8,g::TextureFilter::linear,darkness,&error),"mask create");
+    r::GroundMask ground{fog,{},-1.5f,-5.f,3.f,2.f};
+    check(r::view_look_at(&ground.view,{0,0,0},{0,0,-1},{0,1,0}),"mask view");
+    auto masked=off;masked.ground_mask=&ground;
+    check(r::post_draw(post,hdr,&out,size,size,projection,masked,&error),"world mask draw");
+    read(out,after);
+    check(get(after,31,64)<=5&&get(after,64,64)>10&&get(after,64,64)<get(before,64,64)&&
+          abs(get(after,96,64)-get(before,96,64))<=2,"hidden, explored and visible ground pixels");
+    // Hostile pixel-store state and wrong extent: update restores state and
+    // invalid byte length does not touch the previous texture.
+    glPixelStorei(GL_UNPACK_ALIGNMENT,8);glPixelStorei(GL_UNPACK_ROW_LENGTH,7);
+    const uint8_t revealed[]{0,0,0};
+    check(!g::texture_update(fog,revealed,2,&error)&&g::texture_update(fog,revealed,3,&error),"mask byte extent/update");
+    GLint row{},alignment{};glGetIntegerv(GL_UNPACK_ROW_LENGTH,&row);glGetIntegerv(GL_UNPACK_ALIGNMENT,&alignment);
+    check(row==7&&alignment==8,"mask upload pixel state restoration");
+    glPixelStorei(GL_UNPACK_ROW_LENGTH,0);glPixelStorei(GL_UNPACK_ALIGNMENT,4);
+    check(r::post_draw(post,hdr,&out,size,size,projection,masked,&error),"reveal redraw");
+    read(out,after);
+    check(abs(get(after,31,64)-get(before,31,64))<=2,"revealed pixel matches original");
+    g::texture_destroy(&fog);
     auto bad = on;
     bad.ao_samples = 33;
     check(!r::post_draw(post, hdr, &out, size, size, projection, bad, &error), "sample bound");
