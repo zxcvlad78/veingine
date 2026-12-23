@@ -186,10 +186,10 @@ static bool update(ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsCompon
     ecs::EcsStatus status{};
     while ((status = ecs::ecs_query_next(&query, &rows)) == ecs::ECS_OK) {
         size_t ls{}, ms{}, gs{};
-        const auto *links = static_cast<const MeshLod *>(ecs::ecs_batch_column(&rows, lod, &ls));
+        const auto *links = static_cast<const MeshLod *>(ecs::ecs_batch_column_const(&rows, lod, &ls));
         auto *renderers = static_cast<MeshRenderer *>(ecs::ecs_batch_column(&rows, ids.mesh, &ms));
         const auto *transforms = static_cast<const scene::GlobalTransform *>(
-            ecs::ecs_batch_column(&rows, ids.scene.global, &gs));
+            ecs::ecs_batch_column_const(&rows, ids.scene.global, &gs));
         if (!links || !renderers || !transforms || ls != sizeof(MeshLod) || ms != sizeof(MeshRenderer) ||
             gs != sizeof(scene::GlobalTransform))
             return false;

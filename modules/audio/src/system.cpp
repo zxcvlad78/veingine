@@ -157,10 +157,10 @@ static bool update(AudioSystem *s, ecs::EcsEntity listener) {
     while ((status = ecs::ecs_query_next(&q, &batch)) == ecs::ECS_OK) {
         size_t as{}, ps{}, gs{};
         const auto *sources =
-            static_cast<const AudioSource *>(ecs::ecs_batch_column(&batch, ids.source, &as));
+            static_cast<const AudioSource *>(ecs::ecs_batch_column_const(&batch, ids.source, &as));
         auto *states = static_cast<AudioPlayback *>(ecs::ecs_batch_column(&batch, ids.playback, &ps));
         const auto *transforms =
-            static_cast<const scene::GlobalTransform *>(ecs::ecs_batch_column(&batch, ids.scene.global, &gs));
+            static_cast<const scene::GlobalTransform *>(ecs::ecs_batch_column_const(&batch, ids.scene.global, &gs));
         if (!sources || !states || !transforms || as != sizeof(AudioSource) || ps != sizeof(AudioPlayback) ||
             gs != sizeof(scene::GlobalTransform))
             return false;

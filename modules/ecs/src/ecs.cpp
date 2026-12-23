@@ -114,17 +114,16 @@ static void *array_allocate(size_t count, size_t size, bool zero) {
         return nullptr;
     return zero ? calloc(count, size) : malloc(bytes);
 }
-static void *column_allocate(uint32_t capacity, const Component &component) {
-    if (!component.stride)
-        return nullptr;
-    size_t bytes{};
-    if (!multiply(capacity, component.stride, &bytes) || !bytes)
-        return nullptr;
-    size_t alignment = component.desc.alignment;
-    if (alignment < sizeof(void *))
-        alignment = sizeof(void *);
+static void *allocate_aligned(size_t bytes,size_t alignment){
+    if(!bytes)return nullptr;
+    if(alignment<sizeof(void *))alignment=sizeof(void *);
     void *result{};
-    return posix_memalign(&result, alignment, bytes) == 0 ? result : nullptr;
+    return posix_memalign(&result,alignment,bytes)==0?result:nullptr;
+}
+static void *column_allocate(uint32_t capacity, const Component &component) {
+    size_t bytes{};
+    if(!multiply(capacity,component.stride,&bytes))return nullptr;
+    return allocate_aligned(bytes,component.desc.alignment);
 }
 static void *at(void *data, size_t stride, uint32_t row) {
     return stride ? static_cast<unsigned char *>(data) + stride * row : nullptr;
@@ -404,12 +403,12 @@ EcsStatus ecs_register_bundle(EcsWorld *w,const EcsComponentDesc *descs,uint32_t
         const EcsComponent target=r.required_in_bundle?base+r.required:r.required;
         for(uint32_t j=0;j<source.requirement_count;++j)
             if(source.requirements[j].type==target){release_bundle(staged,count);return ECS_EXISTS;}
-        const size_t size=r.required_in_bundle?staged[r.required].desc.size:w->components[target].desc.size;
+        const auto &desc=r.required_in_bundle?staged[r.required].desc:w->components[target].desc;
         void *copy=nullptr;
-        if(size&&r.default_value){
-            copy=malloc(size);
+        if(desc.size&&r.default_value){
+            copy=allocate_aligned(desc.size,desc.alignment);
             if(!copy){release_bundle(staged,count);return ECS_MEMORY;}
-            memcpy(copy,r.default_value,size);
+            memcpy(copy,r.default_value,desc.size);
         }
         source.requirements[source.requirement_count++]={target,copy};
     }
@@ -492,13 +491,12 @@ EcsStatus ecs_require(EcsWorld *w, EcsComponent requiring, EcsComponent required
         return ECS_MEMORY;
     if (w->require_marks[requiring])
         return ECS_INVALID;
-    const size_t size = w->components[required].desc.size;
-    void *copy = nullptr;
-    if (size && value) {
-        copy = malloc(size);
-        if (!copy)
-            return ECS_MEMORY;
-        memcpy(copy, value, size);
+    const auto &desc=w->components[required].desc;
+    void *copy=nullptr;
+    if(desc.size&&value){
+        copy=allocate_aligned(desc.size,desc.alignment);
+        if(!copy)return ECS_MEMORY;
+        memcpy(copy,value,desc.size);
     }
     const size_t n = size_t(source.requirement_count) + 1;
     auto *edges = static_cast<Requirement *>(array_allocate(n, sizeof(Requirement), false));

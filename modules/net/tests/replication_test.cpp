@@ -1,3 +1,4 @@
+#include "veingine/ecs/access.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/world.hpp"
@@ -56,6 +57,28 @@ static void mixed_fields_test() {
           replica_apply(r, bytes, written) == REPLICA_OK &&
           *static_cast<uint32_t *>(ecs_get(w, first, a)) == 1 &&
           *static_cast<uint32_t *>(ecs_get(w, first, b)) == 3, "mixed field decode");
+#ifdef VEINGINE_ECS_CHECK_ACCESS
+    // Valid packet, but the second component is declared Read-only. This
+    // previously published the first decoded field before the second write
+    // was denied, despite returning failure and preserving last_sequence.
+    check(replica_encode(r,2,bytes,sizeof(bytes),&written)==REPLICA_OK&&
+          ecs_set(w,first,a,&zero)==ECS_OK&&ecs_set(w,first,b,&zero)==ECS_OK,"checked atomic preflight fixture");
+    const EcsAccess read_only_second[]{{id,EcsAccessMode::Read},{a,EcsAccessMode::Write},{b,EcsAccessMode::Read}};
+    EcsAccessScope scope{};
+    check(ecs_lock_structure(w)&&ecs_access_begin(&scope,w,read_only_second,3),"checked replica scope");
+    check(replica_apply(r,bytes,written)==REPLICA_INVALID&&!ecs_access_end(&scope),"denied second write rejects entire packet");
+    ecs_unlock_structure(w);
+    check(*static_cast<const uint32_t *>(ecs_get_const(w,first,a))==0&&
+          *static_cast<const uint32_t *>(ecs_get_const(w,first,b))==0&&replica_stats(r).last_sequence==1,
+          "failed write preflight changes neither first nor second field nor sequence");
+    const EcsAccess write_both[]{{id,EcsAccessMode::Read},{a,EcsAccessMode::Write},{b,EcsAccessMode::Write}};
+    check(ecs_lock_structure(w)&&ecs_access_begin(&scope,w,write_both,3),"fully authorized replica scope");
+    check(replica_apply(r,bytes,written)==REPLICA_OK&&ecs_access_end(&scope),"same packet succeeds with complete write access");
+    ecs_unlock_structure(w);
+    check(*static_cast<const uint32_t *>(ecs_get_const(w,first,a))==1&&
+          *static_cast<const uint32_t *>(ecs_get_const(w,first,b))==3&&replica_stats(r).last_sequence==2,
+          "retry commits all fields and sequence");
+#endif
     check(replica_encode(limited, 2, bytes, sizeof(bytes), &written) == REPLICA_LIMIT && written == 0,
           "patch limit still enforced");
     const void *view = bytes;

@@ -462,12 +462,12 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
     ecs::EcsStatus status{};
     while ((status = ecs::ecs_query_next(&query, &rows)) == ecs::ECS_OK) {
         size_t ms{}, gs{}, ss{};
-        const auto *skins = static_cast<const SkinRenderer *>(ecs::ecs_batch_column(&rows, ids.skin, &ss));
+        const auto *skins = static_cast<const SkinRenderer *>(ecs::ecs_batch_column_const(&rows, ids.skin, &ss));
         if (skins && ss != sizeof(SkinRenderer))
             return graphics::detail::render_fail(error, "invalid skin column");
-        auto *meshes = static_cast<const MeshRenderer *>(ecs::ecs_batch_column(&rows, ids.mesh, &ms));
+        auto *meshes = static_cast<const MeshRenderer *>(ecs::ecs_batch_column_const(&rows, ids.mesh, &ms));
         auto *transforms =
-            static_cast<const scene::GlobalTransform *>(ecs::ecs_batch_column(&rows, ids.scene.global, &gs));
+            static_cast<const scene::GlobalTransform *>(ecs::ecs_batch_column_const(&rows, ids.scene.global, &gs));
         if (!meshes || !transforms || ms != sizeof(MeshRenderer) || gs != sizeof(scene::GlobalTransform))
             return graphics::detail::render_fail(error, "mesh missing global transform");
         for (uint32_t i = 0; i < rows.count; ++i) {

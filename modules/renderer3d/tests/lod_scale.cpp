@@ -1,5 +1,6 @@
 #include "veingine/renderer3d/lod.hpp"
 #include "veingine/renderer3d/asset.hpp"
+#include "veingine/ecs/access.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/query.hpp"
@@ -113,9 +114,19 @@ int main() {
     }
     check(n==count,"all real ECS rows");
     r::LodStats stats{};
+#ifdef VEINGINE_ECS_CHECK_ACCESS
+    const e::EcsAccess access[]{{ids.scene.global,e::EcsAccessMode::Read},{ids.camera,e::EcsAccessMode::Read},
+        {ids.mesh,e::EcsAccessMode::Write},{lod,e::EcsAccessMode::Read}};
+    e::EcsAccessScope scope{};
+    check(e::ecs_lock_structure(world)&&e::ecs_access_begin(&scope,world,access,4),"minimal LOD declaration");
+#endif
     check(r::lod_update(world,ids,lod,&set,1,server,type,camera,1080,&stats)&&
           stats.entities==count&&stats.reduced>0&&stats.reduced<count&&stats.changed==count&&
           stats.selected_triangles<stats.base_triangles,"actual first selection");
+#ifdef VEINGINE_ECS_CHECK_ACCESS
+    check(e::ecs_access_end(&scope),"LOD reads actual global/LOD, writes mesh");
+    e::ecs_unlock_structure(world);
+#endif
     constexpr unsigned samples=9;
     double ms[samples]{};
     for (unsigned i=0;i<samples;++i) {

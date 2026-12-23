@@ -431,12 +431,12 @@ bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, e
     ReadyCache cache{};
     while ((status = ecs::ecs_query_next(&q, &b)) == ecs::ECS_OK) {
         size_t ms{}, gs{}, ss{};
-        const auto *skins = static_cast<const SkinRenderer *>(ecs::ecs_batch_column(&b, ids.skin, &ss));
+        const auto *skins = static_cast<const SkinRenderer *>(ecs::ecs_batch_column_const(&b, ids.skin, &ss));
         if (skins && ss != sizeof(SkinRenderer))
             return render_fail(e, "invalid shadow skin column");
-        const auto *renderers = static_cast<const MeshRenderer *>(ecs::ecs_batch_column(&b, ids.mesh, &ms));
+        const auto *renderers = static_cast<const MeshRenderer *>(ecs::ecs_batch_column_const(&b, ids.mesh, &ms));
         const auto *transforms =
-            static_cast<const scene::GlobalTransform *>(ecs::ecs_batch_column(&b, ids.scene.global, &gs));
+            static_cast<const scene::GlobalTransform *>(ecs::ecs_batch_column_const(&b, ids.scene.global, &gs));
         if (!renderers || !transforms || ms != sizeof(MeshRenderer) || gs != sizeof(scene::GlobalTransform))
             return render_fail(e, "shadow mesh missing global transform");
         for (uint32_t i = 0; i < b.count; ++i) {

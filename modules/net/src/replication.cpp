@@ -10,9 +10,8 @@ struct Binding {
     ecs::EcsEntity entity;
 };
 struct Patch {
-    ecs::EcsEntity entity;
-    ecs::EcsComponent component;
-    size_t offset;
+    void *target; // existing authorized component, borrowed until nonstructural publication
+    size_t offset,size;
 };
 struct Replicator {
     ecs::EcsWorld *world;
@@ -270,13 +269,13 @@ ReplicaStatus replica_apply(Replicator *r, const void *packet, size_t size) {
             size_t offset = (used + desc.alignment - 1) & ~(desc.alignment - 1);
             if (offset > r->cfg.max_decoded_bytes || desc.size > r->cfg.max_decoded_bytes - offset)
                 return REPLICA_LIMIT;
-            const auto *current=ecs::ecs_get_const(r->world,entity,f.component);
-            if(!current)return REPLICA_UNKNOWN;
+            auto *current=ecs::ecs_get(r->world,entity,f.component);
+            if(!current)return REPLICA_INVALID; // write authority must be checked before any publication
             memcpy(r->decoded + offset, current, desc.size);
             if (!schema::registry_wire_decode(c,input.bytes,c.wire_size,r->decoded+offset)||
                 !schema::schema_value_valid(*f.schema,r->decoded+offset))
                 return REPLICA_INVALID;
-            r->patches[n++] = {entity, f.component, offset};
+            r->patches[n++] = {current,offset,desc.size};
             used = offset + desc.size;
             input.bytes += c.wire_size;
             input.remaining -= c.wire_size;
@@ -284,12 +283,13 @@ ReplicaStatus replica_apply(Replicator *r, const void *packet, size_t size) {
     }
     if (input.remaining)
         return REPLICA_INVALID;
-    // No structural changes or external side effects in codecs. All patches target
-    // existing components; on an owner thread ecs_set cannot fail after validation.
-    for (uint32_t i = 0; i < n; ++i) {
-        const auto p = r->patches[i];
-        if (ecs::ecs_set(r->world, p.entity, p.component, r->decoded + p.offset) != ecs::ECS_OK)
-            return REPLICA_INVALID;
+    // All mutable column targets were resolved (and their checked Write
+    // permissions verified) before the first publication. Pure native codecs
+    // cannot perform structural changes or invalidate those borrowed targets.
+    // No fallible work or second component lookup remains after validation.
+    for(uint32_t i=0;i<n;++i){
+        const auto &p=r->patches[i];
+        memcpy(p.target,r->decoded+p.offset,p.size);
     }
     r->stats.last_sequence = seq;
     r->stats.last_entities = uint32_t(entities);

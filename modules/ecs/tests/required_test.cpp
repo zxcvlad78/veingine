@@ -133,6 +133,41 @@ static void registration_bundle(){
           read(w,e,out[1])==41&&read(w,e,existing)==77,"copied defaults and direct precedence");
     ecs_destroy(w);
 }
+struct alignas(256) WideDefault { uint64_t value; };
+struct CheckDefaults {EcsComponent first,second;uint64_t first_value,second_value;bool first_seen,second_seen;};
+static bool check_default_alignment(EcsComponent id,const void *value,void *opaque){
+    auto &c=*static_cast<CheckDefaults *>(opaque);
+    if(id!=c.first&&id!=c.second)return true;
+    if(!value||uintptr_t(value)%alignof(WideDefault))return false;
+    const auto &typed=*static_cast<const WideDefault *>(value);
+    if(id==c.first){c.first_seen=true;return typed.value==c.first_value;}
+    c.second_seen=true;return typed.value==c.second_value;
+}
+static void aligned_requirement_defaults(){
+    auto *w=ecs_create({8,8,8});check(w,"overaligned world");
+    EcsComponent existing{},direct{};
+    const EcsComponentDesc wide{sizeof(WideDefault),alignof(WideDefault),ECS_ARCHETYPE};
+    WideDefault initial{17},other{33};
+    check(ecs_register(w,wide,&existing)==ECS_OK&&ecs_register(w,{0,1,ECS_ARCHETYPE},&direct)==ECS_OK&&
+          ecs_require(w,direct,existing,&initial)==ECS_OK,"direct overaligned default");
+    const EcsComponentDesc descs[]{{0,1,ECS_ARCHETYPE},{sizeof(WideDefault),alignof(WideDefault),ECS_SPARSE}};
+    const EcsBundleRequirement requirements[]{{0,existing,false,&other},{0,1,true,&initial}};
+    EcsComponent ids[2]{};
+    check(ecs_register_bundle(w,descs,2,requirements,2,ids)==ECS_OK,"bundle local and existing overaligned defaults");
+    initial.value=other.value=0; // copied ownership, not borrowing authored memory
+    CheckDefaults direct_check{existing,UINT32_MAX,17,0,false,false};
+    EcsEntity one{},two{};
+    check(ecs_spawn_many_values(w,{&direct,1},nullptr,1,&one,check_default_alignment,&direct_check)==ECS_OK&&
+          direct_check.first_seen&&static_cast<const WideDefault *>(ecs_get_const(w,one,existing))->value==17,
+          "typed validator receives aligned direct requirement storage");
+    CheckDefaults bundle_check{existing,ids[1],33,17,false,false};
+    check(ecs_spawn_many_values(w,{ids,1},nullptr,1,&two,check_default_alignment,&bundle_check)==ECS_OK&&
+          bundle_check.first_seen&&bundle_check.second_seen&&
+          static_cast<const WideDefault *>(ecs_get_const(w,two,existing))->value==33&&
+          static_cast<const WideDefault *>(ecs_get_const(w,two,ids[1]))->value==17,
+          "typed validator receives aligned bundle defaults in archetype and sparse storage");
+    ecs_destroy(w);
+}
 static void failures() {
     auto *w = ecs_create({4, 8, 1}); // empty archetype only
     auto a = reg(w, ECS_SPARSE), b = reg(w, ECS_ARCHETYPE);
@@ -256,6 +291,7 @@ static void wide() {
 int main() {
     graph();
     registration_bundle();
+    aligned_requirement_defaults();
     failures();
 #if defined(VEINGINE_TEST_WRAP_ECS_ALLOC)
     bundle_allocation_failures();

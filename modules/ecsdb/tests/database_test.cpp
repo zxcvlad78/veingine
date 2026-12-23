@@ -63,6 +63,42 @@ static void register_bundle(){
     check(motion&&motion->speed==defaults_a.speed&&!strcmp(motion->label,defaults_a.label),"schema default used by ECS requirement without duplicate value declaration");
     d::draft_destroy(draft);d::database_destroy(db);e::ecs_destroy(w);
 }
+struct alignas(256) AlignedRecord {uint64_t amount;};
+constexpr AlignedRecord aligned_default{42};
+constexpr s::Property aligned_fields[]{{"amount","Amount",s::PropertyType::u64,offsetof(AlignedRecord,amount),0}};
+static bool validate_aligned(const void *p){
+    // Avoid UB on broken implementations, but require that the actual
+    // implicit ECS default is suitable for the native typed validator.
+    return p&&uintptr_t(p)%alignof(AlignedRecord)==0&&static_cast<const AlignedRecord *>(p)->amount==42;
+}
+constexpr s::Schema aligned_schema{"aligned","Aligned",aligned_fields,&aligned_default,
+    {sizeof(AlignedRecord),alignof(AlignedRecord),e::ECS_SPARSE},1,false,validate_aligned};
+static void aligned_dependency_validation(){
+    const bool paths[]{false,true};
+    for(bool bundle:paths){
+        auto *w=e::ecs_create({8,8,8});check(w,"aligned registry world");
+        d::Database *db=nullptr;
+        if(bundle){
+            const char *need[]{"aligned"};
+            const d::ComponentSpec specs[]{{&tag,need,1},{&aligned_schema,nullptr,0}};
+            db=d::database_register(w,specs,2,4096);
+        }else{
+            e::EcsComponent root{},record{};
+            check(e::ecs_register(w,tag.storage,&root)==e::ECS_OK&&
+                  e::ecs_register(w,aligned_schema.storage,&record)==e::ECS_OK&&
+                  e::ecs_require(w,root,record,&aligned_default)==e::ECS_OK,"aligned direct registration");
+            const d::Binding bindings[]{{&tag,root},{&aligned_schema,record}};
+            db=d::database_create(w,bindings,2,4096);
+        }
+        auto *draft=d::draft_create(db);e::EcsEntity entity{};
+        check(db&&draft&&d::draft_add(draft,"swimmer")&&d::draft_spawn(draft,&entity)==e::ECS_OK,
+              "ECSDB validates real overaligned implicit value before publication");
+        const auto *binding=d::database_find(db,"aligned");
+        const auto *record=binding?static_cast<const AlignedRecord *>(e::ecs_get_const(w,entity,binding->component)):nullptr;
+        check(record&&validate_aligned(record),"published native record retains alignment and value");
+        d::draft_destroy(draft);d::database_destroy(db);e::ecs_destroy(w);
+    }
+}
 static void bulk_bench(){
     constexpr uint32_t count=100000;
     auto *w=e::ecs_create({count,8,8});e::EcsComponent motion{},swimmer{};
@@ -85,6 +121,7 @@ int main(int argc,char **argv){
     if(argc==2&&!strcmp(argv[1],"--bench")){bulk_bench();return 0;}
     register_bundle();
     dependency_validation();
+    aligned_dependency_validation();
     auto *a=e::ecs_create({20,20,20}),*b=e::ecs_create({20,20,20});
     e::EcsComponent ma{},mb{},ta{},tb{},dummy{},dependency{},native_only{};
     check(a&&b&&e::ecs_register(a,motion_a.storage,&ma)==e::ECS_OK&&e::ecs_register(a,tag.storage,&ta)==e::ECS_OK&&

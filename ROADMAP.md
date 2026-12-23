@@ -180,3 +180,15 @@
 - [ ] Единый ECSDB/Schema для всех переносимых компонентов, Lua/сеть/сохранение/editor; custom schemas/assets extend registry and validators, no special-case component names in generic engine. Стабильные IDs и совместимость/проверка wire, typed dense queries в hot path.
 - [ ] Аудит отдельных lanes: ECS/schedule/loop/jobs/spatial/assets/audio/platform; graphics/render/animation; UI/editor/level; schema/ECSDB/net/session/RPC/Lua; Veinbash content/economy/visual/client/physics/runtime. Исправлять реальными проверенными срезами без повторной реализации уже одной логики. Все critical safety/duplicate authority исправить прежде визуальной работы.
 - [ ] Проверить поведение после каждого изменения: Werror aggregate и standalone, ASan/UBSan/LSan/TSan где уместно, реальные GL/dummy audio + user reference parity, synthetic 100k actual components with p50/p95/allocations, no owner GPU unless supervised. Никаких обещаний «вся архитектура исправлена» до конкретных регрессий по каждому найденному дефекту.
+
+### 23 декабря 18:08 — независимое ревью Astra, HEAD 6c42fe5
+Источник: новая часть [codex-code-review-2026-12-23.md](docs/codex-code-review-2026-12-23.md), 33 пункта. Текущая очередь объединена с архитектурным аудитом 17:11; исходный отчёт не редактируется.
+- [x] #3 aligned required/default (bundle и single), #5 атомарная публикация репликации без частичного отказа записи, #33 checked const-контракты Scene/Audio/Renderer; native checked13/13 + scoped sanitizer5/5.
+- [ ] #1 сохранить правильный файл при неудачном Open / Save As; #26 prepared codec lookup/offset; typed asset binding и реальная Cloud UI проверка.
+- [ ] #2 storage group reservation/progress/explicit terminal; #6 authoritative gather visibility; #7 exact shared physical/path geometry; #18/#19 route/cache profiling.
+- [ ] #4 recruit rollback; #20 pool creation with shared auto policy; #28 valid fixed-tick catch-up pacing; #8 optional Health, #29 after-death sight.
+- [ ] #21 resolved visual bindings; #30 clear/rebind stale LOD; #16 versioned stable ordered joint identities/rest and actual per-rig compatible assets.
+- [ ] #22/#32 common stock display/click/paging and #27 minimized audio; #23/#24 only optimize based on measured results.
+- [ ] #9/#14/#15 one authoritative placement+occupancy/harvest entity, mixed component lifecycle and separate presentation ECS; no render IDs influencing simulation.
+- [ ] #10/#11 inventory/equipment/process capability components (no dummy animal inventory, no duplicate tool/slot model), #12/#13 registered command schema and single authoritative submission path incl immediate actions.
+- [ ] #17 placement overlay spatial indexing; #25 grouped asset startup; #31 explicit corpse inventory & actor-capacity lifecycle; remaining SRP/dead code/duplicate algorithms and quantified regressions. Real Cloud GL and actual integration/scale measurements before closing.

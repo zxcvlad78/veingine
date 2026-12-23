@@ -2,6 +2,7 @@
 #include "veingine/assets/pcm.hpp"
 #include "veingine/audio/asset.hpp"
 #include "veingine/audio/system.hpp"
+#include "veingine/ecs/access.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/world.hpp"
@@ -163,8 +164,17 @@ int main() {
     audio_destroy(other);
     auto *s = audio_system_create(w, m, ids, 4, server, clip_type);
     check(s, "system");
-    check(hierarchy_update(h, w, scene) == HIERARCHY_OK && audio_system_update(s, listener),
-          "spatial update");
+    check(hierarchy_update(h,w,scene)==HIERARCHY_OK,"spatial hierarchy");
+#ifdef VEINGINE_ECS_CHECK_ACCESS
+    const EcsAccess access[]{{scene.global,EcsAccessMode::Read},{ids.source,EcsAccessMode::Read},
+        {ids.playback,EcsAccessMode::Write},{ids.listener,EcsAccessMode::Read}};
+    EcsAccessScope scope{};
+    check(ecs_lock_structure(w)&&ecs_access_begin(&scope,w,access,4),"minimal audio declarations");
+    check(audio_system_update(s,listener)&&ecs_access_end(&scope),"audio reads source/global and writes playback only");
+    ecs_unlock_structure(w);
+#else
+    check(audio_system_update(s,listener),"spatial update");
+#endif
     float pcm[16]{};
     check(audio_mix(m, pcm, 8) && fabsf(pcm[0]) < .001f && pcm[1] > .1f, "right pan follows ECS source");
     t->translation = {-2, 0, 0};

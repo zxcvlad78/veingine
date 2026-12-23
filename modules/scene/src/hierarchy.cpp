@@ -106,9 +106,9 @@ HierarchyStatus hierarchy_update(Hierarchy *h, ecs::EcsWorld *world, const Scene
     ecs::EcsStatus status{};
     while ((status = ecs::ecs_query_next(&q, &batch)) == ecs::ECS_OK) {
         size_t ls{}, gs{}, ps{};
-        auto *local = static_cast<const Transform *>(ecs::ecs_batch_column(&batch, ids.local, &ls));
+        auto *local = static_cast<const Transform *>(ecs::ecs_batch_column_const(&batch, ids.local, &ls));
         auto *global = static_cast<GlobalTransform *>(ecs::ecs_batch_column(&batch, ids.global, &gs));
-        auto *parent = static_cast<const Parent *>(ecs::ecs_batch_column(&batch, ids.parent, &ps));
+        auto *parent = static_cast<const Parent *>(ecs::ecs_batch_column_const(&batch, ids.parent, &ps));
         if (!local || !global || !parent || ls != sizeof(Transform) || gs != sizeof(GlobalTransform) ||
             ps != sizeof(Parent))
             return HIERARCHY_INVALID;

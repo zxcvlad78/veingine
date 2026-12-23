@@ -1,3 +1,4 @@
+#include "veingine/ecs/access.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/query.hpp"
@@ -233,7 +234,15 @@ int main(int argc, char **argv) {
     check(ecs_add(w, e, ids.visibility, &hidden) == ECS_OK && !scene_visible(w, e, ids) && !scene_visible(w, child, ids) &&
               ecs_remove(w, e, ids.visibility) == ECS_OK && scene_visible(w, e, ids) && scene_visible(w, child, ids),
           "visibility toggles");
+#ifdef VEINGINE_ECS_CHECK_ACCESS
+    const EcsAccess access[]{{ids.local,EcsAccessMode::Read},{ids.global,EcsAccessMode::Write},{ids.parent,EcsAccessMode::Read}};
+    EcsAccessScope scope{};
+    check(ecs_lock_structure(w)&&ecs_access_begin(&scope,w,access,3),"minimal hierarchy declarations");
+    check(hierarchy_update(h,w,ids)==HIERARCHY_OK&&ecs_access_end(&scope),"hierarchy only reads local and parent columns");
+    ecs_unlock_structure(w);
+#else
     check(hierarchy_update(h, w, ids) == HIERARCHY_OK, "hierarchy update");
+#endif
     const auto c = matrix(w, ids, child);
     check(near(c.values[12], 5) && near(c.values[13], 4), "rotation/scale inherited");
     EcsComponent oversized{};

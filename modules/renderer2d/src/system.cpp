@@ -142,9 +142,9 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
     ecs::EcsStatus status{};
     while ((status = ecs::ecs_query_next(&query, &rows)) == ecs::ECS_OK) {
         size_t ss{}, gs{};
-        auto *sprites = static_cast<const Sprite2D *>(ecs::ecs_batch_column(&rows, ids.sprite, &ss));
+        auto *sprites = static_cast<const Sprite2D *>(ecs::ecs_batch_column_const(&rows, ids.sprite, &ss));
         auto *transforms =
-            static_cast<const scene::GlobalTransform *>(ecs::ecs_batch_column(&rows, ids.scene.global, &gs));
+            static_cast<const scene::GlobalTransform *>(ecs::ecs_batch_column_const(&rows, ids.scene.global, &gs));
         if (!sprites || !transforms || ss != sizeof(Sprite2D) || gs != sizeof(scene::GlobalTransform))
             return graphics::detail::render_fail(error, "sprite missing global transform");
         for (uint32_t i = 0; i < rows.count; ++i) {
