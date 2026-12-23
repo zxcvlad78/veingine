@@ -17,7 +17,10 @@ ui::UiRect stock_slot(const HudLayout &layout,uint32_t index){
     return {layout.inventory.x+float(index%cols)*(item_size+item_gap),layout.inventory.y+float(index/cols)*(item_size+item_gap),item_size,item_size};
 }
 ecs::EcsEntity displayed_stock(Client &c){
-    if(c.selection.count&&selectable(&c,c.selection.entries[0]))return c.selection.entries[0];
+    if(c.selection.count&&selectable(&c,c.selection.entries[0])){
+        const auto e=c.selection.entries[0];
+        return world_inventory_capacity(c.match->world,e)&&inventory_has_container(logistics_inventory(c.match->logistics),e)?e:ecs::EcsEntity{};
+    }
     if(owned_building(c,c.selected_building))return c.selected_building;
     return {};
 }
@@ -64,9 +67,15 @@ bool inventory_scroll(Client &c,float x,float y,float delta){
         const auto page=hud_resource_page(layout,c.content->resource_count,c.resource_offset);
         c.resource_offset=delta?hud_resource_page_step(page,delta<0):page.offset;return true;
     }
-    if(c.choice_mode!=HUD_ACTION_COUNT&&hud_contains(choice_panel(c,layout),x,y)){
+    if(c.hud_input.valid&&c.hud_input.mode==c.choice_mode&&hud_contains(c.hud_input.popup,x,y)){
         const uint32_t total=choice_total(c),max=total>choice_rows?total-choice_rows:0;
         c.choice_offset=uint32_t(fmin(double(max),fmax(0.,double(c.choice_offset)+(delta<0?1.:-1.))));return true;
+    }
+    if(c.hud_input.valid){
+        const auto &page=c.hud_input.materials;
+        if(hud_contains(page.cells,x,y)||hud_contains(page.previous,x,y)||hud_contains(page.next,x,y)){
+            c.material_offset=delta?hud_resource_page_step(page,delta<0):page.offset;return true;
+        }
     }
     if(c.selection.count>1&&hud_contains(layout.roster,x,y)){
         const uint32_t cap=hud_roster_capacity(layout),max=c.selection.count>cap?c.selection.count-cap:0;
@@ -125,14 +134,18 @@ bool stock_click(Client &c,float x,float y,bool right){
 bool view_input(Client &c, float x, float y, bool right) {
     if (!c.view_valid)
         return false;
-    const auto layout=command_layout(c);
-    if(!right&&hud_contains(layout.global_build,x,y))return open_choices(c,HUD_BUILD);
+    // Never recompute packed command IDs at an input event; the world may
+    // have changed since the frame containing that button was presented.
+    auto base=hud_layout(float(c.w),float(c.h),*c.config);
+    base.map=hud_map_fit(base.map,c.content->map_width,c.content->map_depth);
+    const auto &layout=c.hud_input.valid?c.hud_input.layout:base;
+    if(!right&&hud_presented_action(c.hud_input,x,y)==HUD_BUILD)return open_choices(c,HUD_BUILD);
     if(!right&&hud_contains(layout.top_resources,x,y)){
         const auto page=hud_resource_page(layout,c.content->resource_count,c.resource_offset);
         if(hud_contains(page.previous,x,y)){c.resource_offset=hud_resource_page_step(page,false);return true;}
         if(hud_contains(page.next,x,y)){c.resource_offset=hud_resource_page_step(page,true);return true;}
     }
-    if(!right&&choice_click(c,layout,x,y))return true;
+    if(!right&&choice_click(c,x,y))return true;
     if(right&&c.choice_mode!=HUD_ACTION_COUNT){c.choice_mode=HUD_ACTION_COUNT;return true;}
     const auto group=hud_group_hit(layout,x,y);
     if(!right&&group_bar_visible(c)&&group!=UINT32_MAX&&c.selection.group_sizes[group])
@@ -145,9 +158,12 @@ bool view_input(Client &c, float x, float y, bool right) {
         return false;
     }
     if(y>=c.h-c.config->hud_height){
-        if(!right){const auto act=hud_hit(layout,x,y);
+        if(!right){const auto act=hud_presented_action(c.hud_input,x,y);
             if(action_has_choices(act))return open_choices(c,act);
             if(act!=HUD_ACTION_COUNT)return invoke_action(c,act);
+            if(c.hud_input.valid){const auto &page=c.hud_input.materials;
+                if(hud_contains(page.previous,x,y)){c.material_offset=hud_resource_page_step(page,false);return true;}
+                if(hud_contains(page.next,x,y)){c.material_offset=hud_resource_page_step(page,true);return true;}}
             if(roster_click(c,layout,x,y)||stock_click(c,x,y,false))return true;}
         else if(stock_click(c,x,y,true))return true;
         return false;
@@ -182,7 +198,7 @@ void input_event(Client &c,const SDL_Event &event){
     else if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST || event.type == SDL_EVENT_WINDOW_RESIZED ||
         event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
         c.dragging = false;c.minimap_drag=false;
-        c.view_valid = false;
+        c.view_valid = false;c.hud_input.valid=false;
     } else if (event.type == SDL_EVENT_MOUSE_MOTION) {
         c.mx = event.motion.x;
         c.my = event.motion.y;
@@ -202,7 +218,7 @@ void input_event(Client &c,const SDL_Event &event){
         if (event.button.button == SDL_BUTTON_LEFT) {
             if(hud_contains(minimap(c),c.mx,c.my)){c.minimap_drag=true;view_input(c,c.mx,c.my,false);}
             else if(group_bar_visible(c)&&[&](){const auto g=hud_group_hit(hud_layout(float(c.w),float(c.h),*c.config),c.mx,c.my);return g!=UINT32_MAX&&c.selection.group_sizes[g];}())view_input(c,c.mx,c.my,false);
-            else if(c.choice_mode!=HUD_ACTION_COUNT&&hud_contains(choice_panel(c,hud_layout(float(c.w),float(c.h),*c.config)),c.mx,c.my))view_input(c,c.mx,c.my,false);
+            else if(c.hud_input.valid&&hud_contains(c.hud_input.popup,c.mx,c.my))view_input(c,c.mx,c.my,false);
             else if (needs_headquarters(c) || c.build_definition!=UINT32_MAX || c.command_mode!=HUD_ACTION_COUNT || c.my<c.config->header_height || c.my>=c.h-c.config->hud_height || hud_contains(minimap(c),c.mx,c.my))
                 view_input(c, c.mx, c.my, false);
             else if (c.view_valid && c.my >= c.config->header_height &&

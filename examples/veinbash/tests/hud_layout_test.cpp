@@ -1,6 +1,8 @@
 #include "client/ui/hud.hpp"
 #include "veingine/ui/context.hpp"
 #include "veingine/ui/draw.hpp"
+#include "simulation/economy/inventory.hpp"
+#include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
@@ -16,6 +18,18 @@ int main(){
           v::hud_world_marker_visible(640,0,1280,800,46,208,48.f)&&
           !v::hud_world_marker_visible(640,740,1280,800,46,208,48.f),
           "selected actor ring visible when header 46 is smaller than cull margin 48");
+    char detail[128]{};
+    v::hud_actor_motion_text(detail,sizeof(detail),2.5f,nullptr);
+    check(!strcmp(detail,"1 selected  |  2.5 m/s"),"movement details visible without inventory");
+    v::hud_actor_phase_text(detail,sizeof(detail),"Attacking","Target",nullptr);
+    check(!strcmp(detail,"Attacking: Target"),"combat details independent of inventory");
+    v::hud_actor_phase_text(detail,sizeof(detail),"Moving",nullptr,nullptr);
+    check(!strcmp(detail,"Moving"),"no invented mass without inventory capability");
+    v::InventoryTotals actual{};actual.mass_kg=2;actual.capacity.mass_kg=10;actual.equipped_slots=1;
+    v::hud_actor_motion_text(detail,sizeof(detail),2.5f,&actual);
+    check(strstr(detail,"1 equipped"),"actual optional equipment still rendered");
+    v::hud_actor_phase_text(detail,sizeof(detail),"Moving",nullptr,&actual);
+    check(strstr(detail,"2.0 / 10.0 kg"),"actual optional mass still rendered");
     v::ClientConfig cfg{};cfg.hud_height=208;cfg.header_height=46;cfg.map_side=180;cfg.group_count=10;
     cfg.action_count=v::HUD_ACTION_COUNT;for(uint32_t i=0;i<v::HUD_ACTION_COUNT;++i){cfg.action_order[i]=v::HudAction(i);cfg.actions[i].present=true;}
     const float widths[]{960.f,1280.f,1920.f,3840.f},heights[]{640.f,800.f,1080.f,2160.f};
@@ -68,6 +82,20 @@ int main(){
     check(reordered.command_cells[v::HUD_STOP].x<reordered.command_cells[v::HUD_MOVE].x&&
           v::hud_hit(reordered,reordered.command_cells[v::HUD_STOP].x+1,reordered.command_cells[v::HUD_STOP].y+1)==v::HUD_STOP,
           "authored action order controls both rendering and hit geometry");
+    v::HudInputSnapshot visible{};visible.layout=reordered;visible.valid=true;
+    const auto old_button=visible.layout.command_cells[v::HUD_STOP];
+    v::hud_commands(&reordered,cfg,v::hud_action_bit(v::HUD_MOVE),false);
+    check(v::hud_hit(reordered,old_button.x+1,old_button.y+1)==v::HUD_MOVE&&
+          v::hud_presented_action(visible,old_button.x+1,old_button.y+1)==v::HUD_STOP,
+          "between-frame changed capability never redirects old button ID");
+    visible.mode=v::HUD_BUILD;visible.popup={10,10,100,100};visible.choice_count=2;
+    visible.choices[0]={{15,20,90,20},7};visible.choices[1]={{15,40,90,20},19};
+    check(v::hud_presented_choice(visible,v::HUD_BUILD,20,45)==19&&
+          v::hud_presented_choice(visible,v::HUD_RECIPE,20,45)==UINT32_MAX&&
+          v::hud_presented_choice(visible,v::HUD_BUILD,20,90)==UINT32_MAX,
+          "visible choice keeps immutable exact ID; wrong mode/empty row fails closed");
+    visible.valid=false;check(v::hud_presented_action(visible,old_button.x+1,old_button.y+1)==v::HUD_ACTION_COUNT&&
+          v::hud_presented_choice(visible,v::HUD_BUILD,20,45)==UINT32_MAX,"unpublished frame cannot hit controls");
     cfg.actions[v::HUD_MOVE].present=false;v::hud_commands(&reordered,cfg,all_mask_for_reorder,false);
     check(reordered.command_cells[v::HUD_MOVE].width==0&&reordered.command_cells[v::HUD_STOP].width>0,"omitted local metadata hides action without creating a hit cell");
     const auto wide=v::hud_map_fit({10,20,180,180},512,256);
@@ -84,6 +112,18 @@ int main(){
     const auto last=v::hud_resource_page(cramped,1000,UINT32_MAX);
     check(second.offset==many.count&&v::hud_resource_page_step(second,false)==0&&last.offset+last.count==1000&&
           v::hud_resource_page_step(last,true)==last.offset&&last.stride>0,"page controls clamp and expose all resources");
+    // The same pagination exposes every ordered recipe input and output.
+    const ui::UiRect material_rect{30,40,130,34};
+    auto materials=v::hud_paged_row(material_rect,39,200,0);
+    check(materials.count>0&&materials.count<200&&within(materials.cells,material_rect),"large recipe is pageable in detail strip");
+    uint32_t visited=materials.count;
+    while(materials.offset+materials.count<materials.total){
+        const uint32_t next=v::hud_resource_page_step(materials,true);
+        check(next>materials.offset&&next<=materials.offset+materials.count,"recipe pagination has no gap");
+        auto following=v::hud_paged_row(material_rect,39,materials.total,next);
+        visited+=following.offset+following.count-(materials.offset+materials.count);materials=following;
+    }
+    check(visited==200&&materials.offset+materials.count==200,"every recipe input and output reachable");
     const auto small=v::hud_resource_page(cramped,3,UINT32_MAX);
     check(small.count==3&&!small.offset&&!small.previous.width&&!small.next.width,"fit catalogue uses entire header without controls");
     check(within(cramped.details,cramped.details_frame)&&cramped.details_frame.width>=960*.29f-1&&

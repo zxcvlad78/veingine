@@ -1,5 +1,7 @@
 #include "client/ui/hud.hpp"
 #include "veingine/ui/draw.hpp"
+#include "simulation/economy/inventory.hpp"
+#include <stdio.h>
 #include <math.h>
 #include <string.h>
 namespace veingine::examples::veinbash {
@@ -51,6 +53,15 @@ ui::UiRect hud_map_fit(ui::UiRect box,float world_width,float world_depth){
     const float w=float(world_width*scale),h=float(world_depth*scale);
     return {box.x+(box.width-w)*.5f,box.y+(box.height-h)*.5f,w,h};
 }
+void hud_actor_motion_text(char *out,size_t cap,float speed,const InventoryTotals *stock){
+    if(stock)snprintf(out,cap,"1 selected  |  %.1f m/s  |  %u equipped",speed,stock->equipped_slots);
+    else snprintf(out,cap,"1 selected  |  %.1f m/s",speed);
+}
+void hud_actor_phase_text(char *out,size_t cap,const char *phase,const char *subject,const InventoryTotals *stock){
+    if(subject)snprintf(out,cap,"%s: %s",phase,subject);
+    else if(stock)snprintf(out,cap,"%s  |  %.1f / %.1f kg",phase,stock->mass_kg,stock->capacity.mass_kg);
+    else snprintf(out,cap,"%s",phase);
+}
 bool hud_label(ui::UiContext *ctx,const ui::UiFont &font,ui::UiRect r,const char *label,ui::UiColor tint,float scale){
     if(!ctx||!label||!isfinite(scale)||scale<=0)return false;
     if(r.width<=1||r.height<=0)return true;
@@ -95,10 +106,12 @@ void hud_commands(HudLayout *l,const ClientConfig &config,HudActionMask mask,boo
     l->global_build=global_build&&config.actions[HUD_BUILD].present&&size>0?ui::UiRect{l->top_title.x+l->top_title.width-size,l->top_title.y,size,size}:ui::UiRect{};
 }
 HudResourcePage hud_resource_page(const HudLayout &layout,uint32_t total,uint32_t offset){
-    HudResourcePage page{};page.total=total;page.cells=layout.top_resources;
-    if(!total||page.cells.width<=0||page.cells.height<=0)return page;
     // Reserve room for an icon and text relative to the authored header height.
-    const float minimum=fmaxf(1,page.cells.height*1.5f);
+    return hud_paged_row(layout.top_resources,fmaxf(1,layout.top_resources.height*1.5f),total,offset);
+}
+HudResourcePage hud_paged_row(ui::UiRect rect,float minimum,uint32_t total,uint32_t offset){
+    HudResourcePage page{};page.total=total;page.cells=rect;
+    if(!total||page.cells.width<=0||page.cells.height<=0||!isfinite(minimum)||minimum<=0)return page;
     if(double(page.cells.width)/total<minimum&&total>1){
         const float button=fminf(page.cells.height,page.cells.width/3);
         page.previous={page.cells.x,page.cells.y,button,page.cells.height};
@@ -134,6 +147,15 @@ HudAction hud_hit(const HudLayout &l,float x,float y){
     if(hud_contains(l.global_build,x,y))return HUD_BUILD;
     for(unsigned i=0;i<HUD_ACTION_COUNT;++i)if(hud_contains(l.command_cells[i],x,y))return HudAction(i);
     return HUD_ACTION_COUNT;
+}
+HudAction hud_presented_action(const HudInputSnapshot &s,float x,float y){
+    return s.valid?hud_hit(s.layout,x,y):HUD_ACTION_COUNT;
+}
+uint32_t hud_presented_choice(const HudInputSnapshot &s,HudAction active,float x,float y){
+    if(!s.valid||s.mode!=active||active==HUD_ACTION_COUNT||!hud_contains(s.popup,x,y))return UINT32_MAX;
+    for(uint32_t i=0;i<s.choice_count&&i<choice_rows;++i)
+        if(hud_contains(s.choices[i].rect,x,y))return s.choices[i].id;
+    return UINT32_MAX;
 }
 uint32_t hud_icon(const HudIcon *items,uint32_t count,const char *key,uint32_t fallback){
     if(!key)return fallback;

@@ -31,6 +31,7 @@ bool smoke_facility_commands(Client &c){
 }
 bool smoke_click_action(Client &c,HudAction act){
     const auto layout=command_layout(c);
+    c.hud_input=prepare_hud_input(c,layout); // same snapshot builder as actual draw; no extra GPU frame
     const auto box=act==HUD_BUILD?layout.global_build:layout.command_cells[act];
     const float x=box.x+box.width*.5f,y=box.y+box.height*.5f;
     return box.width>0&&hud_hit(layout,x,y)==act&&view_input(c,x,y,false);
@@ -41,8 +42,13 @@ bool smoke_choose_entry(Client &c,HudAction mode,uint32_t index){
     for(;ordinal<choice_total(c);++ordinal)if(choice_index(c,ordinal)==index)break;
     if(ordinal>=choice_total(c))return false;
     if(ordinal>=choice_rows)c.choice_offset=ordinal-choice_rows+1;
-    const auto box=choice_cell(choice_panel(c,hud_layout(float(c.w),float(c.h),*c.config)),ordinal-c.choice_offset);
-    return view_input(c,box.x+box.width*.5f,box.y+box.height*.5f,false)&&c.choice_mode==HUD_ACTION_COUNT;
+    c.hud_input=prepare_hud_input(c,command_layout(c));
+    const uint32_t row=ordinal-c.choice_offset;
+    if(row>=c.hud_input.choice_count||c.hud_input.choices[row].id!=index)return false;
+    const auto box=c.hud_input.choices[row].rect;
+    const bool ok=view_input(c,box.x+box.width*.5f,box.y+box.height*.5f,false)&&c.choice_mode==HUD_ACTION_COUNT;
+    if(ok)c.hud_input=prepare_hud_input(c,command_layout(c)); // diagnostic next frame, popup no longer visible
+    return ok;
 }
 bool smoke_fog(Client &c){
     const auto player=c.local_player;
@@ -170,6 +176,33 @@ bool smoke_command(Client &c) {
     mouse(SDL_EVENT_MOUSE_BUTTON_DOWN,click.x,click.y);mouse(SDL_EVENT_MOUSE_BUTTON_UP,click.x,click.y);
     if(c.selection.count!=1||!contains(c,c.diagnostics.first_actor))return false;
     puts("Veinbash input: drag selection, Ctrl group assignment, recall, Shift deselection and click PASS");
+    // Freeze real unit controls, then change context before a new draw.
+    // Clicking the displayed Move slot cannot execute the newly packed
+    // facility command that now occupies the same screen position.
+    c.hud_input=prepare_hud_input(c,command_layout(c));
+    const auto old_move=c.hud_input.layout.command_cells[HUD_MOVE];
+    const auto hq=local_headquarters(c);
+    if(old_move.width<=0||!hq.generation)return false;
+    choose_building(c,hq);
+    if(view_input(c,old_move.x+old_move.width*.5f,old_move.y+old_move.height*.5f,false)||
+       c.selected_building!=hq||c.choice_mode!=HUD_ACTION_COUNT||c.command_mode!=HUD_ACTION_COUNT)return false;
+    select_one(c,c.diagnostics.first_actor,false);
+    if(!smoke_click_action(c,HUD_BUILD)||c.choice_mode!=HUD_BUILD)return false;
+    c.hud_input=prepare_hud_input(c,command_layout(c));
+    if(!c.hud_input.choice_count)return false;
+    const auto popup_row=c.hud_input.choices[0].rect;
+    const float px=popup_row.x+popup_row.width*.5f,py=popup_row.y+popup_row.height*.5f;
+    // Close the real menu but keep its old drawn geometry. A subsequent
+    // pointer event there must be consumed, never route to a world Move.
+    if(!view_input(c,px,py,true)||c.choice_mode!=HUD_ACTION_COUNT||!invoke_action(c,HUD_MOVE))return false;
+    OrderView stale_before{},stale_after{};
+    const bool had_orders=orders_view(c.match->orders,c.diagnostics.first_actor,&stale_before);
+    if(!view_input(c,px,py,false)||c.command_mode!=HUD_MOVE||
+       orders_view(c.match->orders,c.diagnostics.first_actor,&stale_after)!=had_orders||
+       (had_orders&&(stale_after.active!=stale_before.active||stale_after.pending!=stale_before.pending||
+                     stale_after.kind!=stale_before.kind||stale_after.last!=stale_before.last)))return false;
+    c.command_mode=HUD_ACTION_COUNT;c.hud_input=prepare_hud_input(c,command_layout(c));
+    puts("Veinbash HUD: stale displayed command rejects changed context and closed popup cannot click through PASS");
     // Use actual inventory UI on an authored wardrobe slot if this scenario
     // has one. The item must remain physical stock through both operations.
     auto *stock=logistics_inventory(c.match->logistics);

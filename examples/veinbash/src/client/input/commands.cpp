@@ -275,7 +275,11 @@ void choose_recipe(Client &c,uint32_t i){c.recipe_choice=i;c.recruitment_choice=
 void choose_training(Client &c,uint32_t i){c.recruitment_choice=i;}
 void choose_tool(Client &c,uint32_t i){c.equipment_choice=c.match->economy.tools[i].resource;}
 ChoiceDisplay display_building(const Client &c,uint32_t i){return {prefab_name(*c.content->buildings[i]),ChoiceIcon::building,i};}
-ChoiceDisplay display_recipe(const Client &c,uint32_t i){const auto r=c.match->economy.recipes[i].outputs[0].resource;return {prefab_name(*c.content->resources[r]),ChoiceIcon::resource,r};}
+ChoiceDisplay display_recipe(const Client &c,uint32_t i){
+    const auto &recipe=c.match->economy.recipes[i];
+    if(recipe.output_count!=1)return {c.match->economy.source->recipes[i].id,ChoiceIcon::none,0};
+    const auto r=recipe.outputs[0].resource;return {prefab_name(*c.content->resources[r]),ChoiceIcon::resource,r};
+}
 ChoiceDisplay display_training(const Client &c,uint32_t i){const auto a=c.match->economy.recruitments[i].actor;return {prefab_name(*c.content->actors[a]),ChoiceIcon::actor,a};}
 ChoiceDisplay display_tool(const Client &c,uint32_t i){const auto r=c.match->economy.tools[i].resource;return {prefab_name(*c.content->resources[r]),ChoiceIcon::resource,r};}
 constexpr ChoiceProvider build_choices{building_count,building_choice,choose_building,display_building};
@@ -464,12 +468,30 @@ bool choose_entry(Client &c,uint32_t i){
     provider->choose(c,i);
     c.choice_mode=HUD_ACTION_COUNT;c.choice_offset=0;return true;
 }
-bool choice_click(Client &c,const HudLayout &layout,float x,float y){
-    if(c.choice_mode==HUD_ACTION_COUNT)return false;
-    const auto p=choice_panel(c,layout);
-    if(!hud_contains(p,x,y))return false;
-    for(uint32_t i=0;i<choice_rows;++i)if(hud_contains(choice_cell(p,i),x,y))
-        choose_entry(c,choice_index(c,c.choice_offset+i));
+HudInputSnapshot prepare_hud_input(Client &c,const HudLayout &layout){
+    HudInputSnapshot s{};s.layout=layout;s.valid=true;s.mode=c.choice_mode;
+    if(s.mode==HUD_ACTION_COUNT)return s;
+    s.popup=choice_panel(c,layout);s.choice_total=choice_total(c);
+    const uint32_t max=s.choice_total>choice_rows?s.choice_total-choice_rows:0;
+    c.choice_offset=c.choice_offset<max?c.choice_offset:max;
+    uint32_t skip=c.choice_offset;
+    const uint32_t total=choice_count(c,s.mode);
+    for(uint32_t i=0;i<total&&s.choice_count<choice_rows;++i){
+        if(!choice_available(c,s.mode,i))continue;
+        if(skip){--skip;continue;}
+        const uint32_t row=s.choice_count++;
+        s.choices[row]={choice_cell(s.popup,row),i};
+    }
+    return s;
+}
+bool choice_click(Client &c,float x,float y){
+    const auto &s=c.hud_input;
+    if(!s.valid||!hud_contains(s.popup,x,y))return false;
+    const uint32_t id=hud_presented_choice(s,c.choice_mode,x,y);
+    // Consume a visible (possibly now closed) popup without falling through
+    // to the world. Revalidate exact ID/capability rather than re-indexing.
+    if(id!=UINT32_MAX&&(!action_enabled(c,c.choice_mode)||!choose_entry(c,id)))
+        status(c,"Displayed choice is no longer available.");
     return true;
 }
 bool open_choices(Client &c,HudAction action){

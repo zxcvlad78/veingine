@@ -1,6 +1,7 @@
 #pragma once
 #include "client/assets/assets.hpp"
 #include "client/ui/minimap_data.hpp"
+#include "client/ui/hud.hpp"
 #include "client/render/portrait.hpp"
 #include "client/render/weather_fx.hpp"
 #include "presentation/selection.hpp"
@@ -65,7 +66,7 @@ struct Client {
     Selection selection{};
     ecs::EcsEntity *pending_sites{},*new_actors{},*command_members{};
     uint8_t *gather_tools{};bool gather_no_tool{};
-    ResourceAmount *hud_stock_rows{};uint32_t resource_offset{};
+    ResourceAmount *hud_stock_rows{};uint32_t resource_offset{},material_offset{};
     // Published inventory row identities from the last HUD presentation.
     ecs::EcsEntity hud_stock_entity{};uint32_t hud_stock_offset{},hud_stock_count{};
     ecs::EcsEntity selected_building{},delivery_target{},haul_source{};
@@ -77,6 +78,7 @@ struct Client {
     ui::UiFontAtlas font{};
     gfx::Texture font_texture{};
     ui::UiContext *hud{};
+    HudInputSnapshot hud_input{};
     ug::UiGlRenderer hud_gl{};
     CursorRole cursor_role{CURSOR_DEFAULT};
     HudAction command_mode{HUD_ACTION_COUNT},choice_mode{HUD_ACTION_COUNT};
