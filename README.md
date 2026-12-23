@@ -121,3 +121,7 @@ ctest --test-dir /tmp/vein-rpc-example --output-on-failure
 
 Set `-DVEINGINE_EXAMPLES=OFF` for the production engine-only build.
 No example code is linked into engine modules or the aggregate library.
+
+## Правила разработки
+
+Обязательный стандарт: [CODING_RULES.md](CODING_RULES.md). Операционные инструкции — [AGENTS.md](AGENTS.md).
