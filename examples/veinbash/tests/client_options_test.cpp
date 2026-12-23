@@ -40,6 +40,8 @@ int main(){
     const char *menu_settings_missing[]{"veinbash","--menu-smoke-settings"};
     check(parse(o,menu_settings)&&o.menu_smoke==c::MenuSmoke::settings&&!strcmp(o.settings_path,"prefs.vbs")&&!parse(o,menu_settings_missing),"settings smoke uses explicit isolated profile");
     const char *menu_conflict[]{"veinbash","--menu-smoke-start","--smoke"};
+    const char *menu_session[]{"veinbash","--menu-smoke-session","--catalog","fixture.lua","--capture","session.bmp"};
+    check(parse(o,menu_session)&&o.menu_smoke==c::MenuSmoke::session&&!strcmp(o.catalog,"fixture.lua")&&!strcmp(o.capture_path,"session.bmp"),"session diagnostic uses actual selected catalog and capture path");
     check(parse(o,menu_start)&&!o.smoke&&o.menu_smoke==c::MenuSmoke::start&&
           parse(o,menu_exit)&&o.menu_smoke==c::MenuSmoke::exit&&!parse(o,menu_conflict),"independent menu diagnostic modes");
     puts("Client options: public CLI, conflicting modes, invalid arguments and transactional parse PASS");

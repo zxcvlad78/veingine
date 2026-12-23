@@ -251,7 +251,7 @@ bool client_assets_open(ClientAssets *out, const char *root, const char *view_co
     auto &a = *out; // Settings are borrowed by loader, so never move this object.
     // Immutable client setup registers 16 visual/content loaders, 2 audio
     // loaders and 1 authored particle definition. This is a technical registry cap.
-    constexpr uint32_t startup_types=16+2+1;
+    constexpr uint32_t startup_types=16+2+1+1; // session catalog
     a.server = assets::asset_server_create(
         {root, a.limits.max_entries + 128, startup_types, startup_pending, 1, startup_path_bytes, 16 * 1024 * 1024, 128 * 1024 * 1024, 4096});
     return a.server && assets::asset_register(a.server, client_config_loader(), &a.config_type)==assets::ASSET_OK &&
@@ -277,6 +277,13 @@ bool client_assets_preload_ui(ClientAssets *out) {
     if(!cfg||!atlas||atlas->width!=int(cfg->hud_art.columns*cfg->hud_art.tile_size)||
        atlas->height!=int(cfg->hud_art.rows*cfg->hud_art.tile_size)){fprintf(stderr,"HUD atlas dimensions mismatch\n");return false;}
     return true;
+}
+bool client_assets_load_catalog(ClientAssets &a,const char *path){
+    return a.server&&path&&!a.catalog.generation&&assets::asset_register(a.server,session_catalog_loader(),&a.catalog_type)==assets::ASSET_OK&&
+        request_ready(a.server,a.catalog_type,path,&a.catalog);
+}
+const SessionCatalog *client_session_catalog(const ClientAssets &a){
+    return static_cast<const SessionCatalog *>(assets::asset_get(a.server,a.catalog,a.catalog_type));
 }
 const MatchConfig *client_match_config(const ClientAssets &a){
     return static_cast<const MatchConfig *>(assets::asset_get(a.server,a.match,a.match_type));

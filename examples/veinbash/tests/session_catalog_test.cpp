@@ -1,4 +1,5 @@
 #include "content/session_catalog.hpp"
+#include "client/ui/session_selection.hpp"
 #include "asset_wait.hpp"
 #include "veingine/assets/raw_bytes.hpp"
 #include <stdio.h>
@@ -6,6 +7,7 @@
 #include <string.h>
 namespace v=veingine::examples::veinbash;
 namespace a=veingine::assets;
+namespace ui_client=veingine::examples::veinbash::client;
 static void check(bool valid,const char *label){if(!valid){fprintf(stderr,"Session catalog: %s\n",label);exit(1);}}
 int main(int argc,char **argv){
     check(argc==2,"asset root");
@@ -35,7 +37,8 @@ local ver={major=1,minor=0,patch=0}
 local function mod(key, deps, conflicts, overrides)
  return {key=key,name=key,version=ver,dependencies=deps,conflicts=conflicts,overrides=overrides}
 end
-session_catalog {version=1,maps={{key="test",name="Test",sources={scenario="a.lua",match="b.lua",economy="c.lua",visuals="d.lua",environment="e.lua",client="f.lua",audio="g.lua",impact_fx="h.lua"}}},mods={
+session_catalog {version=1,maps={{key="test",name="Test",sources={scenario="a.lua",match="b.lua",economy="c.lua",visuals="d.lua",environment="e.lua",client="f.lua",audio="g.lua",impact_fx="h.lua"}},
+ {key="z_other_map",name="Other map",sources={scenario="other.lua",match="b.lua",economy="c.lua",visuals="d.lua",environment="e.lua",client="f.lua",audio="g.lua",impact_fx="h.lua"}}},mods={
  mod("z_feature",{{key="core",version=ver}},{},{visuals="mods/feature/visuals.lua"}),
  mod("core",{},{},{economy="mods/core/economy.lua"}),
  mod("bad_version",{{key="core",version={major=2,minor=0,patch=0}}},{},{}),
@@ -60,6 +63,28 @@ session_catalog {version=1,maps={{key="test",name="Test",sources={scenario="a.lu
         resolve(cycle,1)==v::SESSION_RESOLVE_CYCLE&&resolve(conflict,2)==v::SESSION_RESOLVE_CONFLICT&&
         resolve(collision,2)==v::SESSION_RESOLVE_ROLE_CONFLICT&&resolve(duplicate,2)==v::SESSION_RESOLVE_INVALID&&
         v::session_resolve(*c,"test",feature,1,states,remaining,order,7,&result)==v::SESSION_RESOLVE_LIMIT,"dependency/collision/budget failure closed");
+    ui_client::SessionSelection ui{};ui_client::SessionLaunchPaths launch{};ui_client::RunOptions options{};
+    uint32_t alternate=UINT32_MAX,feature_index=UINT32_MAX,core_index=UINT32_MAX,collision_index=UINT32_MAX;
+    for(uint32_t i=0;i<c->map_count;++i)if(!strcmp(c->maps[i].key,"z_other_map"))alternate=i;
+    for(uint32_t i=0;i<c->mod_count;++i){
+        if(!strcmp(c->mods[i].key,"z_feature"))feature_index=i;
+        else if(!strcmp(c->mods[i].key,"core"))core_index=i;
+        else if(!strcmp(c->mods[i].key,"other"))collision_index=i;
+    }
+    check(ui_client::session_selection_open(ui,*c)&&ui.map_index!=alternate&&ui_client::session_selection_map(ui,alternate)==v::SESSION_RESOLVE_OK&&
+          ui_client::session_selection_toggle(ui,feature_index)==v::SESSION_RESOLVE_OK&&
+          ui_client::session_selection_choice(ui,feature_index)==ui_client::SessionModChoice::explicit_enabled&&
+          ui_client::session_selection_choice(ui,core_index)==ui_client::SessionModChoice::dependency,
+          "actual page state selects authored map and explicit/auto dependency choices");
+    check(ui_client::session_selection_toggle(ui,collision_index)==v::SESSION_RESOLVE_ROLE_CONFLICT&&
+          ui_client::session_selection_choice(ui,collision_index)==ui_client::SessionModChoice::disabled&&
+          ui_client::session_selection_choice(ui,core_index)==ui_client::SessionModChoice::dependency&&
+          ui_client::session_selection_launch(ui,launch,options),"conflicting page click preserves valid launch selection");
+    ui_client::session_selection_close(ui);
+    check(a::asset_release(server,h)==a::ASSET_OK&&!strcmp(options.scenario,"other.lua")&&
+          !strcmp(options.economy,"mods/core/economy.lua")&&!strcmp(options.visuals,"mods/feature/visuals.lua")&&
+          options.scenario==launch.paths[v::SESSION_SCENARIO]&&options.view==launch.paths[v::SESSION_CLIENT],
+          "all launch paths own storage independently of destroyed catalog lease");
     constexpr char invalid[]=R"LUA(session_catalog{version=1,maps={{key=7,name="bad",sources={}}},mods={}})LUA";
     constexpr char traversal[]=R"LUA(session_catalog{version=1,maps={{key="bad",name="bad",sources={scenario="../bad.lua",match="x",economy="x",visuals="x",environment="x",client="x",audio="x",impact_fx="x"}}},mods={}})LUA";
     const char *invalids[]{invalid,traversal};

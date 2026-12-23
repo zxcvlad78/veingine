@@ -1,4 +1,5 @@
 #include "content/client_config.hpp"
+#include "content/text.hpp"
 #include "content/match_config.hpp"
 #include "content/content.hpp"
 #include "content/lua_read.hpp"
@@ -132,7 +133,7 @@ int parse(lua_State *l) {
     auto &p = *static_cast<Parse *>(script::script_native_context(l));
     require(l, !p.assigned && lua_istable(l, 1), "one client_config table required");
     auto &c = *p.out;
-    lua_read::keys(l,1,{"title","scenario_title","font","menu","hud_art","cursor_art","portrait","local_player","player_colors",
+    lua_read::keys(l,1,{"title","scenario_title","font","menu","session_menu","hud_art","cursor_art","portrait","local_player","player_colors",
         "input","actions","group_input","edge_pan_pixels","order_marker_seconds","placement_snap_radius","placement_grid_radius","selection_ring_padding","selection_ring_width",
         "snap_toggle_input","placement_snap_enabled","camera_pitch","camera_fov","min_height","max_height","camera_height","camera_speed","zoom_step","drag_threshold","pick_radius",
         "shadow_extent","shadow_caster_margin","shadow_depth","shadow_bias","exposure","sun_intensity","ao_radius","ao_strength","ao_bias","fog_memory_darkness",
@@ -163,6 +164,28 @@ int parse(lua_State *l) {
               2*c.menu.padding< c.menu.max_width&&2*c.menu.padding<960*c.menu.width_percent/100&&
               c.menu.title_font<=c.menu.title_height&&c.menu.map_font<=c.menu.map_height&&c.menu.button_font<=c.menu.button_height,
               "menu content exceeds minimum viewport");
+    lua_pop(l,1);
+    lua_read::field(l,1,"session_menu");require(l,lua_istable(l,-1),"session menu");
+    const int session=lua_gettop(l);auto &style=c.session_menu;
+    lua_read::keys(l,session,{"maps","mods","back","launch","previous","next","empty","selected","enabled","required","disabled",
+        "result","height","rows","title_height","tabs_height","row_height","nav_height","status_height","font","status_font"});
+#define SL(k) string(l,session,#k,style.k,sizeof(style.k));require(l,*style.k,"empty session menu label")
+    SL(maps);SL(mods);SL(back);SL(launch);SL(previous);SL(next);SL(empty);SL(selected);SL(enabled);SL(required);SL(disabled);
+#undef SL
+    lua_read::field(l,session,"result");require(l,lua_istable(l,-1)&&lua_objlen(l,-1)==SESSION_RESOLVE_LIMIT+1,"session result labels");
+    lua_read::dense_array(l,lua_gettop(l),SESSION_RESOLVE_LIMIT+1,LUA_TSTRING);
+    for(uint32_t i=0;i<=SESSION_RESOLVE_LIMIT;++i){
+        lua_rawgeti(l,-1,int(i+1));lua_read::string_at(l,-1,style.result[i],sizeof(style.result[i]),"session result label");
+        require(l,text_valid(style.result[i],strlen(style.result[i])),"invalid session result text");lua_pop(l,1);
+    }
+    lua_pop(l,1);
+#define S(k,lo,hi) style.k=integer(l,session,#k,lo,hi)
+    S(height,240,640);S(rows,1,16);S(title_height,24,80);S(tabs_height,24,80);S(row_height,24,80);
+    S(nav_height,24,80);S(status_height,20,80);S(font,12,40);S(status_font,12,32);
+#undef S
+    require(l,2*c.menu.padding+(style.rows+4)*c.menu.gap+style.title_height+style.tabs_height+style.rows*style.row_height+
+        2*style.nav_height+style.status_height<=style.height&&c.menu.map_font<=style.title_height&&style.font<=style.tabs_height&&
+        style.font<=style.row_height&&style.font<=style.nav_height&&style.status_font<=style.status_height,"session menu exceeds minimum viewport");
     lua_pop(l,1);
     parse_hud_art(l,p,c.hud_art);
     parse_actions(l,c);

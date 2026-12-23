@@ -68,7 +68,7 @@ if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
     add_test(NAME veinbash_architecture_test COMMAND "${CMAKE_COMMAND}"
         "-Dsource_root=${CMAKE_CURRENT_SOURCE_DIR}" "-Dsim_sources=${sim_sources}"
         "-Dview_sources=${view_sources}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_layers.cmake")
-    add_executable(veinbash_session_catalog_test tests/session_catalog_test.cpp)
+    add_executable(veinbash_session_catalog_test tests/session_catalog_test.cpp src/client/ui/session_selection.cpp)
     target_link_libraries(veinbash_session_catalog_test PRIVATE veinbash_sim)
     target_compile_options(veinbash_session_catalog_test PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME veinbash_session_catalog_test COMMAND veinbash_session_catalog_test "${CMAKE_CURRENT_SOURCE_DIR}/assets")
@@ -168,7 +168,7 @@ if(VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))
     add_executable(veinbash_client
         src/client/app/main.cpp src/client/app/settings.cpp src/client/app/options.cpp src/client/app/lifecycle.cpp src/client/app/runtime.cpp src/client/app/world_runtime.cpp
         src/client/render/view.cpp src/client/input/select_input.cpp src/client/input/commands.cpp src/client/input/input.cpp
-        src/client/render/render.cpp src/client/ui/minimap.cpp src/client/ui/minimap_data.cpp src/client/ui/world_overlay.cpp src/client/ui/hud_view.cpp src/client/ui/main_menu.cpp src/client/ui/menu_tree.cpp src/client/ui/settings_page.cpp
+        src/client/render/render.cpp src/client/ui/minimap.cpp src/client/ui/minimap_data.cpp src/client/ui/world_overlay.cpp src/client/ui/hud_view.cpp src/client/ui/main_menu.cpp src/client/ui/menu_tree.cpp src/client/ui/settings_page.cpp src/client/ui/session_page.cpp src/client/ui/session_selection.cpp
         src/client/assets/assets.cpp src/client/assets/lod.cpp src/client/diagnostics/profile.cpp src/client/render/actor_visuals.cpp src/client/ui/hud.cpp src/client/render/portrait.cpp src/client/audio/audio.cpp src/client/audio/definition.cpp src/client/render/weather_fx.cpp src/client/render/impact_fx.cpp
         src/client/diagnostics/smoke_common.cpp src/client/diagnostics/smoke_input.cpp src/client/diagnostics/smoke_environment.cpp src/client/diagnostics/smoke_harvest.cpp
         src/client/diagnostics/smoke_combat.cpp src/client/diagnostics/smoke_economy.cpp src/client/diagnostics/smoke_runner.cpp)

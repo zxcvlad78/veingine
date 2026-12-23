@@ -1,12 +1,13 @@
 #include "client/ui/main_menu.hpp"
 #include "client/ui/menu_tree.hpp"
 #include "client/ui/settings_page.hpp"
+#include "client/ui/session_page.hpp"
 #include "client/app/util.hpp"
 #include "client/render/render.hpp"
 #include "veingine/ecs/query.hpp"
 namespace veingine::examples::veinbash::client {
 namespace {
-bool home(MenuTree &m,Client &c){
+bool home(MenuTree &m,Client &c,const SessionPage &session){
     const auto &style=c.config->menu;
     if(!menu_tree_create(m,c,7))return false;
     ecs::EcsEntity p{},t{},map{};
@@ -14,9 +15,9 @@ bool home(MenuTree &m,Client &c){
     ui::Node title{};title.height=ui::px(float(style.title_height));
     if(!menu_tree_node(m,title,p,0,&t)||!menu_tree_label(m,c,t,style.title,float(style.title_font),color(c.config->colors.ui_accent)))return false;
     title.height=ui::px(float(style.map_height));
-    if(!menu_tree_node(m,title,p,1,&map)||!menu_tree_label(m,c,map,c.config->scenario_title,float(style.map_font),color(c.config->colors.ui_text)))return false;
+    if(!menu_tree_node(m,title,p,1,&map)||!menu_tree_label(m,c,map,session.selection.resolved.map->name,float(style.map_font),color(c.config->colors.ui_text)))return false;
     ui::Node b{};b.height=ui::px(float(style.button_height));
-    return menu_tree_button(m,c,b,p,2,style.start,float(style.button_font),{MenuAction::start})&&
+    return menu_tree_button(m,c,b,p,2,style.start,float(style.button_font),{MenuAction::session})&&
            menu_tree_button(m,c,b,p,3,style.settings,float(style.button_font),{MenuAction::settings})&&
            menu_tree_button(m,c,b,p,4,style.exit,float(style.button_font),{MenuAction::quit});
 }
@@ -42,22 +43,31 @@ MenuIntent click(MenuTree &m,MenuAction target,int32_t index,bool outside=false)
     return menu_tree_event(m,e);
 }
 }
-MenuResult main_menu(Client &c,const RunOptions &o){
+MenuResult main_menu(Client &c,RunOptions &o,SessionLaunchPaths &launch){
     status(c,"Main menu");
-    MenuTree m{};SettingsPage settings{};bool in_settings=false;
+    c.config=nullptr;c.match_config=nullptr;
+    if(!client_assets_load_catalog(c.assets,o.catalog))return MenuResult::error;
+    c.config=client_config(c.assets);c.match_config=client_match_config(c.assets);
+    const auto *catalog=client_session_catalog(c.assets);
+    if(!catalog||!c.config||!c.match_config)return MenuResult::error;
+    MenuTree m{};SettingsPage settings{};SessionPage session{};bool in_settings=false,in_session=false;
+    if(!session_page_open(session,c,*catalog))return MenuResult::error;
     MenuResult result=MenuResult::error;
-    if(home(m,c)&&menu_tree_layout(m,c)){
+    if(home(m,c,session)&&menu_tree_layout(m,c)){
         result=MenuResult::pending;
         unsigned diagnostic_step=0;
         UserSettings initial=c.settings;
         while(result==MenuResult::pending){
             const auto flags=SDL_GetWindowFlags(c.window.handle);
             pace_frame(c,flags);
-            if(!menu_tree_layout(m,c)){result=MenuResult::error;break;}
+            auto &active=in_session?session.tree:m;
+            if(!menu_tree_layout(active,c)){result=MenuResult::error;break;}
             MenuIntent intent{};
             if(o.menu_smoke!=MenuSmoke::none){
-                if(c.match||c.audio||c.render||c.present.ecs||!menu_tree_render(m,c)){result=MenuResult::error;break;}
-                if(o.capture_path&&diagnostic_step==0&&!capture(c,o.capture_path)){result=MenuResult::error;break;}
+                if(c.match||c.audio||c.render||c.present.ecs||!menu_tree_render(active,c)){result=MenuResult::error;break;}
+                const bool capture_home=o.menu_smoke!=MenuSmoke::session&&o.menu_smoke!=MenuSmoke::settings&&diagnostic_step==0;
+                const bool capture_settings=o.menu_smoke==MenuSmoke::settings&&in_settings&&diagnostic_step==1;
+                if(o.capture_path&&(capture_home||capture_settings)&&!capture(c,o.capture_path)){result=MenuResult::error;break;}
                 if(o.menu_smoke==MenuSmoke::settings){
                     // Exercise actual ECS clicks: Cancel must not change the live
                     // settings; Apply writes and publishes the selected volume.
@@ -80,18 +90,31 @@ MenuResult main_menu(Client &c,const RunOptions &o){
                     status(c,"Menu resize diagnostic");
                     if(!SDL_SetWindowSize(c.window.handle,960,640)||!SDL_SyncWindow(c.window.handle)){result=MenuResult::error;break;}
                     continue;
-                }else{
-                    const auto action=o.menu_smoke==MenuSmoke::start?MenuAction::start:MenuAction::quit;
-                    if(click(m,action,0,true).action!=MenuAction::none){result=MenuResult::error;break;}
-                    intent=click(m,action,0);
+                }else if(!in_session){
+                    const auto action=(o.menu_smoke==MenuSmoke::start||o.menu_smoke==MenuSmoke::session)?MenuAction::session:MenuAction::quit;
+                    if(click(active,action,0,true).action!=MenuAction::none){result=MenuResult::error;break;}
+                    intent=click(active,action,0);
                     if(intent.action!=action){result=MenuResult::error;break;}
                     puts("Main menu: no match/audio, ECS input, resize, outside release PASS");
+                }else{
+                    // Injected catalogs with real alternative files exercise
+                    // actual retained map/mod controls before launching.
+                    MenuIntent target{MenuAction::start,0};
+                    if(catalog->map_count>1&&session.selection.map_index!=1){
+                        target=session.map_offset+c.config->session_menu.rows<=1?MenuIntent{MenuAction::map_page,1}:MenuIntent{MenuAction::map_select,1};
+                    }else if(catalog->mod_count&&!session.mods)target={MenuAction::mod_page,0};
+                    else if(catalog->mod_count&&session_selection_choice(session.selection,0)!=SessionModChoice::explicit_enabled)target={MenuAction::mod_toggle,0};
+                    if(target.action==MenuAction::start&&o.menu_smoke==MenuSmoke::session&&o.capture_path&&!capture(c,o.capture_path)){
+                        result=MenuResult::error;break;
+                    }
+                    intent=click(active,target.action,target.index);
+                    if(intent.action!=target.action||intent.index!=target.index){result=MenuResult::error;break;}
                 }
             }else{
                 SDL_Event e{};
                 while(intent.action==MenuAction::none&&SDL_PollEvent(&e)){
-                    if(e.type==SDL_EVENT_WINDOW_RESIZED&&!menu_tree_layout(m,c)){intent={MenuAction::error};break;}
-                    intent=menu_tree_event(m,e);
+                    if(e.type==SDL_EVENT_WINDOW_RESIZED&&!menu_tree_layout(active,c)){intent={MenuAction::error};break;}
+                    intent=menu_tree_event(active,e);
                 }
             }
             if(intent.action==MenuAction::error){result=MenuResult::error;break;}
@@ -101,20 +124,37 @@ MenuResult main_menu(Client &c,const RunOptions &o){
                 if(action==SettingsAction::error){result=MenuResult::error;break;}
                 if(action==SettingsAction::back){
                     menu_tree_destroy(m);in_settings=false;
-                    if(!home(m,c)){result=MenuResult::error;break;}
+                    if(!home(m,c,session)){result=MenuResult::error;break;}
                     continue;
                 }
-            }else if(intent.action==MenuAction::start){result=MenuResult::start;break;}
-            else if(intent.action==MenuAction::back){result=MenuResult::exit;break;}
+            }else if(in_session){
+                const auto action=session_page_intent(session,c,intent);
+                if(action.action==MenuAction::error||(o.menu_smoke!=MenuSmoke::none&&session.status!=SESSION_RESOLVE_OK)){result=MenuResult::error;break;}
+                if(action.action==MenuAction::start){
+                    if(!session_selection_launch(session.selection,launch,o)){result=MenuResult::error;break;}
+                    printf("Session: %s (%u resolved mods), scenario=%s match=%s economy=%s\n",
+                           session.selection.resolved.map->key,session.selection.resolved.mod_count,o.scenario,o.match,o.economy);
+                    result=MenuResult::start;break;
+                }
+                if(action.action==MenuAction::back){
+                    session_page_hide(session);in_session=false;
+                    if(!home(m,c,session)){result=MenuResult::error;break;}
+                    continue;
+                }
+            }else if(intent.action==MenuAction::session){
+                menu_tree_destroy(m);in_session=true;
+                if(!session_page_show(session,c)){result=MenuResult::error;break;}
+                continue;
+            }else if(intent.action==MenuAction::back){result=MenuResult::exit;break;}
             else if(intent.action==MenuAction::settings){
                 menu_tree_destroy(m);in_settings=true;
                 if(!settings_page_create(settings,m,c)){result=MenuResult::error;break;}
                 continue;
             }
             if(o.menu_smoke!=MenuSmoke::none||flags&SDL_WINDOW_MINIMIZED||c.w<=0||c.h<=0||c.pw<=0||c.ph<=0)continue;
-            if(!menu_tree_layout(m,c)||!menu_tree_render(m,c)||!pl::window_present(c.window,&c.window_error))result=MenuResult::error;
+            if(!menu_tree_layout(active,c)||!menu_tree_render(active,c)||!pl::window_present(c.window,&c.window_error))result=MenuResult::error;
         }
     }
-    menu_tree_destroy(m);return result;
+    session_page_close(session);menu_tree_destroy(m);return result;
 }
 }

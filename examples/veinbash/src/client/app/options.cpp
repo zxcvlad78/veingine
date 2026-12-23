@@ -17,6 +17,8 @@ bool parse_options(int argc,const char *const *argv,RunOptions *out){
             o.menu_smoke=MenuSmoke::exit;
         else if (!strcmp(argv[i],"--menu-smoke-settings")&&o.menu_smoke==MenuSmoke::none)
             o.menu_smoke=MenuSmoke::settings;
+        else if (!strcmp(argv[i],"--menu-smoke-session")&&o.menu_smoke==MenuSmoke::none)
+            o.menu_smoke=MenuSmoke::session;
         else if (!strcmp(argv[i],"--settings-path")&&i+1<argc)o.settings_path=argv[++i];
         else if (!strcmp(argv[i], "--visible-smoke"))
             o.visible_smoke = true;
@@ -52,6 +54,8 @@ bool parse_options(int argc,const char *const *argv,RunOptions *out){
             o.capture_path = argv[++i];
         else if (!strcmp(argv[i], "--assets") && i + 1 < argc)
             o.root = argv[++i];
+        else if(!strcmp(argv[i],"--catalog")&&i+1<argc)
+            o.catalog=argv[++i];
         else if (!strcmp(argv[i], "--scenario") && i + 1 < argc)
             o.scenario = argv[++i];
         else if (!strcmp(argv[i], "--view") && i + 1 < argc)

@@ -1,4 +1,5 @@
 #pragma once
+#include "content/session_catalog.hpp"
 #include "veingine/assets/loader.hpp"
 #include "veingine/ecs/world.hpp"
 #include "content/portrait_settings.hpp"
@@ -47,8 +48,15 @@ struct MainMenuStyle {
     uint32_t width_percent,max_width,height,padding,gap,title_height,map_height,button_height;
     uint32_t title_font,map_font,button_font;
 };
+struct SessionMenuStyle {
+    char maps[64],mods[64],back[64],launch[64],previous[64],next[64],empty[96];
+    char selected[32],enabled[32],required[32],disabled[32];
+    char result[SESSION_RESOLVE_LIMIT+1][128];
+    uint32_t height,rows,title_height,tabs_height,row_height,nav_height,status_height,font,status_font;
+};
 struct ClientConfig {
     MainMenuStyle menu;
+    SessionMenuStyle session_menu;
     char title[128], scenario_title[128], font[128], input[INPUT_CONTROL_COUNT][32];
     HudActionMeta actions[HUD_ACTION_COUNT];
     HudAction action_order[HUD_ACTION_COUNT];

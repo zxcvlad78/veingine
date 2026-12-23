@@ -17,27 +17,39 @@ int main(int argc,char **argv){
         if(!base||!file_path(asset_root,sizeof(asset_root),base,"assets"))return 1;
         o.root=asset_root;
     }
-    Client c{};
-    c.smoke=o.smoke;c.visible_smoke=o.visible_smoke;
-    c.diagnostics.work_capture_prefix=o.work_capture_prefix;c.diagnostics.resource_capture=o.resource_capture;
-    c.diagnostics.selection_capture=o.selection_capture;c.diagnostics.combat_capture=o.combat_capture;
+    Client c{};SessionLaunchPaths launch{};
+    auto configure=[&](){
+        c.smoke=o.smoke;c.visible_smoke=o.visible_smoke;
+        c.diagnostics.work_capture_prefix=o.work_capture_prefix;c.diagnostics.resource_capture=o.resource_capture;
+        c.diagnostics.selection_capture=o.selection_capture;c.diagnostics.combat_capture=o.combat_capture;
+    };
+    configure();
     if(!init_shell(c,o)){
         fprintf(stderr,"Veinbash init: %s %s (%s)\n",c.window_error.message,c.error.message,c.status);
         cleanup(c);return 1;
     }
     if(!o.smoke){
-        const auto result=main_menu(c,o);
+        const char *shell_view=o.view,*shell_match=o.match;
+        const auto result=main_menu(c,o,launch);
         if(result!=MenuResult::start){
             if(result==MenuResult::error)fprintf(stderr,"Veinbash menu: %s (%s)\n",c.error.message,c.status);
             cleanup(c);return result==MenuResult::exit?0:1;
         }
+        // A selected map/mod may supply a different client or match config.
+        // Recreate only the shell when its actual authored inputs changed;
+        // selected paths live in launch, not in the destroyed asset arena.
+        if(strcmp(shell_view,o.view)||strcmp(shell_match,o.match)){
+            cleanup(c);c={};configure();
+            if(!init_shell(c,o)){fprintf(stderr,"Selected session shell: %s (%s)\n",c.error.message,c.status);cleanup(c);return 1;}
+        }
     }
-    if(o.menu_smoke==MenuSmoke::start)c.smoke=true; // no hardware audio in diagnostic
+    const bool menu_launch=o.menu_smoke==MenuSmoke::start||o.menu_smoke==MenuSmoke::session;
+    if(menu_launch)c.smoke=true; // no hardware audio in diagnostic
     if(!init_match(c,o)){
         fprintf(stderr,"Veinbash match: %s %s (%s)\n",c.window_error.message,c.error.message,c.status);
         cleanup(c);return 1;
     }
-    if(o.menu_smoke==MenuSmoke::start){
+    if(menu_launch){
         const bool ok=c.match&&draw(&c,nullptr);
         if(ok)puts("Main menu: actual ECS Start created and rendered match PASS");
         cleanup(c);return ok?0:1;

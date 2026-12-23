@@ -1,5 +1,6 @@
 #pragma once
 #include "content/client_config.hpp"
+#include "content/session_catalog.hpp"
 #include "content/match_config.hpp"
 #include "content/client_visuals.hpp"
 #include "content/economy_content.hpp"
@@ -32,6 +33,7 @@ struct ActorSkinAsset {
 };
 struct ClientAssets {
     assets::AssetServer *server{};
+    assets::AssetTypeId catalog_type{};assets::AssetHandle catalog{};
     assets::AssetTypeId content_type{}, config_type{}, mesh_type{}, texture_type{}, raw_type{}, economy_type{}, visual_type{}, srgb_type{}, material_type{}, array_linear_type{}, array_srgb_type{},rig_type{},skin_palette_type{}, hud_texture_type{},environment_type{},match_type{};
     assets::AssetHandle content{}, config{}, terrain{}, minimap{}, font{}, economy{}, visuals{}, terrain_material{}, water_mesh{}, water_material{}, hud_atlas{},environment{},match{};
     assets::AssetHandle cursors[CURSOR_COUNT]{};
@@ -68,6 +70,8 @@ const ClientConfig *client_config(const ClientAssets &);
 const MatchConfig *client_match_config(const ClientAssets &);
 const EconomyContent *client_economy(const ClientAssets &);
 const VisualConfig *client_visuals(const ClientAssets &);
+bool client_assets_load_catalog(ClientAssets &,const char *path);
+const SessionCatalog *client_session_catalog(const ClientAssets &);
 bool client_prepare_lods(ClientAssets &);
 bool client_mesh_lod(const ClientAssets &,assets::AssetHandle mesh,uint32_t *set);
 bool client_bound_mesh(const ClientAssets &,const char *name,assets::AssetHandle *mesh,assets::AssetHandle *material);
