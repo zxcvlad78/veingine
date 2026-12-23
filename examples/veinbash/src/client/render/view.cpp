@@ -8,19 +8,9 @@
 #include "veingine/graphics/device.hpp"
 
 namespace veingine::examples::veinbash::client {
-float current_sight(const Client &c){const auto *sample=environment_sample(c.environment);return sample?sample->tone.sight:1.f;}
+float current_sight(const Client &c){const auto *sample=environment_sample(c.match->environment);return sample?sample->tone.sight:1.f;}
 bool surveyed(const Client &c,float x,float z){
-    return c.fog&&fog_point(c.fog,c.world,c.config->local_player,x,z)==FOG_VISIBLE;
-}
-bool combat_visible(void *opaque,ecs::EcsEntity owner,ecs::EcsEntity target){
-    const auto &c=*static_cast<const Client *>(opaque);
-    if(!c.fog||owner.index>=c.world.max_entities)return false;
-    const uint32_t encoded=c.owner_index[owner.index];
-    if(!encoded||encoded>c.config->player_count)return false;
-    const auto p=c.players[encoded-1].entity;
-    if(p.index!=owner.index||p.generation!=owner.generation)return false;
-    const auto *tr=static_cast<const scene::Transform *>(ecs::ecs_get_const(c.world.ecs,target,c.world.scene.local));
-    return tr&&fog_point(c.fog,c.world,encoded-1,tr->translation.x,tr->translation.z)==FOG_VISIBLE;
+    return match_visible(*c.match,c.match->players[c.config->local_player].entity,x,z);
 }
 bool camera_view(Client &c) {
     if(c.pw<=0||c.ph<=0)return false;
@@ -34,7 +24,7 @@ bool camera_view(Client &c) {
     const float shift=divisor>0?slope*(h/sin_pitch)/divisor:0;
     const float half=c.content->map_depth*.5f;
     const float target_z=clamp(c.cz+shift,-half,nextafterf(half,-INFINITY));
-    float elevation{};if(!map_sample(c.world.map,c.cx,target_z,&elevation))return false;
+    float elevation{};if(!map_sample(c.match->world.map,c.cx,target_z,&elevation))return false;
     const float far_plane=4*fmaxf(c.content->map_width,c.content->map_depth)+cfg.max_height*3;
     c.view={{c.cx,elevation+h,target_z+h/tanf(p)},{c.cx,elevation,target_z},{0,1,0},cfg.camera_fov,float(c.pw)/c.ph,.15f,far_plane};
     return r3::camera3d_matrix(&c.vp,c.view);
@@ -45,17 +35,17 @@ bool camera_pose(Client &c) {
     t->translation={c.view.eye.x,c.view.eye.y,c.view.eye.z};
     t->rotation={-sinf(p*.5f),0,0,cosf(p*.5f)};
     const r3::Camera3D cam{c.view.vertical_fov,c.view.aspect,c.view.near_plane,c.view.far_plane};
-    return ecs::ecs_set(c.world.ecs,c.camera,c.render_ids.camera,&cam)==ecs::ECS_OK;
+    return ecs::ecs_set(c.match->world.ecs,c.camera,c.render_ids.camera,&cam)==ecs::ECS_OK;
 }
 bool camera_hierarchy(Client &c) {
-    if(scene::hierarchy_update(c.hierarchy,c.world.ecs,c.world.scene)!=scene::HIERARCHY_OK)return false;
+    if(scene::hierarchy_update(c.hierarchy,c.match->world.ecs,c.match->world.scene)!=scene::HIERARCHY_OK)return false;
     // Resource source positions are immutable. Cache conservative world AABBs
     // once, avoiding asset lookups and sparse ECS reads for every cursor ray.
     if(!c.deposit_bounds_ready){
-        for(uint32_t i=0;i<c.economy.deposit_count;++i){
-            const auto e=logistics_deposit_entity(c.logistics,i);
+        for(uint32_t i=0;i<c.match->economy.deposit_count;++i){
+            const auto e=logistics_deposit_entity(c.match->logistics,i);
             const auto *mesh=static_cast<const r3::Mesh3D *>(assets::asset_get(c.assets.server,c.assets.deposit_meshes[i],c.assets.mesh_type));
-            const auto *global=static_cast<const scene::GlobalTransform *>(ecs::ecs_get_const(c.world.ecs,e,c.world.scene.global));
+            const auto *global=static_cast<const scene::GlobalTransform *>(ecs::ecs_get_const(c.match->world.ecs,e,c.match->world.scene.global));
             c.deposit_bounds_valid[i]=mesh&&mesh->has_bounds&&global&&r3::bounds_transform(&c.deposit_bounds[i],mesh->bounds,global->matrix.values);
         }
         c.deposit_bounds_ready=true;
@@ -68,7 +58,7 @@ bool project(Client &c, scene::Vec3 p, r3::ScreenPoint3D *o) {
            o->depth >= -1 && o->depth <= 1;
 }
 bool project_ground(Client &c,float x,float z,r3::ScreenPoint3D *o,float offset) {
-    float h{};return map_sample(c.world.map,x,z,&h)&&project(c,{x,h+offset,z},o);
+    float h{};return map_sample(c.match->world.map,x,z,&h)&&project(c,{x,h+offset,z},o);
 }
 bool ground(Client &c, float x, float y, float *gx, float *gz) {
     r3::Ray3D ray{};
@@ -79,7 +69,7 @@ bool ground(Client &c, float x, float y, float *gx, float *gz) {
     *gx = float(double(o[0])+double(d[0])*t);
     *gz = float(double(o[2])+double(d[2])*t);
     uint32_t cell{};
-    return map_world_to_cell(c.world.map, *gx, *gz, &cell);
+    return map_world_to_cell(c.match->world.map, *gx, *gz, &cell);
 }
 const r3::Mesh3D *actor_mesh(Client &c, const ActorView &a) {
     if (a.definition >= c.assets.actor_count)
@@ -109,11 +99,11 @@ ecs::EcsEntity pick(Client &c, float x, float y,double *hit_depth,bool hostile) 
     double depth = INFINITY;
     float nearest = c.config->pick_radius * c.config->pick_radius;
     visit_actors(c, [&](ecs::EcsEntity e, const ActorView &a, const scene::Transform &t) {
-        const bool friendly=(a.owner == c.players[c.config->local_player].entity);
-        if(a.definition>=c.assets.actor_count||!c.assets.actors[a.definition].generation||friendly==hostile||!world_alive(c.world,e)||(hostile&&!surveyed(c,t.translation.x,t.translation.z)))return;
+        const bool friendly=(a.owner == c.match->players[c.config->local_player].entity);
+        if(a.definition>=c.assets.actor_count||!c.assets.actors[a.definition].generation||friendly==hostile||!world_alive(c.match->world,e)||(hostile&&!surveyed(c,t.translation.x,t.translation.z)))return;
         const auto *bounds = actor_bounds(c, a);
         const auto *global = static_cast<const scene::GlobalTransform *>(
-            ecs::ecs_get_const(c.world.ecs, e, c.world.scene.global));
+            ecs::ecs_get_const(c.match->world.ecs, e, c.match->world.scene.global));
         if (bounds && global) {
             r3::Bounds3D b{};
             double dist{};
@@ -136,15 +126,15 @@ ecs::EcsEntity pick(Client &c, float x, float y,double *hit_depth,bool hostile) 
     return hit.generation ? hit : tolerance;
 }
 const BuildingView *owned_building(Client &c,ecs::EcsEntity e,BuildingView *out){
-    const auto *b=world_building_view(c.world,e,out);
-    return b&&(b->owner == c.players[c.config->local_player].entity)&&b->definition<c.assets.building_count?b:nullptr;
+    const auto *b=world_building_view(c.match->world,e,out);
+    return b&&(b->owner == c.match->players[c.config->local_player].entity)&&b->definition<c.assets.building_count?b:nullptr;
 }
 bool owned_building(Client &c,ecs::EcsEntity e){BuildingView b{};return owned_building(c,e,&b)!=nullptr;}
 bool fog_present(Client &c){
-    const auto owner=c.players[c.config->local_player].entity;
+    const auto owner=c.match->players[c.config->local_player].entity;
     bool ok=true;
     auto show=[&](ecs::EcsEntity e,bool visible){
-        auto *v=static_cast<scene::Visibility *>(ecs::ecs_get(c.world.ecs,e,c.world.scene.visibility));
+        auto *v=static_cast<scene::Visibility *>(ecs::ecs_get(c.match->world.ecs,e,c.match->world.scene.visibility));
         if(!v){ok=false;return;}
         v->visible=visible;
     };
@@ -154,28 +144,28 @@ bool fog_present(Client &c){
     visit_buildings(c,[&](ecs::EcsEntity e,const BuildingView &b,const scene::Transform &t){
         show(e,(b.owner == owner)||surveyed(c,t.translation.x,t.translation.z));
     });
-    for(uint32_t i=0;i<c.economy.deposit_count;++i){
-        const auto &d=c.economy.deposits[i];
-        const auto e=logistics_deposit_entity(c.logistics,i);
-        const auto visibility=fog_point(c.fog,c.world,c.config->local_player,d.x,d.z);
+    for(uint32_t i=0;i<c.match->economy.deposit_count;++i){
+        const auto &d=c.match->economy.deposits[i];
+        const auto e=logistics_deposit_entity(c.match->logistics,i);
+        const auto visibility=fog_point(c.match->fog,c.match->world,c.config->local_player,d.x,d.z);
         if(visibility==FOG_VISIBLE){
             uint64_t left{};
-            if(!inventory_deposit_remaining(logistics_inventory(c.logistics),e,&left)){ok=false;continue;}
+            if(!inventory_deposit_remaining(logistics_inventory(c.match->logistics),e,&left)){ok=false;continue;}
             c.deposit_seen[i]=left>0;
         }
         // In explored fog draw the last observed static silhouette. Do not
         // consult hidden current stock (which could reveal foreign work).
         show(e,visibility!=FOG_UNKNOWN&&c.deposit_seen[i]);
     }
-    const auto revision=fog_revision(c.fog,c.config->local_player);
+    const auto revision=fog_revision(c.match->fog,c.config->local_player);
     if(revision!=c.fog_uploaded){
-        const auto *cells=fog_cells(c.fog,c.config->local_player);
+        const auto *cells=fog_cells(c.match->fog,c.config->local_player);
         const uint8_t memory=uint8_t(lroundf(c.config->fog_memory_darkness*UINT8_MAX));
-        for(uint32_t i=0;i<map_cell_count(c.world.map);++i)
+        for(uint32_t i=0;i<map_cell_count(c.match->world.map);++i)
             c.fog_pixels[i]=cells[i]==FOG_UNKNOWN?UINT8_MAX:cells[i]==FOG_EXPLORED?memory:0;
         // Initial upload happens once, thereafter only on a changed grid.
         if(c.fog_texture.id){
-            ok=gfx::texture_update(c.fog_texture,c.fog_pixels,map_cell_count(c.world.map),&c.error)&&ok;
+            ok=gfx::texture_update(c.fog_texture,c.fog_pixels,map_cell_count(c.match->world.map),&c.error)&&ok;
             if(ok)c.fog_uploaded=revision;
         }
     }
@@ -186,10 +176,10 @@ ecs::EcsEntity pick_building(Client &c,float x,float y,double *hit_depth){
     r3::Ray3D ray{};if(!c.view_valid||!r3::camera3d_ray(&ray,c.view,x,y,float(c.w),float(c.h)))return {};
     ecs::EcsEntity hit{};double depth=INFINITY;
     visit_buildings(c,[&](ecs::EcsEntity e,const BuildingView &b,const scene::Transform &){
-        if((b.owner != c.players[c.config->local_player].entity)||b.definition>=c.assets.building_count)return;
+        if((b.owner != c.match->players[c.config->local_player].entity)||b.definition>=c.assets.building_count)return;
         const auto h=b.finished?c.assets.buildings[b.definition]:c.assets.site_meshes[b.definition];
         const auto *mesh=static_cast<const r3::Mesh3D *>(assets::asset_get(c.assets.server,h,c.assets.mesh_type));
-        const auto *global=static_cast<const scene::GlobalTransform *>(ecs::ecs_get_const(c.world.ecs,e,c.world.scene.global));
+        const auto *global=static_cast<const scene::GlobalTransform *>(ecs::ecs_get_const(c.match->world.ecs,e,c.match->world.scene.global));
         r3::Bounds3D bounds{};double d{};
         if(mesh&&mesh->has_bounds&&global&&r3::bounds_transform(&bounds,mesh->bounds,global->matrix.values)&&
            r3::ray_bounds_intersect(ray,bounds,0,INFINITY,&d)&&d<depth){depth=d;hit=e;}
@@ -199,8 +189,8 @@ ecs::EcsEntity pick_building(Client &c,float x,float y,double *hit_depth){
 }
 bool deposit_available(Client &c,uint32_t i){
     uint64_t remaining{};
-    return i<c.economy.deposit_count&&surveyed(c,c.economy.deposits[i].x,c.economy.deposits[i].z)&&
-        inventory_deposit_remaining(logistics_inventory(c.logistics),logistics_deposit_entity(c.logistics,i),&remaining)&&remaining>0;
+    return i<c.match->economy.deposit_count&&surveyed(c,c.match->economy.deposits[i].x,c.match->economy.deposits[i].z)&&
+        inventory_deposit_remaining(logistics_inventory(c.match->logistics),logistics_deposit_entity(c.match->logistics,i),&remaining)&&remaining>0;
 }
 uint32_t pick_deposit(Client &c,float x,float y,double *hit_depth){
     if(hit_depth)*hit_depth=INFINITY;
@@ -208,7 +198,7 @@ uint32_t pick_deposit(Client &c,float x,float y,double *hit_depth){
     if(!c.view_valid||!r3::camera3d_ray(&ray,c.view,x,y,float(c.w),float(c.h)))return UINT32_MAX;
     uint32_t hit=UINT32_MAX;double depth=INFINITY;
     if(!c.deposit_bounds_ready)return hit;
-    for(uint32_t i=0;i<c.economy.deposit_count;++i){
+    for(uint32_t i=0;i<c.match->economy.deposit_count;++i){
         double d{};
         if(c.deposit_bounds_valid[i]&&r3::ray_bounds_intersect(ray,c.deposit_bounds[i],0,INFINITY,&d)&&d<depth&&deposit_available(c,i)){depth=d;hit=i;}
     }

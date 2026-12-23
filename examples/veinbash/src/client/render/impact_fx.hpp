@@ -5,6 +5,7 @@
 #include "veingine/renderer3d/particle.hpp"
 
 namespace veingine::examples::veinbash {
+struct MatchRuntime;
 struct ClientImpactFx;
 using ImpactVisible=bool (*)(void *,float,float);
 struct ImpactFxStats {uint64_t events{},emitted{},dropped{};uint32_t live{},submitted{};};
@@ -14,7 +15,7 @@ bool client_impact_fx_load(ClientImpactFx **,assets::AssetServer *,assets::Asset
                            const char *config,graphics::RenderError *);
 bool client_impact_fx_attach(ClientImpactFx *,const World *,const Logistics *);
 // Consume only current committed extraction records, once per logistics tick.
-bool client_impact_fx_tick(ClientImpactFx *,uint64_t dt_ns,ImpactVisible=nullptr,void *context=nullptr);
+bool client_impact_fx_tick(ClientImpactFx *,uint64_t dt_ns,ImpactVisible=nullptr,void *context=nullptr,const MatchRuntime *match=nullptr);
 // Draw culls both source and current particle location through current fog.
 bool client_impact_fx_draw(ClientImpactFx *,const renderer3d::Matrix4 &,const renderer3d::View3D &,
                            const float lighting[3],graphics::RenderError *,

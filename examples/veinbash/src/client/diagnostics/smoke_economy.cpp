@@ -14,19 +14,19 @@
 
 namespace veingine::examples::veinbash::client {
 bool smoke_production(Client &c,uint64_t step_ns,bool haul_outputs){
-    const auto owner=c.players[c.config->local_player].entity,headquarters=local_headquarters(c);
-    auto *stock=logistics_inventory(c.logistics);
+    const auto owner=c.match->players[c.config->local_player].entity,headquarters=local_headquarters(c);
+    auto *stock=logistics_inventory(c.match->logistics);
     auto tick=[&](){return smoke_tick(c,step_ns);};
     if(c.selection.count&&
-       (logistics_cancel(c.logistics,owner,c.selection.entries[0])!=LOGISTICS_OK||
+       (logistics_cancel(c.match->logistics,owner,c.selection.entries[0])!=LOGISTICS_OK||
         (haul_outputs&&!smoke_clear_access(c,owner,c.selection.entries[0],headquarters,step_ns))))return false;
     uint32_t completed_recipes=0;
-    for(uint32_t recipe_id=0;recipe_id<c.economy.recipe_count;++recipe_id){
-        if(!c.economy.buildings[c.economy.recipes[recipe_id].building].construction_ns)continue;
-        const auto &recipe=c.economy.recipes[recipe_id];const auto &definition=c.economy.buildings[recipe.building];
+    for(uint32_t recipe_id=0;recipe_id<c.match->economy.recipe_count;++recipe_id){
+        if(!c.match->economy.buildings[c.match->economy.recipes[recipe_id].building].construction_ns)continue;
+        const auto &recipe=c.match->economy.recipes[recipe_id];const auto &definition=c.match->economy.buildings[recipe.building];
         const auto *hq_transform=local(c,headquarters);if(!hq_transform)return false;
         const auto hq=hq_transform->translation;
-        ecs::EcsEntity site{};const float cell=map_cell_size(c.world.map);
+        ecs::EcsEntity site{};const float cell=map_cell_size(c.match->world.map);
         const auto &shape=*c.content->buildings[recipe.building];
         const float span=fmaxf(prefab_width(shape),prefab_depth(shape));
         const unsigned min_ring=unsigned(ceilf(span*.5f/cell)),max_ring=unsigned(ceilf(span*4/cell));
@@ -35,8 +35,8 @@ bool smoke_production(Client &c,uint64_t step_ns,bool haul_outputs){
                 for(int dx=-int(ring);dx<=int(ring)&&!site.generation;++dx){
                     if(abs(dx)!=int(ring)&&abs(dz)!=int(ring))continue;
                     uint32_t id{};float x{},z{};
-                    if(!map_world_to_cell(c.world.map,hq.x+float(dx)*cell,hq.z+float(dz)*cell,&id)||
-                       !map_cell_center(c.world.map,id,&x,&z)||
+                    if(!map_world_to_cell(c.match->world.map,hq.x+float(dx)*cell,hq.z+float(dz)*cell,&id)||
+                       !map_cell_center(c.match->world.map,id,&x,&z)||
                        placement_preview(c,recipe.building,x,z,false)!=PLACEMENT_OK)continue;
                     const float aim_x=x+cell*.18f,aim_z=z+cell*.13f;
                     const bool want_grid=completed_recipes==0;
@@ -70,21 +70,21 @@ bool smoke_production(Client &c,uint64_t step_ns,bool haul_outputs){
             visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &t){
                 if((a.owner != owner))return;
                 InventoryTotals totals{};if(!inventory_totals(stock,e,&totals))return;
-                for(uint32_t i=0;i<c.economy.deposit_count;++i){
-                    const auto &d=c.economy.deposits[i];
+                for(uint32_t i=0;i<c.match->economy.deposit_count;++i){
+                    const auto &d=c.match->economy.deposits[i];
                     uint64_t left{};
                     if(d.resource!=amount.resource||d.required_tool!=totals.equipped||
-                       !inventory_deposit_remaining(stock,logistics_deposit_entity(c.logistics,i),&left)||left<amount.quantity-have)continue;
+                       !inventory_deposit_remaining(stock,logistics_deposit_entity(c.match->logistics,i),&left)||left<amount.quantity-have)continue;
                     const float distance=hypotf(t.translation.x-d.x,t.translation.z-d.z)+hypotf(where.x-d.x,where.z-d.z);
                     if(distance<best){best=distance;worker=e;deposit=i;}
                 }
             });
-            if(!worker.generation||logistics_assign(c.logistics,owner,worker,logistics_deposit_entity(c.logistics,deposit),site)!=LOGISTICS_OK)return false;
+            if(!worker.generation||logistics_assign(c.match->logistics,owner,worker,logistics_deposit_entity(c.match->logistics,deposit),site)!=LOGISTICS_OK)return false;
             unsigned retries=0;
             for(uint64_t i=0;i<360000000000ULL/step_ns;++i){
                 if(!tick()||!inventory_quantity(stock,site,amount.resource,&have))return false;
-                if(have>=amount.quantity){logistics_cancel(c.logistics,owner,worker);return true;}
-                LogisticsTask t{};if(!logistics_task(c.logistics,worker,&t)||t.phase==LOGISTICS_PAUSED){
+                if(have>=amount.quantity){logistics_cancel(c.match->logistics,owner,worker);return true;}
+                LogisticsTask t{};if(!logistics_task(c.match->logistics,worker,&t)||t.phase==LOGISTICS_PAUSED){
                     if(t.status==LOGISTICS_BLOCKED&&retries++<3&&smoke_clear_traffic(c,owner,worker,step_ns))continue;
                     const auto *p=local(c,worker);
                     fprintf(stderr,"Production supply paused: %u resource %u, worker %.2f %.2f\n",unsigned(t.status),amount.resource,
@@ -93,10 +93,10 @@ bool smoke_production(Client &c,uint64_t step_ns,bool haul_outputs){
             }
             return false;
         };
-        if(logistics_recipe_start(c.logistics,owner,site,recipe_id)==LOGISTICS_OK)return false;
+        if(logistics_recipe_start(c.match->logistics,owner,site,recipe_id)==LOGISTICS_OK)return false;
         for(uint32_t i=0;i<definition.construction_input_count;++i)
             if(!supply(definition.construction_inputs[i])||(i+1<definition.construction_input_count&&!clear_access(site)))return false;
-        if(!worker.generation||construction_assign(c.construction,owner,worker,site)!=CONSTRUCTION_OK)return false;
+        if(!worker.generation||construction_assign(c.match->construction,owner,worker,site)!=CONSTRUCTION_OK)return false;
         bool complete=false;
         for(uint64_t i=0;i<(definition.construction_ns+120000000000ULL)/step_ns;++i){
             if(!tick())return false;
@@ -106,7 +106,7 @@ bool smoke_production(Client &c,uint64_t step_ns,bool haul_outputs){
         for(uint32_t i=0;i<recipe.input_count;++i)if(!supply(recipe.inputs[i])||!clear_access(site))return false;
         uint64_t before{},quantity{};
         if(!inventory_quantity(stock,site,recipe.outputs[0].resource,&before)||
-           logistics_recipe_start(c.logistics,owner,site,recipe_id)!=LOGISTICS_OK)return false;
+           logistics_recipe_start(c.match->logistics,owner,site,recipe_id)!=LOGISTICS_OK)return false;
         for(uint64_t i=0;i<recipe.duration_ns/step_ns+2;++i)if(!tick())return false;
         if(!inventory_quantity(stock,site,recipe.outputs[0].resource,&quantity)||quantity!=before+recipe.outputs[0].quantity)return false;
         choose_building(c,site);if(!smoke_facility_commands(c))return false;
@@ -118,13 +118,13 @@ bool smoke_production(Client &c,uint64_t step_ns,bool haul_outputs){
             uint64_t hq_before{},hq_after{};
             const auto output=recipe.outputs[0];
             if(!inventory_quantity(stock,headquarters,output.resource,&hq_before))return false;
-            const auto assigned=logistics_haul(c.logistics,owner,worker,site,headquarters,output);
+            const auto assigned=logistics_haul(c.match->logistics,owner,worker,site,headquarters,output);
             if(assigned!=LOGISTICS_OK){fprintf(stderr,"Output haul assignment rejected: %u resource %u\n",unsigned(assigned),output.resource);return false;}
             bool delivered=false;unsigned retries=0;
             for(uint64_t j=0;j<360000000000ULL/step_ns;++j){
                 if(!tick()||!inventory_quantity(stock,headquarters,output.resource,&hq_after))return false;
                 LogisticsTask haul{};
-                if(!logistics_task(c.logistics,worker,&haul)||haul.phase==LOGISTICS_PAUSED){
+                if(!logistics_task(c.match->logistics,worker,&haul)||haul.phase==LOGISTICS_PAUSED){
                     if(haul.status==LOGISTICS_BLOCKED&&retries++<3&&smoke_clear_traffic(c,owner,worker,step_ns))continue;
                     const auto *p=local(c,worker);
                     fprintf(stderr,"Output haul paused: status %u resource %u loaded %llu delivered %llu at %.2f %.2f\n",
@@ -135,7 +135,7 @@ bool smoke_production(Client &c,uint64_t step_ns,bool haul_outputs){
                 if(haul.phase==LOGISTICS_COMPLETE){delivered=hq_after==hq_before+output.quantity;break;}
             }
             if(!delivered){fprintf(stderr,"Output haul incomplete: %u resource, HQ delta %llu\n",output.resource,(unsigned long long)(hq_after-hq_before));return false;}
-            if(logistics_cancel(c.logistics,owner,worker)!=LOGISTICS_OK||!clear_access(headquarters))return false;
+            if(logistics_cancel(c.match->logistics,owner,worker)!=LOGISTICS_OK||!clear_access(headquarters))return false;
             printf("Veinbash GPU production delivery: %llu %s delivered to HQ PASS\n",
                 (unsigned long long)output.quantity,prefab_name(*c.content->resources[output.resource]));
         }
@@ -146,7 +146,7 @@ bool smoke_production(Client &c,uint64_t step_ns,bool haul_outputs){
 bool smoke_training(Client &c,uint64_t step_ns){
     const auto hq=local_headquarters(c);
     BuildingView b_data{};const auto *b=owned_building(c,hq,&b_data);
-    auto *stock=logistics_inventory(c.logistics);
+    auto *stock=logistics_inventory(c.match->logistics);
     if(!b||!b->finished)return false;
     const uint32_t building=b->definition;
     auto affordable=[&](const ResourceAmount *items,uint32_t count){
@@ -156,46 +156,46 @@ bool smoke_training(Client &c,uint64_t step_ns){
     };
     auto tick=[&](){return smoke_tick(c,step_ns);};
     uint32_t choice=UINT32_MAX;
-    for(uint32_t i=0;i<c.economy.recruitment_count;++i){
-        const auto &r=c.economy.recruitments[i];
+    for(uint32_t i=0;i<c.match->economy.recruitment_count;++i){
+        const auto &r=c.match->economy.recruitments[i];
         if(r.building==building&&affordable(r.inputs,r.input_count)&&r.actor<c.assets.actor_count&&
            c.assets.skins[r.actor].equipment_count){choice=i;break;}
     }
     if(choice==UINT32_MAX)return false;
-    const auto &def=c.economy.recruitments[choice];
+    const auto &def=c.match->economy.recruitments[choice];
     // Choose a craftable tool whose visual is authored for this body. Prefer a
     // different tool than the starting role to exercise real cross-role equipment.
     const auto &skin=c.assets.skins[def.actor];
     uint32_t recipe=UINT32_MAX,tool=UINT32_MAX;
-    for(uint32_t i=0;i<c.economy.recipe_count;++i){
-        const auto &r=c.economy.recipes[i];
+    for(uint32_t i=0;i<c.match->economy.recipe_count;++i){
+        const auto &r=c.match->economy.recipes[i];
         if(r.building!=building||!r.output_count||!affordable(r.inputs,r.input_count))continue;
         for(uint32_t j=0;j<skin.equipment_count;++j)if(skin.equipment[j].resource==r.outputs[0].resource){
-            if(recipe==UINT32_MAX||r.outputs[0].resource!=c.economy.actors[def.actor].equipped_tool){
+            if(recipe==UINT32_MAX||r.outputs[0].resource!=c.match->economy.actors[def.actor].equipped_tool){
                 recipe=i;tool=r.outputs[0].resource;
             }
         }
     }
     if(recipe==UINT32_MAX)return false;
-    const auto &craft=c.economy.recipes[recipe];uint64_t tool_before{},tool_after{};
+    const auto &craft=c.match->economy.recipes[recipe];uint64_t tool_before{},tool_after{};
     choose_building(c,hq);
     if(!smoke_facility_commands(c)||!smoke_choose_entry(c,HUD_RECIPE,recipe))return false;
     if(c.recipe_choice!=recipe||!inventory_quantity(stock,hq,tool,&tool_before)||!smoke_click_action(c,HUD_START_RECIPE))return false;
     for(uint64_t i=0;i<craft.duration_ns/step_ns+2;++i)if(!tick())return false;
     if(!inventory_quantity(stock,hq,tool,&tool_after)||tool_after!=tool_before+craft.outputs[0].quantity)return false;
-    const uint32_t population=actors_stats(c.actors).actors;
+    const uint32_t population=actors_stats(c.match->actors).actors;
     choose_building(c,hq);
     if(!smoke_choose_entry(c,HUD_TRAIN,choice))return false;
     if(c.recruitment_choice!=choice||!smoke_click_action(c,HUD_START_TRAIN))return false;
     for(uint64_t i=0;i<def.duration_ns/step_ns+2;++i)if(!tick())return false;
     RecruitmentTask task{};
-    if(!recruitment_task(c.recruitment,hq,&task)||task.phase!=RECRUITMENT_COMPLETE||
-       actors_stats(c.actors).actors!=population+1||!task.spawned.generation){
+    if(!recruitment_task(c.match->recruitment,hq,&task)||task.phase!=RECRUITMENT_COMPLETE||
+       actors_stats(c.match->actors).actors!=population+1||!task.spawned.generation){
         fprintf(stderr,"Recruitment smoke failed phase=%u status=%u\n",unsigned(task.phase),unsigned(task.status));return false;
     }
     InventoryTotals totals{};bool shown{};
     if(!inventory_totals(stock,task.spawned,&totals)||totals.units||totals.equipped!=inventory_no_tool||
-       !actor_visual_equipment_matches(c.world,c.render_ids,c.actor_visual_ids,c.assets,stock,task.spawned,&shown)||shown)return false;
+       !actor_visual_equipment_matches(c.match->world,c.render_ids,c.actor_visual_ids,c.assets,stock,task.spawned,&shown)||shown)return false;
     // Select the real crafted stock item by clicking its visible slot.
     choose_building(c,hq);uint32_t slot=0;bool picked=false;
     for(uint32_t r=0;r<c.content->resource_count;++r){
@@ -207,7 +207,7 @@ bool smoke_training(Client &c,uint64_t step_ns){
     select_one(c,task.spawned,false);
     if(bool(command_capabilities(c).mask&hud_action_bit(HUD_GATHER))!=c.gather_no_tool)return false;
     if(!smoke_click_action(c,HUD_EQUIP)||!tick()||
-       !actor_visual_equipment_matches(c.world,c.render_ids,c.actor_visual_ids,c.assets,stock,task.spawned,&shown)||!shown||
+       !actor_visual_equipment_matches(c.match->world,c.render_ids,c.actor_visual_ids,c.assets,stock,task.spawned,&shown)||!shown||
        !inventory_quantity(stock,hq,tool,&tool_after)||tool_after!=tool_before+craft.outputs[0].quantity-1)return false;
     const auto equipped_commands=command_capabilities(c);
     if(bool(equipped_commands.mask&hud_action_bit(HUD_GATHER))!=(c.gather_no_tool||c.gather_tools[tool]))return false;

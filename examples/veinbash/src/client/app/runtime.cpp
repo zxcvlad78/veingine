@@ -19,43 +19,31 @@
 namespace veingine::examples::veinbash::client {
 bool fixed(void *opaque, const loop::LoopTick *step) {
     auto &c = *static_cast<Client *>(opaque);
-    if(!environment_tick(c.environment,step->step_ns)||!apply_environment(c)){
-        status(c,"World time or weather update failed.");c.failed=true;return false;
+    if(step->step_ns!=c.match->step_ns||!match_tick(c.match)){
+        status(c,"Authoritative tick failed.");c.failed=true;return false;
     }
-    if (!actors_tick(c.actors,float(step->step_ns*1e-9),c.jobs.state?&c.jobs:nullptr)){
-        status(c,"Actor movement update failed.");c.failed=true;return false;
+    if(!apply_environment(c)||!refresh_sites(c)||!refresh_recruits(c)){
+        status(c,"Match presentation failed.");c.failed=true;return false;
     }
-    if(!logistics_tick(c.logistics,step->step_ns)){
-        status(c,"Logistics update failed.");c.failed=true;return false;
-    }
-    if(!construction_tick(c.construction,step->step_ns)||!refresh_sites(c)){
-        status(c,"Construction update failed.");c.failed=true;return false;
-    }
-    if(!recruitment_tick(c.recruitment,step->step_ns)||!refresh_recruits(c)){
-        status(c,"Training update failed.");c.failed=true;return false;
-    }
-    if(!fog_update(c.fog,c.world,current_sight(c))){status(c,"Fog visibility update failed.");c.failed=true;return false;}
     const auto before=c.smoke?client_audio_stats(c.audio):ClientAudioStats{};
     const auto audible=[](void *ctx,float x,float z){return surveyed(*static_cast<Client *>(ctx),x,z);};
-    if(!client_impact_fx_tick(c.impact_fx,step->step_ns,audible,&c)){
+    if(!client_impact_fx_tick(c.impact_fx,step->step_ns,audible,&c,c.match)){
         status(c,"Work particle update failed.");c.failed=true;return false;
     }
-    if(!client_audio_tick(c.audio,step->step_ns,audible,&c,false)){
+    if(!client_audio_tick(c.audio,step->step_ns,audible,&c,false,c.match)){
         status(c,"Audio events update failed.");c.failed=true;return false;
     }
-    if(!combat_tick(c.combat,step->step_ns,combat_visible,&c)){status(c,"Combat update failed.");c.failed=true;return false;}
     // Present the committed action before a subsequent queued command can replace its task.
-    if(!actor_visual_update(c.world,c.render_ids,c.actor_visual_ids,c.assets,logistics_inventory(c.logistics),double(step->step_ns)*1e-9,c.logistics,&c.economy,c.construction,c.pending_sites,c.pending_count,c.combat)){
+    if(!actor_visual_update(c.match->world,c.render_ids,c.actor_visual_ids,c.assets,logistics_inventory(c.match->logistics),double(step->step_ns)*1e-9,c.match->logistics,&c.match->economy,c.match->construction,c.pending_sites,c.pending_count,c.match->combat,c.match)){
         status(c,"Actor animation/equipment update failed.");c.failed=true;return false;
     }
     if(!client_audio_footfalls(c.audio,[](void *ctx,ecs::EcsEntity e,uint32_t *count){
         auto &client=*static_cast<Client *>(ctx);
-        return actor_visual_footfalls(client.world,client.actor_visual_ids,e,count);
+        return actor_visual_footfalls(client.match->world,client.actor_visual_ids,e,count);
     },&c,audible,&c)){
         status(c,"Footfall audio update failed.");c.failed=true;return false;
     }
     if(c.smoke&&!smoke_audio_contact_timing(c,before)){status(c,"Audio/rig contact timing mismatch.");c.failed=true;return false;}
-    if(!orders_tick(c.orders,step->step_ns,combat_visible,&c)){status(c,"Order queue update failed.");c.failed=true;return false;}
     selection_prune(c.selection,selectable,&c);
     c.visual_seconds+=double(step->step_ns)*1e-9;
     if(c.target_valid){c.target_age+=float(double(step->step_ns)*1e-9);if(c.target_age>=c.config->order_marker_seconds)c.target_valid=false;}

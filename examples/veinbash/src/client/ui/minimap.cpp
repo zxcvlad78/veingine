@@ -9,24 +9,24 @@
 
 namespace veingine::examples::veinbash::client {
 ui::UiColor owner_color(const Client &c, ecs::EcsEntity owner) {
-    if (owner.index < c.world.max_entities && c.owner_index[owner.index]) {
-        const uint32_t i = c.owner_index[owner.index] - 1;
-        if (i < c.config->player_count && (owner == c.players[i].entity))
+    if (owner.index < c.match->world.max_entities && c.match->owner_index[owner.index]) {
+        const uint32_t i = c.match->owner_index[owner.index] - 1;
+        if (i < c.config->player_count && (owner == c.match->players[i].entity))
             return color(c.config->players[i].tint);
     }
     return color(c.config->colors.ui_muted);
 }
 bool update_minimap_marks(Client &c){
     const auto &terrain=c.content->terrain;
-    const size_t bytes=size_t(map_cell_count(c.world.map))*4;
+    const size_t bytes=size_t(map_cell_count(c.match->world.map))*4;
     memset(c.map_marks,0,bytes);
-    const auto owner=c.players[c.config->local_player].entity;
-    const auto *fog=fog_cells(c.fog,c.config->local_player);
+    const auto owner=c.match->players[c.config->local_player].entity;
+    const auto *fog=fog_cells(c.match->fog,c.config->local_player);
     const auto memory=c.config->fog_memory_darkness;
     const auto &palette=c.config->colors;
     bool ok=true;
     auto center=[&](float x,float z,TerrainCellRect *rect){
-        uint32_t cell{};if(!map_world_to_cell(c.world.map,x,z,&cell))return false;
+        uint32_t cell{};if(!map_world_to_cell(c.match->world.map,x,z,&cell))return false;
         const uint32_t col=cell%terrain.columns,row=cell/terrain.columns;
         *rect={col,row,col+1,row+1};return true;
     };
@@ -36,9 +36,9 @@ bool update_minimap_marks(Client &c){
     // Observed resources: fog_present updates deposit_seen from actual stock
     // only while visible. Do not query hidden current amounts here; depleted
     // deposits disappear at the same time as their observed world silhouette.
-    for(uint32_t i=0;i<c.economy.deposit_count;++i){
+    for(uint32_t i=0;i<c.match->economy.deposit_count;++i){
         if(!c.deposit_seen[i])continue;
-        const auto &d=c.economy.deposits[i];TerrainCellRect point{};
+        const auto &d=c.match->economy.deposits[i];TerrainCellRect point{};
         if(!center(d.x,d.z,&point)||!fog||fog[point.z0*terrain.columns+point.x0]==FOG_UNKNOWN)continue;
         if(d.object_index<c.content->object_count){
             const auto &o=c.content->objects[d.object_index];TerrainCellRect occupied{};
@@ -52,7 +52,7 @@ bool update_minimap_marks(Client &c){
         stamp(point,palette.ui_accent,100,fog);
     }
     auto marker=[&](ecs::EcsEntity e,ecs::EcsEntity side,const scene::Transform &t,bool building,float width,float depth){
-        if(!scene::scene_visible(c.world.ecs,e,c.world.scene))return;
+        if(!scene::scene_visible(c.match->world.ecs,e,c.match->world.scene))return;
         TerrainCellRect rect{};
         if(building){if(!terrain_footprint_cells(terrain,t.translation.x,t.translation.z,width,depth,&rect))return;}
         else if(!center(t.translation.x,t.translation.z,&rect))return;
@@ -64,10 +64,10 @@ bool update_minimap_marks(Client &c){
         stamp(rect,rgb,priority,friendly?nullptr:fog);
     };
     visit_buildings(c,[&](ecs::EcsEntity e,const BuildingView &b,const scene::Transform &t){
-        if(world_health(c.world,e)<=0||b.definition>=c.content->building_count)return;
+        if(world_health(c.match->world,e)<=0||b.definition>=c.content->building_count)return;
         const auto &def=*c.content->buildings[b.definition];marker(e,b.owner,t,true,prefab_width(def),prefab_depth(def));
     });
-    visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &t){if(world_health(c.world,e)>0)marker(e,a.owner,t,false,0,0);});
+    visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &t){if(world_health(c.match->world,e)>0)marker(e,a.owner,t,false,0,0);});
     if(!ok)return false;
     if(!memcmp(c.map_marks,c.map_marks_previous,bytes))return true;
     if(!gfx::texture_update(c.minimap_marks,c.map_marks,bytes,&c.error))return false;

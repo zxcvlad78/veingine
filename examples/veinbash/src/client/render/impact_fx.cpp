@@ -1,3 +1,4 @@
+#include "simulation/match/match.hpp"
 #include "client/render/impact_fx.hpp"
 #include "client/assets/startup.hpp"
 #include "content/content.hpp"
@@ -155,7 +156,7 @@ bool client_impact_fx_attach(ClientImpactFx *fx,const World *world,const Logisti
     }
     fx->world=world;fx->logistics=logistics;return true;
 }
-bool client_impact_fx_tick(ClientImpactFx *fx,uint64_t dt,ImpactVisible visible,void *context){
+bool client_impact_fx_tick(ClientImpactFx *fx,uint64_t dt,ImpactVisible visible,void *context,const MatchRuntime *match){
     if(!fx||!fx->world||!fx->logistics||!dt)return false;
     const uint64_t tick=logistics_tick_id(fx->logistics);
     if(!tick||tick==fx->last_tick)return true;
@@ -177,7 +178,7 @@ bool client_impact_fx_tick(ClientImpactFx *fx,uint64_t dt,ImpactVisible visible,
         for(uint32_t i=0;i<b.count;++i){
             if(world_health(w,b.entities[i])<=0)continue;
             LogisticsTask task{};
-            if(!logistics_task(fx->logistics,b.entities[i],&task)||task.commit.kind!=LOGISTICS_COMMIT_EXTRACT||
+            if(!match_observed_logistics(match,fx->logistics,b.entities[i],&task)||task.commit.kind!=LOGISTICS_COMMIT_EXTRACT||
                task.commit.tick!=tick||!task.commit.amount||task.resource>=w.content->resource_count)continue;
             const auto *effect=fx->mapping[task.resource];if(!effect)continue;
             const auto pos=positions[i].translation;

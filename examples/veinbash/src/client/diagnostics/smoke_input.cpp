@@ -21,8 +21,8 @@ bool smoke_facility_commands(Client &c){
     BuildingView b_data{};const auto *b=owned_building(c,c.selected_building,&b_data);
     if(!b)return false;
     bool recipes=false,training=false;
-    for(uint32_t i=0;i<c.economy.recipe_count;++i)recipes|=c.economy.recipes[i].building==b->definition;
-    for(uint32_t i=0;i<c.economy.recruitment_count;++i)training|=c.economy.recruitments[i].building==b->definition;
+    for(uint32_t i=0;i<c.match->economy.recipe_count;++i)recipes|=c.match->economy.recipes[i].building==b->definition;
+    for(uint32_t i=0;i<c.match->economy.recruitment_count;++i)training|=c.match->economy.recruitments[i].building==b->definition;
     const auto mask=command_capabilities(c).mask;
     const auto unit_only=hud_action_bit(HUD_MOVE)|hud_action_bit(HUD_STOP)|hud_action_bit(HUD_ATTACK)|
         hud_action_bit(HUD_GATHER)|hud_action_bit(HUD_CONSTRUCT)|hud_action_bit(HUD_HAUL)|hud_action_bit(HUD_EQUIP)|hud_action_bit(HUD_RETRY);
@@ -46,15 +46,15 @@ bool smoke_choose_entry(Client &c,HudAction mode,uint32_t index){
 }
 bool smoke_fog(Client &c){
     const auto player=c.config->local_player;
-    const auto *state=fog_cells(c.fog,player);
+    const auto *state=fog_cells(c.match->fog,player);
     uint32_t unknown=0,visible=0,explored=0,hidden=0;
-    for(uint32_t i=0;i<map_cell_count(c.world.map);++i){
+    for(uint32_t i=0;i<map_cell_count(c.match->world.map);++i){
         unknown+=state[i]==FOG_UNKNOWN;visible+=state[i]==FOG_VISIBLE;explored+=state[i]==FOG_EXPLORED;
     }
-    bool correct=true;const auto owner=c.players[player].entity;
+    bool correct=true;const auto owner=c.match->players[player].entity;
     auto verify=[&](ecs::EcsEntity e,ecs::EcsEntity side,const scene::Transform &t){
         const bool expected=(side == owner)||surveyed(c,t.translation.x,t.translation.z);
-        correct&=scene::scene_visible(c.world.ecs,e,c.world.scene)==expected;
+        correct&=scene::scene_visible(c.match->world.ecs,e,c.match->world.scene)==expected;
         if(!expected)++hidden;
     };
     visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &t){verify(e,a.owner,t);});
@@ -84,7 +84,7 @@ bool smoke_command(Client &c) {
     ecs::EcsEntity second_actor{};
     visit_actors(c, [&](ecs::EcsEntity e, const ActorView &a, const scene::Transform &t) {
         if (!second_actor.generation && (e != c.diagnostics.first_actor) &&
-            (a.owner == c.players[c.config->local_player].entity) &&
+            (a.owner == c.match->players[c.config->local_player].entity) &&
             project(c, actor_center(c, a, t), &second) && second.x >= 0 && second.x < c.w &&
             second.y > c.config->header_height && second.y < c.h - c.config->hud_height)
             second_actor = e;
@@ -125,36 +125,36 @@ bool smoke_command(Client &c) {
     // Actual minimap right click dispatches a real group command without relocating
     // the camera. Pick a surveyed open cell near an existing actor.
     const auto map=minimap(c);const auto center_x=c.cx,center_z=c.cz;
-    uint32_t origin_cell{};if(!map_world_to_cell(c.world.map,initial_pos.x,initial_pos.z,&origin_cell))return false;
+    uint32_t origin_cell{};if(!map_world_to_cell(c.match->world.map,initial_pos.x,initial_pos.z,&origin_cell))return false;
     bool group_order=false;float first_gx{},first_gz{};
-    const uint32_t cols=map_columns(c.world.map),group_rows=map_rows(c.world.map);
+    const uint32_t cols=map_columns(c.match->world.map),group_rows=map_rows(c.match->world.map);
     for(int dz=-3;dz<=3&&!group_order;++dz)for(int dx=-3;dx<=3&&!group_order;++dx){
         if(!dx&&!dz)continue;
         const int64_t xx=int64_t(origin_cell%cols)+dx,zz=int64_t(origin_cell/cols)+dz;
         if(xx<0||zz<0||xx>=cols||zz>=group_rows)continue;
         float gx{},gz{};uint16_t cost{};
         const uint32_t cell=uint32_t(zz)*cols+uint32_t(xx);
-        if(!map_cell_center(c.world.map,cell,&gx,&gz)||!map_cell_cost(c.world.map,cell,&cost)||!cost||!surveyed(c,gx,gz))continue;
+        if(!map_cell_center(c.match->world.map,cell,&gx,&gz)||!map_cell_cost(c.match->world.map,cell,&cost)||!cost||!surveyed(c,gx,gz))continue;
         mouse(SDL_EVENT_MOUSE_BUTTON_DOWN,map.x+(gx/c.content->map_width+.5f)*map.width,
               map.y+(gz/c.content->map_depth+.5f)*map.height,SDL_BUTTON_RIGHT);
-        const auto *m=static_cast<const MoveOrder *>(ecs::ecs_get_const(c.world.ecs,c.diagnostics.first_actor,c.world.movement));
+        const auto *m=static_cast<const MoveOrder *>(ecs::ecs_get_const(c.match->world.ecs,c.diagnostics.first_actor,c.match->world.movement));
         group_order=m&&m->route.generation;
         if(group_order){first_gx=gx;first_gz=gz;}
     }
     if(!group_order||c.cx!=center_x||c.cz!=center_z)return false;
-    const auto prior=*static_cast<const MoveOrder *>(ecs::ecs_get_const(c.world.ecs,c.diagnostics.first_actor,c.world.movement));
+    const auto prior=*static_cast<const MoveOrder *>(ecs::ecs_get_const(c.match->world.ecs,c.diagnostics.first_actor,c.match->world.movement));
     const auto modifiers=SDL_GetModState();SDL_SetModState(SDL_KMOD_SHIFT);
     mouse(SDL_EVENT_MOUSE_BUTTON_DOWN,map.x+(first_gx/c.content->map_width+.5f)*map.width,
           map.y+(first_gz/c.content->map_depth+.5f)*map.height,SDL_BUTTON_RIGHT);
     SDL_SetModState(modifiers);
     for(uint32_t i=0;i<c.selection.count;++i){
-        OrderView q{};if(!orders_view(c.orders,c.selection.entries[i],&q)||!q.active||q.pending!=1)return false;
+        OrderView q{};if(!orders_view(c.match->orders,c.selection.entries[i],&q)||!q.active||q.pending!=1)return false;
     }
-    const auto queued=*static_cast<const MoveOrder *>(ecs::ecs_get_const(c.world.ecs,c.diagnostics.first_actor,c.world.movement));
+    const auto queued=*static_cast<const MoveOrder *>(ecs::ecs_get_const(c.match->world.ecs,c.diagnostics.first_actor,c.match->world.movement));
     if(queued.route.index!=prior.route.index||queued.route.generation!=prior.route.generation)return false;
     key(c.keys[STOP_CONTROL],SDL_KMOD_NONE);
     for(uint32_t i=0;i<c.selection.count;++i){
-        OrderView q{};if(!orders_view(c.orders,c.selection.entries[i],&q)||q.active||q.pending)return false;
+        OrderView q{};if(!orders_view(c.match->orders,c.selection.entries[i],&q)||q.active||q.pending)return false;
     }
     puts("Veinbash input: minimap right-click group order, Shift+RMB append, preserved active route and Stop PASS");
     const auto picked=pick(c,click.x,click.y);
@@ -172,7 +172,7 @@ bool smoke_command(Client &c) {
     puts("Veinbash input: drag selection, Ctrl group assignment, recall, Shift deselection and click PASS");
     // Use actual inventory UI on an authored wardrobe slot if this scenario
     // has one. The item must remain physical stock through both operations.
-    auto *stock=logistics_inventory(c.logistics);
+    auto *stock=logistics_inventory(c.match->logistics);
     const InventoryEquipmentSlot *slots{};uint32_t slot_count{};
     if(!inventory_equipment_layout(stock,c.diagnostics.first_actor,&slots,&slot_count))return false;
     for(uint32_t slot=0;slot<slot_count;++slot){
@@ -207,9 +207,9 @@ bool smoke_command(Client &c) {
     // Find an open cell near this real actor. No content ID or fixed game
     // coordinates are built into the test.
     uint32_t from{};
-    if (!map_world_to_cell(c.world.map, c.diagnostics.start_x, c.diagnostics.start_z, &from))
+    if (!map_world_to_cell(c.match->world.map, c.diagnostics.start_x, c.diagnostics.start_z, &from))
         return false;
-    const uint32_t columns = map_columns(c.world.map), rows = map_rows(c.world.map);
+    const uint32_t columns = map_columns(c.match->world.map), rows = map_rows(c.match->world.map);
     const int dx[]{-3, 3, 0, 0}, dz[]{0, 0, -3, 3};
     const int sx = int(from % columns), sz = int(from / columns);
     for (unsigned i = 0; i < 4; ++i) {
@@ -217,7 +217,7 @@ bool smoke_command(Client &c) {
         if (x < 0 || z < 0 || x >= int(columns) || z >= int(rows))
             continue;
         float gx{}, gz{};
-        if (!map_cell_center(c.world.map, uint32_t(x) + uint32_t(z) * columns, &gx, &gz))
+        if (!map_cell_center(c.match->world.map, uint32_t(x) + uint32_t(z) * columns, &gx, &gz))
             continue;
         if (project_ground(c,gx,gz,&click) && click.y > c.config->header_height &&
             click.y < c.h - c.config->hud_height && smoke_click_action(c,HUD_MOVE)&&view_input(c,click.x,click.y,false)) {
@@ -234,8 +234,8 @@ bool smoke_order_fifo(Client &c,uint64_t step_ns,const char *capture_path){
     if(!a||!t)return false;
     const auto origin=t->translation;
     const auto &def=*c.content->actors[a->definition];
-    const float radius=actor_collision_radius(c.world,unit);
-    const auto *map=c.world.map;uint32_t current{};
+    const float radius=actor_collision_radius(c.match->world,unit);
+    const auto *map=c.match->world.map;uint32_t current{};
     const float cell_size=map_cell_size(map);
     if(!map_world_to_cell(map,origin.x,origin.z,&current))return false;
     auto *flow=flow_create(map_cell_count(map),size_t(c.config->flow_budget_mib)*1024*1024);
@@ -253,7 +253,7 @@ bool smoke_order_fifo(Client &c,uint64_t step_ns,const char *capture_path){
         if(route!=FlowStatus::step)continue;
         bool occupied=false;
         visit_actors(c,[&](ecs::EcsEntity e,const ActorView &,const scene::Transform &tr){
-            if((e != unit)&&hypotf(x-tr.translation.x,z-tr.translation.z)<radius+actor_collision_radius(c.world,e)+cell_size)occupied=true;
+            if((e != unit)&&hypotf(x-tr.translation.x,z-tr.translation.z)<radius+actor_collision_radius(c.match->world,e)+cell_size)occupied=true;
         });
         if(occupied)continue;
         for(unsigned j=0;j<3;++j)if(rank<points[j].rank){
@@ -271,18 +271,18 @@ bool smoke_order_fifo(Client &c,uint64_t step_ns,const char *capture_path){
         event.button.clicks=1;input_event(c,event);SDL_SetModState(old);
     };
     click(points[0],false);
-    auto movement=[&](){return static_cast<const MoveOrder *>(ecs::ecs_get_const(c.world.ecs,unit,c.world.movement));};
+    auto movement=[&](){return static_cast<const MoveOrder *>(ecs::ecs_get_const(c.match->world.ecs,unit,c.match->world.movement));};
     const auto *m=movement();if(!m||!m->route.generation)return false;
     const auto first=*m;
     click(points[1],true);click(points[2],true);
     OrderView q{};
-    if(!orders_view(c.orders,unit,&q)||!q.active||q.pending!=2||!movement()||
+    if(!orders_view(c.match->orders,unit,&q)||!q.active||q.pending!=2||!movement()||
        movement()->route.index!=first.route.index||movement()->route.generation!=first.route.generation)return false;
     if(capture_path&&(!draw(&c,nullptr)||!capture(c,capture_path)))return false;
     uint32_t previous=2,goal=first.destination,completed=0;
     for(uint64_t i=0;i<60000000000ULL/step_ns;++i){
         const auto before=local(c,unit)->translation;
-        if(!smoke_tick(c,step_ns)||!orders_view(c.orders,unit,&q)||!movement())return false;
+        if(!smoke_tick(c,step_ns)||!orders_view(c.match->orders,unit,&q)||!movement())return false;
         const auto after=local(c,unit)->translation;
         if(hypotf(after.x-before.x,after.z-before.z)>float(double(prefab_speed(def))*step_ns*1e-9)+1e-4f)return false;
         if(q.pending<previous||(!q.active&&!q.pending)){
@@ -294,8 +294,8 @@ bool smoke_order_fifo(Client &c,uint64_t step_ns,const char *capture_path){
     }
     if(completed!=3||q.last!=ORDER_COMPLETED||q.pending||q.active)return false;
     click(points[0],false);click(points[1],true);
-    if(!orders_view(c.orders,unit,&q)||!q.active||q.pending!=1||!smoke_click_action(c,HUD_STOP)||
-       !orders_view(c.orders,unit,&q)||q.active||q.pending||movement()->state!=MOVE_IDLE)return false;
+    if(!orders_view(c.match->orders,unit,&q)||!q.active||q.pending!=1||!smoke_click_action(c,HUD_STOP)||
+       !orders_view(c.match->orders,unit,&q)||q.active||q.pending||movement()->state!=MOVE_IDLE)return false;
     puts("Veinbash GPU queue: 3 real RMB / Shift+RMB destinations, unchanged active route, exact physical arrivals, FIFO and Stop PASS");
     return true;
 }

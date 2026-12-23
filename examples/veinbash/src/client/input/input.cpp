@@ -23,7 +23,7 @@ ecs::EcsEntity displayed_stock(Client &c){
 }
 uint32_t stock_offset(Client &c,const HudLayout &layout,ecs::EcsEntity container){
     InventoryTotals totals{};
-    if(!container.generation||!inventory_totals(logistics_inventory(c.logistics),container,&totals))return c.inventory_offset=0;
+    if(!container.generation||!inventory_totals(logistics_inventory(c.match->logistics),container,&totals))return c.inventory_offset=0;
     const uint32_t cap=stock_capacity(layout);
     const uint32_t max=totals.stacks>cap?totals.stacks-cap:0;
     return c.inventory_offset=c.inventory_offset<max?c.inventory_offset:max;
@@ -63,7 +63,7 @@ bool inventory_scroll(Client &c,float x,float y,float delta){
     }
     if(!hud_contains(layout.inventory_frame,x,y))return false;
     const auto e=displayed_stock(c);
-    InventoryTotals totals{};if(!e.generation||!inventory_totals(logistics_inventory(c.logistics),e,&totals))return true;
+    InventoryTotals totals{};if(!e.generation||!inventory_totals(logistics_inventory(c.match->logistics),e,&totals))return true;
     const uint32_t cap=stock_capacity(layout),max=totals.stacks>cap?totals.stacks-cap:0,offset=stock_offset(c,layout,e);
     const int64_t next=int64_t(offset)+(delta<0?int64_t(stock_columns(layout)):-int64_t(stock_columns(layout)));
     c.inventory_offset=uint32_t(fmin(double(max),fmax(0.,double(next))));
@@ -73,7 +73,7 @@ bool stock_click(Client &c,float x,float y,bool right){
     const auto container=displayed_stock(c);
     if(!container.generation||needs_headquarters(c)||c.build_definition!=UINT32_MAX)return false;
     const auto layout=hud_layout(float(c.w),float(c.h),*c.config);
-    auto *stock=logistics_inventory(c.logistics);uint32_t slot=0;const uint32_t offset=stock_offset(c,layout,container);
+    auto *stock=logistics_inventory(c.match->logistics);uint32_t slot=0;const uint32_t offset=stock_offset(c,layout,container);
     for(uint32_t r=0;r<c.content->resource_count;++r){
         uint64_t count{};if(!inventory_quantity(stock,container,r,&count)||!count)continue;
         if(slot++<offset)continue;
@@ -83,10 +83,10 @@ bool stock_click(Client &c,float x,float y,bool right){
         if(right){
             if(!selectable(&c,container))return false;
             OrderView orders{};
-            const auto *motion=static_cast<const MoveOrder *>(ecs::ecs_get_const(c.world.ecs,container,c.world.movement));
-            if((orders_view(c.orders,container,&orders)&&(orders.active||orders.pending))||
+            const auto *motion=static_cast<const MoveOrder *>(ecs::ecs_get_const(c.match->world.ecs,container,c.match->world.movement));
+            if((orders_view(c.match->orders,container,&orders)&&(orders.active||orders.pending))||
                (motion&&(motion->state==MOVE_TRAVELLING||motion->state==MOVE_BLOCKED))){status(c,"Stop orders before changing equipment.");return true;}
-            const auto owner=c.players[c.config->local_player].entity;
+            const auto owner=c.match->players[c.config->local_player].entity;
             const InventoryEquipmentSlot *slots{};uint32_t n{};
             if(inventory_equipment_layout(stock,container,&slots,&n))for(uint32_t j=0;j<n;++j){
                 uint32_t equipped{};
@@ -153,7 +153,7 @@ bool view_input(Client &c, float x, float y, bool right) {
     }
     if (needs_headquarters(c)||c.build_definition!=UINT32_MAX) {
         float gx{},gz{};if(!ground(c,x,y,&gx,&gz))return false;
-        const auto player=c.config->local_player,definition=needs_headquarters(c)?c.players[player].start->building:c.build_definition;
+        const auto player=c.config->local_player,definition=needs_headquarters(c)?c.match->players[player].start->building:c.build_definition;
         const auto choice=snap_placement(c,definition,gx,gz,needs_headquarters(c));
         if(choice.status!=PLACEMENT_OK){status(c,placement_label(choice.status));return false;}
         return needs_headquarters(c)?place(c,player,choice.x,choice.z):place_site(c,definition,choice.x,choice.z);

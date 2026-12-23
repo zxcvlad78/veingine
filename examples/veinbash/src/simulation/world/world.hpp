@@ -77,7 +77,8 @@ enum PlacementStatus {
     PLACEMENT_OCCUPIED,
     PLACEMENT_BLOCKED,
     PLACEMENT_LIMIT,
-    PLACEMENT_UNSEEN
+    PLACEMENT_UNSEEN,
+    PLACEMENT_INTERNAL // rollback of an unpublished entity failed
 };
 
 bool world_create(World *, const Content *, WorldConfig);
@@ -97,6 +98,18 @@ PlacementStatus world_place_headquarters(World *, ecs::EcsEntity player, float x
 // always creates an unfinished site. Construction owns economy/stock checks.
 PlacementStatus world_place_building(World *, ecs::EcsEntity player, uint32_t definition,
                                      float x, float z, ecs::EcsEntity *out);
+// Optional authoritative setup is performed on the unpublished, initialized
+// entity before adding its footprint or consuming the player's HQ slot. The
+// rollback callback must remove any partial setup, including after a failed
+// prepare. Both callbacks execute synchronously on the owner thread; neither
+// may publish commands, alter the map or acquire presentation resources.
+struct WorldPlacementSetup {
+    void *context{};
+    PlacementStatus (*prepare)(void *,ecs::EcsEntity){};
+    bool (*rollback)(void *,ecs::EcsEntity){};
+};
+PlacementStatus world_place_headquarters_with(World *,ecs::EcsEntity,float x,float z,WorldPlacementSetup,ecs::EcsEntity *out);
+PlacementStatus world_place_building_with(World *,ecs::EcsEntity,uint32_t definition,float x,float z,WorldPlacementSetup,ecs::EcsEntity *out);
 // Removal must restore the terrain overlay. Do not despawn buildings directly.
 bool world_remove_building(World *, ecs::EcsEntity);
 } // namespace veingine::examples::veinbash

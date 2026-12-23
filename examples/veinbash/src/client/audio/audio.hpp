@@ -4,6 +4,7 @@
 #include "veingine/assets/server.hpp"
 
 namespace veingine::examples::veinbash {
+struct MatchRuntime;
 struct ClientAudio;
 using AudioAudible = bool (*)(void *,float,float);
 using AudioFootfallProbe = bool (*)(void *,ecs::EcsEntity,uint32_t *);
@@ -23,7 +24,7 @@ struct ClientAudioStats {
 bool client_audio_load(ClientAudio **,assets::AssetServer *,const char *config);
 uint32_t client_audio_entity_capacity(const ClientAudio *);
 bool client_audio_attach(ClientAudio *,World *,Logistics *,ecs::EcsEntity camera,bool device,const EconomyDefinitions *economy=nullptr);
-bool client_audio_tick(ClientAudio *,uint64_t dt_ns,AudioAudible=nullptr,void *context=nullptr,bool motion_steps=true);
+bool client_audio_tick(ClientAudio *,uint64_t dt_ns,AudioAudible=nullptr,void *context=nullptr,bool motion_steps=true,const MatchRuntime *match=nullptr);
 // After actor visual update: play authored walk marker crossings, with
 // measured displacement fallback only for rigid actors lacking a rig.
 bool client_audio_footfalls(ClientAudio *,AudioFootfallProbe,void *probe_context,

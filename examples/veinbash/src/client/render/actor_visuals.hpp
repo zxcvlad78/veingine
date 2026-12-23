@@ -6,6 +6,7 @@
 #include "simulation/combat.hpp"
 #include "veingine/renderer3d/components.hpp"
 namespace veingine::examples::veinbash {
+struct MatchRuntime;
 // Client-only presentation, on the same actor ECS and authoritative inventory.
 // Rig/pose resources are shared immutable AssetServer leases.
 struct ActorVisualComponents {ecs::EcsComponent animation,state,wearable;ecs::EcsComponent lod{UINT32_MAX};};
@@ -29,5 +30,5 @@ bool actor_visual_cargo_matches(World &,const renderer3d::RenderComponents &,con
 bool actor_visual_update(World &,const renderer3d::RenderComponents &,const ActorVisualComponents &,
                          const ClientAssets &,InventoryLedger *,double dt,const Logistics *logistics=nullptr,
                          const EconomyDefinitions *economy=nullptr,const Construction *construction=nullptr,
-                         const ecs::EcsEntity *sites=nullptr,uint32_t site_count=0,const Combat *combat=nullptr);
+                         const ecs::EcsEntity *sites=nullptr,uint32_t site_count=0,const Combat *combat=nullptr,const MatchRuntime *match=nullptr);
 }

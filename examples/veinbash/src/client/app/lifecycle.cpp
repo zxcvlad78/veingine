@@ -37,23 +37,18 @@ bool init(Client &c, const RunOptions &options) {
     c.assets.font = {};
     if (!client_audio_load(&c.audio,c.assets.server,options.audio)||
         !client_impact_fx_load(&c.impact_fx,c.assets.server,c.assets.srgb_type,options.impact_fx,&c.error)||!create_world(c)) return false;
-    if(!client_audio_attach(c.audio,&c.world,c.logistics,c.camera,!c.smoke,&c.economy)||
-       !client_impact_fx_attach(c.impact_fx,&c.world,c.logistics))return false;
-    auto *owners=static_cast<ecs::EcsEntity *>(calloc(c.config->player_count,sizeof(ecs::EcsEntity)));
-    if(!owners)return false;
-    for(uint32_t i=0;i<c.config->player_count;++i)owners[i]=c.players[i].entity;
-    c.fog=fog_create(c.world,owners,c.config->player_count,size_t(c.config->fog_budget_mib)*1024*1024);
-    free(owners);
-    c.fog_pixels=static_cast<uint8_t *>(malloc(map_cell_count(c.world.map)));
-    if(!c.fog||!c.fog_pixels||!fog_update(c.fog,c.world,current_sight(c))||!fog_present(c)||
-       !gfx::texture_create(&c.fog_texture,int(map_columns(c.world.map)),int(map_rows(c.world.map)),
+    if(!client_audio_attach(c.audio,&c.match->world,c.match->logistics,c.camera,!c.smoke,&c.match->economy)||
+       !client_impact_fx_attach(c.impact_fx,&c.match->world,c.match->logistics))return false;
+    c.fog_pixels=static_cast<uint8_t *>(malloc(map_cell_count(c.match->world.map)));
+    if(!c.fog_pixels||!fog_present(c)||
+       !gfx::texture_create(&c.fog_texture,int(map_columns(c.match->world.map)),int(map_rows(c.match->world.map)),
           gfx::TextureFormat::mask8,gfx::TextureFilter::linear,c.fog_pixels,&c.error))return false;
-    c.fog_uploaded=fog_revision(c.fog,c.config->local_player);
-    const size_t marker_bytes=size_t(map_cell_count(c.world.map))*4;
+    c.fog_uploaded=fog_revision(c.match->fog,c.config->local_player);
+    const size_t marker_bytes=size_t(map_cell_count(c.match->world.map))*4;
     c.map_marks=static_cast<uint8_t *>(calloc(marker_bytes,1));
     c.map_marks_previous=static_cast<uint8_t *>(calloc(marker_bytes,1));
     if(!c.map_marks||!c.map_marks_previous||
-        !gfx::texture_create(&c.minimap_marks,int(map_columns(c.world.map)),int(map_rows(c.world.map)),
+        !gfx::texture_create(&c.minimap_marks,int(map_columns(c.match->world.map)),int(map_rows(c.match->world.map)),
           gfx::TextureFormat::rgba8,gfx::TextureFilter::nearest,c.map_marks,&c.error))return false;
 
     status(c, "Configure window, camera controls and HUD");
@@ -83,8 +78,8 @@ bool init(Client &c, const RunOptions &options) {
         for(uint32_t j=0;j<i;++j)if(c.group_keys[i]==c.group_keys[j])return false;
     }
     c.render =
-        r3::render_create(c.world.max_entities, c.assets.server, c.assets.mesh_type, c.assets.texture_type,c.assets.material_type,c.config->actor_limit*actor_visual_capacity(c.assets));
-    c.shadow=r3::shadow_create(c.world.max_entities,int(c.config->shadow_resolution),c.assets.server,c.assets.mesh_type,c.assets.texture_type,&c.error,c.assets.material_type,c.config->actor_limit*actor_visual_capacity(c.assets));
+        r3::render_create(c.match->world.max_entities, c.assets.server, c.assets.mesh_type, c.assets.texture_type,c.assets.material_type,c.config->actor_limit*actor_visual_capacity(c.assets));
+    c.shadow=r3::shadow_create(c.match->world.max_entities,int(c.config->shadow_resolution),c.assets.server,c.assets.mesh_type,c.assets.texture_type,&c.error,c.assets.material_type,c.config->actor_limit*actor_visual_capacity(c.assets));
     if (!gfx::texture_create(&c.font_texture, int(c.font.width), int(c.font.height),
                             gfx::TextureFormat::mask8, gfx::TextureFilter::linear, c.font.pixels, &c.error))
         return false;
@@ -122,21 +117,10 @@ void cleanup(Client &c) {
     r3::shadow_destroy(c.shadow);
     r3::render_destroy(c.render);
     scene::hierarchy_destroy(c.hierarchy);
-    if (c.jobs.state)
-        jobs::job_pool_close(&c.jobs);
     client_audio_detach(c.audio);
-    orders_destroy(c.orders);
-    combat_destroy(c.combat);
-    recruitment_destroy(c.recruitment);
-    construction_destroy(c.construction);
-    logistics_destroy(c.logistics);
-    actors_destroy(c.actors);
-    fog_destroy(c.fog);free(c.fog_pixels);free(c.map_marks);free(c.map_marks_previous);
-    world_destroy(&c.world);
-    economy_definitions_destroy(&c.economy);
+    match_destroy(c.match);c.match=nullptr;
+    free(c.fog_pixels);free(c.map_marks);free(c.map_marks_previous);
     selection_destroy(&c.selection);free(c.pending_sites);free(c.new_actors);free(c.command_members);free(c.gather_tools);
-    free(c.players);
-    free(c.owner_index);
     client_assets_destroy(&c.assets);
     client_audio_destroy(c.audio);
     pl::window_close(&c.window);

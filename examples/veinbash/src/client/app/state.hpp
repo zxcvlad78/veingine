@@ -4,7 +4,7 @@
 #include "client/render/weather_fx.hpp"
 #include "presentation/selection.hpp"
 #include "client/diagnostics/profile.hpp"
-#include "veingine/jobs/pool.hpp"
+#include "simulation/match/match.hpp"
 #include "veingine/platform/window.hpp"
 #include "veingine/renderer3d/shadow.hpp"
 #include "veingine/ui/context.hpp"
@@ -23,10 +23,6 @@ namespace ug=ui_gl;
 // Private application composition state; subsystems remain independent ECS
 // owners. Diagnostics have their own state, not gameplay authority.
 constexpr uint32_t hud_vertex_budget=65536; // bounded UI draw storage
-struct PlayerView {
-    ecs::EcsEntity entity;
-    const StartSite *start;
-};
 struct SmokeState {
     ecs::EcsEntity first_actor{};
     float start_x{},start_z{};
@@ -37,29 +33,19 @@ struct SmokeState {
     uint64_t captured_work_clips{};
 };
 struct Client {
+    MatchRuntime *match{};
     ClientAssets assets{};
     ClientPortrait portrait{};
     ClientAudio *audio{};
     ClientImpactFx *impact_fx{};
     ClientWeatherFx weather_fx{};
-    EnvironmentRuntime environment{};
     const EnvironmentConfig *environment_config{};
     const Content *content{};
     const ClientConfig *config{};
-    World world{};
-    Fog *fog{};
     gfx::Texture fog_texture{},minimap_marks{};
     uint8_t *fog_pixels{},*map_marks{},*map_marks_previous{};
     uint64_t fog_uploaded{};
     r3::Bounds3D *deposit_bounds{};uint8_t *deposit_bounds_valid{},*deposit_seen{};bool deposit_bounds_ready{};
-    Actors *actors{};
-    EconomyDefinitions economy{};
-    Logistics *logistics{};
-    Construction *construction{};
-    Combat *combat{};
-    Orders *orders{};
-    Recruitment *recruitment{};
-    jobs::JobPool jobs{};
     scene::Hierarchy *hierarchy{};
     r3::RenderComponents render_ids{};
     ecs::EcsComponent lod_id{};
@@ -71,8 +57,6 @@ struct Client {
     gfx::RenderTarget hdr{};
     ClientProfile profile{};
     r3::LitProgram lit{};
-    PlayerView *players{};
-    uint32_t *owner_index{};
     ecs::EcsEntity camera{}, light{};
     Selection selection{};
     ecs::EcsEntity *pending_sites{},*new_actors{},*command_members{};

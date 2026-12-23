@@ -1,3 +1,4 @@
+#include "simulation/match/match.hpp"
 #include "client/audio/audio.hpp"
 #include "client/assets/startup.hpp"
 #include "client/audio/definition.hpp"
@@ -390,7 +391,7 @@ bool client_audio_attach(ClientAudio *a,World *world,Logistics *log,ecs::EcsEnti
     for(uint32_t i=0;i<a->zone_count;++i)if(!create_zone(a,a->zones[i]))return false;
     return client_audio_environment(a,0,0,0,0);
 }
-bool client_audio_tick(ClientAudio *a,uint64_t dt,AudioAudible audible,void *context,bool motion_steps){
+bool client_audio_tick(ClientAudio *a,uint64_t dt,AudioAudible audible,void *context,bool motion_steps,const MatchRuntime *match){
     if(!a||!a->world||!a->system||!dt)return false;
     auto *w=a->world;const uint64_t tick=logistics_tick_id(a->logistics);
     const ecs::EcsComponent types[]{w->scene.local,w->motion};ecs::EcsQuery query{};
@@ -424,7 +425,7 @@ bool client_audio_tick(ClientAudio *a,uint64_t dt,AudioAudible audible,void *con
                 state.motion_tick=tick;
             }
             LogisticsTask task{};
-            if(!tick||state.commit_tick==tick||!logistics_task(a->logistics,entity,&task)||
+            if(!tick||state.commit_tick==tick||!match_observed_logistics(match,a->logistics,entity,&task)||
                task.resource>=w->content->resource_count||task.commit.tick!=tick||
                !task.commit.amount||task.commit.kind==LOGISTICS_COMMIT_NONE)continue;
             state.commit_tick=tick;

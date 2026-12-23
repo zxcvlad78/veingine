@@ -13,6 +13,7 @@ add_library(veinbash_sim STATIC
     src/content/economy_content.cpp
     src/content/environment_content.cpp
     src/simulation/environment.cpp
+    src/simulation/match/match.cpp
     src/simulation/combat.cpp
     src/simulation/orders.cpp
     src/simulation/world/world.cpp
@@ -108,6 +109,11 @@ if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
     target_compile_options(veinbash_environment_test PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME veinbash_environment_test COMMAND veinbash_environment_test "${CMAKE_CURRENT_SOURCE_DIR}/assets")
     set_tests_properties(veinbash_environment_test PROPERTIES TIMEOUT 20)
+    add_executable(veinbash_match_runtime_test tests/match_runtime_test.cpp)
+    target_link_libraries(veinbash_match_runtime_test PRIVATE veinbash_sim)
+    target_compile_options(veinbash_match_runtime_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME veinbash_match_runtime_test COMMAND veinbash_match_runtime_test "${CMAKE_CURRENT_SOURCE_DIR}/assets")
+    set_tests_properties(veinbash_match_runtime_test PROPERTIES TIMEOUT 20)
     add_executable(veinbash_scenario_gameplay_test tests/scenario_gameplay_test.cpp)
     target_link_libraries(veinbash_scenario_gameplay_test PRIVATE veinbash_sim veinbash_view)
     target_compile_options(veinbash_scenario_gameplay_test PRIVATE -Wall -Wextra -Wpedantic)

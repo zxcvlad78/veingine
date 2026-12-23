@@ -125,6 +125,10 @@ int parse(lua_State *l) {
         require(l, lua_type(l, -1) == LUA_TBOOLEAN, "player controlled flag");
         player.controlled = lua_toboolean(l, -1);
         lua_pop(l, 1);
+        lua_read::field(l,t,"place_at_start");
+        require(l,lua_type(l,-1)==LUA_TBOOLEAN,"player initial placement policy");
+        player.place_at_start=lua_toboolean(l,-1);
+        lua_pop(l,1);
         if (player.controlled) ++local_count;
         lua_pop(l, 1);
     }

@@ -268,8 +268,8 @@ PlacementStatus check_placement(const World *world,ecs::EcsEntity owner,uint32_t
     return PLACEMENT_OK;
 }
 PlacementStatus place_building(World *world,ecs::EcsEntity owner,uint32_t definition,float x,float z,
-                               bool headquarters,ecs::EcsEntity *out) {
-    if(!out)return PLACEMENT_INVALID;
+                               bool headquarters,WorldPlacementSetup setup,ecs::EcsEntity *out) {
+    if(!out||bool(setup.prepare)!=bool(setup.rollback))return PLACEMENT_INVALID;
     *out={};float elevation{};
     const auto checked=check_placement(world,owner,definition,x,z,headquarters,&definition,&elevation);
     if(checked!=PLACEMENT_OK)return checked;
@@ -288,14 +288,18 @@ PlacementStatus place_building(World *world,ecs::EcsEntity owner,uint32_t defini
         ecs::ecs_despawn(world->ecs, entity);
         return PLACEMENT_INVALID;
     }
-    if (!map_block_footprint(world->map, x, z, prefab_width(def), prefab_depth(def), true)) {
-        ecs::ecs_despawn(world->ecs, entity);
-        return PLACEMENT_LIMIT;
+    auto rollback=[&](PlacementStatus reason){
+        if(setup.rollback&&!setup.rollback(setup.context,entity))return PLACEMENT_INTERNAL;
+        return ecs::ecs_despawn(world->ecs,entity)==ecs::ECS_OK?reason:PLACEMENT_INTERNAL;
+    };
+    if(setup.prepare){
+        const auto result=setup.prepare(setup.context,entity);
+        if(result!=PLACEMENT_OK)return rollback(result);
     }
-    if (headquarters && ecs::ecs_set(world->ecs, owner, world->player, &updated) != ecs::ECS_OK) {
-        map_block_footprint(world->map, x, z, prefab_width(def), prefab_depth(def), false);
-        ecs::ecs_despawn(world->ecs, entity);
-        return PLACEMENT_INVALID;
+    if(!map_block_footprint(world->map,x,z,prefab_width(def),prefab_depth(def),true))return rollback(PLACEMENT_LIMIT);
+    if(headquarters&&ecs::ecs_set(world->ecs,owner,world->player,&updated)!=ecs::ECS_OK){
+        if(!map_block_footprint(world->map,x,z,prefab_width(def),prefab_depth(def),false))return PLACEMENT_INTERNAL;
+        return rollback(PLACEMENT_INVALID);
     }
     *out = entity;
     return PLACEMENT_OK;
@@ -308,10 +312,16 @@ PlacementStatus world_check_building_placement(const World *world,ecs::EcsEntity
     return check_placement(world,owner,definition,x,z,false,nullptr,nullptr);
 }
 PlacementStatus world_place_headquarters(World *world,ecs::EcsEntity owner,float x,float z,ecs::EcsEntity *out) {
-    return place_building(world,owner,0,x,z,true,out);
+    return place_building(world,owner,0,x,z,true,{},out);
 }
 PlacementStatus world_place_building(World *world,ecs::EcsEntity owner,uint32_t definition,float x,float z,ecs::EcsEntity *out) {
-    return place_building(world,owner,definition,x,z,false,out);
+    return place_building(world,owner,definition,x,z,false,{},out);
+}
+PlacementStatus world_place_headquarters_with(World *world,ecs::EcsEntity owner,float x,float z,WorldPlacementSetup setup,ecs::EcsEntity *out){
+    return place_building(world,owner,0,x,z,true,setup,out);
+}
+PlacementStatus world_place_building_with(World *world,ecs::EcsEntity owner,uint32_t definition,float x,float z,WorldPlacementSetup setup,ecs::EcsEntity *out){
+    return place_building(world,owner,definition,x,z,false,setup,out);
 }
 bool world_remove_building(World *world, ecs::EcsEntity entity) {
     if (!world || !world->ecs) return false;

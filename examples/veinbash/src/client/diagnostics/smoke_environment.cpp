@@ -22,30 +22,30 @@ bool smoke_environment(Client &c,uint64_t step_ns,const char *prefix){
     if(now>=c.portrait.rendered_ns&&now-c.portrait.rendered_ns<period)SDL_DelayNS(period-(now-c.portrait.rendered_ns));
     if(!frame("day-1")||c.portrait.refreshed<=first_refresh||!client_portrait_texture(&c.portrait,selected))return false;
     auto advance=[&](uint64_t dt){
-        if(!environment_tick(c.environment,dt))return false;
+        if(!environment_tick(c.match->environment,dt))return false;
         c.visual_seconds+=double(dt)*1e-9;
         return true;
     };
-    const uint64_t stride=c.environment.minimum_duration_ns<1000000000ULL?c.environment.minimum_duration_ns:1000000000ULL;
+    const uint64_t stride=c.match->environment.minimum_duration_ns<1000000000ULL?c.match->environment.minimum_duration_ns:1000000000ULL;
     if(!stride)return false;
     // Search at most four authored days for the deterministic weather/clock.
     const uint64_t day_steps=c.environment_config->day_duration_ns/stride+1;
     if(day_steps>100000)return false;
     auto find=[&](bool rain){
         for(uint64_t i=0;i<4*day_steps;++i){
-            const auto *w=environment_sample(c.environment);if(!w)return false;
+            const auto *w=environment_sample(c.match->environment);if(!w)return false;
             if(rain?(w->rain>=.4f&&w->night<.5f):(w->night>=.8f&&w->rain==0.f))return true;
             if(!advance(stride))return false;
         }
         return false;
     };
-    auto publish=[&](){return apply_environment(c)&&fog_update(c.fog,c.world,current_sight(c));};
+    auto publish=[&](){return apply_environment(c)&&fog_update(c.match->fog,c.match->world,current_sight(c));};
     if(!find(true)||!publish()||!frame("rain-0")||!c.weather_fx.submitted)return false;
-    const auto rain=*environment_sample(c.environment);
+    const auto rain=*environment_sample(c.match->environment);
     const uint64_t motion=stride<350000000ULL?stride:350000000ULL;
     if(!advance(motion)||!publish()||!frame("rain-1")||!c.weather_fx.submitted)return false;
     if(!find(false)||!publish()||!frame("night")||c.weather_fx.submitted)return false;
-    const auto *night=environment_sample(c.environment);
+    const auto *night=environment_sample(c.match->environment);
     printf("Veinbash GPU environment: live portrait refresh + actual rain %.2f/wind %.2f, night %.2f/sight %.3f, temporal captures PASS\n",rain.rain,rain.wind,night->night,night->tone.sight);
     return true;
 }

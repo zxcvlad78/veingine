@@ -46,7 +46,7 @@ bool draw(void *opaque, const loop::LoopFrame *frame) {
     if(!camera_pose(c)){status(c,"Camera update failed.");c.failed=true;return false;}
     const double audio_seconds=frame?double(frame->delta_ns)*1e-9:
         previous_draw?double(started-previous_draw)*1e-9:1./hz;
-    const auto *weather=environment_sample(c.environment);
+    const auto *weather=environment_sample(c.match->environment);
     // Set listener and source poses before the single shared ECS hierarchy pass.
     if(!weather||!client_audio_environment(c.audio,weather->night,weather->rain,weather->wind,audio_seconds)){
         status(c,"Audio environment update failed.");c.failed=true;return false;
@@ -56,7 +56,7 @@ bool draw(void *opaque, const loop::LoopFrame *frame) {
     if(!client_audio_frame(c.audio,audio_seconds)){
         status(c,"Audio mixer update failed.");c.failed=true;return false;
     }
-    if(!r3::lod_update(c.world.ecs,c.render_ids,c.lod_id,c.assets.lod_sets,c.assets.lod_count,c.assets.server,c.assets.mesh_type,c.camera,float(c.ph),c.smoke?&c.lod_stats:nullptr)){
+    if(!r3::lod_update(c.match->world.ecs,c.render_ids,c.lod_id,c.assets.lod_sets,c.assets.lod_count,c.assets.server,c.assets.mesh_type,c.camera,float(c.ph),c.smoke?&c.lod_stats:nullptr)){
         status(c,"LOD selection failed.");c.failed=true;return false;
     }
     if(c.hdr.width!=c.pw||c.hdr.height!=c.ph){
@@ -82,13 +82,13 @@ bool draw(void *opaque, const loop::LoopFrame *frame) {
     const r3::ShadowView sv{shadow_center,shadow_extent,shadow_extent,c.config->shadow_depth,c.config->shadow_bias,true};
     profile_mark(c.profile,ProfileBoundary::start);
     const r3::PbrWind wind{weather->wind,{weather->wind_direction[0],weather->wind_direction[1]}};
-    bool ok=r3::shadow_draw(c.shadow,c.world.ecs,c.render_ids,c.light,sv,&c.error,c.visual_seconds,&wind);
+    bool ok=r3::shadow_draw(c.shadow,c.match->world.ecs,c.render_ids,c.light,sv,&c.error,c.visual_seconds,&wind);
     profile_mark(c.profile,ProfileBoundary::shadow_end);
     if(ok){
         const auto *result=r3::shadow_result(c.shadow);
         if(!result)ok=false;
         else {auto shadow=*result;shadow.pcf_radius=c.config->shadow_pcf;
-            ok=r3::render_draw(c.render,c.world.ecs,c.render_ids,c.camera,c.light,c.lit,&shadow,&c.error,c.visual_seconds,&wind);}
+            ok=r3::render_draw(c.render,c.match->world.ecs,c.render_ids,c.camera,c.light,c.lit,&shadow,&c.error,c.visual_seconds,&wind);}
     }
     if(ok)ok=client_impact_fx_draw(c.impact_fx,c.vp,c.view,weather->tone.direct,&c.error,
         [](void *ctx,float x,float z){return surveyed(*static_cast<Client *>(ctx),x,z);},&c);
@@ -109,7 +109,7 @@ bool draw(void *opaque, const loop::LoopFrame *frame) {
         r3::post_draw(c.post,c.hdr,nullptr,c.pw,c.ph,projection,post,&c.error);
     profile_mark(c.profile,ProfileBoundary::post_end);
     const auto selected=portrait_subject(c);
-    ok=ok&&client_portrait_draw(&c.portrait,c.world,c.render_ids,c.actor_visual_ids,c.assets,c.lod_id,c.lit,c.post,
+    ok=ok&&client_portrait_draw(&c.portrait,c.match->world,c.render_ids,c.actor_visual_ids,c.assets,c.lod_id,c.lit,c.post,
         selected,c.selection.count!=0,started,c.visual_seconds,&c.error);
     ok=ok&&hud(c);profile_mark(c.profile,ProfileBoundary::ui_end);
     ok=ok&&profile_collect(&c.profile);

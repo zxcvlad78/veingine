@@ -13,7 +13,7 @@ bool smoke_frame(Client &c,const RunOptions &o,uint64_t fixed_ns,uint32_t *frame
     if(!frame_count||!finished)return false;
     *finished=false;auto &frames=*frame_count;bool ok=true;
     if(!c.diagnostics.commanded&&o.ui_capture){
-        const auto *site=c.players[c.config->local_player].start;r3::ScreenPoint3D point{};
+        const auto *site=c.match->players[c.config->local_player].start;r3::ScreenPoint3D point{};
         if(!project_ground(c,site->x,site->z,&point)){return false;}
         c.mx=point.x;c.my=point.y;
         if(!draw(&c,nullptr)||!capture(c,o.ui_capture)){return false;}
@@ -23,8 +23,8 @@ bool smoke_frame(Client &c,const RunOptions &o,uint64_t fixed_ns,uint32_t *frame
         return false;
     }
     ActorView a_data{};const auto *a=actor(c,c.diagnostics.first_actor,&a_data);
-    const auto *ap=static_cast<const veingine::animation::AnimationPlayer *>(veingine::ecs::ecs_get_const(c.world.ecs,c.diagnostics.first_actor,c.actor_visual_ids.animation));
-    const auto *pose=static_cast<const r3::SkinRenderer *>(veingine::ecs::ecs_get_const(c.world.ecs,c.diagnostics.first_actor,c.render_ids.skin));
+    const auto *ap=static_cast<const veingine::animation::AnimationPlayer *>(veingine::ecs::ecs_get_const(c.match->world.ecs,c.diagnostics.first_actor,c.actor_visual_ids.animation));
+    const auto *pose=static_cast<const r3::SkinRenderer *>(veingine::ecs::ecs_get_const(c.match->world.ecs,c.diagnostics.first_actor,c.render_ids.skin));
     if(a&&a->definition<c.assets.actor_count&&ap&&pose&&ap->ready&&
        ap->clip==c.assets.skins[a->definition].move_clip&&pose->frame_a!=pose->frame_b)
         c.diagnostics.skin_animated=true;
@@ -46,7 +46,7 @@ bool smoke_frame(Client &c,const RunOptions &o,uint64_t fixed_ns,uint32_t *frame
         auto stats = veingine::renderer3d::render_stats(c.render);
         const float moved =
             t ? hypotf(t->translation.x - c.diagnostics.start_x, t->translation.z - c.diagnostics.start_z) : 0;
-        ok = moved > map_cell_size(c.world.map) &&
+        ok = moved > map_cell_size(c.match->world.map) &&
              local_headquarters(c).generation && c.selection.count == 1 &&
              stats.submitted > 4 && c.diagnostics.skin_animated && capture(c, nullptr);
         printf("Veinbash GPU: %u visible ECS meshes, %u draw calls; actor moved %.3fm via real "
@@ -55,19 +55,19 @@ bool smoke_frame(Client &c,const RunOptions &o,uint64_t fixed_ns,uint32_t *frame
         if(ok){
             ok=o.environment_smoke?smoke_environment(c,fixed_ns,o.environment_capture):o.orders_smoke?smoke_order_fifo(c,fixed_ns,o.orders_capture):o.combat_smoke?smoke_combat(c,fixed_ns):o.crowd_smoke?smoke_crowd(c,fixed_ns,o.cargo_capture):smoke_gather(c,fixed_ns,o.cargo_capture);
             if(ok&&!o.crowd_smoke&&!o.combat_smoke&&!o.orders_smoke&&!o.environment_smoke){
-                auto *stock=logistics_inventory(c.logistics);
-                const auto owner=c.players[c.config->local_player].entity;
+                auto *stock=logistics_inventory(c.match->logistics);
+                const auto owner=c.match->players[c.config->local_player].entity;
                 const auto worker=c.selection.entries[0];InventoryTotals totals{};bool shown{};
                 // Test the same inventory mutation/runtime skin path, then restore
                 // the original equipment before capture and cleanup.
                 ok=inventory_totals(stock,worker,&totals)&&
-                   actor_visual_equipment_matches(c.world,c.render_ids,c.actor_visual_ids,c.assets,stock,worker,&shown)&&shown&&
+                   actor_visual_equipment_matches(c.match->world,c.render_ids,c.actor_visual_ids,c.assets,stock,worker,&shown)&&shown&&
                    inventory_unequip(stock,owner,worker)==INVENTORY_OK&&
-                   actor_visual_update(c.world,c.render_ids,c.actor_visual_ids,c.assets,stock,double(fixed_ns)*1e-9)&&
-                   actor_visual_equipment_matches(c.world,c.render_ids,c.actor_visual_ids,c.assets,stock,worker,&shown)&&!shown&&
+                   actor_visual_update(c.match->world,c.render_ids,c.actor_visual_ids,c.assets,stock,double(fixed_ns)*1e-9)&&
+                   actor_visual_equipment_matches(c.match->world,c.render_ids,c.actor_visual_ids,c.assets,stock,worker,&shown)&&!shown&&
                    inventory_equip(stock,owner,worker,totals.equipped)==INVENTORY_OK&&
-                   actor_visual_update(c.world,c.render_ids,c.actor_visual_ids,c.assets,stock,double(fixed_ns)*1e-9)&&
-                   actor_visual_equipment_matches(c.world,c.render_ids,c.actor_visual_ids,c.assets,stock,worker,&shown)&&shown;
+                   actor_visual_update(c.match->world,c.render_ids,c.actor_visual_ids,c.assets,stock,double(fixed_ns)*1e-9)&&
+                   actor_visual_equipment_matches(c.match->world,c.render_ids,c.actor_visual_ids,c.assets,stock,worker,&shown)&&shown;
                 if(ok)puts("Veinbash GPU skinning: actual movement frames + equipped tool hide/restore PASS");
             }
             if(ok&&o.production_smoke){

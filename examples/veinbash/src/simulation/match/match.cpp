@@ -1,0 +1,210 @@
+#include "simulation/match/match.hpp"
+#include "veingine/ecs/entity.hpp"
+#include "veingine/ecs/component.hpp"
+#include "veingine/ecs/query.hpp"
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+#include <math.h>
+namespace veingine::examples::veinbash {
+namespace {
+void say(char *error,size_t capacity,const char *text){if(error&&capacity)snprintf(error,capacity,"%s",text);}
+template<typename T>const T *get(const MatchRuntime &m,ecs::EcsEntity e,ecs::EcsComponent c){return static_cast<const T *>(ecs::ecs_get_const(m.world.ecs,e,c));}
+float sight(const MatchRuntime &m){const auto *sample=environment_sample(m.environment);return sample?sample->tone.sight:1.f;}
+PlacementStatus placement(const MatchRuntime &m,ecs::EcsEntity owner,uint32_t definition,float x,float z,bool hq,bool visible){
+    uint32_t player{};
+    if(m.failed||!match_player_index(m,owner,&player)||definition>=m.economy.building_count)return PLACEMENT_INVALID;
+    if(hq&&definition!=m.players[player].start->building)return PLACEMENT_INVALID;
+    if(visible&&!match_visible(m,owner,x,z))return PLACEMENT_UNSEEN;
+    if(!hq&&!construction_remaining(m.construction))return PLACEMENT_LIMIT;
+    const auto checked=hq?world_check_headquarters_placement(&m.world,owner,x,z):world_check_building_placement(&m.world,owner,definition,x,z);
+    if(checked!=PLACEMENT_OK)return checked;
+    return logistics_storage_placement_clear(m.logistics,definition,x,z)?PLACEMENT_OK:PLACEMENT_BLOCKED;
+}
+PlacementStatus place_headquarters(MatchRuntime &m,ecs::EcsEntity owner,float x,float z,ecs::EcsEntity *out,bool visible){
+    if(!out)return PLACEMENT_INVALID;
+    uint32_t player{};if(!match_player_index(m,owner,&player))return PLACEMENT_INVALID;
+    const auto checked=placement(m,owner,m.players[player].start->building,x,z,true,visible);
+    if(checked!=PLACEMENT_OK)return checked;
+    const auto &def=m.economy.buildings[m.players[player].start->building];
+    struct Context {Logistics *logistics;ecs::EcsEntity owner;bool has_stock,registered;} context{m.logistics,owner,def.capacity_units&&def.capacity_kg>0,false};
+    const WorldPlacementSetup setup{&context,[](void *opaque,ecs::EcsEntity e){
+        auto &c=*static_cast<Context *>(opaque);const auto result=logistics_register_building(c.logistics,e);
+        if(result==INVENTORY_OK){c.registered=c.has_stock;return PLACEMENT_OK;}
+        return result==INVENTORY_LIMIT||result==INVENTORY_CAPACITY?PLACEMENT_LIMIT:PLACEMENT_INVALID;
+    },[](void *opaque,ecs::EcsEntity e){
+        auto &c=*static_cast<Context *>(opaque);return !c.registered||inventory_detach(logistics_inventory(c.logistics),e,c.owner)==INVENTORY_OK;
+    }};
+    ecs::EcsEntity entity{};
+    const auto placed=world_place_headquarters_with(&m.world,owner,x,z,setup,&entity);
+    if(placed!=PLACEMENT_OK){if(placed==PLACEMENT_INTERNAL)m.failed=true;return placed;}
+    *out=entity;
+    if(m.fog&&!fog_update(m.fog,m.world,sight(m)))m.failed=true;
+    return PLACEMENT_OK;
+}
+bool observation_init(MatchRuntime &m,MatchObservation observation,uint32_t max_actors){
+    if(!observation.max_bytes||size_t(max_actors)>observation.max_bytes/sizeof(MatchActorFrame))return false;
+    const size_t frame_bytes=size_t(max_actors)*sizeof(MatchActorFrame);
+    if(size_t(m.world.max_entities)>(observation.max_bytes-frame_bytes)/sizeof(uint32_t))return false;
+    auto *frames=static_cast<MatchActorFrame *>(calloc(max_actors,sizeof(MatchActorFrame)));
+    auto *indices=static_cast<uint32_t *>(calloc(m.world.max_entities,sizeof(uint32_t)));
+    if(!frames||!indices){free(frames);free(indices);return false;}
+    m.frames=frames;m.frame_index=indices;m.frame_capacity=max_actors;return true;
+}
+void clear_frames(MatchRuntime &m){for(uint32_t i=0;i<m.frame_count;++i)m.frame_index[m.frames[i].actor.index]=0;m.frame_count=0;}
+MatchActorFrame *frame(MatchRuntime &m,ecs::EcsEntity actor){
+    if(!actor.generation||actor.index>=m.world.max_entities)return nullptr;
+    const uint32_t old=m.frame_index[actor.index];
+    if(old)return m.frames[old-1].actor==actor?m.frames+old-1:nullptr;
+    if(m.frame_count>=m.frame_capacity)return nullptr;
+    auto &next=m.frames[m.frame_count];next={};next.actor=actor;m.frame_index[actor.index]=++m.frame_count;return &next;
+}
+bool capture_frames(MatchRuntime &m){
+    if(!m.frames)return true;
+    clear_frames(m);const uint64_t tick=logistics_tick_id(m.logistics);
+    ecs::EcsQuery q{};ecs::EcsBatch b{};ecs::EcsStatus status{};
+    if(ecs::ecs_query_begin(m.world.ecs,{&m.world.motion,1},{},&q)!=ecs::ECS_OK)return false;
+    while((status=ecs::ecs_query_next(&q,&b))==ecs::ECS_OK){
+        for(uint32_t i=0;i<b.count;++i){
+            const auto actor=b.entities[i];LogisticsTask logistics{};CombatTask combat{};
+            const bool log=logistics_task(m.logistics,actor,&logistics)&&((logistics.phase!=LOGISTICS_COMPLETE&&logistics.phase!=LOGISTICS_PAUSED)||(logistics.commit.tick==tick&&logistics.commit.amount));
+            const bool strike=combat_task(m.combat,actor,&combat)&&combat.phase==COMBAT_STRIKING;
+            if(!log&&!strike)continue;
+            auto *out=frame(m,actor);if(!out)return false;
+            if(log){out->logistics_active=true;out->deposit=logistics.deposit;out->storage=logistics.storage;
+                out->deposit_index=logistics.deposit_index;out->resource=logistics.resource;
+                out->logistics_phase=logistics.phase;out->logistics_elapsed=logistics.elapsed_ns;out->commit=logistics.commit;}
+            if(strike){out->combat_striking=true;out->combat_target=combat.target;out->combat_elapsed=combat.elapsed_ns;}
+        }
+    }
+    if(status!=ecs::ECS_END)return false;
+    // Query physical sites once, not all workers per site.
+    if(ecs::ecs_query_begin(m.world.ecs,{&m.world.footprint,1},{},&q)!=ecs::ECS_OK)return false;
+    while((status=ecs::ecs_query_next(&q,&b))==ecs::ECS_OK){
+        for(uint32_t i=0;i<b.count;++i){ConstructionTask task{};const auto site=b.entities[i];
+            if(!construction_task(m.construction,site,&task)||task.phase!=CONSTRUCTION_WORKING)continue;
+            auto *out=frame(m,task.worker);if(!out)return false;out->construction_site=site;}
+    }
+    return status==ecs::ECS_END;
+}
+} // namespace
+MatchRuntime *match_create(const Content *content,const EconomyContent *economy,const EnvironmentConfig *environment,
+                           const MatchConfig &config,MatchObservation observation,char *error,size_t capacity){
+    if(!content||!economy||!environment||!config.step_ns||!config.players||!config.player_count||!config.actors.max_actors||
+       config.spawn_count>config.actors.max_actors||(config.spawn_count&&!config.spawns)||!config.world.ecs.max_entities||
+       config.player_count>config.world.ecs.max_entities){say(error,capacity,"Invalid match configuration");return nullptr;}
+    auto *m=static_cast<MatchRuntime *>(calloc(1,sizeof(MatchRuntime)));
+    if(!m){say(error,capacity,"Match allocation failed");return nullptr;}
+    auto fail=[&](const char *why)->MatchRuntime *{say(error,capacity,why);match_destroy(m);return nullptr;};
+    if(!economy_resolve(*economy,*content,&m->economy,config.economy_bytes,error,capacity)){match_destroy(m);return nullptr;}
+    if(!world_create(&m->world,content,config.world))return fail("World creation failed");
+    if(!environment_create(&m->environment,m->world.ecs,environment))return fail("Environment creation failed");
+    if(config.step_ns>m->environment.minimum_duration_ns)return fail("Match tick exceeds shortest weather interval");
+    m->step_ns=config.step_ns;m->player_count=config.player_count;m->initial_count=config.spawn_count;
+    m->players=static_cast<MatchPlayer *>(calloc(config.player_count,sizeof(MatchPlayer)));
+    m->owner_index=static_cast<uint32_t *>(calloc(m->world.max_entities,sizeof(uint32_t)));
+    m->initial_entities=static_cast<ecs::EcsEntity *>(calloc(config.spawn_count,sizeof(ecs::EcsEntity)));
+    if(!m->players||!m->owner_index||(config.spawn_count&&!m->initial_entities))return fail("Deployment allocation failed");
+    for(uint32_t i=0;i<config.player_count;++i){
+        const auto &def=config.players[i];auto &player=m->players[i];uint32_t start{};
+        if(!def.id||!*def.id||strlen(def.id)>=sizeof(player.id)||!def.start||!content_find_start(*content,def.start,&start))return fail("Invalid player definition/start");
+        for(uint32_t j=0;j<i;++j)if(!strcmp(m->players[j].id,def.id))return fail("Duplicate player ID");
+        strcpy(player.id,def.id);player.start=content->starts+start;
+        if(world_add_player(&m->world,player.start->building,&player.entity)!=ecs::ECS_OK||player.entity.index>=m->world.max_entities)return fail("Player creation failed");
+        m->owner_index[player.entity.index]=i+1;
+    }
+    m->actors=actors_create(&m->world,config.actors);if(!m->actors)return fail("Actor runtime creation failed");
+    m->logistics=logistics_create(&m->world,m->actors,&m->economy,config.inventory);if(!m->logistics)return fail("Logistics runtime creation failed");
+    m->construction=construction_create(&m->world,m->actors,m->logistics,&m->economy,config.construction_limit);
+    m->recruitment=recruitment_create(&m->world,m->actors,m->logistics,&m->economy);
+    m->combat=combat_create(&m->world,m->actors,m->economy.blocked_retry_ns);
+    if(!m->construction||!m->recruitment||!m->combat)return fail("Work/combat runtime creation failed");
+    m->orders=orders_create(&m->world,m->actors,m->logistics,m->construction,m->combat,config.actors.max_actors,config.pending_orders,config.order_bytes,m->economy.blocked_retry_ns);
+    if(!m->orders)return fail("Order runtime creation failed");
+    if(config.jobs.worker_count&&jobs::job_pool_open(&m->jobs,config.jobs).status!=jobs::job_ok)return fail("Job pool creation failed");
+    for(uint32_t i=0;i<config.player_count;++i)if(config.players[i].place_at_start){
+        const auto &player=m->players[i];ecs::EcsEntity headquarters{};
+        if(place_headquarters(*m,player.entity,player.start->x,player.start->z,&headquarters,false)!=PLACEMENT_OK)return fail("Authored headquarters placement failed");
+    }
+    if(config.spawn_count){
+        auto *spawns=static_cast<ActorSpawn *>(calloc(config.spawn_count,sizeof(ActorSpawn)));if(!spawns)return fail("Spawn staging allocation failed");
+        bool valid=true;
+        for(uint32_t i=0;i<config.spawn_count&&valid;++i){const auto &s=config.spawns[i];uint32_t actor{};
+            valid=s.player<config.player_count&&content_find_actor(*content,s.prefab,&actor);
+            if(valid)spawns[i]={m->players[s.player].entity,actor,s.x,s.z,s.body_scale,s.appearance_seed,s.appearance_code};}
+        const auto result=valid?actors_spawn(m->actors,spawns,config.spawn_count,m->initial_entities):ACTORS_INVALID;
+        free(spawns);if(result!=ACTORS_OK)return fail("Authored actor deployment failed");
+        for(uint32_t i=0;i<config.spawn_count;++i)if(logistics_register_actor(m->logistics,m->initial_entities[i])!=INVENTORY_OK)return fail("Initial item registration failed");
+    }
+    logistics_finish_bootstrap(m->logistics);
+    auto *owners=static_cast<ecs::EcsEntity *>(calloc(config.player_count,sizeof(ecs::EcsEntity)));if(!owners)return fail("Fog owner staging allocation failed");
+    for(uint32_t i=0;i<config.player_count;++i)owners[i]=m->players[i].entity;
+    m->fog=fog_create(m->world,owners,config.player_count,config.fog_bytes);free(owners);
+    if(!m->fog||!fog_update(m->fog,m->world,sight(*m)))return fail("Initial visibility failed");
+    // Optional observation failure never prevents an otherwise valid match.
+    if(observation.max_bytes&&!observation_init(*m,observation,config.actors.max_actors))++m->dropped_frames;
+    say(error,capacity,"");return m;
+}
+void match_destroy(MatchRuntime *m){
+    if(!m)return;
+    if(m->jobs.state)jobs::job_pool_close(&m->jobs);
+    orders_destroy(m->orders);combat_destroy(m->combat);recruitment_destroy(m->recruitment);construction_destroy(m->construction);
+    logistics_destroy(m->logistics);actors_destroy(m->actors);fog_destroy(m->fog);world_destroy(&m->world);economy_definitions_destroy(&m->economy);
+    free(m->players);free(m->owner_index);free(m->initial_entities);free(m->frames);free(m->frame_index);free(m);
+}
+bool match_tick(MatchRuntime *m){
+    if(!m||m->failed||m->tick==UINT64_MAX)return false;
+    const auto dt=m->step_ns;
+    if(!environment_tick(m->environment,dt)||!actors_tick(m->actors,float(double(dt)*1e-9),m->jobs.state?&m->jobs:nullptr)||
+       !logistics_tick(m->logistics,dt)||!construction_tick(m->construction,dt)||!recruitment_tick(m->recruitment,dt)||
+       !fog_update(m->fog,m->world,sight(*m))||!combat_tick(m->combat,dt,match_target_visible,m)){
+        m->failed=true;return false;
+    }
+    if(!capture_frames(*m)){clear_frames(*m);++m->dropped_frames;}
+    if(!orders_tick(m->orders,dt,match_target_visible,m)){m->failed=true;return false;}
+    ++m->tick;return true;
+}
+bool match_player_index(const MatchRuntime &m,ecs::EcsEntity owner,uint32_t *out){
+    if(!out||!owner.generation||owner.index>=m.world.max_entities||!m.owner_index)return false;
+    const auto encoded=m.owner_index[owner.index];
+    if(!encoded||encoded>m.player_count||m.players[encoded-1].entity!=owner||!ecs::ecs_alive(m.world.ecs,owner))return false;
+    *out=encoded-1;return true;
+}
+bool match_visible(const MatchRuntime &m,ecs::EcsEntity owner,float x,float z){uint32_t player{};return m.fog&&match_player_index(m,owner,&player)&&fog_point(m.fog,m.world,player,x,z)==FOG_VISIBLE;}
+bool match_target_visible(void *context,ecs::EcsEntity owner,ecs::EcsEntity target){
+    if(!context)return false;
+    const auto &m=*static_cast<const MatchRuntime *>(context);const auto *p=get<scene::Transform>(m,target,m.world.scene.local);
+    return p&&match_visible(m,owner,p->translation.x,p->translation.z);
+}
+OrderResult match_issue(MatchRuntime *m,ecs::EcsEntity owner,const ecs::EcsEntity *members,uint32_t count,OrderCommand command,bool append){
+    if(!m||m->failed)return {ORDER_INVALID,0,count,0};
+    return orders_issue(m->orders,owner,members,count,command,append,match_target_visible,m);
+}
+PlacementStatus match_check_placement(const MatchRuntime &m,ecs::EcsEntity owner,uint32_t definition,float x,float z,bool hq){return placement(m,owner,definition,x,z,hq,true);}
+PlacementStatus match_place_headquarters(MatchRuntime *m,ecs::EcsEntity owner,float x,float z,ecs::EcsEntity *out){return m?place_headquarters(*m,owner,x,z,out,true):PLACEMENT_INVALID;}
+ConstructionStatus match_place_site(MatchRuntime *m,ecs::EcsEntity owner,uint32_t definition,float x,float z,ecs::EcsEntity *out){
+    if(!m||!out)return CONSTRUCTION_INVALID;
+    const auto checked=placement(*m,owner,definition,x,z,false,true);
+    if(checked!=PLACEMENT_OK)return checked==PLACEMENT_LIMIT?CONSTRUCTION_LIMIT:checked==PLACEMENT_INVALID?CONSTRUCTION_INVALID:CONSTRUCTION_PLACEMENT;
+    return construction_place(m->construction,owner,definition,x,z,out);
+}
+const MatchActorFrame *match_actor_frame(const MatchRuntime &m,ecs::EcsEntity actor){
+    if(!m.frame_index||!actor.generation||actor.index>=m.world.max_entities)return nullptr;
+    const auto index=m.frame_index[actor.index];return index&&index<=m.frame_count&&m.frames[index-1].actor==actor?m.frames+index-1:nullptr;
+}
+bool match_observed_logistics(const MatchRuntime *m,const Logistics *system,ecs::EcsEntity e,LogisticsTask *out){
+    if(!m)return logistics_task(system,e,out);
+    const auto *f=match_actor_frame(*m,e);
+    if(!out||!f||!f->logistics_active)return false;
+    *out={};out->deposit=f->deposit;out->storage=f->storage;out->elapsed_ns=f->logistics_elapsed;
+    out->commit=f->commit;out->deposit_index=f->deposit_index;out->resource=f->resource;out->phase=f->logistics_phase;
+    return true;
+}
+bool match_observed_combat(const MatchRuntime *m,const Combat *system,ecs::EcsEntity e,CombatTask *out){
+    if(!m)return combat_task(system,e,out);
+    const auto *f=match_actor_frame(*m,e);
+    if(!out||!f||!f->combat_striking)return false;
+    *out={};out->target=f->combat_target;out->elapsed_ns=f->combat_elapsed;out->phase=COMBAT_STRIKING;
+    return true;
+}
+} // namespace veingine::examples::veinbash

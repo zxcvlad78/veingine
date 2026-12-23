@@ -1,3 +1,4 @@
+#include "simulation/match/match.hpp"
 #include "client/render/actor_visuals.hpp"
 #include "simulation/actors/actor_timing.hpp"
 #include "veingine/animation/player.hpp"
@@ -296,9 +297,9 @@ bool actor_visual_cargo_matches(World &w,const r3::RenderComponents &ids,const A
 }
 bool actor_visual_update(World &w,const renderer3d::RenderComponents &ids,const ActorVisualComponents &visual,
                          const ClientAssets &assets,InventoryLedger *stock,double dt,const Logistics *logistics,
-                         const EconomyDefinitions *economy,const Construction *construction,const ecs::EcsEntity *sites,uint32_t site_count,const Combat *combat){
+                         const EconomyDefinitions *economy,const Construction *construction,const ecs::EcsEntity *sites,uint32_t site_count,const Combat *combat,const MatchRuntime *match){
     if(!isfinite(dt)||dt<=0||!stock){fprintf(stderr,"Visual tick invalid dt/stock\n");return false;}
-    if(construction)for(uint32_t i=0;i<site_count;++i){
+    if(!match&&construction)for(uint32_t i=0;i<site_count;++i){
         ConstructionTask work{};
         if(construction_task(construction,sites[i],&work)&&work.phase==CONSTRUCTION_WORKING){
             auto *state=get<VisualMotion>(w,work.worker,visual.state);
@@ -336,10 +337,11 @@ bool actor_visual_update(World &w,const renderer3d::RenderComponents &ids,const 
             bool work_sync=false,work_commit=false,extracting_now=false;double work_time{};
             m.footfalls=0;
             ecs::EcsEntity target_entity=m.work_site;m.work_site={};
+            if(match){const auto *f=match_actor_frame(*match,batch.entities[i]);target_entity=f?f->construction_site:ecs::EcsEntity{};}
             if(target_entity.generation&&skin.construct_clip!=UINT32_MAX)action=skin.construct_clip;
             else if(logistics&&economy){
                 LogisticsTask task{};
-                if(logistics_task(logistics,batch.entities[i],&task)){
+                if(match_observed_logistics(match,logistics,batch.entities[i],&task)){
                     work_commit=task.commit.tick!=0&&task.commit.tick==logistics_tick_id(logistics)&&task.commit.amount>0;
                     const bool extracting=work_commit?task.commit.kind==LOGISTICS_COMMIT_EXTRACT:task.phase==LOGISTICS_EXTRACTING;
                     const bool loading=work_commit?task.commit.kind==LOGISTICS_COMMIT_PICKUP:task.phase==LOGISTICS_LOADING;
@@ -371,7 +373,7 @@ bool actor_visual_update(World &w,const renderer3d::RenderComponents &ids,const 
             bool attacking=false;double attack_time{};
             if(combat){
                 CombatTask order{};
-                if(combat_task(combat,batch.entities[i],&order)&&order.phase==COMBAT_STRIKING){
+                if(match_observed_combat(match,combat,batch.entities[i],&order)&&order.phase==COMBAT_STRIKING){
                     const auto *weapon=world_attack(w,batch.entities[i]);const auto period=weapon?weapon->period_ns:0;
                     if(!period||skin.attack_clip==UINT32_MAX)return false;
                     action=skin.attack_clip;target_entity=order.target;attacking=true;

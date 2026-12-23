@@ -18,7 +18,7 @@ bool hud(Client &c){
     const auto &p=c.config->colors;
     const auto panel=color(p.ui_panel,.98f),accent=color(p.ui_accent),ink=color(p.ui_text),
         muted=color(p.ui_muted),enemy=color(p.ui_warning);
-    auto *stock=logistics_inventory(c.logistics);
+    auto *stock=logistics_inventory(c.match->logistics);
     const auto capabilities=command_capabilities(c);
     const auto layout=command_layout(c,capabilities);
     const auto &art=c.config->hud_art;
@@ -79,7 +79,7 @@ bool hud(Client &c){
         if(hud_contains({px,resources.y,stride,resources.height},c.mx,c.my))snprintf(hover,sizeof(hover),"%s in headquarters: %s",prefab_name(*c.content->resources[r]),line);
     }
     uint32_t people=0;
-    visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &){if((a.owner == c.players[c.config->local_player].entity)&&world_health(c.world,e)>0)++people;});
+    visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &){if((a.owner == c.match->players[c.config->local_player].entity)&&world_health(c.match->world,e)>0)++people;});
     const auto pop=layout.top_population;const float pop_icon=fminf(pop.width,pop.height);
     icon(art.population,{pop.x,pop.y,pop_icon,pop_icon});
     snprintf(line,sizeof(line),"%u people",people);
@@ -101,14 +101,14 @@ bool hud(Client &c){
     ui::ui_border(c.hud,map,2,accent);
     ActorView chosen_data{};const auto *chosen=c.selection.count?actor(c,c.selection.entries[0],&chosen_data):nullptr;
     BuildingView building_data{};const auto *building=owned_building(c,c.selected_building,&building_data);
-    const auto *source=c.selected_deposit<c.economy.deposit_count?c.economy.deposits+c.selected_deposit:nullptr;
+    const auto *source=c.selected_deposit<c.match->economy.deposit_count?c.match->economy.deposits+c.selected_deposit:nullptr;
     uint32_t portrait=art.fallback;float hp=0,max_hp=0;
     const char *heading="SETTLEMENT";
-    if(needs_headquarters(c)){const uint32_t d=c.players[c.config->local_player].start->building;portrait=building_icon(d);heading="FOUND YOUR SETTLEMENT";}
+    if(needs_headquarters(c)){const uint32_t d=c.match->players[c.config->local_player].start->building;portrait=building_icon(d);heading="FOUND YOUR SETTLEMENT";}
     else if(c.build_definition<c.content->building_count){portrait=building_icon(c.build_definition);heading=prefab_name(*c.content->buildings[c.build_definition]);}
-    else if(chosen){portrait=actor_icon(chosen->definition);heading=prefab_name(*c.content->actors[chosen->definition]);hp=world_health(c.world,c.selection.entries[0]);max_hp=prefab_hp(*c.content->actors[chosen->definition]);}
+    else if(chosen){portrait=actor_icon(chosen->definition);heading=prefab_name(*c.content->actors[chosen->definition]);hp=world_health(c.match->world,c.selection.entries[0]);max_hp=prefab_hp(*c.content->actors[chosen->definition]);}
     else if(source){portrait=resource_icon(source->resource);heading=prefab_name(*c.content->resources[source->resource]);}
-    else if(building){portrait=building_icon(building->definition);heading=prefab_name(*c.content->buildings[building->definition]);hp=world_health(c.world,c.selected_building);max_hp=prefab_hp(*c.content->buildings[building->definition]);}
+    else if(building){portrait=building_icon(building->definition);heading=prefab_name(*c.content->buildings[building->definition]);hp=world_health(c.match->world,c.selected_building);max_hp=prefab_hp(*c.content->buildings[building->definition]);}
     icon(portrait,layout.portrait);
     if(const auto live=client_portrait_texture(&c.portrait,portrait_subject(c));live&&layout.portrait.width>8&&layout.portrait.height>8){
         const auto box=layout.portrait;
@@ -132,8 +132,8 @@ bool hud(Client &c){
         detail(55,line,ink);
         snprintf(line,sizeof(line),"[%s] %s / free placement",c.config->snap_toggle_input,c.snap_enabled?"Grid":"Free");
         detail(83,line,muted);
-    }else if(c.build_definition<c.economy.building_count){
-        const auto &def=c.economy.buildings[c.build_definition];
+    }else if(c.build_definition<c.match->economy.building_count){
+        const auto &def=c.match->economy.buildings[c.build_definition];
         snprintf(line,sizeof(line),"Place a green site | %.1fs worker labor",double(def.construction_ns)*1e-9);detail(26,line,ink);
         snprintf(line,sizeof(line),"[%s] %s mode | right-click cancel",c.config->snap_toggle_input,c.snap_enabled?"Grid":"Free");
         detail(46,line,muted,.66f);costs=def.construction_inputs;cost_count=def.construction_input_count;cost_stock=headquarters;
@@ -145,20 +145,20 @@ bool hud(Client &c){
             const auto e=c.selection.entries[i+offset];ActorView a_data{};const auto *a=actor(c,e,&a_data);if(!a)continue;
             const auto box=hud_roster_cell(layout,i);icon(actor_icon(a->definition),box);
             const float max_hp=prefab_hp(*c.content->actors[a->definition]);
-            if(max_hp>0)bar({box.x+2,box.y+box.height-6,box.width-4,5},world_health(c.world,e)/max_hp,color(p.ui_valid));
+            if(max_hp>0)bar({box.x+2,box.y+box.height-6,box.width-4,5},world_health(c.match->world,e)/max_hp,color(p.ui_valid));
             if(i+offset==0)ui::ui_border(c.hud,box,2,accent);
-            if(hud_contains(box,c.mx,c.my))snprintf(hover,sizeof(hover),"%s | HP %.0f | Click: focus, Shift: remove",prefab_name(*c.content->actors[a->definition]),world_health(c.world,e));
+            if(hud_contains(box,c.mx,c.my))snprintf(hover,sizeof(hover),"%s | HP %.0f | Click: focus, Shift: remove",prefab_name(*c.content->actors[a->definition]),world_health(c.match->world,e));
         }
     }else if(chosen){
         InventoryTotals totals{};LogisticsTask task{};
         if(inventory_totals(stock,c.selection.entries[0],&totals)){
             const char *tool=totals.equipped<c.content->resource_count?prefab_name(*c.content->resources[totals.equipped]):"Unarmed";
-            snprintf(line,sizeof(line),"%u selected  |  %.1f m/s  |  %s",c.selection.count,world_motion(c.world,c.selection.entries[0])->speed,tool);detail(25,line,ink);
+            snprintf(line,sizeof(line),"%u selected  |  %.1f m/s  |  %s",c.selection.count,world_motion(c.match->world,c.selection.entries[0])->speed,tool);detail(25,line,ink);
             const auto worker=c.selection.entries[0];
-            const auto *move=static_cast<const MoveOrder *>(ecs::ecs_get_const(c.world.ecs,worker,c.world.movement));
+            const auto *move=static_cast<const MoveOrder *>(ecs::ecs_get_const(c.match->world.ecs,worker,c.match->world.movement));
             const char *phase=move&&move->route.generation?(move->state==MOVE_BLOCKED?"Waiting for path":"Moving"):"Idle";
             const char *subject=nullptr;float progress=-1;
-            if(logistics_task(c.logistics,worker,&task)){
+            if(logistics_task(c.match->logistics,worker,&task)){
                 switch(task.phase){
                 case LOGISTICS_TO_SOURCE:phase="To warehouse";break;case LOGISTICS_LOADING:phase="Loading";break;
                 case LOGISTICS_TO_DEPOSIT:phase="To resource";break;case LOGISTICS_EXTRACTING:phase="Gathering";break;
@@ -168,33 +168,33 @@ bool hud(Client &c){
                 if(task.queued_access)phase="Waiting for access";
                 else if(task.release_pending)phase="Clearing access";
                 if(task.resource<c.content->resource_count&&task.phase!=LOGISTICS_COMPLETE)subject=prefab_name(*c.content->resources[task.resource]);
-                if(task.phase==LOGISTICS_EXTRACTING&&task.deposit_index<c.economy.deposit_count)
-                    progress=float(double(task.elapsed_ns)/c.economy.deposits[task.deposit_index].work_ns);
-                else if((task.phase==LOGISTICS_LOADING||task.phase==LOGISTICS_DELIVERING)&&c.economy.handling_ns)
-                    progress=float(double(task.elapsed_ns)/c.economy.handling_ns);
+                if(task.phase==LOGISTICS_EXTRACTING&&task.deposit_index<c.match->economy.deposit_count)
+                    progress=float(double(task.elapsed_ns)/c.match->economy.deposits[task.deposit_index].work_ns);
+                else if((task.phase==LOGISTICS_LOADING||task.phase==LOGISTICS_DELIVERING)&&c.match->economy.handling_ns)
+                    progress=float(double(task.elapsed_ns)/c.match->economy.handling_ns);
             }
             ecs::EcsEntity assigned_site{};ConstructionTask construction{};
-            if(construction_worker_site(c.construction,worker,&assigned_site)&&
-               construction_task(c.construction,assigned_site,&construction)){
+            if(construction_worker_site(c.match->construction,worker,&assigned_site)&&
+               construction_task(c.match->construction,assigned_site,&construction)){
                 BuildingView b_data{};const auto *b=owned_building(c,assigned_site,&b_data);
                 if(b){
                     phase=construction.phase==CONSTRUCTION_WORKING?"Building":construction.phase==CONSTRUCTION_TO_SITE?"To building":"Construction paused";
                     subject=prefab_name(*c.content->buildings[b->definition]);
                     if(construction.phase==CONSTRUCTION_WORKING)
-                        progress=float(double(construction.elapsed_ns)/c.economy.buildings[b->definition].construction_ns);
+                        progress=float(double(construction.elapsed_ns)/c.match->economy.buildings[b->definition].construction_ns);
                 }
             }
             CombatTask attack{};
-            if(combat_task(c.combat,worker,&attack)){
+            if(combat_task(c.match->combat,worker,&attack)){
                 ActorView victim_data{};const auto *victim=actor(c,attack.target,&victim_data);
                 if(victim)subject=prefab_name(*c.content->actors[victim->definition]);
                 phase=attack.phase==COMBAT_STRIKING?"Attacking":attack.phase==COMBAT_PURSUING?"Pursuing":attack.phase==COMBAT_COMPLETE?"Attack complete":attack.phase==COMBAT_WAITING?"Waiting for attack access":"Attack paused";
-                const auto *weapon=world_attack(c.world,worker);
+                const auto *weapon=world_attack(c.match->world,worker);
                 if(attack.phase==COMBAT_STRIKING&&weapon&&weapon->period_ns)
                     progress=float(double(attack.elapsed_ns)/weapon->period_ns);
             }
             OrderView orders{};
-            if(orders_view(c.orders,worker,&orders)&&!orders.active){
+            if(orders_view(c.match->orders,worker,&orders)&&!orders.active){
                 if(orders.last==ORDER_WAITING){phase="Queued: waiting";subject=nullptr;}
                 else if(orders.last==ORDER_REJECTED){phase="Order unavailable";subject=nullptr;}
                 else if(orders.last==ORDER_INTERRUPTED){phase="Order interrupted";subject=nullptr;}
@@ -214,31 +214,31 @@ bool hud(Client &c){
         }
     }else if(source){
         uint64_t remaining{};
-        inventory_deposit_remaining(stock,logistics_deposit_entity(c.logistics,c.selected_deposit),&remaining);
+        inventory_deposit_remaining(stock,logistics_deposit_entity(c.match->logistics,c.selected_deposit),&remaining);
         snprintf(line,sizeof(line),"%llu remaining | %.1f kg",(unsigned long long)remaining,double(remaining)*prefab_unit_mass(*c.content->resources[source->resource]));
         detail(28,line,ink);
         const char *tool=source->required_tool<c.content->resource_count?prefab_name(*c.content->resources[source->required_tool]):"Hands";
         snprintf(line,sizeof(line),"Tool: %s | %.2fs / unit",tool,double(source->work_ns)*1e-9);detail(52,line,muted);
         detail(79,"Choose worker, right-click resource to gather.",accent,.64f);
     }else if(building){
-        const auto &def=c.economy.buildings[building->definition];
+        const auto &def=c.match->economy.buildings[building->definition];
         float progress=0;bool show_progress=false;
         if(!building->finished){
-            ConstructionTask t{};construction_task(c.construction,c.selected_building,&t);
+            ConstructionTask t{};construction_task(c.match->construction,c.selected_building,&t);
             progress=def.construction_ns?float(double(t.elapsed_ns)/def.construction_ns):0;show_progress=true;
             const char *phase=t.phase==CONSTRUCTION_WORKING?"working":t.phase==CONSTRUCTION_TO_SITE?"worker travelling":"waiting for labor/materials";
             snprintf(line,sizeof(line),"Construction %.0f%% | %s",progress*100,phase);
             costs=def.construction_inputs;cost_count=def.construction_input_count;
-        }else if(c.recruitment_choice<c.economy.recruitment_count&&c.economy.recruitments[c.recruitment_choice].building==building->definition){
-            const auto &r=c.economy.recruitments[c.recruitment_choice];RecruitmentTask t{};
-            const bool ordered=recruitment_task(c.recruitment,c.selected_building,&t)&&t.recruitment==c.recruitment_choice;
+        }else if(c.recruitment_choice<c.match->economy.recruitment_count&&c.match->economy.recruitments[c.recruitment_choice].building==building->definition){
+            const auto &r=c.match->economy.recruitments[c.recruitment_choice];RecruitmentTask t{};
+            const bool ordered=recruitment_task(c.match->recruitment,c.selected_building,&t)&&t.recruitment==c.recruitment_choice;
             progress=ordered?float(double(t.elapsed_ns)/r.duration_ns):0;show_progress=ordered;
             snprintf(line,sizeof(line),"Train %s | %.1fs | %s",prefab_name(*c.content->actors[r.actor]),double(r.duration_ns)*1e-9,
                 !ordered?"ready":t.phase==RECRUITMENT_TRAINING?"training":t.phase==RECRUITMENT_WAITING?"waiting":"complete");
             costs=r.inputs;cost_count=r.input_count;
-        }else if(c.recipe_choice<c.economy.recipe_count&&c.economy.recipes[c.recipe_choice].building==building->definition){
-            const auto &r=c.economy.recipes[c.recipe_choice];RecipeTask t{};
-            const bool ordered=logistics_recipe_task(c.logistics,c.selected_building,&t)&&t.recipe==c.recipe_choice;
+        }else if(c.recipe_choice<c.match->economy.recipe_count&&c.match->economy.recipes[c.recipe_choice].building==building->definition){
+            const auto &r=c.match->economy.recipes[c.recipe_choice];RecipeTask t{};
+            const bool ordered=logistics_recipe_task(c.match->logistics,c.selected_building,&t)&&t.recipe==c.recipe_choice;
             progress=ordered?float(double(t.elapsed_ns)/r.duration_ns):0;show_progress=ordered;
             snprintf(line,sizeof(line),"%s | %.1fs | %s",prefab_name(*c.content->resources[r.outputs[0].resource]),double(r.duration_ns)*1e-9,
                 !ordered?"recipe ready":t.phase==RECIPE_RUNNING?"processing":t.phase==RECIPE_PAUSED?"paused":"complete");
@@ -317,7 +317,7 @@ bool hud(Client &c){
         }
     }else if(source){
         uint64_t remaining{};
-        inventory_deposit_remaining(stock,logistics_deposit_entity(c.logistics,c.selected_deposit),&remaining);
+        inventory_deposit_remaining(stock,logistics_deposit_entity(c.match->logistics,c.selected_deposit),&remaining);
         icon(resource_icon(source->resource),{layout.inventory.x,layout.inventory.y,40,40});
         snprintf(line,sizeof(line),"%llu units",(unsigned long long)remaining);
         clipped_text({layout.inventory.x+46,layout.inventory.y+10,layout.inventory.width-46,24},line,ink,.7f);
@@ -327,7 +327,7 @@ bool hud(Client &c){
     }
     const auto hover_action=hud_hit(layout,c.mx,c.my);
     uint64_t queued=0;
-    for(uint32_t i=0;i<c.selection.count;++i){OrderView v{};if(orders_view(c.orders,c.selection.entries[i],&v))queued+=v.pending;}
+    for(uint32_t i=0;i<c.selection.count;++i){OrderView v{};if(orders_view(c.match->orders,c.selection.entries[i],&v))queued+=v.pending;}
     const char *heading_commands=needs_headquarters(c)?"SETTLEMENT":c.selection.count>1?"GROUP ORDERS":c.selection.count?"UNIT ORDERS":
         building?"FACILITY":source?"RESOURCE":"INSPECT";
     if(queued)snprintf(line,sizeof(line),"%s | %llu queued",heading_commands,(unsigned long long)queued);
@@ -363,9 +363,9 @@ bool hud(Client &c){
             const char *name="";uint32_t tile_id=art.fallback;
             switch(c.choice_mode){
                 case HUD_BUILD:name=prefab_name(*c.content->buildings[i]);tile_id=building_icon(i);break;
-                case HUD_RECIPE:{const auto &r=c.economy.recipes[i];name=prefab_name(*c.content->resources[r.outputs[0].resource]);tile_id=resource_icon(r.outputs[0].resource);break;}
-                case HUD_TRAIN:{const auto &r=c.economy.recruitments[i];name=prefab_name(*c.content->actors[r.actor]);tile_id=actor_icon(r.actor);break;}
-                case HUD_TOOL:{const auto r=c.economy.tools[i].resource;name=prefab_name(*c.content->resources[r]);tile_id=resource_icon(r);break;}
+                case HUD_RECIPE:{const auto &r=c.match->economy.recipes[i];name=prefab_name(*c.content->resources[r.outputs[0].resource]);tile_id=resource_icon(r.outputs[0].resource);break;}
+                case HUD_TRAIN:{const auto &r=c.match->economy.recruitments[i];name=prefab_name(*c.content->actors[r.actor]);tile_id=actor_icon(r.actor);break;}
+                case HUD_TOOL:{const auto r=c.match->economy.tools[i].resource;name=prefab_name(*c.content->resources[r]);tile_id=resource_icon(r);break;}
                 default:break;
             }
             tile(c,box,{.035f,.04f,.04f,.94f},hud_contains(box,c.mx,c.my)?accent:muted);
@@ -373,7 +373,7 @@ bool hud(Client &c){
             clipped_text({box.x+46,box.y+9,box.width-51,25},name,ink,.76f);
         }
     }
-    if(const auto *weather=environment_sample(c.environment)){
+    if(const auto *weather=environment_sample(c.match->environment)){
         const uint32_t minutes=uint32_t(weather->phase*24*60);
         char clock[96]{};
         snprintf(clock,sizeof(clock),"%02u:%02u | %s",(minutes/60)%24,minutes%60,c.environment_config->weather[weather->weather_to].name);

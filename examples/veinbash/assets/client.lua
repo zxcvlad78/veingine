@@ -16,8 +16,8 @@ client_config{
  players={
   -- High-chroma affiliation on the existing cloth/banner mask, not a
   -- uniform body tint: cool blue against warm vermilion at RTS distance.
-  {id="covenant",start="west_basin",tint={.18,.56,1},controlled=true},
-  {id="wayfarers",start="east_rise",tint={1,.16,.075},controlled=false}
+  {id="covenant",start="west_basin",tint={.18,.56,1},controlled=true,place_at_start=false},
+  {id="wayfarers",start="east_rise",tint={1,.16,.075},controlled=false,place_at_start=true}
  },
  spawns=spawn,
  font="DejaVuSerifCondensed.ttf",

@@ -44,9 +44,9 @@ void selection_ring(Client &c,float x,float z,float radius,ui::UiColor tint,uint
 // complete chosen building can actually be placed at this cell centre,
 // not that one isolated cell of its foundation happens to be empty.
 void placement_grid(Client &c,uint32_t definition,float x,float z,bool initial,const ClientPalette &p){
-    uint32_t center{};if(!map_world_to_cell(c.world.map,x,z,&center))return;
-    const auto columns=map_columns(c.world.map),rows=map_rows(c.world.map);
-    const float cell=map_cell_size(c.world.map),half=cell*.5f;
+    uint32_t center{};if(!map_world_to_cell(c.match->world.map,x,z,&center))return;
+    const auto columns=map_columns(c.match->world.map),rows=map_rows(c.match->world.map);
+    const float cell=map_cell_size(c.match->world.map),half=cell*.5f;
     const int64_t cx=center%columns,cz=center/columns;
     // At most 441 candidates/13230 UI vertices, even on a finer nav grid.
     // The limit concerns only the preview, never simulation placement.
@@ -57,7 +57,7 @@ void placement_grid(Client &c,uint32_t definition,float x,float z,bool initial,c
         const auto ix=cx+dx,iz=cz+dz;
         if(ix<0||iz<0||ix>=columns||iz>=rows)continue;
         float px{},pz{};
-        if(!map_cell_center(c.world.map,uint32_t(ix)+uint32_t(iz)*columns,&px,&pz)||hypotf(px-x,pz-z)>radius||
+        if(!map_cell_center(c.match->world.map,uint32_t(ix)+uint32_t(iz)*columns,&px,&pz)||hypotf(px-x,pz-z)>radius||
            !surveyed(c,px,pz))continue;
         const auto state=placement_preview(c,definition,px,pz,initial);
         const auto tint=state==PLACEMENT_OK?color(p.ui_valid):color(p.ui_warning);
@@ -78,7 +78,7 @@ void world_overlay(Client &c){
     const auto &p=c.config->colors;
     const auto panel=color(p.ui_panel,.98f),accent=color(p.ui_accent),
         friendly=color(c.config->players[c.config->local_player].tint),enemy=color(p.ui_warning);
-    auto *stock=logistics_inventory(c.logistics);
+    auto *stock=logistics_inventory(c.match->logistics);
     if(c.selected_deposit!=UINT32_MAX&&!deposit_available(c,c.selected_deposit))c.selected_deposit=UINT32_MAX;
     // Inspect only the actual object under the cursor. Dense harvestable forests
     // must not turn into a wall of floating resource labels.
@@ -90,7 +90,7 @@ void world_overlay(Client &c){
         else if(c.command_mode==HUD_MOVE||c.selection.count)c.cursor_role=CURSOR_MOVE;
         else if(hovered_deposit!=UINT32_MAX)c.cursor_role=CURSOR_INSPECT;
         if(c.selection.count&&hovered_deposit!=UINT32_MAX&&(c.command_mode==HUD_ACTION_COUNT||c.command_mode==HUD_GATHER)){
-            const auto &d=c.economy.deposits[hovered_deposit];
+            const auto &d=c.match->economy.deposits[hovered_deposit];
             bool equipped=false;
             for(uint32_t i=0;i<c.selection.count;++i){
                 if(eligible_order(actor_command_facts(c,c.selection.entries[i]),ORDER_GATHER,d.required_tool)){equipped=true;break;}
@@ -114,8 +114,8 @@ void world_overlay(Client &c){
             c.cursor_role=action_enabled(c,HUD_ATTACK)?CURSOR_ATTACK:CURSOR_INVALID;
     }
     if(hovered_deposit!=UINT32_MAX){
-        const auto &d=c.economy.deposits[hovered_deposit];uint64_t left{};
-        if(inventory_deposit_remaining(stock,logistics_deposit_entity(c.logistics,hovered_deposit),&left)){
+        const auto &d=c.match->economy.deposits[hovered_deposit];uint64_t left{};
+        if(inventory_deposit_remaining(stock,logistics_deposit_entity(c.match->logistics,hovered_deposit),&left)){
             char label[144]{};
             snprintf(label,sizeof(label),"%s: %llu",prefab_name(*c.content->resources[d.resource]),(unsigned long long)left);
             text(c,fminf(c.mx+12,float(c.w)-180),fmaxf(c.my-24,c.config->header_height),label,accent,.8f);
@@ -144,15 +144,15 @@ void world_overlay(Client &c){
             tile(c, {pt.x - 20, pt.y, 40, 5}, panel, accent);
             ui::ui_fill(
                 c.hud,
-                {pt.x - 19, pt.y + 1, 38 * clamp(world_health(c.world,e)/max_hp,0,1), 3},
+                {pt.x - 19, pt.y + 1, 38 * clamp(world_health(c.match->world,e)/max_hp,0,1), 3},
                 friendly);
         }
         // Warcraft-style continuous green ring at foot level.
-        const float radius=actor_collision_radius(c.world,c.selection.entries[i])+c.config->selection_ring_padding;
+        const float radius=actor_collision_radius(c.match->world,c.selection.entries[i])+c.config->selection_ring_padding;
         selection_ring(c,t->translation.x,t->translation.z,radius,color(p.ui_valid),ring_samples);
     }
-    if(c.selected_deposit<c.economy.deposit_count){
-        const auto &d=c.economy.deposits[c.selected_deposit];
+    if(c.selected_deposit<c.match->economy.deposit_count){
+        const auto &d=c.match->economy.deposits[c.selected_deposit];
         float radius=c.config->selection_ring_padding;
         if(d.object_index<c.content->object_count){
             const auto &o=c.content->objects[d.object_index];
@@ -166,7 +166,7 @@ void world_overlay(Client &c){
     }
     if(c.target_valid){
         const float u=clamp(c.target_age/c.config->order_marker_seconds,0,1);
-        const float radius=map_cell_size(c.world.map)*(.25f+.45f*u);
+        const float radius=map_cell_size(c.match->world.map)*(.25f+.45f*u);
         constexpr uint32_t segments=24;
         const auto tint=color(c.target_hostile?p.ui_warning:p.ui_valid,1-u);
         for(uint32_t i=0;i<segments;++i){
@@ -176,7 +176,7 @@ void world_overlay(Client &c){
         }
     }
     if(needs_headquarters(c)||c.build_definition!=UINT32_MAX){
-        const auto *start=c.players[c.config->local_player].start;
+        const auto *start=c.match->players[c.config->local_player].start;
         const uint32_t definition=needs_headquarters(c)?start->building:c.build_definition;
         const auto &def=*c.content->buildings[definition];
         auto outline=[&](float x,float z,ui::UiColor tint){

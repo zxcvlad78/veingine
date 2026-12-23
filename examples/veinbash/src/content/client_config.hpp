@@ -14,7 +14,7 @@ struct ClientSpawn {
 struct ClientPlayer {
     char id[128], start[128];
     float tint[3];
-    bool controlled;
+    bool controlled,place_at_start;
 };
 struct ClientPalette {
     float clear[3], light[3], ambient[3], ground[3], rough[3], blocked[3], ui_panel[3], ui_accent[3],

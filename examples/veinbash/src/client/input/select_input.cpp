@@ -12,8 +12,8 @@ ecs::EcsEntity portrait_subject(const Client &c){
     if(needs_headquarters(c)||c.build_definition!=UINT32_MAX)return {};
     if(c.selection.count)return c.selection.entries[0];
     if(c.selected_building.generation)return c.selected_building;
-    return c.selected_deposit<c.economy.deposit_count?
-        logistics_deposit_entity(c.logistics,c.selected_deposit):ecs::EcsEntity{};
+    return c.selected_deposit<c.match->economy.deposit_count?
+        logistics_deposit_entity(c.match->logistics,c.selected_deposit):ecs::EcsEntity{};
 }
 void choose_building(Client &c,ecs::EcsEntity e){
     selection_clear(c.selection);c.selected_deposit=UINT32_MAX;c.selected_building=e;c.inventory_offset=0;c.selection_offset=0;c.choice_mode=HUD_ACTION_COUNT;
@@ -24,7 +24,7 @@ void choose_building(Client &c,ecs::EcsEntity e){
 bool contains(const Client &c, ecs::EcsEntity e) {return selection_contains(c.selection,e);}
 bool selectable(void *ctx,ecs::EcsEntity e){
     auto &c=*static_cast<Client *>(ctx);ActorView a_data{};const auto *a=actor(c,e,&a_data);
-    return a&&world_alive(c.world,e)&&(a->owner == c.players[c.config->local_player].entity);
+    return a&&world_alive(c.match->world,e)&&(a->owner == c.match->players[c.config->local_player].entity);
 }
 void select_one(Client &c, ecs::EcsEntity e, bool add) {
     c.selected_building={};c.selected_deposit=UINT32_MAX;c.inventory_offset=0;c.selection_offset=0;c.choice_mode=HUD_ACTION_COUNT;
@@ -38,7 +38,7 @@ void select_box(Client &c, float x, float y, bool add) {
                 b = fminf(c.h-c.config->hud_height,fmaxf(c.press_y, y));
     visit_actors(c, [&](ecs::EcsEntity e, const ActorView &a, const scene::Transform &tr) {
         if(a.definition>=c.assets.actor_count||!c.assets.actors[a.definition].generation)return;
-        if ((a.owner != c.players[c.config->local_player].entity) || !world_alive(c.world,e))return;
+        if ((a.owner != c.match->players[c.config->local_player].entity) || !world_alive(c.match->world,e))return;
         r3::ScreenPoint3D p{};
         if (project(c, actor_center(c, a, tr), &p) && p.x >= l && p.x <= r && p.y >= t && p.y <= b)
             selection_add(c.selection,e);
@@ -49,7 +49,7 @@ void select_type(Client &c,ecs::EcsEntity clicked,bool add){
     const uint32_t definition=selected->definition;
     select_one(c,clicked,add);
     visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &t){
-        if(a.definition!=definition||!world_alive(c.world,e)||(a.owner != c.players[c.config->local_player].entity))return;
+        if(a.definition!=definition||!world_alive(c.match->world,e)||(a.owner != c.match->players[c.config->local_player].entity))return;
         r3::ScreenPoint3D p{};
         if(project(c,actor_center(c,a,t),&p)&&p.x>=0&&p.x<c.w&&p.y>=c.config->header_height&&p.y<c.h-c.config->hud_height)
             selection_add(c.selection,e);
@@ -60,8 +60,8 @@ void choose_deposit(Client &c,uint32_t i){
     if(!deposit_available(c,i))return;
     c.selected_building={};selection_clear(c.selection);c.selected_deposit=i;
     c.inventory_offset=c.selection_offset=0;c.choice_mode=HUD_ACTION_COUNT;
-    const auto &d=c.economy.deposits[i];uint64_t left{};
-    inventory_deposit_remaining(logistics_inventory(c.logistics),logistics_deposit_entity(c.logistics,i),&left);
+    const auto &d=c.match->economy.deposits[i];uint64_t left{};
+    inventory_deposit_remaining(logistics_inventory(c.match->logistics),logistics_deposit_entity(c.match->logistics,i),&left);
     snprintf(c.status,sizeof(c.status),"%s: %llu units. Select workers, right-click this resource.",
              prefab_name(*c.content->resources[d.resource]),(unsigned long long)left);
 }
@@ -82,7 +82,7 @@ void focus_selection(Client &c){
     }
     if(n){pan_to(c,float(x/n),float(z/n));return;}
     if(const auto *t=local(c,c.selected_building))pan_to(c,t->translation.x,t->translation.z);
-    else if(c.selected_deposit<c.economy.deposit_count){const auto &d=c.economy.deposits[c.selected_deposit];pan_to(c,d.x,d.z);}
+    else if(c.selected_deposit<c.match->economy.deposit_count){const auto &d=c.match->economy.deposits[c.selected_deposit];pan_to(c,d.x,d.z);}
 }
 bool group_command(Client &c,uint32_t group,bool ctrl,bool shift){
     selection_prune(c.selection,selectable,&c);

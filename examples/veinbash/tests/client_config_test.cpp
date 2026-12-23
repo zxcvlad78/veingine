@@ -45,9 +45,9 @@ int main(int argc,char **argv){
     check(a::asset_release(server,handle)==a::ASSET_OK,"release configuration");
     // Use real Lua schema, including an independently authored three-player fixture.
     const char prefix[]=R"LUA(
-local players={{id='north',start='n',tint={1,0,0},controlled=false},
-{id='west',start='w',tint={0,1,0},controlled=true},
-{id='east',start='e',tint={0,0,1},controlled=false}}
+local players={{id='north',start='n',tint={1,0,0},controlled=false,place_at_start=true},
+{id='west',start='w',tint={0,1,0},controlled=true,place_at_start=false},
+{id='east',start='e',tint={0,0,1},controlled=false,place_at_start=true}}
 local conf={title='Test',scenario_title='Test',players=players,spawns={{owner='east',definition='unit',x=0,z=0},
  {owner='west',definition='unit',x=2,z=2}},font='a.ttf',cursor_art={paths={"ui/cursors/default.tex","ui/cursors/move.tex","ui/cursors/gather.tex","ui/cursors/gather_wood.tex","ui/cursors/gather_ore.tex","ui/cursors/construct.tex","ui/cursors/haul.tex","ui/cursors/inspect.tex","ui/cursors/invalid.tex","ui/cursors/attack.tex"},hot_x=5,hot_y=4,tools={{key="axe",tile=3},{key="pickaxe",tile=4}}},hud_art={atlas='ui.tex',columns=8,rows=8,tile_size=128,padding=2,frame={0,1,2,3,4,5,6,7},actions={8,9,10,11,12,13,12,14,15,16,17,18,19,17,34,36,15,10,34},population=25,fallback=31,resources={{key='example',tile=20}},actors={},buildings={}},
  portrait={size=192,refresh_hz=24,vertical_fov=.62,yaw=.22,pitch=.04,actor_center=.73,actor_span=.48,building_margin=1.15,key_yaw_offset=-.55,key_elevation=.64,background={.018,.027,.039},exposure=1,light={2.2,1.8,1.4},ambient={.10,.10,.12},sky={.25,.33,.42},ground={.14,.095,.06},rim={.38,.55,.72},rim_strength=.16},

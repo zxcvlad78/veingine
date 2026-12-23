@@ -1,0 +1,131 @@
+#include "simulation/match/match.hpp"
+#include "asset_wait.hpp"
+#include "veingine/ecs/component.hpp"
+#include "veingine/ecs/query.hpp"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+namespace v=veingine::examples::veinbash;
+namespace e=veingine::ecs;
+namespace a=veingine::assets;
+namespace s=veingine::scene;
+static void check(bool valid,const char *label,const char *error=""){
+    if(!valid){fprintf(stderr,"MatchRuntime: %s (%s)\n",label,error);exit(1);}
+}
+constexpr uint64_t step_ns=100000000;
+constexpr char scenario[]=R"LUA(
+local costs={} for i=1,20*20 do costs[i]=1 end
+return {version=3,prefabs={
+{id='axe',components={identity={name='Axe'},item_mass={unit_mass=1}}},
+{id='timber',components={identity={name='Timber'},item_mass={unit_mass=2}}},
+{id='worker',components={identity={name='Worker'},mesh={key='worker.mesh'},health={hp=90},motion={speed=2,radius=.2},vision={sight=16}}},
+{id='hall',components={identity={name='Hall'},mesh={key='hall.mesh'},health={hp=100},footprint={width=1,depth=1},vision={sight=5}}}},
+map={columns=20,rows=20,cell_size=1,costs=costs,starts={{id='west',building='hall',x=-5.5,z=-5.5},{id='east',building='hall',x=5.5,z=5.5}}}}
+)LUA";
+constexpr char economy[]=R"LUA(return {version=1,blocked_retry_ns=2000000000,handling_ns=200000000,
+ tools={{resource='axe'}},actors={{actor='worker',capacity_units=8,capacity_kg=30,equipped_tool='axe'}},
+ buildings={{building='hall',capacity_units=50,capacity_kg=200,access_x=2,access_z=0,interact_range=1.1}},
+ deposits={{id='grove',resource='timber',required_tool='axe',quantity=3,work_ns=200000000,x=-.5,z=-5.5,interact_range=1.1}},recipes={}})LUA";
+const v::ContentLimits limits{4096,1<<20,4<<20,1<<16,1000000};
+a::AssetHandle request(a::AssetServer *server,a::AssetTypeId type,const char *key,const char *memory=nullptr,size_t bytes=0){
+    a::AssetHandle h{};a::AssetInfo info{};
+    check((memory?a::asset_request_memory(server,type,key,0,memory,bytes,&h):a::asset_request(server,type,key,0,&h))==a::ASSET_OK&&
+          veinbash_test::wait_asset(server,h,&info,5000)&&info.state==a::ASSET_READY,key);return h;
+}
+struct Digest {uint64_t value{UINT64_C(14695981039346656037)};};
+static void add(Digest &h,uint64_t v){for(unsigned i=0;i<8;++i){h.value=(h.value^uint8_t(v>>(i*8)))*UINT64_C(1099511628211);}}
+static void fp(Digest &h,float f){uint32_t bits{};memcpy(&bits,&f,sizeof(bits));add(h,bits);}
+static void dp(Digest &h,double f){uint64_t bits{};memcpy(&bits,&f,sizeof(bits));add(h,bits);}
+static void ent(Digest &h,e::EcsEntity entity){add(h,entity.index);add(h,entity.generation);}
+static void text(Digest &h,const char *str){for(;str&&*str;++str)add(h,uint8_t(*str));add(h,0);}
+template<typename T>const T *get(const v::MatchRuntime &m,e::EcsEntity entity,e::EcsComponent component){return static_cast<const T *>(e::ecs_get_const(m.world.ecs,entity,component));}
+// Canonical field-by-field state for this regression. No pointers, padding,
+// observer state or raw component IDs participate in the hash.
+static uint64_t digest(const v::MatchRuntime &m){
+    Digest h;add(h,m.tick);add(h,e::ecs_stats(m.world.ecs).entities);add(h,v::construction_remaining(m.construction));
+    for(uint32_t p=0;p<m.player_count;++p){const auto &player=m.players[p];text(h,player.id);ent(h,player.entity);
+        const auto *state=get<v::Player>(m,player.entity,m.world.player);check(state,"player component");add(h,state->starting_building);ent(h,state->headquarters);
+        const auto *cells=v::fog_cells(m.fog,p);check(cells,"fog cells");for(uint32_t i=0;i<v::map_cell_count(m.world.map);++i)add(h,cells[i]);}
+    for(uint32_t i=0;i<v::map_cell_count(m.world.map);++i){uint16_t cost{};check(v::map_cell_cost(m.world.map,i,&cost),"map cost");add(h,cost);}
+    const auto *env=static_cast<const v::EnvironmentState *>(e::ecs_get_const(m.environment.world,m.environment.entity,m.environment.component));check(env,"environment state");
+    add(h,env->day_time_ns);add(h,env->weather_age_ns);add(h,env->weather_duration_ns);add(h,env->rng);add(h,env->weather_from);add(h,env->weather_to);
+    auto *stock=v::logistics_inventory(m.logistics);
+    for(uint32_t i=0;i<m.economy.deposit_count;++i){const auto d=v::logistics_deposit_entity(m.logistics,i);uint64_t q{};check(v::inventory_deposit_remaining(stock,d,&q),"remaining source");ent(h,d);add(h,q);}
+    // Sort only in the test, so ECS storage order cannot hide a difference.
+    auto *owned=static_cast<e::EcsEntity *>(calloc(m.world.max_entities,sizeof(e::EcsEntity)));check(owned,"digest scratch");uint32_t count=0;
+    e::EcsQuery query{};e::EcsBatch batch{};e::EcsStatus status{};
+    check(e::ecs_query_begin(m.world.ecs,{&m.world.owner,1},{},&query)==e::ECS_OK,"owner query");
+    while((status=e::ecs_query_next(&query,&batch))==e::ECS_OK){check(batch.count<=m.world.max_entities-count,"owner count");memcpy(owned+count,batch.entities,size_t(batch.count)*sizeof(*owned));count+=batch.count;}
+    check(status==e::ECS_END,"owner query completed");qsort(owned,count,sizeof(*owned),[](const void *a,const void *b){const auto x=static_cast<const e::EcsEntity *>(a)->index,y=static_cast<const e::EcsEntity *>(b)->index;return x<y?-1:x>y;});
+    for(uint32_t i=0;i<count;++i){const auto entity=owned[i];ent(h,entity);ent(h,v::world_owner(m.world,entity));
+        const auto *prefab=v::world_prefab(m.world,entity);text(h,prefab?prefab->id:nullptr);
+        const auto *transform=get<s::Transform>(m,entity,m.world.scene.local);add(h,transform!=nullptr);if(transform){fp(h,transform->translation.x);fp(h,transform->translation.y);fp(h,transform->translation.z);fp(h,transform->rotation.x);fp(h,transform->rotation.y);fp(h,transform->rotation.z);fp(h,transform->rotation.w);fp(h,transform->scale.x);fp(h,transform->scale.y);fp(h,transform->scale.z);}
+        const auto *hp=get<v::Health>(m,entity,m.world.health);add(h,hp!=nullptr);if(hp)fp(h,hp->hp);
+        const auto *motion=v::world_motion(m.world,entity);add(h,motion!=nullptr);if(motion){fp(h,motion->speed);fp(h,motion->radius);}
+        const auto *vision=get<v::Vision>(m,entity,m.world.vision);add(h,vision!=nullptr);if(vision)fp(h,vision->sight);
+        const auto *attack=v::world_attack(m.world,entity);add(h,attack!=nullptr);if(attack){fp(h,attack->damage);fp(h,attack->reach);add(h,attack->period_ns);add(h,attack->impact_ns);}
+        const auto *shape=get<v::Footprint>(m,entity,m.world.footprint);add(h,shape!=nullptr);if(shape){fp(h,shape->width);fp(h,shape->depth);fp(h,shape->foundation_max_height_delta);}
+        const auto *appearance=get<v::IndividualAppearance>(m,entity,m.world.appearance);add(h,appearance!=nullptr);if(appearance){add(h,appearance->appearance_seed);add(h,appearance->appearance_code);}
+        const auto *construction=get<v::ConstructionState>(m,entity,m.world.construction_state);add(h,construction!=nullptr);if(construction)add(h,construction->finished);
+        const auto *move=get<v::MoveOrder>(m,entity,m.world.movement);add(h,move!=nullptr);if(move){add(h,move->route.index);add(h,move->route.generation);add(h,move->waypoint);add(h,move->state);add(h,move->detour_goal);add(h,move->destination);add(h,move->detour_steps);ent(h,move->authorized_owner);add(h,move->direct_checked);}
+        v::InventoryTotals totals{};const bool has=v::inventory_totals(stock,entity,&totals);add(h,has);
+        if(has){add(h,totals.units);dp(h,totals.mass_kg);add(h,totals.equipped);add(h,totals.equipped_slots);for(uint32_t r=0;r<m.world.content->resource_count;++r){uint64_t n{},reserved{};check(v::inventory_quantity(stock,entity,r,&n)&&v::inventory_equipped_quantity(stock,entity,r,&reserved),"stock digest");add(h,n);add(h,reserved);}}
+        v::LogisticsTask log{};const bool has_log=v::logistics_task(m.logistics,entity,&log);add(h,has_log);if(has_log){ent(h,log.owner);ent(h,log.deposit);ent(h,log.storage);add(h,log.deposit_index);add(h,log.elapsed_ns);add(h,log.phase);add(h,log.status);add(h,log.kind);add(h,log.resource);add(h,log.requested);add(h,log.loaded);add(h,log.delivered);add(h,log.commit.tick);add(h,log.commit.amount);add(h,log.commit.kind);add(h,log.commit.depleted);}
+        v::CombatTask combat{};const bool has_combat=v::combat_task(m.combat,entity,&combat);add(h,has_combat);if(has_combat){ent(h,combat.owner);ent(h,combat.target);add(h,combat.elapsed_ns);add(h,combat.retry_ns);add(h,combat.phase);add(h,combat.status);}
+        v::ConstructionTask site{};const bool has_site=v::construction_task(m.construction,entity,&site);add(h,has_site);if(has_site){ent(h,site.owner);ent(h,site.worker);add(h,site.elapsed_ns);add(h,site.phase);add(h,site.status);}
+        v::RecruitmentTask train{};const bool has_train=v::recruitment_task(m.recruitment,entity,&train);add(h,has_train);if(has_train){ent(h,train.owner);add(h,train.recruitment);add(h,train.elapsed_ns);add(h,train.phase);add(h,train.status);ent(h,train.spawned);}
+        v::OrderView order{};const bool has_order=v::orders_view(m.orders,entity,&order);add(h,has_order);if(has_order){add(h,order.active);add(h,order.kind);add(h,order.pending);add(h,order.last);add(h,order.native_status);}
+    }
+    free(owned);return h.value;
+}
+int main(int argc,char **argv){
+    check(argc==2,"asset root");char error[512]{};v::Content content{};
+    check(v::content_load(&content,scenario,sizeof(scenario)-1,limits,error,sizeof(error)),"content",error);
+    auto *server=a::asset_server_create({argv[1],3,2,1,1,1024,64*1024,4*1024*1024,4096});a::AssetTypeId et{},wt{};
+    check(server&&a::asset_register(server,v::economy_content_asset_loader(&limits),&et)==a::ASSET_OK&&a::asset_register(server,v::environment_config_loader(),&wt)==a::ASSET_OK,"CPU asset loaders");
+    const auto econ=request(server,et,"match_economy.lua",economy,sizeof(economy)-1),env=request(server,wt,"environment.lua");
+    const auto *raw=static_cast<const v::EconomyContent *>(a::asset_get(server,econ,et));const auto *weather=static_cast<const v::EnvironmentConfig *>(a::asset_get(server,env,wt));
+    const v::MatchPlayerDef players[]{{"blue","west",true},{"orange","east",false}};
+    const v::MatchSpawnDef spawns[]{{"worker",0,-3.5f,-4.5f},{"worker",1,4.5f,3.5f}};
+    const v::MatchConfig config{{{128,64,96},1<<20},{8,4,1<<20,64},{128,16,1<<20},{},1<<20,1<<20,1<<20,8,4,step_ns,players,2,spawns,2};
+    auto *headless=v::match_create(&content,raw,weather,config,{},error,sizeof(error));check(headless,"headless match",error);
+    auto *observed=v::match_create(&content,raw,weather,config,{1<<20},error,sizeof(error));check(observed,"observed match",error);
+    auto *dropped=v::match_create(&content,raw,weather,config,{1},error,sizeof(error));check(dropped&&dropped->dropped_frames==1,"insufficient observer budget is harmless",error);
+    check(digest(*headless)==digest(*observed)&&digest(*headless)==digest(*dropped),"initial identical authority");
+    v::MatchRuntime *all[]{headless,observed,dropped};
+    for(auto *m:all){
+        const auto owner=m->players[1].entity;const auto before=digest(*m);e::EcsEntity out{};
+        check(v::match_place_headquarters(m,owner,4.5f,3.5f,&out)!=v::PLACEMENT_OK&&!out.generation&&digest(*m)==before,"invalid occupied placement has no side effects");
+        // A setup failure is injected before footprint/HQ publication. It
+        // must not change the terrain revision (even transient blockage).
+        struct SetupProbe {unsigned prepared{},rolled_back{};} probe;
+        const v::WorldPlacementSetup rejected{&probe,[](void *p,e::EcsEntity){++static_cast<SetupProbe *>(p)->prepared;return v::PLACEMENT_LIMIT;},
+            [](void *p,e::EcsEntity){++static_cast<SetupProbe *>(p)->rolled_back;return true;}};
+        const auto revision=v::map_revision(m->world.map);
+        check(v::world_place_headquarters_with(&m->world,owner,5.5f,5.5f,rejected,&out)==v::PLACEMENT_LIMIT&&
+              probe.prepared==1&&probe.rolled_back==1&&!out.generation&&v::map_revision(m->world.map)==revision&&digest(*m)==before,
+              "prepublication initializer failure leaves authority unchanged");
+        check(v::match_place_headquarters(m,owner,5.5f,5.5f,&out)==v::PLACEMENT_OK&&out.generation,"valid retry of manual headquarters");
+        const auto blue=m->players[0].entity;const auto *p=get<v::Player>(*m,blue,m->world.player);check(p&&p->headquarters.generation,"authored automatic headquarters");
+        const auto worker=m->initial_entities[0],source=v::logistics_deposit_entity(m->logistics,0);
+        v::OrderCommand gather{v::ORDER_GATHER,source,p->headquarters};
+        check(v::match_issue(m,blue,&worker,1,gather,false).accepted==1,"physical gather order");
+        v::OrderCommand move{v::ORDER_MOVE,{},{},{},-6.5f,-3.5f};
+        check(v::match_issue(m,blue,&worker,1,move,true).accepted==1,"queued move after gather");
+        check(!v::match_issue(m,owner,&worker,1,move,false).accepted,"foreign order rejected");
+    }
+    bool extraction=false,delivery=false;uint32_t timber{};check(v::content_find_resource(content,"timber",&timber),"timber definition");
+    for(uint32_t i=0;i<220;++i){
+        for(auto *m:all)check(v::match_tick(m),"authoritative fixed tick");
+        const auto expected=digest(*headless);check(expected==digest(*observed)&&expected==digest(*dropped),"headless/observed/dropped observer deterministic digest");
+        if(const auto *event=v::match_actor_frame(*observed,observed->initial_entities[0])){
+            if(event->commit.amount&&event->commit.tick==v::logistics_tick_id(observed->logistics)){
+                extraction|=event->commit.kind==v::LOGISTICS_COMMIT_EXTRACT;delivery|=event->commit.kind==v::LOGISTICS_COMMIT_DROP;}
+        }
+    }
+    const auto *blue=get<v::Player>(*headless,headless->players[0].entity,headless->world.player);uint64_t delivered{};
+    check(extraction&&delivery&&blue&&v::inventory_quantity(v::logistics_inventory(headless->logistics),blue->headquarters,timber,&delivered)&&delivered==3,"actual extraction and delivery journal survives queue dispatch");
+    for(auto *m:all){check(v::inventory_integrity(v::logistics_inventory(m->logistics)),"inventory integrity");v::match_destroy(m);}
+    a::asset_server_destroy(server);v::content_destroy(&content);
+    puts("MatchRuntime: CPU-only deterministic authority, explicit deployment, placement rollback preflight, actual gather/drop and observation failure independence PASS");
+}

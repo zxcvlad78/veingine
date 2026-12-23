@@ -146,20 +146,26 @@ ConstructionStatus construction_place(Construction *c,ecs::EcsEntity owner,uint3
        !def.capacity_units||!(def.capacity_kg>0))return CONSTRUCTION_INVALID;
     if(!logistics_storage_placement_clear(c->logistics,definition,x,z))return CONSTRUCTION_PLACEMENT;
     if(!reserve_completion(c))return CONSTRUCTION_LIMIT;
-    ecs::EcsEntity site{};
-    const auto placed=world_place_building(c->world,owner,definition,x,z,&site);
-    if(placed!=PLACEMENT_OK)return placed==PLACEMENT_LIMIT?CONSTRUCTION_LIMIT:CONSTRUCTION_PLACEMENT;
-    const auto registered=logistics_register_building(c->logistics,site);
-    if(registered!=INVENTORY_OK){
-        world_remove_building(c->world,site);
-        return inventory_status(registered);
-    }
-    const ConstructionTask initial{owner,{},{},0,CONSTRUCTION_WAITING,CONSTRUCTION_OK};
-    const auto added=ecs::ecs_add(c->world->ecs,site,c->task,&initial);
-    if(added!=ecs::ECS_OK){
-        const auto detached=inventory_detach(logistics_inventory(c->logistics),site,owner);
-        if(detached==INVENTORY_OK)world_remove_building(c->world,site);
-        return added==ecs::ECS_LIMIT||added==ecs::ECS_MEMORY?CONSTRUCTION_LIMIT:CONSTRUCTION_INVALID;
+    struct Context {Construction *construction;ecs::EcsEntity owner;ConstructionStatus status;bool stock,task;} context{c,owner,CONSTRUCTION_OK,false,false};
+    const WorldPlacementSetup setup{&context,[](void *opaque,ecs::EcsEntity site){
+        auto &p=*static_cast<Context *>(opaque);auto *c=p.construction;
+        const auto registered=logistics_register_building(c->logistics,site);
+        if(registered!=INVENTORY_OK){p.status=inventory_status(registered);return registered==INVENTORY_LIMIT?PLACEMENT_LIMIT:PLACEMENT_INVALID;}
+        p.stock=true;
+        const ConstructionTask initial{p.owner,{},{},0,CONSTRUCTION_WAITING,CONSTRUCTION_OK};
+        const auto added=ecs::ecs_add(c->world->ecs,site,c->task,&initial);
+        if(added!=ecs::ECS_OK){p.status=added==ecs::ECS_LIMIT||added==ecs::ECS_MEMORY?CONSTRUCTION_LIMIT:CONSTRUCTION_INVALID;return p.status==CONSTRUCTION_LIMIT?PLACEMENT_LIMIT:PLACEMENT_INVALID;}
+        p.task=true;return PLACEMENT_OK;
+    },[](void *opaque,ecs::EcsEntity site){
+        auto &p=*static_cast<Context *>(opaque);auto *c=p.construction;
+        if(p.task&&ecs::ecs_remove(c->world->ecs,site,c->task)!=ecs::ECS_OK)return false;
+        return !p.stock||inventory_detach(logistics_inventory(c->logistics),site,p.owner)==INVENTORY_OK;
+    }};
+    ecs::EcsEntity site{};const auto placed=world_place_building_with(c->world,owner,definition,x,z,setup,&site);
+    if(placed!=PLACEMENT_OK){
+        if(placed==PLACEMENT_INTERNAL)return CONSTRUCTION_INVALID;
+        if(context.status!=CONSTRUCTION_OK)return context.status;
+        return placed==PLACEMENT_LIMIT?CONSTRUCTION_LIMIT:CONSTRUCTION_PLACEMENT;
     }
     --c->remaining;
     *out=site;
