@@ -43,7 +43,7 @@ struct HudArt {
 inline constexpr uint32_t max_control_groups=16; // bounded hotkey storage
 inline constexpr uint32_t minimum_foreground_fps=20,maximum_foreground_fps=60;
 struct MainMenuStyle {
-    char title[64],start[64],exit[64],settings[64];
+    char title[64],start[64],exit[64],settings[64],background[256];
     char settings_title[64],foreground_label[64],background_label[64],volume_label[64],fullscreen_label[64],apply_label[64],cancel_label[64];
     uint32_t settings_height,settings_row_height,settings_font,settings_step,volume_step;
     uint32_t width_percent,max_width,height,padding,gap,title_height,map_height,button_height;

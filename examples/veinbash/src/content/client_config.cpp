@@ -144,10 +144,17 @@ int parse(lua_State *l) {
     string(l, 1, "font", c.font, sizeof(c.font));
     lua_read::field(l,1,"menu");require(l,lua_istable(l,-1),"main menu");
     const int menu=lua_gettop(l);
-    lua_read::keys(l,menu,{"title","start","exit","settings","settings_title","foreground_label","background_label","volume_label","fullscreen_label","apply_label","cancel_label","settings_height","settings_row_height","settings_font","settings_step","volume_step","width_percent","max_width","height","padding","gap","title_height","map_height","button_height","title_font","map_font","button_font"});
+    lua_read::keys(l,menu,{"title","start","exit","settings","background","settings_title","foreground_label","background_label","volume_label","fullscreen_label","apply_label","cancel_label","settings_height","settings_row_height","settings_font","settings_step","volume_step","width_percent","max_width","height","padding","gap","title_height","map_height","button_height","title_font","map_font","button_font"});
     string(l,menu,"title",c.menu.title,sizeof(c.menu.title));string(l,menu,"start",c.menu.start,sizeof(c.menu.start));string(l,menu,"exit",c.menu.exit,sizeof(c.menu.exit));
     #define MENU_LABEL(k) string(l,menu,#k,c.menu.k,sizeof(c.menu.k));require(l,*c.menu.k,"empty menu label")
     require(l,*c.menu.title&&*c.menu.start&&*c.menu.exit,"empty menu label");
+    // Missing path intentionally means an unillustrated custom menu.
+    lua_read::field(l,menu,"background");
+    if(!lua_isnil(l,-1)){
+        lua_read::string_at(l,-1,c.menu.background,sizeof(c.menu.background),"menu background path");
+        require(l,path_valid(c.menu.background,strlen(c.menu.background)),"invalid menu background path");
+    }
+    lua_pop(l,1);
     MENU_LABEL(settings);MENU_LABEL(settings_title);MENU_LABEL(foreground_label);MENU_LABEL(background_label);
     MENU_LABEL(volume_label);MENU_LABEL(fullscreen_label);MENU_LABEL(apply_label);MENU_LABEL(cancel_label);
 #undef MENU_LABEL

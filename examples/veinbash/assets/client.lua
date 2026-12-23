@@ -9,7 +9,7 @@ client_config{
   lua_memory_kib=1024,lua_source_bytes=1024,lua_instructions=100000,lua_references=16,custom={{key="about",help="About Veinbash",source="console/about.lua"}},
   height_percent=65,padding=14,gap=5,row_height=25,input_height=34,font_size=18,field_padding=4,field_border=1},
  -- Retained main menu: dimensions in logical pixels, width as viewport percent.
- menu={title="VEINBASH",start="Singleplayer",settings="Settings",exit="Exit",width_percent=88,max_width=720,height=470,
+ menu={title="VEINBASH",background="ui/menu_backdrop.tex",start="Singleplayer",settings="Settings",exit="Exit",width_percent=88,max_width=720,height=470,
   padding=34,gap=12,title_height=70,map_height=40,button_height=66,title_font=52,map_font=25,button_font=29,
   settings_title="Settings",foreground_label="Foreground FPS",background_label="Background FPS",
   volume_label="Master volume",fullscreen_label="Fullscreen",apply_label="Apply",cancel_label="Cancel",

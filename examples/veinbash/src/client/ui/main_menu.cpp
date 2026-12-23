@@ -51,7 +51,12 @@ MenuResult main_menu(Client &c,RunOptions &o,SessionLaunchPaths &launch){
     const auto *catalog=client_session_catalog(c.assets);
     if(!catalog||!c.config||!c.match_config)return MenuResult::error;
     MenuTree m{};SettingsPage settings{};SessionPage session{};bool in_settings=false,in_session=false;
-    if(!session_page_open(session,c,*catalog))return MenuResult::error;
+    // The catalog and view config remain retained while the menu's own
+    // background lease is loaded. It is not part of match preload.
+    if(!client_assets_load_menu_background(c.assets)){status(c,"Menu background asset failed");return MenuResult::error;}
+    if(!session_page_open(session,c,*catalog)){
+        client_assets_release_menu_background(c.assets);return MenuResult::error;
+    }
     MenuResult result=MenuResult::error;
     if(home(m,c,session)&&menu_tree_layout(m,c)){
         result=MenuResult::pending;
@@ -155,6 +160,9 @@ MenuResult main_menu(Client &c,RunOptions &o,SessionLaunchPaths &launch){
             if(!menu_tree_layout(active,c)||!menu_tree_render(active,c)||!pl::window_present(c.window,&c.window_error))result=MenuResult::error;
         }
     }
-    session_page_close(session);menu_tree_destroy(m);return result;
+    session_page_close(session);menu_tree_destroy(m);
+    // Destroy the retained UI trees before dropping their texture lease.
+    if(!client_assets_release_menu_background(c.assets))return MenuResult::error;
+    return result;
 }
 }

@@ -9,8 +9,9 @@ struct MenuTree {
     ui::UiTree *tree{};
     ui::UiComponents ids{};
     ecs::EcsComponent intent{};
+    ecs::EcsEntity root{};
     ui::UiInput input{};
-    int width{},height{};
+    int width{},height{},pixel_width{},pixel_height{};
     bool presented{};
 };
 bool menu_tree_create(MenuTree &,Client &,uint32_t node_capacity);

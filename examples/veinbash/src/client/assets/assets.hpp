@@ -35,7 +35,7 @@ struct ClientAssets {
     assets::AssetServer *server{};
     assets::AssetTypeId catalog_type{};assets::AssetHandle catalog{};
     assets::AssetTypeId content_type{}, config_type{}, mesh_type{}, texture_type{}, raw_type{}, economy_type{}, visual_type{}, srgb_type{}, material_type{}, array_linear_type{}, array_srgb_type{},rig_type{},skin_palette_type{}, hud_texture_type{},environment_type{},match_type{};
-    assets::AssetHandle content{}, config{}, terrain{}, minimap{}, font{}, economy{}, visuals{}, terrain_material{}, water_mesh{}, water_material{}, hud_atlas{},environment{},match{};
+    assets::AssetHandle content{}, config{}, terrain{}, minimap{}, font{}, economy{}, visuals{}, terrain_material{}, water_mesh{}, water_material{}, hud_atlas{},menu_background{},environment{},match{};
     assets::AssetHandle cursors[CURSOR_COUNT]{};
     assets::AssetHandle *actors{}, *buildings{}, *actor_materials{}, *building_materials{}, *materials{};
     assets::AssetHandle *deposit_meshes{}, *deposit_materials{}, *scenery_meshes{}, *scenery_materials{}, *binding_meshes{};
@@ -61,6 +61,9 @@ struct ClientAssets {
 // The registry remains read-only throughout the World lifetime.
 bool client_assets_open(ClientAssets *,const char *root,const char *view_config,const char *pack=nullptr);
 bool client_assets_preload_ui(ClientAssets *);
+// Menu backdrop is a short-lived texture lease on the existing UI loader.
+bool client_assets_load_menu_background(ClientAssets &);
+bool client_assets_release_menu_background(ClientAssets &);
 bool client_assets_select_match(ClientAssets *,const char *match_config);
 bool client_assets_preload(ClientAssets *, const char *scenario,const char *match_config,const char *economy_config,
                            const char *visual_config, const char *environment_config);

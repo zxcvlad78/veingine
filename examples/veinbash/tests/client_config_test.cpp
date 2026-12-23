@@ -38,6 +38,7 @@ int main(int argc,char **argv){
           "authored client configuration through AssetServer");
     const auto *c=static_cast<const v::ClientConfig *>(a::asset_get(server,handle,type));
     check(c&&c->color_count&&c->local_player_id[0]&&c->hud_art.columns>0,"validated dynamic definitions");
+    check(c->menu.background[0],"authored menu background asset path");
     check(c->frame_hz>=20&&c->background_frame_hz>0&&c->background_frame_hz<=c->frame_hz,"validated frame limits");
     check(v::portrait_settings_valid(c->portrait),"validated authored portrait settings");
     check(!strcmp(c->input[v::CAMERA_LEFT],"Left")&&!strcmp(c->input[v::CAMERA_RIGHT],"Right")&&
@@ -171,10 +172,10 @@ local conf={title='Test',scenario_title='Test',console={enabled=true,local_eval=
  rough={0,0,0},blocked={0,0,0},ui_panel={0,0,0},ui_accent={1,1,1},ui_text={1,1,1},ui_muted={0,0,0},ui_valid={0,1,0},ui_warning={1,0,0},map_path={.5,.4,.3},map_obstacle={.1,.2,.1}}}
 )LUA";
     char source[16384]{};
-    const char *variants[]{"conf.frame_hz=30; conf.actions[1],conf.actions[2]=conf.actions[2],conf.actions[1]; conf.actions[2].label='Advance'; client_config(conf)","table.remove(conf.actions,10); client_config(conf)","conf.tick_hz=60; client_config(conf)",
+    const char *variants[]{"conf.menu.background='custom/menu.tex'; conf.frame_hz=30; conf.actions[1],conf.actions[2]=conf.actions[2],conf.actions[1]; conf.actions[2].label='Advance'; client_config(conf)","table.remove(conf.actions,10); client_config(conf)","conf.tick_hz=60; client_config(conf)",
         "conf.group_input={'1','1'}; client_config(conf)","conf.group_double_click_ms=0; client_config(conf)","conf.fog_memory_darkness=1.1; client_config(conf)","conf.fog_budget_mib=8; client_config(conf)","conf.frame_hz=61; client_config(conf)","conf.console=nil; client_config(conf)","conf.console.line_bytes=4097; client_config(conf)","conf.console.local_eval=1; client_config(conf)","conf.console.custom={{key='a',help='x',source='x.lua'},{key='a',help='y',source='y.lua'}}; client_config(conf)","conf.console.custom={{key='x',help='bad',source='../x.lua'}}; client_config(conf)","conf.console.enabled=false; conf.console.local_eval=true; client_config(conf)","conf.frame_hz=0; client_config(conf)","conf.background_frame_hz=61; client_config(conf)",
         "conf.presentation=nil; client_config(conf)","conf.presentation.max_entities=0; client_config(conf)","conf.presentation.max_components=-1; client_config(conf)","conf.presentation.max_archetypes=65537; client_config(conf)","conf.presentation.max_entities=1.5; client_config(conf)","conf.presentation.extra=1; client_config(conf)",
-        "conf.session_menu=nil; client_config(conf)","conf.session_menu.rows=16; client_config(conf)","conf.menu=nil; client_config(conf)","conf.menu.height=160; client_config(conf)","conf.menu.title_font=73; client_config(conf)","conf.menu.settings_step=0; client_config(conf)","conf.menu.settings_height=280; client_config(conf)","conf.menu.exit=''; client_config(conf)", "conf.portrait=nil; client_config(conf)","conf.portrait.size=4096; client_config(conf)","conf.portrait.refresh_hz=0; client_config(conf)","conf.portrait.vertical_fov=0; client_config(conf)",
+        "conf.session_menu=nil; client_config(conf)","conf.session_menu.rows=16; client_config(conf)","conf.menu.background='../escape.tex'; client_config(conf)","conf.menu.background=true; client_config(conf)","conf.menu.background=''; client_config(conf)","conf.menu=nil; client_config(conf)","conf.menu.height=160; client_config(conf)","conf.menu.title_font=73; client_config(conf)","conf.menu.settings_step=0; client_config(conf)","conf.menu.settings_height=280; client_config(conf)","conf.menu.exit=''; client_config(conf)", "conf.portrait=nil; client_config(conf)","conf.portrait.size=4096; client_config(conf)","conf.portrait.refresh_hz=0; client_config(conf)","conf.portrait.vertical_fov=0; client_config(conf)",
         "conf.portrait.actor_center=1; conf.portrait.actor_span=1; client_config(conf)","conf.portrait.light[1]=-1; client_config(conf)","conf.portrait.background[3]=2; client_config(conf)",
         "conf.actions[1].tile=100; client_config(conf)","conf.hud_art.padding=64; client_config(conf)","conf.hud_art.resources[2]=conf.hud_art.resources[1]; client_config(conf)",
         "conf.cursor_art.paths[10]=nil; client_config(conf)","conf.cursor_art.hot_x=-1; client_config(conf)","conf.cursor_art.tools[2]=conf.cursor_art.tools[1]; client_config(conf)","conf.cursor_art.tools[1].tile=8; client_config(conf)",
@@ -190,14 +191,14 @@ local conf={title='Test',scenario_title='Test',console={enabled=true,local_eval=
         if(i==0){
             c=static_cast<const v::ClientConfig *>(a::asset_get(server,handle,type));
             check(c&&c->action_order[0]==v::HUD_STOP&&c->action_order[1]==v::HUD_MOVE&&
-                  !strcmp(c->actions[v::HUD_MOVE].label,"Advance")&&!strcmp(c->menu.start,"Begin")&&c->menu.max_width==600,"stable action keys bind metadata regardless of authored row order");
+                  !strcmp(c->actions[v::HUD_MOVE].label,"Advance")&&!strcmp(c->menu.start,"Begin")&&!strcmp(c->menu.background,"custom/menu.tex")&&c->menu.max_width==600,"stable action keys bind metadata regardless of authored row order");
             v::MatchPlayerDef authored[]{{"east","e",false},{"north","n",true},{"west","w",true}};
             v::MatchConfig config{};config.players=authored;config.player_count=3;
             uint32_t index{};check(c&&c->frame_hz==30&&c->background_frame_hz==20&&v::client_view_bind(*c,config,&index)&&index==2,"three arbitrary view owner tint bindings");
 
         }else if(i==1){
             c=static_cast<const v::ClientConfig *>(a::asset_get(server,handle,type));
-            check(c&&c->action_count==v::HUD_ACTION_COUNT-1&&!c->actions[v::HUD_EQUIP].present&&c->actions[v::HUD_MOVE].present,"authored action subset remains valid");
+            check(c&&c->action_count==v::HUD_ACTION_COUNT-1&&!c->menu.background[0]&&!c->actions[v::HUD_EQUIP].present&&c->actions[v::HUD_MOVE].present,"authored action subset remains valid");
         }else check(info.state==a::ASSET_FAILED&&!a::asset_get(server,handle,type),"invalid view config rejected");
         check(a::asset_release(server,handle)==a::ASSET_OK,"fixture release");
     }

@@ -283,6 +283,16 @@ bool client_assets_preload_ui(ClientAssets *out) {
        atlas->height!=int(cfg->hud_art.rows*cfg->hud_art.tile_size)){fprintf(stderr,"HUD atlas dimensions mismatch\n");return false;}
     return true;
 }
+bool client_assets_load_menu_background(ClientAssets &a){
+    const auto *cfg=client_config(a);
+    if(!a.server||!cfg||a.menu_background.generation)return false;
+    return !cfg->menu.background[0]||request_ready(a.server,a.hud_texture_type,cfg->menu.background,&a.menu_background);
+}
+bool client_assets_release_menu_background(ClientAssets &a){
+    if(!a.menu_background.generation)return true;
+    if(assets::asset_release(a.server,a.menu_background)!=assets::ASSET_OK)return false;
+    a.menu_background={};return true;
+}
 bool client_assets_load_catalog(ClientAssets &a,const char *path){
     return a.server&&path&&!a.catalog.generation&&assets::asset_register(a.server,session_catalog_loader(),&a.catalog_type)==assets::ASSET_OK&&
         request_ready(a.server,a.catalog_type,path,&a.catalog);
