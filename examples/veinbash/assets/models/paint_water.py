@@ -13,7 +13,14 @@ from PIL import Image
 
 SIZE=512
 N=SIZE-1
-WORLD_METRES=(144.0,112.0) # authored water material's reference basin size
+WORLD_METRES=(144.0,112.0) # authored basin size for pigment/roughness UVs
+# The animated tangent-normal image is tiled 14 and 23 times at runtime.
+# Use a representative 18 repeats (near their geometric mean), so the
+# source derivative corresponds to an 8 x 6.22 metre patch, not the entire
+# basin. Heights describe centimetre-scale surface wavelets; the wider
+# base-colour/ORM UVs remain unchanged.
+NORMAL_REFERENCE_REPEATS=18.0
+NORMAL_TILE_METRES=tuple(m/NORMAL_REFERENCE_REPEATS for m in WORLD_METRES)
 HEIGHT_MAX_M=.065
 y,x=np.mgrid[0:N,0:N].astype(np.float32)/N
 rng=np.random.default_rng(37491)
@@ -59,12 +66,14 @@ pigment+=crest[...,None]*np.array([8.,11.,10.],dtype=np.float32)
 # because the texture contains no baked occluding geometry.
 rough=255*np.clip(.205+.135*(flow-.5)+.064*(wave-.5)+.025*(capillary-.5)-.048*crest,.10,.34)
 ao=np.full_like(rough,255.)
-# Actual reference wave relief in metres; two spatial scales and intermittent
-# crests. Central differences in metre space give physically sized normals.
-height=.030+.028*(wave-.5)+.015*(flow-.5)+.010*(capillary-.5)+.015*crest
+# Actual centimetre-scale reference wave relief with two spatial scales and
+# intermittent crests. Use the representative *tiled* metre spacing for
+# central differences. Slightly smaller amplitude avoids an unrealistically
+# steep surface at the finest ripples; no arbitrary normal-channel boost.
+height=.030+.024*(wave-.5)+.013*(flow-.5)+.0085*(capillary-.5)+.013*crest
 height=np.clip(height,0.,HEIGHT_MAX_M)
-dx=(np.roll(height,-1,axis=1)-np.roll(height,1,axis=1))/(2.*WORLD_METRES[0]/N)
-dy=(np.roll(height,-1,axis=0)-np.roll(height,1,axis=0))/(2.*WORLD_METRES[1]/N)
+dx=(np.roll(height,-1,axis=1)-np.roll(height,1,axis=1))/(2.*NORMAL_TILE_METRES[0]/N)
+dy=(np.roll(height,-1,axis=0)-np.roll(height,1,axis=0))/(2.*NORMAL_TILE_METRES[1]/N)
 normal=np.dstack((-dx,-dy,np.ones_like(dx)))
 normal/=np.linalg.norm(normal,axis=2,keepdims=True)
 
