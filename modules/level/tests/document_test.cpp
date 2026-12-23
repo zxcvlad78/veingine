@@ -205,6 +205,11 @@ static void persistence() {
           "special destination fixtures");
     auto *d = document_create(8, 8, 2, 3, 4);
     check(d, "create runtime reserves");
+    const auto *mesh_schema=document_schema(d,3);
+    check(mesh_schema&&mesh_schema->properties[0].asset_kind&&
+          !strcmp(mesh_schema->properties[0].asset_kind,"mesh")&&
+          veingine::schema::schema_wire_signature(*mesh_schema)==UINT64_C(0x720e4a9bc1ca2e9a),
+          "native mesh typed reference preserves original V3 signature");
     const auto world_token=document_world_generation(d);
     auto *other=document_create(1,0);
     check(other&&world_token&&document_world_generation(other)!=world_token&&!document_world_generation(nullptr),"unique nonzero live world tokens");
@@ -223,7 +228,7 @@ static void persistence() {
               ecs::ecs_set(document_world(d), runtime, ids.local, &identity) == ecs::ECS_OK &&
               ecs::ecs_stats(document_world(d)).entities == 3 && document_count(d) == 2,
           "runtime-only entity not authored");
-    check(document_save(d, good) && document_revision(d) == rev && !document_save(d, blocked),
+    check(document_save_new(d, good) && document_revision(d) == rev && !document_save(d, blocked),
           "atomic save and destination failure");
     struct stat status{};
     check(stat(blocked, &status) == 0 && S_ISDIR(status.st_mode), "failed save left destination intact");
@@ -234,6 +239,15 @@ static void persistence() {
           "load rejects FIFO without changing current document");
     unsigned char original[4096]{}, mutated[4096]{};
     const auto n = read_file(good, original, sizeof(original));
+    // Save As create-only path never replaces an existing regular file, even
+    // when the in-memory document has now changed.
+    constexpr unsigned char sentinel[]{0x42,0x33,0x99};
+    write_file(bad,sentinel,sizeof(sentinel));
+    check(!document_save_new(d,bad)&&read_file(bad,mutated,sizeof(mutated))==sizeof(sentinel)&&
+          !memcmp(mutated,sentinel,sizeof(sentinel)),"create-only save preserves existing bytes");
+    check(!document_save_new(d,good)&&read_file(good,mutated,sizeof(mutated))==n&&
+          !memcmp(mutated,original,n),"create-only save refuses existing scene");
+
     auto *world = document_world(d);
     const auto reject = [&]() {
         check(!document_load(d, bad) && document_world(d) == world && document_revision(d) == rev &&
@@ -461,6 +475,46 @@ static void generic_components() {
     unlink(bad);
     rmdir(dir);
 }
+static void many_schema_codec(){
+    // Mixed-size values, zero-sized tags, absent entries and a reversed
+    // receiving registry exercise cached offset/key lookup and compaction.
+    constexpr uint32_t count=48,objects=5;
+    char keys[count][24]{};
+    uint32_t defaults[count]{};
+    veingine::schema::Schema authored[count]{},reordered[count]{};
+    for(uint32_t i=0;i<count;++i){
+        snprintf(keys[i],sizeof(keys[i]),"schema_%02u",(i*17)%count);
+        defaults[i]=i+100;
+        const bool tag=i%3==0;
+        authored[i]={keys[i],"Schema fixture",tag?nullptr:required_fields,tag?nullptr:&defaults[i],
+                     {tag?0:sizeof(uint32_t),tag?1:alignof(uint32_t),ecs::ECS_SPARSE},tag?0u:1u,false};
+        reordered[count-1-i]=authored[i];
+    }
+    auto *source=document_create(objects,0,0,0,0,authored,count);
+    auto *target=document_create(objects,0,0,0,0,reordered,count);
+    check(source&&target,"wide schema codec fixtures");
+    ObjectId ids[objects]{};
+    for(uint32_t o=0;o<objects;++o){
+        ids[o]=add(source,make("Wide object"));
+        for(uint32_t i=0;i<count;++i)
+            if((o+i)%4!=0)check(document_component_add(source,ids[o],4+i),"wide composition");
+    }
+    char path[]="/tmp/veingine-wide-schema-XXXXXX";
+    const int fd=mkstemp(path);
+    check(fd>=0&&close(fd)==0,"wide codec fixture path");
+    check(document_save(source,path)&&document_load(target,path),"wide registry reversed load");
+    for(uint32_t o=0;o<objects;++o)for(uint32_t i=0;i<count;++i){
+        const uint32_t schema=4+count-1-i;
+        const bool expected=(o+i)%4!=0;
+        check(document_component_present(target,ids[o],schema)==expected,"wide registry membership");
+        if(expected&&i%3!=0){
+            char value[24]{};
+            snprintf(value,sizeof(value),"%u",defaults[i]);
+            check(property_equals(target,ids[o],schema,0,value),"wide registry cached offset value");
+        }
+    }
+    unlink(path);document_destroy(source);document_destroy(target);
+}
 static void compact_history() {
     // A project may have a wide optional component. Absent storage must not
     // be reserved in a history payload merely because the type is registered.
@@ -504,6 +558,7 @@ int main() {
     validation_and_ring();
     persistence();
     generic_components();
+    many_schema_codec();
     compact_history();
     puts(
         "Editor document: stable ECS ids, hierarchy, history, atomic persistence and malformed input passed");

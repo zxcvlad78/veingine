@@ -21,7 +21,7 @@ struct Width {
     size_t size, alignment;
 };
 Width width(const Property &p) {
-    if (p.type != PropertyType::text && p.text_capacity)
+    if (p.type != PropertyType::text && (p.text_capacity || p.asset_kind))
         return {};
     switch (p.type) {
     case PropertyType::f32:
@@ -159,6 +159,29 @@ bool valid_text(const char *text, size_t capacity, size_t *length) {
         *length = n;
     return true;
 }
+bool valid_asset_path(const char *text,size_t n) {
+    // Reject aliases rather than silently normalizing authored/wire data.
+    // The AssetServer separately enforces root confinement and file type.
+    if (!n) return true;
+    size_t start=0;
+    for(size_t i=0;i<=n;++i){
+        if(i<n&&(text[i]=='\\'||text[i]==':'))return false;
+        if(i==n||text[i]=='/'){
+            const size_t len=i-start;
+            if(!len||(len==1&&text[start]=='.')||
+               (len==2&&text[start]=='.'&&text[start+1]=='.'))return false;
+            start=i+1;
+        }
+    }
+    return true;
+}
+bool valid_property_text(const Property &p,const char *text,size_t *length){
+    size_t n{};
+    if(!valid_text(text,p.text_capacity,&n)||
+       (p.asset_kind&&(!key_valid(p.asset_kind)||!valid_asset_path(text,n))))return false;
+    if(length)*length=n;
+    return true;
+}
 bool valid_initial(const Property &p, const void *value) {
     if (!value)
         return true;
@@ -171,7 +194,7 @@ bool valid_initial(const Property &p, const void *value) {
     case PropertyType::boolean:
         return *bytes <= 1;
     case PropertyType::text:
-        return valid_text(reinterpret_cast<const char *>(bytes), p.text_capacity, nullptr);
+        return valid_property_text(p,reinterpret_cast<const char *>(bytes),nullptr);
     default:
         return true;
     }
@@ -205,7 +228,7 @@ bool schema_valid(const Schema &s) {
     for (uint32_t i = 0; i < s.property_count; ++i) {
         const auto &p = s.properties[i];
         const Width w = width(p);
-        if (!key_valid(p.key) || !label_valid(p.label) || !w.size || p.offset > d.size ||
+        if (!key_valid(p.key) || !label_valid(p.label) || (p.asset_kind&&!key_valid(p.asset_kind)) || !w.size || p.offset > d.size ||
             w.size > d.size - p.offset || p.offset % w.alignment || d.alignment < w.alignment ||
             !valid_initial(p, s.initial)) {
             ok = false;
@@ -235,7 +258,9 @@ bool schema_valid(const Schema &s) {
 
 bool schema_default_valid(const Schema &s){return valid_default(s);}
 bool schema_value_valid(const Schema &s,const void *value){
-    if(s.storage.size&&!value)return false;
+    // Native domain validators may dereference aligned typed storage.
+    // Reject invalid caller alignment before exposing bytes to that callback.
+    if(!power2(s.storage.alignment)||(s.storage.size&&(!value||(uintptr_t(value)&(s.storage.alignment-1)))))return false;
     for(uint32_t i=0;i<s.property_count;++i)if(!valid_initial(s.properties[i],value))return false;
     return !s.validate||s.validate(value);
 }
@@ -285,7 +310,7 @@ uint64_t read_scalar(const uint8_t *p, size_t n) {
 bool wire_field_valid(const Property &p, const uint8_t *wire, size_t n) {
     if (p.type == PropertyType::text) {
         size_t used=0;
-        if (!valid_text(reinterpret_cast<const char *>(wire),n,&used)) return false;
+        if (n!=p.text_capacity||!valid_property_text(p,reinterpret_cast<const char *>(wire),&used)) return false;
         for (size_t j=used+1;j<n;++j) if (wire[j]) return false;
         return true;
     }
@@ -364,6 +389,9 @@ bool property_number(const Property &p,void *component,double value){
     default:return false;
     }
 }
+bool property_asset_path_valid(const Property &p,const char *path){
+    return p.type==PropertyType::text&&p.asset_kind&&p.text_capacity&&path&&valid_property_text(p,path,nullptr);
+}
 bool property_parse(const Property &p, void *component, const char *text) {
     const Width w = width(p);
     if (!component || !text || !w.size || p.offset > SIZE_MAX - w.size)
@@ -371,8 +399,8 @@ bool property_parse(const Property &p, void *component, const char *text) {
     auto *dst = static_cast<uint8_t *>(component) + p.offset;
     switch (p.type) {
     case PropertyType::text: {
-        const size_t n = strnlen(text, p.text_capacity);
-        if (n == p.text_capacity || !utf8(text, n))
+        size_t n{};
+        if (!valid_property_text(p,text,&n))
             return false;
         memmove(dst, text, n);
         memset(dst + n, 0, p.text_capacity - n);
@@ -459,7 +487,7 @@ bool property_format(const Property &p, const void *component, char *out, size_t
     switch (p.type) {
     case PropertyType::text:
         s = reinterpret_cast<const char *>(src);
-        if (!valid_text(s, p.text_capacity, &n))
+        if (!valid_property_text(p,s,&n))
             return false;
         break;
     case PropertyType::boolean:
@@ -590,7 +618,7 @@ bool read_source(const char *path, char **source) {
     *source = buf;
     return true;
 }
-bool parse_type(const char *s, Property *p) {
+bool parse_type(char *s, Property *p) {
     constexpr const char *scalars[] = {"f32", "f64", "i32", "u32", "i64", "u64", "boolean"};
     for (uint8_t i = 0; i < sizeof(scalars) / sizeof(*scalars); ++i) {
         if (equal(s, scalars[i])) {
@@ -598,10 +626,18 @@ bool parse_type(const char *s, Property *p) {
             return true;
         }
     }
-    if (strncmp(s, "text:", 5) || !decimal(s + 5, false, false))
-        return false;
-    errno = 0;
-    const uintmax_t cap = strtoumax(s + 5, nullptr, 10);
+    const char *capacity{};
+    if (!strncmp(s,"text:",5))capacity=s+5;
+    else if(!strncmp(s,"asset:",6)){
+        char *kind=s+6,*separator=strchr(kind,':');
+        if(!separator)return false;
+        *separator=0;
+        if(!key_valid(kind))return false;
+        p->asset_kind=kind;capacity=separator+1;
+    }else return false;
+    if(!decimal(capacity,false,false))return false;
+    errno=0;
+    const uintmax_t cap=strtoumax(capacity,nullptr,10);
     if (errno || !cap || cap > max_default_bytes)
         return false;
     p->type = PropertyType::text;
@@ -661,7 +697,7 @@ SchemaFile *schema_file_load(const char *path, char *error, size_t capacity) {
             line = next;
             continue;
         }
-        char *tokens[5] = {line};
+        char *tokens[6] = {line};
         uint32_t count = 1;
         for (char *p = line; *p; ++p) {
             if (*p != '\t')
@@ -682,7 +718,7 @@ SchemaFile *schema_file_load(const char *path, char *error, size_t capacity) {
             }
             header = true;
         } else if (equal(tokens[0], "component")) {
-            if (current || count != 5 || f->count == components ||
+            if (current || (count != 5&&count!=6) || f->count == components ||
                 (!equal(tokens[3], "sparse") && !equal(tokens[3], "archetype")) ||
                 (!equal(tokens[4], "required") && !equal(tokens[4], "optional"))) {
                 reason = "invalid component declaration";
@@ -696,6 +732,12 @@ SchemaFile *schema_file_load(const char *path, char *error, size_t capacity) {
                         {0, 1, equal(tokens[3], "sparse") ? ecs::ECS_SPARSE : ecs::ECS_ARCHETYPE},
                         0,
                         equal(tokens[4], "required")};
+            if(count==6){
+                errno=0;
+                const auto version=decimal(tokens[5],false,false)?strtoumax(tokens[5],nullptr,10):0;
+                if(errno||!version||version>UINT32_MAX){reason="invalid semantic schema version";break;}
+                current->version=uint32_t(version);
+            }
         } else if (equal(tokens[0], "field")) {
             if (!current || count != 5 || field_count == fields) {
                 reason = "invalid field declaration";

@@ -66,5 +66,8 @@ bool document_redo(Document *);
 // Portable, versioned binary format; save replaces atomically in the same directory.
 // Load validates a staging ECS world and replaces the document only on success.
 bool document_save(const Document *, const char *path);
+// Atomic creation only: an existing destination, including one created
+// concurrently before publication, is never replaced.
+bool document_save_new(const Document *, const char *path);
 bool document_load(Document *, const char *path);
 } // namespace veingine::level

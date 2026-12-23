@@ -3,6 +3,7 @@
 #include "veingine/ecs/component.hpp"
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/fs.h>
 #include <float.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -86,7 +87,15 @@ static bool read_object(FILE *file, Object *out) {
 // V3 records use the shared schema binary codec and signature. V2 reader is
 // retained solely for old level migration. Runtime handles and native padding
 // never appear in files; the temporary buffers are reused per record.
+struct CodecEntry {
+    const veingine::schema::Schema *schema;
+    uint32_t index;
+    size_t snapshot_offset,wire_size;
+    uint64_t signature;
+};
 struct Codec {
+    CodecEntry *entries;
+    const CodecEntry **keys;
     char *key, *text;
     unsigned char *component, *snapshot, *wire;
     bool *seen, *fields;
@@ -95,6 +104,8 @@ struct Codec {
     uint64_t max_record;
 };
 static void codec_destroy(Codec &c) {
+    free(c.keys);
+    free(c.entries);
     free(c.key);
     free(c.text);
     free(c.component);
@@ -117,6 +128,20 @@ static bool key_size(Codec &c, const char *key, uint64_t &n) {
     if (size + 1 > c.key_capacity)
         c.key_capacity = size + 1;
     return true;
+}
+static int compare_codec_keys(const void *a,const void *b){
+    const auto *lhs=*static_cast<const CodecEntry *const *>(a);
+    const auto *rhs=*static_cast<const CodecEntry *const *>(b);
+    return strcmp(lhs->schema->key,rhs->schema->key);
+}
+static const CodecEntry *codec_find(const Codec &c,const char *key){
+    uint32_t lo=0,hi=c.schema_count;
+    while(lo<hi){
+        const uint32_t mid=lo+(hi-lo)/2;
+        const int cmp=strcmp(c.keys[mid]->schema->key,key);
+        if(cmp<0)lo=mid+1;else hi=mid;
+    }
+    return lo<c.schema_count&&!strcmp(c.keys[lo]->schema->key,key)?c.keys[lo]:nullptr;
 }
 static bool codec_create(const State &s, Codec &c, bool reading,uint32_t version=format_version) {
     constexpr size_t numeric_text_capacity=64;
@@ -146,6 +171,33 @@ static bool codec_create(const State &s, Codec &c, bool reading,uint32_t version
             if(wire>c.wire_capacity)c.wire_capacity=wire;
         }
     }
+    // Stable-key resolution and packed native snapshot offsets are prepared
+    // once, not rescanned for each component on every input object.
+    if(size_t(c.schema_count)>SIZE_MAX/sizeof(CodecEntry)||
+       size_t(c.schema_count)>SIZE_MAX/sizeof(*c.keys))return false;
+    c.entries=static_cast<CodecEntry *>(malloc(size_t(c.schema_count)*sizeof(CodecEntry)));
+    if(reading)c.keys=static_cast<const CodecEntry **>(malloc(size_t(c.schema_count)*sizeof(*c.keys)));
+    if(!c.entries||(reading&&!c.keys)){codec_destroy(c);return false;}
+    size_t offset=0;
+    for(uint32_t i=0;i<c.schema_count;++i){
+        auto &entry=c.entries[i];
+        entry={schema_at(s,i),i,offset,0,0};
+        if(!legacy){
+            if(!veingine::schema::schema_wire_size(*entry.schema,&entry.wire_size)){
+                codec_destroy(c);return false;
+            }
+            entry.signature=veingine::schema::schema_wire_signature(*entry.schema);
+        }
+        if(i>=builtin_count){
+            if(offset>=c.snapshot_capacity||entry.schema->storage.size>c.snapshot_capacity-offset-1){
+                codec_destroy(c);return false;
+            }
+            offset+=1+entry.schema->storage.size;
+        }
+        if(reading)c.keys[i]=&entry;
+    }
+    if(offset!=c.snapshot_capacity){codec_destroy(c);return false;}
+    if(reading)qsort(c.keys,c.schema_count,sizeof(*c.keys),compare_codec_keys);
     if(!legacy)c.wire=static_cast<unsigned char *>(malloc(c.wire_capacity));
     if(reading){
         c.key=static_cast<char *>(malloc(c.key_capacity));
@@ -167,7 +219,7 @@ static bool write_v3(FILE *file, const State &s, uint32_t at, Codec &c) {
     auto e = s.index[at].entity;
     uint32_t present = 0;
     for (uint32_t i = 0; i < c.schema_count; ++i) {
-        const auto *schema = schema_at(s, i);
+        const auto *schema = c.entries[i].schema;
         if (ecs::ecs_has(s.world, e, component_at(s, i)))
             ++present;
         else if (schema->required)
@@ -178,14 +230,15 @@ static bool write_v3(FILE *file, const State &s, uint32_t at, Codec &c) {
     for (uint32_t i = 0; i < c.schema_count; ++i) {
         if (!ecs::ecs_has(s.world, e, component_at(s, i)))
             continue;
-        const auto &schema = *schema_at(s, i);
+        const auto &entry=c.entries[i];
+        const auto &schema=*entry.schema;
         ParentValue parent_value{};
         const void *value = schema_value(s, e, i, o.parent, &parent_value);
-        size_t wire{};
-        if(!veingine::schema::schema_wire_size(schema,&wire)||wire>c.wire_capacity||wire>UINT32_MAX||
+        const size_t wire=entry.wire_size;
+        if(wire>c.wire_capacity||wire>UINT32_MAX||
            !veingine::schema::schema_wire_encode(schema,value,c.wire,wire)||
            !write_string(file,schema.key,strlen(schema.key)+1)||
-           !write_u64(file,veingine::schema::schema_wire_signature(schema))||
+           !write_u64(file,entry.signature)||
            !write_u32(file,uint32_t(wire))||!write_bytes(file,c.wire,wire))return false;
     }
     return true;
@@ -204,20 +257,18 @@ static bool read_record(FILE *file, const State &s, Codec &c, uint32_t version, 
     for (uint32_t i = 0; i < present; ++i) {
         if (!read_string(file, c.key, c.key_capacity))
             return false;
-        uint32_t index = 0;
-        while (index < schema_count && strcmp(schema_at(s, index)->key, c.key))
-            ++index;
-        if (index >= c.schema_count || c.seen[index])
-            return false;
-        c.seen[index] = true;
-        const auto &schema = *schema_at(s, index);
+        const auto *entry=codec_find(c,c.key);
+        if(!entry||c.seen[entry->index])return false;
+        const uint32_t index=entry->index;
+        c.seen[index]=true;
+        const auto &schema=*entry->schema;
         if(schema.storage.size>c.component_capacity)return false;
         if(schema.initial)memcpy(c.component,schema.initial,schema.storage.size);
         else memset(c.component,0,schema.storage.size);
         if(version==format_version){
-            uint64_t signature{};uint32_t count{};size_t expected{};
-            if(!read_u64(file,&signature)||signature!=veingine::schema::schema_wire_signature(schema)||
-               !read_u32(file,&count)||!veingine::schema::schema_wire_size(schema,&expected)||count!=expected||count>c.wire_capacity||
+            uint64_t signature{};uint32_t count{};
+            if(!read_u64(file,&signature)||signature!=entry->signature||
+               !read_u32(file,&count)||count!=entry->wire_size||count>c.wire_capacity||
                !read_bytes(file,c.wire,count)||!veingine::schema::schema_wire_decode(schema,c.wire,count,c.component))return false;
         }else{
             uint32_t count{};
@@ -253,13 +304,7 @@ static bool read_record(FILE *file, const State &s, Codec &c, uint32_t version, 
             memcpy(o.mesh, c.component, sizeof(o.mesh));
             break;
         default: {
-            size_t offset = 0;
-            for (uint32_t j = 0; j < index - builtin_count; ++j) {
-                if (offset >= c.snapshot_capacity ||
-                    s.custom[j].storage.size > c.snapshot_capacity - offset - 1)
-                    return false;
-                offset += s.custom[j].storage.size + 1;
-            }
+            const size_t offset=entry->snapshot_offset;
             if (!c.snapshot || offset >= c.snapshot_capacity ||
                 schema.storage.size > c.snapshot_capacity - offset - 1)
                 return false;
@@ -270,7 +315,7 @@ static bool read_record(FILE *file, const State &s, Codec &c, uint32_t version, 
         }
     }
     for (uint32_t i = 0; i < schema_count; ++i)
-        if (schema_at(s, i)->required && !c.seen[i])
+        if (c.entries[i].schema->required && !c.seen[i])
             return false;
     // A V2 record may supply schemas in any order. Properties were decoded
     // into dense reusable offsets above; compact in-place into the same
@@ -278,7 +323,7 @@ static bool read_record(FILE *file, const State &s, Codec &c, uint32_t version, 
     size_t read = 0, write = 0;
     for (uint32_t i = builtin_count; i < c.schema_count; ++i) {
         const bool present = c.seen[i];
-        const size_t size = s.custom[i - builtin_count].storage.size;
+        const size_t size = c.entries[i].schema->storage.size;
         if (!c.snapshot || read >= c.snapshot_capacity || write > read ||
             size > c.snapshot_capacity - read - 1)
             return false;
@@ -294,16 +339,16 @@ static bool read_record(FILE *file, const State &s, Codec &c, uint32_t version, 
     *mesh_present = c.seen[mesh_schema];
     return validated(o, out);
 }
-static bool regular_or_absent(const char *path) {
+static bool regular_or_absent(const char *path,bool create_only=false) {
     struct stat status{};
     if (lstat(path, &status) == 0)
-        return S_ISREG(status.st_mode);
+        return !create_only&&S_ISREG(status.st_mode);
     return errno == ENOENT;
 }
 } // namespace
 
-bool document_save(const Document *d, const char *path) {
-    if (!d || !path || !*path || !regular_or_absent(path))
+static bool save_document(const Document *d, const char *path,bool create_only) {
+    if (!d || !path || !*path || !regular_or_absent(path,create_only))
         return false;
     constexpr char suffix[] = ".tmp.XXXXXX";
     const size_t n = strlen(path);
@@ -333,9 +378,11 @@ bool document_save(const Document *d, const char *path) {
             const int closed = fclose(file);
             ok = ok && closed == 0;
             if (ok)
-                // Recheck before publication. External concurrent replacement
-                // between this check and rename is outside the document's owner-thread contract.
-                ok = regular_or_absent(path) && rename(temp, path) == 0;
+                // Create-only publication cannot clobber any concurrent creator.
+                // Confirmed replacement is not a filesystem CAS: external
+                // replacement between the check and rename remains outside contract.
+                ok = create_only ? renameat2(AT_FDCWD,temp,AT_FDCWD,path,RENAME_NOREPLACE)==0 :
+                     regular_or_absent(path) && rename(temp, path) == 0;
         } else
             close(fd);
         if (!ok)
@@ -345,6 +392,8 @@ bool document_save(const Document *d, const char *path) {
     codec_destroy(codec);
     return ok;
 }
+bool document_save(const Document *d,const char *path){return save_document(d,path,false);}
+bool document_save_new(const Document *d,const char *path){return save_document(d,path,true);}
 bool document_load(Document *d, const char *path) {
     if (!mutable_document(d) || !path || !*path)
         return false;

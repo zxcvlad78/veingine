@@ -148,38 +148,12 @@ bool read_at(const State &s, uint32_t at, Object *out) {
     *out = result;
     return true;
 }
-static bool string_length(const char *s, size_t capacity, size_t *n) {
-    const auto *end = static_cast<const char *>(memchr(s, 0, capacity));
-    if (!end)
-        return false;
-    *n = size_t(end - s);
-    return true;
-}
-static bool mesh_valid(const char *path, size_t n) {
-    if (!n)
-        return true;
-    size_t start = 0;
-    for (size_t i = 0; i <= n; ++i) {
-        if (i < n && (path[i] == '\\' || path[i] == ':'))
-            return false;
-        if (i == n || path[i] == '/') {
-            size_t len = i - start;
-            if (!len || (len == 1 && path[start] == '.') ||
-                (len == 2 && path[start] == '.' && path[start + 1] == '.'))
-                return false;
-            start = i + 1;
-        }
-    }
-    return true;
-}
 bool validated(const Object &input, Object *out) {
-    size_t mesh_size{};
     Metadata name{};
     MeshPath mesh{};
     if (!input.name[0] ||
         !veingine::schema::property_parse(builtins[identity_schema].properties[0], &name, input.name) ||
         !veingine::schema::property_parse(builtins[mesh_schema].properties[0], &mesh, input.mesh) ||
-        !string_length(mesh.path, sizeof(mesh.path), &mesh_size) || !mesh_valid(mesh.path, mesh_size) ||
         !veingine::schema::schema_value_valid(builtins[transform_schema],&input.transform))
         return false;
     Object result{};
@@ -693,11 +667,6 @@ bool document_property_set(Document *d, ObjectId id, uint32_t schema, uint32_t p
     }
     memcpy(value, old, size);
     bool ok = veingine::schema::property_parse(field, value, text)&&veingine::schema::schema_value_valid(*desc,value);
-    if (ok && schema == mesh_schema) {
-        auto *mesh = reinterpret_cast<const MeshPath *>(value);
-        size_t length{};
-        ok = string_length(mesh->path, sizeof(mesh->path), &length) && mesh_valid(mesh->path, length);
-    }
     if (ok && memcmp(value, old, size))
         ok = component_change(d, id, schema, true, value);
     free(value);

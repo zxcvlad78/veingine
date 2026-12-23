@@ -13,6 +13,10 @@ struct Property {
     PropertyType type;
     size_t offset;
     size_t text_capacity; // Only for text; includes NUL.
+    // Optional stable resource kind for a portable, normalized relative path.
+    // Empty value means unassigned; non-text properties cannot declare a kind.
+    // Schema.version must change when a kind changes incompatible semantics.
+    const char *asset_kind{};
 };
 struct Schema {
     const char *key;
@@ -34,6 +38,8 @@ struct ComponentBinding { const Schema *schema; ecs::EcsComponent component; };
 bool schema_valid(const Schema &);
 bool property_format(const Property &, const void *component, char *out, size_t capacity);
 bool property_parse(const Property &, void *component, const char *text);
+// Validates the typed path and descriptor without constructing a component.
+bool property_asset_path_valid(const Property &, const char *path);
 // Native numeric adapter (e.g. Lua number): finite exact-width conversion,
 // reject fractional/inexact integer values outside binary64 safe integer range.
 bool property_number(const Property &,void *component,double value);

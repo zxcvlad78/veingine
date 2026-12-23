@@ -2,6 +2,8 @@
 #include "veingine/assets/loader.hpp"
 
 namespace veingine::assets {
+// Stable schema affinity key, independent of file extension and renderer.
+inline constexpr char mesh_asset_kind[]="mesh";
 // Backend-independent CPU mesh data. Every frame has the same vertex count
 // and topology; indices (if present) reference a vertex within one frame.
 struct MeshVertex {

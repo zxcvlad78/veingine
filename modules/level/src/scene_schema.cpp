@@ -1,5 +1,6 @@
 #include "document_detail.hpp"
 #include "veingine/scene/schema.hpp"
+#include "veingine/assets/mesh.hpp"
 
 namespace veingine::level::detail {
 namespace {
@@ -11,7 +12,7 @@ constexpr veingine::schema::Property identity_fields[]{
 constexpr veingine::schema::Property parent_fields[]{
     {"id", "Parent ID", veingine::schema::PropertyType::u64, offsetof(ParentValue, id), 0}};
 constexpr veingine::schema::Property mesh_fields[]{{"path", "Mesh path", veingine::schema::PropertyType::text,
-                                                    offsetof(MeshPath, path), sizeof(MeshPath::path)}};
+                                                    offsetof(MeshPath, path), sizeof(MeshPath::path), assets::mesh_asset_kind}};
 } // namespace
 const veingine::schema::Schema builtins[builtin_count]{
     {"name",

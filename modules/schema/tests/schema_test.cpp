@@ -139,6 +139,48 @@ void property_tests() {
     memset(v.h, 'a', sizeof(v.h));
     check(!property_format(properties[7], &v, small, sizeof(small)), "unterminated text rejected");
 }
+static bool aligned_native_value(const void *p){return *static_cast<const uint64_t *>(p)==17;}
+void native_alignment_tests(){
+    const uint64_t initial=17;
+    const Property field{"value","Value",PropertyType::u64,0,0};
+    const Schema native{"aligned","Aligned fixture",&field,&initial,{sizeof(uint64_t),alignof(uint64_t),ecs::ECS_SPARSE},1,false,aligned_native_value};
+    alignas(uint64_t) unsigned char storage[sizeof(uint64_t)+1]{};
+    memcpy(storage+1,&initial,sizeof(initial));
+    check(schema_valid(native)&&schema_value_valid(native,&initial)&&
+          !schema_value_valid(native,storage+1),"reject misaligned native storage before domain validator");
+}
+void asset_reference_tests(){
+    struct Ref { char path[64]; };
+    const Property plain{"path","Path",PropertyType::text,0,sizeof(Ref::path)};
+    Property typed=plain;typed.asset_kind="mesh.geometry";
+    Schema legacy{"reference","Reference",&plain,nullptr,{sizeof(Ref),alignof(Ref),ecs::ECS_SPARSE},1,false};
+    Schema current=legacy;current.properties=&typed;
+    check(schema_valid(current)&&schema_wire_signature(current)==schema_wire_signature(legacy),
+          "typed affinity preserves existing text wire layout and signature");
+    auto versioned=current;versioned.version=2;
+    check(schema_wire_signature(versioned)!=schema_wire_signature(current),"semantic version changes signature");
+    Ref value{},prior{};
+    check(property_asset_path_valid(typed,"assets/Камень.obj")&&property_parse(typed,&value,"assets/Камень.obj"),
+          "normalized UTF-8 typed reference");
+    prior=value;
+    const char *bad[]{"/abs","../a","a/../b","./a","a//b","a/","C:a","a\\b","a/./b","a\n"};
+    for(const char *path:bad)
+        check(!property_asset_path_valid(typed,path)&&!property_parse(typed,&value,path)&&!memcmp(&value,&prior,sizeof(value)),
+              "invalid path rejected transactionally");
+    check(property_asset_path_valid(typed,"")&&property_parse(typed,&value,""),"empty asset reference unassigned");
+    check(!property_asset_path_valid(plain,"asset.obj"),"plain text is not an asset reference");
+    Ref old{};uint8_t wire[sizeof(Ref)]{};
+    check(property_parse(plain,&old,"a/../b")&&schema_wire_encode(legacy,&old,wire,sizeof(wire))&&
+          !schema_wire_decode(current,wire,sizeof(wire),&prior)&&!strcmp(prior.path,"assets/Камень.obj"),
+          "typed wire path validation rejects aliases before mutation");
+    current.initial=&old;
+    check(!schema_valid(current)&&!schema_value_valid(current,&old),"typed default/native value validation");
+    typed.asset_kind="wrong kind";
+    current.initial=nullptr;
+    check(!schema_valid(current),"invalid resource kind rejected");
+    typed=plain;typed.type=PropertyType::u64;typed.text_capacity=0;typed.asset_kind="mesh";
+    check(!schema_valid(current),"numeric property cannot carry asset affinity");
+}
 void write_file(const char *path, const char *data, size_t size) {
     FILE *f = fopen(path, "wb");
     check(f && fwrite(data, 1, size, f) == size && fclose(f) == 0, "write test schema");
@@ -149,11 +191,12 @@ void file_tests() {
     char path[128];
     snprintf(path, sizeof(path), "%s/project.schema", dir);
     constexpr char data[] = "# comment\r\nveingine-schema\t1\r\n"
-                            "component\tconfig\tMy configuration\tsparse\toptional\n"
+                            "component\tconfig\tMy configuration\tsparse\toptional\t2\n"
                             "field\tflag\tFlag\tboolean\ttrue\n"
                             "field\tvalue\tValue\tu64\t18446744073709551615\n"
                             "field\tname\tИмя\ttext:32\tПример\n"
                             "field\tempty\tEmpty\ttext:1\t\n"
+                            "field\tmodel\tModel\tasset:mesh:64\tmodels/example.obj\n"
                             "end\n"
                             "component\ttag\tTag\tarchetype\trequired\nend";
     write_file(path, data, sizeof(data) - 1);
@@ -175,6 +218,9 @@ void file_tests() {
               !strcmp(value, "Пример") &&
               property_format(s[0].properties[3], s[0].initial, value, sizeof(value)) && !*value,
           "external defaults");
+    check(s[0].version==2&&s[0].properties[4].asset_kind&&!strcmp(s[0].properties[4].asset_kind,"mesh")&&
+          property_format(s[0].properties[4],s[0].initial,value,sizeof(value))&&!strcmp(value,"models/example.obj"),
+          "file asset kind and explicit semantic version");
     schema_file_destroy(f);
     char alias[128];
     snprintf(alias, sizeof(alias), "%s/project-alias.schema", dir);
@@ -185,6 +231,9 @@ void file_tests() {
     check(!unlink(alias), "schema alias cleanup");
     const char *bad[] = {
         "veingine-schema\t2\n",
+        "veingine-schema\t1\ncomponent\tx\tX\tsparse\toptional\t0\nend\n",
+        "veingine-schema\t1\ncomponent\tx\tX\tsparse\toptional\nfield\ty\tY\tasset::16\tx\nend\n",
+        "veingine-schema\t1\ncomponent\tx\tX\tsparse\toptional\nfield\ty\tY\tasset:mesh:16\t../x\nend\n",
         "veingine-schema\t1\ncomponent\tx\tX\tsparse\toptional\n",
         "veingine-schema\t1\ncomponent\tx\tX\tsparse\toptional\nfield\ty\tY\tu32\t-1\nend\n",
         "veingine-schema\t1\ncomponent\tx\tX\tsparse\toptional\nfield\ty\tY\ttext:99999999999\tx\nend\n",
@@ -208,6 +257,8 @@ void file_tests() {
 } // namespace
 int main() {
     property_tests();
+    native_alignment_tests();
+    asset_reference_tests();
     file_tests();
     puts("Editor schema: validation, exact scalar roundtrip, transactional rejection and external defaults "
          "passed");
