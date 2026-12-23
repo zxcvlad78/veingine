@@ -112,6 +112,14 @@ int main(){
           v::logistics_recipe_start(log,owner,site,0)!=v::LOGISTICS_OK,"no labor or production without materials/finish");
     check(v::construction_deliver(c,owner,worker,site,{wood,1})==v::CONSTRUCTION_BLOCKED,
           "no remote delivery");
+    check(v::logistics_assign(log,owner,worker,v::logistics_deposit_entity(log,0),hq)==v::LOGISTICS_OK,
+          "existing physical gather order before invalid build click");
+    v::LogisticsTask preceding{},after{};
+    check(v::logistics_task(log,worker,&preceding)&&
+          v::construction_assign(c,owner,worker,site,true)==v::CONSTRUCTION_INSUFFICIENT&&
+          v::logistics_task(log,worker,&after)&&after.route.generation==preceding.route.generation&&
+          after.route.index==preceding.route.index,"rejected replacement preserves real gather route");
+    check(v::logistics_cancel(log,owner,worker)==v::LOGISTICS_OK,"cancel subsequent fixture gather");
     haul(actors,log,c,owner,worker,hq,site,{wood,4});
     check(qty(stock,hq,wood)==6&&qty(stock,site,wood)==4&&!building(world,site)->finished,"physical wood, no auto finish");
     haul(actors,log,c,owner,worker,hq,site,{ore,2});

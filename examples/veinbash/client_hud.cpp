@@ -4,7 +4,7 @@
 #include <string.h>
 namespace veingine::examples::veinbash {
 namespace {
-constexpr unsigned cols=5,rows=(HUD_ACTION_COUNT+cols-1)/cols;
+constexpr unsigned cols=6,rows=(HUD_ACTION_COUNT+cols-1)/cols;
 constexpr float edge=14,gap=5,roster_size=36,group_height=27;
 }
 HudLayout hud_layout(float w,float h,const ClientConfig &c){
@@ -34,6 +34,9 @@ HudLayout hud_layout(float w,float h,const ClientConfig &c){
     return l;
 }
 bool hud_contains(ui::UiRect r,float x,float y){return x>=r.x&&y>=r.y&&x<r.x+r.width&&y<r.y+r.height;}
+bool hud_world_marker_visible(float x,float y,float width,float height,uint32_t header,uint32_t bottom,float margin){
+    return x>=-margin&&x<=width+margin&&y>=float(header)-margin&&y<=height-float(bottom)+margin;
+}
 uint32_t hud_roster_columns(const HudLayout &l){return uint32_t(fmaxf(0,floorf((l.roster.width+gap)/(roster_size+gap))));}
 uint32_t hud_roster_capacity(const HudLayout &l){return hud_roster_columns(l)*uint32_t(fmaxf(0,floorf((l.roster.height+gap)/(roster_size+gap))));}
 ui::UiRect hud_roster_cell(const HudLayout &l,uint32_t index){
@@ -82,4 +85,14 @@ void hud_frame(ui::UiContext *ctx,ui::UiTexture texture,const HudArt &art,ui::Ui
     hud_sprite(ctx,texture,art,art.frame[HUD_BL],{r.x,r.y+r.height-corner,corner,corner},white);
     hud_sprite(ctx,texture,art,art.frame[HUD_BR],{r.x+r.width-corner,r.y+r.height-corner,corner,corner},white);
 }
+void hud_divider(ui::UiContext *ctx,ui::UiTexture texture,const HudArt &art,float x,float y,float height){
+    // Shared vertical rail between panels within a single bottom console.
+    // Avoid doubled frames/corners that visually fragment the HUD.
+    const float top=y+edge,bottom=y+height-edge,span=edge*4;
+    for(float at=top;at<bottom;){
+        const float h=fminf(span,bottom-at);
+        hud_sprite(ctx,texture,art,art.frame[HUD_VRAIL],{x-edge*.5f,at,edge,h},{1,1,1,1});at+=h;
+    }
+}
+
 }

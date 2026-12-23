@@ -8,6 +8,8 @@ struct HudLayout {
 };
 HudLayout hud_layout(float width,float height,const ClientConfig &);
 bool hud_contains(ui::UiRect,float x,float y);
+// Field-overlay culling with floating-point margin (header can be smaller than margin).
+bool hud_world_marker_visible(float x,float y,float width,float height,uint32_t header,uint32_t bottom,float margin);
 uint32_t hud_roster_columns(const HudLayout &);
 uint32_t hud_roster_capacity(const HudLayout &);
 ui::UiRect hud_roster_cell(const HudLayout &,uint32_t index);
@@ -17,4 +19,5 @@ uint32_t hud_icon(const HudIcon *,uint32_t count,const char *key,uint32_t fallba
 ui::UiRect hud_tile_uv(const HudArt &,uint32_t tile);
 void hud_sprite(ui::UiContext *,ui::UiTexture,const HudArt &,uint32_t tile,ui::UiRect,ui::UiColor tint);
 void hud_frame(ui::UiContext *,ui::UiTexture,const HudArt &,ui::UiRect);
+void hud_divider(ui::UiContext *,ui::UiTexture,const HudArt &,float x,float y,float height);
 }

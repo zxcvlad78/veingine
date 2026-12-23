@@ -16,6 +16,8 @@ struct ActorDef {
     const char *id, *name, *mesh;
     float hp, speed, radius; // hp, m/s, m
     float sight{}; // view radius, metres; zero means no vision
+    float attack_damage{}, attack_reach{}; // HP per strike, gap between body radii in metres
+    uint64_t attack_period_ns{},attack_impact_ns{}; // authored cycle and physical impact phase
 };
 struct BuildingDef {
     const char *id, *name, *mesh;

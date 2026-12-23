@@ -158,89 +158,103 @@ def ash(seed):
 
 
 def soil(seed):
-    """Compacted earthen road, irregular dry plates, softer wet margins.
+    """Weathered compacted loam with dry flakes, embedded gravel and soft margins.
 
-    At the 4m reference period the broad plate network spans decimetres and
-    breaks across wet patches rather than reading as uniform polygon paving.
-    Edge pigments and actual relief share their source masks.
+    A 4 m tile contains discontinuous decimetre clay fractures. Plate pigment,
+    exposed edges, relief, AO and roughness share the same erosion masks.
     """
     rng=np.random.default_rng(seed)
     broad,mid=fields(rng)
-    dry=smooth(.74*broad+.26*mid,.24,.77)
-    col=mix(colour((86,66,44)),colour((153,115,70)),dry)
-    col+=(mid-.5)[...,None]*16
-    labels,boundary,dx,dy=cellular(rng,23,.115)
-    # Broad clay flakes blended into the surrounding sediment; physical
-    # shrinkage/fissures appear only where the dry compacted crust survives.
-    exposed=smooth(.56*dry+.44*value_field(rng,12),.36,.74)
-    pigment=soft_periodic(rng.uniform(-15,14,23)[labels],5)*exposed
+    dry=smooth(.68*broad+.32*mid,.25,.72)
+    col=mix(colour((76,62,47)),colour((139,113,77)),dry)
+    col+=(mid-.5)[...,None]*23
+    sites=57
+    labels,boundary,dx,dy=cellular(rng,sites,.085)
+    exposed=smooth(.49*dry+.51*value_field(rng,13),.27,.68)
+    pigment=soft_periodic(rng.uniform(-25,22,sites)[labels],2)*exposed
     col+=pigment[...,None]
-    taper=.75+.80*value_field(rng,18)
-    crack=(1-smooth(boundary,1.3*taper,4.9*taper))*exposed
-    rim=smooth(boundary,2.1*taper,4.5*taper)*(1-smooth(boundary,4.5*taper,8.5*taper))*exposed
-    col=mix(col,colour((69,51,36)),crack*.82)
-    col+=rim[...,None]*12
-    fines=value_field(rng,43)-.5
-    plate=.035+.018*dry+.008*(mid-.5)+.003*fines
-    height=plate-.026*crack+.005*rim
-    rough=205+21*dry+20*crack+8*fines
-    ao=239-55*crack
-    # Medium embedded stones, larger than fine noise at RTS scale; a separate
-    # pass of smaller gravel gives a two-scale material with coherent relief.
-    pebble_pass(rng,col,height,rough,ao,1-dry,68,(11,27),
-                [(113,91,63),(155,121,81),(91,75,56),(133,111,80)],lift=.012,rough_range=(199,238),angular=True)
-    pebble_pass(rng,col,height,rough,ao,smooth(mid,.26,.73),115,(3,10),
-                [(117,93,65),(165,130,86),(96,78,56)],lift=.004,rough_range=(207,239))
-    return col,height,rough,ao,np.zeros_like(broad),broad,crack
+    taper=.65+.95*value_field(rng,19)
+    crack=(1-smooth(boundary,.8*taper,3.8*taper))*exposed
+    rim=smooth(boundary,1.3*taper,3.5*taper)*(1-smooth(boundary,3.5*taper,6.6*taper))*exposed
+    # Secondary shrinkage is discontinuous and merges naturally with
+    # damp sediment at the edges of a dried patch.
+    _,fissure,_,_=cellular(rng,131,.065)
+    fines=smooth(.4*dry+.6*value_field(rng,19),.54,.79)
+    micro=(1-smooth(fissure,.6,2.1))*fines*(1-crack)
+    cuts=np.maximum(crack,micro*.65)
+    col=mix(col,colour((53,43,32)),cuts*.84)
+    col+=rim[...,None]*15
+    grit=value_field(rng,57)-.5
+    tilt=rng.uniform(-.09,.09,sites)[labels]*dx+rng.uniform(-.075,.075,sites)[labels]*dy
+    height=.035+.016*dry+.009*(mid-.5)+.004*grit+(tilt-.022*crack+.005*rim)*exposed-.009*micro
+    rough=204+22*dry+20*cuts+12*grit
+    ao=244-73*cuts
+    # Stones are embedded at two distinct, visible scales. Muted mineral
+    # colours distinguish gravel from dry brown clay without fixed light.
+    pebble_pass(rng,col,height,rough,ao,1-dry,83,(8,20),
+                [(111,99,81),(143,126,97),(83,80,68),(125,109,91)],
+                lift=.011,rough_range=(193,235),angular=True)
+    pebble_pass(rng,col,height,rough,ao,smooth(mid,.24,.71),177,(3,9),
+                [(117,100,77),(152,132,100),(77,69,55),(95,94,83)],
+                lift=.005,rough_range=(202,241),angular=True)
+    return col,height,rough,ao,np.zeros_like(broad),broad,cuts
 
 
 def moss(seed):
-    """Dense overlapping leaf clumps with readable individual blades.
+    """Overlapping grass fans with dark turf, olive leaves and straw tips.
 
-    The 4m reference tile now contains coherent 7–20cm blades rather than
-    faint 2–8cm speckles that disappear at RTS zoom. Blade relief and colour
-    follow the same tapered curves; exposed loam varies at a larger scale.
+    At the 4m reference period recognizable 8–26 cm blades form irregular
+    colonies with visible damp humus. Root-to-tip variation is pigment,
+    not lighting; actual local surface relief describes the curved blades.
     """
     rng=np.random.default_rng(seed)
     broad,mid=fields(rng)
-    cover=smooth(.70*broad+.30*mid,.17,.62)
-    pigment=smooth(.57*broad+.43*mid,.18,.77)
-    dirt=palette((74,61,40),(110,93,56),broad,mid,10)
-    green=mix(colour((30,68,24)),colour((78,124,44)),pigment)
-    green+=(value_field(rng,31)-.5)[...,None]*9
-    col=mix(dirt,green,.78+.22*cover)
-    height=.035+.015*cover+.006*(mid-.5)
-    rough=222-18*cover+7*mid
-    ao=221+18*cover
+    turf=value_field(rng,19)
+    cover=smooth(.43*broad+.32*mid+.25*turf,.25,.69)
+    pigment=smooth(.56*broad+.44*mid,.20,.75)
+    dirt=palette((55,47,35),(91,78,51),broad,mid,12)
+    green=mix(colour((35,49,26)),colour((74,94,42)),pigment)
+    green+=(turf-.5)[...,None]*17
+    col=mix(dirt,green,.30+.69*cover)
+    height=.031+.018*cover+.007*(mid-.5)
+    rough=232-28*cover+10*turf
+    ao=214+19*cover
     leaves=np.zeros_like(height)
-    # Multiple leaves originate in coherent clumps. Distinct leaf-scale
-    # gradients and broad pigments are deliberate, without baked lighting.
-    for _ in range(1080):
+    for _ in range(1250):
         cx,cy=int(rng.integers(N)),int(rng.integers(N))
-        if rng.random()>.33+.67*cover[cy,cx]:
+        c=cover[cy,cx]
+        if rng.random()>.13+.87*c:
             continue
         phase=float(rng.uniform(0,math.tau))
-        count=int(rng.integers(5,9))
+        count=int(rng.integers(6,11))
+        fan_length=float(rng.uniform(.78,1.22))
+        v0=float(rng.uniform(0,1))
+        straw=float(smooth(1-c,.40,.82))*float(rng.uniform(0,.82))
+        # One crown has several blades with closely related palette and size.
         for i in range(count):
-            angle=phase+(i/(count-1)-.5)*2.85+float(rng.uniform(-.27,.27))
+            angle=phase+(i/(count-1)-.5)*3.10+float(rng.uniform(-.29,.29))
             dx,dy=math.cos(angle),math.sin(angle)
-            l=float(rng.uniform(9.0,25.5));w=float(rng.uniform(1.15,2.75))
-            jx,jy=int(rng.integers(-3,4)),int(rng.integers(-3,4))
-            idx,(xx,yy)=periodic_local(cx+jx,cy+jy,int(math.ceil(l+4)))
+            l=float(rng.uniform(11,28))*fan_length; w=float(rng.uniform(1.35,3.3))
+            jx,jy=int(rng.integers(-4,5)),int(rng.integers(-4,5))
+            idx,(xx,yy)=periodic_local(cx+jx,cy+jy,int(math.ceil(l+6)))
             u=(xx*dx+yy*dy)/l
-            v=-xx*dy+yy*dx+float(rng.uniform(-1.6,1.6))*u*u
+            v=-xx*dy+yy*dx+float(rng.uniform(-3.2,3.2))*u*u
             half=w*np.maximum(.04,1-smooth(u,.12,1))
-            shape=smooth(u,-.07,.11)*(1-smooth(u,.91,1.05))
-            ridge=(1-smooth(abs(v),half*.18,half+.52))*shape
-            core=(1-smooth(abs(v),0,half+.50))*shape
-            v0=float(rng.uniform(0,1))
-            base=colour((30+36*v0,68+52*v0,20+22*v0))
-            tip=colour((83+28*v0,119+38*v0,36+24*v0))
-            leaf=mix(base,tip,smooth(u,.08,.95))
-            col[idx]=mix(col[idx],leaf,ridge*.90)
-            height[idx]=np.maximum(height[idx],.037+.014*cover[idx]+.019*core)
-            rough[idx]=rough[idx]*(1-ridge*.78)+(183+30*v0)*ridge*.78
-            ao[idx]=ao[idx]*(1-ridge*.45)+(226+14*v0)*ridge*.45
+            shape=smooth(u,-.06,.10)*(1-smooth(u,.92,1.05))
+            ridge=(1-smooth(abs(v),half*.18,half+.48))*shape
+            core=(1-smooth(abs(v),0,half+.48))*shape
+            variation=.74*v0+.26*float(rng.random())
+            base=colour((27+23*variation,43+32*variation,21+15*variation))
+            tip=colour((70+41*variation,100+33*variation,37+24*variation))
+            base=base*(1-straw)+colour((74,68,35))*straw
+            tip=tip*(1-straw)+colour((137,120,67))*straw
+            leaf=mix(base,tip,smooth(u,.04,.89))
+            # The central rib carries colour and actual convex relief.
+            leaf+=core[...,None]*6
+            col[idx]=mix(col[idx],leaf,ridge*.94)
+            height[idx]=np.maximum(height[idx],.034+.015*cover[idx]+.019*core)
+            rough[idx]=rough[idx]*(1-ridge*.78)+(186+31*variation+11*straw)*ridge*.78
+            ao[idx]=ao[idx]*(1-ridge*.50)+(220+24*variation)*ridge*.50
             leaves[idx]=np.maximum(leaves[idx],ridge)
     return col,height,rough,ao,np.zeros_like(broad),broad,leaves
 

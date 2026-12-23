@@ -10,6 +10,7 @@ grip frames; no external motion or asset. No rendering, no GPU.
 """
 from pathlib import Path
 import math
+import os
 import struct
 import bpy
 from mathutils import Matrix, Vector, Quaternion
@@ -23,16 +24,17 @@ INV_BASIS=BASIS.inverted()
 ARM_POLES={}
 ARM_AXIS_TRACE=None
 
-bpy.ops.wm.open_mainfile(filepath=str(ROOT/'people.blend'))
+bpy.ops.wm.open_mainfile(filepath=str(ROOT/os.environ.get('VEIN_WORK_SOURCE','people.blend')))
 model_scene=next(s for s in bpy.data.scenes if s.name=='People | original articulated models')
 rigs={name:next(o for o in bpy.data.collections[name].objects if o.type=='ARMATURE')
       for name in ('roadwarden_rigged','salvager_rigged')}
 # Rig-only authoring dependency graph avoids evaluating hundreds of original
 # skinned mesh parts on every iterative IK update. Original editable model
 # and preview scenes remain present in the new .blend.
-scene=bpy.data.scenes.new('Work action authoring | rig-only')
+scene=bpy.data.scenes.get('Work action authoring | rig-only') or bpy.data.scenes.new('Work action authoring | rig-only')
 scene.render.fps=int(RATE)
-for rig in rigs.values():scene.collection.objects.link(rig)
+for rig in rigs.values():
+    if rig.name not in scene.objects:scene.collection.objects.link(rig)
 bpy.context.window.scene=scene
 
 
@@ -372,4 +374,5 @@ def export_all():
     bpy.ops.wm.save_as_mainfile(filepath=str(ROOT/'people_work.blend'))
 
 
-export_all()
+if __name__=='__main__':
+    export_all()

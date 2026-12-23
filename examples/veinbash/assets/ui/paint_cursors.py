@@ -97,6 +97,17 @@ def destination(im):
     for p in [[(31,19),(31,26)],[(31,36),(31,43)],[(20,31),(26,31)],[(36,31),(42,31)]]:line(im,p,(222,250,169,255),1.5)
     oval(im,(29,29,33,33),(237,254,175,255))
 
+def attack_badge(im):
+    # Two distinct bright fullered steel swords, with brass cross-guards.
+    for mirror in (True,False):
+        def p(path):return [(62-x,y) for x,y in path] if mirror else path
+        metal(im,p([(21,40),(26,35),(30,38),(25,43)]),'wood')
+        metal(im,p([(25,34),(36,22),(42,20),(40,27),(30,38)]),'steel')
+        line(im,p([(27,35),(38,24),(42,20)]),(248,250,231,255),.8)
+        metal(im,p([(23,32),(25,31),(33,38),(31,40)]),'gold')
+    line(im,[(29,31),(34,31)],(255,230,151,255),1.0)
+
+
 def blocked(im):
     oval(im,(20,20,42,42),(44,19,23,255),(255,95,75,255),2.6)
     line(im,[(24,24),(38,38)],(255,111,85,255),3.7)
@@ -106,8 +117,8 @@ def render(name):
     im=Image.new('RGBA',(N,N))
     if name=='default':gauntlet(im)
     else:
-        arrow(im,name=='invalid')
-        badge_frame(im,(56,19,21,250) if name=='invalid' else (23,43,42,250))
+        arrow(im,name in ('invalid','attack'))
+        badge_frame(im,(56,19,21,250) if name in ('invalid','attack') else (23,43,42,250))
         if name=='move':destination(im)
         elif name=='gather_ore':pick(im)
         elif name=='gather':
@@ -120,6 +131,7 @@ def render(name):
         elif name=='haul':satchel(im)
         elif name=='inspect':lens(im)
         elif name=='invalid':blocked(im)
+        elif name=='attack':attack_badge(im)
     # High-contrast silhouette outside the shapes, retaining transparency and
     # anti-aliased edges. Shadow stays below/right, never at the target tip.
     alpha=im.getchannel('A');shadow=Image.new('RGBA',(N,N));mask=Image.new('L',(N,N));mask.paste(alpha,(S,S))
@@ -129,7 +141,7 @@ def render(name):
 
 def main():
     ROOT.mkdir(parents=True,exist_ok=True)
-    names=('default','move','gather','gather_wood','gather_ore','construct','haul','inspect','invalid')
+    names=('default','move','gather','gather_wood','gather_ore','construct','haul','inspect','invalid','attack')
     sheet=Image.new('RGBA',(SIZE*len(names),SIZE),(57,67,61,255))
     for i,name in enumerate(names):
         im=render(name);im.save(ROOT/(name+'.png'))

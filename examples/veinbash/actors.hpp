@@ -52,9 +52,19 @@ void actors_access_end(Actors *);
 // supplied interaction circle. OCCUPIED means all legal cells are currently
 // claimed/occupied; NO_PATH means no reachable legal cell. No new movement on failure.
 ActorStatus actors_move_access(Actors *,ecs::EcsEntity owner,ecs::EcsEntity actor,float x,float z,float range);
+// Additional read-only destination predicate, evaluated on reachable clear
+// cell centers. The callback must not mutate the world or actors runtime.
+using AccessPredicate=bool (*)(void *,float x,float z);
+ActorStatus actors_move_access_filtered(Actors *,ecs::EcsEntity owner,ecs::EcsEntity actor,float x,float z,float range,
+                                       AccessPredicate,void *context);
 // Revalidate the actor's current reserved access target against physical
 // occupancy, claims and actual interaction range (not intermediate traffic).
 bool actors_access_target_available(Actors *,ecs::EcsEntity actor,float x,float z,float range);
+// Read-only progress of the actual reserved route. Rank decreases on
+// every logical flow-tree step; metres measures continuous distance to that
+// next step center (or the final center when already in the goal cell).
+// An invalid/stale/no-route result leaves outputs unchanged.
+bool actors_route_progress(const Actors *,ecs::EcsEntity actor,uint64_t *rank,double *metres);
 // Bounded physical movement outside an interaction circle: queue staging
 // for an active travel order or clearance after completed work. Optional
 // second circle must also be left clear (the previous work access), avoiding

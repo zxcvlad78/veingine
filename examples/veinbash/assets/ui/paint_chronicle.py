@@ -94,12 +94,12 @@ def stone(im, seed, horizontal=True):
         line(im,p,(35,38,39),.9)
 
 def panel(seed=1):
-    im=texture((23,28,30),seed,13,0,7)
+    im=texture((12,15,16),seed,10,0,4)
     # broad, worn slate inset, not a featureless fill
     for i in range(8):
         r=random.Random(seed+i*11)
         x,y=r.randint(0,127),r.randint(0,127)
-        line(im,[(x,y),(x+r.randint(-9,9),y+r.randint(0,8))],(33,38,38),.65)
+        line(im,[(x,y),(x+r.randint(-9,9),y+r.randint(0,8))],(22,25,24),.65)
     return im
 
 def relief(im, outline, base, seed, cut=7, strength=12, metallic=False):
@@ -134,46 +134,91 @@ def relief(im, outline, base, seed, cut=7, strength=12, metallic=False):
     line(im,outline+[outline[0]],(31,32,31) if not metallic else (23,25,26),.8)
 
 
+def ancient_stone(im, outline, color, seed, facets):
+    """Chiseled stone with coarse planes, chipped bright rims and pores.
+    Only frames use this more rugged sculpt; icon materials stay independent.
+    """
+    relief(im,outline,color,seed,cut=6,strength=22)
+    # Overall planes are authored contours that deform with the irregular
+    # outer shape, not the repetitively striped appearance of generic bricks.
+    for k,(face,col) in enumerate(facets):
+        mask=Image.new('L',(N,N));ImageDraw.Draw(mask).polygon(points(face),fill=255)
+        mask=mask.filter(ImageFilter.GaussianBlur(1.05*S))
+        a=np.asarray(texture(col,seed+20+k,36,0,24)).copy()
+        im.paste(Image.fromarray(a,'RGBA'),(0,0),mask)
+    # Fine stone reticulation and coarse mottled mineral veins are restricted
+    # to the block boundary. This keeps the lower seam nearly black.
+    mask=Image.new('L',(N,N));ImageDraw.Draw(mask).polygon(points(outline),fill=255)
+    m=np.asarray(mask,dtype=np.float32)/255
+    a=np.asarray(im).copy()
+    p=noise(seed+100,13,35)+noise(seed+101,36,24)+noise(seed+102,60,8)
+    v=np.maximum(0,noise(seed+103,8,2)-.35)*30
+    a[:,:,:3]=np.clip(a[:,:,:3].astype(np.float32)+(p-v)[:,:,None]*m[:,:,None],0,255).astype(np.uint8)
+    im.paste(Image.fromarray(a,'RGBA'))
+    # Hand-picked bevel landmarks: light front side, chipped weathered edges.
+    for a,b in zip(outline,outline[1:]+outline[:1]):
+        if b[0]-a[0]>8 or b[1]-a[1]<-8:
+            line(im,[a,b],(152,158,150),1.0)
+
+
 def rail(horizontal=True):
-    im=texture((32,36,37),49,18,4,0)
-    # Three monumental uneven ashlar blocks per repeating span. Seams are real
-    # negative space; every block has broad convex relief rather than flat bands.
-    blocks=[([(-6,13),(2,5),(36,7),(43,17),(39,86),(33,99),(0,97),(-6,89)],(117,121,118)),
-            ([(42,14),(50,4),(83,7),(91,17),(88,89),(80,101),(45,97),(39,87)],(128,130,123)),
-            ([(91,14),(100,7),(128,4),(135,13),(135,91),(128,100),(95,97),(87,87)],(111,118,116))]
-    for i,(outline,color) in enumerate(blocks):relief(im,outline,color,190+i*17,cut=8,strength=22)
-    # Stone break-lines, selected chips kept broad enough to remain visible.
-    for p in [[(3,41),(14,46),(11,58),(22,67)],[(72,6),(66,23),(74,33),(67,49)],[(121,80),(109,71),(113,58)]]:
-        line(im,[(x,y+2) for x,y in p],(150,152,143),1.5)
-        line(im,p,(47,49,46),2)
-    # Forged structural band beneath the masonry, with real chamfered lugs.
-    relief(im,[(-4,94),(132,94),(132,127),(-4,127)],(67,74,76),232,cut=4,strength=9,metallic=True)
-    relief(im,[(-4,98),(132,98),(132,106),(-4,106)],(119,85,40),233,cut=2,strength=4,metallic=True)
-    for x in [20,64,108]:
-        relief(im,[(x-9,94),(x+9,94),(x+9,112),(x+5,118),(x-5,118),(x-9,112)],(108,114,106),248+x,cut=2,strength=8,metallic=True)
-        rivet(im,x,107,3.8)
-    # Distinct bottom shadow edge, body dominates this narrow rail.
-    line(im,[(0,124),(127,124)],(10,13,14),3)
+    im=texture((18,20,20),49,16,5,0)
+    # Outer crenellated parapet has large asymmetric blocks, deliberately offset
+    # smaller foundation stones and an inset wrought iron inner ridge.
+    ancient_stone(im,[(-4,23),(3,15),(12,17),(17,7),(39,7),(45,14),(46,23),(42,58),(33,68),(12,67),(-4,58)],(112,114,108),211,
+                  [([(3,20),(17,10),(38,10),(42,19),(31,26),(8,31)],(142,145,137)), ([(8,31),(31,26),(41,20),(38,53),(31,63),(10,59)],(79,86,84))])
+    ancient_stone(im,[(47,27),(57,18),(73,22),(77,34),(72,50),(66,65),(44,66),(42,55)],(86,93,92),212,
+                  [([(47,27),(57,20),(72,24),(75,33),(61,38)],(125,132,126)), ([(47,42),(61,38),(72,34),(68,57),(62,62),(46,60)],(65,71,70))])
+    ancient_stone(im,[(79,18),(86,8),(110,9),(118,5),(132,15),(134,58),(128,67),(88,68),(77,55)],(123,125,118),213,
+                  [([(81,19),(87,11),(110,13),(118,8),(130,17),(119,26),(91,29)],(156,159,153)), ([(91,31),(119,26),(130,18),(131,57),(119,63),(88,61)],(82,89,85))])
+    # Mortar bonds below the top battlements: offset irregular widths.
+    ancient_stone(im,[(-4,65),(9,63),(30,70),(33,82),(25,99),(-4,96)],(83,88,84),221,
+                  [([(-4,68),(9,66),(29,73),(29,81),(11,84),(-4,80)],(116,121,113))])
+    ancient_stone(im,[(34,71),(49,66),(68,71),(92,65),(101,76),(97,91),(87,99),(37,96),(30,85)],(95,99,94),222,
+                  [([(35,75),(49,70),(70,74),(91,69),(98,78),(81,84),(40,85)],(126,130,123)), ([(40,87),(80,86),(96,80),(92,93),(45,94)],(68,73,71))])
+    ancient_stone(im,[(103,73),(119,65),(132,69),(132,96),(107,99),(98,88)],(81,86,82),223,
+                  [([(103,75),(118,69),(132,73),(132,82),(108,87)],(119,123,115))])
+    # Asymmetric fracture lines, chips with an illuminated lower lip.
+    for p in [[(15,9),(20,21),(15,29),(24,38)],[(87,10),(96,20),(93,32),(103,37)],[(118,8),(116,17),(123,20)],[(67,72),(59,82),(63,94)],[(7,68),(15,78),(10,90)]]:
+        line(im,[(x,y+1.6) for x,y in p],(158,161,148),1.2)
+        line(im,p,(37,39,35),2.1)
+    # Long heavy iron channel, carved inner edge, old bronze lip. Stays distinct
+    # at a 10 px rail thickness rather than dissolving into thin parallel lines.
+    relief(im,[(-4,97),(20,95),(53,99),(94,95),(132,96),(132,127),(-4,127)],(67,75,77),232,cut=3,strength=13,metallic=True)
+    relief(im,[(-4,102),(40,101),(72,104),(113,100),(132,102),(132,111),(-4,111)],(134,93,42),233,cut=2,strength=6,metallic=True)
+    line(im,[(0,99),(20,97),(53,101),(94,97),(127,99)],(177,181,173),1.4)
+    for x in [17,67,113]:
+        relief(im,[(x-7,105),(x+8,104),(x+8,117),(x+3,122),(x-5,120),(x-8,114)],(91,98,97),248+x,cut=3,strength=10,metallic=True)
+        rivet(im,x,112,3.8)
+    line(im,[(0,126),(127,126)],(8,10,10),2.4)
     return im if horizontal else im.transpose(Image.Transpose.ROTATE_90)
 
 
 def corner():
-    # Dark, heavy carved L-shaped buttress with iron armor. Corner interior
-    # is the same slate recess as the panel, so the mass reads as a frame.
+    # Capital stone with a dark iron ornamental thorn-crown relief. Carved
+    # asymmetric chips are larger than the ornaments, so the frame reads first
+    # as a structure, second as period hardware.
     im=panel(27)
-    relief(im,[(1,12),(15,2),(119,3),(126,13),(124,43),(112,51),(56,53),(51,57),(51,111),(43,124),(13,126),(3,115)],(125,130,127),91,cut=8,strength=22)
-    relief(im,[(8,17),(17,8),(112,12),(119,21),(116,37),(50,37),(39,49),(39,116),(13,118),(9,109)],(91,100,102),116,cut=5,strength=15,metallic=True)
-    # Massive cast iron gusset with pointed corners and hammered faceting.
-    relief(im,[(12,22),(22,12),(49,12),(61,22),(53,44),(44,53),(22,61),(12,49)],(66,72,77),123,cut=6,strength=18,metallic=True)
-    relief(im,[(17,31),(30,17),(45,18),(55,31),(45,45),(30,55),(17,44)],(147,114,58),130,cut=4,strength=13,metallic=True)
-    # Original heraldic split diamond in deeply recessed, enamel-like iron.
-    relief(im,[(24,32),(36,22),(48,32),(36,47)],(32,54,59),136,cut=3,strength=7,metallic=True)
-    line(im,[(28,32),(36,25),(44,32)],(118,178,180),2.2)
-    for x,y in [(20,79),(20,103),(79,20),(103,20)]:
+    ancient_stone(im,[(1,12),(12,2),(39,4),(43,1),(82,5),(108,2),(124,11),(126,35),(118,49),(67,52),(52,68),(49,110),(43,124),(13,126),(3,115)],(118,121,115),91,
+                  [([(4,14),(12,5),(39,7),(43,4),(82,8),(108,5),(120,13),(114,25),(28,29),(18,45),(8,108)],(149,154,144)), ([(15,48),(28,31),(114,27),(123,36),(116,46),(62,48),(48,62),(46,108),(39,119),(12,121),(9,112)],(83,89,85))])
+    # Deep chamfered iron bracket and broad copper/bronze ornamental spine.
+    relief(im,[(7,20),(19,8),(115,13),(121,21),(118,40),(54,42),(41,55),(40,116),(16,119),(10,109)],(69,78,82),116,cut=5,strength=18,metallic=True)
+    relief(im,[(14,25),(26,16),(115,18),(114,30),(45,32),(31,47),(30,112),(18,115)],(143,102,46),117,cut=3,strength=9,metallic=True)
+    # Original Iron Crown sigil: stout shield with raised forked horns, one
+    # bright garnet set in a dark socket. This replaces the tiny square jewel.
+    relief(im,[(7,10),(23,19),(29,10),(40,17),(53,10),(65,25),(72,41),(62,54),(53,62),(38,71),(22,60),(11,51),(2,35)],(52,58,64),123,cut=6,strength=20,metallic=True)
+    relief(im,[(7,9),(19,16),(27,29),(23,43),(19,52),(9,39),(3,26)],(174,157,110),124,cut=3,strength=11,metallic=True)
+    relief(im,[(53,10),(63,16),(70,33),(64,45),(57,53),(50,40),(49,30)],(148,130,84),125,cut=3,strength=11,metallic=True)
+    relief(im,[(19,31),(35,22),(53,31),(56,48),(47,59),(37,65),(25,58),(17,46)],(99,113,119),126,cut=4,strength=16,metallic=True)
+    relief(im,[(23,34),(36,29),(50,34),(45,44),(40,46),(37,56),(31,46),(27,44)],(156,116,48),127,cut=3,strength=9,metallic=True)
+    gem(im,[(29,37),(37,31),(45,37),(37,48)],(117,40,30),(234,119,68),128)
+    line(im,[(24,47),(31,53),(37,59),(44,53),(50,46)],(181,189,180),1.6)
+    # Plate rivets and chipped stone around the ornamental armor.
+    for x,y in [(20,82),(20,105),(82,20),(105,20)]:
         relief(im,[(x-7,y-7),(x+7,y-7),(x+9,y),(x+7,y+7),(x-7,y+7),(x-9,y)],(79,83,82),144+x+y,cut=3,strength=10,metallic=True)
         rivet(im,x,y,4.0)
-    line(im,[(76,7),(81,16),(91,11)],(49,52,48),2.2)
-    line(im,[(6,76),(15,83),(8,95)],(48,50,48),2.0)
+    for p in [[(72,7),(81,14),(91,9)],[(4,76),(13,86),(7,99)],[(49,94),(40,100),(44,111)]]:
+        line(im,[(x,y+1.7) for x,y in p],(160,166,153),1.1);line(im,p,(40,44,41),1.9)
     return im
 
 def slot(color=(26,36,39), seed=8):
@@ -193,6 +238,87 @@ def slot(color=(26,36,39), seed=8):
     line(im,[(12,116),(12,12),(116,12)],(8,12,14),2.2)
     for x,y in [(8,8),(119,8),(8,119),(119,119)]:rivet(im,x,y,2.1)
     return im
+
+def scene_light(im, accent, seed, center=(.53,.43), rays=True):
+    """Paint a miniature scene beneath the object, rather than a flat button.
+    Large atmospheric light and streaks carry the subject's material/color.
+    Keep the gold/iron socket outside the painting untouched.
+    """
+    dx,dy=X-center[0],Y-center[1]
+    r=np.sqrt(dx*dx+dy*dy)
+    spot=np.exp(-r*r*14)*(1+noise(seed,8,.35))
+    # Broad atmosphere has two competing hues (warm rim / cold shadow).
+    theta=np.arctan2(dy,dx)
+    streak=np.maximum(0,np.cos(theta*7+noise(seed+4,5,3)))**6
+    beam=np.exp(-r*r*8)*streak if rays else spot*0
+    smoke=np.maximum(0,noise(seed+1,5,1.3)+noise(seed+2,15,.3))
+    a=np.asarray(im).copy()
+    field=np.array(accent,dtype=np.float32)[None,None,:]*(spot[:,:,None]*.61+beam[:,:,None]*.17+smoke[:,:,None]*.16)
+    base=a[:,:,:3].astype(np.float32)*.46
+    field+=base+np.array((4,7,10),dtype=np.float32)
+    # Dark edge and floor shadows; vignette remains broad enough for 30 px.
+    edge=np.clip(1-np.maximum(np.abs(X-.5),np.abs(Y-.5))*1.75,0,1)
+    field=field*(.5+.6*edge[:,:,None])
+    rgb=np.clip(field,0,255).astype(np.uint8)
+    m=Image.new('L',(N,N));ImageDraw.Draw(m).rectangle(xy((12,12,115,115)),fill=255)
+    im.paste(Image.fromarray(rgb,'RGB').convert('RGBA'),(0,0),m)
+
+
+def painted_finish(im, prior, seed):
+    """Add hand-painted material variation inside subject silhouettes only.
+    Soft directional fill, dark contour and sparse dragged brush grain model
+    broad surfaces without the flat, low-poly uniform triangles.
+    """
+    a=np.asarray(im).copy();b=np.asarray(prior)
+    delta=np.max(np.abs(a[:,:,:3].astype(np.int16)-b[:,:,:3].astype(np.int16)),axis=-1)
+    mask=Image.fromarray(np.clip(delta*7,0,255).astype(np.uint8),'L')
+    # Stay inside the subject, not on the frame or painted background.
+    m=np.asarray(mask.filter(ImageFilter.MinFilter(3)).filter(ImageFilter.GaussianBlur(.65*S)),dtype=np.float32)/255
+    broad=noise(seed,6,38)+noise(seed+1,18,18)+noise(seed+2,38,7)
+    key=1.02+.30*(.5-Y)+.15*(.5-X)
+    c=a[:,:,:3].astype(np.float32)
+    lit=c*key[:,:,None]+broad[:,:,None]
+    # Preserve the visible saturated accents and brighten selectively like a
+    # variegated hand-painted glaze; avoid global clipping/oversaturation.
+    v=np.mean(lit,axis=-1)
+    lit=lit+(lit-v[:,:,None])*.16
+    lit+=np.maximum(0,v-150)[:,:,None]*.07
+    a[:,:,:3]=np.clip(c+(lit-c)*m[:,:,None],0,255).astype(np.uint8)
+    return Image.fromarray(a,'RGBA')
+
+
+def sword(im, mirror=False, seed=40):
+    """Hand-built fullered sword: steel edge, forged guard and leather wraps."""
+    def p(path):return [(128-x,y) for x,y in path] if mirror else path
+    # Tang/grip runs diagonally toward the bright point of the blade.
+    relief(im,p([(17,101),(35,77),(47,86),(28,111),(21,111)]),(97,57,38),seed,cut=2,strength=9)
+    for j in range(5):
+        x,y=22+j*4,103-j*5
+        line(im,p([(x-2,y-2),(x+6,y+5)]),(190,133,77),1.6)
+        line(im,p([(x-2,y-1),(x+5,y+6)]),(48,31,27),.8)
+    brass(im,p([(12,104),(22,100),(30,108),(26,116),(16,116)]),seed+1)
+    # Slightly asymmetric blade taper, three distinct forged surface planes.
+    outline=p([(40,76),(79,28),(104,14),(101,38),(58,88)])
+    steel(im,outline,seed+2)
+    relief(im,p([(40,76),(79,28),(104,14),(89,39),(48,82)]),(206,214,204),seed+3,cut=2,strength=8,metallic=True)
+    relief(im,p([(48,82),(89,39),(104,14),(101,38),(58,88)]),(68,86,101),seed+4,cut=2,strength=8,metallic=True)
+    line(im,p([(48,82),(89,39),(104,14)]),(254,250,221),2.1)
+    line(im,p([(56,80),(96,35),(101,22)]),(140,168,177),1.2)
+    # Metal edge chips and forging striations.
+    for q in [[(77,33),(82,36),(79,42)],[(65,49),(69,52)],[(93,24),(96,28)]]:
+        line(im,p(q),(56,72,78),1.05)
+    brass(im,p([(28,71),(35,68),(49,75),(64,83),(66,91),(57,96),(44,84),(28,79)]),seed+5)
+    gem(im,p([(39,76),(46,73),(54,80),(49,87)]),(44,100,106),(188,226,217),seed+6)
+
+
+def attack(im):
+    sword(im,True,90);sword(im,False,110)
+    # Hot sparks at crossing and a short glint for the physical attack cue.
+    for x,y,dx,dy in [(63,58,8,2),(56,51,-7,-4),(70,51,5,-10),(58,65,-5,9),(72,65,10,5)]:
+        line(im,[(x,y),(x+dx,y+dy)],(250,172,78),1.6)
+    line(im,[(59,58),(72,58)],(255,244,189),2)
+    line(im,[(65,52),(65,65)],(255,244,189),2)
+
 
 def slash_arrow(im, x,y,direction='right', color=(205,147,50)):
     p=[(22,52),(65,52),(65,31),(107,64),(65,98),(65,77),(22,77)]
@@ -315,7 +441,17 @@ def icon(i):
             (31,49,52),(54,42,30),(31,56,51),(46,52,28),(47,37,22),(41,47,48),(51,42,37),(54,45,27),
             (39,47,51),(42,45,29),(38,51,52),(38,51,52),(46,48,29),(37,48,53),(38,49,44),(39,48,46)]
     im=slot(themes[i-8],100+i)
-    if i==8:slash_arrow(im,64,64)
+    accents=[(50,148,92),(172,45,21),(198,100,29),(119,106,65),(69,189,92),(95,132,174),
+             (188,53,24),(69,126,150),(86,142,180),(153,94,34),(68,153,132),(113,140,64),
+             (123,86,37),(77,109,141),(156,76,45),(151,96,39),(92,145,178),(124,113,74),
+             (78,146,131),(95,134,173),(135,114,50),(88,113,166),(120,136,88),(80,121,161)]
+    scene_light(im,accents[i-8],901+i,rays=i in (8,9,10,12,14,16,18))
+    prior=im.copy()
+    if i==8:
+        # An embossed sweeping directional command arrow, tilted up the field.
+        relief(im,[(19,81),(63,41),(46,33),(106,24),(105,84),(87,68),(43,105)],(182,51,28),53,cut=5,strength=15,metallic=True)
+        relief(im,[(22,81),(66,41),(49,34),(103,28),(100,38),(77,51),(34,93)],(232,108,50),54,cut=3,strength=7,metallic=True)
+        line(im,[(24,80),(63,41),(49,34),(103,28)],(255,204,107),2.0)
     elif i==9:
         brass(im,[(46,23),(82,23),(105,46),(105,82),(82,105),(46,105),(23,82),(23,46)])
         shape(im,[(48,31),(80,31),(97,48),(97,80),(80,97),(48,97),(31,80),(31,48)],(179,55,32),glint=(255,174,108),seed=60)
@@ -326,7 +462,9 @@ def icon(i):
         gem(im,[(35,25),(102,64),(35,103)],(101,173,61),(224,255,162))
         poly(im,[(42,36),(90,64),(42,65)],(167,200,112))
         line(im,[(42,66),(42,92),(89,64)],(55,86,40),2)
-    elif i==13:person(im,True); brass(im,[(89,18),(96,18),(96,28),(107,28),(107,35),(96,35),(96,46),(89,46),(89,35),(78,35),(78,28),(89,28)],68)
+    elif i==13:
+        im.alpha_composite(Image.open(ROOT/'roadwarden_rigged_portrait.png').convert('RGBA').resize((104*S,104*S),Image.Resampling.LANCZOS),(12*S,12*S))
+        relief(im,[(88,17),(98,17),(98,28),(111,28),(111,38),(98,38),(98,51),(88,51),(88,38),(76,38),(76,28),(88,28)],(190,138,41),68,cut=3,strength=10,metallic=True)
     elif i==14:
         brass(im,[(31,21),(64,54),(97,21),(108,32),(75,65),(108,98),(97,109),(64,76),(31,109),(20,98),(53,65),(20,32)],65)
         poly(im,[(31,29),(59,57),(65,58),(94,29),(99,34),(69,65),(99,96),(94,101),(64,71),(34,101),(29,96),(59,65),(29,34)],(207,83,45))
@@ -344,14 +482,15 @@ def icon(i):
         line(im,p[:8],(231,195,111),2)
     elif i==19:house(im,True)
     elif i in [20,21,22,23,24]:resource(im,{20:'timber',21:'stone',22:'ore',23:'plank',24:'ingot'}[i])
-    elif i==25:person(im,False)
+    elif i==25:
+        im.alpha_composite(Image.open(ROOT/'salvager_rigged_portrait.png').convert('RGBA').resize((104*S,104*S),Image.Resampling.LANCZOS),(12*S,12*S))
     elif i==26:axe(im,False)
     elif i==27:axe(im,True)
     elif i==28:house(im,True)
     elif i==29:person(im,True,True)
     elif i==30:person(im,False,True)
     elif i==31:shield(im)
-    return im
+    return painted_finish(im,prior,1000+i)
 
 def workshop(im):
     # Sloped slate roof on a timber frame, open sawbench and cut boards.
@@ -440,10 +579,12 @@ def main():
     tiles.extend(icon(i) for i in range(8,32))
     tiles[29]=character_portrait('roadwarden_rigged',189,(44,56,62))
     tiles[30]=character_portrait('salvager_rigged',190,(55,47,37))
-    w=slot((43,46,32),132);workshop(w);tiles.append(w)
-    w=slot((47,42,36),133);smelter(w);tiles.append(w)
-    w=slot((35,53,42),134);center_site(w);tiles.append(w)
-    w=slot((45,54,30),135);fiber_bundle(w);tiles.append(w)
+    extras=[((43,46,32),(113,128,72),workshop),((47,42,36),(216,101,28),smelter),
+            ((35,53,42),(79,171,105),center_site),((45,54,30),(164,136,63),fiber_bundle),
+            ((54,27,24),(201,63,22),attack)]
+    for i,(base,accent,paint) in enumerate(extras,32):
+        w=slot(base,100+i);scene_light(w,accent,800+i,rays=i in (34,36));prior=w.copy();paint(w)
+        tiles.append(painted_finish(w,prior,1300+i))
     atlas=Image.new('RGBA',(1024,1024),(14,18,19,255))
     for i,tile in enumerate(tiles):
         art=tile.resize((128,128),Image.Resampling.LANCZOS)

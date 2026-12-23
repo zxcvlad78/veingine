@@ -8,7 +8,7 @@ local cargo = {
     {resource="plank",mesh="models/cargo_plank.skmesh"},
     {resource="iron_ingot",mesh="models/cargo_iron_ingot.skmesh"}
 }
-local cargo_min,cargo_max={-.595,.739,-.615},{.603,1.646,.398}
+local cargo_min,cargo_max={-.626,.739,-.615},{.603,1.646,.420}
 visual_config {
     materials = {
         {id="ground", albedo="",orm="",normal="",emissive_map="",team_mask="",
@@ -86,13 +86,13 @@ visual_config {
       -- Bounds union of actual sampled body+tool over rest and all walk
       -- poses, padded 5mm for linear palette interpolation; no bind-pose cull.
       {mesh="models/roadwarden_rigged.skmesh",rig="models/roadwarden_rigged.rig",
-       idle_clip=1,move_clip=2,construct_clip=5,handle_clip=6,move_speed=1.18433,transition_seconds=.16,forward_yaw=0,turn_speed=9,
-       bounds_min={-.528,.000,-.509},bounds_max={.854,2.383,1.086},
+       idle_clip=1,move_clip=2,construct_clip=5,handle_clip=6,attack_clip=7,move_speed=1.18433,transition_seconds=.16,forward_yaw=0,turn_speed=9,
+       bounds_min={-.652,.000,-.509},bounds_max={.854,2.383,1.108},
        equipment={{resource="pickaxe",work_clip=4,mesh="models/roadwarden_pickaxe.skmesh"},{resource="axe",work_clip=3,mesh="models/roadwarden_axe.skmesh"}},
        cargo=cargo,cargo_bounds_min=cargo_min,cargo_bounds_max=cargo_max},
       {mesh="models/salvager_rigged.skmesh",rig="models/salvager_rigged.rig",
-       idle_clip=1,move_clip=2,construct_clip=5,handle_clip=6,move_speed=1.105,transition_seconds=.16,forward_yaw=0,turn_speed=9,
-       bounds_min={-.452,-.001,-.475},bounds_max={.797,2.224,1.013},
+       idle_clip=1,move_clip=2,construct_clip=5,handle_clip=6,attack_clip=7,move_speed=1.105,transition_seconds=.16,forward_yaw=0,turn_speed=9,
+       bounds_min={-.609,-.001,-.475},bounds_max={.797,2.224,1.034},
        equipment={{resource="axe",work_clip=3,mesh="models/salvager_axe.skmesh"},{resource="pickaxe",work_clip=4,mesh="models/salvager_pickaxe.skmesh"}},
        cargo=cargo,cargo_bounds_min=cargo_min,cargo_bounds_max=cargo_max}
     },

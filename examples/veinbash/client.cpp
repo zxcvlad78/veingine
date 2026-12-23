@@ -1,9 +1,11 @@
 #include "actors.hpp"
 #include "fog.hpp"
 #include "placement_snap.hpp"
+#include "navigation.hpp"
 #include "veingine/scene/visibility.hpp"
 #include "logistics.hpp"
 #include "construction.hpp"
+#include "combat.hpp"
 #include "recruitment.hpp"
 #include "veingine/renderer3d/shadow.hpp"
 #include "veingine/renderer3d/post.hpp"
@@ -58,11 +60,12 @@ struct Client {
     gfx::Texture fog_texture{},minimap_marks{};
     uint8_t *fog_pixels{},*map_marks{},*map_marks_previous{};
     uint64_t fog_uploaded{};
-    r3::Bounds3D *deposit_bounds{};uint8_t *deposit_bounds_valid{};bool deposit_bounds_ready{};
+    r3::Bounds3D *deposit_bounds{};uint8_t *deposit_bounds_valid{},*deposit_seen{};bool deposit_bounds_ready{};
     Actors *actors{};
     EconomyDefinitions economy{};
     Logistics *logistics{};
     Construction *construction{};
+    Combat *combat{};
     Recruitment *recruitment{};
     jobs::JobPool jobs{};
     scene::Hierarchy *hierarchy{};
@@ -82,6 +85,7 @@ struct Client {
     Selection selection{};
     ecs::EcsEntity *pending_sites{},*new_actors{};
     ecs::EcsEntity selected_building{},delivery_target{},haul_source{};
+    uint32_t selected_deposit{UINT32_MAX};
     uint32_t selection_offset{},pending_count{},created_sites{},build_definition{UINT32_MAX},recipe_choice{UINT32_MAX},haul_resource{UINT32_MAX},recruitment_choice{UINT32_MAX},tool_choice{UINT32_MAX},rendered_actors{},inventory_offset{};
     pl::Window window{};
     gfx::RenderError error{};
@@ -93,9 +97,10 @@ struct Client {
     CursorRole cursor_role{CURSOR_DEFAULT};
     HudAction command_mode{HUD_ACTION_COUNT},choice_mode{HUD_ACTION_COUNT};
     uint32_t choice_offset{};
+    SDL_Scancode snap_toggle_key{};bool snap_enabled{true};
     SDL_Scancode keys[8]{},production_keys[PRODUCTION_CONTROL_COUNT]{},group_keys[max_control_groups]{};
     uint32_t last_group{UINT32_MAX};uint64_t last_group_ns{};
-    bool minimap_drag{};
+    bool minimap_drag{},target_hostile{};
     r3::View3D view{};
     r3::Matrix4 vp{};
     float cx{}, cz{}, height{}, mx{-1}, my{-1}, press_x{}, press_y{}, target_x{}, target_z{};
@@ -106,12 +111,22 @@ struct Client {
     uint64_t last_draw_ns{}, min_draw_interval_ns{UINT64_MAX};
     double visual_seconds{};
     uint32_t paced_draws{};
-    const char *work_capture_prefix{};uint64_t captured_work_clips{};
+    const char *work_capture_prefix{},*resource_capture{},*selection_capture{},*combat_capture{};uint64_t captured_work_clips{};
     char status[160]{};
 };
 bool fog_present(Client &);
 bool surveyed(const Client &c,float x,float z){
     return c.fog&&fog_point(c.fog,c.world,c.config->local_player,x,z)==FOG_VISIBLE;
+}
+bool combat_visible(void *opaque,ecs::EcsEntity owner,ecs::EcsEntity target){
+    const auto &c=*static_cast<const Client *>(opaque);
+    if(!c.fog||owner.index>=c.world.max_entities)return false;
+    const uint32_t encoded=c.owner_index[owner.index];
+    if(!encoded||encoded>c.config->player_count)return false;
+    const auto p=c.players[encoded-1].entity;
+    if(p.index!=owner.index||p.generation!=owner.generation)return false;
+    const auto *tr=static_cast<const scene::Transform *>(ecs::ecs_get_const(c.world.ecs,target,c.world.scene.local));
+    return tr&&fog_point(c.fog,c.world,encoded-1,tr->translation.x,tr->translation.z)==FOG_VISIBLE;
 }
 bool same(ecs::EcsEntity a, ecs::EcsEntity b) { return a.index == b.index && a.generation == b.generation; }
 void status(Client &c, const char *s) { snprintf(c.status, sizeof(c.status), "%s", s); }
@@ -171,6 +186,7 @@ PlacementStatus placement_preview(Client &c,uint32_t definition,float x,float z,
     return logistics_storage_placement_clear(c.logistics,definition,x,z)?PLACEMENT_OK:PLACEMENT_BLOCKED;
 }
 PlacementChoice snap_placement(Client &c,uint32_t definition,float x,float z,bool initial){
+    if(!c.snap_enabled)return {x,z,placement_preview(c,definition,x,z,initial)};
     struct Context {Client *c;uint32_t definition;bool initial;} context{&c,definition,initial};
     return placement_snap(c.world.map,x,z,c.config->placement_snap_radius,[](void *opaque,float px,float pz){
         const auto &v=*static_cast<Context *>(opaque);
@@ -274,10 +290,12 @@ bool create_world(Client &c) {
                                         c.config->estimated_move_cost});
     c.logistics=logistics_create(&c.world,c.actors,&c.economy,{c.config->inventory_stacks,c.config->inventory_terms,
         size_t(c.config->inventory_budget_mib)*1024*1024});
-    if(!c.actors||!c.logistics||c.assets.deposit_count!=c.economy.deposit_count)return false;
+    c.combat=combat_create(&c.world,c.actors,c.economy.blocked_retry_ns);
+    if(!c.actors||!c.logistics||!c.combat||c.assets.deposit_count!=c.economy.deposit_count)return false;
     c.deposit_bounds=static_cast<r3::Bounds3D *>(calloc(c.economy.deposit_count,sizeof(r3::Bounds3D)));
     c.deposit_bounds_valid=static_cast<uint8_t *>(calloc(c.economy.deposit_count,1));
-    if(c.economy.deposit_count&&(!c.deposit_bounds||!c.deposit_bounds_valid))return false;
+    c.deposit_seen=static_cast<uint8_t *>(calloc(c.economy.deposit_count,1));
+    if(c.economy.deposit_count&&(!c.deposit_bounds||!c.deposit_bounds_valid||!c.deposit_seen))return false;
     c.construction=construction_create(&c.world,c.actors,c.logistics,&c.economy);
     c.recruitment=recruitment_create(&c.world,c.actors,c.logistics,&c.economy);
     c.pending_sites=static_cast<ecs::EcsEntity *>(calloc(c.config->construction_limit,sizeof(ecs::EcsEntity)));
@@ -434,9 +452,14 @@ bool init(Client &c, const char *root, const char *scenario, const char *view, c
         for(const auto key:c.keys)if(key==c.production_keys[i])return false;
         for(unsigned j=0;j<i;++j)if(c.production_keys[j]==c.production_keys[i])return false;
     }
+    c.snap_enabled=c.config->placement_snap_enabled;
+    c.snap_toggle_key=SDL_GetScancodeFromName(c.config->snap_toggle_input);
+    if(c.snap_toggle_key==SDL_SCANCODE_UNKNOWN||c.snap_toggle_key==SDL_SCANCODE_ESCAPE)return false;
+    for(const auto key:c.keys)if(key==c.snap_toggle_key)return false;
+    for(const auto key:c.production_keys)if(key==c.snap_toggle_key)return false;
     for(uint32_t i=0;i<c.config->group_count;++i){
         c.group_keys[i]=SDL_GetScancodeFromName(c.config->group_input[i]);
-        if(c.group_keys[i]==SDL_SCANCODE_UNKNOWN||c.group_keys[i]==SDL_SCANCODE_ESCAPE)return false;
+        if(c.group_keys[i]==SDL_SCANCODE_UNKNOWN||c.group_keys[i]==SDL_SCANCODE_ESCAPE||c.group_keys[i]==c.snap_toggle_key)return false;
         for(auto key:c.keys)if(key==c.group_keys[i])return false;
         for(auto key:c.production_keys)if(key==c.group_keys[i])return false;
         for(uint32_t j=0;j<i;++j)if(c.group_keys[i]==c.group_keys[j])return false;
@@ -460,7 +483,7 @@ bool init(Client &c, const char *root, const char *scenario, const char *view, c
     return ready;
 }
 void cleanup(Client &c) {
-    SDL_ShowCursor();free(c.deposit_bounds);free(c.deposit_bounds_valid);
+    SDL_ShowCursor();free(c.deposit_bounds);free(c.deposit_bounds_valid);free(c.deposit_seen);
     ui::ui_destroy(c.hud);
     if (c.window.context) {
         ug::ui_gl_destroy(&c.hud_gl);
@@ -477,6 +500,7 @@ void cleanup(Client &c) {
     scene::hierarchy_destroy(c.hierarchy);
     if (c.jobs.state)
         jobs::job_pool_close(&c.jobs);
+    combat_destroy(c.combat);
     recruitment_destroy(c.recruitment);
     construction_destroy(c.construction);
     logistics_destroy(c.logistics);
@@ -601,7 +625,8 @@ bool intersect(const r3::Ray3D &ray, const r3::Bounds3D &bounds, double *distanc
     *distance = near;
     return true;
 }
-ecs::EcsEntity pick(Client &c, float x, float y) {
+ecs::EcsEntity pick(Client &c, float x, float y,double *hit_depth=nullptr,bool hostile=false) {
+    if(hit_depth)*hit_depth=INFINITY;
     r3::Ray3D ray{};
     if (!c.view_valid || !r3::camera3d_ray(&ray, c.view, x, y, float(c.w), float(c.h)))
         return {};
@@ -609,8 +634,8 @@ ecs::EcsEntity pick(Client &c, float x, float y) {
     double depth = INFINITY;
     float nearest = c.config->pick_radius * c.config->pick_radius;
     visit_actors(c, [&](ecs::EcsEntity e, const Actor &a, const scene::Transform &t) {
-        if (!same(a.owner, c.players[c.config->local_player].entity) || a.hp <= 0)
-            return;
+        const bool friendly=same(a.owner,c.players[c.config->local_player].entity);
+        if(friendly==hostile||a.hp<=0||(hostile&&!surveyed(c,t.translation.x,t.translation.z)))return;
         const auto *bounds = actor_bounds(c, a);
         const auto *global = static_cast<const scene::GlobalTransform *>(
             ecs::ecs_get_const(c.world.ecs, e, c.world.scene.global));
@@ -632,6 +657,7 @@ ecs::EcsEntity pick(Client &c, float x, float y) {
             }
         }
     });
+    if(hit_depth)*hit_depth=depth;
     return hit.generation ? hit : tolerance;
 }
 const Building *owned_building(Client &c,ecs::EcsEntity e){
@@ -666,8 +692,16 @@ bool fog_present(Client &c){
     });
     for(uint32_t i=0;i<c.economy.deposit_count;++i){
         const auto &d=c.economy.deposits[i];
-        const auto e=logistics_deposit_entity(c.logistics,i);uint64_t left{};
-        show(e,surveyed(c,d.x,d.z)&&inventory_deposit_remaining(logistics_inventory(c.logistics),e,&left)&&left>0);
+        const auto e=logistics_deposit_entity(c.logistics,i);
+        const auto visibility=fog_point(c.fog,c.world,c.config->local_player,d.x,d.z);
+        if(visibility==FOG_VISIBLE){
+            uint64_t left{};
+            if(!inventory_deposit_remaining(logistics_inventory(c.logistics),e,&left)){ok=false;continue;}
+            c.deposit_seen[i]=left>0;
+        }
+        // In explored fog draw the last observed static silhouette. Do not
+        // consult hidden current stock (which could reveal foreign work).
+        show(e,visibility!=FOG_UNKNOWN&&c.deposit_seen[i]);
     }
     const auto revision=fog_revision(c.fog,c.config->local_player);
     if(revision!=c.fog_uploaded){
@@ -683,7 +717,8 @@ bool fog_present(Client &c){
     }
     return ok;
 }
-ecs::EcsEntity pick_building(Client &c,float x,float y){
+ecs::EcsEntity pick_building(Client &c,float x,float y,double *hit_depth=nullptr){
+    if(hit_depth)*hit_depth=INFINITY;
     r3::Ray3D ray{};if(!c.view_valid||!r3::camera3d_ray(&ray,c.view,x,y,float(c.w),float(c.h)))return {};
     ecs::EcsEntity hit{};double depth=INFINITY;
     visit_buildings(c,[&](ecs::EcsEntity e,const Building &b,const scene::Transform &){
@@ -695,6 +730,7 @@ ecs::EcsEntity pick_building(Client &c,float x,float y){
         if(mesh&&mesh->has_bounds&&global&&r3::bounds_transform(&bounds,mesh->bounds,global->matrix.values)&&
            intersect(ray,bounds,&d)&&d<depth){depth=d;hit=e;}
     });
+    if(hit_depth)*hit_depth=depth;
     return hit;
 }
 void cycle_resource(Client &c){
@@ -762,7 +798,7 @@ void cycle_recipe(Client &c){
     c.recipe_choice=UINT32_MAX;
 }
 void choose_building(Client &c,ecs::EcsEntity e){
-    selection_clear(c.selection);c.selected_building=e;c.inventory_offset=0;c.selection_offset=0;c.choice_mode=HUD_ACTION_COUNT;
+    selection_clear(c.selection);c.selected_deposit=UINT32_MAX;c.selected_building=e;c.inventory_offset=0;c.selection_offset=0;c.choice_mode=HUD_ACTION_COUNT;
     if(!owned_building(c,e))return;
     c.delivery_target=c.haul_source=e;c.haul_resource=UINT32_MAX;c.recipe_choice=UINT32_MAX;
     cycle_resource(c);cycle_recipe(c);c.recruitment_choice=UINT32_MAX;
@@ -773,7 +809,7 @@ void cycle_build(Client &c){
     const uint32_t start=c.build_definition<n?c.build_definition:n-1;
     for(uint32_t i=1;i<=n;++i){
         const uint32_t b=uint32_t((uint64_t(start)+i)%n);
-        if(c.economy.buildings[b].construction_ns){c.build_definition=b;c.selected_building={};selection_clear(c.selection);return;}
+        if(c.economy.buildings[b].construction_ns){c.build_definition=b;c.selected_building={};c.selected_deposit=UINT32_MAX;selection_clear(c.selection);return;}
     }
     c.build_definition=UINT32_MAX;
 }
@@ -807,12 +843,12 @@ bool selectable(void *ctx,ecs::EcsEntity e){
     return a&&a->hp>0&&same(a->owner,c.players[c.config->local_player].entity);
 }
 void select_one(Client &c, ecs::EcsEntity e, bool add) {
-    c.selected_building={};c.inventory_offset=0;c.selection_offset=0;c.choice_mode=HUD_ACTION_COUNT;
+    c.selected_building={};c.selected_deposit=UINT32_MAX;c.inventory_offset=0;c.selection_offset=0;c.choice_mode=HUD_ACTION_COUNT;
     if (!add)selection_clear(c.selection);
     if(selectable(&c,e))selection_add(c.selection,e);
 }
 void select_box(Client &c, float x, float y, bool add) {
-    c.selected_building={};c.inventory_offset=0;c.selection_offset=0;c.choice_mode=HUD_ACTION_COUNT;
+    c.selected_building={};c.selected_deposit=UINT32_MAX;c.inventory_offset=0;c.selection_offset=0;c.choice_mode=HUD_ACTION_COUNT;
     if (!add)selection_clear(c.selection);
     const float l = fminf(c.press_x, x), r = fmaxf(c.press_x, x), t = fmaxf(c.config->header_height,fminf(c.press_y, y)),
                 b = fminf(c.h-c.config->hud_height,fmaxf(c.press_y, y));
@@ -848,7 +884,8 @@ bool deposit_available(Client &c,uint32_t i){
     return i<c.economy.deposit_count&&surveyed(c,c.economy.deposits[i].x,c.economy.deposits[i].z)&&
         inventory_deposit_remaining(logistics_inventory(c.logistics),logistics_deposit_entity(c.logistics,i),&remaining)&&remaining>0;
 }
-uint32_t pick_deposit(Client &c,float x,float y){
+uint32_t pick_deposit(Client &c,float x,float y,double *hit_depth=nullptr){
+    if(hit_depth)*hit_depth=INFINITY;
     r3::Ray3D ray{};
     if(!c.view_valid||!r3::camera3d_ray(&ray,c.view,x,y,float(c.w),float(c.h)))return UINT32_MAX;
     uint32_t hit=UINT32_MAX;double depth=INFINITY;
@@ -857,7 +894,17 @@ uint32_t pick_deposit(Client &c,float x,float y){
         double d{};
         if(c.deposit_bounds_valid[i]&&intersect(ray,c.deposit_bounds[i],&d)&&d<depth&&deposit_available(c,i)){depth=d;hit=i;}
     }
+    if(hit_depth)*hit_depth=depth;
     return hit;
+}
+void choose_deposit(Client &c,uint32_t i){
+    if(!deposit_available(c,i))return;
+    c.selected_building={};selection_clear(c.selection);c.selected_deposit=i;
+    c.inventory_offset=c.selection_offset=0;c.choice_mode=HUD_ACTION_COUNT;
+    const auto &d=c.economy.deposits[i];uint64_t left{};
+    inventory_deposit_remaining(logistics_inventory(c.logistics),logistics_deposit_entity(c.logistics,i),&left);
+    snprintf(c.status,sizeof(c.status),"%s: %llu units. Select workers, right-click this resource.",
+             c.content->resources[d.resource].name,(unsigned long long)left);
 }
 bool issue_world_order(Client &c,float gx,float gz,bool to_storage=false,uint32_t picked=UINT32_MAX,bool screen_pick=false){
     selection_prune(c.selection,selectable,&c);
@@ -876,13 +923,19 @@ bool issue_world_order(Client &c,float gx,float gz,bool to_storage=false,uint32_
         for(uint32_t i=0;i<c.selection.count;++i){
             const auto e=c.selection.entries[i];InventoryTotals totals{};
             if(!inventory_totals(logistics_inventory(c.logistics),e,&totals)||(c.economy.deposits[deposit].required_tool!=inventory_no_tool&&totals.equipped!=c.economy.deposits[deposit].required_tool))continue;
-            if(logistics_assign(c.logistics,owner,e,logistics_deposit_entity(c.logistics,deposit),storage)==LOGISTICS_OK){
-                cancel_worker_construction(c,e,false);++assigned;
+            const auto source=logistics_deposit_entity(c.logistics,deposit);
+            const auto result=logistics_assign(c.logistics,owner,e,source,storage);
+            LogisticsTask installed{};
+            if(result==LOGISTICS_OK||(logistics_task(c.logistics,e,&installed)&&same(installed.deposit,source)&&same(installed.storage,storage)&&
+               installed.phase==LOGISTICS_PAUSED&&installed.status==result)){
+                cancel_worker_construction(c,e,false);
+                if(combat_cancel(c.combat,owner,e,false)!=COMBAT_OK){c.failed=true;return false;}
+                assigned+=result==LOGISTICS_OK;
             }
         }
         snprintf(c.status,sizeof(c.status),"Gather/deliver: %u/%u workers. Required tool: %s.",assigned,c.selection.count,
                  c.economy.deposits[deposit].required_tool<c.content->resource_count?c.content->resources[c.economy.deposits[deposit].required_tool].name:"none");
-        if(assigned){c.target_x=gx;c.target_z=gz;c.target_valid=true;c.target_age=0;}
+        if(assigned){c.target_x=gx;c.target_z=gz;c.target_valid=true;c.target_hostile=false;c.target_age=0;}
         return assigned>0;
     }
     const auto result = to_storage?
@@ -898,17 +951,49 @@ bool issue_world_order(Client &c,float gx,float gz,bool to_storage=false,uint32_
     // without stopping the newly installed movement route.
     for(uint32_t i=0;i<c.selection.count;++i){
         cancel_worker_construction(c,c.selection.entries[i],false);
-        if(logistics_cancel(c.logistics,owner,c.selection.entries[i],false)!=LOGISTICS_OK){c.failed=true;return false;}
+        if(logistics_cancel(c.logistics,owner,c.selection.entries[i],false)!=LOGISTICS_OK||
+           combat_cancel(c.combat,owner,c.selection.entries[i],false)!=COMBAT_OK){c.failed=true;return false;}
     }
     c.target_x = gx;
     c.target_z = gz;
-    c.target_valid = true;c.target_age=0;
+    c.target_valid = true;c.target_hostile=false;c.target_age=0;
     status(c, to_storage?"Move to actual storage access. Equip when arrived.":"Movement order issued.");
     return true;
 }
-bool issue_move(Client &c, float x, float y,bool forced_haul=false,bool forced_move=false) {
+enum class OrderMode { context,move,haul,attack };
+bool issue_attack(Client &c,ecs::EcsEntity target){
+    selection_prune(c.selection,selectable,&c);
     const auto owner=c.players[c.config->local_player].entity;
-    const auto target=pick_building(c,x,y);
+    if(!target.generation||!c.selection.count){status(c,"Select fighters and a visible enemy.");return false;}
+    uint32_t assigned=0;CombatStatus last=COMBAT_OK;
+    for(uint32_t i=0;i<c.selection.count;++i){
+        const auto e=c.selection.entries[i];
+        last=combat_assign(c.combat,owner,e,target,combat_visible,&c);
+        if(last!=COMBAT_OK)continue;
+        cancel_worker_construction(c,e,false);
+        if(logistics_cancel(c.logistics,owner,e,false)!=LOGISTICS_OK){c.failed=true;return false;}
+        ++assigned;
+    }
+    const auto *victim=actor(c,target);
+    const auto *position=local(c,target);
+    if(assigned&&position){
+        c.target_x=position->translation.x;c.target_z=position->translation.z;
+        c.target_valid=true;c.target_hostile=true;c.target_age=0;
+    }
+    if(victim)snprintf(c.status,sizeof(c.status),"Attack %s: %u/%u assigned (status %u).",c.content->actors[victim->definition].name,assigned,c.selection.count,unsigned(last));
+    return assigned>0;
+}
+bool issue_move(Client &c,float x,float y,OrderMode mode=OrderMode::context){
+    const auto owner=c.players[c.config->local_player].entity;
+    const bool forced_haul=mode==OrderMode::haul,forced_move=mode==OrderMode::move;
+    double building_depth=INFINITY,deposit_depth=INFINITY,enemy_depth=INFINITY;
+    auto target=pick_building(c,x,y,&building_depth);
+    const auto deposit=pick_deposit(c,x,y,&deposit_depth);
+    const auto enemy=pick(c,x,y,&enemy_depth,true);
+    if(mode==OrderMode::attack)return issue_attack(c,enemy);
+    if(mode==OrderMode::context&&enemy.generation&&c.selection.count&&
+       enemy_depth<building_depth&&enemy_depth<deposit_depth)return issue_attack(c,enemy);
+    if(mode==OrderMode::context&&deposit!=UINT32_MAX&&deposit_depth<building_depth)target={};
     if(!forced_move&&c.selection.count&&target.generation){
         const auto *b=owned_building(c,target);
         if((forced_haul||(SDL_GetModState()&SDL_KMOD_CTRL))&&c.haul_resource<c.content->resource_count&&
@@ -917,17 +1002,21 @@ bool issue_move(Client &c, float x, float y,bool forced_haul=false,bool forced_m
             if(!inventory_quantity(stock,c.haul_source,c.haul_resource,&quantity)||!quantity){
                 status(c,"Choose an available resource in the source building.");return false;
             }
-            cancel_worker_construction(c,c.selection.entries[0]);
             const auto s=logistics_haul(c.logistics,owner,c.selection.entries[0],c.haul_source,target,{c.haul_resource,quantity});
+            LogisticsTask installed{};
+            if(s==LOGISTICS_OK||(logistics_task(c.logistics,c.selection.entries[0],&installed)&&installed.kind==LOGISTICS_HAUL&&
+               same(installed.deposit,c.haul_source)&&same(installed.storage,target)&&installed.phase==LOGISTICS_PAUSED&&installed.status==s)){
+                cancel_worker_construction(c,c.selection.entries[0],false);
+                if(combat_cancel(c.combat,owner,c.selection.entries[0],false)!=COMBAT_OK){c.failed=true;return false;}
+            }
             snprintf(c.status,sizeof(c.status),"Haul order: %s (%u).",s==LOGISTICS_OK?"assigned":"rejected",unsigned(s));
             return s==LOGISTICS_OK;
         }
         if(forced_haul){status(c,"Choose a different owned delivery building with actual source cargo.");return false;}
         if(b&&!b->finished){
             const auto worker=c.selection.entries[0];
-            cancel_worker_construction(c,worker);
-            logistics_cancel(c.logistics,owner,worker);
-            const auto s=construction_assign(c.construction,owner,worker,target);
+            const auto s=construction_assign(c.construction,owner,worker,target,true);
+            if(s==CONSTRUCTION_OK&&combat_cancel(c.combat,owner,worker,false)!=COMBAT_OK){c.failed=true;return false;}
             snprintf(c.status,sizeof(c.status),"Construction: %s (%u). Supply required stock first.",s==CONSTRUCTION_OK?"assigned":"rejected",unsigned(s));
             return s==CONSTRUCTION_OK;
         }
@@ -941,7 +1030,7 @@ bool issue_move(Client &c, float x, float y,bool forced_haul=false,bool forced_m
         status(c, "Select people and choose a map destination.");
         return false;
     }
-    return issue_world_order(c,gx,gz,to_storage,(to_storage||forced_move)?UINT32_MAX:pick_deposit(c,x,y),true);
+    return issue_world_order(c,gx,gz,to_storage,(to_storage||forced_move)?UINT32_MAX:deposit,true);
 }
 ui::UiRect minimap(const Client &c) {
     return hud_layout(float(c.w),float(c.h),*c.config).map;
@@ -960,6 +1049,7 @@ void focus_selection(Client &c){
     }
     if(n){pan_to(c,float(x/n),float(z/n));return;}
     if(const auto *t=local(c,c.selected_building))pan_to(c,t->translation.x,t->translation.z);
+    else if(c.selected_deposit<c.economy.deposit_count){const auto &d=c.economy.deposits[c.selected_deposit];pan_to(c,d.x,d.z);}
 }
 bool group_command(Client &c,uint32_t group,bool ctrl,bool shift){
     selection_prune(c.selection,selectable,&c);
@@ -970,7 +1060,7 @@ bool group_command(Client &c,uint32_t group,bool ctrl,bool shift){
         c.last_group=UINT32_MAX;return true;
     }
     if(!selection_recall(c.selection,group,shift,selectable,&c)){status(c,"Empty control group.");return false;}
-    c.selected_building={};c.inventory_offset=0;c.selection_offset=0;c.choice_mode=HUD_ACTION_COUNT;c.build_definition=UINT32_MAX;c.command_mode=HUD_ACTION_COUNT;
+    c.selected_building={};c.selected_deposit=UINT32_MAX;c.inventory_offset=0;c.selection_offset=0;c.choice_mode=HUD_ACTION_COUNT;c.build_definition=UINT32_MAX;c.command_mode=HUD_ACTION_COUNT;
     const uint64_t now=SDL_GetTicksNS();
     if(c.last_group==group&&now-c.last_group_ns<=uint64_t(c.config->group_double_click_ms)*1000000)focus_selection(c);
     c.last_group=group;c.last_group_ns=now;
@@ -995,6 +1085,9 @@ bool action_enabled(Client &c,HudAction act){
     const auto *b=owned_building(c,c.selected_building);
     switch(act){
     case HUD_MOVE:case HUD_STOP:return c.selection.count!=0;
+    case HUD_ATTACK:
+        for(uint32_t i=0;i<c.selection.count;++i){const auto *a=actor(c,c.selection.entries[i]);
+            if(a&&a->hp>0&&c.content->actors[a->definition].attack_damage>0)return true;}return false;
     case HUD_BUILD:return c.created_sites<c.config->construction_limit;
     case HUD_RECIPE:
         if(b&&b->finished)for(uint32_t i=0;i<c.economy.recipe_count;++i)if(c.economy.recipes[i].building==b->definition)return true;
@@ -1018,15 +1111,16 @@ bool action_enabled(Client &c,HudAction act){
     }
 }
 const char *action_name(HudAction a){
-    static constexpr const char *names[]{"Order","Stop","Build","Recipe","Produce","Train","Recruit","Cancel","Tool","Equip","Haul","Retry","Found","Cargo","Center"};
+    static constexpr const char *names[]{"Move","Stop","Build","Recipe","Produce","Train","Recruit","Cancel","Tool","Equip","Haul","Retry","Found","Cargo","Center","Attack"};
     return a<HUD_ACTION_COUNT?names[a]:"";
 }
 const char *action_help(HudAction a){
     switch(a){
-    case HUD_MOVE:return "Click terrain, deposit or building to order selected workers.";
+    case HUD_MOVE:return "Move selected units to a ground destination.";
+    case HUD_ATTACK:return "Attack a visible enemy; right-click also uses context.";
     case HUD_STOP:return "Stop selected workers; carried stock is preserved.";
-    case HUD_BUILD:return "Cycle a building type, then click a valid site.";
-    case HUD_RECIPE:return "Cycle real recipes at the selected finished workshop.";
+    case HUD_BUILD:return "Choose a building type, click a valid site.";
+    case HUD_RECIPE:return "Choose real recipes at the selected finished workshop.";
     case HUD_START_RECIPE:return "Start the selected material recipe.";
     case HUD_TRAIN:return "Choose a worker type at the selected training facility.";
     case HUD_START_TRAIN:return "Train a new worker from actual materials.";
@@ -1044,6 +1138,7 @@ const char *action_help(HudAction a){
 const char *action_key(const Client &c,HudAction a){
     switch(a){
     case HUD_MOVE:return "RMB";
+    case HUD_ATTACK:return c.config->production_input[ATTACK_CONTROL];
     case HUD_STOP:return c.config->input[6];
     case HUD_BUILD:return c.config->production_input[BUILD_CYCLE];
     case HUD_RECIPE:return c.config->production_input[RECIPE_CYCLE];
@@ -1092,7 +1187,7 @@ ui::UiRect choice_cell(ui::UiRect panel,uint32_t row){return {panel.x+12,panel.y
 bool choose_entry(Client &c,uint32_t i){
     if(!choice_available(c,c.choice_mode,i))return false;
     switch(c.choice_mode){
-    case HUD_BUILD:c.build_definition=i;c.selected_building={};selection_clear(c.selection);
+    case HUD_BUILD:c.build_definition=i;c.selected_building={};c.selected_deposit=UINT32_MAX;selection_clear(c.selection);
         status(c,"Left-click a green building footprint; right-click to cancel.");break;
     case HUD_RECIPE:c.recipe_choice=i;c.recruitment_choice=UINT32_MAX;break;
     case HUD_TRAIN:c.recruitment_choice=i;break;
@@ -1119,9 +1214,9 @@ bool invoke_action(Client &c,HudAction action){
     if(!action_enabled(c,action)){status(c,action_help(action));return false;}
     c.command_mode=HUD_ACTION_COUNT;c.choice_mode=HUD_ACTION_COUNT;const auto owner=c.players[c.config->local_player].entity;
     switch(action){
-    case HUD_MOVE:case HUD_HAUL:c.command_mode=action;status(c,action_help(action));return true;
+    case HUD_MOVE:case HUD_HAUL:case HUD_ATTACK:c.command_mode=action;status(c,action_help(action));return true;
     case HUD_STOP:
-        for(uint32_t i=0;i<c.selection.count;++i){cancel_worker_construction(c,c.selection.entries[i]);logistics_cancel(c.logistics,owner,c.selection.entries[i]);}
+        for(uint32_t i=0;i<c.selection.count;++i){cancel_worker_construction(c,c.selection.entries[i]);logistics_cancel(c.logistics,owner,c.selection.entries[i]);combat_cancel(c.combat,owner,c.selection.entries[i]);}
         if(actors_stop(c.actors,owner,c.selection.entries,c.selection.count)!=ACTORS_OK)return false;
         c.target_valid=false;status(c,"Orders canceled.");return true;
     case HUD_BUILD:cycle_build(c);return true;
@@ -1153,7 +1248,7 @@ HudAction key_action(const Client &c,SDL_Scancode key){
     if(key==c.keys[4])return HUD_CENTER;
     if(key==c.keys[6])return HUD_STOP;
     if(key==c.keys[7])return HUD_FOUND;
-    const HudAction production[]{HUD_BUILD,HUD_RECIPE,HUD_START_RECIPE,HUD_CARGO,HUD_TRAIN,HUD_START_TRAIN,HUD_CANCEL_TRAIN,HUD_TOOL,HUD_EQUIP,HUD_RETRY};
+    const HudAction production[]{HUD_BUILD,HUD_RECIPE,HUD_START_RECIPE,HUD_CARGO,HUD_TRAIN,HUD_START_TRAIN,HUD_CANCEL_TRAIN,HUD_TOOL,HUD_EQUIP,HUD_RETRY,HUD_ATTACK};
     static_assert(sizeof(production)/sizeof(*production)==PRODUCTION_CONTROL_COUNT);
     for(unsigned i=0;i<PRODUCTION_CONTROL_COUNT;++i)if(key==c.production_keys[i])return production[i];
     return HUD_ACTION_COUNT;
@@ -1264,7 +1359,8 @@ bool view_input(Client &c, float x, float y, bool right) {
     }
     if(y<c.config->header_height)return false;
     if(!right&&c.command_mode!=HUD_ACTION_COUNT){
-        const bool ok=issue_move(c,x,y,c.command_mode==HUD_HAUL,c.command_mode==HUD_MOVE);if(ok)c.command_mode=HUD_ACTION_COUNT;return ok;
+        const auto mode=c.command_mode==HUD_ATTACK?OrderMode::attack:c.command_mode==HUD_HAUL?OrderMode::haul:OrderMode::move;
+        const bool ok=issue_move(c,x,y,mode);if(ok)c.command_mode=HUD_ACTION_COUNT;return ok;
     }
     if (right){
         if(c.build_definition!=UINT32_MAX||c.command_mode!=HUD_ACTION_COUNT){
@@ -1297,10 +1393,12 @@ bool fixed(void *opaque, const loop::LoopTick *step) {
     if(!recruitment_tick(c.recruitment,step->step_ns)||!refresh_recruits(c)){
         status(c,"Training update failed.");c.failed=true;return false;
     }
-    if(!actor_visual_update(c.world,c.render_ids,c.actor_visual_ids,c.assets,logistics_inventory(c.logistics),double(step->step_ns)*1e-9,c.logistics,&c.economy,c.construction,c.pending_sites,c.pending_count)){
+    if(!fog_update(c.fog,c.world)){status(c,"Fog visibility update failed.");c.failed=true;return false;}
+    if(!combat_tick(c.combat,step->step_ns,combat_visible,&c)){status(c,"Combat update failed.");c.failed=true;return false;}
+    selection_prune(c.selection,selectable,&c);
+    if(!actor_visual_update(c.world,c.render_ids,c.actor_visual_ids,c.assets,logistics_inventory(c.logistics),double(step->step_ns)*1e-9,c.logistics,&c.economy,c.construction,c.pending_sites,c.pending_count,c.combat)){
         status(c,"Actor animation/equipment update failed.");c.failed=true;return false;
     }
-    if(!fog_update(c.fog,c.world)){status(c,"Fog visibility update failed.");c.failed=true;return false;}
     c.visual_seconds+=double(step->step_ns)*1e-9;
     if(c.target_valid){c.target_age+=float(double(step->step_ns)*1e-9);if(c.target_age>=c.config->order_marker_seconds)c.target_valid=false;}
     return true;
@@ -1351,20 +1449,28 @@ void input_event(Client &c,const SDL_Event &event){
         if (hypotf(event.button.x - c.press_x, event.button.y - c.press_y) > c.config->drag_threshold)
             select_box(c, event.button.x, event.button.y, add);
         else if(event.button.y>=c.config->header_height&&event.button.y<c.h-c.config->hud_height){
-            const auto unit=pick(c,event.button.x,event.button.y);
-            const auto b=unit.generation?ecs::EcsEntity{}:pick_building(c,event.button.x,event.button.y);
-            if(b.generation)choose_building(c,b);
+            double actor_depth=INFINITY,building_depth=INFINITY,deposit_depth=INFINITY;
+            const auto unit=pick(c,event.button.x,event.button.y,&actor_depth);
+            const auto b=pick_building(c,event.button.x,event.button.y,&building_depth);
+            const auto source=pick_deposit(c,event.button.x,event.button.y,&deposit_depth);
+            // Real ray hits take precedence over a unit merely within the
+            // selection tolerance. Preserve nearest visible surface order.
+            if(!add&&source!=UINT32_MAX&&deposit_depth<actor_depth&&deposit_depth<=building_depth)choose_deposit(c,source);
+            else if(!add&&b.generation&&building_depth<actor_depth)choose_building(c,b);
             else if(unit.generation&&(event.button.clicks>=2||(SDL_GetModState()&SDL_KMOD_CTRL)))select_type(c,unit,add);
             else if(add&&contains(c,unit))selection_remove(c.selection,unit);
             else select_one(c,unit,add);
         }
     } else if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
         auto key = event.key.scancode;
-        if(key==SDL_SCANCODE_ESCAPE){
+        if(key==c.snap_toggle_key&&(c.placing||c.build_definition!=UINT32_MAX)){
+            c.snap_enabled=!c.snap_enabled;
+            status(c,c.snap_enabled?"Grid placement enabled.":"Free placement enabled; obstacles and foundation checks still apply.");
+        }else if(key==SDL_SCANCODE_ESCAPE){
             if(c.choice_mode!=HUD_ACTION_COUNT){c.choice_mode=HUD_ACTION_COUNT;}
             else if(c.build_definition!=UINT32_MAX||c.command_mode!=HUD_ACTION_COUNT){
                 c.build_definition=UINT32_MAX;c.command_mode=HUD_ACTION_COUNT;status(c,"Target mode cancelled.");
-            }else{selection_clear(c.selection);c.selected_building={};}
+            }else{selection_clear(c.selection);c.selected_building={};c.selected_deposit=UINT32_MAX;}
             c.dragging=false;c.minimap_drag=false;
         }else if(key==c.keys[5]){
             focus_selection(c);
@@ -1468,6 +1574,59 @@ void minimap_viewport(Client &c,ui::UiRect map,ui::UiColor tint){
         for(uint32_t j=0;j<=n;++j){const float u=float(j)/n;ui::ui_fill(c.hud,{a.x+u*dx-0.5f,a.y+u*dy-0.5f,1,1},tint);}
     }
 }
+// A continuous world-ground projected ring (not detached screen-space dots).
+// Project each sample independently over the real terrain/deck.
+void selection_ring(Client &c,float x,float z,float radius,ui::UiColor tint,uint32_t samples){
+    if(!(radius>0)||!samples)return;
+    const float width=c.config->selection_ring_width;
+    const ui::UiColor border{.015f,.025f,.015f,.85f};
+    r3::ScreenPoint3D previous{};bool prior=false;
+    for(uint32_t i=0;i<=samples;++i){
+        const float angle=float(i% samples)*6.28318530718f/samples;
+        r3::ScreenPoint3D point{};
+        const bool ok=project_ground(c,x+cosf(angle)*radius,z+sinf(angle)*radius,&point,.08f);
+        if(ok&&prior){
+            const ui::UiPoint a{previous.x,previous.y},b{point.x,point.y};
+            ui::ui_line(c.hud,a,b,width+2,border);
+            ui::ui_line(c.hud,a,b,width,tint);
+        }
+        prior=ok;previous=point;
+    }
+}
+// Preview only bounded nearby candidates. Each coloured cell means the
+// complete chosen building can actually be placed at this cell centre,
+// not that one isolated cell of its foundation happens to be empty.
+void placement_grid(Client &c,uint32_t definition,float x,float z,bool initial,const ClientPalette &p){
+    uint32_t center{};if(!map_world_to_cell(c.world.map,x,z,&center))return;
+    const auto columns=map_columns(c.world.map),rows=map_rows(c.world.map);
+    const float cell=map_cell_size(c.world.map),half=cell*.5f;
+    const int64_t cx=center%columns,cz=center/columns;
+    // At most 441 candidates/13230 UI vertices, even on a finer nav grid.
+    // The limit concerns only the preview, never simulation placement.
+    constexpr int64_t max_grid_ring=10;
+    const int64_t ring=int64_t(fmin(double(max_grid_ring),ceil(double(c.config->placement_grid_radius)/cell)));
+    const float radius=c.config->placement_grid_radius;
+    for(int64_t dz=-ring;dz<=ring;++dz)for(int64_t dx=-ring;dx<=ring;++dx){
+        const auto ix=cx+dx,iz=cz+dz;
+        if(ix<0||iz<0||ix>=columns||iz>=rows)continue;
+        float px{},pz{};
+        if(!map_cell_center(c.world.map,uint32_t(ix)+uint32_t(iz)*columns,&px,&pz)||hypotf(px-x,pz-z)>radius||
+           !surveyed(c,px,pz))continue;
+        const auto state=placement_preview(c,definition,px,pz,initial);
+        const auto tint=state==PLACEMENT_OK?color(p.ui_valid):color(p.ui_warning);
+        const float xs[]{px-half,px+half,px+half,px-half},zs[]{pz-half,pz-half,pz+half,pz+half};
+        ui::UiPoint points[4]{};bool ok=true;
+        for(unsigned j=0;j<4;++j){
+            r3::ScreenPoint3D at{};
+            if(!project_ground(c,xs[j],zs[j],&at,.075f)){ok=false;break;}
+            points[j]={at.x,at.y};
+        }
+        if(!ok)continue;
+        auto fill=tint;fill.a=state==PLACEMENT_OK?.24f:.09f;auto edge=tint;edge.a=state==PLACEMENT_OK?.82f:.36f;
+        ui::ui_quad(c.hud,points,fill);
+        for(unsigned j=0;j<4;++j)ui::ui_line(c.hud,points[j],points[(j+1)%4],1.2f,edge);
+    }
+}
 bool hud(Client &c) {
     const auto &p = c.config->colors;
     if (!update_minimap_marks(c)||ui::ui_begin(c.hud, {0, 0, float(c.w), float(c.h)}, {}) != ui::UI_OK)
@@ -1476,6 +1635,7 @@ bool hud(Client &c) {
                muted = color(p.ui_muted), friendly = color(c.config->players[c.config->local_player].tint),
                enemy = color(p.ui_warning);
     auto *stock=logistics_inventory(c.logistics);
+    if(c.selected_deposit!=UINT32_MAX&&!deposit_available(c,c.selected_deposit))c.selected_deposit=UINT32_MAX;
     // Inspect only the actual object under the cursor. Dense harvestable forests
     // must not turn into a wall of floating resource labels.
     const uint32_t hovered_deposit=c.my>=c.config->header_height&&c.my<c.h-c.config->hud_height?
@@ -1499,8 +1659,14 @@ bool hud(Client &c) {
                     if(!strcmp(art.tools[i].key,c.content->resources[d.required_tool].id))c.cursor_role=CursorRole(art.tools[i].tile);
             }
         }
-        const auto target=pick_building(c,c.mx,c.my);const auto *b=owned_building(c,target);
+        double enemy_depth=INFINITY,building_depth=INFINITY,source_depth=INFINITY;
+        const auto target=pick_building(c,c.mx,c.my,&building_depth);const auto *b=owned_building(c,target);
+        const auto hostile=pick(c,c.mx,c.my,&enemy_depth,true);
+        if(hovered_deposit!=UINT32_MAX)pick_deposit(c,c.mx,c.my,&source_depth);
         if(b&&c.selection.count&&c.command_mode!=HUD_HAUL&&c.command_mode!=HUD_MOVE)c.cursor_role=b->finished?CURSOR_MOVE:CURSOR_CONSTRUCT;
+        if(c.command_mode==HUD_ATTACK)c.cursor_role=hostile.generation?CURSOR_ATTACK:CURSOR_INVALID;
+        else if(c.command_mode==HUD_ACTION_COUNT&&c.selection.count&&hostile.generation&&enemy_depth<building_depth&&enemy_depth<source_depth)
+            c.cursor_role=action_enabled(c,HUD_ATTACK)?CURSOR_ATTACK:CURSOR_INVALID;
     }
     if(hovered_deposit!=UINT32_MAX){
         const auto &d=c.economy.deposits[hovered_deposit];uint64_t left{};
@@ -1513,7 +1679,7 @@ bool hud(Client &c) {
     // Selection indicators are derived from actual actor ECS positions/HP and
     // mesh height, not from separately simulated proxies.
     constexpr uint32_t ring_samples=32;
-    constexpr uint32_t ring_budget=hud_vertex_budget/2/(6*(ring_samples+8));
+    constexpr uint32_t ring_budget=hud_vertex_budget/3/(12*(ring_samples+8));
     uint32_t rings=0;
     for (uint32_t i = 0; i < c.selection.count&&rings<ring_budget; ++i) {
         auto e = c.selection.entries[i];
@@ -1521,8 +1687,8 @@ bool hud(Client &c) {
         const auto *t = local(c, e);
         if (!a || !t)continue;
         r3::ScreenPoint3D center{};
-        if(!project(c,actor_center(c,*a,*t),&center)||center.x<-48||center.x>c.w+48||
-           center.y<c.config->header_height-48||center.y>c.h-c.config->hud_height+48)continue;
+        if(!project(c,actor_center(c,*a,*t),&center)||
+           !hud_world_marker_visible(center.x,center.y,float(c.w),float(c.h),c.config->header_height,c.config->hud_height,48.f))continue;
         ++rings;
         r3::ScreenPoint3D pt{};
         auto v = t->translation;
@@ -1535,19 +1701,28 @@ bool hud(Client &c) {
                 {pt.x - 19, pt.y + 1, 38 * clamp(a->hp / c.content->actors[a->definition].hp, 0, 1), 3},
                 friendly);
         }
-        // A projected ring follows the actual physical actor radius.
-        const float radius=c.content->actors[a->definition].radius+.13f;
-        for(unsigned j=0;j<ring_samples;++j){
-            const float angle=float(j)*6.28318530718f/ring_samples;r3::ScreenPoint3D at{};
-            if(project_ground(c,t->translation.x+cosf(angle)*radius,t->translation.z+sinf(angle)*radius,&at,.09f))
-                ui::ui_fill(c.hud,{at.x-1.6f,at.y-1.6f,3.2f,3.2f},color(p.ui_valid));
+        // Warcraft-style continuous green ring at foot level.
+        const float radius=c.content->actors[a->definition].radius+c.config->selection_ring_padding;
+        selection_ring(c,t->translation.x,t->translation.z,radius,color(p.ui_valid),ring_samples);
+    }
+    if(c.selected_deposit<c.economy.deposit_count){
+        const auto &d=c.economy.deposits[c.selected_deposit];
+        float radius=c.config->selection_ring_padding;
+        if(d.object_index<c.content->object_count){
+            const auto &o=c.content->objects[d.object_index];
+            radius+=fmaxf(o.width,o.depth)*.5f;
         }
+        if(radius<=c.config->selection_ring_padding&&c.deposit_bounds_valid[c.selected_deposit]){
+            const auto &bounds=c.deposit_bounds[c.selected_deposit];
+            radius=fmaxf(bounds.max[0]-bounds.min[0],bounds.max[2]-bounds.min[2])*.5f+c.config->selection_ring_padding;
+        }
+        selection_ring(c,d.x,d.z,radius,accent,ring_samples);
     }
     if(c.target_valid){
         const float u=clamp(c.target_age/c.config->order_marker_seconds,0,1);
         const float radius=map_cell_size(c.world.map)*(.25f+.45f*u);
         constexpr uint32_t segments=24;
-        const auto tint=color(p.ui_valid,1-u);
+        const auto tint=color(c.target_hostile?p.ui_warning:p.ui_valid,1-u);
         for(uint32_t i=0;i<segments;++i){
             const float angle=float(i)*6.28318530718f/segments;r3::ScreenPoint3D point{};
             if(project_ground(c,c.target_x+cosf(angle)*radius,c.target_z+sinf(angle)*radius,&point,.07f))
@@ -1564,30 +1739,11 @@ bool hud(Client &c) {
             r3::ScreenPoint3D points[4]{};bool all=true;
             for(unsigned i=0;i<4;++i){all&=project_ground(c,xs[i],zs[i],points+i,.08f);marker(c,xs[i],zs[i],tint);}
             if(all){
-                float min_y=points[0].y,max_y=points[0].y;
-                for(const auto &point:points){min_y=fminf(min_y,point.y);max_y=fmaxf(max_y,point.y);}
-                auto fill=tint;fill.a=.15f;
-                // Scan-convert the projected footprint; clipping keeps the
-                // translucent foundation beneath the HUD and outside fog UI.
-                for(float y=fmaxf(ceilf(min_y),float(c.config->header_height));y<fminf(max_y,float(c.h-c.config->hud_height));y+=2){
-                    float lo=INFINITY,hi=-INFINITY;
-                    for(unsigned i=0;i<4;++i){
-                        const auto &a=points[i],&b=points[(i+1)%4];
-                        if((a.y<=y&&b.y>y)||(b.y<=y&&a.y>y)){
-                            const float hit=a.x+(b.x-a.x)*(y-a.y)/(b.y-a.y);
-                            lo=fminf(lo,hit);hi=fmaxf(hi,hit);
-                        }
-                    }
-                    if(hi>lo)ui::ui_fill(c.hud,{lo,y,hi-lo,2},fill);
-                }
-            }
-            if(all)for(unsigned i=0;i<4;++i){
-                const auto &p0=points[i],&p1=points[(i+1)%4];
-                const uint32_t n=uint32_t(clamp(ceilf(hypotf(p1.x-p0.x,p1.y-p0.y)/3),1,256));
-                for(uint32_t j=0;j<=n;++j){
-                    const float u=float(j)/n;
-                    ui::ui_fill(c.hud,{p0.x+(p1.x-p0.x)*u-1.5f,p0.y+(p1.y-p0.y)*u-1.5f,3,3},tint);
-                }
+                ui::UiPoint quad[4]{};
+                for(unsigned i=0;i<4;++i)quad[i]={points[i].x,points[i].y};
+                auto fill=tint;fill.a=.20f;
+                ui::ui_quad(c.hud,quad,fill);
+                for(unsigned i=0;i<4;++i)ui::ui_line(c.hud,quad[i],quad[(i+1)%4],3,tint);
             }
         };
         if(c.placing){
@@ -1603,6 +1759,9 @@ bool hud(Client &c) {
         }
         float x{},z{};
         if(c.my>c.config->header_height&&c.my<c.h-c.config->hud_height&&ground(c,c.mx,c.my,&x,&z)){
+            ui::ui_push_clip(c.hud,{0,float(c.config->header_height),float(c.w),float(c.h-c.config->header_height-c.config->hud_height)});
+            placement_grid(c,definition,x,z,c.placing,p);
+            ui::ui_pop_clip(c.hud);
             const auto picked=snap_placement(c,definition,x,z,c.placing);
             const auto checked=picked.status;
             c.cursor_role=checked==PLACEMENT_OK?CURSOR_CONSTRUCT:CURSOR_INVALID;
@@ -1613,7 +1772,8 @@ bool hud(Client &c) {
             tile(c,{label_x,label_y,272,25},panel,tint);
             char label[144]{};
             const float distance=hypotf(picked.x-x,picked.z-z);
-            if(checked==PLACEMENT_OK&&distance>.1f)snprintf(label,sizeof(label),"AVAILABLE | snapped %.1fm",distance);
+            if(checked==PLACEMENT_OK&&c.snap_enabled&&distance>.1f)snprintf(label,sizeof(label),"GRID: AVAILABLE %.1fm [%s]",distance,c.config->snap_toggle_input);
+            else if(checked==PLACEMENT_OK)snprintf(label,sizeof(label),"%s: AVAILABLE [%s]",c.snap_enabled?"GRID":"FREE",c.config->snap_toggle_input);
             else snprintf(label,sizeof(label),"%s",placement_label(checked));
             text(c,label_x+6,label_y+2,label,tint,.74f);
         }
@@ -1684,10 +1844,13 @@ bool hud(Client &c) {
     clipped_text({float(c.w)-pop_w+ico+9,10,pop_w-ico-14,top_h-14},line,ink,.74f);
     // Three textured sections leave the game field open, with Warcraft-like
     // minimap, portrait/info, and a compact action bar / icon grid.
-    hud_frame(c.hud,tex,art,layout.map_frame);
-    hud_frame(c.hud,tex,art,layout.details_frame);
-    hud_frame(c.hud,tex,art,layout.commands_frame);
-    hud_frame(c.hud,tex,art,layout.inventory_frame);
+    // One coherent stone/metal console with relief dividers, not four
+    // individual repeated window boxes. Match the reference RTS layout.
+    const float lower_y=layout.map_frame.y,lower_h=layout.map_frame.height;
+    hud_frame(c.hud,tex,art,{0,lower_y,float(c.w),lower_h});
+    hud_divider(c.hud,tex,art,layout.details_frame.x,lower_y,lower_h);
+    hud_divider(c.hud,tex,art,layout.inventory_frame.x,lower_y,lower_h);
+    hud_divider(c.hud,tex,art,layout.commands_frame.x,lower_y,lower_h);
     const auto map=layout.map;
     ui::ui_image(c.hud,map,{0,0,1,1},map_texture->id,white);
     ui::ui_image(c.hud,map,{0,0,1,1},c.fog_texture.id,{0,0,0,1});
@@ -1696,11 +1859,13 @@ bool hud(Client &c) {
     ui::ui_border(c.hud,map,2,accent);
     const auto *chosen=c.selection.count?actor(c,c.selection.entries[0]):nullptr;
     const auto *building=owned_building(c,c.selected_building);
+    const auto *source=c.selected_deposit<c.economy.deposit_count?c.economy.deposits+c.selected_deposit:nullptr;
     uint32_t portrait=art.fallback;float hp=0,max_hp=0;
     const char *heading="SETTLEMENT";
     if(c.placing){const uint32_t d=c.players[c.config->local_player].start->building;portrait=building_icon(d);heading="FOUND YOUR SETTLEMENT";}
     else if(c.build_definition<c.content->building_count){portrait=building_icon(c.build_definition);heading=c.content->buildings[c.build_definition].name;}
     else if(chosen){portrait=actor_icon(chosen->definition);heading=c.content->actors[chosen->definition].name;hp=chosen->hp;max_hp=c.content->actors[chosen->definition].hp;}
+    else if(source){portrait=resource_icon(source->resource);heading=c.content->resources[source->resource].name;}
     else if(building){portrait=building_icon(building->definition);heading=c.content->buildings[building->definition].name;hp=building->hp;max_hp=c.content->buildings[building->definition].hp;}
     icon(portrait,layout.portrait);
     if(max_hp>0){
@@ -1719,11 +1884,13 @@ bool hud(Client &c) {
         detail(29,"Click Found or choose green ground.",color(p.ui_valid),.76f);
         snprintf(line,sizeof(line),"[%s] Found  |  [%s] Center",c.config->input[7],c.config->input[4]);
         detail(55,line,ink);
-        detail(83,"Then select people and give orders.",muted);
+        snprintf(line,sizeof(line),"[%s] %s / free placement",c.config->snap_toggle_input,c.snap_enabled?"Grid":"Free");
+        detail(83,line,muted);
     }else if(c.build_definition<c.economy.building_count){
         const auto &def=c.economy.buildings[c.build_definition];
         snprintf(line,sizeof(line),"Place a green site | %.1fs worker labor",double(def.construction_ns)*1e-9);detail(26,line,ink);
-        detail(52,"Supply the site, then right-click it with a worker.",muted);costs=def.construction_inputs;cost_count=def.construction_input_count;cost_stock=headquarters;
+        snprintf(line,sizeof(line),"[%s] %s mode | right-click cancel",c.config->snap_toggle_input,c.snap_enabled?"Grid":"Free");
+        detail(46,line,muted,.66f);costs=def.construction_inputs;cost_count=def.construction_input_count;cost_stock=headquarters;
     }else if(chosen&&c.selection.count>1){
         snprintf(line,sizeof(line),"%u units selected",c.selection.count);
         clipped_text({d.x,d.y,d.width,25},line,accent,.91f);
@@ -1769,6 +1936,14 @@ bool hud(Client &c) {
                     progress=float(double(construction.elapsed_ns)/c.economy.buildings[b->definition].construction_ns);
                 break;
             }
+            CombatTask attack{};
+            if(combat_task(c.combat,worker,&attack)){
+                const auto *victim=actor(c,attack.target);
+                if(victim)subject=c.content->actors[victim->definition].name;
+                phase=attack.phase==COMBAT_STRIKING?"Attacking":attack.phase==COMBAT_PURSUING?"Pursuing":attack.phase==COMBAT_COMPLETE?"Attack complete":attack.phase==COMBAT_WAITING?"Waiting for attack access":"Attack paused";
+                if(attack.phase==COMBAT_STRIKING&&c.content->actors[chosen->definition].attack_period_ns)
+                    progress=float(double(attack.elapsed_ns)/c.content->actors[chosen->definition].attack_period_ns);
+            }
             if(subject)snprintf(line,sizeof(line),"%s: %s",phase,subject);
             else snprintf(line,sizeof(line),"%s  |  %.1f / %.1f kg",phase,totals.mass_kg,totals.capacity.mass_kg);
             detail(49,line,progress>=0?color(p.ui_valid):muted);
@@ -1782,6 +1957,14 @@ bool hud(Client &c) {
                 else detail(68,"Inventory: click a tool icon to choose.",accent,.64f);
             }
         }
+    }else if(source){
+        uint64_t remaining{};
+        inventory_deposit_remaining(stock,logistics_deposit_entity(c.logistics,c.selected_deposit),&remaining);
+        snprintf(line,sizeof(line),"%llu remaining | %.1f kg",(unsigned long long)remaining,double(remaining)*c.content->resources[source->resource].unit_mass);
+        detail(28,line,ink);
+        const char *tool=source->required_tool<c.content->resource_count?c.content->resources[source->required_tool].name:"Hands";
+        snprintf(line,sizeof(line),"Tool: %s | %.2fs / unit",tool,double(source->work_ns)*1e-9);detail(52,line,muted);
+        detail(79,"Choose worker, right-click resource to gather.",accent,.64f);
     }else if(building){
         const auto &def=c.economy.buildings[building->definition];
         float progress=0;bool show_progress=false;
@@ -1818,7 +2001,7 @@ bool hud(Client &c) {
     // Overlay cost icons on a distinct row. Stock is separate and clickable.
     if(costs&&cost_count){
         constexpr float cell=34,gap=5;
-        const float y=d.y+56;
+        const float y=d.y+fminf(78.f,fmaxf(56.f,layout.status.y-d.y-39.f));
         for(uint32_t i=0;i<cost_count;++i){
             ui::UiRect box{d.x+float(i)*(cell+gap),y,cell,cell};
             if(box.x+box.width>d.x+d.width)break;
@@ -1835,9 +2018,12 @@ bool hud(Client &c) {
     }
     const auto container=displayed_stock(c);
     clipped_text({layout.inventory_frame.x+12,layout.inventory_frame.y+8,layout.inventory_frame.width-24,20},
-        owned_building(c,container)?"WAREHOUSE":"INVENTORY",accent,.70f);
+        source?"RESOURCE":owned_building(c,container)?"WAREHOUSE":"INVENTORY",accent,.70f);
     if(container.generation&&c.build_definition==UINT32_MAX&&!c.placing){
         uint32_t slot=0;const uint32_t offset=stock_offset(c,layout,container),cap=stock_capacity(layout);
+        // Empty presentation cells make the stock browser readable. They
+        // are not fabricated gameplay inventory slots/capacity.
+        for(uint32_t i=0;i<cap;++i)icon(art.frame[HUD_SLOT],stock_slot(layout,i),{.63f,.63f,.63f,1});
         for(uint32_t r=0;r<c.content->resource_count;++r){
             uint64_t count{};if(!inventory_quantity(stock,container,r,&count)||!count)continue;
             if(slot++<offset)continue;
@@ -1855,6 +2041,13 @@ bool hud(Client &c) {
                 clipped_text({layout.inventory.x,layout.inventory_frame.y+layout.inventory_frame.height-47,layout.inventory.width,18},line,muted,.55f);
             }
         }
+    }else if(source){
+        uint64_t remaining{};
+        inventory_deposit_remaining(stock,logistics_deposit_entity(c.logistics,c.selected_deposit),&remaining);
+        icon(resource_icon(source->resource),{layout.inventory.x,layout.inventory.y,40,40});
+        snprintf(line,sizeof(line),"%llu units",(unsigned long long)remaining);
+        clipped_text({layout.inventory.x+46,layout.inventory.y+10,layout.inventory.width-46,24},line,ink,.7f);
+        clipped_text({layout.inventory.x,layout.inventory.y+48,layout.inventory.width,24},"World resource",muted,.65f);
     }else{
         clipped_text({layout.inventory.x,layout.inventory.y,layout.inventory.width,20},c.placing?"Found your HQ":"Select unit or store",muted,.68f);
     }
@@ -1866,9 +2059,12 @@ bool hud(Client &c) {
         const bool enabled=action_enabled(c,act);
         icon(art.actions[i],box,enabled?white:ui::UiColor{.36f,.36f,.36f,1});
         if(hover_action==act||c.command_mode==act)ui::ui_border(c.hud,box,2,enabled?accent:muted);
-        ui::ui_fill(c.hud,{box.x+2,box.y+box.height-12,box.width-4,10},{.02f,.02f,.02f,.9f});
-        clipped_text({box.x+3,box.y+box.height-14,box.width-6,13},action_name(act),enabled?ink:muted,.49f);
-        clipped_text({box.x+3,box.y+1,box.width-6,13},action_key(c,act),enabled?accent:muted,.48f);
+        if(enabled){
+            const auto *key=action_key(c,act);
+            const float key_width=fminf(box.width-6,ui::ui_measure_text(c.font.font,key,strlen(key)).x*.50f+6);
+            ui::ui_fill(c.hud,{box.x+2,box.y+2,key_width,12},{.015f,.015f,.015f,.83f});
+            clipped_text({box.x+5,box.y+1,key_width-3,14},key,accent,.50f);
+        }
     }
     if(c.choice_mode!=HUD_ACTION_COUNT){
         const auto popup=choice_panel(c,layout);
@@ -2021,6 +2217,13 @@ bool capture(Client &c, const char *path) {
     }
     free(data);
     return ok;
+}
+void smoke_left_click(Client &c,float x,float y){
+    const auto old=SDL_GetModState();SDL_SetModState(SDL_KMOD_NONE);
+    SDL_Event event{};event.type=SDL_EVENT_MOUSE_BUTTON_DOWN;event.button.button=SDL_BUTTON_LEFT;
+    event.button.x=x;event.button.y=y;event.button.clicks=1;input_event(c,event);
+    event.type=SDL_EVENT_MOUSE_BUTTON_UP;input_event(c,event);
+    SDL_SetModState(old);
 }
 bool smoke_click_action(Client &c,HudAction act){
     const auto layout=hud_layout(float(c.w),float(c.h),*c.config);
@@ -2303,7 +2506,20 @@ bool smoke_gather(Client &c,uint64_t step_ns,const char *cargo_capture) {
     });
     if(!worker.generation||deposit>=c.economy.deposit_count)return false;
     const auto &d=c.economy.deposits[deposit];r3::ScreenPoint3D p{};
+    if(!project_deposit(c,deposit,&p))return false;
+    smoke_left_click(c,p.x,p.y);
+    if(c.selected_deposit!=deposit||c.selection.count){fprintf(stderr,"Resource click selected %u, expected %u\n",c.selected_deposit,deposit);return false;}
+    puts("Veinbash input: actual left-click selected finite world resource PASS");
+    if(c.resource_capture&&(!draw(&c,nullptr)||!capture(c,c.resource_capture)))return false;
     select_one(c,worker,false);
+    if(c.selection_capture){
+        const auto *pos=local(c,worker);if(!pos)return false;
+        const float ox=c.cx,oz=c.cz,oh=c.height;
+        c.cx=pos->translation.x;c.cz=pos->translation.z;c.height=c.config->min_height;
+        const bool ok=draw(&c,nullptr)&&capture(c,c.selection_capture);
+        c.cx=ox;c.cz=oz;c.height=oh;c.view_valid=camera(c);
+        if(!ok||!c.view_valid)return false;
+    }
     if(!project_deposit(c,deposit,&p)||!view_input(c,p.x,p.y,true))return false;
     uint64_t before{},quantity{};
     if(!inventory_quantity(stock,player.headquarters,d.resource,&before))return false;
@@ -2348,6 +2564,73 @@ bool smoke_gather(Client &c,uint64_t step_ns,const char *cargo_capture) {
             fprintf(stderr,"Gather smoke paused: %u at %.2f %.2f, site %.2f %.2f\n",unsigned(task.status),position?position->translation.x:0,position?position->translation.z:0,d.x,d.z);return false;}
     }
     return false;
+}
+
+bool smoke_combat(Client &c,uint64_t step_ns){
+    const auto owner=c.players[c.config->local_player].entity,unit=c.selection.count?c.selection.entries[0]:c.first_actor;
+    const auto *a=actor(c,unit);const auto *start=local(c,unit);if(!a||!start)return false;
+    const auto &def=c.content->actors[a->definition];
+    ecs::EcsEntity target{};double nearest=INFINITY;
+    visit_actors(c,[&](ecs::EcsEntity e,const Actor &other,const scene::Transform &t){
+        if(same(other.owner,owner)||other.hp<=0)return;
+        const double d=hypot(double(t.translation.x)-start->translation.x,double(t.translation.z)-start->translation.z);
+        if(d<nearest){nearest=d;target=e;}
+    });
+    const auto *enemy=local(c,target);if(!target.generation||!enemy)return false;
+    // A real player can scout unexplored ground; choose a reachable dry
+    // cell within sight of a hostile group, not a teleport or visibility grant.
+    const auto where=enemy->translation;
+    uint32_t current{};if(!map_world_to_cell(c.world.map,start->translation.x,start->translation.z,&current))return false;
+    auto *flow=flow_create(map_cell_count(c.world.map),size_t(c.config->flow_budget_mib)*1024*1024);
+    if(!flow)return false;
+    if(!flow_build(flow,c.world.map,current,def.radius)){flow_destroy(flow);return false;}
+    uint32_t chosen=UINT32_MAX;uint64_t cost=UINT64_MAX;float gx{},gz{};
+    const float vision=def.sight*.65f;
+    const float min_gap=def.attack_reach+def.radius+map_cell_size(c.world.map);
+    for(uint32_t cell=0;cell<map_cell_count(c.world.map);++cell){
+        float x{},z{};uint32_t next{};uint64_t distance{};
+        if(!map_cell_center(c.world.map,cell,&x,&z))continue;
+        const float gap=hypotf(x-where.x,z-where.z);
+        if(gap>vision||gap<min_gap||!map_footprint_clear(c.world.map,x,z,def.radius*2,def.radius*2))continue;
+        const auto f=flow_next(flow,c.world.map,cell,&next,&distance);
+        if((f==FlowStatus::step||f==FlowStatus::reached)&&distance<cost){chosen=cell;cost=distance;gx=x;gz=z;}
+    }
+    flow_destroy(flow);if(chosen==UINT32_MAX)return false;
+    c.cx=gx;c.cz=gz;c.view_valid=camera(c);
+    r3::ScreenPoint3D click{};
+    if(!c.view_valid||!project_ground(c,gx,gz,&click)||!smoke_click_action(c,HUD_MOVE)||!view_input(c,click.x,click.y,false))return false;
+    for(uint64_t i=0;i<120000000000ULL/step_ns;++i){
+        if(!smoke_tick(c,step_ns))return false;
+        const auto *move=static_cast<const MoveOrder *>(ecs::ecs_get_const(c.world.ecs,unit,c.world.movement));
+        if(!move)return false;
+        if(!move->route.generation&&move->state==MOVE_ARRIVED)break;
+        if(move->state==MOVE_NO_PATH||move->state==MOVE_STALE)return false;
+    }
+    c.cx=where.x;c.cz=where.z;c.view_valid=camera(c);
+    const auto *visible_target=actor(c,target);const auto *target_position=local(c,target);
+    if(!c.view_valid||!visible_target||!target_position||
+       !project(c,actor_center(c,*visible_target,*target_position),&click))return false;
+    target=pick(c,click.x,click.y,nullptr,true);
+    const auto *victim=actor(c,target);if(!target.generation||!victim)return false;
+    const float before=victim->hp;
+    if(!smoke_click_action(c,HUD_ATTACK)||!view_input(c,click.x,click.y,false))return false;
+    bool struck=false,captured=false;
+    for(uint64_t i=0;i<90000000000ULL/step_ns;++i){
+        if(!smoke_tick(c,step_ns))return false;
+        CombatTask work{};victim=actor(c,target);if(!victim||!combat_task(c.combat,unit,&work))return false;
+        if(work.phase==COMBAT_PAUSED)return false;
+        if(work.phase==COMBAT_STRIKING&&work.elapsed_ns>=def.attack_impact_ns&&c.combat_capture&&!captured){
+            const auto *p=local(c,unit),*q=local(c,target);if(!p||!q)return false;
+            c.cx=(p->translation.x+q->translation.x)*.5f;c.cz=(p->translation.z+q->translation.z)*.5f;c.height=c.config->min_height;
+            captured=draw(&c,nullptr)&&capture(c,c.combat_capture);if(!captured)return false;
+        }
+        if(victim->hp<before){struck=victim->hp==fmaxf(0,before-def.attack_damage);break;}
+    }
+    if(!struck||(c.combat_capture&&!captured)||!smoke_click_action(c,HUD_STOP))return false;
+    CombatTask stopped{};
+    if(combat_task(c.combat,unit,&stopped))return false;
+    printf("Veinbash input/combat: scout, actual Attack button + hostile click, %.1f->%.1f HP, Stop PASS\n",before,actor(c,target)->hp);
+    return true;
 }
 
 // Multiple real workers on one authored source/destination. No diagnostic
@@ -2460,18 +2743,23 @@ bool smoke_production(Client &c,uint64_t step_ns,bool haul_outputs){
                     if(!map_world_to_cell(c.world.map,hq.x+float(dx)*cell,hq.z+float(dz)*cell,&id)||
                        !map_cell_center(c.world.map,id,&x,&z)||
                        placement_preview(c,recipe.building,x,z,false)!=PLACEMENT_OK)continue;
+                    const float aim_x=x+cell*.18f,aim_z=z+cell*.13f;
+                    const bool want_grid=completed_recipes==0;
+                    if(!want_grid&&placement_preview(c,recipe.building,aim_x,aim_z,false)!=PLACEMENT_OK)continue;
                     const float old_x=c.cx,old_z=c.cz;
                     c.cx=x;c.cz=z;c.view_valid=camera(c);
-                    const float aim_x=x+cell*.18f,aim_z=z+cell*.13f;
                     r3::ScreenPoint3D click{};
                     if(!c.view_valid||!project_ground(c,aim_x,aim_z,&click)||
                        !smoke_choose_entry(c,HUD_BUILD,recipe.building))return false;
+                    if(c.snap_enabled!=want_grid){SDL_Event event{};event.type=SDL_EVENT_KEY_DOWN;event.key.scancode=c.snap_toggle_key;input_event(c,event);}
+                    if(c.snap_enabled!=want_grid)return false;
                     const auto chosen=snap_placement(c,recipe.building,aim_x,aim_z,false);
                     if(chosen.status!=PLACEMENT_OK||!view_input(c,click.x,click.y,false))return false;
                     site=c.selected_building;
                     const auto *actual=local(c,site);
                     if(!actual||hypotf(actual->translation.x-chosen.x,actual->translation.z-chosen.z)>1e-3f)return false;
-                    printf("Veinbash placement: real menu + offset click %.2f %.2f -> %.2f %.2f PASS\n",aim_x,aim_z,chosen.x,chosen.z);
+                    if(!want_grid&&hypotf(actual->translation.x-x,actual->translation.z-z)<cell*.1f)return false;
+                    printf("Veinbash placement: %s real menu + offset click %.2f %.2f -> %.2f %.2f PASS\n",want_grid?"grid":"free",aim_x,aim_z,chosen.x,chosen.z);
                     c.cx=old_x;c.cz=old_z;c.view_valid=camera(c);
                     if(c.failed||!c.view_valid)return false;
                 }
@@ -2639,7 +2927,8 @@ int main(int argc, char **argv) {
     bool smoke = false, visible_smoke=false, production_smoke=false, recruitment_smoke=false,crowd_smoke=false, profile = false, capture_focus=false;
     const char *motion_prefix=nullptr,*cargo_capture=nullptr,*ui_capture=nullptr;
     float capture_height=0;
-    const char *work_capture_prefix=nullptr;
+    bool combat_smoke=false,capture_hq=false;
+    const char *work_capture_prefix=nullptr,*resource_capture=nullptr,*selection_capture=nullptr,*combat_capture=nullptr;
     const char *capture_path = nullptr, *root = nullptr, *scenario = "veinbash.lua", *view = "client.lua";
     const char *economy="economy.lua",*visuals="visuals.lua";
     for (int i = 1; i < argc; ++i) {
@@ -2652,6 +2941,10 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--recruitment-smoke"))
             recruitment_smoke=production_smoke=true;
         else if(!strcmp(argv[i],"--crowd-smoke"))crowd_smoke=true;
+        else if(!strcmp(argv[i],"--combat-smoke"))combat_smoke=true;
+        else if(!strcmp(argv[i],"--resource-capture")&&i+1<argc)resource_capture=argv[++i];
+        else if(!strcmp(argv[i],"--selection-capture")&&i+1<argc)selection_capture=argv[++i];
+        else if(!strcmp(argv[i],"--combat-capture")&&i+1<argc)combat_capture=argv[++i];
         else if (!strcmp(argv[i], "--cargo-capture")&&i+1<argc)
             cargo_capture=argv[++i];
         else if (!strcmp(argv[i], "--work-capture-prefix")&&i+1<argc)
@@ -2665,6 +2958,7 @@ int main(int argc, char **argv) {
             if(!end||*end||!isfinite(capture_height)||capture_height<=0)return 2;
         }
         else if(!strcmp(argv[i],"--capture-focus"))capture_focus=true;
+        else if(!strcmp(argv[i],"--capture-hq"))capture_hq=true;
         else if(!strcmp(argv[i],"--capture-motion-prefix")&&i+1<argc)motion_prefix=argv[++i];
         else if (!strcmp(argv[i], "--capture") && i + 1 < argc)
             capture_path = argv[++i];
@@ -2679,8 +2973,8 @@ int main(int argc, char **argv) {
         else
             return 2;
     }
-    if(crowd_smoke&&production_smoke)return 2;
-    if((visible_smoke||production_smoke||crowd_smoke||profile||capture_height>0||capture_focus||motion_prefix||cargo_capture||ui_capture||work_capture_prefix)&&!smoke)return 2;
+    if((crowd_smoke&&production_smoke)||(combat_smoke&&(crowd_smoke||production_smoke)))return 2;
+    if((visible_smoke||production_smoke||crowd_smoke||profile||capture_height>0||capture_focus||capture_hq||motion_prefix||cargo_capture||ui_capture||work_capture_prefix||resource_capture||selection_capture||combat_capture||combat_smoke)&&!smoke)return 2;
     char asset_root[1024]{};
     if (!root) {
         const char *base = SDL_GetBasePath();
@@ -2689,7 +2983,7 @@ int main(int argc, char **argv) {
         root = asset_root;
     }
     Client c{};
-    c.smoke = smoke;c.work_capture_prefix=work_capture_prefix;
+    c.smoke = smoke;c.work_capture_prefix=work_capture_prefix;c.resource_capture=resource_capture;c.selection_capture=selection_capture;c.combat_capture=combat_capture;
     c.visible_smoke=visible_smoke;
     if (!init(c, root, scenario, view, economy, visuals)) {
         fprintf(stderr, "Veinbash init: %s %s (%s)\n", c.window_error.message, c.error.message, c.status);
@@ -2720,7 +3014,13 @@ int main(int argc, char **argv) {
             break;
         }
         if (smoke) {
-            if (!c.smoke_commanded && (!smoke_fog(c)||(ui_capture&&!capture(c,ui_capture))||!smoke_command(c))) {
+            if(!c.smoke_commanded&&ui_capture){
+                const auto *site=c.players[c.config->local_player].start;r3::ScreenPoint3D point{};
+                if(!project_ground(c,site->x,site->z,&point)){ok=false;break;}
+                c.mx=point.x;c.my=point.y;
+                if(!draw(&c,nullptr)||!capture(c,ui_capture)){ok=false;break;}
+            }
+            if (!c.smoke_commanded && (!smoke_fog(c)||!smoke_command(c))) {
                 fprintf(stderr, "Veinbash smoke command failed: %s\n", c.status);
                 ok = false;
                 break;
@@ -2756,8 +3056,8 @@ int main(int argc, char **argv) {
                        "route; HQ + picking + order %s\n",
                        stats.submitted, stats.draw_calls, moved, ok ? "PASS" : "FAIL");
                 if(ok){
-                    ok=crowd_smoke?smoke_crowd(c,fixed_ns,cargo_capture):smoke_gather(c,fixed_ns,cargo_capture);
-                    if(ok&&!crowd_smoke){
+                    ok=combat_smoke?smoke_combat(c,fixed_ns):crowd_smoke?smoke_crowd(c,fixed_ns,cargo_capture):smoke_gather(c,fixed_ns,cargo_capture);
+                    if(ok&&!crowd_smoke&&!combat_smoke){
                         auto *stock=logistics_inventory(c.logistics);
                         const auto owner=c.players[c.config->local_player].entity;
                         const auto worker=c.selection.entries[0];InventoryTotals totals{};bool shown{};
@@ -2781,7 +3081,8 @@ int main(int argc, char **argv) {
                         ok=smoke_training(c,fixed_ns);
                         if(!ok)fprintf(stderr,"Recruitment smoke failed: %s\n",c.status);
                     }
-                    if(capture_focus&&c.selection.count){const auto *t=local(c,c.selection.entries[0]);if(t){c.cx=t->translation.x;c.cz=t->translation.z;}}
+                    if(capture_hq){const auto *t=local(c,c.players[c.config->local_player].headquarters);if(t){c.cx=t->translation.x;c.cz=t->translation.z;}}
+                    else if(capture_focus&&c.selection.count){const auto *t=local(c,c.selection.entries[0]);if(t){c.cx=t->translation.x;c.cz=t->translation.z;}}
                     if(capture_height>0)c.height=capture_height;
                     ok=ok&&draw(&c,nullptr)&&smoke_fog(c)&&capture(c,capture_path);
                     if(ok&&c.assets.lod_count){

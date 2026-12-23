@@ -83,6 +83,39 @@ bool ui_fill(UiContext *c, UiRect r, UiColor color) {
     return c && detail::quad(c, r, {c->config.white_uv.x, c->config.white_uv.y, 0, 0},
                              c->config.white_texture, color);
 }
+bool ui_quad(UiContext *c,const UiPoint points[4],UiColor color){
+    if(!detail::active_frame(c))return false;
+    if(!points||!detail::color_valid(color))return detail::fail(c,UI_INVALID);
+    float x0=points[0].x,x1=x0,y0=points[0].y,y1=y0;
+    for(unsigned i=0;i<4;++i){
+        const auto p=points[i];
+        if(!isfinite(p.x)||!isfinite(p.y))return detail::fail(c,UI_INVALID);
+        x0=fminf(x0,p.x);x1=fmaxf(x1,p.x);y0=fminf(y0,p.y);y1=fmaxf(y1,p.y);
+    }
+    const UiRect rect{x0,y0,x1-x0,y1-y0};
+    if(!detail::rect_valid(rect))return detail::fail(c,UI_INVALID);
+    const auto visible=detail::intersection(rect,c->clips[c->clip_count-1]);
+    if(color.a==0||visible.width<=0||visible.height<=0)return true;
+    const unsigned indices[]{0,1,2,0,2,3};
+    UiVertex vertices[6]{};
+    for(unsigned i=0;i<6;++i){
+        const auto p=points[indices[i]];
+        vertices[i]={{p.x,p.y},{c->config.white_uv.x,c->config.white_uv.y},{color.r,color.g,color.b,color.a}};
+    }
+    return detail::append(c,vertices,6,c->config.white_texture);
+}
+bool ui_line(UiContext *c,UiPoint a,UiPoint b,float width,UiColor color){
+    if(!detail::active_frame(c))return false;
+    if(!isfinite(a.x)||!isfinite(a.y)||!isfinite(b.x)||!isfinite(b.y)||!isfinite(width)||width<0||
+       !detail::color_valid(color))return detail::fail(c,UI_INVALID);
+    if(!width||color.a==0)return true;
+    const double dx=double(b.x)-a.x,dy=double(b.y)-a.y,d=hypot(dx,dy),h=width*.5;
+    if(d==0)return ui_fill(c,{float(a.x-h),float(a.y-h),width,width},color);
+    const float ux=float(dx/d*h),uy=float(dy/d*h);
+    const UiPoint points[]{{a.x-ux-uy,a.y-uy+ux},{b.x+ux-uy,b.y+uy+ux},
+                           {b.x+ux+uy,b.y+uy-ux},{a.x-ux+uy,a.y-uy-ux}};
+    return ui_quad(c,points,color);
+}
 bool ui_image(UiContext *c, UiRect r, UiRect uv, UiTexture texture, UiColor color) {
     return detail::quad(c, r, uv, texture, color);
 }

@@ -33,7 +33,7 @@ ConstructionStatus construction_deliver(Construction *,ecs::EcsEntity owner,ecs:
 // Worker may only serve one construction site; cancel other logistics first.
 // Inputs must exist in site inventory; route time never counts as construction.
 ConstructionStatus construction_assign(Construction *,ecs::EcsEntity owner,ecs::EcsEntity worker,
-                                       ecs::EcsEntity site);
+                                       ecs::EcsEntity site,bool replace_order=false);
 // Cancels work/owned route, retaining site, inventory and completed work time.
 // stop_route=false releases assignment after a newly accepted movement order.
 ConstructionStatus construction_cancel(Construction *,ecs::EcsEntity owner,ecs::EcsEntity site,bool stop_route=true);

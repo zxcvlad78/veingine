@@ -16,9 +16,9 @@ constexpr uint8_t proposal_valid = 1, proposal_reached_waypoint = 2;
 // and squared sum are far inside binary64 range; no hypot overflow scaling
 // is needed in this hot loop.
 double length(double x, double z) { return sqrt(x * x + z * z); }
-bool owns(const World &w, ecs::EcsEntity owner, ecs::EcsEntity entity, float *radius) {
+bool owns(const World &w, ecs::EcsEntity owner, ecs::EcsEntity entity, float *radius,bool allow_dead=false) {
     const auto *actor = static_cast<const Actor *>(ecs::ecs_get_const(w.ecs, entity, w.actor));
-    if (!actor || !detail::same(actor->owner, owner) || actor->definition >= w.content->actor_count ||
+    if (!actor || (!allow_dead&&!(actor->hp>0)) || !detail::same(actor->owner, owner) || actor->definition >= w.content->actor_count ||
         !ecs::ecs_has(w.ecs, entity, w.movement)) return false;
     if (radius) *radius = w.content->actors[actor->definition].radius;
     return true;
@@ -599,7 +599,7 @@ template<typename Visit> void access_cells(const TerrainMap *map,float x,float z
     }
 }
 ActorStatus access_order(Actors *a,ecs::EcsEntity owner,ecs::EcsEntity actor,float x,float z,float range,bool leave,
-                         float avoid_x=0,float avoid_z=0,float avoid_range=0){
+                         float avoid_x=0,float avoid_z=0,float avoid_range=0,AccessPredicate filter=nullptr,void *context=nullptr){
     float radius{};
     if(!a||!isfinite(x)||!isfinite(z)||!isfinite(range)||!(range>0)||!isfinite(avoid_range)||avoid_range<0||
        (avoid_range>0&&(!isfinite(avoid_x)||!isfinite(avoid_z)))||!ecs::ecs_has(a->world->ecs,owner,a->world->player)||!owns(*a->world,owner,actor,&radius))return ACTORS_INVALID;
@@ -636,7 +636,8 @@ ActorStatus access_order(Actors *a,ecs::EcsEntity owner,ecs::EcsEntity actor,flo
     bool legal=false;uint32_t best=no_waypoint;double cost=INFINITY,tie=INFINITY;
     access_cells(map,x,z,low,high,[&](uint32_t cell,float px,float pz,double target_distance){
         const auto status=flow_next(route->field,map,cell,&ignored);
-        if((status!=FlowStatus::step&&status!=FlowStatus::reached)||!map_footprint_clear(map,px,pz,2*radius,2*radius))return;
+        if((status!=FlowStatus::step&&status!=FlowStatus::reached)||!map_footprint_clear(map,px,pz,2*radius,2*radius)||
+           (filter&&!filter(context,px,pz)))return;
         // A queue cell near the destination must not be a worker's current
         // previous-access cell, even when both circles are closely spaced.
         if(leave&&avoid_range>0&&hypot(double(px)-avoid_x,double(pz)-avoid_z)<double(avoid_range)+radius)return;
@@ -803,6 +804,15 @@ ActorStatus actors_move_access(Actors *a,ecs::EcsEntity owner,ecs::EcsEntity act
     if(temporary)actors_access_end(a);
     return result;
 }
+ActorStatus actors_move_access_filtered(Actors *a,ecs::EcsEntity owner,ecs::EcsEntity actor,float x,float z,float range,
+                                       AccessPredicate filter,void *context){
+    if(!a||!filter)return ACTORS_INVALID;
+    const bool temporary=!a->access_batch;
+    if(temporary&&!actors_access_begin(a))return ACTORS_INVALID;
+    const auto result=access_order(a,owner,actor,x,z,range,false,0,0,0,filter,context);
+    if(temporary)actors_access_end(a);
+    return result;
+}
 bool actors_access_target_available(Actors *a,ecs::EcsEntity actor,float x,float z,float range){
     if(!a||!isfinite(x)||!isfinite(z)||!isfinite(range)||!(range>0))return false;
     const auto *state=static_cast<const Actor *>(ecs::ecs_get_const(a->world->ecs,actor,a->world->actor));
@@ -818,6 +828,26 @@ bool actors_access_target_available(Actors *a,ecs::EcsEntity actor,float x,float
         detail::conservative_radius(double(radius)+a->max_radius),formation_clear,&visit);
     return done(hit.status==spatial::SPATIAL_OK&&!hit.stopped);
 }
+bool actors_route_progress(const Actors *a,ecs::EcsEntity actor,uint64_t *rank,double *metres){
+    if(!a||!rank||!metres)return false;
+    const auto *map=a->world->map;
+    const auto *m=static_cast<const MoveOrder *>(ecs::ecs_get_const(a->world->ecs,actor,a->world->movement));
+    const auto *t=static_cast<const scene::Transform *>(ecs::ecs_get_const(a->world->ecs,actor,a->world->scene.local));
+    if(!m||!t||!m->route.generation||m->route.index>=a->config.max_routes)return false;
+    const auto &route=a->routes[m->route.index];
+    if(route.generation!=m->route.generation||!route.valid||route.revision!=map_revision(map))return false;
+    uint32_t cell{},next{};
+    uint64_t value{};
+    if(!map_world_to_cell(map,t->translation.x,t->translation.z,&cell))return false;
+    const auto status=flow_step_to(route.field,map,cell,destination(route,*m),&next,&value);
+    if(status!=FlowStatus::step&&status!=FlowStatus::reached)return false;
+    float x{},z{};
+    if(!map_cell_center(map,next,&x,&z))return false;
+    const double d=length(double(x)-t->translation.x,double(z)-t->translation.z);
+    if(!isfinite(d))return false;
+    *rank=value;*metres=d;
+    return true;
+}
 ActorStatus actors_leave_access(Actors *a,ecs::EcsEntity owner,ecs::EcsEntity actor,float x,float z,float range,
                                 float avoid_x,float avoid_z,float avoid_range){
     if(!a)return ACTORS_INVALID;
@@ -829,7 +859,7 @@ ActorStatus actors_leave_access(Actors *a,ecs::EcsEntity owner,ecs::EcsEntity ac
 }
 ActorStatus actors_stop(Actors *a, ecs::EcsEntity owner, const ecs::EcsEntity *units, uint32_t count) {
     if (!a || !units || !count || !ecs::ecs_has(a->world->ecs, owner, a->world->player)) return ACTORS_INVALID;
-    for (uint32_t i = 0; i < count; ++i) if (!owns(*a->world, owner, units[i], nullptr)) return ACTORS_INVALID;
+    for (uint32_t i = 0; i < count; ++i) if (!owns(*a->world, owner, units[i], nullptr,true)) return ACTORS_INVALID;
     const MoveOrder order{};
     for (uint32_t i = 0; i < count; ++i){
         if(a->access_ready)release_access_claim(a,actor_reserved_cell(a,units[i]));

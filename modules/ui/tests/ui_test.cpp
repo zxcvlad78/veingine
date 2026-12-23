@@ -72,6 +72,20 @@ static void lifecycle() {
           "bounded commands");
     ui_destroy(c);
 }
+static void projected_primitives(){
+    auto *c=ui_create({64,4,4,1,fixture_style});
+    UiDrawData d{};const UiColor green{0,1,0,1};
+    const UiPoint diamond[]{{20,5},{35,20},{20,35},{5,20}};
+    check(c&&ui_begin(c,{0,0,100,100},input())==UI_OK&&ui_quad(c,diamond,green)&&
+          ui_line(c,{10,10},{20,20},2,green)&&ui_line(c,{200,200},{300,300},2,green)&&
+          ui_end(c)==UI_OK&&ui_draw_data(c,&d)==UI_OK&&d.vertex_count==12&&d.command_count==1,
+          "projected quad and line share solid batch, clipped outside");
+    check(d.vertices[0].position[0]==20&&d.vertices[0].position[1]==5&&
+          d.vertices[6].position[0]<10&&d.vertices[7].position[1]>20,"non-axis-aligned coordinates and caps");
+    check(ui_begin(c,{0,0,100,100},input())==UI_OK&&!ui_line(c,{0,0},{1,1},-1,green)&&ui_end(c)==UI_INVALID,
+          "negative width rejects frame");
+    ui_destroy(c);
+}
 static void interaction() {
     auto *c = ui_create({4096, 256, 8, 1, fixture_style});
     check(c, "create interactions");
@@ -354,7 +368,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     check(argc == 1, "args");
-    lifecycle();
+    lifecycle();projected_primitives();
     interaction();
     paste_and_scroll();
     custom_control();

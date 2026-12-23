@@ -155,7 +155,7 @@ bool actor_visual_cargo_matches(World &w,const r3::RenderComponents &ids,const A
 }
 bool actor_visual_update(World &w,const renderer3d::RenderComponents &ids,const ActorVisualComponents &visual,
                          const ClientAssets &assets,InventoryLedger *stock,double dt,const Logistics *logistics,
-                         const EconomyDefinitions *economy,const Construction *construction,const ecs::EcsEntity *sites,uint32_t site_count){
+                         const EconomyDefinitions *economy,const Construction *construction,const ecs::EcsEntity *sites,uint32_t site_count,const Combat *combat){
     if(!isfinite(dt)||dt<=0||!stock){fprintf(stderr,"Visual tick invalid dt/stock\n");return false;}
     if(construction)for(uint32_t i=0;i<site_count;++i){
         ConstructionTask work{};
@@ -208,6 +208,16 @@ bool actor_visual_update(World &w,const renderer3d::RenderComponents &ids,const 
                     }
                 }
             }
+            bool attacking=false;double attack_time{};
+            if(combat){
+                CombatTask order{};
+                if(combat_task(combat,batch.entities[i],&order)&&order.phase==COMBAT_STRIKING){
+                    const auto period=w.content->actors[actors[i].definition].attack_period_ns;
+                    if(!period)return false;
+                    action=skin.attack_clip;target_entity=order.target;attacking=true;
+                    attack_time=double(order.elapsed_ns)/period*skin.attack_clip_seconds;
+                }
+            }
             const auto *target_transform=get<scene::Transform>(w,target_entity,w.scene.local);
             const float face_x=moved?dx:target_transform?target_transform->translation.x-t.translation.x:0;
             const float face_z=moved?dz:target_transform?target_transform->translation.z-t.translation.z:0;
@@ -223,7 +233,9 @@ bool actor_visual_update(World &w,const renderer3d::RenderComponents &ids,const 
             const uint32_t clip=moved?skin.move_clip:action;
             if(p.clip!=clip){p.clip=clip;p.time=0;m.fade_from=m.previous_frame;m.fade_elapsed=0;m.blending=skin.transition_seconds>0;}
             p.rate=moved?float(distance/(dt*skin.move_speed)):1;
-            if(!animation::animation_player_update(&p,assets.server,assets.rig_type,dt)){fprintf(stderr,"Animation sample failed: clip=%u rate=%g t=%g\n",p.clip,p.rate,p.time);return false;}
+            const bool sync_attack=attacking&&!moved;
+            if(sync_attack)p.time=attack_time;
+            if(!animation::animation_player_update(&p,assets.server,assets.rig_type,sync_attack?0:dt)){fprintf(stderr,"Animation sample failed: clip=%u rate=%g t=%g\n",p.clip,p.rate,p.time);return false;}
             uint32_t f0{},f1{};if(!palette_sample(assets,skin,p,&f0,&f1)){fprintf(stderr,"Palette sample failed\n");return false;}
             auto &pose=poses[i];pose={skin.palette,f0,f1,p.sample.fraction};
             if(m.blending){

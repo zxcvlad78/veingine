@@ -3,6 +3,7 @@
 #include "world.hpp"
 #include "inventory.hpp"
 #include "construction.hpp"
+#include "combat.hpp"
 #include "veingine/renderer3d/components.hpp"
 namespace veingine::examples::veinbash {
 // Client-only presentation, on the same actor ECS and authoritative inventory.
@@ -18,5 +19,5 @@ bool actor_visual_cargo_matches(World &,const renderer3d::RenderComponents &,con
 bool actor_visual_update(World &,const renderer3d::RenderComponents &,const ActorVisualComponents &,
                          const ClientAssets &,InventoryLedger *,double dt,const Logistics *logistics=nullptr,
                          const EconomyDefinitions *economy=nullptr,const Construction *construction=nullptr,
-                         const ecs::EcsEntity *sites=nullptr,uint32_t site_count=0);
+                         const ecs::EcsEntity *sites=nullptr,uint32_t site_count=0,const Combat *combat=nullptr);
 }

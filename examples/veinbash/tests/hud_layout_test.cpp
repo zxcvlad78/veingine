@@ -10,6 +10,10 @@ static bool within(ui::UiRect inner,ui::UiRect outer){
            inner.x+inner.width<=outer.x+outer.width+.001f&&inner.y+inner.height<=outer.y+outer.height+.001f;
 }
 int main(){
+    check(v::hud_world_marker_visible(640,320,1280,800,46,208,48.f)&&
+          v::hud_world_marker_visible(640,0,1280,800,46,208,48.f)&&
+          !v::hud_world_marker_visible(640,740,1280,800,46,208,48.f),
+          "selected actor ring visible when header 46 is smaller than cull margin 48");
     v::ClientConfig cfg{};cfg.hud_height=208;cfg.header_height=46;cfg.map_side=180;cfg.group_count=10;
     const float widths[]{960.f,1280.f,1920.f,3840.f},heights[]{640.f,800.f,1080.f,2160.f};
     for(float width:widths)for(float height:heights){

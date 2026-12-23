@@ -30,7 +30,7 @@ struct VisualScenery {char mesh[256];float x,z,scale,yaw;};
 struct VisualEquipmentDef {char resource[128],mesh[256];uint32_t work_clip;};
 struct VisualActorRig {
     char mesh[256],rig[256];
-    uint32_t idle_clip,move_clip,construct_clip,handle_clip,equipment_count,cargo_count;
+    uint32_t idle_clip,move_clip,construct_clip,handle_clip,attack_clip,equipment_count,cargo_count;
     float move_speed,transition_seconds,forward_yaw,turn_speed;
     float bounds_min[3],bounds_max[3],cargo_bounds_min[3],cargo_bounds_max[3];
     const VisualEquipmentDef *equipment,*cargo;

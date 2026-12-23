@@ -21,6 +21,10 @@ UiStatus ui_draw_data(const UiContext *, UiDrawData *);
 bool ui_push_clip(UiContext *, UiRect);
 bool ui_pop_clip(UiContext *);
 bool ui_fill(UiContext *, UiRect, UiColor);
+// Solid convex quadrilateral in screen space, corners in perimeter order.
+bool ui_quad(UiContext *, const UiPoint corners[4], UiColor);
+// Screen-space stroke with square caps. Width is in logical UI pixels.
+bool ui_line(UiContext *, UiPoint start, UiPoint end, float width, UiColor);
 bool ui_image(UiContext *, UiRect, UiRect uv, UiTexture, UiColor tint);
 bool ui_border(UiContext *, UiRect, float thickness, UiColor);
 bool ui_text(UiContext *, const UiFont &, UiPoint top_left, const char *text, size_t bytes, UiColor);

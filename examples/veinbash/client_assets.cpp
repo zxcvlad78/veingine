@@ -352,7 +352,7 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
         // Store only resident handles, never borrowed pointers across a request.
         const auto def_copy=*rig_def;auto &skin=a.skins[i];
         skin.idle_clip=def_copy.idle_clip;skin.move_clip=def_copy.move_clip;
-        skin.construct_clip=def_copy.construct_clip;skin.handle_clip=def_copy.handle_clip;
+        skin.construct_clip=def_copy.construct_clip;skin.handle_clip=def_copy.handle_clip;skin.attack_clip=def_copy.attack_clip;
         skin.move_speed=def_copy.move_speed;skin.transition_seconds=def_copy.transition_seconds;
         skin.forward_yaw=def_copy.forward_yaw;skin.turn_speed=def_copy.turn_speed;
         memcpy(skin.bounds.min,def_copy.bounds_min,sizeof(skin.bounds.min));
@@ -362,7 +362,9 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
         const auto *palette=renderer3d::skin_palette_asset(a.server,skin.palette);
         const auto *body=static_cast<const renderer3d::Mesh3D *>(assets::asset_get(a.server,a.actors[i],a.mesh_type));
         if(!rig||!palette||!body||body->joint_count!=rig->joint_count||rig->joint_count!=palette->joint_count||
-           skin.idle_clip>=rig->clip_count||skin.move_clip>=rig->clip_count||skin.construct_clip>=rig->clip_count||skin.handle_clip>=rig->clip_count)return false;
+           skin.idle_clip>=rig->clip_count||skin.move_clip>=rig->clip_count||skin.construct_clip>=rig->clip_count||skin.handle_clip>=rig->clip_count||skin.attack_clip>=rig->clip_count)return false;
+        const auto &attack=rig->clips[skin.attack_clip];skin.attack_clip_seconds=float(attack.frame_count)/attack.sample_rate;
+        if(!isfinite(skin.attack_clip_seconds)||!(skin.attack_clip_seconds>0))return false;
         memcpy(skin.cargo_bounds.min,def_copy.cargo_bounds_min,sizeof(skin.cargo_bounds.min));
         memcpy(skin.cargo_bounds.max,def_copy.cargo_bounds_max,sizeof(skin.cargo_bounds.max));
         skin.equipment_count=def_copy.equipment_count;skin.cargo_count=def_copy.cargo_count;

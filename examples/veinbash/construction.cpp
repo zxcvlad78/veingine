@@ -56,7 +56,7 @@ bool ready_materials(const Construction *c,ecs::EcsEntity site,const EconomyBuil
     }
     return true;
 }
-bool count_or_busy(const Construction *c,ecs::EcsEntity worker,uint32_t *count,bool *busy) {
+bool count_or_busy(const Construction *c,ecs::EcsEntity worker,uint32_t *count,bool *busy,ecs::EcsEntity *assigned_site=nullptr) {
     ecs::EcsQuery q{};
     if(ecs::ecs_query_begin(c->world->ecs,{&c->task,1},{},&q)!=ecs::ECS_OK)return false;
     ecs::EcsBatch rows{};ecs::EcsStatus status{};
@@ -69,7 +69,10 @@ bool count_or_busy(const Construction *c,ecs::EcsEntity worker,uint32_t *count,b
         if(worker.generation)
             for(uint32_t i=0;i<rows.count;++i)
                 if(same(worker,sites[i].worker)&&
-                   (sites[i].phase==CONSTRUCTION_TO_SITE||sites[i].phase==CONSTRUCTION_WORKING))assigned=true;
+                   (sites[i].phase==CONSTRUCTION_TO_SITE||sites[i].phase==CONSTRUCTION_WORKING)){
+                    if(assigned&&assigned_site)return false;
+                    assigned=true;if(assigned_site)*assigned_site=rows.entities[i];
+                }
     }
     if(status!=ecs::ECS_END)return false;
     if(count)*count=total;
@@ -172,16 +175,20 @@ ConstructionStatus construction_deliver(Construction *c,ecs::EcsEntity owner,ecs
     return inventory_status(inventory_transfer(logistics_inventory(c->logistics),owner,worker,site,amount));
 }
 ConstructionStatus construction_assign(Construction *c,ecs::EcsEntity owner,ecs::EcsEntity worker,
-                                       ecs::EcsEntity site) {
+                                       ecs::EcsEntity site,bool replace_order) {
     if(!c)return CONSTRUCTION_INVALID;
     if(!headquarters(c,owner)||!owns_actor(c,owner,worker))return CONSTRUCTION_OWNER;
     const auto *b=owned_site(c,owner,site);
     auto *t=task(c,site);
     if(!b||!t||!same(t->owner,owner))return CONSTRUCTION_INVALID;
-    if(t->worker.generation||logistics_busy(c,worker))return CONSTRUCTION_BUSY;
-    bool busy=false;
-    if(!count_or_busy(c,worker,nullptr,&busy))return CONSTRUCTION_INVALID;
-    if(busy)return CONSTRUCTION_BUSY;
+    if(t->worker.generation){
+        if(replace_order&&same(t->worker,worker))return CONSTRUCTION_OK;
+        return CONSTRUCTION_BUSY;
+    }
+    if(!replace_order&&logistics_busy(c,worker))return CONSTRUCTION_BUSY;
+    bool busy=false;ecs::EcsEntity previous_site{};
+    if(!count_or_busy(c,worker,nullptr,&busy,&previous_site))return CONSTRUCTION_INVALID;
+    if(busy&&!replace_order)return CONSTRUCTION_BUSY;
     if(!ready_materials(c,site,c->defs->buildings[b->definition])){
         t->status=CONSTRUCTION_INSUFFICIENT;return t->status;
     }
@@ -199,8 +206,16 @@ ConstructionStatus construction_assign(Construction *c,ecs::EcsEntity owner,ecs:
     }
     // A worker who completed delivery can have an automatic access release
     // pending. The newly accepted construction order owns movement now.
+    // Only after the material and route preflight succeeds release the
+    // previous assignment. A click on an empty/blocked site cannot erase
+    // the worker's existing task or cargo.
+    if(replace_order&&previous_site.generation){
+        auto *old=task(c,previous_site);
+        if(!old||!same(old->worker,worker))return CONSTRUCTION_INVALID;
+        pause(c,*old,CONSTRUCTION_OK,false);
+    }
     LogisticsTask previous{};
-    if(logistics_task(c->logistics,worker,&previous)&&previous.phase==LOGISTICS_COMPLETE&&previous.release_pending)
+    if(logistics_task(c->logistics,worker,&previous)&&(replace_order||(previous.phase==LOGISTICS_COMPLETE&&previous.release_pending)))
         if(logistics_cancel(c->logistics,owner,worker,false)!=LOGISTICS_OK)return CONSTRUCTION_INVALID;
     t->worker=worker;t->status=CONSTRUCTION_OK;
     return CONSTRUCTION_OK;

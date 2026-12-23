@@ -16,15 +16,15 @@ struct ClientPalette {
     float clear[3], light[3], ambient[3], ground[3], rough[3], blocked[3], ui_panel[3], ui_accent[3],
         ui_text[3], ui_muted[3], ui_valid[3], ui_warning[3], map_path[3],map_obstacle[3];
 };
-enum ProductionControl : uint8_t { BUILD_CYCLE, RECIPE_CYCLE, RECIPE_START, CARGO_CYCLE, RECRUIT_CYCLE, RECRUIT_START, RECRUIT_CANCEL, TOOL_CYCLE, EQUIP_TOOL, LOGISTICS_RETRY, PRODUCTION_CONTROL_COUNT };
+enum ProductionControl : uint8_t { BUILD_CYCLE, RECIPE_CYCLE, RECIPE_START, CARGO_CYCLE, RECRUIT_CYCLE, RECRUIT_START, RECRUIT_CANCEL, TOOL_CYCLE, EQUIP_TOOL, LOGISTICS_RETRY, ATTACK_CONTROL, PRODUCTION_CONTROL_COUNT };
 enum HudAction : uint8_t {
     HUD_MOVE,HUD_STOP,HUD_BUILD,HUD_RECIPE,HUD_START_RECIPE,
     HUD_TRAIN,HUD_START_TRAIN,HUD_CANCEL_TRAIN,HUD_TOOL,HUD_EQUIP,
-    HUD_HAUL,HUD_RETRY,HUD_FOUND,HUD_CARGO,HUD_CENTER,HUD_ACTION_COUNT
+    HUD_HAUL,HUD_RETRY,HUD_FOUND,HUD_CARGO,HUD_CENTER,HUD_ATTACK,HUD_ACTION_COUNT
 };
 enum HudFrame : uint8_t { HUD_PANEL,HUD_HRAIL,HUD_VRAIL,HUD_TL,HUD_TR,HUD_BL,HUD_BR,HUD_SLOT,HUD_FRAME_COUNT };
 struct HudIcon { char key[128]; uint32_t tile; };
-enum CursorRole : uint8_t { CURSOR_DEFAULT,CURSOR_MOVE,CURSOR_GATHER,CURSOR_WOOD,CURSOR_ORE,CURSOR_CONSTRUCT,CURSOR_HAUL,CURSOR_INSPECT,CURSOR_INVALID,CURSOR_COUNT };
+enum CursorRole : uint8_t { CURSOR_DEFAULT,CURSOR_MOVE,CURSOR_GATHER,CURSOR_WOOD,CURSOR_ORE,CURSOR_CONSTRUCT,CURSOR_HAUL,CURSOR_INSPECT,CURSOR_INVALID,CURSOR_ATTACK,CURSOR_COUNT };
 struct CursorArt { char paths[CURSOR_COUNT][128]; uint32_t hot_x,hot_y; const HudIcon *tools; uint32_t tool_count; };
 struct HudArt {
     char atlas[256];
@@ -37,7 +37,8 @@ struct ClientConfig {
     char title[128], scenario_title[128], font[128], input[8][32], production_input[PRODUCTION_CONTROL_COUNT][32];
     char group_input[max_control_groups][32];
     uint32_t group_count, group_double_click_ms;
-    float edge_pan_pixels, order_marker_seconds, placement_snap_radius;
+    float edge_pan_pixels, order_marker_seconds, placement_snap_radius,placement_grid_radius,selection_ring_padding,selection_ring_width;
+    char snap_toggle_input[32];bool placement_snap_enabled;
     float camera_height, camera_pitch, camera_fov, min_height, max_height, camera_speed, zoom_step,
         drag_threshold, pick_radius;
     uint32_t window_width, window_height, hud_height, map_side, header_height;

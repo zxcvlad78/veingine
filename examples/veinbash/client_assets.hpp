@@ -15,8 +15,8 @@ struct EquipmentMeshAsset {uint32_t resource,work_clip;assets::AssetHandle mesh,
 struct ActorSkinAsset {
     assets::AssetHandle rig,palette;
     renderer3d::Bounds3D bounds,cargo_bounds;
-    uint32_t idle_clip,move_clip,construct_clip,handle_clip,equipment_count,cargo_count;
-    float move_speed,transition_seconds,forward_yaw,turn_speed;
+    uint32_t idle_clip,move_clip,construct_clip,handle_clip,attack_clip,equipment_count,cargo_count;
+    float move_speed,transition_seconds,forward_yaw,turn_speed,attack_clip_seconds;
     EquipmentMeshAsset *equipment,*cargo;
 };
 struct ClientAssets {

@@ -19,16 +19,16 @@ client_config{
   atlas="ui/chronicle.tex",columns=8,rows=8,tile_size=128,padding=2,
   -- original stone/brass frame and action icon atlas, see assets/ui/README.md
   frame={0,1,2,3,4,5,6,7},
-  actions={8,9,10,11,12,13,12,14,15,16,17,18,19,17,34},
+  actions={8,9,10,11,12,13,12,14,15,16,17,18,19,17,34,36},
   population=25,fallback=31,
   resources={{key="timber",tile=20},{key="stone",tile=21},{key="iron",tile=22},{key="plank",tile=23},
    {key="iron_ingot",tile=24},{key="axe",tile=26},{key="pickaxe",tile=27},{key="fiber",tile=35}},
   actors={{key="roadwarden",tile=29},{key="salvager",tile=30}},
   buildings={{key="hearth",tile=28},{key="sawmill",tile=32},{key="smelter",tile=33}}
  },
- cursor_art={paths={"ui/cursors/default.tex","ui/cursors/move.tex","ui/cursors/gather.tex","ui/cursors/gather_wood.tex","ui/cursors/gather_ore.tex","ui/cursors/construct.tex","ui/cursors/haul.tex","ui/cursors/inspect.tex","ui/cursors/invalid.tex"},hot_x=5,hot_y=4,tools={{key="axe",tile=3},{key="pickaxe",tile=4}}},
+ cursor_art={paths={"ui/cursors/default.tex","ui/cursors/move.tex","ui/cursors/gather.tex","ui/cursors/gather_wood.tex","ui/cursors/gather_ore.tex","ui/cursors/construct.tex","ui/cursors/haul.tex","ui/cursors/inspect.tex","ui/cursors/invalid.tex","ui/cursors/attack.tex"},hot_x=5,hot_y=4,tools={{key="axe",tile=3},{key="pickaxe",tile=4}}},
  camera_height=25,camera_pitch=1.04,camera_fov=.82,min_height=12,max_height=70,
- camera_speed=17,zoom_step=.15,edge_pan_pixels=10,order_marker_seconds=1.4,placement_snap_radius=6,group_double_click_ms=300,group_input={"1","2","3","4","5","6","7","8","9","0"},drag_threshold=7,pick_radius=13,
+ camera_speed=17,zoom_step=.15,edge_pan_pixels=10,order_marker_seconds=1.4,placement_snap_radius=6,placement_grid_radius=8,selection_ring_padding=.30,selection_ring_width=2.5,snap_toggle_input="G",placement_snap_enabled=true,group_double_click_ms=300,group_input={"1","2","3","4","5","6","7","8","9","0"},drag_threshold=7,pick_radius=13,
  window_width=1280,window_height=800,hud_height=208,map_side=180,header_height=46,
  -- Simulation ticks and maximum render FPS are independent.
  tick_hz=60,frame_hz=60,background_frame_hz=20,max_catchup=4,route_count=8,flow_budget_mib=16,terrain_budget_mib=16,fog_budget_mib=8,fog_memory_darkness=.64,
@@ -39,7 +39,7 @@ client_config{
  rim_strength=.04,rim_power=4,fog_density=.0045,fog_falloff=.065,fog_base=0,
  workers=2,job_grain=256,job_min_items=1024,job_min_cost=65536,estimated_move_cost=64,
  input={"A","D","W","S","H","F","X","Return"},
- production_input={"B","R","T","V","N","M","C","Q","E","L"},
+ production_input={"B","R","T","V","N","M","C","Q","E","L","Z"},
  colors={
   clear={.037,.048,.061},light={.99,.91,.77},ambient={.09,.12,.15},
   ground={.155,.188,.161},rough={.23,.215,.18},blocked={.25,.27,.25},

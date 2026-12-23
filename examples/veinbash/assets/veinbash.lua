@@ -1,6 +1,6 @@
 -- Original Veinbash scenario. Content schema v2, no renderer-specific fields.
 -- Scenario dimensions and world-space obstacle authoring (metres).
-local columns, rows, cell_size = 72, 56, 2
+local columns, rows, cell_size = 144, 112, 1
 -- One continuous water datum and one grid-aligned crossing authored in the
 -- scenario. The deck is a separate surface; the channel remains beneath it.
 local water_level=-1.9
@@ -74,7 +74,22 @@ local forest_patches={
  {x=51,z=11,rx=23,rz=26}, {x=45,z=-37,rx=24,rz=17},
  {x=6,z=-42,rx=29,rz=14},{x=-58,z=-43,rx=15,rz=14}
 }
-local clearings={{x=-23,z=8,rx=14,rz=11},{x=23,z=-8,rx=17,rz=14},{x=-33,z=15,rx=9,rz=5}}
+local clearings={{x=-23,z=8,rx=20,rz=18},{x=23,z=-8,rx=20,rz=18},{x=-33,z=15,rx=9,rz=5}}
+-- Natural broken-rock glades preserve the exposed formations and work
+-- ground, leaving canopy gaps around the actual finite resource objects.
+-- Exposed ridge footprint and working glade share one authored record.
+local ridges={
+ {x=-38.5,z=-5.5,rx=7,rz=7,scale=1.05,yaw=.20,foot=4.10,quantity=240,range=4.5},
+ {x=-42.5,z=24.5,rx=7,rz=7,scale=1.15,yaw=-.65,foot=4.50,quantity=320,range=4.8},
+ {x=16.5,z=18.5,rx=6.5,rz=6.5,scale=.90,yaw=1.15,foot=3.55,quantity=160,range=4.2},
+ {x=37.5,z=-20.5,rx=7,rz=7,scale=1.05,yaw=.65,foot=4.10,quantity=240,range=4.5}
+}
+local outcrops={
+ {x=-17,z=13,rx=4.5,rz=4.5,mesh="models/deposit_ore_outcrop.mesh",resource="iron",quantity=120,work_ns=2300000000},
+ {x=17,z=-13,rx=4.5,rz=4.5,mesh="models/deposit_ore_outcrop.mesh",resource="iron",quantity=90,work_ns=2300000000},
+ {x=-13,z=17,rx=4.5,rz=4.5,mesh="models/deposit_stone_outcrop.mesh",resource="stone",quantity=180,work_ns=2200000000},
+ {x=27,z=-15,rx=4.5,rz=4.5,mesh="models/deposit_stone_outcrop.mesh",resource="stone",quantity=150,work_ns=2200000000}
+}
 local function inside(x,z,p)
  return ((x-p.x)/p.rx)^2+((z-p.z)/p.rz)^2<1
 end
@@ -96,6 +111,8 @@ for gz=-52,52,tree_step do for gx=-68,68,tree_step do
  local wooded=false
  for _,p in ipairs(forest_patches) do if inside(x,z,p) then wooded=true;break end end
  for _,p in ipairs(clearings) do if inside(x,z,p) then wooded=false;break end end
+ if wooded then for _,p in ipairs(ridges) do if inside(x,z,p) then wooded=false;break end end end
+ if wooded then for _,p in ipairs(outcrops) do if inside(x,z,p) then wooded=false;break end end end
  if wooded and bank_clear(x,z,2.4) and path_clear(x,z,1.8) and random()<.88 then
   local scale=.83+random()*.42
   local spruce=random()<.64
@@ -124,19 +141,17 @@ for gz=-24,36,grass_step do for gx=-52,48,grass_step do
 end end
 -- Major rock formations: visually chunky terrain landmarks. Full conservative
 -- footprint is authored from native bounds (diameter 3.866 m), not passable art.
-object("models/rock_ridge.mesh",-38,-5,1.05,.20,4.10,"stone",240,2200000000,4.5,"pickaxe")
-object("models/rock_ridge.mesh",-42,24,1.15,-.65,4.50,"stone",320,2200000000,4.8,"pickaxe")
-object("models/rock_ridge.mesh",16,18,.90,1.15,3.55,"stone",160,2200000000,4.2,"pickaxe")
-object("models/rock_ridge.mesh",37,-20,1.05,.65,4.10,"stone",240,2200000000,4.5,"pickaxe")
+for _,o in ipairs(ridges) do
+ object("models/rock_ridge.mesh",o.x,o.z,o.scale,o.yaw,o.foot,"stone",o.quantity,2200000000,o.range,"pickaxe")
+end
 -- Standing trees near settlements replace the former disconnected timber
 -- pile. Each is a single rooted harvest entity with finite physical stock.
 object("models/forest_pine.mesh",-33,6,1.12,.28,1.344,"timber",56,1800000000,2.8,"axe")
 object("models/forest_spruce.mesh",33,-5,1.15,-.42,1.15,"timber",60,1800000000,2.8,"axe")
 -- Exposed mineral seams: the matching native outcrop is the resource entity.
-object("models/deposit_ore_outcrop.mesh",-17,13,1,0,1.5,"iron",120,2300000000,2.8,"pickaxe")
-object("models/deposit_ore_outcrop.mesh",17,-13,1,0,1.5,"iron",90,2300000000,2.8,"pickaxe")
-object("models/deposit_stone_outcrop.mesh",-13,17,1,0,1.5,"stone",180,2200000000,2.8,"pickaxe")
-object("models/deposit_stone_outcrop.mesh",27,-15,1,0,1.5,"stone",150,2200000000,2.8,"pickaxe")
+for _,o in ipairs(outcrops) do
+ object(o.mesh,o.x,o.z,1,0,1.5,o.resource,o.quantity,o.work_ns,2.8,"pickaxe")
+end
 -- Authored world elevations in metres at shared vertices. Broad ridges and
 -- basins; smooth transition around settlement platforms. No renderer-only hills.
 local hills={
@@ -156,7 +171,10 @@ local hills={
  {x=56,z=35,rx=15,rz=12,h=3.0},
  {x=-28,z=44,rx=14,rz=10,h=2.5}
 }
-local starts_height={{x=-23,z=8,h=-.65},{x=23,z=-8,h=.6}}
+-- Broad natural settlement shelves support several foundations and their
+-- service lanes. Fade into hills over the transition distance and into dry
+-- banks only; the original water/bridge cross-section remains authoritative.
+local starts_height={{x=-23,z=8,h=-.65,flat=16,fade=8,bank_fade=4},{x=23,z=-8,h=.6,flat=16,fade=8,bank_fade=4}}
 local heights={}
 -- Raster rows share the same river cross-section and hill Z contribution.
 -- Preserve authored hill order and equations, but skip a hill entirely when
@@ -204,10 +222,12 @@ for z=0,rows do
   h=h+(crossing.height-h)*t
  end
  for i,site in ipairs(starts_height) do
-  local r=math.sqrt((wx-site.x)^2+row_start_z[i])
-  local t=math.max(0,math.min(1,(r-7)/7))
-  t=t*t*(3-2*t)
-  h=site.h+(h-site.h)*t
+  local r2=(wx-site.x)^2+row_start_z[i]
+  if r2<(site.flat+site.fade)^2 then
+   local r=math.sqrt(r2)
+   local blend=(1-smooth((r-site.flat)/site.fade))*smooth((distance-half-bank)/site.bank_fade)
+   h=h+(site.h-h)*blend
+  end
  end
  heights[#heights+1]=h
 end end
@@ -224,8 +244,8 @@ return {
   {id="iron_ingot",name="Iron ingot",unit_mass=10}
  },
  actors={
-  {id="roadwarden",name="Roadwarden",mesh="models/roadwarden_rigged.skmesh",hp=120,speed=1.42,radius=.55,sight=18},
-  {id="salvager",name="Salvager",mesh="models/salvager_rigged.skmesh",hp=85,speed=1.55,radius=.45,sight=16}
+  {id="roadwarden",name="Roadwarden",mesh="models/roadwarden_rigged.skmesh",hp=120,speed=1.42,radius=.55,sight=18,attack={damage=12,reach=1.2,period_ns=1250000000,impact_ns=700000000}},
+  {id="salvager",name="Salvager",mesh="models/salvager_rigged.skmesh",hp=85,speed=1.55,radius=.45,sight=16,attack={damage=9,reach=1.05,period_ns=1250000000,impact_ns=700000000}}
  },
  buildings={
   {id="hearth",name="Cinder Hearth",mesh="models/hearth.mesh",hp=780,width=6,depth=6,foundation_max_height_delta=.05,sight=26},

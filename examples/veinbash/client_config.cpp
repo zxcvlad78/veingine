@@ -207,7 +207,9 @@ int parse(lua_State *l) {
 #define N(k, lo, hi) c.k = number(l, 1, #k, lo, hi)
     N(edge_pan_pixels,0,64);
     N(order_marker_seconds,.1f,10);
-    N(placement_snap_radius,0,20);
+    N(placement_snap_radius,0,20); N(placement_grid_radius,1,20); N(selection_ring_padding,0,2); N(selection_ring_width,1,8);
+    string(l,1,"snap_toggle_input",c.snap_toggle_input,sizeof(c.snap_toggle_input));
+    lua_getfield(l,1,"placement_snap_enabled");require(l,lua_isboolean(l,-1),"placement snap flag");c.placement_snap_enabled=lua_toboolean(l,-1);lua_pop(l,1);
     N(camera_pitch, .45f, 1.5f);
     N(camera_fov, .35f, 1.5f);
     N(min_height, 1, 100);
@@ -541,6 +543,7 @@ int parse_visuals(lua_State *l) {
         require(l,visual_find_material(c,r.mesh,&m),"missing rig mesh binding");
         r.idle_clip=integer(l,t,"idle_clip",1,INT_MAX)-1;r.move_clip=integer(l,t,"move_clip",1,INT_MAX)-1;
         r.construct_clip=integer(l,t,"construct_clip",1,INT_MAX)-1;r.handle_clip=integer(l,t,"handle_clip",1,INT_MAX)-1;
+        r.attack_clip=integer(l,t,"attack_clip",1,INT_MAX)-1;
         r.move_speed=number(l,t,"move_speed",.01f,100);r.transition_seconds=number(l,t,"transition_seconds",0,2);
         r.forward_yaw=number(l,t,"forward_yaw",-6.283186f,6.283186f);
         r.turn_speed=number(l,t,"turn_speed",.01f,100);

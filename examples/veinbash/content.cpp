@@ -238,15 +238,30 @@ ResourceDef resource(lua_State *l, Parse &p, int t) {
     return {string_field(l, p, t, "id", StringKind::key, true),
             string_field(l, p, t, "name", StringKind::label, true), number_field(l, t, "unit_mass", true)};
 }
+uint64_t object_integer(lua_State *l,int table,const char *name);
 ActorDef actor(lua_State *l, Parse &p, int t) {
-    const char *const allowed[]{"id", "name", "mesh", "hp", "speed", "radius", "sight"};
+    const char *const allowed[]{"id", "name", "mesh", "hp", "speed", "radius", "sight", "attack"};
     keys(l, t, allowed);
-    return {string_field(l, p, t, "id", StringKind::key, true),
+    ActorDef result{string_field(l, p, t, "id", StringKind::key, true),
             string_field(l, p, t, "name", StringKind::label, true),
             string_field(l, p, t, "mesh", StringKind::path, true),
             number_field(l, t, "hp", true),
             number_field(l, t, "speed", false, true),
             number_field(l, t, "radius", true), optional_nonnegative(l,t,"sight")};
+    field(l,t,"attack");
+    if(!lua_isnil(l,-1)){
+        const int a=lua_gettop(l);
+        const char *const fields[]{"damage","reach","period_ns","impact_ns"};
+        keys(l,a,fields);
+        result.attack_damage=number_field(l,a,"damage",true);
+        result.attack_reach=number_field(l,a,"reach",true);
+        result.attack_period_ns=object_integer(l,a,"period_ns");
+        field(l,a,"impact_ns");const bool custom_impact=!lua_isnil(l,-1);lua_pop(l,1);
+        result.attack_impact_ns=custom_impact?object_integer(l,a,"impact_ns"):result.attack_period_ns;
+        require(l,result.attack_impact_ns<=result.attack_period_ns,"attack impact after cycle");
+    }
+    lua_pop(l,1);
+    return result;
 }
 BuildingDef building(lua_State *l, Parse &p, int t) {
     const char *const allowed[]{"id", "name", "mesh", "hp", "width", "depth", "foundation_max_height_delta", "sight"};
