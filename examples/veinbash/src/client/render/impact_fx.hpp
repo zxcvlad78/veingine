@@ -7,10 +7,12 @@
 namespace veingine::examples::veinbash {
 struct MatchRuntime;
 struct ClientImpactFx;
+// Visibility callbacks must not mutate/pump the AssetServer inside tick or draw.
 using ImpactVisible=bool (*)(void *,float,float);
 struct ImpactFxStats {uint64_t events{},emitted{},dropped{};uint32_t live{},submitted{};};
 // AssetServer startup only, with graphics context current. Output owns any
-// partially initialized particle scratch; the server owns immutable assets.
+// partially initialized particle scratch and its asset leases; destroy output
+// before destroying the server, with the original graphics context current.
 bool client_impact_fx_load(ClientImpactFx **,assets::AssetServer *,assets::AssetTypeId srgb_type,
                            const char *config,graphics::RenderError *);
 bool client_impact_fx_attach(ClientImpactFx *,const World *,const Logistics *);
@@ -21,6 +23,6 @@ bool client_impact_fx_draw(ClientImpactFx *,const renderer3d::Matrix4 &,const re
                            const float lighting[3],graphics::RenderError *,
                            ImpactVisible=nullptr,void *context=nullptr);
 ImpactFxStats client_impact_fx_stats(const ClientImpactFx *);
-bool client_impact_fx_resource_defined(const ClientImpactFx *,uint32_t resource);
+bool client_impact_fx_resource_defined(ClientImpactFx *,uint32_t resource);
 void client_impact_fx_destroy(ClientImpactFx *);
 } // namespace veingine::examples::veinbash

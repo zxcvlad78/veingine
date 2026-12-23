@@ -1,5 +1,6 @@
 #include "simulation/match/match.hpp"
 #include "client/render/impact_fx.hpp"
+#include "client/render/impact_fx_binding.hpp"
 #include "client/assets/startup.hpp"
 #include "content/content.hpp"
 #include "content/lua_read.hpp"
@@ -15,6 +16,7 @@
 
 namespace veingine::examples::veinbash {
 namespace r3=renderer3d;
+namespace binding=impact_fx_detail;
 namespace {
 using lua_read::require;
 using lua_read::real;
@@ -100,65 +102,114 @@ float pick(Range r,uint32_t &seed){return r.lo+(r.hi-r.lo)*random(seed);}
 float smooth(float x){x=fmaxf(0,fminf(1,x));return x*x*(3-2*x);}
 struct Particle {
     scene::Vec3 origin,velocity;
-    const Style *style;
+    uint32_t effect,style;
     float age,life,size,angle,spin;
     uint32_t tile;
 };
 }
 struct ClientImpactFx {
     assets::AssetServer *server;
+    assets::AssetTypeId definition_type,atlas_type;
     assets::AssetHandle definition_handle,atlas_handle;
-    const Definition *definition;
-    const graphics::Texture *atlas;
     const World *world;const Logistics *logistics;
-    const Effect **mapping;
+    char atlas_path[sizeof(Definition::atlas)];
+    uint32_t capacity,columns,rows,resources;
+    int atlas_width,atlas_height;
+    binding::Revisions revision;
+    uint32_t *mapping;
     Particle *particles;
     r3::ParticleSprite *sprites;
     r3::ParticlePass *pass;
     uint64_t last_tick;
     uint32_t count;
+    bool reload_suspended;
     ImpactFxStats stats;
 };
+namespace {
+const void *definition_tag(){static const uint8_t tag{};return &tag;}
+struct Snapshot {
+    const Definition *definition;
+    const graphics::Texture *atlas;
+};
+void clear_particles(ClientImpactFx &fx){fx.count=0;fx.stats.live=0;fx.stats.submitted=0;}
+// Tick/draw take one owner-thread read-only epoch; no pointer from the
+// AssetServer leaves this invocation or is stored as particle state.
+bool snapshot(ClientImpactFx &fx,Snapshot *out){
+    assets::AssetInfo definition_info{},atlas_info{};
+    if(assets::asset_info(fx.server,fx.definition_handle,&definition_info)!=assets::ASSET_OK||
+       assets::asset_info(fx.server,fx.atlas_handle,&atlas_info)!=assets::ASSET_OK){
+        clear_particles(fx);return false;
+    }
+    const auto *def=static_cast<const Definition *>(assets::asset_get(fx.server,fx.definition_handle,fx.definition_type));
+    const auto *atlas=static_cast<const graphics::Texture *>(assets::asset_get(fx.server,fx.atlas_handle,fx.atlas_type));
+    if(!def||!atlas||!atlas->id){clear_particles(fx);return false;}
+    const binding::Revisions next{definition_info.revision,atlas_info.revision};
+    // AssetServer's revisions belong to these exact two retained handles.
+    // Once installed, the unchanged path avoids path/layout checks and map work.
+    if(!next.definition||!next.atlas||next.definition!=fx.revision.definition||next.atlas!=fx.revision.atlas){
+        clear_particles(fx);
+        const binding::Layout installed{fx.atlas_path,fx.capacity,fx.columns,fx.rows,fx.atlas_width,fx.atlas_height};
+        const binding::Layout incoming{def->atlas,def->capacity,def->columns,def->rows,atlas->width,atlas->height};
+        if(binding::classify(installed,fx.revision,incoming,next)==binding::Refresh::incompatible||
+           !fx.world||fx.resources!=fx.world->content->resource_count||
+           !binding::map_resources(*fx.world->content,def->effects,def->count,fx.mapping+fx.resources))return false;
+        memcpy(fx.mapping,fx.mapping+fx.resources,size_t(fx.resources)*sizeof(*fx.mapping));
+        fx.revision=next;
+    }
+    *out={def,atlas};return true;
+}
+// An optional presentation pass cannot stop the match for unavailable data.
+// Retry publication each frame and do not replay events missed while suspended.
+bool render_snapshot(ClientImpactFx &fx,Snapshot *out){
+    if(snapshot(fx,out)){fx.reload_suspended=false;return true;}
+    if(!fx.reload_suspended)fprintf(stderr,"Impact FX suspended: incompatible or unavailable asset publication\n");
+    fx.reload_suspended=true;return false;
+}
+}
 bool client_impact_fx_load(ClientImpactFx **out,assets::AssetServer *server,assets::AssetTypeId srgb_type,
                            const char *config,graphics::RenderError *error){
     if(!out||*out||!server||!config)return false;
     auto *fx=static_cast<ClientImpactFx *>(calloc(1,sizeof(ClientImpactFx)));if(!fx)return false;
-    *out=fx;fx->server=server;assets::AssetTypeId type{};
-    if(assets::asset_register(server,{decode,nullptr,nullptr,nullptr},&type)!=assets::ASSET_OK||
-       !request_ready(server,type,config,&fx->definition_handle))return false;
-    const auto *definition=static_cast<const Definition *>(assets::asset_get(server,fx->definition_handle,type));
-    if(!definition||!assets::asset_type_matches(server,srgb_type,graphics::texture_asset_type_tag()))return false;
-    char path[sizeof(Definition::atlas)]{};memcpy(path,definition->atlas,sizeof(path));
+    *out=fx;fx->server=server;fx->atlas_type=srgb_type;
+    if(!assets::asset_type_matches(server,srgb_type,graphics::texture_asset_type_tag())||
+       assets::asset_register(server,{decode,nullptr,nullptr,nullptr,definition_tag()},&fx->definition_type)!=assets::ASSET_OK||
+       !request_ready(server,fx->definition_type,config,&fx->definition_handle))return false;
+    const auto *definition=static_cast<const Definition *>(assets::asset_get(server,fx->definition_handle,fx->definition_type));
+    if(!definition)return false;
+    memcpy(fx->atlas_path,definition->atlas,sizeof(fx->atlas_path));
     definition=nullptr;
-    if(!request_ready(server,srgb_type,path,&fx->atlas_handle))return false;
-    // Reacquire both immutable leases after the final startup pump.
-    fx->definition=static_cast<const Definition *>(assets::asset_get(server,fx->definition_handle,type));
-    fx->atlas=static_cast<const graphics::Texture *>(assets::asset_get(server,fx->atlas_handle,srgb_type));
-    if(!fx->definition||!fx->atlas)return false;
-    const auto &d=*fx->definition;
-    if(!fx->atlas||fx->atlas->width<int(d.columns)||fx->atlas->height<int(d.rows)||
-       uint32_t(fx->atlas->width)%d.columns||uint32_t(fx->atlas->height)%d.rows)return false;
-    fx->particles=static_cast<Particle *>(malloc(size_t(d.capacity)*sizeof(Particle)));
-    fx->sprites=static_cast<r3::ParticleSprite *>(malloc(size_t(d.capacity)*sizeof(r3::ParticleSprite)));
-    fx->pass=r3::particle_pass_create(d.capacity,error);
+    if(!request_ready(server,fx->atlas_type,fx->atlas_path,&fx->atlas_handle))return false;
+    definition=static_cast<const Definition *>(assets::asset_get(server,fx->definition_handle,fx->definition_type));
+    const auto *atlas=static_cast<const graphics::Texture *>(assets::asset_get(server,fx->atlas_handle,fx->atlas_type));
+    if(!definition||!atlas||!atlas->id||strcmp(fx->atlas_path,definition->atlas)||
+       !binding::layout_valid({definition->atlas,definition->capacity,definition->columns,definition->rows,
+                              atlas->width,atlas->height}))return false;
+    fx->capacity=definition->capacity;fx->columns=definition->columns;fx->rows=definition->rows;
+    fx->atlas_width=atlas->width;fx->atlas_height=atlas->height;
+    fx->particles=static_cast<Particle *>(malloc(size_t(fx->capacity)*sizeof(Particle)));
+    fx->sprites=static_cast<r3::ParticleSprite *>(malloc(size_t(fx->capacity)*sizeof(r3::ParticleSprite)));
+    fx->pass=r3::particle_pass_create(fx->capacity,error);
     return fx->particles&&fx->sprites&&fx->pass;
 }
 bool client_impact_fx_attach(ClientImpactFx *fx,const World *world,const Logistics *logistics){
-    if(!fx||!fx->definition||!world||!world->ecs||!world->content||!logistics||fx->world)return false;
+    if(!fx||!fx->pass||!world||!world->ecs||!world->content||!logistics||fx->world)return false;
     const uint32_t n=world->content->resource_count;
-    if(!n||size_t(n)>SIZE_MAX/sizeof(Effect *))return false;
-    fx->mapping=static_cast<const Effect **>(calloc(n,sizeof(Effect *)));if(!fx->mapping)return false;
-    for(uint32_t i=0;i<fx->definition->count;++i){
-        const auto &e=fx->definition->effects[i];uint32_t resource{};
-        if(!content_find_resource(*world->content,e.resource,&resource)||resource>=n||fx->mapping[resource]){
-            fprintf(stderr,"Unknown or repeated impact FX resource: %s\n",e.resource);return false;}
-        fx->mapping[resource]=&e;
-    }
-    fx->world=world;fx->logistics=logistics;return true;
+    if(!n||size_t(n)>size_t(PTRDIFF_MAX)/(2*sizeof(uint32_t)))return false;
+    fx->mapping=static_cast<uint32_t *>(malloc(2*size_t(n)*sizeof(uint32_t)));
+    if(!fx->mapping)return false;
+    fx->world=world;fx->logistics=logistics;fx->resources=n;
+    Snapshot resident{};
+    if(snapshot(*fx,&resident))return true;
+    fprintf(stderr,"Impact FX: invalid asset layout or resource mapping\n");
+    free(fx->mapping);fx->mapping=nullptr;fx->world=nullptr;fx->logistics=nullptr;fx->resources=0;
+    return false;
 }
 bool client_impact_fx_tick(ClientImpactFx *fx,uint64_t dt,ImpactVisible visible,void *context,const MatchRuntime *match){
-    if(!fx||!fx->world||!fx->logistics||!dt)return false;
+    if(!fx||!fx->world||!fx->logistics||!dt||(match && &match->world!=fx->world))return false;
     const uint64_t tick=logistics_tick_id(fx->logistics);
+    Snapshot resident{};
+    if(!render_snapshot(*fx,&resident)){fx->last_tick=tick;return true;}
+    const auto &definition=*resident.definition;
     if(!tick||tick==fx->last_tick)return true;
     fx->last_tick=tick;
     uint32_t alive=0;const float delta=float(double(dt)*1e-9);
@@ -172,28 +223,31 @@ bool client_impact_fx_tick(ClientImpactFx *fx,uint64_t dt,ImpactVisible visible,
         LogisticsTask task{};
         if(!match_observed_logistics(match,fx->logistics,entity,&task)||task.commit.kind!=LOGISTICS_COMMIT_EXTRACT||
            task.commit.tick!=tick||!task.commit.amount||task.resource>=w.content->resource_count)return true;
-        const auto *effect=fx->mapping[task.resource];if(!effect)return true;
+        const auto index=fx->mapping[task.resource];
+        if(index==UINT32_MAX)return true;
+        if(index>=definition.count)return false;
+        const auto &effect=definition.effects[index];
         const auto *source=static_cast<const scene::Transform *>(ecs::ecs_get_const(w.ecs,task.deposit,w.scene.local));
         if(!source)return true; // no authoritative position: do not invent a burst
         const auto base=source->translation;
         float dx=pos.x-base.x,dz=pos.z-base.z;const float distance=hypotf(dx,dz);
         if(!isfinite(distance))return false;
         if(distance>0){dx/=distance;dz/=distance;}else{dx=0;dz=1;}
-        const float radius=fminf(distance,effect->radius);
-        const scene::Vec3 origin{base.x+radius*dx,base.y+effect->height,base.z+radius*dz};
+        const float radius=fminf(distance,effect.radius);
+        const scene::Vec3 origin{base.x+radius*dx,base.y+effect.height,base.z+radius*dz};
         if(visible&&(!visible(context,base.x,base.z)||!visible(context,origin.x,origin.z)))return true;
         ++fx->stats.events;
         uint32_t seed=hash(uint32_t(tick)^uint32_t(tick>>32)^hash(entity.index)^hash(entity.generation));
         const float heading=atan2f(dz,dx);
-        for(uint32_t j=0;j<effect->count;++j){
-            const auto &s=effect->styles[j];
+        for(uint32_t j=0;j<effect.count;++j){
+            const auto &s=effect.styles[j];
             for(uint32_t k=0;k<s.count;++k){
-                if(fx->count==fx->definition->capacity){++fx->stats.dropped;continue;}
+                if(fx->count==fx->capacity){++fx->stats.dropped;continue;}
                 // Impact debris spreads primarily out from the contact
                 // face; different authored styles supply dust and chips.
                 const float a=heading+(random(seed)-.5f)*tau*.78f;
                 const float speed=pick(s.speed,seed);
-                Particle p{};p.style=&s;p.origin=origin;
+                Particle p{};p.effect=index;p.style=j;p.origin=origin;
                 p.velocity={cosf(a)*speed,pick(s.rise,seed),sinf(a)*speed};
                 p.life=pick(s.life,seed);p.size=pick(s.size,seed);p.angle=tau*random(seed);
                 p.spin=(2*random(seed)-1)*s.spin;
@@ -204,7 +258,6 @@ bool client_impact_fx_tick(ClientImpactFx *fx,uint64_t dt,ImpactVisible visible,
         return true;
     };
     if(match){
-        if(&match->world!=fx->world)return false;
         for(uint32_t i=0;i<match->frame_count;++i){
             const auto entity=match->frames[i].actor;
             const auto *pos=static_cast<const scene::Transform *>(ecs::ecs_get_const(w.ecs,entity,w.scene.local));
@@ -227,10 +280,14 @@ bool client_impact_fx_draw(ClientImpactFx *fx,const r3::Matrix4 &vp,const r3::Vi
                            const float lighting[3],graphics::RenderError *error,ImpactVisible visible,void *context){
     if(!fx||!fx->world||!lighting)return false;
     for(unsigned i=0;i<3;++i)if(!isfinite(lighting[i])||lighting[i]<0)return false;
-    uint32_t count=0;const auto &d=*fx->definition;
-    const float inset_x=.5f/fx->atlas->width,inset_y=.5f/fx->atlas->height;
+    Snapshot resident{};
+    if(!render_snapshot(*fx,&resident))return true;
+    uint32_t count=0;const auto &d=*resident.definition;
+    const float inset_x=.5f/resident.atlas->width,inset_y=.5f/resident.atlas->height;
     for(uint32_t i=0;i<fx->count;++i){
-        const auto &p=fx->particles[i];const auto &s=*p.style;const float t=p.age/p.life;
+        const auto &p=fx->particles[i];
+        if(p.effect>=d.count||p.style>=d.effects[p.effect].count)return false;
+        const auto &s=d.effects[p.effect].styles[p.style];const float t=p.age/p.life;
         const float travel=s.drag>0?-expm1f(-s.drag*p.age)/s.drag:p.age;
         const r3::Vec3 center{p.origin.x+p.velocity.x*travel,p.origin.y+p.velocity.y*travel-.5f*s.gravity*p.age*p.age,
                               p.origin.z+p.velocity.z*travel};
@@ -247,15 +304,19 @@ bool client_impact_fx_draw(ClientImpactFx *fx,const r3::Matrix4 &vp,const r3::Vi
         v.color[3]=s.opacity*fade;
         if(v.color[3]>0)++count;
     }
-    const bool ok=r3::particle_pass_draw(fx->pass,*fx->atlas,view,vp,fx->sprites,count,error);
+    const bool ok=r3::particle_pass_draw(fx->pass,*resident.atlas,view,vp,fx->sprites,count,error);
     fx->stats.submitted=r3::particle_pass_submitted(fx->pass);return ok;
 }
 ImpactFxStats client_impact_fx_stats(const ClientImpactFx *fx){return fx?fx->stats:ImpactFxStats{};}
-bool client_impact_fx_resource_defined(const ClientImpactFx *fx,uint32_t resource){
-    return fx&&fx->world&&fx->mapping&&resource<fx->world->content->resource_count&&fx->mapping[resource];
+bool client_impact_fx_resource_defined(ClientImpactFx *fx,uint32_t resource){
+    Snapshot resident{};
+    return fx&&fx->world&&resource<fx->resources&&snapshot(*fx,&resident)&&fx->mapping[resource]!=UINT32_MAX;
 }
 void client_impact_fx_destroy(ClientImpactFx *fx){
     if(!fx)return;
-    r3::particle_pass_destroy(fx->pass);free(fx->mapping);free(fx->particles);free(fx->sprites);free(fx);
+    r3::particle_pass_destroy(fx->pass);
+    if(fx->atlas_handle.generation)assets::asset_release(fx->server,fx->atlas_handle);
+    if(fx->definition_handle.generation)assets::asset_release(fx->server,fx->definition_handle);
+    free(fx->mapping);free(fx->particles);free(fx->sprites);free(fx);
 }
 } // namespace veingine::examples::veinbash
