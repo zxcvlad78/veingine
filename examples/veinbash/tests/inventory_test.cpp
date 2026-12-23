@@ -37,6 +37,56 @@ Content content() {
     c.resource_count = sizeof(resources) / sizeof(*resources);
     return c;
 }
+void arbitrary_equipment(){
+    auto c=content();auto *w=ecs::ecs_create({16,8,8});
+    auto *l=inventory_create(w,&c,{16,8,budget,3});check(w&&l,"equipment ledger");
+    const auto owner=spawn(w),actor=spawn(w),recruit=spawn(w),storage=spawn(w),foreign=spawn(w),stranger=spawn(w);
+    const uint32_t allowed[]{4};
+    const InventoryEquipmentSlot slots[]{{"left",allowed,1,4},{"right",allowed,1,4}};
+    check(inventory_attach(l,actor,owner,{8,20},slots,2)==INVENTORY_OK&&
+          inventory_attach(l,recruit,owner,{8,20},slots,2)==INVENTORY_OK&&
+          inventory_attach(l,storage,owner,{99,100})==INVENTORY_OK&&
+          inventory_attach(l,foreign,stranger,{8,20},slots,2)==INVENTORY_OK,"arbitrary slot layouts");
+    check(inventory_seed_slots(l,owner,actor)==INVENTORY_OK&&qty(l,actor,4)==2&&
+          inventory_seed(l,owner,storage,{0,2})==INVENTORY_OK&&inventory_seed(l,owner,storage,{4,2})==INVENTORY_OK,
+          "real starter units in multiple slots and available warehouse stock");
+    uint32_t item{},slot{},count{};uint64_t reserved{};const InventoryEquipmentSlot *layout{};InventoryTotals totals{};
+    check(inventory_equipment_layout(l,actor,&layout,&count)&&layout==slots&&count==2&&
+          inventory_slot_resource(l,actor,0,&item)&&item==4&&inventory_slot_resource(l,actor,1,&item)&&item==4&&
+          inventory_equipped_quantity(l,actor,4,&reserved)&&reserved==2&&
+          inventory_totals(l,actor,&totals)&&totals.equipped_slots==2,"two actual units reserved");
+    const ResourceAmount consume[]{{4,1}};
+    check(inventory_transfer(l,owner,actor,storage,{4,1})==INVENTORY_TOOL&&
+          inventory_convert(l,owner,actor,consume,1,nullptr,0)==INVENTORY_TOOL&&qty(l,actor,4)==2,
+          "reserved units cannot leave by transfer or recipe");
+    inventory_finish_bootstrap(l);
+    check(inventory_seed_slots(l,owner,recruit)==INVENTORY_SEALED&&qty(l,recruit,4)==0&&
+          inventory_slot_resource(l,recruit,0,&item)&&item==inventory_no_item&&
+          inventory_choose_slot(l,recruit,4,&slot)&&slot==0,
+          "recruit has compatible empty slots, never free items");
+    check(inventory_transfer_and_equip_slot(l,owner,storage,recruit,0,0)==INVENTORY_TOOL&&
+          qty(l,storage,0)==2&&qty(l,recruit,0)==0&&
+          inventory_transfer_and_equip_slot(l,owner,storage,recruit,0,4)==INVENTORY_OK&&qty(l,storage,4)==1&&
+          qty(l,recruit,4)==1&&inventory_slot_resource(l,recruit,0,&item)&&item==4,
+          "atomic storage equip: incompatible rejected, compatible real unit transferred");
+    check(inventory_equip_slot(l,owner,recruit,1,4)==INVENTORY_INSUFFICIENT&&
+          inventory_transfer_and_equip_slot(l,owner,storage,recruit,1,4)==INVENTORY_LIMIT&&
+          qty(l,storage,4)==1&&qty(l,recruit,4)==1,"occupied pool/insufficient quantity cannot duplicate gear");
+    check(inventory_unequip_slot(l,owner,actor,0)==INVENTORY_OK&&qty(l,actor,4)==2&&
+          inventory_transfer(l,owner,actor,storage,{4,1})==INVENTORY_OK&&qty(l,actor,4)==1&&
+          inventory_transfer_and_equip_slot(l,owner,storage,recruit,1,4)==INVENTORY_OK&&qty(l,recruit,4)==2&&
+          inventory_choose_slot(l,recruit,4,&slot)&&slot==0&&inventory_integrity(l),
+          "unequip keeps item; actual transfer frees shared slot; another unit equips it");
+    check(inventory_equip_slot(l,owner,foreign,0,4)==INVENTORY_OWNER,"foreign actor denied");
+    inventory_destroy(l);ecs::ecs_destroy(w);
+    w=ecs::ecs_create({8,8,8});l=inventory_create(w,&c,{8,4,budget,1});
+    const auto player=spawn(w),limited=spawn(w);
+    check(inventory_attach(l,limited,player,{8,20},slots,2)==INVENTORY_OK&&
+          inventory_seed_slots(l,player,limited)==INVENTORY_LIMIT&&qty(l,limited,4)==0&&
+          inventory_slot_resource(l,limited,0,&item)&&item==inventory_no_item&&inventory_integrity(l),
+          "starter wardrobe preflight is atomic if equipment pool exhausted");
+    inventory_destroy(l);ecs::ecs_destroy(w);
+}
 void economy() {
     auto c = content();
     auto *w = ecs::ecs_create({32, 8, 8});
@@ -196,6 +246,7 @@ int main() {
     check(w && !inventory_create(w, &c, {10, 10, 1}) && !inventory_create(w, &c, {0, 10, budget}),
           "explicit bounded config validation");
     ecs::ecs_destroy(w);
+    arbitrary_equipment();
     economy();
     bounded();
     exact_room();

@@ -24,15 +24,16 @@ bool smoke_combat(Client &c,uint64_t step_ns){
     uint32_t current{};if(!map_world_to_cell(c.world.map,start->translation.x,start->translation.z,&current))return false;
     auto *flow=flow_create(map_cell_count(c.world.map),size_t(c.config->flow_budget_mib)*1024*1024);
     if(!flow)return false;
-    if(!flow_build(flow,c.world.map,current,def.radius)){flow_destroy(flow);return false;}
+    const float radius=actor_collision_radius(*c.content,*a);
+    if(!flow_build(flow,c.world.map,current,radius)){flow_destroy(flow);return false;}
     uint32_t chosen=UINT32_MAX;uint64_t cost=UINT64_MAX;float gx{},gz{};
     const float vision=def.sight*.65f;
-    const float min_gap=def.attack_reach+def.radius+map_cell_size(c.world.map);
+    const float min_gap=def.attack_reach+radius+map_cell_size(c.world.map);
     for(uint32_t cell=0;cell<map_cell_count(c.world.map);++cell){
         float x{},z{};uint32_t next{};uint64_t distance{};
         if(!map_cell_center(c.world.map,cell,&x,&z))continue;
         const float gap=hypotf(x-where.x,z-where.z);
-        if(gap>vision||gap<min_gap||!map_footprint_clear(c.world.map,x,z,def.radius*2,def.radius*2))continue;
+        if(gap>vision||gap<min_gap||!map_footprint_clear(c.world.map,x,z,radius*2,radius*2))continue;
         const auto f=flow_next(flow,c.world.map,cell,&next,&distance);
         if((f==FlowStatus::step||f==FlowStatus::reached)&&distance<cost){chosen=cell;cost=distance;gx=x;gz=z;}
     }

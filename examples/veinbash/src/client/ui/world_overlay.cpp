@@ -147,7 +147,7 @@ void world_overlay(Client &c){
                 friendly);
         }
         // Warcraft-style continuous green ring at foot level.
-        const float radius=c.content->actors[a->definition].radius+c.config->selection_ring_padding;
+        const float radius=actor_collision_radius(*c.content,*a)+c.config->selection_ring_padding;
         selection_ring(c,t->translation.x,t->translation.z,radius,color(p.ui_valid),ring_samples);
     }
     if(c.selected_deposit<c.economy.deposit_count){
@@ -197,7 +197,7 @@ void world_overlay(Client &c){
             outline(start->x,start->z,tint);
             r3::ScreenPoint3D pt{};
             if(project_ground(c,start->x,start->z,&pt)){
-                char label[144];snprintf(label,sizeof(label),"SUGGESTED HQ [%s]",c.config->input[7]);
+                char label[144];snprintf(label,sizeof(label),"SUGGESTED HQ [%s]",c.config->input[FOUND_CONTROL]);
                 const ui::UiRect suggested{pt.x-8,pt.y-30,ui::ui_measure_text(c.font.font,label,strlen(label)).x*.71f+16,25};
                 const ui::UiRect cursor_label{clamp(c.mx+12,0,float(c.w)-280),
                     clamp(c.my-30,float(c.config->header_height),float(c.h-c.config->hud_height)-27),272,25};

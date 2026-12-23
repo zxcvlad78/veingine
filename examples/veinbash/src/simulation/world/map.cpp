@@ -15,9 +15,7 @@ uint64_t identity() {
             return current + 1;
     return 0;
 }
-struct CellRect {
-    uint32_t x0, z0, x1, z1; // exclusive upper bounds
-};
+using CellRect=TerrainCellRect;
 bool rectangle(uint32_t columns, uint32_t rows, float size, float x, float z, float width, float depth,
                CellRect *out) {
     if (!isfinite(x) || !isfinite(z) || !isfinite(width) || !isfinite(depth) || width <= 0 || depth <= 0)
@@ -68,6 +66,10 @@ bool terrain_dimensions(uint32_t columns, uint32_t rows, float cell_size, uint32
     if (depth)
         *depth = float(d);
     return true;
+}
+bool terrain_footprint_cells(const TerrainDefinition &def,float x,float z,float width,float depth,TerrainCellRect *out){
+    return out&&terrain_dimensions(def.columns,def.rows,def.cell_size,nullptr,nullptr,nullptr)&&
+        rectangle(def.columns,def.rows,def.cell_size,x,z,width,depth,out);
 }
 bool terrain_vertex_count(const TerrainDefinition &def, uint32_t *count) {
     if (!count || !terrain_dimensions(def.columns, def.rows, def.cell_size, nullptr, nullptr, nullptr))

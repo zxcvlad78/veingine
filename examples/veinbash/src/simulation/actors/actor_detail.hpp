@@ -48,7 +48,7 @@ struct Actors {
     bool access_batch,access_ready;
     uint32_t count;
     float max_radius, max_step;
-    uint64_t last_map_revision;
+    uint64_t last_map_revision,appearance_serial;
     bool has_route;
     ActorRuntimeStats stats;
 };

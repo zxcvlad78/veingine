@@ -25,6 +25,9 @@ struct TerrainDefinition {
     const BridgeDef *bridges{};
     uint32_t bridge_count{};
 };
+// Exact positive-area footprint raster shared by world navigation and presentation.
+struct TerrainCellRect {uint32_t x0,z0,x1,z1;}; // upper bounds exclusive
+bool terrain_footprint_cells(const TerrainDefinition &,float x,float z,float width,float depth,TerrainCellRect *);
 bool terrain_dimensions(uint32_t columns, uint32_t rows, float cell_size, uint32_t *count, float *width,
                         float *depth);
 // All triangles use the (0,0) to (1,1) diagonal, first triangle z>=x.

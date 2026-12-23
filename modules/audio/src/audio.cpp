@@ -21,7 +21,8 @@ struct AudioClip {
 struct AudioVoice {
     uint32_t clip, generation, bus;
     double position, step;
-    float volume, pan, left, right;
+    float volume, pan, left, right, current_left, current_right;
+    uint32_t ramp_remaining;
     AudioSpatial source;
     bool active, loop, spatial;
 };
@@ -61,6 +62,8 @@ static void unlock(AudioMixer *m) {
     if (m->stream)
         SDL_UnlockAudioStream(m->stream);
 }
+bool audio_begin_update(AudioMixer *m){return m&&lock(m);}
+void audio_end_update(AudioMixer *m){if(m)unlock(m);}
 static uint32_t next_generation(uint32_t generation) {
     ++generation;
     return generation; // Wrapped slots are permanently retired to prevent ABA.
@@ -269,8 +272,10 @@ static void update_gain(AudioMixer *m, AudioVoice *v) {
             pan = fminf(1.0f, fmaxf(-1.0f, pan + projection));
         }
     }
-    v->left = volume * (pan > 0.0f ? 1.0f - pan : 1.0f);
-    v->right = volume * (pan < 0.0f ? 1.0f + pan : 1.0f);
+    const float left=volume*(pan>0.f?1.f-pan:1.f),right=volume*(pan<0.f?1.f+pan:1.f);
+    if(left==v->left&&right==v->right)return;
+    v->left=left;v->right=right;v->ramp_remaining=m->config.gain_ramp_frames;
+    if(!v->ramp_remaining){v->current_left=left;v->current_right=right;}
 }
 static AudioVoiceId play_voice(AudioMixer *m, AudioClipId id, const AudioPlay &play, uint32_t bus,
                                const AudioSpatial *source) {
@@ -301,6 +306,8 @@ static AudioVoiceId play_voice(AudioMixer *m, AudioClipId id, const AudioPlay &p
             v->spatial = true;
         }
         update_gain(m, v);
+        // Play starts at its authored PCM onset; dezipper target changes only.
+        v->current_left=v->left;v->current_right=v->right;v->ramp_remaining=0;
         AudioVoiceId result{i, v->generation, m->id};
         unlock(m);
         return result;
@@ -469,7 +476,7 @@ static void mix(AudioMixer *m, float *stereo, size_t frames) {
     for(uint32_t i=0;i<m->config.max_voices;++i){
         const auto &v=m->voices[i];if(!v.active)continue;
         auto &b=m->buses[v.bus];const double peak=double(m->clips[v.clip].peak)*b.gain;
-        b.left_peak+=peak*v.left;b.right_peak+=peak*v.right;++b.voices;
+        b.left_peak+=peak*fmaxf(v.left,v.current_left);b.right_peak+=peak*fmaxf(v.right,v.current_right);++b.voices;
     }
     for(uint32_t i=0;i<m->config.max_buses;++i){
         auto &b=m->buses[i];
@@ -490,8 +497,10 @@ static void mix(AudioMixer *m, float *stereo, size_t frames) {
         double position = v->position;
         const auto &bus=m->buses[v->bus];
         const float gain = bus.gain * bus.scale * m->master_gain;
-        const float left_gain = v->left * gain;
-        const float right_gain = v->right * gain;
+        uint32_t remaining=v->ramp_remaining;
+        float left_gain=v->current_left,right_gain=v->current_right;
+        const float left_step=remaining?(v->left-left_gain)/remaining:0;
+        const float right_step=remaining?(v->right-right_gain)/remaining:0;
         const uint32_t right_channel = c->channels - 1;
         const bool point_stereo = v->spatial && c->channels == 2;
         for (size_t j = 0; j < frames; ++j) {
@@ -504,8 +513,9 @@ static void mix(AudioMixer *m, float *stereo, size_t frames) {
             float right = x[right_channel] + (y[right_channel] - x[right_channel]) * fraction;
             if (point_stereo)
                 left = right = (left + right) * 0.5f;
-            stereo[2 * j] += left * left_gain;
-            stereo[2 * j + 1] += right * right_gain;
+            stereo[2*j]+=left*(left_gain*gain);stereo[2*j+1]+=right*(right_gain*gain);
+            if(remaining&&!--remaining){left_gain=v->left;right_gain=v->right;}
+            else if(remaining){left_gain+=left_step;right_gain+=right_step;}
             position += v->step;
             if (position >= c->frames) {
                 if (!v->loop) {
@@ -516,6 +526,7 @@ static void mix(AudioMixer *m, float *stereo, size_t frames) {
             }
         }
         v->position = position;
+        v->ramp_remaining=remaining;v->current_left=left_gain;v->current_right=right_gain;
     }
     m->mix_stats.mixed_frames+=frames;
     for (size_t i = 0; i < frames * 2; ++i) {
@@ -600,6 +611,11 @@ bool audio_open_device(AudioMixer *m, uint32_t id) {
         SDL_OpenAudioDeviceStream(id ? id : SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, device_callback, m);
     if (!m->stream)
         return false;
+    SDL_AudioSpec actual{};int period{};
+    if(SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(m->stream),&actual,&period)&&actual.freq>0&&period>0){
+        m->stats.device_sample_rate=uint32_t(actual.freq);
+        m->stats.device_buffer_frames=uint32_t(period);
+    }
     if (!SDL_ResumeAudioStreamDevice(m->stream)) {
         audio_close_device(m);
         return false;

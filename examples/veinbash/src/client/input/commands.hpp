@@ -23,6 +23,7 @@ bool issue_world_order(Client &,float gx,float gz,ecs::EcsEntity to_storage={},u
 bool issue_move(Client &,float x,float y,OrderMode mode=OrderMode::context,bool append=false);
 CommandCapabilities command_capabilities(Client &);
 bool action_enabled(Client &,HudAction);
+bool equipment_resource(const Client &,uint32_t resource);
 HudLayout command_layout(Client &,const CommandCapabilities &);
 HudLayout command_layout(Client &);
 const char *action_name(HudAction);

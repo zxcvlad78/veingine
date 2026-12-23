@@ -36,14 +36,14 @@ struct ActorAudio {
 };
 struct Emitter { ecs::EcsEntity entity; uint32_t revision; bool reserved; };
 struct Anchor { double x,y,z;uint32_t count; };
-struct ZoneSlot {uint32_t anchor;float fade;bool selected,reassigned;};
+struct ZoneSlot {uint32_t anchor;float fade;bool selected;};
 struct Zone {
     ZoneDef definition;
     Anchor *anchors;
     ZoneSlot *slots;
     uint32_t *desired;
     uint32_t columns,rows,first_emitter,day_clip,night_clip,layers;
-    float group_m;
+    float group_m,climate[2];
 };
 uint32_t variation(uint32_t entity,uint32_t serial){
     uint32_t x=entity^(serial*0x9e3779b9u);x^=x>>16;x*=0x7feb352du;x^=x>>15;x*=0x846ca68bu;return x^(x>>16);
@@ -211,10 +211,17 @@ bool create_zone(ClientAudio *a,Zone &z){
 bool update_zone(ClientAudio *a,Zone &z,const scene::Vec3 &listener,float night,float rain,float wind,double seconds){
     const auto &def=z.definition;const uint32_t count=def.max_sources;
     const float factor=float(1-exp(-seconds/def.smooth_seconds));
+    const float intensity=def.driver==ZONE_RAIN?rain:def.driver==ZONE_WIND?wind:1;
+    const float weather=(1-rain*def.rain_mask)*(1+wind*def.wind_boost)*intensity;
+    const float climate[]{def.day_gain*(1-night)*weather,def.night_gain*night*weather};
+    // A listener move cannot restart the weather envelope. It is shared by
+    // all local slots and independent of cluster membership.
+    for(uint32_t j=0;j<2;++j)z.climate[j]+=(climate[j]-z.climate[j])*factor;
     const uint32_t anchors=z.columns*z.rows;
     // Closest actual occupied clusters, with stable index tie break. Slots
-    // retain their role while selected; departing voices fade completely
-    // before being reassigned, never restart their recording.
+    // retain their role while selected. Replacement never waits for a
+    // weather envelope; the short PCM coefficient ramp removes clicks
+    // while continuing the recorded loop at its existing playback phase.
     for(uint32_t i=0;i<count;++i){
         uint32_t chosen=UINT32_MAX;double best=INFINITY;
         for(uint32_t k=0;k<anchors;++k){
@@ -222,38 +229,42 @@ bool update_zone(ClientAudio *a,Zone &z,const scene::Vec3 &listener,float night,
             bool used=false;for(uint32_t j=0;j<i;++j)used|=z.desired[j]==k;
             if(used)continue;
             const double dx=anchor.x/anchor.count-listener.x,dz=anchor.z/anchor.count-listener.z;
-            const double d=dx*dx+dz*dz;
+            const double dy=anchor.y/anchor.count+def.height_m-listener.y;
+            const double d=dx*dx+dy*dy+dz*dz;
             if(d<best){best=d;chosen=k;}
         }
         z.desired[i]=chosen;
     }
     for(uint32_t i=0;i<count;++i){
-        auto &slot=z.slots[i];slot.selected=false;slot.reassigned=false;
+        auto &slot=z.slots[i];slot.selected=false;
         if(slot.anchor==UINT32_MAX)continue;
         for(uint32_t j=0;j<count;++j)if(z.desired[j]==slot.anchor){
             slot.selected=true;z.desired[j]=UINT32_MAX;break;
         }
-        if(!slot.selected){
-            slot.fade*=1-factor;
-            if(slot.fade<.005f){slot.fade=0;slot.anchor=UINT32_MAX;}
-        }
     }
     for(uint32_t i=0;i<count;++i){
         auto &slot=z.slots[i];
-        if(slot.anchor==UINT32_MAX){
+        if(!slot.selected){
+            // Reuse a departing voice immediately, even during continuous
+            // fast pan (< one cluster per rendered frame). No old cluster
+            // may hold a slot needed by an audible replacement.
             for(uint32_t j=0;j<count;++j)if(z.desired[j]!=UINT32_MAX){
-                slot.anchor=z.desired[j];z.desired[j]=UINT32_MAX;slot.selected=true;slot.reassigned=true;break;
+                slot.anchor=z.desired[j];z.desired[j]=UINT32_MAX;slot.selected=true;break;
             }
         }
-        if(slot.selected)slot.fade+=(1-slot.fade)*factor;
+        if(slot.selected)slot.fade=1;
+        else if(slot.anchor!=UINT32_MAX){
+            // Only a genuinely removed source without any replacement (e.g.
+            // the last tree cut down) fades over the landscape envelope.
+            slot.fade*=1-factor;
+            if(slot.fade<.005f){slot.fade=0;slot.anchor=UINT32_MAX;}
+        }
         scene::Vec3 pos{};
         if(slot.anchor!=UINT32_MAX){
             const auto &anchor=z.anchors[slot.anchor];
             if(anchor.count)pos={float(anchor.x/anchor.count),float(anchor.y/anchor.count)+def.height_m,float(anchor.z/anchor.count)};
         }
-        const float intensity=def.driver==ZONE_RAIN?rain:def.driver==ZONE_WIND?wind:1;
-        const float weather=(1-rain*def.rain_mask)*(1+wind*def.wind_boost)*intensity;
-        const float gains[]{def.day_gain*(1-night)*weather*slot.fade,def.night_gain*night*weather*slot.fade};
+        const float gains[]{z.climate[0]*slot.fade,z.climate[1]*slot.fade};
         for(uint32_t j=0;j<z.layers;++j){
             auto &emitter=a->emitters[z.first_emitter+z.layers*i+j];
             auto *source=static_cast<audio::AudioSource *>(ecs::ecs_get(a->world->ecs,emitter.entity,a->ids.source));
@@ -262,9 +273,9 @@ bool update_zone(ClientAudio *a,Zone &z,const scene::Vec3 &listener,float night,
             // Do not move an old depleted source to the origin while fading.
             if(slot.anchor!=UINT32_MAX&&z.anchors[slot.anchor].count)tr->translation=pos;
             const float target=fminf(1,z.layers==1?gains[0]+gains[1]:gains[j]);
-            if(slot.reassigned)source->volume=0;
-            source->volume+=(target-source->volume)*factor;
-            if(slot.anchor==UINT32_MAX)source->volume=0;
+            // The mixer ramps positional coefficients over a short PCM
+            // interval; do not apply a second multi-second volume fade.
+            source->volume=slot.anchor!=UINT32_MAX?target:0;
             if(def.driver==ZONE_RAIN)a->stats.recorded_rain_gain+=source->volume;
             else if(def.driver==ZONE_WIND)a->stats.recorded_wind_gain+=source->volume;
             else if(def.kind==ZONE_WATER)a->stats.recorded_water_gain+=source->volume;
@@ -311,6 +322,7 @@ bool client_audio_load(ClientAudio **out,assets::AssetServer *server,const char 
     a->mix=static_cast<float *>(malloc(size_t(2)*a->scratch_frames*sizeof(float)));
     if(!a->events||!a->clips||!a->mix||!a->zones)return false;
     const float master=d->master;
+    const uint32_t ramp_frames=(a->sample_rate*d->gain_ramp_ms+999)/1000;
     const size_t budget=size_t(d->pcm_budget_mib)*1024*1024;
     auto *paths=static_cast<PathDef *>(calloc(a->clip_count,sizeof(PathDef)));
     if(!paths)return false;
@@ -343,7 +355,7 @@ bool client_audio_load(ClientAudio **out,assets::AssetServer *server,const char 
     d=nullptr;
     bool ok=assets::asset_release(server,a->definition_handle)==assets::ASSET_OK;
     a->definition_handle={};
-    if(ok)a->mixer=audio::audio_create({a->sample_rate,a->clip_count,a->voices,a->scratch_frames,budget,a->group_count});
+    if(ok)a->mixer=audio::audio_create({a->sample_rate,a->clip_count,a->voices,a->scratch_frames,budget,a->group_count,ramp_frames});
     ok=ok&&a->mixer&&audio::audio_set_master_gain(a->mixer,master)&&
        assets::asset_register(server,audio::wav_asset_loader(a->mixer),&a->clip_type)==assets::ASSET_OK;
     for(uint32_t i=0;ok&&i<a->group_count;++i){

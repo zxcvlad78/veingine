@@ -219,7 +219,7 @@ ConstructionStatus construction_assign(Construction *c,ecs::EcsEntity owner,ecs:
     LogisticsTask previous{};
     if(logistics_task(c->logistics,worker,&previous)&&(replace_order||(previous.phase==LOGISTICS_COMPLETE&&previous.release_pending)))
         if(logistics_cancel(c->logistics,owner,worker,false)!=LOGISTICS_OK)return CONSTRUCTION_INVALID;
-    t->worker=worker;t->status=CONSTRUCTION_OK;
+    t->worker=worker;t->status=CONSTRUCTION_OK;t->progress={};t->failed_access={};
     return CONSTRUCTION_OK;
 }
 ConstructionStatus construction_cancel(Construction *c,ecs::EcsEntity owner,ecs::EcsEntity site,bool stop_route) {
@@ -289,10 +289,17 @@ bool construction_tick(Construction *c,uint64_t dt) {
                         pause(c,t,CONSTRUCTION_INVALID,true);continue;
                     }
                     t.route={};t.phase=CONSTRUCTION_WORKING;
-                }else if(m->state==MOVE_BLOCKED||m->state==MOVE_ARRIVED){
-                    pause(c,t,CONSTRUCTION_BLOCKED,true);
-                }else if(m->state==MOVE_NO_PATH||m->state==MOVE_STALE){
-                    pause(c,t,CONSTRUCTION_NO_PATH,true);
+                }else if(m->state==MOVE_ARRIVED){pause(c,t,CONSTRUCTION_BLOCKED,true);}
+                else{
+                    const bool unavailable=m->state==MOVE_NO_PATH||m->state==MOVE_STALE;
+                    const bool stalled=c->defs->blocked_retry_ns?
+                        actors_route_stalled(c->actors,t.worker,dt,c->defs->blocked_retry_ns,&t.progress):
+                        m->state==MOVE_BLOCKED;
+                    if(unavailable||stalled){
+                        if(c->defs->blocked_retry_ns&&actors_retry_access(c->actors,t.owner,t.worker,p.x,p.z,p.range,&t.failed_access)==ACTORS_OK){
+                            t.route=get<MoveOrder>(c,t.worker,c->world->movement)->route;t.progress={};
+                        }else pause(c,t,unavailable?CONSTRUCTION_NO_PATH:CONSTRUCTION_BLOCKED,true);
+                    }
                 }
                 continue; // no counting travel interval as work
             }

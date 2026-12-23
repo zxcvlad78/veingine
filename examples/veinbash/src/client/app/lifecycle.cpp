@@ -3,6 +3,7 @@
 #include "client/app/util.hpp"
 #include "client/render/view.hpp"
 #include "client/audio/audio.hpp"
+#include "client/render/impact_fx.hpp"
 #include "simulation/actors/actors.hpp"
 #include "simulation/world/fog.hpp"
 #include "simulation/economy/logistics.hpp"
@@ -26,16 +27,18 @@ bool init(Client &c, const RunOptions &options) {
     status(c, "Rasterize the font from confined AssetServer bytes");
     const auto *font_data = static_cast<const assets::RawBytes *>(
         assets::asset_get(c.assets.server, c.assets.font, c.assets.raw_type));
-    const ui::UiCodepointRange glyphs[] = {{32, 126}};
+    const ui::UiCodepointRange glyphs[] = {{32, 126},{0x00a0,0x00ff},{0x0400,0x045f}};
     if (!font_data || ui::ui_font_build_memory(&c.font, font_data->bytes, font_data->size,
-        {nullptr, 22, 512, 512, 128, glyphs, 1, '?'}) != ui::UI_OK) return false;
+        {nullptr, 22, 1024, 1024, 384, glyphs, 3, '?'}) != ui::UI_OK) return false;
     // Atlas owns its raster/glyph data. Release temporary source bytes before
     // creating the world, which borrows content for a frozen read-only phase.
     font_data = nullptr;
     if (assets::asset_release(c.assets.server, c.assets.font) != assets::ASSET_OK) return false;
     c.assets.font = {};
-    if (!client_audio_load(&c.audio,c.assets.server,options.audio)||!create_world(c)) return false;
-    if(!client_audio_attach(c.audio,&c.world,c.logistics,c.camera,!c.smoke,&c.economy))return false;
+    if (!client_audio_load(&c.audio,c.assets.server,options.audio)||
+        !client_impact_fx_load(&c.impact_fx,c.assets.server,c.assets.srgb_type,options.impact_fx,&c.error)||!create_world(c)) return false;
+    if(!client_audio_attach(c.audio,&c.world,c.logistics,c.camera,!c.smoke,&c.economy)||
+       !client_impact_fx_attach(c.impact_fx,&c.world,c.logistics))return false;
     auto *owners=static_cast<ecs::EcsEntity *>(calloc(c.config->player_count,sizeof(ecs::EcsEntity)));
     if(!owners)return false;
     for(uint32_t i=0;i<c.config->player_count;++i)owners[i]=c.players[i].entity;
@@ -55,7 +58,7 @@ bool init(Client &c, const RunOptions &options) {
 
     status(c, "Configure window, camera controls and HUD");
     SDL_SetWindowMinimumSize(c.window.handle, 960, 640);
-    for (unsigned i = 0; i < 8; ++i) {
+    for (unsigned i = 0; i < INPUT_CONTROL_COUNT; ++i) {
         c.keys[i] = SDL_GetScancodeFromName(c.config->input[i]);
         if (c.keys[i] == SDL_SCANCODE_UNKNOWN)
             return false;
@@ -80,8 +83,8 @@ bool init(Client &c, const RunOptions &options) {
         for(uint32_t j=0;j<i;++j)if(c.group_keys[i]==c.group_keys[j])return false;
     }
     c.render =
-        r3::render_create(c.world.max_entities, c.assets.server, c.assets.mesh_type, c.assets.texture_type,c.assets.material_type,c.config->actor_limit*3);
-    c.shadow=r3::shadow_create(c.world.max_entities,int(c.config->shadow_resolution),c.assets.server,c.assets.mesh_type,c.assets.texture_type,&c.error,c.assets.material_type,c.config->actor_limit*3);
+        r3::render_create(c.world.max_entities, c.assets.server, c.assets.mesh_type, c.assets.texture_type,c.assets.material_type,c.config->actor_limit*actor_visual_capacity(c.assets));
+    c.shadow=r3::shadow_create(c.world.max_entities,int(c.config->shadow_resolution),c.assets.server,c.assets.mesh_type,c.assets.texture_type,&c.error,c.assets.material_type,c.config->actor_limit*actor_visual_capacity(c.assets));
     if (!gfx::texture_create(&c.font_texture, int(c.font.width), int(c.font.height),
                             gfx::TextureFormat::mask8, gfx::TextureFilter::linear, c.font.pixels, &c.error))
         return false;
@@ -103,6 +106,8 @@ void cleanup(Client &c) {
     SDL_ShowCursor();free(c.deposit_bounds);free(c.deposit_bounds_valid);free(c.deposit_seen);
     ui::ui_destroy(c.hud);
     if (c.window.context) {
+        client_impact_fx_destroy(c.impact_fx);
+        c.impact_fx=nullptr;
         client_weather_fx_destroy(&c.weather_fx);
         client_portrait_destroy(&c.portrait);
         ug::ui_gl_destroy(&c.hud_gl);

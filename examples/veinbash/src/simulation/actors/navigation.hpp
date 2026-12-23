@@ -26,4 +26,10 @@ bool flow_prepare_tree(FlowField *,const TerrainMap *);
 // monotone rank (not a metric) strictly decreasing at every returned step.
 FlowStatus flow_step_to(const FlowField *,const TerrainMap *,uint32_t from,uint32_t destination,
                         uint32_t *next,uint64_t *progress=nullptr);
+// Actual weighted cost along the stored shared-tree path (not progress rank).
+// Includes reverse edges using their true entering-cell cost.
+bool flow_path_cost(const FlowField *,const TerrainMap *,uint32_t from,uint32_t destination,uint64_t *cost);
+// Nonzero only when every effective terrain cell has the same positive cost.
+// Safe fast path for unobstructed uniform terrain: the interior is convex.
+uint16_t flow_uniform_cost(const FlowField *,const TerrainMap *);
 } // namespace veingine::examples::veinbash

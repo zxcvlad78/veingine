@@ -123,11 +123,27 @@ ToolDef tool(lua_State *l, Parse &p, int t) {
     keys(l, t, allowed);
     return {key(l, p, t, "resource")};
 }
+EconomySlotDef slot(lua_State *l,Parse &p,int t){
+    const char *const fields[]{"id","items","initial"};keys(l,t,fields);
+    EconomySlotDef s{};s.id=key(l,p,t,"id");s.initial=key(l,p,t,"initial",true);
+    s.item_count=array(l,p,t,"items",LUA_TSTRING);
+    require(l,s.item_count>0,"equipment slot compatible items");
+    auto **items=allocate<const char *>(l,p,s.item_count);
+    for(uint32_t i=0;i<s.item_count;++i){lua_rawgeti(l,-1,int(i+1));items[i]=key_value(l,p);lua_pop(l,1);}
+    lua_pop(l,1);sort_keys(l,items,s.item_count);
+    bool initial=!s.initial;
+    for(uint32_t i=0;i<s.item_count;++i)initial|=s.initial&&!strcmp(s.initial,items[i]);
+    require(l,initial,"initial item incompatible with equipment slot");
+    s.items=items;return s;
+}
 ActorEconomyDef actor(lua_State *l, Parse &p, int t) {
-    const char *const allowed[]{"actor", "capacity_units", "capacity_kg", "equipped_tool"};
+    const char *const allowed[]{"actor", "capacity_units", "capacity_kg", "equipped_tool","slots"};
     keys(l, t, allowed);
-    return {key(l, p, t, "actor"), integer(l, t, "capacity_units", false), mass(l, t, "capacity_kg"),
-            key(l, p, t, "equipped_tool", true)};
+    ActorEconomyDef a{key(l,p,t,"actor"),integer(l,t,"capacity_units",false),mass(l,t,"capacity_kg"),
+                      key(l,p,t,"equipped_tool",true)};
+    field(l,t,"slots");const bool supplied=!lua_isnil(l,-1);lua_pop(l,1);
+    if(supplied)a.slots=definitions<EconomySlotDef,slot>(l,p,t,"slots",a.slot_count);
+    return a;
 }
 EconomyQuantityDef quantity(lua_State *l, Parse &p, int t) {
     const char *const allowed[]{"resource", "quantity"};
@@ -361,7 +377,36 @@ const char *resolve(EconomyDefinitions &out, const EconomyContent &d, const Cont
             return "unknown actor or equipped tool";
         if (equipped != UINT32_MAX && (!a.capacity_units || c.resources[equipped].unit_mass > a.capacity_kg))
             return "initial tool exceeds actor capacity";
-        actors[i] = {a.capacity_units, a.capacity_kg, equipped};
+        actors[i] = {a.capacity_units,a.capacity_kg,equipped};
+        if(a.slot_count){
+            if(!a.slots||!a.capacity_units||!(a.capacity_kg>0))return "equipment slots require actor inventory";
+            auto *slots=resolve_array<InventoryEquipmentSlot>(out,max,a.slot_count);
+            if(!slots)return "equipment slot allocation";
+            actors[i].slots=slots;actors[i].slot_count=a.slot_count;
+            uint64_t units=equipped!=inventory_no_tool?1:0;
+            long double mass=equipped!=inventory_no_tool?c.resources[equipped].unit_mass:0;
+            for(uint32_t j=0;j<a.slot_count;++j){
+                const auto &s=a.slots[j];
+                if(!s.id||!*s.id||!s.items||!s.item_count||(j&&strcmp(a.slots[j-1].id,s.id)>=0))
+                    return "invalid equipment slot definition";
+                auto *items=resolve_array<uint32_t>(out,max,s.item_count);
+                if(!items)return "equipment compatible item allocation";
+                slots[j]={s.id,items,s.item_count,inventory_no_item};
+                for(uint32_t k=0;k<s.item_count;++k){
+                    if(!s.items[k]||!content_find_resource(c,s.items[k],&items[k])||(k&&items[k-1]>=items[k]))
+                        return "unknown/duplicate equipment resource";
+                }
+                if(s.initial){
+                    uint32_t initial{};
+                    if(!content_find_resource(c,s.initial,&initial))return "unknown initial equipment";
+                    bool permitted=false;
+                    for(uint32_t k=0;k<s.item_count;++k)permitted|=items[k]==initial;
+                    if(!permitted)return "incompatible initial equipment";
+                    slots[j].initial=initial;++units;mass+=c.resources[initial].unit_mass;
+                }
+            }
+            if(units>a.capacity_units||mass>a.capacity_kg)return "initial equipment exceeds actor capacity";
+        }
     }
     for (uint32_t i = 0; i < c.building_count; ++i) {
         const auto &b = d.buildings[i];
@@ -461,6 +506,11 @@ void economy_definitions_destroy(EconomyDefinitions *d) {
     if(d->buildings)for(uint32_t i=0;i<d->building_count;++i)
         free(const_cast<ResourceAmount *>(d->buildings[i].construction_inputs));
     free(const_cast<EconomyBuilding *>(d->buildings));
+    if(d->actors)for(uint32_t i=0;i<d->actor_count;++i){
+        if(d->actors[i].slots)for(uint32_t j=0;j<d->actors[i].slot_count;++j)
+            free(const_cast<uint32_t *>(d->actors[i].slots[j].allowed));
+        free(const_cast<InventoryEquipmentSlot *>(d->actors[i].slots));
+    }
     free(const_cast<EconomyActor *>(d->actors));
     free(const_cast<EconomyTool *>(d->tools));
     *d = {};

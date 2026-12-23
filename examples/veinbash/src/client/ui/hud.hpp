@@ -1,12 +1,17 @@
 #pragma once
 #include "content/client_config.hpp"
 #include "veingine/ui/types.hpp"
+#include "veingine/ui/font.hpp"
 namespace veingine::examples::veinbash {
 struct HudLayout {
-    ui::UiRect top,map_frame,map,details_frame,portrait,details,commands_frame,command_cells[HUD_ACTION_COUNT],global_build,inventory_frame,inventory,status,roster,group_cells[max_control_groups];
+    ui::UiRect top,top_title,top_resources,top_population,map_frame,map,details_frame,portrait,details,commands_frame,command_cells[HUD_ACTION_COUNT],global_build,commands_heading,inventory_frame,inventory_heading,inventory,status,roster,group_cells[max_control_groups];
     uint32_t group_count;
 };
 HudLayout hud_layout(float width,float height,const ClientConfig &);
+ui::UiRect hud_map_fit(ui::UiRect,float world_width,float world_depth);
+// Font metric-aware single-line label: vertical centering, bounded shrinking,
+// UTF-8 scalar-safe ellipsis rather than clipping half a glyph.
+bool hud_label(ui::UiContext *,const ui::UiFont &,ui::UiRect,const char *,ui::UiColor,float scale);
 using HudActionMask=uint32_t;
 static_assert(HUD_ACTION_COUNT<32);
 constexpr HudActionMask hud_action_bit(HudAction action){return action<HUD_ACTION_COUNT?HudActionMask(1)<<action:0;}

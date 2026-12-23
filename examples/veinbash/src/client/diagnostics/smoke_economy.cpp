@@ -203,7 +203,7 @@ bool smoke_training(Client &c,uint64_t step_ns){
         const auto box=stock_slot(hud_layout(float(c.w),float(c.h),*c.config),slot++);
         if(r==tool){picked=view_input(c,box.x+box.width*.5f,box.y+box.height*.5f,false);break;}
     }
-    if(!picked||c.tool_choice!=tool)return false;
+    if(!picked||c.equipment_choice!=tool)return false;
     select_one(c,task.spawned,false);
     if(bool(command_capabilities(c).mask&hud_action_bit(HUD_GATHER))!=c.gather_no_tool)return false;
     if(!smoke_click_action(c,HUD_EQUIP)||!tick()||

@@ -1,4 +1,5 @@
 #include "content/client_visuals.hpp"
+#include "content/client_config.hpp"
 #include "content/lua_read.hpp"
 #include "veingine/script/native.hpp"
 #include <stdlib.h>
@@ -18,6 +19,11 @@ struct VisualParse { assets::AssetArena *arena; VisualConfig *out; bool assigned
 void optional_path(lua_State *l,int table,const char *key,char *dst,size_t cap) {
     lua_read::field(l,table,key);
     lua_read::string_at(l,-1,dst,cap,key,true);
+    lua_pop(l,1);
+}
+void optional_cosmetic_field(lua_State *l,int table,const char *key,char *dst,size_t cap){
+    lua_read::field(l,table,key);
+    if(!lua_isnil(l,-1))lua_read::string_at(l,-1,dst,cap,key,true);
     lua_pop(l,1);
 }
 bool find_material(const VisualConfig &c,const char *key,uint32_t *out) {
@@ -238,17 +244,23 @@ int parse_visuals(lua_State *l) {
         string(l,t,"mesh",r.mesh,sizeof(r.mesh));string(l,t,"rig",r.rig,sizeof(r.rig));uint32_t m{};
         require(l,visual_find_material(c,r.mesh,&m),"missing rig mesh binding");
         r.idle_clip=integer(l,t,"idle_clip",1,INT_MAX)-1;r.move_clip=integer(l,t,"move_clip",1,INT_MAX)-1;
-        r.construct_clip=integer(l,t,"construct_clip",1,INT_MAX)-1;r.handle_clip=integer(l,t,"handle_clip",1,INT_MAX)-1;
-        r.attack_clip=integer(l,t,"attack_clip",1,INT_MAX)-1;
+        auto optional_clip=[&](const char *key){
+            lua_read::field(l,t,key);const bool has=!lua_isnil(l,-1);lua_pop(l,1);
+            return has?integer(l,t,key,1,INT_MAX)-1:UINT32_MAX;
+        };
+        r.construct_clip=optional_clip("construct_clip");r.handle_clip=optional_clip("handle_clip");
+        r.attack_clip=optional_clip("attack_clip");
         r.move_speed=lua_read::real(l,t,"move_speed",.01f,100);r.transition_seconds=lua_read::real(l,t,"transition_seconds",0,2);
         r.forward_yaw=lua_read::real(l,t,"forward_yaw",-6.283186f,6.283186f);
         r.turn_speed=lua_read::real(l,t,"turn_speed",.01f,100);
-        r.pickup_contact=lua_read::real(l,t,"pickup_contact",.001f,.999f);
-        r.drop_contact=lua_read::real(l,t,"drop_contact",.001f,.999f);
+        if(r.handle_clip!=UINT32_MAX){
+            r.pickup_contact=lua_read::real(l,t,"pickup_contact",.001f,.999f);
+            r.drop_contact=lua_read::real(l,t,"drop_contact",.001f,.999f);
+        }
         r.footfall_count=array(l,t,"footfall_phases",max_array_size<float>());
-        require(l,r.footfall_count>0,"authored walk contact markers");
+
         auto *phases=static_cast<float *>(assets::asset_allocate(p.arena,size_t(r.footfall_count)*sizeof(float),alignof(float)));
-        require(l,phases,"walk contact budget");
+        require(l,!r.footfall_count||phases,"walk contact budget");
         for(uint32_t j=0;j<r.footfall_count;++j){
             lua_rawgeti(l,-1,int(j+1));const double value=lua_tonumber(l,-1);
             require(l,lua_type(l,-1)==LUA_TNUMBER&&isfinite(value)&&value>=0&&value<1,"walk contact phase");
@@ -289,6 +301,53 @@ int parse_visuals(lua_State *l) {
             for(uint32_t j=1;j<count;++j)require(l,strcmp(items[j-1].resource,items[j].resource)!=0,"duplicate attachment resource");
             *counts[slot]=count;*dest_items[slot]=items;
         }
+        lua_read::field(l,t,"wearables");const bool supplied=!lua_isnil(l,-1);lua_pop(l,1);
+        if(supplied){
+            r.wearable_count=array(l,t,"wearables",max_array_size<VisualWearableDef>());
+            auto *wearables=static_cast<VisualWearableDef *>(assets::asset_allocate(p.arena,size_t(r.wearable_count)*sizeof(VisualWearableDef),alignof(VisualWearableDef)));
+            require(l,!r.wearable_count||wearables,"wearable budget");r.wearables=wearables;
+            for(uint32_t j=0;j<r.wearable_count;++j){
+                lua_rawgeti(l,-1,int(j+1));require(l,lua_istable(l,-1),"wearable mesh");const int wt=lua_gettop(l);
+                auto &e=wearables[j];e={};string(l,wt,"slot",e.slot,sizeof(e.slot));
+                string(l,wt,"resource",e.resource,sizeof(e.resource));string(l,wt,"mesh",e.mesh,sizeof(e.mesh));
+                require(l,visual_find_material(c,e.mesh,&m),"missing wearable mesh binding");lua_pop(l,1);
+            }
+            lua_pop(l,1);
+            if(r.wearable_count)qsort(wearables,r.wearable_count,sizeof(VisualWearableDef),[](const void *a,const void *b){
+                const auto &x=*static_cast<const VisualWearableDef *>(a),&y=*static_cast<const VisualWearableDef *>(b);
+                const int slot=strcmp(x.slot,y.slot);return slot?slot:strcmp(x.resource,y.resource);
+            });
+            for(uint32_t j=1;j<r.wearable_count;++j)require(l,strcmp(wearables[j-1].slot,wearables[j].slot)||
+                strcmp(wearables[j-1].resource,wearables[j].resource),"duplicate slot/resource wearable");
+        }
+        r.cosmetic_combinations=1;
+        lua_read::field(l,t,"cosmetics");const bool has_cosmetics=!lua_isnil(l,-1);lua_pop(l,1);
+        if(has_cosmetics){
+            r.cosmetic_count=array(l,t,"cosmetics",max_array_size<VisualCosmeticDef>());
+            auto *groups=static_cast<VisualCosmeticDef *>(assets::asset_allocate(p.arena,size_t(r.cosmetic_count)*sizeof(VisualCosmeticDef),alignof(VisualCosmeticDef)));
+            require(l,!r.cosmetic_count||groups,"cosmetic group budget");r.cosmetics=groups;
+            for(uint32_t j=0;j<r.cosmetic_count;++j){
+                lua_rawgeti(l,-1,int(j+1));require(l,lua_istable(l,-1),"cosmetic group table");const int gt=lua_gettop(l);
+                auto &g=groups[j];g={};string(l,gt,"id",g.id,sizeof(g.id));optional_cosmetic_field(l,gt,"hidden_by_slot",g.hidden_by_slot,sizeof(g.hidden_by_slot));
+                g.choice_count=array(l,gt,"choices",max_array_size<VisualCosmeticChoiceDef>());
+                require(l,g.choice_count&&r.cosmetic_combinations<=UINT64_MAX/g.choice_count,"appearance combination limit");
+                r.cosmetic_combinations*=g.choice_count;
+                auto *choices=static_cast<VisualCosmeticChoiceDef *>(assets::asset_allocate(p.arena,size_t(g.choice_count)*sizeof(VisualCosmeticChoiceDef),alignof(VisualCosmeticChoiceDef)));
+                require(l,choices,"cosmetic choice budget");g.choices=choices;
+                for(uint32_t k=0;k<g.choice_count;++k){
+                    lua_rawgeti(l,-1,int(k+1));require(l,lua_istable(l,-1),"cosmetic choice table");const int ct=lua_gettop(l);
+                    auto &v=choices[k];v={};string(l,ct,"id",v.id,sizeof(v.id));optional_cosmetic_field(l,ct,"mesh",v.mesh,sizeof(v.mesh));
+                    require(l,!*v.mesh||visual_find_material(c,v.mesh,&m),"missing cosmetic mesh binding");lua_pop(l,1);
+                }
+                lua_pop(l,1);
+                qsort(choices,g.choice_count,sizeof(VisualCosmeticChoiceDef),[](const void *a,const void *b){return strcmp(static_cast<const VisualCosmeticChoiceDef *>(a)->id,static_cast<const VisualCosmeticChoiceDef *>(b)->id);});
+                for(uint32_t k=1;k<g.choice_count;++k)require(l,strcmp(choices[k-1].id,choices[k].id),"duplicate cosmetic choice");
+                lua_pop(l,1);
+            }
+            lua_pop(l,1);
+            if(r.cosmetic_count)qsort(groups,r.cosmetic_count,sizeof(VisualCosmeticDef),[](const void *a,const void *b){return strcmp(static_cast<const VisualCosmeticDef *>(a)->id,static_cast<const VisualCosmeticDef *>(b)->id);});
+            for(uint32_t j=1;j<r.cosmetic_count;++j)require(l,strcmp(groups[j-1].id,groups[j].id),"duplicate cosmetic group");
+        }
         if(r.cargo_count){
             const char *bounds_keys[]{"cargo_bounds_min","cargo_bounds_max"};
             float *bounds_dest[]{r.cargo_bounds_min,r.cargo_bounds_max};
@@ -321,6 +380,22 @@ assets::AssetError decode_visuals(const assets::AssetInput &in,assets::AssetAren
 }
 } // namespace
 assets::AssetLoader visual_config_loader() { return {decode_visuals,nullptr,nullptr,nullptr}; }
+bool visual_appearance_code(const VisualActorRig &rig,const ClientSpawn &spawn,uint64_t *out){
+    if(!out)return false;
+    if(!spawn.appearance_count){*out=UINT64_MAX;return true;}
+    if(spawn.appearance_count!=rig.cosmetic_count||!spawn.appearance||!rig.cosmetics)return false;
+    uint64_t code=0,multiplier=1;
+    for(uint32_t i=0;i<rig.cosmetic_count;++i){
+        const auto &group=rig.cosmetics[i];const auto &selected=spawn.appearance[i];
+        if(strcmp(group.id,selected.group)||!group.choice_count||multiplier>UINT64_MAX/group.choice_count)return false;
+        uint32_t choice=0;
+        while(choice<group.choice_count&&strcmp(group.choices[choice].id,selected.choice))++choice;
+        if(choice==group.choice_count)return false;
+        code+=multiplier*choice;multiplier*=group.choice_count;
+    }
+    if(multiplier!=rig.cosmetic_combinations)return false;
+    *out=code;return true;
+}
 const VisualActorRig *visual_find_actor_rig(const VisualConfig &c,const char *mesh) {
     if(!mesh)return nullptr;
     uint32_t lo=0,hi=c.actor_rig_count;

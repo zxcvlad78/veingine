@@ -69,7 +69,7 @@ bool inventory_scroll(Client &c,float x,float y,float delta){
     c.inventory_offset=uint32_t(fmin(double(max),fmax(0.,double(next))));
     return true;
 }
-bool stock_click(Client &c,float x,float y){
+bool stock_click(Client &c,float x,float y,bool right){
     const auto container=displayed_stock(c);
     if(!container.generation||needs_headquarters(c)||c.build_definition!=UINT32_MAX)return false;
     const auto layout=hud_layout(float(c.w),float(c.h),*c.config);
@@ -80,8 +80,32 @@ bool stock_click(Client &c,float x,float y){
         if(slot-offset>stock_capacity(layout))break;
         const auto box=stock_slot(layout,slot-offset-1);
         if(!hud_contains(box,x,y))continue;
+        if(right){
+            if(!selectable(&c,container))return false;
+            OrderView orders{};
+            const auto *motion=static_cast<const MoveOrder *>(ecs::ecs_get_const(c.world.ecs,container,c.world.movement));
+            if((orders_view(c.orders,container,&orders)&&(orders.active||orders.pending))||
+               (motion&&(motion->state==MOVE_TRAVELLING||motion->state==MOVE_BLOCKED))){status(c,"Stop orders before changing equipment.");return true;}
+            const auto owner=c.players[c.config->local_player].entity;
+            const InventoryEquipmentSlot *slots{};uint32_t n{};
+            if(inventory_equipment_layout(stock,container,&slots,&n))for(uint32_t j=0;j<n;++j){
+                uint32_t equipped{};
+                if(inventory_slot_resource(stock,container,j,&equipped)&&equipped==r){
+                    const auto result=inventory_unequip_slot(stock,owner,container,j);
+                    snprintf(c.status,sizeof(c.status),"%s: %s (%u). Item stays in inventory.",slots[j].id,
+                             result==INVENTORY_OK?"unequipped":"rejected",unsigned(result));return true;
+                }
+            }
+            InventoryTotals totals{};
+            if(inventory_totals(stock,container,&totals)&&totals.equipped==r){
+                const auto result=inventory_unequip(stock,owner,container);
+                snprintf(c.status,sizeof(c.status),"Working tool: %s (%u). Item stays in inventory.",
+                         result==INVENTORY_OK?"unequipped":"rejected",unsigned(result));return true;
+            }
+            return false;
+        }
         if(owned_building(c,container)){c.haul_source=container;c.haul_resource=r;}
-        for(uint32_t i=0;i<c.economy.tool_count;++i)if(c.economy.tools[i].resource==r){c.tool_choice=r;break;}
+        if(equipment_resource(c,r))c.equipment_choice=r;
         snprintf(c.status,sizeof(c.status),"%s: %llu units, %.1f kg. Selected resource.",c.content->resources[r].name,
             (unsigned long long)count,double(count)*c.content->resources[r].unit_mass);
         return true;
@@ -109,7 +133,8 @@ bool view_input(Client &c, float x, float y, bool right) {
         if(!right){const auto act=hud_hit(layout,x,y);
             if(act==HUD_BUILD||act==HUD_RECIPE||act==HUD_TRAIN||act==HUD_TOOL)return open_choices(c,act);
             if(act!=HUD_ACTION_COUNT)return invoke_action(c,act);
-            if(roster_click(c,layout,x,y)||stock_click(c,x,y))return true;}
+            if(roster_click(c,layout,x,y)||stock_click(c,x,y,false))return true;}
+        else if(stock_click(c,x,y,true))return true;
         return false;
     }
     if(y<c.config->header_height)return false;
@@ -206,7 +231,7 @@ void input_event(Client &c,const SDL_Event &event){
                 c.build_definition=UINT32_MAX;c.command_mode=HUD_ACTION_COUNT;status(c,"Target mode cancelled.");
             }else{selection_clear(c.selection);c.selected_building={};c.selected_deposit=UINT32_MAX;}
             c.dragging=false;c.minimap_drag=false;
-        }else if(key==c.keys[5]){
+        }else if(key==c.keys[FOCUS_CONTROL]){
             focus_selection(c);
         }else{
             uint32_t group=UINT32_MAX;

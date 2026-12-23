@@ -95,7 +95,7 @@ bool valid_attack(const ActorDef &d){
 }
 double reach(const Combat *c,const Actor &a,const Actor &b){
     const auto &d=c->world->content->actors[a.definition];
-    return double(d.radius)+d.attack_reach+c->world->content->actors[b.definition].radius;
+    return double(actor_collision_radius(*c->world->content,a))+d.attack_reach+actor_collision_radius(*c->world->content,b);
 }
 bool stop_owned(Combat *c,ecs::EcsEntity e,CombatTask &t){
     const auto *m=get<MoveOrder>(c,e,c->world->movement);
@@ -136,43 +136,6 @@ void remember_failed(CombatTask &t,const TerrainMap *map,scene::Vec3 target,uint
     }
     t.failed_slots[t.failed_count++]=cell;
 }
-bool progressing(Combat *c,ecs::EcsEntity e,CombatTask &t,const ActorDef &d){
-    const auto revision=map_revision(c->world->map);
-    if(t.route_revision!=revision){
-        t.route_revision=revision;t.best_rank=UINT64_MAX;t.best_detour_goal=UINT32_MAX;t.stalled_ns=0;
-    }
-    RouteProgress p{};
-    if(!actors_route_progress(c->actors,e,&p))return false;
-    // Rank is monotone along the real tree, including winding routes and
-    // their branches; distance resolves progress within the same cell/rank.
-    // Require a fraction of attainable travel during the retry interval
-    // (capped by cell precision), so roundoff and small repeated sidesteps
-    // cannot reset the timer indefinitely.
-    const double threshold=fmax(DBL_EPSILON,fmin(double(map_cell_size(c->world->map))*.25,
-        double(d.speed)*double(c->blocked_retry_ns)*1e-9*.25));
-    bool improved=false;
-    if(p.rank<t.best_rank){
-        t.best_rank=p.rank;t.best_distance=p.metres;
-        // A genuine new global low earns a new retained-detour epoch; simply
-        // changing/clearing a local goal does not grant another timeout.
-        t.best_detour_goal=UINT32_MAX;
-        improved=true;
-    }else if(p.rank==t.best_rank&&t.best_distance-p.metres>=threshold){
-        t.best_distance=p.metres;improved=true;
-    }
-    if(p.detour_steps){
-        if(t.best_detour_goal==UINT32_MAX){
-            t.best_detour_goal=p.detour_goal;
-            t.best_detour_steps=p.detour_steps;t.best_detour_distance=p.detour_metres;
-            // Capturing the baseline is not itself movement.
-        }else if(t.best_detour_goal==p.detour_goal&&
-                 (p.detour_steps<t.best_detour_steps||
-                  (p.detour_steps==t.best_detour_steps&&t.best_detour_distance-p.detour_metres>=threshold))){
-            t.best_detour_steps=p.detour_steps;t.best_detour_distance=p.detour_metres;improved=true;
-        }
-    }
-    return improved;
-}
 CombatStatus movement_status(ActorStatus status){
     switch(status){
     case ACTORS_OK:return COMBAT_OK;
@@ -210,7 +173,7 @@ bool advance(Combat *c,ecs::EcsEntity e,CombatTask &t,uint64_t dt,CombatVisible 
             // strike interval at the real position and clear the pursuit.
             if(!stop_owned(c,e,t))return false;
             if(actors_stop(c->actors,t.owner,&e,1)!=ACTORS_OK)return false;
-            t.phase=COMBAT_STRIKING;t.status=COMBAT_OK;t.elapsed_ns=t.retry_ns=t.stalled_ns=0;
+            t.phase=COMBAT_STRIKING;t.status=COMBAT_OK;t.elapsed_ns=t.retry_ns=0;t.progress={};
             t.failed_count=0;
             return true;
         }
@@ -257,8 +220,7 @@ bool advance(Combat *c,ecs::EcsEntity e,CombatTask &t,uint64_t dt,CombatVisible 
                 // Do not reset the clock just because the solver changed its
                 // state from BLOCKED to TRAVELLING. Real progress, not the
                 // nominal route state, is the only reset condition.
-                t.stalled_ns=progressing(c,e,t,definition)?0:saturating_add(t.stalled_ns,dt);
-                if(t.stalled_ns<c->blocked_retry_ns){
+                if(!actors_route_stalled(c->actors,e,dt,c->blocked_retry_ns,&t.progress)){
                     t.phase=COMBAT_PURSUING;
                     t.status=m->state==MOVE_BLOCKED?COMBAT_BLOCKED:m->state==MOVE_NO_PATH?COMBAT_NO_PATH:COMBAT_OK;
                     t.retry_ns=0;
@@ -273,14 +235,14 @@ bool advance(Combat *c,ecs::EcsEntity e,CombatTask &t,uint64_t dt,CombatVisible 
        (m->state==MOVE_ARRIVED||m->state==MOVE_STALE)))force_retry=true;
     t.retry_ns=force_retry?c->blocked_retry_ns:saturating_add(t.retry_ns,dt);
     if(t.retry_ns<c->blocked_retry_ns)return true;
-    t.retry_ns=t.stalled_ns=0;
+    t.retry_ns=0;t.progress={};
     Destination d{map,target_position,range,t.failed_slots,t.failed_count};
     const auto status=actors_move_access_filtered(c->actors,t.owner,e,target_position.x,target_position.z,float(range),valid_destination,&d);
     if(status==ACTORS_OK){
         const auto *move=get<MoveOrder>(c,e,c->world->movement);
         if(!move||!move->route.generation||move->destination>=map_cell_count(map))return false;
         t.route=move->route;t.reserved_slot=move->destination;t.phase=COMBAT_PURSUING;t.status=COMBAT_OK;
-        t.route_revision=map_revision(map);t.best_rank=UINT64_MAX;t.best_detour_goal=UINT32_MAX;
+        t.progress={};
         return true;
     }
     if(!stop_owned(c,e,t))return false;

@@ -6,6 +6,7 @@
 namespace veingine::examples::veinbash {
 struct ClientPortrait {
     renderer3d::RenderScratch *scratch{};
+    renderer3d::RenderItem *items{};ecs::EcsEntity *children{};uint32_t capacity{};
     graphics::RenderTarget hdr{},display{};
     PortraitSettings settings{};
     ecs::EcsEntity entity{};

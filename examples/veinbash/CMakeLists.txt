@@ -131,8 +131,8 @@ if(VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))
     add_executable(veinbash_client
         src/client/app/main.cpp src/client/app/options.cpp src/client/app/lifecycle.cpp src/client/app/runtime.cpp src/client/app/world_runtime.cpp
         src/client/render/view.cpp src/client/input/select_input.cpp src/client/input/commands.cpp src/client/input/input.cpp
-        src/client/render/render.cpp src/client/ui/minimap.cpp src/client/ui/world_overlay.cpp src/client/ui/hud_view.cpp
-        src/client/assets/assets.cpp src/client/diagnostics/profile.cpp src/client/render/actor_visuals.cpp src/client/ui/hud.cpp src/client/render/portrait.cpp src/client/audio/audio.cpp src/client/audio/definition.cpp src/client/render/weather_fx.cpp
+        src/client/render/render.cpp src/client/ui/minimap.cpp src/client/ui/minimap_data.cpp src/client/ui/world_overlay.cpp src/client/ui/hud_view.cpp
+        src/client/assets/assets.cpp src/client/diagnostics/profile.cpp src/client/render/actor_visuals.cpp src/client/ui/hud.cpp src/client/render/portrait.cpp src/client/audio/audio.cpp src/client/audio/definition.cpp src/client/render/weather_fx.cpp src/client/render/impact_fx.cpp
         src/client/diagnostics/smoke_common.cpp src/client/diagnostics/smoke_input.cpp src/client/diagnostics/smoke_environment.cpp src/client/diagnostics/smoke_harvest.cpp
         src/client/diagnostics/smoke_combat.cpp src/client/diagnostics/smoke_economy.cpp src/client/diagnostics/smoke_runner.cpp)
     target_compile_features(veinbash_client PRIVATE cxx_std_20)
@@ -149,6 +149,11 @@ if(VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))
         configure_file("assets/${asset}" "${CMAKE_CURRENT_BINARY_DIR}/assets/${asset}" COPYONLY)
     endforeach()
     if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
+        add_executable(veinbash_minimap_data_test tests/minimap_data_test.cpp src/client/ui/minimap_data.cpp)
+        target_link_libraries(veinbash_minimap_data_test PRIVATE veinbash_view)
+        target_compile_features(veinbash_minimap_data_test PRIVATE cxx_std_20)
+        target_compile_options(veinbash_minimap_data_test PRIVATE -Wall -Wextra -Wpedantic)
+        add_test(NAME veinbash_minimap_data_test COMMAND veinbash_minimap_data_test)
         add_executable(veinbash_hud_layout_test tests/hud_layout_test.cpp src/client/ui/hud.cpp)
         target_link_libraries(veinbash_hud_layout_test PRIVATE veinbash_view veingine::ui)
         target_compile_features(veinbash_hud_layout_test PRIVATE cxx_std_20)

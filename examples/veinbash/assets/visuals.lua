@@ -9,6 +9,31 @@ local cargo = {
     {resource="iron_ingot",mesh="models/cargo_iron_ingot.skmesh"}
 }
 local cargo_min,cargo_max={-.626,.739,-.615},{.603,1.646,.420}
+-- Each clothing layer is an independent original rigged asset, not a baked
+-- body surface. Same fitted skeleton/LOD transition as the matching base.
+local function wardrobe_binding(profile,piece)
+  local base="models/"..profile.."_"..piece
+  return {mesh=base..".skmesh",material="surface",lods={
+    {mesh=base..".skmesh",min_pixels=100},
+    {mesh=base.."_lod1.skmesh",min_pixels=42},
+    {mesh=base.."_lod2.skmesh",min_pixels=0}}}
+end
+local function wardrobe(profile)
+  local result={}
+  for _,part in ipairs({{"torso","torso"},{"legs","legs"},{"feet","boots"},{"head","headwear"}}) do
+    local item=profile.."_"..part[2]
+    result[#result+1]={slot=part[1],resource=item,mesh="models/"..item..".skmesh"}
+  end
+  return result
+end
+-- Intrinsic hair is not inventory. Helmet/hood occlusion derives from the
+-- equipped head slot. Bare choice has no cosmetic mesh at all.
+local function hair(profile)
+  local base="models/"..profile.."_hair_"
+  return {{id="hair",hidden_by_slot="head",choices={
+    {id="bald"},{id="cropped",mesh=base.."cropped.skmesh"},
+    {id="long",mesh=base.."long.skmesh"}}}}
+end
 -- Shared original atlas; each vegetation scale has its own authored root and
 -- maximum displacement in model metres. The same wind deforms color/shadow.
 local function forest_material(id,bend)
@@ -26,7 +51,7 @@ visual_config {
            noise_frequency=.11,noise_strength=.45,macro_frequency=.043,macro_strength=.23,
            -- World-anchored aperiodic PBR patch offsets/rotations. One lookup
            -- in patch interiors; blend only near boundaries. No new map mesh.
-           patch={metres=3.6,overlap=.32,seed=21731,layers={1,2,3,4}},
+           patch={metres=1.65,overlap=.16,seed=21731,layers={1,2,3,4}},
            -- Array order authored by terrain material export: ash, soil, moss, stone.
            rules={
              {height_min=-10,height_max=-2.3,height_width=1.1,slope_min=0,slope_max=.22,slope_width=.10,uv_scale=.25,weight=.65},
@@ -38,6 +63,8 @@ visual_config {
         {id="surface", albedo="textures/vein_surface_albedo.tex", orm="textures/vein_surface_orm.tex",
          normal="textures/vein_surface_normal.tex", emissive_map="", team_mask="textures/vein_surface_team.tex",
          metallic=1, roughness=1, ao=1, normal_scale=.75, team_strength=1, emissive={0,0,0}},
+        {id="ash_wolf_fur",albedo="textures/ash_wolf_albedo.tex",orm="textures/ash_wolf_orm.tex",normal="textures/ash_wolf_normal.tex",
+         emissive_map="",team_mask="",metallic=1,roughness=1,ao=1,normal_scale=.75,team_strength=0,emissive={0,0,0}},
         {id="water",albedo="textures/vein_water_albedo.tex",orm="textures/vein_water_orm.tex",
          normal="textures/vein_water_normal.tex",emissive_map="",team_mask="",metallic=1,
          roughness=1,ao=1,normal_scale=.8,team_strength=0,emissive={0,0,0},environment_specular=.14,
@@ -59,6 +86,10 @@ visual_config {
            {mesh="models/roadwarden_rigged.skmesh",min_pixels=100},
            {mesh="models/roadwarden_rigged_lod1.skmesh",min_pixels=42},
            {mesh="models/roadwarden_rigged_lod2.skmesh",min_pixels=0}}},
+        wardrobe_binding("roadwarden","torso"),wardrobe_binding("roadwarden","legs"),
+        wardrobe_binding("roadwarden","boots"),wardrobe_binding("roadwarden","headwear"),
+        {mesh="models/roadwarden_hair_cropped.skmesh",material="surface"},
+        {mesh="models/roadwarden_hair_long.skmesh",material="surface"},
         {mesh="models/roadwarden_pickaxe.skmesh", material="surface"},
         {mesh="models/roadwarden_axe.skmesh",material="surface"},
         {mesh="models/salvager_pickaxe.skmesh",material="surface"},
@@ -72,6 +103,14 @@ visual_config {
            {mesh="models/salvager_rigged.skmesh",min_pixels=100},
            {mesh="models/salvager_rigged_lod1.skmesh",min_pixels=42},
            {mesh="models/salvager_rigged_lod2.skmesh",min_pixels=0}}},
+        wardrobe_binding("salvager","torso"),wardrobe_binding("salvager","legs"),
+        wardrobe_binding("salvager","boots"),wardrobe_binding("salvager","headwear"),
+        {mesh="models/salvager_hair_cropped.skmesh",material="surface"},
+        {mesh="models/salvager_hair_long.skmesh",material="surface"},
+        {mesh="models/ash_wolf.skmesh",material="ash_wolf_fur",lods={
+           {mesh="models/ash_wolf.skmesh",min_pixels=100},
+           {mesh="models/ash_wolf_lod1.skmesh",min_pixels=42},
+           {mesh="models/ash_wolf_lod2.skmesh",min_pixels=0}}},
         {mesh="models/salvager_axe.skmesh", material="surface"},
         {mesh="models/stone_cluster.mesh", material="surface"},
         {mesh="models/broken_timber.mesh", material="surface"},
@@ -103,14 +142,14 @@ visual_config {
     },
     scenery = {},
     actor_rigs={
-      -- Bounds union of actual sampled body+tool over rest and all walk
-      -- poses, padded 5mm for linear palette interpolation; no bind-pose cull.
+      -- Padded union of sampled base+wardrobe+tools+LOD over every authored pose, not bind-pose cull.
       {mesh="models/roadwarden_rigged.skmesh",rig="models/roadwarden_rigged.rig",
        idle_clip=1,move_clip=2,construct_clip=5,handle_clip=6,attack_clip=7,move_speed=1.18433,transition_seconds=.16,forward_yaw=0,turn_speed=9,
        -- Baked stance-contact markers (frames 0 and 16 of 32 Hz walk).
        -- Handling guides: load at shoulder/harness .81, unload at grounded reach .43.
        footfall_phases={0,.5},pickup_contact=.81,drop_contact=.43,
-       bounds_min={-.652,.000,-.509},bounds_max={.854,2.383,1.108},
+       bounds_min={-.652,-.005,-.509},bounds_max={.854,2.383,1.108},
+       wearables=wardrobe("roadwarden"),cosmetics=hair("roadwarden"),
        equipment={{resource="pickaxe",work_clip=4,work_contact=.62,mesh="models/roadwarden_pickaxe.skmesh"},{resource="axe",work_clip=3,work_contact=.58,mesh="models/roadwarden_axe.skmesh"}},
        cargo=cargo,cargo_bounds_min=cargo_min,cargo_bounds_max=cargo_max},
       {mesh="models/salvager_rigged.skmesh",rig="models/salvager_rigged.rig",
@@ -118,9 +157,16 @@ visual_config {
        -- Baked stance-contact markers (frames 0 and 16 of 32 Hz walk).
        -- Handling guides: load at shoulder/harness .81, unload at grounded reach .43.
        footfall_phases={0,.5},pickup_contact=.81,drop_contact=.43,
-       bounds_min={-.609,-.001,-.475},bounds_max={.797,2.224,1.034},
+       bounds_min={-.609,-.005,-.475},bounds_max={.797,2.224,1.034},
+       wearables=wardrobe("salvager"),cosmetics=hair("salvager"),
        equipment={{resource="axe",work_clip=3,work_contact=.58,mesh="models/salvager_axe.skmesh"},{resource="pickaxe",work_clip=4,work_contact=.62,mesh="models/salvager_pickaxe.skmesh"}},
-       cargo=cargo,cargo_bounds_min=cargo_min,cargo_bounds_max=cargo_max}
+       cargo=cargo,cargo_bounds_min=cargo_min,cargo_bounds_max=cargo_max},
+      -- Original 27-joint quadruped rig: no reuse of human work clips or
+      -- equipment. Four actual stance contacts, 2/3 metre per second nominal.
+      {mesh="models/ash_wolf.skmesh",rig="models/ash_wolf.rig",
+       idle_clip=1,move_clip=2,attack_clip=3,move_speed=.666667,transition_seconds=.12,forward_yaw=0,turn_speed=9,
+       footfall_phases={0,.25,.5,.75},bounds_min={-.259,-.008,-.990},bounds_max={.265,1.132,1.016},
+       equipment={},cargo={}}
     },
     water={material="water",depth_range=1.8,shallow={1,.98,.85},deep={.28,.48,.9},minimap={.10,.28,.48}},
     bridges={{mesh="models/bridge.mesh",span=12,lane=4}},

@@ -153,8 +153,77 @@ static void crowd_test(const char *root,const char *capture_path){
     v::client_audio_detach(audio);s::hierarchy_destroy(hierarchy);v::logistics_destroy(log);v::actors_destroy(actors);v::world_destroy(&w);
     a::asset_server_destroy(assets);v::client_audio_destroy(audio);v::content_destroy(&c);
 }
+struct TailProbe {size_t frames{},skip{};double energy{};float peak{};};
+static bool tail_sink(void *context,const float *pcm,size_t n){
+    auto &p=*static_cast<TailProbe *>(context);
+    for(size_t i=0;i<n;++i,++p.frames)if(p.frames>=p.skip){
+        for(uint32_t c=0;c<2;++c){const float x=pcm[2*i+c];p.energy+=double(x)*x;p.peak=fmaxf(p.peak,fabsf(x));}
+    }
+    return true;
+}
+static void camera_jump_test(const char *root){
+    constexpr char widely_separated[]=
+        "local costs,objects={},{} for i=1,240*40 do costs[i]=1 end "
+        "for _,x in ipairs({-102,-82,-62,62,82,102}) do objects[#objects+1]={mesh='models/forest_pine.mesh',"
+        "x=x,z=0,yaw=0,scale=1,width=.8,depth=.8} end "
+        "return {version=2,resources={{id='axe',name='Axe',unit_mass=1},{id='fiber',name='Fiber',unit_mass=1},"
+        "{id='timber',name='Timber',unit_mass=1},{id='iron',name='Iron',unit_mass=1},{id='stone',name='Stone',unit_mass=1},"
+        "{id='plank',name='Plank',unit_mass=1},{id='iron_ingot',name='Ingot',unit_mass=1}},"
+        "actors={{id='worker',name='Worker',mesh='worker.mesh',hp=100,speed=3,radius=.2}},"
+        "buildings={{id='store',name='Store',mesh='store.mesh',hp=100,width=1,depth=1}},"
+        "map={columns=240,rows=40,cell_size=1,costs=costs,objects=objects,"
+        "starts={{id='hall',building='store',x=0,z=-10}}}}";
+    auto *assets=a::asset_server_create({root,128,2,4,1,512,16<<20,32<<20,4096});
+    v::ClientAudio *audio=nullptr;
+    v::Content c{};char error[256]{};
+    check(assets&&v::client_audio_load(&audio,assets,"audio.lua")&&
+          v::content_load(&c,widely_separated,sizeof(widely_separated)-1,{4096,1<<20,4<<20,1<<16,1000000},error,sizeof(error)),
+          "wide forest fixture with real recorded assets");
+    v::EconomyActor actor{3,20,v::inventory_no_tool};v::EconomyBuilding building{20,20,2,0,1.1f};
+    v::EconomyDefinitions defs{};defs.content=&c;defs.actors=&actor;defs.actor_count=1;defs.buildings=&building;defs.building_count=1;
+    v::World w{};const uint32_t capacity=8+v::client_audio_entity_capacity(audio);
+    check(v::world_create(&w,&c,{{capacity,48,48},1<<20}),"wide world");
+    auto *actors=v::actors_create(&w,{1,1,1<<20,64});
+    auto *log=v::logistics_create(&w,actors,&defs,{8,4,1<<20});
+    auto *hierarchy=s::hierarchy_create(capacity);
+    e::EcsEntity camera{};s::Transform listener{};listener.translation={-82,0,0};
+    check(actors&&log&&hierarchy&&e::ecs_spawn(w.ecs,{&w.scene.local,1},&camera)==e::ECS_OK&&
+          e::ecs_set(w.ecs,camera,w.scene.local,&listener)==e::ECS_OK&&
+          v::client_audio_attach(audio,&w,log,camera,false,&defs),"wide camera and offline sound");
+    auto frame=[&](double dt){
+        check(v::client_audio_environment(audio,0,0,0,dt)&&
+              s::hierarchy_update(hierarchy,w.ecs,w.scene)==s::HIERARCHY_OK&&
+              v::client_audio_frame(audio,dt),"publish current camera and actual recorded PCM");
+    };
+    for(uint32_t i=0;i<50;++i)frame(.1);
+    const auto before=v::client_audio_stats(audio);check(before.frame_rms>0,"initial forest audible");
+    TailProbe probe{};probe.skip=v::client_audio_sample_rate(audio)/200; // authored 5 ms
+    check(v::client_audio_capture(audio,tail_sink,&probe),"PCM probe");
+    listener.translation.x=82;
+    check(e::ecs_set(w.ecs,camera,w.scene.local,&listener)==e::ECS_OK,"jump 164 metres");
+    frame(.02);
+    const auto moved=v::client_audio_stats(audio);
+    check(probe.frames==v::client_audio_sample_rate(audio)/50&&probe.energy>0&&moved.frame_rms>.001f&&
+          moved.emitted==before.emitted,"new nearby forest audible within first 20 ms, same recording instances");
+    const double jump_rms=sqrt(probe.energy/(2*(probe.frames-probe.skip)));
+    probe={};probe.skip=v::client_audio_sample_rate(audio)/200;
+    listener.translation.y=200;
+    check(e::ecs_set(w.ecs,camera,w.scene.local,&listener)==e::ECS_OK,"jump high out of all source range");
+    frame(.02);check(probe.frames>probe.skip&&probe.peak==0,"old spatial sound exactly silent after 5 ms dezipper");
+    probe={};probe.skip=v::client_audio_sample_rate(audio)/200;
+    listener.translation={-82,0,0};
+    check(e::ecs_set(w.ecs,camera,w.scene.local,&listener)==e::ECS_OK,"jump back to original forest");
+    frame(.02);check(probe.energy>0&&v::client_audio_stats(audio).emitted==before.emitted,
+          "return audible in first block without sample restart");
+    printf("Camera jump: 164m in one frame, initial RMS %.6f first 20ms %.6f after-ramp %.6f; far tail exactly silent\n",
+           before.frame_rms,moved.frame_rms,jump_rms);
+    check(v::client_audio_capture(audio,nullptr,nullptr),"stop probe");
+    v::client_audio_detach(audio);s::hierarchy_destroy(hierarchy);v::logistics_destroy(log);v::actors_destroy(actors);v::world_destroy(&w);
+    a::asset_server_destroy(assets);v::client_audio_destroy(audio);v::content_destroy(&c);
+}
 int main(int argc,char **argv){
     check(argc==2||(argc==4&&!strcmp(argv[2],"--capture")),"asset root [--capture path.wav]");
+    camera_jump_test(argv[1]);
     constexpr float markers[]{0,.5f};
     check(v::walk_contact_crossings(0,.49,1,markers,2)==0&&
           v::walk_contact_crossings(.49,.02,1,markers,2)==1&&
@@ -259,7 +328,7 @@ int main(int argc,char **argv){
     // The SAME active recordings must attenuate at actual camera altitude.
     s::Transform high{};high.translation.y=200;
     check(e::ecs_set(w.ecs,camera,w.scene.local,&high)==e::ECS_OK,"high camera listener");
-    tick();stats=v::client_audio_stats(audio);
+    tick();tick();stats=v::client_audio_stats(audio); // first 5 ms dezipper verified by camera_jump_test
     const float high_rms=stats.frame_rms;stage("high-camera");
     check(high_rms<1e-7f&&stats.emitted==loops,"high camera outside spatial max distance is silent");
     check(e::ecs_set(w.ecs,camera,w.scene.local,&listener)==e::ECS_OK,"restore near camera");
@@ -291,7 +360,7 @@ int main(int argc,char **argv){
     tick();const float water_near=v::client_audio_stats(audio).frame_rms;stage("water-near");
     s::Transform far_water{};far_water.translation={-100,0,0};
     check(e::ecs_set(w.ecs,camera,w.scene.local,&far_water)==e::ECS_OK,"listener away from actual wet cells");
-    tick();const float water_far=v::client_audio_stats(audio).frame_rms;stage("water-far");
+    tick();tick();const float water_far=v::client_audio_stats(audio).frame_rms;stage("water-far");
     check(water_near>0&&water_far<1e-7f&&v::client_audio_stats(audio).recorded_water_gain>.3f,
           "actual running-water recording is spatially audible near river, silent far away");
     printf("Spatial recorded water: near %.6f far %.6f\n",water_near,water_far);

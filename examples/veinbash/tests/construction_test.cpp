@@ -26,7 +26,7 @@ constexpr char economy[]=R"LUA(
 local hall={building='hall',capacity_units=100,capacity_kg=300,access_x=2,access_z=0,interact_range=.4}
 local mill={building='mill',capacity_units=20,capacity_kg=60,access_x=-2,access_z=0,interact_range=.4,
  construction={duration_ns=1000000000,inputs={{resource='wood',quantity=3},{resource='ore',quantity=2}}}}
-return {version=1,tools={},actors={{actor='worker',capacity_units=10,capacity_kg=50}},
+return {version=1,blocked_retry_ns=2000000000,tools={},actors={{actor='worker',capacity_units=10,capacity_kg=50}},
  buildings={hall,mill},deposits={{id='forest',resource='wood',x=7,z=7,interact_range=1,quantity=10,work_ns=100}},
  recipes={{id='saw',building='mill',duration_ns=1000000000,inputs={{resource='wood',quantity=1}},outputs={{resource='board',quantity=1}}}}}
 )LUA";
@@ -135,6 +135,18 @@ int main(){
           "assign owned construction worker, route to site");
     tick(actors,log,c,200000000);
     check(job(c,site).elapsed_ns==0&&!building(world,site)->finished,"travel not labor");
+    // A real actor temporarily blocks the sole reserved access after the
+    // worker has already committed. Do not pause construction on its first
+    // blocked movement tick; the blocker receives an actual clearing order.
+    e::EcsEntity blocker{};const v::ActorSpawn blocking{owner,0,1,-1};
+    check(v::actors_spawn(actors,&blocking,1,&blocker)==v::ACTORS_OK,"temporary construction access blocker");
+    bool blocked_tick=false;
+    for(unsigned i=0;i<80&&job(c,site).phase==v::CONSTRUCTION_TO_SITE;++i){
+        tick(actors,log,c,200000000);
+        if(movement(world,worker)==v::MOVE_BLOCKED){blocked_tick=true;break;}
+    }
+    check(blocked_tick&&job(c,site).phase==v::CONSTRUCTION_TO_SITE,"transient physical access blockage keeps construction route");
+    check(v::actors_move(actors,owner,&blocker,1,1,5)==v::ACTORS_OK,"blocker physically clears access");
     for(unsigned i=0;i<100&&job(c,site).phase==v::CONSTRUCTION_TO_SITE;++i)tick(actors,log,c,200000000);
     check(job(c,site).phase==v::CONSTRUCTION_WORKING&&job(c,site).elapsed_ns==0,"arrival interval not work");
     tick(actors,log,c,400000000);

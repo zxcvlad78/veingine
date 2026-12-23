@@ -229,24 +229,21 @@ def people():
         for b in rig.data.bones:
             if b.parent and joint_ids[b.parent.name] >= joint_ids[b.name]:
                 raise RuntimeError("non-parent-first skeleton")
-        for level in (1, 2):
-            objects = []
-            for obj in source.objects:
-                if obj.type != "MESH" or obj.get("equipped_tool"):
-                    continue
-                # Preserve all silhouette parts (including hands, helmet/hood,
-                # torso, boots, armour) independently. Small facial details
-                # are retained in LOD1, dropped only in distant LOD2.
-                if level == 2 and obj.name.startswith(("Skin brow", "Narrow eye shadow",
-                                                        "Closed mouth seam", "Anatomical nose")):
-                    continue
-                result = copy_reduced(obj, destination, .35 if level == 1 else .16)
-                result["valid_atlas_regions"] = source_regions(obj, 4)
-                objects.append(result)
-            data = payload(objects, joint_ids)
-            write_indexed(ROOT / f"{name}_lod{level}.skmesh", data, len(joint_ids))
-            for obj in objects:
-                bpy.data.objects.remove(obj, do_unlink=True)
+        role=name.removesuffix("_rigged")
+        for slot in ("body","torso","legs","boots","headwear"):
+            for level in (1,2):
+                objects=[]
+                for obj in source.objects:
+                    if obj.type!="MESH" or obj.get("wear_slot")!=slot or obj.get("equipped_tool"):continue
+                    if level==2 and obj.name.startswith(("Skin brow","Narrow eye shadow",
+                                                            "Closed mouth seam","Anatomical nose")):continue
+                    result=copy_reduced(obj,destination,.40 if level==1 else .19)
+                    result["valid_atlas_regions"]=source_regions(obj,4)
+                    objects.append(result)
+                data=payload(objects,joint_ids)
+                key=name if slot=="body" else f"{role}_{slot}"
+                write_indexed(ROOT/f"{key}_lod{level}.skmesh",data,len(joint_ids))
+                for obj in objects:bpy.data.objects.remove(obj,do_unlink=True)
 
 
 if __name__ == "__main__":

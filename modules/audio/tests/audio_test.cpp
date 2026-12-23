@@ -57,6 +57,33 @@ static void stereo_is(const float *out, const float *mono, size_t frames, float 
     }
 }
 
+static void coefficient_ramp(){
+    auto *m=audio_create({48000,1,1,8,64,1,4});
+    CHECK(m);
+    const float constant[]{.5f,.5f};
+    const auto clip=audio_load_pcm(m,constant,2,1,48000);
+    CHECK(clip.generation);
+    const auto voice=audio_play_spatial(m,clip,{1,0,true},0,{{0,0,0},1,2});
+    CHECK(voice.generation);
+    float out[12]{};
+    CHECK(audio_mix(m,out,1)&&near(out[0],.5f)&&near(out[1],.5f));
+    CHECK(audio_begin_update(m)&&audio_set_listener(m,{{10,0,0},{1,0,0}}));
+    audio_end_update(m);
+    CHECK(audio_mix(m,out,2));
+    const float down_first[]{.5f,.375f};
+    stereo_is(out,down_first,2,1,1);
+    CHECK(audio_mix(m,out,4));
+    const float down_tail[]{.25f,.125f,0,0};
+    stereo_is(out,down_tail,4,1,1);
+    CHECK(audio_begin_update(m)&&audio_set_voice_spatial(m,voice,{{10,0,0},1,2}));
+    audio_end_update(m);
+    CHECK(audio_mix(m,out,6));
+    const float up[]{0,.125f,.25f,.375f,.5f,.5f};
+    stereo_is(out,up,6,1,1);
+    AudioMixStats stats{};
+    CHECK(audio_mix_stats(m,&stats)&&!stats.clipped_samples&&near(stats.preclip_peak,.5f));
+    audio_destroy(m);
+}
 static void wav_test(AudioMixer *mixer) {
     // PCM16 mono WAV, 24000 Hz, 2 frames: zero, 0.5.
     const unsigned char wav[] = {'R',  'I',  'F', 'F', 40,   0,    0, 0, 'W', 'A', 'V', 'E',
@@ -389,6 +416,7 @@ static void resample_limit_test() {
 
 int main() {
     CHECK(SDL_SetMemoryFunctions(tracked_malloc, tracked_calloc, tracked_realloc, tracked_free));
+    coefficient_ramp();
     wav_validation_test();
     spatial_bus_test();
     bus_peak_budget_test();
@@ -480,7 +508,10 @@ int main() {
         SDL_Delay(10);
         CHECK(audio_backend_stats(mixer, &stats));
     } while (stats.frames_submitted == 0 && SDL_GetTicks() < until);
-    CHECK(stats.callbacks > 0 && stats.frames_submitted > 0 && stats.submit_failures == 0);
+    CHECK(stats.callbacks > 0 && stats.frames_submitted > 0 && stats.submit_failures == 0&&
+          stats.device_sample_rate&&stats.device_buffer_frames);
+    printf("SDL dummy device period: %u frames at %uHz (%.1fms)\n",stats.device_buffer_frames,
+        stats.device_sample_rate,1000.*stats.device_buffer_frames/stats.device_sample_rate);
     // Dummy cadence must continue after initial prefill. Use a wide deadline
     // and rate window to avoid implying hard-real-time hardware guarantees.
     const AudioBackendStats initial_stats = stats;
@@ -495,11 +526,13 @@ int main() {
     printf("Audio dummy cadence: %llu frames in %llu ms, %llu callbacks\n",
            static_cast<unsigned long long>(submitted), static_cast<unsigned long long>(elapsed),
            static_cast<unsigned long long>(stats.callbacks - initial_stats.callbacks));
+    CHECK(audio_begin_update(mixer));
     CHECK(audio_set_voice(mixer, device_voice, 0.3f, -0.2f));
     CHECK(audio_set_master_gain(mixer, 0.5f));
     CHECK(audio_set_voice_spatial(mixer, device_voice, {{0, 0, 2}, 1, 5}));
     CHECK(audio_set_listener(mixer, {{4, 0, 0}, {0, 0, 1}}));
     CHECK(audio_set_bus_gain(mixer, 0, 0.2f));
+    audio_end_update(mixer);
     CHECK(audio_unload(mixer, device_clip));
     CHECK(!audio_is_playing(mixer, device_voice));
     audio_close_device(mixer);

@@ -5,6 +5,7 @@
 #include "client/input/commands.hpp"
 #include "client/input/input.hpp"
 #include "client/render/render.hpp"
+#include "client/render/impact_fx.hpp"
 #include "simulation/economy/logistics.hpp"
 #include "veingine/animation/player.hpp"
 
@@ -74,9 +75,21 @@ bool smoke_gather(Client &c,uint64_t step_ns,const char *cargo_capture) {
     // A real worker has to gather several units, carry them, and deliver.
     // The test limit is duration, not a bypass of route/work/capacity rules.
     const uint64_t limit=120000000000ULL/step_ns;
-    bool loaded_seen=false,captured=false,work_seen=false;
+    bool loaded_seen=false,captured=false,work_seen=false,impact_seen=false;
+    const bool effect=client_impact_fx_resource_defined(c.impact_fx,d.resource);
     for(uint64_t i=0;i<limit;++i){
+        const auto previous_fx=client_impact_fx_stats(c.impact_fx);
         if(!smoke_tick(c,step_ns)||!inventory_quantity(stock,local_headquarters(c),d.resource,&quantity))return false;
+        LogisticsTask actual{};
+        if(effect&&logistics_task(c.logistics,worker,&actual)&&actual.commit.tick==logistics_tick_id(c.logistics)&&
+           actual.commit.kind==LOGISTICS_COMMIT_EXTRACT&&actual.commit.amount&&surveyed(c,d.x,d.z)){
+            const auto now=client_impact_fx_stats(c.impact_fx);
+            if(now.events<=previous_fx.events||now.emitted<=previous_fx.emitted||!now.live)return false;
+            if(!client_impact_fx_tick(c.impact_fx,step_ns,[](void *ctx,float x,float z){return surveyed(*static_cast<Client *>(ctx),x,z);},&c))return false;
+            const auto duplicate=client_impact_fx_stats(c.impact_fx);
+            if(duplicate.events!=now.events||duplicate.emitted!=now.emitted||duplicate.live!=now.live)return false;
+            impact_seen=true;
+        }
         uint64_t carried{};bool shown{};uint32_t shown_resource{};
         if(!inventory_quantity(stock,worker,d.resource,&carried)||
            !actor_visual_cargo_matches(c.world,c.render_ids,c.actor_visual_ids,c.assets,stock,worker,&shown,&shown_resource)||
@@ -98,13 +111,15 @@ bool smoke_gather(Client &c,uint64_t step_ns,const char *cargo_capture) {
             c.cx=pos->translation.x;c.cz=pos->translation.z;c.height=c.config->min_height;
             captured=draw(&c,nullptr)&&capture(c,cargo_capture);
             c.cx=ox;c.cz=oz;c.height=oh;
-            if(!captured)return false;
+            if(!captured||(effect&&impact_seen&&!client_impact_fx_stats(c.impact_fx).submitted))return false;
         }
         if(quantity>before){
             printf("Veinbash gather/deliver: %llu units delivered in %.2fs; real cargo visibility %s\n",
                    (unsigned long long)(quantity-before),double(i+1)*double(step_ns)*1e-9,loaded_seen&&!shown?"PASS":"FAIL");
             printf("Veinbash actual harvesting animation: %s\n",work_seen?"PASS":"FAIL");
-            return work_seen&&loaded_seen&&!shown&&(!cargo_capture||captured);
+            printf("Veinbash extraction contact particles: %s (%llu events, %llu emitted)\n",(!effect||impact_seen)?"PASS":"FAIL",
+                (unsigned long long)client_impact_fx_stats(c.impact_fx).events,(unsigned long long)client_impact_fx_stats(c.impact_fx).emitted);
+            return work_seen&&loaded_seen&&!shown&&(!effect||impact_seen)&&(!cargo_capture||captured);
         }
         LogisticsTask task{};
         if(!logistics_task(c.logistics,worker,&task)||task.phase==LOGISTICS_PAUSED){

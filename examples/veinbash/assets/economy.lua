@@ -8,8 +8,20 @@ return {
  handling_ns=1000000000,
  tools={{resource="axe"},{resource="pickaxe"}},
  actors={
-  {actor="roadwarden",capacity_units=12,capacity_kg=40,equipped_tool="pickaxe"},
-  {actor="salvager",capacity_units=16,capacity_kg=52,equipped_tool="axe"}
+  -- Each bootstrap garment is a real quantity, reserved by an authored slot.
+  -- Recruited actors receive only the empty layout and must acquire gear.
+  {actor="roadwarden",capacity_units=12,capacity_kg=40,equipped_tool="pickaxe",slots={
+   {id="torso",items={"roadwarden_torso"},initial="roadwarden_torso"},
+   {id="legs",items={"roadwarden_legs"},initial="roadwarden_legs"},
+   {id="feet",items={"roadwarden_boots"},initial="roadwarden_boots"},
+   {id="head",items={"roadwarden_headwear"},initial="roadwarden_headwear"}}},
+  {actor="salvager",capacity_units=16,capacity_kg=52,equipped_tool="axe",slots={
+   {id="torso",items={"salvager_torso"},initial="salvager_torso"},
+   {id="legs",items={"salvager_legs"},initial="salvager_legs"},
+   {id="feet",items={"salvager_boots"},initial="salvager_boots"},
+   {id="head",items={"salvager_headwear"},initial="salvager_headwear"}}},
+  -- No fabricated pockets, tools or humanoid clothing on a wild quadruped.
+  {actor="ash_wolf",capacity_units=0,capacity_kg=0}
  },
  buildings={
   {building="hearth",capacity_units=500,capacity_kg=1800,access_x=0,access_z=6,interact_range=1.5},
@@ -29,7 +41,25 @@ return {
   {id="craft_axe",building="hearth",duration_ns=5500000000,
    inputs={{resource="plank",quantity=1},{resource="iron_ingot",quantity=1}},outputs={{resource="axe",quantity=1}}},
   {id="craft_pickaxe",building="hearth",duration_ns=7000000000,
-   inputs={{resource="plank",quantity=1},{resource="iron_ingot",quantity=1}},outputs={{resource="pickaxe",quantity=1}}}
+   inputs={{resource="plank",quantity=1},{resource="iron_ingot",quantity=1}},outputs={{resource="pickaxe",quantity=1}}},
+  -- Simple woven clothing and bound/forged protective pieces at the hearth.
+  -- All garments require real materials and processing; recruits receive none.
+  {id="craft_roadwarden_torso",building="hearth",duration_ns=12000000000,
+   inputs={{resource="fiber",quantity=18},{resource="iron_ingot",quantity=1}},outputs={{resource="roadwarden_torso",quantity=1}}},
+  {id="craft_roadwarden_legs",building="hearth",duration_ns=7000000000,
+   inputs={{resource="fiber",quantity=14}},outputs={{resource="roadwarden_legs",quantity=1}}},
+  {id="craft_roadwarden_boots",building="hearth",duration_ns=8000000000,
+   inputs={{resource="fiber",quantity=12},{resource="plank",quantity=1}},outputs={{resource="roadwarden_boots",quantity=1}}},
+  {id="craft_roadwarden_headwear",building="hearth",duration_ns=9000000000,
+   inputs={{resource="fiber",quantity=5},{resource="iron_ingot",quantity=1}},outputs={{resource="roadwarden_headwear",quantity=1}}},
+  {id="craft_salvager_torso",building="hearth",duration_ns=8000000000,
+   inputs={{resource="fiber",quantity=12}},outputs={{resource="salvager_torso",quantity=1}}},
+  {id="craft_salvager_legs",building="hearth",duration_ns=6500000000,
+   inputs={{resource="fiber",quantity=10}},outputs={{resource="salvager_legs",quantity=1}}},
+  {id="craft_salvager_boots",building="hearth",duration_ns=7000000000,
+   inputs={{resource="fiber",quantity=9},{resource="plank",quantity=1}},outputs={{resource="salvager_boots",quantity=1}}},
+  {id="craft_salvager_headwear",building="hearth",duration_ns=4500000000,
+   inputs={{resource="fiber",quantity=4}},outputs={{resource="salvager_headwear",quantity=1}}}
  },
  recruitments={
   {id="train_roadwarden",building="hearth",actor="roadwarden",duration_ns=9000000000,

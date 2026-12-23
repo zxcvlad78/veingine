@@ -8,41 +8,89 @@ constexpr unsigned cols=6,rows=(HUD_ACTION_COUNT-1+cols-1)/cols; // global Build
 constexpr float edge=14,gap=5,roster_size=36,group_height=27;
 }
 HudLayout hud_layout(float w,float h,const ClientConfig &c){
-    HudLayout l{};const float bottom=float(c.hud_height),y=h-bottom;
+    HudLayout l{};if(!isfinite(w)||!isfinite(h)||w<=4*edge||h<=c.hud_height+c.header_height)return l;
+    const float bottom=float(c.hud_height),y=h-bottom;
     l.top={0,0,w,float(c.header_height)};
-    const float map_size=fminf(float(c.map_side),bottom-2*edge);
-    const float slot=floorf((bottom-2*edge-(rows-1)*gap-20)/rows);
-    const float commands=2*edge+cols*slot+(cols-1)*gap;
-    const float inv=fminf(230,fmaxf(146,w*.17f));
+    const float top_inset=fminf(edge,l.top.height*.25f),top_height=fmaxf(0,l.top.height-2*top_inset);
+    const float title_width=fminf(240,w*.25f),population_width=fminf(154,w*.15f);
+    l.top_title={edge,top_inset,fmaxf(0,title_width-2*edge),top_height};
+    l.top_resources={title_width,top_inset,fmaxf(0,w-title_width-population_width),top_height};
+    l.top_population={w-population_width,top_inset,fmaxf(0,population_width-edge),top_height};
+    // Reserve room for the portrait/detail panel before allocating the command
+    // grid. Narrow windows reduce grid and minimap size, never negative panels.
+    const float map_size=fminf(fminf(float(c.map_side),bottom-2*edge),w*.19f);
+    const float inv=fminf(230,w*.16f);
     const float left=map_size+2*edge;
+    const float detail_reserve=w*.29f;
+    const float slot=fmaxf(0,floorf(fminf((bottom-2*edge-(rows-1)*gap-20)/rows,
+                         (w-left-inv-detail_reserve-2*edge-(cols-1)*gap)/cols)));
+    const float commands=2*edge+cols*slot+(cols-1)*gap;
     l.map_frame={0,y,left,bottom};l.map={edge,y+(bottom-map_size)*.5f,map_size,map_size};
     l.inventory_frame={w-inv-commands,y,inv,bottom};
-    l.inventory={w-inv-commands+edge,y+edge+22,inv-2*edge,bottom-2*edge-44};
+    l.inventory_heading={l.inventory_frame.x+edge,y+edge,fmaxf(0,inv-2*edge),20};
+    l.inventory={w-inv-commands+edge,y+edge+22,fmaxf(0,inv-2*edge),fmaxf(0,bottom-2*edge-44)};
     l.commands_frame={w-commands,y,commands,bottom};
-    l.details_frame={left,y,w-left-inv-commands,bottom};
-    const float portrait_size=fminf(bottom*.57f,l.details_frame.width*.28f);
+    l.commands_heading={l.commands_frame.x+edge,y+edge,fmaxf(0,commands-2*edge),20};
+    l.details_frame={left,y,fmaxf(0,w-left-inv-commands),bottom};
+    const float usable_h=fmaxf(0,bottom-2*edge-32);
+    const float portrait_size=fmaxf(0,fminf(usable_h,fminf(bottom*.57f,l.details_frame.width*.28f)));
     l.portrait={left+edge,y+edge,portrait_size,portrait_size};
     l.details={l.portrait.x+portrait_size+edge,y+edge,
-               l.details_frame.x+l.details_frame.width-edge-(l.portrait.x+portrait_size+edge),bottom-2*edge-32};
-    l.status={left+edge,h-edge-28,l.details_frame.width-2*edge,28};
+               fmaxf(0,l.details_frame.x+l.details_frame.width-edge-(l.portrait.x+portrait_size+edge)),usable_h};
+    l.status={left+edge,h-edge-28,fmaxf(0,l.details_frame.width-2*edge),28};
     l.roster={l.details.x,l.details.y+30,l.details.width,fmaxf(0,l.status.y-l.details.y-33)};
     l.group_count=c.group_count<=max_control_groups?c.group_count:0;
     const float gw=l.group_count?fminf(43,(w-2*edge)/l.group_count):0;
-    for(uint32_t i=0;i<l.group_count;++i)l.group_cells[i]={edge+i*gw,y-group_height,gw-gap,group_height};
+    for(uint32_t i=0;i<l.group_count;++i)l.group_cells[i]={edge+i*gw,y-group_height,fmaxf(0,gw-gap),group_height};
     return l;
+}
+ui::UiRect hud_map_fit(ui::UiRect box,float world_width,float world_depth){
+    if(!isfinite(world_width)||!isfinite(world_depth)||world_width<=0||world_depth<=0||
+       !isfinite(box.width)||!isfinite(box.height)||box.width<=0||box.height<=0)return {};
+    const double scale=fmin(double(box.width)/world_width,double(box.height)/world_depth);
+    const float w=float(world_width*scale),h=float(world_depth*scale);
+    return {box.x+(box.width-w)*.5f,box.y+(box.height-h)*.5f,w,h};
+}
+bool hud_label(ui::UiContext *ctx,const ui::UiFont &font,ui::UiRect r,const char *label,ui::UiColor tint,float scale){
+    if(!ctx||!label||!isfinite(scale)||scale<=0)return false;
+    if(r.width<=1||r.height<=0)return true;
+    const size_t bytes=strlen(label);const auto extent=ui::ui_measure_text(font,label,bytes);
+    if(extent.y<=0||!isfinite(extent.x)||!isfinite(extent.y))return false;
+    scale=fminf(scale,r.height/extent.y);
+    if(extent.x>0)scale=fminf(scale,fmaxf(scale*.85f,(r.width-1)/extent.x));
+    const float y=r.y+fmaxf(0,(r.height-extent.y*scale)*.5f);
+    const float available=(r.width-1)/scale;
+    size_t accepted=bytes;float advance=0;bool ellipsis=false;
+    constexpr char dots[]="...";
+    if(extent.x>available){
+        const float suffix=ui::ui_measure_text(font,dots,sizeof(dots)-1).x;
+        if(suffix>available)return true;
+        accepted=0;ellipsis=true;
+        for(size_t offset=0;offset<bytes;){
+            const auto cp=ui::ui_utf8_next(label,bytes,&offset);if(cp=='\n'||cp=='\r')break;
+            const auto *glyph=ui::ui_font_glyph(font,cp);const float next=advance+(glyph?glyph->advance:0);
+            if(next+suffix>available)break;
+            advance=next;accepted=offset;
+        }
+    }
+    if(!ui::ui_push_clip(ctx,r))return false;
+    const bool ok=ui::ui_text_scaled(ctx,font,{r.x,y},label,accepted,tint,scale)&&
+        (!ellipsis||ui::ui_text_scaled(ctx,font,{r.x+advance*scale,y},dots,sizeof(dots)-1,tint,scale));
+    return ui::ui_pop_clip(ctx)&&ok;
 }
 void hud_commands(HudLayout *l,HudActionMask mask,bool global_build){
     if(!l)return;
     for(auto &cell:l->command_cells)cell={};
-    const float slot=floorf((l->commands_frame.height-2*edge-(rows-1)*gap-20)/rows);
+    const float slot=fmaxf(0,floorf(fminf((l->commands_frame.height-2*edge-(rows-1)*gap-20)/rows,
+                       (l->commands_frame.width-2*edge-(cols-1)*gap)/cols)));
     const float gx=l->commands_frame.x+edge,gy=l->commands_frame.y+edge+20;
     unsigned n=0;
     for(unsigned i=0;i<HUD_ACTION_COUNT;++i){
-        if(i==HUD_BUILD||!(mask&hud_action_bit(HudAction(i)))||n>=cols*rows)continue;
+        if(i==HUD_BUILD||!(mask&hud_action_bit(HudAction(i)))||n>=cols*rows||slot<=0)continue;
         l->command_cells[i]={gx+(n%cols)*(slot+gap),gy+(n/cols)*(slot+gap),slot,slot};++n;
     }
-    const float size=fmaxf(0,l->top.height-12),title=fminf(240,l->top.width*.25f);
-    l->global_build=global_build?ui::UiRect{title-size-8,6,size,size}:ui::UiRect{};
+    const float size=fminf(l->top_title.width,l->top_title.height);
+    l->global_build=global_build&&size>0?ui::UiRect{l->top_title.x+l->top_title.width-size,l->top_title.y,size,size}:ui::UiRect{};
 }
 bool hud_contains(ui::UiRect r,float x,float y){return x>=r.x&&y>=r.y&&x<r.x+r.width&&y<r.y+r.height;}
 bool hud_world_marker_visible(float x,float y,float width,float height,uint32_t header,uint32_t bottom,float margin){

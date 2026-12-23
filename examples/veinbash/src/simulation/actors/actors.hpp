@@ -17,6 +17,9 @@ struct ActorSpawn {
     ecs::EcsEntity owner;
     uint32_t definition;
     float x, z;
+    float body_scale{}; // zero samples from the authored range
+    uint64_t appearance_seed{}; // zero uses deterministic spawn sequence
+    uint64_t appearance_code{UINT64_MAX}; // automatic unless explicitly authored
 };
 enum ActorStatus { ACTORS_OK, ACTORS_INVALID, ACTORS_LIMIT, ACTORS_OCCUPIED, ACTORS_NO_PATH };
 struct ActorRuntimeStats {
@@ -61,6 +64,17 @@ ActorStatus actors_move_access(Actors *,ecs::EcsEntity owner,ecs::EcsEntity acto
 using AccessPredicate=bool (*)(void *,float x,float z);
 ActorStatus actors_move_access_filtered(Actors *,ecs::EcsEntity owner,ecs::EcsEntity actor,float x,float z,float range,
                                        AccessPredicate,void *context);
+// Bounded per-travel-leg exclusions. A failed physical approach is not
+// immediately reissued to the same reserved cell; map changes invalidate
+// the previous failure snapshot. Exhaustion reports NO_PATH, not an
+// unbounded orbit through the same alternatives.
+inline constexpr uint32_t access_failed_slot_limit=16;
+struct AccessRetryHistory {
+    uint64_t revision{};
+    uint32_t count{},slots[access_failed_slot_limit]{};
+};
+ActorStatus actors_retry_access(Actors *,ecs::EcsEntity owner,ecs::EcsEntity actor,
+                                float x,float z,float range,AccessRetryHistory *);
 // Revalidate the actor's current reserved access target against physical
 // occupancy, claims and actual interaction range (not intermediate traffic).
 bool actors_access_target_available(Actors *,ecs::EcsEntity actor,float x,float z,float range);
@@ -72,7 +86,20 @@ struct RouteProgress {
     double metres{};
     uint32_t detour_goal{UINT32_MAX},detour_steps{};
     double detour_metres{};
+    uint32_t waypoint_goal{UINT32_MAX},destination{UINT32_MAX};
+    double waypoint_metres{},target_metres{};
 };
+struct RouteProgressTracker {
+    RouteHandle route{};
+    uint64_t revision{},stalled_ns{},best_rank{UINT64_MAX};
+    double best_distance{},best_detour_distance{},best_waypoint_distance{},best_target_distance{};
+    uint32_t best_detour_goal{UINT32_MAX},best_detour_steps{UINT32_MAX},best_waypoint_goal{UINT32_MAX};
+    bool target_observed{};
+};
+// Physical progress monitor shared by combat and work orders. Counts elapsed
+// time across oscillating movement states; genuine global, retained-detour,
+// or direct-segment improvement resets the deadline, not a nominal state change.
+bool actors_route_stalled(const Actors *,ecs::EcsEntity actor,uint64_t dt_ns,uint64_t retry_ns,RouteProgressTracker *);
 bool actors_route_progress(const Actors *,ecs::EcsEntity actor,RouteProgress *);
 // Bounded physical movement outside an interaction circle: queue staging
 // for an active travel order or clearance after completed work. Optional

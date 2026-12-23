@@ -65,7 +65,7 @@ void choose_deposit(Client &c,uint32_t i){
              c.content->resources[d.resource].name,(unsigned long long)left);
 }
 ui::UiRect minimap(const Client &c) {
-    return hud_layout(float(c.w),float(c.h),*c.config).map;
+    return hud_map_fit(hud_layout(float(c.w),float(c.h),*c.config).map,c.content->map_width,c.content->map_depth);
 }
 void pan_to(Client &c, float x, float z) {
     const float w=c.content->map_width*.5f,d=c.content->map_depth*.5f;

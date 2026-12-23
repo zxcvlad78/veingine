@@ -18,6 +18,8 @@ struct ConstructionTask {
     uint64_t elapsed_ns;
     ConstructionPhase phase;
     ConstructionStatus status;
+    RouteProgressTracker progress{};
+    AccessRetryHistory failed_access{};
 };
 // Setup before gameplay, owner thread. World, actors, logistics and definitions
 // outlive the runtime; failed component setup requires discarding the world.

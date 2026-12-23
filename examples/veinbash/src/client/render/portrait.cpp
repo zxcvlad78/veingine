@@ -5,6 +5,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 namespace veingine::examples::veinbash {
 namespace r3=renderer3d;
 namespace gfx=graphics;
@@ -84,16 +85,19 @@ bool portrait_view(const PortraitSettings &s,const r3::Bounds3D &bounds,const sc
 bool client_portrait_create(ClientPortrait *out,const ClientAssets &a,const PortraitSettings &settings,gfx::RenderError *error){
     if(!out||out->scratch||!portrait_settings_valid(settings))return fail(error,"invalid initialization");
     ClientPortrait p{};p.settings=settings;
-    // Body + two authored visual-slot entities; allocate once, no tick alloc.
-    constexpr uint32_t max_parts=3;
+    const uint32_t max_parts=actor_visual_capacity(a);
+    if(!max_parts||size_t(max_parts)>SIZE_MAX/sizeof(r3::RenderItem)||size_t(max_parts)>SIZE_MAX/sizeof(ecs::EcsEntity))
+        return fail(error,"invalid part capacity");
+    p.capacity=max_parts;p.items=static_cast<r3::RenderItem *>(calloc(max_parts,sizeof(r3::RenderItem)));
+    p.children=static_cast<ecs::EcsEntity *>(calloc(max_parts,sizeof(ecs::EcsEntity)));
     p.scratch=r3::render_create(max_parts,a.server,a.mesh_type,a.texture_type,a.material_type,max_parts);
-    if(!p.scratch||!gfx::target_create(&p.hdr,int(settings.size),int(settings.size),gfx::TargetColorFormat::rgba16f,true,gfx::TextureFilter::linear,error)||
+    if(!p.items||!p.children||!p.scratch||!gfx::target_create(&p.hdr,int(settings.size),int(settings.size),gfx::TargetColorFormat::rgba16f,true,gfx::TextureFilter::linear,error)||
        !gfx::target_create(&p.display,int(settings.size),int(settings.size),gfx::TargetColorFormat::rgba8,false,gfx::TextureFilter::linear,error)){
         client_portrait_destroy(&p);return false;
     }
     *out=p;return true;
 }
-void client_portrait_destroy(ClientPortrait *p){if(!p)return;gfx::target_destroy(&p->display);gfx::target_destroy(&p->hdr);r3::render_destroy(p->scratch);*p={};}
+void client_portrait_destroy(ClientPortrait *p){if(!p)return;gfx::target_destroy(&p->display);gfx::target_destroy(&p->hdr);r3::render_destroy(p->scratch);free(p->items);free(p->children);*p={};}
 uint32_t client_portrait_texture(const ClientPortrait *p,ecs::EcsEntity selected){return p&&p->ready&&(p->entity == selected)?p->display.color:0;}
 bool client_portrait_draw(ClientPortrait *p,const World &w,const r3::RenderComponents &ids,
                           const ActorVisualComponents &visual,const ClientAssets &a,ecs::EcsComponent lod,
@@ -107,7 +111,7 @@ bool client_portrait_draw(ClientPortrait *p,const World &w,const r3::RenderCompo
     const auto period=(UINT64_C(1000000000)+p->settings.refresh_hz-1)/p->settings.refresh_hz;
     if(p->ready&&(p->entity == selected)&&now_ns>=p->rendered_ns&&now_ns-p->rendered_ns<period)return true;
     p->ready=false;p->entity={};
-    r3::RenderItem items[3]{};items[0]={selected,finest(w,a,lod,selected)};
+    auto *items=p->items;items[0]={selected,finest(w,a,lod,selected)};
     const auto selected_mesh=items[0].mesh_override.generation?items[0].mesh_override:mesh->mesh;
     const auto *native=static_cast<const r3::Mesh3D *>(assets::asset_get(a.server,selected_mesh,a.mesh_type));
     if(!native)return true; // resource may be unavailable, no stale display
@@ -116,8 +120,10 @@ bool client_portrait_draw(ClientPortrait *p,const World &w,const r3::RenderCompo
     r3::View3D view{};r3::DirectionalLightParams lighting{};
     if(!portrait_view(p->settings,*bounds,global->matrix,actor_mode,&view,&lighting))return true;
     uint32_t count=1;
-    if(actor_mode){ecs::EcsEntity children[2]{};const uint32_t n=actor_visual_parts(w,visual,selected,children);
-        for(uint32_t i=0;i<n;++i)items[count++]={children[i],finest(w,a,lod,children[i])};}
+    if(actor_mode){
+        uint32_t n{};if(!actor_visual_parts(w,visual,selected,p->children,p->capacity-1,&n))return fail(error,"invalid actor parts");
+        for(uint32_t i=0;i<n;++i)items[count++]={p->children[i],finest(w,a,lod,p->children[i])};
+    }
     RasterState old{};capture(&old);
     gfx::target_bind(&p->hdr);glViewport(0,0,p->hdr.width,p->hdr.height);
     glEnable(GL_DEPTH_TEST);glEnable(GL_CULL_FACE);glDisable(GL_BLEND);glDisable(GL_SCISSOR_TEST);glDisable(GL_FRAMEBUFFER_SRGB);

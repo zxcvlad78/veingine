@@ -272,11 +272,23 @@ return {
   {id="axe",name="Wood axe",unit_mass=1.6},
   {id="pickaxe",name="Pickaxe",unit_mass=3.1},
   {id="plank",name="Sawn plank",unit_mass=2.4},
-  {id="iron_ingot",name="Iron ingot",unit_mass=10}
+  {id="iron_ingot",name="Iron ingot",unit_mass=10},
+  -- Independent real wardrobe items. Mass kg per garment; no body-baked clothes.
+  {id="roadwarden_torso",name="Warden coat",unit_mass=2.8},
+  {id="roadwarden_legs",name="Warden trousers",unit_mass=1.3},
+  {id="roadwarden_boots",name="Warden boots",unit_mass=1.6},
+  {id="roadwarden_headwear",name="Warden helmet",unit_mass=1.1},
+  {id="salvager_torso",name="Salvager tunic",unit_mass=.9},
+  {id="salvager_legs",name="Salvager trousers",unit_mass=.7},
+  {id="salvager_boots",name="Salvager boots",unit_mass=1.2},
+  {id="salvager_headwear",name="Salvager hood",unit_mass=.25}
  },
  actors={
-  {id="roadwarden",name="Roadwarden",mesh="models/roadwarden_rigged.skmesh",hp=120,speed=1.42,radius=.55,sight=18,attack={damage=12,reach=1.2,period_ns=1250000000,impact_ns=700000000}},
-  {id="salvager",name="Salvager",mesh="models/salvager_rigged.skmesh",hp=85,speed=1.55,radius=.45,sight=16,attack={damage=9,reach=1.05,period_ns=1250000000,impact_ns=700000000}}
+  {id="roadwarden",name="Roadwarden",mesh="models/roadwarden_rigged.skmesh",hp=120,speed=1.42,radius=.55,sight=18,appearance={race="human",scale_min=.96,scale_max=1.07},attack={damage=12,reach=1.2,period_ns=1250000000,impact_ns=700000000}},
+  {id="salvager",name="Salvager",mesh="models/salvager_rigged.skmesh",hp=85,speed=1.55,radius=.45,sight=16,appearance={race="human",scale_min=.95,scale_max=1.06},attack={damage=9,reach=1.05,period_ns=1250000000,impact_ns=700000000}},
+  -- Physical body-circle approximation; not the protruding tail/pose bounds.
+  -- Jaw strike animation is one second, actual closure at 0.60s.
+  {id="ash_wolf",name="Ash Wolf",mesh="models/ash_wolf.skmesh",hp=74,speed=.95,radius=.34,sight=20,appearance={race="wolf",scale_min=.90,scale_max=1.14},attack={damage=8,reach=.42,period_ns=1000000000,impact_ns=600000000}}
  },
  buildings={
   {id="hearth",name="Cinder Hearth",mesh="models/hearth.mesh",hp=780,width=6,depth=6,foundation_max_height_delta=.05,sight=26},

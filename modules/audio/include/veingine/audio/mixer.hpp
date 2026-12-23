@@ -13,6 +13,7 @@ struct AudioConfig {
     uint32_t scratch_frames;
     size_t max_pcm_bytes;
     uint32_t max_buses = 1; // bus 0 preserves legacy playback
+    uint32_t gain_ramp_frames = 0; // optional dezipper on existing voice coefficient changes
 };
 
 // A single control thread owns the mixer. The SDL playback callback is the
@@ -20,6 +21,11 @@ struct AudioConfig {
 // Output is interleaved stereo float PCM at config.sample_rate.
 AudioMixer *audio_create(const AudioConfig &config);
 void audio_destroy(AudioMixer *mixer);
+// Single control-thread transaction: the device callback sees either the
+// previous or complete new listener/source state, never an intermediate mix.
+// Only mixer control APIs (not device lifecycle) may run inside this scope.
+bool audio_begin_update(AudioMixer *);
+void audio_end_update(AudioMixer *);
 // Bus indices [0, max_buses); all bus gains and master start at one.
 bool audio_set_master_gain(AudioMixer *mixer, float gain);
 bool audio_set_bus_gain(AudioMixer *mixer, uint32_t bus, float gain);

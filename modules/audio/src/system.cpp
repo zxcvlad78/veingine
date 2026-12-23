@@ -114,7 +114,7 @@ static bool matches(const AudioSource &a, const AudioPlayback &p, audio::AudioCl
     return same(clip, p.clip) && a.revision == p.revision && a.loop == p.loop;
 }
 static audio::AudioVec3 vec(scene::Vec3 v) { return {v.x, v.y, v.z}; }
-bool audio_system_update(AudioSystem *s, ecs::EcsEntity listener) {
+static bool update(AudioSystem *s, ecs::EcsEntity listener) {
     if (!s)
         return false;
     auto *w = s->world;
@@ -223,5 +223,10 @@ bool audio_system_update(AudioSystem *s, ecs::EcsEntity listener) {
         }
     }
     return status == ecs::ECS_END;
+}
+bool audio_system_update(AudioSystem *s,ecs::EcsEntity listener){
+    if(!s||!audio_begin_update(s->mixer))return false;
+    const bool ok=update(s,listener);
+    audio_end_update(s->mixer);return ok;
 }
 } // namespace veingine::audio

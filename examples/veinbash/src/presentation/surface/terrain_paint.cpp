@@ -17,16 +17,13 @@ double road_noise(double x,double z){
     return (a+(b-a)*u)*(1-v)+(c+(d-c)*u)*v;
 }
 }
-bool path_control_texture(const Content &c,float density,float fade,uint32_t layer,size_t budget,uint8_t **out,size_t *out_size,float variation,float frequency){
-    if(!out||!out_size||layer>=4||!isfinite(density)||density<=0||!isfinite(fade)||fade<=0||
+bool path_control_texture_grid(const Content &c,uint32_t w,uint32_t h,float fade,uint32_t layer,size_t budget,uint8_t **out,size_t *out_size,float variation,float frequency){
+    if(!out||!out_size||layer>=4||!w||!h||!isfinite(fade)||fade<=0||
        !isfinite(c.map_width)||c.map_width<=0||!isfinite(c.map_depth)||c.map_depth<=0||
        !isfinite(variation)||variation<0||variation>fade*.5f||!isfinite(frequency)||
        (variation>0&&(frequency<=0||double(frequency)*fmax(c.map_width,c.map_depth)>double(INT64_MAX/4)))||
-       (c.path_count&&!c.paths))return false;
-    const double dw=ceil(double(c.map_width)*density),dh=ceil(double(c.map_depth)*density);
-    if(dw<1||dh<1||dw>UINT32_MAX||dh>UINT32_MAX||budget<8||dw>(budget-8)/4/dh)return false;
-    const uint32_t w=uint32_t(dw),h=uint32_t(dh);
-    if(size_t(w)>(SIZE_MAX-8)/4/h)return false;
+       (c.path_count&&!c.paths)||budget<8||size_t(w)>(budget-8)/4/h||size_t(w)>(SIZE_MAX-8)/4/h)return false;
+    const double dw=w,dh=h;
     const size_t size=8+size_t(w)*h*4;
     if(size>budget)return false;
     auto *data=static_cast<uint8_t *>(calloc(1,size));if(!data)return false;
@@ -55,4 +52,11 @@ bool path_control_texture(const Content &c,float density,float fade,uint32_t lay
     }
     *out=data;*out_size=size;return true;
 }
+bool path_control_texture(const Content &c,float density,float fade,uint32_t layer,size_t budget,uint8_t **out,size_t *out_size,float variation,float frequency){
+    if(!isfinite(density)||density<=0||!isfinite(c.map_width)||c.map_width<=0||!isfinite(c.map_depth)||c.map_depth<=0)return false;
+    const double dw=ceil(double(c.map_width)*density),dh=ceil(double(c.map_depth)*density);
+    if(dw<1||dh<1||dw>UINT32_MAX||dh>UINT32_MAX)return false;
+    return path_control_texture_grid(c,uint32_t(dw),uint32_t(dh),fade,layer,budget,out,out_size,variation,frequency);
+}
+
 }

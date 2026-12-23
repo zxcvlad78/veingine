@@ -144,11 +144,11 @@ bool create_world(Client &c) {
     if (!c.content || !c.config || !c.environment_config || !raw || !economy_resolve(*raw,*c.content,&c.economy,size_t(c.config->economy_budget_mib)*1024*1024,error,sizeof(error))) {
         fprintf(stderr,"Economy configuration: %s\n",error);return false;
     }
-    // Each actor can have a tool and a cargo child. Capacity derives from
-    // configured maximum live population, not initial deployment.
+    // Each actor owns a body and only the authored visible slots/attachments.
+    // Capacity derives from maximum live population and actual authored parts.
     uint32_t other_objects=0;
     for(uint32_t i=0;i<c.content->object_count;++i)if(!c.content->objects[i].resource)++other_objects;
-    const uint64_t capacity = 3 * uint64_t(c.config->actor_limit) + 2 * uint64_t(c.config->player_count) +
+    const uint64_t capacity = uint64_t(actor_visual_capacity(c.assets)) * c.config->actor_limit + 2 * uint64_t(c.config->player_count) +
         c.economy.deposit_count + c.assets.scenery_count + other_objects + c.assets.bridge_count + uint64_t(c.assets.water_mesh.generation!=0) + c.config->construction_limit + 5 + client_audio_entity_capacity(c.audio);
     status(c, "Create authoritative ECS world and terrain overlay");
     if (capacity > UINT32_MAX ||
@@ -159,7 +159,7 @@ bool create_world(Client &c) {
     status(c, "Register renderer components and hierarchy");
     c.hierarchy = scene::hierarchy_create(uint32_t(capacity));
     if (!c.hierarchy || r3::render_register(c.world.ecs, c.world.scene, &c.render_ids) != ecs::ECS_OK||
-        r3::lod_register(c.world.ecs,c.render_ids,&c.lod_id)!=ecs::ECS_OK || !actor_visual_register(c.world,&c.actor_visual_ids))
+        r3::lod_register(c.world.ecs,c.render_ids,&c.lod_id)!=ecs::ECS_OK || !actor_visual_register(c.world,&c.actor_visual_ids,c.lod_id))
         return false;
     status(c, "Resolve and create configured players");
     c.players = static_cast<PlayerView *>(calloc(c.config->player_count, sizeof(PlayerView)));
@@ -225,8 +225,15 @@ bool create_world(Client &c) {
     for (uint32_t i = 0; ok && i < c.config->spawn_count; ++i) {
         const auto &s = c.config->spawns[i];
         uint32_t index{};
-        ok = content_find_actor(*c.content, s.definition, &index);
-        spawns[i] = {c.players[s.owner].entity, index, s.x, s.z};
+        ok=content_find_actor(*c.content,s.definition,&index);
+        uint64_t appearance=UINT64_MAX;
+        if(ok&&s.appearance_count){
+            const auto *visual=client_visuals(c.assets);
+            const auto *rig=visual?visual_find_actor_rig(*visual,c.content->actors[index].mesh):nullptr;
+            ok=rig&&visual_appearance_code(*rig,s,&appearance);
+        }
+        if(!ok){fprintf(stderr,"Invalid actor spawn appearance: %s\n",s.definition);break;}
+        spawns[i]={c.players[s.owner].entity,index,s.x,s.z,s.body_scale,s.appearance_seed,appearance};
     }
     status(c, "Spawn authored actor deployment");
     if (ok) {

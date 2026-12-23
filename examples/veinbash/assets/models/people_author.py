@@ -10,7 +10,7 @@ import struct
 
 import bpy
 import bmesh
-from mathutils import Matrix, Vector
+from mathutils import Matrix, Quaternion, Vector
 
 ROOT=Path(__file__).resolve().parent
 REGIONS=("masonry","basalt","limestone","timber","steel","brass","team_cloth","leather",
@@ -221,23 +221,62 @@ def person(name,scale,armored):
     # Centered anatomical torso with real waist/small shoulders and gradual
     # volume transitions. Clothing is an independent skinned layer.
     cloth="team_cloth" if armored else "rag";cloth_tint=(.74,.81,.86) if armored else (.80,.74,.61)
+    # Unequipped body uses its own closed contours and differs from clothing.
+    # Layer ownership is explicit in the editable Blender object metadata.
+    anatomy=set()
+    def intrinsic(obj):
+        obj["wear_slot"]="body";anatomy.add(obj.name);return obj
+
+    skin=(.78,.65,.53) if not armored else (.71,.57,.45)
+    intrinsic(loft(col,rig,"Anatomical torso",[
+        (.84,0,.012,.114,.091),(.91,0,.019,.157,.102),(.99,0,.016,.166,.117),
+        (1.095,0,.012,.144,.101),(1.20,0,.009,.155,.106),
+        (1.32,0,-.004,.182 if armored else .166,.120),
+        (1.430,0,.004,.191 if armored else .174,.092),(1.50,0,0,.109,.071),
+        (1.535,0,0,.061,.065)],"skin",lambda v:blend_torso(v.z),skin,20,True,.022))
+
+    def art_layer(slot, before):
+        for obj in col.objects:
+            if obj.type=="MESH" and obj.name not in before and obj.name not in anatomy:
+                obj["wear_slot"]=slot
+
+    original=set(col.objects.keys())
     body=[(.89,0,.012,.165,.118),(.99,0,.012,.188,.132),(1.095,0,0,.165,.123),
           (1.23,0,0,.185,.126),(1.36,0,-.008,.225 if armored else .194,.147),
           (1.455,0,0,.247 if armored else .214,.133),(1.50,0,.004,.187,.109),(1.535,0,0,.085,.081)]
     loft(col,rig,"Tailored padded coat | anatomical torso",body,cloth,lambda p:blend_torso(p.z),cloth_tint,18,True,.045)
     loft(col,rig,"Leather broad waist belt",[(1.038,0,0,.175,.132),(1.048,0,0,.183,.141),(1.112,0,0,.183,.141),(1.122,0,0,.174,.132)],"leather","pelvis",(.72,.61,.46),18)
     plate(col,rig,"Forged belt clasp",[(-.042,-.148,1.055),(.045,-.148,1.055),(.045,-.148,1.109),(-.042,-.148,1.109)],.021,"brass","pelvis",(.88,.81,.65))
+    art_layer("torso",original)
     for s,sign in (("L",-1),("R",1)):
         shoulder,elbow,wrist,hip,knee,ankle=coords[s]
+        original=set(col.objects.keys())
         # Gently bent layered limbs; actual shaped sections follow each bone.
         a,b,c=map(Vector,(shoulder,elbow,wrist))
-        segment(col,rig,"Padded upper sleeve "+s,[a,a.lerp(b,.25),a.lerp(b,.62),b],
-                [(.102,.096),(.108,.105),(.081,.081),(.068,.070)],cloth,"upper_arm."+s,cloth_tint,12,.06)
-        segment(col,rig,"Fitted forearm wrapping "+s,[b,b.lerp(c,.24),b.lerp(c,.72),c],
-                [(.071,.072),(.075,.067),(.057,.054),(.048,.048)],"leather" if armored else "rag","forearm."+s,(.74,.67,.53),12,.065)
+        def elbow_weight(v):
+            wa=(b-a).normalized();wb=(c-b).normalized()
+            t=min(1.,max(0.,.5+(v-b).dot((wa+wb).normalized())/.145))
+            w=t*t*(3-2*t)
+            return (("upper_arm."+s,1-w),("forearm."+s,w))
+        # One shoulder-to-wrist cloth seam with skinning across the elbow, not
+        # two rigid cylinder ends exposing the arm at an articulation.
+        segment(col,rig,"Folded fitted sleeve across elbow "+s,
+                [a,a.lerp(b,.24),a.lerp(b,.63),b,b.lerp(c,.24),b.lerp(c,.69),c],
+                [(.100,.101),(.109,.108),(.084,.082),(.076,.073),
+                 (.077,.073),(.065,.061),(.050,.052)],cloth,elbow_weight,cloth_tint,16,.077)
+        segment(col,rig,"Laced forearm wrap "+s,[b.lerp(c,.23),b.lerp(c,.47),b.lerp(c,.74),c],
+                [(.078,.074),(.073,.072),(.064,.061),(.052,.053)],"leather","forearm."+s,(.71,.60,.44),12,.05)
+        # Base arms and hands remain after sleeves, wraps or boots are removed.
+        # Inner anatomy uses a scaled contour, never the outer garment itself.
+        intrinsic(segment(col,rig,"Anatomical upper arm "+s,[a,a.lerp(b,.30),a.lerp(b,.65),b],
+                  [(.071,.064),(.076,.070),(.059,.057),(.051,.055)],"skin","upper_arm."+s,skin,14,.025))
+        intrinsic(segment(col,rig,"Anatomical forearm "+s,[b,b.lerp(c,.25),b.lerp(c,.64),c],
+                  [(.049,.053),(.059,.057),(.045,.044),(.034,.036)],"skin","forearm."+s,skin,14,.025))
+        art_layer("torso",original)
+        original=set(col.objects.keys())
         # Hands are contoured palms with curled distinct fingers and thumb.
         x,y,z=wrist
-        hand="leather" if armored else "skin"
+        hand="skin"
         skin=(.78,.67,.51) if not armored else (.71,.61,.48)
         loft(col,rig,"Hand palm "+s,[(z-.105,x,y-.007,.049,.036),(z-.072,x,y-.01,.052,.040),(z-.023,x,y,.048,.041),(z,x,y,.035,.034)],hand,"hand."+s,skin,12)
         for j in range(4):
@@ -246,18 +285,46 @@ def person(name,scale,armored):
                     [(.013,.012),(.011,.011),(.009,.009)],hand,"hand."+s,skin,7)
         segment(col,rig,"Thumb "+s,[(x-sign*.046,y-.002,z-.04),(x-sign*.056,y-.035,z-.063),(x-sign*.033,y-.047,z-.077)],
                 [(.019,.016),(.016,.014),(.011,.011)],hand,"hand."+s,skin,8)
+        for obj in col.objects:
+            if obj.type=="MESH" and obj.name not in original:
+                intrinsic(obj)
         h,k,l=map(Vector,(hip,knee,ankle))
+        intrinsic(segment(col,rig,"Anatomical thigh "+s,[h,h.lerp(k,.23),h.lerp(k,.58),k],
+                          [(.090,.088),(.094,.087),(.073,.070),(.056,.057)],
+                          "skin","thigh."+s,skin,14,.025))
+        intrinsic(segment(col,rig,"Anatomical calf "+s,[k,k.lerp(l,.28),k.lerp(l,.64),l],
+                          [(.053,.054),(.068,.063),(.047,.046),(.032,.036)],
+                          "skin","shin."+s,skin,14,.020))
+        x=ankle[0]
+        intrinsic(loft(col,rig,"Anatomical unshod foot "+s,[(.023,x,-.060,.047,.112),
+             (.046,x,-.063,.059,.119),(.079,x,-.059,.052,.109),
+             (.108,x,-.019,.044,.074),(.146,x,.003,.035,.041)],
+             "skin","foot."+s,skin,16,True,.014))
+        original=set(col.objects.keys())
         trousers="rag" if not armored else "black_iron"
-        segment(col,rig,"Shaped trousers thigh "+s,[h,h.lerp(k,.23),h.lerp(k,.58),k],
-                [(.111,.111),(.117,.109),(.087,.087),(.071,.073)],trousers,"thigh."+s,(.66,.64,.59),14,.065)
-        segment(col,rig,"Tapered calf and gaiter "+s,[k,k.lerp(l,.28),k.lerp(l,.64),l],
-                [(.068,.069),(.088,.081),(.060,.060),(.049,.054)],"leather","shin."+s,(.66,.57,.45),14,.045)
+        def knee_weight(v):
+            axis=((k-h).normalized()+(l-k).normalized()).normalized()
+            t=min(1.,max(0.,.5+(v-k).dot(axis)/.156))
+            w=t*t*(3-2*t)
+            return (("thigh."+s,1-w),("shin."+s,w))
+        segment(col,rig,"Weathered stitched trousers "+s,
+                [h+Vector((0,0,.065)),h,h.lerp(k,.25),h.lerp(k,.62),k,k.lerp(l,.27),k.lerp(l,.68),l],
+                [(.113,.110),(.115,.111),(.118,.110),(.088,.087),(.075,.073),(.087,.081),
+                 (.062,.060),(.048,.053)],trousers,knee_weight,(.69,.67,.59),16,.065)
+        art_layer("legs",original)
+        original=set(col.objects.keys())
         x=ankle[0]
         loft(col,rig,"Laced leather boot "+s,[(.016,x,-.053,.066,.132),(.037,x,-.056,.079,.139),
                 (.085,x,-.051,.077,.132),(.128,x,-.029,.068,.096),(.21,x,.005,.060,.070),(.27,x,.005,.074,.072)],
                 "leather","foot."+s,(.65,.55,.44),16,True)
         loft(col,rig,"Layered sole "+s,[(.008,x,-.054,.069,.134),(.025,x,-.057,.079,.141),(.04,x,-.057,.080,.139)],
                 "black_iron","foot."+s,(.46,.43,.40),16,False)
+        # Toe seam and ankle gaiter break up what was an uninterrupted tube.
+        for z,y,width in ((.108,-.127,.067),(.135,-.103,.064),(.158,-.077,.059)):
+            segment(col,rig,"Boot saddle stitch "+s,[ (x-width,y+.016,z), (x,y-.008,z+.007), (x+width,y+.016,z)],
+                [(.004,.004),(.005,.005),(.004,.004)],"rag","foot."+s,(.53,.39,.27),6,.01)
+        art_layer("boots",original)
+        original=set(col.objects.keys())
         # Distinct shoulder/leg/forearm armor panels vs cloth and straps.
         if armored:
             # Nested anatomical pauldron shell, thick bevelled edges.
@@ -265,15 +332,42 @@ def person(name,scale,armored):
             profiles=[(1.38,sx,0,.112,.127),(1.445,sx,0,.150,.145),(1.51,sx,0,.145,.136),(1.555,sx,0,.087,.09)]
             angles=[-math.pi*.92+j*math.pi*1.84/14 for j in range(15)]
             poly_shell(col,rig,"Layered shoulder pauldron "+s,profiles,"steel","upper_arm."+s,(.80,.85,.86),angles,.021)
-            loft(col,rig,"Closed forged pauldron crown "+s,[(1.52,sx,0,.108,.103),
-                 (1.55,sx,0,.096,.095),(1.575,sx*.99,0,.062,.060),(1.584,sx*.97,0,.022,.024)],
-                 "steel","upper_arm."+s,(.80,.85,.86),16,True)
+            loft(col,rig,"Hammered ridged pauldron crown "+s,[(1.509,sx,.012,.123,.115),
+                 (1.542,sx,.012,.112,.103),(1.575,sx*1.03,.024,.067,.067),
+                 (1.605,sx*1.10,.030,.023,.039),(1.613,sx*1.13,.027,.009,.014)],
+                 "black_iron","upper_arm."+s,(.74,.82,.86),12,False)
+            # Raised asymmetric side-breaks keep the shoulder recognisable
+            # from RTS elevation. Steel bevel and painted brass are separate.
+            face=[(sx-sign*.095,-.119,1.465),(sx+sign*.068,-.141,1.477),
+                (sx+sign*.165,-.095,1.540),(sx+sign*.085,-.110,1.553),
+                (sx-sign*.046,-.131,1.518)]
+            plate(col,rig,"Bevelled hammer shoulder outer break "+s,face,.026,"steel",
+                  "upper_arm."+s,(.86,.89,.92),1,.13)
+            segment(col,rig,"Honed iron shoulder edge "+s,
+                 [face[0],face[1],face[2]],[(.013,.009),(.014,.010),(.009,.007)],
+                 "steel","upper_arm."+s,(.91,.94,.96),7,.025)
+            for i,t in enumerate((.20,.46,.72)):
+                sx2=sx+sign*(-.047+.123*t)
+                z=1.453+.054*t
+                segment(col,rig,"Peened brass shoulder rivet "+s+str(i),
+                    [(sx2,-.132,z),(sx2,-.145,z+.001)],
+                    [(.015,.014),(.010,.010)],"brass","upper_arm."+s,(.83,.69,.47),8,.02)
             profiles=[(1.315,sx*1.12,-.005,.098,.110),(1.36,sx*1.10,-.005,.132,.132),(1.405,sx*1.06,0,.133,.132)]
             poly_shell(col,rig,"Overlapping shoulder lames "+s,profiles,"black_iron","upper_arm."+s,(.70,.78,.80),angles,.013)
+            # High upward-facing faction textile and hammered brass bind an
+            # otherwise neutral shoulder mass, as in the actual 084240 frame.
+            poly_shell(col,rig,"Pauldron leather-backed faction edge "+s,
+                [(1.394,sx,0,.143,.14),(1.412,sx,0,.153,.149),(1.422,sx,0,.151,.146)],
+                "team_cloth","upper_arm."+s,(.82,.88,.95),angles,.012)
+            poly_shell(col,rig,"Pauldron brass lip "+s,
+                [(1.445,sx,0,.153,.148),(1.454,sx,0,.155,.150),(1.465,sx,0,.150,.146)],
+                "brass","upper_arm."+s,(.91,.73,.47),angles,.008)
             # Forearm and knee plate follow the narrowed limbs, not boxes.
             gx=(elbow[0]+wrist[0])*.5
             plate(col,rig,"Forearm vambrace "+s,[(gx-.047,-.095,1.20),(gx+.049,-.095,1.20),
                   (wrist[0]+.049,-.16,1.055),(wrist[0]-.043,-.16,1.055)],.027,"steel","forearm."+s,(.76,.81,.83),1,.10)
+            art_layer("torso",original)
+            original=set(col.objects.keys())
             kx=knee[0]
             plate(col,rig,"Rounded knee cop "+s,[(kx,-.121,.605),(kx+.075,-.104,.55),(kx+.067,-.126,.493),
                   (kx,-.147,.447),(kx-.067,-.126,.493),(kx-.075,-.104,.55)],.036,"steel","shin."+s,(.79,.83,.85))
@@ -287,12 +381,16 @@ def person(name,scale,armored):
                      "rag","shin."+s,(.89,.81,.62),12)
             plate(col,rig,"Stitched knee patch "+s,[(knee[0]-.056,-.103,.56),(knee[0]+.052,-.103,.55),
                 (knee[0]+.050,-.12,.47),(knee[0]-.043,-.12,.47)],.012,"leather","shin."+s,(.79,.64,.48))
+        art_layer("legs",original)
+        original=set(col.objects.keys())
         # Pouch attached to belt, visibly curved, separate flap.
         px=sign*.174
         loft(col,rig,"Hip satchel "+s,[(.94,px,.05,.058,.053),(.965,px,.05,.072,.062),(1.085,px,.05,.070,.062),(1.125,px,.043,.058,.050)],
              "leather","pelvis",(.82,.67,.49),12,True,.05)
         plate(col,rig,"Pouch folded flap "+s,[(px-.065,-.015,1.106),(px+.063,-.015,1.106),(px+.054,-.032,1.051),
               (px,-.048,1.027),(px-.054,-.032,1.051)],.016,"leather","pelvis",(.82,.70,.54))
+        art_layer("torso",original)
+    original=set(col.objects.keys())
     # Front/back body layers.
     if armored:
         profiles=[(1.12,0,-.012,.179,.149),(1.25,0,-.009,.210,.155),(1.38,0,-.011,.252,.183),
@@ -327,25 +425,59 @@ def person(name,scale,armored):
               (.07,-.147,.77),(0,-.15,.86),(-.09,-.145,.79),(-.155,-.12,.91)],.023,"rag","pelvis",(.73,.65,.51),1,.035)
         plate(col,rig,"Small blue faction shoulder cloth",[(-.205,-.05,1.47),(-.10,-.12,1.45),(-.105,-.133,1.35),(-.195,-.11,1.39)],
               .019,"team_cloth","chest",(.70,.77,.79))
+    if armored:
+        # Broad bifurcated cloth, readable from the high trailing RTS view.
+        poly_shell(col,rig,"Roadwarden coarse split surcoat",
+            [(1.11,0,.012,.156,.143),(1.29,0,.006,.178,.157),(1.44,0,.008,.219,.160)],
+            "team_cloth","chest",(.72,.80,.91),
+            [.15+i*(math.pi-.30)/12 for i in range(13)],.012)
+        for side in (-1,1):
+            segment(col,rig,"Surcoat split brass stitching",
+                [(side*.155,.104,1.43),(side*.119,.147,1.33),(side*.103,.146,1.19)],
+                [(.007,.009),(.007,.009),(.005,.007)],"brass","chest",(.79,.66,.42),7,.03)
+    else:
+        # Material contrast and unequal tabs instead of mirrored noisy trim.
+        poly_shell(col,rig,"Faded blue salvage mantle",
+            [(1.366,0,.011,.217,.138),(1.405,0,.020,.239,.151),(1.48,0,.014,.177,.125)],
+            "team_cloth","chest",(.82,.83,.76),
+            [-.03+i*(math.pi+.12)/16 for i in range(17)],.014)
+        plate(col,rig,"Salvager skewed trailing cloth",[(-.17,.142,1.39),(.15,.128,1.40),
+              (.123,.175,1.16),(.049,.189,1.135),(.011,.183,1.207),(-.145,.147,1.16)],.016,
+              "rag","chest",(.71,.61,.43),1,.07)
+    art_layer("torso",original)
+    original=set(col.objects.keys())
     # Head: neck + human cheek/jaw volume, subtle nose ridge and coherent
     # face features (not oversized eyeballs). Scalp/hood/helmet are distinct.
     loft(col,rig,"Neck collar anatomy",[(1.475,0,0,.069,.071),(1.53,0,-.004,.065,.067),(1.61,0,-.008,.070,.076)],
          "skin","neck",(.80,.71,.60),16)
-    head=[(1.575,0,-.009,.064,.076),(1.602,0,-.026,.083,.086),(1.654,0,-.012,.102,.094),
-          (1.70,0,-.007,.106,.102),(1.744,0,.003,.106,.102),(1.785,0,.010,.100,.096),(1.825,0,.011,.078,.073),(1.842,0,.01,.042,.044)]
+    head=[(1.572,0,-.021,.053,.064),(1.599,0,-.024,.076,.081),
+          (1.631,0,-.021,.091,.087),(1.666,0,-.016,.103,.096),
+          (1.696,0,-.011,.101,.096),(1.728,0,.002,.107,.099),
+          (1.757,0,.010,.105,.102),(1.787,0,.017,.099,.098),
+          (1.818,0,.015,.082,.080),(1.843,0,.013,.043,.046),(1.851,0,.010,.014,.015)]
     loft(col,rig,"Sculpted neck jaw cheek skull",head,"skin","head",(.88,.80,.69),22,True,.018)
     # Actual modeled nose facets merge into the face volume.
     plate(col,rig,"Anatomical nose",[(-.019,-.108,1.71),(.020,-.108,1.71),(.023,-.134,1.665),
           (0,-.143,1.650),(-.025,-.134,1.665)],.026,"skin","head",(.90,.77,.65),1,.10)
     for sign in (-1,1):
         sx=sign*.043
+        ear=[(sign*.096,.003,1.711),(sign*.112,.019,1.709),(sign*.124,.016,1.684),
+             (sign*.123,.014,1.659),(sign*.105,.005,1.642),(sign*.098,-.006,1.664)]
+        plate(col,rig,"Folded anatomical ear "+str(sign),ear,.016,"skin","head",(.74,.59,.48),1,.16)
         # Narrow recessed surroundings, brow and eyes; no white spherical eyes.
         plate(col,rig,"Narrow eye shadow "+str(sign),[(sx-.021,-.109,1.712),(sx+.021,-.109,1.715),
             (sx+.018,-.111,1.699),(sx-.018,-.111,1.699)],.008,"rag","head",(.32,.29,.26),1,.10)
+        plate(col,rig,"Warm iris glint "+str(sign),
+            [(sx-.005,-.117,1.712),(sx+.005,-.118,1.713),(sx+.006,-.119,1.703),(sx-.004,-.117,1.702)],
+            .006,"leather","head",(.75,.68,.51),1,.13)
         plate(col,rig,"Skin brow "+str(sign),[(sx-.028,-.105,1.731),(sx+.025,-.105,1.732),
             (sx+.022,-.110,1.717),(sx-.022,-.110,1.717)],.009,"skin","head",(.67,.53,.42))
     plate(col,rig,"Closed mouth seam",[(-.027,-.116,1.627),(.027,-.116,1.627),(.021,-.118,1.618),(-.021,-.118,1.618)],
           .006,"skin","head",(.42,.27,.25))
+    for obj in col.objects:
+        if obj.type=="MESH" and obj.name not in original:
+            intrinsic(obj)
+    original=set(col.objects.keys())
     if armored:
         # Rounded helmet bowl, open face with nose guard and cheek guards.
         loft(col,rig,"Riveted forged helmet crown",[(1.721,0,.014,.127,.123),(1.748,0,.015,.137,.134),
@@ -377,6 +509,21 @@ def person(name,scale,armored):
         # Scarf below chin for a practical dusty labourer.
         segment(col,rig,"Dust scarf fold",[(-.10,-.04,1.58),(-.045,-.105,1.57),(.045,-.11,1.565),(.10,-.04,1.58)],
                 [(.035,.035),(.034,.026),(.034,.026),(.035,.035)],"rag","neck",(.76,.67,.52),12)
+    art_layer("headwear",original)
+    # Large directional wear brushwork is per-loop Tint in the original shared
+    # hand-painted, mip-safe atlas; roughness/normal/masks remain true to material.
+    for obj in col.objects:
+        if obj.type!="MESH" or obj.get("wear_slot")=="body":continue
+        height=[v.co.z for v in obj.data.vertices];low=min(height);span=max(height)-low
+        layer=obj.data.color_attributes["Tint"]
+        for loop in obj.data.loops:
+            vertex=obj.data.vertices[loop.vertex_index].co
+            u=max(0.,min(1.,(vertex.z-low)/max(.001,span)))
+            broad=.78+.22*u
+            # Soft broad wear across folds; not screen-space or baked sun.
+            broad*=.96+.04*math.sin(11*vertex.x+4*vertex.z)
+            rgba=layer.data[loop.index].color;rgba[:3]=[v*broad for v in rgba[:3]]
+            layer.data[loop.index].color=rgba
     # Existing gameplay inventory: only a pickaxe or wood axe. Both attached
     # to the right hand bone, no fake weapon/shield affordance.
     before_tools={obj.name for obj in col.objects}
@@ -434,6 +581,12 @@ def walk_action(rig,armored):
     scale=bones["thigh.L"].length/math.sqrt(.017**2+.038**2+.44**2)
     stance=.60;half_stride=.34*scale
     scene.render.fps=32
+    rest_sole_z=.008*scale
+    heel_y=.064*scale
+    toe_y=-.191*scale
+    heel=Vector((0,heel_y,rest_sole_z))
+    toe=Vector((0,toe_y,rest_sole_z))
+
     def orient(name,head,tail):
         b=pose[name]
         old=b.matrix.copy()
@@ -441,7 +594,40 @@ def walk_action(rig,armored):
         m=q.to_matrix().to_4x4()@old;m.translation=head
         b.matrix=m
         bpy.context.view_layer.update()
-    low=[math.inf]*2;high=[-math.inf]*2
+
+    def smooth(x):return x*x*(3-2*x)
+
+    def stride_target(t,rest):
+        if t<=stance:
+            travel=(-1+2*t/stance)*half_stride
+            if t<.138:
+                angle=-.23*(1-smooth(t/.138));pivot=heel
+            elif t>.448:
+                angle=.31*smooth((t-.448)/(stance-.448));pivot=toe
+            else:
+                angle=0.;pivot=heel
+            lift=0.
+        else:
+            x=(t-stance)/(1-stance)
+            # Poses remain velocity-continuous at contact. Cubic Hermite
+            # preserves the stance y tangent at release and touchdown.
+            v=2*half_stride*(1-stance)/stance
+            travel=half_stride*(1-2*smooth(x))+v*(2*x**3-3*x*x+x)
+            angle=.31-.54*smooth(x)
+            pivot=toe if angle>=0. else heel
+            lift=.105*scale*(math.sin(math.pi*x)**1.15)
+        q=Quaternion((1,0,0),angle)
+        # Work in model space; rotating about a heel/toe point must not
+        # introduce compensating skating at that planted contact point.
+        contact=Vector((rest.x,pivot.y,pivot.z))
+        translation=contact-q@(contact-rest)+Vector((0,travel,lift))
+        return translation,q,contact,travel,lift
+
+    min_clearance=math.inf
+    stance_drift=0.
+    foot_pitch=[]
+    body_lateral=[]
+    nominal=2*half_stride/stance
     for frame in range(1,34):
         phase=(frame-1)/32
         scene.frame_set(frame)
@@ -449,30 +635,31 @@ def walk_action(rig,armored):
             b.rotation_mode="QUATERNION";b.matrix_basis=Matrix.Identity(4)
         bpy.context.view_layer.update()
         targets={}
-        dz=-.045*scale
+        dz=-.040*scale
+        side_shift=-.020*scale*math.sin(math.tau*phase)
+        pelvis_yaw=.055*math.cos(math.tau*phase)
+        pelvis=pose["pelvis"]
+        spin=Quaternion((0,0,1),pelvis_yaw) @ Quaternion((0,1,0),-.023*math.sin(math.tau*phase))
+        m=spin.to_matrix().to_4x4() @ pelvis.matrix
+        m.translation=pelvis.head+Vector((side_shift,0,0))
+        pelvis.matrix=m
+        bpy.context.view_layer.update()
         for side,offset in (("L",0),("R",.5)):
             t=(phase+offset)%1
             rest=bones["foot."+side].head_local.copy()
-            if t<=stance:
-                rest.y += (-1+2*t/stance)*half_stride
-            else:
-                q=(t-stance)/(1-stance)
-                # Swing accelerates/decelerates smoothly and clears terrain.
-                smooth=q*q*(3-2*q)
-                rest.y += (1-2*smooth)*half_stride
-                rest.z += .14*scale*math.sin(math.pi*q)
-            targets[side]=rest
-            hip=bones["thigh."+side].head_local
+            targets[side]=stride_target(t,rest)
+            ankle=targets[side][0]
+            hip=pose["thigh."+side].head.copy()
             length=bones["thigh."+side].length+bones["shin."+side].length-.010*scale
-            horizontal=math.hypot(rest.x-hip.x,rest.y-hip.y)
-            max_height=rest.z+math.sqrt(max(0,length*length-horizontal*horizontal))
+            horizontal=math.hypot(ankle.x-hip.x,ankle.y-hip.y)
+            max_height=ankle.z+math.sqrt(max(0,length*length-horizontal*horizontal))
             dz=min(dz,max_height-hip.z)
         dz-=.007*scale*(1-math.cos(4*math.pi*phase))
-        pelvis=pose["pelvis"]
-        pelvis.location=pelvis.matrix.to_3x3().inverted()@Vector((0,0,dz))
+        m=pelvis.matrix.copy();m.translation.z+=dz;pelvis.matrix=m
         bpy.context.view_layer.update()
+        body_lateral.append(pelvis.head.x)
         for side,offset in (("L",0),("R",.5)):
-            hip=pose["thigh."+side].head.copy();ankle=targets[side]
+            hip=pose["thigh."+side].head.copy();ankle,q,pivot,travel,lift=targets[side]
             delta=ankle-hip;distance=delta.length;axis=delta.normalized()
             l1=bones["thigh."+side].length;l2=bones["shin."+side].length
             a=(l1*l1-l2*l2+distance*distance)/(2*distance)
@@ -481,33 +668,45 @@ def walk_action(rig,armored):
             orient("thigh."+side,hip,knee)
             orient("shin."+side,pose["shin."+side].head.copy(),ankle)
             foot=pose["foot."+side]
-            m=bones["foot."+side].matrix_local.copy();m.translation=ankle
+            m=q.to_matrix().to_4x4()@bones["foot."+side].matrix_local;m.translation=ankle
             foot.matrix=m
             bpy.context.view_layer.update()
-            # Exact ankle target means entire bind-oriented boot sole remains
-            # horizontal at its original 8 mm clearance during stance.
-            if (foot.head-ankle).length>2e-5:
-                raise RuntimeError("IK foot target mismatch")
             t=(phase+offset)%1
+            foot_pitch.append(q.to_euler().x)
+            pivot_local=bones["foot."+side].matrix_local.inverted()@pivot
+            measured=foot.matrix@pivot_local
+            expected=pivot+Vector((0,travel,lift))
+            err=(measured-expected).length
+            if (foot.head-ankle).length>2e-5 or err>2e-5:
+                raise RuntimeError("IK foot contact mismatch")
             if t<=stance:
-                i=side=="R";low[i]=min(low[i],foot.head.y);high[i]=max(high[i],foot.head.y)
-            swing=math.sin(2*math.pi*t)
-            for name,val in (("upper_arm",(-.16 if armored and side=="R" else -.29)*swing),
-                             ("forearm",.07+.10*max(0,-swing))):
+                stance_drift=max(stance_drift,err)
+                min_clearance=min(min_clearance,measured.z)
+            # Contralateral follow-through: most arm travel comes from the
+            # shoulder, the elbow leads slightly late, and the loaded hand is
+            # not a copy of the free hand.
+            counter=math.cos(math.tau*(t-.055))
+            effort=(.135 if armored else .18) if side=="R" else .28
+            for name,val in (("upper_arm",effort*counter),
+                             ("forearm",.10+.10*math.cos(math.tau*(t-.16)))):
                 bone=pose[name+"."+side]
-                from mathutils import Quaternion
                 bone.rotation_quaternion=Quaternion((1,0,0),val)
-        # Keep torso mostly upright; gentle shoulder counter-sway without
-        # perturbing the leg parent or introducing artificial root motion.
-        chest=pose["chest"];chest.rotation_quaternion=Quaternion((0,1,0),.035*math.sin(2*math.pi*phase))
+        # Shoulder girdle rotates against the pelvis; the neck recovers more
+        # gently, so the head does not follow a rigid metronomic swing.
+        chest=pose["chest"]
+        local_vertical=bones["chest"].matrix_local.to_3x3().inverted()@Vector((0,0,1))
+        chest.rotation_quaternion=Quaternion(local_vertical,-.12*math.cos(math.tau*(phase-.035)))
+        pose["neck"].rotation_quaternion=Quaternion((0,1,0),.043*math.cos(math.tau*(phase-.070)))
         for b in pose:
             b.keyframe_insert("location",frame=frame);b.keyframe_insert("rotation_quaternion",frame=frame)
     rig.animation_data.action=None
     for b in pose:b.matrix_basis=Matrix.Identity(4)
     scene.frame_set(1);bpy.context.view_layer.update()
-    print(rig.name,"stance excursion",high[0]-low[0],high[1]-low[1],
-          "nominal forward m/s",2*half_stride/stance,flush=True)
+    print(rig.name,"stance_max_error_m",stance_drift,"stance_min_pivot_z_m",min_clearance,
+          "nominal_m_s",nominal,"pitch_deg",[round(math.degrees(x),2) for x in (min(foot_pitch),max(foot_pitch))],
+          "pelvis_sway_mm",round((max(body_lateral)-min(body_lateral))*1000,1),flush=True)
     return action
+
 road_walk=walk_action(road_rig,True);worker_walk=walk_action(worker_rig,False)
 
 
@@ -515,7 +714,8 @@ def engine(v):return (v.x,v.z,-v.y)
 
 
 def export(col,rig,walk):
-    body_skin=bytearray();tool_skin=bytearray();lo=[math.inf]*3;hi=[-math.inf]*3;tris=0
+    layers={slot:bytearray() for slot in ("body","torso","legs","boots","headwear","tool")}
+    lo=[math.inf]*3;hi=[-math.inf]*3;tris=0
     bones=rig.data.bones
     ordered=list(bones)
     ids={b.name:i for i,b in enumerate(ordered)}
@@ -524,7 +724,9 @@ def export(col,rig,walk):
     for obj in col.objects:
         if obj.type!="MESH":continue
         m=obj.data;m.calc_loop_triangles()
-        skin=tool_skin if obj.get("equipped_tool") else body_skin
+        slot="tool" if obj.get("equipped_tool") else obj.get("wear_slot")
+        if slot not in layers:raise RuntimeError(f"{obj.name}: no authored actor layer")
+        skin=layers[slot]
         tex=m.uv_layers["Authored atlas UV"];tint=m.color_attributes["Tint"]
         matrix=obj.matrix_world.to_3x3().inverted().transposed()
         for v in m.vertices:
@@ -553,7 +755,10 @@ def export(col,rig,walk):
     # Presentation can show/hide the separate ECS renderable based on real
     # inventory. No duplicate static runtime mesh is exported.
     tool_name="roadwarden_pickaxe" if col.name=="roadwarden_rigged" else "salvager_axe"
-    for filename,payload in ((col.name,body_skin),(tool_name,tool_skin)):
+    role=col.name.removesuffix("_rigged")
+    names={"body":col.name,"tool":tool_name,**{slot:f"{role}_{slot}" for slot in ("torso","legs","boots","headwear")}}
+    for slot,payload in layers.items():
+        filename=names[slot]
         if not payload or len(payload)%76:raise RuntimeError("invalid skinned mesh vertex count")
         (ROOT/f"{filename}.skmesh").write_bytes(struct.pack("<4sIIII",b"VSKM",1,len(payload)//76,0,len(bones))+payload)
         print(filename,"skinned triangles",len(payload)//(76*3),flush=True)

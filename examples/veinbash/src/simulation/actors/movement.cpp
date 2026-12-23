@@ -3,6 +3,7 @@
 #include "veingine/ecs/component.hpp"
 #include "veingine/jobs/dispatch.hpp"
 #include <math.h>
+#include <float.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,7 +22,10 @@ bool owns(const World &w, ecs::EcsEntity owner, ecs::EcsEntity entity, float *ra
     const auto *actor = static_cast<const Actor *>(ecs::ecs_get_const(w.ecs, entity, w.actor));
     if (!actor || (!allow_dead&&!(actor->hp>0)) || (actor->owner != owner) || actor->definition >= w.content->actor_count ||
         !ecs::ecs_has(w.ecs, entity, w.movement)) return false;
-    if (radius) *radius = w.content->actors[actor->definition].radius;
+    if (radius){
+        *radius=actor_collision_radius(*w.content,*actor);
+        if(!isfinite(*radius))return false;
+    }
     return true;
 }
 RouteSlot *route_slot(Actors *a, RouteHandle handle) {
@@ -56,7 +60,7 @@ ActorStatus acquire_route(Actors *a, uint32_t goal, float radius, RouteHandle *o
                     if (a->rows[j].order->route.index == i &&
                         a->rows[j].order->route.generation == route.generation)
                         { a->rows[j].order->waypoint = no_waypoint;
-                          a->rows[j].order->detour_goal = no_waypoint;a->rows[j].order->detour_steps=0; }
+                          a->rows[j].order->detour_goal = no_waypoint;a->rows[j].order->detour_steps=0;a->rows[j].order->direct_checked=false; }
             }
             if (!route.valid) return ACTORS_NO_PATH;
             *out = {i, route.generation};
@@ -134,23 +138,83 @@ bool clear_stationary_sweep(const spatial::Point *other,void *opaque) {
     v.blocker=j;
     return false;
 }
-SweepStatus sweep(const Actors *a,uint32_t i,const spatial::Point &from,const spatial::Point &to,uint32_t *blocking=nullptr) {
+bool terrain_sweep(const TerrainMap *map,float radius,const spatial::Point &from,const spatial::Point &to){
+    const double dx=double(to.x)-from.x,dz=double(to.z)-from.z;
+    const double cx=double(from.x)+dx*.5,cz=double(from.z)+dz*.5;
+    const float mx=float(cx),mz=float(cz);
+    const double ex=fabs(double(mx)-cx),ez=fabs(double(mz)-cz);
+    return map_footprint_clear(map,mx,mz,
+        detail::conservative_radius(2.*radius+fabs(dx)+2.*ex),
+        detail::conservative_radius(2.*radius+fabs(dz)+2.*ez));
+}
+SweepStatus sweep_actors(const Actors *a,uint32_t i,const spatial::Point &from,const spatial::Point &to,uint32_t *blocking=nullptr){
     if(blocking)*blocking=UINT32_MAX;
     const double dx=double(to.x)-from.x,dz=double(to.z)-from.z;
-    const double center_x=double(from.x)+dx*.5,center_z=double(from.z)+dz*.5;
-    const float mid_x=float(center_x),mid_z=float(center_z);
-    const double ex=fabs(double(mid_x)-center_x),ez=fabs(double(mid_z)-center_z);
-    const float radius=a->rows[i].radius;
-    const float swept_w=detail::conservative_radius(2.*radius+fabs(dx)+2.*ex);
-    const float swept_d=detail::conservative_radius(2.*radius+fabs(dz)+2.*ez);
-    if(!map_footprint_clear(a->world->map,mid_x,mid_z,swept_w,swept_d))return SWEEP_TERRAIN;
-    const float search=detail::conservative_radius(double(radius)+a->max_radius+
+    const double cx=double(from.x)+dx*.5,cz=double(from.z)+dz*.5;
+    const float mx=float(cx),mz=float(cz);
+    const double ex=fabs(double(mx)-cx),ez=fabs(double(mz)-cz);
+    const float search=detail::conservative_radius(double(a->rows[i].radius)+a->max_radius+
         length(dx,dz)*.5+length(ex,ez));
     StationaryVisit visit{a,&from,&to,i};
-    const auto result=spatial::grid_visit_radius(a->grid,mid_x,mid_z,search,clear_stationary_sweep,&visit);
+    const auto result=spatial::grid_visit_radius(a->grid,mx,mz,search,clear_stationary_sweep,&visit);
     if(result.status!=spatial::SPATIAL_OK)return SWEEP_OTHER;
     if(blocking&&result.stopped)*blocking=visit.blocker;
     return !result.stopped?SWEEP_CLEAR:visit.stationary?SWEEP_STATIONARY:SWEEP_OTHER;
+}
+SweepStatus sweep(const Actors *a,uint32_t i,const spatial::Point &from,const spatial::Point &to,uint32_t *blocking=nullptr) {
+    if(blocking)*blocking=UINT32_MAX;
+    if(!terrain_sweep(a->world->map,a->rows[i].radius,from,to))return SWEEP_TERRAIN;
+    return sweep_actors(a,i,from,to,blocking);
+}
+// Integrate real weighted distance along the segment, splitting at every
+// crossed cell boundary. Each portion uses the existing conservative
+// swept footprint, so skipping flow waypoints cannot cut blocked corners.
+// Uniform open terrain is a convex rectangle: only endpoint clearance is
+// necessary, giving the large empty-map/100k formation a constant-time LOS.
+bool terrain_line_cost(const TerrainMap *map,float radius,const spatial::Point &from,
+                       const spatial::Point &to,uint16_t uniform,double *out){
+    const double dx=double(to.x)-from.x,dz=double(to.z)-from.z,cell=map_cell_size(map);
+    const double distance=length(dx,dz)/cell;
+    if(!isfinite(distance))return false;
+    if(uniform){
+        if(!terrain_sweep(map,radius,from,from)||!terrain_sweep(map,radius,to,to))return false;
+        *out=distance*uniform;return true;
+    }
+    uint32_t first{},last{};
+    if(!map_world_to_cell(map,from.x,from.z,&first)||!map_world_to_cell(map,to.x,to.z,&last))return false;
+    const uint32_t columns=map_columns(map),rows=map_rows(map);
+    const double gx=double(from.x)/cell+columns*.5,gz=double(from.z)/cell+rows*.5;
+    const double vx=dx/cell,vz=dz/cell;
+    const int64_t sx=vx>0?1:vx<0?-1:0,sz=vz>0?1:vz<0?-1:0;
+    int64_t x=first%columns,z=first/columns;
+    double tx=sx?(double(x+(sx>0))-gx)/vx:INFINITY;
+    double tz=sz?(double(z+(sz>0))-gz)/vz:INFINITY;
+    const double step_x=sx?fabs(1/vx):INFINITY,step_z=sz?fabs(1/vz):INFINITY;
+    double t=0,cost=0;spatial::Point previous=from;
+    const uint64_t limit=uint64_t(columns)+rows+1;
+    for(uint64_t i=0;i<limit;++i){
+        if(x<0||x>=columns||z<0||z>=rows)return false;
+        const double end=fmin(1.,fmax(t,fmin(tx,tz)));
+        if(end>t||end==1){
+            uint16_t weight{};float center_x{},center_z{};
+            const uint32_t crossed=uint32_t(x)+uint32_t(z)*columns;
+            // Every crossed cell must also belong to the clearance graph.
+            // A legal off-centre footprint alone is insufficient: entering
+            // a cell whose centre is inaccessible would strand the flow.
+            if(!map_cell_cost(map,crossed,&weight)||!weight||
+               !map_cell_center(map,crossed,&center_x,&center_z)||
+               !map_footprint_clear(map,center_x,center_z,radius*2,radius*2))return false;
+            const spatial::Point point=end==1?to:spatial::Point{from.key,float(double(from.x)+dx*end),float(double(from.z)+dz*end)};
+            if(!terrain_sweep(map,radius,previous,point))return false;
+            cost+=(end-t)*distance*weight;
+            previous=point;t=end;
+        }
+        if(end==1){*out=cost;return true;}
+        const bool horizontal=tx<=tz,vertical=tz<=tx;
+        if(horizontal){x+=sx;tx+=step_x;}
+        if(vertical){z+=sz;tz+=step_z;}
+    }
+    return false;
 }
 // Two perpendicular approaches can be mutually blocked before either reaches
 // their common cell center, with no free full-cell retreat behind them. Let
@@ -254,27 +318,59 @@ bool detour(const Actors *a,uint32_t row,const RouteSlot &route,uint32_t cell,ui
            (a->detour_max_ring>a->detour_near_ring&&
             detour_search(a,row,route,cell,desired,a->detour_max_ring,out));
 }
-// Two real cardinal flow edges can be replaced by one straight swept
-// diagonal only on an equal-cost, completely open corner. This keeps road
-// weighting and bridge clearance intact while avoiding a mechanical 90° turn.
-uint32_t smooth_corner(const Actors *a,uint32_t row,const RouteSlot &route,uint32_t cell,uint32_t next,uint32_t target){
-    if(cell==next||next==target)return next;
-    const auto *map=a->world->map;
-    uint32_t after{};
-    if(flow_step_to(route.field,map,next,target,&after)!=FlowStatus::step)return next;
-    const uint32_t cols=map_columns(map);
-    const int64_t dx=int64_t(after%cols)-int64_t(cell%cols),dz=int64_t(after/cols)-int64_t(cell/cols);
-    if(llabs(dx)!=1||llabs(dz)!=1)return next;
-    const uint32_t alternate=(next%cols==cell%cols)?uint32_t(int64_t(cell)+dx):uint32_t(int64_t(cell)+dz*cols);
-    uint16_t cost{},other{};
-    if(!map_cell_cost(map,cell,&cost)||!cost||
-       !map_cell_cost(map,next,&other)||other!=cost||
-       !map_cell_cost(map,after,&other)||other!=cost||
-       !map_cell_cost(map,alternate,&other)||other!=cost)return next;
-    spatial::Point endpoint{row,0,0};
-    if(!map_cell_center(map,after,&endpoint.x,&endpoint.z)||
-       sweep(a,row,a->old_positions[row],endpoint)!=SWEEP_CLEAR)return next;
-    return after;
+// A direct target is retained once the static LOS has been validated.
+// On obstructed routes, string-pull a bounded prefix of the same shared
+// tree. Weighted roads remain beneficial: do not replace a cheaper prefix
+// or path with a more expensive straight segment just to avoid a turn.
+uint32_t route_waypoint(const Actors *a,uint32_t row,const RouteSlot &route,uint32_t cell,uint32_t next,uint32_t target){
+    const auto *map=a->world->map;auto &order=*a->rows[row].order;const auto &p=a->old_positions[row];
+    const auto uniform=flow_uniform_cost(route.field,map);
+    const float radius=route.radius;
+    const double size=map_cell_size(map),local_range=size*a->detour_max_ring;
+    spatial::Point center{row,0,0},goal{row,0,0};
+    if(!map_cell_center(map,cell,&center.x,&center.z)||!map_cell_center(map,target,&goal.x,&goal.z))return no_waypoint;
+    const double offset=length(double(center.x)-p.x,double(center.z)-p.z)/size;
+    uint16_t current_cost{};if(!map_cell_cost(map,cell,&current_cost)||!current_cost)return no_waypoint;
+    const double slack=offset*current_cost;
+    const double distance=length(double(goal.x)-p.x,double(goal.z)-p.z);
+    const bool first=!order.direct_checked;
+    order.direct_checked=true;
+    if(first||uniform||distance<=local_range){
+        double cost{};uint64_t tree_cost{};
+        // Near a target also test the physical bodies along its entire
+        // approach, not just static geometry. Far-away moving crowds still
+        // use the ordinary per-tick exact swept collision and local repairs.
+        const bool local=distance<=local_range;
+        if(terrain_line_cost(map,radius,p,goal,uniform,&cost)&&
+           (uniform||(flow_path_cost(route.field,map,cell,target,&tree_cost)&&
+             cost<=double(tree_cost)+slack+DBL_EPSILON*fmax(1.,cost)))&&
+           (!local||sweep_actors(a,row,p,goal)==SWEEP_CLEAR))return target;
+    }
+    if(cell==target)return target;
+    uint32_t best=no_waypoint,candidate=next;
+    double route_cost=slack;
+    // The local budget is a configured physical search radius, not a path
+    // length cap. The rejected long LOS is not repeated on every tick.
+    for(uint32_t step=0;step<a->detour_near_ring&&candidate!=cell;++step){
+        spatial::Point endpoint{row,0,0};uint16_t weight{};
+        if(!map_cell_center(map,candidate,&endpoint.x,&endpoint.z)||!map_cell_cost(map,candidate,&weight)||!weight)break;
+        route_cost+=weight;
+        double cost{};
+        if(terrain_line_cost(map,radius,p,endpoint,uniform,&cost)&&
+           cost<=route_cost+DBL_EPSILON*fmax(1.,cost)&&sweep_actors(a,row,p,endpoint)==SWEEP_CLEAR)best=candidate;
+        if(candidate==target)break;
+        uint32_t after{};
+        if(flow_step_to(route.field,map,candidate,target,&after)!=FlowStatus::step||after==candidate)break;
+        candidate=after;
+    }
+    if(best!=no_waypoint)return best;
+    // Off-centre positions may approach their real next waypoint directly if
+    // safe; only retreat to the cell centre when the next edge is blocked.
+    if(!identical_position(p,center)){
+        spatial::Point endpoint{row,0,0};
+        if(!map_cell_center(map,next,&endpoint.x,&endpoint.z)||sweep(a,row,p,endpoint)!=SWEEP_CLEAR)return cell;
+    }
+    return next;
 }
 struct TickContext { Actors *a; double dt; };
 void plan_moves(void *opaque, size_t begin, size_t end) {
@@ -323,8 +419,8 @@ void plan_moves(void *opaque, size_t begin, size_t end) {
                 row.order->detour_goal=repair.goal;row.order->detour_steps=repair.steps;
                 waypoint=repair.waypoint;
             }else{
-                if(!map_cell_center(a->world->map,cell,&x,&z)){a->states[i]=MOVE_STALE;continue;}
-                waypoint=(p.x==x&&p.z==z)?smooth_corner(a,i,*route,cell,next,target):cell;
+                waypoint=route_waypoint(a,i,*route,cell,next,target);
+                if(waypoint==no_waypoint){a->states[i]=MOVE_STALE;continue;}
             }
             row.order->waypoint=waypoint;
         }
@@ -359,7 +455,8 @@ void plan_moves(void *opaque, size_t begin, size_t end) {
             // snapshot. Swept checks still include every actor and the final
             // conflict resolver still verifies simultaneous proposals. Other
             // orders retain conservative single-target behavior.
-            if(detour(a,i,*route,cell,row.order->detour_goal,&repair)||
+            if((row.order->detour_goal==no_waypoint&&waypoint==target&&detour(a,i,*route,cell,target,&repair))||
+               detour(a,i,*route,cell,row.order->detour_goal,&repair)||
                (row.order->detour_goal!=no_waypoint&&detour(a,i,*route,cell,no_waypoint,&repair))){
                 row.order->detour_goal=repair.goal;row.order->detour_steps=repair.steps;
                 row.order->waypoint=waypoint=repair.waypoint;
@@ -417,7 +514,7 @@ bool update_routes(Actors *a) {
     for (uint32_t j = 0; j < a->count; ++j)
         if (auto *route = route_slot(a, a->rows[j].order->route); route && route->replanned)
             { a->rows[j].order->waypoint = no_waypoint;
-              a->rows[j].order->detour_goal = no_waypoint;a->rows[j].order->detour_steps=0; }
+              a->rows[j].order->detour_goal = no_waypoint;a->rows[j].order->detour_steps=0;a->rows[j].order->direct_checked=false; }
     return true;
 }
 bool reserve_formation(Actors *a,uint32_t count){
@@ -644,6 +741,17 @@ ActorStatus access_order(Actors *a,ecs::EcsEntity owner,ecs::EcsEntity actor,flo
         acquired=acquire_selected_route(a,anchor,radius,1,&handle,&stage,&route);
         if(acquired!=ACTORS_OK)return fail(acquired);
     }else if(reachable!=FlowStatus::step&&reachable!=FlowStatus::reached)return fail(ACTORS_NO_PATH);
+    // Prepare the existing parent tree once, so every candidate can use a
+    // true path cost instead of Euclidean proximity to the worker. Direct
+    // legal approaches may be shorter than the common-ancestor path.
+    if(!flow_prepare_tree(route->field,map))return fail(ACTORS_INVALID);
+    route->tree=true;
+    const auto uniform=flow_uniform_cost(route->field,map);
+    const double cell_size=map_cell_size(map);
+    float center_x{},center_z{};uint16_t cell_cost{};
+    if(!map_cell_center(map,current,&center_x,&center_z)||!map_cell_cost(map,current,&cell_cost)||!cell_cost)return fail(ACTORS_NO_PATH);
+    const double start_cost=length(double(ox)-center_x,double(oz)-center_z)/cell_size*cell_cost;
+    const spatial::Point origin{0,ox,oz};
     const uint32_t own=actor_reserved_cell(a,actor);
     bool legal=false;uint32_t best=no_waypoint;double cost=INFINITY,tie=INFINITY;
     access_cells(map,x,z,low,high,[&](uint32_t cell,float px,float pz,double target_distance){
@@ -654,20 +762,22 @@ ActorStatus access_order(Actors *a,ecs::EcsEntity owner,ecs::EcsEntity actor,flo
         // previous-access cell, even when both circles are closely spaced.
         if(leave&&avoid_range>0&&hypot(double(px)-avoid_x,double(pz)-avoid_z)<double(avoid_range)+radius)return;
         legal=true;
-        const double dx=double(px)-ox,dz=double(pz)-oz,d=dx*dx+dz*dz;
-        // Minimize travel to a legal staging cell. Packing queues on the
-        // inner edge of the destination circle caused converging paths to
-        // obstruct the service lane; the old access exclusion guarantees
-        // actual release without crowding every worker beside the entrance.
-        const double rank=d,secondary=target_distance;
-        if(rank>cost||(rank==cost&&secondary>=tie)||!access_claim_clear(a,cell,own,radius))return;
+        const double distance=length(double(px)-ox,double(pz)-oz)/cell_size;
+        // A straight lower bound cannot beat the selected weighted cost.
+        if(distance>cost||!access_claim_clear(a,cell,own,radius))return;
         FormationVisit visit{a,1,px,pz,radius};
         const auto result=spatial::grid_visit_radius(a->grid,px,pz,
             detail::conservative_radius(double(radius)+a->max_radius),formation_clear,&visit);
-        if(result.status==spatial::SPATIAL_OK&&!result.stopped){best=cell;cost=rank;tie=secondary;}
+        if(result.status!=spatial::SPATIAL_OK||result.stopped)return;
+        uint64_t tree_cost{};
+        if(!flow_path_cost(route->field,map,current,cell,&tree_cost))return;
+        double rank=double(tree_cost)+start_cost,direct{};
+        const spatial::Point endpoint{0,px,pz};
+        if(terrain_line_cost(map,radius,origin,endpoint,uniform,&direct))rank=fmin(rank,direct);
+        const double secondary=target_distance;
+        if(rank<cost||(rank==cost&&secondary<tie)){best=cell;cost=rank;tie=secondary;}
     });
     if(best==no_waypoint)return fail(legal?ACTORS_OCCUPIED:ACTORS_NO_PATH);
-    if(best!=anchor){if(!flow_prepare_tree(route->field,map))return fail(ACTORS_INVALID);route->tree=true;}
     release_access_claim(a,own);
     commit_selected_route(a,handle,stage);
     const MoveOrder order{handle,no_waypoint,MOVE_TRAVELLING,no_waypoint,best,0,owner};
@@ -825,6 +935,30 @@ ActorStatus actors_move_access_filtered(Actors *a,ecs::EcsEntity owner,ecs::EcsE
     if(temporary)actors_access_end(a);
     return result;
 }
+ActorStatus actors_retry_access(Actors *a,ecs::EcsEntity owner,ecs::EcsEntity actor,
+                                float x,float z,float range,AccessRetryHistory *history){
+    if(!a||!history||history->count>access_failed_slot_limit)return ACTORS_INVALID;
+    const auto *map=a->world->map;const auto revision=map_revision(map);
+    if(history->revision!=revision){*history={};history->revision=revision;}
+    const uint32_t failed=actor_reserved_cell(a,actor);
+    if(failed<map_cell_count(map)){
+        bool present=false;
+        for(uint32_t i=0;i<history->count;++i)present|=history->slots[i]==failed;
+        if(!present){
+            if(history->count==access_failed_slot_limit)return ACTORS_NO_PATH;
+            history->slots[history->count++]=failed;
+        }
+    }
+    struct Filter {const TerrainMap *map;const AccessRetryHistory *history;};
+    Filter filter{map,history};
+    auto available=[](void *opaque,float px,float pz){
+        const auto &f=*static_cast<const Filter *>(opaque);uint32_t cell{};
+        if(!map_world_to_cell(f.map,px,pz,&cell))return false;
+        for(uint32_t i=0;i<f.history->count;++i)if(f.history->slots[i]==cell)return false;
+        return true;
+    };
+    return actors_move_access_filtered(a,owner,actor,x,z,range,available,&filter);
+}
 bool actors_access_target_available(Actors *a,ecs::EcsEntity actor,float x,float z,float range){
     if(!a||!isfinite(x)||!isfinite(z)||!isfinite(range)||!(range>0))return false;
     const auto *state=static_cast<const Actor *>(ecs::ecs_get_const(a->world->ecs,actor,a->world->actor));
@@ -858,6 +992,15 @@ bool actors_route_progress(const Actors *a,ecs::EcsEntity actor,RouteProgress *o
     const double d=length(double(x)-t->translation.x,double(z)-t->translation.z);
     if(!isfinite(d))return false;
     RouteProgress p{value,d};
+    p.destination=destination(route,*m);
+    if(!map_cell_center(map,p.destination,&x,&z))return false;
+    p.target_metres=length(double(x)-t->translation.x,double(z)-t->translation.z);
+    if(m->waypoint!=no_waypoint){
+        if(!map_cell_center(map,m->waypoint,&x,&z))return false;
+        p.waypoint_goal=m->waypoint;
+        p.waypoint_metres=length(double(x)-t->translation.x,double(z)-t->translation.z);
+    }
+    if(!isfinite(p.target_metres)||!isfinite(p.waypoint_metres))return false;
     if(m->detour_goal!=no_waypoint&&m->detour_steps){
         p.detour_goal=m->detour_goal;p.detour_steps=m->detour_steps;
         if(m->waypoint!=no_waypoint){
@@ -868,6 +1011,53 @@ bool actors_route_progress(const Actors *a,ecs::EcsEntity actor,RouteProgress *o
     }
     *out=p;
     return true;
+}
+bool actors_route_stalled(const Actors *a,ecs::EcsEntity actor,uint64_t dt,uint64_t retry,RouteProgressTracker *tracker){
+    if(!a||!tracker||!dt||!retry)return true;
+    const auto *m=static_cast<const MoveOrder *>(ecs::ecs_get_const(a->world->ecs,actor,a->world->movement));
+    const auto *body=static_cast<const Actor *>(ecs::ecs_get_const(a->world->ecs,actor,a->world->actor));
+    if(!m||!body||body->definition>=a->world->content->actor_count)return true;
+    auto &t=*tracker;const auto revision=map_revision(a->world->map);
+    if(t.route!=m->route||t.revision!=revision){t={};t.route=m->route;t.revision=revision;}
+    RouteProgress p{};
+    bool improved=false;
+    if(actors_route_progress(a,actor,&p)){
+        const auto speed=a->world->content->actors[body->definition].speed;
+        const double threshold=fmax(DBL_EPSILON,fmin(double(map_cell_size(a->world->map))*.25,
+            double(speed)*double(retry)*1e-9*.25));
+        if(p.rank<t.best_rank){
+            t.best_rank=p.rank;t.best_distance=p.metres;
+            t.best_detour_goal=t.best_waypoint_goal=UINT32_MAX;improved=true;
+        }else if(p.rank==t.best_rank&&t.best_distance-p.metres>=threshold){
+            t.best_distance=p.metres;improved=true;
+        }
+        // A straight path can legitimately leave the parent tree. Track
+        // physical progress toward the actual destination independently;
+        // never reset that best distance simply by toggling route modes.
+        if(p.waypoint_goal==p.destination){
+            if(!t.target_observed){t.best_target_distance=p.target_metres;t.target_observed=true;}
+            else if(t.best_target_distance-p.target_metres>=threshold){
+                t.best_target_distance=p.target_metres;t.best_detour_goal=UINT32_MAX;improved=true;
+            }
+        }else if(!p.detour_steps&&p.waypoint_goal!=UINT32_MAX){
+            if(t.best_waypoint_goal==UINT32_MAX){
+                t.best_waypoint_goal=p.waypoint_goal;t.best_waypoint_distance=p.waypoint_metres;
+            }else if(t.best_waypoint_goal==p.waypoint_goal&&t.best_waypoint_distance-p.waypoint_metres>=threshold){
+                t.best_waypoint_distance=p.waypoint_metres;improved=true;
+            }
+        }
+        if(p.detour_steps){
+            if(t.best_detour_goal==UINT32_MAX){
+                t.best_detour_goal=p.detour_goal;t.best_detour_steps=p.detour_steps;t.best_detour_distance=p.detour_metres;
+            }else if(t.best_detour_goal==p.detour_goal&&
+                     (p.detour_steps<t.best_detour_steps||
+                      (p.detour_steps==t.best_detour_steps&&t.best_detour_distance-p.detour_metres>=threshold))){
+                t.best_detour_steps=p.detour_steps;t.best_detour_distance=p.detour_metres;improved=true;
+            }
+        }
+    }
+    t.stalled_ns=improved?0:dt>UINT64_MAX-t.stalled_ns?UINT64_MAX:t.stalled_ns+dt;
+    return t.stalled_ns>=retry;
 }
 ActorStatus actors_leave_access(Actors *a,ecs::EcsEntity owner,ecs::EcsEntity actor,float x,float z,float range,
                                 float avoid_x,float avoid_z,float avoid_range){

@@ -55,6 +55,8 @@ struct LogisticsTask {
     bool queued_access{}; // actual queue staging route or waiting to reserve a legal access cell
     bool release_pending{},release_storage{}; // completed worker physically leaves its previous access
     LogisticsCommit commit{};
+    RouteProgressTracker progress{};
+    AccessRetryHistory failed_access{};
 };
 struct LogisticsAccess { float x, z, range; };
 enum RecipePhase : uint8_t { RECIPE_RUNNING, RECIPE_COMPLETE, RECIPE_PAUSED };
@@ -91,6 +93,10 @@ bool logistics_building_access(const Logistics *, ecs::EcsEntity owner, ecs::Ecs
 // stock item via the ledger's atomic transfer-and-equip transition.
 LogisticsStatus logistics_equip_from_storage(Logistics *,ecs::EcsEntity owner,ecs::EcsEntity actor,
                                              ecs::EcsEntity storage,uint32_t resource);
+// Equip an already-carried unreserved item directly; otherwise atomically
+// transfer and reserve one compatible item at an actual owned storage access.
+InventoryStatus logistics_equip_slot_from_storage(Logistics *,ecs::EcsEntity owner,ecs::EcsEntity actor,
+                                                 ecs::EcsEntity storage,uint32_t slot,uint32_t resource);
 void logistics_finish_bootstrap(Logistics *);
 bool logistics_bootstrap_finished(const Logistics *);
 ecs::EcsEntity logistics_deposit_entity(const Logistics *, uint32_t index);

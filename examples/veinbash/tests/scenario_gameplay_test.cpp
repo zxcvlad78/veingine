@@ -61,7 +61,7 @@ int main(int argc,char **argv){
     for(uint32_t i=0;i<cfg->spawn_count;++i){
         const auto &sp=cfg->spawns[i];uint32_t definition{};
         check(sp.owner<cfg->player_count&&v::content_find_actor(*c,sp.definition,&definition),"spawn definition");
-        spawns[i]={players[sp.owner],definition,sp.x,sp.z};
+        spawns[i]={players[sp.owner],definition,sp.x,sp.z,sp.body_scale,sp.appearance_seed};
     }
     check(v::actors_spawn(actors,spawns,cfg->spawn_count,units)==v::ACTORS_OK,"actual deployment");
     for(uint32_t i=0;i<cfg->spawn_count;++i)check(v::logistics_register_actor(log,units[i])==v::INVENTORY_OK,"unit inventory");
@@ -82,8 +82,9 @@ int main(int argc,char **argv){
         if(cfg->spawns[i].owner!=cfg->local_player)continue;
         const auto tool=economy.actors[spawns[i].definition].equipped_tool;
         uint32_t current{};
-        if(!v::map_world_to_cell(world.map,spawns[i].x,spawns[i].z,&current)||
-           !v::flow_build(probe,world.map,current,c->actors[spawns[i].definition].radius))continue;
+        const auto *body=static_cast<const v::Actor *>(e::ecs_get_const(world.ecs,units[i],world.actor));
+        if(!body||!v::map_world_to_cell(world.map,spawns[i].x,spawns[i].z,&current)||
+           !v::flow_build(probe,world.map,current,v::actor_collision_radius(*c,*body)))continue;
         for(uint32_t j=0;j<economy.deposit_count;++j){
             const auto &d=economy.deposits[j];
             const bool opposite=bridge.along_x?

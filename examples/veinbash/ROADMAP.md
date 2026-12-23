@@ -140,3 +140,12 @@
 - [x] Убрать плоскую директорию: functional src, include paths, отдельные authoritative sim/CPU view/SDL client, guard и документация.
 - [x] Устранить дублирование handle comparison, Lua validators, bootstrap waits, copied HQ/founding state, site budget, audio config/paths и runtime copy/query; native 79/79.
 - [x] Независимая точная Cloud Werror 102/102 + пять реальных игровых сценариев, standalone CPU25/25 без SDL/GL, native 10/10 ASan/UBSan/LSan; итоговый commit.
+
+### 23 декабря 16:21 — playable slice по замечаниям владельца
+- [x] Исправить прямой ход, выбор точки взаимодействия, повторные круги; native regression + 100k baseline.
+- [x] Камера стрелками/edge-scroll, WASD для приказов; font/layout и minimap настоящей карты.
+- [x] Убрать задержку пространственного звука при переносе камеры; PCM + sanitizer.
+- [x] Gravel GIMP, bounded particles на физическом событии добычи; визуальная проверка ещё нужна.
+- [ ] Интегрировать независимые body/equipment/cosmetics/rig и реальный nonhuman wolf; закончить aggregate, sanitizer и независимые real GL сценарии, сравнить screenshot с референсами.
+- [ ] Дальнейший art pass до целевой читаемости Warcraft III/Kenshi; полноценная игровая настройка внешности по расе, больше видов и физические протезы/травмы, специализированные анимации.
+- [x] 16:51: previous playability integration, actual wolf/hair+wardrobe/UI/particle/camera/audio/native+Cloud testing passed. Remaining visual art refinements documented; priority now ECSDB migration from fixed entity definition types (root ROADMAP).

@@ -1,4 +1,5 @@
 #include "content/client_config.hpp"
+#include "client/input/camera_scroll.hpp"
 #include "content/client_visuals.hpp"
 #include "asset_wait.hpp"
 #include <stdio.h>
@@ -11,6 +12,17 @@ static void check(bool valid,const char *label) {
 }
 int main(int argc,char **argv){
     check(argc==3,"config root/key arguments");
+    using v::client::camera_scroll;
+    auto pan=camera_scroll(false,true,true,false,false,0,0,1280,800,10);
+    check(pan.x>0&&pan.z<0&&fabsf(hypotf(pan.x,pan.z)-1)<1e-6f,"arrow diagonal normalized");
+    pan=camera_scroll(false,false,false,false,true,1279,799,1280,800,10);
+    check(pan.x>0&&pan.z>0&&fabsf(hypotf(pan.x,pan.z)-1)<1e-6f,"screen corner edge pan");
+    pan=camera_scroll(true,false,false,false,true,1279,400,1280,800,10);
+    check(pan.x==-1&&pan.z==0,"arrow overrides opposite edge");
+    pan=camera_scroll(false,false,false,false,false,1279,799,1280,800,10);
+    check(pan.x==0&&pan.z==0,"no edge during drag/focus loss");
+    pan=camera_scroll(false,false,false,false,true,-1,50,1280,800,10);
+    check(pan.x==0&&pan.z==0,"pointer outside window does not pan");
     auto *server=a::asset_server_create({argv[1],3,2,1,1,1024,64*1024,4*1024*1024,4096});
     a::AssetTypeId type{};a::AssetHandle handle{};a::AssetInfo info{};
     check(server&&a::asset_register(server,v::client_config_loader(),&type)==a::ASSET_OK &&
@@ -21,6 +33,11 @@ int main(int argc,char **argv){
     check(c&&c->player_count&&c->local_player<c->player_count&&c->spawn_count&&c->actor_limit>=c->spawn_count&&c->hud_art.columns>0,"validated dynamic definitions");
     check(c->frame_hz>=20&&c->background_frame_hz>0&&c->background_frame_hz<=c->frame_hz,"validated frame limits");
     check(v::portrait_settings_valid(c->portrait),"validated authored portrait settings");
+    check(!strcmp(c->input[v::CAMERA_LEFT],"Left")&&!strcmp(c->input[v::CAMERA_RIGHT],"Right")&&
+        !strcmp(c->input[v::CAMERA_UP],"Up")&&!strcmp(c->input[v::CAMERA_DOWN],"Down")&&
+        !strcmp(c->production_input[v::MOVE_CONTROL],"W")&&!strcmp(c->production_input[v::ATTACK_CONTROL],"A")&&
+        !strcmp(c->input[v::STOP_CONTROL],"S")&&!strcmp(c->production_input[v::GATHER_CONTROL],"D"),
+        "authored arrows for camera, WASD for orders");
     unsigned controlled=0;
     for(uint32_t i=0;i<c->player_count;++i) controlled+=c->players[i].controlled;
     check(controlled==1,"one local controlled player");
@@ -43,17 +60,17 @@ local conf={title='Test',scenario_title='Test',players=players,spawns={{owner='e
  sun_rotation={-.4,.3,.12,.85},sky={.24,.32,.43},bounce={.13,.09,.055},rim={.37,.48,.65},fog={.16,.19,.23},
  rim_strength=.09,rim_power=4,fog_density=.009,fog_falloff=.065,fog_base=0,
  workers=2,job_grain=256,job_min_items=1024,job_min_cost=65536,estimated_move_cost=64,
- input={'A','D','W','S','H','F','X','Return'},production_input={'B','R','T','V','N','M','C','Q','E','L','Z'},colors={clear={0,0,0},light={1,1,1},ambient={1,1,1},ground={0,0,0},
+ input={'Left','Right','Up','Down','H','F','S','Return'},production_input={'B','R','T','V','N','M','C','Q','E','L','A','W','D'},colors={clear={0,0,0},light={1,1,1},ambient={1,1,1},ground={0,0,0},
  rough={0,0,0},blocked={0,0,0},ui_panel={0,0,0},ui_accent={1,1,1},ui_text={1,1,1},ui_muted={0,0,0},ui_valid={0,1,0},ui_warning={1,0,0},map_path={.5,.4,.3},map_obstacle={.1,.2,.1}}}
 )LUA";
     char source[8192]{};
-    const char *variants[]{"conf.frame_hz=30; client_config(conf)","conf.tick_hz=60.000001; client_config(conf)",
+    const char *variants[]{"conf.frame_hz=30; conf.spawns[1].body_scale=1.04; conf.spawns[1].appearance_seed=7; conf.spawns[1].appearance={{group='crest',choice='tall'}}; client_config(conf)","conf.tick_hz=60.000001; client_config(conf)",
         "conf.group_input={'1','1'}; client_config(conf)","conf.group_double_click_ms=0; client_config(conf)","conf.fog_memory_darkness=1.1; client_config(conf)","conf.fog_budget_mib=0; client_config(conf)","conf.frame_hz=0; client_config(conf)","conf.background_frame_hz=61; client_config(conf)",
         "conf.portrait=nil; client_config(conf)","conf.portrait.size=4096; client_config(conf)","conf.portrait.refresh_hz=0; client_config(conf)","conf.portrait.vertical_fov=0; client_config(conf)",
         "conf.portrait.actor_center=1; conf.portrait.actor_span=1; client_config(conf)","conf.portrait.light[1]=-1; client_config(conf)","conf.portrait.background[3]=2; client_config(conf)",
         "conf.hud_art.actions[1]=100; client_config(conf)","conf.hud_art.padding=64; client_config(conf)","conf.hud_art.resources[2]=conf.hud_art.resources[1]; client_config(conf)",
         "conf.cursor_art.paths[10]=nil; client_config(conf)","conf.cursor_art.hot_x=-1; client_config(conf)","conf.cursor_art.tools[2]=conf.cursor_art.tools[1]; client_config(conf)","conf.cursor_art.tools[1].tile=8; client_config(conf)",
-        "conf.actor_limit=1; client_config(conf)","conf.production_input[10]=nil; client_config(conf)",
+        "conf.spawns[1].body_scale=0; client_config(conf)","conf.spawns[1].appearance={{group='a',choice='b'},{group='a',choice='c'}}; client_config(conf)","conf.actor_limit=1; client_config(conf)","conf.production_input[10]=nil; client_config(conf)",
         "players.extra=players[1]; client_config(conf)","players[2]=nil; client_config(conf)",
         "conf.sun_rotation={0,0,0,0}; client_config(conf)","conf.spawns[2].owner='unknown'; client_config(conf)","players[1].controlled=true; client_config(conf)","players[1].id=players[2].id; client_config(conf)"};
     for(unsigned i=0;i<sizeof(variants)/sizeof(*variants);++i){
@@ -64,7 +81,8 @@ local conf={title='Test',scenario_title='Test',players=players,spawns={{owner='e
         if(i==0){
             c=static_cast<const v::ClientConfig *>(a::asset_get(server,handle,type));
             check(c&&c->frame_hz==30&&c->background_frame_hz==20&&c->player_count==3&&!strcmp(c->players[c->local_player].id,"west")&&
-                  !strcmp(c->players[c->spawns[0].owner].id,"east"),"three arbitrary players and stable owner references");
+                  !strcmp(c->players[c->spawns[0].owner].id,"east")&&c->spawns[0].body_scale==1.04f&&c->spawns[0].appearance_seed==7&&
+                  c->spawns[0].appearance_count==1&&!strcmp(c->spawns[0].appearance[0].choice,"tall"),"three arbitrary players and named spawn appearance");
         }else check(info.state==a::ASSET_FAILED&&!a::asset_get(server,handle,type),"invalid view config rejected");
         check(a::asset_release(server,handle)==a::ASSET_OK,"fixture release");
     }
@@ -100,14 +118,16 @@ equipment={{resource='tool',mesh='tool.skmesh',work_clip=3,work_contact=.58}},
 cargo={{resource='ore',mesh='load.skmesh'}},cargo_bounds_min={-.5,.8,-.5},cargo_bounds_max={.5,1.8,.5}}
 conf.actor_rigs={rig}
 )LUA";
-    const char *attachments[]{"visual_config(conf)","rig.cargo[2]=rig.cargo[1]; visual_config(conf)",
+    const char *attachments[]{"rig.cosmetics={{id='crest',hidden_by_slot='head',choices={{id='tall',mesh='tool.skmesh'},{id='bare'}}},{id='beard',choices={{id='yes',mesh='load.skmesh'},{id='no'}}}}; rig.footfall_phases={}; visual_config(conf)","rig.cargo[2]=rig.cargo[1]; visual_config(conf)",
         "rig.cargo[1].mesh='missing.skmesh'; visual_config(conf)",
         "rig.cargo_bounds_min={1,0,0}; visual_config(conf)",
         "rig.cargo_bounds_max=nil; visual_config(conf)",
         "rig.footfall_phases={.5,.5}; visual_config(conf)",
         "rig.footfall_phases={0,1}; visual_config(conf)",
         "rig.footfall_phases={.5,0}; visual_config(conf)",
-        "rig.footfall_phases={}; visual_config(conf)",
+        "rig.cosmetics={{id='a',choices={}}}; visual_config(conf)",
+        "rig.cosmetics={{id='a',choices={{id='b',mesh='bad.skmesh'}}}}; visual_config(conf)",
+        "rig.cosmetics={{id='a',choices={{id='b'},{id='b'}}}}; visual_config(conf)",
         "rig.pickup_contact=0; visual_config(conf)",
         "rig.equipment[1].work_contact=1; visual_config(conf)"};
     for(unsigned i=0;i<sizeof(attachments)/sizeof(*attachments);++i){
@@ -119,6 +139,13 @@ conf.actor_rigs={rig}
             const auto *v=static_cast<const veingine::examples::veinbash::VisualConfig *>(a::asset_get(server,handle,visual_type));
             check(v&&v->actor_rig_count==1&&v->actor_rigs[0].cargo_count==1&&
                   !strcmp(v->actor_rigs[0].cargo[0].resource,"ore"),"data-driven rig cargo binding");
+            const auto &rig=v->actor_rigs[0];
+            check(rig.cosmetic_count==2&&rig.cosmetic_combinations==4&&!strcmp(rig.cosmetics[0].id,"beard")&&!rig.footfall_count,"nonhuman optional contacts and sorted cosmetic groups");
+            veingine::examples::veinbash::AppearanceChoice options[]{{"beard","yes"},{"crest","tall"}};
+            veingine::examples::veinbash::ClientSpawn spawn{};spawn.appearance=options;spawn.appearance_count=2;
+            uint64_t code=0;check(veingine::examples::veinbash::visual_appearance_code(rig,spawn,&code)&&code==3,"named cosmetic choices encode exactly");
+            strcpy(options[1].choice,"missing");check(!veingine::examples::veinbash::visual_appearance_code(rig,spawn,&code)&&code==3,"unknown cosmetic choice leaves output unchanged");
+            spawn.appearance_count=0;check(veingine::examples::veinbash::visual_appearance_code(rig,spawn,&code)&&code==UINT64_MAX,"automatic seed-selected intrinsic appearance");
         }else check(info.state==a::ASSET_FAILED,"malformed cargo mapping rejected");
         check(a::asset_release(server,handle)==a::ASSET_OK,"attachment fixture release");
     }

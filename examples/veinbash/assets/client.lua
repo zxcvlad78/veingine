@@ -6,6 +6,10 @@ for i=0,3 do
  spawn[#spawn+1]={owner="covenant",definition="salvager",x=-31-i*2,z=13}
  spawn[#spawn+1]={owner="wayfarers",definition="roadwarden",x=25+i*2,z=-13}
 end
+-- One explicit appearance sample and a distinct quadruped using its own rig.
+spawn[1].body_scale=1.04
+spawn[1].appearance={{group="hair",choice="long"}}
+spawn[#spawn+1]={owner="wayfarers",definition="ash_wolf",x=24,z=-13,body_scale=1.08}
 client_config{
  title="VEINBASH | Reach of the Fallen",
  scenario_title="Reach of the Fallen",
@@ -16,7 +20,7 @@ client_config{
   {id="wayfarers",start="east_rise",tint={1,.16,.075},controlled=false}
  },
  spawns=spawn,
- font="DejaVuSans.ttf",
+ font="DejaVuSerifCondensed.ttf",
  hud_art={
   atlas="ui/chronicle.tex",columns=8,rows=8,tile_size=128,padding=2,
   -- original stone/brass frame and action icon atlas, see assets/ui/README.md
@@ -43,12 +47,12 @@ client_config{
  sun_rotation={-.4,.3,.12,.85},sky={.14,.20,.27},bounce={.075,.055,.034},rim={.32,.42,.55},fog={.10,.125,.15},
  rim_strength=.04,rim_power=4,fog_density=.0045,fog_falloff=.065,fog_base=0,
  workers=2,job_grain=256,job_min_items=1024,job_min_cost=65536,estimated_move_cost=64,
- input={"A","D","W","S","H","F","X","Return"},
- production_input={"B","R","T","V","N","M","C","Q","E","L","Z"},
+ input={"Left","Right","Up","Down","H","F","S","Return"},
+ production_input={"B","R","T","V","N","M","C","Q","E","L","A","W","D"},
  colors={
   clear={.037,.048,.061},light={.99,.91,.77},ambient={.09,.12,.15},
-  ground={.155,.188,.161},rough={.23,.215,.18},blocked={.25,.27,.25},
+  ground={.23,.33,.23},rough={.35,.31,.22},blocked={.20,.20,.19},
   ui_panel={.045,.065,.076},ui_accent={.78,.65,.38},ui_text={.84,.87,.80},
-  ui_muted={.39,.53,.52},ui_valid={.35,.95,.53},ui_warning={.95,.36,.25},map_path={.42,.34,.21},map_obstacle={.08,.16,.09}
+  ui_muted={.39,.53,.52},ui_valid={.35,.95,.53},ui_warning={.95,.36,.25},map_path={.61,.48,.30},map_obstacle={.08,.20,.10}
  }
 }

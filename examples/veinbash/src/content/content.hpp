@@ -18,6 +18,8 @@ struct ActorDef {
     float sight{}; // view radius, metres; zero means no vision
     float attack_damage{}, attack_reach{}; // HP per strike, gap between body radii in metres
     uint64_t attack_period_ns{},attack_impact_ns{}; // authored cycle and physical impact phase
+    const char *race{}; // optional stable authored species/body profile, never a hardcoded category
+    float scale_min{1},scale_max{1}; // allowed per-individual uniform body scale
 };
 struct BuildingDef {
     const char *id, *name, *mesh;

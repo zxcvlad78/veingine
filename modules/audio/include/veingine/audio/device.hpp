@@ -10,6 +10,7 @@ struct AudioBackendStats {
     uint64_t callbacks;
     uint64_t frames_submitted;
     uint64_t submit_failures;
+    uint32_t device_sample_rate,device_buffer_frames; // SDL device format/period, not end-to-end hardware latency
 };
 
 // Enumerates current playback device IDs, writing up to capacity elements;

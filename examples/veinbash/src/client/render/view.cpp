@@ -97,7 +97,7 @@ const r3::Bounds3D *actor_bounds(Client &c,const Actor &a){
 scene::Vec3 actor_center(Client &c, const Actor &a, const scene::Transform &t) {
     auto p=t.translation;
     const auto *bounds=actor_bounds(c,a);
-    if(bounds)p.y+=(bounds->min[1]+bounds->max[1])*.5f;
+    if(bounds)p.y+=(bounds->min[1]+bounds->max[1])*.5f*t.scale.y;
     return p;
 }
 ecs::EcsEntity pick(Client &c, float x, float y,double *hit_depth,bool hostile) {

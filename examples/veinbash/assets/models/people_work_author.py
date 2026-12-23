@@ -355,6 +355,9 @@ def export_all():
         if errors:continue
         palettes=np.concatenate(all_frames,axis=0);stem='roadwarden' if name=='roadwarden_rigged' else 'salvager'
         meshes=[ROOT/(name+'.skmesh'),ROOT/(name+'_lod1.skmesh'),ROOT/(name+'_lod2.skmesh'),ROOT/(stem+'_axe.skmesh'),ROOT/(stem+'_pickaxe.skmesh')]
+        meshes += [ROOT / f"{stem}_{piece}{suffix}.skmesh"
+                   for piece in ("torso","legs","boots","headwear")
+                   for suffix in ("","_lod1","_lod2")]
         lo,hi=mesh_bounds(meshes,palettes)
         c_lo,c_hi=mesh_bounds(sorted(ROOT.glob('cargo_*.skmesh')),palettes);cargo_lo=np.minimum(cargo_lo,c_lo);cargo_hi=np.maximum(cargo_hi,c_hi)
         print(name,'body + both tools + LOD conservative padded min/max',np.round(lo-.006,6),np.round(hi+.006,6),'total frames',len(palettes),flush=True)

@@ -138,9 +138,9 @@ int parse(lua_State *l) {
         if (players[i].controlled) c.local_player = i;
     }
     c.players = players;
-    require(l, array(l, 1, "input", 8) == 8, "eight control keys required");
-    for (int i = 0; i < 8; ++i) {
-        lua_rawgeti(l, -1, i + 1);
+    require(l, array(l, 1, "input", INPUT_CONTROL_COUNT) == INPUT_CONTROL_COUNT, "input control keys required");
+    for (unsigned i = 0; i < INPUT_CONTROL_COUNT; ++i) {
+        lua_rawgeti(l, -1, int(i + 1));
         lua_read::string_at(l, -1, c.input[i], sizeof(c.input[i]),"invalid client string");
         lua_pop(l, 1);
     }
@@ -264,6 +264,24 @@ int parse(lua_State *l) {
         local += s.owner == c.local_player;
         s.x = lua_read::real(l, t, "x", -1e6f, 1e6f);
         s.z = lua_read::real(l, t, "z", -1e6f, 1e6f);
+        lua_read::field(l,t,"body_scale");const bool has_scale=!lua_isnil(l,-1);lua_pop(l,1);
+        if(has_scale)s.body_scale=lua_read::real(l,t,"body_scale",.000001f,FLT_MAX);
+        lua_read::field(l,t,"appearance_seed");const bool has_seed=!lua_isnil(l,-1);lua_pop(l,1);
+        if(has_seed)s.appearance_seed=integer(l,t,"appearance_seed",1,INT_MAX);
+        lua_read::field(l,t,"appearance");const bool has_appearance=!lua_isnil(l,-1);lua_pop(l,1);
+        if(has_appearance){
+            s.appearance_count=array(l,t,"appearance",max_array_size<AppearanceChoice>());
+            auto *choices=static_cast<AppearanceChoice *>(assets::asset_allocate(p.arena,size_t(s.appearance_count)*sizeof(AppearanceChoice),alignof(AppearanceChoice)));
+            require(l,!s.appearance_count||choices,"appearance choice budget");s.appearance=choices;
+            for(uint32_t j=0;j<s.appearance_count;++j){
+                lua_rawgeti(l,-1,int(j+1));require(l,lua_istable(l,-1),"appearance choice table");const int at=lua_gettop(l);
+                auto &choice=choices[j];choice={};string(l,at,"group",choice.group,sizeof(choice.group));
+                string(l,at,"choice",choice.choice,sizeof(choice.choice));lua_pop(l,1);
+            }
+            lua_pop(l,1);
+            if(s.appearance_count)qsort(choices,s.appearance_count,sizeof(AppearanceChoice),[](const void *a,const void *b){return strcmp(static_cast<const AppearanceChoice *>(a)->group,static_cast<const AppearanceChoice *>(b)->group);});
+            for(uint32_t j=1;j<s.appearance_count;++j)require(l,strcmp(choices[j-1].group,choices[j].group),"duplicate appearance group");
+        }
         lua_pop(l, 1);
     }
     lua_pop(l, 1);

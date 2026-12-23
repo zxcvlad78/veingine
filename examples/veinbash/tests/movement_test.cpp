@@ -32,15 +32,16 @@ static uint64_t now_ns() {
     timespec t{}; check(clock_gettime(CLOCK_MONOTONIC, &t) == 0, "clock");
     return uint64_t(t.tv_sec) * 1000000000 + uint64_t(t.tv_nsec);
 }
-static void scenario(v::Content *content, uint32_t cols, uint32_t rows, float size, bool obstacle) {
+static void scenario(v::Content *content, uint32_t cols, uint32_t rows, float size, bool obstacle,bool scaled=false) {
     // Test-authored data, not a balance preset. The same validated Lua schema as the game is exercised.
     char source[4096]{};
     int n = snprintf(source, sizeof(source),
        "local w,h,sz=%u,%u,%.9g; local costs={} for i=1,w*h do costs[i]=1 end;"
-       "%s return {version=2,resources={},actors={{id='walker',name='Walker',mesh='walker.mesh',hp=100,speed=2,radius=.35}},"
+       "%s return {version=2,resources={},actors={{id='walker',name='Walker',mesh='walker.mesh',hp=100,speed=2,radius=.35%s}},"
        "buildings={{id='hall',name='Hall',mesh='hall.mesh',hp=100,width=1,depth=1}},"
        "map={columns=w,rows=h,cell_size=sz,costs=costs,starts={{id='start',building='hall',x=-sz*w/2+sz,z=-sz*h/2+sz}}}}",
-       cols, rows, double(size), obstacle ? "for z=0,h-2 do costs[math.floor(w/2)+z*w+1]=0 end;" : "");
+       cols, rows, double(size), obstacle ? "for z=0,h-2 do costs[math.floor(w/2)+z*w+1]=0 end;" : "",
+       scaled?",appearance={race=\"human\",scale_min=.8,scale_max=1.2}":"");
     check(n > 0 && size_t(n) < sizeof(source), "format fixture");
     const v::ContentLimits limits{1000000, 64*1024*1024, 64*1024*1024, sizeof(source), 20000000};
     char error[512]{};
@@ -469,8 +470,97 @@ static void equal_cost_corner(){
     v::actors_destroy(actors);v::world_destroy(&w);v::content_destroy(&content);
     puts("Smooth equal-cost diagonal and blocked-corner preservation PASS");
 }
+// A real off-centre actor should not first retreat to a grid centre or
+// follow Manhattan bends on clear terrain. Verify eight headings, irregular
+// slopes, exact physical arrivals and bounded integrated travel distance.
+static void straight_targets(){
+    v::Content content{};scenario(&content,40,40,1,false);
+    v::World w{};check(v::world_create(&w,&content,{{16,16,16},1<<20}),"straight world");
+    auto *actors=v::actors_create(&w,{4,4,1<<20,64,4,8});
+    e::EcsEntity owner{},unit{};
+    check(actors&&v::world_add_player(&w,0,&owner)==e::ECS_OK,"straight owner");
+    const v::ActorSpawn spawn{owner,0,-10.2f,-6.7f};
+    check(v::actors_spawn(actors,&spawn,1,&unit)==v::ACTORS_OK,"off-centre spawn");
+    const float destinations[][2]={{8.5f,4.5f},{-3.5f,13.5f},{-14.5f,1.5f},{-8.5f,-13.5f},
+                                   {12.5f,-10.5f},{2.5f,-2.5f},{13.5f,11.5f},{-10.5f,-6.5f}};
+    for(const auto &goal:destinations){
+        const auto start=pos(w,unit);const double dx=double(goal[0])-start.x,dz=double(goal[1])-start.z;
+        const double expected=hypot(dx,dz);double walked=0,last_projection=0;
+        check(v::actors_move(actors,owner,&unit,1,goal[0],goal[1])==v::ACTORS_OK,"straight exact target");
+        for(unsigned i=0;i<500&&order(w,unit).state!=v::MOVE_ARRIVED;++i){
+            const auto before=pos(w,unit);check(v::actors_tick(actors,.1f),"straight tick");const auto at=pos(w,unit);
+            walked+=hypot(double(at.x)-before.x,double(at.z)-before.z);
+            const double x=double(at.x)-start.x,z=double(at.z)-start.z;
+            const double projection=(x*dx+z*dz)/expected;
+            check(fabs(x*dz-z*dx)/expected<.002&&projection+1e-5>=last_projection,"no lateral grid zigzag or retreat");
+            last_projection=projection;
+        }
+        check(order(w,unit).state==v::MOVE_ARRIVED&&same_pos(pos(w,unit),{goal[0],0,goal[1]})&&
+              fabs(walked-expected)<.005,"straight physical path equals Euclidean distance");
+    }
+    v::actors_destroy(actors);v::world_destroy(&w);v::content_destroy(&content);
+}
+// Four workers approach the same real blocked resource/building footprint
+// from different sides. Reservation uses one shared tree, but each should
+// walk straight to its own accessible near-side cell instead of visiting
+// the common anchor and circling back around the object.
+static void access_near_side(){
+    v::Content content{};scenario(&content,24,24,1,false);
+    v::World w{};check(v::world_create(&w,&content,{{16,16,16},1<<20}),"access world");
+    check(v::map_block_footprint(w.map,.5f,.5f,2,2,true),"solid interaction target");
+    auto *actors=v::actors_create(&w,{8,1,1<<20,64,4,8});
+    e::EcsEntity owner{},ids[4]{};
+    check(actors&&v::world_add_player(&w,0,&owner)==e::ECS_OK,"access owner");
+    const v::ActorSpawn spawns[]{{owner,0,-8.2f,.2f},{owner,0,8.2f,.8f},{owner,0,.2f,-8.2f},{owner,0,.8f,8.2f}};
+    check(v::actors_spawn(actors,spawns,4,ids)==v::ACTORS_OK&&v::actors_access_begin(actors),"actual four-way access");
+    for(auto id:ids)check(v::actors_move_access(actors,owner,id,.5f,.5f,3.2f)==v::ACTORS_OK,"reserve distinct access");
+    v::actors_access_end(actors);
+    const auto shared=order(w,ids[0]).route;
+    double expected[4]{},walked[4]{};float gx[4]{},gz[4]{};
+    for(unsigned i=0;i<4;++i){
+        const auto m=order(w,ids[i]);
+        check(m.route==shared&&v::map_cell_center(w.map,m.destination,gx+i,gz+i),"one real shared tree, actual reserved destination");
+        for(unsigned j=0;j<i;++j)check(m.destination!=order(w,ids[j]).destination,"distinct slots");
+        expected[i]=hypot(double(gx[i])-spawns[i].x,double(gz[i])-spawns[i].z);
+        check((spawns[i].x-.5f)*(gx[i]-.5f)+(spawns[i].z-.5f)*(gz[i]-.5f)>0,"near-side access, not behind target");
+    }
+    unsigned complete=0;
+    for(unsigned tick=0;tick<200&&complete<4;++tick){
+        s::Vec3 before[4]{};for(unsigned i=0;i<4;++i)before[i]=pos(w,ids[i]);
+        check(v::actors_tick(actors,.1f),"access travel tick");complete=0;
+        for(unsigned i=0;i<4;++i){
+            const auto p=pos(w,ids[i]);walked[i]+=hypot(double(p.x)-before[i].x,double(p.z)-before[i].z);
+            for(unsigned j=0;j<i;++j){const auto other=pos(w,ids[j]);check(hypotf(p.x-other.x,p.z-other.z)>=.7f-1e-6f,"physical spacing");}
+            complete+=order(w,ids[i]).state==v::MOVE_ARRIVED;
+        }
+    }
+    check(complete==4,"all actual approaches arrive");
+    for(unsigned i=0;i<4;++i)check(same_pos(pos(w,ids[i]),{gx[i],0,gz[i]})&&walked[i]<=expected[i]+.02,
+        "no circles or common-anchor backtracking at interaction target");
+    v::actors_destroy(actors);v::world_destroy(&w);v::content_destroy(&content);
+}
+static void actual_body_scale(){
+    v::Content content{};scenario(&content,16,12,1,false,true);
+    v::World w{};check(v::world_create(&w,&content,{{16,16,16},1<<20}),"scaled body world");
+    auto *actors=v::actors_create(&w,{8,4,1<<20,64});
+    e::EcsEntity owner{},large{},small{};
+    check(actors&&v::world_add_player(&w,0,&owner)==e::ECS_OK,"scaled owner");
+    const v::ActorSpawn tall{owner,0,-4.5f,.5f,1.2f,11},blocked{owner,0,-3.75f,.5f,1.f,12},
+                        short_actor{owner,0,-3.75f,.5f,.8f,13},invalid{owner,0,5.5f,.5f,1.5f,14};
+    check(v::actors_spawn(actors,&tall,1,&large)==v::ACTORS_OK&&
+          v::actors_spawn(actors,&blocked,1,&small)==v::ACTORS_OCCUPIED&&
+          v::actors_spawn(actors,&invalid,1,&small)==v::ACTORS_INVALID&&
+          v::actors_spawn(actors,&short_actor,1,&small)==v::ACTORS_OK,"actual scaled circle rejects overlap and out-of-range body");
+    const auto *a=static_cast<const v::Actor *>(e::ecs_get_const(w.ecs,large,w.actor));
+    const auto *b=static_cast<const v::Actor *>(e::ecs_get_const(w.ecs,small,w.actor));
+    const auto *tr=static_cast<const s::Transform *>(e::ecs_get_const(w.ecs,large,w.scene.local));
+    check(a&&b&&tr&&a->body_scale==1.2f&&b->body_scale==.8f&&a->appearance_seed==11&&
+          fabsf(v::actor_collision_radius(content,*a)-.42f)<1e-6f&&tr->scale.x==a->body_scale&&
+          tr->scale.y==a->body_scale&&tr->scale.z==a->body_scale,"physical radius and visible transform share individual scale");
+    v::actors_destroy(actors);v::world_destroy(&w);v::content_destroy(&content);
+}
 int main(int argc,char **argv){
-    if(argc==1){equal_cost_corner();logic();elevated();stationary_detour();retained_detour_repair();physical_detour_radius();blocked_player_click();formation_through_gap();return 0;}
+    if(argc==1){straight_targets();access_near_side();actual_body_scale();equal_cost_corner();logic();elevated();stationary_detour();retained_detour_repair();physical_detour_radius();blocked_player_click();formation_through_gap();return 0;}
     check(argc==3 && (!strcmp(argv[1],"--scale")||!strcmp(argv[1],"--formation-scale")),"usage: movement_test [--scale|--formation-scale count]");
     char *end{}; unsigned long n=strtoul(argv[2],&end,10); check(*argv[2]&&!*end&&n<=UINT32_MAX,"unit count");
     scale(uint32_t(n),!strcmp(argv[1],"--formation-scale"));

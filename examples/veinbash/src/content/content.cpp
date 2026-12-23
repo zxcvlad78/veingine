@@ -202,7 +202,7 @@ ResourceDef resource(lua_State *l, Parse &p, int t) {
 }
 uint64_t object_integer(lua_State *l,int table,const char *name);
 ActorDef actor(lua_State *l, Parse &p, int t) {
-    const char *const allowed[]{"id", "name", "mesh", "hp", "speed", "radius", "sight", "attack"};
+    const char *const allowed[]{"id", "name", "mesh", "hp", "speed", "radius", "sight", "attack","appearance"};
     keys(l, t, allowed);
     ActorDef result{string_field(l, p, t, "id", StringKind::key, true),
             string_field(l, p, t, "name", StringKind::label, true),
@@ -222,8 +222,15 @@ ActorDef actor(lua_State *l, Parse &p, int t) {
         result.attack_impact_ns=custom_impact?object_integer(l,a,"impact_ns"):result.attack_period_ns;
         require(l,result.attack_impact_ns<=result.attack_period_ns,"attack impact after cycle");
     }
-    lua_pop(l,1);
-    return result;
+    lua_pop(l,1);field(l,t,"appearance");
+    if(!lua_isnil(l,-1)){
+        const int a=lua_gettop(l);const char *const fields[]{"race","scale_min","scale_max"};keys(l,a,fields);
+        result.race=string_field(l,p,a,"race",StringKind::key,true);
+        result.scale_min=number_field(l,a,"scale_min",true);result.scale_max=number_field(l,a,"scale_max",true);
+        require(l,result.scale_min<=result.scale_max&&double(result.radius)*result.scale_max<=FLT_MAX*.5,
+                "invalid body scale range");
+    }
+    lua_pop(l,1);return result;
 }
 BuildingDef building(lua_State *l, Parse &p, int t) {
     const char *const allowed[]{"id", "name", "mesh", "hp", "width", "depth", "foundation_max_height_delta", "sight"};

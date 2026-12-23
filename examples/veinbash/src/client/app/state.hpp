@@ -13,7 +13,7 @@
 #include "veingine/scene/hierarchy.hpp"
 
 namespace veingine::examples::veinbash {
-struct Actors;struct Fog;struct Logistics;struct Construction;struct Combat;struct Orders;struct Recruitment;struct ClientAudio;
+struct Actors;struct Fog;struct Logistics;struct Construction;struct Combat;struct Orders;struct Recruitment;struct ClientAudio;struct ClientImpactFx;
 }
 namespace veingine::examples::veinbash::client {
 namespace r3=renderer3d;
@@ -40,6 +40,7 @@ struct Client {
     ClientAssets assets{};
     ClientPortrait portrait{};
     ClientAudio *audio{};
+    ClientImpactFx *impact_fx{};
     ClientWeatherFx weather_fx{};
     EnvironmentRuntime environment{};
     const EnvironmentConfig *environment_config{};
@@ -78,7 +79,7 @@ struct Client {
     uint8_t *gather_tools{};bool gather_no_tool{};
     ecs::EcsEntity selected_building{},delivery_target{},haul_source{};
     uint32_t selected_deposit{UINT32_MAX};
-    uint32_t selection_offset{},pending_count{},build_definition{UINT32_MAX},recipe_choice{UINT32_MAX},haul_resource{UINT32_MAX},recruitment_choice{UINT32_MAX},tool_choice{UINT32_MAX},rendered_actors{},inventory_offset{};
+    uint32_t selection_offset{},pending_count{},build_definition{UINT32_MAX},recipe_choice{UINT32_MAX},haul_resource{UINT32_MAX},recruitment_choice{UINT32_MAX},equipment_choice{UINT32_MAX},rendered_actors{},inventory_offset{};
     pl::Window window{};
     gfx::RenderError error{};
     pl::WindowError window_error{};
@@ -90,7 +91,7 @@ struct Client {
     HudAction command_mode{HUD_ACTION_COUNT},choice_mode{HUD_ACTION_COUNT};
     uint32_t choice_offset{};
     SDL_Scancode snap_toggle_key{};bool snap_enabled{true};
-    SDL_Scancode keys[8]{},production_keys[PRODUCTION_CONTROL_COUNT]{},group_keys[max_control_groups]{};
+    SDL_Scancode keys[INPUT_CONTROL_COUNT]{},production_keys[PRODUCTION_CONTROL_COUNT]{},group_keys[max_control_groups]{};
     uint32_t last_group{UINT32_MAX};uint64_t last_group_ns{};
     bool minimap_drag{},target_hostile{};
     r3::View3D view{};

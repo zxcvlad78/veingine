@@ -206,16 +206,38 @@ bool actual_resource(Client &c,ecs::EcsEntity container,uint32_t resource){
     return container.generation&&resource<c.content->resource_count&&
         inventory_quantity(logistics_inventory(c.logistics),container,resource,&qty)&&qty;
 }
-bool actual_tool(Client &c,uint32_t resource){
+bool authored_tool(const Client &c,uint32_t resource){
+    for(uint32_t i=0;i<c.economy.tool_count;++i)if(c.economy.tools[i].resource==resource)return true;
+    return false;
+}
+bool equipment_resource(const Client &c,uint32_t resource){
+    if(resource>=c.content->resource_count)return false;
+    if(authored_tool(c,resource))return true;
+    for(uint32_t i=0;i<c.economy.actor_count;++i){
+        const auto &a=c.economy.actors[i];
+        for(uint32_t j=0;j<a.slot_count;++j){
+            const auto &slot=a.slots[j];
+            for(uint32_t k=0;k<slot.allowed_count;++k)if(slot.allowed[k]==resource)return true;
+        }
+    }
+    return false;
+}
+bool warehouse_resource(Client &c,uint32_t resource){
     const auto *source=owned_building(c,c.haul_source);
-    if(!source||!(source->hp>0)||!source->finished)return false;
-    bool authored=false;
-    for(uint32_t i=0;i<c.economy.tool_count;++i)if(c.economy.tools[i].resource==resource){authored=true;break;}
-    if(!authored)return false;
-    if(actual_resource(c,c.haul_source,resource))return true;
+    return source&&source->hp>0&&source->finished&&actual_resource(c,c.haul_source,resource);
+}
+bool actual_tool(Client &c,uint32_t resource){
+    if(!authored_tool(c,resource))return false;
+    if(warehouse_resource(c,resource))return true;
     for(uint32_t i=0;i<c.selection.count;++i)
         if(selectable(&c,c.selection.entries[i])&&actual_resource(c,c.selection.entries[i],resource))return true;
     return false;
+}
+bool eligible_equipment(Client &c,ecs::EcsEntity e,uint32_t resource,uint32_t *slot){
+    if(resource>=c.content->resource_count||!selectable(&c,e)||
+       (!actual_resource(c,e,resource)&&!warehouse_resource(c,resource)))return false;
+    if(authored_tool(c,resource)){*slot=UINT32_MAX;return true;}
+    return inventory_choose_slot(logistics_inventory(c.logistics),e,resource,slot);
 }
 bool any_actual_tool(Client &c){
     for(uint32_t i=0;i<c.economy.tool_count;++i)if(actual_tool(c,c.economy.tools[i].resource))return true;
@@ -228,8 +250,7 @@ CommandCapabilities command_capabilities(Client &c){
     if(c.selection.count){
         const auto *haul_source=owned_building(c,c.haul_source);
         const bool haul=haul_source&&haul_source->hp>0&&actual_resource(c,c.haul_source,c.haul_resource);
-        const bool tool=any_actual_tool(c),equip=actual_tool(c,c.tool_choice);
-        const bool warehouse_has_tool=equip&&actual_resource(c,c.haul_source,c.tool_choice);
+        const bool tool=any_actual_tool(c);
         bool first_gather=true;
         for(uint32_t i=0;i<c.selection.count;++i){
             const auto f=actor_command_facts(c,c.selection.entries[i]);
@@ -244,7 +265,8 @@ CommandCapabilities command_capabilities(Client &c){
             }
             if(f.move&&f.carry&&haul)add(HUD_HAUL);
             if(f.carry&&tool)add(HUD_TOOL);
-            if(f.carry&&equip&&(warehouse_has_tool||actual_resource(c,c.selection.entries[i],c.tool_choice)))add(HUD_EQUIP);
+            uint32_t slot{};
+            if(f.carry&&eligible_equipment(c,c.selection.entries[i],c.equipment_choice,&slot))add(HUD_EQUIP);
             if(f.retry)add(HUD_RETRY);
         }
     }else if(const auto *b=owned_building(c,c.selected_building);b&&b->hp>0){
@@ -271,6 +293,7 @@ bool action_enabled(Client &c,HudAction act){
 }
 HudLayout command_layout(Client &c,const CommandCapabilities &caps){
     auto layout=hud_layout(float(c.w),float(c.h),*c.config);
+    layout.map=hud_map_fit(layout.map,c.content->map_width,c.content->map_depth);
     hud_commands(&layout,caps.mask,player_build_available(c));return layout;
 }
 HudLayout command_layout(Client &c){return command_layout(c,command_capabilities(c));}
@@ -294,7 +317,7 @@ const char *action_help(HudAction a){
     case HUD_START_TRAIN:return "Train a new worker from actual materials.";
     case HUD_CANCEL_TRAIN:return "Cancel training; unused materials remain.";
     case HUD_TOOL:return "Cycle authored tools for physical equipment.";
-    case HUD_EQUIP:return "Equip the chosen tool at the selected warehouse access.";
+    case HUD_EQUIP:return "Equip the selected carried item, or take it at the warehouse access.";
     case HUD_HAUL:return "One eligible unit hauls the chosen finite source stock.";
     case HUD_RETRY:return "Resume a paused logistics order with its existing cargo.";
     case HUD_FOUND:return "Found your headquarters at the suggested valid site.";
@@ -305,10 +328,12 @@ const char *action_help(HudAction a){
 }
 const char *action_key(const Client &c,HudAction a){
     switch(a){
-    case HUD_MOVE:case HUD_GATHER:case HUD_CONSTRUCT:return "RMB";
-    case HUD_FOCUS:return c.config->input[5];
+    case HUD_MOVE:return c.config->production_input[MOVE_CONTROL];
+    case HUD_GATHER:return c.config->production_input[GATHER_CONTROL];
+    case HUD_CONSTRUCT:return "RMB";
+    case HUD_FOCUS:return c.config->input[FOCUS_CONTROL];
     case HUD_ATTACK:return c.config->production_input[ATTACK_CONTROL];
-    case HUD_STOP:return c.config->input[6];
+    case HUD_STOP:return c.config->input[STOP_CONTROL];
     case HUD_BUILD:return c.config->production_input[BUILD_CYCLE];
     case HUD_RECIPE:return c.config->production_input[RECIPE_CYCLE];
     case HUD_START_RECIPE:return c.config->production_input[RECIPE_START];
@@ -319,9 +344,9 @@ const char *action_key(const Client &c,HudAction a){
     case HUD_EQUIP:return c.config->production_input[EQUIP_TOOL];
     case HUD_HAUL:return "Ctrl";
     case HUD_RETRY:return c.config->production_input[LOGISTICS_RETRY];
-    case HUD_FOUND:return c.config->input[7];
+    case HUD_FOUND:return c.config->input[FOUND_CONTROL];
     case HUD_CARGO:return c.config->production_input[CARGO_CYCLE];
-    case HUD_CENTER:return c.config->input[4];
+    case HUD_CENTER:return c.config->input[CENTER_CONTROL];
     default:return "";
     }
 }
@@ -359,7 +384,7 @@ bool choose_entry(Client &c,uint32_t i){
         status(c,"Left-click a green building footprint; right-click to cancel.");break;
     case HUD_RECIPE:c.recipe_choice=i;c.recruitment_choice=UINT32_MAX;break;
     case HUD_TRAIN:c.recruitment_choice=i;break;
-    case HUD_TOOL:c.tool_choice=c.economy.tools[i].resource;break;
+    case HUD_TOOL:c.equipment_choice=c.economy.tools[i].resource;break;
     default:return false;
     }
     c.choice_mode=HUD_ACTION_COUNT;c.choice_offset=0;return true;
@@ -397,19 +422,25 @@ bool invoke_action(Client &c,HudAction action){
         snprintf(c.status,sizeof(c.status),"Cancel training: %s (%u).",r==RECRUITMENT_OK?"cancelled":"rejected",unsigned(r));return r==RECRUITMENT_OK;}
     case HUD_TOOL:{
         const uint32_t count=c.economy.tool_count;uint32_t start=count-1;
-        for(uint32_t i=0;i<count;++i)if(c.economy.tools[i].resource==c.tool_choice){start=i;break;}
+        for(uint32_t i=0;i<count;++i)if(c.economy.tools[i].resource==c.equipment_choice){start=i;break;}
         for(uint32_t i=1;i<=count;++i){const auto r=c.economy.tools[(uint64_t(start)+i)%count].resource;
-            if(actual_tool(c,r)){c.tool_choice=r;return true;}}
+            if(actual_tool(c,r)){c.equipment_choice=r;return true;}}
         return false;
     }
     case HUD_EQUIP:{
-        uint32_t equipped=0;LogisticsStatus result=LOGISTICS_INVALID;
+        uint32_t equipped=0,last_code=unsigned(LOGISTICS_INVALID);const char *kind="tool";
         for(uint32_t i=0;i<c.selection.count;++i){
-            const auto e=c.selection.entries[i];const auto f=actor_command_facts(c,e);
-            if(!f.owned||!f.carry||(!actual_resource(c,c.haul_source,c.tool_choice)&&!actual_resource(c,e,c.tool_choice)))continue;
-            result=logistics_equip_from_storage(c.logistics,owner,e,c.haul_source,c.tool_choice);equipped+=result==LOGISTICS_OK;
+            const auto e=c.selection.entries[i];const auto f=actor_command_facts(c,e);uint32_t slot{};
+            if(!f.owned||!f.carry||!eligible_equipment(c,e,c.equipment_choice,&slot))continue;
+            if(slot==UINT32_MAX){
+                const auto result=logistics_equip_from_storage(c.logistics,owner,e,c.haul_source,c.equipment_choice);
+                equipped+=result==LOGISTICS_OK;last_code=unsigned(result);kind="tool";
+            }else{
+                const auto result=logistics_equip_slot_from_storage(c.logistics,owner,e,c.haul_source,slot,c.equipment_choice);
+                equipped+=result==INVENTORY_OK;last_code=unsigned(result);kind="equipment";
+            }
         }
-        snprintf(c.status,sizeof(c.status),"Equipped %u/%u workers (status %u). Must be at storage access.",equipped,c.selection.count,unsigned(result));return equipped!=0;
+        snprintf(c.status,sizeof(c.status),"Equipped %u/%u units (%s status %u). Carried stock or physical warehouse access.",equipped,c.selection.count,kind,last_code);return equipped!=0;
     }
     case HUD_RETRY:{
         uint32_t resumed=0;for(uint32_t i=0;i<c.selection.count;++i)if(actor_command_facts(c,c.selection.entries[i]).retry)
@@ -423,10 +454,10 @@ bool invoke_action(Client &c,HudAction action){
     }
 }
 HudAction key_action(const Client &c,SDL_Scancode key){
-    if(key==c.keys[4])return HUD_CENTER;
-    if(key==c.keys[6])return HUD_STOP;
-    if(key==c.keys[7])return HUD_FOUND;
-    const HudAction production[]{HUD_BUILD,HUD_RECIPE,HUD_START_RECIPE,HUD_CARGO,HUD_TRAIN,HUD_START_TRAIN,HUD_CANCEL_TRAIN,HUD_TOOL,HUD_EQUIP,HUD_RETRY,HUD_ATTACK};
+    if(key==c.keys[CENTER_CONTROL])return HUD_CENTER;
+    if(key==c.keys[STOP_CONTROL])return HUD_STOP;
+    if(key==c.keys[FOUND_CONTROL])return HUD_FOUND;
+    const HudAction production[]{HUD_BUILD,HUD_RECIPE,HUD_START_RECIPE,HUD_CARGO,HUD_TRAIN,HUD_START_TRAIN,HUD_CANCEL_TRAIN,HUD_TOOL,HUD_EQUIP,HUD_RETRY,HUD_ATTACK,HUD_MOVE,HUD_GATHER};
     static_assert(sizeof(production)/sizeof(*production)==PRODUCTION_CONTROL_COUNT);
     for(unsigned i=0;i<PRODUCTION_CONTROL_COUNT;++i)if(key==c.production_keys[i])return production[i];
     return HUD_ACTION_COUNT;

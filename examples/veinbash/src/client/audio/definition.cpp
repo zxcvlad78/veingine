@@ -36,13 +36,14 @@ void parse(lua_State *l,void *opaque){
     auto &p=*static_cast<Parse *>(opaque);
     if(luaL_loadbufferx(l,reinterpret_cast<const char *>(p.input->bytes),p.input->size,"veinbash-audio","t"))lua_error(l);
     lua_call(l,0,1);const int t=lua_gettop(l);
-    const char *const top[]{"version","sample_rate","max_voices","scratch_frames","pcm_budget_mib","master","stride_m","events","ambience","groups"};
+    const char *const top[]{"version","sample_rate","max_voices","scratch_frames","pcm_budget_mib","master","stride_m","events","ambience","groups","gain_ramp_ms"};
     keys(l,t,top);require(l,integer(l,t,"version",1,1)==1,"version");
     auto *d=allocate<Definition>(l,p,1);p.def=d;
     d->sample_rate=integer(l,t,"sample_rate",8000,96000);
     d->max_voices=integer(l,t,"max_voices",1,128);
     d->scratch_frames=integer(l,t,"scratch_frames",64,8192);
     d->pcm_budget_mib=integer(l,t,"pcm_budget_mib",1,64);
+    d->gain_ramp_ms=present(l,t,"gain_ramp_ms")?integer(l,t,"gain_ramp_ms",0,100):0;
     d->master=float(number(l,t,"master",0,1));d->stride_m=float(number(l,t,"stride_m",.1,3));
     if(present(l,t,"groups")){
         d->group_count=array(l,t,"groups");const int list=lua_gettop(l);

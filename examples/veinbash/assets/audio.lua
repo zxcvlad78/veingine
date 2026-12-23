@@ -4,7 +4,7 @@ local function v(name,gain) return {path="audio/wav/"..name..".wav",gain=gain} e
 local function clips(...) return {...} end
 return {
  version=1,sample_rate=48000,max_voices=32,scratch_frames=1024,pcm_budget_mib=16,
- master=.70,stride_m=.64,
+ master=.70,stride_m=.64,gain_ramp_ms=5, -- short PCM dezipper, separate from seconds-long weather envelope
  -- Authored bus gains and conservative pre-master peak budgets. Four
  -- groups sum to 1.25; master .70 gives a maximum .875 before rounding.
  -- A quiet instance remains unaffected; clustered voices share headroom.

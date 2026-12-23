@@ -5,6 +5,7 @@
 
 namespace veingine::examples::veinbash {
 struct Content;
+struct ActorDef;
 struct TerrainMap;
 struct WorldConfig { ecs::EcsConfig ecs; size_t terrain_bytes; };
 
@@ -29,7 +30,12 @@ struct Actor {
     uint32_t definition;
     ecs::EcsEntity owner;
     float hp;
+    float body_scale{1}; // actual authored individual scale, shared by renderer and physics
+    uint64_t appearance_seed{};
+    uint64_t appearance_code{UINT64_MAX}; // automatic unless explicitly authored
 };
+float actor_collision_radius(const Content &,const Actor &);
+float actor_max_collision_radius(const ActorDef &);
 struct RouteHandle { uint32_t index, generation; };
 constexpr bool operator==(RouteHandle lhs, RouteHandle rhs) {
     return lhs.index == rhs.index && lhs.generation == rhs.generation;
@@ -43,6 +49,7 @@ struct MoveOrder {
     uint32_t destination{UINT32_MAX}; // reserved formation cell; otherwise shared route goal
     uint32_t detour_steps{}; // actual remaining swept BFS edges to retained detour goal
     ecs::EcsEntity authorized_owner{}; // actual player who authorized this route
+    bool direct_checked{}; // full static LOS probe already performed for this route/revision
 };
 struct Building {
     uint32_t definition;

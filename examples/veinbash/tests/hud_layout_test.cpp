@@ -1,4 +1,6 @@
 #include "client/ui/hud.hpp"
+#include "veingine/ui/context.hpp"
+#include "veingine/ui/draw.hpp"
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
@@ -59,6 +61,21 @@ int main(){
         check(v::hud_roster_capacity(l)>0,"unit roster slots fit");
         for(uint32_t i=0;i<v::hud_roster_capacity(l);++i)check(within(v::hud_roster_cell(l,i),l.roster),"roster slot bounds");
     }
+    const auto wide=v::hud_map_fit({10,20,180,180},512,256);
+    const auto tall=v::hud_map_fit({10,20,180,180},256,512);
+    check(wide.x==10&&wide.y==65&&wide.width==180&&wide.height==90&&
+          tall.x==55&&tall.y==20&&tall.width==90&&tall.height==180,"actual rectangular map aspect, letterbox centered");
+    cfg.hud_height=240;cfg.map_side=216;
+    const auto cramped=v::hud_layout(960,640,cfg);
+    check(within(cramped.details,cramped.details_frame)&&cramped.details_frame.width>=960*.29f-1&&
+          within(cramped.status,cramped.details_frame),"max HUD height reserves usable details even at minimum window width");
+    const ui::UiGlyph glyphs[]{{'.',4,4,0,4,4,{0,0,1,1}},{'A',8,8,0,8,8,{0,0,1,1}},{0x410,8,8,0,8,8,{0,0,1,1}}};
+    const ui::UiFont font{glyphs,3,16,12,1,0,16};
+    auto *ctx=ui::ui_create({256,16,4,1,{}});check(ctx,"label context");
+    check(ui::ui_begin(ctx,{0,0,100,100},{})==ui::UI_OK&&
+          v::hud_label(ctx,font,{0,0,35,20},"АААААААА",{1,1,1,1},1)&&ui::ui_end(ctx)==ui::UI_OK,"UTF-8 metric ellipsis");
+    ui::UiDrawData draw{};check(ui::ui_draw_data(ctx,&draw)==ui::UI_OK&&draw.vertex_count>=18&&draw.vertex_count<48,"truncates full scalars and draws ellipsis rather than overflowing rect");
+    ui::ui_destroy(ctx);
     const v::HudIcon icons[]{{"a",2},{"z",7}};
     check(v::hud_icon(icons,2,"z",9)==7&&v::hud_icon(icons,2,"none",9)==9,"stable keyed icon lookup");
     v::HudArt art{};art.columns=8;art.rows=8;art.tile_size=128;art.padding=2;

@@ -6,7 +6,8 @@
 namespace veingine::examples::veinbash {
 struct Content;
 struct InventoryLedger;
-constexpr uint32_t inventory_no_tool = UINT32_MAX;
+constexpr uint32_t inventory_no_item = UINT32_MAX;
+constexpr uint32_t inventory_no_tool = inventory_no_item;
 struct ResourceAmount {
     uint32_t resource; // zero-based Content resource index
     uint64_t quantity;
@@ -15,19 +16,31 @@ struct InventoryCapacity {
     uint64_t units; // UINT64_MAX explicitly allows the full quantity range
     double mass_kg; // positive finite limit
 };
+// Arbitrary named equipment slots authored per actor/body profile. Resource
+// IDs are sorted and unique; no human-specific slot enum exists. Initial
+// equipment is an actual quantity supplied only during world bootstrap.
+struct InventoryEquipmentSlot {
+    const char *id;
+    const uint32_t *allowed;
+    uint32_t allowed_count;
+    uint32_t initial{inventory_no_item};
+};
 struct InventoryConfig {
     uint32_t max_stacks, max_recipe_terms;
     size_t max_bytes;
+    uint32_t max_equipment_slots{}; // zero derives a shared pool bound from max_stacks
 };
 struct InventoryTotals {
     uint64_t units;
     double mass_kg;
     uint32_t stacks, equipped; // equipped resource or inventory_no_tool
     InventoryCapacity capacity;
+    uint32_t equipped_slots{}; // occupied generic slots plus working tool
 };
 struct InventoryStats {
     uint32_t used_stacks, max_stacks;
     size_t allocated_bytes; // requested shared pool/scratch, ECS tracked separately
+    uint32_t used_equipment{},max_equipment{};
 };
 enum InventoryStatus {
     INVENTORY_OK,
@@ -43,20 +56,35 @@ enum InventoryStatus {
 };
 
 // One owner-thread resource per ECS world. Immutable content and world must
-// outlive ledger. Creates three sparse component registrations at world setup;
-// if registration fails, caller should discard the partially configured world.
+// outlive ledger. Creates sparse component registrations atomically at world setup.
+// Slot layouts are borrowed immutable definitions that must outlive the ledger.
 // All stock changes use this API. Before removing a container entity, transfer
 // its contents and detach it; direct despawn of nonempty stock violates the
 // contract and is detected by inventory_integrity, never silently reclaimed.
 InventoryLedger *inventory_create(ecs::EcsWorld *, const Content *, InventoryConfig);
 void inventory_destroy(InventoryLedger *);
 InventoryStatus inventory_attach(InventoryLedger *, ecs::EcsEntity container, ecs::EcsEntity owner,
-                                 InventoryCapacity);
+                                 InventoryCapacity,const InventoryEquipmentSlot *slots=nullptr,uint32_t slot_count=0);
 InventoryStatus inventory_detach(InventoryLedger *, ecs::EcsEntity container, ecs::EcsEntity owner);
 // Explicit initial-world supply only. Permanently seal after bootstrap.
 InventoryStatus inventory_seed(InventoryLedger *, ecs::EcsEntity owner, ecs::EcsEntity container,
                                ResourceAmount);
+// Atomic initial provisioning of all authored slot items, including actual
+// stock quantities and occupied reservations. Never grants items after seal.
+InventoryStatus inventory_seed_slots(InventoryLedger *,ecs::EcsEntity owner,ecs::EcsEntity actor);
 void inventory_finish_bootstrap(InventoryLedger *);
+InventoryStatus inventory_equip_slot(InventoryLedger *,ecs::EcsEntity owner,ecs::EcsEntity actor,
+                                    uint32_t slot,uint32_t resource);
+InventoryStatus inventory_unequip_slot(InventoryLedger *,ecs::EcsEntity owner,ecs::EcsEntity actor,uint32_t slot);
+// Valid empty slot returns inventory_no_item; incompatible/invalid slot fails.
+bool inventory_slot_resource(const InventoryLedger *,ecs::EcsEntity actor,uint32_t slot,uint32_t *out);
+bool inventory_equipped_quantity(const InventoryLedger *,ecs::EcsEntity actor,uint32_t resource,uint64_t *out);
+// Read-only authored slot layout and suitability. UI can choose explicitly,
+// or select first empty compatible slot (then first occupied compatible).
+bool inventory_equipment_layout(const InventoryLedger *,ecs::EcsEntity actor,const InventoryEquipmentSlot **slots,uint32_t *count);
+bool inventory_slot_accepts(const InventoryLedger *,ecs::EcsEntity actor,uint32_t slot,uint32_t resource);
+bool inventory_choose_slot(const InventoryLedger *,ecs::EcsEntity actor,uint32_t resource,uint32_t *slot);
+
 // Missing resource in a valid stock is quantity zero; invalid leaves out unchanged.
 bool inventory_quantity(const InventoryLedger *, ecs::EcsEntity container, uint32_t resource, uint64_t *out);
 bool inventory_totals(const InventoryLedger *, ecs::EcsEntity container, InventoryTotals *out);
@@ -74,6 +102,8 @@ InventoryStatus inventory_transfer(InventoryLedger *, ecs::EcsEntity owner, ecs:
 // would exceed the ECS memory budget. Previous equipment remains held.
 InventoryStatus inventory_transfer_and_equip(InventoryLedger *, ecs::EcsEntity owner, ecs::EcsEntity src,
                                               ecs::EcsEntity actor, uint32_t resource);
+InventoryStatus inventory_transfer_and_equip_slot(InventoryLedger *,ecs::EcsEntity owner,ecs::EcsEntity src,
+                                                   ecs::EcsEntity actor,uint32_t slot,uint32_t resource);
 InventoryStatus inventory_equip(InventoryLedger *, ecs::EcsEntity owner, ecs::EcsEntity actor,
                                 uint32_t resource);
 InventoryStatus inventory_unequip(InventoryLedger *, ecs::EcsEntity owner, ecs::EcsEntity actor);

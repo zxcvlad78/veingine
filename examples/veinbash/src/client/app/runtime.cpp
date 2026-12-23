@@ -3,8 +3,10 @@
 #include "client/render/view.hpp"
 #include "client/input/select_input.hpp"
 #include "client/input/input.hpp"
+#include "client/input/camera_scroll.hpp"
 #include "client/app/util.hpp"
 #include "client/audio/audio.hpp"
+#include "client/render/impact_fx.hpp"
 #include "client/diagnostics/smoke.hpp"
 #include "simulation/actors/actors.hpp"
 #include "simulation/world/fog.hpp"
@@ -35,6 +37,9 @@ bool fixed(void *opaque, const loop::LoopTick *step) {
     if(!fog_update(c.fog,c.world,current_sight(c))){status(c,"Fog visibility update failed.");c.failed=true;return false;}
     const auto before=c.smoke?client_audio_stats(c.audio):ClientAudioStats{};
     const auto audible=[](void *ctx,float x,float z){return surveyed(*static_cast<Client *>(ctx),x,z);};
+    if(!client_impact_fx_tick(c.impact_fx,step->step_ns,audible,&c)){
+        status(c,"Work particle update failed.");c.failed=true;return false;
+    }
     if(!client_audio_tick(c.audio,step->step_ns,audible,&c,false)){
         status(c,"Audio events update failed.");c.failed=true;return false;
     }
@@ -70,18 +75,19 @@ bool update(void *opaque, const loop::LoopFrame *frame) {
         input_event(c,event);
     }
     if(c.smoke)return true;
-    const bool *keys = SDL_GetKeyboardState(nullptr);
-    if(SDL_GetWindowFlags(c.window.handle)&SDL_WINDOW_INPUT_FOCUS){
-        float dx=float(int(keys[c.keys[1]])-int(keys[c.keys[0]])),dz=float(int(keys[c.keys[3]])-int(keys[c.keys[2]]));
-        const float edge=c.config->edge_pan_pixels;
-        if(edge>0&&c.mx>=0&&c.my>=0&&!c.minimap_drag&&!c.dragging&&(SDL_GetWindowFlags(c.window.handle)&SDL_WINDOW_MOUSE_FOCUS)){
-            if(c.my>=c.config->header_height&&c.my<c.h-c.config->hud_height){
-                if(c.mx<edge)dx=-1;else if(c.mx>c.w-edge)dx=1;
-            }
-            if(c.my<edge)dz=-1;else if(c.my>c.h-edge)dz=1;
+    const bool *keys=SDL_GetKeyboardState(nullptr);
+    const auto flags=SDL_GetWindowFlags(c.window.handle);
+    if(flags&SDL_WINDOW_INPUT_FOCUS){
+        float x{},y{};
+        const auto buttons=SDL_GetMouseState(&x,&y);
+        const bool edge=(flags&SDL_WINDOW_MOUSE_FOCUS)&&!c.minimap_drag&&!c.dragging&&
+                        !(buttons&(SDL_BUTTON_LMASK|SDL_BUTTON_RMASK));
+        const auto direction=camera_scroll(keys[c.keys[CAMERA_LEFT]],keys[c.keys[CAMERA_RIGHT]],
+            keys[c.keys[CAMERA_UP]],keys[c.keys[CAMERA_DOWN]],edge,x,y,float(c.w),float(c.h),c.config->edge_pan_pixels);
+        if(direction.x||direction.z){
+            const float distance=float(frame->delta_ns*1e-9)*c.config->camera_speed;
+            pan_to(c,c.cx+distance*direction.x,c.cz+distance*direction.z);
         }
-        const float length=hypotf(dx,dz);
-        if(length>0){const float distance=float(frame->delta_ns*1e-9)*c.config->camera_speed/fmaxf(1,length);pan_to(c,c.cx+distance*dx,c.cz+distance*dz);}
     }
     return !c.failed;
 }

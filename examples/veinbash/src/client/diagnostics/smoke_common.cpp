@@ -86,7 +86,7 @@ bool smoke_park(Client &c,ecs::EcsEntity owner,ecs::EcsEntity worker,float avoid
     const auto *a=actor(c,worker);const auto *position=local(c,worker);
     if(!a||!position)return false;
     const auto original=position->translation;
-    const float radius=c.content->actors[a->definition].radius,cell=map_cell_size(c.world.map);
+    const float radius=actor_collision_radius(*c.content,*a),cell=map_cell_size(c.world.map);
     constexpr int ring=5;struct Candidate{float x,z,distance;uint16_t cost;uint32_t key;};
     Candidate options[(ring*2+1)*(ring*2+1)]{};uint32_t count=0;
     for(int dz=-ring;dz<=ring;++dz)for(int dx=-ring;dx<=ring;++dx){
@@ -97,7 +97,7 @@ bool smoke_park(Client &c,ecs::EcsEntity owner,ecs::EcsEntity worker,float avoid
            !map_footprint_clear(c.world.map,x,z,2*radius,2*radius))continue;
         bool occupied=false;
         visit_actors(c,[&](ecs::EcsEntity e,const Actor &other,const scene::Transform &t){
-            if((e != worker)&&hypotf(x-t.translation.x,z-t.translation.z)<radius+c.content->actors[other.definition].radius+cell*.5f)occupied=true;
+            if((e != worker)&&hypotf(x-t.translation.x,z-t.translation.z)<radius+actor_collision_radius(*c.content,other)+cell*.5f)occupied=true;
         });
         visit_buildings(c,[&](ecs::EcsEntity e,const Building &other,const scene::Transform &){
             LogisticsAccess p{};

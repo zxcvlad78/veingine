@@ -26,6 +26,7 @@ struct EventDef {
 struct Definition {
     uint32_t sample_rate,max_voices,scratch_frames,pcm_budget_mib,event_count;
     float master,stride_m;
+    uint32_t gain_ramp_ms;
     const EventDef *events;
     const ZoneDef *zones;
     uint32_t zone_count,group_count;

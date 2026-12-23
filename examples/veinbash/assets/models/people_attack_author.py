@@ -54,6 +54,9 @@ def export():
         native=header+struct.pack('<If',COUNT,work.RATE)+palette.astype('<f4').tobytes()
         all_frames=np.concatenate(previous+[palette],axis=0);stem='roadwarden' if name=='roadwarden_rigged' else 'salvager'
         meshes=[ROOT/(name+'.skmesh'),ROOT/(name+'_lod1.skmesh'),ROOT/(name+'_lod2.skmesh'),ROOT/(stem+'_axe.skmesh'),ROOT/(stem+'_pickaxe.skmesh')]
+        meshes += [ROOT / f"{stem}_{piece}{suffix}.skmesh"
+                   for piece in ("torso","legs","boots","headwear")
+                   for suffix in ("","_lod1","_lod2")]
         lo,hi=work.mesh_bounds(meshes,all_frames);c_lo,c_hi=work.mesh_bounds(sorted(ROOT.glob('cargo_*.skmesh')),all_frames)
         cargo_lo=np.minimum(cargo_lo,c_lo);cargo_hi=np.maximum(cargo_hi,c_hi)
         print(name,'all 7 clip body+tools+LOD padded',np.round(lo-.006,6),np.round(hi+.006,6),'frames',len(all_frames),flush=True)

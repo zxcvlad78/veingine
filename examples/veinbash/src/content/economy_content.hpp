@@ -13,11 +13,18 @@ struct EconomyQuantityDef {
 struct ToolDef {
     const char *resource;
 };
+struct EconomySlotDef {
+    const char *id;
+    const char *const *items;
+    uint32_t item_count;
+    const char *initial;
+};
 struct ActorEconomyDef {
     const char *actor;
     uint64_t capacity_units;
     double capacity_kg;
     const char *equipped_tool;
+    const EconomySlotDef *slots{};uint32_t slot_count{};
 };
 struct BuildingEconomyDef {
     const char *building;
@@ -74,6 +81,7 @@ struct EconomyActor {
     uint64_t capacity_units;
     double capacity_kg;
     uint32_t equipped_tool;
+    const InventoryEquipmentSlot *slots{};uint32_t slot_count{};
 };
 struct EconomyBuilding {
     uint64_t capacity_units;

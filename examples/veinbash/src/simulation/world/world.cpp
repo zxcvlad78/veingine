@@ -173,7 +173,8 @@ PlacementStatus check_placement(const World *world,ecs::EcsEntity owner,uint32_t
         if (!pos || !units || ps != sizeof(scene::Transform) || as != sizeof(Actor)) return PLACEMENT_INVALID;
         for (uint32_t i = 0; i < batch.count; ++i) {
             if (units[i].definition >= world->content->actor_count) return PLACEMENT_INVALID;
-            const float diameter = world->content->actors[units[i].definition].radius * 2;
+            const float diameter=actor_collision_radius(*world->content,units[i])*2;
+            if(!isfinite(diameter))return PLACEMENT_INVALID;
             if (map_footprints_share_cells(world->map, x, z, def.width, def.depth,
                                            pos[i].translation.x, pos[i].translation.z, diameter, diameter))
                 return PLACEMENT_OCCUPIED;

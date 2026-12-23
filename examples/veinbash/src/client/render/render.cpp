@@ -4,6 +4,7 @@
 #include "client/input/select_input.hpp"
 #include "client/ui/ui_draw.hpp"
 #include "client/audio/audio.hpp"
+#include "client/render/impact_fx.hpp"
 #include "veingine/graphics/device.hpp"
 #include <GL/glew.h>
 #include <limits.h>
@@ -89,6 +90,8 @@ bool draw(void *opaque, const loop::LoopFrame *frame) {
         else {auto shadow=*result;shadow.pcf_radius=c.config->shadow_pcf;
             ok=r3::render_draw(c.render,c.world.ecs,c.render_ids,c.camera,c.light,c.lit,&shadow,&c.error,c.visual_seconds,&wind);}
     }
+    if(ok)ok=client_impact_fx_draw(c.impact_fx,c.vp,c.view,weather->tone.direct,&c.error,
+        [](void *ctx,float x,float z){return surveyed(*static_cast<Client *>(ctx),x,z);},&c);
     if(ok){
         auto rain=c.environment_config->rain_fx;
         for(unsigned i=0;i<3;++i)rain.colour[i]=fminf(16.f,rain.colour[i]*weather->tone.sky[i]);

@@ -30,6 +30,10 @@ struct VisualBinding { char mesh[256]; uint32_t material, lod_count; const Visua
 struct VisualDepositModel { char resource[128], mesh[256]; };
 struct VisualScenery {char mesh[256];float x,z,scale,yaw;};
 struct VisualEquipmentDef {char resource[128],mesh[256];uint32_t work_clip;float work_contact;};
+struct VisualWearableDef {char slot[128],resource[128],mesh[256];};
+struct ClientSpawn;
+struct VisualCosmeticChoiceDef {char id[128],mesh[256];};
+struct VisualCosmeticDef {char id[128],hidden_by_slot[128];const VisualCosmeticChoiceDef *choices;uint32_t choice_count;};
 struct VisualActorRig {
     char mesh[256],rig[256];
     uint32_t idle_clip,move_clip,construct_clip,handle_clip,attack_clip,equipment_count,cargo_count;
@@ -38,6 +42,9 @@ struct VisualActorRig {
     uint32_t footfall_count;
     float bounds_min[3],bounds_max[3],cargo_bounds_min[3],cargo_bounds_max[3];
     const VisualEquipmentDef *equipment,*cargo;
+    const VisualWearableDef *wearables;uint32_t wearable_count;
+    const VisualCosmeticDef *cosmetics;uint32_t cosmetic_count;
+    uint64_t cosmetic_combinations;
 };
 struct VisualWater { WaterSurfaceStyle style; float minimap[3]; uint32_t material; bool enabled; };
 struct VisualConstructionSite {char building[128],mesh[256];};
@@ -60,6 +67,8 @@ struct VisualConfig {
 };
 assets::AssetLoader visual_config_loader();
 const VisualActorRig *visual_find_actor_rig(const VisualConfig &,const char *mesh);
+// Named authored choices must cover all groups; no explicit list uses random seeded appearance.
+bool visual_appearance_code(const VisualActorRig &,const ClientSpawn &,uint64_t *out);
 const char *visual_find_deposit_model(const VisualConfig &, const char *resource);
 bool visual_find_binding(const VisualConfig &, const char *mesh,uint32_t *out);
 bool visual_find_material(const VisualConfig &, const char *mesh, uint32_t *out);

@@ -217,7 +217,8 @@ void shared_tree_destinations(){
         uint32_t ignored{};
         if(flow_next(field,map,from,&ignored)==FlowStatus::unreachable||
            flow_next(field,map,dest,&ignored)==FlowStatus::unreachable)continue;
-        uint32_t cell=from;uint64_t prior=UINT64_MAX;
+        uint32_t cell=from;uint64_t prior=UINT64_MAX,actual_cost=0,reported_cost=UINT64_MAX;
+        check(flow_path_cost(field,map,from,dest,&reported_cost),"actual numeric tree path cost");
         bool reached=false;
         for(uint32_t i=0;i<count;++i){
             uint32_t next{};uint64_t rank{};
@@ -227,9 +228,9 @@ void shared_tree_destinations(){
             check(result==FlowStatus::step&&next<count&&costs[next]&&
                   abs(int(cell%cols)-int(next%cols))+abs(int(cell/cols)-int(next/cols))==1,
                   "tree edge stays on cardinal traversable terrain");
-            prior=rank;cell=next;
+            actual_cost+=costs[next];prior=rank;cell=next;
         }
-        check(reached,"every reachable pair terminates without cycle");
+        check(reached&&actual_cost==reported_cost,"every reachable pair terminates with exact weighted cost in both directions");
     }
     uint32_t out=123;uint64_t progress=456;
     check(map_set_cost(map,root-1,0)&&flow_step_to(field,map,0,1,&out,&progress)==FlowStatus::stale&&

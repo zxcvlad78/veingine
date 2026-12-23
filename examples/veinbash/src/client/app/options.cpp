@@ -53,6 +53,7 @@ bool parse_options(int argc,const char *const *argv,RunOptions *out){
         else if(!strcmp(argv[i],"--visuals")&&i+1<argc)o.visuals=argv[++i];
         else if(!strcmp(argv[i],"--environment")&&i+1<argc)o.environment=argv[++i];
         else if(!strcmp(argv[i],"--audio")&&i+1<argc)o.audio=argv[++i];
+        else if(!strcmp(argv[i],"--impact-fx")&&i+1<argc)o.impact_fx=argv[++i];
         else
             return false;
     }

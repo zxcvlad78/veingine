@@ -17,6 +17,7 @@ struct FlowField {
     uint64_t map_id, revision;
     uint32_t capacity, count, target, heap_count;
     bool tree_ready;
+    uint16_t uniform_cost;
 };
 FlowField *flow_create(uint32_t capacity, size_t max_bytes) {
     if (!capacity || capacity == none || max_bytes < sizeof(FlowField) ||
@@ -187,6 +188,9 @@ bool flow_build(FlowField *field, const TerrainMap *map, uint32_t target, float 
         return false;
     memset(field->distance, 0xff, size_t(map->count) * sizeof(uint64_t));
     memset(field->next, 0xff, size_t(map->count) * sizeof(uint32_t));
+    field->uniform_cost=detail::effective_cost(*map,0);
+    for(uint32_t i=1;field->uniform_cost&&i<map->count;++i)
+        if(detail::effective_cost(*map,i)!=field->uniform_cost)field->uniform_cost=0;
     field->distance[target] = 0;
     field->next[target] = target;
     if (map->weighted_count)
@@ -273,5 +277,31 @@ FlowStatus flow_step_to(const FlowField *f,const TerrainMap *map,uint32_t from,u
         if(progress)*progress=(UINT64_C(1)<<63)|f->distance[from];
     }
     return FlowStatus::step;
+}
+bool flow_path_cost(const FlowField *f,const TerrainMap *map,uint32_t from,uint32_t destination,uint64_t *cost){
+    if(!f||!cost)return false;
+    uint32_t next{};uint64_t from_cost{};
+    const auto status=flow_next(f,map,from,&next,&from_cost);
+    if(status!=FlowStatus::step&&status!=FlowStatus::reached)return false;
+    if(destination==f->target){*cost=from_cost;return true;}
+    if(destination>=f->count||!f->tree_ready||f->distance[destination]==infinity)return false;
+    // Climb from the nearer-to-root endpoint, usually the access slot.
+    // DFS intervals test ancestry in O(1), so a near-anchor slot does not
+    // require scanning the entire long route from the actor.
+    uint32_t ancestor=from,other=destination;
+    if(f->distance[destination]<f->distance[from]){ancestor=destination;other=from;}
+    while(!subtree(*f,ancestor,other))ancestor=f->next[ancestor];
+    const uint64_t inbound=from_cost-f->distance[ancestor];
+    uint64_t outbound=f->distance[destination]-f->distance[ancestor];
+    if(destination!=ancestor){
+        // Stored reverse traversal counts parents; forward outward traversal
+        // enters children. Exchange the end cell cost exactly.
+        outbound=outbound-detail::effective_cost(*map,ancestor)+detail::effective_cost(*map,destination);
+    }
+    *cost=inbound+outbound;return true;
+}
+uint16_t flow_uniform_cost(const FlowField *f,const TerrainMap *map){
+    if(!f||!map||f->map_id!=map->identity||f->revision!=map->revision||f->count!=map->count)return 0;
+    return f->uniform_cost;
 }
 } // namespace veingine::examples::veinbash

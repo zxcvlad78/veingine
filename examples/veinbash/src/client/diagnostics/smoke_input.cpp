@@ -114,6 +114,14 @@ bool smoke_command(Client &c) {
     if(c.selection.count)return false;
     key(c.group_keys[0],SDL_KMOD_NONE);
     if(c.selection.count!=group_size||!contains(c,c.diagnostics.first_actor)||!contains(c,second_actor))return false;
+    const auto camera_x=c.cx,camera_z=c.cz;
+    key(c.production_keys[MOVE_CONTROL],SDL_KMOD_NONE);
+    if(c.command_mode!=HUD_MOVE)return false;
+    if(attack_count){key(c.production_keys[ATTACK_CONTROL],SDL_KMOD_NONE);if(c.command_mode!=HUD_ATTACK)return false;}
+    if(gather_count){key(c.production_keys[GATHER_CONTROL],SDL_KMOD_NONE);if(c.command_mode!=HUD_GATHER)return false;}
+    key(SDL_SCANCODE_ESCAPE,SDL_KMOD_NONE);
+    if(c.command_mode!=HUD_ACTION_COUNT||c.selection.count!=group_size||c.cx!=camera_x||c.cz!=camera_z)return false;
+    puts("Veinbash input: authored WASD order keys do not pan the camera PASS");
     // Actual minimap right click dispatches a real group command without relocating
     // the camera. Pick a surveyed open cell near an existing actor.
     const auto map=minimap(c);const auto center_x=c.cx,center_z=c.cz;
@@ -144,7 +152,7 @@ bool smoke_command(Client &c) {
     }
     const auto queued=*static_cast<const MoveOrder *>(ecs::ecs_get_const(c.world.ecs,c.diagnostics.first_actor,c.world.movement));
     if(queued.route.index!=prior.route.index||queued.route.generation!=prior.route.generation)return false;
-    if(!smoke_click_action(c,HUD_STOP))return false;
+    key(c.keys[STOP_CONTROL],SDL_KMOD_NONE);
     for(uint32_t i=0;i<c.selection.count;++i){
         OrderView q{};if(!orders_view(c.orders,c.selection.entries[i],&q)||q.active||q.pending)return false;
     }
@@ -162,6 +170,38 @@ bool smoke_command(Client &c) {
     mouse(SDL_EVENT_MOUSE_BUTTON_DOWN,click.x,click.y);mouse(SDL_EVENT_MOUSE_BUTTON_UP,click.x,click.y);
     if(c.selection.count!=1||!contains(c,c.diagnostics.first_actor))return false;
     puts("Veinbash input: drag selection, Ctrl group assignment, recall, Shift deselection and click PASS");
+    // Use actual inventory UI on an authored wardrobe slot if this scenario
+    // has one. The item must remain physical stock through both operations.
+    auto *stock=logistics_inventory(c.logistics);
+    const InventoryEquipmentSlot *slots{};uint32_t slot_count{};
+    if(!inventory_equipment_layout(stock,c.diagnostics.first_actor,&slots,&slot_count))return false;
+    for(uint32_t slot=0;slot<slot_count;++slot){
+        uint32_t item{};
+        if(!inventory_slot_resource(stock,c.diagnostics.first_actor,slot,&item))return false;
+        if(item==inventory_no_item)continue;
+        const auto original_item=item;
+        uint64_t before{},after{};
+        if(!inventory_quantity(stock,c.diagnostics.first_actor,item,&before)||!before)return false;
+        uint32_t ordinal=0;
+        for(uint32_t r=0;r<item;++r){uint64_t n{};if(!inventory_quantity(stock,c.diagnostics.first_actor,r,&n))return false;ordinal+=n!=0;}
+        const auto inventory_layout=command_layout(c);
+        if(ordinal>=stock_capacity(inventory_layout))c.inventory_offset=ordinal;
+        const auto offset=stock_offset(c,inventory_layout,c.diagnostics.first_actor);
+        if(ordinal<offset||ordinal-offset>=stock_capacity(inventory_layout))return false;
+        const auto box=stock_slot(inventory_layout,ordinal-offset);
+        if(!view_input(c,box.x+box.width*.5f,box.y+box.height*.5f,true)||
+            !inventory_slot_resource(stock,c.diagnostics.first_actor,slot,&item)||item!=inventory_no_item)return false;
+        item=original_item;
+        if(!inventory_quantity(stock,c.diagnostics.first_actor,item,&after)||before!=after)return false;
+        uint32_t chosen{};if(!inventory_choose_slot(stock,c.diagnostics.first_actor,item,&chosen)||
+            !view_input(c,box.x+box.width*.5f,box.y+box.height*.5f,false)||c.equipment_choice!=item)return false;
+        key(c.production_keys[EQUIP_TOOL],SDL_KMOD_NONE);
+        uint32_t equipped{};
+        if(!inventory_slot_resource(stock,c.diagnostics.first_actor,chosen,&equipped)||equipped!=item||
+           !inventory_quantity(stock,c.diagnostics.first_actor,item,&after)||before!=after)return false;
+        puts("Veinbash wardrobe: actual carried clothing slot unequip/re-equip via UI, stock conserved PASS");
+        c.inventory_offset=0;break;
+    }
     c.diagnostics.start_x = initial_pos.x;
     c.diagnostics.start_z = initial_pos.z;
     // Find an open cell near this real actor. No content ID or fixed game
@@ -194,25 +234,26 @@ bool smoke_order_fifo(Client &c,uint64_t step_ns,const char *capture_path){
     if(!a||!t)return false;
     const auto origin=t->translation;
     const auto &def=c.content->actors[a->definition];
+    const float radius=actor_collision_radius(*c.content,*a);
     const auto *map=c.world.map;uint32_t current{};
     const float cell_size=map_cell_size(map);
     if(!map_world_to_cell(map,origin.x,origin.z,&current))return false;
     auto *flow=flow_create(map_cell_count(map),size_t(c.config->flow_budget_mib)*1024*1024);
     if(!flow)return false;
-    if(!flow_build(flow,map,current,def.radius)){flow_destroy(flow);return false;}
+    if(!flow_build(flow,map,current,radius)){flow_destroy(flow);return false;}
     struct Point{float x,z;uint64_t rank;};
     Point points[3]{};
     for(auto &point:points)point.rank=UINT64_MAX;
     for(uint32_t cell=0;cell<map_cell_count(map);++cell){
         float x{},z{};uint32_t next{};uint64_t rank{};
-        if(!map_cell_center(map,cell,&x,&z)||!map_footprint_clear(map,x,z,2*def.radius,2*def.radius)||
+        if(!map_cell_center(map,cell,&x,&z)||!map_footprint_clear(map,x,z,2*radius,2*radius)||
            hypotf(x-origin.x,z-origin.z)<cell_size*2||hypotf(x-origin.x,z-origin.z)>cell_size*6||
            !surveyed(c,x,z))continue;
         const auto route=flow_next(flow,map,cell,&next,&rank);
         if(route!=FlowStatus::step)continue;
         bool occupied=false;
         visit_actors(c,[&](ecs::EcsEntity e,const Actor &body,const scene::Transform &tr){
-            if((e != unit)&&hypotf(x-tr.translation.x,z-tr.translation.z)<def.radius+c.content->actors[body.definition].radius+cell_size)occupied=true;
+            if((e != unit)&&hypotf(x-tr.translation.x,z-tr.translation.z)<radius+actor_collision_radius(*c.content,body)+cell_size)occupied=true;
         });
         if(occupied)continue;
         for(unsigned j=0;j<3;++j)if(rank<points[j].rank){

@@ -1,5 +1,6 @@
 #include "client/assets/assets.hpp"
 #include "client/assets/startup.hpp"
+#include "client/ui/minimap_data.hpp"
 #include "presentation/surface/terrain_paint.hpp"
 #include "presentation/surface/water.hpp"
 #include "veingine/assets/binary.hpp"
@@ -74,57 +75,14 @@ bool water_asset(ClientAssets &a){
     const bool ok=assets::asset_request_memory(a.server,a.mesh_type,"generated/water.mesh",0,bytes,size,&a.water_mesh)==assets::ASSET_OK&&asset_ready(a.server,a.water_mesh);
     free(bytes);return ok;
 }
-bool minimap_asset(ClientAssets &a) {
-    const auto *c = client_content(a);
-    const auto *cfg = client_config(a);
-    const auto *visual=client_visuals(a);
-    if (!c || !cfg || !visual)
-        return false;
-    const auto &map = c->terrain;
-    const uint64_t count = uint64_t(map.columns) * map.rows;
-    if (count > (SIZE_MAX - 8) / 4 || count * 4 + 8 > a.limits.max_host_bytes)
-        return false;
-    const size_t size = size_t(count) * 4 + 8;
-    auto *data = static_cast<uint8_t *>(malloc(size));
-    if (!data)
-        return false;
-    assets::write_u32_le(data, map.columns);
-    assets::write_u32_le(data + 4, map.rows);
-    for (size_t i = 0; i < count; ++i) {
-        const auto cost = map.costs[i];
-        const bool flooded=map.water_enabled&&terrain_cell_flooded(map,uint32_t(i));
-        const float *base = flooded ? (cost?cfg->colors.map_path:visual->water.minimap) :
-            !cost ? cfg->colors.blocked : cost > 1 ? cfg->colors.rough : cfg->colors.ground;
-        for (unsigned j = 0; j < 3; ++j)
-            data[8 + i * 4 + j] = uint8_t(roundf(base[j] * 255));
-        data[8 + i * 4 + 3] = 255;
-    }
-    // Mini-map path coverage uses the actual same authored center-lines and
-    // widths. Low resolution deliberately communicates regional navigability.
-    uint8_t *paths{};size_t path_bytes{};
-    if(c->path_count&&path_control_texture(*c,1.f/map.cell_size,map.cell_size,0,a.limits.max_host_bytes,&paths,&path_bytes)){
-        if(path_bytes==size)for(size_t i=0;i<count;++i){
-            const float blend=float(paths[8+i*4])/255;
-            if(map.costs[i])for(unsigned j=0;j<3;++j)
-                data[8+i*4+j]=uint8_t(roundf(data[8+i*4+j]*(1-blend)+cfg->colors.map_path[j]*255*blend));
-        }
-        free(paths);
-    }
-    for(uint32_t i=0;i<c->object_count;++i){
-        const auto &o=c->objects[i];if(o.width<=0||o.depth<=0)continue;
-        const double cell=map.cell_size;
-        const int x0=int(fmax(0.,floor((o.x-o.width*.5+c->map_width*.5)/cell))),
-                  x1=int(fmin(map.columns,ceil((o.x+o.width*.5+c->map_width*.5)/cell))),
-                  z0=int(fmax(0.,floor((o.z-o.depth*.5+c->map_depth*.5)/cell))),
-                  z1=int(fmin(map.rows,ceil((o.z+o.depth*.5+c->map_depth*.5)/cell)));
-        for(int z=z0;z<z1;++z)for(int x=x0;x<x1;++x)for(unsigned j=0;j<3;++j)
-            data[8+(size_t(z)*map.columns+x)*4+j]=uint8_t(roundf(cfg->colors.map_obstacle[j]*255));
-    }
-    const bool ok = assets::asset_request_memory(a.server, a.texture_type, "generated/minimap", 0, data, size,
-                                                 &a.minimap) == assets::ASSET_OK &&
-                    asset_ready(a.server, a.minimap);
-    free(data);
-    return ok;
+bool minimap_asset(ClientAssets &a){
+    const auto *c=client_content(a);const auto *cfg=client_config(a);const auto *visual=client_visuals(a);
+    if(!c||!cfg||!visual)return false;
+    uint8_t *data{};size_t size{};
+    if(!minimap_base_data(*c,cfg->colors,visual->water.minimap,a.limits.max_host_bytes,&data,&size))return false;
+    const bool ok=assets::asset_request_memory(a.server,a.texture_type,"generated/minimap",0,data,size,&a.minimap)==assets::ASSET_OK&&
+                  asset_ready(a.server,a.minimap);
+    free(data);return ok;
 }
 
 const VisualConfig *visuals(const ClientAssets &a) {
@@ -223,8 +181,24 @@ bool create_mesh_lods(ClientAssets &a){
         auto *levels=static_cast<renderer3d::MeshLodLevel *>(calloc(count,sizeof(renderer3d::MeshLodLevel)));
         if(!levels)return false;
         auto &set=a.lod_sets[out++];set.levels=levels;set.count=count;
-        const auto *rig=visual_find_actor_rig(*v,binding.mesh);const bool skinned=rig!=nullptr;
-        if(skinned){memcpy(set.bounds.min,rig->bounds_min,sizeof(set.bounds.min));memcpy(set.bounds.max,rig->bounds_max,sizeof(set.bounds.max));}
+        // A wearable may share its parent's rig but have its own LOD set.
+        // Bound by the union of each authoring rig that references this mesh.
+        bool skinned=false;
+        for(uint32_t r=0;r<v->actor_rig_count;++r){
+            const auto &rig=v->actor_rigs[r];bool bound=!strcmp(rig.mesh,binding.mesh);
+            for(uint32_t j=0;j<rig.wearable_count&&!bound;++j)bound=!strcmp(rig.wearables[j].mesh,binding.mesh);
+            for(uint32_t j=0;j<rig.cosmetic_count&&!bound;++j)
+                for(uint32_t k=0;k<rig.cosmetics[j].choice_count&&!bound;++k)
+                    bound=!strcmp(rig.cosmetics[j].choices[k].mesh,binding.mesh);
+            for(uint32_t j=0;j<rig.equipment_count&&!bound;++j)bound=!strcmp(rig.equipment[j].mesh,binding.mesh);
+            for(uint32_t j=0;j<rig.cargo_count&&!bound;++j)bound=!strcmp(rig.cargo[j].mesh,binding.mesh);
+            if(!bound)continue;
+            for(unsigned k=0;k<3;++k){
+                if(!skinned||rig.bounds_min[k]<set.bounds.min[k])set.bounds.min[k]=rig.bounds_min[k];
+                if(!skinned||rig.bounds_max[k]>set.bounds.max[k])set.bounds.max[k]=rig.bounds_max[k];
+            }
+            skinned=true;
+        }
         for(uint32_t j=0;j<count;++j){
             v=visuals(a);if(!v||v->bindings[i].lod_count!=count)return false;
             const auto def=v->bindings[i].lods[j];levels[j].min_pixels=def.min_pixels;
@@ -277,8 +251,11 @@ const ClientConfig *client_config(const ClientAssets &a) {
 bool client_assets_open(ClientAssets *out, const char *root, const char *view_config) {
     if (!out || out->server || !root || !view_config) return false;
     auto &a = *out; // Settings are borrowed by loader, so never move this object.
+    // Immutable client setup registers 15 visual/content loaders, 2 audio
+    // loaders and 1 authored particle definition. This is a technical registry cap.
+    constexpr uint32_t startup_types=15+2+1;
     a.server = assets::asset_server_create(
-        {root, a.limits.max_entries + 128, 17, 8, 1, 1024, 16 * 1024 * 1024, 128 * 1024 * 1024, 4096});
+        {root, a.limits.max_entries + 128, startup_types, 8, 1, 1024, 16 * 1024 * 1024, 128 * 1024 * 1024, 4096});
     return a.server && assets::asset_register(a.server, client_config_loader(), &a.config_type)==assets::ASSET_OK &&
            request_ready(a.server,a.config_type,view_config,&a.config);
 }
@@ -349,8 +326,8 @@ bool client_assets_preload(ClientAssets *out, const char *scenario, const char *
         skin.pickup_contact=def_copy.pickup_contact;skin.drop_contact=def_copy.drop_contact;
         skin.footfall_count=def_copy.footfall_count;
         skin.footfall_phases=static_cast<float *>(malloc(size_t(skin.footfall_count)*sizeof(float)));
-        if(!skin.footfall_phases)return false;
-        memcpy(skin.footfall_phases,def_copy.footfall_phases,size_t(skin.footfall_count)*sizeof(float));
+        if(skin.footfall_count&&!skin.footfall_phases)return false;
+        if(skin.footfall_count)memcpy(skin.footfall_phases,def_copy.footfall_phases,size_t(skin.footfall_count)*sizeof(float));
         memcpy(skin.bounds.min,def_copy.bounds_min,sizeof(skin.bounds.min));
         memcpy(skin.bounds.max,def_copy.bounds_max,sizeof(skin.bounds.max));
         if(!request_ready(a.server,a.rig_type,def_copy.rig,&skin.rig)||!request_ready(a.server,a.skin_palette_type,def_copy.rig,&skin.palette))return false;
@@ -358,13 +335,22 @@ bool client_assets_preload(ClientAssets *out, const char *scenario, const char *
         const auto *palette=renderer3d::skin_palette_asset(a.server,skin.palette);
         const auto *body=static_cast<const renderer3d::Mesh3D *>(assets::asset_get(a.server,a.actors[i],a.mesh_type));
         if(!rig||!palette||!body||body->joint_count!=rig->joint_count||rig->joint_count!=palette->joint_count||
-           skin.idle_clip>=rig->clip_count||skin.move_clip>=rig->clip_count||skin.construct_clip>=rig->clip_count||skin.handle_clip>=rig->clip_count||skin.attack_clip>=rig->clip_count)return false;
-        const auto &attack=rig->clips[skin.attack_clip],&move=rig->clips[skin.move_clip],&handle=rig->clips[skin.handle_clip];
-        skin.attack_clip_seconds=float(attack.frame_count)/attack.sample_rate;
-        skin.move_clip_seconds=float(move.frame_count)/move.sample_rate;
-        skin.handle_clip_seconds=float(handle.frame_count)/handle.sample_rate;
-        if(!isfinite(skin.attack_clip_seconds)||!(skin.attack_clip_seconds>0)||!isfinite(skin.move_clip_seconds)||
-           !(skin.move_clip_seconds>0)||!isfinite(skin.handle_clip_seconds)||!(skin.handle_clip_seconds>0))return false;
+           skin.idle_clip>=rig->clip_count||skin.move_clip>=rig->clip_count)return false;
+        const auto duration=[&](uint32_t clip,float *seconds){
+            *seconds=0;
+            if(clip==UINT32_MAX)return true;
+            if(clip>=rig->clip_count)return false;
+            const auto &animation=rig->clips[clip];
+            *seconds=float(animation.frame_count)/animation.sample_rate;
+            return isfinite(*seconds)&&*seconds>0;
+        };
+        const auto *current_content=client_content(a);
+        if(!current_content||
+           (current_content->actors[i].attack_period_ns&&skin.attack_clip==UINT32_MAX)||
+           (skin.construct_clip!=UINT32_MAX&&skin.construct_clip>=rig->clip_count)||
+           !duration(skin.attack_clip,&skin.attack_clip_seconds)||
+           !duration(skin.move_clip,&skin.move_clip_seconds)||
+           !duration(skin.handle_clip,&skin.handle_clip_seconds))return false;
         memcpy(skin.cargo_bounds.min,def_copy.cargo_bounds_min,sizeof(skin.cargo_bounds.min));
         memcpy(skin.cargo_bounds.max,def_copy.cargo_bounds_max,sizeof(skin.cargo_bounds.max));
         skin.equipment_count=def_copy.equipment_count;skin.cargo_count=def_copy.cargo_count;
@@ -392,6 +378,75 @@ bool client_assets_preload(ClientAssets *out, const char *scenario, const char *
                     const auto &work=rig->clips[e.work_clip];e.work_clip_seconds=float(work.frame_count)/work.sample_rate;
                     if(!isfinite(e.work_clip_seconds)||!(e.work_clip_seconds>0))return false;
                 }
+            }
+        }
+        // Wearables are independently weighted meshes, restricted to a real
+        // inventory slot and an allowed authored item of this actor definition.
+        skin.wearable_count=def_copy.wearable_count;
+        skin.wearables=static_cast<WearableMeshAsset *>(calloc(skin.wearable_count,sizeof(WearableMeshAsset)));
+        if(skin.wearable_count&&!skin.wearables)return false;
+        for(uint32_t j=0;j<skin.wearable_count;++j){
+            const auto *current=client_content(a);v=visuals(a);
+            const auto *raw=client_economy(a);
+            const auto *rd=current&&v?visual_find_actor_rig(*v,current->actors[i].mesh):nullptr;
+            if(!current||!raw||!rd||j>=rd->wearable_count||i>=raw->actor_count||
+               strcmp(current->actors[i].id,raw->actors[i].actor))return false;
+            const auto item=rd->wearables[j];const auto &actor=raw->actors[i];
+            uint32_t slot=0;
+            while(slot<actor.slot_count&&strcmp(actor.slots[slot].id,item.slot))++slot;
+            if(slot==actor.slot_count)return false;
+            bool allowed=false;
+            for(uint32_t k=0;k<actor.slots[slot].item_count;++k)allowed|=!strcmp(actor.slots[slot].items[k],item.resource);
+            auto &out=skin.wearables[j];out.slot=slot;
+            if(!allowed||!content_find_resource(*current,item.resource,&out.resource)||
+               !load_bound_mesh(a,item.mesh,&out.mesh,&out.material))return false;
+            const auto *mesh=static_cast<const renderer3d::Mesh3D *>(assets::asset_get(a.server,out.mesh,a.mesh_type));
+            rig=static_cast<const animation::RigData *>(assets::asset_get(a.server,skin.rig,a.rig_type));
+            if(!mesh||!rig||mesh->joint_count!=rig->joint_count){fprintf(stderr,"Wearable rig mismatch: %s\n",item.mesh);return false;}
+        }
+        if(skin.wearable_count)qsort(skin.wearables,skin.wearable_count,sizeof(WearableMeshAsset),[](const void *x,const void *y){
+            const auto &a=*static_cast<const WearableMeshAsset *>(x),&b=*static_cast<const WearableMeshAsset *>(y);
+            if(a.slot!=b.slot)return a.slot<b.slot?-1:1;
+            return a.resource==b.resource?0:a.resource<b.resource?-1:1;
+        });
+        for(uint32_t j=0;j<skin.wearable_count;++j){
+            if(!j||skin.wearables[j-1].slot!=skin.wearables[j].slot)++skin.wearable_slot_count;
+            else if(skin.wearables[j-1].resource==skin.wearables[j].resource)return false;
+        }
+        // Intrinsic cosmetic groups are not inventory. A blank choice means
+        // no geometry; optional wardrobe slot occlusion is resolved by ID.
+        skin.cosmetic_count=def_copy.cosmetic_count;skin.cosmetic_combinations=1;
+        skin.cosmetics=static_cast<CosmeticGroupAsset *>(calloc(skin.cosmetic_count,sizeof(CosmeticGroupAsset)));
+        if(skin.cosmetic_count&&!skin.cosmetics)return false;
+        for(uint32_t j=0;j<skin.cosmetic_count;++j){
+            const auto *current=client_content(a);v=visuals(a);
+            const auto *raw=client_economy(a);
+            const auto *rd=current&&v?visual_find_actor_rig(*v,current->actors[i].mesh):nullptr;
+            if(!current||!raw||!rd||j>=rd->cosmetic_count||i>=raw->actor_count||
+               strcmp(current->actors[i].id,raw->actors[i].actor))return false;
+            const auto &group=rd->cosmetics[j];auto &out=skin.cosmetics[j];
+            out.hidden_by_slot=UINT32_MAX;out.choice_count=group.choice_count;
+            if(!out.choice_count||skin.cosmetic_combinations>(UINT64_MAX-1)/out.choice_count)return false;
+            skin.cosmetic_combinations*=out.choice_count;
+            if(group.hidden_by_slot[0]){
+                const auto &actor=raw->actors[i];uint32_t slot=0;
+                while(slot<actor.slot_count&&strcmp(actor.slots[slot].id,group.hidden_by_slot))++slot;
+                if(slot==actor.slot_count)return false;
+                out.hidden_by_slot=slot;
+            }
+            out.choices=static_cast<CosmeticChoiceAsset *>(calloc(out.choice_count,sizeof(CosmeticChoiceAsset)));
+            if(!out.choices)return false;
+            for(uint32_t k=0;k<out.choice_count;++k){
+                current=client_content(a);v=visuals(a);
+                rd=current&&v?visual_find_actor_rig(*v,current->actors[i].mesh):nullptr;
+                if(!rd||j>=rd->cosmetic_count||k>=rd->cosmetics[j].choice_count)return false;
+                const auto item=rd->cosmetics[j].choices[k];
+                if(!item.mesh[0])continue;
+                auto &choice=out.choices[k];
+                if(!load_bound_mesh(a,item.mesh,&choice.mesh,&choice.material))return false;
+                const auto *mesh=static_cast<const renderer3d::Mesh3D *>(assets::asset_get(a.server,choice.mesh,a.mesh_type));
+                rig=static_cast<const animation::RigData *>(assets::asset_get(a.server,skin.rig,a.rig_type));
+                if(!mesh||!rig||mesh->joint_count!=rig->joint_count)return false;
             }
         }
     }
@@ -500,7 +555,12 @@ void client_assets_destroy(ClientAssets *a) {
         return;
     assets::asset_server_destroy(a->server);
     free(a->deposit_meshes);free(a->deposit_materials);free(a->scenery_meshes);free(a->scenery_materials);
-    if(a->skins)for(uint32_t i=0;i<a->actor_count;++i){free(a->skins[i].equipment);free(a->skins[i].cargo);free(a->skins[i].footfall_phases);}
+    if(a->skins)for(uint32_t i=0;i<a->actor_count;++i){
+        auto &skin=a->skins[i];
+        free(skin.equipment);free(skin.cargo);free(skin.wearables);free(skin.footfall_phases);
+        if(skin.cosmetics)for(uint32_t j=0;j<skin.cosmetic_count;++j)free(skin.cosmetics[j].choices);
+        free(skin.cosmetics);
+    }
     free(a->skins);
     if(a->lod_sets)for(uint32_t i=0;i<a->lod_count;++i)free(const_cast<renderer3d::MeshLodLevel *>(a->lod_sets[i].levels));
     free(a->lod_sets);

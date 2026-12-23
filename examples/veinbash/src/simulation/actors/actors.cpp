@@ -9,6 +9,36 @@
 #include <string.h>
 
 namespace veingine::examples::veinbash {
+float actor_collision_radius(const Content &content,const Actor &actor){
+    if(actor.definition>=content.actor_count||!isfinite(actor.body_scale)||!(actor.body_scale>0))return NAN;
+    const auto &def=content.actors[actor.definition];
+    if(actor.body_scale<def.scale_min||actor.body_scale>def.scale_max)return NAN;
+    const double r=double(def.radius)*actor.body_scale;
+    return isfinite(r)&&r>0&&r<FLT_MAX*.5?float(r):NAN;
+}
+float actor_max_collision_radius(const ActorDef &def){
+    const double r=double(def.radius)*def.scale_max;
+    return isfinite(r)&&r>0&&r<FLT_MAX*.5?float(r):NAN;
+}
+namespace {
+uint64_t mix_seed(uint64_t seed){
+    // SplitMix64 finalizer. Stable deterministic sampling, no global RNG.
+    seed=(seed^(seed>>30))*UINT64_C(0xbf58476d1ce4e5b9);
+    seed=(seed^(seed>>27))*UINT64_C(0x94d049bb133111eb);
+    return seed^(seed>>31);
+}
+uint64_t appearance_seed(const ActorSpawn &spawn,uint64_t serial){
+    return spawn.appearance_seed?spawn.appearance_seed:mix_seed(serial);
+}
+float spawn_scale(const ActorDef &def,const ActorSpawn &spawn,uint64_t seed){
+    if(!isfinite(spawn.body_scale)||spawn.body_scale<0||
+       !isfinite(def.scale_min)||!isfinite(def.scale_max)||!(def.scale_min>0)||def.scale_min>def.scale_max)return NAN;
+    if(spawn.body_scale)return spawn.body_scale>=def.scale_min&&spawn.body_scale<=def.scale_max?spawn.body_scale:NAN;
+    if(def.scale_min==def.scale_max)return def.scale_min;
+    const double u=double(mix_seed(seed)>>11)*0x1p-53;
+    return float(double(def.scale_min)+(double(def.scale_max)-def.scale_min)*u);
+}
+}
 namespace detail {
 float conservative_radius(double value) {
     if (!isfinite(value) || value < 0 || value >= FLT_MAX) return NAN;
@@ -34,7 +64,7 @@ bool collect(Actors *a) {
             os != sizeof(MoveOrder)) return false;
         for (uint32_t i = 0; i < batch.count; ++i) {
             if (actors[i].definition >= w.content->actor_count) return false;
-            const float radius = w.content->actors[actors[i].definition].radius;
+            const float radius = actor_collision_radius(*w.content,actors[i]);
             const auto &p = transforms[i].translation;
             if (!isfinite(p.x) || !isfinite(p.z) || !isfinite(radius) || radius <= 0) return false;
             const uint32_t row = a->count++;
@@ -126,14 +156,19 @@ void actors_destroy(Actors *a) {
 ActorRuntimeStats actors_stats(const Actors *a) { return a ? a->stats : ActorRuntimeStats{}; }
 ActorStatus actors_spawn(Actors *a, const ActorSpawn *spawns, uint32_t count, ecs::EcsEntity *out) {
     if (!a || a->access_batch || !spawns || !count || !out || !detail::collect(a)) return ACTORS_INVALID;
-    if (count > a->config.max_actors - a->count) return ACTORS_LIMIT;
+    if (count > a->config.max_actors - a->count||count>UINT64_MAX-a->appearance_serial) return ACTORS_LIMIT;
     auto &w = *a->world;
     const uint32_t live = a->count, total = live + count;
     for (uint32_t i = 0; i < count; ++i) {
         const auto &spawn = spawns[i];
         if (!ecs::ecs_has(w.ecs, spawn.owner, w.player) || spawn.definition >= w.content->actor_count ||
             !isfinite(spawn.x) || !isfinite(spawn.z)) return ACTORS_INVALID;
-        const auto radius = w.content->actors[spawn.definition].radius;
+        const auto &def=w.content->actors[spawn.definition];
+        const auto seed=appearance_seed(spawn,a->appearance_serial+i+1);
+        const float scale=spawn_scale(def,spawn,seed);
+        const Actor individual{spawn.definition,spawn.owner,def.hp,scale,seed,spawn.appearance_code};
+        const auto radius=actor_collision_radius(*w.content,individual);
+        if(!isfinite(radius))return ACTORS_INVALID;
         if (!map_footprint_clear(w.map, spawn.x, spawn.z, radius * 2, radius * 2)) return ACTORS_OCCUPIED;
         const uint32_t row = live + i;
         a->rows[row] = {};
@@ -155,7 +190,11 @@ ActorStatus actors_spawn(Actors *a, const ActorSpawn *spawns, uint32_t count, ec
             return ACTORS_INVALID;
         }
         transform.translation = {spawn.x, elevation, spawn.z};
-        const Actor actor{spawn.definition, spawn.owner, w.content->actors[spawn.definition].hp};
+        const auto &def=w.content->actors[spawn.definition];
+        const auto seed=appearance_seed(spawn,a->appearance_serial+i+1);
+        const float scale=spawn_scale(def,spawn,seed);
+        transform.scale={scale,scale,scale};
+        const Actor actor{spawn.definition,spawn.owner,def.hp,scale,seed,spawn.appearance_code};
         const MoveOrder idle{};
         if (ecs::ecs_set(w.ecs, a->spawned[i], w.actor, &actor) != ecs::ECS_OK ||
             ecs::ecs_set(w.ecs, a->spawned[i], w.scene.local, &transform) != ecs::ECS_OK ||
@@ -166,6 +205,7 @@ ActorStatus actors_spawn(Actors *a, const ActorSpawn *spawns, uint32_t count, ec
     }
     memcpy(out, a->spawned, size_t(count) * sizeof(ecs::EcsEntity));
     a->stats.actors = total;
+    a->appearance_serial+=count;
     return ACTORS_OK;
 }
 bool actors_discard_unpublished(Actors *a,ecs::EcsEntity e){

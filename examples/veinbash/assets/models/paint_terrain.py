@@ -158,52 +158,50 @@ def ash(seed):
 
 
 def soil(seed):
-    """Trampled dark loam: compact clay, worn mineral grains, dust in hollows.
+    """Trampled mineral loam with restrained pigment and granular clay crust.
 
-    Broad pigment masses dominate at tactical camera distances. Irregular
-    clay fragments and fine embedded grit have millimetre-scale relief, not
-    the raised cobblestones of the earlier eroded road study.
+    Local soil is compact, dark olive-brown and finely broken, rather than
+    repeated bright cloudy islands. The world material supplies large-scale
+    tonal variation; this source tile describes the actual local substrate.
     """
     rng=np.random.default_rng(seed)
     broad,mid=fields(rng)
     moisture=value_field(rng,5)
     dry=smooth(.52*broad+.27*mid+.21*moisture,.26,.74)
-    col=mix(colour((67,60,44)),colour((107,94,66)),dry)
-    # Approximately 5–20 cm uneven patches of ochre dust, humic material,
-    # and settled clay. Broad transitions mask visible tile repetition.
-    pigment=.65*value_field(rng,16)+.35*value_field(rng,31)
-    dust=smooth(.54*dry+.46*pigment,.44,.77)
-    humus=smooth(.51*(1-dry)+.49*value_field(rng,14),.43,.79)
-    col=mix(col,colour((117,103,71)),dust*.23)
-    col=mix(col,colour((55,52,39)),humus*.23)
-    col+=(mid-.5)[...,None]*12+(pigment-.5)[...,None]*13
-    # Scarce eroded clay plate seams survive in dry pockets, only faintly
-    # visible in colour or relief. A second finer scale is discontinuous.
-    sites=76
+    col=mix(colour((76,68,49)),colour((94,86,62)),dry)
+    pigment=.55*value_field(rng,21)+.45*value_field(rng,37)
+    dust=smooth(.42*dry+.58*pigment,.46,.78)
+    humus=smooth(.38*(1-dry)+.62*value_field(rng,18),.44,.79)
+    col=mix(col,colour((106,96,70)),dust*.14)
+    col=mix(col,colour((64,59,43)),humus*.14)
+    col+=(mid-.5)[...,None]*7+(pigment-.5)[...,None]*18
+    # Weathered compacted particles form irregular small plates underfoot.
+    # Preserve the occasional dry shrinkage line, not a mosaic of bright
+    # repeated paving stones. The same masks govern colour/relief/roughness.
+    sites=139
     labels,boundary,dx,dy=cellular(rng,sites,.14)
-    exposed=smooth(.42*dry+.58*value_field(rng,15),.44,.78)
-    clay=soft_periodic(rng.uniform(-14,14,sites)[labels],2)*exposed
+    exposed=smooth(.33*dry+.67*value_field(rng,22),.43,.79)
+    clay=soft_periodic(rng.uniform(-12,10,sites)[labels],2)*exposed
     col+=clay[...,None]
     taper=.8+.75*value_field(rng,19)
     crack=(1-smooth(boundary,.8*taper,3.8*taper))*exposed
-    _,fissure,_,_=cellular(rng,141,.095)
-    micro=(1-smooth(fissure,.6,2.1))*dust*.6
+    _,fissure,_,_=cellular(rng,217,.095)
+    micro=(1-smooth(fissure,.6,1.9))*dust*.6
     cuts=np.maximum(crack,micro*.65)
-    col=mix(col,colour((54,48,36)),cuts*.41)
-    mineral=.55*value_field(rng,67)+.45*value_field(rng,93)-.5
-    col+=mineral[...,None]*26
-    height=.035+.008*dry+.003*(mid-.5)+.0022*(pigment-.5)+.0036*mineral-.0055*crack-.0024*micro
-    rough=219+15*dry+11*cuts+12*mineral
+    col=mix(col,colour((57,52,39)),cuts*.33)
+    mineral=.63*value_field(rng,53)+.37*value_field(rng,79)-.5
+    col+=mineral[...,None]*24
+    height=.035+.003*dry+.0025*(mid-.5)+.0022*(pigment-.5)+.0036*mineral-.0045*crack-.0024*micro
+    rough=221+12*dry+11*cuts+12*mineral
     ao=242-28*cuts
-    # Broken grit is mostly buried; its pigment is close to the clay rather
-    # than a bright isolated mark. Radius 1–9 px at the 4m reference period.
-    grain=smooth(.42*mid+.58*value_field(rng,11),.28,.76)
-    pebble_pass(rng,col,height,rough,ao,grain,105,(3.5,10),
-                [(91,83,65),(113,100,75),(73,69,55),(99,89,67)],
-                lift=.0048,rough_range=(213,239),angular=True)
-    pebble_pass(rng,col,height,rough,ao,grain,315,(1.6,4.5),
-                [(89,81,62),(110,99,73),(72,65,50),(88,82,64)],
-                lift=.0024,rough_range=(218,244),angular=True)
+    # Embedded dark gravel in local pockets, no unnaturally light stars.
+    grain=smooth(.42*mid+.58*value_field(rng,15),.28,.76)
+    pebble_pass(rng,col,height,rough,ao,grain,128,(3.5,9),
+                [(85,79,61),(104,94,71),(73,69,55),(93,84,64)],
+                lift=.0041,rough_range=(213,239),angular=True)
+    pebble_pass(rng,col,height,rough,ao,grain,365,(1.6,4.5),
+                [(89,81,62),(101,93,72),(72,65,50),(88,82,64)],
+                lift=.0022,rough_range=(218,244),angular=True)
     return col,height,rough,ao,np.zeros_like(broad),broad,cuts
 
 

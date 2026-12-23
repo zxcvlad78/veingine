@@ -13,6 +13,9 @@
 
 namespace veingine::examples::veinbash {
 struct EquipmentMeshAsset {uint32_t resource,work_clip;float work_contact,work_clip_seconds;assets::AssetHandle mesh,material;};
+struct WearableMeshAsset {uint32_t slot,resource;assets::AssetHandle mesh,material;};
+struct CosmeticChoiceAsset {assets::AssetHandle mesh,material;};
+struct CosmeticGroupAsset {uint32_t hidden_by_slot,choice_count;CosmeticChoiceAsset *choices;};
 struct ActorSkinAsset {
     assets::AssetHandle rig,palette;
     renderer3d::Bounds3D bounds,cargo_bounds;
@@ -21,6 +24,8 @@ struct ActorSkinAsset {
     float *footfall_phases;
     uint32_t footfall_count;
     EquipmentMeshAsset *equipment,*cargo;
+    WearableMeshAsset *wearables;uint32_t wearable_count,wearable_slot_count;
+    CosmeticGroupAsset *cosmetics;uint32_t cosmetic_count;uint64_t cosmetic_combinations;
 };
 struct ClientAssets {
     assets::AssetServer *server{};
