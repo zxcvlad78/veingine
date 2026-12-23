@@ -458,3 +458,6 @@
 - Veinbash: финальная независимая Cloud-проверка реального OpenGL полного найма прошла (16/16 standalone + real production/haul, 12→13, crafted pickaxe equipped на новом Salvager, реальный кадр). Массовая навигация и художественная приёмка остаются открытыми.
 
 - Veinbash: исправлен onboarding HQ и общий авторитетный read-only placement preview, клавиша Return подтверждает предложенную точку. 16/16, клиент пересобран. Владелец запросил Warcraft III-style HUD с настоящими командами; в работе.
+
+- Veinbash: новый оригинальный WoW/WC3/Kenshi hybrid UI atlas, реальные портреты из Blender, интерактивная сетка 15 команд, отдельный inventory/warehouse и resource bar. Standalone -Werror 17/17, headless 55/55, scoped sanitizer 4/4, главный клиент пересобран с cap60. Cloud реальный кадр/клики проверяются отдельно; ссылки и детали в GRAPHICS_STYLE/PROGRESS.
+- Veinbash: функциональный HUD подтверждён реальным Cloud OpenGL (Mesa llvmpipe), кнопки Found/Order/Recipe/Train/stock/Equip, production/haul и найм 12→13. Финальный onboarding clip исправлен, exact CPU17/17, видимый начальный кадр проверен. Не тестировали GPU владельца. Туман войны запрошен отдельно, следующая задача.

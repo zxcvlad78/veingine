@@ -18,7 +18,7 @@ int main(int argc,char **argv){
           veinbash_test::wait_asset(server,handle,&info,5000) && info.state==a::ASSET_READY,
           "authored client configuration through AssetServer");
     const auto *c=static_cast<const v::ClientConfig *>(a::asset_get(server,handle,type));
-    check(c&&c->player_count&&c->local_player<c->player_count&&c->spawn_count&&c->actor_limit>=c->spawn_count,"validated dynamic definitions");
+    check(c&&c->player_count&&c->local_player<c->player_count&&c->spawn_count&&c->actor_limit>=c->spawn_count&&c->hud_art.columns>0,"validated dynamic definitions");
     check(c->frame_hz>=20&&c->background_frame_hz>0&&c->background_frame_hz<=c->frame_hz,"validated frame limits");
     unsigned controlled=0;
     for(uint32_t i=0;i<c->player_count;++i) controlled+=c->players[i].controlled;
@@ -31,7 +31,7 @@ local players={{id='north',start='n',tint={1,0,0},controlled=false},
 {id='west',start='w',tint={0,1,0},controlled=true},
 {id='east',start='e',tint={0,0,1},controlled=false}}
 local conf={title='Test',scenario_title='Test',players=players,spawns={{owner='east',definition='unit',x=0,z=0},
- {owner='west',definition='unit',x=2,z=2}},font='a.ttf',
+ {owner='west',definition='unit',x=2,z=2}},font='a.ttf',hud_art={atlas='ui.tex',columns=8,rows=8,tile_size=128,padding=2,frame={0,1,2,3,4,5,6,7},actions={8,9,10,11,12,13,12,14,15,16,17,18,19,17,34},population=25,fallback=31,resources={{key='example',tile=20}},actors={},buildings={}},
  camera_height=18,camera_pitch=1.02,camera_fov=.90,min_height=6,max_height=48,camera_speed=17,zoom_step=.15,
  drag_threshold=7,pick_radius=13,window_width=1280,window_height=800,hud_height=136,map_side=110,header_height=38,
  tick_hz=60,frame_hz=60,background_frame_hz=20,max_catchup=4,route_count=8,flow_budget_mib=16,terrain_budget_mib=16,
@@ -47,6 +47,7 @@ local conf={title='Test',scenario_title='Test',players=players,spawns={{owner='e
     char source[4096]{};
     const char *variants[]{"conf.frame_hz=30; client_config(conf)","conf.tick_hz=60.000001; client_config(conf)",
         "conf.frame_hz=0; client_config(conf)","conf.background_frame_hz=61; client_config(conf)",
+        "conf.hud_art.actions[1]=100; client_config(conf)","conf.hud_art.padding=64; client_config(conf)","conf.hud_art.resources[2]=conf.hud_art.resources[1]; client_config(conf)",
         "conf.actor_limit=1; client_config(conf)","conf.production_input[10]=nil; client_config(conf)",
         "players.extra=players[1]; client_config(conf)","players[2]=nil; client_config(conf)",
         "conf.sun_rotation={0,0,0,0}; client_config(conf)","conf.spawns[2].owner='unknown'; client_config(conf)","players[1].controlled=true; client_config(conf)","players[1].id=players[2].id; client_config(conf)"};

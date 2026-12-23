@@ -1,0 +1,42 @@
+# Chronicle UI atlas
+Original Veinbash fantasy RTS interface, inspired by reference frames 2–4 (Warcraft III): carved stone/aged brass frame silhouettes, dark field, gold engraved detail, recognizable hand-authored subject art. Nothing copied from third-party game assets. Portraits 29–30 are actual head-and-shoulders renders from our own `../models/people.blend`, lit with warm key, cold fill and silver rim lights, AgX Filmic contrast, 16 samples, 2 CPU threads. Transparent 256px source renders are included. The 2D painterly illustration masks, compositing and editable shape contours are in `paint_chronicle.py`; `chronicle.png` is the exported sRGB preview; `chronicle.tex` is RGBA8 row-major top-down with exact little-endian uint32 width/height header. No generated lighting or material work is performed at runtime.
+
+Rebuild: `python3 paint_chronicle.py` (Pillow + numpy). To re-render both portrait sources in Blender 4.5, run from this directory `blender -b ../models/people.blend -t 2 -P render_portraits.py` (Cycles CPU only); then rebuild the atlas. Supersampling 2x, deterministic random seeds. Native output dimensions 1024×1024, 8×8 cells of 128×128; sample each cell with 2px inset to avoid neighboring tile bleeding. For tile ID i, rect in normalized texture coordinates `{(i%8*128+2)/1024,(i/8*128+2)/1024,124/1024,124/1024}`, using integer division for row.
+
+| ID | Name |
+|---:|---|
+|0|dark recessed panel|
+|1|horizontal carved stone–brass rail|
+|2|vertical rail|
+|3|top left corner|
+|4|top right corner|
+|5|bottom left corner|
+|6|bottom right corner|
+|7|empty beveled command socket|
+|8|move|
+|9|stop|
+|10|build|
+|11|recipe|
+|12|start / execute|
+|13|train|
+|14|cancel|
+|15|tool|
+|16|equip|
+|17|haul|
+|18|retry|
+|19|found headquarters|
+|20|timber|
+|21|stone|
+|22|iron ore|
+|23|plank|
+|24|ingot|
+|25|population|
+|26|axe|
+|27|pickaxe|
+|28|hearth portrait|
+|29|roadwarden portrait|
+|30|salvager portrait|
+|31|generic selection|
+|32|sawmill portrait|
+|33|smelter portrait|
+|34|center suggested site|

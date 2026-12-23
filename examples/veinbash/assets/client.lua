@@ -15,9 +15,20 @@ client_config{
  },
  spawns=spawn,
  font="DejaVuSans.ttf",
+ hud_art={
+  atlas="ui/chronicle.tex",columns=8,rows=8,tile_size=128,padding=2,
+  -- original stone/brass frame and action icon atlas, see assets/ui/README.md
+  frame={0,1,2,3,4,5,6,7},
+  actions={8,9,10,11,12,13,12,14,15,16,17,18,19,17,34},
+  population=25,fallback=31,
+  resources={{key="timber",tile=20},{key="stone",tile=21},{key="iron",tile=22},{key="plank",tile=23},
+   {key="iron_ingot",tile=24},{key="axe",tile=26},{key="pickaxe",tile=27}},
+  actors={{key="roadwarden",tile=29},{key="salvager",tile=30}},
+  buildings={{key="hearth",tile=28},{key="sawmill",tile=32},{key="smelter",tile=33}}
+ },
  camera_height=30,camera_pitch=1.04,camera_fov=.82,min_height=12,max_height=70,
  camera_speed=17,zoom_step=.15,drag_threshold=7,pick_radius=13,
- window_width=1280,window_height=800,hud_height=136,map_side=110,header_height=38,
+ window_width=1280,window_height=800,hud_height=208,map_side=168,header_height=46,
  -- Simulation ticks and maximum render FPS are independent.
  tick_hz=60,frame_hz=60,background_frame_hz=20,max_catchup=4,route_count=8,flow_budget_mib=16,terrain_budget_mib=16,
  inventory_stacks=512,inventory_terms=32,inventory_budget_mib=8,economy_budget_mib=4,construction_limit=64,actor_limit=128,

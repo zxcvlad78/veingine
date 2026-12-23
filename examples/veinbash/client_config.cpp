@@ -87,6 +87,43 @@ void rgb(lua_State *l, int t, const char *key, float out[3]) {
     }
     lua_pop(l, 1);
 }
+void parse_hud_art(lua_State *l,Parse &p,HudArt &art){
+    lua_getfield(l,1,"hud_art");require(l,lua_istable(l,-1),"HUD art");
+    const int t=lua_gettop(l);
+    string(l,t,"atlas",art.atlas,sizeof(art.atlas));
+    art.columns=integer(l,t,"columns",1,64);art.rows=integer(l,t,"rows",1,64);
+    art.tile_size=integer(l,t,"tile_size",8,1024);art.padding=integer(l,t,"padding",0,(art.tile_size-1)/2);
+    require(l,uint64_t(art.columns)*art.tile_size<=8192&&uint64_t(art.rows)*art.tile_size<=8192,"HUD atlas dimensions");
+    const uint32_t max=art.columns*art.rows-1;
+    auto read_tiles=[&](const char *key,uint32_t *slots,uint32_t count){
+        require(l,array(l,t,key,count)==count,key);
+        for(uint32_t i=0;i<count;++i){lua_rawgeti(l,-1,int(i+1));
+            const double n=lua_tonumber(l,-1);
+            require(l,lua_type(l,-1)==LUA_TNUMBER&&isfinite(n)&&n>=0&&n<=max&&n==floor(n),"HUD tile index");
+            slots[i]=uint32_t(n);lua_pop(l,1);}
+        lua_pop(l,1);
+    };
+    read_tiles("frame",art.frame,HUD_FRAME_COUNT);read_tiles("actions",art.actions,HUD_ACTION_COUNT);
+    art.population=integer(l,t,"population",0,max);art.fallback=integer(l,t,"fallback",0,max);
+    const char *names[]{"resources","actors","buildings"};
+    const HudIcon **lists[]{&art.resource_icons,&art.actor_icons,&art.building_icons};
+    uint32_t *counts[]{&art.resource_count,&art.actor_count,&art.building_count};
+    for(unsigned group=0;group<3;++group){
+        const uint32_t count=array(l,t,names[group],max_array_size<HudIcon>());
+        auto *items=static_cast<HudIcon *>(assets::asset_allocate(p.arena,size_t(count)*sizeof(HudIcon),alignof(HudIcon)));
+        require(l,!count||items,"HUD icon budget");
+        for(uint32_t i=0;i<count;++i){
+            lua_rawgeti(l,-1,int(i+1));require(l,lua_istable(l,-1),"HUD icon");
+            const int it=lua_gettop(l);string(l,it,"key",items[i].key,sizeof(items[i].key));
+            items[i].tile=integer(l,it,"tile",0,max);lua_pop(l,1);
+        }
+        lua_pop(l,1);if(count)qsort(items,count,sizeof(HudIcon),[](const void *a,const void *b){
+            return strcmp(static_cast<const HudIcon *>(a)->key,static_cast<const HudIcon *>(b)->key);});
+        for(uint32_t i=1;i<count;++i)require(l,strcmp(items[i-1].key,items[i].key)!=0,"duplicate HUD icon key");
+        *lists[group]=items;*counts[group]=count;
+    }
+    lua_pop(l,1);
+}
 int parse(lua_State *l) {
     auto &p = *static_cast<Parse *>(script::script_native_context(l));
     require(l, !p.assigned && lua_istable(l, 1), "one client_config table required");
@@ -94,6 +131,7 @@ int parse(lua_State *l) {
     string(l, 1, "title", c.title, sizeof(c.title));
     string(l, 1, "scenario_title", c.scenario_title, sizeof(c.scenario_title));
     string(l, 1, "font", c.font, sizeof(c.font));
+    parse_hud_art(l,p,c.hud_art);
     c.player_count = array(l, 1, "players", max_array_size<ClientPlayer>());
     require(l, c.player_count > 0, "at least one player required");
     auto *players = static_cast<ClientPlayer *>(assets::asset_allocate(

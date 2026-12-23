@@ -17,6 +17,19 @@ struct ClientPalette {
         ui_text[3], ui_muted[3], ui_valid[3], ui_warning[3], map_path[3],map_obstacle[3];
 };
 enum ProductionControl : uint8_t { BUILD_CYCLE, RECIPE_CYCLE, RECIPE_START, CARGO_CYCLE, RECRUIT_CYCLE, RECRUIT_START, RECRUIT_CANCEL, TOOL_CYCLE, EQUIP_TOOL, LOGISTICS_RETRY, PRODUCTION_CONTROL_COUNT };
+enum HudAction : uint8_t {
+    HUD_MOVE,HUD_STOP,HUD_BUILD,HUD_RECIPE,HUD_START_RECIPE,
+    HUD_TRAIN,HUD_START_TRAIN,HUD_CANCEL_TRAIN,HUD_TOOL,HUD_EQUIP,
+    HUD_HAUL,HUD_RETRY,HUD_FOUND,HUD_CARGO,HUD_CENTER,HUD_ACTION_COUNT
+};
+enum HudFrame : uint8_t { HUD_PANEL,HUD_HRAIL,HUD_VRAIL,HUD_TL,HUD_TR,HUD_BL,HUD_BR,HUD_SLOT,HUD_FRAME_COUNT };
+struct HudIcon { char key[128]; uint32_t tile; };
+struct HudArt {
+    char atlas[256];
+    uint32_t columns,rows,tile_size,padding,frame[HUD_FRAME_COUNT],actions[HUD_ACTION_COUNT],population,fallback;
+    const HudIcon *resource_icons,*actor_icons,*building_icons;
+    uint32_t resource_count,actor_count,building_count;
+};
 struct ClientConfig {
     char title[128], scenario_title[128], font[128], input[8][32], production_input[PRODUCTION_CONTROL_COUNT][32];
     float camera_height, camera_pitch, camera_fov, min_height, max_height, camera_speed, zoom_step,
@@ -31,6 +44,7 @@ struct ClientConfig {
     float rim_strength, rim_power, fog_density, fog_falloff, fog_base;
     float shadow_extent, shadow_depth, shadow_bias;
     ClientPalette colors;
+    HudArt hud_art;
     const ClientSpawn *spawns;
     const ClientPlayer *players;
     uint32_t spawn_count, player_count, local_player;

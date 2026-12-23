@@ -289,7 +289,7 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
         return false;
     auto &a = *out; // Settings are borrowed by loader, so never move this object.
     a.server = assets::asset_server_create(
-        {root, a.limits.max_entries + 64, 13, 8, 1, 1024, 16 * 1024 * 1024, 128 * 1024 * 1024, 4096});
+        {root, a.limits.max_entries + 64, 14, 8, 1, 1024, 16 * 1024 * 1024, 128 * 1024 * 1024, 4096});
     if (!a.server)
         return false;
     if (assets::asset_register(a.server, content_asset_loader(&a.limits), &a.content_type) !=
@@ -308,6 +308,7 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
         assets::asset_register(a.server,graphics::texture_array_asset_loader(&a.srgb_settings),&a.array_srgb_type)!=assets::ASSET_OK||
         assets::asset_register(a.server,animation::rig_asset_loader(),&a.rig_type)!=assets::ASSET_OK||
         assets::asset_register(a.server,renderer3d::skin_palette_asset_loader(),&a.skin_palette_type)!=assets::ASSET_OK||
+        assets::asset_register(a.server,graphics::texture_asset_loader(&a.hud_settings),&a.hud_texture_type)!=assets::ASSET_OK||
         !request(a, a.content_type, scenario, &a.content) ||
         !request(a, a.config_type, view_config, &a.config)||
         !request(a,a.economy_type,economy_config,&a.economy)||
@@ -454,7 +455,16 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
     if (!cfg)
         return false;
     strcpy(path, cfg->font);
-    return request(a, a.raw_type, path, &a.font) && terrain_asset(a) && water_asset(a) && minimap_asset(a) && create_mesh_lods(a);
+    if(!request(a,a.raw_type,path,&a.font))return false;
+    cfg=client_config(a);
+    if(!cfg||strlen(cfg->hud_art.atlas)>=sizeof(path))return false;
+    strcpy(path,cfg->hud_art.atlas);
+    if(!request(a,a.hud_texture_type,path,&a.hud_atlas))return false;
+    cfg=client_config(a);
+    const auto *atlas=static_cast<const graphics::Texture *>(assets::asset_get(a.server,a.hud_atlas,a.hud_texture_type));
+    if(!cfg||!atlas||atlas->width!=int(cfg->hud_art.columns*cfg->hud_art.tile_size)||
+       atlas->height!=int(cfg->hud_art.rows*cfg->hud_art.tile_size)){fprintf(stderr,"HUD atlas dimensions mismatch\n");return false;}
+    return terrain_asset(a)&&water_asset(a)&&minimap_asset(a)&&create_mesh_lods(a);
 }
 void client_assets_destroy(ClientAssets *a) {
     if (!a)

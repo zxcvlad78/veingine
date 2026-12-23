@@ -21,8 +21,8 @@ struct ActorSkinAsset {
 };
 struct ClientAssets {
     assets::AssetServer *server{};
-    assets::AssetTypeId content_type{}, config_type{}, mesh_type{}, texture_type{}, raw_type{}, economy_type{}, visual_type{}, srgb_type{}, material_type{}, array_linear_type{}, array_srgb_type{},rig_type{},skin_palette_type{};
-    assets::AssetHandle content{}, config{}, terrain{}, minimap{}, font{}, economy{}, visuals{}, terrain_material{}, water_mesh{}, water_material{};
+    assets::AssetTypeId content_type{}, config_type{}, mesh_type{}, texture_type{}, raw_type{}, economy_type{}, visual_type{}, srgb_type{}, material_type{}, array_linear_type{}, array_srgb_type{},rig_type{},skin_palette_type{}, hud_texture_type{};
+    assets::AssetHandle content{}, config{}, terrain{}, minimap{}, font{}, economy{}, visuals{}, terrain_material{}, water_mesh{}, water_material{}, hud_atlas{};
     assets::AssetHandle *actors{}, *buildings{}, *actor_materials{}, *building_materials{}, *materials{};
     assets::AssetHandle *deposit_meshes{}, *deposit_materials{}, *scenery_meshes{}, *scenery_materials{}, *binding_meshes{};
     assets::AssetHandle *bridge_meshes{}, *bridge_materials{},*site_meshes{},*site_materials{};
@@ -35,6 +35,7 @@ struct ClientAssets {
     renderer3d::MeshAssetSettings mesh_settings{graphics::BufferUsage::immutable};
     graphics::TextureAssetSettings texture_settings{graphics::TextureFormat::rgba8,
                                                     graphics::TextureFilter::trilinear};
+    graphics::TextureAssetSettings hud_settings{graphics::TextureFormat::rgba8,graphics::TextureFilter::linear};
     graphics::TextureAssetSettings srgb_settings{graphics::TextureFormat::srgb8_alpha8, graphics::TextureFilter::trilinear,0,true};
 };
 // Call with current GL context. Preloads all resources before caller borrows

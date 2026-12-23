@@ -1,0 +1,15 @@
+#pragma once
+#include "client_config.hpp"
+#include "veingine/ui/types.hpp"
+namespace veingine::examples::veinbash {
+struct HudLayout {
+    ui::UiRect top,map_frame,map,details_frame,portrait,details,commands_frame,command_cells[HUD_ACTION_COUNT],inventory_frame,inventory,status;
+};
+HudLayout hud_layout(float width,float height,const ClientConfig &);
+bool hud_contains(ui::UiRect,float x,float y);
+HudAction hud_hit(const HudLayout &,float x,float y);
+uint32_t hud_icon(const HudIcon *,uint32_t count,const char *key,uint32_t fallback);
+ui::UiRect hud_tile_uv(const HudArt &,uint32_t tile);
+void hud_sprite(ui::UiContext *,ui::UiTexture,const HudArt &,uint32_t tile,ui::UiRect,ui::UiColor tint);
+void hud_frame(ui::UiContext *,ui::UiTexture,const HudArt &,ui::UiRect);
+}
