@@ -164,6 +164,9 @@ void parse_prefabs(lua_State *l,Parse &p,int root){
         const auto *appearance=static_cast<const Appearance *>(ecsdb::draft_value(p.draft,appearance_schema.key));
         const bool item=ecsdb::draft_value(p.draft,item_mass_schema.key)!=nullptr;
         const bool structure=ecsdb::draft_value(p.draft,footprint_schema.key)!=nullptr;
+        const bool individual=ecsdb::draft_value(p.draft,instance_item_schema.key)!=nullptr;
+        require(l,!individual||item,"instance item requires physical mass");
+        require(l,!ecsdb::draft_value(p.draft,durability_schema.key)||individual,"durability requires instance item");
         // Catalogs express system capabilities, never exclusive prefab categories.
         require(l,!health||health->hp>0,"authored initial health must be positive");
         require(l,!motion||double(motion->radius)*(appearance?appearance->scale_max:1.f)<FLT_MAX*.5,"scaled body radius overflow");

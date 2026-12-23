@@ -57,7 +57,7 @@ void appearance_layouts(lua_State *l,Parse &p,MatchConfig &c){
 int parse(lua_State *l){
     auto &p=*static_cast<Parse *>(script::script_native_context(l));require(l,!p.assigned&&lua_istable(l,1),"one match_config table required");
     auto &c=*p.out;
-    keys(l,1,{"players","spawns","appearances","tick_hz","max_entities","max_components","max_archetypes","route_count","flow_budget_mib","terrain_budget_mib","identity_budget_mib","fog_budget_mib","workers","job_grain","job_min_items","job_min_cost","estimated_move_cost","inventory_stacks","inventory_terms","inventory_budget_mib","economy_budget_mib","construction_limit","actor_limit","body_limit","corpse_loot_range","order_queue_capacity","order_queue_budget_mib","detour_near_metres","detour_max_metres"});
+    keys(l,1,{"players","spawns","appearances","tick_hz","max_entities","max_components","max_archetypes","route_count","flow_budget_mib","terrain_budget_mib","identity_budget_mib","fog_budget_mib","workers","job_grain","job_min_items","job_min_cost","estimated_move_cost","inventory_stacks","inventory_terms","inventory_instances","inventory_budget_mib","economy_budget_mib","construction_limit","actor_limit","body_limit","corpse_loot_range","order_queue_capacity","order_queue_budget_mib","detour_near_metres","detour_max_metres"});
 #define I(member,key,lo,hi) c.member=integer(l,1,key,lo,hi)
 #define B(member,key,lo,hi) c.member=size_t(integer(l,1,key,lo,hi))*mib
     c.step_ns=1000000000ULL/integer(l,1,"tick_hz",15,240);
@@ -72,6 +72,7 @@ int parse(lua_State *l){
     c.actors.detour_near_metres=real(l,1,"detour_near_metres",.1f,16);
     c.actors.detour_max_metres=real(l,1,"detour_max_metres",c.actors.detour_near_metres,16);
     I(inventory.max_stacks,"inventory_stacks",1,INT_MAX);I(inventory.max_recipe_terms,"inventory_terms",1,INT_MAX);
+    if(present(l,1,"inventory_instances"))I(inventory.max_instances,"inventory_instances",0,c.world.ecs.max_entities);
     B(inventory.max_bytes,"inventory_budget_mib",1,256);B(economy_bytes,"economy_budget_mib",1,256);
     I(construction_limit,"construction_limit",0,4096);I(pending_orders,"order_queue_capacity",1,128);B(order_bytes,"order_queue_budget_mib",1,256);
 #undef I

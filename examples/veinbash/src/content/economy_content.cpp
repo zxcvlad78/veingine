@@ -362,7 +362,7 @@ bool quantity_list(const Content &c, const EconomyQuantityDef *source, uint32_t 
     if(count&&(!source||!out||!store))return false;
     for (uint32_t i = 0; i < count; ++i) {
         uint32_t res;
-        if (!content_find_resource(c, source[i].resource, &res) || !source[i].quantity ||
+        if (!content_find_resource(c, source[i].resource, &res) ||prefab_instance_item(*c.resources[res])|| !source[i].quantity ||
             (i&&out[i-1].resource>=res) || source[i].quantity > UINT64_MAX - units)
             return false;
         units += source[i].quantity;
@@ -447,7 +447,7 @@ const char *resolve(EconomyDefinitions &out, const EconomyContent &d, const Cont
                 }
                 if(s.initial){
                     uint32_t initial{};
-                    if(!content_find_resource(c,s.initial,&initial))return "unknown initial equipment";
+                    if(!content_find_resource(c,s.initial,&initial)||prefab_instance_item(*c.resources[initial]))return "unknown or instance-only initial equipment";
                     bool permitted=false;
                     for(uint32_t k=0;k<s.item_count;++k)permitted|=items[k]==initial;
                     if(!permitted)return "incompatible initial equipment";
@@ -476,7 +476,7 @@ const char *resolve(EconomyDefinitions &out, const EconomyContent &d, const Cont
     for (uint32_t i = 0; i < d.deposit_count; ++i) {
         const auto &dep = d.deposits[i];
         uint32_t res, tool;
-        if (!content_find_resource(c, dep.resource, &res) || !tool_index(d, c, dep.required_tool, &tool))
+        if (!content_find_resource(c, dep.resource, &res) ||prefab_instance_item(*c.resources[res])|| !tool_index(d, c, dep.required_tool, &tool))
             return "unknown deposit resource or required tool";
         if (!point_clear(c, dep.x, dep.z))
             return "deposit outside traversable terrain";
@@ -494,7 +494,7 @@ const char *resolve(EconomyDefinitions &out, const EconomyContent &d, const Cont
         const auto &o=c.objects[i];
         if(!o.resource)continue;
         uint32_t res{},tool{};
-        if(!content_find_resource(c,o.resource,&res)||!tool_index(d,c,o.required_tool,&tool))
+        if(!content_find_resource(c,o.resource,&res)||prefab_instance_item(*c.resources[res])||!tool_index(d,c,o.required_tool,&tool))
             return "unknown map object resource or required tool";
         if(!o.quantity||!o.work_ns||!isfinite(o.interact_range)||o.interact_range<=0||
            !isfinite(o.x)||!isfinite(o.z))

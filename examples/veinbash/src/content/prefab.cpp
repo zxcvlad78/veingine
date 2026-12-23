@@ -16,6 +16,7 @@ bool attack_valid(const void *p){const auto &v=value<Attack>(p);return v.damage>
 bool appearance_valid(const void *p){const auto &v=value<Appearance>(p);return lua_read::key_valid(v.race,strlen(v.race))&&v.scale_min>0&&v.scale_min<=v.scale_max;}
 bool footprint_valid(const void *p){const auto &v=value<Footprint>(p);return v.width>0&&v.depth>0&&v.foundation_max_height_delta>=0;}
 bool item_mass_valid(const void *p){return value<ItemMass>(p).unit_mass>0;}
+bool durability_valid(const void *p){const auto &v=value<Durability>(p);return v.maximum&&v.current<=v.maximum;}
 bool capacity_validate(const void *p){return inventory_capacity_valid(value<InventoryCapacity>(p));}
 bool access_validate(const void *p){return interaction_access_valid(value<InteractionAccess>(p));}
 #define FIELD(T,F,K) {#F,#F,PropertyType::K,offsetof(T,F),0}
@@ -29,6 +30,7 @@ const Property attack_fields[]{FIELD(Attack,damage,f32),FIELD(Attack,reach,f32),
 const Property appearance_fields[]{TEXT(Appearance,race),FIELD(Appearance,scale_min,f32),FIELD(Appearance,scale_max,f32)};
 const Property footprint_fields[]{FIELD(Footprint,width,f32),FIELD(Footprint,depth,f32),FIELD(Footprint,foundation_max_height_delta,f32)};
 const Property mass_fields[]{FIELD(ItemMass,unit_mass,f32)};
+const Property durability_fields[]{FIELD(Durability,current,u32),FIELD(Durability,maximum,u32)};
 const Property inventory_capacity_fields[]{FIELD(InventoryCapacity,units,u64),FIELD(InventoryCapacity,mass_kg,f64)};
 const Property interaction_access_fields[]{FIELD(InteractionAccess,offset_x,f32),FIELD(InteractionAccess,offset_z,f32),FIELD(InteractionAccess,range,f32)};
 #undef FIELD
@@ -46,10 +48,12 @@ const schema::Schema attack_schema=describe<Attack>("attack",attack_fields,attac
 const schema::Schema appearance_schema=describe<Appearance>("appearance",appearance_fields,appearance_valid);
 const schema::Schema footprint_schema=describe<Footprint>("footprint",footprint_fields,footprint_valid);
 const schema::Schema item_mass_schema=describe<ItemMass>("item_mass",mass_fields,item_mass_valid);
+const schema::Schema instance_item_schema{"instance_item","instance_item",nullptr,nullptr,{0,1,ecs::ECS_ARCHETYPE},0,false};
+const schema::Schema durability_schema=describe<Durability>("durability",durability_fields,durability_valid);
 const schema::Schema inventory_capacity_schema=describe<InventoryCapacity>("inventory_capacity",inventory_capacity_fields,capacity_validate);
 const schema::Schema interaction_access_schema=describe<InteractionAccess>("interaction_access",interaction_access_fields,access_validate);
 const schema::Schema *const *prefab_schemas(uint32_t *count){
-    static const schema::Schema *const list[]{&identity_schema,&mesh_schema,&health_schema,&motion_schema,&vision_schema,&attack_schema,&appearance_schema,&footprint_schema,&item_mass_schema,&inventory_capacity_schema,&interaction_access_schema};
+    static const schema::Schema *const list[]{&identity_schema,&mesh_schema,&health_schema,&motion_schema,&vision_schema,&attack_schema,&appearance_schema,&footprint_schema,&item_mass_schema,&instance_item_schema,&durability_schema,&inventory_capacity_schema,&interaction_access_schema};
     if(count)*count=uint32_t(sizeof(list)/sizeof(*list));
     return list;
 }

@@ -56,7 +56,7 @@ Logistics *logistics_create(World *w, Actors *actors, const EconomyDefinitions *
     l->actors = actors;
     l->defs = d;
     l->deposits = reinterpret_cast<ecs::EcsEntity *>(l + 1);
-    l->stock = inventory_create(w->ecs,w->content,cfg,w->owner,w->inventory_capacity);
+    l->stock = inventory_create(w->ecs,w->content,cfg,w->owner,w->inventory_capacity,w);
     if (!l->stock ||
         ecs::ecs_register(w->ecs, {sizeof(uint32_t), alignof(uint32_t), ecs::ECS_SPARSE},
                           &l->deposit_index) != ecs::ECS_OK ||

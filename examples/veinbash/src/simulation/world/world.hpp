@@ -26,6 +26,7 @@ struct World {
     ecs::EcsComponent player{}, owner{}, prefab{}, appearance{}, construction_state{}, movement{};
     ecs::EcsComponent health{}, motion{}, vision{}, attack{}, footprint{},inventory_capacity{},interaction_access{};
     ecs::EcsComponent map_object{}, occupancy{},corpse{};
+    ecs::EcsComponent item_mass{UINT32_MAX},instance_item{UINT32_MAX},durability{UINT32_MAX};
     ecs::EcsEntity *map_objects{}; // derived authored index to actual ECS entity
     ecsdb::Database *prefab_database{};
     ecsdb::Draft *prefab_draft{};

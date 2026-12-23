@@ -27,6 +27,7 @@ struct InventoryConfig {
     uint32_t max_stacks, max_recipe_terms;
     size_t max_bytes;
     uint32_t max_equipment_slots{}; // zero derives a shared pool bound from max_stacks
+    uint32_t max_instances{}; // actual unique item ECS entities; zero disables instance acquisition
 };
 struct InventoryTotals {
     uint64_t units;
@@ -38,7 +39,7 @@ struct InventoryTotals {
 struct InventoryStats {
     uint32_t used_stacks, max_stacks;
     size_t allocated_bytes; // requested shared pool/scratch, ECS tracked separately
-    uint32_t used_equipment{},max_equipment{};
+    uint32_t used_equipment{},max_equipment{},used_instances{},max_instances{};
 };
 enum InventoryStatus {
     INVENTORY_OK,
@@ -63,7 +64,7 @@ enum InventoryStatus {
 // register the same native payload. Existing authored capacity is validated,
 // never copied into a second stock state. Legacy/native attachment may supply
 // the component if missing; detach only removes capacity it created.
-InventoryLedger *inventory_create(ecs::EcsWorld *,const Content *,InventoryConfig,ecs::EcsComponent owner=UINT32_MAX,ecs::EcsComponent capacity=UINT32_MAX);
+InventoryLedger *inventory_create(ecs::EcsWorld *,const Content *,InventoryConfig,ecs::EcsComponent owner=UINT32_MAX,ecs::EcsComponent capacity=UINT32_MAX,World *authority=nullptr);
 void inventory_destroy(InventoryLedger *);
 InventoryStatus inventory_attach(InventoryLedger *, ecs::EcsEntity container, ecs::EcsEntity owner,
                                  InventoryCapacity,const InventoryEquipmentSlot *slots=nullptr,uint32_t slot_count=0);
@@ -75,6 +76,17 @@ InventoryStatus inventory_seed(InventoryLedger *, ecs::EcsEntity owner, ecs::Ecs
 // stock quantities and occupied reservations. Never grants items after seal.
 InventoryStatus inventory_seed_slots(InventoryLedger *,ecs::EcsEntity owner,ecs::EcsEntity actor);
 void inventory_finish_bootstrap(InventoryLedger *);
+// Exact identity is the actual ECS item handle. Location is a native ECS
+// payload; container list is just its derived dense traversal index.
+struct ItemInstanceView {ecs::EcsEntity entity,container;uint32_t resource,slot;uint32_t durability,maximum;};
+InventoryStatus inventory_seed_instance(InventoryLedger *,ecs::EcsEntity owner,ecs::EcsEntity container,uint32_t resource,ecs::EcsEntity *out);
+InventoryStatus inventory_transfer_instance(InventoryLedger *,ecs::EcsEntity owner,ecs::EcsEntity item,ecs::EcsEntity destination);
+InventoryStatus inventory_equip_instance(InventoryLedger *,ecs::EcsEntity owner,ecs::EcsEntity item,uint32_t slot);
+InventoryStatus inventory_damage_instance(InventoryLedger *,ecs::EcsEntity owner,ecs::EcsEntity item,uint32_t wear);
+bool inventory_instance_view(const InventoryLedger *,ecs::EcsEntity item,ItemInstanceView *);
+bool inventory_read_instances(const InventoryLedger *,ecs::EcsEntity owner,ecs::EcsEntity container,ItemInstanceView *,uint32_t capacity,uint32_t *count);
+InventoryStatus inventory_loot_instance(InventoryLedger *,const World &,ecs::EcsEntity looter,ecs::EcsEntity item,ecs::EcsEntity recipient);
+
 InventoryStatus inventory_equip_slot(InventoryLedger *,ecs::EcsEntity owner,ecs::EcsEntity actor,
                                     uint32_t slot,uint32_t resource);
 InventoryStatus inventory_unequip_slot(InventoryLedger *,ecs::EcsEntity owner,ecs::EcsEntity actor,uint32_t slot);

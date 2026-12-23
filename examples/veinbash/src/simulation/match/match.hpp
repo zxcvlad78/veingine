@@ -69,7 +69,7 @@ bool match_order_can_issue(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity ac
 // and catalog fields are never serialized; portable immediate schemas are a
 // separate future adapter, like the existing portable actor order.
 enum ImmediateKind : uint8_t { IMMEDIATE_RECIPE,IMMEDIATE_RECRUIT,IMMEDIATE_CANCEL_RECRUIT,IMMEDIATE_EQUIP_SLOT,
-    IMMEDIATE_UNEQUIP_SLOT,IMMEDIATE_DISPOSE_CORPSE,IMMEDIATE_RETRY_LOGISTICS,IMMEDIATE_FOUND,IMMEDIATE_PLACE_SITE,IMMEDIATE_LOOT_CORPSE };
+    IMMEDIATE_UNEQUIP_SLOT,IMMEDIATE_DISPOSE_CORPSE,IMMEDIATE_RETRY_LOGISTICS,IMMEDIATE_FOUND,IMMEDIATE_PLACE_SITE,IMMEDIATE_LOOT_CORPSE,IMMEDIATE_LOOT_INSTANCE };
 struct ImmediateCommand {ecs::EcsEntity subject{},storage{};uint32_t choice{},slot{};float x{},z{};uint64_t quantity{};};
 struct ImmediateResult {bool accepted{};uint32_t native_status{UINT32_MAX};ecs::EcsEntity created{};bool wrote_created{};};
 const char *immediate_key(ImmediateKind);
@@ -83,6 +83,7 @@ RecruitmentStatus match_recruitment_start(MatchRuntime *,ecs::EcsEntity owner,ec
 RecruitmentStatus match_recruitment_cancel(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity building);
 InventoryStatus match_equip_slot(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity storage,uint32_t slot,uint32_t resource);
 InventoryStatus match_unequip_slot(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity actor,uint32_t slot);
+InventoryStatus match_loot_item_instance(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity item);
 InventoryStatus match_loot_corpse(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity corpse,
                                   ResourceAmount,uint32_t source_slot=UINT32_MAX);
 InventoryStatus match_dispose_empty_corpse(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity body);

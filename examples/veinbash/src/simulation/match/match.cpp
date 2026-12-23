@@ -294,6 +294,13 @@ ImmediateResult execute_loot(MatchRuntime &m,ecs::EcsEntity owner,const Immediat
     if(!loot_access(m,owner,c.subject,c.storage))return {false,INVENTORY_INVALID,{}};
     return result(inventory_loot_corpse(logistics_inventory(m.logistics),m.world,owner,c.storage,c.subject,{c.choice,c.quantity},c.slot),INVENTORY_OK);
 }
+ImmediateResult execute_loot_instance(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){
+    if(!owned_live_mover(m,owner,c.subject))return {false,INVENTORY_OWNER,{}};
+    auto *stock=logistics_inventory(m.logistics);ItemInstanceView view{};
+    if(!inventory_instance_view(stock,c.storage,&view))return {false,INVENTORY_STALE,{}};
+    if(!loot_access(m,owner,c.subject,view.container))return {false,INVENTORY_INVALID,{}};
+    return result(inventory_loot_instance(stock,m.world,owner,c.storage,c.subject),INVENTORY_OK);
+}
 ImmediateResult execute_dispose(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){
     const auto body=c.subject;
     if(world_owner(m.world,body)!=owner)return {false,INVENTORY_OWNER,{}};
@@ -332,9 +339,10 @@ constexpr ImmediateHandler immediates[]{
     {IMMEDIATE_RETRY_LOGISTICS,"match.retry_logistics",LOGISTICS_OWNER,execute_retry},
     {IMMEDIATE_FOUND,"match.place_headquarters",PLACEMENT_INVALID,execute_found},
     {IMMEDIATE_PLACE_SITE,"match.place_site",CONSTRUCTION_INVALID,execute_place},
-    {IMMEDIATE_LOOT_CORPSE,"match.loot_corpse",INVENTORY_OWNER,execute_loot}};
+    {IMMEDIATE_LOOT_CORPSE,"match.loot_corpse",INVENTORY_OWNER,execute_loot},
+    {IMMEDIATE_LOOT_INSTANCE,"match.loot_item_instance",INVENTORY_OWNER,execute_loot_instance}};
 constexpr bool immediate_handlers_valid(){
-    if(sizeof(immediates)/sizeof(*immediates)!=IMMEDIATE_LOOT_CORPSE+1)return false;
+    if(sizeof(immediates)/sizeof(*immediates)!=IMMEDIATE_LOOT_INSTANCE+1)return false;
     for(uint32_t i=0;i<sizeof(immediates)/sizeof(*immediates);++i){const auto &h=immediates[i];if(h.kind!=ImmediateKind(i)||!h.key||!*h.key||!h.execute)return false;
         for(uint32_t j=0;j<i;++j){const char *a=h.key,*b=immediates[j].key;while(*a&&*a==*b){++a;++b;}if(*a==*b)return false;}}
     return true;
@@ -358,6 +366,9 @@ RecruitmentStatus match_recruitment_start(MatchRuntime *m,ecs::EcsEntity owner,e
 RecruitmentStatus match_recruitment_cancel(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity building){return RecruitmentStatus(match_execute_immediate(m,owner,IMMEDIATE_CANCEL_RECRUIT,{building}).native_status);}
 InventoryStatus match_equip_slot(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity storage,uint32_t slot,uint32_t resource){return InventoryStatus(match_execute_immediate(m,owner,IMMEDIATE_EQUIP_SLOT,{actor,storage,resource,slot}).native_status);}
 InventoryStatus match_unequip_slot(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,uint32_t slot){return InventoryStatus(match_execute_immediate(m,owner,IMMEDIATE_UNEQUIP_SLOT,{actor,{},0,slot}).native_status);}
+InventoryStatus match_loot_item_instance(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity item){
+    return InventoryStatus(match_execute_immediate(m,owner,IMMEDIATE_LOOT_INSTANCE,{actor,item}).native_status);
+}
 InventoryStatus match_loot_corpse(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity body,ResourceAmount amount,uint32_t source_slot){
     return InventoryStatus(match_execute_immediate(m,owner,IMMEDIATE_LOOT_CORPSE,{actor,body,amount.resource,source_slot,0,0,amount.quantity}).native_status);
 }

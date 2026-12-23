@@ -1,6 +1,7 @@
 #include "content/content.hpp"
 #include "simulation/economy/inventory.hpp"
 #include "simulation/world/world.hpp"
+#include "simulation/world/world_identity.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/world.hpp"
 #include <stdio.h>
@@ -320,6 +321,68 @@ void ownership_capture(){
           inventory_transfer(l,next,captured,destination,{0,2})==INVENTORY_OK&&qty(l,captured,0)==1&&qty(l,destination,0)==2&&inventory_integrity(l),"shared ownership changes instantly invalidate old inventory authority");
     inventory_destroy(l);ecs::ecs_destroy(w);
 }
+void unique_items(){
+    constexpr char source[]=R"LUA(return {version=3,prefabs={
+      {id='ore',components={item_mass={unit_mass=1}}},
+      {id='relic',components={item_mass={unit_mass=2},instance_item={},durability={current=100,maximum=100}}},
+      {id='worker',components={motion={speed=1,radius=.2},inventory_capacity={units=5,mass_kg=10}}},
+      {id='hall',components={footprint={width=1,depth=1}}}},
+      map={columns=4,rows=4,cell_size=2,costs={1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},starts={{id='a',building='hall',x=-3,z=-3}}}})LUA";
+    Content c{};char error[128]{};check(content_load(&c,source,sizeof(source)-1,{64,65536,1<<20,65536,100000},error,sizeof(error)),error);
+    World w{};check(world_create(&w,&c,{{32,48,48},1<<20,1<<20}),"actual instance world");
+    InventoryConfig cfg{16,8,budget};cfg.max_instances=2;
+    auto *l=inventory_create(w.ecs,&c,cfg,w.owner,w.inventory_capacity,&w);check(l,"same native instance ledger");
+    const auto owner=spawn(w.ecs),foreign=spawn(w.ecs),src=spawn(w.ecs),dst=spawn(w.ecs),other=spawn(w.ecs);
+    uint32_t ore{},relic{};check(content_find_resource(c,"ore",&ore)&&content_find_resource(c,"relic",&relic),"actual resource keys");
+    const InventoryEquipmentSlot slots[]{{"left",&relic,1},{"right",&relic,1}};
+    check(inventory_attach(l,src,owner,{5,10},slots,2)==INVENTORY_OK&&inventory_attach(l,dst,owner,{2,4},slots,2)==INVENTORY_OK&&
+          inventory_attach(l,other,foreign,{5,10},slots,2)==INVENTORY_OK&&inventory_seed(l,owner,src,{ore,2})==INVENTORY_OK,
+          "mixed real inventory and arbitrary slots");
+    ecs::EcsEntity a{},b{},blocked{};
+    check(inventory_seed(l,owner,src,{relic,1})==INVENTORY_INVALID&&
+          inventory_seed_instance(l,owner,src,relic,&a)==INVENTORY_OK&&inventory_seed_instance(l,owner,src,relic,&b)==INVENTORY_OK&&a!=b&&
+          inventory_seed_instance(l,owner,src,relic,&blocked)==INVENTORY_LIMIT&&!blocked.generation,
+          "unique identity not represented as a stack and explicit instance budget");
+    check(world_prefab(w,a)==c.resources[relic]&&world_prefab(w,b)==c.resources[relic]&&
+          world_identity(w,a)&&world_identity(w,b)&&world_identity(w,a)!=world_identity(w,b)&&world_resolve_identity(w,world_identity(w,a))==a&&
+          inventory_damage_instance(l,owner,a,40)==INVENTORY_OK&&inventory_damage_instance(l,owner,b,10)==INVENTORY_OK,
+          "actual native durability per item");
+    InventoryTotals totals{};ResourceAmount rows[2]{};ItemInstanceView items[2]{};uint32_t count{};
+    check(inventory_read_stacks(l,owner,src,rows,2,&totals)&&totals.units==4&&totals.mass_kg==6&&totals.stacks==2&&
+          rows[0].resource==ore&&rows[0].quantity==2&&rows[1].resource==relic&&rows[1].quantity==2&&
+          inventory_read_instances(l,owner,src,items,2,&count)&&count==2&&items[0].entity==a&&items[0].durability==60&&items[1].entity==b&&items[1].durability==90,
+          "derived aggregate rows and exact unique identities coexist");
+    const uint64_t stable_b=world_identity(w,b);
+    inventory_finish_bootstrap(l);
+    check(inventory_equip_instance(l,owner,a,0)==INVENTORY_OK&&inventory_equip_instance(l,owner,b,1)==INVENTORY_OK&&
+          inventory_transfer_instance(l,owner,a,dst)==INVENTORY_TOOL&&inventory_transfer(l,owner,src,dst,{relic,1})==INVENTORY_INVALID&&
+          inventory_transfer_instance(l,foreign,a,other)==INVENTORY_OWNER&&
+          inventory_damage_instance(l,owner,a,60)==INVENTORY_OK&&inventory_has_equipped(l,src,relic),
+          "same prefab distinct slots and broken item cannot duplicate or move reserved identity");
+    check(inventory_unequip_slot(l,owner,src,1)==INVENTORY_OK&&
+          !inventory_has_equipped(l,src,relic)&&inventory_transfer_instance(l,owner,b,dst)==INVENTORY_OK&&
+          inventory_equip_instance(l,owner,b,0)==INVENTORY_OK&&inventory_has_equipped(l,dst,relic),
+          "actual healthy instance moved and equipped; only broken old instance remains");
+    ItemInstanceView state{};
+    check(inventory_instance_view(l,b,&state)&&state.container==dst&&state.slot==0&&state.durability==90&&
+          inventory_unequip_slot(l,owner,src,0)==INVENTORY_OK&&inventory_transfer_instance(l,owner,a,dst)==INVENTORY_OK&&
+          inventory_totals(l,dst,&totals)&&totals.units==2&&totals.mass_kg==4&&
+          inventory_transfer(l,owner,src,dst,{ore,1})==INVENTORY_CAPACITY&&inventory_instance_view(l,a,&state)&&
+          state.container==dst&&state.durability==0&&inventory_integrity(l),
+          "mixed capacity includes actual unique mass and keeps both item identities unchanged");
+    check(inventory_detach(l,dst,owner)==INVENTORY_NOT_EMPTY,"cannot remove container with unique entities");
+    const Corpse dead{1,false};const Motion mover{1,.2f};
+    check(ecs::ecs_add(w.ecs,dst,w.corpse,&dead)==ecs::ECS_OK&&ecs::ecs_add(w.ecs,other,w.motion,&mover)==ecs::ECS_OK&&
+          inventory_loot_instance(l,w,foreign,b,other)==INVENTORY_OK&&inventory_instance_view(l,b,&state)&&
+          state.container==other&&state.slot==UINT32_MAX&&state.durability==90&&world_identity(w,b)==stable_b&&world_resolve_identity(w,stable_b)==b&&
+          inventory_instance_view(l,a,&state)&&state.container==dst&&state.durability==0&&inventory_integrity(l),
+          "actual corpse slot transfers exact healthy item cross-owner without changing durability or re-equipping");
+    check(inventory_transfer_instance(l,owner,b,src)==INVENTORY_OWNER&&
+          inventory_equip_instance(l,foreign,b,1)==INVENTORY_OK&&inventory_has_equipped(l,other,relic),
+          "ownership derived from recipient container and no prior-owner authority");
+
+    inventory_destroy(l);world_destroy(&w);content_destroy(&c);
+}
 } // namespace
 int main() {
     auto c = content();
@@ -331,6 +394,7 @@ int main() {
     ownership_capture();
     native_capacity();
     arbitrary_equipment();
+    unique_items();
     economy();
     bounded();
     exact_room();

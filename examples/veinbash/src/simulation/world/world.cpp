@@ -107,7 +107,11 @@ bool register_prefab_payloads(World &w,uint32_t limit){
         add(&attack_schema,&w.attack)&&add(&footprint_schema,&w.footprint)&&
         add(&inventory_capacity_schema,&w.inventory_capacity)&&add(&interaction_access_schema,&w.interaction_access);
     for(uint32_t i=0;ok&&i<w.content->prefab_count;++i){const auto &p=w.content->prefabs[i];
-        for(uint32_t j=0;ok&&j<p.component_count;++j)ok=add(p.components[j].schema);
+        for(uint32_t j=0;ok&&j<p.component_count;++j){
+            const auto *schema=p.components[j].schema;
+            auto *id=schema==&item_mass_schema?&w.item_mass:schema==&instance_item_schema?&w.instance_item:schema==&durability_schema?&w.durability:nullptr;
+            ok=add(schema,id);
+        }
     }
     if(ok)w.prefab_database=ecsdb::database_create(w.ecs,bindings,count,bytes);
     free(bindings);
