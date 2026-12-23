@@ -118,9 +118,15 @@ for gz=-24,36,grass_step do for gx=-52,48,grass_step do
  if visible and bank_clear(x,z,.55) and path_clear(x,z,-.05) and random()<.68 and
     not (math.abs(x+23)<3.8 and math.abs(z-8)<3.8) and
     not (math.abs(x-23)<3.8 and math.abs(z+8)<3.8) then
-  object("models/forest_grass.mesh",x,z,.65+random()*.65,(random()*2-1)*math.pi,0)
+  object("models/forest_grass_dense.mesh",x,z,.65+random()*.65,(random()*2-1)*math.pi,0)
  end
 end end
+-- Major rock formations: visually chunky terrain landmarks. Full conservative
+-- footprint is authored from native bounds (diameter 3.866 m), not passable art.
+object("models/rock_ridge.mesh",-38,-5,1.05,.20,4.10)
+object("models/rock_ridge.mesh",-42,24,1.15,-.65,4.50)
+object("models/rock_ridge.mesh",16,18,.90,1.15,3.55)
+object("models/rock_ridge.mesh",37,-20,1.05,.65,4.10)
 -- Authored world elevations in metres at shared vertices. Broad ridges and
 -- basins; smooth transition around settlement platforms. No renderer-only hills.
 local hills={

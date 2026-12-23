@@ -26,14 +26,14 @@ client_config{
   actors={{key="roadwarden",tile=29},{key="salvager",tile=30}},
   buildings={{key="hearth",tile=28},{key="sawmill",tile=32},{key="smelter",tile=33}}
  },
- camera_height=30,camera_pitch=1.04,camera_fov=.82,min_height=12,max_height=70,
- camera_speed=17,zoom_step=.15,drag_threshold=7,pick_radius=13,
- window_width=1280,window_height=800,hud_height=208,map_side=168,header_height=46,
+ camera_height=25,camera_pitch=1.04,camera_fov=.82,min_height=12,max_height=70,
+ camera_speed=17,zoom_step=.15,edge_pan_pixels=10,order_marker_seconds=1.4,group_double_click_ms=300,group_input={"1","2","3","4","5","6","7","8","9","0"},drag_threshold=7,pick_radius=13,
+ window_width=1280,window_height=800,hud_height=208,map_side=180,header_height=46,
  -- Simulation ticks and maximum render FPS are independent.
  tick_hz=60,frame_hz=60,background_frame_hz=20,max_catchup=4,route_count=8,flow_budget_mib=16,terrain_budget_mib=16,fog_budget_mib=8,fog_memory_darkness=.64,
  inventory_stacks=512,inventory_terms=32,inventory_budget_mib=8,economy_budget_mib=4,construction_limit=64,actor_limit=128,
  shadow_resolution=2048,shadow_extent=96,shadow_depth=180,shadow_bias=.00065,shadow_pcf=1,terrain_texture_cells=2,
- exposure=.90,sun_intensity=2.7,ao_radius=1.1,ao_strength=.72,ao_bias=.035,ao_samples=12,
+ exposure=.90,sun_intensity=2.3,ao_radius=1.1,ao_strength=.72,ao_bias=.035,ao_samples=12,
  sun_rotation={-.4,.3,.12,.85},sky={.14,.20,.27},bounce={.075,.055,.034},rim={.32,.42,.55},fog={.10,.125,.15},
  rim_strength=.04,rim_power=4,fog_density=.0045,fog_falloff=.065,fog_base=0,
  workers=2,job_grain=256,job_min_items=1024,job_min_cost=65536,estimated_move_cost=64,

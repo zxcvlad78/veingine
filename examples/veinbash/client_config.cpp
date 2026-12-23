@@ -176,7 +176,16 @@ int parse(lua_State *l) {
         lua_rawgeti(l,-1,i+1);string_at(l,-1,c.production_input[i],sizeof(c.production_input[i]));lua_pop(l,1);
     }
     lua_pop(l,1);
+    c.group_count=array(l,1,"group_input",max_control_groups);
+    require(l,c.group_count>0,"control groups required");
+    for(uint32_t i=0;i<c.group_count;++i){
+        lua_rawgeti(l,-1,int(i+1));string_at(l,-1,c.group_input[i],sizeof(c.group_input[i]));lua_pop(l,1);
+        for(uint32_t j=0;j<i;++j)require(l,strcmp(c.group_input[i],c.group_input[j])!=0,"duplicate control group");
+    }
+    lua_pop(l,1);
 #define N(k, lo, hi) c.k = number(l, 1, #k, lo, hi)
+    N(edge_pan_pixels,0,64);
+    N(order_marker_seconds,.1f,10);
     N(camera_pitch, .45f, 1.5f);
     N(camera_fov, .35f, 1.5f);
     N(min_height, 1, 100);
@@ -194,6 +203,7 @@ int parse(lua_State *l) {
     N(rim_strength,0,1); N(rim_power,1,16); N(fog_density,0,1); N(fog_falloff,0,1); N(fog_base,-1000,1000);
 #undef N
 #define I(k, lo, hi) c.k = integer(l, 1, #k, lo, hi)
+    I(group_double_click_ms,100,1000);
     I(window_width, 960, 3840);
     I(window_height, 640, 2160);
     I(hud_height, 120, 240);

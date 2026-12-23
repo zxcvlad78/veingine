@@ -16,7 +16,16 @@ struct RouteSlot {
     uint32_t goal, generation;
     float radius;
     uint64_t revision;
-    bool active, valid, replanned;
+    bool active, valid, replanned, tree;
+};
+struct FormationMember {
+    ecs::EcsEntity entity;
+    uint64_t distance;
+    double lateral;
+};
+struct FormationCell {
+    uint32_t cell;
+    double forward,lateral;
 };
 struct Actors {
     World *world;
@@ -28,6 +37,9 @@ struct Actors {
     uint8_t *accepted;
     RouteSlot *routes;
     ecs::EcsEntity *spawned;
+    FormationMember *formation_members; // command-only reusable allocation
+    FormationCell *formation_cells;
+    uint32_t formation_capacity;
     uint32_t count;
     float max_radius, max_step;
     uint64_t last_map_revision;

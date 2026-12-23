@@ -5,7 +5,7 @@
 namespace veingine::examples::veinbash {
 namespace {
 constexpr unsigned cols=5,rows=(HUD_ACTION_COUNT+cols-1)/cols;
-constexpr float edge=12,gap=5;
+constexpr float edge=14,gap=5,roster_size=36,group_height=27;
 }
 HudLayout hud_layout(float w,float h,const ClientConfig &c){
     HudLayout l{};const float bottom=float(c.hud_height),y=h-bottom;
@@ -16,20 +16,34 @@ HudLayout hud_layout(float w,float h,const ClientConfig &c){
     const float inv=fminf(230,fmaxf(146,w*.17f));
     const float left=map_size+2*edge;
     l.map_frame={0,y,left,bottom};l.map={edge,y+(bottom-map_size)*.5f,map_size,map_size};
-    l.inventory_frame={w-inv,y,inv,bottom};
-    l.inventory={w-inv+edge,y+edge+22,inv-2*edge,bottom-2*edge-44};
-    l.commands_frame={w-inv-commands,y,commands,bottom};
+    l.inventory_frame={w-inv-commands,y,inv,bottom};
+    l.inventory={w-inv-commands+edge,y+edge+22,inv-2*edge,bottom-2*edge-44};
+    l.commands_frame={w-commands,y,commands,bottom};
     l.details_frame={left,y,w-left-inv-commands,bottom};
     const float portrait_size=fminf(bottom*.57f,l.details_frame.width*.28f);
     l.portrait={left+edge,y+edge,portrait_size,portrait_size};
     l.details={l.portrait.x+portrait_size+edge,y+edge,
                l.details_frame.x+l.details_frame.width-edge-(l.portrait.x+portrait_size+edge),bottom-2*edge-32};
     l.status={left+edge,h-edge-28,l.details_frame.width-2*edge,28};
+    l.roster={l.details.x,l.details.y+30,l.details.width,fmaxf(0,l.status.y-l.details.y-33)};
+    l.group_count=c.group_count<=max_control_groups?c.group_count:0;
+    const float gw=l.group_count?fminf(43,(w-2*edge)/l.group_count):0;
+    for(uint32_t i=0;i<l.group_count;++i)l.group_cells[i]={edge+i*gw,y-group_height,gw-gap,group_height};
     const float gx=l.commands_frame.x+edge,gy=y+edge+20;
     for(unsigned i=0;i<HUD_ACTION_COUNT;++i)l.command_cells[i]={gx+(i%cols)*(slot+gap),gy+(i/cols)*(slot+gap),slot,slot};
     return l;
 }
 bool hud_contains(ui::UiRect r,float x,float y){return x>=r.x&&y>=r.y&&x<r.x+r.width&&y<r.y+r.height;}
+uint32_t hud_roster_columns(const HudLayout &l){return uint32_t(fmaxf(0,floorf((l.roster.width+gap)/(roster_size+gap))));}
+uint32_t hud_roster_capacity(const HudLayout &l){return hud_roster_columns(l)*uint32_t(fmaxf(0,floorf((l.roster.height+gap)/(roster_size+gap))));}
+ui::UiRect hud_roster_cell(const HudLayout &l,uint32_t index){
+    const auto columns=hud_roster_columns(l);if(!columns||index>=hud_roster_capacity(l))return {};
+    return {l.roster.x+float(index%columns)*(roster_size+gap),l.roster.y+float(index/columns)*(roster_size+gap),roster_size,roster_size};
+}
+uint32_t hud_group_hit(const HudLayout &l,float x,float y){
+    for(uint32_t i=0;i<l.group_count;++i)if(hud_contains(l.group_cells[i],x,y))return i;
+    return UINT32_MAX;
+}
 HudAction hud_hit(const HudLayout &l,float x,float y){
     for(unsigned i=0;i<HUD_ACTION_COUNT;++i)if(hud_contains(l.command_cells[i],x,y))return HudAction(i);
     return HUD_ACTION_COUNT;
@@ -48,19 +62,20 @@ void hud_sprite(ui::UiContext *ctx,ui::UiTexture texture,const HudArt &a,uint32_
     if(texture&&tile<a.columns*a.rows&&target.width>0&&target.height>0)ui::ui_image(ctx,target,hud_tile_uv(a,tile),texture,tint);
 }
 void hud_frame(ui::UiContext *ctx,ui::UiTexture texture,const HudArt &art,ui::UiRect r){
-    if(r.width<=2*edge||r.height<=2*edge)return;
+    const float frame_edge=fminf(edge,fminf(r.width*.25f,r.height*.25f));
+    if(frame_edge<=0)return;
     const ui::UiColor white{1,1,1,1};
     hud_sprite(ctx,texture,art,art.frame[HUD_PANEL],r,white);
-    const float corner=2*edge,span=4*edge;
+    const float corner=2*frame_edge,span=4*frame_edge;
     for(float x=r.x+corner;x<r.x+r.width-corner;){
         const float n=fminf(span,r.x+r.width-corner-x);
-        hud_sprite(ctx,texture,art,art.frame[HUD_HRAIL],{x,r.y,n,edge},white);
-        hud_sprite(ctx,texture,art,art.frame[HUD_HRAIL],{x,r.y+r.height-edge,n,edge},white);x+=n;
+        hud_sprite(ctx,texture,art,art.frame[HUD_HRAIL],{x,r.y,n,frame_edge},white);
+        hud_sprite(ctx,texture,art,art.frame[HUD_HRAIL],{x,r.y+r.height-frame_edge,n,frame_edge},white);x+=n;
     }
     for(float y=r.y+corner;y<r.y+r.height-corner;){
         const float n=fminf(span,r.y+r.height-corner-y);
-        hud_sprite(ctx,texture,art,art.frame[HUD_VRAIL],{r.x,y,edge,n},white);
-        hud_sprite(ctx,texture,art,art.frame[HUD_VRAIL],{r.x+r.width-edge,y,edge,n},white);y+=n;
+        hud_sprite(ctx,texture,art,art.frame[HUD_VRAIL],{r.x,y,frame_edge,n},white);
+        hud_sprite(ctx,texture,art,art.frame[HUD_VRAIL],{r.x+r.width-frame_edge,y,frame_edge,n},white);y+=n;
     }
     hud_sprite(ctx,texture,art,art.frame[HUD_TL],{r.x,r.y,corner,corner},white);
     hud_sprite(ctx,texture,art,art.frame[HUD_TR],{r.x+r.width-corner,r.y,corner,corner},white);

@@ -113,7 +113,7 @@ void actors_destroy(Actors *a) {
     if (a->routes) for (uint32_t i = 0; i < a->config.max_routes; ++i) flow_destroy(a->routes[i].field);
     spatial::grid_destroy(a->grid);
     free(a->rows); free(a->old_positions); free(a->proposed); free(a->states); free(a->accepted);
-    free(a->routes); free(a->spawned); free(a);
+    free(a->routes); free(a->spawned); free(a->formation_members); free(a);
 }
 ActorRuntimeStats actors_stats(const Actors *a) { return a ? a->stats : ActorRuntimeStats{}; }
 ActorStatus actors_spawn(Actors *a, const ActorSpawn *spawns, uint32_t count, ecs::EcsEntity *out) {
@@ -148,8 +148,10 @@ ActorStatus actors_spawn(Actors *a, const ActorSpawn *spawns, uint32_t count, ec
         }
         transform.translation = {spawn.x, elevation, spawn.z};
         const Actor actor{spawn.definition, spawn.owner, w.content->actors[spawn.definition].hp};
+        const MoveOrder idle{};
         if (ecs::ecs_set(w.ecs, a->spawned[i], w.actor, &actor) != ecs::ECS_OK ||
-            ecs::ecs_set(w.ecs, a->spawned[i], w.scene.local, &transform) != ecs::ECS_OK) {
+            ecs::ecs_set(w.ecs, a->spawned[i], w.scene.local, &transform) != ecs::ECS_OK ||
+            ecs::ecs_set(w.ecs,a->spawned[i],w.movement,&idle)!=ecs::ECS_OK) {
             for (uint32_t j = 0; j < count; ++j) ecs::ecs_despawn(w.ecs, a->spawned[j]);
             return ACTORS_INVALID;
         }

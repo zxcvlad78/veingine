@@ -49,23 +49,30 @@ def shape(im, p, color, edge=(20,15,12,255), glint=None, seed=3):
     shadow=Image.new("L",(N,N));ImageDraw.Draw(shadow).polygon(points([(x+3,y+4) for x,y in p]),fill=185)
     blur=shadow.filter(ImageFilter.GaussianBlur(2*S))
     black=Image.new("RGBA",(N,N),(6,7,9,255));im.paste(black,(0,0),blur)
-    rgb=texture(color,seed,18,0,45)
+    rgb=texture(color,seed,28,2,70)
     im.paste(rgb,(0,0),mask)
     line(im,p+[p[0]],edge,2)
     if glint:
         line(im,p[:min(4,len(p))],glint,1.3)
 
 def brass(im, p, seed=11):
-    shape(im,p,(169,123,54),edge=(43,28,14),glint=(236,199,119),seed=seed)
+    relief(im,p,(191,142,58),seed,cut=3,strength=9,metallic=True)
 
 def steel(im,p,seed=12):
-    shape(im,p,(112,125,133),edge=(18,24,29),glint=(214,222,215),seed=seed)
+    relief(im,p,(148,164,168),seed,cut=3,strength=9,metallic=True)
 
 def wood(im,p,seed=13):
-    shape(im,p,(126,83,44),edge=(37,23,16),glint=(202,148,80),seed=seed)
+    relief(im,p,(155,98,50),seed,cut=2,strength=7)
+    # Grain flecks following the long axis of each wooden silhouette; clipped.
+    mask=Image.new('L',(N,N));ImageDraw.Draw(mask).polygon(points(p),fill=255)
+    a=np.asarray(im).copy();grain=noise(seed+10,9,13)+noise(seed+11,31,9)
+    rgb=a[:,:,:3].astype(np.float32)+grain[:,:,None]*np.asarray(mask,dtype=np.float32)[:,:,None]/255
+    a[:,:,:3]=np.clip(rgb,0,255).astype(np.uint8)
+    im.paste(Image.fromarray(a,'RGBA'))
 
 def gem(im,p,color,light,seed=30):
-    shape(im,p,color,edge=(15,22,22),glint=light,seed=seed)
+    relief(im,p,color,seed,cut=3,strength=8,metallic=True)
+    line(im,p[:min(3,len(p))],light,1.3)
 
 def rivet(im,x,y,r=3):
     ell(im,(x-r-1,y-r-1,x+r+1,y+r+1),(31,26,19))
@@ -95,63 +102,99 @@ def panel(seed=1):
         line(im,[(x,y),(x+r.randint(-9,9),y+r.randint(0,8))],(33,38,38),.65)
     return im
 
+def relief(im, outline, base, seed, cut=7, strength=12, metallic=False):
+    """Sculpt a bevel on a hand-authored polygon mask, light its height field.
+
+    This is offline painting, not a runtime shader. Broad uneven stone planes,
+    directional shadows and physically shaped edges read even in tiny HUD rails.
+    """
+    mask=Image.new('L',(N,N));ImageDraw.Draw(mask).polygon(points(outline),fill=255)
+    m=np.asarray(mask,dtype=np.float32)/255
+    bevel=np.asarray(mask.filter(ImageFilter.GaussianBlur(cut*S)),dtype=np.float32)/255
+    fine=noise(seed,14,1.8)+noise(seed+1,36,.55)
+    broad=noise(seed+2,5,1.2)
+    h=bevel*strength+fine+broad
+    gy,gx=np.gradient(h)
+    nx,ny,nz=-gx,-gy,np.ones_like(h)
+    norm=np.sqrt(nx*nx+ny*ny+nz*nz)
+    lambert=np.maximum(0,(nx*(-.59)+ny*(-.70)+nz*.40)/norm)
+    spec=np.maximum(0,(nx*(-.34)+ny*(-.44)+nz*.83)/norm)**(18 if metallic else 4)
+    n=noise(seed+3,7,30)+noise(seed+4,20,12)+noise(seed+5,45,6)
+    light=.42+lambert*1.14
+    rgb=np.array(base,dtype=np.float32)[None,None,:]*light[:,:,None]+n[:,:,None]
+    rgb+=spec[:,:,None]*(80 if metallic else 24)
+    # subtle oxidized mineral staining, concentrated in broad blotches
+    oxid=np.maximum(0,noise(seed+7,5,1)-.10)
+    rgb+=oxid[:,:,None]*np.array([22,10,-16],dtype=np.float32)
+    rgb=np.clip(rgb,0,255).astype(np.uint8)
+    shadow=Image.new('L',(N,N));ImageDraw.Draw(shadow).polygon(points([(x+2,y+5) for x,y in outline]),fill=240)
+    im.paste(Image.new('RGBA',(N,N),(10,12,12,255)),(0,0),shadow.filter(ImageFilter.GaussianBlur(2*S)))
+    im.paste(Image.fromarray(rgb,'RGB').convert('RGBA'),(0,0),mask)
+    # Old chipped material: the sharpest dark seam and a thin opposite bounce.
+    line(im,outline+[outline[0]],(31,32,31) if not metallic else (23,25,26),.8)
+
+
 def rail(horizontal=True):
-    # Design as a repeatable rail across a long edge: alternating architectural
-    # stone plates and physically layered inset brass strip along the middle.
-    im=texture((64,68,65),45,29,6,9)
-    for y, h, c in [(0,6,(31,35,34)),(6,5,(100,107,99)),(11,14,(72,77,73)),(25,4,(21,23,22)),(29,14,(91,65,35)),
-                   (43,2,(201,164,92)),(45,28,(103,78,43)),(73,5,(52,40,25)),(78,2,(177,135,69)),
-                   (80,15,(52,57,54)),(95,5,(24,27,24)),(100,20,(72,78,73)),(120,4,(113,119,108)),(124,4,(28,32,31))]:
-        # Preserve stone grain on the visible plates.
-        mask=Image.new("L",(N,N));ImageDraw.Draw(mask).rectangle(xy((0,y,128,y+h)),fill=255)
-        im.paste(texture(c,27+y,16,2,4),(0,0),mask)
-    for x in [0,64,127]:
-        line(im,[(x,0),(x,24)],(32,35,33),1.2)
-        line(im,[(x+1,3),(x+1,23)],(105,108,97),.9)
-        line(im,[(x-28,100),(x-28,126)],(28,32,31),1.2)
-    stone(im,33)
-    # ornamental pattern in brass: engraved chevrons and four small rivets.
-    for x in [16,48,80,112]:
-        p=[(x-10,52),(x,48),(x+10,52),(x,67)]
-        line(im,p+[(x-10,52)],(52,37,22),2)
-        line(im,[(x-8,53),(x,50),(x+8,53)],(166,126,60),1)
-        rivet(im,x,65,2.1)
+    im=texture((32,36,37),49,18,4,0)
+    # Three monumental uneven ashlar blocks per repeating span. Seams are real
+    # negative space; every block has broad convex relief rather than flat bands.
+    blocks=[([(-6,13),(2,5),(36,7),(43,17),(39,86),(33,99),(0,97),(-6,89)],(117,121,118)),
+            ([(42,14),(50,4),(83,7),(91,17),(88,89),(80,101),(45,97),(39,87)],(128,130,123)),
+            ([(91,14),(100,7),(128,4),(135,13),(135,91),(128,100),(95,97),(87,87)],(111,118,116))]
+    for i,(outline,color) in enumerate(blocks):relief(im,outline,color,190+i*17,cut=8,strength=22)
+    # Stone break-lines, selected chips kept broad enough to remain visible.
+    for p in [[(3,41),(14,46),(11,58),(22,67)],[(72,6),(66,23),(74,33),(67,49)],[(121,80),(109,71),(113,58)]]:
+        line(im,[(x,y+2) for x,y in p],(150,152,143),1.5)
+        line(im,p,(47,49,46),2)
+    # Forged structural band beneath the masonry, with real chamfered lugs.
+    relief(im,[(-4,94),(132,94),(132,127),(-4,127)],(67,74,76),232,cut=4,strength=9,metallic=True)
+    relief(im,[(-4,98),(132,98),(132,106),(-4,106)],(119,85,40),233,cut=2,strength=4,metallic=True)
+    for x in [20,64,108]:
+        relief(im,[(x-9,94),(x+9,94),(x+9,112),(x+5,118),(x-5,118),(x-9,112)],(108,114,106),248+x,cut=2,strength=8,metallic=True)
+        rivet(im,x,107,3.8)
+    # Distinct bottom shadow edge, body dominates this narrow rail.
+    line(im,[(0,124),(127,124)],(10,13,14),3)
     return im if horizontal else im.transpose(Image.Transpose.ROTATE_90)
 
+
 def corner():
-    im=texture((61,66,65),26,28,0,15)
-    stone(im,17)
-    # Corner plate, chamfer, engraved inner triple bands and hammered boss.
-    brass(im,[(8,118),(8,18),(18,8),(118,8),(118,27),(37,27),(27,37),(27,118)])
-    poly(im,[(31,117),(31,39),(40,31),(117,31),(117,39),(44,39),(39,44),(39,117)],(38,33,25),(13,15,15),1)
-    line(im,[(43,118),(43,46),(46,43),(118,43)],(167,123,55),2)
-    # Cast-L filigree: interlocking winding stems, not literal iconography.
-    line(im,[(14,89),(20,79),(19,64),(15,52),(16,28),(27,16),(52,15),(64,19),(79,20),(89,14)],(52,35,17),2.5)
-    line(im,[(15,88),(21,78),(20,63),(17,51),(18,28),(28,18),(51,17),(63,21),(78,22),(88,16)],(215,164,78),1)
-    for x,y in [(17,109),(109,17),(21,21)]:rivet(im,x,y,4.7)
-    # central onyx stud glints against the gold.
-    gem(im,[(11,22),(22,11),(33,22),(22,33)],(44,76,77),(139,177,157),seed=71)
-    poly(im,[(15,22),(22,15),(24,21),(22,29)],(126,161,146))
+    # Dark, heavy carved L-shaped buttress with iron armor. Corner interior
+    # is the same slate recess as the panel, so the mass reads as a frame.
+    im=panel(27)
+    relief(im,[(1,12),(15,2),(119,3),(126,13),(124,43),(112,51),(56,53),(51,57),(51,111),(43,124),(13,126),(3,115)],(125,130,127),91,cut=8,strength=22)
+    relief(im,[(8,17),(17,8),(112,12),(119,21),(116,37),(50,37),(39,49),(39,116),(13,118),(9,109)],(91,100,102),116,cut=5,strength=15,metallic=True)
+    # Massive cast iron gusset with pointed corners and hammered faceting.
+    relief(im,[(12,22),(22,12),(49,12),(61,22),(53,44),(44,53),(22,61),(12,49)],(66,72,77),123,cut=6,strength=18,metallic=True)
+    relief(im,[(17,31),(30,17),(45,18),(55,31),(45,45),(30,55),(17,44)],(147,114,58),130,cut=4,strength=13,metallic=True)
+    # Original heraldic split diamond in deeply recessed, enamel-like iron.
+    relief(im,[(24,32),(36,22),(48,32),(36,47)],(32,54,59),136,cut=3,strength=7,metallic=True)
+    line(im,[(28,32),(36,25),(44,32)],(118,178,180),2.2)
+    for x,y in [(20,79),(20,103),(79,20),(103,20)]:
+        relief(im,[(x-7,y-7),(x+7,y-7),(x+9,y),(x+7,y+7),(x-7,y+7),(x-9,y)],(79,83,82),144+x+y,cut=3,strength=10,metallic=True)
+        rivet(im,x,y,4.0)
+    line(im,[(76,7),(81,16),(91,11)],(49,52,48),2.2)
+    line(im,[(6,76),(15,83),(8,95)],(48,50,48),2.0)
     return im
 
 def slot(color=(26,36,39), seed=8):
-    im=texture((61,64,60),seed,22,6,12)
-    box(im,(2,2,125,125),None,(13,17,18),3)
-    box(im,(6,6,121,121),None,(110,86,46),3)
-    line(im,[(8,120),(8,8),(120,8)],(194,154,83),1.4)
-    line(im,[(8,120),(120,120),(120,8)],(44,33,24),2)
+    im=texture((33,37,38),seed,15,0,9)
+    relief(im,[(4,9),(10,4),(118,4),(124,10),(124,118),(118,124),(10,124),(4,118)],(108,105,95),seed+11,cut=4,strength=9,metallic=True)
+    relief(im,[(8,12),(12,8),(116,8),(120,12),(120,116),(116,120),(12,120),(8,116)],(133,95,46),seed+12,cut=3,strength=7,metallic=True)
     m=Image.new("L",(N,N));ImageDraw.Draw(m).rectangle(xy((12,12,115,115)),fill=255)
-    pic=texture(color,seed+20,21,0,18)
-    # Vignette, avoids overbright edge and lets subject read at 32px.
-    v=np.sqrt((X-.5)**2+(Y-.53)**2)
-    a=np.asarray(pic).copy();a[:,:,:3]=np.clip(a[:,:,:3]*(1-np.clip(v-.18,0,.7)[:,:,None]*.83),0,255).astype(np.uint8)
+    pic=texture(color,seed+20,30,0,27)
+    # Strong center-to-edge contrast reads like painted spell portraits, with
+    # brighter central ancient enamel rather than uniformly dim gray buttons.
+    v=np.sqrt((X-.46)**2+(Y-.42)**2)
+    a=np.asarray(pic).copy()
+    glow=np.maximum(0,1-v*2.7)
+    a[:,:,:3]=np.clip(a[:,:,:3]*(1-np.clip(v-.15,0,.7)[:,:,None]*1.18)+glow[:,:,None]*34,0,255).astype(np.uint8)
     im.paste(Image.fromarray(a),(0,0),m)
-    line(im,[(12,116),(116,116),(116,12)],(84,74,45),1.5)
+    line(im,[(12,116),(116,116),(116,12)],(151,115,59),1.6)
     line(im,[(12,116),(12,12),(116,12)],(8,12,14),2.2)
-    for x,y in [(6,6),(121,6),(6,121),(121,121)]:rivet(im,x,y,1.9)
+    for x,y in [(8,8),(119,8),(8,119),(119,119)]:rivet(im,x,y,2.1)
     return im
 
-def slash_arrow(im, x,y,direction='right', color=(174,138,68)):
+def slash_arrow(im, x,y,direction='right', color=(205,147,50)):
     p=[(22,52),(65,52),(65,31),(107,64),(65,98),(65,77),(22,77)]
     if direction=='left':p=[(128-a,b) for a,b in p]
     shape(im,p,color,glint=(240,212,137),seed=20)
@@ -275,18 +318,18 @@ def icon(i):
     if i==8:slash_arrow(im,64,64)
     elif i==9:
         brass(im,[(46,23),(82,23),(105,46),(105,82),(82,105),(46,105),(23,82),(23,46)])
-        shape(im,[(48,31),(80,31),(97,48),(97,80),(80,97),(48,97),(31,80),(31,48)],(140,55,42),glint=(229,136,97),seed=60)
+        shape(im,[(48,31),(80,31),(97,48),(97,80),(80,97),(48,97),(31,80),(31,48)],(179,55,32),glint=(255,174,108),seed=60)
         box(im,(46,46,82,82),(207,181,127),(63,38,23),2)
     elif i==10:hammer(im)
     elif i==11:book(im)
     elif i==12:
-        gem(im,[(35,25),(102,64),(35,103)],(96,143,73),(204,224,145))
+        gem(im,[(35,25),(102,64),(35,103)],(101,173,61),(224,255,162))
         poly(im,[(42,36),(90,64),(42,65)],(167,200,112))
         line(im,[(42,66),(42,92),(89,64)],(55,86,40),2)
     elif i==13:person(im,True); brass(im,[(89,18),(96,18),(96,28),(107,28),(107,35),(96,35),(96,46),(89,46),(89,35),(78,35),(78,28),(89,28)],68)
     elif i==14:
         brass(im,[(31,21),(64,54),(97,21),(108,32),(75,65),(108,98),(97,109),(64,76),(31,109),(20,98),(53,65),(20,32)],65)
-        poly(im,[(31,29),(59,57),(65,58),(94,29),(99,34),(69,65),(99,96),(94,101),(64,71),(34,101),(29,96),(59,65),(29,34)],(165,69,44))
+        poly(im,[(31,29),(59,57),(65,58),(94,29),(99,34),(69,65),(99,96),(94,101),(64,71),(34,101),(29,96),(59,65),(29,34)],(207,83,45))
     elif i==15:axe(im,False)
     elif i==16:shield(im)
     elif i==17:

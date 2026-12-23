@@ -16,6 +16,7 @@ struct FlowField {
     uint8_t *passable;
     uint64_t map_id, revision;
     uint32_t capacity, count, target, heap_count;
+    bool tree_ready;
 };
 FlowField *flow_create(uint32_t capacity, size_t max_bytes) {
     if (!capacity || capacity == none || max_bytes < sizeof(FlowField) ||
@@ -180,6 +181,7 @@ bool flow_build(FlowField *field, const TerrainMap *map, uint32_t target, float 
     if (!field)
         return false;
     field->map_id = 0;
+    field->tree_ready=false;
     if (!map || map->count > field->capacity || target >= map->count || !clearance(*field, *map, radius) ||
         !field->passable[target])
         return false;
@@ -209,5 +211,67 @@ FlowStatus flow_next(const FlowField *field, const TerrainMap *map, uint32_t fro
     if (distance)
         *distance = field->distance[from];
     return from == field->target ? FlowStatus::reached : FlowStatus::step;
+}
+namespace {
+bool subtree(const FlowField &f,uint32_t ancestor,uint32_t cell){
+    // heap and position are now DFS entry and exclusive exit indices.
+    return f.heap[ancestor]<=f.heap[cell]&&f.heap[cell]<f.position[ancestor];
+}
+}
+bool flow_prepare_tree(FlowField *f,const TerrainMap *map){
+    uint32_t ignored{};
+    if(!f||flow_next(f,map,f->target,&ignored)!=FlowStatus::reached)return false;
+    if(f->tree_ready)return true;
+    // Iterative DFS needs neither stack nor child array: each cardinal child
+    // is a neighbor whose existing parent is this node. On returning from a
+    // child, resume at the next child in stable cardinal order.
+    uint32_t current=f->target,previous=none,visited=0;
+    for(;;){
+        const bool entering=previous==none||previous==f->next[current];
+        if(entering){
+            if(visited==f->count)return false;
+            f->heap[current]=visited++;
+        }
+        uint32_t child=none;bool past=entering;
+        neighbors(*map,current,[&](uint32_t cell){
+            if(child==none&&past&&f->next[cell]==current)child=cell;
+            if(cell==previous)past=true;
+        });
+        if(child!=none){previous=current;current=child;continue;}
+        f->position[current]=visited;
+        if(current==f->target)break;
+        previous=current;current=f->next[current];
+    }
+    f->tree_ready=true;
+    return true;
+}
+FlowStatus flow_step_to(const FlowField *f,const TerrainMap *map,uint32_t from,uint32_t destination,
+                        uint32_t *next,uint64_t *progress){
+    if(!f||!next)return FlowStatus::invalid;
+    // Ordinary exact-point orders need no tree preparation, and retain the
+    // previous optimal scalar cost.
+    if(destination==f->target)return flow_next(f,map,from,next,progress);
+    uint32_t parent{};
+    const auto status=flow_next(f,map,from,&parent);
+    if(status!=FlowStatus::step&&status!=FlowStatus::reached)return status;
+    if(destination>=f->count||!f->tree_ready)return FlowStatus::invalid;
+    if(f->distance[destination]==infinity)return FlowStatus::unreachable;
+    if(from==destination){*next=from;if(progress)*progress=0;return FlowStatus::reached;}
+    if(subtree(*f,from,destination)){
+        uint32_t child=none;
+        neighbors(*map,from,[&](uint32_t cell){
+            if(f->next[cell]==from&&subtree(*f,cell,destination))child=cell;
+        });
+        if(child==none)return FlowStatus::invalid;
+        *next=child;
+        if(progress)*progress=f->distance[destination]-f->distance[from];
+    }else{
+        *next=parent;
+        // Pre-branch phase ranks above every outward-descending tree edge.
+        // Root distances are < 2^48 for the uint16 cost/uint32 cell domain.
+        // This bit is a routing phase, not a content or gameplay constant.
+        if(progress)*progress=(UINT64_C(1)<<63)|f->distance[from];
+    }
+    return FlowStatus::step;
 }
 } // namespace veingine::examples::veinbash

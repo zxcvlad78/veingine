@@ -732,7 +732,7 @@ LogisticsStatus logistics_haul(Logistics *l, ecs::EcsEntity owner, ecs::EcsEntit
         return LOGISTICS_STALE;
     return assign_task(l, actor, t);
 }
-LogisticsStatus logistics_cancel(Logistics *l, ecs::EcsEntity owner, ecs::EcsEntity actor) {
+LogisticsStatus logistics_cancel(Logistics *l, ecs::EcsEntity owner, ecs::EcsEntity actor,bool stop_route) {
     if (!l)
         return LOGISTICS_INVALID;
     if (!actor_owned(l, actor, owner))
@@ -740,7 +740,7 @@ LogisticsStatus logistics_cancel(Logistics *l, ecs::EcsEntity owner, ecs::EcsEnt
     const auto *t = get<LogisticsTask>(l, actor, l->task);
     if (!t)
         return LOGISTICS_OK;
-    stop_owned_route(l, actor, *t);
+    if(stop_route)stop_owned_route(l, actor, *t);
     return ecs::ecs_remove(l->world->ecs, actor, l->task) == ecs::ECS_OK ? LOGISTICS_OK : LOGISTICS_INVALID;
 }
 LogisticsStatus logistics_retry(Logistics *l, ecs::EcsEntity owner, ecs::EcsEntity actor) {

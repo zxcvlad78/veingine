@@ -30,8 +30,12 @@ struct HudArt {
     const HudIcon *resource_icons,*actor_icons,*building_icons;
     uint32_t resource_count,actor_count,building_count;
 };
+inline constexpr uint32_t max_control_groups=16; // bounded hotkey storage
 struct ClientConfig {
     char title[128], scenario_title[128], font[128], input[8][32], production_input[PRODUCTION_CONTROL_COUNT][32];
+    char group_input[max_control_groups][32];
+    uint32_t group_count, group_double_click_ms;
+    float edge_pan_pixels, order_marker_seconds;
     float camera_height, camera_pitch, camera_fov, min_height, max_height, camera_speed, zoom_step,
         drag_threshold, pick_radius;
     uint32_t window_width, window_height, hud_height, map_side, header_height;

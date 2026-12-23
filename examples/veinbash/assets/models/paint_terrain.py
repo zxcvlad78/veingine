@@ -158,75 +158,87 @@ def ash(seed):
 
 
 def soil(seed):
+    """Compacted earthen road, irregular dry plates, softer wet margins.
+
+    At the 4m reference period the broad plate network spans decimetres and
+    breaks across wet patches rather than reading as uniform polygon paving.
+    Edge pigments and actual relief share their source masks.
+    """
     rng=np.random.default_rng(seed)
     broad,mid=fields(rng)
-    dry=smooth(broad,.28,.82)
-    col=mix(colour((99,76,50)),colour((151,116,73)),dry)
-    col+=(mid-.5)[...,None]*18
-    labels,boundary,dx,dy=cellular(rng,42,.075)
-    # Clay mineral pigments diffuse across the surface; the polygons
-    # describe physical shrinkage, not sharply painted floor tiles.
-    pigment=soft_periodic(rng.uniform(-8,8,42)[labels],9)*dry
+    dry=smooth(.74*broad+.26*mid,.24,.77)
+    col=mix(colour((86,66,44)),colour((153,115,70)),dry)
+    col+=(mid-.5)[...,None]*16
+    labels,boundary,dx,dy=cellular(rng,23,.115)
+    # Broad clay flakes blended into the surrounding sediment; physical
+    # shrinkage/fissures appear only where the dry compacted crust survives.
+    exposed=smooth(.56*dry+.44*value_field(rng,12),.36,.74)
+    pigment=soft_periodic(rng.uniform(-15,14,23)[labels],5)*exposed
     col+=pigment[...,None]
-    # Cracks are exposed chiefly in dry patches, with interruptions in packed soil.
-    crack=(1-smooth(boundary,1.0,3.8))*smooth(.54*dry+.46*value_field(rng,12),.33,.68)
-    col=mix(col,colour((82,61,42)),crack*.76)
-    plate=.036+.015*dry+.008*(mid-.5)
-    height=plate-.020*crack
-    rough=210+20*dry+10*crack
-    ao=238-49*crack
-    pebble_pass(rng,col,height,rough,ao,1-dry,80,(5,15),
-                [(127,99,65),(162,128,81),(105,84,55)],lift=.007,rough_range=(203,239))
+    taper=.75+.80*value_field(rng,18)
+    crack=(1-smooth(boundary,1.3*taper,4.9*taper))*exposed
+    rim=smooth(boundary,2.1*taper,4.5*taper)*(1-smooth(boundary,4.5*taper,8.5*taper))*exposed
+    col=mix(col,colour((69,51,36)),crack*.82)
+    col+=rim[...,None]*12
+    fines=value_field(rng,43)-.5
+    plate=.035+.018*dry+.008*(mid-.5)+.003*fines
+    height=plate-.026*crack+.005*rim
+    rough=205+21*dry+20*crack+8*fines
+    ao=239-55*crack
+    # Medium embedded stones, larger than fine noise at RTS scale; a separate
+    # pass of smaller gravel gives a two-scale material with coherent relief.
+    pebble_pass(rng,col,height,rough,ao,1-dry,68,(11,27),
+                [(113,91,63),(155,121,81),(91,75,56),(133,111,80)],lift=.012,rough_range=(199,238),angular=True)
+    pebble_pass(rng,col,height,rough,ao,smooth(mid,.26,.73),115,(3,10),
+                [(117,93,65),(165,130,86),(96,78,56)],lift=.004,rough_range=(207,239))
     return col,height,rough,ao,np.zeros_like(broad),broad,crack
 
 
 def moss(seed):
-    """Dense small grass blades with gently varying fields of leaf colour.
+    """Dense overlapping leaf clumps with readable individual blades.
 
-    Same 4m reference period: individual 3–11px leaves correspond to
-    ~2.4–8.6cm projected length. Physical relief follows each blade
-    ridge, while the broad colour field differentiates tucked moss mats
-    from young light grass without artificial cast lighting.
+    The 4m reference tile now contains coherent 7–20cm blades rather than
+    faint 2–8cm speckles that disappear at RTS zoom. Blade relief and colour
+    follow the same tapered curves; exposed loam varies at a larger scale.
     """
     rng=np.random.default_rng(seed)
     broad,mid=fields(rng)
-    cover=smooth(.74*broad+.26*mid,.17,.58)
-    pigment=smooth(.60*broad+.40*mid,.22,.79)
-    dirt=palette((83,68,43),(119,102,61),broad,mid,12)
-    green=mix(colour((42,83,27)),colour((98,142,52)),pigment)
-    green+=(value_field(rng,31)-.5)[...,None]*12
-    col=mix(dirt,green,.72+.28*cover)
-    height=.036+.013*cover+.007*(mid-.5)
-    rough=219-17*cover+9*mid
+    cover=smooth(.70*broad+.30*mid,.17,.62)
+    pigment=smooth(.57*broad+.43*mid,.18,.77)
+    dirt=palette((74,61,40),(110,93,56),broad,mid,10)
+    green=mix(colour((30,68,24)),colour((78,124,44)),pigment)
+    green+=(value_field(rng,31)-.5)[...,None]*9
+    col=mix(dirt,green,.78+.22*cover)
+    height=.035+.015*cover+.006*(mid-.5)
+    rough=222-18*cover+7*mid
     ao=221+18*cover
     leaves=np.zeros_like(height)
-    # Clump seed centers vary in density and heading. Pack blade-shaped
-    # profiles, rather than high-frequency random pixel speckles.
-    for _ in range(1650):
+    # Multiple leaves originate in coherent clumps. Distinct leaf-scale
+    # gradients and broad pigments are deliberate, without baked lighting.
+    for _ in range(1080):
         cx,cy=int(rng.integers(N)),int(rng.integers(N))
-        if rng.random()>.25+.75*cover[cy,cx]:
+        if rng.random()>.33+.67*cover[cy,cx]:
             continue
         phase=float(rng.uniform(0,math.tau))
-        count=int(rng.integers(4,8))
+        count=int(rng.integers(5,9))
         for i in range(count):
-            angle=phase+(i/(count-1)-.5)*2.65+float(rng.uniform(-.35,.35))
+            angle=phase+(i/(count-1)-.5)*2.85+float(rng.uniform(-.27,.27))
             dx,dy=math.cos(angle),math.sin(angle)
-            l=float(rng.uniform(3.2,10.8));w=float(rng.uniform(.64,1.48))
-            jx,jy=int(rng.integers(-2,3)),int(rng.integers(-2,3))
-            idx,(xx,yy)=periodic_local(cx+jx,cy+jy,int(math.ceil(l+2)))
+            l=float(rng.uniform(9.0,25.5));w=float(rng.uniform(1.15,2.75))
+            jx,jy=int(rng.integers(-3,4)),int(rng.integers(-3,4))
+            idx,(xx,yy)=periodic_local(cx+jx,cy+jy,int(math.ceil(l+4)))
             u=(xx*dx+yy*dy)/l
-            v=-xx*dy+yy*dx+float(rng.uniform(-.8,.8))*u*u
-            half=w*np.maximum(.04,1-smooth(u,.15,1))
-            shape=smooth(u,-.10,.10)*(1-smooth(u,.89,1.05))
-            ridge=(1-smooth(abs(v),half*.18,half+.40))*shape
-            core=(1-smooth(abs(v),0,half+.35))*shape
+            v=-xx*dy+yy*dx+float(rng.uniform(-1.6,1.6))*u*u
+            half=w*np.maximum(.04,1-smooth(u,.12,1))
+            shape=smooth(u,-.07,.11)*(1-smooth(u,.91,1.05))
+            ridge=(1-smooth(abs(v),half*.18,half+.52))*shape
+            core=(1-smooth(abs(v),0,half+.50))*shape
             v0=float(rng.uniform(0,1))
-            base=colour((37+42*v0,77+57*v0,22+26*v0))
-            tip=colour((83+28*v0,128+36*v0,35+23*v0))
-            leaf=mix(base,tip,smooth(u,.1,.97))
-            # Blade tip pigment and a central height ridge follow actual leaf geometry.
-            col[idx]=mix(col[idx],leaf,ridge*.82)
-            height[idx]=np.maximum(height[idx],.039+.012*cover[idx]+.010*core)
+            base=colour((30+36*v0,68+52*v0,20+22*v0))
+            tip=colour((83+28*v0,119+38*v0,36+24*v0))
+            leaf=mix(base,tip,smooth(u,.08,.95))
+            col[idx]=mix(col[idx],leaf,ridge*.90)
+            height[idx]=np.maximum(height[idx],.037+.014*cover[idx]+.019*core)
             rough[idx]=rough[idx]*(1-ridge*.78)+(183+30*v0)*ridge*.78
             ao[idx]=ao[idx]*(1-ridge*.45)+(226+14*v0)*ridge*.45
             leaves[idx]=np.maximum(leaves[idx],ridge)

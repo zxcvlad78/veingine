@@ -71,12 +71,15 @@ visual_config {
            {mesh="models/forest_pine.mesh",min_pixels=340},
            {mesh="models/forest_pine_lod1.mesh",min_pixels=170},
            {mesh="models/forest_pine_lod2.mesh",min_pixels=0}}},
-        {mesh="models/forest_grass.mesh",material="forest"}
+        {mesh="models/forest_grass_dense.mesh",material="forest"},
+        {mesh="models/deposit_ore_outcrop.mesh",material="surface"},
+        {mesh="models/deposit_stone_outcrop.mesh",material="surface"},
+        {mesh="models/rock_ridge.mesh",material="surface"}
     },
     deposit_models = {
-        {resource="iron", mesh="models/ore_pile.mesh"},
+        {resource="iron", mesh="models/deposit_ore_outcrop.mesh"},
         {resource="timber", mesh="models/deadwood.mesh"},
-        {resource="stone", mesh="models/stone_cluster.mesh"}
+        {resource="stone", mesh="models/deposit_stone_outcrop.mesh"}
     },
     -- Low, non-blocking decoration authored beside paths and away from the
     -- main foundations; actual collision/nav obstacles remain in the map.

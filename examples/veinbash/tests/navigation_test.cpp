@@ -200,6 +200,45 @@ void compare_reference() {
     flow_destroy(field);
     map_destroy(map);
 }
+void shared_tree_destinations(){
+    // Weighted, connected routes on both sides of a wall. Verify all pairs
+    // against cardinal adjacency and monotone rank; no per-target field.
+    constexpr uint32_t cols=7,rows=7,count=cols*rows;
+    uint16_t costs[count];
+    for(uint32_t i=0;i<count;++i)costs[i]=uint16_t(1+(i%5));
+    for(uint32_t z=0;z<rows-1;++z)costs[3+z*cols]=0;
+    auto *map=make(costs,cols,rows);auto *field=flow_create(count,budget);
+    const uint32_t root=5+3*cols;
+    check(field&&flow_build(field,map,root,.35f),"formation anchor field");
+    const auto bytes=flow_allocated_bytes(field);
+    check(flow_prepare_tree(field,map)&&flow_prepare_tree(field,map)&&flow_allocated_bytes(field)==bytes,
+          "shared tree uses completed heap buffers only");
+    for(uint32_t from=0;from<count;++from)for(uint32_t dest=0;dest<count;++dest){
+        uint32_t ignored{};
+        if(flow_next(field,map,from,&ignored)==FlowStatus::unreachable||
+           flow_next(field,map,dest,&ignored)==FlowStatus::unreachable)continue;
+        uint32_t cell=from;uint64_t prior=UINT64_MAX;
+        bool reached=false;
+        for(uint32_t i=0;i<count;++i){
+            uint32_t next{};uint64_t rank{};
+            const auto result=flow_step_to(field,map,cell,dest,&next,&rank);
+            check(rank<prior,"tree step strictly descends slot-specific phase rank");
+            if(result==FlowStatus::reached){check(cell==dest&&next==dest&&rank==0,"exact arbitrary destination");reached=true;break;}
+            check(result==FlowStatus::step&&next<count&&costs[next]&&
+                  abs(int(cell%cols)-int(next%cols))+abs(int(cell/cols)-int(next/cols))==1,
+                  "tree edge stays on cardinal traversable terrain");
+            prior=rank;cell=next;
+        }
+        check(reached,"every reachable pair terminates without cycle");
+    }
+    uint32_t out=123;uint64_t progress=456;
+    check(map_set_cost(map,root-1,0)&&flow_step_to(field,map,0,1,&out,&progress)==FlowStatus::stale&&
+          out==123&&progress==456&&!flow_prepare_tree(field,map),"stale tree never exposes intervals");
+    check(flow_build(field,map,root,.35f)&&flow_step_to(field,map,0,1,&out,&progress)==FlowStatus::invalid&&
+          flow_prepare_tree(field,map)&&flow_step_to(field,map,0,1,&out,&progress)==FlowStatus::step,
+          "tree index explicitly rebuilt after terrain revision");
+    flow_destroy(field);map_destroy(map);
+}
 void heightfield() {
     const uint16_t costs[]{1,1};
     float heights[]{0,0,4,0,1,4};
@@ -240,6 +279,7 @@ int main() {
     weighted();
     radius();
     compare_reference();
+    shared_tree_destinations();
     puts("Veinbash navigation: shared shortest paths, weighted/blocked cells, clearance, stale and overlay "
          "verified");
 }

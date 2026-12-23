@@ -200,12 +200,12 @@ ConstructionStatus construction_assign(Construction *c,ecs::EcsEntity owner,ecs:
     t->worker=worker;t->status=CONSTRUCTION_OK;
     return CONSTRUCTION_OK;
 }
-ConstructionStatus construction_cancel(Construction *c,ecs::EcsEntity owner,ecs::EcsEntity site) {
+ConstructionStatus construction_cancel(Construction *c,ecs::EcsEntity owner,ecs::EcsEntity site,bool stop_route) {
     if(!c)return CONSTRUCTION_INVALID;
     auto *t=task(c,site);
     if(!t||!same(t->owner,owner)||!get<Player>(c,owner,c->world->player)||
        !owned_site(c,owner,site))return CONSTRUCTION_OWNER;
-    pause(c,*t,CONSTRUCTION_OK,true);
+    pause(c,*t,CONSTRUCTION_OK,stop_route);
     return CONSTRUCTION_OK;
 }
 bool construction_task(const Construction *c,ecs::EcsEntity site,ConstructionTask *out) {

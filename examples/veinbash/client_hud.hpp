@@ -3,10 +3,15 @@
 #include "veingine/ui/types.hpp"
 namespace veingine::examples::veinbash {
 struct HudLayout {
-    ui::UiRect top,map_frame,map,details_frame,portrait,details,commands_frame,command_cells[HUD_ACTION_COUNT],inventory_frame,inventory,status;
+    ui::UiRect top,map_frame,map,details_frame,portrait,details,commands_frame,command_cells[HUD_ACTION_COUNT],inventory_frame,inventory,status,roster,group_cells[max_control_groups];
+    uint32_t group_count;
 };
 HudLayout hud_layout(float width,float height,const ClientConfig &);
 bool hud_contains(ui::UiRect,float x,float y);
+uint32_t hud_roster_columns(const HudLayout &);
+uint32_t hud_roster_capacity(const HudLayout &);
+ui::UiRect hud_roster_cell(const HudLayout &,uint32_t index);
+uint32_t hud_group_hit(const HudLayout &,float x,float y);
 HudAction hud_hit(const HudLayout &,float x,float y);
 uint32_t hud_icon(const HudIcon *,uint32_t count,const char *key,uint32_t fallback);
 ui::UiRect hud_tile_uv(const HudArt &,uint32_t tile);

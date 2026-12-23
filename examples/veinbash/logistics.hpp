@@ -94,7 +94,8 @@ LogisticsStatus logistics_assign(Logistics *, ecs::EcsEntity owner, ecs::EcsEnti
 // insufficient stock, full destination, interrupted movement or stale targets.
 LogisticsStatus logistics_haul(Logistics *, ecs::EcsEntity owner, ecs::EcsEntity actor,
                                ecs::EcsEntity source, ecs::EcsEntity destination, ResourceAmount);
-LogisticsStatus logistics_cancel(Logistics *, ecs::EcsEntity owner, ecs::EcsEntity actor);
+// stop_route=false releases the task without stopping a newly accepted move.
+LogisticsStatus logistics_cancel(Logistics *, ecs::EcsEntity owner, ecs::EcsEntity actor,bool stop_route=true);
 LogisticsStatus logistics_retry(Logistics *, ecs::EcsEntity owner, ecs::EcsEntity actor);
 bool logistics_task(const Logistics *, ecs::EcsEntity actor, LogisticsTask *);
 // Fixed integer simulation interval, called after actors_tick, owner thread.

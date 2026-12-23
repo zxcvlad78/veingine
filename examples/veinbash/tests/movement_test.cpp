@@ -186,6 +186,102 @@ static void retained_detour_repair() {
           order(w,entities[0]).detour_goal==UINT32_MAX,"replacement repair delivered actual actor to final goal");
     v::actors_destroy(actors);v::world_destroy(&w);v::content_destroy(&content);
 }
+static void blocked_player_click(){
+    v::Content content{};scenario(&content,16,12,1,true);
+    v::World w{};check(v::world_create(&w,&content,{{16,16,16},1024*1024}),"blocked click world");
+    auto *actors=v::actors_create(&w,{8,1,1024*1024,64});e::EcsEntity owner{},ids[2]{};
+    check(actors&&v::world_add_player(&w,0,&owner)==e::ECS_OK,"blocked click runtime");
+    const v::ActorSpawn initial[]{{owner,0,-5.5f,-3.5f},{owner,0,-5.5f,-2.5f}};
+    check(v::actors_spawn(actors,initial,2,ids)==v::ACTORS_OK&&
+          v::actors_move(actors,owner,ids,2,-4.5f,-3.5f)==v::ACTORS_OK,"only route shared by two actual actors");
+    const auto old=order(w,ids[0]);const auto bytes=v::actors_stats(actors).route_bytes;
+    check(v::actors_move_formation(actors,owner,ids,1,.5f,-3.5f)==v::ACTORS_LIMIT&&
+          order(w,ids[0]).route.generation==old.route.generation&&order(w,ids[1]).route.generation==old.route.generation,
+          "cannot evict an active order held by unselected member");
+    check(v::actors_stop(actors,owner,ids+1,1)==v::ACTORS_OK&&
+          v::actors_move_formation(actors,owner,ids,1,.5f,-3.5f)==v::ACTORS_OK,
+          "single blocked-ground click resolves nearest reachable cell and replaces exclusive route");
+    const auto next=order(w,ids[0]);float x{},z{};
+    check(next.route.index==old.route.index&&next.route.generation!=old.route.generation&&
+          v::map_cell_center(w.map,next.destination,&x,&z)&&x==-.5f&&z==-3.5f&&
+          v::actors_stats(actors).route_bytes==bytes,"nearest legal click cell and no persistent extra flow memory");
+    for(unsigned i=0;i<80&&order(w,ids[0]).state!=v::MOVE_ARRIVED;++i){
+        const auto before=pos(w,ids[0]);
+        check(v::actors_tick(actors,.2f),"blocked click movement tick");
+        const auto p=pos(w,ids[0]);
+        check(v::map_footprint_clear(w.map,p.x,p.z,.7f,.7f)&&hypotf(p.x-before.x,p.z-before.z)<=.40001f,
+              "blocked click fallback never crosses blocked cells or teleports");
+    }
+    check(order(w,ids[0]).state==v::MOVE_ARRIVED&&same_pos(pos(w,ids[0]),{x,0,z})&&
+          same_pos(pos(w,ids[1]),{initial[1].x,0,initial[1].z}),"actual one-unit fallback arrival; other actor unchanged");
+    v::actors_destroy(actors);v::world_destroy(&w);v::content_destroy(&content);
+}
+static void formation_through_gap(){
+    // Eight actual actors in two approaching columns, one shared route
+    // cache slot. The old group move sent every actor to one exact cell and
+    // left all but one stuck; distinct destinations must all be reached.
+    constexpr uint32_t members=6;
+    v::Content content{};scenario(&content,16,12,1,true);
+    v::World w{};check(v::world_create(&w,&content,{{24,16,16},1024*1024}),"formation world");
+    auto *actors=v::actors_create(&w,{12,1,1024*1024,64});
+    e::EcsEntity owner{},enemy{},ids[members]{},foreign{},blocker{};
+    check(actors&&v::world_add_player(&w,0,&owner)==e::ECS_OK&&v::world_add_player(&w,0,&enemy)==e::ECS_OK,
+          "formation owners");
+    const v::ActorSpawn initial[members]{{owner,0,-1.5f,5.5f},{owner,0,-2.5f,5.5f},{owner,0,-3.5f,5.5f},
+                                        {owner,0,-1.5f,4.5f},{owner,0,-2.5f,4.5f},{owner,0,-3.5f,4.5f}};
+    const v::ActorSpawn outsider{enemy,0,4.5f,3.5f};
+    check(v::actors_spawn(actors,initial,members,ids)==v::ACTORS_OK&&v::actors_spawn(actors,&outsider,1,&foreign)==v::ACTORS_OK,
+          "formation entities and occupied center");
+    const e::EcsEntity wrong[]{ids[0],foreign},duplicate[]{ids[0],ids[0]};
+    check(v::actors_move_formation(actors,owner,wrong,2,4.5f,3.5f)==v::ACTORS_INVALID&&
+          v::actors_move_formation(actors,owner,duplicate,2,4.5f,3.5f)==v::ACTORS_INVALID&&
+          order(w,ids[0]).state==v::MOVE_IDLE&&order(w,foreign).state==v::MOVE_IDLE,"group authority and duplicates atomic");
+    // Command list deliberately reversed. Stable route-distance/entity
+    // ordering must not depend on selection enumeration order.
+    e::EcsEntity reversed[members]{};
+    for(uint32_t i=0;i<members;++i)reversed[i]=ids[members-1-i];
+    check(v::actors_move_formation(actors,owner,reversed,members,4.5f,3.5f)==v::ACTORS_OK,"group accepted with one shared route field");
+    uint32_t destinations[members]{};float final_x[members]{},final_z[members]{};
+    const auto field=order(w,ids[0]).route;
+    for(uint32_t i=0;i<members;++i){
+        const auto m=order(w,ids[i]);destinations[i]=m.destination;
+        check(m.route.index==field.index&&m.route.generation==field.generation&&
+              m.destination!=UINT32_MAX&&v::map_cell_center(w.map,m.destination,final_x+i,final_z+i)&&
+              hypotf(final_x[i]-outsider.x,final_z[i]-outsider.z)>=.7f,"distinct free reserved cell; same field");
+        for(uint32_t j=0;j<i;++j)check(destinations[i]!=destinations[j],"unique formation slots");
+    }
+    // Real stationary obstruction introduced after issuing orders, and a
+    // terrain revision on the exit bank. The exact slot assignments remain
+    // reachable; the shared tree must reindex and local repair go around.
+    const v::ActorSpawn obstruction{enemy,0,2.5f,5.5f};uint32_t blocked_cell{};
+    check(v::actors_spawn(actors,&obstruction,1,&blocker)==v::ACTORS_OK&&
+          v::map_world_to_cell(w.map,2.5f,4.5f,&blocked_cell)&&v::map_set_cost(w.map,blocked_cell,0),"dynamic exit obstruction");
+    uint32_t arrived=0;
+    for(uint32_t tick=0;tick<600&&arrived!=members;++tick){
+        s::Vec3 before[members]{};for(uint32_t i=0;i<members;++i)before[i]=pos(w,ids[i]);
+        check(v::actors_tick(actors,.2f),"formation movement tick");
+        arrived=0;
+        for(uint32_t i=0;i<members;++i){
+            const auto p=pos(w,ids[i]);const auto m=order(w,ids[i]);
+            check(m.state!=v::MOVE_NO_PATH&&m.state!=v::MOVE_STALE&&
+                  hypotf(p.x-before[i].x,p.z-before[i].z)<=.40001f&&v::map_footprint_clear(w.map,p.x,p.z,.7f,.7f)&&
+                  hypotf(p.x-obstruction.x,p.z-obstruction.z)>=.7f-1e-6f&&
+                  hypotf(p.x-outsider.x,p.z-outsider.z)>=.7f-1e-6f,"group respects terrain, stationary blockers and step budget");
+            for(uint32_t j=0;j<i;++j){const auto q=pos(w,ids[j]);check(hypotf(p.x-q.x,p.z-q.z)>=.7f-1e-6f,"group separation");}
+            if(m.state==v::MOVE_ARRIVED){++arrived;check(p.x==final_x[i]&&p.z==final_z[i]&&m.destination==UINT32_MAX,
+                                                      "formed unit stopped at its own exact slot");}
+        }
+    }
+    if(arrived!=members)for(uint32_t i=0;i<members;++i){
+        const auto p=pos(w,ids[i]);const auto m=order(w,ids[i]);
+        fprintf(stderr,"Formation %u position %.3f %.3f destination %.3f %.3f state %u waypoint %u repair %u\n",
+                i,p.x,p.z,final_x[i],final_z[i],unsigned(m.state),m.waypoint,m.detour_goal);
+    }
+    check(arrived==members,"all group members traverse narrow gap and occupy distinct formation");
+    check(same_pos(pos(w,foreign),{outsider.x,0,outsider.z})&&same_pos(pos(w,blocker),{obstruction.x,0,obstruction.z}),
+          "group does not move unselected/enemy blockers");
+    v::actors_destroy(actors);v::world_destroy(&w);v::content_destroy(&content);
+}
 struct CollisionCheck { const sp::Point *self; double min2; };
 static bool separated(const sp::Point *other, void *opaque) {
     const auto &c=*static_cast<const CollisionCheck *>(opaque);
@@ -193,13 +289,14 @@ static bool separated(const sp::Point *other, void *opaque) {
     const double dx=double(other->x)-c.self->x,dz=double(other->z)-c.self->z;
     return dx*dx+dz*dz>=c.min2;
 }
-static void scale(uint32_t count) {
+static void scale(uint32_t count,bool formation=false) {
     // Real game movement code, dense but initially disjoint agents. No combat/graphics.
     // Layout chosen for the fixture; no runtime content or entity-count cap in code.
     const uint32_t columns=512, rows=512;
     check(count && count <= columns*(rows-2), "scale fixture capacity");
     v::Content content{}; scenario(&content,columns,rows,2,false);
     v::World worlds[2]{}; v::Actors *runtime[2]{}; e::EcsEntity *entities[2]{};
+    uint64_t command_ns[2]{};
     auto *spawn = static_cast<v::ActorSpawn *>(malloc(size_t(count)*sizeof(v::ActorSpawn)));
     check(spawn, "scale spawns");
     for (unsigned side=0; side<2; ++side) {
@@ -214,7 +311,16 @@ static void scale(uint32_t count) {
         }
         check(v::actors_spawn(runtime[side],spawn,count,entities[side])==v::ACTORS_OK,"bulk spawn all live actors");
         float x{},z{}; check(v::map_cell_center(w.map,columns*rows-1,&x,&z),"scale target");
-        check(v::actors_move(runtime[side],player,entities[side],count,x,z)==v::ACTORS_OK,"shared flow command");
+        const auto started=now_ns();
+        check((formation?v::actors_move_formation(runtime[side],player,entities[side],count,x,z):
+                         v::actors_move(runtime[side],player,entities[side],count,x,z))==v::ACTORS_OK,"shared flow/formation command");
+        command_ns[side]=now_ns()-started;
+        if(formation){
+            auto *slots=static_cast<uint8_t *>(calloc(columns*rows,1));check(slots,"formation verification cells");
+            for(uint32_t i=0;i<count;++i){const auto dest=order(w,entities[side][i]).destination;
+                check(dest<columns*rows&&!slots[dest],"100k distinct formation destination slots");slots[dest]=1;}
+            free(slots);
+        }
     }
     j::JobPool pool{}; check(j::job_pool_open(&pool,{2,16,256,512,1024}).status==j::job_ok,"jobs");
     constexpr unsigned samples=10; uint64_t elapsed[2][samples]{};
@@ -237,7 +343,7 @@ static void scale(uint32_t count) {
         const auto a=pos(worlds[0],entities[0][i]), b=pos(worlds[1],entities[1][i]);
         const auto oa=order(worlds[0],entities[0][i]), ob=order(worlds[1],entities[1][i]);
         check(same_pos(a,b) && oa.state==ob.state && oa.waypoint==ob.waypoint &&
-              oa.route.index==ob.route.index && oa.route.generation==ob.route.generation,
+              oa.route.index==ob.route.index && oa.route.generation==ob.route.generation && oa.destination==ob.destination,
               "serial and parallel exact movement state");
     }
     check(e::ecs_stats(worlds[0].ecs).allocated_bytes==initial_bytes &&
@@ -269,6 +375,7 @@ static void scale(uint32_t count) {
     printf("%u live actors, %llu actual moves, ECS %zu bytes, spatial %zu bytes, scratch %zu bytes, route %zu bytes, terrain %zu bytes; p50/p95 serial %.3f/%.3f ms, jobs %.3f/%.3f ms\n",
            count,(unsigned long long)total_moved,initial_bytes,stats.spatial_bytes,stats.scratch_bytes,stats.route_bytes,stats.terrain_bytes,
            elapsed[0][samples/2-1]/1e6,elapsed[0][samples-1]/1e6,elapsed[1][samples/2-1]/1e6,elapsed[1][samples-1]/1e6);
+    printf("%s command %.3f/%.3f ms (first/second world)\n",formation?"formation":"exact",command_ns[0]/1e6,command_ns[1]/1e6);
     check(j::job_pool_close(&pool).status==j::job_ok,"close jobs");
     for(unsigned side=0;side<2;++side){ v::actors_destroy(runtime[side]);v::world_destroy(&worlds[side]);free(entities[side]); }
     free(spawn); v::content_destroy(&content);
@@ -307,8 +414,8 @@ static void elevated() {
     v::actors_destroy(actors);v::world_destroy(&w);v::content_destroy(&content);
 }
 int main(int argc,char **argv){
-    if(argc==1){logic();elevated();stationary_detour();retained_detour_repair();return 0;}
-    check(argc==3 && !strcmp(argv[1],"--scale"),"usage: movement_test [--scale count]");
+    if(argc==1){logic();elevated();stationary_detour();retained_detour_repair();blocked_player_click();formation_through_gap();return 0;}
+    check(argc==3 && (!strcmp(argv[1],"--scale")||!strcmp(argv[1],"--formation-scale")),"usage: movement_test [--scale|--formation-scale count]");
     char *end{}; unsigned long n=strtoul(argv[2],&end,10); check(*argv[2]&&!*end&&n<=UINT32_MAX,"unit count");
-    scale(uint32_t(n));
+    scale(uint32_t(n),!strcmp(argv[1],"--formation-scale"));
 }

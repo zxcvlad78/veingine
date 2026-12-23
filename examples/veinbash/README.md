@@ -42,3 +42,19 @@ people reveal new ground; foreign actors/buildings, their attached visuals,
 resource quantities and minimap markers are hidden without current sight.
 Initial version is radial coverage on the terrain grid; terrain/obstacle LOS
 and server-side network replication filtering are not implemented yet.
+
+### Unit controls
+- Left click selects a unit/building, drag selects a group; Shift-click toggles
+  an individual, Ctrl-click or double-click selects visible units of that type.
+- Ctrl + authored number key (default 1–0) assigns a control group; key recalls,
+  Shift-key recalls additively, double-press focuses its center. Assigned group
+  chips and per-member portraits are clickable, Shift-click removes one.
+- Right-click ground/mapped coordinates to move selected units. Groups receive
+  distinct reachable formation slots on shared navigation, not one exact point.
+  Clicks on obstacles select nearby accessible ground; stopping and new accepted
+  orders release prior assignments. Exact access routes remain for logistics.
+- Left-click/drag minimap pans; right-click orders selected units. WASD/edge
+  moves camera; wheel zooms toward cursor. Esc cancels target/choice mode first.
+- Build, Recipe, Train, Tool buttons open direct icon-based lists of actual
+  definitions. Choose a building then a green site. Choose an available
+  recipe/worker and use Produce/Recruit. Inventory still reflects actual stock.

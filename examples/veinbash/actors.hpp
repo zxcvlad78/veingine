@@ -37,6 +37,12 @@ bool actors_discard_unpublished(Actors *,ecs::EcsEntity);
 // a common route, conservative maximum radius; authorization is per actor owner.
 // Commands with invalid targets or actors do not replace the previous orders.
 ActorStatus actors_move(Actors *, ecs::EcsEntity owner, const ecs::EcsEntity *, uint32_t count, float x, float z);
+// Player ground-order: reserve distinct reachable, spaced cell destinations
+// near the selected point. One shared flow tree, not one full field per unit.
+// Blocked player clicks choose the nearest reachable clear cell; exact
+// interaction orders use actors_move. Invalid/duplicate/foreign members or
+// insufficient space reject without replacing previously issued movement.
+ActorStatus actors_move_formation(Actors *,ecs::EcsEntity owner,const ecs::EcsEntity *,uint32_t count,float x,float z);
 ActorStatus actors_stop(Actors *, ecs::EcsEntity owner, const ecs::EcsEntity *, uint32_t count);
 // Advances all live orders by dt. No heap allocations in tick; stale routes
 // are rebuilt once before processing. Conservative local conflict rejection

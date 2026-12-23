@@ -16,4 +16,14 @@ size_t flow_allocated_bytes(const FlowField *); // requested object and all reus
 bool flow_build(FlowField *, const TerrainMap *, uint32_t target, float radius = 0);
 FlowStatus flow_next(const FlowField *, const TerrainMap *, uint32_t from, uint32_t *next,
                      uint64_t *distance = nullptr);
+// Build subtree intervals over the existing shortest-path parent tree. Reuses
+// the finished field's heap/position scratch, no per-slot map or allocation.
+// A field rebuild invalidates this index; prepare again for formation orders.
+bool flow_prepare_tree(FlowField *,const TerrainMap *);
+// Route between any two reachable cells of the same tree. This follows the
+// parent edges to their common ancestor and reverses the appropriate child
+// edge, not a separate shortest-path field per destination. `progress` is a
+// monotone rank (not a metric) strictly decreasing at every returned step.
+FlowStatus flow_step_to(const FlowField *,const TerrainMap *,uint32_t from,uint32_t destination,
+                        uint32_t *next,uint64_t *progress=nullptr);
 } // namespace veingine::examples::veinbash

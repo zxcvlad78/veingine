@@ -35,7 +35,8 @@ ConstructionStatus construction_deliver(Construction *,ecs::EcsEntity owner,ecs:
 ConstructionStatus construction_assign(Construction *,ecs::EcsEntity owner,ecs::EcsEntity worker,
                                        ecs::EcsEntity site);
 // Cancels work/owned route, retaining site, inventory and completed work time.
-ConstructionStatus construction_cancel(Construction *,ecs::EcsEntity owner,ecs::EcsEntity site);
+// stop_route=false releases assignment after a newly accepted movement order.
+ConstructionStatus construction_cancel(Construction *,ecs::EcsEntity owner,ecs::EcsEntity site,bool stop_route=true);
 bool construction_task(const Construction *,ecs::EcsEntity site,ConstructionTask *);
 // Fixed integer interval, after actor movement. Material consumption is one
 // atomic transition; construction finishes only when physical work is complete.
