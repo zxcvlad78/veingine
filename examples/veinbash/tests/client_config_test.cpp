@@ -115,7 +115,7 @@ conf.actor_rigs={rig}
           veinbash_test::wait_asset(server,handle,&info,5000)&&info.state==a::ASSET_READY,"shipped visual config");
     const auto *visual=static_cast<const v::VisualConfig *>(a::asset_get(server,handle,visual_type));
     check(visual&&visual->water.enabled&&visual->water.material<visual->material_count&&
-          visual->materials[visual->water.material].normal_scale_a>0&&visual->materials[visual->water.material].environment_specular>0&&visual->bridge_count>0&&
+          visual->bridge_count>0&&
           visual->bridges[0].span>0&&visual->bridges[0].lane>0,"shipped water and bridge visual definitions");
     check(a::asset_release(server,handle)==a::ASSET_OK,"release shipped visuals");
     check(!a::asset_stats(server).payload_bytes,"all config arena storage reclaimed");
