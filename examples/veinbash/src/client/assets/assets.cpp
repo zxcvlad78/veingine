@@ -295,6 +295,12 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
     a.binding_count=draw_config->binding_count;
     a.binding_meshes=static_cast<assets::AssetHandle *>(calloc(a.binding_count,sizeof(assets::AssetHandle)));
     if(a.binding_count&&!a.binding_meshes)return false;
+    for(uint32_t i=0;i<draw_config->actor_profile_ref_count;++i){
+        uint32_t actor{};
+        if(!content_find_actor(*c,draw_config->actor_profile_refs[i].prefab,&actor)){
+            fprintf(stderr,"Unknown actor visual prefab: %s\n",draw_config->actor_profile_refs[i].prefab);return false;
+        }
+    }
     a.actor_count = c->actor_count;
     a.building_count = c->building_count;
     a.actors = static_cast<assets::AssetHandle *>(calloc(a.actor_count, sizeof(assets::AssetHandle)));
@@ -310,20 +316,40 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
     // Copy each key while reading the server, release the borrowed pointer
     // before every request/pump publication boundary.
     for (uint32_t i = 0; i < a.actor_count; ++i) {
-        const auto *def = client_content(a);
-        const char *mesh = prefab_mesh(*def->actors[i]);
-        if(!mesh)continue;
-        if (strlen(mesh) >= sizeof(path))
-            return false;
-        strcpy(path, mesh);
-        if (!load_bound_mesh(a,path,&a.actors[i],&a.actor_materials[i]))
-            return false;
-        const auto *v=visuals(a);const auto *rig_def=v?visual_find_actor_rig(*v,path):nullptr;
+        const auto *prefab_catalog=client_content(a);
+        const auto *v=visuals(a);
+        if(!prefab_catalog||!v||i>=prefab_catalog->actor_count)return false;
+        const auto &prefab=*prefab_catalog->actors[i];
+        const auto *rig_def=visual_find_actor_rig(*v,prefab.id);
+        const char *static_mesh=prefab_mesh(prefab);
         const auto *match=client_match_config(a);
-        const auto *current_prefab=client_content(a)->actors[i];
-        const auto *appearance=prefab_appearance(*current_prefab);
+        const auto *appearance=prefab_appearance(prefab);
         const auto *layout=match&&appearance?match_appearance_layout(*match,appearance->race):nullptr;
-        if(!rig_def){if(layout&&layout->count)return false;continue;}
+        // An animated actor's sole body mesh lives in visual authoring;
+        // an optional static prefab mesh remains independent. Neither is a
+        // name-based fallback to some other prefab's animation profile.
+        if(rig_def&&static_mesh){
+            fprintf(stderr,"Conflicting static mesh and actor visual profile: %s\n",prefab.id);return false;
+        }
+        if(!rig_def&&layout&&layout->count)return false;
+        const bool animated=rig_def!=nullptr;
+        const char *mesh=animated?rig_def->mesh:static_mesh;
+        if(!mesh)continue;
+        if(strlen(mesh)>=sizeof(path))return false;
+        strcpy(path,mesh);
+        if(!load_bound_mesh(a,path,&a.actors[i],&a.actor_materials[i]))return false;
+        if(!animated){
+            const auto *loaded=static_cast<const renderer3d::Mesh3D *>(assets::asset_get(a.server,a.actors[i],a.mesh_type));
+            if(!loaded||loaded->joint_count){fprintf(stderr,"Animated body missing an explicit actor visual profile: %s\n",path);return false;}
+            continue;
+        }
+        // Reacquire borrowed payloads after possible AssetServer publication.
+        prefab_catalog=client_content(a);v=visuals(a);
+        rig_def=prefab_catalog&&v?visual_find_actor_rig(*v,prefab_catalog->actors[i]->id):nullptr;
+        match=client_match_config(a);
+        appearance=prefab_catalog?prefab_appearance(*prefab_catalog->actors[i]):nullptr;
+        layout=match&&appearance?match_appearance_layout(*match,appearance->race):nullptr;
+        if(!rig_def||strcmp(rig_def->mesh,path))return false;
         if(!visual_appearance_matches(*rig_def,layout))return false;
         // The native geometry and animation files are independent typed assets.
         // Store only resident handles, never borrowed pointers across a request.
@@ -373,7 +399,7 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
         if(skin.cargo_count&&!skin.cargo)return false;
         for(uint32_t j=0;j<skin.cargo_count;++j){
             const auto *current=client_content(a);v=visuals(a);
-            const auto *rd=current&&v?visual_find_actor_rig(*v,prefab_mesh(*current->actors[i])):nullptr;
+            const auto *rd=current&&v?visual_find_actor_rig(*v,current->actors[i]->id):nullptr;
             if(!rd||j>=rd->cargo_count)return false;
             const auto item=rd->cargo[j];auto &e=skin.cargo[j];e.corpse_ground_offset=item.corpse_ground_offset;
             if(!content_find_resource(*current,item.resource,&e.resource)||!load_bound_mesh(a,item.mesh,&e.mesh,&e.material))return false;
@@ -390,7 +416,7 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
         for(uint32_t j=0;j<skin.wearable_count;++j){
             const auto *current=client_content(a);v=visuals(a);
             const auto *raw=client_economy(a);
-            const auto *rd=current&&v?visual_find_actor_rig(*v,prefab_mesh(*current->actors[i])):nullptr;
+            const auto *rd=current&&v?visual_find_actor_rig(*v,current->actors[i]->id):nullptr;
             if(!current||!raw||!rd||j>=rd->wearable_count)return false;
             const auto *layout=economy_inventory_layout(*raw,current->actors[i]->id);
             if(!layout)return false;
@@ -425,7 +451,7 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
         for(uint32_t j=0;j<skin.cosmetic_count;++j){
             const auto *current=client_content(a);v=visuals(a);
             const auto *raw=client_economy(a);
-            const auto *rd=current&&v?visual_find_actor_rig(*v,prefab_mesh(*current->actors[i])):nullptr;
+            const auto *rd=current&&v?visual_find_actor_rig(*v,current->actors[i]->id):nullptr;
             if(!current||!raw||!rd||j>=rd->cosmetic_count)return false;
             const auto &group=rd->cosmetics[j];auto &out=skin.cosmetics[j];
             out.hidden_by_slot=UINT32_MAX;out.choice_count=group.choice_count;
@@ -442,7 +468,7 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
             if(!out.choices)return false;
             for(uint32_t k=0;k<out.choice_count;++k){
                 current=client_content(a);v=visuals(a);
-                rd=current&&v?visual_find_actor_rig(*v,prefab_mesh(*current->actors[i])):nullptr;
+                rd=current&&v?visual_find_actor_rig(*v,current->actors[i]->id):nullptr;
                 if(!rd||j>=rd->cosmetic_count||k>=rd->cosmetics[j].choice_count)return false;
                 const auto item=rd->cosmetics[j].choices[k];
                 if(!item.mesh[0])continue;

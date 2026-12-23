@@ -3,6 +3,7 @@
 #include "veingine/loop/core.hpp"
 #include "client/input/camera_scroll.hpp"
 #include "content/client_visuals.hpp"
+#include "content/prefab.hpp"
 #include "asset_wait.hpp"
 #include <stdio.h>
 #include <stdlib.h>
@@ -155,11 +156,12 @@ deposit_models={},scenery={},actor_rigs={},terrain_material="surface"}
     const char attachment_fixture[]=R"LUA(
 conf.bindings[2]={mesh='tool.skmesh',material='surface'}
 conf.bindings[3]={mesh='load.skmesh',material='surface'}
-local rig={mesh='body.mesh',rig='body.rig',idle_clip=1,move_clip=2,construct_clip=5,handle_clip=6,attack_clip=7,move_speed=1,transition_seconds=.2,footfall_phases={0,.5},pickup_contact=.81,drop_contact=.43,
+local rig={id='carry_profile',mesh='body.mesh',rig='body.rig',idle_clip=1,move_clip=2,construct_clip=5,handle_clip=6,attack_clip=7,move_speed=1,transition_seconds=.2,footfall_phases={0,.5},pickup_contact=.81,drop_contact=.43,
 forward_yaw=0,turn_speed=1,bounds_min={-1,0,-1},bounds_max={1,2,1},
 wearables={{slot='held',resource='tool',mesh='tool.skmesh',work_clip=3,work_contact=.58}},
 cargo={{resource='ore',mesh='load.skmesh'}},cargo_bounds_min={-.5,.8,-.5},cargo_bounds_max={.5,1.8,.5}}
 conf.actor_rigs={rig}
+conf.actor_profile_refs={{prefab="carrier",profile=rig.id}}
 )LUA";
     const char *attachments[]{"rig.cosmetics={{id='crest',hidden_by_slot='head',choices={{id='tall',mesh='tool.skmesh'},{id='bare'}}},{id='beard',choices={{id='yes',mesh='load.skmesh'},{id='no'}}}}; rig.footfall_phases={}; visual_config(conf)","rig.cargo[2]=rig.cargo[1]; visual_config(conf)",
         "rig.cargo[1].mesh='missing.skmesh'; visual_config(conf)",
@@ -172,7 +174,11 @@ conf.actor_rigs={rig}
         "rig.cosmetics={{id='a',choices={{id='b',mesh='bad.skmesh'}}}}; visual_config(conf)",
         "rig.cosmetics={{id='a',choices={{id='b'},{id='b'}}}}; visual_config(conf)",
         "rig.pickup_contact=0; visual_config(conf)",
-        "rig.wearables[1].work_contact=1; visual_config(conf)"};
+        "rig.wearables[1].work_contact=1; visual_config(conf)",
+        "rig.id=nil; visual_config(conf)",
+        "conf.actor_rigs[2]=rig; visual_config(conf)",
+        "conf.actor_profile_refs[1].profile='missing'; visual_config(conf)",
+        "conf.actor_profile_refs[2]=conf.actor_profile_refs[1]; visual_config(conf)"};
     for(unsigned i=0;i<sizeof(attachments)/sizeof(*attachments);++i){
         const int n=snprintf(source,sizeof(source),"%s%s%s",visual_prefix,attachment_fixture,attachments[i]);
         check(n>0&&size_t(n)<sizeof(source),"attachment fixture source");
@@ -192,6 +198,32 @@ conf.actor_rigs={rig}
 
         }else check(info.state==a::ASSET_FAILED,"malformed cargo mapping rejected");
         check(a::asset_release(server,handle)==a::ASSET_OK,"attachment fixture release");
+    }
+    const char shared_body_fixture[]=R"LUA(
+local other={id="guard_profile",mesh=rig.mesh,rig=rig.rig,idle_clip=rig.idle_clip,move_clip=rig.move_clip,
+  move_speed=2,transition_seconds=rig.transition_seconds,footfall_phases=rig.footfall_phases,
+  forward_yaw=rig.forward_yaw,turn_speed=rig.turn_speed,bounds_min=rig.bounds_min,bounds_max=rig.bounds_max,
+  cargo={},wearables={{slot="held",resource="ore",mesh="load.skmesh"}}}
+conf.actor_rigs={other,rig}
+conf.actor_profile_refs={{prefab="spare_carrier",profile=rig.id},{prefab="guard",profile=other.id},{prefab="carrier",profile=rig.id}}
+visual_config(conf)
+)LUA";
+    {
+        const int n=snprintf(source,sizeof(source),"%s%s%s",visual_prefix,attachment_fixture,shared_body_fixture);
+        check(n>0&&size_t(n)<sizeof(source),"shared body profile fixture source");
+        check(a::asset_request_memory(server,visual_type,"shared_body.lua",0,source,size_t(n),&handle)==a::ASSET_OK&&
+              veinbash_test::wait_asset(server,handle,&info,5000)&&info.state==a::ASSET_READY,"decode two profiles sharing geometry");
+        const auto *visual=static_cast<const v::VisualConfig *>(a::asset_get(server,handle,visual_type));
+        const v::PrefabDefinition carrier_prefab{"carrier",nullptr,0},guard_prefab{"guard",nullptr,0};
+        const auto *carrier=visual?v::visual_find_actor_rig(*visual,carrier_prefab.id):nullptr;
+        const auto *guard=visual?v::visual_find_actor_rig(*visual,guard_prefab.id):nullptr;
+        const v::PrefabDefinition another_carrier{"spare_carrier",nullptr,0};
+        const auto *same=visual?v::visual_find_actor_rig(*visual,another_carrier.id):nullptr;
+        check(carrier&&guard&&same==carrier&&visual->actor_rig_count==2&&!strcmp(carrier->mesh,guard->mesh)&&carrier->move_speed==1&&guard->move_speed==2&&
+              carrier->wearable_count==1&&guard->wearable_count==1&&!strcmp(carrier->wearables[0].resource,"tool")&&
+              !strcmp(guard->wearables[0].resource,"ore")&&!v::visual_find_actor_rig(*visual,carrier->mesh),
+              "prefab ID selects independent gait and gear, never shared body path");
+        check(a::asset_release(server,handle)==a::ASSET_OK,"shared body fixture release");
     }
     check(a::asset_request(server,visual_type,"visuals.lua",0,&handle)==a::ASSET_OK&&
           veinbash_test::wait_asset(server,handle,&info,5000)&&info.state==a::ASSET_READY,"shipped visual config");

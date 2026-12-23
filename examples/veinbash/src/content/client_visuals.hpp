@@ -35,7 +35,7 @@ struct AppearanceLayout;
 struct VisualCosmeticChoiceDef {char id[128],mesh[256];};
 struct VisualCosmeticDef {char id[128],hidden_by_slot[128];const VisualCosmeticChoiceDef *choices;uint32_t choice_count;};
 struct VisualActorRig {
-    char mesh[256],rig[256];
+    char id[128],mesh[256],rig[256];
     uint32_t idle_clip,move_clip,construct_clip,handle_clip,attack_clip,cargo_count;
     uint32_t corpse_clip{UINT32_MAX};float corpse_time{},corpse_roll{},corpse_offset{};
     float move_speed,transition_seconds,forward_yaw,turn_speed,pickup_contact,drop_contact;
@@ -47,6 +47,7 @@ struct VisualActorRig {
     const VisualCosmeticDef *cosmetics;uint32_t cosmetic_count;
     uint64_t cosmetic_combinations;
 };
+struct VisualProfileRef {char prefab[128];uint32_t profile;};
 struct VisualWater { WaterSurfaceStyle style; float minimap[3]; uint32_t material; bool enabled; };
 struct VisualConstructionSite {char building[128],mesh[256];};
 struct VisualBridge { char mesh[256]; float span, lane; };
@@ -58,6 +59,8 @@ struct VisualConfig {
     uint32_t bridge_count;
     const VisualActorRig *actor_rigs;
     uint32_t actor_rig_count;
+    const VisualProfileRef *actor_profile_refs;
+    uint32_t actor_profile_ref_count;
     const VisualScenery *scenery;
     uint32_t scenery_count;
     const VisualDepositModel *deposit_models;
@@ -67,7 +70,9 @@ struct VisualConfig {
     uint32_t material_count, binding_count, terrain_material;
 };
 assets::AssetLoader visual_config_loader();
-const VisualActorRig *visual_find_actor_rig(const VisualConfig &,const char *mesh);
+const VisualActorRig *visual_find_profile(const VisualConfig &,const char *profile);
+// Resolve the explicit client-only prefab reference, never a mesh path.
+const VisualActorRig *visual_find_actor_rig(const VisualConfig &,const char *prefab);
 // Named authored choices must cover all groups; no explicit list uses random seeded appearance.
 bool visual_appearance_matches(const VisualActorRig &,const AppearanceLayout *);
 const char *visual_find_deposit_model(const VisualConfig &, const char *resource);

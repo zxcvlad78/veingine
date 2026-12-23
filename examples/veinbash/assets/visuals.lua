@@ -152,9 +152,15 @@ visual_config {
         {resource="stone", mesh="models/deposit_stone_outcrop.mesh"}
     },
     scenery = {},
+    -- Client-side references; several prefabs may reuse a single authored profile.
+    actor_profile_refs={
+        {prefab="roadwarden",profile="armored_carrier"},
+        {prefab="salvager",profile="field_salvager"},
+        {prefab="ash_wolf",profile="ash_canid"}
+    },
     actor_rigs={
       -- Padded union of sampled base+wardrobe+tools+LOD over every authored pose, not bind-pose cull.
-      {mesh="models/roadwarden_rigged.skmesh",rig="models/roadwarden_rigged.rig",
+      {id="armored_carrier",mesh="models/roadwarden_rigged.skmesh",rig="models/roadwarden_rigged.rig",
        idle_clip=1,move_clip=2,construct_clip=5,handle_clip=6,attack_clip=7,move_speed=1.18433,transition_seconds=.16,forward_yaw=0,turn_speed=9,
        -- Baked stance-contact markers (frames 0 and 16 of 32 Hz walk).
        -- Handling guides: load at shoulder/harness .81, unload at grounded reach .43.
@@ -165,7 +171,7 @@ visual_config {
        corpse_pose={clip=1,time=0,roll=math.pi/2,offset=.467},
        cargo=cargo("roadwarden"),
        cargo_bounds_min=cargo_bounds.roadwarden.min,cargo_bounds_max=cargo_bounds.roadwarden.max},
-      {mesh="models/salvager_rigged.skmesh",rig="models/salvager_rigged.rig",
+      {id="field_salvager",mesh="models/salvager_rigged.skmesh",rig="models/salvager_rigged.rig",
        idle_clip=1,move_clip=2,construct_clip=5,handle_clip=6,attack_clip=7,move_speed=1.105,transition_seconds=.16,forward_yaw=0,turn_speed=9,
        -- Baked stance-contact markers (frames 0 and 16 of 32 Hz walk).
        -- Handling guides: load at shoulder/harness .81, unload at grounded reach .43.
@@ -178,7 +184,7 @@ visual_config {
        cargo_bounds_min=cargo_bounds.salvager.min,cargo_bounds_max=cargo_bounds.salvager.max},
       -- Original 27-joint quadruped rig: no reuse of human work clips or
       -- equipment. Four actual stance contacts, 2/3 metre per second nominal.
-      {mesh="models/ash_wolf.skmesh",rig="models/ash_wolf.rig",
+      {id="ash_canid",mesh="models/ash_wolf.skmesh",rig="models/ash_wolf.rig",
        idle_clip=1,move_clip=2,attack_clip=3,move_speed=.666667,transition_seconds=.12,forward_yaw=0,turn_speed=9,
        corpse_pose={clip=1,time=0,roll=math.pi/2,offset=.2281},
        footfall_phases={0,.25,.5,.75},bounds_min={-.259,-.008,-.990},bounds_max={.265,1.132,1.016},

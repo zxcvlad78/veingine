@@ -242,6 +242,8 @@ int parse_visuals(lua_State *l) {
     for(uint32_t i=0;i<c.actor_rig_count;++i){
         lua_rawgeti(l,-1,int(i+1));require(l,lua_istable(l,-1),"actor rig table");const int t=lua_gettop(l);
         auto &r=rigs[i];r={};
+        string(l,t,"id",r.id,sizeof(r.id));
+        require(l,lua_read::key_valid(r.id,strlen(r.id)),"invalid actor visual profile ID");
         string(l,t,"mesh",r.mesh,sizeof(r.mesh));string(l,t,"rig",r.rig,sizeof(r.rig));uint32_t m{};
         require(l,visual_find_material(c,r.mesh,&m),"missing rig mesh binding");
         r.idle_clip=integer(l,t,"idle_clip",1,INT_MAX)-1;r.move_clip=integer(l,t,"move_clip",1,INT_MAX)-1;
@@ -373,9 +375,35 @@ int parse_visuals(lua_State *l) {
         }
         lua_pop(l,1);
     }
-    lua_pop(l,1);if(c.actor_rig_count)qsort(rigs,c.actor_rig_count,sizeof(VisualActorRig),[](const void *a,const void *b){return strcmp(static_cast<const VisualActorRig *>(a)->mesh,static_cast<const VisualActorRig *>(b)->mesh);});
-    for(uint32_t i=1;i<c.actor_rig_count;++i)require(l,strcmp(rigs[i-1].mesh,rigs[i].mesh)!=0,"duplicate actor rig mesh");
-    c.actor_rigs=rigs;p.assigned=true;return 0;
+    lua_pop(l,1);if(c.actor_rig_count)qsort(rigs,c.actor_rig_count,sizeof(VisualActorRig),[](const void *a,const void *b){return strcmp(static_cast<const VisualActorRig *>(a)->id,static_cast<const VisualActorRig *>(b)->id);});
+    for(uint32_t i=1;i<c.actor_rig_count;++i)require(l,strcmp(rigs[i-1].id,rigs[i].id)!=0,"duplicate actor visual profile ID");
+    c.actor_rigs=rigs;
+    lua_read::field(l,1,"actor_profile_refs");const bool has_refs=!lua_isnil(l,-1);lua_pop(l,1);
+    if(has_refs){
+        c.actor_profile_ref_count=array(l,1,"actor_profile_refs",max_array_size<VisualProfileRef>());
+        auto *refs=static_cast<VisualProfileRef *>(assets::asset_allocate(p.arena,
+            size_t(c.actor_profile_ref_count)*sizeof(VisualProfileRef),alignof(VisualProfileRef)));
+        require(l,!c.actor_profile_ref_count||refs,"actor profile reference budget");
+        for(uint32_t i=0;i<c.actor_profile_ref_count;++i){
+            lua_rawgeti(l,-1,int(i+1));const int t=lua_gettop(l);
+            lua_read::keys(l,t,{"prefab","profile"});
+            auto &ref=refs[i];ref={};char key[sizeof(VisualActorRig::id)]{};
+            string(l,t,"prefab",ref.prefab,sizeof(ref.prefab));string(l,t,"profile",key,sizeof(key));
+            require(l,lua_read::key_valid(ref.prefab,strlen(ref.prefab))&&lua_read::key_valid(key,strlen(key)),
+                    "invalid actor visual prefab/profile key");
+            const auto *profile=visual_find_profile(c,key);
+            require(l,profile,"unknown actor visual profile reference");
+            ref.profile=uint32_t(profile-rigs);lua_pop(l,1);
+        }
+        lua_pop(l,1);
+        if(c.actor_profile_ref_count)qsort(refs,c.actor_profile_ref_count,sizeof(VisualProfileRef),[](const void *a,const void *b){
+            return strcmp(static_cast<const VisualProfileRef *>(a)->prefab,static_cast<const VisualProfileRef *>(b)->prefab);
+        });
+        for(uint32_t i=1;i<c.actor_profile_ref_count;++i)
+            require(l,strcmp(refs[i-1].prefab,refs[i].prefab)!=0,"duplicate actor visual prefab reference");
+        c.actor_profile_refs=refs;
+    }
+    p.assigned=true;return 0;
 }
 assets::AssetError decode_visuals(const assets::AssetInput &in,assets::AssetArena *arena,void *,void **out) {
     if(!in.bytes||!in.size||in.size>source_limit)return {assets::ASSET_DECODE,0};
@@ -401,11 +429,19 @@ bool visual_appearance_matches(const VisualActorRig &rig,const AppearanceLayout 
     }
     return true;
 }
-const VisualActorRig *visual_find_actor_rig(const VisualConfig &c,const char *mesh) {
-    if(!mesh)return nullptr;
+const VisualActorRig *visual_find_profile(const VisualConfig &c,const char *profile) {
+    if(!profile)return nullptr;
     uint32_t lo=0,hi=c.actor_rig_count;
-    while(lo<hi){const uint32_t mid=lo+(hi-lo)/2;if(strcmp(c.actor_rigs[mid].mesh,mesh)<0)lo=mid+1;else hi=mid;}
-    return lo<c.actor_rig_count&&!strcmp(c.actor_rigs[lo].mesh,mesh)?c.actor_rigs+lo:nullptr;
+    while(lo<hi){const uint32_t mid=lo+(hi-lo)/2;if(strcmp(c.actor_rigs[mid].id,profile)<0)lo=mid+1;else hi=mid;}
+    return lo<c.actor_rig_count&&!strcmp(c.actor_rigs[lo].id,profile)?c.actor_rigs+lo:nullptr;
+}
+const VisualActorRig *visual_find_actor_rig(const VisualConfig &c,const char *prefab) {
+    if(!prefab)return nullptr;
+    uint32_t lo=0,hi=c.actor_profile_ref_count;
+    while(lo<hi){const uint32_t mid=lo+(hi-lo)/2;if(strcmp(c.actor_profile_refs[mid].prefab,prefab)<0)lo=mid+1;else hi=mid;}
+    if(lo>=c.actor_profile_ref_count)return nullptr;
+    const auto &ref=c.actor_profile_refs[lo];
+    return !strcmp(ref.prefab,prefab)&&ref.profile<c.actor_rig_count?c.actor_rigs+ref.profile:nullptr;
 }
 const char *visual_find_deposit_model(const VisualConfig &c,const char *resource) {
     if(!resource)return nullptr;
