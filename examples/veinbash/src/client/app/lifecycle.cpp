@@ -42,6 +42,11 @@ bool init(Client &c, const RunOptions &options) {
     if(size_t(c.content->resource_count)>SIZE_MAX/sizeof(ResourceAmount))return false;
     c.hud_stock_rows=static_cast<ResourceAmount *>(calloc(c.content->resource_count,sizeof(ResourceAmount)));
     if(c.content->resource_count&&!c.hud_stock_rows)return false;
+    // A native entity can contribute at most one actor and one building
+    // marker; an observed deposit contributes at most its footprint+point.
+    const uint64_t marker_limit=2*(uint64_t(c.match->world.max_entities)+c.match->economy.deposit_count);
+    if(marker_limit>SIZE_MAX||!minimap_markers_init(&c.minimap_cache,size_t(marker_limit),c.assets.limits.max_host_bytes)||
+       uint64_t(map_cell_count(c.match->world.map))*4>SIZE_MAX)return false;
     c.fog_pixels=static_cast<uint8_t *>(malloc(map_cell_count(c.match->world.map)));
     if(!c.fog_pixels||!fog_present(c)||
        !gfx::texture_create(&c.fog_texture,int(map_columns(c.match->world.map)),int(map_rows(c.match->world.map)),
@@ -122,7 +127,7 @@ void cleanup(Client &c) {
     client_audio_detach(c.audio);
     presentation_destroy(&c.present);
     match_destroy(c.match);c.match=nullptr;
-    free(c.fog_pixels);free(c.map_marks);free(c.map_marks_previous);free(c.hud_stock_rows);
+    minimap_markers_destroy(&c.minimap_cache);free(c.fog_pixels);free(c.map_marks);free(c.map_marks_previous);free(c.hud_stock_rows);
     selection_destroy(&c.selection);free(c.pending_sites);free(c.new_actors);free(c.command_members);free(c.gather_tools);
     client_assets_destroy(&c.assets);
     client_audio_destroy(c.audio);

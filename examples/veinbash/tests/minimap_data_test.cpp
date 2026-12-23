@@ -3,10 +3,77 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 namespace v=veingine::examples::veinbash;
 namespace a=veingine::assets;
 static void check(bool valid,const char *label){if(!valid){fprintf(stderr,"Minimap data: %s\n",label);exit(1);}}
-int main(){
+static uint64_t marker_clock(){timespec t{};check(clock_gettime(CLOCK_MONOTONIC,&t)==0,"clock");return uint64_t(t.tv_sec)*1000000000+t.tv_nsec;}
+static void direct_marks(const v::TerrainDefinition &t,const v::MinimapMarker *records,size_t count,uint8_t *pixels,size_t bytes,const uint8_t *fog,float memory){
+    memset(pixels,0,bytes);for(size_t i=0;i<count;++i){const auto &m=records[i];
+        check(v::minimap_stamp(t,pixels,bytes,m.rect,m.rgb,m.priority,m.fog?fog:nullptr,memory),"direct reference stamp");}
+}
+static void observe(v::MinimapMarkerCache &cache,const v::MinimapMarker *records,size_t count,size_t statics,uint64_t rev,float memory){
+    check(statics<=count&&v::minimap_markers_begin(&cache),"observe begin");
+    for(size_t i=0;i<statics;++i)check(v::minimap_markers_add(&cache,records[i]),"observe static marker");
+    check(v::minimap_markers_static_end(&cache),"static prefix boundary");
+    for(size_t i=statics;i<count;++i)check(v::minimap_markers_add(&cache,records[i]),"observe dynamic marker");
+    check(v::minimap_markers_end(&cache,rev,memory),"observe complete");
+}
+static void dirty_marker_semantics(){
+    v::TerrainDefinition t{};t.columns=4;t.rows=3;t.cell_size=.7f;
+    v::MinimapMarkerCache cache{};check(!v::minimap_markers_init(&cache,8,1)&&v::minimap_markers_init(&cache,8,8*sizeof(v::MinimapMarker)),"explicit record budget");
+    uint8_t fog[12]{v::FOG_UNKNOWN,v::FOG_EXPLORED,v::FOG_VISIBLE,v::FOG_VISIBLE,v::FOG_VISIBLE,v::FOG_VISIBLE},actual[48]{},reference[48]{};
+    v::MinimapMarker records[]{{{0,0,3,1},{.2f,.4f,.1f},112,true},{{1,0,2,1},{1,.5f,0},160,true},
+        {{1,0,3,2},{.1f,.2f,.8f},215,true},{{2,0,3,1},{.8f,.1f,.1f},176,true},{{2,0,3,1},{.1f,.8f,.1f},176,true},{{3,0,4,1},{.8f,.6f,.2f},216,false}};
+    auto verify=[&](size_t n,size_t statics,uint64_t rev,float memory){
+        observe(cache,records,n,statics,rev,memory);check(cache.dirty,"actual visual change invalidates");
+        direct_marks(t,records,n,reference,sizeof(reference),fog,memory);
+        check(v::minimap_markers_compose(&cache,t,actual,sizeof(actual),fog)&&!memcmp(actual,reference,sizeof(actual)),"exact bytes including equal-priority overwrite and fog");
+        v::minimap_markers_accept(&cache);
+    };
+    verify(6,3,1,.5f);const auto allocated=cache.capacity,composed=cache.compositions;
+    for(uint32_t frame=0;frame<100;++frame){observe(cache,records,6,3,1,.5f);check(!cache.dirty&&cache.compositions==composed&&cache.capacity==allocated,"idle unchanged no compose or growth");}
+    // Same-priority order affects pixels; changing the input sequence cannot
+    // be missed by set/hash equality even on a shared cell.
+    const auto tmp=records[3];records[3]=records[4];records[4]=tmp;verify(6,3,1,.5f);
+    records[5].rect={3,1,4,2};verify(6,3,1,.5f); // actor cell crossing
+    records[5].rgb[0]=.2f;verify(6,3,1,.5f); // owner/tint
+    fog[1]=v::FOG_VISIBLE;verify(6,3,2,.5f); // visibility revision
+    verify(6,3,2,.7f); // actual memory dimming input
+    for(size_t i=1;i<6;++i)records[i-1]=records[i];
+    verify(5,2,2,.7f); // depleted observed footprint removal
+    verify(4,2,2,.7f); // dead/despawned actor removal
+    observe(cache,records,4,2,2,.7f);check(!cache.dirty,"known unchanged resource and actor records remain idle");
+    // A prior pending composition is never cleared by another unchanged scan.
+    records[3].priority=240;observe(cache,records,4,2,2,.7f);observe(cache,records,4,2,2,.7f);check(cache.dirty,"dirty retained until upload acknowledged");
+    verify(4,2,2,.7f);
+    records[0]={{0,0,1,1},{1,0,0},255,false};verify(1,1,3,.7f);
+    observe(cache,records,1,1,4,.7f);check(!cache.dirty,"fog-only update irrelevant to exclusively owned marks");
+    v::minimap_markers_destroy(&cache);
+}
+static void marker_benchmark(uint32_t markers,uint32_t columns){
+    v::TerrainDefinition t{};t.columns=columns;t.rows=columns;t.cell_size=1;
+    const size_t cells=size_t(columns)*columns,bytes=cells*4;
+    auto *records=static_cast<v::MinimapMarker *>(malloc(size_t(markers)*sizeof(v::MinimapMarker)));
+    auto *pixels=static_cast<uint8_t *>(malloc(bytes)),*previous=static_cast<uint8_t *>(malloc(bytes));
+    auto *fog=static_cast<uint8_t *>(malloc(cells));check(records&&pixels&&previous&&fog,"benchmark bounded buffers");
+    memset(fog,v::FOG_VISIBLE,cells);
+    for(uint32_t i=0;i<markers;++i){const uint32_t x=i%columns,z=i/columns%columns;records[i]={{x,z,x+1,z+1},{.2f,.5f,.8f},176,true};}
+    v::MinimapMarkerCache cache{};check(v::minimap_markers_init(&cache,markers,size_t(markers)*sizeof(v::MinimapMarker)),"benchmark record budget");
+    const size_t statics=markers/8;observe(cache,records,markers,statics,1,.5f);
+    check(v::minimap_markers_compose(&cache,t,previous,bytes,fog),"initial actual compose");v::minimap_markers_accept(&cache);
+    constexpr uint32_t frames=32;uint64_t direct_ns=0,cached_ns=0;
+    for(uint32_t frame=0;frame<frames;++frame){const auto start=marker_clock();direct_marks(t,records,markers,pixels,bytes,fog,.5f);
+        check(!memcmp(pixels,previous,bytes),"direct idle image identical");direct_ns+=marker_clock()-start;
+        const auto begin=marker_clock();observe(cache,records,markers,statics,1,.5f);check(!cache.dirty,"idle cached skip full compose/compare");cached_ns+=marker_clock()-begin;
+    }
+    check(cache.compositions==1&&cache.observed_records==uint64_t(markers)*(frames+1),"no idle recomposition or raster scan");
+    printf("Minimap %u records %u² cells, %u idle frames: direct %.3fms/frame cached %.3fms/frame, full compositions %u→0 after initial, cache %zuB\n",markers,columns,frames,double(direct_ns)/frames/1e6,double(cached_ns)/frames/1e6,frames,cache.capacity*sizeof(v::MinimapMarker));
+    v::minimap_markers_destroy(&cache);free(records);free(pixels);free(previous);free(fog);
+}
+int main(int argc,char **argv){
+    if(argc==2&&!strcmp(argv[1],"--marks-bench")){marker_benchmark(128,128);marker_benchmark(100000,512);return 0;}
+    dirty_marker_semantics();
     // Rectangular fractional-metre cells catch off-by-one density rounding; the
     // minimap always shares the authoritative cell dimensions and exact roads.
     v::Content c{};uint16_t costs[12]{};for(auto &cost:costs)cost=1;

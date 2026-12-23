@@ -1,5 +1,6 @@
 #pragma once
 #include "client/assets/assets.hpp"
+#include "client/ui/minimap_data.hpp"
 #include "client/render/portrait.hpp"
 #include "client/render/weather_fx.hpp"
 #include "presentation/selection.hpp"
@@ -47,6 +48,7 @@ struct Client {
     gfx::Texture fog_texture{},minimap_marks{};
     uint8_t *fog_pixels{},*map_marks{},*map_marks_previous{};
     uint64_t fog_uploaded{};
+    MinimapMarkerCache minimap_cache{};
     r3::Bounds3D *deposit_bounds{};uint8_t *deposit_bounds_valid{},*deposit_seen{};bool deposit_bounds_ready{};
     PresentationWorld present{};
     r3::RenderComponents render_ids{};

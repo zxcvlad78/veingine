@@ -192,7 +192,7 @@
 - [x] #21 resolved visual bindings; #30 clear/rebind stale LOD and actual world-facing visual child; native/Cloud.
 - [x] #16 strict VRIG/VSKM V2 ordered identity/topology/bind and actual per-rig export, 51 skmesh/3 rig, all authored original clips preserved, 34/34 native plus Cloud110/110 including actual GL skin/shadow/LOD; real salvager cargo frame inspected, full/recruit/crowd/combat PASS.
 - [x] #22/#32 shared inventory listing and presented row identity/paging; #27 minimized audio update; #24 actual nearest anchor work/counters, cached stationary selection. Native/Cloud.
-- [ ] #23 measure minimap idle cost and improve dirty updates without wasteful duplicate state.
+- [x] #23 exact dirty marker stream from existing fog traversal, no duplicate ECS scans or idle raster/compare/upload, native8/8 and measured means128/100k; Cloud110/110 plus actual full/crowd all minimap pixels exactly identical.
 - [x] #15 one authoritative map placement/harvest/Transform/native footprint and exact occupancy stamp, same entity on depletion; no old coordinate/UI authority, native31/31+Cloud108/108 full/crowd/combat.
 - [x] #9 mixed prefab may instantiate as mobile when its actual circular Motion encloses Footprint; no static stamp or ConstructionState for mobile, no invalid static moving building; regression native/Cloud. Precise dynamic rectangle solver and generic MapObject prefab authoring/relocation remain.
 - [x] #14 actual independent presentation ECS for render/actor children/LOD/picking/portrait/camera/audio; authoritative digest across proxy churn, native31/31+Cloud109/109 real all scenarios. Separate authored view budgets/large-world dirty extraction remain optimization follow-up.

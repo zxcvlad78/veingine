@@ -1,5 +1,6 @@
 #include "client/render/view.hpp"
 #include "client/app/util.hpp"
+#include "client/ui/ui_draw.hpp"
 #include "presentation/surface/terrain.hpp"
 #include "simulation/world/fog.hpp"
 #include "simulation/economy/logistics.hpp"
@@ -132,21 +133,13 @@ const BuildingView *owned_building(Client &c,ecs::EcsEntity e,BuildingView *out)
 bool owned_building(Client &c,ecs::EcsEntity e){BuildingView b{};return owned_building(c,e,&b)!=nullptr;}
 bool fog_present(Client &c){
     const auto owner=c.match->players[c.local_player].entity;
+    if(!minimap_markers_begin(&c.minimap_cache))return false;
     bool ok=true;
     auto show=[&](ecs::EcsEntity e,bool visible){
         auto *v=static_cast<scene::Visibility *>(ecs::ecs_get(c.present.ecs,presentation_proxy(c.present,e),c.present.scene.visibility));
         if(!v){ok=false;return;}
         v->visible=visible;
     };
-    visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &t){
-        show(e,(a.owner == owner)||surveyed(c,t.translation.x,t.translation.z));
-    });
-    visit_corpses(c,[&](ecs::EcsEntity e,const ActorView &,const scene::Transform &t){
-        show(e,surveyed(c,t.translation.x,t.translation.z));
-    });
-    visit_buildings(c,[&](ecs::EcsEntity e,const BuildingView &b,const scene::Transform &t){
-        show(e,(b.owner == owner)||surveyed(c,t.translation.x,t.translation.z));
-    });
     for(uint32_t i=0;i<c.match->economy.deposit_count;++i){
         const auto e=logistics_deposit_entity(c.match->logistics,i);LogisticsAccess point{};
         if(!logistics_deposit_access(c.match->logistics,i,&point)){ok=false;continue;}
@@ -159,8 +152,28 @@ bool fog_present(Client &c){
         // In explored fog draw the last observed static silhouette. Do not
         // consult hidden current stock (which could reveal foreign work).
         show(e,visibility!=FOG_UNKNOWN&&c.deposit_seen[i]);
+        ok=minimap_observe_deposit(c,e,point,visibility,c.deposit_seen[i])&&ok;
     }
+    // The visibility writes are independent. Emit markers in the original
+    // minimap order: deposits, buildings, then moving actors.
+    visit_buildings(c,[&](ecs::EcsEntity e,const BuildingView &b,const scene::Transform &t){
+        show(e,(b.owner == owner)||surveyed(c,t.translation.x,t.translation.z));
+        if(b.definition<c.content->building_count){const auto &def=*c.content->buildings[b.definition];
+            ok=minimap_observe_entity(c,e,b.owner,t,true,prefab_width(def),prefab_depth(def))&&ok;
+        }
+    });
+    ok=minimap_markers_static_end(&c.minimap_cache)&&ok;
+    visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &t){
+        show(e,(a.owner == owner)||surveyed(c,t.translation.x,t.translation.z));
+        ok=minimap_observe_entity(c,e,a.owner,t,false,0,0)&&ok;
+    });
+    // Corpses keep their real visible world proxies but never receive
+    // minimap actor marks, exactly as the previous live-actor traversal.
+    visit_corpses(c,[&](ecs::EcsEntity e,const ActorView &,const scene::Transform &t){
+        show(e,surveyed(c,t.translation.x,t.translation.z));
+    });
     const auto revision=fog_revision(c.match->fog,c.local_player);
+    ok=minimap_markers_end(&c.minimap_cache,revision,c.config->fog_memory_darkness)&&ok;
     if(revision!=c.fog_uploaded){
         const auto *cells=fog_cells(c.match->fog,c.local_player);
         const uint8_t memory=uint8_t(lroundf(c.config->fog_memory_darkness*UINT8_MAX));
