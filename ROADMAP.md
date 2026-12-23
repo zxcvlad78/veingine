@@ -186,7 +186,8 @@
 - [x] #3 aligned required/default (bundle и single), #5 атомарная публикация репликации без частичного отказа записи, #33 checked const-контракты Scene/Audio/Renderer; native checked13/13 + scoped sanitizer5/5.
 - [x] #1 сохранить правильный файл при неудачном Open / Save As; #26 prepared codec lookup/offset; typed asset binding; actual Cloud UI 3 themes/save-path/chooser, native+sanitizer.
 - [x] #2 storage group reservation/progress/explicit terminal; #6 authoritative gather visibility; #7 exact shared physical/path geometry; native31/31+Cloud108/108 and extended scenarios.
-- [ ] #18 exact route clearance cache measured native 10/10; Cloud pending. #19 copied snapshot batch and grouped query profiling pending.
+- [x] #18 exact route clearance cache measured native10/10; Cloud basic/full/crowd/queue actual PASS; matched 8→1 fields (-87.5% bytes), p50 3.103→.563ms.
+- [ ] #19 copied snapshot batch and grouped query profiling pending.
 - [x] #4 recruit rollback; #20 pool creation with shared auto policy; #28 valid fixed-tick catch-up pacing; #8 optional Health, #29 after-death sight; native/Cloud regressions.
 - [x] #21 resolved visual bindings; #30 clear/rebind stale LOD and actual world-facing visual child; native/Cloud.
 - [ ] #16 versioned stable ordered joint identities/rest and actual per-rig compatible assets (2 people rigs same joint count, different19/20 bind matrices; shared cargo needs true per-rig export).

@@ -27,6 +27,9 @@ enum ActorStatus { ACTORS_OK, ACTORS_INVALID, ACTORS_LIMIT, ACTORS_OCCUPIED, ACT
 struct ActorRuntimeStats {
     uint32_t actors, travelling, moved, blocked, arrived, unreachable;
     size_t scratch_bytes, spatial_bytes, route_bytes, terrain_bytes;
+    // Lifetime counters, saturating; cache_full includes requests for which
+    // a selected-only transactional replacement subsequently succeeds.
+    uint64_t route_requests{},route_cache_hits{},route_builds{},route_rebuilds{},route_cache_full{};
 };
 // One runtime for one authoritative world. ECS owns all persistent actor state.
 // This object owns bounded route caches and reusable spatial/simulation scratch.

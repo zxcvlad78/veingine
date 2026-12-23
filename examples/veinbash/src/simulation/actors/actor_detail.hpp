@@ -14,8 +14,8 @@ struct ActorRow {
 struct RouteSlot {
     FlowField *field;
     uint32_t goal, generation;
-    float radius;
-    uint64_t revision;
+    float radius; // exemplar for rebuilding the identical clearance graph
+    uint64_t clearance_key,revision;
     bool active, valid, replanned, tree;
 };
 struct FormationMember {

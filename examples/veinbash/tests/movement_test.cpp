@@ -1,4 +1,5 @@
 #include "simulation/actors/actors.hpp"
+#include "simulation/actors/navigation.hpp"
 #include "content/content.hpp"
 #include "simulation/world/map.hpp"
 #include "veingine/ecs/component.hpp"
@@ -573,8 +574,49 @@ static void exact_corridor(float radius,bool fits){
         check(order(w,unit).state==v::MOVE_ARRIVED&&pos(w,unit).x==4.5f,"actual swept motion traverses exact-width corridor");}
     v::actors_destroy(actors);v::world_destroy(&w);v::content_destroy(&content);
 }
+static void shared_clearance_cache(){
+    v::Content content{};scenario(&content,24,24,1,false);v::World w{};
+    check(v::world_create(&w,&content,{{32,32,32},1<<20}),"cache class world");
+    auto *actors=v::actors_create(&w,{12,1,1<<20,64,4,8});e::EcsEntity owner{},ids[9]{};
+    check(actors&&v::world_add_player(&w,0,&owner)==e::ECS_OK,"one-field cache owner");
+    v::ActorSpawn spawn[9]{};
+    for(uint32_t i=0;i<9;++i)spawn[i]={owner,0,-8.5f,-7.5f+2.f*i};
+    check(v::actors_spawn(actors,spawn,9,ids)==v::ACTORS_OK,"separate actual actors");
+    uint64_t shared{};check(v::flow_clearance_key(w.map,.25f,&shared),"first exact dilation key");
+    for(uint32_t i=0;i<9;++i){
+        const float radius=i==8?nextafterf(.5f,INFINITY):.25f+float(i)/32;
+        const v::Motion motion{2,radius};uint64_t key{};
+        check(e::ecs_set(w.ecs,ids[i],w.motion,&motion)==e::ECS_OK&&v::flow_clearance_key(w.map,radius,&key)&&
+            (key==shared)==(i<8),"native radii map to same exact class only");
+    }
+    const uint64_t start=now_ns();
+    for(uint32_t i=0;i<8;++i){
+        check(v::actors_move_access(actors,owner,ids[i],.5f,.5f,5.f)==v::ACTORS_OK,"same class access accepted with one field");
+        for(uint32_t j=0;j<i;++j)check(order(w,ids[j]).route==order(w,ids[i]).route&&order(w,ids[j]).destination!=order(w,ids[i]).destination,"shared graph distinct access slots");
+    }
+    const uint64_t elapsed=now_ns()-start;
+    check(v::actors_move_access(actors,owner,ids[8],.5f,.5f,5.f)==v::ACTORS_LIMIT&&order(w,ids[8]).state==v::MOVE_IDLE,"adjacent physical radius class cannot steal active field");
+    const auto stats=v::actors_stats(actors);
+    check(stats.route_requests==9&&stats.route_builds==1&&stats.route_cache_hits==7&&stats.route_cache_full==1,"one real build seven reuse hits one distinct-class refusal");
+    uint32_t arrived{};
+    for(uint32_t tick=0;tick<300&&arrived<8;++tick){
+        check(v::actors_tick(actors,.1f),"shared graph physical movement");arrived=0;
+        for(uint32_t i=0;i<8;++i){const auto p=pos(w,ids[i]);const float radius=v::actor_collision_radius(w,ids[i]);
+            check(v::map_footprint_clear(w.map,p.x,p.z,radius*2,radius*2),"actual physical footprint stays clear");
+            arrived+=order(w,ids[i]).state==v::MOVE_ARRIVED;
+        }
+    }
+    check(arrived==8,"all independently reserved access commands arrive");
+    printf("Exact clearance cache: 8/8 access commands, 1 build, 7 hits, adjacent-class limit; issue %.3f ms\n",double(elapsed)/1e6);
+    v::actors_destroy(actors);v::world_destroy(&w);v::content_destroy(&content);
+    scenario(&content,16,12,1.2f,false);check(v::world_create(&w,&content,{{16,32,32},1<<20}),"fractional key world");
+    uint64_t first{},second{},repeat{};
+    check(v::flow_clearance_key(w.map,.1f,&first)&&v::flow_clearance_key(w.map,nextafterf(.1f,INFINITY),&second)&&
+        v::flow_clearance_key(w.map,.1f,&repeat)&&first==repeat&&first!=second,"fractional grid keys preserve exact radii");
+    v::world_destroy(&w);v::content_destroy(&content);
+}
 int main(int argc,char **argv){
-    if(argc==1){exact_corridor(nextafterf(.5f,0),true);exact_corridor(.5f,true);exact_corridor(nextafterf(.5f,INFINITY),false);straight_targets();access_near_side();actual_body_scale();equal_cost_corner();logic();elevated();stationary_detour();retained_detour_repair();physical_detour_radius();blocked_player_click();formation_through_gap();return 0;}
+    if(argc==1){shared_clearance_cache();exact_corridor(nextafterf(.5f,0),true);exact_corridor(.5f,true);exact_corridor(nextafterf(.5f,INFINITY),false);straight_targets();access_near_side();actual_body_scale();equal_cost_corner();logic();elevated();stationary_detour();retained_detour_repair();physical_detour_radius();blocked_player_click();formation_through_gap();return 0;}
     check(argc==3 && (!strcmp(argv[1],"--scale")||!strcmp(argv[1],"--formation-scale")),"usage: movement_test [--scale|--formation-scale count]");
     char *end{}; unsigned long n=strtoul(argv[2],&end,10); check(*argv[2]&&!*end&&n<=UINT32_MAX,"unit count");
     scale(uint32_t(n),!strcmp(argv[1],"--formation-scale"));

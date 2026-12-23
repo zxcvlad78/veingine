@@ -14,6 +14,11 @@ size_t flow_allocated_bytes(const FlowField *); // requested object and all reus
 // axis-aligned square clearance at cell centers. Zero means point navigation.
 // A failed build invalidates the field rather than exposing the previous goal.
 bool flow_build(FlowField *, const TerrainMap *, uint32_t target, float radius = 0);
+// Exact clearance graph equivalence for one immutable map geometry. Binary
+// power-of-two grids share cell dilation classes; fractional grids retain the
+// exact native radius, because rounded cell centres can shift boundaries.
+// This key is not a physical radius and must never be used for swept collision.
+bool flow_clearance_key(const TerrainMap *,float radius,uint64_t *out);
 FlowStatus flow_next(const FlowField *, const TerrainMap *, uint32_t from, uint32_t *next,
                      uint64_t *distance = nullptr);
 // Build subtree intervals over the existing shortest-path parent tree. Reuses

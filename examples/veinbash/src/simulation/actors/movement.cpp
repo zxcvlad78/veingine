@@ -32,7 +32,9 @@ RouteSlot *route_slot(Actors *a, RouteHandle handle) {
     auto &s = a->routes[handle.index];
     return s.generation == handle.generation ? &s : nullptr;
 }
-bool rebuild_route(RouteSlot &route,const TerrainMap *map){
+void bump(uint64_t &v){if(v!=UINT64_MAX)++v;}
+bool rebuild_route(Actors *a,RouteSlot &route,const TerrainMap *map,bool revision_change=false){
+    bump(a->stats.route_builds);if(revision_change)bump(a->stats.route_rebuilds);
     return flow_build(route.field,map,route.goal,route.radius)&&(!route.tree||flow_prepare_tree(route.field,map));
 }
 uint32_t destination(const RouteSlot &route,const MoveOrder &order){
@@ -46,14 +48,18 @@ void mark_active(Actors *a) {
 // Caller owns the world/map. Cache only shared
 // target+clearance pairs; unused slots retain allocated scratch for reuse.
 ActorStatus acquire_route(Actors *a, uint32_t goal, float radius, RouteHandle *out) {
+    bump(a->stats.route_requests);
+    uint64_t clearance{};
+    if(!flow_clearance_key(a->world->map,radius,&clearance))return ACTORS_NO_PATH;
     const uint64_t revision = map_revision(a->world->map);
     uint32_t free_slot = UINT32_MAX;
     for (uint32_t i = 0; i < a->config.max_routes; ++i) {
         auto &route = a->routes[i];
-        if (route.generation && route.goal == goal && route.radius == radius) {
+        if (route.generation && route.goal == goal && route.clearance_key == clearance) {
+            bump(a->stats.route_cache_hits);
             if (route.revision != revision) {
                 if (!detail::collect(a)) return ACTORS_INVALID;
-                route.valid = rebuild_route(route,a->world->map);
+                route.valid = rebuild_route(a,route,a->world->map,true);
                 route.revision = revision;
                 for (uint32_t j = 0; j < a->count; ++j)
                     if (a->rows[j].order->route.index == i &&
@@ -75,7 +81,7 @@ ActorStatus acquire_route(Actors *a, uint32_t goal, float radius, RouteHandle *o
         for (uint32_t i = 0; i < a->config.max_routes; ++i)
             if (!a->routes[i].active && a->routes[i].generation != UINT32_MAX) { free_slot = i; break; }
     }
-    if (free_slot == UINT32_MAX) return ACTORS_LIMIT;
+    if (free_slot == UINT32_MAX){bump(a->stats.route_cache_full);return ACTORS_LIMIT;}
     auto &route = a->routes[free_slot];
     if (!route.field) {
         route.field = flow_create(map_cell_count(a->world->map), a->config.max_flow_bytes);
@@ -83,8 +89,8 @@ ActorStatus acquire_route(Actors *a, uint32_t goal, float radius, RouteHandle *o
         a->stats.route_bytes += flow_allocated_bytes(route.field);
     }
     ++route.generation;
-    route.goal = goal; route.radius = radius; route.revision = revision;route.tree=false;
-    route.valid = rebuild_route(route,a->world->map);
+    route.goal = goal; route.radius = radius; route.clearance_key=clearance;route.revision = revision;route.tree=false;
+    route.valid = rebuild_route(a,route,a->world->map);
     if (!route.valid) return ACTORS_NO_PATH;
     *out = {free_slot, route.generation};
     return ACTORS_OK;
@@ -167,17 +173,22 @@ SweepStatus sweep(const Actors *a,uint32_t i,const spatial::Point &from,const sp
 // swept footprint, so skipping flow waypoints cannot cut blocked corners.
 // Uniform open terrain is a convex rectangle: only endpoint clearance is
 // necessary, giving the large empty-map/100k formation a constant-time LOS.
-bool terrain_line_cost(const TerrainMap *map,float radius,const spatial::Point &from,
+bool terrain_line_cost(const TerrainMap *map,const FlowField *field,float radius,const spatial::Point &from,
                        const spatial::Point &to,uint16_t uniform,double *out){
     const double dx=double(to.x)-from.x,dz=double(to.z)-from.z,cell=map_cell_size(map);
     const double distance=length(dx,dz)/cell;
     if(!isfinite(distance))return false;
+    uint32_t first{},last{};
+    if(!map_world_to_cell(map,from.x,from.z,&first)||!map_world_to_cell(map,to.x,to.z,&last))return false;
+    auto in_graph=[&](uint32_t c){uint32_t next{};const auto state=flow_next(field,map,c,&next);
+        return state==FlowStatus::step||state==FlowStatus::reached;};
+    if(!in_graph(first)||!in_graph(last))return false;
     if(uniform){
+        // Both actual swept bounds and the shared graph's rectangular centre
+        // domain are convex on a fully uniform unobstructed map.
         if(!terrain_sweep(map,radius,from,from)||!terrain_sweep(map,radius,to,to))return false;
         *out=distance*uniform;return true;
     }
-    uint32_t first{},last{};
-    if(!map_world_to_cell(map,from.x,from.z,&first)||!map_world_to_cell(map,to.x,to.z,&last))return false;
     const uint32_t columns=map_columns(map),rows=map_rows(map);
     const double gx=double(from.x)/cell+columns*.5,gz=double(from.z)/cell+rows*.5;
     const double vx=dx/cell,vz=dz/cell;
@@ -192,14 +203,11 @@ bool terrain_line_cost(const TerrainMap *map,float radius,const spatial::Point &
         if(x<0||x>=columns||z<0||z>=rows)return false;
         const double end=fmin(1.,fmax(t,fmin(tx,tz)));
         if(end>t||end==1){
-            uint16_t weight{};float center_x{},center_z{};
+            uint16_t weight{};
             const uint32_t crossed=uint32_t(x)+uint32_t(z)*columns;
-            // Every crossed cell must also belong to the clearance graph.
-            // A legal off-centre footprint alone is insufficient: entering
-            // a cell whose centre is inaccessible would strand the flow.
-            if(!map_cell_cost(map,crossed,&weight)||!weight||
-               !map_cell_center(map,crossed,&center_x,&center_z)||
-               !map_footprint_clear(map,center_x,center_z,radius*2,radius*2))return false;
+            // Physical radius may differ within a cached graph or a mixed-size
+            // formation. Enter only cells reachable in that actual shared graph.
+            if(!map_cell_cost(map,crossed,&weight)||!weight||!in_graph(crossed))return false;
             const spatial::Point point=end==1?to:spatial::Point{from.key,float(double(from.x)+dx*end),float(double(from.z)+dz*end)};
             if(!terrain_sweep(map,radius,previous,point))return false;
             cost+=(end-t)*distance*weight;
@@ -321,7 +329,7 @@ bool detour(const Actors *a,uint32_t row,const RouteSlot &route,uint32_t cell,ui
 uint32_t route_waypoint(const Actors *a,uint32_t row,const RouteSlot &route,uint32_t cell,uint32_t next,uint32_t target){
     const auto *map=a->world->map;auto &order=*a->rows[row].order;const auto &p=a->old_positions[row];
     const auto uniform=flow_uniform_cost(route.field,map);
-    const float radius=route.radius;
+    const float radius=a->rows[row].radius;
     const double size=map_cell_size(map),local_range=size*a->detour_max_ring;
     spatial::Point center{row,0,0},goal{row,0,0};
     if(!map_cell_center(map,cell,&center.x,&center.z)||!map_cell_center(map,target,&goal.x,&goal.z))return no_waypoint;
@@ -337,7 +345,7 @@ uint32_t route_waypoint(const Actors *a,uint32_t row,const RouteSlot &route,uint
         // approach, not just static geometry. Far-away moving crowds still
         // use the ordinary per-tick exact swept collision and local repairs.
         const bool local=distance<=local_range;
-        if(terrain_line_cost(map,radius,p,goal,uniform,&cost)&&
+        if(terrain_line_cost(map,route.field,radius,p,goal,uniform,&cost)&&
            (uniform||(flow_path_cost(route.field,map,cell,target,&tree_cost)&&
              cost<=double(tree_cost)+slack+DBL_EPSILON*fmax(1.,cost)))&&
            (!local||sweep_actors(a,row,p,goal)==SWEEP_CLEAR))return target;
@@ -352,7 +360,7 @@ uint32_t route_waypoint(const Actors *a,uint32_t row,const RouteSlot &route,uint
         if(!map_cell_center(map,candidate,&endpoint.x,&endpoint.z)||!map_cell_cost(map,candidate,&weight)||!weight)break;
         route_cost+=weight;
         double cost{};
-        if(terrain_line_cost(map,radius,p,endpoint,uniform,&cost)&&
+        if(terrain_line_cost(map,route.field,radius,p,endpoint,uniform,&cost)&&
            cost<=route_cost+DBL_EPSILON*fmax(1.,cost)&&sweep_actors(a,row,p,endpoint)==SWEEP_CLEAR)best=candidate;
         if(candidate==target)break;
         uint32_t after{};
@@ -503,7 +511,7 @@ bool update_routes(Actors *a) {
         auto &route = a->routes[i];
         route.replanned = route.active && route.revision != revision;
         if (!route.replanned) continue;
-        route.valid = rebuild_route(route,a->world->map);
+        route.valid = rebuild_route(a,route,a->world->map,true);
         route.revision = revision;
     }
     // One dense pass even when many fields were rebuilt; no route × actors scan.
@@ -611,7 +619,7 @@ ActorStatus acquire_selected_route(Actors *a,uint32_t goal,float radius,uint32_t
         if(!staged->field)return ACTORS_LIMIT;
         staged->generation=a->routes[replacement].generation+1;
         staged->goal=goal;staged->radius=radius;staged->revision=map_revision(map);
-        if(!rebuild_route(*staged,map)){flow_destroy(staged->field);*staged={};return ACTORS_NO_PATH;}
+        if(!flow_clearance_key(map,radius,&staged->clearance_key)||!rebuild_route(a,*staged,map)){flow_destroy(staged->field);*staged={};return ACTORS_NO_PATH;}
         staged->valid=true;*handle={replacement,staged->generation};
     }else if(acquired!=ACTORS_OK)return acquired;
     *route=staged->field?staged:route_slot(a,*handle);
@@ -769,7 +777,7 @@ ActorStatus access_order(Actors *a,ecs::EcsEntity owner,ecs::EcsEntity actor,flo
         if(!flow_path_cost(route->field,map,current,cell,&tree_cost))return;
         double rank=double(tree_cost)+start_cost,direct{};
         const spatial::Point endpoint{0,px,pz};
-        if(terrain_line_cost(map,radius,origin,endpoint,uniform,&direct))rank=fmin(rank,direct);
+        if(terrain_line_cost(map,route->field,radius,origin,endpoint,uniform,&direct))rank=fmin(rank,direct);
         const double secondary=target_distance;
         if(rank<cost||(rank==cost&&secondary<tie)){best=cell;cost=rank;tie=secondary;}
     });

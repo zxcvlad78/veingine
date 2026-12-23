@@ -39,6 +39,17 @@ void flow_destroy(FlowField *field) { free(field); }
 size_t flow_allocated_bytes(const FlowField *field) {
     return field ? sizeof(FlowField) + size_t(field->capacity) * stride : 0;
 }
+bool flow_clearance_key(const TerrainMap *map,float radius,uint64_t *out){
+    if(!map||!out||!isfinite(radius)||radius<0)return false;
+    int exponent{};
+    if(frexpf(map->cell_size,&exponent)==.5f||radius==0){
+        const double extent=fmax(0.,ceil(double(radius)/map->cell_size-.5));
+        if(extent>=map->columns||extent>=map->rows||extent*2+1>map->columns||extent*2+1>map->rows)return false;
+        *out=uint64_t(extent);return true;
+    }
+    uint32_t bits{};static_assert(sizeof(bits)==sizeof(radius));memcpy(&bits,&radius,sizeof(bits));
+    *out=(UINT64_C(1)<<32)|bits;return true;
+}
 namespace {
 // Non-power-of-two grids can round binary32 actual cell centres off their
 // mathematical centres. Use the same axis raster as movement at those actual
@@ -72,18 +83,13 @@ bool exact_clearance(FlowField &field,const TerrainMap &map,float radius){
     return true;
 }
 bool clearance(FlowField &field, const TerrainMap &map, float radius) {
-    if (!isfinite(radius) || radius < 0)
-        return false;
-    int exponent{};
-    if(radius>0&&frexpf(map.cell_size,&exponent)!=.5f)return exact_clearance(field,map,radius);
+    uint64_t key{};
+    if(!flow_clearance_key(&map,radius,&key))return false;
+    if(key>>32)return exact_clearance(field,map,radius);
     // Power-of-two cell sizes have exactly representable binary32 centres.
     // A neighbor cell intersects a square centered on this cell when its
     // near edge lies strictly inside the radius. Exact boundary contact is OK.
-    const double extent = fmax(0, ceil(double(radius) / map.cell_size - .5));
-    if (extent >= map.columns || extent >= map.rows || extent * 2 + 1 > map.columns ||
-        extent * 2 + 1 > map.rows)
-        return false;
-    const uint32_t k = uint32_t(extent);
+    const uint32_t k = uint32_t(key);
     if (!k) {
         for (uint32_t i = 0; i < map.count; ++i)
             field.passable[i] = detail::effective_cost(map, i) != 0;
