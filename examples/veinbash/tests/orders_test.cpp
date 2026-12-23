@@ -1,6 +1,6 @@
-#include "orders.hpp"
-#include "content.hpp"
-#include "map.hpp"
+#include "simulation/orders.hpp"
+#include "content/content.hpp"
+#include "simulation/world/map.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include <math.h>
@@ -35,7 +35,7 @@ static void setup(Fixture &f,uint32_t route_count=8){
     check(v::world_create(&f.w,&f.c,{{32,32,32},1<<20}),"world");
     f.actors=v::actors_create(&f.w,{8,route_count,1<<20,64,4,8});
     f.log=v::logistics_create(&f.w,f.actors,&f.economy,{64,4,1<<20});
-    f.construction=v::construction_create(&f.w,f.actors,f.log,&f.economy);
+    f.construction=v::construction_create(&f.w,f.actors,f.log,&f.economy,f.w.max_entities);
     f.combat=v::combat_create(&f.w,f.actors,f.economy.blocked_retry_ns);
     check(f.actors&&f.log&&f.construction&&f.combat,"authoritative systems");
     check(!v::orders_create(&f.w,f.actors,f.log,f.construction,f.combat,8,2,64,500000000),"reject undersized queue budget");
@@ -61,7 +61,6 @@ static v::MoveOrder move(Fixture &f,e::EcsEntity actor){
 static s::Vec3 pos(Fixture &f,e::EcsEntity actor){
     const auto *m=static_cast<const s::Transform *>(e::ecs_get_const(f.w.ecs,actor,f.w.scene.local));check(m,"position");return m->translation;
 }
-static bool same(v::RouteHandle a,v::RouteHandle b){return a.index==b.index&&a.generation==b.generation;}
 static void tick(Fixture &f){
     const auto p=pos(f,f.units[0]);
     check(v::actors_tick(f.actors,.1f)&&v::logistics_tick(f.log,100000000)&&v::construction_tick(f.construction,100000000)&&
@@ -75,12 +74,12 @@ static void moves(){
     Fixture f{};setup(f);
     check(issue(f,{v::ORDER_MOVE,{},{},{},-1.5f,.5f},false,2).accepted==2,"shared direct formation");
     const auto original=move(f,f.units[0]).route;
-    check(original.generation&&same(original,move(f,f.units[1]).route),"initial shared tree");
+    check(original.generation&&(original == move(f,f.units[1]).route),"initial shared tree");
     check(issue(f,{v::ORDER_MOVE,{},{},{},2.5f,.5f},true,2).accepted==2&&
           issue(f,{v::ORDER_MOVE,{},{},{},5.5f,.5f},true,2).accepted==2,"append two group commands");
     check(issue(f,{v::ORDER_MOVE,{},{},{},6.5f,.5f},true,2).status==v::ORDER_LIMIT,"queue full rejects atomically");
     check(issue(f,{v::ORDER_MOVE,{},{},{},100,100},false,2).status==v::ORDER_REJECTED&&
-          same(original,move(f,f.units[0]).route)&&view(f,f.units[0]).pending==2,"failed direct replacement preserves active route and FIFO");
+          (original == move(f,f.units[0]).route)&&view(f,f.units[0]).pending==2,"failed direct replacement preserves active route and FIFO");
     check(v::orders_issue(f.orders,f.enemy,f.units,1,{v::ORDER_STOP},false).status==v::ORDER_OWNER,"foreign stop rejected");
     bool saw_second=false,saw_third=false;
     for(unsigned i=0;i<300;++i){

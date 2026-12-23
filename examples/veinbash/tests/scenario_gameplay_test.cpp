@@ -1,9 +1,9 @@
 #include "asset_wait.hpp"
-#include "client_config.hpp"
-#include "logistics.hpp"
-#include "construction.hpp"
-#include "recruitment.hpp"
-#include "navigation.hpp"
+#include "content/client_config.hpp"
+#include "simulation/economy/logistics.hpp"
+#include "simulation/economy/construction.hpp"
+#include "simulation/economy/recruitment.hpp"
+#include "simulation/actors/navigation.hpp"
 #include <math.h>
 #include "veingine/ecs/component.hpp"
 #include <stdio.h>
@@ -42,7 +42,7 @@ int main(int argc,char **argv){
     auto *actors=v::actors_create(&world,{cfg->actor_limit,cfg->route_count,size_t(cfg->flow_budget_mib)*1024*1024,cfg->estimated_move_cost,cfg->detour_near_metres,cfg->detour_max_metres});
     auto *log=actors?v::logistics_create(&world,actors,&economy,{cfg->inventory_stacks,cfg->inventory_terms,size_t(cfg->inventory_budget_mib)*1024*1024}):nullptr;
     check(actors&&log,"actual logistics runtime");
-    auto *construction=v::construction_create(&world,actors,log,&economy);
+    auto *construction=v::construction_create(&world,actors,log,&economy,cfg->construction_limit);
     auto *training=v::recruitment_create(&world,actors,log,&economy);
     check(construction&&training,"actual construction and training runtime");
     auto *players=static_cast<e::EcsEntity *>(calloc(cfg->player_count,sizeof(e::EcsEntity)));

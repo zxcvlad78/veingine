@@ -1,5 +1,5 @@
-#include "fog.hpp"
-#include "content.hpp"
+#include "simulation/world/fog.hpp"
+#include "content/content.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include <stdio.h>

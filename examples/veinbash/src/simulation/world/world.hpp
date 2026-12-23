@@ -1,0 +1,83 @@
+#pragma once
+
+#include "veingine/ecs/world.hpp"
+#include "veingine/scene/transform.hpp"
+
+namespace veingine::examples::veinbash {
+struct Content;
+struct TerrainMap;
+struct WorldConfig { ecs::EcsConfig ecs; size_t terrain_bytes; };
+
+// A world borrows immutable validated content until world_destroy.
+// An AssetServer view is only valid if the entire lifetime is a read-only phase,
+// with no mutations/pump/reload/release before world destruction.
+// The caller
+// owns all command authorization and the order in which commands are applied.
+struct World {
+    ecs::EcsWorld *ecs{};
+    const Content *content{};
+    scene::SceneComponents scene{};
+    ecs::EcsComponent player{}, building{}, actor{}, movement{};
+    TerrainMap *map{};
+    uint32_t max_entities{};
+};
+struct Player {
+    uint32_t starting_building;
+    ecs::EcsEntity headquarters; // nonzero even if its owner later loses the building
+};
+struct Actor {
+    uint32_t definition;
+    ecs::EcsEntity owner;
+    float hp;
+};
+struct RouteHandle { uint32_t index, generation; };
+constexpr bool operator==(RouteHandle lhs, RouteHandle rhs) {
+    return lhs.index == rhs.index && lhs.generation == rhs.generation;
+}
+enum MoveState : uint8_t { MOVE_IDLE, MOVE_TRAVELLING, MOVE_ARRIVED, MOVE_BLOCKED, MOVE_NO_PATH, MOVE_STALE };
+struct MoveOrder {
+    RouteHandle route;
+    uint32_t waypoint;
+    MoveState state;
+    uint32_t detour_goal{UINT32_MAX}; // local repair target; invalidated with shared route
+    uint32_t destination{UINT32_MAX}; // reserved formation cell; otherwise shared route goal
+    uint32_t detour_steps{}; // actual remaining swept BFS edges to retained detour goal
+    ecs::EcsEntity authorized_owner{}; // actual player who authorized this route
+};
+struct Building {
+    uint32_t definition;
+    ecs::EcsEntity owner;
+    float hp;
+    bool finished{true}; // HQ initially finished; other sites require construction
+};
+enum PlacementStatus {
+    PLACEMENT_OK,
+    PLACEMENT_INVALID,
+    PLACEMENT_ALREADY_PLACED,
+    PLACEMENT_OUTSIDE_MAP,
+    PLACEMENT_OCCUPIED,
+    PLACEMENT_BLOCKED,
+    PLACEMENT_LIMIT,
+    PLACEMENT_UNSEEN
+};
+
+bool world_create(World *, const Content *, WorldConfig);
+void world_destroy(World *);
+ecs::EcsStatus world_add_player(World *, uint32_t starting_building, ecs::EcsEntity *);
+// Position is the footprint center in map coordinates. For the initial flat
+// map, placement can use any point whose entire footprint fits inside the map.
+// Occupied footprints and blocked terrain reject the command; touching geometric
+// boundaries are allowed if the conservative terrain-cell overlay permits it.
+// Read-only authoritative geometry/ownership/capacity preflight. The actual
+// operation revalidates the same checks before committing ECS and terrain.
+PlacementStatus world_check_headquarters_placement(const World *,ecs::EcsEntity player,float x,float z);
+PlacementStatus world_check_building_placement(const World *,ecs::EcsEntity player,uint32_t definition,float x,float z);
+PlacementStatus world_place_headquarters(World *, ecs::EcsEntity player, float x, float z,
+                                         ecs::EcsEntity *out);
+// Low-level authoritative site placement: requires a live owned HQ, and
+// always creates an unfinished site. Construction owns economy/stock checks.
+PlacementStatus world_place_building(World *, ecs::EcsEntity player, uint32_t definition,
+                                     float x, float z, ecs::EcsEntity *out);
+// Removal must restore the terrain overlay. Do not despawn buildings directly.
+bool world_remove_building(World *, ecs::EcsEntity);
+} // namespace veingine::examples::veinbash

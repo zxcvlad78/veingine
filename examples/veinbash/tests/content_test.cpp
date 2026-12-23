@@ -1,4 +1,4 @@
-#include "../content.hpp"
+#include "content/content.hpp"
 #include "asset_wait.hpp"
 #include "veingine/assets/mesh.hpp"
 #include "veingine/assets/server.hpp"

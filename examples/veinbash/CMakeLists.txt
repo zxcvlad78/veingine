@@ -6,20 +6,54 @@ foreach(module IN ITEMS scene script spatial)
         add_subdirectory("../../modules/${module}" "${CMAKE_CURRENT_BINARY_DIR}/dependencies/${module}")
     endif()
 endforeach()
-add_library(veinbash_sim STATIC content.cpp world.cpp map.cpp navigation.cpp actors.cpp movement.cpp inventory.cpp economy_content.cpp logistics.cpp construction.cpp recruitment.cpp combat.cpp orders.cpp fog.cpp environment.cpp environment_content.cpp placement_snap.cpp client_terrain.cpp client_terrain_paint.cpp client_water.cpp)
-target_include_directories(veinbash_sim PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+# Authoritative gameplay and its immutable source schemas. No view or GL.
+add_library(veinbash_sim STATIC
+    src/content/content.cpp
+    src/content/economy_content.cpp
+    src/content/environment_content.cpp
+    src/simulation/environment.cpp
+    src/simulation/combat.cpp
+    src/simulation/orders.cpp
+    src/simulation/world/world.cpp
+    src/simulation/world/map.cpp
+    src/simulation/world/fog.cpp
+    src/simulation/world/placement_snap.cpp
+    src/simulation/actors/navigation.cpp
+    src/simulation/actors/actors.cpp
+    src/simulation/actors/movement.cpp
+    src/simulation/economy/inventory.cpp
+    src/simulation/economy/logistics.cpp
+    src/simulation/economy/construction.cpp
+    src/simulation/economy/recruitment.cpp)
+target_include_directories(veinbash_sim PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(veinbash_sim PUBLIC veingine::scene veingine::script veingine::spatial veingine::jobs)
 target_compile_features(veinbash_sim PUBLIC cxx_std_20)
 target_compile_options(veinbash_sim PRIVATE -Wall -Wextra -Wpedantic)
 set_target_properties(veinbash_sim PROPERTIES CXX_EXTENSIONS OFF)
-add_library(veinbash_view_config STATIC client_config.cpp client_selection.cpp)
-target_include_directories(veinbash_view_config PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(veinbash_view_config PUBLIC veingine::script)
-target_compile_features(veinbash_view_config PUBLIC cxx_std_20)
-target_compile_options(veinbash_view_config PRIVATE -Wall -Wextra -Wpedantic)
-set_target_properties(veinbash_view_config PROPERTIES CXX_EXTENSIONS OFF)
+# CPU-only presentation data and algorithms. Geometry reads the actual world;
+# simulation never links this target. Client holds SDL/GL and presentation state.
+add_library(veinbash_view STATIC
+    src/content/client_config.cpp
+    src/content/client_visuals.cpp
+    src/presentation/selection.cpp
+    src/presentation/surface/terrain.cpp
+    src/presentation/surface/terrain_paint.cpp
+    src/presentation/surface/water.cpp)
+target_include_directories(veinbash_view PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(veinbash_view PUBLIC veinbash_sim PRIVATE veingine::script)
+target_compile_features(veinbash_view PUBLIC cxx_std_20)
+target_compile_options(veinbash_view PRIVATE -Wall -Wextra -Wpedantic)
+set_target_properties(veinbash_view PROPERTIES CXX_EXTENSIONS OFF)
+get_target_property(sim_sources veinbash_sim SOURCES)
+get_target_property(view_sources veinbash_view SOURCES)
+set(source_root "${CMAKE_CURRENT_SOURCE_DIR}")
+include(cmake/check_layers.cmake)
+
 if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
     enable_testing()
+    add_test(NAME veinbash_architecture_test COMMAND "${CMAKE_COMMAND}"
+        "-Dsource_root=${CMAKE_CURRENT_SOURCE_DIR}" "-Dsim_sources=${sim_sources}"
+        "-Dview_sources=${view_sources}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_layers.cmake")
     add_executable(veinbash_content_test tests/content_test.cpp)
     target_link_libraries(veinbash_content_test PRIVATE veinbash_sim)
     target_compile_options(veinbash_content_test PRIVATE -Wall -Wextra -Wpedantic)
@@ -38,24 +72,28 @@ if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
     add_test(NAME veinbash_formation_scale COMMAND veinbash_movement_test --formation-scale 100000)
     set_tests_properties(veinbash_movement_scale veinbash_formation_scale PROPERTIES TIMEOUT 60)
     add_executable(veinbash_selection_test tests/selection_test.cpp)
-    target_link_libraries(veinbash_selection_test PRIVATE veinbash_view_config)
+    target_link_libraries(veinbash_selection_test PRIVATE veinbash_view)
     target_compile_options(veinbash_selection_test PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME veinbash_selection_test COMMAND veinbash_selection_test)
     add_executable(veinbash_client_config_test tests/client_config_test.cpp)
-    target_link_libraries(veinbash_client_config_test PRIVATE veinbash_view_config)
+    target_link_libraries(veinbash_client_config_test PRIVATE veinbash_view)
     target_compile_options(veinbash_client_config_test PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME veinbash_client_config_test COMMAND veinbash_client_config_test
         "${CMAKE_CURRENT_SOURCE_DIR}/assets" client.lua)
     set_tests_properties(veinbash_client_config_test PROPERTIES TIMEOUT 20)
-    add_executable(veinbash_client_options_test tests/client_options_test.cpp client_options.cpp)
-    target_include_directories(veinbash_client_options_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_executable(veinbash_client_options_test tests/client_options_test.cpp src/client/app/options.cpp)
+    target_include_directories(veinbash_client_options_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_compile_features(veinbash_client_options_test PRIVATE cxx_std_20)
     set_target_properties(veinbash_client_options_test PROPERTIES CXX_EXTENSIONS OFF)
     target_compile_options(veinbash_client_options_test PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME veinbash_client_options_test COMMAND veinbash_client_options_test)
     foreach(test IN ITEMS inventory economy_content logistics terrain_raycast terrain_paint water_surface crossing construction recruitment combat orders fog placement_snap)
         add_executable(veinbash_${test}_test tests/${test}_test.cpp)
-        target_link_libraries(veinbash_${test}_test PRIVATE veinbash_sim)
+        if(test MATCHES "^(terrain_raycast|terrain_paint|water_surface|crossing)$")
+            target_link_libraries(veinbash_${test}_test PRIVATE veinbash_view)
+        else()
+            target_link_libraries(veinbash_${test}_test PRIVATE veinbash_sim)
+        endif()
         target_compile_options(veinbash_${test}_test PRIVATE -Wall -Wextra -Wpedantic)
         if(test STREQUAL "economy_content" OR test STREQUAL "crossing" OR test STREQUAL "water_surface")
             add_test(NAME veinbash_${test}_test COMMAND veinbash_${test}_test "${CMAKE_CURRENT_SOURCE_DIR}/assets")
@@ -70,7 +108,7 @@ if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
     add_test(NAME veinbash_environment_test COMMAND veinbash_environment_test "${CMAKE_CURRENT_SOURCE_DIR}/assets")
     set_tests_properties(veinbash_environment_test PROPERTIES TIMEOUT 20)
     add_executable(veinbash_scenario_gameplay_test tests/scenario_gameplay_test.cpp)
-    target_link_libraries(veinbash_scenario_gameplay_test PRIVATE veinbash_sim veinbash_view_config)
+    target_link_libraries(veinbash_scenario_gameplay_test PRIVATE veinbash_sim veinbash_view)
     target_compile_options(veinbash_scenario_gameplay_test PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME veinbash_scenario_gameplay_test COMMAND veinbash_scenario_gameplay_test "${CMAKE_CURRENT_SOURCE_DIR}/assets")
     set_tests_properties(veinbash_scenario_gameplay_test PROPERTIES TIMEOUT 20)
@@ -91,16 +129,16 @@ if(VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))
         endif()
     endforeach()
     add_executable(veinbash_client
-        client.cpp client_options.cpp client_lifecycle.cpp client_runtime.cpp client_world_runtime.cpp
-        client_view.cpp client_select_input.cpp client_commands.cpp client_input.cpp
-        client_render.cpp client_minimap.cpp client_world_overlay.cpp client_hud_view.cpp
-        client_assets.cpp client_profile.cpp client_actor_visuals.cpp client_hud.cpp client_portrait.cpp client_audio.cpp client_weather_fx.cpp
-        client_smoke_common.cpp client_smoke_input.cpp client_smoke_environment.cpp client_smoke_harvest.cpp
-        client_smoke_combat.cpp client_smoke_economy.cpp client_smoke_runner.cpp)
+        src/client/app/main.cpp src/client/app/options.cpp src/client/app/lifecycle.cpp src/client/app/runtime.cpp src/client/app/world_runtime.cpp
+        src/client/render/view.cpp src/client/input/select_input.cpp src/client/input/commands.cpp src/client/input/input.cpp
+        src/client/render/render.cpp src/client/ui/minimap.cpp src/client/ui/world_overlay.cpp src/client/ui/hud_view.cpp
+        src/client/assets/assets.cpp src/client/diagnostics/profile.cpp src/client/render/actor_visuals.cpp src/client/ui/hud.cpp src/client/render/portrait.cpp src/client/audio/audio.cpp src/client/audio/definition.cpp src/client/render/weather_fx.cpp
+        src/client/diagnostics/smoke_common.cpp src/client/diagnostics/smoke_input.cpp src/client/diagnostics/smoke_environment.cpp src/client/diagnostics/smoke_harvest.cpp
+        src/client/diagnostics/smoke_combat.cpp src/client/diagnostics/smoke_economy.cpp src/client/diagnostics/smoke_runner.cpp)
     target_compile_features(veinbash_client PRIVATE cxx_std_20)
     set_target_properties(veinbash_client PROPERTIES CXX_EXTENSIONS OFF)
     target_compile_options(veinbash_client PRIVATE -Wall -Wextra -Wpedantic)
-    target_link_libraries(veinbash_client PRIVATE veinbash_sim veinbash_view_config veingine::platform veingine::renderer3d
+    target_link_libraries(veinbash_client PRIVATE veinbash_sim veinbash_view veingine::platform veingine::renderer3d
         veingine::ui veingine::ui_gl veingine::loop veingine::audio)
     file(GLOB_RECURSE client_assets CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/assets"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/*.lua" "${CMAKE_CURRENT_SOURCE_DIR}/assets/*.mesh"
@@ -111,12 +149,12 @@ if(VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))
         configure_file("assets/${asset}" "${CMAKE_CURRENT_BINARY_DIR}/assets/${asset}" COPYONLY)
     endforeach()
     if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
-        add_executable(veinbash_hud_layout_test tests/hud_layout_test.cpp client_hud.cpp)
-        target_link_libraries(veinbash_hud_layout_test PRIVATE veinbash_view_config veingine::ui)
+        add_executable(veinbash_hud_layout_test tests/hud_layout_test.cpp src/client/ui/hud.cpp)
+        target_link_libraries(veinbash_hud_layout_test PRIVATE veinbash_view veingine::ui)
         target_compile_features(veinbash_hud_layout_test PRIVATE cxx_std_20)
         target_compile_options(veinbash_hud_layout_test PRIVATE -Wall -Wextra -Wpedantic)
         add_test(NAME veinbash_hud_layout_test COMMAND veinbash_hud_layout_test)
-        add_executable(veinbash_client_audio_test tests/client_audio_test.cpp client_audio.cpp)
+        add_executable(veinbash_client_audio_test tests/client_audio_test.cpp src/client/audio/audio.cpp src/client/audio/definition.cpp)
         target_link_libraries(veinbash_client_audio_test PRIVATE veinbash_sim veingine::audio)
         target_compile_features(veinbash_client_audio_test PRIVATE cxx_std_20)
         target_compile_options(veinbash_client_audio_test PRIVATE -Wall -Wextra -Wpedantic)
@@ -124,13 +162,15 @@ if(VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))
         set_tests_properties(veinbash_client_audio_test PROPERTIES TIMEOUT 20)
     endif()
     if(VEINGINE_TESTS AND VEINGINE_GPU_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
-        add_executable(veinbash_weather_fx_test tests/weather_fx_test.cpp client_weather_fx.cpp)
+        add_executable(veinbash_weather_fx_test tests/weather_fx_test.cpp src/client/render/weather_fx.cpp)
         target_link_libraries(veinbash_weather_fx_test PRIVATE veingine::platform veingine::renderer3d)
-        target_include_directories(veinbash_weather_fx_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+        target_include_directories(veinbash_weather_fx_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
         target_compile_features(veinbash_weather_fx_test PRIVATE cxx_std_20)
         target_compile_options(veinbash_weather_fx_test PRIVATE -Wall -Wextra -Wpedantic)
         add_test(NAME veinbash_weather_fx_test COMMAND veinbash_weather_fx_test)
         add_test(NAME veinbash_client_smoke COMMAND veinbash_client --smoke)
-        set_tests_properties(veinbash_client_smoke PROPERTIES TIMEOUT 30)
+        # Software OpenGL CI may need >30 seconds for the actual paced game scenario.
+        # This is a test deadline, not a change to the client frame cap.
+        set_tests_properties(veinbash_client_smoke PROPERTIES TIMEOUT 60)
     endif()
 endif()

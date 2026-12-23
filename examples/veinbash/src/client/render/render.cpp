@@ -1,0 +1,146 @@
+#include "client/render/render.hpp"
+#include "client/app/util.hpp"
+#include "client/render/view.hpp"
+#include "client/input/select_input.hpp"
+#include "client/ui/ui_draw.hpp"
+#include "client/audio/audio.hpp"
+#include "veingine/graphics/device.hpp"
+#include <GL/glew.h>
+#include <limits.h>
+#include <stdlib.h>
+
+namespace veingine::examples::veinbash::client {
+bool draw(void *opaque, const loop::LoopFrame *frame) {
+    auto &c = *static_cast<Client *>(opaque);
+    // Every render entry, including diagnostic captures, obeys the configured cap.
+    // Inactive windows need fewer GPU submissions; minimized windows need none.
+    const SDL_WindowFlags flags = SDL_GetWindowFlags(c.window.handle);
+    const uint32_t hz = !c.smoke && !(flags & SDL_WINDOW_INPUT_FOCUS)
+                            ? c.config->background_frame_hz : c.config->frame_hz;
+    constexpr uint64_t ns_per_second = 1000000000ULL;
+    const uint64_t period = (ns_per_second + hz - 1) / hz;
+    uint64_t started = SDL_GetTicksNS();
+    if (c.last_draw_ns) {
+        while (started - c.last_draw_ns < period) {
+            SDL_DelayNS(period - (started - c.last_draw_ns));
+            started = SDL_GetTicksNS();
+        }
+        if (c.smoke && started - c.last_draw_ns < c.diagnostics.min_draw_interval_ns)
+            c.diagnostics.min_draw_interval_ns = started - c.last_draw_ns;
+    }
+    const uint64_t previous_draw=c.last_draw_ns;
+    c.last_draw_ns = started;
+    if (c.smoke) ++c.diagnostics.paced_draws;
+    if ((!c.smoke || c.visible_smoke) && (flags & SDL_WINDOW_MINIMIZED)) {
+        c.view_valid = false;
+        if(c.visible_smoke){c.running=false;return false;}
+        return true;
+    }
+    if (!pl::window_sizes(c.window, &c.w, &c.h, &c.pw, &c.ph) || c.w <= 0 || c.h <= 0 || c.pw <= 0 ||
+        c.ph <= 0) {
+        c.view_valid = false;
+        return true;
+    }
+    if(!fog_present(c)){status(c,"Fog presentation failed.");c.failed=true;return false;}
+    if(!camera_pose(c)){status(c,"Camera update failed.");c.failed=true;return false;}
+    const double audio_seconds=frame?double(frame->delta_ns)*1e-9:
+        previous_draw?double(started-previous_draw)*1e-9:1./hz;
+    const auto *weather=environment_sample(c.environment);
+    // Set listener and source poses before the single shared ECS hierarchy pass.
+    if(!weather||!client_audio_environment(c.audio,weather->night,weather->rain,weather->wind,audio_seconds)){
+        status(c,"Audio environment update failed.");c.failed=true;return false;
+    }
+    if(!camera_hierarchy(c)){status(c,"Hierarchy update failed.");c.failed=true;return false;}
+    c.view_valid=true;
+    if(!client_audio_frame(c.audio,audio_seconds)){
+        status(c,"Audio mixer update failed.");c.failed=true;return false;
+    }
+    if(!r3::lod_update(c.world.ecs,c.render_ids,c.lod_id,c.assets.lod_sets,c.assets.lod_count,c.assets.server,c.assets.mesh_type,c.camera,float(c.ph),c.smoke?&c.lod_stats:nullptr)){
+        status(c,"LOD selection failed.");c.failed=true;return false;
+    }
+    if(c.hdr.width!=c.pw||c.hdr.height!=c.ph){
+        gfx::RenderTarget replacement{};
+        if(!gfx::target_create(&replacement,c.pw,c.ph,gfx::TargetColorFormat::rgba16f,true,gfx::TextureFilter::nearest,&c.error)){c.failed=true;return false;}
+        gfx::target_destroy(&c.hdr);c.hdr=replacement;
+    }
+    gfx::target_bind(&c.hdr);
+    glViewport(0, 0, c.pw, c.ph);
+    glEnable(GL_DEPTH_TEST);
+    glEnable(GL_CULL_FACE);
+    glDisable(GL_BLEND);
+    glDisable(GL_SCISSOR_TEST);
+    glDepthMask(GL_TRUE);
+    const auto *bg = c.config->colors.clear;
+    glClearColor(bg[0]*weather->tone.clear[0],bg[1]*weather->tone.clear[1],bg[2]*weather->tone.clear[2],1);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glDisable(GL_FRAMEBUFFER_SRGB); // scene radiance remains linear until post
+    const r3::Vec3 shadow_center{c.cx,c.view.target.y,c.cz};
+    float shadow_extent=c.config->shadow_extent;
+    r3::shadow_ground_extent(&shadow_extent,c.view,float(c.w),float(c.h),float(c.config->header_height),
+        float(c.h-c.config->hud_height),c.view.target.y,shadow_center,c.config->shadow_caster_margin,c.config->shadow_extent);
+    const r3::ShadowView sv{shadow_center,shadow_extent,shadow_extent,c.config->shadow_depth,c.config->shadow_bias,true};
+    profile_mark(c.profile,ProfileBoundary::start);
+    const r3::PbrWind wind{weather->wind,{weather->wind_direction[0],weather->wind_direction[1]}};
+    bool ok=r3::shadow_draw(c.shadow,c.world.ecs,c.render_ids,c.light,sv,&c.error,c.visual_seconds,&wind);
+    profile_mark(c.profile,ProfileBoundary::shadow_end);
+    if(ok){
+        const auto *result=r3::shadow_result(c.shadow);
+        if(!result)ok=false;
+        else {auto shadow=*result;shadow.pcf_radius=c.config->shadow_pcf;
+            ok=r3::render_draw(c.render,c.world.ecs,c.render_ids,c.camera,c.light,c.lit,&shadow,&c.error,c.visual_seconds,&wind);}
+    }
+    if(ok){
+        auto rain=c.environment_config->rain_fx;
+        for(unsigned i=0;i<3;++i)rain.colour[i]=fminf(16.f,rain.colour[i]*weather->tone.sky[i]);
+        ok=client_weather_fx_draw(&c.weather_fx,rain,c.vp,c.view,weather->rain,weather->wind,
+                                  weather->wind_direction,c.visual_seconds,&c.error);
+    }
+    profile_mark(c.profile,ProfileBoundary::color_end);
+    r3::Matrix4 projection{};
+    const auto &v=c.view;
+    r3::GroundMask mask{c.fog_texture,{},-c.content->map_width*.5f,-c.content->map_depth*.5f,c.content->map_width,c.content->map_depth};
+    ok=ok&&r3::view_look_at(&mask.view,v.eye,v.target,v.up);
+    const r3::PostSettings post{c.config->exposure,c.config->ao_radius,c.config->ao_strength,c.config->ao_bias,c.config->ao_samples,&mask};
+    gfx::target_bind(nullptr);
+    ok=ok&&r3::projection_perspective(&projection,v.vertical_fov,v.aspect,v.near_plane,v.far_plane)&&
+        r3::post_draw(c.post,c.hdr,nullptr,c.pw,c.ph,projection,post,&c.error);
+    profile_mark(c.profile,ProfileBoundary::post_end);
+    const auto selected=portrait_subject(c);
+    ok=ok&&client_portrait_draw(&c.portrait,c.world,c.render_ids,c.actor_visual_ids,c.assets,c.lod_id,c.lit,c.post,
+        selected,c.selection.count!=0,started,c.visual_seconds,&c.error);
+    ok=ok&&hud(c);profile_mark(c.profile,ProfileBoundary::ui_end);
+    ok=ok&&profile_collect(&c.profile);
+    c.failed |= !ok;
+    return ok;
+}
+bool capture(Client &c, const char *path) {
+    if (c.pw <= 0 || c.ph <= 0 || c.pw > INT_MAX / 4 || size_t(c.pw) > SIZE_MAX / 4 / size_t(c.ph))
+        return false;
+    const size_t bytes = size_t(c.pw) * c.ph * 4;
+    auto *data = static_cast<uint8_t *>(malloc(bytes));
+    bool ok = data && gfx::read_rgba({0, 0, c.pw, c.ph}, data, bytes, &c.error);
+    if (ok) {
+        size_t varied = 0;
+        const int bottom = int(double(c.config->hud_height) * c.ph / c.h);
+        const int top = c.ph - int(double(c.config->header_height) * c.ph / c.h);
+        if(bottom<0||bottom>=top||top>c.ph){free(data);return false;}
+        const auto *reference=data+size_t(bottom)*c.pw*4;
+        const int clear[]{reference[0],reference[1],reference[2]};
+        for (int y = bottom; y < top; ++y)
+            for (int x = 0; x < c.pw; ++x) {
+                const size_t index = (size_t(y) * c.pw + x) * 4;
+                varied += abs(int(data[index]) - clear[0]) > 2 || abs(int(data[index + 1]) - clear[1]) > 2 ||
+                          abs(int(data[index + 2]) - clear[2]) > 2;
+            }
+        ok = varied > 1000;
+    }
+    if (ok && path) {
+        auto *s = SDL_CreateSurfaceFrom(c.pw, c.ph, SDL_PIXELFORMAT_RGBA32, data, c.pw * 4);
+        ok = s && SDL_FlipSurface(s, SDL_FLIP_VERTICAL) && SDL_SaveBMP(s, path);
+        if (s)
+            SDL_DestroySurface(s);
+    }
+    free(data);
+    return ok;
+}
+} // namespace veingine::examples::veinbash::client

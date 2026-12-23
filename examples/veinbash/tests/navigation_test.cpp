@@ -1,5 +1,5 @@
-#include "../map.hpp"
-#include "../navigation.hpp"
+#include "simulation/world/map.hpp"
+#include "simulation/actors/navigation.hpp"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

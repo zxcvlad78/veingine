@@ -1,7 +1,7 @@
-#include "actors.hpp"
+#include "simulation/actors/actors.hpp"
 #include "asset_wait.hpp"
-#include "content.hpp"
-#include "navigation.hpp"
+#include "content/content.hpp"
+#include "simulation/actors/navigation.hpp"
 #include "veingine/ecs/component.hpp"
 #include <math.h>
 #include <stdio.h>

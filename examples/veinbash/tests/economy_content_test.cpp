@@ -1,4 +1,4 @@
-#include "../economy_content.hpp"
+#include "content/economy_content.hpp"
 #include "asset_wait.hpp"
 #include "veingine/assets/server.hpp"
 #include <stdio.h>

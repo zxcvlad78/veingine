@@ -1,5 +1,5 @@
-#include "../content.hpp"
-#include "../inventory.hpp"
+#include "content/content.hpp"
+#include "simulation/economy/inventory.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/world.hpp"
 #include <stdio.h>

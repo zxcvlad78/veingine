@@ -135,3 +135,8 @@
 - [x] SRP клиента: 3574→53 строки entrypoint; отдельные runtime/diagnostic TU, один AssetServer, конфиги окна/погоды/аудио, общий ray-box.
 - [x] Исправить подтверждённые дефекты безопасности и дублирования во всех проверенных подсистемах; regression tests, native aggregate + ASan/UBSan/LSan.
 - [x] Независимая final actual GL (не owner GPU): 101/101 CTest, все 5 расширенных сценариев production/recruit/queue/combat/crowd/environment и альтернативные конфиги PASS, результат записан. Затем вернуться к текущим gameplay задачам (физический контакт инструмента), не возобновлять editor feature work.
+
+### 23 декабря 15:59 — архитектура Veinbash
+- [x] Убрать плоскую директорию: functional src, include paths, отдельные authoritative sim/CPU view/SDL client, guard и документация.
+- [x] Устранить дублирование handle comparison, Lua validators, bootstrap waits, copied HQ/founding state, site budget, audio config/paths и runtime copy/query; native 79/79.
+- [x] Независимая точная Cloud Werror 102/102 + пять реальных игровых сценариев, standalone CPU25/25 без SDL/GL, native 10/10 ASan/UBSan/LSan; итоговый commit.

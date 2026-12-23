@@ -1,0 +1,56 @@
+#pragma once
+#include "simulation/actors/actors.hpp"
+
+namespace veingine::examples::veinbash {
+struct Combat;
+enum CombatStatus {
+    COMBAT_OK, COMBAT_INVALID, COMBAT_OWNER, COMBAT_NO_ATTACK,
+    COMBAT_TARGET_LOST, COMBAT_NO_PATH, COMBAT_BLOCKED, COMBAT_LIMIT, COMBAT_INTERRUPTED
+};
+enum CombatPhase : uint8_t {
+    COMBAT_WAITING, COMBAT_PURSUING, COMBAT_STRIKING, COMBAT_COMPLETE, COMBAT_PAUSED
+};
+// Technical per-order retry memory bound, independent of authored reach.
+inline constexpr uint32_t combat_failed_slot_limit=16;
+struct CombatTask {
+    ecs::EcsEntity owner, target;
+    RouteHandle route;
+    uint64_t elapsed_ns, retry_ns;
+    CombatPhase phase;
+    CombatStatus status;
+    // Keep progress across alternating travelling/blocked movement states.
+    uint64_t stalled_ns{}, best_rank{UINT64_MAX}, route_revision{};
+    double best_distance{};
+    uint32_t best_detour_goal{UINT32_MAX},best_detour_steps{UINT32_MAX};
+    double best_detour_distance{};
+    uint32_t reserved_slot{UINT32_MAX};
+    // Recently failed physical approach destinations for this target location.
+    scene::Vec3 failed_origin{};
+    uint64_t failed_revision{};
+    uint32_t failed_slots[combat_failed_slot_limit]{};
+    uint32_t failed_count{};
+};
+// The caller supplies authoritative visibility for the owner's player. A
+// scenario without fog may pass null. No pursuit or damage of unseen targets.
+// The callback only reads authoritative state; it must not mutate the world.
+using CombatVisible=bool (*)(void *context,ecs::EcsEntity owner,ecs::EcsEntity target);
+// Explicit authored movement recovery interval, separate from attack cadence.
+// Pass the scenario's positive blocked_retry_ns.
+Combat *combat_create(World *,Actors *,uint64_t blocked_retry_ns);
+void combat_destroy(Combat *);
+// Actor-vs-actor attack, owner thread. Valid assignment replaces the combat
+// order and stops old movement. The command dispatcher must cancel any previous
+// work assignment (without stopping the newly accepted combat order).
+CombatStatus combat_assign(Combat *,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity enemy,
+                           CombatVisible visible=nullptr,void *context=nullptr);
+// Clear only this task; stop only its own route, never a replacement order.
+CombatStatus combat_cancel(Combat *,ecs::EcsEntity owner,ecs::EcsEntity actor,bool stop_route=true);
+bool combat_task(const Combat *,ecs::EcsEntity actor,CombatTask *out);
+// Advance after fixed actor movement and existing work systems. A strike is
+// actual HP damage after the authored stationary in-range work interval;
+// stalled access retries at the authored movement recovery interval. Simultaneous hits
+// are collected first and applied once per target in deterministic order.
+// HP0 stops movement and preserves the ECS entity/inventory for the future
+// actual death/corpse lifecycle.
+bool combat_tick(Combat *,uint64_t dt_ns,CombatVisible visible=nullptr,void *context=nullptr);
+} // namespace veingine::examples::veinbash

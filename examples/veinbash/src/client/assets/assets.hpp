@@ -1,0 +1,58 @@
+#pragma once
+#include "content/client_config.hpp"
+#include "content/client_visuals.hpp"
+#include "content/economy_content.hpp"
+#include "content/content.hpp"
+#include "simulation/environment.hpp"
+#include "veingine/assets/server.hpp"
+#include "veingine/graphics/asset.hpp"
+#include "veingine/renderer3d/asset.hpp"
+#include "veingine/renderer3d/skin.hpp"
+#include "veingine/renderer3d/lod.hpp"
+#include "veingine/animation/asset.hpp"
+
+namespace veingine::examples::veinbash {
+struct EquipmentMeshAsset {uint32_t resource,work_clip;float work_contact,work_clip_seconds;assets::AssetHandle mesh,material;};
+struct ActorSkinAsset {
+    assets::AssetHandle rig,palette;
+    renderer3d::Bounds3D bounds,cargo_bounds;
+    uint32_t idle_clip,move_clip,construct_clip,handle_clip,attack_clip,equipment_count,cargo_count;
+    float move_speed,transition_seconds,forward_yaw,turn_speed,attack_clip_seconds,move_clip_seconds,handle_clip_seconds,pickup_contact,drop_contact;
+    float *footfall_phases;
+    uint32_t footfall_count;
+    EquipmentMeshAsset *equipment,*cargo;
+};
+struct ClientAssets {
+    assets::AssetServer *server{};
+    assets::AssetTypeId content_type{}, config_type{}, mesh_type{}, texture_type{}, raw_type{}, economy_type{}, visual_type{}, srgb_type{}, material_type{}, array_linear_type{}, array_srgb_type{},rig_type{},skin_palette_type{}, hud_texture_type{},environment_type{};
+    assets::AssetHandle content{}, config{}, terrain{}, minimap{}, font{}, economy{}, visuals{}, terrain_material{}, water_mesh{}, water_material{}, hud_atlas{},environment{};
+    assets::AssetHandle cursors[CURSOR_COUNT]{};
+    assets::AssetHandle *actors{}, *buildings{}, *actor_materials{}, *building_materials{}, *materials{};
+    assets::AssetHandle *deposit_meshes{}, *deposit_materials{}, *scenery_meshes{}, *scenery_materials{}, *binding_meshes{};
+    assets::AssetHandle *bridge_meshes{}, *bridge_materials{},*site_meshes{},*site_materials{};
+    uint32_t bridge_count{};
+    ActorSkinAsset *skins{};
+    renderer3d::MeshLodSet *lod_sets{};
+    uint32_t lod_count{};
+    uint32_t actor_count{}, building_count{}, material_count{}, deposit_count{}, scenery_count{}, binding_count{};
+    ContentLimits limits{4096, 16 * 1024 * 1024, 16 * 1024 * 1024, 1024 * 1024, 8000000};
+    renderer3d::MeshAssetSettings mesh_settings{graphics::BufferUsage::immutable};
+    graphics::TextureAssetSettings texture_settings{graphics::TextureFormat::rgba8,
+                                                    graphics::TextureFilter::trilinear};
+    graphics::TextureAssetSettings hud_settings{graphics::TextureFormat::rgba8,graphics::TextureFilter::linear};
+    graphics::TextureAssetSettings srgb_settings{graphics::TextureFormat::srgb8_alpha8, graphics::TextureFilter::trilinear,0,true};
+};
+// Bootstrap the single registry and read the authored window configuration
+// before creating a window. Preload GPU assets with its context current.
+// The registry remains read-only throughout the World lifetime.
+bool client_assets_open(ClientAssets *, const char *root, const char *view_config);
+bool client_assets_preload(ClientAssets *, const char *scenario, const char *economy_config,
+                           const char *visual_config, const char *environment_config);
+void client_assets_destroy(ClientAssets *);
+const Content *client_content(const ClientAssets &);
+const ClientConfig *client_config(const ClientAssets &);
+const EconomyContent *client_economy(const ClientAssets &);
+const VisualConfig *client_visuals(const ClientAssets &);
+bool client_mesh_lod(const ClientAssets &,assets::AssetHandle mesh,uint32_t *set);
+bool client_bound_mesh(const ClientAssets &,const char *name,assets::AssetHandle *mesh,assets::AssetHandle *material);
+} // namespace veingine::examples::veinbash

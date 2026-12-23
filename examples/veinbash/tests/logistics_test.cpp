@@ -1,5 +1,5 @@
-#include "../logistics.hpp"
-#include "../map.hpp"
+#include "simulation/economy/logistics.hpp"
+#include "simulation/world/map.hpp"
 #include "veingine/ecs/component.hpp"
 #include <math.h>
 #include <stdio.h>

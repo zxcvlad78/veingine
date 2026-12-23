@@ -1,6 +1,6 @@
-#include "combat.hpp"
-#include "content.hpp"
-#include "map.hpp"
+#include "simulation/combat.hpp"
+#include "content/content.hpp"
+#include "simulation/world/map.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include <math.h>

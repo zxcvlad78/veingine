@@ -1,6 +1,6 @@
-#include "world.hpp"
+#include "simulation/world/world.hpp"
 #include "asset_wait.hpp"
-#include "content.hpp"
+#include "content/content.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/scene/hierarchy.hpp"
@@ -15,9 +15,6 @@ namespace s = veingine::scene;
 namespace as = veingine::assets;
 static void check(bool valid, const char *description) {
     if (!valid) { fprintf(stderr, "Veinbash placement: %s\n", description); exit(1); }
-}
-static bool same(e::EcsEntity lhs, e::EcsEntity rhs) {
-    return lhs.index == rhs.index && lhs.generation == rhs.generation;
 }
 static void static_layout() {
     // All layout coordinates are authored. Two positive footprints overlap
@@ -125,7 +122,7 @@ int main(int argc, char **argv) {
           "different location accepted");
     const auto *p = static_cast<const v::Player *>(e::ecs_get_const(world.ecs, b, world.player));
     const auto *building = static_cast<const v::Building *>(e::ecs_get_const(world.ecs, second, world.building));
-    check(p && building && same(p->headquarters, second) && same(building->owner, b) &&
+    check(p && building && (p->headquarters == second) && (building->owner == b) &&
           building->definition == definition && building->hp == def.hp, "authoritative instance state");
     auto *hierarchy = s::hierarchy_create(4);
     check(hierarchy && s::hierarchy_update(hierarchy, world.ecs, world.scene) == s::HIERARCHY_OK,

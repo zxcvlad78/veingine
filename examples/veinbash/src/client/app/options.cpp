@@ -1,0 +1,65 @@
+#include "client/app/options.hpp"
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+namespace veingine::examples::veinbash::client {
+bool parse_options(int argc,const char *const *argv,RunOptions *out){
+    if(!out||argc<1||!argv)return false;
+    for(int i=0;i<argc;++i)if(!argv[i])return false;
+    RunOptions o{};
+    for (int i = 1; i < argc; ++i) {
+        if (!strcmp(argv[i], "--smoke"))
+            o.smoke = true;
+        else if (!strcmp(argv[i], "--visible-smoke"))
+            o.visible_smoke = true;
+        else if (!strcmp(argv[i], "--production-smoke"))
+            o.production_smoke = true;
+        else if (!strcmp(argv[i], "--recruitment-smoke"))
+            o.recruitment_smoke=o.production_smoke=true;
+        else if(!strcmp(argv[i],"--crowd-smoke"))o.crowd_smoke=true;
+        else if(!strcmp(argv[i],"--combat-smoke"))o.combat_smoke=true;
+        else if(!strcmp(argv[i],"--orders-smoke"))o.orders_smoke=true;
+        else if(!strcmp(argv[i],"--environment-smoke"))o.environment_smoke=true;
+        else if(!strcmp(argv[i],"--environment-capture-prefix")&&i+1<argc)o.environment_capture=argv[++i];
+        else if(!strcmp(argv[i],"--orders-capture")&&i+1<argc)o.orders_capture=argv[++i];
+        else if(!strcmp(argv[i],"--resource-capture")&&i+1<argc)o.resource_capture=argv[++i];
+        else if(!strcmp(argv[i],"--selection-capture")&&i+1<argc)o.selection_capture=argv[++i];
+        else if(!strcmp(argv[i],"--combat-capture")&&i+1<argc)o.combat_capture=argv[++i];
+        else if (!strcmp(argv[i], "--cargo-capture")&&i+1<argc)
+            o.cargo_capture=argv[++i];
+        else if (!strcmp(argv[i], "--work-capture-prefix")&&i+1<argc)
+            o.work_capture_prefix=argv[++i];
+        else if (!strcmp(argv[i], "--ui-capture")&&i+1<argc)
+            o.ui_capture=argv[++i];
+        else if (!strcmp(argv[i], "--profile"))
+            o.profile = true;
+        else if(!strcmp(argv[i],"--capture-height")&&i+1<argc){
+            char *end{};o.capture_height=strtof(argv[++i],&end);
+            if(!end||*end||!isfinite(o.capture_height)||o.capture_height<=0)return false;
+        }
+        else if(!strcmp(argv[i],"--capture-focus"))o.capture_focus=true;
+        else if(!strcmp(argv[i],"--capture-hq"))o.capture_hq=true;
+        else if(!strcmp(argv[i],"--capture-motion-prefix")&&i+1<argc)o.motion_prefix=argv[++i];
+        else if (!strcmp(argv[i], "--capture") && i + 1 < argc)
+            o.capture_path = argv[++i];
+        else if (!strcmp(argv[i], "--assets") && i + 1 < argc)
+            o.root = argv[++i];
+        else if (!strcmp(argv[i], "--scenario") && i + 1 < argc)
+            o.scenario = argv[++i];
+        else if (!strcmp(argv[i], "--view") && i + 1 < argc)
+            o.view = argv[++i];
+        else if(!strcmp(argv[i],"--economy")&&i+1<argc)o.economy=argv[++i];
+        else if(!strcmp(argv[i],"--visuals")&&i+1<argc)o.visuals=argv[++i];
+        else if(!strcmp(argv[i],"--environment")&&i+1<argc)o.environment=argv[++i];
+        else if(!strcmp(argv[i],"--audio")&&i+1<argc)o.audio=argv[++i];
+        else
+            return false;
+    }
+    if((o.crowd_smoke&&o.production_smoke)||(o.combat_smoke&&(o.crowd_smoke||o.production_smoke))||
+       (o.orders_smoke&&(o.combat_smoke||o.crowd_smoke||o.production_smoke))||(o.orders_capture&&!o.orders_smoke)||
+       (o.environment_smoke&&(o.orders_smoke||o.combat_smoke||o.crowd_smoke||o.production_smoke))||(o.environment_capture&&!o.environment_smoke))return false;
+    if((o.visible_smoke||o.production_smoke||o.crowd_smoke||o.profile||o.capture_height>0||o.capture_focus||o.capture_hq||o.motion_prefix||o.cargo_capture||o.ui_capture||o.work_capture_prefix||o.resource_capture||o.selection_capture||o.combat_capture||o.combat_smoke||o.orders_smoke||o.environment_smoke)&&!o.smoke)return false;
+    *out=o;return true;
+}
+} // namespace veingine::examples::veinbash::client

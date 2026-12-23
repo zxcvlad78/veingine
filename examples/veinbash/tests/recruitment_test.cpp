@@ -1,4 +1,4 @@
-#include "recruitment.hpp"
+#include "simulation/economy/recruitment.hpp"
 #include "asset_wait.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"

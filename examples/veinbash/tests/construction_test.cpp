@@ -1,4 +1,4 @@
-#include "construction.hpp"
+#include "simulation/economy/construction.hpp"
 #include "asset_wait.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/assets/server.hpp"
@@ -88,7 +88,7 @@ int main(){
     check(v::world_create(&world,&content_data,{{32,32,32},1<<20}),"actual world");
     auto *actors=v::actors_create(&world,{8,8,1<<20,64});
     auto *log=v::logistics_create(&world,actors,&defs,{64,16,1<<20});
-    auto *c=v::construction_create(&world,actors,log,&defs);
+    auto *c=v::construction_create(&world,actors,log,&defs,1);
     check(actors&&log&&c,"construction runtime");
     e::EcsEntity owner{},enemy{},hq{},worker{},site{};
     check(v::world_add_player(&world,hall,&owner)==e::ECS_OK&&v::world_add_player(&world,hall,&enemy)==e::ECS_OK&&
@@ -108,6 +108,10 @@ int main(){
     check(v::construction_place(c,owner,mill,3,-1,&site)==v::CONSTRUCTION_OK&&
           !building(world,site)->finished&&qty(stock,site,wood)==0&&qty(stock,site,ore)==0,
           "actual empty unfinished site");
+    e::EcsEntity rejected{};
+    check(v::construction_remaining(c)==0 &&
+          v::construction_place(c,owner,mill,-1,4,&rejected)==v::CONSTRUCTION_LIMIT && !rejected.generation,
+          "placement budget is authoritative, rejected previous attempts did not spend it");
     check(v::construction_assign(c,owner,worker,site)==v::CONSTRUCTION_INSUFFICIENT&&
           v::logistics_recipe_start(log,owner,site,0)!=v::LOGISTICS_OK,"no labor or production without materials/finish");
     check(v::construction_deliver(c,owner,worker,site,{wood,1})==v::CONSTRUCTION_BLOCKED,

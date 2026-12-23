@@ -1,6 +1,6 @@
-#include "../client_audio.hpp"
-#include "../content.hpp"
-#include "../actor_timing.hpp"
+#include "client/audio/audio.hpp"
+#include "content/content.hpp"
+#include "simulation/actors/actor_timing.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/scene/hierarchy.hpp"
@@ -170,6 +170,9 @@ int main(int argc,char **argv){
     auto *assets=a::asset_server_create({argv[1],128,2,4,1,512,16<<20,32<<20,4096});
     v::ClientAudio *audio=nullptr;
     check(assets&&v::client_audio_load(&audio,assets,"audio.lua"),"actual authored audio assets");
+    const auto loaded=a::asset_stats(assets);
+    check(loaded.ready==loaded.entries&&loaded.entries>0&&loaded.publications==uint64_t(loaded.entries)+1,
+          "only PCM leases remain; one parsed audio definition was reclaimed");
     v::Content c{};char error[256]{};
     check(v::content_load(&c,source,sizeof(source)-1,{4096,1<<20,4<<20,1<<16,1000000},error,sizeof(error)),"fixture content");
     uint32_t tool{},resource{},fiber{},store_def{},site_def{};

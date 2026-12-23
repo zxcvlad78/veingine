@@ -1,5 +1,5 @@
-#include "client_config.hpp"
-#include "client_visuals.hpp"
+#include "content/client_config.hpp"
+#include "content/client_visuals.hpp"
 #include "asset_wait.hpp"
 #include <stdio.h>
 #include <stdlib.h>
