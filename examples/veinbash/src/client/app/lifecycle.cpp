@@ -87,9 +87,15 @@ bool init(Client &c, const RunOptions &options) {
         for(auto key:c.action_keys)if(key==c.group_keys[i])return false;
         for(uint32_t j=0;j<i;++j)if(c.group_keys[i]==c.group_keys[j])return false;
     }
-    c.render =
-        r3::render_create(ecs::ecs_config(c.present.ecs).max_entities, c.assets.server, c.assets.mesh_type, c.assets.texture_type,c.assets.material_type,c.match_config->actors.max_actors*actor_visual_capacity(c.assets));
-    c.shadow=r3::shadow_create(ecs::ecs_config(c.present.ecs).max_entities,int(c.config->shadow_resolution),c.assets.server,c.assets.mesh_type,c.assets.texture_type,&c.error,c.assets.material_type,c.match_config->actors.max_actors*actor_visual_capacity(c.assets));
+    const uint32_t presentation_limit=ecs::ecs_config(c.present.ecs).max_entities;
+    uint32_t skinned_limit{};
+    if(!actor_visual_skinned_capacity(c.assets,c.match_config->actors,presentation_limit,&skinned_limit)){
+        status(c,"Presentation skinned body budget exceeds entity capacity");return false;
+    }
+    printf("Presentation skinned scratch budget: %u meshes for %u retained/live bodies\n",
+           skinned_limit,actor_body_limit(c.match_config->actors));
+    c.render=r3::render_create(presentation_limit,c.assets.server,c.assets.mesh_type,c.assets.texture_type,c.assets.material_type,skinned_limit);
+    c.shadow=r3::shadow_create(presentation_limit,int(c.config->shadow_resolution),c.assets.server,c.assets.mesh_type,c.assets.texture_type,&c.error,c.assets.material_type,skinned_limit);
     if (!gfx::texture_create(&c.font_texture, int(c.font.width), int(c.font.height),
                             gfx::TextureFormat::mask8, gfx::TextureFilter::linear, c.font.pixels, &c.error))
         return false;

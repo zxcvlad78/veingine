@@ -13,15 +13,19 @@ struct MatchRuntime;
 struct ActorVisualComponents {ecs::EcsComponent animation,state,wearable,actor;ecs::EcsComponent lod{UINT32_MAX};};
 // Rigid actors render on the root; skinned actors use a client-only child.
 ecs::EcsEntity actor_visual_body(const PresentationWorld &,const ActorVisualComponents &,ecs::EcsEntity actor);
-// Adds only the maximum extra body-child entity cost, not a render slot.
+// Maximum presentation entity cost per body: root plus rig/attachment children.
 uint32_t actor_visual_world_capacity(const ClientAssets &);
 // Borrowed attachment entity handles for a portrait/additional render pass.
 // Output includes hidden equipment/cargo/wearables; visibility controls submission.
 // Count-only query: out=nullptr, capacity=0. No fixed human slot count.
 bool actor_visual_parts(const PresentationWorld &,const ActorVisualComponents &,ecs::EcsEntity actor,
                         ecs::EcsEntity *out,uint32_t capacity,uint32_t *count);
-// Worst-case per-actor entity count, includes visible body. Shared by world and portrait.
+// Worst-case rendered parts of one portrait subject, including its body.
 uint32_t actor_visual_capacity(const ClientAssets &);
+// World color and shadow share one bounded skin scratch limit. Includes all
+// authored live+retained bodies, not only active locomotion. Zero is valid
+// for rigid-only assets. Failure leaves output unchanged.
+bool actor_visual_skinned_capacity(const ClientAssets &,const ActorRuntimeConfig &,uint32_t presentation_limit,uint32_t *);
 // Exact authored walk contact crossings observed during last visual update.
 // False only for actors without an authored rig (distance fallback may be used).
 bool actor_visual_footfalls(const PresentationWorld &,const ActorVisualComponents &,ecs::EcsEntity actor,uint32_t *count);

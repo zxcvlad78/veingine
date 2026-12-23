@@ -4,6 +4,7 @@
 #include "client/assets/lod.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
+#include "veingine/ecs/query.hpp"
 #include "veingine/renderer3d/system.hpp"
 #include "veingine/scene/hierarchy.hpp"
 #include "veingine/scene/visibility.hpp"
@@ -252,6 +253,57 @@ int main(){
           same(*static_cast<const s::Transform *>(e::ecs_get_const(present.ecs,body,present.scene.local)),frozen)&&
           same(*static_cast<const s::Transform *>(e::ecs_get_const(world.ecs,actor,world.scene.local)),transform),
           "corpse pose stays fixed and authoritative root unchanged");
+    // Actual retained corpse bodies can outnumber the live movement limit.
+    // Native presentation still owns skin poses for their physical worn meshes.
+    v::ActorRuntimeConfig limits{1,1,1<<20,64};limits.max_bodies=3;
+    uint32_t skin_limit{};
+    check(v::actor_visual_capacity(assets)==3&&v::actor_visual_world_capacity(assets)==4&&
+          v::actor_visual_skinned_capacity(assets,limits,16,&skin_limit)&&skin_limit==9,
+          "live 1, total bodies 3, identical color/shadow skin scratch bound");
+    uint32_t unchanged=skin_limit;
+    check(!v::actor_visual_skinned_capacity(assets,limits,8,&unchanged)&&unchanged==skin_limit,
+          "insufficient presentation capacity rejects instead of silently clamping");
+    auto overflow=limits;overflow.max_bodies=UINT32_MAX;
+    check(!v::actor_visual_skinned_capacity(assets,overflow,UINT32_MAX,&unchanged)&&unchanged==skin_limit,
+          "overflowing body/part product rejected before narrowing");
+    auto invalid=limits;invalid.max_actors=4;
+    check(!v::actor_visual_skinned_capacity(assets,invalid,16,&unchanged)&&unchanged==skin_limit,
+          "body limit below live limit rejected");
+    v::ClientAssets rigid{};
+    check(v::actor_visual_skinned_capacity(rigid,limits,16,&unchanged)&&unchanged==0,
+          "no authored rig reserves no skin scratch");
+    auto *runtime=v::actors_create(&world,limits);
+    const v::Player player{};
+    check(runtime&&e::ecs_add(world.ecs,owner,world.player,&player)==e::ECS_OK&&v::actors_refresh_population(runtime),
+          "body population fixture with actual retained corpse");
+    for(uint32_t i=0;i<2;++i){
+        const v::ActorSpawn spawn{owner,worker,1.f+float(i),1.f};e::EcsEntity newborn{},proxy2{};
+        check(v::actors_spawn(runtime,&spawn,1,&newborn)==v::ACTORS_OK&&
+              v::inventory_attach(stock,newborn,owner,{4,4},slots,2)==v::INVENTORY_OK&&
+              v::inventory_seed_slots(stock,owner,newborn)==v::INVENTORY_OK&&
+              v::presentation_bind(present,newborn,&proxy2)==e::ECS_OK&&
+              v::actor_visual_attach(present,world,render,visual,assets,stock,newborn,draw),
+              "spawn actual body with two equipped meshes above live-only limit");
+        const v::Health dead{0};
+        check(e::ecs_add(world.ecs,newborn,world.health,&dead)==e::ECS_OK&&
+              v::actors_retire_bodies(runtime,&newborn,1,2+i)&&v::presentation_sync(present)&&
+              v::actor_visual_update(present,world,render,visual,assets,stock,.25),"retire while preserving skin poses");
+    }
+    const auto population=v::actors_stats(runtime);
+    check(population.actors==0&&population.bodies==3&&population.corpses==3,"persistent bodies exceed live capacity");
+    e::EcsQuery skin_query{};e::EcsBatch skin_batch{};uint32_t actual_visible=0;
+    check(e::ecs_query_begin(present.ecs,{&render.skin,1},{},&skin_query)==e::ECS_OK,"actual visible skin query");
+    e::EcsStatus skin_status{};
+    while((skin_status=e::ecs_query_next(&skin_query,&skin_batch))==e::ECS_OK)
+        for(uint32_t i=0;i<skin_batch.count;++i)actual_visible+=s::scene_visible(present.ecs,skin_batch.entities[i],present.scene);
+    check(skin_status==e::ECS_END&&actual_visible==6&&actual_visible>limits.max_actors*v::actor_visual_capacity(assets)&&
+          actual_visible<=skin_limit,"retained visible skin parts exceed original live-only scratch, fit new limit");
+    const v::ActorSpawn refused{owner,worker,-3,1};e::EcsEntity sentinel{99,99};
+    check(v::actors_spawn(runtime,&refused,1,&sentinel)==v::ACTORS_LIMIT&&sentinel==e::EcsEntity{99,99},
+          "authoritative body admission rejects over-limit new body without allocating visuals");
+    v::actors_destroy(runtime);
+    printf("Veinbash corpse skin capacity: %u actual visible skin parts, live-only %u, body-aware %u PASS\n",
+           actual_visible,limits.max_actors*v::actor_visual_capacity(assets),skin_limit);
     uint32_t replacement{};
     check(v::content_find_prefab(content,"hall",&replacement),"resolve different authored prefab");
     const v::PrefabRef changed{&content.prefabs[replacement]};

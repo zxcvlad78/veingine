@@ -221,26 +221,35 @@ ecs::EcsEntity actor_visual_body(const PresentationWorld &p,const ActorVisualCom
     const auto *state=static_cast<const VisualMotion *>(ecs::ecs_get_const(p.ecs,proxy,visual.state));
     return state?state->body:proxy;
 }
-uint32_t actor_visual_world_capacity(const ClientAssets &assets){
-    uint32_t result=1;
+// A rigged body, optional cargo, one item per authored wearable slot and
+// one cosmetic per group all own actual skinned meshes. Rigid roots own none.
+static bool skinned_parts(const ClientAssets &assets,uint32_t *out){
+    if(!out||(assets.actor_count&&!assets.skins))return false;
+    uint32_t maximum=0;
     for(uint32_t i=0;i<assets.actor_count;++i){
         const auto &s=assets.skins[i];
         if(!s.rig.generation)continue;
-        const uint64_t n=2ull+uint64_t(s.cargo_count!=0)+s.wearable_slot_count+s.cosmetic_count;
-        if(n>UINT32_MAX)return 0;
-        if(n>result)result=uint32_t(n);
+        const uint64_t n=1ull+uint64_t(s.cargo_count!=0)+s.wearable_slot_count+s.cosmetic_count;
+        if(n>UINT32_MAX)return false;
+        if(n>maximum)maximum=uint32_t(n);
     }
-    return result;
+    *out=maximum;return true;
+}
+uint32_t actor_visual_world_capacity(const ClientAssets &assets){
+    uint32_t parts{};
+    return skinned_parts(assets,&parts)&&parts<UINT32_MAX?parts+1:0; // include root
 }
 uint32_t actor_visual_capacity(const ClientAssets &assets){
-    uint32_t result=1;
-    for(uint32_t i=0;i<assets.actor_count;++i){
-        const auto &s=assets.skins[i];
-        const uint64_t n=1ull+uint64_t(s.cargo_count!=0)+s.wearable_slot_count+s.cosmetic_count;
-        if(n>UINT32_MAX)return 0;
-        if(n>result)result=uint32_t(n);
-    }
-    return result;
+    uint32_t parts{};
+    return skinned_parts(assets,&parts)?(parts?parts:1):0; // rigid portrait root
+}
+bool actor_visual_skinned_capacity(const ClientAssets &assets,const ActorRuntimeConfig &actors,uint32_t presentation_limit,uint32_t *out){
+    const uint32_t bodies=actor_body_limit(actors);uint32_t parts{};
+    if(!out||!actors.max_actors||bodies<actors.max_actors||!presentation_limit||!skinned_parts(assets,&parts))return false;
+    // Retained corpses still own the body and its actual equipment skin poses.
+    const uint64_t required=uint64_t(bodies)*parts;
+    if(required>presentation_limit)return false;
+    *out=uint32_t(required);return true;
 }
 bool actor_visual_parts(const PresentationWorld &p,const ActorVisualComponents &visual,ecs::EcsEntity actor,
                         ecs::EcsEntity *out,uint32_t capacity,uint32_t *count){
