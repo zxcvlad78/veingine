@@ -83,7 +83,7 @@ int main(int argc,char **argv){
     const uint32_t columns=v::map_columns(world.map),rows=v::map_rows(world.map);
     for(uint32_t i=0;i<cfg->spawn_count;++i){
         if(cfg->spawns[i].player!=local_player)continue;
-        const auto tool=economy.actors[spawns[i].definition].equipped_tool;
+        const auto tool=economy.actors[spawns[i].definition]->equipped_tool;
         uint32_t current{};
         v::ActorView body_data{};const auto *body=v::world_actor_view(world,units[i],&body_data);
         if(!body||!v::map_world_to_cell(world.map,spawns[i].x,spawns[i].z,&current)||
@@ -168,8 +168,8 @@ int main(int argc,char **argv){
     check(move_away(worker,storage),"clear HQ access with real movement");
     uint32_t completed_recipes=0;
     for(uint32_t recipe_id=0;recipe_id<economy.recipe_count;++recipe_id){
-        if(!economy.buildings[economy.recipes[recipe_id].building].construction_ns)continue;
-        const auto &recipe=economy.recipes[recipe_id];const auto &build=economy.buildings[recipe.building];
+        if(!economy.buildings[economy.recipes[recipe_id].building]->construction_ns)continue;
+        const auto &recipe=economy.recipes[recipe_id];const auto &build=*economy.buildings[recipe.building];
         const auto *hq_transform=static_cast<const s::Transform *>(e::ecs_get_const(world.ecs,storage,world.scene.local));
         check(hq_transform!=nullptr,"HQ transform");
         const auto hq_pos=hq_transform->translation;
@@ -201,7 +201,7 @@ int main(int argc,char **argv){
             uint32_t selected=UINT32_MAX,dep=UINT32_MAX;double best=INFINITY;
             for(uint32_t i=0;i<cfg->spawn_count;++i){
                 if(cfg->spawns[i].player!=local_player)continue;
-                const auto tool=economy.actors[spawns[i].definition].equipped_tool;
+                const auto tool=economy.actors[spawns[i].definition]->equipped_tool;
                 for(uint32_t j=0;j<economy.deposit_count;++j){
                     const auto &d=economy.deposits[j];uint64_t left{};
                     if(d.resource!=term.resource||d.required_tool!=tool||
@@ -298,7 +298,7 @@ int main(int argc,char **argv){
     uint32_t recruit=UINT32_MAX,missing_best=UINT32_MAX;
     for(uint32_t i=0;i<economy.recruitment_count;++i){
         const auto &r=economy.recruitments[i];
-        if(r.building!=building||economy.actors[r.actor].equipped_tool==v::inventory_no_tool)continue;
+        if(r.building!=building||economy.actors[r.actor]->equipped_tool==v::inventory_no_tool)continue;
         uint32_t missing=0;
         for(uint32_t j=0;j<r.input_count;++j){
             uint64_t have{};check(v::inventory_quantity(stock,storage,r.inputs[j].resource,&have),"check training stock");
@@ -341,7 +341,7 @@ int main(int argc,char **argv){
               move_away(units[unit_index],storage),"deliver training resource and clear actual access");
     }
     // A real crafted tool, not an item seeded after bootstrap.
-    const uint32_t tool=economy.actors[training_def.actor].equipped_tool;
+    const uint32_t tool=economy.actors[training_def.actor]->equipped_tool;
     uint32_t craft=UINT32_MAX;
     for(uint32_t i=0;i<economy.recipe_count;++i){
         const auto &r=economy.recipes[i];

@@ -19,18 +19,18 @@ struct EconomySlotDef {
     uint32_t item_count;
     const char *initial;
 };
-struct ActorEconomyDef {
-    const char *actor;
-    uint64_t capacity_units;
-    double capacity_kg;
+// v1 quantities are normalized into these same native types on decode.
+// v2 obtains capacity/access only from prefab components; absent is legal.
+struct InventoryLayoutDef {
+    const char *prefab;
+    InventoryCapacity legacy_capacity{};
     const char *equipped_tool;
     const EconomySlotDef *slots{};uint32_t slot_count{};
 };
-struct BuildingEconomyDef {
-    const char *building;
-    uint64_t capacity_units;
-    double capacity_kg;
-    float access_x, access_z, interact_range;
+struct ConstructionPlanDef {
+    const char *prefab;
+    InventoryCapacity legacy_capacity{};
+    InteractionAccess legacy_access{};
     uint64_t construction_ns{};
     const EconomyQuantityDef *construction_inputs{};
     uint32_t construction_input_count{};
@@ -53,12 +53,13 @@ struct RecruitmentDef {
     uint32_t input_count;
 };
 struct EconomyContent {
+    uint32_t version;
     const ToolDef *tools;
     uint32_t tool_count;
-    const ActorEconomyDef *actors;
-    uint32_t actor_count;
-    const BuildingEconomyDef *buildings;
-    uint32_t building_count;
+    const InventoryLayoutDef *layouts;
+    uint32_t layout_count;
+    const ConstructionPlanDef *plans;
+    uint32_t plan_count;
     const DepositDef *deposits;
     uint32_t deposit_count;
     const RecipeDef *recipes;
@@ -71,22 +72,22 @@ struct EconomyContent {
 };
 assets::AssetLoader economy_content_asset_loader(const ContentLimits *);
 const void *economy_content_type_tag();
+const InventoryLayoutDef *economy_inventory_layout(const EconomyContent &,const char *prefab);
 
 // Dense Content resource/actor/building indices, not hashed IDs.
 // UINT32_MAX means no tool. Capacity in units and kilograms; times in nanoseconds.
 struct EconomyTool {
     uint32_t resource;
 };
-struct EconomyActor {
-    uint64_t capacity_units;
-    double capacity_kg;
-    uint32_t equipped_tool;
+// One immutable resolved record per actual prefab, including arbitrary
+// mixed compositions. Capacity/access point at one native authored payload
+// (or v1 normalized payload) rather than a copied numerical state. Layout and
+// construction data exist once; catalog projections below are borrowed pointers.
+struct EconomyPrefab {
+    const InventoryCapacity *capacity{};
+    const InteractionAccess *access{};
+    uint32_t equipped_tool{inventory_no_tool};
     const InventoryEquipmentSlot *slots{};uint32_t slot_count{};
-};
-struct EconomyBuilding {
-    uint64_t capacity_units;
-    double capacity_kg;
-    float access_x, access_z, interact_range;
     uint64_t construction_ns{};
     const ResourceAmount *construction_inputs{};
     uint32_t construction_input_count{};
@@ -114,10 +115,9 @@ struct EconomyDefinitions {
     const Content *content;
     const EconomyTool *tools;
     uint32_t tool_count;
-    const EconomyActor *actors;
-    uint32_t actor_count;
-    const EconomyBuilding *buildings;
-    uint32_t building_count;
+    const EconomyPrefab *prefabs;uint32_t prefab_count;
+    const EconomyPrefab *const *actors;uint32_t actor_count;
+    const EconomyPrefab *const *buildings;uint32_t building_count;
     const EconomyDeposit *deposits;
     uint32_t deposit_count;
     const EconomyRecipe *recipes;
@@ -133,4 +133,5 @@ struct EconomyDefinitions {
 bool economy_resolve(const EconomyContent &, const Content &, EconomyDefinitions *, size_t max_bytes,
                      char *error, size_t error_capacity);
 void economy_definitions_destroy(EconomyDefinitions *);
+const EconomyPrefab *economy_prefab(const EconomyDefinitions &,const PrefabDefinition *);
 } // namespace veingine::examples::veinbash

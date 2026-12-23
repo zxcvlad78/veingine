@@ -30,7 +30,7 @@ bool owns_actor(const Construction *c,ecs::EcsEntity owner,ecs::EcsEntity worker
 const BuildingView *owned_site(const Construction *c,ecs::EcsEntity owner,ecs::EcsEntity site,BuildingView *out) {
     const auto *b=world_building_view(*c->world,site,out);
     return b&&(b->owner == owner)&&world_alive(*c->world,site)&&!b->finished&&b->definition<c->defs->building_count&&
-        c->defs->buildings[b->definition].construction_ns?b:nullptr;
+        c->defs->buildings[b->definition]->construction_ns?b:nullptr;
 }
 bool owned_site(const Construction *c,ecs::EcsEntity owner,ecs::EcsEntity site){BuildingView v{};return owned_site(c,owner,site,&v)!=nullptr;}
 ConstructionTask *task(const Construction *c,ecs::EcsEntity site) {
@@ -46,7 +46,7 @@ bool logistics_busy(const Construction *c,ecs::EcsEntity worker) {
     LogisticsTask t{};
     return logistics_task(c->logistics,worker,&t)&&t.phase!=LOGISTICS_COMPLETE;
 }
-bool ready_materials(const Construction *c,ecs::EcsEntity site,const EconomyBuilding &def) {
+bool ready_materials(const Construction *c,ecs::EcsEntity site,const EconomyPrefab &def) {
     for(uint32_t i=0;i<def.construction_input_count;++i){
         uint64_t have{};
         const auto &amount=def.construction_inputs[i];
@@ -141,9 +141,9 @@ ConstructionStatus construction_place(Construction *c,ecs::EcsEntity owner,uint3
     if(!c||!out||definition>=c->defs->building_count||!isfinite(x)||!isfinite(z))return CONSTRUCTION_INVALID;
     if(!headquarters(c,owner))return CONSTRUCTION_OWNER;
     if(!c->remaining)return CONSTRUCTION_LIMIT;
-    const auto &def=c->defs->buildings[definition];
+    const auto &def=*c->defs->buildings[definition];
     if(!def.construction_ns||!def.construction_input_count||!def.construction_inputs||
-       !def.capacity_units||!(def.capacity_kg>0))return CONSTRUCTION_INVALID;
+       !def.capacity)return CONSTRUCTION_INVALID;
     if(!logistics_storage_placement_clear(c->logistics,definition,x,z))return CONSTRUCTION_PLACEMENT;
     if(!reserve_completion(c))return CONSTRUCTION_LIMIT;
     struct Context {Construction *construction;ecs::EcsEntity owner;ConstructionStatus status;bool stock,task;} context{c,owner,CONSTRUCTION_OK,false,false};
@@ -197,7 +197,7 @@ ConstructionStatus construction_assign(Construction *c,ecs::EcsEntity owner,ecs:
     bool busy=false;ecs::EcsEntity previous_site{};
     if(!count_or_busy(c,worker,nullptr,&busy,&previous_site))return CONSTRUCTION_INVALID;
     if(busy&&!replace_order)return CONSTRUCTION_BUSY;
-    if(!ready_materials(c,site,c->defs->buildings[b->definition])){
+    if(!ready_materials(c,site,*c->defs->buildings[b->definition])){
         t->status=CONSTRUCTION_INSUFFICIENT;return t->status;
     }
     LogisticsAccess p{};
@@ -255,7 +255,7 @@ bool construction_task(const Construction *c,ecs::EcsEntity site,ConstructionTas
     if(const auto *t=get<ConstructionTask>(c,site,c->task)){*out=*t;return true;}
     BuildingView b_data{};const auto *b=world_building_view(*c->world,site,&b_data);
     if(!b||!b->finished||b->definition>=c->defs->building_count)return false;
-    const auto duration=c->defs->buildings[b->definition].construction_ns;
+    const auto duration=c->defs->buildings[b->definition]->construction_ns;
     if(!duration)return false;
     *out={b->owner,{},{},duration,CONSTRUCTION_COMPLETE,CONSTRUCTION_OK};
     return true;
@@ -283,7 +283,7 @@ bool construction_tick(Construction *c,uint64_t dt) {
                 pause(c,t,CONSTRUCTION_INVALID,true);continue;
             }
             const auto *m=get<MoveOrder>(c,t.worker,c->world->movement);
-            const auto &def=c->defs->buildings[b->definition];
+            const auto &def=*c->defs->buildings[b->definition];
             if(!ready_materials(c,site,def)){pause(c,t,CONSTRUCTION_INSUFFICIENT,true);continue;}
             if(t.phase==CONSTRUCTION_TO_SITE){
                 const bool arrived=m&&m->state==MOVE_ARRIVED&&!m->route.generation&&near(c,t.worker,p);

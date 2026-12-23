@@ -399,9 +399,10 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
             const auto *current=client_content(a);v=visuals(a);
             const auto *raw=client_economy(a);
             const auto *rd=current&&v?visual_find_actor_rig(*v,prefab_mesh(*current->actors[i])):nullptr;
-            if(!current||!raw||!rd||j>=rd->wearable_count||i>=raw->actor_count||
-               strcmp(current->actors[i]->id,raw->actors[i].actor))return false;
-            const auto item=rd->wearables[j];const auto &actor=raw->actors[i];
+            if(!current||!raw||!rd||j>=rd->wearable_count)return false;
+            const auto *layout=economy_inventory_layout(*raw,current->actors[i]->id);
+            if(!layout)return false;
+            const auto item=rd->wearables[j];const auto &actor=*layout;
             uint32_t slot=0;
             while(slot<actor.slot_count&&strcmp(actor.slots[slot].id,item.slot))++slot;
             if(slot==actor.slot_count)return false;
@@ -432,14 +433,14 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
             const auto *current=client_content(a);v=visuals(a);
             const auto *raw=client_economy(a);
             const auto *rd=current&&v?visual_find_actor_rig(*v,prefab_mesh(*current->actors[i])):nullptr;
-            if(!current||!raw||!rd||j>=rd->cosmetic_count||i>=raw->actor_count||
-               strcmp(current->actors[i]->id,raw->actors[i].actor))return false;
+            if(!current||!raw||!rd||j>=rd->cosmetic_count)return false;
             const auto &group=rd->cosmetics[j];auto &out=skin.cosmetics[j];
             out.hidden_by_slot=UINT32_MAX;out.choice_count=group.choice_count;
             if(!out.choice_count||skin.cosmetic_combinations>(UINT64_MAX-1)/out.choice_count)return false;
             skin.cosmetic_combinations*=out.choice_count;
             if(group.hidden_by_slot[0]){
-                const auto &actor=raw->actors[i];uint32_t slot=0;
+                const auto *layout=economy_inventory_layout(*raw,current->actors[i]->id);if(!layout)return false;
+                const auto &actor=*layout;uint32_t slot=0;
                 while(slot<actor.slot_count&&strcmp(actor.slots[slot].id,group.hidden_by_slot))++slot;
                 if(slot==actor.slot_count)return false;
                 out.hidden_by_slot=slot;

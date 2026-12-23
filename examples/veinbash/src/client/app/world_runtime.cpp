@@ -175,7 +175,7 @@ bool create_world(Client &c) {
     c.pending_sites=static_cast<ecs::EcsEntity *>(calloc(c.match_config->construction_limit,sizeof(ecs::EcsEntity)));
     if(c.match_config->construction_limit&&!c.pending_sites)return false;
     for(uint32_t i=0;i<c.match->economy.building_count;++i)
-        if(c.match->economy.buildings[i].construction_ns&&c.assets.buildings[i].generation&&!c.assets.site_meshes[i].generation)return false;
+        if(c.match->economy.buildings[i]->construction_ns&&c.assets.buildings[i].generation&&!c.assets.site_meshes[i].generation)return false;
     for(uint32_t i=0;i<c.match->economy.deposit_count;++i)
         if(!attach(c,logistics_deposit_entity(c.match->logistics,i),c.assets.deposit_meshes[i],c.assets.deposit_materials[i],UINT32_MAX))return false;
     for(uint32_t i=0;i<c.match->player_count;++i){

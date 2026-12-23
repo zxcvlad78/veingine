@@ -269,6 +269,36 @@ void stock_rows(){
           "live mutation reflected in fresh read, no stale stock rows");
     inventory_destroy(l);ecs::ecs_destroy(w);
 }
+void native_capacity(){
+    auto c=content();auto *w=ecs::ecs_create({8,8,8});ecs::EcsComponent owner_id{},capacity_id{};
+    check(w&&ecs::ecs_register(w,{sizeof(Owner),alignof(Owner),ecs::ECS_ARCHETYPE},&owner_id)==ecs::ECS_OK&&
+          ecs::ecs_register(w,inventory_capacity_schema.storage,&capacity_id)==ecs::ECS_OK,"native capacity binding");
+    auto *l=inventory_create(w,&c,{8,4,budget},owner_id,capacity_id);check(l,"same native capacity descriptor");
+    const auto owner=spawn(w),authored=spawn(w),legacy=spawn(w);InventoryCapacity cap{4,20};
+    check(ecs::ecs_add(w,authored,capacity_id,&cap)==ecs::ECS_OK&&
+          inventory_attach(l,authored,owner,{5,20})==INVENTORY_INVALID&&!ecs::ecs_has(w,authored,owner_id)&&
+          inventory_attach(l,authored,owner,cap)==INVENTORY_OK&&inventory_attach(l,legacy,owner,{8,20})==INVENTORY_OK,
+          "reject mismatched authored capability, no duplicate capacity source");
+    check(inventory_seed(l,owner,authored,{0,2})==INVENTORY_OK,"actual stock");
+    cap.units=2;
+    check(ecs::ecs_set(w,authored,capacity_id,&cap)==ecs::ECS_OK,"change native capacity");
+    uint64_t room{};InventoryTotals totals{};
+    check(inventory_available(l,authored,0,&room)&&room==0&&inventory_totals(l,authored,&totals)&&totals.capacity.units==2,
+          "ledger immediately observes actual native capacity");
+    cap.units=1;
+    check(ecs::ecs_set(w,authored,capacity_id,&cap)==ecs::ECS_OK&&!inventory_totals(l,authored,&totals)&&
+          !inventory_integrity(l),"invalid external capacity shrink detected, not silently compensated");
+    cap.units=2;
+    check(ecs::ecs_set(w,authored,capacity_id,&cap)==ecs::ECS_OK&&qty(l,authored,0)==2&&inventory_integrity(l),
+          "restoring valid capacity proves rejected shrink did not lose stock");
+    inventory_finish_bootstrap(l);
+    check(inventory_transfer(l,owner,authored,legacy,{0,2})==INVENTORY_OK&&inventory_detach(l,authored,owner)==INVENTORY_OK&&
+          ecs::ecs_has(w,authored,capacity_id),"detach stock preserves prefab-owned capacity");
+    const ResourceAmount consume[]{ {0,2} };
+    check(inventory_convert(l,owner,legacy,consume,1,nullptr,0)==INVENTORY_OK&&inventory_detach(l,legacy,owner)==INVENTORY_OK&&
+          !ecs::ecs_has(w,legacy,capacity_id)&&inventory_integrity(l),"detach removes only ledger-created legacy capacity");
+    inventory_destroy(l);ecs::ecs_destroy(w);
+}
 void ownership_capture(){
     auto c=content();auto *w=ecs::ecs_create({8,8,8});ecs::EcsComponent owner_id{};
     check(w&&ecs::ecs_register(w,{sizeof(Owner),alignof(Owner),ecs::ECS_ARCHETYPE},&owner_id)==ecs::ECS_OK,"shared owner component");
@@ -289,6 +319,7 @@ int main() {
     ecs::ecs_destroy(w);
     stock_rows();
     ownership_capture();
+    native_capacity();
     arbitrary_equipment();
     economy();
     bounded();

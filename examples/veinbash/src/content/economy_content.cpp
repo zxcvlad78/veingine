@@ -136,13 +136,20 @@ EconomySlotDef slot(lua_State *l,Parse &p,int t){
     require(l,initial,"initial item incompatible with equipment slot");
     s.items=items;return s;
 }
-ActorEconomyDef actor(lua_State *l, Parse &p, int t) {
-    const char *const allowed[]{"actor", "capacity_units", "capacity_kg", "equipped_tool","slots"};
-    keys(l, t, allowed);
-    ActorEconomyDef a{key(l,p,t,"actor"),integer(l,t,"capacity_units",false),mass(l,t,"capacity_kg"),
-                      key(l,p,t,"equipped_tool",true)};
+InventoryLayoutDef layout(lua_State *l,Parse &p,int t){
+    InventoryLayoutDef a{};
+    if(p.data.version==1){
+        const char *const fields[]{"actor","capacity_units","capacity_kg","equipped_tool","slots"};keys(l,t,fields);
+        a.prefab=key(l,p,t,"actor");a.legacy_capacity={integer(l,t,"capacity_units",false),mass(l,t,"capacity_kg")};
+        require(l,bool(a.legacy_capacity.units)==bool(a.legacy_capacity.mass_kg>0),"legacy capacity pair");
+    }else{
+        const char *const fields[]{"prefab","equipped_tool","slots"};keys(l,t,fields);
+        a.prefab=key(l,p,t,"prefab");
+    }
+    a.equipped_tool=key(l,p,t,"equipped_tool",true);
     field(l,t,"slots");const bool supplied=!lua_isnil(l,-1);lua_pop(l,1);
     if(supplied)a.slots=definitions<EconomySlotDef,slot>(l,p,t,"slots",a.slot_count);
+    require(l,p.data.version==1||a.slot_count||a.equipped_tool,"empty layout is absent, not a row");
     return a;
 }
 EconomyQuantityDef quantity(lua_State *l, Parse &p, int t) {
@@ -150,13 +157,17 @@ EconomyQuantityDef quantity(lua_State *l, Parse &p, int t) {
     keys(l, t, allowed);
     return {key(l, p, t, "resource"), integer(l, t, "quantity", true)};
 }
-BuildingEconomyDef building(lua_State *l, Parse &p, int t) {
-    const char *const allowed[]{"building", "capacity_units", "capacity_kg",
-                                "access_x", "access_z", "interact_range","construction"};
-    keys(l, t, allowed);
-    BuildingEconomyDef b{key(l, p, t, "building"), integer(l, t, "capacity_units", false),
-            mass(l, t, "capacity_kg"), real(l, t, "access_x", false),
-            real(l, t, "access_z", false), real(l, t, "interact_range", true)};
+ConstructionPlanDef plan(lua_State *l,Parse &p,int t){
+    ConstructionPlanDef b{};
+    if(p.data.version==1){
+        const char *const fields[]{"building","capacity_units","capacity_kg","access_x","access_z","interact_range","construction"};keys(l,t,fields);
+        b.prefab=key(l,p,t,"building");
+        b.legacy_capacity={integer(l,t,"capacity_units",false),mass(l,t,"capacity_kg")};
+        require(l,bool(b.legacy_capacity.units)==bool(b.legacy_capacity.mass_kg>0),"legacy capacity pair");
+        b.legacy_access={real(l,t,"access_x",false),real(l,t,"access_z",false),real(l,t,"interact_range",true)};
+    }else{
+        const char *const fields[]{"prefab","construction"};keys(l,t,fields);b.prefab=key(l,p,t,"prefab");
+    }
     field(l,t,"construction");
     if(!lua_isnil(l,-1)){
         const int c=lua_gettop(l);
@@ -167,6 +178,7 @@ BuildingEconomyDef building(lua_State *l, Parse &p, int t) {
         require(l,b.construction_input_count>0,"construction requires materials");
     }
     lua_pop(l,1);
+    require(l,p.data.version==1||b.construction_ns,"empty construction plan is absent, not a row");
     return b;
 }
 DepositDef deposit(lua_State *l, Parse &p, int t) {
@@ -213,13 +225,17 @@ void parse(lua_State *l, void *opaque) {
         lua_error(l);
     lua_call(l, 0, 1);
     const int root = lua_gettop(l);
-    const char *const allowed[]{"version", "tools", "actors", "buildings", "deposits", "recipes", "recruitments", "blocked_retry_ns", "handling_ns"};
-    keys(l, root, allowed);
-    require(l, number(l, root, "version") == 1, "unsupported economy version");
-    auto &d = p.data;
-    d.tools = definitions<ToolDef, tool>(l, p, root, "tools", d.tool_count);
-    d.actors = definitions<ActorEconomyDef, actor>(l, p, root, "actors", d.actor_count);
-    d.buildings = definitions<BuildingEconomyDef, building>(l, p, root, "buildings", d.building_count);
+    const auto version=number(l,root,"version");
+    require(l,version==1||version==2,"unsupported economy version");
+    auto &d=p.data;d.version=uint32_t(version);
+    if(d.version==1){
+        const char *const fields[]{"version","tools","actors","buildings","deposits","recipes","recruitments","blocked_retry_ns","handling_ns"};keys(l,root,fields);
+    }else{
+        const char *const fields[]{"version","tools","equipment_layouts","construction_plans","deposits","recipes","recruitments","blocked_retry_ns","handling_ns"};keys(l,root,fields);
+    }
+    d.tools=definitions<ToolDef,tool>(l,p,root,"tools",d.tool_count);
+    d.layouts=definitions<InventoryLayoutDef,layout>(l,p,root,d.version==1?"actors":"equipment_layouts",d.layout_count);
+    d.plans=definitions<ConstructionPlanDef,plan>(l,p,root,d.version==1?"buildings":"construction_plans",d.plan_count);
     d.deposits = definitions<DepositDef, deposit>(l, p, root, "deposits", d.deposit_count);
     d.recipes = definitions<RecipeDef, recipe>(l, p, root, "recipes", d.recipe_count);
     field(l,root,"recruitments");
@@ -278,6 +294,15 @@ assets::AssetLoader economy_content_asset_loader(const ContentLimits *limits) {
     return {decode, nullptr, nullptr, const_cast<ContentLimits *>(limits), economy_content_type_tag()};
 }
 namespace {
+template<typename T>const T *find_prefab_record(const T *data,uint32_t count,const char *id){
+    if(!id||(!data&&count))return nullptr;
+    uint32_t lo=0,hi=count;
+    while(lo<hi){const uint32_t mid=lo+(hi-lo)/2;if(strcmp(data[mid].prefab,id)<0)lo=mid+1;else hi=mid;}
+    return lo<count&&!strcmp(data[lo].prefab,id)?data+lo:nullptr;
+}
+}
+const InventoryLayoutDef *economy_inventory_layout(const EconomyContent &d,const char *id){return find_prefab_record(d.layouts,d.layout_count,id);}
+namespace {
 template <typename T> T *resolve_array(EconomyDefinitions &out, size_t max, uint32_t count) {
     if (!count)
         return nullptr;
@@ -315,10 +340,10 @@ bool point_clear(const Content &c, float x, float z) {
     return t.costs[uint32_t(cell_x) + uint32_t(cell_z) * t.columns] != 0;
 }
 bool quantity_list(const Content &c, const EconomyQuantityDef *source, uint32_t count, ResourceAmount *out,
-                   const EconomyBuilding &store) {
+                   const InventoryCapacity *store) {
     uint64_t units = 0;
     long double mass_kg = 0;
-    if(count&&(!source||!out))return false;
+    if(count&&(!source||!out||!store))return false;
     for (uint32_t i = 0; i < count; ++i) {
         uint32_t res;
         if (!content_find_resource(c, source[i].resource, &res) || !source[i].quantity ||
@@ -326,7 +351,7 @@ bool quantity_list(const Content &c, const EconomyQuantityDef *source, uint32_t 
             return false;
         units += source[i].quantity;
         mass_kg += static_cast<long double>(source[i].quantity) * prefab_unit_mass(*c.resources[res]);
-        if (!isfinite(mass_kg) || units > store.capacity_units || mass_kg > store.capacity_kg)
+        if (!isfinite(mass_kg) || units>store->units||mass_kg>store->mass_kg)
             return false;
         out[i] = {res, source[i].quantity};
     }
@@ -336,17 +361,12 @@ const char *resolve(EconomyDefinitions &out, const EconomyContent &d, const Cont
     if (max < sizeof(EconomyDefinitions))
         return "resolved economy byte budget";
     out.allocated_bytes = sizeof(EconomyDefinitions);
-    if (d.actor_count != c.actor_count || d.building_count != c.building_count)
-        return "economy requires one configuration per actor/building";
-    auto *tools = resolve_array<EconomyTool>(out, max, d.tool_count);
-    out.tools = tools;
-    out.tool_count = d.tool_count;
-    auto *actors = resolve_array<EconomyActor>(out, max, c.actor_count);
-    out.actors = actors;
-    out.actor_count = c.actor_count;
-    auto *buildings = resolve_array<EconomyBuilding>(out, max, c.building_count);
-    out.buildings = buildings;
-    out.building_count = c.building_count;
+    if(d.version!=1&&d.version!=2)return "unsupported economy version";
+    if((d.layout_count&&!d.layouts)||(d.plan_count&&!d.plans)||(c.prefab_count&&!c.prefabs))return "missing economy/prefab records";
+    auto *tools=resolve_array<EconomyTool>(out,max,d.tool_count);out.tools=tools;out.tool_count=d.tool_count;
+    auto *prefabs=resolve_array<EconomyPrefab>(out,max,c.prefab_count);out.prefabs=prefabs;out.prefab_count=c.prefab_count;
+    auto **actors=resolve_array<const EconomyPrefab *>(out,max,c.actor_count);out.actors=actors;out.actor_count=c.actor_count;
+    auto **buildings=resolve_array<const EconomyPrefab *>(out,max,c.building_count);out.buildings=buildings;out.building_count=c.building_count;
     if(c.object_count&&!c.objects)return "missing world objects";
     uint32_t deposit_count=d.deposit_count;
     for(uint32_t i=0;i<c.object_count;++i)if(c.objects[i].resource){
@@ -362,32 +382,50 @@ const char *resolve(EconomyDefinitions &out, const EconomyContent &d, const Cont
     auto *recruitments=resolve_array<EconomyRecruitment>(out,max,d.recruitment_count);
     out.recruitments=recruitments;
     out.recruitment_count=d.recruitment_count;
-    if ((d.tool_count && !tools) || (c.actor_count && !actors) || (c.building_count && !buildings) ||
+    if ((d.tool_count&&!tools)||(c.prefab_count&&!prefabs)||(c.actor_count&&!actors) || (c.building_count && !buildings) ||
         (deposit_count && !deposits) || (d.recipe_count && !recipes) ||
         (d.recruitment_count && (!d.recruitments || !recruitments)))
         return "resolved economy allocation";
     for (uint32_t i = 0; i < d.tool_count; ++i)
         if (!content_find_resource(c, d.tools[i].resource, &tools[i].resource))
             return "unknown tool resource";
-    // Both Content and EconomyContent actor/building tables are sorted by key.
-    for (uint32_t i = 0; i < c.actor_count; ++i) {
-        const auto &a = d.actors[i];
-        uint32_t equipped;
-        if (strcmp(a.actor, c.actors[i]->id) || !tool_index(d, c, a.equipped_tool, &equipped))
-            return "unknown actor or equipped tool";
-        if (equipped != UINT32_MAX && (!a.capacity_units || prefab_unit_mass(*c.resources[equipped]) > a.capacity_kg))
-            return "initial tool exceeds actor capacity";
-        actors[i] = {a.capacity_units,a.capacity_kg,equipped};
-        if(a.slot_count){
-            if(!a.slots||!a.capacity_units||!(a.capacity_kg>0))return "equipment slots require actor inventory";
-            auto *slots=resolve_array<InventoryEquipmentSlot>(out,max,a.slot_count);
+    // Validate every authoring reference once, independent of category.
+    for(uint32_t i=0;i<d.layout_count;++i){uint32_t index{};if(!content_find_prefab(c,d.layouts[i].prefab,&index))return "unknown inventory layout prefab";}
+    for(uint32_t i=0;i<d.plan_count;++i){uint32_t index{};if(!content_find_prefab(c,d.plans[i].prefab,&index))return "unknown construction plan prefab";}
+    for(uint32_t i=0;i<c.prefab_count;++i){
+        const auto &def=c.prefabs[i];auto &native=prefabs[i];native={};
+        const auto *a=economy_inventory_layout(d,def.id);const auto *b=find_prefab_record(d.plans,d.plan_count,def.id);
+        native.capacity=prefab_inventory_capacity(def);native.access=prefab_interaction_access(def);
+        if(d.version==1){
+            const auto *legacy_a=a&&a->legacy_capacity.units?&a->legacy_capacity:nullptr;
+            const auto *legacy_b=b&&b->legacy_capacity.units?&b->legacy_capacity:nullptr;
+            if(native.capacity&&(legacy_a||legacy_b))return "duplicate native/legacy inventory authority";
+            if(legacy_a&&legacy_b&&(legacy_a->units!=legacy_b->units||legacy_a->mass_kg!=legacy_b->mass_kg))
+                return "conflicting legacy capacity for mixed prefab";
+            if(!native.capacity)native.capacity=legacy_a?legacy_a:legacy_b;
+            if(native.access&&b&&b->legacy_access.range>0)return "duplicate native/legacy access authority";
+            if(!native.access&&b&&b->legacy_access.range>0)native.access=&b->legacy_access;
+        }
+        if(native.capacity&&!inventory_capacity_valid(*native.capacity))return "invalid inventory capacity";
+        if(native.access&&!interaction_access_valid(*native.access))return "invalid interaction access";
+        const auto *shape=prefab_footprint(def);
+        if(shape&&native.access&&fabsf(native.access->offset_x)<=shape->width*.5f&&fabsf(native.access->offset_z)<=shape->depth*.5f)
+            return "interaction access lies inside footprint";
+        uint32_t equipped=inventory_no_tool;
+        if(a&&!tool_index(d,c,a->equipped_tool,&equipped))return "unknown equipped item";
+        native.equipped_tool=equipped;
+        if(equipped!=inventory_no_tool&&(!native.capacity||prefab_unit_mass(*c.resources[equipped])>native.capacity->mass_kg))
+            return "initial tool exceeds inventory capacity";
+        if(a&&a->slot_count){
+            if(!a->slots||!native.capacity)return "equipment slots require inventory capacity";
+            auto *slots=resolve_array<InventoryEquipmentSlot>(out,max,a->slot_count);
             if(!slots)return "equipment slot allocation";
-            actors[i].slots=slots;actors[i].slot_count=a.slot_count;
+            native.slots=slots;native.slot_count=a->slot_count;
             uint64_t units=equipped!=inventory_no_tool?1:0;
             long double mass=equipped!=inventory_no_tool?prefab_unit_mass(*c.resources[equipped]):0;
-            for(uint32_t j=0;j<a.slot_count;++j){
-                const auto &s=a.slots[j];
-                if(!s.id||!*s.id||!s.items||!s.item_count||(j&&strcmp(a.slots[j-1].id,s.id)>=0))
+            for(uint32_t j=0;j<a->slot_count;++j){
+                const auto &s=a->slots[j];
+                if(!s.id||!*s.id||!s.items||!s.item_count||(j&&strcmp(a->slots[j-1].id,s.id)>=0))
                     return "invalid equipment slot definition";
                 auto *items=resolve_array<uint32_t>(out,max,s.item_count);
                 if(!items)return "equipment compatible item allocation";
@@ -405,31 +443,24 @@ const char *resolve(EconomyDefinitions &out, const EconomyContent &d, const Cont
                     slots[j].initial=initial;++units;mass+=prefab_unit_mass(*c.resources[initial]);
                 }
             }
-            if(units>a.capacity_units||mass>a.capacity_kg)return "initial equipment exceeds actor capacity";
+            if(units>native.capacity->units||mass>native.capacity->mass_kg)return "initial equipment exceeds inventory capacity";
+        }
+        if(b){
+            if(bool(b->construction_ns)!=bool(b->construction_input_count)||bool(b->construction_inputs)!=bool(b->construction_input_count))
+                return "invalid construction inputs/duration";
+            if(b->construction_ns){
+                if(!shape||!native.access||!native.capacity)return "construction needs footprint, inventory and access capabilities";
+                auto *inputs=resolve_array<ResourceAmount>(out,max,b->construction_input_count);
+                native.construction_ns=b->construction_ns;native.construction_inputs=inputs;native.construction_input_count=b->construction_input_count;
+                if(!inputs||!quantity_list(c,b->construction_inputs,b->construction_input_count,inputs,native.capacity))
+                    return "construction materials exceed capacity or unknown resource";
+            }
         }
     }
-    for (uint32_t i = 0; i < c.building_count; ++i) {
-        const auto &b = d.buildings[i];
-        const auto &def = *c.buildings[i];
-        if (strcmp(b.building, def.id))
-            return "unknown building";
-        if (fabsf(b.access_x) <= prefab_width(def) / 2 && fabsf(b.access_z) <= prefab_depth(def) / 2)
-            return "building access lies inside footprint";
-        buildings[i] = {b.capacity_units, b.capacity_kg, b.access_x, b.access_z, b.interact_range};
-        if(bool(b.construction_ns)!=bool(b.construction_input_count)||
-           bool(b.construction_inputs)!=bool(b.construction_input_count))
-            return "invalid construction inputs/duration";
-        if(b.construction_ns){
-            auto *inputs=resolve_array<ResourceAmount>(out,max,b.construction_input_count);
-            buildings[i].construction_ns=b.construction_ns;
-            buildings[i].construction_inputs=inputs;
-            buildings[i].construction_input_count=b.construction_input_count;
-            if(!inputs||!quantity_list(c,b.construction_inputs,b.construction_input_count,inputs,buildings[i]))
-                return "construction materials exceed capacity or unknown resource";
-        }
-    }
+    for(uint32_t i=0;i<c.actor_count;++i)actors[i]=prefabs+(c.actors[i]-c.prefabs);
+    for(uint32_t i=0;i<c.building_count;++i)buildings[i]=prefabs+(c.buildings[i]-c.prefabs);
     for(uint32_t i=0;i<c.start_count;++i)
-        if(c.starts[i].building>=c.building_count||buildings[c.starts[i].building].construction_ns)
+        if(c.starts[i].building>=c.building_count||buildings[c.starts[i].building]->construction_ns)
             return "starting building must not require construction";
     for (uint32_t i = 0; i < d.deposit_count; ++i) {
         const auto &dep = d.deposits[i];
@@ -469,8 +500,8 @@ const char *resolve(EconomyDefinitions &out, const EconomyContent &d, const Cont
         recipes[i] = {building, recipe.duration_ns, inputs, outputs, recipe.input_count, recipe.output_count};
         if (!inputs || !outputs)
             return "resolved recipe allocation";
-        if (!quantity_list(c, recipe.inputs, recipe.input_count, inputs, buildings[building]) ||
-            !quantity_list(c, recipe.outputs, recipe.output_count, outputs, buildings[building]))
+        if(!buildings[building]->access||!quantity_list(c, recipe.inputs, recipe.input_count, inputs,buildings[building]->capacity) ||
+            !quantity_list(c, recipe.outputs, recipe.output_count, outputs,buildings[building]->capacity))
             return "unknown recipe resource or recipe batch exceeds storage";
     }
     for(uint32_t i=0;i<d.recruitment_count;++i){
@@ -481,7 +512,7 @@ const char *resolve(EconomyDefinitions &out, const EconomyContent &d, const Cont
             return "invalid recruitment building, actor or inputs";
         auto *inputs=resolve_array<ResourceAmount>(out,max,r.input_count);
         recruitments[i]={building,actor,r.duration_ns,inputs,r.input_count};
-        if(!inputs||!quantity_list(c,r.inputs,r.input_count,inputs,buildings[building]))
+        if(!inputs||!buildings[building]->access||!quantity_list(c,r.inputs,r.input_count,inputs,buildings[building]->capacity))
             return "recruitment materials exceed capacity or unknown resource";
     }
     out.blocked_retry_ns=d.blocked_retry_ns;out.handling_ns=d.handling_ns;
@@ -503,17 +534,23 @@ void economy_definitions_destroy(EconomyDefinitions *d) {
         }
     free(const_cast<EconomyRecipe *>(d->recipes));
     free(const_cast<EconomyDeposit *>(d->deposits));
-    if(d->buildings)for(uint32_t i=0;i<d->building_count;++i)
-        free(const_cast<ResourceAmount *>(d->buildings[i].construction_inputs));
-    free(const_cast<EconomyBuilding *>(d->buildings));
-    if(d->actors)for(uint32_t i=0;i<d->actor_count;++i){
-        if(d->actors[i].slots)for(uint32_t j=0;j<d->actors[i].slot_count;++j)
-            free(const_cast<uint32_t *>(d->actors[i].slots[j].allowed));
-        free(const_cast<InventoryEquipmentSlot *>(d->actors[i].slots));
+    if(d->prefabs)for(uint32_t i=0;i<d->prefab_count;++i){
+        const auto &p=d->prefabs[i];
+        if(p.slots)for(uint32_t j=0;j<p.slot_count;++j)free(const_cast<uint32_t *>(p.slots[j].allowed));
+        free(const_cast<InventoryEquipmentSlot *>(p.slots));
+        free(const_cast<ResourceAmount *>(p.construction_inputs));
     }
-    free(const_cast<EconomyActor *>(d->actors));
+    free(const_cast<EconomyPrefab *>(d->prefabs));
+    free(const_cast<const EconomyPrefab **>(d->actors));free(const_cast<const EconomyPrefab **>(d->buildings));
     free(const_cast<EconomyTool *>(d->tools));
     *d = {};
+}
+const EconomyPrefab *economy_prefab(const EconomyDefinitions &d,const PrefabDefinition *p){
+    if(!p||!d.content||!d.content->prefabs||!d.prefabs)return nullptr;
+    const auto address=reinterpret_cast<uintptr_t>(p),base=reinterpret_cast<uintptr_t>(d.content->prefabs);
+    if(address<base||(address-base)%sizeof(PrefabDefinition))return nullptr;
+    const auto index=(address-base)/sizeof(PrefabDefinition);
+    return index<d.prefab_count?d.prefabs+index:nullptr;
 }
 bool economy_resolve(const EconomyContent &d, const Content &c, EconomyDefinitions *out, size_t max,
                      char *error, size_t error_capacity) {

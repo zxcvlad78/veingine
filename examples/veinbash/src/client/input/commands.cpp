@@ -46,7 +46,7 @@ void cycle_build(Client &c){
     const uint32_t start=c.build_definition<n?c.build_definition:n-1;
     for(uint32_t i=1;i<=n;++i){
         const uint32_t b=uint32_t((uint64_t(start)+i)%n);
-        if(c.match->economy.buildings[b].construction_ns){c.build_definition=b;c.selected_building={};c.selected_deposit=UINT32_MAX;selection_clear(c.selection);return;}
+        if(c.match->economy.buildings[b]->construction_ns){c.build_definition=b;c.selected_building={};c.selected_deposit=UINT32_MAX;selection_clear(c.selection);return;}
     }
     c.build_definition=UINT32_MAX;
 }
@@ -201,7 +201,7 @@ bool player_build_available(Client &c){
     if(needs_headquarters(c)||!construction_remaining(c.match->construction))return false;
     BuildingView hq_data{};const auto *hq=owned_building(c,local_headquarters(c),&hq_data);
     if(!hq||!world_alive(c.match->world,local_headquarters(c))||!hq->finished)return false;
-    for(uint32_t i=0;i<c.match->economy.building_count;++i)if(c.match->economy.buildings[i].construction_ns)return true;
+    for(uint32_t i=0;i<c.match->economy.building_count;++i)if(c.match->economy.buildings[i]->construction_ns)return true;
     return false;
 }
 bool actual_resource(Client &c,ecs::EcsEntity container,uint32_t resource){
@@ -217,7 +217,7 @@ bool equipment_resource(const Client &c,uint32_t resource){
     if(resource>=c.content->resource_count)return false;
     if(authored_tool(c,resource))return true;
     for(uint32_t i=0;i<c.match->economy.actor_count;++i){
-        const auto &a=c.match->economy.actors[i];
+        const auto &a=*c.match->economy.actors[i];
         for(uint32_t j=0;j<a.slot_count;++j){
             const auto &slot=a.slots[j];
             for(uint32_t k=0;k<slot.allowed_count;++k)if(slot.allowed[k]==resource)return true;
@@ -364,7 +364,7 @@ uint32_t choice_count(const Client &c,HudAction mode){
 }
 bool choice_available(Client &c,HudAction mode,uint32_t i){
     BuildingView b_data{};const auto *b=owned_building(c,c.selected_building,&b_data);
-    switch(mode){case HUD_BUILD:return i<c.match->economy.building_count&&c.match->economy.buildings[i].construction_ns;
+    switch(mode){case HUD_BUILD:return i<c.match->economy.building_count&&c.match->economy.buildings[i]->construction_ns;
     case HUD_RECIPE:return b&&b->finished&&i<c.match->economy.recipe_count&&c.match->economy.recipes[i].building==b->definition;
     case HUD_TRAIN:return b&&b->finished&&i<c.match->economy.recruitment_count&&c.match->economy.recruitments[i].building==b->definition;
     case HUD_TOOL:return i<c.match->economy.tool_count&&actual_tool(c,c.match->economy.tools[i].resource);default:return false;}

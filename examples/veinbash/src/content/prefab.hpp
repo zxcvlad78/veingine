@@ -1,5 +1,6 @@
 #pragma once
 #include "veingine/schema/schema.hpp"
+#include "content/economy_capabilities.hpp"
 namespace veingine::examples::veinbash {
 // An immutable authored ECS composition. No category object or copied field
 // mirror: each payload exists once and may be shared by multiple catalogs.
@@ -35,6 +36,8 @@ inline const Attack *prefab_attack(const PrefabDefinition &p){return prefab_valu
 inline const Appearance *prefab_appearance(const PrefabDefinition &p){return prefab_value<Appearance>(p,appearance_schema);}
 inline const Footprint *prefab_footprint(const PrefabDefinition &p){return prefab_value<Footprint>(p,footprint_schema);}
 inline const ItemMass *prefab_item_mass(const PrefabDefinition &p){return prefab_value<ItemMass>(p,item_mass_schema);}
+inline const InventoryCapacity *prefab_inventory_capacity(const PrefabDefinition &p){return prefab_value<InventoryCapacity>(p,inventory_capacity_schema);}
+inline const InteractionAccess *prefab_interaction_access(const PrefabDefinition &p){return prefab_value<InteractionAccess>(p,interaction_access_schema);}
 // Required component capabilities are checked at authoring; optional ones
 // remain absent. Scalar queries express neutral gameplay where absence is legal.
 inline const char *prefab_name(const PrefabDefinition &p){const auto *v=prefab_identity(p);return v?v->name:p.id;}

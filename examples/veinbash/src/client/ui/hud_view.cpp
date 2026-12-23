@@ -140,7 +140,7 @@ bool hud(Client &c){
         snprintf(line,sizeof(line),"[%s] %s / free placement",c.config->snap_toggle_input,c.snap_enabled?"Grid":"Free");
         detail(83,line,muted);
     }else if(c.build_definition<c.match->economy.building_count){
-        const auto &def=c.match->economy.buildings[c.build_definition];
+        const auto &def=*c.match->economy.buildings[c.build_definition];
         snprintf(line,sizeof(line),"Place a green site | %.1fs worker labor",double(def.construction_ns)*1e-9);detail(26,line,ink);
         snprintf(line,sizeof(line),"[%s] %s mode | right-click cancel",c.config->snap_toggle_input,c.snap_enabled?"Grid":"Free");
         detail(46,line,muted,.66f);costs=def.construction_inputs;cost_count=def.construction_input_count;cost_stock=headquarters;
@@ -191,7 +191,7 @@ bool hud(Client &c){
                     phase=construction.phase==CONSTRUCTION_WORKING?"Building":construction.phase==CONSTRUCTION_TO_SITE?"To building":"Construction paused";
                     subject=prefab_name(*c.content->buildings[b->definition]);
                     if(construction.phase==CONSTRUCTION_WORKING)
-                        progress=float(double(construction.elapsed_ns)/c.match->economy.buildings[b->definition].construction_ns);
+                        progress=float(double(construction.elapsed_ns)/c.match->economy.buildings[b->definition]->construction_ns);
                 }
             }
             CombatTask attack{};
@@ -231,7 +231,7 @@ bool hud(Client &c){
         snprintf(line,sizeof(line),"Tool: %s | %.2fs / unit",tool,double(source->work_ns)*1e-9);detail(52,line,muted);
         detail(79,"Choose worker, right-click resource to gather.",accent,.64f);
     }else if(building){
-        const auto &def=c.match->economy.buildings[building->definition];
+        const auto &def=*c.match->economy.buildings[building->definition];
         float progress=0;bool show_progress=false;
         if(!building->finished){
             ConstructionTask t{};construction_task(c.match->construction,c.selected_building,&t);

@@ -102,7 +102,8 @@ bool register_prefab_payloads(World &w,uint32_t limit){
         return true;
     };
     bool ok=add(&health_schema,&w.health)&&add(&motion_schema,&w.motion)&&add(&vision_schema,&w.vision)&&
-        add(&attack_schema,&w.attack)&&add(&footprint_schema,&w.footprint);
+        add(&attack_schema,&w.attack)&&add(&footprint_schema,&w.footprint)&&
+        add(&inventory_capacity_schema,&w.inventory_capacity)&&add(&interaction_access_schema,&w.interaction_access);
     for(uint32_t i=0;ok&&i<w.content->prefab_count;++i){const auto &p=w.content->prefabs[i];
         for(uint32_t j=0;ok&&j<p.component_count;++j)ok=add(p.components[j].schema);
     }
@@ -151,6 +152,8 @@ const BuildingView *world_building_view(const World &w,ecs::EcsEntity e,Building
     *out={index,world_owner(w,e),world_finished(w,e)};return out;
 }
 float world_health(const World &w,ecs::EcsEntity e){const auto *v=static_cast<const Health *>(ecs::ecs_get_const(w.ecs,e,w.health));return v?v->hp:0.f;}
+const InventoryCapacity *world_inventory_capacity(const World &w,ecs::EcsEntity e){return static_cast<const InventoryCapacity *>(ecs::ecs_get_const(w.ecs,e,w.inventory_capacity));}
+const InteractionAccess *world_interaction_access(const World &w,ecs::EcsEntity e){return static_cast<const InteractionAccess *>(ecs::ecs_get_const(w.ecs,e,w.interaction_access));}
 const Motion *world_motion(const World &w,ecs::EcsEntity e){return static_cast<const Motion *>(ecs::ecs_get_const(w.ecs,e,w.motion));}
 const Attack *world_attack(const World &w,ecs::EcsEntity e){return static_cast<const Attack *>(ecs::ecs_get_const(w.ecs,e,w.attack));}
 ecs::EcsStatus world_spawn_prefab(World &w,const PrefabDefinition &p,ecs::EcsTypes extras,uint32_t count,ecs::EcsEntity *out){
@@ -255,6 +258,9 @@ PlacementStatus check_placement(const World *world,ecs::EcsEntity owner,uint32_t
            definition>=world->content->building_count)return PLACEMENT_INVALID;
     }
     const auto &def = *world->content->buildings[definition];
+    // Static placement installs an immutable map stamp. Mobile prefabs use
+    // actor spawn and conservative circular collision until a moving rectangle solver exists.
+    if(prefab_motion(def))return PLACEMENT_INVALID;
     // Use double for bounds and distances to avoid overflow of finite float inputs.
     const double half_width = double(prefab_width(def)) * .5, half_depth = double(prefab_depth(def)) * .5;
     if (fabs(double(x)) + half_width > double(world->content->map_width) * .5 ||

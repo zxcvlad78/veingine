@@ -1,6 +1,9 @@
 #include "simulation/match/match.hpp"
+#include "presentation/world.hpp"
 #include "asset_wait.hpp"
 #include "veingine/ecs/component.hpp"
+#include "veingine/ecs/entity.hpp"
+#include "veingine/scene/visibility.hpp"
 #include "veingine/ecs/query.hpp"
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,13 +21,13 @@ local costs={} for i=1,20*20 do costs[i]=1 end
 return {version=3,prefabs={
 {id='axe',components={identity={name='Axe'},item_mass={unit_mass=1}}},
 {id='timber',components={identity={name='Timber'},item_mass={unit_mass=2}}},
-{id='worker',components={identity={name='Worker'},mesh={key='worker.mesh'},health={hp=90},motion={speed=2,radius=.2},vision={sight=16},attack={damage=100,reach=2.8,period_ns=100000000,impact_ns=100000000}}},
-{id='hall',components={identity={name='Hall'},mesh={key='hall.mesh'},health={hp=100},footprint={width=1,depth=1},vision={sight=5}}}},
+{id='worker',components={inventory_capacity={units=8,mass_kg=30},identity={name='Worker'},mesh={key='worker.mesh'},health={hp=90},motion={speed=2,radius=.2},vision={sight=16},attack={damage=100,reach=2.8,period_ns=100000000,impact_ns=100000000}}},
+{id='hall',components={inventory_capacity={units=50,mass_kg=200},interaction_access={offset_x=2,offset_z=0,range=1.1},identity={name='Hall'},mesh={key='hall.mesh'},health={hp=100},footprint={width=1,depth=1},vision={sight=5}}}},
 map={columns=20,rows=20,cell_size=1,costs=costs,starts={{id='west',building='hall',x=-5.5,z=-5.5},{id='east',building='hall',x=5.5,z=5.5}}}}
 )LUA";
-constexpr char economy[]=R"LUA(return {version=1,blocked_retry_ns=2000000000,handling_ns=200000000,
- tools={{resource='axe'}},actors={{actor='worker',capacity_units=8,capacity_kg=30,equipped_tool='axe'}},
- buildings={{building='hall',capacity_units=50,capacity_kg=200,access_x=2,access_z=0,interact_range=1.1}},
+constexpr char economy[]=R"LUA(return {version=2,blocked_retry_ns=2000000000,handling_ns=200000000,
+ tools={{resource='axe'}},equipment_layouts={{prefab='worker',equipped_tool='axe'}},
+ construction_plans={},
  deposits={{id='grove',resource='timber',required_tool='axe',quantity=3,work_ns=200000000,x=-.5,z=-5.5,interact_range=1.1}},recipes={}})LUA";
 const v::ContentLimits limits{4096,1<<20,4<<20,1<<16,1000000};
 a::AssetHandle request(a::AssetServer *server,a::AssetTypeId type,const char *key,const char *memory=nullptr,size_t bytes=0){
@@ -69,7 +72,7 @@ static uint64_t digest(const v::MatchRuntime &m){
         const auto *construction=get<v::ConstructionState>(m,entity,m.world.construction_state);add(h,construction!=nullptr);if(construction)add(h,construction->finished);
         const auto *move=get<v::MoveOrder>(m,entity,m.world.movement);add(h,move!=nullptr);if(move){add(h,move->route.index);add(h,move->route.generation);add(h,move->waypoint);add(h,move->state);add(h,move->detour_goal);add(h,move->destination);add(h,move->detour_steps);ent(h,move->authorized_owner);add(h,move->direct_checked);}
         v::InventoryTotals totals{};const bool has=v::inventory_totals(stock,entity,&totals);add(h,has);
-        if(has){add(h,totals.units);dp(h,totals.mass_kg);add(h,totals.equipped);add(h,totals.equipped_slots);for(uint32_t r=0;r<m.world.content->resource_count;++r){uint64_t n{},reserved{};check(v::inventory_quantity(stock,entity,r,&n)&&v::inventory_equipped_quantity(stock,entity,r,&reserved),"stock digest");add(h,n);add(h,reserved);}}
+        if(has){add(h,totals.units);dp(h,totals.mass_kg);add(h,totals.capacity.units);dp(h,totals.capacity.mass_kg);add(h,totals.equipped);add(h,totals.equipped_slots);for(uint32_t r=0;r<m.world.content->resource_count;++r){uint64_t n{},reserved{};check(v::inventory_quantity(stock,entity,r,&n)&&v::inventory_equipped_quantity(stock,entity,r,&reserved),"stock digest");add(h,n);add(h,reserved);}}
         v::LogisticsTask log{};const bool has_log=v::logistics_task(m.logistics,entity,&log);add(h,has_log);if(has_log){ent(h,log.owner);ent(h,log.deposit);ent(h,log.storage);add(h,log.deposit_index);add(h,log.elapsed_ns);add(h,log.phase);add(h,log.status);add(h,log.kind);add(h,log.resource);add(h,log.requested);add(h,log.loaded);add(h,log.delivered);add(h,log.commit.tick);add(h,log.commit.amount);add(h,log.commit.kind);add(h,log.commit.depleted);}
         v::CombatTask combat{};const bool has_combat=v::combat_task(m.combat,entity,&combat);add(h,has_combat);if(has_combat){ent(h,combat.owner);ent(h,combat.target);add(h,combat.elapsed_ns);add(h,combat.retry_ns);add(h,combat.phase);add(h,combat.status);}
         v::ConstructionTask site{};const bool has_site=v::construction_task(m.construction,entity,&site);add(h,has_site);if(has_site){ent(h,site.owner);ent(h,site.worker);add(h,site.elapsed_ns);add(h,site.phase);add(h,site.status);}
@@ -78,7 +81,40 @@ static uint64_t digest(const v::MatchRuntime &m){
     }
     free(owned);return h.value;
 }
+static e::EcsEntity pose_entity(e::EcsWorld *w,const s::SceneComponents &scene,const s::Transform &pose){
+    const void *values[]{&pose};e::EcsEntity out{};
+    check(e::ecs_spawn_many_values(w,{&scene.local,1},values,1,&out)==e::ECS_OK,"create isolated pose", "");
+    return out;
+}
+static void proxy_generations(){
+    auto *authority=e::ecs_create({4,16,16});s::SceneComponents ids{};v::PresentationWorld p{};
+    check(authority&&s::scene_register(authority,&ids)==e::ECS_OK&&
+          v::presentation_create(&p,authority,ids,{4,16,16}),"proxy generation setup");
+    const auto actor=pose_entity(authority,ids,{});
+    e::EcsEntity proxy{};check(v::presentation_bind(p,actor,&proxy)==e::ECS_OK&&
+          v::presentation_authority(p,proxy)==actor,"authority maps both ways");
+    const auto child=pose_entity(p.ecs,p.scene,{});
+    const s::Parent parent{proxy};
+    check(e::ecs_set(p.ecs,child,p.scene.parent,&parent)==e::ECS_OK&&
+          v::presentation_unbind(p,actor)!=e::ECS_OK&&s::scene_visible(p.ecs,proxy,p.scene),
+          "cannot unbind with descendants and leave stale hierarchy");
+    check(e::ecs_despawn(authority,actor)==e::ECS_OK&&v::presentation_sync(p)&&
+          !v::presentation_authority(p,proxy).generation&&!s::scene_visible(p.ecs,proxy,p.scene),
+          "stale authority masks proxy and reverse lookup");
+    const auto next=pose_entity(authority,ids,{});
+    e::EcsEntity next_proxy{};
+    check(next.index==actor.index&&next.generation!=actor.generation&&
+          v::presentation_bind(p,next,&next_proxy)==e::ECS_STALE&&!next_proxy.generation,
+          "recycled authority cannot address the previous proxy");
+    check(e::ecs_despawn(p.ecs,child)==e::ECS_OK&&v::presentation_unbind(p,actor)==e::ECS_OK&&
+          v::presentation_bind(p,next,&next_proxy)==e::ECS_OK&&next_proxy!=proxy&&
+          v::presentation_authority(p,next_proxy)==next&&!v::presentation_authority(p,proxy).generation,
+          "explicit removal releases link without reviving stale handles");
+    v::presentation_destroy(&p);e::ecs_destroy(authority);
+}
+
 int main(int argc,char **argv){
+    proxy_generations();
     check(argc==2,"asset root");char error[512]{};v::Content content{};
     check(v::content_load(&content,scenario,sizeof(scenario)-1,limits,error,sizeof(error)),"content",error);
     auto *server=a::asset_server_create({argv[1],3,2,1,1,1024,64*1024,4*1024*1024,4096});a::AssetTypeId et{},wt{};
@@ -92,6 +128,20 @@ int main(int argc,char **argv){
     auto *observed=v::match_create(&content,raw,weather,config,{1<<20},error,sizeof(error));check(observed,"observed match",error);
     auto *dropped=v::match_create(&content,raw,weather,config,{1},error,sizeof(error));check(dropped&&dropped->dropped_frames==1,"insufficient observer budget is harmless",error);
     check(digest(*headless)==digest(*observed)&&digest(*headless)==digest(*dropped),"initial identical authority");
+    v::PresentationWorld view_a{},view_b{};
+    check(v::presentation_create(&view_a,observed->world.ecs,observed->world.scene,{16,24,24})&&
+          v::presentation_create(&view_b,dropped->world.ecs,dropped->world.scene,{64,24,24}),
+          "two views with independent presentation budgets");
+    const auto allocation_noise=pose_entity(view_a.ecs,view_a.scene,{});
+    const auto allocation_noise_later=pose_entity(view_a.ecs,view_a.scene,{});
+    for(uint32_t i=0;i<observed->initial_count;++i){
+        e::EcsEntity ignored{}; const uint32_t back=observed->initial_count-1-i;
+        check(v::presentation_bind(view_a,observed->initial_entities[i],&ignored)==e::ECS_OK&&
+              v::presentation_bind(view_b,dropped->initial_entities[back],&ignored)==e::ECS_OK,
+              "bind same authority handles in different view order");
+    }
+    check(v::presentation_proxy(view_a,observed->initial_entities[0])!=
+          v::presentation_proxy(view_b,dropped->initial_entities[0]),"distinct proxy allocation schedules");
     v::MatchRuntime *all[]{headless,observed,dropped};
     for(auto *m:all){
         const auto owner=m->players[1].entity;const auto before=digest(*m);e::EcsEntity out{};
@@ -125,7 +175,20 @@ int main(int argc,char **argv){
     bool extraction=false,delivery=false;uint32_t timber{};check(v::content_find_resource(content,"timber",&timber),"timber definition");
     for(uint32_t i=0;i<220;++i){
         for(auto *m:all)check(v::match_tick(m),"authoritative fixed tick");
-        const auto expected=digest(*headless);check(expected==digest(*observed)&&expected==digest(*dropped),"headless/observed/dropped observer deterministic digest");
+        check(v::presentation_sync(view_a)&&s::hierarchy_update(view_a.hierarchy,view_a.ecs,view_a.scene)==s::HIERARCHY_OK,
+              "sync first presentation");
+        if(i%3==0)check(v::presentation_sync(view_b),"independent second presentation cadence");
+        if(i==2)check(e::ecs_despawn(view_a.ecs,allocation_noise)==e::ECS_OK,"drop view-only entity");
+        if(i==5)check(e::ecs_despawn(view_a.ecs,allocation_noise_later)==e::ECS_OK,"drop other view-only entity");
+        const auto actor=observed->initial_entities[0];
+        const auto proxy=v::presentation_proxy(view_a,actor);
+        const auto *actual=static_cast<const s::GlobalTransform *>(e::ecs_get_const(view_a.ecs,proxy,view_a.scene.global));
+        const auto *authority=get<s::Transform>(*observed,actor,observed->world.scene.local);
+        check(actual&&authority&&actual->matrix.values[12]==authority->translation.x&&
+              actual->matrix.values[14]==authority->translation.z,"view world follows authority pose");
+        const auto expected=digest(*headless);
+        check(expected==digest(*observed)&&expected==digest(*dropped),
+              "headless/observed/dropped observer and differing proxy allocations preserve authority IDs and digest");
         if(const auto *event=v::match_actor_frame(*observed,observed->initial_entities[0])){
             if(event->commit.amount&&event->commit.tick==v::logistics_tick_id(observed->logistics)){
                 extraction|=event->commit.kind==v::LOGISTICS_COMMIT_EXTRACT;delivery|=event->commit.kind==v::LOGISTICS_COMMIT_DROP;}
@@ -133,6 +196,7 @@ int main(int argc,char **argv){
     }
     const auto *blue=get<v::Player>(*headless,headless->players[0].entity,headless->world.player);uint64_t delivered{};
     check(extraction&&delivery&&blue&&v::inventory_quantity(v::logistics_inventory(headless->logistics),blue->headquarters,timber,&delivered)&&delivered==3,"actual extraction and delivery journal survives queue dispatch");
+    v::presentation_destroy(&view_a);v::presentation_destroy(&view_b);
     for(auto *m:all){check(v::inventory_integrity(v::logistics_inventory(m->logistics)),"inventory integrity");v::match_destroy(m);}
     // A kill in the current fixed tick must revoke the scout's sole sight
     // before orders or the client can use the completed match state.

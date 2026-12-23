@@ -1,4 +1,6 @@
 #include "content/economy_content.hpp"
+#include "simulation/economy/logistics.hpp"
+#include "veingine/ecs/component.hpp"
 #include "asset_wait.hpp"
 #include "veingine/assets/server.hpp"
 #include <stdio.h>
@@ -7,6 +9,8 @@
 
 using namespace veingine::examples::veinbash;
 namespace a = veingine::assets;
+namespace ecs=veingine::ecs;
+namespace scene=veingine::scene;
 namespace {
 void check(bool valid, const char *label) {
     if (!valid) {
@@ -61,7 +65,7 @@ int main(int argc, char **argv) {
     check(content_find_resource(c, "wood", &wood) && content_find_resource(c, "tool", &tool) &&
               content_find_resource(c, "board", &board),
           "resource lookup");
-    check(d.actor_count == 1 && d.actors[0].equipped_tool == tool && d.deposits[0].resource == wood &&
+    check(d.actor_count == 1 && d.actors[0]->equipped_tool == tool && d.deposits[0].resource == wood &&
               d.deposits[0].required_tool == tool && d.deposits[0].quantity == 100 &&
               d.deposit_count==2&&d.deposits[0].object_index==UINT32_MAX&&d.deposits[1].object_index==0&&
               d.deposits[1].resource==wood&&d.deposits[1].required_tool==tool&&d.deposits[1].quantity==7&&
@@ -144,6 +148,77 @@ int main(int argc, char **argv) {
     check(raw&&info.state==a::ASSET_READY&&!economy_resolve(*raw,c,&d,1<<20,error,sizeof(error))&&
           !d.allocated_bytes,"reject recipe exceeding exact mass by one kilogram");
     check(a::asset_release(server,h)==a::ASSET_OK&&!a::asset_stats(server).payload_bytes,"heavy recipe asset reclaim");
+    // Native v2: an animal and bare structure need no economy records;
+    // a mixed Motion+Footprint prefab has one shared capability record.
+    Content mixed{};
+    const char mixed_content[]=R"LUA(
+local costs={} for i=1,16 do costs[i]=1 end
+return {version=3,prefabs={
+{id='item',components={item_mass={unit_mass=1}}},
+{id='animal',components={motion={speed=1,radius=.2}}},
+{id='bare',components={footprint={width=1,depth=1}}},
+{id='tiny_circle',components={motion={speed=1,radius=.2},footprint={width=1,depth=1}}},
+{id='mixed',components={motion={speed=1,radius=.8},footprint={width=1,depth=1},
+ inventory_capacity={units=4,mass_kg=10},interaction_access={offset_x=2,offset_z=0,range=1}}}},
+ map={columns=4,rows=4,cell_size=2,costs=costs,starts={{id='start',building='bare',x=-3,z=-3}}}}
+)LUA";
+    const char mixed_economy[]=R"LUA(return {version=2,tools={},equipment_layouts={
+{prefab='mixed',slots={{id='pouch',items={'item'}}}}},construction_plans={},deposits={},recipes={}})LUA";
+    check(content_load(&mixed,mixed_content,strlen(mixed_content),limits,error,sizeof(error)),"optional native capabilities");
+    raw=load(server,type,"mixed.lua",mixed_economy,&h,&info);
+    check(raw&&economy_resolve(*raw,mixed,&d,1<<20,error,sizeof(error)),"resolve optional native layouts");
+    uint32_t animal{},moving{},bare{},structure{},index{};
+    check(content_find_actor(mixed,"animal",&animal)&&content_find_actor(mixed,"mixed",&moving)&&
+          content_find_building(mixed,"bare",&bare)&&content_find_building(mixed,"mixed",&structure)&&
+          content_find_prefab(mixed,"mixed",&index),"mixed capability projections");
+    check(!d.actors[animal]->capacity&&!d.buildings[bare]->capacity&&!d.buildings[bare]->access&&
+          d.actors[moving]==d.buildings[structure]&&d.actors[moving]==economy_prefab(d,&mixed.prefabs[index])&&
+          d.actors[moving]->capacity==prefab_inventory_capacity(mixed.prefabs[index])&&d.actors[moving]->access==prefab_interaction_access(mixed.prefabs[index])&&
+          d.actors[moving]->slot_count==1&&!economy_inventory_layout(*raw,"animal"),
+          "shared native capability, no dummy rows or duplicate category state");
+    World world{};check(world_create(&world,&mixed,{{32,48,48},1<<20}),"actual mixed capability world");
+    auto *actors=actors_create(&world,{4,2,1<<20,64});auto *log=logistics_create(&world,actors,&d,{16,4,1<<20});
+    auto *stock=logistics_inventory(log);ecs::EcsEntity owner{},hq{},mobile{},beast{},bad{};
+    check(actors&&log&&world_add_player(&world,bare,&owner)==ecs::ECS_OK&&
+          world_place_headquarters(&world,owner,-3,-3,&hq)==PLACEMENT_OK&&
+          logistics_register_building(log,hq)==INVENTORY_OK&&world_alive(world,hq)&&!world_inventory_capacity(world,hq),
+          "bare healthless HQ has no fictitious inventory");
+    InventoryTotals totals{};
+    check(!inventory_totals(stock,hq,&totals),"bare structure has no stock ledger state");
+    const auto revision=map_revision(world.map);
+    check(world_check_building_placement(&world,owner,structure,-1,1)==PLACEMENT_INVALID&&
+          world_place_building(&world,owner,structure,-1,1,&bad)==PLACEMENT_INVALID&&!bad.generation&&map_revision(world.map)==revision,
+          "mobile footprint cannot install immutable static terrain stamp");
+    uint32_t tiny{};check(content_find_actor(mixed,"tiny_circle",&tiny),"too-small mobile circle definition remains composable");
+    const ActorSpawn too_small{owner,tiny,-1,-1};
+    check(actors_spawn(actors,&too_small,1,&bad)==ACTORS_INVALID&&!bad.generation,"too-small circular collider rejected at spawn");
+    const ActorSpawn mobile_spawn{owner,moving,-1,1},animal_spawn{owner,animal,1,-1};
+    check(actors_spawn(actors,&mobile_spawn,1,&mobile)==ACTORS_OK&&
+          actors_spawn(actors,&animal_spawn,1,&beast)==ACTORS_OK&&
+          logistics_register_actor(log,mobile)==INVENTORY_OK&&logistics_register_actor(log,beast)==INVENTORY_OK&&
+          world_alive(world,mobile)&&world_alive(world,beast)&&!world_inventory_capacity(world,beast)&&
+          !inventory_totals(stock,beast,&totals)&&inventory_totals(stock,mobile,&totals)&&totals.capacity.units==4&&
+          !world_placed_footprint(world,mobile)&&!ecs::ecs_has(world.ecs,mobile,world.construction_state)&&map_revision(world.map)==revision,
+          "actual mobile hybrid has inventory but no static construction state; animal remains stock-free");
+    LogisticsAccess access{};check(logistics_building_access(log,owner,mobile,&access)&&access.x==1&&access.z==1,
+          "generic live interaction access works without a building category");
+    logistics_finish_bootstrap(log);
+    check(actors_move(actors,owner,&beast,1,3,-1)==ACTORS_OK,"healthless stock-free animal can move");
+    for(unsigned i=0;i<20;++i)check(actors_tick(actors,.25f),"animal movement");
+    const auto *pos=static_cast<const scene::Transform *>(ecs::ecs_get_const(world.ecs,beast,world.scene.local));
+    check(pos&&pos->translation.x==3&&map_revision(world.map)==revision&&inventory_integrity(stock),"animal reaches destination without terrain stamp");
+    logistics_destroy(log);actors_destroy(actors);world_destroy(&world);
+    economy_definitions_destroy(&d);check(a::asset_release(server,h)==a::ASSET_OK,"release mixed layout");
+    const char *invalid_native[]={
+        "return {version=2,tools={},equipment_layouts={{prefab='animal',slots={{id='pouch',items={'item'}}}}},construction_plans={},deposits={},recipes={}}",
+        "return {version=2,tools={},equipment_layouts={},construction_plans={{prefab='bare',construction={duration_ns=1,inputs={{resource='item',quantity=1}}}}},deposits={},recipes={}}",
+        "return {version=2,tools={},equipment_layouts={},construction_plans={},deposits={},recipes={{id='r',building='bare',duration_ns=1,inputs={{resource='item',quantity=1}},outputs={{resource='item',quantity=1}}}}}"};
+    for(const char *text:invalid_native){
+        raw=load(server,type,"invalid-native.lua",text,&h,&info);
+        check(raw&&!economy_resolve(*raw,mixed,&d,1<<20,error,sizeof(error))&&!d.allocated_bytes,"reject missing native capacity/access required by action");
+        check(a::asset_release(server,h)==a::ASSET_OK,"release invalid native layout");
+    }
+    content_destroy(&mixed);
     content_destroy(&c);
     if (argc == 2) {
         a::AssetTypeId ct{};

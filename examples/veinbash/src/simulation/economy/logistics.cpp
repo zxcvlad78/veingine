@@ -82,22 +82,22 @@ bool deposit_point(const Logistics *l, const LogisticsTask &t, LogisticsAccess *
     return index&&*index==t.deposit_index&&*index<l->defs->deposit_count&&
            logistics_deposit_entity(l,*index)==t.deposit&&logistics_deposit_access(l,*index,p);
 }
-bool building_access(const EconomyBuilding &def, const scene::Transform &tr, LogisticsAccess *p) {
+bool building_access(const InteractionAccess &def,const scene::Transform &tr,LogisticsAccess *p){
     // Building placement is currently unrotated. Use actual local transform
     // for author-defined access offset even when a client later rotates it.
     scene::Matrix4 m{};
     if (!scene::transform_matrix(tr, &m))
         return false;
-    const auto target = scene::transform_point(m, {def.access_x, 0, def.access_z});
-    if (!isfinite(target.x) || !isfinite(target.z) || !isfinite(def.interact_range) || def.interact_range <= 0)
+    const auto target = scene::transform_point(m, {def.offset_x, 0, def.offset_z});
+    if (!isfinite(target.x) || !isfinite(target.z) || !isfinite(def.range) || def.range <= 0)
         return false;
-    *p = {target.x, target.z, def.interact_range};
+    *p = {target.x, target.z, def.range};
     return true;
 }
 bool building_point(const Logistics *l, ecs::EcsEntity owner, ecs::EcsEntity entity, LogisticsAccess *p) {
-    BuildingView b_data{};const auto *b=building_owned(l, entity, owner,&b_data);
-    const auto *tr = get<scene::Transform>(l, entity, l->world->scene.local);
-    return b && tr && building_access(l->defs->buildings[b->definition], *tr, p);
+    const auto *tr=get<scene::Transform>(l,entity,l->world->scene.local);
+    const auto *access=world_interaction_access(*l->world,entity);
+    return live_owner(l,owner)&&world_owner(*l->world,entity)==owner&&world_alive(*l->world,entity)&&tr&&access&&building_access(*access,*tr,p);
 }
 bool storage_point(const Logistics *l, const LogisticsTask &t, LogisticsAccess *p) {
     return building_point(l, t.owner, t.storage, p);
@@ -595,7 +595,7 @@ Logistics *logistics_create(World *w, Actors *actors, const EconomyDefinitions *
     l->actors = actors;
     l->defs = d;
     l->deposits = reinterpret_cast<ecs::EcsEntity *>(l + 1);
-    l->stock = inventory_create(w->ecs,w->content,cfg,w->owner);
+    l->stock = inventory_create(w->ecs,w->content,cfg,w->owner,w->inventory_capacity);
     if (!l->stock ||
         ecs::ecs_register(w->ecs, {sizeof(uint32_t), alignof(uint32_t), ecs::ECS_SPARSE},
                           &l->deposit_index) != ecs::ECS_OK ||
@@ -641,43 +641,43 @@ void logistics_destroy(Logistics *l) {
     }
 }
 InventoryLedger *logistics_inventory(Logistics *l) { return l ? l->stock : nullptr; }
-InventoryStatus logistics_register_actor(Logistics *l, ecs::EcsEntity e) {
-    if (!l || l->sealed)
-        return l ? INVENTORY_SEALED : INVENTORY_INVALID;
-    ActorView a_data{};const auto *a=world_actor_view(*l->world,e,&a_data);
-    if (!a || !actor_owned(l, e, a->owner))
+// Cold composition attachment: category is not inventory authority.
+static InventoryStatus attach_inventory(Logistics *l,ecs::EcsEntity e,bool seed){
+    const auto owner=world_owner(*l->world,e);
+    if(!live_owner(l,owner)||!world_alive(*l->world,e))return INVENTORY_OWNER;
+    const auto *definition=economy_prefab(*l->defs,world_prefab(*l->world,e));
+    if(!definition)return INVENTORY_INVALID;
+    const bool legacy=l->defs->source&&l->defs->source->version==1;
+    const auto *cap=world_inventory_capacity(*l->world,e);
+    if(!cap&&legacy)cap=definition->capacity;
+    const bool has_cap=cap!=nullptr;const InventoryCapacity value=has_cap?*cap:InventoryCapacity{};
+    const auto *access=world_interaction_access(*l->world,e);
+    const bool add_access=!access&&legacy&&definition->access;
+    if(add_access&&ecs::ecs_add(l->world->ecs,e,l->world->interaction_access,definition->access)!=ecs::ECS_OK)return INVENTORY_LIMIT;
+    if(!has_cap){
+        if(!definition->slot_count&&definition->equipped_tool==inventory_no_tool)return INVENTORY_OK;
+        if(add_access)ecs::ecs_remove(l->world->ecs,e,l->world->interaction_access);
         return INVENTORY_INVALID;
-    const auto &d = l->defs->actors[a->definition];
-    if (!d.capacity_units || !d.capacity_kg)
-        return d.equipped_tool==inventory_no_tool&&!d.slot_count?INVENTORY_OK:INVENTORY_INVALID;
-    const auto owner = a->owner;
-    auto s=inventory_attach(l->stock,e,owner,{d.capacity_units,d.capacity_kg},d.slots,d.slot_count);
-    if(s!=INVENTORY_OK)return s;
-    s=inventory_seed_slots(l->stock,owner,e);
-    if(s!=INVENTORY_OK||d.equipped_tool==inventory_no_tool)return s;
-    s = inventory_seed(l->stock, owner, e, {d.equipped_tool, 1});
-    if (s == INVENTORY_OK)
-        s = inventory_equip(l->stock, owner, e, d.equipped_tool);
-    return s;
+    }
+    auto result=inventory_attach(l->stock,e,owner,value,definition->slots,definition->slot_count);
+    if(result!=INVENTORY_OK){if(add_access)ecs::ecs_remove(l->world->ecs,e,l->world->interaction_access);return result;}
+    if(!seed)return INVENTORY_OK;
+    result=inventory_seed_slots(l->stock,owner,e);
+    if(result!=INVENTORY_OK||definition->equipped_tool==inventory_no_tool)return result;
+    result=inventory_seed(l->stock,owner,e,{definition->equipped_tool,1});
+    return result==INVENTORY_OK?inventory_equip(l->stock,owner,e,definition->equipped_tool):result;
+}
+InventoryStatus logistics_register_actor(Logistics *l,ecs::EcsEntity e){
+    if(!l||l->sealed)return l?INVENTORY_SEALED:INVENTORY_INVALID;
+    return actor_owned(l,e,world_owner(*l->world,e))?attach_inventory(l,e,true):INVENTORY_OWNER;
 }
 InventoryStatus logistics_register_recruited_actor(Logistics *l,ecs::EcsEntity e){
     if(!l||!l->sealed)return INVENTORY_INVALID;
-    ActorView a_data{};const auto *a=world_actor_view(*l->world,e,&a_data);
-    if(!a||!actor_owned(l,e,a->owner))return INVENTORY_INVALID;
-    const auto &d=l->defs->actors[a->definition];
-    if(!d.capacity_units||!(d.capacity_kg>0))return d.slot_count?INVENTORY_INVALID:INVENTORY_OK;
-    return inventory_attach(l->stock,e,a->owner,{d.capacity_units,d.capacity_kg},d.slots,d.slot_count);
+    return actor_owned(l,e,world_owner(*l->world,e))?attach_inventory(l,e,false):INVENTORY_OWNER;
 }
-InventoryStatus logistics_register_building(Logistics *l, ecs::EcsEntity e) {
-    if (!l)
-        return INVENTORY_INVALID;
-    BuildingView b_data{};const auto *b=world_building_view(*l->world,e,&b_data);
-    if (!b || !building_owned(l, e, b->owner))
-        return INVENTORY_INVALID;
-    const auto &d = l->defs->buildings[b->definition];
-    if (!d.capacity_units || !d.capacity_kg)
-        return INVENTORY_OK;
-    return inventory_attach(l->stock, e, b->owner, {d.capacity_units, d.capacity_kg});
+InventoryStatus logistics_register_building(Logistics *l,ecs::EcsEntity e){
+    if(!l)return INVENTORY_INVALID;
+    return building_owned(l,e,world_owner(*l->world,e))?attach_inventory(l,e,false):INVENTORY_OWNER;
 }
 bool logistics_storage_placement_clear(const Logistics *l, uint32_t definition, float x, float z) {
     if (!l || definition >= l->defs->building_count || !isfinite(x) || !isfinite(z))
@@ -710,7 +710,7 @@ bool logistics_storage_placement_clear(const Logistics *l, uint32_t definition, 
     // conservative square clearance used by the movement/flow field.
     float diameter = 0;
     for (uint32_t i = 0; i < l->defs->actor_count; ++i)
-        if (l->defs->actors[i].capacity_units && l->defs->actors[i].capacity_kg > 0)
+        if (l->defs->actors[i]->capacity)
             diameter = fmaxf(diameter, actor_max_collision_radius(*content.actors[i])*2);
     if (!diameter)
         diameter = map_cell_size(map); // no configured cargo actors; preserve goal cell
@@ -737,7 +737,7 @@ bool logistics_storage_placement_clear(const Logistics *l, uint32_t definition, 
         const uint32_t x0=uint32_t(fmax(0.,floor(cx-extent))),x1=uint32_t(fmin(cols-1.,floor(cx+extent)));
         const uint32_t z0=uint32_t(fmax(0.,floor(cz-extent))),z1=uint32_t(fmin(rows-1.,floor(cz+extent)));
         for(uint32_t actor=0;actor<l->defs->actor_count;++actor){
-            if(!l->defs->actors[actor].capacity_units||l->defs->actors[actor].capacity_kg<=0)continue;
+            if(!l->defs->actors[actor]->capacity)continue;
             const float width=actor_max_collision_radius(*content.actors[actor])*2;
             bool legal=false,preserved=false;
             for(uint32_t iz=z0;iz<=z1&&!preserved;++iz)for(uint32_t ix=x0;ix<=x1&&!preserved;++ix){
@@ -750,13 +750,13 @@ bool logistics_storage_placement_clear(const Logistics *l, uint32_t definition, 
             if(legal&&!preserved)return false;
         }
     }
-    auto access_clear = [&](const EconomyBuilding &def, const scene::Transform &tr, bool own) {
-        if (!def.capacity_units || def.capacity_kg <= 0)
+    auto access_clear = [&](const InteractionAccess *def,const scene::Transform &tr,bool own){
+        if(!def)
             return true;
         LogisticsAccess p{};
         uint32_t goal{};
         float gx{}, gz{};
-        if (!building_access(def, tr, &p) || !map_world_to_cell(map, p.x, p.z, &goal) ||
+        if (!building_access(*def,tr,&p) || !map_world_to_cell(map, p.x, p.z, &goal) ||
             !map_cell_center(map, goal, &gx, &gz))
             return false;
         // Actors navigate to cell centers, not the exact authored offset.
@@ -769,25 +769,19 @@ bool logistics_storage_placement_clear(const Logistics *l, uint32_t definition, 
     };
     scene::Transform transform{};
     transform.translation = {x, 0, z};
-    if (!access_clear(l->defs->buildings[definition], transform, true))
+    if (!access_clear(l->defs->buildings[definition]->access,transform,true))
         return false;
-    const ecs::EcsComponent types[] = {l->world->scene.local,l->world->footprint};
-    ecs::EcsQuery query{};
-    ecs::EcsBatch batch{};
-    if (ecs::ecs_query_begin(l->world->ecs, {types, 2}, {}, &query) != ecs::ECS_OK)
-        return false;
+    const ecs::EcsComponent types[]{l->world->scene.local,l->world->interaction_access};
+    ecs::EcsQuery query{};ecs::EcsBatch batch{};
+    if(ecs::ecs_query_begin(l->world->ecs,{types,2},{},&query)!=ecs::ECS_OK)return false;
     ecs::EcsStatus result{};
-    while ((result = ecs::ecs_query_next(&query, &batch)) == ecs::ECS_OK) {
-        size_t ts{};
-        const auto *transforms = static_cast<const scene::Transform *>(ecs::ecs_batch_column(&batch, types[0], &ts));
-        if (!transforms || ts != sizeof(scene::Transform))
-            return false;
-        for (uint32_t i = 0; i < batch.count; ++i) {
-            BuildingView b{};if(!world_building_view(*l->world,batch.entities[i],&b))continue;
-            if (b.definition >= l->defs->building_count ||
-                !access_clear(l->defs->buildings[b.definition], transforms[i], false))
-                return false;
-        }
+    while((result=ecs::ecs_query_next(&query,&batch))==ecs::ECS_OK){
+        size_t ts{},as{};
+        const auto *transforms=static_cast<const scene::Transform *>(ecs::ecs_batch_column_const(&batch,types[0],&ts));
+        const auto *access=static_cast<const InteractionAccess *>(ecs::ecs_batch_column_const(&batch,types[1],&as));
+        if(!transforms||!access||ts!=sizeof(scene::Transform)||as!=sizeof(InteractionAccess))return false;
+        for(uint32_t i=0;i<batch.count;++i)
+            if(!access_clear(access+i,transforms[i],false))return false;
     }
     return result == ecs::ECS_END;
 }

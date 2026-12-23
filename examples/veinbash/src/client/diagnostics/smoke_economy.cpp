@@ -22,8 +22,8 @@ bool smoke_production(Client &c,uint64_t step_ns,bool haul_outputs){
         (haul_outputs&&!smoke_clear_access(c,owner,c.selection.entries[0],headquarters,step_ns))))return false;
     uint32_t completed_recipes=0;
     for(uint32_t recipe_id=0;recipe_id<c.match->economy.recipe_count;++recipe_id){
-        if(!c.match->economy.buildings[c.match->economy.recipes[recipe_id].building].construction_ns)continue;
-        const auto &recipe=c.match->economy.recipes[recipe_id];const auto &definition=c.match->economy.buildings[recipe.building];
+        if(!c.match->economy.buildings[c.match->economy.recipes[recipe_id].building]->construction_ns)continue;
+        const auto &recipe=c.match->economy.recipes[recipe_id];const auto &definition=*c.match->economy.buildings[recipe.building];
         const auto *hq_transform=local(c,headquarters);if(!hq_transform)return false;
         const auto hq=hq_transform->translation;
         ecs::EcsEntity site{};const float cell=map_cell_size(c.match->world.map);
@@ -172,7 +172,7 @@ bool smoke_training(Client &c,uint64_t step_ns){
         const auto &r=c.match->economy.recipes[i];
         if(r.building!=building||!r.output_count||!affordable(r.inputs,r.input_count))continue;
         for(uint32_t j=0;j<skin.equipment_count;++j)if(skin.equipment[j].resource==r.outputs[0].resource){
-            if(recipe==UINT32_MAX||r.outputs[0].resource!=c.match->economy.actors[def.actor].equipped_tool){
+            if(recipe==UINT32_MAX||r.outputs[0].resource!=c.match->economy.actors[def.actor]->equipped_tool){
                 recipe=i;tool=r.outputs[0].resource;
             }
         }

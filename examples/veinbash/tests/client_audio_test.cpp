@@ -1,3 +1,4 @@
+#include "economy_fixture.hpp"
 #include "client/audio/audio.hpp"
 #include "content/content.hpp"
 #include "simulation/actors/actor_timing.hpp"
@@ -56,9 +57,9 @@ constexpr char source[]=
     "{id='stone',components={identity={name='Stone'},item_mass={unit_mass=1}}},\n"
     "{id='plank',components={identity={name='Plank'},item_mass={unit_mass=1}}},\n"
     "{id='iron_ingot',components={identity={name='Ingot'},item_mass={unit_mass=1}}},\n"
-    "{id='worker',components={identity={name='Worker'},mesh={key='worker.mesh'},health={hp=100},motion={speed=3,radius=.2}}},\n"
-    "{id='store',components={identity={name='Store'},mesh={key='store.mesh'},health={hp=100},footprint={width=1,depth=1}}},\n"
-    "{id='site',components={identity={name='Site'},mesh={key='site.mesh'},health={hp=100},footprint={width=1,depth=1}}}},map={columns=20,rows=20,"
+    "{id='worker',components={inventory_capacity={units=3,mass_kg=20},identity={name='Worker'},mesh={key='worker.mesh'},health={hp=100},motion={speed=3,radius=.2}}},\n"
+    "{id='store',components={inventory_capacity={units=20,mass_kg=20},interaction_access={offset_x=2,offset_z=0,range=1.1},identity={name='Store'},mesh={key='store.mesh'},health={hp=100},footprint={width=1,depth=1}}},\n"
+    "{id='site',components={inventory_capacity={units=20,mass_kg=20},interaction_access={offset_x=2,offset_z=0,range=1.1},identity={name='Site'},mesh={key='site.mesh'},health={hp=100},footprint={width=1,depth=1}}}},map={columns=20,rows=20,"
     "cell_size=1,costs=costs,heights=heights,max_gradient=2.5,water_level=-1,bridges={{x0=17,z0=9,x1=19,z1=11,height=0,cost=1,along_x=true}},path"
     "s={{x0=-8,z0=-5.5,x1=4,z1=-5.5,width=2,cost=1}},starts={{id='hall',building='store',x=-5.5,z=-5.5}},objects={{mesh='models/forest_pine.mesh'"
     ",x=3.5,z=-5.5,yaw=0,scale=1,width=.8,depth=.8,harvest={resource='timber',required_tool='axe',quantity=3,work_ns=400000000,interact_range=1.8"
@@ -86,8 +87,8 @@ static void crowd_test(const char *root,const char *capture_path){
     "{id='stone',components={identity={name='Stone'},item_mass={unit_mass=1}}},\n"
     "{id='plank',components={identity={name='Plank'},item_mass={unit_mass=1}}},\n"
     "{id='iron_ingot',components={identity={name='Ingot'},item_mass={unit_mass=1}}},\n"
-    "{id='worker',components={identity={name='Worker'},mesh={key='worker.mesh'},health={hp=100},motion={speed=3,radius=.2}}},\n"
-    "{id='store',components={identity={name='Store'},mesh={key='store.mesh'},health={hp=100},footprint={width=1,depth=1}}}},map={columns=40,rows="
+    "{id='worker',components={inventory_capacity={units=3,mass_kg=20},identity={name='Worker'},mesh={key='worker.mesh'},health={hp=100},motion={speed=3,radius=.2}}},\n"
+    "{id='store',components={inventory_capacity={units=100,mass_kg=100},interaction_access={offset_x=2,offset_z=0,range=1.1},identity={name='Store'},mesh={key='store.mesh'},health={hp=100},footprint={width=1,depth=1}}}},map={columns=40,rows="
     "30,cell_size=1,costs=costs,objects=objects,starts={{id='hall',building='store',x=-17.5,z=-10.5}}}}";
     auto *assets=a::asset_server_create({root,128,2,4,1,512,16<<20,32<<20,4096});
     v::ClientAudio *audio=nullptr;
@@ -96,10 +97,11 @@ static void crowd_test(const char *root,const char *capture_path){
     check(v::content_load(&c,crowd_source,sizeof(crowd_source)-1,{4096,1<<20,4<<20,1<<16,1000000},error,sizeof(error))&&c.object_count==count,"crowd authored trees");
     uint32_t tool{},resource{};
     check(v::content_find_resource(c,"axe",&tool)&&v::content_find_resource(c,"timber",&resource),"crowd resource definitions");
-    v::EconomyActor actor_def{3,20,tool};v::EconomyBuilding building{100,100,2,0,1.1f};
+    v::EconomyPrefab native[12]{};const v::EconomyPrefab *actors_def[1]{},*buildings[1]{};
     v::EconomyDeposit deposits[count]{};
     for(uint32_t i=0;i<count;++i){const auto &o=c.objects[i];deposits[i]={resource,tool,o.quantity,o.work_ns,o.x,o.z,o.interact_range,i};}
-    v::EconomyDefinitions defs{};defs.content=&c;defs.actors=&actor_def;defs.actor_count=1;defs.buildings=&building;defs.building_count=1;
+    v::EconomyDefinitions defs{};check(veinbash_test::economy_fixture(c,defs,native,actors_def,buildings),"native audio fixture capabilities");
+    native[c.actors[0]-c.prefabs].equipped_tool=tool;
     defs.deposits=deposits;defs.deposit_count=count;defs.blocked_retry_ns=2000000000;defs.handling_ns=200000000;
     v::World w{};const uint32_t capacity=2*count+16+v::client_audio_entity_capacity(audio);
     check(v::world_create(&w,&c,{{capacity,48,48},1<<20}),"crowd actual world");
@@ -175,8 +177,8 @@ static void camera_jump_test(const char *root){
     "{id='stone',components={identity={name='Stone'},item_mass={unit_mass=1}}},\n"
     "{id='plank',components={identity={name='Plank'},item_mass={unit_mass=1}}},\n"
     "{id='iron_ingot',components={identity={name='Ingot'},item_mass={unit_mass=1}}},\n"
-    "{id='worker',components={identity={name='Worker'},mesh={key='worker.mesh'},health={hp=100},motion={speed=3,radius=.2}}},\n"
-    "{id='store',components={identity={name='Store'},mesh={key='store.mesh'},health={hp=100},footprint={width=1,depth=1}}}},map={columns=240,rows"
+    "{id='worker',components={inventory_capacity={units=3,mass_kg=20},identity={name='Worker'},mesh={key='worker.mesh'},health={hp=100},motion={speed=3,radius=.2}}},\n"
+    "{id='store',components={inventory_capacity={units=20,mass_kg=20},interaction_access={offset_x=2,offset_z=0,range=1.1},identity={name='Store'},mesh={key='store.mesh'},health={hp=100},footprint={width=1,depth=1}}}},map={columns=240,rows"
     "=40,cell_size=1,costs=costs,objects=objects,starts={{id='hall',building='store',x=0,z=-10}}}}";
     auto *assets=a::asset_server_create({root,128,2,4,1,512,16<<20,32<<20,4096});
     v::ClientAudio *audio=nullptr;
@@ -184,8 +186,8 @@ static void camera_jump_test(const char *root){
     check(assets&&v::client_audio_load(&audio,assets,"audio.lua")&&
           v::content_load(&c,widely_separated,sizeof(widely_separated)-1,{4096,1<<20,4<<20,1<<16,1000000},error,sizeof(error)),
           "wide forest fixture with real recorded assets");
-    v::EconomyActor actor{3,20,v::inventory_no_tool};v::EconomyBuilding building{20,20,2,0,1.1f};
-    v::EconomyDefinitions defs{};defs.content=&c;defs.actors=&actor;defs.actor_count=1;defs.buildings=&building;defs.building_count=1;
+    v::EconomyPrefab native[12]{};const v::EconomyPrefab *actors_def[1]{},*buildings[1]{};
+    v::EconomyDefinitions defs{};check(veinbash_test::economy_fixture(c,defs,native,actors_def,buildings),"native audio fixture capabilities");
     v::World w{};const uint32_t capacity=8+v::client_audio_entity_capacity(audio);
     check(v::world_create(&w,&c,{{capacity,48,48},1<<20}),"wide world");
     auto *actors=v::actors_create(&w,{1,1,1<<20,64});
@@ -258,11 +260,11 @@ int main(int argc,char **argv){
     check(v::content_find_resource(c,"axe",&tool)&&v::content_find_resource(c,"timber",&resource)&&
           v::content_find_resource(c,"fiber",&fiber)&&
           v::content_find_building(c,"store",&store_def)&&v::content_find_building(c,"site",&site_def),"fixture definitions");
-    v::EconomyActor actors_def[]{ {3,20,tool} };
-    v::EconomyBuilding buildings[2]{};buildings[store_def]={20,20,2,0,1.1f};buildings[site_def]={20,20,2,0,1.1f};
+    v::EconomyPrefab native[12]{};const v::EconomyPrefab *actors_def[1]{},*buildings[2]{};
     const auto &obj=c.objects[0];v::EconomyDeposit deposit[]{ {resource,tool,obj.quantity,obj.work_ns,obj.x,obj.z,obj.interact_range,0},
         {fiber,v::inventory_no_tool,2,400000000,9.5f,.5f,1.1f} };
-    v::EconomyDefinitions defs{};defs.content=&c;defs.actors=actors_def;defs.actor_count=1;defs.buildings=buildings;defs.building_count=2;
+    v::EconomyDefinitions defs{};check(veinbash_test::economy_fixture(c,defs,native,actors_def,buildings),"native audio fixture capabilities");
+    native[c.actors[0]-c.prefabs].equipped_tool=tool;
     defs.deposits=deposit;defs.deposit_count=2;defs.blocked_retry_ns=2000000000;defs.handling_ns=200000000;
     v::World w{};const uint32_t capacity=32+v::client_audio_entity_capacity(audio);
     check(v::world_create(&w,&c,{{capacity,48,48},1<<20}),"world");

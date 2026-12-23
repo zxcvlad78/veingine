@@ -22,17 +22,16 @@ return {version=3,prefabs={{id='wood',components={identity={name='Wood'},item_ma
 {id='metal',components={identity={name='Metal'},item_mass={unit_mass=3}}},
 {id='axe',components={identity={name='Axe'},item_mass={unit_mass=3}}},
 {id='pick',components={identity={name='Pick'},item_mass={unit_mass=9}}},
-{id='worker',components={identity={name='Worker'},mesh={key='worker.mesh'},health={hp=100},motion={speed=2,radius=.35},appearance={race='human',scale_min=.9,scale_max=1.1}}},
-{id='hall',components={identity={name='Hall'},mesh={key='hall.mesh'},footprint={width=2,depth=2}}},
-{id='mill',components={identity={name='Mill'},mesh={key='mill.mesh'},health={hp=100},footprint={width=2,depth=2}}}},
+{id='worker',components={inventory_capacity={units=8,mass_kg=10},identity={name='Worker'},mesh={key='worker.mesh'},health={hp=100},motion={speed=2,radius=.35},appearance={race='human',scale_min=.9,scale_max=1.1}}},
+{id='hall',components={inventory_capacity={units=100,mass_kg=300},interaction_access={offset_x=2,offset_z=0,range=.4},identity={name='Hall'},mesh={key='hall.mesh'},footprint={width=2,depth=2}}},
+{id='mill',components={inventory_capacity={units=20,mass_kg=60},interaction_access={offset_x=-2,offset_z=0,range=.4},identity={name='Mill'},mesh={key='mill.mesh'},health={hp=100},footprint={width=2,depth=2}}}},
  map={columns=12,rows=12,cell_size=2,costs=costs,starts={{id='start',building='hall',x=-7,z=-1}}}}
 )LUA";
 constexpr char economy[]=R"LUA(
 local cost={{resource='wood',quantity=2},{resource='board',quantity=1}}
-return {version=1,tools={{resource='axe'},{resource='pick'}},
- actors={{actor='worker',capacity_units=8,capacity_kg=10,equipped_tool='axe'}},
- buildings={{building='hall',capacity_units=100,capacity_kg=300,access_x=2,access_z=0,interact_range=.4},
-            {building='mill',capacity_units=20,capacity_kg=60,access_x=-2,access_z=0,interact_range=.4,
+return {version=2,tools={{resource='axe'},{resource='pick'}},
+ equipment_layouts={{prefab='worker',equipped_tool='axe'}},
+ construction_plans={{prefab='mill',
              construction={duration_ns=1000000000,inputs={{resource='wood',quantity=1}}}}},
  deposits={{id='forest',resource='wood',required_tool='axe',x=-1,z=3,interact_range=.4,quantity=10,work_ns=100000000}},
  recipes={{id='cut',building='hall',duration_ns=100000000,inputs={{resource='wood',quantity=1}},outputs={{resource='board',quantity=2}}},

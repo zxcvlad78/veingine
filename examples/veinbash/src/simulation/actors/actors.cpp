@@ -11,6 +11,11 @@
 namespace veingine::examples::veinbash {
 float actor_collision_radius(const PrefabDefinition &def,float scale){
     if(!prefab_motion(def)||!isfinite(scale)||scale<prefab_scale_min(def)||scale>prefab_scale_max(def))return NAN;
+    if(const auto *shape=prefab_footprint(def)){
+        // A mobile authored rectangle is represented by its enclosing physical
+        // circle; never silently ignore a larger footprint or stamp terrain.
+        if(double(prefab_radius(def))<hypot(double(shape->width)*.5,double(shape->depth)*.5))return NAN;
+    }
     const double r=double(prefab_radius(def))*scale;
     return isfinite(r)&&r>0&&r<FLT_MAX*.5?float(r):NAN;
 }
@@ -22,9 +27,7 @@ float actor_collision_radius(const World &w,ecs::EcsEntity e){
     return isfinite(r)&&r>0&&r<FLT_MAX*.5?float(r):NAN;
 }
 float actor_max_collision_radius(const PrefabDefinition &def){
-    if(!prefab_motion(def))return NAN;
-    const double r=double(prefab_radius(def))*prefab_scale_max(def);
-    return isfinite(r)&&r>0&&r<FLT_MAX*.5?float(r):NAN;
+    return actor_collision_radius(def,prefab_scale_max(def));
 }
 namespace {
 uint64_t mix_seed(uint64_t seed){

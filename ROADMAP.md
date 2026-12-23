@@ -187,13 +187,15 @@
 - [x] #1 сохранить правильный файл при неудачном Open / Save As; #26 prepared codec lookup/offset; typed asset binding; actual Cloud UI 3 themes/save-path/chooser, native+sanitizer.
 - [x] #2 storage group reservation/progress/explicit terminal; #6 authoritative gather visibility; #7 exact shared physical/path geometry; native31/31+Cloud108/108 and extended scenarios.
 - [x] #18 exact route clearance cache measured native10/10; Cloud basic/full/crowd/queue actual PASS; matched 8→1 fields (-87.5% bytes), p50 3.103→.563ms.
-- [ ] #19 copied snapshot batch and grouped query profiling pending.
+- [ ] #19 copied snapshot batch implemented, native10/10+paired 32-trial build count96→3, no per-actor added buffers; actual Cloud stage6 pending.
 - [x] #4 recruit rollback; #20 pool creation with shared auto policy; #28 valid fixed-tick catch-up pacing; #8 optional Health, #29 after-death sight; native/Cloud regressions.
 - [x] #21 resolved visual bindings; #30 clear/rebind stale LOD and actual world-facing visual child; native/Cloud.
 - [ ] #16 versioned stable ordered joint identities/rest and actual per-rig compatible assets (2 people rigs same joint count, different19/20 bind matrices; shared cargo needs true per-rig export).
 - [x] #22/#32 shared inventory listing and presented row identity/paging; #27 minimized audio update; #24 actual nearest anchor work/counters, cached stationary selection. Native/Cloud.
 - [ ] #23 measure minimap idle cost and improve dirty updates without wasteful duplicate state.
 - [x] #15 one authoritative map placement/harvest/Transform/native footprint and exact occupancy stamp, same entity on depletion; no old coordinate/UI authority, native31/31+Cloud108/108 full/crowd/combat.
-- [ ] #9 actual mixed component lifecycle and #14 separate presentation ECS, move compatible rectangles without global route invalidation; generic MapObject prefab authoring and explicit relocation/visibility memory remain.
-- [ ] #10/#11 inventory/equipment/process capability components (no dummy animal inventory, no duplicate tool/slot model), #12/#13 registered command schema and single authoritative submission path incl immediate actions.
+- [x] #9 mixed prefab may instantiate as mobile when its actual circular Motion encloses Footprint; no static stamp or ConstructionState for mobile, no invalid static moving building; regression native/Cloud. Precise dynamic rectangle solver and generic MapObject prefab authoring/relocation remain.
+- [ ] #14 independent presentation ECS generation/authority foundation verified; actual render/audio/picking integrated native31/31, Cloud stage5 pending.
+- [x] #10 actual InventoryCapacity/InteractionAccess components and per-prefab one capability record, v2 equipment_layouts/construction_plans, no dummy animal row; native31/31+Cloud109/109 real scenarios.
+- [ ] #11 one slot equipment model (remove separate working tool reservation), actual ItemInstance; #12/#13 registered command schema/UI metadata and common authorized submission path; immediate MatchRuntime APIs already used.
 - [ ] #17 placement overlay spatial indexing; #25 grouped asset startup; #31 explicit corpse inventory & actor-capacity lifecycle; remaining SRP/dead code/duplicate algorithms and quantified regressions. Real Cloud GL and actual integration/scale measurements before closing.

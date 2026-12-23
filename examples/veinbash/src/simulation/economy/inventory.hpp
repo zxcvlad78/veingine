@@ -1,5 +1,6 @@
 #pragma once
 #include "veingine/ecs/types.hpp"
+#include "content/economy_capabilities.hpp"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -11,10 +12,6 @@ constexpr uint32_t inventory_no_tool = inventory_no_item;
 struct ResourceAmount {
     uint32_t resource; // zero-based Content resource index
     uint64_t quantity;
-};
-struct InventoryCapacity {
-    uint64_t units; // UINT64_MAX explicitly allows the full quantity range
-    double mass_kg; // positive finite limit
 };
 // Arbitrary named equipment slots authored per actor/body profile. Resource
 // IDs are sorted and unique; no human-specific slot enum exists. Initial
@@ -61,8 +58,11 @@ enum InventoryStatus {
 // All stock changes use this API. Before removing a container entity, transfer
 // its contents and detach it; direct despawn of nonempty stock violates the
 // contract and is detected by inventory_integrity, never silently reclaimed.
-// Reuse the world Owner component; standalone ledgers register the same native payload.
-InventoryLedger *inventory_create(ecs::EcsWorld *,const Content *,InventoryConfig,ecs::EcsComponent owner=UINT32_MAX);
+// Reuse world Owner and InventoryCapacity descriptors; standalone ledgers
+// register the same native payload. Existing authored capacity is validated,
+// never copied into a second stock state. Legacy/native attachment may supply
+// the component if missing; detach only removes capacity it created.
+InventoryLedger *inventory_create(ecs::EcsWorld *,const Content *,InventoryConfig,ecs::EcsComponent owner=UINT32_MAX,ecs::EcsComponent capacity=UINT32_MAX);
 void inventory_destroy(InventoryLedger *);
 InventoryStatus inventory_attach(InventoryLedger *, ecs::EcsEntity container, ecs::EcsEntity owner,
                                  InventoryCapacity,const InventoryEquipmentSlot *slots=nullptr,uint32_t slot_count=0);

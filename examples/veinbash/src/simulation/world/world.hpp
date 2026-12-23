@@ -22,7 +22,7 @@ struct World {
     const Content *content{};
     scene::SceneComponents scene{};
     ecs::EcsComponent player{}, owner{}, prefab{}, appearance{}, construction_state{}, movement{};
-    ecs::EcsComponent health{}, motion{}, vision{}, attack{}, footprint{};
+    ecs::EcsComponent health{}, motion{}, vision{}, attack{}, footprint{},inventory_capacity{},interaction_access{};
     ecs::EcsComponent map_object{}, occupancy{};
     ecs::EcsEntity *map_objects{}; // derived authored index to actual ECS entity
     ecsdb::Database *prefab_database{};
@@ -61,6 +61,8 @@ bool world_finished(const World &,ecs::EcsEntity);
 float actor_collision_radius(const PrefabDefinition &,float body_scale);
 float actor_collision_radius(const World &,ecs::EcsEntity);
 float world_health(const World &,ecs::EcsEntity);
+const InventoryCapacity *world_inventory_capacity(const World &,ecs::EcsEntity);
+const InteractionAccess *world_interaction_access(const World &,ecs::EcsEntity);
 const Motion *world_motion(const World &,ecs::EcsEntity);
 const Attack *world_attack(const World &,ecs::EcsEntity);
 // Spawn actual authored native payloads and native-only runtime metadata in one archetype.

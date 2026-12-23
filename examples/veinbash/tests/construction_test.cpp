@@ -18,17 +18,16 @@ local costs={} for i=1,144 do costs[i]=1 end
 return {version=3,prefabs={{id='wood',components={identity={name='Wood'},item_mass={unit_mass=2}}},
 {id='ore',components={identity={name='Ore'},item_mass={unit_mass=3}}},
 {id='board',components={identity={name='Board'},item_mass={unit_mass=1}}},
-{id='worker',components={identity={name='Worker'},mesh={key='worker.mesh'},health={hp=100},motion={speed=2,radius=.35}}},
-{id='hall',components={identity={name='Hall'},mesh={key='hall.mesh'},footprint={width=2,depth=2}}},
-{id='mill',components={identity={name='Mill'},mesh={key='mill.mesh'},footprint={width=2,depth=2}}}},
+{id='worker',components={inventory_capacity={units=10,mass_kg=50},identity={name='Worker'},mesh={key='worker.mesh'},health={hp=100},motion={speed=2,radius=.35}}},
+{id='hall',components={inventory_capacity={units=100,mass_kg=300},interaction_access={offset_x=2,offset_z=0,range=.4},identity={name='Hall'},mesh={key='hall.mesh'},footprint={width=2,depth=2}}},
+{id='mill',components={inventory_capacity={units=20,mass_kg=60},interaction_access={offset_x=-2,offset_z=0,range=.4},identity={name='Mill'},mesh={key='mill.mesh'},footprint={width=2,depth=2}}}},
  map={columns=12,rows=12,cell_size=2,costs=costs,starts={{id='start',building='hall',x=-7,z=-1}}}}
 )LUA";
 constexpr char economy[]=R"LUA(
-local hall={building='hall',capacity_units=100,capacity_kg=300,access_x=2,access_z=0,interact_range=.4}
-local mill={building='mill',capacity_units=20,capacity_kg=60,access_x=-2,access_z=0,interact_range=.4,
+local mill={prefab='mill',
  construction={duration_ns=1000000000,inputs={{resource='wood',quantity=3},{resource='ore',quantity=2}}}}
-return {version=1,blocked_retry_ns=2000000000,tools={},actors={{actor='worker',capacity_units=10,capacity_kg=50}},
- buildings={hall,mill},deposits={{id='forest',resource='wood',x=7,z=7,interact_range=1,quantity=10,work_ns=100}},
+return {version=2,blocked_retry_ns=2000000000,tools={},equipment_layouts={},
+ construction_plans={mill},deposits={{id='forest',resource='wood',x=7,z=7,interact_range=1,quantity=10,work_ns=100}},
  recipes={{id='saw',building='mill',duration_ns=1000000000,inputs={{resource='wood',quantity=1}},outputs={{resource='board',quantity=1}}}}}
 )LUA";
 constexpr v::ContentLimits limits{4096,1<<20,4<<20,1<<16,1000000};
@@ -80,8 +79,8 @@ int main(){
     check(v::content_find_building(content_data,"hall",&hall)&&v::content_find_building(content_data,"mill",&mill)&&
           v::content_find_resource(content_data,"wood",&wood)&&v::content_find_resource(content_data,"ore",&ore)&&
           v::content_find_resource(content_data,"board",&board),"stable references");
-    const auto &build=defs.buildings[mill];
-    check(!defs.buildings[hall].construction_ns&&build.construction_ns==1000000000&&
+    const auto &build=*defs.buildings[mill];
+    check(!defs.buildings[hall]->construction_ns&&build.construction_ns==1000000000&&
           build.construction_input_count==2&&build.construction_inputs[0].resource==ore&&
           build.construction_inputs[1].resource==wood,"sorted dense construction terms");
     v::World world{};

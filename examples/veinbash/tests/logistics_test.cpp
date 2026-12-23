@@ -1,3 +1,4 @@
+#include "economy_fixture.hpp"
 #include "simulation/economy/logistics.hpp"
 #include "simulation/world/map.hpp"
 #include "veingine/ecs/component.hpp"
@@ -19,16 +20,16 @@ static constexpr char source[] =
     "},\n"
     "{id='plank',components={identity={name='Plank'},item_mass={unit_mass=1}}},\n"
     "{id='timber',components={identity={name='Timber'},item_mass={unit_mass=2}}},\n"
-    "{id='worker',components={identity={name='Worker'},mesh={key='worker.mesh'},health={hp=100},motion={speed=3,radius=.2}}},\n"
-    "{id='unarmed',components={identity={name='Unarmed'},mesh={key='worker.mesh'},health={hp=100},motion={speed=3,radius=.2}}},\n"
-    "{id='sawmill',components={identity={name='Sawmill'},mesh={key='sawmill.mesh'},health={hp=100},footprint={width=1,depth=1}}},\n"
-    "{id='store',components={identity={name='Store'},mesh={key='store.mesh'},health={hp=100},footprint={width=1,depth=1}}}},map={columns=20,rows="
+    "{id='worker',components={inventory_capacity={units=3,mass_kg=5},identity={name='Worker'},mesh={key='worker.mesh'},health={hp=100},motion={speed=3,radius=.2}}},\n"
+    "{id='unarmed',components={inventory_capacity={units=3,mass_kg=5},identity={name='Unarmed'},mesh={key='worker.mesh'},health={hp=100},motion={speed=3,radius=.2}}},\n"
+    "{id='sawmill',components={inventory_capacity={units=20,mass_kg=50},interaction_access={offset_x=2,offset_z=0,range=access_range},identity={name='Sawmill'},mesh={key='sawmill.mesh'},health={hp=100},footprint={width=1,depth=1}}},\n"
+    "{id='store',components={inventory_capacity={units=store_units,mass_kg=50},interaction_access={offset_x=store_offset,offset_z=0,range=access_range},identity={name='Store'},mesh={key='store.mesh'},health={hp=100},footprint={width=1,depth=1}}}},map={columns=20,rows="
     "20,cell_size=1,costs=costs,objects=harvest and {{mesh='tree.mesh',x=3.5,z=-5.5,yaw=.4,scale=1.2,width=.8,depth=.8,harvest={resource='timber'"
     ",required_tool='axe',quantity=5,work_ns=400000000,interact_range=1.8}}} or {},starts={{id='hall',building='store',x=-5.5,z=-5.5}}}}";
 struct Fixture {
     v::Content c;
-    v::EconomyActor actors_def[2];
-    v::EconomyBuilding buildings[2];
+    v::EconomyPrefab native[7];
+    const v::EconomyPrefab *actors_def[2],*buildings[2];
     v::EconomyDeposit deposits[2];
     v::ResourceAmount inputs[1], outputs[1];
     v::EconomyRecipe recipes[1];
@@ -42,10 +43,12 @@ struct Fixture {
 struct HaulSeed {
     uint64_t source_timber{}, carried_timber{}, site_planks{}, site_timber{};
 };
-static void fixture(Fixture &f, bool storage_full, const HaulSeed *haul = nullptr,uint64_t retry_ns=0,bool crowd=false,bool close=false,bool harvest=false,uint64_t handling_ns=0) {
+static void fixture(Fixture &f, bool storage_full, const HaulSeed *haul = nullptr,uint64_t retry_ns=0,bool crowd=false,bool close=false,bool harvest=false,uint64_t handling_ns=0,float store_offset=2.f) {
     char error[256]{};
-    char authored[sizeof(source)+64]{};
-    const int size=snprintf(authored,sizeof(authored),"local harvest=%s %s",harvest?"true":"false",source);
+    char authored[sizeof(source)+192]{};
+    const float range=crowd?.4f:1.1f;
+    const int size=snprintf(authored,sizeof(authored),"local harvest=%s local store_units=%u local access_range=%.9g local store_offset=%.9g %s",
+        harvest?"true":"false",storage_full?1u:20u,double(range),double(store_offset),source);
     check(size>0&&size<int(sizeof(authored))&&v::content_load(&f.c,authored,size_t(size),limits,error,sizeof(error)),"content");
     uint32_t worker{}, unarmed{}, store{}, mill{};
     check(
@@ -55,25 +58,15 @@ static void fixture(Fixture &f, bool storage_full, const HaulSeed *haul = nullpt
             v::content_find_actor(f.c, "unarmed", &unarmed) &&
             v::content_find_building(f.c, "store", &store) && v::content_find_building(f.c, "sawmill", &mill),
         "stable keys");
-    f.actors_def[worker] = {3, 5, f.tool};
-    f.actors_def[unarmed] = {3, 5, v::inventory_no_tool};
-    // Crowd fixture intentionally has only one cell center in each
-    // interaction circle; distinct queue slots and actual clearance matter.
-    const float range=crowd?.4f:1.1f;
-    f.buildings[store] = {storage_full ? 1u : 20u, 50, 2, 0, range};
-    f.buildings[mill] = {20, 50, 2, 0, range};
+    check(veinbash_test::economy_fixture(f.c,f.defs,f.native,f.actors_def,f.buildings),"native capabilities");
+    f.native[f.c.actors[worker]-f.c.prefabs].equipped_tool=f.tool;
     f.deposits[0] = {f.timber, f.tool, crowd?12u:5u, UINT64_C(400000000), 3.5f, -5.5f, range};
     if(harvest){const auto &o=f.c.objects[0];f.deposits[0]={f.timber,f.tool,o.quantity,o.work_ns,o.x,o.z,o.interact_range,0};}
     f.deposits[1] = {f.timber, f.tool, 5, UINT64_C(400000000), 3.5f, 5.5f, 1.1f};
     f.inputs[0] = {f.timber, 2};
     f.outputs[0] = {f.plank, 3};
     f.recipes[0] = {mill, UINT64_C(600000000), f.inputs, f.outputs, 1, 1};
-    f.defs.content = &f.c;
     f.defs.blocked_retry_ns=retry_ns;f.defs.handling_ns=handling_ns;
-    f.defs.actors = f.actors_def;
-    f.defs.actor_count = 2;
-    f.defs.buildings = f.buildings;
-    f.defs.building_count = 2;
     f.defs.deposits = f.deposits;
     f.defs.deposit_count = 2;
     f.defs.recipes = f.recipes;
@@ -260,9 +253,11 @@ static void placement() {
           "block candidate access");
     check(!v::logistics_storage_placement_clear(f.log,def,0.5f,8.5f), "blocked access");
     check(v::map_set_cost(f.w.map,cell,1), "restore access");
-    f.buildings[def].access_x=.6f;
-    check(!v::logistics_storage_placement_clear(f.log,def,0.f,8.5f), "access inside rasterized candidate");
     shutdown(f);
+    Fixture raster{};fixture(raster,false,nullptr,0,false,false,false,0,.6f);
+    check(v::content_find_building(raster.c,"store",&def)&&!v::logistics_storage_placement_clear(raster.log,def,0.f,8.5f),
+          "access inside rasterized candidate from actual native prefab");
+    shutdown(raster);
 }
 static bool at(const Fixture &f, v::LogisticsAccess point) {
     const auto p = pos(f, f.worker);

@@ -123,7 +123,7 @@ int main(){
     check(v::content_find_actor(content,"worker",&worker),"resolve worker");
     e::EcsEntity actor{};
     check(v::world_spawn_prefab(world,*content.actors[worker],{&world.scene.local,1},1,&actor)==e::ECS_OK,"spawn root");
-    auto *stock=v::inventory_create(world.ecs,&content,{8,4,1<<20});
+    auto *stock=v::inventory_create(world.ecs,&content,{8,4,1<<20},world.owner,world.inventory_capacity);
     check(stock,"stock ledger");
     v::ClientAssets assets{};
     assets.server=a::asset_server_create({nullptr,8,3,8,1,128,4096,65536,1024});

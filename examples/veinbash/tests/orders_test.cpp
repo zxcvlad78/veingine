@@ -1,3 +1,4 @@
+#include "economy_fixture.hpp"
 #include "simulation/orders.hpp"
 #include "content/content.hpp"
 #include "simulation/world/map.hpp"
@@ -14,12 +15,12 @@ static constexpr char source[]=
     "local costs={} for i=1,400 do costs[i]=1 end return {version=3,prefabs={{id='axe',components={identity={name='Axe'},item_mass={unit_mass=1}}"
     "},\n"
     "{id='timber',components={identity={name='Timber'},item_mass={unit_mass=1}}},\n"
-    "{id='worker',components={identity={name='Worker'},mesh={key='worker.mesh'},health={hp=14},motion={speed=3,radius=.2},attack={damage=7,reach="
+    "{id='worker',components={inventory_capacity={units=3,mass_kg=5},identity={name='Worker'},mesh={key='worker.mesh'},health={hp=14},motion={speed=3,radius=.2},attack={damage=7,reach="
     "1.2,period_ns=200000000,impact_ns=200000000}}},\n"
-    "{id='store',components={identity={name='Store'},mesh={key='store.mesh'},health={hp=100},footprint={width=1,depth=1}}}},map={columns=20,rows="
+    "{id='store',components={inventory_capacity={units=20,mass_kg=50},interaction_access={offset_x=2,offset_z=0,range=1.1},identity={name='Store'},mesh={key='store.mesh'},health={hp=100},footprint={width=1,depth=1}}}},map={columns=20,rows="
     "20,cell_size=1,costs=costs,starts={{id='hall',building='store',x=-5.5,z=-5.5}}}}";
 struct Fixture {
-    v::Content c{};v::World w{};v::EconomyActor actor_def[1]{};v::EconomyBuilding building_def[1]{};
+    v::Content c{};v::World w{};v::EconomyPrefab native[4]{};const v::EconomyPrefab *actor_def[1]{},*building_def[1]{};
     v::EconomyDeposit deposit[1]{};v::EconomyDefinitions economy{};
     v::Actors *actors{};v::Logistics *log{};v::Construction *construction{};v::Combat *combat{};v::Orders *orders{};
     e::EcsEntity owner{},enemy{},store{},opponent_store{},units[2]{},target{};
@@ -29,10 +30,10 @@ static void setup(Fixture &f,uint32_t route_count=8){
     char error[256]{};const v::ContentLimits limits{4096,1<<20,4<<20,1<<16,1000000};
     check(v::content_load(&f.c,source,sizeof(source)-1,limits,error,sizeof(error)),"content");
     check(v::content_find_resource(f.c,"timber",&f.timber)&&v::content_find_resource(f.c,"axe",&f.axe),"authored resources");
-    f.actor_def[0]={3,5,f.axe};f.building_def[0]={20,50,2,0,1.1f};
+    check(veinbash_test::economy_fixture(f.c,f.economy,f.native,f.actor_def,f.building_def),"native capabilities");
+    f.native[f.c.actors[0]-f.c.prefabs].equipped_tool=f.axe;
     f.deposit[0]={f.timber,f.axe,5,400000000,3.5f,-5.5f,1.1f};
-    f.economy.content=&f.c;f.economy.actors=f.actor_def;f.economy.actor_count=1;
-    f.economy.buildings=f.building_def;f.economy.building_count=1;f.economy.deposits=f.deposit;f.economy.deposit_count=1;
+    f.economy.deposits=f.deposit;f.economy.deposit_count=1;
     f.economy.blocked_retry_ns=500000000;
     check(v::world_create(&f.w,&f.c,{{32,32,32},1<<20}),"world");
     f.actors=v::actors_create(&f.w,{8,route_count,1<<20,64,4,8});
@@ -208,7 +209,7 @@ static void stale_player(){
 }
 static void storage_group(bool crowded){
     Fixture f{};setup(f);v::LogisticsAccess access{};
-    if(crowded)f.building_def[0].interact_range=.3f;
+    if(crowded){auto native=*v::world_interaction_access(f.w,f.store);native.range=.3f;check(e::ecs_set(f.w.ecs,f.store,f.w.interaction_access,&native)==e::ECS_OK,"actual contracted access");}
     check(v::logistics_building_access(f.log,f.owner,f.store,&access),"actual storage access range");
     e::EcsEntity blocker{};
     if(crowded){const v::ActorSpawn spawn{f.owner,0,access.x,access.z};check(v::actors_spawn(f.actors,&spawn,1,&blocker)==v::ACTORS_OK,"only access slot physically occupied");}

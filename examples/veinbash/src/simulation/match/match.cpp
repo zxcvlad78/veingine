@@ -27,8 +27,8 @@ PlacementStatus place_headquarters(MatchRuntime &m,ecs::EcsEntity owner,float x,
     uint32_t player{};if(!match_player_index(m,owner,&player))return PLACEMENT_INVALID;
     const auto checked=placement(m,owner,m.players[player].start->building,x,z,true,visible);
     if(checked!=PLACEMENT_OK)return checked;
-    const auto &def=m.economy.buildings[m.players[player].start->building];
-    struct Context {Logistics *logistics;ecs::EcsEntity owner;bool has_stock,registered;} context{m.logistics,owner,def.capacity_units&&def.capacity_kg>0,false};
+    const auto &def=*m.economy.buildings[m.players[player].start->building];
+    struct Context {Logistics *logistics;ecs::EcsEntity owner;bool has_stock,registered;} context{m.logistics,owner,def.capacity!=nullptr,false};
     const WorldPlacementSetup setup{&context,[](void *opaque,ecs::EcsEntity e){
         auto &c=*static_cast<Context *>(opaque);const auto result=logistics_register_building(c.logistics,e);
         if(result==INVENTORY_OK){c.registered=c.has_stock;return PLACEMENT_OK;}

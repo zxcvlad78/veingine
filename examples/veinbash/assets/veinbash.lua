@@ -283,14 +283,14 @@ return {
   {id="salvager_legs",components={identity={name="Salvager trousers"},item_mass={unit_mass=.7}}},
   {id="salvager_boots",components={identity={name="Salvager boots"},item_mass={unit_mass=1.2}}},
   {id="salvager_headwear",components={identity={name="Salvager hood"},item_mass={unit_mass=.25}}},
-  {id="roadwarden",components={identity={name="Roadwarden"},mesh={key="models/roadwarden_rigged.skmesh"},health={hp=120},motion={speed=1.42,radius=.55},vision={sight=18},attack={damage=12,reach=1.2,period_ns=1250000000,impact_ns=700000000},appearance={race="human",scale_min=.96,scale_max=1.07}}},
-  {id="salvager",components={identity={name="Salvager"},mesh={key="models/salvager_rigged.skmesh"},health={hp=85},motion={speed=1.55,radius=.45},vision={sight=16},attack={damage=9,reach=1.05,period_ns=1250000000,impact_ns=700000000},appearance={race="human",scale_min=.95,scale_max=1.06}}},
+  {id="roadwarden",components={inventory_capacity={units=12,mass_kg=40},identity={name="Roadwarden"},mesh={key="models/roadwarden_rigged.skmesh"},health={hp=120},motion={speed=1.42,radius=.55},vision={sight=18},attack={damage=12,reach=1.2,period_ns=1250000000,impact_ns=700000000},appearance={race="human",scale_min=.96,scale_max=1.07}}},
+  {id="salvager",components={inventory_capacity={units=16,mass_kg=52},identity={name="Salvager"},mesh={key="models/salvager_rigged.skmesh"},health={hp=85},motion={speed=1.55,radius=.45},vision={sight=16},attack={damage=9,reach=1.05,period_ns=1250000000,impact_ns=700000000},appearance={race="human",scale_min=.95,scale_max=1.06}}},
   -- Body-circle approximation, not the protruding tail/pose bounds.
   -- Original jaw strike cycle 1s, closure .60s.
   {id="ash_wolf",components={identity={name="Ash Wolf"},mesh={key="models/ash_wolf.skmesh"},health={hp=74},motion={speed=.95,radius=.34},vision={sight=20},attack={damage=8,reach=.42,period_ns=1000000000,impact_ns=600000000},appearance={race="wolf",scale_min=.90,scale_max=1.14}}},
-  {id="hearth",components={identity={name="Cinder Hearth"},mesh={key="models/hearth.mesh"},health={hp=780},vision={sight=26},footprint={width=6,depth=6,foundation_max_height_delta=.05}}},
-  {id="sawmill",components={identity={name="Timber Workshop"},mesh={key="models/sawmill.mesh"},health={hp=420},vision={sight=12},footprint={width=6,depth=6,foundation_max_height_delta=.3}}},
-  {id="smelter",components={identity={name="Iron Smelter"},mesh={key="models/smelter.mesh"},health={hp=560},vision={sight=12},footprint={width=6,depth=6,foundation_max_height_delta=.3}}}},
+  {id="hearth",components={inventory_capacity={units=500,mass_kg=1800},interaction_access={offset_x=0,offset_z=6,range=1.5},identity={name="Cinder Hearth"},mesh={key="models/hearth.mesh"},health={hp=780},vision={sight=26},footprint={width=6,depth=6,foundation_max_height_delta=.05}}},
+  {id="sawmill",components={inventory_capacity={units=120,mass_kg=500},interaction_access={offset_x=0,offset_z=6,range=1.7},identity={name="Timber Workshop"},mesh={key="models/sawmill.mesh"},health={hp=420},vision={sight=12},footprint={width=6,depth=6,foundation_max_height_delta=.3}}},
+  {id="smelter",components={inventory_capacity={units=120,mass_kg=650},interaction_access={offset_x=0,offset_z=6,range=1.7},identity={name="Iron Smelter"},mesh={key="models/smelter.mesh"},health={hp=560},vision={sight=12},footprint={width=6,depth=6,foundation_max_height_delta=.3}}}},
  map={
   columns=columns,rows=rows,cell_size=cell_size,costs=costs,heights=heights,max_gradient=.85,
   water_level=water_level,bridges={bridge},objects=objects,paths=paths,
