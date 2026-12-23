@@ -19,6 +19,8 @@ void ecs_destroy(EcsWorld *world);
 // Immutable creation limits; zero configuration for null.
 EcsConfig ecs_config(const EcsWorld *world);
 EcsStats ecs_stats(const EcsWorld *world);
+// Constant-time live count; no storage/registry accounting scan.
+uint32_t ecs_entity_count(const EcsWorld *world);
 // Owner-thread barrier around concurrent nonstructural component access.
 // All structural mutation APIs reject the operation while locked. The owner
 // must join workers before unlocking. Disjoint component access is the caller's

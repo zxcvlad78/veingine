@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 namespace v = veingine::examples::veinbash;
 namespace e = veingine::ecs;
@@ -79,8 +80,69 @@ static void static_layout() {
     c.object_count=n;
     v::content_destroy(&c);
 }
+static uint64_t placement_clock(){timespec t{};check(clock_gettime(CLOCK_MONOTONIC,&t)==0,"placement clock");return uint64_t(t.tv_sec)*1000000000+t.tv_nsec;}
+static void placement_batch_case(uint32_t population,uint32_t columns,uint32_t ring,bool benchmark){
+    char source[1024]{};const int n=snprintf(source,sizeof(source),
+        "local costs={} for i=1,%u do costs[i]=1 end return {version=3,prefabs={"
+        "{id='hall',components={health={hp=10},footprint={width=1,depth=1}}},"
+        "{id='walker',components={health={hp=10},motion={speed=1,radius=.5}}}},"
+        "map={columns=%u,rows=%u,cell_size=1,costs=costs,starts={{id='hall',building='hall',x=-10.5,z=-10.5}}}}",
+        columns*columns,columns,columns);
+    check(n>0&&size_t(n)<sizeof(source),"batch fixture source");
+    v::Content c{};char error[256]{};const v::ContentLimits lim{columns*columns,32<<20,32<<20,sizeof(source),20000000};
+    check(v::content_load(&c,source,size_t(n),lim,error,sizeof(error)),error);
+    v::World w{};const v::WorldConfig cfg{{population+4,32,32},16<<20};
+    check(v::world_create(&w,&c,cfg),"batch world");e::EcsEntity owner{};
+    check(v::world_add_player(&w,0,&owner)==e::ECS_OK,"batch owner");
+    auto *ids=static_cast<e::EcsEntity *>(malloc(size_t(population)*sizeof(e::EcsEntity)));
+    check(ids&&v::world_spawn_prefab(w,*c.actors[0],{},population,ids)==e::ECS_OK,"native bulk movers");
+    const float cx=.5f,cz=float(columns)/4+.5f;
+    for(uint32_t i=0;i<population;++i){s::Transform t{};
+        t.translation=i? s::Vec3{float(i%columns)-float(columns)*.5f+.5f,0,float(i/columns)-float(columns)*.5f+.5f}:s::Vec3{cx,0,cz};
+        check(e::ecs_set(w.ecs,ids[i],w.scene.local,&t)==e::ECS_OK,"actual actor positions");
+    }
+    check(e::ecs_entity_count(w.ecs)==population+1&&e::ecs_entity_count(w.ecs)==e::ecs_stats(w.ecs).entities,"O(1) live count parity");
+    const uint32_t count=(ring*2+1)*(ring*2+1);v::PlacementStatus baseline[441]{},batched[441]{};
+    check(count<=441,"bounded test candidates");
+    struct Sweep{v::World *world;e::EcsEntity owner;float x,z;uint32_t ring;v::PlacementStatus *out;};
+    auto evaluate=[](void *opaque){auto &q=*static_cast<Sweep *>(opaque);uint32_t i=0;
+        const int r=int(q.ring);for(int dz=-r;dz<=r;++dz)for(int dx=-r;dx<=r;++dx)
+            q.out[i++]=v::world_check_headquarters_placement(q.world,q.owner,q.x+float(dx),q.z+float(dz));
+    };
+    Sweep sweep{&w,owner,cx,cz,ring,baseline};const auto revision=v::map_revision(w.map);
+    const auto before=v::world_placement_stats(w);const auto start=placement_clock();evaluate(&sweep);const auto direct_time=placement_clock()-start;
+    const auto direct=v::world_placement_stats(w);sweep.out=batched;const auto begin=placement_clock();
+    check(v::world_placement_batch(&w,evaluate,&sweep),"scoped actor snapshot");const auto batch_time=placement_clock()-begin;
+    const auto after=v::world_placement_stats(w);
+    check(memcmp(baseline,batched,size_t(count)*sizeof(baseline[0]))==0&&after.snapshot_builds-direct.snapshot_builds==1&&
+          after.actor_visits-direct.actor_visits==population&&v::map_revision(w.map)==revision,"batch agrees exactly with live candidate statuses and one scan");
+    check(baseline[count/2]==v::PLACEMENT_OCCUPIED&&baseline[count/2+1]==v::PLACEMENT_OK,"exact touching edges do not share cells");
+    printf("Placement %u actual actors, %u candidates: direct %llu visits %.3fms, batch %llu visits %.3fms, bitset %zuB\n",population,count,
+           static_cast<unsigned long long>(direct.actor_visits-before.actor_visits),double(direct_time)/1e6,
+           static_cast<unsigned long long>(after.actor_visits-direct.actor_visits),double(batch_time)/1e6,after.snapshot_bytes);
+    if(!benchmark){
+        // A dead but retained body remains tangible; the prior snapshot cannot
+        // leak across a later move or health mutation. Confirm remains live.
+        s::Transform moved{};moved.translation={cx+1,0,cz};const v::Health dead{0};
+        check(e::ecs_set(w.ecs,ids[0],w.scene.local,&moved)==e::ECS_OK&&e::ecs_set(w.ecs,ids[0],w.health,&dead)==e::ECS_OK&&
+              v::world_check_headquarters_placement(&w,owner,cx,cz)==v::PLACEMENT_OK&&
+              v::world_check_headquarters_placement(&w,owner,cx+1,cz)==v::PLACEMENT_OCCUPIED,"new live position and dead-body footprint after scope");
+        sweep.out=baseline;evaluate(&sweep);sweep.out=batched;check(v::world_placement_batch(&w,evaluate,&sweep)&&
+              memcmp(baseline,batched,size_t(count)*sizeof(baseline[0]))==0,"fresh batch after movement and death");
+        const v::Motion invalid{1,-1};check(e::ecs_set(w.ecs,ids[population-1],w.motion,&invalid)==e::ECS_OK,"malformed native radius fixture");
+        sweep.out=baseline;evaluate(&sweep);sweep.out=batched;check(v::world_placement_batch(&w,evaluate,&sweep)&&
+              memcmp(baseline,batched,size_t(count)*sizeof(baseline[0]))==0&&baseline[count/2]==v::PLACEMENT_INVALID&&baseline[count/2+1]==v::PLACEMENT_OCCUPIED,
+              "actor prefix occupancy precedes malformed radius exactly as live");
+        const size_t exact=v::map_allocated_bytes(w.map);v::world_destroy(&w);
+        check(v::world_create(&w,&c,{{8,32,32},exact})&&v::world_add_player(&w,0,&owner)==e::ECS_OK&&v::world_placement_stats(w).snapshot_bytes==0,"no extra allocation beyond terrain budget");
+        sweep={&w,owner,cx,cz,ring,baseline};evaluate(&sweep);sweep.out=batched;
+        check(v::world_placement_batch(&w,evaluate,&sweep)&&memcmp(baseline,batched,size_t(count)*sizeof(baseline[0]))==0,"zero-bitset budget uses exact live fallback");
+    }
+    free(ids);v::world_destroy(&w);v::content_destroy(&c);
+}
 int main(int argc, char **argv) {
-    static_layout();
+    if(argc==2&&!strcmp(argv[1],"--placement-bench")){placement_batch_case(128,64,8,true);placement_batch_case(128,64,10,true);placement_batch_case(100000,512,8,true);placement_batch_case(100000,512,10,true);return 0;}
+    static_layout();placement_batch_case(128,64,8,false);placement_batch_case(128,64,10,false);
     check(argc == 3, "scenario root and key required");
     // These are test input budgets, not game defaults or definition count limits.
     v::ContentLimits limits{10000, 16 * 1024 * 1024, 16 * 1024 * 1024, 1024 * 1024, 1000000};

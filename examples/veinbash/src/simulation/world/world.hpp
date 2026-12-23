@@ -10,7 +10,8 @@ namespace veingine::examples::veinbash {
 struct Content;
 struct PrefabDefinition;
 struct TerrainMap;
-struct WorldConfig { ecs::EcsConfig ecs; size_t terrain_bytes; };
+struct WorldConfig { ecs::EcsConfig ecs; size_t terrain_bytes; }; // includes optional placement bitset
+struct PlacementPreviewStats {uint64_t actor_visits{},snapshot_builds{};size_t snapshot_bytes{};};
 
 // A world borrows immutable validated content until world_destroy.
 // An AssetServer view is only valid if the entire lifetime is a read-only phase,
@@ -30,6 +31,9 @@ struct World {
     ecs::EcsComponent *spawn_extras{};uint32_t spawn_extra_capacity{};
     TerrainMap *map{};
     uint32_t max_entities{};
+    uint64_t *placement_bits{};size_t placement_words{};
+    bool placement_batch_active{},placement_snapshot_ready{},placement_actors_valid{};
+    mutable PlacementPreviewStats placement_stats{};
 };
 struct Player {
     uint32_t starting_building;
@@ -104,6 +108,12 @@ ecs::EcsStatus world_add_player(World *, uint32_t starting_building, ecs::EcsEnt
 // boundaries are allowed if the conservative terrain-cell overlay permits it.
 // Read-only authoritative geometry/ownership/capacity preflight. The actual
 // operation revalidates the same checks before committing ECS and terrain.
+// Synchronous read-only preview batch; callback must not mutate world/map or
+// call a placement commit. No snapshot token escapes the scope. A missing
+// bitset budget/allocation falls back to the same live evaluator.
+using PlacementBatchRead=void (*)(void *);
+bool world_placement_batch(World *,PlacementBatchRead,void *);
+PlacementPreviewStats world_placement_stats(const World &);
 PlacementStatus world_check_headquarters_placement(const World *,ecs::EcsEntity player,float x,float z);
 PlacementStatus world_check_building_placement(const World *,ecs::EcsEntity player,uint32_t definition,float x,float z);
 PlacementStatus world_place_headquarters(World *, ecs::EcsEntity player, float x, float z,

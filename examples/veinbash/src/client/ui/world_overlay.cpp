@@ -211,10 +211,17 @@ void world_overlay(Client &c){
         }
         float x{},z{};
         if(c.my>c.config->header_height&&c.my<c.h-c.config->hud_height&&ground(c,c.mx,c.my,&x,&z)){
-            ui::ui_push_clip(c.hud,{0,float(c.config->header_height),float(c.w),float(c.h-c.config->header_height-c.config->hud_height)});
-            placement_grid(c,definition,x,z,needs_headquarters(c),p);
-            ui::ui_pop_clip(c.hud);
-            const auto picked=snap_placement(c,definition,x,z,needs_headquarters(c));
+            // The grid and nearest legal candidate share one read-only actual
+            // actor footprint snapshot. The click's eventual commit checks live.
+            struct Preview {Client *c;const ClientPalette *palette;uint32_t definition;float x,z;bool initial;PlacementChoice choice;};
+            Preview preview{&c,&p,definition,x,z,needs_headquarters(c),{x,z,PLACEMENT_INVALID}};
+            world_placement_batch(&c.match->world,[](void *opaque){auto &v=*static_cast<Preview *>(opaque);auto &c=*v.c;
+                ui::ui_push_clip(c.hud,{0,float(c.config->header_height),float(c.w),float(c.h-c.config->header_height-c.config->hud_height)});
+                placement_grid(c,v.definition,v.x,v.z,v.initial,*v.palette);
+                ui::ui_pop_clip(c.hud);
+                v.choice=snap_placement(c,v.definition,v.x,v.z,v.initial);
+            },&preview);
+            const auto picked=preview.choice;
             const auto checked=picked.status;
             c.cursor_role=checked==PLACEMENT_OK?CURSOR_CONSTRUCT:CURSOR_INVALID;
             const auto tint=checked==PLACEMENT_OK?color(p.ui_valid):enemy;

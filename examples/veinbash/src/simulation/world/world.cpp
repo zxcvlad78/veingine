@@ -194,6 +194,13 @@ bool world_create(World *out, const Content *content, WorldConfig config) {
     next.spawn_extra_capacity=config.ecs.max_components;
     next.spawn_extras=static_cast<ecs::EcsComponent *>(calloc(next.spawn_extra_capacity,sizeof(ecs::EcsComponent)));
     next.map = map_create(content->terrain, config.terrain_bytes);
+    if(next.map){
+        const size_t cells=map_cell_count(next.map),words=cells/64+(cells%64!=0),used=map_allocated_bytes(next.map);
+        if(words<=SIZE_MAX/sizeof(uint64_t)&&used<=config.terrain_bytes&&words*sizeof(uint64_t)<=config.terrain_bytes-used){
+            next.placement_bits=static_cast<uint64_t *>(calloc(words,sizeof(uint64_t)));
+            if(next.placement_bits){next.placement_words=words;next.placement_stats.snapshot_bytes=words*sizeof(uint64_t);}
+        }
+    }
     if(content->object_count)next.map_objects=static_cast<ecs::EcsEntity *>(calloc(content->object_count,sizeof(ecs::EcsEntity)));
     if (!next.spawn_extras||!next.map||(content->object_count&&!next.map_objects)||
         scene::scene_register(next.ecs, &next.scene) != ecs::ECS_OK ||
@@ -212,7 +219,7 @@ bool world_create(World *out, const Content *content, WorldConfig config) {
         ecs::ecs_require(next.ecs,next.footprint,next.scene.local)!=ecs::ECS_OK||
         ecs::ecs_require(next.ecs,next.vision,next.scene.local)!=ecs::ECS_OK||
         !static_objects(next,*content)||!static_paths(next.map,*content)||!static_crossings_clear(next.map,content->terrain)) {
-        free(next.map_objects);free(next.spawn_extras);ecsdb::draft_destroy(next.prefab_draft);ecsdb::database_destroy(next.prefab_database);
+        free(next.placement_bits);free(next.map_objects);free(next.spawn_extras);ecsdb::draft_destroy(next.prefab_draft);ecsdb::database_destroy(next.prefab_database);
         map_destroy(next.map);
         ecs::ecs_destroy(next.ecs);
         return false;
@@ -222,7 +229,7 @@ bool world_create(World *out, const Content *content, WorldConfig config) {
 }
 void world_destroy(World *world) {
     if (!world) return;
-    free(world->map_objects);free(world->spawn_extras);ecsdb::draft_destroy(world->prefab_draft);ecsdb::database_destroy(world->prefab_database);
+    free(world->placement_bits);free(world->map_objects);free(world->spawn_extras);ecsdb::draft_destroy(world->prefab_draft);ecsdb::database_destroy(world->prefab_database);
     map_destroy(world->map);
     ecs::ecs_destroy(world->ecs);
     *world = {};
@@ -244,8 +251,53 @@ ecs::EcsStatus world_add_player(World *world, uint32_t definition, ecs::EcsEntit
     return ecs::ECS_OK;
 }
 namespace {
+void count_visits(uint64_t &total,uint64_t n){total=n>UINT64_MAX-total?UINT64_MAX:total+n;}
+bool overlaps(TerrainCellRect a,TerrainCellRect b){return a.x0<b.x1&&b.x0<a.x1&&a.z0<b.z1&&b.z0<a.z1;}
+// Both direct and batch checks share authoritative live native footprint
+// rasterization. Dead, unremoved physical bodies continue to occupy cells.
+// A malformed native radius terminates at the same row for both paths.
+template<typename Visit> PlacementStatus scan_actor_cells(const World &world,Visit visit){
+    const ecs::EcsComponent actors[]{world.scene.local,world.motion};
+    ecs::EcsQuery query{};ecs::EcsBatch batch{};ecs::EcsStatus status{};uint64_t visits=0;
+    if(ecs::ecs_query_begin(world.ecs,{actors,2},{},&query)!=ecs::ECS_OK)return PLACEMENT_INVALID;
+    auto done=[&](PlacementStatus result){count_visits(world.placement_stats.actor_visits,visits);return result;};
+    while((status=ecs::ecs_query_next(&query,&batch))==ecs::ECS_OK){
+        size_t ps{},ms{};
+        const auto *pos=static_cast<const scene::Transform *>(ecs::ecs_batch_column_const(&batch,actors[0],&ps));
+        const auto *motion=static_cast<const Motion *>(ecs::ecs_batch_column_const(&batch,actors[1],&ms));
+        if(!pos||!motion||ps!=sizeof(scene::Transform)||ms!=sizeof(Motion))return done(PLACEMENT_INVALID);
+        for(uint32_t i=0;i<batch.count;++i){
+            ++visits;const float diameter=actor_collision_radius(world,batch.entities[i])*2;
+            if(!isfinite(diameter))return done(PLACEMENT_INVALID);
+            TerrainCellRect rect{};
+            if(map_footprint_cells(world.map,pos[i].translation.x,pos[i].translation.z,diameter,diameter,&rect)&&visit(rect))
+                return done(PLACEMENT_OCCUPIED);
+        }
+    }
+    return done(status==ecs::ECS_END?PLACEMENT_OK:PLACEMENT_INVALID);
+}
+template<typename Visit> bool visit_rect_words(const TerrainMap *map,TerrainCellRect rect,Visit visit){
+    const uint64_t columns=map_columns(map);
+    for(uint32_t z=rect.z0;z<rect.z1;++z){
+        const uint64_t first=uint64_t(z)*columns+rect.x0,end=uint64_t(z)*columns+rect.x1;
+        for(uint64_t at=first;at<end;){
+            const uint32_t shift=uint32_t(at&63);const uint64_t length=(end-at)<(64-shift)?end-at:64-shift;
+            const uint64_t mask=length==64?UINT64_MAX:((UINT64_C(1)<<length)-1)<<shift;
+            if(visit(size_t(at>>6),mask))return true;
+            at+=length;
+        }
+    }
+    return false;
+}
+PlacementStatus actor_placement(const World &world,TerrainCellRect rect,bool preview){
+    if(preview&&world.placement_snapshot_ready){
+        if(visit_rect_words(world.map,rect,[&](size_t i,uint64_t mask){return (world.placement_bits[i]&mask)!=0;}))return PLACEMENT_OCCUPIED;
+        return world.placement_actors_valid?PLACEMENT_OK:PLACEMENT_INVALID;
+    }
+    return scan_actor_cells(world,[&](TerrainCellRect other){return overlaps(rect,other);});
+}
 PlacementStatus check_placement(const World *world,ecs::EcsEntity owner,uint32_t definition,float x,float z,
-                                bool headquarters,uint32_t *resolved,float *elevation_out) {
+                                bool headquarters,uint32_t *resolved,float *elevation_out,bool preview) {
     if (!world || !world->ecs || !isfinite(x) || !isfinite(z)) return PLACEMENT_INVALID;
     const auto *player = static_cast<const Player *>(ecs::ecs_get_const(world->ecs, owner, world->player));
     if (!player || player->starting_building >= world->content->building_count) return PLACEMENT_INVALID;
@@ -294,33 +346,20 @@ PlacementStatus check_placement(const World *world,ecs::EcsEntity owner,uint32_t
     if (!map_footprint_clear(world->map, x, z, prefab_width(def), prefab_depth(def)) ||
         !map_foundation_clear(world->map,x,z,prefab_width(def),prefab_depth(def),prefab_foundation_max_height_delta(def)) ||
         !map_sample(world->map,x,z,&elevation)) return PLACEMENT_BLOCKED;
-    // Initial placement also rejects a footprint containing a live actor.
-    const ecs::EcsComponent actors[] = {world->scene.local, world->motion};
-    if (ecs::ecs_query_begin(world->ecs, {actors, 2}, {}, &query) != ecs::ECS_OK) return PLACEMENT_INVALID;
-    while ((status = ecs::ecs_query_next(&query, &batch)) == ecs::ECS_OK) {
-        size_t ps{}, as{};
-        const auto *pos = static_cast<const scene::Transform *>(ecs::ecs_batch_column(&batch, actors[0], &ps));
-        const auto *units = static_cast<const Motion *>(ecs::ecs_batch_column(&batch, actors[1], &as));
-        if (!pos || !units || ps != sizeof(scene::Transform) || as != sizeof(Motion)) return PLACEMENT_INVALID;
-        for (uint32_t i = 0; i < batch.count; ++i) {
-            const float diameter=actor_collision_radius(*world,batch.entities[i])*2;
-            if(!isfinite(diameter))return PLACEMENT_INVALID;
-            if (map_footprints_share_cells(world->map, x, z, prefab_width(def), prefab_depth(def),
-                                           pos[i].translation.x, pos[i].translation.z, diameter, diameter))
-                return PLACEMENT_OCCUPIED;
-        }
-    }
-    if (status != ecs::ECS_END) return PLACEMENT_INVALID;
-    if(ecs::ecs_stats(world->ecs).entities>=world->max_entities)return PLACEMENT_LIMIT;
+    TerrainCellRect cells{};
+    if(!map_footprint_cells(world->map,x,z,prefab_width(def),prefab_depth(def),&cells))return PLACEMENT_INVALID;
+    const auto actor_status=actor_placement(*world,cells,preview);
+    if(actor_status!=PLACEMENT_OK)return actor_status;
+    if(ecs::ecs_entity_count(world->ecs)>=world->max_entities)return PLACEMENT_LIMIT;
     if(resolved)*resolved=definition;
     if(elevation_out)*elevation_out=elevation;
     return PLACEMENT_OK;
 }
 PlacementStatus place_building(World *world,ecs::EcsEntity owner,uint32_t definition,float x,float z,
                                bool headquarters,WorldPlacementSetup setup,ecs::EcsEntity *out) {
-    if(!out||bool(setup.prepare)!=bool(setup.rollback))return PLACEMENT_INVALID;
+    if(!out||!world||world->placement_batch_active||bool(setup.prepare)!=bool(setup.rollback))return PLACEMENT_INVALID;
     *out={};float elevation{};
-    const auto checked=check_placement(world,owner,definition,x,z,headquarters,&definition,&elevation);
+    const auto checked=check_placement(world,owner,definition,x,z,headquarters,&definition,&elevation,false);
     if(checked!=PLACEMENT_OK)return checked;
     const auto &def=*world->content->buildings[definition];
     ecs::EcsEntity entity{};
@@ -359,11 +398,30 @@ PlacementStatus place_building(World *world,ecs::EcsEntity owner,uint32_t defini
     return PLACEMENT_OK;
 }
  } // namespace
+bool world_placement_batch(World *world,PlacementBatchRead read,void *context){
+    if(!world||!world->ecs||!read||world->placement_batch_active||!ecs::ecs_lock_structure(world->ecs))return false;
+    world->placement_batch_active=true;
+    if(world->placement_bits){
+        memset(world->placement_bits,0,world->placement_words*sizeof(uint64_t));
+        count_visits(world->placement_stats.snapshot_builds,1);
+        const auto result=scan_actor_cells(*world,[&](TerrainCellRect rect){
+            visit_rect_words(world->map,rect,[&](size_t i,uint64_t mask){world->placement_bits[i]|=mask;return false;});return false;
+        });
+        // If a malformed actor follows earlier occupants, keep the prefix:
+        // their occupied status still takes precedence, just like live scan.
+        world->placement_actors_valid=result==PLACEMENT_OK;
+        world->placement_snapshot_ready=true;
+    }
+    read(context);
+    world->placement_snapshot_ready=false;world->placement_batch_active=false;
+    ecs::ecs_unlock_structure(world->ecs);return true;
+}
+PlacementPreviewStats world_placement_stats(const World &world){return world.placement_stats;}
 PlacementStatus world_check_headquarters_placement(const World *world,ecs::EcsEntity owner,float x,float z){
-    return check_placement(world,owner,0,x,z,true,nullptr,nullptr);
+    return check_placement(world,owner,0,x,z,true,nullptr,nullptr,true);
 }
 PlacementStatus world_check_building_placement(const World *world,ecs::EcsEntity owner,uint32_t definition,float x,float z){
-    return check_placement(world,owner,definition,x,z,false,nullptr,nullptr);
+    return check_placement(world,owner,definition,x,z,false,nullptr,nullptr,true);
 }
 PlacementStatus world_place_headquarters(World *world,ecs::EcsEntity owner,float x,float z,ecs::EcsEntity *out) {
     return place_building(world,owner,0,x,z,true,{},out);

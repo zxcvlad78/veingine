@@ -78,11 +78,7 @@ PlacementStatus placement_preview(Client &c,uint32_t definition,float x,float z,
 }
 PlacementChoice snap_placement(Client &c,uint32_t definition,float x,float z,bool initial){
     if(!c.snap_enabled)return {x,z,placement_preview(c,definition,x,z,initial)};
-    struct Context {Client *c;uint32_t definition;bool initial;} context{&c,definition,initial};
-    return placement_snap(c.match->world.map,x,z,c.config->placement_snap_radius,[](void *opaque,float px,float pz){
-        const auto &v=*static_cast<Context *>(opaque);
-        return placement_preview(*v.c,v.definition,px,pz,v.initial);
-    },&context);
+    return match_snap_placement(*c.match,c.match->players[c.local_player].entity,definition,x,z,initial,c.config->placement_snap_radius);
 }
 const char *placement_label(PlacementStatus p){
     switch(p){

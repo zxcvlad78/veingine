@@ -257,6 +257,18 @@ LogisticsStatus match_retry_logistics(MatchRuntime *m,ecs::EcsEntity owner,ecs::
     return logistics_retry(m->logistics,owner,actor);
 }
 PlacementStatus match_check_placement(const MatchRuntime &m,ecs::EcsEntity owner,uint32_t definition,float x,float z,bool hq){return placement(m,owner,definition,x,z,hq,true);}
+PlacementChoice match_snap_placement(MatchRuntime &m,ecs::EcsEntity owner,uint32_t definition,float x,float z,bool hq,float radius){
+    struct Context {MatchRuntime *match;ecs::EcsEntity owner;uint32_t definition;float x,z,radius;bool hq;PlacementChoice result;};
+    Context context{&m,owner,definition,x,z,radius,hq,{x,z,PLACEMENT_INVALID}};
+    auto run=[](void *opaque){auto &c=*static_cast<Context *>(opaque);
+        c.result=placement_snap(c.match->world.map,c.x,c.z,c.radius,[](void *ctx,float px,float pz){
+            const auto &v=*static_cast<Context *>(ctx);return placement(*v.match,v.owner,v.definition,px,pz,v.hq,true);
+        },&c);
+    };
+    if(m.world.placement_batch_active)run(&context);
+    else if(!world_placement_batch(&m.world,run,&context))return {x,z,PLACEMENT_INVALID};
+    return context.result;
+}
 PlacementStatus match_place_headquarters(MatchRuntime *m,ecs::EcsEntity owner,float x,float z,ecs::EcsEntity *out){return accepts_command(m,owner)?place_headquarters(*m,owner,x,z,out,true):PLACEMENT_INVALID;}
 ConstructionStatus match_place_site(MatchRuntime *m,ecs::EcsEntity owner,uint32_t definition,float x,float z,ecs::EcsEntity *out){
     if(!out||!accepts_command(m,owner))return CONSTRUCTION_INVALID;

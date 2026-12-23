@@ -1,4 +1,5 @@
 #pragma once
+#include "simulation/world/placement_snap.hpp"
 #include "simulation/actors/actors.hpp"
 #include "simulation/environment.hpp"
 #include "simulation/economy/recruitment.hpp"
@@ -66,6 +67,7 @@ InventoryStatus match_equip_slot(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEnt
 InventoryStatus match_unequip_slot(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity actor,uint32_t slot);
 LogisticsStatus match_retry_logistics(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity actor);
 PlacementStatus match_check_placement(const MatchRuntime &,ecs::EcsEntity owner,uint32_t definition,float x,float z,bool headquarters);
+PlacementChoice match_snap_placement(MatchRuntime &,ecs::EcsEntity owner,uint32_t definition,float x,float z,bool headquarters,float radius);
 PlacementStatus match_place_headquarters(MatchRuntime *,ecs::EcsEntity owner,float x,float z,ecs::EcsEntity *out);
 ConstructionStatus match_place_site(MatchRuntime *,ecs::EcsEntity owner,uint32_t definition,float x,float z,ecs::EcsEntity *out);
 // Borrowed until next tick. Null means no active/committed action this tick.

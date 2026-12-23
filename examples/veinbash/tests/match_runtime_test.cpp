@@ -145,6 +145,23 @@ int main(int argc,char **argv){
     v::MatchRuntime *all[]{headless,observed,dropped};
     for(auto *m:all){
         const auto owner=m->players[1].entity;const auto before=digest(*m);e::EcsEntity out{};
+        // Match gateway evaluates visibility, construction, inventory access,
+        // and actual placement with the identical status inside and outside
+        // the UI's scoped snapshot. Nearest legal choice remains deterministic.
+        v::PlacementStatus live[400]{},cached[400]{};
+        struct Preview {v::MatchRuntime *match;e::EcsEntity owner;uint32_t def;v::PlacementStatus *out;};
+        Preview preview{m,owner,m->players[1].start->building,live};
+        auto grid=[](void *opaque){auto &q=*static_cast<Preview *>(opaque);for(uint32_t i=0;i<400;++i){float x{},z{};
+            check(v::map_cell_center(q.match->world.map,i,&x,&z),"match preview cell");
+            q.out[i]=v::match_check_placement(*q.match,q.owner,q.def,x,z,true);
+        }};
+        grid(&preview);preview.out=cached;
+        check(v::world_placement_batch(&m->world,grid,&preview)&&memcmp(live,cached,sizeof(live))==0,"authoritative match grid parity incl. fog/access");
+        bool unseen=false,occupied=false,available=false;for(auto status:live){unseen|=status==v::PLACEMENT_UNSEEN;occupied|=status==v::PLACEMENT_OCCUPIED;available|=status==v::PLACEMENT_OK;}
+        check(unseen&&occupied&&available,"fixture exercises hidden, occupied and legal statuses");
+        const auto direct=v::placement_snap(m->world.map,4.5f,3.5f,3.f,[](void *opaque,float x,float z){const auto &q=*static_cast<Preview *>(opaque);return v::match_check_placement(*q.match,q.owner,q.def,x,z,true);},&preview);
+        const auto snapped=v::match_snap_placement(*m,owner,preview.def,4.5f,3.5f,true,3.f);
+        check(direct.x==snapped.x&&direct.z==snapped.z&&direct.status==snapped.status&&snapped.status==v::PLACEMENT_OK&&digest(*m)==before,"match snap parity and no authority change");
         check(v::match_place_headquarters(m,owner,4.5f,3.5f,&out)!=v::PLACEMENT_OK&&!out.generation&&digest(*m)==before,"invalid occupied placement has no side effects");
         // A setup failure is injected before footprint/HQ publication. It
         // must not change the terrain revision (even transient blockage).
