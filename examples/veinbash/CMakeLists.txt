@@ -175,7 +175,19 @@ if(VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))
     foreach(asset IN LISTS client_assets)
         configure_file("assets/${asset}" "${CMAKE_CURRENT_BINARY_DIR}/assets/${asset}" COPYONLY)
     endforeach()
+    set(runtime_asset_manifest "${CMAKE_CURRENT_BINARY_DIR}/veinbash-runtime-assets.txt")
+    string(REPLACE ";" "\n" runtime_asset_lines "${client_assets}")
+    file(GENERATE OUTPUT "${runtime_asset_manifest}" CONTENT "${runtime_asset_lines}\n")
+    set(runtime_asset_check_command "${CMAKE_COMMAND}"
+        "-Dsource_assets=${CMAKE_CURRENT_SOURCE_DIR}/assets"
+        "-Dcopied_assets=${CMAKE_CURRENT_BINARY_DIR}/assets"
+        "-Dmanifest=${runtime_asset_manifest}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_runtime_assets.cmake")
+    add_custom_target(veinbash_check_runtime_assets COMMAND ${runtime_asset_check_command}
+        DEPENDS veinbash_client VERBATIM)
     if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
+        add_test(NAME veinbash_runtime_assets_test COMMAND ${runtime_asset_check_command})
+        set_tests_properties(veinbash_runtime_assets_test PROPERTIES TIMEOUT 20)
         add_executable(veinbash_startup_assets_test tests/startup_assets_test.cpp)
         target_include_directories(veinbash_startup_assets_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
         target_link_libraries(veinbash_startup_assets_test PRIVATE veingine::assets veingine::platform)

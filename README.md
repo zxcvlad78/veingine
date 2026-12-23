@@ -48,8 +48,8 @@ Public headers live in each module's `include/veingine/`. Native client code lin
 ## Build and tests
 
 ```sh
-cmake -S . -B /tmp/veingine-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DVEINGINE_GPU_TESTS=ON
-cmake --build /tmp/veingine-build -j4
+cmake -S . -B /tmp/veingine-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DVEINGINE_GPU_TESTS=OFF
+cmake --build /tmp/veingine-build -j2
 ctest --test-dir /tmp/veingine-build --output-on-failure
 
 # Independently configure one project (only its dependencies are built)
@@ -58,7 +58,7 @@ cmake --build /tmp/vein-2d -j2
 ctest --test-dir /tmp/vein-2d --output-on-failure
 ```
 
-GPU tests need a display/GL context. A headless network/script/audio-test aggregate build can disable rendering with `-DVEINGINE_RENDER=OFF`; audio can be disabled with `-DVEINGINE_AUDIO=OFF`.
+Keep GPU tests OFF for ordinary builds and CPU-only tests, including reused CMake caches. Enable them explicitly only in a dedicated rendering-QA build with a display/GL context. On the owner PC, do not run unattended GPU tests; observe thermal limits and keep builds at 1–2 jobs. A headless network/script/audio-test aggregate build can disable rendering with `-DVEINGINE_RENDER=OFF`; audio can be disabled with `-DVEINGINE_AUDIO=OFF`.
 Current tested platform: Arch Linux x86_64, SDL3, OpenGL 3.3, GLEW, LuaJIT.
 
 - [Loop](docs/loop.md): fixed step, interpolation, pacing and clock injection.
@@ -74,7 +74,7 @@ Current tested platform: Arch Linux x86_64, SDL3, OpenGL 3.3, GLEW, LuaJIT.
 - [RPC](docs/rpc.md): asynchronous procedures, caller-defined method IDs, payloads, bounded calls and error handling.
 - [Script](docs/script.md): restricted default and explicit trusted LuaJIT, native modules and callback handles.
 
-Veingine is the only active project. Small test applications live in `examples/<name>/`, with independent CMake projects linked only against the required engine module. See [ROADMAP.md](ROADMAP.md) and [PROGRESS.md](PROGRESS.md). Previous RTS work is retained in the Git history, not in the active source tree.
+Veingine is the only active project. Small test applications live in `examples/<name>/`, with independent CMake projects linked only against the required engine module. See [ROADMAP.md](ROADMAP.md) and [PROGRESS.md](PROGRESS.md). The unregistered local `examples/dark_fantasy_rts/` draft (if present) is not part of the active source tree; preserve authored files. Current RTS development is in `examples/veinbash/`. Historical build outputs are not source projects.
 
 ### 3D sample
 
@@ -104,7 +104,7 @@ arbitrary vertices/clipping and custom shaders.
 A standalone, ECS-first level editor lives in [editor/](editor/README.md).
 
 ```sh
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DVEINGINE_GPU_TESTS=ON
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DVEINGINE_GPU_TESTS=OFF
 cmake --build build -j2
 ./build/editor/veingine_editor --demo
 ```
