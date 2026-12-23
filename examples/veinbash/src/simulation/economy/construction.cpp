@@ -20,19 +20,19 @@ template <typename T> const T *get(const Construction *c,ecs::EcsEntity e,ecs::E
 }
 bool headquarters(const Construction *c,ecs::EcsEntity owner) {
     const auto *p=get<Player>(c,owner,c->world->player);
-    const auto *b=p?get<Building>(c,p->headquarters,c->world->building):nullptr;
+    BuildingView b_data{};const auto *b=p?world_building_view(*c->world,p->headquarters,&b_data):nullptr;
     return b&&(b->owner == owner)&&b->finished&&world_health(*c->world,p->headquarters)>0;
 }
 bool owns_actor(const Construction *c,ecs::EcsEntity owner,ecs::EcsEntity worker) {
-    const auto *a=get<Actor>(c,worker,c->world->actor);
-    return a&&(a->owner == owner)&&world_health(*c->world,worker)>0&&a->definition<c->defs->actor_count&&
+    return world_motion(*c->world,worker)&&world_owner(*c->world,worker)==owner&&world_alive(*c->world,worker)&&
         get<Player>(c,owner,c->world->player);
 }
-const Building *owned_site(const Construction *c,ecs::EcsEntity owner,ecs::EcsEntity site) {
-    const auto *b=get<Building>(c,site,c->world->building);
+const BuildingView *owned_site(const Construction *c,ecs::EcsEntity owner,ecs::EcsEntity site,BuildingView *out) {
+    const auto *b=world_building_view(*c->world,site,out);
     return b&&(b->owner == owner)&&world_health(*c->world,site)>0&&!b->finished&&b->definition<c->defs->building_count&&
         c->defs->buildings[b->definition].construction_ns?b:nullptr;
 }
+bool owned_site(const Construction *c,ecs::EcsEntity owner,ecs::EcsEntity site){BuildingView v{};return owned_site(c,owner,site,&v)!=nullptr;}
 ConstructionTask *task(const Construction *c,ecs::EcsEntity site) {
     return static_cast<ConstructionTask *>(ecs::ecs_get(c->world->ecs,site,c->task));
 }
@@ -180,7 +180,7 @@ ConstructionStatus construction_assign(Construction *c,ecs::EcsEntity owner,ecs:
                                        ecs::EcsEntity site,bool replace_order) {
     if(!c)return CONSTRUCTION_INVALID;
     if(!headquarters(c,owner)||!owns_actor(c,owner,worker))return CONSTRUCTION_OWNER;
-    const auto *b=owned_site(c,owner,site);
+    BuildingView b_data{};const auto *b=owned_site(c,owner,site,&b_data);
     auto *t=task(c,site);
     if(!b||!t||(t->owner != owner))return CONSTRUCTION_INVALID;
     if(t->worker.generation){
@@ -247,7 +247,7 @@ ConstructionStatus construction_cancel_worker(Construction *c,ecs::EcsEntity own
 bool construction_task(const Construction *c,ecs::EcsEntity site,ConstructionTask *out) {
     if(!c||!out)return false;
     if(const auto *t=get<ConstructionTask>(c,site,c->task)){*out=*t;return true;}
-    const auto *b=get<Building>(c,site,c->world->building);
+    BuildingView b_data{};const auto *b=world_building_view(*c->world,site,&b_data);
     if(!b||!b->finished||b->definition>=c->defs->building_count)return false;
     const auto duration=c->defs->buildings[b->definition].construction_ns;
     if(!duration)return false;
@@ -267,7 +267,7 @@ bool construction_tick(Construction *c,uint64_t dt) {
         for(uint32_t i=0;i<rows.count;++i){
             auto &t=sites[i];const auto site=rows.entities[i];
             if(t.phase!=CONSTRUCTION_TO_SITE&&t.phase!=CONSTRUCTION_WORKING)continue;
-            const auto *b=owned_site(c,t.owner,site);
+            BuildingView b_data{};const auto *b=owned_site(c,t.owner,site,&b_data);
             if(!b||!headquarters(c,t.owner)||!owns_actor(c,t.owner,t.worker)){
                 pause(c,t,CONSTRUCTION_INVALID,true);continue;
             }
@@ -309,7 +309,7 @@ bool construction_tick(Construction *c,uint64_t dt) {
             if(t.elapsed_ns>def.construction_ns)return false;
             const uint64_t remaining=def.construction_ns-t.elapsed_ns;
             if(dt<remaining){t.elapsed_ns+=dt;continue;}
-            auto *finished=static_cast<Building *>(ecs::ecs_get(c->world->ecs,site,c->world->building));
+            auto *finished=static_cast<ConstructionState *>(ecs::ecs_get(c->world->ecs,site,c->world->construction_state));
             if(!finished||completed==c->capacity)return false;
             // Consume stock only when all physical work is done. Inventory's
             // preflight/commit is atomic even for multiple resource inputs.

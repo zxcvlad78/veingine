@@ -1,3 +1,4 @@
+#include "veingine/jobs/dispatch.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/query.hpp"
@@ -60,8 +61,12 @@ static bool verify(EcsWorld *w, const SystemFrame &f, void *opaque) {
     ++v.checks;
     if (f.phase != Phase::Fixed || !f.tick)
         return false;
-    auto a = static_cast<int *>(ecs_get(w, v.entity, v.a)), b = static_cast<int *>(ecs_get(w, v.entity, v.b));
-    return a && b && *a == int(v.checks * 2) && *b == int(v.checks * 3);
+    auto a = static_cast<const int *>(ecs_get_const(w, v.entity, v.a)), b = static_cast<const int *>(ecs_get_const(w, v.entity, v.b));
+    const EcsComponent ids[]{v.a,v.b};
+    EcsQuery q{};EcsBatch batch{};size_t stride{};
+    if(ecs_query_begin(w,{ids,2},{},&q)!=ECS_OK||ecs_query_next(&q,&batch)!=ECS_OK)return false;
+    const auto *column=static_cast<const int *>(ecs_batch_column_const(&batch,v.a,&stride));
+    return a&&b&&column&&stride==sizeof(int)&&*column==*a&&*a==int(v.checks*2)&&*b==int(v.checks*3);
 }
 struct Owner {
     uint32_t updates, renders;
@@ -141,6 +146,74 @@ static void layered_dependencies(EcsWorld *w) {
           "recompile appended node and edge capacity without allocation");
     schedule_destroy(s);
 }
+#ifdef VEINGINE_ECS_CHECK_ACCESS
+enum class Misuse { Read,Membership,MutableGet,Set,Required,Excluded,Prebuilt,Column,Unlock,Destroy,Nested };
+struct Misdeclared {
+    EcsWorld *w;
+    EcsComponent a,b;
+    EcsEntity entity;
+    Misuse action;
+    EcsQuery prebuilt;
+    bool rejected;
+};
+static void nested_read(void *opaque,size_t,size_t){
+    auto &m=*static_cast<Misdeclared *>(opaque);
+    m.rejected=!ecs_get_const(m.w,m.entity,m.b);
+}
+static bool misdeclared(EcsWorld *w,const SystemFrame &frame,void *opaque){
+    auto &m=*static_cast<Misdeclared *>(opaque);
+    const int value=99;EcsQuery q{};EcsBatch b{};
+    switch(m.action){
+    case Misuse::Read:m.rejected=!ecs_get_const(w,m.entity,m.b);break;
+    case Misuse::Membership:m.rejected=!ecs_has(w,m.entity,m.b);break;
+    case Misuse::MutableGet:m.rejected=!ecs_get(w,m.entity,m.a);break;
+    case Misuse::Set:m.rejected=ecs_set(w,m.entity,m.a,&value)==ECS_INVALID;break;
+    case Misuse::Required:m.rejected=ecs_query_begin(w,{&m.b,1},{},&q)==ECS_INVALID;break;
+    case Misuse::Excluded:m.rejected=ecs_query_begin(w,{&m.a,1},{&m.b,1},&q)==ECS_INVALID;break;
+    case Misuse::Prebuilt:m.rejected=ecs_query_next(&m.prebuilt,&b)==ECS_INVALID&&!b.count;break;
+    case Misuse::Column:
+        m.rejected=ecs_query_begin(w,{&m.a,1},{},&q)==ECS_OK&&ecs_query_next(&q,&b)==ECS_OK&&
+            ecs_batch_column_const(&b,m.a,nullptr)&&!ecs_batch_column(&b,m.a,nullptr)&&
+            !ecs_batch_column_const(&b,m.b,nullptr);
+        break;
+    case Misuse::Unlock:{
+        ecs_unlock_structure(w);EcsEntity rejected{};
+        m.rejected=ecs_spawn(w,{},&rejected)==ECS_LIMIT;
+        break;
+    }
+    case Misuse::Destroy:ecs_destroy(w);m.rejected=ecs_alive(w,m.entity);break;
+    case Misuse::Nested:
+        if(!frame.jobs||job_parallel_for(frame.jobs,8,100000,job_parallel,nested_read,&m).status!=job_ok)return false;
+        break;
+    }
+    return true; // Ignoring a rejected API cannot make a violating callback succeed.
+}
+static void access_regressions(EcsWorld *w,JobPool &pool,EcsEntity entity,EcsComponent a,EcsComponent b){
+    const Misuse cases[]{Misuse::Read,Misuse::Membership,Misuse::MutableGet,Misuse::Set,
+        Misuse::Required,Misuse::Excluded,Misuse::Prebuilt,Misuse::Column,Misuse::Unlock,Misuse::Destroy,Misuse::Nested};
+    const int original=*static_cast<const int *>(ecs_get_const(w,entity,a));
+    for(auto action:cases){
+        // A single serial-selected callback exercises checked nested work;
+        // other cases run alongside a disjoint declared writer on the pool.
+        const bool nested=action==Misuse::Nested;
+        auto *s=schedule_create(w,&pool,{2,2,0});
+        Misdeclared bad{w,a,b,entity,action,{},false};
+        check(ecs_query_begin(w,{&bad.b,1},{},&bad.prebuilt)==ECS_OK,"prebuilt query");
+        Access read{a,AccessMode::Read},write{b,AccessMode::Write};
+        Work good{b,1,entity,0,false};SystemId bad_id{},good_id{};
+        check(s&&schedule_add(s,{Phase::Fixed,misdeclared,&bad,&read,1,true,100000},&bad_id)==SCHEDULE_OK&&
+              (nested||schedule_add(s,{Phase::Fixed,update_column,&good,&write,1,true,100000},&good_id)==SCHEDULE_OK)&&
+              schedule_compile(s)==SCHEDULE_OK,"checked declaration fixture");
+        const LoopTick tick{1,1,1};
+        check(schedule_run(s,{Phase::Fixed,&tick,nullptr,nullptr})==SCHEDULE_ACCESS_VIOLATION&&
+              schedule_stats(s).failed_system==bad_id&&bad.rejected&&
+              (nested||good.calls==1)&&*static_cast<const int *>(ecs_get_const(w,entity,a))==original&&
+              ecs_alive(w,entity)&&ecs_lock_structure(w),
+              "misdeclared access rejected; world remains live and barrier restored");
+        ecs_unlock_structure(w);schedule_destroy(s);
+    }
+}
+#endif
 int main() {
     auto *w = ecs_create({64, 8, 8});
     check(w, "world");
@@ -187,6 +260,9 @@ int main() {
           "loop executes ECS schedule fixed/update/render");
     check(ecs_despawn(w, o.spawned) == ECS_OK, "lock released after execution");
     schedule_destroy(s);
+#ifdef VEINGINE_ECS_CHECK_ACCESS
+    access_regressions(w,pool,entities[0],a,b);
+#endif
     check(job_pool_close(&pool).status == job_ok, "close pool");
 
     s = schedule_create(w, nullptr, {3, 0, 3});

@@ -28,12 +28,12 @@ static void scale(){
     c.map_width=cols*2;c.map_depth=rows*2;
     v::World w{};check(v::world_create(&w,&c,{{n+2,32,32},64<<20}),"scale world");
     e::EcsEntity owners[2]{};for(auto &owner:owners)check(v::world_add_player(&w,0,&owner)==e::ECS_OK,"scale owner");
-    check(v::world_spawn_prefab(w,unit,{&w.actor,1},n,entities)==e::ECS_OK,"100k ECS sources");
+    check(v::world_spawn_prefab(w,unit,{&w.owner,1},n,entities)==e::ECS_OK,"100k ECS sources");
     auto *f=v::fog_create(w,owners,2,16<<20);check(f,"scale fog");
     for(uint32_t i=0;i<n;++i){
-        const uint32_t x=i%cols,z=i/cols;v::Actor a{0,owners[i&1]};
+        const uint32_t x=i%cols,z=i/cols;v::Owner a{owners[i&1]};
         s::Transform t{};t.translation={float(x*2+1)-cols,float(0),float(z*2+1)-rows};
-        check(e::ecs_set(w.ecs,entities[i],w.actor,&a)==e::ECS_OK&&e::ecs_set(w.ecs,entities[i],w.scene.local,&t)==e::ECS_OK,"scale components");
+        check(e::ecs_set(w.ecs,entities[i],w.owner,&a)==e::ECS_OK&&e::ecs_set(w.ecs,entities[i],w.scene.local,&t)==e::ECS_OK,"scale components");
     }
     const auto bytes=v::fog_bytes(f);double changed=milliseconds();check(v::fog_update(f,w),"scale first update");changed=milliseconds()-changed;
     double stable=milliseconds();for(int i=0;i<10;++i)check(v::fog_update(f,w),"stationary scale");stable=(milliseconds()-stable)/10;
@@ -61,9 +61,9 @@ int main(int argc,char **argv){
     const e::EcsEntity duplicate[]{owners[0],owners[0]};check(!v::fog_create(w,duplicate,2,1<<20),"duplicate owner rejection");
     auto *fog=v::fog_create(w,owners,2,1<<20);check(fog&&v::fog_bytes(fog)>0,"fog allocation");
     auto make=[&](e::EcsEntity owner,float x,float z,uint32_t definition=0){
-        e::EcsEntity a{};check(v::world_spawn_prefab(w,*units[definition],{&w.actor,1},1,&a)==e::ECS_OK,"spawn actor");
-        v::Actor data{definition,owner};s::Transform t{};t.translation={x,0,z};
-        check(e::ecs_set(w.ecs,a,w.actor,&data)==e::ECS_OK&&e::ecs_set(w.ecs,a,w.scene.local,&t)==e::ECS_OK,"actor components");
+        e::EcsEntity a{};check(v::world_spawn_prefab(w,*units[definition],{&w.owner,1},1,&a)==e::ECS_OK,"spawn actor");
+        v::Owner data{owner};s::Transform t{};t.translation={x,0,z};
+        check(e::ecs_set(w.ecs,a,w.owner,&data)==e::ECS_OK&&e::ecs_set(w.ecs,a,w.scene.local,&t)==e::ECS_OK,"actor components");
         return a;
     };
     auto a=make(owners[0],-4.5f,-.5f);auto b=make(owners[1],4.5f,-.5f);
@@ -84,7 +84,7 @@ int main(int argc,char **argv){
     check(v::fog_update(fog,w)&&at(0,.5f,-.5f)==v::FOG_EXPLORED&&at(1,4.5f,-.5f)==v::FOG_VISIBLE,"dead actor ceases vision");
     e::EcsEntity h{};check(v::world_place_headquarters(&w,owners[0],-3.5f,2.5f,&h)==v::PLACEMENT_OK,"HQ");
     check(v::fog_update(fog,w)&&at(0,-3.5f,2.5f)==v::FOG_VISIBLE&&at(1,-3.5f,2.5f)==v::FOG_UNKNOWN,"finished building vision");
-    auto *hq=static_cast<v::Building *>(e::ecs_get(w.ecs,h,w.building));hq->finished=false;
+    auto *hq=static_cast<v::ConstructionState *>(e::ecs_get(w.ecs,h,w.construction_state));hq->finished=false;
     check(v::fog_update(fog,w)&&at(0,-3.5f,2.5f)==v::FOG_EXPLORED,"unfinished building no vision");
     // Distinct radii in the same and neighboring cells, compare every
     // cell against an independent brute-force circle raster on each move.

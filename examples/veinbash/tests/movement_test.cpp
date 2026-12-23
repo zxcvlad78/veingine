@@ -550,11 +550,11 @@ static void actual_body_scale(){
           v::actors_spawn(actors,&blocked,1,&small)==v::ACTORS_OCCUPIED&&
           v::actors_spawn(actors,&invalid,1,&small)==v::ACTORS_INVALID&&
           v::actors_spawn(actors,&short_actor,1,&small)==v::ACTORS_OK,"actual scaled circle rejects overlap and out-of-range body");
-    const auto *a=static_cast<const v::Actor *>(e::ecs_get_const(w.ecs,large,w.actor));
-    const auto *b=static_cast<const v::Actor *>(e::ecs_get_const(w.ecs,small,w.actor));
+    v::ActorView a_data{};const auto *a=v::world_actor_view(w,large,&a_data);
+    v::ActorView b_data{};const auto *b=v::world_actor_view(w,small,&b_data);
     const auto *tr=static_cast<const s::Transform *>(e::ecs_get_const(w.ecs,large,w.scene.local));
     check(a&&b&&tr&&a->body_scale==1.2f&&b->body_scale==.8f&&a->appearance_seed==11&&
-          fabsf(v::actor_collision_radius(content,*a)-.42f)<1e-6f&&tr->scale.x==a->body_scale&&
+          fabsf(v::actor_collision_radius(w,large)-.42f)<1e-6f&&tr->scale.x==a->body_scale&&
           tr->scale.y==a->body_scale&&tr->scale.z==a->body_scale,"physical radius and visible transform share individual scale");
     v::actors_destroy(actors);v::world_destroy(&w);v::content_destroy(&content);
 }

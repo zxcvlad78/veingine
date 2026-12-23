@@ -32,7 +32,7 @@ const Mesh3D *mesh(const assets::AssetServer *server, assets::AssetTypeId type,
 bool valid_mesh(const Mesh3D &m) {
     return m.vao && m.layout_valid && m.frames && m.vertex_count > 0 && m.index_count >= 0;
 }
-bool validate_set(const assets::AssetServer *server, assets::AssetTypeId type, const MeshLodSet &set) {
+bool validate_set(const assets::AssetServer *server, assets::AssetTypeId type, const MeshLodSet &set, uint64_t *triangles_out = nullptr) {
     if (!set.levels || !set.count || size_t(set.count) > size_t(PTRDIFF_MAX) / sizeof(MeshLodLevel) ||
         !valid_bounds(set.bounds))
         return false;
@@ -52,6 +52,7 @@ bool validate_set(const assets::AssetServer *server, assets::AssetTypeId type, c
         if (!triangles || triangles > previous_triangles)
             return false;
         previous_triangles = triangles;
+        if (triangles_out) triangles_out[i] = triangles;
         if (!base)
             base = m;
         else if (m->joint_count != base->joint_count || m->frames != base->frames ||
@@ -146,9 +147,10 @@ bool lod_projected_pixels(const Matrix4 &vp, const scene::Matrix4 &m, const Boun
         return false;
     return projected_pixels(vp, m, b, width, height, near, out);
 }
-bool lod_update(ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsComponent lod,
+static bool update(ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsComponent lod,
                 const MeshLodSet *sets, uint32_t set_count, const assets::AssetServer *server,
-                assets::AssetTypeId type, ecs::EcsEntity camera, float height, LodStats *stats) {
+                assets::AssetTypeId type, ecs::EcsEntity camera, float height, LodStats *stats,
+                const PreparedLodSets *prepared) {
     if (!w || !detail::render_components_valid(w, ids) ||
         !ecs::ecs_component_matches(w, lod, {sizeof(MeshLod), alignof(MeshLod), ecs::ECS_ARCHETYPE}) ||
         !assets::asset_type_matches(server, type, mesh_asset_type_tag()) ||
@@ -172,9 +174,10 @@ bool lod_update(ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsComponent
     const double width = double(height) * c->aspect;
     if (!camera3d_matrix(&vp, view) || !isfinite(width) || width <= 0)
         return false;
-    for (uint32_t i = 0; i < set_count; ++i)
-        if (!validate_set(server, type, sets[i]))
-            return false;
+    if (!prepared)
+        for (uint32_t i = 0; i < set_count; ++i)
+            if (!validate_set(server, type, sets[i]))
+                return false;
     ecs::EcsQuery query{};
     if (ecs::ecs_query_begin(w, {&lod, 1}, {}, &query) != ecs::ECS_OK)
         return false;
@@ -205,8 +208,14 @@ bool lod_update(ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsComponent
                 ++result.entities;
                 result.reduced += level != 0;
                 result.changed += changed;
-                result.base_triangles += detail::mesh_triangle_count(*mesh(server, type, set.levels[0].mesh));
-                result.selected_triangles += detail::mesh_triangle_count(*mesh(server, type, h));
+                if (prepared) {
+                    const auto *counts = prepared->triangles + prepared->offsets[links[i].set];
+                    result.base_triangles += counts[0];
+                    result.selected_triangles += counts[level];
+                } else {
+                    result.base_triangles += detail::mesh_triangle_count(*mesh(server, type, set.levels[0].mesh));
+                    result.selected_triangles += detail::mesh_triangle_count(*mesh(server, type, h));
+                }
             }
             if (changed)
                 renderer.mesh = h;
@@ -219,5 +228,41 @@ bool lod_update(ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsComponent
     if (stats)
         *stats = result;
     return true;
+}
+bool lod_update(ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsComponent lod,
+                const MeshLodSet *sets, uint32_t count, const assets::AssetServer *server,
+                assets::AssetTypeId type, ecs::EcsEntity camera, float height, LodStats *stats) {
+    return update(w, ids, lod, sets, count, server, type, camera, height, stats, nullptr);
+}
+bool lod_prepare(const assets::AssetServer *server, assets::AssetTypeId type, const MeshLodSet *sets,
+                 uint32_t count, size_t *offsets, uint64_t *triangles, size_t capacity,
+                 PreparedLodSets *out) {
+    if (!out) return false;
+    *out = {};
+    const uint64_t revision = assets::asset_ready_revision(server);
+    if (!revision || !assets::asset_type_matches(server, type, mesh_asset_type_tag()) ||
+        (count && (!sets || !offsets || !triangles)) ||
+        size_t(count) > size_t(PTRDIFF_MAX) / sizeof(MeshLodSet) ||
+        capacity > size_t(PTRDIFF_MAX) / sizeof(*triangles))
+        return false;
+    size_t cursor = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (sets[i].count > capacity - cursor ||
+            !validate_set(server, type, sets[i], triangles + cursor))
+            return false;
+        offsets[i] = cursor;
+        cursor += sets[i].count;
+    }
+    *out = {sets, offsets, triangles, count, type, revision};
+    return true;
+}
+bool lod_update_prepared(ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsComponent lod,
+                         const PreparedLodSets &prepared, const assets::AssetServer *server,
+                         ecs::EcsEntity camera, float height, LodStats *stats) {
+    if (!prepared.revision || assets::asset_ready_revision(server) != prepared.revision ||
+        (prepared.count && (!prepared.offsets || !prepared.triangles)))
+        return false;
+    return update(w, ids, lod, prepared.sets, prepared.count, server, prepared.type,
+                  camera, height, stats, &prepared);
 }
 } // namespace veingine::renderer3d

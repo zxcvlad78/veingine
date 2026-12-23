@@ -1,15 +1,12 @@
 #pragma once
-#include "veingine/ecs/types.hpp"
+#include "veingine/ecs/access.hpp"
 #include "veingine/jobs/pool.hpp"
 #include "veingine/loop/callbacks.hpp"
 
 namespace veingine::schedule {
 enum class Phase : uint8_t { Fixed, Update, Render };
-enum class AccessMode : uint8_t { Read, Write };
-struct Access {
-    ecs::EcsComponent component;
-    AccessMode mode;
-};
+using AccessMode=ecs::EcsAccessMode;
+using Access=ecs::EcsAccess;
 struct SystemFrame {
     Phase phase;
     const loop::LoopTick *tick;   // valid only for Fixed
@@ -24,6 +21,10 @@ struct SystemDesc {
     void *user;
     const Access *access;
     uint32_t access_count;
+    // true: trusted native callback, declared component reads/writes only,
+    // no structural mutation or unsynchronized shared external side effects.
+    // Debug/VEINGINE_ECS_CHECK_ACCESS checks ordinary ECS APIs on this thread;
+    // raw borrowed pointers and unmanaged threads are not sandboxed.
     bool parallel_safe;      // false: exclusive owner-thread system (may structurally edit)
     uint64_t estimated_cost; // work units for existing job auto policy
 };

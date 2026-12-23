@@ -174,11 +174,17 @@ static bool new_doc(App &a, graphics::RenderError &err) {
     if (!d)
         return false;
     // Keep authored scene and history alive until the candidate viewport binds.
-    if (!viewport_bind(a.viewport, d, &err)) {
+    const uint32_t candidate_index=a.runtime_index^1u;
+    auto &runtime=a.runtimes[candidate_index];
+    runtime={};
+    if (!viewport_bind(a.viewport, d, &runtime, &err)) {
         veingine::level::document_destroy(d);
+        runtime={};
         return false;
     }
     veingine::level::document_destroy(a.doc);
+    a.runtimes[a.runtime_index]={};
+    a.runtime_index=candidate_index;
     a.doc = d;
     a.selected = 0;
     a.previous_failed = 0;
@@ -242,9 +248,14 @@ void act(App &a, Action action, const ui::UiInput &in, graphics::RenderError &er
         }
         if (confirm_discard(a, action.kind)) {
             auto *candidate = create_document(a);
+            const uint32_t candidate_index=a.runtime_index^1u;
+            auto &runtime=a.runtimes[candidate_index];
+            runtime={};
             if (candidate && veingine::level::document_load(candidate, a.path) &&
-                viewport_bind(a.viewport, candidate, &error)) {
+                viewport_bind(a.viewport, candidate, &runtime, &error)) {
                 veingine::level::document_destroy(a.doc);
+                a.runtimes[a.runtime_index]={};
+                a.runtime_index=candidate_index;
                 a.doc = candidate;
                 a.has_layout = false;
                 a.selected = 0;
@@ -254,6 +265,7 @@ void act(App &a, Action action, const ui::UiInput &in, graphics::RenderError &er
                 message(a, "Scene opened");
             } else {
                 veingine::level::document_destroy(candidate);
+                runtime={};
                 message(a, "Open failed; current scene unchanged");
             }
         }

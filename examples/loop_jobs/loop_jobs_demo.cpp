@@ -144,7 +144,7 @@ static bool calibrate(JobPool *pool, uint32_t count, uint32_t iterations, JobRan
 static bool dispatch(Demo &d, EcsBatch &batch, JobRangeFn fn, JobMode mode, float dt, uint32_t iterations) {
     size_t ps = 0, vs = 0;
     auto *p = static_cast<Position *>(ecs_batch_column(&batch, d.position, &ps));
-    auto *v = static_cast<const Velocity *>(ecs_batch_column(&batch, d.velocity, &vs));
+    auto *v = static_cast<const Velocity *>(ecs_batch_column_const(&batch, d.velocity, &vs));
     if (!p || !v || ps != sizeof(Position) || vs != sizeof(Velocity))
         return false;
     Kernel kernel{p, v, dt, iterations};

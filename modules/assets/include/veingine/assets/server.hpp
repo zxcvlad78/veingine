@@ -45,6 +45,9 @@ const void *asset_get(const AssetServer *, AssetHandle, AssetTypeId expected);
 AssetStatus asset_info(const AssetServer *, AssetHandle, AssetInfo *);
 // Owner or read-only phase, like get/info. Does not lock worker queues.
 AssetStats asset_stats(const AssetServer *);
+// Changes on publication or final release of a ready asset. Zero denotes
+// an invalid server or an exhausted revision counter; never cache at zero.
+uint64_t asset_ready_revision(const AssetServer *);
 
 template <typename T> struct TypedAssetHandle {
     AssetHandle handle;

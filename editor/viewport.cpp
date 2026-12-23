@@ -2,6 +2,7 @@
 #include "veingine/assets/server.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
+#include "veingine/ecs/world.hpp"
 #include "veingine/graphics/asset.hpp"
 #include "veingine/graphics/shader.hpp"
 #include "veingine/graphics/target.hpp"
@@ -132,6 +133,8 @@ struct Viewport {
     renderer3d::RenderScratch *render{};
     ecs::EcsWorld *world{};
     veingine::level::Document *document{};
+    ViewportRuntime *runtime{};
+    uint64_t world_generation{};
     renderer3d::RenderComponents ids{};
     ecs::EcsEntity camera{}, light{};
     graphics::RenderTarget target{};
@@ -231,10 +234,10 @@ void main(){fragment=vec4(tint,1);})";
     }
     return v;
 }
-void viewport_destroy(Viewport *v) {
+bool viewport_destroy(Viewport *v) {
     if (!v)
-        return;
-    release_all(v);
+        return true;
+    if (!viewport_unbind(v)) return false; // caller must not hold an ECS structure lock
     renderer3d::render_destroy(v->render);
     // The AssetServer owns mesh payload GPU handles, destroyed on this owner thread.
     assets::asset_server_destroy(v->assets);
@@ -253,6 +256,7 @@ void viewport_destroy(Viewport *v) {
     free(v->next);
     free(v->bindings);
     free(v);
+    return true;
 }
 
 bool viewport_set_theme(Viewport *v, const ThemePalette &p) {
@@ -279,48 +283,100 @@ static bool set_root_transform(ecs::EcsWorld *world, const scene::SceneComponent
            ecs::ecs_set(world, e, scene_ids.local, &t) == ecs::ECS_OK &&
            ecs::ecs_set(world, e, scene_ids.global, &global) == ecs::ECS_OK;
 }
-bool viewport_bind(Viewport *v, veingine::level::Document *doc, graphics::RenderError *error) {
-    if (!v || !doc || veingine::level::document_count(doc) > v->max)
+bool viewport_unbind(Viewport *v) {
+    if (!v) return false;
+    // The Document object itself remains live while attached. Its current
+    // world-generation token distinguishes even recycled world addresses.
+    if (v->document && v->world_generation == veingine::level::document_world_generation(v->document)) {
+        auto *world = veingine::level::document_world(v->document);
+        // A locked world cannot safely detach. Probe the owner-thread barrier
+        // before any removal, then release it for the structural operations.
+        if (!ecs::ecs_lock_structure(world)) return false;
+        ecs::ecs_unlock_structure(world);
+        v->synced = v->pick_valid = false;
+        for (uint32_t i = 0; i < v->count; ++i) {
+            const auto e = v->bindings[i].entity;
+            if (ecs::ecs_alive(world,e) && ecs::ecs_has(world,e,v->ids.mesh) &&
+                ecs::ecs_remove(world,e,v->ids.mesh) != ecs::ECS_OK) return false;
+        }
+        if (ecs::ecs_alive(world,v->camera) && ecs::ecs_despawn(world,v->camera) != ecs::ECS_OK) return false;
+        if (ecs::ecs_alive(world,v->light) && ecs::ecs_despawn(world,v->light) != ecs::ECS_OK) return false;
+    }
+    release_all(v);
+    if (v->runtime && v->runtime->attached == v) v->runtime->attached = nullptr;
+    v->runtime = nullptr;
+    v->document = nullptr;
+    v->world = nullptr;
+    v->world_generation = 0;
+    v->ids = {};
+    v->camera = v->light = {};
+    v->synced = v->pick_valid = false;
+    v->drag = {};
+    v->marker_count = v->bounds_count = 0;
+    v->stats = {};
+    return true;
+}
+bool viewport_bind(Viewport *v, veingine::level::Document *doc, ViewportRuntime *runtime, graphics::RenderError *error) {
+    if (!v || !doc || !runtime || veingine::level::document_count(doc) > v->max)
         return fail(error, "invalid viewport document");
     auto *world = veingine::level::document_world(doc);
-    if (!world)
+    const auto generation = veingine::level::document_world_generation(doc);
+    if (!world || !generation)
         return fail(error, "document has no ECS world");
-    if (v->document == doc && v->world == world)
-        return (ecs::ecs_alive(world, v->camera) && ecs::ecs_alive(world, v->light)) ||
-               fail(error, "document runtime camera or light was removed");
-    // Build the runtime state in the candidate document before relinquishing
-    // previous bindings; a failed New operation can retain the old viewport.
-    renderer3d::RenderComponents ids{};
-    if (renderer3d::render_register(world, veingine::level::document_scene(doc), &ids) != ecs::ECS_OK)
-        return fail(error, "document has insufficient runtime renderer component capacity");
+    if (runtime->attached && runtime->attached != v)
+        return fail(error, "document already has an attached viewport");
+    if (v->document == doc && v->world_generation == generation) {
+        if (v->runtime != runtime) return fail(error,"document runtime companion mismatch");
+        if (ecs::ecs_alive(world,v->camera) && ecs::ecs_alive(world,v->light)) return true;
+        // A runtime entity was removed by the caller: detach remnants, then
+        // recreate with the same registered bundle, never register again.
+        if (!viewport_unbind(v)) return fail(error,"detach damaged editor runtime failed");
+    }
+    if (runtime->world_generation != generation) {
+        // The previous world was replaced; no pointer from that world is used.
+        if (runtime->attached == v && !viewport_unbind(v)) return fail(error,"detach replaced world failed");
+        *runtime = {};
+        runtime->world_generation = generation;
+    }
+    const auto capacity = ecs::ecs_config(world);
+    const auto stats = ecs::ecs_stats(world);
+    if (capacity.max_entities - stats.entities < 2)
+        return fail(error, "document has insufficient runtime entity capacity");
+    if (!runtime->registered) {
+        if (capacity.max_components - stats.components < renderer3d::runtime_component_count ||
+            capacity.max_archetypes - stats.archetypes < 2)
+            return fail(error,"document has insufficient runtime renderer capacity");
+        if (renderer3d::render_register(world, veingine::level::document_scene(doc), &runtime->ids) != ecs::ECS_OK)
+            return fail(error, "document runtime renderer registration failed");
+        // Even a later OOM/spawn failure retains the reusable registration;
+        // retry uses exactly these IDs, not another irreversible bundle.
+        runtime->registered = true;
+    }
+    const auto ids = runtime->ids;
     ecs::EcsEntity camera{}, light_entity{};
     const renderer3d::DirectionalLight light{{.75f, .75f, .75f}, {.25f, .25f, .25f}};
     scene::Transform transform{};
     transform.rotation = orbit_rotation(-.55f, .75f);
-    if (ecs::ecs_spawn(world, {&ids.camera, 1}, &camera) != ecs::ECS_OK ||
+    if (ecs::ecs_reserve(world,{&ids.camera,1},1)!=ecs::ECS_OK ||
+        ecs::ecs_reserve(world,{&ids.light,1},1)!=ecs::ECS_OK ||
+        ecs::ecs_spawn(world, {&ids.camera, 1}, &camera) != ecs::ECS_OK ||
         ecs::ecs_spawn(world, {&ids.light, 1}, &light_entity) != ecs::ECS_OK ||
         ecs::ecs_set(world, light_entity, ids.light, &light) != ecs::ECS_OK ||
-        !set_root_transform(world, ids.scene, light_entity, transform)) {
-        if (ecs::ecs_alive(world, light_entity))
-            ecs::ecs_despawn(world, light_entity);
-        if (ecs::ecs_alive(world, camera))
-            ecs::ecs_despawn(world, camera);
+        !set_root_transform(world, ids.scene, light_entity, transform) ||
+        !viewport_unbind(v)) {
+        if (ecs::ecs_alive(world, light_entity)) ecs::ecs_despawn(world, light_entity);
+        if (ecs::ecs_alive(world, camera)) ecs::ecs_despawn(world, camera);
         return fail(error, "document runtime camera/light initialization failed");
     }
-    // Previous veingine::level::Document world may already have been replaced/destroyed. Only
-    // release our own leases, never dereference the old ECS pointer.
-    release_all(v);
     v->world = world;
     v->document = doc;
+    v->runtime = runtime;
+    v->world_generation = generation;
+    runtime->attached = v;
     v->ids = ids;
     v->camera = camera;
     v->light = light_entity;
-    v->synced = v->pick_valid = false;
-    v->drag = {};
-    v->gizmo_dirty = true;
-    v->marker_count = 0;
     v->camera_dirty = v->markers_dirty = v->gizmo_dirty = true;
-    v->stats = {};
     return true;
 }
 
@@ -750,7 +806,7 @@ static bool draw_scene(void *user) {
 }
 bool viewport_draw(Viewport *v, veingine::level::Document *doc, int width, int height,
                    veingine::level::ObjectId selected, graphics::RenderError *error) {
-    if (!v || !v->theme_set || width <= 0 || height <= 0)
+    if (!v || v->document != doc || !v->theme_set || width <= 0 || height <= 0)
         return fail(error, "invalid viewport dimensions");
     v->pick_valid = false;
     if (v->drag.active &&
@@ -761,7 +817,7 @@ bool viewport_draw(Viewport *v, veingine::level::Document *doc, int width, int h
     }
     if (selected != v->last_selected)
         v->gizmo_dirty = true;
-    if (!gl_check(error, "viewport GL preflight") || !viewport_bind(v, doc, error))
+    if (!gl_check(error, "viewport GL preflight") || !viewport_bind(v, doc, v->runtime, error))
         return false;
     const uint32_t pumped = assets::asset_pump(v->assets, pump_budget);
     if (!v->synced || v->revision != veingine::level::document_revision(doc)) {
@@ -819,7 +875,8 @@ bool viewport_draw(Viewport *v, veingine::level::Document *doc, int width, int h
 uint32_t viewport_texture(const Viewport *v) { return v ? v->target.color : 0; }
 ViewportStats viewport_stats(const Viewport *v) { return v ? v->stats : ViewportStats{}; }
 veingine::level::ObjectId viewport_pick(const Viewport *v, float x, float y) {
-    if (!v || !v->pick_valid || !isfinite(x) || !isfinite(y) || x < 0 || y < 0 || x >= v->target.width ||
+    if (!v || !v->document || v->world_generation != veingine::level::document_world_generation(v->document) ||
+        !v->pick_valid || !isfinite(x) || !isfinite(y) || x < 0 || y < 0 || x >= v->target.width ||
         y >= v->target.height)
         return 0;
     veingine::level::ObjectId result = 0;
@@ -869,7 +926,7 @@ GizmoMode viewport_gizmo_current_mode(const Viewport *v) { return v ? v->gizmo_m
 bool viewport_gizmo_active(const Viewport *v) { return v && v->drag.active; }
 bool viewport_gizmo_begin(Viewport *v, const veingine::level::Document *doc,
                           veingine::level::ObjectId selected, float x, float y) {
-    if (!v || !doc || v->document != doc || !v->pick_valid || v->gizmo_dirty || v->drag.active ||
+    if (!v || !doc || v->document != doc || v->world_generation != veingine::level::document_world_generation(doc) || !v->pick_valid || v->gizmo_dirty || v->drag.active ||
         selected != v->last_selected || v->revision != veingine::level::document_revision(doc) ||
         !isfinite(x) || !isfinite(y) || x < 0 || y < 0 || x >= v->target.width || y >= v->target.height)
         return false;
@@ -1000,7 +1057,7 @@ void viewport_zoom(Viewport *v, float wheel) {
 }
 bool viewport_focus(Viewport *v, veingine::level::Document *doc, veingine::level::ObjectId id) {
     if (!v || v->drag.active || v->document != doc || !doc ||
-        v->world != veingine::level::document_world(doc) || !id)
+        v->world_generation != veingine::level::document_world_generation(doc) || !id)
         return false;
     ecs::EcsEntity e{};
     if (!veingine::level::document_entity(doc, id, &e))

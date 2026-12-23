@@ -20,10 +20,11 @@ struct World {
     ecs::EcsWorld *ecs{};
     const Content *content{};
     scene::SceneComponents scene{};
-    ecs::EcsComponent player{}, building{}, actor{}, movement{};
+    ecs::EcsComponent player{}, owner{}, prefab{}, appearance{}, construction_state{}, movement{};
     ecs::EcsComponent health{}, motion{}, vision{}, attack{}, footprint{};
     ecsdb::Database *prefab_database{};
     ecsdb::Draft *prefab_draft{};
+    ecs::EcsComponent *spawn_extras{};uint32_t spawn_extra_capacity{};
     TerrainMap *map{};
     uint32_t max_entities{};
 };
@@ -31,14 +32,21 @@ struct Player {
     uint32_t starting_building;
     ecs::EcsEntity headquarters; // nonzero even if its owner later loses the building
 };
-struct Actor {
-    uint32_t definition;
-    ecs::EcsEntity owner;
-    float body_scale{1}; // actual authored individual scale, shared by renderer and physics
-    uint64_t appearance_seed{};
-    uint64_t appearance_code{UINT64_MAX}; // automatic unless explicitly authored
-};
-float actor_collision_radius(const Content &,const Actor &);
+struct Owner { ecs::EcsEntity owner; };
+struct PrefabRef { const PrefabDefinition *definition; }; // borrowed local content, never serialized
+struct IndividualAppearance { uint64_t appearance_seed{},appearance_code{UINT64_MAX}; };
+struct ConstructionState { bool finished{true}; };
+// Read-only temporary projections for legacy catalog-index consumers. These
+// are never registered, stored in ECS, or used by the hot movement/fog queries.
+struct ActorView {uint32_t definition{UINT32_MAX};ecs::EcsEntity owner{};float body_scale{1};uint64_t appearance_seed{},appearance_code{UINT64_MAX};};
+struct BuildingView {uint32_t definition{UINT32_MAX};ecs::EcsEntity owner{};bool finished{};};
+const ActorView *world_actor_view(const World &,ecs::EcsEntity,ActorView *);
+const BuildingView *world_building_view(const World &,ecs::EcsEntity,BuildingView *);
+ecs::EcsEntity world_owner(const World &,ecs::EcsEntity);
+const PrefabDefinition *world_prefab(const World &,ecs::EcsEntity);
+bool world_alive(const World &,ecs::EcsEntity); // health absent is not a corpse
+bool world_finished(const World &,ecs::EcsEntity);
+float actor_collision_radius(const PrefabDefinition &,float body_scale);
 float actor_collision_radius(const World &,ecs::EcsEntity);
 float world_health(const World &,ecs::EcsEntity);
 const Motion *world_motion(const World &,ecs::EcsEntity);
@@ -60,11 +68,6 @@ struct MoveOrder {
     uint32_t detour_steps{}; // actual remaining swept BFS edges to retained detour goal
     ecs::EcsEntity authorized_owner{}; // actual player who authorized this route
     bool direct_checked{}; // full static LOS probe already performed for this route/revision
-};
-struct Building {
-    uint32_t definition;
-    ecs::EcsEntity owner;
-    bool finished{true}; // HQ initially finished; other sites require construction
 };
 enum PlacementStatus {
     PLACEMENT_OK,

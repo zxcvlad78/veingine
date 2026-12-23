@@ -1,5 +1,6 @@
 #include "content/content.hpp"
 #include "simulation/economy/inventory.hpp"
+#include "simulation/world/world.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/world.hpp"
 #include <stdio.h>
@@ -247,6 +248,17 @@ void bounded() {
     inventory_destroy(l);
     ecs::ecs_destroy(w);
 }
+void ownership_capture(){
+    auto c=content();auto *w=ecs::ecs_create({8,8,8});ecs::EcsComponent owner_id{};
+    check(w&&ecs::ecs_register(w,{sizeof(Owner),alignof(Owner),ecs::ECS_ARCHETYPE},&owner_id)==ecs::ECS_OK,"shared owner component");
+    auto *l=inventory_create(w,&c,{8,4,budget},owner_id);check(l,"inventory bound to actual Owner");
+    const auto old=spawn(w),next=spawn(w),captured=spawn(w),destination=spawn(w);
+    check(inventory_attach(l,captured,old,{8,20})==INVENTORY_OK&&inventory_attach(l,destination,next,{8,20})==INVENTORY_OK&&inventory_seed(l,old,captured,{0,3})==INVENTORY_OK,"capturable actual inventory");
+    inventory_finish_bootstrap(l);const Owner changed{next};
+    check(ecs::ecs_set(w,captured,owner_id,&changed)==ecs::ECS_OK&&inventory_transfer(l,old,captured,destination,{0,1})==INVENTORY_OWNER&&
+          inventory_transfer(l,next,captured,destination,{0,2})==INVENTORY_OK&&qty(l,captured,0)==1&&qty(l,destination,0)==2&&inventory_integrity(l),"shared ownership changes instantly invalidate old inventory authority");
+    inventory_destroy(l);ecs::ecs_destroy(w);
+}
 } // namespace
 int main() {
     auto c = content();
@@ -254,6 +266,7 @@ int main() {
     check(w && !inventory_create(w, &c, {10, 10, 1}) && !inventory_create(w, &c, {0, 10, budget}),
           "explicit bounded config validation");
     ecs::ecs_destroy(w);
+    ownership_capture();
     arbitrary_equipment();
     economy();
     bounded();

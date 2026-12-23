@@ -1,0 +1,25 @@
+#pragma once
+#include "veingine/schema/schema.hpp"
+namespace veingine::schema {
+// Immutable schema projection, optionally bound to a concrete ECS world.
+// This is the one registry used by ECSDB drafts, net and other consumers.
+// Schema descriptors/keys/defaults are borrowed for the registry lifetime.
+struct Registry;
+struct RegistryEntry {ComponentBinding binding;size_t native_offset,wire_size;};
+struct ComponentSpec {const Schema *schema;const char *const *required;uint32_t required_count;};
+Registry *registry_catalog(const Schema *const *,uint32_t count,size_t max_native_bytes);
+Registry *registry_bind(ecs::EcsWorld *,const ComponentBinding *,uint32_t count,size_t max_native_bytes);
+// Atomic register bundle; names refer to schemas within this bundle.
+Registry *registry_register(ecs::EcsWorld *,const ComponentSpec *,uint32_t count,size_t max_native_bytes);
+void registry_destroy(Registry *);
+uint32_t registry_count(const Registry *);
+const RegistryEntry *registry_entry(const Registry *,uint32_t index);
+const RegistryEntry *registry_find(const Registry *,const char *key);
+const RegistryEntry *registry_find_component(const Registry *,ecs::EcsComponent);
+uint32_t registry_index(const Registry *,const RegistryEntry *);
+ecs::EcsWorld *registry_world(const Registry *);
+size_t registry_native_bytes(const Registry *);
+size_t registry_native_alignment(const Registry *);
+size_t registry_allocated_bytes(const Registry *);
+uint64_t registry_signature(const Registry *);
+} // namespace veingine::schema

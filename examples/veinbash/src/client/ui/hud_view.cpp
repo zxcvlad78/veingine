@@ -79,7 +79,7 @@ bool hud(Client &c){
         if(hud_contains({px,resources.y,stride,resources.height},c.mx,c.my))snprintf(hover,sizeof(hover),"%s in headquarters: %s",prefab_name(*c.content->resources[r]),line);
     }
     uint32_t people=0;
-    visit_actors(c,[&](ecs::EcsEntity e,const Actor &a,const scene::Transform &){if((a.owner == c.players[c.config->local_player].entity)&&world_health(c.world,e)>0)++people;});
+    visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &){if((a.owner == c.players[c.config->local_player].entity)&&world_health(c.world,e)>0)++people;});
     const auto pop=layout.top_population;const float pop_icon=fminf(pop.width,pop.height);
     icon(art.population,{pop.x,pop.y,pop_icon,pop_icon});
     snprintf(line,sizeof(line),"%u people",people);
@@ -99,8 +99,8 @@ bool hud(Client &c){
     ui::ui_image(c.hud,map,{0,0,1,1},c.minimap_marks.id,white);
     minimap_viewport(c,map,accent);
     ui::ui_border(c.hud,map,2,accent);
-    const auto *chosen=c.selection.count?actor(c,c.selection.entries[0]):nullptr;
-    const auto *building=owned_building(c,c.selected_building);
+    ActorView chosen_data{};const auto *chosen=c.selection.count?actor(c,c.selection.entries[0],&chosen_data):nullptr;
+    BuildingView building_data{};const auto *building=owned_building(c,c.selected_building,&building_data);
     const auto *source=c.selected_deposit<c.economy.deposit_count?c.economy.deposits+c.selected_deposit:nullptr;
     uint32_t portrait=art.fallback;float hp=0,max_hp=0;
     const char *heading="SETTLEMENT";
@@ -142,9 +142,10 @@ bool hud(Client &c){
         clipped_text({d.x,d.y,d.width,25},line,accent,.91f);
         const uint32_t offset=roster_offset(c,layout),cap=hud_roster_capacity(layout);
         for(uint32_t i=0;i<cap&&i+offset<c.selection.count;++i){
-            const auto e=c.selection.entries[i+offset];const auto *a=actor(c,e);if(!a)continue;
+            const auto e=c.selection.entries[i+offset];ActorView a_data{};const auto *a=actor(c,e,&a_data);if(!a)continue;
             const auto box=hud_roster_cell(layout,i);icon(actor_icon(a->definition),box);
-            bar({box.x+2,box.y+box.height-6,box.width-4,5},world_health(c.world,e)/prefab_hp(*c.content->actors[a->definition]),color(p.ui_valid));
+            const float max_hp=prefab_hp(*c.content->actors[a->definition]);
+            if(max_hp>0)bar({box.x+2,box.y+box.height-6,box.width-4,5},world_health(c.world,e)/max_hp,color(p.ui_valid));
             if(i+offset==0)ui::ui_border(c.hud,box,2,accent);
             if(hud_contains(box,c.mx,c.my))snprintf(hover,sizeof(hover),"%s | HP %.0f | Click: focus, Shift: remove",prefab_name(*c.content->actors[a->definition]),world_health(c.world,e));
         }
@@ -175,7 +176,7 @@ bool hud(Client &c){
             ecs::EcsEntity assigned_site{};ConstructionTask construction{};
             if(construction_worker_site(c.construction,worker,&assigned_site)&&
                construction_task(c.construction,assigned_site,&construction)){
-                const auto *b=owned_building(c,assigned_site);
+                BuildingView b_data{};const auto *b=owned_building(c,assigned_site,&b_data);
                 if(b){
                     phase=construction.phase==CONSTRUCTION_WORKING?"Building":construction.phase==CONSTRUCTION_TO_SITE?"To building":"Construction paused";
                     subject=prefab_name(*c.content->buildings[b->definition]);
@@ -185,7 +186,7 @@ bool hud(Client &c){
             }
             CombatTask attack{};
             if(combat_task(c.combat,worker,&attack)){
-                const auto *victim=actor(c,attack.target);
+                ActorView victim_data{};const auto *victim=actor(c,attack.target,&victim_data);
                 if(victim)subject=prefab_name(*c.content->actors[victim->definition]);
                 phase=attack.phase==COMBAT_STRIKING?"Attacking":attack.phase==COMBAT_PURSUING?"Pursuing":attack.phase==COMBAT_COMPLETE?"Attack complete":attack.phase==COMBAT_WAITING?"Waiting for attack access":"Attack paused";
                 const auto *weapon=world_attack(c.world,worker);
@@ -206,7 +207,7 @@ bool hud(Client &c){
                 snprintf(line,sizeof(line),"%llu / %llu delivered",(unsigned long long)task.delivered,(unsigned long long)task.requested);detail(68,line,accent,.63f);
             }else{
                 const auto destination=owned_building(c,c.delivery_target)?c.delivery_target:local_headquarters(c);
-                const auto *store=owned_building(c,destination);
+                BuildingView store_data{};const auto *store=owned_building(c,destination,&store_data);
                 if(store){snprintf(line,sizeof(line),"Deliver to: %s",prefab_name(*c.content->buildings[store->definition]));detail(68,line,accent,.64f);}
                 else detail(68,"Inventory: click a tool icon to choose.",accent,.64f);
             }

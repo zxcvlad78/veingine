@@ -9,10 +9,10 @@
 namespace veingine::examples::veinbash::client {
 bool smoke_combat(Client &c,uint64_t step_ns){
     const auto owner=c.players[c.config->local_player].entity,unit=c.selection.count?c.selection.entries[0]:c.diagnostics.first_actor;
-    const auto *a=actor(c,unit);const auto *start=local(c,unit);if(!a||!start)return false;
+    ActorView a_data{};const auto *a=actor(c,unit,&a_data);const auto *start=local(c,unit);if(!a||!start)return false;
     const auto &def=*c.content->actors[a->definition];
     ecs::EcsEntity target{};double nearest=INFINITY;
-    visit_actors(c,[&](ecs::EcsEntity e,const Actor &other,const scene::Transform &t){
+    visit_actors(c,[&](ecs::EcsEntity e,const ActorView &other,const scene::Transform &t){
         if((other.owner == owner)||world_health(c.world,e)<=0)return;
         const double d=hypot(double(t.translation.x)-start->translation.x,double(t.translation.z)-start->translation.z);
         if(d<nearest){nearest=d;target=e;}
@@ -49,17 +49,17 @@ bool smoke_combat(Client &c,uint64_t step_ns){
         if(move->state==MOVE_NO_PATH||move->state==MOVE_STALE)return false;
     }
     c.cx=where.x;c.cz=where.z;c.view_valid=camera(c);
-    const auto *visible_target=actor(c,target);const auto *target_position=local(c,target);
+    ActorView visible_target_data{};const auto *visible_target=actor(c,target,&visible_target_data);const auto *target_position=local(c,target);
     if(!c.view_valid||!visible_target||!target_position||
        !project(c,actor_center(c,*visible_target,*target_position),&click))return false;
     target=pick(c,click.x,click.y,nullptr,true);
-    const auto *victim=actor(c,target);if(!target.generation||!victim)return false;
+    ActorView victim_data{};const auto *victim=actor(c,target,&victim_data);if(!target.generation||!victim)return false;
     const float before=world_health(c.world,target);
     if(!smoke_click_action(c,HUD_ATTACK)||!view_input(c,click.x,click.y,false))return false;
     bool struck=false,captured=false;
     for(uint64_t i=0;i<90000000000ULL/step_ns;++i){
         if(!smoke_tick(c,step_ns))return false;
-        CombatTask work{};victim=actor(c,target);if(!victim||!combat_task(c.combat,unit,&work))return false;
+        CombatTask work{};victim=actor(c,target,&victim_data);if(!victim||!combat_task(c.combat,unit,&work))return false;
         if(work.phase==COMBAT_PAUSED)return false;
         if(work.phase==COMBAT_STRIKING&&work.elapsed_ns>=prefab_attack_impact_ns(def)&&c.diagnostics.combat_capture&&!captured){
             const auto *p=local(c,unit),*q=local(c,target);if(!p||!q)return false;

@@ -1,3 +1,4 @@
+#include "veingine/ecs/access.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/query.hpp"
@@ -60,6 +61,46 @@ struct EcsWorld {
     uint32_t require_capacity, require_count;
     bool structure_locked;
 };
+
+#ifdef VEINGINE_ECS_CHECK_ACCESS
+static thread_local EcsAccessScope *access_scope;
+static bool violation(){access_scope->violated=true;return false;}
+bool ecs_access_begin(EcsAccessScope *scope,EcsWorld *w,const EcsAccess *access,uint32_t count){
+    if(access_scope)return violation();
+    if(!scope||!w||!w->structure_locked||(count&&!access))return false;
+    for(uint32_t i=0;i<count;++i)
+        if(access[i].component>=w->component_count||access[i].mode>EcsAccessMode::Write||
+           (i&&access[i-1].component>=access[i].component))return false;
+    *scope={w,access,count,false};access_scope=scope;return true;
+}
+bool ecs_access_end(EcsAccessScope *scope){
+    if(!access_scope)return false;
+    if(access_scope!=scope)return violation();
+    const bool ok=!scope->violated;access_scope=nullptr;*scope={};return ok;
+}
+static bool allowed_world(const EcsWorld *w){
+    return !access_scope||access_scope->world==w||violation();
+}
+static bool allowed(const EcsWorld *w,EcsComponent c,EcsAccessMode mode){
+    if(!access_scope)return true;
+    if(!allowed_world(w))return false;
+    const auto *a=access_scope->access;uint32_t lo=0,hi=access_scope->count;
+    while(lo<hi){const uint32_t mid=lo+(hi-lo)/2;if(a[mid].component<c)lo=mid+1;else hi=mid;}
+    return (lo<access_scope->count&&a[lo].component==c&&a[lo].mode>=mode)||violation();
+}
+static bool allowed_types(const EcsWorld *w,EcsTypes types){
+    if(!access_scope)return true;
+    if(!allowed_world(w))return false;
+    for(uint32_t i=0;i<types.count;++i)if(!allowed(w,types.ids[i],EcsAccessMode::Read))return false;
+    return true;
+}
+static bool allowed_barrier(){return !access_scope||violation();}
+#else
+static constexpr bool allowed_world(const EcsWorld *){return true;}
+static constexpr bool allowed(const EcsWorld *,EcsComponent,EcsAccessMode){return true;}
+static constexpr bool allowed_types(const EcsWorld *,EcsTypes){return true;}
+static constexpr bool allowed_barrier(){return true;}
+#endif
 
 static bool multiply(size_t a, size_t b, size_t *out) {
     if (b && a > SIZE_MAX / b)
@@ -174,20 +215,20 @@ static uint32_t sparse_index(const Pool &p, uint32_t id) {
     return page ? page[id % page_rows] : 0;
 }
 static uint32_t &index_ref(Pool &p, uint32_t id) { return p.pages[id / page_rows][id % page_rows]; }
-static bool mutable_world(const EcsWorld *w) { return !w->structure_locked && w->version != UINT64_MAX; }
+static bool mutable_world(const EcsWorld *w) { return allowed_world(w)&&!w->structure_locked&&w->version!=UINT64_MAX; }
 bool ecs_lock_structure(EcsWorld *w) {
-    if (!w || w->structure_locked)
+    if (!w || !allowed_world(w) || w->structure_locked)
         return false;
     w->structure_locked = true;
     return true;
 }
 void ecs_unlock_structure(EcsWorld *w) {
-    if (w)
+    if (w&&allowed_barrier())
         w->structure_locked = false;
 }
 
 EcsWorld *ecs_create(EcsConfig config) {
-    if (!config.max_entities || !config.max_components || !config.max_archetypes)
+    if (!allowed_barrier()||!config.max_entities || !config.max_components || !config.max_archetypes)
         return nullptr;
     size_t desired{};
     if (!multiply(config.max_archetypes, 2, &desired))
@@ -230,7 +271,7 @@ static void release_table(Table &t) {
     free(t.ids);
 }
 void ecs_destroy(EcsWorld *w) {
-    if (!w)
+    if (!w||!allowed_barrier()||w->structure_locked)
         return;
     if (w->tables)
         for (uint32_t i = 0; i < w->table_count; ++i)
@@ -767,13 +808,13 @@ EcsStatus ecs_reserve_sparse_range(EcsWorld *w, EcsComponent component, uint32_t
 }
 
 bool ecs_alive(const EcsWorld *w, EcsEntity e) {
-    if (!w || !e.generation || e.index >= w->config.max_entities)
+    if (!w || !allowed_world(w)|| !e.generation || e.index >= w->config.max_entities)
         return false;
     const auto &l = w->locations[e.index];
     return l.generation == e.generation && l.table != none;
 }
 bool ecs_has(const EcsWorld *w, EcsEntity e, EcsComponent component) {
-    if (!w || !e.generation || e.index >= w->config.max_entities || component >= w->component_count)
+    if (!w || !allowed(w,component,EcsAccessMode::Read)|| !e.generation || e.index >= w->config.max_entities || component >= w->component_count)
         return false;
     const auto &c = w->components[component];
     if (c.desc.storage == ECS_SPARSE) {
@@ -804,7 +845,7 @@ static bool lookup(const EcsWorld *w, EcsEntity e, EcsComponent type, const void
     *data = at_const(table.columns[slot], c.stride, l.row);
     return true;
 }
-const void *ecs_get_const(const EcsWorld *w, EcsEntity e, EcsComponent component) {
+static const void *get_data(const EcsWorld *w, EcsEntity e, EcsComponent component) {
     if (!w || !e.generation || e.index >= w->config.max_entities || component >= w->component_count)
         return nullptr;
     const auto &c = w->components[component];
@@ -823,11 +864,14 @@ const void *ecs_get_const(const EcsWorld *w, EcsEntity e, EcsComponent component
     uint32_t slot = column_slot(table, component);
     return slot != none ? at_const(table.columns[slot], c.stride, l.row) : nullptr;
 }
+const void *ecs_get_const(const EcsWorld *w,EcsEntity e,EcsComponent component){
+    return allowed(w,component,EcsAccessMode::Read)?get_data(w,e,component):nullptr;
+}
 void *ecs_get(EcsWorld *w, EcsEntity e, EcsComponent component) {
-    return const_cast<void *>(ecs_get_const(w, e, component));
+    return allowed(w,component,EcsAccessMode::Write)?const_cast<void *>(get_data(w,e,component)):nullptr;
 }
 EcsStatus ecs_set(EcsWorld *w, EcsEntity e, EcsComponent component, const void *value) {
-    if (!ecs_alive(w, e) || component >= w->component_count)
+    if (!allowed(w,component,EcsAccessMode::Write)||!ecs_alive(w, e) || component >= w->component_count)
         return ECS_INVALID;
     const void *data{};
     if (!lookup(w, e, component, &data))
@@ -843,7 +887,7 @@ EcsStatus ecs_set(EcsWorld *w, EcsEntity e, EcsComponent component, const void *
     return ECS_OK;
 }
 
-EcsStatus ecs_spawn_many_values(EcsWorld *w,EcsTypes types,const void *const *values,uint32_t count,EcsEntity *out) {
+EcsStatus ecs_spawn_many_values(EcsWorld *w,EcsTypes types,const void *const *values,uint32_t count,EcsEntity *out,EcsInitialCheck check,void *context) {
     if (!w || !valid_types(w, types) || (count && !out))
         return ECS_INVALID;
     if (!count)
@@ -856,6 +900,7 @@ EcsStatus ecs_spawn_many_values(EcsWorld *w,EcsTypes types,const void *const *va
     if (expands(w, types)) {
         if (!collect_requirements(w,types,nullptr,&n,values))
             return ECS_MEMORY;
+        if(check)for(uint32_t i=0;i<n;++i)if(!check(w->require_queue[i].type,w->require_queue[i].value,context))return ECS_INVALID;
         types = required_table(w);
         for (uint32_t i = 0; i < n && status == ECS_OK; ++i) {
             const auto id = w->require_queue[i].type;
@@ -863,7 +908,7 @@ EcsStatus ecs_spawn_many_values(EcsWorld *w,EcsTypes types,const void *const *va
             if (c.desc.storage == ECS_SPARSE)
                 status = prepare_sparse(w, id, c.sparse.dense.count + count, {}, count, changed);
         }
-    }
+    }else if(check)for(uint32_t i=0;i<types.count;++i)if(!check(types.ids[i],values?values[i]:nullptr,context))return ECS_INVALID;
     if (status == ECS_OK)
         status = ensure_table(w, types, count, 0, &index, &changed);
     if (status != ECS_OK) {
@@ -1121,7 +1166,8 @@ static bool sparse_matches(const EcsWorld *w, const EcsQuery &q, EcsEntity e) {
     return true;
 }
 EcsStatus ecs_query_begin(EcsWorld *w, EcsTypes required, EcsTypes excluded, EcsQuery *out) {
-    if (!w || !out || !valid_types(w, required) || !valid_types(w, excluded))
+    if (!w || !out || !allowed_world(w)||!valid_types(w, required) || !valid_types(w, excluded)||
+        !allowed_types(w,required)||!allowed_types(w,excluded))
         return ECS_INVALID;
     for (uint32_t i = 0, j = 0; i < required.count && j < excluded.count;) {
         if (required.ids[i] == excluded.ids[j])
@@ -1159,10 +1205,12 @@ EcsStatus ecs_query_next(EcsQuery *query, EcsBatch *out) {
         return ECS_INVALID;
     auto &q = *query;
     auto *w = q.world;
+    if(!allowed_world(w)){*out={};return ECS_INVALID;}
     if (q.version != w->version) {
         *out = {};
         return ECS_STALE;
     }
+    if(!allowed_types(w,q.required)||!allowed_types(w,q.excluded)){*out={};return ECS_INVALID;}
     if (q.sparse_driver != none) {
         const auto &pool = w->components[q.sparse_driver].sparse.dense;
         if (q.required.count == 1 && !q.excluded.count) {
@@ -1227,13 +1275,13 @@ EcsStatus ecs_query_next(EcsQuery *query, EcsBatch *out) {
     *out = {};
     return ECS_END;
 }
-void *ecs_batch_column(const EcsBatch *b, EcsComponent c, size_t *stride) {
+static const void *batch_column(const EcsBatch *b,EcsComponent c,size_t *stride,EcsAccessMode mode) {
     if (stride)
         *stride = 0;
     if (!b || !b->world || !b->count)
         return nullptr;
     auto *w = b->world;
-    if (b->version != w->version || c >= w->component_count)
+    if (!allowed(w,c,mode)||b->version != w->version || c >= w->component_count)
         return nullptr;
     if (b->sparse_driver != none) {
         if (b->archetype != none || b->sparse_driver != c || w->components[c].desc.storage != ECS_SPARSE)
@@ -1259,7 +1307,7 @@ void *ecs_batch_column(const EcsBatch *b, EcsComponent c, size_t *stride) {
     if (component.desc.storage == ECS_SPARSE) {
         if (b->count != 1)
             return nullptr;
-        void *value = ecs_get(w, b->entities[0], c);
+        const void *value = get_data(w, b->entities[0], c);
         if (value && stride)
             *stride = component.stride;
         return value;
@@ -1271,6 +1319,12 @@ void *ecs_batch_column(const EcsBatch *b, EcsComponent c, size_t *stride) {
         *stride = component.stride;
     return at(t.columns[slot], component.stride, b->row);
 }
+const void *ecs_batch_column_const(const EcsBatch *b,EcsComponent c,size_t *stride){
+    return batch_column(b,c,stride,EcsAccessMode::Read);
+}
+void *ecs_batch_column(const EcsBatch *b,EcsComponent c,size_t *stride){
+    return const_cast<void *>(batch_column(b,c,stride,EcsAccessMode::Write));
+}
 static void add_bytes(size_t &total, size_t count, size_t size) {
     size_t bytes{};
     if (!multiply(count, size, &bytes) || bytes > SIZE_MAX - total)
@@ -1278,6 +1332,7 @@ static void add_bytes(size_t &total, size_t count, size_t size) {
     else
         total += bytes;
 }
+EcsConfig ecs_config(const EcsWorld *w) { return w ? w->config : EcsConfig{}; }
 EcsStats ecs_stats(const EcsWorld *w) {
     if (!w)
         return {};

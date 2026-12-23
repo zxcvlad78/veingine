@@ -16,6 +16,8 @@ struct EcsStats {
 };
 EcsWorld *ecs_create(EcsConfig config);
 void ecs_destroy(EcsWorld *world);
+// Immutable creation limits; zero configuration for null.
+EcsConfig ecs_config(const EcsWorld *world);
 EcsStats ecs_stats(const EcsWorld *world);
 // Owner-thread barrier around concurrent nonstructural component access.
 // All structural mutation APIs reject the operation while locked. The owner

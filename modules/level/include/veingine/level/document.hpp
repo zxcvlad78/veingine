@@ -48,6 +48,9 @@ bool document_duplicate(Document *, ObjectId, ObjectId *out);
 // A successful load replaces the world. Reacquire borrowed pointers after edits.
 ecs::EcsWorld *document_world(Document *);
 const scene::SceneComponents &document_scene(const Document *);
+// Nonzero lifetime token for the current ECS world. Globally unique across
+// documents and successful loads; ordinary edits never change it.
+uint64_t document_world_generation(const Document *);
 uint64_t document_revision(const Document *);
 uint32_t document_count(const Document *);
 bool document_get(const Document *, ObjectId, Object *);

@@ -10,7 +10,7 @@
 
 namespace veingine::examples::veinbash::client {
 void cycle_resource(Client &c){
-    const auto *b=owned_building(c,c.haul_source);const uint32_t count=c.content->resource_count;
+    BuildingView b_data{};const auto *b=owned_building(c,c.haul_source,&b_data);const uint32_t count=c.content->resource_count;
     if(!b||!count){c.haul_resource=UINT32_MAX;return;}
     auto *stock=logistics_inventory(c.logistics);
     const uint32_t start=c.haul_resource<count?c.haul_resource:count-1;
@@ -21,7 +21,7 @@ void cycle_resource(Client &c){
     c.haul_resource=UINT32_MAX;
 }
 void cycle_recruitment(Client &c){
-    const auto *b=owned_building(c,c.selected_building);const uint32_t count=c.economy.recruitment_count;
+    BuildingView b_data{};const auto *b=owned_building(c,c.selected_building,&b_data);const uint32_t count=c.economy.recruitment_count;
     if(!b||!b->finished||!count){c.recruitment_choice=UINT32_MAX;return;}
     const uint32_t start=c.recruitment_choice<count?c.recruitment_choice:count-1;
     for(uint32_t i=1;i<=count;++i){
@@ -31,7 +31,7 @@ void cycle_recruitment(Client &c){
     c.recruitment_choice=UINT32_MAX;
 }
 void cycle_recipe(Client &c){
-    const auto *b=owned_building(c,c.selected_building);const uint32_t count=c.economy.recipe_count;
+    BuildingView b_data{};const auto *b=owned_building(c,c.selected_building,&b_data);const uint32_t count=c.economy.recipe_count;
     if(!b||!b->finished||!count){c.recipe_choice=UINT32_MAX;return;}
     const uint32_t start=c.recipe_choice<count?c.recipe_choice:count-1;
     for(uint32_t i=1;i<=count;++i){
@@ -55,7 +55,7 @@ void cycle_build(Client &c){
 ActorCommandFacts actor_command_facts(Client &c,ecs::EcsEntity e){
     ActorCommandFacts f{};
     if(!selectable(&c,e))return f;
-    const auto *a=actor(c,e);if(!a||a->definition>=c.content->actor_count)return f;
+    ActorView a_data{};const auto *a=actor(c,e,&a_data);if(!a||a->definition>=c.content->actor_count)return f;
     f.owned=true;
     const auto *motion=world_motion(c.world,e);const auto *attack=world_attack(c.world,e);
     f.move=motion&&motion->speed>0;
@@ -160,7 +160,7 @@ bool issue_move(Client &c,float x,float y,OrderMode mode,bool append){
         const auto &d=c.economy.deposits[deposit];return issue_world_order(c,d.x,d.z,{},deposit,true,append);
     }
     if(mode==OrderMode::construct){
-        const auto *b=owned_building(c,target);
+        BuildingView b_data{};const auto *b=owned_building(c,target,&b_data);
         if(!b||b->finished){status(c,"Choose an owned unfinished construction site.");return false;}
         return submit_order(c,{ORDER_CONSTRUCT,{},target},append,1);
     }
@@ -168,7 +168,7 @@ bool issue_move(Client &c,float x,float y,OrderMode mode,bool append){
        enemy_depth<building_depth&&enemy_depth<deposit_depth)return submit_order(c,{ORDER_ATTACK,{},enemy},append);
     if(mode==OrderMode::context&&deposit!=UINT32_MAX&&deposit_depth<building_depth)target={};
     if(!forced_move&&c.selection.count&&target.generation){
-        const auto *b=owned_building(c,target);
+        BuildingView b_data{};const auto *b=owned_building(c,target,&b_data);
         if((forced_haul||(SDL_GetModState()&SDL_KMOD_CTRL))&&c.haul_resource<c.content->resource_count&&
            owned_building(c,c.haul_source)&&(c.haul_source != target)){
             auto *stock=logistics_inventory(c.logistics);uint64_t quantity{};
@@ -197,7 +197,7 @@ bool found_suggested(Client &c){
 }
 bool player_build_available(Client &c){
     if(needs_headquarters(c)||!construction_remaining(c.construction))return false;
-    const auto *hq=owned_building(c,local_headquarters(c));
+    BuildingView hq_data{};const auto *hq=owned_building(c,local_headquarters(c),&hq_data);
     if(!hq||!(world_health(c.world,local_headquarters(c))>0)||!hq->finished)return false;
     for(uint32_t i=0;i<c.economy.building_count;++i)if(c.economy.buildings[i].construction_ns)return true;
     return false;
@@ -224,7 +224,7 @@ bool equipment_resource(const Client &c,uint32_t resource){
     return false;
 }
 bool warehouse_resource(Client &c,uint32_t resource){
-    const auto *source=owned_building(c,c.haul_source);
+    BuildingView source_data{};const auto *source=owned_building(c,c.haul_source,&source_data);
     return source&&world_health(c.world,c.haul_source)>0&&source->finished&&actual_resource(c,c.haul_source,resource);
 }
 bool actual_tool(Client &c,uint32_t resource){
@@ -249,7 +249,7 @@ CommandCapabilities command_capabilities(Client &c){
     auto add=[&](HudAction act,uint32_t count=1){result.mask|=hud_action_bit(act);result.eligible[act]+=count;};
     if(needs_headquarters(c)){add(HUD_FOUND);add(HUD_CENTER);return result;}
     if(c.selection.count){
-        const auto *haul_source=owned_building(c,c.haul_source);
+        BuildingView haul_source_data{};const auto *haul_source=owned_building(c,c.haul_source,&haul_source_data);
         const bool haul=haul_source&&world_health(c.world,c.haul_source)>0&&actual_resource(c,c.haul_source,c.haul_resource);
         const bool tool=any_actual_tool(c);
         bool first_gather=true;
@@ -270,7 +270,8 @@ CommandCapabilities command_capabilities(Client &c){
             if(f.carry&&eligible_equipment(c,c.selection.entries[i],c.equipment_choice,&slot))add(HUD_EQUIP);
             if(f.retry)add(HUD_RETRY);
         }
-    }else if(const auto *b=owned_building(c,c.selected_building);b&&world_health(c.world,c.selected_building)>0){
+    }else if(BuildingView b_data{};world_building_view(c.world,c.selected_building,&b_data)&&owned_building(c,c.selected_building)&&world_alive(c.world,c.selected_building)){
+        const auto *b=&b_data;
         add(HUD_FOCUS);
         InventoryTotals totals{};
         if(inventory_totals(logistics_inventory(c.logistics),c.selected_building,&totals)&&totals.stacks)add(HUD_CARGO);
@@ -360,7 +361,7 @@ uint32_t choice_count(const Client &c,HudAction mode){
     case HUD_TOOL:return c.economy.tool_count;default:return 0;}
 }
 bool choice_available(Client &c,HudAction mode,uint32_t i){
-    const auto *b=owned_building(c,c.selected_building);
+    BuildingView b_data{};const auto *b=owned_building(c,c.selected_building,&b_data);
     switch(mode){case HUD_BUILD:return i<c.economy.building_count&&c.economy.buildings[i].construction_ns;
     case HUD_RECIPE:return b&&b->finished&&i<c.economy.recipe_count&&c.economy.recipes[i].building==b->definition;
     case HUD_TRAIN:return b&&b->finished&&i<c.economy.recruitment_count&&c.economy.recruitments[i].building==b->definition;

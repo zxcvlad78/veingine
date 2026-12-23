@@ -81,20 +81,20 @@ bool ground(Client &c, float x, float y, float *gx, float *gz) {
     uint32_t cell{};
     return map_world_to_cell(c.world.map, *gx, *gz, &cell);
 }
-const r3::Mesh3D *actor_mesh(Client &c, const Actor &a) {
+const r3::Mesh3D *actor_mesh(Client &c, const ActorView &a) {
     if (a.definition >= c.assets.actor_count)
         return nullptr;
     return static_cast<const r3::Mesh3D *>(
         assets::asset_get(c.assets.server, c.assets.actors[a.definition], c.assets.mesh_type));
 }
-const r3::Bounds3D *actor_bounds(Client &c,const Actor &a){
+const r3::Bounds3D *actor_bounds(Client &c,const ActorView &a){
     if(a.definition>=c.assets.actor_count)return nullptr;
     const auto &skin=c.assets.skins[a.definition];
     if(skin.rig.generation)return &skin.bounds;
     const auto *mesh=actor_mesh(c,a);
     return mesh&&mesh->has_bounds?&mesh->bounds:nullptr;
 }
-scene::Vec3 actor_center(Client &c, const Actor &a, const scene::Transform &t) {
+scene::Vec3 actor_center(Client &c, const ActorView &a, const scene::Transform &t) {
     auto p=t.translation;
     const auto *bounds=actor_bounds(c,a);
     if(bounds)p.y+=(bounds->min[1]+bounds->max[1])*.5f*t.scale.y;
@@ -108,9 +108,9 @@ ecs::EcsEntity pick(Client &c, float x, float y,double *hit_depth,bool hostile) 
     ecs::EcsEntity hit{}, tolerance{};
     double depth = INFINITY;
     float nearest = c.config->pick_radius * c.config->pick_radius;
-    visit_actors(c, [&](ecs::EcsEntity e, const Actor &a, const scene::Transform &t) {
+    visit_actors(c, [&](ecs::EcsEntity e, const ActorView &a, const scene::Transform &t) {
         const bool friendly=(a.owner == c.players[c.config->local_player].entity);
-        if(friendly==hostile||world_health(c.world,e)<=0||(hostile&&!surveyed(c,t.translation.x,t.translation.z)))return;
+        if(a.definition>=c.assets.actor_count||!c.assets.actors[a.definition].generation||friendly==hostile||!world_alive(c.world,e)||(hostile&&!surveyed(c,t.translation.x,t.translation.z)))return;
         const auto *bounds = actor_bounds(c, a);
         const auto *global = static_cast<const scene::GlobalTransform *>(
             ecs::ecs_get_const(c.world.ecs, e, c.world.scene.global));
@@ -135,10 +135,11 @@ ecs::EcsEntity pick(Client &c, float x, float y,double *hit_depth,bool hostile) 
     if(hit_depth)*hit_depth=depth;
     return hit.generation ? hit : tolerance;
 }
-const Building *owned_building(Client &c,ecs::EcsEntity e){
-    const auto *b=static_cast<const Building *>(ecs::ecs_get_const(c.world.ecs,e,c.world.building));
+const BuildingView *owned_building(Client &c,ecs::EcsEntity e,BuildingView *out){
+    const auto *b=world_building_view(c.world,e,out);
     return b&&(b->owner == c.players[c.config->local_player].entity)&&b->definition<c.assets.building_count?b:nullptr;
 }
+bool owned_building(Client &c,ecs::EcsEntity e){BuildingView b{};return owned_building(c,e,&b)!=nullptr;}
 bool fog_present(Client &c){
     const auto owner=c.players[c.config->local_player].entity;
     bool ok=true;
@@ -147,10 +148,10 @@ bool fog_present(Client &c){
         if(!v){ok=false;return;}
         v->visible=visible;
     };
-    visit_actors(c,[&](ecs::EcsEntity e,const Actor &a,const scene::Transform &t){
+    visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &t){
         show(e,(a.owner == owner)||surveyed(c,t.translation.x,t.translation.z));
     });
-    visit_buildings(c,[&](ecs::EcsEntity e,const Building &b,const scene::Transform &t){
+    visit_buildings(c,[&](ecs::EcsEntity e,const BuildingView &b,const scene::Transform &t){
         show(e,(b.owner == owner)||surveyed(c,t.translation.x,t.translation.z));
     });
     for(uint32_t i=0;i<c.economy.deposit_count;++i){
@@ -184,7 +185,7 @@ ecs::EcsEntity pick_building(Client &c,float x,float y,double *hit_depth){
     if(hit_depth)*hit_depth=INFINITY;
     r3::Ray3D ray{};if(!c.view_valid||!r3::camera3d_ray(&ray,c.view,x,y,float(c.w),float(c.h)))return {};
     ecs::EcsEntity hit{};double depth=INFINITY;
-    visit_buildings(c,[&](ecs::EcsEntity e,const Building &b,const scene::Transform &){
+    visit_buildings(c,[&](ecs::EcsEntity e,const BuildingView &b,const scene::Transform &){
         if((b.owner != c.players[c.config->local_player].entity)||b.definition>=c.assets.building_count)return;
         const auto h=b.finished?c.assets.buildings[b.definition]:c.assets.site_meshes[b.definition];
         const auto *mesh=static_cast<const r3::Mesh3D *>(assets::asset_get(c.assets.server,h,c.assets.mesh_type));

@@ -27,20 +27,14 @@ template <typename T> T *mut(Logistics *l, ecs::EcsEntity e, ecs::EcsComponent c
 bool live_owner(const Logistics *l, ecs::EcsEntity owner) {
     return ecs::ecs_has(l->world->ecs, owner, l->world->player);
 }
-const Actor *actor_owned(const Logistics *l, ecs::EcsEntity actor, ecs::EcsEntity owner) {
-    const auto *a = get<Actor>(l, actor, l->world->actor);
-    return a && world_health(*l->world,actor)>0 && (a->owner == owner) && live_owner(l, owner) &&
-                   a->definition < l->defs->actor_count
-               ? a
-               : nullptr;
+bool actor_owned(const Logistics *l,ecs::EcsEntity actor,ecs::EcsEntity owner){
+    return world_motion(*l->world,actor)&&world_alive(*l->world,actor)&&world_owner(*l->world,actor)==owner&&live_owner(l,owner);
 }
-const Building *building_owned(const Logistics *l, ecs::EcsEntity b, ecs::EcsEntity owner) {
-    const auto *v = get<Building>(l, b, l->world->building);
-    return v && world_health(*l->world,b)>0 && (v->owner == owner) && live_owner(l, owner) &&
-                   v->definition < l->defs->building_count
-               ? v
-               : nullptr;
+const BuildingView *building_owned(const Logistics *l,ecs::EcsEntity b,ecs::EcsEntity owner,BuildingView *out){
+    const auto *v=world_building_view(*l->world,b,out);
+    return v&&world_alive(*l->world,b)&&v->owner==owner&&live_owner(l,owner)&&v->definition<l->defs->building_count?v:nullptr;
 }
+bool building_owned(const Logistics *l,ecs::EcsEntity b,ecs::EcsEntity owner){BuildingView view{};return building_owned(l,b,owner,&view)!=nullptr;}
 LogisticsStatus status(InventoryStatus s) {
     switch (s) {
     case INVENTORY_OK:
@@ -105,7 +99,7 @@ bool building_access(const EconomyBuilding &def, const scene::Transform &tr, Log
     return true;
 }
 bool building_point(const Logistics *l, ecs::EcsEntity owner, ecs::EcsEntity entity, LogisticsAccess *p) {
-    const auto *b = building_owned(l, entity, owner);
+    BuildingView b_data{};const auto *b=building_owned(l, entity, owner,&b_data);
     const auto *tr = get<scene::Transform>(l, entity, l->world->scene.local);
     return b && tr && building_access(l->defs->buildings[b->definition], *tr, p);
 }
@@ -545,7 +539,7 @@ bool recipe_inputs(const Logistics *l, ecs::EcsEntity building, const EconomyRec
 void tick_recipe(Logistics *l, ecs::EcsEntity e, RecipeTask &t, uint64_t dt) {
     if (t.phase != RECIPE_RUNNING)
         return;
-    const auto *b = building_owned(l, e, t.owner);
+    BuildingView b_data{};const auto *b=building_owned(l, e, t.owner,&b_data);
     if (!b || t.recipe >= l->defs->recipe_count || l->defs->recipes[t.recipe].building != b->definition) {
         t.phase = RECIPE_PAUSED;
         t.status = LOGISTICS_STALE;
@@ -608,7 +602,7 @@ Logistics *logistics_create(World *w, Actors *actors, const EconomyDefinitions *
     l->actors = actors;
     l->defs = d;
     l->deposits = reinterpret_cast<ecs::EcsEntity *>(l + 1);
-    l->stock = inventory_create(w->ecs, w->content, cfg);
+    l->stock = inventory_create(w->ecs,w->content,cfg,w->owner);
     if (!l->stock ||
         ecs::ecs_register(w->ecs, {sizeof(uint32_t), alignof(uint32_t), ecs::ECS_SPARSE},
                           &l->deposit_index) != ecs::ECS_OK ||
@@ -659,7 +653,7 @@ InventoryLedger *logistics_inventory(Logistics *l) { return l ? l->stock : nullp
 InventoryStatus logistics_register_actor(Logistics *l, ecs::EcsEntity e) {
     if (!l || l->sealed)
         return l ? INVENTORY_SEALED : INVENTORY_INVALID;
-    const auto *a = get<Actor>(l, e, l->world->actor);
+    ActorView a_data{};const auto *a=world_actor_view(*l->world,e,&a_data);
     if (!a || !actor_owned(l, e, a->owner))
         return INVENTORY_INVALID;
     const auto &d = l->defs->actors[a->definition];
@@ -677,7 +671,7 @@ InventoryStatus logistics_register_actor(Logistics *l, ecs::EcsEntity e) {
 }
 InventoryStatus logistics_register_recruited_actor(Logistics *l,ecs::EcsEntity e){
     if(!l||!l->sealed)return INVENTORY_INVALID;
-    const auto *a=get<Actor>(l,e,l->world->actor);
+    ActorView a_data{};const auto *a=world_actor_view(*l->world,e,&a_data);
     if(!a||!actor_owned(l,e,a->owner))return INVENTORY_INVALID;
     const auto &d=l->defs->actors[a->definition];
     if(!d.capacity_units||!(d.capacity_kg>0))return d.slot_count?INVENTORY_INVALID:INVENTORY_OK;
@@ -686,7 +680,7 @@ InventoryStatus logistics_register_recruited_actor(Logistics *l,ecs::EcsEntity e
 InventoryStatus logistics_register_building(Logistics *l, ecs::EcsEntity e) {
     if (!l)
         return INVENTORY_INVALID;
-    const auto *b = get<Building>(l, e, l->world->building);
+    BuildingView b_data{};const auto *b=world_building_view(*l->world,e,&b_data);
     if (!b || !building_owned(l, e, b->owner))
         return INVENTORY_INVALID;
     const auto &d = l->defs->buildings[b->definition];
@@ -785,20 +779,19 @@ bool logistics_storage_placement_clear(const Logistics *l, uint32_t definition, 
     transform.translation = {x, 0, z};
     if (!access_clear(l->defs->buildings[definition], transform, true))
         return false;
-    const ecs::EcsComponent types[] = {l->world->scene.local, l->world->building};
+    const ecs::EcsComponent types[] = {l->world->scene.local,l->world->footprint};
     ecs::EcsQuery query{};
     ecs::EcsBatch batch{};
     if (ecs::ecs_query_begin(l->world->ecs, {types, 2}, {}, &query) != ecs::ECS_OK)
         return false;
     ecs::EcsStatus result{};
     while ((result = ecs::ecs_query_next(&query, &batch)) == ecs::ECS_OK) {
-        size_t ts{}, bs{};
+        size_t ts{};
         const auto *transforms = static_cast<const scene::Transform *>(ecs::ecs_batch_column(&batch, types[0], &ts));
-        const auto *buildings = static_cast<const Building *>(ecs::ecs_batch_column(&batch, types[1], &bs));
-        if (!transforms || !buildings || ts != sizeof(scene::Transform) || bs != sizeof(Building))
+        if (!transforms || ts != sizeof(scene::Transform))
             return false;
         for (uint32_t i = 0; i < batch.count; ++i) {
-            const auto &b = buildings[i];
+            BuildingView b{};if(!world_building_view(*l->world,batch.entities[i],&b))continue;
             if (b.definition >= l->defs->building_count ||
                 !access_clear(l->defs->buildings[b.definition], transforms[i], false))
                 return false;
@@ -813,7 +806,7 @@ bool logistics_building_access(const Logistics *l, ecs::EcsEntity owner, ecs::Ec
 LogisticsStatus logistics_equip_from_storage(Logistics *l,ecs::EcsEntity owner,ecs::EcsEntity actor,
                                              ecs::EcsEntity storage,uint32_t resource){
     if(!l||!l->sealed)return LOGISTICS_INVALID;
-    const auto *b=building_owned(l,storage,owner);
+    BuildingView b_data{};const auto *b=building_owned(l,storage,owner,&b_data);
     if(!b||!actor_owned(l,actor,owner))return LOGISTICS_OWNER;
     if(!b->finished)return LOGISTICS_BLOCKED;
     bool authored_tool=false;
@@ -842,7 +835,7 @@ InventoryStatus logistics_equip_slot_from_storage(Logistics *l,ecs::EcsEntity ow
        !inventory_quantity(l->stock,actor,resource,&held)||
        !inventory_equipped_quantity(l->stock,actor,resource,&reserved)||reserved>held)return INVENTORY_INVALID;
     if(current==resource||held>reserved)return inventory_equip_slot(l->stock,owner,actor,slot,resource);
-    const auto *b=building_owned(l,storage,owner);
+    BuildingView b_data{};const auto *b=building_owned(l,storage,owner,&b_data);
     if(!b)return INVENTORY_OWNER;
     const auto *m=get<MoveOrder>(l,actor,l->world->movement);
     const auto *t=get<LogisticsTask>(l,actor,l->task);
@@ -944,7 +937,7 @@ LogisticsStatus logistics_recipe_start(Logistics *l, ecs::EcsEntity owner, ecs::
                                        uint32_t recipe) {
     if (!l || !l->sealed || recipe >= l->defs->recipe_count)
         return LOGISTICS_INVALID;
-    const auto *b = building_owned(l, e, owner);
+    BuildingView b_data{};const auto *b=building_owned(l, e, owner,&b_data);
     if (!b)
         return LOGISTICS_OWNER;
     if (!b->finished)

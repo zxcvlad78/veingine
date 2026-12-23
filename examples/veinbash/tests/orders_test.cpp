@@ -155,7 +155,7 @@ static void ownership_and_reissue(){
     check(issue(f,{v::ORDER_MOVE,{},{},{},.5f,.5f},false).accepted==1&&
           issue(f,{v::ORDER_MOVE,{},{},{},3.5f,.5f},true).accepted==1,"old owner's queue");
     const auto previous=pos(f,f.units[0]);
-    auto *a=static_cast<v::Actor *>(e::ecs_get(f.w.ecs,f.units[0],f.w.actor));check(a,"actor");a->owner=f.enemy;
+    auto *a=static_cast<v::Owner *>(e::ecs_get(f.w.ecs,f.units[0],f.w.owner));check(a,"actor");a->owner=f.enemy;
     tick(f);const auto after=pos(f,f.units[0]);
     check(!view(f,f.units[0]).active&&!view(f,f.units[0]).pending&&move(f,f.units[0]).state==v::MOVE_IDLE&&
           previous.x==after.x&&previous.z==after.z,"ownership invalidates old queue before physical movement");
@@ -174,7 +174,7 @@ static void transfer_during_pursuit(){
     check(v::combat_task(f.combat,f.units[0],&attack)&&attack.phase==v::COMBAT_PURSUING&&move(f,f.units[0]).route.generation,
           "actual active pursuit before ownership transfer");
     const auto previous=pos(f,f.units[0]);
-    auto *a=static_cast<v::Actor *>(e::ecs_get(f.w.ecs,f.units[0],f.w.actor));check(a,"actor");a->owner=f.enemy;
+    auto *a=static_cast<v::Owner *>(e::ecs_get(f.w.ecs,f.units[0],f.w.owner));check(a,"actor");a->owner=f.enemy;
     tick(f);const auto after=pos(f,f.units[0]);
     const auto *victim=static_cast<const v::Health *>(e::ecs_get_const(f.w.ecs,f.target,f.w.health));
     check(previous.x==after.x&&previous.z==after.z&&move(f,f.units[0]).state==v::MOVE_IDLE&&

@@ -147,7 +147,7 @@ int main(int argc, char **argv) {
     if (ok && load)
         ok = veingine::level::document_load(a->doc, load);
     if (ok)
-        ok = viewport_bind(a->viewport, a->doc, &error) && switch_theme(*a, a->theme_index);
+        ok = viewport_bind(a->viewport, a->doc, &a->runtimes[a->runtime_index], &error) && switch_theme(*a, a->theme_index);
     if (ok && opt.project)
         ok = copy(a->path, sizeof(a->path), opt.project);
     if (ok && opt.smoke) {

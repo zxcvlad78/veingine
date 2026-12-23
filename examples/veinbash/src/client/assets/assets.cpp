@@ -309,6 +309,7 @@ bool client_assets_preload(ClientAssets *out, const char *scenario, const char *
     for (uint32_t i = 0; i < a.actor_count; ++i) {
         const auto *def = client_content(a);
         const char *mesh = prefab_mesh(*def->actors[i]);
+        if(!mesh)continue;
         if (strlen(mesh) >= sizeof(path))
             return false;
         strcpy(path, mesh);
@@ -453,6 +454,7 @@ bool client_assets_preload(ClientAssets *out, const char *scenario, const char *
     for (uint32_t i = 0; i < a.building_count; ++i) {
         const auto *def = client_content(a);
         const char *mesh = prefab_mesh(*def->buildings[i]);
+        if(!mesh)continue;
         if (strlen(mesh) >= sizeof(path))
             return false;
         strcpy(path, mesh);

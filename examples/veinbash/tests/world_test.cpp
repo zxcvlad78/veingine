@@ -118,7 +118,7 @@ int main(int argc, char **argv) {
     check(v::world_place_headquarters(&world, b, start_x + prefab_width(def)*1.5f, start_z, &second) == v::PLACEMENT_OK,
           "different location accepted");
     const auto *p = static_cast<const v::Player *>(e::ecs_get_const(world.ecs, b, world.player));
-    const auto *building = static_cast<const v::Building *>(e::ecs_get_const(world.ecs, second, world.building));
+    v::BuildingView building_data{};const auto *building=v::world_building_view(world,second,&building_data);
     check(p && building && (p->headquarters == second) && (building->owner == b) &&
           building->definition == definition && v::world_health(world,second)==prefab_hp(def), "authoritative instance state");
     auto *hierarchy = s::hierarchy_create(4);

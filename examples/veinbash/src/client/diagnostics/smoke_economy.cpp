@@ -67,7 +67,7 @@ bool smoke_production(Client &c,uint64_t step_ns,bool haul_outputs){
             uint64_t have{};if(!inventory_quantity(stock,site,amount.resource,&have))return false;
             if(have>=amount.quantity)return true;
             uint32_t deposit=UINT32_MAX;float best=INFINITY;worker={};
-            visit_actors(c,[&](ecs::EcsEntity e,const Actor &a,const scene::Transform &t){
+            visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &t){
                 if((a.owner != owner))return;
                 InventoryTotals totals{};if(!inventory_totals(stock,e,&totals))return;
                 for(uint32_t i=0;i<c.economy.deposit_count;++i){
@@ -100,7 +100,7 @@ bool smoke_production(Client &c,uint64_t step_ns,bool haul_outputs){
         bool complete=false;
         for(uint64_t i=0;i<(definition.construction_ns+120000000000ULL)/step_ns;++i){
             if(!tick())return false;
-            const auto *b=owned_building(c,site);if(b&&b->finished){complete=true;break;}
+            BuildingView b_data{};const auto *b=owned_building(c,site,&b_data);if(b&&b->finished){complete=true;break;}
         }
         if(!complete||!clear_access(site))return false;
         for(uint32_t i=0;i<recipe.input_count;++i)if(!supply(recipe.inputs[i])||!clear_access(site))return false;
@@ -145,7 +145,7 @@ bool smoke_production(Client &c,uint64_t step_ns,bool haul_outputs){
 }
 bool smoke_training(Client &c,uint64_t step_ns){
     const auto hq=local_headquarters(c);
-    const auto *b=owned_building(c,hq);
+    BuildingView b_data{};const auto *b=owned_building(c,hq,&b_data);
     auto *stock=logistics_inventory(c.logistics);
     if(!b||!b->finished)return false;
     const uint32_t building=b->definition;

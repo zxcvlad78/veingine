@@ -18,7 +18,7 @@ void smoke_left_click(Client &c,float x,float y){
     SDL_SetModState(old);
 }
 bool smoke_facility_commands(Client &c){
-    const auto *b=owned_building(c,c.selected_building);
+    BuildingView b_data{};const auto *b=owned_building(c,c.selected_building,&b_data);
     if(!b)return false;
     bool recipes=false,training=false;
     for(uint32_t i=0;i<c.economy.recipe_count;++i)recipes|=c.economy.recipes[i].building==b->definition;
@@ -57,8 +57,8 @@ bool smoke_fog(Client &c){
         correct&=scene::scene_visible(c.world.ecs,e,c.world.scene)==expected;
         if(!expected)++hidden;
     };
-    visit_actors(c,[&](ecs::EcsEntity e,const Actor &a,const scene::Transform &t){verify(e,a.owner,t);});
-    visit_buildings(c,[&](ecs::EcsEntity e,const Building &b,const scene::Transform &t){verify(e,b.owner,t);});
+    visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &t){verify(e,a.owner,t);});
+    visit_buildings(c,[&](ecs::EcsEntity e,const BuildingView &b,const scene::Transform &t){verify(e,b.owner,t);});
     printf("Veinbash fog: %u visible, %u explored, %u unseen cells, %u hidden foreign entities; %s\n",
            visible,explored,unknown,hidden,correct?"PASS":"FAIL");
     return correct&&visible>0&&unknown>0;
@@ -72,7 +72,7 @@ bool smoke_command(Client &c) {
     if(!smoke_click_action(c,HUD_FOUND)||!local_headquarters(c).generation)return false;
     if(command_capabilities(c).mask||!command_layout(c).global_build.width)return false;
     puts("Veinbash HUD: founding-only commands and separate player Build PASS");
-    const auto *a = actor(c, c.diagnostics.first_actor);
+    ActorView a_data{};const auto *a=actor(c,c.diagnostics.first_actor,&a_data);
     const auto *t = local(c, c.diagnostics.first_actor);
     if (!a || !t)
         return false;
@@ -82,7 +82,7 @@ bool smoke_command(Client &c) {
         return false;
     r3::ScreenPoint3D second{};
     ecs::EcsEntity second_actor{};
-    visit_actors(c, [&](ecs::EcsEntity e, const Actor &a, const scene::Transform &t) {
+    visit_actors(c, [&](ecs::EcsEntity e, const ActorView &a, const scene::Transform &t) {
         if (!second_actor.generation && (e != c.diagnostics.first_actor) &&
             (a.owner == c.players[c.config->local_player].entity) &&
             project(c, actor_center(c, a, t), &second) && second.x >= 0 && second.x < c.w &&
@@ -166,7 +166,7 @@ bool smoke_command(Client &c) {
     mouse(SDL_EVENT_MOUSE_BUTTON_DOWN,click.x,click.y,SDL_BUTTON_LEFT,2);
     mouse(SDL_EVENT_MOUSE_BUTTON_UP,click.x,click.y,SDL_BUTTON_LEFT,2);
     if(!contains(c,c.diagnostics.first_actor))return false;
-    for(uint32_t i=0;i<c.selection.count;++i){const auto *member=actor(c,c.selection.entries[i]);if(!member||member->definition!=first_definition)return false;}
+    for(uint32_t i=0;i<c.selection.count;++i){ActorView member_data{};const auto *member=actor(c,c.selection.entries[i],&member_data);if(!member||member->definition!=first_definition)return false;}
     mouse(SDL_EVENT_MOUSE_BUTTON_DOWN,click.x,click.y);mouse(SDL_EVENT_MOUSE_BUTTON_UP,click.x,click.y);
     if(c.selection.count!=1||!contains(c,c.diagnostics.first_actor))return false;
     puts("Veinbash input: drag selection, Ctrl group assignment, recall, Shift deselection and click PASS");
@@ -230,7 +230,7 @@ bool smoke_command(Client &c) {
 }
 bool smoke_order_fifo(Client &c,uint64_t step_ns,const char *capture_path){
     if(c.selection.count!=1)return false;
-    const auto unit=c.selection.entries[0];const auto *a=actor(c,unit);const auto *t=local(c,unit);
+    const auto unit=c.selection.entries[0];ActorView a_data{};const auto *a=actor(c,unit,&a_data);const auto *t=local(c,unit);
     if(!a||!t)return false;
     const auto origin=t->translation;
     const auto &def=*c.content->actors[a->definition];
@@ -252,7 +252,7 @@ bool smoke_order_fifo(Client &c,uint64_t step_ns,const char *capture_path){
         const auto route=flow_next(flow,map,cell,&next,&rank);
         if(route!=FlowStatus::step)continue;
         bool occupied=false;
-        visit_actors(c,[&](ecs::EcsEntity e,const Actor &,const scene::Transform &tr){
+        visit_actors(c,[&](ecs::EcsEntity e,const ActorView &,const scene::Transform &tr){
             if((e != unit)&&hypotf(x-tr.translation.x,z-tr.translation.z)<radius+actor_collision_radius(c.world,e)+cell_size)occupied=true;
         });
         if(occupied)continue;

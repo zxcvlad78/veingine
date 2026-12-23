@@ -10,9 +10,9 @@ net::NetResult replica_send_server(net::Replicator *r, NetServer *s, NetPeerId p
         return {net::net_invalid, 0, 0};
     return net_server_send(s, peer, channel, type, packet, written);
 }
-net::ReplicaStatus replica_receive(net::Replicator *r, const NetSessionEvent &event, uint16_t channel,
-                                   uint16_t type) {
-    if (event.kind != net_session_message || event.message.channel != channel || event.message.type != type)
+net::ReplicaStatus replica_receive(net::Replicator *r, const NetSessionEvent &event,NetPeerId authority,uint16_t channel,uint16_t type) {
+    if (!authority.generation||event.peer.slot!=authority.slot||event.peer.generation!=authority.generation||
+        event.kind != net_session_message || event.message.channel != channel || event.message.type != type)
         return net::REPLICA_INVALID;
     return net::replica_apply(r, event.message.data, event.message.size);
 }

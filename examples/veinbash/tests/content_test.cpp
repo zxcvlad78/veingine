@@ -1,5 +1,6 @@
 #include "content/content.hpp"
 #include "simulation/world/world.hpp"
+#include "simulation/actors/actors.hpp"
 #include "veingine/ecs/component.hpp"
 #include "asset_wait.hpp"
 #include "veingine/assets/mesh.hpp"
@@ -85,9 +86,9 @@ return {version=3,prefabs={
         const veingine::schema::Schema custom{"custom","Custom",fields,nullptr,{sizeof(Custom),alignof(Custom),veingine::ecs::ECS_ARCHETYPE},1,false};
         const veingine::schema::Schema tag{"marker","Marker",nullptr,nullptr,{0,1,veingine::ecs::ECS_ARCHETYPE},0,false};
         const veingine::schema::Schema *extra[]{&custom,&tag};auto custom_limits=limits;custom_limits.additional_schemas=extra;custom_limits.additional_schema_count=2;
-        constexpr char authored[]=R"LUA(return {version=3,prefabs={
+        constexpr char authored[]=R"LUA(local costs={} for i=1,36 do costs[i]=1 end return {version=3,prefabs={
  {id='hall',components={identity={name='Hall'},mesh={key='hall.mesh'},health={hp=1},footprint={width=1,depth=1},custom={weight=3.25},marker={}}},
- {id='tagonly',components={marker={}}}},map={columns=2,rows=2,cell_size=10,costs={1,1,1,1},starts={{id='start',building='hall',x=0,z=0}}}})LUA";
+ {id='tagonly',components={marker={}}}, {id='invisible_mover',components={motion={speed=1,radius=.2}}}},map={columns=6,rows=6,cell_size=2,costs=costs,starts={{id='start',building='hall',x=0,z=0}}}})LUA";
         Content moddable{};check(load(&moddable,authored,error,sizeof(error),custom_limits),"caller registered custom prefab components",error);
         uint32_t i{},j{};check(content_find_prefab(moddable,"hall",&i)&&content_find_prefab(moddable,"tagonly",&j),"custom prefabs found");
         const auto *value=static_cast<const Custom *>(prefab_component(moddable.prefabs[i],custom));
@@ -103,10 +104,20 @@ return {version=3,prefabs={
         check(custom_binding&&tag_binding&&e::ecs_has(world.ecs,hall,world.footprint)&&e::ecs_has(world.ecs,hall,world.health)&&
               !e::ecs_has(world.ecs,hall,world.motion)&&e::ecs_has(world.ecs,hall,tag_binding->component)&&
               e::ecs_has(world.ecs,marker,tag_binding->component)&&!e::ecs_has(world.ecs,marker,world.health)&&
-              !e::ecs_has(world.ecs,marker,world.actor)&&!e::ecs_has(world.ecs,marker,world.building),"actual ECS capability membership");
+              !e::ecs_has(world.ecs,marker,world.motion)&&!e::ecs_has(world.ecs,marker,world.footprint)&&e::ecs_has(world.ecs,marker,world.prefab),"actual ECS capability membership");
         auto *runtime=static_cast<Custom *>(e::ecs_get(world.ecs,hall,custom_binding->component));
         check(runtime&&runtime->weight==3.25f,"native custom payload");runtime->weight=7.f;
         check(value->weight==3.25f&&runtime->weight==7.f,"runtime custom component does not mutate prefab source");
+        uint32_t mover_definition{};check(content_find_actor(moddable,"invisible_mover",&mover_definition),"motion capability without graphic or health schema");
+        auto *actors=actors_create(&world,{4,2,1<<20,64,4,8});e::EcsEntity mover{};
+        const ActorSpawn spawn{owner,mover_definition,-5,-5};
+        check(actors&&actors_spawn(actors,&spawn,1,&mover)==ACTORS_OK&&world_motion(world,mover)&&world_alive(world,mover)&&
+              !e::ecs_has(world.ecs,mover,world.health)&&!world_attack(world,mover)&&!prefab_mesh(*world_prefab(world,mover)),"actual nonvisual healthless mover with native capability");
+        check(actors_move(actors,owner,&mover,1,5,-5)==ACTORS_OK,"authorize motion without health");
+        for(uint32_t tick=0;tick<50;++tick)check(actors_tick(actors,.25f),"independent motion tick");
+        const auto *pos=static_cast<const veingine::scene::Transform *>(e::ecs_get_const(world.ecs,mover,world.scene.local));
+        check(pos&&pos->translation.x==5&&pos->translation.z==-5,"motion-only entity physically reaches goal");
+        actors_destroy(actors);
         world_destroy(&world);
         content_destroy(&moddable);
     }

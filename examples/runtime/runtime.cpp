@@ -61,7 +61,7 @@ struct Runtime {
     net::Replicator *sender{}, *receiver{};
     session::NetServer server{};
     session::NetClient client{};
-    session::NetPeerId peer{};
+    session::NetPeerId peer{},authority{};
     ui::UiTree *tree{};
     ui::UiContext *ui_context{};
     ug::UiGlRenderer ui_gl{};
@@ -170,7 +170,7 @@ static bool update_network(ecs::EcsWorld *, const sched::SystemFrame &, void *op
             !healthy_session_event(event))
             return false;
         if (event.kind == session::net_session_message) {
-            if (session::replica_receive(d.receiver, event, 2, 1) != net::REPLICA_OK)
+            if (session::replica_receive(d.receiver,event,d.authority,2,1) != net::REPLICA_OK)
                 return false;
             const auto *received =
                 static_cast<const uint32_t *>(ecs::ecs_get_const(d.remote, d.replica, d.remote_counter));
@@ -384,10 +384,10 @@ int main(int argc, char **argv) {
         check(session::net_client_poll(&d.client, SDL_GetTicks(), &e).status == net::net_ok &&
                   healthy_session_event(e),
               "client handshake");
-        connected |= e.kind == session::net_session_connected;
+        if(e.kind==session::net_session_connected){d.authority=e.peer;connected=true;}
         SDL_Delay(1);
     }
-    check(connected && d.peer.generation, "connected");
+    check(connected && d.peer.generation&&d.authority.generation, "connected");
     auto *schedule = sched::schedule_create(d.world, nullptr, {6, 0, 4});
     sched::SystemId ids[6]{};
     check(schedule &&

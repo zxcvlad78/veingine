@@ -14,7 +14,7 @@ bool smoke_gather(Client &c,uint64_t step_ns,const char *cargo_capture) {
     auto *stock=logistics_inventory(c.logistics);
     const auto &player=c.players[c.config->local_player];
     uint32_t deposit=UINT32_MAX;ecs::EcsEntity worker{};float nearest=INFINITY;
-    visit_actors(c,[&](ecs::EcsEntity e,const Actor &a,const scene::Transform &t){
+    visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &t){
         if((a.owner != player.entity))return;
         InventoryTotals totals{};
         if(!inventory_totals(stock,e,&totals))return;
@@ -48,7 +48,7 @@ bool smoke_gather(Client &c,uint64_t step_ns,const char *cargo_capture) {
         if(!ok||!c.view_valid)return false;
     }
     ecs::EcsEntity unsuitable{};
-    visit_actors(c,[&](ecs::EcsEntity e,const Actor &a,const scene::Transform &){
+    visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &){
         if(!unsuitable.generation&&(e != worker)&&(a.owner == player.entity)&&world_health(c.world,e)>0&&
            !eligible_order(actor_command_facts(c,e),ORDER_GATHER,d.required_tool))unsuitable=e;
     });
@@ -97,7 +97,7 @@ bool smoke_gather(Client &c,uint64_t step_ns,const char *cargo_capture) {
         if(carried)loaded_seen=true;
         LogisticsTask state{};
         if(logistics_task(c.logistics,worker,&state)&&state.phase==LOGISTICS_EXTRACTING){
-            const auto *a=actor(c,worker);
+            ActorView a_data{};const auto *a=actor(c,worker,&a_data);
             const auto *anim=static_cast<const animation::AnimationPlayer *>(ecs::ecs_get_const(c.world.ecs,worker,c.actor_visual_ids.animation));
             if(a&&anim&&anim->ready&&a->definition<c.assets.actor_count){
                 const auto &skin=c.assets.skins[a->definition];uint32_t clip=skin.handle_clip;
@@ -138,7 +138,7 @@ bool smoke_crowd(Client &c,uint64_t step_ns,const char *cargo_capture){
         const auto &def=c.economy.deposits[d];r3::ScreenPoint3D p{};
         if(def.required_tool==inventory_no_tool||!project_deposit(c,d,&p))continue;
         ecs::EcsEntity candidate[count]{};double distances[count]{INFINITY,INFINITY,INFINITY};
-        visit_actors(c,[&](ecs::EcsEntity e,const Actor &a,const scene::Transform &t){
+        visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &t){
             if((a.owner != owner)||world_health(c.world,e)<=0)return;
             InventoryTotals totals{};
             if(!inventory_totals(stock,e,&totals)||totals.equipped!=def.required_tool)return;

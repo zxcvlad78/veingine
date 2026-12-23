@@ -15,7 +15,7 @@ bool smoke_audio_contact_timing(Client &c,const ClientAudioStats &before){
     const auto now=client_audio_stats(c.audio);
     uint64_t extracts{},pickups{},drops{},steps{},contacts{};
     bool valid=true;const auto tick=logistics_tick_id(c.logistics);
-    visit_actors(c,[&](ecs::EcsEntity e,const Actor &actor,const scene::Transform &pos){
+    visit_actors(c,[&](ecs::EcsEntity e,const ActorView &actor,const scene::Transform &pos){
         if(!valid||world_health(c.world,e)<=0||!surveyed(c,pos.translation.x,pos.translation.z))return;
         uint32_t feet{};if(actor_visual_footfalls(c.world,c.actor_visual_ids,e,&feet))steps+=feet;
         LogisticsTask task{};
@@ -54,7 +54,7 @@ bool smoke_tick(Client &c,uint64_t step_ns){
     if(!fixed(&c,&tick))return false;
     if(c.diagnostics.work_capture_prefix){
         ecs::EcsEntity subject{};uint32_t clip{};
-        visit_actors(c,[&](ecs::EcsEntity e,const Actor &a,const scene::Transform &){
+        visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &){
             if(subject.generation||a.definition>=c.assets.actor_count)return;
             const auto &skin=c.assets.skins[a.definition];
             const auto *player=static_cast<const animation::AnimationPlayer *>(ecs::ecs_get_const(c.world.ecs,e,c.actor_visual_ids.animation));
@@ -83,7 +83,7 @@ bool smoke_tick(Client &c,uint64_t step_ns){
 // Diagnostic player orders, not a second movement implementation. Prefer
 // reachable non-road ground and keep every actual storage access clear.
 bool smoke_park(Client &c,ecs::EcsEntity owner,ecs::EcsEntity worker,float avoid_x,float avoid_z,float clearance,uint64_t step_ns){
-    const auto *a=actor(c,worker);const auto *position=local(c,worker);
+    ActorView a_data{};const auto *a=actor(c,worker,&a_data);const auto *position=local(c,worker);
     if(!a||!position)return false;
     const auto original=position->translation;
     const float radius=actor_collision_radius(c.world,worker),cell=map_cell_size(c.world.map);
@@ -96,10 +96,10 @@ bool smoke_park(Client &c,ecs::EcsEntity owner,ecs::EcsEntity worker,float avoid
            hypotf(x-avoid_x,z-avoid_z)<clearance+radius||
            !map_footprint_clear(c.world.map,x,z,2*radius,2*radius))continue;
         bool occupied=false;
-        visit_actors(c,[&](ecs::EcsEntity e,const Actor &,const scene::Transform &t){
+        visit_actors(c,[&](ecs::EcsEntity e,const ActorView &,const scene::Transform &t){
             if((e != worker)&&hypotf(x-t.translation.x,z-t.translation.z)<radius+actor_collision_radius(c.world,e)+cell*.5f)occupied=true;
         });
-        visit_buildings(c,[&](ecs::EcsEntity e,const Building &other,const scene::Transform &){
+        visit_buildings(c,[&](ecs::EcsEntity e,const BuildingView &other,const scene::Transform &){
             LogisticsAccess p{};
             if((other.owner == owner)&&logistics_building_access(c.logistics,owner,e,&p)&&
                hypotf(x-p.x,z-p.z)<p.range+radius+cell)occupied=true;
@@ -142,7 +142,7 @@ bool smoke_clear_traffic(Client &c,ecs::EcsEntity owner,ecs::EcsEntity worker,ui
     const auto *p=local(c,worker);if(!p)return false;
     const auto at=p->translation;const float cell=map_cell_size(c.world.map);
     ecs::EcsEntity blocker{};float nearest=3*cell;
-    visit_actors(c,[&](ecs::EcsEntity e,const Actor &a,const scene::Transform &t){
+    visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &t){
         if((e == worker)||(a.owner != owner)||world_health(c.world,e)<=0)return;
         const auto *m=static_cast<const MoveOrder *>(ecs::ecs_get_const(c.world.ecs,e,c.world.movement));
         LogisticsTask task{};

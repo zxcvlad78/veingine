@@ -337,7 +337,7 @@ static bool remove(State &s, ObjectId id) {
 using namespace detail;
 // A recycled allocation/world pointer must never validate an earlier preview.
 static uint64_t next_document_identity;
-static uint64_t allocate_document_identity() {
+uint64_t detail::allocate_document_identity() {
     uint64_t id = __atomic_load_n(&next_document_identity, __ATOMIC_RELAXED);
     while (id != UINT64_MAX)
         if (__atomic_compare_exchange_n(&next_document_identity, &id, id + 1, false, __ATOMIC_RELAXED,
@@ -382,6 +382,7 @@ Document *document_create(uint32_t max_objects, uint32_t history_limit, uint32_t
     if (!d)
         return nullptr;
     d->identity = allocate_document_identity();
+    d->world_generation = d->identity;
     if (!d->identity) {
         free(d);
         return nullptr;
@@ -430,6 +431,7 @@ const scene::SceneComponents &document_scene(const Document *d) {
     static constexpr scene::SceneComponents empty{};
     return d ? d->state.scene : empty;
 }
+uint64_t document_world_generation(const Document *d) { return d ? d->world_generation : 0; }
 uint64_t document_revision(const Document *d) { return d ? d->revision : 0; }
 uint32_t document_count(const Document *d) { return d ? d->state.count : 0; }
 bool document_get(const Document *d, ObjectId id, Object *out) {

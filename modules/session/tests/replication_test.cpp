@@ -82,7 +82,7 @@ int main() {
           "loopback start");
     uint32_t value = 123;
     check(ecs_set(server_world, se, sv, &value) == ECS_OK, "server update");
-    bool received = false, sent = false;
+    bool received = false, sent = false;NetPeerId authority{};
     const auto deadline = now() + 5000;
     while (!received && now() < deadline) {
         NetSessionEvent event{};
@@ -92,8 +92,12 @@ int main() {
             sent = true;
         }
         check(net_client_poll(&client, now(), &event).status == net_ok, "poll client");
+        if(event.kind==net_session_connected)authority=event.peer;
         if (event.kind == net_session_message) {
-            check(replica_receive(c, event, 4, 8) == REPLICA_OK, "apply received snapshot");
+            auto wrong=authority;++wrong.generation;
+            check(authority.generation&&replica_receive(c,event,wrong,4,8)==REPLICA_INVALID&&replica_stats(c).last_sequence==1, "wrong transport authority cannot mutate replica");
+            check(replica_receive(c,event,{},4,8)==REPLICA_INVALID&&replica_stats(c).last_sequence==1,"unpinned authority rejected");
+            check(replica_receive(c, event, authority,4,8) == REPLICA_OK, "apply received snapshot");
             received = true;
         }
         usleep(1000);

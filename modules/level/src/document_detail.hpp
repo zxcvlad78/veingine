@@ -60,13 +60,14 @@ ecs::EcsComponent component_at(const State &, uint32_t schema);
 const void *schema_value(const State &, ecs::EcsEntity, uint32_t schema, ObjectId, ParentValue *);
 bool mutable_document(const Document *);
 void clear_history(Document *);
+uint64_t allocate_document_identity();
 } // namespace veingine::level::detail
 
 namespace veingine::level {
 struct Document {
     detail::State state;
     ObjectId next_id;
-    uint64_t revision, identity;
+    uint64_t revision, identity, world_generation;
     bool preview_active;
     detail::Change *history;
     uint32_t history_limit, history_head, history_count, cursor;

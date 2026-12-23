@@ -28,6 +28,9 @@ EcsStatus ecs_query_next(EcsQuery *query, EcsBatch *out);
 // Values contiguous with returned stride. A pure single-required-sparse
 // query exposes its dense pool; mixed sparse queries emit singleton table rows.
 // Missing, tag, noncontiguous or stale columns return nullptr.
+// Mutable access requires a declared Write in a checked schedule.
 void *ecs_batch_column(const EcsBatch *batch, EcsComponent component, size_t *stride);
+// Read-only column access also for checked Read declarations.
+const void *ecs_batch_column_const(const EcsBatch *batch,EcsComponent component,size_t *stride);
 
 } // namespace veingine::ecs

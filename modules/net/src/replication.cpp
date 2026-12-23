@@ -1,17 +1,13 @@
 #include "veingine/net/replication.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/query.hpp"
+#include "veingine/schema/registry.hpp"
 #include <stdlib.h>
 #include <string.h>
 namespace veingine::net {
 struct Binding {
     uint64_t id;
     ecs::EcsEntity entity;
-};
-struct Codec {
-    schema::ComponentBinding binding;
-    ecs::EcsComponentDesc desc;
-    size_t wire_size;
 };
 struct Patch {
     ecs::EcsEntity entity;
@@ -22,7 +18,7 @@ struct Replicator {
     ecs::EcsWorld *world;
     ecs::EcsComponent identity;
     ReplicationConfig cfg;
-    Codec *codecs;
+    schema::Registry *registry;
     Binding *bindings;
     Patch *patches;
     uint8_t *packet, *decoded;
@@ -47,58 +43,27 @@ Replicator *replica_create(ecs::EcsWorld *w, ecs::EcsComponent identity, const s
         identity_desc.size != sizeof(NetworkIdentity) ||
         identity_desc.alignment != alignof(NetworkIdentity) || identity_desc.storage != ecs::ECS_ARCHETYPE)
         return nullptr;
-    size_t bytes = sizeof(Replicator);
-    if (!account(bytes, count, sizeof(Codec)) || !account(bytes, cfg.max_entities, sizeof(Binding)) ||
-        !account(bytes, cfg.max_patches, sizeof(Patch)) || !account(bytes, cfg.max_packet_bytes, 1) ||
-        !account(bytes, cfg.max_decoded_bytes, 1))
-        return nullptr;
-    auto *r = static_cast<Replicator *>(calloc(1, sizeof(Replicator)));
-    if (!r)
-        return nullptr;
-    r->world = w;
-    r->identity = identity;
-    r->cfg = cfg;
-    r->fields = count;
-    r->stats.allocated_bytes = bytes;
-    r->codecs = static_cast<Codec *>(malloc(size_t(count) * sizeof(Codec)));
-    r->bindings = static_cast<Binding *>(malloc(size_t(cfg.max_entities) * sizeof(Binding)));
-    r->patches = static_cast<Patch *>(malloc(size_t(cfg.max_patches) * sizeof(Patch)));
-    r->packet = static_cast<uint8_t *>(malloc(cfg.max_packet_bytes));
-    if (!r->codecs || !r->bindings || !r->patches || !r->packet) {
-        replica_destroy(r);
-        return nullptr;
-    }
-    size_t alignment = sizeof(void *);
-    uint64_t signature=schema::schema_set_signature_begin(count);
-    for (uint32_t i = 0; i < count; ++i) {
-        auto f = fields[i];
-        ecs::EcsComponentDesc d{};
-        size_t wire_size{};
-        if (!f.schema || !schema::schema_valid(*f.schema) ||
-            !schema::schema_wire_size(*f.schema,&wire_size) || !wire_size ||
-            f.component == identity ||
-            !ecs::ecs_component_desc(w, f.component, &d) || !d.size || d.size > cfg.max_decoded_bytes ||
-            !ecs::ecs_component_matches(w,f.component,f.schema->storage) || wire_size > cfg.max_packet_bytes) {
-            replica_destroy(r);
-            return nullptr;
-        }
-        for (uint32_t j = 0; j < i; ++j)
-            if (fields[j].component == f.component) {
-                replica_destroy(r);
-                return nullptr;
-            }
-        r->codecs[i] = {f, d, wire_size};
-        if (d.alignment > alignment)
-            alignment = d.alignment;
-    }
-    qsort(r->codecs,count,sizeof(Codec),[](const void *a,const void *b){
-        return strcmp(static_cast<const Codec *>(a)->binding.schema->key,static_cast<const Codec *>(b)->binding.schema->key);
-    });
+    auto *registry=schema::registry_bind(w,fields,count,SIZE_MAX);
+    if(!registry)return nullptr;
+    size_t alignment=sizeof(void *);
     for(uint32_t i=0;i<count;++i){
-        if(i&&!strcmp(r->codecs[i-1].binding.schema->key,r->codecs[i].binding.schema->key)){replica_destroy(r);return nullptr;}
-        signature=schema::schema_set_signature_add(signature,*r->codecs[i].binding.schema);
+        const auto &entry=*schema::registry_entry(registry,i);const auto &desc=entry.binding.schema->storage;
+        if(entry.binding.component==identity||!desc.size||!entry.wire_size||desc.size>cfg.max_decoded_bytes||entry.wire_size>cfg.max_packet_bytes){schema::registry_destroy(registry);return nullptr;}
+        if(desc.alignment>alignment)alignment=desc.alignment;
     }
-    r->signature=signature;
+    size_t bytes=sizeof(Replicator);
+    if(!account(bytes,1,schema::registry_allocated_bytes(registry))||!account(bytes,cfg.max_entities,sizeof(Binding))||
+       !account(bytes,cfg.max_patches,sizeof(Patch))||!account(bytes,cfg.max_packet_bytes,1)||!account(bytes,cfg.max_decoded_bytes,1)){
+        schema::registry_destroy(registry);return nullptr;
+    }
+    auto *r=static_cast<Replicator *>(calloc(1,sizeof(Replicator)));
+    if(!r){schema::registry_destroy(registry);return nullptr;}
+    r->world=w;r->identity=identity;r->cfg=cfg;r->fields=count;r->registry=registry;
+    r->stats.allocated_bytes=bytes;r->signature=schema::registry_signature(registry);
+    r->bindings=static_cast<Binding *>(malloc(size_t(cfg.max_entities)*sizeof(Binding)));
+    r->patches=static_cast<Patch *>(malloc(size_t(cfg.max_patches)*sizeof(Patch)));
+    r->packet=static_cast<uint8_t *>(malloc(cfg.max_packet_bytes));
+    if(!r->bindings||!r->patches||!r->packet){replica_destroy(r);return nullptr;}
     void *p{};
     if (posix_memalign(&p, alignment, cfg.max_decoded_bytes) != 0) {
         replica_destroy(r);
@@ -110,7 +75,7 @@ Replicator *replica_create(ecs::EcsWorld *w, ecs::EcsComponent identity, const s
 void replica_destroy(Replicator *r) {
     if (!r)
         return;
-    free(r->codecs);
+    schema::registry_destroy(r->registry);
     free(r->bindings);
     free(r->patches);
     free(r->packet);
@@ -230,7 +195,7 @@ ReplicaStatus replica_encode(Replicator *r, uint64_t seq, void *packet, size_t c
             return REPLICA_LIMIT;
         uint32_t fields = 0;
         for (uint32_t k = 0; k < r->fields; ++k) {
-            const auto &codec=r->codecs[k];
+            const auto &codec=*schema::registry_entry(r->registry,k);
             const auto &f = codec.binding;
             const auto *value = ecs::ecs_get_const(r->world, b.entity, f.component);
             if (!value)
@@ -291,25 +256,26 @@ ReplicaStatus replica_apply(Replicator *r, const void *packet, size_t size) {
                 return REPLICA_INVALID;
             last_wire = wire;
             if(wire>r->fields)return REPLICA_UNKNOWN;
-            const auto &c=r->codecs[wire-1];
+            const auto &c=*schema::registry_entry(r->registry,uint32_t(wire-1));
+            const auto &desc=c.binding.schema->storage;
             const auto &f=c.binding;
             if (!ecs::ecs_has(r->world, entity, f.component))
                 return REPLICA_UNKNOWN;
             if (c.wire_size > input.remaining)
                 return REPLICA_INVALID;
-            if (used > SIZE_MAX - (c.desc.alignment - 1))
+            if (used > SIZE_MAX - (desc.alignment - 1))
                 return REPLICA_LIMIT;
-            size_t offset = (used + c.desc.alignment - 1) & ~(c.desc.alignment - 1);
-            if (offset > r->cfg.max_decoded_bytes || c.desc.size > r->cfg.max_decoded_bytes - offset)
+            size_t offset = (used + desc.alignment - 1) & ~(desc.alignment - 1);
+            if (offset > r->cfg.max_decoded_bytes || desc.size > r->cfg.max_decoded_bytes - offset)
                 return REPLICA_LIMIT;
             const auto *current=ecs::ecs_get_const(r->world,entity,f.component);
             if(!current)return REPLICA_UNKNOWN;
-            memcpy(r->decoded + offset, current, c.desc.size);
+            memcpy(r->decoded + offset, current, desc.size);
             if (!schema::schema_wire_decode(*f.schema,input.bytes,c.wire_size,r->decoded+offset)||
                 !schema::schema_value_valid(*f.schema,r->decoded+offset))
                 return REPLICA_INVALID;
             r->patches[n++] = {entity, f.component, offset};
-            used = offset + c.desc.size;
+            used = offset + desc.size;
             input.bytes += c.wire_size;
             input.remaining -= c.wire_size;
         }

@@ -17,6 +17,7 @@ struct Batch {
     bool parallel_safe;
     uint64_t estimated_cost;
 };
+enum class RunResult:uint8_t { Failed,Ok,AccessViolation };
 struct Schedule {
     ecs::EcsWorld *world;
     jobs::JobPool *pool;
@@ -27,7 +28,7 @@ struct Schedule {
     SystemId *order;
     uint32_t *head;                          // first outgoing edge per system, none if absent
     uint32_t *indegree, *latest_predecessor; // position+1, zero means no predecessor
-    bool *result;
+    RunResult *result;
     Batch *batches;
     uint32_t system_count, access_count, edge_count, batch_count;
     uint32_t phase_begin[3], phase_end[3];
@@ -48,7 +49,7 @@ Schedule *schedule_create(ecs::EcsWorld *world, jobs::JobPool *pool, ScheduleCon
         return nullptr;
     size_t bytes = sizeof(Schedule);
     if (!account(bytes, cfg.max_systems,
-                 sizeof(SystemDesc) + sizeof(SystemId) + 3 * sizeof(uint32_t) + sizeof(bool) +
+                 sizeof(SystemDesc) + sizeof(SystemId) + 3 * sizeof(uint32_t) + sizeof(RunResult) +
                      sizeof(Batch)) ||
         !account(bytes, cfg.max_accesses, sizeof(Access)) ||
         !account(bytes, cfg.max_order_edges, sizeof(Edge)))
@@ -70,7 +71,7 @@ Schedule *schedule_create(ecs::EcsWorld *world, jobs::JobPool *pool, ScheduleCon
     s->indegree = static_cast<uint32_t *>(malloc(n * sizeof(uint32_t)));
     s->head = static_cast<uint32_t *>(malloc(n * sizeof(uint32_t)));
     s->latest_predecessor = static_cast<uint32_t *>(malloc(n * sizeof(uint32_t)));
-    s->result = static_cast<bool *>(malloc(n * sizeof(bool)));
+    s->result = static_cast<RunResult *>(malloc(n * sizeof(RunResult)));
     s->batches = static_cast<Batch *>(malloc(n * sizeof(Batch)));
     if (!s->systems || !s->order || !s->indegree || !s->head || !s->latest_predecessor || !s->result ||
         !s->batches || (cfg.max_accesses && !s->access) || (cfg.max_order_edges && !s->edges)) {
@@ -239,7 +240,17 @@ static void run_range(void *opaque, size_t begin, size_t end) {
     for (size_t i = begin; i < end; ++i) {
         const auto id = s->order[run.begin + i];
         const auto &d = s->systems[id];
-        s->result[run.begin + i] = d.run(s->world, *run.frame, d.user);
+        auto &result=s->result[run.begin+i];
+#ifdef VEINGINE_ECS_CHECK_ACCESS
+        if(d.parallel_safe){
+            ecs::EcsAccessScope scope{};
+            if(!ecs::ecs_access_begin(&scope,s->world,d.access,d.access_count)){result=RunResult::AccessViolation;continue;}
+            const bool ok=d.run(s->world,*run.frame,d.user);
+            result=ecs::ecs_access_end(&scope)?(ok?RunResult::Ok:RunResult::Failed):RunResult::AccessViolation;
+            continue;
+        }
+#endif
+        result=d.run(s->world,*run.frame,d.user)?RunResult::Ok:RunResult::Failed;
     }
 }
 static ScheduleStatus finish(Schedule *s, ScheduleStatus status) {
@@ -277,8 +288,18 @@ ScheduleStatus schedule_run(Schedule *s, const SystemFrame &supplied) {
                     ecs::ecs_unlock_structure(s->world);
                     return finish(s, SCHEDULE_JOB_ERROR);
                 }
-            } else
-                run_range(&run, 0, count);
+            } else {
+#ifdef VEINGINE_ECS_CHECK_ACCESS
+                // Checked callbacks must not dispatch unscoped nested ECS
+                // API work to another pool thread. Serial jobs wrapper makes
+                // ordinary frame.jobs nested ranges execute on this thread.
+                if(s->pool&&s->pool->state){
+                    const auto r=jobs::job_parallel_for(s->pool,count,b.estimated_cost,jobs::job_serial,run_range,&run,&stats);
+                    if(r.status!=jobs::job_ok){ecs::ecs_unlock_structure(s->world);return finish(s,SCHEDULE_JOB_ERROR);}
+                }else
+#endif
+                    run_range(&run,0,count);
+            }
             ecs::ecs_unlock_structure(s->world);
             if (stats.parallel)
                 ++s->stats.last_parallel_batches;
@@ -290,9 +311,9 @@ ScheduleStatus schedule_run(Schedule *s, const SystemFrame &supplied) {
         }
         s->stats.last_systems += static_cast<uint32_t>(count);
         for (uint32_t j = b.begin; j < b.end; ++j)
-            if (!s->result[j]) {
+            if (s->result[j]!=RunResult::Ok) {
                 s->stats.failed_system = s->order[j];
-                return finish(s, SCHEDULE_STOP);
+                return finish(s,s->result[j]==RunResult::AccessViolation?SCHEDULE_ACCESS_VIOLATION:SCHEDULE_STOP);
             }
     }
     return finish(s, SCHEDULE_OK);

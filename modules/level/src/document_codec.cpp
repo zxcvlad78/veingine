@@ -422,8 +422,11 @@ bool document_load(Document *d, const char *path) {
         release(staging);
         return false;
     }
+    const uint64_t generation = allocate_document_identity();
+    if (!generation) { release(staging); return false; }
     release(d->state);
     d->state = staging;
+    d->world_generation = generation;
     d->next_id = next;
     clear_history(d);
     ++d->revision;

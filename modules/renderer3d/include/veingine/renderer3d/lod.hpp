@@ -50,4 +50,28 @@ bool lod_update(ecs::EcsWorld *, const RenderComponents &, ecs::EcsComponent lod
                 const MeshLodSet *sets, uint32_t set_count, const assets::AssetServer *,
                 assets::AssetTypeId mesh_type, ecs::EcsEntity camera, float viewport_height,
                 LodStats *stats = nullptr);
+// Optional prepared descriptor view. Caller owns the immutable input sets,
+// levels and both scratch buffers, which must not overlap. Supply count offset
+// entries and triangle_capacity count entries (one per level across all sets).
+// Keep those buffers immutable while using the resulting view; never reuse an
+// earlier copy after changing either buffer. Only use views produced by lod_prepare.
+// Preparation invalidates the old output even on failure. No handle retention:
+// final release of a ready asset or successful
+// publication anywhere on the same server conservatively invalidates this view.
+struct PreparedLodSets {
+    const MeshLodSet *sets;
+    const size_t *offsets;
+    const uint64_t *triangles;
+    uint32_t count;
+    assets::AssetTypeId type;
+    uint64_t revision;
+};
+bool lod_prepare(const assets::AssetServer *, assets::AssetTypeId type,
+                 const MeshLodSet *, uint32_t count, size_t *offsets,
+                 uint64_t *triangles, size_t triangle_capacity, PreparedLodSets *);
+// On stale preparation fail before ECS writes. Caller may reprepare, or use
+// lod_update() for uncached validation. Asset server must not mutate mid-call.
+bool lod_update_prepared(ecs::EcsWorld *, const RenderComponents &, ecs::EcsComponent lod,
+                         const PreparedLodSets &, const assets::AssetServer *, ecs::EcsEntity camera,
+                         float viewport_height, LodStats *stats = nullptr);
 } // namespace veingine::renderer3d

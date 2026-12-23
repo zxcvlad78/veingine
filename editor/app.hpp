@@ -27,6 +27,8 @@ struct App {
     uint32_t max_assets{}, asset_depth{};
     ActionKind active_tool{};
     Viewport *viewport{};
+    ViewportRuntime runtimes[2]{}; // current and staging document companions
+    uint32_t runtime_index{};
     EditorUi *ui{};
     ThemeEntry themes[theme_limit]{};
     const char *theme_names[theme_limit]{};

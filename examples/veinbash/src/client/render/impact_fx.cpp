@@ -167,14 +167,13 @@ bool client_impact_fx_tick(ClientImpactFx *fx,uint64_t dt,ImpactVisible visible,
     }
     fx->count=alive;
     const auto &w=*fx->world;
-    const ecs::EcsComponent ids[]{w.scene.local,w.actor};ecs::EcsQuery query{};
+    const ecs::EcsComponent ids[]{w.scene.local,w.motion};ecs::EcsQuery query{};
     if(ecs::ecs_query_begin(w.ecs,{ids,2},{},&query)!=ecs::ECS_OK)return false;
     ecs::EcsBatch b{};ecs::EcsStatus status{};
     while((status=ecs::ecs_query_next(&query,&b))==ecs::ECS_OK){
-        size_t as{},ts{};
-        const auto *actors=static_cast<const Actor *>(ecs::ecs_batch_column(&b,w.actor,&as));
+        size_t ts{};
         const auto *positions=static_cast<const scene::Transform *>(ecs::ecs_batch_column(&b,w.scene.local,&ts));
-        if(!actors||!positions||as!=sizeof(Actor)||ts!=sizeof(scene::Transform))return false;
+        if(!positions||ts!=sizeof(scene::Transform))return false;
         for(uint32_t i=0;i<b.count;++i){
             if(world_health(w,b.entities[i])<=0)continue;
             LogisticsTask task{};

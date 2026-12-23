@@ -20,9 +20,9 @@ bool set_field(lua_State *l,Draft *a,const Entry &e,const schema::Property &p,in
     const char *text=nullptr;const int type=lua_type(l,i);
     if(p.type==PropertyType::boolean){if(type!=LUA_TBOOLEAN)return false;text=lua_toboolean(l,i)?"true":"false";}
     else if(p.type==PropertyType::text){text=string_exact(l,i);}
-    else if(type==LUA_TNUMBER)return schema::property_number(p,a->bytes+e.offset,lua_tonumber(l,i));
+    else if(type==LUA_TNUMBER)return schema::property_number(p,a->bytes+e.native_offset,lua_tonumber(l,i));
     else if(type==LUA_TSTRING&&(p.type==PropertyType::i64||p.type==PropertyType::u64))text=string_exact(l,i);
-    return text&&schema::property_parse(p,a->bytes+e.offset,text);
+    return text&&schema::property_parse(p,a->bytes+e.native_offset,text);
 }
 bool parse(Draft *a,lua_State *l,int table){
     lua_pushnil(l);
@@ -35,7 +35,7 @@ bool parse(Draft *a,lua_State *l,int table){
             if(!p||!set_field(l,a,*e,*p,-1))return false;
             lua_pop(l,1);
         }
-        if(!schema::schema_value_valid(*e->binding.schema,e->binding.schema->storage.size?a->bytes+e->offset:nullptr))return false;
+        if(!schema::schema_value_valid(*e->binding.schema,e->binding.schema->storage.size?a->bytes+e->native_offset:nullptr))return false;
         lua_pop(l,1);
     }
     return true;

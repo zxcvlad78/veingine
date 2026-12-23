@@ -205,11 +205,16 @@ static void persistence() {
           "special destination fixtures");
     auto *d = document_create(8, 8, 2, 3, 4);
     check(d, "create runtime reserves");
+    const auto world_token=document_world_generation(d);
+    auto *other=document_create(1,0);
+    check(other&&world_token&&document_world_generation(other)!=world_token&&!document_world_generation(nullptr),"unique nonzero live world tokens");
+    document_destroy(other);
     auto a = add(d, make("Root", "assets/a.mesh", 0, 2));
     auto b = add(d, make("Child", "assets/b.mesh", a, 3));
     auto removed = add(d, make("Removed"));
     check(document_remove(d, removed), "removed ID persisted high water");
     const auto rev = document_revision(d);
+    check(document_world_generation(d)==world_token,"ordinary edits preserve world token");
     // Runtime-only scene object must not be persisted or counted as authored.
     ecs::EcsEntity runtime{};
     const auto &ids = document_scene(d);
@@ -232,6 +237,7 @@ static void persistence() {
     auto *world = document_world(d);
     const auto reject = [&]() {
         check(!document_load(d, bad) && document_world(d) == world && document_revision(d) == rev &&
+                  document_world_generation(d)==world_token &&
                   document_count(d) == 2 && !strcmp(get(d, a).name, "Root") && get(d, b).parent == a &&
                   global_x(d, b) == 5,
               "malformed load is transactional");
@@ -274,6 +280,7 @@ static void persistence() {
     const uint64_t before_load = document_revision(d);
     world = document_world(d);
     check(document_load(d, symlink_path) && document_world(d) != world && document_revision(d) == before_load + 1 &&
+              document_world_generation(d)!=world_token && document_world_generation(d)!=0 &&
               document_count(d) == 2 && ecs::ecs_stats(document_world(d)).entities == 2 &&
               get(d, a).parent == b && global_x(d, a) == 5 && !document_undo(d) && !document_redo(d),
           "round trip hierarchy, fresh world and reset history");

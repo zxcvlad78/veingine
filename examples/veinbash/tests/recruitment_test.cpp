@@ -142,7 +142,7 @@ int main(){
     check(trained.phase==v::RECRUITMENT_COMPLETE&&actor.generation&&e::ecs_alive(w.ecs,actor)&&
           v::actors_stats(actors).actors==2&&qty(stock,hq,wood)==material_wood-2&&qty(stock,hq,board)==material_board-1,
           "spawn and consume once");
-    const auto *state=static_cast<const v::Actor *>(e::ecs_get_const(w.ecs,actor,w.actor));
+    v::ActorView state_data{};const auto *state=v::world_actor_view(w,actor,&state_data);
     const auto *tr=static_cast<const s::Transform *>(e::ecs_get_const(w.ecs,actor,w.scene.local));
     v::InventoryTotals totals{};
     check(state&&state->owner.index==owner.index&&state->owner.generation==owner.generation&&state->definition==worker&&

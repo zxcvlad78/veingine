@@ -324,7 +324,7 @@ static void haul_complete() {
           "exact one-shot request via four real loads; no extra or preexisting cargo");
     check(v::logistics_recipe_start(f.log, f.owner, f.site, 0) == v::LOGISTICS_BLOCKED,
           "unfinished site receives cargo but cannot start a recipe");
-    auto *site = static_cast<v::Building *>(e::ecs_get(f.w.ecs, f.site, f.w.building));
+    auto *site = static_cast<v::ConstructionState *>(e::ecs_get(f.w.ecs,f.site,f.w.construction_state));
     check(site && !site->finished, "unfinished site");
     site->finished = true;
     check(v::logistics_recipe_start(f.log, f.owner, f.site, 0) == v::LOGISTICS_OK, "finished facility works");
@@ -487,7 +487,7 @@ static void blocked_retry(bool clear_blocker){
         check(v::map_cell_center(f.w.map,cell,&x,&z),"wall cell center");
         if(cell!=crossing)check(v::map_set_cost(f.w.map,cell,0),"single passable crossing");
     }
-    const auto *worker=static_cast<const v::Actor *>(e::ecs_get_const(f.w.ecs,f.worker,f.w.actor));
+    v::ActorView worker_data{};const auto *worker=v::world_actor_view(f.w,f.worker,&worker_data);
     check(worker!=nullptr,"worker definition");
     const v::ActorSpawn spawn{f.owner,worker->definition,.5f,-5.5f};e::EcsEntity blocker{};
     check(v::actors_spawn(f.actors,&spawn,1,&blocker)==v::ACTORS_OK,"stationary physical crossing blocker");

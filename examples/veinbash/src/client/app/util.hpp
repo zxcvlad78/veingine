@@ -19,9 +19,8 @@ inline bool needs_headquarters(const Client &c) { return !local_headquarters(c).
 inline scene::Transform *local(Client &c, ecs::EcsEntity e) {
     return static_cast<scene::Transform *>(ecs::ecs_get(c.world.ecs, e, c.world.scene.local));
 }
-inline const Actor *actor(Client &c, ecs::EcsEntity e) {
-    return static_cast<const Actor *>(ecs::ecs_get_const(c.world.ecs, e, c.world.actor));
-}
+inline const ActorView *actor(Client &c,ecs::EcsEntity e,ActorView *out){return world_actor_view(c.world,e,out);}
+inline bool actor(Client &c,ecs::EcsEntity e){return world_motion(c.world,e)!=nullptr;}
 
 inline ui::UiColor color(const float p[3], float a = 1) { return {p[0], p[1], p[2], a}; }
 inline bool file_path(char *out, size_t cap, const char *root, const char *name) {

@@ -64,6 +64,17 @@ int main() {
     check(r::lod_validate(server,type,set),"validated 3-level set");
     auto undersized=set; undersized.bounds.max[1]=7;
     check(!r::lod_validate(server,type,undersized),"reject insufficient common rigid bounds");
+    size_t offsets[1]{};
+    uint64_t triangles[3]{};
+    r::PreparedLodSets prepared{};
+    check(!r::lod_prepare(server,type,&set,1,offsets,triangles,2,&prepared) && !prepared.revision,
+          "insufficient scratch never publishes a cache");
+    auto wrong_type=type; ++wrong_type.index;
+    check(!r::lod_prepare(server,wrong_type,&set,1,offsets,triangles,3,&prepared) && !prepared.revision,
+          "reject wrong asset type");
+    check(r::lod_prepare(server,type,&set,1,offsets,triangles,3,&prepared) &&
+          offsets[0]==0 && triangles[0]==6000 && triangles[1]==1800 && triangles[2]==300,
+          "prepare bounded triangle metadata");
     auto *world=e::ecs_create({count+1,16,16});
     s::SceneComponents scene{};
     r::RenderComponents ids{};
@@ -123,6 +134,26 @@ int main() {
            "%llu -> %llu total theoretical triangles (not culled/submitted), ECS storage %.2f MiB\n",
            ms[samples/2],ms[samples-1],stats.reduced,(unsigned long long)stats.base_triangles,
            (unsigned long long)stats.selected_triangles,double(e::ecs_stats(world).allocated_bytes)/(1024*1024));
+    double prepared_ms[samples]{};
+    for (unsigned i=0;i<samples;++i) {
+        s::Transform t{}; t.translation.x=float(i)*.1f;
+        check(s::transform_matrix(t,&cg->matrix),"moving camera prepared");
+        const double start=now();
+        check(r::lod_update_prepared(world,ids,lod,prepared,server,camera,1080,&stats) &&
+              stats.entities==count,"prepared scale selection");
+        prepared_ms[i]=(now()-start)*1000;
+        const auto cached=stats;
+        check(r::lod_update(world,ids,lod,&set,1,server,type,camera,1080,&stats) &&
+              stats.changed==0 && stats.reduced==cached.reduced &&
+              stats.base_triangles==cached.base_triangles && stats.selected_triangles==cached.selected_triangles,
+              "prepared matches legacy selection and stats for the same view");
+    }
+    for(unsigned i=1;i<samples;++i)
+        for(unsigned j=i;j&&prepared_ms[j]<prepared_ms[j-1];--j){
+            const auto tmp=prepared_ms[j];prepared_ms[j]=prepared_ms[j-1];prepared_ms[j-1]=tmp;
+        }
+    printf("LOD prepared path (stats enabled): p50 %.3f ms, max %.3f ms\n",
+           prepared_ms[samples/2],prepared_ms[samples-1]);
     double production_ms[samples]{};
     for(unsigned i=0;i<samples;++i){
         s::Transform t{}; t.translation.x=float(i)*.1f;
@@ -182,6 +213,41 @@ int main() {
         check(n==count,"all reference rows checked");
     }
     puts("LOD 200k reference comparisons (including yaw and nonuniform scaling): exact selection match.");
+    const auto mid=levels[1].mesh;
+    auto wait=[&] {
+        const double deadline=now()+5;
+        do {
+            a::asset_pump(server,4);
+            a::AssetInfo state{};
+            check(a::asset_info(server,mid,&state)==a::ASSET_OK,"reload status");
+            if (!state.pending) return state.error.status;
+            usleep(1000);
+        } while (now()<deadline);
+        return a::ASSET_BUSY;
+    };
+    const char malformed{};
+    check(a::asset_reload_memory(server,mid,&malformed,sizeof(malformed))==a::ASSET_OK &&
+          wait()==a::ASSET_DECODE && a::asset_ready_revision(server)==prepared.revision &&
+          r::lod_update_prepared(world,ids,lod,prepared,server,camera,1080),
+          "failed reload preserves preparation");
+    auto replacement=*static_cast<const r::Mesh3D *>(a::asset_get(server,mid,type));
+    replacement.vertex_count=1799*3;
+    check(a::asset_reload_memory(server,mid,&replacement,sizeof(replacement))==a::ASSET_OK &&
+          a::asset_ready_revision(server)==prepared.revision && wait()==a::ASSET_OK,
+          "pending reload preserves old revision until successful publication");
+    const r::LodStats sentinel{1,2,3,4,5};
+    stats=sentinel;
+    check(!r::lod_update_prepared(world,ids,lod,prepared,server,camera,1080,&stats) &&
+          stats.entities==sentinel.entities && stats.selected_triangles==sentinel.selected_triangles,
+          "successful reload rejects stale preparation without writing stats");
+    check(r::lod_prepare(server,type,&set,1,offsets,triangles,3,&prepared) && triangles[1]==1799 &&
+          r::lod_update_prepared(world,ids,lod,prepared,server,camera,1080),
+          "reprepare recomputes mesh metadata after successful reload");
+    check(a::asset_retain(server,mid)==a::ASSET_OK && a::asset_release(server,mid)==a::ASSET_OK &&
+          a::asset_ready_revision(server)==prepared.revision && a::asset_release(server,mid)==a::ASSET_OK &&
+          !r::lod_update_prepared(world,ids,lod,prepared,server,camera,1080) &&
+          !r::lod_prepare(server,type,&set,1,offsets,triangles,3,&prepared),
+          "final release invalidates preparation and stale level handle prevents reprepare");
     e::ecs_destroy(world);
     a::asset_server_destroy(server);
 }

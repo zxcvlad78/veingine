@@ -45,18 +45,15 @@ template<typename T>const T *get(const Orders *o,ecs::EcsEntity e,ecs::EcsCompon
 Queue *queue(const Orders *o,ecs::EcsEntity e){
     return static_cast<Queue *>(ecs::ecs_get(o->world->ecs,e,o->component));
 }
-const Actor *owned(const Orders *o,ecs::EcsEntity owner,ecs::EcsEntity e){
-    const auto *a=get<Actor>(o,e,o->world->actor);
-    return a&&world_health(*o->world,e)>0&&a->definition<o->world->content->actor_count&&(a->owner == owner)&&
-        get<Player>(o,owner,o->world->player)?a:nullptr;
+bool owned(const Orders *o,ecs::EcsEntity owner,ecs::EcsEntity e){
+    return world_motion(*o->world,e)&&world_alive(*o->world,e)&&world_owner(*o->world,e)==owner&&get<Player>(o,owner,o->world->player);
 }
 bool building(const Orders *o,ecs::EcsEntity owner,ecs::EcsEntity e){
-    const auto *b=get<Building>(o,e,o->world->building);
-    return b&&world_health(*o->world,e)>0&&b->definition<o->world->content->building_count&&(b->owner == owner);
+    return ecs::ecs_has(o->world->ecs,e,o->world->footprint)&&world_alive(*o->world,e)&&world_owner(*o->world,e)==owner;
 }
 bool valid(const Orders *o,ecs::EcsEntity owner,ecs::EcsEntity e,const OrderCommand &c,
            CombatVisible visible,void *context){
-    const auto *a=owned(o,owner,e);if(!a)return false;
+    if(!owned(o,owner,e))return false;
     switch(c.kind){
     case ORDER_MOVE:{uint32_t cell{};return map_world_to_cell(o->world->map,c.x,c.z,&cell);}
     case ORDER_STORAGE_MOVE:return building(o,owner,c.target);
@@ -65,7 +62,7 @@ bool valid(const Orders *o,ecs::EcsEntity owner,ecs::EcsEntity e,const OrderComm
     case ORDER_HAUL:return building(o,owner,c.source)&&building(o,owner,c.target)&&(c.source != c.target)&&
         c.amount.quantity&&c.amount.resource<o->world->content->resource_count;
     case ORDER_ATTACK:{
-        const auto *b=get<Actor>(o,c.target,o->world->actor);
+        const auto *b=get<Owner>(o,c.target,o->world->owner);
         const auto *d=world_attack(*o->world,e);
         return b&&world_health(*o->world,c.target)>0&&(b->owner != owner)&&d&&d->period_ns&&d->damage>0&&d->reach>0&&
                (!visible||visible(context,owner,c.target));
@@ -321,8 +318,8 @@ bool orders_tick(Orders *o,uint64_t dt,CombatVisible visible,void *context){
             auto &q=*reinterpret_cast<Queue *>(base+size_t(i)*stride);const auto e=batch.entities[i];
             if(!owned(o,q.owner,e)){
                 q.running=false;q.count=q.head=0;q.last=ORDER_INTERRUPTED;q.retry_ns=0;
-                const auto *a=get<Actor>(o,e,o->world->actor);
-                if(a&&world_health(*o->world,e)>0&&(a->owner != q.owner)&&owned(o,a->owner,e)){
+                const auto *a=get<Owner>(o,e,o->world->owner);
+                if(a&&world_alive(*o->world,e)&&(a->owner != q.owner)&&owned(o,a->owner,e)){
                     if(transfers>=o->actors_capacity)return false;
                     o->group[transfers++]=e;
                 }
@@ -340,7 +337,7 @@ bool orders_tick(Orders *o,uint64_t dt,CombatVisible visible,void *context){
     if(status!=ecs::ECS_END)return false;
     // ECS structural task removal only after the queue query is complete.
     for(uint32_t i=0;i<transfers;++i){
-        const auto e=o->group[i];auto *q=queue(o,e);const auto *a=get<Actor>(o,e,o->world->actor);
+        const auto e=o->group[i];auto *q=queue(o,e);const auto *a=get<Owner>(o,e,o->world->owner);
         if(!a||!q||!invalidate_owner(o,e,*q,a->owner))return false;
     }
     sort(o->ready,count);

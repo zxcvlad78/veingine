@@ -98,7 +98,7 @@ static bool system(ecs::EcsWorld *w, const schedule::SystemFrame &f, void *opaqu
     while ((st = ecs::ecs_query_next(&q, &b)) == ecs::ECS_OK) {
         size_t as{}, bs{};
         Range range{ecs::ecs_batch_column(&b, work.ids[work.movement ? 0 : 1], &as),
-                    ecs::ecs_batch_column(&b, work.ids[work.movement ? 1 : 0], &bs), work.iterations,
+                    ecs::ecs_batch_column_const(&b, work.ids[work.movement ? 1 : 0], &bs), work.iterations,
                     work.movement};
         if (!range.a || !range.b || as != (work.movement ? sizeof(Vec2) : sizeof(Cooldown)) ||
             bs != (work.movement ? sizeof(Vec2) : sizeof(Health)))

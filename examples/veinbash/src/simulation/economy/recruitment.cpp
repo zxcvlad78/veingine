@@ -22,11 +22,12 @@ template <typename T> const T *get(const Recruitment *r,ecs::EcsEntity e,ecs::Ec
 RecruitmentTask *task(const Recruitment *r,ecs::EcsEntity e){
     return static_cast<RecruitmentTask *>(ecs::ecs_get(r->world->ecs,e,r->task));
 }
-const Building *owned(const Recruitment *r,ecs::EcsEntity owner,ecs::EcsEntity e){
-    const auto *b=get<Building>(r,e,r->world->building);
+const BuildingView *owned(const Recruitment *r,ecs::EcsEntity owner,ecs::EcsEntity e,BuildingView *out){
+    const auto *b=world_building_view(*r->world,e,out);
     return b&&world_health(*r->world,e)>0&&(b->owner == owner)&&get<Player>(r,owner,r->world->player)&&
            b->definition<r->defs->building_count?b:nullptr;
 }
+bool owned(const Recruitment *r,ecs::EcsEntity owner,ecs::EcsEntity e){BuildingView b{};return owned(r,owner,e,&b)!=nullptr;}
 bool materials(const Recruitment *r,ecs::EcsEntity e,const EconomyRecruitment &def){
     if(!def.input_count||!def.inputs)return false;
     for(uint32_t i=0;i<def.input_count;++i){
@@ -74,7 +75,7 @@ bool complete(Recruitment *r,ecs::EcsEntity building){
     const auto *old=task(r,building);
     if(!old||old->phase!=RECRUITMENT_TRAINING||old->recruitment>=r->defs->recruitment_count)return false;
     auto t=*old;const auto &def=r->defs->recruitments[t.recruitment];
-    const auto *b=owned(r,t.owner,building);
+    BuildingView b_data{};const auto *b=owned(r,t.owner,building,&b_data);
     if(!b||!b->finished||b->definition!=def.building){wait(t,RECRUITMENT_OWNER);}
     else if(!materials(r,building,def)){wait(t,RECRUITMENT_INSUFFICIENT);}
     else {
@@ -124,7 +125,7 @@ Recruitment *recruitment_create(World *w,Actors *actors,Logistics *log,const Eco
 void recruitment_destroy(Recruitment *r){if(r){free(r->ready);free(r);}}
 RecruitmentStatus recruitment_start(Recruitment *r,ecs::EcsEntity owner,ecs::EcsEntity building,uint32_t index){
     if(!r||!logistics_bootstrap_finished(r->logistics)||index>=r->defs->recruitment_count)return RECRUITMENT_INVALID;
-    const auto *b=owned(r,owner,building);
+    BuildingView b_data{};const auto *b=owned(r,owner,building,&b_data);
     if(!b)return RECRUITMENT_OWNER;
     if(!b->finished)return RECRUITMENT_BLOCKED;
     const auto &def=r->defs->recruitments[index];
@@ -167,7 +168,7 @@ bool recruitment_tick(Recruitment *r,uint64_t dt){
         for(uint32_t i=0;i<rows.count;++i){
             auto &t=tasks[i];const auto e=rows.entities[i];
             if(t.phase!=RECRUITMENT_TRAINING)continue;
-            const auto *b=owned(r,t.owner,e);
+            BuildingView b_data{};const auto *b=owned(r,t.owner,e,&b_data);
             if(t.recruitment>=r->defs->recruitment_count||!b||!b->finished||
                r->defs->recruitments[t.recruitment].building!=b->definition){wait(t,RECRUITMENT_OWNER);continue;}
             const auto &def=r->defs->recruitments[t.recruitment];

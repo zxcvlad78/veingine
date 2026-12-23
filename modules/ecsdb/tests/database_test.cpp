@@ -35,6 +35,20 @@ constexpr s::Schema motion_b{"motion","Motion",fields_b,&defaults_b,{sizeof(Moti
 constexpr s::Schema tag{"swimmer","Swimmer",nullptr,nullptr,{0,1,e::ECS_ARCHETYPE},0,false};
 constexpr s::Schema marker{"marker","Marker",nullptr,nullptr,{0,1,e::ECS_ARCHETYPE},0,false};
 static double now_ms(){timespec t{};clock_gettime(CLOCK_MONOTONIC,&t);return double(t.tv_sec)*1e3+double(t.tv_nsec)*1e-6;}
+static bool positive_speed(const void *p){return static_cast<const MotionA *>(p)->speed>0;}
+static void dependency_validation(){
+    auto *w=e::ecs_create({8,8,8});e::EcsComponent motion{},swimmer{};
+    auto strict=motion_a;strict.validate=positive_speed;
+    check(w&&e::ecs_register(w,strict.storage,&motion)==e::ECS_OK&&e::ecs_register(w,tag.storage,&swimmer)==e::ECS_OK&&
+          e::ecs_require(w,swimmer,motion,nullptr)==e::ECS_OK,"invalid external require fixture");
+    const d::Binding bindings[]{{&strict,motion},{&tag,swimmer}};
+    auto *db=d::database_create(w,bindings,2,4096);auto *draft=d::draft_create(db);e::EcsEntity output{};
+    check(db&&draft&&d::draft_add(draft,"swimmer")&&d::draft_spawn(draft,&output)==e::ECS_INVALID&&e::ecs_stats(w).entities==0,"implicit invalid zero default rejected before entity publication");
+    d::draft_reset(draft);
+    check(d::draft_spawn_many_with(draft,{&motion,1},1,&output)==e::ECS_INVALID&&e::ecs_stats(w).entities==0,"extra native IDs cannot bypass reflected schema validation");
+    check(d::draft_add(draft,"swimmer")&&d::draft_add(draft,"motion")&&d::draft_spawn(draft,&output)==e::ECS_OK,"explicit valid root overrides bad implicit default");
+    d::draft_destroy(draft);d::database_destroy(db);e::ecs_destroy(w);
+}
 static void register_bundle(){
     auto *w=e::ecs_create({8,8,8});check(w,"registration world");
     const char *need_motion[]{"motion"};const char *need_swimmer[]{"swimmer"};
@@ -70,6 +84,7 @@ static void bulk_bench(){
 int main(int argc,char **argv){
     if(argc==2&&!strcmp(argv[1],"--bench")){bulk_bench();return 0;}
     register_bundle();
+    dependency_validation();
     auto *a=e::ecs_create({20,20,20}),*b=e::ecs_create({20,20,20});
     e::EcsComponent ma{},mb{},ta{},tb{},dummy{},dependency{},native_only{};
     check(a&&b&&e::ecs_register(a,motion_a.storage,&ma)==e::ECS_OK&&e::ecs_register(a,tag.storage,&ta)==e::ECS_OK&&
@@ -86,6 +101,13 @@ int main(int argc,char **argv){
     check(luaL_dostring(l,"return {motion={speed=2.25,serial='18446744073709551615',label='wolf'},swimmer={}}") == 0&&d::draft_read_lua(x,l,-1),"data-driven arbitrary component composition from Lua");
     e::EcsEntity first{};check(d::draft_value(x,"motion")&&d::draft_value(x,"swimmer")&&d::draft_spawn(x,&first)==e::ECS_OK&&e::ecs_has(a,first,ta)&&e::ecs_has(a,first,dependency),"actual ECS spawn incl requirement");
     const auto *v=static_cast<const MotionA *>(e::ecs_get_const(a,first,ma));check(v&&v->speed==2.25f&&v->active&&v->serial==UINT64_MAX&&!strcmp(v->label,"wolf"),"defaults and explicit fields");
+    const s::Schema *unbound_schemas[]{&motion_a,&marker,&tag};
+    auto *catalog=d::database_catalog(unbound_schemas,3,4096);auto *authored=d::draft_create(catalog);
+    uint8_t authored_wire[128]{};size_t authored_bytes{};
+    check(catalog&&authored&&d::database_signature(catalog)==d::database_signature(da)&&!veingine::schema::registry_world(catalog)&&
+          d::draft_read_lua(authored,l,-1)&&d::draft_encode(authored,authored_wire,sizeof(authored_wire),&authored_bytes)&&authored_bytes>16,"unbound catalog Lua and portable encode without ECS world");
+    e::EcsEntity cannot_spawn{};check(d::draft_spawn(authored,&cannot_spawn)==e::ECS_INVALID&&d::draft_decode(y,authored_wire,authored_bytes),"bound draft decodes authored composition; unbound cannot spawn");
+    d::draft_destroy(authored);d::database_destroy(catalog);
     uint8_t bytes[128]{};size_t written{};check(d::entity_encode(da,first,bytes,sizeof(bytes),&written)&&written>16,"schema wire");
     check(d::draft_decode(y,bytes,written),"cross layout decode");e::EcsEntity second{};check(d::draft_spawn(y,&second)==e::ECS_OK&&e::ecs_has(b,second,tb)&&e::ecs_has(b,second,dummy),"restore actual membership");
     const auto *q=static_cast<const MotionB *>(e::ecs_get_const(b,second,mb));check(q&&q->serial==UINT64_MAX&&q->active&&q->speed==2.25f&&!strcmp(q->label,"wolf"),"one schema works across different layouts");

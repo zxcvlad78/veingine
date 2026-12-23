@@ -25,12 +25,13 @@ bool attach_lod(Client &c,ecs::EcsEntity e,assets::AssetHandle mesh){
     return ecs::ecs_add(c.world.ecs,e,c.lod_id,&lod)==ecs::ECS_OK;
 }
 bool attach(Client &c, ecs::EcsEntity entity, assets::AssetHandle mesh, assets::AssetHandle material, uint32_t faction) {
+    const scene::Visibility shown{true};
+    if(!mesh.generation)return !material.generation&&ecs::ecs_add(c.world.ecs,entity,c.world.scene.visibility,&shown)==ecs::ECS_OK;
     r3::MeshRenderer draw{};
     draw.mesh = mesh;
     draw.material = material;
     if (faction < c.config->player_count)
         memcpy(draw.team_color, c.config->players[faction].tint, 3 * sizeof(float));
-    const scene::Visibility shown{true};
     return ecs::ecs_add(c.world.ecs, entity, c.render_ids.mesh, &draw) == ecs::ECS_OK &&
         ecs::ecs_add(c.world.ecs,entity,c.world.scene.visibility,&shown)==ecs::ECS_OK&&attach_lod(c,entity,mesh);
 }
@@ -101,7 +102,7 @@ bool place(Client &c, unsigned side, float x, float z) {
         }
         return false;
     }
-    const auto *b = static_cast<const Building *>(ecs::ecs_get_const(c.world.ecs, entity, c.world.building));
+    BuildingView b_data{};const auto *b=world_building_view(c.world,entity,&b_data);
     if (!b || b->definition >= c.assets.building_count ||
         logistics_register_building(c.logistics,entity)!=INVENTORY_OK ||
         !attach(c, entity, c.assets.buildings[b->definition], c.assets.building_materials[b->definition], side)) {
@@ -197,7 +198,7 @@ bool create_world(Client &c) {
                            c.config->order_queue_capacity,size_t(c.config->order_queue_budget_mib)*1024*1024,c.economy.blocked_retry_ns);
     if(!c.orders)return false;
     for(uint32_t i=0;i<c.economy.building_count;++i)
-        if(c.economy.buildings[i].construction_ns&&!c.assets.site_meshes[i].generation)return false;
+        if(c.economy.buildings[i].construction_ns&&c.assets.buildings[i].generation&&!c.assets.site_meshes[i].generation)return false;
     for(uint32_t i=0;i<c.economy.deposit_count;++i)
         if(!attach(c,logistics_deposit_entity(c.logistics,i),c.assets.deposit_meshes[i],c.assets.deposit_materials[i],UINT32_MAX))return false;
     status(c, "Place configured nonlocal headquarters");
@@ -302,7 +303,7 @@ bool refresh_recruits(Client &c){
     if(live==c.rendered_actors)return true;
     if(live<c.rendered_actors||live>c.config->actor_limit)return false;
     ecs::EcsQuery query{};ecs::EcsBatch batch{};
-    if(ecs::ecs_query_begin(c.world.ecs,{&c.world.actor,1},{&c.render_ids.mesh,1},&query)!=ecs::ECS_OK)return false;
+    if(ecs::ecs_query_begin(c.world.ecs,{&c.world.motion,1},{&c.world.scene.visibility,1},&query)!=ecs::ECS_OK)return false;
     uint32_t count=0;ecs::EcsStatus result{};
     while((result=ecs::ecs_query_next(&query,&batch))==ecs::ECS_OK){
         if(batch.count>c.config->actor_limit-count)return false;
@@ -311,7 +312,7 @@ bool refresh_recruits(Client &c){
     if(result!=ecs::ECS_END||count!=live-c.rendered_actors)return false;
     // No ECS structural mutation while a query/batch is borrowed.
     for(uint32_t i=0;i<count;++i){
-        const auto e=c.new_actors[i];const auto *a=actor(c,e);
+        const auto e=c.new_actors[i];ActorView a_data{};const auto *a=actor(c,e,&a_data);
         if(!a||a->definition>=c.assets.actor_count||a->owner.index>=c.world.max_entities)return false;
         const uint32_t encoded=c.owner_index[a->owner.index];
         if(!encoded||encoded>c.config->player_count||(a->owner != c.players[encoded-1].entity))return false;
@@ -336,12 +337,17 @@ bool place_site(Client &c,uint32_t definition,float x,float z){
 }
 bool refresh_sites(Client &c){
     for(uint32_t i=0;i<c.pending_count;){
-        const auto e=c.pending_sites[i];const auto *b=owned_building(c,e);
+        const auto e=c.pending_sites[i];BuildingView b_data{};const auto *b=owned_building(c,e,&b_data);
         if(!b)return false;
         if(!b->finished){++i;continue;}
         auto *draw=static_cast<r3::MeshRenderer *>(ecs::ecs_get(c.world.ecs,e,c.render_ids.mesh));
-        if(!draw)return false;
-        draw->mesh=c.assets.buildings[b->definition];draw->material=c.assets.building_materials[b->definition];
+        const auto mesh=c.assets.buildings[b->definition],material=c.assets.building_materials[b->definition];
+        if(mesh.generation){if(!draw)return false;draw->mesh=mesh;draw->material=material;}
+        else if(draw){
+            // A nonvisual final prefab need not keep its temporary scaffold.
+            if(ecs::ecs_has(c.world.ecs,e,c.lod_id)&&ecs::ecs_remove(c.world.ecs,e,c.lod_id)!=ecs::ECS_OK)return false;
+            if(ecs::ecs_remove(c.world.ecs,e,c.render_ids.mesh)!=ecs::ECS_OK)return false;
+        }
         c.pending_sites[i]=c.pending_sites[--c.pending_count];
         status(c,"Construction completed. Select the facility and start a recipe.");
     }

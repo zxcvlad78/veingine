@@ -244,7 +244,7 @@ bool actor_visual_register(World &w,ActorVisualComponents *out,ecs::EcsComponent
 }
 bool actor_visual_attach(World &w,const renderer3d::RenderComponents &ids,const ActorVisualComponents &visual,
                          const ClientAssets &assets,InventoryLedger *stock,ecs::EcsEntity actor){
-    const auto *a=get<Actor>(w,actor,w.actor);
+    ActorView a_data{};const auto *a=world_actor_view(w,actor,&a_data);
     if(!a||a->definition>=assets.actor_count)return false;
     const auto &skin=assets.skins[a->definition];
     if(!skin.rig.generation)return true; // valid authored rigid actor
@@ -275,7 +275,7 @@ bool actor_visual_attach(World &w,const renderer3d::RenderComponents &ids,const 
 bool actor_visual_equipment_matches(World &w,const r3::RenderComponents &ids,const ActorVisualComponents &visual,
                                     const ClientAssets &assets,InventoryLedger *stock,ecs::EcsEntity e,bool *visible) {
     if(!visible||!stock)return false;
-    const auto *a=get<Actor>(w,e,w.actor);const auto *state=get<VisualMotion>(w,e,visual.state);
+    ActorView a_data{};const auto *a=world_actor_view(w,e,&a_data);const auto *state=get<VisualMotion>(w,e,visual.state);
     const auto *pose=get<r3::SkinRenderer>(w,e,ids.skin);
     if(!a||!state||!pose||a->definition>=assets.actor_count)return false;
     const auto &skin=assets.skins[a->definition];
@@ -285,7 +285,7 @@ bool actor_visual_equipment_matches(World &w,const r3::RenderComponents &ids,con
 bool actor_visual_cargo_matches(World &w,const r3::RenderComponents &ids,const ActorVisualComponents &visual,
                                 const ClientAssets &assets,InventoryLedger *stock,ecs::EcsEntity e,bool *visible,uint32_t *resource){
     if(!visible||!resource||!stock)return false;
-    const auto *a=get<Actor>(w,e,w.actor);const auto *state=get<VisualMotion>(w,e,visual.state);
+    ActorView a_data{};const auto *a=world_actor_view(w,e,&a_data);const auto *state=get<VisualMotion>(w,e,visual.state);
     const auto *pose=get<r3::SkinRenderer>(w,e,ids.skin);
     if(!a||!state||!pose||a->definition>=assets.actor_count)return false;
     const auto &skin=assets.skins[a->definition];
@@ -305,7 +305,7 @@ bool actor_visual_update(World &w,const renderer3d::RenderComponents &ids,const 
             if(state)state->work_site=sites[i];
         }
     }
-    const ecs::EcsComponent types[]{w.actor,w.scene.local,visual.animation,visual.state,ids.skin};
+    const ecs::EcsComponent types[]{w.prefab,w.scene.local,visual.animation,visual.state,ids.skin};
     // ECS query IDs must be sorted; keep column lookup order separate.
     ecs::EcsComponent required[5]{};
     for(unsigned i=0;i<5;++i){
@@ -318,17 +318,17 @@ bool actor_visual_update(World &w,const renderer3d::RenderComponents &ids,const 
     ecs::EcsStatus status{};
     while((status=ecs::ecs_query_next(&query,&batch))==ecs::ECS_OK){
         size_t strides[5]{};
-        auto *actors=static_cast<const Actor *>(ecs::ecs_batch_column(&batch,types[0],&strides[0]));
+        auto *actors=static_cast<const PrefabRef *>(ecs::ecs_batch_column(&batch,types[0],&strides[0]));
         auto *transforms=static_cast<scene::Transform *>(ecs::ecs_batch_column(&batch,types[1],&strides[1]));
         auto *players=static_cast<animation::AnimationPlayer *>(ecs::ecs_batch_column(&batch,types[2],&strides[2]));
         auto *motion=static_cast<VisualMotion *>(ecs::ecs_batch_column(&batch,types[3],&strides[3]));
         auto *poses=static_cast<r3::SkinRenderer *>(ecs::ecs_batch_column(&batch,types[4],&strides[4]));
-        if(!actors||!transforms||!players||!motion||!poses||strides[0]!=sizeof(Actor)||
+        if(!actors||!transforms||!players||!motion||!poses||strides[0]!=sizeof(PrefabRef)||
            strides[1]!=sizeof(scene::Transform)||strides[2]!=sizeof(animation::AnimationPlayer)||
-           strides[3]!=sizeof(VisualMotion)||strides[4]!=sizeof(r3::SkinRenderer)){fprintf(stderr,"Visual columns invalid %zu/%zu/%zu/%zu/%zu, expected %zu/%zu/%zu/%zu/%zu\n",strides[0],strides[1],strides[2],strides[3],strides[4],sizeof(Actor),sizeof(scene::Transform),sizeof(animation::AnimationPlayer),sizeof(VisualMotion),sizeof(r3::SkinRenderer));return false;}
+           strides[3]!=sizeof(VisualMotion)||strides[4]!=sizeof(r3::SkinRenderer)){fprintf(stderr,"Visual columns invalid %zu/%zu/%zu/%zu/%zu, expected %zu/%zu/%zu/%zu/%zu\n",strides[0],strides[1],strides[2],strides[3],strides[4],sizeof(PrefabRef),sizeof(scene::Transform),sizeof(animation::AnimationPlayer),sizeof(VisualMotion),sizeof(r3::SkinRenderer));return false;}
         for(uint32_t i=0;i<batch.count;++i){
-            if(actors[i].definition>=assets.actor_count)return false;
-            const auto &skin=assets.skins[actors[i].definition];auto &m=motion[i];auto &t=transforms[i];auto &p=players[i];
+            uint32_t definition{};if(!actors[i].definition||!content_find_actor(*w.content,actors[i].definition->id,&definition)||definition>=assets.actor_count)return false;
+            const auto &skin=assets.skins[definition];auto &m=motion[i];auto &t=transforms[i];auto &p=players[i];
             const float dx=t.translation.x-m.x,dz=t.translation.z-m.z;
             m.x=t.translation.x;m.z=t.translation.z;
             const double distance=hypot(double(dx),double(dz));const bool moved=distance>0;
@@ -392,7 +392,7 @@ bool actor_visual_update(World &w,const renderer3d::RenderComponents &ids,const 
             }
             const uint32_t clip=moved?skin.move_clip:action;
             if(p.clip!=clip){p.clip=clip;p.time=0;m.fade_from=m.previous_frame;m.fade_elapsed=0;m.blending=skin.transition_seconds>0;}
-            const float scale=actors[i].body_scale;
+            const float scale=t.scale.x;
             if(!isfinite(scale)||scale<=0)return false;
             p.rate=moved?float(distance/(dt*skin.move_speed*scale)):1;
             const bool sync_attack=attacking&&!moved;

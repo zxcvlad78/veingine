@@ -1,19 +1,21 @@
 #pragma once
-#include "veingine/schema/schema.hpp"
+#include "veingine/schema/registry.hpp"
 #include "veingine/ecs/entity.hpp"
 
 namespace veingine::ecsdb {
 // Single reflection declaration is borrowed for database lifetime. Binding
 // is to an existing native or data-defined ECS component, never duplicate storage.
 using Binding = schema::ComponentBinding;
-struct Database;
+using Database = schema::Registry;
 struct Draft;
 Database *database_create(ecs::EcsWorld *, const Binding *, uint32_t count, size_t max_scratch_bytes);
 // Atomic registration for a new schema bundle with stable named requirements.
 // Defaults are taken from the required schema itself (never a second table).
 // Schemas are borrowed immutable; dependency names need only survive the call.
-struct ComponentSpec {const schema::Schema *schema;const char *const *required;uint32_t required_count;};
+using ComponentSpec = schema::ComponentSpec;
 Database *database_register(ecs::EcsWorld *,const ComponentSpec *,uint32_t count,size_t max_scratch_bytes);
+// Read-only authored catalog need not create an empty temporary ECS world.
+Database *database_catalog(const schema::Schema *const *,uint32_t,size_t max_scratch_bytes);
 void database_destroy(Database *);
 uint32_t database_count(const Database *);
 const Binding *database_binding(const Database *, uint32_t index); // sorted by stable schema key
@@ -39,6 +41,7 @@ const void *draft_value(const Draft *,const char *component);
 // This is an authored entity composition; identity/permissions for remotely
 // applied deltas are the responsibility of the networking system.
 bool entity_encode(const Database *, ecs::EcsEntity, void *wire, size_t capacity, size_t *written);
+bool draft_encode(const Draft *,void *wire,size_t capacity,size_t *written);
 bool draft_decode(Draft *, const void *wire, size_t size);
 ecs::EcsStatus draft_spawn(Draft *, ecs::EcsEntity *out);
 // Owner-thread bulk instantiation of one composition. All or none; output

@@ -2,21 +2,36 @@
 #include "veingine/level/document.hpp"
 #include "theme.hpp"
 #include "veingine/graphics/types.hpp"
+#include "veingine/renderer3d/components.hpp"
 #include <stdint.h>
 
 namespace veingine::editor {
 struct Viewport;
+// One zero-initialized companion per document, kept for the whole document
+// lifetime (including viewport recreation). Never copy while bound. The
+// companion and document must outlive the viewport attachment. A load
+// replaces the world token and the next bind acquires fresh runtime IDs.
+struct ViewportRuntime {
+    uint64_t world_generation{};
+    renderer3d::RenderComponents ids{};
+    Viewport *attached{};
+    bool registered{};
+};
 struct ViewportStats {
     uint32_t meshes, loading, failed, markers;
 };
 // GL owner thread. Asset root is borrowed only during creation; the AssetServer
 // captures it. The editor loads Veingine native mesh assets relative to that root.
 Viewport *viewport_create(const char *asset_root, uint32_t max_objects, graphics::RenderError *);
-void viewport_destroy(Viewport *);
+// False means detach was rejected; the caller retains ownership and can retry.
+bool viewport_destroy(Viewport *);
 // Required before first draw; changes palette only, GPU upload occurs on draw.
 bool viewport_set_theme(Viewport *, const ThemePalette &);
-// Rebind after load/undo/redo replaces the ECS world. No authored objects are made.
-bool viewport_bind(Viewport *, veingine::level::Document *, graphics::RenderError *);
+// Explicitly bind a live document companion; at most one viewport may own
+// its runtime components (asset handles are specific to its AssetServer).
+// Unbind/destroy before destroying the Document; ECS must be unlocked.
+bool viewport_bind(Viewport *, veingine::level::Document *, ViewportRuntime *, graphics::RenderError *);
+bool viewport_unbind(Viewport *);
 bool viewport_draw(Viewport *, veingine::level::Document *, int width, int height, veingine::level::ObjectId selected, graphics::RenderError *);
 // Borrowed OpenGL RGBA texture. Retain neither across resize nor destroy.
 // OpenGL texture V is flipped compared to the editor's top-left UI coordinates.

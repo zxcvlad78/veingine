@@ -315,6 +315,7 @@ void publish(AssetServer *s, uint32_t index) {
         slot.state = ASSET_READY;
         ++meta.revision;
         ++s->publications;
+        if (s->ready_revision) ++s->ready_revision;
     } else {
         if (value && detail::arena_owns(&resident, value))
             destroy_value(s, id, value);
@@ -390,6 +391,7 @@ AssetServer *asset_server_create(const AssetConfig &cfg) {
     if (!s)
         return nullptr;
     s->config = cfg;
+    s->ready_revision = 1;
     s->config.root = nullptr;
     s->owner = allocate_owner();
     s->owner_thread = pthread_self();
@@ -501,6 +503,7 @@ AssetStatus asset_release(AssetServer *s, AssetHandle h) {
         return ASSET_STALE;
     auto &slot = s->slots[h.slot];
     if (!--slot.references) {
+        if (slot.state == ASSET_READY && s->ready_revision) ++s->ready_revision;
         // Every last release invalidates the lease immediately, including
         // while a worker still owns the slot's pending load.
         ++slot.generation;
@@ -550,6 +553,7 @@ AssetStatus asset_info(const AssetServer *s, AssetHandle h, AssetInfo *out) {
         slot->error};
     return ASSET_OK;
 }
+uint64_t asset_ready_revision(const AssetServer *s) { return s ? s->ready_revision : 0; }
 AssetStats asset_stats(const AssetServer *s) {
     if (!s)
         return {};

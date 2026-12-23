@@ -103,7 +103,7 @@ void world_overlay(Client &c){
             }
         }
         double enemy_depth=INFINITY,building_depth=INFINITY,source_depth=INFINITY;
-        const auto target=pick_building(c,c.mx,c.my,&building_depth);const auto *b=owned_building(c,target);
+        const auto target=pick_building(c,c.mx,c.my,&building_depth);BuildingView b_data{};const auto *b=owned_building(c,target,&b_data);
         const auto hostile=pick(c,c.mx,c.my,&enemy_depth,true);
         if(hovered_deposit!=UINT32_MAX)pick_deposit(c,c.mx,c.my,&source_depth);
         if(b&&c.selection.count&&c.command_mode==HUD_ACTION_COUNT)c.cursor_role=b->finished?CURSOR_MOVE:CURSOR_CONSTRUCT;
@@ -128,7 +128,7 @@ void world_overlay(Client &c){
     uint32_t rings=0;
     for (uint32_t i = 0; i < c.selection.count&&rings<ring_budget; ++i) {
         auto e = c.selection.entries[i];
-        const auto *a = actor(c, e);
+        ActorView a_data{};const auto *a=actor(c,e,&a_data);
         const auto *t = local(c, e);
         if (!a || !t)continue;
         r3::ScreenPoint3D center{};
@@ -139,11 +139,12 @@ void world_overlay(Client &c){
         auto v = t->translation;
         const auto *bounds=actor_bounds(c,*a);
         v.y += bounds?bounds->max[1]+.12f:1;
-        if (project(c, v, &pt) && pt.y > c.config->header_height && pt.y < c.h - c.config->hud_height) {
+        const float max_hp=prefab_hp(*c.content->actors[a->definition]);
+        if (max_hp>0&&project(c,v,&pt)&&pt.y>c.config->header_height&&pt.y<c.h-c.config->hud_height) {
             tile(c, {pt.x - 20, pt.y, 40, 5}, panel, accent);
             ui::ui_fill(
                 c.hud,
-                {pt.x - 19, pt.y + 1, 38 * clamp(world_health(c.world,c.selection.entries[i]) / prefab_hp(*c.content->actors[a->definition]), 0, 1), 3},
+                {pt.x - 19, pt.y + 1, 38 * clamp(world_health(c.world,e)/max_hp,0,1), 3},
                 friendly);
         }
         // Warcraft-style continuous green ring at foot level.

@@ -23,9 +23,9 @@ namespace {
 template<typename T> const T *get(const Combat *c,ecs::EcsEntity e,ecs::EcsComponent id){
     return static_cast<const T *>(ecs::ecs_get_const(c->world->ecs,e,id));
 }
-const Actor *actor(const Combat *c,ecs::EcsEntity e){
-    const auto *a=get<Actor>(c,e,c->world->actor);
-    return a&&a->definition<c->world->content->actor_count&&ecs::ecs_has(c->world->ecs,a->owner,c->world->player)?a:nullptr;
+const Owner *actor(const Combat *c,ecs::EcsEntity e){
+    const auto *a=get<Owner>(c,e,c->world->owner);
+    return a&&world_motion(*c->world,e)&&ecs::ecs_has(c->world->ecs,a->owner,c->world->player)?a:nullptr;
 }
 const scene::Transform *position(const Combat *c,ecs::EcsEntity e){
     const auto *t=get<scene::Transform>(c,e,c->world->scene.local);
@@ -176,6 +176,7 @@ bool advance(Combat *c,ecs::EcsEntity e,CombatTask &t,uint64_t dt,CombatVisible 
             return true;
         }
         const uint64_t period=definition->period_ns,impact=definition->impact_ns;
+        if(t.elapsed_ns>=period)t.elapsed_ns=0; // a changed live attack starts a new windup
         uint64_t hits=dt/period;
         const uint64_t remainder=dt%period,needed=period-t.elapsed_ns;
         // A complete cycle always contains one impact. For a partial cycle,

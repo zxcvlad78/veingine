@@ -7,9 +7,9 @@ namespace veingine::examples::veinbash {
 struct ActorRow {
     ecs::EcsEntity entity;
     scene::Transform *transform;
-    const Actor *actor;
     MoveOrder *order;
-    float radius,speed,hp;
+    ecs::EcsEntity owner;
+    float radius,speed;bool alive;
 };
 struct RouteSlot {
     FlowField *field;

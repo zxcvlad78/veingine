@@ -13,7 +13,8 @@ enum ScheduleStatus {
     SCHEDULE_UNCOMPILED,
     SCHEDULE_BUSY,
     SCHEDULE_STOP,
-    SCHEDULE_JOB_ERROR
+    SCHEDULE_JOB_ERROR,
+    SCHEDULE_ACCESS_VIOLATION // checked build: rejected undeclared access or barrier violation
 };
 struct ScheduleStats {
     uint32_t systems, batches;

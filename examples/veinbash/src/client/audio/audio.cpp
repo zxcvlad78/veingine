@@ -393,22 +393,21 @@ bool client_audio_attach(ClientAudio *a,World *world,Logistics *log,ecs::EcsEnti
 bool client_audio_tick(ClientAudio *a,uint64_t dt,AudioAudible audible,void *context,bool motion_steps){
     if(!a||!a->world||!a->system||!dt)return false;
     auto *w=a->world;const uint64_t tick=logistics_tick_id(a->logistics);
-    const ecs::EcsComponent types[]{w->scene.local,w->actor,w->health,w->motion};ecs::EcsQuery query{};
-    if(ecs::ecs_query_begin(w->ecs,{types,4},{},&query)!=ecs::ECS_OK)return false;
+    const ecs::EcsComponent types[]{w->scene.local,w->motion};ecs::EcsQuery query{};
+    if(ecs::ecs_query_begin(w->ecs,{types,2},{},&query)!=ecs::ECS_OK)return false;
     ecs::EcsBatch batch{};ecs::EcsStatus status{};
     while((status=ecs::ecs_query_next(&query,&batch))==ecs::ECS_OK){
-        size_t as{},ts{};
-        const auto *units=static_cast<const Actor *>(ecs::ecs_batch_column(&batch,w->actor,&as));
+        size_t ts{};
         const auto *positions=static_cast<const scene::Transform *>(ecs::ecs_batch_column(&batch,w->scene.local,&ts));
         size_t hs{},ms{};const auto *health=static_cast<const Health *>(ecs::ecs_batch_column(&batch,w->health,&hs));
         const auto *motion=static_cast<const Motion *>(ecs::ecs_batch_column(&batch,w->motion,&ms));
-        if(!units||!positions||!health||!motion||hs!=sizeof(Health)||ms!=sizeof(Motion)||as!=sizeof(Actor)||ts!=sizeof(scene::Transform))return false;
+        if(!positions||!motion||(health&&hs!=sizeof(Health))||ms!=sizeof(Motion)||ts!=sizeof(scene::Transform))return false;
         for(uint32_t i=0;i<batch.count;++i){
-            const auto entity=batch.entities[i];if(entity.index>=w->max_entities||units[i].definition>=w->content->actor_count)return false;
+            const auto entity=batch.entities[i];if(entity.index>=w->max_entities)return false;
             auto &state=a->actors[entity.index];const auto pos=positions[i].translation;
             const bool fresh=state.generation!=entity.generation;
             if(fresh){state={};state.generation=entity.generation;state.position=pos;}
-            const bool heard=health[i].hp>0&&(!audible||audible(context,pos.x,pos.z));
+            const bool heard=(!health||health[i].hp>0)&&(!audible||audible(context,pos.x,pos.z));
             if(state.motion_tick!=tick){
                 const double moved=hypot(double(pos.x)-state.position.x,double(pos.z)-state.position.z);
                 const double max_step=double(motion[i].speed)*double(dt)*1e-9;
@@ -458,21 +457,20 @@ bool client_audio_footfalls(ClientAudio *a,AudioFootfallProbe probe,void *probe_
     if(!a||!a->world||!probe)return false;
     auto *w=a->world;const uint64_t tick=logistics_tick_id(a->logistics);
     if(!tick)return true;
-    const ecs::EcsComponent types[]{w->scene.local,w->actor};ecs::EcsQuery query{};
+    const ecs::EcsComponent types[]{w->scene.local,w->motion};ecs::EcsQuery query{};
     if(ecs::ecs_query_begin(w->ecs,{types,2},{},&query)!=ecs::ECS_OK)return false;
     ecs::EcsBatch batch{};ecs::EcsStatus status{};
     while((status=ecs::ecs_query_next(&query,&batch))==ecs::ECS_OK){
-        size_t as{},ts{};
-        const auto *actors=static_cast<const Actor *>(ecs::ecs_batch_column(&batch,w->actor,&as));
+        size_t ts{};
         const auto *positions=static_cast<const scene::Transform *>(ecs::ecs_batch_column(&batch,w->scene.local,&ts));
-        if(!actors||!positions||as!=sizeof(Actor)||ts!=sizeof(scene::Transform))return false;
+        if(!positions||ts!=sizeof(scene::Transform))return false;
         for(uint32_t i=0;i<batch.count;++i){
             const auto entity=batch.entities[i];if(entity.index>=w->max_entities)return false;
             auto &state=a->actors[entity.index];
             if(state.generation!=entity.generation||state.footfall_tick==tick)continue;
             state.footfall_tick=tick;
             const double moved=state.pending_distance;state.pending_distance=0;
-            if(!(world_health(*w,entity)>0)||!(moved>0))continue;
+            if(!world_alive(*w,entity)||!(moved>0))continue;
             uint32_t steps{};
             if(!probe(probe_context,entity,&steps)){
                 state.stride+=moved;

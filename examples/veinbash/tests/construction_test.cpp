@@ -35,9 +35,8 @@ constexpr v::ContentLimits limits{4096,1<<20,4<<20,1<<16,1000000};
 static uint64_t qty(const v::InventoryLedger *l,e::EcsEntity container,uint32_t resource){
     uint64_t n{};check(v::inventory_quantity(l,container,resource,&n),"inventory quantity");return n;
 }
-static const v::Building *building(const v::World &w,e::EcsEntity entity){
-    const auto *b=static_cast<const v::Building *>(e::ecs_get_const(w.ecs,entity,w.building));
-    check(b,"building ECS state");return b;
+static const v::ConstructionState *building(const v::World &w,e::EcsEntity entity){
+    const auto *b=static_cast<const v::ConstructionState *>(e::ecs_get_const(w.ecs,entity,w.construction_state));check(b,"construction ECS state");return b;
 }
 static v::ConstructionTask job(const v::Construction *c,e::EcsEntity site){
     v::ConstructionTask t{};check(v::construction_task(c,site,&t),"construction task");return t;

@@ -22,7 +22,7 @@ bool smoke_frame(Client &c,const RunOptions &o,uint64_t fixed_ns,uint32_t *frame
         fprintf(stderr, "Veinbash smoke command failed: %s\n", c.status);
         return false;
     }
-    const auto *a=actor(c,c.diagnostics.first_actor);
+    ActorView a_data{};const auto *a=actor(c,c.diagnostics.first_actor,&a_data);
     const auto *ap=static_cast<const veingine::animation::AnimationPlayer *>(veingine::ecs::ecs_get_const(c.world.ecs,c.diagnostics.first_actor,c.actor_visual_ids.animation));
     const auto *pose=static_cast<const r3::SkinRenderer *>(veingine::ecs::ecs_get_const(c.world.ecs,c.diagnostics.first_actor,c.render_ids.skin));
     if(a&&a->definition<c.assets.actor_count&&ap&&pose&&ap->ready&&

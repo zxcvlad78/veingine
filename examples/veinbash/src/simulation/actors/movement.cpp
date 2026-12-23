@@ -19,8 +19,7 @@ constexpr uint8_t proposal_valid = 1, proposal_reached_waypoint = 2;
 // is needed in this hot loop.
 double length(double x, double z) { return sqrt(x * x + z * z); }
 bool owns(const World &w, ecs::EcsEntity owner, ecs::EcsEntity entity, float *radius,bool allow_dead=false) {
-    const auto *actor = static_cast<const Actor *>(ecs::ecs_get_const(w.ecs, entity, w.actor));
-    if (!actor || (!allow_dead&&!(world_health(w,entity)>0)) || (actor->owner != owner) || actor->definition >= w.content->actor_count ||
+    if (!world_motion(w,entity)||(!allow_dead&&!world_alive(w,entity))||world_owner(w,entity)!=owner||
         !ecs::ecs_has(w.ecs, entity, w.movement)) return false;
     if (radius){
         *radius=actor_collision_radius(w,entity);
@@ -386,7 +385,7 @@ void plan_moves(void *opaque, size_t begin, size_t end) {
         if (!row.order->route.generation) continue;
         // An ownership change invalidates the previously authorized route
         // before any motion, even if the command dispatcher has not run yet.
-        if(!(row.hp>0)||(row.actor->owner != row.order->authorized_owner)||
+        if(!row.alive||(row.owner != row.order->authorized_owner)||
            !ecs::ecs_has(a->world->ecs,row.order->authorized_owner,a->world->player)){
             a->states[i]=MOVE_STALE;continue;
         }
@@ -961,8 +960,8 @@ ActorStatus actors_retry_access(Actors *a,ecs::EcsEntity owner,ecs::EcsEntity ac
 }
 bool actors_access_target_available(Actors *a,ecs::EcsEntity actor,float x,float z,float range){
     if(!a||!isfinite(x)||!isfinite(z)||!isfinite(range)||!(range>0))return false;
-    const auto *state=static_cast<const Actor *>(ecs::ecs_get_const(a->world->ecs,actor,a->world->actor));
-    float radius{};if(!state||!owns(*a->world,state->owner,actor,&radius))return false;
+    const auto owner=world_owner(*a->world,actor);
+    float radius{};if(!owner.generation||!owns(*a->world,owner,actor,&radius))return false;
     const bool temporary=!a->access_batch;if(temporary&&!actors_access_begin(a))return false;
     auto done=[&](bool result){if(temporary)actors_access_end(a);return result;};
     const uint32_t cell=actor_reserved_cell(a,actor);float px{},pz{};
@@ -1015,8 +1014,7 @@ bool actors_route_progress(const Actors *a,ecs::EcsEntity actor,RouteProgress *o
 bool actors_route_stalled(const Actors *a,ecs::EcsEntity actor,uint64_t dt,uint64_t retry,RouteProgressTracker *tracker){
     if(!a||!tracker||!dt||!retry)return true;
     const auto *m=static_cast<const MoveOrder *>(ecs::ecs_get_const(a->world->ecs,actor,a->world->movement));
-    const auto *body=static_cast<const Actor *>(ecs::ecs_get_const(a->world->ecs,actor,a->world->actor));
-    if(!m||!body||body->definition>=a->world->content->actor_count)return true;
+    if(!m||!world_motion(*a->world,actor))return true;
     auto &t=*tracker;const auto revision=map_revision(a->world->map);
     if(t.route!=m->route||t.revision!=revision){t={};t.route=m->route;t.revision=revision;}
     RouteProgress p{};

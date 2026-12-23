@@ -61,7 +61,8 @@ enum InventoryStatus {
 // All stock changes use this API. Before removing a container entity, transfer
 // its contents and detach it; direct despawn of nonempty stock violates the
 // contract and is detected by inventory_integrity, never silently reclaimed.
-InventoryLedger *inventory_create(ecs::EcsWorld *, const Content *, InventoryConfig);
+// Reuse the world Owner component; standalone ledgers register the same native payload.
+InventoryLedger *inventory_create(ecs::EcsWorld *,const Content *,InventoryConfig,ecs::EcsComponent owner=UINT32_MAX);
 void inventory_destroy(InventoryLedger *);
 InventoryStatus inventory_attach(InventoryLedger *, ecs::EcsEntity container, ecs::EcsEntity owner,
                                  InventoryCapacity,const InventoryEquipmentSlot *slots=nullptr,uint32_t slot_count=0);

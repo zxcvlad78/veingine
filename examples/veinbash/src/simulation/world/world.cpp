@@ -99,6 +99,22 @@ bool register_prefab_payloads(World &w,uint32_t limit){
     return w.prefab_draft!=nullptr;
 }
 }
+ecs::EcsEntity world_owner(const World &w,ecs::EcsEntity e){const auto *v=static_cast<const Owner *>(ecs::ecs_get_const(w.ecs,e,w.owner));return v?v->owner:ecs::EcsEntity{};}
+const PrefabDefinition *world_prefab(const World &w,ecs::EcsEntity e){const auto *v=static_cast<const PrefabRef *>(ecs::ecs_get_const(w.ecs,e,w.prefab));return v?v->definition:nullptr;}
+bool world_alive(const World &w,ecs::EcsEntity e){const auto *v=static_cast<const Health *>(ecs::ecs_get_const(w.ecs,e,w.health));return ecs::ecs_alive(w.ecs,e)&&(!v||v->hp>0);}
+bool world_finished(const World &w,ecs::EcsEntity e){const auto *v=static_cast<const ConstructionState *>(ecs::ecs_get_const(w.ecs,e,w.construction_state));return !v||v->finished;}
+const ActorView *world_actor_view(const World &w,ecs::EcsEntity e,ActorView *out){
+    const auto *p=world_prefab(w,e);uint32_t index{};
+    if(!out||!p||!world_motion(w,e)||!content_find_actor(*w.content,p->id,&index))return nullptr;
+    const auto *t=static_cast<const scene::Transform *>(ecs::ecs_get_const(w.ecs,e,w.scene.local));
+    const auto *v=static_cast<const IndividualAppearance *>(ecs::ecs_get_const(w.ecs,e,w.appearance));
+    *out={index,world_owner(w,e),t?t->scale.x:1.f,v?v->appearance_seed:0,v?v->appearance_code:UINT64_MAX};return out;
+}
+const BuildingView *world_building_view(const World &w,ecs::EcsEntity e,BuildingView *out){
+    const auto *p=world_prefab(w,e);uint32_t index{};
+    if(!out||!p||!ecs::ecs_has(w.ecs,e,w.footprint)||!content_find_building(*w.content,p->id,&index))return nullptr;
+    *out={index,world_owner(w,e),world_finished(w,e)};return out;
+}
 float world_health(const World &w,ecs::EcsEntity e){const auto *v=static_cast<const Health *>(ecs::ecs_get_const(w.ecs,e,w.health));return v?v->hp:0.f;}
 const Motion *world_motion(const World &w,ecs::EcsEntity e){return static_cast<const Motion *>(ecs::ecs_get_const(w.ecs,e,w.motion));}
 const Attack *world_attack(const World &w,ecs::EcsEntity e){return static_cast<const Attack *>(ecs::ecs_get_const(w.ecs,e,w.attack));}
@@ -112,10 +128,22 @@ ecs::EcsStatus world_spawn_prefab(World &w,const PrefabDefinition &p,ecs::EcsTyp
         const auto *binding=ecsdb::database_binding(w.prefab_database,lo);
         if(!binding||binding->schema!=v.schema||!ecsdb::draft_set_native(w.prefab_draft,lo,v.schema->storage.size?v.value:nullptr))return ecs::ECS_INVALID;
     }
-    return ecsdb::draft_spawn_many_with(w.prefab_draft,extras,count,out);
+    // Every prefab instance has one immutable local origin. Extras are
+    // runtime-only native IDs; union without per-entity allocations.
+    if(extras.count&&!extras.ids)return ecs::ECS_INVALID;
+    if(extras.count>=w.spawn_extra_capacity||!w.spawn_extras)return ecs::ECS_LIMIT;
+    auto *ids=w.spawn_extras;uint32_t n=0;bool inserted=false;
+    for(uint32_t i=0;i<extras.count;++i){const auto id=extras.ids[i];if(id==w.prefab||(i&&extras.ids[i-1]>=id))return ecs::ECS_INVALID;
+        if(!inserted&&w.prefab<id){ids[n++]=w.prefab;inserted=true;}ids[n++]=id;}
+    if(!inserted)ids[n++]=w.prefab;
+    const auto result=ecsdb::draft_spawn_many_with(w.prefab_draft,{ids,n},count,out);
+    if(result!=ecs::ECS_OK)return result;
+    const PrefabRef ref{&p};
+    for(uint32_t i=0;i<count;++i)if(ecs::ecs_set(w.ecs,out[i],w.prefab,&ref)!=ecs::ECS_OK){for(uint32_t j=0;j<count;++j)ecs::ecs_despawn(w.ecs,out[j]);return ecs::ECS_INVALID;}
+    return ecs::ECS_OK;
 }
 bool world_create(World *out, const Content *content, WorldConfig config) {
-    if (!out || out->ecs || !content || !content->buildings || !content->building_count ||
+    if (!out || out->ecs || !content || (content->building_count&&!content->buildings) ||
         !isfinite(content->map_width) || !isfinite(content->map_depth) ||
         content->map_width <= 0 || content->map_depth <= 0)
         return false;
@@ -124,22 +152,24 @@ bool world_create(World *out, const Content *content, WorldConfig config) {
     next.ecs = ecs::ecs_create(config.ecs);
     next.max_entities = config.ecs.max_entities;
     if (!next.ecs) return false;
+    next.spawn_extra_capacity=config.ecs.max_components;
+    next.spawn_extras=static_cast<ecs::EcsComponent *>(calloc(next.spawn_extra_capacity,sizeof(ecs::EcsComponent)));
     next.map = map_create(content->terrain, config.terrain_bytes);
-    if (!next.map || !static_obstacles(next.map, *content) || !static_paths(next.map, *content) ||
+    if (!next.spawn_extras||!next.map || !static_obstacles(next.map, *content) || !static_paths(next.map, *content) ||
         !static_crossings_clear(next.map,content->terrain) || scene::scene_register(next.ecs, &next.scene) != ecs::ECS_OK ||
         ecs::ecs_register(next.ecs, {sizeof(Player), alignof(Player), ecs::ECS_ARCHETYPE},
                           &next.player) != ecs::ECS_OK ||
-        ecs::ecs_register(next.ecs, {sizeof(Building), alignof(Building), ecs::ECS_ARCHETYPE},
-                          &next.building) != ecs::ECS_OK ||
-        ecs::ecs_register(next.ecs, {sizeof(Actor), alignof(Actor), ecs::ECS_ARCHETYPE},
-                          &next.actor) != ecs::ECS_OK ||
-        ecs::ecs_register(next.ecs, {sizeof(MoveOrder), alignof(MoveOrder), ecs::ECS_ARCHETYPE},
-                          &next.movement) != ecs::ECS_OK ||
-        ecs::ecs_require(next.ecs, next.building, next.scene.local) != ecs::ECS_OK ||
-        ecs::ecs_require(next.ecs, next.actor, next.scene.local) != ecs::ECS_OK ||
-        ecs::ecs_require(next.ecs, next.actor, next.movement) != ecs::ECS_OK ||
-        !register_prefab_payloads(next,config.ecs.max_components)) {
-        ecsdb::draft_destroy(next.prefab_draft);ecsdb::database_destroy(next.prefab_database);
+        ecs::ecs_register(next.ecs,{sizeof(Owner),alignof(Owner),ecs::ECS_ARCHETYPE},&next.owner)!=ecs::ECS_OK||
+        ecs::ecs_register(next.ecs,{sizeof(PrefabRef),alignof(PrefabRef),ecs::ECS_ARCHETYPE},&next.prefab)!=ecs::ECS_OK||
+        ecs::ecs_register(next.ecs,{sizeof(IndividualAppearance),alignof(IndividualAppearance),ecs::ECS_ARCHETYPE},&next.appearance)!=ecs::ECS_OK||
+        ecs::ecs_register(next.ecs,{sizeof(ConstructionState),alignof(ConstructionState),ecs::ECS_ARCHETYPE},&next.construction_state)!=ecs::ECS_OK||
+        ecs::ecs_register(next.ecs,{sizeof(MoveOrder),alignof(MoveOrder),ecs::ECS_ARCHETYPE},&next.movement)!=ecs::ECS_OK||
+        !register_prefab_payloads(next,config.ecs.max_components)||
+        ecs::ecs_require(next.ecs,next.motion,next.scene.local)!=ecs::ECS_OK||
+        ecs::ecs_require(next.ecs,next.motion,next.movement)!=ecs::ECS_OK||
+        ecs::ecs_require(next.ecs,next.footprint,next.scene.local)!=ecs::ECS_OK||
+        ecs::ecs_require(next.ecs,next.vision,next.scene.local)!=ecs::ECS_OK) {
+        free(next.spawn_extras);ecsdb::draft_destroy(next.prefab_draft);ecsdb::database_destroy(next.prefab_database);
         map_destroy(next.map);
         ecs::ecs_destroy(next.ecs);
         return false;
@@ -149,7 +179,7 @@ bool world_create(World *out, const Content *content, WorldConfig config) {
 }
 void world_destroy(World *world) {
     if (!world) return;
-    ecsdb::draft_destroy(world->prefab_draft);ecsdb::database_destroy(world->prefab_database);
+    free(world->spawn_extras);ecsdb::draft_destroy(world->prefab_draft);ecsdb::database_destroy(world->prefab_database);
     map_destroy(world->map);
     ecs::ecs_destroy(world->ecs);
     *world = {};
@@ -180,7 +210,7 @@ PlacementStatus check_placement(const World *world,ecs::EcsEntity owner,uint32_t
         if(player->headquarters.generation)return PLACEMENT_ALREADY_PLACED;
         definition=player->starting_building;
     }else{
-        const auto *hq=static_cast<const Building *>(ecs::ecs_get_const(world->ecs,player->headquarters,world->building));
+        BuildingView hq_data{};const auto *hq=world_building_view(*world,player->headquarters,&hq_data);
         if(!hq||(hq->owner != owner)||!hq->finished||world_health(*world,player->headquarters)<=0||definition==player->starting_building||
            definition>=world->content->building_count)return PLACEMENT_INVALID;
     }
@@ -216,15 +246,14 @@ PlacementStatus check_placement(const World *world,ecs::EcsEntity owner,uint32_t
         !map_foundation_clear(world->map,x,z,prefab_width(def),prefab_depth(def),prefab_foundation_max_height_delta(def)) ||
         !map_sample(world->map,x,z,&elevation)) return PLACEMENT_BLOCKED;
     // Initial placement also rejects a footprint containing a live actor.
-    const ecs::EcsComponent actors[] = {world->scene.local, world->actor};
+    const ecs::EcsComponent actors[] = {world->scene.local, world->motion};
     if (ecs::ecs_query_begin(world->ecs, {actors, 2}, {}, &query) != ecs::ECS_OK) return PLACEMENT_INVALID;
     while ((status = ecs::ecs_query_next(&query, &batch)) == ecs::ECS_OK) {
         size_t ps{}, as{};
         const auto *pos = static_cast<const scene::Transform *>(ecs::ecs_batch_column(&batch, actors[0], &ps));
-        const auto *units = static_cast<const Actor *>(ecs::ecs_batch_column(&batch, actors[1], &as));
-        if (!pos || !units || ps != sizeof(scene::Transform) || as != sizeof(Actor)) return PLACEMENT_INVALID;
+        const auto *units = static_cast<const Motion *>(ecs::ecs_batch_column(&batch, actors[1], &as));
+        if (!pos || !units || ps != sizeof(scene::Transform) || as != sizeof(Motion)) return PLACEMENT_INVALID;
         for (uint32_t i = 0; i < batch.count; ++i) {
-            if (units[i].definition >= world->content->actor_count) return PLACEMENT_INVALID;
             const float diameter=actor_collision_radius(*world,batch.entities[i])*2;
             if(!isfinite(diameter))return PLACEMENT_INVALID;
             if (map_footprints_share_cells(world->map, x, z, prefab_width(def), prefab_depth(def),
@@ -246,13 +275,15 @@ PlacementStatus place_building(World *world,ecs::EcsEntity owner,uint32_t defini
     if(checked!=PLACEMENT_OK)return checked;
     const auto &def=*world->content->buildings[definition];
     ecs::EcsEntity entity{};
-    if (world_spawn_prefab(*world,def,{&world->building,1},1,&entity) != ecs::ECS_OK)
+    const ecs::EcsComponent extras[]{world->owner,world->construction_state};
+    if (world_spawn_prefab(*world,def,{extras,2},1,&entity) != ecs::ECS_OK)
         return PLACEMENT_LIMIT;
-    const Building building{definition, owner, headquarters};
+    const Owner ownership{owner};const ConstructionState construction{headquarters};
     scene::Transform transform{};
     transform.translation = {x, elevation, z};
     const Player updated{definition, entity};
-    if (ecs::ecs_set(world->ecs, entity, world->building, &building) != ecs::ECS_OK ||
+    if (ecs::ecs_set(world->ecs,entity,world->owner,&ownership)!=ecs::ECS_OK||
+        ecs::ecs_set(world->ecs,entity,world->construction_state,&construction)!=ecs::ECS_OK||
         ecs::ecs_set(world->ecs, entity, world->scene.local, &transform) != ecs::ECS_OK) {
         ecs::ecs_despawn(world->ecs, entity);
         return PLACEMENT_INVALID;
@@ -284,7 +315,7 @@ PlacementStatus world_place_building(World *world,ecs::EcsEntity owner,uint32_t 
 }
 bool world_remove_building(World *world, ecs::EcsEntity entity) {
     if (!world || !world->ecs) return false;
-    const auto *building = static_cast<const Building *>(ecs::ecs_get_const(world->ecs, entity, world->building));
+    BuildingView data{};const auto *building=world_building_view(*world,entity,&data);
     const auto *pos = static_cast<const scene::Transform *>(ecs::ecs_get_const(world->ecs, entity, world->scene.local));
     if (!building || !pos || building->definition >= world->content->building_count) return false;
     const auto *shape=static_cast<const Footprint *>(ecs::ecs_get_const(world->ecs,entity,world->footprint));

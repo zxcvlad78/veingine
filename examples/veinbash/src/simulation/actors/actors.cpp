@@ -9,20 +9,17 @@
 #include <string.h>
 
 namespace veingine::examples::veinbash {
-float actor_collision_radius(const Content &content,const Actor &actor){
-    if(actor.definition>=content.actor_count||!isfinite(actor.body_scale)||!(actor.body_scale>0))return NAN;
-    const auto &def=*content.actors[actor.definition];
-    if(!prefab_motion(def))return NAN;
-    if(actor.body_scale<prefab_scale_min(def)||actor.body_scale>prefab_scale_max(def))return NAN;
-    const double r=double(prefab_radius(def))*actor.body_scale;
+float actor_collision_radius(const PrefabDefinition &def,float scale){
+    if(!prefab_motion(def)||!isfinite(scale)||scale<prefab_scale_min(def)||scale>prefab_scale_max(def))return NAN;
+    const double r=double(prefab_radius(def))*scale;
     return isfinite(r)&&r>0&&r<FLT_MAX*.5?float(r):NAN;
 }
 float actor_collision_radius(const World &w,ecs::EcsEntity e){
     const auto *motion=world_motion(w,e);
-    const auto *a=static_cast<const Actor *>(ecs::ecs_get_const(w.ecs,e,w.actor));
-    if(!motion||!a)return NAN;
-    const double r=double(motion->radius)*a->body_scale;
-    return isfinite(r)&&r>0&&r<FLT_MAX?float(r):NAN;
+    const auto *t=static_cast<const scene::Transform *>(ecs::ecs_get_const(w.ecs,e,w.scene.local));
+    if(!motion||!t)return NAN;
+    const double r=double(motion->radius)*fmaxf(t->scale.x,t->scale.z);
+    return isfinite(r)&&r>0&&r<FLT_MAX*.5?float(r):NAN;
 }
 float actor_max_collision_radius(const PrefabDefinition &def){
     if(!prefab_motion(def))return NAN;
@@ -58,29 +55,28 @@ bool collect(Actors *a) {
     a->count = 0;
     a->max_radius = 0;
     a->has_route = false;
-    const ecs::EcsComponent ids[]{w.scene.local, w.actor, w.movement,w.health,w.motion};
+    const ecs::EcsComponent ids[]{w.scene.local,w.movement,w.motion};
     ecs::EcsQuery query{};
-    if (ecs::ecs_query_begin(w.ecs, {ids, 5}, {}, &query) != ecs::ECS_OK) return false;
+    if (ecs::ecs_query_begin(w.ecs, {ids, 3}, {}, &query) != ecs::ECS_OK) return false;
     ecs::EcsBatch batch{};
     ecs::EcsStatus status{};
     while ((status = ecs::ecs_query_next(&query, &batch)) == ecs::ECS_OK) {
         if (batch.count > a->config.max_actors - a->count) return false;
-        size_t ps{}, as{}, os{},hs{},ms{};
+        size_t ps{}, os{},hs{},ms{},owners_stride{};
         auto *transforms = static_cast<scene::Transform *>(ecs::ecs_batch_column(&batch, ids[0], &ps));
-        const auto *actors = static_cast<const Actor *>(ecs::ecs_batch_column(&batch, ids[1], &as));
-        auto *orders = static_cast<MoveOrder *>(ecs::ecs_batch_column(&batch, ids[2], &os));
+        const auto *owners=static_cast<const Owner *>(ecs::ecs_batch_column(&batch,w.owner,&owners_stride));
+        auto *orders=static_cast<MoveOrder *>(ecs::ecs_batch_column(&batch,w.movement,&os));
         const auto *health=static_cast<const Health *>(ecs::ecs_batch_column(&batch,w.health,&hs));
         const auto *motion=static_cast<const Motion *>(ecs::ecs_batch_column(&batch,w.motion,&ms));
-        if(!health||!motion||hs!=sizeof(Health)||ms!=sizeof(Motion))return false;
-        if (!transforms || !actors || !orders || ps != sizeof(scene::Transform) || as != sizeof(Actor) ||
+        if(!motion||(health&&hs!=sizeof(Health))||(owners&&owners_stride!=sizeof(Owner))||ms!=sizeof(Motion))return false;
+        if (!transforms || !orders || ps != sizeof(scene::Transform) ||
             os != sizeof(MoveOrder)) return false;
         for (uint32_t i = 0; i < batch.count; ++i) {
-            if (actors[i].definition >= w.content->actor_count) return false;
-            const float radius = float(double(motion[i].radius)*actors[i].body_scale);
+            const float radius=float(double(motion[i].radius)*fmaxf(transforms[i].scale.x,transforms[i].scale.z));
             const auto &p = transforms[i].translation;
             if (!isfinite(p.x) || !isfinite(p.z) || !isfinite(radius) || radius <= 0) return false;
             const uint32_t row = a->count++;
-            a->rows[row] = {batch.entities[i], transforms + i, actors + i, orders + i, radius,motion[i].speed,health[i].hp};
+            a->rows[row] = {batch.entities[i], transforms+i,orders+i,owners?owners[i].owner:ecs::EcsEntity{},radius,motion[i].speed,!health||health[i].hp>0};
             a->old_positions[row] = {row, p.x, p.z};
             a->max_radius = fmaxf(a->max_radius, radius);
             a->has_route |= orders[i].route.generation != 0;
@@ -178,8 +174,7 @@ ActorStatus actors_spawn(Actors *a, const ActorSpawn *spawns, uint32_t count, ec
         const auto &def=*w.content->actors[spawn.definition];
         const auto seed=appearance_seed(spawn,a->appearance_serial+i+1);
         const float scale=spawn_scale(def,spawn,seed);
-        const Actor individual{spawn.definition,spawn.owner,scale,seed,spawn.appearance_code};
-        const auto radius=actor_collision_radius(*w.content,individual);
+        const auto radius=actor_collision_radius(def,scale);
         if(!isfinite(radius))return ACTORS_INVALID;
         if (!map_footprint_clear(w.map, spawn.x, spawn.z, radius * 2, radius * 2)) return ACTORS_OCCUPIED;
         const uint32_t row = live + i;
@@ -195,7 +190,8 @@ ActorStatus actors_spawn(Actors *a, const ActorSpawn *spawns, uint32_t count, ec
     while(spawned<count){
         const auto definition=spawns[spawned].definition;uint32_t end=spawned+1;
         while(end<count&&spawns[end].definition==definition)++end;
-        const auto status=world_spawn_prefab(w,*w.content->actors[definition],{&w.actor,1},end-spawned,a->spawned+spawned);
+        const ecs::EcsComponent extras[]{w.owner,w.appearance};
+        const auto status=world_spawn_prefab(w,*w.content->actors[definition],{extras,2},end-spawned,a->spawned+spawned);
         if(status!=ecs::ECS_OK){for(uint32_t j=0;j<spawned;++j)ecs::ecs_despawn(w.ecs,a->spawned[j]);return status==ecs::ECS_LIMIT||status==ecs::ECS_MEMORY?ACTORS_LIMIT:ACTORS_INVALID;}
         spawned=end;
     }
@@ -212,9 +208,10 @@ ActorStatus actors_spawn(Actors *a, const ActorSpawn *spawns, uint32_t count, ec
         const auto seed=appearance_seed(spawn,a->appearance_serial+i+1);
         const float scale=spawn_scale(def,spawn,seed);
         transform.scale={scale,scale,scale};
-        const Actor actor{spawn.definition,spawn.owner,scale,seed,spawn.appearance_code};
+        const Owner owner{spawn.owner};const IndividualAppearance appearance{seed,spawn.appearance_code};
         const MoveOrder idle{};
-        if (ecs::ecs_set(w.ecs, a->spawned[i], w.actor, &actor) != ecs::ECS_OK ||
+        if (ecs::ecs_set(w.ecs,a->spawned[i],w.owner,&owner)!=ecs::ECS_OK||
+            ecs::ecs_set(w.ecs,a->spawned[i],w.appearance,&appearance)!=ecs::ECS_OK||
             ecs::ecs_set(w.ecs, a->spawned[i], w.scene.local, &transform) != ecs::ECS_OK ||
             ecs::ecs_set(w.ecs,a->spawned[i],w.movement,&idle)!=ecs::ECS_OK) {
             for (uint32_t j = 0; j < count; ++j) ecs::ecs_despawn(w.ecs, a->spawned[j]);
@@ -227,7 +224,7 @@ ActorStatus actors_spawn(Actors *a, const ActorSpawn *spawns, uint32_t count, ec
     return ACTORS_OK;
 }
 bool actors_discard_unpublished(Actors *a,ecs::EcsEntity e){
-    if(!a||a->access_batch||!ecs::ecs_has(a->world->ecs,e,a->world->actor))return false;
+    if(!a||a->access_batch||!world_motion(*a->world,e))return false;
     const auto *m=static_cast<const MoveOrder *>(ecs::ecs_get_const(a->world->ecs,e,a->world->movement));
     if(!m||m->state!=MOVE_IDLE||m->route.generation||!a->stats.actors)return false;
     if(ecs::ecs_despawn(a->world->ecs,e)!=ecs::ECS_OK)return false;

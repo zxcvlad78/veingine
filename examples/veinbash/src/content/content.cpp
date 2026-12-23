@@ -2,7 +2,6 @@
 #include "content/lua_read.hpp"
 #include "content/text.hpp"
 #include "veingine/ecsdb/lua.hpp"
-#include "veingine/ecs/world.hpp"
 #include "veingine/script/native.hpp"
 #include <float.h>
 #include <limits.h>
@@ -160,16 +159,13 @@ void parse_prefabs(lua_State *l,Parse &p,int root){
         PrefabDefinition prefab{};prefab.id=string_field(l,p,t,"id",StringKind::key,true);
         field(l,t,"components");
         require(l,ecsdb::draft_read_lua(p.draft,l,-1),"invalid prefab component table");lua_pop(l,1);
-        const auto *identity=ecsdb::draft_value(p.draft,identity_schema.key);
-        const auto *mesh=ecsdb::draft_value(p.draft,mesh_schema.key);
         const auto *health=static_cast<const Health *>(ecsdb::draft_value(p.draft,health_schema.key));
         const auto *motion=static_cast<const Motion *>(ecsdb::draft_value(p.draft,motion_schema.key));
         const auto *appearance=static_cast<const Appearance *>(ecsdb::draft_value(p.draft,appearance_schema.key));
         const bool item=ecsdb::draft_value(p.draft,item_mass_schema.key)!=nullptr;
         const bool structure=ecsdb::draft_value(p.draft,footprint_schema.key)!=nullptr;
         // Catalogs express system capabilities, never exclusive prefab categories.
-        require(l,!(item||motion||structure)||identity,"catalog prefab requires a display identity");
-        require(l,!(motion||structure)||(mesh&&health&&health->hp>0),"movement/building requires mesh and positive initial health components");
+        require(l,!health||health->hp>0,"authored initial health must be positive");
         require(l,!motion||double(motion->radius)*(appearance?appearance->scale_max:1.f)<FLT_MAX*.5,"scaled body radius overflow");
         items+=item;movers+=motion!=nullptr;structures+=structure;
         const size_t first=p.prefab_component_written;
@@ -529,24 +525,18 @@ script::ScriptStatus run_parse(Parse &p, char *error, size_t capacity) {
     uint32_t native_count{};const auto *schemas=prefab_schemas(&native_count);
     if(limits.additional_schema_count>UINT32_MAX-native_count){message(error,capacity,"component registry count overflow");return script::SCRIPT_MEMORY;}
     const uint32_t count=native_count+limits.additional_schema_count;
-    auto *staging=ecs::ecs_create({1,count,1});
-    auto *bindings=static_cast<ecsdb::Binding *>(calloc(count,sizeof(ecsdb::Binding)));
-    bool ok=staging&&bindings;size_t scratch=0;
-    for(uint32_t i=0;ok&&i<count;++i){
-        const auto *schema=i<native_count?schemas[i]:limits.additional_schemas[i-native_count];
-        if(!schema||!schema->storage.alignment){ok=false;break;}
-        const auto &desc=schema->storage;
-        ok=desc.size<=SIZE_MAX-(desc.alignment-1)&&scratch<=SIZE_MAX-desc.size-(desc.alignment-1)&&
-           ecs::ecs_register(staging,desc,&bindings[i].component)==ecs::ECS_OK;
-        if(ok){bindings[i].schema=schema;scratch+=desc.size+desc.alignment-1;}
-        ok=ok&&scratch<=limits.max_host_bytes;
+    if(size_t(count)>SIZE_MAX/sizeof(const schema::Schema *)){message(error,capacity,"component registry allocation overflow");return script::SCRIPT_MEMORY;}
+    auto **all=static_cast<const schema::Schema **>(malloc(size_t(count)*sizeof(const schema::Schema *)));
+    if(all){
+        for(uint32_t i=0;i<count;++i)all[i]=i<native_count?schemas[i]:limits.additional_schemas[i-native_count];
+        p.database=ecsdb::database_catalog(all,count,limits.max_host_bytes);
+        free(all);
     }
-    if(ok)p.database=ecsdb::database_create(staging,bindings,count,scratch);
-    free(bindings);if(p.database)p.draft=ecsdb::draft_create(p.database);
+    if(p.database)p.draft=ecsdb::draft_create(p.database);
     auto *vm=p.draft?script::script_create({limits.lua_memory_bytes,limits.max_source_bytes,limits.instruction_budget},error,capacity):nullptr;
     if(!vm)message(error,capacity,"component registry/Lua allocation failed");
     const auto status=vm?script::script_protect(vm,parse_content,&p,error,capacity):script::SCRIPT_MEMORY;
-    script::script_destroy(vm);ecsdb::draft_destroy(p.draft);ecsdb::database_destroy(p.database);ecs::ecs_destroy(staging);
+    script::script_destroy(vm);ecsdb::draft_destroy(p.draft);ecsdb::database_destroy(p.database);
     return status;
 }
 assets::AssetError decode_content(const assets::AssetInput &in, assets::AssetArena *arena, void *user,

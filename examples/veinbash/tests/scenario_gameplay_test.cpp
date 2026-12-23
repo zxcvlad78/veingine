@@ -82,9 +82,9 @@ int main(int argc,char **argv){
         if(cfg->spawns[i].owner!=cfg->local_player)continue;
         const auto tool=economy.actors[spawns[i].definition].equipped_tool;
         uint32_t current{};
-        const auto *body=static_cast<const v::Actor *>(e::ecs_get_const(world.ecs,units[i],world.actor));
+        v::ActorView body_data{};const auto *body=v::world_actor_view(world,units[i],&body_data);
         if(!body||!v::map_world_to_cell(world.map,spawns[i].x,spawns[i].z,&current)||
-           !v::flow_build(probe,world.map,current,v::actor_collision_radius(*c,*body)))continue;
+           !v::flow_build(probe,world.map,current,v::actor_collision_radius(world,units[i])))continue;
         for(uint32_t j=0;j<economy.deposit_count;++j){
             const auto &d=economy.deposits[j];
             const bool opposite=bridge.along_x?
@@ -144,9 +144,9 @@ int main(int argc,char **argv){
     auto move_away=[&](e::EcsEntity unit,e::EcsEntity from){
         v::LogisticsAccess access{};
         check(v::logistics_building_access(log,owner,from,&access),"storage access for relocation");
-        const auto *actor=static_cast<const v::Actor *>(e::ecs_get_const(world.ecs,unit,world.actor));
+        v::ActorView actor_data{};const auto *actor=v::world_actor_view(world,unit,&actor_data);
         check(actor!=nullptr,"relocating worker");
-        const float radius=prefab_radius(*c->actors[actor->definition]),step=v::map_cell_size(world.map);
+        const float radius=v::actor_collision_radius(world,unit),step=v::map_cell_size(world.map);
         for(unsigned ring=1;ring<=3;++ring)for(int dz=-int(ring);dz<=int(ring);++dz)for(int dx=-int(ring);dx<=int(ring);++dx){
             if(abs(dx)!=int(ring)&&abs(dz)!=int(ring))continue;
             const float x=access.x+dx*step,z=access.z+dz*step;
@@ -216,8 +216,7 @@ int main(int argc,char **argv){
             if(assigned!=v::LOGISTICS_OK){
                 const auto &d=economy.deposits[dep];
                 const auto *p=static_cast<const s::Transform *>(e::ecs_get_const(world.ecs,builder,world.scene.local));
-                const auto *a=static_cast<const v::Actor *>(e::ecs_get_const(world.ecs,builder,world.actor));
-                const float radius=prefab_radius(*c->actors[a->definition]);
+                const float radius=v::actor_collision_radius(world,builder);
                 uint32_t current{};float x{},z{};
                 v::map_world_to_cell(world.map,p->translation.x,p->translation.z,&current);
                 v::map_cell_center(world.map,current,&x,&z);
@@ -257,7 +256,7 @@ int main(int argc,char **argv){
         bool finished=false;uint64_t used_ticks=0;
         for(;used_ticks<(build.construction_ns/step_ns+120*cfg->tick_hz);++used_ticks){
             check(tick(),"actual construction tick");
-            const auto *b=static_cast<const v::Building *>(e::ecs_get_const(world.ecs,site,world.building));
+            v::BuildingView b_data{};const auto *b=v::world_building_view(world,site,&b_data);
             if(b&&b->finished){finished=true;break;}
         }
         check(finished,"real workshop built");
@@ -290,7 +289,7 @@ int main(int argc,char **argv){
     // Extend the shipped map acceptance, not just the small subsystem fixture:
     // actual workshop outputs become a tool and a trained, initially empty
     // worker. Missing recruitment input follows normal extraction and hauling.
-    const auto *headquarters=static_cast<const v::Building *>(e::ecs_get_const(world.ecs,storage,world.building));
+    v::BuildingView headquarters_data{};const auto *headquarters=v::world_building_view(world,storage,&headquarters_data);
     check(headquarters&&headquarters->finished,"finished training facility");
     const uint32_t building=headquarters->definition;
     uint32_t recruit=UINT32_MAX,missing_best=UINT32_MAX;

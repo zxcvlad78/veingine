@@ -23,8 +23,8 @@ void choose_building(Client &c,ecs::EcsEntity e){
 }
 bool contains(const Client &c, ecs::EcsEntity e) {return selection_contains(c.selection,e);}
 bool selectable(void *ctx,ecs::EcsEntity e){
-    auto &c=*static_cast<Client *>(ctx);const auto *a=actor(c,e);
-    return a&&world_health(c.world,e)>0&&(a->owner == c.players[c.config->local_player].entity);
+    auto &c=*static_cast<Client *>(ctx);ActorView a_data{};const auto *a=actor(c,e,&a_data);
+    return a&&world_alive(c.world,e)&&(a->owner == c.players[c.config->local_player].entity);
 }
 void select_one(Client &c, ecs::EcsEntity e, bool add) {
     c.selected_building={};c.selected_deposit=UINT32_MAX;c.inventory_offset=0;c.selection_offset=0;c.choice_mode=HUD_ACTION_COUNT;
@@ -36,19 +36,20 @@ void select_box(Client &c, float x, float y, bool add) {
     if (!add)selection_clear(c.selection);
     const float l = fminf(c.press_x, x), r = fmaxf(c.press_x, x), t = fmaxf(c.config->header_height,fminf(c.press_y, y)),
                 b = fminf(c.h-c.config->hud_height,fmaxf(c.press_y, y));
-    visit_actors(c, [&](ecs::EcsEntity e, const Actor &a, const scene::Transform &tr) {
-        if ((a.owner != c.players[c.config->local_player].entity) || world_health(c.world,e)<=0)return;
+    visit_actors(c, [&](ecs::EcsEntity e, const ActorView &a, const scene::Transform &tr) {
+        if(a.definition>=c.assets.actor_count||!c.assets.actors[a.definition].generation)return;
+        if ((a.owner != c.players[c.config->local_player].entity) || !world_alive(c.world,e))return;
         r3::ScreenPoint3D p{};
         if (project(c, actor_center(c, a, tr), &p) && p.x >= l && p.x <= r && p.y >= t && p.y <= b)
             selection_add(c.selection,e);
     });
 }
 void select_type(Client &c,ecs::EcsEntity clicked,bool add){
-    const auto *selected=actor(c,clicked);if(!selected||!selectable(&c,clicked))return;
+    ActorView selected_data{};const auto *selected=actor(c,clicked,&selected_data);if(!selected||!selectable(&c,clicked))return;
     const uint32_t definition=selected->definition;
     select_one(c,clicked,add);
-    visit_actors(c,[&](ecs::EcsEntity e,const Actor &a,const scene::Transform &t){
-        if(a.definition!=definition||world_health(c.world,e)<=0||(a.owner != c.players[c.config->local_player].entity))return;
+    visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &t){
+        if(a.definition!=definition||!world_alive(c.world,e)||(a.owner != c.players[c.config->local_player].entity))return;
         r3::ScreenPoint3D p{};
         if(project(c,actor_center(c,a,t),&p)&&p.x>=0&&p.x<c.w&&p.y>=c.config->header_height&&p.y<c.h-c.config->hud_height)
             selection_add(c.selection,e);

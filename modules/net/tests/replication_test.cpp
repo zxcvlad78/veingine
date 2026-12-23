@@ -70,7 +70,30 @@ static void mixed_fields_test() {
     ecs_destroy(w);
 }
 
-int main() {
+static double bench_ms(){timespec t{};clock_gettime(CLOCK_MONOTONIC,&t);return double(t.tv_sec)*1e3+double(t.tv_nsec)*1e-6;}
+static int number_compare(const void *a,const void *b){const double x=*static_cast<const double *>(a),y=*static_cast<const double *>(b);return x<y?-1:x>y;}
+static void snapshot_benchmark(){
+    constexpr uint32_t n=100000,iterations=9;
+    auto *w=ecs_create({n,4,4}),*remote=ecs_create({n,4,4});EcsComponent identity{},value{},ri{},rv{};
+    check(w&&remote&&net_register_identity(w,&identity)==ECS_OK&&net_register_identity(remote,&ri)==ECS_OK&&
+          ecs_register(w,counter_table.storage,&value)==ECS_OK&&ecs_register(remote,counter_table.storage,&rv)==ECS_OK,"benchmark registry");
+    auto *entities=static_cast<EcsEntity *>(malloc(size_t(n)*sizeof(EcsEntity)));auto *others=static_cast<EcsEntity *>(malloc(size_t(n)*sizeof(EcsEntity)));
+    check(entities&&others,"benchmark rows");const EcsComponent local_types[]{identity,value},remote_types[]{ri,rv};
+    uint32_t counter=42;const void *initial[]{nullptr,&counter};
+    check(ecs_spawn_many_values(w,{local_types,2},initial,n,entities)==ECS_OK&&ecs_spawn_many_values(remote,{remote_types,2},initial,n,others)==ECS_OK,"benchmark actual ECS rows");
+    for(uint32_t i=0;i<n;++i){NetworkIdentity id{uint64_t(i)+1};check(ecs_set(w,entities[i],identity,&id)==ECS_OK&&ecs_set(remote,others[i],ri,&id)==ECS_OK,"benchmark stable identity");}
+    const sc::ComponentBinding local{&counter_table,value},peer{&counter_table,rv};
+    const ReplicationConfig config{n,n,size_t(n)*24+64,size_t(n)*sizeof(uint32_t)};
+    auto *send=replica_create(w,identity,&local,1,config),*receive=replica_create(remote,ri,&peer,1,config);check(send&&receive,"benchmark replicators");
+    double encode_times[iterations]{},decode_times[iterations]{};size_t written{};
+    for(uint32_t i=0;i<iterations;++i){const void *wire{};double started=bench_ms();check(replica_encode_view(send,uint64_t(i)+1,&wire,&written)==REPLICA_OK,"benchmark encode");encode_times[i]=bench_ms()-started;started=bench_ms();check(replica_apply(receive,wire,written)==REPLICA_OK,"benchmark apply");decode_times[i]=bench_ms()-started;}
+    qsort(encode_times,iterations,sizeof(double),number_compare);qsort(decode_times,iterations,sizeof(double),number_compare);
+    check(*static_cast<const uint32_t *>(ecs_get_const(remote,others[n-1],rv))==42&&replica_stats(receive).last_patches==n,"benchmark actual data");
+    printf("100k ECS snapshot %zuB: encode p50 %.3f/p95 %.3f ms, apply p50 %.3f/p95 %.3f ms; two replicas %zu bytes\n",written,encode_times[iterations/2],encode_times[iterations-1],decode_times[iterations/2],decode_times[iterations-1],replica_stats(send).allocated_bytes+replica_stats(receive).allocated_bytes);
+    replica_destroy(send);replica_destroy(receive);ecs_destroy(w);ecs_destroy(remote);free(entities);free(others);
+}
+int main(int argc,char **argv) {
+    if(argc==2&&!strcmp(argv[1],"--bench")){snapshot_benchmark();return 0;}
     mixed_fields_test();
     auto *server_world = ecs_create({8, 8, 8}), *client_world = ecs_create({8, 8, 8});
     EcsComponent si{}, ci{}, sv{}, cv{}, dummy{};

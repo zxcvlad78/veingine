@@ -37,9 +37,9 @@ inline const Footprint *prefab_footprint(const PrefabDefinition &p){return prefa
 inline const ItemMass *prefab_item_mass(const PrefabDefinition &p){return prefab_value<ItemMass>(p,item_mass_schema);}
 // Required component capabilities are checked at authoring; optional ones
 // remain absent. Scalar queries express neutral gameplay where absence is legal.
-inline const char *prefab_name(const PrefabDefinition &p){return prefab_identity(p)->name;}
-inline const char *prefab_mesh(const PrefabDefinition &p){return prefab_mesh_asset(p)->key;}
-inline float prefab_hp(const PrefabDefinition &p){return prefab_health(p)->hp;}
+inline const char *prefab_name(const PrefabDefinition &p){const auto *v=prefab_identity(p);return v?v->name:p.id;}
+inline const char *prefab_mesh(const PrefabDefinition &p){const auto *v=prefab_mesh_asset(p);return v?v->key:nullptr;}
+inline float prefab_hp(const PrefabDefinition &p){const auto *v=prefab_health(p);return v?v->hp:0.f;}
 inline float prefab_speed(const PrefabDefinition &p){return prefab_motion(p)->speed;}
 inline float prefab_radius(const PrefabDefinition &p){return prefab_motion(p)->radius;}
 inline float prefab_sight(const PrefabDefinition &p){const auto *v=prefab_vision(p);return v?v->sight:0.f;}

@@ -1,5 +1,7 @@
 #include "veingine/renderer3d/components.hpp"
 #include "veingine/ecs/component.hpp"
+#include "veingine/ecs/world.hpp"
+#include "veingine/ecs/entity.hpp"
 #include "veingine/graphics/device.hpp"
 #include "veingine/platform/window.hpp"
 #include "viewport.hpp"
@@ -138,9 +140,46 @@ int main(int argc, char **argv) {
           window_error.message);
     constexpr int width = 320, height = 240;
     auto *doc = veingine::level::document_create(4, 8, 2, veingine::renderer3d::runtime_component_count, 4);
+    ed::ViewportRuntime doc_runtime{},level_runtime{},invalid_runtime{};
     auto *v = ed::viewport_create(argv[1], 4, &error);
-    check(doc && v && ed::viewport_set_theme(v, dark.palette) && ed::viewport_bind(v, doc, &error),
+    check(doc && v && ed::viewport_set_theme(v, dark.palette) && ed::viewport_bind(v, doc, &doc_runtime, &error),
           "viewport initialization");
+    const auto initial_stats=veingine::ecs::ecs_stats(veingine::level::document_world(doc));
+    const auto initial_generation=veingine::level::document_world_generation(doc);
+    check(initial_stats.entities==2&&doc_runtime.registered&&doc_runtime.attached==v,"single live runtime registration");
+    auto *other=ed::viewport_create(argv[1],4,&error);
+    check(other&&!ed::viewport_bind(other,doc,&doc_runtime,&error),"reject second viewport with another AssetServer");
+    for(unsigned i=0;i<3;++i){
+        check(ed::viewport_unbind(v)&&!doc_runtime.attached,"explicit viewport detach");
+        const auto detached=veingine::ecs::ecs_stats(veingine::level::document_world(doc));
+        check(detached.entities==0&&detached.components==initial_stats.components,"camera/light removed, registration retained");
+        check(ed::viewport_bind(v,doc,&doc_runtime,&error)&&ed::viewport_bind(v,doc,&doc_runtime,&error),"bind same registered world repeatedly");
+        const auto rebound=veingine::ecs::ecs_stats(veingine::level::document_world(doc));
+        check(rebound.entities==2&&rebound.components==initial_stats.components,"no runtime entity or ID duplication");
+    }
+    auto *locked_world=veingine::level::document_world(doc);
+    check(veingine::ecs::ecs_lock_structure(locked_world),"lock bound world");
+    check(!ed::viewport_destroy(v)&&doc_runtime.attached==v&&veingine::ecs::ecs_stats(locked_world).entities==2,
+          "locked destroy rejects without releasing attachment");
+    veingine::ecs::ecs_unlock_structure(locked_world);
+    check(ed::viewport_destroy(v),"destroy unlocked viewport");
+    check(!doc_runtime.attached&&veingine::ecs::ecs_stats(veingine::level::document_world(doc)).entities==0,"destroy detaches live world");
+    v=other;
+    check(ed::viewport_set_theme(v,dark.palette)&&ed::viewport_bind(v,doc,&doc_runtime,&error),"recreated viewport reuses registration");
+    check(veingine::level::document_world_generation(doc)==initial_generation&&veingine::ecs::ecs_stats(veingine::level::document_world(doc)).components==initial_stats.components,"world token and component IDs unchanged");
+    // Reserve enough components but no entity room. Failure must not publish
+    // renderer IDs, even if attempted repeatedly.
+    ed::ViewportRuntime blocked_runtime{};
+    auto *blocked=veingine::level::document_create(1,0,1,veingine::renderer3d::runtime_component_count,4);
+    check(blocked,"entity capacity candidate");
+    veingine::level::Object single{};strcpy(single.name,"Full");
+    veingine::level::ObjectId single_id{};
+    check(veingine::level::document_add(blocked,single,&single_id),"fill candidate authored entity");
+    const auto blocked_before=veingine::ecs::ecs_stats(veingine::level::document_world(blocked));
+    for(unsigned i=0;i<3;++i)check(!ed::viewport_bind(v,blocked,&blocked_runtime,&error),"insufficient runtime entity preflight");
+    const auto blocked_after=veingine::ecs::ecs_stats(veingine::level::document_world(blocked));
+    check(blocked_before.components==blocked_after.components&&blocked_before.entities==blocked_after.entities&&doc_runtime.attached==v,"failed candidate preserves IDs and old attachment");
+    veingine::level::document_destroy(blocked);
     check(ed::viewport_draw(v, doc, width, height, 0, &error) && ed::viewport_stats(v).meshes == 0 &&
               ed::viewport_stats(v).markers == 0 && !ed::viewport_pick(v, width / 2, height / 2),
           "empty document renders grid");
@@ -186,7 +225,7 @@ int main(int argc, char **argv) {
     // A candidate with no runtime component/entity reserves cannot bind.
     // The existing viewport must remain usable after the failed candidate is destroyed.
     auto *invalid_candidate = veingine::level::document_create(4, 8);
-    check(invalid_candidate && !ed::viewport_bind(v, invalid_candidate, &error),
+    check(invalid_candidate && !ed::viewport_bind(v, invalid_candidate, &invalid_runtime, &error),
           "candidate bind fails without runtime reserves");
     veingine::level::document_destroy(invalid_candidate);
     check(ed::viewport_draw(v, doc, resized_w, resized_h, mesh_id, &error) &&
@@ -223,7 +262,8 @@ int main(int argc, char **argv) {
     check(veingine::level::document_save(doc, path) && veingine::level::document_load(doc, path), "save/load live scene");
     unlink(path);
     const uint64_t loaded_revision = veingine::level::document_revision(doc);
-    check(ed::viewport_bind(v, doc, &error), "rebind replaced world");
+    check(veingine::level::document_world_generation(doc)!=initial_generation,"successful load changes world-generation token");
+    check(ed::viewport_bind(v, doc, &doc_runtime, &error), "rebind replaced world");
     wait_mesh(v, doc, resized_w, resized_h, mesh_id);
     check(veingine::level::document_count(doc) == 2 && veingine::level::document_revision(doc) == loaded_revision &&
               ed::viewport_pick(v, resized_w / 2, resized_h / 2) == mesh_id,
@@ -338,7 +378,8 @@ int main(int argc, char **argv) {
         }
         check(false, "four visible meshes in all archetypes");
     };
-    check(ed::viewport_bind(v, level, &error) && ed::viewport_focus(v, level, entities[0]), "bind level");
+    check(ed::viewport_bind(v, level, &level_runtime, &error) && !doc_runtime.attached &&
+          veingine::ecs::ecs_stats(veingine::level::document_world(doc)).entities==veingine::level::document_count(doc) && ed::viewport_focus(v, level, entities[0]), "bind level");
     ed::viewport_zoom(v, -8);
     wait_level();
     check(veingine::level::document_component_add(level, entities[0], 4) &&
@@ -349,12 +390,13 @@ int main(int argc, char **argv) {
     check(level_fd >= 0, "level file fixture");
     close(level_fd);
     check(veingine::level::document_save(level, level_path) && veingine::level::document_load(level, level_path) &&
-              ed::viewport_bind(v, level, &error), "load level with native and custom components");
+              ed::viewport_bind(v, level, &level_runtime, &error), "load level with native and custom components");
     unlink(level_path);
     wait_level();
     check(veingine::level::document_component_present(level, entities[0], 4) &&
               !veingine::level::document_component_present(level, entities[3], 5), "level component memberships restored");
-    ed::viewport_destroy(v);
+    check(ed::viewport_destroy(v),"destroy level viewport");
+    check(!level_runtime.attached&&veingine::ecs::ecs_stats(veingine::level::document_world(level)).entities==veingine::level::document_count(level),"destroy removes runtime entities from populated document");
     veingine::level::document_destroy(level);
     veingine::level::document_destroy(doc);
     p::window_close(&window);
