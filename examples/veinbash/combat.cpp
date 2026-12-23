@@ -253,7 +253,7 @@ bool advance(Combat *c,ecs::EcsEntity e,CombatTask &t,uint64_t dt,CombatVisible 
     // Nothing remains reachable under this exclusion snapshot. On the next
     // authored retry interval revisit the actual positions rather than
     // permanently excluding them or looping in an unbounded same-tick retry.
-    if(status==ACTORS_NO_PATH&&t.failed_count)t.failed_count=0;
+    if((status==ACTORS_NO_PATH||status==ACTORS_OCCUPIED)&&t.failed_count)t.failed_count=0;
     t.phase=COMBAT_WAITING;t.status=movement_status(status);
     return true;
 }

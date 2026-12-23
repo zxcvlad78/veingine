@@ -14,6 +14,17 @@ struct ShadowView {
 // Pure CPU directional projection; towards_light has the same convention as
 // DirectionalLightParams::direction. Output is unchanged on invalid input.
 bool shadow_view_projection(Matrix4 *, Vec3 towards_light, const ShadowView &, int resolution);
+// Fit a full square extent around center (world units) to the camera's
+// intersection with a horizontal receiver plane over the given logical
+// screen region, including a non-negative radial caster/receiver margin.
+// A containing sphere gives conservative XY bounds for any light direction.
+// Use additional margin for texel stabilization and receiver height variation.
+// Returns false, leaving output unchanged, if a corner misses the plane
+// (including a horizon crossing), inputs are invalid, or the required extent
+// exceeds max_extent. Caller can fall back to its configured maximum.
+bool shadow_ground_extent(float *out, const View3D &, float logical_width, float logical_height,
+                          float playable_top, float playable_bottom, float ground_y, Vec3 center,
+                          float caster_margin, float max_extent);
 
 struct ShadowPass;
 // Owns a depth-only render target, shadow program and bounded scratch.

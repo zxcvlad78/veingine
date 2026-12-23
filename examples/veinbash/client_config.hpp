@@ -37,6 +37,7 @@ struct ClientConfig {
     char title[128], scenario_title[128], font[128], input[8][32], production_input[PRODUCTION_CONTROL_COUNT][32];
     char group_input[max_control_groups][32];
     uint32_t group_count, group_double_click_ms;
+    float detour_near_metres,detour_max_metres;
     float edge_pan_pixels, order_marker_seconds, placement_snap_radius,placement_grid_radius,selection_ring_padding,selection_ring_width;
     char snap_toggle_input[32];bool placement_snap_enabled;
     float camera_height, camera_pitch, camera_fov, min_height, max_height, camera_speed, zoom_step,
@@ -49,7 +50,7 @@ struct ClientConfig {
     float exposure, ao_radius, ao_strength, ao_bias, sun_intensity;
     float sky[3], bounce[3], rim[3], fog[3], sun_rotation[4];
     float rim_strength, rim_power, fog_density, fog_falloff, fog_base;
-    float shadow_extent, shadow_depth, shadow_bias;
+    float shadow_extent, shadow_depth, shadow_bias,shadow_caster_margin;
     uint32_t fog_budget_mib;
     float fog_memory_darkness;
     ClientPalette colors;

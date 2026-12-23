@@ -5,6 +5,7 @@
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 namespace veingine::examples::veinbash {
 namespace {
@@ -181,10 +182,9 @@ bool yield_clearance(const Actors *a,uint32_t row,uint32_t blocker,float x,float
     return false;
 }
 struct DetourResult { uint32_t goal, waypoint; };
-// This bounded spatial-work budget is deliberately not a gameplay radius.
-// It repairs nearby occupied flow waypoints without a full pathfinder per unit.
-constexpr uint32_t detour_near_ring=2,detour_max_ring=4,
-    detour_side=2*detour_max_ring+1,detour_cells=detour_side*detour_side;
+// Per-worker stack scratch, bounded for every map resolution. Initialize
+// only the current rectangle; a small search does not pay for the wide one.
+constexpr uint32_t detour_side=2*detour_ring_limit+1,detour_cells=detour_side*detour_side;
 struct DetourNode { uint32_t cell, first; };
 // Breadth-first local graph over cell centers, plus virtual actual start.
 // Every explored edge checks the same swept terrain and spatial collision
@@ -197,8 +197,10 @@ bool detour_search(const Actors *a,uint32_t row,const RouteSlot &route,uint32_t 
     const uint32_t x0=cx>ring?cx-ring:0,z0=cz>ring?cz-ring:0;
     const uint32_t x1=uint32_t(fmin(double(columns),double(cx)+ring+1));
     const uint32_t z1=uint32_t(fmin(double(rows),double(cz)+ring+1));
-    bool seen[detour_cells]{};
-    DetourNode queue[detour_cells]{};
+    const uint32_t width=x1-x0;
+    bool seen[detour_cells];
+    memset(seen,0,size_t(width)*(z1-z0)*sizeof(bool));
+    DetourNode queue[detour_cells];
     uint32_t head=0,tail=0,unused{};
     const uint32_t target=destination(route,*a->rows[row].order);
     uint64_t initial{};
@@ -207,7 +209,7 @@ bool detour_search(const Actors *a,uint32_t row,const RouteSlot &route,uint32_t 
     auto enqueue=[&](uint32_t next,const spatial::Point &from,uint32_t first) {
         const uint32_t x=next%columns,z=next/columns;
         if(x<x0||x>=x1||z<z0||z>=z1)return;
-        const uint32_t index=(x-x0)+(z-z0)*detour_side;
+        const uint32_t index=(x-x0)+(z-z0)*width;
         if(seen[index])return;
         uint32_t ignored{};
         const auto status=flow_step_to(route.field,map,next,target,&ignored);
@@ -248,8 +250,9 @@ bool detour_search(const Actors *a,uint32_t row,const RouteSlot &route,uint32_t 
 bool detour(const Actors *a,uint32_t row,const RouteSlot &route,uint32_t cell,uint32_t desired,DetourResult *out) {
     // Pay only for the small neighborhood on ordinary encounters. A deeper
     // stationary formation can require one wider, still strictly bounded repair.
-    return detour_search(a,row,route,cell,desired,detour_near_ring,out)||
-           detour_search(a,row,route,cell,desired,detour_max_ring,out);
+    return detour_search(a,row,route,cell,desired,a->detour_near_ring,out)||
+           (a->detour_max_ring>a->detour_near_ring&&
+            detour_search(a,row,route,cell,desired,a->detour_max_ring,out));
 }
 // Two real cardinal flow edges can be replaced by one straight swept
 // diagonal only on an equal-cost, completely open corner. This keeps road
@@ -339,7 +342,7 @@ void plan_moves(void *opaque, size_t begin, size_t end) {
         if(identical_position(p,proposal)){a->states[i]=MOVE_BLOCKED;continue;}
         uint32_t blocking=UINT32_MAX;
         auto status=sweep(a,i,p,proposal,&blocking);
-        if(status==SWEEP_STATIONARY||
+        if(status==SWEEP_TERRAIN||status==SWEEP_STATIONARY||
            (status==SWEEP_OTHER&&row.order->destination!=no_waypoint&&row.order->state==MOVE_BLOCKED)){
             DetourResult repair{};
             // A formation unit blocked by moving traffic on the previous
@@ -608,7 +611,7 @@ ActorStatus access_order(Actors *a,ecs::EcsEntity owner,ecs::EcsEntity actor,flo
     uint32_t current{};
     if(!t||!map_world_to_cell(map,t->translation.x,t->translation.z,&current))return ACTORS_NO_PATH;
     const float ox=t->translation.x,oz=t->translation.z;
-    const double low=leave?double(range)+radius:0.,high=leave?low+detour_max_ring*map_cell_size(map):range;
+    const double low=leave?double(range)+radius:0.,high=leave?low+a->egress_metres:range;
     uint32_t anchor=no_waypoint;double nearest=INFINITY;
     // Both arrival and egress share the authored access anchor. Egress
     // reverses the shared tree toward an outside slot, not one map per worker.

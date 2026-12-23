@@ -8,6 +8,10 @@ struct ActorRuntimeConfig {
     uint32_t max_actors, max_routes;
     size_t max_flow_bytes; // explicit budget per route; max_routes bounds aggregate
     uint64_t estimated_move_cost; // job policy work units per actor
+    // Physical Chebyshev search radii in metres; both zero selects legacy
+    // 2/4 cell technical budgets for existing callers. Explicit values must
+    // be finite, positive, ordered and fit the bounded 16-cell scratch radius.
+    float detour_near_metres{}, detour_max_metres{};
 };
 struct ActorSpawn {
     ecs::EcsEntity owner;

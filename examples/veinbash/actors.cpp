@@ -80,6 +80,14 @@ Actors *actors_create(World *w, ActorRuntimeConfig config) {
     if (!w || !w->ecs || !w->map || !w->content || !config.max_actors ||
         config.max_actors > w->max_entities || !config.max_routes || !config.max_flow_bytes ||
         !config.estimated_move_cost) return nullptr;
+    const double cell=map_cell_size(w->map);
+    if(!(cell>0)||!isfinite(cell))return nullptr;
+    const bool legacy=config.detour_near_metres==0&&config.detour_max_metres==0;
+    const double near_metres=legacy?2*cell:config.detour_near_metres;
+    const double max_metres=legacy?4*cell:config.detour_max_metres;
+    const double near_ring=ceil(near_metres/cell),max_ring=ceil(max_metres/cell);
+    if(!isfinite(near_ring)||!isfinite(max_ring)||!(near_metres>0)||
+       near_metres>max_metres||max_ring>detour_ring_limit)return nullptr;
     constexpr size_t row_bytes = sizeof(ActorRow) + 2 * sizeof(spatial::Point) + sizeof(MoveState) +
                                  sizeof(uint8_t) + sizeof(ecs::EcsEntity);
     if (size_t(config.max_routes) > (SIZE_MAX - sizeof(Actors)) / sizeof(RouteSlot) ||
@@ -89,6 +97,9 @@ Actors *actors_create(World *w, ActorRuntimeConfig config) {
     if (!a) return nullptr;
     a->world = w;
     a->config = config;
+    a->detour_near_ring=uint32_t(near_ring);
+    a->detour_max_ring=uint32_t(max_ring);
+    a->egress_metres=max_metres;
     a->last_map_revision = map_revision(w->map);
     const auto &t = w->content->terrain;
     a->grid = spatial::grid_create({-w->content->map_width * .5f, -w->content->map_depth * .5f,

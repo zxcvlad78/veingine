@@ -216,6 +216,51 @@ bool restore(const SavedState &s, graphics::RenderError *e) {
     return gl_ok(e, "shadow state restoration");
 }
 } // namespace
+bool shadow_ground_extent(float *out, const View3D &view, float w, float h, float top, float bottom,
+                          float ground_y, Vec3 center, float margin, float max_extent) {
+    if (!out || !positive(w) || !positive(h) || !isfinite(top) || !isfinite(bottom) || top < 0 ||
+        bottom <= top || bottom > h || !isfinite(ground_y) || !finite(center) ||
+        !isfinite(margin) || margin < 0 || !positive(max_extent))
+        return false;
+    const double height = double(ground_y) - view.eye.y;
+    if (!isfinite(height) || height == 0)
+        return false;
+    double radius = 0;
+    const float rows[]{top, bottom}, columns[]{0.0f, w};
+    for (float y : rows) {
+        for (float x : columns) {
+            Ray3D ray{};
+            if (!camera3d_ray(&ray, view, x, y, w, h) || ray.direction.y == 0)
+                return false;
+            const double t = height / ray.direction.y;
+            if (!(t > 0) || !isfinite(t))
+                return false;
+            // Relative coordinates in double precision avoid rounding the
+            // large world-space intersection back to a float before fitting.
+            const double dx = (double(ray.origin.x) - center.x) + t * ray.direction.x;
+            const double dz = (double(ray.origin.z) - center.z) + t * ray.direction.z;
+            const double dy = double(ground_y) - center.y;
+            const double r = hypot(hypot(dx, dz), dy);
+            if (!isfinite(r))
+                return false;
+            if (r > radius)
+                radius = r;
+        }
+    }
+    // With forward intersections at all the corners, the whole screen
+    // rectangle maps projectively to a convex quadrilateral on the plane.
+    // The maximum distance from center is therefore attained at a corner.
+    const double required = 2 * (radius + margin);
+    if (!(required > 0) || required > max_extent)
+        return false;
+    float fitted = float(required);
+    if (double(fitted) < required)
+        fitted = nextafterf(fitted, max_extent);
+    if (!positive(fitted) || fitted > max_extent)
+        return false;
+    *out = fitted;
+    return true;
+}
 bool shadow_view_projection(Matrix4 *out, Vec3 towards, const ShadowView &v, int resolution) {
     if (!out || !valid_view(v) || resolution <= 0 || !finite(towards))
         return false;

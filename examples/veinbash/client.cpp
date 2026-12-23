@@ -287,7 +287,7 @@ bool create_world(Client &c) {
     status(c, "Create actor runtime and logistics");
     c.actors = actors_create(&c.world, {c.config->actor_limit, c.config->route_count,
                                         size_t(c.config->flow_budget_mib) * 1024 * 1024,
-                                        c.config->estimated_move_cost});
+                                        c.config->estimated_move_cost,c.config->detour_near_metres,c.config->detour_max_metres});
     c.logistics=logistics_create(&c.world,c.actors,&c.economy,{c.config->inventory_stacks,c.config->inventory_terms,
         size_t(c.config->inventory_budget_mib)*1024*1024});
     c.combat=combat_create(&c.world,c.actors,c.economy.blocked_retry_ns);
@@ -2171,7 +2171,11 @@ bool draw(void *opaque, const loop::LoopFrame *) {
     glClearColor(bg[0], bg[1], bg[2], 1);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glDisable(GL_FRAMEBUFFER_SRGB); // scene radiance remains linear until post
-    const r3::ShadowView sv{{c.cx,c.view.target.y,c.cz},c.config->shadow_extent,c.config->shadow_extent,c.config->shadow_depth,c.config->shadow_bias,true};
+    const r3::Vec3 shadow_center{c.cx,c.view.target.y,c.cz};
+    float shadow_extent=c.config->shadow_extent;
+    r3::shadow_ground_extent(&shadow_extent,c.view,float(c.w),float(c.h),float(c.config->header_height),
+        float(c.h-c.config->hud_height),c.view.target.y,shadow_center,c.config->shadow_caster_margin,c.config->shadow_extent);
+    const r3::ShadowView sv{shadow_center,shadow_extent,shadow_extent,c.config->shadow_depth,c.config->shadow_bias,true};
     profile_mark(c.profile,ProfileBoundary::start);
     bool ok=r3::shadow_draw(c.shadow,c.world.ecs,c.render_ids,c.light,sv,&c.error);
     profile_mark(c.profile,ProfileBoundary::shadow_end);

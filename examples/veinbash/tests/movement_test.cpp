@@ -143,6 +143,41 @@ static void stationary_detour() {
           "persistent local route resumes shared flow and clears repair state");
     v::actors_destroy(actors);v::world_destroy(&w);v::content_destroy(&content);
 }
+// A stationary formation occupies twelve metres of a straight route.
+// The legacy four-cell repair cannot escape its center on a 1m grid.
+// An authored eight-metre repair must preserve actual swept actor clearance.
+static void physical_detour_radius() {
+    v::Content content{};scenario(&content,32,24,1,false);
+    v::World w{};check(v::world_create(&w,&content,{{32,32,32},1024*1024}),"wide physical detour world");
+    check(!v::actors_create(&w,{16,4,1024*1024,64,4,17})&&
+          !v::actors_create(&w,{16,4,1024*1024,64,8,4})&&
+          !v::actors_create(&w,{16,4,1024*1024,64,0,8}),"reject invalid or unbounded physical repair budget");
+    auto *actors=v::actors_create(&w,{16,4,1024*1024,64,4,8});
+    e::EcsEntity owner{},ids[13]{};
+    check(actors&&v::world_add_player(&w,0,&owner)==e::ECS_OK,"physical radius runtime");
+    v::ActorSpawn spawn[13]{{owner,0,-1.5f,.5f}};
+    for(unsigned i=1;i<13;++i)spawn[i]={owner,0,-.5f,float(i)-6.5f};
+    check(v::actors_spawn(actors,spawn,13,ids)==v::ACTORS_OK&&
+          v::actors_move(actors,owner,ids,1,7.5f,.5f)==v::ACTORS_OK,"route through actual stationary formation");
+    bool bypassed=false;
+    for(unsigned tick=0;tick<300&&order(w,ids[0]).state!=v::MOVE_ARRIVED;++tick){
+        const auto before=pos(w,ids[0]);
+        check(v::actors_tick(actors,.2f),"wide detour tick");
+        const auto after=pos(w,ids[0]);
+        check(hypotf(after.x-before.x,after.z-before.z)<=.40001f,"wide detour legitimate step");
+        for(unsigned j=1;j<13;++j){
+            const auto body=pos(w,ids[j]);
+            check(same_pos(body,{spawn[j].x,0,spawn[j].z})&&
+                  hypotf(after.x-body.x,after.z-body.z)>=.7f-1e-6f,"wide detour does not move or overlap stationary units");
+        }
+        bypassed|=after.z<=-6.5f||after.z>=6.5f;
+    }
+    const auto end=pos(w,ids[0]);const auto final=order(w,ids[0]);
+    if(final.state!=v::MOVE_ARRIVED)fprintf(stderr,"wide physical detour final (%.3f,%.3f) state %u waypoint %u repair %u\n",
+                                         end.x,end.z,unsigned(final.state),final.waypoint,final.detour_goal);
+    check(bypassed&&final.state==v::MOVE_ARRIVED&&same_pos(end,{7.5f,0,.5f}),"wide physical detour crosses the actual formation");
+    v::actors_destroy(actors);v::world_destroy(&w);v::content_destroy(&content);
+}
 static void retained_detour_repair() {
     v::Content content{};scenario(&content,16,12,1,false);
     v::World w{};check(v::world_create(&w,&content,{{16,16,16},1024*1024}),"retained repair world");
@@ -435,7 +470,7 @@ static void equal_cost_corner(){
     puts("Smooth equal-cost diagonal and blocked-corner preservation PASS");
 }
 int main(int argc,char **argv){
-    if(argc==1){equal_cost_corner();logic();elevated();stationary_detour();retained_detour_repair();blocked_player_click();formation_through_gap();return 0;}
+    if(argc==1){equal_cost_corner();logic();elevated();stationary_detour();retained_detour_repair();physical_detour_radius();blocked_player_click();formation_through_gap();return 0;}
     check(argc==3 && (!strcmp(argv[1],"--scale")||!strcmp(argv[1],"--formation-scale")),"usage: movement_test [--scale|--formation-scale count]");
     char *end{}; unsigned long n=strtoul(argv[2],&end,10); check(*argv[2]&&!*end&&n<=UINT32_MAX,"unit count");
     scale(uint32_t(n),!strcmp(argv[1],"--formation-scale"));

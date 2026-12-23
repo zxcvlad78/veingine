@@ -27,9 +27,13 @@ struct FormationCell {
     uint32_t cell;
     double forward,lateral;
 };
+// Technical upper bound on per-worker stack scratch, not a balance value.
+constexpr uint32_t detour_ring_limit=16;
 struct Actors {
     World *world;
     ActorRuntimeConfig config;
+    uint32_t detour_near_ring, detour_max_ring;
+    double egress_metres;
     spatial::Grid *grid;
     ActorRow *rows;
     spatial::Point *old_positions, *proposed;

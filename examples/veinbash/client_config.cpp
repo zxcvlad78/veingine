@@ -207,6 +207,7 @@ int parse(lua_State *l) {
 #define N(k, lo, hi) c.k = number(l, 1, #k, lo, hi)
     N(edge_pan_pixels,0,64);
     N(order_marker_seconds,.1f,10);
+    N(detour_near_metres,.1f,16); N(detour_max_metres,c.detour_near_metres,16);
     N(placement_snap_radius,0,20); N(placement_grid_radius,1,20); N(selection_ring_padding,0,2); N(selection_ring_width,1,8);
     string(l,1,"snap_toggle_input",c.snap_toggle_input,sizeof(c.snap_toggle_input));
     lua_getfield(l,1,"placement_snap_enabled");require(l,lua_isboolean(l,-1),"placement snap flag");c.placement_snap_enabled=lua_toboolean(l,-1);lua_pop(l,1);
@@ -219,7 +220,7 @@ int parse(lua_State *l) {
     N(zoom_step, .01f, 1);
     N(drag_threshold, 1, 100);
     N(pick_radius, 1, 100);
-    N(shadow_extent, 1, 10000);
+    N(shadow_extent, 1, 10000); N(shadow_caster_margin,0,c.shadow_extent*.5f);
     N(shadow_depth, 1, 10000);
     N(shadow_bias, 0, .1f);
     N(exposure,.01f,16); N(sun_intensity,0,32); N(ao_radius,.01f,100); N(ao_strength,0,1); N(ao_bias,0,c.ao_radius);

@@ -39,7 +39,7 @@ int main(int argc,char **argv){
     v::World world{};
     const uint64_t capacity=uint64_t(c->object_count)+cfg->actor_limit+uint64_t(cfg->construction_limit)+cfg->player_count*2ULL+economy.deposit_count+4;
     check(capacity<=UINT32_MAX&&v::world_create(&world,c,{{uint32_t(capacity),32,48},size_t(cfg->terrain_budget_mib)*1024*1024}),"actual world");
-    auto *actors=v::actors_create(&world,{cfg->actor_limit,cfg->route_count,size_t(cfg->flow_budget_mib)*1024*1024,cfg->estimated_move_cost});
+    auto *actors=v::actors_create(&world,{cfg->actor_limit,cfg->route_count,size_t(cfg->flow_budget_mib)*1024*1024,cfg->estimated_move_cost,cfg->detour_near_metres,cfg->detour_max_metres});
     auto *log=actors?v::logistics_create(&world,actors,&economy,{cfg->inventory_stacks,cfg->inventory_terms,size_t(cfg->inventory_budget_mib)*1024*1024}):nullptr;
     check(actors&&log,"actual logistics runtime");
     auto *construction=v::construction_create(&world,actors,log,&economy);
