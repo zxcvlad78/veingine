@@ -110,6 +110,82 @@ void obstacles() {
     flow_destroy(field);
     map_destroy(map);
 }
+void occupancy_transactions(){
+    const uint16_t costs[]{7,1,1,1,1,1,1,0,1,1,1,1,1,1,1,1,1,1,1,0};
+    auto *map=make(costs,5,4);auto *foreign=make(costs,5,4);
+    TerrainCellRect first{};check(map_footprint_cells(map,-1.5f,-1,2,2,&first)&&first.x0==0&&first.x1==2&&first.z0==0&&first.z1==2,"exact raster saved from physical footprint");
+    const TerrainCellRect moved{1,0,3,2},overlap{2,0,4,2},blocked{4,3,5,4},empty{4,0,5,1},invalid{0,0,6,2};
+    auto count=[&](uint32_t x,uint32_t z){uint16_t out{};check(map_occupancy_count(map,x+z*5,&out),"read independent overlay count");return out;};
+    const auto start=map_revision(map);
+    check(map_replace_occupancy(map,nullptr,&first)&&map_revision(map)==start+1,"install opens occupancy transaction once");
+    auto *field=flow_create(map_cell_count(map),budget);uint32_t step{};
+    check(field&&flow_build(field,map,4),"shared route survives count-only changes");
+    check(map_replace_occupancy(map,nullptr,&first)&&map_revision(map)==start+1&&count(0,0)==2&&
+          flow_next(field,map,9,&step)==FlowStatus::step&&step==4,"same raster second owner does not invalidate real flow");
+    MapOccupancyChange stale{};check(map_prepare_occupancy_change(map,&first,nullptr,&stale),"prepared release");
+    check(map_replace_occupancy(map,nullptr,&first)&&map_revision(map)==start+1&&count(0,0)==3&&
+          !map_commit_occupancy_change(map,stale)&&!map_commit_occupancy_change(foreign,stale)&&count(0,0)==3,
+          "count-only mutation and foreign map reject prepared changes");
+    check(map_replace_occupancy(map,&first,nullptr)&&map_replace_occupancy(map,&first,nullptr)&&count(0,0)==1&&map_revision(map)==start+1,"remaining owner preserved");
+    const auto before_base=map_revision(map);
+    check(map_replace_occupancy(map,nullptr,&blocked)&&count(4,3)==1&&map_revision(map)==before_base&&
+          map_replace_occupancy(map,&blocked,nullptr)&&count(4,3)==0&&map_revision(map)==before_base,
+          "overlay on permanently blocked ground does not invalidate routes");
+    check(map_replace_occupancy(map,nullptr,&overlap)&&flow_next(field,map,9,&step)==FlowStatus::stale,"effective occupancy invalidates real flow");
+    flow_destroy(field);
+    const auto before_move=map_revision(map);MapOccupancyChange move{};
+    check(map_prepare_occupancy_change(map,&first,&moved,&move)&&move.changed&&move.effective_changed&&
+          map_revision(map)==before_move&&count(0,0)==1&&count(2,0)==1,"prepared relocation is read-only");
+    check(map_commit_occupancy_change(map,move)&&map_revision(map)==before_move+1&&
+          count(0,0)==0&&count(0,1)==0&&count(1,0)==1&&count(1,1)==1&&count(2,0)==2&&count(2,1)==2&&count(3,0)==1,
+          "relocation applies old-only/new-only delta and preserves intersection/other owners");
+    uint16_t restored{};check(map_cell_cost(map,0,&restored)&&restored==7,"old footprint restores authored weighted cost");
+    const auto before_fail=map_revision(map);
+    MapOccupancyChange failed{};failed.map_identity=123;
+    check(!map_prepare_occupancy_change(map,&first,&moved,&failed)&&failed.map_identity==123&&
+          !map_replace_occupancy(map,&moved,&invalid)&&!map_replace_occupancy(map,&empty,nullptr)&&
+          map_revision(map)==before_fail&&count(1,0)==1&&count(2,0)==2,"invalid/underflow transaction writes nothing");
+    check(map_replace_occupancy(map,&moved,&moved)&&map_revision(map)==before_fail&&count(2,0)==2,"identical footprint stays unchanged");
+    check(map_replace_occupancy(map,&moved,nullptr)&&count(1,0)==0&&count(2,0)==1&&count(3,0)==1&&map_revision(map)==before_fail+1,
+          "final harvest releases exact moved stamp, not original or neighbour");
+    check(map_replace_occupancy(map,&overlap,nullptr)&&count(2,0)==0&&count(3,0)==0,"last surviving owner releases independently");
+    check(!map_replace_occupancy(map,&overlap,nullptr),"double release rejected");
+    // Saturation is possible when many overlapping owners share a raster;
+    // failed destination must not first remove a valid source contribution.
+    const TerrainCellRect source{0,0,1,1},destination{4,0,5,1};
+    check(map_replace_occupancy(map,nullptr,&source),"source for saturation test");
+    for(uint32_t n=0;n<UINT16_MAX;++n)check(map_replace_occupancy(map,nullptr,&destination),"bounded count increment");
+    const auto saturated=map_revision(map);
+    check(!map_replace_occupancy(map,&source,&destination)&&count(0,0)==1&&count(4,0)==UINT16_MAX&&
+          map_revision(map)==saturated,"overflow preflight leaves source and saturated destination intact");
+    check(map_replace_occupancy(map,&destination,&destination)&&map_revision(map)==saturated,"saturated shared intersection is unchanged, not overflow");
+    for(uint32_t n=0;n<UINT16_MAX;++n)check(map_replace_occupancy(map,&destination,nullptr),"bounded count release");
+    check(count(4,0)==0&&map_revision(map)==saturated+1&&map_replace_occupancy(map,&source,nullptr),"only final count removal changes topology");
+    map_destroy(map);map_destroy(foreign);
+}
+void occupancy_reference(){
+    constexpr uint32_t cols=9,rows=7,owners=21;
+    uint16_t costs[cols*rows],reference[cols*rows]{};for(uint32_t i=0;i<cols*rows;++i)costs[i]=i%7?1:0;
+    TerrainCellRect stamps[owners]{};bool active[owners]{};auto *map=make(costs,cols,rows);uint32_t seed=9871;
+    auto random=[&](){seed=seed*1664525u+1013904223u;return seed;};
+    for(uint32_t iteration=0;iteration<2000;++iteration){
+        const uint32_t owner=random()%owners,x=random()%cols,z=random()%rows;
+        const TerrainCellRect next{x,z,x+1+random()%(cols-x),z+1+random()%(rows-z)};
+        const bool installed=random()%3!=0;
+        uint16_t previous[cols*rows];memcpy(previous,reference,sizeof(previous));
+        auto adjust=[&](const TerrainCellRect &r,int delta){for(uint32_t iz=r.z0;iz<r.z1;++iz)for(uint32_t ix=r.x0;ix<r.x1;++ix)reference[ix+iz*cols]=uint16_t(int(reference[ix+iz*cols])+delta);};
+        if(active[owner])adjust(stamps[owner],-1);
+        if(installed)adjust(next,1);
+        bool changed=false;for(uint32_t i=0;i<cols*rows;++i)changed|=costs[i]&&((previous[i]==0)!=(reference[i]==0));
+        const auto revision=map_revision(map);
+        check(map_replace_occupancy(map,active[owner]?&stamps[owner]:nullptr,installed?&next:nullptr)&&
+              map_revision(map)==revision+uint64_t(changed),"exact effective revision equals independent model");
+        stamps[owner]=next;active[owner]=installed;
+        for(uint32_t i=0;i<cols*rows;++i){uint16_t count{},cost{};check(map_occupancy_count(map,i,&count)&&count==reference[i]&&
+            map_cell_cost(map,i,&cost)&&cost==(reference[i]?0:costs[i]),"every cell matches independently accumulated owner stamps");}
+    }
+    map_destroy(map);
+}
 void weighted() {
     const uint16_t costs[]{1, 9, 1, 1, 1, 1};
     auto *map = make(costs, 3, 2);
@@ -277,6 +353,7 @@ int main() {
           "invalid configuration and memory budgets");
     heightfield();
     obstacles();
+    occupancy_transactions();occupancy_reference();
     weighted();
     radius();
     compare_reference();

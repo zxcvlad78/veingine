@@ -396,7 +396,7 @@ TerrainMap *map_create(const TerrainDefinition &def, size_t max_bytes) {
     auto *map = static_cast<TerrainMap *>(malloc(bytes));
     if (!map)
         return nullptr;
-    *map = {def.columns, def.rows, count, 0, def.cell_size, identity(), 1, nullptr, nullptr, nullptr,
+    *map = {def.columns, def.rows, count, 0, def.cell_size, identity(), 1,1, nullptr, nullptr, nullptr,
             def.max_gradient, vertices,def.water_enabled,def.water_level,nullptr};
     if (!map->identity) {
         free(map);
@@ -495,26 +495,76 @@ bool map_footprints_share_cells(const TerrainMap *map, float ax, float az, float
            rectangle(map->columns, map->rows, map->cell_size, bx, bz, bw, bd, &b) && a.x0 < b.x1 &&
            b.x0 < a.x1 && a.z0 < b.z1 && b.z0 < a.z1;
 }
-bool map_block_footprint(TerrainMap *map, float x, float z, float width, float depth, bool blocked) {
-    CellRect rect{};
-    if (!map || map->revision == UINT64_MAX ||
-        !rectangle(map->columns, map->rows, map->cell_size, x, z, width, depth, &rect))
-        return false;
-    for (uint32_t row = rect.z0; row < rect.z1; ++row)
-        for (uint32_t col = rect.x0; col < rect.x1; ++col) {
-            const uint16_t count = map->overlay[col + row * map->columns];
-            if (blocked ? count == UINT16_MAX : !count)
-                return false;
-        }
-    for (uint32_t row = rect.z0; row < rect.z1; ++row)
-        for (uint32_t col = rect.x0; col < rect.x1; ++col) {
-            auto &count = map->overlay[col + row * map->columns];
-            if (blocked)
-                ++count;
-            else
-                --count;
-        }
-    ++map->revision;
-    return true;
+bool map_footprint_cells(const TerrainMap *map,float x,float z,float width,float depth,TerrainCellRect *out){
+    return map&&out&&rectangle(map->columns,map->rows,map->cell_size,x,z,width,depth,out);
+}
+bool map_occupancy_count(const TerrainMap *map,uint32_t cell,uint16_t *out){
+    if(!map||!out||cell>=map->count)return false;
+    *out=map->overlay[cell];return true;
+}
+namespace {
+bool valid_rect(const TerrainMap &m,const TerrainCellRect &r){
+    return r.x0<r.x1&&r.z0<r.z1&&r.x1<=m.columns&&r.z1<=m.rows;
+}
+bool inside_rect(const TerrainCellRect &r,uint32_t x,uint32_t z){
+    return x>=r.x0&&x<r.x1&&z>=r.z0&&z<r.z1;
+}
+void apply_occupancy(TerrainMap &m,const MapOccupancyChange &change){
+    if(!change.changed)return;
+    if(change.had_previous){const auto &r=change.previous;
+        for(uint32_t z=r.z0;z<r.z1;++z)for(uint32_t x=r.x0;x<r.x1;++x)
+            if(!change.has_next||!inside_rect(change.next,x,z))--m.overlay[x+z*m.columns];}
+    if(change.has_next){const auto &r=change.next;
+        for(uint32_t z=r.z0;z<r.z1;++z)for(uint32_t x=r.x0;x<r.x1;++x)
+            if(!change.had_previous||!inside_rect(change.previous,x,z))++m.overlay[x+z*m.columns];}
+    ++m.occupancy_revision;
+    if(change.effective_changed)++m.revision;
+}
+}
+bool map_prepare_occupancy_change(const TerrainMap *map,const TerrainCellRect *previous,
+                                  const TerrainCellRect *next,MapOccupancyChange *out){
+    if(!map||!out||(previous&&!valid_rect(*map,*previous))||(next&&!valid_rect(*map,*next)))return false;
+    MapOccupancyChange change{};
+    change.had_previous=previous!=nullptr;change.has_next=next!=nullptr;
+    if(previous)change.previous=*previous;
+    if(next)change.next=*next;
+    change.map_identity=map->identity;change.terrain_revision=map->revision;change.occupancy_revision=map->occupancy_revision;
+    // Validate every old contribution including the unchanged intersection.
+    // Visits are O(area old + area new), not the union's bounding rectangle.
+    if(previous)for(uint32_t z=previous->z0;z<previous->z1;++z)for(uint32_t x=previous->x0;x<previous->x1;++x){
+        const uint32_t cell=x+z*map->columns;const uint16_t count=map->overlay[cell];
+        if(!count)return false;
+        if(next&&inside_rect(*next,x,z))continue;
+        change.changed=true;change.effective_changed|=count==1&&map->base[cell]!=0;
+    }
+    if(next)for(uint32_t z=next->z0;z<next->z1;++z)for(uint32_t x=next->x0;x<next->x1;++x){
+        if(previous&&inside_rect(*previous,x,z))continue;
+        const uint32_t cell=x+z*map->columns;const uint16_t count=map->overlay[cell];
+        if(count==UINT16_MAX)return false;
+        change.changed=true;change.effective_changed|=count==0&&map->base[cell]!=0;
+    }
+    if((change.changed&&map->occupancy_revision==UINT64_MAX)||(change.effective_changed&&map->revision==UINT64_MAX))return false;
+    *out=change;return true;
+}
+bool map_commit_occupancy_change(TerrainMap *map,const MapOccupancyChange &prepared){
+    if(!map||prepared.map_identity!=map->identity||prepared.terrain_revision!=map->revision||
+       prepared.occupancy_revision!=map->occupancy_revision)return false;
+    // Revalidate public POD token fields as fail-closed native input. Under
+    // the owner-thread contract, successful preparation followed by no map
+    // mutation guarantees this bounded check cannot fail.
+    MapOccupancyChange checked{};
+    if(!map_prepare_occupancy_change(map,prepared.had_previous?&prepared.previous:nullptr,
+       prepared.has_next?&prepared.next:nullptr,&checked)||checked.changed!=prepared.changed||
+       checked.effective_changed!=prepared.effective_changed)return false;
+    apply_occupancy(*map,checked);return true;
+}
+bool map_replace_occupancy(TerrainMap *map,const TerrainCellRect *previous,const TerrainCellRect *next){
+    MapOccupancyChange change{};
+    if(!map_prepare_occupancy_change(map,previous,next,&change))return false;
+    apply_occupancy(*map,change);return true;
+}
+bool map_block_footprint(TerrainMap *map,float x,float z,float width,float depth,bool blocked){
+    TerrainCellRect rect{};
+    return map_footprint_cells(map,x,z,width,depth,&rect)&&map_replace_occupancy(map,blocked?nullptr:&rect,blocked?&rect:nullptr);
 }
 } // namespace veingine::examples::veinbash

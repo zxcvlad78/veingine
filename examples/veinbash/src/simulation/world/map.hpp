@@ -52,7 +52,7 @@ bool terrain_footprint_clear(const TerrainDefinition &, float x, float z, float 
 // One owner-thread resource per simulation world, not a component per actor.
 // Starts from immutable terrain; dynamic blockage is a separate refcounted
 // overlay. Read queries require no allocations/locks, and can be concurrent
-// during a read-only phase; mutations invalidate all previously built flows.
+// during a read-only phase; effective cost changes invalidate built flows.
 struct TerrainMap;
 bool map_sample(const TerrainMap *, float x, float z, float *height, float normal[3] = nullptr);
 TerrainMap *map_create(const TerrainDefinition &, size_t max_bytes);
@@ -78,6 +78,26 @@ bool map_footprint_clear(const TerrainMap *, float x, float z, float width, floa
 // even if their continuous footprints do not touch.
 bool map_footprints_share_cells(const TerrainMap *, float ax, float az, float aw, float ad, float bx,
                                 float bz, float bw, float bd);
+// Rasterize an installed footprint once; retain this exact rectangle in its
+// ECS owner. Native relocation must release the old raster, not recalculate it
+// from the entity's possibly changed Transform.
+bool map_footprint_cells(const TerrainMap *,float x,float z,float width,float depth,TerrainCellRect *);
+bool map_occupancy_count(const TerrainMap *,uint32_t cell,uint16_t *out);
+// An owner-thread prepared transaction. Fields are read-only to callers;
+// commit verifies map identity, terrain revision and overlay-count revision.
+// A count-only change can invalidate a transaction without invalidating paths.
+struct MapOccupancyChange {
+    TerrainCellRect previous{},next{};
+    uint64_t map_identity{},terrain_revision{},occupancy_revision{};
+    bool had_previous{},has_next{},changed{},effective_changed{};
+};
+// Null previous = install; null next = release. Both present = replace;
+// intersection cells keep their existing count. Both null = no-op. No write
+// on failure, including output. Old raster ownership is the caller's duty.
+bool map_prepare_occupancy_change(const TerrainMap *,const TerrainCellRect *previous,
+                                  const TerrainCellRect *next,MapOccupancyChange *out);
+bool map_commit_occupancy_change(TerrainMap *,const MapOccupancyChange &);
+bool map_replace_occupancy(TerrainMap *,const TerrainCellRect *previous,const TerrainCellRect *next);
 // Block/unblock all intersected cells atomically, retaining underlying costs.
 // Each successful block must be paired with the same rectangle on removal;
 // overlapping owners contribute independent counts and cannot erase terrain.

@@ -4,7 +4,7 @@ namespace veingine::examples::veinbash {
 struct TerrainMap {
     uint32_t columns, rows, count, weighted_count;
     float cell_size;
-    uint64_t identity, revision;
+    uint64_t identity, revision,occupancy_revision;
     uint16_t *base, *overlay;
     float *heights;
     float max_gradient;
