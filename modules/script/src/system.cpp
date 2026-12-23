@@ -1,3 +1,4 @@
+#include "veingine/algorithm/heap_sort.hpp"
 #include "veingine/script/system.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/query.hpp"
@@ -66,37 +67,6 @@ ScriptStats script_system_stats(const ScriptSystem *s) {
 static bool less(const Entry &a, const Entry &b) {
     return a.order != b.order ? a.order < b.order : a.entity.index < b.entity.index;
 }
-static void sort(Entry *a, uint32_t n) {
-    bool sorted = true;
-    for (uint32_t i = 1; i < n; ++i)
-        if (less(a[i], a[i - 1])) {
-            sorted = false;
-            break;
-        }
-    if (sorted)
-        return;
-    auto sift = [&](uint32_t root, uint32_t count) {
-        while (root < count / 2) {
-            uint32_t child = root * 2 + 1;
-            if (child + 1 < count && less(a[child], a[child + 1]))
-                ++child;
-            if (!less(a[root], a[child]))
-                break;
-            Entry t = a[root];
-            a[root] = a[child];
-            a[child] = t;
-            root = child;
-        }
-    };
-    for (uint32_t i = n / 2; i; --i)
-        sift(i - 1, n);
-    for (uint32_t i = n; i > 1; --i) {
-        Entry t = a[0];
-        a[0] = a[i - 1];
-        a[i - 1] = t;
-        sift(0, i - 1);
-    }
-}
 struct Args {
     ecs::EcsEntity entity;
     uint64_t delta;
@@ -142,7 +112,7 @@ script::ScriptStatus script_system_run(ScriptSystem *s, schedule::Phase phase, u
     }
     if (status != ecs::ECS_END)
         return invalid(error, capacity, "stale script ECS query");
-    sort(s->entries, n);
+    algorithm::heap_sort(s->entries,n,less);
     s->running = true;
     script::ScriptStatus result = script::SCRIPT_OK;
     for (uint32_t i = 0; i < n; ++i) {

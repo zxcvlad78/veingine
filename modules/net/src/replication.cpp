@@ -1,3 +1,4 @@
+#include "veingine/algorithm/heap_sort.hpp"
 #include "veingine/net/replication.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/query.hpp"
@@ -82,37 +83,6 @@ void replica_destroy(Replicator *r) {
     free(r);
 }
 ReplicaStats replica_stats(const Replicator *r) { return r ? r->stats : ReplicaStats{}; }
-static void sort(Binding *a, uint32_t n) {
-    bool sorted = true;
-    for (uint32_t i = 1; i < n; ++i)
-        if (a[i].id < a[i - 1].id) {
-            sorted = false;
-            break;
-        }
-    if (sorted)
-        return;
-    auto sift = [&](uint32_t root, uint32_t count) {
-        while (root < count / 2) {
-            uint32_t child = root * 2 + 1;
-            if (child + 1 < count && a[child].id < a[child + 1].id)
-                ++child;
-            if (a[root].id >= a[child].id)
-                break;
-            Binding t = a[root];
-            a[root] = a[child];
-            a[child] = t;
-            root = child;
-        }
-    };
-    for (uint32_t i = n / 2; i; --i)
-        sift(i - 1, n);
-    for (uint32_t i = n; i > 1; --i) {
-        Binding t = a[0];
-        a[0] = a[i - 1];
-        a[i - 1] = t;
-        sift(0, i - 1);
-    }
-}
 static ReplicaStatus collect(Replicator *r,ReplicaFilter filter={}) {
     ecs::EcsQuery q{};
     if (ecs::ecs_query_begin(r->world, {&r->identity, 1}, {}, &q) != ecs::ECS_OK)
@@ -138,7 +108,7 @@ static ReplicaStatus collect(Replicator *r,ReplicaFilter filter={}) {
     }
     if (s != ecs::ECS_END)
         return REPLICA_INVALID;
-    sort(r->bindings, n);
+    algorithm::heap_sort(r->bindings,n,[](const Binding &a,const Binding &b){return a.id<b.id;});
     for (uint32_t i = 1; i < n; ++i)
         if (r->bindings[i].id == r->bindings[i - 1].id)
             return REPLICA_INVALID;
