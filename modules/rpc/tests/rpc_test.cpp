@@ -1,4 +1,5 @@
 #include "veingine/rpc/endpoint.hpp"
+#include "veingine/rpc/typed.hpp"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -636,6 +637,48 @@ static void idle_capacity_benchmark() {
     close_fixture(&large);
 }
 
+namespace typed_test {
+namespace r=veingine::rpc;
+namespace sc=veingine::schema;
+struct Request {uint32_t count;};
+struct Response {uint64_t total;};
+bool positive(const void *p){return static_cast<const Request *>(p)->count>0;}
+constexpr sc::Property request_fields[]{{"count","Count",sc::PropertyType::u32,offsetof(Request,count),0}};
+constexpr sc::Property response_fields[]{{"total","Total",sc::PropertyType::u64,offsetof(Response,total),0}};
+constexpr sc::Schema request{"gather.request","Request",request_fields,nullptr,{sizeof(Request),alignof(Request),veingine::ecs::ECS_ARCHETYPE},1,false,positive};
+constexpr sc::Schema response{"gather.response","Response",response_fields,nullptr,{sizeof(Response),alignof(Response),veingine::ecs::ECS_ARCHETYPE},1,false};
+void verify(){
+    const r::MethodSchema server_methods[]{{"gather",&request,&response,r::Direction::client_to_server},{"another",&request,&response,r::Direction::both}};
+    const r::MethodSchema client_methods[]{server_methods[1],server_methods[0]};
+    auto *sm=r::typed_methods_create(server_methods,2,64,64),*cm=r::typed_methods_create(client_methods,2,64,64);
+    CHECK(sm&&cm&&r::typed_methods_wire_bytes(sm)==16);
+    r::RpcConfig scfg{5,4,64,2000,nullptr,0},ccfg=scfg;
+    CHECK(r::typed_methods_config(sm,&scfg)&&r::typed_methods_config(cm,&ccfg));
+    NetServer server{};NetClient client{};NetAddress address{};Rpc sr{},cr{};
+    NetSessionConfig netconfig{{128,256},1,2000,1000};
+    CHECK(net_address(&address,"127.0.0.1",0).status==net_ok&&net_server_open(&server,&address,4,1,netconfig).status==net_ok&&net_local_address(server.listener,&address).status==net_ok&&net_client_open(&client,&address,netconfig,(ns()/1000000ull)).status==net_ok);
+    CHECK(r::rpc_open(&sr,&server,scfg).status==net_ok&&r::rpc_open(&cr,&client,ccfg).status==net_ok);
+    NetPeerId sp{},cp{};auto deadline=(ns()/1000000ull)+5000;
+    while((!sp.generation||!cp.generation)&&(ns()/1000000ull)<deadline){r::TypedEvent a{},b{};CHECK(r::typed_poll(sm,&sr,(ns()/1000000ull),&a).status==net_ok&&r::typed_poll(cm,&cr,(ns()/1000000ull),&b).status==net_ok);if(a.transport.kind==r::rpc_session_event&&a.transport.session.kind==net_session_connected)sp=a.transport.peer;if(b.transport.kind==r::rpc_session_event&&b.transport.session.kind==net_session_connected)cp=b.transport.peer;usleep(1000);}
+    CHECK(sp.generation&&cp.generation);
+    Request bad{0},good{7};RpcCallId call{};
+    CHECK(r::typed_call(cm,&cr,cp,"gather",&bad,(ns()/1000000ull),1000,&call).status==net_invalid);
+    CHECK(r::typed_call(sm,&sr,sp,"gather",&good,(ns()/1000000ull),1000,&call).status==net_invalid);
+    CHECK(r::typed_call(cm,&cr,cp,"gather",&good,(ns()/1000000ull),2000,&call).status==net_ok);
+    bool handled=false,received=false;deadline=(ns()/1000000ull)+3000;
+    while(!received&&(ns()/1000000ull)<deadline){r::TypedEvent a{},b{};CHECK(r::typed_poll(sm,&sr,(ns()/1000000ull),&a).status==net_ok);
+        if(a.transport.kind==r::rpc_request){CHECK(a.valid&&a.method&&!strcmp(a.method->key,"gather")&&static_cast<const Request *>(a.value)->count==7);Response result{49};CHECK(r::typed_reply(sm,&sr,a,r::rpc_success,&result).status==net_ok);handled=true;}
+        CHECK(r::typed_poll(cm,&cr,(ns()/1000000ull),&b).status==net_ok);if(b.transport.kind==r::rpc_response){CHECK(b.valid&&b.transport.call.value==call.value&&b.transport.status==rpc_success&&static_cast<const Response *>(b.value)->total==49);received=true;}usleep(1000);}
+    CHECK(handled&&received);
+    // Raw transport may deliver opaque bytes, but a typed method never executes
+    // without exact signature/direction/schema validation.
+    unsigned char malformed[12]{};CHECK(r::rpc_call(&cr,cp,{2},malformed,sizeof(malformed),(ns()/1000000ull),2000,&call).status==net_ok);
+    bool rejected=false,answered=false;deadline=(ns()/1000000ull)+3000;
+    while(!answered&&(ns()/1000000ull)<deadline){r::TypedEvent a{},b{};CHECK(r::typed_poll(sm,&sr,(ns()/1000000ull),&a).status==net_ok);if(a.transport.kind==r::rpc_invalid_wire){CHECK(!a.valid&&!a.value);rejected=true;}else CHECK(a.transport.kind!=r::rpc_request);CHECK(r::typed_poll(cm,&cr,(ns()/1000000ull),&b).status==net_ok);if(b.transport.kind==r::rpc_response){CHECK(b.valid&&b.transport.status==r::rpc_application_error&&!b.value);answered=true;}usleep(1000);}
+    CHECK(rejected&&answered);
+    r::rpc_close(&cr);r::rpc_close(&sr);net_client_close(&client);net_server_close(&server);r::typed_methods_destroy(cm);r::typed_methods_destroy(sm);
+}
+} // namespace typed_test
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--bench")) {
         benchmark();
@@ -644,6 +687,7 @@ int main(int argc, char **argv) {
     }
     if (argc != 1)
         return 2;
+    typed_test::verify();
     stale_transport_identity_test();
     exclusive_poll_owner_test();
     pre_handshake_close_test();
