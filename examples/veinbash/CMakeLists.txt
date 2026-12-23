@@ -9,6 +9,7 @@ endforeach()
 # Authoritative gameplay and its immutable source schemas. No view or GL.
 add_library(veinbash_sim STATIC
     src/content/match_config.cpp
+    src/content/session_catalog.cpp
     src/content/content.cpp
     src/content/prefab.cpp
     src/content/economy_content.cpp
@@ -67,6 +68,10 @@ if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
     add_test(NAME veinbash_architecture_test COMMAND "${CMAKE_COMMAND}"
         "-Dsource_root=${CMAKE_CURRENT_SOURCE_DIR}" "-Dsim_sources=${sim_sources}"
         "-Dview_sources=${view_sources}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_layers.cmake")
+    add_executable(veinbash_session_catalog_test tests/session_catalog_test.cpp)
+    target_link_libraries(veinbash_session_catalog_test PRIVATE veinbash_sim)
+    target_compile_options(veinbash_session_catalog_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME veinbash_session_catalog_test COMMAND veinbash_session_catalog_test "${CMAKE_CURRENT_SOURCE_DIR}/assets")
     add_executable(veinbash_content_test tests/content_test.cpp)
     target_link_libraries(veinbash_content_test PRIVATE veinbash_sim)
     target_compile_options(veinbash_content_test PRIVATE -Wall -Wextra -Wpedantic)
