@@ -38,6 +38,7 @@ struct MoveOrder {
     MoveState state;
     uint32_t detour_goal{UINT32_MAX}; // local repair target; invalidated with shared route
     uint32_t destination{UINT32_MAX}; // reserved formation cell; otherwise shared route goal
+    uint32_t detour_steps{}; // actual remaining swept BFS edges to retained detour goal
 };
 struct Building {
     uint32_t definition;

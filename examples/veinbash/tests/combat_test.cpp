@@ -28,7 +28,7 @@ struct Fixture {
     v::Combat *combat{};
     e::EcsEntity owner{},enemy{},unit{},target{},friend_unit{},worker{};
 };
-static void fixture(Fixture &f,float x,float z,float tx,float tz,bool early=false,bool cluster=false){
+static void fixture(Fixture &f,float x,float z,float tx,float tz,bool early=false,bool cluster=false,bool wide=false){
     char error[512]{};
     char authored[sizeof(source)+64]{};
     const int size=snprintf(authored,sizeof(authored),"local impact=%s %s",early?"120000000":"nil",source);
@@ -39,7 +39,7 @@ static void fixture(Fixture &f,float x,float z,float tx,float tz,bool early=fals
           f.content.actors[lancer].attack_period_ns==200000000&&f.content.actors[lancer].attack_impact_ns==(early?120000000ULL:200000000ULL)&&f.content.actors[worker].attack_period_ns==0,
           "attack fields resolved and optional no-attack definition");
     check(v::world_create(&f.world,&f.content,{{32,16,16},1<<20}),"world");
-    f.actors=v::actors_create(&f.world,{8,8,1<<20,64});
+    f.actors=v::actors_create(&f.world,{wide?16u:8u,8,1<<20,64,wide?4.f:0.f,wide?8.f:0.f});
     f.combat=v::combat_create(&f.world,f.actors,600000000);
     check(f.actors&&f.combat&&v::world_add_player(&f.world,0,&f.owner)==e::ECS_OK&&
           v::world_add_player(&f.world,0,&f.enemy)==e::ECS_OK,"runtime and owners");
@@ -204,6 +204,43 @@ static void blocked_destination_recovery(){
     check(excluded&&rerouted&&hp(f,f.target)==0,"stalled first access excluded and alternate approach kills");
     shutdown(f);
 }
+// A legal attack access lies beyond a long stationary formation. Its
+// shortest static flow path leads straight into the formation, so real
+// pursuit must keep a local swept detour even while the global rank worsens.
+static void sustained_detour_pursuit(){
+    Fixture f{};fixture(f,-1.5f,.5f,4.5f,.5f,false,false,true);
+    uint32_t blocker_def{};
+    check(v::content_find_actor(f.content,"blocker",&blocker_def),"stationary line definition");
+    v::ActorSpawn line[10]{};e::EcsEntity blockers[10]{};
+    for(unsigned i=0;i<10;++i)line[i]={f.enemy,blocker_def,-.5f,float(i)-4.5f};
+    check(v::actors_spawn(f.actors,line,10,blockers)==v::ACTORS_OK&&
+          v::combat_assign(f.combat,f.owner,f.unit,f.target)==v::COMBAT_OK,"attack behind actual stationary line");
+    tick(f);
+    const auto reserved=task(f,f.unit).reserved_slot;
+    v::RouteProgress initial{};
+    check(v::actors_route_progress(f.actors,f.unit,&initial),"initial global route");
+    unsigned adverse_ticks=0;
+    for(unsigned i=0;i<300&&hp(f,f.target)>0;++i){
+        const auto previous_hp=hp(f,f.target);
+        tick(f);
+        const auto t=task(f,f.unit);
+        v::RouteProgress progress{};
+        if(v::actors_route_progress(f.actors,f.unit,&progress)){
+            if(progress.detour_steps&&progress.rank>initial.rank)++adverse_ticks;
+            check(t.reserved_slot==reserved&&t.failed_count==0,"genuine local progress retains original access despite worse global rank");
+        }
+        const auto p=pos(f,f.unit),q=pos(f,f.target);
+        for(unsigned j=0;j<10;++j){
+            const auto body=pos(f,blockers[j]);
+            check(body.x==line[j].x&&body.z==line[j].z&&
+                  hypotf(p.x-body.x,p.z-body.z)>=.69f-1e-6f,"physical line remains stationary and non-overlapping");
+        }
+        if(hp(f,f.target)<previous_hp)
+            check(hypotf(p.x-q.x,p.z-q.z)<=3.20001f,"detour pursuit strikes only within real reach");
+    }
+    check(adverse_ticks>6&&hp(f,f.target)==0,"detour progresses against global rank longer than retry and lands attacks");
+    shutdown(f);
+}
 static void simultaneous_lethal(bool reverse){
     Fixture f{};fixture(f,-.5f,-.5f,.5f,-.5f,true);
     const auto first=reverse?f.target:f.unit,second=reverse?f.unit:f.target;
@@ -246,7 +283,7 @@ static void aggregated_lethal(bool reverse){
     shutdown(f);
 }
 int main(){impact_phase();
-    malformed();timed_and_lifecycle();pursuit_and_interruption();wall_and_hidden_target();blocked_destination_recovery();
+    malformed();timed_and_lifecycle();pursuit_and_interruption();wall_and_hidden_target();blocked_destination_recovery();sustained_detour_pursuit();
     simultaneous_lethal(false);simultaneous_lethal(true);
     aggregated_lethal(false);aggregated_lethal(true);
     puts("Combat: authored impact phase, timed HP, physical pursuit, walls, visibility, owner, simultaneous and aggregated lethal hits PASS");

@@ -21,6 +21,8 @@ struct CombatTask {
     // Keep progress across alternating travelling/blocked movement states.
     uint64_t stalled_ns{}, best_rank{UINT64_MAX}, route_revision{};
     double best_distance{};
+    uint32_t best_detour_goal{UINT32_MAX},best_detour_steps{UINT32_MAX};
+    double best_detour_distance{};
     uint32_t reserved_slot{UINT32_MAX};
     // Recently failed physical approach destinations for this target location.
     scene::Vec3 failed_origin{};

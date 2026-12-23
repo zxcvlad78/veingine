@@ -64,11 +64,16 @@ ActorStatus actors_move_access_filtered(Actors *,ecs::EcsEntity owner,ecs::EcsEn
 // Revalidate the actor's current reserved access target against physical
 // occupancy, claims and actual interaction range (not intermediate traffic).
 bool actors_access_target_available(Actors *,ecs::EcsEntity actor,float x,float z,float range);
-// Read-only progress of the actual reserved route. Rank decreases on
-// every logical flow-tree step; metres measures continuous distance to that
-// next step center (or the final center when already in the goal cell).
-// An invalid/stale/no-route result leaves outputs unchanged.
-bool actors_route_progress(const Actors *,ecs::EcsEntity actor,uint64_t *rank,double *metres);
+// Both global flow progress and intrinsic local BFS progress. Local
+// rank can decrease while the global rank increases around a physical crowd.
+// Invalid/stale/no-route leaves output unchanged.
+struct RouteProgress {
+    uint64_t rank{};
+    double metres{};
+    uint32_t detour_goal{UINT32_MAX},detour_steps{};
+    double detour_metres{};
+};
+bool actors_route_progress(const Actors *,ecs::EcsEntity actor,RouteProgress *);
 // Bounded physical movement outside an interaction circle: queue staging
 // for an active travel order or clearance after completed work. Optional
 // second circle must also be left clear (the previous work access), avoiding

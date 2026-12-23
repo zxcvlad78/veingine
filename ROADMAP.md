@@ -117,10 +117,11 @@
 
 ### Следующий проход Veinbash: точный контакт и движение (2026-12-23)
 - [ ] Разделить точную позицию рабочей зоны и грубую route cell. Авторские доступы/сокеты на мешах деревьев, руды и зданий; конечный swept path и визуальный IK должны достать фактическую точку работы. Проверка кадрами с ударом/контактом, не только поднятым инструментом.
-- [ ] Довести 1m (или адаптивную) навигационную сетку: тест 1m уже проходит воду, но не authored crossing spawn/production materials. Нужна проверка доступа, поиск достижимых слотов, реальные группы и нагрузка; не переключать конфиг при FAIL.
+- [x] Сетка 1м: авторские зоны доступа, мост, production/recruitment и 3/3 самостоятельных рабочих подтверждены реальной GL-сценой. Следующий шаг — subcell доступ/иерархический путь для больших карт.
 - [ ] Графика по пользовательским референсам: улучшить оригинальные ассеты, контактные эффекты рубки/добычи, естественные силуэты и PBR-слои/подачу, дальнейший UI WoW/WC3. Сравнение реального framebuffer и ручного сценария с референсом, 60 FPS cap и безопасная температура.
 
 ### Veinbash update 23 декабря 13:25
 - [x] Сетка 1м native/actual production+crowd, естественные террасы/проходы, actual resource selection, grid/free placement и continuous unit ring исправлены.
-- [ ] Реальное melee (авторитетная атака, combat cursor, clip7, timing, simultaneous, альтернативный маршрут) native PASS; final GL pursuit/actual damage pending. Дальше полноценный общий order queue Shift+RMB/attack-move, damage types, death lifecycle, precise work contact.
+- [x] Реальное melee: авторитетная атака, combat cursor, clip7, timing, simultaneous impacts, физический обход 20-step, поздний блокированный подход. Native 26/26 CPU, actual GL attack HP120→108/Stop PASS.
+- [ ] Общая очередь приказов Shift+RMB и attack-move, damage types, death lifecycle, precise work contact.
 - [ ] Новые оригинальные HQ/terrain/HUD assets и actual references сравнить в полной сцене после интеграции; растительность/тени/читаемость юнитов продолжают требовать итераций.

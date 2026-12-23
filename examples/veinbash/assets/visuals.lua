@@ -21,14 +21,14 @@ visual_config {
            -- Array order authored by terrain material export: ash, soil, moss, stone.
            rules={
              {height_min=-10,height_max=-2.3,height_width=1.1,slope_min=0,slope_max=.22,slope_width=.10,uv_scale=.25,weight=.65},
-             {height_min=-3,height_max=.5,height_width=1.2,slope_min=0,slope_max=.32,slope_width=.12,uv_scale=.25,weight=.22},
+             {height_min=-3,height_max=.5,height_width=1.2,slope_min=0,slope_max=.32,slope_width=.12,uv_scale=.5,weight=.22},
              {height_min=-1.9,height_max=5.8,height_width=1.5,slope_min=0,slope_max=.2,slope_width=.13,uv_scale=.25,weight=1},
              {height_min=.6,height_max=14,height_width=1.9,slope_min=.13,slope_max=1,slope_width=.12,uv_scale=.25,weight=.8}
            }
          }},
         {id="surface", albedo="textures/vein_surface_albedo.tex", orm="textures/vein_surface_orm.tex",
          normal="textures/vein_surface_normal.tex", emissive_map="", team_mask="textures/vein_surface_team.tex",
-         metallic=1, roughness=1, ao=1, normal_scale=.75, team_strength=.85, emissive={0,0,0}},
+         metallic=1, roughness=1, ao=1, normal_scale=.75, team_strength=1, emissive={0,0,0}},
         {id="water",albedo="textures/vein_water_albedo.tex",orm="textures/vein_water_orm.tex",
          normal="textures/vein_water_normal.tex",emissive_map="",team_mask="",metallic=1,
          roughness=1,ao=1,normal_scale=.7,team_strength=0,emissive={0,0,0}},
@@ -71,7 +71,10 @@ visual_config {
            {mesh="models/forest_pine.mesh",min_pixels=340},
            {mesh="models/forest_pine_lod1.mesh",min_pixels=170},
            {mesh="models/forest_pine_lod2.mesh",min_pixels=0}}},
-        {mesh="models/forest_grass_dense.mesh",material="forest"},
+        {mesh="models/forest_grass_dense.mesh",material="forest",lods={
+           {mesh="models/forest_grass_dense.mesh",min_pixels=95},
+           {mesh="models/forest_grass_dense_lod1.mesh",min_pixels=35},
+           {mesh="models/forest_grass_dense_lod2.mesh",min_pixels=0}}},
         {mesh="models/deposit_ore_outcrop.mesh",material="surface"},
         {mesh="models/deposit_stone_outcrop.mesh",material="surface"},
         {mesh="models/rock_ridge.mesh",material="surface"}

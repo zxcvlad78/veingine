@@ -10,8 +10,10 @@ client_config{
  title="VEINBASH | Reach of the Fallen",
  scenario_title="Reach of the Fallen",
  players={
-  {id="covenant",start="west_basin",tint={.68,.88,1},controlled=true},
-  {id="wayfarers",start="east_rise",tint={1,.48,.33},controlled=false}
+  -- High-chroma affiliation on the existing cloth/banner mask, not a
+  -- uniform body tint: cool blue against warm vermilion at RTS distance.
+  {id="covenant",start="west_basin",tint={.18,.56,1},controlled=true},
+  {id="wayfarers",start="east_rise",tint={1,.16,.075},controlled=false}
  },
  spawns=spawn,
  font="DejaVuSans.ttf",
