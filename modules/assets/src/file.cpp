@@ -4,6 +4,9 @@
 #include <fcntl.h>
 #include <linux/openat2.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -79,5 +82,35 @@ int open_regular_readonly(const char *path) {
         pinned = open(path, O_PATH | O_CLOEXEC);
     } while (pinned < 0 && errno == EINTR);
     return detail::reopen_regular(pinned);
+}
+namespace {
+bool regular_or_absent(const char *path,bool create_only) {
+    struct stat status{};
+    if(lstat(path,&status)==0)return !create_only&&S_ISREG(status.st_mode);
+    return errno==ENOENT;
+}
+}
+bool write_file_atomic(const char *path,bool create_only,FileWriter writer,void *context){
+    if(!path||!*path||!writer||!regular_or_absent(path,create_only))return false;
+    constexpr char suffix[]=".tmp.XXXXXX";
+    const size_t n=strlen(path);
+    if(n>SIZE_MAX-sizeof(suffix))return false;
+    auto *temp=static_cast<char *>(malloc(n+sizeof(suffix)));
+    if(!temp)return false;
+    memcpy(temp,path,n);memcpy(temp+n,suffix,sizeof(suffix));
+    const int fd=mkostemp(temp,O_CLOEXEC);
+    bool ok=false;
+    if(fd>=0){
+        FILE *file=fdopen(fd,"wb");
+        if(file){
+            ok=writer(file,context);
+            if(ok)ok=fflush(file)==0&&fsync(fd)==0;
+            const int closed=fclose(file);ok=ok&&closed==0;
+            if(ok)ok=create_only?renameat2(AT_FDCWD,temp,AT_FDCWD,path,RENAME_NOREPLACE)==0:
+                                 regular_or_absent(path,false)&&rename(temp,path)==0;
+        }else close(fd);
+        if(!ok)unlink(temp);
+    }
+    free(temp);return ok;
 }
 } // namespace veingine::assets

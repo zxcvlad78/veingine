@@ -1,5 +1,6 @@
 #pragma once
 #include "client/assets/assets.hpp"
+#include "client/app/settings.hpp"
 #include "client/ui/minimap_data.hpp"
 #include "client/ui/hud.hpp"
 #include "client/render/portrait.hpp"
@@ -36,6 +37,9 @@ struct SmokeState {
 };
 struct Client {
     MatchRuntime *match{};
+    UserSettings settings{};
+    char *settings_path{};
+    bool settings_warning{};
     ClientAssets assets{};
     ClientPortrait portrait{};
     ClientAudio *audio{};

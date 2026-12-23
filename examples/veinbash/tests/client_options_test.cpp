@@ -36,6 +36,9 @@ int main(){
           !c::parse_options(1,nullptr,&o),"invalid flags rejected before window creation");
     const char *menu_start[]{"veinbash","--menu-smoke-start"};
     const char *menu_exit[]{"veinbash","--menu-smoke-exit"};
+    const char *menu_settings[]{"veinbash","--menu-smoke-settings","--settings-path","prefs.vbs"};
+    const char *menu_settings_missing[]{"veinbash","--menu-smoke-settings"};
+    check(parse(o,menu_settings)&&o.menu_smoke==c::MenuSmoke::settings&&!strcmp(o.settings_path,"prefs.vbs")&&!parse(o,menu_settings_missing),"settings smoke uses explicit isolated profile");
     const char *menu_conflict[]{"veinbash","--menu-smoke-start","--smoke"};
     check(parse(o,menu_start)&&!o.smoke&&o.menu_smoke==c::MenuSmoke::start&&
           parse(o,menu_exit)&&o.menu_smoke==c::MenuSmoke::exit&&!parse(o,menu_conflict),"independent menu diagnostic modes");

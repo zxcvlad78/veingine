@@ -105,6 +105,11 @@ if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
     set_target_properties(veinbash_client_options_test PROPERTIES CXX_EXTENSIONS OFF)
     target_compile_options(veinbash_client_options_test PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME veinbash_client_options_test COMMAND veinbash_client_options_test)
+    add_executable(veinbash_settings_test tests/settings_test.cpp src/client/app/settings.cpp)
+    target_link_libraries(veinbash_settings_test PRIVATE veinbash_view)
+    target_compile_features(veinbash_settings_test PRIVATE cxx_std_20)
+    target_compile_options(veinbash_settings_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME veinbash_settings_test COMMAND veinbash_settings_test)
     foreach(test IN ITEMS inventory economy_content logistics terrain_raycast terrain_paint water_surface crossing construction recruitment combat orders fog placement_snap)
         add_executable(veinbash_${test}_test tests/${test}_test.cpp)
         if(test MATCHES "^(terrain_raycast|terrain_paint|water_surface|crossing)$")
@@ -161,9 +166,9 @@ if(VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))
         endif()
     endforeach()
     add_executable(veinbash_client
-        src/client/app/main.cpp src/client/app/options.cpp src/client/app/lifecycle.cpp src/client/app/runtime.cpp src/client/app/world_runtime.cpp
+        src/client/app/main.cpp src/client/app/settings.cpp src/client/app/options.cpp src/client/app/lifecycle.cpp src/client/app/runtime.cpp src/client/app/world_runtime.cpp
         src/client/render/view.cpp src/client/input/select_input.cpp src/client/input/commands.cpp src/client/input/input.cpp
-        src/client/render/render.cpp src/client/ui/minimap.cpp src/client/ui/minimap_data.cpp src/client/ui/world_overlay.cpp src/client/ui/hud_view.cpp src/client/ui/main_menu.cpp
+        src/client/render/render.cpp src/client/ui/minimap.cpp src/client/ui/minimap_data.cpp src/client/ui/world_overlay.cpp src/client/ui/hud_view.cpp src/client/ui/main_menu.cpp src/client/ui/menu_tree.cpp src/client/ui/settings_page.cpp
         src/client/assets/assets.cpp src/client/assets/lod.cpp src/client/diagnostics/profile.cpp src/client/render/actor_visuals.cpp src/client/ui/hud.cpp src/client/render/portrait.cpp src/client/audio/audio.cpp src/client/audio/definition.cpp src/client/render/weather_fx.cpp src/client/render/impact_fx.cpp
         src/client/diagnostics/smoke_common.cpp src/client/diagnostics/smoke_input.cpp src/client/diagnostics/smoke_environment.cpp src/client/diagnostics/smoke_harvest.cpp
         src/client/diagnostics/smoke_combat.cpp src/client/diagnostics/smoke_economy.cpp src/client/diagnostics/smoke_runner.cpp)
@@ -234,7 +239,9 @@ if(VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))
         add_test(NAME veinbash_client_smoke COMMAND veinbash_client --smoke)
         add_test(NAME veinbash_menu_start_smoke COMMAND veinbash_client --menu-smoke-start)
         add_test(NAME veinbash_menu_exit_smoke COMMAND veinbash_client --menu-smoke-exit)
-        set_tests_properties(veinbash_menu_start_smoke veinbash_menu_exit_smoke PROPERTIES TIMEOUT 60)
+        add_test(NAME veinbash_menu_settings_smoke COMMAND "${CMAKE_COMMAND}"
+            "-Dclient=$<TARGET_FILE:veinbash_client>" "-Dwork=${CMAKE_CURRENT_BINARY_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/menu_settings_smoke.cmake")
+        set_tests_properties(veinbash_menu_start_smoke veinbash_menu_exit_smoke veinbash_menu_settings_smoke PROPERTIES TIMEOUT 60)
         # Software OpenGL CI may need >30 seconds for the actual paced game scenario.
         # This is a test deadline, not a change to the client frame cap.
         set_tests_properties(veinbash_client_smoke PROPERTIES TIMEOUT 60)

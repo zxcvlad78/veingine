@@ -34,7 +34,7 @@ uint64_t pace_frame(Client &c,SDL_WindowFlags flags,uint32_t *out_hz){
     // Every render entry, including diagnostic captures, obeys the configured cap.
     // Inactive windows need fewer GPU submissions; minimized windows need none.
     const uint32_t hz = !c.smoke && !(flags & SDL_WINDOW_INPUT_FOCUS)
-                            ? c.config->background_frame_hz : c.config->frame_hz;
+                            ? c.settings.background : c.settings.foreground;
     if(out_hz)*out_hz=hz;
     constexpr uint64_t ns_per_second = 1000000000ULL;
     const uint64_t period = (ns_per_second + hz - 1) / hz;

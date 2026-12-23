@@ -15,6 +15,9 @@ bool parse_options(int argc,const char *const *argv,RunOptions *out){
             o.menu_smoke=MenuSmoke::start;
         else if (!strcmp(argv[i],"--menu-smoke-exit")&&o.menu_smoke==MenuSmoke::none)
             o.menu_smoke=MenuSmoke::exit;
+        else if (!strcmp(argv[i],"--menu-smoke-settings")&&o.menu_smoke==MenuSmoke::none)
+            o.menu_smoke=MenuSmoke::settings;
+        else if (!strcmp(argv[i],"--settings-path")&&i+1<argc)o.settings_path=argv[++i];
         else if (!strcmp(argv[i], "--visible-smoke"))
             o.visible_smoke = true;
         else if (!strcmp(argv[i], "--production-smoke"))
@@ -67,6 +70,7 @@ bool parse_options(int argc,const char *const *argv,RunOptions *out){
        (o.environment_smoke&&(o.orders_smoke||o.combat_smoke||o.crowd_smoke||o.production_smoke))||(o.environment_capture&&!o.environment_smoke))return false;
     if((o.visible_smoke||o.production_smoke||o.crowd_smoke||o.profile||o.capture_height>0||o.capture_focus||o.capture_hq||o.motion_prefix||o.cargo_capture||o.ui_capture||o.work_capture_prefix||o.resource_capture||o.selection_capture||o.combat_capture||o.combat_smoke||o.orders_smoke||o.environment_smoke)&&!o.smoke)return false;
     if(o.smoke&&o.menu_smoke!=MenuSmoke::none)return false;
+    if(o.menu_smoke==MenuSmoke::settings&&!o.settings_path)return false;
     *out=o;return true;
 }
 } // namespace veingine::examples::veinbash::client

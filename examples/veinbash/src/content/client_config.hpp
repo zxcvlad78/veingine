@@ -39,8 +39,11 @@ struct HudArt {
     uint32_t resource_count,actor_count,building_count;
 };
 inline constexpr uint32_t max_control_groups=16; // bounded hotkey storage
+inline constexpr uint32_t minimum_foreground_fps=20,maximum_foreground_fps=60;
 struct MainMenuStyle {
-    char title[64],start[64],exit[64];
+    char title[64],start[64],exit[64],settings[64];
+    char settings_title[64],foreground_label[64],background_label[64],volume_label[64],fullscreen_label[64],apply_label[64],cancel_label[64];
+    uint32_t settings_height,settings_row_height,settings_font,settings_step,volume_step;
     uint32_t width_percent,max_width,height,padding,gap,title_height,map_height,button_height;
     uint32_t title_font,map_font,button_font;
 };
@@ -81,6 +84,7 @@ assets::AssetLoader client_config_loader();
 // loaded visual counts. Authored view limits do not alter the match config.
 // Failure leaves output untouched.
 bool client_presentation_config(const ClientConfig &,const MatchConfig &,const Content &,PresentationAssetCounts,ecs::EcsConfig *out);
+bool client_pacing_valid(uint32_t foreground,uint32_t background,uint32_t max_catchup,uint64_t step_ns);
 bool client_pacing_valid(const ClientConfig &,const MatchConfig &);
 bool client_view_bind(const ClientConfig &,const MatchConfig &,uint32_t *local_player);
 } // namespace veingine::examples::veinbash

@@ -1,4 +1,5 @@
 #pragma once
+#include <stdio.h>
 
 namespace veingine::assets {
 // Linux direct caller-chosen path (ordinary symlinks are followed). Pin the
@@ -8,4 +9,10 @@ namespace veingine::assets {
 // an owned descriptor (caller closes) or -1 with errno. Unlike AssetServer,
 // does not confine the caller's choice of path to an asset root.
 int open_regular_readonly(const char *path);
+// Caller-chosen destination; stream callback does not close/retain FILE.
+// Replace only a regular file (or absent target); create_only uses atomic
+// no-clobber publication. Flush/fsync/close must all succeed before rename.
+// Existing target remains untouched on failure; not filesystem CAS.
+using FileWriter=bool (*)(FILE *,void *);
+bool write_file_atomic(const char *path,bool create_only,FileWriter,void *context);
 } // namespace veingine::assets

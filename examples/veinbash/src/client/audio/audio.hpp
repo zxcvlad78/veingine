@@ -23,6 +23,7 @@ struct ClientAudioStats {
 // On failure the partially initialized output still owns its mixer; always
 // destroy the server first, then client_audio_destroy.
 bool client_audio_load(ClientAudio **,assets::AssetServer *,const char *config);
+bool client_audio_master_percent(ClientAudio *,uint32_t);
 uint32_t client_audio_entity_capacity(const ClientAudio *);
 // Listener and emitters belong to a separate presentation scene. Only world
 // observations are read from authoritative World/Logistics.

@@ -70,7 +70,7 @@ struct ClientAudio {
     LoadedEvent *events;
     LoadedClip *clips;
     uint32_t event_count,clip_count,voices,sample_rate,scratch_frames;
-    float stride;
+    float stride,authored_master;
     Zone *zones;
     uint32_t zone_count,persistent,group_count;
     GroupState *groups;
@@ -330,7 +330,7 @@ bool client_audio_load(ClientAudio **out,assets::AssetServer *server,const char 
     a->clips=static_cast<LoadedClip *>(calloc(a->clip_count,sizeof(LoadedClip)));
     a->mix=static_cast<float *>(malloc(size_t(2)*a->scratch_frames*sizeof(float)));
     if(!a->events||!a->clips||!a->mix||!a->zones)return false;
-    const float master=d->master;
+    const float master=d->master;a->authored_master=master;
     const uint32_t ramp_frames=(a->sample_rate*d->gain_ramp_ms+999)/1000;
     const size_t budget=size_t(d->pcm_budget_mib)*1024*1024;
     auto *paths=static_cast<PathDef *>(calloc(a->clip_count,sizeof(PathDef)));
@@ -376,6 +376,9 @@ bool client_audio_load(ClientAudio **out,assets::AssetServer *server,const char 
         ok=request_ready(server,a->clip_type,paths[i].path,&a->clips[i].handle);
     free(paths);
     return ok;
+}
+bool client_audio_master_percent(ClientAudio *a,uint32_t percent){
+    return a&&a->mixer&&percent<=100&&audio::audio_set_master_gain(a->mixer,a->authored_master*(float(percent)/100));
 }
 uint32_t client_audio_entity_capacity(const ClientAudio *a){return a?a->voices:0;}
 bool client_audio_attach(ClientAudio *a,const World *world,const Logistics *log,

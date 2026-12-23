@@ -118,11 +118,11 @@ bool smoke_finish(Client &c,const RunOptions &o){
         (unsigned long long)c.diagnostics.audio_footfalls,(unsigned long long)c.diagnostics.audio_contacts,
         (unsigned long long)actual_audio.path_footsteps,(unsigned long long)actual_audio.ground_footsteps,
         (unsigned long long)actual_audio.bridge_footsteps,ok?"PASS":"FAIL");
-    const uint64_t period = (1000000000ULL + c.config->frame_hz - 1) / c.config->frame_hz;
+    const uint64_t period = (1000000000ULL + c.settings.foreground - 1) / c.settings.foreground;
     ok = ok && c.diagnostics.paced_draws > 1 && c.diagnostics.min_draw_interval_ns >= period;
     printf("Veinbash frame pacing: %u draw starts, minimum %.3f ms (cap %u FPS) %s\n",
            c.diagnostics.paced_draws, double(c.diagnostics.min_draw_interval_ns) * 1e-6,
-           c.config->frame_hz, ok ? "PASS" : "FAIL");
+           c.settings.foreground, ok ? "PASS" : "FAIL");
     return ok;
 }
 } // namespace veingine::examples::veinbash::client

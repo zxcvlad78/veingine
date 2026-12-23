@@ -143,15 +143,23 @@ int parse(lua_State *l) {
     string(l, 1, "font", c.font, sizeof(c.font));
     lua_read::field(l,1,"menu");require(l,lua_istable(l,-1),"main menu");
     const int menu=lua_gettop(l);
-    lua_read::keys(l,menu,{"title","start","exit","width_percent","max_width","height","padding","gap","title_height","map_height","button_height","title_font","map_font","button_font"});
+    lua_read::keys(l,menu,{"title","start","exit","settings","settings_title","foreground_label","background_label","volume_label","fullscreen_label","apply_label","cancel_label","settings_height","settings_row_height","settings_font","settings_step","volume_step","width_percent","max_width","height","padding","gap","title_height","map_height","button_height","title_font","map_font","button_font"});
     string(l,menu,"title",c.menu.title,sizeof(c.menu.title));string(l,menu,"start",c.menu.start,sizeof(c.menu.start));string(l,menu,"exit",c.menu.exit,sizeof(c.menu.exit));
+    #define MENU_LABEL(k) string(l,menu,#k,c.menu.k,sizeof(c.menu.k));require(l,*c.menu.k,"empty menu label")
     require(l,*c.menu.title&&*c.menu.start&&*c.menu.exit,"empty menu label");
+    MENU_LABEL(settings);MENU_LABEL(settings_title);MENU_LABEL(foreground_label);MENU_LABEL(background_label);
+    MENU_LABEL(volume_label);MENU_LABEL(fullscreen_label);MENU_LABEL(apply_label);MENU_LABEL(cancel_label);
+#undef MENU_LABEL
 #define M(k,lo,hi) c.menu.k=integer(l,menu,#k,lo,hi)
     M(width_percent,40,100);M(max_width,320,960);M(height,160,640);
     M(padding,0,96);M(gap,0,64);M(title_height,32,120);M(map_height,24,80);M(button_height,32,100);
     M(title_font,12,72);M(map_font,12,40);M(button_font,12,48);
+    M(settings_height,280,640);M(settings_row_height,28,64);M(settings_font,12,32);
+    M(settings_step,1,20);M(volume_step,1,25);
 #undef M
-    require(l,2*c.menu.padding+3*c.menu.gap+c.menu.title_height+c.menu.map_height+2*c.menu.button_height<=c.menu.height&&
+    require(l,2*c.menu.padding+4*c.menu.gap+c.menu.title_height+c.menu.map_height+3*c.menu.button_height<=c.menu.height&&
+              2*c.menu.padding+6*c.menu.gap+c.menu.title_height+6*c.menu.settings_row_height<=c.menu.settings_height&&
+              c.menu.settings_font<=c.menu.settings_row_height&&
               2*c.menu.padding< c.menu.max_width&&2*c.menu.padding<960*c.menu.width_percent/100&&
               c.menu.title_font<=c.menu.title_height&&c.menu.map_font<=c.menu.map_height&&c.menu.button_font<=c.menu.button_height,
               "menu content exceeds minimum viewport");
@@ -218,7 +226,7 @@ int parse(lua_State *l) {
     I(hud_height, 120, 240);
     I(map_side, 64, c.hud_height - 24);
     I(header_height, 30, 80);
-    I(frame_hz,20,240);I(background_frame_hz,1,c.frame_hz);I(max_catchup,1,8);
+    I(frame_hz,minimum_foreground_fps,maximum_foreground_fps);I(background_frame_hz,1,c.frame_hz);I(max_catchup,1,8);
     lua_read::field(l,1,"presentation");
     require(l,lua_istable(l,-1),"presentation ECS limits");
     const int view=lua_gettop(l);
@@ -312,12 +320,14 @@ bool client_presentation_config(const ClientConfig &view,const MatchConfig &matc
     *out={uint32_t(required),limits.max_components,limits.max_archetypes};
     return true;
 }
-bool client_pacing_valid(const ClientConfig &view,const MatchConfig &match){
-    if(!view.frame_hz||!view.background_frame_hz||view.background_frame_hz>view.frame_hz||!view.max_catchup||
-       !match.step_ns||match.step_ns>UINT64_MAX/view.max_catchup)return false;
+bool client_pacing_valid(uint32_t foreground,uint32_t background,uint32_t max_catchup,uint64_t step_ns){
+    if(!foreground||!background||background>foreground||!max_catchup||!step_ns||step_ns>UINT64_MAX/max_catchup)return false;
     constexpr uint64_t ns_per_second=1000000000;
-    const uint64_t slow_period=(ns_per_second+view.background_frame_hz-1)/view.background_frame_hz;
-    return slow_period<=match.step_ns*view.max_catchup;
+    const uint64_t slow_period=(ns_per_second+background-1)/background;
+    return slow_period<=step_ns*max_catchup;
+}
+bool client_pacing_valid(const ClientConfig &view,const MatchConfig &match){
+    return client_pacing_valid(view.frame_hz,view.background_frame_hz,view.max_catchup,match.step_ns);
 }
 bool client_view_bind(const ClientConfig &view,const MatchConfig &match,uint32_t *out){
     if(!out||!view.player_colors||!match.players||view.color_count!=match.player_count)return false;

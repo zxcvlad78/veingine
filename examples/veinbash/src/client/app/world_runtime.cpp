@@ -154,7 +154,7 @@ bool create_world(Client &c) {
     if(!c.content||!c.config||!c.match_config||!c.environment_config||!raw||
        !client_view_bind(*c.config,*c.match_config,&c.local_player))return false;
     const auto &cfg=*c.match_config;
-    if(!client_pacing_valid(*c.config,cfg)){fprintf(stderr,"Client frame pacing exceeds match fixed-tick catch-up budget\n");return false;}
+    if(!settings_valid(c.settings,c.config->max_catchup,cfg.step_ns)){fprintf(stderr,"Client frame pacing exceeds match fixed-tick catch-up budget\n");return false;}
     const auto actor_capacity=actor_visual_world_capacity(c.assets);
     if(!actor_capacity)return false;
     const auto capacity=cfg.world.ecs.max_entities;

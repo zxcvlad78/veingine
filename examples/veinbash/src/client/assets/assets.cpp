@@ -263,7 +263,8 @@ bool client_assets_preload_ui(ClientAssets *out) {
     char path[1024]{};
     const ClientConfig *cfg{};
     if(assets::asset_register(a.server,assets::raw_bytes_asset_loader(),&a.raw_type)!=assets::ASSET_OK||
-       assets::asset_register(a.server,graphics::texture_asset_loader(&a.hud_settings),&a.hud_texture_type)!=assets::ASSET_OK)return false;
+       assets::asset_register(a.server,graphics::texture_asset_loader(&a.hud_settings),&a.hud_texture_type)!=assets::ASSET_OK||
+       assets::asset_register(a.server,match_config_loader(),&a.match_type)!=assets::ASSET_OK)return false;
     cfg=client_config(a);if(!cfg)return false;
     strcpy(path, cfg->font);
     if(!request_ready(a.server,a.raw_type,path,&a.font))return false;
@@ -279,6 +280,15 @@ bool client_assets_preload_ui(ClientAssets *out) {
 }
 const MatchConfig *client_match_config(const ClientAssets &a){
     return static_cast<const MatchConfig *>(assets::asset_get(a.server,a.match,a.match_type));
+}
+bool client_assets_select_match(ClientAssets *out,const char *path){
+    if(!out||!out->server||!path||!*path)return false;
+    auto &a=*out;assets::AssetHandle next{};
+    if(!request_ready(a.server,a.match_type,path,&next))return false;
+    if(a.match.generation&&assets::asset_release(a.server,a.match)!=assets::ASSET_OK){
+        assets::asset_release(a.server,next);return false;
+    }
+    a.match=next;return true;
 }
 bool client_assets_preload(ClientAssets *out,const char *scenario,const char *match_config,const char *economy_config,
                            const char *visual_config, const char *environment_config) {
@@ -299,8 +309,7 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
         assets::asset_register(a.server,animation::rig_asset_loader(),&a.rig_type)!=assets::ASSET_OK||
         assets::asset_register(a.server,renderer3d::skin_palette_asset_loader(),&a.skin_palette_type)!=assets::ASSET_OK||
         assets::asset_register(a.server,environment_config_loader(),&a.environment_type)!=assets::ASSET_OK||
-        assets::asset_register(a.server,match_config_loader(),&a.match_type)!=assets::ASSET_OK||
-        !request_ready(a.server,a.match_type,match_config,&a.match)||
+        !client_assets_select_match(&a,match_config)||
         !request_ready(a.server,a.environment_type,environment_config,&a.environment)||
         !request_ready(a.server,a.content_type,scenario,&a.content)||
         !request_ready(a.server,a.economy_type,economy_config,&a.economy)||

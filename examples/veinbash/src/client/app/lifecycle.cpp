@@ -16,14 +16,20 @@
 #include <stdlib.h>
 
 namespace veingine::examples::veinbash::client {
+namespace {
+bool fullscreen_now(const Client &c){return bool(SDL_GetWindowFlags(c.window.handle)&SDL_WINDOW_FULLSCREEN);}
+bool set_fullscreen(Client &c,bool enabled){
+    return SDL_SetWindowFullscreen(c.window.handle,enabled)&&SDL_SyncWindow(c.window.handle)&&fullscreen_now(c)==enabled;
+}
+}
 bool init_shell(Client &c, const RunOptions &options) {
     status(c,"Load authored client configuration");
     if(!client_assets_open(&c.assets,options.root,options.view)) return false;
     const auto *config=client_config(c.assets);
     if(!config || !pl::window_open(&c.window,{config->title,int(config->window_width),int(config->window_height),
                             3,3,0,(c.smoke&&!c.visible_smoke)||options.menu_smoke!=MenuSmoke::none,true},&c.window_error)) return false;
-    status(c,"Load shared UI assets");
-    if(!client_assets_preload_ui(&c.assets))return false;
+    status(c,"Load shared UI assets and validate selected match configuration");
+    if(!client_assets_preload_ui(&c.assets)||!client_assets_select_match(&c.assets,options.match))return false;
     status(c, "Rasterize the font from confined AssetServer bytes");
     const auto *font_data = static_cast<const assets::RawBytes *>(
         assets::asset_get(c.assets.server, c.assets.font, c.assets.raw_type));
@@ -42,14 +48,61 @@ bool init_shell(Client &c, const RunOptions &options) {
     ui::ui_font_release_pixels(&c.font);
     c.hud = ui::ui_create({hud_vertex_budget, 4096, 8, c.font_texture.id, {}, {.5f / c.font.width, .5f / c.font.height}});
     c.config=client_config(c.assets);
+    c.match_config=client_match_config(c.assets);
+    if(!c.config||!c.match_config)return false;
+    c.settings={c.config->frame_hz,c.config->background_frame_hz,100,false};
+    if(!settings_valid(c.settings,c.config->max_catchup,c.match_config->step_ns))return false;
+    // Diagnostics never touch the user's persistent profile unless an explicit
+    // test path was supplied. SDL provides the platform-specific private directory.
+    if(options.settings_path)c.settings_path=SDL_strdup(options.settings_path);
+    else if(!options.smoke&&options.menu_smoke==MenuSmoke::none){
+        char *dir=SDL_GetPrefPath("Veingine","Veinbash");
+        if(dir){c.settings_path=SDL_strdup(dir);SDL_free(dir);}
+        if(c.settings_path){
+            const auto len=strlen(c.settings_path);
+            constexpr char filename[]="settings.vbs";
+            char *path=static_cast<char *>(SDL_realloc(c.settings_path,len+sizeof(filename)));
+            if(!path)return false;
+            c.settings_path=path;memcpy(path+len,filename,sizeof(filename));
+        }
+    }
+    if(options.settings_path&&!c.settings_path)return false;
+    if(!options.smoke&&options.menu_smoke==MenuSmoke::none&&!c.settings_path)c.settings_warning=true;
+    UserSettings stored{};
+    if(c.settings_path){
+        const auto read=settings_read(c.settings_path,c.config->max_catchup,c.match_config->step_ns,&stored);
+        if(read==SettingsRead::ready){
+            if(!stored.fullscreen||(set_fullscreen(c,true)))c.settings=stored;
+            else { set_fullscreen(c,false);c.settings.fullscreen=fullscreen_now(c);c.settings_warning=true; }
+        }else if(read==SettingsRead::invalid)c.settings_warning=true;
+    }
     SDL_SetWindowMinimumSize(c.window.handle,960,640);
     return c.config&&c.hud&&ug::ui_gl_create(&c.hud_gl,&c.error);
 }
+bool apply_settings(Client &c,const UserSettings &candidate,const char **error){
+    if(error)*error=nullptr;
+    auto fail=[error](const char *reason){if(error)*error=reason;return false;};
+    if(!c.settings_path)return fail("Settings profile unavailable");
+    if(!c.config||!c.match_config||!settings_valid(candidate,c.config->max_catchup,c.match_config->step_ns))
+        return fail("Frame rate conflicts with match catch-up budget");
+    const bool changed=candidate.fullscreen!=fullscreen_now(c);
+    if(changed&&!set_fullscreen(c,candidate.fullscreen)){
+        if(!set_fullscreen(c,c.settings.fullscreen))c.settings.fullscreen=fullscreen_now(c);
+        return fail("Window mode rejected");
+    }
+    if(!settings_save(c.settings_path,candidate,c.config->max_catchup,c.match_config->step_ns)){
+        if(changed&&!set_fullscreen(c,c.settings.fullscreen)){
+            c.settings.fullscreen=fullscreen_now(c);return fail("Save failed; window mode rollback rejected");
+        }
+        return fail("Could not save settings");
+    }
+    c.settings=candidate;c.settings_warning=false;return true;
+}
 bool init_match(Client &c,const RunOptions &options){
     status(c,"Preload content and visual assets into the same registry");
-    c.config=nullptr; // requests invalidate borrowed catalog pointers
+    c.config=nullptr;c.match_config=nullptr; // requests invalidate borrowed catalog pointers
     if(!client_assets_preload(&c.assets,options.scenario,options.match,options.economy,options.visuals,options.environment))return false;
-    if (!client_audio_load(&c.audio,c.assets.server,options.audio)||
+    if (!client_audio_load(&c.audio,c.assets.server,options.audio)||!client_audio_master_percent(c.audio,c.settings.master_percent)||
         !client_impact_fx_load(&c.impact_fx,c.assets.server,c.assets.srgb_type,options.impact_fx,&c.error)||!create_world(c)) return false;
     if(!client_audio_attach(c.audio,&c.match->world,c.match->logistics,c.present.ecs,c.present.scene,c.camera,!c.smoke,&c.match->economy)||
        !client_impact_fx_attach(c.impact_fx,&c.match->world,c.match->logistics))return false;
@@ -120,6 +173,7 @@ bool init_match(Client &c,const RunOptions &options){
     return ready;
 }
 void cleanup(Client &c) {
+    SDL_free(c.settings_path);c.settings_path=nullptr;
     SDL_ShowCursor();free(c.deposit_bounds);free(c.deposit_bounds_valid);free(c.deposit_seen);
     ui::ui_destroy(c.hud);
     if (c.window.context) {

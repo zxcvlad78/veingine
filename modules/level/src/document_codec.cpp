@@ -339,58 +339,22 @@ static bool read_record(FILE *file, const State &s, Codec &c, uint32_t version, 
     *mesh_present = c.seen[mesh_schema];
     return validated(o, out);
 }
-static bool regular_or_absent(const char *path,bool create_only=false) {
-    struct stat status{};
-    if (lstat(path, &status) == 0)
-        return !create_only&&S_ISREG(status.st_mode);
-    return errno == ENOENT;
-}
 } // namespace
 
-static bool save_document(const Document *d, const char *path,bool create_only) {
-    if (!d || !path || !*path || !regular_or_absent(path,create_only))
-        return false;
-    constexpr char suffix[] = ".tmp.XXXXXX";
-    const size_t n = strlen(path);
-    if (n > SIZE_MAX - sizeof(suffix))
-        return false;
+static bool save_document(const Document *d,const char *path,bool create_only){
+    if(!d||!path||!*path)return false;
     Codec codec{};
-    if (!codec_create(d->state, codec, false))
-        return false;
-    auto *temp = static_cast<char *>(malloc(n + sizeof(suffix)));
-    if (!temp) {
-        codec_destroy(codec);
-        return false;
-    }
-    memcpy(temp, path, n);
-    memcpy(temp + n, suffix, sizeof(suffix));
-    const int fd = mkostemp(temp, O_CLOEXEC);
-    bool ok = false;
-    if (fd >= 0) {
-        FILE *file = fdopen(fd, "wb");
-        if (file) {
-            ok = write_bytes(file, magic, sizeof(magic)) && write_u32(file, format_version) &&
-                 write_u32(file, d->state.count) && write_u64(file, d->next_id);
-            for (uint32_t i = 0; ok && i < d->state.count; ++i)
-                ok = write_v3(file, d->state, i, codec);
-            if (ok)
-                ok = fflush(file) == 0 && fsync(fd) == 0;
-            const int closed = fclose(file);
-            ok = ok && closed == 0;
-            if (ok)
-                // Create-only publication cannot clobber any concurrent creator.
-                // Confirmed replacement is not a filesystem CAS: external
-                // replacement between the check and rename remains outside contract.
-                ok = create_only ? renameat2(AT_FDCWD,temp,AT_FDCWD,path,RENAME_NOREPLACE)==0 :
-                     regular_or_absent(path) && rename(temp, path) == 0;
-        } else
-            close(fd);
-        if (!ok)
-            unlink(temp);
-    }
-    free(temp);
-    codec_destroy(codec);
-    return ok;
+    if(!codec_create(d->state,codec,false))return false;
+    struct SaveContext {const Document *document;Codec *codec;};
+    SaveContext context{d,&codec};
+    const bool ok=veingine::assets::write_file_atomic(path,create_only,[](FILE *file,void *opaque){
+        const auto &ctx=*static_cast<SaveContext *>(opaque);const auto *doc=ctx.document;
+        bool written=write_bytes(file,magic,sizeof(magic))&&write_u32(file,format_version)&&
+                     write_u32(file,doc->state.count)&&write_u64(file,doc->next_id);
+        for(uint32_t i=0;written&&i<doc->state.count;++i)written=write_v3(file,doc->state,i,*ctx.codec);
+        return written;
+    },&context);
+    codec_destroy(codec);return ok;
 }
 bool document_save(const Document *d,const char *path){return save_document(d,path,false);}
 bool document_save_new(const Document *d,const char *path){return save_document(d,path,true);}
