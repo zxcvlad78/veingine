@@ -146,7 +146,7 @@ int main(int argc,char **argv){
         check(v::logistics_building_access(log,owner,from,&access),"storage access for relocation");
         const auto *actor=static_cast<const v::Actor *>(e::ecs_get_const(world.ecs,unit,world.actor));
         check(actor!=nullptr,"relocating worker");
-        const float radius=c->actors[actor->definition].radius,step=v::map_cell_size(world.map);
+        const float radius=prefab_radius(*c->actors[actor->definition]),step=v::map_cell_size(world.map);
         for(unsigned ring=1;ring<=3;++ring)for(int dz=-int(ring);dz<=int(ring);++dz)for(int dx=-int(ring);dx<=int(ring);++dx){
             if(abs(dx)!=int(ring)&&abs(dz)!=int(ring))continue;
             const float x=access.x+dx*step,z=access.z+dz*step;
@@ -174,9 +174,9 @@ int main(int argc,char **argv){
         const float cell_size=v::map_cell_size(world.map);
         // The search bounds are metres derived from the actual workshop
         // footprint, not an implicit dependence on the old 2m cell size.
-        const auto &shape=c->buildings[recipe.building];
-        const unsigned min_ring=unsigned(ceil(fmax(shape.width,shape.depth)*.5/cell_size));
-        const unsigned max_ring=unsigned(ceil(fmax(shape.width,shape.depth)*4/cell_size));
+        const auto &shape=*c->buildings[recipe.building];
+        const unsigned min_ring=unsigned(ceil(fmax(prefab_width(shape),prefab_depth(shape))*.5/cell_size));
+        const unsigned max_ring=unsigned(ceil(fmax(prefab_width(shape),prefab_depth(shape))*4/cell_size));
         for(unsigned ring=min_ring;ring<max_ring&&!site.generation;++ring)
             for(int dz=-int(ring);dz<=int(ring)&&!site.generation;++dz)
                 for(int dx=-int(ring);dx<=int(ring)&&!site.generation;++dx){
@@ -217,7 +217,7 @@ int main(int argc,char **argv){
                 const auto &d=economy.deposits[dep];
                 const auto *p=static_cast<const s::Transform *>(e::ecs_get_const(world.ecs,builder,world.scene.local));
                 const auto *a=static_cast<const v::Actor *>(e::ecs_get_const(world.ecs,builder,world.actor));
-                const float radius=c->actors[a->definition].radius;
+                const float radius=prefab_radius(*c->actors[a->definition]);
                 uint32_t current{};float x{},z{};
                 v::map_world_to_cell(world.map,p->translation.x,p->translation.z,&current);
                 v::map_cell_center(world.map,current,&x,&z);
@@ -282,7 +282,7 @@ int main(int argc,char **argv){
         check(after_hq==prior_hq+recipe.outputs[0].quantity&&v::inventory_integrity(stock),"finished products physically hauled to HQ");
         printf("Shipped production: site at %.1f,%.1f, real construction %.2fs incl. approach, %llu %s produced and hauled to HQ.\n",
                site_center.x,site_center.z,double(used_ticks+1)*double(step_ns)*1e-9,
-               (unsigned long long)recipe.outputs[0].quantity,c->resources[recipe.outputs[0].resource].name);
+               (unsigned long long)recipe.outputs[0].quantity,prefab_name(*c->resources[recipe.outputs[0].resource]));
         check(v::logistics_cancel(log,owner,builder)==v::LOGISTICS_OK&&move_away(builder,storage),"clear HQ access for later production");
         ++completed_recipes;
     }
@@ -387,8 +387,8 @@ int main(int argc,char **argv){
     }
     check(final_harvest>initial_harvest&&v::inventory_integrity(stock),"newborn completed actual delivery");
     printf("Shipped recruitment: %s trained, %s crafted/equipped, population %u -> %u; new worker delivered %llu %s.\n",
-        c->actors[training_def.actor].name,c->resources[tool].name,before_population,before_population+1,
-        (unsigned long long)(final_harvest-initial_harvest),c->resources[harvested].name);
+        prefab_name(*c->actors[training_def.actor]),prefab_name(*c->resources[tool]),before_population,before_population+1,
+        (unsigned long long)(final_harvest-initial_harvest),prefab_name(*c->resources[harvested]));
     v::recruitment_destroy(training);
     free(units);free(spawns);free(hq);free(players);
     v::construction_destroy(construction);v::logistics_destroy(log);v::actors_destroy(actors);v::world_destroy(&world);v::economy_definitions_destroy(&economy);

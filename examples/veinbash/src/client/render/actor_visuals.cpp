@@ -59,7 +59,7 @@ bool selected_attachment(const World &w,InventoryLedger *ledger,const ActorSkinA
         if(!inventory_quantity(ledger,actor,e.resource,&count))return false;
         uint64_t reserved{};if(!inventory_equipped_quantity(ledger,actor,e.resource,&reserved)||reserved>count)return false;
         count-=reserved;
-        const double weight=double(count)*w.content->resources[e.resource].unit_mass;
+        const double weight=double(count)*prefab_unit_mass(*w.content->resources[e.resource]);
         if(weight>mass){mass=weight;*cargo=&e;}
     }
     return true;
@@ -372,7 +372,7 @@ bool actor_visual_update(World &w,const renderer3d::RenderComponents &ids,const 
             if(combat){
                 CombatTask order{};
                 if(combat_task(combat,batch.entities[i],&order)&&order.phase==COMBAT_STRIKING){
-                    const auto period=w.content->actors[actors[i].definition].attack_period_ns;
+                    const auto period=prefab_attack_period_ns(*w.content->actors[actors[i].definition]);
                     if(!period||skin.attack_clip==UINT32_MAX)return false;
                     action=skin.attack_clip;target_entity=order.target;attacking=true;
                     attack_time=double(order.elapsed_ns)/period*skin.attack_clip_seconds;

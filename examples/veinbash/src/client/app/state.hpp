@@ -103,6 +103,6 @@ struct Client {
     uint64_t last_draw_ns{};
     double visual_seconds{};
     SmokeState diagnostics{};
-    char status[160]{};
+    char status[320]{}; // full reflected display name plus activity text
 };
 } // namespace veingine::examples::veinbash::client

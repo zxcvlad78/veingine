@@ -15,15 +15,16 @@ static void check(bool valid, const char *label) {
 }
 static const v::ContentLimits limits{4096, 1 << 20, 4 << 20, 1 << 16, 1000000};
 static constexpr char source[] =
-    "local costs={} for i=1,400 do costs[i]=1 end return {version=2,"
-    "resources={{id='axe',name='Axe',unit_mass=1},{id='plank',name='Plank',unit_mass=1},{id='timber',name='"
-    "Timber',unit_mass=2}},"
-    "actors={{id='worker',name='Worker',mesh='worker.mesh',hp=100,speed=3,radius=.2},"
-    "{id='unarmed',name='Unarmed',mesh='worker.mesh',hp=100,speed=3,radius=.2}},"
-    "buildings={{id='sawmill',name='Sawmill',mesh='sawmill.mesh',hp=100,width=1,depth=1},"
-    "{id='store',name='Store',mesh='store.mesh',hp=100,width=1,depth=1}},"
-    "map={columns=20,rows=20,cell_size=1,costs=costs,objects=harvest and {{mesh='tree.mesh',x=3.5,z=-5.5,yaw=.4,scale=1.2,width=.8,depth=.8,"
-    "harvest={resource='timber',required_tool='axe',quantity=5,work_ns=400000000,interact_range=1.8}}} or {},starts={{id='hall',building='store',x=-5.5,z=-5.5}}}}";
+    "local costs={} for i=1,400 do costs[i]=1 end return {version=3,prefabs={{id='axe',components={identity={name='Axe'},item_mass={unit_mass=1}}"
+    "},\n"
+    "{id='plank',components={identity={name='Plank'},item_mass={unit_mass=1}}},\n"
+    "{id='timber',components={identity={name='Timber'},item_mass={unit_mass=2}}},\n"
+    "{id='worker',components={identity={name='Worker'},mesh={key='worker.mesh'},health={hp=100},motion={speed=3,radius=.2}}},\n"
+    "{id='unarmed',components={identity={name='Unarmed'},mesh={key='worker.mesh'},health={hp=100},motion={speed=3,radius=.2}}},\n"
+    "{id='sawmill',components={identity={name='Sawmill'},mesh={key='sawmill.mesh'},health={hp=100},footprint={width=1,depth=1}}},\n"
+    "{id='store',components={identity={name='Store'},mesh={key='store.mesh'},health={hp=100},footprint={width=1,depth=1}}}},map={columns=20,rows="
+    "20,cell_size=1,costs=costs,objects=harvest and {{mesh='tree.mesh',x=3.5,z=-5.5,yaw=.4,scale=1.2,width=.8,depth=.8,harvest={resource='timber'"
+    ",required_tool='axe',quantity=5,work_ns=400000000,interact_range=1.8}}} or {},starts={{id='hall',building='store',x=-5.5,z=-5.5}}}}";
 struct Fixture {
     v::Content c;
     v::EconomyActor actors_def[2];

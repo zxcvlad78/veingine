@@ -21,13 +21,10 @@ static void static_layout() {
     // the same cell; the decoration must not block its own cell. A path runs
     // through both and through an originally blocked terrain cell.
     constexpr char source[] =
-        "return {version=2,resources={},actors={},buildings={{id='hall',name='Hall',mesh='hall.mesh',hp=1,width=.4,depth=.4}},"
-        "map={columns=4,rows=4,cell_size=2,costs={3,3,3,3,3,3,3,3,0,3,3,3,3,3,3,3},"
-        "starts={{id='start',building='hall',x=-3,z=-3}},"
-        "objects={{mesh='tree.mesh',x=1,z=1,yaw=0,scale=2,width=.6,depth=.6},"
-        "{mesh='rock.mesh',x=1.2,z=1,yaw=1,scale=1,width=.6,depth=.6},"
-        "{mesh='herb.mesh',x=3,z=1,yaw=0,scale=1,width=0,depth=0}},"
-        "paths={{x0=-3,z0=1,x1=3,z1=1,width=1,cost=1}}}}";
+        "return {version=3,prefabs={{id='hall',components={identity={name='Hall'},mesh={key='hall.mesh'},health={hp=1},footprint={width=.4,depth=.4}}"
+    "}},map={columns=4,rows=4,cell_size=2,costs={3,3,3,3,3,3,3,3,0,3,3,3,3,3,3,3},starts={{id='start',building='hall',x=-3,z=-3}},objects={{mesh="
+    "'tree.mesh',x=1,z=1,yaw=0,scale=2,width=.6,depth=.6},{mesh='rock.mesh',x=1.2,z=1,yaw=1,scale=1,width=.6,depth=.6},{mesh='herb.mesh',x=3,z=1,"
+    "yaw=0,scale=1,width=0,depth=0}},paths={{x0=-3,z0=1,x1=3,z1=1,width=1,cost=1}}}}";
     v::Content c{};
     v::ContentLimits limits{64,65536,1<<20,65536,100000};
     char error[256]{};
@@ -90,9 +87,9 @@ int main(int argc, char **argv) {
     check(content.building_count && content.start_count, "fixture defines a building and start sites");
     // Both players use the same definition; scenario data determines the footprint.
     const uint32_t definition = content.starts[0].building;
-    const auto &def = content.buildings[definition];
+    const auto &def = *content.buildings[definition];
     const float start_x = content.starts[0].x, start_z = content.starts[0].z;
-    check(content.map_width > def.width * 4 && content.map_depth > def.depth * 4,
+    check(content.map_width > prefab_width(def) * 4 && content.map_depth > prefab_depth(def) * 4,
           "fixture map has room for separated starts");
     v::World world{};
     check(v::world_create(&world, &content, {{4, 16, 16}, limits.max_host_bytes}), "world create");
@@ -111,24 +108,24 @@ int main(int argc, char **argv) {
           v::world_check_headquarters_placement(&world,a,content.map_width,0)==v::PLACEMENT_OUTSIDE_MAP&&
           v::map_revision(world.map)==revision&&e::ecs_stats(world.ecs).entities==2,"read-only HQ preflight matches placement");
     check(v::world_place_headquarters(&world, a, start_x, start_z, &first) == v::PLACEMENT_OK, "free position accepted");
-    check(v::world_check_headquarters_placement(&world,b,start_x+def.width*.5f,start_z)==v::PLACEMENT_OCCUPIED&&
+    check(v::world_check_headquarters_placement(&world,b,start_x+prefab_width(def)*.5f,start_z)==v::PLACEMENT_OCCUPIED&&
           v::world_check_headquarters_placement(&world,a,start_x,start_z)==v::PLACEMENT_ALREADY_PLACED&&
           e::ecs_stats(world.ecs).entities==3,"preview reports real overlap and owning player's state");
-    check(v::world_place_headquarters(&world, a, start_x + def.width*2, start_z, &invalid) == v::PLACEMENT_ALREADY_PLACED,
+    check(v::world_place_headquarters(&world, a, start_x + prefab_width(def)*2, start_z, &invalid) == v::PLACEMENT_ALREADY_PLACED,
           "one initial headquarters per player");
-    check(v::world_place_headquarters(&world, b, start_x + def.width*.5f, start_z, &invalid) == v::PLACEMENT_OCCUPIED,
+    check(v::world_place_headquarters(&world, b, start_x + prefab_width(def)*.5f, start_z, &invalid) == v::PLACEMENT_OCCUPIED,
           "overlapping footprints rejected");
-    check(v::world_place_headquarters(&world, b, start_x + def.width*1.5f, start_z, &second) == v::PLACEMENT_OK,
+    check(v::world_place_headquarters(&world, b, start_x + prefab_width(def)*1.5f, start_z, &second) == v::PLACEMENT_OK,
           "different location accepted");
     const auto *p = static_cast<const v::Player *>(e::ecs_get_const(world.ecs, b, world.player));
     const auto *building = static_cast<const v::Building *>(e::ecs_get_const(world.ecs, second, world.building));
     check(p && building && (p->headquarters == second) && (building->owner == b) &&
-          building->definition == definition && building->hp == def.hp, "authoritative instance state");
+          building->definition == definition && building->hp == prefab_hp(def), "authoritative instance state");
     auto *hierarchy = s::hierarchy_create(4);
     check(hierarchy && s::hierarchy_update(hierarchy, world.ecs, world.scene) == s::HIERARCHY_OK,
           "real spatial scene hierarchy");
     const auto *global = static_cast<const s::GlobalTransform *>(e::ecs_get_const(world.ecs, second, world.scene.global));
-    check(global && global->matrix.values[12] == start_x + def.width*1.5f, "derived world position");
+    check(global && global->matrix.values[12] == start_x + prefab_width(def)*1.5f, "derived world position");
     check(e::ecs_stats(world.ecs).entities == 4, "exactly two players and two buildings");
     check(v::world_add_player(&world, definition, &invalid) == e::ECS_LIMIT && !invalid.generation,
           "capacity refusal preserves state");

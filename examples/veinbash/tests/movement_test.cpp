@@ -36,10 +36,10 @@ static void scenario(v::Content *content, uint32_t cols, uint32_t rows, float si
     // Test-authored data, not a balance preset. The same validated Lua schema as the game is exercised.
     char source[4096]{};
     int n = snprintf(source, sizeof(source),
-       "local w,h,sz=%u,%u,%.9g; local costs={} for i=1,w*h do costs[i]=1 end;"
-       "%s return {version=2,resources={},actors={{id='walker',name='Walker',mesh='walker.mesh',hp=100,speed=2,radius=.35%s}},"
-       "buildings={{id='hall',name='Hall',mesh='hall.mesh',hp=100,width=1,depth=1}},"
-       "map={columns=w,rows=h,cell_size=sz,costs=costs,starts={{id='start',building='hall',x=-sz*w/2+sz,z=-sz*h/2+sz}}}}",
+       "local w,h,sz=%u,%u,%.9g; local costs={} for i=1,w*h do costs[i]=1 end;%s return {version=3,prefabs={{id='walker',components={identity={name="
+    "'Walker'},mesh={key='walker.mesh'},health={hp=100},motion={speed=2,radius=.35}%s}},\n"
+    "{id='hall',components={identity={name='Hall'},mesh={key='hall.mesh'},health={hp=100},footprint={width=1,depth=1}}}},map={columns=w,rows=h,ce"
+    "ll_size=sz,costs=costs,starts={{id='start',building='hall',x=-sz*w/2+sz,z=-sz*h/2+sz}}}}",
        cols, rows, double(size), obstacle ? "for z=0,h-2 do costs[math.floor(w/2)+z*w+1]=0 end;" : "",
        scaled?",appearance={race=\"human\",scale_min=.8,scale_max=1.2}":"");
     check(n > 0 && size_t(n) < sizeof(source), "format fixture");
@@ -390,7 +390,7 @@ static void scale(uint32_t count,bool formation=false) {
     check(points && grid,"independent separation index");
     for(uint32_t i=0;i<count;++i){const auto p=pos(worlds[0],entities[0][i]);points[i]={i,p.x,p.z};}
     check(sp::grid_rebuild(grid,points,count)==sp::SPATIAL_OK,"verify final spatial snapshot");
-    const double diameter=double(content.actors[0].radius)*2;
+    const double diameter=double(prefab_radius(*content.actors[0]))*2;
     for(uint32_t i=0;i<count;++i){
         CollisionCheck c{points+i,diameter*diameter};
         auto r=sp::grid_visit_radius(grid,points[i].x,points[i].z,nextafterf(float(diameter),INFINITY),separated,&c);
@@ -418,12 +418,11 @@ static void scale(uint32_t count,bool formation=false) {
 }
 static void elevated() {
     constexpr char source[]=
-        "local costs,heights={},{}; for i=1,32 do costs[i]=1 end;"
-        "for z=0,4 do for x=0,8 do heights[#heights+1]=3+math.max(0,x-2)*.25 end end;"
-        "return {version=2,resources={},actors={{id='walker',name='Walker',mesh='walker.mesh',hp=100,speed=2,radius=.35}},"
-        "buildings={{id='hall',name='Hall',mesh='hall.mesh',hp=100,width=1,depth=1}},"
-        "map={columns=8,rows=4,cell_size=1,costs=costs,heights=heights,max_gradient=.5,"
-        "starts={{id='start',building='hall',x=-2.5,z=-.5}}}}";
+        "local costs,heights={},{}; for i=1,32 do costs[i]=1 end;for z=0,4 do for x=0,8 do heights[#heights+1]=3+math.max(0,x-2)*.25 end end;return {"
+    "version=3,prefabs={{id='walker',components={identity={name='Walker'},mesh={key='walker.mesh'},health={hp=100},motion={speed=2,radius=.35}}},"
+    "\n"
+    "{id='hall',components={identity={name='Hall'},mesh={key='hall.mesh'},health={hp=100},footprint={width=1,depth=1}}}},map={columns=8,rows=4,ce"
+    "ll_size=1,costs=costs,heights=heights,max_gradient=.5,starts={{id='start',building='hall',x=-2.5,z=-.5}}}}";
     const v::ContentLimits limits{1000,1<<20,4<<20,sizeof(source),100000};
     char error[512]{};
     v::Content content{};

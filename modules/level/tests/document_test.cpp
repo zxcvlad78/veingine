@@ -240,36 +240,28 @@ static void persistence() {
     reject();
     write_file(bad, original, n + 1);
     reject();
-    // V2 stable-key/type/text record corruption; no native memory layout is used.
+    // V3 stable-key/signature/binary record corruption; no native memory layout.
     memcpy(mutated, original, n);
     mutated[8] = 99;
     write_file(bad, mutated, n);
     reject();
-    const unsigned char root_parent[]{
-        2, 0, 0, 0, 'i', 'd', static_cast<unsigned char>(veingine::schema::PropertyType::u64), 0, 0,
-        0, 1, 0, 0, 0,   '0'};
-    memcpy(mutated, original, n);
-    auto *field = find_bytes(mutated, n, root_parent, sizeof(root_parent));
-    check(field && b < 10 && removed < 10, "root parent text fixture");
-    field[sizeof(root_parent) - 1] = static_cast<unsigned char>('0' + b);
-    write_file(bad, mutated, n);
-    reject();
-    memcpy(mutated, original, n);
-    field = find_bytes(mutated, n, root_parent, sizeof(root_parent));
-    field[sizeof(root_parent) - 1] = static_cast<unsigned char>('0' + removed);
-    write_file(bad, mutated, n);
-    reject();
-    memcpy(mutated, original, n);
-    field = find_bytes(mutated, n, "Root", 4);
-    check(field, "root text fixture");
-    field[0] = 0;
-    write_file(bad, mutated, n);
-    reject();
-    memcpy(mutated, original, n);
-    field = find_bytes(mutated, n, root_parent, sizeof(root_parent));
-    field[6] = static_cast<unsigned char>(veingine::schema::PropertyType::i64);
-    write_file(bad, mutated, n);
-    reject();
+    const unsigned char root_parent[]{6,0,0,0,'p','a','r','e','n','t'};
+    memcpy(mutated,original,n);
+    auto *field=find_bytes(mutated,n,root_parent,sizeof(root_parent));
+    check(field&&b<256&&removed<256,"root parent schema fixture");
+    constexpr size_t parent_payload=sizeof(root_parent)+8+4;
+    check(size_t(field-mutated)+parent_payload+8<=n,"parent bounds");
+    field[parent_payload]=static_cast<unsigned char>(b);
+    write_file(bad,mutated,n);reject();
+    memcpy(mutated,original,n);field=find_bytes(mutated,n,root_parent,sizeof(root_parent));
+    field[parent_payload]=static_cast<unsigned char>(removed);
+    write_file(bad,mutated,n);reject();
+    memcpy(mutated,original,n);field=find_bytes(mutated,n,"Root",4);
+    check(field,"root text fixture");field[0]=0;
+    write_file(bad,mutated,n);reject();
+    memcpy(mutated,original,n);field=find_bytes(mutated,n,root_parent,sizeof(root_parent));
+    field[sizeof(root_parent)]^=1; // incompatible reflected schema signature
+    write_file(bad,mutated,n);reject();
     Object restored{};
     check(document_undo(d) && document_get(d, removed, &restored) && document_redo(d) &&
               !document_get(d, removed, &restored),
@@ -307,6 +299,22 @@ static void persistence() {
               !document_component_present(d, 2, 3) && document_component_present(d, 4, 3) &&
               add(d, make("After legacy")) == 9,
           "V1 backwards-compatible hierarchy, optional mesh and high water");
+    // Previous V2 stable-name/text format remains readable, but new saves use
+    // exactly the same binary schema codec as Lua ECSDB and net.
+    unsigned char old_v2[1024]{'V','E','I','N','D','O','C',0};
+    cursor=old_v2+8;put_u32(cursor,2);put_u32(cursor,1);put_u64(cursor,10);
+    put_u64(cursor,9);put_u32(cursor,3);
+    auto old_field=[&](const char *key,veingine::schema::PropertyType type,const char *value){
+        put_string(cursor,key);put_u32(cursor,uint32_t(type));put_string(cursor,value);
+    };
+    put_string(cursor,"name");put_u32(cursor,1);old_field("name",veingine::schema::PropertyType::text,"V2 object");
+    put_string(cursor,"parent");put_u32(cursor,1);old_field("id",veingine::schema::PropertyType::u64,"0");
+    put_string(cursor,"transform");put_u32(cursor,10);
+    const char *keys[]{"position.x","position.y","position.z","rotation.x","rotation.y","rotation.z","rotation.w","scale.x","scale.y","scale.z"};
+    for(uint32_t i=0;i<10;++i)old_field(keys[i],veingine::schema::PropertyType::f32,i==0?"6":i>=6?"1":"0");
+    write_file(good,old_v2,size_t(cursor-old_v2));
+    check(document_load(d,good)&&document_count(d)==1&&!strcmp(get(d,9).name,"V2 object")&&global_x(d,9)==6,"V2 migration through shared schema validation");
+    check(document_save(d,good)&&read_file(good,original,sizeof(original))>8&&original[8]==3,"legacy save upgraded to V3");
     document_destroy(d);
     unlink(good);
     unlink(bad);
@@ -321,6 +329,7 @@ struct Custom {
     char label[32];
 };
 static constexpr Custom defaults{2.5f, 4, "Original"};
+static bool validate_custom(const void *p){return static_cast<const Custom *>(p)->mass>=0;}
 static constexpr veingine::schema::Property properties[]{
     {"mass", "Mass", veingine::schema::PropertyType::f32, offsetof(Custom, mass), 0},
     {"count", "Count", veingine::schema::PropertyType::u32, offsetof(Custom, count), 0},
@@ -330,7 +339,7 @@ static constexpr uint32_t required_default = 7;
 static constexpr veingine::schema::Property required_fields[]{
     {"value", "Value", veingine::schema::PropertyType::u32, 0, 0}};
 static constexpr veingine::schema::Schema custom_schemas[]{
-    {"sample", "Sample", properties, &defaults, {sizeof(Custom), alignof(Custom), ecs::ECS_SPARSE}, 3, false},
+    {"sample", "Sample", properties, &defaults, {sizeof(Custom), alignof(Custom), ecs::ECS_SPARSE}, 3, false,validate_custom},
     {"marker", "Marker", nullptr, nullptr, {0, 1, ecs::ECS_ARCHETYPE}, 0, false},
     {"required",
      "Required",
@@ -383,7 +392,7 @@ static void generic_components() {
     check(actual && actual->mass == 4.5f && actual->count == 123 && !strcmp(actual->label, "Custom"),
           "generic edited custom storage is real ECS data");
     auto rev = document_revision(d);
-    check(!document_property_set(d, a, sample, 1, "-1") && !document_property_set(d, a, mesh, 0, "../x") &&
+    check(!document_property_set(d,a,sample,0,"-1") && !document_property_set(d, a, sample, 1, "-1") && !document_property_set(d, a, mesh, 0, "../x") &&
               !document_property_set(d, a, 1, 0, "999") && document_revision(d) == rev && document_undo(d) &&
               property_equals(d, a, required, 0, "7") && document_redo(d) &&
               property_equals(d, a, required, 0, "99"),

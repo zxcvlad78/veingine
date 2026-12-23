@@ -20,7 +20,6 @@ enum BuiltinSchema : uint32_t {
     mesh_schema,
     builtin_count
 };
-extern const scene::Transform identity_transform;
 extern const veingine::schema::Schema builtins[builtin_count];
 struct Index {
     ObjectId id;

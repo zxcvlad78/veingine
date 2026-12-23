@@ -62,7 +62,7 @@ void choose_deposit(Client &c,uint32_t i){
     const auto &d=c.economy.deposits[i];uint64_t left{};
     inventory_deposit_remaining(logistics_inventory(c.logistics),logistics_deposit_entity(c.logistics,i),&left);
     snprintf(c.status,sizeof(c.status),"%s: %llu units. Select workers, right-click this resource.",
-             c.content->resources[d.resource].name,(unsigned long long)left);
+             prefab_name(*c.content->resources[d.resource]),(unsigned long long)left);
 }
 ui::UiRect minimap(const Client &c) {
     return hud_map_fit(hud_layout(float(c.w),float(c.h),*c.config).map,c.content->map_width,c.content->map_depth);

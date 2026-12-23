@@ -409,7 +409,7 @@ bool client_audio_tick(ClientAudio *a,uint64_t dt,AudioAudible audible,void *con
             const bool heard=units[i].hp>0&&(!audible||audible(context,pos.x,pos.z));
             if(state.motion_tick!=tick){
                 const double moved=hypot(double(pos.x)-state.position.x,double(pos.z)-state.position.z);
-                const double max_step=double(w->content->actors[units[i].definition].speed)*double(dt)*1e-9;
+                const double max_step=double(prefab_speed(*w->content->actors[units[i].definition]))*double(dt)*1e-9;
                 state.pending_distance=moved>0&&moved<=max_step+1e-4?moved:0;
                 if(motion_steps&&state.pending_distance>0){
                     state.stride+=state.pending_distance;

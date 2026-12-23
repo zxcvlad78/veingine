@@ -229,7 +229,7 @@ bool create_world(Client &c) {
         uint64_t appearance=UINT64_MAX;
         if(ok&&s.appearance_count){
             const auto *visual=client_visuals(c.assets);
-            const auto *rig=visual?visual_find_actor_rig(*visual,c.content->actors[index].mesh):nullptr;
+            const auto *rig=visual?visual_find_actor_rig(*visual,prefab_mesh(*c.content->actors[index])):nullptr;
             ok=rig&&visual_appearance_code(*rig,s,&appearance);
         }
         if(!ok){fprintf(stderr,"Invalid actor spawn appearance: %s\n",s.definition);break;}

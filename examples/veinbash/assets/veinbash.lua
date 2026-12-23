@@ -263,38 +263,34 @@ for z=0,rows do
  heights[#heights+1]=h
 end end
 return {
- version=2,
- resources={
-  {id="timber",name="Timber",unit_mass=4.8},
-  {id="fiber",name="Plant fiber",unit_mass=.1},
-  {id="stone",name="Darkstone",unit_mass=12},
-  {id="iron",name="Iron ore",unit_mass=7.8},
-  {id="axe",name="Wood axe",unit_mass=1.6},
-  {id="pickaxe",name="Pickaxe",unit_mass=3.1},
-  {id="plank",name="Sawn plank",unit_mass=2.4},
-  {id="iron_ingot",name="Iron ingot",unit_mass=10},
-  -- Independent real wardrobe items. Mass kg per garment; no body-baked clothes.
-  {id="roadwarden_torso",name="Warden coat",unit_mass=2.8},
-  {id="roadwarden_legs",name="Warden trousers",unit_mass=1.3},
-  {id="roadwarden_boots",name="Warden boots",unit_mass=1.6},
-  {id="roadwarden_headwear",name="Warden helmet",unit_mass=1.1},
-  {id="salvager_torso",name="Salvager tunic",unit_mass=.9},
-  {id="salvager_legs",name="Salvager trousers",unit_mass=.7},
-  {id="salvager_boots",name="Salvager boots",unit_mass=1.2},
-  {id="salvager_headwear",name="Salvager hood",unit_mass=.25}
- },
- actors={
-  {id="roadwarden",name="Roadwarden",mesh="models/roadwarden_rigged.skmesh",hp=120,speed=1.42,radius=.55,sight=18,appearance={race="human",scale_min=.96,scale_max=1.07},attack={damage=12,reach=1.2,period_ns=1250000000,impact_ns=700000000}},
-  {id="salvager",name="Salvager",mesh="models/salvager_rigged.skmesh",hp=85,speed=1.55,radius=.45,sight=16,appearance={race="human",scale_min=.95,scale_max=1.06},attack={damage=9,reach=1.05,period_ns=1250000000,impact_ns=700000000}},
-  -- Physical body-circle approximation; not the protruding tail/pose bounds.
-  -- Jaw strike animation is one second, actual closure at 0.60s.
-  {id="ash_wolf",name="Ash Wolf",mesh="models/ash_wolf.skmesh",hp=74,speed=.95,radius=.34,sight=20,appearance={race="wolf",scale_min=.90,scale_max=1.14},attack={damage=8,reach=.42,period_ns=1000000000,impact_ns=600000000}}
- },
- buildings={
-  {id="hearth",name="Cinder Hearth",mesh="models/hearth.mesh",hp=780,width=6,depth=6,foundation_max_height_delta=.05,sight=26},
-  {id="sawmill",name="Timber Workshop",mesh="models/sawmill.mesh",hp=420,width=6,depth=6,foundation_max_height_delta=.3,sight=12},
-  {id="smelter",name="Iron Smelter",mesh="models/smelter.mesh",hp=560,width=6,depth=6,foundation_max_height_delta=.3,sight=12}
- },
+ version=3,
+ -- Component compositions, independently discoverable by gameplay systems.
+ prefabs={
+  {id="timber",components={identity={name="Timber"},item_mass={unit_mass=4.8}}},
+  {id="fiber",components={identity={name="Plant fiber"},item_mass={unit_mass=.1}}},
+  {id="stone",components={identity={name="Darkstone"},item_mass={unit_mass=12}}},
+  {id="iron",components={identity={name="Iron ore"},item_mass={unit_mass=7.8}}},
+  {id="axe",components={identity={name="Wood axe"},item_mass={unit_mass=1.6}}},
+  {id="pickaxe",components={identity={name="Pickaxe"},item_mass={unit_mass=3.1}}},
+  {id="plank",components={identity={name="Sawn plank"},item_mass={unit_mass=2.4}}},
+  {id="iron_ingot",components={identity={name="Iron ingot"},item_mass={unit_mass=10}}},
+  -- Real wardrobe items (kg per independent garment).
+  {id="roadwarden_torso",components={identity={name="Warden coat"},item_mass={unit_mass=2.8}}},
+  {id="roadwarden_legs",components={identity={name="Warden trousers"},item_mass={unit_mass=1.3}}},
+  {id="roadwarden_boots",components={identity={name="Warden boots"},item_mass={unit_mass=1.6}}},
+  {id="roadwarden_headwear",components={identity={name="Warden helmet"},item_mass={unit_mass=1.1}}},
+  {id="salvager_torso",components={identity={name="Salvager tunic"},item_mass={unit_mass=.9}}},
+  {id="salvager_legs",components={identity={name="Salvager trousers"},item_mass={unit_mass=.7}}},
+  {id="salvager_boots",components={identity={name="Salvager boots"},item_mass={unit_mass=1.2}}},
+  {id="salvager_headwear",components={identity={name="Salvager hood"},item_mass={unit_mass=.25}}},
+  {id="roadwarden",components={identity={name="Roadwarden"},mesh={key="models/roadwarden_rigged.skmesh"},health={hp=120},motion={speed=1.42,radius=.55},vision={sight=18},attack={damage=12,reach=1.2,period_ns=1250000000,impact_ns=700000000},appearance={race="human",scale_min=.96,scale_max=1.07}}},
+  {id="salvager",components={identity={name="Salvager"},mesh={key="models/salvager_rigged.skmesh"},health={hp=85},motion={speed=1.55,radius=.45},vision={sight=16},attack={damage=9,reach=1.05,period_ns=1250000000,impact_ns=700000000},appearance={race="human",scale_min=.95,scale_max=1.06}}},
+  -- Body-circle approximation, not the protruding tail/pose bounds.
+  -- Original jaw strike cycle 1s, closure .60s.
+  {id="ash_wolf",components={identity={name="Ash Wolf"},mesh={key="models/ash_wolf.skmesh"},health={hp=74},motion={speed=.95,radius=.34},vision={sight=20},attack={damage=8,reach=.42,period_ns=1000000000,impact_ns=600000000},appearance={race="wolf",scale_min=.90,scale_max=1.14}}},
+  {id="hearth",components={identity={name="Cinder Hearth"},mesh={key="models/hearth.mesh"},health={hp=780},vision={sight=26},footprint={width=6,depth=6,foundation_max_height_delta=.05}}},
+  {id="sawmill",components={identity={name="Timber Workshop"},mesh={key="models/sawmill.mesh"},health={hp=420},vision={sight=12},footprint={width=6,depth=6,foundation_max_height_delta=.3}}},
+  {id="smelter",components={identity={name="Iron Smelter"},mesh={key="models/smelter.mesh"},health={hp=560},vision={sight=12},footprint={width=6,depth=6,foundation_max_height_delta=.3}}}},
  map={
   columns=columns,rows=rows,cell_size=cell_size,costs=costs,heights=heights,max_gradient=.85,
   water_level=water_level,bridges={bridge},objects=objects,paths=paths,

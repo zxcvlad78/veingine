@@ -110,8 +110,8 @@ bool fog_update(Fog *f,const World &w,float sight_scale){
         const auto owner=f->owners[i];
         f->owner_index[owner.index]=ecs::ecs_alive(w.ecs,owner)&&ecs::ecs_get_const(w.ecs,owner,w.player)?i+1:0;
     }
-    if(!collect<Actor>(f,w,w.actor,[&](const Actor &a){return a.definition<w.content->actor_count?w.content->actors[a.definition].sight:0.f;},sight_scale)||
-       !collect<Building>(f,w,w.building,[&](const Building &b){return b.finished&&b.definition<w.content->building_count?w.content->buildings[b.definition].sight:0.f;},sight_scale))return false;
+    if(!collect<Actor>(f,w,w.actor,[&](const Actor &a){return a.definition<w.content->actor_count?prefab_sight(*w.content->actors[a.definition]):0.f;},sight_scale)||
+       !collect<Building>(f,w,w.building,[&](const Building &b){return b.finished&&b.definition<w.content->building_count?prefab_sight(*w.content->buildings[b.definition]):0.f;},sight_scale))return false;
     for(uint32_t p=0;p<f->players;++p){
         const auto *src=f->current+size_t(p)*f->cells;auto *old=f->previous+size_t(p)*f->cells;
         if(!memcmp(src,old,size_t(f->cells)*sizeof(float)))continue;

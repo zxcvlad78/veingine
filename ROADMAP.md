@@ -161,3 +161,15 @@
 - [x] Убрать плоскую директорию: functional src, include paths, отдельные authoritative sim/CPU view/SDL client, guard и документация.
 - [x] Устранить дублирование handle comparison, Lua validators, bootstrap waits, copied HQ/founding state, site budget, audio config/paths и runtime copy/query; native 79/79.
 - [x] Независимая точная Cloud Werror 102/102 + пять реальных игровых сценариев, standalone CPU25/25 без SDL/GL, native 10/10 ASan/UBSan/LSan; итоговый commit.
+
+- [ ] 23 декабря 16:21: finish integrated Veinbash playability slice and independent validation, see `examples/veinbash/ROADMAP.md`. Keep engine generic, ECS, asset-driven, 60 FPS cap.
+
+### 23 декабря 16:43 — ECSDB и единая data-driven архитектура (приоритет владельца)
+- [ ] Общий ECSDB на существующей schema reflection: произвольный набор компонентов, стабильное имя, привязка ECS ID, defaults, component-based Lua spawn и общий portable codec; тесты tags, разные layouts/IDs, strict malformed/rollback.
+- [ ] Сетевой replicator должен применять тот же schema codec, без отдельных ручных codec для обычных компонентов; negotiated schema compatibility и ownership остаются обязательными.
+- [ ] Level/Editor: общий ECSDB registry/codec вместо локальных schema tables и двойной сериализации, legacy level migration tests.
+- [ ] Veinbash: единый каталог entity prefabs, компоненты Identity/Render/Health/Motion/Collision/Vision/Combat/Appearance/Inventory/Harvest/Construction etc; удалить фиксированные ActorDef/BuildingDef/ResourceDef и раздельные parser schemas; мигрировать gameplay, Lua, assets, UI и actual smoke. Убедиться что неподвижные/летающие/четвероногие/гибридные сущности отличаются составом компонентов, не типом объекта.
+- [ ] Аудит всех остальных модулей на duplicated schema/state, hardcode и SRP, проверить native/sanitizers/actual GL, измерить hot path и сериализацию.
+- [x] ECSDB initial generic native reflection binding/draft/Lua/portable codec + network common binding and field codec, native tests and independent earlier Cloud 105/105; latest integration and final validation pending.
+- [x] Level V3 shared schema codec, native validator, V1/V2 migration, TRS descriptor in scene; targeted tests pass. Further generic ECSDB integration in editor requires removing context-specific component policy and preserving stable parent IDs.
+- [ ] Runtime composition next: shared owner, health, motion, vision, attack, footprint, appearance-state, item inventory/authority, schema-bound and native-only ECS components instantiated once in same archetype. Remove Actor/Building aggregated runtime fields; no strings copied per individual, direct typed column queries, optional components not inferred from category. Maintain actual nav/logistics/combat/fog and 100k tests; validate ownership and physical overlay on removal/change.

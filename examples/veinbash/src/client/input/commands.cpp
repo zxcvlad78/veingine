@@ -56,9 +56,9 @@ ActorCommandFacts actor_command_facts(Client &c,ecs::EcsEntity e){
     ActorCommandFacts f{};
     if(!selectable(&c,e))return f;
     const auto *a=actor(c,e);if(!a||a->definition>=c.content->actor_count)return f;
-    const auto &def=c.content->actors[a->definition];f.owned=true;
-    f.move=def.speed>0;
-    f.attack=def.attack_damage>0&&def.attack_reach>0&&def.attack_period_ns&&def.attack_impact_ns;
+    const auto &def=*c.content->actors[a->definition];f.owned=true;
+    f.move=prefab_speed(def)>0;
+    f.attack=prefab_attack_damage(def)>0&&prefab_attack_reach(def)>0&&prefab_attack_period_ns(def)&&prefab_attack_impact_ns(def);
     InventoryTotals totals{};
     if(inventory_totals(logistics_inventory(c.logistics),e,&totals)){
         f.equipped=totals.equipped;

@@ -65,7 +65,7 @@ bool update_minimap_marks(Client &c){
     };
     visit_buildings(c,[&](ecs::EcsEntity e,const Building &b,const scene::Transform &t){
         if(b.hp<=0||b.definition>=c.content->building_count)return;
-        const auto &def=c.content->buildings[b.definition];marker(e,b.owner,t,true,def.width,def.depth);
+        const auto &def=*c.content->buildings[b.definition];marker(e,b.owner,t,true,prefab_width(def),prefab_depth(def));
     });
     visit_actors(c,[&](ecs::EcsEntity e,const Actor &a,const scene::Transform &t){if(a.hp>0)marker(e,a.owner,t,false,0,0);});
     if(!ok)return false;

@@ -16,24 +16,11 @@ static void check(bool valid, const char *label) {
         exit(1);
     }
 }
-static bool encode(const void *p, uint8_t *wire, size_t n) {
-    if (n != 4)
-        return false;
-    const uint32_t v = htonl(*static_cast<const uint32_t *>(p));
-    memcpy(wire, &v, 4);
-    return true;
-}
-static bool decode(const uint8_t *wire, size_t n, void *p) {
-    if (n != 4)
-        return false;
-    uint32_t v{};
-    memcpy(&v, wire, 4);
-    v = ntohl(v);
-    if (v > 1000)
-        return false;
-    *static_cast<uint32_t *>(p) = v;
-    return true;
-}
+namespace sc=veingine::schema;
+static bool valid_counter(const void *p){return *static_cast<const uint32_t *>(p)<=1000;}
+constexpr sc::Property counter_fields[]{{"value","Value",sc::PropertyType::u32,0,0}};
+constexpr sc::Schema counter_sparse{"counter","Counter",counter_fields,nullptr,{4,4,ECS_SPARSE},1,false,valid_counter};
+constexpr sc::Schema counter_table{"counter","Counter",counter_fields,nullptr,{4,4,ECS_ARCHETYPE},1,false,valid_counter};
 static EcsEntity spawn(EcsWorld *w, EcsComponent id, EcsComponent value, uint64_t network, uint32_t v) {
     EcsEntity e{};
     NetworkIdentity identity{network};
@@ -52,16 +39,17 @@ static void mixed_fields_test() {
     spawn(w, id, a, 20, 2);
     uint32_t extra = 3;
     check(ecs_add(w, first, b, &extra) == ECS_OK, "optional second field");
-    const Field fields[]{{7, a, 4, encode, decode}, {9, b, 4, encode, decode}};
+    constexpr sc::Schema auxiliary{"counter_aux","Counter auxiliary",counter_fields,nullptr,{4,4,ECS_ARCHETYPE},1,false,valid_counter};
+    const sc::ComponentBinding fields[]{{&auxiliary,b},{&counter_sparse,a}};
     auto *r = replica_create(w, id, fields, 2, {8, 3, 256, 256});
     auto *limited = replica_create(w, id, fields, 2, {8, 2, 256, 256});
     check(r && limited, "mixed replicators");
     uint8_t bytes[256]{};
     size_t written{};
     check(replica_encode(r, 1, bytes, sizeof(bytes), &written) == REPLICA_OK &&
-          written == 60 && replica_stats(r).last_patches == 3, "one-pass mixed field counts");
-    // Sequence/count header 12, entity ID/count 12, then two 8-byte fields.
-    check(bytes[23] == 2 && bytes[51] == 1, "wire count words");
+          written == 68 && replica_stats(r).last_patches == 3, "one-pass mixed field counts");
+    // Sequence/count header 20, entity ID/count 12, then two 8-byte fields.
+    check(bytes[31] == 2 && bytes[59] == 1, "wire count words");
     uint32_t zero = 0;
     check(ecs_set(w, first, a, &zero) == ECS_OK && ecs_set(w, first, b, &zero) == ECS_OK &&
           replica_apply(r, bytes, written) == REPLICA_OK &&
@@ -97,19 +85,22 @@ int main() {
     auto ce2 = spawn(client_world, ci, cv, 200, 0);
     auto ce = spawn(client_world, ci, cv, 100, 0);
     check(se.index != ce.index && sv != cv, "different local entity/component IDs");
-    const Field sf{7, sv, 4, encode, decode}, cf{7, cv, 4, encode, decode};
+    const sc::ComponentBinding sf{&counter_sparse,sv}, cf{&counter_table,cv};
     auto *s = replica_create(server_world, si, &sf, 1, {8, 8, 256, 256});
     auto *c = replica_create(client_world, ci, &cf, 1, {8, 8, 256, 256});
     check(s && c, "replicators");
     uint8_t packet[256]{};
     size_t written{};
     check(replica_encode(s, 1, packet, sizeof(packet), &written) == REPLICA_OK && written > 0, "encode");
-    packet[written - 1] = 255; // still-valid different value; force malformed/truncation instead
+    packet[8]^=1;
+    check(replica_apply(c,packet,written)==REPLICA_INVALID&&replica_stats(c).last_sequence==0,"incompatible schema rejected atomically");
+    packet[8]^=1;
+    packet[written - 1] = 255; // corrupt and truncate
     check(replica_apply(c, packet, written - 1) == REPLICA_INVALID &&
               *static_cast<uint32_t *>(ecs_get(client_world, ce, cv)) == 0,
           "truncation atomic");
     check(replica_encode(s, 1, packet, sizeof(packet), &written) == REPLICA_OK, "regenerate");
-    packet[written - 4] = 255; // decoder rejects out-of-range final value after first patch staged
+    packet[written - 1] = 255; // decoder rejects out-of-range final value after first patch staged
     check(replica_apply(c, packet, written) == REPLICA_INVALID &&
               *static_cast<uint32_t *>(ecs_get(client_world, ce, cv)) == 0,
           "decoder error atomic");

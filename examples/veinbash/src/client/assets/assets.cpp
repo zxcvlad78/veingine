@@ -308,7 +308,7 @@ bool client_assets_preload(ClientAssets *out, const char *scenario, const char *
     // before every request/pump publication boundary.
     for (uint32_t i = 0; i < a.actor_count; ++i) {
         const auto *def = client_content(a);
-        const char *mesh = def->actors[i].mesh;
+        const char *mesh = prefab_mesh(*def->actors[i]);
         if (strlen(mesh) >= sizeof(path))
             return false;
         strcpy(path, mesh);
@@ -346,7 +346,7 @@ bool client_assets_preload(ClientAssets *out, const char *scenario, const char *
         };
         const auto *current_content=client_content(a);
         if(!current_content||
-           (current_content->actors[i].attack_period_ns&&skin.attack_clip==UINT32_MAX)||
+           (prefab_attack_period_ns(*current_content->actors[i])&&skin.attack_clip==UINT32_MAX)||
            (skin.construct_clip!=UINT32_MAX&&skin.construct_clip>=rig->clip_count)||
            !duration(skin.attack_clip,&skin.attack_clip_seconds)||
            !duration(skin.move_clip,&skin.move_clip_seconds)||
@@ -363,7 +363,7 @@ bool client_assets_preload(ClientAssets *out, const char *scenario, const char *
             if(count&&!items)return false;
             for(uint32_t j=0;j<count;++j){
                 const auto *current=client_content(a);v=visuals(a);
-                const auto *rd=current&&v?visual_find_actor_rig(*v,current->actors[i].mesh):nullptr;
+                const auto *rd=current&&v?visual_find_actor_rig(*v,prefab_mesh(*current->actors[i])):nullptr;
                 if(!rd||j>=(kind?rd->cargo_count:rd->equipment_count))return false;
                 const auto item=kind?rd->cargo[j]:rd->equipment[j];auto &e=items[j];e.work_clip=item.work_clip;e.work_contact=item.work_contact;
                 if(!content_find_resource(*current,item.resource,&e.resource)||!load_bound_mesh(a,item.mesh,&e.mesh,&e.material))return false;
@@ -388,9 +388,9 @@ bool client_assets_preload(ClientAssets *out, const char *scenario, const char *
         for(uint32_t j=0;j<skin.wearable_count;++j){
             const auto *current=client_content(a);v=visuals(a);
             const auto *raw=client_economy(a);
-            const auto *rd=current&&v?visual_find_actor_rig(*v,current->actors[i].mesh):nullptr;
+            const auto *rd=current&&v?visual_find_actor_rig(*v,prefab_mesh(*current->actors[i])):nullptr;
             if(!current||!raw||!rd||j>=rd->wearable_count||i>=raw->actor_count||
-               strcmp(current->actors[i].id,raw->actors[i].actor))return false;
+               strcmp(current->actors[i]->id,raw->actors[i].actor))return false;
             const auto item=rd->wearables[j];const auto &actor=raw->actors[i];
             uint32_t slot=0;
             while(slot<actor.slot_count&&strcmp(actor.slots[slot].id,item.slot))++slot;
@@ -421,9 +421,9 @@ bool client_assets_preload(ClientAssets *out, const char *scenario, const char *
         for(uint32_t j=0;j<skin.cosmetic_count;++j){
             const auto *current=client_content(a);v=visuals(a);
             const auto *raw=client_economy(a);
-            const auto *rd=current&&v?visual_find_actor_rig(*v,current->actors[i].mesh):nullptr;
+            const auto *rd=current&&v?visual_find_actor_rig(*v,prefab_mesh(*current->actors[i])):nullptr;
             if(!current||!raw||!rd||j>=rd->cosmetic_count||i>=raw->actor_count||
-               strcmp(current->actors[i].id,raw->actors[i].actor))return false;
+               strcmp(current->actors[i]->id,raw->actors[i].actor))return false;
             const auto &group=rd->cosmetics[j];auto &out=skin.cosmetics[j];
             out.hidden_by_slot=UINT32_MAX;out.choice_count=group.choice_count;
             if(!out.choice_count||skin.cosmetic_combinations>(UINT64_MAX-1)/out.choice_count)return false;
@@ -438,7 +438,7 @@ bool client_assets_preload(ClientAssets *out, const char *scenario, const char *
             if(!out.choices)return false;
             for(uint32_t k=0;k<out.choice_count;++k){
                 current=client_content(a);v=visuals(a);
-                rd=current&&v?visual_find_actor_rig(*v,current->actors[i].mesh):nullptr;
+                rd=current&&v?visual_find_actor_rig(*v,prefab_mesh(*current->actors[i])):nullptr;
                 if(!rd||j>=rd->cosmetic_count||k>=rd->cosmetics[j].choice_count)return false;
                 const auto item=rd->cosmetics[j].choices[k];
                 if(!item.mesh[0])continue;
@@ -452,7 +452,7 @@ bool client_assets_preload(ClientAssets *out, const char *scenario, const char *
     }
     for (uint32_t i = 0; i < a.building_count; ++i) {
         const auto *def = client_content(a);
-        const char *mesh = def->buildings[i].mesh;
+        const char *mesh = prefab_mesh(*def->buildings[i]);
         if (strlen(mesh) >= sizeof(path))
             return false;
         strcpy(path, mesh);

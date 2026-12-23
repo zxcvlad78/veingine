@@ -41,9 +41,9 @@ bool static_obstacles(TerrainMap *map, const Content &content) {
         const auto &start = content.starts[i];
         if (start.building >= content.building_count)
             return false;
-        const auto &building = content.buildings[start.building];
-        if (!map_footprint_clear(map, start.x, start.z, building.width, building.depth) ||
-            !map_foundation_clear(map,start.x,start.z,building.width,building.depth,building.foundation_max_height_delta))
+        const auto &building = *content.buildings[start.building];
+        if (!map_footprint_clear(map, start.x, start.z, prefab_width(building), prefab_depth(building)) ||
+            !map_foundation_clear(map,start.x,start.z,prefab_width(building),prefab_depth(building),prefab_foundation_max_height_delta(building)))
             return false;
     }
     return true;
@@ -131,9 +131,9 @@ PlacementStatus check_placement(const World *world,ecs::EcsEntity owner,uint32_t
         if(!hq||(hq->owner != owner)||!hq->finished||hq->hp<=0||definition==player->starting_building||
            definition>=world->content->building_count)return PLACEMENT_INVALID;
     }
-    const auto &def = world->content->buildings[definition];
+    const auto &def = *world->content->buildings[definition];
     // Use double for bounds and distances to avoid overflow of finite float inputs.
-    const double half_width = double(def.width) * .5, half_depth = double(def.depth) * .5;
+    const double half_width = double(prefab_width(def)) * .5, half_depth = double(prefab_depth(def)) * .5;
     if (fabs(double(x)) + half_width > double(world->content->map_width) * .5 ||
         fabs(double(z)) + half_depth > double(world->content->map_depth) * .5)
         return PLACEMENT_OUTSIDE_MAP;
@@ -151,17 +151,17 @@ PlacementStatus check_placement(const World *world,ecs::EcsEntity owner,uint32_t
             return PLACEMENT_INVALID;
         for (uint32_t i = 0; i < batch.count; ++i) {
             if (buildings[i].definition >= world->content->building_count) return PLACEMENT_INVALID;
-            const auto &other = world->content->buildings[buildings[i].definition];
+            const auto &other = *world->content->buildings[buildings[i].definition];
             const auto &p = positions[i].translation;
-            if (fabs(double(x) - p.x) < half_width + double(other.width) * .5 &&
-                fabs(double(z) - p.z) < half_depth + double(other.depth) * .5)
+            if (fabs(double(x) - p.x) < half_width + double(prefab_width(other)) * .5 &&
+                fabs(double(z) - p.z) < half_depth + double(prefab_depth(other)) * .5)
                 return PLACEMENT_OCCUPIED;
         }
     }
     if (status != ecs::ECS_END) return PLACEMENT_INVALID;
     float elevation{};
-    if (!map_footprint_clear(world->map, x, z, def.width, def.depth) ||
-        !map_foundation_clear(world->map,x,z,def.width,def.depth,def.foundation_max_height_delta) ||
+    if (!map_footprint_clear(world->map, x, z, prefab_width(def), prefab_depth(def)) ||
+        !map_foundation_clear(world->map,x,z,prefab_width(def),prefab_depth(def),prefab_foundation_max_height_delta(def)) ||
         !map_sample(world->map,x,z,&elevation)) return PLACEMENT_BLOCKED;
     // Initial placement also rejects a footprint containing a live actor.
     const ecs::EcsComponent actors[] = {world->scene.local, world->actor};
@@ -175,7 +175,7 @@ PlacementStatus check_placement(const World *world,ecs::EcsEntity owner,uint32_t
             if (units[i].definition >= world->content->actor_count) return PLACEMENT_INVALID;
             const float diameter=actor_collision_radius(*world->content,units[i])*2;
             if(!isfinite(diameter))return PLACEMENT_INVALID;
-            if (map_footprints_share_cells(world->map, x, z, def.width, def.depth,
+            if (map_footprints_share_cells(world->map, x, z, prefab_width(def), prefab_depth(def),
                                            pos[i].translation.x, pos[i].translation.z, diameter, diameter))
                 return PLACEMENT_OCCUPIED;
         }
@@ -192,11 +192,11 @@ PlacementStatus place_building(World *world,ecs::EcsEntity owner,uint32_t defini
     *out={};float elevation{};
     const auto checked=check_placement(world,owner,definition,x,z,headquarters,&definition,&elevation);
     if(checked!=PLACEMENT_OK)return checked;
-    const auto &def=world->content->buildings[definition];
+    const auto &def=*world->content->buildings[definition];
     ecs::EcsEntity entity{};
     if (ecs::ecs_spawn(world->ecs, {&world->building, 1}, &entity) != ecs::ECS_OK)
         return PLACEMENT_LIMIT;
-    const Building building{definition, owner, def.hp, headquarters};
+    const Building building{definition, owner, prefab_hp(def), headquarters};
     scene::Transform transform{};
     transform.translation = {x, elevation, z};
     const Player updated{definition, entity};
@@ -205,12 +205,12 @@ PlacementStatus place_building(World *world,ecs::EcsEntity owner,uint32_t defini
         ecs::ecs_despawn(world->ecs, entity);
         return PLACEMENT_INVALID;
     }
-    if (!map_block_footprint(world->map, x, z, def.width, def.depth, true)) {
+    if (!map_block_footprint(world->map, x, z, prefab_width(def), prefab_depth(def), true)) {
         ecs::ecs_despawn(world->ecs, entity);
         return PLACEMENT_LIMIT;
     }
     if (headquarters && ecs::ecs_set(world->ecs, owner, world->player, &updated) != ecs::ECS_OK) {
-        map_block_footprint(world->map, x, z, def.width, def.depth, false);
+        map_block_footprint(world->map, x, z, prefab_width(def), prefab_depth(def), false);
         ecs::ecs_despawn(world->ecs, entity);
         return PLACEMENT_INVALID;
     }
@@ -235,11 +235,11 @@ bool world_remove_building(World *world, ecs::EcsEntity entity) {
     const auto *building = static_cast<const Building *>(ecs::ecs_get_const(world->ecs, entity, world->building));
     const auto *pos = static_cast<const scene::Transform *>(ecs::ecs_get_const(world->ecs, entity, world->scene.local));
     if (!building || !pos || building->definition >= world->content->building_count) return false;
-    const auto &def = world->content->buildings[building->definition];
+    const auto &def = *world->content->buildings[building->definition];
     const auto x = pos->translation.x, z = pos->translation.z;
-    if (!map_block_footprint(world->map, x, z, def.width, def.depth, false)) return false;
+    if (!map_block_footprint(world->map, x, z, prefab_width(def), prefab_depth(def), false)) return false;
     if (ecs::ecs_despawn(world->ecs, entity) != ecs::ECS_OK) {
-        map_block_footprint(world->map, x, z, def.width, def.depth, true);
+        map_block_footprint(world->map, x, z, prefab_width(def), prefab_depth(def), true);
         return false;
     }
     return true;

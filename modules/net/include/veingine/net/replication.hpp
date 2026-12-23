@@ -1,21 +1,14 @@
 #pragma once
 #include "veingine/ecs/types.hpp"
+#include "veingine/schema/schema.hpp"
 namespace veingine::net {
 // Stable externally assigned identity, not a local entity index/generation.
 struct NetworkIdentity {
     uint64_t id;
 };
 ecs::EcsStatus net_register_identity(ecs::EcsWorld *, ecs::EcsComponent *);
-using Encode = bool (*)(const void *component, uint8_t *wire, size_t wire_size);
-using Decode = bool (*)(const uint8_t *wire, size_t wire_size, void *aligned_component);
-// Explicit pure codecs; never send native struct memory or pointers.
-struct Field {
-    uint32_t wire_id;
-    ecs::EcsComponent component;
-    uint32_t wire_size;
-    Encode encode;
-    Decode decode;
-};
+// The network projection uses the same component bindings as ECSDB. Wire
+// indices are derived from sorted stable schema keys, never assigned manually.
 struct ReplicationConfig {
     uint32_t max_entities, max_patches;
     size_t max_packet_bytes, max_decoded_bytes;
@@ -27,9 +20,9 @@ struct ReplicaStats {
     uint32_t last_entities, last_patches;
     uint64_t last_sequence;
 };
-// Fields strictly ordered by wire ID; component IDs may differ per world.
-// Copies schema. One receiver replicator per authoritative stream.
-Replicator *replica_create(ecs::EcsWorld *, ecs::EcsComponent identity, const Field *, uint32_t field_count,
+// Selected schemas may arrive in any order; component IDs differ per world.
+// Copies bindings, borrows immutable schemas. One receiver per authoritative stream.
+Replicator *replica_create(ecs::EcsWorld *, ecs::EcsComponent identity, const schema::ComponentBinding *, uint32_t field_count,
                            ReplicationConfig);
 void replica_destroy(Replicator *);
 ReplicaStats replica_stats(const Replicator *);

@@ -175,18 +175,27 @@ bool valid_initial(const Property &p, const void *value) {
         return true;
     }
 }
+bool valid_default(const Schema &s){
+    if(!s.validate)return true;
+    if(s.initial)return s.validate(s.initial);
+    if(!s.storage.size)return s.validate(nullptr);
+    void *zero{};const size_t alignment=s.storage.alignment<sizeof(void *)?sizeof(void *):s.storage.alignment;
+    if(posix_memalign(&zero,alignment,s.storage.size)!=0)return false;
+    memset(zero,0,s.storage.size);const bool valid=s.validate(zero);free(zero);return valid;
+}
 } // namespace
 
 bool schema_valid(const Schema &s) {
     const auto &d = s.storage;
-    if (!key_valid(s.key) || !label_valid(s.label) || !power2(d.alignment) ||
+    if (!s.version || !key_valid(s.key) || !label_valid(s.label) || !power2(d.alignment) ||
         (d.storage != ecs::ECS_ARCHETYPE && d.storage != ecs::ECS_SPARSE) ||
         d.size > SIZE_MAX - (d.alignment - 1) || (!d.size && d.alignment != 1) ||
+        (s.initial && (uintptr_t(s.initial)&(d.alignment-1))) ||
         (s.property_count && (!s.properties || !d.size)) || s.property_count > d.size ||
         size_t(s.property_count) > SIZE_MAX / sizeof(const Property *))
         return false;
     if (!s.property_count)
-        return true;
+        return !s.initial || !s.validate || s.validate(s.initial);
     auto **indices =
         static_cast<const Property **>(malloc(size_t(s.property_count) * sizeof(const Property *)));
     if (!indices)
@@ -220,7 +229,108 @@ bool schema_valid(const Schema &s) {
             }
     }
     free(indices);
-    return ok;
+    return ok && (!s.initial || !s.validate || s.validate(s.initial));
+}
+
+bool schema_default_valid(const Schema &s){return valid_default(s);}
+bool schema_value_valid(const Schema &s,const void *value){
+    if(s.storage.size&&!value)return false;
+    for(uint32_t i=0;i<s.property_count;++i)if(!valid_initial(s.properties[i],value))return false;
+    return !s.validate||s.validate(value);
+}
+uint64_t schema_wire_signature(const Schema &s){
+    uint64_t h=UINT64_C(14695981039346656037);
+    auto byte=[&](uint8_t v){h=(h^v)*UINT64_C(1099511628211);};
+    auto num=[&](uint64_t v){for(unsigned i=0;i<8;++i)byte(uint8_t(v>>(i*8)));};
+    auto text=[&](const char *v){while(*v)byte(uint8_t(*v++));byte(0);};
+    text(s.key);num(s.version);num(s.property_count);
+    for(uint32_t i=0;i<s.property_count;++i){const auto &p=s.properties[i];text(p.key);byte(uint8_t(p.type));num(p.text_capacity);}
+    return h;
+}
+bool schema_wire_size(const Schema &s, size_t *out) {
+    if (!out || (s.property_count && !s.properties)) return false;
+    size_t n = 0;
+    for (uint32_t i = 0; i < s.property_count; ++i) {
+        const auto &p = s.properties[i];
+        const auto w = width(p);
+        if (!w.size || p.offset > s.storage.size || w.size > s.storage.size-p.offset || w.size > SIZE_MAX-n) return false;
+        n += w.size;
+    }
+    *out = n;
+    return true;
+}
+namespace {
+// Scalar bits are copied through equally wide unsigned values, never through
+// a cast of a native field pointer. The canonical stream is little-endian.
+uint64_t scalar_bits(const uint8_t *p, size_t n) {
+    if (n == 1) return *p;
+    if (n == 4) return load<uint32_t>(p);
+    return load<uint64_t>(p);
+}
+void scalar_store(uint8_t *p, size_t n, uint64_t bits) {
+    if (n == 1) *p = uint8_t(bits);
+    else if (n == 4) store(p, uint32_t(bits));
+    else store(p, bits);
+}
+uint64_t read_scalar(const uint8_t *p, size_t n) {
+    uint64_t v=0;
+    for (size_t j=0;j<n;++j) v|=uint64_t(p[j])<<(8*j);
+    return v;
+}
+bool wire_field_valid(const Property &p, const uint8_t *wire, size_t n) {
+    if (p.type == PropertyType::text) {
+        size_t used=0;
+        if (!valid_text(reinterpret_cast<const char *>(wire),n,&used)) return false;
+        for (size_t j=used+1;j<n;++j) if (wire[j]) return false;
+        return true;
+    }
+    const uint64_t bits=read_scalar(wire,n);
+    switch(p.type) {
+    case PropertyType::f32: { const auto v=uint32_t(bits); return isfinite(load<float>(&v)); }
+    case PropertyType::f64: return isfinite(load<double>(&bits));
+    case PropertyType::boolean: return bits<=1;
+    default: return true;
+    }
+}
+}
+bool schema_wire_encode(const Schema &s, const void *value, void *wire, size_t size) {
+    size_t expected{};
+    if (!schema_wire_size(s,&expected)||size!=expected||(size&&(!value||!wire))) return false;
+    if(!schema_value_valid(s,value))return false;
+    auto *dst=static_cast<uint8_t *>(wire);
+    const auto *src=static_cast<const uint8_t *>(value);
+    for(uint32_t i=0;i<s.property_count;++i){
+        const auto &p=s.properties[i]; const size_t n=width(p).size;
+        const auto *field=src+p.offset;
+        if(p.type==PropertyType::text){
+            const size_t used=strnlen(reinterpret_cast<const char *>(field),n);
+            memcpy(dst,field,used); memset(dst+used,0,n-used);
+        }else{
+            const uint64_t bits=scalar_bits(field,n);
+            for(size_t j=0;j<n;++j) dst[j]=uint8_t(bits>>(8*j));
+        }
+        dst+=n;
+    }
+    return true;
+}
+bool schema_wire_decode(const Schema &s, const void *wire, size_t size, void *value) {
+    size_t expected{};
+    if(!schema_wire_size(s,&expected)||size!=expected||(size&&(!wire||!value)))return false;
+    const auto *src=static_cast<const uint8_t *>(wire);
+    for(uint32_t i=0;i<s.property_count;++i){
+        const auto &p=s.properties[i];const size_t n=width(p).size;
+        if(!wire_field_valid(p,src,n))return false;
+        src+=n;
+    }
+    src=static_cast<const uint8_t *>(wire);
+    auto *dst=static_cast<uint8_t *>(value);
+    for(uint32_t i=0;i<s.property_count;++i){
+        const auto &p=s.properties[i];const size_t n=width(p).size;
+        if(p.type==PropertyType::text)memcpy(dst+p.offset,src,n);
+        else scalar_store(dst+p.offset,n,read_scalar(src,n));
+        src+=n;
+    }
+    return true;
 }
 
 bool property_parse(const Property &p, void *component, const char *text) {

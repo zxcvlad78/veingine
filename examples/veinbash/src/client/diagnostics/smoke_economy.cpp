@@ -27,8 +27,8 @@ bool smoke_production(Client &c,uint64_t step_ns,bool haul_outputs){
         const auto *hq_transform=local(c,headquarters);if(!hq_transform)return false;
         const auto hq=hq_transform->translation;
         ecs::EcsEntity site{};const float cell=map_cell_size(c.world.map);
-        const auto &shape=c.content->buildings[recipe.building];
-        const float span=fmaxf(shape.width,shape.depth);
+        const auto &shape=*c.content->buildings[recipe.building];
+        const float span=fmaxf(prefab_width(shape),prefab_depth(shape));
         const unsigned min_ring=unsigned(ceilf(span*.5f/cell)),max_ring=unsigned(ceilf(span*4/cell));
         for(unsigned ring=min_ring;ring<max_ring&&!site.generation;++ring)
             for(int dz=-int(ring);dz<=int(ring)&&!site.generation;++dz)
@@ -113,7 +113,7 @@ bool smoke_production(Client &c,uint64_t step_ns,bool haul_outputs){
         c.recipe_choice=recipe_id;c.cx=where.x;c.cz=where.z;
         status(c,"Production completed. Output is stored in the workshop.");
         printf("Veinbash GPU production: actual site built at %.1f %.1f, %llu %s produced PASS\n",where.x,where.z,
-               (unsigned long long)(quantity-before),c.content->resources[recipe.outputs[0].resource].name);
+               (unsigned long long)(quantity-before),prefab_name(*c.content->resources[recipe.outputs[0].resource]));
         if(haul_outputs){
             uint64_t hq_before{},hq_after{};
             const auto output=recipe.outputs[0];
@@ -137,7 +137,7 @@ bool smoke_production(Client &c,uint64_t step_ns,bool haul_outputs){
             if(!delivered){fprintf(stderr,"Output haul incomplete: %u resource, HQ delta %llu\n",output.resource,(unsigned long long)(hq_after-hq_before));return false;}
             if(logistics_cancel(c.logistics,owner,worker)!=LOGISTICS_OK||!clear_access(headquarters))return false;
             printf("Veinbash GPU production delivery: %llu %s delivered to HQ PASS\n",
-                (unsigned long long)output.quantity,c.content->resources[output.resource].name);
+                (unsigned long long)output.quantity,prefab_name(*c.content->resources[output.resource]));
         }
         ++completed_recipes;
     }
@@ -216,7 +216,7 @@ bool smoke_training(Client &c,uint64_t step_ns){
     c.cx=p->translation.x;c.cz=p->translation.z;
     status(c,"Training completed; tool crafted and physically equipped.");
     printf("Veinbash GPU recruitment: %s trained, %s actually crafted and equipped; population %u -> %u PASS\n",
-        c.content->actors[def.actor].name,c.content->resources[tool].name,population,population+1);
+        prefab_name(*c.content->actors[def.actor]),prefab_name(*c.content->resources[tool]),population,population+1);
     return inventory_integrity(stock);
 }
 } // namespace veingine::examples::veinbash::client

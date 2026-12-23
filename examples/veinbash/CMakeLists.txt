@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 project(veinbash LANGUAGES CXX)
 option(VEINGINE_TESTS "Build tests" ON)
-foreach(module IN ITEMS scene script spatial)
+foreach(module IN ITEMS scene script spatial ecsdb)
     if(NOT TARGET veingine::${module})
         add_subdirectory("../../modules/${module}" "${CMAKE_CURRENT_BINARY_DIR}/dependencies/${module}")
     endif()
@@ -9,6 +9,7 @@ endforeach()
 # Authoritative gameplay and its immutable source schemas. No view or GL.
 add_library(veinbash_sim STATIC
     src/content/content.cpp
+    src/content/prefab.cpp
     src/content/economy_content.cpp
     src/content/environment_content.cpp
     src/simulation/environment.cpp
@@ -26,7 +27,7 @@ add_library(veinbash_sim STATIC
     src/simulation/economy/construction.cpp
     src/simulation/economy/recruitment.cpp)
 target_include_directories(veinbash_sim PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(veinbash_sim PUBLIC veingine::scene veingine::script veingine::spatial veingine::jobs)
+target_link_libraries(veinbash_sim PUBLIC veingine::scene veingine::script veingine::spatial veingine::jobs veingine::ecsdb)
 target_compile_features(veinbash_sim PUBLIC cxx_std_20)
 target_compile_options(veinbash_sim PRIVATE -Wall -Wextra -Wpedantic)
 set_target_properties(veinbash_sim PROPERTIES CXX_EXTENSIONS OFF)

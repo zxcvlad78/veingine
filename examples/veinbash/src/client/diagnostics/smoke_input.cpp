@@ -233,7 +233,7 @@ bool smoke_order_fifo(Client &c,uint64_t step_ns,const char *capture_path){
     const auto unit=c.selection.entries[0];const auto *a=actor(c,unit);const auto *t=local(c,unit);
     if(!a||!t)return false;
     const auto origin=t->translation;
-    const auto &def=c.content->actors[a->definition];
+    const auto &def=*c.content->actors[a->definition];
     const float radius=actor_collision_radius(*c.content,*a);
     const auto *map=c.world.map;uint32_t current{};
     const float cell_size=map_cell_size(map);
@@ -284,7 +284,7 @@ bool smoke_order_fifo(Client &c,uint64_t step_ns,const char *capture_path){
         const auto before=local(c,unit)->translation;
         if(!smoke_tick(c,step_ns)||!orders_view(c.orders,unit,&q)||!movement())return false;
         const auto after=local(c,unit)->translation;
-        if(hypotf(after.x-before.x,after.z-before.z)>float(double(def.speed)*step_ns*1e-9)+1e-4f)return false;
+        if(hypotf(after.x-before.x,after.z-before.z)>float(double(prefab_speed(def))*step_ns*1e-9)+1e-4f)return false;
         if(q.pending<previous||(!q.active&&!q.pending)){
             float gx{},gz{};
             if(!map_cell_center(map,goal,&gx,&gz)||hypotf(after.x-gx,after.z-gz)>1e-4f)return false;

@@ -20,9 +20,11 @@ static void scale(){
     auto *costs=static_cast<uint16_t *>(malloc(size_t(cols)*rows*sizeof(uint16_t)));
     auto *entities=static_cast<e::EcsEntity *>(malloc(n*sizeof(e::EcsEntity)));
     check(costs&&entities,"scale arrays");for(uint32_t i=0;i<cols*rows;++i)costs[i]=1;
-    v::ActorDef unit{"unit","Unit","unit.mesh",10,1,.2f,16};
-    v::BuildingDef building{"hq","HQ","hq.mesh",100,1,1,0,3};
-    v::Content c{};c.actors=&unit;c.actor_count=1;c.buildings=&building;c.building_count=1;c.terrain={cols,rows,2,costs};
+    const v::Vision sight{16},hq_sight{3};const v::Motion motion{1,.2f};const v::Footprint shape{1,1,0};const v::Health hp{100};
+    const v::PrefabComponent unit_components[]{{&v::vision_schema,&sight},{&v::motion_schema,&motion}},building_components[]{{&v::vision_schema,&hq_sight},{&v::footprint_schema,&shape},{&v::health_schema,&hp}};
+    const v::PrefabDefinition unit{"unit",unit_components,2},building{"hq",building_components,3};
+    const v::PrefabDefinition *units[]{&unit},*buildings[]{&building};
+    v::Content c{};c.actors=units;c.actor_count=1;c.buildings=buildings;c.building_count=1;c.terrain={cols,rows,2,costs};
     c.map_width=cols*2;c.map_depth=rows*2;
     v::World w{};check(v::world_create(&w,&c,{{n+2,16,16},64<<20}),"scale world");
     e::EcsEntity owners[2]{};for(auto &owner:owners)check(v::world_add_player(&w,0,&owner)==e::ECS_OK,"scale owner");
@@ -46,9 +48,11 @@ static void scale(){
 int main(int argc,char **argv){
     if(argc==2&&!strcmp(argv[1],"--scale")){scale();return 0;}
     uint16_t costs[12*8];for(auto &x:costs)x=1;
-    v::ActorDef units[]={{"unit","Unit","unit.mesh",10,1,.2f,2},{"scout","Scout","scout.mesh",10,1,.2f,3}};
-    v::BuildingDef building{"hq","HQ","hq.mesh",100,1,1,0,3};
-    v::Content c{};c.actors=units;c.actor_count=2;c.buildings=&building;c.building_count=1;c.terrain={12,8,1,costs};
+    v::Vision sight{2},scout_sight{3};const v::Vision hq_sight{3};const v::Motion motion{1,.2f};const v::Footprint shape{1,1,0};const v::Health hp{100};
+    const v::PrefabComponent unit_components[]{{&v::vision_schema,&sight},{&v::motion_schema,&motion}},scout_components[]{{&v::vision_schema,&scout_sight},{&v::motion_schema,&motion}},building_components[]{{&v::vision_schema,&hq_sight},{&v::footprint_schema,&shape},{&v::health_schema,&hp}};
+    const v::PrefabDefinition unit{"unit",unit_components,2},scout{"scout",scout_components,2},building{"hq",building_components,3};
+    const v::PrefabDefinition *units[]{&unit,&scout},*buildings[]{&building};
+    v::Content c{};c.actors=units;c.actor_count=2;c.buildings=buildings;c.building_count=1;c.terrain={12,8,1,costs};
     c.map_width=12;c.map_depth=8;
     v::World w{};check(v::world_create(&w,&c,{{32,16,16},1<<20}),"world");
     e::EcsEntity owners[2]{};
@@ -94,11 +98,11 @@ int main(int argc,char **argv){
         const uint32_t x0=next()%12,z0=next()%8,x1=next()%12,z1=next()%8;
         auto *t0=static_cast<s::Transform *>(e::ecs_get(w.ecs,a,w.scene.local));t0->translation={float(x0)-5.5f,0,float(z0)-3.5f};
         auto *t1=static_cast<s::Transform *>(e::ecs_get(w.ecs,d,w.scene.local));t1->translation={float(x1)-5.5f,0,float(z1)-3.5f};
-        units[0].sight=float(next()%10+1)*.37f;units[1].sight=float(next()%12+1)*.29f;
+        sight.sight=float(next()%10+1)*.37f;scout_sight.sight=float(next()%12+1)*.29f;
         check(v::fog_update(fog,w),"randomized transform");
         for(uint32_t i=0;i<96;++i){
             const double x=i%12,z=i/12,dx0=x-x0,dz0=z-z0,dx1=x-x1,dz1=z-z1;
-            const double r0=double(units[0].sight)*units[0].sight,r1=double(units[1].sight)*units[1].sight;
+            const double r0=double(sight.sight)*sight.sight,r1=double(scout_sight.sight)*scout_sight.sight;
             const bool visible=dx0*dx0+dz0*dz0<=r0||dx1*dx1+dz1*dz1<=r1;
             const auto expected=visible?v::FOG_VISIBLE:remembered[i]?v::FOG_EXPLORED:v::FOG_UNKNOWN;
             check(v::fog_at(fog,0,i)==expected,"distance transform equals brute-force circles");

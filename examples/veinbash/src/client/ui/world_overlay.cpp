@@ -99,7 +99,7 @@ void world_overlay(Client &c){
             if(equipped&&d.required_tool<c.content->resource_count){
                 const auto &art=c.config->cursor_art;
                 for(uint32_t i=0;i<art.tool_count;++i)
-                    if(!strcmp(art.tools[i].key,c.content->resources[d.required_tool].id))c.cursor_role=CursorRole(art.tools[i].tile);
+                    if(!strcmp(art.tools[i].key,c.content->resources[d.required_tool]->id))c.cursor_role=CursorRole(art.tools[i].tile);
             }
         }
         double enemy_depth=INFINITY,building_depth=INFINITY,source_depth=INFINITY;
@@ -117,7 +117,7 @@ void world_overlay(Client &c){
         const auto &d=c.economy.deposits[hovered_deposit];uint64_t left{};
         if(inventory_deposit_remaining(stock,logistics_deposit_entity(c.logistics,hovered_deposit),&left)){
             char label[144]{};
-            snprintf(label,sizeof(label),"%s: %llu",c.content->resources[d.resource].name,(unsigned long long)left);
+            snprintf(label,sizeof(label),"%s: %llu",prefab_name(*c.content->resources[d.resource]),(unsigned long long)left);
             text(c,fminf(c.mx+12,float(c.w)-180),fmaxf(c.my-24,c.config->header_height),label,accent,.8f);
         }
     }
@@ -143,7 +143,7 @@ void world_overlay(Client &c){
             tile(c, {pt.x - 20, pt.y, 40, 5}, panel, accent);
             ui::ui_fill(
                 c.hud,
-                {pt.x - 19, pt.y + 1, 38 * clamp(a->hp / c.content->actors[a->definition].hp, 0, 1), 3},
+                {pt.x - 19, pt.y + 1, 38 * clamp(a->hp / prefab_hp(*c.content->actors[a->definition]), 0, 1), 3},
                 friendly);
         }
         // Warcraft-style continuous green ring at foot level.
@@ -177,9 +177,9 @@ void world_overlay(Client &c){
     if(needs_headquarters(c)||c.build_definition!=UINT32_MAX){
         const auto *start=c.players[c.config->local_player].start;
         const uint32_t definition=needs_headquarters(c)?start->building:c.build_definition;
-        const auto &def=c.content->buildings[definition];
+        const auto &def=*c.content->buildings[definition];
         auto outline=[&](float x,float z,ui::UiColor tint){
-            const float dx=def.width*.5f,dz=def.depth*.5f;
+            const float dx=prefab_width(def)*.5f,dz=prefab_depth(def)*.5f;
             const float xs[]{x-dx,x+dx,x+dx,x-dx},zs[]{z-dz,z-dz,z+dz,z+dz};
             r3::ScreenPoint3D points[4]{};bool all=true;
             for(unsigned i=0;i<4;++i){all&=project_ground(c,xs[i],zs[i],points+i,.08f);marker(c,xs[i],zs[i],tint);}

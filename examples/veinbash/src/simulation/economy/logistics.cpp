@@ -699,7 +699,7 @@ bool logistics_storage_placement_clear(const Logistics *l, uint32_t definition, 
         return false;
     const auto *map = l->world->map;
     const auto &content = *l->world->content;
-    const auto &candidate = content.buildings[definition];
+    const auto &candidate = *content.buildings[definition];
     // Keep each physical deposit's occupied cell clear. This is common
     // authoritative placement preflight for HQ and construction, not a UI
     // check driven by stale authored coordinates.
@@ -717,7 +717,7 @@ bool logistics_storage_placement_clear(const Logistics *l, uint32_t definition, 
         float dx{}, dz{};
         if (!tr || !map_world_to_cell(map, tr->translation.x, tr->translation.z, &cell) ||
             !map_cell_center(map, cell, &dx, &dz) ||
-            map_footprints_share_cells(map, x, z, candidate.width, candidate.depth,
+            map_footprints_share_cells(map, x, z, prefab_width(candidate), prefab_depth(candidate),
                                       dx, dz, cell_size, cell_size))
             return false;
     }
@@ -726,7 +726,7 @@ bool logistics_storage_placement_clear(const Logistics *l, uint32_t definition, 
     float diameter = 0;
     for (uint32_t i = 0; i < l->defs->actor_count; ++i)
         if (l->defs->actors[i].capacity_units && l->defs->actors[i].capacity_kg > 0)
-            diameter = fmaxf(diameter, actor_max_collision_radius(content.actors[i])*2);
+            diameter = fmaxf(diameter, actor_max_collision_radius(*content.actors[i])*2);
     if (!diameter)
         diameter = map_cell_size(map); // no configured cargo actors; preserve goal cell
     // A foundation may not seal the last physically usable harvesting
@@ -741,8 +741,8 @@ bool logistics_storage_placement_clear(const Logistics *l, uint32_t definition, 
         const auto &object=content.objects[deposit.object_index];
         if(object.width<=0||object.depth<=0)continue;
         const double reach=double(deposit.interact_range)+diameter*.5+size;
-        if(fabs(double(x)-deposit.x)>double(candidate.width)*.5+reach||
-           fabs(double(z)-deposit.z)>double(candidate.depth)*.5+reach)continue;
+        if(fabs(double(x)-deposit.x)>double(prefab_width(candidate))*.5+reach||
+           fabs(double(z)-deposit.z)>double(prefab_depth(candidate))*.5+reach)continue;
         uint64_t remaining{};
         if(!inventory_deposit_remaining(l->stock,l->deposits[i],&remaining))return false;
         if(!remaining)continue;
@@ -752,14 +752,14 @@ bool logistics_storage_placement_clear(const Logistics *l, uint32_t definition, 
         const uint32_t z0=uint32_t(fmax(0.,floor(cz-extent))),z1=uint32_t(fmin(rows-1.,floor(cz+extent)));
         for(uint32_t actor=0;actor<l->defs->actor_count;++actor){
             if(!l->defs->actors[actor].capacity_units||l->defs->actors[actor].capacity_kg<=0)continue;
-            const float width=actor_max_collision_radius(content.actors[actor])*2;
+            const float width=actor_max_collision_radius(*content.actors[actor])*2;
             bool legal=false,preserved=false;
             for(uint32_t iz=z0;iz<=z1&&!preserved;++iz)for(uint32_t ix=x0;ix<=x1&&!preserved;++ix){
                 float px{},pz{};
                 if(!map_cell_center(map,ix+iz*cols,&px,&pz)||hypot(double(px)-deposit.x,double(pz)-deposit.z)>deposit.interact_range||
                    !map_footprint_clear(map,px,pz,width,width))continue;
                 legal=true;
-                preserved=!map_footprints_share_cells(map,x,z,candidate.width,candidate.depth,px,pz,width,width);
+                preserved=!map_footprints_share_cells(map,x,z,prefab_width(candidate),prefab_depth(candidate),px,pz,width,width);
             }
             if(legal&&!preserved)return false;
         }
@@ -778,7 +778,7 @@ bool logistics_storage_placement_clear(const Logistics *l, uint32_t definition, 
         if (own && (hypot(double(gx) - p.x, double(gz) - p.z) > p.range ||
                     !map_footprint_clear(map, gx, gz, diameter, diameter)))
             return false;
-        return !map_footprints_share_cells(map, x, z, candidate.width, candidate.depth,
+        return !map_footprints_share_cells(map, x, z, prefab_width(candidate), prefab_depth(candidate),
                                            gx, gz, diameter, diameter);
     };
     scene::Transform transform{};

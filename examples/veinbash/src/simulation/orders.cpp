@@ -66,8 +66,8 @@ bool valid(const Orders *o,ecs::EcsEntity owner,ecs::EcsEntity e,const OrderComm
         c.amount.quantity&&c.amount.resource<o->world->content->resource_count;
     case ORDER_ATTACK:{
         const auto *b=get<Actor>(o,c.target,o->world->actor);
-        const auto &d=o->world->content->actors[a->definition];
-        return b&&b->hp>0&&(b->owner != owner)&&d.attack_period_ns&&d.attack_damage>0&&d.attack_reach>0&&
+        const auto &d=*o->world->content->actors[a->definition];
+        return b&&b->hp>0&&(b->owner != owner)&&prefab_attack_period_ns(d)&&prefab_attack_damage(d)>0&&prefab_attack_reach(d)>0&&
                (!visible||visible(context,owner,c.target));
     }
     case ORDER_CONSTRUCT:{

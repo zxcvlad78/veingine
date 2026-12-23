@@ -106,8 +106,8 @@ bool stock_click(Client &c,float x,float y,bool right){
         }
         if(owned_building(c,container)){c.haul_source=container;c.haul_resource=r;}
         if(equipment_resource(c,r))c.equipment_choice=r;
-        snprintf(c.status,sizeof(c.status),"%s: %llu units, %.1f kg. Selected resource.",c.content->resources[r].name,
-            (unsigned long long)count,double(count)*c.content->resources[r].unit_mass);
+        snprintf(c.status,sizeof(c.status),"%s: %llu units, %.1f kg. Selected resource.",prefab_name(*c.content->resources[r]),
+            (unsigned long long)count,double(count)*prefab_unit_mass(*c.content->resources[r]));
         return true;
     }
     return false;

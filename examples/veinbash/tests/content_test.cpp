@@ -22,24 +22,14 @@ bool load(Content *c, const char *text, char *error, size_t capacity, const Cont
     return content_load(c, text, strlen(text), l, error, capacity);
 }
 constexpr char generated[] =
-    "local resources,actors,buildings,starts={},{},{},{};"
-    "for i=130,1,-1 do "
-    " resources[#resources+1]={id='res:'..i,name='Resource '..i,unit_mass=i};"
-    " actors[#actors+1]={id='actor:'..i,name='Actor '..i,mesh='units/'..i..'.mesh',hp=i,speed=1,radius=.5};"
-    " buildings[#buildings+1]={id='building:'..i,name='Building "
-    "'..i,mesh='b/'..i..'.mesh',hp=100,width=1,depth=1};"
-    " starts[#starts+1]={id='start:'..i,building='building:'..i,x=i,z=0};"
-    "end;"
-    "local costs={}; for i=1,22500 do costs[i]=1 end;"
-    "return "
-    "{version=2,resources=resources,actors=actors,buildings=buildings,map={columns=150,rows=150,cell_size=2,"
-    "costs=costs,starts=starts}"
-    "}";
+    "local prefabs,starts={},{};for i=130,1,-1 do  prefabs[#prefabs+1]={id='res:'..i,components={identity={name='Resource '..i},item_mass={unit_m"
+    "ass=i}}}; prefabs[#prefabs+1]={id='actor:'..i,components={identity={name='Actor '..i},mesh={key='units/'..i..'.mesh'},health={hp=i},motion={"
+    "speed=1,radius=.5}}}; prefabs[#prefabs+1]={id='building:'..i,components={identity={name='Building '..i},mesh={key='b/'..i..'.mesh'},health={"
+    "hp=100},footprint={width=1,depth=1}}}; starts[#starts+1]={id='start:'..i,building='building:'..i,x=i,z=0};end;local costs={}; for i=1,22500 "
+    "do costs[i]=1 end;return {version=3,prefabs=prefabs,map={columns=150,rows=150,cell_size=2,costs=costs,starts=starts}}";
 constexpr char minimal[] =
-    "return "
-    "{version=2,resources={},actors={},buildings={{id='hall',name='Hall',mesh='hall."
-    "mesh',hp=100,width=4,depth=4}},"
-    "map={columns=2,rows=2,cell_size=10,costs={1,1,1,1},starts={{id='start',building='hall',x=0,z=0}}}}";
+    "return {version=3,prefabs={{id='hall',components={identity={name='Hall'},mesh={key='hall.mesh'},health={hp=100},footprint={width=4,depth=4}}"
+    "}},map={columns=2,rows=2,cell_size=10,costs={1,1,1,1},starts={{id='start',building='hall',x=0,z=0}}}}";
 void invalid(Content *c, const char *source, const char *label) {
     char error[256]{};
     const auto *old_strings = c->strings;
@@ -63,41 +53,73 @@ int main(int argc, char **argv) {
     uint32_t resource = UINT32_MAX, actor = UINT32_MAX, building = UINT32_MAX, start = UINT32_MAX;
     check(content_find_resource(c, "res:42", &resource) && content_find_actor(c, "actor:42", &actor) &&
               content_find_building(c, "building:42", &building) &&
-              content_find_start(c, "start:42", &start) && c.resources[resource].unit_mass == 42 &&
-              c.actors[actor].hp == 42 && c.starts[start].building == building && c.starts[start].x == 42 &&
-              !strcmp(c.buildings[building].mesh, "b/42.mesh"),
+              content_find_start(c, "start:42", &start) && prefab_unit_mass(*c.resources[resource]) == 42 &&
+              prefab_hp(*c.actors[actor]) == 42 && c.starts[start].building == building && c.starts[start].x == 42 &&
+              !strcmp(prefab_mesh(*c.buildings[building]), "b/42.mesh"),
           "stable sorted keys and resolved dense IDs");
     check(resource != 42 && actor != 42 && c.allocated_bytes <= limits.max_host_bytes && c.strings,
           "IDs are indices not numeric name suffixes, persistent budget");
+    {
+        constexpr char hybrid_source[]=R"LUA(
+return {version=3,prefabs={
+ {id='hybrid',components={identity={name='Mobile assembly'},mesh={key='assembly.mesh'},health={hp=18},motion={speed=1,radius=.4},footprint={width=1,depth=1},item_mass={unit_mass=3}}},
+ {id='scenery',components={mesh={key='scenery.mesh'}}}},
+ map={columns=2,rows=2,cell_size=10,costs={1,1,1,1},starts={{id='start',building='hybrid',x=0,z=0}}}}
+)LUA";
+        Content hybrid{};check(load(&hybrid,hybrid_source,error,sizeof(error)),"independent overlapping capabilities",error);
+        uint32_t p{},r{},a{},b{};
+        check(hybrid.prefab_count==2&&hybrid.resource_count==1&&hybrid.actor_count==1&&hybrid.building_count==1&&
+              content_find_prefab(hybrid,"hybrid",&p)&&content_find_resource(hybrid,"hybrid",&r)&&
+              content_find_actor(hybrid,"hybrid",&a)&&content_find_building(hybrid,"hybrid",&b)&&
+              hybrid.resources[r]==hybrid.actors[a]&&hybrid.actors[a]==hybrid.buildings[b]&&hybrid.buildings[b]==hybrid.prefabs+p&&
+              prefab_unit_mass(*hybrid.resources[r])==3&&prefab_motion(*hybrid.actors[a])&&prefab_footprint(*hybrid.buildings[b])&&
+              !prefab_attack(*hybrid.actors[a]),"one composition shared by every matching catalog, absent capability explicit");
+        invalid(&hybrid,"return {version=3,prefabs={{id='bad',components={unknown={}}}},map={}}","unknown component rejected");
+        content_destroy(&hybrid);
+    }
+    {
+        struct alignas(64) Custom {float weight;};
+        const veingine::schema::Property fields[]{{"weight","Weight",veingine::schema::PropertyType::f32,offsetof(Custom,weight),0}};
+        const veingine::schema::Schema custom{"custom","Custom",fields,nullptr,{sizeof(Custom),alignof(Custom),veingine::ecs::ECS_ARCHETYPE},1,false};
+        const veingine::schema::Schema tag{"marker","Marker",nullptr,nullptr,{0,1,veingine::ecs::ECS_ARCHETYPE},0,false};
+        const veingine::schema::Schema *extra[]{&custom,&tag};auto custom_limits=limits;custom_limits.additional_schemas=extra;custom_limits.additional_schema_count=2;
+        constexpr char authored[]=R"LUA(return {version=3,prefabs={
+ {id='hall',components={identity={name='Hall'},mesh={key='hall.mesh'},health={hp=1},footprint={width=1,depth=1},custom={weight=3.25},marker={}}},
+ {id='tagonly',components={marker={}}}},map={columns=2,rows=2,cell_size=10,costs={1,1,1,1},starts={{id='start',building='hall',x=0,z=0}}}})LUA";
+        Content moddable{};check(load(&moddable,authored,error,sizeof(error),custom_limits),"caller registered custom prefab components",error);
+        uint32_t i{},j{};check(content_find_prefab(moddable,"hall",&i)&&content_find_prefab(moddable,"tagonly",&j),"custom prefabs found");
+        const auto *value=static_cast<const Custom *>(prefab_component(moddable.prefabs[i],custom));
+        check(value&&reinterpret_cast<uintptr_t>(value)%alignof(Custom)==0&&value->weight==3.25f&&
+              prefab_component(moddable.prefabs[i],tag)&&prefab_component(moddable.prefabs[j],tag)&&!prefab_component(moddable.prefabs[j],custom),"over-aligned custom payload and zero-size tags");
+        content_destroy(&moddable);
+    }
     uint32_t unchanged = 99;
     check(!content_find_actor(c, "unknown", &unchanged) && unchanged == 99, "missing key preserves output");
     {
         Content elevated{};
         constexpr char terrain[] =
-            "return {version=2,resources={},actors={},buildings={{id='hall',name='Hall',mesh='hall.mesh',hp=1,width=1,depth=1}},"
-            "map={columns=2,rows=1,cell_size=2,costs={1,1},heights={3,3,10,3,3,10},max_gradient=1,starts={{id='start',building='hall',x=-1,z=0}}}}";
+            "return {version=3,prefabs={{id='hall',components={identity={name='Hall'},mesh={key='hall.mesh'},health={hp=1},footprint={width=1,depth=1}}}}"
+    ",map={columns=2,rows=1,cell_size=2,costs={1,1},heights={3,3,10,3,3,10},max_gradient=1,starts={{id='start',building='hall',x=-1,z=0}}}}";
         check(load(&elevated,terrain,error,sizeof(error)) && elevated.terrain.heights &&
               elevated.terrain.costs[0]==1 && elevated.terrain.costs[1]==0 &&
               elevated.terrain.max_gradient==1,"height schema and derived slope costs",error);
         invalid(&elevated,
-            "return {version=2,resources={},actors={},buildings={},map={columns=1,rows=1,cell_size=1,costs={1},heights={0,0,0,0}}}",
+            "return {version=3,prefabs={},map={columns=1,rows=1,cell_size=1,costs={1},heights={0,0,0,0}}}",
             "heights require max_gradient");
         invalid(&elevated,
-            "return {version=2,resources={},actors={},buildings={},map={columns=1,rows=1,cell_size=1,costs={1},heights={0,0,0},max_gradient=1}}",
+            "return {version=3,prefabs={},map={columns=1,rows=1,cell_size=1,costs={1},heights={0,0,0},max_gradient=1}}",
             "malformed height count");
         invalid(&elevated,
-            "return {version=2,resources={},actors={},buildings={},map={columns=1,rows=1,cell_size=1,costs={1},heights={0,0,0,0/0},max_gradient=1}}",
+            "return {version=3,prefabs={},map={columns=1,rows=1,cell_size=1,costs={1},heights={0,0,0,0/0},max_gradient=1}}",
             "nonfinite height");
         content_destroy(&elevated);
     }
     {
         constexpr char object_source[] =
-            "return {version=2,resources={},actors={},buildings={{id='hall',name='Hall',mesh='hall.mesh',hp=1,width=1,depth=1}},"
-            "map={columns=4,rows=4,cell_size=2,costs={1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},"
-            "starts={{id='start',building='hall',x=-3,z=-3}},"
-            "objects={{mesh='trees/one.mesh',x=1,z=1,yaw=.4,scale=2,width=.7,depth=.9},"
-            "{mesh='plants/one.mesh',x=3,z=1,yaw=0,scale=1,width=0,depth=0}},"
-            "paths={{x0=-3,z0=1,x1=3,z1=1,width=2,cost=1}}}}";
+            "return {version=3,prefabs={{id='hall',components={identity={name='Hall'},mesh={key='hall.mesh'},health={hp=1},footprint={width=1,depth=1}}}}"
+    ",map={columns=4,rows=4,cell_size=2,costs={1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},starts={{id='start',building='hall',x=-3,z=-3}},objects={{mesh='t"
+    "rees/one.mesh',x=1,z=1,yaw=.4,scale=2,width=.7,depth=.9},{mesh='plants/one.mesh',x=3,z=1,yaw=0,scale=1,width=0,depth=0}},paths={{x0=-3,z0=1,"
+    "x1=3,z1=1,width=2,cost=1}}}}";
         Content layout{};
         check(load(&layout, object_source, error, sizeof(error)) && layout.object_count == 2 &&
                   layout.path_count == 1 && !strcmp(layout.objects[0].mesh, "trees/one.mesh") &&
@@ -107,8 +129,8 @@ int main(int argc, char **argv) {
         const auto *old_objects = layout.objects;
         const auto *old_paths = layout.paths;
         const char *prefix =
-            "return {version=2,resources={},actors={},buildings={{id='hall',name='Hall',mesh='hall.mesh',hp=1,width=.4,depth=.4}},"
-            "map={columns=2,rows=2,cell_size=2,costs={1,1,1,1},starts={{id='start',building='hall',x=-1,z=-1}},";
+            "return {version=3,prefabs={{id='hall',components={identity={name='Hall'},mesh={key='hall.mesh'},health={hp=1},footprint={width=.4,depth=.4}}"
+    "}},map={columns=2,rows=2,cell_size=2,costs={1,1,1,1},starts={{id='start',building='hall',x=-1,z=-1}},";
         const char *bad[]{
             "objects={{mesh='tree.mesh',x=0,z=0,yaw=0,scale=1,width=0,depth=1}}}}",
             "objects={{mesh='tree.mesh',x=1.9,z=0,yaw=0,scale=1,width=1,depth=1}}}}",
@@ -142,81 +164,59 @@ int main(int argc, char **argv) {
     }
     invalid(&c, "return {version=7}", "unsupported format version");
     invalid(&c,
-            "return "
-            "{version=2,resources={},actors={},buildings={},map={columns=2,rows=2,cell_size=10,costs={1,1,1},"
-            "starts={}}}",
+            "return {version=3,prefabs={},map={columns=2,rows=2,cell_size=10,costs={1,1,1},starts={}}}",
             "terrain wrong length");
     invalid(&c,
-            "return "
-            "{version=2,resources={},actors={},buildings={},map={columns=1,rows=1,cell_size=10,costs={-1},"
-            "starts={}}}",
+            "return {version=3,prefabs={},map={columns=1,rows=1,cell_size=10,costs={-1},starts={}}}",
             "negative terrain cost");
     invalid(&c,
-            "return "
-            "{version=2,resources={},actors={},buildings={},map={columns=1,rows=1,cell_size=0,costs={1},"
-            "starts={}}}",
+            "return {version=3,prefabs={},map={columns=1,rows=1,cell_size=0,costs={1},starts={}}}",
             "invalid cell size");
     invalid(&c,
-            "return "
-            "{version=2,resources={},actors={},buildings={{id='hall',name='Hall',mesh='hall.mesh',hp=100,"
-            "width=4,depth=4}},map={columns=2,rows=2,cell_size=10,costs={1,1,1,0},starts={{id='start',"
-            "building='hall',x=0,z=0}}}}",
+            "return {version=3,prefabs={{id='hall',components={identity={name='Hall'},mesh={key='hall.mesh'},health={hp=100},footprint={width=4,depth=4}}"
+    "}},map={columns=2,rows=2,cell_size=10,costs={1,1,1,0},starts={{id='start',building='hall',x=0,z=0}}}}",
             "start footprint crosses blocked terrain");
 
     invalid(&c,
-            "return "
-            "{version=2,resources={},actors={},buildings={},map={columns=1,rows=1,cell_size=10,costs={1},"
-            "starts={}}}",
+            "return {version=3,prefabs={},map={columns=1,rows=1,cell_size=10,costs={1},starts={}}}",
             "missing start site");
     invalid(&c,
-            "return "
-            "{version=2,resources={{id='r',name='R',unit_mass=1},{id='r',name='Duplicate',unit_mass=1}},"
-            "actors={},buildings={{id='hall',name='Hall',mesh='hall.mesh',hp=100,width=4,depth=4}},map={"
-            "columns=2,rows=2,cell_size=10,costs={1,1,1,1},starts={{id='start',building='hall',x=0,z=0}}}}",
+            "return {version=3,prefabs={{id='r',components={identity={name='R'},item_mass={unit_mass=1}}},\n"
+    "{id='r',components={identity={name='Duplicate'},item_mass={unit_mass=1}}},\n"
+    "{id='hall',components={identity={name='Hall'},mesh={key='hall.mesh'},health={hp=100},footprint={width=4,depth=4}}}},map={columns=2,rows=2,ce"
+    "ll_size=10,costs={1,1,1,1},starts={{id='start',building='hall',x=0,z=0}}}}",
             "duplicate definition key");
     invalid(&c,
-            "return "
-            "{version=2,resources={[2]={id='r',name='R',unit_mass=1}},actors={},buildings={},map={columns=1,"
-            "rows=1,cell_size=10,costs={1},starts={}}}",
+            "return {version=3,prefabs={[2]={id='r',components={identity={name='R'},item_mass={unit_mass=1}}}},map={columns=1,rows=1,cell_size=10,costs={"
+    "1},starts={}}}",
             "array hole");
     invalid(&c,
-            "return "
-            "{version=2,resources={},actors={},buildings={{id='hall',name='Hall',mesh='hall.mesh',hp=100,"
-            "width=4,depth=4}},map={columns=2,rows=2,cell_size=10,costs={1,1,1,1},starts={{id='start',"
-            "building='missing',x=0,z=0}}}}",
+            "return {version=3,prefabs={{id='hall',components={identity={name='Hall'},mesh={key='hall.mesh'},health={hp=100},footprint={width=4,depth=4}}"
+    "}},map={columns=2,rows=2,cell_size=10,costs={1,1,1,1},starts={{id='start',building='missing',x=0,z=0}}}}",
             "unknown start building reference");
     invalid(&c,
-            "return "
-            "{version=2,resources={},actors={},buildings={{id='hall',name='Hall',mesh='hall.mesh',hp=100,"
-            "width=4,depth=4}},map={columns=2,rows=2,cell_size=10,costs={1,1,1,1},starts={{id='start',"
-            "building='hall',x=9,z=0}}}}",
+            "return {version=3,prefabs={{id='hall',components={identity={name='Hall'},mesh={key='hall.mesh'},health={hp=100},footprint={width=4,depth=4}}"
+    "}},map={columns=2,rows=2,cell_size=10,costs={1,1,1,1},starts={{id='start',building='hall',x=9,z=0}}}}",
             "building footprint outside map");
     invalid(&c,
-            "return "
-            "{version=2,resources={{id='r',name='R',unit_mass=0/"
-            "0}},actors={},buildings={},map={columns=1,rows=1,cell_size=10,costs={1},starts={}}}",
+            "return {version=3,prefabs={{id='r',components={identity={name='R'},item_mass={unit_mass=0/0}}}},map={columns=1,rows=1,cell_size=10,costs={1}"
+    ",starts={}}}",
             "nonfinite numeric value");
     invalid(&c,
-            "return "
-            "{version=2,resources={{id='r',name='R',unit_mass='1'}},actors={},buildings={},map={columns=1,"
-            "rows=1,cell_size=10,costs={1},starts={}}}",
+            "return {version=3,prefabs={{id='r',components={identity={name='R'},item_mass={unit_mass='1'}}}},map={columns=1,rows=1,cell_size=10,costs={1}"
+    ",starts={}}}",
             "numeric string rejected");
     invalid(&c,
-            "return "
-            "{version=2,resources={},actors={},buildings={{id='hall',name='Hall',mesh='../"
-            "escape.mesh',hp=100,width=4,depth=4}},map={columns=2,rows=2,cell_size=10,costs={1,1,1,1},starts="
-            "{{id='start',building='hall'"
-            ",x=0,z=0}}}}",
+            "return {version=3,prefabs={{id='hall',components={identity={name='Hall'},mesh={key='../escape.mesh'},health={hp=100},footprint={width=4,dept"
+    "h=4}}}},map={columns=2,rows=2,cell_size=10,costs={1,1,1,1},starts={{id='start',building='hall',x=0,z=0}}}}",
             "unsafe resource path");
     invalid(&c,
-            "return "
-            "{version=2,resources={{id='r',name='R',unit_mass=1,unused=true}},actors={},buildings={},map={"
-            "columns=1,rows=1,cell_size=10,costs={1},starts={}}}",
+            "return {version=3,prefabs={{id='r',components={identity={name='R'},item_mass={unit_mass=1,unused=true}}}},map={columns=1,rows=1,cell_size=10"
+    ",costs={1},starts={}}}",
             "unknown property not silently ignored");
     invalid(&c,
-            "return {version=2,resources={{id='bad "
-            "id',name='R',unit_mass=1}},actors={},buildings={},map={columns=1,rows=1,cell_size=10,costs={1},"
-            "starts={}}}",
+            "return {version=3,prefabs={{id='bad id',components={identity={name='R'},item_mass={unit_mass=1}}}},map={columns=1,rows=1,cell_size=10,costs="
+    "{1},starts={}}}",
             "invalid stable key");
     invalid(&c, "while true do end", "restricted instruction budget");
     const auto *old = c.strings;
@@ -302,7 +302,7 @@ int main(int argc, char **argv) {
     // Copy the path as needed before any pump; request consumes the path
     // immediately. Never retain a raw payload pointer through publication.
     assets::AssetHandle mesh_handle{};
-    check(assets::asset_request(server, mesh_type, resident->buildings[resident->starts[0].building].mesh, 0,
+    check(assets::asset_request(server, mesh_type, prefab_mesh(*resident->buildings[resident->starts[0].building]), 0,
                                 &mesh_handle) == assets::ASSET_OK,
           "actual referenced mesh request");
     resident = nullptr;

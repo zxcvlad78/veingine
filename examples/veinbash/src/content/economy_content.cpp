@@ -325,7 +325,7 @@ bool quantity_list(const Content &c, const EconomyQuantityDef *source, uint32_t 
             (i&&out[i-1].resource>=res) || source[i].quantity > UINT64_MAX - units)
             return false;
         units += source[i].quantity;
-        mass_kg += static_cast<long double>(source[i].quantity) * c.resources[res].unit_mass;
+        mass_kg += static_cast<long double>(source[i].quantity) * prefab_unit_mass(*c.resources[res]);
         if (!isfinite(mass_kg) || units > store.capacity_units || mass_kg > store.capacity_kg)
             return false;
         out[i] = {res, source[i].quantity};
@@ -373,9 +373,9 @@ const char *resolve(EconomyDefinitions &out, const EconomyContent &d, const Cont
     for (uint32_t i = 0; i < c.actor_count; ++i) {
         const auto &a = d.actors[i];
         uint32_t equipped;
-        if (strcmp(a.actor, c.actors[i].id) || !tool_index(d, c, a.equipped_tool, &equipped))
+        if (strcmp(a.actor, c.actors[i]->id) || !tool_index(d, c, a.equipped_tool, &equipped))
             return "unknown actor or equipped tool";
-        if (equipped != UINT32_MAX && (!a.capacity_units || c.resources[equipped].unit_mass > a.capacity_kg))
+        if (equipped != UINT32_MAX && (!a.capacity_units || prefab_unit_mass(*c.resources[equipped]) > a.capacity_kg))
             return "initial tool exceeds actor capacity";
         actors[i] = {a.capacity_units,a.capacity_kg,equipped};
         if(a.slot_count){
@@ -384,7 +384,7 @@ const char *resolve(EconomyDefinitions &out, const EconomyContent &d, const Cont
             if(!slots)return "equipment slot allocation";
             actors[i].slots=slots;actors[i].slot_count=a.slot_count;
             uint64_t units=equipped!=inventory_no_tool?1:0;
-            long double mass=equipped!=inventory_no_tool?c.resources[equipped].unit_mass:0;
+            long double mass=equipped!=inventory_no_tool?prefab_unit_mass(*c.resources[equipped]):0;
             for(uint32_t j=0;j<a.slot_count;++j){
                 const auto &s=a.slots[j];
                 if(!s.id||!*s.id||!s.items||!s.item_count||(j&&strcmp(a.slots[j-1].id,s.id)>=0))
@@ -402,7 +402,7 @@ const char *resolve(EconomyDefinitions &out, const EconomyContent &d, const Cont
                     bool permitted=false;
                     for(uint32_t k=0;k<s.item_count;++k)permitted|=items[k]==initial;
                     if(!permitted)return "incompatible initial equipment";
-                    slots[j].initial=initial;++units;mass+=c.resources[initial].unit_mass;
+                    slots[j].initial=initial;++units;mass+=prefab_unit_mass(*c.resources[initial]);
                 }
             }
             if(units>a.capacity_units||mass>a.capacity_kg)return "initial equipment exceeds actor capacity";
@@ -410,10 +410,10 @@ const char *resolve(EconomyDefinitions &out, const EconomyContent &d, const Cont
     }
     for (uint32_t i = 0; i < c.building_count; ++i) {
         const auto &b = d.buildings[i];
-        const auto &def = c.buildings[i];
+        const auto &def = *c.buildings[i];
         if (strcmp(b.building, def.id))
             return "unknown building";
-        if (fabsf(b.access_x) <= def.width / 2 && fabsf(b.access_z) <= def.depth / 2)
+        if (fabsf(b.access_x) <= prefab_width(def) / 2 && fabsf(b.access_z) <= prefab_depth(def) / 2)
             return "building access lies inside footprint";
         buildings[i] = {b.capacity_units, b.capacity_kg, b.access_x, b.access_z, b.interact_range};
         if(bool(b.construction_ns)!=bool(b.construction_input_count)||
@@ -440,9 +440,9 @@ const char *resolve(EconomyDefinitions &out, const EconomyContent &d, const Cont
             return "deposit outside traversable terrain";
         for (uint32_t j = 0; j < c.start_count; ++j) {
             const auto &start = c.starts[j];
-            const auto &b = c.buildings[start.building];
-            if (fabs(double(dep.x) - start.x) <= double(b.width) / 2 &&
-                fabs(double(dep.z) - start.z) <= double(b.depth) / 2)
+            const auto &b = *c.buildings[start.building];
+            if (fabs(double(dep.x) - start.x) <= double(prefab_width(b)) / 2 &&
+                fabs(double(dep.z) - start.z) <= double(prefab_depth(b)) / 2)
                 return "deposit inside starting building footprint";
         }
         deposits[i] = {res, tool, dep.quantity, dep.work_ns, dep.x, dep.z, dep.interact_range};

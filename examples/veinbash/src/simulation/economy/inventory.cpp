@@ -153,7 +153,7 @@ bool add_totals(const InventoryLedger *l, Totals &t, uint32_t resource, uint64_t
     // Quantity is exact and authoritative; mass is recomputed from actual
     // stack amounts and authored kg using wider arithmetic, not accumulated
     // into a mutable float balance that can drift over repeated transfers.
-    t.mass += static_cast<long double>(quantity) * l->content->resources[resource].unit_mass;
+    t.mass += static_cast<long double>(quantity) * prefab_unit_mass(*l->content->resources[resource]);
     ++t.stacks;
     return true;
 }
@@ -290,7 +290,7 @@ InventoryLedger *inventory_create(ecs::EcsWorld *world, const Content *content, 
         (config.max_bytes - sizeof(InventoryLedger) - pool_bytes) / sizeof(Change))
         return nullptr;
     for (uint32_t i = 0; i < content->resource_count; ++i)
-        if (!isfinite(content->resources[i].unit_mass) || content->resources[i].unit_mass <= 0)
+        if (!isfinite(prefab_unit_mass(*content->resources[i])) || prefab_unit_mass(*content->resources[i]) <= 0)
             return nullptr;
     const size_t base_bytes=sizeof(InventoryLedger)+pool_bytes+size_t(config.max_recipe_terms)*sizeof(Change);
     const uint32_t equipment_count=config.max_equipment_slots?config.max_equipment_slots:config.max_stacks;
@@ -380,7 +380,7 @@ bool inventory_available(const InventoryLedger *l, ecs::EcsEntity entity, uint32
         return !q||incoming(l,*c,total,resource,q,search,true)==INVENTORY_OK;
     };
     const long double by_mass=(static_cast<long double>(c->capacity.mass_kg)-total.mass)/
-                               l->content->resources[resource].unit_mass;
+                               prefab_unit_mass(*l->content->resources[resource]);
     const uint64_t estimate=by_mass>=static_cast<long double>(limit)?limit:
                             by_mass>0?uint64_t(by_mass):0;
     const bool estimate_fits=fits(estimate);

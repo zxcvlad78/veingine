@@ -26,8 +26,8 @@ local m={columns=8,rows=6,cell_size=2,costs=costs,heights=heights,max_gradient=2
  paths={{x0=-7,z0=-5,x1=7,z1=-5,width=1,cost=1}},
  bridges={{x0=2,z0=2,x1=6,z1=4,height=1,cost=1,along_x=true}}}
 %s
-return {version=2,resources={},actors={{id='walker',name='Walker',mesh='walker.mesh',hp=100,speed=2,radius=.35}},
- buildings={{id='hall',name='Hall',mesh='hall.mesh',hp=100,width=1,depth=1}},map=m}
+return {version=3,prefabs={{id='walker',components={identity={name='Walker'},mesh={key='walker.mesh'},health={hp=100},motion={speed=2,radius=.35}}},
+{id='hall',components={identity={name='Hall'},mesh={key='hall.mesh'},health={hp=100},footprint={width=1,depth=1}}}},map=m}
 )LUA",mutation);
     check(n>0&&size_t(n)<sizeof(source),"fixture size");
     return v::content_load(out,source,size_t(n),limits,error,error_size);
@@ -64,7 +64,7 @@ static void shipped(const char *root) {
     // A physical worker may be wider than one navigation cell. Pick a
     // clearance-valid lane within the authored approach strips (not the
     // outermost cell whose radius could intersect water alongside the deck).
-    const float radius=c->actors[0].radius;
+    const float radius=prefab_radius(*c->actors[0]);
     uint32_t first=UINT32_MAX,last=UINT32_MAX;double best=INFINITY;
     const uint32_t lane_begin=bridge.along_x?bridge.z0:bridge.x0,
                    lane_end=bridge.along_x?bridge.z1:bridge.x1;

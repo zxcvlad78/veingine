@@ -22,12 +22,32 @@ struct Schema {
     ecs::EcsComponentDesc storage;
     uint32_t property_count;
     bool required; // Structural authored component: cannot be removed.
+    // Optional native invariant, shared by every external consumer. Pure, trusted.
+    bool (*validate)(const void *){};
+    uint32_t version{1}; // increment for incompatible semantic changes
 };
+// One schema associated with one actual world-local ECS component. Shared by
+// ECSDB, networking and other consumers; not a second schema data structure.
+struct ComponentBinding { const Schema *schema; ecs::EcsComponent component; };
 // Descriptor validation rejects malformed/overlapping/out-of-bounds fields
 // and invalid reflected defaults (finite scalar, boolean and UTF-8 text).
 bool schema_valid(const Schema &);
 bool property_format(const Property &, const void *component, char *out, size_t capacity);
 bool property_parse(const Property &, void *component, const char *text);
+// Portable fixed-width component payload, in descriptor property order. Only
+// reflected fields are represented; no padding, host pointers or ECS handles.
+// A schema must be validated once before use. Text fields are fixed capacity,
+// zero padded. Tags encode to zero bytes. Wire buffers must not alias native
+// values. Decode validates primitive fields before writing; callers stage the
+// result and call schema_value_valid for full native invariants.
+bool schema_value_valid(const Schema &, const void *value);
+// An absent initial value can mean author must explicitly supply fields.
+// Consumers that automatically instantiate defaults must check this first.
+bool schema_default_valid(const Schema &);
+bool schema_wire_size(const Schema &, size_t *out);
+uint64_t schema_wire_signature(const Schema &);
+bool schema_wire_encode(const Schema &, const void *value, void *wire, size_t size);
+bool schema_wire_decode(const Schema &, const void *wire, size_t size, void *value);
 // Project schema file, not executable code. Loader owns all descriptor storage.
 struct SchemaFile;
 SchemaFile *schema_file_load(const char *path, char *error, size_t error_capacity);

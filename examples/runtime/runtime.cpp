@@ -108,21 +108,8 @@ static ecs::EcsEntity spawn(Runtime &d, ecs::EcsComponent id, const void *data, 
     t->translation = p;
     return e;
 }
-static bool encode(const void *p, uint8_t *wire, size_t n) {
-    if (n != 4)
-        return false;
-    const uint32_t value = htonl(*static_cast<const uint32_t *>(p));
-    memcpy(wire, &value, 4);
-    return true;
-}
-static bool decode(const uint8_t *wire, size_t n, void *p) {
-    if (n != 4)
-        return false;
-    uint32_t v{};
-    memcpy(&v, wire, 4);
-    *static_cast<uint32_t *>(p) = ntohl(v);
-    return true;
-}
+constexpr veingine::schema::Property counter_fields[]{{"value","Value",veingine::schema::PropertyType::u32,0,0}};
+constexpr veingine::schema::Schema counter_schema{"counter","Counter",counter_fields,nullptr,{4,4,ecs::ECS_ARCHETYPE},1,false};
 static int native_tick(lua_State *l) {
     auto &d = *static_cast<Runtime *>(script::script_native_context(l));
     uint32_t fields[2]{};
@@ -375,7 +362,7 @@ int main(int argc, char **argv) {
           "script/network on same local entity");
     auto *scripts = script::script_system_create(d.world, instance, vm, 8, d.assets, d.script_type);
     check(scripts, "script system");
-    const net::Field a{1, d.counter, 4, encode, decode}, b{1, d.remote_counter, 4, encode, decode};
+    const veingine::schema::ComponentBinding a{&counter_schema,d.counter}, b{&counter_schema,d.remote_counter};
     d.sender = net::replica_create(d.world, netid, &a, 1, {8, 8, 256, 256});
     d.receiver = net::replica_create(d.remote, remote_id, &b, 1, {8, 8, 256, 256});
     net::NetAddress address{};

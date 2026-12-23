@@ -1,5 +1,8 @@
 #include "content/content.hpp"
 #include "content/lua_read.hpp"
+#include "content/text.hpp"
+#include "veingine/ecsdb/lua.hpp"
+#include "veingine/ecs/world.hpp"
 #include "veingine/script/native.hpp"
 #include <float.h>
 #include <limits.h>
@@ -16,9 +19,12 @@ namespace veingine::examples::veinbash {
 void content_destroy(Content *c) {
     if (!c)
         return;
-    free(const_cast<ResourceDef *>(c->resources));
-    free(const_cast<ActorDef *>(c->actors));
-    free(const_cast<BuildingDef *>(c->buildings));
+    free(const_cast<PrefabDefinition *>(c->prefabs));
+    free(const_cast<PrefabComponent *>(c->prefab_components));
+    free(const_cast<void *>(c->prefab_values));
+    free(const_cast<const PrefabDefinition **>(c->resources));
+    free(const_cast<const PrefabDefinition **>(c->actors));
+    free(const_cast<const PrefabDefinition **>(c->buildings));
     free(const_cast<StartSite *>(c->starts));
     free(const_cast<MapObject *>(c->objects));
     free(const_cast<MapPath *>(c->paths));
@@ -55,7 +61,8 @@ void message(char *error, size_t capacity, const char *text) {
 }
 bool valid_limits(const ContentLimits &l) {
     return l.max_entries && l.max_entries < uint32_t(INT_MAX) && l.max_host_bytes && l.lua_memory_bytes &&
-           l.max_source_bytes && l.instruction_budget > 0;
+           l.max_source_bytes && l.instruction_budget > 0 &&
+           (!l.additional_schema_count||l.additional_schemas);
 }
 struct Parse {
     Content data;
@@ -65,63 +72,11 @@ struct Parse {
     uint32_t entries;
     bool copying;
     uint32_t height_count;
+    ecsdb::Database *database;ecsdb::Draft *draft;
+    size_t prefab_component_count,prefab_component_written,prefab_value_bytes,prefab_value_written,prefab_value_alignment;
     assets::AssetArena *arena;
     assets::AssetStatus allocation_error;
 };
-bool text_valid(const char *text, size_t n) {
-    if (!n)
-        return false;
-    const auto *p = reinterpret_cast<const uint8_t *>(text);
-    for (size_t i = 0; i < n;) {
-        const uint8_t first = p[i++];
-        uint32_t cp = first, minimum = 0;
-        unsigned rest = 0;
-        if (first < 0x80) {
-        } else if (first >= 0xc2 && first <= 0xdf) {
-            cp = first & 0x1f;
-            minimum = 0x80;
-            rest = 1;
-        } else if (first >= 0xe0 && first <= 0xef) {
-            cp = first & 0x0f;
-            minimum = 0x800;
-            rest = 2;
-        } else if (first >= 0xf0 && first <= 0xf4) {
-            cp = first & 7;
-            minimum = 0x10000;
-            rest = 3;
-        } else
-            return false;
-        if (rest > n - i)
-            return false;
-        for (unsigned j = 0; j < rest; ++j) {
-            const uint8_t next = p[i++];
-            if ((next & 0xc0) != 0x80)
-                return false;
-            cp = (cp << 6) | (next & 0x3f);
-        }
-        if (cp < minimum || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) || cp < 0x20 ||
-            (cp >= 0x7f && cp <= 0x9f))
-            return false;
-    }
-    return true;
-}
-bool path_valid(const char *text, size_t n) {
-    if (!text_valid(text, n))
-        return false;
-    size_t start = 0;
-    for (size_t i = 0; i <= n; ++i) {
-        if (i < n && (text[i] == '\\' || text[i] == ':'))
-            return false;
-        if (i == n || text[i] == '/') {
-            const size_t count = i - start;
-            if (!count || (count == 1 && text[start] == '.') ||
-                (count == 2 && text[start] == '.' && text[start + 1] == '.'))
-                return false;
-            start = i + 1;
-        }
-    }
-    return true;
-}
 enum struct StringKind { key, label, path };
 const char *string_field(lua_State *l, Parse &p, int table, const char *key, StringKind kind, bool retain) {
     field(l, table, key);
@@ -158,12 +113,6 @@ float number_field(lua_State *l, int table, const char *key, bool positive, bool
     require(l, (!positive || value > 0) && (!nonnegative || n >= 0) && (n == 0 || value != 0), key);
     return value;
 }
-float optional_nonnegative(lua_State *l,int table,const char *name) {
-    field(l, table, name);
-    const bool absent = lua_isnil(l,-1);
-    lua_pop(l,1);
-    return absent ? 0 : number_field(l, table, name, false, true);
-}
 uint32_t array(lua_State *l, Parse &p, int parent, const char *name, uint32_t expected,
                bool optional = false) {
     field(l, parent, name);
@@ -194,54 +143,77 @@ template <typename T> void sort(lua_State *l, T *data, uint32_t count) {
     for (uint32_t i = 1; i < count; ++i)
         require(l, strcmp(data[i - 1].id, data[i].id) != 0, "duplicate stable definition ID");
 }
-ResourceDef resource(lua_State *l, Parse &p, int t) {
-    const char *const allowed[]{"id", "name", "unit_mass"};
-    keys(l, t, allowed);
-    return {string_field(l, p, t, "id", StringKind::key, true),
-            string_field(l, p, t, "name", StringKind::label, true), number_field(l, t, "unit_mass", true)};
+bool find_catalog(const PrefabDefinition *const *defs,uint32_t count,const char *id,uint32_t *index){
+    if(!id||!index||(count&&!defs))return false;
+    uint32_t lo=0,hi=count;
+    while(lo<hi){const uint32_t mid=lo+(hi-lo)/2;if(strcmp(defs[mid]->id,id)<0)lo=mid+1;else hi=mid;}
+    if(lo==count||strcmp(defs[lo]->id,id))return false;
+    *index=lo;return true;
+}
+void parse_prefabs(lua_State *l,Parse &p,int root){
+    auto &data=p.data;
+    data.prefab_count=array(l,p,root,"prefabs",data.prefab_count);
+    const int list=lua_gettop(l);uint32_t items=0,movers=0,structures=0;
+    for(uint32_t i=0;i<data.prefab_count;++i){
+        lua_rawgeti(l,list,int(i+1));const int t=lua_gettop(l);
+        const char *const allowed[]{"id","components"};keys(l,t,allowed);
+        PrefabDefinition prefab{};prefab.id=string_field(l,p,t,"id",StringKind::key,true);
+        field(l,t,"components");
+        require(l,ecsdb::draft_read_lua(p.draft,l,-1),"invalid prefab component table");lua_pop(l,1);
+        const auto *identity=ecsdb::draft_value(p.draft,identity_schema.key);
+        const auto *mesh=ecsdb::draft_value(p.draft,mesh_schema.key);
+        const auto *health=static_cast<const Health *>(ecsdb::draft_value(p.draft,health_schema.key));
+        const auto *motion=static_cast<const Motion *>(ecsdb::draft_value(p.draft,motion_schema.key));
+        const auto *appearance=static_cast<const Appearance *>(ecsdb::draft_value(p.draft,appearance_schema.key));
+        const bool item=ecsdb::draft_value(p.draft,item_mass_schema.key)!=nullptr;
+        const bool structure=ecsdb::draft_value(p.draft,footprint_schema.key)!=nullptr;
+        // Catalogs express system capabilities, never exclusive prefab categories.
+        require(l,!(item||motion||structure)||identity,"catalog prefab requires a display identity");
+        require(l,!(motion||structure)||(mesh&&health&&health->hp>0),"movement/building requires mesh and positive initial health components");
+        require(l,!motion||double(motion->radius)*(appearance?appearance->scale_max:1.f)<FLT_MAX*.5,"scaled body radius overflow");
+        items+=item;movers+=motion!=nullptr;structures+=structure;
+        const size_t first=p.prefab_component_written;
+        for(uint32_t j=0;j<ecsdb::database_count(p.database);++j){
+            const void *value=ecsdb::draft_value(p.draft,j);if(!value)continue;
+            const auto &schema=*ecsdb::database_binding(p.database,j)->schema;
+            ++prefab.component_count;
+            size_t &offset=p.copying?p.prefab_value_written:p.prefab_value_bytes;
+            const size_t mask=schema.storage.alignment-1;
+            require(l,offset<=SIZE_MAX-mask,"prefab alignment overflow");
+            offset=(offset+mask)&~mask;
+            require(l,offset<=p.limits->max_host_bytes&&schema.storage.size<=p.limits->max_host_bytes-offset,"prefab payload budget");
+            if(p.copying){
+                require(l,p.prefab_component_written<p.prefab_component_count&&offset<=p.prefab_value_bytes&&schema.storage.size<=p.prefab_value_bytes-offset,"prefab measurement mismatch");
+                const void *stored=&schema; // presence-only tag: no allocation or pointer arithmetic
+                if(schema.storage.size){
+                    auto *dest=static_cast<uint8_t *>(const_cast<void *>(data.prefab_values))+offset;
+                    memcpy(dest,value,schema.storage.size);stored=dest;
+                }
+                const_cast<PrefabComponent *>(data.prefab_components)[p.prefab_component_written++]={&schema,stored};
+            }else{
+                require(l,p.prefab_component_count<p.limits->max_host_bytes/sizeof(PrefabComponent),"prefab descriptor budget");
+                ++p.prefab_component_count;
+                if(schema.storage.alignment>p.prefab_value_alignment)p.prefab_value_alignment=schema.storage.alignment;
+            }
+            offset+=schema.storage.size;
+        }
+        require(l,prefab.component_count,"empty prefab composition");
+        if(p.copying){prefab.components=data.prefab_components+first;const_cast<PrefabDefinition *>(data.prefabs)[i]=prefab;}
+        lua_pop(l,1);
+    }
+    lua_pop(l,1);
+    if(!p.copying){data.resource_count=items;data.actor_count=movers;data.building_count=structures;return;}
+    require(l,items==data.resource_count&&movers==data.actor_count&&structures==data.building_count,"prefab catalog measurement mismatch");
+    sort(l,const_cast<PrefabDefinition *>(data.prefabs),data.prefab_count);
+    items=movers=structures=0;
+    for(uint32_t i=0;i<data.prefab_count;++i){
+        const auto *prefab=data.prefabs+i;
+        if(prefab_item_mass(*prefab))const_cast<const PrefabDefinition **>(data.resources)[items++]=prefab;
+        if(prefab_motion(*prefab))const_cast<const PrefabDefinition **>(data.actors)[movers++]=prefab;
+        if(prefab_footprint(*prefab))const_cast<const PrefabDefinition **>(data.buildings)[structures++]=prefab;
+    }
 }
 uint64_t object_integer(lua_State *l,int table,const char *name);
-ActorDef actor(lua_State *l, Parse &p, int t) {
-    const char *const allowed[]{"id", "name", "mesh", "hp", "speed", "radius", "sight", "attack","appearance"};
-    keys(l, t, allowed);
-    ActorDef result{string_field(l, p, t, "id", StringKind::key, true),
-            string_field(l, p, t, "name", StringKind::label, true),
-            string_field(l, p, t, "mesh", StringKind::path, true),
-            number_field(l, t, "hp", true),
-            number_field(l, t, "speed", false, true),
-            number_field(l, t, "radius", true), optional_nonnegative(l,t,"sight")};
-    field(l,t,"attack");
-    if(!lua_isnil(l,-1)){
-        const int a=lua_gettop(l);
-        const char *const fields[]{"damage","reach","period_ns","impact_ns"};
-        keys(l,a,fields);
-        result.attack_damage=number_field(l,a,"damage",true);
-        result.attack_reach=number_field(l,a,"reach",true);
-        result.attack_period_ns=object_integer(l,a,"period_ns");
-        field(l,a,"impact_ns");const bool custom_impact=!lua_isnil(l,-1);lua_pop(l,1);
-        result.attack_impact_ns=custom_impact?object_integer(l,a,"impact_ns"):result.attack_period_ns;
-        require(l,result.attack_impact_ns<=result.attack_period_ns,"attack impact after cycle");
-    }
-    lua_pop(l,1);field(l,t,"appearance");
-    if(!lua_isnil(l,-1)){
-        const int a=lua_gettop(l);const char *const fields[]{"race","scale_min","scale_max"};keys(l,a,fields);
-        result.race=string_field(l,p,a,"race",StringKind::key,true);
-        result.scale_min=number_field(l,a,"scale_min",true);result.scale_max=number_field(l,a,"scale_max",true);
-        require(l,result.scale_min<=result.scale_max&&double(result.radius)*result.scale_max<=FLT_MAX*.5,
-                "invalid body scale range");
-    }
-    lua_pop(l,1);return result;
-}
-BuildingDef building(lua_State *l, Parse &p, int t) {
-    const char *const allowed[]{"id", "name", "mesh", "hp", "width", "depth", "foundation_max_height_delta", "sight"};
-    keys(l, t, allowed);
-    return {string_field(l, p, t, "id", StringKind::key, true),
-            string_field(l, p, t, "name", StringKind::label, true),
-            string_field(l, p, t, "mesh", StringKind::path, true),
-            number_field(l, t, "hp", true),
-            number_field(l, t, "width", true),
-            number_field(l, t, "depth", true), optional_nonnegative(l,t,"foundation_max_height_delta"), optional_nonnegative(l,t,"sight")};
-}
 StartSite start(lua_State *l, Parse &p, int t) {
     const char *const allowed[]{"id", "building", "x", "z"};
     keys(l, t, allowed);
@@ -251,9 +223,9 @@ StartSite start(lua_State *l, Parse &p, int t) {
     s.x = number_field(l, t, "x", false);
     s.z = number_field(l, t, "z", false);
     if (p.copying) {
-        require(l, find(p.data.buildings, p.data.building_count, building_id, &s.building),
+        require(l, find_catalog(p.data.buildings, p.data.building_count, building_id, &s.building),
                 "start references unknown building");
-        const auto &b = p.data.buildings[s.building];
+        const auto &b = *prefab_footprint(*p.data.buildings[s.building]);
         require(l, terrain_footprint_clear(p.data.terrain, s.x, s.z, b.width, b.depth),
                 "start building footprint outside map or blocked terrain");
         require(l, terrain_foundation_clear(p.data.terrain,s.x,s.z,b.width,b.depth,b.foundation_max_height_delta),
@@ -471,17 +443,12 @@ void map_paths(lua_State *l, Parse &p, int map) {
     lua_pop(l, 1);
 }
 void parse_tables(lua_State *l, Parse &p, int root) {
-    const char *const allowed[]{"version", "resources", "actors", "buildings", "map"};
+    const char *const allowed[]{"version", "prefabs", "map"};
     keys(l, root, allowed);
     field(l, root, "version");
-    require(l, lua_type(l, -1) == LUA_TNUMBER && lua_tonumber(l, -1) == 2, "unsupported content version");
+    require(l, lua_type(l, -1) == LUA_TNUMBER && lua_tonumber(l, -1) == 3, "unsupported content version");
     lua_pop(l, 1);
-    definitions<ResourceDef, resource>(l, p, root, "resources", const_cast<ResourceDef *>(p.data.resources),
-                                       p.data.resource_count);
-    definitions<ActorDef, actor>(l, p, root, "actors", const_cast<ActorDef *>(p.data.actors),
-                                 p.data.actor_count);
-    definitions<BuildingDef, building>(l, p, root, "buildings", const_cast<BuildingDef *>(p.data.buildings),
-                                       p.data.building_count);
+    parse_prefabs(l,p,root);
     field(l, root, "map");
     const int map = lua_gettop(l);
     const char *const map_keys[]{"columns", "rows", "cell_size", "costs", "starts", "heights", "max_gradient", "objects", "paths", "water_level", "bridges"};
@@ -495,7 +462,7 @@ void parse_tables(lua_State *l, Parse &p, int root) {
     require(l, p.data.start_count > 0, "map must define at least one start site");
     lua_pop(l, 1);
 }
-template <typename T> void account(lua_State *l, Parse &p, uint32_t count) {
+template <typename T> void account(lua_State *l, Parse &p, size_t count) {
     require(l, size_t(count) <= (p.limits->max_host_bytes - p.data.allocated_bytes) / sizeof(T),
             "definition storage budget exceeded");
     p.data.allocated_bytes += size_t(count) * sizeof(T);
@@ -503,14 +470,17 @@ template <typename T> void account(lua_State *l, Parse &p, uint32_t count) {
 void *allocate_bytes(lua_State *l, Parse &p, size_t size, size_t alignment) {
     if (!size)
         return nullptr;
-    void *data = p.arena ? assets::asset_allocate(p.arena, size, alignment) : malloc(size);
+    void *data=nullptr;
+    if(p.arena)data=assets::asset_allocate(p.arena,size,alignment);
+    else if(alignment<=alignof(max_align_t))data=malloc(size);
+    else if(posix_memalign(&data,alignment,size)!=0)data=nullptr;
     if (!data) {
         p.allocation_error = p.arena ? assets::asset_allocation_status(p.arena) : assets::ASSET_MEMORY;
         luaL_error(l, "definition allocation failed");
     }
     return data;
 }
-template <typename T> T *allocate(lua_State *l, Parse &p, uint32_t count) {
+template <typename T> T *allocate(lua_State *l, Parse &p, size_t count) {
     return static_cast<T *>(allocate_bytes(l, p, size_t(count) * sizeof(T), alignof(T)));
 }
 void parse_content(lua_State *l, void *opaque) {
@@ -524,9 +494,12 @@ void parse_content(lua_State *l, void *opaque) {
     // allocation per immutable array and one string pool follow.
     parse_tables(l, p, root);
     p.data.allocated_bytes = p.string_bytes;
-    account<ResourceDef>(l, p, p.data.resource_count);
-    account<ActorDef>(l, p, p.data.actor_count);
-    account<BuildingDef>(l, p, p.data.building_count);
+    account<PrefabDefinition>(l,p,p.data.prefab_count);
+    account<PrefabComponent>(l,p,p.prefab_component_count);
+    account<uint8_t>(l,p,p.prefab_value_bytes);
+    account<const PrefabDefinition *>(l,p,p.data.resource_count);
+    account<const PrefabDefinition *>(l,p,p.data.actor_count);
+    account<const PrefabDefinition *>(l,p,p.data.building_count);
     account<StartSite>(l, p, p.data.start_count);
     account<MapObject>(l, p, p.data.object_count);
     account<MapPath>(l, p, p.data.path_count);
@@ -537,25 +510,43 @@ void parse_content(lua_State *l, void *opaque) {
     p.data.terrain.heights = allocate<float>(l,p,p.height_count);
     p.data.terrain.bridges = allocate<BridgeDef>(l,p,p.data.terrain.bridge_count);
     p.data.terrain.costs = allocate<uint16_t>(l, p, terrain_count);
-    p.data.resources = allocate<ResourceDef>(l, p, p.data.resource_count);
-    p.data.actors = allocate<ActorDef>(l, p, p.data.actor_count);
-    p.data.buildings = allocate<BuildingDef>(l, p, p.data.building_count);
+    p.data.prefabs=allocate<PrefabDefinition>(l,p,p.data.prefab_count);
+    p.data.prefab_components=allocate<PrefabComponent>(l,p,p.prefab_component_count);
+    p.data.prefab_values=allocate_bytes(l,p,p.prefab_value_bytes,p.prefab_value_alignment);
+    p.data.resources=allocate<const PrefabDefinition *>(l,p,p.data.resource_count);
+    p.data.actors=allocate<const PrefabDefinition *>(l,p,p.data.actor_count);
+    p.data.buildings=allocate<const PrefabDefinition *>(l,p,p.data.building_count);
     p.data.starts = allocate<StartSite>(l, p, p.data.start_count);
     p.data.objects = allocate<MapObject>(l, p, p.data.object_count);
     p.data.paths = allocate<MapPath>(l, p, p.data.path_count);
     p.data.strings = static_cast<char *>(allocate_bytes(l, p, p.string_bytes, alignof(char)));
     p.copying = true;
     parse_tables(l, p, root);
-    require(l, p.written == p.string_bytes, "internal string accounting mismatch");
+    require(l,p.written==p.string_bytes&&p.prefab_component_written==p.prefab_component_count&&p.prefab_value_written==p.prefab_value_bytes,"internal content accounting mismatch");
 }
 script::ScriptStatus run_parse(Parse &p, char *error, size_t capacity) {
     const auto &limits = *p.limits;
-    auto *vm = script::script_create(
-        {limits.lua_memory_bytes, limits.max_source_bytes, limits.instruction_budget}, error, capacity);
-    if (!vm)
-        return script::SCRIPT_MEMORY;
-    const auto status = script::script_protect(vm, parse_content, &p, error, capacity);
-    script::script_destroy(vm);
+    uint32_t native_count{};const auto *schemas=prefab_schemas(&native_count);
+    if(limits.additional_schema_count>UINT32_MAX-native_count){message(error,capacity,"component registry count overflow");return script::SCRIPT_MEMORY;}
+    const uint32_t count=native_count+limits.additional_schema_count;
+    auto *staging=ecs::ecs_create({1,count,1});
+    auto *bindings=static_cast<ecsdb::Binding *>(calloc(count,sizeof(ecsdb::Binding)));
+    bool ok=staging&&bindings;size_t scratch=0;
+    for(uint32_t i=0;ok&&i<count;++i){
+        const auto *schema=i<native_count?schemas[i]:limits.additional_schemas[i-native_count];
+        if(!schema||!schema->storage.alignment){ok=false;break;}
+        const auto &desc=schema->storage;
+        ok=desc.size<=SIZE_MAX-(desc.alignment-1)&&scratch<=SIZE_MAX-desc.size-(desc.alignment-1)&&
+           ecs::ecs_register(staging,desc,&bindings[i].component)==ecs::ECS_OK;
+        if(ok){bindings[i].schema=schema;scratch+=desc.size+desc.alignment-1;}
+        ok=ok&&scratch<=limits.max_host_bytes;
+    }
+    if(ok)p.database=ecsdb::database_create(staging,bindings,count,scratch);
+    free(bindings);if(p.database)p.draft=ecsdb::draft_create(p.database);
+    auto *vm=p.draft?script::script_create({limits.lua_memory_bytes,limits.max_source_bytes,limits.instruction_budget},error,capacity):nullptr;
+    if(!vm)message(error,capacity,"component registry/Lua allocation failed");
+    const auto status=vm?script::script_protect(vm,parse_content,&p,error,capacity):script::SCRIPT_MEMORY;
+    script::script_destroy(vm);ecsdb::draft_destroy(p.draft);ecsdb::database_destroy(p.database);ecs::ecs_destroy(staging);
     return status;
 }
 assets::AssetError decode_content(const assets::AssetInput &in, assets::AssetArena *arena, void *user,
@@ -599,14 +590,15 @@ const void *content_asset_type_tag() {
 assets::AssetLoader content_asset_loader(const ContentLimits *limits) {
     return {decode_content, nullptr, nullptr, const_cast<ContentLimits *>(limits), content_asset_type_tag()};
 }
+bool content_find_prefab(const Content &c,const char *id,uint32_t *index){return find(c.prefabs,c.prefab_count,id,index);}
 bool content_find_resource(const Content &c, const char *id, uint32_t *index) {
-    return find(c.resources, c.resource_count, id, index);
+    return find_catalog(c.resources, c.resource_count, id, index);
 }
 bool content_find_actor(const Content &c, const char *id, uint32_t *index) {
-    return find(c.actors, c.actor_count, id, index);
+    return find_catalog(c.actors, c.actor_count, id, index);
 }
 bool content_find_building(const Content &c, const char *id, uint32_t *index) {
-    return find(c.buildings, c.building_count, id, index);
+    return find_catalog(c.buildings, c.building_count, id, index);
 }
 bool content_find_start(const Content &c, const char *id, uint32_t *index) {
     return find(c.starts, c.start_count, id, index);

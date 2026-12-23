@@ -11,13 +11,15 @@
 namespace veingine::examples::veinbash {
 float actor_collision_radius(const Content &content,const Actor &actor){
     if(actor.definition>=content.actor_count||!isfinite(actor.body_scale)||!(actor.body_scale>0))return NAN;
-    const auto &def=content.actors[actor.definition];
-    if(actor.body_scale<def.scale_min||actor.body_scale>def.scale_max)return NAN;
-    const double r=double(def.radius)*actor.body_scale;
+    const auto &def=*content.actors[actor.definition];
+    if(!prefab_motion(def))return NAN;
+    if(actor.body_scale<prefab_scale_min(def)||actor.body_scale>prefab_scale_max(def))return NAN;
+    const double r=double(prefab_radius(def))*actor.body_scale;
     return isfinite(r)&&r>0&&r<FLT_MAX*.5?float(r):NAN;
 }
-float actor_max_collision_radius(const ActorDef &def){
-    const double r=double(def.radius)*def.scale_max;
+float actor_max_collision_radius(const PrefabDefinition &def){
+    if(!prefab_motion(def))return NAN;
+    const double r=double(prefab_radius(def))*prefab_scale_max(def);
     return isfinite(r)&&r>0&&r<FLT_MAX*.5?float(r):NAN;
 }
 namespace {
@@ -30,13 +32,13 @@ uint64_t mix_seed(uint64_t seed){
 uint64_t appearance_seed(const ActorSpawn &spawn,uint64_t serial){
     return spawn.appearance_seed?spawn.appearance_seed:mix_seed(serial);
 }
-float spawn_scale(const ActorDef &def,const ActorSpawn &spawn,uint64_t seed){
+float spawn_scale(const PrefabDefinition &def,const ActorSpawn &spawn,uint64_t seed){
     if(!isfinite(spawn.body_scale)||spawn.body_scale<0||
-       !isfinite(def.scale_min)||!isfinite(def.scale_max)||!(def.scale_min>0)||def.scale_min>def.scale_max)return NAN;
-    if(spawn.body_scale)return spawn.body_scale>=def.scale_min&&spawn.body_scale<=def.scale_max?spawn.body_scale:NAN;
-    if(def.scale_min==def.scale_max)return def.scale_min;
+       !isfinite(prefab_scale_min(def))||!isfinite(prefab_scale_max(def))||!(prefab_scale_min(def)>0)||prefab_scale_min(def)>prefab_scale_max(def))return NAN;
+    if(spawn.body_scale)return spawn.body_scale>=prefab_scale_min(def)&&spawn.body_scale<=prefab_scale_max(def)?spawn.body_scale:NAN;
+    if(prefab_scale_min(def)==prefab_scale_max(def))return prefab_scale_min(def);
     const double u=double(mix_seed(seed)>>11)*0x1p-53;
-    return float(double(def.scale_min)+(double(def.scale_max)-def.scale_min)*u);
+    return float(double(prefab_scale_min(def))+(double(prefab_scale_max(def))-prefab_scale_min(def))*u);
 }
 }
 namespace detail {
@@ -163,10 +165,10 @@ ActorStatus actors_spawn(Actors *a, const ActorSpawn *spawns, uint32_t count, ec
         const auto &spawn = spawns[i];
         if (!ecs::ecs_has(w.ecs, spawn.owner, w.player) || spawn.definition >= w.content->actor_count ||
             !isfinite(spawn.x) || !isfinite(spawn.z)) return ACTORS_INVALID;
-        const auto &def=w.content->actors[spawn.definition];
+        const auto &def=*w.content->actors[spawn.definition];
         const auto seed=appearance_seed(spawn,a->appearance_serial+i+1);
         const float scale=spawn_scale(def,spawn,seed);
-        const Actor individual{spawn.definition,spawn.owner,def.hp,scale,seed,spawn.appearance_code};
+        const Actor individual{spawn.definition,spawn.owner,prefab_hp(def),scale,seed,spawn.appearance_code};
         const auto radius=actor_collision_radius(*w.content,individual);
         if(!isfinite(radius))return ACTORS_INVALID;
         if (!map_footprint_clear(w.map, spawn.x, spawn.z, radius * 2, radius * 2)) return ACTORS_OCCUPIED;
@@ -190,11 +192,11 @@ ActorStatus actors_spawn(Actors *a, const ActorSpawn *spawns, uint32_t count, ec
             return ACTORS_INVALID;
         }
         transform.translation = {spawn.x, elevation, spawn.z};
-        const auto &def=w.content->actors[spawn.definition];
+        const auto &def=*w.content->actors[spawn.definition];
         const auto seed=appearance_seed(spawn,a->appearance_serial+i+1);
         const float scale=spawn_scale(def,spawn,seed);
         transform.scale={scale,scale,scale};
-        const Actor actor{spawn.definition,spawn.owner,def.hp,scale,seed,spawn.appearance_code};
+        const Actor actor{spawn.definition,spawn.owner,prefab_hp(def),scale,seed,spawn.appearance_code};
         const MoveOrder idle{};
         if (ecs::ecs_set(w.ecs, a->spawned[i], w.actor, &actor) != ecs::ECS_OK ||
             ecs::ecs_set(w.ecs, a->spawned[i], w.scene.local, &transform) != ecs::ECS_OK ||

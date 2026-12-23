@@ -14,13 +14,13 @@ namespace s=veingine::scene;
 static void check(bool valid,const char *label){if(!valid){fprintf(stderr,"Combat: %s\n",label);exit(1);}}
 static const v::ContentLimits limits{1000,1<<20,4<<20,8192,1000000};
 static constexpr char source[]=
-    "local costs={} for i=1,16*12 do costs[i]=1 end return {version=2,resources={},"
-    "actors={{id='lancer',name='Lancer',mesh='lancer.mesh',hp=14,speed=2,radius=.2,sight=9,"
-    "attack={damage=7,reach=2.8,period_ns=200000000,impact_ns=impact}},"
-    "{id='worker',name='Worker',mesh='worker.mesh',hp=14,speed=2,radius=.2},"
-    "{id='blocker',name='Blocker',mesh='worker.mesh',hp=14,speed=0,radius=.49}},"
-    "buildings={{id='hall',name='Hall',mesh='hall.mesh',hp=100,width=1,depth=1}},"
-    "map={columns=16,rows=12,cell_size=1,costs=costs,starts={{id='start',building='hall',x=-6.5,z=-4.5}}}}";
+    "local costs={} for i=1,16*12 do costs[i]=1 end return {version=3,prefabs={{id='lancer',components={identity={name='Lancer'},mesh={key='lance"
+    "r.mesh'},health={hp=14},motion={speed=2,radius=.2},vision={sight=9},attack={damage=7,reach=2.8,period_ns=200000000,impact_ns=impact or 20000"
+    "0000}}},\n"
+    "{id='worker',components={identity={name='Worker'},mesh={key='worker.mesh'},health={hp=14},motion={speed=2,radius=.2}}},\n"
+    "{id='blocker',components={identity={name='Blocker'},mesh={key='worker.mesh'},health={hp=14},motion={speed=0,radius=.49}}},\n"
+    "{id='hall',components={identity={name='Hall'},mesh={key='hall.mesh'},health={hp=100},footprint={width=1,depth=1}}}},map={columns=16,rows=12,"
+    "cell_size=1,costs=costs,starts={{id='start',building='hall',x=-6.5,z=-4.5}}}}";
 struct Fixture {
     v::Content content{};
     v::World world{};
@@ -35,8 +35,8 @@ static void fixture(Fixture &f,float x,float z,float tx,float tz,bool early=fals
     check(size>0&&size<int(sizeof(authored))&&v::content_load(&f.content,authored,size_t(size),limits,error,sizeof(error)),"authored attack schema");
     uint32_t lancer{},worker{};
     check(v::content_find_actor(f.content,"lancer",&lancer)&&v::content_find_actor(f.content,"worker",&worker)&&
-          f.content.actors[lancer].attack_damage==7&&f.content.actors[lancer].attack_reach==2.8f&&
-          f.content.actors[lancer].attack_period_ns==200000000&&f.content.actors[lancer].attack_impact_ns==(early?120000000ULL:200000000ULL)&&f.content.actors[worker].attack_period_ns==0,
+          prefab_attack_damage(*f.content.actors[lancer])==7&&prefab_attack_reach(*f.content.actors[lancer])==2.8f&&
+          prefab_attack_period_ns(*f.content.actors[lancer])==200000000&&prefab_attack_impact_ns(*f.content.actors[lancer])==(early?120000000ULL:200000000ULL)&&prefab_attack_period_ns(*f.content.actors[worker])==0,
           "attack fields resolved and optional no-attack definition");
     check(v::world_create(&f.world,&f.content,{{32,16,16},1<<20}),"world");
     f.actors=v::actors_create(&f.world,{wide?16u:8u,8,1<<20,64,wide?4.f:0.f,wide?8.f:0.f});

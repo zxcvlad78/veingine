@@ -14,14 +14,13 @@ void check(bool valid, const char *label) {
         exit(1);
     }
 }
-constexpr char content[] = "return {version=2,resources={{id='wood',name='Wood',unit_mass=2},"
-                           "{id='tool',name='Tool',unit_mass=1},{id='board',name='Board',unit_mass=1}},"
-                           "actors={{id='worker',name='Worker',mesh='worker.mesh',hp=1,speed=1,radius=.2}},"
-                           "buildings={{id='mill',name='Mill',mesh='mill.mesh',hp=1,width=2,depth=2}},"
-                           "map={columns=4,rows=4,cell_size=10,costs={1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},"
-                           "objects={{mesh='tree.mesh',x=15,z=5,yaw=.5,scale=1.2,width=1,depth=1,"
-                           "harvest={resource='wood',required_tool='tool',quantity=7,work_ns=1000000000,interact_range=3}}},"
-                           "starts={{id='start',building='mill',x=0,z=0}}}}";
+constexpr char content[] = "return {version=3,prefabs={{id='wood',components={identity={name='Wood'},item_mass={unit_mass=2}}},\n"
+    "{id='tool',components={identity={name='Tool'},item_mass={unit_mass=1}}},\n"
+    "{id='board',components={identity={name='Board'},item_mass={unit_mass=1}}},\n"
+    "{id='worker',components={identity={name='Worker'},mesh={key='worker.mesh'},health={hp=1},motion={speed=1,radius=.2}}},\n"
+    "{id='mill',components={identity={name='Mill'},mesh={key='mill.mesh'},health={hp=1},footprint={width=2,depth=2}}}},map={columns=4,rows=4,cell"
+    "_size=10,costs={1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},objects={{mesh='tree.mesh',x=15,z=5,yaw=.5,scale=1.2,width=1,depth=1,harvest={resource='woo"
+    "d',required_tool='tool',quantity=7,work_ns=1000000000,interact_range=3}}},starts={{id='start',building='mill',x=0,z=0}}}}";
 constexpr char economy[] =
     "return {version=1,blocked_retry_ns=1500000000,handling_ns=1000000000,tools={{resource='tool'}},"
     "actors={{actor='worker',capacity_units=5,capacity_kg=9,equipped_tool='tool'}},"

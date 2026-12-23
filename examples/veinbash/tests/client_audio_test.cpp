@@ -48,19 +48,21 @@ static bool end_capture(Capture &c){
     const bool closed=fclose(c.file)==0;c.file=nullptr;return ok&&closed;
 }
 constexpr char source[]=
- "local costs,heights={},{} for i=1,400 do costs[i]=1 end "
- "for z=0,20 do for x=0,20 do heights[#heights+1]=x==18 and -2 or 0 end end return {version=2,"
- "resources={{id='axe',name='Axe',unit_mass=1},{id='fiber',name='Fiber',unit_mass=1},{id='timber',name='Timber',unit_mass=1},"
- "{id='iron',name='Iron',unit_mass=1},{id='stone',name='Stone',unit_mass=1},"
- "{id='plank',name='Plank',unit_mass=1},{id='iron_ingot',name='Ingot',unit_mass=1}},"
- "actors={{id='worker',name='Worker',mesh='worker.mesh',hp=100,speed=3,radius=.2}},"
- "buildings={{id='store',name='Store',mesh='store.mesh',hp=100,width=1,depth=1},"
- "{id='site',name='Site',mesh='site.mesh',hp=100,width=1,depth=1}},"
- "map={columns=20,rows=20,cell_size=1,costs=costs,heights=heights,max_gradient=2.5,water_level=-1,"
- "bridges={{x0=17,z0=9,x1=19,z1=11,height=0,cost=1,along_x=true}},"
- "paths={{x0=-8,z0=-5.5,x1=4,z1=-5.5,width=2,cost=1}},starts={{id='hall',building='store',x=-5.5,z=-5.5}},"
- "objects={{mesh='models/forest_pine.mesh',x=3.5,z=-5.5,yaw=0,scale=1,width=.8,depth=.8,"
- "harvest={resource='timber',required_tool='axe',quantity=3,work_ns=400000000,interact_range=1.8}}}}}";
+ "local costs,heights={},{} for i=1,400 do costs[i]=1 end for z=0,20 do for x=0,20 do heights[#heights+1]=x==18 and -2 or 0 end end return {ve"
+    "rsion=3,prefabs={{id='axe',components={identity={name='Axe'},item_mass={unit_mass=1}}},\n"
+    "{id='fiber',components={identity={name='Fiber'},item_mass={unit_mass=1}}},\n"
+    "{id='timber',components={identity={name='Timber'},item_mass={unit_mass=1}}},\n"
+    "{id='iron',components={identity={name='Iron'},item_mass={unit_mass=1}}},\n"
+    "{id='stone',components={identity={name='Stone'},item_mass={unit_mass=1}}},\n"
+    "{id='plank',components={identity={name='Plank'},item_mass={unit_mass=1}}},\n"
+    "{id='iron_ingot',components={identity={name='Ingot'},item_mass={unit_mass=1}}},\n"
+    "{id='worker',components={identity={name='Worker'},mesh={key='worker.mesh'},health={hp=100},motion={speed=3,radius=.2}}},\n"
+    "{id='store',components={identity={name='Store'},mesh={key='store.mesh'},health={hp=100},footprint={width=1,depth=1}}},\n"
+    "{id='site',components={identity={name='Site'},mesh={key='site.mesh'},health={hp=100},footprint={width=1,depth=1}}}},map={columns=20,rows=20,"
+    "cell_size=1,costs=costs,heights=heights,max_gradient=2.5,water_level=-1,bridges={{x0=17,z0=9,x1=19,z1=11,height=0,cost=1,along_x=true}},path"
+    "s={{x0=-8,z0=-5.5,x1=4,z1=-5.5,width=2,cost=1}},starts={{id='hall',building='store',x=-5.5,z=-5.5}},objects={{mesh='models/forest_pine.mesh'"
+    ",x=3.5,z=-5.5,yaw=0,scale=1,width=.8,depth=.8,harvest={resource='timber',required_tool='axe',quantity=3,work_ns=400000000,interact_range=1.8"
+    "}}}}}";
 static void report_groups(v::ClientAudio *audio,const char *label){
     const auto stats=v::client_audio_stats(audio);
     printf("%s actual preclip peak %.6f clipped %llu; group limited %llu pool dropped %llu\n",label,
@@ -75,17 +77,18 @@ static void report_groups(v::ClientAudio *audio,const char *label){
 static void crowd_test(const char *root,const char *capture_path){
     constexpr uint32_t count=18;
     constexpr char crowd_source[]=
-        "local costs,objects={},{} for i=1,1200 do costs[i]=1 end "
-        "for i=0,17 do objects[#objects+1]={mesh='models/forest_pine.mesh',"
-        "x=-10+4*(i%6),z=-3+4*math.floor(i/6),yaw=0,scale=1,width=.8,depth=.8,"
-        "harvest={resource='timber',required_tool='axe',quantity=2,work_ns=400000000,interact_range=1.8}} end "
-        "return {version=2,resources={{id='axe',name='Axe',unit_mass=1},{id='fiber',name='Fiber',unit_mass=1},"
-        "{id='timber',name='Timber',unit_mass=1},{id='iron',name='Iron',unit_mass=1},"
-        "{id='stone',name='Stone',unit_mass=1},{id='plank',name='Plank',unit_mass=1},{id='iron_ingot',name='Ingot',unit_mass=1}},"
-        "actors={{id='worker',name='Worker',mesh='worker.mesh',hp=100,speed=3,radius=.2}},"
-        "buildings={{id='store',name='Store',mesh='store.mesh',hp=100,width=1,depth=1}},"
-        "map={columns=40,rows=30,cell_size=1,costs=costs,objects=objects,"
-        "starts={{id='hall',building='store',x=-17.5,z=-10.5}}}}";
+        "local costs,objects={},{} for i=1,1200 do costs[i]=1 end for i=0,17 do objects[#objects+1]={mesh='models/forest_pine.mesh',x=-10+4*(i%6),z=-"
+    "3+4*math.floor(i/6),yaw=0,scale=1,width=.8,depth=.8,harvest={resource='timber',required_tool='axe',quantity=2,work_ns=400000000,interact_ran"
+    "ge=1.8}} end return {version=3,prefabs={{id='axe',components={identity={name='Axe'},item_mass={unit_mass=1}}},\n"
+    "{id='fiber',components={identity={name='Fiber'},item_mass={unit_mass=1}}},\n"
+    "{id='timber',components={identity={name='Timber'},item_mass={unit_mass=1}}},\n"
+    "{id='iron',components={identity={name='Iron'},item_mass={unit_mass=1}}},\n"
+    "{id='stone',components={identity={name='Stone'},item_mass={unit_mass=1}}},\n"
+    "{id='plank',components={identity={name='Plank'},item_mass={unit_mass=1}}},\n"
+    "{id='iron_ingot',components={identity={name='Ingot'},item_mass={unit_mass=1}}},\n"
+    "{id='worker',components={identity={name='Worker'},mesh={key='worker.mesh'},health={hp=100},motion={speed=3,radius=.2}}},\n"
+    "{id='store',components={identity={name='Store'},mesh={key='store.mesh'},health={hp=100},footprint={width=1,depth=1}}}},map={columns=40,rows="
+    "30,cell_size=1,costs=costs,objects=objects,starts={{id='hall',building='store',x=-17.5,z=-10.5}}}}";
     auto *assets=a::asset_server_create({root,128,2,4,1,512,16<<20,32<<20,4096});
     v::ClientAudio *audio=nullptr;
     check(assets&&v::client_audio_load(&audio,assets,"audio.lua"),"crowd real recorded assets");
@@ -163,16 +166,18 @@ static bool tail_sink(void *context,const float *pcm,size_t n){
 }
 static void camera_jump_test(const char *root){
     constexpr char widely_separated[]=
-        "local costs,objects={},{} for i=1,240*40 do costs[i]=1 end "
-        "for _,x in ipairs({-102,-82,-62,62,82,102}) do objects[#objects+1]={mesh='models/forest_pine.mesh',"
-        "x=x,z=0,yaw=0,scale=1,width=.8,depth=.8} end "
-        "return {version=2,resources={{id='axe',name='Axe',unit_mass=1},{id='fiber',name='Fiber',unit_mass=1},"
-        "{id='timber',name='Timber',unit_mass=1},{id='iron',name='Iron',unit_mass=1},{id='stone',name='Stone',unit_mass=1},"
-        "{id='plank',name='Plank',unit_mass=1},{id='iron_ingot',name='Ingot',unit_mass=1}},"
-        "actors={{id='worker',name='Worker',mesh='worker.mesh',hp=100,speed=3,radius=.2}},"
-        "buildings={{id='store',name='Store',mesh='store.mesh',hp=100,width=1,depth=1}},"
-        "map={columns=240,rows=40,cell_size=1,costs=costs,objects=objects,"
-        "starts={{id='hall',building='store',x=0,z=-10}}}}";
+        "local costs,objects={},{} for i=1,240*40 do costs[i]=1 end for _,x in ipairs({-102,-82,-62,62,82,102}) do objects[#objects+1]={mesh='models/"
+    "forest_pine.mesh',x=x,z=0,yaw=0,scale=1,width=.8,depth=.8} end return {version=3,prefabs={{id='axe',components={identity={name='Axe'},item_m"
+    "ass={unit_mass=1}}},\n"
+    "{id='fiber',components={identity={name='Fiber'},item_mass={unit_mass=1}}},\n"
+    "{id='timber',components={identity={name='Timber'},item_mass={unit_mass=1}}},\n"
+    "{id='iron',components={identity={name='Iron'},item_mass={unit_mass=1}}},\n"
+    "{id='stone',components={identity={name='Stone'},item_mass={unit_mass=1}}},\n"
+    "{id='plank',components={identity={name='Plank'},item_mass={unit_mass=1}}},\n"
+    "{id='iron_ingot',components={identity={name='Ingot'},item_mass={unit_mass=1}}},\n"
+    "{id='worker',components={identity={name='Worker'},mesh={key='worker.mesh'},health={hp=100},motion={speed=3,radius=.2}}},\n"
+    "{id='store',components={identity={name='Store'},mesh={key='store.mesh'},health={hp=100},footprint={width=1,depth=1}}}},map={columns=240,rows"
+    "=40,cell_size=1,costs=costs,objects=objects,starts={{id='hall',building='store',x=0,z=-10}}}}";
     auto *assets=a::asset_server_create({root,128,2,4,1,512,16<<20,32<<20,4096});
     v::ClientAudio *audio=nullptr;
     v::Content c{};char error[256]{};

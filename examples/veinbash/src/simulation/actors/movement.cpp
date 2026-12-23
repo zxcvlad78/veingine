@@ -425,7 +425,7 @@ void plan_moves(void *opaque, size_t begin, size_t end) {
             row.order->waypoint=waypoint;
         }
         if(!map_cell_center(a->world->map,waypoint,&x,&z)){a->states[i]=MOVE_STALE;continue;}
-        const double budget=double(a->world->content->actors[row.actor->definition].speed)*ctx.dt;
+        const double budget=double(prefab_speed(*a->world->content->actors[row.actor->definition]))*ctx.dt;
         if(budget<=0){a->states[i]=MOVE_BLOCKED;continue;}
         auto &proposal=a->proposed[i];
         auto advance=[&](){
@@ -1022,7 +1022,7 @@ bool actors_route_stalled(const Actors *a,ecs::EcsEntity actor,uint64_t dt,uint6
     RouteProgress p{};
     bool improved=false;
     if(actors_route_progress(a,actor,&p)){
-        const auto speed=a->world->content->actors[body->definition].speed;
+        const auto speed=prefab_speed(*a->world->content->actors[body->definition]);
         const double threshold=fmax(DBL_EPSILON,fmin(double(map_cell_size(a->world->map))*.25,
             double(speed)*double(retry)*1e-9*.25));
         if(p.rank<t.best_rank){

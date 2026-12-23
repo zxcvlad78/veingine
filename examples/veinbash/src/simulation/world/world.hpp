@@ -5,7 +5,7 @@
 
 namespace veingine::examples::veinbash {
 struct Content;
-struct ActorDef;
+struct PrefabDefinition;
 struct TerrainMap;
 struct WorldConfig { ecs::EcsConfig ecs; size_t terrain_bytes; };
 
@@ -35,7 +35,7 @@ struct Actor {
     uint64_t appearance_code{UINT64_MAX}; // automatic unless explicitly authored
 };
 float actor_collision_radius(const Content &,const Actor &);
-float actor_max_collision_radius(const ActorDef &);
+float actor_max_collision_radius(const PrefabDefinition &);
 struct RouteHandle { uint32_t index, generation; };
 constexpr bool operator==(RouteHandle lhs, RouteHandle rhs) {
     return lhs.index == rhs.index && lhs.generation == rhs.generation;

@@ -11,11 +11,13 @@ namespace e=veingine::ecs;
 namespace s=veingine::scene;
 static void check(bool valid,const char *label){if(!valid){fprintf(stderr,"Orders: %s\n",label);exit(1);}}
 static constexpr char source[]=
-    "local costs={} for i=1,400 do costs[i]=1 end return {version=2,"
-    "resources={{id='axe',name='Axe',unit_mass=1},{id='timber',name='Timber',unit_mass=1}},"
-    "actors={{id='worker',name='Worker',mesh='worker.mesh',hp=14,speed=3,radius=.2,attack={damage=7,reach=1.2,period_ns=200000000}}},"
-    "buildings={{id='store',name='Store',mesh='store.mesh',hp=100,width=1,depth=1}},"
-    "map={columns=20,rows=20,cell_size=1,costs=costs,starts={{id='hall',building='store',x=-5.5,z=-5.5}}}}";
+    "local costs={} for i=1,400 do costs[i]=1 end return {version=3,prefabs={{id='axe',components={identity={name='Axe'},item_mass={unit_mass=1}}"
+    "},\n"
+    "{id='timber',components={identity={name='Timber'},item_mass={unit_mass=1}}},\n"
+    "{id='worker',components={identity={name='Worker'},mesh={key='worker.mesh'},health={hp=14},motion={speed=3,radius=.2},attack={damage=7,reach="
+    "1.2,period_ns=200000000,impact_ns=200000000}}},\n"
+    "{id='store',components={identity={name='Store'},mesh={key='store.mesh'},health={hp=100},footprint={width=1,depth=1}}}},map={columns=20,rows="
+    "20,cell_size=1,costs=costs,starts={{id='hall',building='store',x=-5.5,z=-5.5}}}}";
 struct Fixture {
     v::Content c{};v::World w{};v::EconomyActor actor_def[1]{};v::EconomyBuilding building_def[1]{};
     v::EconomyDeposit deposit[1]{};v::EconomyDefinitions economy{};

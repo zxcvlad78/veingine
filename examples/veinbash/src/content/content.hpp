@@ -1,5 +1,6 @@
 #pragma once
 #include "simulation/world/map.hpp"
+#include "content/prefab.hpp"
 #include "veingine/assets/loader.hpp"
 #include <stddef.h>
 #include <stdint.h>
@@ -8,25 +9,6 @@ namespace veingine::examples::veinbash {
 
 // Resource and entity definition keys remain stable across array reordering.
 // Dense indices are zero-based, valid only for the lifetime of this Content.
-struct ResourceDef {
-    const char *id, *name;
-    float unit_mass; // kg per inventory quantity
-};
-struct ActorDef {
-    const char *id, *name, *mesh;
-    float hp, speed, radius; // hp, m/s, m
-    float sight{}; // view radius, metres; zero means no vision
-    float attack_damage{}, attack_reach{}; // HP per strike, gap between body radii in metres
-    uint64_t attack_period_ns{},attack_impact_ns{}; // authored cycle and physical impact phase
-    const char *race{}; // optional stable authored species/body profile, never a hardcoded category
-    float scale_min{1},scale_max{1}; // allowed per-individual uniform body scale
-};
-struct BuildingDef {
-    const char *id, *name, *mesh;
-    float hp, width, depth; // hp and footprint dimensions in metres
-    float foundation_max_height_delta{}; // permitted vertical variation, metres
-    float sight{}; // finished building view radius, metres
-};
 struct StartSite {
     const char *id;
     uint32_t building; // index into buildings
@@ -50,11 +32,13 @@ struct MapPath {
     uint16_t cost;
 };
 struct Content {
-    const ResourceDef *resources;
+    const PrefabDefinition *prefabs;uint32_t prefab_count;
+    const PrefabComponent *prefab_components;const void *prefab_values;
+    const PrefabDefinition *const *resources;
     uint32_t resource_count;
-    const ActorDef *actors;
+    const PrefabDefinition *const *actors;
     uint32_t actor_count;
-    const BuildingDef *buildings;
+    const PrefabDefinition *const *buildings;
     uint32_t building_count;
     const StartSite *starts;
     uint32_t start_count;
@@ -68,14 +52,17 @@ struct Content {
     uint32_t path_count{};
 };
 struct ContentLimits {
-    uint32_t max_entries; // aggregate resources + actors + buildings + start sites + map objects + paths + bridges
+    uint32_t max_entries; // aggregate prefabs + start sites + map objects + paths + bridges
     size_t max_host_bytes;
     size_t lua_memory_bytes;
     size_t max_source_bytes;
     int instruction_budget;
+    // Optional project/mod native reflection descriptors, borrowed for every
+    // loaded Content/AssetServer lease. Duplicate keys are rejected by ECSDB.
+    const schema::Schema *const *additional_schemas{};uint32_t additional_schema_count{};
 };
 
-// Standalone bootstrap/test: load a restricted LuaJIT text chunk returning a version=2 content table.
+// Standalone bootstrap/test: load a restricted LuaJIT text chunk returning a version=3 component prefab table.
 // On failure the previously initialized Content remains unchanged. Initialize
 // output with {} or use a previously returned value; free with content_destroy.
 bool content_load(Content *, const char *source, size_t size, const ContentLimits &, char *error,
@@ -89,6 +76,7 @@ assets::AssetLoader content_asset_loader(const ContentLimits *);
 const void *content_asset_type_tag();
 // Binary search over sorted, immutable definition arrays; output is unchanged
 // when the supplied stable key is absent.
+bool content_find_prefab(const Content &, const char *id, uint32_t *index);
 bool content_find_resource(const Content &, const char *id, uint32_t *index);
 bool content_find_actor(const Content &, const char *id, uint32_t *index);
 bool content_find_building(const Content &, const char *id, uint32_t *index);

@@ -50,7 +50,7 @@ bool create_state(State &s, uint32_t capacity, uint32_t extra_entities, uint32_t
         return false;
     for (uint32_t i = 0; i < custom_count; ++i) {
         const auto &schema = custom[i];
-        if (!veingine::schema::schema_valid(schema) || schema.storage.size >= SIZE_MAX - s.snapshot_bytes)
+        if (!veingine::schema::schema_valid(schema) || (schema.required&&!veingine::schema::schema_default_valid(schema)) || schema.storage.size >= SIZE_MAX - s.snapshot_bytes)
             return false;
         for (const auto &builtin : builtins)
             if (!strcmp(schema.key, builtin.key))
@@ -77,7 +77,7 @@ bool create_state(State &s, uint32_t capacity, uint32_t extra_entities, uint32_t
         scene::scene_register(s.world, &s.scene) != ecs::ECS_OK ||
         ecs::ecs_register(s.world, builtins[identity_schema].storage, &s.metadata) != ecs::ECS_OK ||
         ecs::ecs_register(s.world, builtins[mesh_schema].storage, &s.mesh) != ecs::ECS_OK ||
-        ecs::ecs_require(s.world, s.metadata, s.scene.local, &identity_transform) != ecs::ECS_OK ||
+        ecs::ecs_require(s.world, s.metadata, s.scene.local, builtins[transform_schema].initial) != ecs::ECS_OK ||
         ecs::ecs_reserve(s.world, {&s.metadata, 1}, capacity) != ecs::ECS_OK) {
         release(s);
         return false;
@@ -176,12 +176,11 @@ bool validated(const Object &input, Object *out) {
     size_t mesh_size{};
     Metadata name{};
     MeshPath mesh{};
-    scene::Matrix4 matrix{};
     if (!input.name[0] ||
         !veingine::schema::property_parse(builtins[identity_schema].properties[0], &name, input.name) ||
         !veingine::schema::property_parse(builtins[mesh_schema].properties[0], &mesh, input.mesh) ||
         !string_length(mesh.path, sizeof(mesh.path), &mesh_size) || !mesh_valid(mesh.path, mesh_size) ||
-        !scene::transform_matrix(input.transform, &matrix))
+        !veingine::schema::schema_value_valid(builtins[transform_schema],&input.transform))
         return false;
     Object result{};
     result.id = input.id;
@@ -648,7 +647,7 @@ static bool component_change(Document *d, ObjectId id, uint32_t schema, bool pre
 }
 bool document_component_add(Document *d, ObjectId id, uint32_t schema) {
     const auto *desc = document_schema(d, schema);
-    return desc && !document_component_present(d, id, schema) &&
+    return desc && veingine::schema::schema_default_valid(*desc) && !document_component_present(d, id, schema) &&
            component_change(d, id, schema, true, desc->initial);
 }
 bool document_component_remove(Document *d, ObjectId id, uint32_t schema) {
@@ -683,13 +682,15 @@ bool document_property_set(Document *d, ObjectId id, uint32_t schema, uint32_t p
         return false;
     const auto size = desc->storage.size;
     const auto *old = ecs::ecs_get_const(d->state.world, e, component_at(d->state, schema));
-    auto *value = static_cast<unsigned char *>(malloc(size));
+    void *aligned{};const size_t alignment=desc->storage.alignment<sizeof(void *)?sizeof(void *):desc->storage.alignment;
+    if(posix_memalign(&aligned,alignment,size)!=0)aligned=nullptr;
+    auto *value=static_cast<unsigned char *>(aligned);
     if (!old || !value) {
         free(value);
         return false;
     }
     memcpy(value, old, size);
-    bool ok = veingine::schema::property_parse(field, value, text);
+    bool ok = veingine::schema::property_parse(field, value, text)&&veingine::schema::schema_value_valid(*desc,value);
     if (ok && schema == mesh_schema) {
         auto *mesh = reinterpret_cast<const MeshPath *>(value);
         size_t length{};

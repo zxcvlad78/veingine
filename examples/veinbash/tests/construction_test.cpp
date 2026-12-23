@@ -15,11 +15,12 @@ static void check(bool valid,const char *label,const char *error=""){
 }
 constexpr char content[]=R"LUA(
 local costs={} for i=1,144 do costs[i]=1 end
-return {version=2,
- resources={{id='wood',name='Wood',unit_mass=2},{id='ore',name='Ore',unit_mass=3},{id='board',name='Board',unit_mass=1}},
- actors={{id='worker',name='Worker',mesh='worker.mesh',hp=100,speed=2,radius=.35}},
- buildings={{id='hall',name='Hall',mesh='hall.mesh',hp=100,width=2,depth=2},
-            {id='mill',name='Mill',mesh='mill.mesh',hp=100,width=2,depth=2}},
+return {version=3,prefabs={{id='wood',components={identity={name='Wood'},item_mass={unit_mass=2}}},
+{id='ore',components={identity={name='Ore'},item_mass={unit_mass=3}}},
+{id='board',components={identity={name='Board'},item_mass={unit_mass=1}}},
+{id='worker',components={identity={name='Worker'},mesh={key='worker.mesh'},health={hp=100},motion={speed=2,radius=.35}}},
+{id='hall',components={identity={name='Hall'},mesh={key='hall.mesh'},health={hp=100},footprint={width=2,depth=2}}},
+{id='mill',components={identity={name='Mill'},mesh={key='mill.mesh'},health={hp=100},footprint={width=2,depth=2}}}},
  map={columns=12,rows=12,cell_size=2,costs=costs,starts={{id='start',building='hall',x=-7,z=-1}}}}
 )LUA";
 constexpr char economy[]=R"LUA(

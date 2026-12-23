@@ -7,8 +7,16 @@
 using namespace veingine::examples::veinbash;
 namespace ecs = veingine::ecs;
 namespace {
-constexpr ResourceDef resources[]{
-    {"wood", "Wood", 2}, {"ore", "Ore", 5}, {"iron", "Iron", 4}, {"tool", "Tool", 3}, {"other", "Other", 1}};
+constexpr Identity identities[]{{"Wood"},{"Ore"},{"Iron"},{"Tool"},{"Other"}};
+constexpr ItemMass masses[]{{2},{5},{4},{3},{1}};
+constexpr PrefabComponent components[][2]{
+    {{&identity_schema,&identities[0]},{&item_mass_schema,&masses[0]}},
+    {{&identity_schema,&identities[1]},{&item_mass_schema,&masses[1]}},
+    {{&identity_schema,&identities[2]},{&item_mass_schema,&masses[2]}},
+    {{&identity_schema,&identities[3]},{&item_mass_schema,&masses[3]}},
+    {{&identity_schema,&identities[4]},{&item_mass_schema,&masses[4]}}};
+constexpr PrefabDefinition prefabs[]{{"wood",components[0],2},{"ore",components[1],2},{"iron",components[2],2},{"tool",components[3],2},{"other",components[4],2}};
+constexpr const PrefabDefinition *resources[]{prefabs,prefabs+1,prefabs+2,prefabs+3,prefabs+4};
 constexpr size_t budget = 1 << 20;
 void check(bool valid, const char *label) {
     if (!valid) {

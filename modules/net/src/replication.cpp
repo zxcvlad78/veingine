@@ -9,8 +9,9 @@ struct Binding {
     ecs::EcsEntity entity;
 };
 struct Codec {
-    Field field;
+    schema::ComponentBinding binding;
     ecs::EcsComponentDesc desc;
+    size_t wire_size;
 };
 struct Patch {
     ecs::EcsEntity entity;
@@ -26,6 +27,7 @@ struct Replicator {
     Patch *patches;
     uint8_t *packet, *decoded;
     uint32_t fields, bound;
+    uint64_t signature;
     ReplicaStats stats;
 };
 ecs::EcsStatus net_register_identity(ecs::EcsWorld *w, ecs::EcsComponent *id) {
@@ -37,10 +39,10 @@ static bool account(size_t &n, size_t count, size_t item) {
     n += count * item;
     return true;
 }
-Replicator *replica_create(ecs::EcsWorld *w, ecs::EcsComponent identity, const Field *fields, uint32_t count,
+Replicator *replica_create(ecs::EcsWorld *w, ecs::EcsComponent identity, const schema::ComponentBinding *fields, uint32_t count,
                            ReplicationConfig cfg) {
     ecs::EcsComponentDesc identity_desc{};
-    if (!w || !fields || !count || !cfg.max_entities || !cfg.max_patches || cfg.max_packet_bytes < 12 ||
+    if (!w || !fields || !count || !cfg.max_entities || !cfg.max_patches || cfg.max_packet_bytes < 20 ||
         !cfg.max_decoded_bytes || !ecs::ecs_component_desc(w, identity, &identity_desc) ||
         identity_desc.size != sizeof(NetworkIdentity) ||
         identity_desc.alignment != alignof(NetworkIdentity) || identity_desc.storage != ecs::ECS_ARCHETYPE)
@@ -67,13 +69,18 @@ Replicator *replica_create(ecs::EcsWorld *w, ecs::EcsComponent identity, const F
         return nullptr;
     }
     size_t alignment = sizeof(void *);
+    uint64_t signature=UINT64_C(14695981039346656037);
+    auto hash=[&](uint64_t v){for(unsigned i=0;i<8;++i)signature=(signature^uint8_t(v>>(8*i)))*UINT64_C(1099511628211);};
+    hash(count);
     for (uint32_t i = 0; i < count; ++i) {
         auto f = fields[i];
         ecs::EcsComponentDesc d{};
-        if (!f.wire_id || !f.wire_size || !f.encode || !f.decode ||
-            (i && fields[i - 1].wire_id >= f.wire_id) || f.component == identity ||
+        size_t wire_size{};
+        if (!f.schema || !schema::schema_valid(*f.schema) ||
+            !schema::schema_wire_size(*f.schema,&wire_size) || !wire_size ||
+            f.component == identity ||
             !ecs::ecs_component_desc(w, f.component, &d) || !d.size || d.size > cfg.max_decoded_bytes ||
-            f.wire_size > cfg.max_packet_bytes) {
+            !ecs::ecs_component_matches(w,f.component,f.schema->storage) || wire_size > cfg.max_packet_bytes) {
             replica_destroy(r);
             return nullptr;
         }
@@ -82,10 +89,18 @@ Replicator *replica_create(ecs::EcsWorld *w, ecs::EcsComponent identity, const F
                 replica_destroy(r);
                 return nullptr;
             }
-        r->codecs[i] = {f, d};
+        r->codecs[i] = {f, d, wire_size};
         if (d.alignment > alignment)
             alignment = d.alignment;
     }
+    qsort(r->codecs,count,sizeof(Codec),[](const void *a,const void *b){
+        return strcmp(static_cast<const Codec *>(a)->binding.schema->key,static_cast<const Codec *>(b)->binding.schema->key);
+    });
+    for(uint32_t i=0;i<count;++i){
+        if(i&&!strcmp(r->codecs[i-1].binding.schema->key,r->codecs[i].binding.schema->key)){replica_destroy(r);return nullptr;}
+        hash(schema::schema_wire_signature(*r->codecs[i].binding.schema));
+    }
+    r->signature=signature;
     void *p{};
     if (posix_memalign(&p, alignment, cfg.max_decoded_bytes) != 0) {
         replica_destroy(r);
@@ -203,7 +218,7 @@ ReplicaStatus replica_encode(Replicator *r, uint64_t seq, void *packet, size_t c
         return status;
     const size_t available = capacity < r->cfg.max_packet_bytes ? capacity : r->cfg.max_packet_bytes;
     Writer w{static_cast<uint8_t *>(packet), available};
-    if (!write(w, seq, 8) || !write(w, r->bound, 4))
+    if (!write(w, seq, 8) || !write(w,r->signature,8) || !write(w, r->bound, 4))
         return REPLICA_LIMIT;
     uint32_t patches = 0;
     for (uint32_t i = 0; i < r->bound; ++i) {
@@ -217,18 +232,19 @@ ReplicaStatus replica_encode(Replicator *r, uint64_t seq, void *packet, size_t c
             return REPLICA_LIMIT;
         uint32_t fields = 0;
         for (uint32_t k = 0; k < r->fields; ++k) {
-            const auto &f = r->codecs[k].field;
+            const auto &codec=r->codecs[k];
+            const auto &f = codec.binding;
             const auto *value = ecs::ecs_get_const(r->world, b.entity, f.component);
             if (!value)
                 continue;
-            if (patches == r->cfg.max_patches || !write(w, f.wire_id, 4) || f.wire_size > w.remaining)
+            if (patches == r->cfg.max_patches || !write(w, uint64_t(k)+1, 4) || codec.wire_size > w.remaining)
                 return REPLICA_LIMIT;
-            if (!f.encode(value, w.bytes, f.wire_size))
+            if (!schema::schema_wire_encode(*f.schema,value,w.bytes,codec.wire_size))
                 return REPLICA_INVALID;
             ++fields;
             ++patches;
-            w.bytes += f.wire_size;
-            w.remaining -= f.wire_size;
+            w.bytes += codec.wire_size;
+            w.remaining -= codec.wire_size;
         }
         Writer count_writer{count_word, 4};
         if (!write(count_writer, fields, 4))
@@ -244,8 +260,8 @@ ReplicaStatus replica_apply(Replicator *r, const void *packet, size_t size) {
     if (!r || !packet || size > r->cfg.max_packet_bytes)
         return REPLICA_INVALID;
     Reader input{static_cast<const uint8_t *>(packet), size};
-    uint64_t seq{}, entities{};
-    if (!read(input, seq, 8) || !seq || !read(input, entities, 4))
+    uint64_t seq{}, signature{}, entities{};
+    if (!read(input, seq, 8) || !seq || !read(input,signature,8) || signature!=r->signature || !read(input, entities, 4))
         return REPLICA_INVALID;
     if (seq <= r->stats.last_sequence)
         return REPLICA_STALE;
@@ -270,34 +286,34 @@ ReplicaStatus replica_apply(Replicator *r, const void *packet, size_t size) {
         if (fields > r->cfg.max_patches - n)
             return REPLICA_LIMIT;
         uint64_t last_wire = 0;
-        uint32_t code = 0;
+
         for (uint32_t j = 0; j < fields; ++j) {
             uint64_t wire{};
             if (!read(input, wire, 4) || wire <= last_wire)
                 return REPLICA_INVALID;
             last_wire = wire;
-            while (code < r->fields && r->codecs[code].field.wire_id < wire)
-                ++code;
-            if (code == r->fields || r->codecs[code].field.wire_id != wire)
-                return REPLICA_UNKNOWN;
-            const auto &c = r->codecs[code];
-            const auto &f = c.field;
+            if(wire>r->fields)return REPLICA_UNKNOWN;
+            const auto &c=r->codecs[wire-1];
+            const auto &f=c.binding;
             if (!ecs::ecs_has(r->world, entity, f.component))
                 return REPLICA_UNKNOWN;
-            if (f.wire_size > input.remaining)
+            if (c.wire_size > input.remaining)
                 return REPLICA_INVALID;
             if (used > SIZE_MAX - (c.desc.alignment - 1))
                 return REPLICA_LIMIT;
             size_t offset = (used + c.desc.alignment - 1) & ~(c.desc.alignment - 1);
             if (offset > r->cfg.max_decoded_bytes || c.desc.size > r->cfg.max_decoded_bytes - offset)
                 return REPLICA_LIMIT;
-            memset(r->decoded + offset, 0, c.desc.size);
-            if (!f.decode(input.bytes, f.wire_size, r->decoded + offset))
+            const auto *current=ecs::ecs_get_const(r->world,entity,f.component);
+            if(!current)return REPLICA_UNKNOWN;
+            memcpy(r->decoded + offset, current, c.desc.size);
+            if (!schema::schema_wire_decode(*f.schema,input.bytes,c.wire_size,r->decoded+offset)||
+                !schema::schema_value_valid(*f.schema,r->decoded+offset))
                 return REPLICA_INVALID;
             r->patches[n++] = {entity, f.component, offset};
             used = offset + c.desc.size;
-            input.bytes += f.wire_size;
-            input.remaining -= f.wire_size;
+            input.bytes += c.wire_size;
+            input.remaining -= c.wire_size;
         }
     }
     if (input.remaining)

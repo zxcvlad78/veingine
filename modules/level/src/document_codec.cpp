@@ -14,7 +14,8 @@ namespace veingine::level {
 using namespace detail;
 namespace {
 constexpr unsigned char magic[]{'V', 'E', 'I', 'N', 'D', 'O', 'C', 0};
-constexpr uint32_t format_version = 2;
+constexpr uint32_t format_version = 3;
+constexpr uint32_t text_format_version = 2;
 constexpr size_t transform_fields = 10;
 constexpr size_t header_size = sizeof(magic) + 2 * sizeof(uint32_t) + sizeof(uint64_t);
 constexpr size_t max_record_size = 2 * sizeof(uint64_t) + transform_fields * sizeof(uint32_t) +
@@ -82,14 +83,14 @@ static bool read_object(FILE *file, Object *out) {
             return false;
     return validated(o, out);
 }
-// V2 records use stable schema and property names, explicit scalar type and
-// canonical text for every authored component. Runtime handles and padding
-// never appear in the file. The temporary codec buffers are reused per record.
+// V3 records use the shared schema binary codec and signature. V2 reader is
+// retained solely for old level migration. Runtime handles and native padding
+// never appear in files; the temporary buffers are reused per record.
 struct Codec {
     char *key, *text;
-    unsigned char *component, *snapshot;
+    unsigned char *component, *snapshot, *wire;
     bool *seen, *fields;
-    size_t key_capacity, text_capacity, component_capacity, snapshot_capacity;
+    size_t key_capacity, text_capacity, component_capacity, snapshot_capacity, wire_capacity;
     uint32_t field_capacity, schema_count;
     uint64_t max_record;
 };
@@ -97,6 +98,7 @@ static void codec_destroy(Codec &c) {
     free(c.key);
     free(c.text);
     free(c.component);
+    free(c.wire);
     free(c.snapshot);
     free(c.seen);
     free(c.fields);
@@ -127,12 +129,19 @@ static bool codec_create(const State &s, Codec &c, bool reading) {
     c.key_capacity = 1;
     c.text_capacity = numeric_text_capacity;
     c.component_capacity = 1;
+    size_t alignment=sizeof(void *);
     c.field_capacity = 1;
+    c.wire_capacity = 1;
     c.max_record = sizeof(ObjectId) + sizeof(uint32_t);
     for (uint32_t i = 0; i < c.schema_count; ++i) {
         const auto &schema = *schema_at(s, i);
-        if (!key_size(c, schema.key, c.max_record) || !add_size(c.max_record, sizeof(uint32_t)))
+        size_t wire{};
+        if(!veingine::schema::schema_wire_size(schema,&wire)||wire>UINT32_MAX)return false;
+        if(wire>c.wire_capacity)c.wire_capacity=wire;
+        if (!key_size(c, schema.key, c.max_record) || !add_size(c.max_record, sizeof(uint32_t)) ||
+            !add_size(c.max_record,sizeof(uint64_t)) || !add_size(c.max_record,wire))
             return false;
+        if(schema.storage.alignment>alignment)alignment=schema.storage.alignment;
         if (schema.storage.size > c.component_capacity)
             c.component_capacity = schema.storage.size;
         if (schema.property_count > c.field_capacity)
@@ -150,21 +159,23 @@ static bool codec_create(const State &s, Codec &c, bool reading) {
     }
     c.key = static_cast<char *>(malloc(c.key_capacity));
     c.text = static_cast<char *>(malloc(c.text_capacity));
+    c.wire = static_cast<unsigned char *>(malloc(c.wire_capacity));
     if (reading) {
-        c.component = static_cast<unsigned char *>(malloc(c.component_capacity));
+        void *component{};
+        if(posix_memalign(&component,alignment,c.component_capacity)==0)c.component=static_cast<unsigned char *>(component);
         c.snapshot =
             c.snapshot_capacity ? static_cast<unsigned char *>(malloc(c.snapshot_capacity)) : nullptr;
         c.seen = static_cast<bool *>(malloc(size_t(c.schema_count) * sizeof(bool)));
         c.fields = static_cast<bool *>(malloc(size_t(c.field_capacity) * sizeof(bool)));
     }
-    if (!c.key || !c.text ||
+    if (!c.key || !c.text || !c.wire ||
         (reading && (!c.component || (c.snapshot_capacity && !c.snapshot) || !c.seen || !c.fields))) {
         codec_destroy(c);
         return false;
     }
     return true;
 }
-static bool write_v2(FILE *file, const State &s, uint32_t at, Codec &c) {
+static bool write_v3(FILE *file, const State &s, uint32_t at, Codec &c) {
     Object o{}, canonical{};
     if (!read_at(s, at, &o) || !validated(o, &canonical))
         return false;
@@ -185,21 +196,16 @@ static bool write_v2(FILE *file, const State &s, uint32_t at, Codec &c) {
         const auto &schema = *schema_at(s, i);
         ParentValue parent_value{};
         const void *value = schema_value(s, e, i, o.parent, &parent_value);
-        if (!write_string(file, schema.key, strlen(schema.key) + 1) ||
-            !write_u32(file, schema.property_count))
-            return false;
-        for (uint32_t j = 0; j < schema.property_count; ++j) {
-            const auto &p = schema.properties[j];
-            if (!value || !veingine::schema::property_format(p, value, c.text, c.text_capacity) ||
-                !write_string(file, p.key, strlen(p.key) + 1) ||
-                !write_u32(file, static_cast<uint32_t>(p.type)) ||
-                !write_string(file, c.text, c.text_capacity))
-                return false;
-        }
+        size_t wire{};
+        if(!veingine::schema::schema_wire_size(schema,&wire)||wire>c.wire_capacity||wire>UINT32_MAX||
+           !veingine::schema::schema_wire_encode(schema,value,c.wire,wire)||
+           !write_string(file,schema.key,strlen(schema.key)+1)||
+           !write_u64(file,veingine::schema::schema_wire_signature(schema))||
+           !write_u32(file,uint32_t(wire))||!write_bytes(file,c.wire,wire))return false;
     }
     return true;
 }
-static bool read_v2(FILE *file, const State &s, Codec &c, Object *out, bool *mesh_present) {
+static bool read_record(FILE *file, const State &s, Codec &c, uint32_t version, Object *out, bool *mesh_present) {
     Object o{};
     uint32_t present{};
     if (c.schema_count < builtin_count || s.custom_count != c.schema_count - builtin_count ||
@@ -220,31 +226,28 @@ static bool read_v2(FILE *file, const State &s, Codec &c, Object *out, bool *mes
             return false;
         c.seen[index] = true;
         const auto &schema = *schema_at(s, index);
-        uint32_t count{};
-        if (!read_u32(file, &count) || count != schema.property_count || count > c.field_capacity ||
-            schema.storage.size > c.component_capacity)
-            return false;
-        memset(c.fields, 0, size_t(count) * sizeof(bool));
-        if (schema.initial)
-            memcpy(c.component, schema.initial, schema.storage.size);
-        else
-            memset(c.component, 0, schema.storage.size);
-        for (uint32_t j = 0; j < count; ++j) {
-            if (!read_string(file, c.key, c.key_capacity))
-                return false;
-            uint32_t field = 0;
-            while (field < count && strcmp(schema.properties[field].key, c.key))
-                ++field;
-            if (field == count || c.fields[field])
-                return false;
-            c.fields[field] = true;
-            const auto &p = schema.properties[field];
-            uint32_t type{};
-            if (!read_u32(file, &type) || type != static_cast<uint32_t>(p.type) ||
-                !read_string(file, c.text, c.text_capacity) ||
-                !veingine::schema::property_parse(p, c.component, c.text))
-                return false;
+        if(schema.storage.size>c.component_capacity)return false;
+        if(schema.initial)memcpy(c.component,schema.initial,schema.storage.size);
+        else memset(c.component,0,schema.storage.size);
+        if(version==format_version){
+            uint64_t signature{};uint32_t count{};size_t expected{};
+            if(!read_u64(file,&signature)||signature!=veingine::schema::schema_wire_signature(schema)||
+               !read_u32(file,&count)||!veingine::schema::schema_wire_size(schema,&expected)||count!=expected||count>c.wire_capacity||
+               !read_bytes(file,c.wire,count)||!veingine::schema::schema_wire_decode(schema,c.wire,count,c.component))return false;
+        }else{
+            uint32_t count{};
+            if(!read_u32(file,&count)||count!=schema.property_count||count>c.field_capacity)return false;
+            memset(c.fields,0,size_t(count)*sizeof(bool));
+            for(uint32_t j=0;j<count;++j){
+                if(!read_string(file,c.key,c.key_capacity))return false;
+                uint32_t field=0;while(field<count&&strcmp(schema.properties[field].key,c.key))++field;
+                if(field==count||c.fields[field])return false;
+                c.fields[field]=true;const auto &p=schema.properties[field];uint32_t type{};
+                if(!read_u32(file,&type)||type!=static_cast<uint32_t>(p.type)||!read_string(file,c.text,c.text_capacity)||
+                   !veingine::schema::property_parse(p,c.component,c.text))return false;
+            }
         }
+        if(!veingine::schema::schema_value_valid(schema,c.component))return false;
         switch (index) {
         case identity_schema: {
             Metadata m{};
@@ -339,7 +342,7 @@ bool document_save(const Document *d, const char *path) {
             ok = write_bytes(file, magic, sizeof(magic)) && write_u32(file, format_version) &&
                  write_u32(file, d->state.count) && write_u64(file, d->next_id);
             for (uint32_t i = 0; ok && i < d->state.count; ++i)
-                ok = write_v2(file, d->state, i, codec);
+                ok = write_v3(file, d->state, i, codec);
             if (ok)
                 ok = fflush(file) == 0 && fsync(fd) == 0;
             const int closed = fclose(file);
@@ -377,12 +380,12 @@ bool document_load(Document *d, const char *path) {
     uint32_t version{}, count{};
     ObjectId next{};
     bool ok = read_bytes(file, signature, sizeof(signature)) && !memcmp(signature, magic, sizeof(magic)) &&
-              read_u32(file, &version) && (version == 1 || version == format_version) &&
+              read_u32(file, &version) && (version == 1 || version == text_format_version || version == format_version) &&
               read_u32(file, &count) && count <= d->state.capacity && read_u64(file, &next) && next != 0;
     State staging{};
     Codec codec{};
     ObjectId *parents = nullptr;
-    if (ok && version == format_version)
+    if (ok && version != 1)
         ok = codec_create(d->state, codec, true);
     const uint64_t max_record = version == 1 ? max_record_size : codec.max_record;
     if (ok && (!max_record || (count && max_record > (UINT64_MAX - header_size) / count) ||
@@ -404,7 +407,7 @@ bool document_load(Document *d, const char *path) {
             ok = read_object(file, &o);
             mesh_present = o.mesh[0] != 0;
         } else
-            ok = read_v2(file, staging, codec, &o, &mesh_present);
+            ok = read_record(file, staging, codec, version, &o, &mesh_present);
         ok = ok && o.id > previous && o.id < next && o.parent != o.id;
         if (!ok)
             break;

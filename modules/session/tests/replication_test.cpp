@@ -17,24 +17,11 @@ static void check(bool valid, const char *label) {
         exit(1);
     }
 }
-static bool encode(const void *p, uint8_t *wire, size_t n) {
-    if (n != 4)
-        return false;
-    const uint32_t v = htonl(*static_cast<const uint32_t *>(p));
-    memcpy(wire, &v, 4);
-    return true;
-}
-static bool decode(const uint8_t *wire, size_t n, void *p) {
-    if (n != 4)
-        return false;
-    uint32_t v{};
-    memcpy(&v, wire, 4);
-    v = ntohl(v);
-    if (v > 1000)
-        return false;
-    *static_cast<uint32_t *>(p) = v;
-    return true;
-}
+namespace sc=veingine::schema;
+static bool valid_counter(const void *p){return *static_cast<const uint32_t *>(p)<=1000;}
+constexpr sc::Property counter_fields[]{{"value","Value",sc::PropertyType::u32,0,0}};
+constexpr sc::Schema counter_sparse{"counter","Counter",counter_fields,nullptr,{4,4,ECS_SPARSE},1,false,valid_counter};
+constexpr sc::Schema counter_table{"counter","Counter",counter_fields,nullptr,{4,4,ECS_ARCHETYPE},1,false,valid_counter};
 static uint64_t now() {
     timespec t{};
     check(clock_gettime(CLOCK_MONOTONIC, &t) == 0, "clock");
@@ -62,7 +49,7 @@ int main() {
     auto ce2 = spawn(client_world, ci, cv, 200, 0);
     auto ce = spawn(client_world, ci, cv, 100, 0);
     check(se.index != ce.index && sv != cv, "different local entity/component IDs");
-    const Field sf{7, sv, 4, encode, decode}, cf{7, cv, 4, encode, decode};
+    const sc::ComponentBinding sf{&counter_sparse,sv}, cf{&counter_table,cv};
     auto *s = replica_create(server_world, si, &sf, 1, {8, 8, 256, 256});
     auto *c = replica_create(client_world, ci, &cf, 1, {8, 8, 256, 256});
     check(s && c, "replicators");
@@ -74,7 +61,7 @@ int main() {
               *static_cast<uint32_t *>(ecs_get(client_world, ce, cv)) == 0,
           "truncation atomic");
     check(replica_encode(s, 1, packet, sizeof(packet), &written) == REPLICA_OK, "regenerate");
-    packet[written - 4] = 255; // decoder rejects out-of-range final value after first patch staged
+    packet[written - 1] = 255; // decoder rejects out-of-range final value after first patch staged
     check(replica_apply(c, packet, written) == REPLICA_INVALID &&
               *static_cast<uint32_t *>(ecs_get(client_world, ce, cv)) == 0,
           "decoder error atomic");
