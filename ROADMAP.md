@@ -123,5 +123,11 @@
 ### Veinbash update 23 декабря 13:25
 - [x] Сетка 1м native/actual production+crowd, естественные террасы/проходы, actual resource selection, grid/free placement и continuous unit ring исправлены.
 - [x] Реальное melee: авторитетная атака, combat cursor, clip7, timing, simultaneous impacts, физический обход 20-step, поздний блокированный подход. Native 26/26 CPU, actual GL attack HP120→108/Stop PASS.
-- [ ] Общая очередь приказов Shift+RMB и attack-move, damage types, death lifecycle, precise work contact.
+- [x] Общая ECS FIFO очередь приказов Shift+RMB: Move/Gather/Haul/Attack/Construction/Stop, сохранение принятого маршрута при отклонении нового, waiting/retry, generational targets, владение и отмена. Native 27/27, actual GL FIFO из 3 точек и Stop PASS.
+- [ ] Attack-move с реальным обнаружением/выбором врага и продолжением маршрута, damage types, death lifecycle, precise work contact.
 - [ ] Новые оригинальные HQ/terrain/HUD assets и actual references сравнить в полной сцене после интеграции; растительность/тени/читаемость юнитов продолжают требовать итераций.
+
+### Следующая итерация после очереди: физический контакт инструмента
+- [ ] Авторские геометрические точки/кромки инструмента и поверхности реального ресурса в метрах (дерево и руда, произвольные размеры/поворот). Парсинг/roundtrip через текущий native asset pipeline; generic данных, без веток по ID.
+- [ ] Фиксированный simulation tick: swept contact кромки по живой поверхности, один work effect на валидный контакт, замах/промах ничего не меняют, Stop/ретаргет отменяют старый удар. При исчерпании правильный footprint освобождён, ресурсный баланс сохранён, different render cadence/headless дают тот же результат. Не выдавать ресурс из GPU/рендера или декоративной анимации.
+- [ ] Actual QA: непрерывная последовательность подход→замах→контакт→восстановление для дерева и руды, реальные кадры 12/30/50/70м с тем же camera/exposure и точными сохранёнными Warcraft/Kenshi refs; проверить силуэт и кромку в grayscale, оставить восстановленную воду визуальным контролем. 60/20cap, no unattended owner GPU, сравнение не объявляет художественную приёмку.

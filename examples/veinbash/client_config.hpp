@@ -36,7 +36,7 @@ inline constexpr uint32_t max_control_groups=16; // bounded hotkey storage
 struct ClientConfig {
     char title[128], scenario_title[128], font[128], input[8][32], production_input[PRODUCTION_CONTROL_COUNT][32];
     char group_input[max_control_groups][32];
-    uint32_t group_count, group_double_click_ms;
+    uint32_t group_count, group_double_click_ms, order_queue_capacity,order_queue_budget_mib;
     float detour_near_metres,detour_max_metres;
     float edge_pan_pixels, order_marker_seconds, placement_snap_radius,placement_grid_radius,selection_ring_padding,selection_ring_width;
     char snap_toggle_input[32];bool placement_snap_enabled;

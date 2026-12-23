@@ -34,7 +34,7 @@ client_config{
  window_width=1280,window_height=800,hud_height=208,map_side=180,header_height=46,
  -- Simulation ticks and maximum render FPS are independent.
  tick_hz=60,frame_hz=60,background_frame_hz=20,max_catchup=4,route_count=8,flow_budget_mib=16,terrain_budget_mib=16,fog_budget_mib=8,fog_memory_darkness=.64,
- inventory_stacks=512,inventory_terms=32,inventory_budget_mib=8,economy_budget_mib=4,construction_limit=64,actor_limit=128,
+ order_queue_capacity=8,order_queue_budget_mib=2,inventory_stacks=512,inventory_terms=32,inventory_budget_mib=8,economy_budget_mib=4,construction_limit=64,actor_limit=128,
  shadow_resolution=2048,shadow_extent=96,shadow_caster_margin=18,shadow_depth=180,shadow_bias=.00065,shadow_pcf=1,terrain_texture_cells=2,
  exposure=.90,sun_intensity=2.3,ao_radius=1.1,ao_strength=.72,ao_bias=.035,ao_samples=12,
  sun_rotation={-.4,.3,.12,.85},sky={.14,.20,.27},bounce={.075,.055,.034},rim={.32,.42,.55},fog={.10,.125,.15},

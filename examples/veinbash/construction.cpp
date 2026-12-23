@@ -228,6 +228,20 @@ ConstructionStatus construction_cancel(Construction *c,ecs::EcsEntity owner,ecs:
     pause(c,*t,CONSTRUCTION_OK,stop_route);
     return CONSTRUCTION_OK;
 }
+bool construction_worker_site(const Construction *c,ecs::EcsEntity worker,ecs::EcsEntity *out){
+    if(!c||!out||!worker.generation)return false;
+    *out={};return count_or_busy(c,worker,nullptr,nullptr,out);
+}
+ConstructionStatus construction_cancel_worker(Construction *c,ecs::EcsEntity owner,ecs::EcsEntity worker,bool stop_route){
+    if(!c||!owns_actor(c,owner,worker))return CONSTRUCTION_OWNER;
+    ecs::EcsEntity site{};
+    if(!construction_worker_site(c,worker,&site))return CONSTRUCTION_INVALID;
+    if(!site.generation)return CONSTRUCTION_OK;
+    auto *t=task(c,site);if(!t||!same(t->worker,worker))return CONSTRUCTION_INVALID;
+    // The worker's current owner may release the assignment after ownership
+    // changes; site stock and completed work remain untouched.
+    pause(c,*t,CONSTRUCTION_OK,stop_route);return CONSTRUCTION_OK;
+}
 bool construction_task(const Construction *c,ecs::EcsEntity site,ConstructionTask *out) {
     if(!c||!out)return false;
     if(const auto *t=get<ConstructionTask>(c,site,c->task)){*out=*t;return true;}

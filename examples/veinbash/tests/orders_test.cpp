@@ -1,0 +1,187 @@
+#include "orders.hpp"
+#include "content.hpp"
+#include "map.hpp"
+#include "veingine/ecs/component.hpp"
+#include "veingine/ecs/entity.hpp"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+namespace v=veingine::examples::veinbash;
+namespace e=veingine::ecs;
+namespace s=veingine::scene;
+static void check(bool valid,const char *label){if(!valid){fprintf(stderr,"Orders: %s\n",label);exit(1);}}
+static constexpr char source[]=
+    "local costs={} for i=1,400 do costs[i]=1 end return {version=2,"
+    "resources={{id='axe',name='Axe',unit_mass=1},{id='timber',name='Timber',unit_mass=1}},"
+    "actors={{id='worker',name='Worker',mesh='worker.mesh',hp=14,speed=3,radius=.2,attack={damage=7,reach=1.2,period_ns=200000000}}},"
+    "buildings={{id='store',name='Store',mesh='store.mesh',hp=100,width=1,depth=1}},"
+    "map={columns=20,rows=20,cell_size=1,costs=costs,starts={{id='hall',building='store',x=-5.5,z=-5.5}}}}";
+struct Fixture {
+    v::Content c{};v::World w{};v::EconomyActor actor_def[1]{};v::EconomyBuilding building_def[1]{};
+    v::EconomyDeposit deposit[1]{};v::EconomyDefinitions economy{};
+    v::Actors *actors{};v::Logistics *log{};v::Construction *construction{};v::Combat *combat{};v::Orders *orders{};
+    e::EcsEntity owner{},enemy{},store{},opponent_store{},units[2]{},target{};
+    uint32_t timber{},axe{};
+};
+static void setup(Fixture &f,uint32_t route_count=8){
+    char error[256]{};const v::ContentLimits limits{4096,1<<20,4<<20,1<<16,1000000};
+    check(v::content_load(&f.c,source,sizeof(source)-1,limits,error,sizeof(error)),"content");
+    check(v::content_find_resource(f.c,"timber",&f.timber)&&v::content_find_resource(f.c,"axe",&f.axe),"authored resources");
+    f.actor_def[0]={3,5,f.axe};f.building_def[0]={20,50,2,0,1.1f};
+    f.deposit[0]={f.timber,f.axe,5,400000000,3.5f,-5.5f,1.1f};
+    f.economy.content=&f.c;f.economy.actors=f.actor_def;f.economy.actor_count=1;
+    f.economy.buildings=f.building_def;f.economy.building_count=1;f.economy.deposits=f.deposit;f.economy.deposit_count=1;
+    f.economy.blocked_retry_ns=500000000;
+    check(v::world_create(&f.w,&f.c,{{32,32,32},1<<20}),"world");
+    f.actors=v::actors_create(&f.w,{8,route_count,1<<20,64,4,8});
+    f.log=v::logistics_create(&f.w,f.actors,&f.economy,{64,4,1<<20});
+    f.construction=v::construction_create(&f.w,f.actors,f.log,&f.economy);
+    f.combat=v::combat_create(&f.w,f.actors,f.economy.blocked_retry_ns);
+    check(f.actors&&f.log&&f.construction&&f.combat,"authoritative systems");
+    check(!v::orders_create(&f.w,f.actors,f.log,f.construction,f.combat,8,2,64,500000000),"reject undersized queue budget");
+    f.orders=v::orders_create(&f.w,f.actors,f.log,f.construction,f.combat,8,2,1<<20,500000000);
+    check(f.orders&&v::world_add_player(&f.w,0,&f.owner)==e::ECS_OK&&v::world_add_player(&f.w,0,&f.enemy)==e::ECS_OK,"queue runtime and owners");
+    check(v::world_place_headquarters(&f.w,f.owner,-5.5f,-5.5f,&f.store)==v::PLACEMENT_OK&&
+          v::world_place_headquarters(&f.w,f.enemy,-5.5f,5.5f,&f.opponent_store)==v::PLACEMENT_OK,"HQ");
+    const v::ActorSpawn spawn[]{{f.owner,0,-1.5f,-5.5f},{f.owner,0,-1.5f,-3.5f},{f.enemy,0,4.5f,4.5f}};
+    e::EcsEntity ids[3]{};
+    check(v::actors_spawn(f.actors,spawn,3,ids)==v::ACTORS_OK,"spawn");
+    f.units[0]=ids[0];f.units[1]=ids[1];f.target=ids[2];
+    for(auto id:f.units)check(v::logistics_register_actor(f.log,id)==v::INVENTORY_OK,"actor stock");
+    check(v::logistics_register_building(f.log,f.store)==v::INVENTORY_OK&&v::logistics_register_building(f.log,f.opponent_store)==v::INVENTORY_OK,"building stock");
+    v::logistics_finish_bootstrap(f.log);
+}
+static void shutdown(Fixture &f){v::orders_destroy(f.orders);v::combat_destroy(f.combat);v::construction_destroy(f.construction);v::logistics_destroy(f.log);v::actors_destroy(f.actors);v::world_destroy(&f.w);v::content_destroy(&f.c);}
+static v::OrderView view(Fixture &f,e::EcsEntity actor){
+    v::OrderView q{};check(v::orders_view(f.orders,actor,&q),"queue view");return q;
+}
+static v::MoveOrder move(Fixture &f,e::EcsEntity actor){
+    const auto *m=static_cast<const v::MoveOrder *>(e::ecs_get_const(f.w.ecs,actor,f.w.movement));check(m,"movement");return *m;
+}
+static s::Vec3 pos(Fixture &f,e::EcsEntity actor){
+    const auto *m=static_cast<const s::Transform *>(e::ecs_get_const(f.w.ecs,actor,f.w.scene.local));check(m,"position");return m->translation;
+}
+static bool same(v::RouteHandle a,v::RouteHandle b){return a.index==b.index&&a.generation==b.generation;}
+static void tick(Fixture &f){
+    const auto p=pos(f,f.units[0]);
+    check(v::actors_tick(f.actors,.1f)&&v::logistics_tick(f.log,100000000)&&v::construction_tick(f.construction,100000000)&&
+          v::combat_tick(f.combat,100000000)&&v::orders_tick(f.orders,100000000),"fixed authoritative systems + queue");
+    const auto q=pos(f,f.units[0]);check(hypotf(q.x-p.x,q.z-p.z)<=.30002f,"no teleport");
+}
+static v::OrderResult issue(Fixture &f,v::OrderCommand c,bool append,uint32_t count=1){
+    return v::orders_issue(f.orders,f.owner,f.units,count,c,append);
+}
+static void moves(){
+    Fixture f{};setup(f);
+    check(issue(f,{v::ORDER_MOVE,{},{},{},-1.5f,.5f},false,2).accepted==2,"shared direct formation");
+    const auto original=move(f,f.units[0]).route;
+    check(original.generation&&same(original,move(f,f.units[1]).route),"initial shared tree");
+    check(issue(f,{v::ORDER_MOVE,{},{},{},2.5f,.5f},true,2).accepted==2&&
+          issue(f,{v::ORDER_MOVE,{},{},{},5.5f,.5f},true,2).accepted==2,"append two group commands");
+    check(issue(f,{v::ORDER_MOVE,{},{},{},6.5f,.5f},true,2).status==v::ORDER_LIMIT,"queue full rejects atomically");
+    check(issue(f,{v::ORDER_MOVE,{},{},{},100,100},false,2).status==v::ORDER_REJECTED&&
+          same(original,move(f,f.units[0]).route)&&view(f,f.units[0]).pending==2,"failed direct replacement preserves active route and FIFO");
+    check(v::orders_issue(f.orders,f.enemy,f.units,1,{v::ORDER_STOP},false).status==v::ORDER_OWNER,"foreign stop rejected");
+    bool saw_second=false,saw_third=false;
+    for(unsigned i=0;i<300;++i){
+        tick(f);const auto a=view(f,f.units[0]),b=view(f,f.units[1]);
+        saw_second|=a.pending==1;saw_third|=a.pending==0&&a.active;
+        if(!a.active&&!a.pending&&!b.active&&!b.pending)break;
+    }
+    check(saw_second&&saw_third&&view(f,f.units[0]).last==v::ORDER_COMPLETED&&view(f,f.units[1]).last==v::ORDER_COMPLETED&&
+          pos(f,f.units[0]).x>4&&pos(f,f.units[1]).x>4,"all queued moves finish in FIFO");
+    check(issue(f,{v::ORDER_MOVE,{},{},{},-.5f,.5f},false,2).accepted==2&&
+          issue(f,{v::ORDER_MOVE,{},{},{},-3.5f,.5f},true,2).accepted==2&&issue(f,{v::ORDER_STOP},false).accepted==1&&
+          !view(f,f.units[0]).active&&!view(f,f.units[0]).pending&&view(f,f.units[1]).pending==1&&
+          move(f,f.units[0]).state==v::MOVE_IDLE,"Stop clears selected only");
+    shutdown(f);
+}
+static void gather_attack(){
+    Fixture f{};setup(f);
+    const auto dep=v::logistics_deposit_entity(f.log,0);
+    check(issue(f,{v::ORDER_GATHER,dep,f.store},false).accepted==1&&
+          issue(f,{v::ORDER_ATTACK,{},f.target},true).accepted==1,"gather then attack queued");
+    bool gathered=false,attacked=false;
+    for(unsigned i=0;i<1000;++i){
+        tick(f);uint64_t left{},stock{};
+        check(v::inventory_deposit_remaining(v::logistics_inventory(f.log),dep,&left)&&
+              v::inventory_quantity(v::logistics_inventory(f.log),f.store,f.timber,&stock),"finite stock");
+        v::CombatTask attack{};
+        if(v::combat_task(f.combat,f.units[0],&attack)){
+            check(left==0&&stock==5,"queued attack waits until all gather cargo delivered");
+            gathered=true;
+            if(attack.phase==v::COMBAT_COMPLETE){attacked=true;break;}
+        }
+    }
+    check(gathered&&attacked&&view(f,f.units[0]).last==v::ORDER_COMPLETED,"finite repeated gather finishes then real combat");
+    shutdown(f);
+}
+static void stale_target(){
+    Fixture f{};setup(f);
+    check(issue(f,{v::ORDER_MOVE,{},{},{},-.5f,.5f},false).accepted==1&&
+          issue(f,{v::ORDER_ATTACK,{},f.target},true).accepted==1&&
+          issue(f,{v::ORDER_MOVE,{},{},{},3.5f,.5f},true).accepted==1,"queue stale target between valid moves");
+    const auto old=f.target;const auto where=pos(f,old);
+    // Fixture target has no ledger container or active route. Test actual
+    // generation reuse rather than inventing a gameplay despawn mechanism.
+    check(e::ecs_despawn(f.w.ecs,old)==e::ECS_OK,"despawn isolated stale target fixture");
+    const v::ActorSpawn replacement{f.enemy,0,where.x,where.z};
+    check(v::actors_spawn(f.actors,&replacement,1,&f.target)==v::ACTORS_OK&&
+          f.target.index==old.index&&f.target.generation!=old.generation,"reused stale target generation");
+    bool rejected=false;
+    for(unsigned i=0;i<250;++i){tick(f);const auto q=view(f,f.units[0]);rejected|=q.last==v::ORDER_REJECTED;
+        if(!q.active&&!q.pending)break;}
+    const auto *victim=static_cast<const v::Actor *>(e::ecs_get_const(f.w.ecs,f.target,f.w.actor));
+    check(rejected&&view(f,f.units[0]).last==v::ORDER_COMPLETED&&pos(f,f.units[0]).x>2&&victim&&victim->hp==14,
+          "stale target skipped; reused entity untouched and next move starts");
+    shutdown(f);
+}
+static void temporary_limit(){
+    Fixture f{};setup(f,1);
+    check(issue(f,{v::ORDER_MOVE,{},{},{},7.5f,-5.5f},false).accepted==1,"one route occupied");
+    check(v::orders_issue(f.orders,f.owner,f.units+1,1,{v::ORDER_MOVE,{},{},{},3.5f,3.5f},true).accepted==1,"queued independent command");
+    tick(f);
+    check(view(f,f.units[1]).last==v::ORDER_WAITING&&view(f,f.units[1]).pending==1&&!view(f,f.units[1]).active,
+          "temporary route cache exhaustion waits with queue head");
+    check(issue(f,{v::ORDER_STOP},false).accepted==1,"release first active route");
+    for(unsigned i=0;i<4;++i){tick(f);check(view(f,f.units[1]).pending==1&&!view(f,f.units[1]).active,"retry not before authored interval");}
+    tick(f);
+    check(view(f,f.units[1]).active&&!view(f,f.units[1]).pending,"retry starts after route available");
+    shutdown(f);
+}
+static void ownership_and_reissue(){
+    Fixture f{};setup(f);
+    check(issue(f,{v::ORDER_MOVE,{},{},{},.5f,.5f},false).accepted==1&&
+          issue(f,{v::ORDER_MOVE,{},{},{},3.5f,.5f},true).accepted==1,"old owner's queue");
+    const auto previous=pos(f,f.units[0]);
+    auto *a=static_cast<v::Actor *>(e::ecs_get(f.w.ecs,f.units[0],f.w.actor));check(a,"actor");a->owner=f.enemy;
+    tick(f);const auto after=pos(f,f.units[0]);
+    check(!view(f,f.units[0]).active&&!view(f,f.units[0]).pending&&move(f,f.units[0]).state==v::MOVE_IDLE&&
+          previous.x==after.x&&previous.z==after.z,"ownership invalidates old queue before physical movement");
+    check(issue(f,{v::ORDER_STOP},false).status==v::ORDER_OWNER&&
+          v::orders_issue(f.orders,f.enemy,f.units,1,{v::ORDER_MOVE,{},{},{},.5f,2.5f},true).accepted==1,
+          "new legitimate owner can append after interruption");
+    tick(f);check(view(f,f.units[0]).active&&!view(f,f.units[0]).pending,"new order starts after ownership transfer");
+    shutdown(f);
+}
+static void transfer_during_pursuit(){
+    Fixture f{};setup(f);
+    check(issue(f,{v::ORDER_ATTACK,{},f.target},false).accepted==1&&
+          issue(f,{v::ORDER_MOVE,{},{},{},3.5f,.5f},true).accepted==1,"old owner's attack+pending move");
+    for(unsigned i=0;i<4;++i)tick(f);
+    v::CombatTask attack{};
+    check(v::combat_task(f.combat,f.units[0],&attack)&&attack.phase==v::COMBAT_PURSUING&&move(f,f.units[0]).route.generation,
+          "actual active pursuit before ownership transfer");
+    const auto previous=pos(f,f.units[0]);
+    auto *a=static_cast<v::Actor *>(e::ecs_get(f.w.ecs,f.units[0],f.w.actor));check(a,"actor");a->owner=f.enemy;
+    tick(f);const auto after=pos(f,f.units[0]);
+    const auto *victim=static_cast<const v::Actor *>(e::ecs_get_const(f.w.ecs,f.target,f.w.actor));
+    check(previous.x==after.x&&previous.z==after.z&&move(f,f.units[0]).state==v::MOVE_IDLE&&
+          !v::combat_task(f.combat,f.units[0],&attack)&&!view(f,f.units[0]).active&&!view(f,f.units[0]).pending&&
+          victim&&victim->hp==14,"ownership change clears matching pursuit/task without old attack or move");
+    check(v::orders_issue(f.orders,f.enemy,f.units,1,{v::ORDER_MOVE,{},{},{},.5f,2.5f},true).accepted==1,
+          "new owner queues new movement after stale combat removed");
+    tick(f);check(view(f,f.units[0]).active&&!view(f,f.units[0]).pending,"new owner movement accepted");
+    shutdown(f);
+}
+int main(){moves();gather_attack();stale_target();temporary_limit();ownership_and_reissue();transfer_during_pursuit();puts("ECS orders: budget, owner, shared FIFO, transactional rejection, selected Stop, full gather and attack, stale target PASS");}

@@ -38,6 +38,9 @@ ConstructionStatus construction_assign(Construction *,ecs::EcsEntity owner,ecs::
 // stop_route=false releases assignment after a newly accepted movement order.
 ConstructionStatus construction_cancel(Construction *,ecs::EcsEntity owner,ecs::EcsEntity site,bool stop_route=true);
 bool construction_task(const Construction *,ecs::EcsEntity site,ConstructionTask *);
+// Query/cancel only a worker's active site assignment, not unrelated sites.
+bool construction_worker_site(const Construction *,ecs::EcsEntity worker,ecs::EcsEntity *out);
+ConstructionStatus construction_cancel_worker(Construction *,ecs::EcsEntity owner,ecs::EcsEntity worker,bool stop_route=true);
 // Fixed integer interval, after actor movement. Material consumption is one
 // atomic transition; construction finishes only when physical work is complete.
 bool construction_tick(Construction *,uint64_t dt_ns);

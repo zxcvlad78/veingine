@@ -288,6 +288,11 @@ void plan_moves(void *opaque, size_t begin, size_t end) {
         a->accepted[i] = 0;
         a->states[i] = row.order->state;
         if (!row.order->route.generation) continue;
+        // An ownership change invalidates the previously authorized route
+        // before any motion, even if the command dispatcher has not run yet.
+        if(!(row.actor->hp>0)||!detail::same(row.actor->owner,row.order->authorized_owner)){
+            a->states[i]=MOVE_STALE;continue;
+        }
         const auto *route = route_slot(a, row.order->route);
         if (!route) { a->states[i] = MOVE_STALE; continue; }
         if (!route->valid) { a->states[i] = MOVE_NO_PATH; continue; }
@@ -664,7 +669,7 @@ ActorStatus access_order(Actors *a,ecs::EcsEntity owner,ecs::EcsEntity actor,flo
     if(best!=anchor){if(!flow_prepare_tree(route->field,map))return fail(ACTORS_INVALID);route->tree=true;}
     release_access_claim(a,own);
     commit_selected_route(a,handle,stage);
-    const MoveOrder order{handle,no_waypoint,MOVE_TRAVELLING,no_waypoint,best};
+    const MoveOrder order{handle,no_waypoint,MOVE_TRAVELLING,no_waypoint,best,0,owner};
     if(ecs::ecs_set(a->world->ecs,actor,a->world->movement,&order)!=ecs::ECS_OK){a->access_ready=false;return ACTORS_INVALID;}
     if(a->access_ready)++a->access_claims[best];
     return ACTORS_OK;
@@ -686,7 +691,7 @@ ActorStatus actors_move(Actors *a, ecs::EcsEntity owner, const ecs::EcsEntity *u
     RouteHandle route{};
     const auto status = acquire_route(a, goal, radius, &route);
     if (status != ACTORS_OK) return status;
-    const MoveOrder order{route, no_waypoint, MOVE_TRAVELLING};
+    const MoveOrder order{route,no_waypoint,MOVE_TRAVELLING,no_waypoint,no_waypoint,0,owner};
     for (uint32_t i = 0; i < count; ++i)
         if (ecs::ecs_set(a->world->ecs, units[i], a->world->movement, &order) != ecs::ECS_OK)
             return ACTORS_INVALID;
@@ -790,7 +795,7 @@ ActorStatus actors_move_formation(Actors *a,ecs::EcsEntity owner,const ecs::EcsE
     // All entity membership, reachability and capacities are now checked;
     // non-structural ecs_set cannot fail for these validated live members.
     for(uint32_t i=0;i<count;++i){
-        const MoveOrder order{handle,no_waypoint,MOVE_TRAVELLING,no_waypoint,a->formation_cells[i].cell};
+        const MoveOrder order{handle,no_waypoint,MOVE_TRAVELLING,no_waypoint,a->formation_cells[i].cell,0,owner};
         if(ecs::ecs_set(a->world->ecs,a->formation_members[i].entity,a->world->movement,&order)!=ecs::ECS_OK)
             return fail(ACTORS_INVALID);
     }

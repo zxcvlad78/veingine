@@ -568,7 +568,7 @@ void tick_recipe(Logistics *l, ecs::EcsEntity e, RecipeTask &t, uint64_t dt) {
         t.phase = t.status == LOGISTICS_OK ? RECIPE_COMPLETE : RECIPE_PAUSED;
     }
 }
-LogisticsStatus assign_task(Logistics *l, ecs::EcsEntity actor, LogisticsTask t) {
+LogisticsStatus assign_task(Logistics *l, ecs::EcsEntity actor, LogisticsTask t,bool *accepted) {
     auto *existing = mut<LogisticsTask>(l, actor, l->task);
     const bool inserted = !existing;
     if (inserted) {
@@ -584,6 +584,7 @@ LogisticsStatus assign_task(Logistics *l, ecs::EcsEntity actor, LogisticsTask t)
     // Existing load is ordinary physical inventory. Replacing/cancelling
     // a task cannot delete it; only the old order's accounting is replaced.
     *existing = t;
+    if(accepted)*accepted=true;
     return resume(l, actor, *existing);
 }
 } // namespace
@@ -837,7 +838,8 @@ ecs::EcsEntity logistics_deposit_entity(const Logistics *l, uint32_t i) {
     return l && i < l->defs->deposit_count ? l->deposits[i] : ecs::EcsEntity{};
 }
 LogisticsStatus logistics_assign(Logistics *l, ecs::EcsEntity owner, ecs::EcsEntity actor,
-                                 ecs::EcsEntity deposit, ecs::EcsEntity storage) {
+                                 ecs::EcsEntity deposit, ecs::EcsEntity storage,bool *accepted) {
+    if(accepted)*accepted=false;
     if (!l || !l->sealed)
         return LOGISTICS_INVALID;
     if (!actor_owned(l, actor, owner) || !building_owned(l, storage, owner))
@@ -856,10 +858,11 @@ LogisticsStatus logistics_assign(Logistics *l, ecs::EcsEntity owner, ecs::EcsEnt
     LogisticsAccess p{};
     if (!deposit_point(l, t, &p) || !storage_point(l, t, &p))
         return LOGISTICS_STALE;
-    return assign_task(l, actor, t);
+    return assign_task(l, actor, t,accepted);
 }
 LogisticsStatus logistics_haul(Logistics *l, ecs::EcsEntity owner, ecs::EcsEntity actor,
-                               ecs::EcsEntity source, ecs::EcsEntity destination, ResourceAmount amount) {
+                               ecs::EcsEntity source, ecs::EcsEntity destination, ResourceAmount amount,bool *accepted) {
+    if(accepted)*accepted=false;
     if (!l || !l->sealed || !amount.quantity || amount.resource >= l->world->content->resource_count ||
         same(source, destination))
         return LOGISTICS_INVALID;
@@ -877,7 +880,7 @@ LogisticsStatus logistics_haul(Logistics *l, ecs::EcsEntity owner, ecs::EcsEntit
     LogisticsAccess p{};
     if (!source_point(l, t, &p) || !storage_point(l, t, &p))
         return LOGISTICS_STALE;
-    return assign_task(l, actor, t);
+    return assign_task(l, actor, t,accepted);
 }
 LogisticsStatus logistics_cancel(Logistics *l, ecs::EcsEntity owner, ecs::EcsEntity actor,bool stop_route) {
     if (!l)

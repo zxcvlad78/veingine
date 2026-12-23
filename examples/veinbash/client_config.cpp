@@ -228,7 +228,7 @@ int parse(lua_State *l) {
     N(rim_strength,0,1); N(rim_power,1,16); N(fog_density,0,1); N(fog_falloff,0,1); N(fog_base,-1000,1000);
 #undef N
 #define I(k, lo, hi) c.k = integer(l, 1, #k, lo, hi)
-    I(group_double_click_ms,100,1000);
+    I(group_double_click_ms,100,1000); I(order_queue_capacity,1,128); I(order_queue_budget_mib,1,256);
     I(window_width, 960, 3840);
     I(window_height, 640, 2160);
     I(hud_height, 120, 240);

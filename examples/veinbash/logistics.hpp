@@ -90,13 +90,13 @@ ecs::EcsEntity logistics_deposit_entity(const Logistics *, uint32_t index);
 // External movement orders should cancel first. Different route or interruption
 // is detected automatically. Retry explicitly revalidates the current state.
 LogisticsStatus logistics_assign(Logistics *, ecs::EcsEntity owner, ecs::EcsEntity actor,
-                                 ecs::EcsEntity deposit, ecs::EcsEntity storage);
+                                 ecs::EcsEntity deposit, ecs::EcsEntity storage,bool *accepted=nullptr);
 // Finite transfer order between owned physical building inventories. May
 // require multiple trips; source stock is not reserved remotely. Cargo is
 // transferred only at actual access range and preserved on cancellation,
 // insufficient stock, full destination, interrupted movement or stale targets.
 LogisticsStatus logistics_haul(Logistics *, ecs::EcsEntity owner, ecs::EcsEntity actor,
-                               ecs::EcsEntity source, ecs::EcsEntity destination, ResourceAmount);
+                               ecs::EcsEntity source, ecs::EcsEntity destination, ResourceAmount,bool *accepted=nullptr);
 // stop_route=false releases the task without stopping a newly accepted move.
 LogisticsStatus logistics_cancel(Logistics *, ecs::EcsEntity owner, ecs::EcsEntity actor,bool stop_route=true);
 LogisticsStatus logistics_retry(Logistics *, ecs::EcsEntity owner, ecs::EcsEntity actor);
