@@ -1,4 +1,5 @@
 #include "simulation/world/world.hpp"
+#include "simulation/world/world_identity.hpp"
 #include "content/content.hpp"
 #include "simulation/world/map.hpp"
 #include "simulation/world/path_cells.hpp"
@@ -41,7 +42,7 @@ bool static_objects(World &w,const Content &content) {
         auto &entity=w.map_objects[i];scene::Transform tr{};
         tr.translation={o.x,y,o.z};tr.scale={o.scale,o.scale,o.scale};tr.rotation={0,sinf(o.yaw*.5f),0,cosf(o.yaw*.5f)};
         const MapObjectRef ref{i};
-        if(ecs::ecs_spawn(w.ecs,{ids,blocking?4u:2u},&entity)!=ecs::ECS_OK||
+        if(!world_identity_prepare(w,1)||ecs::ecs_spawn(w.ecs,{ids,blocking?4u:2u},&entity)!=ecs::ECS_OK||
            ecs::ecs_set(w.ecs,entity,w.scene.local,&tr)!=ecs::ECS_OK||
            ecs::ecs_set(w.ecs,entity,w.map_object,&ref)!=ecs::ECS_OK)return false;
         if(blocking){
@@ -50,6 +51,7 @@ bool static_objects(World &w,const Content &content) {
                ecs::ecs_set(w.ecs,entity,w.occupancy,&stamp)!=ecs::ECS_OK||
                !map_replace_occupancy(map,nullptr,&cells))return false;
         }
+        if(!world_identity_publish(w,&entity,1))return false;
     }
     // Starts are checked against the exact same effective footprint raster
     // as actor movement and buildings, after static geometry is installed.
@@ -216,6 +218,7 @@ bool world_create(World *out, const Content *content, WorldConfig config) {
         ecs::ecs_register(next.ecs,{sizeof(MapObjectRef),alignof(MapObjectRef),ecs::ECS_ARCHETYPE},&next.map_object)!=ecs::ECS_OK||
         ecs::ecs_register(next.ecs,{sizeof(PlacedFootprint),alignof(PlacedFootprint),ecs::ECS_SPARSE},&next.occupancy)!=ecs::ECS_OK||
         ecs::ecs_register(next.ecs,{sizeof(Corpse),alignof(Corpse),ecs::ECS_SPARSE},&next.corpse)!=ecs::ECS_OK||
+        !world_identity_create(next,config.identity_bytes)||
         !register_prefab_payloads(next,config.ecs.max_components)||
         ecs::ecs_require(next.ecs,next.motion,next.scene.local)!=ecs::ECS_OK||
         ecs::ecs_require(next.ecs,next.motion,next.movement)!=ecs::ECS_OK||
@@ -223,7 +226,7 @@ bool world_create(World *out, const Content *content, WorldConfig config) {
         ecs::ecs_require(next.ecs,next.vision,next.scene.local)!=ecs::ECS_OK||
         !static_objects(next,*content)||!static_paths(next.map,*content)||!static_crossings_clear(next.map,content->terrain)) {
         free(next.placement_bits);free(next.map_objects);free(next.spawn_extras);ecsdb::draft_destroy(next.prefab_draft);ecsdb::database_destroy(next.prefab_database);
-        map_destroy(next.map);
+        world_identity_destroy(next);map_destroy(next.map);
         ecs::ecs_destroy(next.ecs);
         return false;
     }
@@ -233,7 +236,7 @@ bool world_create(World *out, const Content *content, WorldConfig config) {
 void world_destroy(World *world) {
     if (!world) return;
     free(world->placement_bits);free(world->map_objects);free(world->spawn_extras);ecsdb::draft_destroy(world->prefab_draft);ecsdb::database_destroy(world->prefab_database);
-    map_destroy(world->map);
+    world_identity_destroy(*world);map_destroy(world->map);
     ecs::ecs_destroy(world->ecs);
     *world = {};
 }
@@ -241,6 +244,7 @@ ecs::EcsStatus world_add_player(World *world, uint32_t definition, ecs::EcsEntit
     if (out) *out = {};
     if (!world || !world->ecs || !out || definition >= world->content->building_count)
         return ecs::ECS_INVALID;
+    if(!world_identity_prepare(*world,1))return ecs::ECS_LIMIT;
     ecs::EcsEntity entity{};
     auto status = ecs::ecs_spawn(world->ecs, {&world->player, 1}, &entity);
     if (status != ecs::ECS_OK) return status;
@@ -250,6 +254,7 @@ ecs::EcsStatus world_add_player(World *world, uint32_t definition, ecs::EcsEntit
         ecs::ecs_despawn(world->ecs, entity);
         return status;
     }
+    if(!world_identity_publish(*world,&entity,1)){ecs::ecs_despawn(world->ecs,entity);return ecs::ECS_INVALID;}
     *out = entity;
     return ecs::ECS_OK;
 }
@@ -365,6 +370,7 @@ PlacementStatus place_building(World *world,ecs::EcsEntity owner,uint32_t defini
     *out={};float elevation{};
     const auto checked=check_placement(world,owner,definition,x,z,headquarters,&definition,&elevation,false);
     if(checked!=PLACEMENT_OK)return checked;
+    if(!world_identity_prepare(*world,1))return PLACEMENT_LIMIT;
     const auto &def=*world->content->buildings[definition];
     ecs::EcsEntity entity{};
     const ecs::EcsComponent extras[]{world->owner,world->construction_state,world->occupancy};
@@ -380,6 +386,7 @@ PlacementStatus place_building(World *world,ecs::EcsEntity owner,uint32_t defini
         ecs::ecs_despawn(world->ecs, entity);
         return PLACEMENT_INVALID;
     }
+    if(!world_identity_can_publish(*world,&entity,1)){ecs::ecs_despawn(world->ecs,entity);return PLACEMENT_INTERNAL;}
     auto rollback=[&](PlacementStatus reason){
         if(setup.rollback&&!setup.rollback(setup.context,entity))return PLACEMENT_INTERNAL;
         return ecs::ecs_despawn(world->ecs,entity)==ecs::ECS_OK?reason:PLACEMENT_INTERNAL;
@@ -398,6 +405,7 @@ PlacementStatus place_building(World *world,ecs::EcsEntity owner,uint32_t defini
     // All values were acquired after the potentially structural setup. No
     // fallible/structural operation remains between stamp and HQ publication.
     *stamp={cells,true};if(player)*player=updated;
+    if(!world_identity_publish(*world,&entity,1))return PLACEMENT_INTERNAL;
     *out = entity;
     return PLACEMENT_OK;
 }

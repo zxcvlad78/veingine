@@ -10,7 +10,8 @@ namespace veingine::examples::veinbash {
 struct Content;
 struct PrefabDefinition;
 struct TerrainMap;
-struct WorldConfig { ecs::EcsConfig ecs; size_t terrain_bytes; }; // includes optional placement bitset
+struct WorldIdentityIndex;
+struct WorldConfig { ecs::EcsConfig ecs; size_t terrain_bytes; size_t identity_bytes{}; }; // includes optional placement bitset
 struct PlacementPreviewStats {uint64_t actor_visits{},snapshot_builds{};size_t snapshot_bytes{};};
 
 // A world borrows immutable validated content until world_destroy.
@@ -31,6 +32,8 @@ struct World {
     ecs::EcsComponent *spawn_extras{};uint32_t spawn_extra_capacity{};
     TerrainMap *map{};
     uint32_t max_entities{};
+    WorldIdentityIndex *identities{};
+    ecs::EcsComponent network_identity{};
     uint64_t *placement_bits{};size_t placement_words{};
     bool placement_batch_active{},placement_snapshot_ready{},placement_actors_valid{};
     mutable PlacementPreviewStats placement_stats{};

@@ -1,4 +1,6 @@
 #include "simulation/match/match.hpp"
+#include "simulation/match/portable_order.hpp"
+#include "simulation/world/world_identity.hpp"
 #include "presentation/world.hpp"
 #include "asset_wait.hpp"
 #include "veingine/ecs/component.hpp"
@@ -12,6 +14,7 @@ namespace v=veingine::examples::veinbash;
 namespace e=veingine::ecs;
 namespace a=veingine::assets;
 namespace s=veingine::scene;
+namespace schema=veingine::schema;
 static void check(bool valid,const char *label,const char *error=""){
     if(!valid){fprintf(stderr,"MatchRuntime: %s (%s)\n",label,error);exit(1);}
 }
@@ -114,6 +117,86 @@ static void proxy_generations(){
     v::presentation_destroy(&p);e::ecs_destroy(authority);
 }
 
+static void portable_commands(const v::Content &content,const v::EconomyContent *economy,const v::EnvironmentConfig *weather,v::MatchConfig config){
+    // Native low-level worlds can explicitly omit the index. The portable
+    // API must report this, not fall back to raw ECS handles.
+    char error[512]{};auto *disabled=v::match_create(&content,economy,weather,config,{},error,sizeof(error));
+    check(disabled&&!v::world_identity_enabled(disabled->world)&&v::match_issue_portable(disabled,disabled->players[0].entity,{}).status==v::PORTABLE_DISABLED,"explicit portable capability disabled",error);
+    v::match_destroy(disabled);
+    config.world.identity_bytes=1<<20;config.actors.max_bodies=8;
+    auto *a=v::match_create(&content,economy,weather,config,{},error,sizeof(error));
+    auto *b=v::match_create(&content,economy,weather,config,{},error,sizeof(error));
+    check(a&&b&&v::world_identity_enabled(a->world)&&v::world_identity_enabled(b->world),"identity-enabled actual matches",error);
+    e::EcsEntity noise{};check(e::ecs_spawn(b->world.ecs,{&b->world.scene.local,1},&noise)==e::ECS_OK&&!e::ecs_has(b->world.ecs,noise,b->world.network_identity)&&!v::world_identity(b->world,noise),"unaddressed ECS allocation noise");
+    uint32_t worker{};check(v::content_find_actor(content,"worker",&worker),"worker definition");
+    e::EcsEntity actors[2][3]{};v::MatchRuntime *worlds[]{a,b};
+    for(uint32_t j=0;j<2;++j){auto *m=worlds[j];const v::ActorSpawn spawns[]{
+        {m->players[0].entity,worker,-4.5f,-2.5f},{m->players[1].entity,worker,-2.5f,-2.5f},{m->players[1].entity,worker,9.5f,9.5f}};
+        check(v::actors_spawn(m->actors,spawns,3,actors[j])==v::ACTORS_OK,"actual portable actor publication");
+        for(auto e:actors[j])check(v::logistics_register_recruited_actor(m->logistics,e)==v::INVENTORY_OK,"empty actual body ledgers");
+        check(v::match_tick(m),"visibility update after spawn");
+    }
+    uint64_t ids[3]{};for(uint32_t i=0;i<3;++i){ids[i]=v::world_identity(a->world,actors[0][i]);
+        check(ids[i]&&ids[i]==v::world_identity(b->world,actors[1][i])&&actors[0][i]!=actors[1][i]&&
+              v::world_resolve_identity(a->world,ids[i])==actors[0][i]&&v::world_resolve_identity(b->world,ids[i])==actors[1][i],
+              "equivalent authoritative IDs independent of local ECS allocation");}
+    const schema::Schema *schemas[]{&v::portable_order_schema};auto *registry=veingine::ecsdb::database_catalog(schemas,1,sizeof(v::PortableOrderRequest));
+    check(registry&&veingine::schema::registry_find(registry,v::portable_order_schema.key)&&
+          !veingine::schema::registry_find(registry,"unknown.request"),"shared ECSDB stable schema registry");
+    const auto *entry=veingine::schema::registry_find(registry,v::portable_order_schema.key);
+    auto *wire=static_cast<uint8_t *>(malloc(entry->wire_size));check(wire,"portable test buffer");
+    const auto signature=veingine::schema::schema_wire_signature(v::portable_order_schema);
+    v::PortableOrderRequest request{};strcpy(request.key,"order.attack");request.actor=ids[0];request.target=ids[1];
+    check(veingine::schema::registry_wire_encode(*entry,&request,wire,entry->wire_size),"canonical field encoding, not local handle bytes");
+    for(uint32_t j=0;j<2;++j){auto *m=worlds[j];const auto owner=m->players[0].entity,foreign=m->players[1].entity;
+        // A genuine legacy source and owned headquarters are addressed by
+        // the same identity mechanism as actors, without category keys.
+        const auto *player=get<v::Player>(*m,owner,m->world.player);check(player,"portable owner HQ");
+        const auto worker_id=v::world_identity(m->world,m->initial_entities[0]);
+        v::PortableOrderRequest gather{};strcpy(gather.key,"order.gather");gather.actor=worker_id;
+        gather.source=v::world_identity(m->world,v::logistics_deposit_entity(m->logistics,0));gather.target=v::world_identity(m->world,player->headquarters);
+        check(gather.source&&gather.target&&v::match_issue_portable(m,owner,gather).order.accepted==1,"actual gather uses portable source and warehouse IDs");
+        v::PortableOrderRequest stop{};strcpy(stop.key,"order.stop");stop.actor=worker_id;
+        check(v::match_issue_portable(m,owner,stop).order.accepted==1,"portable stop preserves actual stock");
+        v::PortableOrderRequest movement{};strcpy(movement.key,"order.move");movement.actor=ids[0];movement.x=-4.5f;movement.z=-1.5f;
+        check(v::match_issue_portable(m,owner,movement).order.accepted==1,"actual movement uses resolved actor");
+        stop.actor=ids[0];check(v::match_issue_portable(m,owner,stop).order.accepted==1,"stop active portable route");
+        auto own_attack=request;own_attack.target=worker_id;
+        check(!v::match_issue_portable(m,owner,own_attack).order.accepted,"own target rejected by native combat authority");
+        const auto rejected=v::match_issue_portable_wire(m,foreign,signature,wire,entry->wire_size);
+        check(rejected.status==v::PORTABLE_SUBMITTED&&rejected.order.status==v::ORDER_OWNER,"portable actor ownership still native authority");
+        check(v::match_issue_portable_wire(m,owner,signature^1,wire,entry->wire_size).status==v::PORTABLE_INVALID&&
+              v::match_issue_portable_wire(m,owner,signature,wire,entry->wire_size-1).status==v::PORTABLE_INVALID,"wrong schema or truncated payload rejected");
+        auto hidden=request;hidden.target=ids[2];check(!v::match_target_visible(m,owner,actors[j][2]),"fixture hidden target");
+        const auto local_hidden=v::match_issue(m,owner,actors[j],1,{v::ORDER_ATTACK,{},actors[j][2]},false);
+        const auto remote_hidden=v::match_issue_portable(m,owner,hidden);
+        check(remote_hidden.status==v::PORTABLE_SUBMITTED&&remote_hidden.order.status==local_hidden.status&&!remote_hidden.order.accepted,"identical actual fog policy");
+        auto unknown=request;strcpy(unknown.key,"unknown.command");check(v::match_issue_portable(m,owner,unknown).status==v::PORTABLE_INVALID,"unknown stable command rejected");
+        const auto accepted=v::match_issue_portable_wire(m,owner,signature,wire,entry->wire_size);
+        v::CombatTask attack{};check(accepted.status==v::PORTABLE_SUBMITTED&&accepted.order.accepted==1&&
+              v::combat_task(m->combat,actors[j][0],&attack)&&attack.target==actors[j][1],"real attack resolves local target exactly");
+        for(uint32_t i=0;i<5&&v::world_alive(m->world,actors[j][1]);++i)check(v::match_tick(m),"actual portable combat tick");
+        check(v::world_corpse(m->world,actors[j][1])&&v::world_identity(m->world,actors[j][1])==ids[1],"corpse retains the same portable identity");
+        check(v::match_dispose_empty_corpse(m,foreign,actors[j][1])==v::INVENTORY_OK&&!v::world_resolve_identity(m->world,ids[1]).generation,"actual disposed target no longer resolves");
+        // Failed setup cannot consume a portable ID, even if a private ECS
+        // entity was allocated and its local generation later recycled.
+        const v::ActorSpawn fresh{foreign,worker,-2.5f,-2.5f};unsigned prepared=0;e::EcsEntity replacement{};
+        const v::ActorSpawnSetup reject{&prepared,[](void *p,e::EcsEntity){++*static_cast<unsigned *>(p);return false;},[](void *,e::EcsEntity){return true;}};
+        check(v::actors_spawn_with(m->actors,fresh,reject,&replacement)==v::ACTORS_SETUP_REJECTED&&prepared==1&&!replacement.generation,"failed setup never publishes an ID");
+        check(v::actors_spawn(m->actors,&fresh,1,&replacement)==v::ACTORS_OK&&v::world_identity(m->world,replacement)==ids[2]+1&&
+              replacement.index==actors[j][1].index&&replacement.generation!=actors[j][1].generation&&
+              !v::world_resolve_identity(m->world,ids[1]).generation,"generation reuse and failed setup leave stale ID invalid without holes");
+        check(v::match_issue_portable_wire(m,owner,signature,wire,entry->wire_size).status==v::PORTABLE_UNKNOWN_ID,"stale wire cannot address recycled entity");
+    }
+    free(wire);veingine::ecsdb::database_destroy(registry);v::match_destroy(a);v::match_destroy(b);
+    // Repeated authoritative player publication/disposal exercises bounded
+    // high-water rebuild without an ever-growing history of old IDs.
+    v::World churn{};check(v::world_create(&churn,&content,{{16,64,96},1<<20,1<<20}),"bounded identity churn fixture");
+    uint64_t last=0;for(uint32_t i=0;i<100;++i){e::EcsEntity player{};
+        check(v::world_add_player(&churn,0,&player)==e::ECS_OK&&v::world_identity(churn,player)==last+1,"monotonic published ID through index rebuild");
+        const auto id=v::world_identity(churn,player);check(e::ecs_despawn(churn.ecs,player)==e::ECS_OK&&!v::world_resolve_identity(churn,id).generation,"stale index entry rejects recycled generation");last=id;}
+    v::world_destroy(&churn);
+}
 int main(int argc,char **argv){
     proxy_generations();
     check(argc==2,"asset root");char error[512]{};v::Content content{};
@@ -125,6 +208,7 @@ int main(int argc,char **argv){
     const v::MatchPlayerDef players[]{{"blue","west",true},{"orange","east",false}};
     const v::MatchSpawnDef spawns[]{{"worker",0,-3.5f,-4.5f},{"worker",1,4.5f,3.5f}};
     const v::MatchConfig config{{{128,64,96},1<<20},{8,4,1<<20,64},{128,16,1<<20},{},1<<20,1<<20,1<<20,8,4,step_ns,players,2,spawns,2};
+    portable_commands(content,raw,weather,config);
     auto *headless=v::match_create(&content,raw,weather,config,{},error,sizeof(error));check(headless,"headless match",error);
     auto *observed=v::match_create(&content,raw,weather,config,{1<<20},error,sizeof(error));check(observed,"observed match",error);
     auto *dropped=v::match_create(&content,raw,weather,config,{1},error,sizeof(error));check(dropped&&dropped->dropped_frames==1,"insufficient observer budget is harmless",error);

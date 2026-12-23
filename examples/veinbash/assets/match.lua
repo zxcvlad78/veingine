@@ -19,7 +19,7 @@ match_config{
  -- vice versa. Canonical order is lexical for groups and choices.
  appearances={{race="human",groups={{id="hair",choices={"bald","cropped","long"}}}}},
  tick_hz=60,max_entities=4096,max_components=64,max_archetypes=96,
- route_count=8,flow_budget_mib=16,terrain_budget_mib=16,fog_budget_mib=8,
+ route_count=8,flow_budget_mib=16,terrain_budget_mib=16,identity_budget_mib=4,fog_budget_mib=8,
  detour_near_metres=4,detour_max_metres=8,
  order_queue_capacity=8,order_queue_budget_mib=2,inventory_stacks=512,
  inventory_terms=32,inventory_budget_mib=8,economy_budget_mib=4,

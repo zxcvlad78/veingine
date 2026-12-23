@@ -1,3 +1,4 @@
+#include "simulation/world/world_identity.hpp"
 #include "simulation/economy/logistics_detail.hpp"
 #include "simulation/world/map.hpp"
 #include "veingine/ecs/entity.hpp"
@@ -81,7 +82,8 @@ Logistics *logistics_create(World *w, Actors *actors, const EconomyDefinitions *
                 logistics_destroy(l);return nullptr;
             }
             tr.translation={def.x,elevation,def.z};
-            if(ecs::ecs_spawn(w->ecs,{&w->scene.local,1},&e)!=ecs::ECS_OK||
+            const ecs::EcsComponent ids[]{w->scene.local,w->network_identity};
+            if(!world_identity_prepare(*w,1)||ecs::ecs_spawn(w->ecs,{ids,world_identity_enabled(*w)?2u:1u},&e)!=ecs::ECS_OK||
                ecs::ecs_set(w->ecs,e,w->scene.local,&tr)!=ecs::ECS_OK){logistics_destroy(l);return nullptr;}
         }
         if (!def.work_ns || !def.quantity || !isfinite(def.interact_range) || def.interact_range <= 0 ||
@@ -91,6 +93,7 @@ Logistics *logistics_create(World *w, Actors *actors, const EconomyDefinitions *
             logistics_destroy(l);
             return nullptr;
         }
+        if(def.object_index==UINT32_MAX&&!world_identity_publish(*w,&e,1)){logistics_destroy(l);return nullptr;}
     }
     return l;
 }

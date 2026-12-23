@@ -1,3 +1,4 @@
+#include "simulation/world/world_identity.hpp"
 #include "simulation/actors/actor_detail.hpp"
 #include "content/content.hpp"
 #include "veingine/ecs/component.hpp"
@@ -219,6 +220,7 @@ static ActorStatus spawn(Actors *a,const ActorSpawn *spawns,uint32_t count,Actor
     if (!a || a->access_batch || !spawns || !count || !out || !actors_refresh_population(a)) return ACTORS_INVALID;
     if (count > a->config.max_actors - a->count||count>a->config.max_bodies-a->stats.bodies||count>UINT64_MAX-a->appearance_serial) return ACTORS_LIMIT;
     auto &w = *a->world;
+    if(!world_identity_prepare(w,count))return ACTORS_LIMIT;
     const uint32_t live = a->count, total = live + count;
     for (uint32_t i = 0; i < count; ++i) {
         const auto &spawn = spawns[i];
@@ -281,11 +283,16 @@ static ActorStatus spawn(Actors *a,const ActorSpawn *spawns,uint32_t count,Actor
             return ACTORS_INVALID;
         }
     }
+    if(!world_identity_can_publish(w,a->spawned,count)){
+        for(uint32_t j=0;j<count;++j)ecs::ecs_despawn(w.ecs,a->spawned[j]);
+        return ACTORS_INTERNAL;
+    }
     if(setup.prepare&&!setup.prepare(setup.context,a->spawned[0])){
         const auto newborn=a->spawned[0];
         if(!setup.rollback(setup.context,newborn)||ecs::ecs_despawn(w.ecs,newborn)!=ecs::ECS_OK)return ACTORS_INTERNAL;
         return ACTORS_SETUP_REJECTED;
     }
+    if(!world_identity_publish(w,a->spawned,count))return ACTORS_INTERNAL;
     memcpy(out, a->spawned, size_t(count) * sizeof(ecs::EcsEntity));
     a->stats.actors = total;a->stats.bodies+=count;
     a->appearance_serial+=count;

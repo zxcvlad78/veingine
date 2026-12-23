@@ -68,7 +68,7 @@ local conf={players={{id="red",start="a",place_at_start=true},{id="blue",start="
  spawns={{definition="worker",owner="red",x=0,z=0,appearance={{group="crest",choice="tall"}}}},
  appearances={{race="bird",groups={{id="crest",choices={"tall","short"}}}}},
  tick_hz=60,max_entities=128,max_components=32,max_archetypes=48,actor_limit=4,body_limit=8,
- route_count=2,flow_budget_mib=1,terrain_budget_mib=1,fog_budget_mib=1,
+ route_count=2,flow_budget_mib=1,terrain_budget_mib=1,identity_budget_mib=1,fog_budget_mib=1,
  detour_near_metres=2,detour_max_metres=4,order_queue_capacity=2,order_queue_budget_mib=1,
  inventory_stacks=64,inventory_terms=8,inventory_budget_mib=1,economy_budget_mib=1,construction_limit=8,
  workers=0,job_grain=8,job_min_items=8,job_min_cost=64,estimated_move_cost=1}
