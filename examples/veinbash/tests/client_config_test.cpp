@@ -20,6 +20,7 @@ int main(int argc,char **argv){
     const auto *c=static_cast<const v::ClientConfig *>(a::asset_get(server,handle,type));
     check(c&&c->player_count&&c->local_player<c->player_count&&c->spawn_count&&c->actor_limit>=c->spawn_count&&c->hud_art.columns>0,"validated dynamic definitions");
     check(c->frame_hz>=20&&c->background_frame_hz>0&&c->background_frame_hz<=c->frame_hz,"validated frame limits");
+    check(v::portrait_settings_valid(c->portrait),"validated authored portrait settings");
     unsigned controlled=0;
     for(uint32_t i=0;i<c->player_count;++i) controlled+=c->players[i].controlled;
     check(controlled==1,"one local controlled player");
@@ -31,7 +32,8 @@ local players={{id='north',start='n',tint={1,0,0},controlled=false},
 {id='west',start='w',tint={0,1,0},controlled=true},
 {id='east',start='e',tint={0,0,1},controlled=false}}
 local conf={title='Test',scenario_title='Test',players=players,spawns={{owner='east',definition='unit',x=0,z=0},
- {owner='west',definition='unit',x=2,z=2}},font='a.ttf',cursor_art={paths={"ui/cursors/default.tex","ui/cursors/move.tex","ui/cursors/gather.tex","ui/cursors/gather_wood.tex","ui/cursors/gather_ore.tex","ui/cursors/construct.tex","ui/cursors/haul.tex","ui/cursors/inspect.tex","ui/cursors/invalid.tex","ui/cursors/attack.tex"},hot_x=5,hot_y=4,tools={{key="axe",tile=3},{key="pickaxe",tile=4}}},hud_art={atlas='ui.tex',columns=8,rows=8,tile_size=128,padding=2,frame={0,1,2,3,4,5,6,7},actions={8,9,10,11,12,13,12,14,15,16,17,18,19,17,34,36},population=25,fallback=31,resources={{key='example',tile=20}},actors={},buildings={}},
+ {owner='west',definition='unit',x=2,z=2}},font='a.ttf',cursor_art={paths={"ui/cursors/default.tex","ui/cursors/move.tex","ui/cursors/gather.tex","ui/cursors/gather_wood.tex","ui/cursors/gather_ore.tex","ui/cursors/construct.tex","ui/cursors/haul.tex","ui/cursors/inspect.tex","ui/cursors/invalid.tex","ui/cursors/attack.tex"},hot_x=5,hot_y=4,tools={{key="axe",tile=3},{key="pickaxe",tile=4}}},hud_art={atlas='ui.tex',columns=8,rows=8,tile_size=128,padding=2,frame={0,1,2,3,4,5,6,7},actions={8,9,10,11,12,13,12,14,15,16,17,18,19,17,34,36,15,10,34},population=25,fallback=31,resources={{key='example',tile=20}},actors={},buildings={}},
+ portrait={size=192,refresh_hz=24,vertical_fov=.62,yaw=.22,pitch=.04,actor_center=.73,actor_span=.48,building_margin=1.15,key_yaw_offset=-.55,key_elevation=.64,background={.018,.027,.039},exposure=1,light={2.2,1.8,1.4},ambient={.10,.10,.12},sky={.25,.33,.42},ground={.14,.095,.06},rim={.38,.55,.72},rim_strength=.16},
  camera_height=18,camera_pitch=1.02,camera_fov=.90,min_height=6,max_height=48,camera_speed=17,zoom_step=.15,edge_pan_pixels=10,order_marker_seconds=1.4,detour_near_metres=4,detour_max_metres=8,placement_snap_radius=6,placement_grid_radius=8,selection_ring_padding=.30,selection_ring_width=2.5,snap_toggle_input="G",placement_snap_enabled=true,group_double_click_ms=300,group_input={"1","2","3","4","5","6","7","8","9","0"},
  drag_threshold=7,pick_radius=13,window_width=1280,window_height=800,hud_height=136,map_side=110,header_height=38,
  tick_hz=60,frame_hz=60,background_frame_hz=20,max_catchup=4,route_count=8,flow_budget_mib=16,terrain_budget_mib=16,fog_budget_mib=8,fog_memory_darkness=.64,
@@ -44,9 +46,11 @@ local conf={title='Test',scenario_title='Test',players=players,spawns={{owner='e
  input={'A','D','W','S','H','F','X','Return'},production_input={'B','R','T','V','N','M','C','Q','E','L','Z'},colors={clear={0,0,0},light={1,1,1},ambient={1,1,1},ground={0,0,0},
  rough={0,0,0},blocked={0,0,0},ui_panel={0,0,0},ui_accent={1,1,1},ui_text={1,1,1},ui_muted={0,0,0},ui_valid={0,1,0},ui_warning={1,0,0},map_path={.5,.4,.3},map_obstacle={.1,.2,.1}}}
 )LUA";
-    char source[4096]{};
+    char source[8192]{};
     const char *variants[]{"conf.frame_hz=30; client_config(conf)","conf.tick_hz=60.000001; client_config(conf)",
         "conf.group_input={'1','1'}; client_config(conf)","conf.group_double_click_ms=0; client_config(conf)","conf.fog_memory_darkness=1.1; client_config(conf)","conf.fog_budget_mib=0; client_config(conf)","conf.frame_hz=0; client_config(conf)","conf.background_frame_hz=61; client_config(conf)",
+        "conf.portrait=nil; client_config(conf)","conf.portrait.size=4096; client_config(conf)","conf.portrait.refresh_hz=0; client_config(conf)","conf.portrait.vertical_fov=0; client_config(conf)",
+        "conf.portrait.actor_center=1; conf.portrait.actor_span=1; client_config(conf)","conf.portrait.light[1]=-1; client_config(conf)","conf.portrait.background[3]=2; client_config(conf)",
         "conf.hud_art.actions[1]=100; client_config(conf)","conf.hud_art.padding=64; client_config(conf)","conf.hud_art.resources[2]=conf.hud_art.resources[1]; client_config(conf)",
         "conf.cursor_art.paths[10]=nil; client_config(conf)","conf.cursor_art.hot_x=-1; client_config(conf)","conf.cursor_art.tools[2]=conf.cursor_art.tools[1]; client_config(conf)","conf.cursor_art.tools[1].tile=8; client_config(conf)",
         "conf.actor_limit=1; client_config(conf)","conf.production_input[10]=nil; client_config(conf)",

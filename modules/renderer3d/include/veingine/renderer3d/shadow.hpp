@@ -42,7 +42,7 @@ void shadow_destroy(ShadowPass *);
 // with the same validated palette and pose as the color pass. max_skinned=0
 // excludes skinned casters; provide a sufficient explicit capacity to draw them.
 bool shadow_draw(ShadowPass *, ecs::EcsWorld *, const RenderComponents &, ecs::EcsEntity light,
-                 const ShadowView &, graphics::RenderError *);
+                 const ShadowView &, graphics::RenderError *, double visual_seconds=0,const PbrWind *wind=nullptr);
 // Borrowed completed resource for render_draw/lit_draw. Null before a
 // successful pass or after a failed attempt. Expires on next draw/destroy.
 const DirectionalShadow *shadow_result(const ShadowPass *);

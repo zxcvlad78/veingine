@@ -170,6 +170,8 @@ bool create_materials(ClientAssets &a) {
         m.environment_specular=value.environment_specular;
         m.normal_motion={value.normal_scale_a,value.normal_scale_b,{value.normal_rate_a[0],value.normal_rate_a[1]},
             {value.normal_rate_b[0],value.normal_rate_b[1]},value.normal_mix};
+        m.bend={value.bend_amplitude,value.bend_base,value.bend_height,value.bend_frequency,value.bend_rate,
+                {value.bend_direction[0],value.bend_direction[1]}};
         m.metallic=value.metallic;m.roughness=value.roughness;m.ao=value.ao;
         m.normal_scale=value.normal_scale;m.team_strength=value.team_strength;
         memcpy(m.emissive,value.emissive,sizeof(m.emissive));
@@ -179,6 +181,7 @@ bool create_materials(ClientAssets &a) {
             b.relief_width=src.relief_width;b.relief_strength=src.relief_strength;
             b.noise_frequency=src.noise_frequency;b.noise_strength=src.noise_strength;
             b.macro_frequency=src.macro_frequency;b.macro_strength=src.macro_strength;
+            b.patch_mask=src.patch_mask;b.patch_seed=src.patch_seed;b.patch_metres=src.patch_metres;b.patch_overlap=src.patch_overlap;
             for(unsigned k=0;k<4;++k){
                 const auto &r=src.rules[k];
                 b.layers[k]={r.height_min,r.height_max,r.height_width,r.slope_min,r.slope_max,r.slope_width,r.uv_scale,r.weight};
@@ -235,7 +238,8 @@ bool create_mesh_lods(ClientAssets &a){
     for(uint32_t i=0;i<a.binding_count;++i){
         v=visuals(a);if(!v)return false;
         const auto &binding=v->bindings[i];if(!binding.lod_count)continue;
-        const uint32_t count=binding.lod_count;
+        const uint32_t count=binding.lod_count,material_index=binding.material;
+        if(material_index>=a.material_count)return false;
         auto *levels=static_cast<renderer3d::MeshLodLevel *>(calloc(count,sizeof(renderer3d::MeshLodLevel)));
         if(!levels)return false;
         auto &set=a.lod_sets[out++];set.levels=levels;set.count=count;
@@ -255,6 +259,10 @@ bool create_mesh_lods(ClientAssets &a){
                 }
             }
         }
+        const auto *material=static_cast<const renderer3d::PbrMaterialAsset *>(
+            assets::asset_get(a.server,a.materials[material_index],a.material_type));
+        if(!material||(material->bend.amplitude>0&&(skinned||
+            !renderer3d::pbr_bend_bounds(&set.bounds,set.bounds,material->bend))))return false;
         if(!renderer3d::lod_validate(a.server,a.mesh_type,set)){
             fprintf(stderr,"Invalid mesh LOD set %u\n",i);return false;
         }
@@ -292,7 +300,7 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
         return false;
     auto &a = *out; // Settings are borrowed by loader, so never move this object.
     a.server = assets::asset_server_create(
-        {root, a.limits.max_entries + 64, 14, 8, 1, 1024, 16 * 1024 * 1024, 128 * 1024 * 1024, 4096});
+        {root, a.limits.max_entries + 128, 17, 8, 1, 1024, 16 * 1024 * 1024, 128 * 1024 * 1024, 4096});
     if (!a.server)
         return false;
     if (assets::asset_register(a.server, content_asset_loader(&a.limits), &a.content_type) !=
@@ -312,6 +320,8 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
         assets::asset_register(a.server,animation::rig_asset_loader(),&a.rig_type)!=assets::ASSET_OK||
         assets::asset_register(a.server,renderer3d::skin_palette_asset_loader(),&a.skin_palette_type)!=assets::ASSET_OK||
         assets::asset_register(a.server,graphics::texture_asset_loader(&a.hud_settings),&a.hud_texture_type)!=assets::ASSET_OK||
+        assets::asset_register(a.server,environment_config_loader(),&a.environment_type)!=assets::ASSET_OK||
+        !request(a,a.environment_type,"environment.lua",&a.environment)||
         !request(a, a.content_type, scenario, &a.content) ||
         !request(a, a.config_type, view_config, &a.config)||
         !request(a,a.economy_type,economy_config,&a.economy)||

@@ -1,5 +1,6 @@
 #include "veingine/renderer3d/shadow.hpp"
 #include "render_validation.hpp"
+#include "bend_shader.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/query.hpp"
 #include "veingine/graphics/asset.hpp"
@@ -41,6 +42,7 @@ struct ShadowKey {
     float mix;
     GLuint alpha_texture;
     float alpha_cutoff, alpha_tint;
+    const PbrBend *bend;
     const SkinPalette *palette;
     uint32_t skin_a, skin_b;
     float skin_mix;
@@ -62,13 +64,14 @@ int compare(const ShadowKey &a, const ShadowKey &b) {
         return a.alpha_cutoff < b.alpha_cutoff ? -1 : 1;
     if (a.alpha_tint != b.alpha_tint)
         return a.alpha_tint < b.alpha_tint ? -1 : 1;
+    if(a.bend!=b.bend)return uintptr_t(a.bend)<uintptr_t(b.bend)?-1:1;
     return 0;
 }
 struct ShadowProgram {
     uint32_t id{};
     GLint light_vp{-1}, model{-1}, mix{-1}, instanced{-1};
     GLint albedo{-1}, textured{-1}, alpha_cutoff{-1}, alpha_tint{-1};
-    GLint skin_enabled{-1}, palette{-1};
+    GLint skin_enabled{-1}, palette{-1},bend_params{-1},bend_wave{-1};
 };
 bool program_create(ShadowProgram &p, graphics::RenderError *e) {
     const char *vs = R"(#version 330 core
@@ -85,6 +88,7 @@ uniform float frame_mix;
 uniform bool instanced,skin_enabled;
 uniform samplerBuffer skin_palette;
 out vec2 uv;
+)" VEIN_BEND_GLSL R"(
 vec4 skin_position(vec3 position){
     vec4 rows[3]=vec4[3](vec4(0.),vec4(0.),vec4(0.));
     for(int j=0;j<4;++j){
@@ -98,7 +102,10 @@ vec4 skin_position(vec3 position){
 void main(){
     uv=uv_in;
     vec4 p=skin_enabled?skin_position(position):vec4(mix(position,next_position,frame_mix),1.0);
-    gl_Position=light_vp*(instanced?instance_transform:model)*p;
+    mat4 transform=instanced?instance_transform:model;
+    vec2 ignored;
+    p.xyz+=bend_offset(transform,p.y,ignored);
+    gl_Position=light_vp*transform*p;
 })";
     const char *fs = R"(#version 330 core
 in vec2 uv;
@@ -120,11 +127,13 @@ void main(){
     p.alpha_tint = glGetUniformLocation(p.id, "alpha_tint");
     p.skin_enabled = glGetUniformLocation(p.id, "skin_enabled");
     p.palette = glGetUniformLocation(p.id, "skin_palette");
+    p.bend_params=glGetUniformLocation(p.id,"bend_params");
+    p.bend_wave=glGetUniformLocation(p.id,"bend_wave");
     if (!gl_ok(e, "shadow program uniforms"))
         return false;
     return (p.light_vp >= 0 && p.model >= 0 && p.mix >= 0 && p.instanced >= 0 && p.albedo >= 0 &&
             p.textured >= 0 && p.alpha_cutoff >= 0 && p.alpha_tint >= 0 && p.skin_enabled >= 0 &&
-            p.palette >= 0) ||
+            p.palette >= 0 && p.bend_params>=0 && p.bend_wave>=0) ||
            render_fail(e, "shadow shader missing uniforms");
 }
 // Depth pass must not inherit scissor/rasterizer state from color or UI passes.
@@ -394,12 +403,13 @@ void resolve_material(const ShadowPass &s, const PbrMaterialAsset &material, Rea
 }
 } // namespace
 bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsEntity light,
-                 const ShadowView &view, graphics::RenderError *e) {
+                 const ShadowView &view, graphics::RenderError *e,double visual_seconds,const PbrWind *wind) {
     if (!s)
         return render_fail(e, "invalid shadow pass");
     s->ready = false;
     s->stats = {0, 0, 0, 0, s->stats.allocated_bytes};
-    if (!w || !s->program.id || !s->target.depth || !detail::render_components_valid(w, ids))
+    if (!w || !s->program.id || !s->target.depth || !detail::render_components_valid(w, ids)||
+        !isfinite(visual_seconds)||visual_seconds<0||(wind&&!pbr_wind_valid(*wind)))
         return render_fail(e, "invalid shadow world or components");
     const auto *l = static_cast<const DirectionalLight *>(ecs::ecs_get_const(w, light, ids.light));
     const auto *g =
@@ -445,9 +455,17 @@ bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, e
             if (!detail::mesh_geometry_valid(m, *mesh, mat))
                 return render_fail(e, "invalid shadow mesh component");
             const auto *bounds = m.has_bounds ? &m.bounds : mesh->has_bounds ? &mesh->bounds : nullptr;
-            if (bounds && !frustum_visible(frustum, *bounds, mat.values)) {
-                ++s->stats.culled;
-                continue;
+            const auto *material=m.material.generation&&s->material_type.index?
+                static_cast<const PbrMaterialAsset *>(assets::asset_get(s->assets,m.material,s->material_type)):nullptr;
+            const PbrBend *bend=material&&material->bend.amplitude>0?&material->bend:nullptr;
+            Bounds3D expanded{};
+            if(bend){
+                if(mesh->joint_count||(bounds&&!pbr_bend_bounds(&expanded,*bounds,*bend)))
+                    return render_fail(e,"invalid bent shadow bounds");
+                if(bounds)bounds=&expanded;
+            }
+            if(bounds&&!frustum_visible(frustum,*bounds,mat.values)){
+                ++s->stats.culled;continue;
             }
             // Match the color pass's publication policy. A mesh omitted because
             // a required material dependency is unavailable must not cast an
@@ -461,8 +479,6 @@ bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, e
             if (m.material.generation) {
                 if (m.albedo.generation || !s->material_type.index)
                     return render_fail(e, "invalid shared shadow material reference");
-                const auto *material = static_cast<const PbrMaterialAsset *>(
-                    assets::asset_get(s->assets, m.material, s->material_type));
                 if (!material) {
                     ++s->stats.unavailable;
                     continue;
@@ -514,6 +530,7 @@ bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, e
                               alpha_texture,
                               alpha_cutoff,
                               alpha_tint,
+                              bend,
                               palette,
                               skin_a,
                               skin_b,
@@ -580,6 +597,7 @@ bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, e
         glUniform1i(s->program.instanced, instanced);
         glUniform1f(s->program.alpha_cutoff, key.alpha_cutoff);
         glUniform1f(s->program.alpha_tint, key.alpha_tint);
+        detail::bend_uniforms(s->program.bend_params,s->program.bend_wave,key.bend,visual_seconds,wind);
         glUniform1i(s->program.textured, key.alpha_texture != 0);
         if (key.alpha_texture)
             glBindTexture(GL_TEXTURE_2D, key.alpha_texture);

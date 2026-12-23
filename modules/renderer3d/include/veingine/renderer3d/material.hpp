@@ -38,6 +38,11 @@ struct PbrLayerBlend {
     // Normalize the four weights; their clamped sum is coverage, multiplied by
     // control_strength. Outside map/all-zero texels retain procedural weights.
     float control_origin[2]{}, control_extent[2]{1, 1}, control_strength{};
+    // Optional world-XZ aperiodic patch tiling. Selected layer bits share the
+    // same seeded quarter-turn/UV offset. Overlap is one-sided metres, < half
+    // patch size; interior samples once, edges twice, corners four times.
+    uint32_t patch_mask{},patch_seed{};
+    float patch_metres{},patch_overlap{};
 };
 bool pbr_layer_blend_valid(const PbrLayerBlend &);
 // Optional periodic two-scale normal sampling; rates are texture cycles/sec.
@@ -47,6 +52,20 @@ struct PbrNormalMotion {
     float scale_a{},scale_b{},rate_a[2]{},rate_b[2]{},mix{};
 };
 bool pbr_normal_motion_valid(const PbrNormalMotion &);
+// Optional grounded horizontal vertex displacement in local mesh units.
+// base_height and height span describe the rooted-to-flexible region in local Y.
+// direction is world XZ, wave frequency cycles/world unit, rate cycles/second.
+// Maximum local horizontal excursion is amplitude; zeroed parameters disable.
+// The same deformation is applied in color and depth passes (rigid meshes only).
+struct PbrBend {
+    float amplitude{},base_height{},height{},frequency{},rate{},direction[2]{};
+};
+bool pbr_bend_valid(const PbrBend &);
+// Optional scene wind overrides the authored material direction when nonzero.
+// Strength scales maximum displacement [0,1], keeping authored bounds valid.
+struct PbrWind {float strength{1};float direction[2]{};};
+bool pbr_wind_valid(const PbrWind &);
+bool pbr_bend_bounds(Bounds3D *, const Bounds3D &, const PbrBend &);
 // Shared immutable runtime PBR resource. Referenced texture leases are
 // owned by the caller and must outlive the material and referencing entities.
 // Handles are process-local; this memory descriptor is not a durable file format.
@@ -61,6 +80,7 @@ struct PbrMaterialAsset {
     bool double_sided{};
     PbrNormalMotion normal_motion{};
     float environment_specular{};
+    PbrBend bend{};
 };
 const void *pbr_material_asset_type_tag();
 assets::AssetLoader pbr_material_asset_loader();
@@ -77,9 +97,10 @@ struct LitProgram {
         fog_settings{}, shadow_pcf_radius{};
     int layer_enabled{}, layer_mode{}, layer_height{}, layer_slope{}, layer_settings{}, layer_macro{},
         layer_albedo{}, layer_orm{}, layer_normal{};
+    int layer_patch{},layer_patch_mask{},layer_patch_seed{};
     int skin_enabled{}, skin_palette{};
     int alpha_cutoff{}, double_sided{}, layer_control{}, control_bounds{}, control_strength{};
-    int normal_motion{},normal_phase{};
+    int normal_motion{},normal_phase{},bend_params{},bend_wave{};
 };
 struct Material3D {
     const graphics::Texture *albedo;
@@ -95,6 +116,7 @@ struct Material3D {
     const graphics::TextureArray *layer_albedo{}, *layer_orm{}, *layer_normal{};
     const graphics::Texture *layer_control{}; // Linear RGBA, channels are four layer weights.
     PbrNormalMotion normal_motion{};
+    PbrBend bend{};
 };
 // Shared scene lighting, all RGB values linear. Hemisphere is diffuse sky/
 // ground irradiance, not cubemap IBL. Rim is an explicit stylized additive term.
@@ -145,5 +167,5 @@ bool lit_draw(const LitProgram &, const Mesh3D &, const Material3D &, const Dire
               const DirectionalShadow *, const float view_projection[16], const float model[16],
               float frame_mix, bool instanced, graphics::RenderError *,
               const float camera_position[3] = nullptr, const SkinPalette *palette = nullptr,
-              double visual_seconds = 0);
+              double visual_seconds = 0,const PbrWind *wind=nullptr);
 } // namespace veingine::renderer3d

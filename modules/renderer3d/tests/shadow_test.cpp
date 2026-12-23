@@ -250,6 +250,9 @@ int main() {
     alpha_descriptor.double_sided = true;
     const auto alpha_material =
         material_asset(server, material_type, "material/alpha-cutout", alpha_descriptor);
+    r::PbrMaterialAsset bent_descriptor{};
+    bent_descriptor.bend={.7f,-1,1,0,1,{1,0}};
+    const auto bent_material=material_asset(server,material_type,"material/bend",bent_descriptor);
     const auto skin_geometry = skin_mesh(server, mesh_type);
     const auto palette = skin_palette(server, palette_type);
 
@@ -495,6 +498,24 @@ int main() {
           "pending caller GL error reported without stale publication");
     check(r::shadow_draw(shadow, world, ids, light_entity, view, &error) && r::shadow_result(shadow),
           "retry after pending error");
+    auto bent_caster=caster;bent_caster.material=bent_material;
+    check(e::ecs_set(world,first,ids.mesh,&bent_caster)==e::ECS_OK&&
+          e::ecs_set(world,second,ids.mesh,&bent_caster)==e::ECS_OK&&
+          r::shadow_draw(shadow,world,ids,light_entity,view,&error,.25),
+          "draw bend casters at phase A");
+    const auto bend_a=depth_at(*r::shadow_result(shadow),{-1.58f,0,0});
+    check(r::shadow_stats(shadow).draw_calls==2&&fabs(bend_a-occluded_depth)<.01f&&
+          r::shadow_draw(shadow,world,ids,light_entity,view,&error,.75),
+          "instanced bend casts moved depth at phase A");
+    check(fabs(depth_at(*r::shadow_result(shadow),{-1.58f,0,0})-plain_depth)<.01f&&
+          fabs(depth_at(*r::shadow_result(shadow),{-.58f,0,0})-occluded_depth)<.01f,
+          "bend shadow actually moves at phase B");
+    check(r::shadow_draw(shadow,world,ids,light_entity,view,&error,1.25)&&
+          fabs(depth_at(*r::shadow_result(shadow),{-1.58f,0,0})-bend_a)<.001f&&
+          !r::shadow_draw(shadow,world,ids,light_entity,view,&error,NAN)&&!r::shadow_result(shadow),
+          "periodic bend depth and nonfinite time rejection");
+    check(e::ecs_set(world,first,ids.mesh,&caster)==e::ECS_OK&&
+          e::ecs_set(world,second,ids.mesh,&caster)==e::ECS_OK,"restore casters before capacity test");
     auto *small = r::shadow_create(1, 32, server, mesh_type, texture_type, &error);
     check(small && !r::shadow_draw(small, world, ids, light_entity, view, &error) && !r::shadow_result(small),
           "bounded scratch rejects overflow");

@@ -4,7 +4,7 @@
 #include <string.h>
 namespace veingine::examples::veinbash {
 namespace {
-constexpr unsigned cols=6,rows=(HUD_ACTION_COUNT+cols-1)/cols;
+constexpr unsigned cols=6,rows=3;
 constexpr float edge=14,gap=5,roster_size=36,group_height=27;
 }
 HudLayout hud_layout(float w,float h,const ClientConfig &c){
@@ -29,9 +29,20 @@ HudLayout hud_layout(float w,float h,const ClientConfig &c){
     l.group_count=c.group_count<=max_control_groups?c.group_count:0;
     const float gw=l.group_count?fminf(43,(w-2*edge)/l.group_count):0;
     for(uint32_t i=0;i<l.group_count;++i)l.group_cells[i]={edge+i*gw,y-group_height,gw-gap,group_height};
-    const float gx=l.commands_frame.x+edge,gy=y+edge+20;
-    for(unsigned i=0;i<HUD_ACTION_COUNT;++i)l.command_cells[i]={gx+(i%cols)*(slot+gap),gy+(i/cols)*(slot+gap),slot,slot};
     return l;
+}
+void hud_commands(HudLayout *l,HudActionMask mask,bool global_build){
+    if(!l)return;
+    for(auto &cell:l->command_cells)cell={};
+    const float slot=floorf((l->commands_frame.height-2*edge-(rows-1)*gap-20)/rows);
+    const float gx=l->commands_frame.x+edge,gy=l->commands_frame.y+edge+20;
+    unsigned n=0;
+    for(unsigned i=0;i<HUD_ACTION_COUNT;++i){
+        if(i==HUD_BUILD||!(mask&hud_action_bit(HudAction(i)))||n>=cols*rows)continue;
+        l->command_cells[i]={gx+(n%cols)*(slot+gap),gy+(n/cols)*(slot+gap),slot,slot};++n;
+    }
+    const float size=fmaxf(0,l->top.height-12),title=fminf(240,l->top.width*.25f);
+    l->global_build=global_build?ui::UiRect{title-size-8,6,size,size}:ui::UiRect{};
 }
 bool hud_contains(ui::UiRect r,float x,float y){return x>=r.x&&y>=r.y&&x<r.x+r.width&&y<r.y+r.height;}
 bool hud_world_marker_visible(float x,float y,float width,float height,uint32_t header,uint32_t bottom,float margin){
@@ -48,6 +59,7 @@ uint32_t hud_group_hit(const HudLayout &l,float x,float y){
     return UINT32_MAX;
 }
 HudAction hud_hit(const HudLayout &l,float x,float y){
+    if(hud_contains(l.global_build,x,y))return HUD_BUILD;
     for(unsigned i=0;i<HUD_ACTION_COUNT;++i)if(hud_contains(l.command_cells[i],x,y))return HudAction(i);
     return HUD_ACTION_COUNT;
 }

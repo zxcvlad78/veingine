@@ -161,6 +161,7 @@ int main() {
     r::MeshRenderer mesh{};
     mesh.mesh = high;
     const r::SkinRenderer skins[]{{ph, first, second, 0}, {ph, first, second, .5f}, {ph, first, second, 1}};
+    e::EcsEntity selected{};
     for (const auto &skin : skins) {
         const e::EcsComponent components[]{ids.mesh, ids.skin, lod};
         e::EcsEntity actor{};
@@ -168,6 +169,7 @@ int main() {
                   e::ecs_set(world, actor, ids.mesh, &mesh) == e::ECS_OK &&
                   e::ecs_set(world, actor, ids.skin, &skin) == e::ECS_OK,
               "skinned actor");
+        if(skin.mix==.5f)selected=actor;
     }
     check(s::hierarchy_update(hierarchy, world, scene) == s::HIERARCHY_OK, "hierarchy update");
     r::LodStats lod_stats{};
@@ -196,6 +198,24 @@ int main() {
     pixel(32, 31, true);
     pixel(44, 31, true);
     pixel(8, 31, false);
+    // Explicit secondary view selects only the actual middle actor and its
+    // current mix, optionally using the finest mesh without altering world LOD.
+    auto *portrait=r::render_create(1,server,mesh_type,texture_type,{},1);
+    check(portrait&&selected.generation,"portrait scratch");
+    const r::View3D view{{0,0,3},{0,0,0},{0,1,0},1,1,.1f,20};
+    const r::DirectionalLightParams lighting{{0,0,1},{1,1,1},{0,0,0},{}};
+    const r::RenderItem item{selected,high};
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    check(r::render_draw_entities(portrait,world,ids,&item,1,view,lighting,lit,&error)&&
+          r::render_stats(portrait).submitted==1&&r::render_stats(portrait).triangles==2&&
+          r::render_stats(scratch).submitted==3,"explicit portrait list preserves world pass stats");
+    const auto *still_low=static_cast<const r::MeshRenderer *>(e::ecs_get_const(world,selected,ids.mesh));
+    const auto *still_pose=static_cast<const r::SkinRenderer *>(e::ecs_get_const(world,selected,ids.skin));
+    check(still_low&&still_low->mesh.slot==mh.slot&&still_low->mesh.generation==mh.generation&&
+          still_pose&&still_pose->mix==.5f,"portrait borrows pose, leaves world LOD untouched");
+    pixel(32,31,true);pixel(20,31,false);pixel(44,31,false);
+    check(!r::render_draw_entities(portrait,world,ids,&item,2,view,lighting,lit,&error),"explicit list bounded before access");
+    r::render_destroy(portrait);
     auto *camera_transform=static_cast<s::Transform *>(e::ecs_get(world,eye,scene.local));
     check(camera_transform!=nullptr,"camera transform");
     camera_transform->translation.z=1;

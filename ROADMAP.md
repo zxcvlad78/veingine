@@ -131,3 +131,17 @@
 - [ ] Авторские геометрические точки/кромки инструмента и поверхности реального ресурса в метрах (дерево и руда, произвольные размеры/поворот). Парсинг/roundtrip через текущий native asset pipeline; generic данных, без веток по ID.
 - [ ] Фиксированный simulation tick: swept contact кромки по живой поверхности, один work effect на валидный контакт, замах/промах ничего не меняют, Stop/ретаргет отменяют старый удар. При исчерпании правильный footprint освобождён, ресурсный баланс сохранён, different render cadence/headless дают тот же результат. Не выдавать ресурс из GPU/рендера или декоративной анимации.
 - [ ] Actual QA: непрерывная последовательность подход→замах→контакт→восстановление для дерева и руды, реальные кадры 12/30/50/70м с тем же camera/exposure и точными сохранёнными Warcraft/Kenshi refs; проверить силуэт и кромку в grayscale, оставить восстановленную воду визуальным контролем. 60/20cap, no unattended owner GPU, сравнение не объявляет художественную приёмку.
+
+### Приоритет владельца 14:24 (до физического контакта)
+- [x] Живой портрет: выбранная реальная 3D модель, pose/equipment/material/team, отдельная bounded render target, без второй симуляции, реальные кадры.
+- [x] Контекстный набор действий по возможностям сущности/смешанного выбора, глобальные команды отдельно, компактные кликабельные слоты; сохранить очередь и все игровые сценарии.
+- [x] Живой мир: ветер гнёт траву/кусты/ветви, корни/стволы стабильны, тени совпадают с движением; река анимирована без изменения понравившегося вида. Temporal QA.
+- [x] Реальные звуки из assets/audio и только разрешённых audio Downloads, WAV/AssetServer/ECS, вариации и actual motion/work/cargo events, bounded voice pool, dummy tests.
+- [x] Утоптанная земля, умеренно увеличенное покрытие травы, GIMP исходники/native maps и matched actual references.
+
+- [x] 14:29 Dynamic ECS time/weather, deterministic smooth lighting/fog/wind/rain and actual sight; native + actual GL temporal capture PASS. Recorded-only spatial audio tracked separately per owner 14:44.
+- [x] 14:36 Aperiodic terrain texture patch sampling with deterministic UV transforms, overlap blending, PBR normal orientation and mip gradients; low-cost path, true actual A/B 12/30/50m. Sources: [Factorio FFF214](https://www.factorio.com/blog/post/fff-214), [JCGT randomized tiling](https://jcgt.org/published/0008/04/02/). Not exact Factorio algorithm.
+
+- [x] 14:44 recorded-only spatial sound: no synth, real forest/rustle/rain/running-water sources, camera-height attenuation, owner recordings and explicit reviewed edits; exact CPU/GL integration PASS.
+- [ ] Auditory acceptance on real speakers/headphones (not currently available); distinct surface-specific footsteps and more event-appropriate sounds after actual gameplay materials/actions. Preserve provided sources; do not generate or auto-trim recordings.
+- [ ] Further visual refinement: WC3 material/silhouette clarity, more authored detail, contact shadows, nighttime local light and smaller readable UI. Approved grass geometry stays unchanged; compare saved frames.

@@ -136,7 +136,8 @@ for gz=-24,36,grass_step do for gx=-52,48,grass_step do
  if visible and bank_clear(x,z,.55) and path_clear(x,z,-.05) and random()<.68 and
     not (math.abs(x+23)<3.8 and math.abs(z-8)<3.8) and
     not (math.abs(x-23)<3.8 and math.abs(z+8)<3.8) then
-  object("models/forest_grass_dense.mesh",x,z,.65+random()*.65,(random()*2-1)*math.pi,0,"fiber",1,1000000000,1.2)
+  -- Slightly broader overlapping crowns preserve the exact same harvest locations and stock.
+  object("models/forest_grass_dense.mesh",x,z,.72+random()*.70,(random()*2-1)*math.pi,0,"fiber",1,1000000000,1.2)
  end
 end end
 -- Major rock formations: visually chunky terrain landmarks. Full conservative
@@ -151,6 +152,36 @@ object("models/forest_spruce.mesh",33,-5,1.15,-.42,1.15,"timber",60,1800000000,2
 -- Exposed mineral seams: the matching native outcrop is the resource entity.
 for _,o in ipairs(outcrops) do
  object(o.mesh,o.x,o.z,1,0,1.5,o.resource,o.quantity,o.work_ns,2.8,"pickaxe")
+end
+-- Woodland shrubs have an actual small woody silhouette and finite plant
+-- fibre stock. These hand-placed candidates are appended after all previous
+-- object generation; they do not consume the existing placement RNG.
+local shrubs={
+ {-47,-14,.92,.35},{-42,-11,1.08,-1.2},{-38,-1,.86,.72},{-45,3,.94,2.1},
+ {-38,13,1.03,-.9},{-36,20,.89,.45},{-32,26,.76,-2.3},{-43,30,1.00,1.3},
+ {-29,-15,.88,1.4},{-25,-11,1.05,-.8},{-19,-7,.89,2.3},{-14,-14,1.00,-.5},
+ {-12,-3,.85,.7},{-5,-11,.93,2.5},{-8,20,.95,-2.1},{-6,32,1.02,1.9},
+ {-18,24,.92,.8},{-22,32,.84,-1.6},{-31,34,1.08,.7},{-37,33,.88,-.5},
+ {12,20,.92,1.6},{20,26,.86,-.4},{28,18,1.03,.4},{32,11,.84,-1.15},
+ {40,4,.93,1.2},{46,1,1.07,2.35},{38,-4,.79,-.56},{37,-12,.93,.6},
+ {30,-24,1.06,2.51},{21,-23,.87,-1.2},{12,-24,.91,.35},{17,11,.82,-.7},
+ {45,-17,.95,.8},{46,-27,.90,-2},{28,-31,1.02,1.4},{38,26,.94,-.5},
+ {-48,-18,.86,-.68},{-34,-21,1.01,2.8},{-15,-22,.91,-1.1},{-29,3,.80,.6},
+}
+for _,p in ipairs(shrubs) do
+ local x,z,scale,yaw=p[1],p[2],p[3],p[4]
+ local radius=scale -- metre conservative canopy envelope; no blocking footprint.
+ local open=bank_clear(x,z,radius) and path_clear(x,z,radius) and
+    not (math.abs(x+23)<6 and math.abs(z-8)<6) and
+    not (math.abs(x-23)<6 and math.abs(z+8)<6)
+ if open then for _,o in ipairs(objects) do
+  if o.width>0 and math.abs(x-o.x)<o.width*.5+radius and math.abs(z-o.z)<o.depth*.5+radius then
+   open=false;break
+  end
+ end end
+ if open then
+  object("models/forest_shrub.mesh",x,z,scale,yaw,0,"fiber",3,1600000000,1.5)
+ end
 end
 -- Authored world elevations in metres at shared vertices. Broad ridges and
 -- basins; smooth transition around settlement platforms. No renderer-only hills.

@@ -21,7 +21,7 @@ client_config{
   atlas="ui/chronicle.tex",columns=8,rows=8,tile_size=128,padding=2,
   -- original stone/brass frame and action icon atlas, see assets/ui/README.md
   frame={0,1,2,3,4,5,6,7},
-  actions={8,9,10,11,12,13,12,14,15,16,17,18,19,17,34,36},
+  actions={8,9,10,11,12,13,12,14,15,16,17,18,19,17,34,36,15,10,34},
   population=25,fallback=31,
   resources={{key="timber",tile=20},{key="stone",tile=21},{key="iron",tile=22},{key="plank",tile=23},
    {key="iron_ingot",tile=24},{key="axe",tile=26},{key="pickaxe",tile=27},{key="fiber",tile=35}},
@@ -29,6 +29,9 @@ client_config{
   buildings={{key="hearth",tile=28},{key="sawmill",tile=32},{key="smelter",tile=33}}
  },
  cursor_art={paths={"ui/cursors/default.tex","ui/cursors/move.tex","ui/cursors/gather.tex","ui/cursors/gather_wood.tex","ui/cursors/gather_ore.tex","ui/cursors/construct.tex","ui/cursors/haul.tex","ui/cursors/inspect.tex","ui/cursors/invalid.tex","ui/cursors/attack.tex"},hot_x=5,hot_y=4,tools={{key="axe",tile=3},{key="pickaxe",tile=4}}},
+ -- Live portrait: dimensions in pixels, rates in Hz and angles in radians.
+ portrait={size=192,refresh_hz=24,vertical_fov=.62,yaw=.22,pitch=.04,actor_center=.67,actor_span=.34,building_margin=1.15,key_yaw_offset=-.55,key_elevation=.64,
+  background={.018,.027,.039},exposure=1,light={2.2,1.8,1.4},ambient={.10,.10,.12},sky={.25,.33,.42},ground={.14,.095,.06},rim={.38,.55,.72},rim_strength=.16},
  camera_height=25,camera_pitch=1.04,camera_fov=.82,min_height=12,max_height=70,
  camera_speed=17,zoom_step=.15,edge_pan_pixels=10,order_marker_seconds=1.4,detour_near_metres=4,detour_max_metres=8,placement_snap_radius=6,placement_grid_radius=8,selection_ring_padding=.30,selection_ring_width=2.5,snap_toggle_input="G",placement_snap_enabled=true,group_double_click_ms=300,group_input={"1","2","3","4","5","6","7","8","9","0"},drag_threshold=7,pick_radius=13,
  window_width=1280,window_height=800,hud_height=208,map_side=180,header_height=46,

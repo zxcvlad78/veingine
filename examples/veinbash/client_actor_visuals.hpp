@@ -9,6 +9,10 @@ namespace veingine::examples::veinbash {
 // Client-only presentation, on the same actor ECS and authoritative inventory.
 // Rig/pose resources are shared immutable AssetServer leases.
 struct ActorVisualComponents {ecs::EcsComponent animation,state;};
+// Borrowed attachment entity handles for a portrait/additional render pass.
+// Output includes hidden equipment/cargo; scene visibility controls submission.
+// A rigid actor/no presentation state produces zero parts.
+uint32_t actor_visual_parts(const World &,const ActorVisualComponents &,ecs::EcsEntity actor,ecs::EcsEntity out[2]);
 bool actor_visual_register(World &,ActorVisualComponents *);
 bool actor_visual_attach(World &,const renderer3d::RenderComponents &,const ActorVisualComponents &,
                          const ClientAssets &,InventoryLedger *,ecs::EcsEntity actor);

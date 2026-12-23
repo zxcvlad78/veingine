@@ -76,12 +76,12 @@ uint32_t array(lua_State *l, int t, const char *key, uint32_t max) {
     require(l, seen == size, key);
     return size;
 }
-void rgb(lua_State *l, int t, const char *key, float out[3]) {
+void rgb(lua_State *l, int t, const char *key, float out[3],float upper=1) {
     require(l, array(l, t, key, 3) == 3, key);
     for (int i = 0; i < 3; ++i) {
         lua_rawgeti(l, -1, i + 1);
         const double v = lua_tonumber(l, -1);
-        require(l, lua_type(l, -1) == LUA_TNUMBER && isfinite(v) && v >= 0 && v <= 1, key);
+        require(l, lua_type(l, -1) == LUA_TNUMBER && isfinite(v) && v >= 0 && v <= upper, key);
         out[i] = float(v);
         lua_pop(l, 1);
     }
@@ -144,6 +144,20 @@ void parse_cursor_art(lua_State *l,Parse &p,CursorArt &art){
     }
     art.tools=items;lua_pop(l,2);
 }
+void parse_portrait(lua_State *l,PortraitSettings &s){
+    lua_getfield(l,1,"portrait");require(l,lua_istable(l,-1),"portrait settings");
+    const int t=lua_gettop(l);
+    s.size=integer(l,t,"size",64,512);s.refresh_hz=integer(l,t,"refresh_hz",1,60);
+    s.vertical_fov=number(l,t,"vertical_fov",.1f,1.5f);s.yaw=number(l,t,"yaw",-3.141593f,3.141593f);
+    s.pitch=number(l,t,"pitch",-1.2f,1.2f);s.actor_center=number(l,t,"actor_center",.5f,1);
+    s.actor_span=number(l,t,"actor_span",.2f,1);s.building_margin=number(l,t,"building_margin",1,4);
+    s.key_yaw_offset=number(l,t,"key_yaw_offset",-3.141593f,3.141593f);s.key_elevation=number(l,t,"key_elevation",0,1.5f);
+    s.exposure=number(l,t,"exposure",.05f,16);s.rim_strength=number(l,t,"rim_strength",0,1);
+    rgb(l,t,"background",s.background);rgb(l,t,"light",s.light,16);rgb(l,t,"ambient",s.ambient,16);
+    rgb(l,t,"sky",s.sky,16);rgb(l,t,"ground",s.ground,16);rgb(l,t,"rim",s.rim,16);
+    require(l,portrait_settings_valid(s),"portrait camera framing");
+    lua_pop(l,1);
+}
 int parse(lua_State *l) {
     auto &p = *static_cast<Parse *>(script::script_native_context(l));
     require(l, !p.assigned && lua_istable(l, 1), "one client_config table required");
@@ -153,6 +167,7 @@ int parse(lua_State *l) {
     string(l, 1, "font", c.font, sizeof(c.font));
     parse_hud_art(l,p,c.hud_art);
     parse_cursor_art(l,p,c.cursor_art);
+    parse_portrait(l,c.portrait);
     c.player_count = array(l, 1, "players", max_array_size<ClientPlayer>());
     require(l, c.player_count > 0, "at least one player required");
     auto *players = static_cast<ClientPlayer *>(assets::asset_allocate(
@@ -397,6 +412,24 @@ int parse_visuals(lua_State *l) {
 #define L(k,lo,hi) b.k=number(l,lt,#k,lo,hi)
             L(relief_width,.001f,1);L(relief_strength,0,1);L(noise_frequency,0,100);L(noise_strength,0,1);L(macro_frequency,0,100);L(macro_strength,0,1);
 #undef L
+            lua_getfield(l,lt,"patch");
+            if(!lua_isnil(l,-1)){
+                require(l,lua_istable(l,-1)&&b.world_uv,"patch tiling requires world UV");
+                const int pt=lua_gettop(l);
+                b.patch_metres=number(l,pt,"metres",.01f,10000);
+                b.patch_overlap=number(l,pt,"overlap",.001f,b.patch_metres*.5f);
+                require(l,b.patch_overlap<b.patch_metres*.5f,"patch overlap must be less than half size");
+                b.patch_seed=integer(l,pt,"seed",0,UINT32_MAX);
+                const uint32_t count=array(l,pt,"layers",4);require(l,count>0,"patch layer list");
+                for(uint32_t j=0;j<count;++j){
+                    lua_rawgeti(l,-1,int(j+1));const double x=lua_tonumber(l,-1);
+                    require(l,lua_type(l,-1)==LUA_TNUMBER&&isfinite(x)&&x>=1&&x<=4&&floor(x)==x,"patch layer index");
+                    const uint32_t bit=1u<<(uint32_t(x)-1);
+                    require(l,!(b.patch_mask&bit),"duplicate patch layer");b.patch_mask|=bit;lua_pop(l,1);
+                }
+                lua_pop(l,1);
+            }
+            lua_pop(l,1);
             require(l,array(l,lt,"rules",4)==4,"four authored layer rules required");
             for(int j=0;j<4;++j){
                 lua_rawgeti(l,-1,j+1);require(l,lua_istable(l,-1),"layer rule");const int rt=lua_gettop(l);auto &r=b.rules[j];
@@ -427,6 +460,17 @@ int parse_visuals(lua_State *l) {
             m.normal_rate_a[0]=number(l,nt,"u_a",-10,10);m.normal_rate_a[1]=number(l,nt,"v_a",-10,10);
             m.normal_rate_b[0]=number(l,nt,"u_b",-10,10);m.normal_rate_b[1]=number(l,nt,"v_b",-10,10);
             m.normal_mix=number(l,nt,"mix",0,1);
+        }
+        lua_pop(l,1);lua_getfield(l,t,"bend");
+        if(!lua_isnil(l,-1)){
+            require(l,lua_istable(l,-1),"bend table");const int bt=lua_gettop(l);
+            m.bend_amplitude=number(l,bt,"amplitude",.0001f,100);
+            m.bend_base=number(l,bt,"base",-100,100);
+            m.bend_height=number(l,bt,"height",.001f,100);
+            m.bend_frequency=number(l,bt,"frequency",0,10);
+            m.bend_rate=number(l,bt,"rate",-10,10);
+            m.bend_direction[0]=number(l,bt,"x",-1,1);m.bend_direction[1]=number(l,bt,"z",-1,1);
+            require(l,m.bend_direction[0]!=0||m.bend_direction[1]!=0,"nonzero bend direction");
         }
         lua_pop(l,1);
         require(l,array(l,t,"emissive",3)==3,"emissive vector");

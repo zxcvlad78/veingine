@@ -1,5 +1,6 @@
 #pragma once
 #include "veingine/assets/loader.hpp"
+#include "client_portrait_settings.hpp"
 
 namespace veingine::examples::veinbash {
 struct ClientSpawn {
@@ -20,7 +21,7 @@ enum ProductionControl : uint8_t { BUILD_CYCLE, RECIPE_CYCLE, RECIPE_START, CARG
 enum HudAction : uint8_t {
     HUD_MOVE,HUD_STOP,HUD_BUILD,HUD_RECIPE,HUD_START_RECIPE,
     HUD_TRAIN,HUD_START_TRAIN,HUD_CANCEL_TRAIN,HUD_TOOL,HUD_EQUIP,
-    HUD_HAUL,HUD_RETRY,HUD_FOUND,HUD_CARGO,HUD_CENTER,HUD_ATTACK,HUD_ACTION_COUNT
+    HUD_HAUL,HUD_RETRY,HUD_FOUND,HUD_CARGO,HUD_CENTER,HUD_ATTACK,HUD_GATHER,HUD_CONSTRUCT,HUD_FOCUS,HUD_ACTION_COUNT
 };
 enum HudFrame : uint8_t { HUD_PANEL,HUD_HRAIL,HUD_VRAIL,HUD_TL,HUD_TR,HUD_BL,HUD_BR,HUD_SLOT,HUD_FRAME_COUNT };
 struct HudIcon { char key[128]; uint32_t tile; };
@@ -56,6 +57,7 @@ struct ClientConfig {
     ClientPalette colors;
     HudArt hud_art;
     CursorArt cursor_art;
+    PortraitSettings portrait;
     const ClientSpawn *spawns;
     const ClientPlayer *players;
     uint32_t spawn_count, player_count, local_player;

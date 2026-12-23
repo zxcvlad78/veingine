@@ -9,6 +9,12 @@ local cargo = {
     {resource="iron_ingot",mesh="models/cargo_iron_ingot.skmesh"}
 }
 local cargo_min,cargo_max={-.626,.739,-.615},{.603,1.646,.420}
+-- Shared original atlas; each vegetation scale has its own authored root and
+-- maximum displacement in model metres. The same wind deforms color/shadow.
+local function forest_material(id,bend)
+  return {id=id,albedo="textures/vein_forest_albedo.tex",orm="textures/vein_forest_orm.tex",normal="textures/vein_forest_normal.tex",
+    emissive_map="",team_mask="",metallic=1,roughness=1,ao=1,normal_scale=.7,team_strength=0,emissive={0,0,0},alpha_cutoff=.36,double_sided=true,bend=bend}
+end
 visual_config {
     materials = {
         {id="ground", albedo="",orm="",normal="",emissive_map="",team_mask="",
@@ -18,6 +24,9 @@ visual_config {
            world_uv=true,fallback_layer=2,relief_width=.3,relief_strength=.40,
            path_control={layer=2,pixels_per_metre=5,edge_fade=1.2,edge_variation=.50,noise_frequency=.65,strength=1},
            noise_frequency=.11,noise_strength=.45,macro_frequency=.043,macro_strength=.23,
+           -- World-anchored aperiodic PBR patch offsets/rotations. One lookup
+           -- in patch interiors; blend only near boundaries. No new map mesh.
+           patch={metres=3.6,overlap=.32,seed=21731,layers={1,2,3,4}},
            -- Array order authored by terrain material export: ash, soil, moss, stone.
            rules={
              {height_min=-10,height_max=-2.3,height_width=1.1,slope_min=0,slope_max=.22,slope_width=.10,uv_scale=.25,weight=.65},
@@ -31,8 +40,12 @@ visual_config {
          metallic=1, roughness=1, ao=1, normal_scale=.75, team_strength=1, emissive={0,0,0}},
         {id="water",albedo="textures/vein_water_albedo.tex",orm="textures/vein_water_orm.tex",
          normal="textures/vein_water_normal.tex",emissive_map="",team_mask="",metallic=1,
-         roughness=1,ao=1,normal_scale=.7,team_strength=0,emissive={0,0,0}},
-        {id="forest",albedo="textures/vein_forest_albedo.tex",orm="textures/vein_forest_orm.tex",normal="textures/vein_forest_normal.tex",emissive_map="",team_mask="",metallic=1,roughness=1,ao=1,normal_scale=.7,team_strength=0,emissive={0,0,0},alpha_cutoff=.36,double_sided=true}
+         roughness=1,ao=1,normal_scale=.8,team_strength=0,emissive={0,0,0},environment_specular=.14,
+         -- Original albedo and ORM stay unchanged; slow seamless normal drift.
+         normal_flow={scale_a=1,scale_b=1.35,u_a=.0003,v_a=-.0045,u_b=-.0002,v_b=-.0075,mix=.30}},
+        forest_material("forest_tree",{amplitude=.18,base=.55,height=6.9,frequency=.065,rate=.32,x=.88,z=.47}),
+        forest_material("forest_grass",{amplitude=.075,base=.022,height=.287,frequency=.065,rate=.32,x=.88,z=.47}),
+        forest_material("forest_shrub",{amplitude=.10,base=.055,height=.733,frequency=.065,rate=.32,x=.88,z=.47})
     },
     bindings = {
         {mesh="models/bridge.mesh", material="surface"},
@@ -63,18 +76,22 @@ visual_config {
         {mesh="models/stone_cluster.mesh", material="surface"},
         {mesh="models/broken_timber.mesh", material="surface"},
         {mesh="models/dry_tuft.mesh", material="surface"},
-        {mesh="models/forest_spruce.mesh",material="forest",lods={
+        {mesh="models/forest_spruce.mesh",material="forest_tree",lods={
            {mesh="models/forest_spruce.mesh",min_pixels=340},
            {mesh="models/forest_spruce_lod1.mesh",min_pixels=170},
            {mesh="models/forest_spruce_lod2.mesh",min_pixels=0}}},
-        {mesh="models/forest_pine.mesh",material="forest",lods={
+        {mesh="models/forest_pine.mesh",material="forest_tree",lods={
            {mesh="models/forest_pine.mesh",min_pixels=340},
            {mesh="models/forest_pine_lod1.mesh",min_pixels=170},
            {mesh="models/forest_pine_lod2.mesh",min_pixels=0}}},
-        {mesh="models/forest_grass_dense.mesh",material="forest",lods={
+        {mesh="models/forest_grass_dense.mesh",material="forest_grass",lods={
            {mesh="models/forest_grass_dense.mesh",min_pixels=95},
            {mesh="models/forest_grass_dense_lod1.mesh",min_pixels=35},
            {mesh="models/forest_grass_dense_lod2.mesh",min_pixels=0}}},
+        {mesh="models/forest_shrub.mesh",material="forest_shrub",lods={
+           {mesh="models/forest_shrub.mesh",min_pixels=110},
+           {mesh="models/forest_shrub_lod1.mesh",min_pixels=45},
+           {mesh="models/forest_shrub_lod2.mesh",min_pixels=0}}},
         {mesh="models/deposit_ore_outcrop.mesh",material="surface"},
         {mesh="models/deposit_stone_outcrop.mesh",material="surface"},
         {mesh="models/rock_ridge.mesh",material="surface"}

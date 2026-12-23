@@ -100,6 +100,15 @@ bool palette_sample(const ClientAssets &assets,const ActorSkinAsset &skin,const 
            r3::skin_palette_frame(*palette,player.clip,player.sample.frame1,b);
 }
 } // namespace
+uint32_t actor_visual_parts(const World &w,const ActorVisualComponents &visual,ecs::EcsEntity actor,ecs::EcsEntity out[2]){
+    if(!out)return 0;
+    const auto *state=static_cast<const VisualMotion *>(ecs::ecs_get_const(w.ecs,actor,visual.state));
+    if(!state)return 0;
+    uint32_t count=0;
+    if(state->tool.generation)out[count++]=state->tool;
+    if(state->cargo.generation)out[count++]=state->cargo;
+    return count;
+}
 bool actor_visual_register(World &w,ActorVisualComponents *out){
     if(!out)return false;
     ActorVisualComponents ids{};

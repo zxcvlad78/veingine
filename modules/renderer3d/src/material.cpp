@@ -1,4 +1,5 @@
 #include "veingine/renderer3d/material.hpp"
+#include "bend_shader.hpp"
 #include "veingine/assets/binary.hpp"
 #include "veingine/graphics/detail/gl.hpp"
 #include "veingine/graphics/shader.hpp"
@@ -38,6 +39,7 @@ uniform bool instanced;
 out vec3 n,tint_vertex,world_position;
 out vec2 uv;
 out vec4 light_clip;
+)" VEIN_BEND_GLSL R"(
 void main(){
     mat4 transform=instanced?instance_transform:model;
     vec3 local_position=mix(position,next_position,frame_mix);
@@ -56,6 +58,9 @@ void main(){
                             dot(rows[2],vec4(position,1)));
         local_normal=transpose(mat3(rows[0].xyz,rows[1].xyz,rows[2].xyz))*normal;
     }
+    vec2 bend_gradient;
+    local_position+=bend_offset(transform,local_position.y,bend_gradient);
+    local_normal.y-=dot(local_normal.xz,bend_gradient);
     vec4 world=transform*vec4(local_position,1.0);
     gl_Position=view_projection*world;
     n=transpose(inverse(mat3(transform)))*local_normal;
@@ -88,6 +93,8 @@ uniform vec4 layer_height[4]; // min,max,width,weight
 uniform vec4 layer_slope[4]; // min,max,width,uv_scale
 uniform vec4 layer_settings; // relief_width,strength,noise_frequency,strength
 uniform vec2 layer_macro; // frequency,strength
+uniform vec2 layer_patch; // inverse patch size, one-sided normalized overlap
+uniform uint layer_patch_mask,layer_patch_seed;
 uniform sampler2DArray layer_albedo,layer_orm,layer_normal;
 uniform sampler2D layer_control;
 uniform vec4 control_bounds; // world XZ origin, extent
@@ -167,6 +174,75 @@ float range_weight(float value,float lo,float hi,float width){
     float b=right>hi?1.0-smoothstep(hi,right,value):step(value,hi);
     return a*b;
 }
+// Shared seeded patch transform. Integer hash is stable in world coordinates
+// and independent of time, camera, entity ID or draw order. Only neighboring
+// cells in the overlap are sampled, using one exact Hermite transition on
+// either side of each boundary. No duplicate CPU tiles or texture arrays.
+struct TerrainPatches {vec4 values[4];int count;};
+uint patch_hash(uint x){
+    x^=x>>16u;x*=0x7feb352du;x^=x>>15u;x*=0x846ca68bu;return x^(x>>16u);
+}
+vec4 patch_value(ivec2 cell,float weight){
+    uint h=patch_hash(uint(cell.x)*0x9e3779b9u^uint(cell.y)*0x85ebca6bu^layer_patch_seed);
+    uint rotation=patch_hash(h^0xc2b2ae35u)&3u;
+    vec2 offset=vec2(float(h&65535u),float(h>>16u))/65536.0;
+    return vec4(offset,float(rotation),weight);
+}
+TerrainPatches terrain_patches(vec2 world_xz){
+    TerrainPatches result;result.count=0;
+    if(layer_patch_mask==0u)return result;
+    vec2 grid=world_xz*layer_patch.x;
+    // Leave extreme coordinates on the original sampler rather than invoke
+    // undefined float-to-signed-int conversion.
+    if(any(greaterThan(abs(grid),vec2(1073741824.0))))return result;
+    ivec2 cell=ivec2(floor(grid)),neighbor=ivec2(0);
+    vec2 f=fract(grid),w=vec2(0);
+    for(int axis=0;axis<2;++axis){
+        if(f[axis]<layer_patch.y){
+            neighbor[axis]=-1;
+            w[axis]=.5*(1.0-smoothstep(0.0,layer_patch.y,f[axis]));
+        }else if(f[axis]>1.0-layer_patch.y){
+            neighbor[axis]=1;
+            w[axis]=.5*smoothstep(1.0-layer_patch.y,1.0,f[axis]);
+        }
+    }
+    // Sharpen the overlap weights without discontinuity, reducing the
+    // contrast loss of a broad linear crossfade (not histogram preservation).
+    vec2 dominant=vec2(1)-w;w=w*w/(w*w+dominant*dominant);
+    result.values[result.count++]=patch_value(cell,(1.0-w.x)*(1.0-w.y));
+    if(w.x>0.0)result.values[result.count++]=patch_value(cell+ivec2(neighbor.x,0),w.x*(1.0-w.y));
+    if(w.y>0.0)result.values[result.count++]=patch_value(cell+ivec2(0,neighbor.y),(1.0-w.x)*w.y);
+    if(w.x>0.0&&w.y>0.0)result.values[result.count++]=patch_value(cell+neighbor,w.x*w.y);
+    return result;
+}
+vec2 rotate_quarter(vec2 v,int r){
+    if(r==1)return vec2(-v.y,v.x);
+    if(r==2)return -v;
+    if(r==3)return vec2(v.y,-v.x);
+    return v;
+}
+vec4 terrain_sample(sampler2DArray maps,int layer,vec2 coord,vec2 dx,vec2 dy,
+                    TerrainPatches patches,bool normal_map_sample){
+    if((layer_patch_mask&(1u<<uint(layer)))==0u||patches.count==0){
+        vec4 v=textureGrad(maps,vec3(coord,float(layer)),dx,dy);
+        if(normal_map_sample)v.rgb=v.rgb*2.0-1.0;
+        return v;
+    }
+    vec4 result=vec4(0);
+    for(int j=0;j<patches.count;++j){
+        vec4 p=patches.values[j];int rotation=int(p.z);
+        vec2 tc=rotate_quarter(coord,rotation)+p.xy;
+        // Correctly rotate explicit UV gradients for anisotropic/mip filtering.
+        vec4 v=textureGrad(maps,vec3(tc,float(layer)),rotate_quarter(dx,rotation),rotate_quarter(dy,rotation));
+        if(normal_map_sample){
+            v.rgb=v.rgb*2.0-1.0;
+            // Undo the spatial quarter-turn in the normal map tangent frame.
+            v.xy=rotate_quarter(v.xy,(4-rotation)&3);
+        }
+        result+=v*p.w;
+    }
+    return result;
+}
 void layered_surface(vec3 geometric_N,out vec3 albedo_value,out vec3 orm_value,out vec3 normal_value){
     vec2 coord=layer_mode.x!=0?world_position.xz:uv;
     vec2 dx=dFdx(coord),dy=dFdy(coord);
@@ -196,14 +272,14 @@ void layered_surface(vec3 geometric_N,out vec3 albedo_value,out vec3 orm_value,o
             if(mask_total>0.0)weights=mix(weights,mask/mask_total,control_strength*clamp(mask_total,0.0,1.0));
         }
     }
+    TerrainPatches patches=terrain_patches(world_position.xz);
     vec4 orm_samples[4];
     // Height scores and ORM require only active layers. Explicit UV gradients
     // are evaluated before divergent selection, preserving mip correctness.
     for(int i=0;i<4;++i){
         if(weights[i]<=0.0)continue;
         float scale=layer_slope[i].w;
-        vec3 tc=vec3(coord*scale,float(i));
-        orm_samples[i]=textureGrad(layer_orm,tc,dx*scale,dy*scale);
+        orm_samples[i]=terrain_sample(layer_orm,i,coord*scale,dx*scale,dy*scale,patches,false);
         scores[i]=weights[i]+orm_samples[i].a*layer_settings.y;
     }
     if(layer_settings.x>0.0&&layer_settings.y>0.0){
@@ -216,10 +292,9 @@ void layered_surface(vec3 geometric_N,out vec3 albedo_value,out vec3 orm_value,o
     for(int i=0;i<4;++i){
         if(weights[i]<=0.0)continue;
         float scale=layer_slope[i].w;
-        vec3 tc=vec3(coord*scale,float(i));
-        albedo_value+=textureGrad(layer_albedo,tc,dx*scale,dy*scale).rgb*weights[i];
+        albedo_value+=terrain_sample(layer_albedo,i,coord*scale,dx*scale,dy*scale,patches,false).rgb*weights[i];
         orm_value+=orm_samples[i].rgb*weights[i];
-        tangent_normal+=(textureGrad(layer_normal,tc,dx*scale,dy*scale).rgb*2.0-1.0)*weights[i];
+        tangent_normal+=terrain_sample(layer_normal,i,coord*scale,dx*scale,dy*scale,patches,true).rgb*weights[i];
     }
     if(layer_macro.y>0.0&&layer_macro.x>0.0)
         albedo_value*=mix(1.0-layer_macro.y,1.0+layer_macro.y,
@@ -340,6 +415,8 @@ void main(){
     p.team_strength = glGetUniformLocation(p.id, "team_strength");
     p.normal_motion=glGetUniformLocation(p.id,"normal_motion");
     p.normal_phase=glGetUniformLocation(p.id,"normal_phase");
+    p.bend_params=glGetUniformLocation(p.id,"bend_params");
+    p.bend_wave=glGetUniformLocation(p.id,"bend_wave");
     p.pbr_maps = glGetUniformLocation(p.id, "pbr_maps");
     p.orm = glGetUniformLocation(p.id, "orm_map");
     p.normal_map = glGetUniformLocation(p.id, "normal_map");
@@ -360,6 +437,9 @@ void main(){
     p.layer_slope = glGetUniformLocation(p.id, "layer_slope[0]");
     p.layer_settings = glGetUniformLocation(p.id, "layer_settings");
     p.layer_macro = glGetUniformLocation(p.id, "layer_macro");
+    p.layer_patch=glGetUniformLocation(p.id,"layer_patch");
+    p.layer_patch_mask=glGetUniformLocation(p.id,"layer_patch_mask");
+    p.layer_patch_seed=glGetUniformLocation(p.id,"layer_patch_seed");
     p.layer_albedo = glGetUniformLocation(p.id, "layer_albedo");
     p.layer_orm = glGetUniformLocation(p.id, "layer_orm");
     p.layer_normal = glGetUniformLocation(p.id, "layer_normal");
@@ -380,9 +460,10 @@ void main(){
         p.ground < 0 || p.rim_color < 0 || p.rim_settings < 0 || p.fog_color < 0 || p.fog_settings < 0 ||
         p.shadow_pcf_radius < 0 || p.layer_enabled < 0 || p.layer_mode < 0 || p.layer_height < 0 ||
         p.layer_slope < 0 || p.layer_settings < 0 || p.layer_macro < 0 || p.layer_albedo < 0 ||
+        p.layer_patch<0 || p.layer_patch_mask<0 || p.layer_patch_seed<0 ||
         p.layer_orm < 0 || p.layer_normal < 0 || p.alpha_cutoff < 0 || p.double_sided < 0 ||
         p.layer_control < 0 || p.control_bounds < 0 || p.control_strength < 0 || p.skin_enabled < 0 ||
-        p.skin_palette < 0 || p.normal_motion<0 || p.normal_phase<0) {
+        p.skin_palette < 0 || p.normal_motion<0 || p.normal_phase<0 || p.bend_params<0 || p.bend_wave<0) {
         if (uniforms_ok)
             render_fail(error, "lit shader missing uniforms");
         lit_program_destroy(&p);
@@ -425,6 +506,12 @@ bool pbr_layer_blend_valid(const PbrLayerBlend &b) {
         !isfinite(b.noise_frequency) || b.noise_frequency < 0 || !isfinite(b.macro_frequency) ||
         b.macro_frequency < 0)
         return false;
+    if(!b.patch_mask){
+        if(b.patch_metres!=0||b.patch_overlap!=0||b.patch_seed!=0)return false;
+    }else if(!b.enabled||!b.world_uv||b.patch_mask>15||!isfinite(b.patch_metres)||
+             !isfinite(b.patch_overlap)||b.patch_metres<=0||b.patch_overlap<=0||
+             !isfinite(1.f/b.patch_metres)||b.patch_overlap/b.patch_metres>=.5f||
+             b.patch_overlap/b.patch_metres<=0)return false;
     for (unsigned i = 0; i < 2; ++i)
         if (!isfinite(b.control_origin[i]) || !isfinite(b.control_extent[i]) || b.control_extent[i] <= 0 ||
             double(b.control_origin[i]) + b.control_extent[i] > FLT_MAX)
@@ -456,9 +543,30 @@ bool pbr_normal_motion_valid(const PbrNormalMotion &m){
     if(m.scale_a==0)return m.scale_b==0&&m.mix==0&&m.rate_a[0]==0&&m.rate_a[1]==0&&m.rate_b[0]==0&&m.rate_b[1]==0;
     return m.scale_a>0&&m.scale_b>0;
 }
+bool pbr_bend_valid(const PbrBend &b){
+    if(!isfinite(b.amplitude)||b.amplitude<0||!isfinite(b.base_height)||!isfinite(b.height)||
+       !isfinite(b.frequency)||!isfinite(b.rate)||!finite_array(b.direction,2))return false;
+    if(b.amplitude==0)return b.base_height==0&&b.height==0&&b.frequency==0&&b.rate==0&&
+        b.direction[0]==0&&b.direction[1]==0;
+    return b.height>0&&isfinite(1.f/b.height)&&b.frequency>=0&&
+        isfinite(1.5f*b.amplitude/b.height)&&hypot(double(b.direction[0]),double(b.direction[1]))>0;
+}
+bool pbr_wind_valid(const PbrWind &w){return unit_interval(w.strength)&&finite_array(w.direction,2);}
+bool pbr_bend_bounds(Bounds3D *out,const Bounds3D &bounds,const PbrBend &b){
+    if(!out||!pbr_bend_valid(b))return false;
+    Bounds3D expanded=bounds;
+    for(unsigned i=0;i<3;++i){
+        if(!isfinite(bounds.min[i])||!isfinite(bounds.max[i])||bounds.min[i]>bounds.max[i])return false;
+        if(i==1||b.amplitude==0)continue;
+        const double lo=double(bounds.min[i])-b.amplitude,hi=double(bounds.max[i])+b.amplitude;
+        if(lo < -FLT_MAX||hi > FLT_MAX)return false;
+        expanded.min[i]=nextafterf(float(lo),-FLT_MAX);expanded.max[i]=nextafterf(float(hi),FLT_MAX);
+    }
+    *out=expanded;return true;
+}
 namespace {
-constexpr uint32_t material_descriptor_version = 4;
-constexpr size_t material_descriptor_size = (3 + 9 + 9 * 4 + 3 + 11 + 4 * 8 + 8) * sizeof(uint32_t);
+constexpr uint32_t material_descriptor_version = 6;
+constexpr size_t material_descriptor_size = (3 + 9 + 9 * 4 + 3 + 11 + 4 * 8 + 8 + 7 + 4) * sizeof(uint32_t);
 PbrFactors asset_factors(const PbrMaterialAsset &m) {
     PbrFactors p{};
     p.enabled = true;
@@ -476,7 +584,7 @@ PbrFactors asset_factors(const PbrMaterialAsset &m) {
 }
 bool valid_asset(const PbrMaterialAsset &m) {
     if (!pbr_factors_valid(asset_factors(m)) || !pbr_layer_blend_valid(m.layer_blend) ||
-        !pbr_normal_motion_valid(m.normal_motion)||
+        !pbr_normal_motion_valid(m.normal_motion)||!pbr_bend_valid(m.bend)||
         (m.normal_motion.scale_a>0&&(!m.normal.generation||m.layer_blend.enabled))||
         (m.layer_blend.enabled && m.alpha_cutoff > 0) ||
         (!m.layer_blend.enabled && m.layer_blend.control_strength > 0) ||
@@ -560,6 +668,11 @@ assets::AssetError decode_material(const assets::AssetInput &in, assets::AssetAr
     float *motion[]{&m.normal_motion.scale_a,&m.normal_motion.scale_b,&m.normal_motion.rate_a[0],&m.normal_motion.rate_a[1],
         &m.normal_motion.rate_b[0],&m.normal_motion.rate_b[1],&m.normal_motion.mix,&m.environment_specular};
     for(auto *v:motion){*v=assets::read_f32_le(p);p+=4;}
+    float *bend[]{&m.bend.amplitude,&m.bend.base_height,&m.bend.height,&m.bend.frequency,&m.bend.rate,
+                  &m.bend.direction[0],&m.bend.direction[1]};
+    for(auto *v:bend){*v=assets::read_f32_le(p);p+=4;}
+    b.patch_mask=assets::read_u32_le(p);b.patch_seed=assets::read_u32_le(p+4);
+    b.patch_metres=assets::read_f32_le(p+8);b.patch_overlap=assets::read_f32_le(p+12);
     if (!valid_asset(m))
         return {assets::ASSET_DECODE, 0};
     auto *data =
@@ -626,13 +739,19 @@ bool pbr_material_asset_encode(void *output, size_t capacity, const PbrMaterialA
     const float motion[]{m.normal_motion.scale_a,m.normal_motion.scale_b,m.normal_motion.rate_a[0],m.normal_motion.rate_a[1],
         m.normal_motion.rate_b[0],m.normal_motion.rate_b[1],m.normal_motion.mix,m.environment_specular};
     for(float v:motion){assets::write_f32_le(p,v);p+=4;}
+    const float bend[]{m.bend.amplitude,m.bend.base_height,m.bend.height,m.bend.frequency,m.bend.rate,
+                       m.bend.direction[0],m.bend.direction[1]};
+    for(float v:bend){assets::write_f32_le(p,v);p+=4;}
+    assets::write_u32_le(p,b.patch_mask);assets::write_u32_le(p+4,b.patch_seed);
+    assets::write_f32_le(p+8,b.patch_metres);assets::write_f32_le(p+12,b.patch_overlap);
     return true;
 }
 bool pbr_layer_textures_valid(const Material3D &m) {
     using graphics::TextureFormat;
     const auto *a = m.layer_albedo, *o = m.layer_orm, *n = m.layer_normal;
     if (!m.layer_blend.enabled)
-        return !a && !o && !n && !m.layer_control && m.layer_blend.control_strength == 0;
+        return !a && !o && !n && !m.layer_control && m.layer_blend.control_strength == 0 &&
+            !m.layer_blend.patch_mask&&!m.layer_blend.patch_seed&&m.layer_blend.patch_metres==0&&m.layer_blend.patch_overlap==0;
     const auto *c = m.layer_control;
     if (bool(c) != (m.layer_blend.control_strength > 0) ||
         (c && (!c->id || c->format != TextureFormat::rgba8 || c->width <= 0 || c->height <= 0)))
@@ -647,7 +766,7 @@ bool pbr_layer_textures_valid(const Material3D &m) {
 bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &material,
               const DirectionalLightParams &light, const DirectionalShadow *shadow, const float view[16],
               const float model[16], float frame_mix, bool instanced, RenderError *e,
-              const float camera_position[3], const SkinPalette *palette,double visual_seconds) {
+              const float camera_position[3], const SkinPalette *palette,double visual_seconds,const PbrWind *wind) {
     if (!p.id || !mesh.vao || !mesh.layout_valid ||
         (material.albedo && (!material.albedo->id || !mesh.textured)) || !finite_array(view, 16) ||
         !finite_array(model, 16) || !finite_array(material.tint, 4) || !finite_array(light.direction, 3) ||
@@ -659,6 +778,8 @@ bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &materia
                      mesh.instance_count <= 0 || !palette->texture || !palette->buffer ||
                      palette->joint_count != mesh.joint_count)))
         return render_fail(e, "invalid skin palette or instance layout");
+    if((wind&&!pbr_wind_valid(*wind))||!pbr_bend_valid(material.bend)||(material.bend.amplitude>0&&(!material.pbr.enabled||palette)))
+        return render_fail(e,"invalid rigid material bend");
     if (!pbr_layer_textures_valid(material) || !pbr_normal_motion_valid(material.normal_motion)||
         !isfinite(visual_seconds)||visual_seconds<0||
         (material.normal_motion.scale_a>0&&(!material.normal||!material.pbr.enabled||material.layer_blend.enabled))||
@@ -710,6 +831,7 @@ bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &materia
     glUniform1f(p.frame_mix, frame_mix);
     glUniform1i(p.instanced, instanced);
     glUniform1i(p.skin_enabled, palette != nullptr);
+    detail::bend_uniforms(p.bend_params,p.bend_wave,&material.bend,visual_seconds,wind);
     glUniform1i(p.skin_palette, 10);
     if (palette) {
         glActiveTexture(GL_TEXTURE10);
@@ -759,6 +881,9 @@ bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &materia
         glUniform4fv(p.layer_slope, 4, slopes);
         glUniform4f(p.layer_settings, b.relief_width, b.relief_strength, b.noise_frequency, b.noise_strength);
         glUniform2f(p.layer_macro, b.macro_frequency, b.macro_strength);
+        glUniform2f(p.layer_patch,b.patch_mask?1.f/b.patch_metres:0.f,
+                    b.patch_mask?b.patch_overlap/b.patch_metres:0.f);
+        glUniform1ui(p.layer_patch_mask,b.patch_mask);glUniform1ui(p.layer_patch_seed,b.patch_seed);
         glUniform4f(p.control_bounds, b.control_origin[0], b.control_origin[1], b.control_extent[0],
                     b.control_extent[1]);
         glUniform1f(p.control_strength, b.control_strength);

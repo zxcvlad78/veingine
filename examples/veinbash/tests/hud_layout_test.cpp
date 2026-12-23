@@ -17,20 +17,43 @@ int main(){
     v::ClientConfig cfg{};cfg.hud_height=208;cfg.header_height=46;cfg.map_side=180;cfg.group_count=10;
     const float widths[]{960.f,1280.f,1920.f,3840.f},heights[]{640.f,800.f,1080.f,2160.f};
     for(float width:widths)for(float height:heights){
-        const auto l=v::hud_layout(width,height,cfg);
+        auto l=v::hud_layout(width,height,cfg);
+        const v::HudActionMask all=(v::HudActionMask(1)<<v::HUD_ACTION_COUNT)-1;
+        v::hud_commands(&l,all,true);
         check(within(l.top,{0,0,width,height})&&within(l.map,l.map_frame)&&within(l.details,l.details_frame)&&
               within(l.portrait,l.details_frame)&&within(l.status,l.details_frame)&&within(l.inventory,l.inventory_frame),"valid panels and contents");
         check(l.map_frame.x+l.map_frame.width<=l.details_frame.x+.001f&&
               l.details_frame.x+l.details_frame.width<=l.inventory_frame.x+.001f&&
               l.inventory_frame.x+l.inventory_frame.width<=l.commands_frame.x+.001f,"nonoverlapping independent panels");
+        const auto global=l.global_build;
+        check(within(global,l.top)&&global.x+global.width<=fminf(240,width*.25f)&&
+              v::hud_hit(l,global.x+global.width*.5f,global.y+global.height*.5f)==v::HUD_BUILD&&
+              l.command_cells[v::HUD_BUILD].width==0,"global Build separate from resource bar and entity commands");
         for(unsigned i=0;i<v::HUD_ACTION_COUNT;++i){
+            if(i==v::HUD_BUILD)continue;
             const auto r=l.command_cells[i];
             check(within(r,l.commands_frame)&&v::hud_hit(l,r.x+r.width*.5f,r.y+r.height*.5f)==v::HudAction(i),"visible button hit matches action");
             for(unsigned j=0;j<i;++j){
+                if(j==v::HUD_BUILD)continue;
                 const auto p=l.command_cells[j];
                 check(r.x+r.width<=p.x||p.x+p.width<=r.x||r.y+r.height<=p.y||p.y+p.height<=r.y,"command grid does not overlap");
             }
         }
+        const auto first=l.command_cells[v::HUD_MOVE];
+        const auto second=l.command_cells[v::HUD_STOP];
+        const auto third=l.command_cells[v::HUD_RECIPE];
+        const v::HudActionMask worker=v::hud_action_bit(v::HUD_MOVE)|v::hud_action_bit(v::HUD_GATHER)|v::hud_action_bit(v::HUD_STOP);
+        v::hud_commands(&l,worker,false);
+        check(l.command_cells[v::HUD_RECIPE].width==0&&l.command_cells[v::HUD_ATTACK].width==0&&l.global_build.width==0,
+              "irrelevant actions really removed from hit layout");
+        const auto gather=l.command_cells[v::HUD_GATHER];
+        check(l.command_cells[v::HUD_MOVE].x==first.x&&l.command_cells[v::HUD_STOP].x==second.x&&gather.x==third.x&&gather.y==third.y&&
+              v::hud_hit(l,gather.x+gather.width*.5f,gather.y+gather.height*.5f)==v::HUD_GATHER,
+              "visible actions packed without gaps and same hit geometry");
+        v::hud_commands(&l,v::hud_action_bit(v::HUD_FOCUS),true);
+        const auto focus=l.command_cells[v::HUD_FOCUS];
+        check(focus.x==first.x&&focus.y==first.y&&v::hud_hit(l,focus.x+focus.width*.5f,focus.y+focus.height*.5f)==v::HUD_FOCUS&&
+              l.command_cells[v::HUD_MOVE].width==0,"resource inspection has only focus plus separate player Build");
         check(v::hud_hit(l,l.map.x+2,l.map.y+2)==v::HUD_ACTION_COUNT,"minimap isn't command");
         for(uint32_t i=0;i<l.group_count;++i){const auto r=l.group_cells[i];check(within(r,{0,0,width,height})&&v::hud_group_hit(l,r.x+r.width*.5f,r.y+r.height*.5f)==i,"control group hit");}
         check(v::hud_roster_capacity(l)>0,"unit roster slots fit");

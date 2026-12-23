@@ -1,0 +1,32 @@
+#pragma once
+#include "world.hpp"
+#include "logistics.hpp"
+#include "veingine/assets/server.hpp"
+
+namespace veingine::examples::veinbash {
+struct ClientAudio;
+using AudioAudible = bool (*)(void *,float,float);
+struct ClientAudioStats {
+    uint64_t footsteps{},extractions{},pickups{},drops{},depletions{},emitted{},dropped{};
+    uint64_t mixed_frames{}; // offline QA only
+    float mixed_peak{},frame_rms{};
+    float environment_gain[2]{}; // aggregate recorded day/night layer gain
+    float recorded_rain_gain{},recorded_wind_gain{},recorded_water_gain{};
+    uint32_t playing{};
+    bool device{};
+};
+// Load definitions and clips before freezing the shared asset registry.
+// On failure the partially initialized output still owns its mixer; always
+// destroy the server first, then client_audio_destroy.
+bool client_audio_load(ClientAudio **,assets::AssetServer *,const char *config="audio.lua");
+uint32_t client_audio_entity_capacity(const ClientAudio *);
+bool client_audio_attach(ClientAudio *,World *,Logistics *,ecs::EcsEntity camera,bool device,const EconomyDefinitions *economy=nullptr);
+bool client_audio_tick(ClientAudio *,uint64_t dt_ns,AudioAudible=nullptr,void *context=nullptr);
+// Normalized authoritative climate inputs; smoothly update existing loops.
+bool client_audio_environment(ClientAudio *,float night,float rain,float wind,double seconds);
+// Called after scene hierarchy propagation. Offline mode mixes silently.
+bool client_audio_frame(ClientAudio *,double seconds);
+ClientAudioStats client_audio_stats(const ClientAudio *);
+void client_audio_detach(ClientAudio *);
+void client_audio_destroy(ClientAudio *); // after asset server destruction
+} // namespace veingine::examples::veinbash

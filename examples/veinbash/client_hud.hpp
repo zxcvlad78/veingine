@@ -3,10 +3,16 @@
 #include "veingine/ui/types.hpp"
 namespace veingine::examples::veinbash {
 struct HudLayout {
-    ui::UiRect top,map_frame,map,details_frame,portrait,details,commands_frame,command_cells[HUD_ACTION_COUNT],inventory_frame,inventory,status,roster,group_cells[max_control_groups];
+    ui::UiRect top,map_frame,map,details_frame,portrait,details,commands_frame,command_cells[HUD_ACTION_COUNT],global_build,inventory_frame,inventory,status,roster,group_cells[max_control_groups];
     uint32_t group_count;
 };
 HudLayout hud_layout(float width,float height,const ClientConfig &);
+using HudActionMask=uint32_t;
+static_assert(HUD_ACTION_COUNT<32);
+constexpr HudActionMask hud_action_bit(HudAction action){return action<HUD_ACTION_COUNT?HudActionMask(1)<<action:0;}
+// Pack only contextual actions into physical slots. Build is a separate
+// player-level top-bar control, never a unit/building command cell.
+void hud_commands(HudLayout *,HudActionMask,bool global_build);
 bool hud_contains(ui::UiRect,float x,float y);
 // Field-overlay culling with floating-point margin (header can be smaller than margin).
 bool hud_world_marker_visible(float x,float y,float width,float height,uint32_t header,uint32_t bottom,float margin);

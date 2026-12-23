@@ -1,4 +1,5 @@
 #include "veingine/renderer3d/visibility.hpp"
+#include "veingine/renderer3d/material.hpp"
 #include <float.h>
 #include <math.h>
 #include <stdio.h>
@@ -42,6 +43,23 @@ int main() {
     CHECK(frustum_visible(f, unit, nullptr));
     float transform[] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 0, 0, 1};
     CHECK(!frustum_visible(f, unit, transform));
+    PbrLayerBlend patch{};
+    CHECK(pbr_layer_blend_valid(patch));
+    patch.enabled=true;patch.patch_mask=5;patch.patch_seed=17;patch.patch_metres=4;patch.patch_overlap=.5f;
+    CHECK(pbr_layer_blend_valid(patch));
+    patch.patch_overlap=2;CHECK(!pbr_layer_blend_valid(patch));
+    patch.patch_overlap=.5f;patch.patch_mask=16;CHECK(!pbr_layer_blend_valid(patch));
+    patch.patch_mask=5;patch.world_uv=false;CHECK(!pbr_layer_blend_valid(patch));
+    patch.world_uv=true;patch.patch_mask=0;CHECK(!pbr_layer_blend_valid(patch));
+    PbrBend bend{1.1f,0,1,.1f,.3f,{1,0}};
+    Bounds3D bent{};
+    CHECK(pbr_bend_valid(bend)&&pbr_bend_bounds(&bent,unit,bend));
+    CHECK(bent.min[0]<=-1.2f&&bent.max[2]>=1.4f&&bent.min[1]==unit.min[1]&&bent.max[1]==unit.max[1]);
+    CHECK(frustum_visible(f,bent,transform));
+    CHECK(pbr_bend_bounds(&bent,unit,{})&&bent.min[0]==unit.min[0]);
+    bend.height=0;CHECK(!pbr_bend_bounds(&bent,unit,bend)&&bent.min[0]==unit.min[0]);
+    bend.height=1;bend.direction[0]=0;CHECK(!pbr_bend_valid(bend));
+    bend.direction[0]=1;bend.amplitude=NAN;CHECK(!pbr_bend_valid(bend));
     transform[12] = 1.05f;
     CHECK(frustum_visible(f, unit, transform));
     transform[0] = 0;

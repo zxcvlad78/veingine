@@ -13,6 +13,7 @@ struct VisualLayerBlend {
     bool path_control; uint32_t path_layer;
     float control_density,path_fade,control_strength,path_edge_variation,path_noise_frequency;
     float relief_width,relief_strength,noise_frequency,noise_strength,macro_frequency,macro_strength;
+    float patch_metres,patch_overlap;uint32_t patch_mask,patch_seed;
     char albedo[256],orm[256],normal[256];
     VisualLayerRule rules[4]; // renderer layer contract; order corresponds to authored arrays
 };
@@ -22,6 +23,7 @@ struct VisualMaterialDef {
     float metallic, roughness, ao, normal_scale, team_strength, emissive[3],alpha_cutoff;
     bool double_sided;
     float normal_scale_a,normal_scale_b,normal_rate_a[2],normal_rate_b[2],normal_mix,environment_specular;
+    float bend_amplitude,bend_base,bend_height,bend_frequency,bend_rate,bend_direction[2];
 };
 struct VisualLodLevel { char mesh[256]; float min_pixels; };
 struct VisualBinding { char mesh[256]; uint32_t material, lod_count; const VisualLodLevel *lods; };

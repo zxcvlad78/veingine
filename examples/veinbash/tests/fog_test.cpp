@@ -67,6 +67,10 @@ int main(int argc,char **argv){
     auto at=[&](uint32_t p,float x,float z){return v::fog_point(fog,w,p,x,z);};
     check(at(0,-4.5f,-.5f)==v::FOG_VISIBLE&&at(0,-2.5f,-.5f)==v::FOG_VISIBLE&&at(0,-2.5f,1.5f)==v::FOG_UNKNOWN,"disk boundary");
     check(at(1,-4.5f,-.5f)==v::FOG_UNKNOWN&&at(0,4.5f,-.5f)==v::FOG_UNKNOWN&&at(1,4.5f,-.5f)==v::FOG_VISIBLE,"owner isolation");
+    check(!v::fog_update(fog,w,NAN)&&v::fog_update(fog,w,.5f)&&
+          at(0,-2.5f,-.5f)==v::FOG_EXPLORED&&at(0,-4.5f,-.5f)==v::FOG_VISIBLE,
+          "weather/night shrinks authoritative sight and preserves exploration");
+    check(v::fog_update(fog,w,1)&&at(0,-2.5f,-.5f)==v::FOG_VISIBLE,"clear daylight restores sight");
     const auto rev=v::fog_revision(fog,0),memory=v::fog_bytes(fog);
     check(v::fog_update(fog,w)&&v::fog_revision(fog,0)==rev,"unchanged revision");
     auto *t=static_cast<s::Transform *>(e::ecs_get(w.ecs,a,w.scene.local));t->translation.x=.5f;

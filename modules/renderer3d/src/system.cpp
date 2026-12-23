@@ -186,6 +186,7 @@ bool resolve_pbr_material(const assets::AssetServer *server, const PbrMaterialAs
     m.pbr.double_sided = asset.double_sided;
     m.pbr.environment_specular=asset.environment_specular;
     m.normal_motion=asset.normal_motion;
+    m.bend=asset.bend;
     memcpy(m.pbr.emissive, asset.emissive, sizeof(m.pbr.emissive));
     *unavailable = false;
     if (!pbr_factors_valid(m.pbr))
@@ -281,10 +282,159 @@ int compare(const MeshKey &a, const MeshKey &b) {
     return 0;
 }
 renderer3d::Vec3 vec(scene::Vec3 v) { return {v.x, v.y, v.z}; }
+bool collect_mesh(RenderScratch *r, const MeshRenderer &m, const scene::Matrix4 &mat,
+                  assets::AssetHandle mesh_handle, const SkinRenderer *skin, const Frustum &frustum,
+                  MaterialCache &material_cache, uint32_t &count, uint32_t &skinned_count,
+                  graphics::RenderError *error) {
+    const auto *mesh =
+        static_cast<const Mesh3D *>(assets::asset_get(r->assets, mesh_handle, r->mesh_type));
+    const auto *tex = m.albedo.generation ? static_cast<const graphics::Texture *>(assets::asset_get(
+                                                r->assets, m.albedo, r->texture_type))
+                                          : nullptr;
+    if (!mesh || (m.albedo.generation && !tex)) {
+        ++r->stats.unavailable;
+        return true;
+    }
+    if (!detail::mesh_geometry_valid(m, *mesh, mat) || (tex && (!tex->id || !mesh->textured)))
+        return graphics::detail::render_fail(error, "invalid mesh component");
+    for (float c : m.tint)
+        if (!isfinite(c))
+            return graphics::detail::render_fail(error, "invalid mesh tint");
+    const auto *bounds = m.has_bounds ? &m.bounds : mesh->has_bounds ? &mesh->bounds : nullptr;
+    const auto *pbr = m.material.generation&&r->material_type.index?
+        static_cast<const PbrMaterialAsset *>(assets::asset_get(r->assets,m.material,r->material_type)):nullptr;
+    Bounds3D expanded{};
+    if(pbr&&pbr->bend.amplitude>0){
+        if(mesh->joint_count||(bounds&&!pbr_bend_bounds(&expanded,*bounds,pbr->bend)))
+            return graphics::detail::render_fail(error,"invalid bent mesh bounds");
+        if(bounds)bounds=&expanded;
+    }
+    if(bounds&&!renderer3d::frustum_visible(frustum,*bounds,mat.values)){
+        ++r->stats.culled;return true;
+    }
+    const float *team{};
+    if (m.material.generation) {
+        if (m.albedo.generation || !r->material_type.index)
+            return graphics::detail::render_fail(error, "invalid shared material reference");
+        bool unavailable{};
+        if (!pbr || !resolve_pbr(r, pbr, &material_cache, &unavailable)) {
+            if (!pbr || unavailable) {
+                ++r->stats.unavailable;
+                return true;
+            }
+            return graphics::detail::render_fail(error, "invalid shared PBR material");
+        }
+        const auto &resolved = material_cache.value;
+        if (!mesh->textured &&
+            (resolved.albedo || resolved.orm || resolved.normal || resolved.emissive_map ||
+             resolved.team_mask || (resolved.layer_blend.enabled && !resolved.layer_blend.world_uv)))
+            return graphics::detail::render_fail(error, "PBR map requires textured mesh");
+        for (float c : m.tint)
+            if (c < 0 || c > 1)
+                return graphics::detail::render_fail(error, "invalid PBR tint");
+        if (resolved.team_mask) {
+            for (float c : m.team_color)
+                if (!isfinite(c) || c < 0 || c > 1)
+                    return graphics::detail::render_fail(error, "invalid team color");
+            team = m.team_color;
+        }
+    }
+    const SkinPalette *palette{};
+    if (mesh->joint_count) {
+        uint32_t a{}, b{};
+        bool unavailable{};
+        if (!skin || !detail::resolve_skin(r->assets, *mesh, *skin, &palette, &a, &b, &unavailable)) {
+            if (unavailable) {
+                ++r->stats.unavailable;
+                return true;
+            }
+            return graphics::detail::render_fail(error, "invalid skinned mesh reference");
+        }
+        if (skinned_count == r->max_skinned)
+            return graphics::detail::render_fail(error, "skinned render scratch limit");
+        ++skinned_count;
+    } else if (skin)
+        return graphics::detail::render_fail(error, "skin component on rigid mesh");
+    if (count == r->max)
+        return graphics::detail::render_fail(error, "mesh render scratch limit");
+    // Render pass owns backend mutation of mesh frame/instance caches; asset data remains pinned.
+    r->meshes[count] = {const_cast<Mesh3D *>(mesh),
+                        tex,
+                        pbr,
+                        team,
+                        {m.tint[0], m.tint[1], m.tint[2], m.tint[3]},
+                        count,
+                        m.frame_a,
+                        m.frame_b,
+                        m.frame_mix,
+                        palette,
+                        skin};
+    memcpy(r->mesh_instances[count++].transform, mat.values, sizeof(mat.values));
+    return true;
+}
+bool draw_collected(RenderScratch *r, uint32_t count, MaterialCache &material_cache,
+                    const Matrix4 &vp, Vec3 eye, const DirectionalLightParams &lighting,
+                    const LitProgram &program, const DirectionalShadow *shadow,
+                    graphics::RenderError *error, double visual_seconds,const PbrWind *wind) {
+    const bool sorted = graphics::detail::sort(
+        r->meshes, count, [](const MeshKey &a, const MeshKey &b) { return compare(a, b) < 0; });
+    if (sorted)
+        for (uint32_t i = 0; i < count; ++i)
+            r->mesh_sorted[i] = r->mesh_instances[r->meshes[i].index];
+    const auto *instances = sorted ? r->mesh_sorted : r->mesh_instances;
+    scene::Matrix4 identity{};
+    scene::transform_matrix(scene::Transform{}, &identity);
+    const float camera_position[]{eye.x, eye.y, eye.z};
+    for (uint32_t i = 0; i < count;) {
+        const auto &m = r->meshes[i];
+        uint32_t end = i + 1;
+        while (end < count && !compare(m, r->meshes[end]))
+            ++end;
+        if (!renderer3d::mesh_select_frames(m.mesh, m.frame_a, m.frame_b, error))
+            return false;
+        const bool instanced = m.palette || end - i > 1;
+        if (m.palette) {
+            for (uint32_t j = i; j < end; ++j) {
+                const auto &skin = *r->meshes[j].skin;
+                auto &payload = r->skin_batch[j - i];
+                payload.instance = instances[j];
+                if (!skin_palette_offsets(*m.palette, m.mesh->joint_count, skin.frame_a, skin.frame_b,
+                                          skin.mix, &payload.frame_a, &payload.frame_b))
+                    return graphics::detail::render_fail(error, "skin pose changed during draw");
+                payload.mix = skin.mix;
+            }
+            if (!mesh_upload_skin_instances(m.mesh, r->skin_batch, end - i, graphics::BufferUsage::stream,
+                                            error))
+                return false;
+        } else if (instanced && !mesh_upload_instances(m.mesh, instances + i, end - i,
+                                                       graphics::BufferUsage::stream, error))
+            return false;
+        Material3D material{};
+        if (m.pbr) {
+            bool unavailable{};
+            if (!resolve_pbr(r, m.pbr, &material_cache, &unavailable))
+                return graphics::detail::render_fail(error, "PBR asset changed during draw");
+            material = material_cache.value;
+            if (m.team)
+                memcpy(material.pbr.team_color, m.team, sizeof(material.pbr.team_color));
+        } else
+            material.albedo = m.albedo;
+        memcpy(material.tint, m.tint, sizeof(material.tint));
+        if (!renderer3d::lit_draw(program, *m.mesh, material, lighting, shadow, vp.values,
+                                  instanced ? identity.values : instances[i].transform, m.frame_mix,
+                                  instanced, error, camera_position, m.palette, visual_seconds,wind))
+            return false;
+        ++r->stats.draw_calls;
+        r->stats.submitted += end - i;
+        r->stats.triangles += detail::mesh_triangle_count(*m.mesh) * (end - i);
+        i = end;
+    }
+    return true;
+}
 } // namespace
 bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsEntity camera,
                  ecs::EcsEntity light, const renderer3d::LitProgram &program,
-                 const renderer3d::DirectionalShadow *shadow, graphics::RenderError *error,double visual_seconds) {
+                 const renderer3d::DirectionalShadow *shadow, graphics::RenderError *error,double visual_seconds,const PbrWind *wind) {
     if (!r || !w || !program.id || !detail::render_components_valid(w, ids))
         return graphics::detail::render_fail(error, "invalid ECS 3D render");
     const auto *c = static_cast<const Camera3D *>(ecs::ecs_get_const(w, camera, ids.camera));
@@ -336,144 +486,39 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
                 ++r->stats.culled;
                 continue;
             }
-            const auto *mesh =
-                static_cast<const Mesh3D *>(assets::asset_get(r->assets, m.mesh, r->mesh_type));
-            const auto *tex = m.albedo.generation ? static_cast<const graphics::Texture *>(assets::asset_get(
-                                                        r->assets, m.albedo, r->texture_type))
-                                                  : nullptr;
-            if (!mesh || (m.albedo.generation && !tex)) {
-                ++r->stats.unavailable;
-                continue;
-            }
-            if (!detail::mesh_geometry_valid(m, *mesh, mat) || (tex && (!tex->id || !mesh->textured)))
-                return graphics::detail::render_fail(error, "invalid mesh component");
-            for (float c : m.tint)
-                if (!isfinite(c))
-                    return graphics::detail::render_fail(error, "invalid mesh tint");
-            const auto *bounds = m.has_bounds ? &m.bounds : mesh->has_bounds ? &mesh->bounds : nullptr;
-            if (bounds && !renderer3d::frustum_visible(frustum, *bounds, mat.values)) {
-                ++r->stats.culled;
-                continue;
-            }
-            const PbrMaterialAsset *pbr{};
-            const float *team{};
-            if (m.material.generation) {
-                if (m.albedo.generation || !r->material_type.index)
-                    return graphics::detail::render_fail(error, "invalid shared material reference");
-                pbr = static_cast<const PbrMaterialAsset *>(
-                    assets::asset_get(r->assets, m.material, r->material_type));
-                bool unavailable{};
-                if (!pbr || !resolve_pbr(r, pbr, &material_cache, &unavailable)) {
-                    if (!pbr || unavailable) {
-                        ++r->stats.unavailable;
-                        continue;
-                    }
-                    return graphics::detail::render_fail(error, "invalid shared PBR material");
-                }
-                const auto &resolved = material_cache.value;
-                if (!mesh->textured &&
-                    (resolved.albedo || resolved.orm || resolved.normal || resolved.emissive_map ||
-                     resolved.team_mask || (resolved.layer_blend.enabled && !resolved.layer_blend.world_uv)))
-                    return graphics::detail::render_fail(error, "PBR map requires textured mesh");
-                for (float c : m.tint)
-                    if (c < 0 || c > 1)
-                        return graphics::detail::render_fail(error, "invalid PBR tint");
-                if (resolved.team_mask) {
-                    for (float c : m.team_color)
-                        if (!isfinite(c) || c < 0 || c > 1)
-                            return graphics::detail::render_fail(error, "invalid team color");
-                    team = m.team_color;
-                }
-            }
-            const SkinPalette *palette{};
-            const SkinRenderer *skin = skins ? &skins[i] : nullptr;
-            if (mesh->joint_count) {
-                uint32_t a{}, b{};
-                bool unavailable{};
-                if (!skin || !detail::resolve_skin(r->assets, *mesh, *skin, &palette, &a, &b, &unavailable)) {
-                    if (unavailable) {
-                        ++r->stats.unavailable;
-                        continue;
-                    }
-                    return graphics::detail::render_fail(error, "invalid skinned mesh reference");
-                }
-                if (skinned_count == r->max_skinned)
-                    return graphics::detail::render_fail(error, "skinned render scratch limit");
-                ++skinned_count;
-            } else if (skin)
-                return graphics::detail::render_fail(error, "skin component on rigid mesh");
-            if (count == r->max)
-                return graphics::detail::render_fail(error, "mesh render scratch limit");
-            // Render pass owns backend mutation of mesh frame/instance caches; asset data remains pinned.
-            r->meshes[count] = {const_cast<Mesh3D *>(mesh),
-                                tex,
-                                pbr,
-                                team,
-                                {m.tint[0], m.tint[1], m.tint[2], m.tint[3]},
-                                count,
-                                m.frame_a,
-                                m.frame_b,
-                                m.frame_mix,
-                                palette,
-                                skin};
-            memcpy(r->mesh_instances[count++].transform, mat.values, sizeof(mat.values));
+            if (!collect_mesh(r,m,mat,m.mesh,skins?&skins[i]:nullptr,frustum,material_cache,count,skinned_count,error))
+                return false;
         }
     }
     if (status != ecs::ECS_END)
         return graphics::detail::render_fail(error, "stale mesh query");
-    const bool sorted = graphics::detail::sort(
-        r->meshes, count, [](const MeshKey &a, const MeshKey &b) { return compare(a, b) < 0; });
-    if (sorted)
-        for (uint32_t i = 0; i < count; ++i)
-            r->mesh_sorted[i] = r->mesh_instances[r->meshes[i].index];
-    const auto *instances = sorted ? r->mesh_sorted : r->mesh_instances;
-    scene::Matrix4 identity{};
-    scene::transform_matrix(scene::Transform{}, &identity);
-    const float camera_position[]{eye.x, eye.y, eye.z};
-    for (uint32_t i = 0; i < count;) {
-        const auto &m = r->meshes[i];
-        uint32_t end = i + 1;
-        while (end < count && !compare(m, r->meshes[end]))
-            ++end;
-        if (!renderer3d::mesh_select_frames(m.mesh, m.frame_a, m.frame_b, error))
-            return false;
-        const bool instanced = m.palette || end - i > 1;
-        if (m.palette) {
-            for (uint32_t j = i; j < end; ++j) {
-                const auto &skin = *r->meshes[j].skin;
-                auto &payload = r->skin_batch[j - i];
-                payload.instance = instances[j];
-                if (!skin_palette_offsets(*m.palette, m.mesh->joint_count, skin.frame_a, skin.frame_b,
-                                          skin.mix, &payload.frame_a, &payload.frame_b))
-                    return graphics::detail::render_fail(error, "skin pose changed during draw");
-                payload.mix = skin.mix;
-            }
-            if (!mesh_upload_skin_instances(m.mesh, r->skin_batch, end - i, graphics::BufferUsage::stream,
-                                            error))
-                return false;
-        } else if (instanced && !mesh_upload_instances(m.mesh, instances + i, end - i,
-                                                       graphics::BufferUsage::stream, error))
-            return false;
-        Material3D material{};
-        if (m.pbr) {
-            bool unavailable{};
-            if (!resolve_pbr(r, m.pbr, &material_cache, &unavailable))
-                return graphics::detail::render_fail(error, "PBR asset changed during draw");
-            material = material_cache.value;
-            if (m.team)
-                memcpy(material.pbr.team_color, m.team, sizeof(material.pbr.team_color));
-        } else
-            material.albedo = m.albedo;
-        memcpy(material.tint, m.tint, sizeof(material.tint));
-        if (!renderer3d::lit_draw(program, *m.mesh, material, lighting, shadow, vp.values,
-                                  instanced ? identity.values : instances[i].transform, m.frame_mix,
-                                  instanced, error, camera_position, m.palette, visual_seconds))
-            return false;
-        ++r->stats.draw_calls;
-        r->stats.submitted += end - i;
-        r->stats.triangles += detail::mesh_triangle_count(*m.mesh) * (end - i);
-        i = end;
-    }
-    return true;
+    return draw_collected(r,count,material_cache,vp,view.eye,lighting,program,shadow,error,visual_seconds,wind);
 }
+bool render_draw_entities(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids,
+                          const RenderItem *items, uint32_t item_count, const View3D &view,
+                          const DirectionalLightParams &lighting, const LitProgram &program,
+                          graphics::RenderError *error, double visual_seconds) {
+    if (!r || !w || !program.id || (item_count && !items) || item_count > r->max ||
+        !detail::render_components_valid(w, ids))
+        return graphics::detail::render_fail(error, "invalid explicit render items");
+    Matrix4 vp{};
+    Frustum frustum{};
+    if (!camera3d_matrix(&vp,view) || !frustum_create(&frustum,vp.values))
+        return graphics::detail::render_fail(error,"invalid explicit render view");
+    r->stats={0,0,0,0,r->stats.allocated_bytes};
+    MaterialCache material_cache{};
+    uint32_t count=0,skinned_count=0;
+    for (uint32_t i=0;i<item_count;++i) {
+        const auto &item=items[i];
+        if (!scene::scene_visible(w,item.entity,ids.scene)) { ++r->stats.culled; continue; }
+        const auto *mesh=static_cast<const MeshRenderer *>(ecs::ecs_get_const(w,item.entity,ids.mesh));
+        const auto *transform=static_cast<const scene::GlobalTransform *>(ecs::ecs_get_const(w,item.entity,ids.scene.global));
+        const auto *skin=static_cast<const SkinRenderer *>(ecs::ecs_get_const(w,item.entity,ids.skin));
+        if (!mesh || !transform) return graphics::detail::render_fail(error,"explicit render item missing mesh/transform");
+        if (!collect_mesh(r,*mesh,transform->matrix,item.mesh_override.generation?item.mesh_override:mesh->mesh,
+                          skin,frustum,material_cache,count,skinned_count,error)) return false;
+    }
+    return draw_collected(r,count,material_cache,vp,view.eye,lighting,program,nullptr,error,visual_seconds,nullptr);
+}
+
 } // namespace veingine::renderer3d

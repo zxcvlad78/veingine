@@ -54,16 +54,16 @@ Fog *fog_create(const World &w,const ecs::EcsEntity *owners,uint32_t count,size_
     }
     return f;
 }
-static void emitter(Fog *f,const World &w,ecs::EcsEntity owner,scene::Vec3 p,float sight){
+static void emitter(Fog *f,const World &w,ecs::EcsEntity owner,scene::Vec3 p,double sight){
     if(!(sight>0)||!isfinite(sight)||owner.index>=f->entity_capacity)return;
     const uint32_t i=f->owner_index[owner.index];uint32_t cell{};
     if(!i||!same(owner,f->owners[i-1])||!map_world_to_cell(w.map,p.x,p.z,&cell))return;
     // Clamp to the map diagonal before any integer conversion. Multiple
     // emitters in one cell collapse to the greatest radius; no per-unit disk.
-    const float r=float(fmin(double(sight)/map_cell_size(w.map),hypot(double(f->cols),double(f->rows))));
+    const float r=float(fmin(sight/map_cell_size(w.map),hypot(double(f->cols),double(f->rows))));
     auto &v=f->current[size_t(i-1)*f->cells+cell];v=fmaxf(v,r);
 }
-template<typename T,typename F> static bool collect(Fog *f,const World &w,ecs::EcsComponent id,F sight){
+template<typename T,typename F> static bool collect(Fog *f,const World &w,ecs::EcsComponent id,F sight,float sight_scale){
     const ecs::EcsComponent ids[]{w.scene.local,id};ecs::EcsQuery q{};ecs::EcsBatch b{};
     if(ecs::ecs_query_begin(w.ecs,{ids,2},{},&q)!=ecs::ECS_OK)return false;
     ecs::EcsStatus result;
@@ -71,7 +71,7 @@ template<typename T,typename F> static bool collect(Fog *f,const World &w,ecs::E
         size_t a{},t{};const auto *v=static_cast<const T *>(ecs::ecs_batch_column(&b,id,&a));
         const auto *p=static_cast<const scene::Transform *>(ecs::ecs_batch_column(&b,w.scene.local,&t));
         if(!v||!p||a!=sizeof(T)||t!=sizeof(scene::Transform))return false;
-        for(uint32_t i=0;i<b.count;++i)if(v[i].hp>0)emitter(f,w,v[i].owner,p[i].translation,sight(v[i]));
+        for(uint32_t i=0;i<b.count;++i)if(v[i].hp>0)emitter(f,w,v[i].owner,p[i].translation,double(sight(v[i]))*sight_scale);
     }
     return result==ecs::ECS_END;
 }
@@ -102,8 +102,8 @@ static double distance_at(Fog *f,uint32_t count,uint32_t x,uint32_t &k){
     const auto v=f->envelope[k];const double dx=double(x)-v;
     return f->line[v]+dx*dx;
 }
-bool fog_update(Fog *f,const World &w){
-    if(!f||f->world!=w.ecs||!w.content||map_cell_count(w.map)!=f->cells||map_columns(w.map)!=f->cols)return false;
+bool fog_update(Fog *f,const World &w,float sight_scale){
+    if(!f||f->world!=w.ecs||!w.content||!isfinite(sight_scale)||sight_scale<0||map_cell_count(w.map)!=f->cells||map_columns(w.map)!=f->cols)return false;
     const size_t n=size_t(f->cells)*f->players;
     memset(f->current,0,n*sizeof(float));
     // Player lifetime is checked once per player, not once per emitter.
@@ -111,8 +111,8 @@ bool fog_update(Fog *f,const World &w){
         const auto owner=f->owners[i];
         f->owner_index[owner.index]=ecs::ecs_alive(w.ecs,owner)&&ecs::ecs_get_const(w.ecs,owner,w.player)?i+1:0;
     }
-    if(!collect<Actor>(f,w,w.actor,[&](const Actor &a){return a.definition<w.content->actor_count?w.content->actors[a.definition].sight:0.f;})||
-       !collect<Building>(f,w,w.building,[&](const Building &b){return b.finished&&b.definition<w.content->building_count?w.content->buildings[b.definition].sight:0.f;}))return false;
+    if(!collect<Actor>(f,w,w.actor,[&](const Actor &a){return a.definition<w.content->actor_count?w.content->actors[a.definition].sight:0.f;},sight_scale)||
+       !collect<Building>(f,w,w.building,[&](const Building &b){return b.finished&&b.definition<w.content->building_count?w.content->buildings[b.definition].sight:0.f;},sight_scale))return false;
     for(uint32_t p=0;p<f->players;++p){
         const auto *src=f->current+size_t(p)*f->cells;auto *old=f->previous+size_t(p)*f->cells;
         if(!memcmp(src,old,size_t(f->cells)*sizeof(float)))continue;

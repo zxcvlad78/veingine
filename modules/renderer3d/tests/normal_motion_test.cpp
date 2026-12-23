@@ -52,13 +52,36 @@ int main(){
     for(float &v:light.environment.sky)v=.8f;for(float &v:light.environment.ground)v=.15f;
     m.pbr.environment_specular=0;frame(0,a);
     m.pbr.environment_specular=1;frame(0,b);check(difference(a,b)>1000,"authored reflected hemisphere adds real indirect specular");
+    // Tessellate at the anchored height: the entire lower half stays fixed,
+    // while the upper half genuinely moves in clip space with the same mesh.
+    r::TexturedVertex3D bend_verts[12]{};
+    for(unsigned half=0;half<2;++half)for(unsigned i=0;i<6;++i){
+        auto &v=bend_verts[half*6+i];v=verts[i];
+        v.vertex.position[1]=verts[i].vertex.position[1]*.5f+(half?.45f:-.45f);
+    }
+    r::mesh_destroy(&mesh);
+    check(r::mesh_create(&mesh,&error)&&r::mesh_upload_textured(&mesh,bend_verts,12,1,nullptr,0,
+        g::BufferUsage::immutable,&error),"anchored bend geometry");
+    m.bend={.45f,0,.9f,.04f,1,{1,0}};
+    frame(.25,a);frame(.75,b);
+    unsigned lower=0,upper=0;
+    for(unsigned i=0;i<width*width*4;++i){
+        const unsigned delta=unsigned(abs(int(a[i])-int(b[i])));
+        if(i/(width*4)<width/2)lower+=delta;else upper+=delta;
+    }
+    check(!lower&&upper>1000,"rooted lower half remains pixel-identical and flexible silhouette moves");
+    frame(1.25,b);check(!difference(a,b),"wrapped vertex bend repeats at integral cycle");
     r::PbrMaterialAsset descriptor{};
     descriptor.normal={1,0,1};descriptor.normal_motion={1,2,{1,0},{-.5f,0},.25f};descriptor.environment_specular=.7f;
     const size_t size=r::pbr_material_asset_size();auto *bytes=static_cast<uint8_t *>(malloc(size));
+    descriptor.bend=m.bend;
     check(bytes&&r::pbr_material_asset_encode(bytes,size,descriptor),"motion descriptor format");
+    descriptor.bend.direction[0]=0;
+    check(!r::pbr_material_asset_encode(bytes,size,descriptor),"zero wind direction rejected");
+    descriptor.bend=m.bend;
     descriptor.normal={};check(!r::pbr_material_asset_encode(bytes,size,descriptor),"normal map required");
     descriptor.normal={1,0,1};descriptor.normal_motion.scale_b=0;check(!r::pbr_material_asset_encode(bytes,size,descriptor),"invalid repeat scale rejected");
     free(bytes);
-    printf("Normal flow readback difference %u; period, default and reflection PASS\n",moved);
+    printf("Normal flow readback difference %u; bend upper difference %u, anchored lower %u; period/default/reflection PASS\n",moved,upper,lower);
     g::texture_destroy(&normal);r::mesh_destroy(&mesh);r::lit_program_destroy(&shader);g::target_destroy(&target);p::window_close(&window);
 }
