@@ -37,7 +37,7 @@ UiTree *ui_tree_create(UiTreeConfig cfg) {
     if (words_per_row > SIZE_MAX / cfg.max_grid_tracks)
         return nullptr;
     size_t words = words_per_row * cfg.max_grid_tracks;
-    if (!account(n, cfg.max_nodes, sizeof(Record) + sizeof(uint32_t)) || !account(n, cap, sizeof(uint32_t)) ||
+    if (!account(n, cfg.max_nodes, sizeof(Record) + 2 * sizeof(uint32_t)) || !account(n, cap, sizeof(uint32_t)) ||
         !account(n, tracks, 4 * sizeof(float)) || !account(n, words, sizeof(uint64_t)))
         return nullptr;
     auto *t = static_cast<UiTree *>(calloc(1, sizeof(UiTree)));
@@ -49,12 +49,13 @@ UiTree *ui_tree_create(UiTreeConfig cfg) {
     t->records = static_cast<Record *>(malloc(size_t(cfg.max_nodes) * sizeof(Record)));
     t->hash = static_cast<uint32_t *>(malloc(size_t(cap) * sizeof(uint32_t)));
     t->preorder = static_cast<uint32_t *>(malloc(size_t(cfg.max_nodes) * sizeof(uint32_t)));
+    t->paint = static_cast<uint32_t *>(malloc(size_t(cfg.max_nodes) * sizeof(uint32_t)));
     t->columns = static_cast<float *>(malloc(tracks * sizeof(float)));
     t->rows = static_cast<float *>(malloc(tracks * sizeof(float)));
     t->column_offsets = static_cast<float *>(malloc(tracks * sizeof(float)));
     t->row_offsets = static_cast<float *>(malloc(tracks * sizeof(float)));
     t->occupied = static_cast<uint64_t *>(malloc(words * sizeof(uint64_t)));
-    if (!t->records || !t->hash || !t->preorder || !t->columns || !t->rows || !t->column_offsets ||
+    if (!t->records || !t->hash || !t->preorder || !t->paint || !t->columns || !t->rows || !t->column_offsets ||
         !t->row_offsets || !t->occupied) {
         ui_tree_destroy(t);
         return nullptr;
@@ -67,6 +68,7 @@ void ui_tree_destroy(UiTree *t) {
     free(t->records);
     free(t->hash);
     free(t->preorder);
+    free(t->paint);
     free(t->columns);
     free(t->rows);
     free(t->column_offsets);
@@ -96,6 +98,8 @@ static constexpr ComponentBinding bindings[] = {
     {&UiComponents::interaction, {sizeof(Interaction), alignof(Interaction), ecs::ECS_SPARSE}},
     {&UiComponents::grid, {sizeof(GridTemplate), alignof(GridTemplate), ecs::ECS_SPARSE}},
     {&UiComponents::placement, {sizeof(GridPlacement), alignof(GridPlacement), ecs::ECS_SPARSE}},
+    {&UiComponents::focus, {sizeof(FocusTarget), alignof(FocusTarget), ecs::ECS_SPARSE}},
+    {&UiComponents::popup, {sizeof(Popup), alignof(Popup), ecs::ECS_SPARSE}},
 };
 static bool ids_valid(const ecs::EcsWorld *w, const UiComponents &ids) {
     for (size_t i = 0; i < sizeof(bindings) / sizeof(bindings[0]); ++i) {
@@ -156,7 +160,7 @@ static uint32_t hash_entity(ecs::EcsEntity e, uint32_t mask) {
     x ^= x >> 31;
     return uint32_t(x) & mask;
 }
-static uint32_t find(UiTree *t, ecs::EcsEntity e) {
+uint32_t tree_detail::record_index(const UiTree *t, ecs::EcsEntity e) {
     uint32_t i = hash_entity(e, t->hash_capacity - 1);
     while (t->hash[i]) {
         uint32_t n = t->hash[i] - 1;
@@ -215,6 +219,33 @@ static void sort(UiTree *t) {
         sift(t, i - 1, 0);
     }
 }
+namespace tree_detail {
+bool within(const UiTree *t,uint32_t node,uint32_t root){return root==none||(node!=none&&t->records[node].pre>=t->records[root].pre&&t->records[node].pre<t->records[root].subtree_end);}
+// Linear stable paint grouping. Each popup is an overlay layer, and ordinary
+// descendants keep their native preorder within that layer. The active modal
+// subtree is painted last; input traverses the identical order in reverse.
+void refresh_paint(UiTree *t){
+    t->modal=none;
+    if(!t->popup_count){memcpy(t->paint,t->preorder,size_t(t->count)*sizeof(uint32_t));return;}
+    uint32_t normal_first=none,normal_last=none;
+    for(uint32_t i=0;i<t->count;++i){auto &r=t->records[t->preorder[i]];
+        r.pre=i;r.subtree_end=i+1;r.paint_first=r.paint_last=r.paint_next=none;
+        r.scope=r.popup?t->preorder[i]:(r.parent==none?none:t->records[r.parent].scope);
+        if(r.popup&&r.popup->modal&&r.computed.visible&&r.computed.laid_out)t->modal=t->preorder[i];
+        uint32_t *first=&normal_first,*last=&normal_last;
+        if(r.scope!=none){first=&t->records[r.scope].paint_first;last=&t->records[r.scope].paint_last;}
+        if(*last!=none)t->records[*last].paint_next=t->preorder[i];else *first=t->preorder[i];
+        *last=t->preorder[i];
+    }
+    for(uint32_t i=t->count;i>0;--i){const auto &r=t->records[t->preorder[i-1]];
+        if(r.parent!=none&&t->records[r.parent].subtree_end<r.subtree_end)t->records[r.parent].subtree_end=r.subtree_end;}
+    uint32_t count=0;auto append=[&](uint32_t node){while(node!=none){t->paint[count++]=node;node=t->records[node].paint_next;}};
+    append(normal_first);
+    for(uint32_t pass=0;pass<2;++pass)for(uint32_t i=0;i<t->count;++i){const uint32_t n=t->preorder[i];const auto &r=t->records[n];
+        const bool front=t->modal!=none&&within(t,n,t->modal);
+        if(r.popup&&front==(pass==1))append(r.paint_first);}
+}
+} // namespace tree_detail
 TreeStatus ui_tree_layout(UiTree *t, ecs::EcsWorld *world, const UiComponents &ids, ui::UiRect viewport) {
     if (!t)
         return TREE_INVALID;
@@ -222,12 +253,14 @@ TreeStatus ui_tree_layout(UiTree *t, ecs::EcsWorld *world, const UiComponents &i
     if (!world || !ids_valid(world, ids) || !detail::rect_valid(viewport) || viewport.width <= 0 ||
         viewport.height <= 0)
         return TREE_INVALID;
-    if (t->world != world)
-        t->active = {};
+    if (t->world != world) {
+        t->active = t->focused = {};
+        t->pointer_down = t->suppress_pointer = false;
+    }
     t->world = world;
     t->ids = ids;
     t->viewport = viewport;
-    t->count = 0;
+    t->count = t->popup_count = 0;
     t->root_first = t->root_last = none;
     memset(t->hash, 0, size_t(t->hash_capacity) * sizeof(uint32_t));
     ecs::EcsQuery q{};
@@ -238,13 +271,13 @@ TreeStatus ui_tree_layout(UiTree *t, ecs::EcsWorld *world, const UiComponents &i
     ecs::EcsStatus result;
     while ((result = ecs::ecs_query_next(&q, &b)) == ecs::ECS_OK) {
         size_t stride = 0;
-        auto *nodes = static_cast<Node *>(ecs::ecs_batch_column(&b, ids.node, &stride));
+        const auto *nodes = static_cast<const Node *>(ecs::ecs_batch_column_const(&b, ids.node, &stride));
         if (!nodes || stride != sizeof(Node))
             return TREE_INVALID;
         auto *computed = static_cast<ComputedNode *>(ecs::ecs_batch_column(&b, ids.computed, &stride));
         if (!computed || stride != sizeof(ComputedNode))
             return TREE_INVALID;
-        const auto *parents = static_cast<const Parent *>(ecs::ecs_batch_column(&b, ids.parent, &stride));
+        const auto *parents = static_cast<const Parent *>(ecs::ecs_batch_column_const(&b, ids.parent, &stride));
         if (!parents || stride != sizeof(Parent))
             return TREE_INVALID;
         for (uint32_t i = 0; i < b.count; ++i) {
@@ -263,9 +296,17 @@ TreeStatus ui_tree_layout(UiTree *t, ecs::EcsWorld *world, const UiComponents &i
             r.visible = true;
             r.grid = static_cast<const GridTemplate *>(ecs::ecs_get_const(world, e, ids.grid));
             r.placement = static_cast<const GridPlacement *>(ecs::ecs_get_const(world, e, ids.placement));
-            r.scroll = static_cast<const ScrollPosition *>(ecs::ecs_get_const(world, e, ids.scroll));
+            r.scroll = static_cast<ScrollPosition *>(ecs::ecs_get(world, e, ids.scroll));
+            r.interaction=static_cast<Interaction *>(ecs::ecs_get(world,e,ids.interaction));
             if (auto *v = static_cast<const Visibility *>(ecs::ecs_get_const(world, e, ids.visibility)))
                 r.visible = v->visible;
+            r.focus=static_cast<const FocusTarget *>(ecs::ecs_get_const(world,e,ids.focus));
+            r.popup=static_cast<Popup *>(ecs::ecs_get(world,e,ids.popup));
+            if(r.popup){
+                ++t->popup_count;
+                if(r.node->position_type!=PositionType::Absolute)return TREE_INVALID;
+                r.visible=r.visible&&r.popup->open;
+            }
             t->preorder[n] = n;
             insert(t, n);
         }
@@ -275,7 +316,7 @@ TreeStatus ui_tree_layout(UiTree *t, ecs::EcsWorld *world, const UiComponents &i
     for (uint32_t i = 0; i < t->count; ++i) {
         auto &r = t->records[i];
         if (r.parent_entity.generation) {
-            r.parent = find(t, r.parent_entity);
+            r.parent = tree_detail::record_index(t, r.parent_entity);
             if (r.parent == none)
                 return TREE_INVALID;
             if (r.parent == i)
@@ -320,6 +361,8 @@ TreeStatus ui_tree_layout(UiTree *t, ecs::EcsWorld *world, const UiComponents &i
     for (uint32_t i = 0; i < t->count; ++i)
         *t->records[i].published = t->records[i].computed;
     t->valid = true;
+    tree_detail::refresh_paint(t);
+    tree_detail::validate_focus(t);
     return TREE_OK;
 }
 } // namespace veingine::ui

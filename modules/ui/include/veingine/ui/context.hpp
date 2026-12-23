@@ -22,7 +22,8 @@ enum UiKey : uint32_t {
     UI_ENTER = 1u << 6,
     UI_ESCAPE = 1u << 7,
     UI_SHIFT = 1u << 8, // held modifier
-    UI_SELECT_ALL = 1u << 9
+    UI_SELECT_ALL = 1u << 9,
+    UI_TAB = 1u << 10
 };
 struct UiInput {
     UiPoint mouse;

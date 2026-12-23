@@ -48,6 +48,15 @@ struct ScrollPosition {
 struct Interaction {
     bool hovered, held, pressed, released, clicked;
 };
+// Optional keyboard focus capability, independent of pointer Interaction.
+struct FocusTarget {bool enabled = true;};
+// An ordinary absolute overlay node with authored geometry. Open is the
+// single popup state; tree visibility also respects ancestor Visibility.
+// return_focus is maintained by ui_tree_popup_open/close (runtime-only).
+struct Popup {
+    bool open{},modal{},dismiss_outside{},dismiss_escape{};
+    ecs::EcsEntity return_focus{};
+};
 struct ComputedNode {
     ui::UiRect rect, content, clip;
     ui::UiPoint scroll, max_scroll;

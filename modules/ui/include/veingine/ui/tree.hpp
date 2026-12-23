@@ -6,7 +6,7 @@ namespace veingine::ui {
 // IDs allocated by the caller's ECS; never use IDs from another world. Register once at initialization.
 struct UiComponents {
     ecs::EcsComponent node, computed, parent, background, border, radius, text, text_font, text_color,
-        text_layout, image, visibility, scroll, interaction, grid, placement;
+        text_layout, image, visibility, scroll, interaction, grid, placement, focus, popup;
 };
 // Exact registry capacity required by ui_register_components.
 uint32_t ui_component_count();
@@ -29,8 +29,25 @@ UiTreeStats ui_tree_stats(const UiTree *);
 // Layout rebuilds from caller ECS, publishes ComputedNode only after whole tree succeeds.
 // A Node requires ComputedNode. Invalid parent/cycle is rejected. No allocation after create.
 TreeStatus ui_tree_layout(UiTree *, ecs::EcsWorld *, const UiComponents &, ui::UiRect viewport);
-// Frontmost visible pickable node wins, pointer capture uses entity generation. Updates existing Interaction.
-TreeStatus ui_tree_interact(UiTree *, const ui::UiInput &);
+// One authoritative retained input result. Applications must not forward a
+// consumed pointer/wheel/keyboard to other controls or gameplay. keyboard_target
+// is the sole consumer of raw text/keys (zero when handled by popup/Tab).
+struct UiTreeRoute {
+    ecs::EcsEntity focused{},keyboard_target{},closed_popup{};
+    bool pointer_consumed{},wheel_consumed{},keyboard_consumed{};
+};
+// Frontmost visible pickable node wins; popup layers use the same paint order.
+// The top visible modal traps input in its subtree. Outside dismissal consumes
+// the whole pointer gesture, including the later release. Stale layouts reject.
+TreeStatus ui_tree_interact(UiTree *, const ui::UiInput &,UiTreeRoute *route=nullptr);
+// Open requires a current layout and a preexisting Popup on an absolute Node.
+// Re-layout before interaction/draw after a successful open. Close immediately
+// hides the subtree (like Visibility, geometry still occupies layout), closes
+// nested popups and restores still-valid previous focus; no despawn or allocation.
+TreeStatus ui_tree_popup_open(UiTree *,ecs::EcsEntity);
+TreeStatus ui_tree_popup_close(UiTree *,ecs::EcsEntity);
+TreeStatus ui_tree_focus(UiTree *,ecs::EcsEntity); // zero clears focus
+ecs::EcsEntity ui_tree_focused(const UiTree *);
 // Emit into already-open renderer-agnostic UI frame. Keep the world and component
 // IDs alive; no structural changes or mutations of layout inputs between layout,
 // interact and draw. Interaction/scroll outputs apply to next layout. Drawing

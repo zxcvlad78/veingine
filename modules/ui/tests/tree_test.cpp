@@ -285,6 +285,67 @@ static void interaction() {
     ui_tree_destroy(t);
     ecs_destroy(w);
 }
+static void popup_interaction(){
+    auto *w=ecs_create({32,64,16});UiComponents ids{};
+    check(w&&ui_register_components(w,&ids)==ECS_OK,"popup registry");
+    auto *t=ui_tree_create({32,8,20});auto *ctx=ui_create({4096,128,8,1,UiStyle{}});
+    check(t&&ctx,"popup tree");
+    const size_t bytes=ui_tree_stats(t).allocated_bytes;
+    auto absolute=[](float x,float y,float width,float height){Node n{};n.position_type=PositionType::Absolute;n.left=px(x);n.top=px(y);n.width=px(width);n.height=px(height);return n;};
+    Interaction interaction{};FocusTarget focus{};
+    const auto base=spawn(w,ids,absolute(0,0,100,100),{{},100});
+    const auto parent=spawn(w,ids,absolute(20,20,60,60),{{},-100});
+    const auto first=spawn(w,ids,absolute(5,5,20,20),{parent,0});
+    const auto second=spawn(w,ids,absolute(30,5,20,20),{parent,1});
+    const auto nested=spawn(w,ids,absolute(10,30,35,25),{parent,2});
+    const auto child=spawn(w,ids,absolute(3,3,12,12),{nested,0});
+    const auto nonmodal=spawn(w,ids,absolute(70,0,30,30),{{},200});
+    const auto nonmodal_child=spawn(w,ids,absolute(2,2,10,10),{nonmodal,0});
+    Popup modal{false,true,true,true},floating{false,false,true,true};
+    BackgroundColor red{{1,0,0,1}},green{{0,1,0,1}},blue{{0,0,1,1}};
+    check(ecs_add(w,parent,ids.popup,&modal)==ECS_OK&&ecs_add(w,nested,ids.popup,&modal)==ECS_OK&&
+          ecs_add(w,nonmodal,ids.popup,&floating)==ECS_OK&&ecs_add(w,base,ids.background,&red)==ECS_OK&&
+          ecs_add(w,parent,ids.background,&green)==ECS_OK&&ecs_add(w,nested,ids.background,&blue)==ECS_OK,"actual popup ECS components");
+    const EcsEntity controls[]{base,first,second,child,nonmodal_child};
+    for(auto e:controls)check(ecs_add(w,e,ids.interaction,&interaction)==ECS_OK&&ecs_add(w,e,ids.focus,&focus)==ECS_OK,"focusable controls");
+    auto layout=[&](){return ui_tree_layout(t,w,ids,{0,0,100,100});};
+    auto state=[&](EcsEntity e){return *static_cast<const Interaction *>(ecs_get_const(w,e,ids.interaction));};
+    auto open=[&](EcsEntity e){return static_cast<const Popup *>(ecs_get_const(w,e,ids.popup))->open;};
+    UiTreeRoute route{};auto input=[&](UiInput in){return ui_tree_interact(t,in,&route);};
+    check(layout()==TREE_OK&&ui_tree_focus(t,base)==TREE_OK&&ui_tree_focused(t)==base,"initial focus");
+    check(input({{5,5},0,true,true,false,0,nullptr,0})==TREE_OK&&state(base).pressed,"underlying capture");
+    check(ui_tree_popup_open(t,parent)==TREE_OK&&ui_tree_interact(t,{},&route)==TREE_STALE&&route.pointer_consumed&&layout()==TREE_OK&&ui_tree_focused(t)==first,"modal opening invalidates layout, traps focus and capture");
+    check(input({{5,5},0,true,true,false,0,nullptr,0})==TREE_OK&&route.pointer_consumed&&open(parent)&&!route.closed_popup.generation,"captured opening press cannot dismiss new modal");
+    check(input({{5,5},0,false,false,true,0,nullptr,0})==TREE_OK&&route.pointer_consumed&&!state(base).clicked&&!state(first).clicked,"release from before open cannot click underlying or popup");
+    check(input({{30,30},0,true,true,false,0,nullptr,0})==TREE_OK&&state(first).pressed&&!state(base).pressed&&route.focused==first,"frontmost modal pointer");
+    check(input({{30,30},0,false,false,true,0,nullptr,0})==TREE_OK&&state(first).clicked&&!state(base).clicked,"modal click");
+    check(input({{5,5},0,false,false,false,UI_TAB,nullptr,0})==TREE_OK&&route.focused==second&&!route.keyboard_target.generation&&route.keyboard_consumed,"Tab stays modal");
+    check(input({{5,5},0,false,false,false,UI_TAB|UI_SHIFT,nullptr,0})==TREE_OK&&route.focused==first,"reverse Tab");
+    check(input({{5,5},0,false,false,false,UI_ENTER,"z",1})==TREE_OK&&route.keyboard_target==first&&route.keyboard_consumed,"single keyboard and text recipient");
+    check(ui_tree_focus(t,second)==TREE_OK&&ui_tree_focus(t,base)==TREE_INVALID&&ui_tree_popup_open(t,nested)==TREE_OK&&layout()==TREE_OK&&route.closed_popup.generation==0&&ui_tree_focused(t)==child,"nested modal restores own focus");
+    check(ui_begin(ctx,{0,0,100,100},{})==UI_OK&&ui_tree_draw(t,ctx)==TREE_OK&&ui_end(ctx)==UI_OK,"popup paint");
+    UiDrawData draw{};check(ui_draw_data(ctx,&draw)==UI_OK&&draw.vertex_count==18&&draw.vertices[0].color[0]==1&&draw.vertices[6].color[1]==1&&draw.vertices[12].color[2]==1,"popup layers paint above ordinary later order and nested modal paints last");
+    check(input({{5,5},0,false,false,false,UI_ESCAPE,nullptr,0})==TREE_OK&&route.closed_popup==nested&&!open(nested)&&open(parent)&&route.keyboard_consumed&&ui_tree_focused(t)==second,"Escape closes only top modal and restores prior focus");
+    check(input({{5,5},-1,true,true,false,0,nullptr,0})==TREE_OK&&route.closed_popup==parent&&!open(parent)&&route.pointer_consumed&&route.wheel_consumed&&!state(base).pressed&&ui_tree_focused(t)==base,"outside modal dismissal consumes down and restores base focus");
+    check(input({{5,5},0,false,false,true,0,nullptr,0})==TREE_OK&&route.pointer_consumed&&!state(base).clicked,"outside dismissal consumes release too");
+    check(input({{5,5},0,true,true,false,0,nullptr,0})==TREE_OK&&state(base).pressed,"next independent gesture admitted");
+    check(input({{5,5},0,false,false,true,0,nullptr,0})==TREE_OK&&state(base).clicked,"underlying click works after dismissal");
+    check(ui_tree_popup_open(t,nonmodal)==TREE_OK&&layout()==TREE_OK,"nonmodal open");
+    check(input({{95,25},-1,true,true,false,0,nullptr,0})==TREE_OK&&route.pointer_consumed&&route.wheel_consumed&&!state(base).pressed&&!state(nonmodal_child).pressed,"blank popup blocks underlying pointer and wheel");
+    check(input({{5,5},0,false,false,true,0,nullptr,0})==TREE_OK&&route.pointer_consumed&&!state(base).clicked,"drag from blank popup consumes release outside");
+    check(input({{75,5},0,true,true,false,0,nullptr,0})==TREE_OK&&state(nonmodal_child).pressed&&route.focused==nonmodal_child,"nonmodal actual child and focus");
+    check(input({{75,5},0,false,false,true,0,nullptr,0})==TREE_OK&&state(nonmodal_child).clicked,"nonmodal click");
+    check(ui_tree_popup_close(t,nonmodal)==TREE_OK&&!open(nonmodal)&&ui_tree_focused(t)==base,"programmatic close restores focus");
+    check(ui_tree_popup_open(t,nonmodal)==TREE_OK&&layout()==TREE_OK&&input({{5,5},0,true,true,false,0,nullptr,0})==TREE_OK&&route.closed_popup==nonmodal&&route.pointer_consumed&&!state(base).pressed&&
+          input({{5,5},0,false,false,true,0,nullptr,0})==TREE_OK&&route.pointer_consumed&&!state(base).clicked,"nonmodal outside dismissal consumes whole gesture");
+    check(ui_tree_popup_open(t,parent)==TREE_OK&&layout()==TREE_OK&&ui_tree_focus(t,second)==TREE_OK&&ecs_despawn(w,second)==ECS_OK&&
+          input({})==TREE_STALE&&route.keyboard_consumed&&!ui_tree_focused(t).generation,"stale focused generation rejects event");
+    const auto replacement=spawn(w,ids,absolute(30,5,20,20),{parent,1});
+    check(replacement!=second&&ecs_add(w,replacement,ids.interaction,&interaction)==ECS_OK&&ecs_add(w,replacement,ids.focus,&focus)==ECS_OK&&layout()==TREE_OK&&ui_tree_focused(t)==first&&ui_tree_focus(t,second)==TREE_INVALID,"recycled slot cannot inherit stale focus");
+    check(ui_tree_popup_open(t,nested)==TREE_OK&&layout()==TREE_OK&&ui_tree_popup_close(t,parent)==TREE_OK&&!open(parent)&&!open(nested)&&ui_tree_focused(t)==base,"closing parent closes all descendants");
+    check(ui_tree_stats(t).allocated_bytes==bytes,"popup routing allocates no new scratch");
+    ui_destroy(ctx);ui_tree_destroy(t);ecs_destroy(w);
+}
 static uint64_t ns() {
     timespec t{};
     check(clock_gettime(CLOCK_MONOTONIC, &t) == 0, "clock");
@@ -350,7 +411,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     check(argc == 1, "args");
-    auto *small=ecs_create({2,15,4});check(small,"small world");
+    auto *small=ecs_create({2,ui_component_count()-1,4});check(small,"small world");
     const auto before=ecs_stats(small);UiComponents unchanged{};unchanged.node=77;
     check(ui_register_components(small,&unchanged)==ECS_LIMIT&&unchanged.node==77&&
           ecs_stats(small).components==before.components&&ecs_stats(small).allocated_bytes==before.allocated_bytes,
@@ -360,5 +421,6 @@ int main(int argc, char **argv) {
     layout_tests();
     grid_and_invalid_mapping();
     interaction();
+    popup_interaction();
     puts("ECS UI tests passed");
 }
