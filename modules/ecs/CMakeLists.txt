@@ -2,7 +2,9 @@ cmake_minimum_required(VERSION 3.25)
 project(veingine_ecs LANGUAGES CXX)
 option(VEINGINE_TESTS "Build engine tests" ON)
 option(VEINGINE_ECS_CHECK_ACCESS "Check scheduler ECS access declarations in non-Debug builds" OFF)
-add_library(veingine_ecs STATIC src/ecs.cpp)
+add_library(veingine_ecs STATIC
+    src/ecs.cpp src/access.cpp src/component.cpp src/table.cpp
+    src/sparse.cpp src/entity.cpp src/query.cpp)
 target_compile_features(veingine_ecs PUBLIC cxx_std_20)
 target_compile_definitions(veingine_ecs PUBLIC $<$<OR:$<CONFIG:Debug>,$<BOOL:${VEINGINE_ECS_CHECK_ACCESS}>>:VEINGINE_ECS_CHECK_ACCESS=1>)
 set_target_properties(veingine_ecs PROPERTIES CXX_EXTENSIONS OFF)
