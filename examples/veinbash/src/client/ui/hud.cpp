@@ -78,19 +78,21 @@ bool hud_label(ui::UiContext *ctx,const ui::UiFont &font,ui::UiRect r,const char
         (!ellipsis||ui::ui_text_scaled(ctx,font,{r.x+advance*scale,y},dots,sizeof(dots)-1,tint,scale));
     return ui::ui_pop_clip(ctx)&&ok;
 }
-void hud_commands(HudLayout *l,HudActionMask mask,bool global_build){
+void hud_commands(HudLayout *l,const ClientConfig &config,HudActionMask mask,bool global_build){
     if(!l)return;
     for(auto &cell:l->command_cells)cell={};
     const float slot=fmaxf(0,floorf(fminf((l->commands_frame.height-2*edge-(rows-1)*gap-20)/rows,
                        (l->commands_frame.width-2*edge-(cols-1)*gap)/cols)));
     const float gx=l->commands_frame.x+edge,gy=l->commands_frame.y+edge+20;
     unsigned n=0;
-    for(unsigned i=0;i<HUD_ACTION_COUNT;++i){
-        if(i==HUD_BUILD||!(mask&hud_action_bit(HudAction(i)))||n>=cols*rows||slot<=0)continue;
+    for(uint32_t row=0;row<config.action_count&&row<HUD_ACTION_COUNT;++row){
+        const auto action=config.action_order[row];
+        const auto i=uint32_t(action);
+        if(i>=HUD_ACTION_COUNT||i==HUD_BUILD||!config.actions[i].present||!(mask&hud_action_bit(action))||n>=cols*rows||slot<=0)continue;
         l->command_cells[i]={gx+(n%cols)*(slot+gap),gy+(n/cols)*(slot+gap),slot,slot};++n;
     }
     const float size=fminf(l->top_title.width,l->top_title.height);
-    l->global_build=global_build&&size>0?ui::UiRect{l->top_title.x+l->top_title.width-size,l->top_title.y,size,size}:ui::UiRect{};
+    l->global_build=global_build&&config.actions[HUD_BUILD].present&&size>0?ui::UiRect{l->top_title.x+l->top_title.width-size,l->top_title.y,size,size}:ui::UiRect{};
 }
 HudResourcePage hud_resource_page(const HudLayout &layout,uint32_t total,uint32_t offset){
     HudResourcePage page{};page.total=total;page.cells=layout.top_resources;

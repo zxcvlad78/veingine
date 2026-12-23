@@ -17,11 +17,12 @@ int main(){
           !v::hud_world_marker_visible(640,740,1280,800,46,208,48.f),
           "selected actor ring visible when header 46 is smaller than cull margin 48");
     v::ClientConfig cfg{};cfg.hud_height=208;cfg.header_height=46;cfg.map_side=180;cfg.group_count=10;
+    cfg.action_count=v::HUD_ACTION_COUNT;for(uint32_t i=0;i<v::HUD_ACTION_COUNT;++i){cfg.action_order[i]=v::HudAction(i);cfg.actions[i].present=true;}
     const float widths[]{960.f,1280.f,1920.f,3840.f},heights[]{640.f,800.f,1080.f,2160.f};
     for(float width:widths)for(float height:heights){
         auto l=v::hud_layout(width,height,cfg);
         const v::HudActionMask all=(v::HudActionMask(1)<<v::HUD_ACTION_COUNT)-1;
-        v::hud_commands(&l,all,true);
+        v::hud_commands(&l,cfg,all,true);
         check(within(l.top,{0,0,width,height})&&within(l.map,l.map_frame)&&within(l.details,l.details_frame)&&
               within(l.portrait,l.details_frame)&&within(l.status,l.details_frame)&&within(l.inventory,l.inventory_frame),"valid panels and contents");
         check(l.map_frame.x+l.map_frame.width<=l.details_frame.x+.001f&&
@@ -45,14 +46,14 @@ int main(){
         const auto second=l.command_cells[v::HUD_STOP];
         const auto third=l.command_cells[v::HUD_RECIPE];
         const v::HudActionMask worker=v::hud_action_bit(v::HUD_MOVE)|v::hud_action_bit(v::HUD_GATHER)|v::hud_action_bit(v::HUD_STOP);
-        v::hud_commands(&l,worker,false);
+        v::hud_commands(&l,cfg,worker,false);
         check(l.command_cells[v::HUD_RECIPE].width==0&&l.command_cells[v::HUD_ATTACK].width==0&&l.global_build.width==0,
               "irrelevant actions really removed from hit layout");
         const auto gather=l.command_cells[v::HUD_GATHER];
         check(l.command_cells[v::HUD_MOVE].x==first.x&&l.command_cells[v::HUD_STOP].x==second.x&&gather.x==third.x&&gather.y==third.y&&
               v::hud_hit(l,gather.x+gather.width*.5f,gather.y+gather.height*.5f)==v::HUD_GATHER,
               "visible actions packed without gaps and same hit geometry");
-        v::hud_commands(&l,v::hud_action_bit(v::HUD_FOCUS),true);
+        v::hud_commands(&l,cfg,v::hud_action_bit(v::HUD_FOCUS),true);
         const auto focus=l.command_cells[v::HUD_FOCUS];
         check(focus.x==first.x&&focus.y==first.y&&v::hud_hit(l,focus.x+focus.width*.5f,focus.y+focus.height*.5f)==v::HUD_FOCUS&&
               l.command_cells[v::HUD_MOVE].width==0,"resource inspection has only focus plus separate player Build");
@@ -61,6 +62,14 @@ int main(){
         check(v::hud_roster_capacity(l)>0,"unit roster slots fit");
         for(uint32_t i=0;i<v::hud_roster_capacity(l);++i)check(within(v::hud_roster_cell(l,i),l.roster),"roster slot bounds");
     }
+    auto reordered=v::hud_layout(1280,800,cfg);const auto swap=cfg.action_order[0];cfg.action_order[0]=cfg.action_order[1];cfg.action_order[1]=swap;
+    const auto all_mask_for_reorder=v::hud_action_bit(v::HUD_MOVE)|v::hud_action_bit(v::HUD_STOP);
+    v::hud_commands(&reordered,cfg,all_mask_for_reorder,false);
+    check(reordered.command_cells[v::HUD_STOP].x<reordered.command_cells[v::HUD_MOVE].x&&
+          v::hud_hit(reordered,reordered.command_cells[v::HUD_STOP].x+1,reordered.command_cells[v::HUD_STOP].y+1)==v::HUD_STOP,
+          "authored action order controls both rendering and hit geometry");
+    cfg.actions[v::HUD_MOVE].present=false;v::hud_commands(&reordered,cfg,all_mask_for_reorder,false);
+    check(reordered.command_cells[v::HUD_MOVE].width==0&&reordered.command_cells[v::HUD_STOP].width>0,"omitted local metadata hides action without creating a hit cell");
     const auto wide=v::hud_map_fit({10,20,180,180},512,256);
     const auto tall=v::hud_map_fit({10,20,180,180},256,512);
     check(wide.x==10&&wide.y==65&&wide.width==180&&wide.height==90&&

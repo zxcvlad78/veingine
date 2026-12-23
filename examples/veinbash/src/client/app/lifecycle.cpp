@@ -67,22 +67,24 @@ bool init(Client &c, const RunOptions &options) {
             return false;
         for(unsigned j=0;j<i;++j)if(c.keys[i]==c.keys[j])return false;
     }
-    for(unsigned i=0;i<PRODUCTION_CONTROL_COUNT;++i){
-        c.production_keys[i]=SDL_GetScancodeFromName(c.config->production_input[i]);
-        if(c.production_keys[i]==SDL_SCANCODE_UNKNOWN)return false;
-        for(const auto key:c.keys)if(key==c.production_keys[i])return false;
-        for(unsigned j=0;j<i;++j)if(c.production_keys[j]==c.production_keys[i])return false;
+    for(unsigned i=0;i<HUD_ACTION_COUNT;++i){
+        const auto &meta=c.config->actions[i];
+        if(!meta.keyboard)continue;
+        c.action_keys[i]=SDL_GetScancodeFromName(meta.hint);
+        if(c.action_keys[i]==SDL_SCANCODE_UNKNOWN||c.action_keys[i]==SDL_SCANCODE_ESCAPE)return false;
+        for(const auto key:c.keys)if(key==c.action_keys[i])return false;
+        for(unsigned j=0;j<i;++j)if(c.action_keys[i]==c.action_keys[j])return false;
     }
     c.snap_enabled=c.config->placement_snap_enabled;
     c.snap_toggle_key=SDL_GetScancodeFromName(c.config->snap_toggle_input);
     if(c.snap_toggle_key==SDL_SCANCODE_UNKNOWN||c.snap_toggle_key==SDL_SCANCODE_ESCAPE)return false;
     for(const auto key:c.keys)if(key==c.snap_toggle_key)return false;
-    for(const auto key:c.production_keys)if(key==c.snap_toggle_key)return false;
+    for(const auto key:c.action_keys)if(key==c.snap_toggle_key)return false;
     for(uint32_t i=0;i<c.config->group_count;++i){
         c.group_keys[i]=SDL_GetScancodeFromName(c.config->group_input[i]);
         if(c.group_keys[i]==SDL_SCANCODE_UNKNOWN||c.group_keys[i]==SDL_SCANCODE_ESCAPE||c.group_keys[i]==c.snap_toggle_key)return false;
         for(auto key:c.keys)if(key==c.group_keys[i])return false;
-        for(auto key:c.production_keys)if(key==c.group_keys[i])return false;
+        for(auto key:c.action_keys)if(key==c.group_keys[i])return false;
         for(uint32_t j=0;j<i;++j)if(c.group_keys[i]==c.group_keys[j])return false;
     }
     c.render =

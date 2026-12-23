@@ -196,7 +196,7 @@ void world_overlay(Client &c){
             outline(start->x,start->z,tint);
             r3::ScreenPoint3D pt{};
             if(project_ground(c,start->x,start->z,&pt)){
-                char label[144];snprintf(label,sizeof(label),"SUGGESTED HQ [%s]",c.config->input[FOUND_CONTROL]);
+                char label[144];snprintf(label,sizeof(label),"SUGGESTED HQ [%s]",c.config->actions[HUD_FOUND].hint);
                 const ui::UiRect suggested{pt.x-8,pt.y-30,ui::ui_measure_text(c.font.font,label,strlen(label)).x*.71f+16,25};
                 const ui::UiRect cursor_label{clamp(c.mx+12,0,float(c.w)-280),
                     clamp(c.my-30,float(c.config->header_height),float(c.h-c.config->hud_height)-27),272,25};

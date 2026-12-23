@@ -58,7 +58,7 @@ bool hud(Client &c){
     if(layout.global_build.width>0)title.width=fmaxf(0,layout.global_build.x-title.x-4);
     clipped_text(title,c.config->scenario_title,accent,.91f);
     if(layout.global_build.width>0){
-        const auto box=layout.global_build;icon(art.actions[HUD_BUILD],box);
+        const auto box=layout.global_build;icon(c.config->actions[HUD_BUILD].tile,box);
         if(hud_contains(box,c.mx,c.my)||c.choice_mode==HUD_BUILD||c.build_definition!=UINT32_MAX)ui::ui_border(c.hud,box,2,accent);
         const auto *key=action_key(c,HUD_BUILD);
         ui::ui_fill(c.hud,{box.x+2,box.y+2,15,12},{.015f,.015f,.015f,.83f});
@@ -135,7 +135,7 @@ bool hud(Client &c){
     const ResourceAmount *costs=nullptr;uint32_t cost_count=0;ecs::EcsEntity cost_stock{};
     if(needs_headquarters(c)){
         detail(29,"Click Found or choose green ground.",color(p.ui_valid),.76f);
-        snprintf(line,sizeof(line),"[%s] Found  |  [%s] Center",c.config->input[FOUND_CONTROL],c.config->input[CENTER_CONTROL]);
+        snprintf(line,sizeof(line),"[%s] Found  |  [%s] Center",c.config->actions[HUD_FOUND].hint,c.config->actions[HUD_CENTER].hint);
         detail(55,line,ink);
         snprintf(line,sizeof(line),"[%s] %s / free placement",c.config->snap_toggle_input,c.snap_enabled?"Grid":"Free");
         detail(83,line,muted);
@@ -341,11 +341,11 @@ bool hud(Client &c){
     if(queued)snprintf(line,sizeof(line),"%s | %llu queued",heading_commands,(unsigned long long)queued);
     else snprintf(line,sizeof(line),"%s",heading_commands);
     clipped_text(layout.commands_heading,
-        hover_action<HUD_ACTION_COUNT?action_name(hover_action):c.command_mode<HUD_ACTION_COUNT?action_name(c.command_mode):line,accent,.70f);
+        hover_action<HUD_ACTION_COUNT?action_name(c,hover_action):c.command_mode<HUD_ACTION_COUNT?action_name(c,c.command_mode):line,accent,.70f);
     for(unsigned i=0;i<HUD_ACTION_COUNT;++i){
         const auto act=HudAction(i);const auto box=layout.command_cells[i];
         if(!(box.width>0))continue;
-        uint32_t tile_id=art.actions[i];
+        uint32_t tile_id=c.config->actions[i].tile;
         if(act==HUD_GATHER&&capabilities.gather_tool<c.content->resource_count)tile_id=resource_icon(capabilities.gather_tool);
         icon(tile_id,box,white);
         if(hover_action==act||c.command_mode==act)ui::ui_border(c.hud,box,2,accent);
@@ -363,7 +363,7 @@ bool hud(Client &c){
         const auto popup=choice_panel(c,layout);
         hud_frame(c.hud,tex,art,popup);
         const uint32_t total=choice_total(c);
-        snprintf(line,sizeof(line),"%s  |  %u available",action_name(c.choice_mode),total);
+        snprintf(line,sizeof(line),"%s  |  %u available",action_name(c,c.choice_mode),total);
         clipped_text({popup.x+13,popup.y+5,popup.width-26,20},line,accent,.70f);
         for(uint32_t row=0;row<choice_rows;++row){
             const auto i=choice_index(c,c.choice_offset+row);if(i==UINT32_MAX)break;
@@ -391,9 +391,9 @@ bool hud(Client &c){
     }
     const char *status_text=c.status;char command_hint[256]{};
     if(hover_action<HUD_ACTION_COUNT){
-        status_text=action_help(hover_action);
+        status_text=action_help(c,hover_action);
         if(hover_action==HUD_GATHER&&capabilities.gather_tool<c.content->resource_count){
-            snprintf(command_hint,sizeof(command_hint),"Gather using %s. Shift+RMB queues.",prefab_name(*c.content->resources[capabilities.gather_tool]));
+            snprintf(command_hint,sizeof(command_hint),"%s [%s]",status_text,prefab_name(*c.content->resources[capabilities.gather_tool]));
             status_text=command_hint;
         }else if(c.selection.count>1&&capabilities.eligible[hover_action]){
             snprintf(command_hint,sizeof(command_hint),"%s  Eligible: %u/%u.",status_text,capabilities.eligible[hover_action],c.selection.count);

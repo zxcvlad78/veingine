@@ -14,6 +14,16 @@ extern "C" {
 }
 namespace veingine::examples::veinbash {
 namespace {
+constexpr const char *action_keys[]{"ui.move","ui.stop","ui.build","ui.recipe","ui.start_recipe","ui.train","ui.start_train","ui.cancel_train","ui.tool","ui.equip","ui.haul","ui.retry","ui.found","ui.cargo","ui.center","ui.attack","ui.gather","ui.construct","ui.focus"};
+static_assert(sizeof(action_keys)/sizeof(*action_keys)==HUD_ACTION_COUNT);
+}
+const char *hud_action_key(HudAction action){return action<HUD_ACTION_COUNT?action_keys[action]:nullptr;}
+bool hud_action_find(const char *key,HudAction *out){
+    if(!key||!out)return false;
+    for(uint32_t i=0;i<HUD_ACTION_COUNT;++i)if(!strcmp(action_keys[i],key)){*out=HudAction(i);return true;}
+    return false;
+}
+namespace {
 using lua_read::require;
 using lua_read::integer;
 using lua_read::max_array_size;
@@ -29,6 +39,7 @@ struct Parse {
 void parse_hud_art(lua_State *l,Parse &p,HudArt &art){
     lua_read::field(l,1,"hud_art");require(l,lua_istable(l,-1),"HUD art");
     const int t=lua_gettop(l);
+    lua_read::keys(l,t,{"atlas","columns","rows","tile_size","padding","frame","population","fallback","resources","actors","buildings"});
     string(l,t,"atlas",art.atlas,sizeof(art.atlas));
     art.columns=integer(l,t,"columns",1,64);art.rows=integer(l,t,"rows",1,64);
     art.tile_size=integer(l,t,"tile_size",8,1024);art.padding=integer(l,t,"padding",0,(art.tile_size-1)/2);
@@ -42,7 +53,7 @@ void parse_hud_art(lua_State *l,Parse &p,HudArt &art){
             slots[i]=uint32_t(n);lua_pop(l,1);}
         lua_pop(l,1);
     };
-    read_tiles("frame",art.frame,HUD_FRAME_COUNT);read_tiles("actions",art.actions,HUD_ACTION_COUNT);
+    read_tiles("frame",art.frame,HUD_FRAME_COUNT);
     art.population=integer(l,t,"population",0,max);art.fallback=integer(l,t,"fallback",0,max);
     const char *names[]{"resources","actors","buildings"};
     const HudIcon **lists[]{&art.resource_icons,&art.actor_icons,&art.building_icons};
@@ -60,6 +71,25 @@ void parse_hud_art(lua_State *l,Parse &p,HudArt &art){
             return strcmp(static_cast<const HudIcon *>(a)->key,static_cast<const HudIcon *>(b)->key);});
         for(uint32_t i=1;i<count;++i)require(l,strcmp(items[i-1].key,items[i].key)!=0,"duplicate HUD icon key");
         *lists[group]=items;*counts[group]=count;
+    }
+    lua_pop(l,1);
+}
+void parse_actions(lua_State *l,ClientConfig &c){
+    c.action_count=array(l,1,"actions",HUD_ACTION_COUNT);
+    const uint32_t max=c.hud_art.columns*c.hud_art.rows-1;
+    bool seen[HUD_ACTION_COUNT]{};
+    for(uint32_t i=0;i<c.action_count;++i){
+        lua_rawgeti(l,-1,int(i+1));require(l,lua_istable(l,-1),"UI action metadata");
+        const int t=lua_gettop(l);lua_read::keys(l,t,{"key","label","help","hint","keyboard","tile"});
+        char key[64]{};string(l,t,"key",key,sizeof(key));HudAction action{};
+        require(l,hud_action_find(key,&action)&&!seen[action],"unknown or duplicate UI action key");
+        seen[action]=true;c.action_order[i]=action;auto &meta=c.actions[action];meta.present=true;
+        string(l,t,"label",meta.label,sizeof(meta.label));string(l,t,"help",meta.help,sizeof(meta.help));
+        string(l,t,"hint",meta.hint,sizeof(meta.hint));meta.tile=integer(l,t,"tile",0,max);
+        lua_read::field(l,t,"keyboard");require(l,lua_isboolean(l,-1),"UI action keyboard flag");meta.keyboard=lua_toboolean(l,-1);lua_pop(l,1);
+        if(meta.keyboard)for(uint32_t j=0;j<i;++j){const auto &other=c.actions[c.action_order[j]];
+            require(l,!other.keyboard||strcmp(other.hint,meta.hint),"duplicate UI action hotkey");}
+        lua_pop(l,1);
     }
     lua_pop(l,1);
 }
@@ -102,7 +132,7 @@ int parse(lua_State *l) {
     require(l, !p.assigned && lua_istable(l, 1), "one client_config table required");
     auto &c = *p.out;
     lua_read::keys(l,1,{"title","scenario_title","font","hud_art","cursor_art","portrait","local_player","player_colors",
-        "input","production_input","group_input","edge_pan_pixels","order_marker_seconds","placement_snap_radius","placement_grid_radius","selection_ring_padding","selection_ring_width",
+        "input","actions","group_input","edge_pan_pixels","order_marker_seconds","placement_snap_radius","placement_grid_radius","selection_ring_padding","selection_ring_width",
         "snap_toggle_input","placement_snap_enabled","camera_pitch","camera_fov","min_height","max_height","camera_height","camera_speed","zoom_step","drag_threshold","pick_radius",
         "shadow_extent","shadow_caster_margin","shadow_depth","shadow_bias","exposure","sun_intensity","ao_radius","ao_strength","ao_bias","fog_memory_darkness",
         "rim_strength","rim_power","fog_density","fog_falloff","fog_base","group_double_click_ms","window_width","window_height","hud_height","map_side","header_height",
@@ -111,6 +141,7 @@ int parse(lua_State *l) {
     string(l, 1, "scenario_title", c.scenario_title, sizeof(c.scenario_title));
     string(l, 1, "font", c.font, sizeof(c.font));
     parse_hud_art(l,p,c.hud_art);
+    parse_actions(l,c);
     parse_cursor_art(l,p,c.cursor_art);
     parse_portrait(l,c.portrait);
     string(l,1,"local_player",c.local_player_id,sizeof(c.local_player_id));
@@ -135,11 +166,6 @@ int parse(lua_State *l) {
         lua_pop(l, 1);
     }
     lua_pop(l, 1);
-    require(l,array(l,1,"production_input",PRODUCTION_CONTROL_COUNT)==PRODUCTION_CONTROL_COUNT,"production control keys required");
-    for(unsigned i=0;i<PRODUCTION_CONTROL_COUNT;++i){
-        lua_rawgeti(l,-1,i+1);lua_read::string_at(l,-1,c.production_input[i],sizeof(c.production_input[i]),"invalid client string");lua_pop(l,1);
-    }
-    lua_pop(l,1);
     c.group_count=array(l,1,"group_input",max_control_groups);
     require(l,c.group_count>0,"control groups required");
     for(uint32_t i=0;i<c.group_count;++i){

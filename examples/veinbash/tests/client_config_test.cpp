@@ -37,8 +37,8 @@ int main(int argc,char **argv){
     check(v::portrait_settings_valid(c->portrait),"validated authored portrait settings");
     check(!strcmp(c->input[v::CAMERA_LEFT],"Left")&&!strcmp(c->input[v::CAMERA_RIGHT],"Right")&&
         !strcmp(c->input[v::CAMERA_UP],"Up")&&!strcmp(c->input[v::CAMERA_DOWN],"Down")&&
-        !strcmp(c->production_input[v::MOVE_CONTROL],"W")&&!strcmp(c->production_input[v::ATTACK_CONTROL],"A")&&
-        !strcmp(c->input[v::STOP_CONTROL],"S")&&!strcmp(c->production_input[v::GATHER_CONTROL],"D"),
+        !strcmp(c->actions[v::HUD_MOVE].hint,"W")&&!strcmp(c->actions[v::HUD_ATTACK].hint,"A")&&
+        !strcmp(c->actions[v::HUD_STOP].hint,"S")&&!strcmp(c->actions[v::HUD_GATHER].hint,"D"),
         "authored arrows for camera, WASD for orders");
     v::MatchPlayerDef players[]{{"covenant","west",false},{"wayfarers","east",true}};
     v::MatchConfig match{};match.players=players;match.player_count=2;
@@ -66,7 +66,7 @@ int main(int argc,char **argv){
     // Use real Lua schema, including an independently authored three-player fixture.
     const char prefix[]=R"LUA(
 local players={{id='north',tint={1,0,0}},{id='west',tint={0,1,0}},{id='east',tint={0,0,1}}}
-local conf={title='Test',scenario_title='Test',local_player='west',player_colors=players,font='a.ttf',cursor_art={paths={"ui/cursors/default.tex","ui/cursors/move.tex","ui/cursors/gather.tex","ui/cursors/gather_wood.tex","ui/cursors/gather_ore.tex","ui/cursors/construct.tex","ui/cursors/haul.tex","ui/cursors/inspect.tex","ui/cursors/invalid.tex","ui/cursors/attack.tex"},hot_x=5,hot_y=4,tools={{key="axe",tile=3},{key="pickaxe",tile=4}}},hud_art={atlas='ui.tex',columns=8,rows=8,tile_size=128,padding=2,frame={0,1,2,3,4,5,6,7},actions={8,9,10,11,12,13,12,14,15,16,17,18,19,17,34,36,15,10,34},population=25,fallback=31,resources={{key='example',tile=20}},actors={},buildings={}},
+local conf={title='Test',scenario_title='Test',local_player='west',player_colors=players,font='a.ttf',cursor_art={paths={"ui/cursors/default.tex","ui/cursors/move.tex","ui/cursors/gather.tex","ui/cursors/gather_wood.tex","ui/cursors/gather_ore.tex","ui/cursors/construct.tex","ui/cursors/haul.tex","ui/cursors/inspect.tex","ui/cursors/invalid.tex","ui/cursors/attack.tex"},hot_x=5,hot_y=4,tools={{key="axe",tile=3},{key="pickaxe",tile=4}}},hud_art={atlas='ui.tex',columns=8,rows=8,tile_size=128,padding=2,frame={0,1,2,3,4,5,6,7},population=25,fallback=31,resources={{key='example',tile=20}},actors={},buildings={}},
  portrait={size=192,refresh_hz=24,vertical_fov=.62,yaw=.22,pitch=.04,actor_center=.73,actor_span=.48,building_margin=1.15,key_yaw_offset=-.55,key_elevation=.64,background={.018,.027,.039},exposure=1,light={2.2,1.8,1.4},ambient={.10,.10,.12},sky={.25,.33,.42},ground={.14,.095,.06},rim={.38,.55,.72},rim_strength=.16},
  camera_height=18,camera_pitch=1.02,camera_fov=.90,min_height=6,max_height=48,camera_speed=17,zoom_step=.15,edge_pan_pixels=10,order_marker_seconds=1.4,placement_snap_radius=6,placement_grid_radius=8,selection_ring_padding=.30,selection_ring_width=2.5,snap_toggle_input="G",placement_snap_enabled=true,group_double_click_ms=300,group_input={"1","2","3","4","5","6","7","8","9","0"},
  drag_threshold=7,pick_radius=13,window_width=1280,window_height=800,hud_height=136,map_side=110,header_height=38,
@@ -75,17 +75,39 @@ local conf={title='Test',scenario_title='Test',local_player='west',player_colors
  exposure=1.05,sun_intensity=1,ao_radius=1.1,ao_strength=.65,ao_bias=.035,ao_samples=12,
  sun_rotation={-.4,.3,.12,.85},sky={.24,.32,.43},bounce={.13,.09,.055},rim={.37,.48,.65},fog={.16,.19,.23},
  rim_strength=.09,rim_power=4,fog_density=.009,fog_falloff=.065,fog_base=0,
- input={'Left','Right','Up','Down','H','F','S','Return'},production_input={'B','R','T','V','N','M','C','Q','E','L','A','W','D'},colors={clear={0,0,0},light={1,1,1},ambient={1,1,1},ground={0,0,0},
+ input={'Left','Right','Up','Down'},
+ actions={
+  {key="ui.move",label="Move",help="Move eligible units to ground. Shift+RMB queues.",hint="W",keyboard=true,tile=8},
+  {key="ui.stop",label="Stop",help="Stop selected workers; carried stock is preserved.",hint="S",keyboard=true,tile=9},
+  {key="ui.build",label="Build",help="Choose a building type, click a valid site.",hint="B",keyboard=true,tile=10},
+  {key="ui.recipe",label="Recipe",help="Choose real recipes at the selected finished workshop.",hint="R",keyboard=true,tile=11},
+  {key="ui.start_recipe",label="Produce",help="Start the selected material recipe.",hint="T",keyboard=true,tile=12},
+  {key="ui.train",label="Train",help="Choose a worker type at the selected training facility.",hint="N",keyboard=true,tile=13},
+  {key="ui.start_train",label="Recruit",help="Train a new worker from actual materials.",hint="M",keyboard=true,tile=12},
+  {key="ui.cancel_train",label="Cancel",help="Cancel training; unused materials remain.",hint="C",keyboard=true,tile=14},
+  {key="ui.tool",label="Tool",help="Cycle authored tools for physical equipment.",hint="Q",keyboard=true,tile=15},
+  {key="ui.equip",label="Equip",help="Equip the selected carried item, or take it at the warehouse access.",hint="E",keyboard=true,tile=16},
+  {key="ui.haul",label="Haul",help="One eligible unit hauls the chosen finite source stock.",hint="Ctrl",keyboard=false,tile=17},
+  {key="ui.retry",label="Retry",help="Resume a paused logistics order with its existing cargo.",hint="L",keyboard=true,tile=18},
+  {key="ui.found",label="Found",help="Found your headquarters at the suggested valid site.",hint="Return",keyboard=true,tile=19},
+  {key="ui.cargo",label="Cargo",help="Cycle the actual available resource in the source.",hint="V",keyboard=true,tile=17},
+  {key="ui.center",label="Center",help="Center camera on the suggested headquarters site.",hint="H",keyboard=true,tile=34},
+  {key="ui.attack",label="Attack",help="Attack a visible enemy; right-click also uses context.",hint="A",keyboard=true,tile=36},
+  {key="ui.gather",label="Gather",help="Gather from a resource matching each equipped tool. Shift queues.",hint="D",keyboard=true,tile=15},
+  {key="ui.construct",label="Construct",help="Assign one eligible worker to an owned unfinished site.",hint="RMB",keyboard=false,tile=10},
+  {key="ui.focus",label="Focus",help="Center camera on the selection.",hint="F",keyboard=true,tile=34}
+ },colors={clear={0,0,0},light={1,1,1},ambient={1,1,1},ground={0,0,0},
  rough={0,0,0},blocked={0,0,0},ui_panel={0,0,0},ui_accent={1,1,1},ui_text={1,1,1},ui_muted={0,0,0},ui_valid={0,1,0},ui_warning={1,0,0},map_path={.5,.4,.3},map_obstacle={.1,.2,.1}}}
 )LUA";
-    char source[8192]{};
-    const char *variants[]{"conf.frame_hz=30; client_config(conf)","conf.tick_hz=60; client_config(conf)",
+    char source[16384]{};
+    const char *variants[]{"conf.frame_hz=30; conf.actions[1],conf.actions[2]=conf.actions[2],conf.actions[1]; conf.actions[2].label='Advance'; client_config(conf)","table.remove(conf.actions,10); client_config(conf)","conf.tick_hz=60; client_config(conf)",
         "conf.group_input={'1','1'}; client_config(conf)","conf.group_double_click_ms=0; client_config(conf)","conf.fog_memory_darkness=1.1; client_config(conf)","conf.fog_budget_mib=8; client_config(conf)","conf.frame_hz=0; client_config(conf)","conf.background_frame_hz=61; client_config(conf)",
         "conf.portrait=nil; client_config(conf)","conf.portrait.size=4096; client_config(conf)","conf.portrait.refresh_hz=0; client_config(conf)","conf.portrait.vertical_fov=0; client_config(conf)",
         "conf.portrait.actor_center=1; conf.portrait.actor_span=1; client_config(conf)","conf.portrait.light[1]=-1; client_config(conf)","conf.portrait.background[3]=2; client_config(conf)",
-        "conf.hud_art.actions[1]=100; client_config(conf)","conf.hud_art.padding=64; client_config(conf)","conf.hud_art.resources[2]=conf.hud_art.resources[1]; client_config(conf)",
+        "conf.actions[1].tile=100; client_config(conf)","conf.hud_art.padding=64; client_config(conf)","conf.hud_art.resources[2]=conf.hud_art.resources[1]; client_config(conf)",
         "conf.cursor_art.paths[10]=nil; client_config(conf)","conf.cursor_art.hot_x=-1; client_config(conf)","conf.cursor_art.tools[2]=conf.cursor_art.tools[1]; client_config(conf)","conf.cursor_art.tools[1].tile=8; client_config(conf)",
-        "conf.spawns={}; client_config(conf)","conf.actor_limit=1; client_config(conf)","conf.production_input[10]=nil; client_config(conf)",
+        "conf.spawns={}; client_config(conf)","conf.actor_limit=1; client_config(conf)","conf.actions[10]=nil; client_config(conf)",
+        "conf.actions[1].key=conf.actions[2].key; client_config(conf)","conf.actions[1].key='unknown'; client_config(conf)","conf.actions[1].hint=conf.actions[2].hint; client_config(conf)","conf.actions[1].keyboard=3; client_config(conf)",
         "players.extra=players[1]; client_config(conf)","players[2]=nil; client_config(conf)",
         "conf.sun_rotation={0,0,0,0}; client_config(conf)","players[1].controlled=true; client_config(conf)","players[1].id=players[2].id; client_config(conf)"};
     for(unsigned i=0;i<sizeof(variants)/sizeof(*variants);++i){
@@ -95,10 +117,15 @@ local conf={title='Test',scenario_title='Test',local_player='west',player_colors
               veinbash_test::wait_asset(server,handle,&info,5000),"fixture asset completion");
         if(i==0){
             c=static_cast<const v::ClientConfig *>(a::asset_get(server,handle,type));
+            check(c&&c->action_order[0]==v::HUD_STOP&&c->action_order[1]==v::HUD_MOVE&&
+                  !strcmp(c->actions[v::HUD_MOVE].label,"Advance"),"stable action keys bind metadata regardless of authored row order");
             v::MatchPlayerDef authored[]{{"east","e",false},{"north","n",true},{"west","w",true}};
             v::MatchConfig config{};config.players=authored;config.player_count=3;
             uint32_t index{};check(c&&c->frame_hz==30&&c->background_frame_hz==20&&v::client_view_bind(*c,config,&index)&&index==2,"three arbitrary view owner tint bindings");
 
+        }else if(i==1){
+            c=static_cast<const v::ClientConfig *>(a::asset_get(server,handle,type));
+            check(c&&c->action_count==v::HUD_ACTION_COUNT-1&&!c->actions[v::HUD_EQUIP].present&&c->actions[v::HUD_MOVE].present,"authored action subset remains valid");
         }else check(info.state==a::ASSET_FAILED&&!a::asset_get(server,handle,type),"invalid view config rejected");
         check(a::asset_release(server,handle)==a::ASSET_OK,"fixture release");
     }

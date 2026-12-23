@@ -9,26 +9,34 @@ struct ClientPalette {
     float clear[3], light[3], ambient[3], ground[3], rough[3], blocked[3], ui_panel[3], ui_accent[3],
         ui_text[3], ui_muted[3], ui_valid[3], ui_warning[3], map_path[3],map_obstacle[3];
 };
-enum InputControl : uint8_t { CAMERA_LEFT,CAMERA_RIGHT,CAMERA_UP,CAMERA_DOWN,CENTER_CONTROL,FOCUS_CONTROL,STOP_CONTROL,FOUND_CONTROL,INPUT_CONTROL_COUNT };
-enum ProductionControl : uint8_t { BUILD_CYCLE, RECIPE_CYCLE, RECIPE_START, CARGO_CYCLE, RECRUIT_CYCLE, RECRUIT_START, RECRUIT_CANCEL, TOOL_CYCLE, EQUIP_TOOL, LOGISTICS_RETRY, ATTACK_CONTROL, MOVE_CONTROL, GATHER_CONTROL, PRODUCTION_CONTROL_COUNT };
+enum InputControl : uint8_t { CAMERA_LEFT,CAMERA_RIGHT,CAMERA_UP,CAMERA_DOWN,INPUT_CONTROL_COUNT };
 enum HudAction : uint8_t {
     HUD_MOVE,HUD_STOP,HUD_BUILD,HUD_RECIPE,HUD_START_RECIPE,
     HUD_TRAIN,HUD_START_TRAIN,HUD_CANCEL_TRAIN,HUD_TOOL,HUD_EQUIP,
     HUD_HAUL,HUD_RETRY,HUD_FOUND,HUD_CARGO,HUD_CENTER,HUD_ATTACK,HUD_GATHER,HUD_CONSTRUCT,HUD_FOCUS,HUD_ACTION_COUNT
 };
+// Temporary native UI intent adapter. Metadata belongs to the authored keyed
+// rows, not parallel positional icon/label/input arrays. Local UI keys are not
+// portable simulation commands; arbitrary ability rows follow that registry.
+struct HudActionMeta {char label[64],help[256],hint[32];uint32_t tile;bool keyboard,present;};
+const char *hud_action_key(HudAction);
+bool hud_action_find(const char *key,HudAction *out);
 enum HudFrame : uint8_t { HUD_PANEL,HUD_HRAIL,HUD_VRAIL,HUD_TL,HUD_TR,HUD_BL,HUD_BR,HUD_SLOT,HUD_FRAME_COUNT };
 struct HudIcon { char key[128]; uint32_t tile; };
 enum CursorRole : uint8_t { CURSOR_DEFAULT,CURSOR_MOVE,CURSOR_GATHER,CURSOR_WOOD,CURSOR_ORE,CURSOR_CONSTRUCT,CURSOR_HAUL,CURSOR_INSPECT,CURSOR_INVALID,CURSOR_ATTACK,CURSOR_COUNT };
 struct CursorArt { char paths[CURSOR_COUNT][128]; uint32_t hot_x,hot_y; const HudIcon *tools; uint32_t tool_count; };
 struct HudArt {
     char atlas[256];
-    uint32_t columns,rows,tile_size,padding,frame[HUD_FRAME_COUNT],actions[HUD_ACTION_COUNT],population,fallback;
+    uint32_t columns,rows,tile_size,padding,frame[HUD_FRAME_COUNT],population,fallback;
     const HudIcon *resource_icons,*actor_icons,*building_icons;
     uint32_t resource_count,actor_count,building_count;
 };
 inline constexpr uint32_t max_control_groups=16; // bounded hotkey storage
 struct ClientConfig {
-    char title[128], scenario_title[128], font[128], input[INPUT_CONTROL_COUNT][32], production_input[PRODUCTION_CONTROL_COUNT][32];
+    char title[128], scenario_title[128], font[128], input[INPUT_CONTROL_COUNT][32];
+    HudActionMeta actions[HUD_ACTION_COUNT];
+    HudAction action_order[HUD_ACTION_COUNT];
+    uint32_t action_count;
     char group_input[max_control_groups][32];
     uint32_t group_count,group_double_click_ms;
     float edge_pan_pixels, order_marker_seconds, placement_snap_radius,placement_grid_radius,selection_ring_padding,selection_ring_width;

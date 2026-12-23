@@ -246,7 +246,7 @@ void input_event(Client &c,const SDL_Event &event){
                 c.build_definition=UINT32_MAX;c.command_mode=HUD_ACTION_COUNT;status(c,"Target mode cancelled.");
             }else{selection_clear(c.selection);c.selected_building={};c.selected_deposit=UINT32_MAX;}
             c.dragging=false;c.minimap_drag=false;
-        }else if(key==c.keys[FOCUS_CONTROL]){
+        }else if(c.config->actions[HUD_FOCUS].keyboard&&key==c.action_keys[HUD_FOCUS]){
             focus_selection(c);
         }else{
             uint32_t group=UINT32_MAX;

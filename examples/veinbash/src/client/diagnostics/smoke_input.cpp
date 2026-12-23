@@ -115,10 +115,10 @@ bool smoke_command(Client &c) {
     key(c.group_keys[0],SDL_KMOD_NONE);
     if(c.selection.count!=group_size||!contains(c,c.diagnostics.first_actor)||!contains(c,second_actor))return false;
     const auto camera_x=c.cx,camera_z=c.cz;
-    key(c.production_keys[MOVE_CONTROL],SDL_KMOD_NONE);
+    key(c.action_keys[HUD_MOVE],SDL_KMOD_NONE);
     if(c.command_mode!=HUD_MOVE)return false;
-    if(attack_count){key(c.production_keys[ATTACK_CONTROL],SDL_KMOD_NONE);if(c.command_mode!=HUD_ATTACK)return false;}
-    if(gather_count){key(c.production_keys[GATHER_CONTROL],SDL_KMOD_NONE);if(c.command_mode!=HUD_GATHER)return false;}
+    if(attack_count){key(c.action_keys[HUD_ATTACK],SDL_KMOD_NONE);if(c.command_mode!=HUD_ATTACK)return false;}
+    if(gather_count){key(c.action_keys[HUD_GATHER],SDL_KMOD_NONE);if(c.command_mode!=HUD_GATHER)return false;}
     key(SDL_SCANCODE_ESCAPE,SDL_KMOD_NONE);
     if(c.command_mode!=HUD_ACTION_COUNT||c.selection.count!=group_size||c.cx!=camera_x||c.cz!=camera_z)return false;
     puts("Veinbash input: authored WASD order keys do not pan the camera PASS");
@@ -152,7 +152,7 @@ bool smoke_command(Client &c) {
     }
     const auto queued=*static_cast<const MoveOrder *>(ecs::ecs_get_const(c.match->world.ecs,c.diagnostics.first_actor,c.match->world.movement));
     if(queued.route.index!=prior.route.index||queued.route.generation!=prior.route.generation)return false;
-    key(c.keys[STOP_CONTROL],SDL_KMOD_NONE);
+    key(c.action_keys[HUD_STOP],SDL_KMOD_NONE);
     for(uint32_t i=0;i<c.selection.count;++i){
         OrderView q{};if(!orders_view(c.match->orders,c.selection.entries[i],&q)||q.active||q.pending)return false;
     }
@@ -195,7 +195,7 @@ bool smoke_command(Client &c) {
         if(!inventory_quantity(stock,c.diagnostics.first_actor,item,&after)||before!=after)return false;
         uint32_t chosen{};if(!inventory_choose_slot(stock,c.diagnostics.first_actor,item,&chosen)||
             !view_input(c,box.x+box.width*.5f,box.y+box.height*.5f,false)||c.equipment_choice!=item)return false;
-        key(c.production_keys[EQUIP_TOOL],SDL_KMOD_NONE);
+        key(c.action_keys[HUD_EQUIP],SDL_KMOD_NONE);
         uint32_t equipped{};
         if(!inventory_slot_resource(stock,c.diagnostics.first_actor,chosen,&equipped)||equipped!=item||
            !inventory_quantity(stock,c.diagnostics.first_actor,item,&after)||before!=after)return false;

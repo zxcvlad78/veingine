@@ -82,7 +82,7 @@ struct Client {
     HudAction command_mode{HUD_ACTION_COUNT},choice_mode{HUD_ACTION_COUNT};
     uint32_t choice_offset{};
     SDL_Scancode snap_toggle_key{};bool snap_enabled{true};
-    SDL_Scancode keys[INPUT_CONTROL_COUNT]{},production_keys[PRODUCTION_CONTROL_COUNT]{},group_keys[max_control_groups]{};
+    SDL_Scancode keys[INPUT_CONTROL_COUNT]{},action_keys[HUD_ACTION_COUNT]{},group_keys[max_control_groups]{};
     uint32_t last_group{UINT32_MAX};uint64_t last_group_ns{};
     bool minimap_drag{},target_hostile{};
     r3::View3D view{};

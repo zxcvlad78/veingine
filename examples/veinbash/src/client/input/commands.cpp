@@ -253,7 +253,7 @@ bool any_actual_tool(Client &c){
 }
 CommandCapabilities command_capabilities(Client &c){
     CommandCapabilities result{};
-    auto add=[&](HudAction act,uint32_t count=1){result.mask|=hud_action_bit(act);result.eligible[act]+=count;};
+    auto add=[&](HudAction act,uint32_t count=1){if(c.config->actions[act].present){result.mask|=hud_action_bit(act);result.eligible[act]+=count;}};
     if(needs_headquarters(c)){add(HUD_FOUND);add(HUD_CENTER);return result;}
     if(c.selection.count){
         BuildingView haul_source_data{};const auto *haul_source=owned_building(c,c.haul_source,&haul_source_data);
@@ -295,6 +295,7 @@ CommandCapabilities command_capabilities(Client &c){
     return result;
 }
 bool action_enabled(Client &c,HudAction act){
+    if(act>=HUD_ACTION_COUNT||!c.config->actions[act].present)return false;
     if(act==HUD_BUILD)return player_build_available(c);
     // H remains a global camera shortcut after founding.
     if(act==HUD_CENTER)return true;
@@ -303,62 +304,12 @@ bool action_enabled(Client &c,HudAction act){
 HudLayout command_layout(Client &c,const CommandCapabilities &caps){
     auto layout=hud_layout(float(c.w),float(c.h),*c.config);
     layout.map=hud_map_fit(layout.map,c.content->map_width,c.content->map_depth);
-    hud_commands(&layout,caps.mask,player_build_available(c));return layout;
+    hud_commands(&layout,*c.config,caps.mask,action_enabled(c,HUD_BUILD));return layout;
 }
 HudLayout command_layout(Client &c){return command_layout(c,command_capabilities(c));}
-const char *action_name(HudAction a){
-    static constexpr const char *names[]{"Move","Stop","Build","Recipe","Produce","Train","Recruit","Cancel","Tool","Equip","Haul","Retry","Found","Cargo","Center","Attack","Gather","Construct","Focus"};
-    static_assert(sizeof(names)/sizeof(*names)==HUD_ACTION_COUNT);
-    return a<HUD_ACTION_COUNT?names[a]:"";
-}
-const char *action_help(HudAction a){
-    switch(a){
-    case HUD_MOVE:return "Move eligible units to ground. Shift+RMB queues.";
-    case HUD_GATHER:return "Gather from a resource matching each equipped tool. Shift queues.";
-    case HUD_CONSTRUCT:return "Assign one eligible worker to an owned unfinished site.";
-    case HUD_FOCUS:return "Center camera on the selection.";
-    case HUD_ATTACK:return "Attack a visible enemy; right-click also uses context.";
-    case HUD_STOP:return "Stop selected workers; carried stock is preserved.";
-    case HUD_BUILD:return "Choose a building type, click a valid site.";
-    case HUD_RECIPE:return "Choose real recipes at the selected finished workshop.";
-    case HUD_START_RECIPE:return "Start the selected material recipe.";
-    case HUD_TRAIN:return "Choose a worker type at the selected training facility.";
-    case HUD_START_TRAIN:return "Train a new worker from actual materials.";
-    case HUD_CANCEL_TRAIN:return "Cancel training; unused materials remain.";
-    case HUD_TOOL:return "Cycle authored tools for physical equipment.";
-    case HUD_EQUIP:return "Equip the selected carried item, or take it at the warehouse access.";
-    case HUD_HAUL:return "One eligible unit hauls the chosen finite source stock.";
-    case HUD_RETRY:return "Resume a paused logistics order with its existing cargo.";
-    case HUD_FOUND:return "Found your headquarters at the suggested valid site.";
-    case HUD_CARGO:return "Cycle the actual available resource in the source.";
-    case HUD_CENTER:return "Center camera on the suggested headquarters site.";
-    default:return "";
-    }
-}
-const char *action_key(const Client &c,HudAction a){
-    switch(a){
-    case HUD_MOVE:return c.config->production_input[MOVE_CONTROL];
-    case HUD_GATHER:return c.config->production_input[GATHER_CONTROL];
-    case HUD_CONSTRUCT:return "RMB";
-    case HUD_FOCUS:return c.config->input[FOCUS_CONTROL];
-    case HUD_ATTACK:return c.config->production_input[ATTACK_CONTROL];
-    case HUD_STOP:return c.config->input[STOP_CONTROL];
-    case HUD_BUILD:return c.config->production_input[BUILD_CYCLE];
-    case HUD_RECIPE:return c.config->production_input[RECIPE_CYCLE];
-    case HUD_START_RECIPE:return c.config->production_input[RECIPE_START];
-    case HUD_TRAIN:return c.config->production_input[RECRUIT_CYCLE];
-    case HUD_START_TRAIN:return c.config->production_input[RECRUIT_START];
-    case HUD_CANCEL_TRAIN:return c.config->production_input[RECRUIT_CANCEL];
-    case HUD_TOOL:return c.config->production_input[TOOL_CYCLE];
-    case HUD_EQUIP:return c.config->production_input[EQUIP_TOOL];
-    case HUD_HAUL:return "Ctrl";
-    case HUD_RETRY:return c.config->production_input[LOGISTICS_RETRY];
-    case HUD_FOUND:return c.config->input[FOUND_CONTROL];
-    case HUD_CARGO:return c.config->production_input[CARGO_CYCLE];
-    case HUD_CENTER:return c.config->input[CENTER_CONTROL];
-    default:return "";
-    }
-}
+const char *action_name(const Client &c,HudAction a){return a<HUD_ACTION_COUNT?c.config->actions[a].label:"";}
+const char *action_help(const Client &c,HudAction a){return a<HUD_ACTION_COUNT?c.config->actions[a].help:"";}
+const char *action_key(const Client &c,HudAction a){return a<HUD_ACTION_COUNT?c.config->actions[a].hint:"";}
 // Direct authored choice menu. The same index lookup drives click and rendering;
 // no copied recipe/building data or arbitrary key dispatch.
 uint32_t choice_count(const Client &c,HudAction mode){
@@ -413,10 +364,10 @@ bool open_choices(Client &c,HudAction action){
     c.choice_mode=action;c.choice_offset=0;return true;
 }
 bool invoke_action(Client &c,HudAction action){
-    if(!action_enabled(c,action)){status(c,action_help(action));return false;}
+    if(!action_enabled(c,action)){status(c,action_help(c,action));return false;}
     c.command_mode=HUD_ACTION_COUNT;c.choice_mode=HUD_ACTION_COUNT;const auto owner=c.match->players[c.local_player].entity;
     switch(action){
-    case HUD_MOVE:case HUD_HAUL:case HUD_ATTACK:case HUD_GATHER:case HUD_CONSTRUCT:c.command_mode=action;status(c,action_help(action));return true;
+    case HUD_MOVE:case HUD_HAUL:case HUD_ATTACK:case HUD_GATHER:case HUD_CONSTRUCT:c.command_mode=action;status(c,action_help(c,action));return true;
     case HUD_STOP:
         return submit_order(c,{ORDER_STOP},false);
     case HUD_BUILD:cycle_build(c);return true;
@@ -458,12 +409,8 @@ bool invoke_action(Client &c,HudAction action){
     }
 }
 HudAction key_action(const Client &c,SDL_Scancode key){
-    if(key==c.keys[CENTER_CONTROL])return HUD_CENTER;
-    if(key==c.keys[STOP_CONTROL])return HUD_STOP;
-    if(key==c.keys[FOUND_CONTROL])return HUD_FOUND;
-    const HudAction production[]{HUD_BUILD,HUD_RECIPE,HUD_START_RECIPE,HUD_CARGO,HUD_TRAIN,HUD_START_TRAIN,HUD_CANCEL_TRAIN,HUD_TOOL,HUD_EQUIP,HUD_RETRY,HUD_ATTACK,HUD_MOVE,HUD_GATHER};
-    static_assert(sizeof(production)/sizeof(*production)==PRODUCTION_CONTROL_COUNT);
-    for(unsigned i=0;i<PRODUCTION_CONTROL_COUNT;++i)if(key==c.production_keys[i])return production[i];
+    if(key==SDL_SCANCODE_UNKNOWN)return HUD_ACTION_COUNT;
+    for(uint32_t i=0;i<HUD_ACTION_COUNT;++i)if(c.config->actions[i].keyboard&&c.action_keys[i]==key)return HudAction(i);
     return HUD_ACTION_COUNT;
 }
 } // namespace veingine::examples::veinbash::client
