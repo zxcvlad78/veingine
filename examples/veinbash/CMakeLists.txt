@@ -24,8 +24,14 @@ add_library(veinbash_sim STATIC
     src/simulation/actors/navigation.cpp
     src/simulation/actors/actors.cpp
     src/simulation/actors/movement.cpp
+    src/simulation/actors/movement_routes.cpp
+    src/simulation/actors/movement_orders.cpp
     src/simulation/economy/inventory.cpp
     src/simulation/economy/logistics.cpp
+    src/simulation/economy/logistics_access.cpp
+    src/simulation/economy/logistics_routes.cpp
+    src/simulation/economy/logistics_tasks.cpp
+    src/simulation/economy/logistics_recipes.cpp
     src/simulation/economy/construction.cpp
     src/simulation/economy/recruitment.cpp)
 target_include_directories(veinbash_sim PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
