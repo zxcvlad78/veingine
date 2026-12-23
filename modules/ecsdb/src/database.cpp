@@ -27,10 +27,10 @@ Draft *draft_create(const Database *d){
     if(posix_memalign(&bytes,schema::registry_native_alignment(d),schema::registry_native_bytes(d)?schema::registry_native_bytes(d):1)!=0){draft_destroy(a);return nullptr;}
     a->bytes=static_cast<uint8_t *>(bytes);
     a->present=static_cast<uint8_t *>(calloc(count,1));
-    a->component_capacity=capacity;
-    a->components=static_cast<ecs::EcsComponent *>(malloc(size_t(capacity)*sizeof(ecs::EcsComponent)));
-    a->initials=static_cast<const void **>(malloc(size_t(capacity)*sizeof(void *)));
-    if(!a->bytes||!a->present||!a->components||!a->initials){draft_destroy(a);return nullptr;}
+    a->component_capacity=world?capacity:0;
+    if(world){a->components=static_cast<ecs::EcsComponent *>(malloc(size_t(capacity)*sizeof(ecs::EcsComponent)));
+        a->initials=static_cast<const void **>(malloc(size_t(capacity)*sizeof(void *)));}
+    if(!a->bytes||!a->present||(world&&(!a->components||!a->initials))){draft_destroy(a);return nullptr;}
     return a;
 }
 void draft_destroy(Draft *a){if(a){free(a->bytes);free(a->present);free(a->components);free(a->initials);free(a);}}

@@ -1,12 +1,12 @@
 #include "veingine/session/replication.hpp"
 namespace veingine::session {
 net::NetResult replica_send_server(net::Replicator *r, NetServer *s, NetPeerId peer, uint16_t channel,
-                                   uint16_t type, uint64_t sequence) {
+                                   uint16_t type, uint64_t sequence,net::ReplicaFilter filter) {
     if (!r || !s)
         return {net::net_invalid, 0, 0};
     const void *packet{};
     size_t written{};
-    if (net::replica_encode_view(r, sequence, &packet, &written) != net::REPLICA_OK)
+    if (net::replica_encode_view(r,sequence,&packet,&written,filter) != net::REPLICA_OK)
         return {net::net_invalid, 0, 0};
     return net_server_send(s, peer, channel, type, packet, written);
 }

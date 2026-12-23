@@ -26,12 +26,16 @@ Replicator *replica_create(ecs::EcsWorld *, ecs::EcsComponent identity, const sc
                            ReplicationConfig);
 void replica_destroy(Replicator *);
 ReplicaStats replica_stats(const Replicator *);
-// Full state of selected fields on NetworkIdentity entities; caller supplies nonzero sequence.
-ReplicaStatus replica_encode(Replicator *, uint64_t sequence, void *packet, size_t capacity, size_t *written);
+// Per-peer interest/visibility policy, evaluated before any entity IDs or
+// component data are written. Null callback explicitly selects all entities.
+// Pure trusted callback; may read authoritative policy data, not mutate ECS.
+struct ReplicaFilter {bool (*visible)(uint64_t identity,ecs::EcsEntity,void *user){};void *user{};};
+// Full state of selected fields on allowed NetworkIdentity entities; caller supplies nonzero sequence.
+ReplicaStatus replica_encode(Replicator *, uint64_t sequence, void *packet, size_t capacity, size_t *written,ReplicaFilter filter={});
 // Apply only to already-authorized/mapped ECS entities/components. No remote
 // structural edits; validate and decode entire packet before any mutation.
 ReplicaStatus replica_apply(Replicator *, const void *packet, size_t size);
 // Encodes into the replicator's bounded packet buffer. View borrowed until next encode_view.
 // Both outputs are cleared on failure when supplied.
-ReplicaStatus replica_encode_view(Replicator *, uint64_t sequence, const void **packet, size_t *written);
+ReplicaStatus replica_encode_view(Replicator *, uint64_t sequence, const void **packet, size_t *written,ReplicaFilter filter={});
 } // namespace veingine::net

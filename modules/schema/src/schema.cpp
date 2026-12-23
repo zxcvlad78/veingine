@@ -1,4 +1,5 @@
 #include "veingine/schema/schema.hpp"
+#include "veingine/schema/registry.hpp"
 #include "veingine/assets/file.hpp"
 #include <errno.h>
 #include <float.h>
@@ -297,9 +298,9 @@ bool wire_field_valid(const Property &p, const uint8_t *wire, size_t n) {
     }
 }
 }
-bool schema_wire_encode(const Schema &s, const void *value, void *wire, size_t size) {
-    size_t expected{};
-    if (!schema_wire_size(s,&expected)||size!=expected||(size&&(!value||!wire))) return false;
+namespace {
+bool wire_encode(const Schema &s,size_t expected,const void *value,void *wire,size_t size) {
+    if(size!=expected||(size&&(!value||!wire)))return false;
     if(!schema_value_valid(s,value))return false;
     auto *dst=static_cast<uint8_t *>(wire);
     const auto *src=static_cast<const uint8_t *>(value);
@@ -317,9 +318,8 @@ bool schema_wire_encode(const Schema &s, const void *value, void *wire, size_t s
     }
     return true;
 }
-bool schema_wire_decode(const Schema &s, const void *wire, size_t size, void *value) {
-    size_t expected{};
-    if(!schema_wire_size(s,&expected)||size!=expected||(size&&(!wire||!value)))return false;
+bool wire_decode(const Schema &s,size_t expected,const void *wire,size_t size,void *value){
+    if(size!=expected||(size&&(!wire||!value)))return false;
     const auto *src=static_cast<const uint8_t *>(wire);
     for(uint32_t i=0;i<s.property_count;++i){
         const auto &p=s.properties[i];const size_t n=width(p).size;
@@ -336,6 +336,12 @@ bool schema_wire_decode(const Schema &s, const void *wire, size_t size, void *va
     }
     return true;
 }
+
+} // namespace
+bool schema_wire_encode(const Schema &s,const void *value,void *wire,size_t size){size_t expected{};return schema_wire_size(s,&expected)&&wire_encode(s,expected,value,wire,size);}
+bool schema_wire_decode(const Schema &s,const void *wire,size_t size,void *value){size_t expected{};return schema_wire_size(s,&expected)&&wire_decode(s,expected,wire,size,value);}
+bool registry_wire_encode(const RegistryEntry &e,const void *value,void *wire,size_t size){return e.binding.schema&&wire_encode(*e.binding.schema,e.wire_size,value,wire,size);}
+bool registry_wire_decode(const RegistryEntry &e,const void *wire,size_t size,void *value){return e.binding.schema&&wire_decode(*e.binding.schema,e.wire_size,wire,size,value);}
 
 bool property_number(const Property &p,void *component,double value){
     const auto w=width(p);

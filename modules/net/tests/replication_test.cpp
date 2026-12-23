@@ -29,6 +29,7 @@ static EcsEntity spawn(EcsWorld *w, EcsComponent id, EcsComponent value, uint64_
           "spawn");
     return e;
 }
+static bool only_identity(uint64_t id,EcsEntity,void *user){return id==*static_cast<const uint64_t *>(user);}
 static void mixed_fields_test() {
     auto *w = ecs_create({8, 8, 8});
     EcsComponent id{}, a{}, b{};
@@ -104,7 +105,7 @@ int main(int argc,char **argv) {
               ecs_register(client_world, {4, 4, ECS_ARCHETYPE}, &cv) == ECS_OK,
           "schema");
     auto se = spawn(server_world, si, sv, 100, 42);
-    spawn(server_world, si, sv, 200, 99);
+    const auto se2=spawn(server_world,si,sv,200,99);
     auto ce2 = spawn(client_world, ci, cv, 200, 0);
     auto ce = spawn(client_world, ci, cv, 100, 0);
     check(se.index != ce.index && sv != cv, "different local entity/component IDs");
@@ -133,9 +134,17 @@ int main(int argc,char **argv) {
               *static_cast<uint32_t *>(ecs_get(client_world, ce2, cv)) == 99 &&
               replica_apply(c, packet, written) == REPLICA_STALE,
           "snapshot plus stale replay");
+    uint32_t changed=321,hidden=777;check(ecs_set(server_world,se,sv,&changed)==ECS_OK&&ecs_set(server_world,se2,sv,&hidden)==ECS_OK,"new visible and hidden states");
+    uint64_t visible=100;
+    auto *small=replica_create(server_world,si,&sf,1,{1,1,256,256});
+    check(small&&replica_encode(small,2,packet,sizeof(packet),&written,{only_identity,&visible})==REPLICA_OK&&
+          replica_stats(small).last_entities==1&&replica_apply(c,packet,written)==REPLICA_OK&&
+          *static_cast<const uint32_t *>(ecs_get_const(client_world,ce,cv))==321&&
+          *static_cast<const uint32_t *>(ecs_get_const(client_world,ce2,cv))==99,"filtered snapshot fits per-peer bound and doesn't disclose or alter hidden record");
+    replica_destroy(small);
     check(ecs_despawn(client_world, ce2) == ECS_OK &&
-              replica_encode(s, 2, packet, sizeof(packet), &written) == REPLICA_OK &&
-              replica_apply(c, packet, written) == REPLICA_UNKNOWN && replica_stats(c).last_sequence == 1,
+              replica_encode(s, 3, packet, sizeof(packet), &written) == REPLICA_OK &&
+              replica_apply(c, packet, written) == REPLICA_UNKNOWN && replica_stats(c).last_sequence == 2,
           "unknown entity");
     replica_destroy(s);
     replica_destroy(c);

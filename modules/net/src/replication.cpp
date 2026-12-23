@@ -114,7 +114,7 @@ static void sort(Binding *a, uint32_t n) {
         sift(0, i - 1);
     }
 }
-static ReplicaStatus collect(Replicator *r) {
+static ReplicaStatus collect(Replicator *r,ReplicaFilter filter={}) {
     ecs::EcsQuery q{};
     if (ecs::ecs_query_begin(r->world, {&r->identity, 1}, {}, &q) != ecs::ECS_OK)
         return REPLICA_INVALID;
@@ -124,14 +124,16 @@ static ReplicaStatus collect(Replicator *r) {
     while ((s = ecs::ecs_query_next(&q, &b)) == ecs::ECS_OK) {
         size_t stride{};
         const auto *ids =
-            static_cast<const NetworkIdentity *>(ecs::ecs_batch_column(&b, r->identity, &stride));
+            static_cast<const NetworkIdentity *>(ecs::ecs_batch_column_const(&b, r->identity, &stride));
         if (!ids || stride != sizeof(NetworkIdentity))
             return REPLICA_INVALID;
-        if (b.count > r->cfg.max_entities - n)
+        if (!filter.visible && b.count > r->cfg.max_entities - n)
             return REPLICA_LIMIT;
         for (uint32_t i = 0; i < b.count; ++i) {
             if (!ids[i].id)
                 return REPLICA_INVALID;
+            if(filter.visible&&!filter.visible(ids[i].id,b.entities[i],filter.user))continue;
+            if(n==r->cfg.max_entities)return REPLICA_LIMIT;
             r->bindings[n++] = {ids[i].id, b.entities[i]};
         }
     }
@@ -171,12 +173,12 @@ static bool read(Reader &r, uint64_t &v, unsigned n) {
     r.remaining -= n;
     return true;
 }
-ReplicaStatus replica_encode(Replicator *r, uint64_t seq, void *packet, size_t capacity, size_t *written) {
+ReplicaStatus replica_encode(Replicator *r, uint64_t seq, void *packet, size_t capacity, size_t *written,ReplicaFilter filter) {
     if (written)
         *written = 0;
     if (!r || !seq || !packet || !written)
         return REPLICA_INVALID;
-    const auto status = collect(r);
+    const auto status = collect(r,filter);
     if (status != REPLICA_OK)
         return status;
     const size_t available = capacity < r->cfg.max_packet_bytes ? capacity : r->cfg.max_packet_bytes;
@@ -202,7 +204,7 @@ ReplicaStatus replica_encode(Replicator *r, uint64_t seq, void *packet, size_t c
                 continue;
             if (patches == r->cfg.max_patches || !write(w, uint64_t(k)+1, 4) || codec.wire_size > w.remaining)
                 return REPLICA_LIMIT;
-            if (!schema::schema_wire_encode(*f.schema,value,w.bytes,codec.wire_size))
+            if (!schema::registry_wire_encode(codec,value,w.bytes,codec.wire_size))
                 return REPLICA_INVALID;
             ++fields;
             ++patches;
@@ -271,7 +273,7 @@ ReplicaStatus replica_apply(Replicator *r, const void *packet, size_t size) {
             const auto *current=ecs::ecs_get_const(r->world,entity,f.component);
             if(!current)return REPLICA_UNKNOWN;
             memcpy(r->decoded + offset, current, desc.size);
-            if (!schema::schema_wire_decode(*f.schema,input.bytes,c.wire_size,r->decoded+offset)||
+            if (!schema::registry_wire_decode(c,input.bytes,c.wire_size,r->decoded+offset)||
                 !schema::schema_value_valid(*f.schema,r->decoded+offset))
                 return REPLICA_INVALID;
             r->patches[n++] = {entity, f.component, offset};
@@ -294,14 +296,14 @@ ReplicaStatus replica_apply(Replicator *r, const void *packet, size_t size) {
     r->stats.last_patches = n;
     return REPLICA_OK;
 }
-ReplicaStatus replica_encode_view(Replicator *r, uint64_t sequence, const void **packet, size_t *written) {
+ReplicaStatus replica_encode_view(Replicator *r, uint64_t sequence, const void **packet, size_t *written,ReplicaFilter filter) {
     if (packet)
         *packet = nullptr;
     if (written)
         *written = 0;
     if (!r || !packet || !written)
         return REPLICA_INVALID;
-    auto status = replica_encode(r, sequence, r->packet, r->cfg.max_packet_bytes, written);
+    auto status = replica_encode(r, sequence, r->packet, r->cfg.max_packet_bytes, written,filter);
     if (status == REPLICA_OK)
         *packet = r->packet;
     return status;

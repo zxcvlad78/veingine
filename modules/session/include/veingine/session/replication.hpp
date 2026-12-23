@@ -9,7 +9,7 @@ namespace veingine::session {
 // Session transport
 // depends on net, not the other way around.
 net::NetResult replica_send_server(net::Replicator *, NetServer *, NetPeerId, uint16_t channel, uint16_t type,
-                                   uint64_t sequence);
+                                   uint64_t sequence,net::ReplicaFilter filter={});
 net::ReplicaStatus replica_receive(net::Replicator *, const NetSessionEvent &, NetPeerId authority,
                                    uint16_t channel,uint16_t type);
 } // namespace veingine::session

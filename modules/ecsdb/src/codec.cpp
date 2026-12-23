@@ -15,7 +15,7 @@ template<typename Present,typename Value> bool encode(const Database *d,Present 
         const auto &e=*schema::registry_entry(d,i);if(!present(i,e))continue;
         if(capacity-pos<4||e.wire_size>capacity-pos-4)return false;
         put(p+pos,i,4);pos+=4;
-        if(!schema::schema_wire_encode(*e.binding.schema,value(i,e),p+pos,e.wire_size))return false;
+        if(!schema::registry_wire_encode(e,value(i,e),p+pos,e.wire_size))return false;
         pos+=e.wire_size;++count;
     }
     put(p+12,count,4);*written=pos;return true;
@@ -46,7 +46,7 @@ bool draft_decode(Draft *a,const void *wire,size_t size){
         const auto i=uint32_t(get(p+pos,4));pos+=4;
         if(i>=total||(j&&i<=last)){draft_reset(a);return false;}last=i;
         const auto &e=*schema::registry_entry(d,i);
-        if(e.wire_size>size-pos||!draft_add_entry(a,&e)||!schema::schema_wire_decode(*e.binding.schema,p+pos,e.wire_size,a->bytes+e.native_offset)||
+        if(e.wire_size>size-pos||!draft_add_entry(a,&e)||!schema::registry_wire_decode(e,p+pos,e.wire_size,a->bytes+e.native_offset)||
            !schema::schema_value_valid(*e.binding.schema,e.binding.schema->storage.size?a->bytes+e.native_offset:nullptr)){
             draft_reset(a);return false;
         }

@@ -22,4 +22,9 @@ size_t registry_native_bytes(const Registry *);
 size_t registry_native_alignment(const Registry *);
 size_t registry_allocated_bytes(const Registry *);
 uint64_t registry_signature(const Registry *);
+// The entry was fully validated/size-computed at registry construction. Same
+// canonical payload codec, skips repeated structural size scan per instance.
+// Entry must be a live borrowed entry, not fabricated or mutated.
+bool registry_wire_encode(const RegistryEntry &,const void *value,void *wire,size_t size);
+bool registry_wire_decode(const RegistryEntry &,const void *wire,size_t size,void *value);
 } // namespace veingine::schema
