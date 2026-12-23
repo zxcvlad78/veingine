@@ -23,6 +23,6 @@ match_config{
  detour_near_metres=4,detour_max_metres=8,
  order_queue_capacity=8,order_queue_budget_mib=2,inventory_stacks=512,
  inventory_terms=32,inventory_budget_mib=8,economy_budget_mib=4,
- construction_limit=64,actor_limit=128,body_limit=512,
+ construction_limit=64,actor_limit=128,body_limit=512,corpse_loot_range=1.5,
  workers=2,job_grain=256,job_min_items=1024,job_min_cost=65536,estimated_move_cost=64
 }

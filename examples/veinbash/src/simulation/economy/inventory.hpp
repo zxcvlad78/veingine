@@ -6,6 +6,7 @@
 
 namespace veingine::examples::veinbash {
 struct Content;
+struct World;
 struct InventoryLedger;
 constexpr uint32_t inventory_no_item = UINT32_MAX;
 constexpr uint32_t inventory_no_tool = inventory_no_item;
@@ -106,6 +107,12 @@ bool inventory_integrity(const InventoryLedger *); // cold full ECS/pool audit
 // distance and work time. Every failed mutation leaves quantities unchanged.
 InventoryStatus inventory_transfer(InventoryLedger *, ecs::EcsEntity owner, ecs::EcsEntity src,
                                    ecs::EcsEntity dst, ResourceAmount);
+// Authorized match loot: transfer unreserved stock, or exactly one item
+// from a named occupied corpse slot. Source is verified as a retained dead
+// body in this same world. Recipient is owned by looter. No automatic equip.
+InventoryStatus inventory_loot_corpse(InventoryLedger *,const World &,ecs::EcsEntity looter,
+                                      ecs::EcsEntity corpse,ecs::EcsEntity recipient,
+                                      ResourceAmount,uint32_t source_slot=UINT32_MAX);
 // Transfer one actual resource into an explicit compatible slot atomically.
 InventoryStatus inventory_transfer_and_equip_slot(InventoryLedger *,ecs::EcsEntity owner,ecs::EcsEntity src,
                                                    ecs::EcsEntity actor,uint32_t slot,uint32_t resource);

@@ -57,12 +57,12 @@ void appearance_layouts(lua_State *l,Parse &p,MatchConfig &c){
 int parse(lua_State *l){
     auto &p=*static_cast<Parse *>(script::script_native_context(l));require(l,!p.assigned&&lua_istable(l,1),"one match_config table required");
     auto &c=*p.out;
-    keys(l,1,{"players","spawns","appearances","tick_hz","max_entities","max_components","max_archetypes","route_count","flow_budget_mib","terrain_budget_mib","identity_budget_mib","fog_budget_mib","workers","job_grain","job_min_items","job_min_cost","estimated_move_cost","inventory_stacks","inventory_terms","inventory_budget_mib","economy_budget_mib","construction_limit","actor_limit","body_limit","order_queue_capacity","order_queue_budget_mib","detour_near_metres","detour_max_metres"});
+    keys(l,1,{"players","spawns","appearances","tick_hz","max_entities","max_components","max_archetypes","route_count","flow_budget_mib","terrain_budget_mib","identity_budget_mib","fog_budget_mib","workers","job_grain","job_min_items","job_min_cost","estimated_move_cost","inventory_stacks","inventory_terms","inventory_budget_mib","economy_budget_mib","construction_limit","actor_limit","body_limit","corpse_loot_range","order_queue_capacity","order_queue_budget_mib","detour_near_metres","detour_max_metres"});
 #define I(member,key,lo,hi) c.member=integer(l,1,key,lo,hi)
 #define B(member,key,lo,hi) c.member=size_t(integer(l,1,key,lo,hi))*mib
     c.step_ns=1000000000ULL/integer(l,1,"tick_hz",15,240);
     I(world.ecs.max_entities,"max_entities",1,10000000);I(world.ecs.max_components,"max_components",1,65536);I(world.ecs.max_archetypes,"max_archetypes",1,65536);
-    I(actors.max_actors,"actor_limit",1,1000000);I(actors.max_bodies,"body_limit",c.actors.max_actors,c.world.ecs.max_entities);I(actors.max_routes,"route_count",1,64);
+    I(actors.max_actors,"actor_limit",1,1000000);I(actors.max_bodies,"body_limit",c.actors.max_actors,c.world.ecs.max_entities);c.corpse_loot_range=real(l,1,"corpse_loot_range",0,FLT_MAX);I(actors.max_routes,"route_count",1,64);
     B(actors.max_flow_bytes,"flow_budget_mib",1,64);B(world.terrain_bytes,"terrain_budget_mib",1,64);B(world.identity_bytes,"identity_budget_mib",1,512);
     require(l,uint64_t(c.actors.max_routes)*c.actors.max_flow_bytes<=256*mib,"aggregate flow budget exceeded");
     B(fog_bytes,"fog_budget_mib",1,256);I(jobs.worker_count,"workers",0,3);

@@ -22,6 +22,7 @@ struct MatchConfig {
     const MatchPlayerDef *players;uint32_t player_count;
     const MatchSpawnDef *spawns;uint32_t spawn_count;
     const AppearanceLayout *appearances{};uint32_t appearance_count{};
+    float corpse_loot_range{}; // metres between actual actor and corpse centers; zero disables loot
 };
 struct MatchPlayer {ecs::EcsEntity entity;const StartSite *start;char id[128];};
 // Observation-only action snapshot, captured before queued orders can replace
@@ -41,7 +42,7 @@ struct MatchRuntime {
     ecs::EcsEntity *dead_bodies{};uint32_t death_capacity{};
     uint32_t player_count{},initial_count{};uint64_t step_ns{},tick{};bool failed{};
     MatchActorFrame *frames{};uint32_t *frame_index{};uint32_t frame_count{},frame_capacity{};
-    uint64_t dropped_frames{};
+    uint64_t dropped_frames{};float corpse_loot_range{};
 };
 // Allocated at a stable address: systems borrow World and EconomyDefinitions.
 // Never copy/move a live match. Content/config assets must remain immutable and
@@ -68,8 +69,8 @@ bool match_order_can_issue(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity ac
 // and catalog fields are never serialized; portable immediate schemas are a
 // separate future adapter, like the existing portable actor order.
 enum ImmediateKind : uint8_t { IMMEDIATE_RECIPE,IMMEDIATE_RECRUIT,IMMEDIATE_CANCEL_RECRUIT,IMMEDIATE_EQUIP_SLOT,
-    IMMEDIATE_UNEQUIP_SLOT,IMMEDIATE_DISPOSE_CORPSE,IMMEDIATE_RETRY_LOGISTICS,IMMEDIATE_FOUND,IMMEDIATE_PLACE_SITE };
-struct ImmediateCommand {ecs::EcsEntity subject{},storage{};uint32_t choice{},slot{};float x{},z{};};
+    IMMEDIATE_UNEQUIP_SLOT,IMMEDIATE_DISPOSE_CORPSE,IMMEDIATE_RETRY_LOGISTICS,IMMEDIATE_FOUND,IMMEDIATE_PLACE_SITE,IMMEDIATE_LOOT_CORPSE };
+struct ImmediateCommand {ecs::EcsEntity subject{},storage{};uint32_t choice{},slot{};float x{},z{};uint64_t quantity{};};
 struct ImmediateResult {bool accepted{};uint32_t native_status{UINT32_MAX};ecs::EcsEntity created{};bool wrote_created{};};
 const char *immediate_key(ImmediateKind);
 ImmediateResult match_execute_immediate(MatchRuntime *,ecs::EcsEntity owner,ImmediateKind,const ImmediateCommand &);
@@ -82,6 +83,8 @@ RecruitmentStatus match_recruitment_start(MatchRuntime *,ecs::EcsEntity owner,ec
 RecruitmentStatus match_recruitment_cancel(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity building);
 InventoryStatus match_equip_slot(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity storage,uint32_t slot,uint32_t resource);
 InventoryStatus match_unequip_slot(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity actor,uint32_t slot);
+InventoryStatus match_loot_corpse(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity corpse,
+                                  ResourceAmount,uint32_t source_slot=UINT32_MAX);
 InventoryStatus match_dispose_empty_corpse(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity body);
 LogisticsStatus match_retry_logistics(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity actor);
 PlacementStatus match_check_placement(const MatchRuntime &,ecs::EcsEntity owner,uint32_t definition,float x,float z,bool headquarters);

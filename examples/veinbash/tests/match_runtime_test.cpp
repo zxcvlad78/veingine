@@ -382,6 +382,45 @@ int main(int argc,char **argv){
           "explicit empty corpse disposal frees retained capacity, stocked bodies survive unchanged");
     check(original.translation.y==death_pos.translation.y,"death does not invent an authoritative body elevation");
     v::match_destroy(duel);
+    // Actual near/dead/visible cross-owner loot, preserving source and
+    // destination reservations until all destination checks have passed.
+    duel_config.corpse_loot_range=1.f;
+    duel=v::match_create(&content,raw,weather,duel_config,{},error,sizeof(error));check(duel,"loot duel",error);
+    const auto victim=duel->initial_entities[0],looter=duel->initial_entities[1];
+    const auto former=duel->players[0].entity,taker=duel->players[1].entity;
+    stock=v::logistics_inventory(duel->logistics);
+    check(v::match_loot_corpse(duel,taker,looter,victim,{axe,1},0)==v::INVENTORY_INVALID&&
+          v::match_issue(duel,taker,&looter,1,{v::ORDER_ATTACK,{},victim},false).accepted==1,"living target cannot be looted");
+    for(uint32_t i=0;i<5&&v::world_alive(duel->world,victim);++i)check(v::match_tick(duel),"actual lethal attack");
+    const auto *corpse_pos=get<s::Transform>(*duel,victim,duel->world.scene.local);
+    check(corpse_pos&&v::world_corpse(duel->world,victim)&&
+          v::match_loot_corpse(duel,former,looter,victim,{axe,1},0)==v::INVENTORY_OWNER&&
+          v::match_loot_corpse(duel,taker,looter,victim,{axe,1},0)==v::INVENTORY_INVALID,
+          "foreign actor and remote corpse loot rejected");
+    const auto position=corpse_pos->translation;
+    check(v::match_issue(duel,taker,&looter,1,{v::ORDER_MOVE,{},{},{},position.x,position.z},false).accepted==1,
+          "walk physically to retained body");
+    for(uint32_t i=0;i<100&&!v::match_can_change_equipment(*duel,taker,looter);++i)check(v::match_tick(duel),"loot approach tick");
+    check(v::match_can_change_equipment(*duel,taker,looter)&&v::match_visible(*duel,taker,position.x,position.z),"stationary visible body");
+    const auto cap=*v::world_inventory_capacity(duel->world,looter);
+    const v::InventoryCapacity full{1,cap.mass_kg};
+    check(e::ecs_set(duel->world.ecs,looter,duel->world.inventory_capacity,&full)==e::ECS_OK&&
+          v::match_loot_corpse(duel,taker,looter,victim,{axe,1},0)==v::INVENTORY_CAPACITY&&
+          v::inventory_has_equipped(stock,victim,axe)&&v::inventory_has_equipped(stock,looter,axe),
+          "full recipient rejects before releasing corpse equipment reservation");
+    check(e::ecs_set(duel->world.ecs,looter,duel->world.inventory_capacity,&cap)==e::ECS_OK&&
+          v::match_loot_corpse(duel,taker,looter,victim,{axe,1})==v::INVENTORY_TOOL&&
+          v::match_loot_corpse(duel,taker,looter,victim,{axe,1},1)==v::INVENTORY_TOOL&&
+          v::match_loot_corpse(duel,taker,looter,victim,{axe,1},0)==v::INVENTORY_OK,
+          "explicit exact occupied slot removes one preserved item; no automatic equip");
+    uint64_t victim_qty{},looter_qty{},reserved{};
+    check(v::inventory_quantity(stock,victim,axe,&victim_qty)&&!victim_qty&&
+          v::inventory_quantity(stock,looter,axe,&looter_qty)&&looter_qty==2&&
+          v::inventory_equipped_quantity(stock,looter,axe,&reserved)&&reserved==1&&
+          v::inventory_integrity(stock)&&v::match_dispose_empty_corpse(duel,former,victim)==v::INVENTORY_OK&&
+          !e::ecs_alive(duel->world.ecs,victim)&&v::match_loot_corpse(duel,taker,looter,victim,{axe,1},0)==v::INVENTORY_INVALID,
+          "two actual items conserved and stale disposed corpse handle cannot be reused");
+    v::match_destroy(duel);
     a::asset_server_destroy(server);v::content_destroy(&content);
     puts("MatchRuntime: CPU-only deterministic authority, explicit deployment, placement rollback preflight, actual gather/drop and observation failure independence PASS");
 }
