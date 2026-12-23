@@ -41,7 +41,7 @@ struct Fixture {
 struct HaulSeed {
     uint64_t source_timber{}, carried_timber{}, site_planks{}, site_timber{};
 };
-static void fixture(Fixture &f, bool storage_full, const HaulSeed *haul = nullptr,uint64_t retry_ns=0,bool crowd=false,bool close=false,bool harvest=false) {
+static void fixture(Fixture &f, bool storage_full, const HaulSeed *haul = nullptr,uint64_t retry_ns=0,bool crowd=false,bool close=false,bool harvest=false,uint64_t handling_ns=0) {
     char error[256]{};
     char authored[sizeof(source)+64]{};
     const int size=snprintf(authored,sizeof(authored),"local harvest=%s %s",harvest?"true":"false",source);
@@ -68,7 +68,7 @@ static void fixture(Fixture &f, bool storage_full, const HaulSeed *haul = nullpt
     f.outputs[0] = {f.plank, 3};
     f.recipes[0] = {mill, UINT64_C(600000000), f.inputs, f.outputs, 1, 1};
     f.defs.content = &f.c;
-    f.defs.blocked_retry_ns=retry_ns;
+    f.defs.blocked_retry_ns=retry_ns;f.defs.handling_ns=handling_ns;
     f.defs.actors = f.actors_def;
     f.defs.actor_count = 2;
     f.defs.buildings = f.buildings;
@@ -635,7 +635,49 @@ static void harvest_tree(bool overlap){
     check(v::map_revision(f.w.map)==revision&&qty(f,f.store,f.timber)==5,"no repeat footprint release or resource mint");
     shutdown(f);
 }
+static void physical_handling(){
+    Fixture f{};const HaulSeed seed{2,0,0,0};
+    fixture(f,false,&seed,0,false,true,false,600000000);
+    check(v::logistics_haul(f.log,f.owner,f.worker,f.store,f.site,{f.timber,2})==v::LOGISTICS_OK,"assign timed haul");
+    v::LogisticsTask t{};
+    for(unsigned i=0;i<100&&v::logistics_task(f.log,f.worker,&t)&&t.phase!=v::LOGISTICS_LOADING;++i)tick(f);
+    check(t.phase==v::LOGISTICS_LOADING&&qty(f,f.store,f.timber)==2&&qty(f,f.worker,f.timber)==0,"loading starts with source stock unchanged");
+    for(unsigned i=0;i<5;++i){
+        tick(f);check(qty(f,f.store,f.timber)==2&&qty(f,f.worker,f.timber)==0,"no incomplete handling transfer");
+    }
+    tick(f);check(qty(f,f.store,f.timber)==0&&qty(f,f.worker,f.timber)==2,"load only after dwell");
+    for(unsigned i=0;i<200&&v::logistics_task(f.log,f.worker,&t)&&t.phase!=v::LOGISTICS_DELIVERING;++i)tick(f);
+    check(t.phase==v::LOGISTICS_DELIVERING&&qty(f,f.worker,f.timber)==2&&qty(f,f.site,f.timber)==0,"unloading starts with real cargo");
+    for(unsigned i=0;i<5;++i){tick(f);check(qty(f,f.worker,f.timber)==2&&qty(f,f.site,f.timber)==0,"no early unload");}
+    tick(f);check(qty(f,f.worker,f.timber)==0&&qty(f,f.site,f.timber)==2,"unload physical batch after dwell");
+    shutdown(f);
+}
+static void harvest_placement_access(){
+    Fixture f{};
+    fixture(f,false,nullptr,0,false,false,true);
+    const auto &tree=f.c.objects[0];uint32_t building{};
+    check(v::content_find_building(f.c,"sawmill",&building),"actual workshop definition");
+    const float last_x=tree.x+1,last_z=tree.z,open_x=tree.x,open_z=tree.z+1;
+    // Keep exactly one currently radius-clear harvest slot. The tree's
+    // own footprint is already blocked by the authoritative world overlay.
+    for(uint32_t cell=0;cell<v::map_cell_count(f.w.map);++cell){
+        float x{},z{};check(v::map_cell_center(f.w.map,cell,&x,&z),"harvest fixture cell");
+        if(hypotf(x-tree.x,z-tree.z)>tree.interact_range||
+           (x==last_x&&z==last_z)||(x==tree.x&&z==tree.z))continue;
+        check(v::map_block_footprint(f.w.map,x,z,1,1,true),"independent obstacle at access slot");
+    }
+    check(v::world_check_building_placement(&f.w,f.owner,building,last_x,last_z)==v::PLACEMENT_OK,
+          "candidate footprint itself is free");
+    check(!v::logistics_storage_placement_clear(f.log,building,last_x,last_z),
+          "foundation cannot seal last valid harvest approach");
+    check(v::map_block_footprint(f.w.map,open_x,open_z,1,1,false)&&
+          v::logistics_storage_placement_clear(f.log,building,last_x,last_z),
+          "another physical access slot permits same foundation");
+    shutdown(f);
+}
 int main() {
+    harvest_placement_access();
+    physical_handling();
     harvest_tree(false);harvest_tree(true);
     placement();
     delivery(false);

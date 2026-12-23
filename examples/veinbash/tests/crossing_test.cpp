@@ -59,13 +59,35 @@ static void shipped(const char *root) {
     v::World w{};
     check(v::world_create(&w,c,{{64,32,32},16*1024*1024}),"actual world with all authored blockers and roads");
     const auto &def=c->terrain;const auto &bridge=def.bridges[0];
-    const uint32_t first=bridge.along_x?(bridge.x0-1)+bridge.z0*def.columns:
-                         bridge.x0+(bridge.z0-1)*def.columns;
-    const uint32_t last=bridge.along_x?bridge.x1+bridge.z0*def.columns:
-                        bridge.x0+bridge.z1*def.columns;
     float sx{},sz{},gx{},gz{},x0{},z0{},x1{},z1{};
-    check(v::map_cell_center(w.map,first,&sx,&sz)&&v::map_cell_center(w.map,last,&gx,&gz)&&
-          v::terrain_bridge_rect(def,bridge,&x0,&z0,&x1,&z1),"actual approach and deck coordinates");
+    check(v::terrain_bridge_rect(def,bridge,&x0,&z0,&x1,&z1),"actual deck coordinates");
+    // A physical worker may be wider than one navigation cell. Pick a
+    // clearance-valid lane within the authored approach strips (not the
+    // outermost cell whose radius could intersect water alongside the deck).
+    const float radius=c->actors[0].radius;
+    uint32_t first=UINT32_MAX,last=UINT32_MAX;double best=INFINITY;
+    const uint32_t lane_begin=bridge.along_x?bridge.z0:bridge.x0,
+                   lane_end=bridge.along_x?bridge.z1:bridge.x1;
+    auto *probe=v::flow_create(v::map_cell_count(w.map),16*1024*1024);
+    check(probe!=nullptr,"approach reachability field");
+    for(uint32_t lane=lane_begin;lane<lane_end;++lane){
+        const uint32_t source=bridge.along_x?(bridge.x0-1)+lane*def.columns:
+                             lane+(bridge.z0-1)*def.columns;
+        const uint32_t target=bridge.along_x?bridge.x1+lane*def.columns:
+                             lane+bridge.z1*def.columns;
+        float px{},pz{},qx{},qz{};
+        uint32_t step{};
+        if(!v::map_cell_center(w.map,source,&px,&pz)||!v::map_cell_center(w.map,target,&qx,&qz)||
+           !v::map_footprint_clear(w.map,px,pz,2*radius,2*radius)||
+           !v::map_footprint_clear(w.map,qx,qz,2*radius,2*radius)||
+           !v::flow_build(probe,w.map,target,radius)||v::flow_next(probe,w.map,source,&step)!=v::FlowStatus::step)
+            continue;
+        const double offset=fabs(double(lane)+.5-(double(lane_begin)+lane_end)*.5);
+        if(offset<best){best=offset;first=source;last=target;}
+    }
+    v::flow_destroy(probe);
+    check(first!=UINT32_MAX&&last!=UINT32_MAX&&v::map_cell_center(w.map,first,&sx,&sz)&&
+          v::map_cell_center(w.map,last,&gx,&gz),"actual traversable approach lane");
     auto *actors=v::actors_create(&w,{8,4,16*1024*1024,64});
     e::EcsEntity owner{},actor{};
     check(actors&&v::world_add_player(&w,0,&owner)==e::ECS_OK,"actual actor runtime");

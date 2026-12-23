@@ -1756,6 +1756,8 @@ bool hud(Client &c) {
                 if(task.resource<c.content->resource_count&&task.phase!=LOGISTICS_COMPLETE)subject=c.content->resources[task.resource].name;
                 if(task.phase==LOGISTICS_EXTRACTING&&task.deposit_index<c.economy.deposit_count)
                     progress=float(double(task.elapsed_ns)/c.economy.deposits[task.deposit_index].work_ns);
+                else if((task.phase==LOGISTICS_LOADING||task.phase==LOGISTICS_DELIVERING)&&c.economy.handling_ns)
+                    progress=float(double(task.elapsed_ns)/c.economy.handling_ns);
             }
             for(uint32_t i=0;i<c.pending_count;++i){
                 ConstructionTask construction{};
@@ -2447,7 +2449,10 @@ bool smoke_production(Client &c,uint64_t step_ns,bool haul_outputs){
         const auto *hq_transform=local(c,headquarters);if(!hq_transform)return false;
         const auto hq=hq_transform->translation;
         ecs::EcsEntity site{};const float cell=map_cell_size(c.world.map);
-        for(unsigned ring=3;ring<12&&!site.generation;++ring)
+        const auto &shape=c.content->buildings[recipe.building];
+        const float span=fmaxf(shape.width,shape.depth);
+        const unsigned min_ring=unsigned(ceilf(span*.5f/cell)),max_ring=unsigned(ceilf(span*4/cell));
+        for(unsigned ring=min_ring;ring<max_ring&&!site.generation;++ring)
             for(int dz=-int(ring);dz<=int(ring)&&!site.generation;++dz)
                 for(int dx=-int(ring);dx<=int(ring)&&!site.generation;++dx){
                     if(abs(dx)!=int(ring)&&abs(dz)!=int(ring))continue;

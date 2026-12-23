@@ -239,7 +239,7 @@ void parse(lua_State *l, void *opaque) {
         lua_error(l);
     lua_call(l, 0, 1);
     const int root = lua_gettop(l);
-    const char *const allowed[]{"version", "tools", "actors", "buildings", "deposits", "recipes", "recruitments", "blocked_retry_ns"};
+    const char *const allowed[]{"version", "tools", "actors", "buildings", "deposits", "recipes", "recruitments", "blocked_retry_ns", "handling_ns"};
     keys(l, root, allowed);
     expect(l, number(l, root, "version") == 1, "unsupported economy version");
     auto &d = p.data;
@@ -255,6 +255,9 @@ void parse(lua_State *l, void *opaque) {
     field(l,root,"blocked_retry_ns");
     const bool retry_present=!lua_isnil(l,-1);lua_pop(l,1);
     if(retry_present)d.blocked_retry_ns=integer(l,root,"blocked_retry_ns",false);
+    field(l,root,"handling_ns");
+    const bool handling_present=!lua_isnil(l,-1);lua_pop(l,1);
+    if(handling_present)d.handling_ns=integer(l,root,"handling_ns",false);
 }
 assets::AssetError decode(const assets::AssetInput &in, assets::AssetArena *arena, void *user, void **out) {
     const auto *limits = static_cast<const ContentLimits *>(user);
@@ -478,7 +481,7 @@ const char *resolve(EconomyDefinitions &out, const EconomyContent &d, const Cont
         if(!inputs||!quantity_list(c,r.inputs,r.input_count,inputs,buildings[building]))
             return "recruitment materials exceed capacity or unknown resource";
     }
-    out.blocked_retry_ns=d.blocked_retry_ns;
+    out.blocked_retry_ns=d.blocked_retry_ns;out.handling_ns=d.handling_ns;
     out.source = &d;
     out.content = &c;
     return nullptr;

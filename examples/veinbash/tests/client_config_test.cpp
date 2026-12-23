@@ -48,6 +48,7 @@ local conf={title='Test',scenario_title='Test',players=players,spawns={{owner='e
     const char *variants[]{"conf.frame_hz=30; client_config(conf)","conf.tick_hz=60.000001; client_config(conf)",
         "conf.group_input={'1','1'}; client_config(conf)","conf.group_double_click_ms=0; client_config(conf)","conf.fog_memory_darkness=1.1; client_config(conf)","conf.fog_budget_mib=0; client_config(conf)","conf.frame_hz=0; client_config(conf)","conf.background_frame_hz=61; client_config(conf)",
         "conf.hud_art.actions[1]=100; client_config(conf)","conf.hud_art.padding=64; client_config(conf)","conf.hud_art.resources[2]=conf.hud_art.resources[1]; client_config(conf)",
+        "conf.cursor_art.paths[9]=nil; client_config(conf)","conf.cursor_art.hot_x=-1; client_config(conf)","conf.cursor_art.tools[2]=conf.cursor_art.tools[1]; client_config(conf)","conf.cursor_art.tools[1].tile=8; client_config(conf)",
         "conf.actor_limit=1; client_config(conf)","conf.production_input[10]=nil; client_config(conf)",
         "players.extra=players[1]; client_config(conf)","players[2]=nil; client_config(conf)",
         "conf.sun_rotation={0,0,0,0}; client_config(conf)","conf.spawns[2].owner='unknown'; client_config(conf)","players[1].controlled=true; client_config(conf)","players[1].id=players[2].id; client_config(conf)"};

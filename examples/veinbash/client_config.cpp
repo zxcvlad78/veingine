@@ -384,6 +384,11 @@ int parse_visuals(lua_State *l) {
                 b.path_control=true;b.path_layer=integer(l,pt,"layer",1,4)-1;
                 b.control_density=number(l,pt,"pixels_per_metre",.1f,64);
                 b.path_fade=number(l,pt,"edge_fade",.01f,100);b.control_strength=number(l,pt,"strength",.001f,1);
+                lua_getfield(l,pt,"edge_variation");const bool variation=!lua_isnil(l,-1);lua_pop(l,1);
+                if(variation){
+                    b.path_edge_variation=number(l,pt,"edge_variation",0,b.path_fade*.5f);
+                    b.path_noise_frequency=number(l,pt,"noise_frequency",.01f,10);
+                }
             }
             lua_pop(l,1);
 #define L(k,lo,hi) b.k=number(l,lt,#k,lo,hi)

@@ -16,7 +16,7 @@ visual_config {
          layers={
            albedo="textures/vein_terrain_albedo.texarray",orm="textures/vein_terrain_orm.texarray",normal="textures/vein_terrain_normal.texarray",
            world_uv=true,fallback_layer=2,relief_width=.3,relief_strength=.40,
-           path_control={layer=2,pixels_per_metre=5,edge_fade=1.2,strength=1},
+           path_control={layer=2,pixels_per_metre=5,edge_fade=1.2,edge_variation=.50,noise_frequency=.65,strength=1},
            noise_frequency=.11,noise_strength=.45,macro_frequency=.043,macro_strength=.23,
            -- Array order authored by terrain material export: ash, soil, moss, stone.
            rules={

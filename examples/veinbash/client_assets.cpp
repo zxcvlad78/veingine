@@ -186,7 +186,7 @@ bool create_materials(ClientAssets &a) {
             if(src.path_control){
                 const auto *c=client_content(a);
                 uint8_t *pixels{};size_t bytes{};
-                if(!c||!path_control_texture(*c,src.control_density,src.path_fade,src.path_layer,a.limits.max_host_bytes,&pixels,&bytes)){ok=false;break;}
+                if(!c||!path_control_texture(*c,src.control_density,src.path_fade,src.path_layer,a.limits.max_host_bytes,&pixels,&bytes,src.path_edge_variation,src.path_noise_frequency)){ok=false;break;}
                 b.control_origin[0]=-c->map_width*.5f;b.control_origin[1]=-c->map_depth*.5f;
                 b.control_extent[0]=c->map_width;b.control_extent[1]=c->map_depth;b.control_strength=src.control_strength;
                 char control_key[256]{};const int n=snprintf(control_key,sizeof(control_key),"generated/path_control/%s.tex",value.id);

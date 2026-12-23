@@ -4,6 +4,8 @@ return {
  version=1,
  -- Allow short continuous congestion to clear before pausing a real order.
  blocked_retry_ns=2000000000,
+ -- Physical batch loading/unloading, one authored handling cycle.
+ handling_ns=1000000000,
  tools={{resource="axe"},{resource="pickaxe"}},
  actors={
   {actor="roadwarden",capacity_units=12,capacity_kg=40,equipped_tool="pickaxe"},

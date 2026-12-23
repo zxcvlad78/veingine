@@ -23,7 +23,7 @@ constexpr char content[] = "return {version=2,resources={{id='wood',name='Wood',
                            "harvest={resource='wood',required_tool='tool',quantity=7,work_ns=1000000000,interact_range=3}}},"
                            "starts={{id='start',building='mill',x=0,z=0}}}}";
 constexpr char economy[] =
-    "return {version=1,blocked_retry_ns=1500000000,tools={{resource='tool'}},"
+    "return {version=1,blocked_retry_ns=1500000000,handling_ns=1000000000,tools={{resource='tool'}},"
     "actors={{actor='worker',capacity_units=5,capacity_kg=9,equipped_tool='tool'}},"
     "buildings={{building='mill',capacity_units=20,capacity_kg=40,access_x=2,access_z=0,interact_range=1}},"
     "deposits={{id='oak',resource='wood',required_tool='tool',quantity=100,work_ns=1200000000,x=5,z=5,"
@@ -68,7 +68,7 @@ int main(int argc, char **argv) {
               d.deposits[1].resource==wood&&d.deposits[1].required_tool==tool&&d.deposits[1].quantity==7&&
               d.deposits[1].x==15&&d.deposits[1].z==5&&d.deposits[1].interact_range==3&&
               d.recipes[0].inputs[0].resource == wood && d.recipes[0].outputs[0].resource == board &&
-              d.recipes[0].outputs[0].quantity == 2 && d.recruitment_count == 1 && d.blocked_retry_ns == 1500000000ULL &&
+              d.recipes[0].outputs[0].quantity == 2 && d.recruitment_count == 1 && d.blocked_retry_ns == 1500000000ULL && d.handling_ns==1000000000ULL &&
               d.recruitments[0].building == 0 && d.recruitments[0].actor == 0 &&
               d.recruitments[0].duration_ns == 3000000000ULL && d.recruitments[0].input_count == 1 &&
               d.recruitments[0].inputs[0].resource == wood && d.recruitments[0].inputs[0].quantity == 2,
@@ -79,6 +79,8 @@ int main(int argc, char **argv) {
     economy_definitions_destroy(&d);
     check(a::asset_release(server, h) == a::ASSET_OK, "release valid schema");
     const char *invalid[] = {
+        "return {version=1,handling_ns=-1,tools={},actors={},buildings={},deposits={},recipes={}}",
+        "return {version=1,handling_ns=0.5,tools={},actors={},buildings={},deposits={},recipes={}}",
         "return "
         "{version=1,tools={{resource='tool',unknown=1}},actors={},buildings={},deposits={},recipes={}}",
         "return "

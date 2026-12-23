@@ -171,7 +171,12 @@ int main(int argc,char **argv){
         const auto hq_pos=hq_transform->translation;
         e::EcsEntity site{};
         const float cell_size=v::map_cell_size(world.map);
-        for(unsigned ring=3;ring<12&&!site.generation;++ring)
+        // The search bounds are metres derived from the actual workshop
+        // footprint, not an implicit dependence on the old 2m cell size.
+        const auto &shape=c->buildings[recipe.building];
+        const unsigned min_ring=unsigned(ceil(fmax(shape.width,shape.depth)*.5/cell_size));
+        const unsigned max_ring=unsigned(ceil(fmax(shape.width,shape.depth)*4/cell_size));
+        for(unsigned ring=min_ring;ring<max_ring&&!site.generation;++ring)
             for(int dz=-int(ring);dz<=int(ring)&&!site.generation;++dz)
                 for(int dx=-int(ring);dx<=int(ring)&&!site.generation;++dx){
                     if(abs(dx)!=int(ring)&&abs(dz)!=int(ring))continue;
@@ -207,7 +212,27 @@ int main(int argc,char **argv){
             if(selected==UINT32_MAX)return false;
             builder=units[selected];
             const auto assigned=v::logistics_assign(log,owner,builder,v::logistics_deposit_entity(log,dep),site);
-            if(assigned!=v::LOGISTICS_OK){fprintf(stderr,"Assign %u resource %u site %.1f %.1f\n",unsigned(assigned),term.resource,site_center.x,site_center.z);return false;}
+            if(assigned!=v::LOGISTICS_OK){
+                const auto &d=economy.deposits[dep];
+                const auto *p=static_cast<const s::Transform *>(e::ecs_get_const(world.ecs,builder,world.scene.local));
+                const auto *a=static_cast<const v::Actor *>(e::ecs_get_const(world.ecs,builder,world.actor));
+                const float radius=c->actors[a->definition].radius;
+                uint32_t current{};float x{},z{};
+                v::map_world_to_cell(world.map,p->translation.x,p->translation.z,&current);
+                v::map_cell_center(world.map,current,&x,&z);
+                fprintf(stderr,"Assign %u resource %u site %.1f %.1f from worker %u (%.2f %.2f) cell center %.2f %.2f clear %d, deposit %u (%.2f %.2f range %.2f)\n",
+                    unsigned(assigned),term.resource,site_center.x,site_center.z,selected,p->translation.x,p->translation.z,x,z,
+                    int(v::map_footprint_clear(world.map,x,z,2*radius,2*radius)),dep,d.x,d.z,d.interact_range);
+                uint32_t legal=0;
+                for(uint32_t j=0;j<v::map_cell_count(world.map);++j){
+                    float px{},pz{};v::map_cell_center(world.map,j,&px,&pz);
+                    if(hypotf(px-d.x,pz-d.z)<=d.interact_range&&v::map_footprint_clear(world.map,px,pz,2*radius,2*radius)){
+                        ++legal;fprintf(stderr,"legal source cell %.2f %.2f\n",px,pz);
+                    }
+                }
+                fprintf(stderr,"legal source cells %u\n",legal);
+                return false;
+            }
             for(uint32_t i=0;i<360*cfg->tick_hz;++i){
                 if(!tick()||!v::inventory_quantity(stock,site,term.resource,&have))return false;
                 if(have>=term.quantity){

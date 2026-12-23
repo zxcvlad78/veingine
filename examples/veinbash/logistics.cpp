@@ -456,6 +456,13 @@ void tick_task(Logistics *l, ecs::EcsEntity actor, LogisticsTask &t, uint64_t dt
         pause(t, LOGISTICS_INTERRUPTED);
         return;
     }
+    // Loading and unloading are actual timed work while stationary at
+    // the access point. No inventory changes before the authored dwell;
+    // a move, cancel or interrupted access resets elapsed in normal logic.
+    if(storage||t.kind==LOGISTICS_HAUL){
+        t.elapsed_ns=elapsed(t.elapsed_ns,dt);
+        if(t.elapsed_ns<l->defs->handling_ns)return;
+    }
     if (t.kind == LOGISTICS_HAUL) {
         tick_haul_work(l, actor, t, storage);
         return;
@@ -716,6 +723,41 @@ bool logistics_storage_placement_clear(const Logistics *l, uint32_t definition, 
             diameter = fmaxf(diameter, content.actors[i].radius * 2);
     if (!diameter)
         diameter = map_cell_size(map); // no configured cargo actors; preserve goal cell
+    // A foundation may not seal the last physically usable harvesting
+    // position of a neighbouring solid source. A radius-clear cell must
+    // remain reachable in the local access circle after hypothetical raster
+    // overlay; no new blockers are installed during UI preflight.
+    const double size=map_cell_size(map);
+    const uint32_t cols=map_columns(map),rows=map_rows(map);
+    for(uint32_t i=0;i<l->defs->deposit_count;++i){
+        const auto &deposit=l->defs->deposits[i];
+        if(deposit.object_index==UINT32_MAX)continue;
+        const auto &object=content.objects[deposit.object_index];
+        if(object.width<=0||object.depth<=0)continue;
+        const double reach=double(deposit.interact_range)+diameter*.5+size;
+        if(fabs(double(x)-deposit.x)>double(candidate.width)*.5+reach||
+           fabs(double(z)-deposit.z)>double(candidate.depth)*.5+reach)continue;
+        uint64_t remaining{};
+        if(!inventory_deposit_remaining(l->stock,l->deposits[i],&remaining))return false;
+        if(!remaining)continue;
+        const double cx=double(deposit.x)/size+cols*.5,cz=double(deposit.z)/size+rows*.5;
+        const double extent=deposit.interact_range/size;
+        const uint32_t x0=uint32_t(fmax(0.,floor(cx-extent))),x1=uint32_t(fmin(cols-1.,floor(cx+extent)));
+        const uint32_t z0=uint32_t(fmax(0.,floor(cz-extent))),z1=uint32_t(fmin(rows-1.,floor(cz+extent)));
+        for(uint32_t actor=0;actor<l->defs->actor_count;++actor){
+            if(!l->defs->actors[actor].capacity_units||l->defs->actors[actor].capacity_kg<=0)continue;
+            const float width=content.actors[actor].radius*2;
+            bool legal=false,preserved=false;
+            for(uint32_t iz=z0;iz<=z1&&!preserved;++iz)for(uint32_t ix=x0;ix<=x1&&!preserved;++ix){
+                float px{},pz{};
+                if(!map_cell_center(map,ix+iz*cols,&px,&pz)||hypot(double(px)-deposit.x,double(pz)-deposit.z)>deposit.interact_range||
+                   !map_footprint_clear(map,px,pz,width,width))continue;
+                legal=true;
+                preserved=!map_footprints_share_cells(map,x,z,candidate.width,candidate.depth,px,pz,width,width);
+            }
+            if(legal&&!preserved)return false;
+        }
+    }
     auto access_clear = [&](const EconomyBuilding &def, const scene::Transform &tr, bool own) {
         if (!def.capacity_units || def.capacity_kg <= 0)
             return true;

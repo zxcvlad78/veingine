@@ -60,6 +60,7 @@ struct EconomyContent {
     const RecruitmentDef *recruitments{};
     uint32_t recruitment_count{};
     uint64_t blocked_retry_ns{}; // permitted continuous blocked movement time; zero pauses immediately
+    uint64_t handling_ns{}; // physical loading/unloading dwell per carried batch; zero for instant-transfer scenarios
 };
 assets::AssetLoader economy_content_asset_loader(const ContentLimits *);
 const void *economy_content_type_tag();
@@ -117,6 +118,7 @@ struct EconomyDefinitions {
     const EconomyRecruitment *recruitments{};
     uint32_t recruitment_count{};
     uint64_t blocked_retry_ns{}; // permitted continuous blocked movement time; zero pauses immediately
+    uint64_t handling_ns{}; // physical loading/unloading dwell per carried batch; zero for instant-transfer scenarios
 };
 // Borrow both original assets without mutation while resolved data is in use.
 // Initialize output with {}. On failure it is unchanged. Caller owns resolved arrays.

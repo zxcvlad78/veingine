@@ -11,7 +11,7 @@ struct VisualLayerBlend {
     bool enabled,world_uv;
     uint32_t fallback_layer;
     bool path_control; uint32_t path_layer;
-    float control_density,path_fade,control_strength;
+    float control_density,path_fade,control_strength,path_edge_variation,path_noise_frequency;
     float relief_width,relief_strength,noise_frequency,noise_strength,macro_frequency,macro_strength;
     char albedo[256],orm[256],normal[256];
     VisualLayerRule rules[4]; // renderer layer contract; order corresponds to authored arrays
