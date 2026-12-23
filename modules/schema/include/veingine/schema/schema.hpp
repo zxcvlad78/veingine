@@ -34,6 +34,9 @@ struct ComponentBinding { const Schema *schema; ecs::EcsComponent component; };
 bool schema_valid(const Schema &);
 bool property_format(const Property &, const void *component, char *out, size_t capacity);
 bool property_parse(const Property &, void *component, const char *text);
+// Native numeric adapter (e.g. Lua number): finite exact-width conversion,
+// reject fractional/inexact integer values outside binary64 safe integer range.
+bool property_number(const Property &,void *component,double value);
 // Portable fixed-width component payload, in descriptor property order. Only
 // reflected fields are represented; no padding, host pointers or ECS handles.
 // A schema must be validated once before use. Text fields are fixed capacity,
@@ -46,6 +49,9 @@ bool schema_value_valid(const Schema &, const void *value);
 bool schema_default_valid(const Schema &);
 bool schema_wire_size(const Schema &, size_t *out);
 uint64_t schema_wire_signature(const Schema &);
+// Shared hash of a stable-key-sorted schema projection (ECSDB/net).
+uint64_t schema_set_signature_begin(uint32_t count);
+uint64_t schema_set_signature_add(uint64_t signature,const Schema &);
 bool schema_wire_encode(const Schema &, const void *value, void *wire, size_t size);
 bool schema_wire_decode(const Schema &, const void *wire, size_t size, void *value);
 // Project schema file, not executable code. Loader owns all descriptor storage.

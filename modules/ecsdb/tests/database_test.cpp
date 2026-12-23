@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 extern "C" {
 #include <lua.h>
 #include <lauxlib.h>
@@ -33,7 +34,42 @@ constexpr s::Schema motion_a{"motion","Motion",fields_a,&defaults_a,{sizeof(Moti
 constexpr s::Schema motion_b{"motion","Motion",fields_b,&defaults_b,{sizeof(MotionB),alignof(MotionB),e::ECS_SPARSE},4,false,validate_b};
 constexpr s::Schema tag{"swimmer","Swimmer",nullptr,nullptr,{0,1,e::ECS_ARCHETYPE},0,false};
 constexpr s::Schema marker{"marker","Marker",nullptr,nullptr,{0,1,e::ECS_ARCHETYPE},0,false};
-int main(){
+static double now_ms(){timespec t{};clock_gettime(CLOCK_MONOTONIC,&t);return double(t.tv_sec)*1e3+double(t.tv_nsec)*1e-6;}
+static void register_bundle(){
+    auto *w=e::ecs_create({8,8,8});check(w,"registration world");
+    const char *need_motion[]{"motion"};const char *need_swimmer[]{"swimmer"};
+    const d::ComponentSpec cycle[]{{&tag,need_motion,1},{&motion_a,need_swimmer,1}};
+    check(!d::database_register(w,cycle,2,4096)&&e::ecs_stats(w).components==0,"registration cycle atomic");
+    const d::ComponentSpec specs[]{{&tag,need_motion,1},{&motion_a,nullptr,0}};
+    auto *db=d::database_register(w,specs,2,4096);check(db&&e::ecs_stats(w).components==2,"atomic named registration");
+    auto *draft=d::draft_create(db);e::EcsEntity entity{};
+    check(draft&&d::draft_add(draft,"swimmer")&&d::draft_spawn(draft,&entity)==e::ECS_OK,"real requirement composition");
+    const auto *binding=d::database_find(db,"motion");
+    const auto *motion=static_cast<const MotionA *>(e::ecs_get_const(w,entity,binding->component));
+    check(motion&&motion->speed==defaults_a.speed&&!strcmp(motion->label,defaults_a.label),"schema default used by ECS requirement without duplicate value declaration");
+    d::draft_destroy(draft);d::database_destroy(db);e::ecs_destroy(w);
+}
+static void bulk_bench(){
+    constexpr uint32_t count=100000;
+    auto *w=e::ecs_create({count,8,8});e::EcsComponent motion{},swimmer{};
+    check(w&&e::ecs_register(w,motion_a.storage,&motion)==e::ECS_OK&&e::ecs_register(w,tag.storage,&swimmer)==e::ECS_OK,"bench registry");
+    const d::Binding bindings[]{{&motion_a,motion},{&tag,swimmer}};
+    auto *db=d::database_create(w,bindings,2,4096);auto *draft=d::draft_create(db);
+    auto *entities=static_cast<e::EcsEntity *>(malloc(size_t(count)*sizeof(e::EcsEntity)));
+    check(db&&draft&&entities&&d::draft_add(draft,"motion")&&d::draft_add(draft,"swimmer"),"bench draft");
+    const e::EcsComponent types[]{motion,swimmer};
+    check(e::ecs_reserve(w,{types,2},count)==e::ECS_OK,"bench reserve");
+    const auto before=e::ecs_stats(w).allocated_bytes;
+    const double t=now_ms();check(d::draft_spawn_many(draft,count,entities)==e::ECS_OK,"bench spawn");
+    const double elapsed=now_ms()-t;
+    for(uint32_t i=0;i<count;++i){const auto *v=static_cast<const MotionA *>(e::ecs_get_const(w,entities[i],motion));check(v&&v->speed==defaults_a.speed&&e::ecs_has(w,entities[i],swimmer),"bench actual rows");}
+    check(e::ecs_stats(w).allocated_bytes==before,"reserved ECS memory unchanged");
+    printf("ECSDB synthetic 100k actual bulk ECS entities: %.3f ms, %zu ECS allocated bytes, no increase after reserve\n",elapsed,before);
+    free(entities);d::draft_destroy(draft);d::database_destroy(db);e::ecs_destroy(w);
+}
+int main(int argc,char **argv){
+    if(argc==2&&!strcmp(argv[1],"--bench")){bulk_bench();return 0;}
+    register_bundle();
     auto *a=e::ecs_create({20,20,20}),*b=e::ecs_create({20,20,20});
     e::EcsComponent ma{},mb{},ta{},tb{},dummy{},dependency{},native_only{};
     check(a&&b&&e::ecs_register(a,motion_a.storage,&ma)==e::ECS_OK&&e::ecs_register(a,tag.storage,&ta)==e::ECS_OK&&
@@ -59,7 +95,7 @@ int main(){
     // marker tag entry precedes motion; locate bool after four-byte float.
     bytes[28]=2;check(!d::draft_decode(y,bytes,written),"reject invalid bool payload");bytes[28]=1;
     lua_settop(l,0);
-    const char *invalid[]{"return {motion={unknown=1}}","return {unknown={}}","return {motion={active=1}}","return {motion={label='a\\0b'}}","return {motion={serial=2^64}}","return {motion={speed=0/0}}"};
+    const char *invalid[]{"return {motion={unknown=1}}","return {unknown={}}","return {motion={active=1}}","return {motion={label='a\\0b'}}","return {motion={serial=2^64}}","return {motion={speed=0/0}}","return {motion={speed=1e-300}}","return {motion={serial=1.5}}","return {motion={serial=-1}}"};
     for(const auto *code:invalid){check(luaL_dostring(l,code)==0&&!d::draft_read_lua(x,l,-1),"strict Lua rejection");lua_settop(l,0);}
     check(d::draft_add(x,"motion")&&d::draft_property(x,"motion","speed","-1")&&!d::draft_value(x,"motion")&&d::draft_spawn(x,&first)==e::ECS_INVALID,"domain invariant checked before spawn");
     d::draft_reset(x);

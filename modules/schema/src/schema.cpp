@@ -238,15 +238,19 @@ bool schema_value_valid(const Schema &s,const void *value){
     for(uint32_t i=0;i<s.property_count;++i)if(!valid_initial(s.properties[i],value))return false;
     return !s.validate||s.validate(value);
 }
+namespace {
+void signature_byte(uint64_t &h,uint8_t v){h=(h^v)*UINT64_C(1099511628211);}
+void signature_number(uint64_t &h,uint64_t v){for(unsigned i=0;i<8;++i)signature_byte(h,uint8_t(v>>(i*8)));}
+void signature_text(uint64_t &h,const char *s){while(*s)signature_byte(h,uint8_t(*s++));signature_byte(h,0);}
+constexpr uint64_t signature_start=UINT64_C(14695981039346656037);
+}
 uint64_t schema_wire_signature(const Schema &s){
-    uint64_t h=UINT64_C(14695981039346656037);
-    auto byte=[&](uint8_t v){h=(h^v)*UINT64_C(1099511628211);};
-    auto num=[&](uint64_t v){for(unsigned i=0;i<8;++i)byte(uint8_t(v>>(i*8)));};
-    auto text=[&](const char *v){while(*v)byte(uint8_t(*v++));byte(0);};
-    text(s.key);num(s.version);num(s.property_count);
-    for(uint32_t i=0;i<s.property_count;++i){const auto &p=s.properties[i];text(p.key);byte(uint8_t(p.type));num(p.text_capacity);}
+    uint64_t h=signature_start;signature_text(h,s.key);signature_number(h,s.version);signature_number(h,s.property_count);
+    for(uint32_t i=0;i<s.property_count;++i){const auto &p=s.properties[i];signature_text(h,p.key);signature_byte(h,uint8_t(p.type));signature_number(h,p.text_capacity);}
     return h;
 }
+uint64_t schema_set_signature_begin(uint32_t count){uint64_t h=signature_start;signature_number(h,count);return h;}
+uint64_t schema_set_signature_add(uint64_t h,const Schema &s){signature_number(h,schema_wire_signature(s));return h;}
 bool schema_wire_size(const Schema &s, size_t *out) {
     if (!out || (s.property_count && !s.properties)) return false;
     size_t n = 0;
@@ -333,6 +337,27 @@ bool schema_wire_decode(const Schema &s, const void *wire, size_t size, void *va
     return true;
 }
 
+bool property_number(const Property &p,void *component,double value){
+    const auto w=width(p);
+    if(!component||!w.size||p.offset>SIZE_MAX-w.size||!isfinite(value))return false;
+    auto *dst=static_cast<uint8_t *>(component)+p.offset;
+    if(p.type==PropertyType::f32){
+        if(fabs(value)>FLT_MAX)return false;
+        const float converted=float(value);if(value!=0&&converted==0)return false;
+        store(dst,converted);return true;
+    }
+    if(p.type==PropertyType::f64){store(dst,value);return true;}
+    // IEEE binary64 has 53 significant bits; beyond the safe integer range a
+    // numeric source cannot distinguish all adjacent integers. Text is exact.
+    if(trunc(value)!=value||fabs(value)>9007199254740991.0)return false;
+    switch(p.type){
+    case PropertyType::i32:if(value<INT32_MIN||value>INT32_MAX)return false;store(dst,int32_t(value));return true;
+    case PropertyType::u32:if(value<0||value>UINT32_MAX)return false;store(dst,uint32_t(value));return true;
+    case PropertyType::i64:store(dst,int64_t(value));return true;
+    case PropertyType::u64:if(value<0)return false;store(dst,uint64_t(value));return true;
+    default:return false;
+    }
+}
 bool property_parse(const Property &p, void *component, const char *text) {
     const Width w = width(p);
     if (!component || !text || !w.size || p.offset > SIZE_MAX - w.size)

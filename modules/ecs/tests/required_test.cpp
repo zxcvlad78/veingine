@@ -83,9 +83,17 @@ static void graph() {
         check(read(w, e, a) == 0 && read(w, e, b) == 10 && read(w, e, c) == 30 && read(w, e, d) == 10 &&
                   read(w, e, extra) == 0 && ecs_has(w, e, tag),
               "direct default wins, transitive sparse/tag and explicit zero");
+    int authored_a=71,authored_extra=23;
+    const void *initials[]{&authored_a,&authored_extra};
+    EcsEntity initialized[3]{};
+    check(ecs_spawn_many_values(w,{roots,2},initials,3,initialized)==ECS_OK,"direct bulk initialization");
+    for(auto entity:initialized)check(read(w,entity,a)==71&&read(w,entity,extra)==23&&read(w,entity,b)==10&&read(w,entity,c)==30&&ecs_has(w,entity,tag),"actual initialized archetype/sparse and implicit defaults");
     EcsComponent explicit_roots[]{a, c};
     EcsEntity e{};
-    check(ecs_spawn(w, {explicit_roots, 2}, &e) == ECS_OK && read(w, e, c) == 0,
+    const void *explicit_values[]{&authored_a,&twenty};
+    check(ecs_spawn_many_values(w,{explicit_roots,2},explicit_values,1,&e)==ECS_OK&&read(w,e,a)==71&&read(w,e,c)==20,
+          "explicit initialized root wins over dependency default");
+    check(ecs_despawn(w,e)==ECS_OK&&ecs_spawn(w, {explicit_roots, 2}, &e) == ECS_OK && read(w, e, c) == 0,
           "explicit root wins over defaults");
     check(ecs_remove(w, e, a) == ECS_OK && ecs_has(w, e, c) && ecs_has(w, e, b),
           "removing requester does not remove existing dependencies");

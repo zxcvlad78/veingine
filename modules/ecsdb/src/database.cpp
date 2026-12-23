@@ -7,37 +7,76 @@ namespace veingine::ecsdb {
 namespace {
 int entry_compare(const void *a,const void *b){return strcmp(static_cast<const Entry *>(a)->binding.schema->key,static_cast<const Entry *>(b)->binding.schema->key);}
 int id_compare(const void *a,const void *b){const auto x=*static_cast<const ecs::EcsComponent *>(a),y=*static_cast<const ecs::EcsComponent *>(b);return x<y?-1:x>y;}
-void hash_byte(uint64_t &h,uint8_t v){h=(h^v)*UINT64_C(1099511628211);}
-void hash_num(uint64_t &h,uint64_t v){for(unsigned i=0;i<8;++i)hash_byte(h,uint8_t(v>>(i*8)));}
 }
-Database *database_create(ecs::EcsWorld *w,const Binding *b,uint32_t n,size_t max_bytes){
-    if(!w||!b||!n||size_t(n)>SIZE_MAX/sizeof(Entry))return nullptr;
-    auto *d=static_cast<Database *>(calloc(1,sizeof(Database)));
-    if(!d)return nullptr;
+namespace {
+Database *allocate_database(ecs::EcsWorld *w,uint32_t n){
+    if(!w||!n||size_t(n)>SIZE_MAX/sizeof(Entry))return nullptr;
+    auto *d=static_cast<Database *>(calloc(1,sizeof(Database)));if(!d)return nullptr;
     d->entries=static_cast<Entry *>(calloc(n,sizeof(Entry)));d->world=w;d->count=n;d->alignment=sizeof(void *);
     if(!d->entries){database_destroy(d);return nullptr;}
-    for(uint32_t i=0;i<n;++i){
-        if(!b[i].schema||!schema::schema_valid(*b[i].schema)||!ecs::ecs_component_matches(w,b[i].component,b[i].schema->storage)){
-            database_destroy(d);return nullptr;
-        }
-        auto &e=d->entries[i];e.binding=b[i];
-        if(!schema::schema_wire_size(*b[i].schema,&e.wire_size)) {database_destroy(d);return nullptr;}
+    return d;
+}
+bool prepare_database(Database *d,size_t max_bytes,bool bound){
+    for(uint32_t i=0;i<d->count;++i){
+        auto &e=d->entries[i];const auto *s=e.binding.schema;
+        if(!s||!schema::schema_valid(*s)||(s->storage.size&&!s->property_count)||
+           (bound&&!ecs::ecs_component_matches(d->world,e.binding.component,s->storage))||
+           !schema::schema_wire_size(*s,&e.wire_size))return false;
     }
-    qsort(d->entries,n,sizeof(Entry),entry_compare);
-    uint64_t h=UINT64_C(14695981039346656037);hash_num(h,n);
-    for(uint32_t i=0;i<n;++i){
+    qsort(d->entries,d->count,sizeof(Entry),entry_compare);
+    uint64_t h=schema::schema_set_signature_begin(d->count);
+    for(uint32_t i=0;i<d->count;++i){
         auto &e=d->entries[i];const auto &s=*e.binding.schema;
-        if(i&&!strcmp(s.key,d->entries[i-1].binding.schema->key)){database_destroy(d);return nullptr;}
-        for(uint32_t j=0;j<i;++j)if(d->entries[j].binding.component==e.binding.component){database_destroy(d);return nullptr;}
+        if(i&&!strcmp(s.key,d->entries[i-1].binding.schema->key))return false;
+        if(bound)for(uint32_t j=0;j<i;++j)if(d->entries[j].binding.component==e.binding.component)return false;
         const size_t mask=s.storage.alignment-1;
-        if(d->storage>SIZE_MAX-mask){database_destroy(d);return nullptr;}
+        if(d->storage>SIZE_MAX-mask)return false;
         const size_t aligned=(d->storage+mask)&~mask;
-        if(aligned>max_bytes||s.storage.size>max_bytes-aligned){database_destroy(d);return nullptr;}
+        if(aligned>max_bytes||s.storage.size>max_bytes-aligned)return false;
         e.offset=aligned;d->storage=aligned+s.storage.size;
         if(s.storage.alignment>d->alignment)d->alignment=s.storage.alignment;
-        hash_num(h,schema::schema_wire_signature(s));
+        h=schema::schema_set_signature_add(h,s);
     }
-    d->signature=h;return d;
+    d->signature=h;return true;
+}
+}
+Database *database_create(ecs::EcsWorld *w,const Binding *b,uint32_t n,size_t max_bytes){
+    if(!b)return nullptr;
+    auto *d=allocate_database(w,n);if(!d)return nullptr;
+    for(uint32_t i=0;i<n;++i)d->entries[i].binding=b[i];
+    if(!prepare_database(d,max_bytes,true)){database_destroy(d);return nullptr;}
+    return d;
+}
+Database *database_register(ecs::EcsWorld *w,const ComponentSpec *specs,uint32_t n,size_t max_bytes){
+    if(!specs||size_t(n)>SIZE_MAX/sizeof(ecs::EcsComponentDesc)||size_t(n)>SIZE_MAX/sizeof(ecs::EcsComponent))return nullptr;
+    auto *d=allocate_database(w,n);if(!d)return nullptr;
+    uint32_t edges=0;
+    for(uint32_t i=0;i<n;++i){
+        const auto &s=specs[i];d->entries[i].binding.schema=s.schema;
+        if((s.required_count&&!s.required)||s.required_count>UINT32_MAX-edges){database_destroy(d);return nullptr;}
+        edges+=s.required_count;
+    }
+    if(size_t(edges)>SIZE_MAX/sizeof(ecs::EcsBundleRequirement)||!prepare_database(d,max_bytes,false)){database_destroy(d);return nullptr;}
+    auto *descs=static_cast<ecs::EcsComponentDesc *>(malloc(size_t(n)*sizeof(ecs::EcsComponentDesc)));
+    auto *ids=static_cast<ecs::EcsComponent *>(malloc(size_t(n)*sizeof(ecs::EcsComponent)));
+    auto *req=edges?static_cast<ecs::EcsBundleRequirement *>(malloc(size_t(edges)*sizeof(ecs::EcsBundleRequirement))):nullptr;
+    bool ok=descs&&ids&&(!edges||req);uint32_t at=0;
+    for(uint32_t i=0;ok&&i<n;++i){
+        descs[i]=d->entries[i].binding.schema->storage;
+        const auto &s=specs[i];
+        const auto *source=find_entry(d,s.schema->key);
+        if(!source){ok=false;break;}
+        for(uint32_t j=0;j<s.required_count;++j){
+            const auto *required=find_entry(d,s.required[j]);
+            if(!required||!schema::schema_default_valid(*required->binding.schema)){ok=false;break;}
+            req[at++]={uint32_t(source-d->entries),uint32_t(required-d->entries),true,required->binding.schema->initial};
+        }
+    }
+    if(ok)ok=at==edges&&ecs::ecs_register_bundle(w,descs,n,req,edges,ids)==ecs::ECS_OK;
+    if(ok)for(uint32_t i=0;i<n;++i)d->entries[i].binding.component=ids[i];
+    free(descs);free(ids);free(req);
+    if(!ok){database_destroy(d);return nullptr;}
+    return d;
 }
 void database_destroy(Database *d){if(d){free(d->entries);free(d);}}
 uint32_t database_count(const Database *d){return d?d->count:0;}
@@ -53,7 +92,7 @@ uint64_t database_signature(const Database *d){return d?d->signature:0;}
 Draft *draft_create(const Database *d){
     if(!d)return nullptr;
     const auto capacity=ecs::ecs_stats(d->world).components;
-    if(capacity<d->count||size_t(capacity)>SIZE_MAX/sizeof(ecs::EcsComponent))return nullptr;
+    if(capacity<d->count||size_t(capacity)>SIZE_MAX/sizeof(ecs::EcsComponent)||size_t(capacity)>SIZE_MAX/sizeof(void *))return nullptr;
     auto *a=static_cast<Draft *>(calloc(1,sizeof(Draft)));if(!a)return nullptr;
     a->db=d;void *bytes{};
     if(posix_memalign(&bytes,d->alignment,d->storage?d->storage:1)!=0){draft_destroy(a);return nullptr;}
@@ -61,10 +100,11 @@ Draft *draft_create(const Database *d){
     a->present=static_cast<uint8_t *>(calloc(d->count,1));
     a->component_capacity=capacity;
     a->components=static_cast<ecs::EcsComponent *>(malloc(size_t(capacity)*sizeof(ecs::EcsComponent)));
-    if(!a->bytes||!a->present||!a->components){draft_destroy(a);return nullptr;}
+    a->initials=static_cast<const void **>(malloc(size_t(capacity)*sizeof(void *)));
+    if(!a->bytes||!a->present||!a->components||!a->initials){draft_destroy(a);return nullptr;}
     return a;
 }
-void draft_destroy(Draft *a){if(a){free(a->bytes);free(a->present);free(a->components);free(a);}}
+void draft_destroy(Draft *a){if(a){free(a->bytes);free(a->present);free(a->components);free(a->initials);free(a);}}
 void draft_reset(Draft *a){if(a)memset(a->present,0,a->db->count);}
 bool draft_add_entry(Draft *a,const Entry *e){
     if(!a||!e)return false;
@@ -111,19 +151,14 @@ ecs::EcsStatus draft_spawn_many_with(Draft *a,ecs::EcsTypes extra,uint32_t count
     for(uint32_t i=0;i<extra.count;++i)a->components[n++]=extra.ids[i];
     qsort(a->components,n,sizeof(*a->components),id_compare);
     for(uint32_t i=1;i<n;++i)if(a->components[i]==a->components[i-1])return ecs::ECS_INVALID;
-    auto status=ecs::ecs_spawn_many(d.world,{a->components,n},count,out);
-    if(status!=ecs::ECS_OK)return status;
+    memset(a->initials,0,size_t(n)*sizeof(*a->initials));
     for(uint32_t i=0;i<d.count;++i)if(a->present[i]){
-        const auto &e=d.entries[i];if(!e.binding.schema->storage.size)continue;
-        for(uint32_t j=0;j<count;++j){
-            status=ecs::ecs_set(d.world,out[j],e.binding.component,a->bytes+e.offset);
-            if(status!=ecs::ECS_OK){
-                for(uint32_t k=0;k<count;++k){ecs::ecs_despawn(d.world,out[k]);out[k]={};}
-                return status;
-            }
-        }
+        const auto &e=d.entries[i];
+        uint32_t lo=0,hi=n;while(lo<hi){const uint32_t mid=lo+(hi-lo)/2;if(a->components[mid]<e.binding.component)lo=mid+1;else hi=mid;}
+        if(lo>=n||a->components[lo]!=e.binding.component)return ecs::ECS_INVALID;
+        if(e.binding.schema->storage.size)a->initials[lo]=a->bytes+e.offset;
     }
-    return ecs::ECS_OK;
+    return ecs::ecs_spawn_many_values(d.world,{a->components,n},a->initials,count,out);
 }
 ecs::EcsStatus draft_spawn_many(Draft *a,uint32_t count,ecs::EcsEntity *out){return draft_spawn_many_with(a,{},count,out);}
 ecs::EcsStatus draft_spawn(Draft *a,ecs::EcsEntity *out){

@@ -9,6 +9,11 @@ using Binding = schema::ComponentBinding;
 struct Database;
 struct Draft;
 Database *database_create(ecs::EcsWorld *, const Binding *, uint32_t count, size_t max_scratch_bytes);
+// Atomic registration for a new schema bundle with stable named requirements.
+// Defaults are taken from the required schema itself (never a second table).
+// Schemas are borrowed immutable; dependency names need only survive the call.
+struct ComponentSpec {const schema::Schema *schema;const char *const *required;uint32_t required_count;};
+Database *database_register(ecs::EcsWorld *,const ComponentSpec *,uint32_t count,size_t max_scratch_bytes);
 void database_destroy(Database *);
 uint32_t database_count(const Database *);
 const Binding *database_binding(const Database *, uint32_t index); // sorted by stable schema key
@@ -37,7 +42,7 @@ bool entity_encode(const Database *, ecs::EcsEntity, void *wire, size_t capacity
 bool draft_decode(Draft *, const void *wire, size_t size);
 ecs::EcsStatus draft_spawn(Draft *, ecs::EcsEntity *out);
 // Owner-thread bulk instantiation of one composition. All or none; output
-// unchanged on preflight failure, cleared if a post-spawn error is rolled back.
+// unchanged on failure. Native values initialize dense rows during ECS spawn.
 ecs::EcsStatus draft_spawn_many(Draft *,uint32_t count,ecs::EcsEntity *out);
 // Native-only, world-local runtime components (e.g. owner/asset handles) can
 // join the same archetype without polluting the portable schema. They are

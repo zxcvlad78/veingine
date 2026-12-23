@@ -410,7 +410,7 @@ static bool expands(const EcsWorld *w, EcsTypes types) {
     }
     return false;
 }
-static bool collect_requirements(EcsWorld *w, EcsTypes roots, const void *single_initial, uint32_t *count) {
+static bool collect_requirements(EcsWorld *w, EcsTypes roots, const void *single_initial, uint32_t *count,const void *const *values=nullptr) {
     if (!require_workspace(w))
         return false;
     for (uint32_t i = 0; i < w->require_count; ++i)
@@ -418,7 +418,7 @@ static bool collect_requirements(EcsWorld *w, EcsTypes roots, const void *single
     uint32_t n = 0;
     for (uint32_t i = 0; i < roots.count; ++i) {
         const auto id = roots.ids[i];
-        w->require_queue[n++] = {id, roots.count == 1 ? single_initial : nullptr};
+        w->require_queue[n++] = {id, values?values[i]:roots.count == 1 ? single_initial : nullptr};
         w->require_marks[id] = n;
     }
     // Multi-source BFS: explicit roots first, then shortest dependency path.
@@ -843,7 +843,7 @@ EcsStatus ecs_set(EcsWorld *w, EcsEntity e, EcsComponent component, const void *
     return ECS_OK;
 }
 
-EcsStatus ecs_spawn_many(EcsWorld *w, EcsTypes types, uint32_t count, EcsEntity *out) {
+EcsStatus ecs_spawn_many_values(EcsWorld *w,EcsTypes types,const void *const *values,uint32_t count,EcsEntity *out) {
     if (!w || !valid_types(w, types) || (count && !out))
         return ECS_INVALID;
     if (!count)
@@ -854,7 +854,7 @@ EcsStatus ecs_spawn_many(EcsWorld *w, EcsTypes types, uint32_t count, EcsEntity 
     bool changed{};
     EcsStatus status = ECS_OK;
     if (expands(w, types)) {
-        if (!collect_requirements(w, types, nullptr, &n))
+        if (!collect_requirements(w,types,nullptr,&n,values))
             return ECS_MEMORY;
         types = required_table(w);
         for (uint32_t i = 0; i < n && status == ECS_OK; ++i) {
@@ -887,7 +887,7 @@ EcsStatus ecs_spawn_many(EcsWorld *w, EcsTypes types, uint32_t count, EcsEntity 
         auto id = table.ids[i];
         auto &c = w->components[id];
         c.used = true;
-        const void *value = n ? required_value(w, id) : nullptr;
+        const void *value=n?required_value(w,id):values?values[i]:nullptr;
         if (c.stride && value) {
             for (uint32_t row = table.dense.count - count; row < table.dense.count; ++row)
                 initialize_row(table.columns[i], c, row, value);
@@ -905,6 +905,7 @@ EcsStatus ecs_spawn_many(EcsWorld *w, EcsTypes types, uint32_t count, EcsEntity 
     ++w->version;
     return ECS_OK;
 }
+EcsStatus ecs_spawn_many(EcsWorld *w,EcsTypes types,uint32_t count,EcsEntity *out){return ecs_spawn_many_values(w,types,nullptr,count,out);}
 EcsStatus ecs_spawn(EcsWorld *w, EcsTypes types, EcsEntity *out) { return ecs_spawn_many(w, types, 1, out); }
 
 static void erase_table_row(EcsWorld *w, Table &table, uint32_t row) {

@@ -9,6 +9,11 @@ namespace veingine::ecs {
 EcsStatus ecs_reserve(EcsWorld *world, EcsTypes types, uint32_t capacity);
 EcsStatus ecs_spawn(EcsWorld *world, EcsTypes types, EcsEntity *out);
 EcsStatus ecs_spawn_many(EcsWorld *world, EcsTypes types, uint32_t count, EcsEntity *out);
+// Same composition and caller-owned initial value per explicitly requested
+// type for every new row. Values correspond to types.ids; null means zero.
+// ECS requirements supply defaults for implicit types. No post-spawn lookup
+// or extra initialization pass; value buffers must not alias ECS storage.
+EcsStatus ecs_spawn_many_values(EcsWorld *,EcsTypes,const void *const *values,uint32_t count,EcsEntity *out);
 EcsStatus ecs_despawn(EcsWorld *world, EcsEntity entity);
 bool ecs_alive(const EcsWorld *world, EcsEntity entity);
 

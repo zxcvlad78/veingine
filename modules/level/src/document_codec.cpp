@@ -118,60 +118,45 @@ static bool key_size(Codec &c, const char *key, uint64_t &n) {
         c.key_capacity = size + 1;
     return true;
 }
-static bool codec_create(const State &s, Codec &c, bool reading) {
-    constexpr size_t numeric_text_capacity = 64; // enough for binary64 round-trip and 64-bit integers
-    if (s.custom_count > UINT32_MAX - builtin_count)
-        return false;
-    c.schema_count = builtin_count + s.custom_count;
-    if (c.schema_count < builtin_count)
-        return false;
-    c.snapshot_capacity = s.snapshot_bytes;
-    c.key_capacity = 1;
-    c.text_capacity = numeric_text_capacity;
-    c.component_capacity = 1;
+static bool codec_create(const State &s, Codec &c, bool reading,uint32_t version=format_version) {
+    constexpr size_t numeric_text_capacity=64;
+    const bool legacy=version==text_format_version;
+    if(s.custom_count>UINT32_MAX-builtin_count)return false;
+    c.schema_count=builtin_count+s.custom_count;c.snapshot_capacity=s.snapshot_bytes;
+    c.key_capacity=c.component_capacity=c.field_capacity=c.wire_capacity=1;
+    c.text_capacity=numeric_text_capacity;
     size_t alignment=sizeof(void *);
-    c.field_capacity = 1;
-    c.wire_capacity = 1;
-    c.max_record = sizeof(ObjectId) + sizeof(uint32_t);
-    for (uint32_t i = 0; i < c.schema_count; ++i) {
-        const auto &schema = *schema_at(s, i);
-        size_t wire{};
-        if(!veingine::schema::schema_wire_size(schema,&wire)||wire>UINT32_MAX)return false;
-        if(wire>c.wire_capacity)c.wire_capacity=wire;
-        if (!key_size(c, schema.key, c.max_record) || !add_size(c.max_record, sizeof(uint32_t)) ||
-            !add_size(c.max_record,sizeof(uint64_t)) || !add_size(c.max_record,wire))
-            return false;
+    c.max_record=sizeof(ObjectId)+sizeof(uint32_t);
+    for(uint32_t i=0;i<c.schema_count;++i){
+        const auto &schema=*schema_at(s,i);
+        if(!key_size(c,schema.key,c.max_record)||!add_size(c.max_record,sizeof(uint32_t)))return false;
         if(schema.storage.alignment>alignment)alignment=schema.storage.alignment;
-        if (schema.storage.size > c.component_capacity)
-            c.component_capacity = schema.storage.size;
-        if (schema.property_count > c.field_capacity)
-            c.field_capacity = schema.property_count;
-        for (uint32_t j = 0; j < schema.property_count; ++j) {
-            const auto &p = schema.properties[j];
-            const size_t cap =
-                p.type == veingine::schema::PropertyType::text ? p.text_capacity : numeric_text_capacity;
-            if (cap > UINT32_MAX || !key_size(c, p.key, c.max_record) ||
-                !add_size(c.max_record, 2 * sizeof(uint32_t)) || !add_size(c.max_record, cap - 1))
-                return false;
-            if (cap > c.text_capacity)
-                c.text_capacity = cap;
+        if(schema.storage.size>c.component_capacity)c.component_capacity=schema.storage.size;
+        if(legacy){
+            if(schema.property_count>c.field_capacity)c.field_capacity=schema.property_count;
+            for(uint32_t j=0;j<schema.property_count;++j){
+                const auto &p=schema.properties[j];
+                const size_t cap=p.type==veingine::schema::PropertyType::text?p.text_capacity:numeric_text_capacity;
+                if(cap>UINT32_MAX||!key_size(c,p.key,c.max_record)||!add_size(c.max_record,2*sizeof(uint32_t))||!add_size(c.max_record,cap-1))return false;
+                if(cap>c.text_capacity)c.text_capacity=cap;
+            }
+        }else{
+            size_t wire{};
+            if(!veingine::schema::schema_wire_size(schema,&wire)||wire>UINT32_MAX||!add_size(c.max_record,sizeof(uint64_t))||!add_size(c.max_record,wire))return false;
+            if(wire>c.wire_capacity)c.wire_capacity=wire;
         }
     }
-    c.key = static_cast<char *>(malloc(c.key_capacity));
-    c.text = static_cast<char *>(malloc(c.text_capacity));
-    c.wire = static_cast<unsigned char *>(malloc(c.wire_capacity));
-    if (reading) {
+    if(!legacy)c.wire=static_cast<unsigned char *>(malloc(c.wire_capacity));
+    if(reading){
+        c.key=static_cast<char *>(malloc(c.key_capacity));
         void *component{};
         if(posix_memalign(&component,alignment,c.component_capacity)==0)c.component=static_cast<unsigned char *>(component);
-        c.snapshot =
-            c.snapshot_capacity ? static_cast<unsigned char *>(malloc(c.snapshot_capacity)) : nullptr;
-        c.seen = static_cast<bool *>(malloc(size_t(c.schema_count) * sizeof(bool)));
-        c.fields = static_cast<bool *>(malloc(size_t(c.field_capacity) * sizeof(bool)));
+        c.snapshot=c.snapshot_capacity?static_cast<unsigned char *>(malloc(c.snapshot_capacity)):nullptr;
+        c.seen=static_cast<bool *>(malloc(size_t(c.schema_count)*sizeof(bool)));
+        if(legacy){c.text=static_cast<char *>(malloc(c.text_capacity));c.fields=static_cast<bool *>(malloc(size_t(c.field_capacity)*sizeof(bool)));}
     }
-    if (!c.key || !c.text || !c.wire ||
-        (reading && (!c.component || (c.snapshot_capacity && !c.snapshot) || !c.seen || !c.fields))) {
-        codec_destroy(c);
-        return false;
+    if((!legacy&&!c.wire)||(reading&&(!c.key||!c.component||(c.snapshot_capacity&&!c.snapshot)||!c.seen||(legacy&&(!c.fields||!c.text))))){
+        codec_destroy(c);return false;
     }
     return true;
 }
@@ -209,7 +194,7 @@ static bool read_record(FILE *file, const State &s, Codec &c, uint32_t version, 
     Object o{};
     uint32_t present{};
     if (c.schema_count < builtin_count || s.custom_count != c.schema_count - builtin_count ||
-        s.snapshot_bytes != c.snapshot_capacity || !c.seen || !c.fields || !c.component ||
+        s.snapshot_bytes != c.snapshot_capacity || !c.seen || (version==text_format_version&&!c.fields) || !c.component ||
         (s.custom_count && (!c.snapshot || c.snapshot_capacity < s.custom_count)))
         return false;
     const uint32_t schema_count = c.schema_count;
@@ -386,7 +371,7 @@ bool document_load(Document *d, const char *path) {
     Codec codec{};
     ObjectId *parents = nullptr;
     if (ok && version != 1)
-        ok = codec_create(d->state, codec, true);
+        ok = codec_create(d->state, codec, true,version);
     const uint64_t max_record = version == 1 ? max_record_size : codec.max_record;
     if (ok && (!max_record || (count && max_record > (UINT64_MAX - header_size) / count) ||
                uint64_t(info.st_size) > header_size + uint64_t(count) * max_record))

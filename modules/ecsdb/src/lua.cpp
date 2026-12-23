@@ -1,8 +1,5 @@
 #include "detail.hpp"
 #include "veingine/ecsdb/lua.hpp"
-#include <math.h>
-#include <locale.h>
-#include <stdio.h>
 #include <string.h>
 extern "C" {
 #include <lua.h>
@@ -20,21 +17,11 @@ const schema::Property *property(const schema::Schema &s,const char *key){
 }
 bool set_field(lua_State *l,Draft *a,const Entry &e,const schema::Property &p,int i){
     using schema::PropertyType;
-    const char *text=nullptr;char number[64];const int type=lua_type(l,i);
+    const char *text=nullptr;const int type=lua_type(l,i);
     if(p.type==PropertyType::boolean){if(type!=LUA_TBOOLEAN)return false;text=lua_toboolean(l,i)?"true":"false";}
     else if(p.type==PropertyType::text){text=string_exact(l,i);}
-    else if(type==LUA_TNUMBER){
-        const double n=lua_tonumber(l,i);if(!isfinite(n))return false;
-        const bool integer=p.type!=PropertyType::f32&&p.type!=PropertyType::f64;
-        if(integer&&(trunc(n)!=n||fabs(n)>9007199254740991.0))return false;
-        locale_t locale=newlocale(LC_NUMERIC_MASK,"C",nullptr);if(!locale)return false;
-        const locale_t previous=uselocale(locale);
-        if(!previous){freelocale(locale);return false;}
-        const int length=snprintf(number,sizeof(number),integer?"%.0f":"%.17g",n);
-        uselocale(previous);freelocale(locale);
-        if(length<=0||size_t(length)>=sizeof(number))return false;
-        text=number;
-    }else if(type==LUA_TSTRING&&(p.type==PropertyType::i64||p.type==PropertyType::u64))text=string_exact(l,i);
+    else if(type==LUA_TNUMBER)return schema::property_number(p,a->bytes+e.offset,lua_tonumber(l,i));
+    else if(type==LUA_TSTRING&&(p.type==PropertyType::i64||p.type==PropertyType::u64))text=string_exact(l,i);
     return text&&schema::property_parse(p,a->bytes+e.offset,text);
 }
 bool parse(Draft *a,lua_State *l,int table){

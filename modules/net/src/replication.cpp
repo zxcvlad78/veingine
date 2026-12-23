@@ -69,9 +69,7 @@ Replicator *replica_create(ecs::EcsWorld *w, ecs::EcsComponent identity, const s
         return nullptr;
     }
     size_t alignment = sizeof(void *);
-    uint64_t signature=UINT64_C(14695981039346656037);
-    auto hash=[&](uint64_t v){for(unsigned i=0;i<8;++i)signature=(signature^uint8_t(v>>(8*i)))*UINT64_C(1099511628211);};
-    hash(count);
+    uint64_t signature=schema::schema_set_signature_begin(count);
     for (uint32_t i = 0; i < count; ++i) {
         auto f = fields[i];
         ecs::EcsComponentDesc d{};
@@ -98,7 +96,7 @@ Replicator *replica_create(ecs::EcsWorld *w, ecs::EcsComponent identity, const s
     });
     for(uint32_t i=0;i<count;++i){
         if(i&&!strcmp(r->codecs[i-1].binding.schema->key,r->codecs[i].binding.schema->key)){replica_destroy(r);return nullptr;}
-        hash(schema::schema_wire_signature(*r->codecs[i].binding.schema));
+        signature=schema::schema_set_signature_add(signature,*r->codecs[i].binding.schema);
     }
     r->signature=signature;
     void *p{};
