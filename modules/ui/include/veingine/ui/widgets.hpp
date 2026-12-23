@@ -13,6 +13,13 @@ bool ui_slider(UiContext *, UiId, UiRect, float min, float max, float *value); /
 struct UiEditResult {
     bool changed, submitted, focused;
 };
+// Synchronize a retained keyboard target with the text widget before a
+// frame. Zero clears focus; changing target resets cursor to end.
+// Does not grant retained-tree keyboard permission; caller routes it.
+UiStatus ui_text_focus(UiContext *,UiId,bool move_to_end=false);
+// Identical editing semantics to ui_text_input, without draw commands.
+// Call once in an open input frame with already-routed UiInput.
+UiEditResult ui_text_input_update(UiContext *,UiId,UiRect,const UiFont &,char *,size_t);
 // Caller-owned null-terminated UTF-8; cursor movement/editing at UTF-8 scalar boundaries.
 UiEditResult ui_text_input(UiContext *, UiId, UiRect, const UiFont &, char *buffer, size_t capacity);
 } // namespace veingine::ui

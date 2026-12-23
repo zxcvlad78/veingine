@@ -133,7 +133,7 @@ int parse(lua_State *l) {
     auto &p = *static_cast<Parse *>(script::script_native_context(l));
     require(l, !p.assigned && lua_istable(l, 1), "one client_config table required");
     auto &c = *p.out;
-    lua_read::keys(l,1,{"title","scenario_title","font","menu","session_menu","hud_art","cursor_art","portrait","local_player","player_colors",
+    lua_read::keys(l,1,{"title","scenario_title","font","console","menu","session_menu","hud_art","cursor_art","portrait","local_player","player_colors",
         "input","actions","group_input","edge_pan_pixels","order_marker_seconds","placement_snap_radius","placement_grid_radius","selection_ring_padding","selection_ring_width",
         "snap_toggle_input","placement_snap_enabled","camera_pitch","camera_fov","min_height","max_height","camera_height","camera_speed","zoom_step","drag_threshold","pick_radius",
         "shadow_extent","shadow_caster_margin","shadow_depth","shadow_bias","exposure","sun_intensity","ao_radius","ao_strength","ao_bias","fog_memory_darkness",
@@ -186,6 +186,40 @@ int parse(lua_State *l) {
     require(l,2*c.menu.padding+(style.rows+4)*c.menu.gap+style.title_height+style.tabs_height+style.rows*style.row_height+
         2*style.nav_height+style.status_height<=style.height&&c.menu.map_font<=style.title_height&&style.font<=style.tabs_height&&
         style.font<=style.row_height&&style.font<=style.nav_height&&style.status_font<=style.status_height,"session menu exceeds minimum viewport");
+    lua_pop(l,1);
+    lua_read::field(l,1,"console");require(l,lua_istable(l,-1),"console configuration");
+    const int console=lua_gettop(l);
+    lua_read::keys(l,console,{"enabled","local_eval","input","title","hint","prompt","panel_alpha","line_bytes","history_entries","scrollback_rows","commands","fields",
+        "lua_memory_kib","lua_source_bytes","lua_instructions","lua_references","custom","height_percent","padding","gap","row_height","input_height","font_size","field_padding","field_border"});
+    auto &con=c.console;
+    string(l,console,"input",con.input,sizeof(con.input));string(l,console,"title",con.title,sizeof(con.title));string(l,console,"hint",con.hint,sizeof(con.hint));string(l,console,"prompt",con.prompt,sizeof(con.prompt));
+    con.panel_alpha=lua_read::real(l,console,"panel_alpha",0.5f,1.f);
+    require(l,text_valid(con.input,strlen(con.input))&&text_valid(con.title,strlen(con.title))&&text_valid(con.hint,strlen(con.hint))&&text_valid(con.prompt,strlen(con.prompt)),"console text/input");
+    lua_read::field(l,console,"enabled");require(l,lua_isboolean(l,-1),"console enabled");con.enabled=lua_toboolean(l,-1);lua_pop(l,1);
+    lua_read::field(l,console,"local_eval");require(l,lua_isboolean(l,-1),"console local eval");con.local_eval=lua_toboolean(l,-1);lua_pop(l,1);
+#define CON(k,lo,hi) con.k=integer(l,console,#k,lo,hi)
+    CON(line_bytes,64,4096);CON(history_entries,1,128);CON(scrollback_rows,2,64);CON(commands,5,256);CON(fields,1,64);
+    CON(lua_memory_kib,128,8192);CON(lua_source_bytes,64,4096);CON(lua_instructions,1000,1000000);CON(lua_references,1,128);
+    CON(height_percent,30,90);CON(padding,0,40);CON(gap,0,16);CON(row_height,16,40);CON(input_height,24,64);CON(font_size,12,24);CON(field_padding,0,12);CON(field_border,1,4);
+#undef CON
+    require(l,con.row_height>=con.font_size&&con.input_height>=con.font_size+2*con.field_padding&&
+              2*con.padding+con.input_height+2*con.row_height+3*con.gap<640*con.height_percent/100,
+              "console layout too small");
+    require(l,!con.local_eval||con.enabled,"local eval requires enabled console");
+    con.custom_count=array(l,console,"custom",con.lua_references);
+    require(l,con.custom_count<=con.commands&&(!con.custom_count||con.enabled),"console custom command budget");
+    auto *custom=con.custom_count?static_cast<ConsoleCommandAsset *>(assets::asset_allocate(p.arena,size_t(con.custom_count)*sizeof(ConsoleCommandAsset),alignof(ConsoleCommandAsset))):nullptr;
+    require(l,!con.custom_count||custom,"console command allocation");
+    for(uint32_t i=0;i<con.custom_count;++i){
+        lua_rawgeti(l,-1,int(i+1));const int entry=lua_gettop(l);
+        lua_read::keys(l,entry,{"key","help","source"});
+        auto &out=custom[i];
+        string(l,entry,"key",out.key,sizeof(out.key));string(l,entry,"help",out.help,sizeof(out.help));string(l,entry,"source",out.source,sizeof(out.source));
+        require(l,lua_read::key_valid(out.key,strlen(out.key))&&!strchr(out.key,':')&&text_valid(out.help,strlen(out.help))&&path_valid(out.source,strlen(out.source)),"console command descriptor");
+        for(uint32_t j=0;j<i;++j)require(l,strcmp(out.key,custom[j].key)!=0,"duplicate console command");
+        lua_pop(l,1);
+    }
+    con.custom=custom;lua_pop(l,1);
     lua_pop(l,1);
     parse_hud_art(l,p,c.hud_art);
     parse_actions(l,c);

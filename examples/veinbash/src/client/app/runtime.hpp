@@ -10,4 +10,5 @@ bool apply_settings(Client &,const UserSettings &,const char **error);
 void cleanup(Client &);
 bool fixed(void *,const loop::LoopTick *);
 bool update(void *,const loop::LoopFrame *);
+bool client_input_event(Client &,const SDL_Event &);
 } // namespace veingine::examples::veinbash::client

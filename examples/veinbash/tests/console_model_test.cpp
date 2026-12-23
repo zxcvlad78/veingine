@@ -1,0 +1,33 @@
+#include "client/ui/console_model.hpp"
+#include <stdio.h>
+#include <string.h>
+using namespace veingine::examples::veinbash;
+using namespace veingine::examples::veinbash::client;
+#define CHECK(v) do{if(!(v)){fprintf(stderr,"Console model assertion %d: %s\n",__LINE__,#v);return 1;}}while(0)
+int main(){
+    ConsoleSettings s{};s.enabled=true;s.local_eval=true;s.line_bytes=2048;s.history_entries=3;s.scrollback_rows=8;s.commands=8;s.fields=4;
+    strcpy(s.prompt,"> ");s.lua_memory_kib=512;s.lua_source_bytes=1024;s.lua_instructions=10000;s.lua_references=4;
+    ConsoleCommandAsset def{"custom","A local test","custom.lua"};
+    s.custom_count=1;s.custom=&def;
+    auto *m=console_model_create(s,nullptr,nullptr);CHECK(m);
+    constexpr char source[]="return function(args) return true, 'custom result' end";
+    CHECK(console_model_register(m,def,source,sizeof(source)-1));
+    ConsoleCommandAsset duplicate{"echo","duplicate","custom.lua"};CHECK(!console_model_register(m,duplicate,source,sizeof(source)-1));
+    auto line=[&](const char *text){strcpy(console_model_line(m),text);return console_model_submit(m);};
+    auto output=[&](const char *text){const auto *row=console_model_row(m,0);return row&&!strcmp(row,text);};
+    strcpy(console_model_line(m),"ec");CHECK(console_model_complete(m)&&!strcmp(console_model_line(m),"echo "));
+    strcpy(console_model_line(m),"echo te");CHECK(console_model_complete(m)&&!strcmp(console_model_line(m),"echo text="));
+    CHECK(line("echo text=\"Hello world\"")&&output("Hello world"));
+    CHECK(console_model_history(m,true)&&!strcmp(console_model_line(m),"echo text=\"Hello world\""));
+    CHECK(console_model_history(m,false)&&!*console_model_line(m));
+    CHECK(line("custom")&&output("custom result"));
+    CHECK(line("lua code=\"console_print(42)\"")&&output("42"));
+    CHECK(line("lua code=\"while true do end\"")&&console_model_rows(m)>0);
+    CHECK(line("does_not_exist")&&output("Unknown command"));
+    CHECK(line("clear")&&console_model_rows(m)==0);
+    console_model_destroy(m);
+    s.local_eval=false;s.custom_count=1;m=console_model_create(s,nullptr,nullptr);CHECK(m);
+    CHECK(console_model_register(m,def,source,sizeof(source)-1));
+    CHECK(line("custom")&&output("custom result"));CHECK(line("lua")&&output("Unknown command"));
+    console_model_destroy(m);return 0;
+}

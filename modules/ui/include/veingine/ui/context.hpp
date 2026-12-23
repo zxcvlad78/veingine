@@ -44,6 +44,7 @@ void ui_destroy(UiContext *);
 UiStatus ui_begin(UiContext *, UiRect viewport, const UiInput &);
 UiStatus ui_end(UiContext *);
 UiStats ui_stats(const UiContext *);
+UiStatus ui_get_style(const UiContext *,UiStyle *);
 UiStatus ui_set_style(UiContext *, const UiStyle &); // outside frame only
 UiId ui_hot(const UiContext *);
 UiId ui_active(const UiContext *);

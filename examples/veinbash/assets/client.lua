@@ -2,6 +2,12 @@
 client_config{
  title="VEINBASH | Reach of the Fallen",
  scenario_title="Reach of the Fallen",
+ -- Local-only developer console. No network or authoritative simulation callbacks.
+ console={enabled=true,local_eval=true,input="`",title="Developer console",
+  hint="Tab: completion  |  Up/Down: history  |  Esc: close",prompt="> ",panel_alpha=0.98,
+  line_bytes=2048,history_entries=32,scrollback_rows=24,commands=64,fields=16,
+  lua_memory_kib=1024,lua_source_bytes=1024,lua_instructions=100000,lua_references=16,custom={{key="about",help="About Veinbash",source="console/about.lua"}},
+  height_percent=65,padding=14,gap=5,row_height=25,input_height=34,font_size=18,field_padding=4,field_border=1},
  -- Retained main menu: dimensions in logical pixels, width as viewport percent.
  menu={title="VEINBASH",start="Singleplayer",settings="Settings",exit="Exit",width_percent=88,max_width=720,height=470,
   padding=34,gap=12,title_height=70,map_height=40,button_height=66,title_font=52,map_font=25,button_font=29,

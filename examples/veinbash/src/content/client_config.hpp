@@ -3,6 +3,7 @@
 #include "veingine/assets/loader.hpp"
 #include "veingine/ecs/world.hpp"
 #include "content/portrait_settings.hpp"
+#include "content/console_settings.hpp"
 
 namespace veingine::examples::veinbash {
 struct MatchConfig;
@@ -55,6 +56,7 @@ struct SessionMenuStyle {
     uint32_t height,rows,title_height,tabs_height,row_height,nav_height,status_height,font,status_font;
 };
 struct ClientConfig {
+    ConsoleSettings console;
     MainMenuStyle menu;
     SessionMenuStyle session_menu;
     char title[128], scenario_title[128], font[128], input[INPUT_CONTROL_COUNT][32];

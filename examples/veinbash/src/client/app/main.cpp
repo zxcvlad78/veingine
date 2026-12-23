@@ -1,4 +1,5 @@
 #include "client/app/options.hpp"
+#include "client/ui/console_overlay.hpp"
 #include "client/ui/main_menu.hpp"
 #include "client/app/runtime.hpp"
 #include "client/render/render.hpp"
@@ -49,6 +50,7 @@ int main(int argc,char **argv){
         fprintf(stderr,"Veinbash match: %s %s (%s)\n",c.window_error.message,c.error.message,c.status);
         cleanup(c);return 1;
     }
+    if(o.console_smoke){const bool ok=console_overlay_smoke(c,o.capture_path);cleanup(c);return ok?0:1;}
     if(menu_launch){
         const bool ok=c.match&&draw(&c,nullptr);
         if(ok)puts("Main menu: actual ECS Start created and rendered match PASS");

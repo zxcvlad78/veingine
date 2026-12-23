@@ -1,4 +1,5 @@
 #include "client/app/runtime.hpp"
+#include "client/ui/console_overlay.hpp"
 #include "client/app/world_runtime.hpp"
 #include "client/app/util.hpp"
 #include "client/render/view.hpp"
@@ -102,6 +103,7 @@ bool init_match(Client &c,const RunOptions &options){
     status(c,"Preload content and visual assets into the same registry");
     c.config=nullptr;c.match_config=nullptr; // requests invalidate borrowed catalog pointers
     if(!client_assets_preload(&c.assets,options.scenario,options.match,options.economy,options.visuals,options.environment))return false;
+    if(!console_overlay_create(c))return false;
     if (!client_audio_load(&c.audio,c.assets.server,options.audio)||!client_audio_master_percent(c.audio,c.settings.master_percent)||
         !client_impact_fx_load(&c.impact_fx,c.assets.server,c.assets.srgb_type,options.impact_fx,&c.error)||!create_world(c)) return false;
     if(!client_audio_attach(c.audio,&c.match->world,c.match->logistics,c.present.ecs,c.present.scene,c.camera,!c.smoke,&c.match->economy)||
@@ -153,6 +155,7 @@ bool init_match(Client &c,const RunOptions &options){
         for(auto key:c.action_keys)if(key==c.group_keys[i])return false;
         for(uint32_t j=0;j<i;++j)if(c.group_keys[i]==c.group_keys[j])return false;
     }
+    if(!console_overlay_validate_key(c)){status(c,"Console key conflicts with game input");return false;}
     const uint32_t presentation_limit=ecs::ecs_config(c.present.ecs).max_entities;
     uint32_t skinned_limit{};
     if(!actor_visual_skinned_capacity(c.assets,c.match_config->actors,presentation_limit,&skinned_limit)){
@@ -173,6 +176,7 @@ bool init_match(Client &c,const RunOptions &options){
     return ready;
 }
 void cleanup(Client &c) {
+    console_overlay_destroy(c);
     SDL_free(c.settings_path);c.settings_path=nullptr;
     SDL_ShowCursor();free(c.deposit_bounds);free(c.deposit_bounds_valid);free(c.deposit_seen);
     ui::ui_destroy(c.hud);

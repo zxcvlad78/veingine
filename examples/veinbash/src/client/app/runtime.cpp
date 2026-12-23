@@ -1,4 +1,5 @@
 #include "client/app/runtime.hpp"
+#include "client/ui/console_overlay.hpp"
 #include "client/app/world_runtime.hpp"
 #include "client/render/view.hpp"
 #include "client/input/select_input.hpp"
@@ -49,6 +50,10 @@ bool fixed(void *opaque, const loop::LoopTick *step) {
     if(c.target_valid){c.target_age+=float(double(step->step_ns)*1e-9);if(c.target_age>=c.config->order_marker_seconds)c.target_valid=false;}
     return true;
 }
+bool client_input_event(Client &c,const SDL_Event &event){
+    if(!console_overlay_event(c,event))input_event(c,event);
+    return !c.failed;
+}
 bool update(void *opaque, const loop::LoopFrame *frame) {
     auto &c = *static_cast<Client *>(opaque);
     if (c.smoke && !c.visible_smoke)
@@ -60,9 +65,9 @@ bool update(void *opaque, const loop::LoopFrame *frame) {
             return false;
         }
         if(c.smoke)continue; // visible smoke accepts close/quit, not user gameplay input
-        input_event(c,event);
+        if(!client_input_event(c,event))return false;
     }
-    if(c.smoke)return true;
+    if(c.smoke||console_overlay_open(c))return !c.failed;
     const bool *keys=SDL_GetKeyboardState(nullptr);
     const auto flags=SDL_GetWindowFlags(c.window.handle);
     if(flags&SDL_WINDOW_INPUT_FOCUS){

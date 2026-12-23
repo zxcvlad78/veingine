@@ -35,7 +35,9 @@ struct SmokeState {
     const char *work_capture_prefix{},*resource_capture{},*selection_capture{},*combat_capture{};
     uint64_t captured_work_clips{};
 };
+struct ConsoleOverlay;
 struct Client {
+    ConsoleOverlay *console{};
     MatchRuntime *match{};
     UserSettings settings{};
     char *settings_path{};

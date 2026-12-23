@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 project(veinbash LANGUAGES CXX)
 option(VEINGINE_TESTS "Build tests" ON)
-foreach(module IN ITEMS scene script spatial ecsdb algorithm net)
+foreach(module IN ITEMS scene script spatial ecsdb algorithm net console)
     if(NOT TARGET veingine::${module})
         add_subdirectory("../../modules/${module}" "${CMAKE_CURRENT_BINARY_DIR}/dependencies/${module}")
     endif()
@@ -99,6 +99,12 @@ if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
     add_test(NAME veinbash_client_config_test COMMAND veinbash_client_config_test
         "${CMAKE_CURRENT_SOURCE_DIR}/assets" client.lua)
     set_tests_properties(veinbash_client_config_test PROPERTIES TIMEOUT 20)
+    add_executable(veinbash_console_model_test tests/console_model_test.cpp src/client/ui/console_model.cpp)
+    target_include_directories(veinbash_console_model_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(veinbash_console_model_test PRIVATE veingine::console)
+    target_compile_features(veinbash_console_model_test PRIVATE cxx_std_20)
+    target_compile_options(veinbash_console_model_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME veinbash_console_model_test COMMAND veinbash_console_model_test)
     add_executable(veinbash_client_options_test tests/client_options_test.cpp src/client/app/options.cpp)
     target_include_directories(veinbash_client_options_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_compile_features(veinbash_client_options_test PRIVATE cxx_std_20)
@@ -168,7 +174,7 @@ if(VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))
     add_executable(veinbash_client
         src/client/app/main.cpp src/client/app/settings.cpp src/client/app/options.cpp src/client/app/lifecycle.cpp src/client/app/runtime.cpp src/client/app/world_runtime.cpp
         src/client/render/view.cpp src/client/input/select_input.cpp src/client/input/commands.cpp src/client/input/input.cpp
-        src/client/render/render.cpp src/client/ui/minimap.cpp src/client/ui/minimap_data.cpp src/client/ui/world_overlay.cpp src/client/ui/hud_view.cpp src/client/ui/main_menu.cpp src/client/ui/menu_tree.cpp src/client/ui/settings_page.cpp src/client/ui/session_page.cpp src/client/ui/session_selection.cpp
+        src/client/render/render.cpp src/client/ui/minimap.cpp src/client/ui/minimap_data.cpp src/client/ui/world_overlay.cpp src/client/ui/hud_view.cpp src/client/ui/main_menu.cpp src/client/ui/menu_tree.cpp src/client/ui/settings_page.cpp src/client/ui/session_page.cpp src/client/ui/session_selection.cpp src/client/ui/console_model.cpp src/client/ui/console_overlay.cpp
         src/client/assets/assets.cpp src/client/assets/lod.cpp src/client/diagnostics/profile.cpp src/client/render/actor_visuals.cpp src/client/ui/hud.cpp src/client/render/portrait.cpp src/client/audio/audio.cpp src/client/audio/definition.cpp src/client/render/weather_fx.cpp src/client/render/impact_fx.cpp
         src/client/diagnostics/smoke_common.cpp src/client/diagnostics/smoke_input.cpp src/client/diagnostics/smoke_environment.cpp src/client/diagnostics/smoke_harvest.cpp
         src/client/diagnostics/smoke_combat.cpp src/client/diagnostics/smoke_economy.cpp src/client/diagnostics/smoke_runner.cpp)
@@ -176,7 +182,7 @@ if(VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))
     set_target_properties(veinbash_client PROPERTIES CXX_EXTENSIONS OFF)
     target_compile_options(veinbash_client PRIVATE -Wall -Wextra -Wpedantic)
     target_link_libraries(veinbash_client PRIVATE veinbash_sim veinbash_view veingine::platform veingine::renderer3d
-        veingine::ui veingine::ui_gl veingine::loop veingine::audio)
+        veingine::ui veingine::ui_gl veingine::loop veingine::audio veingine::console)
     file(GLOB_RECURSE client_assets CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/assets"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/*.lua" "${CMAKE_CURRENT_SOURCE_DIR}/assets/*.mesh"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/*.skmesh" "${CMAKE_CURRENT_SOURCE_DIR}/assets/*.rig"
@@ -230,6 +236,8 @@ if(VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))
         set_tests_properties(veinbash_client_audio_test PROPERTIES TIMEOUT 20)
     endif()
     if(VEINGINE_TESTS AND VEINGINE_GPU_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
+        add_test(NAME veinbash_console_smoke COMMAND veinbash_client --console-smoke)
+        set_tests_properties(veinbash_console_smoke PROPERTIES TIMEOUT 30)
         add_executable(veinbash_weather_fx_test tests/weather_fx_test.cpp src/client/render/weather_fx.cpp)
         target_link_libraries(veinbash_weather_fx_test PRIVATE veingine::platform veingine::renderer3d)
         target_include_directories(veinbash_weather_fx_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")

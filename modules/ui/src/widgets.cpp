@@ -149,7 +149,16 @@ static bool erase_selection(UiContext *c, char *buffer, size_t &length) {
     c->cursor = c->anchor = from;
     return true;
 }
-UiEditResult ui_text_input(UiContext *c, UiId id, UiRect r, const UiFont &font, char *buffer, size_t cap) {
+UiStatus ui_text_focus(UiContext *c,UiId id,bool move_to_end){
+    if(!c)return UI_INVALID;
+    if(c->in_frame)return UI_FRAME_STATE;
+    if(c->focus!=id||move_to_end){
+        c->focus=id;c->cursor=c->anchor=SIZE_MAX;c->text_scroll=0;
+        c->active=0;
+    }
+    return UI_OK;
+}
+static UiEditResult edit_text(UiContext *c, UiId id, UiRect r, const UiFont &font, char *buffer, size_t cap,size_t *out_length) {
     UiEditResult result{};
     if (!detail::active_frame(c))
         return result;
@@ -256,20 +265,28 @@ UiEditResult ui_text_input(UiContext *c, UiId id, UiRect r, const UiFont &font, 
         result.submitted = (keys & UI_ENTER) != 0;
         result.focused = true;
     }
+    if(result.focused){
+        const float caret=ui_measure_text(font,buffer,c->cursor).x;
+        const float width=fmaxf(1,s.border_width);
+        const float max_scroll=fmaxf(0,ui_measure_text(font,buffer,length).x-inner.width+width);
+        c->text_scroll=fminf(max_scroll,fmaxf(0,c->text_scroll));
+        if(caret<c->text_scroll)c->text_scroll=caret;
+        if(caret+width>c->text_scroll+inner.width)c->text_scroll=fmaxf(0,caret+width-inner.width);
+    }
+    *out_length=length;return result;
+}
+UiEditResult ui_text_input_update(UiContext *c,UiId id,UiRect r,const UiFont &font,char *buffer,size_t cap){
+    size_t length{};return edit_text(c,id,r,font,buffer,cap,&length);
+}
+UiEditResult ui_text_input(UiContext *c,UiId id,UiRect r,const UiFont &font,char *buffer,size_t cap){
+    size_t length{};auto result=edit_text(c,id,r,font,buffer,cap,&length);
+    if(!detail::active_frame(c))return result;
+    const auto &s=c->config.style;const UiRect inner=inset(r,s.padding);
     ui_fill(c, r, result.focused ? s.active : detail::control_color(c, id));
     ui_border(c, r, s.border_width, result.focused ? s.accent : s.border);
     if (ui_push_clip(c, inner)) {
         float caret = result.focused ? ui_measure_text(font, buffer, c->cursor).x : 0, scroll = 0;
-        if (result.focused) {
-            float caret_width = fmaxf(1, s.border_width);
-            float max_scroll = fmaxf(0, ui_measure_text(font, buffer, length).x - inner.width + caret_width);
-            c->text_scroll = fminf(max_scroll, fmaxf(0, c->text_scroll));
-            if (caret < c->text_scroll)
-                c->text_scroll = caret;
-            if (caret + caret_width > c->text_scroll + inner.width)
-                c->text_scroll = fmaxf(0, caret + caret_width - inner.width);
-            scroll = c->text_scroll;
-        }
+        if(result.focused)scroll=c->text_scroll;
         UiPoint pos{inner.x - scroll, inner.y + fmaxf(0, (inner.height - font.line_height) * .5f)};
         if (result.focused && c->anchor != c->cursor) {
             float anchor = ui_measure_text(font, buffer, c->anchor).x;

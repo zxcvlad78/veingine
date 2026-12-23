@@ -1,4 +1,5 @@
 #include "client/ui/ui_draw.hpp"
+#include "client/ui/console_overlay.hpp"
 #include "client/app/util.hpp"
 #include "client/render/view.hpp"
 #include "client/input/commands.hpp"
@@ -13,7 +14,8 @@
 
 namespace veingine::examples::veinbash::client {
 bool hud(Client &c){
-    if(!update_minimap_marks(c)||ui::ui_begin(c.hud,{0,0,float(c.w),float(c.h)},{})!=ui::UI_OK)return false;
+    ui::UiInput console_input{};
+    if(!update_minimap_marks(c)||!console_overlay_prepare_draw(c,&console_input)||ui::ui_begin(c.hud,{0,0,float(c.w),float(c.h)},console_input)!=ui::UI_OK)return false;
     world_overlay(c);
     const auto &p=c.config->colors;
     const auto panel=color(p.ui_panel,.98f),accent=color(p.ui_accent),ink=color(p.ui_text),
@@ -434,8 +436,9 @@ bool hud(Client &c){
     if(!cursor)return false;
     if(c.mx>=0&&c.my>=0&&c.mx<c.w&&c.my<c.h)
         ui::ui_image(c.hud,{c.mx-float(c.config->cursor_art.hot_x),c.my-float(c.config->cursor_art.hot_y),float(cursor->width),float(cursor->height)},{0,0,1,1},cursor->id,white);
+    const bool overlay_ok=console_overlay_draw(c);
     ui::UiDrawData draw{};
-    const bool ok=ui::ui_end(c.hud)==ui::UI_OK&&ui::ui_draw_data(c.hud,&draw)==ui::UI_OK&&
+    const bool ok=ui::ui_end(c.hud)==ui::UI_OK&&overlay_ok&&ui::ui_draw_data(c.hud,&draw)==ui::UI_OK&&
            ug::ui_gl_draw(&c.hud_gl,draw,c.w,c.h,{0,0,c.pw,c.ph},&c.error);
     if(ok)c.hud_input=input;else c.hud_input.valid=false;
     return ok;

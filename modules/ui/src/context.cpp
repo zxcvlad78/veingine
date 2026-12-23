@@ -160,6 +160,10 @@ UiStatus ui_end(UiContext *c) {
 UiStats ui_stats(const UiContext *c) {
     return c ? UiStats{c->vertex_count, c->command_count, c->allocated_bytes} : UiStats{};
 }
+UiStatus ui_get_style(const UiContext *c,UiStyle *style){
+    if(!c||!style)return UI_INVALID;
+    *style=c->config.style;return UI_OK;
+}
 UiStatus ui_set_style(UiContext *c, const UiStyle &style) {
     if (!c || !style_valid(style))
         return UI_INVALID;
