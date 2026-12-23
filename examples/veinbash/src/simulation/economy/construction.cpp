@@ -236,6 +236,14 @@ ConstructionStatus construction_cancel(Construction *c,ecs::EcsEntity owner,ecs:
     pause(c,*t,CONSTRUCTION_OK,stop_route);
     return CONSTRUCTION_OK;
 }
+bool construction_retire_dead_worker(Construction *c,ecs::EcsEntity worker){
+    if(!c||!ecs::ecs_alive(c->world->ecs,worker)||world_alive(*c->world,worker))return false;
+    ecs::EcsEntity site{};
+    if(!construction_worker_site(c,worker,&site))return false;
+    if(!site.generation)return true;
+    auto *t=task(c,site);if(!t||t->worker!=worker)return false;
+    pause(c,*t,CONSTRUCTION_OWNER,false);return true;
+}
 bool construction_worker_site(const Construction *c,ecs::EcsEntity worker,ecs::EcsEntity *out){
     if(!c||!out||!worker.generation)return false;
     *out={};return count_or_busy(c,worker,nullptr,nullptr,out);

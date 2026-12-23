@@ -32,5 +32,6 @@ OrderResult orders_issue(Orders *,ecs::EcsEntity owner,const ecs::EcsEntity *,ui
 // Run after authoritative movement/work/combat. The queue only observes
 // actual terminal state and dispatches; no duplicate movement or damage.
 bool orders_tick(Orders *,uint64_t dt_ns,CombatVisible=nullptr,void *context=nullptr);
+bool orders_retire_dead_actor(Orders *,ecs::EcsEntity);
 bool orders_view(const Orders *,ecs::EcsEntity,OrderView *);
 } // namespace veingine::examples::veinbash

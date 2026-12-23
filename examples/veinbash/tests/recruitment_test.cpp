@@ -92,7 +92,8 @@ int main(){
     }
     check(cut!=UINT32_MAX&&smelt!=UINT32_MAX&&craft_axe!=UINT32_MAX&&craft_pick!=UINT32_MAX,"recipe references");
     v::World w{};check(v::world_create(&w,&c,{{32,32,32},1<<20}),"world");
-    auto *actors=v::actors_create(&w,{2,8,1<<20,64});
+    v::ActorRuntimeConfig body_cfg{2,8,1<<20,64};body_cfg.max_bodies=3;
+    auto *actors=v::actors_create(&w,body_cfg);
     auto *log=v::logistics_create(&w,actors,&defs,{32,8,1<<20});
     auto *recruit=v::recruitment_create(&w,actors,log,&defs);
     check(actors&&log&&recruit,"runtime");
@@ -186,6 +187,31 @@ int main(){
     check(v::recruitment_start(recruit,owner,hq,0)==v::RECRUITMENT_OK&&v::recruitment_tick(recruit,1000000000)&&
           task(recruit,hq).status==v::RECRUITMENT_LIMIT&&qty(stock,hq,wood)==capacity_wood&&
           qty(stock,hq,board)==capacity_board&&v::actors_stats(actors).actors==2&&v::inventory_integrity(stock),"actor limit costs nothing; inventory intact");
+    const v::Health dead{0};
+    check(e::ecs_set(w.ecs,blocker,w.health,&dead)==e::ECS_OK&&v::actors_retire_bodies(actors,&blocker,1,1)&&
+          v::actors_stats(actors).actors==1&&v::actors_stats(actors).bodies==2&&v::inventory_has_equipped(stock,blocker,axe),
+          "retained equipped corpse releases live actor quota");
+    relocate(actors,w,owner,actor,-3,-5);
+    check(v::recruitment_start(recruit,owner,hq,0)==v::RECRUITMENT_OK&&v::recruitment_tick(recruit,1000000000)&&
+          task(recruit,hq).phase==v::RECRUITMENT_COMPLETE&&v::actors_stats(actors).actors==2&&v::actors_stats(actors).bodies==3&&
+          qty(stock,hq,wood)==capacity_wood-2&&qty(stock,hq,board)==capacity_board-1,
+          "actual next recruit pays only when dead actor released live quota");
+    const auto third=task(recruit,hq).spawned;
+    e::EcsComponent retained_mod{};
+    check(e::ecs_register(w.ecs,{0,1,e::ECS_ARCHETYPE},&retained_mod)==e::ECS_OK&&
+          e::ecs_require(w.ecs,retained_mod,w.motion)==e::ECS_OK&&
+          e::ecs_add(w.ecs,third,retained_mod,nullptr)==e::ECS_OK,"arbitrary retained mod dependency");
+    check(e::ecs_set(w.ecs,third,w.health,&dead)==e::ECS_OK&&v::actors_retire_bodies(actors,&third,1,2)&&
+          v::actors_stats(actors).actors==1&&v::actors_stats(actors).bodies==3&&
+          v::world_corpse(w,third)&&v::world_corpse(w,third)->retirement_pending&&
+          !v::world_motion(w,third)&&e::ecs_has(w.ecs,third,w.motion)&&e::ecs_has(w.ecs,third,w.movement)&&
+          e::ecs_has(w.ecs,third,retained_mod)&&v::actors_move(actors,owner,&third,1,-1,-1)==v::ACTORS_INVALID,
+          "full body quota and custom retained dependency never deny death; old fields inert");
+    run_recipe(log,owner,hq,cut);
+    const auto full_wood=qty(stock,hq,wood),full_board=qty(stock,hq,board);
+    check(v::recruitment_start(recruit,owner,hq,0)==v::RECRUITMENT_OK&&v::recruitment_tick(recruit,1000000000)&&
+          task(recruit,hq).status==v::RECRUITMENT_LIMIT&&qty(stock,hq,wood)==full_wood&&qty(stock,hq,board)==full_board&&
+          v::inventory_integrity(stock),"retained body limit rejects recruitment before paying");
     v::recruitment_destroy(recruit);v::logistics_destroy(log);v::actors_destroy(actors);v::world_destroy(&w);
     // Two control-equivalent worlds: a two-term payment fails after the
     // private spawn because the ledger has one conversion scratch term. The

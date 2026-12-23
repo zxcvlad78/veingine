@@ -419,8 +419,40 @@ bool client_audio_attach(ClientAudio *a,const World *world,const Logistics *log,
 bool client_audio_tick(ClientAudio *a,uint64_t dt,AudioAudible audible,void *context,bool motion_steps,const MatchRuntime *match){
     if(!a||!a->world||!a->system||!dt)return false;
     auto *w=a->world;const uint64_t tick=logistics_tick_id(a->logistics);
+    auto emit_commit=[&](ecs::EcsEntity entity,scene::Vec3 pos,bool heard){
+        if(entity.index>=w->max_entities)return false;
+        auto &state=a->actors[entity.index];
+        if(state.generation!=entity.generation){state={};state.generation=entity.generation;state.position=pos;}
+        LogisticsTask task{};
+        if(!tick||state.commit_tick==tick||!match_observed_logistics(match,a->logistics,entity,&task)||
+           task.resource>=w->content->resource_count||task.commit.tick!=tick||
+           !task.commit.amount||task.commit.kind==LOGISTICS_COMMIT_NONE)return true;
+        state.commit_tick=tick;
+        Event event=EVENT_COUNT;
+        if(task.commit.kind==LOGISTICS_COMMIT_EXTRACT)event=EXTRACT;
+        else if(task.commit.kind==LOGISTICS_COMMIT_PICKUP)event=PICKUP;
+        else if(task.commit.kind==LOGISTICS_COMMIT_DROP)event=DROP;
+        if(event==EVENT_COUNT)return false;
+        if(heard){
+            if(event==EXTRACT)++a->stats.extractions;
+            if(event==PICKUP)++a->stats.pickups;
+            if(event==DROP)++a->stats.drops;
+            const auto *source=event==EXTRACT?transform(a,task.deposit):nullptr;
+            if(!emit(a,event,task.resource,source?source->translation:pos,variation(entity.index,++state.serial)))return false;
+        }
+        if(task.commit.depleted&&event==EXTRACT&&task.deposit.index<w->max_entities&&
+           a->depletion_generations[task.deposit.index]!=task.deposit.generation){
+            a->depletion_generations[task.deposit.index]=task.deposit.generation;
+            retire_object(a,task.deposit_index);
+            if(heard){
+                const auto *source=transform(a,task.deposit);++a->stats.depletions;
+                if(!emit(a,DEPLETED,task.resource,source?source->translation:pos,variation(entity.index,++state.serial)))return false;
+            }
+        }
+        return true;
+    };
     const ecs::EcsComponent types[]{w->scene.local,w->motion};ecs::EcsQuery query{};
-    if(ecs::ecs_query_begin(w->ecs,{types,2},{},&query)!=ecs::ECS_OK)return false;
+    if(ecs::ecs_query_begin(w->ecs,{types,2},{&w->corpse,1},&query)!=ecs::ECS_OK)return false;
     ecs::EcsBatch batch{};ecs::EcsStatus status{};
     while((status=ecs::ecs_query_next(&query,&batch))==ecs::ECS_OK){
         size_t ts{};
@@ -449,35 +481,21 @@ bool client_audio_tick(ClientAudio *a,uint64_t dt,AudioAudible audible,void *con
                 state.position=pos;
                 state.motion_tick=tick;
             }
-            LogisticsTask task{};
-            if(!tick||state.commit_tick==tick||!match_observed_logistics(match,a->logistics,entity,&task)||
-               task.resource>=w->content->resource_count||task.commit.tick!=tick||
-               !task.commit.amount||task.commit.kind==LOGISTICS_COMMIT_NONE)continue;
-            state.commit_tick=tick;
-            Event event=EVENT_COUNT;
-            if(task.commit.kind==LOGISTICS_COMMIT_EXTRACT)event=EXTRACT;
-            else if(task.commit.kind==LOGISTICS_COMMIT_PICKUP)event=PICKUP;
-            else if(task.commit.kind==LOGISTICS_COMMIT_DROP)event=DROP;
-            if(event==EVENT_COUNT)return false;
-            if(heard){
-                if(event==EXTRACT)++a->stats.extractions;
-                if(event==PICKUP)++a->stats.pickups;
-                if(event==DROP)++a->stats.drops;
-                const auto *source=event==EXTRACT?transform(a,task.deposit):nullptr;
-                if(!emit(a,event,task.resource,source?source->translation:pos,variation(entity.index,++state.serial)))return false;
-            }
-            if(task.commit.depleted&&event==EXTRACT&&task.deposit.index<w->max_entities&&
-               a->depletion_generations[task.deposit.index]!=task.deposit.generation){
-                a->depletion_generations[task.deposit.index]=task.deposit.generation;
-                retire_object(a,task.deposit_index);
-                if(heard){
-                    const auto *source=transform(a,task.deposit);++a->stats.depletions;
-                    if(!emit(a,DEPLETED,task.resource,source?source->translation:pos,variation(entity.index,++state.serial)))return false;
-                }
-            }
+            if(!match&&!emit_commit(entity,pos,heard))return false;
         }
     }
-    return status==ecs::ECS_END;
+    if(status!=ecs::ECS_END)return false;
+    if(match){
+        if(&match->world!=w)return false;
+        // A committed physical extraction/drop remains an event if the
+        // actor subsequently died in the same fixed interval.
+        for(uint32_t i=0;i<match->frame_count;++i){
+            const auto entity=match->frames[i].actor;
+            const auto *pos=transform(a,entity);if(!pos)continue;
+            if(!emit_commit(entity,pos->translation,!audible||audible(context,pos->translation.x,pos->translation.z)))return false;
+        }
+    }
+    return true;
 }
 bool client_audio_footfalls(ClientAudio *a,AudioFootfallProbe probe,void *probe_context,AudioAudible audible,void *context){
     if(!a||!a->world||!probe)return false;

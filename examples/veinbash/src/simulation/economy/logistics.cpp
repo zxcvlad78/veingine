@@ -763,7 +763,7 @@ bool logistics_storage_placement_clear(const Logistics *l, uint32_t definition, 
         return false;
     const ecs::EcsComponent types[]{l->world->scene.local,l->world->interaction_access};
     ecs::EcsQuery query{};ecs::EcsBatch batch{};
-    if(ecs::ecs_query_begin(l->world->ecs,{types,2},{},&query)!=ecs::ECS_OK)return false;
+    if(ecs::ecs_query_begin(l->world->ecs,{types,2},{&l->world->corpse,1},&query)!=ecs::ECS_OK)return false;
     ecs::EcsStatus result{};
     while((result=ecs::ecs_query_next(&query,&batch))==ecs::ECS_OK){
         size_t ts{},as{};
@@ -801,6 +801,10 @@ InventoryStatus logistics_equip_slot_from_storage(Logistics *l,ecs::EcsEntity ow
     if(!b->finished||!building_point(l,owner,storage,&p)||!near(l,actor,p))
         return INVENTORY_INVALID;
     return inventory_transfer_and_equip_slot(l->stock,owner,storage,actor,slot,resource);
+}
+bool logistics_retire_dead_actor(Logistics *l,ecs::EcsEntity e){
+    if(!l||!ecs::ecs_alive(l->world->ecs,e)||world_alive(*l->world,e))return false;
+    return !ecs::ecs_has(l->world->ecs,e,l->task)||ecs::ecs_remove(l->world->ecs,e,l->task)==ecs::ECS_OK;
 }
 void logistics_finish_bootstrap(Logistics *l) {
     if (l) {

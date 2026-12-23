@@ -42,6 +42,10 @@ bool ecs_has(const EcsWorld *world, EcsEntity entity, EcsComponent component);
 // caller-owned bytes, not borrowed ECS pointers. Tags have no data.
 EcsStatus ecs_add(EcsWorld *world, EcsEntity entity, EcsComponent component, const void *initial);
 EcsStatus ecs_remove(EcsWorld *world, EcsEntity entity, EcsComponent component);
+// Atomic exact removal of sorted, unique existing component IDs, dense and/or
+// sparse. A remaining component's dependency may not be removed. Any failure
+// leaves all membership and payload bytes unchanged (capacity may grow).
+EcsStatus ecs_remove_many(EcsWorld *,EcsEntity,EcsTypes);
 EcsStatus ecs_set(EcsWorld *world, EcsEntity entity, EcsComponent component, const void *value);
 void *ecs_get(EcsWorld *world, EcsEntity entity, EcsComponent component);
 const void *ecs_get_const(const EcsWorld *world, EcsEntity entity, EcsComponent component);

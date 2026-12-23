@@ -168,52 +168,60 @@ bool client_impact_fx_tick(ClientImpactFx *fx,uint64_t dt,ImpactVisible visible,
     }
     fx->count=alive;
     const auto &w=*fx->world;
-    const ecs::EcsComponent ids[]{w.scene.local,w.motion};ecs::EcsQuery query{};
-    if(ecs::ecs_query_begin(w.ecs,{ids,2},{},&query)!=ecs::ECS_OK)return false;
-    ecs::EcsBatch b{};ecs::EcsStatus status{};
-    while((status=ecs::ecs_query_next(&query,&b))==ecs::ECS_OK){
-        size_t ts{};
-        const auto *positions=static_cast<const scene::Transform *>(ecs::ecs_batch_column(&b,w.scene.local,&ts));
-        if(!positions||ts!=sizeof(scene::Transform))return false;
-        for(uint32_t i=0;i<b.count;++i){
-            if(!world_alive(w,b.entities[i]))continue;
-            LogisticsTask task{};
-            if(!match_observed_logistics(match,fx->logistics,b.entities[i],&task)||task.commit.kind!=LOGISTICS_COMMIT_EXTRACT||
-               task.commit.tick!=tick||!task.commit.amount||task.resource>=w.content->resource_count)continue;
-            const auto *effect=fx->mapping[task.resource];if(!effect)continue;
-            const auto pos=positions[i].translation;
-            const auto *source=static_cast<const scene::Transform *>(ecs::ecs_get_const(w.ecs,task.deposit,w.scene.local));
-            if(!source)continue; // no authoritative position: do not invent a burst
-            const auto base=source->translation;
-            float dx=pos.x-base.x,dz=pos.z-base.z;const float distance=hypotf(dx,dz);
-            if(!isfinite(distance))return false;
-            if(distance>0){dx/=distance;dz/=distance;}else{dx=0;dz=1;}
-            const float radius=fminf(distance,effect->radius);
-            const scene::Vec3 origin{base.x+radius*dx,base.y+effect->height,base.z+radius*dz};
-            if(visible&&(!visible(context,base.x,base.z)||!visible(context,origin.x,origin.z)))continue;
-            ++fx->stats.events;
-            uint32_t seed=hash(uint32_t(tick)^uint32_t(tick>>32)^hash(b.entities[i].index)^hash(b.entities[i].generation));
-            const float heading=atan2f(dz,dx);
-            for(uint32_t j=0;j<effect->count;++j){
-                const auto &s=effect->styles[j];
-                for(uint32_t k=0;k<s.count;++k){
-                    if(fx->count==fx->definition->capacity){++fx->stats.dropped;continue;}
-                    // Impact debris spreads primarily out from the contact
-                    // face; different authored styles supply dust and chips.
-                    const float a=heading+(random(seed)-.5f)*tau*.78f;
-                    const float speed=pick(s.speed,seed);
-                    Particle p{};p.style=&s;p.origin=origin;
-                    p.velocity={cosf(a)*speed,pick(s.rise,seed),sinf(a)*speed};
-                    p.life=pick(s.life,seed);p.size=pick(s.size,seed);p.angle=tau*random(seed);
-                    p.spin=(2*random(seed)-1)*s.spin;
-                    p.tile=s.tile_first+uint32_t(random(seed)*s.tile_count);
-                    fx->particles[fx->count++]=p;++fx->stats.emitted;
-                }
+    auto emit_committed=[&](ecs::EcsEntity entity,scene::Vec3 pos){
+        LogisticsTask task{};
+        if(!match_observed_logistics(match,fx->logistics,entity,&task)||task.commit.kind!=LOGISTICS_COMMIT_EXTRACT||
+           task.commit.tick!=tick||!task.commit.amount||task.resource>=w.content->resource_count)return true;
+        const auto *effect=fx->mapping[task.resource];if(!effect)return true;
+        const auto *source=static_cast<const scene::Transform *>(ecs::ecs_get_const(w.ecs,task.deposit,w.scene.local));
+        if(!source)return true; // no authoritative position: do not invent a burst
+        const auto base=source->translation;
+        float dx=pos.x-base.x,dz=pos.z-base.z;const float distance=hypotf(dx,dz);
+        if(!isfinite(distance))return false;
+        if(distance>0){dx/=distance;dz/=distance;}else{dx=0;dz=1;}
+        const float radius=fminf(distance,effect->radius);
+        const scene::Vec3 origin{base.x+radius*dx,base.y+effect->height,base.z+radius*dz};
+        if(visible&&(!visible(context,base.x,base.z)||!visible(context,origin.x,origin.z)))return true;
+        ++fx->stats.events;
+        uint32_t seed=hash(uint32_t(tick)^uint32_t(tick>>32)^hash(entity.index)^hash(entity.generation));
+        const float heading=atan2f(dz,dx);
+        for(uint32_t j=0;j<effect->count;++j){
+            const auto &s=effect->styles[j];
+            for(uint32_t k=0;k<s.count;++k){
+                if(fx->count==fx->definition->capacity){++fx->stats.dropped;continue;}
+                // Impact debris spreads primarily out from the contact
+                // face; different authored styles supply dust and chips.
+                const float a=heading+(random(seed)-.5f)*tau*.78f;
+                const float speed=pick(s.speed,seed);
+                Particle p{};p.style=&s;p.origin=origin;
+                p.velocity={cosf(a)*speed,pick(s.rise,seed),sinf(a)*speed};
+                p.life=pick(s.life,seed);p.size=pick(s.size,seed);p.angle=tau*random(seed);
+                p.spin=(2*random(seed)-1)*s.spin;
+                p.tile=s.tile_first+uint32_t(random(seed)*s.tile_count);
+                fx->particles[fx->count++]=p;++fx->stats.emitted;
             }
         }
+        return true;
+    };
+    if(match){
+        if(&match->world!=fx->world)return false;
+        for(uint32_t i=0;i<match->frame_count;++i){
+            const auto entity=match->frames[i].actor;
+            const auto *pos=static_cast<const scene::Transform *>(ecs::ecs_get_const(w.ecs,entity,w.scene.local));
+            if(pos&&!emit_committed(entity,pos->translation))return false;
+        }
+    }else{
+        const ecs::EcsComponent ids[]{w.scene.local,w.motion};ecs::EcsQuery query{};ecs::EcsBatch b{};ecs::EcsStatus status{};
+        if(ecs::ecs_query_begin(w.ecs,{ids,2},{&w.corpse,1},&query)!=ecs::ECS_OK)return false;
+        while((status=ecs::ecs_query_next(&query,&b))==ecs::ECS_OK){
+            size_t stride{};const auto *pos=static_cast<const scene::Transform *>(ecs::ecs_batch_column_const(&b,w.scene.local,&stride));
+            if(!pos||stride!=sizeof(scene::Transform))return false;
+            for(uint32_t i=0;i<b.count;++i)if(world_alive(w,b.entities[i])&&!emit_committed(b.entities[i],pos[i].translation))return false;
+        }
+        if(status!=ecs::ECS_END)return false;
     }
     fx->stats.live=fx->count;
-    return status==ecs::ECS_END;
+    return true;
 }
 bool client_impact_fx_draw(ClientImpactFx *fx,const r3::Matrix4 &vp,const r3::View3D &view,
                            const float lighting[3],graphics::RenderError *error,ImpactVisible visible,void *context){

@@ -288,14 +288,54 @@ static void wide() {
         check(ecs_has(w, e, i), "deep membership");
     ecs_destroy(w);
 }
+static void atomic_remove_many(){
+    auto *w=ecs_create({8,8,8});check(w,"remove-many world");
+    const auto keep=reg(w,ECS_ARCHETYPE),root=reg(w,ECS_ARCHETYPE),dense=reg(w,ECS_ARCHETYPE),sparse=reg(w,ECS_SPARSE);
+    const int value=27;check(ecs_require(w,root,dense,&value)==ECS_OK&&ecs_require(w,root,sparse,&value)==ECS_OK,"remove requirements");
+    const EcsComponent initial[]{keep,root};EcsEntity e{},other{};
+    check(ecs_spawn(w,{initial,2},&e)==ECS_OK&&ecs_spawn(w,{initial,2},&other)==ECS_OK&&ecs_set(w,e,keep,&value)==ECS_OK,"remove source");
+    const EcsComponent dependencies[]{dense,sparse},reverse[]{sparse,dense},duplicate[]{root,root};
+    check(ecs_remove_many(w,e,{dependencies,2})==ECS_INVALID&&ecs_remove_many(w,e,{reverse,2})==ECS_INVALID&&
+          ecs_remove_many(w,e,{duplicate,2})==ECS_INVALID&&read(w,e,dense)==value&&read(w,e,sparse)==value,
+          "requirement, ordering and duplicates reject without partial removal");
+    const EcsComponent all[]{root,dense,sparse};
+    check(ecs_remove_many(w,e,{all,3})==ECS_OK&&ecs_alive(w,e)&&read(w,e,keep)==value&&
+          !ecs_has(w,e,root)&&!ecs_has(w,e,dense)&&!ecs_has(w,e,sparse)&&read(w,other,dense)==value&&read(w,other,sparse)==value,
+          "single dense migration plus sparse removal preserves handle, values and unrelated rows");
+    check(ecs_remove_many(w,e,{all,3})==ECS_NOT_FOUND&&read(w,e,keep)==value,"missing membership rejects atomically");
+    ecs_destroy(w);
+}
+#if defined(VEINGINE_TEST_WRAP_ECS_ALLOC)
+static void injected_remove_many(){
+    bool success=false;unsigned failures=0;
+    for(unsigned n=1;n<32;++n){
+        auto *w=ecs_create({8,8,8});check(w,"remove OOM world");
+        const auto keep=reg(w,ECS_ARCHETYPE),dense=reg(w,ECS_ARCHETYPE),sparse=reg(w,ECS_SPARSE);
+        const EcsComponent initial[]{keep,dense,sparse},remove[]{dense,sparse};EcsEntity e{};
+        const int value=57;check(ecs_spawn(w,{initial,3},&e)==ECS_OK&&ecs_set(w,e,keep,&value)==ECS_OK&&
+              ecs_set(w,e,dense,&value)==ECS_OK&&ecs_set(w,e,sparse,&value)==ECS_OK,"remove OOM source");
+        fail_alloc_countdown=n;const auto rc=ecs_remove_many(w,e,{remove,2});fail_alloc_countdown=0;
+        if(rc!=ECS_OK){
+            ++failures;check(rc==ECS_MEMORY&&ecs_alive(w,e)&&read(w,e,keep)==value&&
+                read(w,e,dense)==value&&read(w,e,sparse)==value,"remove OOM preserves exact composition and payload");
+            check(ecs_remove_many(w,e,{remove,2})==ECS_OK,"remove retry after OOM");
+        }else success=true;
+        check(ecs_alive(w,e)&&read(w,e,keep)==value&&!ecs_has(w,e,dense)&&!ecs_has(w,e,sparse),"remove OOM postcondition");
+        ecs_destroy(w);if(success)break;
+    }
+    check(success&&failures>0,"remove allocation fault exercised");
+}
+#endif
 int main() {
     graph();
+    atomic_remove_many();
     registration_bundle();
     aligned_requirement_defaults();
     failures();
 #if defined(VEINGINE_TEST_WRAP_ECS_ALLOC)
     bundle_allocation_failures();
     injected_allocation_failures();
+    injected_remove_many();
 #endif
     wide();
     puts("Required components: mixed storage, precedence, cycles, deep dependency graph and atomic failures "

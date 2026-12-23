@@ -14,6 +14,7 @@ struct ActorRuntimeConfig {
     // be finite, positive, ordered and fit the bounded 16-cell scratch radius.
     float detour_near_metres{}, detour_max_metres{};
     const AppearanceLayout *appearances{};uint32_t appearance_count{};
+    uint32_t max_bodies{}; // live + persistent corpses; zero = legacy max_actors
 };
 struct ActorSpawn {
     ecs::EcsEntity owner;
@@ -30,7 +31,8 @@ struct ActorRuntimeStats {
     // Lifetime counters, saturating; cache_full includes requests for which
     // a selected-only transactional replacement subsequently succeeds.
     uint64_t route_requests{},route_cache_hits{},route_builds{},route_rebuilds{},route_cache_full{};
-    uint64_t access_snapshot_builds{}; // actual spatial+reservation rebuild attempts
+    uint64_t access_snapshot_builds{};
+    uint32_t bodies{},corpses{},retirement_pending{}; // actual spatial+reservation rebuild attempts
 };
 // One runtime for one authoritative world. ECS owns all persistent actor state.
 // This object owns bounded route caches and reusable spatial/simulation scratch.
@@ -39,6 +41,9 @@ struct ActorRuntimeStats {
 Actors *actors_create(World *, ActorRuntimeConfig);
 void actors_destroy(Actors *);
 ActorRuntimeStats actors_stats(const Actors *);
+uint32_t actor_body_limit(const ActorRuntimeConfig &);
+bool actors_retire_bodies(Actors *,const ecs::EcsEntity *,uint32_t count,uint64_t death_tick);
+bool actors_refresh_population(Actors *);
 // Atomic batch spawn; all positions/owners/definitions/circles checked before
 // ECS mutation. Caller provides count output slots, values unchanged on failure.
 ActorStatus actors_spawn(Actors *, const ActorSpawn *, uint32_t count, ecs::EcsEntity *out);

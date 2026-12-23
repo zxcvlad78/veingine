@@ -29,7 +29,7 @@ struct VisualLodLevel { char mesh[256]; float min_pixels; };
 struct VisualBinding { char mesh[256]; uint32_t material, lod_count; const VisualLodLevel *lods; };
 struct VisualDepositModel { char resource[128], mesh[256]; };
 struct VisualScenery {char mesh[256];float x,z,scale,yaw;};
-struct VisualCargoDef {char resource[128],mesh[256];};
+struct VisualCargoDef {char resource[128],mesh[256];float corpse_ground_offset{};};
 struct VisualWearableDef {char slot[128],resource[128],mesh[256];uint32_t work_clip{UINT32_MAX};float work_contact{};};
 struct AppearanceLayout;
 struct VisualCosmeticChoiceDef {char id[128],mesh[256];};
@@ -37,6 +37,7 @@ struct VisualCosmeticDef {char id[128],hidden_by_slot[128];const VisualCosmeticC
 struct VisualActorRig {
     char mesh[256],rig[256];
     uint32_t idle_clip,move_clip,construct_clip,handle_clip,attack_clip,cargo_count;
+    uint32_t corpse_clip{UINT32_MAX};float corpse_time{},corpse_roll{},corpse_offset{};
     float move_speed,transition_seconds,forward_yaw,turn_speed,pickup_contact,drop_contact;
     const float *footfall_phases;
     uint32_t footfall_count;

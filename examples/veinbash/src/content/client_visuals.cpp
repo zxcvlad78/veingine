@@ -251,6 +251,15 @@ int parse_visuals(lua_State *l) {
         };
         r.construct_clip=optional_clip("construct_clip");r.handle_clip=optional_clip("handle_clip");
         r.attack_clip=optional_clip("attack_clip");
+        lua_read::field(l,t,"corpse_pose");
+        if(!lua_isnil(l,-1)){
+            const int ct=lua_gettop(l);lua_read::keys(l,ct,{"clip","time","roll","offset"});
+            r.corpse_clip=integer(l,ct,"clip",1,INT_MAX)-1;
+            r.corpse_time=lua_read::real(l,ct,"time",0,FLT_MAX);
+            r.corpse_roll=lua_read::real(l,ct,"roll",-3.141593f,3.141593f);
+            r.corpse_offset=lua_read::real(l,ct,"offset",0,FLT_MAX);
+        }
+        lua_pop(l,1);
         r.move_speed=lua_read::real(l,t,"move_speed",.01f,100);r.transition_seconds=lua_read::real(l,t,"transition_seconds",0,2);
         r.forward_yaw=lua_read::real(l,t,"forward_yaw",-6.283186f,6.283186f);
         r.turn_speed=lua_read::real(l,t,"turn_speed",.01f,100);
@@ -286,7 +295,10 @@ int parse_visuals(lua_State *l) {
             lua_rawgeti(l,-1,int(j+1));require(l,lua_istable(l,-1),"cargo visual");
             const int it=lua_gettop(l);auto &e=items[j];e={};
             string(l,it,"resource",e.resource,sizeof(e.resource));string(l,it,"mesh",e.mesh,sizeof(e.mesh));
-            require(l,visual_find_material(c,e.mesh,&m),"missing cargo mesh binding");lua_pop(l,1);
+            require(l,visual_find_material(c,e.mesh,&m),"missing cargo mesh binding");
+            lua_read::field(l,it,"corpse_ground_offset");const bool offset=!lua_isnil(l,-1);lua_pop(l,1);
+            if(offset)e.corpse_ground_offset=lua_read::real(l,it,"corpse_ground_offset",0,FLT_MAX);
+            lua_pop(l,1);
         }
         lua_pop(l,1);
         if(r.cargo_count)qsort(items,r.cargo_count,sizeof(VisualCargoDef),[](const void *a,const void *b){

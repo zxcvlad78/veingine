@@ -64,6 +64,7 @@ static uint64_t digest(const v::MatchRuntime &m){
         const auto *prefab=v::world_prefab(m.world,entity);text(h,prefab?prefab->id:nullptr);
         const auto *transform=get<s::Transform>(m,entity,m.world.scene.local);add(h,transform!=nullptr);if(transform){fp(h,transform->translation.x);fp(h,transform->translation.y);fp(h,transform->translation.z);fp(h,transform->rotation.x);fp(h,transform->rotation.y);fp(h,transform->rotation.z);fp(h,transform->rotation.w);fp(h,transform->scale.x);fp(h,transform->scale.y);fp(h,transform->scale.z);}
         const auto *hp=get<v::Health>(m,entity,m.world.health);add(h,hp!=nullptr);if(hp)fp(h,hp->hp);
+        const auto *corpse=v::world_corpse(m.world,entity);add(h,corpse!=nullptr);if(corpse){add(h,corpse->death_tick);add(h,corpse->retirement_pending);}
         const auto *motion=v::world_motion(m.world,entity);add(h,motion!=nullptr);if(motion){fp(h,motion->speed);fp(h,motion->radius);}
         const auto *vision=get<v::Vision>(m,entity,m.world.vision);add(h,vision!=nullptr);if(vision)fp(h,vision->sight);
         const auto *attack=v::world_attack(m.world,entity);add(h,attack!=nullptr);if(attack){fp(h,attack->damage);fp(h,attack->reach);add(h,attack->period_ns);add(h,attack->impact_ns);}
@@ -219,17 +220,79 @@ int main(int argc,char **argv){
     // before orders or the client can use the completed match state.
     const v::MatchSpawnDef duel_spawns[]{{"worker",0,-3.5f,-4.5f},{"worker",1,-1.5f,-4.5f}};
     auto duel_config=config;duel_config.spawns=duel_spawns;duel_config.spawn_count=2;
-    auto *duel=v::match_create(&content,raw,weather,duel_config,{},error,sizeof(error));check(duel,"scout duel",error);
+    duel_config.actors.max_actors=2;duel_config.actors.max_bodies=3;
+    auto *duel=v::match_create(&content,raw,weather,duel_config,{1<<20},error,sizeof(error));check(duel,"scout duel",error);
     const auto scout=duel->initial_entities[0],attacker=duel->initial_entities[1];
     const auto scout_owner=duel->players[0].entity,enemy_owner=duel->players[1].entity;
     constexpr float sight_x=2.5f,sight_z=-4.5f;
     check(v::match_visible(*duel,scout_owner,sight_x,sight_z),"scout reveals beyond HQ sight");
+    const auto original=*get<s::Transform>(*duel,scout,duel->world.scene.local);
+    const auto appearance=*get<v::IndividualAppearance>(*duel,scout,duel->world.appearance);
+    check(v::match_issue(duel,scout_owner,&scout,1,{v::ORDER_MOVE,{},{},{},-7.5f,-4.5f},false).accepted==1&&
+          v::match_issue(duel,scout_owner,&scout,1,{v::ORDER_MOVE,{},{},{},-8.5f,-4.5f},true).accepted==1,
+          "victim has real active and queued commands");
     check(v::match_issue(duel,enemy_owner,&attacker,1,{v::ORDER_ATTACK,{},scout},false).accepted==1,"duel attack assigned");
     check(v::match_tick(duel)&&v::world_health(duel->world,scout)>0&&v::match_visible(*duel,scout_owner,sight_x,sight_z),"windup preserves sight");
     check(v::match_tick(duel)&&!v::world_alive(duel->world,scout)&&
           !v::match_visible(*duel,scout_owner,sight_x,sight_z)&&
           v::fog_point(duel->fog,duel->world,0,sight_x,sight_z)==v::FOG_EXPLORED,
           "lethal impact revokes exclusive sight in same tick, preserves explored history");
+    const auto *lethal=v::match_actor_frame(*duel,attacker);
+    v::CombatTask observed_hit{};
+    check(lethal&&lethal->combat_hits==1&&lethal->combat_target==scout&&
+          v::match_observed_combat(duel,duel->combat,attacker,&observed_hit)&&
+          observed_hit.committed_hits==1&&observed_hit.elapsed_ns==v::world_attack(duel->world,attacker)->impact_ns,
+          "lethal impact journal survives terminal task finalization and period wrap");
+    auto *stock=v::logistics_inventory(duel->logistics);uint32_t axe{};v::InventoryTotals dead_stock{};
+    check(v::content_find_resource(content,"axe",&axe)&&e::ecs_alive(duel->world.ecs,scout)&&
+          v::world_corpse(duel->world,scout)&&v::world_corpse(duel->world,scout)->death_tick==duel->tick&&
+          !v::world_corpse(duel->world,scout)->retirement_pending&&!e::ecs_has(duel->world.ecs,scout,duel->world.motion)&&
+          !e::ecs_has(duel->world.ecs,scout,duel->world.movement)&&v::world_owner(duel->world,scout)==scout_owner&&
+          get<v::IndividualAppearance>(*duel,scout,duel->world.appearance)->appearance_seed==appearance.appearance_seed&&
+          v::inventory_totals(stock,scout,&dead_stock)&&dead_stock.units==1&&dead_stock.equipped_slots==1&&
+          v::inventory_has_equipped(stock,scout,axe),"same retained body, equipment and appearance, no live movement");
+    v::OrderView old_order{};v::LogisticsTask old_work{};v::CombatTask old_combat{};
+    check(!v::orders_view(duel->orders,scout,&old_order)&&!v::logistics_task(duel->logistics,scout,&old_work)&&
+          !v::combat_task(duel->combat,scout,&old_combat)&&v::actors_stats(duel->actors).actors==1&&
+          v::actors_stats(duel->actors).bodies==2&&v::actors_stats(duel->actors).corpses==1&&
+          !v::match_issue(duel,scout_owner,&scout,1,{v::ORDER_STOP},false).accepted&&
+          v::match_dispose_empty_corpse(duel,enemy_owner,scout)==v::INVENTORY_OWNER&&
+          v::match_dispose_empty_corpse(duel,scout_owner,scout)==v::INVENTORY_NOT_EMPTY,
+          "death retires FIFO/task and live quota; stock cannot disappear by disposal");
+    const auto death_pos=*get<s::Transform>(*duel,scout,duel->world.scene.local);
+    const v::ActorSpawn spawn{scout_owner,0,death_pos.translation.x,death_pos.translation.z};
+    e::EcsEntity replacement{};
+    check(v::actors_spawn(duel->actors,&spawn,1,&replacement)==v::ACTORS_OK&&
+          v::logistics_register_recruited_actor(duel->logistics,replacement)==v::INVENTORY_OK&&
+          v::actors_stats(duel->actors).actors==2&&v::actors_stats(duel->actors).bodies==3,
+          "dead body does not occupy live quota or navigation collision");
+    check(v::match_tick(duel),"new live body contributes actual sight");
+    check(!v::match_actor_frame(*duel,attacker)||!v::match_actor_frame(*duel,attacker)->combat_hits,
+          "next tick never replays the previous lethal impact");
+    check(v::match_issue(duel,scout_owner,&replacement,1,{v::ORDER_ATTACK,{},attacker},false).accepted==1&&
+          v::match_issue(duel,enemy_owner,&attacker,1,{v::ORDER_ATTACK,{},replacement},false).accepted==1,
+          "mutual lethal attacks accepted even when persistent body budget full");
+    for(uint32_t i=0;i<5&&v::actors_stats(duel->actors).actors;++i)check(v::match_tick(duel),"mutual kill full budget");
+    check(v::actors_stats(duel->actors).actors==0&&v::actors_stats(duel->actors).bodies==3&&
+          v::actors_stats(duel->actors).corpses==3&&v::world_corpse(duel->world,replacement)&&v::world_corpse(duel->world,attacker),
+          "full body budget never prevents legitimate deaths");
+    const auto *mutual_a=v::match_actor_frame(*duel,attacker),*mutual_b=v::match_actor_frame(*duel,replacement);
+    check(mutual_a&&mutual_b&&mutual_a->combat_hits==1&&mutual_b->combat_hits==1&&
+          mutual_a->combat_target==replacement&&mutual_b->combat_target==attacker,
+          "both mutually lethal committed strikes survive retirement in the same journal");
+    check(v::match_tick(duel)&&!v::match_actor_frame(*duel,attacker)&&!v::match_actor_frame(*duel,replacement),
+          "retired actors cannot replay mutual impacts");
+    unsigned prepared=0;
+    const v::ActorSpawnSetup setup{&prepared,[](void *p,e::EcsEntity){++*static_cast<unsigned *>(p);return true;},[](void *,e::EcsEntity){return true;}};
+    e::EcsEntity blocked{};
+    check(v::actors_spawn_with(duel->actors,spawn,setup,&blocked)==v::ACTORS_LIMIT&&!prepared&&!blocked.generation&&
+          v::inventory_integrity(stock),"body limit rejects before any payment/setup");
+    check(v::match_dispose_empty_corpse(duel,scout_owner,replacement)==v::INVENTORY_OK&&!e::ecs_alive(duel->world.ecs,replacement)&&
+          v::actors_stats(duel->actors).bodies==2&&v::actors_spawn(duel->actors,&spawn,1,&blocked)==v::ACTORS_OK&&
+          v::logistics_register_recruited_actor(duel->logistics,blocked)==v::INVENTORY_OK&&v::inventory_integrity(stock)&&
+          v::world_corpse(duel->world,scout)&&v::inventory_has_equipped(stock,scout,axe),
+          "explicit empty corpse disposal frees retained capacity, stocked bodies survive unchanged");
+    check(original.translation.y==death_pos.translation.y,"death does not invent an authoritative body elevation");
     v::match_destroy(duel);
     a::asset_server_destroy(server);v::content_destroy(&content);
     puts("MatchRuntime: CPU-only deterministic authority, explicit deployment, placement rollback preflight, actual gather/drop and observation failure independence PASS");

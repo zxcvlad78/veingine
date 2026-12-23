@@ -278,4 +278,43 @@ EcsStatus ecs_remove(EcsWorld *w, EcsEntity e, EcsComponent component) {
     return ECS_OK;
 }
 
+EcsStatus ecs_remove_many(EcsWorld *w,EcsEntity e,EcsTypes removed){
+    if(!ecs_alive(w,e)||!valid_types(w,removed))return ECS_INVALID;
+    if(!removed.count)return ECS_OK;
+    if(!mutable_world(w))return ECS_LIMIT;
+    for(uint32_t i=0;i<removed.count;++i)
+        if(!ecs_has(w,e,removed.ids[i]))return ECS_NOT_FOUND;
+    auto requested=[&](EcsComponent id){
+        uint32_t lo=0,hi=removed.count;
+        while(lo<hi){const uint32_t mid=lo+(hi-lo)/2;if(removed.ids[mid]<id)lo=mid+1;else hi=mid;}
+        return lo<removed.count&&removed.ids[lo]==id;
+    };
+    // Existing insertion-time relations are not cascaded. Reject if a
+    // retained component explicitly depends on one of the removed IDs.
+    for(uint32_t id=0;id<w->component_count;++id){
+        const auto &c=w->components[id];
+        if(!c.requirement_count||requested(id)||!ecs_has(w,e,id))continue;
+        for(uint32_t j=0;j<c.requirement_count;++j)
+            if(requested(c.requirements[j].type))return ECS_INVALID;
+    }
+    const auto source_index=w->locations[e.index].table;
+    const auto &source=w->tables[source_index];
+    uint32_t n=0;
+    for(uint32_t i=0;i<source.count;++i)if(!requested(source.ids[i]))w->scratch[n++]=source.ids[i];
+    uint32_t dest=source_index;
+    bool changed=false;
+    if(n!=source.count){
+        const auto rc=ensure_table(w,{w->scratch,n},1,0,&dest,&changed);
+        if(rc!=ECS_OK){if(changed)++w->version;return rc;}
+    }
+    // All possible allocations have completed. Exactly one table migration
+    // and only infallible sparse erasures remain.
+    if(dest!=source_index)move_table_row(w,e,dest,nullptr,false);
+    for(uint32_t i=0;i<removed.count;++i){
+        const auto id=removed.ids[i];
+        if(w->components[id].desc.storage==ECS_SPARSE)erase_sparse(w,id,e.index);
+    }
+    ++w->version;return ECS_OK;
+}
+
 } // namespace veingine::ecs

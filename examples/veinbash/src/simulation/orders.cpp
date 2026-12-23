@@ -446,6 +446,10 @@ bool orders_tick(Orders *o,uint64_t dt,CombatVisible visible,void *context){
     if(!o||!dt||!actors_access_begin(o->actors))return false;
     const bool ok=tick_orders(o,dt,visible,context);actors_access_end(o->actors);return ok;
 }
+bool orders_retire_dead_actor(Orders *o,ecs::EcsEntity e){
+    if(!o||!ecs::ecs_alive(o->world->ecs,e)||world_alive(*o->world,e))return false;
+    return !ecs::ecs_has(o->world->ecs,e,o->component)||ecs::ecs_remove(o->world->ecs,e,o->component)==ecs::ECS_OK;
+}
 bool orders_view(const Orders *o,ecs::EcsEntity e,OrderView *out){
     if(!o||!out)return false;
     const auto *q=queue(o,e);if(!q)return false;

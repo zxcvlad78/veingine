@@ -152,6 +152,7 @@ int main(){
     skin.palette=request(assets.server,assets.skin_palette_type,"palette");
     skin.idle_clip=0;skin.move_clip=1;skin.move_speed=1;skin.move_clip_seconds=1;skin.turn_speed=4;
     skin.cosmetic_combinations=1;
+    skin.corpse_clip=0;skin.corpse_time=0;skin.corpse_roll=1.5707963f;skin.corpse_offset=.25f;
     // Independent slot-specific authored meshes and work clips. Handles are
     // CPU fixture identities; actual GPU mesh skins are verified by smoke.
     v::WearableMeshAsset wearables[2]{};
@@ -238,6 +239,19 @@ int main(){
     const auto identity_forward=s::transform_vector(global->matrix,{0,0,1});
     check(fabsf(identity_forward.x-forward.x)<1e-5f&&fabsf(identity_forward.y)<1e-5f&&
           fabsf(identity_forward.z-forward.z)<1e-5f,"identity fast path clears stale root compensation");
+    const v::Corpse corpse{1,false};
+    check(e::ecs_add(world.ecs,actor,world.corpse,&corpse)==e::ECS_OK&&
+          v::actor_visual_update(present,world,render,visual,assets,stock,.25)&&
+          s::hierarchy_update(present.hierarchy,present.ecs,present.scene)==s::HIERARCHY_OK,
+          "retained corpse enters an authored static pose");
+    const auto *fallen=static_cast<const s::Transform *>(e::ecs_get_const(present.ecs,body,present.scene.local));
+    check(fallen&&fabsf(fallen->translation.y-.25f)<1e-5f&&v::actor_visual_footfalls(present,visual,actor,&footfalls)&&!footfalls,
+          "corpse authored ground offset, no live gait");
+    const auto frozen=*fallen;
+    check(v::actor_visual_update(present,world,render,visual,assets,stock,10)&&
+          same(*static_cast<const s::Transform *>(e::ecs_get_const(present.ecs,body,present.scene.local)),frozen)&&
+          same(*static_cast<const s::Transform *>(e::ecs_get_const(world.ecs,actor,world.scene.local)),transform),
+          "corpse pose stays fixed and authoritative root unchanged");
     uint32_t replacement{};
     check(v::content_find_prefab(content,"hall",&replacement),"resolve different authored prefab");
     const v::PrefabRef changed{&content.prefabs[replacement]};

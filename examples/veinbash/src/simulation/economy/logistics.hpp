@@ -90,6 +90,7 @@ bool logistics_building_access(const Logistics *, ecs::EcsEntity owner, ecs::Ecs
 // transfer and reserve one compatible item at an actual owned storage access.
 InventoryStatus logistics_equip_slot_from_storage(Logistics *,ecs::EcsEntity owner,ecs::EcsEntity actor,
                                                  ecs::EcsEntity storage,uint32_t slot,uint32_t resource);
+bool logistics_retire_dead_actor(Logistics *,ecs::EcsEntity);
 void logistics_finish_bootstrap(Logistics *);
 bool logistics_bootstrap_finished(const Logistics *);
 ecs::EcsEntity logistics_deposit_entity(const Logistics *, uint32_t index);

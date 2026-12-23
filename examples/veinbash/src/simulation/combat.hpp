@@ -26,6 +26,9 @@ struct CombatTask {
     uint64_t failed_revision{};
     uint32_t failed_slots[combat_failed_slot_limit]{};
     uint32_t failed_count{};
+    // Actual impacts contributed in the last successful fixed combat tick.
+    // Reset even for terminal tasks; not a pending hit or a replay cursor.
+    uint64_t committed_hits{};
 };
 // The caller supplies authoritative visibility for the owner's player. A
 // scenario without fog may pass null. No pursuit or damage of unseen targets.
@@ -42,6 +45,7 @@ CombatStatus combat_assign(Combat *,ecs::EcsEntity owner,ecs::EcsEntity actor,ec
                            CombatVisible visible=nullptr,void *context=nullptr);
 // Clear only this task; stop only its own route, never a replacement order.
 CombatStatus combat_cancel(Combat *,ecs::EcsEntity owner,ecs::EcsEntity actor,bool stop_route=true);
+bool combat_retire_dead_actor(Combat *,ecs::EcsEntity);
 bool combat_task(const Combat *,ecs::EcsEntity actor,CombatTask *out);
 // Advance after fixed actor movement and existing work systems. A strike is
 // actual HP damage after the authored stationary in-range work interval;
@@ -52,4 +56,6 @@ bool combat_task(const Combat *,ecs::EcsEntity actor,CombatTask *out);
 // Optional output is set only after a successful tick: a live target died.
 // The match refreshes derived sight after deaths, before dispatching commands.
 bool combat_tick(Combat *,uint64_t dt_ns,CombatVisible visible=nullptr,void *context=nullptr,bool *death=nullptr);
+uint32_t combat_death_count(const Combat *);
+ecs::EcsEntity combat_death(const Combat *,uint32_t index);
 } // namespace veingine::examples::veinbash

@@ -64,7 +64,7 @@ static void emitter(Fog *f,const World &w,ecs::EcsEntity owner,scene::Vec3 p,dou
 }
 static bool collect(Fog *f,const World &w,float sight_scale){
     const ecs::EcsComponent ids[]{w.scene.local,w.owner,w.vision};ecs::EcsQuery q{};ecs::EcsBatch b{};
-    if(ecs::ecs_query_begin(w.ecs,{ids,3},{},&q)!=ecs::ECS_OK)return false;
+    if(ecs::ecs_query_begin(w.ecs,{ids,3},{&w.corpse,1},&q)!=ecs::ECS_OK)return false;
     ecs::EcsStatus result;
     while((result=ecs::ecs_query_next(&q,&b))==ecs::ECS_OK){
         size_t a{},t{},h{},s{},c{};

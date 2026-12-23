@@ -137,15 +137,17 @@ bool world_commit_occupancy_release(World &w,ecs::EcsEntity e,const MapOccupancy
 }
 ecs::EcsEntity world_owner(const World &w,ecs::EcsEntity e){const auto *v=static_cast<const Owner *>(ecs::ecs_get_const(w.ecs,e,w.owner));return v?v->owner:ecs::EcsEntity{};}
 const PrefabDefinition *world_prefab(const World &w,ecs::EcsEntity e){const auto *v=static_cast<const PrefabRef *>(ecs::ecs_get_const(w.ecs,e,w.prefab));return v?v->definition:nullptr;}
-bool world_alive(const World &w,ecs::EcsEntity e){const auto *v=static_cast<const Health *>(ecs::ecs_get_const(w.ecs,e,w.health));return ecs::ecs_alive(w.ecs,e)&&(!v||v->hp>0);}
+const Corpse *world_corpse(const World &w,ecs::EcsEntity e){return static_cast<const Corpse *>(ecs::ecs_get_const(w.ecs,e,w.corpse));}
+bool world_alive(const World &w,ecs::EcsEntity e){const auto *v=static_cast<const Health *>(ecs::ecs_get_const(w.ecs,e,w.health));return ecs::ecs_alive(w.ecs,e)&&!world_corpse(w,e)&&(!v||v->hp>0);}
 bool world_finished(const World &w,ecs::EcsEntity e){const auto *v=static_cast<const ConstructionState *>(ecs::ecs_get_const(w.ecs,e,w.construction_state));return !v||v->finished;}
-const ActorView *world_actor_view(const World &w,ecs::EcsEntity e,ActorView *out){
+const ActorView *world_body_view(const World &w,ecs::EcsEntity e,ActorView *out){
     const auto *p=world_prefab(w,e);uint32_t index{};
-    if(!out||!p||!world_motion(w,e)||!content_find_actor(*w.content,p->id,&index))return nullptr;
+    if(!out||!p||(!world_motion(w,e)&&!world_corpse(w,e))||!content_find_actor(*w.content,p->id,&index))return nullptr;
     const auto *t=static_cast<const scene::Transform *>(ecs::ecs_get_const(w.ecs,e,w.scene.local));
     const auto *v=static_cast<const IndividualAppearance *>(ecs::ecs_get_const(w.ecs,e,w.appearance));
     *out={index,world_owner(w,e),t?t->scale.x:1.f,v?v->appearance_seed:0,v?v->appearance_code:UINT64_MAX};return out;
 }
+const ActorView *world_actor_view(const World &w,ecs::EcsEntity e,ActorView *out){return world_motion(w,e)?world_body_view(w,e,out):nullptr;}
 const BuildingView *world_building_view(const World &w,ecs::EcsEntity e,BuildingView *out){
     const auto *p=world_prefab(w,e);uint32_t index{};
     if(!out||!p||!ecs::ecs_has(w.ecs,e,w.footprint)||!ecs::ecs_has(w.ecs,e,w.construction_state)||!content_find_building(*w.content,p->id,&index))return nullptr;
@@ -154,7 +156,7 @@ const BuildingView *world_building_view(const World &w,ecs::EcsEntity e,Building
 float world_health(const World &w,ecs::EcsEntity e){const auto *v=static_cast<const Health *>(ecs::ecs_get_const(w.ecs,e,w.health));return v?v->hp:0.f;}
 const InventoryCapacity *world_inventory_capacity(const World &w,ecs::EcsEntity e){return static_cast<const InventoryCapacity *>(ecs::ecs_get_const(w.ecs,e,w.inventory_capacity));}
 const InteractionAccess *world_interaction_access(const World &w,ecs::EcsEntity e){return static_cast<const InteractionAccess *>(ecs::ecs_get_const(w.ecs,e,w.interaction_access));}
-const Motion *world_motion(const World &w,ecs::EcsEntity e){return static_cast<const Motion *>(ecs::ecs_get_const(w.ecs,e,w.motion));}
+const Motion *world_motion(const World &w,ecs::EcsEntity e){return world_corpse(w,e)?nullptr:static_cast<const Motion *>(ecs::ecs_get_const(w.ecs,e,w.motion));}
 const Attack *world_attack(const World &w,ecs::EcsEntity e){return static_cast<const Attack *>(ecs::ecs_get_const(w.ecs,e,w.attack));}
 ecs::EcsStatus world_spawn_prefab(World &w,const PrefabDefinition &p,ecs::EcsTypes extras,uint32_t count,ecs::EcsEntity *out){
     if(!w.prefab_draft||!w.prefab_database)return ecs::ECS_INVALID;
@@ -213,6 +215,7 @@ bool world_create(World *out, const Content *content, WorldConfig config) {
         ecs::ecs_register(next.ecs,{sizeof(MoveOrder),alignof(MoveOrder),ecs::ECS_ARCHETYPE},&next.movement)!=ecs::ECS_OK||
         ecs::ecs_register(next.ecs,{sizeof(MapObjectRef),alignof(MapObjectRef),ecs::ECS_ARCHETYPE},&next.map_object)!=ecs::ECS_OK||
         ecs::ecs_register(next.ecs,{sizeof(PlacedFootprint),alignof(PlacedFootprint),ecs::ECS_SPARSE},&next.occupancy)!=ecs::ECS_OK||
+        ecs::ecs_register(next.ecs,{sizeof(Corpse),alignof(Corpse),ecs::ECS_SPARSE},&next.corpse)!=ecs::ECS_OK||
         !register_prefab_payloads(next,config.ecs.max_components)||
         ecs::ecs_require(next.ecs,next.motion,next.scene.local)!=ecs::ECS_OK||
         ecs::ecs_require(next.ecs,next.motion,next.movement)!=ecs::ECS_OK||
@@ -267,6 +270,7 @@ template<typename Visit> PlacementStatus scan_actor_cells(const World &world,Vis
         const auto *motion=static_cast<const Motion *>(ecs::ecs_batch_column_const(&batch,actors[1],&ms));
         if(!pos||!motion||ps!=sizeof(scene::Transform)||ms!=sizeof(Motion))return done(PLACEMENT_INVALID);
         for(uint32_t i=0;i<batch.count;++i){
+            if(world_corpse(world,batch.entities[i]))continue; // retained bodies do not claim navigation cells
             ++visits;const float diameter=actor_collision_radius(world,batch.entities[i])*2;
             if(!isfinite(diameter))return done(PLACEMENT_INVALID);
             TerrainCellRect rect{};

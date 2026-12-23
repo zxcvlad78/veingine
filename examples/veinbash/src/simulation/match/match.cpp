@@ -64,18 +64,28 @@ bool capture_frames(MatchRuntime &m){
     if(!m.frames)return true;
     clear_frames(m);const uint64_t tick=logistics_tick_id(m.logistics);
     ecs::EcsQuery q{};ecs::EcsBatch b{};ecs::EcsStatus status{};
-    if(ecs::ecs_query_begin(m.world.ecs,{&m.world.motion,1},{},&q)!=ecs::ECS_OK)return false;
+    if(ecs::ecs_query_begin(m.world.ecs,{&m.world.motion,1},{&m.world.corpse,1},&q)!=ecs::ECS_OK)return false;
     while((status=ecs::ecs_query_next(&q,&b))==ecs::ECS_OK){
         for(uint32_t i=0;i<b.count;++i){
             const auto actor=b.entities[i];LogisticsTask logistics{};CombatTask combat{};
             const bool log=logistics_task(m.logistics,actor,&logistics)&&((logistics.phase!=LOGISTICS_COMPLETE&&logistics.phase!=LOGISTICS_PAUSED)||(logistics.commit.tick==tick&&logistics.commit.amount));
-            const bool strike=combat_task(m.combat,actor,&combat)&&combat.phase==COMBAT_STRIKING;
+            const bool strike=combat_task(m.combat,actor,&combat)&&(combat.phase==COMBAT_STRIKING||combat.committed_hits);
             if(!log&&!strike)continue;
             auto *out=frame(m,actor);if(!out)return false;
             if(log){out->logistics_active=true;out->deposit=logistics.deposit;out->storage=logistics.storage;
                 out->deposit_index=logistics.deposit_index;out->resource=logistics.resource;
                 out->logistics_phase=logistics.phase;out->logistics_elapsed=logistics.elapsed_ns;out->commit=logistics.commit;}
-            if(strike){out->combat_striking=true;out->combat_target=combat.target;out->combat_elapsed=combat.elapsed_ns;}
+            if(strike){
+                out->combat_striking=true;out->combat_target=combat.target;
+                out->combat_hits=combat.committed_hits;out->combat_elapsed=combat.elapsed_ns;
+                // Terminal task finalization resets the progress clock; the
+                // actual committed impact remains observable for this tick.
+                if(combat.committed_hits){
+                    const auto *weapon=world_attack(m.world,actor);
+                    if(!weapon)return false;
+                    out->combat_elapsed=weapon->impact_ns;
+                }
+            }
         }
     }
     if(status!=ecs::ECS_END)return false;
@@ -93,7 +103,8 @@ MatchRuntime *match_create(const Content *content,const EconomyContent *economy,
                            const MatchConfig &config,MatchObservation observation,char *error,size_t capacity){
     if(!content||!economy||!environment||!config.step_ns||!config.players||!config.player_count||!config.actors.max_actors||
        config.spawn_count>config.actors.max_actors||(config.spawn_count&&!config.spawns)||!config.world.ecs.max_entities||
-       config.player_count>config.world.ecs.max_entities){say(error,capacity,"Invalid match configuration");return nullptr;}
+       config.player_count>config.world.ecs.max_entities||actor_body_limit(config.actors)<config.actors.max_actors||
+       actor_body_limit(config.actors)>config.world.ecs.max_entities){say(error,capacity,"Invalid match configuration");return nullptr;}
     auto *m=static_cast<MatchRuntime *>(calloc(1,sizeof(MatchRuntime)));
     if(!m){say(error,capacity,"Match allocation failed");return nullptr;}
     auto fail=[&](const char *why)->MatchRuntime *{say(error,capacity,why);match_destroy(m);return nullptr;};
@@ -116,6 +127,9 @@ MatchRuntime *match_create(const Content *content,const EconomyContent *economy,
     }
     auto actor_config=config.actors;actor_config.appearances=config.appearances;actor_config.appearance_count=config.appearance_count;
     m->actors=actors_create(&m->world,actor_config);if(!m->actors)return fail("Actor runtime creation failed");
+    m->death_capacity=config.actors.max_actors;
+    m->dead_bodies=static_cast<ecs::EcsEntity *>(calloc(m->death_capacity,sizeof(ecs::EcsEntity)));
+    if(!m->dead_bodies)return fail("Death staging allocation failed");
     m->logistics=logistics_create(&m->world,m->actors,&m->economy,config.inventory);if(!m->logistics)return fail("Logistics runtime creation failed");
     m->construction=construction_create(&m->world,m->actors,m->logistics,&m->economy,config.construction_limit);
     m->recruitment=recruitment_create(&m->world,m->actors,m->logistics,&m->economy);
@@ -163,7 +177,7 @@ void match_destroy(MatchRuntime *m){
     if(m->jobs.state)jobs::job_pool_close(&m->jobs);
     orders_destroy(m->orders);combat_destroy(m->combat);recruitment_destroy(m->recruitment);construction_destroy(m->construction);
     logistics_destroy(m->logistics);actors_destroy(m->actors);fog_destroy(m->fog);world_destroy(&m->world);economy_definitions_destroy(&m->economy);
-    free(m->players);free(m->owner_index);free(m->initial_entities);free(m->frames);free(m->frame_index);free(m);
+    free(m->dead_bodies);free(m->players);free(m->owner_index);free(m->initial_entities);free(m->frames);free(m->frame_index);free(m);
 }
 bool match_tick(MatchRuntime *m){
     if(!m||m->failed||m->tick==UINT64_MAX)return false;
@@ -175,6 +189,18 @@ bool match_tick(MatchRuntime *m){
         m->failed=true;return false;
     }
     if(!capture_frames(*m)){clear_frames(*m);++m->dropped_frames;}
+    if(killed){
+        const uint32_t count=combat_death_count(m->combat);
+        if(!count||count>m->death_capacity){m->failed=true;return false;}
+        for(uint32_t i=0;i<count;++i){
+            const auto body=combat_death(m->combat,i);m->dead_bodies[i]=body;
+            if(!orders_retire_dead_actor(m->orders,body)||!logistics_retire_dead_actor(m->logistics,body)||
+               !construction_retire_dead_worker(m->construction,body)||!combat_retire_dead_actor(m->combat,body)){
+                m->failed=true;return false;
+            }
+        }
+        if(!actors_retire_bodies(m->actors,m->dead_bodies,count,m->tick+1)){m->failed=true;return false;}
+    }
     if(!orders_tick(m->orders,dt,match_target_visible,m)){m->failed=true;return false;}
     ++m->tick;return true;
 }
@@ -249,6 +275,17 @@ InventoryStatus match_unequip_slot(MatchRuntime *m,ecs::EcsEntity owner,ecs::Ecs
     if(!accepts_command(m,owner)||!owned_live_mover(*m,owner,actor))return INVENTORY_OWNER;
     return match_can_change_equipment(*m,owner,actor)?inventory_unequip_slot(logistics_inventory(m->logistics),owner,actor,slot):INVENTORY_INVALID;
 }
+InventoryStatus match_dispose_empty_corpse(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity body){
+    if(!accepts_command(m,owner)||world_owner(m->world,body)!=owner)return INVENTORY_OWNER;
+    if(!world_corpse(m->world,body))return INVENTORY_INVALID;
+    auto *stock=logistics_inventory(m->logistics);InventoryTotals total{};
+    if(inventory_totals(stock,body,&total)){
+        if(total.units||total.equipped_slots)return INVENTORY_NOT_EMPTY;
+        const auto detached=inventory_detach(stock,body,owner);if(detached!=INVENTORY_OK)return detached;
+    }else if(inventory_has_container(stock,body)||world_inventory_capacity(m->world,body))return INVENTORY_INVALID;
+    if(ecs::ecs_despawn(m->world.ecs,body)!=ecs::ECS_OK||!actors_refresh_population(m->actors)){m->failed=true;return INVENTORY_INVALID;}
+    return INVENTORY_OK;
+}
 LogisticsStatus match_retry_logistics(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor){
     if(!accepts_command(m,owner)||!owned_live_mover(*m,owner,actor))return LOGISTICS_OWNER;
     // A retry is a continuation of paused work, not permission to override an
@@ -292,7 +329,7 @@ bool match_observed_combat(const MatchRuntime *m,const Combat *system,ecs::EcsEn
     if(!m)return combat_task(system,e,out);
     const auto *f=match_actor_frame(*m,e);
     if(!out||!f||!f->combat_striking)return false;
-    *out={};out->target=f->combat_target;out->elapsed_ns=f->combat_elapsed;out->phase=COMBAT_STRIKING;
+    *out={};out->target=f->combat_target;out->elapsed_ns=f->combat_elapsed;out->committed_hits=f->combat_hits;out->phase=COMBAT_STRIKING;
     return true;
 }
 } // namespace veingine::examples::veinbash

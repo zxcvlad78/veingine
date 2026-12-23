@@ -29,12 +29,16 @@ template<typename T,typename F> void visit_spatial(Client &c,ecs::EcsComponent c
         size_t stride{};const auto *positions=static_cast<const scene::Transform *>(ecs::ecs_batch_column(&batch,c.match->world.scene.local,&stride));
         if(!positions||stride!=sizeof(scene::Transform))return;
         for(uint32_t i=0;i<batch.count;++i){T value{};
-            if constexpr (__is_same(T,ActorView)){if(!world_actor_view(c.match->world,batch.entities[i],&value))continue;}
+            if constexpr (__is_same(T,ActorView)){
+                const auto e=batch.entities[i];
+                if(component==c.match->world.corpse?!world_body_view(c.match->world,e,&value):!world_actor_view(c.match->world,e,&value))continue;
+            }
             else {if(!world_building_view(c.match->world,batch.entities[i],&value))continue;}
             f(batch.entities[i],value,positions[i]);
         }
     }
 }
 template<typename F> void visit_actors(Client &c,F f){visit_spatial<ActorView>(c,c.match->world.motion,f);}
+template<typename F> void visit_corpses(Client &c,F f){visit_spatial<ActorView>(c,c.match->world.corpse,f);}
 template<typename F> void visit_buildings(Client &c,F f){visit_spatial<BuildingView>(c,c.match->world.footprint,f);}
 } // namespace veingine::examples::veinbash::client

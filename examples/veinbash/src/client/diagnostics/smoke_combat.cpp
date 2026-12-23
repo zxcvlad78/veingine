@@ -59,7 +59,7 @@ bool smoke_combat(Client &c,uint64_t step_ns){
     bool struck=false,captured=false;
     for(uint64_t i=0;i<90000000000ULL/step_ns;++i){
         if(!smoke_tick(c,step_ns))return false;
-        CombatTask work{};victim=actor(c,target,&victim_data);if(!victim||!combat_task(c.match->combat,unit,&work))return false;
+        CombatTask work{};victim=world_body_view(c.match->world,target,&victim_data);if(!victim||!combat_task(c.match->combat,unit,&work))return false;
         if(work.phase==COMBAT_PAUSED)return false;
         if(work.phase==COMBAT_STRIKING&&work.elapsed_ns>=prefab_attack_impact_ns(def)&&c.diagnostics.combat_capture&&!captured){
             const auto *p=local(c,unit),*q=local(c,target);if(!p||!q)return false;

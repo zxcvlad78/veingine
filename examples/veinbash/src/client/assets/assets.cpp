@@ -329,6 +329,7 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
         // Store only resident handles, never borrowed pointers across a request.
         const auto def_copy=*rig_def;auto &skin=a.skins[i];
         skin.idle_clip=def_copy.idle_clip;skin.move_clip=def_copy.move_clip;
+        skin.corpse_clip=def_copy.corpse_clip;skin.corpse_time=def_copy.corpse_time;skin.corpse_roll=def_copy.corpse_roll;skin.corpse_offset=def_copy.corpse_offset;
         skin.construct_clip=def_copy.construct_clip;skin.handle_clip=def_copy.handle_clip;skin.attack_clip=def_copy.attack_clip;
         skin.move_speed=def_copy.move_speed;skin.transition_seconds=def_copy.transition_seconds;
         skin.forward_yaw=def_copy.forward_yaw;skin.turn_speed=def_copy.turn_speed;
@@ -363,6 +364,8 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
            !duration(skin.attack_clip,&skin.attack_clip_seconds)||
            !duration(skin.move_clip,&skin.move_clip_seconds)||
            !duration(skin.handle_clip,&skin.handle_clip_seconds))return false;
+        float corpse_duration{};
+        if(!duration(skin.corpse_clip,&corpse_duration)||(skin.corpse_clip!=UINT32_MAX&&skin.corpse_time>=corpse_duration))return false;
         memcpy(skin.cargo_bounds.min,def_copy.cargo_bounds_min,sizeof(skin.cargo_bounds.min));
         memcpy(skin.cargo_bounds.max,def_copy.cargo_bounds_max,sizeof(skin.cargo_bounds.max));
         skin.cargo_count=def_copy.cargo_count;
@@ -372,7 +375,7 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
             const auto *current=client_content(a);v=visuals(a);
             const auto *rd=current&&v?visual_find_actor_rig(*v,prefab_mesh(*current->actors[i])):nullptr;
             if(!rd||j>=rd->cargo_count)return false;
-            const auto item=rd->cargo[j];auto &e=skin.cargo[j];
+            const auto item=rd->cargo[j];auto &e=skin.cargo[j];e.corpse_ground_offset=item.corpse_ground_offset;
             if(!content_find_resource(*current,item.resource,&e.resource)||!load_bound_mesh(a,item.mesh,&e.mesh,&e.material))return false;
             const auto *mesh=static_cast<const renderer3d::Mesh3D *>(assets::asset_get(a.server,e.mesh,a.mesh_type));
             rig=static_cast<const animation::RigData *>(assets::asset_get(a.server,skin.rig,a.rig_type));

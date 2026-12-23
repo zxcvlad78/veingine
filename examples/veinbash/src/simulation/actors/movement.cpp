@@ -53,7 +53,7 @@ void mark_active(Actors *a) {
 template<typename Visit> bool visit_live_orders(Actors *a,Visit visit){
     const auto &w=*a->world;const ecs::EcsComponent ids[]{w.scene.local,w.movement,w.motion};
     ecs::EcsQuery query{};ecs::EcsBatch batch{};
-    if(ecs::ecs_query_begin(w.ecs,{ids,3},{},&query)!=ecs::ECS_OK)return false;
+    if(ecs::ecs_query_begin(w.ecs,{ids,3},{&w.corpse,1},&query)!=ecs::ECS_OK)return false;
     ecs::EcsStatus status{};
     while((status=ecs::ecs_query_next(&query,&batch))==ecs::ECS_OK){
         size_t stride{};auto *orders=static_cast<MoveOrder *>(ecs::ecs_batch_column(&batch,w.movement,&stride));

@@ -13,7 +13,7 @@
 #include "veingine/animation/asset.hpp"
 
 namespace veingine::examples::veinbash {
-struct CargoMeshAsset {uint32_t resource;assets::AssetHandle mesh,material;};
+struct CargoMeshAsset {uint32_t resource;assets::AssetHandle mesh,material;float corpse_ground_offset{};};
 struct WearableMeshAsset {uint32_t slot,resource;assets::AssetHandle mesh,material;uint32_t work_clip{UINT32_MAX};float work_contact{},work_clip_seconds{};};
 struct CosmeticChoiceAsset {assets::AssetHandle mesh,material;};
 struct CosmeticGroupAsset {uint32_t hidden_by_slot,choice_count;CosmeticChoiceAsset *choices;};
@@ -22,6 +22,7 @@ struct ActorSkinAsset {
     assets::SkeletonLayoutId skeleton{};
     renderer3d::Bounds3D bounds,cargo_bounds;
     uint32_t idle_clip,move_clip,construct_clip,handle_clip,attack_clip,cargo_count;
+    uint32_t corpse_clip{UINT32_MAX};float corpse_time{},corpse_roll{},corpse_offset{};
     float move_speed,transition_seconds,forward_yaw,turn_speed,attack_clip_seconds,move_clip_seconds,handle_clip_seconds,pickup_contact,drop_contact;
     float *footfall_phases;
     uint32_t footfall_count;

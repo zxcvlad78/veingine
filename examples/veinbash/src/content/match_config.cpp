@@ -57,12 +57,12 @@ void appearance_layouts(lua_State *l,Parse &p,MatchConfig &c){
 int parse(lua_State *l){
     auto &p=*static_cast<Parse *>(script::script_native_context(l));require(l,!p.assigned&&lua_istable(l,1),"one match_config table required");
     auto &c=*p.out;
-    keys(l,1,{"players","spawns","appearances","tick_hz","max_entities","max_components","max_archetypes","route_count","flow_budget_mib","terrain_budget_mib","fog_budget_mib","workers","job_grain","job_min_items","job_min_cost","estimated_move_cost","inventory_stacks","inventory_terms","inventory_budget_mib","economy_budget_mib","construction_limit","actor_limit","order_queue_capacity","order_queue_budget_mib","detour_near_metres","detour_max_metres"});
+    keys(l,1,{"players","spawns","appearances","tick_hz","max_entities","max_components","max_archetypes","route_count","flow_budget_mib","terrain_budget_mib","fog_budget_mib","workers","job_grain","job_min_items","job_min_cost","estimated_move_cost","inventory_stacks","inventory_terms","inventory_budget_mib","economy_budget_mib","construction_limit","actor_limit","body_limit","order_queue_capacity","order_queue_budget_mib","detour_near_metres","detour_max_metres"});
 #define I(member,key,lo,hi) c.member=integer(l,1,key,lo,hi)
 #define B(member,key,lo,hi) c.member=size_t(integer(l,1,key,lo,hi))*mib
     c.step_ns=1000000000ULL/integer(l,1,"tick_hz",15,240);
     I(world.ecs.max_entities,"max_entities",1,10000000);I(world.ecs.max_components,"max_components",1,65536);I(world.ecs.max_archetypes,"max_archetypes",1,65536);
-    I(actors.max_actors,"actor_limit",1,1000000);I(actors.max_routes,"route_count",1,64);
+    I(actors.max_actors,"actor_limit",1,1000000);I(actors.max_bodies,"body_limit",c.actors.max_actors,c.world.ecs.max_entities);I(actors.max_routes,"route_count",1,64);
     B(actors.max_flow_bytes,"flow_budget_mib",1,64);B(world.terrain_bytes,"terrain_budget_mib",1,64);
     require(l,uint64_t(c.actors.max_routes)*c.actors.max_flow_bytes<=256*mib,"aggregate flow budget exceeded");
     B(fog_bytes,"fog_budget_mib",1,256);I(jobs.worker_count,"workers",0,3);
@@ -83,7 +83,7 @@ int parse(lua_State *l){
     lua_pop(l,1);
     qsort(players,c.player_count,sizeof(*players),[](const void *a,const void *b){return strcmp(static_cast<const MatchPlayerDef *>(a)->id,static_cast<const MatchPlayerDef *>(b)->id);});
     for(uint32_t i=1;i<c.player_count;++i)require(l,strcmp(players[i-1].id,players[i].id),"duplicate match player");
-    require(l,uint64_t(c.actors.max_actors)+2*uint64_t(c.player_count)+c.construction_limit<=c.world.ecs.max_entities,"match world capacity");
+    require(l,uint64_t(c.actors.max_bodies)+2*uint64_t(c.player_count)+c.construction_limit<=c.world.ecs.max_entities,"match world capacity");
     appearance_layouts(l,p,c);
     c.spawn_count=array(l,1,"spawns",max_array_size<MatchSpawnDef>());
     require(l,c.spawn_count<=c.actors.max_actors,"initial deployment exceeds actor limit");

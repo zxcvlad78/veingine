@@ -50,7 +50,7 @@ int main(int argc,char **argv){
     v::match_destroy(match);
     // Capacity (not current deployment size) determines whether a match
     // could reach its configured dispatch threshold later.
-    auto larger=*m;larger.actors.max_actors=1024;
+    auto larger=*m;larger.actors.max_actors=1024;larger.actors.max_bodies=1024;
     match=v::match_create(c,raw,env,larger,{},error,sizeof(error));
     check(match&&veingine::jobs::job_worker_count(&match->jobs)==larger.jobs.worker_count,"reachable configured worker pool opens");
     check(v::match_tick(match),"reachable pool preserves actual match tick");
@@ -67,13 +67,13 @@ int main(int argc,char **argv){
 local conf={players={{id="red",start="a",place_at_start=true},{id="blue",start="b",place_at_start=false}},
  spawns={{definition="worker",owner="red",x=0,z=0,appearance={{group="crest",choice="tall"}}}},
  appearances={{race="bird",groups={{id="crest",choices={"tall","short"}}}}},
- tick_hz=60,max_entities=128,max_components=32,max_archetypes=48,actor_limit=4,
+ tick_hz=60,max_entities=128,max_components=32,max_archetypes=48,actor_limit=4,body_limit=8,
  route_count=2,flow_budget_mib=1,terrain_budget_mib=1,fog_budget_mib=1,
  detour_near_metres=2,detour_max_metres=4,order_queue_capacity=2,order_queue_budget_mib=1,
  inventory_stacks=64,inventory_terms=8,inventory_budget_mib=1,economy_budget_mib=1,construction_limit=8,
  workers=0,job_grain=8,job_min_items=8,job_min_cost=64,estimated_move_cost=1}
 )LUA";
-    const char *variants[]={"match_config(conf)","conf.tick_hz=60.1; match_config(conf)",
+    const char *variants[]={"match_config(conf)","conf.body_limit=3; match_config(conf)","conf.tick_hz=60.1; match_config(conf)",
         "conf.players[1].place_at_start=nil; match_config(conf)","conf.spawns[1].owner='missing'; match_config(conf)",
         "conf.players[2].id='red'; match_config(conf)","conf.appearances[1].groups[1].choices[2]='tall'; match_config(conf)",
         "conf.spawns[1].appearance[2]=conf.spawns[1].appearance[1]; match_config(conf)","conf.frame_hz=60; match_config(conf)"};

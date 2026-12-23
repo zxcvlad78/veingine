@@ -24,7 +24,7 @@ struct World {
     scene::SceneComponents scene{};
     ecs::EcsComponent player{}, owner{}, prefab{}, appearance{}, construction_state{}, movement{};
     ecs::EcsComponent health{}, motion{}, vision{}, attack{}, footprint{},inventory_capacity{},interaction_access{};
-    ecs::EcsComponent map_object{}, occupancy{};
+    ecs::EcsComponent map_object{}, occupancy{},corpse{};
     ecs::EcsEntity *map_objects{}; // derived authored index to actual ECS entity
     ecsdb::Database *prefab_database{};
     ecsdb::Draft *prefab_draft{};
@@ -43,6 +43,9 @@ struct Owner { ecs::EcsEntity owner; };
 struct PrefabRef { const PrefabDefinition *definition; }; // borrowed local content, never serialized
 struct IndividualAppearance { uint64_t appearance_seed{},appearance_code{UINT64_MAX}; };
 struct ConstructionState { bool finished{true}; };
+// Pending retirement means residual native motion fields are inert.
+struct Corpse {uint64_t death_tick;bool retirement_pending{};};
+const Corpse *world_corpse(const World &,ecs::EcsEntity);
 // Map placement identity and installed occupancy are runtime-only; native
 // geometry/Transform are the authoritative data. Never recalculate removal
 // from a possibly changed position or serialize the runtime raster.
@@ -56,6 +59,7 @@ bool world_commit_occupancy_release(World &,ecs::EcsEntity,const MapOccupancyCha
 // are never registered, stored in ECS, or used by the hot movement/fog queries.
 struct ActorView {uint32_t definition{UINT32_MAX};ecs::EcsEntity owner{};float body_scale{1};uint64_t appearance_seed{},appearance_code{UINT64_MAX};};
 struct BuildingView {uint32_t definition{UINT32_MAX};ecs::EcsEntity owner{};bool finished{};};
+const ActorView *world_body_view(const World &,ecs::EcsEntity,ActorView *);
 const ActorView *world_actor_view(const World &,ecs::EcsEntity,ActorView *);
 const BuildingView *world_building_view(const World &,ecs::EcsEntity,BuildingView *);
 ecs::EcsEntity world_owner(const World &,ecs::EcsEntity);

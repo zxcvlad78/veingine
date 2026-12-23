@@ -160,7 +160,7 @@ bool create_world(Client &c) {
     const auto capacity=cfg.world.ecs.max_entities;
     // At most one proxy per authority slot, regardless of lifetime HQ/site
     // turnover, plus per-actor render descendants and view-only assets.
-    const uint64_t required=uint64_t(capacity)+uint64_t(actor_capacity-1)*cfg.actors.max_actors+
+    const uint64_t required=uint64_t(capacity)+uint64_t(actor_capacity-1)*actor_body_limit(cfg.actors)+
         c.assets.scenery_count+c.assets.bridge_count+uint64_t(c.assets.water_mesh.generation!=0)+
         3+uint64_t(client_audio_entity_capacity(c.audio));
     if(required>UINT32_MAX)return false;
@@ -196,7 +196,7 @@ bool create_world(Client &c) {
         }
     }
     if(!selection_create(&c.selection,c.match_config->actors.max_actors,c.match->world.max_entities,c.config->group_count))return false;
-    c.new_actors=static_cast<ecs::EcsEntity *>(calloc(c.match_config->actors.max_actors,sizeof(ecs::EcsEntity)));
+    c.new_actors=static_cast<ecs::EcsEntity *>(calloc(actor_body_limit(c.match_config->actors),sizeof(ecs::EcsEntity)));
     c.command_members=static_cast<ecs::EcsEntity *>(calloc(c.match_config->actors.max_actors,sizeof(ecs::EcsEntity)));
     c.gather_tools=static_cast<uint8_t *>(calloc(c.content->resource_count,1));
     if(!c.new_actors||!c.command_members||(c.content->resource_count&&!c.gather_tools))return false;
@@ -268,30 +268,34 @@ bool refresh_presentation(Client &c){
     return true;
 }
 bool refresh_recruits(Client &c){
-    const uint32_t live=actors_stats(c.match->actors).actors;
-    if(live==c.rendered_actors)return true;
-    if(live<c.rendered_actors||live>c.match_config->actors.max_actors)return false;
-    ecs::EcsQuery query{};ecs::EcsBatch batch{};
-    if(ecs::ecs_query_begin(c.match->world.ecs,{&c.match->world.motion,1},{},&query)!=ecs::ECS_OK)return false;
-    uint32_t count=0;ecs::EcsStatus result{};
-    while((result=ecs::ecs_query_next(&query,&batch))==ecs::ECS_OK){
-        for(uint32_t i=0;i<batch.count;++i){
-            if(presentation_proxy(c.present,batch.entities[i]).generation)continue;
-            if(count>=c.match_config->actors.max_actors)return false;
-            c.new_actors[count++]=batch.entities[i];
+    const auto stats=actors_stats(c.match->actors);
+    const uint32_t bodies=stats.bodies,limit=actor_body_limit(c.match_config->actors);
+    if(bodies==c.rendered_actors)return true;
+    if(bodies<c.rendered_actors||bodies>limit)return false;
+    auto &w=c.match->world;uint32_t count=0;
+    auto collect=[&](ecs::EcsComponent component,ecs::EcsTypes excluded){
+        ecs::EcsQuery query{};ecs::EcsBatch batch{};ecs::EcsStatus result{};
+        if(ecs::ecs_query_begin(w.ecs,{&component,1},excluded,&query)!=ecs::ECS_OK)return false;
+        while((result=ecs::ecs_query_next(&query,&batch))==ecs::ECS_OK){
+            for(uint32_t i=0;i<batch.count;++i){
+                if(presentation_proxy(c.present,batch.entities[i]).generation)continue;
+                if(count>=limit)return false;
+                c.new_actors[count++]=batch.entities[i];
+            }
         }
-    }
-    if(result!=ecs::ECS_END||count!=live-c.rendered_actors)return false;
+        return result==ecs::ECS_END;
+    };
+    if(!collect(w.motion,{&w.corpse,1})||!collect(w.corpse,{})||count!=bodies-c.rendered_actors)return false;
     // No ECS structural mutation while a query/batch is borrowed.
     for(uint32_t i=0;i<count;++i){
-        const auto e=c.new_actors[i];ActorView a_data{};const auto *a=actor(c,e,&a_data);
+        const auto e=c.new_actors[i];ActorView a_data{};const auto *a=world_body_view(c.match->world,e,&a_data);
         if(!a||a->definition>=c.assets.actor_count||a->owner.index>=c.match->world.max_entities)return false;
         const uint32_t encoded=c.match->owner_index[a->owner.index];
         if(!encoded||encoded>c.match_config->player_count||(a->owner != c.match->players[encoded-1].entity))return false;
         const uint32_t definition=a->definition;
         if(!attach_actor(c,e,definition,encoded-1))return false;
     }
-    c.rendered_actors=live;
+    c.rendered_actors=bodies;
     status(c,"Training completed. New workers need real equipment.");
     return true;
 }

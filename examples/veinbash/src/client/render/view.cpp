@@ -141,6 +141,9 @@ bool fog_present(Client &c){
     visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &t){
         show(e,(a.owner == owner)||surveyed(c,t.translation.x,t.translation.z));
     });
+    visit_corpses(c,[&](ecs::EcsEntity e,const ActorView &,const scene::Transform &t){
+        show(e,surveyed(c,t.translation.x,t.translation.z));
+    });
     visit_buildings(c,[&](ecs::EcsEntity e,const BuildingView &b,const scene::Transform &t){
         show(e,(b.owner == owner)||surveyed(c,t.translation.x,t.translation.z));
     });

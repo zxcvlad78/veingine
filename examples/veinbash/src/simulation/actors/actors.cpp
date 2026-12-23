@@ -64,7 +64,6 @@ bool collect(Actors *a) {
     ecs::EcsBatch batch{};
     ecs::EcsStatus status{};
     while ((status = ecs::ecs_query_next(&query, &batch)) == ecs::ECS_OK) {
-        if (batch.count > a->config.max_actors - a->count) return false;
         size_t ps{}, os{},hs{},ms{},owners_stride{};
         auto *transforms = static_cast<scene::Transform *>(ecs::ecs_batch_column(&batch, ids[0], &ps));
         const auto *owners=static_cast<const Owner *>(ecs::ecs_batch_column(&batch,w.owner,&owners_stride));
@@ -75,11 +74,13 @@ bool collect(Actors *a) {
         if (!transforms || !orders || ps != sizeof(scene::Transform) ||
             os != sizeof(MoveOrder)) return false;
         for (uint32_t i = 0; i < batch.count; ++i) {
+            if((health&&health[i].hp<=0)||world_corpse(w,batch.entities[i]))continue;
+            if(a->count==a->config.max_actors)return false;
             const float radius=float(double(motion[i].radius)*fmaxf(transforms[i].scale.x,transforms[i].scale.z));
             const auto &p = transforms[i].translation;
             if (!isfinite(p.x) || !isfinite(p.z) || !isfinite(radius) || radius <= 0) return false;
             const uint32_t row = a->count++;
-            a->rows[row] = {batch.entities[i], transforms+i,orders+i,owners?owners[i].owner:ecs::EcsEntity{},radius,motion[i].speed,!health||health[i].hp>0};
+            a->rows[row] = {batch.entities[i], transforms+i,orders+i,owners?owners[i].owner:ecs::EcsEntity{},radius,motion[i].speed,true};
             a->old_positions[row] = {row, p.x, p.z};
             a->max_radius = fmaxf(a->max_radius, radius);
             a->has_route |= orders[i].route.generation != 0;
@@ -114,9 +115,11 @@ template <typename T> T *allocate(uint32_t count) {
     return static_cast<T *>(calloc(count, sizeof(T)));
 }
 }
+uint32_t actor_body_limit(const ActorRuntimeConfig &config){return config.max_bodies?config.max_bodies:config.max_actors;}
 Actors *actors_create(World *w, ActorRuntimeConfig config) {
+    config.max_bodies=actor_body_limit(config);
     if (!w || !w->ecs || !w->map || !w->content || !config.max_actors ||
-        config.max_actors > w->max_entities || !config.max_routes || !config.max_flow_bytes ||
+        config.max_actors > w->max_entities ||config.max_bodies<config.max_actors||config.max_bodies>w->max_entities|| !config.max_routes || !config.max_flow_bytes ||
         !config.estimated_move_cost) return nullptr;
     const double cell=map_cell_size(w->map);
     if(!(cell>0)||!isfinite(cell))return nullptr;
@@ -155,6 +158,7 @@ Actors *actors_create(World *w, ActorRuntimeConfig config) {
                              size_t(config.max_routes) * sizeof(RouteSlot);
     a->stats.spatial_bytes = spatial::grid_stats(a->grid).allocated_bytes;
     a->stats.terrain_bytes = map_allocated_bytes(w->map);
+    if(ecs::ecs_reserve_sparse(w->ecs,w->corpse,config.max_bodies)!=ecs::ECS_OK){actors_destroy(a);return nullptr;}
     return a;
 }
 void actors_destroy(Actors *a) {
@@ -165,10 +169,55 @@ void actors_destroy(Actors *a) {
     free(a->routes); free(a->spawned); free(a->formation_members); free(a->access_claims); free(a);
 }
 ActorRuntimeStats actors_stats(const Actors *a) { return a ? a->stats : ActorRuntimeStats{}; }
+bool actors_refresh_population(Actors *a){
+    if(!a||a->access_batch||!detail::collect(a))return false;
+    auto &w=*a->world;ecs::EcsQuery q{};ecs::EcsBatch b{};ecs::EcsStatus rc{};
+    uint32_t bodies=0,corpses=0,pending=0;
+    if(ecs::ecs_query_begin(w.ecs,{&w.motion,1},{&w.corpse,1},&q)!=ecs::ECS_OK)return false;
+    while((rc=ecs::ecs_query_next(&q,&b))==ecs::ECS_OK){
+        if(b.count>w.max_entities-bodies)return false;
+        bodies+=b.count;
+    }
+    if(rc!=ecs::ECS_END||ecs::ecs_query_begin(w.ecs,{&w.corpse,1},{},&q)!=ecs::ECS_OK)return false;
+    while((rc=ecs::ecs_query_next(&q,&b))==ecs::ECS_OK){
+        size_t stride{};const auto *c=static_cast<const Corpse *>(ecs::ecs_batch_column_const(&b,w.corpse,&stride));
+        if(!c||stride!=sizeof(Corpse)||b.count>w.max_entities-corpses)return false;
+        for(uint32_t i=0;i<b.count;++i)pending+=c[i].retirement_pending;
+        corpses+=b.count;
+    }
+    if(rc!=ecs::ECS_END||corpses>w.max_entities-bodies)return false;
+    a->stats.actors=a->count;a->stats.bodies=bodies+corpses;a->stats.corpses=corpses;a->stats.retirement_pending=pending;
+    return a->stats.bodies<=a->config.max_bodies;
+}
+bool actors_retire_bodies(Actors *a,const ecs::EcsEntity *dead,uint32_t count,uint64_t tick){
+    if(!a||!dead||!count||!tick||a->access_batch)return false;
+    auto &w=*a->world;
+    ecs::EcsComponent remove[]{w.movement,w.motion};
+    if(remove[1]<remove[0]){const auto tmp=remove[0];remove[0]=remove[1];remove[1]=tmp;}
+    for(uint32_t i=0;i<count;++i){
+        const auto e=dead[i];
+        if(!ecs::ecs_alive(w.ecs,e)||world_alive(w,e)||world_corpse(w,e)||
+           !ecs::ecs_has(w.ecs,e,w.movement)||!ecs::ecs_has(w.ecs,e,w.motion))return false;
+        const MoveOrder stopped{};
+        if(ecs::ecs_set(w.ecs,e,w.movement,&stopped)!=ecs::ECS_OK)return false;
+        Corpse state{tick,false};
+        // Capacity and sparse index page were reserved before body admission.
+        if(ecs::ecs_add(w.ecs,e,w.corpse,&state)!=ecs::ECS_OK)return false;
+        if(ecs::ecs_remove_many(w.ecs,e,{remove,2})!=ecs::ECS_OK){
+            // OOM or a retained mod dependency cannot invalidate the death.
+            // Both native fields remain present but are inert.
+            state.retirement_pending=true;
+            if(ecs::ecs_set(w.ecs,e,w.corpse,&state)!=ecs::ECS_OK)return false;
+        }
+    }
+    a->access_ready=false;
+    return actors_refresh_population(a);
+}
+
 static ActorStatus spawn(Actors *a,const ActorSpawn *spawns,uint32_t count,ActorSpawnSetup setup,ecs::EcsEntity *out) {
     if(setup.prepare&&(!setup.rollback||count!=1))return ACTORS_INVALID;
-    if (!a || a->access_batch || !spawns || !count || !out || !detail::collect(a)) return ACTORS_INVALID;
-    if (count > a->config.max_actors - a->count||count>UINT64_MAX-a->appearance_serial) return ACTORS_LIMIT;
+    if (!a || a->access_batch || !spawns || !count || !out || !actors_refresh_population(a)) return ACTORS_INVALID;
+    if (count > a->config.max_actors - a->count||count>a->config.max_bodies-a->stats.bodies||count>UINT64_MAX-a->appearance_serial) return ACTORS_LIMIT;
     auto &w = *a->world;
     const uint32_t live = a->count, total = live + count;
     for (uint32_t i = 0; i < count; ++i) {
@@ -202,6 +251,10 @@ static ActorStatus spawn(Actors *a,const ActorSpawn *spawns,uint32_t count,Actor
         if(status!=ecs::ECS_OK){for(uint32_t j=0;j<spawned;++j)ecs::ecs_despawn(w.ecs,a->spawned[j]);return status==ecs::ECS_LIMIT||status==ecs::ECS_MEMORY?ACTORS_LIMIT:ACTORS_INVALID;}
         spawned=end;
     }
+    for(uint32_t i=0;i<count;++i)if(ecs::ecs_reserve_sparse_range(w.ecs,w.corpse,a->spawned[i].index,1)!=ecs::ECS_OK){
+        for(uint32_t j=0;j<count;++j)ecs::ecs_despawn(w.ecs,a->spawned[j]);
+        return ACTORS_LIMIT;
+    }
     for (uint32_t i = 0; i < count; ++i) {
         const auto &spawn = spawns[i];
         scene::Transform transform{};
@@ -234,7 +287,7 @@ static ActorStatus spawn(Actors *a,const ActorSpawn *spawns,uint32_t count,Actor
         return ACTORS_SETUP_REJECTED;
     }
     memcpy(out, a->spawned, size_t(count) * sizeof(ecs::EcsEntity));
-    a->stats.actors = total;
+    a->stats.actors = total;a->stats.bodies+=count;
     a->appearance_serial+=count;
     return ACTORS_OK;
 }

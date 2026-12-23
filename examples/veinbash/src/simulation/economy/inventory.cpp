@@ -426,6 +426,7 @@ bool inventory_available(const InventoryLedger *l, ecs::EcsEntity entity, uint32
 static InventoryTotals stock_totals(const InventoryLedger *l,ecs::EcsEntity entity,const Container &c,const Totals &t){
     return {t.units,double(t.mass),t.stacks,*capacity(l,entity),c.equipment_count};
 }
+bool inventory_has_container(const InventoryLedger *l,ecs::EcsEntity e){return container(l,e)!=nullptr;}
 bool inventory_totals(const InventoryLedger *l, ecs::EcsEntity entity, InventoryTotals *out) {
     const auto *c = container(l, entity);
     Totals t{};

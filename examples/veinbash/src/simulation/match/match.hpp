@@ -28,7 +28,7 @@ struct MatchPlayer {ecs::EcsEntity entity;const StartSite *start;char id[128];};
 // underlying tasks; never used to determine authoritative outcomes.
 struct MatchActorFrame {
     ecs::EcsEntity actor,construction_site,deposit,storage,combat_target;
-    uint64_t logistics_elapsed,combat_elapsed;LogisticsCommit commit;
+    uint64_t logistics_elapsed,combat_elapsed,combat_hits;LogisticsCommit commit;
     uint32_t deposit_index,resource;LogisticsPhase logistics_phase;
     bool logistics_active,combat_striking;
 };
@@ -38,6 +38,7 @@ struct MatchRuntime {
     Actors *actors{};Logistics *logistics{};Construction *construction{};Combat *combat{};
     Orders *orders{};Recruitment *recruitment{};Fog *fog{};jobs::JobPool jobs{};
     MatchPlayer *players{};uint32_t *owner_index{};ecs::EcsEntity *initial_entities{};
+    ecs::EcsEntity *dead_bodies{};uint32_t death_capacity{};
     uint32_t player_count{},initial_count{};uint64_t step_ns{},tick{};bool failed{};
     MatchActorFrame *frames{};uint32_t *frame_index{};uint32_t frame_count{},frame_capacity{};
     uint64_t dropped_frames{};
@@ -65,6 +66,7 @@ RecruitmentStatus match_recruitment_start(MatchRuntime *,ecs::EcsEntity owner,ec
 RecruitmentStatus match_recruitment_cancel(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity building);
 InventoryStatus match_equip_slot(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity storage,uint32_t slot,uint32_t resource);
 InventoryStatus match_unequip_slot(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity actor,uint32_t slot);
+InventoryStatus match_dispose_empty_corpse(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity body);
 LogisticsStatus match_retry_logistics(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity actor);
 PlacementStatus match_check_placement(const MatchRuntime &,ecs::EcsEntity owner,uint32_t definition,float x,float z,bool headquarters);
 PlacementChoice match_snap_placement(MatchRuntime &,ecs::EcsEntity owner,uint32_t definition,float x,float z,bool headquarters,float radius);

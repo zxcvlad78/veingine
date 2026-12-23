@@ -3,11 +3,11 @@
 -- Original attachment shape has distinct native bind-space exports per rig.
 local function cargo(profile)
     return {
-        {resource="timber",mesh="models/"..profile.."_cargo_timber.skmesh"},
-        {resource="iron",mesh="models/"..profile.."_cargo_iron.skmesh"},
-        {resource="stone",mesh="models/"..profile.."_cargo_stone.skmesh"},
-        {resource="plank",mesh="models/"..profile.."_cargo_plank.skmesh"},
-        {resource="iron_ingot",mesh="models/"..profile.."_cargo_iron_ingot.skmesh"}
+        {resource="timber",mesh="models/"..profile.."_cargo_timber.skmesh",corpse_ground_offset=.436567},
+        {resource="iron",mesh="models/"..profile.."_cargo_iron.skmesh",corpse_ground_offset=.189799},
+        {resource="stone",mesh="models/"..profile.."_cargo_stone.skmesh",corpse_ground_offset=.206813},
+        {resource="plank",mesh="models/"..profile.."_cargo_plank.skmesh",corpse_ground_offset=.413709},
+        {resource="iron_ingot",mesh="models/"..profile.."_cargo_iron_ingot.skmesh",corpse_ground_offset=.220000}
     }
 end
 local function cargo_binding(profile,key)
@@ -161,6 +161,8 @@ visual_config {
        footfall_phases={0,.5},pickup_contact=.81,drop_contact=.43,
        bounds_min={-.652,-.005,-.509},bounds_max={.854,2.383,1.108},
        wearables=wardrobe("roadwarden"),cosmetics=hair("roadwarden"),
+       -- Static side-fall from authored idle frame 0, measured -minX over weighted meshes/LODs.
+       corpse_pose={clip=1,time=0,roll=math.pi/2,offset=.467},
        cargo=cargo("roadwarden"),
        cargo_bounds_min=cargo_bounds.roadwarden.min,cargo_bounds_max=cargo_bounds.roadwarden.max},
       {mesh="models/salvager_rigged.skmesh",rig="models/salvager_rigged.rig",
@@ -170,12 +172,15 @@ visual_config {
        footfall_phases={0,.5},pickup_contact=.81,drop_contact=.43,
        bounds_min={-.609,-.005,-.475},bounds_max={.797,2.224,1.034},
        wearables=wardrobe("salvager"),cosmetics=hair("salvager"),
+       -- Body/worn gear measured at idle frame 0, actual cargo offset is independent.
+       corpse_pose={clip=1,time=0,roll=math.pi/2,offset=.3893},
        cargo=cargo("salvager"),
        cargo_bounds_min=cargo_bounds.salvager.min,cargo_bounds_max=cargo_bounds.salvager.max},
       -- Original 27-joint quadruped rig: no reuse of human work clips or
       -- equipment. Four actual stance contacts, 2/3 metre per second nominal.
       {mesh="models/ash_wolf.skmesh",rig="models/ash_wolf.rig",
        idle_clip=1,move_clip=2,attack_clip=3,move_speed=.666667,transition_seconds=.12,forward_yaw=0,turn_speed=9,
+       corpse_pose={clip=1,time=0,roll=math.pi/2,offset=.2281},
        footfall_phases={0,.25,.5,.75},bounds_min={-.259,-.008,-.990},bounds_max={.265,1.132,1.016},
        cargo={}}
     },

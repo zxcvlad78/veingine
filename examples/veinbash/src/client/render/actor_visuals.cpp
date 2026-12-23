@@ -17,7 +17,7 @@ struct VisualMotion {
     uint32_t wearable_count{},definition{};
     float x{},z{},yaw{},fade_elapsed{};
     uint32_t previous_frame{},fade_from{},footfalls{};
-    bool blending{},extraction_continues{},root_rotated{};
+    bool blending{},extraction_continues{},root_rotated{},corpse_pose{};
 };
 struct WearableVisual {ecs::EcsEntity next;uint32_t slot;bool has_lod;bool cosmetic{};uint32_t choice{};};
 template<typename T>T *get(PresentationWorld &p,ecs::EcsEntity e,ecs::EcsComponent id){
@@ -84,7 +84,7 @@ const WearableMeshAsset *find_wearable(const ActorSkinAsset &skin,uint32_t slot,
 }
 bool update_attachments(PresentationWorld &p,const World &w,const r3::RenderComponents &ids,const ActorVisualComponents &visual,
                         const ClientAssets &assets,InventoryLedger *ledger,const ActorSkinAsset &skin,
-                        ecs::EcsEntity actor,const VisualMotion &state,const r3::SkinRenderer &pose){
+                        ecs::EcsEntity actor,const VisualMotion &state,const r3::SkinRenderer &pose,const CargoMeshAsset **selected=nullptr){
     const CargoMeshAsset *cargo{};
     if(!selected_cargo(w,ledger,skin,actor,&cargo)||
        !attachment_visual(p,ids,state.cargo,cargo?cargo->mesh:assets::AssetHandle{},cargo?cargo->material:assets::AssetHandle{},pose))return false;
@@ -117,6 +117,7 @@ bool update_attachments(PresentationWorld &p,const World &w,const r3::RenderComp
         }
         child=layer->next;
     }
+    if(selected)*selected=cargo;
     return n==state.wearable_count;
 }
 bool spawn_attachment(PresentationWorld &p,const r3::RenderComponents &ids,ecs::EcsEntity actor,
@@ -289,7 +290,7 @@ bool actor_visual_detach(PresentationWorld &p,const ActorVisualComponents &visua
 bool actor_visual_attach(PresentationWorld &p,const World &w,const renderer3d::RenderComponents &ids,const ActorVisualComponents &visual,
                          const ClientAssets &assets,InventoryLedger *stock,ecs::EcsEntity actor,
                          const r3::MeshRenderer &body){
-    ActorView a_data{};const auto *a=world_actor_view(w,actor,&a_data);
+    ActorView a_data{};const auto *a=world_body_view(w,actor,&a_data);
     if(!a||a->definition>=assets.actor_count||!stock)return false;
     const auto &skin=assets.skins[a->definition];
     const auto *root=static_cast<const scene::Transform *>(ecs::ecs_get_const(w.ecs,actor,w.scene.local));
@@ -326,7 +327,7 @@ bool actor_visual_attach(PresentationWorld &p,const World &w,const renderer3d::R
 bool actor_visual_equipment_matches(PresentationWorld &p,const World &w,const r3::RenderComponents &ids,const ActorVisualComponents &visual,
                                     const ClientAssets &assets,InventoryLedger *stock,ecs::EcsEntity e,bool *visible) {
     if(!visible||!stock)return false;
-    ActorView a_data{};const auto *a=world_actor_view(w,e,&a_data);const auto *state=get<VisualMotion>(p,presentation_proxy(p,e),visual.state);
+    ActorView a_data{};const auto *a=world_body_view(w,e,&a_data);const auto *state=get<VisualMotion>(p,presentation_proxy(p,e),visual.state);
     const auto *pose=get<r3::SkinRenderer>(p,actor_visual_body(p,visual,e),ids.skin);
     if(!a||!state||!pose||a->definition>=assets.actor_count)return false;
     const auto &skin=assets.skins[a->definition];
@@ -352,7 +353,7 @@ bool actor_visual_equipment_matches(PresentationWorld &p,const World &w,const r3
 bool actor_visual_cargo_matches(PresentationWorld &p,const World &w,const r3::RenderComponents &ids,const ActorVisualComponents &visual,
                                 const ClientAssets &assets,InventoryLedger *stock,ecs::EcsEntity e,bool *visible,uint32_t *resource){
     if(!visible||!resource||!stock)return false;
-    ActorView a_data{};const auto *a=world_actor_view(w,e,&a_data);const auto *state=get<VisualMotion>(p,presentation_proxy(p,e),visual.state);
+    ActorView a_data{};const auto *a=world_body_view(w,e,&a_data);const auto *state=get<VisualMotion>(p,presentation_proxy(p,e),visual.state);
     const auto *pose=get<r3::SkinRenderer>(p,actor_visual_body(p,visual,e),ids.skin);
     if(!a||!state||!pose||a->definition>=assets.actor_count)return false;
     const auto &skin=assets.skins[a->definition];
@@ -404,6 +405,38 @@ bool actor_visual_update(PresentationWorld &p,const World &w,const renderer3d::R
             auto *body=get<scene::Transform>(p,m.body,p.scene.local);
             auto *render_pose=get<r3::SkinRenderer>(p,m.body,ids.skin);
             if(!body||!render_pose)return false;
+            if(world_corpse(w,actors[i])){
+                m.footfalls=0;
+                if(!m.corpse_pose){
+                    if(skin.corpse_clip!=UINT32_MAX){
+                        player.clip=skin.corpse_clip;player.time=skin.corpse_time;player.rate=1;
+                        if(!animation::animation_player_update(&player,assets.server,assets.rig_type,0))return false;
+                        uint32_t f0{},f1{};if(!palette_sample(assets,skin,player,&f0,&f1))return false;
+                        *render_pose={skin.palette,f0,f1,player.sample.fraction};
+                        scene::Quaternion q{};if(!body_rotation(t.rotation,m.yaw,&q))return false;
+                        const float sn=sinf(skin.corpse_roll*.5f),cs=cosf(skin.corpse_roll*.5f);
+                        body->rotation={q.x*cs+q.y*sn,q.y*cs-q.x*sn,q.z*cs+q.w*sn,q.w*cs-q.z*sn};
+
+                    }
+                    m.corpse_pose=true;m.blending=false;m.extraction_continues=false;
+                }
+                // Static retained body, no clip advancement, gait, or work
+                // animation. Its actual equipment still follows the ledger.
+                const CargoMeshAsset *cargo{};
+                if(!update_attachments(p,w,ids,visual,assets,stock,skin,actors[i],m,*render_pose,&cargo))return false;
+                if(skin.corpse_clip!=UINT32_MAX){
+                    // The actual carried bundle can extend below the authored
+                    // body ground contact. Derive only from its chosen mesh.
+                    const auto rot=t.rotation;
+                    const double norm=double(rot.x)*rot.x+double(rot.y)*rot.y+double(rot.z)*rot.z+double(rot.w)*rot.w;
+                    if(!isfinite(norm)||norm<=0)return false;
+                    const double h=fmaxf(skin.corpse_offset,cargo?cargo->corpse_ground_offset:0);
+                    body->translation={float(h*2*(double(rot.x)*rot.y+double(rot.z)*rot.w)/norm),
+                        float(h*(1-2*(double(rot.x)*rot.x+double(rot.z)*rot.z)/norm)),
+                        float(h*2*(double(rot.y)*rot.z-double(rot.x)*rot.w)/norm)};
+                }
+                continue;
+            }
             const float dx=t.translation.x-m.x,dz=t.translation.z-m.z;
             m.x=t.translation.x;m.z=t.translation.z;
             const double distance=hypot(double(dx),double(dz));const bool moved=distance>0;

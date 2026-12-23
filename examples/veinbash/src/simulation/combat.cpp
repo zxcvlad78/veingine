@@ -17,7 +17,7 @@ struct Combat {
     // At most one accumulated impact per attacking entity per fixed tick.
     // Allocate against the world's hard entity limit once, never during tick.
     CombatHit *hits;
-    uint32_t hit_count, hit_capacity;
+    uint32_t hit_count, hit_capacity,death_count;
     uint64_t blocked_retry_ns;
 };
 namespace {
@@ -193,6 +193,7 @@ bool advance(Combat *c,ecs::EcsEntity e,CombatTask &t,uint64_t dt,CombatVisible 
         // strike by its victim.
         if(c->hit_count>=c->hit_capacity)return false;
         c->hits[c->hit_count++]={t.target,e.index,double(hits)*definition->damage};
+        t.committed_hits=hits;
         return true;
     }
     // A moving target may invalidate a slot. Keep an actually progressing
@@ -279,6 +280,7 @@ bool apply_hits(Combat *c,bool &death){
             // residual movement (including unrelated work) before HP0.
             if(actors_stop(c->actors,actor(c,target)->owner,&target,1)!=ACTORS_OK)return false;
             victim->hp=0;death=true;
+            c->hits[c->death_count++].target=target; // compact prefix of already consumed sorted hits
         }else victim->hp=float(double(victim->hp)-damage);
         first=last;
     }
@@ -358,6 +360,10 @@ CombatStatus combat_cancel(Combat *c,ecs::EcsEntity owner,ecs::EcsEntity e,bool 
     if(stop_route&&!stop_owned(c,e,t))return COMBAT_INVALID;
     return ecs::ecs_remove(c->world->ecs,e,c->task)==ecs::ECS_OK?COMBAT_OK:COMBAT_INVALID;
 }
+bool combat_retire_dead_actor(Combat *c,ecs::EcsEntity e){
+    if(!c||!ecs::ecs_alive(c->world->ecs,e)||world_alive(*c->world,e))return false;
+    return !ecs::ecs_has(c->world->ecs,e,c->task)||ecs::ecs_remove(c->world->ecs,e,c->task)==ecs::ECS_OK;
+}
 bool combat_task(const Combat *c,ecs::EcsEntity e,CombatTask *out){
     if(!c||!out)return false;
     const auto *t=get<CombatTask>(c,e,c->task);
@@ -368,7 +374,7 @@ bool combat_tick(Combat *c,uint64_t dt,CombatVisible visible,void *context,bool 
     if(death)*death=false;
     if(!c||!dt||!actors_access_begin(c->actors))return false;
     bool killed=false;
-    c->hit_count=0;
+    c->hit_count=0;c->death_count=0;
     ecs::EcsQuery q{};ecs::EcsBatch batch{};
     bool good=ecs::ecs_query_begin(c->world->ecs,{&c->task,1},{},&q)==ecs::ECS_OK;
     ecs::EcsStatus result{};
@@ -376,8 +382,10 @@ bool combat_tick(Combat *c,uint64_t dt,CombatVisible visible,void *context,bool 
         size_t stride{};
         auto *tasks=static_cast<CombatTask *>(ecs::ecs_batch_column(&batch,c->task,&stride));
         if(!tasks||stride!=sizeof(CombatTask)){good=false;break;}
-        for(uint32_t i=0;i<batch.count&&good;++i)
+        for(uint32_t i=0;i<batch.count&&good;++i){
+            tasks[i].committed_hits=0;
             good=advance(c,batch.entities[i],tasks[i],dt,visible,context);
+        }
     }
     good=good&&result==ecs::ECS_END;
     if(good&&c->hit_count)good=apply_hits(c,killed)&&finish_dead_tasks(c);
@@ -386,4 +394,6 @@ bool combat_tick(Combat *c,uint64_t dt,CombatVisible visible,void *context,bool 
     if(good&&death)*death=killed;
     return good;
 }
+uint32_t combat_death_count(const Combat *c){return c?c->death_count:0;}
+ecs::EcsEntity combat_death(const Combat *c,uint32_t index){return c&&index<c->death_count?c->hits[index].target:ecs::EcsEntity{};}
 } // namespace veingine::examples::veinbash

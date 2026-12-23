@@ -201,7 +201,8 @@
 - [ ] Actual unique ItemInstance and corpse loot transfer; #12/#13 registered command schema/UI metadata and common authorized submission path; immediate MatchRuntime APIs already used.
 - [x] #25 measured both batching variants, rejected (+68.4% peak payload or no reliable speedup); simpler serial startup with safe lease publication/release and progress-sensitive bounded polling, native4/4 + Cloud110/110 real GL.
 - [x] #17 placement overlay actor occupancy scoped snapshot, exact direct parity, 128×441 5.683→.203ms and bounded bitset; native10/10+1/1 and Cloud110/110 real grid/free placement. Remaining logistics source-index/full UI profiling follow-up.
-- [ ] #31 explicit corpse inventory & actor-capacity lifecycle; remaining SRP/dead code/duplicate algorithms and quantified regressions. Real Cloud GL and actual integration/scale measurements before closing.
+- [x] #31 explicit corpse inventory and separate live/retained quota; exact one-tick committed lethal hit journal even on completed task, native33/33 plus ECS sanitizer2/2, corrected Cloud110/110 and actual lethal visual/same-tick strike PASS.
+- [ ] Remaining SRP/dead code/duplicate algorithms and quantified regressions. Real Cloud GL and actual integration/scale measurements before closing.
 
 ### 23 декабря 19:34 — план владельца после завершения текущего ревью
 
