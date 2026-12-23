@@ -351,6 +351,9 @@ bool order_kind(const char *key,OrderKind *out){
     for(uint32_t i=0;i<sizeof(handlers)/sizeof(*handlers);++i)if(!strcmp(handlers[i].key,key)){*out=handlers[i].kind;return true;}
     return false;
 }
+bool orders_can_issue(const Orders *o,ecs::EcsEntity owner,ecs::EcsEntity actor,const OrderCommand &command,CombatVisible visible,void *context){
+    const auto *h=handler(command.kind);return o&&h&&valid(o,*h,owner,actor,command,visible,context);
+}
 Orders *orders_create(World *w,Actors *actors,Logistics *log,Construction *construct,Combat *combat,
                       uint32_t ac,uint32_t pc,size_t budget,uint64_t retry_ns){
     if(!w||!w->ecs||!actors||!log||!construct||!combat||!ac||ac>w->max_entities||!pc||!retry_ns||

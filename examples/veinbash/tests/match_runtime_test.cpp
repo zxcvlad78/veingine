@@ -163,6 +163,10 @@ static void portable_commands(const v::Content &content,const v::EconomyContent 
         stop.actor=ids[0];check(v::match_issue_portable(m,owner,stop).order.accepted==1,"stop active portable route");
         auto own_attack=request;own_attack.target=worker_id;
         check(!v::match_issue_portable(m,owner,own_attack).order.accepted,"own target rejected by native combat authority");
+        const auto wrong=v::match_execute_immediate_key(m,foreign,"match.unequip_slot",{actors[j][0],{},0,0});
+        const auto missing=v::match_execute_immediate_key(m,owner,"unknown.action",{actors[j][0]});
+        check(!wrong.accepted&&wrong.native_status==v::INVENTORY_OWNER&&!missing.accepted&&missing.native_status==UINT32_MAX,
+              "registered immediate key uses same owner gate and fails closed on unknown key");
         const auto rejected=v::match_issue_portable_wire(m,foreign,signature,wire,entry->wire_size);
         check(rejected.status==v::PORTABLE_SUBMITTED&&rejected.order.status==v::ORDER_OWNER,"portable actor ownership still native authority");
         check(v::match_issue_portable_wire(m,owner,signature^1,wire,entry->wire_size).status==v::PORTABLE_INVALID&&

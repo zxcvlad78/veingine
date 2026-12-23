@@ -319,6 +319,13 @@ static void registered_commands(){
           issue(f,{v::ORDER_MOVE,{},{},{},100,100},true).status==v::ORDER_REJECTED&&
           !v::orders_view(f.orders,f.units[0],&q)&&e::ecs_stats(f.w.ecs).allocated_bytes==before.allocated_bytes,
           "unknown key/ordinal and invalid queue do not allocate or adopt rows");
+    const v::OrderCommand preview{v::ORDER_MOVE,{},{},{},2.5f,.5f};
+    check(v::orders_can_issue(f.orders,f.owner,f.units[0],preview)&&
+          !v::orders_can_issue(f.orders,f.enemy,f.units[0],preview)&&
+          !v::orders_can_issue(f.orders,f.owner,f.units[0],{static_cast<v::OrderKind>(255)})&&
+          !v::orders_can_issue(f.orders,f.owner,f.units[0],{v::ORDER_MOVE,{},{},{},100,100})&&
+          !v::orders_view(f.orders,f.units[0],&q)&&e::ecs_stats(f.w.ecs).allocated_bytes==before.allocated_bytes,
+          "registered read-only preflight accepts only owned valid commands without allocating or adopting rows");
     const v::OrderCommand move_payload{v::ORDER_STOP,{},{},{},2.5f,.5f};
     check(v::orders_issue_key(f.orders,f.enemy,f.units,2,"order.move",move_payload,true).status==v::ORDER_OWNER&&
           v::orders_issue_key(f.orders,f.owner,f.units,2,"order.move",move_payload,false).accepted==2,

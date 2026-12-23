@@ -232,9 +232,10 @@ bool match_target_visible(void *context,ecs::EcsEntity owner,ecs::EcsEntity targ
     const auto &m=*static_cast<const MatchRuntime *>(context);const auto *p=get<scene::Transform>(m,target,m.world.scene.local);
     return p&&match_visible(m,owner,p->translation.x,p->translation.z);
 }
+namespace {bool accepts_command(const MatchRuntime *,ecs::EcsEntity);}
 OrderResult match_issue(MatchRuntime *m,ecs::EcsEntity owner,const ecs::EcsEntity *members,uint32_t count,OrderCommand command,bool append){
     if(!m||m->failed)return {ORDER_INVALID,0,count,0};
-    uint32_t player{};if(!match_player_index(*m,owner,&player))return {ORDER_OWNER,0,count,0};
+    if(!accepts_command(m,owner))return {ORDER_OWNER,0,count,0};
     return orders_issue(m->orders,owner,members,count,command,append,match_target_visible,m);
 }
 OrderResult match_issue_key(MatchRuntime *m,ecs::EcsEntity owner,const ecs::EcsEntity *members,uint32_t count,const char *key,OrderCommand command,bool append){
@@ -257,46 +258,92 @@ bool idle_order_actor(const MatchRuntime &m,ecs::EcsEntity owner,ecs::EcsEntity 
            !(orders_view(m.orders,actor,&queue)&&(queue.active||queue.pending));
 }
 }
+bool match_order_can_issue(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,const OrderCommand &command){
+    return accepts_command(m,owner)&&orders_can_issue(m->orders,owner,actor,command,match_target_visible,m);
+}
 bool match_can_change_equipment(const MatchRuntime &m,ecs::EcsEntity owner,ecs::EcsEntity actor){
     LogisticsTask task{};
     return idle_order_actor(m,owner,actor)&&
            (!logistics_task(m.logistics,actor,&task)||task.phase==LOGISTICS_COMPLETE);
 }
-LogisticsStatus match_recipe_start(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity building,uint32_t recipe){
-    return accepts_command(m,owner)?logistics_recipe_start(m->logistics,owner,building,recipe):LOGISTICS_OWNER;
+namespace {
+ImmediateResult result(uint32_t status,uint32_t success){return {status==success,status,{}};}
+ImmediateResult execute_recipe(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){return result(logistics_recipe_start(m.logistics,owner,c.subject,c.choice),LOGISTICS_OK);}
+ImmediateResult execute_recruit(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){return result(recruitment_start(m.recruitment,owner,c.subject,c.choice),RECRUITMENT_OK);}
+ImmediateResult execute_cancel_recruit(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){return result(recruitment_cancel(m.recruitment,owner,c.subject),RECRUITMENT_OK);}
+ImmediateResult execute_equip(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){
+    if(!owned_live_mover(m,owner,c.subject))return {false,INVENTORY_OWNER,{}};
+    return result(match_can_change_equipment(m,owner,c.subject)?logistics_equip_slot_from_storage(m.logistics,owner,c.subject,c.storage,c.slot,c.choice):INVENTORY_INVALID,INVENTORY_OK);
 }
-RecruitmentStatus match_recruitment_start(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity building,uint32_t recruitment){
-    return accepts_command(m,owner)?recruitment_start(m->recruitment,owner,building,recruitment):RECRUITMENT_OWNER;
+ImmediateResult execute_unequip(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){
+    if(!owned_live_mover(m,owner,c.subject))return {false,INVENTORY_OWNER,{}};
+    return result(match_can_change_equipment(m,owner,c.subject)?inventory_unequip_slot(logistics_inventory(m.logistics),owner,c.subject,c.slot):INVENTORY_INVALID,INVENTORY_OK);
 }
-RecruitmentStatus match_recruitment_cancel(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity building){
-    return accepts_command(m,owner)?recruitment_cancel(m->recruitment,owner,building):RECRUITMENT_OWNER;
-}
-InventoryStatus match_equip_slot(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity storage,uint32_t slot,uint32_t resource){
-    if(!accepts_command(m,owner)||!owned_live_mover(*m,owner,actor))return INVENTORY_OWNER;
-    return match_can_change_equipment(*m,owner,actor)?logistics_equip_slot_from_storage(m->logistics,owner,actor,storage,slot,resource):INVENTORY_INVALID;
-}
-InventoryStatus match_unequip_slot(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,uint32_t slot){
-    if(!accepts_command(m,owner)||!owned_live_mover(*m,owner,actor))return INVENTORY_OWNER;
-    return match_can_change_equipment(*m,owner,actor)?inventory_unequip_slot(logistics_inventory(m->logistics),owner,actor,slot):INVENTORY_INVALID;
-}
-InventoryStatus match_dispose_empty_corpse(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity body){
-    if(!accepts_command(m,owner)||world_owner(m->world,body)!=owner)return INVENTORY_OWNER;
-    if(!world_corpse(m->world,body))return INVENTORY_INVALID;
-    auto *stock=logistics_inventory(m->logistics);InventoryTotals total{};
+ImmediateResult execute_dispose(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){
+    const auto body=c.subject;
+    if(world_owner(m.world,body)!=owner)return {false,INVENTORY_OWNER,{}};
+    if(!world_corpse(m.world,body))return {false,INVENTORY_INVALID,{}};
+    auto *stock=logistics_inventory(m.logistics);InventoryTotals total{};
     if(inventory_totals(stock,body,&total)){
-        if(total.units||total.equipped_slots)return INVENTORY_NOT_EMPTY;
-        const auto detached=inventory_detach(stock,body,owner);if(detached!=INVENTORY_OK)return detached;
-    }else if(inventory_has_container(stock,body)||world_inventory_capacity(m->world,body))return INVENTORY_INVALID;
-    if(ecs::ecs_despawn(m->world.ecs,body)!=ecs::ECS_OK||!actors_refresh_population(m->actors)){m->failed=true;return INVENTORY_INVALID;}
-    return INVENTORY_OK;
+        if(total.units||total.equipped_slots)return {false,INVENTORY_NOT_EMPTY,{}};
+        const auto detached=inventory_detach(stock,body,owner);if(detached!=INVENTORY_OK)return {false,detached,{}};
+    }else if(inventory_has_container(stock,body)||world_inventory_capacity(m.world,body))return {false,INVENTORY_INVALID,{}};
+    if(ecs::ecs_despawn(m.world.ecs,body)!=ecs::ECS_OK||!actors_refresh_population(m.actors)){m.failed=true;return {false,INVENTORY_INVALID,{}};}
+    return {true,INVENTORY_OK,{}};
 }
-LogisticsStatus match_retry_logistics(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor){
-    if(!accepts_command(m,owner)||!owned_live_mover(*m,owner,actor))return LOGISTICS_OWNER;
-    // A retry is a continuation of paused work, not permission to override an
-    // unrelated active/queued command or a route issued after it paused.
-    if(!idle_order_actor(*m,owner,actor))return LOGISTICS_INTERRUPTED;
-    return logistics_retry(m->logistics,owner,actor);
+ImmediateResult execute_retry(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){
+    if(!owned_live_mover(m,owner,c.subject))return {false,LOGISTICS_OWNER,{}};
+    // Retry continues paused work; it cannot override an unrelated route/FIFO.
+    return result(idle_order_actor(m,owner,c.subject)?logistics_retry(m.logistics,owner,c.subject):LOGISTICS_INTERRUPTED,LOGISTICS_OK);
 }
+ImmediateResult execute_found(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){
+    ecs::EcsEntity entity{};const auto status=place_headquarters(m,owner,c.x,c.z,&entity,true);
+    return {status==PLACEMENT_OK,status,status==PLACEMENT_OK?entity:ecs::EcsEntity{}};
+}
+ImmediateResult execute_place(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){
+    const auto checked=placement(m,owner,c.choice,c.x,c.z,false,true);
+    if(checked!=PLACEMENT_OK)return {false,checked==PLACEMENT_LIMIT?CONSTRUCTION_LIMIT:checked==PLACEMENT_INVALID?CONSTRUCTION_INVALID:CONSTRUCTION_PLACEMENT,{}};
+    ecs::EcsEntity entity{};const auto status=construction_place(m.construction,owner,c.choice,c.x,c.z,&entity);
+    return {status==CONSTRUCTION_OK,status,entity,true};
+}
+struct ImmediateHandler {ImmediateKind kind;const char *key;uint32_t denied;ImmediateResult (*execute)(MatchRuntime &,ecs::EcsEntity,const ImmediateCommand &);};
+constexpr ImmediateHandler immediates[]{
+    {IMMEDIATE_RECIPE,"match.recipe_start",LOGISTICS_OWNER,execute_recipe},
+    {IMMEDIATE_RECRUIT,"match.recruitment_start",RECRUITMENT_OWNER,execute_recruit},
+    {IMMEDIATE_CANCEL_RECRUIT,"match.recruitment_cancel",RECRUITMENT_OWNER,execute_cancel_recruit},
+    {IMMEDIATE_EQUIP_SLOT,"match.equip_slot",INVENTORY_OWNER,execute_equip},
+    {IMMEDIATE_UNEQUIP_SLOT,"match.unequip_slot",INVENTORY_OWNER,execute_unequip},
+    {IMMEDIATE_DISPOSE_CORPSE,"match.dispose_empty_corpse",INVENTORY_OWNER,execute_dispose},
+    {IMMEDIATE_RETRY_LOGISTICS,"match.retry_logistics",LOGISTICS_OWNER,execute_retry},
+    {IMMEDIATE_FOUND,"match.place_headquarters",PLACEMENT_INVALID,execute_found},
+    {IMMEDIATE_PLACE_SITE,"match.place_site",CONSTRUCTION_INVALID,execute_place}};
+constexpr bool immediate_handlers_valid(){
+    if(sizeof(immediates)/sizeof(*immediates)!=IMMEDIATE_PLACE_SITE+1)return false;
+    for(uint32_t i=0;i<sizeof(immediates)/sizeof(*immediates);++i){const auto &h=immediates[i];if(h.kind!=ImmediateKind(i)||!h.key||!*h.key||!h.execute)return false;
+        for(uint32_t j=0;j<i;++j){const char *a=h.key,*b=immediates[j].key;while(*a&&*a==*b){++a;++b;}if(*a==*b)return false;}}
+    return true;
+}
+static_assert(immediate_handlers_valid());
+const ImmediateHandler *immediate_handler(ImmediateKind kind){return uint32_t(kind)<sizeof(immediates)/sizeof(*immediates)?immediates+uint32_t(kind):nullptr;}
+}
+const char *immediate_key(ImmediateKind kind){const auto *h=immediate_handler(kind);return h?h->key:nullptr;}
+ImmediateResult match_execute_immediate(MatchRuntime *m,ecs::EcsEntity owner,ImmediateKind kind,const ImmediateCommand &c){
+    const auto *h=immediate_handler(kind);if(!h)return {};
+    if(!accepts_command(m,owner))return {false,h->denied,{}};
+    return h->execute(*m,owner,c);
+}
+ImmediateResult match_execute_immediate_key(MatchRuntime *m,ecs::EcsEntity owner,const char *key,const ImmediateCommand &c){
+    if(key)for(const auto &h:immediates)if(!strcmp(h.key,key))return match_execute_immediate(m,owner,h.kind,c);
+    return {};
+}
+// Typed compatibility adapters delegate to the same authoritative boundary.
+LogisticsStatus match_recipe_start(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity building,uint32_t recipe){return LogisticsStatus(match_execute_immediate(m,owner,IMMEDIATE_RECIPE,{building,{},recipe}).native_status);}
+RecruitmentStatus match_recruitment_start(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity building,uint32_t recruitment){return RecruitmentStatus(match_execute_immediate(m,owner,IMMEDIATE_RECRUIT,{building,{},recruitment}).native_status);}
+RecruitmentStatus match_recruitment_cancel(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity building){return RecruitmentStatus(match_execute_immediate(m,owner,IMMEDIATE_CANCEL_RECRUIT,{building}).native_status);}
+InventoryStatus match_equip_slot(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity storage,uint32_t slot,uint32_t resource){return InventoryStatus(match_execute_immediate(m,owner,IMMEDIATE_EQUIP_SLOT,{actor,storage,resource,slot}).native_status);}
+InventoryStatus match_unequip_slot(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,uint32_t slot){return InventoryStatus(match_execute_immediate(m,owner,IMMEDIATE_UNEQUIP_SLOT,{actor,{},0,slot}).native_status);}
+InventoryStatus match_dispose_empty_corpse(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity body){return InventoryStatus(match_execute_immediate(m,owner,IMMEDIATE_DISPOSE_CORPSE,{body}).native_status);}
+LogisticsStatus match_retry_logistics(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor){return LogisticsStatus(match_execute_immediate(m,owner,IMMEDIATE_RETRY_LOGISTICS,{actor}).native_status);}
 PlacementStatus match_check_placement(const MatchRuntime &m,ecs::EcsEntity owner,uint32_t definition,float x,float z,bool hq){return placement(m,owner,definition,x,z,hq,true);}
 PlacementChoice match_snap_placement(MatchRuntime &m,ecs::EcsEntity owner,uint32_t definition,float x,float z,bool hq,float radius){
     struct Context {MatchRuntime *match;ecs::EcsEntity owner;uint32_t definition;float x,z,radius;bool hq;PlacementChoice result;};
@@ -310,12 +357,15 @@ PlacementChoice match_snap_placement(MatchRuntime &m,ecs::EcsEntity owner,uint32
     else if(!world_placement_batch(&m.world,run,&context))return {x,z,PLACEMENT_INVALID};
     return context.result;
 }
-PlacementStatus match_place_headquarters(MatchRuntime *m,ecs::EcsEntity owner,float x,float z,ecs::EcsEntity *out){return accepts_command(m,owner)?place_headquarters(*m,owner,x,z,out,true):PLACEMENT_INVALID;}
+PlacementStatus match_place_headquarters(MatchRuntime *m,ecs::EcsEntity owner,float x,float z,ecs::EcsEntity *out){
+    if(!out)return PLACEMENT_INVALID;
+    const auto result=match_execute_immediate(m,owner,IMMEDIATE_FOUND,{{},{},0,0,x,z});if(result.accepted)*out=result.created;
+    return PlacementStatus(result.native_status);
+}
 ConstructionStatus match_place_site(MatchRuntime *m,ecs::EcsEntity owner,uint32_t definition,float x,float z,ecs::EcsEntity *out){
-    if(!out||!accepts_command(m,owner))return CONSTRUCTION_INVALID;
-    const auto checked=placement(*m,owner,definition,x,z,false,true);
-    if(checked!=PLACEMENT_OK)return checked==PLACEMENT_LIMIT?CONSTRUCTION_LIMIT:checked==PLACEMENT_INVALID?CONSTRUCTION_INVALID:CONSTRUCTION_PLACEMENT;
-    return construction_place(m->construction,owner,definition,x,z,out);
+    if(!out)return CONSTRUCTION_INVALID;
+    const auto result=match_execute_immediate(m,owner,IMMEDIATE_PLACE_SITE,{{},{},definition,0,x,z});if(result.wrote_created)*out=result.created;
+    return ConstructionStatus(result.native_status);
 }
 const MatchActorFrame *match_actor_frame(const MatchRuntime &m,ecs::EcsEntity actor){
     if(!m.frame_index||!actor.generation||actor.index>=m.world.max_entities)return nullptr;

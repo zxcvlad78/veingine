@@ -36,6 +36,8 @@ OrderResult orders_issue(Orders *,ecs::EcsEntity owner,const ecs::EcsEntity *,ui
 // Key replaces the temporary local kind field; there is one native payload.
 OrderResult orders_issue_key(Orders *,ecs::EcsEntity owner,const ecs::EcsEntity *,uint32_t count,
                              const char *key,OrderCommand,bool append,CombatVisible=nullptr,void *context=nullptr);
+// Read-only acceptance predicate from the same registered handler used by dispatch.
+bool orders_can_issue(const Orders *,ecs::EcsEntity owner,ecs::EcsEntity actor,const OrderCommand &,CombatVisible=nullptr,void *context=nullptr);
 // Run after authoritative movement/work/combat. The queue only observes
 // actual terminal state and dispatches; no duplicate movement or damage.
 bool orders_tick(Orders *,uint64_t dt_ns,CombatVisible=nullptr,void *context=nullptr);

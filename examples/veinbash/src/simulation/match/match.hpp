@@ -61,6 +61,19 @@ OrderResult match_issue(MatchRuntime *,ecs::EcsEntity owner,const ecs::EcsEntity
 // Stable-key local entry point; the same authoritative dispatcher and owner
 // checks as the temporary native enum adapter. No wire identities implied.
 OrderResult match_issue_key(MatchRuntime *,ecs::EcsEntity owner,const ecs::EcsEntity *,uint32_t count,const char *key,OrderCommand,bool append);
+// Read-only acceptance from the exact native order descriptor. This does not
+// reserve routes or guarantee the later physical subsystem succeeds.
+bool match_order_can_issue(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity actor,const OrderCommand &);
+// Immediate native semantics use one validated boundary. These local entity
+// and catalog fields are never serialized; portable immediate schemas are a
+// separate future adapter, like the existing portable actor order.
+enum ImmediateKind : uint8_t { IMMEDIATE_RECIPE,IMMEDIATE_RECRUIT,IMMEDIATE_CANCEL_RECRUIT,IMMEDIATE_EQUIP_SLOT,
+    IMMEDIATE_UNEQUIP_SLOT,IMMEDIATE_DISPOSE_CORPSE,IMMEDIATE_RETRY_LOGISTICS,IMMEDIATE_FOUND,IMMEDIATE_PLACE_SITE };
+struct ImmediateCommand {ecs::EcsEntity subject{},storage{};uint32_t choice{},slot{};float x{},z{};};
+struct ImmediateResult {bool accepted{};uint32_t native_status{UINT32_MAX};ecs::EcsEntity created{};bool wrote_created{};};
+const char *immediate_key(ImmediateKind);
+ImmediateResult match_execute_immediate(MatchRuntime *,ecs::EcsEntity owner,ImmediateKind,const ImmediateCommand &);
+ImmediateResult match_execute_immediate_key(MatchRuntime *,ecs::EcsEntity owner,const char *key,const ImmediateCommand &);
 // Immediate player actions share match lifetime/owner checks and the same
 // busy-state policy in UI, local play and future remote command dispatch.
 bool match_can_change_equipment(const MatchRuntime &,ecs::EcsEntity owner,ecs::EcsEntity actor);
