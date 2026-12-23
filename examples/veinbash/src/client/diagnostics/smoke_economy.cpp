@@ -196,7 +196,7 @@ bool smoke_training(Client &c,uint64_t step_ns){
     }
     InventoryTotals totals{};bool shown{};
     if(!inventory_totals(stock,task.spawned,&totals)||totals.units||totals.equipped!=inventory_no_tool||
-       !actor_visual_equipment_matches(c.match->world,c.render_ids,c.actor_visual_ids,c.assets,stock,task.spawned,&shown)||shown)return false;
+       !actor_visual_equipment_matches(c.present,c.match->world,c.render_ids,c.actor_visual_ids,c.assets,stock,task.spawned,&shown)||shown)return false;
     // Select the real crafted stock item by clicking its visible slot.
     choose_building(c,hq);bool picked=false;
     const auto inventory_layout=command_layout(c);
@@ -214,7 +214,7 @@ bool smoke_training(Client &c,uint64_t step_ns){
     select_one(c,task.spawned,false);
     if(bool(command_capabilities(c).mask&hud_action_bit(HUD_GATHER))!=c.gather_no_tool)return false;
     if(!smoke_click_action(c,HUD_EQUIP)||!tick()||
-       !actor_visual_equipment_matches(c.match->world,c.render_ids,c.actor_visual_ids,c.assets,stock,task.spawned,&shown)||!shown||
+       !actor_visual_equipment_matches(c.present,c.match->world,c.render_ids,c.actor_visual_ids,c.assets,stock,task.spawned,&shown)||!shown||
        !inventory_quantity(stock,hq,tool,&tool_after)||tool_after!=tool_before+craft.outputs[0].quantity-1)return false;
     const auto equipped_commands=command_capabilities(c);
     if(bool(equipped_commands.mask&hud_action_bit(HUD_GATHER))!=(c.gather_no_tool||c.gather_tools[tool]))return false;

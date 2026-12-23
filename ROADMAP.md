@@ -195,7 +195,7 @@
 - [ ] #23 measure minimap idle cost and improve dirty updates without wasteful duplicate state.
 - [x] #15 one authoritative map placement/harvest/Transform/native footprint and exact occupancy stamp, same entity on depletion; no old coordinate/UI authority, native31/31+Cloud108/108 full/crowd/combat.
 - [x] #9 mixed prefab may instantiate as mobile when its actual circular Motion encloses Footprint; no static stamp or ConstructionState for mobile, no invalid static moving building; regression native/Cloud. Precise dynamic rectangle solver and generic MapObject prefab authoring/relocation remain.
-- [ ] #14 independent presentation ECS generation/authority foundation verified; actual render/audio/picking integrated native31/31, Cloud stage5 pending.
+- [x] #14 actual independent presentation ECS for render/actor children/LOD/picking/portrait/camera/audio; authoritative digest across proxy churn, native31/31+Cloud109/109 real all scenarios. Separate authored view budgets/large-world dirty extraction remain optimization follow-up.
 - [x] #10 actual InventoryCapacity/InteractionAccess components and per-prefab one capability record, v2 equipment_layouts/construction_plans, no dummy animal row; native31/31+Cloud109/109 real scenarios.
 - [ ] #11 one slot equipment model (remove separate working tool reservation), actual ItemInstance; #12/#13 registered command schema/UI metadata and common authorized submission path; immediate MatchRuntime APIs already used.
 - [ ] #17 placement overlay spatial indexing; #25 grouped asset startup; #31 explicit corpse inventory & actor-capacity lifecycle; remaining SRP/dead code/duplicate algorithms and quantified regressions. Real Cloud GL and actual integration/scale measurements before closing.

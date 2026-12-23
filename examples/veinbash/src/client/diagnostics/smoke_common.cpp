@@ -17,7 +17,7 @@ bool smoke_audio_contact_timing(Client &c,const ClientAudioStats &before){
     bool valid=true;const auto tick=logistics_tick_id(c.match->logistics);
     visit_actors(c,[&](ecs::EcsEntity e,const ActorView &actor,const scene::Transform &pos){
         if(!valid||world_health(c.match->world,e)<=0||!surveyed(c,pos.translation.x,pos.translation.z))return;
-        uint32_t feet{};if(actor_visual_footfalls(c.match->world,c.actor_visual_ids,e,&feet))steps+=feet;
+        uint32_t feet{};if(actor_visual_footfalls(c.present,c.actor_visual_ids,e,&feet))steps+=feet;
         LogisticsTask task{};
         if(!logistics_task(c.match->logistics,e,&task)||task.commit.tick!=tick||!task.commit.amount)return;
         if(actor.definition>=c.assets.actor_count){valid=false;return;}
@@ -33,7 +33,7 @@ bool smoke_audio_contact_timing(Client &c,const ClientAudioStats &before){
         }else if(task.commit.kind==LOGISTICS_COMMIT_PICKUP)++pickups;
         else if(task.commit.kind==LOGISTICS_COMMIT_DROP){++drops;contact=skin.drop_contact*skin.handle_clip_seconds;}
         else{valid=false;return;}
-        const auto *player=static_cast<const animation::AnimationPlayer *>(ecs::ecs_get_const(c.match->world.ecs,e,c.actor_visual_ids.animation));
+        const auto *player=static_cast<const animation::AnimationPlayer *>(ecs::ecs_get_const(c.present.ecs,presentation_proxy(c.present,e),c.actor_visual_ids.animation));
         if(!player||!player->ready||player->clip!=clip||fabs(player->time-contact)>1e-5){
             fprintf(stderr,"Contact timing: clip %u expected %u, time %.6f expected %.6f\n",player?player->clip:UINT32_MAX,clip,player?player->time:-1.,contact);
             valid=false;return;
@@ -57,8 +57,8 @@ bool smoke_tick(Client &c,uint64_t step_ns){
         visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &){
             if(subject.generation||a.definition>=c.assets.actor_count)return;
             const auto &skin=c.assets.skins[a.definition];
-            const auto *player=static_cast<const animation::AnimationPlayer *>(ecs::ecs_get_const(c.match->world.ecs,e,c.actor_visual_ids.animation));
-            const auto *pose=static_cast<const r3::SkinRenderer *>(ecs::ecs_get_const(c.match->world.ecs,actor_visual_body(c.match->world,c.actor_visual_ids,e),c.render_ids.skin));
+            const auto *player=static_cast<const animation::AnimationPlayer *>(ecs::ecs_get_const(c.present.ecs,presentation_proxy(c.present,e),c.actor_visual_ids.animation));
+            const auto *pose=static_cast<const r3::SkinRenderer *>(ecs::ecs_get_const(c.present.ecs,actor_visual_body(c.present,c.actor_visual_ids,e),c.render_ids.skin));
             if(!player||!pose||!player->ready||player->clip>=64||player->clip==skin.idle_clip||player->clip==skin.move_clip||
                player->time<.3||pose->frame_a==pose->frame_b||(c.diagnostics.captured_work_clips&(1ULL<<player->clip)))return;
             subject=e;clip=player->clip;

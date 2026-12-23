@@ -38,6 +38,7 @@ set_target_properties(veinbash_sim PROPERTIES CXX_EXTENSIONS OFF)
 add_library(veinbash_view STATIC
     src/content/client_config.cpp
     src/content/client_visuals.cpp
+    src/presentation/world.cpp
     src/presentation/selection.cpp
     src/presentation/surface/terrain.cpp
     src/presentation/surface/terrain_paint.cpp
@@ -114,8 +115,8 @@ if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
     target_link_libraries(veinbash_match_config_test PRIVATE veinbash_sim)
     target_compile_options(veinbash_match_config_test PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME veinbash_match_config_test COMMAND veinbash_match_config_test "${CMAKE_CURRENT_SOURCE_DIR}/assets")
-    add_executable(veinbash_match_runtime_test tests/match_runtime_test.cpp src/presentation/world.cpp)
-    target_link_libraries(veinbash_match_runtime_test PRIVATE veinbash_sim)
+    add_executable(veinbash_match_runtime_test tests/match_runtime_test.cpp)
+    target_link_libraries(veinbash_match_runtime_test PRIVATE veinbash_view)
     target_compile_options(veinbash_match_runtime_test PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME veinbash_match_runtime_test COMMAND veinbash_match_runtime_test "${CMAKE_CURRENT_SOURCE_DIR}/assets")
     set_tests_properties(veinbash_match_runtime_test PROPERTIES TIMEOUT 20)
@@ -163,7 +164,7 @@ if(VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))
     if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
         add_executable(veinbash_actor_visual_test tests/actor_visual_test.cpp
             src/client/render/actor_visuals.cpp src/client/assets/lod.cpp)
-        target_link_libraries(veinbash_actor_visual_test PRIVATE veinbash_sim veingine::renderer3d)
+        target_link_libraries(veinbash_actor_visual_test PRIVATE veinbash_view veingine::renderer3d)
         target_compile_features(veinbash_actor_visual_test PRIVATE cxx_std_20)
         target_compile_options(veinbash_actor_visual_test PRIVATE -Wall -Wextra -Wpedantic)
         add_test(NAME veinbash_actor_visual_test COMMAND veinbash_actor_visual_test)

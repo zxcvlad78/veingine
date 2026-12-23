@@ -117,8 +117,11 @@ int main(){
     check(v::content_load(&content,source,sizeof(source)-1,{64,65536,1<<20,65536,100000},error,sizeof(error)),error);
     v::World world{};
     check(v::world_create(&world,&content,{{8,64,64},1<<20}),"create world");
+    v::PresentationWorld present{};
     r::RenderComponents render{};v::ActorVisualComponents visual{};
-    check(r::render_register(world.ecs,world.scene,&render)==e::ECS_OK&&v::actor_visual_register(world,&visual),"register rendering");
+    check(v::presentation_create(&present,world.ecs,world.scene,{16,32,64})&&
+          r::render_register(present.ecs,present.scene,&render)==e::ECS_OK&&
+          v::actor_visual_register(present,&visual),"register rendering in independent ECS");
     uint32_t worker{};
     check(v::content_find_actor(content,"worker",&worker),"resolve worker");
     e::EcsEntity actor{};
@@ -139,38 +142,36 @@ int main(){
     assets.actor_count=1;assets.skins=&skin;
     s::Transform transform{};
     transform.translation={-1,0,-1};transform.rotation={0,.25f,0,sqrtf(1-.25f*.25f)};
-    const s::Visibility visible{true};
     const v::IndividualAppearance appearance{0,0};
-    r::MeshRenderer draw{};
+    r::MeshRenderer draw{};e::EcsEntity proxy{};
     check(e::ecs_set(world.ecs,actor,world.scene.local,&transform)==e::ECS_OK&&
-          e::ecs_add(world.ecs,actor,world.scene.visibility,&visible)==e::ECS_OK&&
+          v::presentation_bind(present,actor,&proxy)==e::ECS_OK&&
           e::ecs_add(world.ecs,actor,world.appearance,&appearance)==e::ECS_OK&&
-          v::actor_visual_attach(world,render,visual,assets,stock,actor,draw),"attach body");
-    const auto body=v::actor_visual_body(world,visual,actor);
-    const auto *parent=static_cast<const s::Parent *>(e::ecs_get_const(world.ecs,body,world.scene.parent));
+          v::actor_visual_attach(present,world,render,visual,assets,stock,actor,draw),"attach body");
+    const auto body=v::actor_visual_body(present,visual,actor);
+    const auto *parent=static_cast<const s::Parent *>(e::ecs_get_const(present.ecs,body,present.scene.parent));
     const auto *root=static_cast<const s::Transform *>(e::ecs_get_const(world.ecs,actor,world.scene.local));
-    check(body!=actor&&parent&&parent->entity==actor&&root&&same(*root,transform)&&
-          !e::ecs_has(world.ecs,actor,render.mesh)&&e::ecs_has(world.ecs,body,render.mesh),
+    check(body!=proxy&&parent&&parent->entity==proxy&&root&&same(*root,transform)&&
+          !e::ecs_has(present.ecs,proxy,render.mesh)&&e::ecs_has(present.ecs,body,render.mesh),
           "attach must not overwrite authoritative Transform, body alone is rendered");
-    auto *hierarchy=s::hierarchy_create(8);
-    check(hierarchy&&s::scene_visible(world.ecs,body,world.scene),"visible child inherits root");
+    check(s::scene_visible(present.ecs,body,present.scene),"visible child inherits root");
     const s::Visibility hidden{false};
-    check(e::ecs_set(world.ecs,actor,world.scene.visibility,&hidden)==e::ECS_OK&&
-          !s::scene_visible(world.ecs,body,world.scene),"fog hides body through root");
+    check(e::ecs_set(present.ecs,proxy,present.scene.visibility,&hidden)==e::ECS_OK&&
+          !s::scene_visible(present.ecs,body,present.scene),"fog hides body through root");
     transform.translation.x+=1;
     check(e::ecs_set(world.ecs,actor,world.scene.local,&transform)==e::ECS_OK&&
-          v::actor_visual_update(world,render,visual,assets,stock,.25),"tick walking turn");
+          v::presentation_sync(present)&&v::actor_visual_update(present,world,render,visual,assets,stock,.25),"tick walking turn");
     uint32_t footfalls{};
     check(!e::ecs_has(world.ecs,actor,world.health)&&v::world_alive(world,actor)&&
-          v::actor_visual_footfalls(world,visual,actor,&footfalls)&&footfalls==1,
+          v::actor_visual_footfalls(present,visual,actor,&footfalls)&&footfalls==1,
           "healthless live moving prefab emits its actual stance contact");
     root=static_cast<const s::Transform *>(e::ecs_get_const(world.ecs,actor,world.scene.local));
-    const auto *turned=static_cast<const s::Transform *>(e::ecs_get_const(world.ecs,body,world.scene.local));
-    const auto *pose=static_cast<const r::SkinRenderer *>(e::ecs_get_const(world.ecs,body,render.skin));
+    const auto *turned=static_cast<const s::Transform *>(e::ecs_get_const(present.ecs,body,present.scene.local));
+    const auto *pose=static_cast<const r::SkinRenderer *>(e::ecs_get_const(present.ecs,body,render.skin));
     check(root&&same(*root,transform)&&turned&&fabsf(turned->rotation.y)>.1f&&pose&&pose->frame_a>=2&&pose->frame_b>=2,
           "walk blend and yaw affect body only; authoritative pose is bit-for-value unchanged");
-    check(s::hierarchy_update(hierarchy,world.ecs,world.scene)==s::HIERARCHY_OK,"resolve actor presentation hierarchy");
-    const auto *global=static_cast<const s::GlobalTransform *>(e::ecs_get_const(world.ecs,body,world.scene.global));
+    check(s::hierarchy_update(present.hierarchy,present.ecs,present.scene)==s::HIERARCHY_OK,"resolve actor presentation hierarchy");
+    const auto *global=static_cast<const s::GlobalTransform *>(e::ecs_get_const(present.ecs,body,present.scene.global));
     check(global&&global->matrix.values[12]==transform.translation.x&&
           global->matrix.values[14]==transform.translation.z,"render child remains at actor position after turn");
     const float yaw=skin.turn_speed*.25f;
@@ -181,19 +182,19 @@ int main(){
     // including the cancellation of pitch/roll on the presentation child.
     transform.rotation={.25f,0,0,sqrtf(1-.25f*.25f)};
     check(e::ecs_set(world.ecs,actor,world.scene.local,&transform)==e::ECS_OK&&
-          v::actor_visual_update(world,render,visual,assets,stock,.25)&&
-          s::hierarchy_update(hierarchy,world.ecs,world.scene)==s::HIERARCHY_OK,"idle tick with changed authority");
+          v::presentation_sync(present)&&v::actor_visual_update(present,world,render,visual,assets,stock,.25)&&
+          s::hierarchy_update(present.hierarchy,present.ecs,present.scene)==s::HIERARCHY_OK,"idle tick with changed authority");
     root=static_cast<const s::Transform *>(e::ecs_get_const(world.ecs,actor,world.scene.local));
-    global=static_cast<const s::GlobalTransform *>(e::ecs_get_const(world.ecs,body,world.scene.global));
+    global=static_cast<const s::GlobalTransform *>(e::ecs_get_const(present.ecs,body,present.scene.global));
     check(root&&same(*root,transform)&&global,"idle presentation cannot write root");
     const auto held=s::transform_vector(global->matrix,{0,0,1});
     check(fabsf(held.x-forward.x)<1e-5f&&fabsf(held.y-forward.y)<1e-5f&&fabsf(held.z-forward.z)<1e-5f,
           "last world heading survives a nonidentity authoritative rotation");
     transform.rotation={0,0,0,1};
     check(e::ecs_set(world.ecs,actor,world.scene.local,&transform)==e::ECS_OK&&
-          v::actor_visual_update(world,render,visual,assets,stock,.25)&&
-          s::hierarchy_update(hierarchy,world.ecs,world.scene)==s::HIERARCHY_OK,"identity root after pitch");
-    global=static_cast<const s::GlobalTransform *>(e::ecs_get_const(world.ecs,body,world.scene.global));
+          v::presentation_sync(present)&&v::actor_visual_update(present,world,render,visual,assets,stock,.25)&&
+          s::hierarchy_update(present.hierarchy,present.ecs,present.scene)==s::HIERARCHY_OK,"identity root after pitch");
+    global=static_cast<const s::GlobalTransform *>(e::ecs_get_const(present.ecs,body,present.scene.global));
     check(global,"identity root world transform");
     const auto identity_forward=s::transform_vector(global->matrix,{0,0,1});
     check(fabsf(identity_forward.x-forward.x)<1e-5f&&fabsf(identity_forward.y)<1e-5f&&
@@ -202,9 +203,9 @@ int main(){
     check(v::content_find_prefab(content,"hall",&replacement),"resolve different authored prefab");
     const v::PrefabRef changed{&content.prefabs[replacement]};
     check(e::ecs_set(world.ecs,actor,world.prefab,&changed)==e::ECS_OK&&
-          !v::actor_visual_update(world,render,visual,assets,stock,.25),"cached visual rejects changed prefab binding");
-    construction_lod(assets,world.ecs,render);
-    s::hierarchy_destroy(hierarchy);
+          v::presentation_sync(present)&&!v::actor_visual_update(present,world,render,visual,assets,stock,.25),"cached visual rejects changed prefab binding");
+    construction_lod(assets,present.ecs,render);
+    v::presentation_destroy(&present);
     v::inventory_destroy(stock);a::asset_server_destroy(assets.server);
     v::world_destroy(&world);v::content_destroy(&content);
     puts("Veinbash CPU actor visuals: body parent, inherited fog, walking skin and yaw isolation passed.");

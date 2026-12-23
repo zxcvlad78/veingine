@@ -1,6 +1,7 @@
 #pragma once
 #include "client/app/state.hpp"
 #include "veingine/ecs/component.hpp"
+#include "veingine/scene/visibility.hpp"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -16,8 +17,14 @@ inline ecs::EcsEntity local_headquarters(const Client &c) {
     return player ? player->headquarters : ecs::EcsEntity{};
 }
 inline bool needs_headquarters(const Client &c) { return !local_headquarters(c).generation; }
-inline scene::Transform *local(Client &c, ecs::EcsEntity e) {
-    return static_cast<scene::Transform *>(ecs::ecs_get(c.match->world.ecs, e, c.match->world.scene.local));
+inline const scene::Transform *local(const Client &c,ecs::EcsEntity e) {
+    return static_cast<const scene::Transform *>(ecs::ecs_get_const(c.match->world.ecs,e,c.match->world.scene.local));
+}
+inline scene::Transform *view_local(Client &c,ecs::EcsEntity e) {
+    return static_cast<scene::Transform *>(ecs::ecs_get(c.present.ecs,e,c.present.scene.local));
+}
+inline bool view_visible(const Client &c,ecs::EcsEntity authority) {
+    return scene::scene_visible(c.present.ecs,presentation_proxy(c.present,authority),c.present.scene);
 }
 inline const ActorView *actor(Client &c,ecs::EcsEntity e,ActorView *out){return world_actor_view(c.match->world,e,out);}
 inline bool actor(Client &c,ecs::EcsEntity e){return world_motion(c.match->world,e)!=nullptr;}

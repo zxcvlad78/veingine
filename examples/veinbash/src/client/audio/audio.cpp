@@ -11,6 +11,7 @@
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/query.hpp"
+#include "veingine/ecs/world.hpp"
 #include <SDL3/SDL.h>
 #include <limits.h>
 #include <math.h>
@@ -59,8 +60,12 @@ struct ClientAudio {
     audio::AudioMixer *mixer;
     audio::AudioSystem *system;
     audio::AudioComponents ids;
-    World *world;
-    Logistics *logistics;
+    const World *world;
+    const Logistics *logistics;
+    ecs::EcsWorld *presentation;
+    scene::SceneComponents presentation_scene;
+    scene::Vec3 *object_anchors;
+    bool listener_bound;
     ecs::EcsEntity listener;
     LoadedEvent *events;
     LoadedClip *clips;
@@ -92,8 +97,8 @@ bool emit(ClientAudio *a,Event event,uint32_t resource,const scene::Vec3 &positi
     uint32_t free_slot=UINT32_MAX,active_group=0;
     for(uint32_t i=0;i<a->voices;++i){
         const auto &slot=a->emitters[i];
-        const auto *source=static_cast<const audio::AudioSource *>(ecs::ecs_get_const(a->world->ecs,slot.entity,a->ids.source));
-        const auto *state=static_cast<const audio::AudioPlayback *>(ecs::ecs_get_const(a->world->ecs,slot.entity,a->ids.playback));
+        const auto *source=static_cast<const audio::AudioSource *>(ecs::ecs_get_const(a->presentation,slot.entity,a->ids.source));
+        const auto *state=static_cast<const audio::AudioPlayback *>(ecs::ecs_get_const(a->presentation,slot.entity,a->ids.playback));
         if(!source||!state)return false;
         const bool busy=source->requested&&(state->status==audio::Playback::Playing||state->revision!=source->revision||
            state->status==audio::Playback::Idle);
@@ -106,8 +111,8 @@ bool emit(ClientAudio *a,Event event,uint32_t resource,const scene::Vec3 &positi
     }
     if(free_slot==UINT32_MAX){++a->stats.dropped;return true;}
     auto &slot=a->emitters[free_slot];
-    auto *source=static_cast<audio::AudioSource *>(ecs::ecs_get(a->world->ecs,slot.entity,a->ids.source));
-    auto *transform=static_cast<scene::Transform *>(ecs::ecs_get(a->world->ecs,slot.entity,a->world->scene.local));
+    auto *source=static_cast<audio::AudioSource *>(ecs::ecs_get(a->presentation,slot.entity,a->ids.source));
+    auto *transform=static_cast<scene::Transform *>(ecs::ecs_get(a->presentation,slot.entity,a->presentation_scene.local));
     if(!source||!transform)return false;
     if(++slot.revision==0)++slot.revision;
     const auto &clip=a->clips[e->first+seed%e->count];
@@ -182,8 +187,8 @@ bool create_zone(ClientAudio *a,Zone &z){
     if(z.definition.kind==ZONE_OBJECTS){
         for(uint32_t i=0;i<c.object_count;++i){
             const auto &object=c.objects[i];if(!bound_mesh(z,object.mesh))continue;
-            float elevation{};
-            if(!map_sample(map,object.x,object.z,&elevation)||!add_anchor(a,z,object.x,elevation,object.z))return false;
+            const auto &position=a->object_anchors[i];
+            if(!add_anchor(a,z,position.x,position.y,position.z))return false;
         }
     }else if(z.definition.kind==ZONE_TERRAIN||c.terrain.water_enabled){
         // Real terrain rain beds or wet-cell water geometry, including the
@@ -202,7 +207,7 @@ bool create_zone(ClientAudio *a,Zone &z){
         z.slots[i].anchor=UINT32_MAX;
         for(uint32_t j=0;j<z.layers;++j){
             auto &slot=a->emitters[z.first_emitter+z.layers*i+j];
-            auto *source=static_cast<audio::AudioSource *>(ecs::ecs_get(a->world->ecs,slot.entity,a->ids.source));
+            auto *source=static_cast<audio::AudioSource *>(ecs::ecs_get(a->presentation,slot.entity,a->ids.source));
             if(!source)return false;
             slot.reserved=true;slot.revision=1;
             const auto clip=j?z.night_clip:z.day_clip;
@@ -271,8 +276,8 @@ bool update_zone(ClientAudio *a,Zone &z,const scene::Vec3 &listener,float night,
         const float gains[]{z.climate[0]*slot.fade,z.climate[1]*slot.fade};
         for(uint32_t j=0;j<z.layers;++j){
             auto &emitter=a->emitters[z.first_emitter+z.layers*i+j];
-            auto *source=static_cast<audio::AudioSource *>(ecs::ecs_get(a->world->ecs,emitter.entity,a->ids.source));
-            auto *tr=static_cast<scene::Transform *>(ecs::ecs_get(a->world->ecs,emitter.entity,a->world->scene.local));
+            auto *source=static_cast<audio::AudioSource *>(ecs::ecs_get(a->presentation,emitter.entity,a->ids.source));
+            auto *tr=static_cast<scene::Transform *>(ecs::ecs_get(a->presentation,emitter.entity,a->presentation_scene.local));
             if(!source||!tr)return false;
             // Do not move an old depleted source to the origin while fading.
             if(slot.anchor!=UINT32_MAX&&z.anchors[slot.anchor].count)tr->translation=pos;
@@ -294,12 +299,12 @@ void retire_object(ClientAudio *a,uint32_t deposit){
     const auto &content=*a->world->content;
     if(index>=content.object_count)return;
     const auto &object=content.objects[index];
-    float elevation{};if(!map_sample(a->world->map,object.x,object.z,&elevation))return;
+    const auto &position=a->object_anchors[index];
     for(uint32_t i=0;i<a->zone_count;++i){
         auto &z=a->zones[i];if(!bound_mesh(z,object.mesh))continue;
-        const uint32_t k=anchor_index(a,z,object.x,object.z);if(k==UINT32_MAX)continue;
+        const uint32_t k=anchor_index(a,z,position.x,position.z);if(k==UINT32_MAX)continue;
         auto &anchor=z.anchors[k];if(!anchor.count)continue;
-        anchor.x-=object.x;anchor.y-=elevation;anchor.z-=object.z;--anchor.count;z.selection_valid=false;
+        anchor.x-=position.x;anchor.y-=position.y;anchor.z-=position.z;--anchor.count;z.selection_valid=false;
         if(!anchor.count)anchor={};
     }
 }
@@ -373,9 +378,14 @@ bool client_audio_load(ClientAudio **out,assets::AssetServer *server,const char 
     return ok;
 }
 uint32_t client_audio_entity_capacity(const ClientAudio *a){return a?a->voices:0;}
-bool client_audio_attach(ClientAudio *a,World *world,Logistics *log,ecs::EcsEntity camera,bool device,const EconomyDefinitions *economy){
-    if(!a||!world||!world->ecs||!log||a->world||!a->mixer||!camera.generation)return false;
+bool client_audio_attach(ClientAudio *a,const World *world,const Logistics *log,
+                         ecs::EcsWorld *presentation,const scene::SceneComponents &scene_ids,
+                         ecs::EcsEntity camera,bool device,const EconomyDefinitions *economy){
+    if(!a||!world||!world->ecs||!log||a->world||!a->mixer||!camera.generation||
+       !presentation||presentation==world->ecs||!scene::scene_components_valid(presentation,scene_ids)||
+       !ecs::ecs_get_const(presentation,camera,scene_ids.local))return false;
     a->world=world;a->logistics=log;a->listener=camera;a->economy=economy;
+    a->presentation=presentation;a->presentation_scene=scene_ids;
     for(uint32_t i=0;i<a->event_count;++i)if(a->events[i].key[0]&&
        !content_find_resource(*world->content,a->events[i].key,&a->events[i].resource)){
         fprintf(stderr,"Audio resource unknown: %s\n",a->events[i].key);return false;
@@ -384,12 +394,24 @@ bool client_audio_attach(ClientAudio *a,World *world,Logistics *log,ecs::EcsEnti
     a->depletion_generations=static_cast<uint32_t *>(calloc(world->max_entities,sizeof(uint32_t)));
     a->emitters=static_cast<Emitter *>(calloc(a->voices,sizeof(Emitter)));
     if(!a->actors||!a->depletion_generations||!a->emitters||!build_surface(a)||
-       audio::audio_register_components(world->ecs,world->scene,&a->ids)!=ecs::ECS_OK||
-       ecs::ecs_add(world->ecs,camera,a->ids.listener,nullptr)!=ecs::ECS_OK)return false;
-    a->system=audio::audio_system_create(world->ecs,a->mixer,a->ids,a->voices,a->assets,a->clip_type);
+       audio::audio_register_components(presentation,scene_ids,&a->ids)!=ecs::ECS_OK||
+       ecs::ecs_add(presentation,camera,a->ids.listener,nullptr)!=ecs::ECS_OK)return false;
+    a->listener_bound=true;
+    a->system=audio::audio_system_create(presentation,a->mixer,a->ids,a->voices,a->assets,a->clip_type);
     if(!a->system)return false;
     for(uint32_t i=0;i<a->voices;++i)
-        if(ecs::ecs_spawn(world->ecs,{&a->ids.source,1},&a->emitters[i].entity)!=ecs::ECS_OK)return false;
+        if(ecs::ecs_spawn(presentation,{&a->ids.source,1},&a->emitters[i].entity)!=ecs::ECS_OK)return false;
+    const auto object_count=world->content->object_count;
+    if(object_count&&size_t(object_count)>size_t(PTRDIFF_MAX)/sizeof(*a->object_anchors))return false;
+    a->object_anchors=static_cast<scene::Vec3 *>(calloc(object_count,sizeof(*a->object_anchors)));
+    if(object_count&&!a->object_anchors)return false;
+    // Store the exact contributor once so depletion subtracts the same position,
+    // even if its authoritative root transform subsequently changes.
+    for(uint32_t i=0;i<object_count;++i){
+        const auto *source=transform(a,world_map_object(*world,i));
+        if(!source)return false;
+        a->object_anchors[i]=source->translation;
+    }
     if(device){a->stats.device=audio::audio_open_device(a->mixer);if(!a->stats.device)fprintf(stderr,"Audio device unavailable; silent mixer active.\n");}
     for(uint32_t i=0;i<a->zone_count;++i)if(!create_zone(a,a->zones[i]))return false;
     return client_audio_environment(a,0,0,0,0);
@@ -402,9 +424,9 @@ bool client_audio_tick(ClientAudio *a,uint64_t dt,AudioAudible audible,void *con
     ecs::EcsBatch batch{};ecs::EcsStatus status{};
     while((status=ecs::ecs_query_next(&query,&batch))==ecs::ECS_OK){
         size_t ts{};
-        const auto *positions=static_cast<const scene::Transform *>(ecs::ecs_batch_column(&batch,w->scene.local,&ts));
-        size_t hs{},ms{};const auto *health=static_cast<const Health *>(ecs::ecs_batch_column(&batch,w->health,&hs));
-        const auto *motion=static_cast<const Motion *>(ecs::ecs_batch_column(&batch,w->motion,&ms));
+        const auto *positions=static_cast<const scene::Transform *>(ecs::ecs_batch_column_const(&batch,w->scene.local,&ts));
+        size_t hs{},ms{};const auto *health=static_cast<const Health *>(ecs::ecs_batch_column_const(&batch,w->health,&hs));
+        const auto *motion=static_cast<const Motion *>(ecs::ecs_batch_column_const(&batch,w->motion,&ms));
         if(!positions||!motion||(health&&hs!=sizeof(Health))||ms!=sizeof(Motion)||ts!=sizeof(scene::Transform))return false;
         for(uint32_t i=0;i<batch.count;++i){
             const auto entity=batch.entities[i];if(entity.index>=w->max_entities)return false;
@@ -466,7 +488,7 @@ bool client_audio_footfalls(ClientAudio *a,AudioFootfallProbe probe,void *probe_
     ecs::EcsBatch batch{};ecs::EcsStatus status{};
     while((status=ecs::ecs_query_next(&query,&batch))==ecs::ECS_OK){
         size_t ts{};
-        const auto *positions=static_cast<const scene::Transform *>(ecs::ecs_batch_column(&batch,w->scene.local,&ts));
+        const auto *positions=static_cast<const scene::Transform *>(ecs::ecs_batch_column_const(&batch,w->scene.local,&ts));
         if(!positions||ts!=sizeof(scene::Transform))return false;
         for(uint32_t i=0;i<batch.count;++i){
             const auto entity=batch.entities[i];if(entity.index>=w->max_entities)return false;
@@ -499,7 +521,9 @@ bool client_audio_footfalls(ClientAudio *a,AudioFootfallProbe probe,void *probe_
 bool client_audio_environment(ClientAudio *a,float night,float rain,float wind,double seconds){
     if(!a||!a->world||!isfinite(night)||!isfinite(rain)||!isfinite(wind)||!isfinite(seconds)||
        night<0||night>1||rain<0||rain>1||wind<0||wind>1||seconds<0)return false;
-    const auto *listener=transform(a,a->listener);if(!listener)return false;
+    const auto *listener=static_cast<const scene::Transform *>(
+        ecs::ecs_get_const(a->presentation,a->listener,a->presentation_scene.local));
+    if(!listener)return false;
     a->stats.environment_gain[0]=a->stats.environment_gain[1]=0;
     a->stats.recorded_rain_gain=a->stats.recorded_wind_gain=a->stats.recorded_water_gain=0;
     for(uint32_t i=0;i<a->zone_count;++i)
@@ -558,7 +582,13 @@ void client_audio_detach(ClientAudio *a){
     if(!a)return;
     audio::audio_system_destroy(a->system);a->system=nullptr;
     if(a->mixer)audio::audio_close_device(a->mixer);
-    a->stats.device=false;a->world=nullptr;a->logistics=nullptr;
+    if(a->presentation){
+        for(uint32_t i=0;a->emitters&&i<a->voices;++i)
+            if(a->emitters[i].entity.generation)ecs::ecs_despawn(a->presentation,a->emitters[i].entity);
+        if(a->listener_bound&&ecs::ecs_has(a->presentation,a->listener,a->ids.listener))
+            ecs::ecs_remove(a->presentation,a->listener,a->ids.listener);
+    }
+    a->stats.device=false;a->world=nullptr;a->logistics=nullptr;a->presentation=nullptr;a->listener_bound=false;
 }
 void client_audio_destroy(ClientAudio *a){
     if(!a)return;
@@ -566,6 +596,6 @@ void client_audio_destroy(ClientAudio *a){
     for(uint32_t i=0;a->zones&&i<a->zone_count;++i){
         free(const_cast<PathDef *>(a->zones[i].definition.meshes));free(a->zones[i].anchors);free(a->zones[i].slots);free(a->zones[i].desired);free(a->zones[i].distances);
     }
-    free(a->groups);free(a->zones);free(a->events);free(a->clips);free(a->emitters);free(a->actors);free(a->depletion_generations);free(a->surface);free(a->mix);free(a);
+    free(a->groups);free(a->zones);free(a->events);free(a->clips);free(a->emitters);free(a->actors);free(a->depletion_generations);free(a->object_anchors);free(a->surface);free(a->mix);free(a);
 }
 } // namespace veingine::examples::veinbash

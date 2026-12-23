@@ -24,8 +24,9 @@ bool presentation_create(PresentationWorld *out,const ecs::EcsWorld *authority,
     p.ecs=ecs::ecs_create(config);
     p.hierarchy=scene::hierarchy_create(config.max_entities);
     p.links=static_cast<PresentationLink *>(calloc(p.authority_capacity,sizeof(PresentationLink)));
+    p.retired=static_cast<PresentationLink *>(calloc(p.authority_capacity,sizeof(PresentationLink)));
     const ecs::EcsComponentDesc link{sizeof(ecs::EcsEntity),alignof(ecs::EcsEntity),ecs::ECS_ARCHETYPE};
-    if(!p.ecs||!p.hierarchy||!p.links||scene::scene_register(p.ecs,&p.scene)!=ecs::ECS_OK||
+    if(!p.ecs||!p.hierarchy||!p.links||!p.retired||scene::scene_register(p.ecs,&p.scene)!=ecs::ECS_OK||
        ecs::ecs_register(p.ecs,link,&p.authority_link)!=ecs::ECS_OK){
         presentation_destroy(&p);return false;
     }
@@ -33,7 +34,7 @@ bool presentation_create(PresentationWorld *out,const ecs::EcsWorld *authority,
 }
 void presentation_destroy(PresentationWorld *p){
     if(!p)return;
-    scene::hierarchy_destroy(p->hierarchy);ecs::ecs_destroy(p->ecs);free(p->links);*p={};
+    scene::hierarchy_destroy(p->hierarchy);ecs::ecs_destroy(p->ecs);free(p->links);free(p->retired);*p={};
 }
 ecs::EcsEntity presentation_proxy(const PresentationWorld &p,ecs::EcsEntity actor){
     if(!p.links||actor.index>=p.authority_capacity||!ecs::ecs_alive(p.authority,actor))return {};
@@ -84,7 +85,8 @@ ecs::EcsStatus presentation_unbind(PresentationWorld &p,ecs::EcsEntity actor){
     return status;
 }
 bool presentation_sync(PresentationWorld &p){
-    if(!p.ecs||!p.links)return false;
+    if(!p.ecs||!p.links||!p.retired)return false;
+    p.retired_count=0;
     ecs::EcsQuery query{};ecs::EcsBatch rows{};
     if(ecs::ecs_query_begin(p.ecs,{&p.authority_link,1},{},&query)!=ecs::ECS_OK)return false;
     ecs::EcsStatus status{};
@@ -100,7 +102,9 @@ bool presentation_sync(PresentationWorld &p){
             if(!ecs::ecs_alive(p.authority,actors[i])){
                 auto *visibility=static_cast<scene::Visibility *>(ecs::ecs_get(p.ecs,rows.entities[i],p.scene.visibility));
                 if(!visibility)return false;
+                if(p.retired_count>=p.authority_capacity)return false;
                 visibility->visible=false;
+                p.retired[p.retired_count++]=link;
                 continue;
             }
             const auto *pose=root_pose(p,actors[i]);

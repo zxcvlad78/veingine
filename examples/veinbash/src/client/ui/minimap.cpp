@@ -53,7 +53,7 @@ bool update_minimap_marks(Client &c){
         stamp(point,palette.ui_accent,100,fog);
     }
     auto marker=[&](ecs::EcsEntity e,ecs::EcsEntity side,const scene::Transform &t,bool building,float width,float depth){
-        if(!scene::scene_visible(c.match->world.ecs,e,c.match->world.scene))return;
+        if(!view_visible(c,e))return;
         TerrainCellRect rect{};
         if(building){if(!terrain_footprint_cells(terrain,t.translation.x,t.translation.z,width,depth,&rect))return;}
         else if(!center(t.translation.x,t.translation.z,&rect))return;

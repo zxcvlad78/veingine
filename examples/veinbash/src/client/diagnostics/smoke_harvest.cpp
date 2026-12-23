@@ -94,13 +94,13 @@ bool smoke_gather(Client &c,uint64_t step_ns,const char *cargo_capture) {
         }
         uint64_t carried{};bool shown{};uint32_t shown_resource{};
         if(!inventory_quantity(stock,worker,d.resource,&carried)||
-           !actor_visual_cargo_matches(c.match->world,c.render_ids,c.actor_visual_ids,c.assets,stock,worker,&shown,&shown_resource)||
+           !actor_visual_cargo_matches(c.present,c.match->world,c.render_ids,c.actor_visual_ids,c.assets,stock,worker,&shown,&shown_resource)||
            shown!=(carried!=0)||(shown&&shown_resource!=d.resource))return false;
         if(carried)loaded_seen=true;
         LogisticsTask state{};
         if(logistics_task(c.match->logistics,worker,&state)&&state.phase==LOGISTICS_EXTRACTING){
             ActorView a_data{};const auto *a=actor(c,worker,&a_data);
-            const auto *anim=static_cast<const animation::AnimationPlayer *>(ecs::ecs_get_const(c.match->world.ecs,worker,c.actor_visual_ids.animation));
+            const auto *anim=static_cast<const animation::AnimationPlayer *>(ecs::ecs_get_const(c.present.ecs,presentation_proxy(c.present,worker),c.actor_visual_ids.animation));
             if(a&&anim&&anim->ready&&a->definition<c.assets.actor_count){
                 const auto &skin=c.assets.skins[a->definition];uint32_t clip=skin.handle_clip;
                 for(uint32_t j=0;j<skin.equipment_count;++j)if(skin.equipment[j].resource==d.required_tool)clip=skin.equipment[j].work_clip;
@@ -182,7 +182,7 @@ bool smoke_crowd(Client &c,uint64_t step_ns,const char *cargo_capture){
             uint64_t cargo{};LogisticsTask task{};bool shown{};uint32_t resource{};
             if(!inventory_quantity(stock,workers[n],def.resource,&cargo)||
                !logistics_task(c.match->logistics,workers[n],&task)||
-               !actor_visual_cargo_matches(c.match->world,c.render_ids,c.actor_visual_ids,c.assets,stock,workers[n],&shown,&resource)||
+               !actor_visual_cargo_matches(c.present,c.match->world,c.render_ids,c.actor_visual_ids,c.assets,stock,workers[n],&shown,&resource)||
                shown!=(cargo!=0)||(shown&&resource!=def.resource))return false;
             if(task.phase==LOGISTICS_PAUSED){
                 const auto *t=local(c,workers[n]);fprintf(stderr,"Crowd: worker %u paused (%u) at %.2f %.2f, delivered %u/%u\n",

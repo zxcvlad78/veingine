@@ -22,7 +22,7 @@ void client_portrait_destroy(ClientPortrait *);
 // borrow their actual ECS model. No duplicate entities, asset loads, sim ticks.
 // Restore caller framebuffer/viewport and raster state; mesh backend caches
 // are shared and may change, so do not interleave with a world batch.
-bool client_portrait_draw(ClientPortrait *,const World &,const renderer3d::RenderComponents &,
+bool client_portrait_draw(ClientPortrait *,const PresentationWorld &,const renderer3d::RenderComponents &,
                           const ActorVisualComponents &,const ClientAssets &,ecs::EcsComponent lod,
                           const renderer3d::LitProgram &,renderer3d::PostPass *,ecs::EcsEntity selected,
                           bool actor_mode,uint64_t now_ns,double visual_seconds,graphics::RenderError *);

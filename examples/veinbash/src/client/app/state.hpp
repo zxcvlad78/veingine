@@ -48,7 +48,7 @@ struct Client {
     uint8_t *fog_pixels{},*map_marks{},*map_marks_previous{};
     uint64_t fog_uploaded{};
     r3::Bounds3D *deposit_bounds{};uint8_t *deposit_bounds_valid{},*deposit_seen{};bool deposit_bounds_ready{};
-    scene::Hierarchy *hierarchy{};
+    PresentationWorld present{};
     r3::RenderComponents render_ids{};
     ecs::EcsComponent lod_id{};
     r3::LodStats lod_stats{};

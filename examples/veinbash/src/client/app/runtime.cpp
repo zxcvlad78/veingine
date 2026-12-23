@@ -22,7 +22,7 @@ bool fixed(void *opaque, const loop::LoopTick *step) {
     if(step->step_ns!=c.match->step_ns||!match_tick(c.match)){
         status(c,"Authoritative tick failed.");c.failed=true;return false;
     }
-    if(!apply_environment(c)||!refresh_sites(c)||!refresh_recruits(c)){
+    if(!apply_environment(c)||!refresh_presentation(c)||!refresh_sites(c)||!refresh_recruits(c)){
         status(c,"Match presentation failed.");c.failed=true;return false;
     }
     const auto before=c.smoke?client_audio_stats(c.audio):ClientAudioStats{};
@@ -34,12 +34,12 @@ bool fixed(void *opaque, const loop::LoopTick *step) {
         status(c,"Audio events update failed.");c.failed=true;return false;
     }
     // Present the committed action before a subsequent queued command can replace its task.
-    if(!actor_visual_update(c.match->world,c.render_ids,c.actor_visual_ids,c.assets,logistics_inventory(c.match->logistics),double(step->step_ns)*1e-9,c.match->logistics,&c.match->economy,c.match->construction,c.pending_sites,c.pending_count,c.match->combat,c.match)){
+    if(!actor_visual_update(c.present,c.match->world,c.render_ids,c.actor_visual_ids,c.assets,logistics_inventory(c.match->logistics),double(step->step_ns)*1e-9,c.match->logistics,&c.match->economy,c.match->construction,c.pending_sites,c.pending_count,c.match->combat,c.match)){
         status(c,"Actor animation/equipment update failed.");c.failed=true;return false;
     }
     if(!client_audio_footfalls(c.audio,[](void *ctx,ecs::EcsEntity e,uint32_t *count){
         auto &client=*static_cast<Client *>(ctx);
-        return actor_visual_footfalls(client.match->world,client.actor_visual_ids,e,count);
+        return actor_visual_footfalls(client.present,client.actor_visual_ids,e,count);
     },&c,audible,&c)){
         status(c,"Footfall audio update failed.");c.failed=true;return false;
     }

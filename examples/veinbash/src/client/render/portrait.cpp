@@ -38,7 +38,7 @@ void restore(const RasterState &s){
     enable(GL_SCISSOR_TEST,s.scissor);enable(GL_FRAMEBUFFER_SRGB,s.srgb);
     glUseProgram(GLuint(s.program));glBindVertexArray(GLuint(s.vao));glActiveTexture(GLenum(s.active_texture));
 }
-assets::AssetHandle finest(const World &w,const ClientAssets &a,ecs::EcsComponent lod,ecs::EcsEntity e){
+assets::AssetHandle finest(const PresentationWorld &w,const ClientAssets &a,ecs::EcsComponent lod,ecs::EcsEntity e){
     const auto *link=static_cast<const r3::MeshLod *>(ecs::ecs_get_const(w.ecs,e,lod));
     if(!link||link->set>=a.lod_count)return {};
     const auto &set=a.lod_sets[link->set];return set.count&&set.levels?set.levels[0].mesh:assets::AssetHandle{};
@@ -99,13 +99,13 @@ bool client_portrait_create(ClientPortrait *out,const ClientAssets &a,const Port
 }
 void client_portrait_destroy(ClientPortrait *p){if(!p)return;gfx::target_destroy(&p->display);gfx::target_destroy(&p->hdr);r3::render_destroy(p->scratch);free(p->items);free(p->children);*p={};}
 uint32_t client_portrait_texture(const ClientPortrait *p,ecs::EcsEntity selected){return p&&p->ready&&(p->entity == selected)?p->display.color:0;}
-bool client_portrait_draw(ClientPortrait *p,const World &w,const r3::RenderComponents &ids,
+bool client_portrait_draw(ClientPortrait *p,const PresentationWorld &w,const r3::RenderComponents &ids,
                           const ActorVisualComponents &visual,const ClientAssets &a,ecs::EcsComponent lod,
                           const r3::LitProgram &program,r3::PostPass *post,ecs::EcsEntity selected,bool actor_mode,
                           uint64_t now_ns,double visual_seconds,gfx::RenderError *error){
     if(!p||!p->scratch||!post||!w.ecs)return fail(error,"uninitialized renderer");
-    if(!selected.generation||!scene::scene_visible(w.ecs,selected,w.scene)){p->ready=false;p->entity={};return true;}
-    const auto body=actor_mode?actor_visual_body(w,visual,selected):selected;
+    if(!selected.generation||!scene::scene_visible(w.ecs,presentation_proxy(w,selected),w.scene)){p->ready=false;p->entity={};return true;}
+    const auto body=actor_mode?actor_visual_body(w,visual,selected):presentation_proxy(w,selected);
     const auto *mesh=static_cast<const r3::MeshRenderer *>(ecs::ecs_get_const(w.ecs,body,ids.mesh));
     const auto *global=static_cast<const scene::GlobalTransform *>(ecs::ecs_get_const(w.ecs,body,w.scene.global));
     if(!mesh||!global){p->ready=false;p->entity={};return true;}

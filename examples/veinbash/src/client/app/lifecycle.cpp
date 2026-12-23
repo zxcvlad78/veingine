@@ -37,7 +37,7 @@ bool init(Client &c, const RunOptions &options) {
     c.assets.font = {};
     if (!client_audio_load(&c.audio,c.assets.server,options.audio)||
         !client_impact_fx_load(&c.impact_fx,c.assets.server,c.assets.srgb_type,options.impact_fx,&c.error)||!create_world(c)) return false;
-    if(!client_audio_attach(c.audio,&c.match->world,c.match->logistics,c.camera,!c.smoke,&c.match->economy)||
+    if(!client_audio_attach(c.audio,&c.match->world,c.match->logistics,c.present.ecs,c.present.scene,c.camera,!c.smoke,&c.match->economy)||
        !client_impact_fx_attach(c.impact_fx,&c.match->world,c.match->logistics))return false;
     if(size_t(c.content->resource_count)>SIZE_MAX/sizeof(ResourceAmount))return false;
     c.hud_stock_rows=static_cast<ResourceAmount *>(calloc(c.content->resource_count,sizeof(ResourceAmount)));
@@ -81,8 +81,8 @@ bool init(Client &c, const RunOptions &options) {
         for(uint32_t j=0;j<i;++j)if(c.group_keys[i]==c.group_keys[j])return false;
     }
     c.render =
-        r3::render_create(c.match->world.max_entities, c.assets.server, c.assets.mesh_type, c.assets.texture_type,c.assets.material_type,c.match_config->actors.max_actors*actor_visual_capacity(c.assets));
-    c.shadow=r3::shadow_create(c.match->world.max_entities,int(c.config->shadow_resolution),c.assets.server,c.assets.mesh_type,c.assets.texture_type,&c.error,c.assets.material_type,c.match_config->actors.max_actors*actor_visual_capacity(c.assets));
+        r3::render_create(ecs::ecs_config(c.present.ecs).max_entities, c.assets.server, c.assets.mesh_type, c.assets.texture_type,c.assets.material_type,c.match_config->actors.max_actors*actor_visual_capacity(c.assets));
+    c.shadow=r3::shadow_create(ecs::ecs_config(c.present.ecs).max_entities,int(c.config->shadow_resolution),c.assets.server,c.assets.mesh_type,c.assets.texture_type,&c.error,c.assets.material_type,c.match_config->actors.max_actors*actor_visual_capacity(c.assets));
     if (!gfx::texture_create(&c.font_texture, int(c.font.width), int(c.font.height),
                             gfx::TextureFormat::mask8, gfx::TextureFilter::linear, c.font.pixels, &c.error))
         return false;
@@ -119,8 +119,8 @@ void cleanup(Client &c) {
     ui::ui_font_destroy(&c.font);
     r3::shadow_destroy(c.shadow);
     r3::render_destroy(c.render);
-    scene::hierarchy_destroy(c.hierarchy);
     client_audio_detach(c.audio);
+    presentation_destroy(&c.present);
     match_destroy(c.match);c.match=nullptr;
     free(c.fog_pixels);free(c.map_marks);free(c.map_marks_previous);free(c.hud_stock_rows);
     selection_destroy(&c.selection);free(c.pending_sites);free(c.new_actors);free(c.command_members);free(c.gather_tools);

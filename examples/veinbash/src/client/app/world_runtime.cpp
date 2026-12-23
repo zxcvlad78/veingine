@@ -23,7 +23,7 @@ bool attach_lod(Client &c,ecs::EcsEntity e,assets::AssetHandle mesh){
     uint32_t set{};
     if(!client_mesh_lod(c.assets,mesh,&set))return true;
     const r3::MeshLod lod{set};
-    return ecs::ecs_add(c.match->world.ecs,e,c.lod_id,&lod)==ecs::ECS_OK;
+    return ecs::ecs_add(c.present.ecs,e,c.lod_id,&lod)==ecs::ECS_OK;
 }
 static r3::MeshRenderer draw_for_faction(const Client &c,assets::AssetHandle mesh,assets::AssetHandle material,uint32_t faction){
     r3::MeshRenderer draw{};
@@ -31,30 +31,40 @@ static r3::MeshRenderer draw_for_faction(const Client &c,assets::AssetHandle mes
     if(faction<c.match_config->player_count)memcpy(draw.team_color,c.config->player_colors[faction].tint,3*sizeof(float));
     return draw;
 }
-bool attach(Client &c, ecs::EcsEntity entity, assets::AssetHandle mesh, assets::AssetHandle material, uint32_t faction) {
-    const scene::Visibility shown{true};
-    if(!mesh.generation)return !material.generation&&ecs::ecs_add(c.match->world.ecs,entity,c.match->world.scene.visibility,&shown)==ecs::ECS_OK;
+bool attach(Client &c,ecs::EcsEntity authority,assets::AssetHandle mesh,assets::AssetHandle material,uint32_t faction) {
+    if(!mesh.generation&&material.generation)return false;
+    ecs::EcsEntity proxy{};
+    if(presentation_bind(c.present,authority,&proxy)!=ecs::ECS_OK)return false;
+    if(!mesh.generation)return true;
     const auto draw=draw_for_faction(c,mesh,material,faction);
-    return ecs::ecs_add(c.match->world.ecs,entity,c.render_ids.mesh,&draw)==ecs::ECS_OK &&
-        ecs::ecs_add(c.match->world.ecs,entity,c.match->world.scene.visibility,&shown)==ecs::ECS_OK&&attach_lod(c,entity,mesh);
+    if(ecs::ecs_add(c.present.ecs,proxy,c.render_ids.mesh,&draw)==ecs::ECS_OK&&attach_lod(c,proxy,mesh))return true;
+    presentation_unbind(c.present,authority);return false;
 }
 static bool attach_actor(Client &c,ecs::EcsEntity entity,uint32_t definition,uint32_t faction){
     if(definition>=c.assets.actor_count)return false;
     const auto mesh=c.assets.actors[definition],material=c.assets.actor_materials[definition];
-    if(!c.assets.skins[definition].rig.generation)return attach(c,entity,mesh,material,faction);
-    const scene::Visibility shown{true};
-    if(!mesh.generation||ecs::ecs_add(c.match->world.ecs,entity,c.match->world.scene.visibility,&shown)!=ecs::ECS_OK)return false;
+    if(!c.assets.skins[definition].rig.generation){
+        if(!attach(c,entity,mesh,material,faction))return false;
+        const auto proxy=presentation_proxy(c.present,entity);
+        if(ecs::ecs_add(c.present.ecs,proxy,c.actor_visual_ids.actor,nullptr)==ecs::ECS_OK)return true;
+        presentation_unbind(c.present,entity);return false;
+    }
+    ecs::EcsEntity proxy{};
+    if(!mesh.generation||presentation_bind(c.present,entity,&proxy)!=ecs::ECS_OK)return false;
+    if(ecs::ecs_add(c.present.ecs,proxy,c.actor_visual_ids.actor,nullptr)!=ecs::ECS_OK){
+        presentation_unbind(c.present,entity);return false;
+    }
     const auto draw=draw_for_faction(c,mesh,material,faction);
-    if(actor_visual_attach(c.match->world,c.render_ids,c.actor_visual_ids,c.assets,logistics_inventory(c.match->logistics),entity,draw))return true;
-    ecs::ecs_remove(c.match->world.ecs,entity,c.match->world.scene.visibility);
-    return false;
+    if(actor_visual_attach(c.present,c.match->world,c.render_ids,c.actor_visual_ids,c.assets,
+                          logistics_inventory(c.match->logistics),entity,draw))return true;
+    presentation_unbind(c.present,entity);return false;
 }
 bool renderable_transform(Client &c,assets::AssetHandle mesh,assets::AssetHandle material,const scene::Transform &t){
     ecs::EcsEntity e{};
-    if(ecs::ecs_spawn(c.match->world.ecs,{&c.render_ids.mesh,1},&e)!=ecs::ECS_OK)return false;
+    if(ecs::ecs_spawn(c.present.ecs,{&c.render_ids.mesh,1},&e)!=ecs::ECS_OK)return false;
     r3::MeshRenderer draw{};draw.mesh=mesh;draw.material=material;
-    return ecs::ecs_set(c.match->world.ecs,e,c.render_ids.mesh,&draw)==ecs::ECS_OK &&
-           ecs::ecs_set(c.match->world.ecs,e,c.match->world.scene.local,&t)==ecs::ECS_OK && attach_lod(c,e,mesh);
+    return ecs::ecs_set(c.present.ecs,e,c.render_ids.mesh,&draw)==ecs::ECS_OK &&
+           ecs::ecs_set(c.present.ecs,e,c.present.scene.local,&t)==ecs::ECS_OK && attach_lod(c,e,mesh);
 }
 bool renderable(Client &c,assets::AssetHandle mesh,assets::AssetHandle material,float x,float z,float scale,bool ground_anchor=true,float yaw=0){
     scene::Transform t{};float elevation{};
@@ -132,10 +142,10 @@ bool apply_environment(Client &c){
     env.rim_strength=c.config->rim_strength;env.rim_power=c.config->rim_power;
     env.fog_density=c.config->fog_density*sample->tone.fog_density;
     env.fog_height_falloff=c.config->fog_falloff;env.fog_base_height=c.config->fog_base;
-    float q[4]{};auto *transform=local(c,c.light);
+    float q[4]{};auto *transform=view_local(c,c.light);
     if(!transform||!environment_light_rotation(*sample,q))return false;
     transform->rotation={q[0],q[1],q[2],q[3]};
-    return ecs::ecs_set(c.match->world.ecs,c.light,c.render_ids.light,&light)==ecs::ECS_OK;
+    return ecs::ecs_set(c.present.ecs,c.light,c.render_ids.light,&light)==ecs::ECS_OK;
 }
 bool create_world(Client &c) {
     status(c, "Resolve resident content");
@@ -149,25 +159,28 @@ bool create_world(Client &c) {
        !client_view_bind(*c.config,*c.match_config,&c.local_player))return false;
     const auto &cfg=*c.match_config;
     if(!client_pacing_valid(*c.config,cfg)){fprintf(stderr,"Client frame pacing exceeds match fixed-tick catch-up budget\n");return false;}
-    uint32_t other_objects=0;
-    for(uint32_t i=0;i<c.content->object_count;++i)if(!c.content->objects[i].resource)++other_objects;
     const auto actor_capacity=actor_visual_world_capacity(c.assets);
     if(!actor_capacity)return false;
-    const uint64_t required=uint64_t(actor_capacity)*cfg.actors.max_actors+2*uint64_t(cfg.player_count)+
-        c.assets.deposit_count+c.assets.scenery_count+other_objects+c.assets.bridge_count+uint64_t(c.assets.water_mesh.generation!=0)+cfg.construction_limit+5+client_audio_entity_capacity(c.audio);
-    // Transitional shared ECS presentation is admitted only within the
-    // authoritative configured budget; it cannot change the match settings.
     const auto capacity=cfg.world.ecs.max_entities;
-    if(required>capacity){fprintf(stderr,"Presentation exceeds configured match ECS capacity\n");return false;}
+    // At most one proxy per authority slot, regardless of lifetime HQ/site
+    // turnover, plus per-actor render descendants and view-only assets.
+    const uint64_t required=uint64_t(capacity)+uint64_t(actor_capacity-1)*cfg.actors.max_actors+
+        c.assets.scenery_count+c.assets.bridge_count+uint64_t(c.assets.water_mesh.generation!=0)+
+        3+uint64_t(client_audio_entity_capacity(c.audio));
+    if(required>UINT32_MAX)return false;
     const uint64_t observation_bytes=uint64_t(cfg.actors.max_actors)*sizeof(MatchActorFrame)+uint64_t(capacity)*sizeof(uint32_t);
     status(c,"Create authoritative match");
     c.match=match_create(c.content,raw,c.environment_config,cfg,{observation_bytes<=SIZE_MAX?size_t(observation_bytes):0},error,sizeof(error));
     if(!c.match){fprintf(stderr,"Match configuration: %s\n",error);return false;}
     if(c.assets.deposit_count!=c.match->economy.deposit_count)return false;
     status(c,"Register presentation components and hierarchy");
-    c.hierarchy=scene::hierarchy_create(uint32_t(capacity));
-    if(!c.hierarchy||r3::render_register(c.match->world.ecs,c.match->world.scene,&c.render_ids)!=ecs::ECS_OK||
-       r3::lod_register(c.match->world.ecs,c.render_ids,&c.lod_id)!=ecs::ECS_OK||!actor_visual_register(c.match->world,&c.actor_visual_ids,c.lod_id))return false;
+    // These are view implementation budgets, not match-authoring limits.
+    constexpr uint32_t view_components=64,view_archetypes=192;
+    if(!presentation_create(&c.present,c.match->world.ecs,c.match->world.scene,
+                           {uint32_t(required),view_components,view_archetypes})||
+       r3::render_register(c.present.ecs,c.present.scene,&c.render_ids)!=ecs::ECS_OK||
+       r3::lod_register(c.present.ecs,c.render_ids,&c.lod_id)!=ecs::ECS_OK||
+       !actor_visual_register(c.present,&c.actor_visual_ids,c.lod_id))return false;
     c.deposit_bounds=static_cast<r3::Bounds3D *>(calloc(c.match->economy.deposit_count,sizeof(r3::Bounds3D)));
     c.deposit_bounds_valid=static_cast<uint8_t *>(calloc(c.match->economy.deposit_count,1));
     c.deposit_seen=static_cast<uint8_t *>(calloc(c.match->economy.deposit_count,1));
@@ -236,8 +249,8 @@ bool create_world(Client &c) {
            !renderable(c,c.assets.scenery_meshes[i],c.assets.scenery_materials[i],s.x,s.z,s.scale,true,s.yaw))return false;
     }
     status(c, "Create camera and directional light");
-    if (ecs::ecs_spawn(c.match->world.ecs, {&c.render_ids.camera, 1}, &c.camera) != ecs::ECS_OK ||
-        ecs::ecs_spawn(c.match->world.ecs, {&c.render_ids.light, 1}, &c.light) != ecs::ECS_OK)
+    if (ecs::ecs_spawn(c.present.ecs, {&c.render_ids.camera, 1}, &c.camera) != ecs::ECS_OK ||
+        ecs::ecs_spawn(c.present.ecs, {&c.render_ids.light, 1}, &c.light) != ecs::ECS_OK)
         return false;
     if(!apply_environment(c))return false;
     c.cx = c.match->players[c.local_player].start->x;
@@ -246,16 +259,31 @@ bool create_world(Client &c) {
     status(c, "Found HQ first. Choose green ground.");
     return true;
 }
+bool refresh_presentation(Client &c){
+    if(!presentation_sync(c.present))return false;
+    for(uint32_t i=0;i<c.present.retired_count;++i){
+        const auto retired=c.present.retired[i];
+        const bool actor=ecs::ecs_has(c.present.ecs,retired.proxy,c.actor_visual_ids.actor);
+        if((actor&&!c.rendered_actors)||
+           !actor_visual_detach(c.present,c.actor_visual_ids,retired.proxy)||
+           presentation_unbind(c.present,retired.authority)!=ecs::ECS_OK)return false;
+        if(actor)--c.rendered_actors;
+    }
+    return true;
+}
 bool refresh_recruits(Client &c){
     const uint32_t live=actors_stats(c.match->actors).actors;
     if(live==c.rendered_actors)return true;
     if(live<c.rendered_actors||live>c.match_config->actors.max_actors)return false;
     ecs::EcsQuery query{};ecs::EcsBatch batch{};
-    if(ecs::ecs_query_begin(c.match->world.ecs,{&c.match->world.motion,1},{&c.match->world.scene.visibility,1},&query)!=ecs::ECS_OK)return false;
+    if(ecs::ecs_query_begin(c.match->world.ecs,{&c.match->world.motion,1},{},&query)!=ecs::ECS_OK)return false;
     uint32_t count=0;ecs::EcsStatus result{};
     while((result=ecs::ecs_query_next(&query,&batch))==ecs::ECS_OK){
-        if(batch.count>c.match_config->actors.max_actors-count)return false;
-        memcpy(c.new_actors+count,batch.entities,size_t(batch.count)*sizeof(ecs::EcsEntity));count+=batch.count;
+        for(uint32_t i=0;i<batch.count;++i){
+            if(presentation_proxy(c.present,batch.entities[i]).generation)continue;
+            if(count>=c.match_config->actors.max_actors)return false;
+            c.new_actors[count++]=batch.entities[i];
+        }
     }
     if(result!=ecs::ECS_END||count!=live-c.rendered_actors)return false;
     // No ECS structural mutation while a query/batch is borrowed.
@@ -284,11 +312,15 @@ bool place_site(Client &c,uint32_t definition,float x,float z){
 }
 bool refresh_sites(Client &c){
     for(uint32_t i=0;i<c.pending_count;){
-        const auto e=c.pending_sites[i];BuildingView b_data{};const auto *b=owned_building(c,e,&b_data);
+        const auto e=c.pending_sites[i];
+        if(!ecs::ecs_alive(c.match->world.ecs,e)){
+            c.pending_sites[i]=c.pending_sites[--c.pending_count];continue;
+        }
+        BuildingView b_data{};const auto *b=owned_building(c,e,&b_data);
         if(!b)return false;
         if(!b->finished){++i;continue;}
         const auto mesh=c.assets.buildings[b->definition],material=c.assets.building_materials[b->definition];
-        if(!client_replace_lod_mesh(c.assets,c.match->world.ecs,e,c.render_ids.mesh,c.lod_id,mesh,material))return false;
+        if(!client_replace_lod_mesh(c.assets,c.present.ecs,presentation_proxy(c.present,e),c.render_ids.mesh,c.lod_id,mesh,material))return false;
         c.pending_sites[i]=c.pending_sites[--c.pending_count];
         status(c,"Construction completed. Select the facility and start a recipe.");
     }

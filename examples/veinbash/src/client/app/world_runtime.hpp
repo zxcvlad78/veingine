@@ -9,6 +9,7 @@ bool place(Client &,unsigned side,float x,float z);
 bool place_site(Client &,uint32_t definition,float x,float z);
 bool refresh_sites(Client &);
 bool refresh_recruits(Client &);
+bool refresh_presentation(Client &);
 PlacementStatus placement_preview(Client &,uint32_t definition,float x,float z,bool initial);
 PlacementChoice snap_placement(Client &,uint32_t definition,float x,float z,bool initial);
 const char *placement_label(PlacementStatus);

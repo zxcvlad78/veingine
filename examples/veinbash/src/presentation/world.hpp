@@ -13,7 +13,8 @@ struct PresentationWorld {
     const ecs::EcsWorld *authority{};
     scene::SceneComponents authority_scene{};
     ecs::EcsComponent authority_link{};
-    PresentationLink *links{};
+    PresentationLink *links{},*retired{};
+    uint32_t retired_count{};
     uint32_t authority_capacity{};
 };
 bool presentation_create(PresentationWorld *,const ecs::EcsWorld *authority,
@@ -26,6 +27,7 @@ ecs::EcsStatus presentation_unbind(PresentationWorld &,ecs::EcsEntity authority)
 ecs::EcsEntity presentation_proxy(const PresentationWorld &,ecs::EcsEntity authority);
 ecs::EcsEntity presentation_authority(const PresentationWorld &,ecs::EcsEntity proxy);
 // Copy live authoritative root TRS. Stale roots become invisible, not
-// associated with the next generation; lifecycle owner explicitly unbinds.
+// associated with the next generation. The owner consumes the bounded retired
+// snapshot after sync and explicitly unbinds each root and its own attachments.
 bool presentation_sync(PresentationWorld &);
 } // namespace veingine::examples::veinbash

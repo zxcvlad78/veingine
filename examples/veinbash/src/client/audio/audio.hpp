@@ -24,7 +24,11 @@ struct ClientAudioStats {
 // destroy the server first, then client_audio_destroy.
 bool client_audio_load(ClientAudio **,assets::AssetServer *,const char *config);
 uint32_t client_audio_entity_capacity(const ClientAudio *);
-bool client_audio_attach(ClientAudio *,World *,Logistics *,ecs::EcsEntity camera,bool device,const EconomyDefinitions *economy=nullptr);
+// Listener and emitters belong to a separate presentation scene. Only world
+// observations are read from authoritative World/Logistics.
+bool client_audio_attach(ClientAudio *,const World *,const Logistics *,ecs::EcsWorld *presentation,
+                         const scene::SceneComponents &,ecs::EcsEntity camera,bool device,
+                         const EconomyDefinitions *economy=nullptr);
 bool client_audio_tick(ClientAudio *,uint64_t dt_ns,AudioAudible=nullptr,void *context=nullptr,bool motion_steps=true,const MatchRuntime *match=nullptr);
 // After actor visual update: play authored walk marker crossings, with
 // measured displacement fallback only for rigid actors lacking a rig.

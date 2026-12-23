@@ -30,22 +30,22 @@ bool camera_view(Client &c) {
     return r3::camera3d_matrix(&c.vp,c.view);
 }
 bool camera_pose(Client &c) {
-    auto *t=local(c,c.camera);if(!t||!camera_view(c))return false;
+    auto *t=view_local(c,c.camera);if(!t||!camera_view(c))return false;
     const float p=c.config->camera_pitch;
     t->translation={c.view.eye.x,c.view.eye.y,c.view.eye.z};
     t->rotation={-sinf(p*.5f),0,0,cosf(p*.5f)};
     const r3::Camera3D cam{c.view.vertical_fov,c.view.aspect,c.view.near_plane,c.view.far_plane};
-    return ecs::ecs_set(c.match->world.ecs,c.camera,c.render_ids.camera,&cam)==ecs::ECS_OK;
+    return ecs::ecs_set(c.present.ecs,c.camera,c.render_ids.camera,&cam)==ecs::ECS_OK;
 }
 bool camera_hierarchy(Client &c) {
-    if(scene::hierarchy_update(c.hierarchy,c.match->world.ecs,c.match->world.scene)!=scene::HIERARCHY_OK)return false;
+    if(scene::hierarchy_update(c.present.hierarchy,c.present.ecs,c.present.scene)!=scene::HIERARCHY_OK)return false;
     // Resource source positions are immutable. Cache conservative world AABBs
     // once, avoiding asset lookups and sparse ECS reads for every cursor ray.
     if(!c.deposit_bounds_ready){
         for(uint32_t i=0;i<c.match->economy.deposit_count;++i){
             const auto e=logistics_deposit_entity(c.match->logistics,i);
             const auto *mesh=static_cast<const r3::Mesh3D *>(assets::asset_get(c.assets.server,c.assets.deposit_meshes[i],c.assets.mesh_type));
-            const auto *global=static_cast<const scene::GlobalTransform *>(ecs::ecs_get_const(c.match->world.ecs,e,c.match->world.scene.global));
+            const auto *global=static_cast<const scene::GlobalTransform *>(ecs::ecs_get_const(c.present.ecs,presentation_proxy(c.present,e),c.present.scene.global));
             c.deposit_bounds_valid[i]=mesh&&mesh->has_bounds&&global&&r3::bounds_transform(&c.deposit_bounds[i],mesh->bounds,global->matrix.values);
         }
         c.deposit_bounds_ready=true;
@@ -103,7 +103,7 @@ ecs::EcsEntity pick(Client &c, float x, float y,double *hit_depth,bool hostile) 
         if(a.definition>=c.assets.actor_count||!c.assets.actors[a.definition].generation||friendly==hostile||!world_alive(c.match->world,e)||(hostile&&!surveyed(c,t.translation.x,t.translation.z)))return;
         const auto *bounds = actor_bounds(c, a);
         const auto *global = static_cast<const scene::GlobalTransform *>(
-            ecs::ecs_get_const(c.match->world.ecs, e, c.match->world.scene.global));
+            ecs::ecs_get_const(c.present.ecs,actor_visual_body(c.present,c.actor_visual_ids,e),c.present.scene.global));
         if (bounds && global) {
             r3::Bounds3D b{};
             double dist{};
@@ -134,7 +134,7 @@ bool fog_present(Client &c){
     const auto owner=c.match->players[c.local_player].entity;
     bool ok=true;
     auto show=[&](ecs::EcsEntity e,bool visible){
-        auto *v=static_cast<scene::Visibility *>(ecs::ecs_get(c.match->world.ecs,e,c.match->world.scene.visibility));
+        auto *v=static_cast<scene::Visibility *>(ecs::ecs_get(c.present.ecs,presentation_proxy(c.present,e),c.present.scene.visibility));
         if(!v){ok=false;return;}
         v->visible=visible;
     };
@@ -179,7 +179,7 @@ ecs::EcsEntity pick_building(Client &c,float x,float y,double *hit_depth){
         if((b.owner != c.match->players[c.local_player].entity)||b.definition>=c.assets.building_count)return;
         const auto h=b.finished?c.assets.buildings[b.definition]:c.assets.site_meshes[b.definition];
         const auto *mesh=static_cast<const r3::Mesh3D *>(assets::asset_get(c.assets.server,h,c.assets.mesh_type));
-        const auto *global=static_cast<const scene::GlobalTransform *>(ecs::ecs_get_const(c.match->world.ecs,e,c.match->world.scene.global));
+        const auto *global=static_cast<const scene::GlobalTransform *>(ecs::ecs_get_const(c.present.ecs,presentation_proxy(c.present,e),c.present.scene.global));
         r3::Bounds3D bounds{};double d{};
         if(mesh&&mesh->has_bounds&&global&&r3::bounds_transform(&bounds,mesh->bounds,global->matrix.values)&&
            r3::ray_bounds_intersect(ray,bounds,0,INFINITY,&d)&&d<depth){depth=d;hit=e;}

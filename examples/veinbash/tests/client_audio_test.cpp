@@ -4,6 +4,7 @@
 #include "simulation/actors/actor_timing.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
+#include "veingine/ecs/world.hpp"
 #include "veingine/scene/hierarchy.hpp"
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,6 +18,18 @@ namespace a=veingine::assets;
 static void check(bool valid,const char *label){
     if(!valid){fprintf(stderr,"Veinbash audio: %s\n",label);exit(1);}
 }
+static bool attach_audio(v::ClientAudio *audio,const v::World &w,const v::Logistics *log,
+                         e::EcsWorld *view,const s::SceneComponents &scene,e::EcsEntity camera,
+                         const v::EconomyDefinitions &defs){
+    const auto before=e::ecs_stats(w.ecs);
+    const auto view_before=e::ecs_stats(view).entities;
+    if(!v::client_audio_attach(audio,&w,log,view,scene,camera,false,&defs))return false;
+    const auto after=e::ecs_stats(w.ecs);
+    return after.entities==before.entities&&after.components==before.components&&
+           after.archetypes==before.archetypes&&after.allocated_bytes==before.allocated_bytes&&
+           e::ecs_stats(view).entities==view_before+v::client_audio_entity_capacity(audio);
+}
+
 struct Capture {FILE *file{};uint32_t rate{};uint64_t frames{};};
 static bool begin_capture(Capture &out,const char *path,uint32_t rate){
     out.file=fopen(path,"wb");out.rate=rate;
@@ -103,11 +116,14 @@ static void crowd_test(const char *root,const char *capture_path){
     v::EconomyDefinitions defs{};check(veinbash_test::economy_fixture(c,defs,native,actors_def,buildings),"native audio fixture capabilities");
     native[c.actors[0]-c.prefabs].equipped_tool=tool;
     defs.deposits=deposits;defs.deposit_count=count;defs.blocked_retry_ns=2000000000;defs.handling_ns=200000000;
-    v::World w{};const uint32_t capacity=2*count+16+v::client_audio_entity_capacity(audio);
+    v::World w{};const uint32_t capacity=2*count+16;
     check(v::world_create(&w,&c,{{capacity,48,48},1<<20}),"crowd actual world");
     auto *actors=v::actors_create(&w,{count,8,1<<20,64});
     auto *log=v::logistics_create(&w,actors,&defs,{128,4,1<<20});
-    auto *hierarchy=s::hierarchy_create(capacity);
+    const auto view_capacity=v::client_audio_entity_capacity(audio)+1;
+    auto *view=e::ecs_create({view_capacity,16,16});s::SceneComponents view_scene{};
+    check(view&&s::scene_register(view,&view_scene)==e::ECS_OK,"independent audio presentation scene");
+    auto *hierarchy=s::hierarchy_create(view_capacity);
     e::EcsEntity owner{},hq{},camera{},workers[count]{};
     check(actors&&log&&hierarchy&&v::world_add_player(&w,0,&owner)==e::ECS_OK&&
           v::world_place_headquarters(&w,owner,-17.5f,-10.5f,&hq)==v::PLACEMENT_OK&&
@@ -117,10 +133,10 @@ static void crowd_test(const char *root,const char *capture_path){
     check(v::actors_spawn(actors,spawns,count,workers)==v::ACTORS_OK,"18 distinct physical workers adjacent to their own trees");
     for(auto worker:workers)check(v::logistics_register_actor(log,worker)==v::INVENTORY_OK,"crowd actual tool");
     s::Transform listener{};
-    check(e::ecs_spawn(w.ecs,{&w.scene.local,1},&camera)==e::ECS_OK&&
-          e::ecs_set(w.ecs,camera,w.scene.local,&listener)==e::ECS_OK,"crowd listener");
+    check(e::ecs_spawn(view,{&view_scene.local,1},&camera)==e::ECS_OK&&
+          e::ecs_set(view,camera,view_scene.local,&listener)==e::ECS_OK,"crowd listener");
     v::logistics_finish_bootstrap(log);
-    check(v::client_audio_attach(audio,&w,log,camera,false,&defs),"crowd offline mixer");
+    check(attach_audio(audio,w,log,view,view_scene,camera,defs),"crowd offline mixer");
     Capture capture{};
     char name[1024]{};
     if(capture_path){
@@ -131,7 +147,7 @@ static void crowd_test(const char *root,const char *capture_path){
     const auto tick=[&](){
         check(v::actors_tick(actors,.1f)&&v::logistics_tick(log,100000000)&&v::client_audio_tick(audio,100000000)&&
               v::client_audio_environment(audio,0,0,.2f,.1)&&
-              s::hierarchy_update(hierarchy,w.ecs,w.scene)==s::HIERARCHY_OK&&v::client_audio_frame(audio,.1),"crowd actual mix tick");
+              s::hierarchy_update(hierarchy,view,view_scene)==s::HIERARCHY_OK&&v::client_audio_frame(audio,.1),"crowd actual mix tick");
     };
     for(uint32_t i=0;i<20;++i)tick();
     for(uint32_t i=0;i<count;++i)
@@ -155,7 +171,7 @@ static void crowd_test(const char *root,const char *capture_path){
            count,(unsigned long long)stats.extractions,(unsigned long long)stats.depletions,
            (unsigned long long)final.dropped,final.mixed_peak,(unsigned long long)final.mixed_frames);
     if(capture_path)check(v::client_audio_capture(audio,nullptr,nullptr)&&end_capture(capture),"finalize crowd PCM");
-    v::client_audio_detach(audio);s::hierarchy_destroy(hierarchy);v::logistics_destroy(log);v::actors_destroy(actors);v::world_destroy(&w);
+    v::client_audio_detach(audio);s::hierarchy_destroy(hierarchy);e::ecs_destroy(view);v::logistics_destroy(log);v::actors_destroy(actors);v::world_destroy(&w);
     a::asset_server_destroy(assets);v::client_audio_destroy(audio);v::content_destroy(&c);
 }
 struct TailProbe {size_t frames{},skip{};double energy{};float peak{};};
@@ -188,18 +204,21 @@ static void camera_jump_test(const char *root){
           "wide forest fixture with real recorded assets");
     v::EconomyPrefab native[12]{};const v::EconomyPrefab *actors_def[1]{},*buildings[1]{};
     v::EconomyDefinitions defs{};check(veinbash_test::economy_fixture(c,defs,native,actors_def,buildings),"native audio fixture capabilities");
-    v::World w{};const uint32_t capacity=8+v::client_audio_entity_capacity(audio);
+    v::World w{};const uint32_t capacity=8;
     check(v::world_create(&w,&c,{{capacity,48,48},1<<20}),"wide world");
     auto *actors=v::actors_create(&w,{1,1,1<<20,64});
     auto *log=v::logistics_create(&w,actors,&defs,{8,4,1<<20});
-    auto *hierarchy=s::hierarchy_create(capacity);
+    const auto view_capacity=v::client_audio_entity_capacity(audio)+1;
+    auto *view=e::ecs_create({view_capacity,16,16});s::SceneComponents view_scene{};
+    check(view&&s::scene_register(view,&view_scene)==e::ECS_OK,"independent audio presentation scene");
+    auto *hierarchy=s::hierarchy_create(view_capacity);
     e::EcsEntity camera{};s::Transform listener{};listener.translation={-82,0,0};
-    check(actors&&log&&hierarchy&&e::ecs_spawn(w.ecs,{&w.scene.local,1},&camera)==e::ECS_OK&&
-          e::ecs_set(w.ecs,camera,w.scene.local,&listener)==e::ECS_OK&&
-          v::client_audio_attach(audio,&w,log,camera,false,&defs),"wide camera and offline sound");
+    check(actors&&log&&hierarchy&&e::ecs_spawn(view,{&view_scene.local,1},&camera)==e::ECS_OK&&
+          e::ecs_set(view,camera,view_scene.local,&listener)==e::ECS_OK&&
+          attach_audio(audio,w,log,view,view_scene,camera,defs),"wide camera and offline sound");
     auto frame=[&](double dt){
         check(v::client_audio_environment(audio,0,0,0,dt)&&
-              s::hierarchy_update(hierarchy,w.ecs,w.scene)==s::HIERARCHY_OK&&
+              s::hierarchy_update(hierarchy,view,view_scene)==s::HIERARCHY_OK&&
               v::client_audio_frame(audio,dt),"publish current camera and actual recorded PCM");
     };
     frame(.1);const auto prepared=v::client_audio_stats(audio);
@@ -210,7 +229,7 @@ static void camera_jump_test(const char *root){
     TailProbe probe{};probe.skip=v::client_audio_sample_rate(audio)/200; // authored 5 ms
     check(v::client_audio_capture(audio,tail_sink,&probe),"PCM probe");
     listener.translation.x=82;
-    check(e::ecs_set(w.ecs,camera,w.scene.local,&listener)==e::ECS_OK,"jump 164 metres");
+    check(e::ecs_set(view,camera,view_scene.local,&listener)==e::ECS_OK,"jump 164 metres");
     frame(.02);
     const auto moved=v::client_audio_stats(audio);
     check(moved.zone_searches>before.zone_searches&&moved.zone_distance_tests>before.zone_distance_tests,
@@ -220,17 +239,17 @@ static void camera_jump_test(const char *root){
     const double jump_rms=sqrt(probe.energy/(2*(probe.frames-probe.skip)));
     probe={};probe.skip=v::client_audio_sample_rate(audio)/200;
     listener.translation.y=200;
-    check(e::ecs_set(w.ecs,camera,w.scene.local,&listener)==e::ECS_OK,"jump high out of all source range");
+    check(e::ecs_set(view,camera,view_scene.local,&listener)==e::ECS_OK,"jump high out of all source range");
     frame(.02);check(probe.frames>probe.skip&&probe.peak==0,"old spatial sound exactly silent after 5 ms dezipper");
     probe={};probe.skip=v::client_audio_sample_rate(audio)/200;
     listener.translation={-82,0,0};
-    check(e::ecs_set(w.ecs,camera,w.scene.local,&listener)==e::ECS_OK,"jump back to original forest");
+    check(e::ecs_set(view,camera,view_scene.local,&listener)==e::ECS_OK,"jump back to original forest");
     frame(.02);check(probe.energy>0&&v::client_audio_stats(audio).emitted==before.emitted,
           "return audible in first block without sample restart");
     printf("Camera jump: 164m in one frame, initial RMS %.6f first 20ms %.6f after-ramp %.6f; far tail exactly silent\n",
            before.frame_rms,moved.frame_rms,jump_rms);
     check(v::client_audio_capture(audio,nullptr,nullptr),"stop probe");
-    v::client_audio_detach(audio);s::hierarchy_destroy(hierarchy);v::logistics_destroy(log);v::actors_destroy(actors);v::world_destroy(&w);
+    v::client_audio_detach(audio);s::hierarchy_destroy(hierarchy);e::ecs_destroy(view);v::logistics_destroy(log);v::actors_destroy(actors);v::world_destroy(&w);
     a::asset_server_destroy(assets);v::client_audio_destroy(audio);v::content_destroy(&c);
 }
 int main(int argc,char **argv){
@@ -266,11 +285,14 @@ int main(int argc,char **argv){
     v::EconomyDefinitions defs{};check(veinbash_test::economy_fixture(c,defs,native,actors_def,buildings),"native audio fixture capabilities");
     native[c.actors[0]-c.prefabs].equipped_tool=tool;
     defs.deposits=deposit;defs.deposit_count=2;defs.blocked_retry_ns=2000000000;defs.handling_ns=200000000;
-    v::World w{};const uint32_t capacity=32+v::client_audio_entity_capacity(audio);
+    v::World w{};const uint32_t capacity=32;
     check(v::world_create(&w,&c,{{capacity,48,48},1<<20}),"world");
     auto *actors=v::actors_create(&w,{8,8,1<<20,64});
     auto *log=v::logistics_create(&w,actors,&defs,{64,4,1<<20});
-    auto *hierarchy=s::hierarchy_create(capacity);
+    const auto view_capacity=v::client_audio_entity_capacity(audio)+1;
+    auto *view=e::ecs_create({view_capacity,16,16});s::SceneComponents view_scene{};
+    check(view&&s::scene_register(view,&view_scene)==e::ECS_OK,"independent audio presentation scene");
+    auto *hierarchy=s::hierarchy_create(view_capacity);
     e::EcsEntity owner{},hq{},site{},worker{},camera{};
     check(actors&&log&&hierarchy&&v::world_add_player(&w,store_def,&owner)==e::ECS_OK&&
           v::world_place_headquarters(&w,owner,-5.5f,-5.5f,&hq)==v::PLACEMENT_OK&&
@@ -279,10 +301,10 @@ int main(int argc,char **argv){
     const v::ActorSpawn spawn{owner,0,-1.5f,-5.5f};
     check(v::actors_spawn(actors,&spawn,1,&worker)==v::ACTORS_OK&&v::logistics_register_actor(log,worker)==v::INVENTORY_OK,"worker inventory");
     const s::Transform listener{};
-    check(e::ecs_spawn(w.ecs,{&w.scene.local,1},&camera)==e::ECS_OK&&
-          e::ecs_set(w.ecs,camera,w.scene.local,&listener)==e::ECS_OK,"listener");
+    check(e::ecs_spawn(view,{&view_scene.local,1},&camera)==e::ECS_OK&&
+          e::ecs_set(view,camera,view_scene.local,&listener)==e::ECS_OK,"listener");
     v::logistics_finish_bootstrap(log);
-    check(v::client_audio_attach(audio,&w,log,camera,false,&defs),"offline ECS sound system");
+    check(attach_audio(audio,w,log,view,view_scene,camera,defs),"offline ECS sound system");
     Capture capture{};
     if(argc==4)check(begin_capture(capture,argv[3],v::client_audio_sample_rate(audio))&&
         v::client_audio_capture(audio,pcm_sink,&capture),"start real offline WAV capture");
@@ -319,7 +341,7 @@ int main(int argc,char **argv){
         check(duplicate.emitted==current.emitted&&duplicate.footsteps==current.footsteps,"same tick cannot replay events");
 
         check(v::client_audio_environment(audio,night,rain,wind,.1),"recorded spatial climate mix");
-        check(s::hierarchy_update(hierarchy,w.ecs,w.scene)==s::HIERARCHY_OK,"audio ECS transform hierarchy");
+        check(s::hierarchy_update(hierarchy,view,view_scene)==s::HIERARCHY_OK,"audio ECS transform hierarchy");
         check(v::client_audio_frame(audio,.1),"offline audio mix");
     };
     for(uint32_t i=0;i<50;++i)tick();
@@ -342,11 +364,11 @@ int main(int argc,char **argv){
     const float storm_rms=stats.frame_rms;
     // The SAME active recordings must attenuate at actual camera altitude.
     s::Transform high{};high.translation.y=200;
-    check(e::ecs_set(w.ecs,camera,w.scene.local,&high)==e::ECS_OK,"high camera listener");
+    check(e::ecs_set(view,camera,view_scene.local,&high)==e::ECS_OK,"high camera listener");
     tick();tick();stats=v::client_audio_stats(audio); // first 5 ms dezipper verified by camera_jump_test
     const float high_rms=stats.frame_rms;stage("high-camera");
     check(high_rms<1e-7f&&stats.emitted==loops,"high camera outside spatial max distance is silent");
-    check(e::ecs_set(w.ecs,camera,w.scene.local,&listener)==e::ECS_OK,"restore near camera");
+    check(e::ecs_set(view,camera,view_scene.local,&listener)==e::ECS_OK,"restore near camera");
     tick();stats=v::client_audio_stats(audio);
     check(stats.frame_rms>high_rms&&stats.emitted==loops,"actual listener height restores landscape sound");
     night=0;rain=0;wind=0;
@@ -371,15 +393,15 @@ int main(int argc,char **argv){
     // All forest/work voices have faded; only the real wet-cell recording
     // remains. Compare a camera in the river vicinity to a distant camera.
     s::Transform by_water{};by_water.translation={8,0,0};
-    check(e::ecs_set(w.ecs,camera,w.scene.local,&by_water)==e::ECS_OK,"listener by actual wet cells");
+    check(e::ecs_set(view,camera,view_scene.local,&by_water)==e::ECS_OK,"listener by actual wet cells");
     tick();const float water_near=v::client_audio_stats(audio).frame_rms;stage("water-near");
     s::Transform far_water{};far_water.translation={-100,0,0};
-    check(e::ecs_set(w.ecs,camera,w.scene.local,&far_water)==e::ECS_OK,"listener away from actual wet cells");
+    check(e::ecs_set(view,camera,view_scene.local,&far_water)==e::ECS_OK,"listener away from actual wet cells");
     tick();tick();const float water_far=v::client_audio_stats(audio).frame_rms;stage("water-far");
     check(water_near>0&&water_far<1e-7f&&v::client_audio_stats(audio).recorded_water_gain>.3f,
           "actual running-water recording is spatially audible near river, silent far away");
     printf("Spatial recorded water: near %.6f far %.6f\n",water_near,water_far);
-    check(e::ecs_set(w.ecs,camera,w.scene.local,&listener)==e::ECS_OK,"restore listener for haul");
+    check(e::ecs_set(view,camera,view_scene.local,&listener)==e::ECS_OK,"restore listener for haul");
     check(v::logistics_cancel(log,owner,worker)==v::LOGISTICS_OK&&
           v::logistics_haul(log,owner,worker,hq,site,{resource,2})==v::LOGISTICS_OK,"assign real haul");
     total=0;
@@ -420,7 +442,7 @@ int main(int argc,char **argv){
     stats=v::client_audio_stats(audio);
     check(stats.extractions==old.extractions+1&&stats.depletions==old.depletions+1&&
           stats.emitted==old.emitted+1,"one recorded contact for one real 2-unit batch; no false replay");
-    check(s::hierarchy_update(hierarchy,w.ecs,w.scene)==s::HIERARCHY_OK&&v::client_audio_frame(audio,.1),"actual batch sound mix");
+    check(s::hierarchy_update(hierarchy,view,view_scene)==s::HIERARCHY_OK&&v::client_audio_frame(audio,.1),"actual batch sound mix");
     stats=v::client_audio_stats(audio);
     stage("batch-extraction");
     printf("Atomic first-observation batch: %llu units, one contact event\n",(unsigned long long)batch.commit.amount);
@@ -432,7 +454,7 @@ int main(int argc,char **argv){
     report_groups(audio,"Single");
     check(stats.clipped_samples==0,"single scenario has no unclamped clipping");
     if(argc==4)check(v::client_audio_capture(audio,nullptr,nullptr)&&end_capture(capture),"finalize actual mixed WAV");
-    v::client_audio_detach(audio);s::hierarchy_destroy(hierarchy);v::logistics_destroy(log);v::actors_destroy(actors);v::world_destroy(&w);
+    v::client_audio_detach(audio);s::hierarchy_destroy(hierarchy);e::ecs_destroy(view);v::logistics_destroy(log);v::actors_destroy(actors);v::world_destroy(&w);
     a::asset_server_destroy(assets);v::client_audio_destroy(audio);v::content_destroy(&c);
     crowd_test(argv[1],argc==4?argv[3]:nullptr);
 }

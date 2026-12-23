@@ -54,7 +54,7 @@ bool smoke_fog(Client &c){
     bool correct=true;const auto owner=c.match->players[player].entity;
     auto verify=[&](ecs::EcsEntity e,ecs::EcsEntity side,const scene::Transform &t){
         const bool expected=(side == owner)||surveyed(c,t.translation.x,t.translation.z);
-        correct&=scene::scene_visible(c.match->world.ecs,e,c.match->world.scene)==expected;
+        correct&=view_visible(c,e)==expected;
         if(!expected)++hidden;
     };
     visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &t){verify(e,a.owner,t);});
