@@ -124,3 +124,7 @@
 - [x] 14:44 recorded-only spatial sound: no synth, real forest/rustle/rain/running-water sources, camera-height attenuation, owner recordings and explicit reviewed edits; exact CPU/GL integration PASS.
 - [ ] Auditory acceptance on real speakers/headphones (not currently available); distinct surface-specific footsteps and more event-appropriate sounds after actual gameplay materials/actions. Preserve provided sources; do not generate or auto-trim recordings.
 - [ ] Further visual refinement: WC3 material/silhouette clarity, more authored detail, contact shadows, nighttime local light and smaller readable UI. Approved grass geometry stays unchanged; compare saved frames.
+
+- [x] 15:01 Sound audit: exact authored path/ground/bridge surface routing; sample-only layered material sounds; successful transaction stamps and rig contact markers (work/footfalls), no replay, large-tick tests; shared path geometry and actual GL integration. Context-specific combat/construction/special equipment sound stays unassigned until credible source+actual action timing.
+
+- [ ] Future recorded sounds: verified physical sound for actual combat, construction, specialized equipment and terrain states only when suitable owner-provided samples and true contact semantics exist; no synthetic generator or unrelated glass/sand.

@@ -107,13 +107,19 @@ visual_config {
       -- poses, padded 5mm for linear palette interpolation; no bind-pose cull.
       {mesh="models/roadwarden_rigged.skmesh",rig="models/roadwarden_rigged.rig",
        idle_clip=1,move_clip=2,construct_clip=5,handle_clip=6,attack_clip=7,move_speed=1.18433,transition_seconds=.16,forward_yaw=0,turn_speed=9,
+       -- Baked stance-contact markers (frames 0 and 16 of 32 Hz walk).
+       -- Handling guides: load at shoulder/harness .81, unload at grounded reach .43.
+       footfall_phases={0,.5},pickup_contact=.81,drop_contact=.43,
        bounds_min={-.652,.000,-.509},bounds_max={.854,2.383,1.108},
-       equipment={{resource="pickaxe",work_clip=4,mesh="models/roadwarden_pickaxe.skmesh"},{resource="axe",work_clip=3,mesh="models/roadwarden_axe.skmesh"}},
+       equipment={{resource="pickaxe",work_clip=4,work_contact=.62,mesh="models/roadwarden_pickaxe.skmesh"},{resource="axe",work_clip=3,work_contact=.58,mesh="models/roadwarden_axe.skmesh"}},
        cargo=cargo,cargo_bounds_min=cargo_min,cargo_bounds_max=cargo_max},
       {mesh="models/salvager_rigged.skmesh",rig="models/salvager_rigged.rig",
        idle_clip=1,move_clip=2,construct_clip=5,handle_clip=6,attack_clip=7,move_speed=1.105,transition_seconds=.16,forward_yaw=0,turn_speed=9,
+       -- Baked stance-contact markers (frames 0 and 16 of 32 Hz walk).
+       -- Handling guides: load at shoulder/harness .81, unload at grounded reach .43.
+       footfall_phases={0,.5},pickup_contact=.81,drop_contact=.43,
        bounds_min={-.609,-.001,-.475},bounds_max={.797,2.224,1.034},
-       equipment={{resource="axe",work_clip=3,mesh="models/salvager_axe.skmesh"},{resource="pickaxe",work_clip=4,mesh="models/salvager_pickaxe.skmesh"}},
+       equipment={{resource="axe",work_clip=3,work_contact=.58,mesh="models/salvager_axe.skmesh"},{resource="pickaxe",work_clip=4,work_contact=.62,mesh="models/salvager_pickaxe.skmesh"}},
        cargo=cargo,cargo_bounds_min=cargo_min,cargo_bounds_max=cargo_max}
     },
     water={material="water",depth_range=1.8,shallow={1,.98,.85},deep={.28,.48,.9},minimap={.10,.28,.48}},

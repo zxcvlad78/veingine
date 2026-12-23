@@ -1,0 +1,515 @@
+[
+  {
+    "output": "ground_step_0.wav",
+    "meaning": "Boot tread on vegetated ground: muted gravel foot contact and quiet actual foliage rustle",
+    "layers": [
+      {
+        "source": "wav/gravel_footstep_0.wav",
+        "sha256": "1d0838e17992e57e531208d55e976e8a22369682bfc3982ff308e8b91f4a8da9",
+        "trim_s": [
+          0.005,
+          0.23
+        ],
+        "gain_db": -5,
+        "delay_s": 0,
+        "lowpass_hz": 1800
+      },
+      {
+        "source": "Downloads/oliage-rustle.mp3",
+        "sha256": "57b61bc3c59372bc2935783c37fa6d25f9009baaa1962848c9ff24004ec97300",
+        "trim_s": [
+          1.53,
+          1.87
+        ],
+        "gain_db": 2,
+        "delay_s": 0.005,
+        "lowpass_hz": 3700
+      }
+    ]
+  },
+  {
+    "output": "ground_step_1.wav",
+    "meaning": "Boot tread on vegetated ground: muted gravel foot contact and quiet actual foliage rustle",
+    "layers": [
+      {
+        "source": "wav/gravel_footstep_1.wav",
+        "sha256": "cde7c47f825a4b92abf0ad65838d45792ebe232983bc47e7fdc782d771880e9b",
+        "trim_s": [
+          0.004,
+          0.26
+        ],
+        "gain_db": -5,
+        "delay_s": 0,
+        "lowpass_hz": 1800
+      },
+      {
+        "source": "Downloads/oliage-rustle-3.mp3",
+        "sha256": "d9b9aee1ce60184c3da3e03e0f1c03a180dcca9bdb79e23565a713459ca6594c",
+        "trim_s": [
+          0.96,
+          1.32
+        ],
+        "gain_db": 2,
+        "delay_s": 0.005,
+        "lowpass_hz": 3700
+      }
+    ]
+  },
+  {
+    "output": "ground_step_2.wav",
+    "meaning": "Boot tread on vegetated ground: muted gravel foot contact and quiet actual foliage rustle",
+    "layers": [
+      {
+        "source": "wav/gravel_footstep_7.wav",
+        "sha256": "2062e1b97b939d109baec291f0e22336f2abda78a66d0741753d7bc5eb99e67a",
+        "trim_s": [
+          0.004,
+          0.26
+        ],
+        "gain_db": -5,
+        "delay_s": 0,
+        "lowpass_hz": 1800
+      },
+      {
+        "source": "Downloads/oliage-rustle-3.mp3",
+        "sha256": "d9b9aee1ce60184c3da3e03e0f1c03a180dcca9bdb79e23565a713459ca6594c",
+        "trim_s": [
+          6.01,
+          6.37
+        ],
+        "gain_db": 2,
+        "delay_s": 0.005,
+        "lowpass_hz": 3700
+      }
+    ]
+  },
+  {
+    "output": "ground_step_3.wav",
+    "meaning": "Boot tread on vegetated ground: muted gravel foot contact and quiet actual foliage rustle",
+    "layers": [
+      {
+        "source": "wav/gravel_footstep_9.wav",
+        "sha256": "9ed3630cb7fb852bcdf0f0dacf55c1f1d4dddf3d60457a31e9aa81c1152642f2",
+        "trim_s": [
+          0.004,
+          0.24
+        ],
+        "gain_db": -5,
+        "delay_s": 0,
+        "lowpass_hz": 1800
+      },
+      {
+        "source": "Downloads/oliage-rustle.mp3",
+        "sha256": "57b61bc3c59372bc2935783c37fa6d25f9009baaa1962848c9ff24004ec97300",
+        "trim_s": [
+          2.08,
+          2.4
+        ],
+        "gain_db": 2,
+        "delay_s": 0.005,
+        "lowpass_hz": 3700
+      }
+    ]
+  },
+  {
+    "output": "bridge_step_0.wav",
+    "meaning": "Designed boot contact on timber deck: quiet tread plus muted wooden knock",
+    "layers": [
+      {
+        "source": "wav/gravel_footstep_0.wav",
+        "sha256": "1d0838e17992e57e531208d55e976e8a22369682bfc3982ff308e8b91f4a8da9",
+        "trim_s": [
+          0.004,
+          0.21
+        ],
+        "gain_db": -12,
+        "delay_s": 0,
+        "lowpass_hz": 1300
+      },
+      {
+        "source": "Downloads/cdbb020016ace5f.mp3",
+        "sha256": "4bb216c6c70f4362cd90f23dbef7997329456c42ecb65a64212b789665d8f424",
+        "trim_s": [
+          0.0,
+          0.17
+        ],
+        "gain_db": -13,
+        "delay_s": 0,
+        "lowpass_hz": 1600
+      }
+    ]
+  },
+  {
+    "output": "bridge_step_1.wav",
+    "meaning": "Designed boot contact on timber deck: quiet tread plus muted wooden knock",
+    "layers": [
+      {
+        "source": "wav/gravel_footstep_1.wav",
+        "sha256": "cde7c47f825a4b92abf0ad65838d45792ebe232983bc47e7fdc782d771880e9b",
+        "trim_s": [
+          0.004,
+          0.21
+        ],
+        "gain_db": -12,
+        "delay_s": 0,
+        "lowpass_hz": 1300
+      },
+      {
+        "source": "Downloads/cdbb020016ace5f.mp3",
+        "sha256": "4bb216c6c70f4362cd90f23dbef7997329456c42ecb65a64212b789665d8f424",
+        "trim_s": [
+          0.35,
+          0.51
+        ],
+        "gain_db": -13,
+        "delay_s": 0,
+        "lowpass_hz": 1600
+      }
+    ]
+  },
+  {
+    "output": "bridge_step_2.wav",
+    "meaning": "Designed boot contact on timber deck: quiet tread plus muted wooden knock",
+    "layers": [
+      {
+        "source": "wav/gravel_footstep_7.wav",
+        "sha256": "2062e1b97b939d109baec291f0e22336f2abda78a66d0741753d7bc5eb99e67a",
+        "trim_s": [
+          0.004,
+          0.21
+        ],
+        "gain_db": -12,
+        "delay_s": 0,
+        "lowpass_hz": 1300
+      },
+      {
+        "source": "Downloads/cdbb020016ace5f.mp3",
+        "sha256": "4bb216c6c70f4362cd90f23dbef7997329456c42ecb65a64212b789665d8f424",
+        "trim_s": [
+          0.75,
+          0.91
+        ],
+        "gain_db": -13,
+        "delay_s": 0,
+        "lowpass_hz": 1600
+      }
+    ]
+  },
+  {
+    "output": "axe_chip_0.wav",
+    "meaning": "Axe impact followed by faint wood splinter crack",
+    "layers": [
+      {
+        "source": "wav/tool_axe_impact_wood_0.wav",
+        "sha256": "3416422ccbb9ac49bd06d209a93263b3f1f3368384c162e78a233e3971280ce5",
+        "trim_s": [
+          0.009,
+          0.235
+        ],
+        "gain_db": 0,
+        "delay_s": 0
+      },
+      {
+        "source": "wav/wood_brake_0.wav",
+        "sha256": "e9f4b0f1ad9f45fc90eb7d0db3e0cf7c936b3f55419321d6437033a0524c4f86",
+        "trim_s": [
+          0.022,
+          0.135
+        ],
+        "gain_db": -15,
+        "delay_s": 0.027,
+        "lowpass_hz": 3500
+      }
+    ]
+  },
+  {
+    "output": "axe_chip_1.wav",
+    "meaning": "Axe impact plus faint wood grain cracking",
+    "layers": [
+      {
+        "source": "wav/tool_axe_impact_wood_2.wav",
+        "sha256": "465d6d5042ae96b6c077db5275f1cb861966758cdd87ab42dded13dbf45d0ac5",
+        "trim_s": [
+          0.029,
+          0.25
+        ],
+        "gain_db": -1,
+        "delay_s": 0
+      },
+      {
+        "source": "wav/wood_brake_0.wav",
+        "sha256": "e9f4b0f1ad9f45fc90eb7d0db3e0cf7c936b3f55419321d6437033a0524c4f86",
+        "trim_s": [
+          0.04,
+          0.17
+        ],
+        "gain_db": -17,
+        "delay_s": 0.035,
+        "lowpass_hz": 3500
+      }
+    ]
+  },
+  {
+    "output": "ore_pick_0.wav",
+    "meaning": "Pickaxe against iron-bearing rock: tool strike and small stone fragments",
+    "layers": [
+      {
+        "source": "wav/iron_tool_impact_0.wav",
+        "sha256": "7d2f1c621867994814a1044f623936ed45c2e7611c61f3e737f76cffee2cc829",
+        "trim_s": [
+          0.006,
+          0.195
+        ],
+        "gain_db": -4,
+        "delay_s": 0,
+        "lowpass_hz": 4200
+      },
+      {
+        "source": "Downloads/kamni-zvuki.mp3",
+        "sha256": "5a3cb8f7ebb4fc68d084c18644da7a7147b24cec882b49395321ff19b898d409",
+        "trim_s": [
+          6.34,
+          6.76
+        ],
+        "gain_db": -19,
+        "delay_s": 0.02,
+        "lowpass_hz": 4000
+      }
+    ]
+  },
+  {
+    "output": "ore_pick_1.wav",
+    "meaning": "Pickaxe against iron-bearing rock: brief muted tool strike and small rock fragments (no scraping)",
+    "layers": [
+      {
+        "source": "wav/iron_impact_muffled_0.wav",
+        "sha256": "686a7aa9d9d031c8626538d6c3b802876620bf2804fbad93a8b584e37c71c53e",
+        "trim_s": [
+          0,
+          0.16
+        ],
+        "gain_db": -3,
+        "delay_s": 0,
+        "lowpass_hz": 4200
+      },
+      {
+        "source": "Downloads/kamni-zvuki.mp3",
+        "sha256": "5a3cb8f7ebb4fc68d084c18644da7a7147b24cec882b49395321ff19b898d409",
+        "trim_s": [
+          11.02,
+          11.29
+        ],
+        "gain_db": -21,
+        "delay_s": 0.027,
+        "lowpass_hz": 3800
+      }
+    ]
+  },
+  {
+    "output": "stone_pick_0.wav",
+    "meaning": "Blunt pickaxe impact and short real stone fragment clatter (no scraping)",
+    "layers": [
+      {
+        "source": "wav/iron_tool_impact_0.wav",
+        "sha256": "7d2f1c621867994814a1044f623936ed45c2e7611c61f3e737f76cffee2cc829",
+        "trim_s": [
+          0.006,
+          0.18
+        ],
+        "gain_db": -4,
+        "delay_s": 0,
+        "lowpass_hz": 1900
+      },
+      {
+        "source": "Downloads/kamni-zvuki.mp3",
+        "sha256": "5a3cb8f7ebb4fc68d084c18644da7a7147b24cec882b49395321ff19b898d409",
+        "trim_s": [
+          11.02,
+          11.23
+        ],
+        "gain_db": -23,
+        "delay_s": 0.027,
+        "lowpass_hz": 3800
+      }
+    ]
+  },
+  {
+    "output": "stone_pick_1.wav",
+    "meaning": "Dull pickaxe strike, brief stone fracture and a small falling chip tail (no scraping)",
+    "layers": [
+      {
+        "source": "wav/iron_impact_muffled_1.wav",
+        "sha256": "4c55654d0c6a0d4de84e5d713aba4562189e997a43d88920f845313b2eb74bc8",
+        "trim_s": [
+          0.004,
+          0.095
+        ],
+        "gain_db": -7,
+        "delay_s": 0,
+        "lowpass_hz": 1700
+      },
+      {
+        "source": "wav/stone_broke.wav",
+        "sha256": "9ac59c34850c7c1d668222f1c3623b16363c0a26e52559d296776da880a7d347",
+        "trim_s": [
+          0.008,
+          0.155
+        ],
+        "gain_db": -6,
+        "delay_s": 0.004,
+        "lowpass_hz": 3800
+      },
+      {
+        "source": "Downloads/kamni-zvuki.mp3",
+        "sha256": "5a3cb8f7ebb4fc68d084c18644da7a7147b24cec882b49395321ff19b898d409",
+        "trim_s": [
+          6.397,
+          6.65
+        ],
+        "gain_db": -23,
+        "delay_s": 0.041,
+        "lowpass_hz": 3800
+      }
+    ]
+  },
+  {
+    "output": "mineral_handle_0.wav",
+    "meaning": "Lifting/handling a mineral: short stone scraping, quiet stone grit",
+    "layers": [
+      {
+        "source": "Downloads/59018dacd1c65c3.mp3",
+        "sha256": "52d6dbd04f97eb2cd41572d1e4dd9a04048c4a68f99b4a27852bbcf62b26b03e",
+        "trim_s": [
+          0.255,
+          0.64
+        ],
+        "gain_db": -21,
+        "delay_s": 0,
+        "lowpass_hz": 4200
+      },
+      {
+        "source": "Downloads/kamni-zvuki.mp3",
+        "sha256": "5a3cb8f7ebb4fc68d084c18644da7a7147b24cec882b49395321ff19b898d409",
+        "trim_s": [
+          6.4,
+          6.65
+        ],
+        "gain_db": -25,
+        "delay_s": 0.022,
+        "lowpass_hz": 4200
+      }
+    ]
+  },
+  {
+    "output": "mineral_drop_0.wav",
+    "meaning": "Placing mineral stock: small rock clatter without a breaking event",
+    "layers": [
+      {
+        "source": "Downloads/kamni-zvuki.mp3",
+        "sha256": "5a3cb8f7ebb4fc68d084c18644da7a7147b24cec882b49395321ff19b898d409",
+        "trim_s": [
+          6.397,
+          6.83
+        ],
+        "gain_db": -12,
+        "delay_s": 0,
+        "lowpass_hz": 4200
+      },
+      {
+        "source": "wav/stone_grinding_0.wav",
+        "sha256": "ef4cc0667971e65faf9ea66500cd6c3733040185a687d78482717f6f09019dfe",
+        "trim_s": [
+          0.22,
+          0.55
+        ],
+        "gain_db": -13,
+        "delay_s": 0.03,
+        "lowpass_hz": 3000
+      }
+    ]
+  },
+  {
+    "output": "mineral_drop_1.wav",
+    "meaning": "Placing mineral stock: small rock clatter and scraping",
+    "layers": [
+      {
+        "source": "Downloads/kamni-zvuki.mp3",
+        "sha256": "5a3cb8f7ebb4fc68d084c18644da7a7147b24cec882b49395321ff19b898d409",
+        "trim_s": [
+          10.957,
+          11.33
+        ],
+        "gain_db": -13,
+        "delay_s": 0,
+        "lowpass_hz": 4200
+      },
+      {
+        "source": "Downloads/59018dacd1c65c3.mp3",
+        "sha256": "52d6dbd04f97eb2cd41572d1e4dd9a04048c4a68f99b4a27852bbcf62b26b03e",
+        "trim_s": [
+          0.23,
+          0.47
+        ],
+        "gain_db": -23,
+        "delay_s": 0.025,
+        "lowpass_hz": 3200
+      }
+    ]
+  },
+  {
+    "output": "fiber_handle_0.wav",
+    "meaning": "Quiet foliage handling: overlapping two real rustle excerpts",
+    "layers": [
+      {
+        "source": "Downloads/oliage-rustle.mp3",
+        "sha256": "57b61bc3c59372bc2935783c37fa6d25f9009baaa1962848c9ff24004ec97300",
+        "trim_s": [
+          1.54,
+          1.92
+        ],
+        "gain_db": 5,
+        "delay_s": 0,
+        "lowpass_hz": 5500
+      },
+      {
+        "source": "Downloads/oliage-rustle-3.mp3",
+        "sha256": "d9b9aee1ce60184c3da3e03e0f1c03a180dcca9bdb79e23565a713459ca6594c",
+        "trim_s": [
+          0.97,
+          1.22
+        ],
+        "gain_db": -1,
+        "delay_s": 0.026,
+        "lowpass_hz": 4200
+      }
+    ]
+  },
+  {
+    "output": "fiber_handle_1.wav",
+    "meaning": "Gathering or carrying plant fibers: shorter alternate foliage movement",
+    "layers": [
+      {
+        "source": "Downloads/oliage-rustle-3.mp3",
+        "sha256": "d9b9aee1ce60184c3da3e03e0f1c03a180dcca9bdb79e23565a713459ca6594c",
+        "trim_s": [
+          6.0,
+          6.35
+        ],
+        "gain_db": 5,
+        "delay_s": 0,
+        "lowpass_hz": 5500
+      },
+      {
+        "source": "Downloads/oliage-rustle.mp3",
+        "sha256": "57b61bc3c59372bc2935783c37fa6d25f9009baaa1962848c9ff24004ec97300",
+        "trim_s": [
+          0.94,
+          1.18
+        ],
+        "gain_db": -1,
+        "delay_s": 0.018,
+        "lowpass_hz": 4300
+      }
+    ]
+  }
+]

@@ -94,16 +94,22 @@ deposit_models={},scenery={},actor_rigs={},terrain_material="surface"}
     const char attachment_fixture[]=R"LUA(
 conf.bindings[2]={mesh='tool.skmesh',material='surface'}
 conf.bindings[3]={mesh='load.skmesh',material='surface'}
-local rig={mesh='body.mesh',rig='body.rig',idle_clip=1,move_clip=2,construct_clip=5,handle_clip=6,attack_clip=7,move_speed=1,transition_seconds=.2,
+local rig={mesh='body.mesh',rig='body.rig',idle_clip=1,move_clip=2,construct_clip=5,handle_clip=6,attack_clip=7,move_speed=1,transition_seconds=.2,footfall_phases={0,.5},pickup_contact=.81,drop_contact=.43,
 forward_yaw=0,turn_speed=1,bounds_min={-1,0,-1},bounds_max={1,2,1},
-equipment={{resource='tool',mesh='tool.skmesh',work_clip=3}},
+equipment={{resource='tool',mesh='tool.skmesh',work_clip=3,work_contact=.58}},
 cargo={{resource='ore',mesh='load.skmesh'}},cargo_bounds_min={-.5,.8,-.5},cargo_bounds_max={.5,1.8,.5}}
 conf.actor_rigs={rig}
 )LUA";
     const char *attachments[]{"visual_config(conf)","rig.cargo[2]=rig.cargo[1]; visual_config(conf)",
         "rig.cargo[1].mesh='missing.skmesh'; visual_config(conf)",
         "rig.cargo_bounds_min={1,0,0}; visual_config(conf)",
-        "rig.cargo_bounds_max=nil; visual_config(conf)"};
+        "rig.cargo_bounds_max=nil; visual_config(conf)",
+        "rig.footfall_phases={.5,.5}; visual_config(conf)",
+        "rig.footfall_phases={0,1}; visual_config(conf)",
+        "rig.footfall_phases={.5,0}; visual_config(conf)",
+        "rig.footfall_phases={}; visual_config(conf)",
+        "rig.pickup_contact=0; visual_config(conf)",
+        "rig.equipment[1].work_contact=1; visual_config(conf)"};
     for(unsigned i=0;i<sizeof(attachments)/sizeof(*attachments);++i){
         const int n=snprintf(source,sizeof(source),"%s%s%s",visual_prefix,attachment_fixture,attachments[i]);
         check(n>0&&size_t(n)<sizeof(source),"attachment fixture source");

@@ -592,6 +592,20 @@ int parse_visuals(lua_State *l) {
         r.move_speed=number(l,t,"move_speed",.01f,100);r.transition_seconds=number(l,t,"transition_seconds",0,2);
         r.forward_yaw=number(l,t,"forward_yaw",-6.283186f,6.283186f);
         r.turn_speed=number(l,t,"turn_speed",.01f,100);
+        r.pickup_contact=number(l,t,"pickup_contact",.001f,.999f);
+        r.drop_contact=number(l,t,"drop_contact",.001f,.999f);
+        r.footfall_count=array(l,t,"footfall_phases",max_array_size<float>());
+        require(l,r.footfall_count>0,"authored walk contact markers");
+        auto *phases=static_cast<float *>(assets::asset_allocate(p.arena,size_t(r.footfall_count)*sizeof(float),alignof(float)));
+        require(l,phases,"walk contact budget");
+        for(uint32_t j=0;j<r.footfall_count;++j){
+            lua_rawgeti(l,-1,int(j+1));const double value=lua_tonumber(l,-1);
+            require(l,lua_type(l,-1)==LUA_TNUMBER&&isfinite(value)&&value>=0&&value<1,"walk contact phase");
+            phases[j]=float(value);
+            require(l,phases[j]<1&&(!j||phases[j]>phases[j-1]),"ordered unique walk contacts");
+            lua_pop(l,1);
+        }
+        lua_pop(l,1);r.footfall_phases=phases;
         const char *keys[]{"bounds_min","bounds_max"};float *dest[]{r.bounds_min,r.bounds_max};
         for(unsigned j=0;j<2;++j){
             require(l,array(l,t,keys[j],3)==3,"rig bounds");
@@ -613,7 +627,10 @@ int parse_visuals(lua_State *l) {
                 const int it=lua_gettop(l);auto &e=items[j];e={};
                 string(l,it,"resource",e.resource,sizeof(e.resource));string(l,it,"mesh",e.mesh,sizeof(e.mesh));
                 require(l,visual_find_material(c,e.mesh,&m),"missing attachment mesh binding");
-                if(slot==0)e.work_clip=integer(l,it,"work_clip",1,INT_MAX)-1;
+                if(slot==0){
+                    e.work_clip=integer(l,it,"work_clip",1,INT_MAX)-1;
+                    e.work_contact=number(l,it,"work_contact",.001f,.999f);
+                }
                 lua_pop(l,1);
             }
             lua_pop(l,1);

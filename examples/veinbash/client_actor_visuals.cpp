@@ -1,4 +1,5 @@
 #include "client_actor_visuals.hpp"
+#include "actor_timing.hpp"
 #include "veingine/animation/player.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
@@ -11,10 +12,10 @@ namespace veingine::examples::veinbash {
 namespace {
 namespace r3=renderer3d;
 struct VisualMotion {
-    ecs::EcsEntity tool{},cargo{},work_site{};
+    ecs::EcsEntity tool{},cargo{},work_site{},extraction_source{};
     float x{},z{},yaw{},fade_elapsed{};
-    uint32_t previous_frame{},fade_from{};
-    bool blending{};
+    uint32_t previous_frame{},fade_from{},footfalls{};
+    bool blending{},extraction_continues{};
 };
 template<typename T>T *get(World &w,ecs::EcsEntity e,ecs::EcsComponent id){
     return static_cast<T *>(ecs::ecs_get(w.ecs,e,id));
@@ -109,6 +110,12 @@ uint32_t actor_visual_parts(const World &w,const ActorVisualComponents &visual,e
     if(state->cargo.generation)out[count++]=state->cargo;
     return count;
 }
+bool actor_visual_footfalls(const World &w,const ActorVisualComponents &visual,ecs::EcsEntity actor,uint32_t *count){
+    if(!count)return false;
+    const auto *state=static_cast<const VisualMotion *>(ecs::ecs_get_const(w.ecs,actor,visual.state));
+    if(!state)return false;
+    *count=state->footfalls;return true;
+}
 bool actor_visual_register(World &w,ActorVisualComponents *out){
     if(!out)return false;
     ActorVisualComponents ids{};
@@ -201,22 +208,40 @@ bool actor_visual_update(World &w,const renderer3d::RenderComponents &ids,const 
             m.x=t.translation.x;m.z=t.translation.z;
             const double distance=hypot(double(dx),double(dz));const bool moved=distance>0;
             uint32_t action=skin.idle_clip;
+            bool work_sync=false,work_commit=false,extracting_now=false;double work_time{};
+            m.footfalls=0;
             ecs::EcsEntity target_entity=m.work_site;m.work_site={};
             if(target_entity.generation)action=skin.construct_clip;
             else if(logistics&&economy){
                 LogisticsTask task{};
                 if(logistics_task(logistics,batch.entities[i],&task)){
-                    if(task.phase==LOGISTICS_EXTRACTING&&task.deposit_index<economy->deposit_count){
+                    work_commit=task.commit.tick!=0&&task.commit.tick==logistics_tick_id(logistics)&&task.commit.amount>0;
+                    const bool extracting=work_commit?task.commit.kind==LOGISTICS_COMMIT_EXTRACT:task.phase==LOGISTICS_EXTRACTING;
+                    const bool loading=work_commit?task.commit.kind==LOGISTICS_COMMIT_PICKUP:task.phase==LOGISTICS_LOADING;
+                    const bool delivering=work_commit?task.commit.kind==LOGISTICS_COMMIT_DROP:task.phase==LOGISTICS_DELIVERING;
+                    if(extracting&&task.deposit_index<economy->deposit_count){
                         action=skin.handle_clip;target_entity=task.deposit;
-                        const auto tool=economy->deposits[task.deposit_index].required_tool;
-                        for(uint32_t j=0;j<skin.equipment_count;++j)if(skin.equipment[j].resource==tool){
-                            action=skin.equipment[j].work_clip;break;
+                        const auto &deposit=economy->deposits[task.deposit_index];
+                        float marker=skin.pickup_contact,duration=skin.handle_clip_seconds;
+                        for(uint32_t j=0;j<skin.equipment_count;++j)if(skin.equipment[j].resource==deposit.required_tool){
+                            action=skin.equipment[j].work_clip;marker=skin.equipment[j].work_contact;
+                            duration=skin.equipment[j].work_clip_seconds;break;
                         }
-                    }else if(task.phase==LOGISTICS_LOADING||task.phase==LOGISTICS_DELIVERING){
-                        action=skin.handle_clip;target_entity=task.phase==LOGISTICS_LOADING?task.deposit:task.storage;
+                        work_sync=true;extracting_now=true;
+                        const bool repeated=m.extraction_continues&&m.extraction_source.index==task.deposit.index&&
+                            m.extraction_source.generation==task.deposit.generation;
+                        work_time=action_pose_phase(task.elapsed_ns,deposit.work_ns,marker,repeated,work_commit)*duration;
+                        m.extraction_source=task.deposit;
+                        m.extraction_continues=(repeated||work_commit)&&task.phase==LOGISTICS_EXTRACTING;
+                    }else if(loading||delivering){
+                        action=skin.handle_clip;target_entity=loading?task.deposit:task.storage;
+                        work_sync=true;
+                        work_time=action_pose_phase(task.elapsed_ns,economy->handling_ns,
+                            loading?skin.pickup_contact:skin.drop_contact,false,work_commit)*skin.handle_clip_seconds;
                     }
                 }
             }
+            if(!extracting_now){m.extraction_continues=false;m.extraction_source={};}
             bool attacking=false;double attack_time{};
             if(combat){
                 CombatTask order{};
@@ -243,8 +268,15 @@ bool actor_visual_update(World &w,const renderer3d::RenderComponents &ids,const 
             if(p.clip!=clip){p.clip=clip;p.time=0;m.fade_from=m.previous_frame;m.fade_elapsed=0;m.blending=skin.transition_seconds>0;}
             p.rate=moved?float(distance/(dt*skin.move_speed)):1;
             const bool sync_attack=attacking&&!moved;
+            const bool sync_work=work_sync&&!moved&&!sync_attack;
             if(sync_attack)p.time=attack_time;
-            if(!animation::animation_player_update(&p,assets.server,assets.rig_type,sync_attack?0:dt)){fprintf(stderr,"Animation sample failed: clip=%u rate=%g t=%g\n",p.clip,p.rate,p.time);return false;}
+            else if(sync_work)p.time=work_time;
+            if(moved&&actors[i].hp>0)m.footfalls=walk_contact_crossings(p.time,dt*p.rate,skin.move_clip_seconds,
+                skin.footfall_phases,skin.footfall_count);
+            // The committed contact pose must not be hidden behind a blend
+            // from idle, even when the action immediately releases its task.
+            if(sync_work&&work_commit)m.blending=false;
+            if(!animation::animation_player_update(&p,assets.server,assets.rig_type,(sync_attack||sync_work)?0:dt)){fprintf(stderr,"Animation sample failed: clip=%u rate=%g t=%g\n",p.clip,p.rate,p.time);return false;}
             uint32_t f0{},f1{};if(!palette_sample(assets,skin,p,&f0,&f1)){fprintf(stderr,"Palette sample failed\n");return false;}
             auto &pose=poses[i];pose={skin.palette,f0,f1,p.sample.fraction};
             if(m.blending){

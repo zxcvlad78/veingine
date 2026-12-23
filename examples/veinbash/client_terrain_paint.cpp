@@ -21,7 +21,7 @@ bool path_control_texture(const Content &c,float density,float fade,uint32_t lay
     if(!out||!out_size||layer>=4||!isfinite(density)||density<=0||!isfinite(fade)||fade<=0||
        !isfinite(c.map_width)||c.map_width<=0||!isfinite(c.map_depth)||c.map_depth<=0||
        !isfinite(variation)||variation<0||variation>fade*.5f||!isfinite(frequency)||
-       (variation>0&&(frequency<=0||double(frequency)*fmax(c.map_width,c.map_depth)>INT64_MAX/4.0))||
+       (variation>0&&(frequency<=0||double(frequency)*fmax(c.map_width,c.map_depth)>double(INT64_MAX/4)))||
        (c.path_count&&!c.paths))return false;
     const double dw=ceil(double(c.map_width)*density),dh=ceil(double(c.map_depth)*density);
     if(dw<1||dh<1||dw>UINT32_MAX||dh>UINT32_MAX||budget<8||dw>(budget-8)/4/dh)return false;

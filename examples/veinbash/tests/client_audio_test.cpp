@@ -1,5 +1,6 @@
 #include "../client_audio.hpp"
 #include "../content.hpp"
+#include "../actor_timing.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/scene/hierarchy.hpp"
@@ -15,31 +16,47 @@ static void check(bool valid,const char *label){
 }
 constexpr char source[]=
  "local costs,heights={},{} for i=1,400 do costs[i]=1 end "
- "for z=0,20 do for x=0,20 do heights[#heights+1]=x>=18 and -2 or 0 end end return {version=2,"
- "resources={{id='axe',name='Axe',unit_mass=1},{id='timber',name='Timber',unit_mass=1},"
+ "for z=0,20 do for x=0,20 do heights[#heights+1]=x==18 and -2 or 0 end end return {version=2,"
+ "resources={{id='axe',name='Axe',unit_mass=1},{id='fiber',name='Fiber',unit_mass=1},{id='timber',name='Timber',unit_mass=1},"
  "{id='iron',name='Iron',unit_mass=1},{id='stone',name='Stone',unit_mass=1},"
  "{id='plank',name='Plank',unit_mass=1},{id='iron_ingot',name='Ingot',unit_mass=1}},"
  "actors={{id='worker',name='Worker',mesh='worker.mesh',hp=100,speed=3,radius=.2}},"
  "buildings={{id='store',name='Store',mesh='store.mesh',hp=100,width=1,depth=1},"
  "{id='site',name='Site',mesh='site.mesh',hp=100,width=1,depth=1}},"
- "map={columns=20,rows=20,cell_size=1,costs=costs,heights=heights,max_gradient=2.5,water_level=-1,starts={{id='hall',building='store',x=-5.5,z=-5.5}},"
+ "map={columns=20,rows=20,cell_size=1,costs=costs,heights=heights,max_gradient=2.5,water_level=-1,"
+ "bridges={{x0=17,z0=9,x1=19,z1=11,height=0,cost=1,along_x=true}},"
+ "paths={{x0=-8,z0=-5.5,x1=4,z1=-5.5,width=2,cost=1}},starts={{id='hall',building='store',x=-5.5,z=-5.5}},"
  "objects={{mesh='models/forest_pine.mesh',x=3.5,z=-5.5,yaw=0,scale=1,width=.8,depth=.8,"
  "harvest={resource='timber',required_tool='axe',quantity=3,work_ns=400000000,interact_range=1.8}}}}}";
 int main(int argc,char **argv){
     check(argc==2,"asset root");
+    constexpr float markers[]{0,.5f};
+    check(v::walk_contact_crossings(0,.49,1,markers,2)==0&&
+          v::walk_contact_crossings(.49,.02,1,markers,2)==1&&
+          v::walk_contact_crossings(.51,.43,1,markers,2)==0&&
+          v::walk_contact_crossings(.94,.1,1,markers,2)==1&&
+          v::walk_contact_crossings(.1,2.1,1,markers,2)==4&&
+          v::walk_contact_crossings(.5,0,1,markers,2)==0,"walk marker interval/wrap and stationary behavior");
+    check(fabs(v::action_pose_phase(900,1800,.58,false,false)-.29)<1e-8&&
+          v::action_pose_phase(0,1800,.58,true,true)==.58&&
+          fabs(v::action_pose_phase(0,1800,.58,true,false)-.58)<1e-8&&
+          fabs(v::action_pose_phase(900,1800,.58,true,false)-.08)<1e-8&&
+          v::action_pose_phase(0,1000,.43,false,true)==.43,"authoritative first/repeat work and handling contact timing");
     auto *assets=a::asset_server_create({argv[1],128,2,4,1,512,16<<20,32<<20,4096});
     v::ClientAudio *audio=nullptr;
     check(assets&&v::client_audio_load(&audio,assets),"actual authored audio assets");
     v::Content c{};char error[256]{};
     check(v::content_load(&c,source,sizeof(source)-1,{4096,1<<20,4<<20,1<<16,1000000},error,sizeof(error)),"fixture content");
-    uint32_t tool{},resource{},store_def{},site_def{};
+    uint32_t tool{},resource{},fiber{},store_def{},site_def{};
     check(v::content_find_resource(c,"axe",&tool)&&v::content_find_resource(c,"timber",&resource)&&
+          v::content_find_resource(c,"fiber",&fiber)&&
           v::content_find_building(c,"store",&store_def)&&v::content_find_building(c,"site",&site_def),"fixture definitions");
     v::EconomyActor actors_def[]{ {3,20,tool} };
     v::EconomyBuilding buildings[2]{};buildings[store_def]={20,20,2,0,1.1f};buildings[site_def]={20,20,2,0,1.1f};
-    const auto &obj=c.objects[0];v::EconomyDeposit deposit[]{ {resource,tool,obj.quantity,obj.work_ns,obj.x,obj.z,obj.interact_range,0} };
+    const auto &obj=c.objects[0];v::EconomyDeposit deposit[]{ {resource,tool,obj.quantity,obj.work_ns,obj.x,obj.z,obj.interact_range,0},
+        {fiber,v::inventory_no_tool,2,400000000,9.5f,.5f,1.1f} };
     v::EconomyDefinitions defs{};defs.content=&c;defs.actors=actors_def;defs.actor_count=1;defs.buildings=buildings;defs.building_count=2;
-    defs.deposits=deposit;defs.deposit_count=1;defs.blocked_retry_ns=2000000000;defs.handling_ns=200000000;
+    defs.deposits=deposit;defs.deposit_count=2;defs.blocked_retry_ns=2000000000;defs.handling_ns=200000000;
     v::World w{};const uint32_t capacity=32+v::client_audio_entity_capacity(audio);
     check(v::world_create(&w,&c,{{capacity,48,48},1<<20}),"world");
     auto *actors=v::actors_create(&w,{8,8,1<<20,64});
@@ -59,10 +76,30 @@ int main(int argc,char **argv){
     check(v::client_audio_attach(audio,&w,log,camera,false,&defs),"offline ECS sound system");
     constexpr uint64_t dt=100000000;
     float night=0,rain=0,wind=0;
+    auto *stock=v::logistics_inventory(log);
     auto tick=[&](){
+        uint64_t before{},after{};check(v::inventory_quantity(stock,worker,resource,&before),"before actual cargo");
+        const auto old=v::client_audio_stats(audio);
         check(v::actors_tick(actors,.1f),"actual actor tick");
         check(v::logistics_tick(log,dt),"actual logistics tick");
+        check(v::inventory_quantity(stock,worker,resource,&after),"after actual cargo");
+        v::LogisticsTask task{};
+        const bool committed=v::logistics_task(log,worker,&task)&&task.commit.tick==v::logistics_tick_id(log);
+        check((before!=after)==committed,"sound timing derives from committed physical transfer only");
+        if(committed){
+            const auto amount=before>after?before-after:after-before;
+            check(amount==task.commit.amount,"authoritative batch amount");
+        }
         check(v::client_audio_tick(audio,dt),"audio event observation");
+        const auto current=v::client_audio_stats(audio);
+        check(current.extractions-old.extractions==uint64_t(committed&&task.commit.kind==v::LOGISTICS_COMMIT_EXTRACT)&&
+              current.pickups-old.pickups==uint64_t(committed&&task.commit.kind==v::LOGISTICS_COMMIT_PICKUP)&&
+              current.drops-old.drops==uint64_t(committed&&task.commit.kind==v::LOGISTICS_COMMIT_DROP)&&
+              current.depletions-old.depletions==uint64_t(committed&&task.commit.depleted),"audio event onset in exact successful transfer tick");
+        check(v::client_audio_tick(audio,dt),"duplicate observation safe");
+        const auto duplicate=v::client_audio_stats(audio);
+        check(duplicate.emitted==current.emitted&&duplicate.footsteps==current.footsteps,"same tick cannot replay events");
+
         check(v::client_audio_environment(audio,night,rain,wind,.1),"recorded spatial climate mix");
         check(s::hierarchy_update(hierarchy,w.ecs,w.scene)==s::HIERARCHY_OK,"audio ECS transform hierarchy");
         check(v::client_audio_frame(audio,.1),"offline audio mix");
@@ -96,7 +133,7 @@ int main(int argc,char **argv){
           "smooth recorded rain attenuation without new one-shots");
     printf("Spatial recorded weather: calm %.6f storm %.6f high-camera %.6f\n",calm,storm_rms,high_rms);
     check(v::logistics_assign(log,owner,worker,v::logistics_deposit_entity(log,0),hq)==v::LOGISTICS_OK,"assign real tree harvest");
-    auto *stock=v::logistics_inventory(log);uint64_t total{};
+    uint64_t total{};
     for(uint32_t i=0;i<1200&&total<3;++i){tick();check(v::inventory_quantity(stock,hq,resource,&total),"actual stock");}
     stats=v::client_audio_stats(audio);
     check(total==3&&stats.footsteps&&stats.extractions==3&&stats.depletions==1&&stats.drops==2&&
@@ -124,6 +161,41 @@ int main(int argc,char **argv){
     stats=v::client_audio_stats(audio);
     check(total==2&&stats.pickups==1&&stats.drops==3&&stats.extractions==3&&stats.depletions==1&&!stats.dropped,
           "actual haul pickup and unload without duplicate extraction");
+    check(v::logistics_cancel(log,owner,worker)==v::LOGISTICS_OK&&
+          v::actors_move(actors,owner,&worker,1,9.5f,-.5f)==v::ACTORS_OK,"actual crossing movement");
+    bool arrived=false;
+    for(uint32_t i=0;i<1000&&!arrived;++i){
+        tick();
+        const auto *move=static_cast<const v::MoveOrder *>(e::ecs_get_const(w.ecs,worker,w.movement));
+        arrived=move&&move->state==v::MOVE_ARRIVED;
+    }
+    stats=v::client_audio_stats(audio);
+    check(arrived&&stats.path_footsteps&&stats.ground_footsteps&&stats.bridge_footsteps&&
+          stats.footsteps==stats.path_footsteps+stats.ground_footsteps+stats.bridge_footsteps,
+          "actual footsteps use authored path, terrain and bridge topology");
+    printf("Surface steps: path %llu ground %llu bridge %llu\n",(unsigned long long)stats.path_footsteps,
+           (unsigned long long)stats.ground_footsteps,(unsigned long long)stats.bridge_footsteps);
+    // Large dt can commit multiple extraction units as one atomic batch.
+    // First observation occurs AFTER the commit, no prior cargo snapshot or
+    // prior extracting phase; exactly one real audio impact event is emitted.
+    const auto old=stats;
+    const auto source_entity=v::logistics_deposit_entity(log,1);
+    check(v::logistics_cancel(log,owner,worker)==v::LOGISTICS_OK&&
+          v::logistics_assign(log,owner,worker,source_entity,hq)==v::LOGISTICS_OK,"assign adjacent batch source");
+    check(v::actors_tick(actors,.1f)&&v::logistics_tick(log,800000000),"two units in one actual work interval");
+    v::LogisticsTask batch{};uint64_t carried{},left{};
+    check(v::logistics_task(log,worker,&batch)&&batch.commit.tick==v::logistics_tick_id(log)&&
+          batch.commit.kind==v::LOGISTICS_COMMIT_EXTRACT&&batch.commit.amount==2&&batch.commit.depleted&&
+          v::inventory_quantity(stock,worker,fiber,&carried)&&carried==2&&
+          v::inventory_deposit_remaining(stock,source_entity,&left)&&left==0,"actual atomic batch and depletion stamp");
+    check(v::client_audio_tick(audio,800000000)&&v::client_audio_tick(audio,800000000),"first and repeated batch observation");
+    stats=v::client_audio_stats(audio);
+    check(stats.extractions==old.extractions+1&&stats.depletions==old.depletions+1&&
+          stats.emitted==old.emitted+1,"one recorded contact for one real 2-unit batch; no false replay");
+    check(s::hierarchy_update(hierarchy,w.ecs,w.scene)==s::HIERARCHY_OK&&v::client_audio_frame(audio,.1),"actual batch sound mix");
+    stats=v::client_audio_stats(audio);
+    printf("Atomic first-observation batch: %llu units, one contact event\n",(unsigned long long)batch.commit.amount);
+
     check(stats.mixed_peak>0&&stats.mixed_peak<=1&&!stats.device,"finite bounded silent mix");
     printf("Veinbash audio: %llu footsteps, %llu extraction, %llu pickup, %llu unload, %llu depletion; %llu offline frames peak %.4f\n",
            (unsigned long long)stats.footsteps,(unsigned long long)stats.extractions,(unsigned long long)stats.pickups,

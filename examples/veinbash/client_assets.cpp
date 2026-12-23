@@ -365,6 +365,11 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
         skin.construct_clip=def_copy.construct_clip;skin.handle_clip=def_copy.handle_clip;skin.attack_clip=def_copy.attack_clip;
         skin.move_speed=def_copy.move_speed;skin.transition_seconds=def_copy.transition_seconds;
         skin.forward_yaw=def_copy.forward_yaw;skin.turn_speed=def_copy.turn_speed;
+        skin.pickup_contact=def_copy.pickup_contact;skin.drop_contact=def_copy.drop_contact;
+        skin.footfall_count=def_copy.footfall_count;
+        skin.footfall_phases=static_cast<float *>(malloc(size_t(skin.footfall_count)*sizeof(float)));
+        if(!skin.footfall_phases)return false;
+        memcpy(skin.footfall_phases,def_copy.footfall_phases,size_t(skin.footfall_count)*sizeof(float));
         memcpy(skin.bounds.min,def_copy.bounds_min,sizeof(skin.bounds.min));
         memcpy(skin.bounds.max,def_copy.bounds_max,sizeof(skin.bounds.max));
         if(!request(a,a.rig_type,def_copy.rig,&skin.rig)||!request(a,a.skin_palette_type,def_copy.rig,&skin.palette))return false;
@@ -373,8 +378,12 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
         const auto *body=static_cast<const renderer3d::Mesh3D *>(assets::asset_get(a.server,a.actors[i],a.mesh_type));
         if(!rig||!palette||!body||body->joint_count!=rig->joint_count||rig->joint_count!=palette->joint_count||
            skin.idle_clip>=rig->clip_count||skin.move_clip>=rig->clip_count||skin.construct_clip>=rig->clip_count||skin.handle_clip>=rig->clip_count||skin.attack_clip>=rig->clip_count)return false;
-        const auto &attack=rig->clips[skin.attack_clip];skin.attack_clip_seconds=float(attack.frame_count)/attack.sample_rate;
-        if(!isfinite(skin.attack_clip_seconds)||!(skin.attack_clip_seconds>0))return false;
+        const auto &attack=rig->clips[skin.attack_clip],&move=rig->clips[skin.move_clip],&handle=rig->clips[skin.handle_clip];
+        skin.attack_clip_seconds=float(attack.frame_count)/attack.sample_rate;
+        skin.move_clip_seconds=float(move.frame_count)/move.sample_rate;
+        skin.handle_clip_seconds=float(handle.frame_count)/handle.sample_rate;
+        if(!isfinite(skin.attack_clip_seconds)||!(skin.attack_clip_seconds>0)||!isfinite(skin.move_clip_seconds)||
+           !(skin.move_clip_seconds>0)||!isfinite(skin.handle_clip_seconds)||!(skin.handle_clip_seconds>0))return false;
         memcpy(skin.cargo_bounds.min,def_copy.cargo_bounds_min,sizeof(skin.cargo_bounds.min));
         memcpy(skin.cargo_bounds.max,def_copy.cargo_bounds_max,sizeof(skin.cargo_bounds.max));
         skin.equipment_count=def_copy.equipment_count;skin.cargo_count=def_copy.cargo_count;
@@ -389,7 +398,7 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
                 const auto *current=client_content(a);v=visuals(a);
                 const auto *rd=current&&v?visual_find_actor_rig(*v,current->actors[i].mesh):nullptr;
                 if(!rd||j>=(kind?rd->cargo_count:rd->equipment_count))return false;
-                const auto item=kind?rd->cargo[j]:rd->equipment[j];auto &e=items[j];e.work_clip=item.work_clip;
+                const auto item=kind?rd->cargo[j]:rd->equipment[j];auto &e=items[j];e.work_clip=item.work_clip;e.work_contact=item.work_contact;
                 if(!content_find_resource(*current,item.resource,&e.resource)||!load_bound_mesh(a,item.mesh,&e.mesh,&e.material))return false;
                 const auto *mesh=static_cast<const renderer3d::Mesh3D *>(assets::asset_get(a.server,e.mesh,a.mesh_type));
                 rig=static_cast<const animation::RigData *>(assets::asset_get(a.server,skin.rig,a.rig_type));
@@ -397,6 +406,10 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
                 // bounds. Use the validated authored all-pose bounds above.
                 if(!mesh||!rig||mesh->joint_count!=rig->joint_count||(!kind&&e.work_clip>=rig->clip_count)){
                     fprintf(stderr,"Attachment rig mismatch: %s\n",item.mesh);return false;
+                }
+                if(!kind){
+                    const auto &work=rig->clips[e.work_clip];e.work_clip_seconds=float(work.frame_count)/work.sample_rate;
+                    if(!isfinite(e.work_clip_seconds)||!(e.work_clip_seconds>0))return false;
                 }
             }
         }
@@ -506,7 +519,7 @@ void client_assets_destroy(ClientAssets *a) {
         return;
     assets::asset_server_destroy(a->server);
     free(a->deposit_meshes);free(a->deposit_materials);free(a->scenery_meshes);free(a->scenery_materials);
-    if(a->skins)for(uint32_t i=0;i<a->actor_count;++i){free(a->skins[i].equipment);free(a->skins[i].cargo);}
+    if(a->skins)for(uint32_t i=0;i<a->actor_count;++i){free(a->skins[i].equipment);free(a->skins[i].cargo);free(a->skins[i].footfall_phases);}
     free(a->skins);
     if(a->lod_sets)for(uint32_t i=0;i<a->lod_count;++i)free(const_cast<renderer3d::MeshLodLevel *>(a->lod_sets[i].levels));
     free(a->lod_sets);

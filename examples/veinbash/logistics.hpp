@@ -29,6 +29,15 @@ enum LogisticsPhase : uint8_t {
     LOGISTICS_LOADING
 };
 enum LogisticsKind : uint8_t { LOGISTICS_GATHER, LOGISTICS_HAUL };
+enum LogisticsCommitKind : uint8_t { LOGISTICS_COMMIT_NONE, LOGISTICS_COMMIT_EXTRACT, LOGISTICS_COMMIT_PICKUP, LOGISTICS_COMMIT_DROP };
+// A presentation-readable record of the last successful physical inventory
+// operation. A nonzero tick is meaningful only on the current logistics tick;
+// amount is the real atomic batch, not a guessed cargo/animation delta.
+struct LogisticsCommit {
+    uint64_t tick{},amount{};
+    LogisticsCommitKind kind{LOGISTICS_COMMIT_NONE};
+    bool depleted{};
+};
 struct LogisticsTask {
     // deposit is the gather deposit or the haul source building; storage is
     // always the destination building.
@@ -45,6 +54,7 @@ struct LogisticsTask {
     uint64_t requested{}, loaded{}, delivered{};
     bool queued_access{}; // actual queue staging route or waiting to reserve a legal access cell
     bool release_pending{},release_storage{}; // completed worker physically leaves its previous access
+    LogisticsCommit commit{};
 };
 struct LogisticsAccess { float x, z, range; };
 enum RecipePhase : uint8_t { RECIPE_RUNNING, RECIPE_COMPLETE, RECIPE_PAUSED };
@@ -105,6 +115,7 @@ bool logistics_task(const Logistics *, ecs::EcsEntity actor, LogisticsTask *);
 // No stock transfer outside actual interaction distance. At most one timed
 // extraction batch/recipe batch per task per tick; unused route time is not work.
 bool logistics_tick(Logistics *, uint64_t dt_ns);
+uint64_t logistics_tick_id(const Logistics *);
 // A single authored recipe batch, on its actual building definition.
 // Inputs must remain available on sampled work ticks; stock transition atomic.
 LogisticsStatus logistics_recipe_start(Logistics *, ecs::EcsEntity owner, ecs::EcsEntity building,

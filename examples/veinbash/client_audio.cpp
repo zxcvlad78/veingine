@@ -1,5 +1,6 @@
 #include "client_audio.hpp"
 #include "content.hpp"
+#include "path_cells.hpp"
 #include "veingine/audio/asset.hpp"
 
 #include "veingine/audio/device.hpp"
@@ -20,8 +21,8 @@ extern "C" {
 }
 namespace veingine::examples::veinbash {
 namespace {
-enum Event : uint8_t { FOOTSTEP,EXTRACT,PICKUP,DROP,DEPLETED,EVENT_COUNT };
-constexpr const char *names[]{"footstep","extract","pickup","drop","depleted"};
+enum Event : uint8_t { FOOTSTEP,FOOTSTEP_PATH,FOOTSTEP_GROUND,FOOTSTEP_BRIDGE,EXTRACT,PICKUP,DROP,DEPLETED,EVENT_COUNT };
+constexpr const char *names[]{"footstep","footstep_path","footstep_ground","footstep_bridge","extract","pickup","drop","depleted"};
 enum ZoneKind : uint8_t { ZONE_OBJECTS,ZONE_WATER,ZONE_TERRAIN };
 enum ZoneDriver : uint8_t { ZONE_NORMAL,ZONE_RAIN,ZONE_WIND };
 struct ClipDef;
@@ -57,14 +58,10 @@ struct LoadedEvent {
 };
 struct LoadedClip { char path[256];assets::AssetHandle handle; };
 struct ActorAudio {
-    uint32_t generation,resource,serial;
+    uint32_t generation,serial;
     scene::Vec3 position;
-    double stride;
-    ecs::EcsEntity source,storage;
-    uint64_t quantity;
-    LogisticsPhase phase;
-    LogisticsKind kind;
-    bool task;
+    double stride,pending_distance;
+    uint64_t commit_tick,footfall_tick,motion_tick;
 };
 struct Emitter { ecs::EcsEntity entity; uint32_t revision; bool reserved; };
 struct Anchor { double x,y,z;uint32_t count; };
@@ -148,7 +145,7 @@ void parse(lua_State *l,void *opaque){
         uint32_t id=0;while(id<EVENT_COUNT&&strcmp(name,names[id]))++id;
         require(l,id<EVENT_COUNT,"unknown audio event");e.event=Event(id);
         lua_getfield(l,row,"key");if(!lua_isnil(l,-1))copy_string(l,-1,e.key,sizeof(e.key));lua_pop(l,1);
-        if(e.event==FOOTSTEP)require(l,!e.key[0],"unkeyed audio event");
+        if(e.event<=FOOTSTEP_BRIDGE)require(l,!e.key[0],"unkeyed audio event");
         else require(l,e.key[0],"resource audio key required");
         for(uint32_t j=0;j<i;++j)require(l,events[j].event!=e.event||strcmp(events[j].key,e.key),"duplicate sound mapping");
         e.gain=float(number(l,row,"gain",0,1));
@@ -226,7 +223,6 @@ bool await_asset(assets::AssetServer *server,assets::AssetHandle handle){
 bool request(assets::AssetServer *server,assets::AssetTypeId type,const char *path,assets::AssetHandle *out){
     return assets::asset_request(server,type,path,0,out)==assets::ASSET_OK&&await_asset(server,*out);
 }
-bool same(ecs::EcsEntity a,ecs::EcsEntity b){return a.index==b.index&&a.generation==b.generation;}
 uint32_t variation(uint32_t entity,uint32_t serial){
     uint32_t x=entity^(serial*0x9e3779b9u);x^=x>>16;x*=0x7feb352du;x^=x>>15;x*=0x846ca68bu;return x^(x>>16);
 }
@@ -252,6 +248,7 @@ struct ClientAudio {
     Emitter *emitters;
     ActorAudio *actors;
     uint32_t *depletion_generations;
+    uint8_t *surface;
     float *mix;
     double mix_fraction;
     ClientAudioStats stats;
@@ -281,6 +278,36 @@ bool emit(ClientAudio *a,Event event,uint32_t resource,const scene::Vec3 &positi
     }
     ++a->stats.dropped;return true; // bounded pool: do not steal ambience or active voices
 }
+bool build_surface(ClientAudio *a){
+    const auto &content=*a->world->content;const auto *map=a->world->map;
+    const uint32_t cols=map_columns(map),cells=map_cell_count(map);
+    a->surface=static_cast<uint8_t *>(malloc(cells));if(!a->surface)return false;
+    memset(a->surface,FOOTSTEP_GROUND,cells);
+    // Exact same authored capsule membership as navigation, independent of
+    // cost and visual textures. Classification is cached once.
+    if(content.path_count&&!content.paths)return false;
+    for(uint32_t i=0;i<content.path_count;++i)
+        if(!visit_path_cells(map,content.paths[i],[&](uint32_t cell){
+            a->surface[cell]=FOOTSTEP_PATH;return true;
+        }))return false;
+    for(uint32_t i=0;i<content.terrain.bridge_count;++i){
+        const auto &b=content.terrain.bridges[i];
+        for(uint32_t z=b.z0;z<b.z1;++z)for(uint32_t x=b.x0;x<b.x1;++x)
+            a->surface[x+z*cols]=FOOTSTEP_BRIDGE;
+    }
+    return true;
+}
+bool footfall(ClientAudio *a,ecs::EcsEntity entity,ActorAudio &state,const scene::Vec3 &pos){
+    uint32_t cell{};
+    if(!map_world_to_cell(a->world->map,pos.x,pos.z,&cell))return false;
+    const auto surface=Event(a->surface[cell]);
+    const auto event=mapping(a,surface,any_resource)?surface:FOOTSTEP;
+    ++a->stats.footsteps;
+    if(surface==FOOTSTEP_PATH)++a->stats.path_footsteps;
+    if(surface==FOOTSTEP_BRIDGE)++a->stats.bridge_footsteps;
+    if(surface==FOOTSTEP_GROUND)++a->stats.ground_footsteps;
+    return emit(a,event,any_resource,pos,variation(entity.index,++state.serial));
+}
 const scene::Transform *transform(const ClientAudio *a,ecs::EcsEntity e){
     return static_cast<const scene::Transform *>(ecs::ecs_get_const(a->world->ecs,e,a->world->scene.local));
 }
@@ -306,8 +333,9 @@ bool create_zone(ClientAudio *a,Zone &z){
     // Do not oversample geometry below the existing terrain resolution.
     z.group_m=fmaxf(z.definition.cluster_m,map_cell_size(map));
     const double columns=ceil(double(c.map_width)/z.group_m),rows=ceil(double(c.map_depth)/z.group_m);
-    if(!(columns>=1&&rows>=1&&columns*rows<UINT32_MAX&&columns*rows<=SIZE_MAX/sizeof(Anchor)))return false;
+    if(!(columns>=1&&rows>=1&&columns*rows<UINT32_MAX))return false;
     z.columns=uint32_t(columns);z.rows=uint32_t(rows);
+    if(size_t(z.columns)>SIZE_MAX/sizeof(Anchor)/z.rows)return false;
     z.anchors=static_cast<Anchor *>(calloc(size_t(z.columns)*z.rows,sizeof(Anchor)));
     z.slots=static_cast<ZoneSlot *>(calloc(z.definition.max_sources,sizeof(ZoneSlot)));
     z.desired=static_cast<uint32_t *>(malloc(size_t(z.definition.max_sources)*sizeof(uint32_t)));
@@ -486,7 +514,7 @@ bool client_audio_attach(ClientAudio *a,World *world,Logistics *log,ecs::EcsEnti
     a->actors=static_cast<ActorAudio *>(calloc(world->max_entities,sizeof(ActorAudio)));
     a->depletion_generations=static_cast<uint32_t *>(calloc(world->max_entities,sizeof(uint32_t)));
     a->emitters=static_cast<Emitter *>(calloc(a->voices,sizeof(Emitter)));
-    if(!a->actors||!a->depletion_generations||!a->emitters||
+    if(!a->actors||!a->depletion_generations||!a->emitters||!build_surface(a)||
        audio::audio_register_components(world->ecs,world->scene,&a->ids)!=ecs::ECS_OK||
        ecs::ecs_add(world->ecs,camera,a->ids.listener,nullptr)!=ecs::ECS_OK)return false;
     a->system=audio::audio_system_create(world->ecs,a->mixer,a->ids,a->voices,a->assets,a->clip_type);
@@ -497,9 +525,9 @@ bool client_audio_attach(ClientAudio *a,World *world,Logistics *log,ecs::EcsEnti
     for(uint32_t i=0;i<a->zone_count;++i)if(!create_zone(a,a->zones[i]))return false;
     return client_audio_environment(a,0,0,0,0);
 }
-bool client_audio_tick(ClientAudio *a,uint64_t dt,AudioAudible audible,void *context){
+bool client_audio_tick(ClientAudio *a,uint64_t dt,AudioAudible audible,void *context,bool motion_steps){
     if(!a||!a->world||!a->system||!dt)return false;
-    auto *w=a->world;auto *stock=logistics_inventory(a->logistics);
+    auto *w=a->world;const uint64_t tick=logistics_tick_id(a->logistics);
     const ecs::EcsComponent types[]{w->scene.local,w->actor};ecs::EcsQuery query{};
     if(ecs::ecs_query_begin(w->ecs,{types,2},{},&query)!=ecs::ECS_OK)return false;
     ecs::EcsBatch batch{};ecs::EcsStatus status{};
@@ -514,50 +542,87 @@ bool client_audio_tick(ClientAudio *a,uint64_t dt,AudioAudible audible,void *con
             const bool fresh=state.generation!=entity.generation;
             if(fresh){state={};state.generation=entity.generation;state.position=pos;}
             const bool heard=units[i].hp>0&&(!audible||audible(context,pos.x,pos.z));
-            const double moved=hypot(double(pos.x)-state.position.x,double(pos.z)-state.position.z);
-            const double max_step=double(w->content->actors[units[i].definition].speed)*double(dt)*1e-9;
-            if(moved>0&&moved<=max_step+1e-4){
-                state.stride+=moved;
-                if(state.stride>=a->stride){
-                    state.stride=fmod(state.stride,a->stride);
-                    if(heard){++a->stats.footsteps;if(!emit(a,FOOTSTEP,any_resource,pos,variation(entity.index,++state.serial)))return false;}
-                }
-            }else if(moved>max_step+1e-4)state.stride=0;
-            state.position=pos;
-            LogisticsTask task{};uint64_t quantity{};
-            const bool current=logistics_task(a->logistics,entity,&task)&&task.resource<w->content->resource_count&&
-                inventory_quantity(stock,entity,task.resource,&quantity);
-            const bool matches=current&&state.task&&state.resource==task.resource&&state.kind==task.kind&&
-                same(state.source,task.deposit)&&same(state.storage,task.storage);
-            if(matches&&quantity!=state.quantity){
-                Event event=EVENT_COUNT;
-                if(quantity>state.quantity&&state.phase==LOGISTICS_EXTRACTING)event=EXTRACT;
-                else if(quantity>state.quantity&&state.phase==LOGISTICS_LOADING)event=PICKUP;
-                else if(quantity<state.quantity&&state.phase==LOGISTICS_DELIVERING)event=DROP;
-                if(event!=EVENT_COUNT){
-                    if(heard){
-                        if(event==EXTRACT)++a->stats.extractions;
-                        if(event==PICKUP)++a->stats.pickups;
-                        if(event==DROP)++a->stats.drops;
-                        if(!emit(a,event,task.resource,pos,variation(entity.index,++state.serial)))return false;
+            if(state.motion_tick!=tick){
+                const double moved=hypot(double(pos.x)-state.position.x,double(pos.z)-state.position.z);
+                const double max_step=double(w->content->actors[units[i].definition].speed)*double(dt)*1e-9;
+                state.pending_distance=moved>0&&moved<=max_step+1e-4?moved:0;
+                if(motion_steps&&state.pending_distance>0){
+                    state.stride+=state.pending_distance;
+                    if(state.stride>=a->stride){
+                        state.stride=fmod(state.stride,a->stride);
+                        if(heard&&!footfall(a,entity,state,pos))return false;
                     }
-                    if(event==EXTRACT&&task.deposit.index<w->max_entities){
-                        uint64_t left{};
-                        if(inventory_deposit_remaining(stock,task.deposit,&left)&&!left&&
-                           a->depletion_generations[task.deposit.index]!=task.deposit.generation){
-                            a->depletion_generations[task.deposit.index]=task.deposit.generation;
-                            retire_object(a,task.deposit_index);
-                            if(heard){
-                                const auto *source=transform(a,task.deposit);++a->stats.depletions;
-                                if(!emit(a,DEPLETED,task.resource,source?source->translation:pos,variation(entity.index,++state.serial)))return false;
-                            }
-                        }
-                    }
+                }else if(moved>max_step+1e-4)state.stride=0;
+                if(motion_steps){state.footfall_tick=tick;state.pending_distance=0;}
+                state.position=pos;
+                state.motion_tick=tick;
+            }
+            LogisticsTask task{};
+            if(!tick||state.commit_tick==tick||!logistics_task(a->logistics,entity,&task)||
+               task.resource>=w->content->resource_count||task.commit.tick!=tick||
+               !task.commit.amount||task.commit.kind==LOGISTICS_COMMIT_NONE)continue;
+            state.commit_tick=tick;
+            Event event=EVENT_COUNT;
+            if(task.commit.kind==LOGISTICS_COMMIT_EXTRACT)event=EXTRACT;
+            else if(task.commit.kind==LOGISTICS_COMMIT_PICKUP)event=PICKUP;
+            else if(task.commit.kind==LOGISTICS_COMMIT_DROP)event=DROP;
+            if(event==EVENT_COUNT)return false;
+            if(heard){
+                if(event==EXTRACT)++a->stats.extractions;
+                if(event==PICKUP)++a->stats.pickups;
+                if(event==DROP)++a->stats.drops;
+                const auto *source=event==EXTRACT?transform(a,task.deposit):nullptr;
+                if(!emit(a,event,task.resource,source?source->translation:pos,variation(entity.index,++state.serial)))return false;
+            }
+            if(task.commit.depleted&&event==EXTRACT&&task.deposit.index<w->max_entities&&
+               a->depletion_generations[task.deposit.index]!=task.deposit.generation){
+                a->depletion_generations[task.deposit.index]=task.deposit.generation;
+                retire_object(a,task.deposit_index);
+                if(heard){
+                    const auto *source=transform(a,task.deposit);++a->stats.depletions;
+                    if(!emit(a,DEPLETED,task.resource,source?source->translation:pos,variation(entity.index,++state.serial)))return false;
                 }
             }
-            state.task=current;
-            if(current){state.kind=task.kind;state.source=task.deposit;state.storage=task.storage;
-                state.phase=task.phase;state.resource=task.resource;state.quantity=quantity;}
+        }
+    }
+    return status==ecs::ECS_END;
+}
+bool client_audio_footfalls(ClientAudio *a,AudioFootfallProbe probe,void *probe_context,AudioAudible audible,void *context){
+    if(!a||!a->world||!probe)return false;
+    auto *w=a->world;const uint64_t tick=logistics_tick_id(a->logistics);
+    if(!tick)return true;
+    const ecs::EcsComponent types[]{w->scene.local,w->actor};ecs::EcsQuery query{};
+    if(ecs::ecs_query_begin(w->ecs,{types,2},{},&query)!=ecs::ECS_OK)return false;
+    ecs::EcsBatch batch{};ecs::EcsStatus status{};
+    while((status=ecs::ecs_query_next(&query,&batch))==ecs::ECS_OK){
+        size_t as{},ts{};
+        const auto *actors=static_cast<const Actor *>(ecs::ecs_batch_column(&batch,w->actor,&as));
+        const auto *positions=static_cast<const scene::Transform *>(ecs::ecs_batch_column(&batch,w->scene.local,&ts));
+        if(!actors||!positions||as!=sizeof(Actor)||ts!=sizeof(scene::Transform))return false;
+        for(uint32_t i=0;i<batch.count;++i){
+            const auto entity=batch.entities[i];if(entity.index>=w->max_entities)return false;
+            auto &state=a->actors[entity.index];
+            if(state.generation!=entity.generation||state.footfall_tick==tick)continue;
+            state.footfall_tick=tick;
+            const double moved=state.pending_distance;state.pending_distance=0;
+            if(!(actors[i].hp>0)||!(moved>0))continue;
+            uint32_t steps{};
+            if(!probe(probe_context,entity,&steps)){
+                state.stride+=moved;
+                if(state.stride>=a->stride){
+                    const double crossings=floor(state.stride/a->stride);
+                    steps=crossings>=UINT32_MAX?UINT32_MAX:uint32_t(crossings);
+                    state.stride=fmod(state.stride,a->stride);
+                }
+            }
+            const auto pos=positions[i].translation;
+            if(!steps||(audible&&!audible(context,pos.x,pos.z)))continue;
+            // Normal fixed ticks cross at most one marker. A deliberately
+            // large tick can cross many; do not generate unbounded voices.
+            const uint32_t capacity=a->voices-a->persistent;
+            const uint32_t play=steps<capacity?steps:capacity;
+            a->stats.dropped+=steps-play;
+            for(uint32_t j=0;j<play;++j)if(!footfall(a,entity,state,pos))return false;
         }
     }
     return status==ecs::ECS_END;
@@ -607,6 +672,6 @@ void client_audio_destroy(ClientAudio *a){
     for(uint32_t i=0;a->zones&&i<a->zone_count;++i){
         free(a->zones[i].meshes);free(a->zones[i].anchors);free(a->zones[i].slots);free(a->zones[i].desired);
     }
-    free(a->zones);free(a->events);free(a->clips);free(a->emitters);free(a->actors);free(a->depletion_generations);free(a->mix);free(a);
+    free(a->zones);free(a->events);free(a->clips);free(a->emitters);free(a->actors);free(a->depletion_generations);free(a->surface);free(a->mix);free(a);
 }
 } // namespace veingine::examples::veinbash

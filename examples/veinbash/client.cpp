@@ -121,6 +121,7 @@ struct Client {
     bool running{true}, smoke{}, visible_smoke{}, failed{}, dragging{}, placing{true}, view_valid{}, target_valid{},
         smoke_commanded{}, smoke_skin_animated{};
     uint64_t last_draw_ns{}, min_draw_interval_ns{UINT64_MAX};
+    uint64_t smoke_audio_contacts{},smoke_audio_footfalls{};
     double visual_seconds{};
     uint32_t paced_draws{};
     const char *work_capture_prefix{},*resource_capture{},*selection_capture{},*combat_capture{};uint64_t captured_work_clips{};
@@ -1502,6 +1503,41 @@ bool view_input(Client &c, float x, float y, bool right) {
     }
     return false;
 }
+// Smoke only: verify the actual ECS rig sample and audio dispatch in the
+// same fixed tick. Independent check reads authored phases, not the pose helper.
+bool smoke_audio_contact_timing(Client &c,const ClientAudioStats &before){
+    const auto now=client_audio_stats(c.audio);
+    uint64_t extracts{},pickups{},drops{},steps{},contacts{};
+    bool valid=true;const auto tick=logistics_tick_id(c.logistics);
+    visit_actors(c,[&](ecs::EcsEntity e,const Actor &actor,const scene::Transform &pos){
+        if(!valid||actor.hp<=0||!surveyed(c,pos.translation.x,pos.translation.z))return;
+        uint32_t feet{};if(actor_visual_footfalls(c.world,c.actor_visual_ids,e,&feet))steps+=feet;
+        LogisticsTask task{};
+        if(!logistics_task(c.logistics,e,&task)||task.commit.tick!=tick||!task.commit.amount)return;
+        if(actor.definition>=c.assets.actor_count){valid=false;return;}
+        const auto &skin=c.assets.skins[actor.definition];
+        uint32_t clip=skin.handle_clip;double contact=skin.pickup_contact*skin.handle_clip_seconds;
+        if(task.commit.kind==LOGISTICS_COMMIT_EXTRACT){
+            ++extracts;
+            if(task.deposit_index>=c.economy.deposit_count){valid=false;return;}
+            const auto tool=c.economy.deposits[task.deposit_index].required_tool;
+            for(uint32_t i=0;i<skin.equipment_count;++i)if(skin.equipment[i].resource==tool){
+                const auto &eq=skin.equipment[i];clip=eq.work_clip;contact=eq.work_contact*eq.work_clip_seconds;break;
+            }
+        }else if(task.commit.kind==LOGISTICS_COMMIT_PICKUP)++pickups;
+        else if(task.commit.kind==LOGISTICS_COMMIT_DROP){++drops;contact=skin.drop_contact*skin.handle_clip_seconds;}
+        else{valid=false;return;}
+        const auto *player=static_cast<const animation::AnimationPlayer *>(ecs::ecs_get_const(c.world.ecs,e,c.actor_visual_ids.animation));
+        if(!player||!player->ready||player->clip!=clip||fabs(player->time-contact)>1e-5){
+            fprintf(stderr,"Contact timing: clip %u expected %u, time %.6f expected %.6f\n",player?player->clip:UINT32_MAX,clip,player?player->time:-1.,contact);
+            valid=false;return;
+        }
+        ++contacts;
+    });
+    if(!valid||now.extractions-before.extractions!=extracts||now.pickups-before.pickups!=pickups||
+       now.drops-before.drops!=drops||now.footsteps-before.footsteps!=steps)return false;
+    c.smoke_audio_contacts+=contacts;c.smoke_audio_footfalls+=steps;return true;
+}
 bool fixed(void *opaque, const loop::LoopTick *step) {
     auto &c = *static_cast<Client *>(opaque);
     if(!environment_tick(c.environment,step->step_ns)||!apply_environment(c)){
@@ -1520,15 +1556,25 @@ bool fixed(void *opaque, const loop::LoopTick *step) {
         status(c,"Training update failed.");c.failed=true;return false;
     }
     if(!fog_update(c.fog,c.world,current_sight(c))){status(c,"Fog visibility update failed.");c.failed=true;return false;}
-    if(!client_audio_tick(c.audio,step->step_ns,[](void *ctx,float x,float z){return surveyed(*static_cast<Client *>(ctx),x,z);},&c)){
+    const auto before=c.smoke?client_audio_stats(c.audio):ClientAudioStats{};
+    const auto audible=[](void *ctx,float x,float z){return surveyed(*static_cast<Client *>(ctx),x,z);};
+    if(!client_audio_tick(c.audio,step->step_ns,audible,&c,false)){
         status(c,"Audio events update failed.");c.failed=true;return false;
     }
     if(!combat_tick(c.combat,step->step_ns,combat_visible,&c)){status(c,"Combat update failed.");c.failed=true;return false;}
-    if(!orders_tick(c.orders,step->step_ns,combat_visible,&c)){status(c,"Order queue update failed.");c.failed=true;return false;}
-    selection_prune(c.selection,selectable,&c);
+    // Present the committed action before a subsequent queued command can replace its task.
     if(!actor_visual_update(c.world,c.render_ids,c.actor_visual_ids,c.assets,logistics_inventory(c.logistics),double(step->step_ns)*1e-9,c.logistics,&c.economy,c.construction,c.pending_sites,c.pending_count,c.combat)){
         status(c,"Actor animation/equipment update failed.");c.failed=true;return false;
     }
+    if(!client_audio_footfalls(c.audio,[](void *ctx,ecs::EcsEntity e,uint32_t *count){
+        auto &client=*static_cast<Client *>(ctx);
+        return actor_visual_footfalls(client.world,client.actor_visual_ids,e,count);
+    },&c,audible,&c)){
+        status(c,"Footfall audio update failed.");c.failed=true;return false;
+    }
+    if(c.smoke&&!smoke_audio_contact_timing(c,before)){status(c,"Audio/rig contact timing mismatch.");c.failed=true;return false;}
+    if(!orders_tick(c.orders,step->step_ns,combat_visible,&c)){status(c,"Order queue update failed.");c.failed=true;return false;}
+    selection_prune(c.selection,selectable,&c);
     c.visual_seconds+=double(step->step_ns)*1e-9;
     if(c.target_valid){c.target_age+=float(double(step->step_ns)*1e-9);if(c.target_age>=c.config->order_marker_seconds)c.target_valid=false;}
     return true;
@@ -3507,8 +3553,14 @@ int main(int argc, char **argv) {
         }
     }
     if (smoke && ok && c.running) {
+        const auto actual_audio=client_audio_stats(c.audio);
+        ok=c.smoke_audio_footfalls>0&&((environment_smoke||orders_smoke||combat_smoke)||c.smoke_audio_contacts>0);
+        printf("Veinbash audio timing: %llu rig stance contacts, %llu actual transfer poses, %llu path/%llu ground/%llu bridge, %s\n",
+            (unsigned long long)c.smoke_audio_footfalls,(unsigned long long)c.smoke_audio_contacts,
+            (unsigned long long)actual_audio.path_footsteps,(unsigned long long)actual_audio.ground_footsteps,
+            (unsigned long long)actual_audio.bridge_footsteps,ok?"PASS":"FAIL");
         const uint64_t period = (1000000000ULL + c.config->frame_hz - 1) / c.config->frame_hz;
-        ok = c.paced_draws > 1 && c.min_draw_interval_ns >= period;
+        ok = ok && c.paced_draws > 1 && c.min_draw_interval_ns >= period;
         printf("Veinbash frame pacing: %u draw starts, minimum %.3f ms (cap %u FPS) %s\n",
                c.paced_draws, double(c.min_draw_interval_ns) * 1e-6,
                c.config->frame_hz, ok ? "PASS" : "FAIL");

@@ -6,8 +6,9 @@
 namespace veingine::examples::veinbash {
 struct ClientAudio;
 using AudioAudible = bool (*)(void *,float,float);
+using AudioFootfallProbe = bool (*)(void *,ecs::EcsEntity,uint32_t *);
 struct ClientAudioStats {
-    uint64_t footsteps{},extractions{},pickups{},drops{},depletions{},emitted{},dropped{};
+    uint64_t footsteps{},path_footsteps{},ground_footsteps{},bridge_footsteps{},extractions{},pickups{},drops{},depletions{},emitted{},dropped{};
     uint64_t mixed_frames{}; // offline QA only
     float mixed_peak{},frame_rms{};
     float environment_gain[2]{}; // aggregate recorded day/night layer gain
@@ -21,7 +22,11 @@ struct ClientAudioStats {
 bool client_audio_load(ClientAudio **,assets::AssetServer *,const char *config="audio.lua");
 uint32_t client_audio_entity_capacity(const ClientAudio *);
 bool client_audio_attach(ClientAudio *,World *,Logistics *,ecs::EcsEntity camera,bool device,const EconomyDefinitions *economy=nullptr);
-bool client_audio_tick(ClientAudio *,uint64_t dt_ns,AudioAudible=nullptr,void *context=nullptr);
+bool client_audio_tick(ClientAudio *,uint64_t dt_ns,AudioAudible=nullptr,void *context=nullptr,bool motion_steps=true);
+// After actor visual update: play authored walk marker crossings, with
+// measured displacement fallback only for rigid actors lacking a rig.
+bool client_audio_footfalls(ClientAudio *,AudioFootfallProbe,void *probe_context,
+                           AudioAudible=nullptr,void *context=nullptr);
 // Normalized authoritative climate inputs; smoothly update existing loops.
 bool client_audio_environment(ClientAudio *,float night,float rain,float wind,double seconds);
 // Called after scene hierarchy propagation. Offline mode mixes silently.

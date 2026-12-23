@@ -13,6 +13,9 @@ struct ActorVisualComponents {ecs::EcsComponent animation,state;};
 // Output includes hidden equipment/cargo; scene visibility controls submission.
 // A rigid actor/no presentation state produces zero parts.
 uint32_t actor_visual_parts(const World &,const ActorVisualComponents &,ecs::EcsEntity actor,ecs::EcsEntity out[2]);
+// Exact authored walk contact crossings observed during last visual update.
+// False only for actors without an authored rig (distance fallback may be used).
+bool actor_visual_footfalls(const World &,const ActorVisualComponents &,ecs::EcsEntity actor,uint32_t *count);
 bool actor_visual_register(World &,ActorVisualComponents *);
 bool actor_visual_attach(World &,const renderer3d::RenderComponents &,const ActorVisualComponents &,
                          const ClientAssets &,InventoryLedger *,ecs::EcsEntity actor);

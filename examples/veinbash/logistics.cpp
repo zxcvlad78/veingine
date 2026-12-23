@@ -15,6 +15,7 @@ struct Logistics {
     ecs::EcsEntity *deposits;
     ecs::EcsComponent deposit_index, task, recipe;
     bool sealed;
+    uint64_t tick_id;
 };
 namespace {
 bool same(ecs::EcsEntity a, ecs::EcsEntity b) { return a.index == b.index && a.generation == b.generation; }
@@ -312,6 +313,7 @@ void tick_haul_work(Logistics *l, ecs::EcsEntity actor, LogisticsTask &t, bool s
             pause(t, result);
             return;
         }
+        t.commit={l->tick_id,amount,LOGISTICS_COMMIT_DROP,false};
         t.loaded -= amount;
         t.delivered += amount;
         if (t.loaded) {
@@ -348,6 +350,7 @@ void tick_haul_work(Logistics *l, ecs::EcsEntity actor, LogisticsTask &t, bool s
         pause(t, result);
         return;
     }
+    t.commit={l->tick_id,amount,LOGISTICS_COMMIT_PICKUP,false};
     t.loaded = amount;
     start_route(l, actor, t, true);
 }
@@ -482,6 +485,7 @@ void tick_task(Logistics *l, ecs::EcsEntity actor, LogisticsTask &t, uint64_t dt
                 pause(t, s);
                 return;
             }
+            t.commit={l->tick_id,transfer,LOGISTICS_COMMIT_DROP,false};
         }
         if (cargo(l, actor, d.resource)) {
             pause(t, LOGISTICS_CAPACITY);
@@ -526,6 +530,7 @@ void tick_task(Logistics *l, ecs::EcsEntity actor, LogisticsTask &t, uint64_t dt
         pause(t, s);
         return;
     }
+    t.commit={l->tick_id,amount,LOGISTICS_COMMIT_EXTRACT,amount==left};
     t.elapsed_ns -= amount * d.work_ns;
     if (amount == left || !available(l, actor, d.resource))
         resume(l, actor, t);
@@ -986,7 +991,9 @@ static bool tick_all(Logistics *l,uint64_t dt){
     return s == ecs::ECS_END;
 }
 bool logistics_tick(Logistics *l,uint64_t dt){
-    if(!l||!l->sealed||!dt||!actors_access_begin(l->actors))return false;
+    if(!l||!l->sealed||!dt||l->tick_id==UINT64_MAX||!actors_access_begin(l->actors))return false;
+    ++l->tick_id;
     const bool ok=tick_all(l,dt);actors_access_end(l->actors);return ok;
 }
+uint64_t logistics_tick_id(const Logistics *l){return l?l->tick_id:0;}
 } // namespace veingine::examples::veinbash

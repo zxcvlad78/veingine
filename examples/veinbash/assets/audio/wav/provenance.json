@@ -14,7 +14,9 @@
     "duration": 0.32844,
     "peak_dbfs": -10.09,
     "rms_dbfs": -31.72,
-    "seam_delta_pcm16": 0
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 9.81,
+    "output_sha256": "1d0838e17992e57e531208d55e976e8a22369682bfc3982ff308e8b91f4a8da9"
   },
   {
     "output": "gravel_footstep_1.wav",
@@ -31,7 +33,9 @@
     "duration": 0.32288,
     "peak_dbfs": -9.41,
     "rms_dbfs": -28.95,
-    "seam_delta_pcm16": 0
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 8.28,
+    "output_sha256": "cde7c47f825a4b92abf0ad65838d45792ebe232983bc47e7fdc782d771880e9b"
   },
   {
     "output": "gravel_footstep_10.wav",
@@ -48,7 +52,9 @@
     "duration": 0.33056,
     "peak_dbfs": -9.11,
     "rms_dbfs": -32.39,
-    "seam_delta_pcm16": 0
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 13.25,
+    "output_sha256": "1aab5dee84a607d644b3a8939b348669bcd4ac52e97116da4c68f5168baa6681"
   },
   {
     "output": "gravel_footstep_2.wav",
@@ -65,7 +71,9 @@
     "duration": 0.44597,
     "peak_dbfs": -9.28,
     "rms_dbfs": -29.47,
-    "seam_delta_pcm16": 0
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 16.72,
+    "output_sha256": "8d3e7203d14111d92cbb22d45ab46a22b2ffc4c1d08510ae1145fe6d79188563"
   },
   {
     "output": "gravel_footstep_3.wav",
@@ -82,7 +90,9 @@
     "duration": 0.3915,
     "peak_dbfs": -9.32,
     "rms_dbfs": -33.04,
-    "seam_delta_pcm16": 0
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 16.72,
+    "output_sha256": "365240b3d04a8028a3df97cb63416a7dd674d598a5fecd13d401ee7dd63e8f12"
   },
   {
     "output": "gravel_footstep_4.wav",
@@ -99,7 +109,9 @@
     "duration": 0.43944,
     "peak_dbfs": -8.96,
     "rms_dbfs": -31.91,
-    "seam_delta_pcm16": 0
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 41.03,
+    "output_sha256": "fef00660b62a8c70ae7b9fa97635b63f10a13e002ec64442e270422411f6e24d"
   },
   {
     "output": "gravel_footstep_5.wav",
@@ -116,7 +128,9 @@
     "duration": 0.35806,
     "peak_dbfs": -9.44,
     "rms_dbfs": -35.02,
-    "seam_delta_pcm16": 0
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 12.53,
+    "output_sha256": "790b9e9bd4b96c6f7e13f5b679a58b1b201e91023d0730c6ca63f3342be1e78a"
   },
   {
     "output": "gravel_footstep_6.wav",
@@ -133,7 +147,9 @@
     "duration": 0.30575,
     "peak_dbfs": -9.52,
     "rms_dbfs": -30.26,
-    "seam_delta_pcm16": 0
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 22.53,
+    "output_sha256": "3058decaa827a415158ce0ad7320965f691e4876559230fba24b0cf5607c9301"
   },
   {
     "output": "gravel_footstep_7.wav",
@@ -150,7 +166,9 @@
     "duration": 0.38519,
     "peak_dbfs": -9.65,
     "rms_dbfs": -29.08,
-    "seam_delta_pcm16": 0
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 8.16,
+    "output_sha256": "2062e1b97b939d109baec291f0e22336f2abda78a66d0741753d7bc5eb99e67a"
   },
   {
     "output": "gravel_footstep_8.wav",
@@ -167,7 +185,9 @@
     "duration": 0.37472,
     "peak_dbfs": -9.61,
     "rms_dbfs": -31.03,
-    "seam_delta_pcm16": 0
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 8.62,
+    "output_sha256": "32e87e46284ea3867d4aa7cb49a03622a8ece9d37eece90e6f2efca662470898"
   },
   {
     "output": "gravel_footstep_9.wav",
@@ -184,7 +204,9 @@
     "duration": 0.34166,
     "peak_dbfs": -9.39,
     "rms_dbfs": -29.24,
-    "seam_delta_pcm16": 0
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 8.62,
+    "output_sha256": "9ed3630cb7fb852bcdf0f0dacf55c1f1d4dddf3d60457a31e9aa81c1152642f2"
   },
   {
     "output": "iron_break_0.wav",
@@ -201,7 +223,9 @@
     "duration": 0.58331,
     "peak_dbfs": -9.1,
     "rms_dbfs": -30.75,
-    "seam_delta_pcm16": 0
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 5.53,
+    "output_sha256": "a76168db7e67093b2dbd78f5c53b884633a7de0af9ca56389deda5a1fa57f98f"
   },
   {
     "output": "iron_impact_muffled_0.wav",
@@ -218,7 +242,9 @@
     "duration": 0.39078,
     "peak_dbfs": -9.35,
     "rms_dbfs": -29.27,
-    "seam_delta_pcm16": 0
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 1.62,
+    "output_sha256": "686a7aa9d9d031c8626538d6c3b802876620bf2804fbad93a8b584e37c71c53e"
   },
   {
     "output": "iron_impact_muffled_1.wav",
@@ -235,7 +261,9 @@
     "duration": 0.26141,
     "peak_dbfs": -11.46,
     "rms_dbfs": -28.45,
-    "seam_delta_pcm16": 0
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 0.81,
+    "output_sha256": "4c55654d0c6a0d4de84e5d713aba4562189e997a43d88920f845313b2eb74bc8"
   },
   {
     "output": "iron_impact_resonant.wav",
@@ -252,7 +280,9 @@
     "duration": 0.43166,
     "peak_dbfs": -8.72,
     "rms_dbfs": -25.73,
-    "seam_delta_pcm16": 0
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 6.75,
+    "output_sha256": "f57ed3208fe86cc10af7ad01df2eaf26676e7dd9b5eaa393608dbfb00c329419"
   },
   {
     "output": "iron_tool_impact_0.wav",
@@ -269,7 +299,9 @@
     "duration": 0.22547,
     "peak_dbfs": -8.25,
     "rms_dbfs": -23.34,
-    "seam_delta_pcm16": 0
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 9.78,
+    "output_sha256": "7d2f1c621867994814a1044f623936ed45c2e7611c61f3e737f76cffee2cc829"
   },
   {
     "output": "stone_crumbled_0.wav",
@@ -286,7 +318,9 @@
     "duration": 2.30503,
     "peak_dbfs": -8.88,
     "rms_dbfs": -39.46,
-    "seam_delta_pcm16": 0
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 28.5,
+    "output_sha256": "49c784da3a0c1b15fa1ca9c57e473bc78f16194150755b0ad9c4ca92a738026d"
   },
   {
     "output": "stone_crumbled_1.wav",
@@ -303,7 +337,9 @@
     "duration": 3.50581,
     "peak_dbfs": -8.06,
     "rms_dbfs": -36.81,
-    "seam_delta_pcm16": 0
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 88.09,
+    "output_sha256": "5a61e3e4f35309fa9c9a09c42f8946842650a4f5583d445691fd5d5ebe35b984"
   },
   {
     "output": "stone_grinding_0.wav",
@@ -320,7 +356,9 @@
     "duration": 0.78591,
     "peak_dbfs": -9.01,
     "rms_dbfs": -29.92,
-    "seam_delta_pcm16": 0
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 74.28,
+    "output_sha256": "ef4cc0667971e65faf9ea66500cd6c3733040185a687d78482717f6f09019dfe"
   },
   {
     "output": "stone_grinding_1.wav",
@@ -337,7 +375,9 @@
     "duration": 0.8335,
     "peak_dbfs": -8.8,
     "rms_dbfs": -27.4,
-    "seam_delta_pcm16": 0
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 195.62,
+    "output_sha256": "b58f4729c7c2bbdf64e193f525376d84ae56e954a9f601514bd87cf58b3d4e2a"
   },
   {
     "output": "stone_grinding_2.wav",
@@ -354,7 +394,9 @@
     "duration": 0.79563,
     "peak_dbfs": -8.77,
     "rms_dbfs": -27.18,
-    "seam_delta_pcm16": 0
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 24.56,
+    "output_sha256": "ce6038d9ca8e7e53e99020214a00c29176fe0882d069ae87fbe45af985028243"
   },
   {
     "output": "tool_axe_impact_wood_0.wav",
@@ -371,7 +413,9 @@
     "duration": 0.31612,
     "peak_dbfs": -7.45,
     "rms_dbfs": -29.71,
-    "seam_delta_pcm16": 0
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 13.78,
+    "output_sha256": "3416422ccbb9ac49bd06d209a93263b3f1f3368384c162e78a233e3971280ce5"
   },
   {
     "output": "tool_axe_impact_wood_1.wav",
@@ -388,7 +432,9 @@
     "duration": 0.31684,
     "peak_dbfs": -7.16,
     "rms_dbfs": -26.87,
-    "seam_delta_pcm16": 0
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 28.19,
+    "output_sha256": "fdd845b630029be5d92c64ca9160e719df5e12a3eb66bbefe1f87d55873418f2"
   },
   {
     "output": "tool_axe_impact_wood_2.wav",
@@ -405,7 +451,9 @@
     "duration": 0.42538,
     "peak_dbfs": -7.7,
     "rms_dbfs": -27.57,
-    "seam_delta_pcm16": 0
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 34.72,
+    "output_sha256": "465d6d5042ae96b6c077db5275f1cb861966758cdd87ab42dded13dbf45d0ac5"
   },
   {
     "output": "tool_axe_impact_wood_3.wav",
@@ -422,7 +470,9 @@
     "duration": 0.22572,
     "peak_dbfs": -7.89,
     "rms_dbfs": -25.31,
-    "seam_delta_pcm16": 0
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 34.31,
+    "output_sha256": "2e154807f085c54d17ad0e171068301d98f3b9e94c3d39769b47f995cd282eec"
   },
   {
     "output": "wood_brake_0.wav",
@@ -439,7 +489,9 @@
     "duration": 0.5905,
     "peak_dbfs": -8.16,
     "rms_dbfs": -30.68,
-    "seam_delta_pcm16": 0
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 13.88,
+    "output_sha256": "e9f4b0f1ad9f45fc90eb7d0db3e0cf7c936b3f55419321d6437033a0524c4f86"
   },
   {
     "output": "wood_drop_0.wav",
@@ -456,7 +508,9 @@
     "duration": 0.67119,
     "peak_dbfs": -9.07,
     "rms_dbfs": -31.89,
-    "seam_delta_pcm16": 0
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 18.03,
+    "output_sha256": "d129b22b49e14b1f6fd50a40b58cce47c1dcc9a54c6cc2bc56e2e26726df99b1"
   },
   {
     "output": "wood_drop_1.wav",
@@ -473,7 +527,9 @@
     "duration": 0.64422,
     "peak_dbfs": -9.24,
     "rms_dbfs": -28.59,
-    "seam_delta_pcm16": 0
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 25.25,
+    "output_sha256": "de54fb633c26067e71791f41eb6e191e8521c402252e905a55da52348625f5a1"
   },
   {
     "output": "wood_pickup_0.wav",
@@ -490,7 +546,9 @@
     "duration": 0.62653,
     "peak_dbfs": -9.09,
     "rms_dbfs": -32.47,
-    "seam_delta_pcm16": 0
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 12.84,
+    "output_sha256": "5422847994d78d5f4cb66ad12be22ff6f40ed864660148a06992d59c070bc1ff"
   },
   {
     "output": "stone_broke.wav",
@@ -507,7 +565,9 @@
     "duration": 0.90622,
     "peak_dbfs": -10.13,
     "rms_dbfs": -36.36,
-    "seam_delta_pcm16": 0
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 14.38,
+    "output_sha256": "9ac59c34850c7c1d668222f1c3623b16363c0a26e52559d296776da880a7d347"
   },
   {
     "output": "forest_ambience.wav",
@@ -525,7 +585,9 @@
     "duration": 30.0,
     "peak_dbfs": -18.34,
     "rms_dbfs": -46.07,
-    "seam_delta_pcm16": 14
+    "seam_delta_pcm16": 14,
+    "first_strong_ms": 822.71,
+    "output_sha256": "023e7384315e40af6c33215188a6c3a7a4e397aba753bee6f8548dcfe24622da"
   },
   {
     "output": "forest_morning.wav",
@@ -543,7 +605,9 @@
     "duration": 30.0,
     "peak_dbfs": -21.93,
     "rms_dbfs": -43.83,
-    "seam_delta_pcm16": 191
+    "seam_delta_pcm16": 191,
+    "first_strong_ms": 0.38,
+    "output_sha256": "d7d45a4c08780181d71eaa9bac90262da7d2bd8fae9028323943e4731f8fd718"
   },
   {
     "output": "rain_heavy_recorded.wav",
@@ -562,7 +626,9 @@
     "duration": 30.0,
     "peak_dbfs": -13.74,
     "rms_dbfs": -36.91,
-    "seam_delta_pcm16": 69
+    "seam_delta_pcm16": 69,
+    "first_strong_ms": 0.0,
+    "output_sha256": "098c53a8d5c794bf5aff2fd73818ac8ad77aa1b8738b20a2ccaf13ba648f4e4f"
   },
   {
     "output": "bad_weather_recorded.wav",
@@ -581,7 +647,9 @@
     "duration": 30.0,
     "peak_dbfs": -14.75,
     "rms_dbfs": -30.78,
-    "seam_delta_pcm16": 225
+    "seam_delta_pcm16": 225,
+    "first_strong_ms": 0.12,
+    "output_sha256": "d685ffa0fd0af76954145ffd7f26039e8eca3a9dc01fec83553626227cddc4d3"
   },
   {
     "output": "foliage_rustle_recorded.wav",
@@ -600,7 +668,9 @@
     "duration": 12.0,
     "peak_dbfs": -16.74,
     "rms_dbfs": -30.69,
-    "seam_delta_pcm16": 883
+    "seam_delta_pcm16": 883,
+    "first_strong_ms": 0.0,
+    "output_sha256": "63ea601efcc11c1b4394557a58a2e7c4c1e0504dea390e4ac513cf8608f4b769"
   },
   {
     "output": "small_waterfall_recorded.wav",
@@ -619,6 +689,683 @@
     "duration": 14.0,
     "peak_dbfs": -17.55,
     "rms_dbfs": -33.42,
-    "seam_delta_pcm16": 12
+    "seam_delta_pcm16": 12,
+    "first_strong_ms": 0.04,
+    "output_sha256": "20ee60d99b7dd81f767728459c069b5e5d914f17a125e73294da9a6158658e09"
+  },
+  {
+    "output": "ground_step_0.wav",
+    "meaning": "Boot tread on vegetated ground: muted gravel foot contact and quiet actual foliage rustle",
+    "layers": [
+      {
+        "source": "wav/gravel_footstep_0.wav",
+        "sha256": "1d0838e17992e57e531208d55e976e8a22369682bfc3982ff308e8b91f4a8da9",
+        "trim_s": [
+          0.005,
+          0.23
+        ],
+        "gain_db": -5,
+        "delay_s": 0,
+        "lowpass_hz": 1800
+      },
+      {
+        "source": "Downloads/oliage-rustle.mp3",
+        "sha256": "57b61bc3c59372bc2935783c37fa6d25f9009baaa1962848c9ff24004ec97300",
+        "trim_s": [
+          1.53,
+          1.87
+        ],
+        "gain_db": 2,
+        "delay_s": 0.005,
+        "lowpass_hz": 3700
+      }
+    ],
+    "frames": 11040,
+    "rate": 32000,
+    "channels": 1,
+    "duration": 0.345,
+    "peak_dbfs": -19.7,
+    "rms_dbfs": -39.51,
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 5.0,
+    "output_sha256": "f51b578ac9fd814055b9f6e7226e46f181a685ca3c9a30d05a3ac6fad9ec3943"
+  },
+  {
+    "output": "ground_step_1.wav",
+    "meaning": "Boot tread on vegetated ground: muted gravel foot contact and quiet actual foliage rustle",
+    "layers": [
+      {
+        "source": "wav/gravel_footstep_1.wav",
+        "sha256": "cde7c47f825a4b92abf0ad65838d45792ebe232983bc47e7fdc782d771880e9b",
+        "trim_s": [
+          0.004,
+          0.26
+        ],
+        "gain_db": -5,
+        "delay_s": 0,
+        "lowpass_hz": 1800
+      },
+      {
+        "source": "Downloads/oliage-rustle-3.mp3",
+        "sha256": "d9b9aee1ce60184c3da3e03e0f1c03a180dcca9bdb79e23565a713459ca6594c",
+        "trim_s": [
+          0.96,
+          1.32
+        ],
+        "gain_db": 2,
+        "delay_s": 0.005,
+        "lowpass_hz": 3700
+      }
+    ],
+    "frames": 11680,
+    "rate": 32000,
+    "channels": 1,
+    "duration": 0.365,
+    "peak_dbfs": -16.42,
+    "rms_dbfs": -37.07,
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 4.44,
+    "output_sha256": "a0f06849302805025d717016e7ca105b138fe6250039330e835c0eef93b1b9d4"
+  },
+  {
+    "output": "ground_step_2.wav",
+    "meaning": "Boot tread on vegetated ground: muted gravel foot contact and quiet actual foliage rustle",
+    "layers": [
+      {
+        "source": "wav/gravel_footstep_7.wav",
+        "sha256": "2062e1b97b939d109baec291f0e22336f2abda78a66d0741753d7bc5eb99e67a",
+        "trim_s": [
+          0.004,
+          0.26
+        ],
+        "gain_db": -5,
+        "delay_s": 0,
+        "lowpass_hz": 1800
+      },
+      {
+        "source": "Downloads/oliage-rustle-3.mp3",
+        "sha256": "d9b9aee1ce60184c3da3e03e0f1c03a180dcca9bdb79e23565a713459ca6594c",
+        "trim_s": [
+          6.01,
+          6.37
+        ],
+        "gain_db": 2,
+        "delay_s": 0.005,
+        "lowpass_hz": 3700
+      }
+    ],
+    "frames": 11680,
+    "rate": 32000,
+    "channels": 1,
+    "duration": 0.365,
+    "peak_dbfs": -19.08,
+    "rms_dbfs": -37.04,
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 4.28,
+    "output_sha256": "f21c87bb2f29d16173ac7e6a41dad600c8947e18cc8301e23e6d4da2f753e7ee"
+  },
+  {
+    "output": "ground_step_3.wav",
+    "meaning": "Boot tread on vegetated ground: muted gravel foot contact and quiet actual foliage rustle",
+    "layers": [
+      {
+        "source": "wav/gravel_footstep_9.wav",
+        "sha256": "9ed3630cb7fb852bcdf0f0dacf55c1f1d4dddf3d60457a31e9aa81c1152642f2",
+        "trim_s": [
+          0.004,
+          0.24
+        ],
+        "gain_db": -5,
+        "delay_s": 0,
+        "lowpass_hz": 1800
+      },
+      {
+        "source": "Downloads/oliage-rustle.mp3",
+        "sha256": "57b61bc3c59372bc2935783c37fa6d25f9009baaa1962848c9ff24004ec97300",
+        "trim_s": [
+          2.08,
+          2.4
+        ],
+        "gain_db": 2,
+        "delay_s": 0.005,
+        "lowpass_hz": 3700
+      }
+    ],
+    "frames": 10400,
+    "rate": 32000,
+    "channels": 1,
+    "duration": 0.325,
+    "peak_dbfs": -19.2,
+    "rms_dbfs": -36.67,
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 4.72,
+    "output_sha256": "80a6832b163a033c65375918ee022f50fa7276a116e94dac9c37eb305b9b8fa1"
+  },
+  {
+    "output": "bridge_step_0.wav",
+    "meaning": "Designed boot contact on timber deck: quiet tread plus muted wooden knock",
+    "layers": [
+      {
+        "source": "wav/gravel_footstep_0.wav",
+        "sha256": "1d0838e17992e57e531208d55e976e8a22369682bfc3982ff308e8b91f4a8da9",
+        "trim_s": [
+          0.004,
+          0.21
+        ],
+        "gain_db": -12,
+        "delay_s": 0,
+        "lowpass_hz": 1300
+      },
+      {
+        "source": "Downloads/cdbb020016ace5f.mp3",
+        "sha256": "4bb216c6c70f4362cd90f23dbef7997329456c42ecb65a64212b789665d8f424",
+        "trim_s": [
+          0.0,
+          0.17
+        ],
+        "gain_db": -13,
+        "delay_s": 0,
+        "lowpass_hz": 1600
+      }
+    ],
+    "frames": 6592,
+    "rate": 32000,
+    "channels": 1,
+    "duration": 0.206,
+    "peak_dbfs": -16.08,
+    "rms_dbfs": -36.67,
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 14.78,
+    "output_sha256": "c0fbfbe2be4bd4ed0e9ef75e264d2032fa826b1375160c610fa91bf0f152c781"
+  },
+  {
+    "output": "bridge_step_1.wav",
+    "meaning": "Designed boot contact on timber deck: quiet tread plus muted wooden knock",
+    "layers": [
+      {
+        "source": "wav/gravel_footstep_1.wav",
+        "sha256": "cde7c47f825a4b92abf0ad65838d45792ebe232983bc47e7fdc782d771880e9b",
+        "trim_s": [
+          0.004,
+          0.21
+        ],
+        "gain_db": -12,
+        "delay_s": 0,
+        "lowpass_hz": 1300
+      },
+      {
+        "source": "Downloads/cdbb020016ace5f.mp3",
+        "sha256": "4bb216c6c70f4362cd90f23dbef7997329456c42ecb65a64212b789665d8f424",
+        "trim_s": [
+          0.35,
+          0.51
+        ],
+        "gain_db": -13,
+        "delay_s": 0,
+        "lowpass_hz": 1600
+      }
+    ],
+    "frames": 6592,
+    "rate": 32000,
+    "channels": 1,
+    "duration": 0.206,
+    "peak_dbfs": -13.14,
+    "rms_dbfs": -29.91,
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 16.94,
+    "output_sha256": "0e5bb51c280bb42dd0b1d9451001c20d61c1d19615442c6a179835ea9824a611"
+  },
+  {
+    "output": "bridge_step_2.wav",
+    "meaning": "Designed boot contact on timber deck: quiet tread plus muted wooden knock",
+    "layers": [
+      {
+        "source": "wav/gravel_footstep_7.wav",
+        "sha256": "2062e1b97b939d109baec291f0e22336f2abda78a66d0741753d7bc5eb99e67a",
+        "trim_s": [
+          0.004,
+          0.21
+        ],
+        "gain_db": -12,
+        "delay_s": 0,
+        "lowpass_hz": 1300
+      },
+      {
+        "source": "Downloads/cdbb020016ace5f.mp3",
+        "sha256": "4bb216c6c70f4362cd90f23dbef7997329456c42ecb65a64212b789665d8f424",
+        "trim_s": [
+          0.75,
+          0.91
+        ],
+        "gain_db": -13,
+        "delay_s": 0,
+        "lowpass_hz": 1600
+      }
+    ],
+    "frames": 6592,
+    "rate": 32000,
+    "channels": 1,
+    "duration": 0.206,
+    "peak_dbfs": -12.27,
+    "rms_dbfs": -29.68,
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 5.12,
+    "output_sha256": "db41001740ae92a90e90a52140b9502eab196eac65bddec05c0ec8834d767824"
+  },
+  {
+    "output": "axe_chip_0.wav",
+    "meaning": "Axe impact followed by faint wood splinter crack",
+    "layers": [
+      {
+        "source": "wav/tool_axe_impact_wood_0.wav",
+        "sha256": "3416422ccbb9ac49bd06d209a93263b3f1f3368384c162e78a233e3971280ce5",
+        "trim_s": [
+          0.009,
+          0.235
+        ],
+        "gain_db": 0,
+        "delay_s": 0
+      },
+      {
+        "source": "wav/wood_brake_0.wav",
+        "sha256": "e9f4b0f1ad9f45fc90eb7d0db3e0cf7c936b3f55419321d6437033a0524c4f86",
+        "trim_s": [
+          0.022,
+          0.135
+        ],
+        "gain_db": -15,
+        "delay_s": 0.027,
+        "lowpass_hz": 3500
+      }
+    ],
+    "frames": 7232,
+    "rate": 32000,
+    "channels": 1,
+    "duration": 0.226,
+    "peak_dbfs": -7.45,
+    "rms_dbfs": -28.22,
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 4.78,
+    "output_sha256": "242ac2cc09db845c188408ed96831c83044331666722c2cd60c6831d296c548d"
+  },
+  {
+    "output": "axe_chip_1.wav",
+    "meaning": "Axe impact plus faint wood grain cracking",
+    "layers": [
+      {
+        "source": "wav/tool_axe_impact_wood_2.wav",
+        "sha256": "465d6d5042ae96b6c077db5275f1cb861966758cdd87ab42dded13dbf45d0ac5",
+        "trim_s": [
+          0.029,
+          0.25
+        ],
+        "gain_db": -1,
+        "delay_s": 0
+      },
+      {
+        "source": "wav/wood_brake_0.wav",
+        "sha256": "e9f4b0f1ad9f45fc90eb7d0db3e0cf7c936b3f55419321d6437033a0524c4f86",
+        "trim_s": [
+          0.04,
+          0.17
+        ],
+        "gain_db": -17,
+        "delay_s": 0.035,
+        "lowpass_hz": 3500
+      }
+    ],
+    "frames": 7072,
+    "rate": 32000,
+    "channels": 1,
+    "duration": 0.221,
+    "peak_dbfs": -8.7,
+    "rms_dbfs": -25.73,
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 5.72,
+    "output_sha256": "e627eed449c2d0763b484242d55f940ebc314f469394ebf57032bb672250a2fc"
+  },
+  {
+    "output": "ore_pick_0.wav",
+    "meaning": "Pickaxe against iron-bearing rock: tool strike and small stone fragments",
+    "layers": [
+      {
+        "source": "wav/iron_tool_impact_0.wav",
+        "sha256": "7d2f1c621867994814a1044f623936ed45c2e7611c61f3e737f76cffee2cc829",
+        "trim_s": [
+          0.006,
+          0.195
+        ],
+        "gain_db": -4,
+        "delay_s": 0,
+        "lowpass_hz": 4200
+      },
+      {
+        "source": "Downloads/kamni-zvuki.mp3",
+        "sha256": "5a3cb8f7ebb4fc68d084c18644da7a7147b24cec882b49395321ff19b898d409",
+        "trim_s": [
+          6.34,
+          6.76
+        ],
+        "gain_db": -19,
+        "delay_s": 0.02,
+        "lowpass_hz": 4000
+      }
+    ],
+    "frames": 14080,
+    "rate": 32000,
+    "channels": 1,
+    "duration": 0.44,
+    "peak_dbfs": -12.02,
+    "rms_dbfs": -30.64,
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 3.84,
+    "output_sha256": "ddc957f69c99d6c2b75ee659665c45c11cdb6a7694b3484e8c5de4f9b65a21f9"
+  },
+  {
+    "output": "ore_pick_1.wav",
+    "meaning": "Pickaxe against iron-bearing rock: brief muted tool strike and small rock fragments (no scraping)",
+    "layers": [
+      {
+        "source": "wav/iron_impact_muffled_0.wav",
+        "sha256": "686a7aa9d9d031c8626538d6c3b802876620bf2804fbad93a8b584e37c71c53e",
+        "trim_s": [
+          0,
+          0.16
+        ],
+        "gain_db": -3,
+        "delay_s": 0,
+        "lowpass_hz": 4200
+      },
+      {
+        "source": "Downloads/kamni-zvuki.mp3",
+        "sha256": "5a3cb8f7ebb4fc68d084c18644da7a7147b24cec882b49395321ff19b898d409",
+        "trim_s": [
+          11.02,
+          11.29
+        ],
+        "gain_db": -21,
+        "delay_s": 0.027,
+        "lowpass_hz": 3800
+      }
+    ],
+    "frames": 9504,
+    "rate": 32000,
+    "channels": 1,
+    "duration": 0.297,
+    "peak_dbfs": -12.61,
+    "rms_dbfs": -31.31,
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 1.72,
+    "output_sha256": "84924c88d9fd4254ea6311a6a36771ac5223e914644f0d38f2d9eb14c0ec5c51"
+  },
+  {
+    "output": "stone_pick_0.wav",
+    "meaning": "Blunt pickaxe impact and short real stone fragment clatter (no scraping)",
+    "layers": [
+      {
+        "source": "wav/iron_tool_impact_0.wav",
+        "sha256": "7d2f1c621867994814a1044f623936ed45c2e7611c61f3e737f76cffee2cc829",
+        "trim_s": [
+          0.006,
+          0.18
+        ],
+        "gain_db": -4,
+        "delay_s": 0,
+        "lowpass_hz": 1900
+      },
+      {
+        "source": "Downloads/kamni-zvuki.mp3",
+        "sha256": "5a3cb8f7ebb4fc68d084c18644da7a7147b24cec882b49395321ff19b898d409",
+        "trim_s": [
+          11.02,
+          11.23
+        ],
+        "gain_db": -23,
+        "delay_s": 0.027,
+        "lowpass_hz": 3800
+      }
+    ],
+    "frames": 7584,
+    "rate": 32000,
+    "channels": 1,
+    "duration": 0.237,
+    "peak_dbfs": -14.68,
+    "rms_dbfs": -30.75,
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 3.84,
+    "output_sha256": "73ea1405c55affab0dec57f21f09c21fd38b201e9f2d358ccd2cf2f859b19e3b"
+  },
+  {
+    "output": "stone_pick_1.wav",
+    "meaning": "Dull pickaxe strike, brief stone fracture and a small falling chip tail (no scraping)",
+    "layers": [
+      {
+        "source": "wav/iron_impact_muffled_1.wav",
+        "sha256": "4c55654d0c6a0d4de84e5d713aba4562189e997a43d88920f845313b2eb74bc8",
+        "trim_s": [
+          0.004,
+          0.095
+        ],
+        "gain_db": -7,
+        "delay_s": 0,
+        "lowpass_hz": 1700
+      },
+      {
+        "source": "wav/stone_broke.wav",
+        "sha256": "9ac59c34850c7c1d668222f1c3623b16363c0a26e52559d296776da880a7d347",
+        "trim_s": [
+          0.008,
+          0.155
+        ],
+        "gain_db": -6,
+        "delay_s": 0.004,
+        "lowpass_hz": 3800
+      },
+      {
+        "source": "Downloads/kamni-zvuki.mp3",
+        "sha256": "5a3cb8f7ebb4fc68d084c18644da7a7147b24cec882b49395321ff19b898d409",
+        "trim_s": [
+          6.397,
+          6.65
+        ],
+        "gain_db": -23,
+        "delay_s": 0.041,
+        "lowpass_hz": 3800
+      }
+    ],
+    "frames": 9408,
+    "rate": 32000,
+    "channels": 1,
+    "duration": 0.294,
+    "peak_dbfs": -14.16,
+    "rms_dbfs": -36.18,
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 8.06,
+    "output_sha256": "59b7832ad4d21a1cc5ae95920bfe069fa2bad79557ebb17a8ec3fa206e9d82d9"
+  },
+  {
+    "output": "mineral_handle_0.wav",
+    "meaning": "Lifting/handling a mineral: short stone scraping, quiet stone grit",
+    "layers": [
+      {
+        "source": "Downloads/59018dacd1c65c3.mp3",
+        "sha256": "52d6dbd04f97eb2cd41572d1e4dd9a04048c4a68f99b4a27852bbcf62b26b03e",
+        "trim_s": [
+          0.255,
+          0.64
+        ],
+        "gain_db": -21,
+        "delay_s": 0,
+        "lowpass_hz": 4200
+      },
+      {
+        "source": "Downloads/kamni-zvuki.mp3",
+        "sha256": "5a3cb8f7ebb4fc68d084c18644da7a7147b24cec882b49395321ff19b898d409",
+        "trim_s": [
+          6.4,
+          6.65
+        ],
+        "gain_db": -25,
+        "delay_s": 0.022,
+        "lowpass_hz": 4200
+      }
+    ],
+    "frames": 12320,
+    "rate": 32000,
+    "channels": 1,
+    "duration": 0.385,
+    "peak_dbfs": -24.13,
+    "rms_dbfs": -42.78,
+    "seam_delta_pcm16": 1,
+    "first_strong_ms": 4.06,
+    "output_sha256": "03d2d969c9ebf856363978e4138a149584864dea5578528305b3266e813470e3"
+  },
+  {
+    "output": "mineral_drop_0.wav",
+    "meaning": "Placing mineral stock: small rock clatter without a breaking event",
+    "layers": [
+      {
+        "source": "Downloads/kamni-zvuki.mp3",
+        "sha256": "5a3cb8f7ebb4fc68d084c18644da7a7147b24cec882b49395321ff19b898d409",
+        "trim_s": [
+          6.397,
+          6.83
+        ],
+        "gain_db": -12,
+        "delay_s": 0,
+        "lowpass_hz": 4200
+      },
+      {
+        "source": "wav/stone_grinding_0.wav",
+        "sha256": "ef4cc0667971e65faf9ea66500cd6c3733040185a687d78482717f6f09019dfe",
+        "trim_s": [
+          0.22,
+          0.55
+        ],
+        "gain_db": -13,
+        "delay_s": 0.03,
+        "lowpass_hz": 3000
+      }
+    ],
+    "frames": 13856,
+    "rate": 32000,
+    "channels": 1,
+    "duration": 0.433,
+    "peak_dbfs": -12.05,
+    "rms_dbfs": -36.21,
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 6.75,
+    "output_sha256": "111525cf17adb4deba94fa11fa3fc58bfb6448b9ea65c30f119f6e1b43fa0943"
+  },
+  {
+    "output": "mineral_drop_1.wav",
+    "meaning": "Placing mineral stock: small rock clatter and scraping",
+    "layers": [
+      {
+        "source": "Downloads/kamni-zvuki.mp3",
+        "sha256": "5a3cb8f7ebb4fc68d084c18644da7a7147b24cec882b49395321ff19b898d409",
+        "trim_s": [
+          10.957,
+          11.33
+        ],
+        "gain_db": -13,
+        "delay_s": 0,
+        "lowpass_hz": 4200
+      },
+      {
+        "source": "Downloads/59018dacd1c65c3.mp3",
+        "sha256": "52d6dbd04f97eb2cd41572d1e4dd9a04048c4a68f99b4a27852bbcf62b26b03e",
+        "trim_s": [
+          0.23,
+          0.47
+        ],
+        "gain_db": -23,
+        "delay_s": 0.025,
+        "lowpass_hz": 3200
+      }
+    ],
+    "frames": 11936,
+    "rate": 32000,
+    "channels": 1,
+    "duration": 0.373,
+    "peak_dbfs": -11.41,
+    "rms_dbfs": -35.79,
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 5.0,
+    "output_sha256": "1f1166dcac9f1601ef16f10ef6e185352f6ddeda5d1589ef50008b0b3a5861fa"
+  },
+  {
+    "output": "fiber_handle_0.wav",
+    "meaning": "Quiet foliage handling: overlapping two real rustle excerpts",
+    "layers": [
+      {
+        "source": "Downloads/oliage-rustle.mp3",
+        "sha256": "57b61bc3c59372bc2935783c37fa6d25f9009baaa1962848c9ff24004ec97300",
+        "trim_s": [
+          1.54,
+          1.92
+        ],
+        "gain_db": 5,
+        "delay_s": 0,
+        "lowpass_hz": 5500
+      },
+      {
+        "source": "Downloads/oliage-rustle-3.mp3",
+        "sha256": "d9b9aee1ce60184c3da3e03e0f1c03a180dcca9bdb79e23565a713459ca6594c",
+        "trim_s": [
+          0.97,
+          1.22
+        ],
+        "gain_db": -1,
+        "delay_s": 0.026,
+        "lowpass_hz": 4200
+      }
+    ],
+    "frames": 12160,
+    "rate": 32000,
+    "channels": 1,
+    "duration": 0.38,
+    "peak_dbfs": -19.09,
+    "rms_dbfs": -41.25,
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 1.88,
+    "output_sha256": "524e4124c5a3561ba6944323aa294de1142845f5c882390f011f3f6689ef1443"
+  },
+  {
+    "output": "fiber_handle_1.wav",
+    "meaning": "Gathering or carrying plant fibers: shorter alternate foliage movement",
+    "layers": [
+      {
+        "source": "Downloads/oliage-rustle-3.mp3",
+        "sha256": "d9b9aee1ce60184c3da3e03e0f1c03a180dcca9bdb79e23565a713459ca6594c",
+        "trim_s": [
+          6.0,
+          6.35
+        ],
+        "gain_db": 5,
+        "delay_s": 0,
+        "lowpass_hz": 5500
+      },
+      {
+        "source": "Downloads/oliage-rustle.mp3",
+        "sha256": "57b61bc3c59372bc2935783c37fa6d25f9009baaa1962848c9ff24004ec97300",
+        "trim_s": [
+          0.94,
+          1.18
+        ],
+        "gain_db": -1,
+        "delay_s": 0.018,
+        "lowpass_hz": 4300
+      }
+    ],
+    "frames": 11200,
+    "rate": 32000,
+    "channels": 1,
+    "duration": 0.35,
+    "peak_dbfs": -18.37,
+    "rms_dbfs": -40.03,
+    "seam_delta_pcm16": 1,
+    "first_strong_ms": 2.53,
+    "output_sha256": "6559acbb862b2ea9eedab8d6e9215f9b9ef3f174911271fbb13d3b624d328034"
   }
 ]
