@@ -14,7 +14,7 @@ struct PresentationWorld {
     scene::SceneComponents authority_scene{};
     ecs::EcsComponent authority_link{};
     PresentationLink *links{},*retired{};
-    uint32_t retired_count{};
+    uint32_t retired_count{},retired_capacity{};
     uint32_t authority_capacity{};
 };
 bool presentation_create(PresentationWorld *,const ecs::EcsWorld *authority,

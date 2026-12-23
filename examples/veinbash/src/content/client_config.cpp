@@ -1,5 +1,6 @@
 #include "content/client_config.hpp"
 #include "content/match_config.hpp"
+#include "content/content.hpp"
 #include "content/lua_read.hpp"
 #include <float.h>
 #include "veingine/script/native.hpp"
@@ -136,7 +137,7 @@ int parse(lua_State *l) {
         "snap_toggle_input","placement_snap_enabled","camera_pitch","camera_fov","min_height","max_height","camera_height","camera_speed","zoom_step","drag_threshold","pick_radius",
         "shadow_extent","shadow_caster_margin","shadow_depth","shadow_bias","exposure","sun_intensity","ao_radius","ao_strength","ao_bias","fog_memory_darkness",
         "rim_strength","rim_power","fog_density","fog_falloff","fog_base","group_double_click_ms","window_width","window_height","hud_height","map_side","header_height",
-        "frame_hz","background_frame_hz","max_catchup","shadow_resolution","shadow_pcf","ao_samples","terrain_texture_cells","colors","sun_rotation","sky","bounce","rim","fog"});
+        "frame_hz","background_frame_hz","max_catchup","presentation","shadow_resolution","shadow_pcf","ao_samples","terrain_texture_cells","colors","sun_rotation","sky","bounce","rim","fog"});
     string(l, 1, "title", c.title, sizeof(c.title));
     string(l, 1, "scenario_title", c.scenario_title, sizeof(c.scenario_title));
     string(l, 1, "font", c.font, sizeof(c.font));
@@ -203,6 +204,15 @@ int parse(lua_State *l) {
     I(map_side, 64, c.hud_height - 24);
     I(header_height, 30, 80);
     I(frame_hz,20,240);I(background_frame_hz,1,c.frame_hz);I(max_catchup,1,8);
+    lua_read::field(l,1,"presentation");
+    require(l,lua_istable(l,-1),"presentation ECS limits");
+    const int view=lua_gettop(l);
+    lua_read::keys(l,view,{"max_entities","max_components","max_archetypes"});
+    c.presentation_limits.max_entities=uint32_t(integer(l,view,"max_entities",1,10000000));
+    c.presentation_limits.max_components=uint32_t(integer(l,view,"max_components",1,65536));
+    c.presentation_limits.max_archetypes=uint32_t(integer(l,view,"max_archetypes",1,65536));
+    lua_pop(l,1);
+
     I(shadow_resolution, 128, 8192); I(shadow_pcf,0,4); I(ao_samples,0,32); I(terrain_texture_cells,1,128);
 #undef I
     lua_read::field(l, 1, "colors");
@@ -264,6 +274,29 @@ assets::AssetError decode(const assets::AssetInput &in, assets::AssetArena *aren
 }
 } // namespace
 assets::AssetLoader client_config_loader() { return {decode, nullptr, nullptr, nullptr}; }
+bool client_presentation_config(const ClientConfig &view,const MatchConfig &match,const Content &content,
+                                PresentationAssetCounts assets,ecs::EcsConfig *out){
+    const auto limits=view.presentation_limits;
+    if(!out||!limits.max_entities||!limits.max_components||!limits.max_archetypes||
+       !assets.actor_entities||(content.object_count&&!content.objects))return false;
+    // Every actor owns at most this many actual proxy/body/attachment entities.
+    // Product fits uint64_t; reject early against the authored view ceiling
+    // before adding the independent categories.
+    uint64_t required=uint64_t(actor_body_limit(match.actors))*assets.actor_entities;
+    if(required>limits.max_entities)return false;
+    // Resource-bearing objects are represented by deposit roots, not another
+    // map-object proxy. The remaining authored objects each bind one root.
+    for(uint32_t i=0;i<content.object_count;++i)required+=content.objects[i].resource==nullptr;
+    // construction_remaining is a lifetime quota (decremented on placement,
+    // not returned on completion). At most one HQ root per match player.
+    required+=uint64_t(assets.deposits)+match.construction_limit+match.player_count+
+        assets.scenery+assets.bridges+uint64_t(assets.water)+assets.audio_emitters;
+    constexpr uint32_t terrain_entities=1,camera_entities=1,light_entities=1;
+    required+=terrain_entities+camera_entities+light_entities;
+    if(required>limits.max_entities)return false;
+    *out={uint32_t(required),limits.max_components,limits.max_archetypes};
+    return true;
+}
 bool client_pacing_valid(const ClientConfig &view,const MatchConfig &match){
     if(!view.frame_hz||!view.background_frame_hz||view.background_frame_hz>view.frame_hz||!view.max_catchup||
        !match.step_ns||match.step_ns>UINT64_MAX/view.max_catchup)return false;

@@ -1,9 +1,16 @@
 #pragma once
 #include "veingine/assets/loader.hpp"
+#include "veingine/ecs/world.hpp"
 #include "content/portrait_settings.hpp"
 
 namespace veingine::examples::veinbash {
 struct MatchConfig;
+struct Content;
+// Resident view assets determine these counts before any ECS allocation.
+struct PresentationAssetCounts {
+    uint32_t actor_entities, deposits, scenery, bridges, audio_emitters;
+    bool water;
+};
 struct ClientPlayerColor {char id[128];float tint[3];};
 struct ClientPalette {
     float clear[3], light[3], ambient[3], ground[3], rough[3], blocked[3], ui_panel[3], ui_accent[3],
@@ -45,6 +52,7 @@ struct ClientConfig {
         drag_threshold, pick_radius;
     uint32_t window_width, window_height, hud_height, map_side, header_height;
     uint32_t frame_hz,background_frame_hz,max_catchup;
+    ecs::EcsConfig presentation_limits; // max_entities is a ceiling, not the allocated size
     uint32_t shadow_resolution, shadow_pcf, ao_samples, terrain_texture_cells;
     float exposure, ao_radius, ao_strength, ao_bias, sun_intensity;
     float sky[3], bounce[3], rim[3], fog[3], sun_rotation[4];
@@ -63,6 +71,10 @@ struct ClientConfig {
 // a restricted Lua configuration once into an arena; no file reading in client.
 assets::AssetLoader client_config_loader();
 // Nominal foreground/background pacing must fit the actual integer-ns catch-up budget.
+// Resolve the exact safe view entity bound using lifetime match quotas and
+// loaded visual counts. Authored view limits do not alter the match config.
+// Failure leaves output untouched.
+bool client_presentation_config(const ClientConfig &,const MatchConfig &,const Content &,PresentationAssetCounts,ecs::EcsConfig *out);
 bool client_pacing_valid(const ClientConfig &,const MatchConfig &);
 bool client_view_bind(const ClientConfig &,const MatchConfig &,uint32_t *local_player);
 } // namespace veingine::examples::veinbash

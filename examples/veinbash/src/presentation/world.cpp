@@ -24,7 +24,10 @@ bool presentation_create(PresentationWorld *out,const ecs::EcsWorld *authority,
     p.ecs=ecs::ecs_create(config);
     p.hierarchy=scene::hierarchy_create(config.max_entities);
     p.links=static_cast<PresentationLink *>(calloc(p.authority_capacity,sizeof(PresentationLink)));
-    p.retired=static_cast<PresentationLink *>(calloc(p.authority_capacity,sizeof(PresentationLink)));
+    // The reverse lookup deliberately indexes every authority slot, but the
+    // retired snapshot cannot contain more than the actual view entity count.
+    p.retired_capacity=p.authority_capacity<config.max_entities?p.authority_capacity:config.max_entities;
+    p.retired=static_cast<PresentationLink *>(calloc(p.retired_capacity,sizeof(PresentationLink)));
     const ecs::EcsComponentDesc link{sizeof(ecs::EcsEntity),alignof(ecs::EcsEntity),ecs::ECS_ARCHETYPE};
     if(!p.ecs||!p.hierarchy||!p.links||!p.retired||scene::scene_register(p.ecs,&p.scene)!=ecs::ECS_OK||
        ecs::ecs_register(p.ecs,link,&p.authority_link)!=ecs::ECS_OK){
@@ -102,7 +105,7 @@ bool presentation_sync(PresentationWorld &p){
             if(!ecs::ecs_alive(p.authority,actors[i])){
                 auto *visibility=static_cast<scene::Visibility *>(ecs::ecs_get(p.ecs,rows.entities[i],p.scene.visibility));
                 if(!visibility)return false;
-                if(p.retired_count>=p.authority_capacity)return false;
+                if(p.retired_count>=p.retired_capacity)return false;
                 visibility->visible=false;
                 p.retired[p.retired_count++]=link;
                 continue;

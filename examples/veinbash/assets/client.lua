@@ -24,6 +24,11 @@ client_config{
  window_width=1280,window_height=800,hud_height=208,map_side=180,header_height=46,
  -- Simulation ticks and maximum render FPS are independent.
  frame_hz=60,background_frame_hz=20,max_catchup=4,fog_memory_darkness=.64,
+ -- View-only allocation ceiling; actual entity capacity is resolved from the
+ -- loaded map/art, lifetime construction quota and actor render descendants.
+ -- Shipped scenario has ~2.4k resource roots, 512 live/retained bodies and 64 construction slots;
+ -- the ceiling leaves room for authored art growth but never preallocates all 8192.
+ presentation={max_entities=8192,max_components=64,max_archetypes=192},
  shadow_resolution=2048,shadow_extent=96,shadow_caster_margin=18,shadow_depth=180,shadow_bias=.00065,shadow_pcf=1,terrain_texture_cells=2,
  exposure=.90,sun_intensity=2.3,ao_radius=1.1,ao_strength=.72,ao_bias=.035,ao_samples=12,
  sun_rotation={-.4,.3,.12,.85},sky={.14,.20,.27},bounce={.075,.055,.034},rim={.32,.42,.55},fog={.10,.125,.15},

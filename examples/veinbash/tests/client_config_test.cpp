@@ -4,6 +4,10 @@
 #include "client/input/camera_scroll.hpp"
 #include "content/client_visuals.hpp"
 #include "content/prefab.hpp"
+#include "content/content.hpp"
+#include "presentation/world.hpp"
+#include "veingine/ecs/entity.hpp"
+#include "veingine/scene/hierarchy.hpp"
 #include "asset_wait.hpp"
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,6 +48,71 @@ int main(int argc,char **argv){
     v::MatchPlayerDef players[]{{"covenant","west",false},{"wayfarers","east",true}};
     v::MatchConfig match{};match.players=players;match.player_count=2;
     uint32_t local{};check(v::client_view_bind(*c,match,&local)&&local==0,"local view binds unique authored match owner");
+    // Exact view accounting is independent of the authoritative entity cap.
+    const v::MapObject objects[]{{"stone",0,0,0,1,1,1},{"tree",0,0,0,1,1,1,"wood"},{"ruin",0,0,0,1,1,1}};
+    v::Content content{};content.objects=objects;content.object_count=3;
+    match.actors.max_actors=10;match.actors.max_bodies=12;match.construction_limit=3;match.world.ecs.max_entities=4096;
+    const v::PresentationAssetCounts counts{7,4,5,2,8,true};
+    veingine::ecs::EcsConfig view{};
+    check(c->presentation_limits.max_entities>0&&c->presentation_limits.max_components>0&&
+          c->presentation_limits.max_archetypes>0&&
+          v::client_presentation_config(*c,match,content,counts,&view)&&view.max_entities==114&&
+          view.max_components==c->presentation_limits.max_components&&view.max_archetypes==c->presentation_limits.max_archetypes,
+          "actual authored view limits, retained body and loaded-art quota bound");
+    match.world.ecs.max_entities=1000000;
+    check(v::client_presentation_config(*c,match,content,counts,&view)&&view.max_entities==114,
+          "unrelated authority capacity does not reserve view ECS rows");
+    auto limited=*c;limited.presentation_limits.max_entities=113;
+    const veingine::ecs::EcsConfig sentinel{11,22,33};view=sentinel;
+    check(!v::client_presentation_config(limited,match,content,counts,&view)&&
+          view.max_entities==sentinel.max_entities&&view.max_components==sentinel.max_components&&
+          view.max_archetypes==sentinel.max_archetypes,"insufficient view ceiling rejected transactionally");
+    limited.presentation_limits.max_entities=114;
+    auto huge=counts;huge.actor_entities=UINT32_MAX;
+    check(v::client_presentation_config(limited,match,content,counts,&view)&&view.max_entities==114&&
+          !v::client_presentation_config(limited,match,content,huge,&view)&&view.max_entities==114,
+          "exact capacity accepted, excessive descendant count rejected");
+    // Insufficient native component/signature capacity fails within the view,
+    // leaving the actual authority live and unchanged.
+    namespace e=veingine::ecs;namespace scene=veingine::scene;
+    auto *authority=e::ecs_create({32,16,16});scene::SceneComponents authority_ids{};
+    e::EcsEntity root{};v::PresentationWorld presented{};
+    check(authority&&scene::scene_register(authority,&authority_ids)==e::ECS_OK&&
+          e::ecs_spawn(authority,{&authority_ids.local,1},&root)==e::ECS_OK,"authority capacity fixture");
+    const auto before=e::ecs_stats(authority);
+    check(!v::presentation_create(&presented,authority,authority_ids,{4,1,16})&&!presented.ecs&&
+          v::presentation_create(&presented,authority,authority_ids,{4,16,1}),"independent component/signature limits");
+    e::EcsEntity proxy{};
+    check(v::presentation_bind(presented,root,&proxy)!=e::ECS_OK&&!proxy.generation,"view signature exhausted without authority changes");
+    v::presentation_destroy(&presented);
+    check(v::presentation_create(&presented,authority,authority_ids,{4,16,16})&&
+          presented.retired_capacity==4&&presented.authority_capacity==32&&
+          v::presentation_bind(presented,root,&proxy)==e::ECS_OK,"compact retired snapshot; full authority lookup");
+    v::presentation_destroy(&presented);
+    const auto after=e::ecs_stats(authority);
+    check(e::ecs_alive(authority,root)&&before.entities==after.entities&&before.components==after.components&&
+          before.archetypes==after.archetypes&&before.allocated_bytes==after.allocated_bytes,
+          "view budget success/failure never mutates authority");
+    e::ecs_destroy(authority);
+    // Measure real allocations of the same view bootstrap against the prior
+    // authority-capacity-derived formula, not a guessed bytes-per-entity.
+    match.world.ecs.max_entities=4096;
+    authority=e::ecs_create({match.world.ecs.max_entities,16,16});
+    check(authority&&scene::scene_register(authority,&authority_ids)==e::ECS_OK,"budget measurement authority");
+    const uint32_t previous=match.world.ecs.max_entities+(counts.actor_entities-1)*v::actor_body_limit(match.actors)+
+        counts.scenery+counts.bridges+uint32_t(counts.water)+counts.audio_emitters+3;
+    const e::EcsConfig previous_config{previous,view.max_components,view.max_archetypes};
+    auto measure=[&](e::EcsConfig cfg){
+        check(v::presentation_create(&presented,authority,authority_ids,cfg),"measure actual view bootstrap");
+        const size_t bytes=e::ecs_stats(presented.ecs).allocated_bytes+scene::hierarchy_stats(presented.hierarchy).allocated_bytes+
+            size_t(presented.authority_capacity+presented.retired_capacity)*sizeof(v::PresentationLink);
+        v::presentation_destroy(&presented);return bytes;
+    };
+    const size_t baseline_bytes=measure(previous_config),compact_bytes=measure(view);
+    printf("Presentation capacity fixture: %u -> %u entities, %zu -> %zu requested bytes (ECS/hierarchy/link storage)\n",
+        previous,view.max_entities,baseline_bytes,compact_bytes);
+    check(compact_bytes<baseline_bytes,"actual bounded view bootstrap allocates less requested storage");
+    e::ecs_destroy(authority);
     match.step_ns=1000000000ULL/60;
     v::ClientConfig pacing=*c;pacing.frame_hz=60;pacing.background_frame_hz=20;pacing.max_catchup=4;
     check(v::client_pacing_valid(pacing,match),"60/20/4 exact integer-ns pacing accepted");
@@ -72,6 +141,7 @@ local conf={title='Test',scenario_title='Test',local_player='west',player_colors
  camera_height=18,camera_pitch=1.02,camera_fov=.90,min_height=6,max_height=48,camera_speed=17,zoom_step=.15,edge_pan_pixels=10,order_marker_seconds=1.4,placement_snap_radius=6,placement_grid_radius=8,selection_ring_padding=.30,selection_ring_width=2.5,snap_toggle_input="G",placement_snap_enabled=true,group_double_click_ms=300,group_input={"1","2","3","4","5","6","7","8","9","0"},
  drag_threshold=7,pick_radius=13,window_width=1280,window_height=800,hud_height=136,map_side=110,header_height=38,
  frame_hz=60,background_frame_hz=20,max_catchup=4,fog_memory_darkness=.64,
+ presentation={max_entities=8192,max_components=64,max_archetypes=192},
  shadow_resolution=1024,shadow_extent=96,shadow_caster_margin=18,shadow_depth=180,shadow_bias=.0012,shadow_pcf=1,terrain_texture_cells=2,
  exposure=1.05,sun_intensity=1,ao_radius=1.1,ao_strength=.65,ao_bias=.035,ao_samples=12,
  sun_rotation={-.4,.3,.12,.85},sky={.24,.32,.43},bounce={.13,.09,.055},rim={.37,.48,.65},fog={.16,.19,.23},
@@ -103,6 +173,7 @@ local conf={title='Test',scenario_title='Test',local_player='west',player_colors
     char source[16384]{};
     const char *variants[]{"conf.frame_hz=30; conf.actions[1],conf.actions[2]=conf.actions[2],conf.actions[1]; conf.actions[2].label='Advance'; client_config(conf)","table.remove(conf.actions,10); client_config(conf)","conf.tick_hz=60; client_config(conf)",
         "conf.group_input={'1','1'}; client_config(conf)","conf.group_double_click_ms=0; client_config(conf)","conf.fog_memory_darkness=1.1; client_config(conf)","conf.fog_budget_mib=8; client_config(conf)","conf.frame_hz=0; client_config(conf)","conf.background_frame_hz=61; client_config(conf)",
+        "conf.presentation=nil; client_config(conf)","conf.presentation.max_entities=0; client_config(conf)","conf.presentation.max_components=-1; client_config(conf)","conf.presentation.max_archetypes=65537; client_config(conf)","conf.presentation.max_entities=1.5; client_config(conf)","conf.presentation.extra=1; client_config(conf)",
         "conf.portrait=nil; client_config(conf)","conf.portrait.size=4096; client_config(conf)","conf.portrait.refresh_hz=0; client_config(conf)","conf.portrait.vertical_fov=0; client_config(conf)",
         "conf.portrait.actor_center=1; conf.portrait.actor_span=1; client_config(conf)","conf.portrait.light[1]=-1; client_config(conf)","conf.portrait.background[3]=2; client_config(conf)",
         "conf.actions[1].tile=100; client_config(conf)","conf.hud_art.padding=64; client_config(conf)","conf.hud_art.resources[2]=conf.hud_art.resources[1]; client_config(conf)",

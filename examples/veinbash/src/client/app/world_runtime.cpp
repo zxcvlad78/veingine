@@ -158,25 +158,29 @@ bool create_world(Client &c) {
     const auto actor_capacity=actor_visual_world_capacity(c.assets);
     if(!actor_capacity)return false;
     const auto capacity=cfg.world.ecs.max_entities;
-    // At most one proxy per authority slot, regardless of lifetime HQ/site
-    // turnover, plus per-actor render descendants and view-only assets.
-    const uint64_t required=uint64_t(capacity)+uint64_t(actor_capacity-1)*actor_body_limit(cfg.actors)+
-        c.assets.scenery_count+c.assets.bridge_count+uint64_t(c.assets.water_mesh.generation!=0)+
-        3+uint64_t(client_audio_entity_capacity(c.audio));
-    if(required>UINT32_MAX)return false;
+    ecs::EcsConfig presentation_config{};
+    const PresentationAssetCounts counts{actor_capacity,c.assets.deposit_count,c.assets.scenery_count,
+        c.assets.bridge_count,client_audio_entity_capacity(c.audio),c.assets.water_mesh.generation!=0};
+    if(!client_presentation_config(*c.config,cfg,*c.content,counts,&presentation_config)){
+        fprintf(stderr,"Client presentation entity ceiling is insufficient for the loaded map and actor/building limits\n");
+        return false;
+    }
+    fprintf(stdout,"Presentation ECS budget: %u/%u entities (derived/ceiling), %u component types, %u archetypes\n",
+        presentation_config.max_entities,c.config->presentation_limits.max_entities,
+        presentation_config.max_components,presentation_config.max_archetypes);
     const uint64_t observation_bytes=uint64_t(cfg.actors.max_actors)*sizeof(MatchActorFrame)+uint64_t(capacity)*sizeof(uint32_t);
     status(c,"Create authoritative match");
     c.match=match_create(c.content,raw,c.environment_config,cfg,{observation_bytes<=SIZE_MAX?size_t(observation_bytes):0},error,sizeof(error));
     if(!c.match){fprintf(stderr,"Match configuration: %s\n",error);return false;}
     if(c.assets.deposit_count!=c.match->economy.deposit_count)return false;
     status(c,"Register presentation components and hierarchy");
-    // These are view implementation budgets, not match-authoring limits.
-    constexpr uint32_t view_components=64,view_archetypes=192;
-    if(!presentation_create(&c.present,c.match->world.ecs,c.match->world.scene,
-                           {uint32_t(required),view_components,view_archetypes})||
+    // Component and signature budgets are presentation-only. Registration
+    // detects insufficient configured capacity independently of the match.
+    if(!presentation_create(&c.present,c.match->world.ecs,c.match->world.scene,presentation_config)||
        r3::render_register(c.present.ecs,c.present.scene,&c.render_ids)!=ecs::ECS_OK||
        r3::lod_register(c.present.ecs,c.render_ids,&c.lod_id)!=ecs::ECS_OK||
        !actor_visual_register(c.present,&c.actor_visual_ids,c.lod_id))return false;
+    fprintf(stdout,"Presentation ECS allocated bytes after registration: %zu\n",ecs::ecs_stats(c.present.ecs).allocated_bytes);
     c.deposit_bounds=static_cast<r3::Bounds3D *>(calloc(c.match->economy.deposit_count,sizeof(r3::Bounds3D)));
     c.deposit_bounds_valid=static_cast<uint8_t *>(calloc(c.match->economy.deposit_count,1));
     c.deposit_seen=static_cast<uint8_t *>(calloc(c.match->economy.deposit_count,1));
