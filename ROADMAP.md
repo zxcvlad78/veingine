@@ -192,6 +192,7 @@
 - [ ] #16 versioned stable ordered joint identities/rest and actual per-rig compatible assets (2 people rigs same joint count, different19/20 bind matrices; shared cargo needs true per-rig export).
 - [x] #22/#32 shared inventory listing and presented row identity/paging; #27 minimized audio update; #24 actual nearest anchor work/counters, cached stationary selection. Native/Cloud.
 - [ ] #23 measure minimap idle cost and improve dirty updates without wasteful duplicate state.
-- [ ] #9/#14/#15 one authoritative placement+occupancy/harvest entity, mixed component lifecycle and separate presentation ECS; no render IDs influencing simulation.
+- [x] #15 one authoritative map placement/harvest/Transform/native footprint and exact occupancy stamp, same entity on depletion; no old coordinate/UI authority, native31/31+Cloud108/108 full/crowd/combat.
+- [ ] #9 actual mixed component lifecycle and #14 separate presentation ECS, move compatible rectangles without global route invalidation; generic MapObject prefab authoring and explicit relocation/visibility memory remain.
 - [ ] #10/#11 inventory/equipment/process capability components (no dummy animal inventory, no duplicate tool/slot model), #12/#13 registered command schema and single authoritative submission path incl immediate actions.
 - [ ] #17 placement overlay spatial indexing; #25 grouped asset startup; #31 explicit corpse inventory & actor-capacity lifecycle; remaining SRP/dead code/duplicate algorithms and quantified regressions. Real Cloud GL and actual integration/scale measurements before closing.

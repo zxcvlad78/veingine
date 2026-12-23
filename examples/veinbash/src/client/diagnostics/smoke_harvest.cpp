@@ -23,12 +23,14 @@ bool smoke_gather(Client &c,uint64_t step_ns,const char *cargo_capture) {
             if(totals.equipped!=d.required_tool)continue;
             r3::ScreenPoint3D p{};
             if(!project_deposit(c,i,&p))continue;
-            const float distance=hypotf(t.translation.x-d.x,t.translation.z-d.z);
+            LogisticsAccess access{};if(!logistics_deposit_access(c.match->logistics,i,&access))continue;
+            const float distance=hypotf(t.translation.x-access.x,t.translation.z-access.z);
             if(distance<nearest){nearest=distance;worker=e;deposit=i;}
         }
     });
     if(!worker.generation||deposit>=c.match->economy.deposit_count)return false;
     const auto &d=c.match->economy.deposits[deposit];r3::ScreenPoint3D p{};
+    LogisticsAccess source_point{};if(!logistics_deposit_access(c.match->logistics,deposit,&source_point))return false;
     if(!project_deposit(c,deposit,&p))return false;
     smoke_left_click(c,p.x,p.y);
     if(c.selected_deposit!=deposit||c.selection.count){fprintf(stderr,"Resource click selected %u, expected %u\n",c.selected_deposit,deposit);return false;}
@@ -82,7 +84,7 @@ bool smoke_gather(Client &c,uint64_t step_ns,const char *cargo_capture) {
         if(!smoke_tick(c,step_ns)||!inventory_quantity(stock,local_headquarters(c),d.resource,&quantity))return false;
         LogisticsTask actual{};
         if(effect&&logistics_task(c.match->logistics,worker,&actual)&&actual.commit.tick==logistics_tick_id(c.match->logistics)&&
-           actual.commit.kind==LOGISTICS_COMMIT_EXTRACT&&actual.commit.amount&&surveyed(c,d.x,d.z)){
+           actual.commit.kind==LOGISTICS_COMMIT_EXTRACT&&actual.commit.amount&&surveyed(c,source_point.x,source_point.z)){
             const auto now=client_impact_fx_stats(c.impact_fx);
             if(now.events<=previous_fx.events||now.emitted<=previous_fx.emitted||!now.live)return false;
             if(!client_impact_fx_tick(c.impact_fx,step_ns,[](void *ctx,float x,float z){return surveyed(*static_cast<Client *>(ctx),x,z);},&c))return false;
@@ -124,7 +126,7 @@ bool smoke_gather(Client &c,uint64_t step_ns,const char *cargo_capture) {
         LogisticsTask task{};
         if(!logistics_task(c.match->logistics,worker,&task)||task.phase==LOGISTICS_PAUSED){
             const auto *position=local(c,worker);
-            fprintf(stderr,"Gather smoke paused: %u at %.2f %.2f, site %.2f %.2f\n",unsigned(task.status),position?position->translation.x:0,position?position->translation.z:0,d.x,d.z);return false;}
+            fprintf(stderr,"Gather smoke paused: %u at %.2f %.2f, site %.2f %.2f\n",unsigned(task.status),position?position->translation.x:0,position?position->translation.z:0,source_point.x,source_point.z);return false;}
     }
     return false;
 }
@@ -136,13 +138,13 @@ bool smoke_crowd(Client &c,uint64_t step_ns,const char *cargo_capture){
     double best=INFINITY;
     for(uint32_t d=0;d<c.match->economy.deposit_count;++d){
         const auto &def=c.match->economy.deposits[d];r3::ScreenPoint3D p{};
-        if(def.required_tool==inventory_no_tool||!project_deposit(c,d,&p))continue;
+        LogisticsAccess source_point{};if(def.required_tool==inventory_no_tool||!project_deposit(c,d,&p)||!logistics_deposit_access(c.match->logistics,d,&source_point))continue;
         ecs::EcsEntity candidate[count]{};double distances[count]{INFINITY,INFINITY,INFINITY};
         visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &t){
             if((a.owner != owner)||world_health(c.match->world,e)<=0)return;
             InventoryTotals totals{};
             if(!inventory_totals(stock,e,&totals)||totals.equipped!=def.required_tool)return;
-            const double dist=hypot(double(t.translation.x)-def.x,double(t.translation.z)-def.z);
+            const double dist=hypot(double(t.translation.x)-source_point.x,double(t.translation.z)-source_point.z);
             for(uint32_t n=0;n<count;++n)if(dist<distances[n]){
                 for(uint32_t j=count-1;j>n;--j){candidate[j]=candidate[j-1];distances[j]=distances[j-1];}
                 distances[n]=dist;candidate[n]=e;break;

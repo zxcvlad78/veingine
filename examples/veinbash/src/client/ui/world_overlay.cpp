@@ -152,17 +152,15 @@ void world_overlay(Client &c){
         selection_ring(c,t->translation.x,t->translation.z,radius,color(p.ui_valid),ring_samples);
     }
     if(c.selected_deposit<c.match->economy.deposit_count){
-        const auto &d=c.match->economy.deposits[c.selected_deposit];
+        LogisticsAccess d{};const auto entity=logistics_deposit_entity(c.match->logistics,c.selected_deposit);
         float radius=c.config->selection_ring_padding;
-        if(d.object_index<c.content->object_count){
-            const auto &o=c.content->objects[d.object_index];
-            radius+=fmaxf(o.width,o.depth)*.5f;
-        }
+        if(const auto *o=static_cast<const Footprint *>(ecs::ecs_get_const(c.match->world.ecs,entity,c.match->world.footprint)))
+            radius+=fmaxf(o->width,o->depth)*.5f;
         if(radius<=c.config->selection_ring_padding&&c.deposit_bounds_valid[c.selected_deposit]){
             const auto &bounds=c.deposit_bounds[c.selected_deposit];
             radius=fmaxf(bounds.max[0]-bounds.min[0],bounds.max[2]-bounds.min[2])*.5f+c.config->selection_ring_padding;
         }
-        selection_ring(c,d.x,d.z,radius,accent,ring_samples);
+        if(logistics_deposit_access(c.match->logistics,c.selected_deposit,&d))selection_ring(c,d.x,d.z,radius,accent,ring_samples);
     }
     if(c.target_valid){
         const float u=clamp(c.target_age/c.config->order_marker_seconds,0,1);

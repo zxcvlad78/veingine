@@ -224,8 +224,9 @@ bool create_world(Client &c) {
     status(c,"Attach authored world objects");
     for(uint32_t i=0;i<c.content->object_count;++i){
         const auto &object=c.content->objects[i];if(object.resource)continue;assets::AssetHandle mesh{},material{};
-        if(!client_bound_mesh(c.assets,object.mesh,&mesh,&material)||
-           !renderable(c,mesh,material,object.x,object.z,object.scale,true,object.yaw))return false;
+        const auto entity=world_map_object(c.match->world,i);
+        if(!entity.generation||!client_bound_mesh(c.assets,object.mesh,&mesh,&material)||
+           !attach(c,entity,mesh,material,UINT32_MAX))return false;
     }
     const auto *visual=client_visuals(c.assets);
     if(!visual||visual->scenery_count!=c.assets.scenery_count)return false;

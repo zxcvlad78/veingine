@@ -23,19 +23,33 @@ bool static_paths(TerrainMap *map, const Content &content) {
     }
     return true;
 }
-bool static_obstacles(TerrainMap *map, const Content &content) {
+bool static_objects(World &w,const Content &content) {
+    auto *map=w.map;
     if ((content.object_count && !content.objects) || (content.start_count && !content.starts))
         return false;
-    for (uint32_t i = 0; i < content.object_count; ++i) {
-        const auto &o = content.objects[i];
-        uint32_t cell{};
-        if (!o.mesh || !*o.mesh || !isfinite(o.scale) || o.scale <= 0 || !isfinite(o.yaw) ||
-            !map_world_to_cell(map, o.x, o.z, &cell))
-            return false;
-        if (o.width == 0 && o.depth == 0)
-            continue;
-        if (!map_block_footprint(map, o.x, o.z, o.width, o.depth, true))
-            return false;
+    for (uint32_t i=0;i<content.object_count;++i) {
+        const auto &o=content.objects[i];
+        uint32_t cell{};float y{};
+        if (!o.mesh||!*o.mesh||!isfinite(o.scale)||o.scale<=0||!isfinite(o.yaw)||
+            !map_world_to_cell(map,o.x,o.z,&cell)||!map_sample(map,o.x,o.z,&y))return false;
+        const bool blocking=o.width!=0||o.depth!=0;
+        TerrainCellRect cells{};
+        if(blocking&&!map_footprint_cells(map,o.x,o.z,o.width,o.depth,&cells))return false;
+        // The entity owns the same transform and footprint used by harvesting,
+        // placement and presentation. No second client-side object is spawned.
+        const ecs::EcsComponent ids[]{w.scene.local,w.map_object,w.occupancy,w.footprint};
+        auto &entity=w.map_objects[i];scene::Transform tr{};
+        tr.translation={o.x,y,o.z};tr.scale={o.scale,o.scale,o.scale};tr.rotation={0,sinf(o.yaw*.5f),0,cosf(o.yaw*.5f)};
+        const MapObjectRef ref{i};
+        if(ecs::ecs_spawn(w.ecs,{ids,blocking?4u:2u},&entity)!=ecs::ECS_OK||
+           ecs::ecs_set(w.ecs,entity,w.scene.local,&tr)!=ecs::ECS_OK||
+           ecs::ecs_set(w.ecs,entity,w.map_object,&ref)!=ecs::ECS_OK)return false;
+        if(blocking){
+            const Footprint shape{o.width,o.depth,0};const PlacedFootprint stamp{cells,true};
+            if(ecs::ecs_set(w.ecs,entity,w.footprint,&shape)!=ecs::ECS_OK||
+               ecs::ecs_set(w.ecs,entity,w.occupancy,&stamp)!=ecs::ECS_OK||
+               !map_replace_occupancy(map,nullptr,&cells))return false;
+        }
     }
     // Starts are checked against the exact same effective footprint raster
     // as actor movement and buildings, after static geometry is installed.
@@ -99,6 +113,27 @@ bool register_prefab_payloads(World &w,uint32_t limit){
     return w.prefab_draft!=nullptr;
 }
 }
+ecs::EcsEntity world_map_object(const World &w,uint32_t index){
+    if(!w.content||!w.map_objects||index>=w.content->object_count)return {};
+    const auto entity=w.map_objects[index];
+    const auto *ref=static_cast<const MapObjectRef *>(ecs::ecs_get_const(w.ecs,entity,w.map_object));
+    return ref&&ref->index==index?entity:ecs::EcsEntity{};
+}
+const PlacedFootprint *world_placed_footprint(const World &w,ecs::EcsEntity e){
+    return static_cast<const PlacedFootprint *>(ecs::ecs_get_const(w.ecs,e,w.occupancy));
+}
+bool world_prepare_occupancy_release(const World &w,ecs::EcsEntity e,MapOccupancyChange *out){
+    const auto *stamp=world_placed_footprint(w,e);
+    return stamp&&stamp->active&&map_prepare_occupancy_change(w.map,&stamp->cells,nullptr,out);
+}
+bool world_commit_occupancy_release(World &w,ecs::EcsEntity e,const MapOccupancyChange &tx){
+    auto *stamp=static_cast<PlacedFootprint *>(ecs::ecs_get(w.ecs,e,w.occupancy));
+    const auto &a=tx.previous;
+    if(!stamp||!stamp->active||!tx.had_previous||tx.has_next||
+       a.x0!=stamp->cells.x0||a.x1!=stamp->cells.x1||a.z0!=stamp->cells.z0||a.z1!=stamp->cells.z1||
+       !map_commit_occupancy_change(w.map,tx))return false;
+    stamp->active=false;return true;
+}
 ecs::EcsEntity world_owner(const World &w,ecs::EcsEntity e){const auto *v=static_cast<const Owner *>(ecs::ecs_get_const(w.ecs,e,w.owner));return v?v->owner:ecs::EcsEntity{};}
 const PrefabDefinition *world_prefab(const World &w,ecs::EcsEntity e){const auto *v=static_cast<const PrefabRef *>(ecs::ecs_get_const(w.ecs,e,w.prefab));return v?v->definition:nullptr;}
 bool world_alive(const World &w,ecs::EcsEntity e){const auto *v=static_cast<const Health *>(ecs::ecs_get_const(w.ecs,e,w.health));return ecs::ecs_alive(w.ecs,e)&&(!v||v->hp>0);}
@@ -112,7 +147,7 @@ const ActorView *world_actor_view(const World &w,ecs::EcsEntity e,ActorView *out
 }
 const BuildingView *world_building_view(const World &w,ecs::EcsEntity e,BuildingView *out){
     const auto *p=world_prefab(w,e);uint32_t index{};
-    if(!out||!p||!ecs::ecs_has(w.ecs,e,w.footprint)||!content_find_building(*w.content,p->id,&index))return nullptr;
+    if(!out||!p||!ecs::ecs_has(w.ecs,e,w.footprint)||!ecs::ecs_has(w.ecs,e,w.construction_state)||!content_find_building(*w.content,p->id,&index))return nullptr;
     *out={index,world_owner(w,e),world_finished(w,e)};return out;
 }
 float world_health(const World &w,ecs::EcsEntity e){const auto *v=static_cast<const Health *>(ecs::ecs_get_const(w.ecs,e,w.health));return v?v->hp:0.f;}
@@ -144,6 +179,7 @@ ecs::EcsStatus world_spawn_prefab(World &w,const PrefabDefinition &p,ecs::EcsTyp
 }
 bool world_create(World *out, const Content *content, WorldConfig config) {
     if (!out || out->ecs || !content || (content->building_count&&!content->buildings) ||
+        content->object_count>config.ecs.max_entities||size_t(content->object_count)>SIZE_MAX/sizeof(ecs::EcsEntity)||
         !isfinite(content->map_width) || !isfinite(content->map_depth) ||
         content->map_width <= 0 || content->map_depth <= 0)
         return false;
@@ -155,8 +191,9 @@ bool world_create(World *out, const Content *content, WorldConfig config) {
     next.spawn_extra_capacity=config.ecs.max_components;
     next.spawn_extras=static_cast<ecs::EcsComponent *>(calloc(next.spawn_extra_capacity,sizeof(ecs::EcsComponent)));
     next.map = map_create(content->terrain, config.terrain_bytes);
-    if (!next.spawn_extras||!next.map || !static_obstacles(next.map, *content) || !static_paths(next.map, *content) ||
-        !static_crossings_clear(next.map,content->terrain) || scene::scene_register(next.ecs, &next.scene) != ecs::ECS_OK ||
+    if(content->object_count)next.map_objects=static_cast<ecs::EcsEntity *>(calloc(content->object_count,sizeof(ecs::EcsEntity)));
+    if (!next.spawn_extras||!next.map||(content->object_count&&!next.map_objects)||
+        scene::scene_register(next.ecs, &next.scene) != ecs::ECS_OK ||
         ecs::ecs_register(next.ecs, {sizeof(Player), alignof(Player), ecs::ECS_ARCHETYPE},
                           &next.player) != ecs::ECS_OK ||
         ecs::ecs_register(next.ecs,{sizeof(Owner),alignof(Owner),ecs::ECS_ARCHETYPE},&next.owner)!=ecs::ECS_OK||
@@ -164,12 +201,15 @@ bool world_create(World *out, const Content *content, WorldConfig config) {
         ecs::ecs_register(next.ecs,{sizeof(IndividualAppearance),alignof(IndividualAppearance),ecs::ECS_ARCHETYPE},&next.appearance)!=ecs::ECS_OK||
         ecs::ecs_register(next.ecs,{sizeof(ConstructionState),alignof(ConstructionState),ecs::ECS_ARCHETYPE},&next.construction_state)!=ecs::ECS_OK||
         ecs::ecs_register(next.ecs,{sizeof(MoveOrder),alignof(MoveOrder),ecs::ECS_ARCHETYPE},&next.movement)!=ecs::ECS_OK||
+        ecs::ecs_register(next.ecs,{sizeof(MapObjectRef),alignof(MapObjectRef),ecs::ECS_ARCHETYPE},&next.map_object)!=ecs::ECS_OK||
+        ecs::ecs_register(next.ecs,{sizeof(PlacedFootprint),alignof(PlacedFootprint),ecs::ECS_SPARSE},&next.occupancy)!=ecs::ECS_OK||
         !register_prefab_payloads(next,config.ecs.max_components)||
         ecs::ecs_require(next.ecs,next.motion,next.scene.local)!=ecs::ECS_OK||
         ecs::ecs_require(next.ecs,next.motion,next.movement)!=ecs::ECS_OK||
         ecs::ecs_require(next.ecs,next.footprint,next.scene.local)!=ecs::ECS_OK||
-        ecs::ecs_require(next.ecs,next.vision,next.scene.local)!=ecs::ECS_OK) {
-        free(next.spawn_extras);ecsdb::draft_destroy(next.prefab_draft);ecsdb::database_destroy(next.prefab_database);
+        ecs::ecs_require(next.ecs,next.vision,next.scene.local)!=ecs::ECS_OK||
+        !static_objects(next,*content)||!static_paths(next.map,*content)||!static_crossings_clear(next.map,content->terrain)) {
+        free(next.map_objects);free(next.spawn_extras);ecsdb::draft_destroy(next.prefab_draft);ecsdb::database_destroy(next.prefab_database);
         map_destroy(next.map);
         ecs::ecs_destroy(next.ecs);
         return false;
@@ -179,7 +219,7 @@ bool world_create(World *out, const Content *content, WorldConfig config) {
 }
 void world_destroy(World *world) {
     if (!world) return;
-    free(world->spawn_extras);ecsdb::draft_destroy(world->prefab_draft);ecsdb::database_destroy(world->prefab_database);
+    free(world->map_objects);free(world->spawn_extras);ecsdb::draft_destroy(world->prefab_draft);ecsdb::database_destroy(world->prefab_database);
     map_destroy(world->map);
     ecs::ecs_destroy(world->ecs);
     *world = {};
@@ -221,15 +261,18 @@ PlacementStatus check_placement(const World *world,ecs::EcsEntity owner,uint32_t
         fabs(double(z)) + half_depth > double(world->content->map_depth) * .5)
         return PLACEMENT_OUTSIDE_MAP;
 
-    const ecs::EcsComponent types[] = {world->scene.local, world->footprint};
+    // Only installed construction sites/buildings participate in this
+    // continuous overlap check. Other map objects contribute their exact
+    // terrain stamp below, and mobile objects use the motion query.
+    const ecs::EcsComponent types[] = {world->scene.local,world->construction_state,world->footprint};
     ecs::EcsQuery query{};
-    if (ecs::ecs_query_begin(world->ecs, {types, 2}, {}, &query) != ecs::ECS_OK) return PLACEMENT_INVALID;
+    if (ecs::ecs_query_begin(world->ecs, {types, 3}, {}, &query) != ecs::ECS_OK) return PLACEMENT_INVALID;
     ecs::EcsBatch batch{};
     ecs::EcsStatus status{};
     while ((status = ecs::ecs_query_next(&query, &batch)) == ecs::ECS_OK) {
         size_t transform_stride{}, building_stride{};
         const auto *positions = static_cast<const scene::Transform *>(ecs::ecs_batch_column(&batch, types[0], &transform_stride));
-        const auto *buildings = static_cast<const Footprint *>(ecs::ecs_batch_column(&batch, types[1], &building_stride));
+        const auto *buildings = static_cast<const Footprint *>(ecs::ecs_batch_column_const(&batch, types[2], &building_stride));
         if (!positions || !buildings || transform_stride != sizeof(scene::Transform) || building_stride != sizeof(Footprint))
             return PLACEMENT_INVALID;
         for (uint32_t i = 0; i < batch.count; ++i) {
@@ -275,8 +318,8 @@ PlacementStatus place_building(World *world,ecs::EcsEntity owner,uint32_t defini
     if(checked!=PLACEMENT_OK)return checked;
     const auto &def=*world->content->buildings[definition];
     ecs::EcsEntity entity{};
-    const ecs::EcsComponent extras[]{world->owner,world->construction_state};
-    if (world_spawn_prefab(*world,def,{extras,2},1,&entity) != ecs::ECS_OK)
+    const ecs::EcsComponent extras[]{world->owner,world->construction_state,world->occupancy};
+    if (world_spawn_prefab(*world,def,{extras,3},1,&entity) != ecs::ECS_OK)
         return PLACEMENT_LIMIT;
     const Owner ownership{owner};const ConstructionState construction{headquarters};
     scene::Transform transform{};
@@ -296,11 +339,16 @@ PlacementStatus place_building(World *world,ecs::EcsEntity owner,uint32_t defini
         const auto result=setup.prepare(setup.context,entity);
         if(result!=PLACEMENT_OK)return rollback(result);
     }
-    if(!map_block_footprint(world->map,x,z,prefab_width(def),prefab_depth(def),true))return rollback(PLACEMENT_LIMIT);
-    if(headquarters&&ecs::ecs_set(world->ecs,owner,world->player,&updated)!=ecs::ECS_OK){
-        if(!map_block_footprint(world->map,x,z,prefab_width(def),prefab_depth(def),false))return PLACEMENT_INTERNAL;
-        return rollback(PLACEMENT_INVALID);
-    }
+    TerrainCellRect cells{};MapOccupancyChange tx{};
+    auto *stamp=static_cast<PlacedFootprint *>(ecs::ecs_get(world->ecs,entity,world->occupancy));
+    auto *player=headquarters?static_cast<Player *>(ecs::ecs_get(world->ecs,owner,world->player)):nullptr;
+    if(!stamp||(headquarters&&(!player||player->headquarters.generation)))return rollback(PLACEMENT_INVALID);
+    if(!map_footprint_cells(world->map,x,z,prefab_width(def),prefab_depth(def),&cells)||
+       !map_prepare_occupancy_change(world->map,nullptr,&cells,&tx)||!map_commit_occupancy_change(world->map,tx))
+        return rollback(PLACEMENT_LIMIT);
+    // All values were acquired after the potentially structural setup. No
+    // fallible/structural operation remains between stamp and HQ publication.
+    *stamp={cells,true};if(player)*player=updated;
     *out = entity;
     return PLACEMENT_OK;
 }
@@ -326,16 +374,12 @@ PlacementStatus world_place_building_with(World *world,ecs::EcsEntity owner,uint
 bool world_remove_building(World *world, ecs::EcsEntity entity) {
     if (!world || !world->ecs) return false;
     BuildingView data{};const auto *building=world_building_view(*world,entity,&data);
-    const auto *pos = static_cast<const scene::Transform *>(ecs::ecs_get_const(world->ecs, entity, world->scene.local));
-    if (!building || !pos || building->definition >= world->content->building_count) return false;
-    const auto *shape=static_cast<const Footprint *>(ecs::ecs_get_const(world->ecs,entity,world->footprint));
-    if(!shape)return false;
-    const auto x=pos->translation.x,z=pos->translation.z;
-    if (!map_block_footprint(world->map,x,z,shape->width,shape->depth,false)) return false;
-    if (ecs::ecs_despawn(world->ecs, entity) != ecs::ECS_OK) {
-        map_block_footprint(world->map,x,z,shape->width,shape->depth,true);
-        return false;
-    }
-    return true;
+    MapOccupancyChange tx{};
+    if(!building||!world_prepare_occupancy_release(*world,entity,&tx))return false;
+    // Despawn can fail while structure is locked; the terrain remains exact.
+    // Preparation and commit are owner-thread and no map mutation occurs in
+    // ECS despawn, so no fallible allocation follows the entity removal.
+    if(ecs::ecs_despawn(world->ecs,entity)!=ecs::ECS_OK)return false;
+    return map_commit_occupancy_change(world->map,tx);
 }
 } // namespace veingine::examples::veinbash

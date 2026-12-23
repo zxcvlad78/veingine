@@ -100,6 +100,8 @@ InventoryStatus logistics_equip_slot_from_storage(Logistics *,ecs::EcsEntity own
 void logistics_finish_bootstrap(Logistics *);
 bool logistics_bootstrap_finished(const Logistics *);
 ecs::EcsEntity logistics_deposit_entity(const Logistics *, uint32_t index);
+// Resolve actual source transform and authored access range, not initial coordinates.
+bool logistics_deposit_access(const Logistics *,uint32_t index,LogisticsAccess *);
 // Assignment replaces an old task only after authority/tool/targets validated.
 // Occupied access accepts a queued order when configured; irrecoverable route
 // failure is explicit paused state. Cargo is never discarded.

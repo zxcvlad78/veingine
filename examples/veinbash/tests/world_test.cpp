@@ -46,6 +46,19 @@ static void static_layout() {
     check(v::map_cell_cost(w.map,path,&cost)&&cost==1&&v::map_cell_cost(w.map,blocked,&cost)&&cost==0&&
           v::map_cell_cost(w.map,offpath,&cost)&&cost==3, "path constrained to traversable capsule");
     check(c.terrain.costs[path]==3&&c.terrain.costs[tree]==3, "content remains immutable");
+    const auto tree_entity=v::world_map_object(w,0),rock_entity=v::world_map_object(w,1),herb_entity=v::world_map_object(w,2);
+    const auto *stamp=v::world_placed_footprint(w,tree_entity);uint16_t contributors{};
+    check(tree_entity.generation&&rock_entity.generation&&herb_entity.generation&&tree_entity!=rock_entity&&
+          stamp&&stamp->active&&!v::world_placed_footprint(w,herb_entity)&&v::map_occupancy_count(w.map,tree,&contributors)&&contributors==2,
+          "authored placements have one entity and distinct exact contributions");
+    v::MapOccupancyChange release{};
+    const auto revision_before=v::map_revision(w.map);
+    check(v::world_prepare_occupancy_release(w,tree_entity,&release)&&
+          !v::world_commit_occupancy_release(w,herb_entity,release)&&
+          v::world_commit_occupancy_release(w,tree_entity,release)&&
+          !v::world_commit_occupancy_release(w,tree_entity,release)&&
+          v::map_revision(w.map)==revision_before&&v::map_occupancy_count(w.map,tree,&contributors)&&contributors==1,
+          "single owner stamp release, overlapping blocker preserved, no unnecessary flow revision");
     e::EcsEntity owner{}, building{};
     check(v::world_add_player(&w,0,&owner)==e::ECS_OK&&
           v::world_place_headquarters(&w,owner,1,1,&building)==v::PLACEMENT_BLOCKED,
@@ -92,7 +105,8 @@ int main(int argc, char **argv) {
     check(content.map_width > prefab_width(def) * 4 && content.map_depth > prefab_depth(def) * 4,
           "fixture map has room for separated starts");
     v::World world{};
-    check(v::world_create(&world, &content, {{4, 16, 16}, limits.max_host_bytes}), "world create");
+    const uint32_t base=content.object_count;
+    check(base<=UINT32_MAX-4&&v::world_create(&world,&content,{{base+4,32,32},limits.max_host_bytes}),"world create");
     e::EcsEntity a{}, b{}, first{}, second{}, invalid{1,1};
     check(v::world_add_player(&world, definition, &a) == e::ECS_OK &&
           v::world_add_player(&world, definition, &b) == e::ECS_OK, "create two players");
@@ -102,15 +116,15 @@ int main(int argc, char **argv) {
           "reject footprint outside map");
     check(v::world_place_headquarters(&world, a, NAN, 0, &invalid) == v::PLACEMENT_INVALID,
           "reject nonfinite coordinate");
-    check(e::ecs_stats(world.ecs).entities == 2, "failures create no entity");
+    check(e::ecs_stats(world.ecs).entities == base+2, "failures create no entity");
     const auto revision=v::map_revision(world.map);
     check(v::world_check_headquarters_placement(&world,a,start_x,start_z)==v::PLACEMENT_OK&&
           v::world_check_headquarters_placement(&world,a,content.map_width,0)==v::PLACEMENT_OUTSIDE_MAP&&
-          v::map_revision(world.map)==revision&&e::ecs_stats(world.ecs).entities==2,"read-only HQ preflight matches placement");
+          v::map_revision(world.map)==revision&&e::ecs_stats(world.ecs).entities==base+2,"read-only HQ preflight matches placement");
     check(v::world_place_headquarters(&world, a, start_x, start_z, &first) == v::PLACEMENT_OK, "free position accepted");
     check(v::world_check_headquarters_placement(&world,b,start_x+prefab_width(def)*.5f,start_z)==v::PLACEMENT_OCCUPIED&&
           v::world_check_headquarters_placement(&world,a,start_x,start_z)==v::PLACEMENT_ALREADY_PLACED&&
-          e::ecs_stats(world.ecs).entities==3,"preview reports real overlap and owning player's state");
+          e::ecs_stats(world.ecs).entities==base+3,"preview reports real overlap and owning player's state");
     check(v::world_place_headquarters(&world, a, start_x + prefab_width(def)*2, start_z, &invalid) == v::PLACEMENT_ALREADY_PLACED,
           "one initial headquarters per player");
     check(v::world_place_headquarters(&world, b, start_x + prefab_width(def)*.5f, start_z, &invalid) == v::PLACEMENT_OCCUPIED,
@@ -121,15 +135,25 @@ int main(int argc, char **argv) {
     v::BuildingView building_data{};const auto *building=v::world_building_view(world,second,&building_data);
     check(p && building && (p->headquarters == second) && (building->owner == b) &&
           building->definition == definition && v::world_health(world,second)==prefab_hp(def), "authoritative instance state");
-    auto *hierarchy = s::hierarchy_create(4);
+    auto *hierarchy = s::hierarchy_create(base+4);
     check(hierarchy && s::hierarchy_update(hierarchy, world.ecs, world.scene) == s::HIERARCHY_OK,
           "real spatial scene hierarchy");
     const auto *global = static_cast<const s::GlobalTransform *>(e::ecs_get_const(world.ecs, second, world.scene.global));
     check(global && global->matrix.values[12] == start_x + prefab_width(def)*1.5f, "derived world position");
-    check(e::ecs_stats(world.ecs).entities == 4, "exactly two players and two buildings");
+    check(e::ecs_stats(world.ecs).entities == base+4, "exactly two players and two buildings");
     check(v::world_add_player(&world, definition, &invalid) == e::ECS_LIMIT && !invalid.generation,
           "capacity refusal preserves state");
-    check(v::world_remove_building(&world, first) &&
+    const auto *first_stamp=v::world_placed_footprint(world,first);check(first_stamp&&first_stamp->active,"building owns stamped rectangle");
+    const auto first_cell=first_stamp->cells.x0+first_stamp->cells.z0*v::map_columns(world.map);
+    uint16_t count_before{},contributors{};check(v::map_occupancy_count(world.map,first_cell,&count_before)&&count_before>0,"installed original cell");
+    // Simulate a broken native caller overwriting Transform directly. Removal
+    // must use the installed rectangle, not erase a different owner's cells.
+    auto *misplaced=static_cast<s::Transform *>(e::ecs_get(world.ecs,first,world.scene.local));
+    check(misplaced,"live transform");
+    misplaced->translation.x=start_x+prefab_width(def)*1.5f;
+    check(v::world_remove_building(&world, first)&&
+          v::map_occupancy_count(world.map,first_cell,&contributors)&&contributors+1==count_before&&
+          v::world_placed_footprint(world,second)->active&&
           v::world_place_headquarters(&world, a, start_x, start_z, &invalid) == v::PLACEMENT_ALREADY_PLACED,
           "destruction does not restore free initial headquarters");
     s::hierarchy_destroy(hierarchy);

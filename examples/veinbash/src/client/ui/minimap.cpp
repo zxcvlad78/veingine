@@ -38,14 +38,15 @@ bool update_minimap_marks(Client &c){
     // deposits disappear at the same time as their observed world silhouette.
     for(uint32_t i=0;i<c.match->economy.deposit_count;++i){
         if(!c.deposit_seen[i])continue;
-        const auto &d=c.match->economy.deposits[i];TerrainCellRect point{};
-        if(!center(d.x,d.z,&point)||!fog||fog[point.z0*terrain.columns+point.x0]==FOG_UNKNOWN)continue;
-        if(d.object_index<c.content->object_count){
-            const auto &o=c.content->objects[d.object_index];TerrainCellRect occupied{};
-            if(o.width>0&&o.depth>0&&terrain_footprint_cells(terrain,o.x,o.z,o.width,o.depth,&occupied)){
-                stamp(occupied,palette.map_obstacle,112,fog);
-                stamp(point,palette.ui_accent,160,fog);continue;
-            }
+        LogisticsAccess access{};TerrainCellRect point{};
+        if(!logistics_deposit_access(c.match->logistics,i,&access)||!center(access.x,access.z,&point)||
+           !fog||fog[point.z0*terrain.columns+point.x0]==FOG_UNKNOWN)continue;
+        const auto e=logistics_deposit_entity(c.match->logistics,i);
+        // Keep the last observed outline even if a hidden source depleted.
+        // deposit_seen changes only in currently visible cells.
+        if(const auto *placed=world_placed_footprint(c.match->world,e)){
+            stamp(placed->cells,palette.map_obstacle,112,fog);
+            stamp(point,palette.ui_accent,160,fog);continue;
         }
         // Passable fiber/plants are actual point resources, lower visual
         // priority so a meadow does not obscure roads/structures/units.

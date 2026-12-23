@@ -145,9 +145,9 @@ bool fog_present(Client &c){
         show(e,(b.owner == owner)||surveyed(c,t.translation.x,t.translation.z));
     });
     for(uint32_t i=0;i<c.match->economy.deposit_count;++i){
-        const auto &d=c.match->economy.deposits[i];
-        const auto e=logistics_deposit_entity(c.match->logistics,i);
-        const auto visibility=fog_point(c.match->fog,c.match->world,c.local_player,d.x,d.z);
+        const auto e=logistics_deposit_entity(c.match->logistics,i);LogisticsAccess point{};
+        if(!logistics_deposit_access(c.match->logistics,i,&point)){ok=false;continue;}
+        const auto visibility=fog_point(c.match->fog,c.match->world,c.local_player,point.x,point.z);
         if(visibility==FOG_VISIBLE){
             uint64_t left{};
             if(!inventory_deposit_remaining(logistics_inventory(c.match->logistics),e,&left)){ok=false;continue;}
@@ -188,8 +188,8 @@ ecs::EcsEntity pick_building(Client &c,float x,float y,double *hit_depth){
     return hit;
 }
 bool deposit_available(Client &c,uint32_t i){
-    uint64_t remaining{};
-    return i<c.match->economy.deposit_count&&surveyed(c,c.match->economy.deposits[i].x,c.match->economy.deposits[i].z)&&
+    uint64_t remaining{};LogisticsAccess point{};
+    return logistics_deposit_access(c.match->logistics,i,&point)&&surveyed(c,point.x,point.z)&&
         inventory_deposit_remaining(logistics_inventory(c.match->logistics),logistics_deposit_entity(c.match->logistics,i),&remaining)&&remaining>0;
 }
 uint32_t pick_deposit(Client &c,float x,float y,double *hit_depth){

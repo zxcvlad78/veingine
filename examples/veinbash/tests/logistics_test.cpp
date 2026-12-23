@@ -611,6 +611,9 @@ static void harvest_tree(bool overlap){
     fixture(f,false,nullptr,2000000000,false,false,true);
     const auto &o=f.c.objects[0];
     const auto dep=v::logistics_deposit_entity(f.log,0);
+    const auto *initial_stamp=v::world_placed_footprint(f.w,dep);
+    check(dep==v::world_map_object(f.w,0)&&initial_stamp&&initial_stamp->active,
+          "harvest ledger and map use the same physical ECS entity and installed rectangle");
     const auto *tr=static_cast<const s::Transform *>(e::ecs_get_const(f.w.ecs,dep,f.w.scene.local));
     check(tr&&tr->translation.x==o.x&&tr->translation.z==o.z&&tr->scale.x==o.scale&&
         fabsf(tr->rotation.y-sinf(o.yaw*.5f))<.00001f,"harvest resource entity carries actual tree transform");
@@ -630,6 +633,9 @@ static void harvest_tree(bool overlap){
         check(v::map_block_footprint(f.w.map,o.x,o.z,o.width,o.depth,false),"release independent blocker");
     }
     check(v::map_footprint_clear(f.w.map,o.x,o.z,o.width,o.depth),"exhausted tree reopens terrain");
+    const auto *depleted=v::world_placed_footprint(f.w,dep);
+    check(dep==v::world_map_object(f.w,0)&&depleted&&!depleted->active&&e::ecs_alive(f.w.ecs,dep),
+          "depletion releases exact footprint without replacing source identity");
     const auto revision=v::map_revision(f.w.map);
     check(v::logistics_assign(f.log,f.owner,f.worker,dep,f.store)==v::LOGISTICS_OK,"exhausted source cannot extract");
     tick(f);

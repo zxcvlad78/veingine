@@ -3,6 +3,7 @@
 #include "veingine/ecs/world.hpp"
 #include "veingine/scene/transform.hpp"
 #include "content/prefab.hpp"
+#include "simulation/world/map.hpp"
 #include "veingine/ecsdb/database.hpp"
 
 namespace veingine::examples::veinbash {
@@ -22,6 +23,8 @@ struct World {
     scene::SceneComponents scene{};
     ecs::EcsComponent player{}, owner{}, prefab{}, appearance{}, construction_state{}, movement{};
     ecs::EcsComponent health{}, motion{}, vision{}, attack{}, footprint{};
+    ecs::EcsComponent map_object{}, occupancy{};
+    ecs::EcsEntity *map_objects{}; // derived authored index to actual ECS entity
     ecsdb::Database *prefab_database{};
     ecsdb::Draft *prefab_draft{};
     ecs::EcsComponent *spawn_extras{};uint32_t spawn_extra_capacity{};
@@ -36,6 +39,15 @@ struct Owner { ecs::EcsEntity owner; };
 struct PrefabRef { const PrefabDefinition *definition; }; // borrowed local content, never serialized
 struct IndividualAppearance { uint64_t appearance_seed{},appearance_code{UINT64_MAX}; };
 struct ConstructionState { bool finished{true}; };
+// Map placement identity and installed occupancy are runtime-only; native
+// geometry/Transform are the authoritative data. Never recalculate removal
+// from a possibly changed position or serialize the runtime raster.
+struct MapObjectRef { uint32_t index; };
+struct PlacedFootprint { TerrainCellRect cells; bool active; };
+ecs::EcsEntity world_map_object(const World &,uint32_t authored_index);
+const PlacedFootprint *world_placed_footprint(const World &,ecs::EcsEntity);
+bool world_prepare_occupancy_release(const World &,ecs::EcsEntity,MapOccupancyChange *);
+bool world_commit_occupancy_release(World &,ecs::EcsEntity,const MapOccupancyChange &);
 // Read-only temporary projections for legacy catalog-index consumers. These
 // are never registered, stored in ECS, or used by the hot movement/fog queries.
 struct ActorView {uint32_t definition{UINT32_MAX};ecs::EcsEntity owner{};float body_scale{1};uint64_t appearance_seed{},appearance_code{UINT64_MAX};};

@@ -75,7 +75,8 @@ bool smoke_production(Client &c,uint64_t step_ns,bool haul_outputs){
                     uint64_t left{};
                     if(d.resource!=amount.resource||d.required_tool!=totals.equipped||
                        !inventory_deposit_remaining(stock,logistics_deposit_entity(c.match->logistics,i),&left)||left<amount.quantity-have)continue;
-                    const float distance=hypotf(t.translation.x-d.x,t.translation.z-d.z)+hypotf(where.x-d.x,where.z-d.z);
+                    LogisticsAccess access{};if(!logistics_deposit_access(c.match->logistics,i,&access))continue;
+                    const float distance=hypotf(t.translation.x-access.x,t.translation.z-access.z)+hypotf(where.x-access.x,where.z-access.z);
                     if(distance<best){best=distance;worker=e;deposit=i;}
                 }
             });

@@ -82,7 +82,7 @@ void focus_selection(Client &c){
     }
     if(n){pan_to(c,float(x/n),float(z/n));return;}
     if(const auto *t=local(c,c.selected_building))pan_to(c,t->translation.x,t->translation.z);
-    else if(c.selected_deposit<c.match->economy.deposit_count){const auto &d=c.match->economy.deposits[c.selected_deposit];pan_to(c,d.x,d.z);}
+    else if(c.selected_deposit<c.match->economy.deposit_count){LogisticsAccess d{};if(logistics_deposit_access(c.match->logistics,c.selected_deposit,&d))pan_to(c,d.x,d.z);}
 }
 bool group_command(Client &c,uint32_t group,bool ctrl,bool shift){
     selection_prune(c.selection,selectable,&c);

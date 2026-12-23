@@ -14,7 +14,7 @@ struct Logistics {
     InventoryLedger *stock;
     ecs::EcsEntity *deposits;
     ecs::EcsComponent deposit_index, task, recipe;
-    bool sealed;
+    bool sealed,failed;
     uint64_t tick_id;
 };
 namespace {
@@ -79,12 +79,8 @@ bool has_tool(const Logistics *l, ecs::EcsEntity actor, uint32_t tool) {
 }
 bool deposit_point(const Logistics *l, const LogisticsTask &t, LogisticsAccess *p) {
     const auto *index = get<uint32_t>(l, t.deposit, l->deposit_index);
-    const auto *tr = get<scene::Transform>(l, t.deposit, l->world->scene.local);
-    if (!index || *index != t.deposit_index || !tr || *index >= l->defs->deposit_count)
-        return false;
-    const auto &d = l->defs->deposits[*index];
-    *p = {tr->translation.x, tr->translation.z, d.interact_range};
-    return isfinite(p->x) && isfinite(p->z);
+    return index&&*index==t.deposit_index&&*index<l->defs->deposit_count&&
+           logistics_deposit_entity(l,*index)==t.deposit&&logistics_deposit_access(l,*index,p);
 }
 bool building_access(const EconomyBuilding &def, const scene::Transform &tr, LogisticsAccess *p) {
     // Building placement is currently unrotated. Use actual local transform
@@ -505,23 +501,20 @@ void tick_task(Logistics *l, ecs::EcsEntity actor, LogisticsTask &t, uint64_t dt
     const uint64_t amount = min(t.elapsed_ns / d.work_ns, min(left, room));
     if (!amount)
         return;
-    // The final physical extraction opens the object's original navigation
-    // footprint, not neighbouring owners' overlays. Release before committing
-    // stock; on the (normally impossible) transfer failure restore exactly
-    // that footprint. The ledger remains as an exhausted source for cargo
-    // already en route and other orders referring to this entity.
-    const MapObject *object=amount==left&&d.object_index!=UINT32_MAX?
-        &l->world->content->objects[d.object_index]:nullptr;
-    const bool blocking=object&&object->width>0;
-    if(blocking&&!map_block_footprint(l->world->map,object->x,object->z,object->width,object->depth,false)){
-        pause(t,LOGISTICS_INVALID);
-        return;
+    // Use the source entity's exact installed rectangle rather than the
+    // authored coordinates. Prepare before changing stock, publish after
+    // successful inventory transfer (which never touches terrain).
+    const auto *stamp=world_placed_footprint(*l->world,t.deposit);
+    const bool release=amount==left&&stamp&&stamp->active;MapOccupancyChange tx{};
+    if(release&&!world_prepare_occupancy_release(*l->world,t.deposit,&tx)){
+        pause(t,LOGISTICS_INVALID);return;
     }
     const auto s = status(inventory_extract(l->stock, t.owner, actor, t.deposit, amount));
-    if (s != LOGISTICS_OK) {
-        if(blocking)map_block_footprint(l->world->map,object->x,object->z,object->width,object->depth,true);
-        pause(t, s);
-        return;
+    if(s!=LOGISTICS_OK){pause(t,s);return;}
+    if(release&&!world_commit_occupancy_release(*l->world,t.deposit,tx)){
+        // Owner-thread contract: no terrain mutation during inventory_extract.
+        // Fail-stop the match if a broken invariant invalidates the prepared stamp.
+        l->failed=true;pause(t,LOGISTICS_INVALID);return;
     }
     t.commit={l->tick_id,amount,LOGISTICS_COMMIT_EXTRACT,amount==left};
     t.elapsed_ns -= amount * d.work_ns;
@@ -616,24 +609,22 @@ Logistics *logistics_create(World *w, Actors *actors, const EconomyDefinitions *
     for (uint32_t i = 0; i < d->deposit_count; ++i) {
         const auto &def = d->deposits[i];
         auto &e = l->deposits[i];
-        scene::Transform tr{};
-        float elevation{};
-        if(!map_sample(w->map,def.x,def.z,&elevation)){logistics_destroy(l);return nullptr;}
-        tr.translation = {def.x, elevation, def.z};
         if(def.object_index!=UINT32_MAX){
-            if(def.object_index>=w->content->object_count||!w->content->objects){logistics_destroy(l);return nullptr;}
-            const auto &object=w->content->objects[def.object_index];
-            if(!object.resource||object.x!=def.x||object.z!=def.z){
+            if(def.object_index>=w->content->object_count||!w->content->objects||
+               !w->content->objects[def.object_index].resource||
+               !(e=world_map_object(*w,def.object_index)).generation){logistics_destroy(l);return nullptr;}
+        }else{
+            // Compatibility for explicitly authored free-standing source
+            // placements; one native entity even without a map prop.
+            scene::Transform tr{};float elevation{};uint32_t cell{};
+            if(!map_sample(w->map,def.x,def.z,&elevation)||!map_world_to_cell(w->map,def.x,def.z,&cell)){
                 logistics_destroy(l);return nullptr;
             }
-            tr.scale={object.scale,object.scale,object.scale};
-            tr.rotation={0,sinf(object.yaw*.5f),0,cosf(object.yaw*.5f)};
+            tr.translation={def.x,elevation,def.z};
+            if(ecs::ecs_spawn(w->ecs,{&w->scene.local,1},&e)!=ecs::ECS_OK||
+               ecs::ecs_set(w->ecs,e,w->scene.local,&tr)!=ecs::ECS_OK){logistics_destroy(l);return nullptr;}
         }
-        uint32_t cell{};
         if (!def.work_ns || !def.quantity || !isfinite(def.interact_range) || def.interact_range <= 0 ||
-            !map_world_to_cell(w->map, def.x, def.z, &cell) ||
-            ecs::ecs_spawn(w->ecs, {&w->scene.local, 1}, &e) != ecs::ECS_OK ||
-            ecs::ecs_set(w->ecs, e, w->scene.local, &tr) != ecs::ECS_OK ||
             ecs::ecs_add(w->ecs, e, l->deposit_index, &i) != ecs::ECS_OK ||
             inventory_add_deposit(l->stock, e, def.resource, def.quantity, def.required_tool) !=
                 INVENTORY_OK) {
@@ -732,16 +723,17 @@ bool logistics_storage_placement_clear(const Logistics *l, uint32_t definition, 
     for(uint32_t i=0;i<l->defs->deposit_count;++i){
         const auto &deposit=l->defs->deposits[i];
         if(deposit.object_index==UINT32_MAX)continue;
-        const auto &object=content.objects[deposit.object_index];
-        if(object.width<=0||object.depth<=0)continue;
-        const double reach=double(deposit.interact_range)+diameter*.5+size;
-        if(fabs(double(x)-deposit.x)>double(prefab_width(candidate))*.5+reach||
-           fabs(double(z)-deposit.z)>double(prefab_depth(candidate))*.5+reach)continue;
+        const auto entity=l->deposits[i];const auto *stamp=world_placed_footprint(*l->world,entity);
+        if(!stamp||!stamp->active)continue;
+        LogisticsAccess point{};if(!logistics_deposit_access(l,i,&point))return false;
+        const double reach=double(point.range)+diameter*.5+size;
+        if(fabs(double(x)-point.x)>double(prefab_width(candidate))*.5+reach||
+           fabs(double(z)-point.z)>double(prefab_depth(candidate))*.5+reach)continue;
         uint64_t remaining{};
         if(!inventory_deposit_remaining(l->stock,l->deposits[i],&remaining))return false;
         if(!remaining)continue;
-        const double cx=double(deposit.x)/size+cols*.5,cz=double(deposit.z)/size+rows*.5;
-        const double extent=deposit.interact_range/size;
+        const double cx=double(point.x)/size+cols*.5,cz=double(point.z)/size+rows*.5;
+        const double extent=point.range/size;
         const uint32_t x0=uint32_t(fmax(0.,floor(cx-extent))),x1=uint32_t(fmin(cols-1.,floor(cx+extent)));
         const uint32_t z0=uint32_t(fmax(0.,floor(cz-extent))),z1=uint32_t(fmin(rows-1.,floor(cz+extent)));
         for(uint32_t actor=0;actor<l->defs->actor_count;++actor){
@@ -750,7 +742,7 @@ bool logistics_storage_placement_clear(const Logistics *l, uint32_t definition, 
             bool legal=false,preserved=false;
             for(uint32_t iz=z0;iz<=z1&&!preserved;++iz)for(uint32_t ix=x0;ix<=x1&&!preserved;++ix){
                 float px{},pz{};
-                if(!map_cell_center(map,ix+iz*cols,&px,&pz)||hypot(double(px)-deposit.x,double(pz)-deposit.z)>deposit.interact_range||
+                if(!map_cell_center(map,ix+iz*cols,&px,&pz)||hypot(double(px)-point.x,double(pz)-point.z)>point.range||
                    !map_footprint_clear(map,px,pz,width,width))continue;
                 legal=true;
                 preserved=!map_footprints_share_cells(map,x,z,prefab_width(candidate),prefab_depth(candidate),px,pz,width,width);
@@ -854,6 +846,15 @@ void logistics_finish_bootstrap(Logistics *l) {
 bool logistics_bootstrap_finished(const Logistics *l){return l&&l->sealed;}
 ecs::EcsEntity logistics_deposit_entity(const Logistics *l, uint32_t i) {
     return l && i < l->defs->deposit_count ? l->deposits[i] : ecs::EcsEntity{};
+}
+bool logistics_deposit_access(const Logistics *l,uint32_t index,LogisticsAccess *out){
+    if(!l||!out||index>=l->defs->deposit_count)return false;
+    const auto entity=l->deposits[index];
+    const auto *tr=get<scene::Transform>(l,entity,l->world->scene.local);
+    const auto *actual=get<uint32_t>(l,entity,l->deposit_index);
+    const float range=l->defs->deposits[index].interact_range;
+    if(!tr||!actual||*actual!=index||!isfinite(tr->translation.x)||!isfinite(tr->translation.z)||!isfinite(range)||range<=0)return false;
+    *out={tr->translation.x,tr->translation.z,range};return true;
 }
 LogisticsStatus logistics_assign(Logistics *l, ecs::EcsEntity owner, ecs::EcsEntity actor,
                                  ecs::EcsEntity deposit, ecs::EcsEntity storage,bool *accepted) {
@@ -988,8 +989,10 @@ static bool tick_all(Logistics *l,uint64_t dt){
         auto *rows = static_cast<LogisticsTask *>(ecs::ecs_batch_column(&batch, l->task, &stride));
         if (!rows || stride != sizeof(LogisticsTask))
             return false;
-        for (uint32_t i = 0; i < batch.count; ++i)
+        for (uint32_t i = 0; i < batch.count; ++i){
             tick_task(l, batch.entities[i], rows[i], dt);
+            if(l->failed)return false;
+        }
     }
     if (s != ecs::ECS_END || ecs::ecs_query_begin(l->world->ecs, {&l->recipe, 1}, {}, &q) != ecs::ECS_OK)
         return false;
@@ -1004,7 +1007,7 @@ static bool tick_all(Logistics *l,uint64_t dt){
     return s == ecs::ECS_END;
 }
 bool logistics_tick(Logistics *l,uint64_t dt){
-    if(!l||!l->sealed||!dt||l->tick_id==UINT64_MAX||!actors_access_begin(l->actors))return false;
+    if(!l||!l->sealed||l->failed||!dt||l->tick_id==UINT64_MAX||!actors_access_begin(l->actors))return false;
     ++l->tick_id;
     const bool ok=tick_all(l,dt);actors_access_end(l->actors);return ok;
 }

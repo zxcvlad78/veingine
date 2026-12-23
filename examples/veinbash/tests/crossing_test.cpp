@@ -57,7 +57,7 @@ static void shipped(const char *root) {
     const auto *c=a::asset_get(server,a::TypedAssetHandle<v::Content>{handle,type});
     check(c&&c->terrain.water_enabled&&c->terrain.bridge_count&&c->actor_count,"actual scenario water/bridge/actors");
     v::World w{};
-    check(v::world_create(&w,c,{{64,32,32},16*1024*1024}),"actual world with all authored blockers and roads");
+    check(c->object_count<=UINT32_MAX-64&&v::world_create(&w,c,{{64+c->object_count,32,32},16*1024*1024}),"actual world with all authored blockers and roads");
     const auto &def=c->terrain;const auto &bridge=def.bridges[0];
     float sx{},sz{},gx{},gz{},x0{},z0{},x1{},z1{};
     check(v::terrain_bridge_rect(def,bridge,&x0,&z0,&x1,&z1),"actual deck coordinates");

@@ -134,8 +134,9 @@ bool issue_world_order(Client &c,float gx,float gz,ecs::EcsEntity to_storage,uin
     const auto storage=owned_building(c,c.delivery_target)?c.delivery_target:local_headquarters(c);
     uint32_t deposit=picked;double nearest=INFINITY;
     for(uint32_t i=0;!screen_pick&&i<c.match->economy.deposit_count;++i){
-        const auto &d=c.match->economy.deposits[i];const double dx=double(gx)-d.x,dz=double(gz)-d.z,dist=dx*dx+dz*dz;
-        if(deposit_available(c,i)&&dist<=double(d.interact_range)*d.interact_range&&dist<nearest){deposit=i;nearest=dist;}
+        LogisticsAccess d{};if(!logistics_deposit_access(c.match->logistics,i,&d))continue;
+        const double dx=double(gx)-d.x,dz=double(gz)-d.z,dist=dx*dx+dz*dz;
+        if(deposit_available(c,i)&&dist<=double(d.range)*d.range&&dist<nearest){deposit=i;nearest=dist;}
     }
     if(!to_storage.generation&&deposit!=UINT32_MAX){
         if(!storage.generation){status(c,"Choose an owned delivery building.");return false;}
@@ -157,7 +158,8 @@ bool issue_move(Client &c,float x,float y,OrderMode mode,bool append){
     }
     if(mode==OrderMode::gather){
         if(deposit==UINT32_MAX){status(c,"Select a visible resource matching the equipped tool.");return false;}
-        const auto &d=c.match->economy.deposits[deposit];return issue_world_order(c,d.x,d.z,{},deposit,true,append);
+        LogisticsAccess d{};if(!logistics_deposit_access(c.match->logistics,deposit,&d))return false;
+        return issue_world_order(c,d.x,d.z,{},deposit,true,append);
     }
     if(mode==OrderMode::construct){
         BuildingView b_data{};const auto *b=owned_building(c,target,&b_data);
