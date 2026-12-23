@@ -147,10 +147,9 @@ ecs::EcsStatus world_add_player(World *world, uint32_t definition, ecs::EcsEntit
 }
 namespace {
 bool same(ecs::EcsEntity a,ecs::EcsEntity b){return a.index==b.index&&a.generation==b.generation;}
-PlacementStatus place_building(World *world, ecs::EcsEntity owner,uint32_t definition,float x,float z,
-                               bool headquarters,ecs::EcsEntity *out) {
-    if (out) *out = {};
-    if (!world || !world->ecs || !out || !isfinite(x) || !isfinite(z)) return PLACEMENT_INVALID;
+PlacementStatus check_placement(const World *world,ecs::EcsEntity owner,uint32_t definition,float x,float z,
+                                bool headquarters,uint32_t *resolved,float *elevation_out) {
+    if (!world || !world->ecs || !isfinite(x) || !isfinite(z)) return PLACEMENT_INVALID;
     const auto *player = static_cast<const Player *>(ecs::ecs_get_const(world->ecs, owner, world->player));
     if (!player || player->starting_building >= world->content->building_count) return PLACEMENT_INVALID;
     if(headquarters){
@@ -210,6 +209,18 @@ PlacementStatus place_building(World *world, ecs::EcsEntity owner,uint32_t defin
         }
     }
     if (status != ecs::ECS_END) return PLACEMENT_INVALID;
+    if(ecs::ecs_stats(world->ecs).entities>=world->max_entities)return PLACEMENT_LIMIT;
+    if(resolved)*resolved=definition;
+    if(elevation_out)*elevation_out=elevation;
+    return PLACEMENT_OK;
+}
+PlacementStatus place_building(World *world,ecs::EcsEntity owner,uint32_t definition,float x,float z,
+                               bool headquarters,ecs::EcsEntity *out) {
+    if(!out)return PLACEMENT_INVALID;
+    *out={};float elevation{};
+    const auto checked=check_placement(world,owner,definition,x,z,headquarters,&definition,&elevation);
+    if(checked!=PLACEMENT_OK)return checked;
+    const auto &def=world->content->buildings[definition];
     ecs::EcsEntity entity{};
     if (ecs::ecs_spawn(world->ecs, {&world->building, 1}, &entity) != ecs::ECS_OK)
         return PLACEMENT_LIMIT;
@@ -235,6 +246,12 @@ PlacementStatus place_building(World *world, ecs::EcsEntity owner,uint32_t defin
     return PLACEMENT_OK;
 }
  } // namespace
+PlacementStatus world_check_headquarters_placement(const World *world,ecs::EcsEntity owner,float x,float z){
+    return check_placement(world,owner,0,x,z,true,nullptr,nullptr);
+}
+PlacementStatus world_check_building_placement(const World *world,ecs::EcsEntity owner,uint32_t definition,float x,float z){
+    return check_placement(world,owner,definition,x,z,false,nullptr,nullptr);
+}
 PlacementStatus world_place_headquarters(World *world,ecs::EcsEntity owner,float x,float z,ecs::EcsEntity *out) {
     return place_building(world,owner,0,x,z,true,out);
 }

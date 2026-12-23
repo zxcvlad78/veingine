@@ -41,8 +41,8 @@ local conf={title='Test',scenario_title='Test',players=players,spawns={{owner='e
  sun_rotation={-.4,.3,.12,.85},sky={.24,.32,.43},bounce={.13,.09,.055},rim={.37,.48,.65},fog={.16,.19,.23},
  rim_strength=.09,rim_power=4,fog_density=.009,fog_falloff=.065,fog_base=0,
  workers=2,job_grain=256,job_min_items=1024,job_min_cost=65536,estimated_move_cost=64,
- input={'A','D','W','S','H','F','X'},production_input={'B','R','T','V','N','M','C','Q','E','L'},colors={clear={0,0,0},light={1,1,1},ambient={1,1,1},ground={0,0,0},
- rough={0,0,0},blocked={0,0,0},ui_panel={0,0,0},ui_accent={1,1,1},ui_text={1,1,1},ui_muted={0,0,0},ui_warning={1,0,0},map_path={.5,.4,.3},map_obstacle={.1,.2,.1}}}
+ input={'A','D','W','S','H','F','X','Return'},production_input={'B','R','T','V','N','M','C','Q','E','L'},colors={clear={0,0,0},light={1,1,1},ambient={1,1,1},ground={0,0,0},
+ rough={0,0,0},blocked={0,0,0},ui_panel={0,0,0},ui_accent={1,1,1},ui_text={1,1,1},ui_muted={0,0,0},ui_valid={0,1,0},ui_warning={1,0,0},map_path={.5,.4,.3},map_obstacle={.1,.2,.1}}}
 )LUA";
     char source[4096]{};
     const char *variants[]{"conf.frame_hz=30; client_config(conf)","conf.tick_hz=60.000001; client_config(conf)",

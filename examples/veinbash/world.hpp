@@ -61,6 +61,10 @@ ecs::EcsStatus world_add_player(World *, uint32_t starting_building, ecs::EcsEnt
 // map, placement can use any point whose entire footprint fits inside the map.
 // Occupied footprints and blocked terrain reject the command; touching geometric
 // boundaries are allowed if the conservative terrain-cell overlay permits it.
+// Read-only authoritative geometry/ownership/capacity preflight. The actual
+// operation revalidates the same checks before committing ECS and terrain.
+PlacementStatus world_check_headquarters_placement(const World *,ecs::EcsEntity player,float x,float z);
+PlacementStatus world_check_building_placement(const World *,ecs::EcsEntity player,uint32_t definition,float x,float z);
 PlacementStatus world_place_headquarters(World *, ecs::EcsEntity player, float x, float z,
                                          ecs::EcsEntity *out);
 // Low-level authoritative site placement: requires a live owned HQ, and

@@ -78,7 +78,7 @@ struct Client {
     gfx::Texture font_texture{};
     ui::UiContext *hud{};
     ug::UiGlRenderer hud_gl{};
-    SDL_Scancode keys[7]{},production_keys[PRODUCTION_CONTROL_COUNT]{};
+    SDL_Scancode keys[8]{},production_keys[PRODUCTION_CONTROL_COUNT]{};
     r3::View3D view{};
     r3::Matrix4 vp{};
     float cx{}, cz{}, height{}, mx{}, my{}, press_x{}, press_y{}, target_x{}, target_z{};
@@ -134,6 +134,26 @@ bool renderable(Client &c,assets::AssetHandle mesh,assets::AssetHandle material,
     t.translation={x,elevation,z};t.scale={scale,scale,scale};
     t.rotation={0,sinf(yaw*.5f),0,cosf(yaw*.5f)};
     return renderable_transform(c,mesh,material,t);
+}
+PlacementStatus placement_preview(Client &c,uint32_t definition,float x,float z,bool initial){
+    const auto owner=c.players[c.config->local_player].entity;
+    if(definition>=c.content->building_count)return PLACEMENT_INVALID;
+    if(!initial&&c.created_sites>=c.config->construction_limit)return PLACEMENT_LIMIT;
+    const auto valid=initial?world_check_headquarters_placement(&c.world,owner,x,z):
+                             world_check_building_placement(&c.world,owner,definition,x,z);
+    if(valid!=PLACEMENT_OK)return valid;
+    return logistics_storage_placement_clear(c.logistics,definition,x,z)?PLACEMENT_OK:PLACEMENT_BLOCKED;
+}
+const char *placement_label(PlacementStatus p){
+    switch(p){
+    case PLACEMENT_OK:return "AVAILABLE";
+    case PLACEMENT_OCCUPIED:return "Occupied by unit or building";
+    case PLACEMENT_BLOCKED:return "Terrain or storage access blocked";
+    case PLACEMENT_OUTSIDE_MAP:return "Outside map";
+    case PLACEMENT_LIMIT:return "Construction limit reached";
+    case PLACEMENT_ALREADY_PLACED:return "Headquarters already placed";
+    default:return "Invalid placement";
+    }
 }
 bool place(Client &c, unsigned side, float x, float z) {
     const uint32_t definition=c.players[side].start->building;
@@ -318,7 +338,7 @@ bool create_world(Client &c) {
     c.cx = c.players[c.config->local_player].start->x;
     c.cz = c.players[c.config->local_player].start->z;
     c.height = c.config->camera_height;
-    status(c, "Choose the site of your headquarters. Left click to place; H centers the suggested site.");
+    status(c, "Choose your HQ. Green footprint is valid; confirm suggested site or left click.");
     return true;
 }
 bool init(Client &c, const char *root, const char *scenario, const char *view, const char *economy, const char *visuals) {
@@ -344,10 +364,11 @@ bool init(Client &c, const char *root, const char *scenario, const char *view, c
     SDL_SetWindowTitle(c.window.handle, c.config->title);
     SDL_SetWindowSize(c.window.handle, int(c.config->window_width), int(c.config->window_height));
     SDL_SetWindowMinimumSize(c.window.handle, 960, 640);
-    for (unsigned i = 0; i < 7; ++i) {
+    for (unsigned i = 0; i < 8; ++i) {
         c.keys[i] = SDL_GetScancodeFromName(c.config->input[i]);
         if (c.keys[i] == SDL_SCANCODE_UNKNOWN)
             return false;
+        for(unsigned j=0;j<i;++j)if(c.keys[i]==c.keys[j])return false;
     }
     for(unsigned i=0;i<PRODUCTION_CONTROL_COUNT;++i){
         c.production_keys[i]=SDL_GetScancodeFromName(c.config->production_input[i]);
@@ -368,7 +389,7 @@ bool init(Client &c, const char *root, const char *scenario, const char *view, c
     const bool ready = c.render && c.shadow && c.post && c.hud && r3::lit_program_create(&c.lit, &c.error) &&
                        ug::ui_gl_create(&c.hud_gl, &c.error);
     if (ready)
-        status(c, "Choose the site of your headquarters. Left click to place; site key centers suggestion.");
+        status(c, "Choose your HQ. Green footprint is valid; confirm suggested site or left click.");
     return ready;
 }
 void cleanup(Client &c) {
@@ -773,6 +794,14 @@ void pan_to(Client &c, float x, float z) {
     c.cx=clamp(x,-w,nextafterf(w,-INFINITY));
     c.cz=clamp(z,-d,nextafterf(d,-INFINITY));
 }
+bool found_suggested(Client &c){
+    if(!c.placing)return false;
+    const auto *start=c.players[c.config->local_player].start;
+    pan_to(c,start->x,start->z);
+    const auto preflight=placement_preview(c,start->building,start->x,start->z,true);
+    if(preflight!=PLACEMENT_OK){status(c,placement_label(preflight));return false;}
+    return place(c,c.config->local_player,start->x,start->z);
+}
 bool view_input(Client &c, float x, float y, bool right) {
     if (!c.view_valid)
         return false;
@@ -784,8 +813,10 @@ bool view_input(Client &c, float x, float y, bool right) {
     }
     if (y < c.config->header_height || y > c.h - c.config->hud_height)
         return false;
-    if (right)
-        return issue_move(c, x, y);
+    if (right){
+        if(c.placing){status(c,"Found your headquarters first: use the suggested site or left click a clear footprint.");return false;}
+        return issue_move(c,x,y);
+    }
     if (c.placing||c.build_definition!=UINT32_MAX) {
         float gx{}, gz{};
         return ground(c, x, y, &gx, &gz) &&
@@ -862,7 +893,9 @@ bool update(void *opaque, const loop::LoopFrame *frame) {
             }
         } else if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
             auto key = event.key.scancode;
-            if (key == SDL_SCANCODE_ESCAPE) {
+            if(c.placing&&key==c.keys[7]){found_suggested(c);}
+            else if(c.placing&&key!=c.keys[4]&&key!=SDL_SCANCODE_ESCAPE){continue;}
+            else if (key == SDL_SCANCODE_ESCAPE) {
                 c.selected=0;c.selected_building={};c.build_definition=UINT32_MAX;c.dragging=false;
             } else if(key==c.production_keys[BUILD_CYCLE])cycle_build(c);
             else if(key==c.production_keys[RECIPE_CYCLE]){c.recruitment_choice=UINT32_MAX;cycle_recipe(c);}
@@ -986,20 +1019,44 @@ bool hud(Client &c) {
     }
     if (c.target_valid)
         marker(c, c.target_x, c.target_z, accent);
-    if (c.placing||c.build_definition!=UINT32_MAX) {
-        if(c.placing)marker(c,c.players[c.config->local_player].start->x,c.players[c.config->local_player].start->z,accent);
-        const uint32_t definition=c.placing?c.players[c.config->local_player].start->building:c.build_definition;
-        float x{}, z{};
-        if (c.my > c.config->header_height && c.my < c.h - c.config->hud_height &&
-            ground(c, c.mx, c.my, &x, &z)) {
-            const auto &b = c.content->buildings[definition];
-            const float dx = b.width * .5f, dz = b.depth * .5f;
-            const bool clear = map_footprint_clear(c.world.map, x, z, b.width, b.depth)&&
-                logistics_storage_placement_clear(c.logistics,definition,x,z)&&
-                map_foundation_clear(c.world.map,x,z,b.width,b.depth,b.foundation_max_height_delta);
-            // Four projected footprint corners show the exact authored extents.
-            for (unsigned i = 0; i < 4; ++i)
-                marker(c, x + (i & 1 ? dx : -dx), z + (i & 2 ? dz : -dz), clear ? accent : enemy);
+    if(c.placing||c.build_definition!=UINT32_MAX){
+        const auto *start=c.players[c.config->local_player].start;
+        const uint32_t definition=c.placing?start->building:c.build_definition;
+        const auto &def=c.content->buildings[definition];
+        auto outline=[&](float x,float z,ui::UiColor tint){
+            const float dx=def.width*.5f,dz=def.depth*.5f;
+            const float xs[]{x-dx,x+dx,x+dx,x-dx},zs[]{z-dz,z-dz,z+dz,z+dz};
+            r3::ScreenPoint3D points[4]{};bool all=true;
+            for(unsigned i=0;i<4;++i){all&=project_ground(c,xs[i],zs[i],points+i,.08f);marker(c,xs[i],zs[i],tint);}
+            if(all)for(unsigned i=0;i<4;++i){
+                const auto &p0=points[i],&p1=points[(i+1)%4];
+                const uint32_t n=uint32_t(clamp(ceilf(hypotf(p1.x-p0.x,p1.y-p0.y)/3),1,256));
+                for(uint32_t j=0;j<=n;++j){
+                    const float u=float(j)/n;
+                    ui::ui_fill(c.hud,{p0.x+(p1.x-p0.x)*u-1.5f,p0.y+(p1.y-p0.y)*u-1.5f,3,3},tint);
+                }
+            }
+        };
+        if(c.placing){
+            const auto checked=placement_preview(c,definition,start->x,start->z,true);
+            const auto tint=checked==PLACEMENT_OK?color(p.ui_valid):enemy;
+            outline(start->x,start->z,tint);
+            r3::ScreenPoint3D pt{};
+            if(project_ground(c,start->x,start->z,&pt)){
+                char label[144];snprintf(label,sizeof(label),"SUGGESTED HQ [%s]",c.config->input[7]);
+                tile(c,{pt.x-8,pt.y-30,175,25},panel,tint);
+                text(c,pt.x,pt.y-27,label,tint,.71f);
+            }
+        }
+        float x{},z{};
+        if(c.my>c.config->header_height&&c.my<c.h-c.config->hud_height&&ground(c,c.mx,c.my,&x,&z)){
+            const auto checked=placement_preview(c,definition,x,z,c.placing);
+            const auto tint=checked==PLACEMENT_OK?color(p.ui_valid):enemy;
+            outline(x,z,tint);
+            const float label_x=clamp(c.mx+12,0,float(c.w)-280);
+            const float label_y=clamp(c.my-30,float(c.config->header_height),float(c.h-c.config->hud_height)-27);
+            tile(c,{label_x,label_y,272,25},panel,tint);
+            text(c,label_x+6,label_y+2,placement_label(checked),tint,.74f);
         }
     }
     if (c.dragging) {
@@ -1045,6 +1102,17 @@ bool hud(Client &c) {
         c.build_definition!=UINT32_MAX?c.content->buildings[c.build_definition].name:
         selected_building?c.content->buildings[selected_building->definition].name:"LOCAL COMMAND";
     text(c,info_x,y+c.config->hud_height*.09f,heading,accent,.94f);
+    if(c.placing){
+        snprintf(line,sizeof(line),"[%s] Found at suggested site  |  Click green area to choose another",c.config->input[7]);
+        text(c,info_x,y+c.config->hud_height*.28f,line,color(p.ui_valid),.83f);
+        snprintf(line,sizeof(line),"[%s] Center suggested site  |  Wheel zoom  |  A/D/W/S pan",c.config->input[4]);
+        text(c,info_x,y+c.config->hud_height*.51f,line,ink,.72f);
+        text(c,info_x,y+c.config->hud_height*.73f,c.status,muted,.68f);
+        ui::UiDrawData draw{};
+        return ui::ui_end(c.hud)==ui::UI_OK&&ui::ui_draw_data(c.hud,&draw)==ui::UI_OK&&
+            ug::ui_gl_draw(&c.hud_gl,draw,c.w,c.h,{0,0,c.pw,c.ph},&c.error);
+    }
+
     if (c.selected) {
         const auto *a = actor(c, c.selection[0]);
         if (a) {

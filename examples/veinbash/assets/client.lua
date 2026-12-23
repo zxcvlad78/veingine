@@ -26,12 +26,12 @@ client_config{
  sun_rotation={-.4,.3,.12,.85},sky={.14,.20,.27},bounce={.075,.055,.034},rim={.32,.42,.55},fog={.10,.125,.15},
  rim_strength=.04,rim_power=4,fog_density=.0045,fog_falloff=.065,fog_base=0,
  workers=2,job_grain=256,job_min_items=1024,job_min_cost=65536,estimated_move_cost=64,
- input={"A","D","W","S","H","F","X"},
+ input={"A","D","W","S","H","F","X","Return"},
  production_input={"B","R","T","V","N","M","C","Q","E","L"},
  colors={
   clear={.037,.048,.061},light={.99,.91,.77},ambient={.09,.12,.15},
   ground={.155,.188,.161},rough={.23,.215,.18},blocked={.25,.27,.25},
   ui_panel={.045,.065,.076},ui_accent={.78,.65,.38},ui_text={.84,.87,.80},
-  ui_muted={.39,.53,.52},ui_warning={.95,.36,.25},map_path={.42,.34,.21},map_obstacle={.08,.16,.09}
+  ui_muted={.39,.53,.52},ui_valid={.35,.95,.53},ui_warning={.95,.36,.25},map_path={.42,.34,.21},map_obstacle={.08,.16,.09}
  }
 }

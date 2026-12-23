@@ -109,7 +109,14 @@ int main(int argc, char **argv) {
     check(v::world_place_headquarters(&world, a, NAN, 0, &invalid) == v::PLACEMENT_INVALID,
           "reject nonfinite coordinate");
     check(e::ecs_stats(world.ecs).entities == 2, "failures create no entity");
+    const auto revision=v::map_revision(world.map);
+    check(v::world_check_headquarters_placement(&world,a,start_x,start_z)==v::PLACEMENT_OK&&
+          v::world_check_headquarters_placement(&world,a,content.map_width,0)==v::PLACEMENT_OUTSIDE_MAP&&
+          v::map_revision(world.map)==revision&&e::ecs_stats(world.ecs).entities==2,"read-only HQ preflight matches placement");
     check(v::world_place_headquarters(&world, a, start_x, start_z, &first) == v::PLACEMENT_OK, "free position accepted");
+    check(v::world_check_headquarters_placement(&world,b,start_x+def.width*.5f,start_z)==v::PLACEMENT_OCCUPIED&&
+          v::world_check_headquarters_placement(&world,a,start_x,start_z)==v::PLACEMENT_ALREADY_PLACED&&
+          e::ecs_stats(world.ecs).entities==3,"preview reports real overlap and owning player's state");
     check(v::world_place_headquarters(&world, a, start_x + def.width*2, start_z, &invalid) == v::PLACEMENT_ALREADY_PLACED,
           "one initial headquarters per player");
     check(v::world_place_headquarters(&world, b, start_x + def.width*.5f, start_z, &invalid) == v::PLACEMENT_OCCUPIED,

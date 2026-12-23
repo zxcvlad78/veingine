@@ -14,11 +14,11 @@ struct ClientPlayer {
 };
 struct ClientPalette {
     float clear[3], light[3], ambient[3], ground[3], rough[3], blocked[3], ui_panel[3], ui_accent[3],
-        ui_text[3], ui_muted[3], ui_warning[3], map_path[3],map_obstacle[3];
+        ui_text[3], ui_muted[3], ui_valid[3], ui_warning[3], map_path[3],map_obstacle[3];
 };
 enum ProductionControl : uint8_t { BUILD_CYCLE, RECIPE_CYCLE, RECIPE_START, CARGO_CYCLE, RECRUIT_CYCLE, RECRUIT_START, RECRUIT_CANCEL, TOOL_CYCLE, EQUIP_TOOL, LOGISTICS_RETRY, PRODUCTION_CONTROL_COUNT };
 struct ClientConfig {
-    char title[128], scenario_title[128], font[128], input[7][32], production_input[PRODUCTION_CONTROL_COUNT][32];
+    char title[128], scenario_title[128], font[128], input[8][32], production_input[PRODUCTION_CONTROL_COUNT][32];
     float camera_height, camera_pitch, camera_fov, min_height, max_height, camera_speed, zoom_step,
         drag_threshold, pick_radius;
     uint32_t window_width, window_height, hud_height, map_side, header_height;

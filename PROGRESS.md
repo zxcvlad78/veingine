@@ -456,3 +456,5 @@
 
 - Veinbash: data-driven материальный найм/тренировка, физический крафт выдача инструментов, реальные chest-bound грузы, bounded навигационный retry. Native authored карта довела население 12→13, новый рабочий изготовленным топором добыл/доставил 10 timber; 55/55 headless -Werror, standalone 16/16, scoped ASan/UBSan/LSan 8/8. Реальный облачный рендер груза подтверждён, окончательный расширенный клиентский smoke проверяется отдельно. 60 FPS cap и отсутствие GPU нагрузки на ПК владельца. Подробности examples/veinbash/PROGRESS.md.
 - Veinbash: финальная независимая Cloud-проверка реального OpenGL полного найма прошла (16/16 standalone + real production/haul, 12→13, crafted pickaxe equipped на новом Salvager, реальный кадр). Массовая навигация и художественная приёмка остаются открытыми.
+
+- Veinbash: исправлен onboarding HQ и общий авторитетный read-only placement preview, клавиша Return подтверждает предложенную точку. 16/16, клиент пересобран. Владелец запросил Warcraft III-style HUD с настоящими командами; в работе.

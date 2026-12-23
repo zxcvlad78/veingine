@@ -126,8 +126,8 @@ int parse(lua_State *l) {
         if (players[i].controlled) c.local_player = i;
     }
     c.players = players;
-    require(l, array(l, 1, "input", 7) == 7, "seven control keys required");
-    for (int i = 0; i < 7; ++i) {
+    require(l, array(l, 1, "input", 8) == 8, "eight control keys required");
+    for (int i = 0; i < 8; ++i) {
         lua_rawgeti(l, -1, i + 1);
         string_at(l, -1, c.input[i], sizeof(c.input[i]));
         lua_pop(l, 1);
@@ -195,6 +195,7 @@ int parse(lua_State *l) {
     RGB(ui_accent);
     RGB(ui_text);
     RGB(ui_muted);
+    RGB(ui_valid);
     RGB(ui_warning);
     RGB(map_path); RGB(map_obstacle);
 #undef RGB
