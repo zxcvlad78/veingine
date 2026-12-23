@@ -387,6 +387,18 @@ int parse_visuals(lua_State *l) {
         lua_pop(l,1);lua_getfield(l,t,"double_sided");
         if(!lua_isnil(l,-1)){require(l,lua_isboolean(l,-1),"double_sided");m.double_sided=lua_toboolean(l,-1);}
         lua_pop(l,1);require(l,!m.layered.enabled||m.alpha_cutoff==0,"layered alpha cutout unsupported");
+        lua_getfield(l,t,"environment_specular");
+        if(!lua_isnil(l,-1)){const double v=lua_tonumber(l,-1);require(l,lua_type(l,-1)==LUA_TNUMBER&&isfinite(v)&&v>=0&&v<=1,"environment_specular");m.environment_specular=float(v);}
+        lua_pop(l,1);lua_getfield(l,t,"normal_flow");
+        if(!lua_isnil(l,-1)){
+            require(l,lua_istable(l,-1)&&!m.layered.enabled&&*m.normal,"normal flow requires single normal map");
+            const int nt=lua_gettop(l);
+            m.normal_scale_a=number(l,nt,"scale_a",.001f,1024);m.normal_scale_b=number(l,nt,"scale_b",.001f,1024);
+            m.normal_rate_a[0]=number(l,nt,"u_a",-10,10);m.normal_rate_a[1]=number(l,nt,"v_a",-10,10);
+            m.normal_rate_b[0]=number(l,nt,"u_b",-10,10);m.normal_rate_b[1]=number(l,nt,"v_b",-10,10);
+            m.normal_mix=number(l,nt,"mix",0,1);
+        }
+        lua_pop(l,1);
         require(l,array(l,t,"emissive",3)==3,"emissive vector");
         for(int j=0;j<3;++j){lua_rawgeti(l,-1,j+1);double v=lua_tonumber(l,-1);
             require(l,lua_type(l,-1)==LUA_TNUMBER&&isfinite(v)&&v>=0&&v<=FLT_MAX,"emissive");m.emissive[j]=float(v);lua_pop(l,1);}

@@ -184,6 +184,8 @@ bool resolve_pbr_material(const assets::AssetServer *server, const PbrMaterialAs
     m.pbr.team_strength = asset.team_strength;
     m.pbr.alpha_cutoff = asset.alpha_cutoff;
     m.pbr.double_sided = asset.double_sided;
+    m.pbr.environment_specular=asset.environment_specular;
+    m.normal_motion=asset.normal_motion;
     memcpy(m.pbr.emissive, asset.emissive, sizeof(m.pbr.emissive));
     *unavailable = false;
     if (!pbr_factors_valid(m.pbr))
@@ -282,7 +284,7 @@ renderer3d::Vec3 vec(scene::Vec3 v) { return {v.x, v.y, v.z}; }
 } // namespace
 bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsEntity camera,
                  ecs::EcsEntity light, const renderer3d::LitProgram &program,
-                 const renderer3d::DirectionalShadow *shadow, graphics::RenderError *error) {
+                 const renderer3d::DirectionalShadow *shadow, graphics::RenderError *error,double visual_seconds) {
     if (!r || !w || !program.id || !detail::render_components_valid(w, ids))
         return graphics::detail::render_fail(error, "invalid ECS 3D render");
     const auto *c = static_cast<const Camera3D *>(ecs::ecs_get_const(w, camera, ids.camera));
@@ -465,7 +467,7 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
         memcpy(material.tint, m.tint, sizeof(material.tint));
         if (!renderer3d::lit_draw(program, *m.mesh, material, lighting, shadow, vp.values,
                                   instanced ? identity.values : instances[i].transform, m.frame_mix,
-                                  instanced, error, camera_position, m.palette))
+                                  instanced, error, camera_position, m.palette, visual_seconds))
             return false;
         ++r->stats.draw_calls;
         r->stats.submitted += end - i;

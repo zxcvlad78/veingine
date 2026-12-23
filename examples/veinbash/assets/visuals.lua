@@ -31,7 +31,8 @@ visual_config {
          metallic=1, roughness=1, ao=1, normal_scale=.75, team_strength=.85, emissive={0,0,0}},
         {id="water",albedo="textures/vein_water_albedo.tex",orm="textures/vein_water_orm.tex",
          normal="textures/vein_water_normal.tex",emissive_map="",team_mask="",metallic=1,
-         roughness=1,ao=1,normal_scale=.7,team_strength=0,emissive={0,0,0}},
+         roughness=1,ao=1,normal_scale=.7,team_strength=0,emissive={0,0,0},
+         normal_flow={scale_a=14,scale_b=23,u_a=.014,v_a=.048,u_b=-.009,v_b=.031,mix=.38},environment_specular=.8},
         {id="forest",albedo="textures/vein_forest_albedo.tex",orm="textures/vein_forest_orm.tex",normal="textures/vein_forest_normal.tex",emissive_map="",team_mask="",metallic=1,roughness=1,ao=1,normal_scale=.7,team_strength=0,emissive={0,0,0},alpha_cutoff=.36,double_sided=true}
     },
     bindings = {
@@ -130,7 +131,7 @@ visual_config {
        equipment={{resource="axe",mesh="models/salvager_axe.skmesh"},{resource="pickaxe",mesh="models/salvager_pickaxe.skmesh"}},
        cargo=cargo,cargo_bounds_min=cargo_min,cargo_bounds_max=cargo_max}
     },
-    water={material="water",depth_range=1.8,shallow={1,.98,.85},deep={.28,.48,.9},minimap={.10,.28,.48}},
+    water={material="water",depth_range=1.8,shallow={1,.98,.87},deep={.50,.70,.65},minimap={.10,.24,.22}},
     bridges={{mesh="models/bridge.mesh",span=12,lane=4}},
     construction_sites={
       {building="sawmill",mesh="models/construction_site.mesh"},

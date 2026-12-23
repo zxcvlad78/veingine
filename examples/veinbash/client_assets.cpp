@@ -167,6 +167,9 @@ bool create_materials(ClientAssets &a) {
         const auto value=current->materials[i];
         renderer3d::PbrMaterialAsset m{};m.encode_srgb=false;
         m.alpha_cutoff=value.alpha_cutoff;m.double_sided=value.double_sided;
+        m.environment_specular=value.environment_specular;
+        m.normal_motion={value.normal_scale_a,value.normal_scale_b,{value.normal_rate_a[0],value.normal_rate_a[1]},
+            {value.normal_rate_b[0],value.normal_rate_b[1]},value.normal_mix};
         m.metallic=value.metallic;m.roughness=value.roughness;m.ao=value.ao;
         m.normal_scale=value.normal_scale;m.team_strength=value.team_strength;
         memcpy(m.emissive,value.emissive,sizeof(m.emissive));

@@ -72,6 +72,8 @@ uniform uint pbr_maps;
 uniform vec3 eye,pbr_emissive,pbr_team;
 uniform vec4 pbr_scalar; // metallic, perceptual roughness, AO, normal scale
 uniform float team_strength;
+uniform vec4 normal_motion; // two repeat scales, layer mix, environment specular
+uniform vec4 normal_phase; // wrapped UV phases for each layer
 uniform vec4 tint;
 uniform vec3 light_direction,light_color,ambient;
 uniform float shadow_bias;
@@ -139,6 +141,12 @@ vec3 map_normal(vec3 N,vec2 coord,vec3 nm){
 }
 vec3 surface_normal(vec3 N){
     if((pbr_maps&2u)==0u) return N;
+    if(normal_motion.x>0.){
+        vec2 a=uv*normal_motion.x,b=uv*normal_motion.y;
+        vec3 n0=textureGrad(normal_map,fract(a+normal_phase.xy),dFdx(a),dFdy(a)).xyz*2.-1.;
+        vec3 n1=textureGrad(normal_map,fract(b+normal_phase.zw),dFdx(b),dFdy(b)).xyz*2.-1.;
+        return map_normal(N,uv,mix(n0,n1,normal_motion.z));
+    }
     return map_normal(N,uv,texture(normal_map,uv).xyz*2.0-1.0);
 }
 float hash_lattice(vec2 p){
@@ -250,7 +258,20 @@ vec3 pbr_light(vec3 base,vec3 N,vec3 orm){
         indirect+=mix(ground_irradiance,sky_irradiance,clamp(dot(N,environment_up)*0.5+0.5,0.0,1.0));
     // Rim is authored stylization, not a second physically based light.
     float rim=rim_settings.x>0.0?rim_settings.x*pow(1.0-clamp(dot(N,v),0.0,1.0),rim_settings.y):0.0;
-    return direct+indirect*base*(1.0-metallic)*ao+emissive+rim_color*rim;
+    vec3 diffuse_indirect=indirect*base*(1.0-metallic)*ao;
+    vec3 specular_indirect=vec3(0);
+    if(hemisphere_enabled&&normal_motion.w>0.&&NoV>0.){
+        // Analytic hemisphere reflection approximation for smooth materials,
+        // not a screen-space mirror or measured environment map.
+        vec3 reflected=reflect(-v,N);
+        vec3 sky=mix(ground_irradiance,sky_irradiance,clamp(dot(reflected,environment_up)*.5+.5,0.,1.));
+        sky=mix(sky,(sky_irradiance+ground_irradiance)*.5,rough*rough);
+        vec3 F0=mix(vec3(.04),base,metallic);
+        vec3 F=F0+(1.-F0)*pow(1.-NoV,5.);
+        diffuse_indirect*=1.-F*normal_motion.w;
+        specular_indirect=sky*F*normal_motion.w*ao;
+    }
+    return direct+diffuse_indirect+specular_indirect+emissive+rim_color*rim;
 }
 vec3 apply_fog(vec3 color){
     if(fog_settings.x<=0.0) return color;
@@ -317,6 +338,8 @@ void main(){
     p.pbr_emissive = glGetUniformLocation(p.id, "pbr_emissive");
     p.pbr_team = glGetUniformLocation(p.id, "pbr_team");
     p.team_strength = glGetUniformLocation(p.id, "team_strength");
+    p.normal_motion=glGetUniformLocation(p.id,"normal_motion");
+    p.normal_phase=glGetUniformLocation(p.id,"normal_phase");
     p.pbr_maps = glGetUniformLocation(p.id, "pbr_maps");
     p.orm = glGetUniformLocation(p.id, "orm_map");
     p.normal_map = glGetUniformLocation(p.id, "normal_map");
@@ -359,7 +382,7 @@ void main(){
         p.layer_slope < 0 || p.layer_settings < 0 || p.layer_macro < 0 || p.layer_albedo < 0 ||
         p.layer_orm < 0 || p.layer_normal < 0 || p.alpha_cutoff < 0 || p.double_sided < 0 ||
         p.layer_control < 0 || p.control_bounds < 0 || p.control_strength < 0 || p.skin_enabled < 0 ||
-        p.skin_palette < 0) {
+        p.skin_palette < 0 || p.normal_motion<0 || p.normal_phase<0) {
         if (uniforms_ok)
             render_fail(error, "lit shader missing uniforms");
         lit_program_destroy(&p);
@@ -419,7 +442,7 @@ bool pbr_layer_blend_valid(const PbrLayerBlend &b) {
 }
 bool pbr_factors_valid(const PbrFactors &p) {
     if (!unit_interval(p.metallic) || !unit_interval(p.roughness) || !unit_interval(p.ao) ||
-        !unit_interval(p.team_strength) || !unit_interval(p.alpha_cutoff) || !isfinite(p.normal_scale) ||
+        !unit_interval(p.team_strength) || !unit_interval(p.environment_specular) || !unit_interval(p.alpha_cutoff) || !isfinite(p.normal_scale) ||
         p.normal_scale < 0)
         return false;
     for (unsigned i = 0; i < 3; ++i)
@@ -427,9 +450,15 @@ bool pbr_factors_valid(const PbrFactors &p) {
             return false;
     return true;
 }
+bool pbr_normal_motion_valid(const PbrNormalMotion &m){
+    if(!isfinite(m.scale_a)||!isfinite(m.scale_b)||!unit_interval(m.mix)||
+       !finite_array(m.rate_a,2)||!finite_array(m.rate_b,2))return false;
+    if(m.scale_a==0)return m.scale_b==0&&m.mix==0&&m.rate_a[0]==0&&m.rate_a[1]==0&&m.rate_b[0]==0&&m.rate_b[1]==0;
+    return m.scale_a>0&&m.scale_b>0;
+}
 namespace {
-constexpr uint32_t material_descriptor_version = 3;
-constexpr size_t material_descriptor_size = (3 + 9 + 9 * 4 + 3 + 11 + 4 * 8) * sizeof(uint32_t);
+constexpr uint32_t material_descriptor_version = 4;
+constexpr size_t material_descriptor_size = (3 + 9 + 9 * 4 + 3 + 11 + 4 * 8 + 8) * sizeof(uint32_t);
 PbrFactors asset_factors(const PbrMaterialAsset &m) {
     PbrFactors p{};
     p.enabled = true;
@@ -441,11 +470,14 @@ PbrFactors asset_factors(const PbrMaterialAsset &m) {
     p.team_strength = m.team_strength;
     p.alpha_cutoff = m.alpha_cutoff;
     p.double_sided = m.double_sided;
+    p.environment_specular=m.environment_specular;
     memcpy(p.emissive, m.emissive, sizeof(p.emissive));
     return p;
 }
 bool valid_asset(const PbrMaterialAsset &m) {
     if (!pbr_factors_valid(asset_factors(m)) || !pbr_layer_blend_valid(m.layer_blend) ||
+        !pbr_normal_motion_valid(m.normal_motion)||
+        (m.normal_motion.scale_a>0&&(!m.normal.generation||m.layer_blend.enabled))||
         (m.layer_blend.enabled && m.alpha_cutoff > 0) ||
         (!m.layer_blend.enabled && m.layer_blend.control_strength > 0) ||
         (bool(m.layer_control.generation) != (m.layer_blend.enabled && m.layer_blend.control_strength > 0)))
@@ -525,6 +557,9 @@ assets::AssetError decode_material(const assets::AssetInput &in, assets::AssetAr
             p += 4;
         }
     }
+    float *motion[]{&m.normal_motion.scale_a,&m.normal_motion.scale_b,&m.normal_motion.rate_a[0],&m.normal_motion.rate_a[1],
+        &m.normal_motion.rate_b[0],&m.normal_motion.rate_b[1],&m.normal_motion.mix,&m.environment_specular};
+    for(auto *v:motion){*v=assets::read_f32_le(p);p+=4;}
     if (!valid_asset(m))
         return {assets::ASSET_DECODE, 0};
     auto *data =
@@ -588,6 +623,9 @@ bool pbr_material_asset_encode(void *output, size_t capacity, const PbrMaterialA
             p += 4;
         }
     }
+    const float motion[]{m.normal_motion.scale_a,m.normal_motion.scale_b,m.normal_motion.rate_a[0],m.normal_motion.rate_a[1],
+        m.normal_motion.rate_b[0],m.normal_motion.rate_b[1],m.normal_motion.mix,m.environment_specular};
+    for(float v:motion){assets::write_f32_le(p,v);p+=4;}
     return true;
 }
 bool pbr_layer_textures_valid(const Material3D &m) {
@@ -609,7 +647,7 @@ bool pbr_layer_textures_valid(const Material3D &m) {
 bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &material,
               const DirectionalLightParams &light, const DirectionalShadow *shadow, const float view[16],
               const float model[16], float frame_mix, bool instanced, RenderError *e,
-              const float camera_position[3], const SkinPalette *palette) {
+              const float camera_position[3], const SkinPalette *palette,double visual_seconds) {
     if (!p.id || !mesh.vao || !mesh.layout_valid ||
         (material.albedo && (!material.albedo->id || !mesh.textured)) || !finite_array(view, 16) ||
         !finite_array(model, 16) || !finite_array(material.tint, 4) || !finite_array(light.direction, 3) ||
@@ -621,11 +659,13 @@ bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &materia
                      mesh.instance_count <= 0 || !palette->texture || !palette->buffer ||
                      palette->joint_count != mesh.joint_count)))
         return render_fail(e, "invalid skin palette or instance layout");
-    if (!pbr_layer_textures_valid(material) ||
+    if (!pbr_layer_textures_valid(material) || !pbr_normal_motion_valid(material.normal_motion)||
+        !isfinite(visual_seconds)||visual_seconds<0||
+        (material.normal_motion.scale_a>0&&(!material.normal||!material.pbr.enabled||material.layer_blend.enabled))||
         (material.layer_blend.enabled && !material.layer_blend.world_uv && !mesh.textured))
         return render_fail(e, "invalid layered PBR textures");
     const auto &pbr = material.pbr;
-    if (!pbr.enabled && (pbr.alpha_cutoff != 0 || pbr.double_sided))
+    if (!pbr.enabled && (pbr.alpha_cutoff != 0 || pbr.double_sided || pbr.environment_specular!=0))
         return render_fail(e, "masked or double-sided material requires PBR");
     const graphics::Texture *maps[]{material.orm, material.normal, material.emissive_map, material.team_mask};
     for (const auto *map : maps)
@@ -743,6 +783,12 @@ bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &materia
         glUniform3fv(p.pbr_emissive, 1, pbr.emissive);
         glUniform3fv(p.pbr_team, 1, pbr.team_color);
         glUniform1f(p.team_strength, pbr.team_strength);
+        const auto &motion=material.normal_motion;
+        auto phase=[&](float rate){ // reduce in seconds before multiply; bounded even for long simulations
+            return rate!=0?float(fmod(visual_seconds,1./fabs(double(rate)))*rate):0.f;
+        };
+        glUniform4f(p.normal_motion,motion.scale_a,motion.scale_b,motion.mix,pbr.environment_specular);
+        glUniform4f(p.normal_phase,phase(motion.rate_a[0]),phase(motion.rate_a[1]),phase(motion.rate_b[0]),phase(motion.rate_b[1]));
         const auto &environment = light.environment;
         const double up_length =
             hypot(hypot(double(environment.up[0]), double(environment.up[1])), double(environment.up[2]));

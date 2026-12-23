@@ -101,6 +101,7 @@ struct Client {
     bool running{true}, smoke{}, visible_smoke{}, failed{}, dragging{}, placing{true}, view_valid{}, target_valid{},
         smoke_commanded{}, smoke_skin_animated{};
     uint64_t last_draw_ns{}, min_draw_interval_ns{UINT64_MAX};
+    double visual_seconds{};
     uint32_t paced_draws{};
     char status[160]{};
 };
@@ -1250,6 +1251,7 @@ bool fixed(void *opaque, const loop::LoopTick *step) {
         status(c,"Actor animation/equipment update failed.");c.failed=true;return false;
     }
     if(!fog_update(c.fog,c.world)){status(c,"Fog visibility update failed.");c.failed=true;return false;}
+    c.visual_seconds+=double(step->step_ns)*1e-9;
     if(c.target_valid){c.target_age+=float(double(step->step_ns)*1e-9);if(c.target_age>=c.config->order_marker_seconds)c.target_valid=false;}
     return true;
 }
@@ -1842,7 +1844,7 @@ bool draw(void *opaque, const loop::LoopFrame *) {
         const auto *result=r3::shadow_result(c.shadow);
         if(!result)ok=false;
         else {auto shadow=*result;shadow.pcf_radius=c.config->shadow_pcf;
-            ok=r3::render_draw(c.render,c.world.ecs,c.render_ids,c.camera,c.light,c.lit,&shadow,&c.error);}
+            ok=r3::render_draw(c.render,c.world.ecs,c.render_ids,c.camera,c.light,c.lit,&shadow,&c.error,c.visual_seconds);}
     }
     profile_mark(c.profile,ProfileBoundary::color_end);
     r3::Matrix4 projection{};

@@ -19,5 +19,5 @@ RenderStats render_stats(const RenderScratch *);
 // thread; query current world, no second scene ownership or CPU frame alloc.
 bool render_draw(RenderScratch *, ecs::EcsWorld *, const RenderComponents &, ecs::EcsEntity camera,
                  ecs::EcsEntity light, const LitProgram &, const DirectionalShadow *,
-                 graphics::RenderError *);
+                 graphics::RenderError *, double visual_seconds = 0);
 } // namespace veingine::renderer3d
