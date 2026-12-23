@@ -57,7 +57,7 @@ struct App {
     bool all_selected{}, running{true}, dirty_close{}, has_layout{}, theme_menu{}, asset_menu{};
     uint32_t previous_failed{};
     ActionKind pending{};
-    uint64_t saved_revision{};
+    uint64_t saved_content_state{};
     ui::UiRect last_view{};
     int last_pixel_w{}, last_pixel_h{};
 };

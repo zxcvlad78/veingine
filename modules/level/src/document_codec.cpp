@@ -478,7 +478,7 @@ bool document_load(Document *d, const char *path) {
     d->world_generation = generation;
     d->next_id = next;
     clear_history(d);
-    ++d->revision;
+    d->content_state = ++d->revision;
     return true;
 }
 } // namespace veingine::level

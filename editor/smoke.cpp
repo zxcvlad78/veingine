@@ -165,8 +165,8 @@ bool smoke_step(App &a, int frame, ui::UiInput *in, graphics::RenderError &err, 
     case 2: edit_field(name); break;
     case 3: if (!enter(name, "Edited Preview")) return false; break;
     case 4: click = {ActionKind::undo, 0}; break;
-    case 5: click = {ActionKind::redo, 0}; break;
-    case 6: click = {ActionKind::add_child, 0}; break;
+    case 5: if (dirty(a)) return false; click = {ActionKind::redo, 0}; break;
+    case 6: if (!dirty(a)) return false; click = {ActionKind::add_child, 0}; break;
     case 7: {
         veingine::level::Object child{};
         if (!veingine::level::document_get(a.doc, a.selected, &child) || child.parent != first ||

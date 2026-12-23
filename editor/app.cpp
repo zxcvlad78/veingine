@@ -151,7 +151,7 @@ bool switch_theme(App &a, uint32_t index) {
     close_field(a);
     return true;
 }
-bool dirty(const App &a) { return veingine::level::document_revision(a.doc) != a.saved_revision; }
+bool dirty(const App &a) { return veingine::level::document_content_state(a.doc) != a.saved_content_state; }
 bool changed_ok(App &a, bool success, const char *good, const char *fail) {
     message(a, success ? good : fail);
     if (a.selected) {
@@ -191,7 +191,7 @@ static bool new_doc(App &a, graphics::RenderError &err) {
     a.previous_failed = 0;
     a.document_path[0] = a.draft_path[0] = 0;
     a.save_confirmation={};
-    a.saved_revision = veingine::level::document_revision(d);
+    a.saved_content_state = veingine::level::document_content_state(d);
     a.dirty_close = false;
     close_field(a);
     a.has_layout = false;
@@ -257,7 +257,7 @@ static void save_scene(App &a,ActionKind action){
     if(!ok){message(a,"Save failed; previous file unchanged");return;}
     // Only publish the new working path after the file publication succeeds.
     if(different)copy(a.document_path,sizeof(a.document_path),target);
-    a.saved_revision=veingine::level::document_revision(a.doc);
+    a.saved_content_state=veingine::level::document_content_state(a.doc);
     a.dirty_close=false;
     message(a,different?"Scene saved as new working file":
              strcmp(a.document_path,a.draft_path)?"Current scene saved; Open / Save As path unchanged":"Scene saved");
@@ -357,7 +357,7 @@ void act(App &a, Action action, const ui::UiInput &in, graphics::RenderError &er
                 a.has_layout = false;
                 a.selected = 0;
                 a.previous_failed = 0;
-                a.saved_revision = veingine::level::document_revision(a.doc);
+                a.saved_content_state = veingine::level::document_content_state(a.doc);
                 a.dirty_close = false;
                 message(a, "Scene opened");
             } else {

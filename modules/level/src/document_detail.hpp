@@ -40,6 +40,7 @@ struct State {
 enum class Action : uint8_t { Add, Edit, Remove, Component };
 struct Change {
     Action action;
+    uint64_t before_state, after_state;
     Object before, after;
     unsigned char *before_data, *after_data;
     size_t before_bytes, after_bytes;
@@ -67,7 +68,7 @@ namespace veingine::level {
 struct Document {
     detail::State state;
     ObjectId next_id;
-    uint64_t revision, identity, world_generation;
+    uint64_t revision, content_state, identity, world_generation;
     bool preview_active;
     detail::Change *history;
     uint32_t history_limit, history_head, history_count, cursor;

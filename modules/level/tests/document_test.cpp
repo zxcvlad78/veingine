@@ -553,7 +553,44 @@ static void compact_history() {
           "discarding redo branch releases packed snapshot");
     document_destroy(d);
 }
+static void savepoint_history() {
+    auto *d = document_create(4, 2);
+    check(d && document_content_state(d) && !document_content_state(nullptr), "content-state fixture");
+    const auto empty = document_content_state(d);
+    auto id = add(d, make("A"));
+    const auto saved = document_content_state(d), rev = document_revision(d);
+    check(saved != empty && document_undo(d) && document_content_state(d) == empty &&
+          document_revision(d) == rev + 1 && document_redo(d) && document_content_state(d) == saved &&
+          document_revision(d) == rev + 2, "undo/redo restores content state but advances mutation revision");
+    auto o = get(d,id);strcpy(o.name,"B");
+    check(document_edit(d,o),"edit after save");
+    const auto abandoned = document_content_state(d);
+    check(document_undo(d) && document_content_state(d) == saved && document_edit(d,o) &&
+          document_content_state(d) != abandoned && !document_redo(d),"new branch never reuses saved token");
+    const auto branch = document_content_state(d);const auto before = document_revision(d);
+    check(document_edit(d,o) && document_revision(d)==before && document_content_state(d)==branch,
+          "no-op preserves both tokens");
+    o.parent=id;
+    check(!document_edit(d,o) && document_revision(d)==before && document_content_state(d)==branch,
+          "failed edit preserves tokens");
+    o.parent=0;strcpy(o.name,"C");
+    check(document_edit(d,o),"history ring first eviction");
+    strcpy(o.name,"D");check(document_edit(d,o),"history ring second eviction");
+    check(document_undo(d) && document_undo(d) && document_content_state(d)==branch && !document_undo(d),
+          "oldest retained predecessor still restores its content token");
+    char path[]="/tmp/veingine-savepoint-XXXXXX";int fd=mkstemp(path);
+    check(fd>=0,"savepoint temp path");close(fd);
+    check(document_save(d,path),"savepoint persisted");
+    check(!document_load(d,"/dev/null") && document_content_state(d)==branch,"failed load preserves token");
+    check(document_load(d,path) && document_content_state(d)!=branch && !document_undo(d),
+          "successful load starts a fresh history state");
+    unlink(path);document_destroy(d);
+    d=document_create(2,0);check(d,"history disabled");const auto state=document_content_state(d);
+    add(d,make("No history"));check(document_content_state(d)!=state&&!document_undo(d),
+          "content token still advances without history");document_destroy(d);
+}
 int main() {
+    savepoint_history();
     editing();
     validation_and_ring();
     persistence();

@@ -366,7 +366,7 @@ Document *document_create(uint32_t max_objects, uint32_t history_limit, uint32_t
     d->extra_components = extra_components;
     d->extra_archetypes = extra_archetypes;
     d->next_id = 1;
-    d->revision = 1;
+    d->revision = d->content_state = 1;
     if (history_limit)
         d->history = static_cast<Change *>(calloc(history_limit, sizeof(Change)));
     if ((history_limit && !d->history) ||
@@ -407,6 +407,7 @@ const scene::SceneComponents &document_scene(const Document *d) {
 }
 uint64_t document_world_generation(const Document *d) { return d ? d->world_generation : 0; }
 uint64_t document_revision(const Document *d) { return d ? d->revision : 0; }
+uint64_t document_content_state(const Document *d) { return d ? d->content_state : 0; }
 uint32_t document_count(const Document *d) { return d ? d->state.count : 0; }
 bool document_get(const Document *d, ObjectId id, Object *out) {
     uint32_t at{};
@@ -425,6 +426,9 @@ static uint32_t history_slot(const Document *d, uint32_t cursor) {
     return static_cast<uint32_t>((uint64_t(d->history_head) + cursor) % d->history_limit);
 }
 static void record(Document *d, Change c) {
+    // All callers already completed the mutation and checked revision overflow.
+    c.before_state = d->content_state;
+    c.after_state = d->content_state = ++d->revision;
     if (!d->history_limit) {
         release_change(c);
         return;
@@ -618,7 +622,6 @@ static bool component_change(Document *d, ObjectId id, uint32_t schema, bool pre
         return false;
     }
     record(d, c);
-    ++d->revision;
     return true;
 }
 bool document_component_add(Document *d, ObjectId id, uint32_t schema) {
@@ -686,7 +689,6 @@ bool document_add(Document *d, const Object &input, ObjectId *out) {
     c.after = o;
     c.after_present = mesh;
     record(d, c);
-    ++d->revision;
     *out = o.id;
     return true;
 }
@@ -706,7 +708,6 @@ bool document_duplicate(Document *d, ObjectId id, ObjectId *out) {
         return false;
     }
     ++d->next_id;
-    ++d->revision;
     record(d, c);
     *out = o.id;
     return true;
@@ -727,7 +728,6 @@ bool document_edit(Document *d, const Object &input) {
     if (!edit(d->state, o, c.after_present))
         return false;
     record(d, c);
-    ++d->revision;
     return true;
 }
 bool document_remove(Document *d, ObjectId id) {
@@ -743,7 +743,6 @@ bool document_remove(Document *d, ObjectId id) {
         return false;
     }
     record(d, c);
-    ++d->revision;
     return true;
 }
 static bool apply(State &s, const Change &c, bool forward) {
@@ -765,6 +764,7 @@ bool document_undo(Document *d) {
         !apply(d->state, d->history[history_slot(d, d->cursor - 1)], false))
         return false;
     --d->cursor;
+    d->content_state = d->history[history_slot(d, d->cursor)].before_state;
     ++d->revision;
     return true;
 }
@@ -772,6 +772,7 @@ bool document_redo(Document *d) {
     if (!mutable_document(d) || d->cursor == d->history_count ||
         !apply(d->state, d->history[history_slot(d, d->cursor)], true))
         return false;
+    d->content_state = d->history[history_slot(d, d->cursor)].after_state;
     ++d->cursor;
     ++d->revision;
     return true;

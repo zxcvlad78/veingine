@@ -51,7 +51,13 @@ const scene::SceneComponents &document_scene(const Document *);
 // Nonzero lifetime token for the current ECS world. Globally unique across
 // documents and successful loads; ordinary edits never change it.
 uint64_t document_world_generation(const Document *);
+// Monotonic mutation revision for invalidating borrowed data and previews.
 uint64_t document_revision(const Document *);
+// Document-local authored history state; returns the previous token on undo
+// and next token on redo. Distinct edits/branches/loads receive fresh tokens.
+// This compares history states, not arbitrary independently equivalent content
+// or the monotonic stable-ID allocator. Null returns zero.
+uint64_t document_content_state(const Document *);
 uint32_t document_count(const Document *);
 bool document_get(const Document *, ObjectId, Object *);
 bool document_object_at(const Document *, uint32_t index, Object *); // increasing stable ID

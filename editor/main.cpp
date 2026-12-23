@@ -164,7 +164,7 @@ int main(int argc, char **argv) {
         free(a);
         return 1;
     }
-    a->saved_revision = veingine::level::document_revision(a->doc);
+    a->saved_content_state = veingine::level::document_content_state(a->doc);
     message(*a, "Ready • Ctrl+S Save  Ctrl+Shift+S Save As  Ctrl+O Open");
     uint32_t initial_count = veingine::level::document_count(a->doc);
     veingine::level::Object first{};
