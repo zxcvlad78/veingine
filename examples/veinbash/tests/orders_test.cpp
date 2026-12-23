@@ -184,4 +184,25 @@ static void transfer_during_pursuit(){
     tick(f);check(view(f,f.units[0]).active&&!view(f,f.units[0]).pending,"new owner movement accepted");
     shutdown(f);
 }
-int main(){moves();gather_attack();stale_target();temporary_limit();ownership_and_reissue();transfer_during_pursuit();puts("ECS orders: budget, owner, shared FIFO, transactional rejection, selected Stop, full gather and attack, stale target PASS");}
+static void stale_player(){
+    Fixture f{};setup(f);
+    check(issue(f,{v::ORDER_MOVE,{},{},{},.5f,.5f},false).accepted==1&&
+          issue(f,{v::ORDER_MOVE,{},{},{},3.5f,.5f},true).accepted==1,"old player route and pending command");
+    const auto previous=pos(f,f.units[0]);
+    const auto old=f.owner;
+    // A surviving actor's owner handle must not silently authorize commands
+    // after the owner has been destroyed and its entity index reused.
+    check(e::ecs_despawn(f.w.ecs,old)==e::ECS_OK,"despawn old player");
+    e::EcsEntity replacement{};
+    check(v::world_add_player(&f.w,0,&replacement)==e::ECS_OK&&replacement.index==old.index&&
+          replacement.generation!=old.generation,"new player reuses old index");
+    tick(f);
+    const auto after=pos(f,f.units[0]);const auto q=view(f,f.units[0]);
+    check(previous.x==after.x&&previous.z==after.z&&move(f,f.units[0]).state==v::MOVE_STALE&&
+          !move(f,f.units[0]).route.generation&&!q.active&&!q.pending&&q.last==v::ORDER_INTERRUPTED,
+          "stale player loses physical route and queued authority");
+    check(v::orders_issue(f.orders,replacement,f.units,1,{v::ORDER_STOP},false).status==v::ORDER_OWNER,
+          "index reuse gives no authority over old actor");
+    shutdown(f);
+}
+int main(){moves();gather_attack();stale_target();temporary_limit();ownership_and_reissue();transfer_during_pursuit();stale_player();puts("ECS orders: budget, owner, shared FIFO, transactional rejection, selected Stop, full gather and attack, stale target PASS");}

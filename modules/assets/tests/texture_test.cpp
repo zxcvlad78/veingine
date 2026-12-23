@@ -58,6 +58,18 @@ static void array_test(a::AssetServer *server, a::AssetTypeId array) {
           "array overflow and invalid dimensions/channels");
     check(!a::texture_array_encode_native(source, encoded, sizeof(encoded)-1) &&
           a::texture_array_encode_native(source, encoded, sizeof(encoded)), "array encode capacity");
+    // Valid output may overlap either the borrowed pixel storage or the
+    // descriptor. A write into the latter must not corrupt the header.
+    struct Overlapping { alignas(a::TextureArrayData) uint8_t prefix[16]; a::TextureArrayData descriptor; };
+    Overlapping overlap{};
+    overlap.descriptor = source;
+    check(a::texture_array_encode_native(overlap.descriptor, &overlap, sizeof(overlap)) &&
+              !memcmp(&overlap, encoded, sizeof(encoded)), "array overlapping descriptor export");
+    uint8_t in_place[sizeof(encoded)]{};
+    memcpy(in_place, bytes, sizeof(bytes));
+    source.pixels = in_place;
+    check(a::texture_array_encode_native(source, in_place, sizeof(in_place)) &&
+              !memcmp(in_place, encoded, sizeof(encoded)), "array overlapping pixel export");
     auto h = request(server, array, encoded, sizeof(encoded));
     const auto *d = static_cast<const a::TextureArrayData *>(a::asset_get(server, h, array));
     check(d && d->width == 2 && d->height == 2 && d->layers == 2 && d->channels == 1 &&

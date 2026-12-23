@@ -13,6 +13,7 @@ struct Options {
     bool demo{}, smoke{};
     int width = 1280, height = 800;
     uint32_t max_objects = default_object_limit, history = default_history_limit, max_assets = 1024, asset_depth = 32;
+    uint32_t frame_hz=60,background_frame_hz=20;
 };
 bool parse(int argc, char **argv, Options *out) {
     for (int i = 1; i < argc; ++i) {
@@ -51,6 +52,9 @@ bool parse(int argc, char **argv, Options *out) {
             if (!parse_u64(argv[++i], &n) || !n || n > (depth ? 128u : 4096u))
                 return false;
             (depth ? out->asset_depth : out->max_assets) = uint32_t(n);
+        } else if ((!strcmp(arg,"--fps")||!strcmp(arg,"--background-fps"))&&i+1<argc){
+            uint64_t n{};if(!parse_u64(argv[++i],&n)||!n||n>60)return false;
+            (!strcmp(arg,"--fps")?out->frame_hz:out->background_frame_hz)=uint32_t(n);
         } else if (!strcmp(arg, "--size") && i + 2 < argc) {
             uint64_t w{}, h{};
             if (!parse_u64(argv[++i], &w) || !parse_u64(argv[++i], &h) || w < 960 || h < 580 || w > 3840 ||
@@ -61,7 +65,7 @@ bool parse(int argc, char **argv, Options *out) {
         } else
             return false;
     }
-    return !(out->project && out->demo);
+    return !(out->project && out->demo)&&out->background_frame_hz<=out->frame_hz;
 }
 } // namespace
 } // namespace veingine::editor
@@ -76,7 +80,7 @@ int main(int argc, char **argv) {
     if (!parse(argc, argv, &opt)) {
         fprintf(stderr, "Usage: veingine_editor [--demo|--project FILE] [--schema FILE] [--asset-root DIR] [--themes DIR] "
                         "[--theme NAME|FILE] [--font FILE] [--size W H] [--max-objects N] [--history N] "
-                        "[--max-assets N] [--asset-depth N] [--smoke] [--capture BMP]\n");
+                        "[--max-assets N] [--asset-depth N] [--fps N] [--background-fps N] [--smoke] [--capture BMP]\n");
         return 2;
     }
     auto *a = static_cast<App *>(calloc(1, sizeof(App)));
@@ -333,9 +337,14 @@ int main(int argc, char **argv) {
             fprintf(stderr, "UI input/layout failed\n");
             break;
         }
-        if (!sizes()) {
-            SDL_Delay(16);
-            continue;
+        // Minimized windows do not render. Hidden smoke is an explicit test
+        // mode, but still uses the same bounded draw rate (no uncapped loop).
+        const auto window_flags=SDL_GetWindowFlags(a->window.handle);
+        const uint32_t hz=opt.smoke||(window_flags&SDL_WINDOW_INPUT_FOCUS)?opt.frame_hz:opt.background_frame_hz;
+        const uint64_t period=(UINT64_C(1000000000)+hz-1)/hz;
+        const auto pace=[&]{const uint64_t spent=SDL_GetTicksNS()-started;if(spent<period)SDL_DelayNS(period-spent);};
+        if(!sizes()||(window_flags&SDL_WINDOW_MINIMIZED)){
+            a->has_layout=false;pace();continue;
         }
         layout_ready = true;
         in.mouse = {mx, my};
@@ -422,11 +431,7 @@ int main(int argc, char **argv) {
         }
         if (opt.smoke)
             ++frame;
-        const uint64_t spent = SDL_GetTicksNS() - started;
-        if (opt.smoke)
-            SDL_Delay(1);
-        else if (spent < 16666667)
-            SDL_DelayNS(16666667 - spent);
+        pace();
     }
     if (temp_created) {
         if (*temp_path)

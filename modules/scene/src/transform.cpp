@@ -5,26 +5,19 @@
 #include <float.h>
 #include <math.h>
 namespace veingine::scene {
-ecs::EcsStatus scene_register(ecs::EcsWorld *w, SceneComponents *out) {
-    if (!w || !out)
-        return ecs::ECS_INVALID;
-    SceneComponents ids{};
-    auto status =
-        ecs::ecs_register(w, {sizeof(Transform), alignof(Transform), ecs::ECS_ARCHETYPE}, &ids.local);
-    if (status == ecs::ECS_OK)
-        status = ecs::ecs_register(w, {sizeof(GlobalTransform), alignof(GlobalTransform), ecs::ECS_ARCHETYPE},
-                                   &ids.global);
-    if (status == ecs::ECS_OK)
-        status = ecs::ecs_register(w, {sizeof(Parent), alignof(Parent), ecs::ECS_ARCHETYPE}, &ids.parent);
-    if (status == ecs::ECS_OK)
-        status =
-            ecs::ecs_register(w, {sizeof(Visibility), alignof(Visibility), ecs::ECS_SPARSE}, &ids.visibility);
-    if (status == ecs::ECS_OK)
-        status = ecs::ecs_require(w, ids.local, ids.global);
-    if (status == ecs::ECS_OK)
-        status = ecs::ecs_require(w, ids.local, ids.parent);
-    if (status == ecs::ECS_OK)
-        *out = ids;
+ecs::EcsStatus scene_register(ecs::EcsWorld *w,SceneComponents *out){
+    if(!w||!out)return ecs::ECS_INVALID;
+    const ecs::EcsComponentDesc descs[]{
+        {sizeof(Transform),alignof(Transform),ecs::ECS_ARCHETYPE},
+        {sizeof(GlobalTransform),alignof(GlobalTransform),ecs::ECS_ARCHETYPE},
+        {sizeof(Parent),alignof(Parent),ecs::ECS_ARCHETYPE},
+        {sizeof(Visibility),alignof(Visibility),ecs::ECS_SPARSE}
+    };
+    const ecs::EcsBundleRequirement requirements[]{{0,1,true,nullptr},{0,2,true,nullptr}};
+    ecs::EcsComponent ids[sizeof(descs)/sizeof(*descs)]{};
+    const auto status=ecs::ecs_register_bundle(w,descs,sizeof(descs)/sizeof(*descs),requirements,
+                                              sizeof(requirements)/sizeof(*requirements),ids);
+    if(status==ecs::ECS_OK)*out={ids[0],ids[1],ids[2],ids[3]};
     return status;
 }
 bool scene_components_valid(const ecs::EcsWorld *w, const SceneComponents &ids) {
@@ -103,14 +96,51 @@ bool matrix_affine(const Matrix4 &m) {
             return false;
     return m.values[3] == 0 && m.values[7] == 0 && m.values[11] == 0 && m.values[15] == 1;
 }
-bool matrix_invertible(const Matrix4 &m) {
-    if (!matrix_affine(m))
-        return false;
-    const auto *v = m.values;
-    const double det = double(v[0]) * (double(v[5]) * v[10] - double(v[6]) * v[9]) -
-                       double(v[4]) * (double(v[1]) * v[10] - double(v[2]) * v[9]) +
-                       double(v[8]) * (double(v[1]) * v[6] - double(v[2]) * v[5]);
-    return isfinite(det) && det != 0;
+// A product of two IEEE binary32 inputs is exact in binary64. Multiply
+// the third using an error-free FMA residual, then grow a short expansion
+// using TwoSum. This avoids classifying dependent float columns as invertible
+// when large triple products cancel after ordinary double rounding.
+static unsigned expansion_add(double *expansion,unsigned count,double value){
+    unsigned written=0;
+    for(unsigned i=0;i<count;++i){
+        const double x=expansion[i],sum=value+x;
+        const double b=sum-value;
+        const double error=(value-(sum-b))+(x-b);
+        if(error!=0)expansion[written++]=error;
+        value=sum;
+    }
+    if(value!=0||!written)expansion[written++]=value;
+    return written;
+}
+static bool exact_det_nonzero(const float *v){
+    // Six triple products; each contributes at most two nonoverlapping terms.
+    const unsigned triples[][3]{{0,5,10},{0,6,9},{4,1,10},{4,2,9},{8,1,6},{8,2,5}};
+    double expansion[12]{};unsigned count=0;
+    for(unsigned i=0;i<6;++i){
+        const auto *t=triples[i];
+        const double ab=double(v[t[0]])*v[t[1]];
+        const double high=ab*v[t[2]],low=fma(ab,double(v[t[2]]),-high);
+        const double sign=(i==1||i==2||i==5)?-1.:1.;
+        count=expansion_add(expansion,count,low*sign);
+        count=expansion_add(expansion,count,high*sign);
+    }
+    return count&&expansion[count-1]!=0;
+}
+bool matrix_invertible(const Matrix4 &m){
+    if(!matrix_affine(m))return false;
+    const auto *v=m.values;
+    if(v[1]==0&&v[2]==0&&v[4]==0&&v[6]==0&&v[8]==0&&v[9]==0)
+        return v[0]!=0&&v[5]!=0&&v[10]!=0;
+    const double a=double(v[5])*v[10],b=double(v[6])*v[9];
+    const double c=double(v[1])*v[10],d=double(v[2])*v[9];
+    const double e=double(v[1])*v[6],f=double(v[2])*v[5];
+    const double det=double(v[0])*(a-b)-double(v[4])*(c-d)+double(v[8])*(e-f);
+    const double permanent=fabs(v[0])*(fabs(a)+fabs(b))+fabs(v[4])*(fabs(c)+fabs(d))+
+        fabs(v[8])*(fabs(e)+fabs(f));
+    // Conservative bound exceeding the accumulated roundoff of this
+    // fixed three-product expression; near cancellation use the exact test.
+    if(fabs(det)>16.*DBL_EPSILON*permanent)return true;
+    return permanent!=0&&exact_det_nonzero(v);
 }
 bool matrix_compose(const Matrix4 &p, const Matrix4 &l, Matrix4 *out) {
     if (!out)
@@ -128,13 +158,22 @@ bool matrix_compose(const Matrix4 &p, const Matrix4 &l, Matrix4 *out) {
     *out = m;
     return true;
 }
-Vec3 transform_vector(const Matrix4 &m, Vec3 v) {
-    return {m.values[0] * v.x + m.values[4] * v.y + m.values[8] * v.z,
-            m.values[1] * v.x + m.values[5] * v.y + m.values[9] * v.z,
-            m.values[2] * v.x + m.values[6] * v.y + m.values[10] * v.z};
+static float finite_narrow(double v){
+    if(v>FLT_MAX)return INFINITY;
+    if(v< -FLT_MAX)return -INFINITY;
+    return float(v);
 }
-Vec3 transform_point(const Matrix4 &m, Vec3 v) {
-    const auto p = transform_vector(m, v);
-    return {p.x + m.values[12], p.y + m.values[13], p.z + m.values[14]};
+static Vec3 apply_transform(const Matrix4 &m,Vec3 v,bool point){
+    Vec3 result{};float *out[]{&result.x,&result.y,&result.z};
+    for(unsigned i=0;i<3;++i){
+        // Avoid intermediate float overflow (including translation that
+        // cancels a large linear result) and round only the final coordinate.
+        const double sum=double(m.values[i])*v.x+double(m.values[4+i])*v.y+
+            double(m.values[8+i])*v.z+(point?m.values[12+i]:0.f);
+        *out[i]=finite_narrow(sum);
+    }
+    return result;
 }
+Vec3 transform_vector(const Matrix4 &m,Vec3 v){return apply_transform(m,v,false);}
+Vec3 transform_point(const Matrix4 &m,Vec3 v){return apply_transform(m,v,true);}
 } // namespace veingine::scene

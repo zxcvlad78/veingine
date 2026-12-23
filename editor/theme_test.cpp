@@ -137,6 +137,13 @@ int main(int argc, char **argv) {
     check(mkfifo(fifo, 0600) == 0, "FIFO fixture");
     check(!theme_load(fifo, &current, &error) && !memcmp(before, &current, sizeof(current)),
           "FIFO theme rejected without blocking");
+    check(!theme_load("/dev/null", &current, &error) && !memcmp(before, &current, sizeof(current)),
+          "device theme rejected without opening for data");
+    char link[128]{};
+    snprintf(link, sizeof(link), "%s/light.theme", dir);
+    check(symlink(argv[1], link) == 0 && theme_load(link, &current, &error) &&
+              !strcmp(current.name, light.name), "caller-chosen regular file symlink");
+    unlink(link);
     unlink(fifo);
     rmdir(dir);
     puts("complete themed palettes, readable contrast and strict transactional parsing passed");

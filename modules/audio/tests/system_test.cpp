@@ -23,6 +23,13 @@ static void check(bool valid, const char *label) {
     }
 }
 int main() {
+    auto *small=ecs_create({2,6,4});SceneComponents small_scene{};
+    check(small&&scene_register(small,&small_scene)==ECS_OK,"small world");
+    const auto before=ecs_stats(small);AudioComponents unchanged{};unchanged.listener=77;
+    check(audio_register_components(small,small_scene,&unchanged)==ECS_LIMIT&&unchanged.listener==77&&
+          ecs_stats(small).components==before.components&&ecs_stats(small).allocated_bytes==before.allocated_bytes,
+          "atomic audio component bundle exhaustion");
+    ecs_destroy(small);
     auto *w = ecs_create({12, 16, 16});
     SceneComponents scene{};
     AudioComponents ids{};

@@ -23,6 +23,7 @@ struct JobState {
     void *context;
     size_t next, count, remaining;
     size_t caller_ranges, worker_ranges;
+    size_t nested_running; // Synchronous nested calls still hold the target pool alive.
     bool running, stopping;
 };
 
@@ -131,7 +132,7 @@ JobResult job_pool_close(JobPool *pool) {
     if (!state)
         return result(job_ok);
     pthread_mutex_lock(&state->mutex);
-    if (state->running) {
+    if (state->running || state->nested_running) {
         pthread_mutex_unlock(&state->mutex);
         return result(job_busy);
     }
@@ -201,7 +202,19 @@ JobResult job_parallel_for(JobPool *pool, size_t count, uint64_t cost, JobMode m
     const size_t ranges = parallel_ranges(state->config, count, cost, mode);
     // Nested ranges on any pool execute synchronously, avoiding wait cycles between pools.
     if (inside_callback) {
+        // No queue use or waiting on another batch; just protect the target
+        // lifetime so close cannot free an otherwise idle cross-pool target
+        // while a nested callback is running.
+        pthread_mutex_lock(&state->mutex);
+        if(state->stopping||state->nested_running==SIZE_MAX){
+            pthread_mutex_unlock(&state->mutex);return result(job_busy);
+        }
+        ++state->nested_running;
+        pthread_mutex_unlock(&state->mutex);
         execute(fn, context, {0, count});
+        pthread_mutex_lock(&state->mutex);
+        --state->nested_running;
+        pthread_mutex_unlock(&state->mutex);
         if (stats)
             *stats = {false, 1, 1, 0};
         return result(job_ok);

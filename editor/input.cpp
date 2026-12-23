@@ -70,15 +70,23 @@ static void clear_selection(App &a) {
 void insert_text(App &a, const char *input) {
     if (a.focus == Field::none || !input)
         return;
-    size_t n = strlen(input), len = a.all_selected ? 0 : strlen(a.entry);
-    if (n >= sizeof(a.entry) - len) {
-        message(a, "Input is too long");
-        return;
+    const size_t len = a.all_selected ? 0 : strnlen(a.entry,sizeof(a.entry));
+    if(len>=sizeof(a.entry)||(!a.all_selected&&(a.cursor>len||
+       (a.cursor<len&&(uint8_t(a.entry[a.cursor])&0xc0)==0x80)))){
+        message(a,"Invalid text cursor");return;
     }
-    // Paste/text events are single-line entries; do not silently insert controls.
-    for (size_t i = 0; i < n; ++i)
-        if (uint8_t(input[i]) < 32 || uint8_t(input[i]) == 127)
-            return;
+    const size_t capacity=sizeof(a.entry)-len;
+    const size_t n=strnlen(input,capacity);
+    if(n>=capacity){message(a,"Input is too long");return;}
+    // Validate the entire paste before modifying the selection. The engine's
+    // UTF-8 decoder consumes malformed sequences bytewise as U+FFFD; an
+    // actually encoded replacement scalar remains legal.
+    for(size_t i=0;i<n;){
+        const size_t before=i;const auto cp=ui::ui_utf8_next(input,n,&i);
+        if((cp==0xfffd&&i-before==1)||cp<32||(cp>=127&&cp<=159)||cp==0x2028||cp==0x2029){
+            message(a,"Invalid single-line UTF-8 text");return;
+        }
+    }
     clear_selection(a);
     memmove(a.entry + a.cursor + n, a.entry + a.cursor, strlen(a.entry) - a.cursor + 1);
     memcpy(a.entry + a.cursor, input, n);

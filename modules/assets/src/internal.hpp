@@ -83,5 +83,8 @@ void *worker(void *);
 void free_work_payload(AssetServer *, Work &);
 // Linux confined root-relative path walk, shared by worker and catalog.
 int open_confined_path(int root, const char *path, uint64_t flags);
+// Consumes an O_PATH descriptor (negative input preserves errno).
+// Opens the pinned regular inode for data or returns -1 with errno.
+int reopen_regular(int pinned);
 } // namespace detail
 } // namespace veingine::assets

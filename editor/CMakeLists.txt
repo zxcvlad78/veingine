@@ -10,7 +10,7 @@ endforeach()
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(EDITOR_FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)
 add_library(veingine_editor_theme STATIC theme.cpp)
-target_link_libraries(veingine_editor_theme PUBLIC veingine::ui)
+target_link_libraries(veingine_editor_theme PUBLIC veingine::ui PRIVATE veingine::assets)
 target_compile_features(veingine_editor_theme PUBLIC cxx_std_20)
 add_executable(veingine_editor main.cpp app.cpp input.cpp smoke.cpp editor_ui.cpp viewport.cpp)
 target_link_libraries(veingine_editor PRIVATE veingine::level veingine_editor_theme

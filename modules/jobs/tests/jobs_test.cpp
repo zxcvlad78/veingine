@@ -107,6 +107,24 @@ static void nested_outer(void *opaque, size_t begin, size_t end) {
     __atomic_fetch_add(&data->nested_calls, 1u, __ATOMIC_RELAXED);
 }
 
+struct NestedClose {JobPool *target;JobResult close_result,dispatch_result;};
+static void nested_close_target(void *opaque,size_t,size_t){
+    auto &data=*static_cast<NestedClose *>(opaque);
+    data.close_result=job_pool_close(data.target);
+}
+static void nested_close_outer(void *opaque,size_t,size_t){
+    auto &data=*static_cast<NestedClose *>(opaque);
+    data.dispatch_result=job_parallel_for(data.target,1,1,job_serial,nested_close_target,&data);
+}
+static void nested_lifetime_test(){
+    JobPool outer{},target{};
+    CHECK(job_pool_open(&outer,{0,1,1,0,0}).status==job_ok);
+    CHECK(job_pool_open(&target,{0,1,1,0,0}).status==job_ok);
+    NestedClose data{&target,{},{}};
+    CHECK(job_parallel_for(&outer,1,1,job_serial,nested_close_outer,&data).status==job_ok&&
+          data.dispatch_result.status==job_ok&&data.close_result.status==job_busy&&target.state);
+    CHECK(job_pool_close(&target).status==job_ok&&job_pool_close(&outer).status==job_ok);
+}
 static void nested_test() {
     JobPool pool{};
     CHECK(job_pool_open(&pool, {2, 8, 2, 0, 0}).status == job_ok);
@@ -308,6 +326,7 @@ int main() {
     measured_policy_test();
     ranges_test();
     nested_test();
+    nested_lifetime_test();
     overflow_test();
     busy_and_concurrency_test();
     busy_serial_test();

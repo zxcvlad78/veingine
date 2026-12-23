@@ -125,15 +125,10 @@ Vec3 vec(scene::Vec3 p) { return {p.x, p.y, p.z}; }
 ecs::EcsStatus lod_register(ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsComponent *id) {
     if (!w || !id || !detail::render_components_valid(w, ids))
         return ecs::ECS_INVALID;
-    ecs::EcsComponent result{};
-    auto status = ecs::ecs_register(w, {sizeof(MeshLod), alignof(MeshLod), ecs::ECS_ARCHETYPE}, &result);
-    if (status != ecs::ECS_OK)
-        return status;
+    const ecs::EcsComponentDesc desc{sizeof(MeshLod),alignof(MeshLod),ecs::ECS_ARCHETYPE};
     const MeshRenderer renderer{};
-    status = ecs::ecs_require(w, result, ids.mesh, &renderer);
-    if (status == ecs::ECS_OK)
-        *id = result;
-    return status;
+    const ecs::EcsBundleRequirement req{0,ids.mesh,false,&renderer};
+    return ecs::ecs_register_bundle(w,&desc,1,&req,1,id);
 }
 bool lod_validate(const assets::AssetServer *server, assets::AssetTypeId type, const MeshLodSet &set) {
     return assets::asset_type_matches(server, type, mesh_asset_type_tag()) && validate_set(server, type, set);

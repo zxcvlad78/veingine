@@ -1,0 +1,38 @@
+#include "client_options.hpp"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+namespace c=veingine::examples::veinbash::client;
+static void check(bool valid,const char *label){if(!valid){fprintf(stderr,"Client options: %s\n",label);exit(1);}}
+template<size_t N>static bool parse(c::RunOptions &out,const char *const (&args)[N]){
+    return c::parse_options(int(N),args,&out);
+}
+int main(){
+    c::RunOptions o{};
+    const char *defaults[]{"veinbash"};
+    check(parse(o,defaults)&&!o.smoke&&!o.root&&!strcmp(o.scenario,"veinbash.lua")&&
+          !strcmp(o.view,"client.lua")&&!strcmp(o.economy,"economy.lua")&&!strcmp(o.visuals,"visuals.lua")&&
+          !strcmp(o.environment,"environment.lua")&&!strcmp(o.audio,"audio.lua"),"authored defaults and ordinary launch");
+    const char *full[]{"veinbash","--smoke","--recruitment-smoke","--profile","--ui-capture","ui.bmp",
+                       "--cargo-capture","cargo.bmp","--capture-height","30","--capture","final.bmp"};
+    check(parse(o,full)&&o.smoke&&o.production_smoke&&o.recruitment_smoke&&o.profile&&o.capture_height==30&&
+          !strcmp(o.ui_capture,"ui.bmp")&&!strcmp(o.cargo_capture,"cargo.bmp")&&!strcmp(o.capture_path,"final.bmp"),"existing production diagnostics");
+    const char *queue[]{"veinbash","--smoke","--orders-smoke","--orders-capture","queue.bmp","--assets","data",
+                        "--scenario","scenario.lua","--view","view.lua","--economy","econ.lua","--visuals","vis.lua","--environment","env.lua","--audio","mix.lua"};
+    check(parse(o,queue)&&o.orders_smoke&&!o.production_smoke&&!strcmp(o.orders_capture,"queue.bmp")&&
+          !strcmp(o.root,"data")&&!strcmp(o.scenario,"scenario.lua")&&!strcmp(o.view,"view.lua")&&
+          !strcmp(o.economy,"econ.lua")&&!strcmp(o.visuals,"vis.lua")&&
+          !strcmp(o.environment,"env.lua")&&!strcmp(o.audio,"mix.lua"),"queue diagnostic and custom content entrypoints");
+    const char *conflict[]{"veinbash","--smoke","--orders-smoke","--combat-smoke"};
+    check(!parse(o,conflict)&&o.orders_smoke&&!o.combat_smoke,"conflicting diagnostics fail without publishing partial options");
+    const char *environment[]{"veinbash","--smoke","--environment-smoke","--environment-capture-prefix","weather"};
+    check(parse(o,environment)&&o.environment_smoke&&!strcmp(o.environment_capture,"weather"),"environment diagnostic");
+    const char *orphan[]{"veinbash","--smoke","--orders-capture","queue.bmp"};
+    const char *no_smoke[]{"veinbash","--production-smoke"};
+    const char *no_value[]{"veinbash","--capture-height"};
+    const char *nan[]{"veinbash","--smoke","--capture-height","nan"};
+    const char *unknown[]{"veinbash","--unknown"};
+    check(!parse(o,orphan)&&!parse(o,no_smoke)&&!parse(o,no_value)&&!parse(o,nan)&&!parse(o,unknown)&&
+          !c::parse_options(1,nullptr,&o),"invalid flags rejected before window creation");
+    puts("Client options: public CLI, conflicting modes, invalid arguments and transactional parse PASS");
+}

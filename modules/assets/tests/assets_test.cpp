@@ -1,4 +1,5 @@
 #include "veingine/assets/server.hpp"
+#include "veingine/assets/file.hpp"
 #include "veingine/assets/raw_bytes.hpp"
 #include <errno.h>
 #include <fcntl.h>
@@ -120,6 +121,25 @@ static void lifecycle() {
     check(symlink("/etc/passwd", symlink_path) == 0 && symlink("/etc", symlink_dir) == 0 &&
               mkfifo(fifo, 0600) == 0,
           "fixture special files");
+    // The explicit direct-path utility follows a caller-selected symlink
+    // but opens for data only after validating the pinned inode.
+    char direct_link[512];
+    snprintf(direct_link, sizeof(direct_link), "%s/direct-link", dir);
+    check(symlink("asset", direct_link) == 0, "direct symlink fixture");
+    const int fd = open_regular_readonly(direct_link);
+    uint8_t first{};
+    check(fd >= 0 && (fcntl(fd, F_GETFD) & FD_CLOEXEC) &&
+              (fcntl(fd, F_GETFL) & O_ACCMODE) == O_RDONLY &&
+              read(fd, &first, 1) == 1 && first == 7 && close(fd) == 0,
+          "direct regular-file symlink opens read-only, close-on-exec");
+    const int regular = open_regular_readonly(path);
+    check(regular >= 0 && close(regular) == 0, "direct regular close");
+    check(open_regular_readonly(fifo) == -1 && errno == EINVAL &&
+              open_regular_readonly(dir) == -1 && errno == EINVAL &&
+              open_regular_readonly("/dev/null") == -1 && errno == EINVAL &&
+              open_regular_readonly(nullptr) == -1 && errno == EINVAL,
+          "direct FIFO/directory/device and invalid path rejected before data open");
+    check(unlink(direct_link) == 0, "direct symlink cleanup");
     Context c{};
     c.owner = pthread_self();
     auto *s = asset_server_create(config(dir));

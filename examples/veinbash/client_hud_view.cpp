@@ -1,0 +1,391 @@
+#include "client_ui_draw.hpp"
+#include "client_util.hpp"
+#include "client_view.hpp"
+#include "client_commands.hpp"
+#include "client_input.hpp"
+#include "client_select_input.hpp"
+#include "logistics.hpp"
+#include "construction.hpp"
+#include "combat.hpp"
+#include "orders.hpp"
+#include "recruitment.hpp"
+#include "veingine/ui/draw.hpp"
+
+namespace veingine::examples::veinbash::client {
+bool hud(Client &c){
+    if(!update_minimap_marks(c)||ui::ui_begin(c.hud,{0,0,float(c.w),float(c.h)},{})!=ui::UI_OK)return false;
+    world_overlay(c);
+    const auto &p=c.config->colors;
+    const auto panel=color(p.ui_panel,.98f),accent=color(p.ui_accent),ink=color(p.ui_text),
+        muted=color(p.ui_muted),enemy=color(p.ui_warning);
+    auto *stock=logistics_inventory(c.logistics);
+    const auto capabilities=command_capabilities(c);
+    const auto layout=command_layout(c,capabilities);
+    const auto &art=c.config->hud_art;
+    const auto *atlas=static_cast<const gfx::Texture *>(assets::asset_get(c.assets.server,c.assets.hud_atlas,c.assets.hud_texture_type));
+    const auto *map_texture=static_cast<const gfx::Texture *>(assets::asset_get(c.assets.server,c.assets.minimap,c.assets.texture_type));
+    if(!atlas||!map_texture)return false;
+    const ui::UiTexture tex=atlas->id;const ui::UiColor white{1,1,1,1};
+    char line[320]{},hover[180]{};
+    auto icon=[&](uint32_t tile,ui::UiRect rect,ui::UiColor tint=ui::UiColor{1,1,1,1}){
+        hud_sprite(c.hud,tex,art,tile,rect,tint);
+    };
+    auto resource_icon=[&](uint32_t r){return hud_icon(art.resource_icons,art.resource_count,c.content->resources[r].id,art.fallback);};
+    auto actor_icon=[&](uint32_t a){return hud_icon(art.actor_icons,art.actor_count,c.content->actors[a].id,art.fallback);};
+    auto building_icon=[&](uint32_t b){return hud_icon(art.building_icons,art.building_count,c.content->buildings[b].id,art.fallback);};
+    auto clipped_text=[&](ui::UiRect r,const char *s,ui::UiColor tint,float scale){
+        if(r.width<=0||r.height<=0)return;
+        const float measured=ui::ui_measure_text(c.font.font,s,strlen(s)).x;
+        if(measured>0)scale=fminf(scale,fmaxf(scale*.78f,(r.width-1)/measured));
+        if(ui::ui_push_clip(c.hud,r)){text(c,r.x,r.y,s,tint,scale);ui::ui_pop_clip(c.hud);}
+    };
+    auto bar=[&](ui::UiRect r,float fraction,ui::UiColor fill){
+        ui::ui_fill(c.hud,r,{.04f,.04f,.04f,1});
+        ui::ui_fill(c.hud,{r.x+1,r.y+1,fmaxf(0,(r.width-2)*clamp(fraction,0,1)),r.height-2},fill);
+        ui::ui_border(c.hud,r,1,accent);
+    };
+    auto item=[&](uint32_t r,ui::UiRect box,uint64_t count,uint64_t required,bool cost){
+        icon(resource_icon(r),box);
+        if(cost)snprintf(line,sizeof(line),"%llu/%llu",(unsigned long long)count,(unsigned long long)required);
+        else snprintf(line,sizeof(line),"%llu",(unsigned long long)count);
+        ui::ui_fill(c.hud,{box.x+1,box.y+box.height-13,box.width-2,12},{.02f,.02f,.02f,.9f});
+        clipped_text({box.x+2,box.y+box.height-15,box.width-3,15},line,cost&&count<required?enemy:ink,.54f);
+        if(hud_contains(box,c.mx,c.my))
+            snprintf(hover,sizeof(hover),"%s | %llu units | %.1f kg",c.content->resources[r].name,
+                     (unsigned long long)count,double(count)*c.content->resources[r].unit_mass);
+    };
+    // Top bar: actual HQ stock, no fictional money or unsupported upkeep stat.
+    hud_frame(c.hud,tex,art,layout.top);
+    const float top_h=layout.top.height,ico=top_h-18;
+    const float title_w=fminf(240,float(c.w)*.25f),pop_w=154;
+    const float title_end=layout.global_build.width>0?layout.global_build.x-4:title_w;
+    clipped_text({12,8,title_end-12,top_h-12},c.config->scenario_title,accent,.91f);
+    if(layout.global_build.width>0){
+        const auto box=layout.global_build;icon(art.actions[HUD_BUILD],box);
+        if(hud_contains(box,c.mx,c.my)||c.choice_mode==HUD_BUILD||c.build_definition!=UINT32_MAX)ui::ui_border(c.hud,box,2,accent);
+        const auto *key=action_key(c,HUD_BUILD);
+        ui::ui_fill(c.hud,{box.x+2,box.y+2,15,12},{.015f,.015f,.015f,.83f});
+        clipped_text({box.x+4,box.y+1,13,14},key,accent,.50f);
+    }
+    const auto headquarters=c.players[c.config->local_player].headquarters;
+    const float resource_w=float(c.w)-title_w-pop_w-12;
+    const float stride=c.content->resource_count?resource_w/c.content->resource_count:0;
+    for(uint32_t r=0;r<c.content->resource_count;++r){
+        const float px=title_w+stride*r;
+        if(stride<18)break;
+        const float size=fminf(ico,stride*.48f);
+        const ui::UiRect box{px,9,size,size};icon(resource_icon(r),box);
+        uint64_t qty{};
+        if(inventory_quantity(stock,headquarters,r,&qty))snprintf(line,sizeof(line),"%llu",(unsigned long long)qty);
+        else snprintf(line,sizeof(line),"-");
+        clipped_text({px+size+4,10,stride-size-6,top_h-14},line,ink,.72f);
+        if(hud_contains({px,0,stride,top_h},c.mx,c.my))snprintf(hover,sizeof(hover),"%s in headquarters: %s",c.content->resources[r].name,line);
+    }
+    uint32_t people=0;
+    visit_actors(c,[&](ecs::EcsEntity,const Actor &a,const scene::Transform &){if(same(a.owner,c.players[c.config->local_player].entity)&&a.hp>0)++people;});
+    icon(art.population,{float(c.w)-pop_w+5,9,ico,ico});
+    snprintf(line,sizeof(line),"%u people",people);
+    clipped_text({float(c.w)-pop_w+ico+9,10,pop_w-ico-14,top_h-14},line,ink,.74f);
+    // Three textured sections leave the game field open, with Warcraft-like
+    // minimap, portrait/info, and a compact action bar / icon grid.
+    // One coherent stone/metal console with relief dividers, not four
+    // individual repeated window boxes. Match the reference RTS layout.
+    const float lower_y=layout.map_frame.y,lower_h=layout.map_frame.height;
+    hud_frame(c.hud,tex,art,{0,lower_y,float(c.w),lower_h});
+    hud_divider(c.hud,tex,art,layout.details_frame.x,lower_y,lower_h);
+    hud_divider(c.hud,tex,art,layout.inventory_frame.x,lower_y,lower_h);
+    hud_divider(c.hud,tex,art,layout.commands_frame.x,lower_y,lower_h);
+    const auto map=layout.map;
+    ui::ui_image(c.hud,map,{0,0,1,1},map_texture->id,white);
+    ui::ui_image(c.hud,map,{0,0,1,1},c.fog_texture.id,{0,0,0,1});
+    ui::ui_image(c.hud,map,{0,0,1,1},c.minimap_marks.id,white);
+    minimap_viewport(c,map,accent);
+    ui::ui_border(c.hud,map,2,accent);
+    const auto *chosen=c.selection.count?actor(c,c.selection.entries[0]):nullptr;
+    const auto *building=owned_building(c,c.selected_building);
+    const auto *source=c.selected_deposit<c.economy.deposit_count?c.economy.deposits+c.selected_deposit:nullptr;
+    uint32_t portrait=art.fallback;float hp=0,max_hp=0;
+    const char *heading="SETTLEMENT";
+    if(c.placing){const uint32_t d=c.players[c.config->local_player].start->building;portrait=building_icon(d);heading="FOUND YOUR SETTLEMENT";}
+    else if(c.build_definition<c.content->building_count){portrait=building_icon(c.build_definition);heading=c.content->buildings[c.build_definition].name;}
+    else if(chosen){portrait=actor_icon(chosen->definition);heading=c.content->actors[chosen->definition].name;hp=chosen->hp;max_hp=c.content->actors[chosen->definition].hp;}
+    else if(source){portrait=resource_icon(source->resource);heading=c.content->resources[source->resource].name;}
+    else if(building){portrait=building_icon(building->definition);heading=c.content->buildings[building->definition].name;hp=building->hp;max_hp=c.content->buildings[building->definition].hp;}
+    icon(portrait,layout.portrait);
+    if(const auto live=client_portrait_texture(&c.portrait,portrait_subject(c))){
+        const auto box=layout.portrait;
+        ui::ui_image(c.hud,{box.x+4,box.y+4,box.width-8,box.height-8},{0,1,1,-1},live,white);
+    }
+    if(max_hp>0){
+        const ui::UiRect health{layout.portrait.x+3,layout.portrait.y+layout.portrait.height-19,layout.portrait.width-6,15};
+        bar(health,hp/max_hp,color(p.ui_valid));
+        snprintf(line,sizeof(line),"%.0f / %.0f",hp,max_hp);
+        clipped_text({health.x+3,health.y-1,health.width-6,17},line,ink,.59f);
+    }
+    const auto d=layout.details;
+    if(c.selection.count<=1)clipped_text({d.x,d.y,d.width,24},heading,accent,.94f);
+    auto detail=[&](float offset,const char *s,ui::UiColor tint=ui::UiColor{.86f,.86f,.82f,1},float scale=.72f){
+        clipped_text({d.x,d.y+offset,d.width,22},s,tint,scale);
+    };
+    const ResourceAmount *costs=nullptr;uint32_t cost_count=0;ecs::EcsEntity cost_stock{};
+    if(c.placing){
+        detail(29,"Click Found or choose green ground.",color(p.ui_valid),.76f);
+        snprintf(line,sizeof(line),"[%s] Found  |  [%s] Center",c.config->input[7],c.config->input[4]);
+        detail(55,line,ink);
+        snprintf(line,sizeof(line),"[%s] %s / free placement",c.config->snap_toggle_input,c.snap_enabled?"Grid":"Free");
+        detail(83,line,muted);
+    }else if(c.build_definition<c.economy.building_count){
+        const auto &def=c.economy.buildings[c.build_definition];
+        snprintf(line,sizeof(line),"Place a green site | %.1fs worker labor",double(def.construction_ns)*1e-9);detail(26,line,ink);
+        snprintf(line,sizeof(line),"[%s] %s mode | right-click cancel",c.config->snap_toggle_input,c.snap_enabled?"Grid":"Free");
+        detail(46,line,muted,.66f);costs=def.construction_inputs;cost_count=def.construction_input_count;cost_stock=headquarters;
+    }else if(chosen&&c.selection.count>1){
+        snprintf(line,sizeof(line),"%u units selected",c.selection.count);
+        clipped_text({d.x,d.y,d.width,25},line,accent,.91f);
+        const uint32_t offset=roster_offset(c,layout),cap=hud_roster_capacity(layout);
+        for(uint32_t i=0;i<cap&&i+offset<c.selection.count;++i){
+            const auto e=c.selection.entries[i+offset];const auto *a=actor(c,e);if(!a)continue;
+            const auto box=hud_roster_cell(layout,i);icon(actor_icon(a->definition),box);
+            bar({box.x+2,box.y+box.height-6,box.width-4,5},a->hp/c.content->actors[a->definition].hp,color(p.ui_valid));
+            if(i+offset==0)ui::ui_border(c.hud,box,2,accent);
+            if(hud_contains(box,c.mx,c.my))snprintf(hover,sizeof(hover),"%s | HP %.0f | Click: focus, Shift: remove",c.content->actors[a->definition].name,a->hp);
+        }
+    }else if(chosen){
+        InventoryTotals totals{};LogisticsTask task{};
+        if(inventory_totals(stock,c.selection.entries[0],&totals)){
+            const char *tool=totals.equipped<c.content->resource_count?c.content->resources[totals.equipped].name:"Unarmed";
+            snprintf(line,sizeof(line),"%u selected  |  %.1f m/s  |  %s",c.selection.count,c.content->actors[chosen->definition].speed,tool);detail(25,line,ink);
+            const auto worker=c.selection.entries[0];
+            const auto *move=static_cast<const MoveOrder *>(ecs::ecs_get_const(c.world.ecs,worker,c.world.movement));
+            const char *phase=move&&move->route.generation?(move->state==MOVE_BLOCKED?"Waiting for path":"Moving"):"Idle";
+            const char *subject=nullptr;float progress=-1;
+            if(logistics_task(c.logistics,worker,&task)){
+                switch(task.phase){
+                case LOGISTICS_TO_SOURCE:phase="To warehouse";break;case LOGISTICS_LOADING:phase="Loading";break;
+                case LOGISTICS_TO_DEPOSIT:phase="To resource";break;case LOGISTICS_EXTRACTING:phase="Gathering";break;
+                case LOGISTICS_TO_STORAGE:phase="Carrying";break;case LOGISTICS_DELIVERING:phase="Unloading";break;
+                case LOGISTICS_COMPLETE:phase="Order complete";break;case LOGISTICS_PAUSED:phase="Paused: retry";break;
+                }
+                if(task.queued_access)phase="Waiting for access";
+                else if(task.release_pending)phase="Clearing access";
+                if(task.resource<c.content->resource_count&&task.phase!=LOGISTICS_COMPLETE)subject=c.content->resources[task.resource].name;
+                if(task.phase==LOGISTICS_EXTRACTING&&task.deposit_index<c.economy.deposit_count)
+                    progress=float(double(task.elapsed_ns)/c.economy.deposits[task.deposit_index].work_ns);
+                else if((task.phase==LOGISTICS_LOADING||task.phase==LOGISTICS_DELIVERING)&&c.economy.handling_ns)
+                    progress=float(double(task.elapsed_ns)/c.economy.handling_ns);
+            }
+            for(uint32_t i=0;i<c.pending_count;++i){
+                ConstructionTask construction{};
+                if(!construction_task(c.construction,c.pending_sites[i],&construction)||!same(construction.worker,worker))continue;
+                const auto *b=owned_building(c,c.pending_sites[i]);if(!b)continue;
+                phase=construction.phase==CONSTRUCTION_WORKING?"Building":construction.phase==CONSTRUCTION_TO_SITE?"To building":"Construction paused";
+                subject=c.content->buildings[b->definition].name;
+                if(construction.phase==CONSTRUCTION_WORKING)
+                    progress=float(double(construction.elapsed_ns)/c.economy.buildings[b->definition].construction_ns);
+                break;
+            }
+            CombatTask attack{};
+            if(combat_task(c.combat,worker,&attack)){
+                const auto *victim=actor(c,attack.target);
+                if(victim)subject=c.content->actors[victim->definition].name;
+                phase=attack.phase==COMBAT_STRIKING?"Attacking":attack.phase==COMBAT_PURSUING?"Pursuing":attack.phase==COMBAT_COMPLETE?"Attack complete":attack.phase==COMBAT_WAITING?"Waiting for attack access":"Attack paused";
+                if(attack.phase==COMBAT_STRIKING&&c.content->actors[chosen->definition].attack_period_ns)
+                    progress=float(double(attack.elapsed_ns)/c.content->actors[chosen->definition].attack_period_ns);
+            }
+            OrderView orders{};
+            if(orders_view(c.orders,worker,&orders)&&!orders.active){
+                if(orders.last==ORDER_WAITING){phase="Queued: waiting";subject=nullptr;}
+                else if(orders.last==ORDER_REJECTED){phase="Order unavailable";subject=nullptr;}
+                else if(orders.last==ORDER_INTERRUPTED){phase="Order interrupted";subject=nullptr;}
+            }
+            if(subject)snprintf(line,sizeof(line),"%s: %s",phase,subject);
+            else snprintf(line,sizeof(line),"%s  |  %.1f / %.1f kg",phase,totals.mass_kg,totals.capacity.mass_kg);
+            detail(49,line,progress>=0?color(p.ui_valid):muted);
+            if(progress>=0)bar({d.x,d.y+76,fminf(180,d.width),9},progress,color(p.ui_valid));
+            else if(task.kind==LOGISTICS_HAUL&&task.requested){
+                snprintf(line,sizeof(line),"%llu / %llu delivered",(unsigned long long)task.delivered,(unsigned long long)task.requested);detail(68,line,accent,.63f);
+            }else{
+                const auto destination=owned_building(c,c.delivery_target)?c.delivery_target:c.players[c.config->local_player].headquarters;
+                const auto *store=owned_building(c,destination);
+                if(store){snprintf(line,sizeof(line),"Deliver to: %s",c.content->buildings[store->definition].name);detail(68,line,accent,.64f);}
+                else detail(68,"Inventory: click a tool icon to choose.",accent,.64f);
+            }
+        }
+    }else if(source){
+        uint64_t remaining{};
+        inventory_deposit_remaining(stock,logistics_deposit_entity(c.logistics,c.selected_deposit),&remaining);
+        snprintf(line,sizeof(line),"%llu remaining | %.1f kg",(unsigned long long)remaining,double(remaining)*c.content->resources[source->resource].unit_mass);
+        detail(28,line,ink);
+        const char *tool=source->required_tool<c.content->resource_count?c.content->resources[source->required_tool].name:"Hands";
+        snprintf(line,sizeof(line),"Tool: %s | %.2fs / unit",tool,double(source->work_ns)*1e-9);detail(52,line,muted);
+        detail(79,"Choose worker, right-click resource to gather.",accent,.64f);
+    }else if(building){
+        const auto &def=c.economy.buildings[building->definition];
+        float progress=0;bool show_progress=false;
+        if(!building->finished){
+            ConstructionTask t{};construction_task(c.construction,c.selected_building,&t);
+            progress=def.construction_ns?float(double(t.elapsed_ns)/def.construction_ns):0;show_progress=true;
+            const char *phase=t.phase==CONSTRUCTION_WORKING?"working":t.phase==CONSTRUCTION_TO_SITE?"worker travelling":"waiting for labor/materials";
+            snprintf(line,sizeof(line),"Construction %.0f%% | %s",progress*100,phase);
+            costs=def.construction_inputs;cost_count=def.construction_input_count;
+        }else if(c.recruitment_choice<c.economy.recruitment_count&&c.economy.recruitments[c.recruitment_choice].building==building->definition){
+            const auto &r=c.economy.recruitments[c.recruitment_choice];RecruitmentTask t{};
+            const bool ordered=recruitment_task(c.recruitment,c.selected_building,&t)&&t.recruitment==c.recruitment_choice;
+            progress=ordered?float(double(t.elapsed_ns)/r.duration_ns):0;show_progress=ordered;
+            snprintf(line,sizeof(line),"Train %s | %.1fs | %s",c.content->actors[r.actor].name,double(r.duration_ns)*1e-9,
+                !ordered?"ready":t.phase==RECRUITMENT_TRAINING?"training":t.phase==RECRUITMENT_WAITING?"waiting":"complete");
+            costs=r.inputs;cost_count=r.input_count;
+        }else if(c.recipe_choice<c.economy.recipe_count&&c.economy.recipes[c.recipe_choice].building==building->definition){
+            const auto &r=c.economy.recipes[c.recipe_choice];RecipeTask t{};
+            const bool ordered=logistics_recipe_task(c.logistics,c.selected_building,&t)&&t.recipe==c.recipe_choice;
+            progress=ordered?float(double(t.elapsed_ns)/r.duration_ns):0;show_progress=ordered;
+            snprintf(line,sizeof(line),"%s | %.1fs | %s",c.content->resources[r.outputs[0].resource].name,double(r.duration_ns)*1e-9,
+                !ordered?"recipe ready":t.phase==RECIPE_RUNNING?"processing":t.phase==RECIPE_PAUSED?"paused":"complete");
+            costs=r.inputs;cost_count=r.input_count;
+        }else snprintf(line,sizeof(line),"Owned warehouse | %s",building->finished?"ready":"unfinished");
+        detail(25,line,ink);
+        if(show_progress)bar({d.x,d.y+47,fminf(180,d.width),9},progress,color(p.ui_valid));
+        cost_stock=c.selected_building;
+        if(!cost_count)detail(65,"Click stock icons to choose cargo.",accent,.64f);
+    }else{
+        detail(30,"Select your people or a building.",ink,.82f);
+        detail(58,"Right-click to move, gather or construct.",muted);
+        detail(84,"Use the command grid to build and manage production.",muted);
+    }
+    // Overlay cost icons on a distinct row. Stock is separate and clickable.
+    if(costs&&cost_count){
+        constexpr float cell=34,gap=5;
+        const float y=d.y+fminf(78.f,fmaxf(56.f,layout.status.y-d.y-39.f));
+        for(uint32_t i=0;i<cost_count;++i){
+            ui::UiRect box{d.x+float(i)*(cell+gap),y,cell,cell};
+            if(box.x+box.width>d.x+d.width)break;
+            uint64_t have{};inventory_quantity(stock,cost_stock,costs[i].resource,&have);item(costs[i].resource,box,have,costs[i].quantity,true);
+        }
+    }
+    if(group_bar_visible(c))for(uint32_t i=0;i<layout.group_count;++i){
+        const auto rect=layout.group_cells[i];const bool filled=c.selection.group_sizes[i]>0;
+        if(!filled)continue;
+        icon(art.frame[HUD_SLOT],rect,filled?white:ui::UiColor{.55f,.55f,.55f,1});
+        snprintf(line,sizeof(line),"%s:%u",c.config->group_input[i],c.selection.group_sizes[i]);
+        clipped_text({rect.x+3,rect.y+4,rect.width-6,rect.height-4},line,filled?accent:muted,.65f);
+        if(hud_contains(rect,c.mx,c.my))snprintf(hover,sizeof(hover),"Ctrl-click: assign | Click: recall | Double-click: focus");
+    }
+    const auto container=displayed_stock(c);
+    clipped_text({layout.inventory_frame.x+12,layout.inventory_frame.y+8,layout.inventory_frame.width-24,20},
+        source?"RESOURCE":owned_building(c,container)?"WAREHOUSE":"INVENTORY",accent,.70f);
+    if(container.generation&&c.build_definition==UINT32_MAX&&!c.placing){
+        uint32_t slot=0;const uint32_t offset=stock_offset(c,layout,container),cap=stock_capacity(layout);
+        // Empty presentation cells make the stock browser readable. They
+        // are not fabricated gameplay inventory slots/capacity.
+        for(uint32_t i=0;i<cap;++i)icon(art.frame[HUD_SLOT],stock_slot(layout,i),{.63f,.63f,.63f,1});
+        for(uint32_t r=0;r<c.content->resource_count;++r){
+            uint64_t count{};if(!inventory_quantity(stock,container,r,&count)||!count)continue;
+            if(slot++<offset)continue;
+            if(slot-offset>cap)break;
+            const auto box=stock_slot(layout,slot-offset-1);
+            item(r,box,count,0,false);
+            if((owned_building(c,container)&&c.haul_resource==r)||c.tool_choice==r)ui::ui_border(c.hud,box,2,accent);
+        }
+        InventoryTotals totals{};
+        if(inventory_totals(stock,container,&totals)){
+            snprintf(line,sizeof(line),"%.1f / %.1f kg",totals.mass_kg,totals.capacity.mass_kg);
+            clipped_text({layout.inventory.x,layout.inventory_frame.y+layout.inventory_frame.height-31,layout.inventory.width,20},line,ink,.68f);
+            if(totals.stacks>cap){
+                snprintf(line,sizeof(line),"%u-%u / %u (scroll)",offset+1,offset+cap<totals.stacks?offset+cap:totals.stacks,totals.stacks);
+                clipped_text({layout.inventory.x,layout.inventory_frame.y+layout.inventory_frame.height-47,layout.inventory.width,18},line,muted,.55f);
+            }
+        }
+    }else if(source){
+        uint64_t remaining{};
+        inventory_deposit_remaining(stock,logistics_deposit_entity(c.logistics,c.selected_deposit),&remaining);
+        icon(resource_icon(source->resource),{layout.inventory.x,layout.inventory.y,40,40});
+        snprintf(line,sizeof(line),"%llu units",(unsigned long long)remaining);
+        clipped_text({layout.inventory.x+46,layout.inventory.y+10,layout.inventory.width-46,24},line,ink,.7f);
+        clipped_text({layout.inventory.x,layout.inventory.y+48,layout.inventory.width,24},"World resource",muted,.65f);
+    }else{
+        clipped_text({layout.inventory.x,layout.inventory.y,layout.inventory.width,20},c.placing?"Found your HQ":"Select unit or store",muted,.68f);
+    }
+    const auto hover_action=hud_hit(layout,c.mx,c.my);
+    uint64_t queued=0;
+    for(uint32_t i=0;i<c.selection.count;++i){OrderView v{};if(orders_view(c.orders,c.selection.entries[i],&v))queued+=v.pending;}
+    const char *heading_commands=c.placing?"SETTLEMENT":c.selection.count>1?"GROUP ORDERS":c.selection.count?"UNIT ORDERS":
+        building?"FACILITY":source?"RESOURCE":"INSPECT";
+    if(queued)snprintf(line,sizeof(line),"%s | %llu queued",heading_commands,(unsigned long long)queued);
+    else snprintf(line,sizeof(line),"%s",heading_commands);
+    clipped_text({layout.commands_frame.x+12,layout.commands_frame.y+8,layout.commands_frame.width-24,20},
+        hover_action<HUD_ACTION_COUNT?action_name(hover_action):c.command_mode<HUD_ACTION_COUNT?action_name(c.command_mode):line,accent,.70f);
+    for(unsigned i=0;i<HUD_ACTION_COUNT;++i){
+        const auto act=HudAction(i);const auto box=layout.command_cells[i];
+        if(!(box.width>0))continue;
+        uint32_t tile_id=art.actions[i];
+        if(act==HUD_GATHER&&capabilities.gather_tool<c.content->resource_count)tile_id=resource_icon(capabilities.gather_tool);
+        icon(tile_id,box,white);
+        if(hover_action==act||c.command_mode==act)ui::ui_border(c.hud,box,2,accent);
+        const auto *key=action_key(c,act);
+        const float key_width=fminf(box.width-6,ui::ui_measure_text(c.font.font,key,strlen(key)).x*.50f+6);
+        ui::ui_fill(c.hud,{box.x+2,box.y+2,key_width,12},{.015f,.015f,.015f,.83f});
+        clipped_text({box.x+5,box.y+1,key_width-3,14},key,accent,.50f);
+        if(c.selection.count>1&&capabilities.eligible[i]<c.selection.count){
+            char count_label[32]{};snprintf(count_label,sizeof(count_label),"%u/%u",capabilities.eligible[i],c.selection.count);
+            ui::ui_fill(c.hud,{box.x+2,box.y+box.height-14,box.width-4,12},{.015f,.015f,.015f,.83f});
+            clipped_text({box.x+4,box.y+box.height-15,box.width-8,14},count_label,accent,.49f);
+        }
+    }
+    if(c.choice_mode!=HUD_ACTION_COUNT){
+        const auto popup=choice_panel(c,layout);
+        hud_frame(c.hud,tex,art,popup);
+        const uint32_t total=choice_total(c);
+        snprintf(line,sizeof(line),"%s  |  %u available",action_name(c.choice_mode),total);
+        clipped_text({popup.x+13,popup.y+5,popup.width-26,20},line,accent,.70f);
+        for(uint32_t row=0;row<choice_rows;++row){
+            const auto i=choice_index(c,c.choice_offset+row);if(i==UINT32_MAX)break;
+            const auto box=choice_cell(popup,row);
+            const char *name="";uint32_t tile_id=art.fallback;
+            switch(c.choice_mode){
+                case HUD_BUILD:name=c.content->buildings[i].name;tile_id=building_icon(i);break;
+                case HUD_RECIPE:{const auto &r=c.economy.recipes[i];name=c.content->resources[r.outputs[0].resource].name;tile_id=resource_icon(r.outputs[0].resource);break;}
+                case HUD_TRAIN:{const auto &r=c.economy.recruitments[i];name=c.content->actors[r.actor].name;tile_id=actor_icon(r.actor);break;}
+                case HUD_TOOL:{const auto r=c.economy.tools[i].resource;name=c.content->resources[r].name;tile_id=resource_icon(r);break;}
+                default:break;
+            }
+            tile(c,box,{.035f,.04f,.04f,.94f},hud_contains(box,c.mx,c.my)?accent:muted);
+            icon(tile_id,{box.x+2,box.y+2,36,36});
+            clipped_text({box.x+46,box.y+9,box.width-51,25},name,ink,.76f);
+        }
+    }
+    if(const auto *weather=environment_sample(c.environment)){
+        const uint32_t minutes=uint32_t(weather->phase*24*60);
+        char clock[96]{};
+        snprintf(clock,sizeof(clock),"%02u:%02u | %s",(minutes/60)%24,minutes%60,c.environment_config->weather[weather->weather_to].name);
+        const ui::UiRect box{12,float(c.config->header_height)+5,190,25};
+        tile(c,box,{.035f,.04f,.04f,.86f},muted);
+        clipped_text({box.x+7,box.y+3,box.width-14,19},clock,accent,.65f);
+    }
+    const char *status_text=c.status;char command_hint[256]{};
+    if(hover_action<HUD_ACTION_COUNT){
+        status_text=action_help(hover_action);
+        if(hover_action==HUD_GATHER&&capabilities.gather_tool<c.content->resource_count){
+            snprintf(command_hint,sizeof(command_hint),"Gather using %s. Shift+RMB queues.",c.content->resources[capabilities.gather_tool].name);
+            status_text=command_hint;
+        }else if(c.selection.count>1&&capabilities.eligible[hover_action]){
+            snprintf(command_hint,sizeof(command_hint),"%s  Eligible: %u/%u.",status_text,capabilities.eligible[hover_action],c.selection.count);
+            status_text=command_hint;
+        }
+        const float tw=fminf(c.w-32,ui::ui_measure_text(c.font.font,status_text,strlen(status_text)).x*.72f+24);
+        const float ty=hover_action==HUD_BUILD?layout.top.height+5:layout.commands_frame.y-37,
+            tx=fminf(c.w-tw-8,fmaxf(8,c.mx-tw*.5f));
+        tile(c,{tx,ty,tw,32},panel,accent);
+        clipped_text({tx+10,ty+5,tw-20,25},status_text,ink,.72f);
+    }
+    else if(hover[0])status_text=hover;
+    tile(c,layout.status,{.028f,.031f,.034f,1},muted);
+    clipped_text({layout.status.x+6,layout.status.y+4,layout.status.width-12,layout.status.height-8},status_text,ink,.65f);
+    const auto *cursor=static_cast<const gfx::Texture *>(assets::asset_get(c.assets.server,c.assets.cursors[c.cursor_role],c.assets.hud_texture_type));
+    if(!cursor)return false;
+    if(c.mx>=0&&c.my>=0&&c.mx<c.w&&c.my<c.h)
+        ui::ui_image(c.hud,{c.mx-float(c.config->cursor_art.hot_x),c.my-float(c.config->cursor_art.hot_y),float(cursor->width),float(cursor->height)},{0,0,1,1},cursor->id,white);
+    ui::UiDrawData draw{};
+    return ui::ui_end(c.hud)==ui::UI_OK&&ui::ui_draw_data(c.hud,&draw)==ui::UI_OK&&
+           ug::ui_gl_draw(&c.hud_gl,draw,c.w,c.h,{0,0,c.pw,c.ph},&c.error);
+}
+} // namespace veingine::examples::veinbash::client

@@ -125,6 +125,28 @@ void economy() {
     inventory_destroy(l);
     ecs::ecs_destroy(w);
 }
+void exact_room(){
+    auto c=content();auto *w=ecs::ecs_create({8,8,8});
+    auto *l=inventory_create(w,&c,{8,4,budget});
+    check(w&&l,"exact capacity fixture");
+    const auto owner=spawn(w),a=spawn(w),deposit=spawn(w);
+    const uint64_t stock=UINT64_C(9007199254740995);
+    const double mass_limit=9007199254740996.;
+    check(inventory_attach(l,a,owner,{UINT64_MAX,mass_limit})==INVENTORY_OK&&
+          inventory_seed(l,owner,a,{4,stock})==INVENTORY_OK&&
+          inventory_add_deposit(l,deposit,4,2,inventory_no_tool)==INVENTORY_OK,
+          "unit stock exceeds double integer precision");
+    inventory_finish_bootstrap(l);
+    InventoryTotals totals{};uint64_t room{};
+    check(inventory_totals(l,a,&totals)&&totals.mass_kg==mass_limit&&
+          inventory_available(l,a,4,&room)&&room==1&&qty(l,a,4)==stock,
+          "rounded display may appear full while ledger still fits one item");
+    check(inventory_extract(l,owner,a,deposit,2)==INVENTORY_CAPACITY&&
+          inventory_extract(l,owner,a,deposit,1)==INVENTORY_OK&&
+          inventory_available(l,a,4,&room)&&room==0&&remaining(l,deposit)==1&&
+          inventory_integrity(l),"exact capacity query and mutation agree");
+    inventory_destroy(l);ecs::ecs_destroy(w);
+}
 void bounded() {
     auto c = content();
     auto *w = ecs::ecs_create({16, 6, 6});
@@ -176,6 +198,7 @@ int main() {
     ecs::ecs_destroy(w);
     economy();
     bounded();
+    exact_room();
     puts("Veinbash inventory: finite extraction, actual tools, exact quantities, atomic transfer/recipe, "
          "owner/stale and pool verified");
 }

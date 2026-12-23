@@ -1,6 +1,6 @@
 #include "theme.hpp"
 #include "veingine/ui/font.hpp"
-#include <fcntl.h>
+#include "veingine/assets/file.hpp"
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -226,7 +226,7 @@ bool theme_parse(const char *source, size_t bytes, Theme *out, ThemeError *error
 bool theme_load(const char *path, Theme *out, ThemeError *error) {
     if (!path || !out)
         return fail(error, 0, "invalid theme path/output");
-    const int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    const int fd = assets::open_regular_readonly(path);
     if (fd < 0)
         return fail(error, 0, "cannot open theme file");
     struct stat info{};

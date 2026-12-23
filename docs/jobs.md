@@ -59,7 +59,7 @@ Each pool accepts one concurrent top-level batch; independent submitters see
 callbacks run synchronously on the current thread, even when targeting a
 different pool; they do not consume queue capacity or wait for workers.
 Nested callbacks must not acquire dependencies that can deadlock externally.
-Explicit close returns busy while a top-level batch is running, otherwise
+Explicit close returns busy while a top-level batch or nested callback is running, otherwise
 signals workers, joins them, then releases resources. The owning application
 must serialize lifetime operations and keep pools alive until all callers
 (including nested callbacks) have returned; do not race a successful close

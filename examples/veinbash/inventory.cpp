@@ -152,7 +152,7 @@ void release_stack(InventoryLedger *l, uint32_t at) {
 uint32_t &link(InventoryLedger *l, Container &c, uint32_t previous) {
     return previous == none ? c.head : l->stacks[previous].next;
 }
-InventoryStatus incoming(InventoryLedger *l, const Container &c, const Totals &total, uint32_t resource,
+InventoryStatus incoming(const InventoryLedger *l, const Container &c, const Totals &total, uint32_t resource,
                          uint64_t quantity, Search s, bool freed_slot) {
     if (!quantity || !resource_valid(l, resource))
         return INVENTORY_INVALID;
@@ -305,6 +305,38 @@ bool inventory_quantity(const InventoryLedger *l, ecs::EcsEntity entity, uint32_
         return false;
     *out = search.found == none ? 0 : l->stacks[search.found].quantity;
     return true;
+}
+bool inventory_available(const InventoryLedger *l, ecs::EcsEntity entity, uint32_t resource, uint64_t *out) {
+    const auto *c=container(l,entity);
+    Totals total{};
+    Search search{};
+    if(!out||!resource_valid(l,resource)||!c||!ecs::ecs_alive(l->world,c->owner)||
+       !scan(l,entity,*c,resource,&total,&search))return false;
+    const uint64_t limit=c->capacity.units-total.units;
+    if(!limit){*out=0;return true;}
+    // Capacity is authoritative here, not the rounded double displayed by
+    // InventoryTotals. Verify the estimate using the same canonical ordered
+    // mass sum as actual transfer/extract. Ignore pool-slot availability:
+    // a transfer may free its source slot as part of the same transaction.
+    auto fits=[&](uint64_t q){
+        return !q||incoming(l,*c,total,resource,q,search,true)==INVENTORY_OK;
+    };
+    const long double by_mass=(static_cast<long double>(c->capacity.mass_kg)-total.mass)/
+                               l->content->resources[resource].unit_mass;
+    const uint64_t estimate=by_mass>=static_cast<long double>(limit)?limit:
+                            by_mass>0?uint64_t(by_mass):0;
+    const bool estimate_fits=fits(estimate);
+    if(estimate_fits&&(estimate==limit||!fits(estimate+1))){*out=estimate;return true;}
+    // Reordered positive sums can round differently near the capacity
+    // boundary. Binary search only on that rare mismatch; monotonicity of
+    // the canonical sum permits at most 64 checks without overflow.
+    uint64_t lo=estimate_fits?estimate+1:0,hi=estimate_fits?limit:estimate-1;
+    while(lo<hi){
+        const uint64_t delta=hi-lo,mid=lo+delta/2+delta%2;
+        if(fits(mid))lo=mid;
+        else hi=mid-1;
+    }
+    *out=lo;return true;
 }
 bool inventory_totals(const InventoryLedger *l, ecs::EcsEntity entity, InventoryTotals *out) {
     const auto *c = container(l, entity);

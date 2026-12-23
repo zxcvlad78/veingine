@@ -229,14 +229,8 @@ void tick_release(Logistics *l,ecs::EcsEntity actor,LogisticsTask &t,uint64_t dt
 }
 
 uint64_t available(const Logistics *l, ecs::EcsEntity e, uint32_t resource) {
-    InventoryTotals t{};
-    if (!inventory_totals(l->stock, e, &t) || resource >= l->world->content->resource_count ||
-        t.units >= t.capacity.units || t.mass_kg >= t.capacity.mass_kg)
-        return 0;
-    const double units =
-        floor((t.capacity.mass_kg - t.mass_kg) / l->world->content->resources[resource].unit_mass);
-    const uint64_t mass_units = units >= double(UINT64_MAX) ? UINT64_MAX : units > 0 ? uint64_t(units) : 0;
-    return min(t.capacity.units - t.units, mass_units);
+    uint64_t room{};
+    return inventory_available(l->stock,e,resource,&room)?room:0;
 }
 uint64_t cargo(const Logistics *l, ecs::EcsEntity actor, uint32_t res) {
     uint64_t q{};

@@ -664,6 +664,7 @@ int main() {
     CHECK(shader_link_source("#version 330 core\nvoid main(){gl_Position=vec4(0.0);}",
                              "#version 330 core\nout vec4 color;void main(){color=vec4(1.0);}", &program,
                              &error));
+    GLint attached=-1;glGetProgramiv(program,GL_ATTACHED_SHADERS,&attached);CHECK(attached==0);
     shader_destroy(&program);
     CHECK(!program);
     char vertex_file[] = "/tmp/veingine-vertex-XXXXXX", fragment_file[] = "/tmp/veingine-fragment-XXXXXX";
@@ -685,6 +686,7 @@ int main() {
     unlink(vertex_file);
     unlink(fragment_file);
     CHECK(malformed_rejected && valid_linked && program);
+    glGetProgramiv(program,GL_ATTACHED_SHADERS,&attached);CHECK(attached==0);
     shader_destroy(&program);
     char fifo_dir[] = "/tmp/veingine-shader-fifo-XXXXXX";
     CHECK(mkdtemp(fifo_dir));

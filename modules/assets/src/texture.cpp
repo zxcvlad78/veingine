@@ -44,7 +44,10 @@ size_t texture_array_native_size(uint32_t width, uint32_t height, uint32_t layer
     const size_t bytes = texture_array_pixel_size(width, height, layers, channels);
     return bytes && bytes <= SIZE_MAX - array_header_size ? bytes + array_header_size : 0;
 }
-bool texture_array_encode_native(const TextureArrayData &d, void *out, size_t capacity) {
+bool texture_array_encode_native(const TextureArrayData &source, void *out, size_t capacity) {
+    // Snapshot the descriptor before writing: an in-place export may overlap
+    // either its pixel bytes or the descriptor itself.
+    const TextureArrayData d = source;
     const size_t size = texture_array_native_size(d.width, d.height, d.layers, d.channels);
     if (!size || !out || capacity < size || !d.pixels || d.byte_count != size - array_header_size)
         return false;

@@ -340,6 +340,12 @@ int main(int argc, char **argv) {
         return 0;
     }
     check(argc == 1, "args");
+    auto *small=ecs_create({2,15,4});check(small,"small world");
+    const auto before=ecs_stats(small);UiComponents unchanged{};unchanged.node=77;
+    check(ui_register_components(small,&unchanged)==ECS_LIMIT&&unchanged.node==77&&
+          ecs_stats(small).components==before.components&&ecs_stats(small).allocated_bytes==before.allocated_bytes,
+          "atomic UI bundle exhausted without consuming IDs");
+    ecs_destroy(small);
     layout_tests();
     grid_and_invalid_mapping();
     interaction();

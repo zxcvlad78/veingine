@@ -343,7 +343,7 @@ bool point_clear(const Content &c, float x, float z) {
 bool quantity_list(const Content &c, const EconomyQuantityDef *source, uint32_t count, ResourceAmount *out,
                    const EconomyBuilding &store) {
     uint64_t units = 0;
-    double mass_kg = 0;
+    long double mass_kg = 0;
     if(count&&(!source||!out))return false;
     for (uint32_t i = 0; i < count; ++i) {
         uint32_t res;
@@ -351,7 +351,7 @@ bool quantity_list(const Content &c, const EconomyQuantityDef *source, uint32_t 
             (i&&out[i-1].resource>=res) || source[i].quantity > UINT64_MAX - units)
             return false;
         units += source[i].quantity;
-        mass_kg += double(source[i].quantity) * c.resources[res].unit_mass;
+        mass_kg += static_cast<long double>(source[i].quantity) * c.resources[res].unit_mass;
         if (!isfinite(mass_kg) || units > store.capacity_units || mass_kg > store.capacity_kg)
             return false;
         out[i] = {res, source[i].quantity};

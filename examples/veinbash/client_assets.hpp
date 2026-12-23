@@ -42,10 +42,12 @@ struct ClientAssets {
     graphics::TextureAssetSettings hud_settings{graphics::TextureFormat::rgba8,graphics::TextureFilter::linear};
     graphics::TextureAssetSettings srgb_settings{graphics::TextureFormat::srgb8_alpha8, graphics::TextureFilter::trilinear,0,true};
 };
-// Call with current GL context. Preloads all resources before caller borrows
-// Content and config; server remains read-only throughout the World lifetime.
-bool client_assets_create(ClientAssets *, const char *root, const char *scenario, const char *view_config,
-                          const char *economy_config, const char *visual_config);
+// Bootstrap the single registry and read the authored window configuration
+// before creating a window. Preload GPU assets with its context current.
+// The registry remains read-only throughout the World lifetime.
+bool client_assets_open(ClientAssets *, const char *root, const char *view_config);
+bool client_assets_preload(ClientAssets *, const char *scenario, const char *economy_config,
+                           const char *visual_config, const char *environment_config);
 void client_assets_destroy(ClientAssets *);
 const Content *client_content(const ClientAssets &);
 const ClientConfig *client_config(const ClientAssets &);

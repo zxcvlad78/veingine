@@ -225,6 +225,8 @@ static void persistence() {
     check(!document_save(d, fifo) && lstat(fifo, &status) == 0 && S_ISFIFO(status.st_mode) &&
               !document_save(d, symlink_path) && lstat(symlink_path, &status) == 0 && S_ISLNK(status.st_mode),
           "save refuses to overwrite special files");
+    check(!document_load(d, fifo) && document_revision(d) == rev && document_count(d) == 2,
+          "load rejects FIFO without changing current document");
     unsigned char original[4096]{}, mutated[4096]{};
     const auto n = read_file(good, original, sizeof(original));
     auto *world = document_world(d);
@@ -279,7 +281,7 @@ static void persistence() {
     check(document_edit(d, ob) && document_edit(d, oa) && document_save(d, good), "save forward parent");
     const uint64_t before_load = document_revision(d);
     world = document_world(d);
-    check(document_load(d, good) && document_world(d) != world && document_revision(d) == before_load + 1 &&
+    check(document_load(d, symlink_path) && document_world(d) != world && document_revision(d) == before_load + 1 &&
               document_count(d) == 2 && ecs::ecs_stats(document_world(d)).entities == 2 &&
               get(d, a).parent == b && global_x(d, a) == 5 && !document_undo(d) && !document_redo(d),
           "round trip hierarchy, fresh world and reset history");

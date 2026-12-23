@@ -1,0 +1,13 @@
+#pragma once
+
+namespace veingine::examples::veinbash::client {
+struct RunOptions {
+    bool smoke{},visible_smoke{},production_smoke{},recruitment_smoke{},crowd_smoke{},profile{},capture_focus{};
+    bool combat_smoke{},capture_hq{},orders_smoke{},environment_smoke{};
+    float capture_height{};
+    const char *motion_prefix{},*cargo_capture{},*ui_capture{},*orders_capture{},*environment_capture{};
+    const char *work_capture_prefix{},*resource_capture{},*selection_capture{},*combat_capture{},*capture_path{};
+    const char *root{},*scenario{"veinbash.lua"},*view{"client.lua"},*economy{"economy.lua"},*visuals{"visuals.lua"},*environment{"environment.lua"},*audio{"audio.lua"};
+};
+bool parse_options(int argc,const char *const *argv,RunOptions *);
+} // namespace veingine::examples::veinbash::client

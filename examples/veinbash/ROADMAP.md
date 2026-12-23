@@ -130,3 +130,8 @@
 - [ ] Future recorded sounds: verified physical sound for actual combat, construction, specialized equipment and terrain states only when suitable owner-provided samples and true contact semantics exist; no synthetic generator or unrelated glass/sand.
 
 - [x] 15:19 coherent audio mix: authored per-variant gain, independent dynamic peak budgets and bounded density, before/after actual PCM and clipping stress, new CC0 source records where needed; full native/sanitizer/real client smoke. User feedback on audition to tune taste; no synth.
+
+### 23 декабря 15:35 — приоритет ревью владельца
+- [x] SRP клиента: 3574→53 строки entrypoint; отдельные runtime/diagnostic TU, один AssetServer, конфиги окна/погоды/аудио, общий ray-box.
+- [x] Исправить подтверждённые дефекты безопасности и дублирования во всех проверенных подсистемах; regression tests, native aggregate + ASan/UBSan/LSan.
+- [x] Независимая final actual GL (не owner GPU): 101/101 CTest, все 5 расширенных сценариев production/recruit/queue/combat/crowd/environment и альтернативные конфиги PASS, результат записан. Затем вернуться к текущим gameplay задачам (физический контакт инструмента), не возобновлять editor feature work.

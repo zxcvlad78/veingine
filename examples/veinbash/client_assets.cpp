@@ -294,18 +294,20 @@ bool client_bound_mesh(const ClientAssets &a,const char *name,assets::AssetHandl
 const ClientConfig *client_config(const ClientAssets &a) {
     return static_cast<const ClientConfig *>(assets::asset_get(a.server, a.config, a.config_type));
 }
-bool client_assets_create(ClientAssets *out, const char *root, const char *scenario,
-                          const char *view_config, const char *economy_config, const char *visual_config) {
-    if (!out || !root || !scenario || !view_config || !economy_config || !visual_config)
-        return false;
+bool client_assets_open(ClientAssets *out, const char *root, const char *view_config) {
+    if (!out || out->server || !root || !view_config) return false;
     auto &a = *out; // Settings are borrowed by loader, so never move this object.
     a.server = assets::asset_server_create(
         {root, a.limits.max_entries + 128, 17, 8, 1, 1024, 16 * 1024 * 1024, 128 * 1024 * 1024, 4096});
-    if (!a.server)
-        return false;
+    return a.server && assets::asset_register(a.server, client_config_loader(), &a.config_type)==assets::ASSET_OK &&
+           request(a,a.config_type,view_config,&a.config);
+}
+bool client_assets_preload(ClientAssets *out, const char *scenario, const char *economy_config,
+                           const char *visual_config, const char *environment_config) {
+    if (!out || !out->server || !scenario || !economy_config || !visual_config || !environment_config || !client_config(*out)) return false;
+    auto &a = *out;
     if (assets::asset_register(a.server, content_asset_loader(&a.limits), &a.content_type) !=
             assets::ASSET_OK ||
-        assets::asset_register(a.server, client_config_loader(), &a.config_type) != assets::ASSET_OK ||
         assets::asset_register(a.server, renderer3d::mesh_file_asset_loader(&a.mesh_settings),
                                &a.mesh_type) != assets::ASSET_OK ||
         assets::asset_register(a.server, graphics::texture_asset_loader(&a.texture_settings),
@@ -321,9 +323,8 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
         assets::asset_register(a.server,renderer3d::skin_palette_asset_loader(),&a.skin_palette_type)!=assets::ASSET_OK||
         assets::asset_register(a.server,graphics::texture_asset_loader(&a.hud_settings),&a.hud_texture_type)!=assets::ASSET_OK||
         assets::asset_register(a.server,environment_config_loader(),&a.environment_type)!=assets::ASSET_OK||
-        !request(a,a.environment_type,"environment.lua",&a.environment)||
+        !request(a,a.environment_type,environment_config,&a.environment)||
         !request(a, a.content_type, scenario, &a.content) ||
-        !request(a, a.config_type, view_config, &a.config)||
         !request(a,a.economy_type,economy_config,&a.economy)||
         !request(a,a.visual_type,visual_config,&a.visuals)||!create_materials(a))
         return false;

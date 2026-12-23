@@ -20,7 +20,7 @@ struct JobState;
 // Owns its state; no copying. Initialize with {} and close explicitly.
 // The pool accepts one concurrent batch; nested callbacks execute serially.
 // Open/close and pool lifetime are externally synchronized with entry to API
-// calls. A close of an already-dispatching pool reports busy; do not start a
+// calls. A close of a pool with active top-level or nested callbacks reports busy; do not start a
 // new dispatch or inspect the pool concurrently with an idle close.
 struct JobPool {
     JobState *state{};

@@ -1,8 +1,8 @@
 #include "veingine/assets/pcm.hpp"
+#include "veingine/assets/file.hpp"
 #include "internal.hpp"
 #include "veingine/assets/binary.hpp"
 #include <errno.h>
-#include <fcntl.h>
 #include <limits.h>
 #include <math.h>
 #include <stdlib.h>
@@ -257,7 +257,7 @@ AssetError pcm_decode_wav(const AssetInput &in, AssetArena *arena, PcmData **out
 AssetError pcm_read_wav_file(const char *path, size_t max_pcm_bytes, PcmData *out) {
     if (!path || !*path || !out || out->samples)
         return {ASSET_INVALID, 0};
-    const int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    const int fd = veingine::assets::open_regular_readonly(path);
     if (fd < 0)
         return {ASSET_IO, errno};
     struct stat status{};

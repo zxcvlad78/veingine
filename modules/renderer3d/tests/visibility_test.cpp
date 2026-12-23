@@ -1,5 +1,7 @@
 #include "veingine/renderer3d/visibility.hpp"
 #include "veingine/renderer3d/material.hpp"
+#include "veingine/renderer3d/components.hpp"
+#include "veingine/ecs/world.hpp"
 #include <float.h>
 #include <math.h>
 #include <stdio.h>
@@ -13,6 +15,13 @@ using namespace veingine::renderer3d;
         }                                                                                                    \
     } while (0)
 int main() {
+    namespace ecs=veingine::ecs;namespace scene=veingine::scene;
+    auto *small=ecs::ecs_create({2,7,4});scene::SceneComponents scene_ids{};
+    CHECK(small&&scene::scene_register(small,&scene_ids)==ecs::ECS_OK);
+    const auto before=ecs::ecs_stats(small);RenderComponents unchanged{};unchanged.skin=77;
+    CHECK(render_register(small,scene_ids,&unchanged)==ecs::ECS_LIMIT&&unchanged.skin==77&&
+          ecs::ecs_stats(small).components==before.components&&ecs::ecs_stats(small).allocated_bytes==before.allocated_bytes);
+    ecs::ecs_destroy(small);
     const Vertex3D vertices[] = {{{-1, -2, -3}, {}, {}}, {{4, 5, 6}, {}, {}}};
     Bounds3D bounds{};
     CHECK(bounds_create(&bounds, vertices, 2));
@@ -92,5 +101,25 @@ int main() {
     CHECK(!frustum_visible(f, box, boundary));
     const float huge[]{FLT_MAX, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, FLT_MAX, 0, 0, 1};
     CHECK(frustum_visible(f, box, huge));
+    double hit=123;
+    CHECK(ray_bounds_intersect({{0,0,3},{0,0,-1}},box,0,INFINITY,&hit)&&hit==2);
+    CHECK(ray_bounds_intersect({{0,0,3},{0,0,-2}},box,0,INFINITY,&hit)&&hit==1);
+    CHECK(ray_bounds_intersect({{0,0,3},{0,0,-1}},box,2.5,4,&hit)&&hit==2.5);
+    CHECK(ray_bounds_intersect({{0,0,3},{0,0,-1}},box,2,2,&hit)&&hit==2);
+    CHECK(ray_bounds_intersect({{1,1,3},{0,0,-1}},box,0,INFINITY,&hit)&&hit==2);
+    CHECK(ray_bounds_intersect({{0,0,0},{1,0,0}},box,0,INFINITY,&hit)&&hit==0);
+    CHECK(ray_bounds_intersect({{0,0,0},{1,0,0}},box,.5,1,&hit)&&hit==.5);
+    hit=123;
+    CHECK(!ray_bounds_intersect({{1.01f,0,3},{0,0,-1}},box,0,INFINITY,&hit)&&hit==123);
+    CHECK(!ray_bounds_intersect({{0,0,3},{0,0,-1}},box,0,1.99,&hit)&&hit==123);
+    CHECK(!ray_bounds_intersect({{0,0,3},{0,0,-1}},box,4.01,INFINITY,&hit)&&hit==123);
+    CHECK(!ray_bounds_intersect({{0,0,0},{0,0,0}},box,0,INFINITY,&hit)&&hit==123);
+    CHECK(!ray_bounds_intersect({{NAN,0,3},{0,0,-1}},box,0,INFINITY,&hit)&&hit==123);
+    CHECK(!ray_bounds_intersect({{0,0,3},{0,0,NAN}},box,0,INFINITY,&hit)&&hit==123);
+    CHECK(!ray_bounds_intersect({{0,0,3},{0,0,-1}},{{1,0,0},{-1,1,1}},0,INFINITY,&hit)&&hit==123);
+    CHECK(!ray_bounds_intersect({{0,0,3},{0,0,-1}},box,0,NAN,&hit)&&hit==123);
+    CHECK(!ray_bounds_intersect({{0,0,3},{0,0,-1}},box,-1,INFINITY,&hit)&&hit==123);
+    CHECK(!ray_bounds_intersect({{0,0,3},{0,0,-1}},box,INFINITY,INFINITY,&hit)&&hit==123);
+    CHECK(ray_bounds_intersect({{-FLT_MAX,0,0},{nextafterf(0,1),0,0}},{{FLT_MAX,0,0},{FLT_MAX,0,0}},0,INFINITY,&hit)&&isfinite(hit)&&hit>FLT_MAX);
     puts("AABB bounds and affine frustum visibility passed");
 }

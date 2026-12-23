@@ -159,11 +159,8 @@ static bool clip_capacity(AudioMixer *m, uint32_t frames, uint32_t channels, uin
 }
 
 static AudioClipId publish_clip(AudioMixer *m, uint32_t slot, float *samples, uint32_t frames,
-                                uint32_t channels, uint32_t rate, size_t bytes) {
-    // Bound every future interpolated/point-downmixed sample without
-    // touching PCM buffers again in the callback.
-    float peak=0;
-    for(size_t i=0;i<bytes/sizeof(float);++i)peak=fmaxf(peak,fabsf(samples[i]));
+                                uint32_t channels, uint32_t rate, size_t bytes,float peak) {
+    // Peak is computed during PCM validation (or a single pass over decoded WAV).
     if (!lock(m)) {
         free(samples);
         return {};
@@ -183,15 +180,17 @@ AudioClipId audio_load_pcm(AudioMixer *m, const float *samples, uint32_t frames,
     if (!samples || !clip_capacity(m, frames, channels, rate, &slot, &bytes))
         return {};
     const size_t count = bytes / sizeof(float);
+    float peak=0;
     for (size_t i = 0; i < count; ++i) {
-        if (!isfinite(samples[i]) || fabsf(samples[i]) > 1.0f)
-            return {};
+        const float amplitude=fabsf(samples[i]);
+        if (!(amplitude<=1.0f))return {}; // rejects NaN and infinity too
+        peak=fmaxf(peak,amplitude);
     }
     auto *copy = static_cast<float *>(malloc(bytes));
     if (!copy)
         return {};
     memcpy(copy, samples, bytes);
-    return publish_clip(m, slot, copy, frames, channels, rate, bytes);
+    return publish_clip(m, slot, copy, frames, channels, rate, bytes,peak);
 }
 
 AudioClipId audio_load_wav(AudioMixer *m, const char *path) {
@@ -210,8 +209,10 @@ AudioClipId audio_load_wav(AudioMixer *m, const char *path) {
         return {};
     }
     // Transfer the already validated, single heap allocation to the mixer.
+    float peak=0;
+    for(size_t i=0;i<bytes/sizeof(float);++i)peak=fmaxf(peak,fabsf(data.samples[i]));
     return publish_clip(m, slot, const_cast<float *>(data.samples), data.frames, data.channels, data.rate,
-                        bytes);
+                        bytes,peak);
 }
 
 bool audio_unload(AudioMixer *m, AudioClipId id) {

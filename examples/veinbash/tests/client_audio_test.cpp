@@ -88,7 +88,7 @@ static void crowd_test(const char *root,const char *capture_path){
         "starts={{id='hall',building='store',x=-17.5,z=-10.5}}}}";
     auto *assets=a::asset_server_create({root,128,2,4,1,512,16<<20,32<<20,4096});
     v::ClientAudio *audio=nullptr;
-    check(assets&&v::client_audio_load(&audio,assets),"crowd real recorded assets");
+    check(assets&&v::client_audio_load(&audio,assets,"audio.lua"),"crowd real recorded assets");
     v::Content c{};char error[256]{};
     check(v::content_load(&c,crowd_source,sizeof(crowd_source)-1,{4096,1<<20,4<<20,1<<16,1000000},error,sizeof(error))&&c.object_count==count,"crowd authored trees");
     uint32_t tool{},resource{};
@@ -169,7 +169,7 @@ int main(int argc,char **argv){
           v::action_pose_phase(0,1000,.43,false,true)==.43,"authoritative first/repeat work and handling contact timing");
     auto *assets=a::asset_server_create({argv[1],128,2,4,1,512,16<<20,32<<20,4096});
     v::ClientAudio *audio=nullptr;
-    check(assets&&v::client_audio_load(&audio,assets),"actual authored audio assets");
+    check(assets&&v::client_audio_load(&audio,assets,"audio.lua"),"actual authored audio assets");
     v::Content c{};char error[256]{};
     check(v::content_load(&c,source,sizeof(source)-1,{4096,1<<20,4<<20,1<<16,1000000},error,sizeof(error)),"fixture content");
     uint32_t tool{},resource{},fiber{},store_def{},site_def{};

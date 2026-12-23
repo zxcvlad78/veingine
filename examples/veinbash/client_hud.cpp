@@ -4,7 +4,7 @@
 #include <string.h>
 namespace veingine::examples::veinbash {
 namespace {
-constexpr unsigned cols=6,rows=3;
+constexpr unsigned cols=6,rows=(HUD_ACTION_COUNT-1+cols-1)/cols; // global Build has no grid slot
 constexpr float edge=14,gap=5,roster_size=36,group_height=27;
 }
 HudLayout hud_layout(float w,float h,const ClientConfig &c){

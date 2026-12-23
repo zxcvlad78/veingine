@@ -92,6 +92,39 @@ static void graph() {
     check(ecs_despawn(w, e) == ECS_OK && !ecs_has(w, e, b), "despawn sparse dependencies");
     ecs_destroy(w);
 }
+static bool stats_equal(EcsStats a,EcsStats b){
+    return a.entities==b.entities&&a.components==b.components&&a.archetypes==b.archetypes&&
+        a.allocated_bytes==b.allocated_bytes;
+}
+static void registration_bundle(){
+    auto *w=ecs_create({8,3,8});
+    check(w,"registration bundle world");const auto existing=reg(w,ECS_ARCHETYPE);
+    const auto before=ecs_stats(w);
+    const EcsComponentDesc descs[]{{0,1,ECS_ARCHETYPE},{sizeof(int),alignof(int),ECS_SPARSE},
+        {0,1,ECS_ARCHETYPE}};
+    EcsComponent out[]{91,92,93};
+    const EcsBundleRequirement cycle[]{{0,1,true,nullptr},{1,0,true,nullptr}};
+    const EcsBundleRequirement duplicate[]{{0,1,true,nullptr},{0,1,true,nullptr}};
+    const EcsBundleRequirement invalid[]{{0,9,false,nullptr}};
+    check(ecs_register_bundle(w,descs,3,nullptr,0,out)==ECS_LIMIT&&
+          ecs_register_bundle(w,descs,2,cycle,2,out)==ECS_INVALID&&
+          ecs_register_bundle(w,descs,2,duplicate,2,out)==ECS_EXISTS&&
+          ecs_register_bundle(w,descs,2,invalid,1,out)==ECS_INVALID&&
+          out[0]==91&&out[1]==92&&out[2]==93&&stats_equal(before,ecs_stats(w)),
+          "bundle failures preserve registry, memory, output");
+    int sparse_default=41,indirect=31,direct=77;
+    const EcsBundleRequirement reqs[]{{0,1,true,&sparse_default},{1,existing,false,&indirect},
+                                      {0,existing,false,&direct}};
+    EcsQuery q{};EcsBatch batch{};
+    check(ecs_query_begin(w,{}, {},&q)==ECS_OK&&
+          ecs_register_bundle(w,descs,2,reqs,3,out)==ECS_OK&&out[0]==1&&out[1]==2&&
+          ecs_query_next(&q,&batch)==ECS_STALE,"publish complete forward bundle with stable IDs");
+    sparse_default=indirect=direct=0;
+    EcsEntity e{};
+    check(ecs_spawn(w,{out,1},&e)==ECS_OK&&ecs_has(w,e,out[0])&&
+          read(w,e,out[1])==41&&read(w,e,existing)==77,"copied defaults and direct precedence");
+    ecs_destroy(w);
+}
 static void failures() {
     auto *w = ecs_create({4, 8, 1}); // empty archetype only
     auto a = reg(w, ECS_SPARSE), b = reg(w, ECS_ARCHETYPE);
@@ -125,6 +158,38 @@ static void failures() {
 // Fail each allocation in a real mixed-storage insertion, including failures
 // after sparse capacity has moved. Membership and existing component data
 // must remain intact; a retry must be able to reuse retained capacity.
+static void bundle_allocation_failures(){
+    bool success=false;unsigned failures=0;
+    for(unsigned fail_at=1;fail_at<32;++fail_at){
+        auto *w=ecs_create({8,8,8});check(w,"bundle fault world");
+        const auto existing=reg(w,ECS_ARCHETYPE);
+        EcsEntity old{};int value=19;
+        check(ecs_spawn(w,{&existing,1},&old)==ECS_OK&&ecs_set(w,old,existing,&value)==ECS_OK,
+              "preexisting ECS state");
+        const auto before=ecs_stats(w);
+        const EcsComponentDesc defs[]{{0,1,ECS_ARCHETYPE},{sizeof(int),alignof(int),ECS_SPARSE}};
+        const EcsBundleRequirement reqs[]{{0,1,true,&value},{1,existing,false,&value},
+                                           {0,existing,false,&value}};
+        EcsComponent out[]{91,92};EcsQuery q{};EcsBatch b{};
+        check(ecs_query_begin(w,{&existing,1},{},&q)==ECS_OK,"query before fault");
+        fail_alloc_countdown=fail_at;
+        const auto status=ecs_register_bundle(w,defs,2,reqs,3,out);
+        fail_alloc_countdown=0;
+        if(status==ECS_OK){success=true;check(out[0]==1&&out[1]==2,"bundle fault success IDs");}
+        else {
+            ++failures;
+            check(status==ECS_MEMORY&&stats_equal(before,ecs_stats(w))&&out[0]==91&&out[1]==92&&
+                  ecs_query_next(&q,&b)==ECS_OK&&read(w,old,existing)==19,
+                  "allocation failure atomic including query version");
+            check(ecs_register_bundle(w,defs,2,reqs,3,out)==ECS_OK&&out[0]==1&&out[1]==2,"same IDs on retry");
+        }
+        EcsEntity e{};
+        check(ecs_spawn(w,{out,1},&e)==ECS_OK&&read(w,e,out[1])==19&&read(w,e,existing)==19,
+              "bundle publishes dependencies after retry");
+        ecs_destroy(w);if(success)break;
+    }
+    check(success&&failures>=8,"all bundle allocation sites fault injected");
+}
 static void injected_allocation_failures() {
     bool reached_success = false;
     unsigned failures = 0;
@@ -182,8 +247,10 @@ static void wide() {
 }
 int main() {
     graph();
+    registration_bundle();
     failures();
 #if defined(VEINGINE_TEST_WRAP_ECS_ALLOC)
+    bundle_allocation_failures();
     injected_allocation_failures();
 #endif
     wide();

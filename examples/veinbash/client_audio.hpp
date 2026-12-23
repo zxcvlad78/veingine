@@ -20,7 +20,7 @@ struct ClientAudioStats {
 // Load definitions and clips before freezing the shared asset registry.
 // On failure the partially initialized output still owns its mixer; always
 // destroy the server first, then client_audio_destroy.
-bool client_audio_load(ClientAudio **,assets::AssetServer *,const char *config="audio.lua");
+bool client_audio_load(ClientAudio **,assets::AssetServer *,const char *config);
 uint32_t client_audio_entity_capacity(const ClientAudio *);
 bool client_audio_attach(ClientAudio *,World *,Logistics *,ecs::EcsEntity camera,bool device,const EconomyDefinitions *economy=nullptr);
 bool client_audio_tick(ClientAudio *,uint64_t dt_ns,AudioAudible=nullptr,void *context=nullptr,bool motion_steps=true);

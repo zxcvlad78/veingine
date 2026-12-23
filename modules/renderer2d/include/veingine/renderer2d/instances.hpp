@@ -16,6 +16,7 @@ struct SpriteInstanceBatch {
 bool sprite_instance_emit(const Sprite &, const View2D *camera, SpriteInstance *);
 bool sprite_instance_batch_create(SpriteInstanceBatch *, graphics::RenderError *);
 void sprite_instance_batch_destroy(SpriteInstanceBatch *);
+// Same raster/target state contract as batch2d_draw.
 bool sprite_instance_batch_draw(SpriteInstanceBatch *, uint32_t texture, const SpriteInstance *, size_t count,
                                 int logical_width, int logical_height, graphics::Viewport, BlendMode,
                                 graphics::RenderError *);

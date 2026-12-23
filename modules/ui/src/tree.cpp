@@ -109,23 +109,26 @@ static bool ids_valid(const ecs::EcsWorld *w, const UiComponents &ids) {
     }
     return true;
 }
+// Requirement indices derive from the same binding descriptors, never a
+// second independently maintained ordering.
+static constexpr uint32_t binding_index(ecs::EcsComponent UiComponents::*member){
+    for(uint32_t i=0;i<sizeof(bindings)/sizeof(*bindings);++i)if(bindings[i].member==member)return i;
+    return UINT32_MAX;
+}
 ecs::EcsStatus ui_register_components(ecs::EcsWorld *world, UiComponents *out) {
-    if (!world || !out)
-        return ecs::ECS_INVALID;
+    if (!world || !out)return ecs::ECS_INVALID;
+    constexpr uint32_t n=sizeof(bindings)/sizeof(*bindings);
+    constexpr uint32_t node=binding_index(&UiComponents::node),computed=binding_index(&UiComponents::computed),parent=binding_index(&UiComponents::parent);
+    static_assert(node<n&&computed<n&&parent<n);
+    ecs::EcsComponentDesc descs[n]{};
+    for(uint32_t i=0;i<n;++i)descs[i]=bindings[i].desc;
+    const ecs::EcsBundleRequirement reqs[]{{node,computed,true,nullptr},{node,parent,true,nullptr}};
+    ecs::EcsComponent registered[n]{};
+    const auto status=ecs::ecs_register_bundle(world,descs,n,reqs,sizeof(reqs)/sizeof(*reqs),registered);
+    if(status!=ecs::ECS_OK)return status;
     UiComponents ids{};
-    for (const auto &binding : bindings) {
-        auto s = ecs::ecs_register(world, binding.desc, &(ids.*binding.member));
-        if (s != ecs::ECS_OK)
-            return s;
-    }
-    auto status = ecs::ecs_require(world, ids.node, ids.computed);
-    if (status != ecs::ECS_OK)
-        return status;
-    status = ecs::ecs_require(world, ids.node, ids.parent);
-    if (status != ecs::ECS_OK)
-        return status;
-    *out = ids;
-    return ecs::ECS_OK;
+    for(uint32_t i=0;i<n;++i)ids.*bindings[i].member=registered[i];
+    *out=ids;return ecs::ECS_OK;
 }
 ecs::EcsStatus ui_node_spawn(ecs::EcsWorld *world, const UiComponents &ids, const Node &node, Parent parent,
                              ecs::EcsEntity *out) {

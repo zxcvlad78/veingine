@@ -57,7 +57,9 @@ int main() {
     auto *server = assets::asset_server_create({nullptr, 8, 2, 4, 1, 128, 4096, 65536, 256});
     assets::AssetTypeId type{};
     assets::AssetHandle ref{};
-    const char *code = "step_size=1; return function(i,g,dt) native_tick(i,g,dt*step_size) end";
+    const char *code = "step_size=1; return function(i,g,dt) "
+        "assert(string.sub('abc',2)=='bc' and table.concat({'a','b'})=='ab'); "
+        "native_tick(i,g,dt*math.floor(step_size)) end";
     check(server && assets::asset_register(server, callback_asset_loader(vm), &type) == assets::ASSET_OK &&
               assets::asset_request_memory(server, type, "test/step.lua", 0, code, strlen(code), &ref) ==
                   assets::ASSET_OK,
@@ -112,7 +114,9 @@ int main() {
     check(ecs_set(w, e[0], instance, &in) == ECS_OK &&
               loop_frame(&loop, 2000000000, schedule_callbacks(schedule)) == LOOP_OK && c.called == 1,
           "disabled");
-    const char *bad = "step_size=999; return 123";
+    const char *bad = "step_size=999; math.floor=function() return 999 end; "
+                      "math=nil; if math then math.floor=function() return 999 end end; "
+                      "rawset(string,'sub',nil); rawset(table,'concat',nil); return 123";
     check(assets::asset_reload_memory(server, ref, bad, strlen(bad)) == assets::ASSET_OK,
           "invalid callback reload");
     bool failed = false;
@@ -128,11 +132,15 @@ int main() {
         usleep(1000);
     }
     check(failed && script_references_used(vm) == 1, "failed reload keeps old callback");
+    const char *probe = "assert(math.floor(1.8)==1 and string.sub('abc',2)=='bc' "
+                        "and table.concat({'a','b'})=='ab')";
+    check(script_load(vm, "shared library probe", probe, strlen(probe), error, sizeof(error)) == SCRIPT_OK,
+          "failed reload cannot fall back to and poison shared global libraries");
     in.enabled = true;
     check(ecs_set(w, e[0], instance, &in) == ECS_OK &&
               loop_frame(&loop, 3000000000, schedule_callbacks(schedule)) == LOOP_OK && c.called == 2 &&
               *static_cast<double *>(ecs_get(w, e[0], value)) == 2,
-          "failed reload did not change previous script globals");
+          "failed reload did not change previous callback globals or standard libraries");
 
     const char *replacement = "return function(i,g,dt) native_tick(i,g,dt*2) end";
     check(assets::asset_reload_memory(server, ref, replacement, strlen(replacement)) == assets::ASSET_OK,

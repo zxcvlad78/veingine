@@ -35,28 +35,19 @@ struct RenderScratch {
 ecs::EcsStatus render_register(ecs::EcsWorld *w, const scene::SceneComponents &scene, RenderComponents *out) {
     if (!w || !out || !scene::scene_components_valid(w, scene))
         return ecs::ECS_INVALID;
-    RenderComponents ids{};
-    ids.scene = scene;
     const ecs::EcsComponentDesc descs[]{
-        {sizeof(Camera3D), alignof(Camera3D), ecs::ECS_ARCHETYPE},
-        {sizeof(MeshRenderer), alignof(MeshRenderer), ecs::ECS_ARCHETYPE},
-        {sizeof(DirectionalLight), alignof(DirectionalLight), ecs::ECS_ARCHETYPE}};
-    ecs::EcsComponent *slots[]{&ids.camera, &ids.mesh, &ids.light};
+        {sizeof(Camera3D),alignof(Camera3D),ecs::ECS_ARCHETYPE},
+        {sizeof(MeshRenderer),alignof(MeshRenderer),ecs::ECS_ARCHETYPE},
+        {sizeof(DirectionalLight),alignof(DirectionalLight),ecs::ECS_ARCHETYPE},
+        {sizeof(SkinRenderer),alignof(SkinRenderer),ecs::ECS_ARCHETYPE}};
     const scene::Transform identity{};
-    for (unsigned i = 0; i < 3; ++i) {
-        auto status = ecs::ecs_register(w, descs[i], slots[i]);
-        if (status != ecs::ECS_OK)
-            return status;
-        status = ecs::ecs_require(w, *slots[i], scene.local, &identity);
-        if (status != ecs::ECS_OK)
-            return status;
-    }
-    const auto skin_status =
-        ecs::ecs_register(w, {sizeof(SkinRenderer), alignof(SkinRenderer), ecs::ECS_ARCHETYPE}, &ids.skin);
-    if (skin_status != ecs::ECS_OK)
-        return skin_status;
-    *out = ids;
-    return ecs::ECS_OK;
+    const ecs::EcsBundleRequirement reqs[]{{0,scene.local,false,&identity},
+                                          {1,scene.local,false,&identity},
+                                          {2,scene.local,false,&identity}};
+    ecs::EcsComponent registered[sizeof(descs)/sizeof(*descs)]{};
+    const auto status=ecs::ecs_register_bundle(w,descs,sizeof(descs)/sizeof(*descs),reqs,sizeof(reqs)/sizeof(*reqs),registered);
+    if(status==ecs::ECS_OK)*out={scene,registered[0],registered[1],registered[2],registered[3]};
+    return status;
 }
 RenderScratch *render_create(uint32_t max, const assets::AssetServer *server, assets::AssetTypeId mesh_type,
                              assets::AssetTypeId texture_type, assets::AssetTypeId material_type,

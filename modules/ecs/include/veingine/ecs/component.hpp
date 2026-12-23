@@ -10,6 +10,19 @@ struct EcsComponentDesc {
     EcsStorage storage;
 };
 EcsStatus ecs_register(EcsWorld *world, EcsComponentDesc desc, EcsComponent *out);
+// Atomically register a component bundle and its insertion-time dependencies.
+// requiring is an index in descs; required is either an index in the same
+// bundle or an already registered world component. Forward local references
+// are supported, but cycles/duplicates are rejected. Defaults are copied;
+// failure leaves registered IDs, requirements, storage and output unchanged.
+struct EcsBundleRequirement {
+    uint32_t requiring;
+    EcsComponent required;
+    bool required_in_bundle;
+    const void *default_value;
+};
+EcsStatus ecs_register_bundle(EcsWorld *,const EcsComponentDesc *descs,uint32_t count,
+                             const EcsBundleRequirement *,uint32_t requirement_count,EcsComponent *out);
 bool ecs_component_desc(const EcsWorld *, EcsComponent, EcsComponentDesc *out);
 // Exact size, alignment and storage check before interpreting typed bytes.
 bool ecs_component_matches(const EcsWorld *, EcsComponent, EcsComponentDesc);

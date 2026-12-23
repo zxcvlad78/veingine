@@ -33,6 +33,8 @@ bool matrix_affine(const Matrix4 &);
 // Finite affine matrix with nonzero linear determinant (normal matrix/inverse).
 bool matrix_invertible(const Matrix4 &);
 bool matrix_compose(const Matrix4 &parent, const Matrix4 &local, Matrix4 *);
+// Double intermediates; round only final coordinates. Unrepresentable finite
+// outputs become signed infinity, rather than overflowing intermediate terms.
 Vec3 transform_point(const Matrix4 &, Vec3);
 Vec3 transform_vector(const Matrix4 &, Vec3);
 } // namespace veingine::scene

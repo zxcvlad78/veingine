@@ -4,6 +4,7 @@
 #include "veingine/ecs/world.hpp"
 #include "veingine/scene/hierarchy.hpp"
 #include "veingine/scene/visibility.hpp"
+#include <float.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -93,6 +94,42 @@ static void bench(uint32_t count) {
                times[(samples * 95 + 99) / 100 - 1], hierarchy_stats(h).allocated_bytes);
     }
     hierarchy_destroy(h);
+    ecs_destroy(w);
+}
+static void numerical_transforms(){
+    // Exactly dependent binary32 columns: C=A+B. The previous naive double
+    // determinant rounded the three large terms to a residual of -20480.
+    Matrix4 m{{-5745743,1549656,6217578,0,5459774,4814011,-6941244,0,
+               -285969,6363667,-723666,0,0,0,0,1}};
+    check(matrix_affine(m)&&!matrix_invertible(m),"exactly dependent large float columns rejected");
+    m.values[10]+=1;
+    check(matrix_invertible(m),"nearby nonzero exact determinant preserved");
+    uint32_t rng=91;
+    auto next=[&](){rng=rng*1664525u+1013904223u;return int32_t(rng%16000001u)-8000000;};
+    for(unsigned i=0;i<2000;++i){
+        int32_t a[3]{next(),next(),next()},b[3]{next(),next(),next()};
+        Matrix4 t{};t.values[15]=1;
+        for(unsigned j=0;j<3;++j){t.values[j]=float(a[j]);t.values[4+j]=float(b[j]);t.values[8+j]=float(a[j]+b[j]);}
+        check(!matrix_invertible(t),"random exact dependent matrix");
+        if(int64_t(a[0])*b[1]-int64_t(a[1])*b[0]){
+            t.values[10]+=1;
+            check(matrix_invertible(t),"random adjacent exactly independent matrix");
+        }
+    }
+    Matrix4 extreme{{FLT_MAX,0,0,0,-FLT_MAX,1,0,0,0,0,1,0,-FLT_MAX,0,0,1}};
+    const auto vector=transform_vector(extreme,{2,2,0});
+    const auto point=transform_point(extreme,{2,0,0});
+    check(vector.x==0&&vector.y==2&&point.x==FLT_MAX,"representable cancellation without intermediate float overflow");
+    check(isinf(transform_vector(extreme,{2,0,0}).x),"unrepresentable coordinate reported as infinity");
+}
+static void registration_atomic(){
+    auto *w=ecs_create({4,3,4});check(w,"scene limited registry");
+    SceneComponents ids{91,92,93,94};const auto before=ecs_stats(w);
+    check(scene_register(w,&ids)==ECS_LIMIT&&ids.local==91&&ids.global==92&&ids.parent==93&&ids.visibility==94&&
+          ecs_stats(w).components==before.components&&ecs_stats(w).allocated_bytes==before.allocated_bytes,
+          "failed scene registration leaves no component or dependency");
+    EcsComponent c{};
+    check(ecs_register(w,{sizeof(int),alignof(int),ECS_ARCHETYPE},&c)==ECS_OK&&c==0,"registry remained reusable");
     ecs_destroy(w);
 }
 static void batch_transactions() {
@@ -232,6 +269,8 @@ int main(int argc, char **argv) {
           "missing computed dependency rejected");
     hierarchy_destroy(h);
     ecs_destroy(w);
+    numerical_transforms();
+    registration_atomic();
     batch_transactions();
     puts("Scene transform/hierarchy passed");
 }

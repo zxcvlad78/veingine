@@ -61,6 +61,25 @@ struct Value {
     int n;
 };
 
+static void alternating_exclusion(){
+    auto *w=ecs_create({12,4,4});check(w,"alternating world");
+    const auto value=component(w,sizeof(int),alignof(int),ECS_ARCHETYPE);
+    const auto hidden=component(w,0,1,ECS_SPARSE);
+    EcsEntity rows[10]{};
+    check(ecs_spawn_many(w,{&value,1},10,rows)==ECS_OK,"alternating rows");
+    for(unsigned i=0;i<10;i+=2)
+        check(ecs_add(w,rows[i],hidden,nullptr)==ECS_OK,"alternating hidden mark");
+    EcsQuery q{};EcsBatch b{};
+    check(ecs_query_begin(w,{&value,1},{&hidden,1},&q)==ECS_OK,"filtered query");
+    for(unsigned i=1;i<10;i+=2)
+        check(ecs_query_next(&q,&b)==ECS_OK&&b.count==1&&same(b.entities[0],rows[i]),"singleton accepted run");
+    check(ecs_query_next(&q,&b)==ECS_END,"alternating tail consumed");
+    check(ecs_remove(w,rows[2],hidden)==ECS_OK&&
+          ecs_query_begin(w,{&value,1},{&hidden,1},&q)==ECS_OK&&
+          ecs_query_next(&q,&b)==ECS_OK&&b.count==3&&same(b.entities[0],rows[1])&&same(b.entities[2],rows[3]),
+          "contiguous accepted run before excluded boundary");
+    ecs_destroy(w);
+}
 static void initialized_padding() {
     auto *w = ecs_create({8, 8, 8});
     check(w, "padding world");
@@ -633,6 +652,7 @@ int main(int argc, char **argv) {
     }
     check(argc == 1, "unexpected argument");
     lifecycle();
+    alternating_exclusion();
     initialized_padding();
     limits();
     wide_types();

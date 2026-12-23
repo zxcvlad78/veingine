@@ -27,7 +27,8 @@ bool headquarters(const Construction *c,ecs::EcsEntity owner) {
 }
 bool owns_actor(const Construction *c,ecs::EcsEntity owner,ecs::EcsEntity worker) {
     const auto *a=get<Actor>(c,worker,c->world->actor);
-    return a&&same(a->owner,owner)&&a->hp>0&&a->definition<c->defs->actor_count;
+    return a&&same(a->owner,owner)&&a->hp>0&&a->definition<c->defs->actor_count&&
+        get<Player>(c,owner,c->world->player);
 }
 const Building *owned_site(const Construction *c,ecs::EcsEntity owner,ecs::EcsEntity site) {
     const auto *b=get<Building>(c,site,c->world->building);

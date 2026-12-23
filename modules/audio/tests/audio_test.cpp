@@ -330,6 +330,18 @@ static void bus_peak_budget_test() {
     audio_destroy(m);
 }
 
+static void negative_pcm_peak_test(){
+    AudioMixer *m=audio_create({48000,1,1,8,64,1});CHECK(m);
+    const float malformed[]{.1f,INFINITY};CHECK(!audio_load_pcm(m,malformed,2,1,48000).generation);
+    const float samples[]{.2f,-.8f};auto clip=audio_load_pcm(m,samples,2,1,48000);CHECK(clip.generation);
+    CHECK(audio_set_bus_peak_budget(m,0,.4f,.1f));
+    CHECK(audio_play(m,clip,{1,0,false}).generation);
+    float out[4]{};CHECK(audio_mix(m,out,2));
+    CHECK(near(out[0],.1f)&&near(out[1],.1f)&&near(out[2],-.4f)&&near(out[3],-.4f));
+    AudioBusMixStats stats{};CHECK(audio_bus_mix_stats(m,0,&stats)&&near(stats.scale,.5f)&&near(stats.predicted_peak,.4f));
+    audio_destroy(m);
+}
+
 static void resample_limit_test() {
     // Exact capacity, higher and non-integral sample rates, a loop which
     // advances across multiple source periods, and chunk-boundary equality.
@@ -380,6 +392,7 @@ int main() {
     wav_validation_test();
     spatial_bus_test();
     bus_peak_budget_test();
+    negative_pcm_peak_test();
     resample_limit_test();
     CHECK(!audio_create({0, 1, 1, 1, 1}));
     AudioMixer *mixer = audio_create({48000, 2, 2, 64, 64});

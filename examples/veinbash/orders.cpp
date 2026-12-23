@@ -49,7 +49,8 @@ Queue *queue(const Orders *o,ecs::EcsEntity e){
 }
 const Actor *owned(const Orders *o,ecs::EcsEntity owner,ecs::EcsEntity e){
     const auto *a=get<Actor>(o,e,o->world->actor);
-    return a&&a->hp>0&&a->definition<o->world->content->actor_count&&same(a->owner,owner)?a:nullptr;
+    return a&&a->hp>0&&a->definition<o->world->content->actor_count&&same(a->owner,owner)&&
+        get<Player>(o,owner,o->world->player)?a:nullptr;
 }
 bool building(const Orders *o,ecs::EcsEntity owner,ecs::EcsEntity e){
     const auto *b=get<Building>(o,e,o->world->building);
@@ -323,7 +324,7 @@ bool orders_tick(Orders *o,uint64_t dt,CombatVisible visible,void *context){
             if(!owned(o,q.owner,e)){
                 q.running=false;q.count=q.head=0;q.last=ORDER_INTERRUPTED;q.retry_ns=0;
                 const auto *a=get<Actor>(o,e,o->world->actor);
-                if(a&&a->hp>0&&!same(a->owner,q.owner)&&owned(o,a->owner,e)&&get<Player>(o,a->owner,o->world->player)){
+                if(a&&a->hp>0&&!same(a->owner,q.owner)&&owned(o,a->owner,e)){
                     if(transfers>=o->actors_capacity)return false;
                     o->group[transfers++]=e;
                 }

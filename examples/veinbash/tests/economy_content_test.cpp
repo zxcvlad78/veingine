@@ -132,6 +132,19 @@ int main(int argc, char **argv) {
               !d.allocated_bytes&&!d.recruitments,"reject impossible recruitment without publishing");
         check(a::asset_release(server,h)==a::ASSET_OK&&!a::asset_stats(server).payload_bytes,"recruitment asset reclaim");
     }
+    // Individually representable Lua quantities can sum to a mass whose
+    // last kilogram disappears in binary64, but not the ledger's canonical
+    // wider sum. Reject a recipe which could never actually fit its store.
+    const char *heavy =
+        "return {version=1,tools={{resource='tool'}},actors={{actor='worker',capacity_units=5,capacity_kg=9}},"
+        "buildings={{building='mill',capacity_units=9007199254740991,capacity_kg=9007199254740992,"
+        "access_x=2,access_z=0,interact_range=1}},deposits={},recipes={{id='overflow',building='mill',duration_ns=1,"
+        "inputs={{resource='board',quantity=1},{resource='wood',quantity=4503599627370496}},"
+        "outputs={{resource='tool',quantity=1}}}}}";
+    raw=load(server,type,"heavy.lua",heavy,&h,&info);
+    check(raw&&info.state==a::ASSET_READY&&!economy_resolve(*raw,c,&d,1<<20,error,sizeof(error))&&
+          !d.allocated_bytes,"reject recipe exceeding exact mass by one kilogram");
+    check(a::asset_release(server,h)==a::ASSET_OK&&!a::asset_stats(server).payload_bytes,"heavy recipe asset reclaim");
     content_destroy(&c);
     if (argc == 2) {
         a::AssetTypeId ct{};

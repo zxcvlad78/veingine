@@ -1,4 +1,5 @@
 #include "document_detail.hpp"
+#include "veingine/assets/file.hpp"
 #include "veingine/ecs/component.hpp"
 #include <errno.h>
 #include <fcntl.h>
@@ -330,7 +331,7 @@ bool document_save(const Document *d, const char *path) {
     }
     memcpy(temp, path, n);
     memcpy(temp + n, suffix, sizeof(suffix));
-    const int fd = mkstemp(temp);
+    const int fd = mkostemp(temp, O_CLOEXEC);
     bool ok = false;
     if (fd >= 0) {
         FILE *file = fdopen(fd, "wb");
@@ -359,7 +360,7 @@ bool document_save(const Document *d, const char *path) {
 bool document_load(Document *d, const char *path) {
     if (!mutable_document(d) || !path || !*path)
         return false;
-    const int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    const int fd = veingine::assets::open_regular_readonly(path);
     if (fd < 0)
         return false;
     struct stat info{};

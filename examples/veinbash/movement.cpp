@@ -290,7 +290,8 @@ void plan_moves(void *opaque, size_t begin, size_t end) {
         if (!row.order->route.generation) continue;
         // An ownership change invalidates the previously authorized route
         // before any motion, even if the command dispatcher has not run yet.
-        if(!(row.actor->hp>0)||!detail::same(row.actor->owner,row.order->authorized_owner)){
+        if(!(row.actor->hp>0)||!detail::same(row.actor->owner,row.order->authorized_owner)||
+           !ecs::ecs_has(a->world->ecs,row.order->authorized_owner,a->world->player)){
             a->states[i]=MOVE_STALE;continue;
         }
         const auto *route = route_slot(a, row.order->route);
@@ -878,7 +879,8 @@ ActorStatus actors_leave_access(Actors *a,ecs::EcsEntity owner,ecs::EcsEntity ac
     return result;
 }
 ActorStatus actors_stop(Actors *a, ecs::EcsEntity owner, const ecs::EcsEntity *units, uint32_t count) {
-    if (!a || !units || !count || !ecs::ecs_has(a->world->ecs, owner, a->world->player)) return ACTORS_INVALID;
+    if (!a || !units || !count || count>a->config.max_actors ||
+        !ecs::ecs_has(a->world->ecs, owner, a->world->player)) return ACTORS_INVALID;
     for (uint32_t i = 0; i < count; ++i) if (!owns(*a->world, owner, units[i], nullptr,true)) return ACTORS_INVALID;
     const MoveOrder order{};
     for (uint32_t i = 0; i < count; ++i){

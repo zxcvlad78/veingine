@@ -1,4 +1,6 @@
 #include "veingine/renderer2d/instances.hpp"
+#include "veingine/renderer2d/components.hpp"
+#include "veingine/ecs/world.hpp"
 #include "veingine/renderer2d/sprite.hpp"
 #include <float.h>
 #include <math.h>
@@ -15,6 +17,13 @@ using namespace veingine::renderer2d;
     } while (0)
 static bool near(float a, float b) { return fabsf(a - b) < .0001f; }
 int main() {
+    namespace ecs=veingine::ecs;namespace scene=veingine::scene;
+    auto *small=ecs::ecs_create({2,5,4});scene::SceneComponents scene_ids{};
+    CHECK(small&&scene::scene_register(small,&scene_ids)==ecs::ECS_OK);
+    const auto before=ecs::ecs_stats(small);RenderComponents unchanged{};unchanged.sprite=77;
+    CHECK(render_register(small,scene_ids,&unchanged)==ecs::ECS_LIMIT&&unchanged.sprite==77&&
+          ecs::ecs_stats(small).components==before.components&&ecs::ecs_stats(small).allocated_bytes==before.allocated_bytes);
+    ecs::ecs_destroy(small);
     veingine::graphics::RenderError error{};
     Batch2D incomplete_batch{};
     incomplete_batch.vbo = 1;

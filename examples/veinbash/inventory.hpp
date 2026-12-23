@@ -60,6 +60,9 @@ void inventory_finish_bootstrap(InventoryLedger *);
 // Missing resource in a valid stock is quantity zero; invalid leaves out unchanged.
 bool inventory_quantity(const InventoryLedger *, ecs::EcsEntity container, uint32_t resource, uint64_t *out);
 bool inventory_totals(const InventoryLedger *, ecs::EcsEntity container, InventoryTotals *out);
+// Largest incoming quantity within the exact ledger unit/mass semantics;
+// does not reserve a pool slot (a transfer can atomically free one).
+bool inventory_available(const InventoryLedger *, ecs::EcsEntity container, uint32_t resource, uint64_t *out);
 InventoryStats inventory_stats(const InventoryLedger *);
 bool inventory_integrity(const InventoryLedger *); // cold full ECS/pool audit
 // Both containers must belong to this live owner. Caller handles authority,

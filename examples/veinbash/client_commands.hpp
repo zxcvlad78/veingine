@@ -1,0 +1,39 @@
+#pragma once
+#include "client_state.hpp"
+#include "client_hud.hpp"
+#include "orders.hpp"
+
+namespace veingine::examples::veinbash::client {
+struct ActorCommandFacts {
+    bool owned{},move{},attack{},carry{},gather{},retry{};
+    uint32_t equipped{inventory_no_tool};
+};
+struct CommandCapabilities {
+    HudActionMask mask{};
+    uint32_t eligible[HUD_ACTION_COUNT]{};
+    uint32_t gather_tool{inventory_no_tool};
+};
+enum class OrderMode { context,move,haul,attack,gather,construct };
+constexpr uint32_t choice_rows=5;
+void cycle_resource(Client &);
+void cycle_recipe(Client &);
+ActorCommandFacts actor_command_facts(Client &,ecs::EcsEntity);
+bool eligible_order(const ActorCommandFacts &,OrderKind,uint32_t required_tool);
+bool issue_world_order(Client &,float gx,float gz,ecs::EcsEntity to_storage={},uint32_t picked=UINT32_MAX,bool screen_pick=false,bool append=false);
+bool issue_move(Client &,float x,float y,OrderMode mode=OrderMode::context,bool append=false);
+CommandCapabilities command_capabilities(Client &);
+bool action_enabled(Client &,HudAction);
+HudLayout command_layout(Client &,const CommandCapabilities &);
+HudLayout command_layout(Client &);
+const char *action_name(HudAction);
+const char *action_help(HudAction);
+const char *action_key(const Client &,HudAction);
+uint32_t choice_total(Client &);
+uint32_t choice_index(Client &,uint32_t ordinal);
+ui::UiRect choice_panel(const Client &,const HudLayout &);
+ui::UiRect choice_cell(ui::UiRect,uint32_t);
+bool choice_click(Client &,const HudLayout &,float x,float y);
+bool open_choices(Client &,HudAction);
+bool invoke_action(Client &,HudAction);
+HudAction key_action(const Client &,SDL_Scancode);
+} // namespace veingine::examples::veinbash::client

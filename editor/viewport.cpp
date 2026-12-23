@@ -9,6 +9,7 @@
 #include "veingine/renderer3d/asset.hpp"
 #include "veingine/renderer3d/camera.hpp"
 #include "veingine/renderer3d/system.hpp"
+#include "veingine/renderer3d/visibility.hpp"
 #include <GL/glew.h>
 #include <float.h>
 #include <limits.h>
@@ -54,44 +55,13 @@ struct Binding {
     assets::AssetStatus request;
     bool transform_valid;
 };
-// The editor consumes native resource bounds. This small box is only the
-// presentation/picking shape of a world-space overlay.
-struct Bounds {
-    scene::Vec3 lo, hi;
-};
+// Picking uses the exact same native bounds and ray intersection as the game.
 struct PickBounds {
     veingine::level::ObjectId id;
-    Bounds box;
+    renderer3d::Bounds3D box;
 };
-scene::Vec3 corner(const Bounds &b, unsigned i) {
-    return {i & 1 ? b.hi.x : b.lo.x, i & 2 ? b.hi.y : b.lo.y, i & 4 ? b.hi.z : b.lo.z};
-}
-bool world_bounds(const scene::Matrix4 &m, const renderer3d::Bounds3D &local, Bounds *out) {
-    renderer3d::Bounds3D world{};
-    if (!renderer3d::bounds_transform(&world, local, m.values))
-        return false;
-    *out = {{world.min[0], world.min[1], world.min[2]}, {world.max[0], world.max[1], world.max[2]}};
-    return true;
-}
-bool ray_box(const renderer3d::Ray3D &ray, const Bounds &box, double min_t, double max_t, double *distance) {
-    const float o[]{ray.origin.x, ray.origin.y, ray.origin.z};
-    const float d[]{ray.direction.x, ray.direction.y, ray.direction.z};
-    const float lo[]{box.lo.x, box.lo.y, box.lo.z};
-    const float hi[]{box.hi.x, box.hi.y, box.hi.z};
-    for (unsigned axis = 0; axis < 3; ++axis) {
-        if (d[axis] == 0) {
-            if (o[axis] < lo[axis] || o[axis] > hi[axis])
-                return false;
-            continue;
-        }
-        const double a = (double(lo[axis]) - o[axis]) / d[axis], b = (double(hi[axis]) - o[axis]) / d[axis];
-        min_t = fmax(min_t, fmin(a, b));
-        max_t = fmin(max_t, fmax(a, b));
-        if (min_t > max_t)
-            return false;
-    }
-    *distance = min_t;
-    return true;
+scene::Vec3 corner(const renderer3d::Bounds3D &b, unsigned i) {
+    return {i & 1 ? b.max[0] : b.min[0], i & 2 ? b.max[1] : b.min[1], i & 4 ? b.max[2] : b.min[2]};
 }
 struct ViewColors {
     ui::UiColor background, grid, x, y, z, mesh_marker, empty_marker, selected;
@@ -505,8 +475,8 @@ static bool update_markers(Viewport *v, const renderer3d::Matrix4 &vp, veingine:
             b.asset.generation
                 ? static_cast<const renderer3d::Mesh3D *>(assets::asset_get(v->assets, b.asset, v->mesh_type))
                 : nullptr;
-        Bounds box{};
-        if (g && mesh && mesh->has_bounds && b.transform_valid && world_bounds(g->matrix, mesh->bounds, &box)) {
+        renderer3d::Bounds3D box{};
+        if (g && mesh && mesh->has_bounds && b.transform_valid && renderer3d::bounds_transform(&box, mesh->bounds, g->matrix.values)) {
             v->bounds[v->bounds_count++] = {b.id, box};
             if (active) {
                 for (unsigned i = 0; i < 8; ++i)
@@ -696,8 +666,8 @@ static bool update_gizmo(Viewport *v, const veingine::level::Document *doc,
                                            ? static_cast<const renderer3d::Mesh3D *>(
                                                  assets::asset_get(v->assets, binding.asset, v->mesh_type))
                                            : nullptr;
-                    Bounds box{};
-                    if (mesh && mesh->has_bounds && world_bounds(world, mesh->bounds, &box))
+                    renderer3d::Bounds3D box{};
+                    if (mesh && mesh->has_bounds && renderer3d::bounds_transform(&box, mesh->bounds, world.values))
                         for (unsigned n = 0; n < 8; ++n)
                             for (unsigned axis = 0; axis < 3; ++axis)
                                 if (!(n & (1u << axis)))
@@ -878,7 +848,7 @@ veingine::level::ObjectId viewport_pick(const Viewport *v, float x, float y) {
     double closest = view.far_plane / forward_dot;
     for (uint32_t i = 0; i < v->bounds_count; ++i) {
         double t{};
-        if (ray_box(ray, v->bounds[i].box, view.near_plane / forward_dot, closest, &t) &&
+        if (renderer3d::ray_bounds_intersect(ray, v->bounds[i].box, view.near_plane / forward_dot, closest, &t) &&
             (t < closest || !result)) {
             closest = t;
             result = v->bounds[i].id;

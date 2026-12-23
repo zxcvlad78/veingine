@@ -3,6 +3,17 @@
 #include <string.h>
 namespace veingine::editor {
 bool smoke_input_events(App &a) {
+    // Clipboard/text editing must reject malformed UTF-8 and Unicode line
+    // separators transactionally while preserving a selected original value.
+    App text{};text.focus=Field::file;
+    if(!copy(text.entry,sizeof(text.entry),"scene"))return false;
+    text.cursor=strlen(text.entry);text.all_selected=true;
+    insert_text(text,"\xF0\x80\x80\x80");
+    if(strcmp(text.entry,"scene")||!text.all_selected)return false;
+    insert_text(text,"bad\xE2\x80\xA8" "line");
+    if(strcmp(text.entry,"scene")||!text.all_selected)return false;
+    insert_text(text,"Мир\xEF\xBF\xBD");
+    if(strcmp(text.entry,"Мир\xEF\xBF\xBD")||text.all_selected||text.cursor!=strlen(text.entry))return false;
     const auto add = editor_ui_action_rect(a.ui, {ActionKind::add, 0});
     const auto remove = editor_ui_action_rect(a.ui, {ActionKind::remove, 0});
     if (add.width <= 0 || remove.width <= 0)

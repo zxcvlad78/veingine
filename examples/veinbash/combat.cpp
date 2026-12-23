@@ -103,7 +103,10 @@ bool stop_owned(Combat *c,ecs::EcsEntity e,CombatTask &t){
     const auto *m=get<MoveOrder>(c,e,c->world->movement);
     if(t.route.generation&&m&&same(m->route,t.route)&&same(m->authorized_owner,t.owner)){
         const auto *a=actor(c,e);
-        if(!a||actors_stop(c->actors,a->owner,&e,1)!=ACTORS_OK)return false;
+        // An invalidated owner is no longer authorized to issue Stop. The
+        // movement system independently discards that stale route before
+        // moving; combat must still retire its own task without failing.
+        if(a&&actors_stop(c->actors,a->owner,&e,1)!=ACTORS_OK)return false;
     }
     t.route={};t.reserved_slot=UINT32_MAX;
     return true;

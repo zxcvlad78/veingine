@@ -63,6 +63,27 @@ bool bounds_transform(Bounds3D *out, const Bounds3D &bounds, const float m[16]) 
     *out = result;
     return true;
 }
+bool ray_bounds_intersect(const Ray3D &ray,const Bounds3D &bounds,double min_t,double max_t,double *distance){
+    const float origin[]{ray.origin.x,ray.origin.y,ray.origin.z};
+    const float direction[]{ray.direction.x,ray.direction.y,ray.direction.z};
+    if(!distance||!isfinite(min_t)||min_t<0||isnan(max_t)||max_t<min_t||
+       (!direction[0]&&!direction[1]&&!direction[2]))return false;
+    for(unsigned i=0;i<3;++i){
+        if(!isfinite(origin[i])||!isfinite(direction[i])||!isfinite(bounds.min[i])||
+           !isfinite(bounds.max[i])||bounds.min[i]>bounds.max[i])return false;
+        if(direction[i]==0){
+            if(origin[i]<bounds.min[i]||origin[i]>bounds.max[i])return false;
+            continue;
+        }
+        // Binary32 input differences and nonzero subnormal direction ratios
+        // are representable in binary64, even at opposing float extremes.
+        const double a=(double(bounds.min[i])-origin[i])/direction[i];
+        const double b=(double(bounds.max[i])-origin[i])/direction[i];
+        min_t=fmax(min_t,fmin(a,b));max_t=fmin(max_t,fmax(a,b));
+        if(min_t>max_t)return false;
+    }
+    *distance=min_t;return true;
+}
 bool frustum_create(Frustum *out, const float m[16]) {
     if (!out || !m)
         return false;

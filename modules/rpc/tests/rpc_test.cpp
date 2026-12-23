@@ -184,6 +184,41 @@ static void exclusive_poll_owner_test() {
     net_server_close(&server);
 }
 
+static void pre_handshake_close_test() {
+    NetServer server{};
+    NetClient client{};
+    NetAddress address{};
+    CHECK(net_address(&address, "127.0.0.1", 0).status == net_ok);
+    CHECK(net_server_open(&server, &address, 2, 1, net_config).status == net_ok);
+    CHECK(net_local_address(server.listener, &address).status == net_ok);
+    CHECK(net_client_open(&client, &address, net_config, 0).status == net_ok);
+    Rpc rpc{};
+    CHECK(rpc_open(&rpc, &client, config).status == net_ok);
+    const NetPeerId attempted{0, client.session.generation};
+    RpcCallId call{};
+    // Remembering the transport identity must not permit application calls before welcome.
+    CHECK(rpc_call(&rpc, attempted, echo, nullptr, 0, 0, 100, &call).status == net_invalid);
+    net_client_close(&client);
+    RpcEvent event{};
+    CHECK(rpc_poll(&rpc, 0, &event).status == net_ok);
+    CHECK(event.kind == rpc_session_event && event.session.kind == net_session_disconnected);
+    CHECK(same(event.peer, attempted) && same(event.session.peer, attempted));
+    CHECK(!rpc_pending(&rpc, true) && !rpc_pending(&rpc, false));
+    CHECK(rpc_poll(&rpc, 0, &event).status == net_ok && event.kind == rpc_none);
+    rpc_close(&rpc);
+
+    // A genuine handshake terminal event must not produce an artificial second close.
+    CHECK(net_client_open(&client, &address, net_config, 0).status == net_ok);
+    CHECK(rpc_open(&rpc, &client, config).status == net_ok);
+    const NetPeerId timed_out{0, client.session.generation};
+    CHECK(rpc_poll(&rpc, net_config.handshake_timeout_ms, &event).status == net_ok);
+    CHECK(event.kind == rpc_session_event && event.session.kind == veingine::session::net_session_timeout);
+    CHECK(same(event.peer, timed_out));
+    CHECK(rpc_poll(&rpc, net_config.handshake_timeout_ms, &event).status == net_ok && event.kind == rpc_none);
+    rpc_close(&rpc);
+    net_server_close(&server);
+}
+
 static void stale_transport_identity_test() {
     Fixture first{}, second{};
     open_fixture(&first);
@@ -611,6 +646,7 @@ int main(int argc, char **argv) {
         return 2;
     stale_transport_identity_test();
     exclusive_poll_owner_test();
+    pre_handshake_close_test();
     bidirectional_test();
     error_timeout_cancel_test();
     wire_and_bounds_test();

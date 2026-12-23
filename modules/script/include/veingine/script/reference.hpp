@@ -16,6 +16,9 @@ struct ScriptRef {
 // Capture may raise a Lua allocation error in the surrounding protected call.
 ScriptStatus script_capture_ref(lua_State *state, int index, ScriptRef *out);
 // Compile text chunk in the VM's policy, execute it and pin its returned function.
+// Restricted callback assets snapshot registered globals at load time and copy
+// the flat standard math/string/table libraries. Seal native modules separately
+// before loading; later registrations require reloading existing callbacks.
 ScriptStatus script_load_ref(ScriptVm *, const char *name, const char *source, size_t size, ScriptRef *out,
                              char *error, size_t capacity);
 ScriptStatus script_ref_global(ScriptVm *vm, const char *name, ScriptRef *out, char *error,

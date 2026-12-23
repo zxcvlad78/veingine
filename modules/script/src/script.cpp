@@ -467,6 +467,31 @@ struct LoadRefContext {
     ScriptRef reference;
     ScriptStatus status;
 };
+// Copy flat table entries within a protected load. Restricted callback
+// environments snapshot globals instead of using a fallback __index: setting
+// a copied library's global to nil must not expose the original shared table.
+static void copy_table(lua_State *state, int source, int destination) {
+    lua_pushnil(state);
+    while (lua_next(state, source)) {
+        lua_pushvalue(state, -2);
+        lua_pushvalue(state, -2);
+        lua_rawset(state, destination);
+        lua_pop(state, 1);
+    }
+}
+static void copy_library(lua_State *state, int environment, const char *name) {
+    lua_pushstring(state, name);
+    lua_rawget(state, LUA_GLOBALSINDEX);
+    if (!lua_istable(state, -1)) {
+        lua_pop(state, 1);
+        return;
+    }
+    const int source = lua_gettop(state);
+    lua_newtable(state);
+    copy_table(state, source, lua_gettop(state));
+    lua_setfield(state, environment, name);
+    lua_pop(state, 1);
+}
 static void load_ref(lua_State *state, void *opaque) {
     auto &c = *static_cast<LoadRefContext *>(opaque);
     const int rc = luaL_loadbufferx(state, c.source, c.size, c.name, "t");
@@ -474,16 +499,26 @@ static void load_ref(lua_State *state, void *opaque) {
         c.vm->load_status = rc == LUA_ERRMEM ? SCRIPT_MEMORY : SCRIPT_SYNTAX;
         lua_error(state);
     }
-    // Each callback asset has its own global namespace; standard libraries and
-    // registered native APIs are inherited. A failed reload cannot overwrite a
-    // previous asset's own globals merely by assigning a top-level variable.
+    // Each callback asset has its own namespace. Restricted assets see the
+    // registered globals at load time and their own standard library tables.
+    // Trusted assets retain the dynamic global fallback and full Lua powers.
     lua_newtable(state);
-    lua_pushvalue(state, -1);
-    lua_setfield(state, -2, "_G");
-    lua_newtable(state);
-    lua_pushvalue(state, LUA_GLOBALSINDEX);
-    lua_setfield(state, -2, "__index");
-    lua_setmetatable(state, -2);
+    const int environment = lua_gettop(state);
+    if (c.vm->limits.policy == SCRIPT_RESTRICTED) {
+        lua_pushvalue(state, LUA_GLOBALSINDEX);
+        copy_table(state, lua_gettop(state), environment);
+        lua_pop(state, 1);
+        copy_library(state, environment, LUA_TABLIBNAME);
+        copy_library(state, environment, LUA_STRLIBNAME);
+        copy_library(state, environment, LUA_MATHLIBNAME);
+    } else {
+        lua_newtable(state);
+        lua_pushvalue(state, LUA_GLOBALSINDEX);
+        lua_setfield(state, -2, "__index");
+        lua_setmetatable(state, environment);
+    }
+    lua_pushvalue(state, environment);
+    lua_setfield(state, environment, "_G");
     lua_setfenv(state, -2);
     lua_call(state, 0, 1);
     c.status = script_capture_ref(state, -1, &c.reference);

@@ -150,6 +150,7 @@ veingine::net::NetResult rpc_open(Rpc* rpc, veingine::session::NetClient* client
     veingine::net::NetResult r = open_common(rpc, config, client->config.buffers, 1);
     if (r.status == veingine::net::net_ok) {
         rpc->client = client;
+        rpc->client_transport_generation = client->session.generation;
         client->poll_owner = rpc;
     }
     return r;
@@ -366,8 +367,11 @@ veingine::net::NetResult rpc_poll(Rpc* rpc, uint64_t now, RpcEvent* event) {
         return result(veingine::net::net_ok);
     }
     if (rpc->client && rpc->client->session.state == veingine::session::net_session_empty &&
-        rpc->remotes[0].generation) {
-        const veingine::session::NetPeerId peer{0, rpc->remotes[0].generation};
+        rpc->client_transport_generation) {
+        // A client owns an identified transport even before its welcome arrives.
+        // Do not activate the RPC remote until connected; still report a local close once.
+        const veingine::session::NetPeerId peer{0, rpc->client_transport_generation};
+        rpc->client_transport_generation = 0;
         mark_disconnect(rpc, peer);
         event->kind = rpc_session_event;
         event->peer = peer;
@@ -389,6 +393,8 @@ veingine::net::NetResult rpc_poll(Rpc* rpc, uint64_t now, RpcEvent* event) {
     } else if (session.kind == veingine::session::net_session_disconnected || session.kind == veingine::session::net_session_timeout ||
                session.kind == veingine::session::net_session_fault || session.kind == veingine::session::net_session_version_mismatch) {
         mark_disconnect(rpc, session.peer);
+        if (rpc->client)
+            rpc->client_transport_generation = 0;
     } else if (session.kind == veingine::session::net_session_message && session.message.channel == rpc->config.channel) {
         process_frame(rpc, session.peer, session.message, now, event);
         return result(veingine::net::net_ok);

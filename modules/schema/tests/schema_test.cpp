@@ -176,6 +176,13 @@ void file_tests() {
               property_format(s[0].properties[3], s[0].initial, value, sizeof(value)) && !*value,
           "external defaults");
     schema_file_destroy(f);
+    char alias[128];
+    snprintf(alias, sizeof(alias), "%s/project-alias.schema", dir);
+    check(!symlink("project.schema", alias), "caller-selected schema symlink");
+    f = schema_file_load(alias, error, sizeof(error));
+    check(f, "direct schema symlink accepted");
+    schema_file_destroy(f);
+    check(!unlink(alias), "schema alias cleanup");
     const char *bad[] = {
         "veingine-schema\t2\n",
         "veingine-schema\t1\ncomponent\tx\tX\tsparse\toptional\n",

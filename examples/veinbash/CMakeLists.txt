@@ -47,6 +47,12 @@ if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
     add_test(NAME veinbash_client_config_test COMMAND veinbash_client_config_test
         "${CMAKE_CURRENT_SOURCE_DIR}/assets" client.lua)
     set_tests_properties(veinbash_client_config_test PROPERTIES TIMEOUT 20)
+    add_executable(veinbash_client_options_test tests/client_options_test.cpp client_options.cpp)
+    target_include_directories(veinbash_client_options_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_compile_features(veinbash_client_options_test PRIVATE cxx_std_20)
+    set_target_properties(veinbash_client_options_test PROPERTIES CXX_EXTENSIONS OFF)
+    target_compile_options(veinbash_client_options_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME veinbash_client_options_test COMMAND veinbash_client_options_test)
     foreach(test IN ITEMS inventory economy_content logistics terrain_raycast terrain_paint water_surface crossing construction recruitment combat orders fog placement_snap)
         add_executable(veinbash_${test}_test tests/${test}_test.cpp)
         target_link_libraries(veinbash_${test}_test PRIVATE veinbash_sim)
@@ -84,7 +90,13 @@ if(VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))
             add_subdirectory("../../modules/${module}" "${CMAKE_CURRENT_BINARY_DIR}/dependencies/${module}")
         endif()
     endforeach()
-    add_executable(veinbash_client client.cpp client_assets.cpp client_profile.cpp client_actor_visuals.cpp client_hud.cpp client_portrait.cpp client_audio.cpp client_weather_fx.cpp)
+    add_executable(veinbash_client
+        client.cpp client_options.cpp client_lifecycle.cpp client_runtime.cpp client_world_runtime.cpp
+        client_view.cpp client_select_input.cpp client_commands.cpp client_input.cpp
+        client_render.cpp client_minimap.cpp client_world_overlay.cpp client_hud_view.cpp
+        client_assets.cpp client_profile.cpp client_actor_visuals.cpp client_hud.cpp client_portrait.cpp client_audio.cpp client_weather_fx.cpp
+        client_smoke_common.cpp client_smoke_input.cpp client_smoke_environment.cpp client_smoke_harvest.cpp
+        client_smoke_combat.cpp client_smoke_economy.cpp client_smoke_runner.cpp)
     target_compile_features(veinbash_client PRIVATE cxx_std_20)
     set_target_properties(veinbash_client PROPERTIES CXX_EXTENSIONS OFF)
     target_compile_options(veinbash_client PRIVATE -Wall -Wextra -Wpedantic)

@@ -22,6 +22,7 @@ struct TextureArrayData {
 // Zero means invalid or overflowing dimensions/channels.
 size_t texture_array_pixel_size(uint32_t width, uint32_t height, uint32_t layers, uint32_t channels);
 size_t texture_array_native_size(uint32_t width, uint32_t height, uint32_t layers, uint32_t channels);
+// Supports in-place export: source pixels/descriptor may overlap output.
 bool texture_array_encode_native(const TextureArrayData &, void *out, size_t capacity);
 AssetError texture_array_decode_native(const AssetInput &, AssetArena *, uint32_t channels,
                                        TextureArrayData **out);

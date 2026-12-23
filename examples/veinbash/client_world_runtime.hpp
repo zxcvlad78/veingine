@@ -1,0 +1,15 @@
+#pragma once
+#include "client_state.hpp"
+#include "placement_snap.hpp"
+
+namespace veingine::examples::veinbash::client {
+bool create_world(Client &);
+bool apply_environment(Client &);
+bool place(Client &,unsigned side,float x,float z);
+bool place_site(Client &,uint32_t definition,float x,float z);
+bool refresh_sites(Client &);
+bool refresh_recruits(Client &);
+PlacementStatus placement_preview(Client &,uint32_t definition,float x,float z,bool initial);
+PlacementChoice snap_placement(Client &,uint32_t definition,float x,float z,bool initial);
+const char *placement_label(PlacementStatus);
+} // namespace veingine::examples::veinbash::client

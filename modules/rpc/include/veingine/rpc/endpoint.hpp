@@ -24,6 +24,7 @@ struct Rpc {
     uint32_t remote_count{};
     uint32_t outgoing_count{}, incoming_count{};
     uint64_t next_call{};
+    uint64_t client_transport_generation{}; // includes a connection before handshake completes
 };
 
 // Bind before handshake completes. Session must be open; RPC does not open sockets itself.

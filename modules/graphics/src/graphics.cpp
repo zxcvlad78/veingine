@@ -51,8 +51,6 @@ static bool link(GLuint vs, GLuint fs, uint32_t *out, RenderError *e) {
     glAttachShader(p, vs);
     glAttachShader(p, fs);
     glLinkProgram(p);
-    glDeleteShader(vs);
-    glDeleteShader(fs);
     GLint ok = 0;
     glGetProgramiv(p, GL_LINK_STATUS, &ok);
     const bool success = gl_ok(e, "shader link");
@@ -62,6 +60,18 @@ static bool link(GLuint vs, GLuint fs, uint32_t *out, RenderError *e) {
             glGetProgramInfoLog(p, sizeof(log), nullptr, log);
             render_fail(e, log);
         }
+        glDeleteShader(vs);
+        glDeleteShader(fs);
+        glDeleteProgram(p);
+        return false;
+    }
+    // Linked executable is retained by the program; attached shader objects
+    // otherwise stay alive even after glDeleteShader until program teardown.
+    glDetachShader(p,vs);
+    glDetachShader(p,fs);
+    glDeleteShader(vs);
+    glDeleteShader(fs);
+    if(!gl_ok(e,"shader detach")){
         glDeleteProgram(p);
         return false;
     }

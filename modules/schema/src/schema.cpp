@@ -1,6 +1,6 @@
 #include "veingine/schema/schema.hpp"
+#include "veingine/assets/file.hpp"
 #include <errno.h>
-#include <fcntl.h>
 #include <float.h>
 #include <inttypes.h>
 #include <locale.h>
@@ -414,7 +414,7 @@ SchemaFile *fail(SchemaFile *f, char *error, size_t capacity, size_t line, const
 bool read_source(const char *path, char **source) {
     if (!path || !*path)
         return false;
-    const int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    const int fd = veingine::assets::open_regular_readonly(path);
     if (fd < 0)
         return false;
     struct stat before{}, after{};

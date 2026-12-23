@@ -23,24 +23,16 @@ ecs::EcsStatus audio_register_components(ecs::EcsWorld *w, const scene::SceneCom
                                          AudioComponents *out) {
     if (!w || !out || !scene::scene_components_valid(w, scene))
         return ecs::ECS_INVALID;
-    AudioComponents ids{scene, {}, {}, {}};
-    auto s =
-        ecs::ecs_register(w, {sizeof(AudioSource), alignof(AudioSource), ecs::ECS_ARCHETYPE}, &ids.source);
-    if (s == ecs::ECS_OK)
-        s = ecs::ecs_register(w, {sizeof(AudioPlayback), alignof(AudioPlayback), ecs::ECS_ARCHETYPE},
-                              &ids.playback);
-    if (s == ecs::ECS_OK)
-        s = ecs::ecs_register(w, {0, 1, ecs::ECS_ARCHETYPE}, &ids.listener);
+    const ecs::EcsComponentDesc descs[]{{sizeof(AudioSource),alignof(AudioSource),ecs::ECS_ARCHETYPE},
+                                       {sizeof(AudioPlayback),alignof(AudioPlayback),ecs::ECS_ARCHETYPE},
+                                       {0,1,ecs::ECS_ARCHETYPE}};
     const scene::Transform identity{};
-    if (s == ecs::ECS_OK)
-        s = ecs::ecs_require(w, ids.source, ids.playback);
-    if (s == ecs::ECS_OK)
-        s = ecs::ecs_require(w, ids.source, scene.local, &identity);
-    if (s == ecs::ECS_OK)
-        s = ecs::ecs_require(w, ids.listener, scene.local, &identity);
-    if (s == ecs::ECS_OK)
-        *out = ids;
-    return s;
+    const ecs::EcsBundleRequirement reqs[]{{0,1,true,nullptr},{0,scene.local,false,&identity},
+                                          {2,scene.local,false,&identity}};
+    ecs::EcsComponent registered[sizeof(descs)/sizeof(*descs)]{};
+    const auto status=ecs::ecs_register_bundle(w,descs,sizeof(descs)/sizeof(*descs),reqs,sizeof(reqs)/sizeof(*reqs),registered);
+    if(status==ecs::ECS_OK)*out={scene,registered[0],registered[1],registered[2]};
+    return status;
 }
 struct Binding {
     ecs::EcsEntity entity;

@@ -1,5 +1,6 @@
 #pragma once
 #include "veingine/graphics/detail/gl.hpp"
+#include "veingine/graphics/detail/raster2d.hpp"
 #include "veingine/renderer2d/batch.hpp"
 
 namespace veingine::renderer2d::detail {
@@ -11,8 +12,7 @@ inline void draw_setup(graphics::Viewport v, BlendMode blend, const graphics::Vi
                        uint32_t program, uint32_t texture, uint32_t vao, uint32_t vbo, int viewport_uniform,
                        int texture_uniform, int w, int h) {
     glViewport(v.x, v.y, v.width, v.height);
-    glDisable(GL_DEPTH_TEST);
-    glDisable(GL_CULL_FACE);
+    graphics::detail::raster2d_setup();
     if (clip) {
         glEnable(GL_SCISSOR_TEST);
         glScissor(clip->x, clip->y, clip->width, clip->height);

@@ -282,7 +282,24 @@ static void aggregated_lethal(bool reverse){
           "next tick has no residual hit from dead actor");
     shutdown(f);
 }
-int main(){impact_phase();
+static void deleted_owner(){
+    Fixture f{};fixture(f,-4.5f,-.5f,4.5f,-.5f);
+    check(v::combat_assign(f.combat,f.owner,f.unit,f.target)==v::COMBAT_OK,"owner pursuit");
+    tick(f);
+    check(task(f,f.unit).phase==v::COMBAT_PURSUING&&move(f,f.unit).route.generation,"active pursuit");
+    const auto previous=pos(f,f.unit);
+    check(e::ecs_despawn(f.world.ecs,f.owner)==e::ECS_OK,"destroy owner while pursuing");
+    // Combat can independently retire its task even before movement has
+    // processed the generation invalidation. It may not issue Stop as a
+    // defunct player or poison the simulation tick.
+    check(v::combat_tick(f.combat,100000000)&&task(f,f.unit).phase==v::COMBAT_PAUSED&&
+          task(f,f.unit).status==v::COMBAT_OWNER,"defunct owner cancels combat without fatal tick");
+    tick(f);const auto after=pos(f,f.unit);
+    check(previous.x==after.x&&previous.z==after.z&&move(f,f.unit).state==v::MOVE_STALE&&
+          !move(f,f.unit).route.generation&&hp(f,f.target)==14,"defunct owner loses movement and combat authority");
+    shutdown(f);
+}
+int main(){deleted_owner();impact_phase();
     malformed();timed_and_lifecycle();pursuit_and_interruption();wall_and_hidden_target();blocked_destination_recovery();sustained_detour_pursuit();
     simultaneous_lethal(false);simultaneous_lethal(true);
     aggregated_lethal(false);aggregated_lethal(true);
