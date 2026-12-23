@@ -29,10 +29,10 @@ struct VisualScenery {char mesh[256];float x,z,scale,yaw;};
 struct VisualEquipmentDef {char resource[128],mesh[256];};
 struct VisualActorRig {
     char mesh[256],rig[256];
-    uint32_t idle_clip,move_clip,equipment_count;
+    uint32_t idle_clip,move_clip,equipment_count,cargo_count;
     float move_speed,transition_seconds,forward_yaw,turn_speed;
-    float bounds_min[3],bounds_max[3];
-    const VisualEquipmentDef *equipment;
+    float bounds_min[3],bounds_max[3],cargo_bounds_min[3],cargo_bounds_max[3];
+    const VisualEquipmentDef *equipment,*cargo;
 };
 struct VisualWater { WaterSurfaceStyle style; float minimap[3]; uint32_t material; bool enabled; };
 struct VisualConstructionSite {char building[128],mesh[256];};

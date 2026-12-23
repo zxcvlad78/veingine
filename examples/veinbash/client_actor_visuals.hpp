@@ -12,6 +12,8 @@ bool actor_visual_attach(World &,const renderer3d::RenderComponents &,const Acto
                          const ClientAssets &,InventoryLedger *,ecs::EcsEntity actor);
 bool actor_visual_equipment_matches(World &,const renderer3d::RenderComponents &,const ActorVisualComponents &,
                                     const ClientAssets &,InventoryLedger *,ecs::EcsEntity,bool *visible);
+bool actor_visual_cargo_matches(World &,const renderer3d::RenderComponents &,const ActorVisualComponents &,
+                                const ClientAssets &,InventoryLedger *,ecs::EcsEntity,bool *visible,uint32_t *resource);
 bool actor_visual_update(World &,const renderer3d::RenderComponents &,const ActorVisualComponents &,
                          const ClientAssets &,InventoryLedger *,double dt);
 }

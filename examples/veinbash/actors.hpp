@@ -29,6 +29,10 @@ ActorRuntimeStats actors_stats(const Actors *);
 // Atomic batch spawn; all positions/owners/definitions/circles checked before
 // ECS mutation. Caller provides count output slots, values unchanged on failure.
 ActorStatus actors_spawn(Actors *, const ActorSpawn *, uint32_t count, ecs::EcsEntity *out);
+// Roll back a just-spawned, still unpublished idle entity after its caller
+// failed a transaction. Caller must detach any newly attached empty stock.
+// Not a general gameplay despawn/death API.
+bool actors_discard_unpublished(Actors *,ecs::EcsEntity);
 // Shared flow field to the cell containing the selected point. A group can use
 // a common route, conservative maximum radius; authorization is per actor owner.
 // Commands with invalid targets or actors do not replace the previous orders.

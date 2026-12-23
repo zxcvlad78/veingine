@@ -236,11 +236,17 @@ void plan_moves(void *opaque, size_t begin, size_t end) {
         if(waypoint==no_waypoint){
             if(row.order->detour_goal!=no_waypoint){
                 DetourResult repair{};
-                if(!detour(a,i,*route,cell,row.order->detour_goal,&repair)){
+                // A retained target may become occupied between waypoints,
+                // or leave the recentered bounded search after a retreat.
+                // Replan monotonically toward a new progress cell before
+                // declaring a blocked route to the logistics system.
+                if(!detour(a,i,*route,cell,row.order->detour_goal,&repair)&&
+                   !detour(a,i,*route,cell,no_waypoint,&repair)){
                     row.order->detour_goal=no_waypoint;
                     a->states[i]=MOVE_BLOCKED;
                     continue;
                 }
+                row.order->detour_goal=repair.goal;
                 waypoint=repair.waypoint;
             }else{
                 // Ordinary flow keeps the original orthogonal cell-centered path.

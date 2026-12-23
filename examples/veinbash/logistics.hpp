@@ -60,6 +60,8 @@ Logistics *logistics_create(World *, Actors *, const EconomyDefinitions *, Inven
 void logistics_destroy(Logistics *);
 InventoryLedger *logistics_inventory(Logistics *);
 InventoryStatus logistics_register_actor(Logistics *, ecs::EcsEntity);
+// Runtime recruit inventory starts empty; tools must be physically obtained.
+InventoryStatus logistics_register_recruited_actor(Logistics *, ecs::EcsEntity);
 InventoryStatus logistics_register_building(Logistics *, ecs::EcsEntity);
 // Placement preflight: does not modify terrain or ECS. Ensures the candidate's
 // storage access goal has worker clearance, and its footprint cannot block an
@@ -70,7 +72,15 @@ bool logistics_storage_placement_clear(const Logistics *, uint32_t building_defi
 // unfinished construction site with authored access). No mutation.
 bool logistics_building_access(const Logistics *, ecs::EcsEntity owner, ecs::EcsEntity building,
                                LogisticsAccess *out);
+// Source must be a live finished owned storage, actor stationary at its actual
+// access point, with no pending logistics task (including paused work),
+// and requested resource an authored tool. Already-held tools
+// are equipped without taking another copy; otherwise consume exactly one
+// stock item via the ledger's atomic transfer-and-equip transition.
+LogisticsStatus logistics_equip_from_storage(Logistics *,ecs::EcsEntity owner,ecs::EcsEntity actor,
+                                             ecs::EcsEntity storage,uint32_t resource);
 void logistics_finish_bootstrap(Logistics *);
+bool logistics_bootstrap_finished(const Logistics *);
 ecs::EcsEntity logistics_deposit_entity(const Logistics *, uint32_t index);
 // Assignment replaces an old task only after authority/tool/targets validated;
 // route failure is explicit paused state. Cargo is never discarded.

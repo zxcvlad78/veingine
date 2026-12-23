@@ -39,6 +39,12 @@ struct RecipeDef {
     const EconomyQuantityDef *inputs, *outputs;
     uint32_t input_count, output_count;
 };
+struct RecruitmentDef {
+    const char *id, *building, *actor;
+    uint64_t duration_ns;
+    const EconomyQuantityDef *inputs;
+    uint32_t input_count;
+};
 struct EconomyContent {
     const ToolDef *tools;
     uint32_t tool_count;
@@ -51,6 +57,9 @@ struct EconomyContent {
     const RecipeDef *recipes;
     uint32_t recipe_count;
     size_t allocated_bytes;
+    const RecruitmentDef *recruitments{};
+    uint32_t recruitment_count{};
+    uint64_t blocked_retry_ns{}; // permitted continuous blocked movement time; zero pauses immediately
 };
 assets::AssetLoader economy_content_asset_loader(const ContentLimits *);
 const void *economy_content_type_tag();
@@ -84,6 +93,12 @@ struct EconomyRecipe {
     const ResourceAmount *inputs, *outputs;
     uint32_t input_count, output_count;
 };
+struct EconomyRecruitment {
+    uint32_t building, actor;
+    uint64_t duration_ns;
+    const ResourceAmount *inputs;
+    uint32_t input_count;
+};
 struct EconomyDefinitions {
     const EconomyContent *source;
     const Content *content;
@@ -98,6 +113,9 @@ struct EconomyDefinitions {
     const EconomyRecipe *recipes;
     uint32_t recipe_count;
     size_t allocated_bytes;
+    const EconomyRecruitment *recruitments{};
+    uint32_t recruitment_count{};
+    uint64_t blocked_retry_ns{}; // permitted continuous blocked movement time; zero pauses immediately
 };
 // Borrow both original assets without mutation while resolved data is in use.
 // Initialize output with {}. On failure it is unchanged. Caller owns resolved arrays.

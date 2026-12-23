@@ -359,13 +359,20 @@ void tick_task(Logistics *l, ecs::EcsEntity actor, LogisticsTask &t, uint64_t dt
             t.route = {};
             t.phase = storage ? LOGISTICS_DELIVERING : source_work(t);
             t.elapsed_ns = 0;
-        } else if (m->state == MOVE_BLOCKED || m->state == MOVE_ARRIVED) {
-            stop_owned_route(l, actor, t);
-            pause(t, LOGISTICS_BLOCKED);
+        } else if (m->state == MOVE_BLOCKED) {
+            // actors_tick retains its valid route and retries safe movement.
+            // A transient conflict must not immediately discard an actual load.
+            // Reuse elapsed_ns while travelling; never count wait as work.
+            t.elapsed_ns=elapsed(t.elapsed_ns,dt);
+            if(t.elapsed_ns>=l->defs->blocked_retry_ns){
+                stop_owned_route(l,actor,t);pause(t,LOGISTICS_BLOCKED);
+            }
+        } else if(m->state==MOVE_ARRIVED){
+            stop_owned_route(l,actor,t);pause(t,LOGISTICS_BLOCKED);
         } else if (m->state == MOVE_NO_PATH || m->state == MOVE_STALE) {
             stop_owned_route(l, actor, t);
             pause(t, LOGISTICS_NO_PATH);
-        }
+        }else t.elapsed_ns=0; // reset continuous blocked timer on actual progress
         // Time used to reach the site cannot also be counted as work.
         return;
     }
@@ -557,6 +564,14 @@ InventoryStatus logistics_register_actor(Logistics *l, ecs::EcsEntity e) {
         s = inventory_equip(l->stock, owner, e, d.equipped_tool);
     return s;
 }
+InventoryStatus logistics_register_recruited_actor(Logistics *l,ecs::EcsEntity e){
+    if(!l||!l->sealed)return INVENTORY_INVALID;
+    const auto *a=get<Actor>(l,e,l->world->actor);
+    if(!a||!actor_owned(l,e,a->owner))return INVENTORY_INVALID;
+    const auto &d=l->defs->actors[a->definition];
+    if(!d.capacity_units||!(d.capacity_kg>0))return INVENTORY_OK;
+    return inventory_attach(l->stock,e,a->owner,{d.capacity_units,d.capacity_kg});
+}
 InventoryStatus logistics_register_building(Logistics *l, ecs::EcsEntity e) {
     if (!l)
         return INVENTORY_INVALID;
@@ -642,12 +657,35 @@ bool logistics_building_access(const Logistics *l, ecs::EcsEntity owner, ecs::Ec
                                LogisticsAccess *out) {
     return l && out && building_point(l, owner, building, out);
 }
+LogisticsStatus logistics_equip_from_storage(Logistics *l,ecs::EcsEntity owner,ecs::EcsEntity actor,
+                                             ecs::EcsEntity storage,uint32_t resource){
+    if(!l||!l->sealed)return LOGISTICS_INVALID;
+    const auto *b=building_owned(l,storage,owner);
+    if(!b||!actor_owned(l,actor,owner))return LOGISTICS_OWNER;
+    if(!b->finished)return LOGISTICS_BLOCKED;
+    bool authored_tool=false;
+    for(uint32_t i=0;i<l->defs->tool_count;++i)
+        if(l->defs->tools[i].resource==resource){authored_tool=true;break;}
+    if(!authored_tool)return LOGISTICS_TOOL;
+    LogisticsAccess p{};
+    const auto *m=get<MoveOrder>(l,actor,l->world->movement);
+    if(!m||m->route.generation||(m->state!=MOVE_IDLE&&m->state!=MOVE_ARRIVED)||
+       !building_point(l,owner,storage,&p)||!near(l,actor,p))return LOGISTICS_BLOCKED;
+    const auto *t=get<LogisticsTask>(l,actor,l->task);
+    if(t&&t->phase!=LOGISTICS_COMPLETE)return LOGISTICS_INTERRUPTED;
+    uint64_t held{};InventoryTotals store{};
+    if(!inventory_totals(l->stock,storage,&store)||!inventory_quantity(l->stock,actor,resource,&held))
+        return LOGISTICS_INVALID;
+    return status(held?inventory_equip(l->stock,owner,actor,resource):
+                  inventory_transfer_and_equip(l->stock,owner,storage,actor,resource));
+}
 void logistics_finish_bootstrap(Logistics *l) {
     if (l) {
         l->sealed = true;
         inventory_finish_bootstrap(l->stock);
     }
 }
+bool logistics_bootstrap_finished(const Logistics *l){return l&&l->sealed;}
 ecs::EcsEntity logistics_deposit_entity(const Logistics *l, uint32_t i) {
     return l && i < l->defs->deposit_count ? l->deposits[i] : ecs::EcsEntity{};
 }

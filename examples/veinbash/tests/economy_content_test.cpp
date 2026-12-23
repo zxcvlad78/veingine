@@ -21,13 +21,15 @@ constexpr char content[] = "return {version=2,resources={{id='wood',name='Wood',
                            "map={columns=4,rows=4,cell_size=10,costs={1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},"
                            "starts={{id='start',building='mill',x=0,z=0}}}}";
 constexpr char economy[] =
-    "return {version=1,tools={{resource='tool'}},"
+    "return {version=1,blocked_retry_ns=1500000000,tools={{resource='tool'}},"
     "actors={{actor='worker',capacity_units=5,capacity_kg=9,equipped_tool='tool'}},"
     "buildings={{building='mill',capacity_units=20,capacity_kg=40,access_x=2,access_z=0,interact_range=1}},"
     "deposits={{id='oak',resource='wood',required_tool='tool',quantity=100,work_ns=1200000000,x=5,z=5,"
     "interact_range=1}},"
     "recipes={{id='cut',building='mill',duration_ns=2000000000,inputs={{resource='wood',quantity=1}},"
-    "outputs={{resource='board',quantity=2}}}}}";
+    "outputs={{resource='board',quantity=2}}}},"
+    "recruitments={{id='train',building='mill',actor='worker',duration_ns=3000000000,"
+    "inputs={{resource='wood',quantity=2}}}}}";
 const ContentLimits limits{4096, 1 << 20, 4 << 20, 1 << 16, 8000000};
 const EconomyContent *load(a::AssetServer *server, a::AssetTypeId type, const char *key, const char *text,
                            a::AssetHandle *h, a::AssetInfo *info) {
@@ -61,7 +63,10 @@ int main(int argc, char **argv) {
     check(d.actor_count == 1 && d.actors[0].equipped_tool == tool && d.deposits[0].resource == wood &&
               d.deposits[0].required_tool == tool && d.deposits[0].quantity == 100 &&
               d.recipes[0].inputs[0].resource == wood && d.recipes[0].outputs[0].resource == board &&
-              d.recipes[0].outputs[0].quantity == 2,
+              d.recipes[0].outputs[0].quantity == 2 && d.recruitment_count == 1 && d.blocked_retry_ns == 1500000000ULL &&
+              d.recruitments[0].building == 0 && d.recruitments[0].actor == 0 &&
+              d.recruitments[0].duration_ns == 3000000000ULL && d.recruitments[0].input_count == 1 &&
+              d.recruitments[0].inputs[0].resource == wood && d.recruitments[0].inputs[0].quantity == 2,
           "dense resolved fields");
     const auto *old = d.deposits;
     check(!economy_resolve(*raw, c, &d, 1, error, sizeof(error)) && d.deposits == old,
@@ -79,7 +84,16 @@ int main(int argc, char **argv) {
         "1,x=0,z=0,interact_range=1}},recipes={}}",
         "return "
         "{version=1,tools={},actors={},buildings={},deposits={},recipes={{id='cut',building='mill',duration_"
-        "ns=0,inputs={},outputs={}}}}"};
+        "ns=0,inputs={},outputs={}}}}",
+        "return {version=1,tools={},actors={},buildings={},deposits={},recipes={},recruitments=false}",
+        "return {version=1,tools={},actors={},buildings={},deposits={},recipes={},recruitments={{id='r',"
+        "building='mill',actor='worker',duration_ns=0,inputs={{resource='wood',quantity=1}}}}}",
+        "return {version=1,tools={},actors={},buildings={},deposits={},recipes={},recruitments={{id='r',"
+        "building='mill',actor='worker',duration_ns=1,inputs={}}}}",
+        "return {version=1,tools={},actors={},buildings={},deposits={},recipes={},recruitments={{id='r',"
+        "building='mill',actor='worker',duration_ns=1,inputs={{resource='wood',quantity=1},{resource='wood',quantity=1}}}}}",
+        "local r={id='r',building='mill',actor='worker',duration_ns=1,inputs={{resource='wood',quantity=1}}} "
+        "return {version=1,tools={},actors={},buildings={},deposits={},recipes={},recruitments={r,r}}"};
     for (const char *text : invalid) {
         check(!load(server, type, "invalid.lua", text, &h, &info) && info.state == a::ASSET_FAILED,
               "reject malformed schema");
@@ -92,6 +106,25 @@ int main(int argc, char **argv) {
           "cross-reference rejects");
     check(a::asset_release(server, h) == a::ASSET_OK && !a::asset_stats(server).payload_bytes,
           "asset reclaim");
+    // Structurally well-formed recruitment definitions with impossible
+    // references or storage requirements must fail resolution atomically.
+    const char prefix[]="return {version=1,tools={},actors={{actor='worker',capacity_units=5,capacity_kg=9}},"
+        "buildings={{building='mill',capacity_units=20,capacity_kg=40,access_x=2,access_z=0,interact_range=1}},"
+        "deposits={},recipes={},recruitments={";
+    const char *bad_recruitments[]={
+        "{id='r',building='missing',actor='worker',duration_ns=1,inputs={{resource='wood',quantity=1}}}",
+        "{id='r',building='mill',actor='missing',duration_ns=1,inputs={{resource='wood',quantity=1}}}",
+        "{id='r',building='mill',actor='worker',duration_ns=1,inputs={{resource='missing',quantity=1}}}",
+        "{id='r',building='mill',actor='worker',duration_ns=1,inputs={{resource='wood',quantity=21}}}"};
+    for(const char *entry:bad_recruitments){
+        char source[1024]{};
+        const int n=snprintf(source,sizeof(source),"%s%s}}",prefix,entry);
+        check(n>0&&size_t(n)<sizeof(source),"invalid recruitment fixture fits");
+        raw=load(server,type,"invalid-recruit.lua",source,&h,&info);
+        check(raw&&info.state==a::ASSET_READY&&!economy_resolve(*raw,c,&d,1<<20,error,sizeof(error))&&
+              !d.allocated_bytes&&!d.recruitments,"reject impossible recruitment without publishing");
+        check(a::asset_release(server,h)==a::ASSET_OK&&!a::asset_stats(server).payload_bytes,"recruitment asset reclaim");
+    }
     content_destroy(&c);
     if (argc == 2) {
         a::AssetTypeId ct{};

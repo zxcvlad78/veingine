@@ -66,6 +66,11 @@ bool inventory_integrity(const InventoryLedger *); // cold full ECS/pool audit
 // distance and work time. Every failed mutation leaves quantities unchanged.
 InventoryStatus inventory_transfer(InventoryLedger *, ecs::EcsEntity owner, ecs::EcsEntity src,
                                    ecs::EcsEntity dst, ResourceAmount);
+// Transfer precisely one existing resource and equip it atomically. No stock or
+// equipment changes on failure, even when adding the sparse equipped component
+// would exceed the ECS memory budget. Previous equipment remains held.
+InventoryStatus inventory_transfer_and_equip(InventoryLedger *, ecs::EcsEntity owner, ecs::EcsEntity src,
+                                              ecs::EcsEntity actor, uint32_t resource);
 InventoryStatus inventory_equip(InventoryLedger *, ecs::EcsEntity owner, ecs::EcsEntity actor,
                                 uint32_t resource);
 InventoryStatus inventory_unequip(InventoryLedger *, ecs::EcsEntity owner, ecs::EcsEntity actor);

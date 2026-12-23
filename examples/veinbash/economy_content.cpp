@@ -223,6 +223,15 @@ RecipeDef recipe(lua_State *l, Parse &p, int t) {
     expect(l, r.input_count > 0 && r.output_count > 0, "recipe requires inputs and outputs");
     return r;
 }
+RecruitmentDef recruitment(lua_State *l, Parse &p, int t) {
+    const char *const allowed[]{"id", "building", "actor", "duration_ns", "inputs"};
+    keys(l, t, allowed);
+    RecruitmentDef r{key(l,p,t,"id"),key(l,p,t,"building"),key(l,p,t,"actor"),
+                     integer(l,t,"duration_ns",true),nullptr,0};
+    r.inputs=definitions<EconomyQuantityDef,quantity>(l,p,t,"inputs",r.input_count);
+    expect(l,r.input_count>0,"recruitment requires materials");
+    return r;
+}
 void parse(lua_State *l, void *opaque) {
     auto &p = *static_cast<Parse *>(opaque);
     if (luaL_loadbufferx(l, reinterpret_cast<const char *>(p.input->bytes), p.input->size, "economy", "t") !=
@@ -230,7 +239,7 @@ void parse(lua_State *l, void *opaque) {
         lua_error(l);
     lua_call(l, 0, 1);
     const int root = lua_gettop(l);
-    const char *const allowed[]{"version", "tools", "actors", "buildings", "deposits", "recipes"};
+    const char *const allowed[]{"version", "tools", "actors", "buildings", "deposits", "recipes", "recruitments", "blocked_retry_ns"};
     keys(l, root, allowed);
     expect(l, number(l, root, "version") == 1, "unsupported economy version");
     auto &d = p.data;
@@ -239,6 +248,13 @@ void parse(lua_State *l, void *opaque) {
     d.buildings = definitions<BuildingEconomyDef, building>(l, p, root, "buildings", d.building_count);
     d.deposits = definitions<DepositDef, deposit>(l, p, root, "deposits", d.deposit_count);
     d.recipes = definitions<RecipeDef, recipe>(l, p, root, "recipes", d.recipe_count);
+    field(l,root,"recruitments");
+    const bool present=!lua_isnil(l,-1);
+    lua_pop(l,1);
+    if(present)d.recruitments=definitions<RecruitmentDef,recruitment>(l,p,root,"recruitments",d.recruitment_count);
+    field(l,root,"blocked_retry_ns");
+    const bool retry_present=!lua_isnil(l,-1);lua_pop(l,1);
+    if(retry_present)d.blocked_retry_ns=integer(l,root,"blocked_retry_ns",false);
 }
 assets::AssetError decode(const assets::AssetInput &in, assets::AssetArena *arena, void *user, void **out) {
     const auto *limits = static_cast<const ContentLimits *>(user);
@@ -360,8 +376,12 @@ const char *resolve(EconomyDefinitions &out, const EconomyContent &d, const Cont
     auto *recipes = resolve_array<EconomyRecipe>(out, max, d.recipe_count);
     out.recipes = recipes;
     out.recipe_count = d.recipe_count;
+    auto *recruitments=resolve_array<EconomyRecruitment>(out,max,d.recruitment_count);
+    out.recruitments=recruitments;
+    out.recruitment_count=d.recruitment_count;
     if ((d.tool_count && !tools) || (c.actor_count && !actors) || (c.building_count && !buildings) ||
-        (d.deposit_count && !deposits) || (d.recipe_count && !recipes))
+        (d.deposit_count && !deposits) || (d.recipe_count && !recipes) ||
+        (d.recruitment_count && (!d.recruitments || !recruitments)))
         return "resolved economy allocation";
     for (uint32_t i = 0; i < d.tool_count; ++i)
         if (!content_find_resource(c, d.tools[i].resource, &tools[i].resource))
@@ -429,6 +449,18 @@ const char *resolve(EconomyDefinitions &out, const EconomyContent &d, const Cont
             !quantity_list(c, recipe.outputs, recipe.output_count, outputs, buildings[building]))
             return "unknown recipe resource or recipe batch exceeds storage";
     }
+    for(uint32_t i=0;i<d.recruitment_count;++i){
+        const auto &r=d.recruitments[i];
+        uint32_t building{},actor{};
+        if(!r.duration_ns||!r.input_count||!r.inputs||
+           !content_find_building(c,r.building,&building)||!content_find_actor(c,r.actor,&actor))
+            return "invalid recruitment building, actor or inputs";
+        auto *inputs=resolve_array<ResourceAmount>(out,max,r.input_count);
+        recruitments[i]={building,actor,r.duration_ns,inputs,r.input_count};
+        if(!inputs||!quantity_list(c,r.inputs,r.input_count,inputs,buildings[building]))
+            return "recruitment materials exceed capacity or unknown resource";
+    }
+    out.blocked_retry_ns=d.blocked_retry_ns;
     out.source = &d;
     out.content = &c;
     return nullptr;
@@ -437,6 +469,9 @@ const char *resolve(EconomyDefinitions &out, const EconomyContent &d, const Cont
 void economy_definitions_destroy(EconomyDefinitions *d) {
     if (!d)
         return;
+    if(d->recruitments)for(uint32_t i=0;i<d->recruitment_count;++i)
+        free(const_cast<ResourceAmount *>(d->recruitments[i].inputs));
+    free(const_cast<EconomyRecruitment *>(d->recruitments));
     if (d->recipes)
         for (uint32_t i = 0; i < d->recipe_count; ++i) {
             free(const_cast<ResourceAmount *>(d->recipes[i].inputs));

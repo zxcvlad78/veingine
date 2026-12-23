@@ -2,6 +2,8 @@
 -- Content v2. Integer quantities; all times ns; positions/ranges in metres.
 return {
  version=1,
+ -- Allow short continuous congestion to clear before pausing a real order.
+ blocked_retry_ns=2000000000,
  tools={{resource="axe"},{resource="pickaxe"}},
  actors={
   {actor="roadwarden",capacity_units=12,capacity_kg=40,equipped_tool="pickaxe"},
@@ -26,6 +28,16 @@ return {
   {id="saw_planks",building="sawmill",duration_ns=4000000000,
    inputs={{resource="timber",quantity=2}},outputs={{resource="plank",quantity=4}}},
   {id="smelt_iron",building="smelter",duration_ns=7000000000,
-   inputs={{resource="iron",quantity=3},{resource="timber",quantity=1}},outputs={{resource="iron_ingot",quantity=2}}}
+   inputs={{resource="iron",quantity=3},{resource="timber",quantity=1}},outputs={{resource="iron_ingot",quantity=2}}},
+  {id="craft_axe",building="hearth",duration_ns=5500000000,
+   inputs={{resource="plank",quantity=1},{resource="iron_ingot",quantity=1}},outputs={{resource="axe",quantity=1}}},
+  {id="craft_pickaxe",building="hearth",duration_ns=7000000000,
+   inputs={{resource="plank",quantity=1},{resource="iron_ingot",quantity=1}},outputs={{resource="pickaxe",quantity=1}}}
+ },
+ recruitments={
+  {id="train_roadwarden",building="hearth",actor="roadwarden",duration_ns=9000000000,
+   inputs={{resource="timber",quantity=2},{resource="stone",quantity=2},{resource="plank",quantity=1}}},
+  {id="train_salvager",building="hearth",actor="salvager",duration_ns=7000000000,
+   inputs={{resource="timber",quantity=2},{resource="plank",quantity=1}}}
  }
 }

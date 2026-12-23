@@ -143,6 +143,49 @@ static void stationary_detour() {
           "persistent local route resumes shared flow and clears repair state");
     v::actors_destroy(actors);v::world_destroy(&w);v::content_destroy(&content);
 }
+static void retained_detour_repair() {
+    v::Content content{};scenario(&content,16,12,1,false);
+    v::World w{};check(v::world_create(&w,&content,{{16,16,16},1024*1024}),"retained repair world");
+    auto *actors=v::actors_create(&w,{8,4,1024*1024,64});
+    e::EcsEntity owner{},entities[3]{};
+    check(actors&&v::world_add_player(&w,0,&owner)==e::ECS_OK,"retained repair player");
+    const v::ActorSpawn initial[]{{owner,0,-5.5f,.5f},{owner,0,-4.5f,.5f}};
+    check(v::actors_spawn(actors,initial,2,entities)==v::ACTORS_OK&&
+          v::actors_move(actors,owner,entities,1,-1.5f,.5f)==v::ACTORS_OK,"retained repair order");
+    uint32_t retained=UINT32_MAX,goal{};
+    check(v::map_world_to_cell(w.map,-1.5f,.5f,&goal),"retained repair final goal");
+    for(unsigned i=0;i<20;++i){
+        check(v::actors_tick(actors,.2f),"advance initial detour");
+        const auto m=order(w,entities[0]);
+        check(m.state!=v::MOVE_BLOCKED,"initial detour not blocked");
+        // Observe an actual intermediate waypoint completion; do not
+        // fabricate route handles or mutate the order under test.
+        if(m.detour_goal!=UINT32_MAX&&m.waypoint==UINT32_MAX){retained=m.detour_goal;break;}
+    }
+    float rx{},rz{};
+    check(retained!=UINT32_MAX&&retained!=goal&&v::map_cell_center(w.map,retained,&rx,&rz),
+          "observed retained goal after safe intermediate waypoint");
+    const v::ActorSpawn obstruction{owner,0,rx,rz};
+    check(v::actors_spawn(actors,&obstruction,1,entities+2)==v::ACTORS_OK,
+          "new actual stationary blocker occupies old retained target");
+    const auto before=pos(w,entities[0]);
+    check(v::actors_tick(actors,.2f),"replan after target occupancy changes");
+    const auto replacement=order(w,entities[0]);const auto after=pos(w,entities[0]);
+    check(replacement.state==v::MOVE_TRAVELLING&&replacement.detour_goal!=retained&&!same_pos(after,before),
+          "stale retained target falls back to reachable progress without blocked tick");
+    for(unsigned i=0;i<100&&order(w,entities[0]).state!=v::MOVE_ARRIVED;++i){
+        const auto p=pos(w,entities[0]);
+        check(v::actors_tick(actors,.2f),"replacement route tick");
+        const auto q=pos(w,entities[0]);
+        check(hypotf(q.x-p.x,q.z-p.z)<=.40001f&&order(w,entities[0]).state!=v::MOVE_BLOCKED&&
+              hypotf(q.x-initial[1].x,q.z-initial[1].z)>=.7f-1e-6f&&
+              hypotf(q.x-rx,q.z-rz)>=.7f-1e-6f&&same_pos(pos(w,entities[1]),{initial[1].x,0,initial[1].z})&&
+              same_pos(pos(w,entities[2]),{rx,0,rz}),"safe replacement without moving stationary actors");
+    }
+    check(order(w,entities[0]).state==v::MOVE_ARRIVED&&same_pos(pos(w,entities[0]),{-1.5f,0,.5f})&&
+          order(w,entities[0]).detour_goal==UINT32_MAX,"replacement repair delivered actual actor to final goal");
+    v::actors_destroy(actors);v::world_destroy(&w);v::content_destroy(&content);
+}
 struct CollisionCheck { const sp::Point *self; double min2; };
 static bool separated(const sp::Point *other, void *opaque) {
     const auto &c=*static_cast<const CollisionCheck *>(opaque);
@@ -264,7 +307,7 @@ static void elevated() {
     v::actors_destroy(actors);v::world_destroy(&w);v::content_destroy(&content);
 }
 int main(int argc,char **argv){
-    if(argc==1){logic();elevated();stationary_detour();return 0;}
+    if(argc==1){logic();elevated();stationary_detour();retained_detour_repair();return 0;}
     check(argc==3 && !strcmp(argv[1],"--scale"),"usage: movement_test [--scale count]");
     char *end{}; unsigned long n=strtoul(argv[2],&end,10); check(*argv[2]&&!*end&&n<=UINT32_MAX,"unit count");
     scale(uint32_t(n));

@@ -18,7 +18,7 @@ int main(int argc,char **argv){
           veinbash_test::wait_asset(server,handle,&info,5000) && info.state==a::ASSET_READY,
           "authored client configuration through AssetServer");
     const auto *c=static_cast<const v::ClientConfig *>(a::asset_get(server,handle,type));
-    check(c&&c->player_count&&c->local_player<c->player_count&&c->spawn_count,"validated dynamic definitions");
+    check(c&&c->player_count&&c->local_player<c->player_count&&c->spawn_count&&c->actor_limit>=c->spawn_count,"validated dynamic definitions");
     check(c->frame_hz>=20&&c->background_frame_hz>0&&c->background_frame_hz<=c->frame_hz,"validated frame limits");
     unsigned controlled=0;
     for(uint32_t i=0;i<c->player_count;++i) controlled+=c->players[i].controlled;
@@ -35,18 +35,19 @@ local conf={title='Test',scenario_title='Test',players=players,spawns={{owner='e
  camera_height=18,camera_pitch=1.02,camera_fov=.90,min_height=6,max_height=48,camera_speed=17,zoom_step=.15,
  drag_threshold=7,pick_radius=13,window_width=1280,window_height=800,hud_height=136,map_side=110,header_height=38,
  tick_hz=60,frame_hz=60,background_frame_hz=20,max_catchup=4,route_count=8,flow_budget_mib=16,terrain_budget_mib=16,
- inventory_stacks=512,inventory_terms=32,inventory_budget_mib=8,economy_budget_mib=4,construction_limit=8,
+ inventory_stacks=512,inventory_terms=32,inventory_budget_mib=8,economy_budget_mib=4,construction_limit=8,actor_limit=24,
  shadow_resolution=1024,shadow_extent=96,shadow_depth=180,shadow_bias=.0012,shadow_pcf=1,terrain_texture_cells=2,
  exposure=1.05,sun_intensity=1,ao_radius=1.1,ao_strength=.65,ao_bias=.035,ao_samples=12,
  sun_rotation={-.4,.3,.12,.85},sky={.24,.32,.43},bounce={.13,.09,.055},rim={.37,.48,.65},fog={.16,.19,.23},
  rim_strength=.09,rim_power=4,fog_density=.009,fog_falloff=.065,fog_base=0,
  workers=2,job_grain=256,job_min_items=1024,job_min_cost=65536,estimated_move_cost=64,
- input={'A','D','W','S','H','F','X'},production_input={'B','R','T','V'},colors={clear={0,0,0},light={1,1,1},ambient={1,1,1},ground={0,0,0},
+ input={'A','D','W','S','H','F','X'},production_input={'B','R','T','V','N','M','C','Q','E','L'},colors={clear={0,0,0},light={1,1,1},ambient={1,1,1},ground={0,0,0},
  rough={0,0,0},blocked={0,0,0},ui_panel={0,0,0},ui_accent={1,1,1},ui_text={1,1,1},ui_muted={0,0,0},ui_warning={1,0,0},map_path={.5,.4,.3},map_obstacle={.1,.2,.1}}}
 )LUA";
     char source[4096]{};
     const char *variants[]{"conf.frame_hz=30; client_config(conf)","conf.tick_hz=60.000001; client_config(conf)",
         "conf.frame_hz=0; client_config(conf)","conf.background_frame_hz=61; client_config(conf)",
+        "conf.actor_limit=1; client_config(conf)","conf.production_input[10]=nil; client_config(conf)",
         "players.extra=players[1]; client_config(conf)","players[2]=nil; client_config(conf)",
         "conf.sun_rotation={0,0,0,0}; client_config(conf)","conf.spawns[2].owner='unknown'; client_config(conf)","players[1].controlled=true; client_config(conf)","players[1].id=players[2].id; client_config(conf)"};
     for(unsigned i=0;i<sizeof(variants)/sizeof(*variants);++i){
@@ -83,6 +84,31 @@ deposit_models={},scenery={},actor_rigs={},terrain_material="surface"}
                   visual->bindings[0].lods[1].min_pixels==30,"arbitrary authored LOD thresholds");
         }else check(info.state==a::ASSET_FAILED,"malformed LOD table rejected");
         check(a::asset_release(server,handle)==a::ASSET_OK,"LOD fixture release");
+    }
+    const char attachment_fixture[]=R"LUA(
+conf.bindings[2]={mesh='tool.skmesh',material='surface'}
+conf.bindings[3]={mesh='load.skmesh',material='surface'}
+local rig={mesh='body.mesh',rig='body.rig',idle_clip=1,move_clip=2,move_speed=1,transition_seconds=.2,
+forward_yaw=0,turn_speed=1,bounds_min={-1,0,-1},bounds_max={1,2,1},
+equipment={{resource='tool',mesh='tool.skmesh'}},
+cargo={{resource='ore',mesh='load.skmesh'}},cargo_bounds_min={-.5,.8,-.5},cargo_bounds_max={.5,1.8,.5}}
+conf.actor_rigs={rig}
+)LUA";
+    const char *attachments[]{"visual_config(conf)","rig.cargo[2]=rig.cargo[1]; visual_config(conf)",
+        "rig.cargo[1].mesh='missing.skmesh'; visual_config(conf)",
+        "rig.cargo_bounds_min={1,0,0}; visual_config(conf)",
+        "rig.cargo_bounds_max=nil; visual_config(conf)"};
+    for(unsigned i=0;i<sizeof(attachments)/sizeof(*attachments);++i){
+        const int n=snprintf(source,sizeof(source),"%s%s%s",visual_prefix,attachment_fixture,attachments[i]);
+        check(n>0&&size_t(n)<sizeof(source),"attachment fixture source");
+        check(a::asset_request_memory(server,visual_type,"attachment_fixture.lua",i,source,size_t(n),&handle)==a::ASSET_OK&&
+              veinbash_test::wait_asset(server,handle,&info,5000),"attachment fixture completion");
+        if(i==0){
+            const auto *v=static_cast<const veingine::examples::veinbash::VisualConfig *>(a::asset_get(server,handle,visual_type));
+            check(v&&v->actor_rig_count==1&&v->actor_rigs[0].cargo_count==1&&
+                  !strcmp(v->actor_rigs[0].cargo[0].resource,"ore"),"data-driven rig cargo binding");
+        }else check(info.state==a::ASSET_FAILED,"malformed cargo mapping rejected");
+        check(a::asset_release(server,handle)==a::ASSET_OK,"attachment fixture release");
     }
     check(a::asset_request(server,visual_type,"visuals.lua",0,&handle)==a::ASSET_OK&&
           veinbash_test::wait_asset(server,handle,&info,5000)&&info.state==a::ASSET_READY,"shipped visual config");

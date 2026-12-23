@@ -1,5 +1,14 @@
 -- Original Veinbash materials. Base/emissive are sRGB; ORM/normal/mask linear.
 -- ORM factors multiply authored maps. Team colour is provided by affiliation.
+-- Same compatible chest bind and material atlas, validated across both rigs.
+local cargo = {
+    {resource="timber",mesh="models/cargo_timber.skmesh"},
+    {resource="iron",mesh="models/cargo_iron.skmesh"},
+    {resource="stone",mesh="models/cargo_stone.skmesh"},
+    {resource="plank",mesh="models/cargo_plank.skmesh"},
+    {resource="iron_ingot",mesh="models/cargo_iron_ingot.skmesh"}
+}
+local cargo_min,cargo_max={-.452,.839,-.485},{.442,1.645,.210}
 visual_config {
     materials = {
         {id="ground", albedo="",orm="",normal="",emissive_map="",team_mask="",
@@ -38,6 +47,13 @@ visual_config {
            {mesh="models/roadwarden_rigged_lod1.skmesh",min_pixels=42},
            {mesh="models/roadwarden_rigged_lod2.skmesh",min_pixels=0}}},
         {mesh="models/roadwarden_pickaxe.skmesh", material="surface"},
+        {mesh="models/roadwarden_axe.skmesh",material="surface"},
+        {mesh="models/salvager_pickaxe.skmesh",material="surface"},
+        {mesh="models/cargo_timber.skmesh",material="surface"},
+        {mesh="models/cargo_iron.skmesh",material="surface"},
+        {mesh="models/cargo_stone.skmesh",material="surface"},
+        {mesh="models/cargo_plank.skmesh",material="surface"},
+        {mesh="models/cargo_iron_ingot.skmesh",material="surface"},
         {mesh="models/ruin.mesh", material="surface"},
         {mesh="models/salvager_rigged.skmesh",material="surface",lods={
            {mesh="models/salvager_rigged.skmesh",min_pixels=100},
@@ -103,11 +119,13 @@ visual_config {
       {mesh="models/roadwarden_rigged.skmesh",rig="models/roadwarden_rigged.rig",
        idle_clip=1,move_clip=2,move_speed=1.18433,transition_seconds=.16,forward_yaw=0,turn_speed=9,
        bounds_min={-.522,.003,-.441},bounds_max={.818,2.016,.568},
-       equipment={{resource="pickaxe",mesh="models/roadwarden_pickaxe.skmesh"}}},
+       equipment={{resource="pickaxe",mesh="models/roadwarden_pickaxe.skmesh"},{resource="axe",mesh="models/roadwarden_axe.skmesh"}},
+       cargo=cargo,cargo_bounds_min=cargo_min,cargo_bounds_max=cargo_max},
       {mesh="models/salvager_rigged.skmesh",rig="models/salvager_rigged.rig",
        idle_clip=1,move_clip=2,move_speed=1.105,transition_seconds=.16,forward_yaw=0,turn_speed=9,
-       bounds_min={-.431,.002,-.412},bounds_max={.628,1.861,.530},
-       equipment={{resource="axe",mesh="models/salvager_axe.skmesh"}}}
+       bounds_min={-.431,.002,-.412},bounds_max={.727,1.861,.530},
+       equipment={{resource="axe",mesh="models/salvager_axe.skmesh"},{resource="pickaxe",mesh="models/salvager_pickaxe.skmesh"}},
+       cargo=cargo,cargo_bounds_min=cargo_min,cargo_bounds_max=cargo_max}
     },
     water={material="water",depth_range=1.8,shallow={1,.98,.85},deep={.28,.48,.9},minimap={.10,.28,.48}},
     bridges={{mesh="models/bridge.mesh",span=12,lane=4}},

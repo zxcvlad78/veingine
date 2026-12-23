@@ -358,18 +358,30 @@ bool client_assets_create(ClientAssets *out, const char *root, const char *scena
         const auto *body=static_cast<const renderer3d::Mesh3D *>(assets::asset_get(a.server,a.actors[i],a.mesh_type));
         if(!rig||!palette||!body||body->joint_count!=rig->joint_count||rig->joint_count!=palette->joint_count||
            skin.idle_clip>=rig->clip_count||skin.move_clip>=rig->clip_count)return false;
-        skin.equipment_count=def_copy.equipment_count;
-        skin.equipment=static_cast<EquipmentMeshAsset *>(calloc(skin.equipment_count,sizeof(EquipmentMeshAsset)));
-        if(skin.equipment_count&&!skin.equipment)return false;
-        for(uint32_t j=0;j<skin.equipment_count;++j){
-            const auto *current=client_content(a);v=visuals(a);
-            const auto *rd=current&&v?visual_find_actor_rig(*v,current->actors[i].mesh):nullptr;
-            if(!rd||j>=rd->equipment_count)return false;
-            const auto item=rd->equipment[j];auto &e=skin.equipment[j];
-            if(!content_find_resource(*current,item.resource,&e.resource)||!load_bound_mesh(a,item.mesh,&e.mesh,&e.material))return false;
-            const auto *mesh=static_cast<const renderer3d::Mesh3D *>(assets::asset_get(a.server,e.mesh,a.mesh_type));
-            rig=static_cast<const animation::RigData *>(assets::asset_get(a.server,skin.rig,a.rig_type));
-            if(!mesh||!rig||mesh->joint_count!=rig->joint_count)return false;
+        memcpy(skin.cargo_bounds.min,def_copy.cargo_bounds_min,sizeof(skin.cargo_bounds.min));
+        memcpy(skin.cargo_bounds.max,def_copy.cargo_bounds_max,sizeof(skin.cargo_bounds.max));
+        skin.equipment_count=def_copy.equipment_count;skin.cargo_count=def_copy.cargo_count;
+        const uint32_t counts[]{skin.equipment_count,skin.cargo_count};
+        EquipmentMeshAsset **slots[]{&skin.equipment,&skin.cargo};
+        for(unsigned kind=0;kind<2;++kind){
+            const uint32_t count=counts[kind];
+            auto *items=static_cast<EquipmentMeshAsset *>(calloc(count,sizeof(EquipmentMeshAsset)));
+            *slots[kind]=items;
+            if(count&&!items)return false;
+            for(uint32_t j=0;j<count;++j){
+                const auto *current=client_content(a);v=visuals(a);
+                const auto *rd=current&&v?visual_find_actor_rig(*v,current->actors[i].mesh):nullptr;
+                if(!rd||j>=(kind?rd->cargo_count:rd->equipment_count))return false;
+                const auto item=kind?rd->cargo[j]:rd->equipment[j];auto &e=items[j];
+                if(!content_find_resource(*current,item.resource,&e.resource)||!load_bound_mesh(a,item.mesh,&e.mesh,&e.material))return false;
+                const auto *mesh=static_cast<const renderer3d::Mesh3D *>(assets::asset_get(a.server,e.mesh,a.mesh_type));
+                rig=static_cast<const animation::RigData *>(assets::asset_get(a.server,skin.rig,a.rig_type));
+                // Animated meshes intentionally have no renderer bind-pose
+                // bounds. Use the validated authored all-pose bounds above.
+                if(!mesh||!rig||mesh->joint_count!=rig->joint_count){
+                    fprintf(stderr,"Attachment rig mismatch: %s\n",item.mesh);return false;
+                }
+            }
         }
     }
     for (uint32_t i = 0; i < a.building_count; ++i) {
@@ -449,7 +461,7 @@ void client_assets_destroy(ClientAssets *a) {
         return;
     assets::asset_server_destroy(a->server);
     free(a->deposit_meshes);free(a->deposit_materials);free(a->scenery_meshes);free(a->scenery_materials);
-    if(a->skins)for(uint32_t i=0;i<a->actor_count;++i)free(a->skins[i].equipment);
+    if(a->skins)for(uint32_t i=0;i<a->actor_count;++i){free(a->skins[i].equipment);free(a->skins[i].cargo);}
     free(a->skins);
     if(a->lod_sets)for(uint32_t i=0;i<a->lod_count;++i)free(const_cast<renderer3d::MeshLodLevel *>(a->lod_sets[i].levels));
     free(a->lod_sets);

@@ -2,6 +2,7 @@
 #include "client_config.hpp"
 #include "logistics.hpp"
 #include "construction.hpp"
+#include "recruitment.hpp"
 #include <math.h>
 #include "veingine/ecs/component.hpp"
 #include <stdio.h>
@@ -35,13 +36,14 @@ int main(int argc,char **argv){
     check(c&&cfg&&raw&&v::economy_resolve(*raw,*c,&economy,16*1024*1024,error,sizeof(error)),"resolved authored content");
     check(c->terrain.bridge_count>0&&cfg->player_count>0&&cfg->spawn_count>0,"crossing and deployment");
     v::World world{};
-    const uint64_t capacity=uint64_t(c->object_count)+cfg->spawn_count*2ULL+cfg->player_count*2ULL+economy.deposit_count+4;
+    const uint64_t capacity=uint64_t(c->object_count)+cfg->actor_limit+uint64_t(cfg->construction_limit)+cfg->player_count*2ULL+economy.deposit_count+4;
     check(capacity<=UINT32_MAX&&v::world_create(&world,c,{{uint32_t(capacity),32,48},size_t(cfg->terrain_budget_mib)*1024*1024}),"actual world");
-    auto *actors=v::actors_create(&world,{cfg->spawn_count,cfg->route_count,size_t(cfg->flow_budget_mib)*1024*1024,cfg->estimated_move_cost});
+    auto *actors=v::actors_create(&world,{cfg->actor_limit,cfg->route_count,size_t(cfg->flow_budget_mib)*1024*1024,cfg->estimated_move_cost});
     auto *log=actors?v::logistics_create(&world,actors,&economy,{cfg->inventory_stacks,cfg->inventory_terms,size_t(cfg->inventory_budget_mib)*1024*1024}):nullptr;
     check(actors&&log,"actual logistics runtime");
     auto *construction=v::construction_create(&world,actors,log,&economy);
-    check(construction!=nullptr,"actual construction runtime");
+    auto *training=v::recruitment_create(&world,actors,log,&economy);
+    check(construction&&training,"actual construction and training runtime");
     auto *players=static_cast<e::EcsEntity *>(calloc(cfg->player_count,sizeof(e::EcsEntity)));
     auto *hq=static_cast<e::EcsEntity *>(calloc(cfg->player_count,sizeof(e::EcsEntity)));
     auto *spawns=static_cast<v::ActorSpawn *>(calloc(cfg->spawn_count,sizeof(v::ActorSpawn)));
@@ -111,7 +113,7 @@ int main(int argc,char **argv){
     check(v::logistics_cancel(log,owner,worker)==v::LOGISTICS_OK,"stop completed cross-river order");
     auto tick=[&](){
         return v::actors_tick(actors,float(double(step_ns)*1e-9))&&v::logistics_tick(log,step_ns)&&
-            v::construction_tick(construction,step_ns);
+            v::construction_tick(construction,step_ns)&&v::recruitment_tick(training,step_ns);
     };
     auto move_away=[&](e::EcsEntity unit,e::EcsEntity from){
         v::LogisticsAccess access{};
@@ -232,6 +234,107 @@ int main(int argc,char **argv){
         ++completed_recipes;
     }
     check(completed_recipes>=2,"all authored production recipes built, produced and hauled");
+    // Extend the shipped map acceptance, not just the small subsystem fixture:
+    // actual workshop outputs become a tool and a trained, initially empty
+    // worker. Missing recruitment input follows normal extraction and hauling.
+    const auto *headquarters=static_cast<const v::Building *>(e::ecs_get_const(world.ecs,storage,world.building));
+    check(headquarters&&headquarters->finished,"finished training facility");
+    const uint32_t building=headquarters->definition;
+    uint32_t recruit=UINT32_MAX,missing_best=UINT32_MAX;
+    for(uint32_t i=0;i<economy.recruitment_count;++i){
+        const auto &r=economy.recruitments[i];
+        if(r.building!=building||economy.actors[r.actor].equipped_tool==v::inventory_no_tool)continue;
+        uint32_t missing=0;
+        for(uint32_t j=0;j<r.input_count;++j){
+            uint64_t have{};check(v::inventory_quantity(stock,storage,r.inputs[j].resource,&have),"check training stock");
+            missing+=have<r.inputs[j].quantity;
+        }
+        if(missing<missing_best){recruit=i;missing_best=missing;}
+    }
+    check(recruit<economy.recruitment_count,"authored material training choice");
+    const auto &training_def=economy.recruitments[recruit];
+    for(uint32_t i=0;i<training_def.input_count;++i){
+        const auto required=training_def.inputs[i];uint64_t have{};
+        check(v::inventory_quantity(stock,storage,required.resource,&have),"training inputs");
+        if(have>=required.quantity)continue;
+        uint32_t unit_index=UINT32_MAX,dep=UINT32_MAX;double best=INFINITY;
+        const auto *ht=static_cast<const s::Transform *>(e::ecs_get_const(world.ecs,storage,world.scene.local));
+        check(ht!=nullptr,"training HQ position");
+        for(uint32_t j=0;j<cfg->spawn_count;++j){
+            if(cfg->spawns[j].owner!=cfg->local_player)continue;
+            v::InventoryTotals held{};check(v::inventory_totals(stock,units[j],&held),"worker stock");
+            const auto *pos=static_cast<const s::Transform *>(e::ecs_get_const(world.ecs,units[j],world.scene.local));
+            if(!pos)continue;
+            for(uint32_t k=0;k<economy.deposit_count;++k){
+                const auto &d=economy.deposits[k];
+                if(d.resource!=required.resource||d.required_tool!=held.equipped)continue;
+                double length=hypot(double(pos->translation.x)-d.x,double(pos->translation.z)-d.z)+
+                              hypot(double(ht->translation.x)-d.x,double(ht->translation.z)-d.z);
+                if(length<best){best=length;unit_index=j;dep=k;}
+            }
+        }
+        check(unit_index!=UINT32_MAX&&v::logistics_assign(log,owner,units[unit_index],
+              v::logistics_deposit_entity(log,dep),storage)==v::LOGISTICS_OK,"assign real training material delivery");
+        for(uint64_t j=0;j<360*cfg->tick_hz;++j){
+            check(tick()&&v::inventory_quantity(stock,storage,required.resource,&have),"training material tick");
+            if(have>=required.quantity)break;
+            v::LogisticsTask t{};check(v::logistics_task(log,units[unit_index],&t)&&t.phase!=v::LOGISTICS_PAUSED,"training material order");
+        }
+        check(have>=required.quantity&&v::logistics_cancel(log,owner,units[unit_index])==v::LOGISTICS_OK&&
+              move_away(units[unit_index],storage),"deliver training resource and clear actual access");
+    }
+    // A real crafted tool, not an item seeded after bootstrap.
+    const uint32_t tool=economy.actors[training_def.actor].equipped_tool;
+    uint32_t craft=UINT32_MAX;
+    for(uint32_t i=0;i<economy.recipe_count;++i){
+        const auto &r=economy.recipes[i];
+        if(r.building!=building)continue;
+        for(uint32_t j=0;j<r.output_count;++j)if(r.outputs[j].resource==tool){craft=i;break;}
+        if(craft<economy.recipe_count)break;
+    }
+    uint64_t tools_before{},tools_after{};
+    check(craft<economy.recipe_count&&v::inventory_quantity(stock,storage,tool,&tools_before)&&
+          v::logistics_recipe_start(log,owner,storage,craft)==v::LOGISTICS_OK,"craft compatible tool from real outputs");
+    for(uint64_t i=0;i<economy.recipes[craft].duration_ns/step_ns+2;++i)check(tick(),"crafting ticks");
+    check(v::inventory_quantity(stock,storage,tool,&tools_after)&&tools_after>tools_before,"actual tool output");
+    const uint32_t before_population=v::actors_stats(actors).actors;
+    check(v::recruitment_start(training,owner,storage,recruit)==v::RECRUITMENT_OK,"start material recruitment");
+    for(uint64_t i=0;i<training_def.duration_ns/step_ns+2;++i)check(tick(),"training ticks");
+    v::RecruitmentTask completed{};v::InventoryTotals newborn{};
+    check(v::recruitment_task(training,storage,&completed)&&completed.phase==v::RECRUITMENT_COMPLETE&&
+          completed.spawned.generation&&v::actors_stats(actors).actors==before_population+1&&
+          v::inventory_totals(stock,completed.spawned,&newborn)&&!newborn.units&&newborn.equipped==v::inventory_no_tool,
+          "actual trained empty worker");
+    check(v::logistics_equip_from_storage(log,owner,completed.spawned,storage,tool)==v::LOGISTICS_OK&&
+          v::inventory_totals(stock,completed.spawned,&newborn)&&newborn.equipped==tool&&
+          v::inventory_quantity(stock,storage,tool,&tools_before)&&tools_before+1==tools_after,
+          "physical new worker equip uses crafted warehouse stock");
+    // The recruited person must actually work with its new item.
+    uint32_t work_deposit=UINT32_MAX;double distance=INFINITY;
+    const auto *born=static_cast<const s::Transform *>(e::ecs_get_const(world.ecs,completed.spawned,world.scene.local));
+    check(born!=nullptr,"newborn world transform");
+    for(uint32_t i=0;i<economy.deposit_count;++i){
+        const auto &d=economy.deposits[i];uint64_t remaining{};
+        if(d.required_tool!=tool||!v::inventory_deposit_remaining(stock,v::logistics_deposit_entity(log,i),&remaining)||!remaining)continue;
+        const double length=hypot(double(born->translation.x)-d.x,double(born->translation.z)-d.z);
+        if(length<distance){distance=length;work_deposit=i;}
+    }
+    check(work_deposit<economy.deposit_count,"newborn tool has live authored deposit");
+    const uint32_t harvested=economy.deposits[work_deposit].resource;
+    uint64_t initial_harvest{},final_harvest{};
+    check(v::inventory_quantity(stock,storage,harvested,&initial_harvest)&&
+          v::logistics_assign(log,owner,completed.spawned,v::logistics_deposit_entity(log,work_deposit),storage)==v::LOGISTICS_OK,
+          "newborn actual gather assignment");
+    for(uint64_t i=0;i<360*cfg->tick_hz;++i){
+        check(tick()&&v::inventory_quantity(stock,storage,harvested,&final_harvest),"newborn actual work tick");
+        if(final_harvest>initial_harvest)break;
+        v::LogisticsTask t{};check(v::logistics_task(log,completed.spawned,&t)&&t.phase!=v::LOGISTICS_PAUSED,"newborn gather route");
+    }
+    check(final_harvest>initial_harvest&&v::inventory_integrity(stock),"newborn completed actual delivery");
+    printf("Shipped recruitment: %s trained, %s crafted/equipped, population %u -> %u; new worker delivered %llu %s.\n",
+        c->actors[training_def.actor].name,c->resources[tool].name,before_population,before_population+1,
+        (unsigned long long)(final_harvest-initial_harvest),c->resources[harvested].name);
+    v::recruitment_destroy(training);
     free(units);free(spawns);free(hq);free(players);
     v::construction_destroy(construction);v::logistics_destroy(log);v::actors_destroy(actors);v::world_destroy(&world);v::economy_definitions_destroy(&economy);
     a::asset_server_destroy(server);

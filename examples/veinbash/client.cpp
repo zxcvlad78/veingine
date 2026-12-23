@@ -1,6 +1,7 @@
 #include "actors.hpp"
 #include "logistics.hpp"
 #include "construction.hpp"
+#include "recruitment.hpp"
 #include "veingine/renderer3d/shadow.hpp"
 #include "veingine/renderer3d/post.hpp"
 #include "client_assets.hpp"
@@ -51,6 +52,7 @@ struct Client {
     EconomyDefinitions economy{};
     Logistics *logistics{};
     Construction *construction{};
+    Recruitment *recruitment{};
     jobs::JobPool jobs{};
     scene::Hierarchy *hierarchy{};
     r3::RenderComponents render_ids{};
@@ -66,9 +68,9 @@ struct Client {
     PlayerView *players{};
     uint32_t *owner_index{};
     ecs::EcsEntity camera{}, light{}, first_actor{};
-    ecs::EcsEntity *selection{},*pending_sites{};
+    ecs::EcsEntity *selection{},*pending_sites{},*new_actors{};
     ecs::EcsEntity selected_building{},delivery_target{},haul_source{};
-    uint32_t selected{},pending_count{},created_sites{},build_definition{UINT32_MAX},recipe_choice{UINT32_MAX},haul_resource{UINT32_MAX};
+    uint32_t selected{},pending_count{},created_sites{},build_definition{UINT32_MAX},recipe_choice{UINT32_MAX},haul_resource{UINT32_MAX},recruitment_choice{UINT32_MAX},tool_choice{UINT32_MAX},rendered_actors{};
     pl::Window window{};
     gfx::RenderError error{};
     pl::WindowError window_error{};
@@ -76,7 +78,7 @@ struct Client {
     gfx::Texture font_texture{};
     ui::UiContext *hud{};
     ug::UiGlRenderer hud_gl{};
-    SDL_Scancode keys[7]{},production_keys[4]{};
+    SDL_Scancode keys[7]{},production_keys[PRODUCTION_CONTROL_COUNT]{};
     r3::View3D view{};
     r3::Matrix4 vp{};
     float cx{}, cz{}, height{}, mx{}, my{}, press_x{}, press_y{}, target_x{}, target_z{};
@@ -178,7 +180,9 @@ bool create_world(Client &c) {
     if (!c.content || !c.config || !raw || !economy_resolve(*raw,*c.content,&c.economy,size_t(c.config->economy_budget_mib)*1024*1024,error,sizeof(error))) {
         fprintf(stderr,"Economy configuration: %s\n",error);return false;
     }
-    const uint64_t capacity = 2 * uint64_t(c.config->spawn_count) + 2 * uint64_t(c.config->player_count) +
+    // Each actor can have a tool and a cargo child. Capacity derives from
+    // configured maximum live population, not initial deployment.
+    const uint64_t capacity = 3 * uint64_t(c.config->actor_limit) + 2 * uint64_t(c.config->player_count) +
         c.economy.deposit_count + c.assets.scenery_count + c.content->object_count + c.assets.bridge_count + uint64_t(c.assets.water_mesh.generation!=0) + c.config->construction_limit + 4;
     status(c, "Create authoritative ECS world and terrain overlay");
     if (capacity > UINT32_MAX ||
@@ -207,15 +211,16 @@ bool create_world(Client &c) {
         c.owner_index[c.players[i].entity.index] = i + 1;
     }
     status(c, "Create actor runtime and logistics");
-    c.actors = actors_create(&c.world, {c.config->spawn_count, c.config->route_count,
+    c.actors = actors_create(&c.world, {c.config->actor_limit, c.config->route_count,
                                         size_t(c.config->flow_budget_mib) * 1024 * 1024,
                                         c.config->estimated_move_cost});
     c.logistics=logistics_create(&c.world,c.actors,&c.economy,{c.config->inventory_stacks,c.config->inventory_terms,
         size_t(c.config->inventory_budget_mib)*1024*1024});
     if(!c.actors||!c.logistics||c.assets.deposit_count!=c.economy.deposit_count)return false;
     c.construction=construction_create(&c.world,c.actors,c.logistics,&c.economy);
+    c.recruitment=recruitment_create(&c.world,c.actors,c.logistics,&c.economy);
     c.pending_sites=static_cast<ecs::EcsEntity *>(calloc(c.config->construction_limit,sizeof(ecs::EcsEntity)));
-    if(!c.construction||(c.config->construction_limit&&!c.pending_sites))return false;
+    if(!c.construction||!c.recruitment||(c.config->construction_limit&&!c.pending_sites))return false;
     for(uint32_t i=0;i<c.economy.building_count;++i)
         if(c.economy.buildings[i].construction_ns&&!c.assets.site_meshes[i].generation)return false;
     for(uint32_t i=0;i<c.economy.deposit_count;++i)
@@ -229,10 +234,11 @@ bool create_world(Client &c) {
                                       c.config->job_grain, c.config->job_min_items, c.config->job_min_cost})
                 .status != jobs::job_ok)
         return false;
-    c.selection = static_cast<ecs::EcsEntity *>(calloc(c.config->spawn_count, sizeof(ecs::EcsEntity)));
+    c.selection = static_cast<ecs::EcsEntity *>(calloc(c.config->actor_limit, sizeof(ecs::EcsEntity)));
+    c.new_actors = static_cast<ecs::EcsEntity *>(calloc(c.config->actor_limit, sizeof(ecs::EcsEntity)));
     auto *spawns = static_cast<ActorSpawn *>(calloc(c.config->spawn_count, sizeof(ActorSpawn)));
     auto *entities = static_cast<ecs::EcsEntity *>(calloc(c.config->spawn_count, sizeof(ecs::EcsEntity)));
-    bool ok = c.actors && c.selection && spawns && entities;
+    bool ok = c.actors && c.selection && c.new_actors && spawns && entities;
     for (uint32_t i = 0; ok && i < c.config->spawn_count; ++i) {
         const auto &s = c.config->spawns[i];
         uint32_t index{};
@@ -258,6 +264,7 @@ bool create_world(Client &c) {
     free(entities);
     if (!ok)
         return false;
+    c.rendered_actors=c.config->spawn_count;
     logistics_finish_bootstrap(c.logistics);
     status(c, "Attach generated terrain mesh");
     if (!renderable(c, c.assets.terrain, c.assets.terrain_material, 0, 0, 1,false))
@@ -342,15 +349,15 @@ bool init(Client &c, const char *root, const char *scenario, const char *view, c
         if (c.keys[i] == SDL_SCANCODE_UNKNOWN)
             return false;
     }
-    for(unsigned i=0;i<4;++i){
+    for(unsigned i=0;i<PRODUCTION_CONTROL_COUNT;++i){
         c.production_keys[i]=SDL_GetScancodeFromName(c.config->production_input[i]);
         if(c.production_keys[i]==SDL_SCANCODE_UNKNOWN)return false;
         for(const auto key:c.keys)if(key==c.production_keys[i])return false;
         for(unsigned j=0;j<i;++j)if(c.production_keys[j]==c.production_keys[i])return false;
     }
     c.render =
-        r3::render_create(c.world.max_entities, c.assets.server, c.assets.mesh_type, c.assets.texture_type,c.assets.material_type,c.config->spawn_count*2);
-    c.shadow=r3::shadow_create(c.world.max_entities,int(c.config->shadow_resolution),c.assets.server,c.assets.mesh_type,c.assets.texture_type,&c.error,c.assets.material_type,c.config->spawn_count*2);
+        r3::render_create(c.world.max_entities, c.assets.server, c.assets.mesh_type, c.assets.texture_type,c.assets.material_type,c.config->actor_limit*3);
+    c.shadow=r3::shadow_create(c.world.max_entities,int(c.config->shadow_resolution),c.assets.server,c.assets.mesh_type,c.assets.texture_type,&c.error,c.assets.material_type,c.config->actor_limit*3);
     if (!gfx::texture_create(&c.font_texture, int(c.font.width), int(c.font.height),
                             gfx::TextureFormat::mask8, gfx::TextureFilter::linear, c.font.pixels, &c.error))
         return false;
@@ -380,12 +387,13 @@ void cleanup(Client &c) {
     scene::hierarchy_destroy(c.hierarchy);
     if (c.jobs.state)
         jobs::job_pool_close(&c.jobs);
+    recruitment_destroy(c.recruitment);
     construction_destroy(c.construction);
     logistics_destroy(c.logistics);
     actors_destroy(c.actors);
     world_destroy(&c.world);
     economy_definitions_destroy(&c.economy);
-    free(c.selection);free(c.pending_sites);
+    free(c.selection);free(c.pending_sites);free(c.new_actors);
     free(c.players);
     free(c.owner_index);
     client_assets_destroy(&c.assets);
@@ -561,6 +569,49 @@ void cycle_resource(Client &c){
     }
     c.haul_resource=UINT32_MAX;
 }
+bool refresh_recruits(Client &c){
+    const uint32_t live=actors_stats(c.actors).actors;
+    if(live==c.rendered_actors)return true;
+    if(live<c.rendered_actors||live>c.config->actor_limit)return false;
+    ecs::EcsQuery query{};ecs::EcsBatch batch{};
+    if(ecs::ecs_query_begin(c.world.ecs,{&c.world.actor,1},{&c.render_ids.mesh,1},&query)!=ecs::ECS_OK)return false;
+    uint32_t count=0;ecs::EcsStatus result{};
+    while((result=ecs::ecs_query_next(&query,&batch))==ecs::ECS_OK){
+        if(batch.count>c.config->actor_limit-count)return false;
+        memcpy(c.new_actors+count,batch.entities,size_t(batch.count)*sizeof(ecs::EcsEntity));count+=batch.count;
+    }
+    if(result!=ecs::ECS_END||count!=live-c.rendered_actors)return false;
+    // No ECS structural mutation while a query/batch is borrowed.
+    for(uint32_t i=0;i<count;++i){
+        const auto e=c.new_actors[i];const auto *a=actor(c,e);
+        if(!a||a->definition>=c.assets.actor_count||a->owner.index>=c.world.max_entities)return false;
+        const uint32_t encoded=c.owner_index[a->owner.index];
+        if(!encoded||encoded>c.config->player_count||!same(a->owner,c.players[encoded-1].entity))return false;
+        const uint32_t definition=a->definition;
+        if(!attach(c,e,c.assets.actors[definition],c.assets.actor_materials[definition],encoded-1)||
+           !actor_visual_attach(c.world,c.render_ids,c.actor_visual_ids,c.assets,logistics_inventory(c.logistics),e))return false;
+    }
+    c.rendered_actors=live;
+    status(c,"Training completed. New workers need real equipment.");
+    return true;
+}
+void cycle_tool(Client &c){
+    const uint32_t count=c.economy.tool_count;
+    if(!count){c.tool_choice=UINT32_MAX;return;}
+    uint32_t current=count-1;
+    for(uint32_t i=0;i<count;++i)if(c.economy.tools[i].resource==c.tool_choice){current=i;break;}
+    c.tool_choice=c.economy.tools[(current+1)%count].resource;
+}
+void cycle_recruitment(Client &c){
+    const auto *b=owned_building(c,c.selected_building);const uint32_t count=c.economy.recruitment_count;
+    if(!b||!b->finished||!count){c.recruitment_choice=UINT32_MAX;return;}
+    const uint32_t start=c.recruitment_choice<count?c.recruitment_choice:count-1;
+    for(uint32_t i=1;i<=count;++i){
+        const uint32_t r=uint32_t((uint64_t(start)+i)%count);
+        if(c.economy.recruitments[r].building==b->definition){c.recruitment_choice=r;return;}
+    }
+    c.recruitment_choice=UINT32_MAX;
+}
 void cycle_recipe(Client &c){
     const auto *b=owned_building(c,c.selected_building);const uint32_t count=c.economy.recipe_count;
     if(!b||!b->finished||!count){c.recipe_choice=UINT32_MAX;return;}
@@ -575,7 +626,7 @@ void choose_building(Client &c,ecs::EcsEntity e){
     c.selected=0;c.selected_building=e;
     if(!owned_building(c,e))return;
     c.delivery_target=c.haul_source=e;c.haul_resource=UINT32_MAX;c.recipe_choice=UINT32_MAX;
-    cycle_resource(c);cycle_recipe(c);
+    cycle_resource(c);cycle_recipe(c);c.recruitment_choice=UINT32_MAX;
 }
 void cycle_build(Client &c){
     if(c.placing||!c.config->construction_limit)return;
@@ -621,7 +672,7 @@ void select_one(Client &c, ecs::EcsEntity e, bool add) {
     c.selected_building={};
     if (!add)
         c.selected = 0;
-    if (e.generation && !contains(c, e) && c.selected < c.config->spawn_count)
+    if (e.generation && !contains(c, e) && c.selected < c.config->actor_limit)
         c.selection[c.selected++] = e;
 }
 void select_box(Client &c, float x, float y, bool add) {
@@ -672,7 +723,10 @@ bool issue_move(Client &c, float x, float y) {
         }
     }
     float gx{}, gz{};
-    if (!c.selected || !ground(c, x, y, &gx, &gz)) {
+    LogisticsAccess access{};
+    const bool to_storage=target.generation&&c.selected&&logistics_building_access(c.logistics,owner,target,&access);
+    if(to_storage){gx=access.x;gz=access.z;}
+    if (!c.selected || (!to_storage&&!ground(c, x, y, &gx, &gz))) {
         status(c, "Select people and choose a map destination.");
         return false;
     }
@@ -684,7 +738,7 @@ bool issue_move(Client &c, float x, float y) {
         const auto &d=c.economy.deposits[i];const double dx=double(gx)-d.x,dz=double(gz)-d.z,dist=dx*dx+dz*dz;
         if(dist<=double(d.interact_range)*d.interact_range&&dist<nearest){deposit=i;nearest=dist;}
     }
-    if(deposit!=UINT32_MAX && storage.generation){
+    if(!to_storage&&deposit!=UINT32_MAX && storage.generation){
         uint32_t assigned=0;
         for(uint32_t i=0;i<c.selected;++i){
             cancel_worker_construction(c,c.selection[i]);
@@ -705,7 +759,7 @@ bool issue_move(Client &c, float x, float y) {
     c.target_x = gx;
     c.target_z = gz;
     c.target_valid = true;
-    status(c, "Movement order issued.");
+    status(c, to_storage?"Move to actual storage access. Equip when arrived.":"Movement order issued.");
     return true;
 }
 ui::UiRect minimap(const Client &c) {
@@ -749,6 +803,9 @@ bool fixed(void *opaque, const loop::LoopTick *step) {
     }
     if(!construction_tick(c.construction,step->step_ns)||!refresh_sites(c)){
         status(c,"Construction update failed.");c.failed=true;return false;
+    }
+    if(!recruitment_tick(c.recruitment,step->step_ns)||!refresh_recruits(c)){
+        status(c,"Training update failed.");c.failed=true;return false;
     }
     if(!actor_visual_update(c.world,c.render_ids,c.actor_visual_ids,c.assets,logistics_inventory(c.logistics),double(step->step_ns)*1e-9)){
         status(c,"Actor animation/equipment update failed.");c.failed=true;return false;
@@ -807,12 +864,38 @@ bool update(void *opaque, const loop::LoopFrame *frame) {
             auto key = event.key.scancode;
             if (key == SDL_SCANCODE_ESCAPE) {
                 c.selected=0;c.selected_building={};c.build_definition=UINT32_MAX;c.dragging=false;
-            } else if(key==c.production_keys[0])cycle_build(c);
-            else if(key==c.production_keys[1])cycle_recipe(c);
-            else if(key==c.production_keys[2]){
+            } else if(key==c.production_keys[BUILD_CYCLE])cycle_build(c);
+            else if(key==c.production_keys[RECIPE_CYCLE]){c.recruitment_choice=UINT32_MAX;cycle_recipe(c);}
+            else if(key==c.production_keys[RECIPE_START]){
                 const auto s=logistics_recipe_start(c.logistics,c.players[c.config->local_player].entity,c.selected_building,c.recipe_choice);
                 snprintf(c.status,sizeof(c.status),"Recipe: %s (%u).",s==LOGISTICS_OK?"started":"rejected",unsigned(s));
-            }else if(key==c.production_keys[3])cycle_resource(c);
+            }else if(key==c.production_keys[CARGO_CYCLE])cycle_resource(c);
+            else if(key==c.production_keys[RECRUIT_CYCLE])cycle_recruitment(c);
+            else if(key==c.production_keys[RECRUIT_START]){
+                const auto r=recruitment_start(c.recruitment,c.players[c.config->local_player].entity,c.selected_building,c.recruitment_choice);
+                snprintf(c.status,sizeof(c.status),"Training: %s (%u).",r==RECRUITMENT_OK?"started/retried":"rejected",unsigned(r));
+            }else if(key==c.production_keys[RECRUIT_CANCEL]){
+                const auto r=recruitment_cancel(c.recruitment,c.players[c.config->local_player].entity,c.selected_building);
+                snprintf(c.status,sizeof(c.status),"Cancel training: %s (%u).",r==RECRUITMENT_OK?"cancelled":"rejected",unsigned(r));
+            }else if(key==c.production_keys[TOOL_CYCLE])cycle_tool(c);
+            else if(key==c.production_keys[EQUIP_TOOL]){
+                if(!c.selected||!owned_building(c,c.haul_source)||c.tool_choice>=c.content->resource_count)
+                    status(c,"Select warehouse, choose tool, move worker to its access, then equip.");
+                else{
+                    uint32_t equipped=0;LogisticsStatus result=LOGISTICS_INVALID;
+                    const auto owner=c.players[c.config->local_player].entity;
+                    for(uint32_t i=0;i<c.selected;++i){
+                        result=logistics_equip_from_storage(c.logistics,owner,c.selection[i],c.haul_source,c.tool_choice);
+                        equipped+=result==LOGISTICS_OK;
+                    }
+                    snprintf(c.status,sizeof(c.status),"Equipped %u/%u workers (last status %u). Must be at storage access.",equipped,c.selected,unsigned(result));
+                }
+            }
+            else if(key==c.production_keys[LOGISTICS_RETRY]){
+                uint32_t resumed=0;const auto owner=c.players[c.config->local_player].entity;
+                for(uint32_t i=0;i<c.selected;++i)resumed+=logistics_retry(c.logistics,owner,c.selection[i])==LOGISTICS_OK;
+                snprintf(c.status,sizeof(c.status),"Resumed %u/%u paused logistics orders. Existing cargo is preserved.",resumed,c.selected);
+            }
             else if (key == c.keys[4]) {
                 pan_to(c, c.players[c.config->local_player].start->x,
                        c.players[c.config->local_player].start->z);
@@ -986,7 +1069,7 @@ bool hud(Client &c) {
                 case LOGISTICS_TO_STORAGE:phase="Carrying to storage";break;
                 case LOGISTICS_DELIVERING:phase="Unloading";break;
                 case LOGISTICS_COMPLETE:phase=task.kind==LOGISTICS_HAUL?"Haul complete":"Deposit complete";break;
-                case LOGISTICS_PAUSED:phase="Work paused (reissue order)";break;
+                case LOGISTICS_PAUSED:phase="Work paused (retry or cancel)";break;
                 }
             }
             if(task.kind==LOGISTICS_HAUL&&task.resource<c.content->resource_count)
@@ -1024,6 +1107,25 @@ bool hud(Client &c) {
                     (unsigned long long)qty,(unsigned long long)term.quantity);
                 if(n<0||size_t(n)>=sizeof(line)-offset)break;
                 offset+=size_t(n);
+            }
+            text(c,info_x,y+c.config->hud_height*.52f,line,muted,.69f);
+        }else if(c.recruitment_choice<c.economy.recruitment_count&&
+                 c.economy.recruitments[c.recruitment_choice].building==selected_building->definition){
+            const auto &def=c.economy.recruitments[c.recruitment_choice];
+            RecruitmentTask task{};
+            const bool ordered=recruitment_task(c.recruitment,c.selected_building,&task)&&task.recruitment==c.recruitment_choice;
+            const char *phase=!ordered?"ready":task.phase==RECRUITMENT_TRAINING?"training":task.phase==RECRUITMENT_WAITING?"waiting/retry":"complete";
+            snprintf(line,sizeof(line),"Train %s | %.1fs | %.0f%% %s",c.content->actors[def.actor].name,double(def.duration_ns)*1e-9,
+                     ordered?100.*double(task.elapsed_ns)/double(def.duration_ns):0.,phase);
+            text(c,info_x,y+c.config->hud_height*.32f,line,ink,.74f);
+            size_t used=0;line[0]=0;
+            for(uint32_t i=0;i<def.input_count&&used<sizeof(line)-1;++i){
+                const auto &term=def.inputs[i];uint64_t qty{};
+                if(!inventory_quantity(stock,c.selected_building,term.resource,&qty))continue;
+                const int n=snprintf(line+used,sizeof(line)-used,"%s%s %llu/%llu",used?" | ":"IN: ",c.content->resources[term.resource].name,
+                    (unsigned long long)qty,(unsigned long long)term.quantity);
+                if(n<0||size_t(n)>=sizeof(line)-used)break;
+                used+=size_t(n);
             }
             text(c,info_x,y+c.config->hud_height*.52f,line,muted,.69f);
         }else if(c.recipe_choice<c.economy.recipe_count){
@@ -1068,12 +1170,17 @@ bool hud(Client &c) {
     const auto *destination=owned_building(c,c.delivery_target);
     const char *destination_name=destination?c.content->buildings[destination->definition].name:"HQ";
     const char *resource=c.haul_resource<c.content->resource_count?c.content->resources[c.haul_resource].name:"none";
-    snprintf(line,sizeof(line),"To: %s | Cargo: %s",destination_name,resource);
+    snprintf(line,sizeof(line),"To: %s | Haul: %s",destination_name,resource);
     text(c,float(c.w)-345,y+c.config->hud_height*.09f,line,accent,.68f);
-    snprintf(line,sizeof(line),"%s Build | %s Recipe | %s Start | %s Cargo",c.config->production_input[0],
-             c.config->production_input[1],c.config->production_input[2],c.config->production_input[3]);
+    snprintf(line,sizeof(line),"%s Build | %s Recipe | %s Start | %s Cargo",c.config->production_input[BUILD_CYCLE],
+             c.config->production_input[RECIPE_CYCLE],c.config->production_input[RECIPE_START],c.config->production_input[CARGO_CYCLE]);
     text(c,float(c.w)-345,y+c.config->hud_height*.58f,line,accent,.66f);
-    text(c,float(c.w)-345,y+c.config->hud_height*.74f,"RMB order | Ctrl+RMB haul",ink,.70f);
+    snprintf(line,sizeof(line),"%s Train | %s Start | %s Cancel",
+             c.config->production_input[RECRUIT_CYCLE],c.config->production_input[RECRUIT_START],c.config->production_input[RECRUIT_CANCEL]);
+    text(c,float(c.w)-345,y+c.config->hud_height*.74f,line,accent,.65f);
+    const char *tool_name=c.tool_choice<c.content->resource_count?c.content->resources[c.tool_choice].name:"none";
+    snprintf(line,sizeof(line),"%s Tool: %s | %s Equip | %s Retry",c.config->production_input[TOOL_CYCLE],tool_name,c.config->production_input[EQUIP_TOOL],c.config->production_input[LOGISTICS_RETRY]);
+    text(c,float(c.w)-345,y+c.config->hud_height*.88f,line,ink,.66f);
     text(c,info_x,y+c.config->hud_height*.88f,c.status,muted,.59f);
     ui::UiDrawData draw{};
     return ui::ui_end(c.hud) == ui::UI_OK && ui::ui_draw_data(c.hud, &draw) == ui::UI_OK &&
@@ -1246,7 +1353,92 @@ bool smoke_command(Client &c) {
     }
     return false;
 }
-bool smoke_gather(Client &c,uint64_t step_ns) {
+bool smoke_tick(Client &c,uint64_t step_ns){
+    if(c.visible_smoke){
+        SDL_Event event{};
+        while(SDL_PollEvent(&event))if(event.type==SDL_EVENT_QUIT||event.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED||
+                                       event.type==SDL_EVENT_WINDOW_MINIMIZED){c.running=false;return false;}
+    }
+    loop::LoopTick tick{};tick.step_ns=step_ns;
+    return fixed(&c,&tick);
+}
+// Diagnostic player orders, not a second movement implementation. Prefer
+// reachable non-road ground and keep every actual storage access clear.
+bool smoke_park(Client &c,ecs::EcsEntity owner,ecs::EcsEntity worker,float avoid_x,float avoid_z,float clearance,uint64_t step_ns){
+    const auto *a=actor(c,worker);const auto *position=local(c,worker);
+    if(!a||!position)return false;
+    const auto original=position->translation;
+    const float radius=c.content->actors[a->definition].radius,cell=map_cell_size(c.world.map);
+    constexpr int ring=5;struct Candidate{float x,z,distance;uint16_t cost;uint32_t key;};
+    Candidate options[(ring*2+1)*(ring*2+1)]{};uint32_t count=0;
+    for(int dz=-ring;dz<=ring;++dz)for(int dx=-ring;dx<=ring;++dx){
+        uint32_t key{};float x{},z{};uint16_t cost{};
+        if(!map_world_to_cell(c.world.map,avoid_x+dx*cell,avoid_z+dz*cell,&key)||
+           !map_cell_center(c.world.map,key,&x,&z)||!map_cell_cost(c.world.map,key,&cost)||!cost||
+           hypotf(x-avoid_x,z-avoid_z)<clearance+radius||
+           !map_footprint_clear(c.world.map,x,z,2*radius,2*radius))continue;
+        bool occupied=false;
+        visit_actors(c,[&](ecs::EcsEntity e,const Actor &other,const scene::Transform &t){
+            if(!same(e,worker)&&hypotf(x-t.translation.x,z-t.translation.z)<radius+c.content->actors[other.definition].radius+cell*.5f)occupied=true;
+        });
+        visit_buildings(c,[&](ecs::EcsEntity e,const Building &other,const scene::Transform &){
+            LogisticsAccess p{};
+            if(same(other.owner,owner)&&logistics_building_access(c.logistics,owner,e,&p)&&
+               hypotf(x-p.x,z-p.z)<p.range+radius+cell)occupied=true;
+        });
+        for(uint32_t i=0;i<c.economy.deposit_count;++i){const auto &d=c.economy.deposits[i];
+            if(hypotf(x-d.x,z-d.z)<d.interact_range+radius+cell)occupied=true;}
+        if(!occupied)options[count++]={x,z,hypotf(x-original.x,z-original.z),cost,key};
+    }
+    qsort(options,count,sizeof(Candidate),[](const void *ptr_a,const void *ptr_b){
+        const auto &a=*static_cast<const Candidate *>(ptr_a),&b=*static_cast<const Candidate *>(ptr_b);
+        if(a.cost!=b.cost)return a.cost>b.cost?-1:1;
+        if(a.distance!=b.distance)return a.distance<b.distance?-1:1;
+        return a.key<b.key?-1:a.key>b.key?1:0;
+    });
+    for(uint32_t i=0;i<count;++i){
+        if(actors_move(c.actors,owner,&worker,1,options[i].x,options[i].z)!=ACTORS_OK)continue;
+        for(uint64_t j=0;j<20000000000ULL/step_ns;++j){
+            if(!smoke_tick(c,step_ns))return false;
+            const auto *m=static_cast<const MoveOrder *>(ecs::ecs_get_const(c.world.ecs,worker,c.world.movement));
+            if(m&&m->state==MOVE_ARRIVED)return actors_stop(c.actors,owner,&worker,1)==ACTORS_OK;
+            if(!m||m->state==MOVE_BLOCKED||m->state==MOVE_NO_PATH)break;
+        }
+    }
+    actors_stop(c.actors,owner,&worker,1);
+    return false;
+}
+bool smoke_clear_access(Client &c,ecs::EcsEntity owner,ecs::EcsEntity worker,ecs::EcsEntity storage,uint64_t step_ns){
+    if(!worker.generation)return true;
+    LogisticsAccess p{};
+    if(!logistics_building_access(c.logistics,owner,storage,&p))return false;
+    if(smoke_park(c,owner,worker,p.x,p.z,p.range+map_cell_size(c.world.map),step_ns))return true;
+    fprintf(stderr,"Unable to park previous worker off storage access %.2f %.2f\n",p.x,p.z);
+    return false;
+}
+// Permanent stationary congestion is not magically solved. The scripted RTS
+// player may select an idle friendly actor, order it off the blocked corridor,
+// and use exactly the same retry API available in the normal UI (L).
+bool smoke_clear_traffic(Client &c,ecs::EcsEntity owner,ecs::EcsEntity worker,uint64_t step_ns){
+    const auto *p=local(c,worker);if(!p)return false;
+    const auto at=p->translation;const float cell=map_cell_size(c.world.map);
+    ecs::EcsEntity blocker{};float nearest=3*cell;
+    visit_actors(c,[&](ecs::EcsEntity e,const Actor &a,const scene::Transform &t){
+        if(same(e,worker)||!same(a.owner,owner)||a.hp<=0)return;
+        const auto *m=static_cast<const MoveOrder *>(ecs::ecs_get_const(c.world.ecs,e,c.world.movement));
+        LogisticsTask task{};
+        if(!m||m->route.generation||(logistics_task(c.logistics,e,&task)&&task.phase!=LOGISTICS_COMPLETE))return;
+        const float distance=hypotf(t.translation.x-at.x,t.translation.z-at.z);
+        if(distance<nearest){nearest=distance;blocker=e;}
+    });
+    if(!blocker.generation)return false;
+    if(!smoke_park(c,owner,blocker,at.x,at.z,3*cell,step_ns))return false;
+    const auto result=logistics_retry(c.logistics,owner,worker);
+    printf("Veinbash smoke traffic: moved stationary friendly %u off blocked corridor at %.2f,%.2f; retry status %u\n",
+           blocker.index,at.x,at.z,unsigned(result));
+    return result==LOGISTICS_OK;
+}
+bool smoke_gather(Client &c,uint64_t step_ns,const char *cargo_capture) {
     auto *stock=logistics_inventory(c.logistics);
     const auto &player=c.players[c.config->local_player];
     uint32_t deposit=UINT32_MAX;ecs::EcsEntity worker{};float nearest=INFINITY;
@@ -1272,11 +1464,27 @@ bool smoke_gather(Client &c,uint64_t step_ns) {
     // A real worker has to gather several units, carry them, and deliver.
     // The test limit is duration, not a bypass of route/work/capacity rules.
     const uint64_t limit=120000000000ULL/step_ns;
+    bool loaded_seen=false,captured=false;
     for(uint64_t i=0;i<limit;++i){
-        loop::LoopTick tick{};tick.step_ns=step_ns;
-        if(!fixed(&c,&tick)||!inventory_quantity(stock,player.headquarters,d.resource,&quantity))return false;
-        if(quantity>before){printf("Veinbash gather/deliver: %llu units delivered in %.2fs\n",
-            (unsigned long long)(quantity-before),double(i+1)*double(step_ns)*1e-9);return true;}
+        if(!smoke_tick(c,step_ns)||!inventory_quantity(stock,player.headquarters,d.resource,&quantity))return false;
+        uint64_t carried{};bool shown{};uint32_t shown_resource{};
+        if(!inventory_quantity(stock,worker,d.resource,&carried)||
+           !actor_visual_cargo_matches(c.world,c.render_ids,c.actor_visual_ids,c.assets,stock,worker,&shown,&shown_resource)||
+           shown!=(carried!=0)||(shown&&shown_resource!=d.resource))return false;
+        if(carried)loaded_seen=true;
+        if(carried&&cargo_capture&&!captured){
+            const auto *pos=local(c,worker);if(!pos)return false;
+            const float ox=c.cx,oz=c.cz,oh=c.height;
+            c.cx=pos->translation.x;c.cz=pos->translation.z;c.height=c.config->min_height;
+            captured=draw(&c,nullptr)&&capture(c,cargo_capture);
+            c.cx=ox;c.cz=oz;c.height=oh;
+            if(!captured)return false;
+        }
+        if(quantity>before){
+            printf("Veinbash gather/deliver: %llu units delivered in %.2fs; real cargo visibility %s\n",
+                   (unsigned long long)(quantity-before),double(i+1)*double(step_ns)*1e-9,loaded_seen&&!shown?"PASS":"FAIL");
+            return loaded_seen&&!shown&&(!cargo_capture||captured);
+        }
         LogisticsTask task{};
         if(!logistics_task(c.logistics,worker,&task)||task.phase==LOGISTICS_PAUSED){
             const auto *position=local(c,worker);
@@ -1288,14 +1496,13 @@ bool smoke_gather(Client &c,uint64_t step_ns) {
 // End-to-end optional real-client production diagnostic. All material is
 // extracted through normal logistics, site visuals swap only after the actual
 // construction task completes, and the recipe creates counted stock.
-bool smoke_production(Client &c,uint64_t step_ns){
+bool smoke_production(Client &c,uint64_t step_ns,bool haul_outputs){
     const auto owner=c.players[c.config->local_player].entity,headquarters=c.players[c.config->local_player].headquarters;
     auto *stock=logistics_inventory(c.logistics);
-    auto tick=[&](){loop::LoopTick t{};t.step_ns=step_ns;
-        if(c.visible_smoke){SDL_Event event{};while(SDL_PollEvent(&event))if(event.type==SDL_EVENT_QUIT||event.type==SDL_EVENT_WINDOW_CLOSE_REQUESTED){c.running=false;return false;}}
-        return fixed(&c,&t);
-    };
-    if(c.selected&&logistics_cancel(c.logistics,owner,c.selection[0])!=LOGISTICS_OK)return false;
+    auto tick=[&](){return smoke_tick(c,step_ns);};
+    if(c.selected&&
+       (logistics_cancel(c.logistics,owner,c.selection[0])!=LOGISTICS_OK||
+        (haul_outputs&&!smoke_clear_access(c,owner,c.selection[0],headquarters,step_ns))))return false;
     uint32_t completed_recipes=0;
     for(uint32_t recipe_id=0;recipe_id<c.economy.recipe_count;++recipe_id){
         if(!c.economy.buildings[c.economy.recipes[recipe_id].building].construction_ns)continue;
@@ -1315,26 +1522,7 @@ bool smoke_production(Client &c,uint64_t step_ns){
         if(!site.generation)return false;
         const auto *st=local(c,site);if(!st)return false;const auto where=st->translation;
         ecs::EcsEntity worker{};
-        auto clear_access=[&](){
-            if(!worker.generation)return true;
-            LogisticsAccess access{};const auto *a=actor(c,worker);
-            if(!a||!logistics_building_access(c.logistics,owner,site,&access))return false;
-            const float radius=c.content->actors[a->definition].radius;
-            for(unsigned ring=1;ring<=3;++ring)for(int dz=-int(ring);dz<=int(ring);++dz)for(int dx=-int(ring);dx<=int(ring);++dx){
-                if(abs(dx)!=int(ring)&&abs(dz)!=int(ring))continue;
-                const float x=access.x+dx*cell,z=access.z+dz*cell;
-                if(hypotf(x-access.x,z-access.z)<access.range+2*radius||
-                   !map_footprint_clear(c.world.map,x,z,2*radius,2*radius))continue;
-                if(actors_move(c.actors,owner,&worker,1,x,z)!=ACTORS_OK)continue;
-                for(uint64_t j=0;j<10000000000ULL/step_ns;++j){
-                    if(!tick())return false;
-                    const auto *m=static_cast<const MoveOrder *>(ecs::ecs_get_const(c.world.ecs,worker,c.world.movement));
-                    if(m&&m->state==MOVE_ARRIVED){actors_stop(c.actors,owner,&worker,1);return true;}
-                    if(!m||m->state==MOVE_BLOCKED||m->state==MOVE_NO_PATH)break;
-                }
-            }
-            return false;
-        };
+        auto clear_access=[&](ecs::EcsEntity storage){return smoke_clear_access(c,owner,worker,storage,step_ns);};
         auto supply=[&](ResourceAmount amount){
             uint64_t have{};if(!inventory_quantity(stock,site,amount.resource,&have))return false;
             if(have>=amount.quantity)return true;
@@ -1350,10 +1538,12 @@ bool smoke_production(Client &c,uint64_t step_ns){
                 }
             });
             if(!worker.generation||logistics_assign(c.logistics,owner,worker,logistics_deposit_entity(c.logistics,deposit),site)!=LOGISTICS_OK)return false;
+            unsigned retries=0;
             for(uint64_t i=0;i<360000000000ULL/step_ns;++i){
                 if(!tick()||!inventory_quantity(stock,site,amount.resource,&have))return false;
                 if(have>=amount.quantity){logistics_cancel(c.logistics,owner,worker);return true;}
                 LogisticsTask t{};if(!logistics_task(c.logistics,worker,&t)||t.phase==LOGISTICS_PAUSED){
+                    if(t.status==LOGISTICS_BLOCKED&&retries++<3&&smoke_clear_traffic(c,owner,worker,step_ns))continue;
                     const auto *p=local(c,worker);
                     fprintf(stderr,"Production supply paused: %u resource %u, worker %.2f %.2f\n",unsigned(t.status),amount.resource,
                             p?p->translation.x:0,p?p->translation.z:0);return false;
@@ -1363,15 +1553,15 @@ bool smoke_production(Client &c,uint64_t step_ns){
         };
         if(logistics_recipe_start(c.logistics,owner,site,recipe_id)==LOGISTICS_OK)return false;
         for(uint32_t i=0;i<definition.construction_input_count;++i)
-            if(!supply(definition.construction_inputs[i])||(i+1<definition.construction_input_count&&!clear_access()))return false;
+            if(!supply(definition.construction_inputs[i])||(i+1<definition.construction_input_count&&!clear_access(site)))return false;
         if(!worker.generation||construction_assign(c.construction,owner,worker,site)!=CONSTRUCTION_OK)return false;
         bool complete=false;
         for(uint64_t i=0;i<(definition.construction_ns+120000000000ULL)/step_ns;++i){
             if(!tick())return false;
             const auto *b=owned_building(c,site);if(b&&b->finished){complete=true;break;}
         }
-        if(!complete||!clear_access())return false;
-        for(uint32_t i=0;i<recipe.input_count;++i)if(!supply(recipe.inputs[i])||!clear_access())return false;
+        if(!complete||!clear_access(site))return false;
+        for(uint32_t i=0;i<recipe.input_count;++i)if(!supply(recipe.inputs[i])||!clear_access(site))return false;
         uint64_t before{},quantity{};
         if(!inventory_quantity(stock,site,recipe.outputs[0].resource,&before)||
            logistics_recipe_start(c.logistics,owner,site,recipe_id)!=LOGISTICS_OK)return false;
@@ -1381,16 +1571,103 @@ bool smoke_production(Client &c,uint64_t step_ns){
         status(c,"Production completed. Output is stored in the workshop.");
         printf("Veinbash GPU production: actual site built at %.1f %.1f, %llu %s produced PASS\n",where.x,where.z,
                (unsigned long long)(quantity-before),c.content->resources[recipe.outputs[0].resource].name);
+        if(haul_outputs){
+            uint64_t hq_before{},hq_after{};
+            const auto output=recipe.outputs[0];
+            if(!inventory_quantity(stock,headquarters,output.resource,&hq_before))return false;
+            const auto assigned=logistics_haul(c.logistics,owner,worker,site,headquarters,output);
+            if(assigned!=LOGISTICS_OK){fprintf(stderr,"Output haul assignment rejected: %u resource %u\n",unsigned(assigned),output.resource);return false;}
+            bool delivered=false;unsigned retries=0;
+            for(uint64_t j=0;j<360000000000ULL/step_ns;++j){
+                if(!tick()||!inventory_quantity(stock,headquarters,output.resource,&hq_after))return false;
+                LogisticsTask haul{};
+                if(!logistics_task(c.logistics,worker,&haul)||haul.phase==LOGISTICS_PAUSED){
+                    if(haul.status==LOGISTICS_BLOCKED&&retries++<3&&smoke_clear_traffic(c,owner,worker,step_ns))continue;
+                    const auto *p=local(c,worker);
+                    fprintf(stderr,"Output haul paused: status %u resource %u loaded %llu delivered %llu at %.2f %.2f\n",
+                        unsigned(haul.status),output.resource,(unsigned long long)haul.loaded,(unsigned long long)haul.delivered,
+                        p?p->translation.x:0,p?p->translation.z:0);
+                    return false;
+                }
+                if(haul.phase==LOGISTICS_COMPLETE){delivered=hq_after==hq_before+output.quantity;break;}
+            }
+            if(!delivered){fprintf(stderr,"Output haul incomplete: %u resource, HQ delta %llu\n",output.resource,(unsigned long long)(hq_after-hq_before));return false;}
+            if(logistics_cancel(c.logistics,owner,worker)!=LOGISTICS_OK||!clear_access(headquarters))return false;
+            printf("Veinbash GPU production delivery: %llu %s delivered to HQ PASS\n",
+                (unsigned long long)output.quantity,c.content->resources[output.resource].name);
+        }
         ++completed_recipes;
     }
     return completed_recipes!=0;
 }
+bool smoke_training(Client &c,uint64_t step_ns){
+    const auto owner=c.players[c.config->local_player].entity,hq=c.players[c.config->local_player].headquarters;
+    const auto *b=owned_building(c,hq);
+    auto *stock=logistics_inventory(c.logistics);
+    if(!b||!b->finished)return false;
+    const uint32_t building=b->definition;
+    auto affordable=[&](const ResourceAmount *items,uint32_t count){
+        for(uint32_t i=0;i<count;++i){uint64_t have{};
+            if(!inventory_quantity(stock,hq,items[i].resource,&have)||have<items[i].quantity)return false;}
+        return true;
+    };
+    auto tick=[&](){return smoke_tick(c,step_ns);};
+    uint32_t choice=UINT32_MAX;
+    for(uint32_t i=0;i<c.economy.recruitment_count;++i){
+        const auto &r=c.economy.recruitments[i];
+        if(r.building==building&&affordable(r.inputs,r.input_count)&&r.actor<c.assets.actor_count&&
+           c.assets.skins[r.actor].equipment_count){choice=i;break;}
+    }
+    if(choice==UINT32_MAX)return false;
+    const auto &def=c.economy.recruitments[choice];
+    // Choose a craftable tool whose visual is authored for this body. Prefer a
+    // different tool than the starting role to exercise real cross-role equipment.
+    const auto &skin=c.assets.skins[def.actor];
+    uint32_t recipe=UINT32_MAX,tool=UINT32_MAX;
+    for(uint32_t i=0;i<c.economy.recipe_count;++i){
+        const auto &r=c.economy.recipes[i];
+        if(r.building!=building||!r.output_count||!affordable(r.inputs,r.input_count))continue;
+        for(uint32_t j=0;j<skin.equipment_count;++j)if(skin.equipment[j].resource==r.outputs[0].resource){
+            if(recipe==UINT32_MAX||r.outputs[0].resource!=c.economy.actors[def.actor].equipped_tool){
+                recipe=i;tool=r.outputs[0].resource;
+            }
+        }
+    }
+    if(recipe==UINT32_MAX)return false;
+    const auto &craft=c.economy.recipes[recipe];uint64_t tool_before{},tool_after{};
+    if(!inventory_quantity(stock,hq,tool,&tool_before)||logistics_recipe_start(c.logistics,owner,hq,recipe)!=LOGISTICS_OK)return false;
+    for(uint64_t i=0;i<craft.duration_ns/step_ns+2;++i)if(!tick())return false;
+    if(!inventory_quantity(stock,hq,tool,&tool_after)||tool_after!=tool_before+craft.outputs[0].quantity)return false;
+    const uint32_t population=actors_stats(c.actors).actors;
+    choose_building(c,hq);c.recruitment_choice=choice;
+    if(recruitment_start(c.recruitment,owner,hq,choice)!=RECRUITMENT_OK)return false;
+    for(uint64_t i=0;i<def.duration_ns/step_ns+2;++i)if(!tick())return false;
+    RecruitmentTask task{};
+    if(!recruitment_task(c.recruitment,hq,&task)||task.phase!=RECRUITMENT_COMPLETE||
+       actors_stats(c.actors).actors!=population+1||!task.spawned.generation){
+        fprintf(stderr,"Recruitment smoke failed phase=%u status=%u\n",unsigned(task.phase),unsigned(task.status));return false;
+    }
+    InventoryTotals totals{};bool shown{};
+    if(!inventory_totals(stock,task.spawned,&totals)||totals.units||totals.equipped!=inventory_no_tool||
+       !actor_visual_equipment_matches(c.world,c.render_ids,c.actor_visual_ids,c.assets,stock,task.spawned,&shown)||shown||
+       logistics_equip_from_storage(c.logistics,owner,task.spawned,hq,tool)!=LOGISTICS_OK||!tick()||
+       !actor_visual_equipment_matches(c.world,c.render_ids,c.actor_visual_ids,c.assets,stock,task.spawned,&shown)||!shown||
+       !inventory_quantity(stock,hq,tool,&tool_after)||tool_after!=tool_before+craft.outputs[0].quantity-1)return false;
+    select_one(c,task.spawned,false);
+    const auto *p=local(c,task.spawned);if(!p)return false;
+    c.cx=p->translation.x;c.cz=p->translation.z;
+    status(c,"Training completed; tool crafted and physically equipped.");
+    printf("Veinbash GPU recruitment: %s trained, %s actually crafted and equipped; population %u -> %u PASS\n",
+        c.content->actors[def.actor].name,c.content->resources[tool].name,population,population+1);
+    return inventory_integrity(stock);
+}
+
 } // namespace
 } // namespace veingine::examples::veinbash
 int main(int argc, char **argv) {
     using namespace veingine::examples::veinbash;
-    bool smoke = false, visible_smoke=false, production_smoke=false, profile = false, capture_focus=false;
-    const char *motion_prefix=nullptr;
+    bool smoke = false, visible_smoke=false, production_smoke=false, recruitment_smoke=false, profile = false, capture_focus=false;
+    const char *motion_prefix=nullptr,*cargo_capture=nullptr;
     float capture_height=0;
     const char *capture_path = nullptr, *root = nullptr, *scenario = "veinbash.lua", *view = "client.lua";
     const char *economy="economy.lua",*visuals="visuals.lua";
@@ -1401,6 +1678,10 @@ int main(int argc, char **argv) {
             visible_smoke = true;
         else if (!strcmp(argv[i], "--production-smoke"))
             production_smoke = true;
+        else if (!strcmp(argv[i], "--recruitment-smoke"))
+            recruitment_smoke=production_smoke=true;
+        else if (!strcmp(argv[i], "--cargo-capture")&&i+1<argc)
+            cargo_capture=argv[++i];
         else if (!strcmp(argv[i], "--profile"))
             profile = true;
         else if(!strcmp(argv[i],"--capture-height")&&i+1<argc){
@@ -1422,7 +1703,7 @@ int main(int argc, char **argv) {
         else
             return 2;
     }
-    if((visible_smoke||production_smoke||profile||capture_height>0||capture_focus||motion_prefix)&&!smoke)return 2;
+    if((visible_smoke||production_smoke||profile||capture_height>0||capture_focus||motion_prefix||cargo_capture)&&!smoke)return 2;
     char asset_root[1024]{};
     if (!root) {
         const char *base = SDL_GetBasePath();
@@ -1498,7 +1779,7 @@ int main(int argc, char **argv) {
                        "route; HQ + picking + order %s\n",
                        stats.submitted, stats.draw_calls, moved, ok ? "PASS" : "FAIL");
                 if(ok){
-                    ok=smoke_gather(c,fixed_ns);
+                    ok=smoke_gather(c,fixed_ns,cargo_capture);
                     if(ok){
                         auto *stock=logistics_inventory(c.logistics);
                         const auto owner=c.players[c.config->local_player].entity;
@@ -1516,8 +1797,12 @@ int main(int argc, char **argv) {
                         if(ok)puts("Veinbash GPU skinning: actual movement frames + equipped tool hide/restore PASS");
                     }
                     if(ok&&production_smoke){
-                        ok=smoke_production(c,fixed_ns);
+                        ok=smoke_production(c,fixed_ns,recruitment_smoke);
                         if(!ok)fprintf(stderr,"Production smoke failed: %s\n",c.status);
+                    }
+                    if(ok&&recruitment_smoke){
+                        ok=smoke_training(c,fixed_ns);
+                        if(!ok)fprintf(stderr,"Recruitment smoke failed: %s\n",c.status);
                     }
                     if(capture_focus&&c.selected){const auto *t=local(c,c.selection[0]);if(t){c.cx=t->translation.x;c.cz=t->translation.z;}}
                     if(capture_height>0)c.height=capture_height;

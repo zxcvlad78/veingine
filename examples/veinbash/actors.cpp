@@ -158,4 +158,12 @@ ActorStatus actors_spawn(Actors *a, const ActorSpawn *spawns, uint32_t count, ec
     a->stats.actors = total;
     return ACTORS_OK;
 }
+bool actors_discard_unpublished(Actors *a,ecs::EcsEntity e){
+    if(!a||!ecs::ecs_has(a->world->ecs,e,a->world->actor))return false;
+    const auto *m=static_cast<const MoveOrder *>(ecs::ecs_get_const(a->world->ecs,e,a->world->movement));
+    if(!m||m->state!=MOVE_IDLE||m->route.generation||!a->stats.actors)return false;
+    if(ecs::ecs_despawn(a->world->ecs,e)!=ecs::ECS_OK)return false;
+    --a->stats.actors;
+    return true;
+}
 } // namespace veingine::examples::veinbash

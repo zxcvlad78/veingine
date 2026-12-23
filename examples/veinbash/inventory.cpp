@@ -356,8 +356,9 @@ bool inventory_integrity(const InventoryLedger *l) {
     }
     return rc == ecs::ECS_END && reachable == l->max_stacks - l->free_count;
 }
-InventoryStatus inventory_transfer(InventoryLedger *l, ecs::EcsEntity owner, ecs::EcsEntity src,
-                                   ecs::EcsEntity dst, ResourceAmount amount) {
+namespace {
+InventoryStatus transfer(InventoryLedger *l, ecs::EcsEntity owner, ecs::EcsEntity src,
+                         ecs::EcsEntity dst, ResourceAmount amount, bool equip_target) {
     if (same(src, dst) || !amount.quantity || !resource_valid(l, amount.resource))
         return INVENTORY_INVALID;
     Container *a{}, *b{};
@@ -380,11 +381,30 @@ InventoryStatus inventory_transfer(InventoryLedger *l, ecs::EcsEntity owner, ecs
     result = incoming(l, *b, bt, amount.resource, amount.quantity, bs, freed);
     if (result != INVENTORY_OK)
         return result;
+    if(equip_target){
+        // Both containers and pool capacity have been checked. The only
+        // remaining fallible step is inserting/updating another sparse set;
+        // does not mutate or relocate the container sparse set. Once it
+        // succeeds the stock transition cannot fail.
+        const EquippedTool next{amount.resource};
+        result=status(equipped(l,dst)?ecs::ecs_set(l->world,dst,l->equipped,&next):
+                      ecs::ecs_add(l->world,dst,l->equipped,&next));
+        if(result!=INVENTORY_OK)return result;
+    }
     // All checks complete: removal can provide the exact pool slot required
     // by the destination even if the bounded stack pool was full.
     subtract(l, *a, as, amount.quantity);
     add(l, dst, *b, bs, amount);
     return INVENTORY_OK;
+}
+} // namespace
+InventoryStatus inventory_transfer(InventoryLedger *l, ecs::EcsEntity owner, ecs::EcsEntity src,
+                                   ecs::EcsEntity dst, ResourceAmount amount) {
+    return transfer(l,owner,src,dst,amount,false);
+}
+InventoryStatus inventory_transfer_and_equip(InventoryLedger *l,ecs::EcsEntity owner,ecs::EcsEntity src,
+                                              ecs::EcsEntity actor,uint32_t resource){
+    return transfer(l,owner,src,actor,{resource,1},true);
 }
 InventoryStatus inventory_equip(InventoryLedger *l, ecs::EcsEntity owner, ecs::EcsEntity actor,
                                 uint32_t resource) {

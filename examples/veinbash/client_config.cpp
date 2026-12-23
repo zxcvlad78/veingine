@@ -133,8 +133,8 @@ int parse(lua_State *l) {
         lua_pop(l, 1);
     }
     lua_pop(l, 1);
-    require(l,array(l,1,"production_input",4)==4,"four production control keys required");
-    for(int i=0;i<4;++i){
+    require(l,array(l,1,"production_input",PRODUCTION_CONTROL_COUNT)==PRODUCTION_CONTROL_COUNT,"production control keys required");
+    for(unsigned i=0;i<PRODUCTION_CONTROL_COUNT;++i){
         lua_rawgeti(l,-1,i+1);string_at(l,-1,c.production_input[i],sizeof(c.production_input[i]));lua_pop(l,1);
     }
     lua_pop(l,1);
@@ -176,7 +176,7 @@ int parse(lua_State *l) {
     I(inventory_terms, 1, INT_MAX);
     I(inventory_budget_mib, 1, 256);
     I(economy_budget_mib, 1, 256);
-    I(construction_limit, 0, 4096);
+    I(construction_limit, 0, 4096); I(actor_limit,1,100000);
     I(shadow_resolution, 128, 8192); I(shadow_pcf,0,4); I(ao_samples,0,32); I(terrain_texture_cells,1,128);
 #undef I
     require(l, uint64_t(c.route_count) * c.flow_budget_mib <= 256,
@@ -210,7 +210,7 @@ int parse(lua_State *l) {
     for(float &v:c.sun_rotation)v=float(double(v)/sqrt(norm));
     rgb(l,1,"sky",c.sky); rgb(l,1,"bounce",c.bounce); rgb(l,1,"rim",c.rim); rgb(l,1,"fog",c.fog);
     c.spawn_count = array(l, 1, "spawns", max_array_size<ClientSpawn>());
-    require(l, c.spawn_count > 0, "empty initial deployment");
+    require(l, c.spawn_count > 0 && c.spawn_count <= c.actor_limit, "invalid initial deployment size");
     auto *spawns = static_cast<ClientSpawn *>(
         assets::asset_allocate(p.arena, size_t(c.spawn_count) * sizeof(ClientSpawn), alignof(ClientSpawn)));
     require(l, spawns != nullptr, "spawn budget exceeded");
@@ -462,18 +462,37 @@ int parse_visuals(lua_State *l) {
             lua_pop(l,1);
         }
         for(unsigned j=0;j<3;++j)require(l,r.bounds_min[j]<=r.bounds_max[j],"invalid rig bounds");
-        r.equipment_count=array(l,t,"equipment",max_array_size<VisualEquipmentDef>());
-        auto *items=static_cast<VisualEquipmentDef *>(assets::asset_allocate(p.arena,size_t(r.equipment_count)*sizeof(VisualEquipmentDef),alignof(VisualEquipmentDef)));
-        require(l,!r.equipment_count||items,"equipment budget");
-        for(uint32_t j=0;j<r.equipment_count;++j){
-            lua_rawgeti(l,-1,int(j+1));require(l,lua_istable(l,-1),"equipment visual");
-            const int it=lua_gettop(l);auto &e=items[j];e={};
-            string(l,it,"resource",e.resource,sizeof(e.resource));string(l,it,"mesh",e.mesh,sizeof(e.mesh));
-            require(l,visual_find_material(c,e.mesh,&m),"missing equipment mesh binding");lua_pop(l,1);
+        const char *attachment_keys[]{"equipment","cargo"};
+        uint32_t *counts[]{&r.equipment_count,&r.cargo_count};
+        const VisualEquipmentDef **dest_items[]{&r.equipment,&r.cargo};
+        for(unsigned slot=0;slot<2;++slot){
+            const uint32_t count=array(l,t,attachment_keys[slot],max_array_size<VisualEquipmentDef>());
+            auto *items=static_cast<VisualEquipmentDef *>(assets::asset_allocate(p.arena,size_t(count)*sizeof(VisualEquipmentDef),alignof(VisualEquipmentDef)));
+            require(l,!count||items,"attachment budget");
+            for(uint32_t j=0;j<count;++j){
+                lua_rawgeti(l,-1,int(j+1));require(l,lua_istable(l,-1),"attachment visual");
+                const int it=lua_gettop(l);auto &e=items[j];e={};
+                string(l,it,"resource",e.resource,sizeof(e.resource));string(l,it,"mesh",e.mesh,sizeof(e.mesh));
+                require(l,visual_find_material(c,e.mesh,&m),"missing attachment mesh binding");lua_pop(l,1);
+            }
+            lua_pop(l,1);
+            if(count)qsort(items,count,sizeof(VisualEquipmentDef),[](const void *a,const void *b){return strcmp(static_cast<const VisualEquipmentDef *>(a)->resource,static_cast<const VisualEquipmentDef *>(b)->resource);});
+            for(uint32_t j=1;j<count;++j)require(l,strcmp(items[j-1].resource,items[j].resource)!=0,"duplicate attachment resource");
+            *counts[slot]=count;*dest_items[slot]=items;
         }
-        lua_pop(l,1);if(r.equipment_count)qsort(items,r.equipment_count,sizeof(VisualEquipmentDef),[](const void *a,const void *b){return strcmp(static_cast<const VisualEquipmentDef *>(a)->resource,static_cast<const VisualEquipmentDef *>(b)->resource);});
-        for(uint32_t j=1;j<r.equipment_count;++j)require(l,strcmp(items[j-1].resource,items[j].resource)!=0,"duplicate equipment resource");
-        r.equipment=items;lua_pop(l,1);
+        if(r.cargo_count){
+            const char *bounds_keys[]{"cargo_bounds_min","cargo_bounds_max"};
+            float *bounds_dest[]{r.cargo_bounds_min,r.cargo_bounds_max};
+            for(unsigned j=0;j<2;++j){
+                require(l,array(l,t,bounds_keys[j],3)==3,"cargo bounds");
+                for(unsigned k=0;k<3;++k){lua_rawgeti(l,-1,int(k+1));const double value=lua_tonumber(l,-1);
+                    require(l,lua_type(l,-1)==LUA_TNUMBER&&isfinite(value)&&fabs(value)<=FLT_MAX,"cargo bounds value");
+                    bounds_dest[j][k]=float(value);lua_pop(l,1);}
+                lua_pop(l,1);
+            }
+            for(unsigned j=0;j<3;++j)require(l,r.cargo_bounds_min[j]<=r.cargo_bounds_max[j],"invalid cargo bounds");
+        }
+        lua_pop(l,1);
     }
     lua_pop(l,1);if(c.actor_rig_count)qsort(rigs,c.actor_rig_count,sizeof(VisualActorRig),[](const void *a,const void *b){return strcmp(static_cast<const VisualActorRig *>(a)->mesh,static_cast<const VisualActorRig *>(b)->mesh);});
     for(uint32_t i=1;i<c.actor_rig_count;++i)require(l,strcmp(rigs[i-1].mesh,rigs[i].mesh)!=0,"duplicate actor rig mesh");

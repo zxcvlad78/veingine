@@ -14,10 +14,10 @@ namespace veingine::examples::veinbash {
 struct EquipmentMeshAsset {uint32_t resource;assets::AssetHandle mesh,material;};
 struct ActorSkinAsset {
     assets::AssetHandle rig,palette;
-    renderer3d::Bounds3D bounds;
-    uint32_t idle_clip,move_clip,equipment_count;
+    renderer3d::Bounds3D bounds,cargo_bounds;
+    uint32_t idle_clip,move_clip,equipment_count,cargo_count;
     float move_speed,transition_seconds,forward_yaw,turn_speed;
-    EquipmentMeshAsset *equipment;
+    EquipmentMeshAsset *equipment,*cargo;
 };
 struct ClientAssets {
     assets::AssetServer *server{};

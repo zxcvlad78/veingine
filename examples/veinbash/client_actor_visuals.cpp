@@ -11,7 +11,7 @@ namespace veingine::examples::veinbash {
 namespace {
 namespace r3=renderer3d;
 struct VisualMotion {
-    ecs::EcsEntity tool{};
+    ecs::EcsEntity tool{},cargo{};
     float x{},z{},yaw{},fade_elapsed{};
     uint32_t previous_frame{},fade_from{};
     bool blending{};
@@ -19,26 +19,79 @@ struct VisualMotion {
 template<typename T>T *get(World &w,ecs::EcsEntity e,ecs::EcsComponent id){
     return static_cast<T *>(ecs::ecs_get(w.ecs,e,id));
 }
-bool equipment_visual(World &w,const r3::RenderComponents &ids,InventoryLedger *ledger,
-                      const ActorSkinAsset &skin,ecs::EcsEntity actor,const VisualMotion &state,const r3::SkinRenderer &pose){
-    if(!state.tool.generation)return true;
-    auto *visibility=get<scene::Visibility>(w,state.tool,w.scene.visibility);
-    auto *mesh=get<r3::MeshRenderer>(w,state.tool,ids.mesh);
-    auto *render_pose=get<r3::SkinRenderer>(w,state.tool,ids.skin);
-    if(!visibility||!mesh||!render_pose)return false;
+bool attachment_visual(World &w,const r3::RenderComponents &ids,ecs::EcsEntity child,
+                       const EquipmentMeshAsset *choice,const r3::SkinRenderer &pose){
+    if(!child.generation)return !choice;
+    auto *visibility=get<scene::Visibility>(w,child,w.scene.visibility);
+    if(!visibility)return false;
+    visibility->visible=choice!=nullptr;
+    if(!choice)return true; // do not touch hidden mesh or palette each tick
+    auto *mesh=get<r3::MeshRenderer>(w,child,ids.mesh);
+    auto *render_pose=get<r3::SkinRenderer>(w,child,ids.skin);
+    if(!mesh||!render_pose)return false;
     *render_pose=pose;
+    mesh->mesh=choice->mesh;mesh->material=choice->material;
+    return true;
+}
+bool selected_attachment(const World &w,InventoryLedger *ledger,const ActorSkinAsset &skin,ecs::EcsEntity actor,
+                         const EquipmentMeshAsset **tool,const EquipmentMeshAsset **cargo){
+    *tool=nullptr;*cargo=nullptr;
+    if(!skin.equipment_count&&!skin.cargo_count)return true;
     InventoryTotals stock{};
     if(!inventory_totals(ledger,actor,&stock))return false;
-    visibility->visible=false;
     for(uint32_t i=0;i<skin.equipment_count;++i){
         const auto &e=skin.equipment[i];
         if(e.resource!=stock.equipped)continue;
         uint64_t count{};
         if(!inventory_quantity(ledger,actor,e.resource,&count))return false;
-        if(!count)break;
-        mesh->mesh=e.mesh;mesh->material=e.material;visibility->visible=true;break;
+        if(count)*tool=&e;
+        break;
+    }
+    // A representative bundle depicts the dominant carried material. The
+    // ledger, not the current order, determines whether cargo appears.
+    double mass=0;
+    const bool possible_cargo=stock.units>uint64_t(stock.equipped!=inventory_no_tool);
+    for(uint32_t i=0;possible_cargo&&i<skin.cargo_count;++i){
+        const auto &e=skin.cargo[i];uint64_t count{};
+        if(!inventory_quantity(ledger,actor,e.resource,&count))return false;
+        if(e.resource==stock.equipped&&count)--count;
+        const double weight=double(count)*w.content->resources[e.resource].unit_mass;
+        if(weight>mass){mass=weight;*cargo=&e;}
     }
     return true;
+}
+bool update_attachments(World &w,const r3::RenderComponents &ids,InventoryLedger *ledger,
+                        const ActorSkinAsset &skin,ecs::EcsEntity actor,const VisualMotion &state,const r3::SkinRenderer &pose){
+    const EquipmentMeshAsset *tool{},*cargo{};
+    return selected_attachment(w,ledger,skin,actor,&tool,&cargo)&&
+           attachment_visual(w,ids,state.tool,tool,pose)&&attachment_visual(w,ids,state.cargo,cargo,pose);
+}
+bool spawn_attachment(World &w,const r3::RenderComponents &ids,ecs::EcsEntity actor,
+                      const r3::MeshRenderer &body,const r3::SkinRenderer &pose,const EquipmentMeshAsset &item,
+                      const r3::Bounds3D &bounds,ecs::EcsEntity *out){
+    const ecs::EcsComponent types[]{ids.mesh,ids.skin};
+    if(ecs::ecs_spawn(w.ecs,{types,2},out)!=ecs::ECS_OK)return false;
+    r3::MeshRenderer draw=body;draw.mesh=item.mesh;draw.material=item.material;draw.bounds=bounds;
+    scene::Parent parent{actor};scene::Visibility visible{false};
+    return ecs::ecs_set(w.ecs,*out,ids.mesh,&draw)==ecs::ECS_OK&&
+           ecs::ecs_set(w.ecs,*out,ids.skin,&pose)==ecs::ECS_OK&&
+           ecs::ecs_set(w.ecs,*out,w.scene.parent,&parent)==ecs::ECS_OK&&
+           ecs::ecs_add(w.ecs,*out,w.scene.visibility,&visible)==ecs::ECS_OK;
+}
+bool attachment_matches(World &w,const r3::RenderComponents &ids,ecs::EcsEntity child,
+                        const EquipmentMeshAsset *expected,const r3::SkinRenderer &pose,bool *visible){
+    if(!child.generation){*visible=false;return expected==nullptr;}
+    const auto *v=get<scene::Visibility>(w,child,w.scene.visibility);
+    if(!v||v->visible!=(expected!=nullptr))return false;
+    *visible=v->visible;
+    if(!expected)return true;
+    const auto *m=get<r3::MeshRenderer>(w,child,ids.mesh);
+    const auto *p=get<r3::SkinRenderer>(w,child,ids.skin);
+    if(!m||!p||p->frame_a!=pose.frame_a||
+       p->frame_b!=pose.frame_b||p->mix!=pose.mix||p->palette.owner!=pose.palette.owner||p->palette.slot!=pose.palette.slot||
+       p->palette.generation!=pose.palette.generation)return false;
+    return (m->mesh.owner==expected->mesh.owner&&m->mesh.slot==expected->mesh.slot&&m->mesh.generation==expected->mesh.generation&&
+       m->material.owner==expected->material.owner&&m->material.slot==expected->material.slot&&m->material.generation==expected->material.generation);
 }
 bool palette_sample(const ClientAssets &assets,const ActorSkinAsset &skin,const animation::AnimationPlayer &player,
                     uint32_t *a,uint32_t *b){
@@ -71,40 +124,34 @@ bool actor_visual_attach(World &w,const renderer3d::RenderComponents &ids,const 
     r3::SkinRenderer render_pose{skin.palette,0,0,player.sample.fraction};
     if(!palette_sample(assets,skin,player,&render_pose.frame_a,&render_pose.frame_b))return false;
     state.previous_frame=render_pose.frame_a;
-    if(skin.equipment_count){
-        const ecs::EcsComponent types[]{ids.mesh,ids.skin};
-        if(ecs::ecs_spawn(w.ecs,{types,2},&state.tool)!=ecs::ECS_OK)return false;
-        r3::MeshRenderer tool=body;tool.mesh=skin.equipment[0].mesh;tool.material=skin.equipment[0].material;
-        scene::Parent parent{actor};scene::Visibility visible{false};
-        if(ecs::ecs_set(w.ecs,state.tool,ids.mesh,&tool)!=ecs::ECS_OK||
-           ecs::ecs_set(w.ecs,state.tool,ids.skin,&render_pose)!=ecs::ECS_OK||
-           ecs::ecs_set(w.ecs,state.tool,w.scene.parent,&parent)!=ecs::ECS_OK||
-           ecs::ecs_add(w.ecs,state.tool,w.scene.visibility,&visible)!=ecs::ECS_OK||
-           !equipment_visual(w,ids,stock,skin,actor,state,render_pose))return false;
-    }
+    if((skin.equipment_count&&!spawn_attachment(w,ids,actor,body,render_pose,skin.equipment[0],skin.bounds,&state.tool))||
+       (skin.cargo_count&&!spawn_attachment(w,ids,actor,body,render_pose,skin.cargo[0],skin.cargo_bounds,&state.cargo))||
+       !update_attachments(w,ids,stock,skin,actor,state,render_pose))return false;
     return ecs::ecs_add(w.ecs,actor,ids.skin,&render_pose)==ecs::ECS_OK&&
            ecs::ecs_add(w.ecs,actor,visual.animation,&player)==ecs::ECS_OK&&
            ecs::ecs_add(w.ecs,actor,visual.state,&state)==ecs::ECS_OK;
 }
-bool actor_visual_equipment_matches(World &w,const renderer3d::RenderComponents &ids,const ActorVisualComponents &visual,
+bool actor_visual_equipment_matches(World &w,const r3::RenderComponents &ids,const ActorVisualComponents &visual,
                                     const ClientAssets &assets,InventoryLedger *stock,ecs::EcsEntity e,bool *visible) {
     if(!visible||!stock)return false;
     const auto *a=get<Actor>(w,e,w.actor);const auto *state=get<VisualMotion>(w,e,visual.state);
     const auto *pose=get<r3::SkinRenderer>(w,e,ids.skin);
     if(!a||!state||!pose||a->definition>=assets.actor_count)return false;
-    const auto &skin=assets.skins[a->definition];InventoryTotals totals{};
-    if(!inventory_totals(stock,e,&totals))return false;
-    const EquipmentMeshAsset *expected{};
-    for(uint32_t i=0;i<skin.equipment_count;++i)if(skin.equipment[i].resource==totals.equipped){expected=skin.equipment+i;break;}
-    if(!state->tool.generation){*visible=false;return expected==nullptr;}
-    const auto *v=get<scene::Visibility>(w,state->tool,w.scene.visibility);
-    const auto *m=get<r3::MeshRenderer>(w,state->tool,ids.mesh);
-    const auto *p=get<r3::SkinRenderer>(w,state->tool,ids.skin);
-    if(!v||!m||!p||v->visible!=(expected!=nullptr)||p->frame_a!=pose->frame_a||
-       p->frame_b!=pose->frame_b||p->mix!=pose->mix||p->palette.owner!=pose->palette.owner||p->palette.slot!=pose->palette.slot||
-       p->palette.generation!=pose->palette.generation)return false;
-    *visible=v->visible;
-    return !expected||(m->mesh.owner==expected->mesh.owner&&m->mesh.slot==expected->mesh.slot&&m->mesh.generation==expected->mesh.generation);
+    const auto &skin=assets.skins[a->definition];
+    const EquipmentMeshAsset *tool{},*cargo{};
+    return selected_attachment(w,stock,skin,e,&tool,&cargo)&&attachment_matches(w,ids,state->tool,tool,*pose,visible);
+}
+bool actor_visual_cargo_matches(World &w,const r3::RenderComponents &ids,const ActorVisualComponents &visual,
+                                const ClientAssets &assets,InventoryLedger *stock,ecs::EcsEntity e,bool *visible,uint32_t *resource){
+    if(!visible||!resource||!stock)return false;
+    const auto *a=get<Actor>(w,e,w.actor);const auto *state=get<VisualMotion>(w,e,visual.state);
+    const auto *pose=get<r3::SkinRenderer>(w,e,ids.skin);
+    if(!a||!state||!pose||a->definition>=assets.actor_count)return false;
+    const auto &skin=assets.skins[a->definition];
+    const EquipmentMeshAsset *tool{},*cargo{};
+    if(!selected_attachment(w,stock,skin,e,&tool,&cargo))return false;
+    *resource=cargo?cargo->resource:UINT32_MAX;
+    return attachment_matches(w,ids,state->cargo,cargo,*pose,visible);
 }
 bool actor_visual_update(World &w,const renderer3d::RenderComponents &ids,const ActorVisualComponents &visual,
                          const ClientAssets &assets,InventoryLedger *stock,double dt){
@@ -158,7 +205,7 @@ bool actor_visual_update(World &w,const renderer3d::RenderComponents &ids,const 
                 else m.blending=false;
             }
             m.previous_frame=pose.mix<.5f?pose.frame_a:pose.frame_b;
-            if(!equipment_visual(w,ids,stock,skin,batch.entities[i],m,pose)){fprintf(stderr,"Equipment state failed\n");return false;}
+            if(!update_attachments(w,ids,stock,skin,batch.entities[i],m,pose)){fprintf(stderr,"Attachment state failed\n");return false;}
         }
     }
     if(status!=ecs::ECS_END)fprintf(stderr,"Visual query ended status=%u\n",unsigned(status));

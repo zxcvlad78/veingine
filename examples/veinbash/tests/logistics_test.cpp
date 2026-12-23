@@ -40,7 +40,7 @@ struct Fixture {
 struct HaulSeed {
     uint64_t source_timber{}, carried_timber{}, site_planks{}, site_timber{};
 };
-static void fixture(Fixture &f, bool storage_full, const HaulSeed *haul = nullptr) {
+static void fixture(Fixture &f, bool storage_full, const HaulSeed *haul = nullptr,uint64_t retry_ns=0) {
     char error[256]{};
     check(v::content_load(&f.c, source, sizeof(source) - 1, limits, error, sizeof(error)), "content");
     uint32_t worker{}, unarmed{}, store{}, mill{};
@@ -61,6 +61,7 @@ static void fixture(Fixture &f, bool storage_full, const HaulSeed *haul = nullpt
     f.outputs[0] = {f.plank, 3};
     f.recipes[0] = {mill, UINT64_C(600000000), f.inputs, f.outputs, 1, 1};
     f.defs.content = &f.c;
+    f.defs.blocked_retry_ns=retry_ns;
     f.defs.actors = f.actors_def;
     f.defs.actor_count = 2;
     f.defs.buildings = f.buildings;
@@ -456,6 +457,53 @@ static void haul_stock_race() {
           "finite exact order resumes after source replenishment");
     shutdown(f);
 }
+// A real one-cell crossing blocked by another actor. Temporary congestion
+// retains its route and starts no work; permanent congestion pauses on budget.
+static void blocked_retry(bool clear_blocker){
+    Fixture f{};constexpr uint64_t retry_ns=UINT64_C(2000000000);
+    fixture(f,false,nullptr,retry_ns);
+    for(uint32_t row=0;row<v::map_rows(f.w.map);++row){
+        uint32_t crossing{};float x{},z{};
+        check(v::map_world_to_cell(f.w.map,.5f,-5.5f,&crossing),"crossing coordinate");
+        const uint32_t cell=row*v::map_columns(f.w.map)+crossing%v::map_columns(f.w.map);
+        check(v::map_cell_center(f.w.map,cell,&x,&z),"wall cell center");
+        if(cell!=crossing)check(v::map_set_cost(f.w.map,cell,0),"single passable crossing");
+    }
+    const auto *worker=static_cast<const v::Actor *>(e::ecs_get_const(f.w.ecs,f.worker,f.w.actor));
+    check(worker!=nullptr,"worker definition");
+    const v::ActorSpawn spawn{f.owner,worker->definition,.5f,-5.5f};e::EcsEntity blocker{};
+    check(v::actors_spawn(f.actors,&spawn,1,&blocker)==v::ACTORS_OK,"stationary physical crossing blocker");
+    check(v::logistics_assign(f.log,f.owner,f.worker,v::logistics_deposit_entity(f.log,0),f.store)==v::LOGISTICS_OK,"assign real crossing route");
+    bool blocked=false;v::LogisticsTask task{};
+    for(uint32_t i=0;i<100;++i){
+        tick(f);
+        const auto *move=static_cast<const v::MoveOrder *>(e::ecs_get_const(f.w.ecs,f.worker,f.w.movement));
+        check(move&&v::logistics_task(f.log,f.worker,&task),"wait route task");
+        if(move->state==v::MOVE_BLOCKED){
+            blocked=true;
+            check(task.phase==v::LOGISTICS_TO_DEPOSIT&&task.elapsed_ns<retry_ns&&move->route.generation,"temporary wait retains actual route");
+            break;
+        }
+    }
+    check(blocked&&remaining(f,0)==5&&!qty(f,f.worker,f.timber),"blocked worker cannot extract remotely");
+    if(clear_blocker){
+        check(v::actors_move(f.actors,f.owner,&blocker,1,1.5f,-4.5f)==v::ACTORS_OK,"move physical blocker off crossing");
+        for(unsigned i=0;i<400;++i){
+            tick(f);check(v::logistics_task(f.log,f.worker,&task),"resumed work task");
+            if(qty(f,f.store,f.timber))break;
+            check(task.phase!=v::LOGISTICS_PAUSED,"temporary crossing blockage resolves before budget");
+        }
+        check(qty(f,f.store,f.timber)>0,"actual worker crosses after blockage and delivers cargo");
+    }else{
+        for(unsigned i=0;i<20&&task.phase!=v::LOGISTICS_PAUSED;++i){
+            tick(f);check(v::logistics_task(f.log,f.worker,&task),"permanent block wait");
+        }
+        check(task.phase==v::LOGISTICS_PAUSED&&task.status==v::LOGISTICS_BLOCKED&&remaining(f,0)==5&&
+              !qty(f,f.store,f.timber),"permanent block pauses after bounded wait without stock loss");
+    }
+    shutdown(f);
+}
+
 int main() {
     placement();
     delivery(false);
@@ -466,5 +514,6 @@ int main() {
     haul_stale(true);
     haul_stale(false);
     haul_stock_race();
+    blocked_retry(true);blocked_retry(false);
     puts("logistics tests passed");
 }
