@@ -1753,8 +1753,16 @@ bool hud(Client &c) {
             r3::ScreenPoint3D pt{};
             if(project_ground(c,start->x,start->z,&pt)){
                 char label[144];snprintf(label,sizeof(label),"SUGGESTED HQ [%s]",c.config->input[7]);
-                tile(c,{pt.x-8,pt.y-30,ui::ui_measure_text(c.font.font,label,strlen(label)).x*.71f+16,25},panel,tint);
-                text(c,pt.x,pt.y-27,label,tint,.71f);
+                const ui::UiRect suggested{pt.x-8,pt.y-30,ui::ui_measure_text(c.font.font,label,strlen(label)).x*.71f+16,25};
+                const ui::UiRect cursor_label{clamp(c.mx+12,0,float(c.w)-280),
+                    clamp(c.my-30,float(c.config->header_height),float(c.h-c.config->hud_height)-27),272,25};
+                const bool cursor_in_field=c.my>c.config->header_height&&c.my<c.h-c.config->hud_height;
+                const bool overlaps=cursor_in_field&&suggested.x<cursor_label.x+cursor_label.width&&
+                    cursor_label.x<suggested.x+suggested.width&&suggested.y<cursor_label.y+cursor_label.height&&
+                    cursor_label.y<suggested.y+suggested.height;
+                // When aiming at the suggested site its real cursor status
+                // takes priority; two overlapping labels are unreadable.
+                if(!overlaps){tile(c,suggested,panel,tint);text(c,pt.x,pt.y-27,label,tint,.71f);}
             }
         }
         float x{},z{};
