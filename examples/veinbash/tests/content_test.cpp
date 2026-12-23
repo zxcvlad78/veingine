@@ -1,5 +1,6 @@
 #include "content/content.hpp"
 #include "simulation/world/world.hpp"
+#include "simulation/world/world_identity.hpp"
 #include "simulation/actors/actors.hpp"
 #include "veingine/ecs/component.hpp"
 #include "asset_wait.hpp"
@@ -65,18 +66,36 @@ int main(int argc, char **argv) {
     {
         constexpr char hybrid_source[]=R"LUA(
 return {version=3,prefabs={
- {id='hybrid',components={identity={name='Mobile assembly'},mesh={key='assembly.mesh'},health={hp=18},motion={speed=1,radius=.4},footprint={width=1,depth=1},item_mass={unit_mass=3}}},
+ {id='hybrid',components={identity={name='Mobile assembly'},mesh={key='assembly.mesh'},health={hp=18},motion={speed=1,radius=.8},footprint={width=1,depth=1},item_mass={unit_mass=3}}},
+ {id='hall',components={footprint={width=1,depth=1}}},
  {id='scenery',components={mesh={key='scenery.mesh'}}}},
- map={columns=2,rows=2,cell_size=10,costs={1,1,1,1},starts={{id='start',building='hybrid',x=0,z=0}}}}
+ map={columns=8,rows=8,cell_size=2,costs=(function() local c={} for i=1,64 do c[i]=1 end return c end)(),starts={{id='start',building='hall',x=-5,z=-5}}}}
 )LUA";
         Content hybrid{};check(load(&hybrid,hybrid_source,error,sizeof(error)),"independent overlapping capabilities",error);
         uint32_t p{},r{},a{},b{};
-        check(hybrid.prefab_count==2&&hybrid.resource_count==1&&hybrid.actor_count==1&&hybrid.building_count==1&&
+        check(hybrid.prefab_count==3&&hybrid.resource_count==1&&hybrid.actor_count==1&&hybrid.building_count==2&&
               content_find_prefab(hybrid,"hybrid",&p)&&content_find_resource(hybrid,"hybrid",&r)&&
               content_find_actor(hybrid,"hybrid",&a)&&content_find_building(hybrid,"hybrid",&b)&&
               hybrid.resources[r]==hybrid.actors[a]&&hybrid.actors[a]==hybrid.buildings[b]&&hybrid.buildings[b]==hybrid.prefabs+p&&
               prefab_unit_mass(*hybrid.resources[r])==3&&prefab_motion(*hybrid.actors[a])&&prefab_footprint(*hybrid.buildings[b])&&
               !prefab_attack(*hybrid.actors[a]),"one composition shared by every matching catalog, absent capability explicit");
+        {
+            namespace e=veingine::ecs;namespace scene=veingine::scene;
+            World world{};e::EcsEntity owner{},hq{},mover{};
+            uint32_t hall{};check(content_find_building(hybrid,"hall",&hall)&&world_create(&world,&hybrid,{{12,32,32},1<<20,1<<20}),"mixed composed world");
+            check(world_add_player(&world,hall,&owner)==e::ECS_OK&&world_place_headquarters(&world,owner,-5,-5,&hq)==PLACEMENT_OK,"actual static HQ");
+            check(world_check_building_placement(&world,owner,b,3,3)==PLACEMENT_INVALID,"mixed Motion/Footprint cannot install static stamp");
+            auto *actors=actors_create(&world,{4,2,1<<20,64,4,8});const ActorSpawn spawn{owner,a,-3,-1};
+            check(actors&&actors_spawn(actors,&spawn,1,&mover)==ACTORS_OK&&e::ecs_has(world.ecs,mover,world.footprint)&&
+                  !world_placed_footprint(world,mover)&&!e::ecs_has(world.ecs,mover,world.construction_state)&&world_identity(world,mover)!=0,
+                  "mixed mobile prefab is actual native actor with enclosing circle and no static stamp");
+            const auto rev=map_revision(world.map);check(actors_move(actors,owner,&mover,1,3,-1)==ACTORS_OK,"mixed physical move");
+            for(uint32_t tick=0;tick<48;++tick)check(actors_tick(actors,.25f),"mixed movement tick");
+            const auto *pose=static_cast<const scene::Transform *>(e::ecs_get_const(world.ecs,mover,world.scene.local));
+            check(pose&&pose->translation.x==3&&pose->translation.z==-1&&map_revision(world.map)==rev,"moving mixed prefab reaches goal without invalidating global static terrain");
+            actors_destroy(actors);world_destroy(&world);
+        }
+        invalid(&hybrid,"return {version=3,prefabs={{id='bad',components={motion={speed=1,radius=1},footprint={width=1,depth=1}}}},map={columns=2,rows=2,cell_size=2,costs={1,1,1,1},starts={{id='bad',building='bad',x=0,z=0}}}}","mixed mobile headquarters rejected at load");
         invalid(&hybrid,"return {version=3,prefabs={{id='bad',components={unknown={}}}},map={}}","unknown component rejected");
         content_destroy(&hybrid);
     }
@@ -88,19 +107,46 @@ return {version=3,prefabs={
         const veingine::schema::Schema *extra[]{&custom,&tag};auto custom_limits=limits;custom_limits.additional_schemas=extra;custom_limits.additional_schema_count=2;
         constexpr char authored[]=R"LUA(local costs={} for i=1,36 do costs[i]=1 end return {version=3,prefabs={
  {id='hall',components={identity={name='Hall'},mesh={key='hall.mesh'},health={hp=1},footprint={width=1,depth=1},custom={weight=3.25},marker={}}},
- {id='tagonly',components={marker={}}}, {id='invisible_mover',components={motion={speed=1,radius=.2}}}},map={columns=6,rows=6,cell_size=2,costs=costs,starts={{id='start',building='hall',x=0,z=0}}}})LUA";
+ {id='landmark',components={mesh={key='rock.mesh'},footprint={width=.75,depth=.5},custom={weight=6.5},marker={}}},
+ {id='tagonly',components={marker={}}}, {id='invisible_mover',components={motion={speed=1,radius=.2}}}},map={columns=6,rows=6,cell_size=2,costs=costs,starts={{id='start',building='hall',x=0,z=0}},objects={{prefab='landmark',x=3,z=3,yaw=.4,scale=2},{prefab='tagonly',x=-3,z=3,yaw=0,scale=1},{prefab='landmark',x=-3,z=1,yaw=0,scale=1.75,components={footprint={width=.6,depth=.8,foundation_max_height_delta=.125}}}}}})LUA";
         Content moddable{};check(load(&moddable,authored,error,sizeof(error),custom_limits),"caller registered custom prefab components",error);
         uint32_t i{},j{};check(content_find_prefab(moddable,"hall",&i)&&content_find_prefab(moddable,"tagonly",&j),"custom prefabs found");
         const auto *value=static_cast<const Custom *>(prefab_component(moddable.prefabs[i],custom));
         check(value&&reinterpret_cast<uintptr_t>(value)%alignof(Custom)==0&&value->weight==3.25f&&
               prefab_component(moddable.prefabs[i],tag)&&prefab_component(moddable.prefabs[j],tag)&&!prefab_component(moddable.prefabs[j],custom),"over-aligned custom payload and zero-size tags");
         namespace e=veingine::ecs;
-        World world{};check(world_create(&world,&moddable,{{8,32,32},1<<20}),"live prefab component registry");
+        World world{};check(world_create(&world,&moddable,{{16,32,32},1<<20,1<<20}),"live prefab component registry");
         e::EcsEntity owner{},hall{},marker{};
         check(world_add_player(&world,0,&owner)==e::ECS_OK&&world_place_headquarters(&world,owner,0,0,&hall)==PLACEMENT_OK,"actual composed hall");
         check(world_spawn_prefab(world,moddable.prefabs[j],{},1,&marker)==e::ECS_OK,"tag-only runtime entity without actor/building assumptions");
         const auto *custom_binding=veingine::ecsdb::database_find(world.prefab_database,custom.key);
         const auto *tag_binding=veingine::ecsdb::database_find(world.prefab_database,tag.key);
+        const auto landmark=world_map_object(world,0),nonvisual=world_map_object(world,1);
+        const auto *placed=world_placed_footprint(world,landmark);
+        const auto *shape=static_cast<const Footprint *>(e::ecs_get_const(world.ecs,landmark,world.footprint));
+        const auto *payload=static_cast<const Custom *>(e::ecs_get_const(world.ecs,landmark,custom_binding->component));
+        uint32_t landmark_id{};check(content_find_prefab(moddable,"landmark",&landmark_id)&&landmark.generation&&nonvisual.generation&&
+            world_prefab(world,landmark)==moddable.prefabs+landmark_id&&world_prefab(world,nonvisual)==moddable.prefabs+j&&
+            !moddable.objects[0].mesh&&!moddable.objects[0].width&&!moddable.objects[0].depth&&
+            !strcmp(map_object_mesh(moddable,moddable.objects[0]),"rock.mesh")&&payload&&payload->weight==6.5f&&shape&&shape->width==1.5f&&shape->depth==1.f&&
+            placed&&placed->active&&e::ecs_has(world.ecs,landmark,tag_binding->component)&&e::ecs_has(world.ecs,nonvisual,tag_binding->component)&&
+            !world_placed_footprint(world,nonvisual)&&world_identity(world,landmark)&&world_identity(world,nonvisual)&&
+            world_resolve_identity(world,world_identity(world,landmark))==landmark,"named placement native custom payload, tags, scaled exact footprint, identity and nonvisual composition");
+        const auto overridden=world_map_object(world,2);
+        const auto *actual_override=static_cast<const Footprint *>(e::ecs_get_const(world.ecs,overridden,world.footprint));
+        const auto *override_stamp=world_placed_footprint(world,overridden);
+        TerrainCellRect expected_override{};
+        check(overridden.generation&&world_prefab(world,overridden)==world_prefab(world,landmark)&&actual_override&&
+            actual_override->width==.6f&&actual_override->depth==.8f&&actual_override->foundation_max_height_delta==.125f&&
+            override_stamp&&override_stamp->active&&map_footprint_cells(world.map,-3,1,.6f,.8f,&expected_override)&&
+            override_stamp->cells.x0==expected_override.x0&&override_stamp->cells.x1==expected_override.x1&&
+            override_stamp->cells.z0==expected_override.z0&&override_stamp->cells.z1==expected_override.z1&&
+            world_identity(world,overridden)&&shape->width==1.5f&&shape->depth==1.f,
+            "native instance override replaces default physical footprint independently of visual scale, same prefab and exact stamp");
+        uint16_t occupied{};const uint32_t cell=placed->cells.x0+placed->cells.z0*map_columns(world.map);
+        check(map_occupancy_count(world.map,cell,&occupied)&&occupied==1,"named placement exact installed contribution");
+        MapOccupancyChange release{};check(world_prepare_occupancy_release(world,landmark,&release)&&world_commit_occupancy_release(world,landmark,release)&&
+             !world_commit_occupancy_release(world,landmark,release)&&map_occupancy_count(world.map,cell,&occupied)&&!occupied,"named stamp releases exact previous rectangle once");
         check(custom_binding&&tag_binding&&e::ecs_has(world.ecs,hall,world.footprint)&&e::ecs_has(world.ecs,hall,world.health)&&
               !e::ecs_has(world.ecs,hall,world.motion)&&e::ecs_has(world.ecs,hall,tag_binding->component)&&
               e::ecs_has(world.ecs,marker,tag_binding->component)&&!e::ecs_has(world.ecs,marker,world.health)&&
@@ -160,6 +206,12 @@ return {version=3,prefabs={
             "return {version=3,prefabs={{id='hall',components={identity={name='Hall'},mesh={key='hall.mesh'},health={hp=1},footprint={width=.4,depth=.4}}"
     "}},map={columns=2,rows=2,cell_size=2,costs={1,1,1,1},starts={{id='start',building='hall',x=-1,z=-1}},";
         const char *bad[]{
+            "objects={{prefab='unknown',x=0,z=0,yaw=0,scale=1}}}}",
+            "objects={{prefab='hall',mesh='tree.mesh',x=0,z=0,yaw=0,scale=1}}}}",
+            "objects={{prefab='hall',width=1,x=0,z=0,yaw=0,scale=1}}}}",
+            "objects={{prefab='hall',x=0,z=0,yaw=0,scale=1,components={footprint={width=.2,depth=-1}}}}}}",
+            "objects={{prefab='hall',x=0,z=0,yaw=0,scale=1,components={health={hp=3}}}}}}",
+            "objects={{mesh='tree.mesh',x=0,z=0,yaw=0,scale=1,width=1,depth=1,components={footprint={width=1,depth=1}}}}}}",
             "objects={{mesh='tree.mesh',x=0,z=0,yaw=0,scale=1,width=0,depth=1}}}}",
             "objects={{mesh='tree.mesh',x=1.9,z=0,yaw=0,scale=1,width=1,depth=1}}}}",
             "objects={{mesh='tree.mesh',x=0,z=0,yaw=0,scale=0,width=0,depth=0}}}}",

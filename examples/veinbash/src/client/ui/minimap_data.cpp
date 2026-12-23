@@ -145,9 +145,11 @@ bool minimap_base_data(const Content &c,const ClientPalette &palette,const float
     // Static decorations with meaningful footprints, excluding finite resource
     // deposits: their occupancy is drawn from observed live simulation state.
     for(uint32_t i=0;i<c.object_count;++i){
-        const auto &o=c.objects[i];if((o.resource&&*o.resource)||(o.width==0&&o.depth==0))continue;
+        const auto &o=c.objects[i];Footprint shape{};
+        if(!map_object_shape(c,o,&shape)){free(data);return false;}
+        if((o.resource&&*o.resource)||(shape.width==0&&shape.depth==0))continue;
         TerrainCellRect rect{};
-        if(!terrain_footprint_cells(t,o.x,o.z,o.width,o.depth,&rect)){free(data);return false;}
+        if(!terrain_footprint_cells(t,o.x,o.z,shape.width,shape.depth,&rect)){free(data);return false;}
         for(uint32_t z=rect.z0;z<rect.z1;++z)for(uint32_t x=rect.x0;x<rect.x1;++x)paint(pixels,z*t.columns+x,palette.map_obstacle);
     }
     *out=data;*out_size=size;return true;

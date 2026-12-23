@@ -519,8 +519,9 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
     const uint32_t object_count=c->object_count;
     for(uint32_t i=0;i<object_count;++i){
         c=client_content(a);if(!c)return false;
-        const char *mesh=c->objects[i].mesh;
-        if(!mesh||strlen(mesh)>=sizeof(path))return false;
+        const char *mesh=map_object_mesh(*c,c->objects[i]);
+        if(!mesh)continue;
+        if(strlen(mesh)>=sizeof(path))return false;
         strcpy(path,mesh);assets::AssetHandle mh{},mat{};
         if(!load_bound_mesh(a,path,&mh,&mat))return false;
     }
@@ -545,7 +546,8 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
     uint32_t deposit_index=legacy_count;
     for(uint32_t i=0;i<c->object_count;++i){
         const auto &object=c->objects[i];if(!object.resource)continue;
-        if(!client_bound_mesh(a,object.mesh,&a.deposit_meshes[deposit_index],&a.deposit_materials[deposit_index]))return false;
+        const char *mesh=map_object_mesh(*c,object);
+        if(mesh&&!client_bound_mesh(a,mesh,&a.deposit_meshes[deposit_index],&a.deposit_materials[deposit_index]))return false;
         ++deposit_index;
     }
     const auto *v=visuals(a);if(!v)return false;

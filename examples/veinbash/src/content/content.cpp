@@ -224,6 +224,7 @@ StartSite start(lua_State *l, Parse &p, int t) {
     if (p.copying) {
         require(l, find_catalog(p.data.buildings, p.data.building_count, building_id, &s.building),
                 "start references unknown building");
+        require(l,!prefab_motion(*p.data.buildings[s.building]),"starting headquarters cannot have Motion");
         const auto &b = *prefab_footprint(*p.data.buildings[s.building]);
         require(l, terrain_footprint_clear(p.data.terrain, s.x, s.z, b.width, b.depth),
                 "start building footprint outside map or blocked terrain");
@@ -377,15 +378,39 @@ void map_objects(lua_State *l, Parse &p, int map) {
     for (uint32_t i = 0; i < data.object_count; ++i) {
         lua_rawgeti(l, list, int(i + 1));
         const int t = lua_gettop(l);
-        const char *const allowed[]{"mesh", "x", "z", "yaw", "scale", "width", "depth", "harvest"};
+        const char *const allowed[]{"prefab", "components", "mesh", "x", "z", "yaw", "scale", "width", "depth", "harvest"};
         keys(l, t, allowed);
-        MapObject object{string_field(l, p, t, "mesh", StringKind::path, true),
-                               number_field(l, t, "x", false),
-                               number_field(l, t, "z", false),
-                               number_field(l, t, "yaw", false),
-                               number_field(l, t, "scale", true),
-                               number_field(l, t, "width", false, true),
-                               number_field(l, t, "depth", false, true)};
+        MapObject object{};
+        object.x=number_field(l,t,"x",false);object.z=number_field(l,t,"z",false);
+        object.yaw=number_field(l,t,"yaw",false);object.scale=number_field(l,t,"scale",true);
+        field(l,t,"prefab");const bool named=!lua_isnil(l,-1);lua_pop(l,1);
+        if(named){
+            const char *id=string_field(l,p,t,"prefab",StringKind::key,false);
+            const char *const duplicates[]{"mesh","width","depth"};
+            for(const char *key:duplicates){field(l,t,key);const bool absent=lua_isnil(l,-1);lua_pop(l,1);
+                require(l,absent,"named map placement cannot duplicate prefab mesh/footprint");}
+            if(p.copying){
+                require(l,content_find_prefab(data,id,&object.prefab),"map placement references unknown prefab");
+                require(l,!prefab_motion(*map_object_prefab(data,object)),"static map placement cannot have Motion");
+            }
+        }else{
+            object.mesh=string_field(l,p,t,"mesh",StringKind::path,true);
+            object.width=number_field(l,t,"width",false,true);object.depth=number_field(l,t,"depth",false,true);
+        }
+        // Instance dimensions use the same registered native schema and
+        // numeric codec as prefab payloads. Only Footprint replacement is
+        // supported here: it must already exist in the shared prefab, and
+        // its final physical dimensions are not multiplied by visual scale.
+        field(l,t,"components");
+        if(!lua_isnil(l,-1)){
+            require(l,named&&lua_type(l,-1)==LUA_TTABLE,"map instance components require a named prefab");
+            const char *const overrides[]{"footprint"};keys(l,lua_gettop(l),overrides);
+            require(l,ecsdb::draft_read_lua(p.draft,l,-1),"invalid native map instance footprint");
+            const auto *shape=static_cast<const Footprint *>(ecsdb::draft_value(p.draft,footprint_schema.key));
+            require(l,shape&&(!p.copying||prefab_footprint(*map_object_prefab(data,object))),"instance footprint requires shared native Footprint");
+            object.width=shape->width;object.depth=shape->depth;object.foundation_max_height_delta=shape->foundation_max_height_delta;
+        }
+        lua_pop(l,1);
         field(l,t,"harvest");
         if(!lua_isnil(l,-1)){
             const int h=lua_gettop(l);
@@ -399,14 +424,16 @@ void map_objects(lua_State *l, Parse &p, int map) {
             object.interact_range=number_field(l,h,"interact_range",true);
         }
         lua_pop(l,1);
-        const double left = double(object.x) - double(object.width) / 2;
-        const double right = double(object.x) + double(object.width) / 2;
-        const double bottom = double(object.z) - double(object.depth) / 2;
-        const double top = double(object.z) + double(object.depth) / 2;
+        Footprint shape{};
+        require(l,map_object_shape(data,object,&shape),"invalid map placement prefab footprint");
+        const double left = double(object.x) - double(shape.width) / 2;
+        const double right = double(object.x) + double(shape.width) / 2;
+        const double bottom = double(object.z) - double(shape.depth) / 2;
+        const double top = double(object.z) + double(shape.depth) / 2;
         require(l, object.x >= -half_w && object.x < half_w &&
                        object.z >= -half_d && object.z < half_d &&
-                       ((object.width == 0 && object.depth == 0) ||
-                        (object.width > 0 && object.depth > 0 && left < right && bottom < top &&
+                       ((shape.width == 0 && shape.depth == 0) ||
+                        (shape.width > 0 && shape.depth > 0 && left < right && bottom < top &&
                          left >= -half_w && right <= half_w && bottom >= -half_d && top <= half_d)),
                 "invalid static object footprint or position");
         if (p.copying)

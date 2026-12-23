@@ -186,7 +186,7 @@ bool create_zone(ClientAudio *a,Zone &z){
     if(!z.anchors||!z.slots||!z.desired||!z.distances)return false;
     if(z.definition.kind==ZONE_OBJECTS){
         for(uint32_t i=0;i<c.object_count;++i){
-            const auto &object=c.objects[i];if(!bound_mesh(z,object.mesh))continue;
+            const auto &object=c.objects[i];if(!bound_mesh(z,map_object_mesh(c,object)))continue;
             const auto &position=a->object_anchors[i];
             if(!add_anchor(a,z,position.x,position.y,position.z))return false;
         }
@@ -301,7 +301,7 @@ void retire_object(ClientAudio *a,uint32_t deposit){
     const auto &object=content.objects[index];
     const auto &position=a->object_anchors[index];
     for(uint32_t i=0;i<a->zone_count;++i){
-        auto &z=a->zones[i];if(!bound_mesh(z,object.mesh))continue;
+        auto &z=a->zones[i];if(!bound_mesh(z,map_object_mesh(*a->world->content,object)))continue;
         const uint32_t k=anchor_index(a,z,position.x,position.z);if(k==UINT32_MAX)continue;
         auto &anchor=z.anchors[k];if(!anchor.count)continue;
         anchor.x-=position.x;anchor.y-=position.y;anchor.z-=position.z;--anchor.count;z.selection_valid=false;

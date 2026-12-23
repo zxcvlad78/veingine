@@ -238,7 +238,8 @@ bool create_world(Client &c) {
     for(uint32_t i=0;i<c.content->object_count;++i){
         const auto &object=c.content->objects[i];if(object.resource)continue;assets::AssetHandle mesh{},material{};
         const auto entity=world_map_object(c.match->world,i);
-        if(!entity.generation||!client_bound_mesh(c.assets,object.mesh,&mesh,&material)||
+        const char *key=map_object_mesh(*c.content,object);
+        if(!entity.generation||(key&&!client_bound_mesh(c.assets,key,&mesh,&material))||
            !attach(c,entity,mesh,material,UINT32_MAX))return false;
     }
     const auto *visual=client_visuals(c.assets);

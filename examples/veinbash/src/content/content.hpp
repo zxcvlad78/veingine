@@ -3,6 +3,7 @@
 #include "content/prefab.hpp"
 #include "veingine/assets/loader.hpp"
 #include <stddef.h>
+#include <float.h>
 #include <stdint.h>
 
 namespace veingine::examples::veinbash {
@@ -14,16 +15,22 @@ struct StartSite {
     uint32_t building; // index into buildings
     float x, z;        // world position on the centered map
 };
-// Authored static world object. Uniform visual scale and yaw in radians.
-// width/depth are final world-space axis-aligned footprint metres, not scaled
-// again by the renderer. Both zero means a passable decoration; otherwise both
-// are strictly positive. Authored order remains stable for presentation.
+// Authored static placement. Named prefab instances share authored Mesh and
+// native capabilities. By default scale converts prefab Footprint to final
+// world-space metres; a schema-validated native Footprint instance override
+// can instead author measured final dimensions independently of visual scale.
+// yaw is visual (axis-aligned stamp). Legacy inline records retain explicit
+// final dimensions and mesh; named placements never duplicate prefab mesh.
 struct MapObject {
     const char *mesh;
     float x, z, yaw, scale, width, depth;
     const char *resource{}, *required_tool{}; // optional resource source
     uint64_t quantity{}, work_ns{};
     float interact_range{};
+    uint32_t prefab{UINT32_MAX}; // resolved global prefab index; sentinel legacy inline placement
+    // width/depth also hold the optional named native instance override;
+    // both zero means use prefab default (or passable if absent).
+    float foundation_max_height_delta{};
 };
 // Full-width capsule around an authored segment, clipped at map bounds.
 // Cost is a positive upper bound: paths never increase/reopen blocked cells.
@@ -51,6 +58,30 @@ struct Content {
     const MapPath *paths{};
     uint32_t path_count{};
 };
+inline const PrefabDefinition *map_object_prefab(const Content &c,const MapObject &o){
+    return c.prefabs&&o.prefab<c.prefab_count?c.prefabs+o.prefab:nullptr;
+}
+inline const char *map_object_mesh(const Content &c,const MapObject &o){
+    if(o.prefab==UINT32_MAX)return o.mesh;
+    const auto *p=map_object_prefab(c,o);return p?prefab_mesh(*p):nullptr;
+}
+inline bool map_object_shape(const Content &c,const MapObject &o,Footprint *out){
+    if(!out)return false;
+    if(o.prefab==UINT32_MAX){*out={o.width,o.depth,o.foundation_max_height_delta};return true;}
+    const auto *p=map_object_prefab(c,o);if(!p)return false;
+    const auto *shape=prefab_footprint(*p);
+    if(o.width!=0||o.depth!=0){
+        const Footprint instance{o.width,o.depth,o.foundation_max_height_delta};
+        if(!shape||!schema::schema_value_valid(footprint_schema,&instance))return false;
+        *out=instance;return true;
+    }
+    if(!shape){*out={};return true;}
+    const double width=double(shape->width)*o.scale,depth=double(shape->depth)*o.scale;
+    if(!(width>0&&width<=FLT_MAX&&depth>0&&depth<=FLT_MAX))return false;
+    const Footprint scaled{float(width),float(depth),shape->foundation_max_height_delta};
+    if(!(scaled.width>0&&scaled.depth>0))return false;
+    *out=scaled;return true;
+}
 struct ContentLimits {
     uint32_t max_entries; // aggregate prefabs + start sites + map objects + paths + bridges
     size_t max_host_bytes;

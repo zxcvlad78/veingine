@@ -29,24 +29,27 @@ bool static_objects(World &w,const Content &content) {
     if ((content.object_count && !content.objects) || (content.start_count && !content.starts))
         return false;
     for (uint32_t i=0;i<content.object_count;++i) {
-        const auto &o=content.objects[i];
-        uint32_t cell{};float y{};
-        if (!o.mesh||!*o.mesh||!isfinite(o.scale)||o.scale<=0||!isfinite(o.yaw)||
-            !map_world_to_cell(map,o.x,o.z,&cell)||!map_sample(map,o.x,o.z,&y))return false;
-        const bool blocking=o.width!=0||o.depth!=0;
+        const auto &o=content.objects[i];const auto *prefab=map_object_prefab(content,o);
+        uint32_t cell{};float y{};Footprint shape{};
+        if ((o.prefab!=UINT32_MAX&&(!prefab||prefab_motion(*prefab)))||
+            (!prefab&&(!o.mesh||!*o.mesh))||!isfinite(o.scale)||o.scale<=0||!isfinite(o.yaw)||
+            !map_object_shape(content,o,&shape)||!map_world_to_cell(map,o.x,o.z,&cell)||!map_sample(map,o.x,o.z,&y))return false;
+        const bool blocking=shape.width!=0||shape.depth!=0;
         TerrainCellRect cells{};
-        if(blocking&&!map_footprint_cells(map,o.x,o.z,o.width,o.depth,&cells))return false;
+        if(blocking&&!map_footprint_cells(map,o.x,o.z,shape.width,shape.depth,&cells))return false;
         // The entity owns the same transform and footprint used by harvesting,
         // placement and presentation. No second client-side object is spawned.
         const ecs::EcsComponent ids[]{w.scene.local,w.map_object,w.occupancy,w.footprint};
         auto &entity=w.map_objects[i];scene::Transform tr{};
         tr.translation={o.x,y,o.z};tr.scale={o.scale,o.scale,o.scale};tr.rotation={0,sinf(o.yaw*.5f),0,cosf(o.yaw*.5f)};
         const MapObjectRef ref{i};
-        if(!world_identity_prepare(w,1)||ecs::ecs_spawn(w.ecs,{ids,blocking?4u:2u},&entity)!=ecs::ECS_OK||
-           ecs::ecs_set(w.ecs,entity,w.scene.local,&tr)!=ecs::ECS_OK||
+        if(!world_identity_prepare(w,1))return false;
+        const auto spawned=prefab?world_spawn_prefab(w,*prefab,{ids,blocking?3u:2u},1,&entity):
+            ecs::ecs_spawn(w.ecs,{ids,blocking?4u:2u},&entity);
+        if(spawned!=ecs::ECS_OK||ecs::ecs_set(w.ecs,entity,w.scene.local,&tr)!=ecs::ECS_OK||
            ecs::ecs_set(w.ecs,entity,w.map_object,&ref)!=ecs::ECS_OK)return false;
         if(blocking){
-            const Footprint shape{o.width,o.depth,0};const PlacedFootprint stamp{cells,true};
+            const PlacedFootprint stamp{cells,true};
             if(ecs::ecs_set(w.ecs,entity,w.footprint,&shape)!=ecs::ECS_OK||
                ecs::ecs_set(w.ecs,entity,w.occupancy,&stamp)!=ecs::ECS_OK||
                !map_replace_occupancy(map,nullptr,&cells))return false;
@@ -57,7 +60,7 @@ bool static_objects(World &w,const Content &content) {
     // as actor movement and buildings, after static geometry is installed.
     for (uint32_t i = 0; i < content.start_count; ++i) {
         const auto &start = content.starts[i];
-        if (start.building >= content.building_count)
+        if (start.building >= content.building_count||prefab_motion(*content.buildings[start.building]))
             return false;
         const auto &building = *content.buildings[start.building];
         if (!map_footprint_clear(map, start.x, start.z, prefab_width(building), prefab_depth(building)) ||

@@ -85,10 +85,10 @@ local ridges={
  {x=37.5,z=-20.5,rx=7,rz=7,scale=1.05,yaw=.65,foot=4.10,quantity=240,range=4.5}
 }
 local outcrops={
- {x=-17,z=13,rx=4.5,rz=4.5,mesh="models/deposit_ore_outcrop.mesh",resource="iron",quantity=120,work_ns=2300000000},
- {x=17,z=-13,rx=4.5,rz=4.5,mesh="models/deposit_ore_outcrop.mesh",resource="iron",quantity=90,work_ns=2300000000},
- {x=-13,z=17,rx=4.5,rz=4.5,mesh="models/deposit_stone_outcrop.mesh",resource="stone",quantity=180,work_ns=2200000000},
- {x=27,z=-15,rx=4.5,rz=4.5,mesh="models/deposit_stone_outcrop.mesh",resource="stone",quantity=150,work_ns=2200000000}
+ {x=-17,z=13,rx=4.5,rz=4.5,prefab="iron_outcrop",resource="iron",quantity=120,work_ns=2300000000},
+ {x=17,z=-13,rx=4.5,rz=4.5,prefab="iron_outcrop",resource="iron",quantity=90,work_ns=2300000000},
+ {x=-13,z=17,rx=4.5,rz=4.5,prefab="stone_outcrop",resource="stone",quantity=180,work_ns=2200000000},
+ {x=27,z=-15,rx=4.5,rz=4.5,prefab="stone_outcrop",resource="stone",quantity=150,work_ns=2200000000}
 }
 local function inside(x,z,p)
  return ((x-p.x)/p.rx)^2+((z-p.z)/p.rz)^2<1
@@ -98,10 +98,33 @@ local function random()
  seed=(seed*48271)%2147483647
  return seed/2147483647
 end
+-- Shared native placement compositions. Individual physical measurements
+-- below replace the default Footprint using the same native descriptor;
+-- visual scale never rounds those independently authored final metres.
+local map_prefabs={
+ {id="forest_grass",components={mesh={key="models/forest_grass_dense.mesh"}}},
+ {id="forest_shrub",components={mesh={key="models/forest_shrub.mesh"}}},
+ {id="forest_spruce",components={mesh={key="models/forest_spruce.mesh"},footprint={width=1.0,depth=1.0}}},
+ {id="forest_pine",components={mesh={key="models/forest_pine.mesh"},footprint={width=1.2,depth=1.2}}},
+ {id="rock_ridge",components={mesh={key="models/rock_ridge.mesh"},footprint={width=3.866,depth=3.866}}},
+ {id="iron_outcrop",components={mesh={key="models/deposit_ore_outcrop.mesh"},footprint={width=1.5,depth=1.5}}},
+ {id="stone_outcrop",components={mesh={key="models/deposit_stone_outcrop.mesh"},footprint={width=1.5,depth=1.5}}}
+}
+local map_prefab_by_id={}
+for _,p in ipairs(map_prefabs) do map_prefab_by_id[p.id]=p end
 local objects={}
-local function object(mesh,x,z,scale,yaw,foot,resource,quantity,work,range,tool)
- objects[#objects+1]={mesh=mesh,x=x,z=z,scale=scale,yaw=yaw,width=foot,depth=foot,
+local function object(prefab,x,z,scale,yaw,foot,resource,quantity,work,range,tool)
+ local o={prefab=prefab,x=x,z=z,scale=scale,yaw=yaw,
   harvest={resource=resource,quantity=quantity,work_ns=work,interact_range=range,required_tool=tool}}
+ if foot then o.components={footprint={width=foot,depth=foot}} end
+ objects[#objects+1]=o
+end
+local function placement_footprint(o)
+ local override=o.components and o.components.footprint
+ if override then return override.width,override.depth end
+ local default=map_prefab_by_id[o.prefab].components.footprint
+ if not default then return 0,0 end
+ return default.width*o.scale,default.depth*o.scale
 end
 -- Distinct dense crowns frame the clearing. Only root/trunk footprint blocks;
 -- canopy extends above the actual navigable terrain.
@@ -116,7 +139,7 @@ for gz=-52,52,tree_step do for gx=-68,68,tree_step do
  if wooded and bank_clear(x,z,2.4) and path_clear(x,z,1.8) and random()<.88 then
   local scale=.83+random()*.42
   local spruce=random()<.64
-  object(spruce and "models/forest_spruce.mesh" or "models/forest_pine.mesh",
+  object(spruce and "forest_spruce" or "forest_pine",
          x,z,scale,(random()*2-1)*math.pi,(spruce and 1.0 or 1.2)*scale,"timber",math.floor(40*scale^3),1800000000,2.8,"axe")
  end
 end end
@@ -137,21 +160,21 @@ for gz=-24,36,grass_step do for gx=-52,48,grass_step do
     not (math.abs(x+23)<3.8 and math.abs(z-8)<3.8) and
     not (math.abs(x-23)<3.8 and math.abs(z+8)<3.8) then
   -- Slightly broader overlapping crowns preserve the exact same harvest locations and stock.
-  object("models/forest_grass_dense.mesh",x,z,.72+random()*.70,(random()*2-1)*math.pi,0,"fiber",1,1000000000,1.2)
+  object("forest_grass",x,z,.72+random()*.70,(random()*2-1)*math.pi,nil,"fiber",1,1000000000,1.2)
  end
 end end
 -- Major rock formations: visually chunky terrain landmarks. Full conservative
 -- footprint is authored from native bounds (diameter 3.866 m), not passable art.
 for _,o in ipairs(ridges) do
- object("models/rock_ridge.mesh",o.x,o.z,o.scale,o.yaw,o.foot,"stone",o.quantity,2200000000,o.range,"pickaxe")
+ object("rock_ridge",o.x,o.z,o.scale,o.yaw,o.foot,"stone",o.quantity,2200000000,o.range,"pickaxe")
 end
 -- Standing trees near settlements replace the former disconnected timber
 -- pile. Each is a single rooted harvest entity with finite physical stock.
-object("models/forest_pine.mesh",-33,6,1.12,.28,1.344,"timber",56,1800000000,2.8,"axe")
-object("models/forest_spruce.mesh",33,-5,1.15,-.42,1.15,"timber",60,1800000000,2.8,"axe")
+object("forest_pine",-33,6,1.12,.28,1.344,"timber",56,1800000000,2.8,"axe")
+object("forest_spruce",33,-5,1.15,-.42,1.15,"timber",60,1800000000,2.8,"axe")
 -- Exposed mineral seams: the matching native outcrop is the resource entity.
 for _,o in ipairs(outcrops) do
- object(o.mesh,o.x,o.z,1,0,1.5,o.resource,o.quantity,o.work_ns,2.8,"pickaxe")
+ object(o.prefab,o.x,o.z,1,0,nil,o.resource,o.quantity,o.work_ns,2.8,"pickaxe")
 end
 -- Woodland shrubs have an actual small woody silhouette and finite plant
 -- fibre stock. These hand-placed candidates are appended after all previous
@@ -175,12 +198,13 @@ for _,p in ipairs(shrubs) do
     not (math.abs(x+23)<6 and math.abs(z-8)<6) and
     not (math.abs(x-23)<6 and math.abs(z+8)<6)
  if open then for _,o in ipairs(objects) do
-  if o.width>0 and math.abs(x-o.x)<o.width*.5+radius and math.abs(z-o.z)<o.depth*.5+radius then
+  local width,depth=placement_footprint(o)
+  if width>0 and math.abs(x-o.x)<width*.5+radius and math.abs(z-o.z)<depth*.5+radius then
    open=false;break
   end
  end end
  if open then
-  object("models/forest_shrub.mesh",x,z,scale,yaw,0,"fiber",3,1600000000,1.5)
+  object("forest_shrub",x,z,scale,yaw,nil,"fiber",3,1600000000,1.5)
  end
 end
 -- Authored world elevations in metres at shared vertices. Broad ridges and
@@ -262,10 +286,8 @@ for z=0,rows do
  end
  heights[#heights+1]=h
 end end
-return {
- version=3,
- -- Component compositions, independently discoverable by gameplay systems.
- prefabs={
+-- Component compositions, independently discoverable by gameplay systems.
+local prefabs={
   {id="timber",components={identity={name="Timber"},item_mass={unit_mass=4.8}}},
   {id="fiber",components={identity={name="Plant fiber"},item_mass={unit_mass=.1}}},
   {id="stone",components={identity={name="Darkstone"},item_mass={unit_mass=12}}},
@@ -290,7 +312,10 @@ return {
   {id="ash_wolf",components={identity={name="Ash Wolf"},health={hp=74},motion={speed=.95,radius=.34},vision={sight=20},attack={damage=8,reach=.42,period_ns=1000000000,impact_ns=600000000},appearance={race="wolf",scale_min=.90,scale_max=1.14}}},
   {id="hearth",components={inventory_capacity={units=500,mass_kg=1800},interaction_access={offset_x=0,offset_z=6,range=1.5},identity={name="Cinder Hearth"},mesh={key="models/hearth.mesh"},health={hp=780},vision={sight=26},footprint={width=6,depth=6,foundation_max_height_delta=.05}}},
   {id="sawmill",components={inventory_capacity={units=120,mass_kg=500},interaction_access={offset_x=0,offset_z=6,range=1.7},identity={name="Timber Workshop"},mesh={key="models/sawmill.mesh"},health={hp=420},vision={sight=12},footprint={width=6,depth=6,foundation_max_height_delta=.3}}},
-  {id="smelter",components={inventory_capacity={units=120,mass_kg=650},interaction_access={offset_x=0,offset_z=6,range=1.7},identity={name="Iron Smelter"},mesh={key="models/smelter.mesh"},health={hp=560},vision={sight=12},footprint={width=6,depth=6,foundation_max_height_delta=.3}}}},
+  {id="smelter",components={inventory_capacity={units=120,mass_kg=650},interaction_access={offset_x=0,offset_z=6,range=1.7},identity={name="Iron Smelter"},mesh={key="models/smelter.mesh"},health={hp=560},vision={sight=12},footprint={width=6,depth=6,foundation_max_height_delta=.3}}}}
+for _,p in ipairs(map_prefabs) do prefabs[#prefabs+1]=p end
+return {
+ version=3,prefabs=prefabs,
  map={
   columns=columns,rows=rows,cell_size=cell_size,costs=costs,heights=heights,max_gradient=.85,
   water_level=water_level,bridges={bridge},objects=objects,paths=paths,
