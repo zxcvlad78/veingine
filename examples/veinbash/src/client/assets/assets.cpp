@@ -254,7 +254,7 @@ bool client_assets_open(ClientAssets *out, const char *root, const char *view_co
     // loaders and 1 authored particle definition. This is a technical registry cap.
     constexpr uint32_t startup_types=16+2+1;
     a.server = assets::asset_server_create(
-        {root, a.limits.max_entries + 128, startup_types, 8, 1, 1024, 16 * 1024 * 1024, 128 * 1024 * 1024, 4096});
+        {root, a.limits.max_entries + 128, startup_types, startup_pending, 1, startup_path_bytes, 16 * 1024 * 1024, 128 * 1024 * 1024, 4096});
     return a.server && assets::asset_register(a.server, client_config_loader(), &a.config_type)==assets::ASSET_OK &&
            request_ready(a.server,a.config_type,view_config,&a.config);
 }
@@ -285,7 +285,7 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
         assets::asset_register(a.server,match_config_loader(),&a.match_type)!=assets::ASSET_OK||
         !request_ready(a.server,a.match_type,match_config,&a.match)||
         !request_ready(a.server,a.environment_type,environment_config,&a.environment)||
-        !request_ready(a.server, a.content_type, scenario, &a.content) ||
+        !request_ready(a.server,a.content_type,scenario,&a.content)||
         !request_ready(a.server,a.economy_type,economy_config,&a.economy)||
         !request_ready(a.server,a.visual_type,visual_config,&a.visuals)||!create_materials(a))
         return false;
