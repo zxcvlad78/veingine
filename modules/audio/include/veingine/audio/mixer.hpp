@@ -23,6 +23,16 @@ void audio_destroy(AudioMixer *mixer);
 // Bus indices [0, max_buses); all bus gains and master start at one.
 bool audio_set_master_gain(AudioMixer *mixer, float gain);
 bool audio_set_bus_gain(AudioMixer *mixer, uint32_t bus, float gain);
+// Optional conservative per-bus peak bound before master gain. Zero disables
+// it (legacy behavior). Uses actual decoded clip peaks and current positional
+// gains, with immediate safe reduction and time-based release, not sample
+// compression. Budget in normalized PCM units; release_seconds > 0.
+bool audio_set_bus_peak_budget(AudioMixer *,uint32_t bus,float budget,float release_seconds);
+struct AudioBusMixStats {float predicted_peak,scale;uint32_t voices;};
+struct AudioMixStats {uint64_t mixed_frames,clipped_samples;float preclip_peak;};
+bool audio_bus_mix_stats(AudioMixer *,uint32_t bus,AudioBusMixStats *);
+bool audio_mix_stats(AudioMixer *,AudioMixStats *);
+
 // Allocation-free offline mixing; unavailable while a playback device is open.
 bool audio_mix(AudioMixer *mixer, float *stereo, size_t frames);
 

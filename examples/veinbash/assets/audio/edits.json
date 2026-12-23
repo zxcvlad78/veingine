@@ -368,5 +368,149 @@
     "gain_db": -11.6,
     "loop_crossfade_s": 1.5,
     "source_page": "https://zvukipro.com/priroda/94-zvuki-vodopada.html#815"
+  },
+  {
+    "output": "field_grass_step_0.wav",
+    "source": "assets/audio/recordings/grass_boots.flac",
+    "sha256": "8d2a0d1ff1738dbec18b8128ddb03fc7f1fcb6b2c60ed34b9e55c8dc18bfcb07",
+    "trim_s": [
+      1.335,
+      1.66
+    ],
+    "gain_db": 10.0,
+    "source_page": "https://bigsoundbank.com/steps-in-the-tall-grass-s1024.html",
+    "download_url": "https://bigsoundbank.com/UPLOAD/flac/1024.flac",
+    "license": "CC0-1.0",
+    "author": "Joseph SARDIN",
+    "title": "Steps in the tall grass",
+    "fade_after_resample": true
+  },
+  {
+    "output": "field_grass_step_1.wav",
+    "source": "assets/audio/recordings/grass_boots.flac",
+    "sha256": "8d2a0d1ff1738dbec18b8128ddb03fc7f1fcb6b2c60ed34b9e55c8dc18bfcb07",
+    "trim_s": [
+      3.24,
+      3.57
+    ],
+    "gain_db": 6.0,
+    "source_page": "https://bigsoundbank.com/steps-in-the-tall-grass-s1024.html",
+    "download_url": "https://bigsoundbank.com/UPLOAD/flac/1024.flac",
+    "license": "CC0-1.0",
+    "author": "Joseph SARDIN",
+    "title": "Steps in the tall grass",
+    "fade_after_resample": true
+  },
+  {
+    "output": "field_grass_step_2.wav",
+    "source": "assets/audio/recordings/grass_boots.flac",
+    "sha256": "8d2a0d1ff1738dbec18b8128ddb03fc7f1fcb6b2c60ed34b9e55c8dc18bfcb07",
+    "trim_s": [
+      4.405,
+      4.68
+    ],
+    "gain_db": 8.0,
+    "source_page": "https://bigsoundbank.com/steps-in-the-tall-grass-s1024.html",
+    "download_url": "https://bigsoundbank.com/UPLOAD/flac/1024.flac",
+    "license": "CC0-1.0",
+    "author": "Joseph SARDIN",
+    "title": "Steps in the tall grass",
+    "fade_after_resample": true
+  },
+  {
+    "output": "field_grass_step_3.wav",
+    "source": "assets/audio/recordings/grass_boots.flac",
+    "sha256": "8d2a0d1ff1738dbec18b8128ddb03fc7f1fcb6b2c60ed34b9e55c8dc18bfcb07",
+    "trim_s": [
+      6.1,
+      6.45
+    ],
+    "gain_db": 8.0,
+    "source_page": "https://bigsoundbank.com/steps-in-the-tall-grass-s1024.html",
+    "download_url": "https://bigsoundbank.com/UPLOAD/flac/1024.flac",
+    "license": "CC0-1.0",
+    "author": "Joseph SARDIN",
+    "title": "Steps in the tall grass",
+    "fade_after_resample": true
+  },
+  {
+    "output": "field_wood_step_0.wav",
+    "source": "assets/audio/recordings/wood_steps.flac",
+    "sha256": "023fe4c6e9fcb1d35a1ec16258bf7b0a16540363fe9573879f894a18fc5b5793",
+    "trim_s": [
+      0.118,
+      0.46
+    ],
+    "gain_db": 9.0,
+    "source_page": "https://bigsoundbank.com/steps-on-a-wooden-floor-1-s1515.html",
+    "download_url": "https://bigsoundbank.com/UPLOAD/flac/1515.flac",
+    "license": "CC0-1.0",
+    "author": "Joseph SARDIN",
+    "title": "Steps on a Wooden Floor #1",
+    "fade_after_resample": true
+  },
+  {
+    "output": "field_wood_step_1.wav",
+    "source": "assets/audio/recordings/wood_steps.flac",
+    "sha256": "023fe4c6e9fcb1d35a1ec16258bf7b0a16540363fe9573879f894a18fc5b5793",
+    "trim_s": [
+      1.071,
+      1.365
+    ],
+    "gain_db": 7.0,
+    "source_page": "https://bigsoundbank.com/steps-on-a-wooden-floor-1-s1515.html",
+    "download_url": "https://bigsoundbank.com/UPLOAD/flac/1515.flac",
+    "license": "CC0-1.0",
+    "author": "Joseph SARDIN",
+    "title": "Steps on a Wooden Floor #1",
+    "fade_after_resample": true
+  },
+  {
+    "output": "field_wood_step_2.wav",
+    "source": "assets/audio/recordings/wood_steps.flac",
+    "sha256": "023fe4c6e9fcb1d35a1ec16258bf7b0a16540363fe9573879f894a18fc5b5793",
+    "trim_s": [
+      2.035,
+      2.41
+    ],
+    "gain_db": 7.0,
+    "source_page": "https://bigsoundbank.com/steps-on-a-wooden-floor-1-s1515.html",
+    "download_url": "https://bigsoundbank.com/UPLOAD/flac/1515.flac",
+    "license": "CC0-1.0",
+    "author": "Joseph SARDIN",
+    "title": "Steps on a Wooden Floor #1",
+    "fade_after_resample": true
+  },
+  {
+    "output": "field_wood_step_3.wav",
+    "source": "assets/audio/recordings/wood_steps.flac",
+    "sha256": "023fe4c6e9fcb1d35a1ec16258bf7b0a16540363fe9573879f894a18fc5b5793",
+    "trim_s": [
+      2.97,
+      3.3
+    ],
+    "gain_db": 5.0,
+    "source_page": "https://bigsoundbank.com/steps-on-a-wooden-floor-1-s1515.html",
+    "download_url": "https://bigsoundbank.com/UPLOAD/flac/1515.flac",
+    "license": "CC0-1.0",
+    "author": "Joseph SARDIN",
+    "title": "Steps on a Wooden Floor #1",
+    "fade_after_resample": true
+  },
+  {
+    "output": "field_stream_recorded.wav",
+    "source": "assets/audio/recordings/small_stream.ogg",
+    "sha256": "56f240b3b2b2db32a97cbd944ca02dd89f02c1f613b1c2fe6c825c68c4a7f7af",
+    "trim_s": [
+      33,
+      50.5
+    ],
+    "gain_db": -10.0,
+    "source_page": "https://bigsoundbank.com/small-stream-s0823.html",
+    "download_url": "https://bigsoundbank.com/UPLOAD/ogg/0823.ogg",
+    "license": "CC0-1.0",
+    "author": "Joseph SARDIN",
+    "title": "Small Stream",
+    "loop_crossfade_s": 1.5
   }
 ]

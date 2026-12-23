@@ -41,6 +41,9 @@ def export(src, edit):
     else:
         trim=f"atrim=start={start:.6f}:end={end:.6f},asetpts=PTS-STARTPTS"
         fade=min(.018,(end-start)/4)
+        # For newly authored cuts this can be selected explicitly, preserving
+        # old byte-exact reviewed edits; fade after resampling to avoid tiny endpoint ringing.
+        if edit.get("fade_after_resample"): trim+=",aresample=32000,aformat=channel_layouts=mono"
         run(["-y","-i",str(src),"-af",trim+f",volume={gain:.4f}dB,afade=t=in:d=0.004,afade=t=out:st={max(0.,end-start-fade):.6f}:d={fade:.6f}","-ar","32000","-ac","1","-c:a","pcm_s16le",str(dst)])
     return {**edit,**metrics(dst)}
 def export_mix(edit, downloads):
@@ -80,10 +83,10 @@ def main():
     entries=[]
     for edit in json.loads((ROOT/"edits.json").read_text()):
         origin,name=edit["source"].rsplit("/",1)
-        if origin not in ("Downloads","assets/audio") or Path(edit["output"]).name!=edit["output"]:
+        if origin not in ("Downloads","assets/audio","assets/audio/recordings") or Path(edit["output"]).name!=edit["output"]:
             raise RuntimeError("Invalid edit path")
-        src=(opts.downloads if origin=="Downloads" else ROOT)/name
-        entries.append({**edit,**metrics(OUT/edit["output"])} if opts.mix_only else export(src,edit))
+        src=(opts.downloads if origin=="Downloads" else ROOT/"recordings" if origin=="assets/audio/recordings" else ROOT)/name
+        entries.append({**edit,**metrics(OUT/edit["output"])} if opts.mix_only and (OUT/edit["output"]).exists() else export(src,edit))
     for edit in json.loads((ROOT/"mixes.json").read_text()):
         entries.append(export_mix(edit,opts.downloads))
     (OUT/"provenance.json").write_text(json.dumps(entries,indent=2)+"\n")

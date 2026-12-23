@@ -694,6 +694,231 @@
     "output_sha256": "20ee60d99b7dd81f767728459c069b5e5d914f17a125e73294da9a6158658e09"
   },
   {
+    "output": "field_grass_step_0.wav",
+    "source": "assets/audio/recordings/grass_boots.flac",
+    "sha256": "8d2a0d1ff1738dbec18b8128ddb03fc7f1fcb6b2c60ed34b9e55c8dc18bfcb07",
+    "trim_s": [
+      1.335,
+      1.66
+    ],
+    "gain_db": 10.0,
+    "source_page": "https://bigsoundbank.com/steps-in-the-tall-grass-s1024.html",
+    "download_url": "https://bigsoundbank.com/UPLOAD/flac/1024.flac",
+    "license": "CC0-1.0",
+    "author": "Joseph SARDIN",
+    "title": "Steps in the tall grass",
+    "fade_after_resample": true,
+    "frames": 10400,
+    "rate": 32000,
+    "channels": 1,
+    "duration": 0.325,
+    "peak_dbfs": -13.29,
+    "rms_dbfs": -27.2,
+    "seam_delta_pcm16": 1,
+    "first_strong_ms": 2.53,
+    "output_sha256": "aac7eb28f0c10e324009dd7b18566fd4f577a544570192835929af4c92c5bac8"
+  },
+  {
+    "output": "field_grass_step_1.wav",
+    "source": "assets/audio/recordings/grass_boots.flac",
+    "sha256": "8d2a0d1ff1738dbec18b8128ddb03fc7f1fcb6b2c60ed34b9e55c8dc18bfcb07",
+    "trim_s": [
+      3.24,
+      3.57
+    ],
+    "gain_db": 6.0,
+    "source_page": "https://bigsoundbank.com/steps-in-the-tall-grass-s1024.html",
+    "download_url": "https://bigsoundbank.com/UPLOAD/flac/1024.flac",
+    "license": "CC0-1.0",
+    "author": "Joseph SARDIN",
+    "title": "Steps in the tall grass",
+    "fade_after_resample": true,
+    "frames": 10560,
+    "rate": 32000,
+    "channels": 1,
+    "duration": 0.33,
+    "peak_dbfs": -12.17,
+    "rms_dbfs": -27.09,
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 1.91,
+    "output_sha256": "10a84812f0be46d75e6ee8efde65ee785f1733cf65324c95dba54f935b6a7149"
+  },
+  {
+    "output": "field_grass_step_2.wav",
+    "source": "assets/audio/recordings/grass_boots.flac",
+    "sha256": "8d2a0d1ff1738dbec18b8128ddb03fc7f1fcb6b2c60ed34b9e55c8dc18bfcb07",
+    "trim_s": [
+      4.405,
+      4.68
+    ],
+    "gain_db": 8.0,
+    "source_page": "https://bigsoundbank.com/steps-in-the-tall-grass-s1024.html",
+    "download_url": "https://bigsoundbank.com/UPLOAD/flac/1024.flac",
+    "license": "CC0-1.0",
+    "author": "Joseph SARDIN",
+    "title": "Steps in the tall grass",
+    "fade_after_resample": true,
+    "frames": 8800,
+    "rate": 32000,
+    "channels": 1,
+    "duration": 0.275,
+    "peak_dbfs": -12.07,
+    "rms_dbfs": -27.3,
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 1.78,
+    "output_sha256": "a3295ecbce81b8b116063c8ba0d98ea21e54915ccb95f4017f98b35a8bb1e0e9"
+  },
+  {
+    "output": "field_grass_step_3.wav",
+    "source": "assets/audio/recordings/grass_boots.flac",
+    "sha256": "8d2a0d1ff1738dbec18b8128ddb03fc7f1fcb6b2c60ed34b9e55c8dc18bfcb07",
+    "trim_s": [
+      6.1,
+      6.45
+    ],
+    "gain_db": 8.0,
+    "source_page": "https://bigsoundbank.com/steps-in-the-tall-grass-s1024.html",
+    "download_url": "https://bigsoundbank.com/UPLOAD/flac/1024.flac",
+    "license": "CC0-1.0",
+    "author": "Joseph SARDIN",
+    "title": "Steps in the tall grass",
+    "fade_after_resample": true,
+    "frames": 11200,
+    "rate": 32000,
+    "channels": 1,
+    "duration": 0.35,
+    "peak_dbfs": -12.79,
+    "rms_dbfs": -26.14,
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 1.69,
+    "output_sha256": "067e6fe54f0e3e5dfaae24b7de42fb15fbd9a3d9181e0ce3a0d595851641969b"
+  },
+  {
+    "output": "field_wood_step_0.wav",
+    "source": "assets/audio/recordings/wood_steps.flac",
+    "sha256": "023fe4c6e9fcb1d35a1ec16258bf7b0a16540363fe9573879f894a18fc5b5793",
+    "trim_s": [
+      0.118,
+      0.46
+    ],
+    "gain_db": 9.0,
+    "source_page": "https://bigsoundbank.com/steps-on-a-wooden-floor-1-s1515.html",
+    "download_url": "https://bigsoundbank.com/UPLOAD/flac/1515.flac",
+    "license": "CC0-1.0",
+    "author": "Joseph SARDIN",
+    "title": "Steps on a Wooden Floor #1",
+    "fade_after_resample": true,
+    "frames": 10944,
+    "rate": 32000,
+    "channels": 1,
+    "duration": 0.342,
+    "peak_dbfs": -13.09,
+    "rms_dbfs": -31.71,
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 8.53,
+    "output_sha256": "27bfe453456673dee61fb81dc915b92661602487834c46fef4cd7e5dea88f318"
+  },
+  {
+    "output": "field_wood_step_1.wav",
+    "source": "assets/audio/recordings/wood_steps.flac",
+    "sha256": "023fe4c6e9fcb1d35a1ec16258bf7b0a16540363fe9573879f894a18fc5b5793",
+    "trim_s": [
+      1.071,
+      1.365
+    ],
+    "gain_db": 7.0,
+    "source_page": "https://bigsoundbank.com/steps-on-a-wooden-floor-1-s1515.html",
+    "download_url": "https://bigsoundbank.com/UPLOAD/flac/1515.flac",
+    "license": "CC0-1.0",
+    "author": "Joseph SARDIN",
+    "title": "Steps on a Wooden Floor #1",
+    "fade_after_resample": true,
+    "frames": 9408,
+    "rate": 32000,
+    "channels": 1,
+    "duration": 0.294,
+    "peak_dbfs": -8.18,
+    "rms_dbfs": -32.46,
+    "seam_delta_pcm16": 1,
+    "first_strong_ms": 6.28,
+    "output_sha256": "650ffc9cd958dfa88288e39b65c45785f2c63420fee758e3cfd397f12bdf39ff"
+  },
+  {
+    "output": "field_wood_step_2.wav",
+    "source": "assets/audio/recordings/wood_steps.flac",
+    "sha256": "023fe4c6e9fcb1d35a1ec16258bf7b0a16540363fe9573879f894a18fc5b5793",
+    "trim_s": [
+      2.035,
+      2.41
+    ],
+    "gain_db": 7.0,
+    "source_page": "https://bigsoundbank.com/steps-on-a-wooden-floor-1-s1515.html",
+    "download_url": "https://bigsoundbank.com/UPLOAD/flac/1515.flac",
+    "license": "CC0-1.0",
+    "author": "Joseph SARDIN",
+    "title": "Steps on a Wooden Floor #1",
+    "fade_after_resample": true,
+    "frames": 12000,
+    "rate": 32000,
+    "channels": 1,
+    "duration": 0.375,
+    "peak_dbfs": -9.71,
+    "rms_dbfs": -29.01,
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 14.16,
+    "output_sha256": "e0c356398f8beaa5bab1527242e305c255b1d6e402957d3887260a6d2be3dc2c"
+  },
+  {
+    "output": "field_wood_step_3.wav",
+    "source": "assets/audio/recordings/wood_steps.flac",
+    "sha256": "023fe4c6e9fcb1d35a1ec16258bf7b0a16540363fe9573879f894a18fc5b5793",
+    "trim_s": [
+      2.97,
+      3.3
+    ],
+    "gain_db": 5.0,
+    "source_page": "https://bigsoundbank.com/steps-on-a-wooden-floor-1-s1515.html",
+    "download_url": "https://bigsoundbank.com/UPLOAD/flac/1515.flac",
+    "license": "CC0-1.0",
+    "author": "Joseph SARDIN",
+    "title": "Steps on a Wooden Floor #1",
+    "fade_after_resample": true,
+    "frames": 10560,
+    "rate": 32000,
+    "channels": 1,
+    "duration": 0.33,
+    "peak_dbfs": -9.39,
+    "rms_dbfs": -30.19,
+    "seam_delta_pcm16": 0,
+    "first_strong_ms": 6.75,
+    "output_sha256": "8a9b54b679b68e8a829a9c7b528dd8088d53b7f2376b9446833c7e67e7ac4d6a"
+  },
+  {
+    "output": "field_stream_recorded.wav",
+    "source": "assets/audio/recordings/small_stream.ogg",
+    "sha256": "56f240b3b2b2db32a97cbd944ca02dd89f02c1f613b1c2fe6c825c68c4a7f7af",
+    "trim_s": [
+      33,
+      50.5
+    ],
+    "gain_db": -10.0,
+    "source_page": "https://bigsoundbank.com/small-stream-s0823.html",
+    "download_url": "https://bigsoundbank.com/UPLOAD/ogg/0823.ogg",
+    "license": "CC0-1.0",
+    "author": "Joseph SARDIN",
+    "title": "Small Stream",
+    "loop_crossfade_s": 1.5,
+    "frames": 384000,
+    "rate": 24000,
+    "channels": 1,
+    "duration": 16.0,
+    "peak_dbfs": -13.15,
+    "rms_dbfs": -35.11,
+    "seam_delta_pcm16": 50,
+    "first_strong_ms": 0.0,
+    "output_sha256": "b00002189e57669afe8c098179c23883a9dd21e3ee6ab5feb1c9535ac103b9c3"
+  },
+  {
     "output": "ground_step_0.wav",
     "meaning": "Boot tread on vegetated ground: muted gravel foot contact and quiet actual foliage rustle",
     "layers": [
@@ -1146,7 +1371,7 @@
           0.004,
           0.095
         ],
-        "gain_db": -7,
+        "gain_db": -3.5,
         "delay_s": 0,
         "lowpass_hz": 1700
       },
@@ -1157,7 +1382,7 @@
           0.008,
           0.155
         ],
-        "gain_db": -6,
+        "gain_db": -2.5,
         "delay_s": 0.004,
         "lowpass_hz": 3800
       },
@@ -1168,7 +1393,7 @@
           6.397,
           6.65
         ],
-        "gain_db": -23,
+        "gain_db": -19.5,
         "delay_s": 0.041,
         "lowpass_hz": 3800
       }
@@ -1177,11 +1402,11 @@
     "rate": 32000,
     "channels": 1,
     "duration": 0.294,
-    "peak_dbfs": -14.16,
-    "rms_dbfs": -36.18,
-    "seam_delta_pcm16": 0,
+    "peak_dbfs": -10.66,
+    "rms_dbfs": -32.68,
+    "seam_delta_pcm16": 1,
     "first_strong_ms": 8.06,
-    "output_sha256": "59b7832ad4d21a1cc5ae95920bfe069fa2bad79557ebb17a8ec3fa206e9d82d9"
+    "output_sha256": "ebdd3fb18c56d5b4edbb7f6ddd125a8a6b8277e913ae38e2b047380d5ea0c917"
   },
   {
     "output": "mineral_handle_0.wav",
@@ -1194,7 +1419,7 @@
           0.255,
           0.64
         ],
-        "gain_db": -21,
+        "gain_db": -15.0,
         "delay_s": 0,
         "lowpass_hz": 4200
       },
@@ -1205,7 +1430,7 @@
           6.4,
           6.65
         ],
-        "gain_db": -25,
+        "gain_db": -19.0,
         "delay_s": 0.022,
         "lowpass_hz": 4200
       }
@@ -1214,11 +1439,11 @@
     "rate": 32000,
     "channels": 1,
     "duration": 0.385,
-    "peak_dbfs": -24.13,
-    "rms_dbfs": -42.78,
+    "peak_dbfs": -18.13,
+    "rms_dbfs": -36.78,
     "seam_delta_pcm16": 1,
     "first_strong_ms": 4.06,
-    "output_sha256": "03d2d969c9ebf856363978e4138a149584864dea5578528305b3266e813470e3"
+    "output_sha256": "be36dcee08715bd0d1f9141c81664b58d83b880fdeb000cf47be0f8afb82cccd"
   },
   {
     "output": "mineral_drop_0.wav",
@@ -1231,7 +1456,7 @@
           6.397,
           6.83
         ],
-        "gain_db": -12,
+        "gain_db": -9.0,
         "delay_s": 0,
         "lowpass_hz": 4200
       },
@@ -1242,7 +1467,7 @@
           0.22,
           0.55
         ],
-        "gain_db": -13,
+        "gain_db": -10.0,
         "delay_s": 0.03,
         "lowpass_hz": 3000
       }
@@ -1251,11 +1476,11 @@
     "rate": 32000,
     "channels": 1,
     "duration": 0.433,
-    "peak_dbfs": -12.05,
-    "rms_dbfs": -36.21,
+    "peak_dbfs": -9.06,
+    "rms_dbfs": -33.21,
     "seam_delta_pcm16": 0,
     "first_strong_ms": 6.75,
-    "output_sha256": "111525cf17adb4deba94fa11fa3fc58bfb6448b9ea65c30f119f6e1b43fa0943"
+    "output_sha256": "6a4fe6f60ef5a93f0d8f1721340fb582decc3461983685f42e549f48284ec1f5"
   },
   {
     "output": "mineral_drop_1.wav",
@@ -1305,7 +1530,7 @@
           1.54,
           1.92
         ],
-        "gain_db": 5,
+        "gain_db": 8.0,
         "delay_s": 0,
         "lowpass_hz": 5500
       },
@@ -1316,7 +1541,7 @@
           0.97,
           1.22
         ],
-        "gain_db": -1,
+        "gain_db": 2.0,
         "delay_s": 0.026,
         "lowpass_hz": 4200
       }
@@ -1325,11 +1550,11 @@
     "rate": 32000,
     "channels": 1,
     "duration": 0.38,
-    "peak_dbfs": -19.09,
-    "rms_dbfs": -41.25,
+    "peak_dbfs": -16.09,
+    "rms_dbfs": -38.25,
     "seam_delta_pcm16": 0,
     "first_strong_ms": 1.88,
-    "output_sha256": "524e4124c5a3561ba6944323aa294de1142845f5c882390f011f3f6689ef1443"
+    "output_sha256": "0f581258bef4e4252e214a21230005f45ba191739de6c120e7d42e29d59ebf45"
   },
   {
     "output": "fiber_handle_1.wav",
@@ -1342,7 +1567,7 @@
           6.0,
           6.35
         ],
-        "gain_db": 5,
+        "gain_db": 8.0,
         "delay_s": 0,
         "lowpass_hz": 5500
       },
@@ -1353,7 +1578,7 @@
           0.94,
           1.18
         ],
-        "gain_db": -1,
+        "gain_db": 2.0,
         "delay_s": 0.018,
         "lowpass_hz": 4300
       }
@@ -1362,10 +1587,10 @@
     "rate": 32000,
     "channels": 1,
     "duration": 0.35,
-    "peak_dbfs": -18.37,
-    "rms_dbfs": -40.03,
+    "peak_dbfs": -15.37,
+    "rms_dbfs": -37.03,
     "seam_delta_pcm16": 1,
     "first_strong_ms": 2.53,
-    "output_sha256": "6559acbb862b2ea9eedab8d6e9215f9b9ef3f174911271fbb13d3b624d328034"
+    "output_sha256": "732384f9933e4d961d9734dadf4fe3069388a3e746ad6eb7d9b76af464cbb6fc"
   }
 ]

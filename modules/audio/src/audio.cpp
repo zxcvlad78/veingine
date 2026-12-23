@@ -16,6 +16,7 @@ namespace veingine::audio {
 struct AudioClip {
     float *samples;
     uint32_t frames, channels, rate, generation;
+    float peak;
 };
 struct AudioVoice {
     uint32_t clip, generation, bus;
@@ -24,18 +25,24 @@ struct AudioVoice {
     AudioSpatial source;
     bool active, loop, spatial;
 };
+struct AudioBus {
+    float gain,budget,release_seconds,scale;
+    double left_peak,right_peak;
+    uint32_t voices;
+};
 struct AudioMixer {
     uint64_t id;
     AudioConfig config;
     AudioClip *clips;
     AudioVoice *voices;
     float *scratch;
-    float *bus_gains;
+    AudioBus *buses;
     float master_gain;
     AudioListener listener;
     size_t pcm_bytes;
     SDL_AudioStream *stream;
     AudioBackendStats stats;
+    AudioMixStats mix_stats;
     bool audio_initialized;
 };
 
@@ -46,7 +53,7 @@ static bool config_valid(const AudioConfig &c) {
            c.scratch_frames > 0 && c.scratch_frames <= INT_MAX / stereo_frame_bytes && c.max_pcm_bytes > 0 &&
            size_t(c.max_clips) <= SIZE_MAX / sizeof(AudioClip) &&
            size_t(c.max_voices) <= SIZE_MAX / sizeof(AudioVoice) && c.max_buses > 0 &&
-           size_t(c.max_buses) <= SIZE_MAX / sizeof(float);
+           size_t(c.max_buses) <= SIZE_MAX / sizeof(AudioBus);
 }
 
 static bool lock(AudioMixer *m) { return !m->stream || SDL_LockAudioStream(m->stream); }
@@ -83,15 +90,15 @@ AudioMixer *audio_create(const AudioConfig &config) {
     m->clips = static_cast<AudioClip *>(calloc(config.max_clips, sizeof(AudioClip)));
     m->voices = static_cast<AudioVoice *>(calloc(config.max_voices, sizeof(AudioVoice)));
     m->scratch = static_cast<float *>(malloc(config.scratch_frames * stereo_frame_bytes));
-    m->bus_gains = static_cast<float *>(malloc(config.max_buses * sizeof(float)));
-    if (!m->clips || !m->voices || !m->scratch || !m->bus_gains) {
+    m->buses = static_cast<AudioBus *>(calloc(config.max_buses,sizeof(AudioBus)));
+    if (!m->clips || !m->voices || !m->scratch || !m->buses) {
         audio_destroy(m);
         return nullptr;
     }
     m->master_gain = 1.0f;
     m->listener = {{0, 0, 0}, {1, 0, 0}};
     for (uint32_t i = 0; i < config.max_buses; ++i)
-        m->bus_gains[i] = 1.0f;
+        m->buses[i].gain=m->buses[i].scale=1.0f;
     for (uint32_t i = 0; i < config.max_clips; ++i)
         m->clips[i].generation = 1;
     for (uint32_t i = 0; i < config.max_voices; ++i)
@@ -111,7 +118,7 @@ void audio_destroy(AudioMixer *m) {
     free(m->clips);
     free(m->voices);
     free(m->scratch);
-    free(m->bus_gains);
+    free(m->buses);
     free(m);
 }
 
@@ -153,12 +160,16 @@ static bool clip_capacity(AudioMixer *m, uint32_t frames, uint32_t channels, uin
 
 static AudioClipId publish_clip(AudioMixer *m, uint32_t slot, float *samples, uint32_t frames,
                                 uint32_t channels, uint32_t rate, size_t bytes) {
+    // Bound every future interpolated/point-downmixed sample without
+    // touching PCM buffers again in the callback.
+    float peak=0;
+    for(size_t i=0;i<bytes/sizeof(float);++i)peak=fmaxf(peak,fabsf(samples[i]));
     if (!lock(m)) {
         free(samples);
         return {};
     }
     AudioClip *c = m->clips + slot;
-    *c = {samples, frames, channels, rate, c->generation};
+    *c = {samples, frames, channels, rate, c->generation,peak};
     m->pcm_bytes += bytes;
     const AudioClipId id{slot, c->generation, m->id};
     unlock(m);
@@ -218,7 +229,7 @@ bool audio_unload(AudioMixer *m, AudioClipId id) {
     }
     float *samples = c->samples;
     m->pcm_bytes -= static_cast<size_t>(c->frames) * c->channels * sizeof(float);
-    *c = {nullptr, 0, 0, 0, next_generation(c->generation)};
+    *c = {nullptr, 0, 0, 0, next_generation(c->generation),0};
     unlock(m);
     free(samples);
     return true;
@@ -316,10 +327,28 @@ bool audio_set_master_gain(AudioMixer *m, float gain) {
 bool audio_set_bus_gain(AudioMixer *m, uint32_t bus, float gain) {
     if (!m || bus >= m->config.max_buses || !valid_level(gain) || !lock(m))
         return false;
-    m->bus_gains[bus] = gain;
+    m->buses[bus].gain = gain;
     unlock(m);
     return true;
 }
+bool audio_set_bus_peak_budget(AudioMixer *m,uint32_t bus,float budget,float release_seconds){
+    if(!m||bus>=m->config.max_buses||!valid_level(budget)||!isfinite(release_seconds)||
+       !(release_seconds>0)||!lock(m))return false;
+    auto &b=m->buses[bus];b.budget=budget;b.release_seconds=release_seconds;
+    if(!budget)b.scale=1;
+    unlock(m);return true;
+}
+bool audio_bus_mix_stats(AudioMixer *m,uint32_t bus,AudioBusMixStats *out){
+    if(!m||!out||bus>=m->config.max_buses||!lock(m))return false;
+    const auto &b=m->buses[bus];
+    *out={float(fmax(b.left_peak,b.right_peak)*b.scale),b.scale,b.voices};
+    unlock(m);return true;
+}
+bool audio_mix_stats(AudioMixer *m,AudioMixStats *out){
+    if(!m||!out||!lock(m))return false;
+    *out=m->mix_stats;unlock(m);return true;
+}
+
 bool audio_set_voice_bus(AudioMixer *m, AudioVoiceId id, uint32_t bus) {
     if (!m || bus >= m->config.max_buses || !lock(m))
         return false;
@@ -430,13 +459,36 @@ bool audio_is_playing(AudioMixer *m, AudioVoiceId id) {
 
 static void mix(AudioMixer *m, float *stereo, size_t frames) {
     memset(stereo, 0, frames * stereo_frame_bytes);
+    // Per-block conservative headroom. The sum of interpolated PCM peaks
+    // times the already calculated actual positional channel gains is an
+    // upper bound for every output sample. No new PCM scan or allocation.
+    for(uint32_t i=0;i<m->config.max_buses;++i){
+        auto &b=m->buses[i];b.left_peak=b.right_peak=0;b.voices=0;
+    }
+    for(uint32_t i=0;i<m->config.max_voices;++i){
+        const auto &v=m->voices[i];if(!v.active)continue;
+        auto &b=m->buses[v.bus];const double peak=double(m->clips[v.clip].peak)*b.gain;
+        b.left_peak+=peak*v.left;b.right_peak+=peak*v.right;++b.voices;
+    }
+    for(uint32_t i=0;i<m->config.max_buses;++i){
+        auto &b=m->buses[i];
+        if(!b.budget){b.scale=1;continue;}
+        const double peak=fmax(b.left_peak,b.right_peak);
+        const float target=peak>b.budget?float(b.budget/peak):1.f;
+        if(target<b.scale)b.scale=target;
+        else if(target>b.scale){
+            const double elapsed=double(frames)/m->config.sample_rate;
+            b.scale+=float((target-b.scale)*(1-exp(-elapsed/b.release_seconds)));
+        }
+    }
     for (uint32_t i = 0; i < m->config.max_voices; ++i) {
         AudioVoice *v = m->voices + i;
         if (!v->active)
             continue;
         const AudioClip *c = m->clips + v->clip;
         double position = v->position;
-        const float gain = m->bus_gains[v->bus] * m->master_gain;
+        const auto &bus=m->buses[v->bus];
+        const float gain = bus.gain * bus.scale * m->master_gain;
         const float left_gain = v->left * gain;
         const float right_gain = v->right * gain;
         const uint32_t right_channel = c->channels - 1;
@@ -464,7 +516,11 @@ static void mix(AudioMixer *m, float *stereo, size_t frames) {
         }
         v->position = position;
     }
+    m->mix_stats.mixed_frames+=frames;
     for (size_t i = 0; i < frames * 2; ++i) {
+        const float peak=fabsf(stereo[i]);
+        m->mix_stats.preclip_peak=fmaxf(m->mix_stats.preclip_peak,peak);
+        if(peak>1.0f)++m->mix_stats.clipped_samples;
         stereo[i] = fminf(1.0f, fmaxf(-1.0f, stereo[i]));
     }
 }

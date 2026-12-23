@@ -7,10 +7,11 @@ namespace veingine::examples::veinbash {
 struct ClientAudio;
 using AudioAudible = bool (*)(void *,float,float);
 using AudioFootfallProbe = bool (*)(void *,ecs::EcsEntity,uint32_t *);
+using AudioPcmSink = bool (*)(void *,const float *stereo,size_t frames);
 struct ClientAudioStats {
-    uint64_t footsteps{},path_footsteps{},ground_footsteps{},bridge_footsteps{},extractions{},pickups{},drops{},depletions{},emitted{},dropped{};
-    uint64_t mixed_frames{}; // offline QA only
-    float mixed_peak{},frame_rms{};
+    uint64_t footsteps{},path_footsteps{},ground_footsteps{},bridge_footsteps{},extractions{},pickups{},drops{},depletions{},emitted{},dropped{},group_limited{};
+    uint64_t mixed_frames{},clipped_samples{}; // offline QA only
+    float mixed_peak{},frame_rms{},preclip_peak{};
     float environment_gain[2]{}; // aggregate recorded day/night layer gain
     float recorded_rain_gain{},recorded_wind_gain{},recorded_water_gain{};
     uint32_t playing{};
@@ -31,7 +32,14 @@ bool client_audio_footfalls(ClientAudio *,AudioFootfallProbe,void *probe_context
 bool client_audio_environment(ClientAudio *,float night,float rain,float wind,double seconds);
 // Called after scene hierarchy propagation. Offline mode mixes silently.
 bool client_audio_frame(ClientAudio *,double seconds);
+// Optional offline QA sink; never called by the playback device. Borrowed
+// scratch stereo PCM at the real mix sample rate, valid for callback only.
+bool client_audio_capture(ClientAudio *,AudioPcmSink,void *context);
+uint32_t client_audio_sample_rate(const ClientAudio *);
 ClientAudioStats client_audio_stats(const ClientAudio *);
+struct ClientAudioGroupStats {char id[64];float peak_bound,min_scale;uint32_t max_voices;uint64_t limited;};
+uint32_t client_audio_group_count(const ClientAudio *);
+bool client_audio_group_stats(const ClientAudio *,uint32_t index,ClientAudioGroupStats *);
 void client_audio_detach(ClientAudio *);
 void client_audio_destroy(ClientAudio *); // after asset server destruction
 } // namespace veingine::examples::veinbash

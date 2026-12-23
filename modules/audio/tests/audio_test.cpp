@@ -295,6 +295,41 @@ static void spatial_bus_test() {
     audio_destroy(mixer);
 }
 
+static void bus_peak_budget_test() {
+    AudioMixer *m=audio_create({48000,1,4,64,128,2});
+    CHECK(m);
+    const float samples[]{1.f};const auto clip=audio_load_pcm(m,samples,1,1,48000);
+    CHECK(clip.generation);
+    CHECK(!audio_set_bus_peak_budget(m,2,.6f,.2f)&&!audio_set_bus_peak_budget(m,0,NAN,.2f)&&
+          !audio_set_bus_peak_budget(m,0,.6f,0));
+    CHECK(audio_set_bus_peak_budget(m,0,.6f,.2f));
+    auto first=audio_play_on_bus(m,clip,{1,0,true},0);
+    auto second=audio_play_spatial(m,clip,{1,0,true},0,{{0,0,0},1,5});
+    CHECK(first.generation&&second.generation);
+    float out[2]{};
+    CHECK(audio_mix(m,out,1)&&near(out[0],.6f)&&near(out[1],.6f));
+    AudioBusMixStats bus{};AudioMixStats stats{};
+    CHECK(audio_bus_mix_stats(m,0,&bus)&&bus.voices==2&&near(bus.scale,.3f)&&near(bus.predicted_peak,.6f));
+    CHECK(audio_mix_stats(m,&stats)&&!stats.clipped_samples&&near(stats.preclip_peak,.6f));
+    // A real distant voice contributes zero headroom pressure; release is
+    // gradual, never a one-block upward jump, and remains inside the bound.
+    CHECK(audio_set_voice_spatial(m,second,{{0,5,0},1,5}));
+    CHECK(audio_mix(m,out,1)&&out[0]>.3f&&out[0]<.6f);
+    CHECK(audio_bus_mix_stats(m,0,&bus)&&bus.scale>.3f&&bus.scale<.6f);
+    float block[128]{};
+    for(uint32_t i=0;i<2000;++i)CHECK(audio_mix(m,block,64));
+    CHECK(audio_bus_mix_stats(m,0,&bus)&&bus.scale>.599f&&bus.predicted_peak<=.60001f);
+    CHECK(audio_set_voice_spatial(m,second,{{0,0,0},1,5}));
+    CHECK(audio_mix(m,out,1)&&near(out[0],.6f)&&near(out[1],.6f));
+    CHECK(audio_mix_stats(m,&stats)&&!stats.clipped_samples&&stats.preclip_peak<=.60001f);
+    // Disabled budgets preserve prior clipping behavior and telemetry
+    // exposes the unclamped peak rather than disguising overload.
+    CHECK(audio_set_bus_peak_budget(m,0,0,.2f));
+    CHECK(audio_mix(m,out,1)&&near(out[0],1)&&near(out[1],1));
+    CHECK(audio_mix_stats(m,&stats)&&stats.clipped_samples==2&&near(stats.preclip_peak,2));
+    audio_destroy(m);
+}
+
 static void resample_limit_test() {
     // Exact capacity, higher and non-integral sample rates, a loop which
     // advances across multiple source periods, and chunk-boundary equality.
@@ -344,6 +379,7 @@ int main() {
     CHECK(SDL_SetMemoryFunctions(tracked_malloc, tracked_calloc, tracked_realloc, tracked_free));
     wav_validation_test();
     spatial_bus_test();
+    bus_peak_budget_test();
     resample_limit_test();
     CHECK(!audio_create({0, 1, 1, 1, 1}));
     AudioMixer *mixer = audio_create({48000, 2, 2, 64, 64});

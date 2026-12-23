@@ -25,38 +25,41 @@ enum Event : uint8_t { FOOTSTEP,FOOTSTEP_PATH,FOOTSTEP_GROUND,FOOTSTEP_BRIDGE,EX
 constexpr const char *names[]{"footstep","footstep_path","footstep_ground","footstep_bridge","extract","pickup","drop","depleted"};
 enum ZoneKind : uint8_t { ZONE_OBJECTS,ZONE_WATER,ZONE_TERRAIN };
 enum ZoneDriver : uint8_t { ZONE_NORMAL,ZONE_RAIN,ZONE_WIND };
-struct ClipDef;
+struct PathDef { char path[256]; };
 struct ZoneDef {
     ZoneKind kind;
     ZoneDriver driver;
-    const ClipDef *meshes;
-    uint32_t mesh_count,max_sources;
+    const PathDef *meshes;
+    uint32_t mesh_count,max_sources,group;
     char day_clip[256],night_clip[256];
     float cluster_m,height_m,reference_distance,max_distance,day_gain,night_gain,rain_mask,wind_boost,smooth_seconds;
 };
 constexpr uint32_t any_resource=UINT32_MAX;
-struct ClipDef { char path[256]; };
+struct ClipDef { char path[256];float gain; };
+struct GroupDef {char id[64];float gain,budget,release_seconds;uint32_t max_voices;};
+struct GroupState {GroupDef def;float max_peak,min_scale;uint32_t max_voices;uint64_t limited;};
 struct EventDef {
     char key[64];
     Event event;
     float gain,reference_distance,max_distance;
     const ClipDef *clips;
-    uint32_t count;
+    uint32_t count,group;
 };
 struct Definition {
     uint32_t sample_rate,max_voices,scratch_frames,pcm_budget_mib,event_count;
     float master,stride_m;
     const EventDef *events;
     const ZoneDef *zones;
-    uint32_t zone_count;
+    uint32_t zone_count,group_count;
+    const GroupDef *groups;
 };
 struct LoadedEvent {
     char key[64];
     Event event;
     float gain,reference_distance,max_distance;
-    uint32_t resource,first,count;
+    uint32_t resource,first,count,group;
 };
-struct LoadedClip { char path[256];assets::AssetHandle handle; };
+struct LoadedClip { char path[256];assets::AssetHandle handle;float gain; };
 struct ActorAudio {
     uint32_t generation,serial;
     scene::Vec3 position;
@@ -68,7 +71,7 @@ struct Anchor { double x,y,z;uint32_t count; };
 struct ZoneSlot {uint32_t anchor;float fade;bool selected,reassigned;};
 struct Zone {
     ZoneDef definition;
-    ClipDef *meshes;
+    PathDef *meshes;
     Anchor *anchors;
     ZoneSlot *slots;
     uint32_t *desired;
@@ -99,11 +102,21 @@ double number(lua_State *l,int t,const char *k,double low,double high){
 uint32_t integer(lua_State *l,int t,const char *k,uint32_t low,uint32_t high){
     const auto n=number(l,t,k,low,high);require(l,floor(n)==n,k);return uint32_t(n);
 }
+bool present(lua_State *l,int t,const char *k){
+    lua_getfield(l,t,k);const bool found=!lua_isnil(l,-1);lua_pop(l,1);return found;
+}
 void copy_string(lua_State *l,int t,char *out,size_t cap){
     require(l,lua_type(l,t)==LUA_TSTRING,"invalid audio string");
     size_t n{};const auto *v=lua_tolstring(l,t,&n);
     require(l,v&&n&&n<cap&&!memchr(v,0,n),"invalid audio string");
     memcpy(out,v,n);out[n]=0;
+}
+uint32_t group(lua_State *l,int row,const Definition &d){
+    lua_getfield(l,row,"group");
+    if(lua_isnil(l,-1)){lua_pop(l,1);return 0;}
+    char id[64]{};copy_string(l,-1,id,sizeof(id));lua_pop(l,1);
+    for(uint32_t i=0;i<d.group_count;++i)if(!strcmp(d.groups[i].id,id))return i+1;
+    require(l,false,"unknown audio group");return 0;
 }
 uint32_t array(lua_State *l,int t,const char *k){
     lua_getfield(l,t,k);require(l,lua_istable(l,-1),"expected audio array");
@@ -125,7 +138,7 @@ void parse(lua_State *l,void *opaque){
     auto &p=*static_cast<Parse *>(opaque);
     if(luaL_loadbufferx(l,reinterpret_cast<const char *>(p.input->bytes),p.input->size,"veinbash-audio","t"))lua_error(l);
     lua_call(l,0,1);const int t=lua_gettop(l);
-    const char *const top[]{"version","sample_rate","max_voices","scratch_frames","pcm_budget_mib","master","stride_m","events","ambience"};
+    const char *const top[]{"version","sample_rate","max_voices","scratch_frames","pcm_budget_mib","master","stride_m","events","ambience","groups"};
     keys(l,t,top);require(l,integer(l,t,"version",1,1)==1,"version");
     auto *d=allocate<Definition>(l,p,1);p.def=d;
     d->sample_rate=integer(l,t,"sample_rate",8000,96000);
@@ -133,12 +146,32 @@ void parse(lua_State *l,void *opaque){
     d->scratch_frames=integer(l,t,"scratch_frames",64,8192);
     d->pcm_budget_mib=integer(l,t,"pcm_budget_mib",1,64);
     d->master=float(number(l,t,"master",0,1));d->stride_m=float(number(l,t,"stride_m",.1,3));
+    if(present(l,t,"groups")){
+        d->group_count=array(l,t,"groups");const int list=lua_gettop(l);
+        require(l,d->group_count<=d->max_voices,"audio group budget");
+        auto *groups=allocate<GroupDef>(l,p,d->group_count);d->groups=groups;
+        for(uint32_t i=0;i<d->group_count;++i){
+            lua_rawgeti(l,list,int(i+1));const int row=lua_gettop(l);
+            const char *const fields[]{"id","gain","peak_budget","release_seconds","max_voices"};
+            keys(l,row,fields);auto &g=groups[i];
+            lua_getfield(l,row,"id");copy_string(l,-1,g.id,sizeof(g.id));lua_pop(l,1);
+            for(uint32_t j=0;j<i;++j)require(l,strcmp(groups[j].id,g.id),"duplicate audio group");
+            g.gain=float(number(l,row,"gain",0,1));
+            if(present(l,row,"peak_budget")){
+                g.budget=float(number(l,row,"peak_budget",0,1));
+                if(g.budget>0)g.release_seconds=float(number(l,row,"release_seconds",.01,10));
+            }
+            g.max_voices=present(l,row,"max_voices")?integer(l,row,"max_voices",1,d->max_voices):d->max_voices;
+            lua_pop(l,1);
+        }
+        lua_pop(l,1);
+    }
     d->event_count=array(l,t,"events");const int list=lua_gettop(l);
     auto *events=allocate<EventDef>(l,p,d->event_count);d->events=events;
     uint32_t total_clips=0;
     for(uint32_t i=0;i<d->event_count;++i){
         lua_rawgeti(l,list,int(i+1));const int row=lua_gettop(l);
-        const char *const fields[]{"event","key","gain","reference_distance","max_distance","clips"};
+        const char *const fields[]{"event","key","gain","reference_distance","max_distance","clips","group"};
         keys(l,row,fields);
         auto &e=events[i];char name[32]{};
         lua_getfield(l,row,"event");copy_string(l,-1,name,sizeof(name));lua_pop(l,1);
@@ -148,14 +181,21 @@ void parse(lua_State *l,void *opaque){
         if(e.event<=FOOTSTEP_BRIDGE)require(l,!e.key[0],"unkeyed audio event");
         else require(l,e.key[0],"resource audio key required");
         for(uint32_t j=0;j<i;++j)require(l,events[j].event!=e.event||strcmp(events[j].key,e.key),"duplicate sound mapping");
-        e.gain=float(number(l,row,"gain",0,1));
+        e.gain=float(number(l,row,"gain",0,1));e.group=group(l,row,*d);
         e.reference_distance=float(number(l,row,"reference_distance",0,1000));
         e.max_distance=float(number(l,row,"max_distance",0,10000));
         require(l,e.reference_distance>0&&e.max_distance>e.reference_distance,"invalid sound distance");
         e.count=array(l,row,"clips");require(l,e.count<=1024-total_clips,"clip budget");total_clips+=e.count;
         auto *clips=allocate<ClipDef>(l,p,e.count);e.clips=clips;
         for(uint32_t j=0;j<e.count;++j){
-            lua_rawgeti(l,-1,int(j+1));copy_string(l,-1,clips[j].path,sizeof(clips[j].path));lua_pop(l,1);
+            lua_rawgeti(l,-1,int(j+1));
+            const int item=lua_gettop(l);auto &clip=clips[j];clip.gain=1;
+            if(lua_istable(l,item)){
+                const char *const fields[]{"path","gain"};keys(l,item,fields);
+                lua_getfield(l,item,"path");copy_string(l,-1,clip.path,sizeof(clip.path));lua_pop(l,1);
+                clip.gain=float(number(l,item,"gain",0,1));
+            }else copy_string(l,item,clip.path,sizeof(clip.path));
+            lua_pop(l,1);
             const auto *extension=strrchr(clips[j].path,'.');
             require(l,extension&&!strcmp(extension,".wav"),"only decoded PCM WAV clips");
             for(uint32_t k=0;k<j;++k)require(l,strcmp(clips[k].path,clips[j].path),"duplicate sound variant");
@@ -168,7 +208,7 @@ void parse(lua_State *l,void *opaque){
     uint32_t persistent=0;
     for(uint32_t i=0;i<d->zone_count;++i){
         lua_rawgeti(l,zones,int(i+1));const int row=lua_gettop(l);
-        const char *const fields[]{"kind","driver","meshes","day_clip","night_clip","cluster_m","height_m","reference_distance","max_distance","day_gain","night_gain","rain_mask","wind_boost","smooth_seconds","max_sources"};
+        const char *const fields[]{"kind","driver","meshes","day_clip","night_clip","cluster_m","height_m","reference_distance","max_distance","day_gain","night_gain","rain_mask","wind_boost","smooth_seconds","max_sources","group"};
         keys(l,row,fields);auto &z=definitions[i];char kind[32]{};
         lua_getfield(l,row,"kind");copy_string(l,-1,kind,sizeof(kind));lua_pop(l,1);
         require(l,!strcmp(kind,"objects")||!strcmp(kind,"water")||!strcmp(kind,"terrain"),"ambience geometry kind");
@@ -177,7 +217,7 @@ void parse(lua_State *l,void *opaque){
         require(l,!strcmp(kind,"normal")||!strcmp(kind,"rain")||!strcmp(kind,"wind"),"ambience driver");
         z.driver=!strcmp(kind,"normal")?ZONE_NORMAL:!strcmp(kind,"rain")?ZONE_RAIN:ZONE_WIND;
         if(z.kind==ZONE_OBJECTS){
-            z.mesh_count=array(l,row,"meshes");auto *meshes=allocate<ClipDef>(l,p,z.mesh_count);z.meshes=meshes;
+            z.mesh_count=array(l,row,"meshes");auto *meshes=allocate<PathDef>(l,p,z.mesh_count);z.meshes=meshes;
             for(uint32_t j=0;j<z.mesh_count;++j){
                 lua_rawgeti(l,-1,int(j+1));copy_string(l,-1,meshes[j].path,sizeof(meshes[j].path));lua_pop(l,1);
                 for(uint32_t k=0;k<j;++k)require(l,strcmp(meshes[k].path,meshes[j].path),"duplicate ambience mesh");
@@ -191,6 +231,7 @@ void parse(lua_State *l,void *opaque){
         z.cluster_m=float(number(l,row,"cluster_m",1,1000));z.height_m=float(number(l,row,"height_m",0,100));
         z.reference_distance=float(number(l,row,"reference_distance",.1,1000));
         z.max_distance=float(number(l,row,"max_distance",z.reference_distance+.1,10000));
+        z.group=group(l,row,*d);
         z.day_gain=float(number(l,row,"day_gain",0,1));z.night_gain=float(number(l,row,"night_gain",0,1));
         z.rain_mask=float(number(l,row,"rain_mask",0,1));z.wind_boost=float(number(l,row,"wind_boost",0,1));
         z.smooth_seconds=float(number(l,row,"smooth_seconds",.01,10));
@@ -201,6 +242,18 @@ void parse(lua_State *l,void *opaque){
     }
     require(l,persistent<d->max_voices,"leave event emitter capacity");
     lua_pop(l,1);
+    bool fully_budgeted=d->group_count>0;
+    for(uint32_t i=0;i<d->event_count;++i)fully_budgeted&=d->events[i].group!=0;
+    for(uint32_t i=0;i<d->zone_count;++i)fully_budgeted&=d->zones[i].group!=0;
+    double sum=0;
+    for(uint32_t i=0;i<d->group_count;++i){
+        fully_budgeted&=d->groups[i].budget>0;sum+=d->groups[i].budget;
+        uint32_t reserved=0;
+        for(uint32_t j=0;j<d->zone_count;++j)if(d->zones[j].group==i+1)
+            reserved+=d->zones[j].max_sources*(strcmp(d->zones[j].day_clip,d->zones[j].night_clip)?2:1);
+        require(l,reserved<=d->groups[i].max_voices,"group persistent emitter capacity");
+    }
+    require(l,!fully_budgeted||sum*d->master<=1.000001,"group peak budgets exceed master headroom");
 }
 assets::AssetError decode(const assets::AssetInput &in,assets::AssetArena *arena,void *,void **out){
     if(!arena||!out||!in.bytes||!in.size||in.size>64*1024)return {assets::ASSET_INVALID,0};
@@ -243,13 +296,16 @@ struct ClientAudio {
     uint32_t event_count,clip_count,voices,sample_rate,scratch_frames;
     float stride;
     Zone *zones;
-    uint32_t zone_count,persistent;
+    uint32_t zone_count,persistent,group_count;
+    GroupState *groups;
     const EconomyDefinitions *economy;
     Emitter *emitters;
     ActorAudio *actors;
     uint32_t *depletion_generations;
     uint8_t *surface;
     float *mix;
+    AudioPcmSink capture;
+    void *capture_context;
     double mix_fraction;
     ClientAudioStats stats;
 };
@@ -262,21 +318,31 @@ const LoadedEvent *mapping(const ClientAudio *a,Event event,uint32_t resource){
 bool emit(ClientAudio *a,Event event,uint32_t resource,const scene::Vec3 &position,uint32_t seed){
     const auto *e=mapping(a,event,resource);
     if(!e)return true; // no authored sound for this event/resource
-    for(uint32_t i=a->persistent;i<a->voices;++i){
-        auto &slot=a->emitters[i];
-        auto *source=static_cast<audio::AudioSource *>(ecs::ecs_get(a->world->ecs,slot.entity,a->ids.source));
+    uint32_t free_slot=UINT32_MAX,active_group=0;
+    for(uint32_t i=0;i<a->voices;++i){
+        const auto &slot=a->emitters[i];
+        const auto *source=static_cast<const audio::AudioSource *>(ecs::ecs_get_const(a->world->ecs,slot.entity,a->ids.source));
         const auto *state=static_cast<const audio::AudioPlayback *>(ecs::ecs_get_const(a->world->ecs,slot.entity,a->ids.playback));
-        auto *transform=static_cast<scene::Transform *>(ecs::ecs_get(a->world->ecs,slot.entity,a->world->scene.local));
-        if(!source||!state||!transform)return false;
-        if(source->requested&&(state->status==audio::Playback::Playing||state->revision!=source->revision||
-           state->status==audio::Playback::Idle))continue;
-        if(++slot.revision==0)++slot.revision;
-        const auto &clip=a->clips[e->first+seed%e->count];
-        *source={clip.handle,e->gain,0,e->reference_distance,e->max_distance,0,slot.revision,true,false,true};
-        transform->translation=position;
-        ++a->stats.emitted;return true;
+        if(!source||!state)return false;
+        const bool busy=source->requested&&(state->status==audio::Playback::Playing||state->revision!=source->revision||
+           state->status==audio::Playback::Idle);
+        if(busy&&source->bus==e->group)++active_group;
+        if(!busy&&i>=a->persistent&&free_slot==UINT32_MAX)free_slot=i;
     }
-    ++a->stats.dropped;return true; // bounded pool: do not steal ambience or active voices
+    if(e->group&&active_group>=a->groups[e->group].def.max_voices){
+        ++a->stats.group_limited;++a->groups[e->group].limited;
+        return true; // intentional polyphony limit, not pool exhaustion
+    }
+    if(free_slot==UINT32_MAX){++a->stats.dropped;return true;}
+    auto &slot=a->emitters[free_slot];
+    auto *source=static_cast<audio::AudioSource *>(ecs::ecs_get(a->world->ecs,slot.entity,a->ids.source));
+    auto *transform=static_cast<scene::Transform *>(ecs::ecs_get(a->world->ecs,slot.entity,a->world->scene.local));
+    if(!source||!transform)return false;
+    if(++slot.revision==0)++slot.revision;
+    const auto &clip=a->clips[e->first+seed%e->count];
+    *source={clip.handle,e->gain*clip.gain,0,e->reference_distance,e->max_distance,e->group,slot.revision,true,false,true};
+    transform->translation=position;
+    ++a->stats.emitted;return true;
 }
 bool build_surface(ClientAudio *a){
     const auto &content=*a->world->content;const auto *map=a->world->map;
@@ -367,7 +433,7 @@ bool create_zone(ClientAudio *a,Zone &z){
             if(!source)return false;
             slot.reserved=true;slot.revision=1;
             const auto clip=j?z.night_clip:z.day_clip;
-            *source={a->clips[clip].handle,0,0,z.definition.reference_distance,z.definition.max_distance,0,slot.revision,true,true,true};
+            *source={a->clips[clip].handle,0,0,z.definition.reference_distance,z.definition.max_distance,z.definition.group,slot.revision,true,true,true};
             ++a->stats.emitted; // only the two persistent recordings per cluster slot
         }
     }
@@ -462,7 +528,12 @@ bool client_audio_load(ClientAudio **out,assets::AssetServer *server,const char 
     const auto *d=static_cast<const Definition *>(assets::asset_get(server,a->definition_handle,a->definition_type));
     if(!d)return false;
     a->event_count=d->event_count;a->voices=d->max_voices;a->stride=d->stride_m;a->zone_count=d->zone_count;
-    a->sample_rate=d->sample_rate;a->scratch_frames=d->scratch_frames;
+    a->sample_rate=d->sample_rate;a->scratch_frames=d->scratch_frames;a->group_count=d->group_count+1;
+    a->groups=static_cast<GroupState *>(calloc(a->group_count,sizeof(GroupState)));
+    if(!a->groups)return false;
+    a->groups[0].def.gain=1;a->groups[0].def.max_voices=a->voices;strcpy(a->groups[0].def.id,"default");
+    for(uint32_t i=0;i<a->group_count;++i)a->groups[i].min_scale=1;
+    for(uint32_t i=0;i<d->group_count;++i)a->groups[i+1].def=d->groups[i];
     for(uint32_t i=0;i<d->event_count;++i)a->clip_count+=d->events[i].count;
     a->clip_count+=2*d->zone_count;
     a->zones=static_cast<Zone *>(calloc(a->zone_count,sizeof(Zone)));
@@ -476,28 +547,36 @@ bool client_audio_load(ClientAudio **out,assets::AssetServer *server,const char 
     for(uint32_t i=0;i<d->event_count;++i){
         const auto &src=d->events[i];auto &dst=a->events[i];
         memcpy(dst.key,src.key,sizeof(dst.key));dst.event=src.event;dst.gain=src.gain;
-        dst.reference_distance=src.reference_distance;dst.max_distance=src.max_distance;
+        dst.reference_distance=src.reference_distance;dst.max_distance=src.max_distance;dst.group=src.group;
         dst.resource=any_resource;dst.first=first;dst.count=src.count;
-        for(uint32_t j=0;j<src.count;++j)memcpy(a->clips[first++].path,src.clips[j].path,sizeof(LoadedClip::path));
+        for(uint32_t j=0;j<src.count;++j){
+            memcpy(a->clips[first].path,src.clips[j].path,sizeof(LoadedClip::path));
+            a->clips[first++].gain=src.clips[j].gain;
+        }
     }
     for(uint32_t i=0;i<d->zone_count;++i){
         auto &z=a->zones[i];z.definition=d->zones[i];z.definition.meshes=nullptr;
         if(z.definition.mesh_count){
-            z.meshes=static_cast<ClipDef *>(malloc(size_t(z.definition.mesh_count)*sizeof(ClipDef)));
+            z.meshes=static_cast<PathDef *>(malloc(size_t(z.definition.mesh_count)*sizeof(PathDef)));
             if(!z.meshes)return false;
-            memcpy(z.meshes,d->zones[i].meshes,size_t(z.definition.mesh_count)*sizeof(ClipDef));
+            memcpy(z.meshes,d->zones[i].meshes,size_t(z.definition.mesh_count)*sizeof(PathDef));
             z.definition.meshes=z.meshes;
         }
         z.layers=strcmp(z.definition.day_clip,z.definition.night_clip)?2u:1u;
         z.first_emitter=a->persistent;a->persistent+=z.layers*z.definition.max_sources;
-        z.day_clip=first;memcpy(a->clips[first++].path,z.definition.day_clip,sizeof(LoadedClip::path));
-        z.night_clip=first;memcpy(a->clips[first++].path,z.definition.night_clip,sizeof(LoadedClip::path));
+        z.day_clip=first;a->clips[first].gain=1;memcpy(a->clips[first++].path,z.definition.day_clip,sizeof(LoadedClip::path));
+        z.night_clip=first;a->clips[first].gain=1;memcpy(a->clips[first++].path,z.definition.night_clip,sizeof(LoadedClip::path));
     }
     // No borrowed asset pointer survives registry mutation/pump.
     d=nullptr;
-    a->mixer=audio::audio_create({a->sample_rate,a->clip_count,a->voices,a->scratch_frames,budget});
+    a->mixer=audio::audio_create({a->sample_rate,a->clip_count,a->voices,a->scratch_frames,budget,a->group_count});
     if(!a->mixer||!audio::audio_set_master_gain(a->mixer,master)||
        assets::asset_register(server,audio::wav_asset_loader(a->mixer),&a->clip_type)!=assets::ASSET_OK)return false;
+    for(uint32_t i=0;i<a->group_count;++i){
+        const auto &g=a->groups[i].def;
+        if(!audio::audio_set_bus_gain(a->mixer,i,g.gain)||
+           (g.budget>0&&!audio::audio_set_bus_peak_budget(a->mixer,i,g.budget,g.release_seconds)))return false;
+    }
     for(uint32_t i=0;i<a->clip_count;++i)if(!request(server,a->clip_type,a->clips[i].path,&a->clips[i].handle)){
         fprintf(stderr,"Audio asset unavailable: %s\n",a->clips[i].path);return false;
     }
@@ -647,6 +726,15 @@ bool client_audio_frame(ClientAudio *a,double seconds){
         const size_t count=frames;double energy=0;
         while(frames){const size_t n=frames>a->scratch_frames?a->scratch_frames:frames;
             if(!audio::audio_mix(a->mixer,a->mix,n))return false;
+            if(a->capture&&!a->capture(a->capture_context,a->mix,n))return false;
+            for(uint32_t bus=0;bus<a->group_count;++bus){
+                audio::AudioBusMixStats measured{};
+                if(!audio::audio_bus_mix_stats(a->mixer,bus,&measured))return false;
+                auto &group=a->groups[bus];
+                group.max_peak=fmaxf(group.max_peak,measured.predicted_peak);
+                group.min_scale=fminf(group.min_scale,measured.scale);
+                if(measured.voices>group.max_voices)group.max_voices=measured.voices;
+            }
             for(size_t i=0;i<2*n;++i){
                 if(!isfinite(a->mix[i]))return false;
                 a->stats.mixed_peak=fmaxf(a->stats.mixed_peak,fabsf(a->mix[i]));
@@ -655,11 +743,27 @@ bool client_audio_frame(ClientAudio *a,double seconds){
             a->stats.mixed_frames+=n;frames-=n;
         }
         if(count)a->stats.frame_rms=float(sqrt(energy/(2*count)));
+        audio::AudioMixStats mix_stats{};
+        if(!audio::audio_mix_stats(a->mixer,&mix_stats))return false;
+        a->stats.preclip_peak=mix_stats.preclip_peak;a->stats.clipped_samples=mix_stats.clipped_samples;
     }
     a->stats.playing=audio::audio_system_stats(a->system).playing;
     return true;
 }
+bool client_audio_capture(ClientAudio *a,AudioPcmSink sink,void *context){
+    if(!a||!a->system||a->stats.device)return false;
+    a->capture=sink;a->capture_context=context;return true;
+}
+uint32_t client_audio_sample_rate(const ClientAudio *a){return a?a->sample_rate:0;}
 ClientAudioStats client_audio_stats(const ClientAudio *a){return a?a->stats:ClientAudioStats{};}
+uint32_t client_audio_group_count(const ClientAudio *a){return a?a->group_count:0;}
+bool client_audio_group_stats(const ClientAudio *a,uint32_t index,ClientAudioGroupStats *out){
+    if(!a||!out||index>=a->group_count)return false;
+    const auto &g=a->groups[index];*out={};
+    memcpy(out->id,g.def.id,sizeof(out->id));out->peak_bound=g.max_peak;out->min_scale=g.min_scale;
+    out->max_voices=g.max_voices;out->limited=g.limited;return true;
+}
+
 void client_audio_detach(ClientAudio *a){
     if(!a)return;
     audio::audio_system_destroy(a->system);a->system=nullptr;
@@ -672,6 +776,6 @@ void client_audio_destroy(ClientAudio *a){
     for(uint32_t i=0;a->zones&&i<a->zone_count;++i){
         free(a->zones[i].meshes);free(a->zones[i].anchors);free(a->zones[i].slots);free(a->zones[i].desired);
     }
-    free(a->zones);free(a->events);free(a->clips);free(a->emitters);free(a->actors);free(a->depletion_generations);free(a->surface);free(a->mix);free(a);
+    free(a->groups);free(a->zones);free(a->events);free(a->clips);free(a->emitters);free(a->actors);free(a->depletion_generations);free(a->surface);free(a->mix);free(a);
 }
 } // namespace veingine::examples::veinbash

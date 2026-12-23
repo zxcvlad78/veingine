@@ -1,0 +1,562 @@
+{
+  "metric": "maximum contiguous 100ms PCM RMS, center pan, reference distance, isolated source before density budget; not LUFS or headphone acceptance",
+  "master": 0.7,
+  "groups": {
+    "ambience": 1.0,
+    "footsteps": 0.8,
+    "work": 0.94,
+    "cargo": 0.86
+  },
+  "rows": [
+    {
+      "event": "footstep_path",
+      "resource": "",
+      "clip": "gravel_footstep_0.wav",
+      "group": "footsteps",
+      "target_dbfs_100ms": -36.0,
+      "near_dbfs_100ms": -36.34,
+      "effective_gain": 0.3352,
+      "near_peak_dbfs": -19.58
+    },
+    {
+      "event": "footstep_path",
+      "resource": "",
+      "clip": "gravel_footstep_1.wav",
+      "group": "footsteps",
+      "target_dbfs_100ms": -36.0,
+      "near_dbfs_100ms": -35.66,
+      "effective_gain": 0.2617,
+      "near_peak_dbfs": -21.06
+    },
+    {
+      "event": "footstep_path",
+      "resource": "",
+      "clip": "gravel_footstep_2.wav",
+      "group": "footsteps",
+      "target_dbfs_100ms": -36.0,
+      "near_dbfs_100ms": -36.44,
+      "effective_gain": 0.2204,
+      "near_peak_dbfs": -22.41
+    },
+    {
+      "event": "footstep_path",
+      "resource": "",
+      "clip": "gravel_footstep_3.wav",
+      "group": "footsteps",
+      "target_dbfs_100ms": -36.0,
+      "near_dbfs_100ms": -35.67,
+      "effective_gain": 0.3811,
+      "near_peak_dbfs": -17.7
+    },
+    {
+      "event": "footstep_path",
+      "resource": "",
+      "clip": "gravel_footstep_5.wav",
+      "group": "footsteps",
+      "target_dbfs_100ms": -36.0,
+      "near_dbfs_100ms": -36.36,
+      "effective_gain": 0.4546,
+      "near_peak_dbfs": -16.29
+    },
+    {
+      "event": "footstep_path",
+      "resource": "",
+      "clip": "gravel_footstep_7.wav",
+      "group": "footsteps",
+      "target_dbfs_100ms": -36.0,
+      "near_dbfs_100ms": -35.67,
+      "effective_gain": 0.2434,
+      "near_peak_dbfs": -21.92
+    },
+    {
+      "event": "footstep_path",
+      "resource": "",
+      "clip": "gravel_footstep_8.wav",
+      "group": "footsteps",
+      "target_dbfs_100ms": -36.0,
+      "near_dbfs_100ms": -36.34,
+      "effective_gain": 0.3031,
+      "near_peak_dbfs": -19.98
+    },
+    {
+      "event": "footstep_path",
+      "resource": "",
+      "clip": "gravel_footstep_9.wav",
+      "group": "footsteps",
+      "target_dbfs_100ms": -36.0,
+      "near_dbfs_100ms": -35.65,
+      "effective_gain": 0.2663,
+      "near_peak_dbfs": -20.88
+    },
+    {
+      "event": "footstep_path",
+      "resource": "",
+      "clip": "gravel_footstep_10.wav",
+      "group": "footsteps",
+      "target_dbfs_100ms": -36.0,
+      "near_dbfs_100ms": -36.32,
+      "effective_gain": 0.3536,
+      "near_peak_dbfs": -18.14
+    },
+    {
+      "event": "footstep_ground",
+      "resource": "",
+      "clip": "ground_step_0.wav",
+      "group": "footsteps",
+      "target_dbfs_100ms": -38.2,
+      "near_dbfs_100ms": -39.83,
+      "effective_gain": 0.56,
+      "near_peak_dbfs": -24.73
+    },
+    {
+      "event": "footstep_ground",
+      "resource": "",
+      "clip": "ground_step_1.wav",
+      "group": "footsteps",
+      "target_dbfs_100ms": -38.2,
+      "near_dbfs_100ms": -37.84,
+      "effective_gain": 0.5264,
+      "near_peak_dbfs": -21.99
+    },
+    {
+      "event": "footstep_ground",
+      "resource": "",
+      "clip": "ground_step_2.wav",
+      "group": "footsteps",
+      "target_dbfs_100ms": -38.2,
+      "near_dbfs_100ms": -38.5,
+      "effective_gain": 0.4816,
+      "near_peak_dbfs": -25.43
+    },
+    {
+      "event": "footstep_ground",
+      "resource": "",
+      "clip": "ground_step_3.wav",
+      "group": "footsteps",
+      "target_dbfs_100ms": -38.2,
+      "near_dbfs_100ms": -37.86,
+      "effective_gain": 0.4984,
+      "near_peak_dbfs": -25.24
+    },
+    {
+      "event": "footstep_ground",
+      "resource": "",
+      "clip": "field_grass_step_0.wav",
+      "group": "footsteps",
+      "target_dbfs_100ms": -38.2,
+      "near_dbfs_100ms": -38.51,
+      "effective_gain": 0.2184,
+      "near_peak_dbfs": -26.5
+    },
+    {
+      "event": "footstep_ground",
+      "resource": "",
+      "clip": "field_grass_step_1.wav",
+      "group": "footsteps",
+      "target_dbfs_100ms": -38.2,
+      "near_dbfs_100ms": -37.95,
+      "effective_gain": 0.2352,
+      "near_peak_dbfs": -24.74
+    },
+    {
+      "event": "footstep_ground",
+      "resource": "",
+      "clip": "field_grass_step_2.wav",
+      "group": "footsteps",
+      "target_dbfs_100ms": -38.2,
+      "near_dbfs_100ms": -38.61,
+      "effective_gain": 0.2296,
+      "near_peak_dbfs": -24.85
+    },
+    {
+      "event": "footstep_ground",
+      "resource": "",
+      "clip": "field_grass_step_3.wav",
+      "group": "footsteps",
+      "target_dbfs_100ms": -38.2,
+      "near_dbfs_100ms": -37.78,
+      "effective_gain": 0.2352,
+      "near_peak_dbfs": -25.36
+    },
+    {
+      "event": "footstep_bridge",
+      "resource": "",
+      "clip": "bridge_step_0.wav",
+      "group": "footsteps",
+      "target_dbfs_100ms": -36.5,
+      "near_dbfs_100ms": -38.59,
+      "effective_gain": 0.56,
+      "near_peak_dbfs": -21.12
+    },
+    {
+      "event": "footstep_bridge",
+      "resource": "",
+      "clip": "bridge_step_1.wav",
+      "group": "footsteps",
+      "target_dbfs_100ms": -36.5,
+      "near_dbfs_100ms": -36.1,
+      "effective_gain": 0.3416,
+      "near_peak_dbfs": -22.47
+    },
+    {
+      "event": "footstep_bridge",
+      "resource": "",
+      "clip": "bridge_step_2.wav",
+      "group": "footsteps",
+      "target_dbfs_100ms": -36.5,
+      "near_dbfs_100ms": -36.78,
+      "effective_gain": 0.308,
+      "near_peak_dbfs": -22.5
+    },
+    {
+      "event": "footstep_bridge",
+      "resource": "",
+      "clip": "field_wood_step_0.wav",
+      "group": "footsteps",
+      "target_dbfs_100ms": -36.5,
+      "near_dbfs_100ms": -36.15,
+      "effective_gain": 0.4592,
+      "near_peak_dbfs": -19.85
+    },
+    {
+      "event": "footstep_bridge",
+      "resource": "",
+      "clip": "field_wood_step_1.wav",
+      "group": "footsteps",
+      "target_dbfs_100ms": -36.5,
+      "near_dbfs_100ms": -36.88,
+      "effective_gain": 0.4424,
+      "near_peak_dbfs": -15.26
+    },
+    {
+      "event": "footstep_bridge",
+      "resource": "",
+      "clip": "field_wood_step_2.wav",
+      "group": "footsteps",
+      "target_dbfs_100ms": -36.5,
+      "near_dbfs_100ms": -36.17,
+      "effective_gain": 0.2576,
+      "near_peak_dbfs": -21.49
+    },
+    {
+      "event": "footstep_bridge",
+      "resource": "",
+      "clip": "field_wood_step_3.wav",
+      "group": "footsteps",
+      "target_dbfs_100ms": -36.5,
+      "near_dbfs_100ms": -36.86,
+      "effective_gain": 0.3024,
+      "near_peak_dbfs": -19.78
+    },
+    {
+      "event": "extract",
+      "resource": "timber",
+      "clip": "axe_chip_0.wav",
+      "group": "work",
+      "target_dbfs_100ms": -29.8,
+      "near_dbfs_100ms": -30.13,
+      "effective_gain": 0.5342,
+      "near_peak_dbfs": -12.89
+    },
+    {
+      "event": "extract",
+      "resource": "timber",
+      "clip": "axe_chip_1.wav",
+      "group": "work",
+      "target_dbfs_100ms": -29.8,
+      "near_dbfs_100ms": -29.48,
+      "effective_gain": 0.437,
+      "near_peak_dbfs": -15.89
+    },
+    {
+      "event": "extract",
+      "resource": "iron",
+      "clip": "ore_pick_0.wav",
+      "group": "work",
+      "target_dbfs_100ms": -31.3,
+      "near_dbfs_100ms": -31.68,
+      "effective_gain": 0.4268,
+      "near_peak_dbfs": -19.42
+    },
+    {
+      "event": "extract",
+      "resource": "iron",
+      "clip": "ore_pick_1.wav",
+      "group": "work",
+      "target_dbfs_100ms": -31.3,
+      "near_dbfs_100ms": -30.93,
+      "effective_gain": 0.6185,
+      "near_peak_dbfs": -16.78
+    },
+    {
+      "event": "extract",
+      "resource": "stone",
+      "clip": "stone_pick_0.wav",
+      "group": "work",
+      "target_dbfs_100ms": -32.5,
+      "near_dbfs_100ms": -32.85,
+      "effective_gain": 0.5117,
+      "near_peak_dbfs": -20.5
+    },
+    {
+      "event": "extract",
+      "resource": "stone",
+      "clip": "stone_pick_1.wav",
+      "group": "work",
+      "target_dbfs_100ms": -32.5,
+      "near_dbfs_100ms": -32.17,
+      "effective_gain": 0.6254,
+      "near_peak_dbfs": -14.74
+    },
+    {
+      "event": "extract",
+      "resource": "fiber",
+      "clip": "fiber_handle_0.wav",
+      "group": "work",
+      "target_dbfs_100ms": -40.5,
+      "near_dbfs_100ms": -40.89,
+      "effective_gain": 0.5269,
+      "near_peak_dbfs": -21.65
+    },
+    {
+      "event": "extract",
+      "resource": "fiber",
+      "clip": "fiber_handle_1.wav",
+      "group": "work",
+      "target_dbfs_100ms": -40.5,
+      "near_dbfs_100ms": -40.15,
+      "effective_gain": 0.5928,
+      "near_peak_dbfs": -19.91
+    },
+    {
+      "event": "pickup",
+      "resource": "timber",
+      "clip": "wood_pickup_0.wav",
+      "group": "cargo",
+      "target_dbfs_100ms": -35.0,
+      "near_dbfs_100ms": -35.32,
+      "effective_gain": 0.3099,
+      "near_peak_dbfs": -19.27
+    },
+    {
+      "event": "drop",
+      "resource": "timber",
+      "clip": "wood_drop_0.wav",
+      "group": "cargo",
+      "target_dbfs_100ms": -33.8,
+      "near_dbfs_100ms": -34.11,
+      "effective_gain": 0.3099,
+      "near_peak_dbfs": -19.25
+    },
+    {
+      "event": "drop",
+      "resource": "timber",
+      "clip": "wood_drop_1.wav",
+      "group": "cargo",
+      "target_dbfs_100ms": -33.8,
+      "near_dbfs_100ms": -33.42,
+      "effective_gain": 0.241,
+      "near_peak_dbfs": -21.59
+    },
+    {
+      "event": "pickup",
+      "resource": "plank",
+      "clip": "wood_pickup_0.wav",
+      "group": "cargo",
+      "target_dbfs_100ms": -35.5,
+      "near_dbfs_100ms": -35.83,
+      "effective_gain": 0.292,
+      "near_peak_dbfs": -19.78
+    },
+    {
+      "event": "drop",
+      "resource": "plank",
+      "clip": "wood_drop_0.wav",
+      "group": "cargo",
+      "target_dbfs_100ms": -34.3,
+      "near_dbfs_100ms": -34.63,
+      "effective_gain": 0.292,
+      "near_peak_dbfs": -19.76
+    },
+    {
+      "event": "drop",
+      "resource": "plank",
+      "clip": "wood_drop_1.wav",
+      "group": "cargo",
+      "target_dbfs_100ms": -34.3,
+      "near_dbfs_100ms": -33.93,
+      "effective_gain": 0.2271,
+      "near_peak_dbfs": -22.11
+    },
+    {
+      "event": "pickup",
+      "resource": "iron",
+      "clip": "mineral_handle_0.wav",
+      "group": "cargo",
+      "target_dbfs_100ms": -39.0,
+      "near_dbfs_100ms": -39.32,
+      "effective_gain": 0.5659,
+      "near_peak_dbfs": -23.08
+    },
+    {
+      "event": "drop",
+      "resource": "iron",
+      "clip": "mineral_drop_0.wav",
+      "group": "cargo",
+      "target_dbfs_100ms": -36.5,
+      "near_dbfs_100ms": -36.82,
+      "effective_gain": 0.5428,
+      "near_peak_dbfs": -14.36
+    },
+    {
+      "event": "drop",
+      "resource": "iron",
+      "clip": "mineral_drop_1.wav",
+      "group": "cargo",
+      "target_dbfs_100ms": -36.5,
+      "near_dbfs_100ms": -36.15,
+      "effective_gain": 0.5538,
+      "near_peak_dbfs": -16.55
+    },
+    {
+      "event": "pickup",
+      "resource": "stone",
+      "clip": "mineral_handle_0.wav",
+      "group": "cargo",
+      "target_dbfs_100ms": -39.0,
+      "near_dbfs_100ms": -39.32,
+      "effective_gain": 0.5659,
+      "near_peak_dbfs": -23.08
+    },
+    {
+      "event": "drop",
+      "resource": "stone",
+      "clip": "mineral_drop_0.wav",
+      "group": "cargo",
+      "target_dbfs_100ms": -37.0,
+      "near_dbfs_100ms": -37.39,
+      "effective_gain": 0.508,
+      "near_peak_dbfs": -14.94
+    },
+    {
+      "event": "drop",
+      "resource": "stone",
+      "clip": "mineral_drop_1.wav",
+      "group": "cargo",
+      "target_dbfs_100ms": -37.0,
+      "near_dbfs_100ms": -36.63,
+      "effective_gain": 0.5237,
+      "near_peak_dbfs": -17.03
+    },
+    {
+      "event": "pickup",
+      "resource": "iron_ingot",
+      "clip": "iron_impact_muffled_1.wav",
+      "group": "cargo",
+      "target_dbfs_100ms": -35.5,
+      "near_dbfs_100ms": -35.87,
+      "effective_gain": 0.2655,
+      "near_peak_dbfs": -22.98
+    },
+    {
+      "event": "drop",
+      "resource": "iron_ingot",
+      "clip": "iron_impact_resonant.wav",
+      "group": "cargo",
+      "target_dbfs_100ms": -32.5,
+      "near_dbfs_100ms": -32.83,
+      "effective_gain": 0.2242,
+      "near_peak_dbfs": -21.71
+    },
+    {
+      "event": "pickup",
+      "resource": "fiber",
+      "clip": "fiber_handle_0.wav",
+      "group": "cargo",
+      "target_dbfs_100ms": -41.5,
+      "near_dbfs_100ms": -41.86,
+      "effective_gain": 0.4715,
+      "near_peak_dbfs": -22.62
+    },
+    {
+      "event": "pickup",
+      "resource": "fiber",
+      "clip": "fiber_handle_1.wav",
+      "group": "cargo",
+      "target_dbfs_100ms": -41.5,
+      "near_dbfs_100ms": -41.13,
+      "effective_gain": 0.5298,
+      "near_peak_dbfs": -20.89
+    },
+    {
+      "event": "drop",
+      "resource": "fiber",
+      "clip": "fiber_handle_0.wav",
+      "group": "cargo",
+      "target_dbfs_100ms": -42.5,
+      "near_dbfs_100ms": -42.9,
+      "effective_gain": 0.4185,
+      "near_peak_dbfs": -23.66
+    },
+    {
+      "event": "drop",
+      "resource": "fiber",
+      "clip": "fiber_handle_1.wav",
+      "group": "cargo",
+      "target_dbfs_100ms": -42.5,
+      "near_dbfs_100ms": -42.15,
+      "effective_gain": 0.4708,
+      "near_peak_dbfs": -21.91
+    },
+    {
+      "event": "depleted",
+      "resource": "timber",
+      "clip": "wood_brake_0.wav",
+      "group": "work",
+      "target_dbfs_100ms": -30.5,
+      "near_dbfs_100ms": -30.82,
+      "effective_gain": 0.408,
+      "near_peak_dbfs": -15.95
+    },
+    {
+      "event": "depleted",
+      "resource": "iron",
+      "clip": "stone_broke.wav",
+      "group": "work",
+      "target_dbfs_100ms": -33.5,
+      "near_dbfs_100ms": -33.87,
+      "effective_gain": 0.454,
+      "near_peak_dbfs": -16.98
+    },
+    {
+      "event": "depleted",
+      "resource": "iron",
+      "clip": "stone_crumbled_0.wav",
+      "group": "work",
+      "target_dbfs_100ms": -33.5,
+      "near_dbfs_100ms": -34.86,
+      "effective_gain": 0.658,
+      "near_peak_dbfs": -12.51
+    },
+    {
+      "event": "depleted",
+      "resource": "stone",
+      "clip": "stone_crumbled_0.wav",
+      "group": "work",
+      "target_dbfs_100ms": -33.5,
+      "near_dbfs_100ms": -34.86,
+      "effective_gain": 0.658,
+      "near_peak_dbfs": -12.51
+    },
+    {
+      "event": "depleted",
+      "resource": "stone",
+      "clip": "stone_broke.wav",
+      "group": "work",
+      "target_dbfs_100ms": -33.5,
+      "near_dbfs_100ms": -33.14,
+      "effective_gain": 0.4935,
+      "near_peak_dbfs": -16.26
+    }
+  ]
+}

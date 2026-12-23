@@ -149,3 +149,5 @@
 - [x] 15:01 Sound audit: exact authored path/ground/bridge surface routing; sample-only layered material sounds; successful transaction stamps and rig contact markers (work/footfalls), no replay, large-tick tests; shared path geometry and actual GL integration. Context-specific combat/construction/special equipment sound stays unassigned until credible source+actual action timing.
 
 - [ ] Future recorded sounds: verified physical sound for actual combat, construction, specialized equipment and terrain states only when suitable owner-provided samples and true contact semantics exist; no synthetic generator or unrelated glass/sand.
+
+- [x] 15:19 coherent audio mix: authored per-variant gain, independent dynamic peak budgets and bounded density, before/after actual PCM and clipping stress, new CC0 source records where needed; full native/sanitizer/real client smoke. User feedback on audition to tune taste; no synth.

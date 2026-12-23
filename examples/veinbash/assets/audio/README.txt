@@ -30,7 +30,7 @@ reflection/occlusion or material-specific footsteps are claimed. No user-speaker
 native offline mix and waveform/loop metrics are the QA evidence.
 
 
-Climate and ambience: only owner-supplied recordings, never generated
+Climate and ambience: recorded sources only, never generated
 noise. Morning and nocturnal forest excerpts crossfade gradually across
 the actual world time; heavy rain and outdoor bad-weather recordings fade
 with the authoritative rain state. Forest sources group actual authored
@@ -78,3 +78,22 @@ is still available solely for careful mineral handling, not extraction.
 Corrected four-sample reel and waveform supplied to the owner. Actual
 source waveform review performed, subjective acceptance pending feedback.
 Final unique decoded PCM 15,983,324 bytes, all 54 WAVs reproduce byte-for-byte.
+
+15:19–15:21 mix balance revision. Owner explicitly allows additional actual
+Internet recordings when needed. Licensed CC0 field tracks by Joseph Sardin
+replace the previous exclusively approximated nature and footsteps: actual
+boots in tall grass and exterior wooden deck steps supplement the earlier
+recorded foley, actual small stream replaces waterfall approximation. Raw
+files and attribution are in recordings/, and manually reviewed exact cut
+intervals in edits.json; no generated sounds or automatic segmentation.
+
+Four authored mix groups (ambience, footsteps, work, cargo) have static group
+gains, conservative peak bounds and release intervals, plus optional voice
+caps for one-shot density. `balance_review.json` records per-variant reviewed
+levels as maximum 100ms RMS at the reference distance (center pan, isolated
+source before concurrent voice budgets), not a claim of psychoacoustic LUFS
+or subjective mastering. Gains are explicitly authored in audio.lua, not
+automatic normalization at playback. Master .70 with sum of named group peak
+budgets 1.25 gives conservative all-group .875 peak bound. 49 unique decoded
+recordings and 18 layered variants fit the 16MiB PCM budget. User's no-synth
+constraint preserved; new recording license explicitly verified CC0.
