@@ -66,10 +66,13 @@ static void free_state(JobState *state) {
     free(state);
 }
 
+bool job_config_valid(const JobConfig &config){
+    return config.queue_capacity&&config.grain&&config.queue_capacity<=SIZE_MAX/sizeof(JobRange)&&
+           (!config.worker_count||sizeof(pthread_t)<=SIZE_MAX/config.worker_count);
+}
+
 JobResult job_pool_open(JobPool *pool, JobConfig config) {
-    if (!pool || pool->state || !config.queue_capacity || !config.grain ||
-        config.queue_capacity > SIZE_MAX / sizeof(JobRange) ||
-        (config.worker_count && sizeof(pthread_t) > SIZE_MAX / config.worker_count))
+    if (!pool || pool->state || !job_config_valid(config))
         return result(job_invalid);
     auto *state = static_cast<JobState *>(calloc(1, sizeof(JobState)));
     if (!state)
@@ -186,9 +189,11 @@ static size_t parallel_ranges(const JobConfig &config, size_t count, uint64_t co
     return ranges > 1 ? ranges : 1;
 }
 
+bool job_config_would_parallel(const JobConfig &config,size_t count,uint64_t cost,JobMode mode){
+    return count&&job_config_valid(config)&&mode<=job_parallel&&parallel_ranges(config,count,cost,mode)>1;
+}
 bool job_would_parallel(const JobPool *pool, size_t count, uint64_t cost, JobMode mode) {
-    return pool && pool->state && count && mode <= job_parallel &&
-           parallel_ranges(pool->state->config, count, cost, mode) > 1;
+    return pool&&pool->state&&count&&mode<=job_parallel&&parallel_ranges(pool->state->config,count,cost,mode)>1;
 }
 JobResult job_parallel_for(JobPool *pool, size_t count, uint64_t cost, JobMode mode, JobRangeFn fn,
                            void *context, JobStats *stats) {

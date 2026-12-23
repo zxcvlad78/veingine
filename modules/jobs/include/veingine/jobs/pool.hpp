@@ -26,6 +26,7 @@ struct JobPool {
     JobState *state{};
 };
 
+bool job_config_valid(const JobConfig &);
 JobResult job_pool_open(JobPool *pool, JobConfig config);
 JobResult job_pool_close(JobPool *pool);
 uint32_t job_worker_count(const JobPool *pool);

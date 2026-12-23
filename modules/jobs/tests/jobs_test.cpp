@@ -310,6 +310,22 @@ static void benchmark(JobPool *pool, size_t count, unsigned iterations, const ch
     free(parallel);
 }
 
+static void config_prediction_test(){
+    const JobConfig cfg{2,12,256,1024,65536};
+    CHECK(!job_config_would_parallel(cfg,128,64,job_auto));
+    CHECK(!job_config_would_parallel(cfg,1023,64,job_auto));
+    CHECK(!job_config_would_parallel(cfg,1024,63,job_auto));
+    CHECK(job_config_would_parallel(cfg,1024,64,job_auto));
+    CHECK(!job_config_would_parallel(cfg,1024,64,job_serial));
+    CHECK(!job_config_would_parallel({2,12,0,0,0},1024,64,job_auto));
+    CHECK(!job_config_would_parallel({2,1,1,0,0},1024,64,job_auto));
+    CHECK(!job_config_would_parallel({2,SIZE_MAX,1,0,0},1024,64,job_auto));
+    CHECK(!job_config_would_parallel(cfg,0,64,job_auto));
+    JobPool pool{};CHECK(job_pool_open(&pool,cfg).status==job_ok);
+    for(size_t n=1;n<4096;n+=17)for(uint64_t cost=0;cost<128;cost+=7)
+        CHECK(job_config_would_parallel(cfg,n,cost,job_auto)==job_would_parallel(&pool,n,cost,job_auto));
+    CHECK(job_pool_close(&pool).status==job_ok);
+}
 static void measured_policy_test() {
     CHECK(job_choose_mode({100, 120, 70, 90, 3}, 10) == job_auto);
     CHECK(job_choose_mode({100, 120, 70, 119, 3}, 10) == job_serial);
@@ -323,6 +339,7 @@ static void measured_policy_test() {
     CHECK(job_choose_mode({UINT64_MAX, UINT64_MAX, UINT64_MAX - 1, UINT64_MAX - 1, 1}, 10) == job_serial);
 }
 int main() {
+    config_prediction_test();
     measured_policy_test();
     ranges_test();
     nested_test();
