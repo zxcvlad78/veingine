@@ -43,6 +43,8 @@ struct LogisticsTask {
     // Haul only: finite amount, current physical load, total already delivered.
     // Previously held actor stock never counts toward picked-up/delivered units.
     uint64_t requested{}, loaded{}, delivered{};
+    bool queued_access{}; // actual queue staging route or waiting to reserve a legal access cell
+    bool release_pending{},release_storage{}; // completed worker physically leaves its previous access
 };
 struct LogisticsAccess { float x, z, range; };
 enum RecipePhase : uint8_t { RECIPE_RUNNING, RECIPE_COMPLETE, RECIPE_PAUSED };
@@ -82,8 +84,9 @@ LogisticsStatus logistics_equip_from_storage(Logistics *,ecs::EcsEntity owner,ec
 void logistics_finish_bootstrap(Logistics *);
 bool logistics_bootstrap_finished(const Logistics *);
 ecs::EcsEntity logistics_deposit_entity(const Logistics *, uint32_t index);
-// Assignment replaces an old task only after authority/tool/targets validated;
-// route failure is explicit paused state. Cargo is never discarded.
+// Assignment replaces an old task only after authority/tool/targets validated.
+// Occupied access accepts a queued order when configured; irrecoverable route
+// failure is explicit paused state. Cargo is never discarded.
 // External movement orders should cancel first. Different route or interruption
 // is detected automatically. Retry explicitly revalidates the current state.
 LogisticsStatus logistics_assign(Logistics *, ecs::EcsEntity owner, ecs::EcsEntity actor,

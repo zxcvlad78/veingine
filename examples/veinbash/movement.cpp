@@ -474,6 +474,29 @@ uint32_t exclusively_selected_route(Actors *a,uint32_t count){
     }
     return no_waypoint;
 }
+ActorStatus acquire_selected_route(Actors *a,uint32_t goal,float radius,uint32_t count,
+                                   RouteHandle *handle,RouteSlot *staged,RouteSlot **route){
+    const auto *map=a->world->map;
+    const auto acquired=acquire_route(a,goal,radius,handle);
+    if(acquired==ACTORS_LIMIT){
+        const uint32_t replacement=exclusively_selected_route(a,count);
+        if(replacement==no_waypoint)return ACTORS_LIMIT;
+        staged->field=flow_create(map_cell_count(map),a->config.max_flow_bytes);
+        if(!staged->field)return ACTORS_LIMIT;
+        staged->generation=a->routes[replacement].generation+1;
+        staged->goal=goal;staged->radius=radius;staged->revision=map_revision(map);
+        if(!rebuild_route(*staged,map)){flow_destroy(staged->field);*staged={};return ACTORS_NO_PATH;}
+        staged->valid=true;*handle={replacement,staged->generation};
+    }else if(acquired!=ACTORS_OK)return acquired;
+    *route=staged->field?staged:route_slot(a,*handle);
+    return *route?ACTORS_OK:ACTORS_INVALID;
+}
+void commit_selected_route(Actors *a,RouteHandle handle,RouteSlot &staged){
+    if(staged.field){
+        auto &slot=a->routes[handle.index];auto *old=slot.field;
+        slot=staged;staged.field=nullptr;flow_destroy(old);
+    }
+}
 int point_key_compare(const void *p,const void *q){
     const auto a=static_cast<const spatial::Point *>(p)->key,b=static_cast<const spatial::Point *>(q)->key;
     return a<b?-1:a>b?1:0;
@@ -491,6 +514,132 @@ bool formation_clear(const spatial::Point *point,void *opaque){
     const double dx=double(point->x)-q.x,dz=double(point->z)-q.z;
     const double r=double(q.radius)+row.radius;
     return dx*dx+dz*dz>=r*r;
+}
+bool prepare_access_snapshot(Actors *a){
+    if(a->access_ready)return true;
+    const uint32_t cells=map_cell_count(a->world->map);
+    if(!a->access_claims){
+        if(size_t(cells)>(SIZE_MAX-a->stats.scratch_bytes)/sizeof(uint32_t))return false;
+        a->access_claims=static_cast<uint32_t *>(calloc(cells,sizeof(uint32_t)));
+        if(!a->access_claims)return false;
+        a->stats.scratch_bytes+=size_t(cells)*sizeof(uint32_t);
+    }else for(uint32_t i=0;i<cells;++i)a->access_claims[i]=0;
+    if(!detail::collect(a)||!detail::rebuild(a,a->old_positions,a->count))return false;
+    for(uint32_t i=0;i<a->count;++i){
+        const auto &order=*a->rows[i].order;
+        if(const auto *route=route_slot(a,order.route)){
+            const uint32_t cell=destination(*route,order);
+            if(cell>=cells||a->access_claims[cell]==UINT32_MAX)return false;
+            ++a->access_claims[cell];
+        }
+    }
+    a->access_ready=true;return true;
+}
+uint32_t actor_reserved_cell(Actors *a,ecs::EcsEntity actor){
+    const auto *order=static_cast<const MoveOrder *>(ecs::ecs_get_const(a->world->ecs,actor,a->world->movement));
+    if(order)if(const auto *route=route_slot(a,order->route))return destination(*route,*order);
+    return no_waypoint;
+}
+void release_access_claim(Actors *a,uint32_t cell){
+    if(!a->access_ready||cell==no_waypoint)return;
+    if(cell>=map_cell_count(a->world->map)||!a->access_claims[cell])a->access_ready=false;
+    else --a->access_claims[cell];
+}
+// Check reservations on neighboring cells too when large actors need
+// separation beyond one cell. The largest live radius is conservative for
+// mixed-size groups; actual occupancy below uses exact pair radii.
+bool access_claim_clear(const Actors *a,uint32_t cell,uint32_t own,float radius){
+    const auto *map=a->world->map;
+    const uint32_t cols=map_columns(map),rows=map_rows(map),cx=cell%cols,cz=cell/cols;
+    const double r=double(radius)+a->max_radius,size=map_cell_size(map);
+    const double extent=ceil(r/size);
+    const uint32_t x0=uint32_t(fmax(0.,double(cx)-extent)),z0=uint32_t(fmax(0.,double(cz)-extent));
+    const uint32_t x1=uint32_t(fmin(double(cols-1),double(cx)+extent)),z1=uint32_t(fmin(double(rows-1),double(cz)+extent));
+    for(uint32_t z=z0;z<=z1;++z)for(uint32_t x=x0;x<=x1;++x){
+        const uint32_t other=x+z*cols;
+        if(a->access_claims[other]<=(other==own?1u:0u))continue;
+        const double dx=(double(x)-cx)*size,dz=(double(z)-cz)*size;
+        if(dx*dx+dz*dz<r*r)return false;
+    }
+    return true;
+}
+template<typename Visit> void access_cells(const TerrainMap *map,float x,float z,double low,double high,Visit visit){
+    const auto cols=map_columns(map),rows=map_rows(map);
+    const double size=map_cell_size(map),cx=double(x)/size+cols*.5,cz=double(z)/size+rows*.5;
+    const double extent=high/size;
+    if(cx+extent<0||cz+extent<0||cx-extent>=cols||cz-extent>=rows)return;
+    const uint32_t x0=uint32_t(fmax(0.,floor(cx-extent))),z0=uint32_t(fmax(0.,floor(cz-extent)));
+    const uint32_t x1=uint32_t(fmin(double(cols-1),floor(cx+extent))),z1=uint32_t(fmin(double(rows-1),floor(cz+extent)));
+    for(uint32_t iz=z0;iz<=z1;++iz)for(uint32_t ix=x0;ix<=x1;++ix){
+        const uint32_t cell=ix+iz*cols;float px{},pz{};
+        if(!map_cell_center(map,cell,&px,&pz))continue;
+        const double dx=double(px)-x,dz=double(pz)-z,d=dx*dx+dz*dz;
+        if(d>=low*low&&d<=high*high)visit(cell,px,pz,d);
+    }
+}
+ActorStatus access_order(Actors *a,ecs::EcsEntity owner,ecs::EcsEntity actor,float x,float z,float range,bool leave,
+                         float avoid_x=0,float avoid_z=0,float avoid_range=0){
+    float radius{};
+    if(!a||!isfinite(x)||!isfinite(z)||!isfinite(range)||!(range>0)||!isfinite(avoid_range)||avoid_range<0||
+       (avoid_range>0&&(!isfinite(avoid_x)||!isfinite(avoid_z)))||!ecs::ecs_has(a->world->ecs,owner,a->world->player)||!owns(*a->world,owner,actor,&radius))return ACTORS_INVALID;
+    const auto *map=a->world->map;
+    const auto *t=static_cast<const scene::Transform *>(ecs::ecs_get_const(a->world->ecs,actor,a->world->scene.local));
+    uint32_t current{};
+    if(!t||!map_world_to_cell(map,t->translation.x,t->translation.z,&current))return ACTORS_NO_PATH;
+    const float ox=t->translation.x,oz=t->translation.z;
+    const double low=leave?double(range)+radius:0.,high=leave?low+detour_max_ring*map_cell_size(map):range;
+    uint32_t anchor=no_waypoint;double nearest=INFINITY;
+    // Both arrival and egress share the authored access anchor. Egress
+    // reverses the shared tree toward an outside slot, not one map per worker.
+    access_cells(map,x,z,0,range,[&](uint32_t cell,float px,float pz,double d){
+        if(d<nearest&&map_footprint_clear(map,px,pz,2*radius,2*radius)){anchor=cell;nearest=d;}
+    });
+    if(anchor==no_waypoint){if(!leave)return ACTORS_NO_PATH;anchor=current;}
+    if(!prepare_access_snapshot(a))return ACTORS_LIMIT;
+    a->spawned[0]=actor;
+    RouteHandle handle{};RouteSlot stage{};RouteSlot *route{};
+    auto fail=[&](ActorStatus status){flow_destroy(stage.field);return status;};
+    auto acquired=acquire_selected_route(a,anchor,radius,1,&handle,&stage,&route);
+    if(acquired!=ACTORS_OK)return fail(acquired);
+    uint32_t ignored{};
+    const auto reachable=flow_next(route->field,map,current,&ignored);
+    if(reachable==FlowStatus::unreachable&&anchor!=current){
+        // If the nearest access anchor is on the other side of a wall,
+        // root the same tree at the worker instead and search the authored
+        // circle for a reachable alternative. No per-candidate flow rebuild.
+        flow_destroy(stage.field);stage={};anchor=current;route=nullptr;
+        acquired=acquire_selected_route(a,anchor,radius,1,&handle,&stage,&route);
+        if(acquired!=ACTORS_OK)return fail(acquired);
+    }else if(reachable!=FlowStatus::step&&reachable!=FlowStatus::reached)return fail(ACTORS_NO_PATH);
+    const uint32_t own=actor_reserved_cell(a,actor);
+    bool legal=false;uint32_t best=no_waypoint;double cost=INFINITY,tie=INFINITY;
+    access_cells(map,x,z,low,high,[&](uint32_t cell,float px,float pz,double target_distance){
+        const auto status=flow_next(route->field,map,cell,&ignored);
+        if((status!=FlowStatus::step&&status!=FlowStatus::reached)||!map_footprint_clear(map,px,pz,2*radius,2*radius))return;
+        // A queue cell near the destination must not be a worker's current
+        // previous-access cell, even when both circles are closely spaced.
+        if(leave&&avoid_range>0&&hypot(double(px)-avoid_x,double(pz)-avoid_z)<double(avoid_range)+radius)return;
+        legal=true;
+        const double dx=double(px)-ox,dz=double(pz)-oz,d=dx*dx+dz*dz;
+        // Minimize travel to a legal staging cell. Packing queues on the
+        // inner edge of the destination circle caused converging paths to
+        // obstruct the service lane; the old access exclusion guarantees
+        // actual release without crowding every worker beside the entrance.
+        const double rank=d,secondary=target_distance;
+        if(rank>cost||(rank==cost&&secondary>=tie)||!access_claim_clear(a,cell,own,radius))return;
+        FormationVisit visit{a,1,px,pz,radius};
+        const auto result=spatial::grid_visit_radius(a->grid,px,pz,
+            detail::conservative_radius(double(radius)+a->max_radius),formation_clear,&visit);
+        if(result.status==spatial::SPATIAL_OK&&!result.stopped){best=cell;cost=rank;tie=secondary;}
+    });
+    if(best==no_waypoint)return fail(legal?ACTORS_OCCUPIED:ACTORS_NO_PATH);
+    if(best!=anchor){if(!flow_prepare_tree(route->field,map))return fail(ACTORS_INVALID);route->tree=true;}
+    release_access_claim(a,own);
+    commit_selected_route(a,handle,stage);
+    const MoveOrder order{handle,no_waypoint,MOVE_TRAVELLING,no_waypoint,best};
+    if(ecs::ecs_set(a->world->ecs,actor,a->world->movement,&order)!=ecs::ECS_OK){a->access_ready=false;return ACTORS_INVALID;}
+    if(a->access_ready)++a->access_claims[best];
+    return ACTORS_OK;
 }
 } // namespace
 ActorStatus actors_move(Actors *a, ecs::EcsEntity owner, const ecs::EcsEntity *units, uint32_t count,
@@ -513,6 +662,7 @@ ActorStatus actors_move(Actors *a, ecs::EcsEntity owner, const ecs::EcsEntity *u
     for (uint32_t i = 0; i < count; ++i)
         if (ecs::ecs_set(a->world->ecs, units[i], a->world->movement, &order) != ecs::ECS_OK)
             return ACTORS_INVALID;
+    a->access_ready=false;
     return ACTORS_OK;
 }
 ActorStatus actors_move_formation(Actors *a,ecs::EcsEntity owner,const ecs::EcsEntity *units,uint32_t count,float x,float z){
@@ -538,21 +688,10 @@ ActorStatus actors_move_formation(Actors *a,ecs::EcsEntity owner,const ecs::EcsE
     if(!reserve_formation(a,count))return ACTORS_LIMIT;
     const auto anchor=nearest_anchor(a,a->spawned[0],x,z,radius,&goal);
     if(anchor!=ACTORS_OK)return anchor;
-    RouteHandle handle{};RouteSlot staged{};
-    const auto acquired=acquire_route(a,goal,radius,&handle);
-    if(acquired==ACTORS_LIMIT){
-        const uint32_t replacement=exclusively_selected_route(a,count);
-        if(replacement==no_waypoint)return ACTORS_LIMIT;
-        staged.field=flow_create(map_cell_count(map),a->config.max_flow_bytes);
-        if(!staged.field)return ACTORS_LIMIT;
-        staged.generation=a->routes[replacement].generation+1;
-        staged.goal=goal;staged.radius=radius;staged.revision=map_revision(map);
-        if(!rebuild_route(staged,map)){flow_destroy(staged.field);return ACTORS_NO_PATH;}
-        staged.valid=true;handle={replacement,staged.generation};
-    }else if(acquired!=ACTORS_OK)return acquired;
+    RouteHandle handle{};RouteSlot staged{};RouteSlot *route{};
+    const auto acquired=acquire_selected_route(a,goal,radius,count,&handle,&staged,&route);
     auto fail=[&](ActorStatus status){flow_destroy(staged.field);return status;};
-    auto *route=staged.field?&staged:route_slot(a,handle);
-    if(!route)return fail(ACTORS_INVALID);
+    if(acquired!=ACTORS_OK)return fail(acquired);
     double forward_x=double(x)-sum_x/count,forward_z=double(z)-sum_z/count;
     if(!forward_x&&!forward_z)forward_x=1; // stable world-axis tie when already centered
     for(uint32_t i=0;i<count;++i){
@@ -619,12 +758,7 @@ ActorStatus actors_move_formation(Actors *a,ecs::EcsEntity owner,const ecs::EcsE
     // that an early arrival parks at the entrance of a shared bottleneck.
     qsort(a->formation_members,count,sizeof(*a->formation_members),member_compare);
     qsort(a->formation_cells,count,sizeof(*a->formation_cells),slot_compare);
-    if(staged.field){
-        auto &slot=a->routes[handle.index];auto *old=slot.field;
-        // Both fields have the same committed map-cell capacity and byte
-        // budget. The transient candidate is destroyed/replaced exactly once.
-        slot=staged;staged.field=nullptr;flow_destroy(old);
-    }
+    commit_selected_route(a,handle,staged);
     // All entity membership, reachability and capacities are now checked;
     // non-structural ecs_set cannot fail for these validated live members.
     for(uint32_t i=0;i<count;++i){
@@ -632,18 +766,58 @@ ActorStatus actors_move_formation(Actors *a,ecs::EcsEntity owner,const ecs::EcsE
         if(ecs::ecs_set(a->world->ecs,a->formation_members[i].entity,a->world->movement,&order)!=ecs::ECS_OK)
             return fail(ACTORS_INVALID);
     }
+    a->access_ready=false;
     return ACTORS_OK;
+}
+bool actors_access_begin(Actors *a){
+    if(!a||a->access_batch)return false;
+    a->access_batch=true;a->access_ready=false;return true;
+}
+void actors_access_end(Actors *a){if(a){a->access_ready=false;a->access_batch=false;}}
+ActorStatus actors_move_access(Actors *a,ecs::EcsEntity owner,ecs::EcsEntity actor,float x,float z,float range){
+    if(!a)return ACTORS_INVALID;
+    const bool temporary=!a->access_batch;
+    if(temporary&&!actors_access_begin(a))return ACTORS_INVALID;
+    const auto result=access_order(a,owner,actor,x,z,range,false);
+    if(temporary)actors_access_end(a);
+    return result;
+}
+bool actors_access_target_available(Actors *a,ecs::EcsEntity actor,float x,float z,float range){
+    if(!a||!isfinite(x)||!isfinite(z)||!isfinite(range)||!(range>0))return false;
+    const auto *state=static_cast<const Actor *>(ecs::ecs_get_const(a->world->ecs,actor,a->world->actor));
+    float radius{};if(!state||!owns(*a->world,state->owner,actor,&radius))return false;
+    const bool temporary=!a->access_batch;if(temporary&&!actors_access_begin(a))return false;
+    auto done=[&](bool result){if(temporary)actors_access_end(a);return result;};
+    const uint32_t cell=actor_reserved_cell(a,actor);float px{},pz{};
+    const auto *map=a->world->map;
+    if(!map_cell_center(map,cell,&px,&pz)||!map_footprint_clear(map,px,pz,2*radius,2*radius)||
+       hypot(double(px)-x,double(pz)-z)>range||!prepare_access_snapshot(a)||!access_claim_clear(a,cell,cell,radius))return done(false);
+    a->spawned[0]=actor;FormationVisit visit{a,1,px,pz,radius};
+    const auto hit=spatial::grid_visit_radius(a->grid,px,pz,
+        detail::conservative_radius(double(radius)+a->max_radius),formation_clear,&visit);
+    return done(hit.status==spatial::SPATIAL_OK&&!hit.stopped);
+}
+ActorStatus actors_leave_access(Actors *a,ecs::EcsEntity owner,ecs::EcsEntity actor,float x,float z,float range,
+                                float avoid_x,float avoid_z,float avoid_range){
+    if(!a)return ACTORS_INVALID;
+    const bool temporary=!a->access_batch;
+    if(temporary&&!actors_access_begin(a))return ACTORS_INVALID;
+    const auto result=access_order(a,owner,actor,x,z,range,true,avoid_x,avoid_z,avoid_range);
+    if(temporary)actors_access_end(a);
+    return result;
 }
 ActorStatus actors_stop(Actors *a, ecs::EcsEntity owner, const ecs::EcsEntity *units, uint32_t count) {
     if (!a || !units || !count || !ecs::ecs_has(a->world->ecs, owner, a->world->player)) return ACTORS_INVALID;
     for (uint32_t i = 0; i < count; ++i) if (!owns(*a->world, owner, units[i], nullptr)) return ACTORS_INVALID;
     const MoveOrder order{};
-    for (uint32_t i = 0; i < count; ++i)
-        if (ecs::ecs_set(a->world->ecs, units[i], a->world->movement, &order) != ecs::ECS_OK) return ACTORS_INVALID;
+    for (uint32_t i = 0; i < count; ++i){
+        if(a->access_ready)release_access_claim(a,actor_reserved_cell(a,units[i]));
+        if (ecs::ecs_set(a->world->ecs, units[i], a->world->movement, &order) != ecs::ECS_OK){a->access_ready=false;return ACTORS_INVALID;}
+    }
     return ACTORS_OK;
 }
 bool actors_tick(Actors *a, float dt, jobs::JobPool *pool) {
-    if (!a || !isfinite(dt) || dt <= 0 || !ecs::ecs_lock_structure(a->world->ecs)) return false;
+    if (!a || a->access_batch || !isfinite(dt) || dt <= 0 || !ecs::ecs_lock_structure(a->world->ecs)) return false;
     bool ok = detail::collect(a);
     if (ok && !a->has_route) {
         auto &stats = a->stats;

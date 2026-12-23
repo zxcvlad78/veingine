@@ -43,6 +43,24 @@ ActorStatus actors_move(Actors *, ecs::EcsEntity owner, const ecs::EcsEntity *, 
 // interaction orders use actors_move. Invalid/duplicate/foreign members or
 // insufficient space reject without replacing previously issued movement.
 ActorStatus actors_move_formation(Actors *,ecs::EcsEntity owner,const ecs::EcsEntity *,uint32_t count,float x,float z);
+// A logistics tick may batch owner-thread access commands against one actual
+// spatial snapshot and updated cell reservations. No actor spawn/despawn/tick
+// while a batch is open. Standalone commands open/close a temporary batch.
+bool actors_access_begin(Actors *);
+void actors_access_end(Actors *);
+// Reserve a reachable, unoccupied physical cell center strictly within the
+// supplied interaction circle. OCCUPIED means all legal cells are currently
+// claimed/occupied; NO_PATH means no reachable legal cell. No new movement on failure.
+ActorStatus actors_move_access(Actors *,ecs::EcsEntity owner,ecs::EcsEntity actor,float x,float z,float range);
+// Revalidate the actor's current reserved access target against physical
+// occupancy, claims and actual interaction range (not intermediate traffic).
+bool actors_access_target_available(Actors *,ecs::EcsEntity actor,float x,float z,float range);
+// Bounded physical movement outside an interaction circle: queue staging
+// for an active travel order or clearance after completed work. Optional
+// second circle must also be left clear (the previous work access), avoiding
+// circular waits between closely spaced sources and stores.
+ActorStatus actors_leave_access(Actors *,ecs::EcsEntity owner,ecs::EcsEntity actor,float x,float z,float range,
+                                float avoid_x=0,float avoid_z=0,float avoid_range=0);
 ActorStatus actors_stop(Actors *, ecs::EcsEntity owner, const ecs::EcsEntity *, uint32_t count);
 // Advances all live orders by dt. No heap allocations in tick; stale routes
 // are rebuilt once before processing. Conservative local conflict rejection

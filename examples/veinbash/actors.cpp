@@ -113,11 +113,11 @@ void actors_destroy(Actors *a) {
     if (a->routes) for (uint32_t i = 0; i < a->config.max_routes; ++i) flow_destroy(a->routes[i].field);
     spatial::grid_destroy(a->grid);
     free(a->rows); free(a->old_positions); free(a->proposed); free(a->states); free(a->accepted);
-    free(a->routes); free(a->spawned); free(a->formation_members); free(a);
+    free(a->routes); free(a->spawned); free(a->formation_members); free(a->access_claims); free(a);
 }
 ActorRuntimeStats actors_stats(const Actors *a) { return a ? a->stats : ActorRuntimeStats{}; }
 ActorStatus actors_spawn(Actors *a, const ActorSpawn *spawns, uint32_t count, ecs::EcsEntity *out) {
-    if (!a || !spawns || !count || !out || !detail::collect(a)) return ACTORS_INVALID;
+    if (!a || a->access_batch || !spawns || !count || !out || !detail::collect(a)) return ACTORS_INVALID;
     if (count > a->config.max_actors - a->count) return ACTORS_LIMIT;
     auto &w = *a->world;
     const uint32_t live = a->count, total = live + count;
@@ -161,7 +161,7 @@ ActorStatus actors_spawn(Actors *a, const ActorSpawn *spawns, uint32_t count, ec
     return ACTORS_OK;
 }
 bool actors_discard_unpublished(Actors *a,ecs::EcsEntity e){
-    if(!a||!ecs::ecs_has(a->world->ecs,e,a->world->actor))return false;
+    if(!a||a->access_batch||!ecs::ecs_has(a->world->ecs,e,a->world->actor))return false;
     const auto *m=static_cast<const MoveOrder *>(ecs::ecs_get_const(a->world->ecs,e,a->world->movement));
     if(!m||m->state!=MOVE_IDLE||m->route.generation||!a->stats.actors)return false;
     if(ecs::ecs_despawn(a->world->ecs,e)!=ecs::ECS_OK)return false;

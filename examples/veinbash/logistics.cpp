@@ -70,6 +70,8 @@ LogisticsStatus route_status(ActorStatus s) {
         return LOGISTICS_NO_PATH;
     case ACTORS_LIMIT:
         return LOGISTICS_LIMIT;
+    case ACTORS_OCCUPIED:
+        return LOGISTICS_BLOCKED;
     default:
         return LOGISTICS_INVALID;
     }
@@ -131,6 +133,7 @@ void pause(LogisticsTask &t, LogisticsStatus s) {
     t.phase = LOGISTICS_PAUSED;
     t.status = s;
     t.elapsed_ns = 0;
+    t.queued_access=false;t.release_pending=false;
 }
 bool stop_owned_route(Logistics *l, ecs::EcsEntity actor, const LogisticsTask &t) {
     const auto *m = get<MoveOrder>(l, actor, l->world->movement);
@@ -141,31 +144,89 @@ bool stop_owned_route(Logistics *l, ecs::EcsEntity actor, const LogisticsTask &t
 LogisticsStatus start_route(Logistics *l, ecs::EcsEntity actor, LogisticsTask &t, bool storage) {
     LogisticsAccess p{};
     if (!(storage ? storage_point(l, t, &p) : source_point(l, t, &p))) {
-        pause(t, LOGISTICS_STALE);
-        return t.status;
+        stop_owned_route(l,actor,t);pause(t, LOGISTICS_STALE);return t.status;
     }
-    t.elapsed_ns = 0;
-    t.status = LOGISTICS_OK;
+    t.elapsed_ns=0;t.status=LOGISTICS_OK;t.queued_access=false;
     if (near(l, actor, p)) {
         if (actors_stop(l->actors, t.owner, &actor, 1) != ACTORS_OK) {
-            pause(t, LOGISTICS_STALE);
-            return t.status;
+            pause(t, LOGISTICS_STALE);return t.status;
         }
         t.route = {};
         t.phase = storage ? LOGISTICS_DELIVERING : source_work(t);
         return LOGISTICS_OK;
     }
-    const auto result = route_status(actors_move(l->actors, t.owner, &actor, 1, p.x, p.z));
-    if (result != LOGISTICS_OK) {
-        pause(t, result);
-        return result;
+    const auto result=actors_move_access(l->actors,t.owner,actor,p.x,p.z,p.range);
+    t.phase=storage?LOGISTICS_TO_STORAGE:source_travel(t);
+    if(result==ACTORS_OK){
+        t.route=get<MoveOrder>(l,actor,l->world->movement)->route;
+        return LOGISTICS_OK;
     }
-    t.route = get<MoveOrder>(l, actor, l->world->movement)->route;
-    t.phase = storage ? LOGISTICS_TO_STORAGE : source_travel(t);
-    return LOGISTICS_OK;
+    if((result==ACTORS_OCCUPIED||result==ACTORS_LIMIT)&&l->defs->blocked_retry_ns){
+        // Do not hold the previous warehouse/deposit's interaction slot
+        // while waiting for the next one. Physically approach a distinct
+        // staging cell outside the target circle, then retry reservation.
+        t.queued_access=true;t.status=route_status(result);
+        LogisticsAccess previous{};
+        const bool at_previous=(storage?source_point(l,t,&previous):storage_point(l,t,&previous))&&near(l,actor,previous);
+        if(actors_leave_access(l->actors,t.owner,actor,p.x,p.z,p.range,
+             previous.x,previous.z,at_previous?previous.range:0)==ACTORS_OK){
+            t.route=get<MoveOrder>(l,actor,l->world->movement)->route;
+        }else{
+            if(actors_stop(l->actors,t.owner,&actor,1)!=ACTORS_OK){pause(t,LOGISTICS_STALE);return t.status;}
+            t.route={};
+        }
+        return LOGISTICS_OK; // accepted order, explicit waiting state; no remote work
+    }
+    stop_owned_route(l,actor,t);pause(t,route_status(result));return t.status;
 }
 uint64_t elapsed(uint64_t a, uint64_t b) { return b > UINT64_MAX - a ? UINT64_MAX : a + b; }
 uint64_t min(uint64_t a, uint64_t b) { return a < b ? a : b; }
+void release_access(Logistics *l,ecs::EcsEntity actor,LogisticsTask &t,LogisticsAccess p){
+    const auto result=actors_leave_access(l->actors,t.owner,actor,p.x,p.z,p.range);
+    t.elapsed_ns=0;
+    if(result==ACTORS_OK){
+        t.route=get<MoveOrder>(l,actor,l->world->movement)->route;
+        t.release_pending=true;t.status=LOGISTICS_OK;
+    }else{
+        t.route={};t.release_pending=l->defs->blocked_retry_ns!=0;
+        t.status=result==ACTORS_LIMIT?LOGISTICS_LIMIT:LOGISTICS_BLOCKED;
+    }
+}
+void finish_work(Logistics *l,ecs::EcsEntity actor,LogisticsTask &t,bool storage,bool release){
+    t.phase=LOGISTICS_COMPLETE;t.status=LOGISTICS_OK;t.route={};t.queued_access=false;
+    t.release_pending=false;t.release_storage=storage;t.elapsed_ns=0;
+    LogisticsAccess p{};
+    if(release&&(storage?storage_point(l,t,&p):source_point(l,t,&p))&&near(l,actor,p))
+        release_access(l,actor,t,p);
+}
+void tick_release(Logistics *l,ecs::EcsEntity actor,LogisticsTask &t,uint64_t dt){
+    if(!t.release_pending)return;
+    LogisticsAccess p{};
+    const auto *m=get<MoveOrder>(l,actor,l->world->movement);
+    auto done=[&](){t.release_pending=false;t.route={};t.elapsed_ns=0;t.status=LOGISTICS_OK;};
+    if(!actor_owned(l,actor,t.owner)||!m||!(t.release_storage?storage_point(l,t,&p):source_point(l,t,&p))){
+        stop_owned_route(l,actor,t);t.release_pending=false;t.status=LOGISTICS_STALE;return;
+    }
+    if(t.route.generation){
+        if(!same(m->route,t.route)){
+            // Arrival or an explicit player/caller stop/new order both end
+            // our responsibility; never override a newly accepted move.
+            done();return;
+        }
+        if(m->state!=MOVE_BLOCKED&&m->state!=MOVE_NO_PATH&&m->state!=MOVE_STALE){t.elapsed_ns=0;return;}
+        t.elapsed_ns=elapsed(t.elapsed_ns,dt);
+        if(t.elapsed_ns<l->defs->blocked_retry_ns)return;
+        if(!stop_owned_route(l,actor,t)){done();return;}
+        t.route={};t.elapsed_ns=0;
+        if(!near(l,actor,p)){done();return;}
+        if(!l->defs->blocked_retry_ns){t.release_pending=false;t.status=LOGISTICS_BLOCKED;return;}
+        release_access(l,actor,t,p);return;
+    }
+    if(m->route.generation||m->state!=MOVE_IDLE||!near(l,actor,p)){done();return;}
+    t.elapsed_ns=elapsed(t.elapsed_ns,dt);
+    if(t.elapsed_ns>=l->defs->blocked_retry_ns)release_access(l,actor,t,p);
+}
+
 uint64_t available(const Logistics *l, ecs::EcsEntity e, uint32_t resource) {
     InventoryTotals t{};
     if (!inventory_totals(l->stock, e, &t) || resource >= l->world->content->resource_count ||
@@ -214,8 +275,7 @@ LogisticsStatus resume_haul(Logistics *l, ecs::EcsEntity actor, LogisticsTask &t
         return start_route(l, actor, t, true);
     }
     if (t.delivered == t.requested) {
-        t.phase = LOGISTICS_COMPLETE;
-        t.status = LOGISTICS_OK;
+        finish_work(l,actor,t,true,true);
         return LOGISTICS_OK;
     }
     if (!building_owned(l, t.deposit, t.owner) || !inventory_totals(l->stock, t.deposit, &totals)) {
@@ -313,8 +373,9 @@ LogisticsStatus resume(Logistics *l, ecs::EcsEntity actor, LogisticsTask &t) {
     if (carried && (!left || !available(l, actor, d.resource) || !has_tool(l, actor, d.required_tool)))
         return start_route(l, actor, t, true);
     if (!left) {
-        t.phase = LOGISTICS_COMPLETE;
-        t.status = LOGISTICS_OK;
+        const bool released_from_storage=t.phase==LOGISTICS_DELIVERING;
+        const bool actual_work=released_from_storage||t.phase==LOGISTICS_EXTRACTING;
+        finish_work(l,actor,t,released_from_storage,actual_work);
         return LOGISTICS_OK;
     }
     if (!has_tool(l, actor, d.required_tool)) {
@@ -328,8 +389,8 @@ LogisticsStatus resume(Logistics *l, ecs::EcsEntity actor, LogisticsTask &t) {
     return start_route(l, actor, t, false);
 }
 void tick_task(Logistics *l, ecs::EcsEntity actor, LogisticsTask &t, uint64_t dt) {
-    if (t.phase == LOGISTICS_PAUSED || t.phase == LOGISTICS_COMPLETE)
-        return;
+    if(t.phase==LOGISTICS_COMPLETE){tick_release(l,actor,t,dt);return;}
+    if(t.phase==LOGISTICS_PAUSED)return;
     if (!actor_owned(l, actor, t.owner) || !building_owned(l, t.storage, t.owner)) {
         stop_owned_route(l, actor, t);
         pause(t, LOGISTICS_STALE);
@@ -343,37 +404,52 @@ void tick_task(Logistics *l, ecs::EcsEntity actor, LogisticsTask &t, uint64_t dt
         return;
     }
     const auto *m = get<MoveOrder>(l, actor, l->world->movement);
-    const bool travelling = t.phase == LOGISTICS_TO_STORAGE || t.phase == source_travel(t);
-    const bool arrived_here = m && travelling && m->state == MOVE_ARRIVED && !m->route.generation && near(l,actor,p);
-    if (!m || (!same(m->route, t.route) && !arrived_here)) {
-        pause(t, LOGISTICS_INTERRUPTED);
-        return;
-    }
-    if (arrived_here) t.route = {};
-    if (travelling) {
-        if (near(l, actor, p)) {
-            if (!stop_owned_route(l, actor, t)) {
-                pause(t, LOGISTICS_INTERRUPTED);
-                return;
-            }
-            t.route = {};
-            t.phase = storage ? LOGISTICS_DELIVERING : source_work(t);
-            t.elapsed_ns = 0;
-        } else if (m->state == MOVE_BLOCKED) {
-            // actors_tick retains its valid route and retries safe movement.
-            // A transient conflict must not immediately discard an actual load.
-            // Reuse elapsed_ns while travelling; never count wait as work.
+    const bool travelling=t.phase==LOGISTICS_TO_STORAGE||t.phase==source_travel(t);
+    if(!m){pause(t,LOGISTICS_INTERRUPTED);return;}
+    if(travelling&&t.queued_access){
+        if(!t.route.generation){
+            if(m->route.generation||m->state!=MOVE_IDLE){pause(t,LOGISTICS_INTERRUPTED);return;}
+            t.elapsed_ns=elapsed(t.elapsed_ns,dt);
+            if(t.elapsed_ns>=l->defs->blocked_retry_ns)resume(l,actor,t);
+            return;
+        }
+        if(m->state==MOVE_ARRIVED&&!m->route.generation){
+            if(actors_stop(l->actors,t.owner,&actor,1)!=ACTORS_OK){pause(t,LOGISTICS_INTERRUPTED);return;}
+            t.route={};t.elapsed_ns=0;return;
+        }
+        if(!same(m->route,t.route)){pause(t,LOGISTICS_INTERRUPTED);return;}
+        if(m->state==MOVE_BLOCKED||m->state==MOVE_NO_PATH||m->state==MOVE_STALE){
             t.elapsed_ns=elapsed(t.elapsed_ns,dt);
             if(t.elapsed_ns>=l->defs->blocked_retry_ns){
-                stop_owned_route(l,actor,t);pause(t,LOGISTICS_BLOCKED);
+                if(!stop_owned_route(l,actor,t)){pause(t,LOGISTICS_INTERRUPTED);return;}
+                t.route={};t.elapsed_ns=0;
             }
-        } else if(m->state==MOVE_ARRIVED){
-            stop_owned_route(l,actor,t);pause(t,LOGISTICS_BLOCKED);
-        } else if (m->state == MOVE_NO_PATH || m->state == MOVE_STALE) {
-            stop_owned_route(l, actor, t);
-            pause(t, LOGISTICS_NO_PATH);
-        }else t.elapsed_ns=0; // reset continuous blocked timer on actual progress
-        // Time used to reach the site cannot also be counted as work.
+        }else t.elapsed_ns=0;
+        return; // queue movement/wait never counts as extraction/delivery
+    }
+    const bool arrived_here=travelling&&m->state==MOVE_ARRIVED&&!m->route.generation&&near(l,actor,p);
+    if(!same(m->route,t.route)&&!arrived_here){pause(t,LOGISTICS_INTERRUPTED);return;}
+    if(arrived_here)t.route={};
+    if(travelling){
+        if(arrived_here){
+            // Use the actually reserved slot, not the first point barely
+            // inside the circle: prevents one worker stopping on the route
+            // to another worker's distinct reserved slot.
+            if(!stop_owned_route(l,actor,t)){pause(t,LOGISTICS_INTERRUPTED);return;}
+            t.route={};t.phase=storage?LOGISTICS_DELIVERING:source_work(t);t.elapsed_ns=0;t.status=LOGISTICS_OK;
+        }else if(m->state==MOVE_BLOCKED){
+            t.elapsed_ns=elapsed(t.elapsed_ns,dt);
+            if(t.elapsed_ns>=l->defs->blocked_retry_ns){
+                if(l->defs->blocked_retry_ns&&!actors_access_target_available(l->actors,actor,p.x,p.z,p.range))
+                    start_route(l,actor,t,storage); // occupied destination: reserve another or stage queue
+                else{stop_owned_route(l,actor,t);pause(t,LOGISTICS_BLOCKED);} // permanent intermediate obstruction
+            }
+        }else if(m->state==MOVE_ARRIVED){stop_owned_route(l,actor,t);pause(t,LOGISTICS_BLOCKED);}
+        else if(m->state==MOVE_NO_PATH||m->state==MOVE_STALE){
+            if(l->defs->blocked_retry_ns&&!actors_access_target_available(l->actors,actor,p.x,p.z,p.range))
+                start_route(l,actor,t,storage);
+            else{stop_owned_route(l,actor,t);pause(t,LOGISTICS_NO_PATH);}
+        }else t.elapsed_ns=0;
         return;
     }
     if (!near(l, actor, p) || m->state != MOVE_IDLE) {
@@ -807,9 +883,7 @@ bool logistics_recipe_task(const Logistics *l, ecs::EcsEntity e, RecipeTask *out
     *out = *t;
     return true;
 }
-bool logistics_tick(Logistics *l, uint64_t dt) {
-    if (!l || !l->sealed || !dt)
-        return false;
+static bool tick_all(Logistics *l,uint64_t dt){
     // Extraction/transfer operate on existing stock components and pool
     // storage. They do not structurally change the task query.
     ecs::EcsQuery q{};
@@ -836,5 +910,9 @@ bool logistics_tick(Logistics *l, uint64_t dt) {
             tick_recipe(l, batch.entities[i], rows[i], dt);
     }
     return s == ecs::ECS_END;
+}
+bool logistics_tick(Logistics *l,uint64_t dt){
+    if(!l||!l->sealed||!dt||!actors_access_begin(l->actors))return false;
+    const bool ok=tick_all(l,dt);actors_access_end(l->actors);return ok;
 }
 } // namespace veingine::examples::veinbash

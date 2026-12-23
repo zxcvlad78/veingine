@@ -191,12 +191,17 @@ ConstructionStatus construction_assign(Construction *c,ecs::EcsEntity owner,ecs:
         if(actors_stop(c->actors,owner,&worker,1)!=ACTORS_OK)return CONSTRUCTION_INVALID;
         t->phase=CONSTRUCTION_WORKING;t->route={};
     }else{
-        const auto result=route_status(actors_move(c->actors,owner,&worker,1,p.x,p.z));
+        const auto result=route_status(actors_move_access(c->actors,owner,worker,p.x,p.z,p.range));
         if(result!=CONSTRUCTION_OK){t->status=result;return result;}
         const auto *m=get<MoveOrder>(c,worker,c->world->movement);
         if(!m||!m->route.generation)return CONSTRUCTION_INVALID;
         t->phase=CONSTRUCTION_TO_SITE;t->route=m->route;
     }
+    // A worker who completed delivery can have an automatic access release
+    // pending. The newly accepted construction order owns movement now.
+    LogisticsTask previous{};
+    if(logistics_task(c->logistics,worker,&previous)&&previous.phase==LOGISTICS_COMPLETE&&previous.release_pending)
+        if(logistics_cancel(c->logistics,owner,worker,false)!=LOGISTICS_OK)return CONSTRUCTION_INVALID;
     t->worker=worker;t->status=CONSTRUCTION_OK;
     return CONSTRUCTION_OK;
 }
@@ -248,7 +253,7 @@ bool construction_tick(Construction *c,uint64_t dt) {
                 if(!m||(!same(m->route,t.route)&&!arrived)){
                     pause(c,t,CONSTRUCTION_INTERRUPTED,false);continue;
                 }
-                if(near(c,t.worker,p)){
+                if(arrived){
                     if(actors_stop(c->actors,t.owner,&t.worker,1)!=ACTORS_OK){
                         pause(c,t,CONSTRUCTION_INVALID,true);continue;
                     }

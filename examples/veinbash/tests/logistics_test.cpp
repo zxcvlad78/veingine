@@ -34,13 +34,13 @@ struct Fixture {
     v::World w;
     v::Actors *actors;
     v::Logistics *log;
-    e::EcsEntity owner, other, worker, unarmed, store, mill, site;
+    e::EcsEntity owner, other, worker, unarmed, store, mill, site, crew[3];
     uint32_t timber, tool, plank;
 };
 struct HaulSeed {
     uint64_t source_timber{}, carried_timber{}, site_planks{}, site_timber{};
 };
-static void fixture(Fixture &f, bool storage_full, const HaulSeed *haul = nullptr,uint64_t retry_ns=0) {
+static void fixture(Fixture &f, bool storage_full, const HaulSeed *haul = nullptr,uint64_t retry_ns=0,bool crowd=false,bool close=false) {
     char error[256]{};
     check(v::content_load(&f.c, source, sizeof(source) - 1, limits, error, sizeof(error)), "content");
     uint32_t worker{}, unarmed{}, store{}, mill{};
@@ -53,9 +53,12 @@ static void fixture(Fixture &f, bool storage_full, const HaulSeed *haul = nullpt
         "stable keys");
     f.actors_def[worker] = {3, 5, f.tool};
     f.actors_def[unarmed] = {3, 5, v::inventory_no_tool};
-    f.buildings[store] = {storage_full ? 1u : 20u, 50, 2, 0, 1.1f};
-    f.buildings[mill] = {20, 50, 2, 0, 1.1f};
-    f.deposits[0] = {f.timber, f.tool, 5, UINT64_C(400000000), 3.5f, -5.5f, 1.1f};
+    // Crowd fixture intentionally has only one cell center in each
+    // interaction circle; distinct queue slots and actual clearance matter.
+    const float range=crowd?.4f:1.1f;
+    f.buildings[store] = {storage_full ? 1u : 20u, 50, 2, 0, range};
+    f.buildings[mill] = {20, 50, 2, 0, range};
+    f.deposits[0] = {f.timber, f.tool, crowd?12u:5u, UINT64_C(400000000), 3.5f, -5.5f, range};
     f.deposits[1] = {f.timber, f.tool, 5, UINT64_C(400000000), 3.5f, 5.5f, 1.1f};
     f.inputs[0] = {f.timber, 2};
     f.outputs[0] = {f.plank, 3};
@@ -82,9 +85,9 @@ static void fixture(Fixture &f, bool storage_full, const HaulSeed *haul = nullpt
               v::world_place_headquarters(&f.w, f.other, -5.5f, 5.5f, &f.mill) == v::PLACEMENT_OK,
           "buildings");
     if (haul)
-        check(v::world_place_building(&f.w, f.owner, mill, 5.5f, -5.5f, &f.site) == v::PLACEMENT_OK,
+        check(v::world_place_building(&f.w, f.owner, mill,close?-3.5f:5.5f,close?-3.5f:-5.5f,&f.site) == v::PLACEMENT_OK,
               "owned unfinished site");
-    const v::ActorSpawn spawn{f.owner, worker, -1.5f, -5.5f}, bare{f.owner, unarmed, -1.5f, 0.5f};
+    const v::ActorSpawn spawn{f.owner,worker,close?-3.5f:-1.5f,-5.5f}, bare{f.owner, unarmed, -1.5f, 0.5f};
     check(v::actors_spawn(f.actors, &spawn, 1, &f.worker) == v::ACTORS_OK &&
               v::actors_spawn(f.actors, &bare, 1, &f.unarmed) == v::ACTORS_OK,
           "spawn");
@@ -93,6 +96,13 @@ static void fixture(Fixture &f, bool storage_full, const HaulSeed *haul = nullpt
               v::logistics_register_building(f.log, f.store) == v::INVENTORY_OK &&
               v::logistics_register_building(f.log, f.mill) == v::INVENTORY_OK,
           "inventory attached");
+    f.crew[0]=f.worker;
+    if(crowd){
+        const v::ActorSpawn extra[]{{f.owner,worker,close?-1.5f:-2.5f,close?-3.5f:-4.5f},{f.owner,worker,-2.5f,-6.5f}};
+        check(v::actors_spawn(f.actors,extra,2,f.crew+1)==v::ACTORS_OK&&
+              v::logistics_register_actor(f.log,f.crew[1])==v::INVENTORY_OK&&
+              v::logistics_register_actor(f.log,f.crew[2])==v::INVENTORY_OK,"two additional equipped workers");
+    }
     auto *stock = v::logistics_inventory(f.log);
     if (storage_full)
         check(v::inventory_seed(stock, f.owner, f.store, {f.plank, 1}) == v::INVENTORY_OK, "full store");
@@ -197,9 +207,12 @@ static void delivery(bool full) {
                   t.status == v::LOGISTICS_INTERRUPTED,
               "manual override interrupts work");
         check(v::logistics_cancel(f.log, f.owner, f.worker) == v::LOGISTICS_OK, "cancel interruption");
-        uint32_t cell{};
-        check(v::map_world_to_cell(f.w.map, 3.5f, 5.5f, &cell) && v::map_set_cost(f.w.map, cell, 0),
-              "block target");
+        // The exact center alone is no longer the target: all candidate
+        // centers within the authored range must be blocked to make it unreachable.
+        for(uint32_t cell=0;cell<v::map_cell_count(f.w.map);++cell){
+            float x{},z{};check(v::map_cell_center(f.w.map,cell,&x,&z),"deposit cell center");
+            if(hypotf(x-3.5f,z-5.5f)<=1.1f)check(v::map_set_cost(f.w.map,cell,0),"block all valid access slots");
+        }
         check(v::logistics_assign(f.log, f.owner, f.worker, v::logistics_deposit_entity(f.log, 1), f.store) ==
                   v::LOGISTICS_NO_PATH,
               "route failure explicit");
@@ -504,6 +517,90 @@ static void blocked_retry(bool clear_blocker){
     shutdown(f);
 }
 
+static void shared_access_crowd(bool hauling){
+    Fixture f{};constexpr uint64_t retry=UINT64_C(2000000000);
+    const HaulSeed seed{6,0,0,0};fixture(f,false,hauling?&seed:nullptr,retry,true);
+    auto *ledger=v::logistics_inventory(f.log);
+    const auto deposit=v::logistics_deposit_entity(f.log,0),target=hauling?f.site:f.store;
+    const uint64_t initial=hauling?6u:12u;
+    const float sx=hauling?-3.5f:3.5f,sz=-5.5f,dx=hauling?7.5f:-3.5f,dz=-5.5f;
+    for(auto worker:f.crew)check((hauling?v::logistics_haul(f.log,f.owner,worker,f.store,f.site,{f.timber,2}):
+             v::logistics_assign(f.log,f.owner,worker,deposit,f.store))==v::LOGISTICS_OK,"all worker orders accepted or queued");
+    bool queued=false,cleared=false,delivered[3]{};uint32_t finished=0;
+    for(unsigned frame=0;frame<3000;++frame){
+        s::Vec3 previous[3]{};uint64_t before[3]{};
+        for(uint32_t i=0;i<3;++i){previous[i]=pos(f,f.crew[i]);before[i]=qty(f,f.crew[i],f.timber);}
+        check(v::actors_tick(f.actors,.1f)&&v::logistics_tick(f.log,100000000),"concurrent physical access tick");
+        uint64_t total=qty(f,target,f.timber)+(hauling?qty(f,f.store,f.timber):remaining(f,0));
+        finished=0;uint32_t occupied_source=0,occupied_target=0;
+        for(uint32_t i=0;i<3;++i){
+            const auto worker=f.crew[i];const auto p=pos(f,worker);const uint64_t carried=qty(f,worker,f.timber);
+            v::LogisticsTask t{};v::InventoryTotals inv{};
+            check(v::logistics_task(f.log,worker,&t)&&v::inventory_totals(ledger,worker,&inv)&&
+                  carried<=2&&qty(f,worker,f.tool)==1&&hypotf(p.x-previous[i].x,p.z-previous[i].z)<=.30001f,
+                  "capacity, original tool, actual step bound");
+            const float ds=hypotf(p.x-sx,p.z-sz),dd=hypotf(p.x-dx,p.z-dz);
+            occupied_source+=ds<=.40001f;occupied_target+=dd<=.40001f;
+            if(carried>before[i])check(ds<=.40001f,"pickup/extraction only inside actual one-cell source");
+            if(carried<before[i]){check(dd<=.40001f,"unload only inside actual one-cell destination");delivered[i]=true;}
+            if(t.queued_access)queued=true;
+            if(t.phase==v::LOGISTICS_COMPLETE){++finished;if(dd>.40001f)cleared=true;}
+            if(t.phase==v::LOGISTICS_PAUSED){
+                fprintf(stderr,"crowd %s worker %u paused status=%u pos=%.2f %.2f carried=%llu frame=%u\n",
+                        hauling?"haul":"gather",i,unsigned(t.status),p.x,p.z,(unsigned long long)carried,frame);
+                check(false,"no manual retry/parking during crowd logistics");
+            }
+            for(uint32_t j=0;j<i;++j){const auto q=pos(f,f.crew[j]);check(hypotf(p.x-q.x,p.z-q.z)>=.4f-1e-6f,"no crowd overlap");}
+            total+=carried;
+        }
+        check(occupied_source<=2&&occupied_target<=2&&total==initial&&v::inventory_integrity(ledger),"stock conservation and physical access integrity");
+        if(finished==3&&cleared)break;
+    }
+    if(finished!=3)for(uint32_t i=0;i<3;++i){v::LogisticsTask t{};v::logistics_task(f.log,f.crew[i],&t);const auto p=pos(f,f.crew[i]);
+        fprintf(stderr,"crew %u phase=%u status=%u queued=%u release=%u pos=%.2f %.2f cargo=%llu\n",i,unsigned(t.phase),unsigned(t.status),unsigned(t.queued_access),unsigned(t.release_pending),p.x,p.z,(unsigned long long)qty(f,f.crew[i],f.timber));}
+    check(finished==3&&queued&&cleared&&delivered[0]&&delivered[1]&&delivered[2]&&qty(f,target,f.timber)==initial,
+          "three actual concurrent workers all delivered without manual parking through one-cell queues");
+    shutdown(f);
+}
+static void opposing_close_haul(){
+    // Two warehouses just 2.83m apart, each worker initially occupies the
+    // other's only legal destination slot. If staging picks the current
+    // old access cell (it lies in the neighboring queue annulus), both
+    // orders wait forever. Queue exclusion must release both circles.
+    Fixture f{};const HaulSeed seed{2,0,0,2};fixture(f,false,&seed,2000000000,true,true);
+    const e::EcsEntity src[]{f.store,f.site},dst[]{f.site,f.store};
+    const float sx[]{-3.5f,-1.5f},sz[]{-5.5f,-3.5f};
+    auto *stock=v::logistics_inventory(f.log);
+    for(uint32_t i=0;i<2;++i)check(v::logistics_haul(f.log,f.owner,f.crew[i],src[i],dst[i],{f.timber,2})==v::LOGISTICS_OK,
+                                    "opposite haul orders at actual source access");
+    check(v::actors_tick(f.actors,.1f)&&v::logistics_tick(f.log,100000000),"both opposing actual loads");
+    for(uint32_t i=0;i<2;++i){
+        v::LogisticsTask t{};float x{},z{};
+        const auto *move=static_cast<const v::MoveOrder *>(e::ecs_get_const(f.w.ecs,f.crew[i],f.w.movement));
+        check(v::logistics_task(f.log,f.crew[i],&t)&&t.queued_access&&t.loaded==2&&t.route.generation&&
+              move&&v::map_cell_center(f.w.map,move->destination,&x,&z)&&
+              hypotf(x-sx[i],z-sz[i])>=.6f-1e-6f&&hypotf(x-sx[1-i],z-sz[1-i])>=.6f-1e-6f,
+              "queue staging releases occupied source and destination circles, preserving actual load");
+        check(qty(f,f.crew[i],f.timber)==2&&qty(f,src[i],f.timber)==0,"actual opposing loads conserved");
+    }
+    uint32_t done=0;
+    for(unsigned frame=0;frame<1000&&done<2;++frame){
+        const uint64_t before[]{qty(f,f.crew[0],f.timber),qty(f,f.crew[1],f.timber)};
+        check(v::actors_tick(f.actors,.1f)&&v::logistics_tick(f.log,100000000),"opposite queue progress");
+        done=0;uint64_t total=qty(f,f.store,f.timber)+qty(f,f.site,f.timber);
+        for(uint32_t i=0;i<2;++i){
+            v::LogisticsTask t{};const auto p=pos(f,f.crew[i]);const auto cargo=qty(f,f.crew[i],f.timber);
+            check(v::logistics_task(f.log,f.crew[i],&t)&&t.phase!=v::LOGISTICS_PAUSED,"opposite queue never needs manual retry");
+            if(cargo<before[i])check(hypotf(p.x-sx[1-i],p.z-sz[1-i])<=.40001f,"opposing unload actual target access");
+            if(t.phase==v::LOGISTICS_COMPLETE){++done;check(t.delivered==2&&!t.loaded,"opposite finite completion");}
+            total+=cargo;
+        }
+        const auto p=pos(f,f.crew[0]),q=pos(f,f.crew[1]);
+        check(total==4&&hypotf(p.x-q.x,p.z-q.z)>=.4f-1e-6f&&v::inventory_integrity(stock),"opposite load and separation conservation");
+    }
+    check(done==2&&qty(f,f.store,f.timber)==2&&qty(f,f.site,f.timber)==2,"opposing close hauls resolve circular wait and complete");
+    shutdown(f);
+}
 int main() {
     placement();
     delivery(false);
@@ -515,5 +612,6 @@ int main() {
     haul_stale(false);
     haul_stock_race();
     blocked_retry(true);blocked_retry(false);
+    shared_access_crowd(false);shared_access_crowd(true);opposing_close_haul();
     puts("logistics tests passed");
 }

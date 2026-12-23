@@ -40,6 +40,8 @@ struct Actors {
     FormationMember *formation_members; // command-only reusable allocation
     FormationCell *formation_cells;
     uint32_t formation_capacity;
+    uint32_t *access_claims; // lazily allocated cell->active destination counts
+    bool access_batch,access_ready;
     uint32_t count;
     float max_radius, max_step;
     uint64_t last_map_revision;

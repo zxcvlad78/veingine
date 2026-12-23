@@ -58,3 +58,12 @@ and server-side network replication filtering are not implemented yet.
 - Build, Recipe, Train, Tool buttons open direct icon-based lists of actual
   definitions. Choose a building then a green site. Choose an available
   recipe/worker and use Produce/Recruit. Inventory still reflects actual stock.
+- Workers targeting the same access circle share anchor routing and reserve
+  legal distinct positions. If no access slot is free they physically queue
+  outside the target (and previous access circle), then retry; completed
+  workers clear the access when a real egress is available. Cargo and stock
+  are unchanged while waiting. Explicit movement/stop overrides egress.
+- Separate game diagnostic `--smoke --crowd-smoke`: three authored local
+  workers, shared source/HQ, real orders, per-tick conservation and physical
+  delivery, no manual parking. Run GPU diagnostics only under the normal
+  supervised/capped hardware-safety policy.
