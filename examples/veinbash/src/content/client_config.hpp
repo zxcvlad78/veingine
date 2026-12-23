@@ -39,7 +39,13 @@ struct HudArt {
     uint32_t resource_count,actor_count,building_count;
 };
 inline constexpr uint32_t max_control_groups=16; // bounded hotkey storage
+struct MainMenuStyle {
+    char title[64],start[64],exit[64];
+    uint32_t width_percent,max_width,height,padding,gap,title_height,map_height,button_height;
+    uint32_t title_font,map_font,button_font;
+};
 struct ClientConfig {
+    MainMenuStyle menu;
     char title[128], scenario_title[128], font[128], input[INPUT_CONTROL_COUNT][32];
     HudActionMeta actions[HUD_ACTION_COUNT];
     HudAction action_order[HUD_ACTION_COUNT];

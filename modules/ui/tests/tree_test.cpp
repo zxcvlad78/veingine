@@ -30,6 +30,16 @@ static ComputedNode computed(EcsWorld *w, const UiComponents &ids, EcsEntity e) 
     check(c, "computed component");
     return *c;
 }
+static void registry_capacity(){
+    const uint32_t needed=ui_component_count();
+    auto *w=ecs_create({8,needed+1,8});
+    UiComponents ids{};
+    EcsComponent intent{};
+    check(w&&needed>0&&ui_register_components(w,&ids)==ECS_OK&&ecs_stats(w).components==needed&&
+          ecs_register(w,{sizeof(uint8_t),alignof(uint8_t),ECS_SPARSE},&intent)==ECS_OK&&
+          ecs_stats(w).components==needed+1,"exact retained UI registry plus app intent");
+    ecs_destroy(w);
+}
 static void layout_tests() {
     auto *w = ecs_create({100, 64, 16});
     UiComponents ids{};
@@ -346,6 +356,7 @@ int main(int argc, char **argv) {
           ecs_stats(small).components==before.components&&ecs_stats(small).allocated_bytes==before.allocated_bytes,
           "atomic UI bundle exhausted without consuming IDs");
     ecs_destroy(small);
+    registry_capacity();
     layout_tests();
     grid_and_invalid_mapping();
     interaction();

@@ -2,6 +2,9 @@
 client_config{
  title="VEINBASH | Reach of the Fallen",
  scenario_title="Reach of the Fallen",
+ -- Retained main menu: dimensions in logical pixels, width as viewport percent.
+ menu={title="VEINBASH",start="Singleplayer",exit="Exit",width_percent=80,max_width=620,height=400,
+  padding=42,gap=18,title_height=70,map_height=40,button_height=66,title_font=52,map_font=25,button_font=29},
  local_player="covenant",
  player_colors={{id="covenant",tint={.18,.56,1}},{id="wayfarers",tint={1,.16,.075}}},
  font="DejaVuSerifCondensed.ttf",

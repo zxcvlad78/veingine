@@ -257,6 +257,26 @@ bool client_assets_open(ClientAssets *out, const char *root, const char *view_co
     return a.server && assets::asset_register(a.server, client_config_loader(), &a.config_type)==assets::ASSET_OK &&
            request_ready(a.server,a.config_type,view_config,&a.config);
 }
+bool client_assets_preload_ui(ClientAssets *out) {
+    if(!out||!out->server||!client_config(*out))return false;
+    auto &a=*out;
+    char path[1024]{};
+    const ClientConfig *cfg{};
+    if(assets::asset_register(a.server,assets::raw_bytes_asset_loader(),&a.raw_type)!=assets::ASSET_OK||
+       assets::asset_register(a.server,graphics::texture_asset_loader(&a.hud_settings),&a.hud_texture_type)!=assets::ASSET_OK)return false;
+    cfg=client_config(a);if(!cfg)return false;
+    strcpy(path, cfg->font);
+    if(!request_ready(a.server,a.raw_type,path,&a.font))return false;
+    cfg=client_config(a);
+    if(!cfg||strlen(cfg->hud_art.atlas)>=sizeof(path))return false;
+    strcpy(path,cfg->hud_art.atlas);
+    if(!request_ready(a.server,a.hud_texture_type,path,&a.hud_atlas))return false;
+    cfg=client_config(a);
+    const auto *atlas=static_cast<const graphics::Texture *>(assets::asset_get(a.server,a.hud_atlas,a.hud_texture_type));
+    if(!cfg||!atlas||atlas->width!=int(cfg->hud_art.columns*cfg->hud_art.tile_size)||
+       atlas->height!=int(cfg->hud_art.rows*cfg->hud_art.tile_size)){fprintf(stderr,"HUD atlas dimensions mismatch\n");return false;}
+    return true;
+}
 const MatchConfig *client_match_config(const ClientAssets &a){
     return static_cast<const MatchConfig *>(assets::asset_get(a.server,a.match,a.match_type));
 }
@@ -270,7 +290,6 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
                                &a.mesh_type) != assets::ASSET_OK ||
         assets::asset_register(a.server, graphics::texture_asset_loader(&a.texture_settings),
                                &a.texture_type) != assets::ASSET_OK ||
-        assets::asset_register(a.server, assets::raw_bytes_asset_loader(), &a.raw_type) != assets::ASSET_OK ||
         assets::asset_register(a.server,economy_content_asset_loader(&a.limits),&a.economy_type)!=assets::ASSET_OK||
         assets::asset_register(a.server,visual_config_loader(),&a.visual_type)!=assets::ASSET_OK||
         assets::asset_register(a.server,graphics::texture_asset_loader(&a.srgb_settings),&a.srgb_type)!=assets::ASSET_OK||
@@ -279,7 +298,6 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
         assets::asset_register(a.server,graphics::texture_array_asset_loader(&a.srgb_settings),&a.array_srgb_type)!=assets::ASSET_OK||
         assets::asset_register(a.server,animation::rig_asset_loader(),&a.rig_type)!=assets::ASSET_OK||
         assets::asset_register(a.server,renderer3d::skin_palette_asset_loader(),&a.skin_palette_type)!=assets::ASSET_OK||
-        assets::asset_register(a.server,graphics::texture_asset_loader(&a.hud_settings),&a.hud_texture_type)!=assets::ASSET_OK||
         assets::asset_register(a.server,environment_config_loader(),&a.environment_type)!=assets::ASSET_OK||
         assets::asset_register(a.server,match_config_loader(),&a.match_type)!=assets::ASSET_OK||
         !request_ready(a.server,a.match_type,match_config,&a.match)||
@@ -571,17 +589,6 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
         const auto *tex=static_cast<const graphics::Texture *>(assets::asset_get(a.server,a.cursors[i],a.hud_texture_type));
         if(!cfg||!tex||tex->width<=int(cfg->cursor_art.hot_x)||tex->height<=int(cfg->cursor_art.hot_y))return false;
     }
-    cfg=client_config(a);if(!cfg)return false;
-    strcpy(path, cfg->font);
-    if(!request_ready(a.server,a.raw_type,path,&a.font))return false;
-    cfg=client_config(a);
-    if(!cfg||strlen(cfg->hud_art.atlas)>=sizeof(path))return false;
-    strcpy(path,cfg->hud_art.atlas);
-    if(!request_ready(a.server,a.hud_texture_type,path,&a.hud_atlas))return false;
-    cfg=client_config(a);
-    const auto *atlas=static_cast<const graphics::Texture *>(assets::asset_get(a.server,a.hud_atlas,a.hud_texture_type));
-    if(!cfg||!atlas||atlas->width!=int(cfg->hud_art.columns*cfg->hud_art.tile_size)||
-       atlas->height!=int(cfg->hud_art.rows*cfg->hud_art.tile_size)){fprintf(stderr,"HUD atlas dimensions mismatch\n");return false;}
     return terrain_asset(a)&&water_asset(a)&&minimap_asset(a)&&create_mesh_lods(a);
 }
 void client_assets_destroy(ClientAssets *a) {

@@ -1,4 +1,5 @@
 #include "client/app/options.hpp"
+#include "client/ui/main_menu.hpp"
 #include "client/app/runtime.hpp"
 #include "client/render/render.hpp"
 #include "client/diagnostics/smoke.hpp"
@@ -20,9 +21,26 @@ int main(int argc,char **argv){
     c.smoke=o.smoke;c.visible_smoke=o.visible_smoke;
     c.diagnostics.work_capture_prefix=o.work_capture_prefix;c.diagnostics.resource_capture=o.resource_capture;
     c.diagnostics.selection_capture=o.selection_capture;c.diagnostics.combat_capture=o.combat_capture;
-    if(!init(c,o)){
+    if(!init_shell(c,o)){
         fprintf(stderr,"Veinbash init: %s %s (%s)\n",c.window_error.message,c.error.message,c.status);
         cleanup(c);return 1;
+    }
+    if(!o.smoke){
+        const auto result=main_menu(c,o);
+        if(result!=MenuResult::start){
+            if(result==MenuResult::error)fprintf(stderr,"Veinbash menu: %s (%s)\n",c.error.message,c.status);
+            cleanup(c);return result==MenuResult::exit?0:1;
+        }
+    }
+    if(o.menu_smoke==MenuSmoke::start)c.smoke=true; // no hardware audio in diagnostic
+    if(!init_match(c,o)){
+        fprintf(stderr,"Veinbash match: %s %s (%s)\n",c.window_error.message,c.error.message,c.status);
+        cleanup(c);return 1;
+    }
+    if(o.menu_smoke==MenuSmoke::start){
+        const bool ok=c.match&&draw(&c,nullptr);
+        if(ok)puts("Main menu: actual ECS Start created and rendered match PASS");
+        cleanup(c);return ok?0:1;
     }
     if(o.capture_height>0&&(o.capture_height<c.config->min_height||o.capture_height>c.config->max_height)){cleanup(c);return 2;}
     if(o.profile&&!profile_create(&c.profile,size_t(uint32_t(1000000000ULL/c.match_config->step_ns))*2+1)){cleanup(c);return 1;}

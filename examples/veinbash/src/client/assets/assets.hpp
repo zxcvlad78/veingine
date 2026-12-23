@@ -58,6 +58,7 @@ struct ClientAssets {
 // before creating a window. Preload GPU assets with its context current.
 // The registry remains read-only throughout the World lifetime.
 bool client_assets_open(ClientAssets *, const char *root, const char *view_config);
+bool client_assets_preload_ui(ClientAssets *);
 bool client_assets_preload(ClientAssets *, const char *scenario,const char *match_config,const char *economy_config,
                            const char *visual_config, const char *environment_config);
 void client_assets_destroy(ClientAssets *);

@@ -8,6 +8,8 @@ struct UiComponents {
     ecs::EcsComponent node, computed, parent, background, border, radius, text, text_font, text_color,
         text_layout, image, visibility, scroll, interaction, grid, placement;
 };
+// Exact registry capacity required by ui_register_components.
+uint32_t ui_component_count();
 ecs::EcsStatus ui_register_components(ecs::EcsWorld *, UiComponents *);
 // Convenience for a node + computed + parent. Components remain ordinary caller-owned ECS data.
 ecs::EcsStatus ui_node_spawn(ecs::EcsWorld *, const UiComponents &, const Node &, Parent, ecs::EcsEntity *);

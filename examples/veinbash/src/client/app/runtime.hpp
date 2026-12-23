@@ -4,7 +4,8 @@
 #include "veingine/loop/callbacks.hpp"
 
 namespace veingine::examples::veinbash::client {
-bool init(Client &,const RunOptions &);
+bool init_shell(Client &,const RunOptions &);
+bool init_match(Client &,const RunOptions &);
 void cleanup(Client &);
 bool fixed(void *,const loop::LoopTick *);
 bool update(void *,const loop::LoopFrame *);

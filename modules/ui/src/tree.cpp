@@ -115,6 +115,7 @@ static constexpr uint32_t binding_index(ecs::EcsComponent UiComponents::*member)
     for(uint32_t i=0;i<sizeof(bindings)/sizeof(*bindings);++i)if(bindings[i].member==member)return i;
     return UINT32_MAX;
 }
+uint32_t ui_component_count(){return sizeof(bindings)/sizeof(*bindings);}
 ecs::EcsStatus ui_register_components(ecs::EcsWorld *world, UiComponents *out) {
     if (!world || !out)return ecs::ECS_INVALID;
     constexpr uint32_t n=sizeof(bindings)/sizeof(*bindings);

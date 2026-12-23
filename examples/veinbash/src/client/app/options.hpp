@@ -1,7 +1,10 @@
 #pragma once
+#include <stdint.h>
 
 namespace veingine::examples::veinbash::client {
+enum class MenuSmoke:uint8_t {none,start,exit};
 struct RunOptions {
+    MenuSmoke menu_smoke{};
     bool smoke{},visible_smoke{},production_smoke{},recruitment_smoke{},crowd_smoke{},profile{},capture_focus{};
     bool combat_smoke{},capture_hq{},orders_smoke{},environment_smoke{};
     float capture_height{};

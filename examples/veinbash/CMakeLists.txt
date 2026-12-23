@@ -158,7 +158,7 @@ if(VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))
     add_executable(veinbash_client
         src/client/app/main.cpp src/client/app/options.cpp src/client/app/lifecycle.cpp src/client/app/runtime.cpp src/client/app/world_runtime.cpp
         src/client/render/view.cpp src/client/input/select_input.cpp src/client/input/commands.cpp src/client/input/input.cpp
-        src/client/render/render.cpp src/client/ui/minimap.cpp src/client/ui/minimap_data.cpp src/client/ui/world_overlay.cpp src/client/ui/hud_view.cpp
+        src/client/render/render.cpp src/client/ui/minimap.cpp src/client/ui/minimap_data.cpp src/client/ui/world_overlay.cpp src/client/ui/hud_view.cpp src/client/ui/main_menu.cpp
         src/client/assets/assets.cpp src/client/assets/lod.cpp src/client/diagnostics/profile.cpp src/client/render/actor_visuals.cpp src/client/ui/hud.cpp src/client/render/portrait.cpp src/client/audio/audio.cpp src/client/audio/definition.cpp src/client/render/weather_fx.cpp src/client/render/impact_fx.cpp
         src/client/diagnostics/smoke_common.cpp src/client/diagnostics/smoke_input.cpp src/client/diagnostics/smoke_environment.cpp src/client/diagnostics/smoke_harvest.cpp
         src/client/diagnostics/smoke_combat.cpp src/client/diagnostics/smoke_economy.cpp src/client/diagnostics/smoke_runner.cpp)
@@ -227,6 +227,9 @@ if(VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))
         target_compile_options(veinbash_weather_fx_test PRIVATE -Wall -Wextra -Wpedantic)
         add_test(NAME veinbash_weather_fx_test COMMAND veinbash_weather_fx_test)
         add_test(NAME veinbash_client_smoke COMMAND veinbash_client --smoke)
+        add_test(NAME veinbash_menu_start_smoke COMMAND veinbash_client --menu-smoke-start)
+        add_test(NAME veinbash_menu_exit_smoke COMMAND veinbash_client --menu-smoke-exit)
+        set_tests_properties(veinbash_menu_start_smoke veinbash_menu_exit_smoke PROPERTIES TIMEOUT 60)
         # Software OpenGL CI may need >30 seconds for the actual paced game scenario.
         # This is a test deadline, not a change to the client frame cap.
         set_tests_properties(veinbash_client_smoke PROPERTIES TIMEOUT 60)

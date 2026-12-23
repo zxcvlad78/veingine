@@ -132,7 +132,7 @@ int parse(lua_State *l) {
     auto &p = *static_cast<Parse *>(script::script_native_context(l));
     require(l, !p.assigned && lua_istable(l, 1), "one client_config table required");
     auto &c = *p.out;
-    lua_read::keys(l,1,{"title","scenario_title","font","hud_art","cursor_art","portrait","local_player","player_colors",
+    lua_read::keys(l,1,{"title","scenario_title","font","menu","hud_art","cursor_art","portrait","local_player","player_colors",
         "input","actions","group_input","edge_pan_pixels","order_marker_seconds","placement_snap_radius","placement_grid_radius","selection_ring_padding","selection_ring_width",
         "snap_toggle_input","placement_snap_enabled","camera_pitch","camera_fov","min_height","max_height","camera_height","camera_speed","zoom_step","drag_threshold","pick_radius",
         "shadow_extent","shadow_caster_margin","shadow_depth","shadow_bias","exposure","sun_intensity","ao_radius","ao_strength","ao_bias","fog_memory_darkness",
@@ -141,6 +141,21 @@ int parse(lua_State *l) {
     string(l, 1, "title", c.title, sizeof(c.title));
     string(l, 1, "scenario_title", c.scenario_title, sizeof(c.scenario_title));
     string(l, 1, "font", c.font, sizeof(c.font));
+    lua_read::field(l,1,"menu");require(l,lua_istable(l,-1),"main menu");
+    const int menu=lua_gettop(l);
+    lua_read::keys(l,menu,{"title","start","exit","width_percent","max_width","height","padding","gap","title_height","map_height","button_height","title_font","map_font","button_font"});
+    string(l,menu,"title",c.menu.title,sizeof(c.menu.title));string(l,menu,"start",c.menu.start,sizeof(c.menu.start));string(l,menu,"exit",c.menu.exit,sizeof(c.menu.exit));
+    require(l,*c.menu.title&&*c.menu.start&&*c.menu.exit,"empty menu label");
+#define M(k,lo,hi) c.menu.k=integer(l,menu,#k,lo,hi)
+    M(width_percent,40,100);M(max_width,320,960);M(height,160,640);
+    M(padding,0,96);M(gap,0,64);M(title_height,32,120);M(map_height,24,80);M(button_height,32,100);
+    M(title_font,12,72);M(map_font,12,40);M(button_font,12,48);
+#undef M
+    require(l,2*c.menu.padding+3*c.menu.gap+c.menu.title_height+c.menu.map_height+2*c.menu.button_height<=c.menu.height&&
+              2*c.menu.padding< c.menu.max_width&&2*c.menu.padding<960*c.menu.width_percent/100&&
+              c.menu.title_font<=c.menu.title_height&&c.menu.map_font<=c.menu.map_height&&c.menu.button_font<=c.menu.button_height,
+              "menu content exceeds minimum viewport");
+    lua_pop(l,1);
     parse_hud_art(l,p,c.hud_art);
     parse_actions(l,c);
     parse_cursor_art(l,p,c.cursor_art);

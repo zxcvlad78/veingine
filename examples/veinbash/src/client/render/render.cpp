@@ -30,13 +30,12 @@ bool advance_audio(Client &c,double seconds,bool drawable){
     return true;
 }
 }
-bool draw(void *opaque, const loop::LoopFrame *frame) {
-    auto &c = *static_cast<Client *>(opaque);
+uint64_t pace_frame(Client &c,SDL_WindowFlags flags,uint32_t *out_hz){
     // Every render entry, including diagnostic captures, obeys the configured cap.
     // Inactive windows need fewer GPU submissions; minimized windows need none.
-    const SDL_WindowFlags flags = SDL_GetWindowFlags(c.window.handle);
     const uint32_t hz = !c.smoke && !(flags & SDL_WINDOW_INPUT_FOCUS)
                             ? c.config->background_frame_hz : c.config->frame_hz;
+    if(out_hz)*out_hz=hz;
     constexpr uint64_t ns_per_second = 1000000000ULL;
     const uint64_t period = (ns_per_second + hz - 1) / hz;
     uint64_t started = SDL_GetTicksNS();
@@ -48,9 +47,16 @@ bool draw(void *opaque, const loop::LoopFrame *frame) {
         if (c.smoke && started - c.last_draw_ns < c.diagnostics.min_draw_interval_ns)
             c.diagnostics.min_draw_interval_ns = started - c.last_draw_ns;
     }
-    const uint64_t previous_draw=c.last_draw_ns;
     c.last_draw_ns = started;
     if (c.smoke) ++c.diagnostics.paced_draws;
+    return started;
+}
+bool draw(void *opaque, const loop::LoopFrame *frame) {
+    auto &c = *static_cast<Client *>(opaque);
+    const auto flags=SDL_GetWindowFlags(c.window.handle);
+    uint32_t hz{};
+    const uint64_t previous_draw=c.last_draw_ns;
+    const uint64_t started=pace_frame(c,flags,&hz);
     const double audio_seconds=frame?double(frame->delta_ns)*1e-9:
         previous_draw?double(started-previous_draw)*1e-9:1./hz;
     if ((!c.smoke || c.visible_smoke) && (flags & SDL_WINDOW_MINIMIZED)) {

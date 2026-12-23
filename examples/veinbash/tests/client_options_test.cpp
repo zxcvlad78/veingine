@@ -34,5 +34,10 @@ int main(){
     const char *unknown[]{"veinbash","--unknown"};
     check(!parse(o,orphan)&&!parse(o,no_smoke)&&!parse(o,no_value)&&!parse(o,nan)&&!parse(o,unknown)&&
           !c::parse_options(1,nullptr,&o),"invalid flags rejected before window creation");
+    const char *menu_start[]{"veinbash","--menu-smoke-start"};
+    const char *menu_exit[]{"veinbash","--menu-smoke-exit"};
+    const char *menu_conflict[]{"veinbash","--menu-smoke-start","--smoke"};
+    check(parse(o,menu_start)&&!o.smoke&&o.menu_smoke==c::MenuSmoke::start&&
+          parse(o,menu_exit)&&o.menu_smoke==c::MenuSmoke::exit&&!parse(o,menu_conflict),"independent menu diagnostic modes");
     puts("Client options: public CLI, conflicting modes, invalid arguments and transactional parse PASS");
 }

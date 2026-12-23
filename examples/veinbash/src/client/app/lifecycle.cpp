@@ -16,14 +16,14 @@
 #include <stdlib.h>
 
 namespace veingine::examples::veinbash::client {
-bool init(Client &c, const RunOptions &options) {
+bool init_shell(Client &c, const RunOptions &options) {
     status(c,"Load authored client configuration");
     if(!client_assets_open(&c.assets,options.root,options.view)) return false;
     const auto *config=client_config(c.assets);
     if(!config || !pl::window_open(&c.window,{config->title,int(config->window_width),int(config->window_height),
-                            3,3,0,c.smoke&&!c.visible_smoke,true},&c.window_error)) return false;
-    status(c,"Preload content and visual assets into the same registry");
-    if(!client_assets_preload(&c.assets,options.scenario,options.match,options.economy,options.visuals,options.environment)) return false;
+                            3,3,0,(c.smoke&&!c.visible_smoke)||options.menu_smoke!=MenuSmoke::none,true},&c.window_error)) return false;
+    status(c,"Load shared UI assets");
+    if(!client_assets_preload_ui(&c.assets))return false;
     status(c, "Rasterize the font from confined AssetServer bytes");
     const auto *font_data = static_cast<const assets::RawBytes *>(
         assets::asset_get(c.assets.server, c.assets.font, c.assets.raw_type));
@@ -35,6 +35,20 @@ bool init(Client &c, const RunOptions &options) {
     font_data = nullptr;
     if (assets::asset_release(c.assets.server, c.assets.font) != assets::ASSET_OK) return false;
     c.assets.font = {};
+    if (!gfx::texture_create(&c.font_texture, int(c.font.width), int(c.font.height),
+                            gfx::TextureFormat::mask8, gfx::TextureFilter::linear, c.font.pixels, &c.error))
+        return false;
+    c.font.font.texture = c.font_texture.id;
+    ui::ui_font_release_pixels(&c.font);
+    c.hud = ui::ui_create({hud_vertex_budget, 4096, 8, c.font_texture.id, {}, {.5f / c.font.width, .5f / c.font.height}});
+    c.config=client_config(c.assets);
+    SDL_SetWindowMinimumSize(c.window.handle,960,640);
+    return c.config&&c.hud&&ug::ui_gl_create(&c.hud_gl,&c.error);
+}
+bool init_match(Client &c,const RunOptions &options){
+    status(c,"Preload content and visual assets into the same registry");
+    c.config=nullptr; // requests invalidate borrowed catalog pointers
+    if(!client_assets_preload(&c.assets,options.scenario,options.match,options.economy,options.visuals,options.environment))return false;
     if (!client_audio_load(&c.audio,c.assets.server,options.audio)||
         !client_impact_fx_load(&c.impact_fx,c.assets.server,c.assets.srgb_type,options.impact_fx,&c.error)||!create_world(c)) return false;
     if(!client_audio_attach(c.audio,&c.match->world,c.match->logistics,c.present.ecs,c.present.scene,c.camera,!c.smoke,&c.match->economy)||
@@ -60,7 +74,6 @@ bool init(Client &c, const RunOptions &options) {
           gfx::TextureFormat::rgba8,gfx::TextureFilter::nearest,c.map_marks,&c.error))return false;
 
     status(c, "Configure window, camera controls and HUD");
-    SDL_SetWindowMinimumSize(c.window.handle, 960, 640);
     for (unsigned i = 0; i < INPUT_CONTROL_COUNT; ++i) {
         c.keys[i] = SDL_GetScancodeFromName(c.config->input[i]);
         if (c.keys[i] == SDL_SCANCODE_UNKNOWN)
@@ -96,15 +109,8 @@ bool init(Client &c, const RunOptions &options) {
            skinned_limit,actor_body_limit(c.match_config->actors));
     c.render=r3::render_create(presentation_limit,c.assets.server,c.assets.mesh_type,c.assets.texture_type,c.assets.material_type,skinned_limit);
     c.shadow=r3::shadow_create(presentation_limit,int(c.config->shadow_resolution),c.assets.server,c.assets.mesh_type,c.assets.texture_type,&c.error,c.assets.material_type,skinned_limit);
-    if (!gfx::texture_create(&c.font_texture, int(c.font.width), int(c.font.height),
-                            gfx::TextureFormat::mask8, gfx::TextureFilter::linear, c.font.pixels, &c.error))
-        return false;
-    c.font.font.texture = c.font_texture.id;
-    ui::ui_font_release_pixels(&c.font);
-    c.hud = ui::ui_create({hud_vertex_budget, 4096, 8, c.font_texture.id, {}, {.5f / c.font.width, .5f / c.font.height}});
     c.post = r3::post_create(&c.error);
-    const bool ready = c.render && c.shadow && c.post && c.hud && r3::lit_program_create(&c.lit, &c.error) &&
-                       ug::ui_gl_create(&c.hud_gl, &c.error)&&
+    const bool ready = c.render && c.shadow && c.post && r3::lit_program_create(&c.lit, &c.error) &&
                        client_portrait_create(&c.portrait,c.assets,c.config->portrait,&c.error)&&
                        client_weather_fx_create(&c.weather_fx,&c.error);
     if (ready){
