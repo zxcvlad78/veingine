@@ -25,7 +25,7 @@ bool set_fullscreen(Client &c,bool enabled){
 }
 bool init_shell(Client &c, const RunOptions &options) {
     status(c,"Load authored client configuration");
-    if(!client_assets_open(&c.assets,options.root,options.view)) return false;
+    if(!client_assets_open(&c.assets,options.root,options.view,options.asset_pack)) return false;
     const auto *config=client_config(c.assets);
     if(!config || !pl::window_open(&c.window,{config->title,int(config->window_width),int(config->window_height),
                             3,3,0,(c.smoke&&!c.visible_smoke)||options.menu_smoke!=MenuSmoke::none,true},&c.window_error)) return false;

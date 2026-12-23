@@ -44,5 +44,12 @@ int main(){
     check(parse(o,menu_session)&&o.menu_smoke==c::MenuSmoke::session&&!strcmp(o.catalog,"fixture.lua")&&!strcmp(o.capture_path,"session.bmp"),"session diagnostic uses actual selected catalog and capture path");
     check(parse(o,menu_start)&&!o.smoke&&o.menu_smoke==c::MenuSmoke::start&&
           parse(o,menu_exit)&&o.menu_smoke==c::MenuSmoke::exit&&!parse(o,menu_conflict),"independent menu diagnostic modes");
+    const char *pack[]{"veinbash","--asset-pack","game.vngpck","--menu-smoke-session"};
+    const char *sources_conflict[]{"veinbash","--assets","dir","--asset-pack","game.vngpck"};
+    const char *reverse_conflict[]{"veinbash","--asset-pack","game.vngpck","--assets","dir"};
+    const char *empty_pack[]{"veinbash","--asset-pack",""};
+    const char *missing_pack[]{"veinbash","--asset-pack"};
+    check(parse(o,pack)&&!o.root&&!strcmp(o.asset_pack,"game.vngpck")&&o.menu_smoke==c::MenuSmoke::session,"packed runtime source");
+    check(!parse(o,sources_conflict)&&!parse(o,reverse_conflict)&&!parse(o,empty_pack)&&!parse(o,missing_pack)&&!strcmp(o.asset_pack,"game.vngpck"),"source exclusivity and transactional parse");
     puts("Client options: public CLI, conflicting modes, invalid arguments and transactional parse PASS");
 }

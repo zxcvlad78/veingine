@@ -9,6 +9,7 @@ option(VEINGINE_AUDIO "Build SDL3 audio module" ON)
 option(VEINGINE_TESTS "Build engine tests" ON)
 option(VEINGINE_GPU_TESTS "Register GPU integration test (requires display)" OFF)
 option(VEINGINE_EXAMPLES "Build engine examples" ON)
+option(VEINGINE_TOOLS "Build command-line asset tools" ON)
 option(VEINGINE_EDITOR "Build standalone scene editor when rendering is available" ON)
 set(VEINGINE_ALL_MODULE_TESTS ${VEINGINE_TESTS})
 if(VEINGINE_TESTS)
@@ -63,6 +64,10 @@ if(VEINGINE_AUDIO)
     target_link_libraries(veingine INTERFACE veingine::audio)
 endif()
 
+
+if(VEINGINE_TOOLS)
+    add_subdirectory(tools/vngpck)
+endif()
 
 if(VEINGINE_EXAMPLES)
     add_subdirectory(examples)

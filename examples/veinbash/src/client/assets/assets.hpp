@@ -59,7 +59,7 @@ struct ClientAssets {
 // Bootstrap the single registry and read the authored window configuration
 // before creating a window. Preload GPU assets with its context current.
 // The registry remains read-only throughout the World lifetime.
-bool client_assets_open(ClientAssets *, const char *root, const char *view_config);
+bool client_assets_open(ClientAssets *,const char *root,const char *view_config,const char *pack=nullptr);
 bool client_assets_preload_ui(ClientAssets *);
 bool client_assets_select_match(ClientAssets *,const char *match_config);
 bool client_assets_preload(ClientAssets *, const char *scenario,const char *match_config,const char *economy_config,

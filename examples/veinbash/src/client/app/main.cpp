@@ -13,7 +13,7 @@ int main(int argc,char **argv){
     RunOptions o{};
     if(!parse_options(argc,argv,&o))return 2;
     char asset_root[1024]{};
-    if(!o.root){
+    if(!o.root&&!o.asset_pack){
         const char *base=SDL_GetBasePath();
         if(!base||!file_path(asset_root,sizeof(asset_root),base,"assets"))return 1;
         o.root=asset_root;

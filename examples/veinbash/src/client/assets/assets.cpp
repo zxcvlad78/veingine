@@ -5,6 +5,7 @@
 #include "presentation/surface/water.hpp"
 #include "veingine/assets/binary.hpp"
 #include "veingine/assets/mesh.hpp"
+#include "veingine/assets/pack.hpp"
 #include "veingine/assets/raw_bytes.hpp"
 #include "veingine/renderer3d/material.hpp"
 #include <SDL3/SDL.h>
@@ -246,14 +247,18 @@ bool client_bound_mesh(const ClientAssets &a,const char *name,assets::AssetHandl
 const ClientConfig *client_config(const ClientAssets &a) {
     return static_cast<const ClientConfig *>(assets::asset_get(a.server, a.config, a.config_type));
 }
-bool client_assets_open(ClientAssets *out, const char *root, const char *view_config) {
-    if (!out || out->server || !root || !view_config) return false;
+bool client_assets_open(ClientAssets *out,const char *root,const char *view_config,const char *pack) {
+    if(!out||out->server||((root==nullptr)==(pack==nullptr))||!view_config)return false;
     auto &a = *out; // Settings are borrowed by loader, so never move this object.
     // Immutable client setup registers 16 visual/content loaders, 2 audio
     // loaders and 1 authored particle definition. This is a technical registry cap.
     constexpr uint32_t startup_types=16+2+1+1; // session catalog
-    a.server = assets::asset_server_create(
-        {root, a.limits.max_entries + 128, startup_types, startup_pending, 1, startup_path_bytes, 16 * 1024 * 1024, 128 * 1024 * 1024, 4096});
+    const assets::AssetConfig config{root,a.limits.max_entries+128,startup_types,startup_pending,1,startup_path_bytes,16*1024*1024,128*1024*1024,4096};
+    // Bound the TOC by the same client host budget; individual entries remain
+    // limited by the same max_source_bytes as loose files. Count and per-entry
+    // limits also bound the total payload independently of the archive size.
+    const assets::PackLimits pack_limits{config.max_assets,a.limits.max_host_bytes,config.max_path_bytes,config.max_source_bytes,uint64_t(INT64_MAX)};
+    a.server=pack?assets::asset_server_create_packed(config,pack,pack_limits):assets::asset_server_create(config);
     return a.server && assets::asset_register(a.server, client_config_loader(), &a.config_type)==assets::ASSET_OK &&
            request_ready(a.server,a.config_type,view_config,&a.config);
 }

@@ -53,8 +53,11 @@ bool parse_options(int argc,const char *const *argv,RunOptions *out){
         else if(!strcmp(argv[i],"--capture-motion-prefix")&&i+1<argc)o.motion_prefix=argv[++i];
         else if (!strcmp(argv[i], "--capture") && i + 1 < argc)
             o.capture_path = argv[++i];
-        else if (!strcmp(argv[i], "--assets") && i + 1 < argc)
-            o.root = argv[++i];
+        else if (!strcmp(argv[i], "--assets") && i + 1 < argc&&!o.root&&!o.asset_pack){
+            o.root=argv[++i];if(!*o.root)return false;
+        }else if (!strcmp(argv[i], "--asset-pack") && i + 1 < argc&&!o.root&&!o.asset_pack){
+            o.asset_pack=argv[++i];if(!*o.asset_pack)return false;
+        }
         else if(!strcmp(argv[i],"--catalog")&&i+1<argc)
             o.catalog=argv[++i];
         else if (!strcmp(argv[i], "--scenario") && i + 1 < argc)

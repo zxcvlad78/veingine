@@ -236,6 +236,14 @@ if(VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))
         set_tests_properties(veinbash_client_audio_test PROPERTIES TIMEOUT 20)
     endif()
     if(VEINGINE_TESTS AND VEINGINE_GPU_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
+        if(TARGET vngpck)
+            add_test(NAME veinbash_packed_runtime_smoke COMMAND "${CMAKE_COMMAND}"
+                "-Dclient=$<TARGET_FILE:veinbash_client>" "-Dtool=$<TARGET_FILE:vngpck>"
+                "-Dwork=${CMAKE_CURRENT_BINARY_DIR}" "-Dmanifest=${runtime_asset_manifest}"
+                "-Droot=${CMAKE_CURRENT_BINARY_DIR}/assets"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/packed_runtime_smoke.cmake")
+            set_tests_properties(veinbash_packed_runtime_smoke PROPERTIES TIMEOUT 90)
+        endif()
         add_test(NAME veinbash_console_smoke COMMAND veinbash_client --console-smoke)
         set_tests_properties(veinbash_console_smoke PROPERTIES TIMEOUT 30)
         add_executable(veinbash_weather_fx_test tests/weather_fx_test.cpp src/client/render/weather_fx.cpp)
