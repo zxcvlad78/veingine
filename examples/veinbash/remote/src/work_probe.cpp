@@ -24,7 +24,7 @@ bool work_probe_open(WorkProbe *p,const ClientAssets &assets){
     return p&&content&&economy&&cfg&&economy_resolve(*economy,*content,&p->economy,cfg->economy_bytes,error,sizeof(error));
 }
 void work_probe_close(WorkProbe *p){if(p){economy_definitions_destroy(&p->economy);*p={};}}
-bool work_probe_tick(WorkProbe &probe,View &v,s::RemoteClient *client,const s::Projection &p,const PlacementInput &placement,uint64_t *selection){
+bool work_probe_tick(WorkProbe &probe,View &v,s::RemoteService *client,const s::Projection &p,const PlacementInput &placement,uint64_t *selection){
     if(!selection||!client)return false;
     const auto *content=client_content(v.assets->client);const auto *cfg=client_config(v.assets->client);
     if(!probe.actor){
@@ -97,7 +97,7 @@ bool work_probe_tick(WorkProbe &probe,View &v,s::RemoteClient *client,const s::P
     }
     return true;
 }
-bool work_probe_observe(WorkProbe &probe,View &v,s::RemoteClient *client,const s::Projection &p,const char *capture){
+bool work_probe_observe(WorkProbe &probe,View &v,s::RemoteService *client,const s::Projection &p,const char *capture){
     if(!probe.issued||s::remote_order_result(client,probe.sequence).state!=s::RemoteOrderState::reconciled)return true;
     const auto *row=s::projection_find(p,probe.actor);ActorVisualStats actual{};
     if(!row||!view_visual_stats(v,p,probe.actor,&actual))return false;

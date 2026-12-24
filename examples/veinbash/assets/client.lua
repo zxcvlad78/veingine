@@ -14,10 +14,15 @@ client_config{
    unavailable="Not sampled",local_match="Local match; no network transport",
    labels={"Frame interval","CPU draw path","Color pass","Shadow pass","UI stream","Simulation","Authority / presentation ECS","AssetServer","Jobs","Network","GPU timing"},
    width_percent=62,max_width=780,margin=10,padding=12,gap=3,row_height=26,font_size=16,border_width=1,refresh_ms=250}},
+ -- Retained local inventory panel. Layout is view-only; permissions and
+ -- exact item identities remain on the match authority.
+ inventory_popup={input="I",open="Inventory [I]",title="Inventory",close="Close",equip="Equip",
+  unequip="Unequip",hint="Choose an item or slot",carried="Carried",equipment="Equipment",empty="Empty",
+  width_percent=85,max_width=780,storage_max_width=480,storage_max_height=360,height_percent=65,max_height=550,padding=18,gap=6,row_height=42,font_size=17,frame_border=12},
  -- Retained main menu: dimensions in logical pixels, width as viewport percent.
  menu={title="VEINBASH",background="ui/menu_backdrop.tex",start="Singleplayer",settings="Settings",connect="Connect (Local)",exit="Exit",
-  connect_title="Connect to local server",address_label="Address",port_label="Port",connect_scope="Localhost only. Unauthenticated development session.",
-  connect_invalid="Use localhost or 127.0.0.1 and port 1-65535.",connect_mods="Remote diagnostic does not support selected mods yet.",connect_failed="Connection failed. Check map, seed and port; retry explicitly.",connect_button="Connect",connect_host="127.0.0.1",connect_height=460,width_percent=88,max_width=720,height=550,
+  connect_title="Connect to server",address_label="Address",port_label="Port",connect_scope="Local development or remote TLS with a private seat ticket.",
+  connect_invalid="Enter IP or localhost and port 1-65535. Remote requires TLS and seat ticket.",connect_mods="Remote diagnostic does not support selected mods yet.",connect_failed="Connection failed. Check address, port, map, seed and credentials.",connect_button="Connect",connect_host="127.0.0.1",connect_height=460,width_percent=88,max_width=720,height=550,
   padding=34,frame_border=14,gap=12,title_height=70,map_height=40,button_height=66,title_font=52,map_font=25,button_font=29,
   settings_title="Settings",foreground_label="Foreground FPS",background_label="Background FPS",
   volume_label="Master volume",fullscreen_label="Fullscreen",apply_label="Apply",cancel_label="Cancel",
@@ -42,6 +47,8 @@ client_config{
   -- original stone/brass frame and action icon atlas, see assets/ui/README.md
   frame={0,1,2,3,4,5,6,7},
   population=25,fallback=31,
+  -- Deliberate authored resource pins; gear remains in actual inventory.
+  top_resources={"timber","stone","iron","fiber","plank","iron_ingot"},
   resources={{key="timber",tile=20},{key="stone",tile=21},{key="iron",tile=22},{key="plank",tile=23},
    {key="iron_ingot",tile=24},{key="axe",tile=26},{key="pickaxe",tile=27},{key="fiber",tile=35}},
   actors={{key="roadwarden",tile=29},{key="salvager",tile=30}},

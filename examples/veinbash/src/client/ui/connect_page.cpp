@@ -1,14 +1,17 @@
 #include "client/ui/connect_page.hpp"
 #include "client/app/util.hpp"
 #include "content/map_seed.hpp"
+#include "veingine/net/socket.hpp"
 #include <string.h>
 namespace veingine::examples::veinbash::client {
 namespace {
 bool validate(ConnectPage &p){
     uint32_t port{};
     p.validated_port=0;
-    if(p.unsupported_mods||(strcmp(p.address,"localhost")&&strcmp(p.address,"127.0.0.1"))||
-       !parse_map_seed(p.port,&port)||!port||port>UINT16_MAX)return false;
+    net::NetAddress endpoint{};
+    if(p.unsupported_mods||!parse_map_seed(p.port,&port)||!port||port>UINT16_MAX||
+       net::net_tcp_endpoint(&endpoint,p.address,uint16_t(port),false).status!=net::net_ok||
+       (!net::net_address_is_loopback(&endpoint)&&!p.secure_remote))return false;
     p.validated_port=uint16_t(port);return true;
 }
 bool refresh(ConnectPage &p,MenuTree &m,Client &c,bool show_invalid){
@@ -21,8 +24,8 @@ bool refresh(ConnectPage &p,MenuTree &m,Client &c,bool show_invalid){
     m.layout_dirty=true;m.presented=false;return true;
 }
 }
-bool connect_page_show(ConnectPage &p,MenuTree &m,Client &c,bool unsupported){
-    const auto &style=c.config->menu;p.unsupported_mods=unsupported;
+bool connect_page_show(ConnectPage &p,MenuTree &m,Client &c,bool unsupported,bool secure_remote){
+    const auto &style=c.config->menu;p.unsupported_mods=unsupported;p.secure_remote=secure_remote;
     if(!*p.address)strcpy(p.address,style.connect_host);
     if(!menu_tree_create(m,c,16))return false;
     ecs::EcsEntity panel{},heading{};ui::Node row{};row.height=ui::px(float(style.title_height));

@@ -1,0 +1,8 @@
+veingine-schema	1
+component	mobility.body	Mobility fixture body	archetype	optional
+field	torso	Torso	f32	1
+field	left_leg	Left leg tissue	f32	1
+field	left_joint	Left joint	f32	1
+field	right_leg	Right leg tissue	f32	1
+field	right_joint	Right joint	f32	1
+end

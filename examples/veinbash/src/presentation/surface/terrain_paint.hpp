@@ -17,5 +17,6 @@ bool path_control_texture_grid(const Content &,uint32_t columns,uint32_t rows,fl
 // Merge physical shoreline coverage into the existing four-channel path
 // control texture. Existing roads have priority; dry maps are unchanged.
 // No new GPU texture, shader fetch, or geometry. Scratch is one u32 per cell.
+bool biome_control_apply(const Content &,uint8_t *bytes,size_t size);
 bool shore_control_apply(const Content &,const ShoreControl &,size_t total_byte_budget,uint8_t *bytes,size_t size);
 }

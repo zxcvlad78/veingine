@@ -5,6 +5,7 @@
 #include "client/ui/hud.hpp"
 #include "client/render/portrait.hpp"
 #include "client/render/weather_fx.hpp"
+#include "client/render/selection_rings.hpp"
 #include "presentation/selection.hpp"
 #include "client/diagnostics/profile.hpp"
 #include "simulation/match/match.hpp"
@@ -34,9 +35,10 @@ struct SmokeState {
     const char *work_capture_prefix{},*resource_capture{},*selection_capture{},*combat_capture{};
     uint64_t captured_work_clips{};
 };
-struct ConsoleOverlay;
+struct ConsoleOverlay;struct InventoryPopup;
 struct Client {
     ConsoleOverlay *console{};
+    InventoryPopup *inventory_popup{};
     MatchRuntime *match{};
     UserSettings settings{};
     char *settings_path{},*save_directory{};int save_dir_fd{-1};
@@ -48,6 +50,7 @@ struct Client {
     ClientAudio *audio{};
     ClientImpactFx *impact_fx{};
     ClientWeatherFx weather_fx{};
+    SelectionRings rings{};
     const EnvironmentConfig *environment_config{};
     const Content *content{};
     const ClientConfig *config{};

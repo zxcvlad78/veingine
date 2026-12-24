@@ -15,8 +15,10 @@ bool choose(const RegionSectionAsset &section,const ActorVisualRead &read,Choice
         if(!read.slot(read.context,section.slot,&item))return false;
         if(item!=section.resource)return true;
     }
-    bool missing{};if(!read.region(read.context,section.region,&missing))return false;
-    if(!missing){*out={section.present,section.present_material};return true;}
+    AnatomyRegionState state{};if(!read.region(read.context,section.region,&state))return false;
+    if(state==ANATOMY_PRESENT){*out={section.present,section.present_material};return true;}
+    if(state==ANATOMY_ANCESTOR_MISSING)return true; // no phantom cap on a disconnected parent
+    if(state!=ANATOMY_CUT_BOUNDARY)return false;
     if(section.cover_slot!=UINT32_MAX){
         if(!read.slot(read.context,section.cover_slot,&item))return false;
         if(item==section.cover_resource)return true;

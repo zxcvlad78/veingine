@@ -1,3 +1,4 @@
+#include "simulation/actors/mobility.hpp"
 #include "simulation/actors/movement_detail.hpp"
 #include "content/content.hpp"
 #include "veingine/ecs/component.hpp"
@@ -349,6 +350,9 @@ void plan_moves(void *opaque, size_t begin, size_t end) {
         }
         const auto *route = route_slot(a, row.order->route);
         if (!route) { a->states[i] = MOVE_STALE; continue; }
+        // An intact authorized route can wait for physical support/reduced load.
+        // Do not turn zero capability into an obstacle search or retry loop.
+        if(row.speed==0&&mobility_immobile(*a->world,row.entity)){a->states[i]=MOVE_TRAVELLING;continue;}
         if (!route->valid) { a->states[i] = MOVE_NO_PATH; continue; }
         uint32_t cell{}, next{};
         if (!map_world_to_cell(a->world->map, p.x, p.z, &cell)) { a->states[i] = MOVE_NO_PATH; continue; }
@@ -464,7 +468,7 @@ bool dispatch(Actors *a, jobs::JobPool *pool, jobs::JobRangeFn fn, void *context
 }
 } // namespace
 bool actors_tick(Actors *a, float dt, jobs::JobPool *pool) {
-    if (!a || a->access_batch || !isfinite(dt) || dt <= 0 || !ecs::ecs_lock_structure(a->world->ecs)) return false;
+    if (!a || a->access_batch || !isfinite(dt) || dt <= 0 || !mobility_flush(*a->world)||!ecs::ecs_lock_structure(a->world->ecs)) return false;
     bool ok = detail::collect(a);
     if (ok && !a->has_route) {
         auto &stats = a->stats;

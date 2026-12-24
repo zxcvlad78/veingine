@@ -3,6 +3,8 @@
 #include "veingine/ecs/entity.hpp"
 #include "veingine/animation/rig.hpp"
 #include "veingine/graphics/device.hpp"
+#include "veingine/renderer3d/visibility.hpp"
+#include "simulation/actors/actors.hpp"
 #include "presentation/surface/terrain.hpp"
 #include "presentation/surface/water.hpp"
 #include <GL/glew.h>
@@ -93,11 +95,11 @@ bool view_open(View *v,Assets *a){
     SDL_SetWindowMinimumSize(a->window.handle,hud_min_window_width,hud_min_window_height);
     // No synthetic initial weather: the first actual authority snapshot
     // provides the only light, wind, fog and rain sample.
-    return client_portrait_create(&v->portrait,a->client,cfg->portrait,&v->error)&&client_weather_fx_create(&v->rain_fx,&v->error)&&hud_open(&v->hud,a->client,&v->error);
+    return client_portrait_create(&v->portrait,a->client,cfg->portrait,&v->error)&&client_weather_fx_create(&v->rain_fx,&v->error)&&selection_rings_create(&v->rings,&v->error)&&hud_open(&v->hud,a->client,&v->error);
 }
 void view_close(View *v){
     if(!v)return;
-    hud_close(&v->hud);client_portrait_destroy(&v->portrait);client_weather_fx_destroy(&v->rain_fx);graphics::texture_destroy(&v->fog_texture);free(v->fog_pixels);free(v->deposit_seen);
+    hud_close(&v->hud);client_portrait_destroy(&v->portrait);client_weather_fx_destroy(&v->rain_fx);selection_rings_destroy(&v->rings);graphics::texture_destroy(&v->fog_texture);free(v->fog_pixels);free(v->deposit_seen);
     graphics::target_destroy(&v->hdr);r3::lit_program_destroy(&v->lit);r3::post_destroy(v->post);
     r3::shadow_destroy(v->shadow);r3::render_destroy(v->render);scene::hierarchy_destroy(v->hierarchy);ecs::ecs_destroy(v->ecs);*v={};
 }
@@ -208,7 +210,7 @@ bool view_sync(View &v,const server::Projection &p){
        ecs::ecs_set(v.ecs,v.light,v.ids.scene.local,&sun)!=ecs::ECS_OK)return false;
     v.draw_weather=draw;v.ordinal=p.ordinal;return true;
 }
-bool view_draw(View &v,const server::RemoteClient *remote,uint64_t now,double seconds){
+bool view_draw(View &v,const server::RemoteService *remote,uint64_t now,double seconds,uint64_t selection,uint64_t deposit,bool probe){
     auto &assets=v.assets->client;const auto *cfg=client_config(assets);
     const auto *snapshot=server::remote_projection(remote);const auto *content=client_content(assets);
     if(!snapshot||snapshot->count!=v.count||snapshot->ordinal!=v.ordinal||snapshot->fog.revision!=v.fog_revision)return false;
@@ -242,6 +244,25 @@ bool view_draw(View &v,const server::RemoteClient *remote,uint64_t now,double se
     if(!r3::shadow_draw(v.shadow,v.ecs,v.ids,v.light,sv,&v.error,seconds,&v.draw_weather.wind))return false;
     auto shadow=*r3::shadow_result(v.shadow);shadow.pcf_radius=cfg->shadow_pcf;
     if(!r3::render_draw(v.render,v.ecs,v.ids,v.camera,v.light,v.lit,&shadow,&v.error,seconds,&v.draw_weather.wind))return false;
+    selection_rings_begin(&v.rings);
+    if(const auto *row=server::projection_find(*snapshot,selection);row&&row->owned&&row->movable){
+        const uint32_t i=uint32_t(row-snapshot->current);const auto *pose=view_presented_pose(v,*snapshot,i);
+        if(pose){
+            const auto &def=*content->actors[v.proxies[i].definition];
+            const float radius=actor_collision_radius(def,fmaxf(pose->scale.x,pose->scale.z))+cfg->selection_ring_padding;
+            if(isfinite(radius)&&!selection_rings_add(&v.rings,content->terrain,v.vp,float(v.w),float(v.h),pose->translation.x,pose->translation.z,radius,cfg->selection_ring_width,cfg->colors.ui_valid))return false;
+        }
+    }
+    if(const auto *row=server::projection_find_deposit(*snapshot,deposit);row&&row->render.remaining){
+        float radius=cfg->selection_ring_padding;
+        const auto *mesh=static_cast<const r3::Mesh3D *>(assets::asset_get(assets.server,assets.deposit_meshes[row->render.deposit],assets.mesh_type));
+        r3::Bounds3D bounds{};scene::Matrix4 matrix{};
+        if(mesh&&mesh->has_bounds&&scene::transform_matrix(row->transform,&matrix)&&r3::bounds_transform(&bounds,mesh->bounds,matrix.values))
+            radius+=fmaxf(bounds.max[0]-bounds.min[0],bounds.max[2]-bounds.min[2])*.5f;
+        const auto &t=row->transform.translation;
+        if(!selection_rings_add(&v.rings,content->terrain,v.vp,float(v.w),float(v.h),t.x,t.z,radius,cfg->selection_ring_width,cfg->colors.ui_accent))return false;
+    }
+    if(!selection_rings_draw(&v.rings,v.lit,v.vp,&v.error,probe))return false;
     const auto &weather=snapshot->environment;
     if(!client_weather_fx_draw(&v.rain_fx,v.draw_weather.rain,v.vp,v.view,weather.rain,weather.wind,weather.wind_direction,seconds,&v.error))return false;
     r3::Matrix4 projection{};

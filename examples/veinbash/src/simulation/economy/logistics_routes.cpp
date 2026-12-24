@@ -1,4 +1,5 @@
 #include "simulation/economy/logistics_detail.hpp"
+#include "simulation/actors/mobility.hpp"
 
 namespace veingine::examples::veinbash {
 namespace logistics_detail {
@@ -115,6 +116,7 @@ void tick_release(Logistics *l,ecs::EcsEntity actor,LogisticsTask &t,uint64_t dt
         release_access(l,actor,t,p);return;
     }
     if(m->route.generation||m->state!=MOVE_IDLE||!near(l,actor,p)){done();return;}
+    if(mobility_immobile(*l->world,actor))return;
     t.elapsed_ns=elapsed(t.elapsed_ns,dt);
     if(t.elapsed_ns>=l->defs->blocked_retry_ns)release_access(l,actor,t,p);
 }

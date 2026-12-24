@@ -7,7 +7,7 @@
 namespace veingine::examples::veinbash {
 struct Content;
 struct World;
-struct InventoryLedger;
+struct InventoryLedger;struct Durability;
 constexpr uint32_t inventory_no_item = UINT32_MAX;
 constexpr uint32_t inventory_no_tool = inventory_no_item;
 struct ResourceAmount {
@@ -35,6 +35,7 @@ struct InventoryTotals {
     uint32_t stacks;
     InventoryCapacity capacity;
     uint32_t equipped_slots{}; // occupied authored slots
+    uint32_t instances{}; // physically distinct item ECS entities
 };
 struct InventoryStats {
     uint32_t used_stacks, max_stacks;
@@ -82,8 +83,17 @@ bool inventory_bootstrap_finished(const InventoryLedger *);
 struct ItemInstanceView {ecs::EcsEntity entity,container;uint32_t resource,slot;uint32_t durability,maximum;};
 InventoryStatus inventory_seed_instance(InventoryLedger *,ecs::EcsEntity owner,ecs::EcsEntity container,uint32_t resource,ecs::EcsEntity *out);
 InventoryStatus inventory_transfer_instance(InventoryLedger *,ecs::EcsEntity owner,ecs::EcsEntity item,ecs::EcsEntity destination);
+// An exact unequipped item from owned stock, transferred and reserved in one
+// transaction. Occupied/incompatible destination leaves the item untouched.
+InventoryStatus inventory_transfer_and_equip_instance(InventoryLedger *,ecs::EcsEntity owner,ecs::EcsEntity item,ecs::EcsEntity actor,uint32_t slot);
 InventoryStatus inventory_equip_instance(InventoryLedger *,ecs::EcsEntity owner,ecs::EcsEntity item,uint32_t slot);
 InventoryStatus inventory_damage_instance(InventoryLedger *,ecs::EcsEntity owner,ecs::EcsEntity item,uint32_t wear);
+// Owner-thread wear staging: the exact item's condition and worn reservation
+// must still equal the observed snapshot. Commit is a nonstructural write
+// immediately following successful preflight, without intervening item edits.
+struct InventoryWearWrite {Durability *destination{};uint32_t remaining{};InventoryLedger *ledger{};ecs::EcsEntity container{};bool worn{};};
+bool inventory_preflight_wear(InventoryLedger *,ecs::EcsEntity owner,const ItemInstanceView &before,uint32_t remaining,InventoryWearWrite *);
+void inventory_commit_wear(InventoryWearWrite);
 bool inventory_instance_view(const InventoryLedger *,ecs::EcsEntity item,ItemInstanceView *);
 bool inventory_read_instances(const InventoryLedger *,ecs::EcsEntity owner,ecs::EcsEntity container,ItemInstanceView *,uint32_t capacity,uint32_t *count);
 InventoryStatus inventory_loot_instance(InventoryLedger *,const World &,ecs::EcsEntity looter,ecs::EcsEntity item,ecs::EcsEntity recipient);
@@ -95,9 +105,13 @@ InventoryStatus inventory_unequip_slot(InventoryLedger *,ecs::EcsEntity owner,ec
 // or destroying any item. The owner-thread predicate is pure and must remain
 // stable for preflight and commit (used by physical capability loss).
 using InventorySlotRelease=bool (*)(void *,uint32_t slot);
+InventoryStatus inventory_preflight_release_matching_slots(InventoryLedger *,ecs::EcsEntity owner,ecs::EcsEntity actor,InventorySlotRelease,void *);
 InventoryStatus inventory_release_matching_slots(InventoryLedger *,ecs::EcsEntity owner,ecs::EcsEntity actor,InventorySlotRelease,void *);
 // Valid empty slot returns inventory_no_item; incompatible/invalid slot fails.
 bool inventory_slot_resource(const InventoryLedger *,ecs::EcsEntity actor,uint32_t slot,uint32_t *out);
+// Valid empty/commodity slot returns a zero handle; unique worn item returns
+// its exact native entity, including a physically worn broken item.
+bool inventory_slot_instance(const InventoryLedger *,ecs::EcsEntity actor,uint32_t slot,ecs::EcsEntity *out);
 // Occupied equipment only (commodity and unique items), no quantities or
 // instance identity. Read-only owner-thread traversal; order is unspecified.
 using InventoryEquippedVisitor=bool (*)(void *,uint32_t slot,uint32_t resource);

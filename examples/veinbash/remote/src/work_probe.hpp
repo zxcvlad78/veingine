@@ -12,6 +12,6 @@ struct WorkProbe {
 };
 bool work_probe_open(WorkProbe *,const ClientAssets &);
 void work_probe_close(WorkProbe *);
-bool work_probe_tick(WorkProbe &,View &,server::RemoteClient *,const server::Projection &,const PlacementInput &,uint64_t *selection);
-bool work_probe_observe(WorkProbe &,View &,server::RemoteClient *,const server::Projection &,const char *capture);
+bool work_probe_tick(WorkProbe &,View &,server::RemoteService *,const server::Projection &,const PlacementInput &,uint64_t *selection);
+bool work_probe_observe(WorkProbe &,View &,server::RemoteService *,const server::Projection &,const char *capture);
 }

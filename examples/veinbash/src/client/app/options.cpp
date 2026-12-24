@@ -1,5 +1,6 @@
 #include "client/app/options.hpp"
 #include "content/map_seed.hpp"
+#include "veingine/net/socket.hpp"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +13,7 @@ bool parse_options(int argc,const char *const *argv,RunOptions *out){
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--smoke"))
             o.smoke = true;
+        else if(!strcmp(argv[i],"--inventory-smoke")){o.inventory_smoke=true;o.smoke=true;}
         else if(!strcmp(argv[i],"--debug-smoke")){o.debug_smoke=true;o.console_smoke=true;o.smoke=true;}
         else if(!strcmp(argv[i],"--console-smoke")){o.console_smoke=true;o.smoke=true;}
         else if (!strcmp(argv[i],"--menu-smoke-start")&&o.menu_smoke==MenuSmoke::none)
@@ -26,6 +28,10 @@ bool parse_options(int argc,const char *const *argv,RunOptions *out){
             const bool refusal=!strcmp(argv[i],"--menu-smoke-connect-refusal-port");
             uint32_t port{};if(!parse_map_seed(argv[++i],&port)||!port||port>UINT16_MAX)return false;
             o.remote_port=uint16_t(port);o.menu_smoke=refusal?MenuSmoke::connect_refusal:MenuSmoke::connect;
+        }else if(!strcmp(argv[i],"--menu-smoke-connect-address")&&i+1<argc&&!*o.remote_address){
+            const auto *host=argv[++i];net::NetAddress address{};
+            if(strlen(host)>=sizeof(o.remote_address)||net::net_tcp_endpoint(&address,host,1,false).status!=net::net_ok)return false;
+            strcpy(o.remote_address,host);
         }else if (!strcmp(argv[i],"--menu-smoke-seed")&&o.menu_smoke==MenuSmoke::none)
             o.menu_smoke=MenuSmoke::seed;
         else if((!strcmp(argv[i],"--menu-smoke-save")||!strcmp(argv[i],"--menu-smoke-load")||!strcmp(argv[i],"--menu-smoke-load-invalid"))&&o.menu_smoke==MenuSmoke::none)
@@ -99,6 +105,7 @@ bool parse_options(int argc,const char *const *argv,RunOptions *out){
         else
             return false;
     }
+    if(*o.remote_address&&o.menu_smoke!=MenuSmoke::connect&&o.menu_smoke!=MenuSmoke::connect_refusal)return false;
     if(bool(o.tls_trust)!=bool(o.tls_name)||bool(o.principal)!=bool(o.ticket_file)||(o.principal&&!o.tls_trust))return false;
     if((o.crowd_smoke&&o.production_smoke)||(o.combat_smoke&&(o.crowd_smoke||o.production_smoke))||
        (o.orders_smoke&&(o.combat_smoke||o.crowd_smoke||o.production_smoke))||(o.orders_capture&&!o.orders_smoke)||

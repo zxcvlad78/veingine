@@ -1,6 +1,9 @@
+#include "simulation/actors/mobility.hpp"
 #include "simulation/match/match.hpp"
 #include "simulation/match/match_checkpoint.hpp"
 #include "simulation/anatomy.hpp"
+#include "simulation/world/world_identity.hpp"
+#include "simulation/surface/stain_runtime.hpp"
 #include "veingine/jobs/dispatch.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/component.hpp"
@@ -112,7 +115,10 @@ static MatchRuntime *create_match(const Content *content,const EconomyContent *e
     auto fail=[&](const char *why)->MatchRuntime *{say(error,capacity,why);match_destroy(m);return nullptr;};
     if(!economy_resolve(*economy,*content,&m->economy,config.economy_bytes,error,capacity)){match_destroy(m);return nullptr;}
     if(!world_create(&m->world,content,config.world))return fail("World creation failed");
-    if(!anatomy_configure(m->world,config.anatomy,m->economy))return fail("Invalid or over-budget anatomy definitions");
+    if(!stain_content_valid(config.stains))return fail("Invalid stain content");
+    if(config.stains.fluid_count){m->stains=stain_runtime_create(config.stains,m->world,config.actors.max_actors);if(!m->stains)return fail("Stain budget exceeded");}
+    if(!anatomy_configure(m->world,config.anatomy,m->economy,&config.stains))return fail("Invalid or over-budget anatomy definitions");
+    if(!mobility_configure(m->world,config.locomotion))return fail("Invalid or over-budget locomotion profiles");
     if(!environment_create(&m->environment,m->world.ecs,environment,content->generation_version,content->generation_seed))return fail("Environment creation failed");
     if(config.step_ns>m->environment.minimum_duration_ns)return fail("Match tick exceeds shortest weather interval");
     m->restoring=restoring;m->step_ns=config.step_ns;m->corpse_loot_range=config.corpse_loot_range;m->player_count=config.player_count;m->initial_count=restoring?0:config.spawn_count;
@@ -135,10 +141,12 @@ static MatchRuntime *create_match(const Content *content,const EconomyContent *e
     if(!m->dead_bodies)return fail("Death staging allocation failed");
     m->logistics=logistics_create(&m->world,m->actors,&m->economy,config.inventory);if(!m->logistics)return fail("Logistics runtime creation failed");
     if(!anatomy_bind_inventory(m->world,logistics_inventory(m->logistics)))return fail("Anatomy equipment binding failed");
+    if(!mobility_bind_inventory(m->world,logistics_inventory(m->logistics)))return fail("Locomotion inventory binding failed");
     m->construction=construction_create(&m->world,m->actors,m->logistics,&m->economy,config.construction_limit);
     m->recruitment=recruitment_create(&m->world,m->actors,m->logistics,&m->economy);
-    m->combat=combat_create(&m->world,m->actors,m->economy.blocked_retry_ns);
+    m->combat=combat_create(&m->world,m->actors,m->economy.blocked_retry_ns,&config.damage,config.step_ns,m->stains);
     if(!m->construction||!m->recruitment||!m->combat)return fail("Work/combat runtime creation failed");
+    if(!combat_bind_armor(m->combat,m->economy,logistics_inventory(m->logistics),config.armor))return fail("Invalid or over-budget armor fitting");
     m->orders=orders_create(&m->world,m->actors,m->logistics,m->construction,m->combat,config.actors.max_actors,config.pending_orders,config.order_bytes,m->economy.blocked_retry_ns);
     if(!m->orders)return fail("Order runtime creation failed");
     if(config.jobs.worker_count&&!jobs::job_config_valid(config.jobs))return fail("Invalid job policy");
@@ -174,6 +182,7 @@ static MatchRuntime *create_match(const Content *content,const EconomyContent *e
         for(uint32_t i=0;i<config.spawn_count;++i)if(logistics_register_actor(m->logistics,m->initial_entities[i])!=INVENTORY_OK)return fail("Initial item registration failed");
     }
     logistics_finish_bootstrap(m->logistics);
+    if(!mobility_flush(m->world))return fail("Initial locomotion state invalid");
     auto *owners=static_cast<ecs::EcsEntity *>(calloc(config.player_count,sizeof(ecs::EcsEntity)));if(!owners)return fail("Fog owner staging allocation failed");
     for(uint32_t i=0;i<config.player_count;++i)owners[i]=m->players[i].entity;
     m->fog=fog_create(m->world,owners,config.player_count,config.fog_bytes,&m->jobs);free(owners);
@@ -193,7 +202,7 @@ MatchRuntime *match_create_checkpoint_candidate(const Content *content,const Eco
 void match_destroy(MatchRuntime *m){
     if(!m)return;
     if(m->jobs.state)jobs::job_pool_close(&m->jobs);
-    orders_destroy(m->orders);combat_destroy(m->combat);recruitment_destroy(m->recruitment);construction_destroy(m->construction);
+    orders_destroy(m->orders);combat_destroy(m->combat);stain_runtime_destroy(m->stains);recruitment_destroy(m->recruitment);construction_destroy(m->construction);
     logistics_destroy(m->logistics);actors_destroy(m->actors);fog_destroy(m->fog);world_destroy(&m->world);economy_definitions_destroy(&m->economy);
     free(m->dead_bodies);free(m->players);free(m->owner_index);free(m->initial_entities);free(m->frames);free(m->frame_index);free(m);
 }
@@ -220,6 +229,9 @@ bool match_tick(MatchRuntime *m){
         if(!actors_retire_bodies(m->actors,m->dead_bodies,count,m->tick+1)){m->failed=true;return false;}
     }
     if(!orders_tick(m->orders,dt,match_target_visible,m)){m->failed=true;return false;}
+    const auto *weather=environment_sample(m->environment);
+    if(m->stains&&(!weather||!stain_runtime_commit(m->stains,dt,weather->rain))){m->failed=true;return false;}
+    if(!mobility_flush(m->world)){m->failed=true;return false;}
     ++m->tick;return true;
 }
 const AppearanceLayout *match_appearance_layout(const MatchConfig &config,const char *race){
@@ -293,6 +305,10 @@ ImmediateResult execute_equip(MatchRuntime &m,ecs::EcsEntity owner,const Immedia
     if(!owned_live_mover(m,owner,c.subject))return {false,INVENTORY_OWNER,{}};
     return result(match_can_change_equipment(m,owner,c.subject)?logistics_equip_slot_from_storage(m.logistics,owner,c.subject,c.storage,c.slot,c.choice):INVENTORY_INVALID,INVENTORY_OK);
 }
+ImmediateResult execute_equip_instance(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){
+    if(!owned_live_mover(m,owner,c.subject))return {false,INVENTORY_OWNER,{}};
+    return result(match_can_change_equipment(m,owner,c.subject)?logistics_equip_item_instance(m.logistics,owner,c.subject,c.storage,c.slot):INVENTORY_INVALID,INVENTORY_OK);
+}
 ImmediateResult execute_unequip(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){
     if(!owned_live_mover(m,owner,c.subject))return {false,INVENTORY_OWNER,{}};
     return result(match_can_change_equipment(m,owner,c.subject)?inventory_unequip_slot(logistics_inventory(m.logistics),owner,c.subject,c.slot):INVENTORY_INVALID,INVENTORY_OK);
@@ -358,9 +374,10 @@ constexpr ImmediateHandler immediates[]{
     {IMMEDIATE_FOUND,"match.place_headquarters",PLACEMENT_INVALID,execute_found},
     {IMMEDIATE_PLACE_SITE,"match.place_site",CONSTRUCTION_INVALID,execute_place},
     {IMMEDIATE_LOOT_CORPSE,"match.loot_corpse",INVENTORY_OWNER,execute_loot},
-    {IMMEDIATE_LOOT_INSTANCE,"match.loot_item_instance",INVENTORY_OWNER,execute_loot_instance}};
+    {IMMEDIATE_LOOT_INSTANCE,"match.loot_item_instance",INVENTORY_OWNER,execute_loot_instance},
+    {IMMEDIATE_EQUIP_INSTANCE,"match.equip_item_instance",INVENTORY_OWNER,execute_equip_instance}};
 constexpr bool immediate_handlers_valid(){
-    if(sizeof(immediates)/sizeof(*immediates)!=IMMEDIATE_LOOT_INSTANCE+1)return false;
+    if(sizeof(immediates)/sizeof(*immediates)!=IMMEDIATE_EQUIP_INSTANCE+1)return false;
     for(uint32_t i=0;i<sizeof(immediates)/sizeof(*immediates);++i){const auto &h=immediates[i];if(h.kind!=ImmediateKind(i)||!h.key||!*h.key||!h.execute)return false;
         for(uint32_t j=0;j<i;++j){const char *a=h.key,*b=immediates[j].key;while(*a&&*a==*b){++a;++b;}if(*a==*b)return false;}}
     return true;
@@ -372,7 +389,11 @@ const char *immediate_key(ImmediateKind kind){const auto *h=immediate_handler(ki
 ImmediateResult match_execute_immediate(MatchRuntime *m,ecs::EcsEntity owner,ImmediateKind kind,const ImmediateCommand &c){
     const auto *h=immediate_handler(kind);if(!h)return {};
     if(!accepts_command(m,owner))return {false,h->denied,{}};
-    return h->execute(*m,owner,c);
+    const auto result=h->execute(*m,owner,c);
+    // Native writes are committed before this derived publication boundary.
+    // An invariant failure stops authority; no ordinary command can fail here.
+    if(!mobility_flush(m->world))m->failed=true;
+    return result;
 }
 ImmediateResult match_execute_immediate_key(MatchRuntime *m,ecs::EcsEntity owner,const char *key,const ImmediateCommand &c){
     if(key)for(const auto &h:immediates)if(!strcmp(h.key,key))return match_execute_immediate(m,owner,h.kind,c);
@@ -383,6 +404,11 @@ LogisticsStatus match_recipe_start(MatchRuntime *m,ecs::EcsEntity owner,ecs::Ecs
 RecruitmentStatus match_recruitment_start(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity building,uint32_t recruitment){return RecruitmentStatus(match_execute_immediate(m,owner,IMMEDIATE_RECRUIT,{building,{},recruitment}).native_status);}
 RecruitmentStatus match_recruitment_cancel(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity building){return RecruitmentStatus(match_execute_immediate(m,owner,IMMEDIATE_CANCEL_RECRUIT,{building}).native_status);}
 InventoryStatus match_equip_slot(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity storage,uint32_t slot,uint32_t resource){return InventoryStatus(match_execute_immediate(m,owner,IMMEDIATE_EQUIP_SLOT,{actor,storage,resource,slot}).native_status);}
+InventoryStatus match_equip_item_instance(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,uint64_t item_identity,uint32_t slot){
+    if(!m)return INVENTORY_INVALID;
+    const auto item=world_resolve_identity(m->world,item_identity);
+    return InventoryStatus(match_execute_immediate(m,owner,IMMEDIATE_EQUIP_INSTANCE,{actor,item,0,slot}).native_status);
+}
 InventoryStatus match_unequip_slot(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,uint32_t slot){return InventoryStatus(match_execute_immediate(m,owner,IMMEDIATE_UNEQUIP_SLOT,{actor,{},0,slot}).native_status);}
 InventoryStatus match_loot_item_instance(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity item){
     return InventoryStatus(match_execute_immediate(m,owner,IMMEDIATE_LOOT_INSTANCE,{actor,item}).native_status);

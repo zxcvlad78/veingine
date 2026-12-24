@@ -144,28 +144,46 @@ InventoryStatus logistics_register_building(Logistics *l,ecs::EcsEntity e){
     if(!l)return INVENTORY_INVALID;
     return building_owned(l,e,world_owner(*l->world,e))?attach_inventory(l,e,false):INVENTORY_OWNER;
 }
-InventoryStatus logistics_equip_slot_from_storage(Logistics *l,ecs::EcsEntity owner,ecs::EcsEntity actor,
-                                                 ecs::EcsEntity storage,uint32_t slot,uint32_t resource){
+namespace {
+InventoryStatus equip_ready(Logistics *l,ecs::EcsEntity owner,ecs::EcsEntity actor){
     if(!l||!l->sealed)return INVENTORY_INVALID;
     if(!actor_owned(l,actor,owner))return INVENTORY_OWNER;
-    if(!inventory_slot_accepts(l->stock,actor,slot,resource))return INVENTORY_TOOL;
     const auto *m=get<MoveOrder>(l,actor,l->world->movement);
     const auto *t=get<LogisticsTask>(l,actor,l->task);
     // Carried stock may be reserved by paused logistics. Releasing it from
     // order accounting requires cancel/complete, not a local equip bypass.
-    if(!m||m->route.generation||(m->state!=MOVE_IDLE&&m->state!=MOVE_ARRIVED)||
-       (t&&t->phase!=LOGISTICS_COMPLETE))return INVENTORY_INVALID;
+    return !m||m->route.generation||(m->state!=MOVE_IDLE&&m->state!=MOVE_ARRIVED)||
+       (t&&t->phase!=LOGISTICS_COMPLETE)?INVENTORY_INVALID:INVENTORY_OK;
+}
+InventoryStatus equip_storage_ready(Logistics *l,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity storage){
+    BuildingView b_data{};const auto *b=building_owned(l,storage,owner,&b_data);
+    if(!b)return INVENTORY_OWNER;
+    LogisticsAccess p{};
+    return b->finished&&building_point(l,owner,storage,&p)&&near(l,actor,p)?INVENTORY_OK:INVENTORY_INVALID;
+}
+}
+InventoryStatus logistics_equip_slot_from_storage(Logistics *l,ecs::EcsEntity owner,ecs::EcsEntity actor,
+                                                 ecs::EcsEntity storage,uint32_t slot,uint32_t resource){
+    const auto ready=equip_ready(l,owner,actor);
+    if(ready!=INVENTORY_OK)return ready;
+    if(!inventory_slot_accepts(l->stock,actor,slot,resource))return INVENTORY_TOOL;
     uint32_t current{};uint64_t held{},reserved{};
     if(!inventory_slot_resource(l->stock,actor,slot,&current)||
        !inventory_quantity(l->stock,actor,resource,&held)||
        !inventory_equipped_quantity(l->stock,actor,resource,&reserved)||reserved>held)return INVENTORY_INVALID;
     if(current==resource||held>reserved)return inventory_equip_slot(l->stock,owner,actor,slot,resource);
-    BuildingView b_data{};const auto *b=building_owned(l,storage,owner,&b_data);
-    if(!b)return INVENTORY_OWNER;
-    LogisticsAccess p{};
-    if(!b->finished||!building_point(l,owner,storage,&p)||!near(l,actor,p))
-        return INVENTORY_INVALID;
-    return inventory_transfer_and_equip_slot(l->stock,owner,storage,actor,slot,resource);
+    const auto access=equip_storage_ready(l,owner,actor,storage);
+    return access==INVENTORY_OK?inventory_transfer_and_equip_slot(l->stock,owner,storage,actor,slot,resource):access;
+}
+InventoryStatus logistics_equip_item_instance(Logistics *l,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity item,uint32_t slot){
+    const auto ready=equip_ready(l,owner,actor);
+    if(ready!=INVENTORY_OK)return ready;
+    ItemInstanceView exact{};
+    if(!inventory_instance_view(l->stock,item,&exact))return INVENTORY_STALE;
+    if(!inventory_slot_accepts(l->stock,actor,slot,exact.resource))return INVENTORY_TOOL;
+    if(exact.container==actor)return inventory_equip_instance(l->stock,owner,item,slot);
+    const auto access=equip_storage_ready(l,owner,actor,exact.container);
+    return access==INVENTORY_OK?inventory_transfer_and_equip_instance(l->stock,owner,item,actor,slot):access;
 }
 void logistics_finish_bootstrap(Logistics *l) {
     if (l) {

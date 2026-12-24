@@ -29,6 +29,8 @@ struct Record {
     RadioGroup *radio_group;
     RadioButton *radio;
     ComboBox *combo;
+    const DragSource *drag_source;
+    const DropTarget *drop_target;
     const VirtualList *virtual_list;
     VirtualRow *virtual_row;
     uint32_t virtual_item;uint64_t virtual_revision;
@@ -46,6 +48,7 @@ struct Record {
         GridScratch cell;
     };
 };
+struct DragGesture {UiDragView view;UiPoint anchor;float threshold;};
 struct UiTree {
     UiTreeConfig config;
     Record *records;
@@ -59,6 +62,7 @@ struct UiTree {
     uint64_t version;
     ui::UiRect viewport;
     ecs::EcsEntity active,focused;
+    DragGesture drag;
     ecs::EcsEntity tooltip_source;
     uint64_t tooltip_since,tooltip_last;
     UiPoint tooltip_pointer;
@@ -69,6 +73,15 @@ struct UiTree {
 namespace tree_detail {
 bool same(ecs::EcsEntity, ecs::EcsEntity);
 bool current(const UiTree *);
+bool shown(const Record &);
+bool hit(const Record &,UiPoint);
+void cancel_capture(UiTree *);
+bool drag_source_valid(const DragSource &);
+bool drop_target_valid(const DropTarget &);
+void drag_begin(UiTree *,uint32_t,UiPoint);
+bool drag_step(UiTree *,ecs::EcsEntity,const UiInput &,UiTreeRoute &);
+void drag_layout(UiTree *);
+bool drag_preview(const UiTree *,UiContext *);
 uint32_t record_index(const UiTree *,ecs::EcsEntity);
 bool within(const UiTree *,uint32_t node,uint32_t root);
 void refresh_paint(UiTree *);

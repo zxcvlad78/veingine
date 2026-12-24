@@ -43,6 +43,11 @@ struct ImageNode {
     ui::UiPoint intrinsic;
     ui::UiColor tint{1, 1, 1, 1};
 };
+// Opaque semantic identity, not a pointer or a transient physical row index.
+// The caller advances revision whenever the bound payload/target changes.
+struct DragToken {uint64_t type{},key[2]{},revision{};};
+struct DragSource {DragToken token{};float threshold{};ImageNode preview{};UiPoint preview_offset{};bool enabled{};};
+struct DropTarget {uint64_t accepted_type{};DragToken token{};bool enabled{};};
 struct Visibility {
     bool visible = true;
 }; // false hides drawing and descendants, still occupies layout

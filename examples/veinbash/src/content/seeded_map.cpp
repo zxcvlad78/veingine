@@ -2,6 +2,7 @@
 #include "content/map_seed.hpp"
 #include "content/seeded_map_random.hpp"
 #include "content/seeded_hydrology.hpp"
+#include "content/seeded_biome.hpp"
 #include "content/lua_read.hpp"
 #include <math.h>
 #include <limits.h>
@@ -28,14 +29,8 @@ using map_random::sample;
 uint32_t difference(uint32_t a,uint32_t b){return a>b?a-b:b-a;}
 uint32_t max2(uint32_t a,uint32_t b){return a>b?a:b;}
 uint32_t min2(uint32_t a,uint32_t b){return a<b?a:b;}
-uint32_t qlerp(uint32_t a,uint32_t b,uint32_t fraction,uint32_t unit){
-    return uint32_t((uint64_t(a)*(unit-fraction)+uint64_t(b)*fraction)/unit);
-}
 uint32_t noise(const Generator &g,uint32_t x,uint32_t z,uint32_t stream){
-    const uint32_t sx=x/g.period,sz=z/g.period,fx=x%g.period,fz=z%g.period;
-    const auto a=sample(g.seed,sx,sz,stream)>>16,b=sample(g.seed,sx+1,sz,stream)>>16;
-    const auto c=sample(g.seed,sx,sz+1,stream)>>16,d=sample(g.seed,sx+1,sz+1,stream)>>16;
-    return qlerp(qlerp(a,b,fx,g.period),qlerp(c,d,fx,g.period),fz,g.period);
+    return map_random::noise(g.seed,x,z,g.period,stream);
 }
 float world_coordinate(uint32_t cell,uint32_t count,float size){return float((double(cell)+.5-double(count)*.5)*size);}
 double generated_height(const Generator &g,uint32_t x,uint32_t z){
@@ -53,6 +48,14 @@ double generated_height(const Generator &g,uint32_t x,uint32_t z){
             height=metres+(height-metres)*t*t*(3.-2.*t);
         }
     return height;
+}
+BiomeClimate biome_climate(const void *opaque,uint32_t x,uint32_t z){
+    const auto &g=*static_cast<const Generator *>(opaque);
+    const float h[]{float(generated_height(g,x,z)),float(generated_height(g,x+1,z)),
+                    float(generated_height(g,x,z+1)),float(generated_height(g,x+1,z+1))};
+    const double mean=(double(h[0])+h[1]+h[2]+h[3])*.25;
+    const auto elevation=g.relief>0?uint16_t(lround(fmax(0.,fmin(1.,mean/g.relief))*65535.)):uint16_t(0);
+    return {elevation,seeded_river_moisture(g.river,g.seed,x,z)};
 }
 bool generated_dry_cell(const Generator &g,uint32_t x,uint32_t z){
     if(x>=g.columns||z>=g.rows)return false;
@@ -114,10 +117,10 @@ int generate(lua_State *l){
     require(l,lua_gettop(l)==1&&lua_istable(l,1),"seeded_map requires one author table");
     const char *const allowed[]{"seed","columns","rows","cell_size","max_gradient","relief","noise_cells",
         "clearing_cells","slot_cells","resource_radius_cells","terrain_cost","path_width","path_cost",
-        "vegetation_percent","starts","resource_templates","vegetation_templates","version","river","groundcover","terrace_cells","terrace_fade_cells","biome_variation_percent","tree_clear_cells","road_reserve_cells","shore_tree_margin_cells"};
+        "vegetation_percent","starts","resource_templates","vegetation_templates","version","river","groundcover","terrace_cells","terrace_fade_cells","biome_variation_percent","tree_clear_cells","road_reserve_cells","shore_tree_margin_cells","biomes"};
     keys(l,1,allowed);
     Generator g{};
-    field(l,1,"version");g.version=lua_isnil(l,-1)?map_generation_version:uint32_t(integer(l,1,"version",map_generation_version,map_generation_cluster_version));lua_pop(l,1);
+    field(l,1,"version");g.version=lua_isnil(l,-1)?map_generation_version:uint32_t(integer(l,1,"version",map_generation_version,map_generation_biome_version));lua_pop(l,1);
     g.seed=uint32_t(integer(l,1,"seed",0,UINT32_MAX));
     g.columns=uint32_t(integer(l,1,"columns",1,INT_MAX));
     g.rows=uint32_t(integer(l,1,"rows",1,INT_MAX));
@@ -129,14 +132,15 @@ int generate(lua_State *l){
     if(map_generation_natural(g.version)){
         g.terrace=uint32_t(integer(l,1,"terrace_cells",1,g.clear));
         g.terrace_fade=uint32_t(integer(l,1,"terrace_fade_cells",1,g.clear));
-        g.variation=uint32_t(integer(l,1,"biome_variation_percent",0,100));
+        if(g.version<map_generation_biome_version)g.variation=uint32_t(integer(l,1,"biome_variation_percent",0,100));
+        else{field(l,1,"biome_variation_percent");require(l,lua_isnil(l,-1),"V5 uses authored biome profiles");lua_pop(l,1);}
     }else{
         const char *const fields[]{"terrace_cells","terrace_fade_cells","biome_variation_percent","tree_clear_cells","road_reserve_cells","shore_tree_margin_cells"};
         for(const auto key:fields){field(l,1,key);require(l,lua_isnil(l,-1),"legacy map generator does not accept terrace parameters");lua_pop(l,1);}
     }
     g.spacing=uint32_t(integer(l,1,"slot_cells",3,min2(g.columns,g.rows)));
     g.tree_clear=g.clear;g.road_reserve=g.spacing;
-    if(g.version==map_generation_cluster_version){
+    if(g.version>=map_generation_cluster_version){
         g.tree_clear=uint32_t(integer(l,1,"tree_clear_cells",1,g.clear));
         g.road_reserve=uint32_t(integer(l,1,"road_reserve_cells",1,g.spacing));
         g.dry_margin=uint32_t(integer(l,1,"shore_tree_margin_cells",(g.spacing+1)/2,min2(g.columns,g.rows)/2));
@@ -148,7 +152,8 @@ int generate(lua_State *l){
     g.cost=uint16_t(integer(l,1,"terrain_cost",1,UINT16_MAX));
     g.path_cost=uint16_t(integer(l,1,"path_cost",1,g.cost));
     g.path_width=float(number(l,1,"path_width",FLT_MIN,FLT_MAX));
-    g.cover=uint32_t(integer(l,1,"vegetation_percent",0,100));
+    if(g.version<map_generation_biome_version)g.cover=uint32_t(integer(l,1,"vegetation_percent",0,100));
+    else{field(l,1,"vegetation_percent");require(l,lua_isnil(l,-1),"V5 uses authored vegetation density");lua_pop(l,1);}
     uint32_t count{},vertices{};
     const TerrainDefinition extent{g.columns,g.rows,g.size,nullptr};
     require(l,terrain_dimensions(g.columns,g.rows,g.size,&count,nullptr,nullptr)&&terrain_vertex_count(extent,&vertices)&&
@@ -189,14 +194,17 @@ int generate(lua_State *l){
     require(l,resources&&(!g.cover||vegetation),"seeded map requires resource templates and enabled vegetation templates");
     for(uint32_t i=0;i<resources;++i){lua_rawgeti(l,rs,int(i+1));require(l,lua_istable(l,-1),"resource template table");
         field(l,lua_gettop(l),"harvest");require(l,lua_istable(l,-1),"resource template must have harvest");lua_pop(l,2);}
-    for(uint32_t i=0;i<vegetation;++i){lua_rawgeti(l,vs,int(i+1));require(l,lua_istable(l,-1),"vegetation template table");lua_pop(l,1);}
+    for(uint32_t i=0;i<vegetation;++i){lua_rawgeti(l,vs,int(i+1));require(l,lua_istable(l,-1),"vegetation template table");
+        if(g.version==map_generation_biome_version){field(l,lua_gettop(l),"harvest");require(l,lua_istable(l,-1),"biome vegetation must be finite harvest");lua_pop(l,1);}
+        lua_pop(l,1);}
     uint32_t cover_step=0,cover_percent=0,cover_clear=0,cover_count=0,shore_percent=0,cluster_variation=0;float shore_band=0;int cover_templates=0;
     field(l,1,"groundcover");
     if(map_generation_natural(g.version)){
         const int c=lua_gettop(l);keys(l,c,{"step_cells","clear_cells","density_percent","templates","shore_density_percent","shore_band_cells","cluster_variation_percent"});
         cover_step=uint32_t(integer(l,c,"step_cells",1,min2(g.columns,g.rows)));
         cover_clear=uint32_t(integer(l,c,"clear_cells",1,g.clear));
-        cover_percent=uint32_t(integer(l,c,"density_percent",0,100));
+        if(g.version<map_generation_biome_version)cover_percent=uint32_t(integer(l,c,"density_percent",0,100));
+        else{field(l,c,"density_percent");require(l,lua_isnil(l,-1),"V5 uses authored groundcover density");lua_pop(l,1);}
         if(g.version==map_generation_cluster_version){
             shore_percent=uint32_t(integer(l,c,"shore_density_percent",0,100));
             shore_band=float(number(l,c,"shore_band_cells",0,double(g.spacing)*2));
@@ -207,7 +215,9 @@ int generate(lua_State *l){
         }
         cover_count=lua_read::array(l,c,"templates",limits.max_entries);cover_templates=lua_gettop(l);
         require(l,(!cover_percent&&!shore_percent)||cover_count,"enabled groundcover needs templates");
-        for(uint32_t i=0;i<cover_count;++i){lua_rawgeti(l,cover_templates,int(i+1));require(l,lua_istable(l,-1),"groundcover template table");lua_pop(l,1);}
+        for(uint32_t i=0;i<cover_count;++i){lua_rawgeti(l,cover_templates,int(i+1));require(l,lua_istable(l,-1),"groundcover template table");
+            if(g.version==map_generation_biome_version){field(l,lua_gettop(l),"harvest");require(l,lua_istable(l,-1),"biome groundcover must be finite harvest");lua_pop(l,1);}
+            lua_pop(l,1);}
     }else{require(l,lua_isnil(l,-1),"legacy map generator does not accept groundcover");lua_pop(l,1);}
     const uint64_t nslots=uint64_t(g.columns/g.spacing)*(g.rows/g.spacing);
     const uint64_t work_per_slot=uint64_t(g.site_count)*(resources+2)+3;
@@ -215,7 +225,7 @@ int generate(lua_State *l){
         uint64_t(resources)*g.site_count<=nslots&&nslots<=limits.max_entries&&
         nslots<=uint64_t(limits.instruction_budget)/work_per_slot,
         "seeded placement budget or requested resources exceeds available slots");
-    if(g.version==map_generation_cluster_version){
+    if(g.version>=map_generation_cluster_version){
         const uint64_t area=uint64_t(g.dry_margin)*2;
         require(l,area<=UINT32_MAX&&double(nslots)*area*area*4*(g.site_count+1)<=double(limits.instruction_budget)*8,
                 "cluster physical placement work budget");
@@ -230,9 +240,15 @@ int generate(lua_State *l){
                 if(dist<s.distance){s.distance=dist;s.site=i;}
             }
             if(s.distance>uint64_t(g.tree_clear)+(g.spacing+1)/2&&road_clear(g,s.x,s.z,g.road_reserve)&&
-                (g.version==map_generation_cluster_version?generated_dry_slot(g,s.x,s.z):seeded_river_slot_clear(g.river,s.x,g.spacing)))slots[used++]=s;
+                (g.version>=map_generation_cluster_version?generated_dry_slot(g,s.x,s.z):seeded_river_slot_clear(g.river,s.x,g.spacing)))slots[used++]=s;
         }
+    SeededBiome biome{};field(l,1,"biomes");
+    if(g.version==map_generation_biome_version){
+        require(l,uint64_t(count)*(g.site_count+1)*4<=uint64_t(limits.instruction_budget)*8,"biome climate work budget");
+        biome=seeded_biome_build(l,lua_gettop(l),limits,g.seed,g.columns,g.rows,vegetation,cover_count,biome_climate,&g);
+    }else{require(l,lua_isnil(l,-1),"legacy map generator does not accept biomes");lua_pop(l,1);}
     lua_createtable(l,0,10);const int map=lua_gettop(l);
+    if(biome.cells)seeded_biome_emit_surface(l,map,biome);
     set_number(l,map,"columns",g.columns);set_number(l,map,"rows",g.rows);
     set_number(l,map,"cell_size",g.size);set_number(l,map,"max_gradient",g.gradient);
     lua_pushvalue(l,starts);lua_setfield(l,map,"starts");
@@ -276,7 +292,12 @@ int generate(lua_State *l){
         }
     for(uint32_t i=0;i<used&&vegetation;++i){
         auto &slot=slots[i];
-        if(slot.used||sample(g.seed,slot.x,slot.z,UINT32_C(0x1234))%100>=g.cover)continue;
+        if(slot.used)continue;
+        if(biome.cells){
+            uint32_t t{};if(seeded_biome_choose(biome,g.seed,slot.x,slot.z,false,&t))emit_object(l,objects,vs,t,g,slot,++placed);
+            continue;
+        }
+        if(sample(g.seed,slot.x,slot.z,UINT32_C(0x1234))%100>=g.cover)continue;
         // A coarse field creates wooded patches rather than a uniform species
         // draw; individual positions stay in separate physical slots.
         uint32_t biome=noise(g,slot.x,slot.z,UINT32_C(0x5678));
@@ -297,26 +318,33 @@ int generate(lua_State *l){
                 for(uint32_t x=p.x>margin?p.x-margin:0;x<=min2(g.columns-1,p.x+margin);++x)covered[x+z*g.columns]=1;
         }
         const uint64_t candidates=uint64_t(g.columns/cover_step)*(g.rows/cover_step);
-        const uint64_t work=g.version==map_generation_cluster_version?(uint64_t(g.site_count)+1)*8+1:uint64_t(g.site_count)*2+1;
+        const uint64_t work=g.version>=map_generation_cluster_version?(uint64_t(g.site_count)+1)*8+1:uint64_t(g.site_count)*2+1;
         require(l,candidates<=uint64_t(limits.instruction_budget)/work,"groundcover placement budget");
         for(uint32_t z=0;cover_count&&z+cover_step<=g.rows;z+=cover_step)
             for(uint32_t x=0;x+cover_step<=g.columns;x+=cover_step){
                 Slot q{x+cover_step/2,z+cover_step/2,0,UINT32_MAX,false};
                 if(covered[q.x+q.z*g.columns]||!road_clear(g,q.x,q.z,cover_step))continue;
                 uint32_t density=cover_percent;
-                if(g.version==map_generation_cluster_version){
-                    if(seeded_river_near_bank(g.river,g.seed,q.x,q.z,shore_band))density=shore_percent;
-                    const int32_t variation=(int32_t(noise(g,q.x,q.z,UINT32_C(0x9193)))-32768)*int32_t(cluster_variation)/32768;
-                    density=uint32_t(fmax(0.,fmin(100.,double(density)+variation)));
+                if(g.version>=map_generation_cluster_version){
+                    if(!biome.cells){
+                        if(seeded_river_near_bank(g.river,g.seed,q.x,q.z,shore_band))density=shore_percent;
+                        const int32_t variation=(int32_t(noise(g,q.x,q.z,UINT32_C(0x9193)))-32768)*int32_t(cluster_variation)/32768;
+                        density=uint32_t(fmax(0.,fmin(100.,double(density)+variation)));
+                    }
                     // The resource has no physical footprint, but the actual
                     // source cell must be dry and slope-traversable.
                     if(!generated_dry_cell(g,q.x,q.z))continue;
                 }else if(!seeded_river_slot_clear(g.river,q.x,cover_step))continue;
-                if(sample(g.seed,q.x,q.z,UINT32_C(0x9191))%100>=density)continue;
+                uint32_t t{};
+                if(biome.cells){
+                    if(!seeded_biome_choose(biome,g.seed,q.x,q.z,true,&t))continue;
+                }else{
+                    if(sample(g.seed,q.x,q.z,UINT32_C(0x9191))%100>=density)continue;
+                    t=sample(g.seed,q.x,q.z,UINT32_C(0x9292))%cover_count;
+                }
                 for(uint32_t i=0;i<g.site_count;++i)q.distance=min2(q.distance,max2(difference(q.x,g.sites[i].x),difference(q.z,g.sites[i].z)));
                 if(q.distance<=uint64_t(cover_clear)+cover_step/2)continue;
                 require(l,placed<limits.max_entries,"groundcover exceeds map entry budget");
-                const auto t=sample(g.seed,q.x,q.z,UINT32_C(0x9292))%cover_count;
                 emit_object(l,objects,cover_templates,t,g,q,++placed);
             }
         lua_pop(l,1);
@@ -355,6 +383,7 @@ void seeded_map_register(lua_State *l,const ContentLimits *limits){
 void seeded_map_validate(lua_State *l,const Content &c,const ContentLimits &limits){
     if(!c.generation_version)return;
     const auto &d=c.terrain;const uint32_t count=d.columns*d.rows;
+    require(l,c.generation_version!=map_generation_biome_version||(c.biome_surface&&c.biome_strength),"missing biome field");
     require(l,map_generation_supported(c.generation_version)&&c.generation_slot_cells>=3&&c.generation_slot_cells<=min2(d.columns,d.rows)&&
         d.heights&&c.generation_groundcover_first<=c.object_count&&(c.generation_version==map_generation_version?(!d.water_enabled&&!d.bridge_count):(d.water_enabled&&d.bridge_count>0)),"unsupported generated terrain metadata");
     require(l,uint64_t(count)*(sizeof(uint8_t)+sizeof(uint32_t))<=limits.lua_memory_bytes&&
@@ -368,7 +397,8 @@ void seeded_map_validate(lua_State *l,const Content &c,const ContentLimits &limi
         else require(l,terrain_cell_walkable(d,i),"generated surface disagrees with terrain passability");
     }
     for(uint32_t i=0;i<c.object_count;++i){
-        const auto &o=c.objects[i];Footprint shape{};require(l,map_object_shape(c,o,&shape),"generated object shape");
+        const auto &o=c.objects[i];Footprint shape{};require(l,c.generation_version!=map_generation_biome_version||o.resource,"biome object lacks finite harvest");
+        require(l,map_object_shape(c,o,&shape),"generated object shape");
         if(d.water_enabled){
             const uint32_t x=uint32_t(double(o.x)/d.cell_size+double(d.columns)*.5);
             const uint32_t z=uint32_t(double(o.z)/d.cell_size+double(d.rows)*.5);

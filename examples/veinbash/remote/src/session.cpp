@@ -21,19 +21,22 @@ bool run(r::Assets &assets,r::View &view,const r::Options &options,veingine::net
     if(!cfg||!cfg->frame_hz||!cfg->background_frame_hz)return false;
     // Technical local wire cadence, not simulation step or gameplay speed.
     constexpr s::RemoteConfig policy{0,50,100,s::calls_per_peer};
-    auto remote_cfg=policy;remote_cfg.authority_fingerprint=assets.authority_signature;remote_cfg.security=security;remote_cfg.admission={options.principal,options.ticket_file};
-    auto *client=s::remote_open(options.port,remote_cfg,SDL_GetTicks());
+    auto remote_cfg=policy;remote_cfg.authority_fingerprint=assets.authority_signature;remote_cfg.security=security;remote_cfg.admission={options.principal,options.ticket_file};remote_cfg.address=options.address;
+    // Five millisecond bounded client-only poll cadence; the existing
+    // snapshot interval and strict RPC deadline remain independent.
+    constexpr uint32_t service_poll_ms=5;
+    auto *client=s::remote_service_open(options.port,remote_cfg,service_poll_ms);
     if(!client){if(options.ticket_file)fprintf(stderr,"Private seat credential or connection rejected\n");return false;}
     const bool movement_smoke=options.smoke&&!options.environment_smoke&&!options.work_smoke;
     r::PortraitProbe portrait_probe{};
-    if(movement_smoke&&!r::portrait_probe_open(&portrait_probe,view)){s::remote_close(client);return false;}
+    if(movement_smoke&&!r::portrait_probe_open(&portrait_probe,view)){s::remote_service_close(client);return false;}
     r::WorkProbe work_probe{};
-    if(options.work_smoke&&!r::work_probe_open(&work_probe,assets.client)){s::remote_close(client);return false;}
+    if(options.work_smoke&&!r::work_probe_open(&work_probe,assets.client)){s::remote_service_close(client);return false;}
     bool portrait_complete=false;
     bool ok=true,running=true,captured=false,captured_night=false;char night_path[4096]{};
     if(options.environment_smoke){
         const int length=snprintf(night_path,sizeof(night_path),"%s.night.bmp",options.capture);
-        if(length<=0||size_t(length)>=sizeof(night_path)){s::remote_close(client);return false;}
+        if(length<=0||size_t(length)>=sizeof(night_path)){s::remote_service_close(client);return false;}
     }
     uint64_t selection{},deposit_selection{},delivery{},sequence{},smoke_actor{},smoke_stop_sequence{};
     float start_x{},start_z{};uint32_t attempt{};bool moved=false,smoke_founded=false,notice=false,smoke_stop_event=false,smoke_stopped=false,smoke_converged=false;
@@ -48,29 +51,14 @@ bool run(r::Assets &assets,r::View &view,const r::Options &options,veingine::net
     // OpenGL; all movement/Stop/portrait assertions and RPC deadlines remain.
     constexpr uint64_t movement_smoke_timeout_ms=45000;
     const uint64_t deadline=start+(options.work_smoke?work_smoke_timeout_ms:movement_smoke?movement_smoke_timeout_ms:15000);
-    uint64_t previous_ns=SDL_GetTicksNS(),service_max_ms{};uint32_t service_barriers{};char title[320]{},status_text[320]{};
+    uint64_t previous_ns=SDL_GetTicksNS();bool stalled=false;char title[320]{},status_text[320]{};
     auto notify=[&](const char *message){snprintf(status_text,sizeof(status_text),"%s",message);};
     while(ok&&running){
-        const auto frame=SDL_GetTicksNS();auto now=SDL_GetTicks();
-        if(!s::remote_tick(client,now)){ok=false;break;}
-        // A graphical frame can take longer than the strict RPC deadline on
-        // a slow/suspended GPU. If measured cadence threatens an issued call,
-        // finish servicing that one call before drawing. Poll-only cannot
-        // launch another refresh or mutation; normal fast frames keep their
-        // asynchronous prediction. No borrowed published projection crosses
-        // this barrier, no clock/deadline is changed, and idle waits yield CPU.
-        const auto gap=s::remote_fault_detail(client).poll_gap_ms;
-        uint64_t remaining{};
-        const auto service_start=now;
-        if(s::remote_call_pending(client,now,&remaining)&&gap>=remaining/2+remaining%2){
-            if(options.smoke&&service_barriers<UINT32_MAX)++service_barriers;
-            do {
-                SDL_Delay(1);now=SDL_GetTicks();
-                if(!s::remote_poll_only(client,now)){ok=false;break;}
-            }while(s::remote_call_pending(client,now,&remaining));
-            if(options.smoke&&now-service_start>service_max_ms)service_max_ms=now-service_start;
-        }
-        if(!ok)break;
+        const auto frame=SDL_GetTicksNS();const auto now=SDL_GetTicks();
+        uint64_t network_now{};
+        if(!s::remote_service_clock(&network_now)||!s::remote_service_begin_frame(client)){ok=false;break;}
+        // No socket polling or wait for replies on the graphics thread.
+        // The acquired publication stays immutable until the next frame.
         const auto *p=s::remote_projection(client);
         if(!p){
             if(now>=deadline){ok=false;break;}
@@ -197,6 +185,17 @@ bool run(r::Assets &assets,r::View &view,const r::Options &options,veingine::net
             }else if(placement.reported==s::RemoteOrderState::rejected||placement.reported==s::RemoteOrderState::abandoned||now>=deadline){ok=false;break;}
             else if(!r::placement_pending(placement)){
                 if(!r::placement_begin(placement,r::PlacementMode::headquarters)||!r::placement_queue(placement,client,placement.start->x,placement.start->z)){ok=false;break;}
+                if(options.service_stall_smoke&&!stalled){
+                    const auto before=s::remote_service_stats(client);
+                    const auto begun=SDL_GetTicks();
+                    SDL_Delay(uint32_t(s::call_timeout_ms+1000)); // test-only graphics-thread pause
+                    const auto after=s::remote_service_stats(client);
+                    stalled=after.polls>before.polls&&SDL_GetTicks()-begun>s::call_timeout_ms;
+                    printf("REMOTE_STALL elapsed_ms=%llu network_polls=%llu pinned_ordinal=%llu PASS=%u\n",
+                        (unsigned long long)(SDL_GetTicks()-begun),(unsigned long long)(after.polls-before.polls),
+                        (unsigned long long)p->ordinal,unsigned(stalled));
+                    if(!stalled){ok=false;break;}
+                }
             }
         }
         if(options.work_smoke&&smoke_founded){
@@ -259,7 +258,7 @@ bool run(r::Assets &assets,r::View &view,const r::Options &options,veingine::net
         const auto flags=SDL_GetWindowFlags(assets.window.handle);
         if(!(flags&SDL_WINDOW_MINIMIZED)||options.smoke){
             const r::HudModel model{selection,deposit_selection,&placement,&haul,&production,commands.mode,status_text};
-            if(!r::view_draw(view,client,now,double(now-start)*.001)||!r::view_portrait(view,*p,selection,frame,double(now-start)*.001)||!r::hud_draw(view.hud,view,client,model)){ok=false;break;}
+            if(!s::remote_service_clock(&network_now)||!r::view_draw(view,client,network_now,double(now-start)*.001,selection,deposit_selection,movement_smoke)||!r::view_portrait(view,*p,selection,frame,double(now-start)*.001)||!r::hud_draw(view.hud,view,client,model)){ok=false;break;}
             if(movement_smoke&&smoke_actor){
                 const auto *actual=s::projection_find(*p,smoke_actor);
                 const auto *rendered=actual?r::view_presented_pose(view,*p,uint32_t(actual-p->current)):nullptr;
@@ -329,7 +328,11 @@ bool run(r::Assets &assets,r::View &view,const r::Options &options,veingine::net
         const uint64_t period=(UINT64_C(1000000000)+hz-1)/hz,elapsed=SDL_GetTicksNS()-frame;
         if(elapsed<period)SDL_DelayNS(period-elapsed);
     }
-    if(options.smoke)printf("REMOTE_POLL_SERVICE barriers=%u max_ms=%llu\n",service_barriers,(unsigned long long)service_max_ms);
+    if(options.smoke){const auto stats=s::remote_service_stats(client);
+        printf("REMOTE_POLL_SERVICE polls=%llu frames=%llu bytes=%llu reserved=%zu max_gap_ms=%llu\n",
+            (unsigned long long)stats.polls,(unsigned long long)stats.frames,(unsigned long long)stats.copied_bytes,
+            stats.reserved_bytes,(unsigned long long)stats.max_poll_gap_ms);
+    }
     if(!ok){
         if(movement_smoke)fprintf(stderr,"Movement smoke elapsed_ms=%llu founded=%u moved=%u stopped=%u converged=%u portrait=%u samples=%u intermediate=%u\n",
             (unsigned long long)(SDL_GetTicks()-start),unsigned(smoke_founded),unsigned(moved),unsigned(smoke_stopped),unsigned(smoke_converged),unsigned(portrait_complete),smoke_motion_samples,smoke_intermediate_samples);
@@ -342,12 +345,12 @@ bool run(r::Assets &assets,r::View &view,const r::Options &options,veingine::net
             (unsigned long long)detail.event_call,(unsigned long long)detail.last_call,(unsigned long long)detail.call_age_ms,(unsigned long long)detail.poll_gap_ms);
     }
     const bool work_complete=work_probe.complete;r::work_probe_close(&work_probe);
-    r::portrait_probe_close(&portrait_probe);s::remote_close(client);
-    return ok&&(!movement_smoke||(moved&&smoke_stopped&&smoke_converged&&smoke_intermediate_samples&&portrait_complete))&&(!options.capture||captured)&&(!options.environment_smoke||captured_night)&&(!options.work_smoke||work_complete);
+    r::portrait_probe_close(&portrait_probe);s::remote_service_close(client);
+    return ok&&(!options.service_stall_smoke||stalled||smoke_founded)&&(!movement_smoke||(moved&&smoke_stopped&&smoke_converged&&smoke_intermediate_samples&&portrait_complete))&&(!options.capture||captured)&&(!options.environment_smoke||captured_night)&&(!options.work_smoke||work_complete);
 }
 }
 bool r::launch(const Options &options){
-    if(bool(options.tls_trust)!=bool(options.tls_name)||bool(options.principal)!=bool(options.ticket_file)||(options.principal&&!options.tls_trust))return false;
+    if(!connection_options_valid(options))return false;
     auto *tls=options.tls_trust?s::local_tls_client_context(options.tls_trust,options.tls_name):nullptr;
     if(options.tls_trust&&!tls){fprintf(stderr,"TLS unavailable or trust/name rejected; plaintext fallback disabled\n");return false;}
     const veingine::net::NetSecurity security{tls?veingine::net::NetSecurityMode::tls:veingine::net::NetSecurityMode::plaintext,tls};

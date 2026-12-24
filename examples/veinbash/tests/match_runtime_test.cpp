@@ -707,8 +707,11 @@ int main(int argc,char **argv){
         const auto worker=m->initial_entities[0],source=v::logistics_deposit_entity(m->logistics,0);
         const auto initial_stock=digest(*m);
         check(v::match_can_change_equipment(*m,blue,worker)&&!v::match_can_change_equipment(*m,owner,worker)&&
-              v::match_unequip_slot(m,owner,worker,0)==v::INVENTORY_OWNER&&digest(*m)==initial_stock,
-              "immediate equipment actions reject foreign actor without mutation");
+              v::match_unequip_slot(m,owner,worker,0)==v::INVENTORY_OWNER&&
+              v::match_equip_item_instance(m,owner,worker,v::world_identity(m->world,worker),0)==v::INVENTORY_OWNER&&
+              v::match_equip_item_instance(m,blue,worker,v::world_identity(m->world,worker),0)==v::INVENTORY_STALE&&
+              v::match_equip_item_instance(m,blue,worker,0,0)==v::INVENTORY_STALE&&digest(*m)==initial_stock,
+              "immediate equipment actions reject foreign actor or non-item identity without mutation");
         v::OrderCommand gather{v::ORDER_GATHER,source,p->headquarters};
         check(v::match_issue(m,blue,&worker,1,gather,false).accepted==1,"physical gather order");
         const auto active=digest(*m);

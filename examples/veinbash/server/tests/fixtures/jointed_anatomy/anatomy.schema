@@ -1,0 +1,32 @@
+veingine-schema	1
+component	jointed.human	Jointed human	archetype	optional
+field	torso	torso tissue	f32	1
+field	neck	neck tissue	f32	1
+field	neck_joint	neck connection	f32	1
+field	head	head tissue	f32	1
+field	head_joint	head connection	f32	1
+field	left_upper_arm	left upper arm tissue	f32	1
+field	left_upper_arm_joint	left upper arm connection	f32	1
+field	left_forearm	left forearm tissue	f32	1
+field	left_forearm_joint	left forearm connection	f32	1
+field	left_hand	left hand tissue	f32	1
+field	left_hand_joint	left hand connection	f32	1
+field	left_thigh	left thigh tissue	f32	1
+field	left_thigh_joint	left thigh connection	f32	1
+field	left_shin	left shin tissue	f32	1
+field	left_shin_joint	left shin connection	f32	1
+field	left_foot	left foot tissue	f32	1
+field	left_foot_joint	left foot connection	f32	1
+field	right_upper_arm	right upper arm tissue	f32	1
+field	right_upper_arm_joint	right upper arm connection	f32	1
+field	right_forearm	right forearm tissue	f32	1
+field	right_forearm_joint	right forearm connection	f32	1
+field	right_hand	right hand tissue	f32	1
+field	right_hand_joint	right hand connection	f32	1
+field	right_thigh	right thigh tissue	f32	1
+field	right_thigh_joint	right thigh connection	f32	1
+field	right_shin	right shin tissue	f32	1
+field	right_shin_joint	right shin connection	f32	1
+field	right_foot	right foot tissue	f32	1
+field	right_foot_joint	right foot connection	f32	1
+end

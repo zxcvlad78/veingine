@@ -84,7 +84,7 @@ int parse(lua_State *l){
         field(l,t,"generation");
         if(!lua_isnil(l,-1)){
             const int g=lua_gettop(l);keys(l,g,{"version","seed"});
-            maps[i].generation_version=uint32_t(integer(l,g,"version",map_generation_version,map_generation_cluster_version));
+            maps[i].generation_version=uint32_t(integer(l,g,"version",map_generation_version,map_generation_biome_version));
             maps[i].default_seed=uint32_t(integer(l,g,"seed",0,UINT32_MAX));
         }
         lua_pop(l,2);

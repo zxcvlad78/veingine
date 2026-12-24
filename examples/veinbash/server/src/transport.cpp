@@ -131,8 +131,14 @@ void event_session(LocalTransport &t,const rpc::RpcEvent &e,uint64_t now){
 }
 }
 LocalTransport *transport_open(MatchRuntime *m,LocalTransportConfig cfg,uint16_t *bound_port){
-    if(!m||!cfg.authority_fingerprint||!bound_port||!world_identity_enabled(m->world)||
-       !net::net_security_valid(cfg.security,net::NetTlsRole::server)||!projection_limits_valid(cfg.projection_limits))return nullptr;
+    net::NetAddress address{};
+    // Protocol v13 still has only authored-speed client prediction. Profiled
+    // native matches must wait for an explicit effective-speed wire field.
+    // Opt-in armor also lacks the exact worn instance/condition projection.
+    if(!m||m->world.mobility||combat_has_armor(m->combat)||!cfg.authority_fingerprint||!bound_port||!world_identity_enabled(m->world)||
+       !net::net_security_valid(cfg.security,net::NetTlsRole::server)||!projection_limits_valid(cfg.projection_limits)||
+       net::net_tcp_endpoint(&address,cfg.bind_address,cfg.port,true).status!=net::net_ok||
+       (!net::net_address_is_loopback(&address)&&(cfg.security.mode!=net::NetSecurityMode::tls||!cfg.admission_file)))return nullptr;
     AdmissionTable *admission{};
     uint32_t seat_count=cfg.seat_count,pending=0;
     if(cfg.admission_file){
@@ -178,12 +184,10 @@ LocalTransport *transport_open(MatchRuntime *m,LocalTransportConfig cfg,uint16_t
         for(uint32_t j=0;j<i;++j)if(t->seats[j].player==player)return fail();
         t->seats[i]={m->players[player].entity,player,false};
     }
-    t->methods=local_methods();rpc::RpcConfig rpc_config{};net::NetAddress address{};
+    t->methods=local_methods();rpc::RpcConfig rpc_config{};
     auto session_cfg=local_session_config();session_cfg.security=cfg.security;session_cfg.pending_admission_limit=pending;
-    // This prototype is intentionally impossible to bind to a remote
-    // interface. Loopback is not authentication against other local peers.
+    // Endpoint and admission policy were checked before opening any socket.
     if(!t->methods||!local_rpc_config(t->methods,t->count,&rpc_config)||
-       net::net_address(&address,"127.0.0.1",cfg.port).status!=net::net_ok||
        session::net_server_open(&t->listener,&address,int(t->count),t->count,session_cfg).status!=net::net_ok||
        net::net_local_address(t->listener.listener,&address).status!=net::net_ok||
        rpc::rpc_open(&t->endpoint,&t->listener,rpc_config).status!=net::net_ok)return fail();

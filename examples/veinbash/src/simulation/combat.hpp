@@ -36,7 +36,14 @@ struct CombatTask {
 using CombatVisible=bool (*)(void *context,ecs::EcsEntity owner,ecs::EcsEntity target);
 // Explicit authored movement recovery interval, separate from attack cadence.
 // Pass the scenario's positive blocked_retry_ns.
-Combat *combat_create(World *,Actors *,uint64_t blocked_retry_ns);
+struct DamageCatalog;struct ArmorConfig;struct EconomyDefinitions;struct InventoryLedger;
+struct StainRuntime;
+// Optional authored catalog is immutable for the match lifetime. Typed
+// strike periods must cover at least one actual fixed step; legacy scalar
+// attacks retain their original aggregate-per-tick behavior.
+bool combat_has_armor(const Combat *); // current wire does not project exact armored item state
+bool combat_bind_armor(Combat *,const EconomyDefinitions &,InventoryLedger *,const ArmorConfig &);
+Combat *combat_create(World *,Actors *,uint64_t blocked_retry_ns,const DamageCatalog * =nullptr,uint64_t step_ns=0,StainRuntime *stains=nullptr);
 void combat_destroy(Combat *);
 // Actor-vs-actor attack, owner thread. Valid assignment replaces the combat
 // order and stops old movement. The command dispatcher must cancel any previous

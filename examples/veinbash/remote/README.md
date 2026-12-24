@@ -1,8 +1,8 @@
 # Veinbash remote-rendering diagnostic
 
-Standalone Linux development viewer. It opens an actual unauthenticated
-loopback TCP session; no LAN/WAN access, lobby, mod loading, or main-menu
-Connect integration is implied. It has no MatchRuntime, authoritative world,
+Standalone Linux development viewer. It defaults to a loopback TCP session
+and supports explicit TLS-authenticated endpoints; no public WAN deployment,
+lobby or comprehensive mod loading is verified. It has no MatchRuntime, authoritative world,
 local simulation tick, economy, Lua gameplay console or local fallback.
 All displayed live actors originate from validated server snapshots. Actor
 prefab keys and authored player ordinals are checked against the locally
@@ -157,3 +157,48 @@ the server must acknowledge each Stop and publish its snapshot before the
 capture succeeds. This verifies the actual input handler, not a local pose
 change. The native context fixture separately verifies visible hostile and
 physical stock-backed Haul without introducing a test RPC.
+
+
+### Explicit connection endpoint
+
+The main game's Connect address field is passed to the actual TCP client,
+and the standalone viewer accepts `--address IP_OR_LOCALHOST --port N`.
+Numeric IPv4/IPv6 and the exact localhost alias are accepted; no DNS names,
+URIs, embedded ports or IPv6 scope IDs. The default is 127.0.0.1.
+Non-loopback connections require the operator-provided trusted CA and
+certificate verification identity (`--tls-ca`, `--tls-host`) plus the
+private seat principal and ticket file (`--principal`, `--ticket-file`).
+The verification identity is explicit and independent of the transport IP;
+certificate verification never falls back to plaintext. The Connect menu
+uses these same launch options and keeps the entered address on retry.
+No public server hosting or internet reachability is implied.
+
+## Independent network service
+
+The graphical client owns a CPU-only service thread for the existing
+`RemoteClient`, RPC, session and ECSDB projection decoder. Rendering never
+polls sockets or waits for RPC completion. The service uses a bounded explicit
+monotonic poll cadence independent of the configured snapshot period; strict
+3000 ms RPC deadlines, version/content checks, mutation ownership, exactly-once
+reconciliation and transport failure policy are unchanged.
+
+The read-side has three reusable publication slots. The graphics thread pins
+one complete snapshot until its next frame; another can be queued and the
+worker builds in the free slot. Only accepted visible/owned rows, gear,
+deposits, fog, environment and local bounded status/prediction are copied
+on demand. A slot carrying the same ordinal reuses its arrays. The graphics
+thread does not borrow decoder scratch, socket/TLS state or credentials.
+It exchanges ownership briefly under a mutex which is not held during
+rendering or frame array copies. Enqueue uses the existing bounded
+`RemoteClient` intent queue and ownership checks, sharing a short lock with
+the worker; the worker remains the sole socket owner. Same-ordinal local
+replay refresh preserves immediate prediction before transmission. A newer
+authority ordinal is reconciled on the next immutable frame, not mixed with
+older presentation data. Close joins the worker before freeing frame storage.
+
+The `--service-stall-smoke` diagnostic (standalone) intentionally pauses the
+graphics thread longer than the RPC deadline after the real HQ intent while
+the network worker continues servicing. It does not alter runtime timing,
+server behavior or the deadline. The native service regression exercises real
+local TCP/TLS with a held UI frame, actual pending Move and stock query, then
+a genuine missing response which must still time out.

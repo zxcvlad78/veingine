@@ -1,5 +1,6 @@
 #include "simulation/match/match_world_checkpoint.hpp"
 #include "simulation/anatomy.hpp"
+#include "simulation/actors/mobility.hpp"
 #include "simulation/world/world_identity.hpp"
 #include "simulation/economy/inventory_checkpoint.hpp"
 #include "simulation/economy/logistics_checkpoint.hpp"
@@ -46,6 +47,7 @@ bool claim(const MatchRuntime &m,const ecsdb::Database *db,CheckpointComponents 
     for(uint32_t i=0;i<ecsdb::database_count(db);++i)if(!checkpoint_claim(mask,ecsdb::database_binding(db,i)->component))return false;
     const ecs::EcsComponent native[]{w.player,w.owner,w.prefab,w.movement,w.map_object,w.occupancy,w.network_identity,w.scene.global,w.scene.parent};
     for(auto c:native)if(!checkpoint_claim(mask,c))return false;
+    if(w.mobility&&!checkpoint_claim(mask,w.effective_motion))return false; // derived, never encoded
     return logistics_checkpoint_claim(m.logistics,mask)&&construction_checkpoint_claim(m.construction,mask)&&
         recruitment_checkpoint_claim(m.recruitment,mask)&&combat_checkpoint_claim(m.combat,mask)&&order_checkpoint_claim(m.orders,mask);
 }
@@ -73,6 +75,9 @@ bool validate_body(const World &w,ecs::EcsEntity e,uint64_t tick){
         const auto *health=static_cast<const Health *>(ecs::ecs_get_const(w.ecs,e,w.health));
         if(!health||health->hp!=0||!corpse->death_tick||corpse->death_tick>tick||corpse->retirement_pending||motion)return false;
     }else if(motion&&!world_alive(w,e))return false;
+    const auto *prefab=world_prefab(w,e);
+    const bool profiled=motion&&prefab&&mobility_component_for(w,*prefab)!=UINT32_MAX;
+    if(w.mobility&&ecs::ecs_has(w.ecs,e,w.effective_motion)!=profiled)return false;
     return anatomy_entity_valid(w,e);
 }
 bool capture_meta(const MatchRuntime &m,const ecsdb::SnapshotEntity *ids,MatchWorldEntityRow *rows,uint32_t count,
@@ -157,15 +162,17 @@ bool spawn_row(uint64_t id,ecsdb::Draft *draft,void *opaque){
     }else{
         // Actual native extras are only those required by stable links/origin
         // and placement; all reflected values/presence come from the draft.
-        ecs::EcsComponent extras[4]{w.network_identity};uint32_t n=1;
+        ecs::EcsComponent extras[5]{w.network_identity};uint32_t n=1;
         if(prefab)extras[n++]=w.prefab;
         if(link&&link->owner)extras[n++]=w.owner;
         if(row.stamp)extras[n++]=w.occupancy;
+        if(prefab&&ecsdb::draft_value(draft,motion_schema.key)){const auto effective=mobility_component_for(w,*prefab);if(effective!=UINT32_MAX)extras[n++]=effective;}
         for(uint32_t i=1;i<n;++i){const auto key=extras[i];uint32_t j=i;while(j&&extras[j-1]>key){extras[j]=extras[j-1];--j;}extras[j]=key;}
         if(ecsdb::draft_spawn_many_with(draft,{extras,n},1,&e)!=ecs::ECS_OK||!apply_reflected(r.db,draft,w,e,false))return false;
         if(prefab){const PrefabRef ref{prefab};if(ecs::ecs_set(w.ecs,e,w.prefab,&ref)!=ecs::ECS_OK)return false;}
     }
     if(!mark(r,e)||!validate_body(w,e,r.tick))return false;
+    mobility_mark_dirty(w,e);
     r.mapping[r.at++]={id,e};return true;
 }
 bool restore_map(Restore &r,const uint16_t *costs,uint32_t cells){

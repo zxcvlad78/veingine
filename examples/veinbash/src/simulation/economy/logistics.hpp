@@ -90,6 +90,9 @@ bool logistics_building_access(const Logistics *, ecs::EcsEntity owner, ecs::Ecs
 // transfer and reserve one compatible item at an actual owned storage access.
 InventoryStatus logistics_equip_slot_from_storage(Logistics *,ecs::EcsEntity owner,ecs::EcsEntity actor,
                                                  ecs::EcsEntity storage,uint32_t slot,uint32_t resource);
+// Equip exactly this physical item. Source is its actual authoritative
+// ItemLocation, not a caller-provided inventory or a resource-name lookup.
+InventoryStatus logistics_equip_item_instance(Logistics *,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity item,uint32_t slot);
 bool logistics_retire_dead_actor(Logistics *,ecs::EcsEntity);
 void logistics_finish_bootstrap(Logistics *);
 bool logistics_bootstrap_finished(const Logistics *);

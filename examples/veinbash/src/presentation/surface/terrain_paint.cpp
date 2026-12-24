@@ -123,4 +123,31 @@ bool shore_control_apply(const Content &c,const ShoreControl &q,size_t budget,ui
     free(field);return true;
 }
 
+bool biome_control_apply(const Content &c,uint8_t *bytes,size_t size){
+    if(!c.biome_surface)return true;
+    const auto &t=c.terrain;uint32_t count{};
+    if(!bytes||size<8||!terrain_dimensions(t.columns,t.rows,t.cell_size,&count,nullptr,nullptr))return false;
+    const uint32_t w=assets::read_u32_le(bytes),h=assets::read_u32_le(bytes+4);
+    if(!w||!h||size_t(w)>(size-8)/4/h||size!=8+size_t(w)*h*4)return false;
+    for(uint32_t z=0;z<h;++z)for(uint32_t x=0;x<w;++x){
+        auto *pixel=bytes+8+(size_t(z)*w+x)*4;
+        const unsigned sum=unsigned(pixel[0])+pixel[1]+pixel[2]+pixel[3];
+        if(sum>=255)continue; // road and physically derived shoreline keep priority
+        const double gx=fmax(0.,fmin(double(t.columns-1),(double(x)+.5)*t.columns/w-.5));
+        const double gz=fmax(0.,fmin(double(t.rows-1),(double(z)+.5)*t.rows/h-.5));
+        const auto ix=uint32_t(gx),iz=uint32_t(gz),nx=ix+1<t.columns?ix+1:ix,nz=iz+1<t.rows?iz+1:iz;
+        const double u=gx-ix,v=gz-iz;const unsigned remaining=(unsigned(c.biome_strength)*(255-sum)+127)/255;
+        uint32_t add[4]{},total=0;double rem[4]{};
+        for(uint32_t k=0;k<4;++k){
+            const auto sample=[&](uint32_t xx,uint32_t zz){return c.biome_surface[(size_t(zz)*t.columns+xx)*4+k];};
+            const double value=((sample(ix,iz)*(1-u)+sample(nx,iz)*u)*(1-v)+(sample(ix,nz)*(1-u)+sample(nx,nz)*u)*v)*remaining/255.;
+            add[k]=uint32_t(floor(value));rem[k]=value-add[k];total+=add[k];
+        }
+        if(total>remaining)return false;
+        for(;total<remaining;++total){uint32_t best=0;for(uint32_t k=1;k<4;++k)if(rem[k]>rem[best])best=k;++add[best];rem[best]=0.;}
+        for(uint32_t k=0;k<4;++k)pixel[k]=uint8_t(pixel[k]+add[k]);
+    }
+    return true;
+}
+
 }

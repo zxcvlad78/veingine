@@ -1,0 +1,11 @@
+data.inventory_instances=32
+data.locomotion_budget_kib=128
+data.locomotion_profiles={{id="gait",load_curve={{load=0,speed=1},{load=.3,speed=1},{load=.8,speed=0},{load=1,speed=0}}}}
+data.anatomy_budget_kib=128
+data.anatomies={{version=2,component="mobility.body",parts={
+ {field="torso",capacity=40,hit_weight=1,attack_weight=1},
+ {field="left_leg",parent="torso",capacity=12,hit_weight=1,attack_weight=0,locomotion_weight=1,
+  joint={field="left_joint",capacity=10,slots={"gait_brace"}},supports={{slot="gait_brace",resource="gait_brace",floor=.7}}},
+ {field="right_leg",parent="torso",capacity=12,hit_weight=1,attack_weight=0,locomotion_weight=1,
+  joint={field="right_joint",capacity=10,slots={}}}
+}}}

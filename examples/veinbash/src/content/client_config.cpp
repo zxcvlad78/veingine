@@ -3,6 +3,7 @@
 #include "content/match_config.hpp"
 #include "content/content.hpp"
 #include "content/lua_read.hpp"
+#include "veingine/net/socket.hpp"
 #include <float.h>
 #include "veingine/script/native.hpp"
 #include <math.h>
@@ -67,7 +68,7 @@ void parse_settings_help(lua_State *l,int menu,SettingsHelp &help){
 void parse_hud_art(lua_State *l,Parse &p,HudArt &art){
     lua_read::field(l,1,"hud_art");require(l,lua_istable(l,-1),"HUD art");
     const int t=lua_gettop(l);
-    lua_read::keys(l,t,{"atlas","columns","rows","tile_size","padding","frame","population","fallback","resources","actors","buildings"});
+    lua_read::keys(l,t,{"atlas","columns","rows","tile_size","padding","frame","population","fallback","resources","actors","buildings","top_resources"});
     string(l,t,"atlas",art.atlas,sizeof(art.atlas));
     art.columns=integer(l,t,"columns",1,64);art.rows=integer(l,t,"rows",1,64);
     art.tile_size=integer(l,t,"tile_size",8,1024);art.padding=integer(l,t,"padding",0,(art.tile_size-1)/2);
@@ -99,6 +100,20 @@ void parse_hud_art(lua_State *l,Parse &p,HudArt &art){
             return strcmp(static_cast<const HudIcon *>(a)->key,static_cast<const HudIcon *>(b)->key);});
         for(uint32_t i=1;i<count;++i)require(l,strcmp(items[i-1].key,items[i].key)!=0,"duplicate HUD icon key");
         *lists[group]=items;*counts[group]=count;
+    }
+    lua_read::field(l,t,"top_resources");
+    const bool has_top=!lua_isnil(l,-1);lua_pop(l,1);
+    if(has_top){
+        const auto count=array(l,t,"top_resources",max_array_size<HudResourcePin>());
+        auto *pins=static_cast<HudResourcePin *>(assets::asset_allocate(p.arena,size_t(count)*sizeof(HudResourcePin),alignof(HudResourcePin)));
+        require(l,!count||pins,"top resource pin budget");
+        for(uint32_t i=0;i<count;++i){
+            lua_rawgeti(l,-1,int(i+1));
+            lua_read::string_at(l,-1,pins[i].key,sizeof(pins[i].key),"top resource key");lua_pop(l,1);
+            require(l,*pins[i].key&&text_valid(pins[i].key,strlen(pins[i].key)),"top resource key");
+            for(uint32_t j=0;j<i;++j)require(l,strcmp(pins[j].key,pins[i].key)!=0,"duplicate top resource key");
+        }
+        lua_pop(l,1);art.top_resources=pins;art.top_resource_count=count;
     }
     lua_pop(l,1);
 }
@@ -159,7 +174,7 @@ int parse(lua_State *l) {
     auto &p = *static_cast<Parse *>(script::script_native_context(l));
     require(l, !p.assigned && lua_istable(l, 1), "one client_config table required");
     auto &c = *p.out;
-    lua_read::keys(l,1,{"title","scenario_title","font","console","menu","session_menu","saves","hud_art","cursor_art","portrait","local_player","player_colors",
+    lua_read::keys(l,1,{"title","scenario_title","font","console","inventory_popup","menu","session_menu","saves","hud_art","cursor_art","portrait","local_player","player_colors",
         "input","actions","group_input","edge_pan_pixels","order_marker_seconds","placement_snap_radius","placement_grid_radius","selection_ring_padding","selection_ring_width",
         "snap_toggle_input","placement_snap_enabled","camera_pitch","camera_fov","min_height","max_height","camera_height","camera_speed","zoom_step","drag_threshold","pick_radius",
         "shadow_extent","shadow_caster_margin","shadow_depth","shadow_bias","exposure","sun_intensity","ao_radius","ao_strength","ao_bias","fog_memory_darkness",
@@ -168,6 +183,20 @@ int parse(lua_State *l) {
     string(l, 1, "title", c.title, sizeof(c.title));
     string(l, 1, "scenario_title", c.scenario_title, sizeof(c.scenario_title));
     string(l, 1, "font", c.font, sizeof(c.font));
+    lua_read::field(l,1,"inventory_popup");
+    if(!lua_isnil(l,-1)){
+        require(l,lua_istable(l,-1),"inventory popup configuration");const int t=lua_gettop(l);auto &v=c.inventory_popup;
+        lua_read::keys(l,t,{"input","open","title","close","equip","unequip","hint","carried","equipment","empty","width_percent","max_width","height_percent","max_height","padding","gap","row_height","font_size","frame_border","storage_max_width","storage_max_height"});
+#define INV_TEXT(k) string(l,t,#k,v.k,sizeof(v.k));require(l,*v.k&&text_valid(v.k,strlen(v.k)),"inventory popup label")
+        INV_TEXT(input);INV_TEXT(open);INV_TEXT(title);INV_TEXT(close);INV_TEXT(equip);INV_TEXT(unequip);INV_TEXT(hint);INV_TEXT(carried);INV_TEXT(equipment);INV_TEXT(empty);
+#undef INV_TEXT
+#define INV_INT(k,lo,hi) v.k=integer(l,t,#k,lo,hi)
+        INV_INT(width_percent,40,100);INV_INT(max_width,320,1920);INV_INT(height_percent,50,100);INV_INT(max_height,320,1080);
+        INV_INT(padding,8,32);INV_INT(gap,2,12);INV_INT(row_height,24,64);INV_INT(font_size,12,24);INV_INT(frame_border,4,24);INV_INT(storage_max_width,320,1920);INV_INT(storage_max_height,320,1080);
+#undef INV_INT
+        require(l,v.row_height>=v.font_size+4&&v.max_height>=6*v.row_height+2*v.padding+5*v.gap,"inventory popup layout budget");v.present=true;
+    }
+    lua_pop(l,1);
     lua_read::field(l,1,"menu");require(l,lua_istable(l,-1),"main menu");
     const int menu=lua_gettop(l);
     lua_read::keys(l,menu,{"title","start","exit","settings","connect","connect_title","address_label","port_label","connect_scope","connect_invalid","connect_mods","connect_failed","connect_button","connect_host","connect_height","background","settings_title","foreground_label","background_label","volume_label","fullscreen_label","apply_label","cancel_label","settings_height","settings_row_height","settings_font","settings_step","volume_step","settings_help","width_percent","max_width","height","padding","frame_border","gap","title_height","map_height","button_height","title_font","map_font","button_font"});
@@ -193,7 +222,8 @@ int parse(lua_State *l) {
     M(settings_step,1,20);M(volume_step,1,25);
     parse_settings_help(l,menu,c.menu.settings_help);
 #undef M
-    require(l,(!strcmp(c.menu.connect_host,"127.0.0.1")||!strcmp(c.menu.connect_host,"localhost"))&&2*c.menu.frame_border<=c.menu.padding&&2*c.menu.padding+5*c.menu.gap+c.menu.title_height+c.menu.map_height+4*c.menu.button_height<=c.menu.height&&
+    net::NetAddress endpoint{};
+    require(l,net::net_tcp_endpoint(&endpoint,c.menu.connect_host,1,false).status==net::net_ok&&2*c.menu.frame_border<=c.menu.padding&&2*c.menu.padding+5*c.menu.gap+c.menu.title_height+c.menu.map_height+4*c.menu.button_height<=c.menu.height&&
               2*c.menu.padding+4*c.menu.gap+c.menu.title_height+4*c.menu.settings_row_height<=c.menu.connect_height&&
               2*c.menu.padding+6*c.menu.gap+c.menu.title_height+6*c.menu.settings_row_height<=c.menu.settings_height&&
               c.menu.settings_font<=c.menu.settings_row_height&&

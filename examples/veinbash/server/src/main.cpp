@@ -46,7 +46,7 @@ int main(int argc,char **argv){
     if(!scratch)return 1;
     v::server::Options options{};
     if(!v::server::options_parse(argc,argv,scratch,&options)){
-        fprintf(stderr,"Usage: veinbash_dedicated --assets DIRECTORY --catalog PATH --map KEY [--map-seed N] [--mod KEY]... [--ticks N] [--loopback-port N --seat PLAYER]... [--tls-cert PEM --tls-key PEM] [--admission-file PRIVATE_ROSTER --admission-pending N --admission-timeout-ms N] [--load-save PATH] [--save-on-stop PATH] [--replace-save yes] [--save-file-mib N] [--save-scratch-mib N] [--save-row-limit N] [--snapshot-rows N --snapshot-mib N --snapshot-pending-mib N]\n");
+        fprintf(stderr,"Usage: veinbash_dedicated --assets DIRECTORY --catalog PATH --map KEY [--map-seed N] [--mod KEY]... [--ticks N] [--port N [--bind-address IP] --seat PLAYER]... [--loopback-port N] [--tls-cert PEM --tls-key PEM] [--admission-file PRIVATE_ROSTER --admission-pending N --admission-timeout-ms N] [--load-save PATH] [--save-on-stop PATH] [--replace-save yes] [--save-file-mib N] [--save-scratch-mib N] [--save-row-limit N] [--snapshot-rows N --snapshot-mib N --snapshot-pending-mib N]\n");
         free(scratch);return 2;
     }
     if(!v::server::session_save_output_available(options)){
@@ -65,14 +65,21 @@ int main(int argc,char **argv){
     }
     Service service{};service.match=session.match;service.limit=options.ticks?session.match->tick+options.ticks:0;
     uint16_t port{};
-    if(options.loopback){
+    if(options.listening){
         auto *tls=options.tls_cert?v::server::local_tls_server_context(options.tls_cert,options.tls_key):nullptr;
         if(options.tls_cert&&!tls){free(scratch);v::server::session_close(&session);
             fprintf(stderr,"TLS unavailable or certificate/private key rejected; plaintext fallback disabled\n");return 1;}
         const veingine::net::NetSecurity security{tls?veingine::net::NetSecurityMode::tls:veingine::net::NetSecurityMode::plaintext,tls};
-        service.transport=v::server::transport_open(session.match,{options.port,options.seats,options.seat_count,session.authority_fingerprint,security,options.admission_file,options.admission_pending,options.admission_timeout_ms,options.projection_limits,options.projection_pending_bytes},&port);
+        service.transport=v::server::transport_open(session.match,{options.port,options.seats,options.seat_count,session.authority_fingerprint,security,options.admission_file,options.admission_pending,options.admission_timeout_ms,options.projection_limits,options.projection_pending_bytes,options.bind_address},&port);
         veingine::net::net_tls_context_release(tls);
-        if(!service.transport){free(scratch);v::server::session_close(&session);fprintf(stderr,"Local transport, configured seat or private admission roster rejected\n");return 1;}
+        if(!service.transport){
+            const bool needs_motion_wire=session.match->world.mobility!=nullptr;
+            const bool needs_armor_wire=v::combat_has_armor(session.match->combat);
+            free(scratch);v::server::session_close(&session);
+            fprintf(stderr,"%s\n",needs_motion_wire?"Locomotion profiles require a newer effective-speed network protocol":
+                needs_armor_wire?"Armor profiles require a newer exact-item condition network protocol":"Listener, configured seat or private admission roster rejected");
+            return 1;
+        }
     }
     free(scratch);
     uint64_t now{};
@@ -84,11 +91,13 @@ int main(int argc,char **argv){
        l::loop_init(&service.loop,{step,max_debt_ns,catchup,step},now)!=l::LOOP_OK){
         v::server::transport_close(service.transport);v::server::session_close(&session);return 1;
     }
+    veingine::net::NetAddress endpoint{};veingine::net::net_tcp_endpoint(&endpoint,options.bind_address,options.port,true);
+    const bool local=veingine::net::net_address_is_loopback(&endpoint);
     fprintf(stdout,"HEADLESS_READY map=%s players=%u step_ns=%" PRIu64 " mods=%u selection=%" PRIu64 " generation=%u seed=%u authority=%" PRIu64 " tick=%" PRIu64 " transport=%s",
             options.map,session.match->player_count,step,session.resolved_mods,session.selection_fingerprint,
             session.match->world.content->generation_version,session.match->world.content->generation_seed,session.authority_fingerprint,session.match->tick,
-            options.loopback?(options.admission_file?"loopback-tls-authenticated":options.tls_cert?"loopback-tls-unauthenticated":"loopback-unauthenticated"):"disabled");
-    if(options.loopback)fprintf(stdout," port=%u",unsigned(port));
+            options.listening?(local?(options.admission_file?"loopback-tls-authenticated":options.tls_cert?"loopback-tls-unauthenticated":"loopback-unauthenticated"):"tls-authenticated"):"disabled");
+    if(options.listening)fprintf(stdout," port=%u",unsigned(port));
     fputc('\n',stdout);
     fflush(stdout);
     const l::LoopDriver driver{&service,service_now,l::loop_sleep_until};

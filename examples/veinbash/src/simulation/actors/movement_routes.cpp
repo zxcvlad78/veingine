@@ -1,3 +1,4 @@
+#include "simulation/actors/mobility.hpp"
 #include "simulation/actors/movement_detail.hpp"
 #include "content/content.hpp"
 #include "veingine/ecs/component.hpp"
@@ -199,11 +200,11 @@ bool actors_route_stalled(const Actors *a,ecs::EcsEntity actor,uint64_t dt,uint6
     if(!m||!world_motion(*a->world,actor))return true;
     auto &t=*tracker;const auto revision=map_revision(a->world->map);
     if(t.route!=m->route||t.revision!=revision){t={};t.route=m->route;t.revision=revision;}
+    if(mobility_immobile(*a->world,actor))return false; // physical wait, not stalled path
     RouteProgress p{};
     bool improved=false;
     if(actors_route_progress(a,actor,&p)){
-        const auto *motion=world_motion(*a->world,actor);if(!motion)return true;
-        const auto speed=motion->speed;
+        const auto speed=world_effective_speed(*a->world,actor);if(!isfinite(speed))return true;
         const double threshold=fmax(DBL_EPSILON,fmin(double(map_cell_size(a->world->map))*.25,
             double(speed)*double(retry)*1e-9*.25));
         if(p.rank<t.best_rank){

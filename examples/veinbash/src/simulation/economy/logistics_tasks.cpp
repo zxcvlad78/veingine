@@ -1,3 +1,4 @@
+#include "simulation/actors/mobility.hpp"
 #include "simulation/economy/logistics_detail.hpp"
 #include "simulation/world/map.hpp"
 #include "veingine/ecs/entity.hpp"
@@ -185,6 +186,7 @@ void tick_task(Logistics *l, ecs::EcsEntity actor, LogisticsTask &t, uint64_t dt
     if(travelling&&t.queued_access){
         if(!t.route.generation){
             if(m->route.generation||m->state!=MOVE_IDLE){pause(t,LOGISTICS_INTERRUPTED);return;}
+            if(mobility_immobile(*l->world,actor))return;
             t.elapsed_ns=elapsed(t.elapsed_ns,dt);
             if(t.elapsed_ns>=l->defs->blocked_retry_ns)resume(l,actor,t);
             return;
@@ -194,6 +196,7 @@ void tick_task(Logistics *l, ecs::EcsEntity actor, LogisticsTask &t, uint64_t dt
             t.route={};t.elapsed_ns=0;return;
         }
         if((m->route != t.route)){pause(t,LOGISTICS_INTERRUPTED);return;}
+        if(mobility_immobile(*l->world,actor))return;
         if(actors_route_stalled(l->actors,actor,dt,l->defs->blocked_retry_ns,&t.progress)){
             if(!stop_owned_route(l,actor,t)){pause(t,LOGISTICS_INTERRUPTED);return;}
             t.route={};t.elapsed_ns=0;t.progress={};
@@ -212,6 +215,7 @@ void tick_task(Logistics *l, ecs::EcsEntity actor, LogisticsTask &t, uint64_t dt
             t.route={};t.phase=storage?LOGISTICS_DELIVERING:source_work(t);t.elapsed_ns=0;t.status=LOGISTICS_OK;
         }else if(m->state==MOVE_ARRIVED){stop_owned_route(l,actor,t);pause(t,LOGISTICS_BLOCKED);}
         else {
+            if(mobility_immobile(*l->world,actor))return;
             const bool unavailable=m->state==MOVE_NO_PATH||m->state==MOVE_STALE;
             const bool stalled=l->defs->blocked_retry_ns?
                 actors_route_stalled(l->actors,actor,dt,l->defs->blocked_retry_ns,&t.progress):

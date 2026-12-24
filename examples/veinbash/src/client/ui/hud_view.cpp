@@ -1,5 +1,7 @@
+#include "simulation/actors/mobility.hpp"
 #include "client/ui/ui_draw.hpp"
 #include "client/ui/console_overlay.hpp"
+#include "client/ui/inventory_popup.hpp"
 #include "client/app/util.hpp"
 #include "client/render/view.hpp"
 #include "client/input/commands.hpp"
@@ -18,7 +20,7 @@ bool hud(Client &c){
     if(!update_minimap_marks(c)||!console_overlay_prepare_draw(c,&console_input)||ui::ui_begin(c.hud,{0,0,float(c.w),float(c.h)},console_input)!=ui::UI_OK)return false;
     world_overlay(c);
     const auto &p=c.config->colors;
-    const auto panel=color(p.ui_panel,.98f),accent=color(p.ui_accent),ink=color(p.ui_text),
+    const auto accent=color(p.ui_accent),ink=color(p.ui_text),
         muted=color(p.ui_muted),enemy=color(p.ui_warning);
     auto *stock=logistics_inventory(c.match->logistics);
     const auto capabilities=command_capabilities(c);
@@ -73,15 +75,15 @@ bool hud(Client &c){
         clipped_text({box.x+4,box.y+1,13,14},key,accent,.50f);
     }
     const auto headquarters=local_headquarters(c);
-    const auto page=hud_resource_page(layout,c.content->resource_count,c.resource_offset);
+    const auto page=hud_resource_page(layout,c.assets.top_resource_count,c.resource_offset);
     c.resource_offset=page.offset;
     InventoryTotals headquarters_totals{};const bool has_stock=read_stock(c,headquarters,&headquarters_totals);
-    uint32_t row=0;
     for(uint32_t slot=0;slot<page.count;++slot){
-        const uint32_t r=page.offset+slot;const float px=page.cells.x+page.stride*slot;
+        const uint32_t r=c.assets.top_resources[page.offset+slot];const float px=page.cells.x+page.stride*slot;
         const float size=fminf(page.cells.height,page.stride*.48f);
         const ui::UiRect box{px,page.cells.y+(page.cells.height-size)*.5f,size,size};icon(resource_icon(r),box);
-        while(has_stock&&row<headquarters_totals.stacks&&c.hud_stock_rows[row].resource<r)++row;
+        uint32_t row=0,hi=has_stock?headquarters_totals.stacks:0;
+        while(row<hi){const uint32_t mid=row+(hi-row)/2;if(c.hud_stock_rows[mid].resource<r)row=mid+1;else hi=mid;}
         const uint64_t qty=has_stock&&row<headquarters_totals.stacks&&c.hud_stock_rows[row].resource==r?c.hud_stock_rows[row].quantity:0;
         if(has_stock)snprintf(line,sizeof(line),"%llu",(unsigned long long)qty);else snprintf(line,sizeof(line),"-");
         clipped_text({px+size+4,page.cells.y,fmaxf(0,page.stride-size-6),page.cells.height},line,ink,.72f);
@@ -97,7 +99,7 @@ bool hud(Client &c){
     visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &){if((a.owner == c.match->players[c.local_player].entity)&&world_alive(c.match->world,e))++people;});
     const auto pop=layout.top_population;const float pop_icon=fminf(pop.width,pop.height);
     icon(art.population,{pop.x,pop.y,pop_icon,pop_icon});
-    snprintf(line,sizeof(line),"%u people",people);
+    snprintf(line,sizeof(line),"%u",people);
     clipped_text({pop.x+pop_icon+4,pop.y,pop.width-pop_icon-4,pop.height},line,ink,.74f);
     // Three textured sections leave the game field open, with Warcraft-like
     // minimap, portrait/info, and a compact action bar / icon grid.
@@ -138,11 +140,9 @@ bool hud(Client &c){
     };
     const ResourceAmount *costs=nullptr,*outputs=nullptr;uint32_t cost_count=0,output_count=0;ecs::EcsEntity cost_stock{};
     if(needs_headquarters(c)){
-        detail(29,"Click Found or choose green ground.",color(p.ui_valid),.76f);
-        snprintf(line,sizeof(line),"[%s] Found  |  [%s] Center",c.config->actions[HUD_FOUND].hint,c.config->actions[HUD_CENTER].hint);
-        detail(55,line,ink);
-        snprintf(line,sizeof(line),"[%s] %s / free placement",c.config->snap_toggle_input,c.snap_enabled?"Grid":"Free");
-        detail(83,line,muted);
+        detail(29,"Choose a green site.",color(p.ui_valid),.76f);
+        snprintf(line,sizeof(line),"%s [%s]",c.snap_enabled?"Grid":"Free",c.config->snap_toggle_input);
+        detail(55,line,muted);
     }else if(c.build_definition<c.match->economy.building_count){
         const auto &def=*c.match->economy.buildings[c.build_definition];
         snprintf(line,sizeof(line),"Place a green site | %.1fs worker labor",double(def.construction_ns)*1e-9);detail(26,line,ink);
@@ -166,12 +166,12 @@ bool hud(Client &c){
         }
     }else if(chosen){
         const auto worker=c.selection.entries[0];
-        InventoryTotals totals{};LogisticsTask task{};
-        const bool has_inventory=world_inventory_capacity(c.match->world,worker)&&inventory_totals(stock,worker,&totals);
-        hud_actor_motion_text(line,sizeof(line),world_motion(c.match->world,worker)->speed,has_inventory?&totals:nullptr);
+        LogisticsTask task{};
+        const bool has_inventory=world_inventory_capacity(c.match->world,worker)&&inventory_has_container(stock,worker);
+        hud_actor_motion_text(line,sizeof(line),world_effective_speed(c.match->world,worker));
         detail(25,line,ink);
         const auto *move=static_cast<const MoveOrder *>(ecs::ecs_get_const(c.match->world.ecs,worker,c.match->world.movement));
-        const char *phase=move&&move->route.generation?(move->state==MOVE_BLOCKED?"Waiting for path":"Moving"):"Idle";
+        const char *phase=move&&move->route.generation?(mobility_immobile(c.match->world,worker)?"Unable to move":move->state==MOVE_BLOCKED?"Waiting for path":"Moving"):"Idle";
         const char *subject=nullptr;float progress=-1;
         if(logistics_task(c.match->logistics,worker,&task)){
             switch(task.phase){
@@ -214,16 +214,15 @@ bool hud(Client &c){
             else if(orders.last==ORDER_REJECTED){phase="Order unavailable";subject=nullptr;}
             else if(orders.last==ORDER_INTERRUPTED){phase="Order interrupted";subject=nullptr;}
         }
-        hud_actor_phase_text(line,sizeof(line),phase,subject,has_inventory?&totals:nullptr);
+        hud_actor_phase_text(line,sizeof(line),phase,subject);
         detail(49,line,progress>=0?color(p.ui_valid):muted);
         if(progress>=0)bar({d.x,d.y+76,fminf(180,d.width),9},progress,color(p.ui_valid));
         else if(task.kind==LOGISTICS_HAUL&&task.requested){
             snprintf(line,sizeof(line),"%llu / %llu delivered",(unsigned long long)task.delivered,(unsigned long long)task.requested);detail(68,line,accent,.63f);
-        }else if(has_inventory){
+        }else if(has_inventory&&c.delivery_target.generation){
             const auto destination=owned_building(c,c.delivery_target)?c.delivery_target:local_headquarters(c);
             BuildingView store_data{};const auto *store=owned_building(c,destination,&store_data);
             if(store){snprintf(line,sizeof(line),"Deliver to: %s",prefab_name(*c.content->buildings[store->definition]));detail(68,line,accent,.64f);}
-            else detail(68,"Inventory: click a tool icon to choose.",accent,.64f);
         }
     }else if(source){
         uint64_t remaining{};
@@ -232,7 +231,6 @@ bool hud(Client &c){
         detail(28,line,ink);
         const char *tool=source->required_tool<c.content->resource_count?prefab_name(*c.content->resources[source->required_tool]):"Hands";
         snprintf(line,sizeof(line),"Tool: %s | %.2fs / unit",tool,double(source->work_ns)*1e-9);detail(52,line,muted);
-        detail(79,"Choose worker, right-click resource to gather.",accent,.64f);
     }else if(building){
         const auto &def=*c.match->economy.buildings[building->definition];
         float progress=0;bool show_progress=false;
@@ -264,11 +262,9 @@ bool hud(Client &c){
         detail(25,line,ink);
         if(show_progress)bar({d.x,d.y+47,fminf(180,d.width),9},progress,color(p.ui_valid));
         cost_stock=c.selected_building;
-        if(!cost_count)detail(65,"Click stock icons to choose cargo.",accent,.64f);
     }else{
         detail(30,"Select your people or a building.",ink,.82f);
-        detail(58,"Right-click to move, gather or construct.",muted);
-        detail(84,"Use the command grid to build and manage production.",muted);
+        detail(58,"Right-click for context orders.",muted);
     }
     // Actual requirements and recipe outputs share the same bounded pageable
     // row. No unseen suffix of large authored recipes is silently dropped.
@@ -305,7 +301,7 @@ bool hud(Client &c){
     }
     const auto container=displayed_stock(c);
     clipped_text(layout.inventory_heading,
-        source?"RESOURCE":owned_building(c,container)?"WAREHOUSE":"INVENTORY",accent,.70f);
+        source?"RESOURCE":container.generation&&c.inventory_popup?c.config->inventory_popup.open:owned_building(c,container)?"WAREHOUSE":"INVENTORY",accent,.70f);
     if(container.generation&&c.build_definition==UINT32_MAX&&!needs_headquarters(c)){
         StockPage inventory{};const bool valid_stock=present_stock_page(c,layout,container,&inventory);
         const uint32_t offset=inventory.offset,cap=inventory.capacity;
@@ -419,11 +415,9 @@ bool hud(Client &c){
             snprintf(command_hint,sizeof(command_hint),"%s  Eligible: %u/%u.",status_text,capabilities.eligible[hover_action],c.selection.count);
             status_text=command_hint;
         }
-        const float tw=fminf(c.w-32,ui::ui_measure_text(c.font.font,status_text,strlen(status_text)).x*.72f+24);
-        const float ty=hover_action==HUD_BUILD?layout.top.height+5:layout.commands_frame.y-37,
-            tx=fminf(c.w-tw-8,fmaxf(8,c.mx-tw*.5f));
-        tile(c,{tx,ty,tw,32},panel,accent);
-        clipped_text({tx+10,ty+5,tw-20,25},status_text,ink,.72f);
+        // A single contextual status strip below the HUD owns this help.
+        // Drawing it again above the action grid created duplicated text
+        // over the game field and clipped long tool descriptions.
     }
     else if(hover[0])status_text=hover;
     tile(c,layout.status,{.028f,.031f,.034f,1},muted);
@@ -432,7 +426,7 @@ bool hud(Client &c){
     if(!cursor)return false;
     if(c.mx>=0&&c.my>=0&&c.mx<c.w&&c.my<c.h)
         ui::ui_image(c.hud,{c.mx-float(c.config->cursor_art.hot_x),c.my-float(c.config->cursor_art.hot_y),float(cursor->width),float(cursor->height)},{0,0,1,1},cursor->id,white);
-    const bool overlay_ok=console_overlay_draw(c);
+    const bool overlay_ok=console_overlay_draw(c)&&inventory_popup_draw(c);
     ui::UiDrawData draw{};
     const bool ok=ui::ui_end(c.hud)==ui::UI_OK&&overlay_ok&&ui::ui_draw_data(c.hud,&draw)==ui::UI_OK&&
            ug::ui_gl_draw(&c.hud_gl,draw,c.w,c.h,{0,0,c.pw,c.ph},&c.error);

@@ -12,6 +12,11 @@ reject(){
 }
 reject --loopback-port 0 --seat covenant --tls-cert "$cert" --ticks 1
 reject --tls-cert "$cert" --tls-key "$key" --ticks 1
+# No socket may be opened for an externally reachable unauthenticated listener.
+reject --port 0 --bind-address 0.0.0.0 --seat covenant --ticks 1
+reject --port 0 --bind-address 0.0.0.0 --seat covenant --tls-cert "$cert" --tls-key "$key" --ticks 1
+reject --port 0 --bind-address :: --seat covenant --tls-cert "$cert" --tls-key "$key" --ticks 1
+reject --port 0 --bind-address 0.0.0.0 --tls-cert "$cert" --tls-key "$key" --admission-file "$root/missing-roster" --ticks 1
 reject --loopback-port 0 --seat covenant --tls-cert "$cert" --tls-key "$wrong_key" --ticks 1
 cp "$key" "$root/insecure.key";chmod 0644 "$root/insecure.key"
 reject --loopback-port 0 --seat covenant --tls-cert "$cert" --tls-key "$root/insecure.key" --ticks 1

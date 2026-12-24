@@ -1,4 +1,7 @@
+#include "simulation/actors/mobility.hpp"
 #include "simulation/anatomy.hpp"
+#include "simulation/armor.hpp"
+#include "simulation/surface/stain_runtime.hpp"
 #include "simulation/combat_detail.hpp"
 #include "simulation/world/world_identity.hpp"
 #include "veingine/algorithm/heap_sort.hpp"
@@ -9,6 +12,7 @@
 #include <float.h>
 #include <math.h>
 #include <stdlib.h>
+#include <stdio.h>
 
 namespace veingine::examples::veinbash {
 namespace combat_detail {
@@ -84,6 +88,17 @@ bool valid_destination(void *opaque,float x,float z){
 bool valid_attack(const Attack *d){
     return d&&d->period_ns&&d->impact_ns&&d->impact_ns<=d->period_ns&&isfinite(d->damage)&&d->damage>0&&isfinite(d->reach)&&d->reach>0;
 }
+bool damage_profile_for(const Combat *c,ecs::EcsEntity actor,uint32_t *out){
+    if(!out)return false;
+    *out=UINT32_MAX;if(!c->profiles_by_prefab)return true;
+    const auto *prefab=world_prefab(*c->world,actor);if(!prefab)return false;
+    const auto index=uint32_t(prefab-c->world->content->prefabs);
+    if(index>=c->world->content->prefab_count)return false;
+    *out=c->profiles_by_prefab[index];return true;
+}
+bool typed_period_valid(const Combat *c,uint32_t profile,const Attack &attack){
+    return profile==UINT32_MAX||(c->typed_step_ns&&attack.period_ns>=c->typed_step_ns);
+}
 double reach(const Combat *c,ecs::EcsEntity a,ecs::EcsEntity b,const Attack &d){
     return double(actor_collision_radius(*c->world,a))+d.reach+actor_collision_radius(*c->world,b);
 }
@@ -145,6 +160,8 @@ bool advance(Combat *c,ecs::EcsEntity e,CombatTask &t,uint64_t dt,CombatVisible 
     const auto *target=position(c,t.target);
     if(!valid_attack(definition)||!p||!b||!target||(a->owner == b->owner)||
        (visible&&!visible(context,t.owner,t.target)))return end(c,e,t,COMBAT_PAUSED,COMBAT_TARGET_LOST);
+    uint32_t profile{};
+    if(!damage_profile_for(c,e,&profile)||!typed_period_valid(c,profile,*definition))return end(c,e,t,COMBAT_PAUSED,COMBAT_INVALID);
     if(!(world_health(*c->world,t.target)>0))return end(c,e,t,COMBAT_COMPLETE,COMBAT_OK);
     const auto *m=get<MoveOrder>(c,e,c->world->movement);
     if(!m)return false;
@@ -185,15 +202,16 @@ bool advance(Combat *c,ecs::EcsEntity e,CombatTask &t,uint64_t dt,CombatVisible 
         const double function=c->world->anatomy?anatomy_attack_scale(*c->world,e):1.0;
         if(!isfinite(function))return false;
         if(function<=0)return end(c,e,t,COMBAT_PAUSED,COMBAT_NO_ATTACK);
-        if(c->hit_count>=c->hit_capacity)return false;
+        if(c->hit_count>=c->hit_capacity||(profile!=UINT32_MAX&&hits!=1))return false;
         const uint64_t target_priority=world_arbitration_key(*c->world,t.target),attacker_priority=world_arbitration_key(*c->world,e);
         if(!target_priority||!attacker_priority)return false;
-        c->hits[c->hit_count++]={t.target,target_priority,attacker_priority,double(hits)*definition->damage*function};
+        c->hits[c->hit_count++]={t.target,target_priority,attacker_priority,double(hits)*definition->damage*function,profile};
         t.committed_hits=hits;
         return true;
     }
     // A moving target may invalidate a slot. Keep an actually progressing
     // route rather than rebuilding the shared field for every target step.
+    if(mobility_immobile(*c->world,e)){t.elapsed_ns=0;t.phase=COMBAT_PURSUING;t.status=COMBAT_BLOCKED;return true;}
     const auto *map=c->world->map;
     refresh_failed(t,map,target_position);
     t.elapsed_ns=0;
@@ -262,27 +280,66 @@ bool apply_hits(Combat *c,bool &death,uint64_t tick){
     algorithm::heap_sort(c->hits,c->hit_count,hit_less);
     for(uint32_t first=0;first<c->hit_count;){
         const auto target=c->hits[first].target;
-        double damage=0;
-        uint32_t last=first;
-        do{damage+=c->hits[last++].damage;}while(last<c->hit_count&&(target == c->hits[last].target));
-        // No structural mutation or other HP writer is permitted inside the
-        // fixed combat interval, so this is the same live target all these
-        // attacks were evaluated against. A target is written exactly once.
+        uint32_t last=first+1;
+        while(last<c->hit_count&&target==c->hits[last].target)++last;
+        // All impacts were eligible in this fixed interval before vitality
+        // changes. One staged target transaction owns its local consequences.
         auto *victim=static_cast<Health *>(ecs::ecs_get(c->world->ecs,target,c->world->health));
-        if(!victim||!(victim->hp>0)||!isfinite(damage)||!(damage>0)||
-           (c->world->anatomy&&!isfinite(anatomy_attack_scale(*c->world,target))))return false;
-        const bool lethal=damage>=victim->hp;
-        // Corpses keep their actual local regions, inventory and footprint.
-        // Perform the fallible movement retirement before publishing damage.
-        if(lethal&&actors_stop(c->actors,actor(c,target)->owner,&target,1)!=ACTORS_OK)return false;
-        if(c->world->anatomy)for(uint32_t i=first;i<last;++i){
-            const auto &hit=c->hits[i];
-            if(!anatomy_impact(*c->world,target,hit.damage,hit.attacker_priority,hit.target_priority,tick))return false;
+        if(!victim||!(victim->hp>0))return false;
+        AnatomyImpactPlan plan{};bool fatal=false;
+        if(!anatomy_plan_begin(*c->world,target,&plan))return false;
+        const auto abort=[&](){armor_abort(c->armor);anatomy_plan_abort(*c->world,plan);return false;};
+        if(!armor_begin(c->armor,target))return abort();
+        double damage=0;
+        for(uint32_t i=first;i<last;++i){
+            const auto &hit=c->hits[i];AnatomyRegionRef region{};
+            if(!isfinite(hit.damage)||!(hit.damage>0)||
+               (plan.owner&&!anatomy_plan_select(*c->world,plan,hit.attacker_priority,hit.target_priority,tick,&region)))return abort();
+            // Scalar-only authored data has its original explicit response;
+            // it is not guessed to be a fabricated physical damage type.
+            DamageImpact impact{hit.damage,hit.damage,0};
+            if(hit.profile!=UINT32_MAX){
+                // An authored anatomy with no remaining selectable region
+                // has no physical typed target. No ghost vitality or injury.
+                if(plan.owner&&!region.owner)continue;
+                if(!armor_hit_begin(c->armor,region)||!damage_resolve(c->damage,hit.profile,hit.damage,&impact,c->armor?armor_transmit:nullptr,c->armor)||
+                   !armor_hit_end(c->armor))return abort();
+            }
+            AnatomyInjury injury{};
+            if(region.owner&&!anatomy_plan_injure(*c->world,plan,region,impact.tissue,impact.joint,&injury))return abort();
+            if(c->stains&&injury.fluid!=surface::no_fluid&&hit.profile!=UINT32_MAX){
+                const double tissue_fraction=impact.tissue>0?impact.release_tissue/impact.tissue:0;
+                const double joint_fraction=impact.joint>0?impact.release_joint/impact.joint:0;
+                const double volume=injury.tissue_applied*injury.ul_per_tissue*tissue_fraction+
+                    (injury.direct_cut?injury.cut_ul*joint_fraction:0);
+                if(!isfinite(volume)||volume<0)return abort();
+                const uint32_t ul=uint32_t(fmin(UINT32_MAX,floor(volume)));
+                // Stage only, never publish before anatomy/vitality and the whole
+                // successful fixed tick commit. No invented contact position.
+                if(ul){const auto *p=position(c,target);if(!p||!stain_runtime_stage(c->stains,p->translation.x,p->translation.z,injury.fluid,ul))return abort();}
+            }
+            damage+=impact.vitality;
+            if(!isfinite(damage))return abort();
         }
+        if((plan.owner&&!anatomy_plan_preflight(*c->world,plan,&fatal))||!armor_preflight(c->armor))return abort();
+        const bool lethal=fatal||damage>=victim->hp;
+        // Preflight all regional/slot transitions before the fallible route
+        // retirement; then publish one local payload and one vitality value.
+        if(lethal){
+            const auto *target_owner=actor(c,target);
+            if(!target_owner||actors_stop(c->actors,target_owner->owner,&target,1)!=ACTORS_OK)return abort();
+        }
+        victim=static_cast<Health *>(ecs::ecs_get(c->world->ecs,target,c->world->health));
+        if(!victim||!(victim->hp>0))return abort();
+        if(!armor_preflight(c->armor)||(plan.owner&&!anatomy_plan_commit(*c->world,plan)))return abort();
+        // Anatomy commit is nonstructural for item entities, so the exact
+        // preflight Durability addresses are still valid. No fallible calls
+        // remain before the single authority publication.
+        armor_commit(c->armor);
         if(lethal){
             victim->hp=0;death=true;
             c->hits[c->death_count++].target=target; // compact prefix of already consumed sorted hits
-        }else victim->hp=float(double(victim->hp)-damage);
+        }else if(damage>0)victim->hp=float(double(victim->hp)-damage);
         first=last;
     }
     return true;
@@ -314,19 +371,41 @@ bool finish_dead_tasks(Combat *c){
 } // namespace combat_detail
 using namespace combat_detail;
 
-Combat *combat_create(World *w,Actors *actors,uint64_t blocked_retry_ns){
+Combat *combat_create(World *w,Actors *actors,uint64_t blocked_retry_ns,const DamageCatalog *catalog,uint64_t step_ns,StainRuntime *stains){
     if(!w||!w->ecs||!w->map||!w->content||!actors||!blocked_retry_ns||!w->max_entities||
        size_t(w->max_entities)>SIZE_MAX/sizeof(CombatHit))return nullptr;
     auto *c=static_cast<Combat *>(calloc(1,sizeof(Combat)));
     if(!c)return nullptr;
     c->world=w;c->actors=actors;c->hit_capacity=w->max_entities;c->blocked_retry_ns=blocked_retry_ns;
+    if(catalog){if(!damage_catalog_valid(*catalog)){combat_destroy(c);return nullptr;}c->damage=*catalog;}
+    bool typed=false;
+    for(uint32_t i=0;i<w->content->prefab_count;++i)if(prefab_attack_damage_profile(w->content->prefabs[i])){typed=true;break;}
+    if(typed){
+        if(!step_ns||!c->damage.profile_count||size_t(w->content->prefab_count)>SIZE_MAX/sizeof(uint32_t)){combat_destroy(c);return nullptr;}
+        c->profiles_by_prefab=static_cast<uint32_t *>(malloc(size_t(w->content->prefab_count)*sizeof(uint32_t)));
+        if(!c->profiles_by_prefab){combat_destroy(c);return nullptr;}
+        c->typed_step_ns=step_ns;c->stains=stains;
+        for(uint32_t i=0;i<w->content->prefab_count;++i){
+            const auto &prefab=w->content->prefabs[i];auto &profile=c->profiles_by_prefab[i];profile=UINT32_MAX;
+            const auto *binding=prefab_attack_damage_profile(prefab);if(!binding)continue;
+            const auto *attack=prefab_attack(prefab);
+            if(!valid_attack(attack)||!prefab_motion(prefab)||!damage_profile_find(c->damage,binding->key,&profile)||!typed_period_valid(c,profile,*attack)){
+                fprintf(stderr,"Invalid typed attack profile or sub-step cadence: %s (%s)\n",prefab.id,binding->key);
+                combat_destroy(c);return nullptr;
+            }
+        }
+    }
     c->hits=static_cast<CombatHit *>(malloc(size_t(c->hit_capacity)*sizeof(CombatHit)));
     if(!c->hits||ecs::ecs_register(w->ecs,{sizeof(CombatTask),alignof(CombatTask),ecs::ECS_SPARSE},&c->task)!=ecs::ECS_OK){
         combat_destroy(c);return nullptr;
     }
     return c;
 }
-void combat_destroy(Combat *c){if(c){free(c->hits);free(c);}}
+bool combat_has_armor(const Combat *c){return c&&c->armor;}
+bool combat_bind_armor(Combat *c,const EconomyDefinitions &e,InventoryLedger *stock,const ArmorConfig &config){
+    return c&&!c->armor&&(!config.count||c->profiles_by_prefab)&&armor_create(*c->world,e,stock,config,c->damage,&c->armor);
+}
+void combat_destroy(Combat *c){if(c){armor_destroy(c->armor);free(c->profiles_by_prefab);free(c->hits);free(c);}}
 CombatStatus combat_assign(Combat *c,ecs::EcsEntity owner,ecs::EcsEntity e,ecs::EcsEntity enemy,
                            CombatVisible visible,void *context){
     if(!c||(e == enemy))return COMBAT_INVALID;
@@ -336,6 +415,8 @@ CombatStatus combat_assign(Combat *c,ecs::EcsEntity owner,ecs::EcsEntity e,ecs::
        (visible&&!visible(context,owner,enemy)))return COMBAT_TARGET_LOST;
     const auto *def=world_attack(*c->world,e);
     if(!valid_attack(def)||(c->world->anatomy&&!(anatomy_attack_scale(*c->world,e)>0)))return COMBAT_NO_ATTACK;
+    uint32_t profile{};
+    if(!damage_profile_for(c,e,&profile)||!typed_period_valid(c,profile,*def))return COMBAT_INVALID;
     if(!isfinite(reach(c,e,enemy,*def))||reach(c,e,enemy,*def)>FLT_MAX)return COMBAT_INVALID;
     CombatTask previous{};
     const bool had=combat_task(c,e,&previous);
@@ -374,7 +455,7 @@ bool combat_task(const Combat *c,ecs::EcsEntity e,CombatTask *out){
 }
 bool combat_tick(Combat *c,uint64_t dt,CombatVisible visible,void *context,bool *death,uint64_t tick){
     if(death)*death=false;
-    if(!c||!dt||(c->world->anatomy&&!tick)||!actors_access_begin(c->actors))return false;
+    if(!c||!dt||(c->world->anatomy&&!tick)||(c->profiles_by_prefab&&dt!=c->typed_step_ns)||!actors_access_begin(c->actors))return false;
     bool killed=false;
     c->hit_count=0;c->death_count=0;
     ecs::EcsQuery q{};ecs::EcsBatch batch{};

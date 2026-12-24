@@ -32,6 +32,7 @@ const char *hud_action_key(HudAction);
 bool hud_action_find(const char *key,HudAction *out);
 enum HudFrame : uint8_t { HUD_PANEL,HUD_HRAIL,HUD_VRAIL,HUD_TL,HUD_TR,HUD_BL,HUD_BR,HUD_SLOT,HUD_FRAME_COUNT };
 struct HudIcon { char key[128]; uint32_t tile; };
+struct HudResourcePin {char key[128];};
 enum CursorRole : uint8_t { CURSOR_DEFAULT,CURSOR_MOVE,CURSOR_GATHER,CURSOR_WOOD,CURSOR_ORE,CURSOR_CONSTRUCT,CURSOR_HAUL,CURSOR_INSPECT,CURSOR_INVALID,CURSOR_ATTACK,CURSOR_COUNT };
 struct CursorArt { char paths[CURSOR_COUNT][128]; uint32_t hot_x,hot_y; const HudIcon *tools; uint32_t tool_count; };
 struct HudArt {
@@ -39,6 +40,7 @@ struct HudArt {
     uint32_t columns,rows,tile_size,padding,frame[HUD_FRAME_COUNT],population,fallback;
     const HudIcon *resource_icons,*actor_icons,*building_icons;
     uint32_t resource_count,actor_count,building_count;
+    const HudResourcePin *top_resources;uint32_t top_resource_count;
 };
 inline constexpr uint32_t max_control_groups=16; // bounded hotkey storage
 inline constexpr uint32_t minimum_foreground_fps=20,maximum_foreground_fps=60;
@@ -69,7 +71,13 @@ struct SaveMenuSettings {
     uint32_t file_mib,scratch_mib,rows,slots;
     bool enabled{};
 };
+struct InventoryPopupStyle {
+    char input[32],open[64],title[64],close[64],equip[64],unequip[64],hint[160],carried[64],equipment[64],empty[64];
+    uint32_t width_percent,max_width,height_percent,max_height,padding,gap,row_height,font_size,frame_border,storage_max_width,storage_max_height;
+    bool present{};
+};
 struct ClientConfig {
+    InventoryPopupStyle inventory_popup;
     SaveMenuSettings saves;
     ConsoleSettings console;
     MainMenuStyle menu;

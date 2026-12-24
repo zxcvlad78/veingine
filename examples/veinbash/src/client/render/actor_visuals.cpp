@@ -99,9 +99,9 @@ bool ledger_slot(void *opaque,uint32_t slot,uint32_t *resource){
     const auto &read=*static_cast<const LedgerVisualRead *>(opaque);
     return inventory_slot_resource(read.ledger,read.actor,slot,resource);
 }
-bool ledger_region(void *opaque,AnatomyRegionRef region,bool *missing){
+bool ledger_region(void *opaque,AnatomyRegionRef region,AnatomyRegionState *state){
     const auto &read=*static_cast<const LedgerVisualRead *>(opaque);
-    return read.world&&anatomy_region_missing(*read.world,read.actor,region,missing);
+    return read.world&&anatomy_region_state(*read.world,read.actor,region,state);
 }
 bool update_attachments(PresentationWorld &p,const World &w,const r3::RenderComponents &ids,const ActorVisualComponents &visual,
                         const ClientAssets &assets,InventoryLedger *ledger,const ActorSkinAsset &skin,

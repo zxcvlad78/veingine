@@ -4,8 +4,7 @@
 #include <math.h>
 namespace veingine::ui {
 namespace {
-bool shown(const Record &r){return r.computed.laid_out&&r.computed.visible;}
-bool hit(const Record &r,UiPoint point){return shown(r)&&detail::contains(detail::intersection(r.computed.rect,r.computed.clip),point);}
+using tree_detail::shown;using tree_detail::hit;using tree_detail::cancel_capture;
 bool focusable(const UiTree *t,uint32_t n){
     if(n==none||!shown(t->records[n])||t->records[n].disabled||!t->records[n].focus||!t->records[n].focus->enabled||!tree_detail::within(t,n,t->modal))return false;
     const auto visible=detail::intersection(t->records[n].computed.rect,t->records[n].computed.clip);return visible.width>0&&visible.height>0;
@@ -71,7 +70,6 @@ void radio_move(UiTree *t,uint32_t n,bool backwards){
     const auto chosen=backwards?(prior!=none?prior:last):(next!=none?next:first);
     if(chosen!=none){t->focused=t->records[chosen].entity;if(tree_detail::combo_trigger(t,r.parent)==none)select_radio(t,chosen);}
 }
-void cancel_capture(UiTree *t){if(t->pointer_down||t->active.generation)t->suppress_pointer=true;t->active={};}
 TreeStatus close_popup(UiTree *t,uint32_t n){
     if(n==none||!t->records[n].popup||!t->records[n].popup->open)return TREE_INVALID;
     tree_detail::tooltip_reset(t);
@@ -79,6 +77,7 @@ TreeStatus close_popup(UiTree *t,uint32_t n){
     const uint32_t focus=focused_index(t);const bool owns_focus=tree_detail::within(t,focus,n);
     const uint32_t captured=t->active.generation?tree_detail::record_index(t,t->active):none;
     if(tree_detail::within(t,captured,n))cancel_capture(t);
+    else if(t->drag.view.target.entity.generation&&tree_detail::within(t,tree_detail::record_index(t,t->drag.view.target.entity),n))t->drag.view.target={};
     for(uint32_t i=root.pre;i<root.subtree_end;++i){auto &r=t->records[t->preorder[i]];
         if(r.popup){r.popup->open=false;r.popup->return_focus={};}
         r.computed.visible=false;*r.published=r.computed;
@@ -150,18 +149,29 @@ TreeStatus ui_tree_popup_open(UiTree *t,ecs::EcsEntity e){
     tree_detail::tooltip_reset(t);
     r.popup->return_focus=ui_tree_focused(t);r.popup->open=true;
     if(r.popup->modal){t->focused={};cancel_capture(t);}
+    else if(t->drag.view.source.entity.generation)cancel_capture(t);
     t->valid=false;return TREE_OK;
 }
 TreeStatus ui_tree_popup_close(UiTree *t,ecs::EcsEntity e){return tree_detail::current(t)?close_popup(t,tree_detail::record_index(t,e)):TREE_STALE;}
 TreeStatus ui_tree_interact(UiTree *t,const UiInput &input,UiTreeRoute *route){
     UiTreeRoute result{};result.pointer_consumed=result.wheel_consumed=result.keyboard_consumed=true;
     if(route)*route=result;
-    if(!tree_detail::current(t))return TREE_STALE;
-    if(!isfinite(input.mouse.x)||!isfinite(input.mouse.y)||!isfinite(input.wheel_y)||(input.text_bytes&&!input.text))return TREE_INVALID;
+    if(!tree_detail::current(t)){if(t&&t->drag.view.source.entity.generation)cancel_capture(t);return TREE_STALE;}
+    if(!isfinite(input.mouse.x)||!isfinite(input.mouse.y)||!isfinite(input.wheel_y)||(input.text_bytes&&!input.text)){
+        if(t->drag.view.source.entity.generation)cancel_capture(t);
+        return TREE_INVALID;
+    }
     t->pointer_down=input.left_down;
     clear_interactions(t);tree_detail::validate_focus(t);const auto previous_focus=t->focused;
     const uint32_t top=top_popup(t);
     const bool escape=(input.keys_pressed&UI_ESCAPE)!=0;
+    if(escape&&t->drag.view.source.entity.generation){
+        cancel_capture(t);tree_detail::tooltip_reset(t);
+        result.focused=t->focused;
+        if(input.left_released||!input.left_down)t->suppress_pointer=false;
+        if(route)*route=result;
+        return TREE_OK;
+    }
     bool inside=false;
     if(top!=none)for(uint32_t i=t->records[top].pre;i<t->records[top].subtree_end&&!inside;++i)inside=hit(t->records[t->preorder[i]],input.mouse);
     if(top!=none&&((escape&&t->records[top].popup->dismiss_escape)||(input.left_pressed&&!t->suppress_pointer&&!inside&&t->records[top].popup->dismiss_outside))){
@@ -203,11 +213,15 @@ TreeStatus ui_tree_interact(UiTree *t,const UiInput &input,UiTreeRoute *route){
        input.wheel_y||(input.keys_pressed&~UI_SHIFT)||input.text_bytes||!input.pointer_available)tree_detail::tooltip_reset(t);
     else tree_detail::tooltip_update(t,hover_hint,input);
     const bool press=input.left_pressed&&!t->active.generation&&hot.generation&&!t->suppress_pointer;
-    if(press){t->active=hot;if(focusable(t,tree_detail::record_index(t,hot)))t->focused=hot;}
+    if(press){t->active=hot;const auto n=tree_detail::record_index(t,hot);
+        if(focusable(t,n))t->focused=hot;
+        tree_detail::drag_begin(t,n,input.mouse);
+    }
     if(input.left_pressed&&!modal&&layer==none&&!t->suppress_pointer&&(!hot.generation||!focusable(t,tree_detail::record_index(t,hot))))t->focused={};
     if(hot.generation)t->records[tree_detail::record_index(t,hot)].interaction->hovered=true;
+    const bool drag_owned=tree_detail::drag_step(t,hot,input,result);
     uint32_t pointer_slider=none,pointer_field=none,pointer_choice=none,activate=none;
-    if(t->active.generation){const uint32_t n=tree_detail::record_index(t,t->active);auto &r=t->records[n];
+    if(t->active.generation&&!drag_owned){const uint32_t n=tree_detail::record_index(t,t->active);auto &r=t->records[n];
         if(auto *state=r.interaction){
             state->pressed=press;state->held=input.left_down;state->released=input.left_released;
             state->clicked=input.left_released&&tree_detail::same(hot,t->active);
@@ -222,9 +236,9 @@ TreeStatus ui_tree_interact(UiTree *t,const UiInput &input,UiTreeRoute *route){
             if(r.interaction->clicked)activate=n;
         }
     }
-    result.pointer_consumed=modal||layer!=none||hot.generation||disabled_hot||t->active.generation||t->suppress_pointer;
-    result.wheel_consumed=modal||layer!=none||wheel||t->suppress_pointer;
-    if(input.left_released||!input.left_down){t->active={};t->suppress_pointer=false;}
+    result.pointer_consumed=drag_owned||modal||layer!=none||hot.generation||disabled_hot||t->active.generation||t->suppress_pointer;
+    result.wheel_consumed=drag_owned||modal||layer!=none||wheel||t->suppress_pointer;
+    if(input.left_released||!input.left_down){t->active={};t->drag={};t->suppress_pointer=false;}
     if(activate!=none){
         if(!activate_choice(t,activate,result))return TREE_INVALID;
         if(result.opened_popup.generation||result.closed_popup.generation){
@@ -235,12 +249,17 @@ TreeStatus ui_tree_interact(UiTree *t,const UiInput &input,UiTreeRoute *route){
     }
     if(wheel){float &offset=wheel_x?wheel->x:wheel->y;const double current=fmin(wheel_max,fmax(0,offset));
         const float next=float(fmin(wheel_max,fmax(0,current-double(input.wheel_y)*t->config.scroll_step)));
-        if(offset!=next&&wheel_node!=none&&t->records[wheel_node].virtual_list){
+        if(offset!=next&&wheel_node!=none&&(t->records[wheel_node].virtual_list||drag_owned)){
             offset=next;t->valid=false;result.layout_required=true;result.focused=t->focused;
             if(route)*route=result;
             return TREE_OK;
         }
         offset=next;
+    }
+    if(drag_owned){
+        result.focused=t->focused;result.keyboard_consumed=true;
+        if(route)*route=result;
+        return TREE_OK;
     }
     const bool tab=(input.keys_pressed&UI_TAB)!=0;
     if(tab)choose_focus(t,(input.keys_pressed&UI_SHIFT)!=0);
@@ -307,6 +326,7 @@ TreeStatus ui_tree_draw(UiTree *t, ui::UiContext *ctx) {
     if (!ctx)
         return TREE_INVALID;
     if (!tree_detail::current(t)) {
+        if(t&&t->drag.view.source.entity.generation)cancel_capture(t);
         detail::fail(ctx, UI_INVALID);
         return TREE_STALE;
     }
@@ -387,7 +407,7 @@ TreeStatus ui_tree_draw(UiTree *t, ui::UiContext *ctx) {
             return TREE_DRAW_ERROR;
         }
     }
-    if(!tree_detail::tooltip_draw(t,ctx)){detail::fail(ctx,UI_INVALID);return TREE_DRAW_ERROR;}
+    if(!tree_detail::drag_preview(t,ctx)||!tree_detail::tooltip_draw(t,ctx)){detail::fail(ctx,UI_INVALID);return TREE_DRAW_ERROR;}
     return TREE_OK;
 }
 } // namespace veingine::ui

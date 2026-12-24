@@ -11,11 +11,11 @@ HudAction keyboard_action(const ClientConfig &cfg,SDL_Scancode scancode){
     }
     return HUD_ACTION_COUNT;
 }
-bool issue_actor_order(server::RemoteClient *client,OrderKind kind,PortableOrderRequest &request,uint64_t *seq){
+bool issue_actor_order(server::RemoteService *client,OrderKind kind,PortableOrderRequest &request,uint64_t *seq){
     const auto *key=order_key(kind);if(!key||strlen(key)>=sizeof(request.key))return false;
     strcpy(request.key,key);return server::remote_order(client,request,seq);
 }
-bool command_action(CommandInput &input,const EconomyContent &economy,const server::Projection &p,server::RemoteClient *client,uint64_t selection,HudAction action,char *message,size_t cap){
+bool command_action(CommandInput &input,const EconomyContent &economy,const server::Projection &p,server::RemoteService *client,uint64_t selection,HudAction action,char *message,size_t cap){
     if(!message||!cap)return false;
     const HudModel model{selection,0,&input.placement,&input.haul,&input.production,input.mode,nullptr};
     bool global{};const auto mask=hud_capabilities(p,economy,model,&global);
@@ -54,7 +54,7 @@ bool command_action(CommandInput &input,const EconomyContent &economy,const serv
     }
     snprintf(message,cap,"Production not queued");return false;
 }
-bool command_target(CommandInput &input,const server::Projection &p,server::RemoteClient *client,uint64_t selection,uint64_t *delivery,const ContextOrderPick &target,char *message,size_t cap){
+bool command_target(CommandInput &input,const server::Projection &p,server::RemoteService *client,uint64_t selection,uint64_t *delivery,const ContextOrderPick &target,char *message,size_t cap){
     if(!message||!cap||!delivery)return false;
     auto pick=target;
     if(input.mode==HUD_MOVE){pick.own=pick.hostile=pick.deposit=0;pick.haul=false;}

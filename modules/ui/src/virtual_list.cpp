@@ -64,10 +64,8 @@ bool virtual_list_seek(UiTree *t,Record &row,uint32_t item){
 }
 void publish_virtual_bindings(UiTree *t){
     const auto capture=rebound_ancestor(t,t->active),focused=rebound_ancestor(t,t->focused);
-    if(capture!=none){
-        if(t->active.generation||t->pointer_down)t->suppress_pointer=true;
-        t->active={};
-    }
+    if(capture!=none)cancel_capture(t);
+    else if(rebound_ancestor(t,t->drag.view.target.entity)!=none)t->drag.view.target={};
     if(focused!=none){
         const auto &r=t->records[focused];
         // Direct row focus follows the same logical item if it remains in

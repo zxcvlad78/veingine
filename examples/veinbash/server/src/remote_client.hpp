@@ -11,10 +11,11 @@ struct RemoteConfig {
     net::NetSecurity security{}; // explicit server-verified TLS, or intentional local plaintext
     AdmissionClientFiles admission{};
     ProjectionLimits projection_limits{}; // explicit client opt-in; graphical default unchanged
+    const char *address{net::loopback_ipv4}; // consumed synchronously by remote_open
 };
 enum class RemoteFailure:uint8_t {none,transport,content_mismatch,certificate_verification,admission_denied};
 // Local diagnostic only: no payloads, admission fields or authority IDs.
-enum class RemoteFaultStage:uint8_t {none,clock,poll,dispatch,session,deadline,protocol,snapshot_chunk,snapshot_reject,snapshot_decode,snapshot_order};
+enum class RemoteFaultStage:uint8_t {none,clock,poll,dispatch,session,deadline,protocol,snapshot_chunk,snapshot_reject,snapshot_decode,snapshot_order,presentation};
 struct RemoteFaultDetail {
     RemoteFaultStage stage{};rpc::RpcEventKind event{};rpc::RpcStatus status{};
     session::NetSessionEventKind session{};net::NetStatus network{};
@@ -24,7 +25,28 @@ enum class RemoteOrderState:uint8_t {unknown,queued,sent,accepted,rejected,recon
 enum class RemoteStockState:uint8_t {unknown,queued,sent,ready,denied,abandoned};
 struct RemoteStockResult {RemoteStockState state;uint64_t building,tick,quantity;char resource[128];};
 struct RemoteOrderResult {uint64_t sequence;RemoteOrderState state;};
-// Explicitly loopback transport; optional verified TLS and seat admission. Client owns no MatchRuntime.
+// Immutable presentation samples. Only pending local order replay and public
+// status are copied; no RPC state, admission credentials or decoder storage.
+enum class RemotePreviewKind:uint8_t { other,move,stop };
+struct RemotePreviewIntent {
+    uint64_t actor,sequence,queued_at;float x,z;RemotePreviewKind kind;
+};
+struct RemoteReplay {
+    uint64_t ordinal{},projection_time{},limit_ms{};
+    uint32_t count{};RemotePreviewIntent intents[calls_per_peer]{};
+};
+struct RemoteReadStatus {
+    RemoteState state{RemoteState::connecting};RemoteFailure failure{};RemoteFaultDetail detail{};
+    char player[sizeof(PeerInfo::player)]{};RemoteStockResult stock{};
+    uint32_t count{};RemoteOrderResult orders[calls_per_peer*2]{};
+};
+void remote_read_status(const RemoteClient *,RemoteReadStatus *);
+bool remote_replay_capture(const RemoteClient *,RemoteReplay *);
+RemoteOrderResult remote_read_order(const RemoteReadStatus &,uint64_t sequence);
+bool remote_preview_read(const Projection &,const RemoteReplay &,uint64_t actor,float speed,uint64_t now_ms,
+                         scene::Transform *,uint64_t *predicted_sequence=nullptr);
+
+// Loopback development or explicit non-loopback with verified TLS and seat admission. Client owns no MatchRuntime.
 // Poll from one owner thread with nondecreasing monotonic milliseconds.
 RemoteClient *remote_open(uint16_t port,RemoteConfig,uint64_t now_ms);
 void remote_close(RemoteClient *);

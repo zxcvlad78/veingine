@@ -22,7 +22,7 @@ Default startup still opens no listener. Explicit opt-in local testing:
 ```sh
 build-server/veinbash_dedicated --assets examples/veinbash/assets --catalog session_catalog.lua --map reach_of_the_fallen --loopback-port 0 --seat covenant --seat wayfarers
 ```
-Only 127.0.0.1 is bindable in this slice; port 0 uses an ephemeral port printed
+The default bind is 127.0.0.1; port 0 uses an ephemeral port printed
 at readiness. Seats are explicit, unique authored player IDs selected by the
 server operator. The first completed local handshake receives the first free
 valid seat. **This is deliberately unauthenticated and unsuitable for
@@ -349,8 +349,8 @@ veinbash_remote --assets DIRECTORY --map reach_of_the_fallen --port PORT \
 
 The main `veinbash_client` accepts the same client `--tls-ca` and
 `--tls-host` pair for its Connect menu. The host value is an expected
-certificate SAN DNS name or numeric IP, not a way to change the loopback
-address. Files are explicit cold operator inputs, not game assets or save
+certificate SAN DNS name or numeric IP, independent of the actual TCP
+destination address. Files are explicit cold operator inputs, not game assets or save
 data. Resolved regular inodes are pinned for provider file loading; the
 private key must be owned by the process user and inaccessible to group
 and other. Key material is not a CLI value, logged, copied into assets or
@@ -360,8 +360,9 @@ closed, with no plaintext fallback or automatic local match.
 This phase is deliberately **server certificate verification only**.
 `HEADLESS_READY` reports `loopback-tls-unauthenticated`; player admission
 and seat assignment retain the local development policy and are not
-authenticated by TLS itself. No remote-interface bind or WAN deployment
-is enabled. See the net module README for provider/handshake details.
+authenticated by TLS itself. That original unauthenticated mode remains
+loopback-only; the later authenticated listener mode is documented below.
+No WAN deployment is verified. See the net module README for provider/handshake details.
 
 Tests generate ephemeral CA/leaf keys outside shipped assets. Actual
 two-client TCP verifies distinct seats, typed HQ/Stop authority and
@@ -571,3 +572,17 @@ Unmarked/private stock is not a cargo visual, and Stop never removes actual
 carried stock. The initial visible resource markers alter the scenario's exact
 authority fingerprint; saves/peers bound to older source bytes remain rejected,
 not silently migrated.
+
+
+### Explicit listener address
+
+Use `--port N --bind-address IP` to choose a numeric IPv4 or IPv6 listener;
+the default remains 127.0.0.1. `--loopback-port N` is retained for existing
+local tests and refuses any non-loopback bind. Localhost is the explicit
+IPv4 loopback alias. No DNS, URI or IPv6 zone parsing is performed.
+Non-loopback listeners require both TLS (operator-provided certificate and
+private key) and a validated private admission roster. The server refuses
+to open a socket if either is missing or invalid; there is no plaintext or
+unauthenticated fallback. Credentials remain outside assets and saves.
+This permits an operator to configure a reachable interface, but does not
+provide hosting, firewall/NAT setup or prove public WAN reachability.

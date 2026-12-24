@@ -1,4 +1,5 @@
 #include "simulation/anatomy.hpp"
+#include "simulation/actors/mobility.hpp"
 #include "simulation/world/world.hpp"
 #include "simulation/world/world_identity.hpp"
 #include "content/content.hpp"
@@ -91,7 +92,7 @@ namespace {
 // Immutable presentation text remains in the content arena, rather than
 // consuming half a kilobyte per live entity. All actual stat payloads and
 // additional user-defined schemas (including tags) bind directly to ECS.
-bool metadata_schema(const schema::Schema *s){return s==&identity_schema||s==&mesh_schema||s==&appearance_schema||s==&cargo_visible_schema;}
+bool metadata_schema(const schema::Schema *s){return s==&identity_schema||s==&mesh_schema||s==&appearance_schema||s==&cargo_visible_schema||s==&attack_damage_profile_schema||s==&locomotion_profile_schema||s==&armor_profile_schema;}
 bool register_bundle_payloads(World &w,uint32_t limit){
     uint32_t native_count{},custom_count{};
     const auto *native=prefab_schemas(&native_count);
@@ -219,15 +220,24 @@ ecs::EcsStatus world_spawn_prefab(World &w,const PrefabDefinition &p,ecs::EcsTyp
     // Every prefab instance has one immutable local origin. Extras are
     // runtime-only native IDs; union without per-entity allocations.
     if(extras.count&&!extras.ids)return ecs::ECS_INVALID;
-    if(extras.count>=w.spawn_extra_capacity||!w.spawn_extras)return ecs::ECS_LIMIT;
+    const auto effective=mobility_component_for(w,p);
+    if(prefab_locomotion_profile(p)&&effective==UINT32_MAX)return ecs::ECS_INVALID;
+    const uint32_t additional=effective==UINT32_MAX?1:2;
+    if(extras.count>w.spawn_extra_capacity||additional>w.spawn_extra_capacity-extras.count||!w.spawn_extras)return ecs::ECS_LIMIT;
     auto *ids=w.spawn_extras;uint32_t n=0;bool inserted=false;
     for(uint32_t i=0;i<extras.count;++i){const auto id=extras.ids[i];if(id==w.prefab||(i&&extras.ids[i-1]>=id))return ecs::ECS_INVALID;
         if(!inserted&&w.prefab<id){ids[n++]=w.prefab;inserted=true;}ids[n++]=id;}
     if(!inserted)ids[n++]=w.prefab;
+    if(effective!=UINT32_MAX){
+        uint32_t at=n;while(at&&ids[at-1]>effective){ids[at]=ids[at-1];--at;}
+        if(at&&ids[at-1]==effective)return ecs::ECS_INVALID;
+        ids[at]=effective;++n;
+    }
     const auto result=ecsdb::draft_spawn_many_with(w.prefab_draft,{ids,n},count,out);
     if(result!=ecs::ECS_OK)return result;
     const PrefabRef ref{&p};
     for(uint32_t i=0;i<count;++i)if(ecs::ecs_set(w.ecs,out[i],w.prefab,&ref)!=ecs::ECS_OK){for(uint32_t j=0;j<count;++j)ecs::ecs_despawn(w.ecs,out[j]);return ecs::ECS_INVALID;}
+    if(effective!=UINT32_MAX)for(uint32_t i=0;i<count;++i)mobility_mark_dirty(w,out[i]);
     return ecs::ECS_OK;
 }
 bool world_create(World *out, const Content *content, WorldConfig config) {
@@ -281,7 +291,7 @@ bool world_create(World *out, const Content *content, WorldConfig config) {
 }
 void world_destroy(World *world) {
     if (!world) return;
-    anatomy_destroy(world->anatomy);
+    mobility_destroy(world->mobility);anatomy_destroy(world->anatomy);
     free(world->placement_bits);free(world->map_objects);free(world->spawn_extras);ecsdb::draft_destroy(world->prefab_draft);ecsdb::database_destroy(world->prefab_database);
     world_identity_destroy(*world);map_destroy(world->map);
     ecs::ecs_destroy(world->ecs);

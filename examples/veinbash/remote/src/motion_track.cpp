@@ -33,7 +33,7 @@ bool motion_track_sample(MotionTrack &t,scene::Vec3 target,bool owned,uint64_t o
     }
     t.target=target;t.displayed=corrected(t,target,now,duration);t.last_sample=now;*out=t.displayed;return true;
 }
-bool motion_present(MotionTrack &t,const server::RemoteClient *remote,uint64_t actor,float speed,uint64_t now,scene::Transform *out){
+template<class Client>bool motion_present_owner(MotionTrack &t,const Client *remote,uint64_t actor,float speed,uint64_t now,scene::Transform *out){
     const auto *p=server::remote_projection(remote);
     const auto *row=p?server::projection_find(*p,actor):nullptr;
     uint64_t sequence{};
@@ -41,4 +41,6 @@ bool motion_present(MotionTrack &t,const server::RemoteClient *remote,uint64_t a
     if(!row->movable){t={};return true;}
     return motion_track_sample(t,out->translation,row->owned,p->ordinal,sequence,now,server::remote_interpolation_ms(remote),&out->translation);
 }
+bool motion_present(MotionTrack &t,const server::RemoteClient *r,uint64_t actor,float speed,uint64_t now,scene::Transform *out){return motion_present_owner(t,r,actor,speed,now,out);}
+bool motion_present(MotionTrack &t,const server::RemoteService *r,uint64_t actor,float speed,uint64_t now,scene::Transform *out){return motion_present_owner(t,r,actor,speed,now,out);}
 }

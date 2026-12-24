@@ -1,3 +1,4 @@
+#include "simulation/actors/mobility.hpp"
 #include "simulation/anatomy.hpp"
 #include "simulation/orders.hpp"
 #include "simulation/order_checkpoint.hpp"
@@ -252,6 +253,7 @@ bool observe_storage(Orders *o,ecs::EcsEntity e,Queue &q,uint64_t dt){
             if(actors_stop(o->actors,q.owner,&e,1)!=ACTORS_OK)return false;
             q.route={};q.progress={};q.storage_wait_ns=0;
         }
+        if(mobility_immobile(*o->world,e))return true;
         q.storage_wait_ns=dt>UINT64_MAX-q.storage_wait_ns?UINT64_MAX:q.storage_wait_ns+dt;
         if(q.storage_wait_ns<o->blocked_retry_ns)return true;
         // Retry against a fresh snapshot once after staging/no progress.

@@ -7,7 +7,8 @@ inline constexpr uint32_t map_generation_version=1; // dry format, kept byte-for
 inline constexpr uint32_t map_generation_wet_version=2;
 inline constexpr uint32_t map_generation_natural_version=3;
 inline constexpr uint32_t map_generation_cluster_version=4;
-inline constexpr bool map_generation_supported(uint32_t version){return version>=map_generation_version&&version<=map_generation_cluster_version;}
+inline constexpr uint32_t map_generation_biome_version=5;
+inline constexpr bool map_generation_supported(uint32_t version){return version>=map_generation_version&&version<=map_generation_biome_version;}
 inline constexpr bool map_generation_natural(uint32_t version){return version>=map_generation_natural_version&&map_generation_supported(version);}
 inline bool parse_map_seed(const char *text,uint32_t *out){
     if(!text||!*text||!out)return false;

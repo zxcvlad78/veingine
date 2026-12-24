@@ -447,7 +447,7 @@ const char *resolve(EconomyDefinitions &out, const EconomyContent &d, const Cont
                 }
                 if(s.initial){
                     uint32_t initial{};
-                    if(!content_find_resource(c,s.initial,&initial)||prefab_instance_item(*c.resources[initial]))return "unknown or instance-only initial equipment";
+                    if(!content_find_resource(c,s.initial,&initial))return "unknown initial equipment";
                     bool permitted=false;
                     for(uint32_t k=0;k<s.item_count;++k)permitted|=items[k]==initial;
                     if(!permitted)return "incompatible initial equipment";

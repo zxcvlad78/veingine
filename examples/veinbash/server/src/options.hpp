@@ -1,12 +1,14 @@
 #pragma once
 #include "simulation/match/match_save.hpp"
 #include "projection.hpp"
+#include "veingine/net/socket.hpp"
 namespace veingine::examples::veinbash::server {
 struct Options {
     const char *root{},*catalog{},*map{};
     const char **mods{},**seats{}; // two caller-owned argc-entry arrays
     uint32_t mod_count{},seat_count{};
-    uint16_t port{};bool loopback{};
+    uint16_t port{};bool listening{},loopback_only{};
+    const char *bind_address{net::loopback_ipv4};
     const char *tls_cert{},*tls_key{},*admission_file{};
     uint32_t admission_pending{};uint64_t admission_timeout_ms{};
     bool has_map_seed{};uint32_t map_seed{};

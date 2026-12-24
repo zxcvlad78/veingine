@@ -1,4 +1,7 @@
 #include "client/render/render.hpp"
+#include "client/app/world_runtime.hpp"
+#include "client/ui/hud.hpp"
+#include "simulation/economy/logistics.hpp"
 #include "client/render/environment_view.hpp"
 #include "client/ui/console_overlay.hpp"
 #include "client/app/util.hpp"
@@ -18,6 +21,31 @@ namespace {
 // The listener keeps its last valid camera pose when no drawable surface is
 // available, but simulation sources, climate and playback still advance.
 // This path submits no graphics work while minimized.
+bool draw_selection_rings(Client &c){
+    selection_rings_begin(&c.rings);
+    const auto &cfg=*c.config;
+    for(uint32_t i=0;i<c.selection.count&&c.rings.budget;++i){
+        const auto e=c.selection.entries[i];ActorView a{};const auto *t=local(c,e);
+        if(!t||!actor(c,e,&a))continue;
+        r3::ScreenPoint3D center{};
+        if(!project(c,actor_center(c,a,*t),&center)||
+           !hud_world_marker_visible(center.x,center.y,float(c.w),float(c.h),cfg.header_height,cfg.hud_height,48.f))continue;
+        const float radius=actor_collision_radius(c.match->world,e)+cfg.selection_ring_padding;
+        if(!isfinite(radius))continue;
+        if(!selection_rings_add(&c.rings,c.content->terrain,c.vp,float(c.w),float(c.h),t->translation.x,t->translation.z,radius,cfg.selection_ring_width,cfg.colors.ui_valid))return false;
+    }
+    if(c.selected_deposit<c.match->economy.deposit_count&&c.rings.budget&&deposit_available(c,c.selected_deposit)){
+        LogisticsAccess d{};const auto e=logistics_deposit_entity(c.match->logistics,c.selected_deposit);
+        float radius=cfg.selection_ring_padding;
+        if(const auto *o=static_cast<const Footprint *>(ecs::ecs_get_const(c.match->world.ecs,e,c.match->world.footprint)))radius+=fmaxf(o->width,o->depth)*.5f;
+        if(radius<=cfg.selection_ring_padding&&c.deposit_bounds_valid[c.selected_deposit]){
+            const auto &b=c.deposit_bounds[c.selected_deposit];radius=fmaxf(b.max[0]-b.min[0],b.max[2]-b.min[2])*.5f+cfg.selection_ring_padding;
+        }
+        if(logistics_deposit_access(c.match->logistics,c.selected_deposit,&d)&&
+           !selection_rings_add(&c.rings,c.content->terrain,c.vp,float(c.w),float(c.h),d.x,d.z,radius,cfg.selection_ring_width,cfg.colors.ui_accent))return false;
+    }
+    return selection_rings_draw(&c.rings,c.lit,c.vp,&c.error,c.smoke);
+}
 bool advance_audio(Client &c,double seconds,bool drawable){
     const auto *weather=environment_sample(c.match->environment);
     if(!weather||!client_audio_environment(c.audio,weather->night,weather->rain,weather->wind,seconds)){
@@ -113,6 +141,7 @@ bool draw(void *opaque, const loop::LoopFrame *frame) {
         else {auto shadow=*result;shadow.pcf_radius=c.config->shadow_pcf;
             ok=r3::render_draw(c.render,c.present.ecs,c.render_ids,c.camera,c.light,c.lit,&shadow,&c.error,c.visual_seconds,&wind);}
     }
+    if(ok)ok=draw_selection_rings(c);
     if(ok)ok=client_impact_fx_draw(c.impact_fx,c.vp,c.view,weather->tone.direct,&c.error,
         [](void *ctx,float x,float z){return surveyed(*static_cast<Client *>(ctx),x,z);},&c);
     if(ok){

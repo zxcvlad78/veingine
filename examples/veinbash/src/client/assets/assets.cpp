@@ -129,7 +129,7 @@ bool create_materials(ClientAssets &a) {
                 const auto *c=client_content(a);
                 uint8_t *pixels{};size_t bytes{};
                 if(!c||!path_control_texture(*c,src.control_density,src.path_fade,src.path_layer,a.limits.max_host_bytes,&pixels,&bytes,src.path_edge_variation,src.path_noise_frequency)){ok=false;break;}
-                if(!shore_control_apply(*c,src.shore,a.limits.max_host_bytes,pixels,bytes)){free(pixels);ok=false;break;}
+                if(!shore_control_apply(*c,src.shore,a.limits.max_host_bytes,pixels,bytes)||!biome_control_apply(*c,pixels,bytes)){free(pixels);ok=false;break;}
                 b.control_origin[0]=-c->map_width*.5f;b.control_origin[1]=-c->map_depth*.5f;
                 b.control_extent[0]=c->map_width;b.control_extent[1]=c->map_depth;b.control_strength=src.control_strength;
                 char control_key[256]{};const int n=snprintf(control_key,sizeof(control_key),"generated/terrain_control/%s.tex",value.id);
@@ -419,6 +419,20 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
     const auto *c = client_content(a);
     if (!c)
         return false;
+    // Resolve only actual authored pins once, in the chosen presentation
+    // order. A mod may replace the scenario and omit a base resource.
+    const auto *hud_config=client_config(a);if(!hud_config)return false;
+    const auto &hud=hud_config->hud_art;
+    if(hud.top_resource_count){
+        if(size_t(hud.top_resource_count)>SIZE_MAX/sizeof(uint32_t))return false;
+        a.top_resources=static_cast<uint32_t *>(malloc(size_t(hud.top_resource_count)*sizeof(uint32_t)));
+        if(!a.top_resources)return false;
+        for(uint32_t i=0;i<hud.top_resource_count;++i){
+            uint32_t resource{};
+            if(content_find_resource(*c,hud.top_resources[i].key,&resource))a.top_resources[a.top_resource_count++]=resource;
+            else fprintf(stderr,"Top resource unavailable in selected map: %s\n",hud.top_resources[i].key);
+        }
+    }
     const auto *draw_config=visuals(a);if(!draw_config)return false;
     a.binding_count=draw_config->binding_count;
     a.binding_meshes=static_cast<assets::AssetHandle *>(calloc(a.binding_count,sizeof(assets::AssetHandle)));
@@ -719,9 +733,18 @@ bool client_bind_regions(ClientAssets &a,const World &world){
         if(!rig||rig->section_count!=skin.section_count)return false;
         for(uint32_t i=0;i<skin.section_count;++i){
             auto &section=skin.sections[i];const auto &raw=rig->sections[i];
+            AnatomyRegionInfo info{};
             if(!anatomy_region_resolve(world,actor,raw.component,raw.field,&section.region)||
+               !anatomy_region_info(world,section.region,&info)||
+               (section.missing.generation&&!info.detachable)||
                (section.cover_slot!=UINT32_MAX&&!anatomy_region_replacement(world,actor,section.region,section.cover_slot,section.cover_resource))){
                 fprintf(stderr,"Unbound anatomy region or incompatible replacement: %s.%s (%s)\n",raw.component,raw.field,rig->id);return false;
+            }
+            // V1 preserves its existing garment partition protocol. V2
+            // requires independent physical item state for worn sections;
+            // biology must never silently erase an intact garment.
+            if(info.author_version!=1&&section.slot!=UINT32_MAX){
+                fprintf(stderr,"Jointed anatomy wearable requires independent item section state: %s.%s (%s)\n",raw.component,raw.field,rig->id);return false;
             }
         }
     }
@@ -750,7 +773,7 @@ void client_assets_destroy(ClientAssets *a) {
     if(a->lod_sets)for(uint32_t i=0;i<a->lod_count;++i)free(const_cast<renderer3d::MeshLodLevel *>(a->lod_sets[i].levels));
     free(a->lod_sets);
     free(a->lod_offsets);free(a->lod_triangles);
-    free(a->binding_meshes);
+    free(a->binding_meshes);free(a->top_resources);
     free(a->bridge_meshes);free(a->bridge_materials);free(a->site_meshes);free(a->site_materials);
     free(a->actors);
     free(a->buildings);

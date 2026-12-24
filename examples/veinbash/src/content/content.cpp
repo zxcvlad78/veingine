@@ -34,6 +34,7 @@ void content_destroy(Content *c) {
     free(const_cast<uint16_t *>(c->terrain.costs));
     free(const_cast<float *>(c->terrain.heights));
     free(const_cast<BridgeDef *>(c->terrain.bridges));
+    free(const_cast<uint8_t *>(c->biome_surface));
     *c = {};
 }
 namespace {
@@ -74,6 +75,7 @@ struct Parse {
     uint32_t entries;
     bool copying;
     uint32_t height_count;
+    size_t biome_bytes;
     ecsdb::Database *database;ecsdb::Draft *draft;
     size_t prefab_component_count,prefab_component_written,prefab_value_bytes,prefab_value_written,prefab_value_alignment;
     assets::AssetArena *arena;
@@ -168,6 +170,7 @@ void parse_prefabs(lua_State *l,Parse &p,int root){
         const bool item=ecsdb::draft_value(p.draft,item_mass_schema.key)!=nullptr;
         const bool structure=ecsdb::draft_value(p.draft,footprint_schema.key)!=nullptr;
         const bool individual=ecsdb::draft_value(p.draft,instance_item_schema.key)!=nullptr;
+        require(l,!ecsdb::draft_value(p.draft,locomotion_profile_schema.key)||motion,"locomotion profile requires Motion");
         require(l,!individual||item,"instance item requires physical mass");
         require(l,!ecsdb::draft_value(p.draft,cargo_visible_schema.key)||item,"visible cargo requires physical mass");
         require(l,!ecsdb::draft_value(p.draft,durability_schema.key)||individual,"durability requires instance item");
@@ -481,13 +484,13 @@ void parse_tables(lua_State *l, Parse &p, int root) {
     parse_prefabs(l,p,root);
     field(l, root, "map");
     const int map = lua_gettop(l);
-    const char *const map_keys[]{"columns", "rows", "cell_size", "costs", "starts", "heights", "max_gradient", "objects", "paths", "water_level", "bridges", "generation"};
+    const char *const map_keys[]{"columns", "rows", "cell_size", "costs", "starts", "heights", "max_gradient", "objects", "paths", "water_level", "bridges", "generation", "biome_surface", "biome_strength"};
     keys(l, map, map_keys);
     field(l,map,"generation");
     if(!lua_isnil(l,-1)){
         const char *const generation_keys[]{"version","seed","slot_cells","groundcover_first"};
         const int generation=lua_gettop(l);keys(l,generation,generation_keys);
-        p.data.generation_version=uint32_t(lua_read::integer(l,generation,"version",map_generation_version,map_generation_cluster_version));
+        p.data.generation_version=uint32_t(lua_read::integer(l,generation,"version",map_generation_version,map_generation_biome_version));
         p.data.generation_seed=uint32_t(lua_read::integer(l,generation,"seed",0,UINT32_MAX));
         p.data.generation_slot_cells=uint32_t(lua_read::integer(l,generation,"slot_cells",3,UINT32_MAX));
         if(map_generation_natural(p.data.generation_version))p.data.generation_groundcover_first=uint32_t(lua_read::integer(l,generation,"groundcover_first",0,UINT32_MAX));
@@ -496,6 +499,21 @@ void parse_tables(lua_State *l, Parse &p, int root) {
     require(l,!p.limits->has_seed_override||(p.data.generation_version==p.limits->generation_version_override&&p.data.generation_seed==p.limits->seed_override),
             "scenario did not honor requested generation seed");
     terrain(l, p, map);
+    field(l,map,"biome_surface");
+    if(p.data.generation_version==map_generation_biome_version){
+        require(l,lua_type(l,-1)==LUA_TSTRING,"invalid biome surface type");
+        size_t bytes{};const char *raw=lua_tolstring(l,-1,&bytes);
+        const uint64_t expected=uint64_t(p.data.terrain.columns)*p.data.terrain.rows*4;
+        require(l,lua_type(l,-1)==LUA_TSTRING&&raw&&expected<=p.limits->max_host_bytes&&bytes==expected&&
+                    (!p.copying||bytes==p.biome_bytes),"invalid biome surface extent");
+        const auto *pixels=reinterpret_cast<const uint8_t *>(raw);
+        for(size_t i=0;i<bytes;i+=4)require(l,unsigned(pixels[i])+pixels[i+1]+pixels[i+2]+pixels[i+3]==255,"invalid biome surface weights");
+        if(p.copying)memcpy(const_cast<uint8_t *>(p.data.biome_surface),pixels,bytes);
+        p.biome_bytes=bytes;
+    }else require(l,lua_isnil(l,-1),"legacy map does not accept biome surface");
+    lua_pop(l,1);
+    if(p.data.generation_version==map_generation_biome_version)p.data.biome_strength=uint8_t(lua_read::integer(l,map,"biome_strength",1,255));
+    else{field(l,map,"biome_strength");require(l,lua_isnil(l,-1),"legacy map does not accept biome strength");lua_pop(l,1);}
     map_surfaces(l,p,map);
     map_objects(l, p, map);
     map_paths(l, p, map);
@@ -551,6 +569,8 @@ void parse_content(lua_State *l, void *opaque) {
     const uint32_t terrain_count = p.data.terrain.columns * p.data.terrain.rows;
     account<uint16_t>(l, p, terrain_count);
     account<float>(l,p,p.height_count);
+    account<uint8_t>(l,p,p.biome_bytes);
+    p.data.biome_surface=allocate<uint8_t>(l,p,p.biome_bytes);
     p.data.terrain.heights = allocate<float>(l,p,p.height_count);
     p.data.terrain.bridges = allocate<BridgeDef>(l,p,p.data.terrain.bridge_count);
     p.data.terrain.costs = allocate<uint16_t>(l, p, terrain_count);

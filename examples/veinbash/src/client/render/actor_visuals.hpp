@@ -44,7 +44,7 @@ bool actor_visual_register(PresentationWorld &,ActorVisualComponents *,ecs::EcsC
 // visible network projection. The reader exposes only the item's authored
 // resource in one actual slot; false means invalid, empty is inventory_no_item.
 using ActorVisualSlotRead=bool (*)(void *,uint32_t slot,uint32_t *resource);
-using ActorVisualRegionRead=bool (*)(void *,AnatomyRegionRef,bool *missing);
+using ActorVisualRegionRead=bool (*)(void *,AnatomyRegionRef,AnatomyRegionState *);
 struct ActorVisualRead {void *context;ActorVisualSlotRead slot;const CargoMeshAsset *cargo{};ActorVisualRegionRead region{};};
 bool actor_visual_register_proxy(ecs::EcsWorld *,ActorVisualComponents *,ecs::EcsComponent lod=UINT32_MAX);
 bool actor_visual_attach_proxy(ecs::EcsWorld *,const renderer3d::RenderComponents &,const ActorVisualComponents &,

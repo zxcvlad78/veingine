@@ -1,6 +1,6 @@
 #pragma once
 #include "remote_assets.hpp"
-#include "remote_client.hpp"
+#include "remote_service.hpp"
 #include "motion_track.hpp"
 #include "action_track.hpp"
 #include "hud.hpp"
@@ -8,6 +8,7 @@
 #include "client/render/portrait.hpp"
 #include "client/render/environment_view.hpp"
 #include "client/render/weather_fx.hpp"
+#include "client/render/selection_rings.hpp"
 #include "veingine/renderer3d/shadow.hpp"
 #include "veingine/renderer3d/post.hpp"
 #include "veingine/scene/hierarchy.hpp"
@@ -27,7 +28,7 @@ struct View {
     r3::ShadowPass *shadow;
     r3::PostPass *post;
     r3::LitProgram lit;
-    const EnvironmentConfig *environment;EnvironmentDrawSettings draw_weather;ClientWeatherFx rain_fx;
+    const EnvironmentConfig *environment;EnvironmentDrawSettings draw_weather;ClientWeatherFx rain_fx;SelectionRings rings;
     graphics::RenderTarget hdr;
     graphics::Texture fog_texture;uint8_t *fog_pixels,*deposit_seen;size_t fog_cell_count;uint64_t fog_revision;
     graphics::RenderError error;
@@ -44,7 +45,7 @@ struct View {
 bool view_open(View *,Assets *);
 void view_close(View *);
 bool view_sync(View &,const server::Projection &);
-bool view_draw(View &,const server::RemoteClient *,uint64_t now_ms,double seconds);
+bool view_draw(View &,const server::RemoteService *,uint64_t now_ms,double seconds,uint64_t selection,uint64_t deposit,bool probe);
 bool view_capture(View &,const char *);
 bool view_portrait(View &,const server::Projection &,uint64_t selection,uint64_t now_ns,double visual_seconds);
 uint32_t view_portrait_texture(const View &,const server::Projection &,uint64_t selection);

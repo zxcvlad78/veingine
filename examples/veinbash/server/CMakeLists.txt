@@ -35,6 +35,14 @@ target_compile_features(veinbash_server_transport PUBLIC cxx_std_20)
 target_compile_options(veinbash_server_transport PRIVATE -Wall -Wextra -Wpedantic)
 set_target_properties(veinbash_server_transport PROPERTIES CXX_EXTENSIONS OFF)
 
+find_package(Threads REQUIRED)
+add_library(veinbash_remote_service STATIC EXCLUDE_FROM_ALL ../remote/src/remote_service.cpp ../remote/src/remote_frame.cpp)
+target_include_directories(veinbash_remote_service PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/../remote/src")
+target_link_libraries(veinbash_remote_service PUBLIC veinbash_server_transport veingine::loop PRIVATE Threads::Threads)
+target_compile_features(veinbash_remote_service PUBLIC cxx_std_20)
+target_compile_options(veinbash_remote_service PRIVATE -Wall -Wextra -Wpedantic)
+set_target_properties(veinbash_remote_service PROPERTIES CXX_EXTENSIONS OFF)
+
 add_executable(veinbash_dedicated src/main.cpp src/assets.cpp src/options.cpp)
 target_link_libraries(veinbash_dedicated PRIVATE veinbash_sim veingine::assets veingine::loop veinbash_server_transport)
 target_compile_features(veinbash_dedicated PRIVATE cxx_std_20)
@@ -54,6 +62,26 @@ if(VEINBASH_SERVER_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_binary.cmake")
     add_test(NAME veinbash_dedicated_shutdown COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/cmake/server_shutdown.sh"
         "$<TARGET_FILE:veinbash_dedicated>" "${CMAKE_CURRENT_SOURCE_DIR}/../assets")
+    add_executable(veinbash_remote_service_test tests/remote_service_test.cpp src/assets.cpp)
+    target_link_libraries(veinbash_remote_service_test PRIVATE veinbash_remote_service veingine::assets Threads::Threads)
+    target_compile_features(veinbash_remote_service_test PRIVATE cxx_std_20)
+    target_compile_options(veinbash_remote_service_test PRIVATE -Wall -Wextra -Wpedantic)
+    set_target_properties(veinbash_remote_service_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME veinbash_remote_service COMMAND veinbash_remote_service_test "${CMAKE_CURRENT_SOURCE_DIR}/../assets")
+    set_tests_properties(veinbash_remote_service PROPERTIES TIMEOUT 25 RUN_SERIAL TRUE)
+    if(VEINGINE_NET_TLS)
+        find_program(VEINGINE_OPENSSL_SERVICE_TEST_TOOL openssl REQUIRED)
+        add_test(NAME veinbash_remote_service_tls COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/../../../modules/session/tests/tls_fixture.sh"
+            "${VEINGINE_OPENSSL_SERVICE_TEST_TOOL}" "$<TARGET_FILE:veinbash_remote_service_test>" "${CMAKE_CURRENT_SOURCE_DIR}/../assets")
+        set_tests_properties(veinbash_remote_service_tls PROPERTIES TIMEOUT 25 RUN_SERIAL TRUE)
+    endif()
+    add_executable(veinbash_endpoint_test tests/endpoint_test.cpp src/options.cpp src/assets.cpp)
+    target_link_libraries(veinbash_endpoint_test PRIVATE veinbash_server_transport veingine::assets veingine::loop)
+    target_compile_features(veinbash_endpoint_test PRIVATE cxx_std_20)
+    target_compile_options(veinbash_endpoint_test PRIVATE -Wall -Wextra -Wpedantic)
+    set_target_properties(veinbash_endpoint_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME veinbash_explicit_endpoint COMMAND veinbash_endpoint_test "${CMAKE_CURRENT_SOURCE_DIR}/../assets")
+    set_tests_properties(veinbash_explicit_endpoint PROPERTIES TIMEOUT 20)
     # The remote stock-choice helper is CPU-only; test it against actual
     # authority here without adding any UI/renderer to the dedicated binary.
     add_executable(veinbash_snapshot_chunk_test tests/snapshot_chunk_test.cpp src/assets.cpp)
@@ -81,7 +109,7 @@ if(VEINBASH_SERVER_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS)
     endif()
     add_executable(veinbash_loopback_test tests/loopback_test.cpp src/assets.cpp ../remote/src/haul_input.cpp ../remote/src/order_input.cpp ../remote/src/production_input.cpp ../remote/src/motion_track.cpp ../remote/src/action_track.cpp)
     target_include_directories(veinbash_loopback_test PRIVATE "../remote/src")
-    target_link_libraries(veinbash_loopback_test PRIVATE veinbash_server_transport veingine::assets veingine::loop)
+    target_link_libraries(veinbash_loopback_test PRIVATE veinbash_remote_service veingine::assets veingine::loop)
     target_compile_features(veinbash_loopback_test PRIVATE cxx_std_20)
     target_compile_options(veinbash_loopback_test PRIVATE -Wall -Wextra -Wpedantic)
     set_target_properties(veinbash_loopback_test PROPERTIES CXX_EXTENSIONS OFF)
@@ -91,6 +119,54 @@ if(VEINBASH_SERVER_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS)
     target_link_libraries(veinbash_scarred_roads_test PRIVATE veinbash_server_transport veingine::assets veingine::loop)
     target_compile_features(veinbash_scarred_roads_test PRIVATE cxx_std_20)
     target_compile_options(veinbash_scarred_roads_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_executable(veinbash_anatomy_hierarchy_test tests/anatomy_hierarchy_test.cpp src/assets.cpp)
+    target_link_libraries(veinbash_anatomy_hierarchy_test PRIVATE veinbash_server_transport veingine::assets veingine::loop)
+    target_compile_features(veinbash_anatomy_hierarchy_test PRIVATE cxx_std_20)
+    target_compile_options(veinbash_anatomy_hierarchy_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME veinbash_anatomy_hierarchy COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/cmake/anatomy_hierarchy.sh"
+        "${CMAKE_COMMAND}" "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/build_author_mod.cmake"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../assets" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/jointed_anatomy"
+        "$<TARGET_FILE:veinbash_anatomy_hierarchy_test>" "$<TARGET_FILE:veinbash_dedicated>")
+    set_tests_properties(veinbash_anatomy_hierarchy PROPERTIES TIMEOUT 30)
+    add_executable(veinbash_mobility_test tests/mobility_test.cpp src/assets.cpp)
+    target_link_libraries(veinbash_mobility_test PRIVATE veinbash_server_transport veingine::assets veingine::loop)
+    target_compile_features(veinbash_mobility_test PRIVATE cxx_std_20)
+    target_compile_options(veinbash_mobility_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME veinbash_mobility COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/cmake/mobility.sh"
+        "${CMAKE_COMMAND}" "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/build_author_mod.cmake"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../assets" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/mobility_fixture"
+        "$<TARGET_FILE:veinbash_mobility_test>" "$<TARGET_FILE:veinbash_dedicated>")
+    set_tests_properties(veinbash_mobility PROPERTIES TIMEOUT 30)
+    add_executable(veinbash_typed_combat_test tests/typed_combat_test.cpp src/assets.cpp)
+    target_link_libraries(veinbash_typed_combat_test PRIVATE veinbash_server_transport veingine::assets veingine::loop)
+    target_compile_features(veinbash_typed_combat_test PRIVATE cxx_std_20)
+    target_compile_options(veinbash_typed_combat_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME veinbash_typed_combat COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/cmake/typed_combat.sh"
+        "${CMAKE_COMMAND}" "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/build_author_mod.cmake"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../assets" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/jointed_anatomy"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/typed_anatomy"
+        "$<TARGET_FILE:veinbash_typed_combat_test>" "$<TARGET_FILE:veinbash_dedicated>")
+    set_tests_properties(veinbash_typed_combat PROPERTIES TIMEOUT 30)
+    add_executable(veinbash_armor_combat_test tests/armor_combat_test.cpp src/assets.cpp)
+    target_link_libraries(veinbash_armor_combat_test PRIVATE veinbash_server_transport veingine::assets veingine::loop)
+    target_compile_features(veinbash_armor_combat_test PRIVATE cxx_std_20)
+    target_compile_options(veinbash_armor_combat_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME veinbash_armor_combat COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/cmake/armor_combat.sh"
+        "${CMAKE_COMMAND}" "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/build_author_mod.cmake"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../assets" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/jointed_anatomy"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/typed_anatomy" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/armor_anatomy"
+        "$<TARGET_FILE:veinbash_armor_combat_test>" "$<TARGET_FILE:veinbash_dedicated>")
+    set_tests_properties(veinbash_armor_combat PROPERTIES TIMEOUT 30)
+    add_executable(veinbash_stain_combat_test tests/stain_combat_test.cpp src/assets.cpp)
+    target_link_libraries(veinbash_stain_combat_test PRIVATE veinbash_server_transport veingine::assets veingine::loop)
+    target_compile_features(veinbash_stain_combat_test PRIVATE cxx_std_20)
+    target_compile_options(veinbash_stain_combat_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME veinbash_stain_combat COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/cmake/stain_combat.sh"
+        "${CMAKE_COMMAND}" "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/build_author_mod.cmake"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../assets" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/jointed_anatomy"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/typed_anatomy" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/stain_anatomy"
+        "$<TARGET_FILE:veinbash_stain_combat_test>")
+    set_tests_properties(veinbash_stain_combat PROPERTIES TIMEOUT 30)
     add_executable(veinbash_ashbound_mod_test tests/ashbound_mod_test.cpp src/assets.cpp)
     target_link_libraries(veinbash_ashbound_mod_test PRIVATE veinbash_server_transport veingine::assets veingine::loop)
     target_compile_features(veinbash_ashbound_mod_test PRIVATE cxx_std_20)

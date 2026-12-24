@@ -62,6 +62,8 @@ struct Content {
     // Zero version: authored map, unchanged. Generation identity is separate
     // from source bytes and must participate in future session/save negotiation.
     uint32_t generation_version{},generation_seed{},generation_slot_cells{},generation_groundcover_first{};
+    const uint8_t *biome_surface{}; // optional normalized row-major four surface weights per terrain cell
+    uint8_t biome_strength{}; // authored control coverage, leaving physical slope/height blend in the residual
     const schema::SchemaBundle *schema_bundle{}; // external pinned owner outlives Content and every World
 };
 inline const PrefabDefinition *map_object_prefab(const Content &c,const MapObject &o){

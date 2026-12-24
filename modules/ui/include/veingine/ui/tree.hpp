@@ -6,7 +6,7 @@ namespace veingine::ui {
 // IDs allocated by the caller's ECS; never use IDs from another world. Register once at initialization.
 struct UiComponents {
     ecs::EcsComponent node, computed, parent, background, border, radius, text, text_font, text_color,
-        text_layout, image, visibility, scroll, interaction, grid, placement, focus, popup, disabled, slider, slider_style, text_field, text_field_style, frame, checkbox, radio_group, radio_button, choice_style, combo_box, virtual_list, virtual_row, tooltip;
+        text_layout, image, visibility, scroll, interaction, grid, placement, focus, popup, disabled, slider, slider_style, text_field, text_field_style, frame, checkbox, radio_group, radio_button, choice_style, combo_box, virtual_list, virtual_row, tooltip, drag_source, drop_target;
 };
 // Exact registry capacity required by ui_register_components.
 uint32_t ui_component_count();
@@ -32,9 +32,15 @@ TreeStatus ui_tree_layout(UiTree *, ecs::EcsWorld *, const UiComponents &, ui::U
 // One authoritative retained input result. Applications must not forward a
 // consumed pointer/wheel/keyboard to other controls or gameplay. keyboard_target
 // is the sole consumer of raw text/keys (zero when handled by popup/Tab/Slider/TextField/Checkbox/RadioButton).
+struct UiDragEndpoint {ecs::EcsEntity entity{};DragToken token{};};
+struct UiDragView {UiDragEndpoint source{},target{};UiPoint pointer{};bool dragging{};};
+struct UiDragDrop {UiDragEndpoint source{},target{};};
 struct UiTreeRoute {
     ecs::EcsEntity focused{},keyboard_target{},closed_popup{},opened_popup{};
     bool pointer_consumed{},wheel_consumed{},keyboard_consumed{},layout_required{};
+    UiDragEndpoint drag_started{};
+    UiDragDrop drop{}; // single completed release; caller revalidates authoritative action
+
 };
 // Frontmost visible pickable node wins; popup layers use the same paint order.
 // The top visible modal traps input in its subtree. Outside dismissal consumes
@@ -52,6 +58,8 @@ TreeStatus ui_tree_focus(UiTree *,ecs::EcsEntity); // zero clears focus
 ecs::EcsEntity ui_tree_focused(const UiTree *);
 // The currently visible passive tooltip source, or zero.
 ecs::EcsEntity ui_tree_tooltip(const UiTree *);
+// A value-only sample; zero source means no active gesture. Preview is passive.
+UiDragView ui_tree_drag_view(const UiTree *);
 // Emit into already-open renderer-agnostic UI frame. Keep the world and component
 // IDs alive; no structural changes or mutations of layout inputs between layout,
 // interact and draw. Interaction/scroll outputs apply to next layout. Drawing

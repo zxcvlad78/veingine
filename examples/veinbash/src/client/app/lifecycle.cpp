@@ -2,6 +2,7 @@
 #include "client/app/runtime.hpp"
 #include "client/app/save_slots.hpp"
 #include "client/ui/console_overlay.hpp"
+#include "client/ui/inventory_popup.hpp"
 #include "client/app/world_runtime.hpp"
 #include "client/app/util.hpp"
 #include "client/render/view.hpp"
@@ -125,7 +126,7 @@ bool init_match(Client &c,const RunOptions &options){
     }
     if(!create_world(c))return false;
     // AssetServer is now read-only; publish retained argument descriptors only here.
-    if(!console_overlay_create(c))return false;
+    if(!console_overlay_create(c)||!inventory_popup_create(c))return false;
     if(!client_audio_attach(c.audio,&c.match->world,c.match->logistics,c.present.ecs,c.present.scene,c.camera,!c.smoke,&c.match->economy)||
        !client_impact_fx_attach(c.impact_fx,&c.match->world,c.match->logistics))return false;
     if(size_t(c.content->resource_count)>SIZE_MAX/sizeof(ResourceAmount))return false;
@@ -175,7 +176,7 @@ bool init_match(Client &c,const RunOptions &options){
         for(auto key:c.action_keys)if(key==c.group_keys[i])return false;
         for(uint32_t j=0;j<i;++j)if(c.group_keys[i]==c.group_keys[j])return false;
     }
-    if(!console_overlay_validate_key(c)){status(c,"Console key conflicts with game input");return false;}
+    if(!console_overlay_validate_key(c)||!inventory_popup_validate_key(c)){status(c,"Console key conflicts with game input");return false;}
     const uint32_t presentation_limit=ecs::ecs_config(c.present.ecs).max_entities;
     uint32_t skinned_limit{};
     if(!actor_visual_skinned_capacity(c.assets,c.match_config->actors,presentation_limit,&skinned_limit)){
@@ -188,7 +189,7 @@ bool init_match(Client &c,const RunOptions &options){
     c.post = r3::post_create(&c.error);
     const bool ready = c.render && c.shadow && c.post && r3::lit_program_create(&c.lit, &c.error) &&
                        client_portrait_create(&c.portrait,c.assets,c.config->portrait,&c.error)&&
-                       client_weather_fx_create(&c.weather_fx,&c.error);
+                       client_weather_fx_create(&c.weather_fx,&c.error)&&selection_rings_create(&c.rings,&c.error);
     if (ready){
         if(!c.smoke||c.visible_smoke)SDL_HideCursor();
         status(c,c.match->tick?"Saved match restored.":"Found HQ first. Choose green ground.");
@@ -196,13 +197,13 @@ bool init_match(Client &c,const RunOptions &options){
     return ready;
 }
 void cleanup(Client &c) {
-    console_overlay_destroy(c);
+    inventory_popup_destroy(c);console_overlay_destroy(c);
     SDL_free(c.settings_path);c.settings_path=nullptr;save_directory_close(c);
     SDL_ShowCursor();free(c.deposit_bounds);free(c.deposit_bounds_valid);free(c.deposit_seen);
     if (c.window.context) {
         client_impact_fx_destroy(c.impact_fx);
         c.impact_fx=nullptr;
-        client_weather_fx_destroy(&c.weather_fx);
+        client_weather_fx_destroy(&c.weather_fx);selection_rings_destroy(&c.rings);
         client_portrait_destroy(&c.portrait);
         hud_canvas_close(c.font,c.font_texture,&c.hud,c.hud_gl);
         gfx::texture_destroy(&c.fog_texture);gfx::texture_destroy(&c.minimap_marks);

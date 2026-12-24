@@ -13,6 +13,7 @@ struct SeededRiver {
 };
 void seeded_river_read(lua_State *,int,uint32_t version,uint32_t columns,uint32_t rows,float size,float relief,float gradient,float path_width,SeededRiver *);
 double seeded_river_height(const SeededRiver &,uint32_t seed,uint32_t x,uint32_t z,double dry);
+uint16_t seeded_river_moisture(const SeededRiver &,uint32_t seed,uint32_t x,uint32_t z);
 bool seeded_river_near_bank(const SeededRiver &,uint32_t seed,uint32_t x,uint32_t z,float band_cells);
 bool seeded_river_slot_clear(const SeededRiver &,uint32_t x,uint32_t slot);
 void seeded_river_emit(lua_State *,int,const SeededRiver &,uint16_t deck_cost);

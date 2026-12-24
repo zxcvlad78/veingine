@@ -28,12 +28,15 @@ bool append(UiContext *c, const UiVertex *vertices, uint32_t count, UiTexture te
     c->commands[c->command_count - 1].count += count;
     return true;
 }
+// UV extents may be negative for flipped render-target images.
+bool uv_valid(UiRect uv){
+    return isfinite(uv.x)&&isfinite(uv.y)&&isfinite(uv.width)&&isfinite(uv.height)&&
+           isfinite(uv.x+uv.width)&&isfinite(uv.y+uv.height);
+}
 bool quad(UiContext *c, UiRect r, UiRect uv, UiTexture tex, UiColor color) {
     if (!active_frame(c))
         return false;
-    // UV extents may be negative for flipped render-target images.
-    if (!rect_valid(r) || !isfinite(uv.x) || !isfinite(uv.y) || !isfinite(uv.width) || !isfinite(uv.height) ||
-        !isfinite(uv.x + uv.width) || !isfinite(uv.y + uv.height) || !tex || !color_valid(color))
+    if (!rect_valid(r) || !uv_valid(uv) || !tex || !color_valid(color))
         return fail(c, UI_INVALID);
     UiRect clip = c->clips[c->clip_count - 1], vis = intersection(r, clip);
     if (vis.width <= 0 || vis.height <= 0 || color.a == 0)

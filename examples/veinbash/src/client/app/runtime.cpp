@@ -1,5 +1,6 @@
 #include "client/app/runtime.hpp"
 #include "client/ui/console_overlay.hpp"
+#include "client/ui/inventory_popup.hpp"
 #include "client/app/world_runtime.hpp"
 #include "client/render/view.hpp"
 #include "client/input/select_input.hpp"
@@ -51,7 +52,7 @@ bool fixed(void *opaque, const loop::LoopTick *step) {
     return true;
 }
 bool client_input_event(Client &c,const SDL_Event &event){
-    if(!console_overlay_event(c,event))input_event(c,event);
+    if(!inventory_popup_event(c,event)&&!console_overlay_event(c,event))input_event(c,event);
     return !c.failed;
 }
 bool update(void *opaque, const loop::LoopFrame *frame) {
@@ -67,7 +68,7 @@ bool update(void *opaque, const loop::LoopFrame *frame) {
         if(c.smoke)continue; // visible smoke accepts close/quit, not user gameplay input
         if(!client_input_event(c,event))return false;
     }
-    if(c.smoke||console_overlay_open(c))return !c.failed;
+    if(c.smoke||console_overlay_open(c)||inventory_popup_open(c))return !c.failed;
     const bool *keys=SDL_GetKeyboardState(nullptr);
     const auto flags=SDL_GetWindowFlags(c.window.handle);
     if(flags&SDL_WINDOW_INPUT_FOCUS){

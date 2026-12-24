@@ -1,5 +1,6 @@
 #include "content/economy_content.hpp"
 #include "simulation/economy/logistics.hpp"
+#include "simulation/world/world_identity.hpp"
 #include "veingine/ecs/component.hpp"
 #include "asset_wait.hpp"
 #include "veingine/assets/server.hpp"
@@ -155,8 +156,10 @@ int main(int argc, char **argv) {
 local costs={} for i=1,16 do costs[i]=1 end
 return {version=3,prefabs={
 {id='item',components={item_mass={unit_mass=1}}},
+{id='unique_piece',components={item_mass={unit_mass=2},instance_item={},durability={current=80,maximum=80}}},
 {id='animal',components={motion={speed=1,radius=.2}}},
 {id='bare',components={footprint={width=1,depth=1}}},
+{id='stockhouse',components={footprint={width=1,depth=1},inventory_capacity={units=4,mass_kg=10},interaction_access={offset_x=2,offset_z=0,range=1}}},
 {id='tiny_circle',components={motion={speed=1,radius=.2},footprint={width=1,depth=1}}},
 {id='mixed',components={motion={speed=1,radius=.8},footprint={width=1,depth=1},
  inventory_capacity={units=4,mass_kg=10},interaction_access={offset_x=2,offset_z=0,range=1}}}},
@@ -209,6 +212,49 @@ return {version=3,prefabs={
     check(pos&&pos->translation.x==3&&map_revision(world.map)==revision&&inventory_integrity(stock),"animal reaches destination without terrain stamp");
     logistics_destroy(log);actors_destroy(actors);world_destroy(&world);
     economy_definitions_destroy(&d);check(a::asset_release(server,h)==a::ASSET_OK,"release mixed layout");
+    const char unique_economy[]=R"LUA(return {version=2,equipment_layouts={{prefab='mixed',slots={{id='a',items={'item'},initial='item'},{id='b',items={'unique_piece'},initial='unique_piece'},{id='c',items={'unique_piece'},initial='unique_piece'}}}},construction_plans={},deposits={},recipes={}})LUA";
+    raw=load(server,type,"unique-starter.lua",unique_economy,&h,&info);
+    check(raw&&economy_resolve(*raw,mixed,&d,1<<20,error,sizeof(error)),"native authored initial unique equipment resolves");
+    uint32_t piece{},commodity_item{};check(content_find_resource(mixed,"unique_piece",&piece)&&content_find_resource(mixed,"item",&commodity_item),"authored unique resources");
+    check(world_create(&world,&mixed,{{32,48,48},1<<20,1<<20}),"authoritative starter instance world");
+    actors=actors_create(&world,{4,2,1<<20,64});InventoryConfig starter_cfg{16,4,1<<20};starter_cfg.max_instances=3;
+    log=logistics_create(&world,actors,&d,starter_cfg);stock=logistics_inventory(log);
+    uint32_t stockhouse{};check(content_find_building(mixed,"stockhouse",&stockhouse),"actual storage prefab");
+    check(actors&&log&&world_add_player(&world,stockhouse,&owner)==ecs::ECS_OK&&
+          world_place_headquarters(&world,owner,-3,1,&hq)==PLACEMENT_OK&&
+          logistics_register_building(log,hq)==INVENTORY_OK,"starter actor owner and finished nearby storage");
+    const ActorSpawn starter_spawn{owner,moving,-1,1};
+    check(actors_spawn(actors,&starter_spawn,1,&mobile)==ACTORS_OK&&logistics_register_actor(log,mobile)==INVENTORY_OK,"actual ECS actor receives mixed authored starting equipment");
+    ecs::EcsEntity first{},second{};uint32_t initial_item{};ItemInstanceView one{},two{};
+    check(inventory_slot_resource(stock,mobile,0,&initial_item)&&initial_item==commodity_item&&inventory_slot_instance(stock,mobile,1,&first)&&inventory_slot_instance(stock,mobile,2,&second)&&first.generation&&second.generation&&first!=second&&
+          world_identity(world,first)&&world_identity(world,second)==world_identity(world,first)+1&&inventory_instance_view(stock,first,&one)&&inventory_instance_view(stock,second,&two)&&one.resource==piece&&two.resource==piece&&one.durability==80&&two.durability==80&&inventory_integrity(stock),"distinct stable actual starter armor pieces");
+    ecs::EcsEntity stored{};ItemInstanceView third{};
+    check(inventory_seed_instance(stock,owner,hq,piece,&stored)==INVENTORY_OK&&stored.generation&&
+          inventory_damage_instance(stock,owner,stored,7)==INVENTORY_OK,"actual individually worn item in owned storage");
+    logistics_finish_bootstrap(log);
+    check(inventory_damage_instance(stock,owner,first,19)==INVENTORY_OK&&
+          inventory_unequip_slot(stock,owner,mobile,1)==INVENTORY_OK&&
+          logistics_equip_item_instance(log,owner,mobile,second,1)==INVENTORY_OK&&
+          inventory_slot_instance(stock,mobile,1,&bad)&&bad==second&&
+          inventory_instance_view(stock,first,&one)&&one.slot==UINT32_MAX&&one.durability==61&&
+          inventory_instance_view(stock,second,&two)&&two.slot==1&&two.durability==80&&
+          logistics_equip_item_instance(log,owner,mobile,first,1)==INVENTORY_TOOL&&
+          logistics_equip_item_instance(log,owner,mobile,first,2)==INVENTORY_OK&&
+          inventory_slot_instance(stock,mobile,2,&bad)&&bad==first&&
+          logistics_equip_item_instance(log,{},mobile,first,2)==INVENTORY_OWNER&&
+          inventory_integrity(stock),"actual exact carried item equips, occupied/foreign rejection and identity/condition preserved");
+    const auto stored_id=world_identity(world,stored);
+    check(stored_id&&logistics_equip_item_instance(log,owner,mobile,stored,2)==INVENTORY_TOOL&&
+          inventory_instance_view(stock,stored,&third)&&third.container==hq&&third.durability==73&&
+          inventory_unequip_slot(stock,owner,mobile,2)==INVENTORY_OK&&
+          logistics_equip_item_instance(log,owner,mobile,stored,2)==INVENTORY_OK&&
+          inventory_slot_instance(stock,mobile,2,&bad)&&bad==stored&&
+          inventory_instance_view(stock,stored,&third)&&third.container==mobile&&third.slot==2&&third.durability==73&&
+          inventory_instance_view(stock,first,&one)&&one.container==mobile&&one.slot==UINT32_MAX&&one.durability==61&&
+          world_identity(world,stored)==stored_id&&inventory_integrity(stock),
+          "actual nearby owned storage exact item transfers+equips atomically; occupied leaves source and condition unchanged");
+    logistics_destroy(log);actors_destroy(actors);world_destroy(&world);
+    economy_definitions_destroy(&d);check(a::asset_release(server,h)==a::ASSET_OK,"release unique starter layout");
     const char *invalid_native[]={
         "return {version=2,equipment_layouts={{prefab='animal',slots={{id='pouch',items={'item'}}}}},construction_plans={},deposits={},recipes={}}",
         "return {version=2,equipment_layouts={},construction_plans={{prefab='bare',construction={duration_ns=1,inputs={{resource='item',quantity=1}}}}},deposits={},recipes={}}",

@@ -39,6 +39,17 @@ int main(){
     c.terrain.water_enabled=false;
     check(v::path_control_texture(c,4,1,1,1<<20,&repeat,&rough_size),"dry control");
     check(v::shore_control_apply(c,shore,1<<20,repeat,rough_size)&&repeat[8+(29*32+21)*4+3]==0,"dry map has no new shoreline paint");
+    // Normalized native biome control preserves fully covered road pixels,
+    // blends only unused budget and leaves authored residual for slopes.
+    uint8_t biome[64*4]{};
+    for(uint32_t z=0;z<8;++z)for(uint32_t x=0;x<8;++x){auto *p=biome+(z*8+x)*4;
+        p[0]=x<4?255:0;p[2]=x<4?0:255;}
+    c.biome_surface=biome;c.biome_strength=192;
+    const auto road_before=at(16,16,1);
+    check(v::biome_control_apply(c,bytes,size)&&at(16,16,1)==road_before&&at(0,0,0)==192&&at(31,0,2)==192,"biome control shares road/shore budget");
+    for(size_t i=8;i<size;i+=4)check(unsigned(bytes[i])+bytes[i+1]+bytes[i+2]+bytes[i+3]<=255,"biome shared normalized budget");
+    check(v::biome_control_apply(c,copy,size)&&memcmp(copy,bytes,size)==0,"deterministic biome blend same dimensions");
+    check(!v::biome_control_apply(c,copy,size-1),"invalid biome texture size rejected");
     free(bytes);free(copy);free(repeat);
-    puts("terrain paint: capsule, fade, road priority, physical shore blend, deterministic control and bounded scratch passed");
+    puts("terrain paint: capsule, fade, road priority, physical shore/biome blend, deterministic control and bounded scratch passed");
 }

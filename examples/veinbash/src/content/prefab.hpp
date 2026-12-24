@@ -1,6 +1,7 @@
 #pragma once
 #include "veingine/schema/schema.hpp"
 #include "content/economy_capabilities.hpp"
+#include "content/mobility.hpp"
 namespace veingine::examples::veinbash {
 // An immutable authored ECS composition. No category object or copied field
 // mirror: each payload exists once and may be shared by multiple catalogs.
@@ -14,13 +15,17 @@ struct Health {float hp;};
 struct Motion {float speed,radius;};
 struct Vision {float sight;};
 struct Attack {float damage,reach;uint64_t period_ns,impact_ns;};
+// Shared, immutable authored source metadata; not copied into every actor.
+// Attack.damage is still the sole incident magnitude.
+struct AttackDamageProfile {char key[128];};
+struct ArmorProfileKey {char key[128];};
 struct Appearance {char race[128];float scale_min{1},scale_max{1};};
 struct Footprint {float width,depth,foundation_max_height_delta;};
 struct ItemMass {float unit_mass;};
 // Presence of instance_item means physical individual entities, not commodity stacks.
 struct Durability {uint32_t current,maximum;};
 extern const schema::Schema identity_schema, mesh_schema, health_schema, motion_schema, vision_schema,
-    attack_schema, appearance_schema, footprint_schema, item_mass_schema,instance_item_schema,durability_schema,cargo_visible_schema;
+    attack_schema, attack_damage_profile_schema, locomotion_profile_schema, armor_profile_schema, appearance_schema, footprint_schema, item_mass_schema,instance_item_schema,durability_schema,cargo_visible_schema;
 const schema::Schema *const *prefab_schemas(uint32_t *count);
 inline const void *prefab_component(const PrefabDefinition &prefab,const schema::Schema &type){
     for(uint32_t i=0;i<prefab.component_count;++i)if(prefab.components[i].schema==&type)return prefab.components[i].value;
@@ -35,6 +40,9 @@ inline const Health *prefab_health(const PrefabDefinition &p){return prefab_valu
 inline const Motion *prefab_motion(const PrefabDefinition &p){return prefab_value<Motion>(p,motion_schema);}
 inline const Vision *prefab_vision(const PrefabDefinition &p){return prefab_value<Vision>(p,vision_schema);}
 inline const Attack *prefab_attack(const PrefabDefinition &p){return prefab_value<Attack>(p,attack_schema);}
+inline const ArmorProfileKey *prefab_armor_profile(const PrefabDefinition &p){return prefab_value<ArmorProfileKey>(p,armor_profile_schema);}
+inline const AttackDamageProfile *prefab_attack_damage_profile(const PrefabDefinition &p){return prefab_value<AttackDamageProfile>(p,attack_damage_profile_schema);}
+inline const LocomotionProfileKey *prefab_locomotion_profile(const PrefabDefinition &p){return prefab_value<LocomotionProfileKey>(p,locomotion_profile_schema);}
 inline const Appearance *prefab_appearance(const PrefabDefinition &p){return prefab_value<Appearance>(p,appearance_schema);}
 inline const Footprint *prefab_footprint(const PrefabDefinition &p){return prefab_value<Footprint>(p,footprint_schema);}
 // Authored public carrying-presentation policy, not inventory state.

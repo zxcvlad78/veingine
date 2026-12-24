@@ -30,6 +30,7 @@ namespace detail {
 bool active_frame(UiContext *);
 bool fail(UiContext *, UiStatus);
 bool rect_valid(UiRect);
+bool uv_valid(UiRect);
 bool color_valid(UiColor);
 bool font_metrics_valid(const UiFont &);
 bool glyph_metrics_valid(const UiGlyph &);

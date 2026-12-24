@@ -102,15 +102,15 @@ ecs::EcsEntity section_entity(Client &c,ecs::EcsEntity actor,uint32_t index){
 bool region_layers(Client &c,ecs::EcsEntity actor,const ActorSkinAsset &skin,const r3::SkinRenderer &pose){
     auto *stock=logistics_inventory(c.match->logistics);uint32_t expected_count=0,actual{};
     for(uint32_t i=0;i<skin.section_count;++i){
-        const auto &section=skin.sections[i];uint32_t item{};bool missing{},active=true,covered=false;
-        CHECK(anatomy_region_missing(c.match->world,actor,section.region,&missing));
+        const auto &section=skin.sections[i];uint32_t item{};AnatomyRegionState state{};bool active=true,covered=false;
+        CHECK(anatomy_region_state(c.match->world,actor,section.region,&state));
         if(section.slot!=UINT32_MAX){
             CHECK(inventory_slot_resource(stock,actor,section.slot,&item));active=item==section.resource;
         }
-        if(missing&&section.cover_slot!=UINT32_MAX){
+        if(state==ANATOMY_CUT_BOUNDARY&&section.cover_slot!=UINT32_MAX){
             CHECK(inventory_slot_resource(stock,actor,section.cover_slot,&item));covered=item==section.cover_resource;
         }
-        const bool present=active&&!missing,cap=active&&missing&&!covered&&section.missing.generation;
+        const bool present=active&&state==ANATOMY_PRESENT,cap=active&&state==ANATOMY_CUT_BOUNDARY&&!covered&&section.missing.generation;
         expected_count+=present||cap;
         CHECK(visible_binding(c,actor,section.present,section.present_material,present,pose));
         if(section.missing.generation)CHECK(visible_binding(c,actor,section.missing,section.missing_material,cap,pose));
@@ -211,9 +211,120 @@ bool restored_multi(Client &c,const char *prefix,ecs::EcsEntity road,ecs::EcsEnt
     return true;
 }
 
+
+// Test fixture only: unequip real reservations, not visual suppression. This
+// isolates biological section topology from the independent garment problem.
+bool jointed_unequip(Client &c,ecs::EcsEntity actor){
+    auto &m=*c.match;auto *stock=logistics_inventory(m.logistics);
+    const InventoryEquipmentSlot *layout{};uint32_t count{};
+    CHECK(inventory_equipment_layout(stock,actor,&layout,&count));
+    const auto owner=world_owner(m.world,actor);
+    for(uint32_t i=0;i<count;++i){
+        uint32_t item{};CHECK(inventory_slot_resource(stock,actor,i,&item));
+        if(item==inventory_no_item)continue;
+        const uint32_t released=item;uint64_t before{},after{},reserved{},remaining{};
+        CHECK(inventory_quantity(stock,actor,item,&before)&&
+              inventory_equipped_quantity(stock,actor,item,&reserved)&&reserved&&
+              match_unequip_slot(&m,owner,actor,i)==INVENTORY_OK&&
+              inventory_slot_resource(stock,actor,i,&item)&&item==inventory_no_item&&
+              inventory_quantity(stock,actor,released,&after)&&after==before&&
+              inventory_equipped_quantity(stock,actor,released,&remaining)&&remaining+1==reserved);
+    }
+    return inventory_integrity(stock);
+}
+bool jointed_ref(Client &c,ecs::EcsEntity actor,const char *field,AnatomyRegionRef *ref){
+    ActorView view{};return world_body_view(c.match->world,actor,&view)&&
+        anatomy_region_resolve(c.match->world,view.definition,"jointed.human",field,ref);
+}
+bool jointed_state(Client &c,ecs::EcsEntity actor,const char *field,AnatomyRegionState expected){
+    AnatomyRegionRef ref{};AnatomyRegionState actual{};
+    return jointed_ref(c,actor,field,&ref)&&anatomy_region_state(c.match->world,actor,ref,&actual)&&actual==expected;
+}
+bool jointed_injure(Client &c,ecs::EcsEntity actor,const char *field){
+    auto &w=c.match->world;AnatomyRegionRef ref{};AnatomyImpactPlan plan{};bool fatal{};
+    const bool ok=jointed_ref(c,actor,field,&ref)&&anatomy_plan_begin(w,actor,&plan)&&
+        anatomy_plan_injure(w,plan,ref,0,10)&&anatomy_plan_preflight(w,plan,&fatal)&&!fatal&&anatomy_plan_commit(w,plan);
+    if(!ok)anatomy_plan_abort(w,plan);
+    return ok;
+}
+bool jointed_frame(Client &c,const char *prefix,const char *rig,const char *stage,ecs::EcsEntity actor,
+                   const ActorSkinAsset &skin,r3::SkinRenderer *same){
+    CHECK(refresh(c,1e-20));
+    const auto body=actor_visual_body(c.present,c.actor_visual_ids,actor);
+    const auto *pose=get<r3::SkinRenderer>(c,body,c.render_ids.skin);
+    CHECK(pose&&(!same->palette.generation||same_pose(*same,*pose))&&region_layers(c,actor,skin,*pose));
+    *same=*pose;
+    char path[1024]{};const int n=snprintf(path,sizeof(path),"%s-%s-%s.bmp",prefix,rig,stage);
+    CHECK(n>0&&size_t(n)<sizeof(path)&&draw(&c,nullptr)&&capture(c,path));
+    printf("Actual jointed %s %s: sections=%u pose=%u/%u %.8f\n",rig,stage,skin.section_count,pose->frame_a,pose->frame_b,double(pose->mix));
+    return true;
+}
+bool jointed_body_smoke(Client &c,const char *prefix,bool restored){
+    auto &m=*c.match;auto *stock=logistics_inventory(m.logistics);
+    const char *rigs[]{"roadwarden","salvager"};
+    ecs::EcsEntity actors[2]{};
+    for(uint32_t i=0;i<(restored?1u:2u);++i){
+        if(!restored)actors[i]=fixture::subject(m,rigs[i],c.local_player);
+        else visit_actors(c,[&](ecs::EcsEntity actor,const ActorView &a,const scene::Transform &){
+            if(a.owner==m.players[c.local_player].entity&&!strcmp(c.content->actors[a.definition]->id,rigs[i])&&
+                jointed_state(c,actor,"right_upper_arm",ANATOMY_CUT_BOUNDARY)&&jointed_state(c,actor,"left_thigh",ANATOMY_CUT_BOUNDARY))actors[i]=actor;
+        });
+        CHECK(actors[i].generation&&jointed_unequip(c,actors[i]));
+    }
+    const auto tick=m.tick;bool baseline=false;
+    const uint32_t count=restored?1u:2u;
+    const ActorSkinAsset *skins[2]{};
+    r3::SkinRenderer poses[2]{};
+    auto select=[&](uint32_t i){
+        const auto *at=local(c,actors[i]);if(!at)return false;
+        c.cx=at->translation.x;c.cz=at->translation.z;c.height=c.config->min_height;
+        selection_clear(c.selection);return selection_add(c.selection,actors[i]);
+    };
+    // Capture both intact actors before any cut, so original unsplit baseline
+    // compares exactly the same world and not a different previously cut actor.
+    for(uint32_t i=0;i<count;++i){
+        const auto actor=actors[i];ActorView av{};
+        CHECK(world_actor_view(m.world,actor,&av)&&av.definition<c.assets.actor_count);
+        const auto &skin=c.assets.skins[av.definition];skins[i]=&skin;
+        CHECK(skin.section_count==14||(!restored&&!skin.section_count));
+        if(!i)baseline=!skin.section_count;else CHECK(baseline==!skin.section_count);
+        for(uint32_t j=0;j<skin.section_count;++j){
+            const auto &v=skin.sections[j];
+            CHECK(v.slot==UINT32_MAX&&!v.missing.generation&&v.cover_slot==UINT32_MAX);
+        }
+        CHECK(refresh(c,.25)&&refresh(c,skin.transition_seconds+.137)&&select(i));
+        if(restored){
+            CHECK(jointed_state(c,actor,"right_forearm",ANATOMY_ANCESTOR_MISSING)&&
+                  jointed_state(c,actor,"right_hand",ANATOMY_ANCESTOR_MISSING)&&
+                  jointed_state(c,actor,"left_shin",ANATOMY_ANCESTOR_MISSING)&&
+                  jointed_state(c,actor,"left_foot",ANATOMY_ANCESTOR_MISSING));
+            CHECK(jointed_frame(c,prefix,"restored",rigs[i],actor,skin,poses+i));
+        }else CHECK(jointed_frame(c,prefix,rigs[i],"intact",actor,skin,poses+i));
+    }
+    if(!restored&&!baseline)for(uint32_t i=0;i<count;++i){
+        const auto actor=actors[i];const auto &skin=*skins[i];CHECK(select(i));
+        const char *fields[]{"right_hand","right_forearm","right_upper_arm","left_foot","left_shin","left_thigh"};
+        const char *stages[]{"hand","forearm","upper_arm","foot","shin","thigh"};
+        for(uint32_t j=0;j<6;++j){
+            CHECK(jointed_injure(c,actor,fields[j])&&jointed_state(c,actor,fields[j],ANATOMY_CUT_BOUNDARY));
+            if(j==1||j==2)CHECK(jointed_state(c,actor,fields[0],ANATOMY_ANCESTOR_MISSING));
+            if(j==2)CHECK(jointed_state(c,actor,fields[1],ANATOMY_ANCESTOR_MISSING));
+            if(j==4||j==5)CHECK(jointed_state(c,actor,fields[3],ANATOMY_ANCESTOR_MISSING));
+            if(j==5)CHECK(jointed_state(c,actor,fields[4],ANATOMY_ANCESTOR_MISSING));
+            CHECK(jointed_frame(c,prefix,rigs[i],stages[j],actor,skin,poses+i));
+        }
+    }
+    CHECK(m.tick==tick&&inventory_integrity(stock));
+    puts(restored?"Jointed actual body restore: real saved inherited loss and carried wardrobe preserved PASS":
+         baseline?"Jointed intact original body visual baseline PASS":
+         "Jointed actual body: both rigs, intact/hand/forearm/arm/foot/shin/thigh, actual unequipped stock retained PASS");
+    return true;
+}
+
 }
 bool smoke_scarred_equipment(Client &c,const char *prefix){
     CHECK(c.match&&c.content&&prefix&&*prefix);
+    if(ecsdb::database_find(c.match->world.prefab_database,"jointed.human"))return jointed_body_smoke(c,prefix,false);
     auto &m=*c.match;auto *stock=logistics_inventory(m.logistics);
     const auto human=fixture::subject(m,"roadwarden",c.local_player),wolf=fixture::subject(m,"ash_wolf",1);
     const auto owner=world_owner(m.world,human);
@@ -331,6 +442,7 @@ bool smoke_scarred_equipment(Client &c,const char *prefix){
 }
 bool smoke_scarred_restored(Client &c,const char *prefix){
     CHECK(c.match&&c.match->tick&&c.match->initial_count==0&&c.content);
+    if(ecsdb::database_find(c.match->world.prefab_database,"jointed.human"))return jointed_body_smoke(c,prefix,true);
     ecs::EcsEntity human{},left_road{},left_salvager{};uint32_t found=0,regions=0;
     visit_actors(c,[&](ecs::EcsEntity e,const ActorView &a,const scene::Transform &){
         if(a.owner!=c.match->players[c.local_player].entity)return;

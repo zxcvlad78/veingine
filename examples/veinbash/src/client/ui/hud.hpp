@@ -7,8 +7,6 @@ namespace veingine::examples::veinbash {
 inline constexpr int hud_min_window_width=960,hud_min_window_height=640;
 inline constexpr uint32_t hud_vertex_budget=65536; // bounded UI draw storage
 inline constexpr uint32_t hud_ring_samples=32;
-using HudGroundProjector=bool (*)(void *,float,float,ui::UiPoint *);
-void hud_selection_ring(ui::UiContext *,float x,float z,float radius,float width,ui::UiColor,uint32_t samples,HudGroundProjector,void *);
 struct HudLayout {
     ui::UiRect top,top_title,top_resources,top_population,map_frame,map,details_frame,portrait,details,commands_frame,command_cells[HUD_ACTION_COUNT],global_build,commands_heading,inventory_frame,inventory_heading,inventory,status,roster,group_cells[max_control_groups];
     uint32_t group_count;
@@ -38,8 +36,8 @@ struct InventoryTotals;
 // Selected-unit details are independent of optional inventory capability.
 // Keep the actual stock quantity visible even for a long authored name.
 bool hud_headquarters_stock_text(char *,size_t,const char *name,const char *quantity);
-void hud_actor_motion_text(char *,size_t,float speed,const InventoryTotals *);
-void hud_actor_phase_text(char *,size_t,const char *phase,const char *subject,const InventoryTotals *);
+void hud_actor_motion_text(char *,size_t,float speed);
+void hud_actor_phase_text(char *,size_t,const char *phase,const char *subject);
 // Font metric-aware single-line label: vertical centering, bounded shrinking,
 // UTF-8 scalar-safe ellipsis rather than clipping half a glyph.
 bool hud_label(ui::UiContext *,const ui::UiFont &,ui::UiRect,const char *,ui::UiColor,float scale);

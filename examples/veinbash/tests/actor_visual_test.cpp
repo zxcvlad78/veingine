@@ -112,7 +112,7 @@ static void construction_lod(v::ClientAssets &assets,e::EcsWorld *world,const r:
 }
 // Renderer lifecycle fixture only: callback inputs simulate a validated
 // reader; actual anatomical authority/finite crafting is tested through SDL.
-struct SectionRead {bool missing{},covered{};};
+struct SectionRead {bool missing{},covered{},ancestor{};};
 static bool section_slot(void *opaque,uint32_t slot,uint32_t *resource){
     const auto &read=*static_cast<const SectionRead *>(opaque);
     if(slot==0)*resource=7;
@@ -120,8 +120,9 @@ static bool section_slot(void *opaque,uint32_t slot,uint32_t *resource){
     else return false;
     return true;
 }
-static bool section_region(void *opaque,v::AnatomyRegionRef,bool *missing){
-    *missing=static_cast<const SectionRead *>(opaque)->missing;return true;
+static bool section_region(void *opaque,v::AnatomyRegionRef,v::AnatomyRegionState *state){
+    const auto &read=*static_cast<const SectionRead *>(opaque);
+    *state=read.ancestor?v::ANATOMY_ANCESTOR_MISSING:read.missing?v::ANATOMY_CUT_BOUNDARY:v::ANATOMY_PRESENT;return true;
 }
 static void sparse_regions(){
     auto *world=e::ecs_create({4,32,32});check(world,"region fixture world");
@@ -155,7 +156,13 @@ static void sparse_regions(){
     source.covered=false;
     check(v::actor_regions_update(world,ids,visual,assets,skin,proxy,pose,read,&dirty)&&dirty&&
           v::actor_regions_reconcile(world,ids,visual,assets,skin,proxy,body,read)&&v::actor_regions_parts(world,visual,proxy,current,2,&count)&&
-          count==1&&current[0]!=intact[0]&&v::actor_regions_detach(world,visual,proxy)&&e::ecs_entity_count(world)==2,"uncover recreates valid generation then cleans all children");
+          count==1&&current[0]!=intact[0],"uncover recreates valid generation");
+    const auto stump=current[0];source.ancestor=true;
+    check(v::actor_regions_update(world,ids,visual,assets,skin,proxy,pose,read,&dirty)&&dirty&&
+          v::actor_regions_reconcile(world,ids,visual,assets,skin,proxy,body,read)&&
+          v::actor_regions_parts(world,visual,proxy,nullptr,0,&count)&&!count&&!e::ecs_alive(world,stump)&&
+          v::actor_regions_detach(world,visual,proxy)&&e::ecs_entity_count(world)==2,"ancestor loss retires child stump even without a replacement");
+    source.ancestor=false;
     // A one-free-entity limit fails on the second section; attach rolls back
     // both the first child and its sparse list, leaving no orphan.
     e::EcsEntity blocker{};check(e::ecs_spawn(world,{nullptr,0},&blocker)==e::ECS_OK,"reserve one remaining entity");
@@ -177,9 +184,9 @@ static bool partition_slot(void *opaque,uint32_t slot,uint32_t *resource){
     if(slot>=2)return false;
     *resource=static_cast<const PartitionRead *>(opaque)->item[slot];return true;
 }
-static bool partition_region(void *opaque,v::AnatomyRegionRef region,bool *missing){
+static bool partition_region(void *opaque,v::AnatomyRegionRef region,v::AnatomyRegionState *state){
     if(region.part>=2)return false;
-    *missing=static_cast<const PartitionRead *>(opaque)->missing[region.part];return true;
+    *state=static_cast<const PartitionRead *>(opaque)->missing[region.part]?v::ANATOMY_CUT_BOUNDARY:v::ANATOMY_PRESENT;return true;
 }
 static void partitioned_wearables(const v::ClientAssets &assets,const v::ActorSkinAsset &original){
     auto *world=e::ecs_create({32,64,64});check(world,"partition fixture world");

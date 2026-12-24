@@ -3,6 +3,10 @@
 #include "veingine/platform/window.hpp"
 #include "veingine/ui/box.hpp"
 #include "veingine/ui/context.hpp"
+#include "veingine/ui/tree.hpp"
+#include "veingine/ecs/world.hpp"
+#include "veingine/ecs/entity.hpp"
+#include "veingine/ecs/component.hpp"
 #include "veingine/ui_gl/renderer.hpp"
 #include <GL/glew.h>
 #include <stdio.h>
@@ -102,6 +106,40 @@ int main() {
     check(read_rgba({64, 64, 1, 1}, px, 4, &e) && px[0] == 255 && px[2] == 0, "box center");
     check(read_rgba({64, 126, 1, 1}, px, 4, &e) && px[0] == 255 && px[1] == 255 && px[2] == 255,
           "box border");
+    // Retained ECS drag preview is drawn after the target, uses actual
+    // renderer texture/alpha and clipping, then disappears on the one drop.
+    using namespace veingine::ecs;
+    auto *world=ecs_create({8,ui_component_count(),8});
+    auto *tree=ui_tree_create({8,4,0});UiComponents ids{};
+    check(world&&tree&&ui_register_components(world,&ids)==ECS_OK,"drag ECS create");
+    auto spawn=[&](float x,float y,float width,float height,EcsEntity *out){
+        Node n{};n.position_type=PositionType::Absolute;n.left=veingine::ui::px(x);n.top=veingine::ui::px(y);
+        n.width=veingine::ui::px(width);n.height=veingine::ui::px(height);
+        return ui_node_spawn(world,ids,n,{},out)==ECS_OK;
+    };
+    EcsEntity source{},destination{};
+    const DragSource drag{{1,{71,9},2},3,{white.id,{0,1,1,-1},{10,10},{1,0,0,.5f}},{2,2},true};
+    const DropTarget drop{1,{2,{101,9},3},true};
+    const BackgroundColor green{{0,1,0,1}};
+    check(spawn(2,2,12,12,&source)&&spawn(30,10,20,20,&destination)&&
+          ecs_add(world,source,ids.drag_source,&drag)==ECS_OK&&ecs_add(world,destination,ids.drop_target,&drop)==ECS_OK&&
+          ecs_add(world,destination,ids.background,&green)==ECS_OK&&ui_tree_layout(tree,world,ids,{0,0,64,64})==TREE_OK,"drag source/target");
+    UiTreeRoute route{};
+    auto interact=[&](UiPoint point,bool held,bool press,bool release){
+        return ui_tree_interact(tree,{point,0,held,press,release,0,nullptr,0},&route)==TREE_OK;
+    };
+    auto render_tree=[&](){
+        glClearColor(0,0,1,1);glClear(GL_COLOR_BUFFER_BIT);
+        return ui_begin(c,{0,0,64,64},{})==UI_OK&&ui_tree_draw(tree,c)==TREE_OK&&ui_end(c)==UI_OK&&
+            ui_draw_data(c,&data)==UI_OK&&ui_gl_draw(&r,data,64,64,{0,0,128,128},&e);
+    };
+    check(interact({5,5},true,true,false)&&interact({32,16},true,false,false)&&route.drag_started.entity==source&&
+          ui_tree_drag_view(tree).target.entity==destination&&render_tree(),"real drag preview");
+    check(read_rgba({72,87,1,1},px,4,&e)&&px[0]>=126&&px[0]<=129&&px[1]>=126&&px[1]<=129&&px[2]==0,"preview alpha over target");
+    check(read_rgba({62,87,1,1},px,4,&e)&&px[0]==0&&px[1]==255&&px[2]==0,"target outside preview");
+    check(interact({32,16},false,false,true)&&route.drop.source.entity==source&&route.drop.target.entity==destination&&render_tree(),"one drop removes preview");
+    check(read_rgba({72,87,1,1},px,4,&e)&&px[0]==0&&px[1]==255&&px[2]==0,"no ghost after release");
+    ui_tree_destroy(tree);ecs_destroy(world);
     ui_destroy(c);
     ui_gl_destroy(&r);
     texture_destroy(&white);

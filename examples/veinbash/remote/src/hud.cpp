@@ -132,7 +132,7 @@ void hud_close(HudState *h){
     ui::ui_tree_destroy(h->tree);ecs::ecs_destroy(h->world);graphics::texture_destroy(&h->marks);minimap_markers_destroy(&h->marker_cache);free(h->marker_pixels);free(h->marker_previous);
     hud_canvas_close(h->font,h->font_texture,&h->canvas,h->gl);*h={};
 }
-bool hud_draw(HudState &h,View &v,const server::RemoteClient *remote,const HudModel &model){
+bool hud_draw(HudState &h,View &v,const server::RemoteService *remote,const HudModel &model){
     const auto *p=server::remote_projection(remote);const auto &a=v.assets->client;
     const auto *cfg=client_config(a);const auto *c=client_content(a);const auto *economy=client_economy(a);
     const auto *tex=atlas(a);const auto *base=static_cast<const graphics::Texture *>(assets::asset_get(a.server,a.minimap,a.texture_type));
@@ -145,24 +145,7 @@ bool hud_draw(HudState &h,View &v,const server::RemoteClient *remote,const HudMo
     const ui::UiColor white{1,1,1,1};char line[320]{};
     auto label=[&](ui::UiRect box,const char *s,ui::UiColor tint,float scale=.8f){return hud_label(h.canvas,h.font.font,box,s,tint,scale);};
     if(ui::ui_begin(h.canvas,{0,0,float(v.w),float(v.h)},{})!=ui::UI_OK)return false;
-    // Selection ring follows the same rendered pose used by hit testing;
-    // ground/deck height is sampled from authored world surface, not guessed.
-    if(const auto *selected=server::projection_find(*p,model.selection);selected&&selected->owned&&selected->movable){
-        const uint32_t index=uint32_t(selected-p->current);const auto *pose=view_presented_pose(v,*p,index);
-        if(pose){
-            struct Ground {View *view;const Content *content;float above;};
-            Ground g{&v,c,pose->translation.y+cfg->max_height};
-            const float radius=prefab_radius(*c->actors[v.proxies[index].definition])+cfg->selection_ring_padding;
-            hud_selection_ring(h.canvas,pose->translation.x,pose->translation.z,radius,cfg->selection_ring_width,valid,hud_ring_samples,
-                [](void *user,float x,float z,ui::UiPoint *out){
-                    const auto &g=*static_cast<Ground *>(user);const float origin[]{x,g.above,z},ray[]{0,-1,0};double distance{};
-                    r3::ScreenPoint3D point{};
-                    if(!world_surface_raycast(g.content->terrain,origin,ray,&distance)||
-                       !r3::project3d(&point,g.view->vp,{x,float(double(g.above)-distance+.08),z},float(g.view->w),float(g.view->h)))return false;
-                    *out={point.x,point.y};return true;
-                },&g);
-        }
-    }
+
     hud_frame(h.canvas,tex->id,art,l.top);hud_lower_frame(h.canvas,tex->id,art,l,float(v.w));
     auto title=l.top_title;if(l.global_build.width>0)title.width=fmaxf(0,l.global_build.x-title.x-4);
     bool ok=label(title,cfg->scenario_title,accent);

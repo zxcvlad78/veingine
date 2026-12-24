@@ -1,3 +1,4 @@
+#include "simulation/actors/mobility.hpp"
 #include "simulation/economy/construction_detail.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/query.hpp"
@@ -299,6 +300,7 @@ bool construction_tick(Construction *c,uint64_t dt) {
                     t.route={};t.phase=CONSTRUCTION_WORKING;
                 }else if(m->state==MOVE_ARRIVED){pause(c,t,CONSTRUCTION_BLOCKED,true);}
                 else{
+                    if(mobility_immobile(*c->world,t.worker))continue;
                     const bool unavailable=m->state==MOVE_NO_PATH||m->state==MOVE_STALE;
                     const bool stalled=c->defs->blocked_retry_ns?
                         actors_route_stalled(c->actors,t.worker,dt,c->defs->blocked_retry_ns,&t.progress):

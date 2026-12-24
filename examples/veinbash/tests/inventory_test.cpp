@@ -321,6 +321,69 @@ void ownership_capture(){
           inventory_transfer(l,next,captured,destination,{0,2})==INVENTORY_OK&&qty(l,captured,0)==1&&qty(l,destination,0)==2&&inventory_integrity(l),"shared ownership changes instantly invalidate old inventory authority");
     inventory_destroy(l);ecs::ecs_destroy(w);
 }
+void unique_starter(){
+    constexpr char source[]=R"LUA(return {version=3,prefabs={
+      {id='ore',components={item_mass={unit_mass=1}}},
+      {id='relic',components={item_mass={unit_mass=2},instance_item={},durability={current=100,maximum=100}}},
+      {id='worker',components={motion={speed=1,radius=.2},inventory_capacity={units=5,mass_kg=10}}},
+      {id='hall',components={footprint={width=1,depth=1}}}},
+      map={columns=4,rows=4,cell_size=2,costs={1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},starts={{id='a',building='hall',x=-3,z=-3}}}})LUA";
+    Content c{};char error[128]{};check(content_load(&c,source,sizeof(source)-1,{64,65536,1<<20,65536,100000},error,sizeof(error)),error);
+    uint32_t ore{},relic{};check(content_find_resource(c,"ore",&ore)&&content_find_resource(c,"relic",&relic),"starter authored resource keys");
+    const InventoryEquipmentSlot slots[]{{"a",&ore,1,ore},{"b",&relic,1,relic},{"c",&relic,1,relic}};
+    InventoryConfig cfg{16,8,budget};cfg.max_instances=2;
+    World no_identity{};check(world_create(&no_identity,&c,{{32,48,48},1<<20}),"explicit no identity world");
+    check(!inventory_create(no_identity.ecs,&c,cfg,no_identity.owner,no_identity.inventory_capacity,&no_identity),"unique items require actual stable identity index");world_destroy(&no_identity);
+    World w{};check(world_create(&w,&c,{{32,48,48},1<<20,1<<20}),"unique starter authority");
+    auto *l=inventory_create(w.ecs,&c,cfg,w.owner,w.inventory_capacity,&w);check(l,"starter ledger");
+    const auto owner=spawn(w.ecs),bad=spawn(w.ecs),src=spawn(w.ecs),dst=spawn(w.ecs),blocked=spawn(w.ecs);
+    check(inventory_attach(l,bad,owner,{3,4},slots,3)==INVENTORY_OK&&inventory_attach(l,src,owner,{5,8},slots,3)==INVENTORY_OK&&
+          inventory_attach(l,dst,owner,{3,6},slots,3)==INVENTORY_OK&&inventory_attach(l,blocked,owner,{5,8},slots,3)==INVENTORY_OK,"actual mixed starter slots including failing mass capacity");
+    veingine::ecsdb::SnapshotEntity addresses[32]{};uint32_t count{};uint64_t issued{},after{};
+    const auto live=ecs::ecs_entity_count(w.ecs);
+    check(world_identity_collect(w,addresses,32,&count,&issued)&&inventory_seed_slots(l,owner,bad)==INVENTORY_CAPACITY&&
+          ecs::ecs_entity_count(w.ecs)==live&&world_identity_collect(w,addresses,32,&count,&after)&&after==issued&&
+          qty(l,bad,ore)==0&&qty(l,bad,relic)==0&&inventory_stats(l).used_instances==0&&inventory_integrity(l),
+          "failed actual staged spawn mass rollback leaves zero stock, instances and identity watermark");
+    for(uint32_t slot=0;slot<3;++slot){uint32_t resource{};ecs::EcsEntity item{};check(inventory_slot_resource(l,bad,slot,&resource)&&resource==inventory_no_item&&inventory_slot_instance(l,bad,slot,&item)&&!item.generation,"failed starter reserves no slots");}
+    check(inventory_seed_slots(l,owner,src)==INVENTORY_OK&&inventory_integrity(l),"atomic mixed unique starter publication");
+    ecs::EcsEntity a{},b{},commodity{};check(inventory_slot_instance(l,src,0,&commodity)&&!commodity.generation&&
+          inventory_slot_instance(l,src,1,&a)&&inventory_slot_instance(l,src,2,&b)&&a.generation&&b.generation&&a!=b&&
+          world_identity(w,a)==issued+1&&world_identity(w,b)==issued+2&&qty(l,src,ore)==1&&qty(l,src,relic)==2&&
+          world_identity_collect(w,addresses,32,&count,&after)&&after==issued+2,"stable identities published in authored slot order, no aggregate double count");
+    const auto old_count=ecs::ecs_entity_count(w.ecs);check(inventory_seed_slots(l,owner,src)==INVENTORY_INVALID&&inventory_seed_slots(l,owner,blocked)==INVENTORY_LIMIT&&
+          ecs::ecs_entity_count(w.ecs)==old_count&&world_identity_collect(w,addresses,32,&count,&after)&&after==issued+2&&qty(l,blocked,ore)==0&&qty(l,blocked,relic)==0,"duplicate or instance pool exhaustion leaves stock/identity unchanged");
+    check(inventory_damage_instance(l,owner,a,27)==INVENTORY_OK&&inventory_unequip_slot(l,owner,src,1)==INVENTORY_OK&&
+          inventory_seed(l,owner,dst,{ore,1})==INVENTORY_OK&&inventory_equip_slot(l,owner,dst,0,ore)==INVENTORY_OK&&
+          inventory_transfer_and_equip_instance(l,owner,a,dst,0)==INVENTORY_TOOL&&qty(l,src,relic)==2&&qty(l,dst,relic)==0,
+          "incompatible/occupied target does not relocate exact item");
+    check(inventory_transfer_and_equip_instance(l,owner,a,dst,1)==INVENTORY_OK&&inventory_slot_instance(l,dst,1,&commodity)&&commodity==a&&
+          inventory_transfer_and_equip_instance(l,owner,b,dst,2)==INVENTORY_TOOL,"transfer+equip is one exact reservation; worn source cannot transfer");
+    check(inventory_unequip_slot(l,owner,src,2)==INVENTORY_OK&&inventory_transfer_and_equip_instance(l,owner,b,dst,1)==INVENTORY_TOOL&&
+          inventory_slot_instance(l,dst,1,&commodity)&&commodity==a&&qty(l,src,relic)==1&&qty(l,dst,relic)==1,"occupied compatible slot refuses other physical item");
+    ItemInstanceView av{},bv{};const auto before_seal=inventory_stats(l).allocated_bytes;
+    check(inventory_instance_view(l,a,&av)&&av.container==dst&&av.slot==1&&av.durability==73&&inventory_instance_view(l,b,&bv)&&bv.container==src&&bv.slot==inventory_no_item&&bv.durability==100&&
+          world_identity(w,a)==issued+1&&world_identity(w,b)==issued+2,"physical per-piece condition and stable identity survive transfer");
+    inventory_finish_bootstrap(l);check(inventory_stats(l).allocated_bytes<before_seal&&inventory_seed_slots(l,owner,blocked)==INVENTORY_SEALED&&inventory_integrity(l),"cold scratch freed at seal, no later grants");
+    inventory_destroy(l);world_destroy(&w);
+    World exhausted{};check(world_create(&exhausted,&c,{{16,48,48},1<<20,1<<20}),"entity/identity limit world");
+    l=inventory_create(exhausted.ecs,&c,cfg,exhausted.owner,exhausted.inventory_capacity,&exhausted);check(l,"limited ledger");
+    const auto o=spawn(exhausted.ecs),container_id=spawn(exhausted.ecs);
+    check(inventory_attach(l,container_id,o,{5,8},slots,3)==INVENTORY_OK,"limited starter attach");
+    while(ecs::ecs_entity_count(exhausted.ecs)+1<exhausted.max_entities)spawn(exhausted.ecs);
+    check(inventory_seed_slots(l,o,container_id)==INVENTORY_LIMIT&&qty(l,container_id,ore)==0&&qty(l,container_id,relic)==0&&inventory_integrity(l),"insufficient ECS entity capacity is atomic");
+    inventory_destroy(l);world_destroy(&exhausted);
+    // A separate unpublished candidate with a used-up stable-ID watermark
+    // exercises the exact identity capacity check rather than ECS slots.
+    uint64_t scratch[1]{};
+    check(world_create(&exhausted,&c,{{16,48,48},1<<20,1<<20}),"identity-only limit world");
+    l=inventory_create(exhausted.ecs,&c,cfg,exhausted.owner,exhausted.inventory_capacity,&exhausted);check(l,"identity-only ledger");
+    const auto o2=spawn(exhausted.ecs),container2=spawn(exhausted.ecs);
+    check(inventory_attach(l,container2,o2,{5,8},slots,3)==INVENTORY_OK&&world_identity_restore(exhausted,nullptr,0,UINT64_MAX,scratch,1)&&
+          inventory_seed_slots(l,o2,container2)==INVENTORY_LIMIT&&world_identity_collect(exhausted,addresses,32,&count,&after)&&after==UINT64_MAX&&qty(l,container2,ore)==0&&qty(l,container2,relic)==0&&inventory_integrity(l),"stable identity exhausted before any item/stock publication");
+    inventory_destroy(l);world_destroy(&exhausted);content_destroy(&c);
+    puts("Unique starter: mixed batch, private rollback, exact item transfer+equip, stable ID and seal PASS");
+}
 void unique_items(){
     constexpr char source[]=R"LUA(return {version=3,prefabs={
       {id='ore',components={item_mass={unit_mass=1}}},
@@ -348,7 +411,7 @@ void unique_items(){
           inventory_damage_instance(l,owner,a,40)==INVENTORY_OK&&inventory_damage_instance(l,owner,b,10)==INVENTORY_OK,
           "actual native durability per item");
     InventoryTotals totals{};ResourceAmount rows[2]{};ItemInstanceView items[2]{};uint32_t count{};
-    check(inventory_read_stacks(l,owner,src,rows,2,&totals)&&totals.units==4&&totals.mass_kg==6&&totals.stacks==2&&
+    check(inventory_read_stacks(l,owner,src,rows,2,&totals)&&totals.units==4&&totals.mass_kg==6&&totals.stacks==2&&totals.instances==2&&
           rows[0].resource==ore&&rows[0].quantity==2&&rows[1].resource==relic&&rows[1].quantity==2&&
           inventory_read_instances(l,owner,src,items,2,&count)&&count==2&&items[0].entity==a&&items[0].durability==60&&items[1].entity==b&&items[1].durability==90,
           "derived aggregate rows and exact unique identities coexist");
@@ -402,6 +465,7 @@ int main() {
     native_capacity();
     arbitrary_equipment();
     unique_items();
+    unique_starter();
     economy();
     bounded();
     exact_room();

@@ -77,13 +77,11 @@ bool hud_headquarters_stock_text(char *out,size_t cap,const char *name,const cha
     if(ellipsis){memcpy(out+at,dots,sizeof(dots)-1);at+=sizeof(dots)-1;}
     out[at]=0;return true;
 }
-void hud_actor_motion_text(char *out,size_t cap,float speed,const InventoryTotals *stock){
-    if(stock)snprintf(out,cap,"1 selected  |  %.1f m/s  |  %u equipped",speed,stock->equipped_slots);
-    else snprintf(out,cap,"1 selected  |  %.1f m/s",speed);
+void hud_actor_motion_text(char *out,size_t cap,float speed){
+    snprintf(out,cap,"%.1f m/s",speed);
 }
-void hud_actor_phase_text(char *out,size_t cap,const char *phase,const char *subject,const InventoryTotals *stock){
+void hud_actor_phase_text(char *out,size_t cap,const char *phase,const char *subject){
     if(subject)snprintf(out,cap,"%s: %s",phase,subject);
-    else if(stock)snprintf(out,cap,"%s  |  %.1f / %.1f kg",phase,stock->mass_kg,stock->capacity.mass_kg);
     else snprintf(out,cap,"%s",phase);
 }
 bool hud_label(ui::UiContext *ctx,const ui::UiFont &font,ui::UiRect r,const char *label,ui::UiColor tint,float scale){
@@ -212,16 +210,6 @@ void hud_divider(ui::UiContext *ctx,ui::UiTexture texture,const HudArt &art,floa
     }
 }
 
-void hud_selection_ring(ui::UiContext *ctx,float x,float z,float radius,float width,ui::UiColor tint,uint32_t samples,HudGroundProjector project,void *user){
-    if(!ctx||!project||!(radius>0)||!samples||samples>hud_ring_samples)return;
-    const ui::UiColor border{.015f,.025f,.015f,.85f};ui::UiPoint previous{};bool prior=false;
-    for(uint32_t i=0;i<=samples;++i){
-        const float angle=float(i%samples)*6.28318530718f/samples;ui::UiPoint point{};
-        const bool ok=project(user,x+cosf(angle)*radius,z+sinf(angle)*radius,&point);
-        if(ok&&prior){ui::ui_line(ctx,previous,point,width+2,border);ui::ui_line(ctx,previous,point,width,tint);}
-        prior=ok;previous=point;
-    }
-}
 void hud_lower_frame(ui::UiContext *ctx,ui::UiTexture tex,const HudArt &art,const HudLayout &layout,float width){
     const float y=layout.map_frame.y,h=layout.map_frame.height;
     hud_frame(ctx,tex,art,{0,y,width,h});

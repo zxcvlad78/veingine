@@ -78,6 +78,12 @@ double seeded_river_height(const SeededRiver &r,uint32_t seed,uint32_t x,uint32_
     const double fade=r.natural?smooth01((distance-half)/r.fade):clamp01((distance-half)/r.fade);
     return double(r.deck)+(dry-r.deck)*fade;
 }
+uint16_t seeded_river_moisture(const SeededRiver &r,uint32_t seed,uint32_t x,uint32_t z){
+    if(!r.enabled)return 0;
+    double wet{},outer{};cross_section(r,seed,z,wet,outer);
+    const double d=fabs(double(x)-center_at(r,seed,z));
+    return uint16_t(lround((1.-smooth01((d-wet)/(outer-wet+r.fade)))*65535.));
+}
 bool seeded_river_near_bank(const SeededRiver &r,uint32_t seed,uint32_t x,uint32_t z,float band){
     if(!r.enabled)return false;
     double wet{},outer{};cross_section(r,seed,z,wet,outer);

@@ -6,6 +6,10 @@
 #include "simulation/orders.hpp"
 #include "simulation/world/fog.hpp"
 #include "content/anatomy.hpp"
+#include "content/damage.hpp"
+#include "content/armor.hpp"
+#include "content/stain_content.hpp"
+#include "content/mobility.hpp"
 namespace veingine::examples::veinbash {
 // Match setup is independent of the viewing player. Positions are metres;
 // initial placement policy is authored per player, not inferred from client.
@@ -25,6 +29,8 @@ struct MatchConfig {
     const AppearanceLayout *appearances{};uint32_t appearance_count{};
     float corpse_loot_range{}; // metres between actual actor and corpse centers; zero disables loot
     AnatomyConfig anatomy{};
+    DamageCatalog damage{};StainContent stains{};ArmorConfig armor{};
+    LocomotionConfig locomotion{};
 };
 struct MatchPlayer {ecs::EcsEntity entity;const StartSite *start;char id[128];};
 // Observation-only action snapshot, captured before queued orders can replace
@@ -36,6 +42,7 @@ struct MatchActorFrame {
     bool logistics_active,combat_striking;
 };
 struct MatchObservation {size_t max_bytes{};}; // zero disables snapshot
+struct StainRuntime;
 struct MatchRuntime {
     World world{};EconomyDefinitions economy{};EnvironmentRuntime environment{};
     Actors *actors{};Logistics *logistics{};Construction *construction{};Combat *combat{};
@@ -44,7 +51,7 @@ struct MatchRuntime {
     ecs::EcsEntity *dead_bodies{};uint32_t death_capacity{};
     uint32_t player_count{},initial_count{};uint64_t step_ns{},tick{};bool failed{},restoring{};
     MatchActorFrame *frames{};uint32_t *frame_index{};uint32_t frame_count{},frame_capacity{};
-    uint64_t dropped_frames{};float corpse_loot_range{};
+    uint64_t dropped_frames{};float corpse_loot_range{};StainRuntime *stains{};
 };
 // Allocated at a stable address: systems borrow World and EconomyDefinitions.
 // Never copy/move a live match. Content/config assets must remain immutable and
@@ -71,7 +78,7 @@ bool match_order_can_issue(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity ac
 // and catalog fields are never serialized; portable immediate schemas are a
 // separate future adapter, like the existing portable actor order.
 enum ImmediateKind : uint8_t { IMMEDIATE_RECIPE,IMMEDIATE_RECRUIT,IMMEDIATE_CANCEL_RECRUIT,IMMEDIATE_EQUIP_SLOT,
-    IMMEDIATE_UNEQUIP_SLOT,IMMEDIATE_DISPOSE_CORPSE,IMMEDIATE_RETRY_LOGISTICS,IMMEDIATE_FOUND,IMMEDIATE_PLACE_SITE,IMMEDIATE_LOOT_CORPSE,IMMEDIATE_LOOT_INSTANCE };
+    IMMEDIATE_UNEQUIP_SLOT,IMMEDIATE_DISPOSE_CORPSE,IMMEDIATE_RETRY_LOGISTICS,IMMEDIATE_FOUND,IMMEDIATE_PLACE_SITE,IMMEDIATE_LOOT_CORPSE,IMMEDIATE_LOOT_INSTANCE,IMMEDIATE_EQUIP_INSTANCE };
 struct ImmediateCommand {ecs::EcsEntity subject{},storage{};uint32_t choice{},slot{};float x{},z{};uint64_t quantity{};};
 struct ImmediateResult {bool accepted{};uint32_t native_status{UINT32_MAX};ecs::EcsEntity created{};bool wrote_created{};};
 const char *immediate_key(ImmediateKind);
@@ -84,6 +91,9 @@ LogisticsStatus match_recipe_start(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsE
 RecruitmentStatus match_recruitment_start(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity building,uint32_t recruitment);
 RecruitmentStatus match_recruitment_cancel(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity building);
 InventoryStatus match_equip_slot(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity storage,uint32_t slot,uint32_t resource);
+// Stable item identity resolves through the authoritative world, never a
+// client-provided local handle or a resource-only automatic selection.
+InventoryStatus match_equip_item_instance(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity actor,uint64_t item_identity,uint32_t slot);
 InventoryStatus match_unequip_slot(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity actor,uint32_t slot);
 InventoryStatus match_loot_item_instance(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity item);
 InventoryStatus match_loot_corpse(MatchRuntime *,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity corpse,

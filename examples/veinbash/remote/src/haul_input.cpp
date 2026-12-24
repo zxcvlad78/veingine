@@ -20,7 +20,7 @@ bool haul_select(HaulInput &h,const Content &content,const server::Projection &p
     const uint32_t index=same?(cycle?(h.resource+1)%content.resource_count:h.resource):0;
     h={&content,source,0,0,index,content.resource_count,HaulState::searching,false};return true;
 }
-bool haul_poll(HaulInput &h,server::RemoteClient *client){
+template<class Client>bool haul_poll_owner(HaulInput &h,Client *client){
     if(h.state==HaulState::none)return false;
     const auto *p=server::remote_projection(client);
     if(!p||!owned_stock(server::projection_find(*p,h.source),true)){
@@ -45,6 +45,8 @@ bool haul_poll(HaulInput &h,server::RemoteClient *client){
     if(!key||!server::remote_stock_request(client,h.source,key)){h.state=HaulState::denied;return true;}
     h.outstanding=true;return false;
 }
+bool haul_poll(HaulInput &h,server::RemoteClient *client){return haul_poll_owner(h,client);}
+bool haul_poll(HaulInput &h,server::RemoteService *client){return haul_poll_owner(h,client);}
 const char *haul_resource(const HaulInput &h){return h.state==HaulState::ready?candidate(h):nullptr;}
 bool haul_intent(const HaulInput &h,const server::Projection &p,uint64_t destination,PortableOrderRequest *out){
     const auto *key=haul_resource(h);

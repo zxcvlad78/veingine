@@ -192,7 +192,7 @@ MenuResult main_menu(Client &c,RunOptions &o,SessionLaunchPaths &launch){
             }
         }
         if(!found){status(c,"Remote selection no longer available");session_page_close(session);client_assets_release_menu_background(c.assets);return MenuResult::error;}
-        remote_session=true;in_connect=true;connect.failed=o.remote_failure;
+        remote_session=true;in_connect=true;connect.failed=o.remote_failure;strcpy(connect.address,o.remote_address);
         snprintf(connect.port,sizeof(connect.port),"%u",unsigned(o.remote_port));
         o.remote_retry=false;
     }else if(o.generation_version){
@@ -206,7 +206,7 @@ MenuResult main_menu(Client &c,RunOptions &o,SessionLaunchPaths &launch){
     }
     unsigned seed_smoke_step=0;
     MenuResult result=MenuResult::error;
-    if((in_save?save_page_show(saves,c,true):in_connect?connect_page_show(connect,m,c,false):home(m,c,session))&&menu_tree_layout(in_save?saves.tree:m,c)){
+    if((in_save?save_page_show(saves,c,true):in_connect?connect_page_show(connect,m,c,false,o.tls_trust&&o.principal):home(m,c,session))&&menu_tree_layout(in_save?saves.tree:m,c)){
         result=MenuResult::pending;
         unsigned diagnostic_step=0;
         UserSettings initial=c.settings;
@@ -234,7 +234,7 @@ MenuResult main_menu(Client &c,RunOptions &o,SessionLaunchPaths &launch){
                     case 2:if(!in_connect){result=MenuResult::error;break;}intent=field_text(active,MenuAction::address_change,"example.org");break;
                     case 3:{char port[16]{};snprintf(port,sizeof(port),"%u",unsigned(o.remote_port));intent=field_text(active,MenuAction::port_change,port);break;}
                     case 4:if(connect.validated_port){result=MenuResult::error;break;}intent=click(active,MenuAction::connect_submit,0);break;
-                    case 5:if(!in_connect){result=MenuResult::error;break;}intent=field_text(active,MenuAction::address_change,"localhost");break;
+                    case 5:if(!in_connect){result=MenuResult::error;break;}intent=field_text(active,MenuAction::address_change,*o.remote_address?o.remote_address:"localhost");break;
                     case 6:if(connect.validated_port!=o.remote_port||(o.capture_path&&!capture(c,o.capture_path))){result=MenuResult::error;break;}intent=click(active,MenuAction::connect_submit,0);break;
                     default:result=MenuResult::error;break;
                     }
@@ -343,8 +343,8 @@ MenuResult main_menu(Client &c,RunOptions &o,SessionLaunchPaths &launch){
                 if(action.action==MenuAction::error){result=MenuResult::error;break;}
                 if(action.action==MenuAction::connect_submit){
                     if(!session_selection_launch(session.selection,launch,o)||!connect.validated_port||session.selection.resolved.mod_count){result=MenuResult::error;break;}
-                    o.remote_port=connect.validated_port;
-                    if(o.menu_smoke==MenuSmoke::connect||o.menu_smoke==MenuSmoke::connect_refusal)puts("Connect menu: actual ECS text fields, invalid remote address rejected, valid localhost port selected PASS");
+                    o.remote_port=connect.validated_port;strcpy(o.remote_address,connect.address);
+                    if(o.menu_smoke==MenuSmoke::connect||o.menu_smoke==MenuSmoke::connect_refusal)printf("Connect menu: actual ECS text fields, invalid remote address rejected, valid %s port selected PASS\n",o.remote_address);
                     result=MenuResult::connect;break;
                 }
                 if(action.action==MenuAction::back){connect_page_hide(connect,m);in_connect=false;in_session=true;
@@ -369,7 +369,7 @@ MenuResult main_menu(Client &c,RunOptions &o,SessionLaunchPaths &launch){
                     o.load_slot[0]=0;
                     if(remote_session){
                         session_page_hide(session);in_session=false;in_connect=true;
-                        if(!connect_page_show(connect,m,c,session.selection.resolved.mod_count!=0)){result=MenuResult::error;break;}
+                        if(!connect_page_show(connect,m,c,session.selection.resolved.mod_count!=0,o.tls_trust&&o.principal)){result=MenuResult::error;break;}
                         continue;
                     }
                     if(!session_selection_launch(session.selection,launch,o)){result=MenuResult::error;break;}

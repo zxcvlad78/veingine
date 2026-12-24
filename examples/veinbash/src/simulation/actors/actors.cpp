@@ -1,5 +1,6 @@
 #include "simulation/world/world_identity.hpp"
 #include "simulation/actors/actor_detail.hpp"
+#include "simulation/actors/mobility.hpp"
 #include "content/content.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
@@ -75,6 +76,8 @@ bool collect(Actors *a) {
         auto *orders=static_cast<MoveOrder *>(ecs::ecs_batch_column(&batch,w.movement,&os));
         const auto *health=static_cast<const Health *>(ecs::ecs_batch_column(&batch,w.health,&hs));
         const auto *motion=static_cast<const Motion *>(ecs::ecs_batch_column(&batch,w.motion,&ms));
+        size_t mobility_stride{};const auto *effective=w.mobility?static_cast<const EffectiveMotion *>(ecs::ecs_batch_column_const(&batch,w.effective_motion,&mobility_stride)):nullptr;
+        if(effective&&mobility_stride!=sizeof(*effective))return false;
         if(!motion||(health&&hs!=sizeof(Health))||(owners&&owners_stride!=sizeof(Owner))||ms!=sizeof(Motion))return false;
         if (!transforms || !orders || ps != sizeof(scene::Transform) ||
             os != sizeof(MoveOrder)) return false;
@@ -88,7 +91,7 @@ bool collect(Actors *a) {
             const uint64_t priority=addressed?identity[i].id:(uint64_t(entity.index)<<32)|entity.generation;
             if(!priority)return false;
             const uint32_t row = a->count++;
-            a->rows[row] = {entity, transforms+i,orders+i,owners?owners[i].owner:ecs::EcsEntity{},radius,motion[i].speed,priority};
+            a->rows[row] = {entity, transforms+i,orders+i,owners?owners[i].owner:ecs::EcsEntity{},radius,effective?effective[i].speed:motion[i].speed,priority};
             a->old_positions[row] = {row, p.x, p.z};
             a->max_radius = fmaxf(a->max_radius, radius);
             a->has_route |= orders[i].route.generation != 0;
@@ -200,7 +203,7 @@ bool actors_refresh_population(Actors *a){
 bool actors_retire_bodies(Actors *a,const ecs::EcsEntity *dead,uint32_t count,uint64_t tick){
     if(!a||!dead||!count||!tick||a->access_batch)return false;
     auto &w=*a->world;
-    ecs::EcsComponent remove[]{w.movement,w.motion};
+    ecs::EcsComponent remove[3]{w.movement,w.motion,w.effective_motion};
     if(remove[1]<remove[0]){const auto tmp=remove[0];remove[0]=remove[1];remove[1]=tmp;}
     for(uint32_t i=0;i<count;++i){
         const auto e=dead[i];
@@ -211,7 +214,9 @@ bool actors_retire_bodies(Actors *a,const ecs::EcsEntity *dead,uint32_t count,ui
         Corpse state{tick,false};
         // Capacity and sparse index page were reserved before body admission.
         if(ecs::ecs_add(w.ecs,e,w.corpse,&state)!=ecs::ECS_OK)return false;
-        if(ecs::ecs_remove_many(w.ecs,e,{remove,2})!=ecs::ECS_OK){
+        const uint32_t remove_count=w.mobility&&ecs::ecs_has(w.ecs,e,w.effective_motion)?3:2;
+        // EffectiveMotion is registered after the native world components.
+        if(ecs::ecs_remove_many(w.ecs,e,{remove,remove_count})!=ecs::ECS_OK){
             // OOM or a retained mod dependency cannot invalidate the death.
             // Both native fields remain present but are inert.
             state.retirement_pending=true;

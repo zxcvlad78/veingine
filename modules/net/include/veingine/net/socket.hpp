@@ -37,6 +37,13 @@ struct NetSocket {
 enum NetEvents : unsigned { net_readable = 1u, net_writable = 2u, net_hangup = 4u, net_error = 8u };
 
 NetResult net_address(NetAddress *out, const char *ip, uint16_t port);
+inline constexpr char loopback_ipv4[]="127.0.0.1";
+// TCP endpoint text: numeric IPv4/IPv6 or the explicit localhost alias.
+// No DNS lookup, URI, zone ID or embedded port. Listener port 0 is ephemeral;
+// only listeners may use an unspecified address. No multicast, mapped IPv4
+// or link-local IPv6 (requires an unsupported zone ID).
+NetResult net_tcp_endpoint(NetAddress *out,const char *host,uint16_t port,bool listener);
+bool net_address_is_loopback(const NetAddress *);
 uint16_t net_port(const NetAddress *address);
 NetResult net_local_address(NetSocket socket, NetAddress *out);
 void net_close(NetSocket *socket);

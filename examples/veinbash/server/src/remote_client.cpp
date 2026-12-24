@@ -130,7 +130,10 @@ bool receive(RemoteClient &c,const rpc::TypedEvent &e,uint64_t now){
 }
 RemoteClient *remote_open(uint16_t port,RemoteConfig cfg,uint64_t now){
     const bool auth=cfg.admission.principal&&cfg.admission.ticket_file;
-    if(bool(cfg.admission.principal)!=bool(cfg.admission.ticket_file)||(auth&&cfg.security.mode!=net::NetSecurityMode::tls)||
+    net::NetAddress address{};
+    if(net::net_tcp_endpoint(&address,cfg.address,port,false).status!=net::net_ok||
+       (!net::net_address_is_loopback(&address)&&!auth)||
+       bool(cfg.admission.principal)!=bool(cfg.admission.ticket_file)||(auth&&cfg.security.mode!=net::NetSecurityMode::tls)||
        !port||!cfg.authority_fingerprint||!cfg.snapshot_interval_ms||!cfg.queue_capacity||cfg.queue_capacity>calls_per_peer||!projection_limits_valid(cfg.projection_limits)||!net::net_security_valid(cfg.security,net::NetTlsRole::client))return nullptr;
     auto *c=static_cast<RemoteClient *>(calloc(1,sizeof(RemoteClient)));
     if(!c)return nullptr;
@@ -139,13 +142,13 @@ RemoteClient *remote_open(uint16_t port,RemoteConfig cfg,uint64_t now){
     c->cfg.admission={};
     c->queue=static_cast<Pending *>(calloc(cfg.queue_capacity,sizeof(Pending)));
     c->history=static_cast<RemoteOrderResult *>(calloc(cfg.queue_capacity,sizeof(RemoteOrderResult)));
-    c->methods=local_methods();rpc::RpcConfig rpc_cfg{};net::NetAddress address{};
+    c->methods=local_methods();rpc::RpcConfig rpc_cfg{};
     auto session_cfg=local_session_config();session_cfg.security=cfg.security;
     if(!c->queue||!c->history||!c->methods||!projection_init(&c->projection,cfg.authority_fingerprint,cfg.projection_limits)||
-       !local_rpc_config(c->methods,1,&rpc_cfg)||net::net_address(&address,"127.0.0.1",port).status!=net::net_ok||
+       !local_rpc_config(c->methods,1,&rpc_cfg)||
        session::net_client_open(&c->net,&address,session_cfg,now).status!=net::net_ok||
        rpc::rpc_open(&c->rpc,&c->net,rpc_cfg).status!=net::net_ok){remote_close(c);return nullptr;}
-    c->cfg.security={}; // the active NetClient peer owns the retained context
+    c->cfg.security={};c->cfg.address=nullptr; // the active peer owns its retained context; text is not retained
     return c;
 }
 void remote_close(RemoteClient *c){if(c){finish(*c,RemoteState::closed);rpc::typed_methods_destroy(c->methods);free(c->queue);free(c->history);free(c);}}
@@ -272,12 +275,42 @@ RemoteStockResult remote_stock_result(const RemoteClient *c){
     return result;
 }
 uint64_t remote_interpolation_ms(const RemoteClient *c){return c?c->cfg.snapshot_interval_ms:0;}
-bool remote_preview(const RemoteClient *c,uint64_t actor,float speed,uint64_t now,scene::Transform *out,uint64_t *predicted_sequence){
-    if(!remote_projection(c)||!out||!isfinite(speed)||speed<0)return false;
-    const auto *row=projection_find(c->projection,actor);if(!row)return false;
+void remote_read_status(const RemoteClient *c,RemoteReadStatus *out){
+    if(!out)return;
+    *out={};
+    if(!c){out->state=RemoteState::closed;return;}
+    out->state=c->state;out->failure=c->failure;out->detail=c->detail;
+    if(remote_projection(c))memcpy(out->player,c->player,sizeof(out->player));
+    out->stock=remote_stock_result(c);
+    for(uint32_t i=0;i<c->count;++i)out->orders[out->count++]={c->queue[i].sequence,c->queue[i].state};
+    for(uint32_t i=0;i<c->history_count;++i)out->orders[out->count++]=c->history[i];
+}
+RemoteOrderResult remote_read_order(const RemoteReadStatus &status,uint64_t seq){
+    if(seq)for(uint32_t i=0;i<status.count;++i)if(status.orders[i].sequence==seq)return status.orders[i];
+    return {seq,RemoteOrderState::unknown};
+}
+bool remote_replay_capture(const RemoteClient *c,RemoteReplay *out){
+    if(!out)return false;
+    *out={};
+    if(!remote_projection(c))return false;
+    out->ordinal=c->projection.ordinal;out->projection_time=c->projection_time;out->limit_ms=c->cfg.prediction_limit_ms;
+    for(uint32_t i=0;i<c->count;++i){
+        const auto &q=c->queue[i];
+        if(q.kind!=MutationKind::order||q.intent.append||
+           (q.state!=RemoteOrderState::queued&&q.state!=RemoteOrderState::sent&&q.state!=RemoteOrderState::accepted))continue;
+        const auto kind=!strcmp(q.intent.key,order_key(ORDER_MOVE))?RemotePreviewKind::move:
+                        !strcmp(q.intent.key,order_key(ORDER_STOP))?RemotePreviewKind::stop:RemotePreviewKind::other;
+        out->intents[out->count++]={q.intent.actor,q.sequence,q.queued_at,q.intent.x,q.intent.z,kind};
+    }
+    return true;
+}
+bool remote_preview_read(const Projection &p,const RemoteReplay &replay,uint64_t actor,float speed,uint64_t now,
+                         scene::Transform *out,uint64_t *predicted_sequence){
+    if(!out||!isfinite(speed)||speed<0||!p.ordinal||replay.ordinal!=p.ordinal||replay.count>calls_per_peer)return false;
+    const auto *row=projection_find(p,actor);if(!row)return false;
     *out=row->transform;if(predicted_sequence)*predicted_sequence=0;
-    if(!row->owned||!row->movable||!c->count||!c->cfg.prediction_limit_ms)return true;
-    const PortableOrderRequest *move{};uint64_t cursor{},end{},sequence{};
+    if(!row->owned||!row->movable||!replay.count||!replay.limit_ms)return true;
+    const RemotePreviewIntent *move{};uint64_t cursor{},end{},sequence{};
     auto advance=[&](uint64_t until){
         if(!move||until<=cursor)return;
         const double seconds=double(until-cursor)/1000.0;
@@ -290,27 +323,27 @@ bool remote_preview(const RemoteClient *c,uint64_t actor,float speed,uint64_t no
             out->translation.z=float(double(out->translation.z)+dz*fraction);
         }
     };
-    for(uint32_t i=0;i<c->count;++i){
-        const auto &q=c->queue[i];
-        if(q.kind!=MutationKind::order||q.intent.actor!=actor||q.intent.append||q.queued_at>now)continue;
-        // Pending queue contains queued/sent/accepted until exact processed
-        // ordinal is published. Only replay on the newly accepted baseline.
-        if(q.state!=RemoteOrderState::queued&&q.state!=RemoteOrderState::sent&&q.state!=RemoteOrderState::accepted)continue;
-        const bool moving=!strcmp(q.intent.key,order_key(ORDER_MOVE));
-        const bool stopping=!strcmp(q.intent.key,order_key(ORDER_STOP));
+    for(uint32_t i=0;i<replay.count;++i){
+        const auto &q=replay.intents[i];
+        if(q.actor!=actor||q.queued_at>now)continue;
+        const bool moving=q.kind==RemotePreviewKind::move,stopping=q.kind==RemotePreviewKind::stop;
         if(!moving&&!stopping){move=nullptr;sequence=0;*out=row->transform;continue;}
-        const uint64_t at=q.queued_at>c->projection_time?q.queued_at:c->projection_time;
+        const uint64_t at=q.queued_at>replay.projection_time?q.queued_at:replay.projection_time;
         if(at>now)continue;
         if(!sequence){
             cursor=at;
             const uint64_t remaining=UINT64_MAX-at;
-            end=at+(c->cfg.prediction_limit_ms<remaining?c->cfg.prediction_limit_ms:remaining);
+            end=at+(replay.limit_ms<remaining?replay.limit_ms:remaining);
         }
         const uint64_t until=at<end?at:end;
         advance(until);
-        cursor=until;move=moving?&q.intent:nullptr;sequence=q.sequence;
+        cursor=until;move=moving?&q:nullptr;sequence=q.sequence;
     }
     if(sequence){advance(now<end?now:end);if(predicted_sequence)*predicted_sequence=sequence;}
     return true;
+}
+bool remote_preview(const RemoteClient *c,uint64_t actor,float speed,uint64_t now,scene::Transform *out,uint64_t *predicted_sequence){
+    RemoteReplay replay{};
+    return remote_replay_capture(c,&replay)&&remote_preview_read(c->projection,replay,actor,speed,now,out,predicted_sequence);
 }
 }

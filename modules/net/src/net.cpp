@@ -57,6 +57,31 @@ NetResult net_address(NetAddress *out, const char *ip, uint16_t port) {
     return result(net_invalid);
 }
 
+NetResult net_tcp_endpoint(NetAddress *out,const char *host,uint16_t port,bool listener){
+    if(!out||!host||(!listener&&!port))return result(net_invalid);
+    NetAddress address{};
+    if(net_address(&address,!strcmp(host,"localhost")?loopback_ipv4:host,port).status!=net_ok)return result(net_invalid);
+    if(address.storage.ss_family==AF_INET){
+        sockaddr_in ip{};memcpy(&ip,&address.storage,sizeof(ip));
+        const uint32_t v=ntohl(ip.sin_addr.s_addr);
+        if((!listener&&!v)||v==UINT32_MAX||(v>>28)==0xe)return result(net_invalid);
+    }else{
+        sockaddr_in6 ip{};memcpy(&ip,&address.storage,sizeof(ip));
+        if((!listener&&IN6_IS_ADDR_UNSPECIFIED(&ip.sin6_addr))||IN6_IS_ADDR_MULTICAST(&ip.sin6_addr)||
+           IN6_IS_ADDR_V4MAPPED(&ip.sin6_addr)||IN6_IS_ADDR_LINKLOCAL(&ip.sin6_addr))return result(net_invalid);
+    }
+    *out=address;return result(net_ok);
+}
+bool net_address_is_loopback(const NetAddress *address){
+    if(!valid_address(address))return false;
+    if(address->storage.ss_family==AF_INET){
+        sockaddr_in ip{};memcpy(&ip,&address->storage,sizeof(ip));
+        return (ntohl(ip.sin_addr.s_addr)>>24)==127;
+    }
+    sockaddr_in6 ip{};memcpy(&ip,&address->storage,sizeof(ip));
+    return IN6_IS_ADDR_LOOPBACK(&ip.sin6_addr);
+}
+
 uint16_t net_port(const NetAddress *address) {
     if (!valid_address(address))
         return 0;

@@ -1,9 +1,9 @@
 #!/bin/sh
 set -eu
 server=$1; client=$2; assets=$3; out=$4
-map=${5:-reach_of_the_fallen}; transport=loopback-unauthenticated; tls_ca=
+map=${5:-reach_of_the_fallen}; transport=loopback-unauthenticated; tls_ca=; smoke=${7:---smoke}
 if [ "$map" = --tls-fixture ]; then
-    [ "$#" -eq 11 ];map=reach_of_the_fallen;tls_ca=$6;transport=loopback-tls-unauthenticated
+    [ "$#" -eq 11 ];map=reach_of_the_fallen;tls_ca=$6;transport=loopback-tls-unauthenticated;smoke=--smoke
     set -- --tls-cert "$8" --tls-key "$9"
 elif [ "$#" -ge 6 ]; then set -- --map-seed "$6"; else set --; fi
 mkdir -p "$out"
@@ -26,9 +26,9 @@ while ! grep -Eq "^HEADLESS_READY .*transport=$transport port=[1-9][0-9]*$" "$se
 done
 port=$(sed -n 's/^HEADLESS_READY .* port=\([0-9]*\)$/\1/p' "$server_log")
 if [ -n "$tls_ca" ]; then set -- --tls-ca "$tls_ca" --tls-host localhost;fi
-"$client" --assets "$assets" --map "$map" "$@" --port "$port" --smoke --capture "$out/a.bmp" >"$a_log" 2>&1 &
+"$client" --assets "$assets" --map "$map" "$@" --port "$port" "$smoke" --capture "$out/a.bmp" >"$a_log" 2>&1 &
 a=$!
-"$client" --assets "$assets" --map "$map" "$@" --port "$port" --smoke --capture "$out/b.bmp" >"$b_log" 2>&1 &
+"$client" --assets "$assets" --map "$map" "$@" --port "$port" "$smoke" --capture "$out/b.bmp" >"$b_log" 2>&1 &
 b=$!
 status=0
 wait "$a" || status=$?; a=
@@ -47,3 +47,6 @@ grep -Eq '^REMOTE_STOPPED seat=(covenant|wayfarers) actor=[1-9][0-9]* sequence=[
 grep -Eq '^REMOTE_HUD seat=(covenant|wayfarers) keyboard_move=1 ecs_click_stop=1 selected=[1-9][0-9]* actions=[1-9][0-9]*$' "$a_log"
 grep -Eq '^REMOTE_HUD seat=(covenant|wayfarers) keyboard_move=1 ecs_click_stop=1 selected=[1-9][0-9]* actions=[1-9][0-9]*$' "$b_log"
 grep -Eq '^LOCAL_RPC connected=2 accepted=([5-9]|[1-9][0-9]+) rejected=[0-9]+ malformed=0 limited=[0-9]+ reply_failures=0$' "$server_log"
+if [ "$smoke" = "--service-stall-smoke" ];then
+    grep -Eh '^REMOTE_STALL elapsed_ms=[1-9][0-9]* network_polls=[1-9][0-9]* pinned_ordinal=[1-9][0-9]* PASS=1$' "$a_log" "$b_log"
+fi

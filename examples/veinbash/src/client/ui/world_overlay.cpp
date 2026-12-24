@@ -21,16 +21,6 @@ void marker(Client &c, float x, float z, ui::UiColor ink) {
         ui::ui_fill(c.hud, {p.x - 1, p.y - 9, 2, 18}, ink);
     }
 }
-// A continuous world-ground projected ring (not detached screen-space dots).
-// Project each sample independently over the real terrain/deck.
-void selection_ring(Client &c,float x,float z,float radius,ui::UiColor tint,uint32_t samples){
-    hud_selection_ring(c.hud,x,z,radius,c.config->selection_ring_width,tint,samples,
-        [](void *user,float px,float pz,ui::UiPoint *out){
-            auto &client=*static_cast<Client *>(user);r3::ScreenPoint3D point{};
-            if(!project_ground(client,px,pz,&point,.08f))return false;
-            *out={point.x,point.y};return true;
-        },&c);
-}
 // Preview only bounded nearby candidates. Each coloured cell means the
 // complete chosen building can actually be placed at this cell centre,
 // not that one isolated cell of its foundation happens to be empty.
@@ -111,20 +101,6 @@ void world_overlay(Client &c){
                 {pt.x - 19, pt.y + 1, 38 * clamp(world_health(c.match->world,e)/max_hp,0,1), 3},
                 friendly);
         }
-        // Warcraft-style continuous green ring at foot level.
-        const float radius=actor_collision_radius(c.match->world,c.selection.entries[i])+c.config->selection_ring_padding;
-        selection_ring(c,t->translation.x,t->translation.z,radius,color(p.ui_valid),ring_samples);
-    }
-    if(c.selected_deposit<c.match->economy.deposit_count){
-        LogisticsAccess d{};const auto entity=logistics_deposit_entity(c.match->logistics,c.selected_deposit);
-        float radius=c.config->selection_ring_padding;
-        if(const auto *o=static_cast<const Footprint *>(ecs::ecs_get_const(c.match->world.ecs,entity,c.match->world.footprint)))
-            radius+=fmaxf(o->width,o->depth)*.5f;
-        if(radius<=c.config->selection_ring_padding&&c.deposit_bounds_valid[c.selected_deposit]){
-            const auto &bounds=c.deposit_bounds[c.selected_deposit];
-            radius=fmaxf(bounds.max[0]-bounds.min[0],bounds.max[2]-bounds.min[2])*.5f+c.config->selection_ring_padding;
-        }
-        if(logistics_deposit_access(c.match->logistics,c.selected_deposit,&d))selection_ring(c,d.x,d.z,radius,accent,ring_samples);
     }
     if(c.target_valid){
         const float u=clamp(c.target_age/c.config->order_marker_seconds,0,1);

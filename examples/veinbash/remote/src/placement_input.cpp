@@ -32,7 +32,7 @@ const char *placement_prefab(const PlacementInput &v){
     if(v.mode==PlacementMode::site&&v.plan<v.economy->plan_count)return v.economy->plans[v.plan].prefab;
     return nullptr;
 }
-bool placement_queue(PlacementInput &v,server::RemoteClient *client,float x,float z){
+bool placement_queue(PlacementInput &v,server::RemoteService *client,float x,float z){
     const auto *prefab=placement_prefab(v);PortablePlacementRequest request{};
     if(!prefab||strlen(prefab)>=sizeof(request.prefab)||placement_pending(v))return false;
     strcpy(request.prefab,prefab);strcpy(request.key,immediate_key(v.mode==PlacementMode::headquarters?IMMEDIATE_FOUND:IMMEDIATE_PLACE_SITE));
@@ -46,7 +46,7 @@ const server::ProjectedEntity *placement_headquarters(const PlacementInput &v,co
     for(uint32_t i=0;i<p.count;++i){const auto &row=p.current[i];if(row.owned&&row.building&&row.finished&&!strcmp(row.render.prefab,prefab))return p.current+i;}
     return nullptr;
 }
-const char *placement_poll(PlacementInput &v,const server::RemoteClient *client){
+const char *placement_poll(PlacementInput &v,const server::RemoteService *client){
     if(!placement_pending(v))return nullptr;
     const auto state=server::remote_order_result(client,v.sequence).state;
     if(state==v.reported)return nullptr;

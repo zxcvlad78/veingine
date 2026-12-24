@@ -9,12 +9,17 @@ endforeach()
 # Authoritative gameplay and its immutable source schemas. No view or GL.
 add_library(veinbash_sim STATIC
     src/content/match_config.cpp
+    src/content/damage.cpp
+    src/content/armor.cpp
+    src/content/stain_content.cpp
     src/content/session_catalog.cpp
     src/content/session_schema.cpp
     src/content/content.cpp
     src/content/seeded_map.cpp
     src/content/seeded_hydrology.cpp
+    src/content/seeded_biome.cpp
     src/content/prefab.cpp
+    src/content/mobility.cpp
     src/content/economy_content.cpp
     src/content/environment_content.cpp
     src/simulation/environment.cpp
@@ -27,6 +32,11 @@ add_library(veinbash_sim STATIC
     src/simulation/match/portable_placement.cpp
     src/simulation/match/portable_production.cpp
     src/simulation/anatomy.cpp
+    src/simulation/damage.cpp
+    src/simulation/armor.cpp
+    src/simulation/surface/stains.cpp
+    src/simulation/surface/stain_runtime.cpp
+    src/simulation/surface/stain_checkpoint.cpp
     src/simulation/combat.cpp
     src/simulation/combat_checkpoint.cpp
     src/simulation/orders.cpp
@@ -39,6 +49,7 @@ add_library(veinbash_sim STATIC
     src/simulation/actors/action_sample.cpp
     src/simulation/actors/navigation.cpp
     src/simulation/actors/actors.cpp
+    src/simulation/actors/mobility.cpp
     src/simulation/actors/movement.cpp
     src/simulation/actors/movement_routes.cpp
     src/simulation/actors/movement_checkpoint.cpp
@@ -68,11 +79,12 @@ add_library(veinbash_view STATIC
     src/content/client_visuals.cpp
     src/presentation/world.cpp
     src/presentation/selection.cpp
+    src/presentation/surface/ground_ring.cpp
     src/presentation/surface/terrain.cpp
     src/presentation/surface/terrain_paint.cpp
     src/presentation/surface/water.cpp)
 target_include_directories(veinbash_view PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(veinbash_view PUBLIC veinbash_sim PRIVATE veingine::script)
+target_link_libraries(veinbash_view PUBLIC veinbash_sim PRIVATE veingine::script veingine::net)
 target_compile_features(veinbash_view PUBLIC cxx_std_20)
 target_compile_options(veinbash_view PRIVATE -Wall -Wextra -Wpedantic)
 set_target_properties(veinbash_view PROPERTIES CXX_EXTENSIONS OFF)
@@ -86,6 +98,14 @@ if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
     add_test(NAME veinbash_architecture_test COMMAND "${CMAKE_COMMAND}"
         "-Dsource_root=${CMAKE_CURRENT_SOURCE_DIR}" "-Dsim_sources=${sim_sources}"
         "-Dview_sources=${view_sources}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_layers.cmake")
+    add_executable(veinbash_stains_test tests/stains_test.cpp)
+    target_link_libraries(veinbash_stains_test PRIVATE veinbash_sim)
+    target_compile_options(veinbash_stains_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME veinbash_stains_test COMMAND veinbash_stains_test)
+    add_executable(veinbash_damage_test tests/damage_test.cpp)
+    target_link_libraries(veinbash_damage_test PRIVATE veinbash_sim)
+    target_compile_options(veinbash_damage_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME veinbash_damage_test COMMAND veinbash_damage_test "${CMAKE_CURRENT_SOURCE_DIR}/assets")
     add_executable(veinbash_session_schema_test tests/session_schema_test.cpp)
     target_link_libraries(veinbash_session_schema_test PRIVATE veinbash_sim)
     target_compile_options(veinbash_session_schema_test PRIVATE -Wall -Wextra -Wpedantic)
@@ -102,6 +122,8 @@ if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
     target_link_libraries(veinbash_seeded_map_test PRIVATE veinbash_sim)
     target_compile_options(veinbash_seeded_map_test PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME veinbash_seeded_map_test COMMAND veinbash_seeded_map_test "${CMAKE_CURRENT_SOURCE_DIR}/assets")
+    add_test(NAME veinbash_biome_test COMMAND veinbash_seeded_map_test "${CMAKE_CURRENT_SOURCE_DIR}/assets" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/biome_v5.lua")
+    set_tests_properties(veinbash_biome_test PROPERTIES TIMEOUT 180)
     add_executable(veinbash_world_test tests/world_test.cpp)
     target_link_libraries(veinbash_world_test PRIVATE veinbash_sim)
     target_compile_options(veinbash_world_test PRIVATE -Wall -Wextra -Wpedantic)
@@ -133,6 +155,7 @@ if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
     target_compile_options(veinbash_console_model_test PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME veinbash_console_model_test COMMAND veinbash_console_model_test)
     add_executable(veinbash_client_options_test tests/client_options_test.cpp src/client/app/options.cpp)
+    target_link_libraries(veinbash_client_options_test PRIVATE veingine::net)
     target_include_directories(veinbash_client_options_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_compile_features(veinbash_client_options_test PRIVATE cxx_std_20)
     set_target_properties(veinbash_client_options_test PROPERTIES CXX_EXTENSIONS OFF)
@@ -158,6 +181,11 @@ if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
         endif()
         set_tests_properties(veinbash_${test}_test PROPERTIES TIMEOUT 20)
     endforeach()
+    add_executable(veinbash_mobility_scale_test tests/mobility_scale_test.cpp)
+    target_link_libraries(veinbash_mobility_scale_test PRIVATE veinbash_sim)
+    target_compile_options(veinbash_mobility_scale_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME veinbash_mobility_scale COMMAND veinbash_mobility_scale_test 100000)
+    set_tests_properties(veinbash_mobility_scale PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
     add_executable(veinbash_impact_fx_binding_test tests/impact_fx_binding_test.cpp)
     target_link_libraries(veinbash_impact_fx_binding_test PRIVATE veinbash_sim)
     target_compile_options(veinbash_impact_fx_binding_test PRIVATE -Wall -Wextra -Wpedantic)
@@ -214,7 +242,7 @@ if(VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))
     add_executable(veinbash_client
         src/client/app/main.cpp src/client/app/settings.cpp src/client/app/save_slots.cpp src/client/app/options.cpp src/client/app/lifecycle.cpp src/client/app/runtime.cpp src/client/app/world_runtime.cpp
         src/client/render/view.cpp src/client/input/select_input.cpp src/client/input/commands.cpp src/client/input/input.cpp
-        src/client/render/render.cpp src/client/ui/minimap.cpp src/client/ui/minimap_data.cpp src/client/ui/world_overlay.cpp src/client/ui/hud_view.cpp src/client/ui/main_menu.cpp src/client/ui/menu_tree.cpp src/client/ui/settings_page.cpp src/client/ui/session_page.cpp src/client/ui/save_page.cpp src/client/ui/session_selection.cpp src/client/ui/connect_page.cpp src/client/ui/console_model.cpp src/client/ui/console_overlay.cpp src/client/diagnostics/debug_panel.cpp
+        src/client/render/render.cpp src/client/render/selection_rings.cpp src/client/ui/minimap.cpp src/client/ui/minimap_data.cpp src/client/ui/world_overlay.cpp src/client/ui/hud_view.cpp src/client/ui/main_menu.cpp src/client/ui/menu_tree.cpp src/client/ui/settings_page.cpp src/client/ui/session_page.cpp src/client/ui/save_page.cpp src/client/ui/session_selection.cpp src/client/ui/connect_page.cpp src/client/ui/console_model.cpp src/client/ui/console_overlay.cpp src/client/ui/inventory_model.cpp src/client/ui/inventory_popup.cpp src/client/diagnostics/debug_panel.cpp
         src/client/assets/assets.cpp src/client/assets/console_assets.cpp src/client/assets/lod.cpp src/client/diagnostics/profile.cpp src/client/render/actor_visuals.cpp src/client/render/actor_attachment.cpp src/client/render/actor_sections.cpp src/client/ui/hud.cpp src/client/ui/hud_canvas.cpp src/client/render/portrait.cpp src/client/audio/audio.cpp src/client/audio/definition.cpp src/client/render/weather_fx.cpp src/client/render/environment_view.cpp src/client/render/impact_fx.cpp
         remote/src/session.cpp remote/src/portrait_probe.cpp remote/src/work_probe.cpp remote/src/remote_assets.cpp remote/src/view.cpp remote/src/placement_input.cpp remote/src/haul_input.cpp remote/src/order_input.cpp remote/src/production_input.cpp remote/src/motion_track.cpp remote/src/action_track.cpp remote/src/hud.cpp remote/src/command_input.cpp
         src/client/diagnostics/smoke_common.cpp src/client/diagnostics/smoke_input.cpp src/client/diagnostics/smoke_environment.cpp src/client/diagnostics/smoke_harvest.cpp
@@ -223,9 +251,15 @@ if(VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))
     set_target_properties(veinbash_client PROPERTIES CXX_EXTENSIONS OFF)
     target_compile_options(veinbash_client PRIVATE -Wall -Wextra -Wpedantic)
     target_include_directories(veinbash_client PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/remote/src" "${CMAKE_CURRENT_SOURCE_DIR}/tests/support")
-    target_link_libraries(veinbash_client PRIVATE veinbash_server_transport veinbash_sim veinbash_view veingine::platform veingine::renderer3d
+    target_link_libraries(veinbash_client PRIVATE veinbash_remote_service veinbash_sim veinbash_view veingine::platform veingine::renderer3d
         veingine::ui veingine::ui_gl veingine::loop veingine::audio veingine::console veingine::algorithm)
     if(VEINGINE_TESTS AND VEINGINE_GPU_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
+        add_executable(veinbash_selection_ring_cache_test tests/selection_ring_cache_test.cpp src/client/render/selection_rings.cpp)
+        target_link_libraries(veinbash_selection_ring_cache_test PRIVATE veinbash_view veingine::renderer3d veingine::platform)
+        target_compile_features(veinbash_selection_ring_cache_test PRIVATE cxx_std_20)
+        target_compile_options(veinbash_selection_ring_cache_test PRIVATE -Wall -Wextra -Wpedantic)
+        add_test(NAME veinbash_selection_ring_cache_test COMMAND veinbash_selection_ring_cache_test)
+        set_tests_properties(veinbash_selection_ring_cache_test PROPERTIES TIMEOUT 20)
         add_dependencies(veinbash_client veinbash_dedicated)
         if(TARGET veinbash_schema_session_test)
             add_test(NAME veinbash_schema_runtime_smoke COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/cmake/schema_runtime_smoke.sh"
@@ -236,12 +270,16 @@ if(VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))
         add_test(NAME veinbash_connect_menu_smoke COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/cmake/connect_menu_smoke.sh"
             "$<TARGET_FILE:veinbash_dedicated>" "$<TARGET_FILE:veinbash_client>"
             "${CMAKE_CURRENT_SOURCE_DIR}/assets" "${CMAKE_CURRENT_BINARY_DIR}/connect-capture")
+        add_test(NAME veinbash_connect_menu_explicit_address COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/cmake/connect_menu_smoke.sh"
+            "$<TARGET_FILE:veinbash_dedicated>" "$<TARGET_FILE:veinbash_client>" "${CMAKE_CURRENT_SOURCE_DIR}/assets"
+            "${CMAKE_CURRENT_BINARY_DIR}/connect-address-capture" address)
+        set_tests_properties(veinbash_connect_menu_explicit_address PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
         add_test(NAME veinbash_connect_menu_refusal COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/cmake/connect_menu_smoke.sh"
             "$<TARGET_FILE:veinbash_dedicated>" "$<TARGET_FILE:veinbash_client>"
             "${CMAKE_CURRENT_SOURCE_DIR}/assets" "${CMAKE_CURRENT_BINARY_DIR}/connect-refusal-capture" refusal)
         if(VEINGINE_NET_TLS)
             find_program(VEINGINE_OPENSSL_TEST_TOOL openssl REQUIRED)
-            foreach(mode IN ITEMS tls tls-refusal auth auth-refusal)
+            foreach(mode IN ITEMS tls tls-refusal auth auth-refusal auth-address)
                 add_test(NAME veinbash_connect_menu_${mode} COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/../../modules/session/tests/tls_fixture.sh"
                     "${VEINGINE_OPENSSL_TEST_TOOL}" /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/cmake/connect_menu_smoke.sh"
                     "$<TARGET_FILE:veinbash_dedicated>" "$<TARGET_FILE:veinbash_client>"
@@ -297,6 +335,11 @@ if(VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))
         target_compile_features(veinbash_minimap_data_test PRIVATE cxx_std_20)
         target_compile_options(veinbash_minimap_data_test PRIVATE -Wall -Wextra -Wpedantic)
         add_test(NAME veinbash_minimap_data_test COMMAND veinbash_minimap_data_test)
+        add_executable(veinbash_ground_ring_test tests/ground_ring_test.cpp)
+        target_link_libraries(veinbash_ground_ring_test PRIVATE veinbash_view)
+        target_compile_features(veinbash_ground_ring_test PRIVATE cxx_std_20)
+        target_compile_options(veinbash_ground_ring_test PRIVATE -Wall -Wextra -Wpedantic)
+        add_test(NAME veinbash_ground_ring_test COMMAND veinbash_ground_ring_test)
         add_executable(veinbash_hud_layout_test tests/hud_layout_test.cpp src/client/ui/hud.cpp)
         target_link_libraries(veinbash_hud_layout_test PRIVATE veinbash_view veingine::ui)
         target_compile_features(veinbash_hud_layout_test PRIVATE cxx_std_20)
@@ -310,6 +353,11 @@ if(VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))
         set_tests_properties(veinbash_client_audio_test PROPERTIES TIMEOUT 20)
     endif()
     if(VEINGINE_TESTS AND VEINGINE_GPU_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
+        add_test(NAME veinbash_inventory_popup_smoke COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/cmake/inventory_popup_smoke.sh"
+            "${CMAKE_COMMAND}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_author_mod.cmake"
+            "${CMAKE_CURRENT_BINARY_DIR}/assets" "${runtime_asset_manifest}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/inventory_popup"
+            "$<TARGET_FILE:veinbash_client>" "${CMAKE_CURRENT_BINARY_DIR}/inventory-popup.bmp")
+        set_tests_properties(veinbash_inventory_popup_smoke PROPERTIES TIMEOUT 90 RUN_SERIAL TRUE)
         if(TARGET vngpck AND TARGET veinbash_scarred_roads_test)
             add_test(NAME veinbash_scarred_roads_smoke COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/cmake/scarred_roads_smoke.sh"
                 "${CMAKE_COMMAND}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_author_mod.cmake"
@@ -317,6 +365,15 @@ if(VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))
                 "$<TARGET_FILE:veinbash_scarred_roads_test>" "$<TARGET_FILE:veinbash_dedicated>" "$<TARGET_FILE:vngpck>" "$<TARGET_FILE:veinbash_client>"
                 "${CMAKE_CURRENT_BINARY_DIR}/scarred-capture")
             set_tests_properties(veinbash_scarred_roads_smoke PROPERTIES TIMEOUT 150 RUN_SERIAL TRUE)
+        endif()
+        if(TARGET vngpck AND TARGET veinbash_anatomy_hierarchy_test)
+            add_test(NAME veinbash_jointed_visual_smoke COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/cmake/jointed_visual_smoke.sh"
+                "${CMAKE_COMMAND}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_author_mod.cmake"
+                "${CMAKE_CURRENT_BINARY_DIR}/assets" "${runtime_asset_manifest}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/server/tests/fixtures/jointed_anatomy" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/jointed_visual"
+                "$<TARGET_FILE:veinbash_anatomy_hierarchy_test>" "$<TARGET_FILE:vngpck>" "$<TARGET_FILE:veinbash_client>"
+                "${CMAKE_CURRENT_BINARY_DIR}/jointed-capture")
+            set_tests_properties(veinbash_jointed_visual_smoke PROPERTIES TIMEOUT 150 RUN_SERIAL TRUE)
         endif()
         if(TARGET vngpck AND TARGET veinbash_ashbound_mod_test)
             add_test(NAME veinbash_ashbound_mod_smoke COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ashbound_mod_smoke.sh"

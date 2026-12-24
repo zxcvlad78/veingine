@@ -76,24 +76,45 @@ void anatomy_layouts(lua_State *l,Parse &p,MatchConfig &c){
     require(l,config.count,"anatomies must not be empty");
     auto *defs=allocate<AnatomyLayoutDef>(l,p,config.count);config.layouts=defs;
     for(uint32_t i=0;i<config.count;++i){
-        lua_rawgeti(l,-1,int(i+1));const int t=lua_gettop(l);keys(l,t,{"component","parts"});
-        auto &d=defs[i];d.component=key(l,p,t,"component");
+        lua_rawgeti(l,-1,int(i+1));const int t=lua_gettop(l);keys(l,t,{"component","parts","version"});
+        auto &d=defs[i];d.component=key(l,p,t,"component");d.version=present(l,t,"version")?integer(l,t,"version",1,2):1;
         for(uint32_t j=0;j<i;++j)require(l,strcmp(defs[j].component,d.component),"duplicate anatomy component");
         d.count=array(l,t,"parts",max_array_size<AnatomyPartDef>());require(l,d.count,"empty anatomy parts");
         auto *parts=allocate<AnatomyPartDef>(l,p,d.count);d.parts=parts;
         for(uint32_t j=0;j<d.count;++j){
             lua_rawgeti(l,-1,int(j+1));const int row=lua_gettop(l);
-            keys(l,row,{"field","capacity","hit_weight","attack_weight","supports","replacements","loss"});
+            keys(l,row,{"field","capacity","hit_weight","attack_weight","supports","replacements","loss","parent","joint","fatal_on_detach","fatal_on_function_loss","fluid","locomotion_weight"});
             auto &part=parts[j];part={key(l,p,row,"field"),real(l,row,"capacity",FLT_MIN,FLT_MAX),
                 real(l,row,"hit_weight",FLT_MIN,FLT_MAX),real(l,row,"attack_weight",0,FLT_MAX)};
+            if(present(l,row,"locomotion_weight")){
+                require(l,d.version==2,"locomotion weights require v2 anatomy");
+                part.locomotion_weight=real(l,row,"locomotion_weight",0,FLT_MAX);
+            }
             for(uint32_t k=0;k<j;++k)require(l,strcmp(parts[k].field,part.field),"duplicate anatomy field");
             anatomy_items(l,p,row,"supports",&part.supports,&part.support_count);
             anatomy_items(l,p,row,"replacements",&part.replacements,&part.replacement_count);
-            if(present(l,row,"loss")){
-                field(l,row,"loss");const int at=lua_gettop(l);
-                keys(l,at,{"threshold","slots"});
-                auto &loss=part.loss;loss.enabled=true;loss.threshold=real(l,at,"threshold",0,1);
-                require(l,loss.threshold<1,"loss threshold must be below full function");
+            const bool legacy=present(l,row,"loss"),joint=present(l,row,"joint"),parent=present(l,row,"parent");
+            const bool fatal_detach=present(l,row,"fatal_on_detach"),fatal_function=present(l,row,"fatal_on_function_loss");
+            require(l,d.version==1?(!joint&&!parent&&!fatal_detach&&!fatal_function):!legacy,"anatomy version/attachment grammar mismatch");
+            if(parent)part.parent=key(l,p,row,"parent");
+            if(present(l,row,"fluid")){
+                require(l,d.version==2,"fluid requires v2 anatomy");field(l,row,"fluid");const int at=lua_gettop(l);
+                keys(l,at,{"key","ul_per_tissue","cut_ul"});part.fluid={key(l,p,at,"key"),number(l,at,"ul_per_tissue",0,UINT32_MAX),uint32_t(integer(l,at,"cut_ul",0,UINT32_MAX))};
+                require(l,part.fluid.ul_per_tissue>0||part.fluid.cut_ul,"empty fluid release");lua_pop(l,1);
+            }
+            if(fatal_detach){field(l,row,"fatal_on_detach");require(l,lua_isboolean(l,-1),"invalid fatal_on_detach");part.fatal_on_detach=lua_toboolean(l,-1)!=0;lua_pop(l,1);}
+            if(fatal_function){field(l,row,"fatal_on_function_loss");require(l,lua_isboolean(l,-1),"invalid fatal_on_function_loss");part.fatal_on_function_loss=lua_toboolean(l,-1)!=0;lua_pop(l,1);}
+            if(legacy||joint){
+                field(l,row,legacy?"loss":"joint");const int at=lua_gettop(l);
+                auto &loss=part.loss;loss.enabled=true;
+                if(legacy){
+                    keys(l,at,{"threshold","slots"});loss.threshold=real(l,at,"threshold",0,1);
+                    require(l,loss.threshold<1,"loss threshold must be below full function");
+                }else{
+                    keys(l,at,{"field","capacity","slots"});loss.connection_field=key(l,p,at,"field");
+                    loss.connection_capacity=real(l,at,"capacity",FLT_MIN,FLT_MAX);
+                    require(l,parent,"detachable joint requires a parent region");
+                }
                 loss.count=array(l,at,"slots",max_array_size<const char *>());
                 auto **slots=allocate<const char *>(l,p,loss.count);loss.slots=slots;
                 for(uint32_t k=0;k<loss.count;++k){
@@ -111,10 +132,37 @@ void anatomy_layouts(lua_State *l,Parse &p,MatchConfig &c){
     }
     lua_pop(l,1);
 }
+void locomotion_profiles(lua_State *l,Parse &p,MatchConfig &c){
+    const bool profiles=present(l,1,"locomotion_profiles"),budget=present(l,1,"locomotion_budget_kib");
+    require(l,profiles==budget,"locomotion profiles and budget must be authored together");
+    if(!profiles)return;
+    auto &config=c.locomotion;
+    config.budget=size_t(integer(l,1,"locomotion_budget_kib",1,65536))*1024;
+    config.count=array(l,1,"locomotion_profiles",max_array_size<LocomotionProfileDef>());
+    require(l,config.count,"locomotion profiles must not be empty");
+    auto *defs=allocate<LocomotionProfileDef>(l,p,config.count);config.profiles=defs;
+    for(uint32_t i=0;i<config.count;++i){
+        lua_rawgeti(l,-1,int(i+1));const int t=lua_gettop(l);keys(l,t,{"id","load_curve"});
+        auto &d=defs[i];d={};d.key=key(l,p,t,"id");
+        for(uint32_t j=0;j<i;++j)require(l,strcmp(defs[j].key,d.key),"duplicate locomotion profile");
+        if(present(l,t,"load_curve")){
+            d.count=array(l,t,"load_curve",max_array_size<LocomotionPoint>());
+            require(l,d.count>=2,"burden curve requires endpoints");
+            auto *points=allocate<LocomotionPoint>(l,p,d.count);d.curve=points;
+            for(uint32_t j=0;j<d.count;++j){
+                lua_rawgeti(l,-1,int(j+1));const int row=lua_gettop(l);keys(l,row,{"load","speed"});
+                points[j]={real(l,row,"load",0,1),real(l,row,"speed",0,1)};lua_pop(l,1);
+            }
+            require(l,locomotion_curve_valid(d.curve,d.count),"invalid monotone burden curve");lua_pop(l,1);
+        }
+        lua_pop(l,1);
+    }
+    lua_pop(l,1);
+}
 int parse(lua_State *l){
     auto &p=*static_cast<Parse *>(script::script_native_context(l));require(l,!p.assigned&&lua_istable(l,1),"one match_config table required");
     auto &c=*p.out;
-    keys(l,1,{"players","spawns","appearances","tick_hz","max_entities","max_components","max_archetypes","route_count","flow_budget_mib","terrain_budget_mib","identity_budget_mib","fog_budget_mib","workers","job_grain","job_min_items","job_min_cost","estimated_move_cost","inventory_stacks","inventory_terms","inventory_instances","inventory_budget_mib","economy_budget_mib","construction_limit","actor_limit","body_limit","corpse_loot_range","order_queue_capacity","order_queue_budget_mib","detour_near_metres","detour_max_metres","anatomies","anatomy_budget_kib"});
+    keys(l,1,{"players","spawns","appearances","tick_hz","max_entities","max_components","max_archetypes","route_count","flow_budget_mib","terrain_budget_mib","identity_budget_mib","fog_budget_mib","workers","job_grain","job_min_items","job_min_cost","estimated_move_cost","inventory_stacks","inventory_terms","inventory_instances","inventory_budget_mib","economy_budget_mib","construction_limit","actor_limit","body_limit","corpse_loot_range","order_queue_capacity","order_queue_budget_mib","detour_near_metres","detour_max_metres","anatomies","anatomy_budget_kib","damage","surface_stains","locomotion_profiles","locomotion_budget_kib","armor"});
 #define I(member,key,lo,hi) c.member=integer(l,1,key,lo,hi)
 #define B(member,key,lo,hi) c.member=size_t(integer(l,1,key,lo,hi))*mib
     c.step_ns=1000000000ULL/integer(l,1,"tick_hz",15,240);
@@ -143,7 +191,10 @@ int parse(lua_State *l){
     for(uint32_t i=1;i<c.player_count;++i)require(l,strcmp(players[i-1].id,players[i].id),"duplicate match player");
     require(l,uint64_t(c.actors.max_bodies)+2*uint64_t(c.player_count)+c.construction_limit<=c.world.ecs.max_entities,"match world capacity");
     appearance_layouts(l,p,c);
-    anatomy_layouts(l,p,c);
+    anatomy_layouts(l,p,c);locomotion_profiles(l,p,c);
+    if(present(l,1,"surface_stains")){field(l,1,"surface_stains");stain_content_read(l,-1,p.arena,&c.stains);lua_pop(l,1);}
+    if(present(l,1,"damage")){field(l,1,"damage");damage_catalog_read(l,-1,p.arena,&c.damage);lua_pop(l,1);}
+    if(present(l,1,"armor")){field(l,1,"armor");armor_config_read(l,-1,p.arena,c.damage,&c.armor);lua_pop(l,1);}
     c.spawn_count=array(l,1,"spawns",max_array_size<MatchSpawnDef>());
     require(l,c.spawn_count<=c.actors.max_actors,"initial deployment exceeds actor limit");
     auto *spawns=allocate<MatchSpawnDef>(l,p,c.spawn_count);c.spawns=spawns;

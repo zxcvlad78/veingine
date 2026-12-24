@@ -17,12 +17,10 @@ ui::UiRect stock_slot(const HudLayout &layout,uint32_t index){
     return {layout.inventory.x+float(index%cols)*(item_size+item_gap),layout.inventory.y+float(index/cols)*(item_size+item_gap),item_size,item_size};
 }
 ecs::EcsEntity displayed_stock(Client &c){
-    if(c.selection.count&&selectable(&c,c.selection.entries[0])){
-        const auto e=c.selection.entries[0];
-        return world_inventory_capacity(c.match->world,e)&&inventory_has_container(logistics_inventory(c.match->logistics),e)?e:ecs::EcsEntity{};
-    }
-    if(owned_building(c,c.selected_building))return c.selected_building;
-    return {};
+    const auto target=c.selection.count?c.selection.entries[0]:c.selected_building;
+    const auto owner=c.match->players[c.local_player].entity;
+    return target.generation&&world_owner(c.match->world,target)==owner&&!world_corpse(c.match->world,target)&&
+        world_inventory_capacity(c.match->world,target)&&inventory_has_container(logistics_inventory(c.match->logistics),target)?target:ecs::EcsEntity{};
 }
 bool read_stock(Client &c,ecs::EcsEntity entity,InventoryTotals *out){
     c.hud_stock_entity={};c.hud_stock_offset=c.hud_stock_count=0;
@@ -64,7 +62,7 @@ bool roster_click(Client &c,const HudLayout &layout,float x,float y){
 bool inventory_scroll(Client &c,float x,float y,float delta){
     const auto layout=hud_layout(float(c.w),float(c.h),*c.config);
     if(hud_contains(layout.top_resources,x,y)){
-        const auto page=hud_resource_page(layout,c.content->resource_count,c.resource_offset);
+        const auto page=hud_resource_page(layout,c.assets.top_resource_count,c.resource_offset);
         c.resource_offset=delta?hud_resource_page_step(page,delta<0):page.offset;return true;
     }
     if(c.hud_input.valid&&c.hud_input.mode==c.choice_mode&&hud_contains(c.hud_input.popup,x,y)){
@@ -141,7 +139,7 @@ bool view_input(Client &c, float x, float y, bool right) {
     const auto &layout=c.hud_input.valid?c.hud_input.layout:base;
     if(!right&&hud_presented_action(c.hud_input,x,y)==HUD_BUILD)return open_choices(c,HUD_BUILD);
     if(!right&&hud_contains(layout.top_resources,x,y)){
-        const auto page=hud_resource_page(layout,c.content->resource_count,c.resource_offset);
+        const auto page=hud_resource_page(layout,c.assets.top_resource_count,c.resource_offset);
         if(hud_contains(page.previous,x,y)){c.resource_offset=hud_resource_page_step(page,false);return true;}
         if(hud_contains(page.next,x,y)){c.resource_offset=hud_resource_page_step(page,true);return true;}
     }

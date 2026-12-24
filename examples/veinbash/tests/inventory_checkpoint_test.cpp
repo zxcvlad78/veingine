@@ -49,7 +49,7 @@ int main(){
     check(content_find_resource(c,"ore",&ore)&&content_find_resource(c,"relic",&relic)&&
           content_find_resource(c,"tool",&tool)&&content_find_actor(c,"worker",&worker),"authored keys");
     const uint32_t allowed[]{relic,tool};
-    const InventoryEquipmentSlot slots[]{{"left",allowed,2},{"middle",allowed,2},{"right",allowed,2}};
+    const InventoryEquipmentSlot slots[]{{"left",allowed,2},{"middle",allowed,2},{"right",allowed,2,relic}};
     e::EcsEntity owner{},target_owner{};
     check(world_add_player(&a,0,&owner)==e::ECS_OK&&world_add_player(&b,0,&target_owner)==e::ECS_OK,"actual owner");
     const auto actor=addressed(a,c.actors[worker]),warehouse=addressed(a),empty=addressed(a),mine=addressed(a);
@@ -64,7 +64,7 @@ int main(){
     e::EcsEntity x{},y{};
     check(inventory_seed(old,owner,actor,{ore,2})==INVENTORY_OK&&inventory_seed(old,owner,actor,{tool,2})==INVENTORY_OK&&
           inventory_seed(old,owner,warehouse,{ore,4})==INVENTORY_OK&&
-          inventory_seed_instance(old,owner,actor,relic,&x)==INVENTORY_OK&&inventory_seed_instance(old,owner,warehouse,relic,&y)==INVENTORY_OK&&
+          inventory_seed_slots(old,owner,actor)==INVENTORY_OK&&inventory_slot_instance(old,actor,2,&x)&&x.generation&&inventory_seed_instance(old,owner,warehouse,relic,&y)==INVENTORY_OK&&
           inventory_damage_instance(old,owner,x,11)==INVENTORY_OK&&inventory_damage_instance(old,owner,y,33)==INVENTORY_OK&&
           inventory_equip_slot(old,owner,actor,0,tool)==INVENTORY_OK&&inventory_equip_slot(old,owner,actor,1,tool)==INVENTORY_OK&&inventory_equip_instance(old,owner,x,2)==INVENTORY_OK,
           "actual mixed commodity, reservation, unique item durability");

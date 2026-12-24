@@ -47,6 +47,10 @@ int main(){
     check(parse(o,connect_smoke)&&o.menu_smoke==c::MenuSmoke::connect&&o.remote_port==65535&&
           !parse(o,connect_zero)&&!parse(o,connect_overflow)&&!parse(o,connect_duplicate)&&
           parse(o,connect_refusal)&&o.menu_smoke==c::MenuSmoke::connect_refusal&&o.remote_port==2222,"strict Connect diagnostic port");
+    const char *endpoint[]{"veinbash","--menu-smoke-connect-port","1234","--menu-smoke-connect-address","::1"};
+    const char *endpoint_uri[]{"veinbash","--menu-smoke-connect-port","1234","--menu-smoke-connect-address","tcp://127.0.0.1"};
+    const char *endpoint_orphan[]{"veinbash","--menu-smoke-connect-address","127.0.0.2"};
+    check(parse(o,endpoint)&&!strcmp(o.remote_address,"::1")&&!parse(o,endpoint_uri)&&!parse(o,endpoint_orphan),"strict explicit Connect address diagnostic");
     const char *tls[]{ "veinbash","--tls-ca","ca.pem","--tls-host","localhost" };
     const char *tls_missing[]{ "veinbash","--tls-ca","ca.pem" };
     const char *tls_duplicate[]{ "veinbash","--tls-ca","ca.pem","--tls-ca","other.pem","--tls-host","localhost" };

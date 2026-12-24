@@ -1,6 +1,7 @@
 #include "client/app/options.hpp"
 #include "session.hpp"
 #include "client/ui/console_overlay.hpp"
+#include "client/ui/inventory_popup.hpp"
 #include "client/ui/main_menu.hpp"
 #include "client/app/runtime.hpp"
 #include "client/render/render.hpp"
@@ -41,7 +42,7 @@ int main(int argc,char **argv){
         const auto result=main_menu(c,o,launch);
         if(result==MenuResult::connect){
             remote::Options options{};options.root=o.root;options.pack=o.asset_pack;options.catalog=o.catalog;
-            options.map=launch.map;options.view=o.view;options.port=o.remote_port;
+            options.map=launch.map;options.view=o.view;options.port=o.remote_port;options.address=o.remote_address;
             options.tls_trust=o.tls_trust;options.tls_name=o.tls_name;options.principal=o.principal;options.ticket_file=o.ticket_file;
             options.seed_override=o.generation_version!=0;options.seed=o.map_seed;
             options.foreground=c.settings.foreground;options.background=c.settings.background;
@@ -103,6 +104,7 @@ int main(int argc,char **argv){
         if(ok)puts("Saved match: actual ECS menu selection, exact tick and reconstructed visible world PASS");
         return finish(ok?0:1);
     }
+    if(o.inventory_smoke)return finish(inventory_popup_smoke(c,o.capture_path)?0:1);
     if(o.console_smoke){const bool ok=console_overlay_smoke(c,o.capture_path,o.debug_smoke);return finish(ok?0:1);}
     if(menu_launch){
         const bool ok=c.match&&draw(&c,nullptr)&&(!o.menu_world_capture||capture(c,o.menu_world_capture))&&
