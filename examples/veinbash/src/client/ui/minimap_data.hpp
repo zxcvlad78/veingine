@@ -17,6 +17,8 @@ bool minimap_stamp(const TerrainDefinition &,uint8_t *rgba,size_t bytes,TerrainC
 // Derived exact ordered marker input, never authoritative entity/stock data.
 // Static prefix (resources/buildings), dynamic suffix (actors) preserve the
 // original draw order and equal-priority overwrite semantics.
+constexpr uint8_t minimap_entity_priority(bool friendly,bool building){return uint8_t(176+unsigned(friendly)*40+unsigned(building)*39);}
+bool minimap_cell_rect(const TerrainDefinition &,uint32_t cell,TerrainCellRect *);
 struct MinimapMarker {TerrainCellRect rect;float rgb[3];uint8_t priority;bool fog;};
 struct MinimapMarkerCache {
     MinimapMarker *records{};size_t count{},capacity{},limit{},cursor{},static_count{},next_static_count{};

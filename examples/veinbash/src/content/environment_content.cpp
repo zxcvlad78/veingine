@@ -19,6 +19,10 @@ constexpr size_t source_limit=1024*1024;
 constexpr uint64_t ns_per_second=1000000000;
 struct Parse {assets::AssetArena *arena;EnvironmentConfig *out;bool assigned;};
 uint64_t seconds(lua_State *l,int t,const char *key){return integer(l,t,key,1,UINT64_MAX/ns_per_second)*ns_per_second;}
+WeatherTiming timing(lua_State *l,int t){
+    return {uint32_t(integer(l,t,"weight",0,UINT32_MAX)),
+            seconds(l,t,"duration_min"),seconds(l,t,"duration_max")};
+}
 uint32_t array(lua_State *l,int t,const char *key,uint32_t cap,int type){
     field(l,t,key);require(l,lua_istable(l,-1),key);const int at=lua_gettop(l);
     const size_t n=lua_objlen(l,at);require(l,n<=cap,key);
@@ -70,13 +74,41 @@ int parse(lua_State *l){
         size_t n{};const char *name=lua_tolstring(l,-1,&n);
         require(l,lua_type(l,-1)==LUA_TSTRING&&name&&n>0&&n<sizeof(w.name)&&!memchr(name,0,n),"weather name");
         memcpy(w.name,name,n);lua_pop(l,1);
-        w.weight=uint32_t(integer(l,t,"weight",0,UINT32_MAX));
-        w.duration_min_ns=seconds(l,t,"duration_min");w.duration_max_ns=seconds(l,t,"duration_max");
+        const auto schedule=timing(l,t);w.weight=schedule.weight;
+        w.duration_min_ns=schedule.duration_min_ns;w.duration_max_ns=schedule.duration_max_ns;
         w.wind=float(number(l,t,"wind",0,1));w.rain=float(number(l,t,"rain",0,1));
         w.tone=tone(l,t);lua_pop(l,1);
     }
     lua_pop(l,1);
     c.initial_weather=uint32_t(integer(l,1,"initial_weather",1,c.weather_count)-1);
+    field(l,1,"map_climates");
+    if(!lua_isnil(l,-1)){
+        require(l,lua_istable(l,-1),"map_climates");const int at=lua_gettop(l);
+        const size_t count=lua_objlen(l,at);require(l,count<=INT_MAX-1,"map_climates capacity");
+        c.climate_count=lua_read::dense_array(l,at,count,LUA_TTABLE);
+        if(c.climate_count){
+            auto *climates=allocate<MapClimate>(l,p,c.climate_count);c.climates=climates;
+            for(uint32_t i=0;i<c.climate_count;++i){
+                lua_rawgeti(l,at,int(i+1));const int t=lua_gettop(l);
+                const char *const keys[]{"generation_version","weather"};
+                lua_read::keys(l,t,keys);
+                auto &climate=climates[i];climate={};
+                climate.generation_version=uint32_t(integer(l,t,"generation_version",1,UINT32_MAX));
+                climate.weather_count=array(l,t,"weather",c.weather_count,LUA_TTABLE);
+                require(l,climate.weather_count==c.weather_count,"climate must reference each weather profile");
+                auto *timings=allocate<WeatherTiming>(l,p,climate.weather_count);climate.timings=timings;
+                for(uint32_t j=0;j<climate.weather_count;++j){
+                    lua_rawgeti(l,-1,int(j+1));const int w=lua_gettop(l);
+                    const char *const fields[]{"weight","duration_min","duration_max"};
+                    lua_read::keys(l,w,fields);
+                    timings[j]=timing(l,w);
+                    lua_pop(l,1);
+                }
+                lua_pop(l,2);
+            }
+        }
+    }
+    lua_pop(l,1);
     field(l,1,"rain_fx");require(l,lua_istable(l,-1),"rain_fx");const int rt=lua_gettop(l);auto &r=c.rain_fx;
     r.cells_per_axis=uint32_t(integer(l,rt,"cells_per_axis",1,UINT32_MAX));
     r.drops_per_cell=uint32_t(integer(l,rt,"drops_per_cell",1,UINT32_MAX));

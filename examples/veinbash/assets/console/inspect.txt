@@ -1,0 +1,5 @@
+veingine-schema	1
+component	console.inspect	Inspect	sparse	optional
+field	identity	Identity	u64	0
+field	label	Label	text:96	Example
+end

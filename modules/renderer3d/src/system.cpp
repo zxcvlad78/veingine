@@ -28,8 +28,8 @@ struct RenderScratch {
     const assets::AssetServer *assets;
     assets::AssetTypeId mesh_type, texture_type, material_type;
     MeshKey *meshes;
-    Instance3D *mesh_instances, *mesh_sorted;
-    SkinInstance3D *skin_batch;
+    Instance3D *mesh_instances;
+    void *batch; // One owner-thread upload batch, rigid or skinned.
     RenderStats stats;
 };
 ecs::EcsStatus render_register(ecs::EcsWorld *w, const scene::SceneComponents &scene, RenderComponents *out) {
@@ -72,16 +72,15 @@ RenderScratch *render_create(uint32_t max, const assets::AssetServer *server, as
     r->mesh_type = mesh_type;
     r->texture_type = texture_type;
     r->material_type = material_type;
+    const size_t rigid_bytes = size_t(max) * sizeof(Instance3D),
+                 skin_bytes = size_t(max_skinned) * sizeof(SkinInstance3D);
+    const size_t batch_bytes = rigid_bytes > skin_bytes ? rigid_bytes : skin_bytes;
     r->stats.allocated_bytes = sizeof(RenderScratch) +
-                               size_t(max) * (sizeof(MeshKey) + 2 * sizeof(Instance3D)) +
-                               size_t(max_skinned) * sizeof(SkinInstance3D);
+                               size_t(max) * (sizeof(MeshKey) + sizeof(Instance3D)) + batch_bytes;
     r->meshes = static_cast<MeshKey *>(malloc(size_t(max) * sizeof(MeshKey)));
     r->mesh_instances = static_cast<Instance3D *>(malloc(size_t(max) * sizeof(Instance3D)));
-    r->mesh_sorted = static_cast<Instance3D *>(malloc(size_t(max) * sizeof(Instance3D)));
-    r->skin_batch = max_skinned
-                        ? static_cast<SkinInstance3D *>(malloc(size_t(max_skinned) * sizeof(SkinInstance3D)))
-                        : nullptr;
-    if (!r->meshes || !r->mesh_instances || !r->mesh_sorted || (max_skinned && !r->skin_batch)) {
+    r->batch = malloc(batch_bytes);
+    if (!r->meshes || !r->mesh_instances || !r->batch) {
         render_destroy(r);
         return nullptr;
     }
@@ -92,8 +91,7 @@ void render_destroy(RenderScratch *r) {
         return;
     free(r->meshes);
     free(r->mesh_instances);
-    free(r->mesh_sorted);
-    free(r->skin_batch);
+    free(r->batch);
     free(r);
 }
 RenderStats render_stats(const RenderScratch *r) { return r ? r->stats : RenderStats{}; }
@@ -370,10 +368,6 @@ bool draw_collected(RenderScratch *r, uint32_t count, MaterialCache &material_ca
                     graphics::RenderError *error, double visual_seconds,const PbrWind *wind) {
     const bool sorted = graphics::detail::sort(
         r->meshes, count, [](const MeshKey &a, const MeshKey &b) { return compare(a, b) < 0; });
-    if (sorted)
-        for (uint32_t i = 0; i < count; ++i)
-            r->mesh_sorted[i] = r->mesh_instances[r->meshes[i].index];
-    const auto *instances = sorted ? r->mesh_sorted : r->mesh_instances;
     scene::Matrix4 identity{};
     scene::transform_matrix(scene::Transform{}, &identity);
     const float camera_position[]{eye.x, eye.y, eye.z};
@@ -386,21 +380,30 @@ bool draw_collected(RenderScratch *r, uint32_t count, MaterialCache &material_ca
             return false;
         const bool instanced = m.palette || end - i > 1;
         if (m.palette) {
+            auto *batch = static_cast<SkinInstance3D *>(r->batch);
             for (uint32_t j = i; j < end; ++j) {
-                const auto &skin = *r->meshes[j].skin;
-                auto &payload = r->skin_batch[j - i];
-                payload.instance = instances[j];
+                const auto &key = r->meshes[j];
+                const auto &skin = *key.skin;
+                auto &payload = batch[j - i];
+                payload.instance = r->mesh_instances[key.index];
                 if (!skin_palette_offsets(*m.palette, m.mesh->joint_count, skin.frame_a, skin.frame_b,
                                           skin.mix, &payload.frame_a, &payload.frame_b))
                     return graphics::detail::render_fail(error, "skin pose changed during draw");
                 payload.mix = skin.mix;
             }
-            if (!mesh_upload_skin_instances(m.mesh, r->skin_batch, end - i, graphics::BufferUsage::stream,
-                                            error))
+            if (!mesh_upload_skin_instances(m.mesh, batch, end - i, graphics::BufferUsage::stream, error))
                 return false;
-        } else if (instanced && !mesh_upload_instances(m.mesh, instances + i, end - i,
-                                                       graphics::BufferUsage::stream, error))
-            return false;
+        } else if (instanced) {
+            const Instance3D *instances = r->mesh_instances + i;
+            if (sorted) {
+                auto *batch = static_cast<Instance3D *>(r->batch);
+                for (uint32_t j = i; j < end; ++j)
+                    batch[j - i] = r->mesh_instances[r->meshes[j].index];
+                instances = batch;
+            }
+            if (!mesh_upload_instances(m.mesh, instances, end - i, graphics::BufferUsage::stream, error))
+                return false;
+        }
         Material3D material{};
         if (m.pbr) {
             bool unavailable{};
@@ -413,7 +416,7 @@ bool draw_collected(RenderScratch *r, uint32_t count, MaterialCache &material_ca
             material.albedo = m.albedo;
         memcpy(material.tint, m.tint, sizeof(material.tint));
         if (!renderer3d::lit_draw(program, *m.mesh, material, lighting, shadow, vp.values,
-                                  instanced ? identity.values : instances[i].transform, m.frame_mix,
+                                  instanced ? identity.values : r->mesh_instances[m.index].transform, m.frame_mix,
                                   instanced, error, camera_position, m.palette, visual_seconds,wind))
             return false;
         ++r->stats.draw_calls;
@@ -471,10 +474,12 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
             static_cast<const scene::GlobalTransform *>(ecs::ecs_batch_column_const(&rows, ids.scene.global, &gs));
         if (!meshes || !transforms || ms != sizeof(MeshRenderer) || gs != sizeof(scene::GlobalTransform))
             return graphics::detail::render_fail(error, "mesh missing global transform");
+        scene::VisibilityBatch visibility{};
+        const bool prepared=scene::scene_visibility_batch(rows,ids.scene,&visibility);
         for (uint32_t i = 0; i < rows.count; ++i) {
             const auto &m = meshes[i];
             const auto &mat = transforms[i].matrix;
-            if (!scene::scene_visible(w, rows.entities[i], ids.scene)) {
+            if (!(prepared?scene::scene_visible_at(visibility,i):scene::scene_visible(w,rows.entities[i],ids.scene))) {
                 ++r->stats.culled;
                 continue;
             }

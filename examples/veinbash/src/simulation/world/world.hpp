@@ -11,6 +11,7 @@ struct Content;
 struct PrefabDefinition;
 struct TerrainMap;
 struct WorldIdentityIndex;
+struct Anatomy;
 struct WorldConfig { ecs::EcsConfig ecs; size_t terrain_bytes; size_t identity_bytes{}; }; // includes optional placement bitset
 struct PlacementPreviewStats {uint64_t actor_visits{},snapshot_builds{};size_t snapshot_bytes{};};
 
@@ -34,6 +35,7 @@ struct World {
     TerrainMap *map{};
     uint32_t max_entities{};
     WorldIdentityIndex *identities{};
+    Anatomy *anatomy{}; // immutable resolved definitions; regional condition lives only in ECS
     ecs::EcsComponent network_identity{};
     uint64_t *placement_bits{};size_t placement_words{};
     bool placement_batch_active{},placement_snapshot_ready{},placement_actors_valid{};
@@ -41,7 +43,8 @@ struct World {
 };
 struct Player {
     uint32_t starting_building;
-    ecs::EcsEntity headquarters; // nonzero even if its owner later loses the building
+    ecs::EcsEntity headquarters; // currently existing HQ; zero after loss
+    bool headquarters_placed{}; // permanent single-placement authority, independent of live link
 };
 struct Owner { ecs::EcsEntity owner; };
 struct PrefabRef { const PrefabDefinition *definition; }; // borrowed local content, never serialized

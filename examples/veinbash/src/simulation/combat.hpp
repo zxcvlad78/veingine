@@ -55,7 +55,7 @@ bool combat_task(const Combat *,ecs::EcsEntity actor,CombatTask *out);
 // actual death/corpse lifecycle.
 // Optional output is set only after a successful tick: a live target died.
 // The match refreshes derived sight after deaths, before dispatching commands.
-bool combat_tick(Combat *,uint64_t dt_ns,CombatVisible visible=nullptr,void *context=nullptr,bool *death=nullptr);
+bool combat_tick(Combat *,uint64_t dt_ns,CombatVisible visible=nullptr,void *context=nullptr,bool *death=nullptr,uint64_t tick=0);
 uint32_t combat_death_count(const Combat *);
 ecs::EcsEntity combat_death(const Combat *,uint32_t index);
 } // namespace veingine::examples::veinbash

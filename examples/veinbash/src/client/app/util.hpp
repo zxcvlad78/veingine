@@ -9,14 +9,20 @@
 namespace veingine::examples::veinbash::client {
 inline void status(Client &c, const char *s) { snprintf(c.status, sizeof(c.status), "%s", s); }
 inline float clamp(float x, float low, float high) { return fminf(high, fmaxf(low, x)); }
-// The ECS Player is the sole authority; no cached headquarters or founded flag.
-inline ecs::EcsEntity local_headquarters(const Client &c) {
-    if (!c.config || !c.match || !c.match->players || !c.match->world.ecs) return {};
-    const auto *player = static_cast<const Player *>(ecs::ecs_get_const(
+// The ECS Player is the sole authority, including loss vs. never placed.
+inline const Player *local_player_state(const Client &c) {
+    if (!c.config || !c.match || !c.match->players || !c.match->world.ecs ||
+        c.local_player>=c.match->player_count) return nullptr;
+    return static_cast<const Player *>(ecs::ecs_get_const(
         c.match->world.ecs, c.match->players[c.local_player].entity, c.match->world.player));
+}
+inline ecs::EcsEntity local_headquarters(const Client &c) {
+    const auto *player=local_player_state(c);
     return player ? player->headquarters : ecs::EcsEntity{};
 }
-inline bool needs_headquarters(const Client &c) { return !local_headquarters(c).generation; }
+inline bool needs_headquarters(const Client &c) {
+    const auto *player=local_player_state(c);return !player||!player->headquarters_placed;
+}
 inline const scene::Transform *local(const Client &c,ecs::EcsEntity e) {
     return static_cast<const scene::Transform *>(ecs::ecs_get_const(c.match->world.ecs,e,c.match->world.scene.local));
 }

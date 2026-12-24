@@ -20,11 +20,10 @@ SnapshotStatus walk(Draft *draft,const uint8_t *p,size_t size,uint32_t count,Sna
     }
     return pos==size?SNAPSHOT_OK:SNAPSHOT_INVALID;
 }
-}
-SnapshotStatus snapshot_encode(const Database *db,uint64_t content_signature,uint64_t tick,
-                               const SnapshotEntity *entities,uint32_t count,void *wire,size_t capacity,size_t *written){
+template<typename Encode> SnapshotStatus encode_rows(const Database *db,uint64_t content_signature,uint64_t tick,
+                               const SnapshotEntity *entities,uint32_t count,void *wire,size_t capacity,size_t *written,Encode encode){
     if(written)*written=0;
-    if(!schema::registry_world(db)||!content_signature||(count&&!entities)||!wire||!written)return SNAPSHOT_INVALID;
+    if(!db||!content_signature||(count&&!entities)||!wire||!written)return SNAPSHOT_INVALID;
     if(capacity<header_bytes||uint64_t(count)>(capacity-header_bytes)/row_bytes)return SNAPSHOT_LIMIT;
     uint64_t previous=0;
     for(uint32_t i=0;i<count;++i){if(entities[i].id<=previous)return SNAPSHOT_INVALID;previous=entities[i].id;}
@@ -37,12 +36,28 @@ SnapshotStatus snapshot_encode(const Database *db,uint64_t content_signature,uin
         size_t bytes=0;const size_t available=capacity-pos-row_bytes;
         const size_t bounded=available<UINT32_MAX?available:UINT32_MAX;
         // Same ECSDB encoder, with internal capacity/error classification.
-        const auto status=entity_encode_status(db,entities[i].entity,p+pos+row_bytes,bounded,&bytes);
+        const auto status=encode(entities[i],p+pos+row_bytes,bounded,&bytes);
         if(status!=EncodeStatus::ok)return status==EncodeStatus::limit?SNAPSHOT_LIMIT:SNAPSHOT_INVALID;
         if(bytes>bounded)return SNAPSHOT_INVALID;
         wire_put(p+pos,entities[i].id,8);wire_put(p+pos+8,bytes,4);pos+=row_bytes+bytes;
     }
     *written=pos;return SNAPSHOT_OK;
+}
+}
+SnapshotStatus snapshot_encode(const Database *db,uint64_t content_signature,uint64_t tick,
+                               const SnapshotEntity *entities,uint32_t count,void *wire,size_t capacity,size_t *written){
+    if(!schema::registry_world(db)){if(written)*written=0;return SNAPSHOT_INVALID;}
+    return encode_rows(db,content_signature,tick,entities,count,wire,capacity,written,
+        [&](const SnapshotEntity &row,void *out,size_t bytes,size_t *n){return entity_encode_status(db,row.entity,out,bytes,n);});
+}
+SnapshotStatus snapshot_encode_drafts(Draft *draft,uint64_t content_signature,uint64_t tick,
+    const SnapshotEntity *entities,uint32_t count,SnapshotPopulate populate,void *context,void *wire,size_t capacity,size_t *written){
+    if(!draft||!populate){if(written)*written=0;return SNAPSHOT_INVALID;}
+    const auto status=encode_rows(draft->db,content_signature,tick,entities,count,wire,capacity,written,
+        [&](const SnapshotEntity &row,void *out,size_t bytes,size_t *n){draft_reset(draft);
+            if(!populate(draft,row,context))return EncodeStatus::invalid;
+            return draft_encode_status(draft,out,bytes,n);});
+    draft_reset(draft);return status;
 }
 SnapshotStatus snapshot_visit(Draft *draft,const void *wire,size_t size,uint64_t expected_signature,
                               uint32_t max_entities,SnapshotVisit visit,void *context,SnapshotMetadata *out){

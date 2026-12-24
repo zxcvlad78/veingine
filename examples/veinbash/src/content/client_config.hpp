@@ -42,20 +42,35 @@ struct HudArt {
 };
 inline constexpr uint32_t max_control_groups=16; // bounded hotkey storage
 inline constexpr uint32_t minimum_foreground_fps=20,maximum_foreground_fps=60;
+struct SettingsHelp {
+    char foreground[256],background[256],volume[256],fullscreen[256];
+    uint32_t delay_ms,font,padding,border,spacing;
+    bool present;
+};
 struct MainMenuStyle {
-    char title[64],start[64],exit[64],settings[64],background[256];
+    char title[64],start[64],exit[64],settings[64],connect[64],background[256];
+    char connect_title[64],address_label[64],port_label[64],connect_scope[128],connect_invalid[128],connect_mods[128],connect_failed[128],connect_button[64],connect_host[64];
+    uint32_t connect_height;
     char settings_title[64],foreground_label[64],background_label[64],volume_label[64],fullscreen_label[64],apply_label[64],cancel_label[64];
     uint32_t settings_height,settings_row_height,settings_font,settings_step,volume_step;
-    uint32_t width_percent,max_width,height,padding,gap,title_height,map_height,button_height;
+    SettingsHelp settings_help;
+    uint32_t width_percent,max_width,height,padding,frame_border,gap,title_height,map_height,button_height;
     uint32_t title_font,map_font,button_font;
 };
 struct SessionMenuStyle {
     char maps[64],mods[64],back[64],launch[64],previous[64],next[64],empty[96];
     char selected[32],enabled[32],required[32],disabled[32];
+    char seed_label[64],seed_invalid[128];
     char result[SESSION_RESOLVE_LIMIT+1][128];
     uint32_t height,rows,title_height,tabs_height,row_height,nav_height,status_height,font,status_font;
 };
+struct SaveMenuSettings {
+    char directory[64],load[64],title[64],empty[128],help[128],failed[128];
+    uint32_t file_mib,scratch_mib,rows,slots;
+    bool enabled{};
+};
 struct ClientConfig {
+    SaveMenuSettings saves;
     ConsoleSettings console;
     MainMenuStyle menu;
     SessionMenuStyle session_menu;

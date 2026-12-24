@@ -326,7 +326,7 @@ static bool separated(const sp::Point *other, void *opaque) {
     const double dx=double(other->x)-c.self->x,dz=double(other->z)-c.self->z;
     return dx*dx+dz*dz>=c.min2;
 }
-static void scale(uint32_t count,bool formation=false) {
+static void scale(uint32_t count,bool formation=false,bool addressed=false) {
     // Real game movement code, dense but initially disjoint agents. No combat/graphics.
     // Layout chosen for the fixture; no runtime content or entity-count cap in code.
     const uint32_t columns=512, rows=512;
@@ -338,7 +338,7 @@ static void scale(uint32_t count,bool formation=false) {
     check(spawn, "scale spawns");
     for (unsigned side=0; side<2; ++side) {
         auto &w = worlds[side];
-        check(v::world_create(&w,&content,{{count+1,32,32},16*1024*1024}), "scale world");
+        check(v::world_create(&w,&content,{{count+1,32,32},16*1024*1024,addressed?size_t(16)*1024*1024:0}), "scale world");
         runtime[side]=v::actors_create(&w,{count,1,16*1024*1024,64}); check(runtime[side],"scale runtime");
         entities[side]=static_cast<e::EcsEntity *>(malloc(size_t(count)*sizeof(e::EcsEntity)));
         e::EcsEntity player{}; check(entities[side] && v::world_add_player(&w,0,&player)==e::ECS_OK,"scale players");
@@ -557,6 +557,20 @@ static void actual_body_scale(){
     check(a&&b&&tr&&a->body_scale==1.2f&&b->body_scale==.8f&&a->appearance_seed==11&&
           fabsf(v::actor_collision_radius(w,large)-.42f)<1e-6f&&tr->scale.x==a->body_scale&&
           tr->scale.y==a->body_scale&&tr->scale.z==a->body_scale,"physical radius and visible transform share individual scale");
+    // Mixed radii and perpendicular simultaneous proposals. Neither actor's
+    // old position blocks the other's individual sweep, but their proposed
+    // trajectories conflict. The lowest stable key must win regardless of
+    // which spatial snapshot finds the other trajectory first.
+    const v::ActorSpawn convergence[]{{owner,0,2.5f,-2.5f,1.2f,21},{owner,0,3.5f,-3.5f,.8f,22}};
+    e::EcsEntity pair[2]{};
+    check(v::actors_spawn(actors,convergence,2,pair)==v::ACTORS_OK&&
+          v::actors_move(actors,owner,pair,1,3.5f,-2.5f)==v::ACTORS_OK&&
+          v::actors_move(actors,owner,pair+1,1,3.5f,-2.5f)==v::ACTORS_OK&&
+          v::actors_tick(actors,.5f),"mixed-radius simultaneous crossing");
+    const uint32_t winner=pair[0].index<pair[1].index?0:1,loser=1-winner;
+    check(same_pos(pos(w,pair[winner]),{3.5f,0,-2.5f})&&order(w,pair[winner]).state==v::MOVE_ARRIVED&&
+          same_pos(pos(w,pair[loser]),{convergence[loser].x,0,convergence[loser].z})&&
+          order(w,pair[loser]).state==v::MOVE_BLOCKED,"same stable physical conflict arbitration with mixed radii");
     v::actors_destroy(actors);v::world_destroy(&w);v::content_destroy(&content);
 }
 static void exact_corridor(float radius,bool fits){
@@ -615,9 +629,105 @@ static void shared_clearance_cache(){
         v::flow_clearance_key(w.map,.1f,&repeat)&&first==repeat&&first!=second,"fractional grid keys preserve exact radii");
     v::world_destroy(&w);v::content_destroy(&content);
 }
+static void partial_uniform_los(){
+    v::Content content{};scenario(&content,16,16,1,false);
+    v::World w{};check(v::world_create(&w,&content,{{16,32,32},1<<20}),"partial uniform world");
+    uint32_t center{},other{},goal{},weighted{};
+    check(v::map_world_to_cell(w.map,.5f,.5f,&center)&&v::map_world_to_cell(w.map,-1.5f,1.5f,&other)&&
+          v::map_world_to_cell(w.map,5.5f,5.5f,&goal)&&v::map_world_to_cell(w.map,-6.5f,-6.5f,&weighted)&&
+          v::map_set_cost(w.map,center,0)&&v::map_set_cost(w.map,other,0),"two disjoint blockers");
+    auto *field=v::flow_create(v::map_cell_count(w.map),1<<20);
+    check(field&&v::flow_build(field,w.map,goal,.35f)&&!v::flow_uniform_cost(field,w.map),"actual partially blocked flow");
+    check(v::flow_uniform_bounds(field,w.map,3.1,-6.9,6.9,6.9)&&
+          !v::flow_uniform_bounds(field,w.map,-6.9,-6.9,6.9,6.9)&&
+          !v::flow_uniform_bounds(field,w.map,-2,-1,1,2.1)&&
+          !v::flow_uniform_bounds(field,w.map,7,-1,8.01,1),"clear side, crossing bounds, combined obstacles, map boundary");
+    check(v::flow_uniform_bounds(field,w.map,1,-1,2,2)&&
+          !v::flow_uniform_bounds(field,w.map,nextafter(1.,0.),-1,2,2)&&
+          v::flow_uniform_bounds(field,w.map,1.1,.1,1.9,.9)&&
+          !v::flow_uniform_bounds(field,w.map,.1,.1,.9,.9),"exact touching bounds, adjacent overlap, clear and blocked same-cell AABB");
+    uint32_t inserted{};
+    check(v::map_world_to_cell(w.map,4.5f,-3.5f,&inserted)&&v::map_set_cost(w.map,inserted,0)&&
+          !v::flow_uniform_bounds(field,w.map,3.1,-6.9,6.9,6.9)&&v::flow_build(field,w.map,goal,.35f)&&
+          !v::flow_uniform_bounds(field,w.map,3.1,-6.9,6.9,6.9)&&v::map_set_cost(w.map,inserted,1)&&
+          v::flow_build(field,w.map,goal,.35f)&&v::flow_uniform_bounds(field,w.map,3.1,-6.9,6.9,6.9),"insert and remove dynamic blocker");
+    check(v::map_set_cost(w.map,weighted,2)&&!v::flow_uniform_bounds(field,w.map,3.1,-6.9,6.9,6.9)&&
+          v::flow_build(field,w.map,goal,.35f)&&!v::flow_uniform_bounds(field,w.map,3.1,-6.9,6.9,6.9),"stale and weighted field fallback");
+    check(v::map_set_cost(w.map,weighted,1)&&v::flow_build(field,w.map,goal,.6f)&&
+          !v::flow_uniform_bounds(field,w.map,3.1,-6.9,6.9,6.9),"nonzero graph dilation fallback");
+    v::flow_destroy(field);
+    auto *actors=v::actors_create(&w,{4,2,1<<20,64});
+    e::EcsEntity owner{},unit{};
+    check(actors&&v::world_add_player(&w,0,&owner)==e::ECS_OK,"partial uniform actor owner");
+    const v::ActorSpawn spawn{owner,0,-6.5f,-6.5f};
+    check(v::actors_spawn(actors,&spawn,1,&unit)==v::ACTORS_OK&&v::actors_move(actors,owner,&unit,1,5.5f,5.5f)==v::ACTORS_OK,
+          "actual route crossing centered obstacle");
+    for(unsigned i=0;i<200&&order(w,unit).state!=v::MOVE_ARRIVED;++i){
+        check(v::actors_tick(actors,.1f),"actual crossing tick");
+        const auto p=pos(w,unit);const float diameter=2*v::actor_collision_radius(w,unit);
+        check(v::map_footprint_clear(w.map,p.x,p.z,diameter,diameter),"crossing fallback never enters blocked cell");
+    }
+    check(order(w,unit).state==v::MOVE_ARRIVED,"crossing arrives via valid route");
+    v::actors_destroy(actors);v::world_destroy(&w);v::content_destroy(&content);
+    scenario(&content,16,16,1.2f,false);
+    check(v::world_create(&w,&content,{{16,32,32},1<<20}),"fractional bounds world");
+    check(v::map_world_to_cell(w.map,.6f,.6f,&center)&&v::map_world_to_cell(w.map,6.6f,6.6f,&goal)&&
+          v::map_set_cost(w.map,center,0),"fractional blocker");
+    field=v::flow_create(v::map_cell_count(w.map),1<<20);
+    check(field&&v::flow_build(field,w.map,goal,.2f)&&!v::flow_uniform_bounds(field,w.map,3,-4,6,6),"fractional grid fallback");
+    v::flow_destroy(field);v::world_destroy(&w);v::content_destroy(&content);
+    puts("Partial uniform LOS conservative bounds, dynamic blocker, stale/weighted/dilation/fractional fallback and actual obstacle crossing PASS");
+}
+static void swept_graph_cost(){
+    const float sizes[]{1.f,1.2f,.5f};
+    const float radii[]{.2f,.55f,1.3f};
+    for(float size:sizes){
+        v::Content content{};scenario(&content,16,16,size,false);
+        v::World w{};check(v::world_create(&w,&content,{{16,32,32},1<<20}),"swept graph world");
+        constexpr uint32_t cols=16,goal=12+12*cols,inserted=3+3*cols;
+        check(v::map_set_cost(w.map,8+8*cols,0)&&v::map_set_cost(w.map,5+9*cols,0)&&
+              v::map_set_cost(w.map,4+4*cols,3),"distributed weighted blockers");
+        auto *field=v::flow_create(v::map_cell_count(w.map),1<<20);check(field,"swept graph field");
+        auto compare=[&](uint32_t c,double left,double bottom,double right,double top){
+            uint32_t next{};uint16_t expected_cost{},actual_cost{};
+            const auto state=v::flow_next(field,w.map,c,&next);
+            const bool expected=(state==v::FlowStatus::step||state==v::FlowStatus::reached)&&
+                v::map_cell_cost(w.map,c,&expected_cost)&&expected_cost&&v::map_bounds_clear(w.map,left,bottom,right,top);
+            const bool actual=v::flow_swept_cell_cost(field,w.map,c,left,bottom,right,top,&actual_cost);
+            check(actual==expected&&(!actual||actual_cost==expected_cost),"exact sweep/cost equivalent to original map raster");
+        };
+        for(float graph_radius:radii){
+            check(v::flow_build(field,w.map,goal,graph_radius),"weighted graph dilation build");
+            for(uint32_t c=0;c<v::map_cell_count(w.map);++c){
+                float x{},z{};check(v::map_cell_center(w.map,c,&x,&z),"actual graph center");
+                // Mixed-size actors and endpoints in/out of cell, exact
+                // boundaries, diagonal steps, and map boundary rejection.
+                for(float physical:radii)for(int dx=-1;dx<=1;++dx)for(int dz=-1;dz<=1;++dz){
+                    const double ex=double(x)+dx*size*.5,ez=double(z)+dz*size*.5;
+                    compare(c,fmin(double(x),ex)-physical,fmin(double(z),ez)-physical,
+                              fmax(double(x),ex)+physical,fmax(double(z),ez)+physical);
+                }
+                const double left=(double(c%cols)-1)*size-cols*double(size)*.5;
+                const double right=left+3*double(size),bottom=(double(c/cols)-1)*size-cols*double(size)*.5,top=bottom+3*double(size);
+                compare(c,left,bottom,right,top);
+                compare(c,nextafter(left,-INFINITY),bottom,right,top);
+                compare(c,left,bottom,nextafter(right,INFINITY),top);
+                compare(c,left,bottom,left,top);
+                compare(c,NAN,bottom,right,top);
+            }
+            check(v::map_set_cost(w.map,inserted,0),"dynamic block");
+            compare(goal,3*size,3*size,4*size,4*size); // stale field rejects even unrelated bounds
+            check(v::flow_build(field,w.map,goal,graph_radius),"rebuild after dynamic block");
+            compare(inserted,-5*size,-5*size,-4*size,-4*size);
+            check(v::map_set_cost(w.map,inserted,1)&&v::flow_build(field,w.map,goal,graph_radius),"restore dynamic map");
+        }
+        v::flow_destroy(field);v::world_destroy(&w);v::content_destroy(&content);
+    }
+    puts("Weighted dilated swept graph cost matches original raster at boundaries, mixed radii, fractional grids and revisions PASS");
+}
 int main(int argc,char **argv){
-    if(argc==1){shared_clearance_cache();exact_corridor(nextafterf(.5f,0),true);exact_corridor(.5f,true);exact_corridor(nextafterf(.5f,INFINITY),false);straight_targets();access_near_side();actual_body_scale();equal_cost_corner();logic();elevated();stationary_detour();retained_detour_repair();physical_detour_radius();blocked_player_click();formation_through_gap();return 0;}
-    check(argc==3 && (!strcmp(argv[1],"--scale")||!strcmp(argv[1],"--formation-scale")),"usage: movement_test [--scale|--formation-scale count]");
+    if(argc==1){swept_graph_cost();partial_uniform_los();shared_clearance_cache();exact_corridor(nextafterf(.5f,0),true);exact_corridor(.5f,true);exact_corridor(nextafterf(.5f,INFINITY),false);straight_targets();access_near_side();actual_body_scale();equal_cost_corner();logic();elevated();stationary_detour();retained_detour_repair();physical_detour_radius();blocked_player_click();formation_through_gap();return 0;}
+    check(argc==3 && (!strcmp(argv[1],"--scale")||!strcmp(argv[1],"--formation-scale")||!strcmp(argv[1],"--addressed-formation-scale")),"usage: movement_test [--scale|--formation-scale|--addressed-formation-scale count]");
     char *end{}; unsigned long n=strtoul(argv[2],&end,10); check(*argv[2]&&!*end&&n<=UINT32_MAX,"unit count");
-    scale(uint32_t(n),!strcmp(argv[1],"--formation-scale"));
+    scale(uint32_t(n),strcmp(argv[1],"--scale")!=0,!strcmp(argv[1],"--addressed-formation-scale"));
 }

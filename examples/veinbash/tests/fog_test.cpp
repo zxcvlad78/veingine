@@ -1,4 +1,5 @@
 #include "simulation/world/fog.hpp"
+#include "simulation/world/world_identity.hpp"
 #include "content/content.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
@@ -45,8 +46,150 @@ static void scale(){
     printf("Fog synthetic 100k ECS sources / 512x512 x 2 players: first %.3f ms, unchanged mean %.3f ms, moved %.3f ms, %zu bytes, player0 visible %u remembered %u\n",changed,stable,moved,bytes,visible,remembered);
     v::fog_destroy(f);v::world_destroy(&w);free(entities);free(costs);
 }
+static void checkpoint(){
+    namespace schema=veingine::schema;
+    uint16_t costs[9*7];for(auto &cost:costs)cost=1;
+    const v::Vision sight{1.1f};const v::Motion motion{1,.2f};const v::Footprint shape{1,1,0};const v::Health hp{100};
+    const v::PrefabComponent unit_components[]{{&v::vision_schema,&sight},{&v::motion_schema,&motion},{&v::health_schema,&hp}},
+        building_components[]{{&v::footprint_schema,&shape},{&v::health_schema,&hp}};
+    const v::PrefabDefinition unit{"unit",unit_components,3},building{"hq",building_components,2};
+    const v::PrefabDefinition *units[]{&unit},*buildings[]{&building};
+    v::Content c{};c.actors=units;c.actor_count=1;c.buildings=buildings;c.building_count=1;
+    c.terrain={9,7,1,costs};c.map_width=9;c.map_depth=7;
+    const v::WorldConfig cfg{{16,64,96},1<<20,1<<20};
+    v::World source{},target{};check(v::world_create(&source,&c,cfg)&&v::world_create(&target,&c,cfg),"checkpoint actual worlds");
+    e::EcsEntity a[2]{},b[2]{},noise{};
+    check(e::ecs_spawn(target.ecs,{&target.scene.local,1},&noise)==e::ECS_OK,"candidate unaddressed allocation noise");
+    for(uint32_t p=0;p<2;++p)check(v::world_add_player(&source,0,a+p)==e::ECS_OK&&
+        v::world_add_player(&target,0,b+p)==e::ECS_OK&&a[p]!=b[p]&&
+        v::world_identity(source,a[p])==v::world_identity(target,b[p]),"same portable owner IDs different handles");
+    const e::EcsEntity reverse[]{b[1],b[0]};
+    veingine::jobs::JobPool restore_pool{};check(veingine::jobs::job_pool_open(&restore_pool,{1,4,1,1,1}).status==veingine::jobs::job_ok,"checkpoint parallel pool");
+    auto *f=v::fog_create(source,a,2,1<<20),*g=v::fog_create(target,reverse,2,1<<20,&restore_pool);
+    check(f&&g,"reversed candidate player row order");
+    auto make=[&](v::World &w,e::EcsEntity owner,float x,float z){
+        e::EcsEntity out{};check(v::world_identity_prepare(w,1)&&v::world_spawn_prefab(w,unit,{&w.owner,1},1,&out)==e::ECS_OK,"actual vision prefab");
+        v::Owner o{owner};s::Transform t{};t.translation={x,0,z};
+        check(e::ecs_set(w.ecs,out,w.owner,&o)==e::ECS_OK&&e::ecs_set(w.ecs,out,w.scene.local,&t)==e::ECS_OK&&
+              v::world_identity_publish(w,&out,1),"actual owned actor identity");return out;
+    };
+    auto move=[](v::World &w,e::EcsEntity actor,float x,float z){auto *t=static_cast<s::Transform *>(e::ecs_get(w.ecs,actor,w.scene.local));t->translation={x,0,z};};
+    const auto a0=make(source,a[0],-3,0),a1=make(source,a[1],3,0);
+    const auto b0=make(target,b[0],0,0),b1=make(target,b[1],1,2);
+    check(v::fog_update(f,source),"historical exploration");
+    move(source,a0,-1,-2);move(source,a1,1,2);
+    check(v::fog_update(f,source)&&v::fog_update(g,target),"different current visibility");
+    check(v::fog_point(f,source,0,-3,0)==v::FOG_EXPLORED&&v::fog_point(f,source,0,-1,-2)==v::FOG_VISIBLE&&
+          v::fog_point(f,source,1,-3,0)==v::FOG_UNKNOWN,"history/privacy fixture");
+    uint32_t count{};size_t bytes{};
+    check(v::fog_checkpoint_size(f,&count,&bytes)&&count==2&&bytes==16,"63 cells use eight bytes per player");
+    v::FogCheckpointRow rows[2]{},decoded[2]{};uint8_t bits[16]{};
+    check(v::fog_checkpoint_capture(f,source,rows,count,bits,bytes)&&rows[0].player<rows[1].player,"canonical sorted history");
+    size_t wire_size{};check(schema::schema_valid(v::fog_checkpoint_schema)&&schema::schema_wire_size(v::fog_checkpoint_schema,&wire_size)&&wire_size==16,"portable metadata schema");
+    uint8_t wire[16]{};
+    for(uint32_t i=0;i<count;++i)check(schema::schema_wire_encode(v::fog_checkpoint_schema,rows+i,wire,wire_size)&&
+        schema::schema_wire_decode(v::fog_checkpoint_schema,wire,wire_size,decoded+i),"metadata shared codec");
+    uint8_t before[2][63]{};uint64_t revision[2]{};
+    for(uint32_t p=0;p<2;++p){memcpy(before[p],v::fog_cells(g,p),63);revision[p]=v::fog_revision(g,p);}
+    auto unchanged=[&]{for(uint32_t p=0;p<2;++p)check(!memcmp(before[p],v::fog_cells(g,p),63)&&revision[p]==v::fog_revision(g,p),"invalid input leaves history/cache revision untouched");};
+    check(!v::fog_checkpoint_restore(g,target,1,decoded,1,bits,bytes),"incomplete players rejected");unchanged();
+    auto old=decoded[1];decoded[1].player=decoded[0].player;
+    check(!v::fog_checkpoint_restore(g,target,1,decoded,count,bits,bytes),"duplicate player rejected");unchanged();
+    decoded[1]=old;decoded[1].player=UINT64_MAX;
+    check(!v::fog_checkpoint_restore(g,target,1,decoded,count,bits,bytes),"unknown player rejected");unchanged();
+    decoded[1]=old;decoded[1].columns=8;
+    check(!v::fog_checkpoint_restore(g,target,1,decoded,count,bits,bytes),"wrong dimensions rejected");unchanged();decoded[1]=old;
+    bits[7]|=0x80;
+    check(!v::fog_checkpoint_restore(g,target,1,decoded,count,bits,bytes),"noncanonical tail bits rejected");unchanged();bits[7]&=0x7f;
+    check(!v::fog_checkpoint_restore(g,target,1,decoded,count,bits,bytes-1),"truncated packed history rejected");unchanged();
+    check(!v::fog_checkpoint_restore(g,target,NAN,decoded,count,bits,bytes),"invalid actual sight rejected");unchanged();
+    check(v::fog_checkpoint_restore(g,target,1,decoded,count,bits,bytes)&&
+          v::fog_point(g,target,1,-3,0)==v::FOG_EXPLORED&&v::fog_point(g,target,1,-1,-2)==v::FOG_EXPLORED&&
+          v::fog_point(g,target,1,0,0)==v::FOG_VISIBLE&&v::fog_point(g,target,0,-3,0)==v::FOG_UNKNOWN,
+          "visible recomputed from actual different candidate actors, historical privacy preserved");
+    move(target,b0,-1,-2);
+    check(v::fog_checkpoint_restore(g,target,1,decoded,count,bits,bytes),"restore same current actor positions");
+    for(uint32_t p=0;p<2;++p)check(!memcmp(v::fog_cells(f,p),v::fog_cells(g,1-p),63),"identical actual per-player history and visibility despite different order");
+    v::FogCheckpointRow again[2]{};uint8_t packed[16]{};
+    check(v::fog_checkpoint_capture(g,target,again,count,packed,bytes)&&!memcmp(bits,packed,bytes)&&
+          rows[0].player==again[0].player&&rows[1].player==again[1].player,"canonical packed roundtrip identical");
+    move(source,a0,0,-2);move(target,b0,0,-2);
+    check(v::fog_update(f,source,.5f)&&v::fog_update(g,target,.5f),"actual next sight/weather tick");
+    for(uint32_t p=0;p<2;++p)check(!memcmp(v::fog_cells(f,p),v::fog_cells(g,1-p),63),"next visibility and history identical");
+    v::fog_destroy(g);v::fog_destroy(f);check(veingine::jobs::job_pool_close(&restore_pool).status==veingine::jobs::job_ok,"checkpoint pool close");v::world_destroy(&target);v::world_destroy(&source);
+    (void)b1;puts("Fog checkpoint: packed canonical explored bits, reversed stable player order, recomputed visibility, transactional malformed history rejection PASS");
+}
+static void parallel_fog(){
+    namespace j=veingine::jobs;
+    constexpr uint32_t cols=48,rows=36,n=8;
+    uint16_t costs[cols*rows];for(auto &cost:costs)cost=1;
+    const v::Vision sight{2};const v::Motion motion{1,.2f};const v::Health hp{100};const v::Footprint shape{1,1,0};
+    const v::PrefabComponent unit_components[]{{&v::vision_schema,&sight},{&v::motion_schema,&motion},{&v::health_schema,&hp}},
+        building_components[]{{&v::footprint_schema,&shape},{&v::health_schema,&hp}};
+    const v::PrefabDefinition unit{"unit",unit_components,3},building{"hq",building_components,2};
+    const v::PrefabDefinition *units[]{&unit},*buildings[]{&building};
+    v::Content c{};c.actors=units;c.actor_count=1;c.buildings=buildings;c.building_count=1;
+    c.terrain={cols,rows,1,costs};c.map_width=cols;c.map_depth=rows;
+    v::World w{};check(v::world_create(&w,&c,{{32,32,32},1<<20}),"parallel fog world");
+    e::EcsEntity owners[2]{},actors[n]{};
+    for(auto &owner:owners)check(v::world_add_player(&w,0,&owner)==e::ECS_OK,"parallel owner");
+    check(v::world_spawn_prefab(w,unit,{&w.owner,1},n,actors)==e::ECS_OK,"parallel actual emitters");
+    for(uint32_t i=0;i<n;++i){const v::Owner data{owners[i&1]};check(e::ecs_set(w.ecs,actors[i],w.owner,&data)==e::ECS_OK,"parallel owner attachment");}
+    j::JobPool pool{};check(j::job_pool_open(&pool,{3,16,4,8,128}).status==j::job_ok,"parallel job pool");
+    auto *serial=v::fog_create(w,owners,2,1<<20),*parallel=v::fog_create(w,owners,2,1<<20,&pool);
+    check(serial&&parallel&&v::fog_bytes(parallel)>v::fog_bytes(serial),"parallel scratch accounted");
+    auto *fallback=v::fog_create(w,owners,2,v::fog_bytes(serial),&pool);
+    check(fallback&&v::fog_bytes(fallback)==v::fog_bytes(serial),"exact serial budget fallback");
+    auto equal=[&](){for(uint32_t i=0;i<2;++i){
+        check(!memcmp(v::fog_cells(serial,i),v::fog_cells(parallel,i),cols*rows)&&
+              !memcmp(v::fog_cells(serial,i),v::fog_cells(fallback,i),cols*rows)&&
+              v::fog_revision(serial,i)==v::fog_revision(parallel,i)&&
+              v::fog_revision(serial,i)==v::fog_revision(fallback,i),"bit identical state and revision");
+    }};
+    const size_t memory=v::fog_bytes(parallel);uint32_t rng=111;
+    auto next=[&](){rng=rng*1664525u+1013904223u;return rng;};
+    auto update=[&](float scale){
+        const bool ok=v::fog_update(serial,w,scale);
+        check(v::fog_update(parallel,w,scale)==ok&&v::fog_update(fallback,w,scale)==ok,"parallel return status");
+        equal();
+    };
+    for(unsigned step=0;step<80;++step){
+        for(uint32_t i=0;i<n;++i){
+            auto *pose=static_cast<s::Transform *>(e::ecs_get(w.ecs,actors[i],w.scene.local));
+            pose->translation={float(next()%cols)-cols*.5f+.5f,0,float(next()%rows)-rows*.5f+.5f};
+            const float scales[]{.001f,1.f,2.25f,22.f,1e30f};
+            const v::Vision range{scales[next()%5]};
+            check(e::ecs_set(w.ecs,actors[i],w.vision,&range)==e::ECS_OK,"parallel changing radius");
+        }
+        update(step%4==0?0.f:step%4==1?.5f:1.f);
+        const uint64_t before[]{v::fog_revision(serial,0),v::fog_revision(serial,1)};
+        update(step%4==0?0.f:step%4==1?.5f:1.f);
+        check(v::fog_revision(serial,0)==before[0]&&v::fog_revision(serial,1)==before[1],"unchanged revision in all modes");
+    }
+    update(NAN);
+    check(e::ecs_despawn(w.ecs,owners[1])==e::ECS_OK,"remove player");update(1);
+    check(v::fog_bytes(parallel)==memory,"no per-update scratch allocation");
+    // Closing a borrowed pool between updates is serial fallback; the
+    // stable pool object itself still outlives all Fog instances.
+    check(j::job_pool_close(&pool).status==j::job_ok,"parallel pool close");
+    update(.5f);
+    v::fog_destroy(fallback);v::fog_destroy(parallel);v::fog_destroy(serial);
+    // Reopening the same pool with more participants than allocated scratch
+    // must not enter parallel dispatch or wait on unavailable slots.
+    check(j::job_pool_open(&pool,{1,8,4,8,128}).status==j::job_ok,"small borrowed pool");
+    serial=v::fog_create(w,owners,1,1<<20);parallel=v::fog_create(w,owners,1,1<<20,&pool);
+    check(serial&&parallel&&v::fog_bytes(parallel)>v::fog_bytes(serial),"small scratch allocation");
+    check(j::job_pool_close(&pool).status==j::job_ok&&j::job_pool_open(&pool,{3,16,4,8,128}).status==j::job_ok,"larger same borrowed pool");
+    check(v::fog_update(serial,w)&&v::fog_update(parallel,w)&&
+          !memcmp(v::fog_cells(serial,0),v::fog_cells(parallel,0),cols*rows)&&
+          v::fog_revision(serial,0)==v::fog_revision(parallel,0),"larger pool exact serial fallback");
+    v::fog_destroy(parallel);v::fog_destroy(serial);
+    check(j::job_pool_close(&pool).status==j::job_ok,"larger pool close");v::world_destroy(&w);
+    puts("Fog parallel rows/columns: bit-identical serial and insufficient-budget fallback, variable and extreme radii, revisions/owner lifetime PASS");
+}
 int main(int argc,char **argv){
     if(argc==2&&!strcmp(argv[1],"--scale")){scale();return 0;}
+    checkpoint();parallel_fog();
     uint16_t costs[12*8];for(auto &x:costs)x=1;
     v::Vision sight{2},scout_sight{3};const v::Vision hq_sight{3};const v::Motion motion{1,.2f};const v::Footprint shape{1,1,0};const v::Health hp{100};
     const v::PrefabComponent unit_components[]{{&v::vision_schema,&sight},{&v::motion_schema,&motion},{&v::health_schema,&hp}},scout_components[]{{&v::vision_schema,&scout_sight},{&v::motion_schema,&motion},{&v::health_schema,&hp}},building_components[]{{&v::vision_schema,&hq_sight},{&v::footprint_schema,&shape},{&v::health_schema,&hp}};

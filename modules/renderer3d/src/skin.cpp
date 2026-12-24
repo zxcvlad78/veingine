@@ -57,7 +57,7 @@ assets::AssetError finalize(const void *decoded, assets::AssetArena *arena, void
     uint32_t frame{};
     for (uint32_t i = 0; ok && i < rig.clip_count; ++i) {
         const auto &clip = rig.clips[i];
-        clips[i] = {frame, clip.frame_count};
+        clips[i] = {frame, clip.frame_count,clip.sample_rate};
         const size_t stride = size_t(rig.joint_count) * sizeof(animation::AffineMatrix);
         glBufferSubData(GL_ARRAY_BUFFER, static_cast<GLintptr>(size_t(frame) * stride),
                         static_cast<GLsizeiptr>(size_t(clip.frame_count) * stride), clip.frames);

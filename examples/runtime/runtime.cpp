@@ -151,7 +151,7 @@ static bool update_audio(ecs::EcsWorld *, const sched::SystemFrame &, void *opaq
 }
 static bool healthy_session_event(const session::NetSessionEvent &event) {
     return event.kind == session::net_session_none || event.kind == session::net_session_connected ||
-           event.kind == session::net_session_message;
+           event.kind == session::net_session_message || event.kind == session::net_session_accept_deferred;
 }
 static bool update_network(ecs::EcsWorld *, const sched::SystemFrame &, void *opaque) {
     auto &d = *static_cast<Runtime *>(opaque);

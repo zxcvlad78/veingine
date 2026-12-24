@@ -4,21 +4,6 @@
 namespace veingine::audio {
 namespace {
 char payload_type_tag; // process-local type identity shared by both PCM encodings
-assets::AssetError decode_native(const assets::AssetInput &in, assets::AssetArena *arena, void *,
-                                 void **out) {
-    assets::PcmData *data = nullptr;
-    const auto status = assets::pcm_decode_native(in, arena, &data);
-    if (status.status == assets::ASSET_OK)
-        *out = data;
-    return status;
-}
-assets::AssetError decode_wav(const assets::AssetInput &in, assets::AssetArena *arena, void *, void **out) {
-    assets::PcmData *data = nullptr;
-    const auto status = assets::pcm_decode_wav(in, arena, &data);
-    if (status.status == assets::ASSET_OK)
-        *out = data;
-    return status;
-}
 assets::AssetError finalize(const void *p, assets::AssetArena *arena, void *opaque, void **out) {
     auto *m = static_cast<AudioMixer *>(opaque);
     if (!m)
@@ -37,11 +22,11 @@ void destroy(void *p, void *opaque) {
     if (clip.generation)
         audio_unload(static_cast<AudioMixer *>(opaque), clip);
 }
+assets::AssetLoader mixer_loader(AudioMixer *m,assets::PcmEncoding encoding){
+    auto loader=assets::pcm_source_loader(encoding);
+    loader.finalize=finalize;loader.destroy=destroy;loader.user=m;loader.type_tag=&payload_type_tag;return loader;
+}
 } // namespace
-assets::AssetLoader pcm_asset_loader(AudioMixer *m) {
-    return {decode_native, finalize, destroy, m, &payload_type_tag};
-}
-assets::AssetLoader wav_asset_loader(AudioMixer *m) {
-    return {decode_wav, finalize, destroy, m, &payload_type_tag};
-}
+assets::AssetLoader pcm_asset_loader(AudioMixer *m) {return mixer_loader(m,assets::PcmEncoding::native);}
+assets::AssetLoader wav_asset_loader(AudioMixer *m) {return mixer_loader(m,assets::PcmEncoding::wav);}
 } // namespace veingine::audio

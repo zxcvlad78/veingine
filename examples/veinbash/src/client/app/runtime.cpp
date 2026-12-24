@@ -73,7 +73,7 @@ bool update(void *opaque, const loop::LoopFrame *frame) {
     if(flags&SDL_WINDOW_INPUT_FOCUS){
         float x{},y{};
         const auto buttons=SDL_GetMouseState(&x,&y);
-        const bool edge=(flags&SDL_WINDOW_MOUSE_FOCUS)&&!c.minimap_drag&&!c.dragging&&
+        const bool edge=(flags&SDL_WINDOW_MOUSE_FOCUS)&&!c.minimap_drag&&!c.dragging&&!console_overlay_blocks_pointer(c)&&
                         !(buttons&(SDL_BUTTON_LMASK|SDL_BUTTON_RMASK));
         const auto direction=camera_scroll(keys[c.keys[CAMERA_LEFT]],keys[c.keys[CAMERA_RIGHT]],
             keys[c.keys[CAMERA_UP]],keys[c.keys[CAMERA_DOWN]],edge,x,y,float(c.w),float(c.h),c.config->edge_pan_pixels);

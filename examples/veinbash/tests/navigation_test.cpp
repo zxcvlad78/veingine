@@ -320,11 +320,106 @@ void shared_tree_destinations(){
     }
     uint32_t out=123;uint64_t progress=456;
     check(map_set_cost(map,root-1,0)&&flow_step_to(field,map,0,1,&out,&progress)==FlowStatus::stale&&
-          out==123&&progress==456&&!flow_prepare_tree(field,map),"stale tree never exposes intervals");
+          flow_check_to(field,map,0,1,&progress)==FlowStatus::stale&&
+          out==123&&progress==456&&!flow_prepare_tree(field,map),"stale tree never exposes intervals or status-only rank");
     check(flow_build(field,map,root,.35f)&&flow_step_to(field,map,0,1,&out,&progress)==FlowStatus::invalid&&
+          flow_check_to(field,map,0,1,&progress)==FlowStatus::invalid&&progress==456&&
           flow_prepare_tree(field,map)&&flow_step_to(field,map,0,1,&out,&progress)==FlowStatus::step,
           "tree index explicitly rebuilt after terrain revision");
+    progress=789;
+    check(flow_check_to(field,map,count,1,&progress)==FlowStatus::invalid&&
+          flow_check_to(field,map,0,count,&progress)==FlowStatus::invalid&&
+          flow_check_to(nullptr,map,0,1,&progress)==FlowStatus::invalid&&
+          flow_check_to(field,nullptr,0,1,&progress)==FlowStatus::invalid&&progress==789,"invalid status-only queries preserve output");
+    auto *foreign=make(costs,cols,rows);
+    check(flow_check_to(field,foreign,0,1,&progress)==FlowStatus::stale&&progress==789,"foreign map status-only rejection");
+    map_destroy(foreign);
     flow_destroy(field);map_destroy(map);
+}
+// Same deterministic digest is run against the original and compact field.
+// Compare public parents, costs, arbitrary tree steps/ranks and swept costs,
+// never hash the private storage representation or release-build padding.
+void bounded_weight_decrease(){
+    // With root (0,0), the low-cost east and higher-cost south
+    // are both one unit from root. A LIFO equal-key bucket can discover
+    // southeast first through south, then must remove that pending key
+    // and decrease it through east. Positive weights preserve parent tie.
+    const uint16_t costs[]{1,1,2,1};
+    auto *map=make(costs,2,2);auto *field=flow_create(4,budget);
+    uint32_t next{};uint64_t distance{};
+    check(field&&flow_build(field,map,0)&&flow_next(field,map,3,&next,&distance)==FlowStatus::step&&
+          next==1&&distance==2&&trace(field,map,3,0)==2,"bounded weighted tentative key decreases exactly");
+    check(flow_prepare_tree(field,map),"bounded weighted tree");
+    // A weight above floor(log2(cells)) selects the established heap;
+    // rebuilding the same field back to the small-cost queue is exact.
+    check(map_set_cost(map,2,UINT16_MAX)&&flow_build(field,map,0)&&flow_next(field,map,3,&next,&distance)==FlowStatus::step&&
+          next==1&&distance==2&&map_set_cost(map,2,2)&&flow_build(field,map,0)&&
+          flow_prepare_tree(field,map)&&flow_next(field,map,3,&next,&distance)==FlowStatus::step&&next==1&&distance==2,
+          "high-weight heap and low-weight queue rebuild reuse exact state");
+    flow_destroy(field);map_destroy(map);
+}
+void graph_digest(){
+    uint64_t hash=UINT64_C(14695981039346656037),queries=0;
+    auto add=[&](uint64_t x){for(unsigned b=0;b<8;++b)hash=(hash^uint8_t(x>>(b*8)))*UINT64_C(1099511628211);};
+    constexpr uint32_t dimensions[][2]{{1,1},{1,17},{17,1},{3,7},{9,7}};
+    const float sizes[]{1.f,.3f};const float radii[]{0.f,.2f,.55f};
+    // Unweighted BFS, small authored edge costs for the bounded monotone
+    // queue, and higher weights retaining the binary heap.
+    const uint16_t modes[]{1,3,17};
+    for(const auto &dims:dimensions)for(float size:sizes)for(uint16_t weights:modes){
+        const uint32_t cols=dims[0],rows=dims[1],count=cols*rows;
+        uint16_t costs[9*7]{};
+        for(uint32_t i=0;i<count;++i)costs[i]=i%11==4?0:uint16_t(1+(i*5)%weights);
+        auto *map=map_create({cols,rows,size,costs},budget);auto *field=flow_create(count,budget);
+        check(map&&field,"exact graph digest fixture");
+        const auto bytes=flow_allocated_bytes(field);check(bytes&& !flow_create(count,bytes-1),"exact memory budget minus one");
+        auto *exact=flow_create(count,bytes);check(exact&&flow_allocated_bytes(exact)==bytes,"exact memory budget success");flow_destroy(exact);
+        for(float radius:radii)for(uint32_t goal=0;goal<count;++goal){
+            const bool valid=flow_build(field,map,goal,radius);add(valid);
+            uint32_t parent=123;uint64_t dist=456;
+            if(!valid){check(flow_next(field,map,0,&parent,&dist)==FlowStatus::invalid&&parent==123&&dist==456,"failed build invalidates prior field");continue;}
+            check(flow_prepare_tree(field,map),"digest tree preparation");
+            for(uint32_t from=0;from<count;++from){
+                parent=123;dist=456;const auto state=flow_next(field,map,from,&parent,&dist);
+                uint64_t checked_root_rank=456;
+                check(flow_check_to(field,map,from,goal,&checked_root_rank)==state&&checked_root_rank==dist&&
+                      flow_check_to(field,map,from,goal)==state,"status/rank-only root query equals actual next");
+                add(uint8_t(state));add(parent);add(dist);++queries;
+                if(state==FlowStatus::unreachable){check(parent==123&&dist==456,"unreachable preserves outputs");continue;}
+                check((state==FlowStatus::reached&&parent==from&&from==goal&&dist==0)||
+                      (state==FlowStatus::step&&parent<count&&
+                       abs(int(from%cols)-int(parent%cols))+abs(int(from/cols)-int(parent/cols))==1),
+                      "decoded actual cardinal parent, no wrap");
+                float x{},z{};check(map_cell_center(map,from,&x,&z),"digest exact cell center");
+                for(float physical:radii){
+                    uint16_t cost=UINT16_MAX;
+                    const bool swept=flow_swept_cell_cost(field,map,from,double(x)-physical,double(z)-physical,double(x)+physical,double(z)+physical,&cost);
+                    add(swept);add(cost);
+                    check(swept==map_bounds_clear(map,double(x)-physical,double(z)-physical,double(x)+physical,double(z)+physical),"exact graph swept result");
+                }
+                for(uint32_t dest=0;dest<count;++dest){
+                    uint32_t next=789;uint64_t rank=987,path=654;
+                    const auto step=flow_step_to(field,map,from,dest,&next,&rank);
+                    uint64_t checked_rank=987;
+                    check(flow_check_to(field,map,from,dest,&checked_rank)==step&&checked_rank==rank&&
+                          flow_check_to(field,map,from,dest)==step,"status/rank-only arbitrary tree equals actual edge");
+                    const bool has_cost=flow_path_cost(field,map,from,dest,&path);
+                    add(uint8_t(step));add(next);add(rank);add(has_cost);add(path);++queries;
+                    if(step==FlowStatus::step)check(next<count&&abs(int(from%cols)-int(next%cols))+abs(int(from/cols)-int(next/cols))==1,"tree decoded edge");
+                    if(step==FlowStatus::reached)check(next==dest&&rank==0&&path==0,"tree goal root or arbitrary slot");
+                    if(step==FlowStatus::unreachable)check(!has_cost&&next==789&&rank==987&&path==654,"tree unreachable outputs");
+                }
+            }
+        }
+        // Revisions and failed builds exercise reused byte state, not just
+        // fresh allocations. A weighted mutation also changes route algorithm.
+        uint32_t parent=123;uint64_t dist=456;
+        check(map_set_cost(map,0,UINT16_MAX)&&flow_next(field,map,0,&parent,&dist)!=FlowStatus::step,"stale or invalid after mutation");
+        check(flow_build(field,map,0,0)&&flow_prepare_tree(field,map),"rebuild weighted map");
+        for(uint32_t from=0;from<count;++from){parent=123;dist=456;add(uint8_t(flow_next(field,map,from,&parent,&dist)));add(parent);add(dist);}
+        flow_destroy(field);map_destroy(map);
+    }
+    printf("Exact flow public graph digest %016llx, %llu parent/tree queries\n",(unsigned long long)hash,(unsigned long long)queries);
 }
 void heightfield() {
     const uint16_t costs[]{1,1};
@@ -368,7 +463,7 @@ int main() {
     radius();
     fractional_grid_clearance();
     compare_reference();
-    shared_tree_destinations();
+    shared_tree_destinations();bounded_weight_decrease();graph_digest();
     puts("Veinbash navigation: shared shortest paths, weighted/blocked cells, clearance, stale and overlay "
          "verified");
 }

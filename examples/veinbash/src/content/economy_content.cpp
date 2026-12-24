@@ -593,4 +593,31 @@ bool economy_resolve(const EconomyContent &d, const Content &c, EconomyDefinitio
         *error = 0;
     return true;
 }
+namespace {
+template<typename T> const char *authored_key(const T *defs,uint32_t source_count,uint32_t resolved_count,uint32_t index){
+    return defs&&source_count==resolved_count&&index<resolved_count?defs[index].id:nullptr;
+}
+template<typename T> bool authored_index(const T *defs,uint32_t source_count,uint32_t resolved_count,const char *id,uint32_t *out){
+    if(!defs||source_count!=resolved_count||!id||!id[0]||!out)return false;
+    uint32_t candidate=UINT32_MAX;
+    for(uint32_t i=0;i<resolved_count;++i)if(defs[i].id&&!strcmp(defs[i].id,id)){
+        if(candidate!=UINT32_MAX)return false;
+        candidate=i;
+    }
+    if(candidate==UINT32_MAX)return false;
+    *out=candidate;return true;
+}
+}
+const char *economy_recipe_key(const EconomyDefinitions &d,uint32_t i){
+    return d.source?authored_key(d.source->recipes,d.source->recipe_count,d.recipe_count,i):nullptr;
+}
+bool economy_recipe_index(const EconomyDefinitions &d,const char *id,uint32_t *out){
+    return d.source&&authored_index(d.source->recipes,d.source->recipe_count,d.recipe_count,id,out);
+}
+const char *economy_recruitment_key(const EconomyDefinitions &d,uint32_t i){
+    return d.source?authored_key(d.source->recruitments,d.source->recruitment_count,d.recruitment_count,i):nullptr;
+}
+bool economy_recruitment_index(const EconomyDefinitions &d,const char *id,uint32_t *out){
+    return d.source&&authored_index(d.source->recruitments,d.source->recruitment_count,d.recruitment_count,id,out);
+}
 } // namespace veingine::examples::veinbash

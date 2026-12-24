@@ -7,6 +7,7 @@
 namespace veingine::renderer3d {
 struct SkinClip {
     uint32_t first_frame, frame_count;
+    float sample_rate{}; // actual native VRIG clip timing, retained without CPU matrices
 };
 // Immutable GPU buffer texture of baked row-major affine matrices:
 // frame-major, joint-minor, three RGBA32F texels per joint.

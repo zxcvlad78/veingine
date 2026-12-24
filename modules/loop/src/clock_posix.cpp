@@ -20,6 +20,7 @@ bool loop_monotonic_now(void *, uint64_t *out) {
     return true;
 }
 bool loop_sleep_until(void *, uint64_t absolute_ns) {
+#if defined(VEINGINE_LOOP_CLOCK_NANOSLEEP)
     const uint64_t whole = absolute_ns / ns_per_second;
     const time_t seconds = static_cast<time_t>(whole);
     if (seconds < 0 || static_cast<uint64_t>(seconds) != whole)
@@ -30,5 +31,25 @@ bool loop_sleep_until(void *, uint64_t absolute_ns) {
         result = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &deadline, nullptr);
     } while (result == EINTR);
     return result == 0;
+#else
+    // POSIX systems without TIMER_ABSTIME sleep (including macOS) still
+    // use exactly the same monotonic absolute deadline. Re-read the clock
+    // after any wakeup instead of accumulating relative sleep drift.
+    for (;;) {
+        uint64_t now{};
+        if (!loop_monotonic_now(nullptr, &now))
+            return false;
+        if (now >= absolute_ns)
+            return true;
+        const uint64_t remaining = absolute_ns - now;
+        const uint64_t whole = remaining / ns_per_second;
+        const time_t seconds = static_cast<time_t>(whole);
+        if (seconds < 0 || static_cast<uint64_t>(seconds) != whole)
+            return false;
+        const timespec delay{seconds, static_cast<long>(remaining % ns_per_second)};
+        if (nanosleep(&delay, nullptr) < 0 && errno != EINTR)
+            return false;
+    }
+#endif
 }
 } // namespace veingine::loop

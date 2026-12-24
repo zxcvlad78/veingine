@@ -53,6 +53,30 @@ ui::UiRect hud_map_fit(ui::UiRect box,float world_width,float world_depth){
     const float w=float(world_width*scale),h=float(world_depth*scale);
     return {box.x+(box.width-w)*.5f,box.y+(box.height-h)*.5f,w,h};
 }
+bool hud_headquarters_stock_text(char *out,size_t cap,const char *name,const char *quantity){
+    if(!out||!cap||!name||!quantity)return false;
+    *out=0;
+    constexpr char prefix[]="HQ stock: ",separator[]=" | ",dots[]="...";
+    constexpr size_t fixed=sizeof(prefix)+sizeof(separator)-1;
+    const size_t quantity_bytes=strlen(quantity);
+    if(fixed>cap||quantity_bytes>cap-fixed)return false;
+    const size_t available=cap-fixed-quantity_bytes;
+    size_t n=strnlen(name,available+1);const bool clipped=n>available;
+    const bool ellipsis=clipped&&available>=sizeof(dots)-1;
+    if(clipped){
+        n=available-(ellipsis?sizeof(dots)-1:0);
+        // Authored names are valid UTF-8. Never split a scalar.
+        while(n&&(static_cast<unsigned char>(name[n])&0xc0)==0x80)--n;
+    }
+    // The HUD's actual pixel clipping preserves the left side. Place the
+    // authoritative quantity before the potentially long authored name.
+    size_t at=0;memcpy(out,prefix,sizeof(prefix)-1);at+=sizeof(prefix)-1;
+    memcpy(out+at,quantity,quantity_bytes);at+=quantity_bytes;
+    memcpy(out+at,separator,sizeof(separator)-1);at+=sizeof(separator)-1;
+    memcpy(out+at,name,n);at+=n;
+    if(ellipsis){memcpy(out+at,dots,sizeof(dots)-1);at+=sizeof(dots)-1;}
+    out[at]=0;return true;
+}
 void hud_actor_motion_text(char *out,size_t cap,float speed,const InventoryTotals *stock){
     if(stock)snprintf(out,cap,"1 selected  |  %.1f m/s  |  %u equipped",speed,stock->equipped_slots);
     else snprintf(out,cap,"1 selected  |  %.1f m/s",speed);
@@ -170,26 +194,13 @@ ui::UiRect hud_tile_uv(const HudArt &a,uint32_t tile){
 void hud_sprite(ui::UiContext *ctx,ui::UiTexture texture,const HudArt &a,uint32_t tile,ui::UiRect target,ui::UiColor tint){
     if(texture&&tile<a.columns*a.rows&&target.width>0&&target.height>0)ui::ui_image(ctx,target,hud_tile_uv(a,tile),texture,tint);
 }
+ui::Frame hud_frame_style(ui::UiTexture texture,const HudArt &art,float border){
+    return {texture,hud_tile_uv(art,art.frame[HUD_PANEL]),hud_tile_uv(art,art.frame[HUD_HRAIL]),
+        hud_tile_uv(art,art.frame[HUD_VRAIL]),hud_tile_uv(art,art.frame[HUD_TL]),hud_tile_uv(art,art.frame[HUD_TR]),
+        hud_tile_uv(art,art.frame[HUD_BL]),hud_tile_uv(art,art.frame[HUD_BR]),{1,1,1,1},border};
+}
 void hud_frame(ui::UiContext *ctx,ui::UiTexture texture,const HudArt &art,ui::UiRect r){
-    const float frame_edge=fminf(edge,fminf(r.width*.25f,r.height*.25f));
-    if(frame_edge<=0)return;
-    const ui::UiColor white{1,1,1,1};
-    hud_sprite(ctx,texture,art,art.frame[HUD_PANEL],r,white);
-    const float corner=2*frame_edge,span=4*frame_edge;
-    for(float x=r.x+corner;x<r.x+r.width-corner;){
-        const float n=fminf(span,r.x+r.width-corner-x);
-        hud_sprite(ctx,texture,art,art.frame[HUD_HRAIL],{x,r.y,n,frame_edge},white);
-        hud_sprite(ctx,texture,art,art.frame[HUD_HRAIL],{x,r.y+r.height-frame_edge,n,frame_edge},white);x+=n;
-    }
-    for(float y=r.y+corner;y<r.y+r.height-corner;){
-        const float n=fminf(span,r.y+r.height-corner-y);
-        hud_sprite(ctx,texture,art,art.frame[HUD_VRAIL],{r.x,y,frame_edge,n},white);
-        hud_sprite(ctx,texture,art,art.frame[HUD_VRAIL],{r.x+r.width-frame_edge,y,frame_edge,n},white);y+=n;
-    }
-    hud_sprite(ctx,texture,art,art.frame[HUD_TL],{r.x,r.y,corner,corner},white);
-    hud_sprite(ctx,texture,art,art.frame[HUD_TR],{r.x+r.width-corner,r.y,corner,corner},white);
-    hud_sprite(ctx,texture,art,art.frame[HUD_BL],{r.x,r.y+r.height-corner,corner,corner},white);
-    hud_sprite(ctx,texture,art,art.frame[HUD_BR],{r.x+r.width-corner,r.y+r.height-corner,corner,corner},white);
+    if(texture)ui::ui_frame(ctx,r,hud_frame_style(texture,art,edge));
 }
 void hud_divider(ui::UiContext *ctx,ui::UiTexture texture,const HudArt &art,float x,float y,float height){
     // Shared vertical rail between panels within a single bottom console.
@@ -199,6 +210,24 @@ void hud_divider(ui::UiContext *ctx,ui::UiTexture texture,const HudArt &art,floa
         const float h=fminf(span,bottom-at);
         hud_sprite(ctx,texture,art,art.frame[HUD_VRAIL],{x-edge*.5f,at,edge,h},{1,1,1,1});at+=h;
     }
+}
+
+void hud_selection_ring(ui::UiContext *ctx,float x,float z,float radius,float width,ui::UiColor tint,uint32_t samples,HudGroundProjector project,void *user){
+    if(!ctx||!project||!(radius>0)||!samples||samples>hud_ring_samples)return;
+    const ui::UiColor border{.015f,.025f,.015f,.85f};ui::UiPoint previous{};bool prior=false;
+    for(uint32_t i=0;i<=samples;++i){
+        const float angle=float(i%samples)*6.28318530718f/samples;ui::UiPoint point{};
+        const bool ok=project(user,x+cosf(angle)*radius,z+sinf(angle)*radius,&point);
+        if(ok&&prior){ui::ui_line(ctx,previous,point,width+2,border);ui::ui_line(ctx,previous,point,width,tint);}
+        prior=ok;previous=point;
+    }
+}
+void hud_lower_frame(ui::UiContext *ctx,ui::UiTexture tex,const HudArt &art,const HudLayout &layout,float width){
+    const float y=layout.map_frame.y,h=layout.map_frame.height;
+    hud_frame(ctx,tex,art,{0,y,width,h});
+    hud_divider(ctx,tex,art,layout.details_frame.x,y,h);
+    hud_divider(ctx,tex,art,layout.inventory_frame.x,y,h);
+    hud_divider(ctx,tex,art,layout.commands_frame.x,y,h);
 }
 
 }

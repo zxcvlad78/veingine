@@ -9,7 +9,7 @@ struct ActorRow {
     scene::Transform *transform;
     MoveOrder *order;
     ecs::EcsEntity owner;
-    float radius,speed;bool alive;
+    float radius,speed;uint64_t priority;
 };
 struct RouteSlot {
     FlowField *field;
@@ -20,7 +20,7 @@ struct RouteSlot {
 };
 struct FormationMember {
     ecs::EcsEntity entity;
-    uint64_t distance;
+    uint64_t distance,priority;
     double lateral;
 };
 struct FormationCell {

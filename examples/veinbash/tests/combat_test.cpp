@@ -1,4 +1,9 @@
 #include "simulation/combat.hpp"
+#include "simulation/combat_checkpoint.hpp"
+#include "simulation/actors/movement_checkpoint.hpp"
+#include "simulation/order_checkpoint.hpp"
+#include "simulation/world/world_identity.hpp"
+#include "economy_fixture.hpp"
 #include "content/content.hpp"
 #include "simulation/world/map.hpp"
 #include "veingine/ecs/component.hpp"
@@ -28,7 +33,7 @@ struct Fixture {
     v::Combat *combat{};
     e::EcsEntity owner{},enemy{},unit{},target{},friend_unit{},worker{};
 };
-static void fixture(Fixture &f,float x,float z,float tx,float tz,bool early=false,bool cluster=false,bool wide=false){
+static void fixture(Fixture &f,float x,float z,float tx,float tz,bool early=false,bool cluster=false,bool wide=false,bool checkpoint=false,bool shifted=false,bool reversed=false){
     char error[512]{};
     char authored[sizeof(source)+64]{};
     const int size=snprintf(authored,sizeof(authored),"local impact=%s %s",early?"120000000":"nil",source);
@@ -38,16 +43,27 @@ static void fixture(Fixture &f,float x,float z,float tx,float tz,bool early=fals
           prefab_attack_damage(*f.content.actors[lancer])==7&&prefab_attack_reach(*f.content.actors[lancer])==2.8f&&
           prefab_attack_period_ns(*f.content.actors[lancer])==200000000&&prefab_attack_impact_ns(*f.content.actors[lancer])==(early?120000000ULL:200000000ULL)&&prefab_attack_period_ns(*f.content.actors[worker])==0,
           "attack fields resolved and optional no-attack definition");
-    check(v::world_create(&f.world,&f.content,{{32,32,32},1<<20}),"world");
+    check(v::world_create(&f.world,&f.content,{{32,32,32},1<<20,checkpoint?size_t(1)<<20:0}),"world");
+    if(shifted){e::EcsEntity dummy{};check(e::ecs_spawn(f.world.ecs,{},&dummy)==e::ECS_OK,"shift candidate handles");}
     f.actors=v::actors_create(&f.world,{wide?16u:8u,8,1<<20,64,wide?4.f:0.f,wide?8.f:0.f});
     f.combat=v::combat_create(&f.world,f.actors,600000000);
     check(f.actors&&f.combat&&v::world_add_player(&f.world,0,&f.owner)==e::ECS_OK&&
           v::world_add_player(&f.world,0,&f.enemy)==e::ECS_OK,"runtime and owners");
-    const v::ActorSpawn spawns[]{{f.owner,lancer,x,z},{f.enemy,lancer,tx,tz},
+    v::ActorSpawn spawns[]{{f.owner,lancer,x,z},{f.enemy,lancer,tx,tz},
                                   {f.owner,lancer,cluster?tx:-6.5f,cluster?tz+1:-3.5f},{f.owner,worker,-6.5f,3.5f}};
+    if(reversed){const auto tmp=spawns[0];spawns[0]=spawns[1];spawns[1]=tmp;}
     e::EcsEntity entities[4]{};
     check(v::actors_spawn(f.actors,spawns,4,entities)==v::ACTORS_OK,"spawn real actors");
-    f.unit=entities[0];f.target=entities[1];f.friend_unit=entities[2];f.worker=entities[3];
+    f.unit=entities[reversed?1:0];f.target=entities[reversed?0:1];f.friend_unit=entities[2];f.worker=entities[3];
+    if(reversed){
+        veingine::ecsdb::SnapshotEntity identity[32]{};uint32_t count{};uint64_t issued{},scratch[1]{};
+        check(v::world_identity_collect(f.world,identity,32,&count,&issued),"native identity collection");
+        uint32_t first=UINT32_MAX,second=UINT32_MAX;
+        for(uint32_t i=0;i<count;++i){if(identity[i].entity==entities[0])first=i;if(identity[i].entity==entities[1])second=i;}
+        check(first<second&&second<count,"reverse allocation");
+        identity[first].entity=entities[1];identity[second].entity=entities[0];
+        check(v::world_identity_restore(f.world,identity,count,issued,scratch,1),"restore source stable identities to reversed handles");
+    }
 }
 static void shutdown(Fixture &f){
     v::combat_destroy(f.combat);v::actors_destroy(f.actors);
@@ -311,7 +327,121 @@ static void runtime_attack_capability(){
           "runtime Attack payload directly controls hit damage and timing");
     shutdown(f);
 }
-int main(){runtime_attack_capability();deleted_owner();impact_phase();
+static void checkpoint(bool striking){
+    Fixture a{},b{};const float x=striking?-.5f:-4.5f,tx=striking?.5f:4.5f;
+    fixture(a,x,-.5f,tx,-.5f,true,false,false,true,false,false);
+    fixture(b,x,-.5f,tx,-.5f,true,false,false,true,true,true);
+    check(a.unit.index<a.target.index&&b.unit.index>b.target.index&&v::world_identity(a.world,a.unit)==v::world_identity(b.world,b.unit),"different reversed stable combat handles");
+    struct OrdersRuntime {v::EconomyDefinitions defs{};v::EconomyPrefab native[4]{};const v::EconomyPrefab *actors[3]{},*buildings[1]{};
+        v::Logistics *log{};v::Construction *construction{};v::Orders *orders{};} runtime[2]{};
+    Fixture *fixtures[]{&a,&b};
+    for(unsigned side=0;side<2;++side){
+        auto &f=*fixtures[side];auto &r=runtime[side];
+        check(veinbash_test::economy_fixture(f.content,r.defs,r.native,r.actors,r.buildings),"native checkpoint capabilities");
+        r.log=v::logistics_create(&f.world,f.actors,&r.defs,{32,8,1<<20});
+        r.construction=v::construction_create(&f.world,f.actors,r.log,&r.defs,2);
+        r.orders=v::orders_create(&f.world,f.actors,r.log,r.construction,f.combat,8,2,1<<20,600000000);
+        check(r.log&&r.construction&&r.orders,"actual checkpoint order dispatcher");v::logistics_finish_bootstrap(r.log);
+    }
+    check(v::orders_issue(runtime[0].orders,a.owner,&a.unit,1,{v::ORDER_ATTACK,{},a.target},false).accepted==1&&
+          v::orders_issue(runtime[0].orders,a.owner,&a.unit,1,{v::ORDER_MOVE,{},{},{},-2.5f,2.5f},true).accepted==1,"actual attack and queued successor");
+    auto step=[](Fixture &f,OrdersRuntime &r){tick(f);check(v::orders_tick(r.orders,100000000),"fixed orders tick");};
+    for(unsigned j=0;j<3;++j)step(a,runtime[0]);
+    const auto source_task=task(a,a.unit);
+    check(striking?(source_task.phase==v::COMBAT_STRIKING&&source_task.committed_hits==1&&hp(a,a.target)==7):
+                   (source_task.phase==v::COMBAT_PURSUING&&move(a,a.unit).route.generation&&hp(a,a.target)==14),"actual nonlethal impact or pursuit capture");
+    const e::EcsEntity old_ids[]{a.unit,a.target,a.friend_unit,a.worker},new_ids[]{b.unit,b.target,b.friend_unit,b.worker};
+    for(unsigned j=0;j<4;++j){
+        const auto *tr=static_cast<const s::Transform *>(e::ecs_get_const(a.world.ecs,old_ids[j],a.world.scene.local));
+        const auto *health=static_cast<const v::Health *>(e::ecs_get_const(a.world.ecs,old_ids[j],a.world.health));
+        check(tr&&health&&e::ecs_set(b.world.ecs,new_ids[j],b.world.scene.local,tr)==e::ECS_OK&&
+              e::ecs_set(b.world.ecs,new_ids[j],b.world.health,health)==e::ECS_OK,"restore actual ECS transform and HP first");
+    }
+    v::MovementCheckpointRow movement[8]{};v::CombatCheckpointRow rows[8]{};v::OrderCheckpointRow order_rows[8]{};
+    uint32_t mc{},cc{},oc{};uint64_t serial{},ticket{};
+    check(v::movement_checkpoint_collect(a.actors,movement,8,&mc,&serial)&&
+          v::combat_checkpoint_collect(a.combat,rows,8,&cc)&&cc==1&&
+          v::order_checkpoint_collect(runtime[0].orders,order_rows,8,&oc,&ticket),"combat and active-order snapshot");
+    uint8_t bytes[2048]{};size_t wire{};v::CombatCheckpointRow decoded{};
+    check(veingine::schema::schema_wire_size(v::combat_checkpoint_schema,&wire)&&wire<=sizeof(bytes)&&
+          veingine::schema::schema_wire_encode(v::combat_checkpoint_schema,rows,bytes,wire)&&
+          veingine::schema::schema_wire_decode(v::combat_checkpoint_schema,bytes,wire,&decoded),"portable combat schema wire");
+    rows[0]=decoded;
+    check(v::movement_checkpoint_restore(b.actors,movement,mc,serial,1<<20),"restore actual movement");
+    check(!v::order_checkpoint_restore(runtime[1].orders,order_rows,oc,ticket,1<<20),"queue cannot invent missing combat task");
+    v::CombatTask absent{};auto bad=rows[0];bad.target=UINT64_MAX;const auto initial_hp=hp(b,b.target);
+    check(!v::combat_checkpoint_restore(b.combat,&bad,1,1<<20)&&!v::combat_task(b.combat,b.unit,&absent)&&hp(b,b.target)==initial_hp,"stale target rejects task without HP mutation");
+    bad=rows[0];bad.owner=v::world_identity(b.world,b.enemy);
+    check(!v::combat_checkpoint_restore(b.combat,&bad,1,1<<20)&&!v::combat_task(b.combat,b.unit,&absent)&&hp(b,b.target)==initial_hp,"foreign combat authority rejected");
+    if(striking){bad=rows[0];bad.elapsed_ns=UINT64_MAX;check(!v::combat_checkpoint_restore(b.combat,&bad,1,1<<20),"invented strike time rejected");}
+    else{bad=rows[0];bad.reserved_slot=UINT32_MAX;check(!v::combat_checkpoint_restore(b.combat,&bad,1,1<<20),"invented pursuit reservation rejected");}
+    check(v::combat_checkpoint_restore(b.combat,rows,cc,1<<20)&&hp(b,b.target)==initial_hp&&
+          task(b,b.unit).committed_hits==source_task.committed_hits&&
+          v::order_checkpoint_restore(runtime[1].orders,order_rows,oc,ticket,1<<20),"restore actual task and queue, no replay damage");
+    bool killed=false;uint64_t death_tick=0;
+    for(unsigned frame=0;frame<300;++frame){
+        for(unsigned side=0;side<2;++side){
+            auto &f=*fixtures[side];auto &r=runtime[side];tick(f);
+            if(v::combat_death_count(f.combat)){
+                check(v::combat_death_count(f.combat)==1&&v::combat_death(f.combat,0)==f.target&&hp(f,f.target)==0,"actual lethal journal");
+                uint32_t unavailable{};check(!v::combat_checkpoint_collect(f.combat,rows,8,&unavailable),"unretired deaths are not a save barrier");
+                check(v::orders_retire_dead_actor(r.orders,f.target)&&v::logistics_retire_dead_actor(r.log,f.target)&&
+                      v::construction_retire_dead_worker(r.construction,f.target)&&v::combat_retire_dead_actor(f.combat,f.target)&&
+                      v::actors_retire_bodies(f.actors,&f.target,1,frame+1),"actual corpse retirement before checkpoint");
+                if(!side){killed=true;death_tick=frame+1;}
+                else check(killed&&death_tick==frame+1,"same lethal tick");
+            }
+            check(v::orders_tick(r.orders,100000000),"actual order tick after corpse lifecycle");
+        }
+        v::OrderView qa{},qb{};const auto pa=pos(a,a.unit),pb=pos(b,b.unit);
+        check(v::orders_view(runtime[0].orders,a.unit,&qa)&&v::orders_view(runtime[1].orders,b.unit,&qb)&&
+              pa.x==pb.x&&pa.z==pb.z&&hp(a,a.target)==hp(b,b.target)&&qa.active==qb.active&&qa.pending==qb.pending&&qa.last==qb.last,"exact combat and queued next ticks");
+        v::CombatTask ta{},tb{};const bool has_a=v::combat_task(a.combat,a.unit,&ta),has_b=v::combat_task(b.combat,b.unit,&tb);
+        check(has_a==has_b&&(!has_a||(ta.phase==tb.phase&&ta.elapsed_ns==tb.elapsed_ns&&ta.committed_hits==tb.committed_hits)),"exact hit journal continuation");
+        if(!qa.active&&!qa.pending)break;
+    }
+    const auto *corpse=v::world_corpse(b.world,b.target);const auto end=pos(b,b.unit);
+    check(killed&&corpse&&corpse->death_tick==death_tick&&hp(b,b.target)==0&&!v::world_motion(b.world,b.target)&&
+          end.x==-2.5f&&end.z==2.5f,"real corpse and queued move finish");
+    for(unsigned side=0;side<2;++side){auto &r=runtime[side];v::orders_destroy(r.orders);v::construction_destroy(r.construction);v::logistics_destroy(r.log);shutdown(*fixtures[side]);}
+}
+static void checkpoint_stale_terminal(){
+    Fixture a{},b{};fixture(a,-.5f,-.5f,.5f,-.5f,true,false,false,true,false,false);
+    fixture(b,-.5f,-.5f,.5f,-.5f,true,false,false,true,true,true);
+    check(v::combat_assign(a.combat,a.owner,a.unit,a.target)==v::COMBAT_OK&&e::ecs_despawn(a.world.ecs,a.target)==e::ECS_OK&&
+          e::ecs_despawn(b.world.ecs,b.target)==e::ECS_OK,"actual vanished target");
+    tick(a);check(task(a,a.unit).phase==v::COMBAT_PAUSED&&task(a,a.unit).status==v::COMBAT_TARGET_LOST,"native paused stale target");
+    v::MovementCheckpointRow movement[8]{};v::CombatCheckpointRow rows[8]{};uint32_t mc{},cc{};uint64_t serial{};
+    check(v::movement_checkpoint_collect(a.actors,movement,8,&mc,&serial)&&
+          v::combat_checkpoint_collect(a.combat,rows,8,&cc)&&cc==1&&!rows[0].target&&
+          v::movement_checkpoint_restore(b.actors,movement,mc,serial,1<<20)&&
+          v::combat_checkpoint_restore(b.combat,rows,cc,1<<20),"stale terminal reference faithfully unavailable");
+    tick(b);const auto t=task(b,b.unit);
+    check(t.phase==v::COMBAT_PAUSED&&t.status==v::COMBAT_TARGET_LOST&&!t.target.generation&&!t.committed_hits&&hp(b,b.friend_unit)==14,"stale target never aliases a new handle");
+    shutdown(a);shutdown(b);
+}
+static void checkpoint_completed_corpse(){
+    Fixture a{},b{};fixture(a,-.5f,-.5f,.5f,-.5f,true,false,false,true,false,false);
+    fixture(b,-.5f,-.5f,.5f,-.5f,true,false,false,true,true,true);
+    check(v::combat_assign(a.combat,a.owner,a.unit,a.target)==v::COMBAT_OK,"actual completed attack source");
+    uint64_t death_tick=0;for(uint64_t frame=1;frame<20;++frame){tick(a);if(v::combat_death_count(a.combat)){death_tick=frame;break;}}
+    check(death_tick&&hp(a,a.target)==0&&task(a,a.unit).phase==v::COMBAT_COMPLETE&&
+          v::combat_retire_dead_actor(a.combat,a.target)&&v::actors_retire_bodies(a.actors,&a.target,1,death_tick),"actual completed source corpse");
+    const auto *health=static_cast<const v::Health *>(e::ecs_get_const(a.world.ecs,a.target,a.world.health));
+    check(health&&e::ecs_set(b.world.ecs,b.target,b.world.health,health)==e::ECS_OK&&
+          v::actors_retire_bodies(b.actors,&b.target,1,death_tick),"candidate native ECS corpse and HP restored");
+    v::MovementCheckpointRow movement[8]{};v::CombatCheckpointRow rows[8]{};uint32_t mc{},cc{};uint64_t serial{};
+    check(v::movement_checkpoint_collect(a.actors,movement,8,&mc,&serial)&&
+          v::combat_checkpoint_collect(a.combat,rows,8,&cc)&&cc==1&&rows[0].committed_hits==1&&
+          rows[0].target==v::world_identity(a.world,a.target)&&v::movement_checkpoint_restore(b.actors,movement,mc,serial,1<<20)&&
+          v::combat_checkpoint_restore(b.combat,rows,cc,1<<20),"completed checkpoint binds existing actual corpse and last impact");
+    check(task(b,b.unit).target==b.target&&task(b,b.unit).committed_hits==1&&!v::combat_death_count(b.combat)&&hp(b,b.target)==0,"no lethal event replay on restoration");
+    tick(b);const auto *corpse=v::world_corpse(b.world,b.target);
+    check(corpse&&corpse->death_tick==death_tick&&hp(b,b.target)==0&&!task(b,b.unit).committed_hits&&
+          !v::combat_death_count(b.combat),"next tick clears journal without repeating damage or retirement");
+    shutdown(a);shutdown(b);
+}
+int main(){checkpoint_completed_corpse();checkpoint(false);checkpoint(true);checkpoint_stale_terminal();runtime_attack_capability();deleted_owner();impact_phase();
     malformed();timed_and_lifecycle();pursuit_and_interruption();wall_and_hidden_target();blocked_destination_recovery();sustained_detour_pursuit();
     simultaneous_lethal(false);simultaneous_lethal(true);
     aggregated_lethal(false);aggregated_lethal(true);

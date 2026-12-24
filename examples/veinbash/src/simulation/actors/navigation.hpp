@@ -21,6 +21,11 @@ bool flow_build(FlowField *, const TerrainMap *, uint32_t target, float radius =
 bool flow_clearance_key(const TerrainMap *,float radius,uint64_t *out);
 FlowStatus flow_next(const FlowField *, const TerrainMap *, uint32_t from, uint32_t *next,
                      uint64_t *distance = nullptr);
+// Effective weighted cost of a reachable crossed cell, provided the actual
+// swept footprint bounds are clear. Reuses proven graph dilation only when
+// the entire bounds fit; all other cases use the map's exact footprint raster.
+bool flow_swept_cell_cost(const FlowField *,const TerrainMap *,uint32_t crossed,
+                          double left,double bottom,double right,double top,uint16_t *cost);
 // Build subtree intervals over the existing shortest-path parent tree. Reuses
 // the finished field's heap/position scratch, no per-slot map or allocation.
 // A field rebuild invalidates this index; prepare again for formation orders.
@@ -31,10 +36,20 @@ bool flow_prepare_tree(FlowField *,const TerrainMap *);
 // monotone rank (not a metric) strictly decreasing at every returned step.
 FlowStatus flow_step_to(const FlowField *,const TerrainMap *,uint32_t from,uint32_t destination,
                         uint32_t *next,uint64_t *progress=nullptr);
+// Reachability and optional monotone progress rank of the same route as
+// flow_step_to, when the caller does not consume the next cardinal edge.
+// Shares all field/map revision and tree/destination validity checks.
+FlowStatus flow_check_to(const FlowField *,const TerrainMap *,uint32_t from,uint32_t destination,
+                         uint64_t *progress=nullptr);
 // Actual weighted cost along the stored shared-tree path (not progress rank).
 // Includes reverse edges using their true entering-cell cost.
 bool flow_path_cost(const FlowField *,const TerrainMap *,uint32_t from,uint32_t destination,uint64_t *cost);
 // Nonzero only when every effective terrain cell has the same positive cost.
 // Safe fast path for unobstructed uniform terrain: the interior is convex.
 uint16_t flow_uniform_cost(const FlowField *,const TerrainMap *);
+// Exact sufficient condition for a partially blocked, unweighted graph
+// using zero cell-dilation clearance. True only when the entire physical
+// AABB is in-map and outside a conservative rectangle of unreachable cells.
+// A false result means use normal swept LOS, not that the path is blocked.
+bool flow_uniform_bounds(const FlowField *,const TerrainMap *,double left,double bottom,double right,double top);
 } // namespace veingine::examples::veinbash

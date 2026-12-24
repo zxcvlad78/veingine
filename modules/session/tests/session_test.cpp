@@ -28,6 +28,7 @@ using veingine::net::net_would_block;
 using veingine::session::NetClient;
 using veingine::session::NetPeerId;
 using veingine::session::NetServer;
+using veingine::session::net_session_accept_deferred;
 using veingine::session::NetSessionConfig;
 using veingine::session::NetSessionEvent;
 using veingine::session::net_client_close;
@@ -495,7 +496,7 @@ static void accept_exhaustion_test() {
     NetServer server{};
     NetClient client{};
     NetAddress address{};
-    const NetSessionConfig config{{32, 64}, 1, 1000, 1000};
+    const NetSessionConfig config{{32, 64}, 1, 1000, 1000, 25};
     CHECK(net_address(&address, "127.0.0.1", 0).status == net_ok);
     CHECK(net_server_open(&server, &address, 2, 2, config).status == net_ok);
     CHECK(net_local_address(server.listener, &address).status == net_ok);
@@ -528,6 +529,7 @@ static void accept_exhaustion_test() {
     CHECK(net_client_send(&client, 1, 7, "request", 7).status == net_ok);
     NetSessionEvent event{};
     CHECK(net_client_poll(&client, 1, &event).status == net_ok && event.kind == net_session_none);
+    bool deferred = false;
     for (;;) {
         wait_for(server.slots[id.slot].peer.socket, net_readable);
         const auto r = net_server_poll(&server, 1, &event);
@@ -535,14 +537,24 @@ static void accept_exhaustion_test() {
             CHECK(r.status == net_ok && same_id(event.peer, id));
             break;
         }
-        CHECK(event.kind == net_session_none && r.status == veingine::net::net_system_error &&
-              r.error == EMFILE);
+        CHECK(r.status == net_ok);
+        if (event.kind == net_session_accept_deferred) {
+            CHECK(!deferred && !event.peer.generation && event.result.error == EMFILE);
+            deferred = true;
+        } else CHECK(event.kind == net_session_none);
     }
     CHECK(event.message.size == 7 && memcmp(event.message.data, "request", 7) == 0);
     CHECK(net_server_send(&server, id, 1, 8, "reply", 5).status == net_ok);
     const auto accepted = net_server_poll(&server, 1, &event);
-    CHECK(accepted.status == veingine::net::net_system_error && accepted.error == EMFILE &&
-          event.kind == net_session_none);
+    CHECK(accepted.status == net_ok);
+    if (event.kind == net_session_accept_deferred) {
+        CHECK(!deferred && !event.peer.generation && event.result.status == veingine::net::net_system_error &&
+              event.result.error == EMFILE);
+        deferred = true;
+    } else CHECK(event.kind == net_session_none);
+    CHECK(deferred);
+    for (unsigned i = 0; i < 10; ++i)
+        CHECK(net_server_poll(&server, 1, &event).status == net_ok && event.kind == net_session_none);
     do {
         wait_for(client.session.peer.socket, net_readable);
         CHECK(net_client_poll(&client, 1, &event).status == net_ok);
@@ -552,9 +564,30 @@ static void accept_exhaustion_test() {
 
     for (size_t i = 0; i < count; ++i) close(fillers[i]);
     CHECK(setrlimit(RLIMIT_NOFILE, &original) == 0);
+    // Capacity is again available, but retry is not attempted until the
+    // configured monotonic deadline. The existing peer stays connected.
+    CHECK(net_server_poll(&server, config.accept_retry_ms, &event).status == net_ok &&
+          event.kind == net_session_none && net_server_peer_count(&server) == 1);
+    CHECK(net_server_poll(&server, 1 + config.accept_retry_ms, &event).status == net_ok &&
+          net_server_peer_count(&server) == 2);
+    net_close(&server.listener); // actual invalid listener remains fatal
+    CHECK(net_server_poll(&server, 2 + config.accept_retry_ms, &event).status == net_invalid);
     net_close(&pending);
     net_client_close(&client);
     net_server_close(&server);
+
+    // Independent actual OS error, not merely an invalid sentinel. The
+    // kernel reports EBADF when the descriptor has been closed behind the
+    // server. This must not be classified as temporary admission pressure.
+    NetServer broken{};
+    CHECK(net_address(&address, "127.0.0.1", 0).status == net_ok);
+    CHECK(net_server_open(&broken, &address, 1, 1, config).status == net_ok);
+    CHECK(close(broken.listener.fd) == 0);
+    const auto fatal = net_server_poll(&broken, 1, &event);
+    CHECK(fatal.status == veingine::net::net_system_error && fatal.error == EBADF &&
+          event.kind == net_session_none && !broken.admission_delayed);
+    broken.listener.fd = -1;
+    net_server_close(&broken);
 }
 
 static void transport_identity_test() {
@@ -595,7 +628,17 @@ static void transport_identity_test() {
     net_server_close(&b);
 }
 
+static void explicit_secure_mode_test() {
+    CHECK(veingine::net::net_tls_available()==bool(VEINGINE_EXPECT_TLS));
+    NetServer server{}; NetClient client{}; NetAddress addr{};
+    NetSessionConfig config{{32,64},1,1000,1000};
+    config.security.mode=veingine::net::NetSecurityMode::tls;
+    CHECK(net_address(&addr,"127.0.0.1",0).status==net_ok);
+    CHECK(net_server_open(&server,&addr,1,1,config).status==net_invalid&&server.listener.fd<0&&!server.slots);
+    CHECK(net_client_open(&client,&addr,config,0).status==net_invalid&&client.session.peer.socket.fd<0);
+}
 int main() {
+    explicit_secure_mode_test();
     transport_identity_test();
     accept_exhaustion_test();
     saturated_shutdown_test();

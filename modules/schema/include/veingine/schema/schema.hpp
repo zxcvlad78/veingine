@@ -62,7 +62,20 @@ bool schema_wire_encode(const Schema &, const void *value, void *wire, size_t si
 bool schema_wire_decode(const Schema &, const void *wire, size_t size, void *value);
 // Project schema file, not executable code. Loader owns all descriptor storage.
 struct SchemaFile;
+// Caller may choose tighter resource budgets; existing standalone defaults
+// remain the engine's upper bounds. The source is copied, never borrowed.
+struct SchemaFileLimits {
+    size_t source_bytes=1024u*1024u,default_bytes=16u*1024u*1024u;
+    uint32_t max_components=UINT32_MAX,max_fields=UINT32_MAX;
+    uint32_t max_requirements{}; // Explicit opt-in; legacy descriptor-only consumers reject edges.
+};
+bool schema_file_limits_valid(const SchemaFileLimits &);
+SchemaFile *schema_file_decode(const void *source,size_t bytes,const SchemaFileLimits &,char *error,size_t error_capacity);
 SchemaFile *schema_file_load(const char *path, char *error, size_t error_capacity);
-void schema_file_destroy(SchemaFile *);
+void schema_file_destroy(SchemaFile *); // only caller-owned load/decode result; not an AssetServer lease
 const Schema *schema_file_data(const SchemaFile *, uint32_t *count);
+// Insertion-time ECS dependency, distinct from Schema.required (editor
+// removal policy). Both names borrow the original immutable SchemaFile.
+struct SchemaRequirement {const char *component,*required;};
+const SchemaRequirement *schema_file_requirements(const SchemaFile *,uint32_t *count);
 } // namespace veingine::schema

@@ -4,7 +4,7 @@
 
 ## Components and example
 
-Register once in the application-owned ECS world (allow 16 component registrations); IDs belong to that world. Node declares ComputedNode and Parent through ecs_require. Spawning or adding Node automatically inserts both if absent. The convenience function sets authored Node/Parent values; all optional components can be added with the normal ECS API.
+Register once in the application-owned ECS world (reserve ui_component_count() component registrations); IDs belong to that world. Node declares ComputedNode and Parent through ecs_require. Spawning or adding Node automatically inserts both if absent. The convenience function sets authored Node/Parent values; all optional components can be added with the normal ECS API.
 
 ```cpp
 #include <veingine/ui/tree.hpp>
@@ -30,7 +30,11 @@ if (e::ecs_add(world, root, ids.background, &bg) != e::ECS_OK) return false;
 
 - `node.hpp`: layout-only Node, typed Auto/Px/Percent/Vw/Vh, edge sizes, min/max, aspect ratio, flex direction/grow/shrink/basis/justify/align, absolute and relative offsets, overflow and display. GridTemplate holds borrowed immutable row/column arrays with Auto/Px/Percent/Fr; GridPlacement specifies zero-based positions/spans or automatic placement.
 - `components.hpp`: Parent (generational handle, explicit sibling order; generation zero is root), BackgroundColor, BorderColor, BorderRadius, Text, TextFont, TextColor, TextLayout, ImageNode, Visibility, ScrollPosition, Interaction and ComputedNode. Text and font data are borrowed; keep them alive through layout and draw. Application theme values are typed data, not built-in content strings/palettes. Missing TextColor uses the caller-supplied UiStyle.text. Border widths affect layout; corner radii affect drawing. Display::None removes layout; Visibility=false hides a subtree without removing its layout.
-- `tree.hpp`: create tree with explicit maximum node and grid-track counts; all scratch memory is allocated once (packed grid occupancy, reused sort/preorder array, mutually exclusive flex/grid placement scratch). Registration failure may partially consume component IDs: discard the incomplete setup and register in a fresh world. One owner thread; keep the world alive until tree no longer uses it.
+- `tree.hpp`: create tree with explicit maximum node and grid-track counts; all scratch memory is allocated once (packed grid occupancy, reused sort/preorder array, mutually exclusive flex/grid placement scratch). Registration is atomic: failed bundle registration leaves both the world and output IDs unchanged. One owner thread; keep the world alive until tree no longer uses it.
+
+### Atlas frame chrome
+
+Attach optional `Frame` via `ids.frame` to draw a textured center, repeated horizontal/vertical rails and four independent corners around a node's computed border box. It uses the same low-level `ui_frame` helper as immediate rendering. Supply atlas UVs, texture lease, tint, border thickness (logical pixels), corner/rail size ratios. Zero border draws just the center; small rectangles scale the rails and corners proportionally. Visible rail segments are bounded by the current draw clip/capacity, and the final segment crops its UV instead of stretching it. It adds no layout, intrinsic size, pointer interaction or extra entities: choose padding/overflow using the ordinary Node. Malformed appearance data is rejected before publishing the layout or draw stream. The caller retains the texture for the lifetime of the drawn frame.
 
 ## Frame sequence
 
@@ -58,3 +62,110 @@ cmake --build /tmp/vein-ui-example -j2
 ```
 
 Demo: real ECS hierarchy, flex/grid, scroll, click, toggle, drag changing Node.width; optional `--light` and `--font PATH` select example palette/font. `--smoke` validates interactions and rendered glyph pixels. `--capture PATH.bmp` saves frame. `veingine_ui_tree_test --benchmark` reports full-layout and draw-emission p50/p95 on 10k children; not GPU FPS.
+
+## Retained binary and exclusive choices
+
+`Checkbox` requires Node, Interaction and FocusTarget; its checked value lives
+in the component. Click release inside the captured control, Space or Enter
+changes it exactly once. `changed` clears on the next interaction. Programmatic
+writes do not emit user-input events.
+
+`RadioGroup` is a parent Node; each direct option child carries `RadioButton`.
+The group owns the selected child entity (zero means no selection), not a copy
+of per-button booleans. Layout rejects wrong/stale selected entity references,
+radio children without a group parent and competing input reducers. On user
+selection, group.changed and the newly selected button.changed are set; selecting
+the current option emits no change. Arrow keys move and select among enabled
+visible sibling options with wraparound. Tab focuses enabled visible options;
+Space and Enter select the focused option. Disabled controls block underlying
+pointer hit-testing and cannot activate. Groups may intentionally retain a
+selected disabled option; the user can choose another enabled one.
+
+`ChoiceStyle` authors logical indicator size, borders, hover/held/disabled/focus
+colors and mark colors for both choices; zero indicator size fits the content
+box. The shared UI drawing primitive renders checkbox and radio state. A
+checkbox in Veinbash's settings edits the draft fullscreen value; Apply/Cancel
+retain the same existing settings transaction and cap. The ECS UI example
+shows a checkbox and two radio options using actual ECS selection.
+
+## ComboBox (dropdown)
+
+Attach ComboBox to a trigger Node with authored dimensions, TextFont, optional
+TextColor and ChoiceStyle. Its referenced popup must be a direct child with
+Popup (modal, dismiss_escape, dismiss_outside) and RadioGroup. The list rows
+are direct RadioButton children with Text and TextFont; the selected entity in
+RadioGroup is the sole committed value. The trigger displays the selected
+row's actual Text and draws a chevron. No duplicated option strings or values.
+
+A click, Enter, Space or Up/Down opens the popup. UiTreeRoute.opened_popup
+reports the existing popup entity and invalidates layout; re-layout before
+drawing or further input. The popup initially focuses the selected enabled
+visible option when available. Up/Down/Left/Right navigate without changing
+the committed value. A click or Enter/Space commits, closes and restores trigger
+focus, and ComboBox.changed reports only a changed committed selection.
+Escape/outside cancels with the same popup input trapping and no change.
+The disabled trigger or all-disabled option set cannot activate. Resize
+re-layout closes if the trigger or every enabled option is clipped. Radio
+groups outside ComboBox retain their normal immediate arrow-selection behavior.
+
+## VirtualList (fixed-height vertical row virtualization)
+
+Attach VirtualList to a scrolling vertical Node with authored height or flex
+allocation. It requires the existing ScrollPosition; no second scroll or
+first-row state is stored. Its item_count, row_height, row_gap and nonzero
+revision are authored data. Increment revision whenever item identity or
+ordering changes (including same-length filter/results changes).
+
+Create a bounded pool of direct child VirtualRow nodes, ordered by Parent.order.
+Their computed width is the list content width and height is row_height. The
+list derives its logical scroll extent from item_count (not from the pool).
+Layout computes the visible item interval without traversing the dataset,
+clamps and publishes ScrollPosition, and publishes each row's item, owner,
+revision and changed flag only after successful layout. UINT32_MAX means
+unused; unused rows and descendants are not laid out, drawn or pickable.
+If the viewport exceeds pool capacity, layout returns TREE_LIMIT without
+publishing partial row bindings or scroll changes. Grow/recreate the pool
+outside layout if a larger viewport is needed.
+
+After each successful layout, bind changed rows from the logical dataset
+using VirtualRow.item, then draw/interact. Update non-structural Text,
+ImageNode and app metadata in place. Do not retain a separate first-row copy;
+clicks and selection use the actual row binding. ScrollPosition has one
+owner, not a separate list offset. Wheel or offscreen keyboard seek sets
+UiTreeRoute.layout_required and invalidates the old geometry/bindings.
+
+Keyboard Up/Down/Home/End navigates focused direct rows without another
+input reducer. A visible enabled target is focused directly; an offscreen
+target is brought into view through ScrollPosition and receives focus after
+layout. Visible disabled rows are skipped; offscreen per-item disabled
+policy belongs to the caller's dataset binding. Text fields/sliders/choices
+retain their own keyboard reducers. When a pool row changes item/revision/
+owner, incompatible pointer capture is canceled and stale activation cannot
+fall through. Direct row focus follows a still-visible logical item across
+pool reuse, otherwise clears; arbitrary descendant focus is cleared rather
+than guessing correspondence. Rebound-row popups close. The application owns
+item selection, presentation and per-item data; rebinding an application
+widget also requires resetting any item-specific edit state it owns.
+
+The ECS demo shows 100,000 logical items with 128 reusable row nodes; actual
+SDL wheel and keyboard End select item 100,000. The tree allocates only for
+the row pool, and its layout/input cost is independent of item_count.
+
+### Tooltip
+
+A source Node may own sparse Tooltip with borrowed immutable UTF-8 Text,
+TextFont, monotonic delay_ns and explicit show_disabled. A tooltip never
+spawns a popup/row, changes focus or captures input. Source may be passive,
+or share an existing pointer Interaction. The same frontmost clip/paint
+route blocks hints behind controls; disabled source hints are opt-in. Set
+UiInput.time_ns to monotonic nanoseconds on each event and idle frame
+snapshot, and pointer_available=false on focus/pointer loss. No time-based
+advancement occurs merely from drawing; the caller must deliver snapshots.
+
+The hint is painted last using the context theme and a viewport-clamped
+rectangle anchored below the visible source (above when space is limited).
+Authored newline is supported; oversized text is clipped, not automatically
+wrapped. Popup open/close, wheel, capture, keys (except held Shift), pointer
+unavailability, resize, source clipping/occlusion and virtual-row identity
+changes reset pending/visible hints. Ordinary identical relayout preserves
+the delay. Active tooltip state is owned only by the retained tree.

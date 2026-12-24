@@ -1,4 +1,10 @@
 #include "simulation/economy/recruitment.hpp"
+#include "simulation/economy/recruitment_checkpoint.hpp"
+#include "simulation/economy/logistics_checkpoint.hpp"
+#include "simulation/economy/inventory_checkpoint.hpp"
+#include "simulation/actors/movement_checkpoint.hpp"
+#include "simulation/world/world_identity.hpp"
+#include "veingine/ecs/entity.hpp"
 #include "asset_wait.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
@@ -62,6 +68,100 @@ static void relocate(v::Actors *actors,const v::World &w,e::EcsEntity owner,e::E
     }
     check(false,"actor reached separate cell");
 }
+static void checkpoint(v::Content &c,const v::EconomyDefinitions &defs,uint32_t hall,uint32_t worker,uint32_t wood,uint32_t board,bool waiting){
+    struct Runtime {v::World w{};v::Actors *actors{};v::Logistics *log{};v::Recruitment *recruit{};e::EcsEntity owner{},hq{},blocker{};} runs[2]{};
+    for(unsigned side=0;side<2;++side){
+        auto &f=runs[side];check(v::world_create(&f.w,&c,{{32,32,32},1<<20,1<<20}),"checkpoint world");
+        if(side){e::EcsEntity dummy{};check(e::ecs_spawn(f.w.ecs,{},&dummy)==e::ECS_OK,"shift candidate handles");}
+        f.actors=v::actors_create(&f.w,{4,8,1<<20,64});f.log=v::logistics_create(&f.w,f.actors,&defs,{32,8,1<<20});
+        f.recruit=v::recruitment_create(&f.w,f.actors,f.log,&defs);check(f.actors&&f.log&&f.recruit,"checkpoint recruitment runtime");
+        check(v::world_add_player(&f.w,hall,&f.owner)==e::ECS_OK&&
+              v::world_place_headquarters(&f.w,f.owner,-7,-1,&f.hq)==v::PLACEMENT_OK&&
+              v::logistics_register_building(f.log,f.hq)==v::INVENTORY_OK,"checkpoint HQ");
+        if(waiting){
+            const v::ActorSpawn spawn{f.owner,worker,-5,-1};
+            check(v::actors_spawn(f.actors,&spawn,1,&f.blocker)==v::ACTORS_OK&&
+                  (side?v::logistics_checkpoint_attach_inventory(f.log,f.blocker):v::logistics_register_actor(f.log,f.blocker))==v::INVENTORY_OK,"real access blocker");
+        }
+        if(!side){
+            check(v::inventory_seed(v::logistics_inventory(f.log),f.owner,f.hq,{wood,2})==v::INVENTORY_OK&&
+                  v::inventory_seed(v::logistics_inventory(f.log),f.owner,f.hq,{board,1})==v::INVENTORY_OK,"actual training materials");
+            v::logistics_finish_bootstrap(f.log);
+        }
+    }
+    auto &a=runs[0],&b=runs[1];check(a.hq!=b.hq&&v::world_identity(a.w,a.hq)==v::world_identity(b.w,b.hq),"different local facility handles");
+    check(v::recruitment_start(a.recruit,a.owner,a.hq,0)==v::RECRUITMENT_OK&&
+          v::recruitment_tick(a.recruit,waiting?1000000000:400000000),"actual source training");
+    check(task(a.recruit,a.hq).phase==(waiting?v::RECRUITMENT_WAITING:v::RECRUITMENT_TRAINING),"source correct phase");
+    v::InventoryCheckpointRow stock[32]{};v::MovementCheckpointRow movement[8]{};v::RecruitmentCheckpointRow rows[4]{};
+    uint32_t sc{},mc{},rc{},tc{},recipe_count{};uint64_t serial{},saved_tick{};
+    check(v::inventory_checkpoint_collect(v::logistics_inventory(a.log),a.w,stock,32,&sc)&&
+          v::movement_checkpoint_collect(a.actors,movement,8,&mc,&serial)&&
+          v::logistics_checkpoint_collect(a.log,nullptr,0,&tc,nullptr,0,&recipe_count,&saved_tick)&&
+          v::recruitment_checkpoint_collect(a.recruit,rows,4,&rc)&&rc==1,"actual training checkpoint");
+    uint8_t bytes[1024]{};size_t wire{};v::RecruitmentCheckpointRow decoded{};
+    check(veingine::schema::schema_wire_size(v::recruitment_checkpoint_schema,&wire)&&wire<=sizeof(bytes)&&
+          veingine::schema::schema_wire_encode(v::recruitment_checkpoint_schema,rows,bytes,wire)&&
+          veingine::schema::schema_wire_decode(v::recruitment_checkpoint_schema,bytes,wire,&decoded),"canonical training wire");
+    rows[0]=decoded;
+    check(v::inventory_checkpoint_restore(v::logistics_inventory(b.log),b.w,stock,sc,1<<20)&&
+          v::movement_checkpoint_restore(b.actors,movement,mc,serial,1<<20)&&
+          v::logistics_checkpoint_restore(b.log,nullptr,0,nullptr,0,saved_tick,1<<20),"candidate prerequisites");
+    auto bad=rows[0];strcpy(bad.recruitment,"unknown");v::RecruitmentTask absent{};
+    check(!v::recruitment_checkpoint_restore(b.recruit,&bad,1,1<<20)&&!v::recruitment_task(b.recruit,b.hq,&absent),"unknown authored option rejects whole candidate");
+    bad=rows[0];bad.elapsed_ns=UINT64_MAX;
+    check(!v::recruitment_checkpoint_restore(b.recruit,&bad,1,1<<20)&&!v::recruitment_task(b.recruit,b.hq,&absent),"invalid elapsed rejected");
+    check(v::recruitment_checkpoint_restore(b.recruit,rows,rc,1<<20),"restore actual training task");
+    if(waiting){
+        check(v::recruitment_tick(a.recruit,1000000000)&&v::recruitment_tick(b.recruit,1000000000)&&
+              task(b.recruit,b.hq).phase==v::RECRUITMENT_WAITING&&qty(v::logistics_inventory(b.log),b.hq,wood)==2,"waiting does not spawn or consume");
+        relocate(a.actors,a.w,a.owner,a.blocker,-3,-5);relocate(b.actors,b.w,b.owner,b.blocker,-3,-5);
+        check(v::recruitment_start(a.recruit,a.owner,a.hq,0)==v::RECRUITMENT_OK&&
+              v::recruitment_start(b.recruit,b.owner,b.hq,0)==v::RECRUITMENT_OK,"resume previously completed work at newly free access");
+    }else{
+        check(v::recruitment_tick(a.recruit,500000000)&&v::recruitment_tick(b.recruit,500000000)&&
+              task(b.recruit,b.hq).elapsed_ns==900000000&&qty(v::logistics_inventory(b.log),b.hq,wood)==2,"partial time and no premature material charge");
+    }
+    const uint64_t dt=waiting?1:100000000;
+    check(v::recruitment_tick(a.recruit,dt)&&v::recruitment_tick(b.recruit,dt),"actual training completes");
+    const auto ta=task(a.recruit,a.hq),tb=task(b.recruit,b.hq);
+    check(ta.phase==v::RECRUITMENT_COMPLETE&&tb.phase==ta.phase&&tb.spawned!=ta.spawned&&
+          v::world_identity(a.w,ta.spawned)==v::world_identity(b.w,tb.spawned)&&
+          v::world_prefab(b.w,tb.spawned)==c.actors[worker]&&qty(v::logistics_inventory(b.log),b.hq,wood)==0&&
+          qty(v::logistics_inventory(b.log),b.hq,board)==0,"exact newborn identity and single consumption");
+    v::InventoryTotals totals{};check(v::inventory_totals(v::logistics_inventory(b.log),tb.spawned,&totals)&&!totals.units,"newborn actual empty inventory");
+    check(v::recruitment_checkpoint_collect(b.recruit,rows,4,&rc)&&rc==1&&rows[0].spawned==v::world_identity(b.w,tb.spawned)&&
+          v::recruitment_tick(b.recruit,UINT64_MAX)&&task(b.recruit,b.hq).spawned==tb.spawned,"committed spawn recorded; no repeated tick spawn");
+    if(!waiting){
+        Runtime final{};check(v::world_create(&final.w,&c,{{32,32,32},1<<20,1<<20}),"completed checkpoint candidate");
+        e::EcsEntity dummy{};check(e::ecs_spawn(final.w.ecs,{},&dummy)==e::ECS_OK,"shift completed candidate handles");
+        final.actors=v::actors_create(&final.w,{4,8,1<<20,64});final.log=v::logistics_create(&final.w,final.actors,&defs,{32,8,1<<20});
+        final.recruit=v::recruitment_create(&final.w,final.actors,final.log,&defs);
+        check(final.actors&&final.log&&final.recruit&&v::world_add_player(&final.w,hall,&final.owner)==e::ECS_OK&&
+              v::world_place_headquarters(&final.w,final.owner,-7,-1,&final.hq)==v::PLACEMENT_OK&&
+              v::logistics_register_building(final.log,final.hq)==v::INVENTORY_OK,"completed candidate HQ");
+        const auto *tr=static_cast<const s::Transform *>(e::ecs_get_const(b.w.ecs,tb.spawned,b.w.scene.local));
+        const auto *appearance=static_cast<const v::IndividualAppearance *>(e::ecs_get_const(b.w.ecs,tb.spawned,b.w.appearance));
+        e::EcsEntity newborn{};check(tr&&appearance,"actual newborn persistent fields");
+        const v::ActorSpawn spawn{final.owner,worker,tr->translation.x,tr->translation.z,tr->scale.x,appearance->appearance_seed,appearance->appearance_code};
+        check(v::actors_spawn(final.actors,&spawn,1,&newborn)==v::ACTORS_OK&&
+              v::logistics_checkpoint_attach_inventory(final.log,newborn)==v::INVENTORY_OK&&
+              v::world_identity(final.w,newborn)==rows[0].spawned,"existing newborn recreated from stable ECS composition");
+        check(v::inventory_checkpoint_collect(v::logistics_inventory(b.log),b.w,stock,32,&sc)&&
+              v::movement_checkpoint_collect(b.actors,movement,8,&mc,&serial)&&
+              v::inventory_checkpoint_restore(v::logistics_inventory(final.log),final.w,stock,sc,1<<20)&&
+              v::movement_checkpoint_restore(final.actors,movement,mc,serial,1<<20)&&
+              v::logistics_checkpoint_restore(final.log,nullptr,0,nullptr,0,saved_tick,1<<20),"completed candidate prerequisites");
+        bad=rows[0];bad.spawned=v::world_identity(final.w,final.owner);
+        check(!v::recruitment_checkpoint_restore(final.recruit,&bad,1,1<<20)&&!v::recruitment_task(final.recruit,final.hq,&absent),"invalid committed actor reference refused");
+        check(v::recruitment_checkpoint_restore(final.recruit,rows,rc,1<<20)&&
+              task(final.recruit,final.hq).spawned==newborn&&v::recruitment_tick(final.recruit,1000000000)&&
+              task(final.recruit,final.hq).spawned==newborn&&v::actors_stats(final.actors).actors==1&&
+              qty(v::logistics_inventory(final.log),final.hq,wood)==0,"completed checkpoint binds existing newborn, never replay spawn or charge");
+        v::recruitment_destroy(final.recruit);v::logistics_destroy(final.log);v::actors_destroy(final.actors);v::world_destroy(&final.w);
+    }
+    for(auto &f:runs){v::recruitment_destroy(f.recruit);v::logistics_destroy(f.log);v::actors_destroy(f.actors);v::world_destroy(&f.w);}
+}
 int main(){
     v::Content c{};char error[512]{};
     check(v::content_load(&c,content,strlen(content),limits,error,sizeof(error)),"content",error);
@@ -79,6 +179,7 @@ int main(){
           v::content_find_resource(c,"ore",&ore)&&v::content_find_resource(c,"metal",&metal)&&
           v::content_find_resource(c,"board",&board)&&v::content_find_resource(c,"axe",&axe)&&
           v::content_find_resource(c,"pick",&pick),"resolved keys");
+    checkpoint(c,defs,hall,worker,wood,board,false);checkpoint(c,defs,hall,worker,wood,board,true);
     check(defs.recruitment_count==2&&defs.recruitments[0].actor==worker&&defs.recruitments[0].building==hall&&
           defs.recruitments[0].input_count==2&&defs.recruitments[0].inputs[0].resource==board&&
           defs.recruitments[0].inputs[1].resource==wood&&defs.recruitments[1].building==mill,"sorted recruitment definitions");

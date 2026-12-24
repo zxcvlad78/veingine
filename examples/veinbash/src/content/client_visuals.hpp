@@ -1,6 +1,7 @@
 #pragma once
 #include "veingine/assets/loader.hpp"
 #include "presentation/surface/water.hpp"
+#include "content/shore_control.hpp"
 
 namespace veingine::examples::veinbash {
 // Immutable authoring data, independent of engine/backend asset handles.
@@ -11,6 +12,7 @@ struct VisualLayerBlend {
     bool enabled,world_uv;
     uint32_t fallback_layer;
     bool path_control; uint32_t path_layer;
+    ShoreControl shore;
     float control_density,path_fade,control_strength,path_edge_variation,path_noise_frequency;
     float relief_width,relief_strength,noise_frequency,noise_strength,macro_frequency,macro_strength;
     float patch_metres,patch_overlap;uint32_t patch_mask,patch_seed;

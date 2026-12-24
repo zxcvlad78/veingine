@@ -51,6 +51,18 @@ environment_config{
   weather("Mist",6,60,130,.26,0,tone({.65,.68,.73},{.82,.88,.94},{.74,.81,.94},{.65,.69,.76},
      {1.30,1.37,1.44},{.88,.95,1.08},4.4,.70))
  },
+ -- Optional map climate, keyed by explicit geometry contract version.
+ -- Wooded riverlands v4 have longer mist/rain and shorter clear intervals.
+ -- Entries correspond to the existing weather array; no duplicate tones.
+ map_climates={
+  {generation_version=4,weather={
+   {weight=25,duration_min=110,duration_max=210},
+   {weight=24,duration_min=80,duration_max=150},
+   {weight=30,duration_min=110,duration_max=200},
+   {weight=7,duration_min=45,duration_max=95},
+   {weight=14,duration_min=90,duration_max=170}
+  }}
+ },
  rain_fx={cells_per_axis=24,drops_per_cell=4,cell_metres=4,height_metres=36,base_y_offset=-6,fall_speed=18,
   wind_speed=8,length=.75,width=.025,opacity=.30,colour={.48,.70,.90}}
 }

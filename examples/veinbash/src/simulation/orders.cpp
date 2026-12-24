@@ -1,4 +1,8 @@
+#include "simulation/anatomy.hpp"
 #include "simulation/orders.hpp"
+#include "simulation/order_checkpoint.hpp"
+#include "simulation/actors/route_checkpoint_monitor.hpp"
+#include "simulation/world/world_identity.hpp"
 #include "veingine/algorithm/heap_sort.hpp"
 #include "content/content.hpp"
 #include "simulation/world/map.hpp"
@@ -23,7 +27,7 @@ struct Queue {
     bool running,storage_waiting,terminal_valid;
     OrderKind terminal_kind;OrderStatus terminal_status;uint32_t terminal_native_status;
 };
-struct Ready { ecs::EcsEntity entity; uint64_t ticket; };
+struct Ready { ecs::EcsEntity entity; uint64_t ticket,priority; };
 static_assert(alignof(Queue)>=alignof(Pending)&&sizeof(Queue)%alignof(Pending)==0);
 Pending *entries(Queue *q){return reinterpret_cast<Pending *>(q+1);}
 }
@@ -94,7 +98,7 @@ bool authorize_attack(const Orders *o,ecs::EcsEntity owner,ecs::EcsEntity e,cons
     const auto *d=world_attack(*o->world,e);
     return b&&world_motion(*o->world,c.target)&&get<Player>(o,b->owner,o->world->player)&&
            world_health(*o->world,e)>0&&world_health(*o->world,c.target)>0&&b->owner!=owner&&d&&
-           d->period_ns&&d->impact_ns&&d->impact_ns<=d->period_ns&&isfinite(d->damage)&&d->damage>0&&isfinite(d->reach)&&d->reach>0&&
+           d->period_ns&&d->impact_ns&&d->impact_ns<=d->period_ns&&isfinite(d->damage)&&d->damage>0&&(!o->world->anatomy||anatomy_attack_scale(*o->world,e)>0)&&isfinite(d->reach)&&d->reach>0&&
            (!visible||visible(context,owner,c.target));
 }
 bool authorize_construct(const Orders *o,ecs::EcsEntity owner,ecs::EcsEntity,const OrderCommand &c,CombatVisible,void *,bool){
@@ -341,7 +345,7 @@ bool observe(Orders *o,ecs::EcsEntity e,Queue &q,uint64_t dt){
 }
 bool less(Ready a,Ready b){
     if(a.ticket!=b.ticket)return a.ticket<b.ticket;
-    return a.entity.index<b.entity.index;
+    return a.priority<b.priority;
 }
 
 }
@@ -462,7 +466,8 @@ static bool tick_orders(Orders *o,uint64_t dt,CombatVisible visible,void *contex
             if(q.retry_ns){q.retry_ns=dt>=q.retry_ns?0:q.retry_ns-dt;}
             if(!q.running&&q.count&&!q.retry_ns){
                 if(count>=o->actors_capacity)return false;
-                o->ready[count++]={e,entries(&q)[q.head].ticket};
+                const auto priority=world_arbitration_key(*o->world,e);if(!priority)return false;
+                o->ready[count++]={e,entries(&q)[q.head].ticket,priority};
             }
         }
     }
@@ -525,4 +530,183 @@ bool orders_view(const Orders *o,ecs::EcsEntity e,OrderView *out){
     const auto *q=queue(o,e);if(!q)return false;
     *out={q->running,q->active.kind,q->count,q->last,q->native_status,q->terminal_valid,q->terminal_kind,q->terminal_status,q->terminal_native_status};return true;
 }
+namespace {
+using schema::Property;using schema::PropertyType;
+#define CHECKPOINT_FIELD(n,t) {#n,#n,PropertyType::t,offsetof(OrderCheckpointRow,n),0}
+#define CHECKPOINT_TEXT(n) {#n,#n,PropertyType::text,offsetof(OrderCheckpointRow,n),sizeof(OrderCheckpointRow::n)}
+#define CHECKPOINT_SLOT(n) {"failed_slot_" #n,"Failed slot",PropertyType::u32,offsetof(OrderCheckpointRow,failed_slots)+sizeof(uint32_t)*n,0}
+constexpr Property checkpoint_fields[]{
+    CHECKPOINT_FIELD(actor,u64),CHECKPOINT_FIELD(owner,u64),CHECKPOINT_FIELD(source,u64),CHECKPOINT_FIELD(target,u64),CHECKPOINT_FIELD(quantity,u64),
+    CHECKPOINT_FIELD(ticket,u64),CHECKPOINT_FIELD(retry_ns,u64),CHECKPOINT_FIELD(storage_wait_ns,u64),CHECKPOINT_FIELD(stalled_ns,u64),CHECKPOINT_FIELD(best_rank,u64),
+    CHECKPOINT_FIELD(sequence,u32),CHECKPOINT_FIELD(native_status,u32),CHECKPOINT_FIELD(last,u32),CHECKPOINT_FIELD(terminal_status,u32),CHECKPOINT_FIELD(terminal_native_status,u32),
+    CHECKPOINT_FIELD(best_detour_goal,u32),CHECKPOINT_FIELD(best_detour_steps,u32),CHECKPOINT_FIELD(best_waypoint_goal,u32),CHECKPOINT_FIELD(failed_count,u32),
+    CHECKPOINT_SLOT(0),CHECKPOINT_SLOT(1),CHECKPOINT_SLOT(2),CHECKPOINT_SLOT(3),CHECKPOINT_SLOT(4),CHECKPOINT_SLOT(5),CHECKPOINT_SLOT(6),CHECKPOINT_SLOT(7),
+    CHECKPOINT_SLOT(8),CHECKPOINT_SLOT(9),CHECKPOINT_SLOT(10),CHECKPOINT_SLOT(11),CHECKPOINT_SLOT(12),CHECKPOINT_SLOT(13),CHECKPOINT_SLOT(14),CHECKPOINT_SLOT(15),
+    CHECKPOINT_FIELD(best_distance,f64),CHECKPOINT_FIELD(best_detour_distance,f64),CHECKPOINT_FIELD(best_waypoint_distance,f64),CHECKPOINT_FIELD(best_target_distance,f64),
+    CHECKPOINT_FIELD(x,f32),CHECKPOINT_FIELD(z,f32),CHECKPOINT_TEXT(key),CHECKPOINT_TEXT(resource),CHECKPOINT_TEXT(terminal_key),
+    CHECKPOINT_FIELD(running,boolean),CHECKPOINT_FIELD(storage_waiting,boolean),CHECKPOINT_FIELD(terminal_valid,boolean),CHECKPOINT_FIELD(route_matches,boolean),
+    CHECKPOINT_FIELD(progress_current,boolean),CHECKPOINT_FIELD(failed_current,boolean),CHECKPOINT_FIELD(target_observed,boolean)};
+#undef CHECKPOINT_FIELD
+#undef CHECKPOINT_TEXT
+#undef CHECKPOINT_SLOT
+static_assert(access_failed_slot_limit==16);
+bool checkpoint_valid(const void *p){
+    const auto &r=*static_cast<const OrderCheckpointRow *>(p);OrderKind k{};
+    if(!r.actor||!r.owner||!order_kind(r.key,&k)||r.last>ORDER_WAITING||r.terminal_status>ORDER_WAITING||
+       !route_monitor_checkpoint_valid(r))return false;
+    if(r.sequence)return r.ticket&&handler(k)->append&&!r.running&&!r.terminal_valid&&!r.retry_ns&&!r.storage_wait_ns&&!r.storage_waiting&&
+        !r.route_matches&&!r.progress_current&&!r.failed_current&&!r.last&&!r.native_status&&!r.terminal_status&&!r.terminal_native_status&&!r.terminal_key[0];
+    if(r.ticket||(r.running&&!handler(k)->running)||(r.storage_waiting&&(!r.running||k!=ORDER_STORAGE_MOVE))||
+       (r.terminal_valid&&!order_kind(r.terminal_key,&k)))return false;
+    return true;
+}
+bool checkpoint_less(const OrderCheckpointRow &a,const OrderCheckpointRow &b){return a.actor!=b.actor?a.actor<b.actor:a.sequence<b.sequence;}
+template<size_t N> bool copy_key(char (&out)[N],const char *key){
+    if(!key||strlen(key)>=N)return false;
+    strcpy(out,key);return true;
+}
+bool encode_command(const World &w,const OrderCommand &c,OrderCheckpointRow &r){
+    if(!copy_key(r.key,order_key(c.kind)))return false;
+    // Already-despawned targets are intentionally unresolved: the same
+    // authoritative handler rejects an absent target, never a reused handle.
+    if(c.source.generation){r.source=world_identity(w,c.source);if(!r.source&&ecs::ecs_alive(w.ecs,c.source))return false;}
+    if(c.target.generation){r.target=world_identity(w,c.target);if(!r.target&&ecs::ecs_alive(w.ecs,c.target))return false;}
+    if(c.kind==ORDER_HAUL){
+        if(c.amount.resource>=w.content->resource_count||!copy_key(r.resource,w.content->resources[c.amount.resource]->id))return false;
+        r.quantity=c.amount.quantity;
+    }
+    r.x=c.x;r.z=c.z;return true;
+}
+bool decode_command(const World &w,const OrderCheckpointRow &r,OrderCommand *out){
+    OrderCommand c{};
+    if(!order_kind(r.key,&c.kind))return false;
+    if(r.source){c.source=world_resolve_identity(w,r.source);if(!c.source.generation)return false;}
+    if(r.target){c.target=world_resolve_identity(w,r.target);if(!c.target.generation)return false;}
+    if(c.kind==ORDER_HAUL){if(!r.quantity||!content_find_resource(*w.content,r.resource,&c.amount.resource))return false;c.amount.quantity=r.quantity;}
+    else if(r.resource[0]||r.quantity)return false;
+    c.x=r.x;c.z=r.z;*out=c;return true;
+}
+bool movement_channel(OrderKind k){return k==ORDER_MOVE||k==ORDER_STORAGE_MOVE;}
+bool checkpoint_active_supported(const Orders *o,ecs::EcsEntity actor,ecs::EcsEntity owner,const OrderCommand &c){
+    if(movement_channel(c.kind))return true;
+    if(c.kind==ORDER_ATTACK){CombatTask t{};return combat_task(o->combat,actor,&t)&&t.owner==owner&&t.target==c.target;}
+    if(c.kind==ORDER_CONSTRUCT){ConstructionTask t{};return construction_task(o->construction,c.target,&t)&&t.owner==owner&&t.worker==actor&&
+        (t.phase==CONSTRUCTION_TO_SITE||t.phase==CONSTRUCTION_WORKING);}
+    if(c.kind!=ORDER_GATHER&&c.kind!=ORDER_HAUL)return false;
+    LogisticsTask t{};
+    return logistics_task(o->logistics,actor,&t)&&t.owner==owner&&t.deposit==c.source&&t.storage==c.target&&
+        (c.kind==ORDER_GATHER?t.kind==LOGISTICS_GATHER:t.kind==LOGISTICS_HAUL&&t.resource==c.amount.resource&&t.requested==c.amount.quantity);
+}
+struct CheckpointNative {ecs::EcsEntity actor,owner;OrderCommand command;uint64_t ticket;uint32_t index;};
+bool ticket_less(const CheckpointNative &a,const CheckpointNative &b){return a.ticket<b.ticket;}
+bool same_command(const OrderCommand &a,const OrderCommand &b){
+    return a.kind==b.kind&&a.source==b.source&&a.target==b.target&&a.amount.resource==b.amount.resource&&a.amount.quantity==b.amount.quantity&&a.x==b.x&&a.z==b.z;
+}
+}
+const schema::Schema order_checkpoint_schema{"veinbash.save.orders","Order checkpoint",checkpoint_fields,nullptr,
+    {sizeof(OrderCheckpointRow),alignof(OrderCheckpointRow),ecs::ECS_ARCHETYPE},uint32_t(sizeof(checkpoint_fields)/sizeof(*checkpoint_fields)),false,checkpoint_valid,1};
+bool order_checkpoint_size(const Orders *o,uint32_t *count){
+    if(!o||!count)return false;
+    ecs::EcsQuery q{};ecs::EcsBatch b{};ecs::EcsStatus status{};uint32_t n=0;
+    if(ecs::ecs_query_begin(o->world->ecs,{&o->component,1},{},&q)!=ecs::ECS_OK)return false;
+    while((status=ecs::ecs_query_next(&q,&b))==ecs::ECS_OK){
+        size_t stride{};const auto *base=static_cast<const uint8_t *>(ecs::ecs_batch_column_const(&b,o->component,&stride));
+        if(!base||stride!=o->stride)return false;
+        for(uint32_t i=0;i<b.count;++i){
+            const auto &v=*reinterpret_cast<const Queue *>(base+size_t(i)*stride);
+            if(v.count>=UINT32_MAX-n||v.count>o->pending_capacity)return false;
+            n+=v.count+1;
+        }
+    }
+    if(status!=ecs::ECS_END)return false;
+    *count=n;return true;
+}
+bool order_checkpoint_collect(const Orders *o,OrderCheckpointRow *rows,uint32_t capacity,uint32_t *count,uint64_t *ticket){
+    if(count)*count=0;
+    if(!o||!count||!ticket||(capacity&&!rows)||!world_identity_enabled(*o->world))return false;
+    const auto &w=*o->world;ecs::EcsQuery query{};ecs::EcsBatch batch{};
+    if(ecs::ecs_query_begin(w.ecs,{&o->component,1},{},&query)!=ecs::ECS_OK)return false;
+    uint32_t total=0;ecs::EcsStatus status{};
+    while((status=ecs::ecs_query_next(&query,&batch))==ecs::ECS_OK){
+        size_t stride{};const auto *base=static_cast<const uint8_t *>(ecs::ecs_batch_column_const(&batch,o->component,&stride));
+        if(!base||stride!=o->stride)return false;
+        for(uint32_t i=0;i<batch.count;++i){
+            const auto &q=*reinterpret_cast<const Queue *>(base+size_t(i)*stride);const auto actor=batch.entities[i];
+            if(q.count>=capacity-total||q.count>o->pending_capacity||!owned(o,q.owner,actor)||(q.running&&!checkpoint_active_supported(o,actor,q.owner,q.active)))return false;
+            const auto *move=get<MoveOrder>(o,actor,w.movement);if(!move)return false;
+            auto &r=rows[total++];r={};r.actor=world_identity(w,actor);r.owner=world_identity(w,q.owner);
+            if(!encode_command(w,q.active,r))return false;
+            r.running=q.running;r.last=q.last;r.native_status=q.native_status;r.retry_ns=q.retry_ns;r.storage_wait_ns=q.storage_wait_ns;
+            r.storage_waiting=q.storage_waiting;r.route_matches=movement_channel(q.active.kind)&&q.route==move->route;
+            if(q.running&&movement_channel(q.active.kind)&&!r.route_matches&&move->route.generation)return false;
+            r.terminal_valid=q.terminal_valid;r.terminal_status=q.terminal_status;r.terminal_native_status=q.terminal_native_status;
+            if(q.terminal_valid&&!copy_key(r.terminal_key,order_key(q.terminal_kind)))return false;
+            if(movement_channel(q.active.kind)&&!route_monitor_checkpoint_capture(r,*move,map_revision(w.map),q.progress,q.failed_access))return false;
+            if(!schema::schema_value_valid(order_checkpoint_schema,&r))return false;
+            for(uint32_t j=0;j<q.count;++j){
+                const auto &p=entries(const_cast<Queue *>(&q))[(uint64_t(q.head)+j)%o->pending_capacity];
+                auto &pending=rows[total++];pending={};pending.actor=r.actor;pending.owner=r.owner;pending.sequence=j+1;pending.ticket=p.ticket;
+                if(!encode_command(w,p.command,pending)||!schema::schema_value_valid(order_checkpoint_schema,&pending))return false;
+            }
+        }
+    }
+    if(status!=ecs::ECS_END)return false;
+    if(total)algorithm::heap_sort(rows,total,checkpoint_less);
+    *count=total;*ticket=o->ticket;return true;
+}
+bool order_checkpoint_restore(Orders *o,const OrderCheckpointRow *rows,uint32_t count,uint64_t ticket,size_t budget){
+    if(!o||(count&&!rows)||o->ticket||!world_identity_enabled(*o->world)||count>budget/sizeof(CheckpointNative)/2)return false;
+    auto &w=*o->world;ecs::EcsQuery query{};ecs::EcsBatch batch{};
+    if(ecs::ecs_query_begin(w.ecs,{&o->component,1},{},&query)!=ecs::ECS_OK||ecs::ecs_query_next(&query,&batch)!=ecs::ECS_END)return false;
+    auto *native=count?static_cast<CheckpointNative *>(calloc(size_t(count)*2,sizeof(CheckpointNative))):nullptr;
+    if(count&&!native)return false;
+    auto *tickets=native?native+count:nullptr;uint32_t ticket_count=0,headers=0;bool ok=true;
+    const uint32_t cells=map_cell_count(w.map);const uint64_t revision=map_revision(w.map);
+    for(uint32_t i=0;i<count&&ok;++i){
+        const auto &r=rows[i];auto &n=native[i];
+        if(!schema::schema_value_valid(order_checkpoint_schema,&r)||(i&&!checkpoint_less(rows[i-1],r))||
+           !decode_command(w,r,&n.command)){ok=false;break;}
+        if(r.sequence&&n.command.kind==ORDER_MOVE){uint32_t cell{};if(!map_world_to_cell(w.map,n.command.x,n.command.z,&cell)){ok=false;break;}}
+        n.actor=world_resolve_identity(w,r.actor);n.owner=world_resolve_identity(w,r.owner);n.ticket=r.ticket;n.index=i;
+        if(!owned(o,n.owner,n.actor)){ok=false;break;}
+        if(r.sequence){
+            if(!i||rows[i-1].actor!=r.actor||rows[i-1].owner!=r.owner||rows[i-1].sequence+1!=r.sequence||
+               r.sequence>o->pending_capacity||r.ticket>ticket||rows[i-1].ticket>=r.ticket){ok=false;break;}
+            tickets[ticket_count++]=n;continue;
+        }
+        if(++headers>o->actors_capacity||r.retry_ns>o->blocked_retry_ns||(r.running&&!checkpoint_active_supported(o,n.actor,n.owner,n.command))||
+           !route_monitor_checkpoint_cells(r,cells)){ok=false;break;}
+        const auto *m=get<MoveOrder>(o,n.actor,w.movement);
+        if(!m||(r.running&&movement_channel(n.command.kind)&&m->route.generation&&!r.route_matches)||(r.progress_current&&!r.route_matches)||
+           (!movement_channel(n.command.kind)&&(r.route_matches||r.progress_current||r.failed_current))){ok=false;break;}
+    }
+    if(ok&&ticket_count){
+        algorithm::heap_sort(tickets,ticket_count,ticket_less);
+        for(uint32_t i=1;i<ticket_count;++i)if(tickets[i-1].ticket==tickets[i].ticket&&
+           (tickets[i-1].owner!=tickets[i].owner||!same_command(tickets[i-1].command,tickets[i].command)))ok=false;
+    }
+    for(uint32_t i=0;i<count&&ok;++i){
+        const auto &r=rows[i];const auto &n=native[i];
+        if(!r.sequence){
+            if(ecs::ecs_add(w.ecs,n.actor,o->component,nullptr)!=ecs::ECS_OK){ok=false;break;}
+            auto *q=queue(o,n.actor);if(!q){ok=false;break;}
+            *q={};q->owner=n.owner;q->active=n.command;q->running=r.running;q->last=OrderStatus(r.last);q->native_status=r.native_status;
+            q->retry_ns=r.retry_ns;q->storage_wait_ns=r.storage_wait_ns;q->storage_waiting=r.storage_waiting;
+            q->terminal_valid=r.terminal_valid;q->terminal_status=OrderStatus(r.terminal_status);q->terminal_native_status=r.terminal_native_status;
+            if(r.terminal_valid&&!order_kind(r.terminal_key,&q->terminal_kind)){ok=false;break;}
+            const auto *m=get<MoveOrder>(o,n.actor,w.movement);
+            if(r.route_matches)q->route=m->route;
+            // A detached arrival/stale route is not equal to the empty handle:
+            // observe_storage distinguishes waiting on arrival from idle.
+            else if(r.running&&movement_channel(n.command.kind))q->route={UINT32_MAX,1};
+            route_monitor_checkpoint_restore(r,*m,revision,&q->progress,&q->failed_access);
+        }else{
+            auto *q=queue(o,n.actor);if(!q){ok=false;break;}
+            entries(q)[q->count++]={n.command,r.ticket};
+        }
+    }
+    if(ok)o->ticket=ticket;
+    free(native);return ok;
+}
+bool order_checkpoint_claim(const Orders *o,CheckpointComponents m){return o&&checkpoint_claim(m,o->component);}
 }

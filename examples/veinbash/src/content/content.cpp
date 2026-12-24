@@ -1,7 +1,10 @@
 #include "content/content.hpp"
+#include "content/seeded_map.hpp"
+#include "content/map_seed.hpp"
 #include "content/lua_read.hpp"
 #include "content/text.hpp"
 #include "veingine/ecsdb/lua.hpp"
+#include "veingine/schema/asset.hpp"
 #include "veingine/script/native.hpp"
 #include <float.h>
 #include <limits.h>
@@ -61,7 +64,7 @@ void message(char *error, size_t capacity, const char *text) {
 bool valid_limits(const ContentLimits &l) {
     return l.max_entries && l.max_entries < uint32_t(INT_MAX) && l.max_host_bytes && l.lua_memory_bytes &&
            l.max_source_bytes && l.instruction_budget > 0 &&
-           (!l.additional_schema_count||l.additional_schemas);
+           (!l.additional_schema_count||l.additional_schemas)&&(!l.schema_bundle||(!l.additional_schema_count&&!l.additional_schemas))&&(!l.has_seed_override||map_generation_supported(l.generation_version_override));
 }
 struct Parse {
     Content data;
@@ -477,8 +480,20 @@ void parse_tables(lua_State *l, Parse &p, int root) {
     parse_prefabs(l,p,root);
     field(l, root, "map");
     const int map = lua_gettop(l);
-    const char *const map_keys[]{"columns", "rows", "cell_size", "costs", "starts", "heights", "max_gradient", "objects", "paths", "water_level", "bridges"};
+    const char *const map_keys[]{"columns", "rows", "cell_size", "costs", "starts", "heights", "max_gradient", "objects", "paths", "water_level", "bridges", "generation"};
     keys(l, map, map_keys);
+    field(l,map,"generation");
+    if(!lua_isnil(l,-1)){
+        const char *const generation_keys[]{"version","seed","slot_cells","groundcover_first"};
+        const int generation=lua_gettop(l);keys(l,generation,generation_keys);
+        p.data.generation_version=uint32_t(lua_read::integer(l,generation,"version",map_generation_version,map_generation_cluster_version));
+        p.data.generation_seed=uint32_t(lua_read::integer(l,generation,"seed",0,UINT32_MAX));
+        p.data.generation_slot_cells=uint32_t(lua_read::integer(l,generation,"slot_cells",3,UINT32_MAX));
+        if(map_generation_natural(p.data.generation_version))p.data.generation_groundcover_first=uint32_t(lua_read::integer(l,generation,"groundcover_first",0,UINT32_MAX));
+    }
+    lua_pop(l,1);
+    require(l,!p.limits->has_seed_override||(p.data.generation_version==p.limits->generation_version_override&&p.data.generation_seed==p.limits->seed_override),
+            "scenario did not honor requested generation seed");
     terrain(l, p, map);
     map_surfaces(l,p,map);
     map_objects(l, p, map);
@@ -511,9 +526,11 @@ template <typename T> T *allocate(lua_State *l, Parse &p, size_t count) {
 }
 void parse_content(lua_State *l, void *opaque) {
     auto &p = *static_cast<Parse *>(opaque);
+    seeded_map_register(l,p.limits);
     if (luaL_loadbufferx(l, p.source, p.source_size, "veinbash-content", "t") != 0)
         lua_error(l);
-    lua_call(l, 0, 1);
+    if(p.limits->has_seed_override){lua_pushnumber(l,p.limits->seed_override);lua_pushnumber(l,p.limits->generation_version_override);}
+    lua_call(l, p.limits->has_seed_override?2:0, 1);
     require(l, lua_type(l, -1) == LUA_TTABLE, "content chunk must return a table");
     const int root = lua_gettop(l);
     // Cold first pass validates and measures every array/string; one exact
@@ -548,17 +565,20 @@ void parse_content(lua_State *l, void *opaque) {
     p.data.strings = static_cast<char *>(allocate_bytes(l, p, p.string_bytes, alignof(char)));
     p.copying = true;
     parse_tables(l, p, root);
+    seeded_map_validate(l,p.data,*p.limits);
     require(l,p.written==p.string_bytes&&p.prefab_component_written==p.prefab_component_count&&p.prefab_value_written==p.prefab_value_bytes,"internal content accounting mismatch");
 }
 script::ScriptStatus run_parse(Parse &p, char *error, size_t capacity) {
     const auto &limits = *p.limits;
     uint32_t native_count{};const auto *schemas=prefab_schemas(&native_count);
-    if(limits.additional_schema_count>UINT32_MAX-native_count){message(error,capacity,"component registry count overflow");return script::SCRIPT_MEMORY;}
-    const uint32_t count=native_count+limits.additional_schema_count;
+    uint32_t additional_count=limits.additional_schema_count;const auto *additional=limits.additional_schemas;
+    if(limits.schema_bundle){additional=schema::schema_bundle_data(limits.schema_bundle,&additional_count);p.data.schema_bundle=limits.schema_bundle;}
+    if(additional_count>UINT32_MAX-native_count){message(error,capacity,"component registry count overflow");return script::SCRIPT_MEMORY;}
+    const uint32_t count=native_count+additional_count;
     if(size_t(count)>SIZE_MAX/sizeof(const schema::Schema *)){message(error,capacity,"component registry allocation overflow");return script::SCRIPT_MEMORY;}
     auto **all=static_cast<const schema::Schema **>(malloc(size_t(count)*sizeof(const schema::Schema *)));
     if(all){
-        for(uint32_t i=0;i<count;++i)all[i]=i<native_count?schemas[i]:limits.additional_schemas[i-native_count];
+        for(uint32_t i=0;i<count;++i)all[i]=i<native_count?schemas[i]:additional[i-native_count];
         p.database=ecsdb::database_catalog(all,count,limits.max_host_bytes);
         free(all);
     }

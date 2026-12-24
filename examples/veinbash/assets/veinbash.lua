@@ -1,4 +1,4 @@
--- Original Veinbash scenario. Content schema v2, no renderer-specific fields.
+-- Original Veinbash scenario. Content schema v3, no renderer-specific fields.
 -- Scenario dimensions and world-space obstacle authoring (metres).
 local columns, rows, cell_size = 144, 112, 1
 -- One continuous water datum and one grid-aligned crossing authored in the
@@ -51,14 +51,21 @@ path({{-22,14},{-17,13},{-14,18},{-19,28},{-16,39},{-18,44}},2.7)
 path({{-31,7},{-36,2},{-43,-7},{-47,-20},{-54,-37}},2.5)
 path({{26,-3},{29,-15},{33,-26},{43,-39}},2.8)
 
+-- Cache author-side segment bounds once; preserve the exact capsule test,
+-- source road records, RNG and placement order.
+local path_bounds={}
+for i,p in ipairs(paths) do
+ local vx,vz=p.x1-p.x0,p.z1-p.z0
+ path_bounds[i]={math.min(p.x0,p.x1),math.max(p.x0,p.x1),math.min(p.z0,p.z1),math.max(p.z0,p.z1),vx,vz,vx*vx+vz*vz}
+end
 local function path_clear(x,z,clearance)
- for _,p in ipairs(paths) do
+ for i,p in ipairs(paths) do
   local radius=p.width*.5+clearance
-  if x>=math.min(p.x0,p.x1)-radius and x<=math.max(p.x0,p.x1)+radius and
-     z>=math.min(p.z0,p.z1)-radius and z<=math.max(p.z0,p.z1)+radius then
-   local vx,vz=p.x1-p.x0,p.z1-p.z0
+  local b=path_bounds[i]
+  if x>=b[1]-radius and x<=b[2]+radius and z>=b[3]-radius and z<=b[4]+radius then
+   local vx,vz=b[5],b[6]
    local px,pz=x-p.x0,z-p.z0
-   local t=math.max(0,math.min(1,(px*vx+pz*vz)/(vx*vx+vz*vz)))
+   local t=math.max(0,math.min(1,(px*vx+pz*vz)/b[7]))
    if (px-t*vx)^2+(pz-t*vz)^2<radius*radius then return false end
   end
  end
@@ -110,6 +117,80 @@ local map_prefabs={
  {id="iron_outcrop",components={mesh={key="models/deposit_ore_outcrop.mesh"},footprint={width=1.5,depth=1.5}}},
  {id="stone_outcrop",components={mesh={key="models/deposit_stone_outcrop.mesh"},footprint={width=1.5,depth=1.5}}}
 }
+-- Component compositions, independently discoverable by gameplay systems.
+local function shared_prefabs()
+local prefabs={
+  {id="timber",components={identity={name="Timber"},item_mass={unit_mass=4.8}}},
+  {id="fiber",components={identity={name="Plant fiber"},item_mass={unit_mass=.1}}},
+  {id="stone",components={identity={name="Darkstone"},item_mass={unit_mass=12}}},
+  {id="iron",components={identity={name="Iron ore"},item_mass={unit_mass=7.8}}},
+  {id="axe",components={identity={name="Wood axe"},item_mass={unit_mass=1.6}}},
+  {id="pickaxe",components={identity={name="Pickaxe"},item_mass={unit_mass=3.1}}},
+  {id="plank",components={identity={name="Sawn plank"},item_mass={unit_mass=2.4}}},
+  {id="iron_ingot",components={identity={name="Iron ingot"},item_mass={unit_mass=10}}},
+  -- Real wardrobe items (kg per independent garment).
+  {id="roadwarden_torso",components={identity={name="Warden coat"},item_mass={unit_mass=2.8}}},
+  {id="roadwarden_legs",components={identity={name="Warden trousers"},item_mass={unit_mass=1.3}}},
+  {id="roadwarden_boots",components={identity={name="Warden boots"},item_mass={unit_mass=1.6}}},
+  {id="roadwarden_headwear",components={identity={name="Warden helmet"},item_mass={unit_mass=1.1}}},
+  {id="salvager_torso",components={identity={name="Salvager tunic"},item_mass={unit_mass=.9}}},
+  {id="salvager_legs",components={identity={name="Salvager trousers"},item_mass={unit_mass=.7}}},
+  {id="salvager_boots",components={identity={name="Salvager boots"},item_mass={unit_mass=1.2}}},
+  {id="salvager_headwear",components={identity={name="Salvager hood"},item_mass={unit_mass=.25}}},
+  {id="roadwarden",components={inventory_capacity={units=12,mass_kg=40},identity={name="Roadwarden"},health={hp=120},motion={speed=1.42,radius=.55},vision={sight=18},attack={damage=12,reach=1.2,period_ns=1250000000,impact_ns=700000000},appearance={race="human",scale_min=.96,scale_max=1.07}}},
+  {id="salvager",components={inventory_capacity={units=16,mass_kg=52},identity={name="Salvager"},health={hp=85},motion={speed=1.55,radius=.45},vision={sight=16},attack={damage=9,reach=1.05,period_ns=1250000000,impact_ns=700000000},appearance={race="human",scale_min=.95,scale_max=1.06}}},
+  -- Body-circle approximation, not the protruding tail/pose bounds.
+  -- Original jaw strike cycle 1s, closure .60s.
+  {id="ash_wolf",components={identity={name="Ash Wolf"},health={hp=74},motion={speed=.95,radius=.34},vision={sight=20},attack={damage=8,reach=.42,period_ns=1000000000,impact_ns=600000000},appearance={race="wolf",scale_min=.90,scale_max=1.14}}},
+  {id="hearth",components={inventory_capacity={units=500,mass_kg=1800},interaction_access={offset_x=0,offset_z=6,range=1.5},identity={name="Cinder Hearth"},mesh={key="models/hearth.mesh"},health={hp=780},vision={sight=26},footprint={width=6,depth=6,foundation_max_height_delta=.05}}},
+  {id="sawmill",components={inventory_capacity={units=120,mass_kg=500},interaction_access={offset_x=0,offset_z=6,range=1.7},identity={name="Timber Workshop"},mesh={key="models/sawmill.mesh"},health={hp=420},vision={sight=12},footprint={width=6,depth=6,foundation_max_height_delta=.3}}},
+  {id="smelter",components={inventory_capacity={units=120,mass_kg=650},interaction_access={offset_x=0,offset_z=6,range=1.7},identity={name="Iron Smelter"},mesh={key="models/smelter.mesh"},health={hp=560},vision={sight=12},footprint={width=6,depth=6,foundation_max_height_delta=.3}}}}
+for _,p in ipairs(map_prefabs) do prefabs[#prefabs+1]=p end
+return prefabs
+end
+-- An explicit seed selects the real native map constructor using the same
+-- prefab catalog, finite harvest schema and normal terrain pipeline.
+do local requested_seed,requested_version=...
+if requested_seed~=nil then
+ local cluster=requested_version==4
+ local natural=requested_version==3 or cluster
+ local wet=requested_version==2 or natural
+ local river=natural and {center_x=columns*.5,crossing_z=rows*.5+4,span_cells=12,lane_cells=4,bank_cells=1,meander_cells=4,period_cells=28,fade_cells=10,water_level=-1.1,bed_depth=1.0,deck_height=-.45,natural_half_cells=4.5,natural_bank_cells=4,width_variation_cells=.7,transition_cells=8} or wet and {center_x=columns*.5,crossing_z=rows*.5+4,span_cells=12,lane_cells=4,bank_cells=1,meander_cells=3,period_cells=24,fade_cells=8,water_level=-2.4,bed_depth=1.5,deck_height=0} or nil
+ local function woodland_tree(prefab,scale,yaw,quantity)
+  return {prefab=prefab,scale=scale,yaw=yaw,harvest={resource="timber",quantity=quantity,work_ns=1800000000,interact_range=2.8,required_tool="axe"}}
+ end
+ local woodland=natural and {
+  {prefab="forest_shrub",scale=1.1,yaw=2.5,harvest={resource="fiber",quantity=4,work_ns=1600000000,interact_range=2.8}},
+  woodland_tree("forest_spruce",.83,-.8,23),woodland_tree("forest_spruce",1.04,1.3,45),
+  woodland_tree("forest_spruce",1.19,2.4,67),woodland_tree("forest_pine",.87,-1.7,26),
+  woodland_tree("forest_pine",1.0,.2,40),woodland_tree("forest_pine",1.16,2.8,62)
+ } or nil
+ local groundcover=natural and {step_cells=2,clear_cells=7,density_percent=47,shore_density_percent=cluster and 82 or nil,shore_band_cells=cluster and 3 or nil,cluster_variation_percent=cluster and 35 or nil,templates={
+  {prefab="forest_grass",scale=.72,yaw=.4,harvest={resource="fiber",quantity=1,work_ns=1000000000,interact_range=2.8}},
+  {prefab="forest_grass",scale=1.15,yaw=-1.4,harvest={resource="fiber",quantity=1,work_ns=1000000000,interact_range=2.8}},
+  {prefab="forest_grass",scale=1.35,yaw=2.2,harvest={resource="fiber",quantity=1,work_ns=1000000000,interact_range=2.8}},
+  {prefab="forest_shrub",scale=.8,yaw=-.8,harvest={resource="fiber",quantity=2,work_ns=1600000000,interact_range=2.8}}
+ }} or nil
+ return {version=3,prefabs=shared_prefabs(),map=seeded_map{
+  version=requested_version,river=river,groundcover=groundcover,terrace_cells=natural and 5 or nil,terrace_fade_cells=natural and 3 or nil,biome_variation_percent=natural and 35 or nil,tree_clear_cells=cluster and 12 or nil,road_reserve_cells=cluster and 3 or nil,shore_tree_margin_cells=cluster and 6 or nil,
+  seed=requested_seed,columns=columns,rows=rows,cell_size=cell_size,
+  max_gradient=.85,relief=natural and 3 or 2,noise_cells=16,clearing_cells=18,
+  slot_cells=wet and 6 or 7,resource_radius_cells=35,terrain_cost=2,path_width=cluster and 2.8 or 3.8,path_cost=1,
+  vegetation_percent=natural and 88 or wet and 72 or 55,
+  starts={{id="west_basin",building="hearth",x=-23,z=8},{id="east_rise",building="hearth",x=23,z=-8}},
+  resource_templates={
+   {prefab="forest_pine",scale=1,yaw=0,harvest={resource="timber",quantity=40,work_ns=1800000000,interact_range=2.8,required_tool="axe"}},
+   {prefab="iron_outcrop",scale=1,yaw=0,harvest={resource="iron",quantity=120,work_ns=2300000000,interact_range=3,required_tool="pickaxe"}},
+   {prefab="stone_outcrop",scale=1,yaw=0,harvest={resource="stone",quantity=180,work_ns=2200000000,interact_range=3,required_tool="pickaxe"}},
+   {prefab="forest_shrub",scale=1,yaw=0,harvest={resource="fiber",quantity=3,work_ns=1200000000,interact_range=2.8}}
+  },
+  vegetation_templates=woodland or {
+   {prefab="forest_grass",scale=1,yaw=0,harvest={resource="fiber",quantity=1,work_ns=1200000000,interact_range=2.8}},
+   {prefab="forest_spruce",scale=1,yaw=0,harvest={resource="timber",quantity=40,work_ns=1800000000,interact_range=2.8,required_tool="axe"}},
+   {prefab="forest_pine",scale=1,yaw=0,harvest={resource="timber",quantity=40,work_ns=1800000000,interact_range=2.8,required_tool="axe"}}
+  }
+ }}
+end end
 local map_prefab_by_id={}
 for _,p in ipairs(map_prefabs) do map_prefab_by_id[p.id]=p end
 local objects={}
@@ -286,36 +367,8 @@ for z=0,rows do
  end
  heights[#heights+1]=h
 end end
--- Component compositions, independently discoverable by gameplay systems.
-local prefabs={
-  {id="timber",components={identity={name="Timber"},item_mass={unit_mass=4.8}}},
-  {id="fiber",components={identity={name="Plant fiber"},item_mass={unit_mass=.1}}},
-  {id="stone",components={identity={name="Darkstone"},item_mass={unit_mass=12}}},
-  {id="iron",components={identity={name="Iron ore"},item_mass={unit_mass=7.8}}},
-  {id="axe",components={identity={name="Wood axe"},item_mass={unit_mass=1.6}}},
-  {id="pickaxe",components={identity={name="Pickaxe"},item_mass={unit_mass=3.1}}},
-  {id="plank",components={identity={name="Sawn plank"},item_mass={unit_mass=2.4}}},
-  {id="iron_ingot",components={identity={name="Iron ingot"},item_mass={unit_mass=10}}},
-  -- Real wardrobe items (kg per independent garment).
-  {id="roadwarden_torso",components={identity={name="Warden coat"},item_mass={unit_mass=2.8}}},
-  {id="roadwarden_legs",components={identity={name="Warden trousers"},item_mass={unit_mass=1.3}}},
-  {id="roadwarden_boots",components={identity={name="Warden boots"},item_mass={unit_mass=1.6}}},
-  {id="roadwarden_headwear",components={identity={name="Warden helmet"},item_mass={unit_mass=1.1}}},
-  {id="salvager_torso",components={identity={name="Salvager tunic"},item_mass={unit_mass=.9}}},
-  {id="salvager_legs",components={identity={name="Salvager trousers"},item_mass={unit_mass=.7}}},
-  {id="salvager_boots",components={identity={name="Salvager boots"},item_mass={unit_mass=1.2}}},
-  {id="salvager_headwear",components={identity={name="Salvager hood"},item_mass={unit_mass=.25}}},
-  {id="roadwarden",components={inventory_capacity={units=12,mass_kg=40},identity={name="Roadwarden"},health={hp=120},motion={speed=1.42,radius=.55},vision={sight=18},attack={damage=12,reach=1.2,period_ns=1250000000,impact_ns=700000000},appearance={race="human",scale_min=.96,scale_max=1.07}}},
-  {id="salvager",components={inventory_capacity={units=16,mass_kg=52},identity={name="Salvager"},health={hp=85},motion={speed=1.55,radius=.45},vision={sight=16},attack={damage=9,reach=1.05,period_ns=1250000000,impact_ns=700000000},appearance={race="human",scale_min=.95,scale_max=1.06}}},
-  -- Body-circle approximation, not the protruding tail/pose bounds.
-  -- Original jaw strike cycle 1s, closure .60s.
-  {id="ash_wolf",components={identity={name="Ash Wolf"},health={hp=74},motion={speed=.95,radius=.34},vision={sight=20},attack={damage=8,reach=.42,period_ns=1000000000,impact_ns=600000000},appearance={race="wolf",scale_min=.90,scale_max=1.14}}},
-  {id="hearth",components={inventory_capacity={units=500,mass_kg=1800},interaction_access={offset_x=0,offset_z=6,range=1.5},identity={name="Cinder Hearth"},mesh={key="models/hearth.mesh"},health={hp=780},vision={sight=26},footprint={width=6,depth=6,foundation_max_height_delta=.05}}},
-  {id="sawmill",components={inventory_capacity={units=120,mass_kg=500},interaction_access={offset_x=0,offset_z=6,range=1.7},identity={name="Timber Workshop"},mesh={key="models/sawmill.mesh"},health={hp=420},vision={sight=12},footprint={width=6,depth=6,foundation_max_height_delta=.3}}},
-  {id="smelter",components={inventory_capacity={units=120,mass_kg=650},interaction_access={offset_x=0,offset_z=6,range=1.7},identity={name="Iron Smelter"},mesh={key="models/smelter.mesh"},health={hp=560},vision={sight=12},footprint={width=6,depth=6,foundation_max_height_delta=.3}}}}
-for _,p in ipairs(map_prefabs) do prefabs[#prefabs+1]=p end
 return {
- version=3,prefabs=prefabs,
+ version=3,prefabs=shared_prefabs(),
  map={
   columns=columns,rows=rows,cell_size=cell_size,costs=costs,heights=heights,max_gradient=.85,
   water_level=water_level,bridges={bridge},objects=objects,paths=paths,

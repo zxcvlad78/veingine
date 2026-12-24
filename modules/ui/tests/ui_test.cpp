@@ -86,6 +86,35 @@ static void projected_primitives(){
           "negative width rejects frame");
     ui_destroy(c);
 }
+static void atlas_frame(){
+    auto *c=ui_create({4096,16,8,1,fixture_style});
+    Frame f{};f.texture=2;f.border=10;
+    f.center={0,0,.1f,.1f};f.horizontal={.1f,0,.1f,.1f};f.vertical={.2f,0,.1f,.1f};
+    f.top_left={.3f,0,.1f,.1f};f.top_right={.4f,0,.1f,.1f};f.bottom_left={.5f,0,.1f,.1f};f.bottom_right={.6f,0,.1f,.1f};
+    UiDrawData d{};
+    check(c&&ui_begin(c,{0,0,100,100},input())==UI_OK&&ui_frame(c,{0,0,95,80},f)&&
+          ui_end(c)==UI_OK&&ui_draw_data(c,&d)==UI_OK&&d.command_count==1&&d.vertex_count==66,
+          "frame center, tiled rails, four corners share texture batch");
+    check(d.vertices[12].uv[0]==f.horizontal.x&&d.vertices[13].uv[0]<f.horizontal.x+f.horizontal.width,
+          "partial rail samples cropped UV, not stretched tile");
+    check(ui_begin(c,{0,0,100,100},input())==UI_OK&&ui_frame(c,{10,20,6,4},f)&&
+          ui_end(c)==UI_OK&&ui_draw_data(c,&d)==UI_OK&&d.vertex_count==42,"small frame scales uniformly");
+    for(uint32_t i=0;i<d.vertex_count;++i)check(d.vertices[i].position[0]>=10&&d.vertices[i].position[0]<=16&&
+          d.vertices[i].position[1]>=20&&d.vertices[i].position[1]<=24,"small frame never exceeds box");
+    check(ui_begin(c,{0,0,20,20},input())==UI_OK&&ui_push_clip(c,{0,0,3,3})&&
+          ui_frame(c,{-1000000,0,2000000,100},f)&&ui_pop_clip(c)&&ui_end(c)==UI_OK&&
+          ui_draw_data(c,&d)==UI_OK&&d.vertex_count<=18&&d.commands[0].clip.width==3,
+          "clipped large rectangle emits only visible rails");
+    check(ui_begin(c,{0,0,20,20},input())==UI_OK&&ui_frame(c,{0,0,0,4},f)&&
+          ui_end(c)==UI_OK&&ui_draw_data(c,&d)==UI_OK&&d.vertex_count==0,"zero-size valid no-op");
+    f.border=-1;
+    check(ui_begin(c,{0,0,20,20},input())==UI_OK&&!ui_frame(c,{0,0,20,20},f)&&
+          ui_end(c)==UI_INVALID&&ui_draw_data(c,&d)==UI_INVALID&&d.vertex_count==0,"invalid frame no publish");
+    f.border=.000001f;
+    check(ui_begin(c,{0,0,20,20},input())==UI_OK&&!ui_frame(c,{0,0,20,20},f)&&
+          ui_end(c)==UI_LIMIT&&ui_draw_data(c,&d)==UI_LIMIT&&d.vertex_count==0,"bounded rail geometry");
+    ui_destroy(c);
+}
 static void interaction() {
     auto *c = ui_create({4096, 256, 8, 1, fixture_style});
     check(c, "create interactions");
@@ -368,7 +397,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     check(argc == 1, "args");
-    lifecycle();projected_primitives();
+    lifecycle();projected_primitives();atlas_frame();
     interaction();
     paste_and_scroll();
     custom_control();

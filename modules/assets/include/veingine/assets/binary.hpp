@@ -1,8 +1,11 @@
 #pragma once
 #include <float.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 namespace veingine::assets {
+// Shared CRC32C for accidental corruption detection, not authenticity.
+uint32_t crc32c(const void *,size_t);
 // Caller validates remaining length. Native resource formats are explicitly LE,
 // not host structs or pointer serialization.
 inline uint32_t read_u32_le(const uint8_t *p) {

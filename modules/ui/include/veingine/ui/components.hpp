@@ -1,7 +1,9 @@
 #pragma once
 #include "veingine/ecs/types.hpp"
 #include "veingine/ui/box.hpp"
+#include "veingine/ui/draw.hpp"
 #include "veingine/ui/font.hpp"
+#include "veingine/ui/text_edit.hpp"
 namespace veingine::ui {
 struct Parent {
     ecs::EcsEntity entity{};
@@ -24,6 +26,9 @@ struct TextFont {
     const ui::UiFont *font;
     float size{};
 }; // 0 uses atlas native size
+// Passive hover hint; borrowed immutable text/font, no separate entity or hit target.
+// The tooltip uses context theme colors, padding, border_width and spacing.
+struct Tooltip {Text text{};TextFont font{};uint64_t delay_ns{};bool show_disabled{};};
 struct TextColor {
     ui::UiColor color;
 };
@@ -44,12 +49,62 @@ struct Visibility {
 struct ScrollPosition {
     float x, y;
 }; // typed scroll offset, clamped to content range
+// Fixed-height vertical list: direct VirtualRow children form a bounded
+// reusable pool, in Parent.order. No entity is required per logical item.
+// Revision must change when item identity/order changes, even at equal count.
+// Node must use overflow_y Scroll, authored height or flex allocation.
+struct VirtualList {uint32_t item_count{};float row_height{},row_gap{};uint64_t revision=1;};
+// Layout-owned binding output. UINT32_MAX means an unused pool row.
+// Consume changed and rebind row content after successful layout, before draw
+// or further input. No structural changes while the tree borrows components.
+struct VirtualRow {uint32_t item=UINT32_MAX;uint64_t revision{};ecs::EcsEntity owner{};bool changed{};};
 // Optional: attach to make a node pickable. System writes state, client sets colors or executes actions.
 struct Interaction {
     bool hovered, held, pressed, released, clicked;
 };
 // Optional keyboard focus capability, independent of pointer Interaction.
 struct FocusTarget {bool enabled = true;};
+// Optional authored state of one control (not an inherited subtree flag).
+// A disabled pickable control still blocks pointer input behind it; no
+// Interaction events or keyboard focus. Changes take effect on next layout.
+struct Disabled {bool disabled = true;};
+// Single authoritative scalar; a Slider requires Node, Interaction and
+// FocusTarget. Values/range must be finite and in bounds. Equal bounds
+// define a fixed, implicitly disabled slider. Positive step snaps
+// input to minimum + n*step (maximum is also always reachable). Zero step
+// permits continuous drag and uses keyboard_step for Left/Right. A positive
+// keyboard_step is needed only for continuous mode. Home/End reach endpoints.
+// changed is a per-interact typed output, not a notification of ECS writes.
+struct Slider {
+    float minimum{},maximum=1,value{},step=0,keyboard_step=.1f;
+    bool changed{};
+};
+// Checkbox is its own authoritative boolean, changed only by activation.
+// RadioGroup resides on a parent Node; its direct RadioButton children are
+// mutually exclusive. selected is a world-local child entity, or zero.
+// RadioButton.changed identifies the newly selected option; group.changed
+// exposes the single group transition. Both reset on each interaction.
+struct Checkbox {bool checked{},changed{};};
+struct RadioGroup {ecs::EcsEntity selected{};bool changed{};};
+struct RadioButton {bool changed{};};
+// Trigger for a direct child Popup + RadioGroup. The group is the sole
+// selection state; option Text supplies the displayed value. changed means a
+// new option was committed, not merely highlighted. A trigger requires
+// Node, Interaction, FocusTarget, TextFont and authored dimensions.
+struct ComboBox {ecs::EcsEntity popup{};bool changed{};};
+// One authored skin for binary and exclusive choices. Indicator size is
+// logical pixels (zero fills the smaller content dimension).
+struct ChoiceStyle {
+    UiColor normal,hover,held,disabled,mark,disabled_mark,border,focus_border;
+    float indicator_size{},border_width{};
+};
+// Optional per-node skin; omitted uses the UI context palette and a full
+// width filled bar. Sizes are logical pixels; zero track_height means full
+// height, zero thumb_width means bar-only, no border when width is zero.
+struct SliderStyle {
+    UiColor track,fill,thumb,hover,active,disabled_track,disabled_fill,disabled_thumb,border,focus_border;
+    float track_height{},thumb_width{},border_width{};
+};
 // An ordinary absolute overlay node with authored geometry. Open is the
 // single popup state; tree visibility also respects ancestor Visibility.
 // return_focus is maintained by ui_tree_popup_open/close (runtime-only).
@@ -57,6 +112,20 @@ struct Popup {
     bool open{},modal{},dismiss_outside{},dismiss_escape{};
     ecs::EcsEntity return_focus{};
 };
+// Single-line retained field; UTF-8 mutable buffer is caller-owned and must
+// remain alive, NUL-terminated within capacity, one editor per buffer, and
+// disjoint from UiInput.text.
+// Requires Node, Interaction, FocusTarget and TextFont; set Node width (natural
+// width independent of text length). The tree owns focus and pointer capture.
+// State offsets survive focus changes; changed/submitted are per-interact outputs.
+// No IME composition, platform clipboard or grapheme/RTL layout in this slice.
+struct TextField {
+    char *bytes{};size_t capacity{};UiTextEditState edit{};
+    bool changed{},submitted{};
+};
+// Optional per-node colors and positive caret width in logical pixels.
+// BackgroundColor/BorderColor/TextColor and Node padding/borders remain shared.
+struct TextFieldStyle {UiColor selection,caret,disabled_text;float caret_width=1;};
 struct ComputedNode {
     ui::UiRect rect, content, clip;
     ui::UiPoint scroll, max_scroll;

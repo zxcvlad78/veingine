@@ -13,7 +13,6 @@ using detail::no_waypoint;
 using detail::length;
 using detail::route_slot;
 using detail::destination;
-using detail::less_entity;
 using detail::terrain_line_cost;
 using detail::update_routes;
 namespace {
@@ -46,7 +45,7 @@ bool nonconflicting(const spatial::Point *other, void *opaque) {
     const auto &v = *static_cast<const Visit *>(opaque);
     const uint32_t j = uint32_t(other->key), i = v.row;
     if (i == j) return true;
-    if (!less_entity(v.a->rows[j].entity, v.a->rows[i].entity)) return true;
+    if (v.a->rows[j].priority>=v.a->rows[i].priority) return true;
     const auto &b = v.a->old_positions[j];
     const auto &b_end = v.a->proposed[j];
     return !paths_overlap(v.a->old_positions[i], v.a->proposed[i], b, b_end,
@@ -69,9 +68,14 @@ bool clear_stationary_sweep(const spatial::Point *other,void *opaque) {
         return true;
     // Route handle is immutable during parallel planning. Do not read another
     // actor's concurrently updated waypoint/detour state.
-    v.stationary=!v.a->rows[j].order->route.generation;
-    v.blocker=j;
-    return false;
+    const bool stationary=!v.a->rows[j].order->route.generation;
+    // Query insertion order is a local cache detail. Select stationary
+    // blockers first, then the lowest authoritative arbitration key.
+    if(v.blocker==UINT32_MAX||(stationary&&!v.stationary)||
+       (stationary==v.stationary&&v.a->rows[j].priority<v.a->rows[v.blocker].priority)){
+        v.stationary=stationary;v.blocker=j;
+    }
+    return true;
 }
 bool terrain_sweep(const TerrainMap *map,float radius,const spatial::Point &from,const spatial::Point &to){
     // World positions and radius originate as binary32; binary64 endpoint
@@ -90,8 +94,8 @@ SweepStatus sweep_actors(const Actors *a,uint32_t i,const spatial::Point &from,c
     StationaryVisit visit{a,&from,&to,i};
     const auto result=spatial::grid_visit_radius(a->grid,mx,mz,search,clear_stationary_sweep,&visit);
     if(result.status!=spatial::SPATIAL_OK)return SWEEP_OTHER;
-    if(blocking&&result.stopped)*blocking=visit.blocker;
-    return !result.stopped?SWEEP_CLEAR:visit.stationary?SWEEP_STATIONARY:SWEEP_OTHER;
+    if(blocking)*blocking=visit.blocker;
+    return visit.blocker==UINT32_MAX?SWEEP_CLEAR:visit.stationary?SWEEP_STATIONARY:SWEEP_OTHER;
 }
 SweepStatus sweep(const Actors *a,uint32_t i,const spatial::Point &from,const spatial::Point &to,uint32_t *blocking=nullptr) {
     if(blocking)*blocking=UINT32_MAX;
@@ -139,9 +143,9 @@ bool terrain_line_cost(const TerrainMap *map,const FlowField *field,float radius
             const uint32_t crossed=uint32_t(x)+uint32_t(z)*columns;
             // Physical radius may differ within a cached graph or a mixed-size
             // formation. Enter only cells reachable in that actual shared graph.
-            if(!map_cell_cost(map,crossed,&weight)||!weight||!in_graph(crossed))return false;
             const spatial::Point point=end==1?to:spatial::Point{from.key,float(double(from.x)+dx*end),float(double(from.z)+dz*end)};
-            if(!terrain_sweep(map,radius,previous,point))return false;
+            if(!flow_swept_cell_cost(field,map,crossed,fmin(double(previous.x),point.x)-radius,fmin(double(previous.z),point.z)-radius,
+                                     fmax(double(previous.x),point.x)+radius,fmax(double(previous.z),point.z)+radius,&weight))return false;
             cost+=(end-t)*distance*weight;
             previous=point;t=end;
         }
@@ -160,7 +164,7 @@ namespace {
 // lower priority claimant. Use the same old-position sweep and final
 // simultaneous conflict resolution; never move any stationary actor.
 bool yield_clearance(const Actors *a,uint32_t row,uint32_t blocker,float x,float z,double budget,spatial::Point *out){
-    if(blocker>=a->count||!less_entity(a->rows[blocker].entity,a->rows[row].entity)||
+    if(blocker>=a->count||a->rows[blocker].priority>=a->rows[row].priority||
        a->rows[blocker].order->state!=MOVE_BLOCKED)return false;
     const auto &p=a->old_positions[row],&other=a->old_positions[blocker];
     const double ax=double(p.x)-other.x,az=double(p.z)-other.z;
@@ -203,18 +207,17 @@ bool detour_search(const Actors *a,uint32_t row,const RouteSlot &route,uint32_t 
     bool seen[detour_cells];
     memset(seen,0,size_t(width)*(z1-z0)*sizeof(bool));
     DetourNode queue[detour_cells];
-    uint32_t head=0,tail=0,unused{};
+    uint32_t head=0,tail=0;
     const uint32_t target=destination(route,*a->rows[row].order);
     uint64_t initial{};
-    const auto initial_status=flow_step_to(route.field,map,cell,target,&unused,&initial);
+    const auto initial_status=flow_check_to(route.field,map,cell,target,&initial);
     if(initial_status!=FlowStatus::step&&initial_status!=FlowStatus::reached)return false;
     auto enqueue=[&](uint32_t next,const spatial::Point &from,uint32_t first,uint32_t steps) {
         const uint32_t x=next%columns,z=next/columns;
         if(x<x0||x>=x1||z<z0||z>=z1)return;
         const uint32_t index=(x-x0)+(z-z0)*width;
         if(seen[index])return;
-        uint32_t ignored{};
-        const auto status=flow_step_to(route.field,map,next,target,&ignored);
+        const auto status=flow_check_to(route.field,map,next,target);
         if(status!=FlowStatus::step&&status!=FlowStatus::reached)return;
         spatial::Point to{row,0,0};
         if(!map_cell_center(map,next,&to.x,&to.z)||sweep(a,row,from,to)!=SWEEP_CLEAR)return;
@@ -237,7 +240,7 @@ bool detour_search(const Actors *a,uint32_t row,const RouteSlot &route,uint32_t 
     while(head<tail){
         const auto n=queue[head++];
         uint64_t distance{};
-        const auto status=flow_step_to(route.field,map,n.cell,target,&unused,&distance);
+        const auto status=flow_check_to(route.field,map,n.cell,target,desired==no_waypoint?&distance:nullptr);
         if(n.first!=no_waypoint&&(status==FlowStatus::step||status==FlowStatus::reached)&&
            (desired==no_waypoint?distance<initial:n.cell==desired)){
             *out={n.cell,n.first,n.steps};
@@ -279,8 +282,24 @@ uint32_t route_waypoint(const Actors *a,uint32_t row,const RouteSlot &route,uint
         // approach, not just static geometry. Far-away moving crowds still
         // use the ordinary per-tick exact swept collision and local repairs.
         const bool local=distance<=local_range;
-        if(terrain_line_cost(map,route.field,radius,p,goal,uniform,&cost)&&
-           (uniform||(flow_path_cost(route.field,map,cell,target,&tree_cost)&&
+        uint16_t direct_uniform=uniform;
+        // An unweighted clear rectangle proves the whole footprint sweep
+        // and graph membership without DDA. Only use the shortcut if the
+        // straight cost is strictly below even the Manhattan lower bound
+        // on the stored path, with conservative floating summation slack.
+        // Near equality keeps the previous exact weighted comparison.
+        if(!direct_uniform){
+            const auto cols=map_columns(map);
+            const double lower=fabs(double(cell%cols)-double(target%cols))+fabs(double(cell/cols)-double(target/cols))+slack;
+            const double line=distance/size;
+            const double terms=double(cols)+map_rows(map)+1;
+            const double roundoff=8*terms*DBL_EPSILON*fmax(1.,line);
+            if(line+roundoff<lower&&flow_uniform_bounds(route.field,map,
+               fmin(double(p.x),goal.x)-radius,fmin(double(p.z),goal.z)-radius,
+               fmax(double(p.x),goal.x)+radius,fmax(double(p.z),goal.z)+radius))direct_uniform=1;
+        }
+        if(terrain_line_cost(map,route.field,radius,p,goal,direct_uniform,&cost)&&
+           (direct_uniform||(flow_path_cost(route.field,map,cell,target,&tree_cost)&&
              cost<=double(tree_cost)+slack+DBL_EPSILON*fmax(1.,cost)))&&
            (!local||sweep_actors(a,row,p,goal)==SWEEP_CLEAR))return target;
     }
@@ -324,7 +343,7 @@ void plan_moves(void *opaque, size_t begin, size_t end) {
         if (!row.order->route.generation) continue;
         // An ownership change invalidates the previously authorized route
         // before any motion, even if the command dispatcher has not run yet.
-        if(!row.alive||(row.owner != row.order->authorized_owner)||
+        if((row.owner != row.order->authorized_owner)||
            !ecs::ecs_has(a->world->ecs,row.order->authorized_owner,a->world->player)){
             a->states[i]=MOVE_STALE;continue;
         }
@@ -334,7 +353,11 @@ void plan_moves(void *opaque, size_t begin, size_t end) {
         uint32_t cell{}, next{};
         if (!map_world_to_cell(a->world->map, p.x, p.z, &cell)) { a->states[i] = MOVE_NO_PATH; continue; }
         const uint32_t target=destination(*route,*row.order);
-        const auto flow = flow_step_to(route->field,a->world->map,cell,target,&next);
+        // Retained waypoints and detour goals still require exact current
+        // route reachability; only a newly planned waypoint consumes next.
+        const bool needs_next=row.order->waypoint==no_waypoint&&row.order->detour_goal==no_waypoint;
+        const auto flow=needs_next?flow_step_to(route->field,a->world->map,cell,target,&next):
+                                   flow_check_to(route->field,a->world->map,cell,target);
         if (flow == FlowStatus::unreachable || flow == FlowStatus::invalid) {
             a->states[i] = MOVE_NO_PATH; continue;
         }
@@ -410,8 +433,10 @@ void plan_moves(void *opaque, size_t begin, size_t end) {
         a->accepted[i] = proposal_valid | (reached ? proposal_reached_waypoint : 0);
     }
 }
+struct ResolveContext { Actors *a; bool old_snapshot; };
 void resolve_moves(void *opaque, size_t begin, size_t end) {
-    auto *a = static_cast<Actors *>(opaque);
+    const auto &context = *static_cast<const ResolveContext *>(opaque);
+    auto *a = context.a;
     for (size_t n = begin; n < end; ++n) {
         const uint32_t i = uint32_t(n);
         if (!a->accepted[i]) continue;
@@ -419,7 +444,12 @@ void resolve_moves(void *opaque, size_t begin, size_t end) {
         const auto step = length(double(p.x) - a->old_positions[i].x, double(p.z) - a->old_positions[i].z);
         const float radius = detail::conservative_radius(double(a->rows[i].radius) + a->max_radius + step + a->max_step);
         Visit visit{a, i};
-        const auto result = spatial::grid_visit_radius(a->grid, p.x, p.z, radius, nonconflicting, &visit);
+        // Both endpoints satisfy the same conservative bound: at a collision
+        // time t, separation from either endpoint can grow by at most
+        // |step_i| + max_step. The exact visitor reads both trajectories,
+        // never the snapshot position; its early stop is order-independent.
+        const auto &center = context.old_snapshot ? a->old_positions[i] : p;
+        const auto result = spatial::grid_visit_radius(a->grid, center.x, center.z, radius, nonconflicting, &visit);
         if (result.status != spatial::SPATIAL_OK || result.stopped) {
             a->accepted[i] = 0;
             a->states[i] = MOVE_BLOCKED;
@@ -453,11 +483,24 @@ bool actors_tick(Actors *a, float dt, jobs::JobPool *pool) {
     if (ok) ok = dispatch(a, pool, plan_moves, &context);
     if (ok) {
         double max_step = 0;
-        for (uint32_t i = 0; i < a->count; ++i)
-            if (a->accepted[i]) max_step = fmax(max_step, length(double(a->proposed[i].x) - a->old_positions[i].x,
-                                                               double(a->proposed[i].z) - a->old_positions[i].z));
+        bool reuse = true;
+        for (uint32_t i = 0; i < a->count; ++i) {
+            const auto &p = a->proposed[i], &old = a->old_positions[i];
+            if (a->accepted[i]) {
+                max_step = fmax(max_step, length(double(p.x) - old.x, double(p.z) - old.z));
+                // Preserve the removed rebuild's validation of every point.
+                reuse &= spatial::grid_contains(a->grid, p.x, p.z);
+            } else {
+                // Old positions are already validated. If a failed proposal
+                // retained a displaced endpoint, use the original path.
+                reuse &= identical_position(old, p);
+            }
+        }
         a->max_step = detail::conservative_radius(max_step);
-        if (max_step > 0) ok = detail::rebuild(a, a->proposed, a->count) && dispatch(a, pool, resolve_moves, a);
+        if (max_step > 0) {
+            ResolveContext resolve{a, reuse};
+            ok = (reuse || detail::rebuild(a, a->proposed, a->count)) && dispatch(a, pool, resolve_moves, &resolve);
+        }
     }
     if (ok) {
         auto &stats = a->stats;

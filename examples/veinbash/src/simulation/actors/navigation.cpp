@@ -1,6 +1,7 @@
 #include "simulation/actors/navigation.hpp"
 #include "simulation/world/map_detail.hpp"
 #include <math.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -8,16 +9,21 @@ namespace veingine::examples::veinbash {
 namespace {
 constexpr uint32_t none = UINT32_MAX;
 constexpr uint64_t infinity = UINT64_MAX;
-constexpr size_t stride = sizeof(uint64_t) + 3 * sizeof(uint32_t) + sizeof(uint8_t);
+// Parent topology is cardinal. Before discovery its byte represents the
+// clearance result; no separate passability or absolute parent array.
+enum ParentCell : uint8_t { PARENT_NORTH, PARENT_EAST, PARENT_SOUTH, PARENT_WEST, PARENT_ROOT, PARENT_OPEN, PARENT_BLOCKED };
+constexpr size_t stride = sizeof(uint64_t) + 2 * sizeof(uint32_t) + sizeof(ParentCell);
 } // namespace
 struct FlowField {
     uint64_t *distance;
-    uint32_t *next, *heap, *position;
-    uint8_t *passable;
+    uint32_t *heap, *position;
+    ParentCell *parent;
     uint64_t map_id, revision;
-    uint32_t capacity, count, target, heap_count;
+    uint32_t capacity, count, target, heap_count, dilation;
     bool tree_ready;
     uint16_t uniform_cost;
+    TerrainCellRect unreachable_bounds;
+    bool uniform_bounds_ready;
 };
 FlowField *flow_create(uint32_t capacity, size_t max_bytes) {
     if (!capacity || capacity == none || max_bytes < sizeof(FlowField) ||
@@ -29,10 +35,9 @@ FlowField *flow_create(uint32_t capacity, size_t max_bytes) {
     *field = {};
     field->capacity = capacity;
     field->distance = reinterpret_cast<uint64_t *>(field + 1);
-    field->next = reinterpret_cast<uint32_t *>(field->distance + capacity);
-    field->heap = field->next + capacity;
+    field->heap = reinterpret_cast<uint32_t *>(field->distance + capacity);
     field->position = field->heap + capacity;
-    field->passable = reinterpret_cast<uint8_t *>(field->position + capacity);
+    field->parent = reinterpret_cast<ParentCell *>(field->position + capacity);
     return field;
 }
 void flow_destroy(FlowField *field) { free(field); }
@@ -51,6 +56,23 @@ bool flow_clearance_key(const TerrainMap *map,float radius,uint64_t *out){
     *out=(UINT64_C(1)<<32)|bits;return true;
 }
 namespace {
+// Builders call this only on an actual cardinal neighbor supplied by
+// neighbors(). Vertical first makes width-one grids unambiguous.
+ParentCell parent_direction(uint32_t from,uint32_t to,uint32_t columns){
+    return to>from?(to-from==columns?PARENT_SOUTH:PARENT_EAST):
+                   (from-to==columns?PARENT_NORTH:PARENT_WEST);
+}
+uint32_t parent_cell(const FlowField &f,const TerrainMap &map,uint32_t cell){
+    switch(f.parent[cell]){
+    case PARENT_NORTH:return cell>=map.columns?cell-map.columns:none;
+    case PARENT_EAST:return cell%map.columns+1<map.columns?cell+1:none;
+    case PARENT_SOUTH:return cell<map.count-map.columns?cell+map.columns:none;
+    case PARENT_WEST:return cell%map.columns?cell-1:none;
+    case PARENT_ROOT:return cell;
+    case PARENT_OPEN:case PARENT_BLOCKED:return none;
+    }
+    return none;
+}
 // Non-power-of-two grids can round binary32 actual cell centres off their
 // mathematical centres. Use the same axis raster as movement at those actual
 // positions. Existing scratch arrays provide O(cells) prefix windows, no heap.
@@ -75,9 +97,9 @@ bool exact_clearance(FlowField &field,const TerrainMap &map,float radius){
     for(uint32_t x=0;x<map.columns;++x){uint32_t sum=0;
         for(uint32_t z=0;z<map.rows;++z){sum+=field.position[x+z*map.columns];field.heap[z]=sum;}
         for(uint32_t z=0;z<map.rows;++z){const auto span=field.distance[z];const uint32_t cell=x+z*map.columns;
-            if(span==UINT64_MAX){field.passable[cell]=false;continue;}
+            if(span==UINT64_MAX){field.parent[cell]=PARENT_BLOCKED;continue;}
             const uint32_t first=uint32_t(span>>32),end=uint32_t(span);
-            field.passable[cell]=field.heap[end-1]==(first?field.heap[first-1]:0);
+            field.parent[cell]=field.heap[end-1]==(first?field.heap[first-1]:0)?PARENT_OPEN:PARENT_BLOCKED;
         }
     }
     return true;
@@ -92,7 +114,7 @@ bool clearance(FlowField &field, const TerrainMap &map, float radius) {
     const uint32_t k = uint32_t(key);
     if (!k) {
         for (uint32_t i = 0; i < map.count; ++i)
-            field.passable[i] = detail::effective_cost(map, i) != 0;
+            field.parent[i] = detail::effective_cost(map, i) ? PARENT_OPEN : PARENT_BLOCKED;
         return true;
     }
     // Horizontal blocked-count windows, then vertical windows thereof:
@@ -116,7 +138,7 @@ bool clearance(FlowField &field, const TerrainMap &map, float radius) {
             sum += field.position[x + z * map.columns];
         for (uint32_t z = 0; z < map.rows; ++z) {
             const uint32_t cell = x + z * map.columns;
-            field.passable[cell] = !sum && x >= k && x + k < map.columns && z >= k && z + k < map.rows;
+            field.parent[cell] = !sum && x >= k && x + k < map.columns && z >= k && z + k < map.rows ? PARENT_OPEN : PARENT_BLOCKED;
             if (z >= k)
                 sum -= field.position[x + (z - k) * map.columns];
             if (z + k + 1 < map.rows)
@@ -188,34 +210,101 @@ void breadth_first(FlowField &f, const TerrainMap &map, uint32_t target) {
         const uint32_t current = f.heap[head++];
         const uint64_t candidate = f.distance[current] + 1;
         neighbors(map, current, [&](uint32_t cell) {
-            if (!f.passable[cell] || f.distance[cell] != infinity)
+            if (f.parent[cell]==PARENT_BLOCKED || f.distance[cell] != infinity)
                 return;
             f.distance[cell] = candidate;
-            f.next[cell] = current;
+            f.parent[cell] = parent_direction(cell,current,map.columns);
             f.heap[tail++] = cell;
         });
     }
+}
+template<typename Decrease> void relax_weighted(FlowField &f,const TerrainMap &map,uint32_t current,Decrease update){
+    // Reverse traversal: a forward step from predecessor enters current.
+    // count <= UINT32_MAX-1 and uint16 cost => total path costs < 2^48.
+    const uint64_t candidate=f.distance[current]+detail::effective_cost(map,current);
+    neighbors(map,current,[&](uint32_t cell){
+        if(f.parent[cell]==PARENT_BLOCKED)return;
+        if(candidate<f.distance[cell]){
+            const uint64_t previous=f.distance[cell];
+            f.distance[cell]=candidate;
+            f.parent[cell]=parent_direction(cell,current,map.columns);
+            update(cell,previous);
+        }else if(candidate==f.distance[cell]&&current<parent_cell(f,map,cell))
+            f.parent[cell]=parent_direction(cell,current,map.columns);
+    });
 }
 void dijkstra(FlowField &f, const TerrainMap &map, uint32_t target) {
     memset(f.position, 0xff, size_t(map.count) * sizeof(uint32_t));
     f.heap_count = 0;
     decrease(f, target);
-    while (f.heap_count) {
-        const uint32_t current = pop(f);
-        // Reverse traversal: a forward step from predecessor enters current.
-        // count <= UINT32_MAX-1 and uint16 cost => total path costs < 2^48.
-        const uint64_t candidate = f.distance[current] + detail::effective_cost(map, current);
-        neighbors(map, current, [&](uint32_t cell) {
-            if (!f.passable[cell])
-                return;
-            if (candidate < f.distance[cell]) {
-                f.distance[cell] = candidate;
-                f.next[cell] = current;
-                decrease(f, cell);
-            } else if (candidate == f.distance[cell] && current < f.next[cell])
-                f.next[cell] = current;
+    while(f.heap_count){
+        const uint32_t current=pop(f);
+        relax_weighted(f,map,current,[&](uint32_t cell,uint64_t){decrease(f,cell);});
+    }
+}
+constexpr uint32_t bucket_capacity=sizeof(uint32_t)*CHAR_BIT;
+uint32_t small_weight_buckets(const TerrainMap &map){
+    // Dial's monotone queue scans at most C*(N-1) distance values, where
+    // C is the largest effective edge cost. Use it only when this bound
+    // is no worse asymptotically than the current binary heap's N log N.
+    uint32_t limit=0;
+    for(uint32_t n=map.count;n>1;n>>=1)++limit;
+    if(!limit)return 0;
+    uint32_t maximum=0;
+    for(uint32_t i=0;i<map.count;++i){
+        const auto cost=detail::effective_cost(map,i);
+        if(cost>limit)return 0;
+        if(cost>maximum)maximum=cost;
+    }
+    // More buckets than the maximum edge cost; power of two for exact,
+    // cheap modulo. floor(log2(UINT32_MAX-1)) <= 31, so <=32 buckets.
+    uint32_t buckets=1;
+    while(buckets<=maximum)buckets<<=1;
+    return maximum?buckets:0;
+}
+bool dial(FlowField &f,const TerrainMap &map,uint32_t target,uint32_t buckets){
+    if(!buckets||buckets>bucket_capacity||(buckets&(buckets-1)))return false;
+    const uint32_t mask=buckets-1;
+    uint32_t heads[bucket_capacity];
+    for(uint32_t i=0;i<buckets;++i)heads[i]=none;
+    uint32_t queued=0;
+    // The existing heap and position arrays become next/previous intrusive
+    // links during construction. No duplicate nodes or extra per-cell
+    // storage. A decrease has O(1) removal and insertion.
+    auto link=[&](uint32_t cell,uint64_t distance){
+        auto &head=heads[distance&mask];
+        f.heap[cell]=head;f.position[cell]=none;
+        if(head!=none)f.position[head]=cell;
+        head=cell;++queued;
+    };
+    auto unlink=[&](uint32_t cell,uint64_t distance){
+        const auto next=f.heap[cell],previous=f.position[cell];
+        if(previous==none)heads[distance&mask]=next;
+        else f.heap[previous]=next;
+        if(next!=none)f.position[next]=previous;
+        --queued;
+    };
+    link(target,0);
+    uint64_t current_distance=0;
+    while(queued){
+        while(heads[current_distance&mask]==none)++current_distance;
+        const uint32_t current=heads[current_distance&mask];
+        // Positive edges and buckets > C prove every pending distance is
+        // in [current_distance,current_distance+C]. The matching bucket
+        // therefore has exactly the current key, never a later wrap.
+        if(f.distance[current]!=current_distance)return false;
+        unlink(current,current_distance);
+        relax_weighted(f,map,current,[&](uint32_t cell,uint64_t previous){
+            // A finite key which decreases was still queued: a settled
+            // key cannot be improved by a positive outgoing edge.
+            if(previous!=infinity)unlink(cell,previous);
+            link(cell,f.distance[cell]);
         });
     }
+    // Pop order within an equal-distance bucket need not match heap order.
+    // Every optimal parent has strictly smaller distance and all equal
+    // parent candidates are still resolved by their absolute cell index.
+    return true;
 }
 } // namespace
 bool flow_build(FlowField *field, const TerrainMap *map, uint32_t target, float radius) {
@@ -223,38 +312,89 @@ bool flow_build(FlowField *field, const TerrainMap *map, uint32_t target, float 
         return false;
     field->map_id = 0;
     field->tree_ready=false;
+    field->uniform_bounds_ready=false;
     if (!map || map->count > field->capacity || target >= map->count || !clearance(*field, *map, radius) ||
-        !field->passable[target])
+        field->parent[target]==PARENT_BLOCKED)
         return false;
     memset(field->distance, 0xff, size_t(map->count) * sizeof(uint64_t));
-    memset(field->next, 0xff, size_t(map->count) * sizeof(uint32_t));
     field->uniform_cost=detail::effective_cost(*map,0);
     for(uint32_t i=1;field->uniform_cost&&i<map->count;++i)
         if(detail::effective_cost(*map,i)!=field->uniform_cost)field->uniform_cost=0;
     field->distance[target] = 0;
-    field->next[target] = target;
-    if (map->weighted_count)
-        dijkstra(*field, *map, target);
-    else
-        breadth_first(*field, *map, target);
+    field->parent[target] = PARENT_ROOT;
+    if(map->weighted_count){
+        const uint32_t buckets=small_weight_buckets(*map);
+        if(buckets){if(!dial(*field,*map,target,buckets))return false;}
+        else dijkstra(*field,*map,target);
+    }else breadth_first(*field,*map,target);
+    // The existing uniform-map optimization is global. One isolated
+    // building can disable it for every distant actor. On an unweighted
+    // zero-dilation graph, all cells outside the conservative rectangle
+    // below are guaranteed reachable and have effective cost one.
+    // Keep only four derived bounds, not a second per-cell index.
+    uint64_t key{};
+    const bool integral=flow_clearance_key(map,radius,&key)&&!(key>>32);
+    field->dilation=integral?uint32_t(key):none;
+    if(!field->uniform_cost&&!map->weighted_count&&integral&&key==0){
+        TerrainCellRect bounds{map->columns,map->rows,0,0};
+        for(uint32_t z=0;z<map->rows;++z)for(uint32_t x=0;x<map->columns;++x){
+            if(field->distance[x+z*map->columns]!=infinity)continue;
+            if(x<bounds.x0)bounds.x0=x;
+            if(z<bounds.z0)bounds.z0=z;
+            if(x+1>bounds.x1)bounds.x1=x+1;
+            if(z+1>bounds.z1)bounds.z1=z+1;
+        }
+        field->unreachable_bounds=bounds;field->uniform_bounds_ready=true;
+    }
     field->count = map->count;
     field->target = target;
     field->revision = map->revision;
     field->map_id = map->identity;
     return true;
 }
+namespace {
+FlowStatus source_status(const FlowField *field,const TerrainMap *map,uint32_t from){
+    if(!field||!map||!field->map_id||from>=map->count)return FlowStatus::invalid;
+    if(field->map_id!=map->identity||field->revision!=map->revision||field->count!=map->count)return FlowStatus::stale;
+    if(field->distance[from]==infinity)return FlowStatus::unreachable;
+    // The published field guarantees each finite distance has an assigned
+    // cardinal parent or root. The actual absolute edge is decoded and
+    // bounds-checked only by callers requesting that edge.
+    if(field->parent[from]>PARENT_ROOT)return FlowStatus::invalid;
+    return from==field->target?FlowStatus::reached:FlowStatus::step;
+}
+}
 FlowStatus flow_next(const FlowField *field, const TerrainMap *map, uint32_t from, uint32_t *next,
                      uint64_t *distance) {
-    if (!field || !map || !next || !field->map_id || from >= map->count)
-        return FlowStatus::invalid;
-    if (field->map_id != map->identity || field->revision != map->revision || field->count != map->count)
-        return FlowStatus::stale;
-    if (field->distance[from] == infinity)
-        return FlowStatus::unreachable;
-    *next = field->next[from];
-    if (distance)
-        *distance = field->distance[from];
-    return from == field->target ? FlowStatus::reached : FlowStatus::step;
+    if(!next)return FlowStatus::invalid;
+    const auto status=source_status(field,map,from);
+    if(status!=FlowStatus::step&&status!=FlowStatus::reached)return status;
+    const uint32_t parent=parent_cell(*field,*map,from);
+    if(parent==none)return FlowStatus::invalid;
+    *next=parent;
+    if(distance)*distance=field->distance[from];
+    return status;
+}
+bool flow_swept_cell_cost(const FlowField *f,const TerrainMap *map,uint32_t crossed,
+                          double left,double bottom,double right,double top,uint16_t *cost){
+    if(!f||!map||!cost||!f->map_id||f->map_id!=map->identity||f->revision!=map->revision||
+       f->count!=map->count||crossed>=map->count||f->distance[crossed]==infinity)return false;
+    const auto weight=detail::effective_cost(*map,crossed);
+    if(!weight)return false;
+    // On the exact binary grid, a reachable center already proved its
+    // complete dilation square clear, including the map boundary. DDA
+    // portions are still tested using their actual rounded endpoints and
+    // actor radius, never the graph's (possibly different) nominal radius.
+    if(f->dilation!=none&&f->dilation&&left<right&&bottom<top){
+        const uint32_t x=crossed%map->columns,z=crossed/map->columns,k=f->dilation;
+        const double size=map->cell_size,half_w=double(map->columns)*size*.5,half_d=double(map->rows)*size*.5;
+        if(left>=double(x-k)*size-half_w&&right<=double(x+k+1)*size-half_w&&
+           bottom>=double(z-k)*size-half_d&&top<=double(z+k+1)*size-half_d){*cost=weight;return true;}
+    }
+    // Fractional geometry, a wider actor, or a DDA endpoint slightly
+    // outside the cell's certified square follow the same exact raster.
+    if(!map_bounds_clear(map,left,bottom,right,top))return false;
+    *cost=weight;return true;
 }
 namespace {
 bool subtree(const FlowField &f,uint32_t ancestor,uint32_t cell){
@@ -271,23 +411,56 @@ bool flow_prepare_tree(FlowField *f,const TerrainMap *map){
     // child, resume at the next child in stable cardinal order.
     uint32_t current=f->target,previous=none,visited=0;
     for(;;){
-        const bool entering=previous==none||previous==f->next[current];
+        const auto parent=parent_cell(*f,*map,current);
+        if(parent==none)return false;
+        const bool entering=previous==none||previous==parent;
         if(entering){
             if(visited==f->count)return false;
             f->heap[current]=visited++;
         }
         uint32_t child=none;bool past=entering;
         neighbors(*map,current,[&](uint32_t cell){
-            if(child==none&&past&&f->next[cell]==current)child=cell;
+            // Both indices come from neighbors(), so no absolute decode
+            // is needed to compare this exact cardinal edge.
+            if(child==none&&past&&f->parent[cell]==parent_direction(cell,current,map->columns))child=cell;
             if(cell==previous)past=true;
         });
         if(child!=none){previous=current;current=child;continue;}
         f->position[current]=visited;
         if(current==f->target)break;
-        previous=current;current=f->next[current];
+        previous=current;current=parent;
     }
     f->tree_ready=true;
     return true;
+}
+namespace {
+FlowStatus check_route(const FlowField *f,const TerrainMap *map,uint32_t from,uint32_t destination,
+                       uint64_t *progress,bool *outward){
+    const auto status=source_status(f,map,from);
+    if(status!=FlowStatus::step&&status!=FlowStatus::reached)return status;
+    if(destination==f->target){
+        if(progress)*progress=f->distance[from];
+        if(outward)*outward=false;
+        return status;
+    }
+    if(destination>=f->count||!f->tree_ready)return FlowStatus::invalid;
+    if(f->distance[destination]==infinity)return FlowStatus::unreachable;
+    if(from==destination){if(progress)*progress=0;if(outward)*outward=false;return FlowStatus::reached;}
+    // Only rank or an actual next edge needs the ancestry test. Both use
+    // the same DFS intervals and the same monotone rank definition.
+    if(progress||outward){
+        const bool descending=subtree(*f,from,destination);
+        if(outward)*outward=descending;
+        // Pre-branch phase ranks above every outward-descending tree edge.
+        // Root distances are < 2^48 for the uint16 cost/uint32 cell domain.
+        if(progress)*progress=descending?f->distance[destination]-f->distance[from]:
+                                        (UINT64_C(1)<<63)|f->distance[from];
+    }
+    return FlowStatus::step;
+}
+}
+FlowStatus flow_check_to(const FlowField *f,const TerrainMap *map,uint32_t from,uint32_t destination,uint64_t *progress){
+    return check_route(f,map,from,destination,progress,nullptr);
 }
 FlowStatus flow_step_to(const FlowField *f,const TerrainMap *map,uint32_t from,uint32_t destination,
                         uint32_t *next,uint64_t *progress){
@@ -295,42 +468,39 @@ FlowStatus flow_step_to(const FlowField *f,const TerrainMap *map,uint32_t from,u
     // Ordinary exact-point orders need no tree preparation, and retain the
     // previous optimal scalar cost.
     if(destination==f->target)return flow_next(f,map,from,next,progress);
-    uint32_t parent{};
-    const auto status=flow_next(f,map,from,&parent);
+    uint64_t rank{};bool outward=false;
+    const auto status=check_route(f,map,from,destination,progress?&rank:nullptr,&outward);
     if(status!=FlowStatus::step&&status!=FlowStatus::reached)return status;
-    if(destination>=f->count||!f->tree_ready)return FlowStatus::invalid;
-    if(f->distance[destination]==infinity)return FlowStatus::unreachable;
-    if(from==destination){*next=from;if(progress)*progress=0;return FlowStatus::reached;}
-    if(subtree(*f,from,destination)){
-        uint32_t child=none;
-        neighbors(*map,from,[&](uint32_t cell){
-            if(f->next[cell]==from&&subtree(*f,cell,destination))child=cell;
-        });
-        if(child==none)return FlowStatus::invalid;
-        *next=child;
-        if(progress)*progress=f->distance[destination]-f->distance[from];
-    }else{
-        *next=parent;
-        // Pre-branch phase ranks above every outward-descending tree edge.
-        // Root distances are < 2^48 for the uint16 cost/uint32 cell domain.
-        // This bit is a routing phase, not a content or gameplay constant.
-        if(progress)*progress=(UINT64_C(1)<<63)|f->distance[from];
+    uint32_t edge=from;
+    if(status==FlowStatus::step){
+        if(outward){
+            edge=none;
+            neighbors(*map,from,[&](uint32_t cell){
+                if(f->parent[cell]==parent_direction(cell,from,map->columns)&&subtree(*f,cell,destination))edge=cell;
+            });
+        }else edge=parent_cell(*f,*map,from);
+        if(edge==none)return FlowStatus::invalid;
     }
-    return FlowStatus::step;
+    *next=edge;
+    if(progress)*progress=rank;
+    return status;
 }
 bool flow_path_cost(const FlowField *f,const TerrainMap *map,uint32_t from,uint32_t destination,uint64_t *cost){
-    if(!f||!cost)return false;
-    uint32_t next{};uint64_t from_cost{};
-    const auto status=flow_next(f,map,from,&next,&from_cost);
+    if(!cost)return false;
+    const auto status=flow_check_to(f,map,from,destination);
     if(status!=FlowStatus::step&&status!=FlowStatus::reached)return false;
+    const uint64_t from_cost=f->distance[from];
     if(destination==f->target){*cost=from_cost;return true;}
-    if(destination>=f->count||!f->tree_ready||f->distance[destination]==infinity)return false;
     // Climb from the nearer-to-root endpoint, usually the access slot.
     // DFS intervals test ancestry in O(1), so a near-anchor slot does not
     // require scanning the entire long route from the actor.
     uint32_t ancestor=from,other=destination;
     if(f->distance[destination]<f->distance[from]){ancestor=destination;other=from;}
-    while(!subtree(*f,ancestor,other))ancestor=f->next[ancestor];
+    while(!subtree(*f,ancestor,other)){
+        const auto parent=parent_cell(*f,*map,ancestor);
+        if(parent==none||parent==ancestor)return false;
+        ancestor=parent;
+    }
     const uint64_t inbound=from_cost-f->distance[ancestor];
     uint64_t outbound=f->distance[destination]-f->distance[ancestor];
     if(destination!=ancestor){
@@ -343,5 +513,14 @@ bool flow_path_cost(const FlowField *f,const TerrainMap *map,uint32_t from,uint3
 uint16_t flow_uniform_cost(const FlowField *f,const TerrainMap *map){
     if(!f||!map||f->map_id!=map->identity||f->revision!=map->revision||f->count!=map->count)return 0;
     return f->uniform_cost;
+}
+bool flow_uniform_bounds(const FlowField *f,const TerrainMap *map,double left,double bottom,double right,double top){
+    if(!f||!map||!f->uniform_bounds_ready||f->map_id!=map->identity||
+       f->revision!=map->revision||f->count!=map->count)return false;
+    TerrainCellRect rect{};
+    if(!detail::axis_cells(map->columns,map->cell_size,left,right,&rect.x0,&rect.x1)||
+       !detail::axis_cells(map->rows,map->cell_size,bottom,top,&rect.z0,&rect.z1))return false;
+    const auto &blocked=f->unreachable_bounds;
+    return rect.x1<=blocked.x0||rect.x0>=blocked.x1||rect.z1<=blocked.z0||rect.z0>=blocked.z1;
 }
 } // namespace veingine::examples::veinbash

@@ -1,4 +1,5 @@
 #include "simulation/actors/movement_detail.hpp"
+#include "simulation/world/world_identity.hpp"
 #include "content/content.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
@@ -57,7 +58,7 @@ int member_compare(const void *p,const void *q){
     const auto &a=*static_cast<const FormationMember *>(p),&b=*static_cast<const FormationMember *>(q);
     if(a.distance!=b.distance)return a.distance<b.distance?-1:1;
     if(a.lateral!=b.lateral)return a.lateral<b.lateral?-1:1;
-    return entity_compare(&a.entity,&b.entity);
+    return a.priority<b.priority?-1:a.priority>b.priority?1:0;
 }
 int slot_compare(const void *p,const void *q){
     const auto &a=*static_cast<const FormationCell *>(p),&b=*static_cast<const FormationCell *>(q);
@@ -297,18 +298,33 @@ ActorStatus actors_move_formation(Actors *a,ecs::EcsEntity owner,const ecs::EcsE
     // existing cold spawn scratch so selection enumeration is deterministic
     // and duplicate entity handles can never create extra slot reservations.
     float radius=0;double sum_x=0,sum_z=0;
-    for(uint32_t i=0;i<count;++i){
-        float r{};
-        if(!owns(*a->world,owner,units[i],&r))return ACTORS_INVALID;
-        const auto *t=static_cast<const scene::Transform *>(ecs::ecs_get_const(a->world->ecs,units[i],a->world->scene.local));
-        if(!t||!isfinite(t->translation.x)||!isfinite(t->translation.z)||!isfinite(r)||!(r>0))return ACTORS_INVALID;
-        sum_x+=t->translation.x;sum_z+=t->translation.z;radius=fmaxf(radius,r);
-        a->spawned[i]=units[i];
-    }
+    for(uint32_t i=0;i<count;++i)a->spawned[i]=units[i];
     qsort(a->spawned,count,sizeof(*a->spawned),entity_compare);
     for(uint32_t i=1;i<count;++i)if((a->spawned[i-1] == a->spawned[i]))return ACTORS_INVALID;
+    bool stable_order=true;
+    for(uint32_t i=0;i<count;++i){
+        const auto e=a->spawned[i];float r{};
+        if(!owns(*a->world,owner,e,&r))return ACTORS_INVALID;
+        const auto *t=static_cast<const scene::Transform *>(ecs::ecs_get_const(a->world->ecs,e,a->world->scene.local));
+        if(!t||!isfinite(t->translation.x)||!isfinite(t->translation.z)||!isfinite(r)||!(r>0))return ACTORS_INVALID;
+        radius=fmaxf(radius,r);sum_x+=t->translation.x;sum_z+=t->translation.z;
+        const uint64_t priority=world_arbitration_key(*a->world,e);if(!priority)return ACTORS_INVALID;
+        // Reuse command-only proposal key scratch before reservation.
+        // No malformed selection may trigger formation allocation.
+        a->proposed[i].key=priority;
+        if(i&&a->proposed[i-1].key>=priority)stable_order=false;
+    }
     if(!reserve_formation(a,count))return ACTORS_LIMIT;
-    const auto anchor=nearest_anchor(a,a->spawned[0],x,z,radius,&goal);
+    for(uint32_t i=0;i<count;++i)a->formation_members[i]={a->spawned[i],0,a->proposed[i].key,0};
+    if(!stable_order){
+        qsort(a->formation_members,count,sizeof(*a->formation_members),member_compare);
+        sum_x=sum_z=0;
+        for(uint32_t i=0;i<count;++i){
+            const auto *t=static_cast<const scene::Transform *>(ecs::ecs_get_const(a->world->ecs,a->formation_members[i].entity,a->world->scene.local));
+            sum_x+=t->translation.x;sum_z+=t->translation.z;
+        }
+    }
+    const auto anchor=nearest_anchor(a,a->formation_members[0].entity,x,z,radius,&goal);
     if(anchor!=ACTORS_OK)return anchor;
     RouteHandle handle{};RouteSlot staged{};RouteSlot *route{};
     const auto acquired=acquire_selected_route(a,goal,radius,count,&handle,&staged,&route);
@@ -317,13 +333,13 @@ ActorStatus actors_move_formation(Actors *a,ecs::EcsEntity owner,const ecs::EcsE
     double forward_x=double(x)-sum_x/count,forward_z=double(z)-sum_z/count;
     if(!forward_x&&!forward_z)forward_x=1; // stable world-axis tie when already centered
     for(uint32_t i=0;i<count;++i){
-        const auto entity=a->spawned[i];
+        const auto entity=a->formation_members[i].entity;
         const auto *t=static_cast<const scene::Transform *>(ecs::ecs_get_const(a->world->ecs,entity,a->world->scene.local));
         uint32_t current{},ignored{};uint64_t cost{};
         if(!t||!map_world_to_cell(map,t->translation.x,t->translation.z,&current))return fail(ACTORS_NO_PATH);
         const auto status=flow_next(route->field,map,current,&ignored,&cost);
         if(status!=FlowStatus::step&&status!=FlowStatus::reached)return fail(ACTORS_NO_PATH);
-        a->formation_members[i]={entity,cost,-forward_z*t->translation.x+forward_x*t->translation.z};
+        a->formation_members[i].distance=cost;a->formation_members[i].lateral=-forward_z*t->translation.x+forward_x*t->translation.z;
     }
     // A formation rebuild may reorder the shared scratch even on failure.
     // Invalidate any earlier access snapshot before touching those buffers.

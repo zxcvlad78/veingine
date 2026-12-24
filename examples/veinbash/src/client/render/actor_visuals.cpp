@@ -20,9 +20,10 @@ struct VisualMotion {
     bool blending{},extraction_continues{},root_rotated{},corpse_pose{};
 };
 struct WearableVisual {ecs::EcsEntity next;uint32_t slot;bool has_lod;bool cosmetic{};uint32_t choice{};};
-template<typename T>T *get(PresentationWorld &p,ecs::EcsEntity e,ecs::EcsComponent id){
-    return static_cast<T *>(ecs::ecs_get(p.ecs,e,id));
+template<typename T>T *get(ecs::EcsWorld *world,ecs::EcsEntity e,ecs::EcsComponent id){
+    return static_cast<T *>(ecs::ecs_get(world,e,id));
 }
+template<typename T>T *get(PresentationWorld &p,ecs::EcsEntity e,ecs::EcsComponent id){return get<T>(p.ecs,e,id);}
 // The authoritative actor is a world root with uniform positive scale.
 // The presentation child needs inverse(root rotation) * desired world yaw.
 bool identity_rotation(scene::Quaternion q){
@@ -40,15 +41,15 @@ bool body_rotation(scene::Quaternion root,float yaw,scene::Quaternion *out){
     *out={float(z*sn-x*cs),float(w*sn-y*cs),float(-z*cs-x*sn),float(w*cs+y*sn)};
     return true;
 }
-bool attachment_visual(PresentationWorld &p,const r3::RenderComponents &ids,ecs::EcsEntity child,
+bool attachment_visual(ecs::EcsWorld *world,const r3::RenderComponents &ids,ecs::EcsEntity child,
                        assets::AssetHandle choice,assets::AssetHandle material,const r3::SkinRenderer &pose){
     if(!child.generation)return !choice.generation;
-    auto *visibility=get<scene::Visibility>(p,child,p.scene.visibility);
+    auto *visibility=get<scene::Visibility>(world,child,ids.scene.visibility);
     if(!visibility)return false;
     visibility->visible=choice.generation!=0;
     if(!choice.generation)return true; // do not touch hidden mesh or palette each tick
-    auto *mesh=get<r3::MeshRenderer>(p,child,ids.mesh);
-    auto *render_pose=get<r3::SkinRenderer>(p,child,ids.skin);
+    auto *mesh=get<r3::MeshRenderer>(world,child,ids.mesh);
+    auto *render_pose=get<r3::SkinRenderer>(world,child,ids.skin);
     if(!mesh||!render_pose)return false;
     *render_pose=pose;
     mesh->mesh=choice;mesh->material=material;
@@ -82,16 +83,15 @@ const WearableMeshAsset *find_wearable(const ActorSkinAsset &skin,uint32_t slot,
     }
     return lo<skin.wearable_count&&skin.wearables[lo].slot==slot&&skin.wearables[lo].resource==resource?skin.wearables+lo:nullptr;
 }
-bool update_attachments(PresentationWorld &p,const World &w,const r3::RenderComponents &ids,const ActorVisualComponents &visual,
-                        const ClientAssets &assets,InventoryLedger *ledger,const ActorSkinAsset &skin,
-                        ecs::EcsEntity actor,const VisualMotion &state,const r3::SkinRenderer &pose,const CargoMeshAsset **selected=nullptr){
-    const CargoMeshAsset *cargo{};
-    if(!selected_cargo(w,ledger,skin,actor,&cargo)||
-       !attachment_visual(p,ids,state.cargo,cargo?cargo->mesh:assets::AssetHandle{},cargo?cargo->material:assets::AssetHandle{},pose))return false;
+bool update_attachments_source(ecs::EcsWorld *world,const r3::RenderComponents &ids,const ActorVisualComponents &visual,
+                        const ClientAssets &assets,const ActorSkinAsset &skin,
+                        const VisualMotion &state,const r3::SkinRenderer &pose,const ActorVisualRead &read){
+    const auto *cargo=read.cargo;
+    if(!read.slot||!attachment_visual(world,ids,state.cargo,cargo?cargo->mesh:assets::AssetHandle{},cargo?cargo->material:assets::AssetHandle{},pose))return false;
     auto child=state.wearables;uint32_t n=0;
     while(child.generation){
         if(n++>=state.wearable_count)return false;
-        const auto *layer=get<WearableVisual>(p,child,visual.wearable);
+        const auto *layer=get<WearableVisual>(world,child,visual.wearable);
         if(!layer)return false;
         assets::AssetHandle chosen_mesh{},chosen_material{};
         if(layer->cosmetic){
@@ -99,60 +99,74 @@ bool update_attachments(PresentationWorld &p,const World &w,const r3::RenderComp
             const auto &group=skin.cosmetics[layer->slot];
             if(layer->choice>=group.choice_count)return false;
             uint32_t covered=inventory_no_item;
-            if(group.hidden_by_slot!=UINT32_MAX&&!inventory_slot_resource(ledger,actor,group.hidden_by_slot,&covered))return false;
+            if(group.hidden_by_slot!=UINT32_MAX&&!read.slot(read.context,group.hidden_by_slot,&covered))return false;
             if(covered==inventory_no_item){
                 chosen_mesh=group.choices[layer->choice].mesh;chosen_material=group.choices[layer->choice].material;
             }
         }else{
             uint32_t resource{};
-            if(!inventory_slot_resource(ledger,actor,layer->slot,&resource))return false;
+            if(!read.slot(read.context,layer->slot,&resource))return false;
             const auto *choice=find_wearable(skin,layer->slot,resource);
             if(choice){chosen_mesh=choice->mesh;chosen_material=choice->material;}
         }
-        if(!attachment_visual(p,ids,child,chosen_mesh,chosen_material,pose))return false;
+        if(!attachment_visual(world,ids,child,chosen_mesh,chosen_material,pose))return false;
         if(chosen_mesh.generation&&layer->has_lod){
-            uint32_t set{};auto *lod=get<r3::MeshLod>(p,child,visual.lod);
+            uint32_t set{};auto *lod=get<r3::MeshLod>(world,child,visual.lod);
             if(!lod||!client_mesh_lod(assets,chosen_mesh,&set))return false;
             lod->set=set;
         }
         child=layer->next;
     }
-    if(selected)*selected=cargo;
     return n==state.wearable_count;
 }
-bool spawn_attachment(PresentationWorld &p,const r3::RenderComponents &ids,ecs::EcsEntity actor,
+struct LedgerVisualRead {InventoryLedger *ledger;ecs::EcsEntity actor;};
+bool ledger_slot(void *opaque,uint32_t slot,uint32_t *resource){
+    const auto &read=*static_cast<const LedgerVisualRead *>(opaque);
+    return inventory_slot_resource(read.ledger,read.actor,slot,resource);
+}
+bool update_attachments(PresentationWorld &p,const World &w,const r3::RenderComponents &ids,const ActorVisualComponents &visual,
+                        const ClientAssets &assets,InventoryLedger *ledger,const ActorSkinAsset &skin,
+                        ecs::EcsEntity actor,const VisualMotion &state,const r3::SkinRenderer &pose,const CargoMeshAsset **selected=nullptr){
+    const CargoMeshAsset *cargo{};
+    if(!selected_cargo(w,ledger,skin,actor,&cargo))return false;
+    LedgerVisualRead source{ledger,actor};
+    if(!update_attachments_source(p.ecs,ids,visual,assets,skin,state,pose,{&source,ledger_slot,cargo}))return false;
+    if(selected)*selected=cargo;
+    return true;
+}
+bool spawn_attachment(ecs::EcsWorld *world,const r3::RenderComponents &ids,ecs::EcsEntity actor,
                       const r3::MeshRenderer &body,const r3::SkinRenderer &pose,assets::AssetHandle mesh,assets::AssetHandle material,
                       const r3::Bounds3D &bounds,ecs::EcsEntity *out){
     const ecs::EcsComponent types[]{ids.mesh,ids.skin};
-    if(ecs::ecs_spawn(p.ecs,{types,2},out)!=ecs::ECS_OK)return false;
+    if(ecs::ecs_spawn(world,{types,2},out)!=ecs::ECS_OK)return false;
     r3::MeshRenderer draw=body;draw.mesh=mesh;draw.material=material;draw.bounds=bounds;
     scene::Parent parent{actor};scene::Visibility visible{false};
-    if(ecs::ecs_set(p.ecs,*out,ids.mesh,&draw)==ecs::ECS_OK&&
-       ecs::ecs_set(p.ecs,*out,ids.skin,&pose)==ecs::ECS_OK&&
-       ecs::ecs_set(p.ecs,*out,p.scene.parent,&parent)==ecs::ECS_OK&&
-       ecs::ecs_add(p.ecs,*out,p.scene.visibility,&visible)==ecs::ECS_OK)return true;
-    ecs::ecs_despawn(p.ecs,*out);*out={};return false;
+    if(ecs::ecs_set(world,*out,ids.mesh,&draw)==ecs::ECS_OK&&
+       ecs::ecs_set(world,*out,ids.skin,&pose)==ecs::ECS_OK&&
+       ecs::ecs_set(world,*out,ids.scene.parent,&parent)==ecs::ECS_OK&&
+       ecs::ecs_add(world,*out,ids.scene.visibility,&visible)==ecs::ECS_OK)return true;
+    ecs::ecs_despawn(world,*out);*out={};return false;
 }
-bool spawn_wearables(PresentationWorld &p,const r3::RenderComponents &ids,const ActorVisualComponents &visual,const ClientAssets &assets,
+bool spawn_wearables(ecs::EcsWorld *world,const r3::RenderComponents &ids,const ActorVisualComponents &visual,const ClientAssets &assets,
                      const ActorSkinAsset &skin,ecs::EcsEntity actor,const r3::MeshRenderer &body,
                      const r3::SkinRenderer &pose,VisualMotion &state){
     for(uint32_t begin=0;begin<skin.wearable_count;){
         uint32_t end=begin+1;const auto &first=skin.wearables[begin];
         while(end<skin.wearable_count&&skin.wearables[end].slot==first.slot)++end;
         ecs::EcsEntity child{};
-        if(!spawn_attachment(p,ids,actor,body,pose,first.mesh,first.material,skin.bounds,&child))return false;
+        if(!spawn_attachment(world,ids,actor,body,pose,first.mesh,first.material,skin.bounds,&child))return false;
         uint32_t first_set{};bool lod=visual.lod!=UINT32_MAX&&client_mesh_lod(assets,first.mesh,&first_set);
         for(uint32_t j=begin+1;lod&&j<end;++j){uint32_t set{};lod=client_mesh_lod(assets,skin.wearables[j].mesh,&set);}
         WearableVisual layer{state.wearables,first.slot,lod};
-        if(ecs::ecs_add(p.ecs,child,visual.wearable,&layer)!=ecs::ECS_OK||
-           (lod&&ecs::ecs_add(p.ecs,child,visual.lod,&first_set)!=ecs::ECS_OK)){
-            ecs::ecs_despawn(p.ecs,child);return false;
+        if(ecs::ecs_add(world,child,visual.wearable,&layer)!=ecs::ECS_OK||
+           (lod&&ecs::ecs_add(world,child,visual.lod,&first_set)!=ecs::ECS_OK)){
+            ecs::ecs_despawn(world,child);return false;
         }
         state.wearables=child;++state.wearable_count;begin=end;
     }
     return state.wearable_count==skin.wearable_slot_count;
 }
-bool spawn_cosmetics(PresentationWorld &p,const r3::RenderComponents &ids,const ActorVisualComponents &visual,const ClientAssets &assets,
+bool spawn_cosmetics(ecs::EcsWorld *world,const r3::RenderComponents &ids,const ActorVisualComponents &visual,const ClientAssets &assets,
                     const ActorSkinAsset &skin,ecs::EcsEntity actor,const r3::MeshRenderer &body,
                     const r3::SkinRenderer &pose,uint64_t code,VisualMotion &state){
     if(!skin.cosmetic_count)return code==0;
@@ -163,34 +177,34 @@ bool spawn_cosmetics(PresentationWorld &p,const r3::RenderComponents &ids,const 
         const uint32_t choice_id=uint32_t(code%group.choice_count);code/=group.choice_count;
         const auto &choice=group.choices[choice_id];if(!choice.mesh.generation)continue;
         ecs::EcsEntity child{};
-        if(!spawn_attachment(p,ids,actor,body,pose,choice.mesh,choice.material,skin.bounds,&child))return false;
+        if(!spawn_attachment(world,ids,actor,body,pose,choice.mesh,choice.material,skin.bounds,&child))return false;
         uint32_t set{};const bool lod=visual.lod!=UINT32_MAX&&client_mesh_lod(assets,choice.mesh,&set);
         WearableVisual layer{state.wearables,group_id,lod,true,choice_id};r3::MeshLod lod_choice{set};
-        if(ecs::ecs_add(p.ecs,child,visual.wearable,&layer)!=ecs::ECS_OK||
-           (lod&&ecs::ecs_add(p.ecs,child,visual.lod,&lod_choice)!=ecs::ECS_OK)){
-            ecs::ecs_despawn(p.ecs,child);return false;
+        if(ecs::ecs_add(world,child,visual.wearable,&layer)!=ecs::ECS_OK||
+           (lod&&ecs::ecs_add(world,child,visual.lod,&lod_choice)!=ecs::ECS_OK)){
+            ecs::ecs_despawn(world,child);return false;
         }
         state.wearables=child;++state.wearable_count;
     }
     return code==0;
 }
-void discard_parts(PresentationWorld &p,const ActorVisualComponents &visual,const VisualMotion &state){
-    if(state.cargo.generation)ecs::ecs_despawn(p.ecs,state.cargo);
+void discard_parts(ecs::EcsWorld *world,const ActorVisualComponents &visual,const VisualMotion &state){
+    if(state.cargo.generation)ecs::ecs_despawn(world,state.cargo);
     auto child=state.wearables;
     for(uint32_t i=0;child.generation&&i<state.wearable_count;++i){
-        const auto *layer=get<WearableVisual>(p,child,visual.wearable);if(!layer)break;
-        const auto next=layer->next;ecs::ecs_despawn(p.ecs,child);child=next;
+        const auto *layer=get<WearableVisual>(world,child,visual.wearable);if(!layer)break;
+        const auto next=layer->next;ecs::ecs_despawn(world,child);child=next;
     }
 }
-template<typename Attachment> bool attachment_matches(PresentationWorld &p,const r3::RenderComponents &ids,ecs::EcsEntity child,
+template<typename Attachment> bool attachment_matches(ecs::EcsWorld *world,const r3::RenderComponents &ids,ecs::EcsEntity child,
                         const Attachment *expected,const r3::SkinRenderer &pose,bool *visible){
     if(!child.generation){*visible=false;return expected==nullptr;}
-    const auto *v=get<scene::Visibility>(p,child,p.scene.visibility);
+    const auto *v=get<scene::Visibility>(world,child,ids.scene.visibility);
     if(!v||v->visible!=(expected!=nullptr))return false;
     *visible=v->visible;
     if(!expected)return true;
-    const auto *m=get<r3::MeshRenderer>(p,child,ids.mesh);
-    const auto *child_pose=get<r3::SkinRenderer>(p,child,ids.skin);
+    const auto *m=get<r3::MeshRenderer>(world,child,ids.mesh);
+    const auto *child_pose=get<r3::SkinRenderer>(world,child,ids.skin);
     if(!m||!child_pose||child_pose->frame_a!=pose.frame_a||
        child_pose->frame_b!=pose.frame_b||child_pose->mix!=pose.mix||child_pose->palette.owner!=pose.palette.owner||child_pose->palette.slot!=pose.palette.slot||
        child_pose->palette.generation!=pose.palette.generation)return false;
@@ -204,6 +218,44 @@ bool palette_sample(const ClientAssets &assets,const ActorSkinAsset &skin,const 
     return palette&&rig&&assets::skeleton_layout_matches(skin.skeleton,rig->layout)&&
            assets::skeleton_layout_matches(skin.skeleton,palette->skeleton)&&player.ready&&r3::skin_palette_frame(*palette,player.clip,player.sample.frame0,a)&&
            r3::skin_palette_frame(*palette,player.clip,player.sample.frame1,b);
+}
+struct PoseAction {uint32_t clip;float face_x,face_z;double time;bool synchronized,contact,count_contacts;};
+bool advance_pose(const ClientAssets &assets,const ActorSkinAsset &skin,VisualMotion &m,animation::AnimationPlayer &player,
+                  const scene::Transform &t,scene::Transform &body,r3::SkinRenderer &pose,double dt,double distance,const PoseAction &action){
+    const bool moved=distance>0;m.footfalls=0;
+    const float previous_yaw=m.yaw;
+    if(action.face_x!=0||action.face_z!=0){
+        const float target=atan2f(action.face_x,action.face_z)+skin.forward_yaw;
+        // Bounded shortest-arc turn, rather than snapping every grid step.
+        const float delta=atan2f(sinf(target-m.yaw),cosf(target-m.yaw));
+        const float turn=float(dt*skin.turn_speed);
+        const float next=m.yaw+fminf(turn,fmaxf(-turn,delta));
+        m.yaw=atan2f(sinf(next),cosf(next));
+    }
+    const bool root_rotated=!identity_rotation(t.rotation);
+    if((previous_yaw!=m.yaw||root_rotated||m.root_rotated)&&
+       !body_rotation(t.rotation,m.yaw,&body.rotation))return false;
+    m.root_rotated=root_rotated;
+    const uint32_t clip=moved?skin.move_clip:action.clip;
+    if(player.clip!=clip){player.clip=clip;player.time=0;m.fade_from=m.previous_frame;m.fade_elapsed=0;m.blending=skin.transition_seconds>0;}
+    const float scale=t.scale.x;
+    if(!isfinite(scale)||scale<=0)return false;
+    player.rate=moved?float(distance/(dt*skin.move_speed*scale)):1;
+    if(action.synchronized&&!moved)player.time=action.time;
+    if(moved&&action.count_contacts)m.footfalls=walk_contact_crossings(player.time,dt*player.rate,skin.move_clip_seconds,
+        skin.footfall_phases,skin.footfall_count);
+    if(action.contact&&!moved)m.blending=false;
+    if(!animation::animation_player_update(&player,assets.server,assets.rig_type,(action.synchronized&&!moved)?0:dt)){fprintf(stderr,"Animation sample failed: clip=%u rate=%g t=%g\n",player.clip,player.rate,player.time);return false;}
+    uint32_t f0{},f1{};if(!palette_sample(assets,skin,player,&f0,&f1)){fprintf(stderr,"Palette sample failed\n");return false;}
+    pose={skin.palette,f0,f1,player.sample.fraction};
+    if(m.blending){
+        m.fade_elapsed+=float(dt);
+        const float blend=fminf(1,m.fade_elapsed/skin.transition_seconds);
+        if(blend<1){pose.frame_a=m.fade_from;pose.frame_b=player.sample.fraction<.5f?f0:f1;pose.mix=blend;}
+        else m.blending=false;
+    }
+    m.previous_frame=pose.mix<.5f?pose.frame_a:pose.frame_b;
+    return true;
 }
 } // namespace
 const WearableMeshAsset *actor_equipped_work_visual(const ActorSkinAsset &skin,const InventoryLedger *stock,
@@ -278,7 +330,7 @@ bool actor_visual_footfalls(const PresentationWorld &p,const ActorVisualComponen
     if(!state)return false;
     *count=state->footfalls;return true;
 }
-bool actor_visual_register(PresentationWorld &p,ActorVisualComponents *out,ecs::EcsComponent lod){
+bool actor_visual_register_proxy(ecs::EcsWorld *world,ActorVisualComponents *out,ecs::EcsComponent lod){
     if(!out)return false;
     const ecs::EcsComponentDesc defs[]{
         {sizeof(animation::AnimationPlayer),alignof(animation::AnimationPlayer),ecs::ECS_ARCHETYPE},
@@ -286,52 +338,55 @@ bool actor_visual_register(PresentationWorld &p,ActorVisualComponents *out,ecs::
         {sizeof(WearableVisual),alignof(WearableVisual),ecs::ECS_ARCHETYPE},
         {0,1,ecs::ECS_ARCHETYPE}};
     ecs::EcsComponent ids[4]{};
-    if(ecs::ecs_register_bundle(p.ecs,defs,4,nullptr,0,ids)!=ecs::ECS_OK)return false;
+    if(ecs::ecs_register_bundle(world,defs,4,nullptr,0,ids)!=ecs::ECS_OK)return false;
     *out={ids[0],ids[1],ids[2],ids[3],lod};return true;
 }
-bool actor_visual_detach(PresentationWorld &p,const ActorVisualComponents &visual,ecs::EcsEntity proxy){
-    const auto *state=get<VisualMotion>(p,proxy,visual.state);
-    if(!state)return true;
-    const auto owned=*state;
-    discard_parts(p,visual,owned);
-    return ecs::ecs_despawn(p.ecs,owned.body)==ecs::ECS_OK;
+bool actor_visual_register(PresentationWorld &p,ActorVisualComponents *out,ecs::EcsComponent lod){return actor_visual_register_proxy(p.ecs,out,lod);}
+bool actor_visual_detach_proxy(ecs::EcsWorld *world,const ActorVisualComponents &visual,ecs::EcsEntity proxy){
+    const auto *state=get<VisualMotion>(world,proxy,visual.state);if(!state)return true;
+    const auto owned=*state;discard_parts(world,visual,owned);
+    return ecs::ecs_despawn(world,owned.body)==ecs::ECS_OK;
 }
-bool actor_visual_attach(PresentationWorld &p,const World &w,const renderer3d::RenderComponents &ids,const ActorVisualComponents &visual,
-                         const ClientAssets &assets,InventoryLedger *stock,ecs::EcsEntity actor,
-                         const r3::MeshRenderer &body){
-    ActorView a_data{};const auto *a=world_body_view(w,actor,&a_data);
-    if(!a||a->definition>=assets.actor_count||!stock)return false;
-    const auto &skin=assets.skins[a->definition];
-    const auto *root=static_cast<const scene::Transform *>(ecs::ecs_get_const(w.ecs,actor,w.scene.local));
-    const auto proxy=presentation_proxy(p,actor);
-    if(!skin.rig.generation||!root||!proxy.generation)return false;
-    const auto root_rotation=root->rotation;
-    const uint64_t appearance_code=a->appearance_code;
-    VisualMotion state{};state.x=root->translation.x;state.z=root->translation.z;
-    state.yaw=skin.forward_yaw;state.definition=a->definition;state.root_rotated=!identity_rotation(root_rotation);
+bool actor_visual_detach(PresentationWorld &p,const ActorVisualComponents &visual,ecs::EcsEntity proxy){return actor_visual_detach_proxy(p.ecs,visual,proxy);}
+bool actor_visual_attach_proxy(ecs::EcsWorld *world,const r3::RenderComponents &ids,const ActorVisualComponents &visual,
+                         const ClientAssets &assets,ecs::EcsEntity proxy,uint32_t definition,uint64_t appearance_code,
+                         const scene::Transform &root,const r3::MeshRenderer &body,const ActorVisualRead &read,bool include_cargo){
+    if(!world||!proxy.generation||definition>=assets.actor_count||!read.slot)return false;
+    const auto &skin=assets.skins[definition];if(!skin.rig.generation)return false;
+    const auto root_rotation=root.rotation;
+    VisualMotion state{};state.x=root.translation.x;state.z=root.translation.z;
+    state.yaw=skin.forward_yaw;state.definition=definition;state.root_rotated=!identity_rotation(root_rotation);
     animation::AnimationPlayer player{};player.rig=skin.rig;player.clip=skin.idle_clip;
     if(!animation::animation_player_update(&player,assets.server,assets.rig_type,0))return false;
     r3::SkinRenderer render_pose{skin.palette,0,0,player.sample.fraction};
     if(!palette_sample(assets,skin,player,&render_pose.frame_a,&render_pose.frame_b))return false;
     state.previous_frame=render_pose.frame_a;
     auto mesh=body;mesh.bounds=skin.bounds;mesh.has_bounds=true;
-    if(!spawn_attachment(p,ids,proxy,mesh,render_pose,mesh.mesh,mesh.material,skin.bounds,&state.body))return false;
-    auto fail=[&](){discard_parts(p,visual,state);ecs::ecs_despawn(p.ecs,state.body);return false;};
+    if(!spawn_attachment(world,ids,proxy,mesh,render_pose,mesh.mesh,mesh.material,skin.bounds,&state.body))return false;
+    auto fail=[&](){discard_parts(world,visual,state);ecs::ecs_despawn(world,state.body);return false;};
     scene::Transform body_transform{};
     if(!body_rotation(root_rotation,state.yaw,&body_transform.rotation))return fail();
     const scene::Visibility shown{true};r3::MeshLod lod{};
-    if(ecs::ecs_set(p.ecs,state.body,p.scene.local,&body_transform)!=ecs::ECS_OK||
-       ecs::ecs_set(p.ecs,state.body,p.scene.visibility,&shown)!=ecs::ECS_OK||
-       (visual.lod!=UINT32_MAX&&client_mesh_lod(assets,mesh.mesh,&lod.set)&&
-        ecs::ecs_add(p.ecs,state.body,visual.lod,&lod)!=ecs::ECS_OK))return fail();
-    if((skin.cargo_count&&!spawn_attachment(p,ids,state.body,mesh,render_pose,skin.cargo[0].mesh,skin.cargo[0].material,skin.cargo_bounds,&state.cargo))||
-       !spawn_wearables(p,ids,visual,assets,skin,state.body,mesh,render_pose,state)||
-       !spawn_cosmetics(p,ids,visual,assets,skin,state.body,mesh,render_pose,appearance_code,state)||
-       !update_attachments(p,w,ids,visual,assets,stock,skin,actor,state,render_pose))return fail();
-    if(ecs::ecs_add(p.ecs,proxy,visual.animation,&player)!=ecs::ECS_OK)return fail();
-    if(ecs::ecs_add(p.ecs,proxy,visual.state,&state)==ecs::ECS_OK)return true;
-    ecs::ecs_remove(p.ecs,proxy,visual.animation);
-    return fail();
+    if(ecs::ecs_set(world,state.body,ids.scene.local,&body_transform)!=ecs::ECS_OK||
+       ecs::ecs_set(world,state.body,ids.scene.visibility,&shown)!=ecs::ECS_OK||
+       (visual.lod!=UINT32_MAX&&client_mesh_lod(assets,mesh.mesh,&lod.set)&&ecs::ecs_add(world,state.body,visual.lod,&lod)!=ecs::ECS_OK))return fail();
+    if((include_cargo&&skin.cargo_count&&!spawn_attachment(world,ids,state.body,mesh,render_pose,skin.cargo[0].mesh,skin.cargo[0].material,skin.cargo_bounds,&state.cargo))||
+       !spawn_wearables(world,ids,visual,assets,skin,state.body,mesh,render_pose,state)||
+       !spawn_cosmetics(world,ids,visual,assets,skin,state.body,mesh,render_pose,appearance_code,state)||
+       !update_attachments_source(world,ids,visual,assets,skin,state,render_pose,read))return fail();
+    if(ecs::ecs_add(world,proxy,visual.animation,&player)!=ecs::ECS_OK)return fail();
+    if(ecs::ecs_add(world,proxy,visual.state,&state)==ecs::ECS_OK)return true;
+    ecs::ecs_remove(world,proxy,visual.animation);return fail();
+}
+bool actor_visual_attach(PresentationWorld &p,const World &w,const renderer3d::RenderComponents &ids,const ActorVisualComponents &visual,
+                         const ClientAssets &assets,InventoryLedger *stock,ecs::EcsEntity actor,const r3::MeshRenderer &body){
+    ActorView a_data{};const auto *a=world_body_view(w,actor,&a_data);
+    if(!a||a->definition>=assets.actor_count||!stock)return false;
+    const auto *root=static_cast<const scene::Transform *>(ecs::ecs_get_const(w.ecs,actor,w.scene.local));
+    const auto proxy=presentation_proxy(p,actor);const auto &skin=assets.skins[a->definition];const CargoMeshAsset *cargo{};
+    if(!root||!selected_cargo(w,stock,skin,actor,&cargo))return false;
+    LedgerVisualRead source{stock,actor};
+    return actor_visual_attach_proxy(p.ecs,ids,visual,assets,proxy,a->definition,a->appearance_code,*root,body,{&source,ledger_slot,cargo},true);
 }
 bool actor_visual_equipment_matches(PresentationWorld &p,const World &w,const r3::RenderComponents &ids,const ActorVisualComponents &visual,
                                     const ClientAssets &assets,InventoryLedger *stock,ecs::EcsEntity e,bool *visible) {
@@ -351,7 +406,7 @@ bool actor_visual_equipment_matches(PresentationWorld &p,const World &w,const r3
                 uint32_t item{};bool shown{};
                 if(!inventory_slot_resource(stock,e,layer->slot,&item))return false;
                 const auto *expected=find_wearable(skin,layer->slot,item);
-                if(!attachment_matches(p,ids,child,expected,*pose,&shown))return false;
+                if(!attachment_matches(p.ecs,ids,child,expected,*pose,&shown))return false;
                 *visible|=shown&&expected&&expected->work_clip!=UINT32_MAX;
             }
         }
@@ -369,7 +424,53 @@ bool actor_visual_cargo_matches(PresentationWorld &p,const World &w,const r3::Re
     const CargoMeshAsset *cargo{};
     if(!selected_cargo(w,stock,skin,e,&cargo))return false;
     *resource=cargo?cargo->resource:UINT32_MAX;
-    return attachment_matches(p,ids,state->cargo,cargo,*pose,visible);
+    return attachment_matches(p.ecs,ids,state->cargo,cargo,*pose,visible);
+}
+bool actor_visual_proxy_stats(ecs::EcsWorld *world,const r3::RenderComponents &ids,const ActorVisualComponents &visual,
+                              const ClientAssets &assets,ecs::EcsEntity proxy,const ActorVisualRead &read,ActorVisualStats *out){
+    if(!read.slot||!out)return false;
+    const auto *state=get<VisualMotion>(world,proxy,visual.state);
+    const auto *player=get<animation::AnimationPlayer>(world,proxy,visual.animation);
+    if(!state||!player||state->definition>=assets.actor_count)return false;
+    const auto &skin=assets.skins[state->definition];
+    const auto *pose=get<r3::SkinRenderer>(world,state->body,ids.skin);
+    if(!pose)return false;
+    ActorVisualStats result{};result.walking=player->clip==skin.move_clip&&skin.move_clip!=skin.idle_clip;
+    auto child=state->wearables;
+    for(uint32_t n=0;n<state->wearable_count;++n){
+        const auto *layer=get<WearableVisual>(world,child,visual.wearable);if(!layer)return false;
+        bool shown{};
+        if(layer->cosmetic){
+            if(layer->slot>=skin.cosmetic_count)return false;
+            const auto &group=skin.cosmetics[layer->slot];uint32_t covered=inventory_no_item;
+            if(layer->choice>=group.choice_count||(group.hidden_by_slot!=UINT32_MAX&&!read.slot(read.context,group.hidden_by_slot,&covered)))return false;
+            const auto *expected=covered==inventory_no_item?group.choices+layer->choice:nullptr;
+            if(!attachment_matches(world,ids,child,expected,*pose,&shown))return false;
+            result.cosmetics+=shown;
+        }else{
+            uint32_t resource{};
+            if(!read.slot(read.context,layer->slot,&resource)||!attachment_matches(world,ids,child,find_wearable(skin,layer->slot,resource),*pose,&shown))return false;
+            result.wearables+=shown;
+        }
+        child=layer->next;
+    }
+    if(child.generation)return false;
+    *out=result;return true;
+}
+bool actor_visual_update_proxy(ecs::EcsWorld *world,const r3::RenderComponents &ids,const ActorVisualComponents &visual,
+                               const ClientAssets &assets,ecs::EcsEntity proxy,const scene::Transform &root,double dt,const ActorVisualRead &read){
+    if(!isfinite(dt)||dt<=0)return false;
+    auto *m=get<VisualMotion>(world,proxy,visual.state);auto *player=get<animation::AnimationPlayer>(world,proxy,visual.animation);
+    if(!m||!player||m->definition>=assets.actor_count)return false;
+    const auto &skin=assets.skins[m->definition];
+    auto *body=get<scene::Transform>(world,m->body,ids.scene.local);
+    auto *pose=get<r3::SkinRenderer>(world,m->body,ids.skin);
+    if(!body||!pose)return false;
+    const float dx=root.translation.x-m->x,dz=root.translation.z-m->z;m->x=root.translation.x;m->z=root.translation.z;
+    const double distance=hypot(double(dx),double(dz));
+    const PoseAction action{skin.idle_clip,dx,dz,0,false,false,false};
+    return advance_pose(assets,skin,*m,*player,root,*body,*pose,dt,distance,action)&&
+           update_attachments_source(world,ids,visual,assets,skin,*m,*pose,read);
 }
 bool actor_visual_update(PresentationWorld &p,const World &w,const renderer3d::RenderComponents &ids,const ActorVisualComponents &visual,
                          const ClientAssets &assets,InventoryLedger *stock,double dt,const Logistics *logistics,
@@ -500,43 +601,10 @@ bool actor_visual_update(PresentationWorld &p,const World &w,const renderer3d::R
             const auto *target_transform=static_cast<const scene::Transform *>(ecs::ecs_get_const(w.ecs,target_entity,w.scene.local));
             const float face_x=moved?dx:target_transform?target_transform->translation.x-t.translation.x:0;
             const float face_z=moved?dz:target_transform?target_transform->translation.z-t.translation.z:0;
-            const float previous_yaw=m.yaw;
-            if(face_x!=0||face_z!=0){
-                const float target=atan2f(face_x,face_z)+skin.forward_yaw;
-                // Bounded shortest-arc turn, rather than snapping every grid step.
-                const float delta=atan2f(sinf(target-m.yaw),cosf(target-m.yaw));
-                const float turn=float(dt*skin.turn_speed);
-                const float next=m.yaw+fminf(turn,fmaxf(-turn,delta));
-                m.yaw=atan2f(sinf(next),cosf(next));
-            }
-            const bool root_rotated=!identity_rotation(t.rotation);
-            if((previous_yaw!=m.yaw||root_rotated||m.root_rotated)&&
-               !body_rotation(t.rotation,m.yaw,&body->rotation))return false;
-            m.root_rotated=root_rotated;
-            const uint32_t clip=moved?skin.move_clip:action;
-            if(player.clip!=clip){player.clip=clip;player.time=0;m.fade_from=m.previous_frame;m.fade_elapsed=0;m.blending=skin.transition_seconds>0;}
-            const float scale=t.scale.x;
-            if(!isfinite(scale)||scale<=0)return false;
-            player.rate=moved?float(distance/(dt*skin.move_speed*scale)):1;
-            const bool sync_attack=attacking&&!moved;
-            const bool sync_work=work_sync&&!moved&&!sync_attack;
-            if(sync_attack)player.time=attack_time;
-            else if(sync_work)player.time=work_time;
-            if(moved&&world_alive(w,actors[i]))m.footfalls=walk_contact_crossings(player.time,dt*player.rate,skin.move_clip_seconds,
-                skin.footfall_phases,skin.footfall_count);
-            // The committed contact pose must not be hidden behind a blend
-            // from idle, even when the action immediately releases its task.
-            if(sync_work&&work_commit)m.blending=false;
-            if(!animation::animation_player_update(&player,assets.server,assets.rig_type,(sync_attack||sync_work)?0:dt)){fprintf(stderr,"Animation sample failed: clip=%u rate=%g t=%g\n",player.clip,player.rate,player.time);return false;}
-            uint32_t f0{},f1{};if(!palette_sample(assets,skin,player,&f0,&f1)){fprintf(stderr,"Palette sample failed\n");return false;}
-            auto &pose=*render_pose;pose={skin.palette,f0,f1,player.sample.fraction};
-            if(m.blending){
-                m.fade_elapsed+=float(dt);
-                const float blend=fminf(1,m.fade_elapsed/skin.transition_seconds);
-                if(blend<1){pose.frame_a=m.fade_from;pose.frame_b=player.sample.fraction<.5f?f0:f1;pose.mix=blend;}
-                else m.blending=false;
-            }
-            m.previous_frame=pose.mix<.5f?pose.frame_a:pose.frame_b;
+            const bool sync_attack=attacking&&!moved,sync_work=work_sync&&!moved&&!sync_attack;
+            const PoseAction pose_action{action,face_x,face_z,sync_attack?attack_time:work_time,sync_attack||sync_work,sync_work&&work_commit,moved&&world_alive(w,actors[i])};
+            if(!advance_pose(assets,skin,m,player,t,*body,*render_pose,dt,distance,pose_action))return false;
+            const auto &pose=*render_pose;
             if(!update_attachments(p,w,ids,visual,assets,stock,skin,actors[i],m,pose)){fprintf(stderr,"Attachment state failed\n");return false;}
         }
     }

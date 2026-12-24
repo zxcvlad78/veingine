@@ -100,6 +100,20 @@ static constexpr ComponentBinding bindings[] = {
     {&UiComponents::placement, {sizeof(GridPlacement), alignof(GridPlacement), ecs::ECS_SPARSE}},
     {&UiComponents::focus, {sizeof(FocusTarget), alignof(FocusTarget), ecs::ECS_SPARSE}},
     {&UiComponents::popup, {sizeof(Popup), alignof(Popup), ecs::ECS_SPARSE}},
+    {&UiComponents::disabled, {sizeof(Disabled), alignof(Disabled), ecs::ECS_SPARSE}},
+    {&UiComponents::slider, {sizeof(Slider), alignof(Slider), ecs::ECS_SPARSE}},
+    {&UiComponents::slider_style, {sizeof(SliderStyle), alignof(SliderStyle), ecs::ECS_SPARSE}},
+    {&UiComponents::text_field, {sizeof(TextField), alignof(TextField), ecs::ECS_SPARSE}},
+    {&UiComponents::text_field_style, {sizeof(TextFieldStyle), alignof(TextFieldStyle), ecs::ECS_SPARSE}},
+    {&UiComponents::frame, {sizeof(Frame), alignof(Frame), ecs::ECS_SPARSE}},
+    {&UiComponents::checkbox, {sizeof(Checkbox), alignof(Checkbox), ecs::ECS_SPARSE}},
+    {&UiComponents::radio_group, {sizeof(RadioGroup), alignof(RadioGroup), ecs::ECS_SPARSE}},
+    {&UiComponents::radio_button, {sizeof(RadioButton), alignof(RadioButton), ecs::ECS_SPARSE}},
+    {&UiComponents::choice_style, {sizeof(ChoiceStyle), alignof(ChoiceStyle), ecs::ECS_SPARSE}},
+    {&UiComponents::combo_box, {sizeof(ComboBox), alignof(ComboBox), ecs::ECS_SPARSE}},
+    {&UiComponents::virtual_list, {sizeof(VirtualList), alignof(VirtualList), ecs::ECS_SPARSE}},
+    {&UiComponents::virtual_row, {sizeof(VirtualRow), alignof(VirtualRow), ecs::ECS_SPARSE}},
+    {&UiComponents::tooltip, {sizeof(Tooltip), alignof(Tooltip), ecs::ECS_SPARSE}},
 };
 static bool ids_valid(const ecs::EcsWorld *w, const UiComponents &ids) {
     for (size_t i = 0; i < sizeof(bindings) / sizeof(bindings[0]); ++i) {
@@ -124,10 +138,27 @@ ecs::EcsStatus ui_register_components(ecs::EcsWorld *world, UiComponents *out) {
     if (!world || !out)return ecs::ECS_INVALID;
     constexpr uint32_t n=sizeof(bindings)/sizeof(*bindings);
     constexpr uint32_t node=binding_index(&UiComponents::node),computed=binding_index(&UiComponents::computed),parent=binding_index(&UiComponents::parent);
-    static_assert(node<n&&computed<n&&parent<n);
+    constexpr uint32_t slider=binding_index(&UiComponents::slider),interaction=binding_index(&UiComponents::interaction),
+        focus=binding_index(&UiComponents::focus);
+    constexpr uint32_t field=binding_index(&UiComponents::text_field),font=binding_index(&UiComponents::text_font);
+    constexpr uint32_t checkbox=binding_index(&UiComponents::checkbox),group=binding_index(&UiComponents::radio_group),radio=binding_index(&UiComponents::radio_button);
+    constexpr uint32_t combo=binding_index(&UiComponents::combo_box);
+    constexpr uint32_t list=binding_index(&UiComponents::virtual_list),virtual_row=binding_index(&UiComponents::virtual_row),scroll=binding_index(&UiComponents::scroll);
+    static_assert(list<n&&virtual_row<n&&scroll<n);
+    static_assert(checkbox<n&&group<n&&radio<n&&combo<n);
+    static_assert(node<n&&computed<n&&parent<n&&slider<n&&interaction<n&&focus<n&&field<n&&font<n);
     ecs::EcsComponentDesc descs[n]{};
     for(uint32_t i=0;i<n;++i)descs[i]=bindings[i].desc;
-    const ecs::EcsBundleRequirement reqs[]{{node,computed,true,nullptr},{node,parent,true,nullptr}};
+    constexpr uint32_t tooltip=binding_index(&UiComponents::tooltip);
+    static_assert(tooltip<n);
+    const Node default_node{};
+    const FocusTarget default_focus{};
+    const ecs::EcsBundleRequirement reqs[]{{node,computed,true,nullptr},{node,parent,true,nullptr},
+        {slider,node,true,&default_node},{slider,interaction,true,nullptr},{slider,focus,true,&default_focus},
+        {field,node,true,&default_node},{field,interaction,true,nullptr},{field,focus,true,&default_focus},{field,font,true,nullptr},
+        {checkbox,node,true,&default_node},{checkbox,interaction,true,nullptr},{checkbox,focus,true,&default_focus},
+        {group,node,true,&default_node},{radio,node,true,&default_node},{radio,interaction,true,nullptr},{radio,focus,true,&default_focus},
+        {combo,node,true,&default_node},{combo,interaction,true,nullptr},{combo,focus,true,&default_focus},{combo,font,true,nullptr},{list,node,true,&default_node},{list,scroll,true,nullptr},{virtual_row,node,true,&default_node},{tooltip,node,true,&default_node}};
     ecs::EcsComponent registered[n]{};
     const auto status=ecs::ecs_register_bundle(world,descs,n,reqs,sizeof(reqs)/sizeof(*reqs),registered);
     if(status!=ecs::ECS_OK)return status;
@@ -249,14 +280,17 @@ void refresh_paint(UiTree *t){
 TreeStatus ui_tree_layout(UiTree *t, ecs::EcsWorld *world, const UiComponents &ids, ui::UiRect viewport) {
     if (!t)
         return TREE_INVALID;
+    if(!t->valid)tree_detail::tooltip_reset(t);
     t->valid = false;
     if (!world || !ids_valid(world, ids) || !detail::rect_valid(viewport) || viewport.width <= 0 ||
         viewport.height <= 0)
         return TREE_INVALID;
     if (t->world != world) {
-        t->active = t->focused = {};
+        t->active = t->focused = t->pending_virtual_list = {};
         t->pointer_down = t->suppress_pointer = false;
     }
+    if(t->world!=world||t->viewport.x!=viewport.x||t->viewport.y!=viewport.y||
+       t->viewport.width!=viewport.width||t->viewport.height!=viewport.height)tree_detail::tooltip_reset(t);
     t->world = world;
     t->ids = ids;
     t->viewport = viewport;
@@ -289,6 +323,9 @@ TreeStatus ui_tree_layout(UiTree *t, ecs::EcsWorld *world, const UiComponents &i
             r = {};
             r.entity = e;
             r.node = nodes + i;
+            r.tooltip=static_cast<const Tooltip *>(ecs::ecs_get_const(world,e,ids.tooltip));
+            if(r.tooltip){float scale{};if(!r.tooltip->text.bytes||!r.tooltip->text.length||
+                !tree_detail::text_scale(&r.tooltip->font,&scale))return TREE_INVALID;}
             r.published = computed + i;
             r.parent_entity = parents[i].entity;
             r.order = parents[i].order;
@@ -301,6 +338,42 @@ TreeStatus ui_tree_layout(UiTree *t, ecs::EcsWorld *world, const UiComponents &i
             if (auto *v = static_cast<const Visibility *>(ecs::ecs_get_const(world, e, ids.visibility)))
                 r.visible = v->visible;
             r.focus=static_cast<const FocusTarget *>(ecs::ecs_get_const(world,e,ids.focus));
+            if (const auto *disabled=static_cast<const Disabled *>(ecs::ecs_get_const(world,e,ids.disabled)))
+                r.disabled=disabled->disabled;
+            r.slider=static_cast<Slider *>(ecs::ecs_get(world,e,ids.slider));
+            if(r.slider){
+                if(!r.interaction||!r.focus||!tree_detail::slider_valid(*r.slider))return TREE_INVALID;
+                r.disabled=r.disabled||r.slider->minimum==r.slider->maximum;
+                if(const auto *style=static_cast<const SliderStyle *>(ecs::ecs_get_const(world,e,ids.slider_style));
+                   style&&!tree_detail::slider_style_valid(*style))return TREE_INVALID;
+            }
+            r.text_field=static_cast<TextField *>(ecs::ecs_get(world,e,ids.text_field));
+            r.checkbox=static_cast<Checkbox *>(ecs::ecs_get(world,e,ids.checkbox));
+            r.radio_group=static_cast<RadioGroup *>(ecs::ecs_get(world,e,ids.radio_group));
+            r.radio=static_cast<RadioButton *>(ecs::ecs_get(world,e,ids.radio_button));
+            r.combo=static_cast<ComboBox *>(ecs::ecs_get(world,e,ids.combo_box));
+            r.virtual_list=static_cast<const VirtualList *>(ecs::ecs_get_const(world,e,ids.virtual_list));
+            r.virtual_row=static_cast<VirtualRow *>(ecs::ecs_get(world,e,ids.virtual_row));
+            r.virtual_item=none;
+            if(r.virtual_list&&(!r.scroll||!tree_detail::virtual_list_valid(*r.virtual_list)||
+                r.node->overflow_y!=Overflow::Scroll||r.node->overflow_x==Overflow::Scroll||r.node->display==Display::Grid))return TREE_INVALID;
+            // One state reducer per control; group containers cannot also be inputs.
+            const unsigned controls=unsigned(r.slider!=nullptr)+unsigned(r.text_field!=nullptr)+unsigned(r.checkbox!=nullptr)+unsigned(r.radio!=nullptr)+unsigned(r.combo!=nullptr);
+            if(controls>1||(r.radio_group&&controls))return TREE_INVALID;
+            if(r.checkbox||r.radio||r.combo){
+                if(!r.interaction||!r.focus)return TREE_INVALID;
+                if(const auto *skin=static_cast<const ChoiceStyle *>(ecs::ecs_get_const(world,e,ids.choice_style));
+                   skin&&!tree_detail::choice_style_valid(*skin))return TREE_INVALID;
+            }
+            if(r.combo){
+                float scale{};
+                if(ecs_has(world,e,ids.text)||!tree_detail::text_scale(static_cast<const TextFont *>(ecs::ecs_get_const(world,e,ids.text_font)),&scale))return TREE_INVALID;
+            }
+            // Text editing owns the text buffer, independent of static Text.
+            if(r.text_field&&(!r.interaction||!r.focus||r.slider||ecs_has(world,e,ids.text)||
+               !tree_detail::text_field_valid(t,r)))return TREE_INVALID;
+            if(const auto *frame=static_cast<const Frame *>(ecs::ecs_get_const(world,e,ids.frame));
+               frame&&!ui_frame_valid(*frame))return TREE_INVALID;
             r.popup=static_cast<Popup *>(ecs::ecs_get(world,e,ids.popup));
             if(r.popup){
                 ++t->popup_count;
@@ -321,6 +394,23 @@ TreeStatus ui_tree_layout(UiTree *t, ecs::EcsWorld *world, const UiComponents &i
                 return TREE_INVALID;
             if (r.parent == i)
                 return TREE_CYCLE;
+        }
+    }
+    for(uint32_t i=0;i<t->count;++i){
+        auto &r=t->records[i];
+        if(r.virtual_row&&(r.parent==none||!t->records[r.parent].virtual_list))return TREE_INVALID;
+        if(r.parent!=none&&t->records[r.parent].virtual_list&&!r.virtual_row)return TREE_INVALID;
+        if(r.virtual_row&&r.node->position_type==PositionType::Absolute)return TREE_INVALID;
+        if(r.radio&&(r.parent==none||!t->records[r.parent].radio_group))return TREE_INVALID;
+        if(r.combo){
+            const auto group=tree_detail::record_index(t,r.combo->popup);
+            if(group==none||t->records[group].parent!=i||!t->records[group].radio_group||!t->records[group].popup||
+               !t->records[group].popup->modal||!t->records[group].popup->dismiss_escape||!t->records[group].popup->dismiss_outside)return TREE_INVALID;
+        }
+        if(r.radio&&tree_detail::combo_trigger(t,r.parent)!=none&&!ecs_has(world,r.entity,ids.text))return TREE_INVALID;
+        if(r.radio_group&&r.radio_group->selected.generation){
+            const auto selected=tree_detail::record_index(t,r.radio_group->selected);
+            if(selected==none||t->records[selected].parent!=i||!t->records[selected].radio)return TREE_INVALID;
         }
     }
     sort(t);
@@ -358,11 +448,15 @@ TreeStatus ui_tree_layout(UiTree *t, ecs::EcsWorld *world, const UiComponents &i
     auto status = tree_detail::layout(t);
     if (status != TREE_OK)
         return status;
+    tree_detail::publish_virtual_bindings(t);
     for (uint32_t i = 0; i < t->count; ++i)
         *t->records[i].published = t->records[i].computed;
     t->valid = true;
     tree_detail::refresh_paint(t);
+    tree_detail::cancel_rebound_popups(t);
+    tree_detail::cancel_invalid_combos(t);
     tree_detail::validate_focus(t);
+    tree_detail::tooltip_layout(t);
     return TREE_OK;
 }
 } // namespace veingine::ui

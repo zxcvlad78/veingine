@@ -1,3 +1,4 @@
+#include "simulation/anatomy.hpp"
 #include "simulation/world/world.hpp"
 #include "simulation/world/world_identity.hpp"
 #include "content/content.hpp"
@@ -6,6 +7,7 @@
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/query.hpp"
+#include "veingine/schema/asset.hpp"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -90,7 +92,44 @@ namespace {
 // consuming half a kilobyte per live entity. All actual stat payloads and
 // additional user-defined schemas (including tags) bind directly to ECS.
 bool metadata_schema(const schema::Schema *s){return s==&identity_schema||s==&mesh_schema||s==&appearance_schema;}
+bool register_bundle_payloads(World &w,uint32_t limit){
+    uint32_t native_count{},custom_count{};
+    const auto *native=prefab_schemas(&native_count);
+    const auto *custom=schema::schema_bundle_data(w.content->schema_bundle,&custom_count);
+    if(!custom||!custom_count||custom_count>limit||size_t(native_count)>SIZE_MAX/sizeof(schema::ComponentSpec))return false;
+    auto *specs=static_cast<schema::ComponentSpec *>(calloc(native_count,sizeof(schema::ComponentSpec)));
+    if(!specs)return false;
+    size_t bytes=0;uint32_t n=0;
+    auto account=[&](const schema::Schema &s){
+        if(!schema::schema_valid(s)||s.storage.size>SIZE_MAX-bytes||s.storage.alignment-1>SIZE_MAX-bytes-s.storage.size)return false;
+        bytes+=s.storage.size+s.storage.alignment-1;return true;
+    };
+    bool ok=true;
+    for(uint32_t i=0;ok&&i<native_count;++i)if(!metadata_schema(native[i])){
+        if(n==limit-custom_count||!account(*native[i]))ok=false;
+        else specs[n++]={native[i],nullptr,0};
+    }
+    for(uint32_t i=0;ok&&i<custom_count;++i)ok=account(*custom[i]);
+    // Data-defined components may require other custom schemas, never
+    // implicit native gameplay capabilities. Native systems still depend on
+    // explicit prefab authoring/classification validated by Content.
+    if(ok)w.prefab_database=schema::schema_bundle_register_combined(w.content->schema_bundle,w.ecs,specs,n,nullptr,0,bytes);
+    free(specs);
+    if(!w.prefab_database)return false;
+    struct NativeId {const schema::Schema *schema;ecs::EcsComponent *id;};
+    const NativeId native_ids[]{{&health_schema,&w.health},{&motion_schema,&w.motion},{&vision_schema,&w.vision},
+        {&attack_schema,&w.attack},{&footprint_schema,&w.footprint},{&inventory_capacity_schema,&w.inventory_capacity},
+        {&interaction_access_schema,&w.interaction_access},{&item_mass_schema,&w.item_mass},{&instance_item_schema,&w.instance_item},{&durability_schema,&w.durability}};
+    for(const auto &entry:native_ids){
+        const auto *binding=ecsdb::database_find(w.prefab_database,entry.schema->key);
+        if(!binding||binding->schema!=entry.schema)return false;
+        *entry.id=binding->component;
+    }
+    w.prefab_draft=ecsdb::draft_create(w.prefab_database);
+    return w.prefab_draft!=nullptr;
+}
 bool register_prefab_payloads(World &w,uint32_t limit){
+    if(w.content->schema_bundle)return register_bundle_payloads(w,limit);
     if(!limit||size_t(limit)>SIZE_MAX/sizeof(ecsdb::Binding))return false;
     auto *bindings=static_cast<ecsdb::Binding *>(calloc(limit,sizeof(ecsdb::Binding)));
     if(!bindings)return false;
@@ -242,6 +281,7 @@ bool world_create(World *out, const Content *content, WorldConfig config) {
 }
 void world_destroy(World *world) {
     if (!world) return;
+    anatomy_destroy(world->anatomy);
     free(world->placement_bits);free(world->map_objects);free(world->spawn_extras);ecsdb::draft_destroy(world->prefab_draft);ecsdb::database_destroy(world->prefab_database);
     world_identity_destroy(*world);map_destroy(world->map);
     ecs::ecs_destroy(world->ecs);
@@ -318,7 +358,7 @@ PlacementStatus check_placement(const World *world,ecs::EcsEntity owner,uint32_t
     const auto *player = static_cast<const Player *>(ecs::ecs_get_const(world->ecs, owner, world->player));
     if (!player || player->starting_building >= world->content->building_count) return PLACEMENT_INVALID;
     if(headquarters){
-        if(player->headquarters.generation)return PLACEMENT_ALREADY_PLACED;
+        if(player->headquarters_placed)return PLACEMENT_ALREADY_PLACED;
         definition=player->starting_building;
     }else{
         BuildingView hq_data{};const auto *hq=world_building_view(*world,player->headquarters,&hq_data);
@@ -386,7 +426,7 @@ PlacementStatus place_building(World *world,ecs::EcsEntity owner,uint32_t defini
     const Owner ownership{owner};const ConstructionState construction{headquarters};
     scene::Transform transform{};
     transform.translation = {x, elevation, z};
-    const Player updated{definition, entity};
+    const Player updated{definition, entity, true};
     if (ecs::ecs_set(world->ecs,entity,world->owner,&ownership)!=ecs::ECS_OK||
         ecs::ecs_set(world->ecs,entity,world->construction_state,&construction)!=ecs::ECS_OK||
         ecs::ecs_set(world->ecs, entity, world->scene.local, &transform) != ecs::ECS_OK) {
@@ -405,7 +445,7 @@ PlacementStatus place_building(World *world,ecs::EcsEntity owner,uint32_t defini
     TerrainCellRect cells{};MapOccupancyChange tx{};
     auto *stamp=static_cast<PlacedFootprint *>(ecs::ecs_get(world->ecs,entity,world->occupancy));
     auto *player=headquarters?static_cast<Player *>(ecs::ecs_get(world->ecs,owner,world->player)):nullptr;
-    if(!stamp||(headquarters&&(!player||player->headquarters.generation)))return rollback(PLACEMENT_INVALID);
+    if(!stamp||(headquarters&&(!player||player->headquarters_placed)))return rollback(PLACEMENT_INVALID);
     if(!map_footprint_cells(world->map,x,z,prefab_width(def),prefab_depth(def),&cells)||
        !map_prepare_occupancy_change(world->map,nullptr,&cells,&tx)||!map_commit_occupancy_change(world->map,tx))
         return rollback(PLACEMENT_LIMIT);
@@ -462,7 +502,13 @@ bool world_remove_building(World *world, ecs::EcsEntity entity) {
     // Despawn can fail while structure is locked; the terrain remains exact.
     // Preparation and commit are owner-thread and no map mutation occurs in
     // ECS despawn, so no fallible allocation follows the entity removal.
+    const auto owner=building->owner;
     if(ecs::ecs_despawn(world->ecs,entity)!=ecs::ECS_OK)return false;
-    return map_commit_occupancy_change(world->map,tx);
+    if(!map_commit_occupancy_change(world->map,tx))return false;
+    // The permanent placement decision survives loss, but its dead native
+    // handle is never used as a sentinel (and must never reach a save).
+    auto *player=static_cast<Player *>(ecs::ecs_get(world->ecs,owner,world->player));
+    if(player&&player->headquarters==entity)player->headquarters={};
+    return true;
 }
 } // namespace veingine::examples::veinbash

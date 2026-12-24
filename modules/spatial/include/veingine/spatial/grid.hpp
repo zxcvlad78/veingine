@@ -36,6 +36,8 @@ struct Grid;
 Grid *grid_create(GridConfig);
 void grid_destroy(Grid *);
 GridStats grid_stats(const Grid *);
+// Tests the same finite, half-open position bounds as grid_rebuild.
+bool grid_contains(const Grid *, float x, float z);
 
 // Copies only key and position, not entity state. Keys are opaque and may
 // repeat; each input element is a distinct point. Invalid or over-capacity

@@ -24,20 +24,6 @@ extern "C" void *__wrap_malloc(size_t size) {
     return __real_malloc(size);
 }
 #endif
-static a::AssetError native_loader(const a::AssetInput &in, a::AssetArena *arena, void *, void **out) {
-    a::PcmData *data{};
-    const auto result = a::pcm_decode_native(in, arena, &data);
-    if (result.status == a::ASSET_OK)
-        *out = data;
-    return result;
-}
-static a::AssetError wave_loader(const a::AssetInput &in, a::AssetArena *arena, void *, void **out) {
-    a::PcmData *data{};
-    const auto result = a::pcm_decode_wav(in, arena, &data);
-    if (result.status == a::ASSET_OK)
-        *out = data;
-    return result;
-}
 static a::AssetInfo await(a::AssetServer *server, a::AssetHandle h) {
     for (unsigned i = 0; i < 2000; ++i) {
         a::asset_pump(server, 4);
@@ -76,9 +62,10 @@ int main() {
     auto *server = a::asset_server_create({nullptr, 8, 2, 4, 1, 128, 4096, 65536, 256});
     a::AssetTypeId nt{}, wt{};
     check(server &&
-              a::asset_register(server, {native_loader, nullptr, nullptr, nullptr}, &nt) == a::ASSET_OK &&
-              a::asset_register(server, {wave_loader, nullptr, nullptr, nullptr}, &wt) == a::ASSET_OK,
+              a::asset_register(server, a::pcm_source_loader(a::PcmEncoding::native), &nt) == a::ASSET_OK &&
+              a::asset_register(server, a::pcm_source_loader(a::PcmEncoding::wav), &wt) == a::ASSET_OK,
           "registry");
+    check(a::asset_type_matches(server,nt,a::pcm_source_type_tag())&&a::asset_type_matches(server,wt,a::pcm_source_type_tag()),"shared PCM source type");
     a::AssetHandle n{}, w{};
     check(a::asset_request_memory(server, nt, "pcm", 0, native, sizeof(native), &n) == a::ASSET_OK &&
               a::asset_request_memory(server, wt, "wav", 0, wave, sizeof(wave), &w) == a::ASSET_OK,

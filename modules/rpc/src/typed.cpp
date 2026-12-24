@@ -65,6 +65,10 @@ TypedMethods *typed_methods_create(const MethodSchema *methods,uint32_t count,si
 void typed_methods_destroy(TypedMethods *r){if(r){schema::registry_destroy(r->registry);free(r->entries);free(r->ids);free(r->wire);free(r->native);free(r);}}
 bool typed_methods_config(const TypedMethods *r,RpcConfig *c){if(!r||!c||c->max_payload<r->max_wire)return false;c->methods=r->ids;c->method_count=r->count;return true;}
 size_t typed_methods_wire_bytes(const TypedMethods *r){return r?r->max_wire:0;}
+void typed_clear_sensitive(TypedMethods *r,Rpc *rpc){
+    if(r){net::net_secure_clear(r->wire,r->max_wire);net::net_secure_clear(r->native,r->max_native);}
+    rpc_clear_scratch(rpc);
+}
 net::NetResult typed_call(TypedMethods *r,Rpc *rpc,session::NetPeerId peer,const char *key,const void *request,uint64_t now,uint64_t timeout,RpcCallId *call){
     if(!bound(r,rpc))return invalid();
     const auto *m=find(r,key);size_t n{};

@@ -1,0 +1,18 @@
+veingine-schema	1
+component	scarred.human	Human anatomy	archetype	optional
+field	head	Head	f32	1
+field	torso	Torso	f32	1
+field	left_arm	Left arm	f32	1
+field	right_arm	Right arm	f32	1
+field	left_leg	Left leg	f32	1
+field	right_leg	Right leg	f32	1
+end
+component	scarred.canid	Canid anatomy	archetype	optional
+field	muzzle	Muzzle	f32	1
+field	torso	Torso	f32	1
+field	left_foreleg	Left foreleg	f32	1
+field	right_foreleg	Right foreleg	f32	1
+field	left_hindleg	Left hindleg	f32	1
+field	right_hindleg	Right hindleg	f32	1
+field	tail	Tail	f32	1
+end

@@ -145,7 +145,8 @@ veingine::net::NetResult rpc_open(Rpc* rpc, veingine::session::NetServer* server
 
 veingine::net::NetResult rpc_open(Rpc* rpc, veingine::session::NetClient* client, RpcConfig config) {
     if (!client || client->poll_owner || (client->session.state != veingine::session::net_session_connecting &&
-                    client->session.state != veingine::session::net_session_wait_welcome))
+                    client->session.state != veingine::session::net_session_wait_welcome &&
+                    client->session.state != veingine::session::net_session_tls_client))
         return result(veingine::net::net_invalid);
     veingine::net::NetResult r = open_common(rpc, config, client->config.buffers, 1);
     if (r.status == veingine::net::net_ok) {
@@ -154,6 +155,10 @@ veingine::net::NetResult rpc_open(Rpc* rpc, veingine::session::NetClient* client
         client->poll_owner = rpc;
     }
     return r;
+}
+
+void rpc_clear_scratch(Rpc* rpc) {
+    if(rpc&&rpc->scratch)veingine::net::net_secure_clear(rpc->scratch,rpc->config.max_payload+wire_header);
 }
 
 void rpc_close(Rpc* rpc) {

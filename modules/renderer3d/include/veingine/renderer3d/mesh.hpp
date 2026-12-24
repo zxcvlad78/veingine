@@ -11,10 +11,11 @@ struct Mesh3D {
     uint32_t vao{}, vertices{}, indices{}, instances{};
     int vertex_count{}, index_count{}, instance_count{};
     unsigned frames{1}, frame_a{}, frame_b{};
-    bool layout_valid{}, textured{}, has_bounds{};
+    bool layout_valid{}, textured{}, has_bounds{}, has_bind_bounds{};
     size_t capacity{}, index_capacity{}, instance_capacity{};
-    // Native asset loaders publish validated local bounds. Direct uploads
-    // invalidate this cached value instead of rescanning streaming data.
+    // Native loaders publish validated bounds. has_bounds is conservative for rigid
+    // frames; has_bind_bounds means skinned bind pose only, never animation culling.
+    // Direct uploads invalidate cached bounds instead of rescanning streaming data.
     Bounds3D bounds{};
     uint32_t joint_count{}; // zero rigid; otherwise one bind-pose frame
     bool instance_layout_valid{}, instance_skin_layout{};

@@ -11,8 +11,8 @@ int main(){
     s.custom_count=1;s.custom=&def;
     auto *m=console_model_create(s,nullptr,nullptr);CHECK(m);
     constexpr char source[]="return function(args) return true, 'custom result' end";
-    CHECK(console_model_register(m,def,source,sizeof(source)-1));
-    ConsoleCommandAsset duplicate{"echo","duplicate","custom.lua"};CHECK(!console_model_register(m,duplicate,source,sizeof(source)-1));
+    CHECK(console_model_register(m,def,nullptr,source,sizeof(source)-1));
+    ConsoleCommandAsset duplicate{"echo","duplicate","custom.lua"};CHECK(!console_model_register(m,duplicate,nullptr,source,sizeof(source)-1));
     auto line=[&](const char *text){strcpy(console_model_line(m),text);return console_model_submit(m);};
     auto output=[&](const char *text){const auto *row=console_model_row(m,0);return row&&!strcmp(row,text);};
     strcpy(console_model_line(m),"ec");CHECK(console_model_complete(m)&&!strcmp(console_model_line(m),"echo "));
@@ -27,7 +27,20 @@ int main(){
     CHECK(line("clear")&&console_model_rows(m)==0);
     console_model_destroy(m);
     s.local_eval=false;s.custom_count=1;m=console_model_create(s,nullptr,nullptr);CHECK(m);
-    CHECK(console_model_register(m,def,source,sizeof(source)-1));
-    CHECK(line("custom")&&output("custom result"));CHECK(line("lua")&&output("Unknown command"));
-    console_model_destroy(m);return 0;
+    CHECK(console_model_register(m,def,nullptr,source,sizeof(source)-1));
+    CHECK(line("custom")&&output("custom result"));
+    constexpr char schema_text[]="veingine-schema\t1\ncomponent\tconsole.typed\tTyped\tsparse\toptional\nfield\tidentity\tIdentity\tu64\t0\nfield\tlabel\tLabel\ttext:32\tExample\nend\n";
+    char error[128]{};
+    auto *file=veingine::schema::schema_file_decode(schema_text,sizeof(schema_text)-1,{},error,sizeof(error));CHECK(file);
+    uint32_t count{};const auto *args=veingine::schema::schema_file_data(file,&count);CHECK(args&&count==1);
+    ConsoleCommandAsset typed{"typed","Typed command","typed.lua","typed.txt"};
+    constexpr char typed_source[]="return function(args) return true,args.identity..'/'..args.label end";
+    CHECK(console_model_register(m,typed,args,typed_source,sizeof(typed_source)-1));
+    strcpy(console_model_line(m),"typed ident");CHECK(console_model_complete(m)&&!strcmp(console_model_line(m),"typed identity="));
+    CHECK(line("typed identity=18446744073709551615 label=example")&&output("18446744073709551615/example"));
+    CHECK(line("typed identity=18446744073709551616 label=example")&&output("Invalid typed arguments; use Tab for field names"));
+    CHECK(line("typed identity=1")&&output("Invalid typed arguments; use Tab for field names"));
+    CHECK(line("typed identity=1 label=a label=b")&&output("Invalid typed arguments; use Tab for field names"));
+    CHECK(line("lua")&&output("Unknown command"));
+    console_model_destroy(m);veingine::schema::schema_file_destroy(file);return 0;
 }

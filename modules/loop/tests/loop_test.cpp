@@ -4,6 +4,10 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#if defined(VEINGINE_LOOP_POSIX)
+#include <signal.h>
+#include <sys/time.h>
+#endif
 
 using namespace veingine::loop;
 
@@ -320,6 +324,8 @@ static void random_schedules() {
 }
 
 #if defined(VEINGINE_LOOP_POSIX)
+static volatile sig_atomic_t clock_interrupted;
+static void clock_alarm(int) { clock_interrupted = 1; }
 static void real_clock() {
     uint64_t begin{}, finish{};
     check(loop_monotonic_now(nullptr, &begin), "POSIX clock");
@@ -331,6 +337,27 @@ static void real_clock() {
           "real paced run");
     check(loop_monotonic_now(nullptr, &finish) && finish >= begin && finish - begin >= 4 * period,
           "real absolute sleep reaches deadline");
+    check(!loop_monotonic_now(nullptr, nullptr) && loop_sleep_until(nullptr, begin),
+          "invalid clock output and already elapsed deadline");
+
+    // Interrupt a real sleep; both POSIX implementations must retry without
+    // returning before the absolute deadline or depending on wall time.
+    struct sigaction action{}, previous{};
+    action.sa_handler = clock_alarm;
+    check(sigemptyset(&action.sa_mask) == 0 && sigaction(SIGALRM, &action, &previous) == 0,
+          "install clock interruption");
+    itimerval timer{};
+    timer.it_value.tv_usec = 2000;
+    clock_interrupted = 0;
+    check(loop_monotonic_now(nullptr, &begin) && setitimer(ITIMER_REAL, &timer, nullptr) == 0,
+          "arm clock interruption");
+    constexpr uint64_t interrupted_ns = 20000000;
+    check(loop_sleep_until(nullptr, begin + interrupted_ns) &&
+          loop_monotonic_now(nullptr, &finish) && finish >= begin + interrupted_ns &&
+          clock_interrupted, "interrupted sleep completes absolute deadline");
+    timer = {};
+    check(setitimer(ITIMER_REAL, &timer, nullptr) == 0 && sigaction(SIGALRM, &previous, nullptr) == 0,
+          "restore clock interruption");
 }
 #endif
 int main() {

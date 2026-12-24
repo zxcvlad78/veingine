@@ -17,6 +17,9 @@ void typed_methods_destroy(TypedMethods *);
 // Config.max_payload must fit typed_methods_wire_bytes().
 bool typed_methods_config(const TypedMethods *,RpcConfig *);
 size_t typed_methods_wire_bytes(const TypedMethods *);
+// Erases endpoint and registry scratch following a sensitive call/decode.
+// Invalidates the borrowed native value; call only after consuming it.
+void typed_clear_sensitive(TypedMethods *,Rpc *);
 struct TypedEvent {RpcEvent transport;const MethodSchema *method{};const void *value{};bool valid{};};
 net::NetResult typed_call(TypedMethods *,Rpc *,session::NetPeerId,const char *method,const void *request,
                            uint64_t now_ms,uint64_t timeout_ms,RpcCallId *);

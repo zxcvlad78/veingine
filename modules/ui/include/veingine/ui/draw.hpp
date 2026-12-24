@@ -3,6 +3,15 @@
 
 namespace veingine::ui {
 struct UiFont;
+// Atlas frame: independent center, two rail strips (reused on opposite
+// sides), and four corners. Rail and corner sizes scale together when
+// the rectangle is too small. All dimensions in logical pixels.
+struct Frame {
+    UiTexture texture{};
+    UiRect center,horizontal,vertical,top_left,top_right,bottom_left,bottom_right;
+    UiColor tint{1,1,1,1};
+    float border{},corner_ratio=2,rail_ratio=4;
+};
 struct UiVertex {
     float position[2], uv[2], color[4];
 };
@@ -26,6 +35,8 @@ bool ui_quad(UiContext *, const UiPoint corners[4], UiColor);
 // Screen-space stroke with square caps. Width is in logical UI pixels.
 bool ui_line(UiContext *, UiPoint start, UiPoint end, float width, UiColor);
 bool ui_image(UiContext *, UiRect, UiRect uv, UiTexture, UiColor tint);
+bool ui_frame_valid(const Frame &);
+bool ui_frame(UiContext *, UiRect, const Frame &);
 bool ui_border(UiContext *, UiRect, float thickness, UiColor);
 bool ui_text(UiContext *, const UiFont &, UiPoint top_left, const char *text, size_t bytes, UiColor);
 bool ui_text_scaled(UiContext *, const UiFont &, UiPoint top_left, const char *text, size_t bytes, UiColor,

@@ -72,6 +72,9 @@ assets::AssetError finalize_skinned(const void *data, assets::AssetArena *arena,
         !mesh_upload_skinned(m, d.vertices, d.count, d.indices, d.index_count, d.joint_count, usage, &error))
         return {assets::ASSET_FINALIZE, 0};
     m->skeleton=d.layout;
+    memcpy(m->bounds.min,d.bounds_min,sizeof(m->bounds.min));
+    memcpy(m->bounds.max,d.bounds_max,sizeof(m->bounds.max));
+    m->has_bind_bounds=true;
     // Bind-pose bounds cannot cull arbitrary animated skin; require an explicit
     // conservative MeshRenderer override until animation bounds are authored.
     return {assets::ASSET_OK, 0};

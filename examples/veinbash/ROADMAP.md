@@ -151,3 +151,16 @@
 - [x] 16:51: previous playability integration, actual wolf/hair+wardrobe/UI/particle/camera/audio/native+Cloud testing passed. Remaining visual art refinements documented; priority now ECSDB migration from fixed entity definition types (root ROADMAP).
 - [x] 17:07: убрать фиксированные ActorDef/ResourceDef/BuildingDef из authoring: единый v3 prefab catalog, schema-native payload, capability views, custom component/tag, все v3 fixtures. Native Werror 28/28; Cloud final pending.
 - [ ] Runtime: instantiate exact component membership, split current Actor/Building state into typed ECS data, generic owner/prefab/health/motion/vision/attack/appearance/footprint/etc; update commands and systems to capability checks, no category-enforced mesh/HP; keep 100k performance and all gameplay/GL tests. Map objects and construction/economy/visual configuration to component composition after this stage.
+
+### 24 декабря 13:38 — checkpoints (Cloud, owner offline)
+- [x] Exact1002 full166/166 GCC14 Release Werror including actual SDL/TCP, optional engine TLS ON and compact route parents; no native user GPU or binary update.
+- [x] Actual local save/load, server clean-stop persistence, mod ECS schema/default/require and shared ECSDB exact source compatibility; local TCP four seats, visibility/weather and attack/haul/stop. Not full multiplayer.
+- [ ] Production/recruit/cancel via authoritative typed commands and UI, authenticated TLS game sessions, negotiated remote mod components, client prediction/reconciliation under delay, full in-match save lifecycle; real end-to-end verification.
+- [ ] Authored lore mod example custom resource/recipe/prefab, reproducible author-time extension (until composable runtime catalog support) with real finite economy and save/reload; native GL mod menu.
+
+### 24 декабря 14:16 — проверенный Cloud checkpoint
+- [x] Server-authoritative typed production/recruit/cancel, shared authored keys and save, finite resource chain and actual two-seat TCP; full 171/171 including support and movement prediction. Remote production graphical HUD gestures still under development.
+- [x] Optional TLS game transport with actual ECS Connect/verified server certificate, native + graphical two-seat tests, separate root default-off executable; certificate failures return menu. Player-authenticated seats and explicit private tickets protocol11 in verified isolated rebase, combined pending. No WAN binding yet.
+- [x] Bounded client-side eligible Move/Stop preview/reconciliation and interpolation visible чужие entities, actual delayed TCP + software OpenGL; authority retains path/collision/inventory/health/visibility. Actual graphical contextual remote HUD and full gameplay controls remaining.
+- [x] Modular authored economy example Ashbound + Scarred Roads injury/support. Arbitrary region fields/weights in pinned schema, no race-specific hardcode, human+wolf damage and saved condition, finite equipped physical brace restores partial function without healing. True limb loss, incompatible ordinary equipment prevention, replacement installation, visuals, durability and healing remaining.
+- [x] Measured navigation queue and status/rank-only overhead reduction, exact per-tick state on actual expanded100k fixture. Full 100k stable60Hz remains unmet; repeated movement/spatial stage investigation continues.

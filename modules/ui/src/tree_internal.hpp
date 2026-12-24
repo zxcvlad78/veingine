@@ -15,6 +15,7 @@ struct GridScratch {
 struct Record {
     ecs::EcsEntity entity, parent_entity;
     const Node *node;
+    const Tooltip *tooltip;
     ComputedNode *published;
     const GridTemplate *grid;
     const GridPlacement *placement;
@@ -22,10 +23,19 @@ struct Record {
     Interaction *interaction;
     Popup *popup;
     const FocusTarget *focus;
+    Slider *slider;
+    TextField *text_field;
+    Checkbox *checkbox;
+    RadioGroup *radio_group;
+    RadioButton *radio;
+    ComboBox *combo;
+    const VirtualList *virtual_list;
+    VirtualRow *virtual_row;
+    uint32_t virtual_item;uint64_t virtual_revision;
     uint32_t pre,subtree_end,scope,paint_first,paint_last,paint_next;
     uint32_t parent, first, last, next;
     int32_t order;
-    bool visible;
+    bool visible,disabled;
     ui::UiPoint intrinsic;
     ui::UiRect assigned;
     ComputedNode computed;
@@ -49,6 +59,11 @@ struct UiTree {
     uint64_t version;
     ui::UiRect viewport;
     ecs::EcsEntity active,focused;
+    ecs::EcsEntity tooltip_source;
+    uint64_t tooltip_since,tooltip_last;
+    UiPoint tooltip_pointer;
+    bool tooltip_visible;
+    ecs::EcsEntity pending_virtual_list;uint32_t pending_virtual_item;uint64_t pending_virtual_revision;
     bool valid,pointer_down,suppress_pointer;
 };
 namespace tree_detail {
@@ -58,8 +73,29 @@ uint32_t record_index(const UiTree *,ecs::EcsEntity);
 bool within(const UiTree *,uint32_t node,uint32_t root);
 void refresh_paint(UiTree *);
 void validate_focus(UiTree *);
+void tooltip_reset(UiTree *);
+void tooltip_layout(UiTree *);
+void tooltip_update(UiTree *,uint32_t,const UiInput &);
+bool tooltip_draw(const UiTree *,UiContext *);
+void cancel_invalid_combos(UiTree *);
+void cancel_rebound_popups(UiTree *);
+void publish_virtual_bindings(UiTree *);
+bool virtual_list_valid(const VirtualList &);
+TreeStatus virtual_list_layout(UiTree *,Record &);
+bool virtual_list_seek(UiTree *,Record &,uint32_t item);
 TreeStatus layout(UiTree *);
 float length(const UiTree *, Val, float available, float automatic);
 bool text_scale(const TextFont *, float *);
+bool choice_style_valid(const ChoiceStyle &);
+bool choice_draw(const UiTree *,const Record &,UiContext *);
+bool combo_draw(const UiTree *,const Record &,UiContext *);
+uint32_t combo_trigger(const UiTree *,uint32_t group);
+bool slider_valid(const Slider &);
+bool slider_style_valid(const SliderStyle &);
+bool slider_input(UiTree *,Record &,const UiInput &,bool pointer);
+bool slider_draw(const UiTree *,const Record &,UiContext *);
+bool text_field_valid(const UiTree *,const Record &,float *scale=nullptr,size_t *length=nullptr);
+bool text_field_input(UiTree *,Record &,const UiInput &,bool already_focused,bool pointer,bool keyboard);
+bool text_field_draw(const UiTree *,const Record &,UiContext *);
 } // namespace tree_detail
 } // namespace veingine::ui

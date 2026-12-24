@@ -59,6 +59,24 @@ int main(){
     check(d::snapshot_encode(source_db,content_signature,tick,rows,2,bytes,sizeof(bytes),&length)==d::SNAPSHOT_OK&&length,"encode");
     check(d::snapshot_encode(source_db,content_signature,tick,rows,2,again,sizeof(again),&length2)==d::SNAPSHOT_OK&&length2==length&&!memcmp(bytes,again,length),"deterministic bytes");
     check(d::snapshot_encode(source_db,content_signature,tick,rows,2,again,length-1,&length2)==d::SNAPSHOT_LIMIT&&!length2,"capacity failure");
+    const s::Schema *projected_schemas[]{&state_b,&tag};
+    auto *projected_db=d::database_catalog(projected_schemas,2,4096);auto *projected=d::draft_create(projected_db);
+    check(projected_db&&projected,"catalog-only projected draft");
+    auto populate=[](d::Draft *draft,const d::SnapshotEntity &row,void *opaque){
+        const auto fail=*static_cast<bool *>(opaque);
+        if(fail&&row.id==second_id)return false;
+        const NativeB value{true,row.id==first_id?UINT64_MAX:uint64_t(21)};
+        return d::draft_set_native(draft,0,&value)&&(row.id!=first_id||d::draft_set_native(draft,1,nullptr));
+    };
+    bool fail=false;
+    check(d::snapshot_encode_drafts(projected,content_signature,tick,rows,2,populate,&fail,again,sizeof(again),&length2)==d::SNAPSHOT_OK&&
+          length2==length&&!memcmp(bytes,again,length)&&!d::draft_value(projected,uint32_t(0))&&!d::draft_value(projected,uint32_t(1)),"catalog draft exactly matches ordinary snapshot, clears scratch");
+    check(d::snapshot_encode_drafts(projected,content_signature,tick,rows,2,populate,&fail,again,length-1,&length2)==d::SNAPSHOT_LIMIT&&!length2,
+          "projected short buffer fails closed");
+    fail=true;
+    check(d::snapshot_encode_drafts(projected,content_signature,tick,rows,2,populate,&fail,again,sizeof(again),&length2)==d::SNAPSHOT_INVALID&&!length2&&
+          !d::draft_value(projected,uint32_t(0))&&!d::draft_value(projected,uint32_t(1)),"populate failure leaves no published bytes or stale scratch");
+    d::draft_destroy(projected);d::database_destroy(projected_db);
     const d::SnapshotEntity reversed[]{{second_id,second},{first_id,first}},duplicate[]{{first_id,first},{first_id,second}};
     check(d::snapshot_encode(source_db,content_signature,tick,reversed,2,again,sizeof(again),&length2)==d::SNAPSHOT_INVALID&&!length2&&
           d::snapshot_encode(source_db,content_signature,tick,duplicate,2,again,sizeof(again),&length2)==d::SNAPSHOT_INVALID&&!length2,"noncanonical stable IDs rejected");

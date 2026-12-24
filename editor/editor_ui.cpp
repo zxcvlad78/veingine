@@ -79,7 +79,7 @@ EditorUi *editor_ui_create(const UiBuild &build) {
         first += d->schemas[i].property_count;
     }
     const uint32_t max_nodes = uint32_t(node_count);
-    d->world = ecs_create({max_nodes, 32, 64});
+    d->world = ecs_create({max_nodes, ui_component_count()+1, 64});
     d->tree = ui_tree_create({max_nodes, 8, build.theme->metrics.row_height * 2});
     // White sampler is the font atlas's reserved opaque pixel.
     // The app sets white_uv using actual atlas dimensions after creation via UiBuild below.

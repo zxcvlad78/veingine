@@ -11,5 +11,6 @@ struct RawBytes {
 };
 // Copies source into the worker arena; no file IO or external lifetime.
 AssetLoader raw_bytes_asset_loader();
+const void *raw_bytes_asset_tag();
 
 } // namespace veingine::assets

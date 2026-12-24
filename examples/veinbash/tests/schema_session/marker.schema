@@ -1,0 +1,5 @@
+veingine-schema	2
+component	mod.marker	Marker	archetype	optional
+require	mod.skill
+require	mod.passive
+end

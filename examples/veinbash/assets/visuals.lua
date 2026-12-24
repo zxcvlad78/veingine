@@ -59,6 +59,7 @@ visual_config {
            albedo="textures/vein_terrain_albedo.texarray",orm="textures/vein_terrain_orm.texarray",normal="textures/vein_terrain_normal.texarray",
            world_uv=true,fallback_layer=2,relief_width=.3,relief_strength=.40,
            path_control={layer=2,pixels_per_metre=5,edge_fade=1.2,edge_variation=.50,noise_frequency=.65,strength=1},
+           shore_control={soil_layer=2,rock_layer=4,width_metres=4,height_fade_metres=1.35,rock_slope_min=.035,rock_slope_max=.22,edge_variation=.7,noise_frequency=.45},
            noise_frequency=.11,noise_strength=.45,macro_frequency=.043,macro_strength=.23,
            -- World-anchored aperiodic PBR patch offsets/rotations. One lookup
            -- in patch interiors; blend only near boundaries. No new map mesh.

@@ -1,4 +1,6 @@
-#include "simulation/combat.hpp"
+#include "simulation/anatomy.hpp"
+#include "simulation/combat_detail.hpp"
+#include "simulation/world/world_identity.hpp"
 #include "veingine/algorithm/heap_sort.hpp"
 #include "content/content.hpp"
 #include "simulation/world/map.hpp"
@@ -9,18 +11,7 @@
 #include <stdlib.h>
 
 namespace veingine::examples::veinbash {
-struct CombatHit { ecs::EcsEntity target; uint32_t attacker_index; double damage; };
-struct Combat {
-    World *world;
-    Actors *actors;
-    ecs::EcsComponent task;
-    // At most one accumulated impact per attacking entity per fixed tick.
-    // Allocate against the world's hard entity limit once, never during tick.
-    CombatHit *hits;
-    uint32_t hit_count, hit_capacity,death_count;
-    uint64_t blocked_retry_ns;
-};
-namespace {
+namespace combat_detail {
 template<typename T> const T *get(const Combat *c,ecs::EcsEntity e,ecs::EcsComponent id){
     return static_cast<const T *>(ecs::ecs_get_const(c->world->ecs,e,id));
 }
@@ -191,8 +182,13 @@ bool advance(Combat *c,ecs::EcsEntity e,CombatTask &t,uint64_t dt,CombatVisible 
         // impacts before anyone's HP changes. A lethal hit later in the
         // publication pass cannot retroactively suppress a simultaneous
         // strike by its victim.
+        const double function=c->world->anatomy?anatomy_attack_scale(*c->world,e):1.0;
+        if(!isfinite(function))return false;
+        if(function<=0)return end(c,e,t,COMBAT_PAUSED,COMBAT_NO_ATTACK);
         if(c->hit_count>=c->hit_capacity)return false;
-        c->hits[c->hit_count++]={t.target,e.index,double(hits)*definition->damage};
+        const uint64_t target_priority=world_arbitration_key(*c->world,t.target),attacker_priority=world_arbitration_key(*c->world,e);
+        if(!target_priority||!attacker_priority)return false;
+        c->hits[c->hit_count++]={t.target,target_priority,attacker_priority,double(hits)*definition->damage*function};
         t.committed_hits=hits;
         return true;
     }
@@ -259,11 +255,10 @@ bool advance(Combat *c,ecs::EcsEntity e,CombatTask &t,uint64_t dt,CombatVisible 
 // allocation and recursion. We sort only actors whose impact phase was crossed,
 // not the full population: grouping is deterministic even for mixed damage.
 bool hit_less(const CombatHit &a,const CombatHit &b){
-    if(a.target.index!=b.target.index)return a.target.index<b.target.index;
-    if(a.target.generation!=b.target.generation)return a.target.generation<b.target.generation;
-    return a.attacker_index<b.attacker_index;
+    if(a.target_priority!=b.target_priority)return a.target_priority<b.target_priority;
+    return a.attacker_priority<b.attacker_priority;
 }
-bool apply_hits(Combat *c,bool &death){
+bool apply_hits(Combat *c,bool &death,uint64_t tick){
     algorithm::heap_sort(c->hits,c->hit_count,hit_less);
     for(uint32_t first=0;first<c->hit_count;){
         const auto target=c->hits[first].target;
@@ -274,11 +269,17 @@ bool apply_hits(Combat *c,bool &death){
         // fixed combat interval, so this is the same live target all these
         // attacks were evaluated against. A target is written exactly once.
         auto *victim=static_cast<Health *>(ecs::ecs_get(c->world->ecs,target,c->world->health));
-        if(!victim||!(victim->hp>0)||!isfinite(damage)||!(damage>0))return false;
-        if(damage>=victim->hp){
-            // Corpses keep their real inventory and footprint. Stop any
-            // residual movement (including unrelated work) before HP0.
-            if(actors_stop(c->actors,actor(c,target)->owner,&target,1)!=ACTORS_OK)return false;
+        if(!victim||!(victim->hp>0)||!isfinite(damage)||!(damage>0)||
+           (c->world->anatomy&&!isfinite(anatomy_attack_scale(*c->world,target))))return false;
+        const bool lethal=damage>=victim->hp;
+        // Corpses keep their actual local regions, inventory and footprint.
+        // Perform the fallible movement retirement before publishing damage.
+        if(lethal&&actors_stop(c->actors,actor(c,target)->owner,&target,1)!=ACTORS_OK)return false;
+        if(c->world->anatomy)for(uint32_t i=first;i<last;++i){
+            const auto &hit=c->hits[i];
+            if(!anatomy_impact(*c->world,target,hit.damage,hit.attacker_priority,hit.target_priority,tick))return false;
+        }
+        if(lethal){
             victim->hp=0;death=true;
             c->hits[c->death_count++].target=target; // compact prefix of already consumed sorted hits
         }else victim->hp=float(double(victim->hp)-damage);
@@ -310,7 +311,8 @@ bool finish_dead_tasks(Combat *c){
     }
     return result==ecs::ECS_END;
 }
-} // namespace
+} // namespace combat_detail
+using namespace combat_detail;
 
 Combat *combat_create(World *w,Actors *actors,uint64_t blocked_retry_ns){
     if(!w||!w->ecs||!w->map||!w->content||!actors||!blocked_retry_ns||!w->max_entities||
@@ -333,7 +335,7 @@ CombatStatus combat_assign(Combat *c,ecs::EcsEntity owner,ecs::EcsEntity e,ecs::
     if(!b||!(world_health(*c->world,enemy)>0)||(owner == b->owner)||!position(c,e)||!position(c,enemy)||
        (visible&&!visible(context,owner,enemy)))return COMBAT_TARGET_LOST;
     const auto *def=world_attack(*c->world,e);
-    if(!valid_attack(def))return COMBAT_NO_ATTACK;
+    if(!valid_attack(def)||(c->world->anatomy&&!(anatomy_attack_scale(*c->world,e)>0)))return COMBAT_NO_ATTACK;
     if(!isfinite(reach(c,e,enemy,*def))||reach(c,e,enemy,*def)>FLT_MAX)return COMBAT_INVALID;
     CombatTask previous{};
     const bool had=combat_task(c,e,&previous);
@@ -370,9 +372,9 @@ bool combat_task(const Combat *c,ecs::EcsEntity e,CombatTask *out){
     if(!t)return false;
     *out=*t;return true;
 }
-bool combat_tick(Combat *c,uint64_t dt,CombatVisible visible,void *context,bool *death){
+bool combat_tick(Combat *c,uint64_t dt,CombatVisible visible,void *context,bool *death,uint64_t tick){
     if(death)*death=false;
-    if(!c||!dt||!actors_access_begin(c->actors))return false;
+    if(!c||!dt||(c->world->anatomy&&!tick)||!actors_access_begin(c->actors))return false;
     bool killed=false;
     c->hit_count=0;c->death_count=0;
     ecs::EcsQuery q{};ecs::EcsBatch batch{};
@@ -388,7 +390,7 @@ bool combat_tick(Combat *c,uint64_t dt,CombatVisible visible,void *context,bool 
         }
     }
     good=good&&result==ecs::ECS_END;
-    if(good&&c->hit_count)good=apply_hits(c,killed)&&finish_dead_tasks(c);
+    if(good&&c->hit_count)good=apply_hits(c,killed,tick)&&finish_dead_tasks(c);
     c->hit_count=0;
     actors_access_end(c->actors);
     if(good&&death)*death=killed;

@@ -14,7 +14,9 @@ enum NetStatus : uint8_t {
     net_invalid,
     net_protocol_error,
     net_system_error,
-    net_truncated
+    net_truncated,
+    net_tls_error,
+    net_tls_verify_failed // error is the provider certificate verification code
 };
 
 struct NetResult {

@@ -5,6 +5,10 @@
 #include <stdlib.h>
 #include <string.h>
 namespace veingine::examples::veinbash {
+bool minimap_cell_rect(const TerrainDefinition &t,uint32_t cell,TerrainCellRect *out){
+    if(!out||!t.columns||cell>=uint64_t(t.columns)*t.rows)return false;
+    const uint32_t x=cell%t.columns,z=cell/t.columns;*out={x,z,x+1,z+1};return true;
+}
 namespace {
 bool colour_valid(const float p[3]){
     if(!p)return false;

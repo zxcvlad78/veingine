@@ -1,0 +1,187 @@
+#include "internal.hpp"
+#include <math.h>
+#include <string.h>
+namespace veingine::ui {
+namespace {
+static size_t previous(const char *text, size_t offset) {
+    if (offset)
+        do {
+            --offset;
+        } while (offset && (static_cast<uint8_t>(text[offset]) & 0xc0) == 0x80);
+    return offset;
+}
+static size_t next(const char *text, size_t bytes, size_t offset) {
+    if (offset < bytes)
+        ui_utf8_next(text, bytes, &offset);
+    return offset;
+}
+static size_t boundary(const char *text, size_t bytes, size_t offset) {
+    if (offset > bytes)
+        offset = bytes;
+    while (offset < bytes && offset && (static_cast<uint8_t>(text[offset]) & 0xc0) == 0x80)
+        --offset;
+    return offset;
+}
+static bool insertable(uint32_t cp, size_t bytes) {
+    return cp >= 32 && cp != 127 && (cp != 0xfffd || bytes == 3);
+}
+static bool valid_text(const char *text, size_t bytes) {
+    for (size_t i = 0; i < bytes;) {
+        size_t start = i;
+        auto cp = ui_utf8_next(text, bytes, &i);
+        if (!insertable(cp, i - start))
+            return false;
+    }
+    return true;
+}
+static size_t mouse_cursor(const UiFont &font, const char *buffer, size_t length, float x) {
+    float pen = 0;
+    for (size_t offset = 0; offset < length;) {
+        size_t start = offset;
+        auto cp = ui_utf8_next(buffer, length, &offset);
+        auto *g = ui_font_glyph(font, cp);
+        float advance = g ? g->advance : 0;
+        if (x < pen + advance * .5f)
+            return start;
+        pen += advance;
+    }
+    return length;
+}
+static bool erase_selection(UiTextEditState &state, char *buffer, size_t &length) {
+    size_t from = state.cursor < state.anchor ? state.cursor : state.anchor,
+           to = state.cursor > state.anchor ? state.cursor : state.anchor;
+    if (from == to)
+        return false;
+    memmove(buffer + from, buffer + to, length - to + 1);
+    length -= to - from;
+    state.cursor = state.anchor = from;
+    return true;
+}
+float position(const UiFont &font,const char *buffer,size_t length,float scale){
+    return ui_measure_text(font,buffer,length).x*scale;
+}
+bool reveal(UiTextEditState &state,UiRect inner,const UiFont &font,const char *buffer,size_t length,float scale,float width){
+    state.cursor=boundary(buffer,length,state.cursor);state.anchor=boundary(buffer,length,state.anchor);
+    const float caret=position(font,buffer,state.cursor,scale),full=position(font,buffer,length,scale);
+    if(!isfinite(caret)||!isfinite(full)||!isfinite(full+width))return false;
+    const float max_scroll=fmaxf(0,full-inner.width+width);
+    state.scroll=fminf(max_scroll,fmaxf(0,isfinite(state.scroll)?state.scroll:0));
+    if(caret<state.scroll)state.scroll=caret;
+    if(caret+width>state.scroll+inner.width)state.scroll=fmaxf(0,caret+width-inner.width);
+    return true;
+}
+}
+bool detail::text_buffer_length(const char *buffer,size_t cap,size_t *length){
+    if(!buffer||!cap||!length)return false;
+    const auto *end=static_cast<const char *>(memchr(buffer,0,cap));
+    if(!end)return false;
+    *length=size_t(end-buffer);return valid_text(buffer,*length);
+}
+bool detail::text_edit(UiTextEditState &state,UiRect inner,const UiFont &font,float scale,float width,
+                       char *buffer,size_t cap,const UiInput &in,bool focused,bool already_focused,bool pressed,bool dragging,
+                       size_t *out_length,UiEditResult *result){
+    if(!out_length||!result||!rect_valid(inner)||!font_metrics_valid(font)||!isfinite(scale)||scale<=0||
+       !isfinite(width)||width<=0||(in.text_bytes&&!in.text)||!isfinite(in.mouse.x)||!isfinite(in.mouse.y))return false;
+    *result={};size_t length=*out_length;
+    if(!buffer||!cap||length>=cap||buffer[length])return false;
+    const uint32_t keys=in.keys_pressed;
+    if(focused&&pressed){
+        if(!already_focused)state.scroll=0;
+        if(!isfinite(state.scroll))state.scroll=0;
+        state.cursor=mouse_cursor(font,buffer,length,float((double(in.mouse.x)-inner.x+state.scroll)/scale));
+        if(!already_focused||!(keys&UI_SHIFT))state.anchor=state.cursor;
+    }
+    if(focused){
+        state.cursor=boundary(buffer,length,state.cursor);state.anchor=boundary(buffer,length,state.anchor);
+        if(!pressed&&dragging)
+            state.cursor=mouse_cursor(font,buffer,length,float((double(in.mouse.x)-inner.x+state.scroll)/scale));
+        if (keys & UI_SELECT_ALL) {
+            state.anchor = 0;
+            state.cursor = length;
+        } else if (keys & (UI_HOME | UI_END | UI_LEFT | UI_RIGHT)) {
+            if (keys & UI_HOME)
+                state.cursor = 0;
+            else if (keys & UI_END)
+                state.cursor = length;
+            else if (keys & UI_LEFT)
+                state.cursor = !(keys & UI_SHIFT) && state.anchor != state.cursor
+                                ? (state.anchor < state.cursor ? state.anchor : state.cursor)
+                                : previous(buffer, state.cursor);
+            else if (keys & UI_RIGHT)
+                state.cursor = !(keys & UI_SHIFT) && state.anchor != state.cursor
+                                ? (state.anchor > state.cursor ? state.anchor : state.cursor)
+                                : next(buffer, length, state.cursor);
+            if (!(keys & UI_SHIFT))
+                state.anchor = state.cursor;
+        }
+        if (keys & UI_BACKSPACE) {
+            if (state.anchor == state.cursor)
+                state.anchor = previous(buffer, state.cursor);
+            result->changed |= erase_selection(state, buffer, length);
+        }
+        if (keys & UI_DELETE) {
+            if (state.anchor == state.cursor)
+                state.anchor = next(buffer, length, state.cursor);
+            result->changed |= erase_selection(state, buffer, length);
+        }
+        // A paste may contain many UTF-8 scalars. Count the accepted prefix
+        // first, then move the trailing text once instead of once per scalar.
+        const size_t selected = state.anchor > state.cursor ? state.anchor - state.cursor : state.cursor - state.anchor;
+        const size_t room = cap - 1 - (length - selected);
+        size_t accepted = 0, consumed = 0;
+        for (size_t i = 0; i < in.text_bytes;) {
+            const size_t start = i;
+            const uint32_t cp = ui_utf8_next(in.text, in.text_bytes, &i);
+            const size_t n = i - start;
+            if (insertable(cp, n)) {
+                if (n > room - accepted)
+                    break;
+                accepted += n;
+            }
+            consumed = i;
+        }
+        if (accepted) {
+            erase_selection(state, buffer, length);
+            memmove(buffer + state.cursor + accepted, buffer + state.cursor, length - state.cursor + 1);
+            size_t written = 0;
+            for (size_t i = 0; i < consumed;) {
+                const size_t start = i;
+                const uint32_t cp = ui_utf8_next(in.text, consumed, &i);
+                const size_t n = i - start;
+                if (insertable(cp, n)) {
+                    memcpy(buffer + state.cursor + written, in.text + start, n);
+                    written += n;
+                }
+            }
+            state.cursor += accepted;
+            state.anchor = state.cursor;
+            length += accepted;
+            result->changed = true;
+        }
+        result->submitted=(keys&UI_ENTER)!=0;result->focused=true;
+        if(!reveal(state,inner,font,buffer,length,scale,width))return false;
+    }
+    *out_length=length;return true;
+}
+bool detail::text_edit_draw(UiContext *c,const UiTextEditState &edit,UiRect inner,const UiFont &font,float scale,float width,
+                            const char *buffer,size_t length,bool focused,UiColor text,UiColor selection,UiColor caret_color){
+    if(!rect_valid(inner)||!font_metrics_valid(font)||!isfinite(scale)||scale<=0||!isfinite(width)||width<=0||
+       !color_valid(text)||!color_valid(selection)||!color_valid(caret_color))return false;
+    if(inner.width<=0||inner.height<=0)return true;
+    UiTextEditState state=edit;
+    if(focused&&!reveal(state,inner,font,buffer,length,scale,width))return false;
+    const float scroll=focused?state.scroll:0;
+    const float height=font.line_height*scale;
+    if(!isfinite(height))return false;
+    const UiPoint pos{inner.x-scroll,inner.y+fmaxf(0,(inner.height-height)*.5f)};
+    const float caret=focused?position(font,buffer,state.cursor,scale):0;
+    if(!ui_push_clip(c,inner))return false;
+    bool ok=true;
+    if(focused&&state.anchor!=state.cursor){const float anchor=position(font,buffer,state.anchor,scale);
+        ok=ui_fill(c,{pos.x+fminf(caret,anchor),pos.y,fabsf(caret-anchor),fminf(height,inner.height)},selection);
+    }
+    if(ok)ok=ui_text_scaled(c,font,pos,buffer,length,text,scale);
+    if(ok&&focused)ok=ui_fill(c,{pos.x+caret,pos.y,width,fminf(height,inner.height)},caret_color);
+    const bool popped=ui_pop_clip(c);return ok&&popped;
+}
+} // namespace veingine::ui

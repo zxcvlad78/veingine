@@ -210,6 +210,30 @@ static void batch_transactions() {
     hierarchy_destroy(h);
     ecs_destroy(w);
 }
+static void visibility_batch_parity(EcsWorld *w,const SceneComponents &ids){
+    EcsQuery q{};check(ecs_query_begin(w,{&ids.parent,1},{},&q)==ECS_OK,"visibility batch query");
+    EcsBatch batch{};EcsStatus status{};uint32_t count=0;
+    while((status=ecs_query_next(&q,&batch))==ECS_OK){
+        VisibilityBatch view{};check(scene_visibility_batch(batch,ids,&view),"borrow validated parent column");
+        for(uint32_t i=0;i<batch.count;++i){
+            check(scene_visible_at(view,i)==scene_visible(w,batch.entities[i],ids),"borrowed visibility parity");++count;
+        }
+        check(!scene_visible_at(view,batch.count),"out of range invisible");
+        auto forged=ids;forged.visibility=ids.parent;
+        check(!scene_visibility_batch(batch,forged,&view)&&!scene_visible_at(view,0),"invalid descriptor clears borrow");
+        auto bad=batch;EcsEntity detached{};bad.entities=&detached;
+        check(!scene_visibility_batch(bad,ids,&view)&&!scene_visible_at(view,0),"forged entity row rejected");
+    }
+    check(status==ECS_END&&count>0,"all parent rows compared");
+}
+static void stale_visibility_batch(EcsWorld *w,const SceneComponents &ids,EcsEntity entity){
+    EcsQuery q{};EcsBatch batch{};VisibilityBatch view{};
+    check(ecs_query_begin(w,{&ids.parent,1},{},&q)==ECS_OK&&ecs_query_next(&q,&batch)==ECS_OK&&
+          scene_visibility_batch(batch,ids,&view),"prepare actual live batch");
+    Visibility hidden{false};check(ecs_add(w,entity,ids.visibility,&hidden)==ECS_OK,"invalidate structure");
+    check(!scene_visibility_batch(batch,ids,&view)&&!scene_visible_at(view,0),"stale batch preparation fails closed");
+    check(ecs_remove(w,entity,ids.visibility)==ECS_OK,"restore stale test");
+}
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--benchmark")) {
         bench(100000);
@@ -230,16 +254,27 @@ int main(int argc, char **argv) {
     auto e = spawn(w, ids, local, p);
     auto child = spawn(w, ids, local, e);
     check(scene_visible(w, p, ids) && scene_visible(w, e, ids) && scene_visible(w, child, ids), "absent visibility on live entity");
+    visibility_batch_parity(w,ids);stale_visibility_batch(w,ids,p);
     Visibility hidden{false};
     check(ecs_add(w, e, ids.visibility, &hidden) == ECS_OK && !scene_visible(w, e, ids) && !scene_visible(w, child, ids) &&
               ecs_remove(w, e, ids.visibility) == ECS_OK && scene_visible(w, e, ids) && scene_visible(w, child, ids),
           "visibility toggles");
+    check(ecs_add(w,e,ids.visibility,&hidden)==ECS_OK,"hidden batch");visibility_batch_parity(w,ids);
+    check(ecs_remove(w,e,ids.visibility)==ECS_OK,"restore visibility");
 #ifdef VEINGINE_ECS_CHECK_ACCESS
     const EcsAccess access[]{{ids.local,EcsAccessMode::Read},{ids.global,EcsAccessMode::Write},{ids.parent,EcsAccessMode::Read}};
     EcsAccessScope scope{};
     check(ecs_lock_structure(w)&&ecs_access_begin(&scope,w,access,3),"minimal hierarchy declarations");
     check(hierarchy_update(h,w,ids)==HIERARCHY_OK&&ecs_access_end(&scope),"hierarchy only reads local and parent columns");
     ecs_unlock_structure(w);
+    const EcsAccess reads[]{{ids.parent,EcsAccessMode::Read},{ids.visibility,EcsAccessMode::Read}};
+    check(ecs_lock_structure(w)&&ecs_access_begin(&scope,w,reads,2),"minimal visibility declarations");
+    visibility_batch_parity(w,ids);check(ecs_access_end(&scope),"visibility declared access");ecs_unlock_structure(w);
+    EcsQuery vq{};EcsBatch vb{};VisibilityBatch vv{};
+    check(ecs_query_begin(w,{&ids.parent,1},{},&vq)==ECS_OK&&ecs_query_next(&vq,&vb)==ECS_OK,"visibility batch before scope");
+    const EcsAccess wrong[]{{ids.visibility,EcsAccessMode::Read}};
+    check(ecs_lock_structure(w)&&ecs_access_begin(&scope,w,wrong,1),"unapproved parent read scope");
+    check(!scene_visibility_batch(vb,ids,&vv)&&!ecs_access_end(&scope),"undeclared parent read rejected");ecs_unlock_structure(w);
 #else
     check(hierarchy_update(h, w, ids) == HIERARCHY_OK, "hierarchy update");
 #endif
@@ -262,15 +297,18 @@ int main(int argc, char **argv) {
     check(ecs_set(w, p, ids.parent, &cycle) == ECS_OK && hierarchy_update(h, w, ids) == HIERARCHY_CYCLE && !scene_visible(w,child,ids) &&
               near(matrix(w, ids, child).values[13], 4),
           "cycle does not publish");
+    visibility_batch_parity(w,ids);
     Parent no_parent{};
     check(ecs_set(w, p, ids.parent, &no_parent) == ECS_OK && ecs_despawn(w, p) == ECS_OK &&
               hierarchy_update(h, w, ids) == HIERARCHY_INVALID && !scene_visible(w,child,ids),
           "stale parent rejected");
+    visibility_batch_parity(w,ids);
     check(!scene_visible(w, p, ids) && !scene_visible(w, {}, ids), "invalid and stale entities invisible");
     auto reused = spawn(w, ids, Transform{});
     check(!scene_visible(w, p, ids) && scene_visible(w, reused, ids) && reused.index == p.index &&
               reused.generation != p.generation && hierarchy_update(h, w, ids) == HIERARCHY_INVALID,
           "generation validated");
+    visibility_batch_parity(w,ids);
     check(ecs_set(w, e, ids.parent, &no_parent) == ECS_OK && hierarchy_update(h, w, ids) == HIERARCHY_OK &&
               near(matrix(w, ids, child).values[12], 2) && hierarchy_stats(h).allocated_bytes == bytes,
           "reparent updates matrix without allocations");

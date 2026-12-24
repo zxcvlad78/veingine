@@ -1,4 +1,6 @@
 #include "client/render/render.hpp"
+#include "client/render/environment_view.hpp"
+#include "client/ui/console_overlay.hpp"
 #include "client/app/util.hpp"
 #include "client/render/view.hpp"
 #include "client/input/select_input.hpp"
@@ -71,7 +73,8 @@ bool draw(void *opaque, const loop::LoopFrame *frame) {
     }
     if(!fog_present(c)){status(c,"Fog presentation failed.");c.failed=true;return false;}
     if(!camera_pose(c)){status(c,"Camera update failed.");c.failed=true;return false;}
-    const auto *weather=environment_sample(c.match->environment);
+    const auto *weather=environment_sample(c.match->environment);EnvironmentDrawSettings environment{};
+    if(!weather||!c.environment_config||!environment_draw_settings(*c.config,*c.environment_config,*weather,&environment)){c.failed=true;return false;}
     // Set listener and source poses before the single shared ECS hierarchy pass.
     if(!advance_audio(c,audio_seconds,true))return false;
     c.view_valid=true;
@@ -92,8 +95,7 @@ bool draw(void *opaque, const loop::LoopFrame *frame) {
     glDisable(GL_BLEND);
     glDisable(GL_SCISSOR_TEST);
     glDepthMask(GL_TRUE);
-    const auto *bg = c.config->colors.clear;
-    glClearColor(bg[0]*weather->tone.clear[0],bg[1]*weather->tone.clear[1],bg[2]*weather->tone.clear[2],1);
+    glClearColor(environment.clear[0],environment.clear[1],environment.clear[2],1);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glDisable(GL_FRAMEBUFFER_SRGB); // scene radiance remains linear until post
     const r3::Vec3 shadow_center{c.cx,c.view.target.y,c.cz};
@@ -102,7 +104,7 @@ bool draw(void *opaque, const loop::LoopFrame *frame) {
         float(c.h-c.config->hud_height),c.view.target.y,shadow_center,c.config->shadow_caster_margin,c.config->shadow_extent);
     const r3::ShadowView sv{shadow_center,shadow_extent,shadow_extent,c.config->shadow_depth,c.config->shadow_bias,true};
     profile_mark(c.profile,ProfileBoundary::start);
-    const r3::PbrWind wind{weather->wind,{weather->wind_direction[0],weather->wind_direction[1]}};
+    const auto &wind=environment.wind;
     bool ok=r3::shadow_draw(c.shadow,c.present.ecs,c.render_ids,c.light,sv,&c.error,c.visual_seconds,&wind);
     profile_mark(c.profile,ProfileBoundary::shadow_end);
     if(ok){
@@ -114,9 +116,7 @@ bool draw(void *opaque, const loop::LoopFrame *frame) {
     if(ok)ok=client_impact_fx_draw(c.impact_fx,c.vp,c.view,weather->tone.direct,&c.error,
         [](void *ctx,float x,float z){return surveyed(*static_cast<Client *>(ctx),x,z);},&c);
     if(ok){
-        auto rain=c.environment_config->rain_fx;
-        for(unsigned i=0;i<3;++i)rain.colour[i]=fminf(16.f,rain.colour[i]*weather->tone.sky[i]);
-        ok=client_weather_fx_draw(&c.weather_fx,rain,c.vp,c.view,weather->rain,weather->wind,
+        ok=client_weather_fx_draw(&c.weather_fx,environment.rain,c.vp,c.view,weather->rain,weather->wind,
                                   weather->wind_direction,c.visual_seconds,&c.error);
     }
     profile_mark(c.profile,ProfileBoundary::color_end);
@@ -134,6 +134,7 @@ bool draw(void *opaque, const loop::LoopFrame *frame) {
         selected,c.selection.count!=0,started,c.visual_seconds,&c.error);
     ok=ok&&hud(c);profile_mark(c.profile,ProfileBoundary::ui_end);
     ok=ok&&profile_collect(&c.profile);
+    if(ok)console_overlay_frame_record(c,started,SDL_GetTicksNS());
     c.failed |= !ok;
     return ok;
 }

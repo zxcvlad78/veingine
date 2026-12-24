@@ -71,8 +71,8 @@ int main() {
     auto h = request(server, file, "bind.skmesh", bytes, sizeof(bytes));
     auto *mesh = static_cast<const r::Mesh3D *>(a::asset_get(server, h, file));
     check(mesh && mesh->joint_count == 2 && mesh->frames == 1 && mesh->textured && mesh->layout_valid &&
-              !mesh->has_bounds,
-          "resident skinned metadata, no unsafe culling");
+              !mesh->has_bounds&&mesh->has_bind_bounds&&mesh->bounds.min[0]==-.5f&&mesh->bounds.max[0]==.5f,
+          "resident skinned bind-only metadata, no unsafe culling");
     verify_attributes(*mesh);
     uint32_t program{};
     const char *vs = R"(#version 330 core
@@ -106,7 +106,7 @@ in vec3 value;out vec4 color;void main(){color=vec4(value,1.);}
           "rigid encoder");
     const auto rigid_h = request(server, file, "rigid.mesh", rigid_bytes, sizeof(rigid_bytes));
     const auto *rigid_mesh = static_cast<const r::Mesh3D *>(a::asset_get(server, rigid_h, file));
-    check(rigid_mesh && !rigid_mesh->joint_count && rigid_mesh->has_bounds,
+    check(rigid_mesh && !rigid_mesh->joint_count && rigid_mesh->has_bounds&&!rigid_mesh->has_bind_bounds,
           "same file type loads legacy geometry");
     r::Mesh3D stream{};
     check(r::mesh_create(&stream, &error) &&

@@ -40,6 +40,34 @@ static void registry_capacity(){
           ecs_stats(w).components==needed+1,"exact retained UI registry plus app intent");
     ecs_destroy(w);
 }
+static void retained_frame(){
+    auto *w=ecs_create({8,ui_component_count(),8});UiComponents ids{};
+    auto *t=ui_tree_create({8,4,0});auto *ctx=ui_create({4096,16,8,1,{}});
+    check(w&&t&&ctx&&ui_register_components(w,&ids)==ECS_OK,"frame registry");
+    Node panel{};panel.width=px(60);panel.height=px(40);panel.padding=all(px(8));
+    panel.overflow_x=panel.overflow_y=Overflow::Clip;
+    auto r=spawn(w,ids,panel);
+    Frame f{};f.texture=2;f.border=4;
+    check(ecs_add(w,r,ids.frame,&f)==ECS_OK,"attach frame");
+    Node child{};child.width=px(80);child.height=px(30);child.flex_shrink=0;
+    auto b=spawn(w,ids,child,{r,0});
+    Interaction hit{};check(ecs_add(w,b,ids.interaction,&hit)==ECS_OK,"pickable child");
+    check(ui_tree_layout(t,w,ids,{0,0,100,100})==TREE_OK,"frame independent layout");
+    check(rect(computed(w,ids,r).content,8,8,44,24),"frame does not alter content");
+    UiInput in{{59,15},0,true,true,false,0,nullptr,0};UiTreeRoute route{};
+    check(ui_tree_interact(t,in,&route)==TREE_OK&&!route.pointer_consumed&&
+          !static_cast<const Interaction *>(ecs_get_const(w,b,ids.interaction))->pressed,"clipped child cannot hit frame chrome");
+    in={{15,15},0,false,false,true,0,nullptr,0};check(ui_tree_interact(t,in)==TREE_OK,"release");
+    in={{15,15},0,true,true,false,0,nullptr,0};check(ui_tree_interact(t,in,&route)==TREE_OK&&route.pointer_consumed&&
+          static_cast<const Interaction *>(ecs_get_const(w,b,ids.interaction))->pressed,"visible child pick unaffected");
+    UiDrawData d{};
+    check(ui_begin(ctx,{0,0,100,100},{})==UI_OK&&ui_tree_draw(t,ctx)==TREE_OK&&ui_end(ctx)==UI_OK&&
+          ui_draw_data(ctx,&d)==UI_OK&&d.vertex_count>0&&d.vertices[0].position[0]==0&&d.vertices[0].position[1]==0,
+          "frame uses border box not content box");
+    f.rail_ratio=0;check(ecs_set(w,r,ids.frame,&f)==ECS_OK&&ui_tree_layout(t,w,ids,{0,0,100,100})==TREE_INVALID,
+          "invalid authored frame rejected before publishing layout");
+    ui_destroy(ctx);ui_tree_destroy(t);ecs_destroy(w);
+}
 static void layout_tests() {
     auto *w = ecs_create({100, 64, 16});
     UiComponents ids{};
@@ -346,6 +374,165 @@ static void popup_interaction(){
     check(ui_tree_stats(t).allocated_bytes==bytes,"popup routing allocates no new scratch");
     ui_destroy(ctx);ui_tree_destroy(t);ecs_destroy(w);
 }
+static void retained_slider(){
+    auto *w=ecs_create({32,ui_component_count(),16});UiComponents ids{};
+    check(w&&ui_register_components(w,&ids)==ECS_OK,"slider registry");
+    auto *tree=ui_tree_create({32,8,0});auto *ctx=ui_create({4096,128,8,1,UiStyle{}});
+    check(tree&&ctx,"slider tree/context");
+    const size_t bytes=ui_tree_stats(tree).allocated_bytes;
+    auto absolute=[](float x,float y,float width,float height){Node n{};n.position_type=PositionType::Absolute;
+        n.left=px(x);n.top=px(y);n.width=px(width);n.height=px(height);return n;};
+    const auto base=spawn(w,ids,absolute(0,0,120,40));
+    auto slider=spawn(w,ids,absolute(10,10,100,20),{{},1});
+    const FocusTarget focus{};const Interaction interaction{};
+    Slider initial{0,10,0,3,0,false};
+    const UiColor track{.2f,.2f,.2f,1},fill{.8f,.3f,.1f,1},thumb{.9f,.9f,.9f,1};
+    SliderStyle skin{track,fill,thumb,{.3f,.3f,.3f,1},{.4f,.4f,.4f,1},
+                     track,track,track,track,fill,4,10,0};
+    check(ecs_add(w,base,ids.interaction,&interaction)==ECS_OK&&ecs_add(w,base,ids.focus,&focus)==ECS_OK&&
+          ecs_add(w,slider,ids.slider,&initial)==ECS_OK&&ecs_add(w,slider,ids.slider_style,&skin)==ECS_OK&&
+          ecs_has(w,slider,ids.interaction)&&static_cast<const FocusTarget *>(ecs_get_const(w,slider,ids.focus))->enabled,
+          "slider requires interaction and focus via bundle");
+    auto layout=[&](){return ui_tree_layout(tree,w,ids,{0,0,120,40});};
+    auto value=[&](){return *static_cast<const Slider *>(ecs_get_const(w,slider,ids.slider));};
+    auto state=[&](EcsEntity e){return *static_cast<const Interaction *>(ecs_get_const(w,e,ids.interaction));};
+    UiTreeRoute route{};auto input=[&](UiPoint p={},bool down=false,bool press=false,bool release=false,uint32_t keys=0){
+        return ui_tree_interact(tree,{p,0,down,press,release,keys,nullptr,0},&route);};
+    check(layout()==TREE_OK&&input({60,20},true,true,false,UI_HOME)==TREE_OK&&value().changed&&near(value().value,6)&&
+          state(slider).pressed&&!state(base).pressed&&route.focused==slider&&route.pointer_consumed&&!route.keyboard_target.generation,
+          "actual pointer, step and focus; pointer beats simultaneous keyboard");
+    check(input({65,20},true)==TREE_OK&&near(value().value,6)&&!value().changed&&state(slider).held,"same quantized value emits no change");
+    check(input({200,20},false,false,true)==TREE_OK&&near(value().value,10)&&value().changed&&state(slider).released&&
+          route.pointer_consumed&&!state(base).clicked,"captured release outside clamps to endpoint");
+    check(input({},false,false,false,UI_LEFT)==TREE_OK&&near(value().value,9)&&value().changed&&route.keyboard_consumed&&
+          !route.keyboard_target.generation,"partial final step moves to last interior lattice point");
+    check(input({},false,false,false,UI_LEFT)==TREE_OK&&near(value().value,6)&&value().changed,"keyboard left step");
+    check(input()==TREE_OK&&!value().changed,"change event clears next input");
+    check(ui_begin(ctx,{0,0,120,40},{})==UI_OK&&ui_tree_draw(tree,ctx)==TREE_OK&&ui_end(ctx)==UI_OK,"actual slider geometry draw");
+    UiDrawData draw{};check(ui_draw_data(ctx,&draw)==UI_OK&&draw.vertex_count==18&&draw.command_count==1&&
+        near(draw.vertices[0].position[0],15)&&near(draw.vertices[0].position[1],18)&&near(draw.vertices[1].position[0],105)&&
+        near(draw.vertices[7].position[0],69)&&near(draw.vertices[12].position[0],64)&&near(draw.vertices[13].position[0],74)&&
+        near(draw.vertices[6].color[0],fill.r)&&near(draw.vertices[12].color[0],thumb.r),"authored skin, thumb and fill are real vertices");
+    check(input({},false,false,false,UI_HOME)==TREE_OK&&near(value().value,0)&&input({},false,false,false,UI_END)==TREE_OK&&
+        near(value().value,10)&&input({},false,false,false,UI_RIGHT)==TREE_OK&&!value().changed,"Home End and clamp");
+    check(input({60,20},true,true)==TREE_OK&&state(slider).held,"capture prior to disable");
+    const Disabled disabled{};
+    check(ecs_add(w,slider,ids.disabled,&disabled)==ECS_OK&&layout()==TREE_OK&&ui_tree_focus(tree,slider)==TREE_INVALID&&
+        input({30,20},false,false,true)==TREE_OK&&route.pointer_consumed&&!state(base).clicked&&!state(slider).released&&!value().changed,
+        "disable cancels capture, consumes release, and rejects focus");
+    check(input({60,20},true,true)==TREE_OK&&route.pointer_consumed&&!state(base).pressed&&!state(slider).pressed&&
+        input({60,20},false,false,true)==TREE_OK&&route.pointer_consumed&&!state(base).clicked,"disabled top widget blocks underlying full gesture");
+    check(input({},false,false,false,UI_TAB)==TREE_OK&&route.focused==base,"disabled skipped by Tab");
+    check(ecs_remove(w,slider,ids.disabled)==ECS_OK&&layout()==TREE_OK&&ui_tree_focus(tree,slider)==TREE_OK&&
+        input({60,20},true,true)==TREE_OK&&state(slider).held,"re-enabled slider captures again");
+    const auto old=slider;
+    check(ecs_despawn(w,slider)==ECS_OK&&input({},false,false,true)==TREE_STALE&&route.pointer_consumed,"stale tree on destroyed capture");
+    slider=spawn(w,ids,absolute(10,10,100,20),{{},1});
+    check(slider!=old&&ecs_add(w,slider,ids.slider,&initial)==ECS_OK&&layout()==TREE_OK&&
+        input({60,20},false,false,true)==TREE_OK&&route.pointer_consumed&&!state(slider).released&&!state(base).clicked&&!value().changed,
+        "recycled entity never inherits capture");
+    const Slider continuous{-10,10,0,0,2,false};
+    check(ecs_set(w,slider,ids.slider,&continuous)==ECS_OK&&layout()==TREE_OK&&ui_tree_focus(tree,slider)==TREE_OK&&
+        input({},false,false,false,UI_RIGHT)==TREE_OK&&near(value().value,2)&&
+        input({35,20},true,true)==TREE_OK&&near(value().value,-5),"continuous drag and authored keyboard increment");
+    check(input({-100,20},false,false,true)==TREE_OK&&near(value().value,-10),"continuous release clamps min");
+    const Slider fixed{4,4,4,0,0};
+    check(ecs_set(w,slider,ids.slider,&fixed)==ECS_OK&&layout()==TREE_OK&&ui_tree_focus(tree,slider)==TREE_INVALID&&
+        input({60,20},true,true)==TREE_OK&&route.pointer_consumed&&!state(base).pressed&&!value().changed&&
+        input({100,20},false,false,true)==TREE_OK&&route.pointer_consumed&&!state(base).clicked&&near(value().value,4),
+        "fixed range is implicitly disabled and blocks underlying gesture");
+    check(ui_begin(ctx,{0,0,120,40},{})==UI_OK&&ui_tree_draw(tree,ctx)==TREE_OK&&ui_end(ctx)==UI_OK,"fixed slider draw finite");
+    const auto before=computed(w,ids,slider).rect;
+    const Slider malformed[]{{1,0,0,0,1},{0,1,NAN,0,1},{0,1,2,0,1},{0,1,0,-1,1},{0,1,0,0,0},
+                             {0,INFINITY,0,0,1},{0,1,0,0,INFINITY}};
+    for(auto invalid:malformed)check(ecs_set(w,slider,ids.slider,&invalid)==ECS_OK&&layout()==TREE_INVALID&&
+        rect(computed(w,ids,slider).rect,before.x,before.y,before.width,before.height),"invalid slider fails before layout publish");
+    check(ecs_set(w,slider,ids.slider,&initial)==ECS_OK,"restore valid slider");
+    skin.thumb_width=NAN;
+    check(ecs_add(w,slider,ids.slider_style,&skin)==ECS_OK&&layout()==TREE_INVALID,"invalid skin rejected");
+    check(ui_tree_stats(tree).allocated_bytes==bytes,"slider no extra frame memory");
+    ui_destroy(ctx);ui_tree_destroy(tree);ecs_destroy(w);
+}
+static void retained_text_field(){
+    auto *w=ecs_create({32,ui_component_count(),16});UiComponents ids{};
+    check(w&&ui_register_components(w,&ids)==ECS_OK,"text field registry");
+    auto *tree=ui_tree_create({32,8,0});auto *ctx=ui_create({4096,128,8,1,UiStyle{}});
+    check(tree&&ctx,"text field tree/context");
+    const size_t reserved=ui_tree_stats(tree).allocated_bytes;
+    // Sorted glyphs, fixed advance; a scaled TextFont doubles cursor advance.
+    const UiGlyph glyphs[]{{63,4,8,0,8,5,{0,0,.1f,.1f}},{65,4,8,0,8,5,{0,0,.1f,.1f}},
+                           {66,4,8,0,8,5,{0,0,.1f,.1f}},{1040,4,8,0,8,5,{0,0,.1f,.1f}}};
+    const UiFont font{glyphs,4,10,8,1,63,10};
+    const TextFont normal{&font,10},scaled{&font,20};
+    const TextColor white{{1,1,1,1}};const TextFieldStyle skin{{.2f,.4f,.7f,1},{1,1,1,1},{.4f,.4f,.4f,1},1};
+    auto absolute=[](float x,float y,float width,float height){Node n{};n.position_type=PositionType::Absolute;
+        n.left=px(x);n.top=px(y);n.width=px(width);n.height=px(height);n.padding=all(px(2));return n;};
+    const auto a=spawn(w,ids,absolute(0,0,120,40));
+    auto b=spawn(w,ids,absolute(10,0,20,30),{{},1});
+    char first[16]="A",second[8]="AB",replacement[8]="AB",modal_text[8]="A";
+    auto attach=[&](EcsEntity e,char *buffer,size_t cap,const TextFont &f){
+        const TextField field{buffer,cap};
+        return ecs_add(w,e,ids.text_font,&f)==ECS_OK&&ecs_add(w,e,ids.text_field,&field)==ECS_OK&&
+            ecs_add(w,e,ids.text_color,&white)==ECS_OK&&ecs_add(w,e,ids.text_field_style,&skin)==ECS_OK;
+    };
+    check(attach(a,first,sizeof(first),normal)&&attach(b,second,sizeof(second),scaled)&&ecs_has(w,b,ids.interaction)&&
+          static_cast<const FocusTarget *>(ecs_get_const(w,b,ids.focus))->enabled,"field requires interaction/focus/font");
+    auto layout=[&](){return ui_tree_layout(tree,w,ids,{0,0,120,80});};
+    auto field=[&](EcsEntity e){return *static_cast<const TextField *>(ecs_get_const(w,e,ids.text_field));};
+    UiTreeRoute route{};auto input=[&](UiPoint p={},bool down=false,bool press=false,bool release=false,uint32_t keys=0,const char *s=nullptr,size_t bytes=0){
+        return ui_tree_interact(tree,{p,0,down,press,release,keys,s,bytes},&route);};
+    const char paste[]="\xD0\x90\xD0\x90\n\xff\xF0\x9F\x98\x80";
+    check(layout()==TREE_OK&&input({18,8},true,true,false,UI_SELECT_ALL,paste,sizeof(paste)-1)==TREE_OK&&
+        route.focused==b&&route.pointer_consumed&&route.keyboard_consumed&&!route.keyboard_target.generation&&
+        field(b).changed&&!field(a).changed&&!strcmp(first,"A")&&!strcmp(second,"\xD0\x90\xD0\x90"),
+        "overlap single input grant, UTF-8 bounded paste filters invalid scalars");
+    check(input({18,8},false,false,true)==TREE_OK&&!field(b).changed&&input({},false,false,false,UI_END)==TREE_OK&&
+        input({},false,false,false,UI_LEFT|UI_BACKSPACE)==TREE_OK&&field(b).changed&&!strcmp(second,"\xD0\x90"),
+        "UTF-8 scalar navigation/delete not byte deletion");
+    check(input({},false,false,false,UI_TAB,"B",1)==TREE_OK&&route.focused==a&&!field(a).changed&&!field(b).changed,
+        "Tab consumed and does not insert text");
+    check(input({},false,false,false,UI_END,"B",1)==TREE_OK&&field(a).changed&&!strcmp(first,"AB")&&
+        input({},false,false,false,UI_ENTER)==TREE_OK&&field(a).submitted&&!field(a).changed,"independent typed events and submit");
+    check(input({},false,false,false,UI_SHIFT|UI_TAB)==TREE_OK&&route.focused==b&&!field(a).submitted,"reverse Tab cycles fields");
+    memcpy(second,"AB",3);
+    TextField reset{second,sizeof(second)};
+    check(ecs_set(w,b,ids.text_field,&reset)==ECS_OK&&layout()==TREE_OK&&input({18,8},true,true)==TREE_OK&&
+        field(b).edit.cursor==1&&field(b).edit.anchor==1,"scaled glyph midpoint maps to original byte boundary");
+    check(input({18,8},false,false,true)==TREE_OK&&input({},false,false,false,UI_END,"ABABA",5)==TREE_OK&&
+        field(b).edit.cursor==7&&field(b).edit.scroll>0,"long text reveals scaled caret inside content");
+    check(ui_begin(ctx,{0,0,120,80},{})==UI_OK&&ui_tree_draw(tree,ctx)==TREE_OK&&ui_end(ctx)==UI_OK,"draw both real fields");
+    UiDrawData draw{};check(ui_draw_data(ctx,&draw)==UI_OK&&draw.vertex_count>0&&draw.command_count>=2,"field glyph and caret vertices");
+    bool clipped=false;for(uint32_t i=0;i<draw.command_count;++i)if(rect(draw.commands[i].clip,12,2,16,26))clipped=true;
+    check(clipped,"text and caret scissored to content");
+    const Disabled disabled{};
+    check(ecs_add(w,b,ids.disabled,&disabled)==ECS_OK&&layout()==TREE_OK&&ui_tree_focus(tree,b)==TREE_INVALID&&
+        input({18,8},true,true,false,0,"B",1)==TREE_OK&&route.pointer_consumed&&
+        input({18,8},false,false,true)==TREE_OK&&!field(a).changed&&!field(b).changed&&!strcmp(first,"AB"),
+        "disabled field blocks pointer, rejects focus and text");
+    check(ecs_remove(w,b,ids.disabled)==ECS_OK&&layout()==TREE_OK&&ui_tree_focus(tree,a)==TREE_OK,"restore field");
+    const auto popup=spawn(w,ids,absolute(40,40,60,30),{{},2});const auto child=spawn(w,ids,absolute(0,0,40,22),{popup,0});
+    const Popup modal{false,true,true,true};
+    check(ecs_add(w,popup,ids.popup,&modal)==ECS_OK&&attach(child,modal_text,sizeof(modal_text),normal)&&
+          layout()==TREE_OK&&ui_tree_popup_open(tree,popup)==TREE_OK&&layout()==TREE_OK,
+          "modal field layout");
+    check(ui_tree_focused(tree)==child&&input({},false,false,false,UI_END,"B",1)==TREE_OK&&!strcmp(modal_text,"AB")&&
+        !strcmp(first,"AB")&&input({},false,false,false,UI_ESCAPE,"B",1)==TREE_OK&&route.closed_popup==popup&&
+        ui_tree_focused(tree)==a&&!strcmp(first,"AB"),"modal sole focus and Escape input cannot leak");
+    check(input({18,8},true,true)==TREE_OK&&route.focused==b,"capture before recycle");
+    auto old=b;
+    check(ecs_despawn(w,b)==ECS_OK&&input({18,8},false,false,true)==TREE_STALE&&route.pointer_consumed,"stale field capture");
+    b=spawn(w,ids,absolute(10,0,20,30),{{},1});
+    check(b!=old&&attach(b,replacement,sizeof(replacement),normal)&&layout()==TREE_OK&&
+          input({18,8},false,false,true)==TREE_OK&&route.pointer_consumed&&!field(b).changed&&!strcmp(replacement,"AB"),
+          "recycled field cannot inherit capture");
+    const auto before=computed(w,ids,b).rect;
+    char malformed[3]{char(0xff),'A',0},not_null[2]{'A','B'};
+    const TextField invalid[]{{nullptr,2},{malformed,sizeof(malformed)},{not_null,sizeof(not_null)}};
+    for(auto invalid_field:invalid)check(ecs_set(w,b,ids.text_field,&invalid_field)==ECS_OK&&layout()==TREE_INVALID&&
+         rect(computed(w,ids,b).rect,before.x,before.y,before.width,before.height),"malformed field fails before layout publication");
+    check(ui_tree_stats(tree).allocated_bytes==reserved,"retained edit scratch bounded");
+    ui_destroy(ctx);ui_tree_destroy(tree);ecs_destroy(w);
+}
 static uint64_t ns() {
     timespec t{};
     check(clock_gettime(CLOCK_MONOTONIC, &t) == 0, "clock");
@@ -417,10 +604,12 @@ int main(int argc, char **argv) {
           ecs_stats(small).components==before.components&&ecs_stats(small).allocated_bytes==before.allocated_bytes,
           "atomic UI bundle exhausted without consuming IDs");
     ecs_destroy(small);
-    registry_capacity();
+    registry_capacity();retained_frame();
     layout_tests();
     grid_and_invalid_mapping();
     interaction();
     popup_interaction();
+    retained_slider();
+    retained_text_field();
     puts("ECS UI tests passed");
 }

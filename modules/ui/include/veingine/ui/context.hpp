@@ -23,7 +23,10 @@ enum UiKey : uint32_t {
     UI_ESCAPE = 1u << 7,
     UI_SHIFT = 1u << 8, // held modifier
     UI_SELECT_ALL = 1u << 9,
-    UI_TAB = 1u << 10
+    UI_TAB = 1u << 10,
+    UI_SPACE = 1u << 11,
+    UI_UP = 1u << 12,
+    UI_DOWN = 1u << 13
 };
 struct UiInput {
     UiPoint mouse;
@@ -33,6 +36,8 @@ struct UiInput {
     const char *text; // UTF-8 bytes, may be null if text_bytes == 0; borrowed through ui_end; disjoint from
                       // editable buffers
     size_t text_bytes;
+    uint64_t time_ns{}; // caller monotonic timestamp; stationary pointer snapshots advance hover
+    bool pointer_available=true; // hover hint availability: false on window focus/pointer loss or cancellation
 };
 struct UiStats {
     uint32_t vertices, commands;

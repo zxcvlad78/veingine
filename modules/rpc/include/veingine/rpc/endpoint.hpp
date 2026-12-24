@@ -31,6 +31,8 @@ struct Rpc {
 net::NetResult rpc_open(Rpc* rpc, session::NetServer* server, RpcConfig config);
 net::NetResult rpc_open(Rpc* rpc, session::NetClient* client, RpcConfig config);
 void rpc_close(Rpc* rpc);
+// Cold erasure of the endpoint-owned encoded scratch after sensitive calls.
+void rpc_clear_scratch(Rpc* rpc);
 // A direct local transport close surfaces disconnected session events followed by pending call events.
 net::NetResult rpc_poll(Rpc* rpc, uint64_t now_ms, RpcEvent* event);
 net::NetResult rpc_call(Rpc* rpc, session::NetPeerId peer, RpcMethodId method, const void* data, size_t size,

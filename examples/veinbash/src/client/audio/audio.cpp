@@ -187,6 +187,11 @@ bool create_zone(ClientAudio *a,Zone &z){
     if(z.definition.kind==ZONE_OBJECTS){
         for(uint32_t i=0;i<c.object_count;++i){
             const auto &object=c.objects[i];if(!bound_mesh(z,map_object_mesh(c,object)))continue;
+            if(object.resource){
+                const auto e=world_map_object(*a->world,i);uint64_t quantity{};
+                if(!inventory_deposit_remaining(logistics_inventory(const_cast<Logistics *>(a->logistics)),e,&quantity))return false;
+                if(!quantity){if(e.index>=a->world->max_entities)return false;a->depletion_generations[e.index]=e.generation;continue;}
+            }
             const auto &position=a->object_anchors[i];
             if(!add_anchor(a,z,position.x,position.y,position.z))return false;
         }

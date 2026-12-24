@@ -76,6 +76,7 @@ InventoryStatus inventory_seed(InventoryLedger *, ecs::EcsEntity owner, ecs::Ecs
 // stock quantities and occupied reservations. Never grants items after seal.
 InventoryStatus inventory_seed_slots(InventoryLedger *,ecs::EcsEntity owner,ecs::EcsEntity actor);
 void inventory_finish_bootstrap(InventoryLedger *);
+bool inventory_bootstrap_finished(const InventoryLedger *);
 // Exact identity is the actual ECS item handle. Location is a native ECS
 // payload; container list is just its derived dense traversal index.
 struct ItemInstanceView {ecs::EcsEntity entity,container;uint32_t resource,slot;uint32_t durability,maximum;};
@@ -90,8 +91,17 @@ InventoryStatus inventory_loot_instance(InventoryLedger *,const World &,ecs::Ecs
 InventoryStatus inventory_equip_slot(InventoryLedger *,ecs::EcsEntity owner,ecs::EcsEntity actor,
                                     uint32_t slot,uint32_t resource);
 InventoryStatus inventory_unequip_slot(InventoryLedger *,ecs::EcsEntity owner,ecs::EcsEntity actor,uint32_t slot);
+// Atomically release all actually occupied matching slots without transferring
+// or destroying any item. The owner-thread predicate is pure and must remain
+// stable for preflight and commit (used by physical capability loss).
+using InventorySlotRelease=bool (*)(void *,uint32_t slot);
+InventoryStatus inventory_release_matching_slots(InventoryLedger *,ecs::EcsEntity owner,ecs::EcsEntity actor,InventorySlotRelease,void *);
 // Valid empty slot returns inventory_no_item; incompatible/invalid slot fails.
 bool inventory_slot_resource(const InventoryLedger *,ecs::EcsEntity actor,uint32_t slot,uint32_t *out);
+// Occupied equipment only (commodity and unique items), no quantities or
+// instance identity. Read-only owner-thread traversal; order is unspecified.
+using InventoryEquippedVisitor=bool (*)(void *,uint32_t slot,uint32_t resource);
+bool inventory_visit_equipped(const InventoryLedger *,ecs::EcsEntity actor,InventoryEquippedVisitor,void *);
 bool inventory_equipped_quantity(const InventoryLedger *,ecs::EcsEntity actor,uint32_t resource,uint64_t *out);
 // Read-only authored slot layout and suitability. UI can choose explicitly,
 // or select first empty compatible slot (then first occupied compatible).

@@ -64,7 +64,8 @@ static veingine::net::NetResult session_step(NetSession *session, NetSessionConf
     if (session->state == net_session_empty)
         return result(veingine::net::net_ok);
     if (session->state == net_session_connecting || session->state == net_session_wait_hello ||
-        session->state == net_session_wait_welcome) {
+        session->state == net_session_wait_welcome || session->state == net_session_tls_client ||
+        session->state == net_session_tls_server) {
         if (expired(now, session->started_ms, config.handshake_timeout_ms))
             return session_event(session, event, net_session_timeout, result(veingine::net::net_system_error, 0, ETIMEDOUT),
                                  true);
@@ -80,10 +81,22 @@ static veingine::net::NetResult session_step(NetSession *session, NetSessionConf
             return result(veingine::net::net_ok);
         if (r.status != veingine::net::net_ok)
             return session_fault(session, event, r);
-        r = session_queue_version(session, control_hello, config.version);
-        if (r.status != veingine::net::net_ok)
-            return session_fault(session, event, r);
-        session->state = net_session_wait_welcome;
+        if(session->peer.tls)session->state=net_session_tls_client;
+        else {
+            r=session_queue_version(session,control_hello,config.version);
+            if(r.status!=veingine::net::net_ok)return session_fault(session,event,r);
+            session->state=net_session_wait_welcome;
+        }
+    }
+    if(session->state==net_session_tls_client||session->state==net_session_tls_server){
+        const auto r=veingine::net::net_peer_handshake(&session->peer);
+        if(r.status==veingine::net::net_would_block)return result(veingine::net::net_ok);
+        if(r.status!=veingine::net::net_ok)return session_fault(session,event,r);
+        if(session->state==net_session_tls_client){
+            const auto hello=session_queue_version(session,control_hello,config.version);
+            if(hello.status!=veingine::net::net_ok)return session_fault(session,event,hello);
+            session->state=net_session_wait_welcome;
+        }else session->state=net_session_wait_hello;
     }
 
     veingine::net::NetResult r = veingine::net::net_peer_flush(&session->peer);
@@ -100,16 +113,14 @@ static veingine::net::NetResult session_step(NetSession *session, NetSessionConf
                 return session_fault(session, event, r);
         }
         if (!session->peer.tx_count && !session->disconnect_pending && !session->write_shutdown) {
-            r = veingine::net::net_tcp_shutdown_write(session->peer.socket);
-            if (r.status != veingine::net::net_ok)
-                return session_fault(session, event, r);
-            session->write_shutdown = true;
+            r=veingine::net::net_peer_shutdown_write(&session->peer);
+            if(r.status==veingine::net::net_ok)session->write_shutdown=true;
+            else if(r.status!=veingine::net::net_would_block)return session_fault(session,event,r);
         }
         // Drain incoming bytes during half-close, so two peers can close simultaneously
         // even when both send buffers are full. No new application data is accepted.
         if (!session->read_shutdown) {
-            r = veingine::net::net_tcp_receive(session->peer.socket, session->peer.rx,
-                                session->peer.max_payload + veingine::net::net_frame_header_size);
+            r=veingine::net::net_peer_drain(&session->peer);
             if (r.status == veingine::net::net_closed && !r.error) {
                 session->read_shutdown = true;
             } else if (r.status != veingine::net::net_ok && r.status != veingine::net::net_would_block) {
@@ -130,6 +141,10 @@ static veingine::net::NetResult session_step(NetSession *session, NetSessionConf
     r = veingine::net::net_peer_receive(&session->peer, &message);
     if (r.status == veingine::net::net_would_block)
         return result(veingine::net::net_ok);
+    if(session->peer.tls&&r.status==veingine::net::net_closed&&!r.error&&session->state==net_session_active){
+        session->state=net_session_closing;session->started_ms=now;session->read_shutdown=true;
+        return result(veingine::net::net_ok);
+    }
     if (r.status != veingine::net::net_ok)
         return session_fault(session, event, r);
     if (message.channel != control_channel) {
@@ -213,7 +228,8 @@ static NetSession *server_find(NetServer *server, NetPeerId peer) {
 veingine::net::NetResult net_server_open(NetServer *server, const veingine::net::NetAddress *local, int backlog, uint32_t max_peers,
                           NetSessionConfig config) {
     if (!server || server->listener.fd >= 0 || server->slots || server->poll_owner || !max_peers ||
-        sizeof(NetSession) > SIZE_MAX / max_peers || !valid_session_config(config))
+        sizeof(NetSession) > SIZE_MAX / max_peers || !config.accept_retry_ms || config.pending_admission_limit>max_peers || !valid_session_config(config) ||
+        !veingine::net::net_security_valid(config.security,veingine::net::NetTlsRole::server))
         return result(veingine::net::net_invalid);
     NetSession *slots = static_cast<NetSession *>(calloc(max_peers, sizeof(NetSession)));
     if (!slots)
@@ -224,6 +240,9 @@ veingine::net::NetResult net_server_open(NetServer *server, const veingine::net:
     if (r.status != veingine::net::net_ok) {
         free(slots);
         return r;
+    }
+    if(config.security.context&&!veingine::net::net_tls_context_retain(config.security.context)){
+        veingine::net::net_close(&server->listener);free(slots);return result(veingine::net::net_invalid);
     }
     server->slots = slots;
     server->capacity = max_peers;
@@ -240,6 +259,7 @@ void net_server_close(NetServer *server) {
     for (uint32_t i = 0; i < server->capacity; ++i)
         session_clear(&server->slots[i]);
     free(server->slots);
+    veingine::net::net_tls_context_release(server->config.security.context);
     const void *poll_owner = server->poll_owner;
     *server = {};
     // Closing transport storage does not release a higher-level owner's borrow.
@@ -256,6 +276,34 @@ size_t net_server_peer_count(const NetServer *server) {
     return count;
 }
 
+// Linux accept4 can report resource pressure or a pending error on the
+// incoming connection. These are not failures of an established peer or
+// the listening socket. Do not mask invalid descriptors/configuration.
+static bool retryable_admission(veingine::net::NetResult r, veingine::net::NetSocket listener) {
+    if (r.status != veingine::net::net_system_error && r.status != veingine::net::net_closed)
+        return false;
+    switch (r.error) {
+        case EMFILE: case ENFILE: case ENOBUFS: case ENOMEM:
+        case ECONNABORTED: case ECONNRESET: case EPROTO: case ENETDOWN:
+        case ENOPROTOOPT: case EHOSTDOWN: case ENONET: case EHOSTUNREACH:
+        case ENETUNREACH:
+            return true;
+        case EOPNOTSUPP: {
+            // Linux can report this as a pending connection error, but it
+            // also indicates an invalid non-listening socket. Check on error.
+            int listening{}; socklen_t size = sizeof(listening);
+            return getsockopt(listener.fd, SOL_SOCKET, SO_ACCEPTCONN, &listening, &size) == 0 && listening;
+        }
+        default: return false;
+    }
+}
+
+static void defer_admission(NetServer *server, uint64_t now, veingine::net::NetResult reason) {
+    server->admission_delayed = true;
+    server->admission_retry_started_ms = now;
+    server->pending_accept_error = reason;
+}
+
 veingine::net::NetResult net_server_poll(NetServer *server, uint64_t now, NetSessionEvent *event,
                                          const void *poll_owner) {
     if (!event)
@@ -264,7 +312,12 @@ veingine::net::NetResult net_server_poll(NetServer *server, uint64_t now, NetSes
     if (!server || !server->slots || server->poll_owner != poll_owner)
         return result(veingine::net::net_invalid);
     veingine::net::NetResult accept_error = result(veingine::net::net_ok);
-    if (!server->stopping) {
+    if (!server->stopping && server->listener.fd < 0)
+        accept_error = result(veingine::net::net_invalid);
+    else if (!server->stopping && (!server->config.pending_admission_limit||
+             server->pending_admissions<server->config.pending_admission_limit) && (!server->admission_delayed ||
+             expired(now, server->admission_retry_started_ms, server->config.accept_retry_ms))) {
+        server->admission_delayed = false;
         // Accept at most one peer per poll; when full, let the bounded OS backlog reject or wait.
         for (uint32_t i = 0; i < server->capacity; ++i) {
             NetSession *session = &server->slots[i];
@@ -275,14 +328,15 @@ veingine::net::NetResult net_server_poll(NetServer *server, uint64_t now, NetSes
             if (r.status == veingine::net::net_would_block)
                 break;
             if (r.status != veingine::net::net_ok) {
-                // Descriptor exhaustion or listener failure must never starve established peers.
-                accept_error = r;
+                if (retryable_admission(r, server->listener)) defer_admission(server, now, r);
+                else accept_error = r;
                 break;
             }
-            r = veingine::net::net_peer_attach(&session->peer, &socket, server->config.buffers);
+            r = veingine::net::net_peer_attach(&session->peer, &socket, server->config.buffers,server->config.security);
             if (r.status != veingine::net::net_ok) {
                 veingine::net::net_close(&socket);
-                accept_error = r;
+                if (retryable_admission(r, server->listener)) defer_admission(server, now, r);
+                else accept_error = r;
                 break;
             }
             const uint64_t generation = allocate_generation();
@@ -292,8 +346,9 @@ veingine::net::NetResult net_server_poll(NetServer *server, uint64_t now, NetSes
                 break;
             }
             session->generation = generation;
-            session->state = net_session_wait_hello;
+            session->state = session->peer.tls?net_session_tls_server:net_session_wait_hello;
             session->started_ms = now;
+            if(server->config.pending_admission_limit)++server->pending_admissions;
             break;
         }
     }
@@ -302,7 +357,9 @@ veingine::net::NetResult net_server_poll(NetServer *server, uint64_t now, NetSes
         server->cursor = i == server->capacity - 1 ? 0 : i + 1;
         NetSession *session = &server->slots[i];
         const NetPeerId id{i, session->generation};
+        const bool reserved=server->config.pending_admission_limit&&session->state!=net_session_empty&&!session->admitted;
         veingine::net::NetResult r = session_step(session, server->config, now, event);
+        if(reserved&&session->state==net_session_empty){if(!server->pending_admissions)return result(veingine::net::net_invalid);--server->pending_admissions;}
         if (r.status != veingine::net::net_ok)
             return r;
         if (event->kind != net_session_none) {
@@ -310,9 +367,24 @@ veingine::net::NetResult net_server_poll(NetServer *server, uint64_t now, NetSes
             return result(veingine::net::net_ok);
         }
     }
-    // A real session event takes priority. When none is pending, report the accept failure
-    // after giving all existing peers a chance to progress.
-    return accept_error;
+    // A real session event takes priority. Report retryable admission
+    // faults once without aborting callers' authority loops or busy-spinning.
+    if (accept_error.status != veingine::net::net_ok)
+        return accept_error;
+    if (server->pending_accept_error.status != veingine::net::net_ok) {
+        event->kind = net_session_accept_deferred;
+        event->result = server->pending_accept_error;
+        server->pending_accept_error = {};
+    }
+    return result(veingine::net::net_ok);
+}
+
+veingine::net::NetResult net_server_admit(NetServer *server, NetPeerId peer) {
+    auto *session=server_find(server,peer);
+    if(!session||!server->config.pending_admission_limit||!server->pending_admissions||
+       session->state!=net_session_active||session->admitted)return result(veingine::net::net_invalid);
+    session->admitted=true;--server->pending_admissions;
+    return result(veingine::net::net_ok);
 }
 
 veingine::net::NetResult net_server_send(NetServer *server, NetPeerId id, uint16_t channel, uint16_t type, const void *data,
@@ -352,6 +424,8 @@ veingine::net::NetResult net_server_shutdown(NetServer *server, uint64_t now) {
     if (!server || !server->slots)
         return result(veingine::net::net_invalid);
     server->stopping = true;
+    server->pending_accept_error = {};
+    server->admission_delayed = false;
     veingine::net::net_close(&server->listener);
     for (uint32_t i = 0; i < server->capacity; ++i) {
         NetSession *session = &server->slots[i];
@@ -361,6 +435,7 @@ veingine::net::NetResult net_server_shutdown(NetServer *server, uint64_t now) {
                 return r;
         } else if (session->state != net_session_empty && session->state != net_session_closing &&
                    session->state != net_session_rejecting) {
+            if(server->config.pending_admission_limit&&!session->admitted&&server->pending_admissions)--server->pending_admissions;
             session_clear(session);
         }
     }
@@ -369,14 +444,15 @@ veingine::net::NetResult net_server_shutdown(NetServer *server, uint64_t now) {
 
 veingine::net::NetResult net_client_open(NetClient *client, const veingine::net::NetAddress *remote, NetSessionConfig config,
                           uint64_t now) {
-    if (!client || client->session.state != net_session_empty || client->poll_owner || !valid_session_config(config))
+    if (!client || client->session.state != net_session_empty || client->poll_owner || !valid_session_config(config) ||
+        !veingine::net::net_security_valid(config.security,veingine::net::NetTlsRole::client))
         return result(veingine::net::net_invalid);
     veingine::net::NetSocket socket{};
     veingine::net::NetResult r = veingine::net::net_tcp_connect(&socket, remote);
     if (r.status != veingine::net::net_ok && r.status != veingine::net::net_would_block)
         return r;
     const bool pending = r.status == veingine::net::net_would_block;
-    r = veingine::net::net_peer_attach(&client->session.peer, &socket, config.buffers);
+    r = veingine::net::net_peer_attach(&client->session.peer, &socket, config.buffers,config.security);
     if (r.status != veingine::net::net_ok) {
         veingine::net::net_close(&socket);
         return r;
@@ -388,9 +464,11 @@ veingine::net::NetResult net_client_open(NetClient *client, const veingine::net:
     }
     client->session.generation = generation;
     client->config = config;
+    // The active peer retains the context. Clear this view when it ends.
     client->session.started_ms = now;
     client->session.state = net_session_connecting;
-    if (!pending) {
+    if(!pending&&client->session.peer.tls)client->session.state=net_session_tls_client;
+    else if (!pending) {
         r = session_queue_version(&client->session, control_hello, config.version);
         if (r.status != veingine::net::net_ok) {
             session_clear(&client->session);
@@ -402,8 +480,7 @@ veingine::net::NetResult net_client_open(NetClient *client, const veingine::net:
 }
 
 void net_client_close(NetClient *client) {
-    if (client)
-        session_clear(&client->session);
+    if(client){session_clear(&client->session);client->config.security={};}
 }
 
 veingine::net::NetResult net_client_poll(NetClient *client, uint64_t now, NetSessionEvent *event,
@@ -415,6 +492,7 @@ veingine::net::NetResult net_client_poll(NetClient *client, uint64_t now, NetSes
         return result(veingine::net::net_invalid);
     const NetPeerId id{0, client->session.generation};
     const auto r = session_step(&client->session, client->config, now, event);
+    if(client->session.state==net_session_empty)client->config.security={};
     if (r.status == veingine::net::net_ok && event->kind != net_session_none)
         event->peer = id;
     return r;

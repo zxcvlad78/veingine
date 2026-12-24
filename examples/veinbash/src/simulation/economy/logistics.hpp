@@ -94,6 +94,8 @@ bool logistics_retire_dead_actor(Logistics *,ecs::EcsEntity);
 void logistics_finish_bootstrap(Logistics *);
 bool logistics_bootstrap_finished(const Logistics *);
 ecs::EcsEntity logistics_deposit_entity(const Logistics *, uint32_t index);
+// Resolve the actual native deposit component; verifies derived list membership.
+bool logistics_deposit_index(const Logistics *,ecs::EcsEntity,uint32_t *out);
 // Resolve actual source transform and authored access range, not initial coordinates.
 bool logistics_deposit_access(const Logistics *,uint32_t index,LogisticsAccess *);
 // Assignment replaces an old task only after authority/tool/targets validated.

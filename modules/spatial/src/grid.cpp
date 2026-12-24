@@ -75,19 +75,23 @@ static uint32_t cell(const Grid *g, float x, float z) {
     return axis_cell(z, c.min_z, c.cell_size, c.rows) * c.columns +
            axis_cell(x, c.min_x, c.cell_size, c.columns);
 }
+static bool contains(const Grid *g, float x, float z) {
+    const auto &c = g->config;
+    return isfinite(x) && isfinite(z) && x >= c.min_x && z >= c.min_z &&
+           x < g->max_x && z < g->max_z;
+}
+bool grid_contains(const Grid *g, float x, float z) { return g && contains(g, x, z); }
 SpatialStatus grid_rebuild(Grid *g, const Point *points, uint32_t count) {
     if (!g || (count && !points))
         return SPATIAL_INVALID;
     if (count > g->config.max_points)
         return SPATIAL_LIMIT;
-    const auto &c = g->config;
     memset(g->scratch, 0, size_t(g->cells) * sizeof(uint32_t));
     // Validate before touching published offsets or points. Scratch alone may
     // change on rejection and is cleared by the next rebuild.
     for (uint32_t i = 0; i < count; ++i) {
         const auto &p = points[i];
-        if (!isfinite(p.x) || !isfinite(p.z) || p.x < c.min_x || p.z < c.min_z || p.x >= g->max_x ||
-            p.z >= g->max_z)
+        if (!contains(g, p.x, p.z))
             return SPATIAL_INVALID;
         ++g->scratch[cell(g, p.x, p.z)];
     }

@@ -1,20 +1,11 @@
-#include "simulation/economy/construction.hpp"
+#include "simulation/economy/construction_detail.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/query.hpp"
 #include <math.h>
 #include <stdlib.h>
 
 namespace veingine::examples::veinbash {
-struct Construction {
-    World *world;
-    Actors *actors;
-    Logistics *logistics;
-    const EconomyDefinitions *defs;
-    ecs::EcsComponent task;
-    ecs::EcsEntity *completed; // reusable, cold reserve only; remove sparse state after query
-    uint32_t capacity, remaining;
-};
-namespace {
+namespace construction_detail {
 template <typename T> const T *get(const Construction *c,ecs::EcsEntity e,ecs::EcsComponent id){
     return static_cast<const T *>(ecs::ecs_get_const(c->world->ecs,e,id));
 }
@@ -78,10 +69,8 @@ bool count_or_busy(const Construction *c,ecs::EcsEntity worker,uint32_t *count,b
     if(busy)*busy=assigned;
     return true;
 }
-bool reserve_completion(Construction *c) {
-    uint32_t count{};
-    if(!count_or_busy(c,{},&count,nullptr)||count>=c->world->max_entities)return false;
-    const uint32_t required=count+1;
+bool reserve_completion_capacity(Construction *c,uint32_t required) {
+    if(required>c->world->max_entities)return false;
     if(required<=c->capacity)return true;
     uint32_t capacity=c->capacity?c->capacity:1;
     while(capacity<required){
@@ -93,6 +82,10 @@ bool reserve_completion(Construction *c) {
     if(!next)return false;
     c->completed=next;c->capacity=capacity;
     return true;
+}
+bool reserve_completion(Construction *c) {
+    uint32_t count{};
+    return count_or_busy(c,{},&count,nullptr)&&count<c->world->max_entities&&reserve_completion_capacity(c,count+1);
 }
 ConstructionStatus route_status(ActorStatus s) {
     if(s==ACTORS_OK)return CONSTRUCTION_OK;
@@ -118,13 +111,14 @@ void pause(Construction *c,ConstructionTask &t,ConstructionStatus status,bool st
     if(stop)stop_matching(c,t);
     t.worker={};t.route={};t.phase=CONSTRUCTION_PAUSED;t.status=status;
 }
-} // namespace
+} // namespace construction_detail
+using namespace construction_detail;
 Construction *construction_create(World *w,Actors *actors,Logistics *log,const EconomyDefinitions *defs,uint32_t site_limit) {
     if(!w||!w->ecs||!w->content||!actors||!log||!logistics_inventory(log)||!defs||defs->content!=w->content||
        !defs->buildings||defs->building_count!=w->content->building_count)return nullptr;
     auto *c=static_cast<Construction *>(calloc(1,sizeof(Construction)));
     if(!c)return nullptr;
-    c->world=w;c->actors=actors;c->logistics=log;c->defs=defs;c->remaining=site_limit;
+    c->world=w;c->actors=actors;c->logistics=log;c->defs=defs;c->remaining=c->site_limit=site_limit;
     if(ecs::ecs_register(w->ecs,{sizeof(ConstructionTask),alignof(ConstructionTask),ecs::ECS_SPARSE},&c->task)!=ecs::ECS_OK){
         free(c);return nullptr;
     }

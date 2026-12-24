@@ -21,6 +21,13 @@ static void observe(v::MinimapMarkerCache &cache,const v::MinimapMarker *records
 }
 static void dirty_marker_semantics(){
     v::TerrainDefinition t{};t.columns=4;t.rows=3;t.cell_size=.7f;
+    v::TerrainCellRect cell{};
+    check(v::minimap_cell_rect(t,11,&cell)&&cell.x0==3&&cell.z0==2&&cell.x1==4&&cell.z1==3&&
+          !v::minimap_cell_rect(t,12,&cell)&&!v::minimap_cell_rect(t,UINT32_MAX,&cell),
+          "shared projection/authored cell geometry and bounds");
+    check(v::minimap_entity_priority(false,false)<v::minimap_entity_priority(false,true)&&
+          v::minimap_entity_priority(false,true)<v::minimap_entity_priority(true,false)&&
+          v::minimap_entity_priority(true,true)==UINT8_MAX,"shared marker priority without overflow");
     v::MinimapMarkerCache cache{};check(!v::minimap_markers_init(&cache,8,1)&&v::minimap_markers_init(&cache,8,8*sizeof(v::MinimapMarker)),"explicit record budget");
     uint8_t fog[12]{v::FOG_UNKNOWN,v::FOG_EXPLORED,v::FOG_VISIBLE,v::FOG_VISIBLE,v::FOG_VISIBLE,v::FOG_VISIBLE},actual[48]{},reference[48]{};
     v::MinimapMarker records[]{{{0,0,3,1},{.2f,.4f,.1f},112,true},{{1,0,2,1},{1,.5f,0},160,true},

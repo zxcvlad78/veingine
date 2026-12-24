@@ -68,8 +68,8 @@ UiInteraction ui_control(UiContext *c, UiId id, UiRect r) {
 bool ui_text_selection(const UiContext *c, UiId id, size_t *first, size_t *last) {
     if (!c || !id || c->focus != id || !first || !last)
         return false;
-    *first = c->cursor < c->anchor ? c->cursor : c->anchor;
-    *last = c->cursor > c->anchor ? c->cursor : c->anchor;
+    *first = c->edit.cursor < c->edit.anchor ? c->edit.cursor : c->edit.anchor;
+    *last = c->edit.cursor > c->edit.anchor ? c->edit.cursor : c->edit.anchor;
     return true;
 }
 static bool style_valid(const UiStyle &s) {

@@ -1,0 +1,9 @@
+match_config{
+ players={{id="blue",start="west",place_at_start=true},{id="red",start="east",place_at_start=true},{id="green",start="north",place_at_start=true},{id="gold",start="south",place_at_start=true}},
+ spawns={{owner="blue",definition="worker",x=-3.5,z=-4.5},{owner="red",definition="worker",x=7.5,z=-4.5},{owner="green",definition="worker",x=-3.5,z=6.5},{owner="gold",definition="worker",x=7.5,z=6.5}},
+ appearances={},tick_hz=60,max_entities=128,max_components=64,max_archetypes=96,
+ actor_limit=8,body_limit=16,corpse_loot_range=1.5,route_count=4,flow_budget_mib=1,
+ terrain_budget_mib=1,identity_budget_mib=1,fog_budget_mib=1,detour_near_metres=2,detour_max_metres=4,
+ order_queue_capacity=4,order_queue_budget_mib=1,inventory_stacks=128,inventory_terms=16,
+ inventory_budget_mib=1,economy_budget_mib=1,construction_limit=8,
+ workers=0,job_grain=8,job_min_items=8,job_min_cost=64,estimated_move_cost=1}

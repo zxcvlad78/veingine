@@ -1,9 +1,14 @@
 #pragma once
 #include "content/client_config.hpp"
-#include "veingine/ui/types.hpp"
+#include "veingine/ui/draw.hpp"
 #include "veingine/ui/font.hpp"
 #include "veingine/ecs/types.hpp"
 namespace veingine::examples::veinbash {
+inline constexpr int hud_min_window_width=960,hud_min_window_height=640;
+inline constexpr uint32_t hud_vertex_budget=65536; // bounded UI draw storage
+inline constexpr uint32_t hud_ring_samples=32;
+using HudGroundProjector=bool (*)(void *,float,float,ui::UiPoint *);
+void hud_selection_ring(ui::UiContext *,float x,float z,float radius,float width,ui::UiColor,uint32_t samples,HudGroundProjector,void *);
 struct HudLayout {
     ui::UiRect top,top_title,top_resources,top_population,map_frame,map,details_frame,portrait,details,commands_frame,command_cells[HUD_ACTION_COUNT],global_build,commands_heading,inventory_frame,inventory_heading,inventory,status,roster,group_cells[max_control_groups];
     uint32_t group_count;
@@ -31,6 +36,8 @@ uint32_t hud_resource_page_step(const HudResourcePage &,bool forward);
 ui::UiRect hud_map_fit(ui::UiRect,float world_width,float world_depth);
 struct InventoryTotals;
 // Selected-unit details are independent of optional inventory capability.
+// Keep the actual stock quantity visible even for a long authored name.
+bool hud_headquarters_stock_text(char *,size_t,const char *name,const char *quantity);
 void hud_actor_motion_text(char *,size_t,float speed,const InventoryTotals *);
 void hud_actor_phase_text(char *,size_t,const char *phase,const char *subject,const InventoryTotals *);
 // Font metric-aware single-line label: vertical centering, bounded shrinking,
@@ -53,6 +60,8 @@ HudAction hud_hit(const HudLayout &,float x,float y);
 uint32_t hud_icon(const HudIcon *,uint32_t count,const char *key,uint32_t fallback);
 ui::UiRect hud_tile_uv(const HudArt &,uint32_t tile);
 void hud_sprite(ui::UiContext *,ui::UiTexture,const HudArt &,uint32_t tile,ui::UiRect,ui::UiColor tint);
+ui::Frame hud_frame_style(ui::UiTexture,const HudArt &,float border);
 void hud_frame(ui::UiContext *,ui::UiTexture,const HudArt &,ui::UiRect);
+void hud_lower_frame(ui::UiContext *,ui::UiTexture,const HudArt &,const HudLayout &,float width);
 void hud_divider(ui::UiContext *,ui::UiTexture,const HudArt &,float x,float y,float height);
 }

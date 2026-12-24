@@ -439,10 +439,12 @@ bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, e
             static_cast<const scene::GlobalTransform *>(ecs::ecs_batch_column_const(&b, ids.scene.global, &gs));
         if (!renderers || !transforms || ms != sizeof(MeshRenderer) || gs != sizeof(scene::GlobalTransform))
             return render_fail(e, "shadow mesh missing global transform");
+        scene::VisibilityBatch visibility{};
+        const bool prepared=scene::scene_visibility_batch(b,ids.scene,&visibility);
         for (uint32_t i = 0; i < b.count; ++i) {
             const auto &m = renderers[i];
             const auto &mat = transforms[i].matrix;
-            if (!scene::scene_visible(w, b.entities[i], ids.scene)) {
+            if (!(prepared?scene::scene_visible_at(visibility,i):scene::scene_visible(w,b.entities[i],ids.scene))) {
                 ++s->stats.culled;
                 continue;
             }

@@ -4,6 +4,7 @@
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/query.hpp"
+#include "veingine/net/replication.hpp"
 #include <float.h>
 #include <math.h>
 #include <stdlib.h>
@@ -59,13 +60,16 @@ bool collect(Actors *a) {
     a->count = 0;
     a->max_radius = 0;
     a->has_route = false;
+    const bool addressed=w.identities!=nullptr;if(addressed&&!world_identity_enabled(w))return false;
     const ecs::EcsComponent ids[]{w.scene.local,w.movement,w.motion};
     ecs::EcsQuery query{};
     if (ecs::ecs_query_begin(w.ecs, {ids, 3}, {}, &query) != ecs::ECS_OK) return false;
     ecs::EcsBatch batch{};
     ecs::EcsStatus status{};
     while ((status = ecs::ecs_query_next(&query, &batch)) == ecs::ECS_OK) {
-        size_t ps{}, os{},hs{},ms{},owners_stride{};
+        size_t ps{}, os{},hs{},ms{},owners_stride{},id_stride{};
+        const auto *identity=addressed?static_cast<const net::NetworkIdentity *>(ecs::ecs_batch_column_const(&batch,w.network_identity,&id_stride)):nullptr;
+        if(addressed&&(!identity||id_stride!=sizeof(*identity)))return false;
         auto *transforms = static_cast<scene::Transform *>(ecs::ecs_batch_column(&batch, ids[0], &ps));
         const auto *owners=static_cast<const Owner *>(ecs::ecs_batch_column(&batch,w.owner,&owners_stride));
         auto *orders=static_cast<MoveOrder *>(ecs::ecs_batch_column(&batch,w.movement,&os));
@@ -80,8 +84,11 @@ bool collect(Actors *a) {
             const float radius=float(double(motion[i].radius)*fmaxf(transforms[i].scale.x,transforms[i].scale.z));
             const auto &p = transforms[i].translation;
             if (!isfinite(p.x) || !isfinite(p.z) || !isfinite(radius) || radius <= 0) return false;
+            const auto entity=batch.entities[i];
+            const uint64_t priority=addressed?identity[i].id:(uint64_t(entity.index)<<32)|entity.generation;
+            if(!priority)return false;
             const uint32_t row = a->count++;
-            a->rows[row] = {batch.entities[i], transforms+i,orders+i,owners?owners[i].owner:ecs::EcsEntity{},radius,motion[i].speed,true};
+            a->rows[row] = {entity, transforms+i,orders+i,owners?owners[i].owner:ecs::EcsEntity{},radius,motion[i].speed,priority};
             a->old_positions[row] = {row, p.x, p.z};
             a->max_radius = fmaxf(a->max_radius, radius);
             a->has_route |= orders[i].route.generation != 0;

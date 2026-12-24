@@ -1,4 +1,8 @@
+#include "simulation/anatomy.hpp"
 #include "simulation/economy/inventory.hpp"
+#include "simulation/economy/inventory_save_access.hpp"
+#include "simulation/economy/inventory_checkpoint.hpp"
+#include "veingine/algorithm/heap_sort.hpp"
 #include "content/content.hpp"
 #include "simulation/world/world.hpp"
 #include "simulation/world/world_identity.hpp"
@@ -105,6 +109,9 @@ bool slot_allows(const InventoryLedger *l,const Container &c,uint32_t slot,uint3
     uint32_t lo=0,hi=s.allowed_count;
     while(lo<hi){const uint32_t mid=lo+(hi-lo)/2;if(s.allowed[mid]<resource)lo=mid+1;else hi=mid;}
     return lo<s.allowed_count&&s.allowed[lo]==resource;
+}
+bool slot_available(const InventoryLedger *l,const Container &c,ecs::EcsEntity actor,uint32_t slot,uint32_t resource){
+    return slot_allows(l,c,slot,resource)&&(!l->authority||!l->authority->anatomy||anatomy_slot_accepts(*l->authority,actor,slot,resource));
 }
 bool valid_slots(const InventoryLedger *l,const InventoryEquipmentSlot *slots,uint32_t count){
     if(count&&!slots)return false;
@@ -551,7 +558,7 @@ InventoryStatus inventory_equip_instance(InventoryLedger *l,ecs::EcsEntity owner
     auto *p=item_location_mut(l,item);if(!p)return INVENTORY_STALE;
     Container *c{};auto rc=authorized(l,p->container,owner,&c);if(rc!=INVENTORY_OK)return rc;
     if(!scan(l,p->container,*c,none,nullptr,nullptr))return INVENTORY_INVALID;
-    if(!slot_allows(l,*c,slot,p->resource))return INVENTORY_TOOL;
+    if(!slot_available(l,*c,p->container,slot,p->resource))return INVENTORY_TOOL;
     uint32_t current{};if(!inventory_slot_resource(l,p->container,slot,&current))return INVENTORY_INVALID;
     if(p->slot==slot)return INVENTORY_OK;
     if(current!=none)return INVENTORY_TOOL;
@@ -583,6 +590,7 @@ void inventory_finish_bootstrap(InventoryLedger *l) {
     if (l)
         l->sealed = true;
 }
+bool inventory_bootstrap_finished(const InventoryLedger *l){return l&&l->sealed;}
 bool inventory_quantity(const InventoryLedger *l, ecs::EcsEntity entity, uint32_t resource, uint64_t *out) {
     const auto *c = container(l, entity);
     Search search{};
@@ -696,6 +704,7 @@ bool inventory_integrity(const InventoryLedger *l) {
             for(auto at=c[j].item_head;at.generation;){
                 const auto *item=item_location(l,at);if(!item)return false;
                 if(item->slot!=none){
+                    if(!slot_available(l,c[j],actor,item->slot,item->resource))return false;
                     Search conflict{};ecs::EcsEntity exact{};
                     if(!scan_equipment(l,actor,c[j],item->slot,none,&conflict,nullptr)||conflict.found!=none||
                        !instance_slot(l,c[j],item->slot,&exact)||exact!=at)return false;
@@ -704,7 +713,7 @@ bool inventory_integrity(const InventoryLedger *l) {
             }
             for(uint32_t at=c[j].equipment_head;at!=none;at=l->equipment[at].next){
                 const auto resource=l->equipment[at].resource;
-                if(!inventory_quantity(l,actor,resource,&amount)||
+                if(!slot_available(l,c[j],actor,l->equipment[at].slot,resource)||!inventory_quantity(l,actor,resource,&amount)||
                    !scan_equipment(l,actor,c[j],none,resource,nullptr,&reserved)||reserved>amount)return false;
             }
         }
@@ -751,7 +760,7 @@ InventoryStatus transfer(InventoryLedger *l,ecs::EcsEntity source_owner,ecs::Ecs
     const bool slot_target=equip_slot!=none;
     if(slot_target){
         uint64_t target_reserved{};
-        ecs::EcsEntity occupied{};if(!instance_slot(l,*b,equip_slot,&occupied)||occupied.generation||!slot_allows(l,*b,equip_slot,amount.resource))return INVENTORY_TOOL;
+        ecs::EcsEntity occupied{};if(!instance_slot(l,*b,equip_slot,&occupied)||occupied.generation||!slot_available(l,*b,dst,equip_slot,amount.resource))return INVENTORY_TOOL;
         if(!scan_equipment(l,dst,*b,equip_slot,amount.resource,&target_slot,&target_reserved))return INVENTORY_INVALID;
         if(target_slot.found==none&&!l->equipment_free_count)return INVENTORY_LIMIT;
         const uint64_t available=(bs.found==none?0:l->stacks[bs.found].quantity)+amount.quantity;
@@ -785,7 +794,7 @@ InventoryStatus inventory_transfer_and_equip_slot(InventoryLedger *l,ecs::EcsEnt
 InventoryStatus inventory_equip_slot(InventoryLedger *l,ecs::EcsEntity owner,ecs::EcsEntity actor,uint32_t slot,uint32_t resource){
     Container *c{};auto result=authorized(l,actor,owner,&c);
     if(result!=INVENTORY_OK)return result;
-    ecs::EcsEntity occupied{};if(unique_resource(l,resource)||!instance_slot(l,*c,slot,&occupied)||occupied.generation||!slot_allows(l,*c,slot,resource))return INVENTORY_TOOL;
+    ecs::EcsEntity occupied{};if(unique_resource(l,resource)||!instance_slot(l,*c,slot,&occupied)||occupied.generation||!slot_available(l,*c,actor,slot,resource))return INVENTORY_TOOL;
     Search existing{},stock{};uint64_t reserved{};
     if(!scan_equipment(l,actor,*c,slot,resource,&existing,&reserved)||
        !scan(l,actor,*c,resource,nullptr,&stock))return INVENTORY_INVALID;
@@ -805,11 +814,69 @@ InventoryStatus inventory_unequip_slot(InventoryLedger *l,ecs::EcsEntity owner,e
     if(existing.found==none)return INVENTORY_OK;
     release_equipment(l,*c,existing);return INVENTORY_OK;
 }
+InventoryStatus inventory_release_matching_slots(InventoryLedger *l,ecs::EcsEntity owner,ecs::EcsEntity actor,
+                                                 InventorySlotRelease select,void *context){
+    Container *c{};const auto result=authorized(l,actor,owner,&c);
+    if(result!=INVENTORY_OK)return result;
+    if(!select||l->equipment_free_count>l->max_equipment||!scan(l,actor,*c,none,nullptr,nullptr)||
+       !scan_equipment(l,actor,*c,none,none,nullptr,nullptr))return INVENTORY_INVALID;
+    // All reads and ownership/quantity/slot conflict checks precede mutation.
+    // The static slot scan remains valid for a slot about to lose capability.
+    uint32_t releasing=0;
+    for(uint32_t at=c->equipment_head;at!=none;at=l->equipment[at].next){
+        const auto &gear=l->equipment[at];if(!select(context,gear.slot))continue;
+        ecs::EcsEntity instance{};uint64_t held{},reserved{};
+        if(!instance_slot(l,*c,gear.slot,&instance)||instance.generation||
+           !inventory_quantity(l,actor,gear.resource,&held)||!scan_equipment(l,actor,*c,none,gear.resource,nullptr,&reserved)||
+           !reserved||reserved>held||releasing>=l->max_equipment-l->equipment_free_count)return INVENTORY_INVALID;
+        ++releasing;
+    }
+    for(auto at=c->item_head;at.generation;){
+        auto *item=item_location_mut(l,at);if(!item||item->container!=actor)return INVENTORY_INVALID;
+        if(item->slot!=none&&select(context,item->slot)){
+            ecs::EcsEntity exact{};Search conflict{};
+            if(!instance_slot(l,*c,item->slot,&exact)||exact!=at||
+               !scan_equipment(l,actor,*c,item->slot,none,&conflict,nullptr)||conflict.found!=none)return INVENTORY_INVALID;
+        }
+        at=item->next;
+    }
+    // No fallible operation/structural mutation remains; release reservations
+    // only, preserving exact commodity and unique item identities in stock.
+    uint32_t prior=none;
+    for(uint32_t at=c->equipment_head;at!=none;){
+        const uint32_t next=l->equipment[at].next;
+        if(select(context,l->equipment[at].slot))release_equipment(l,*c,{at,prior});
+        else prior=at;
+        at=next;
+    }
+    for(auto at=c->item_head;at.generation;){
+        auto *item=item_location_mut(l,at);
+        if(item->slot!=none&&select(context,item->slot))item->slot=none;
+        at=item->next;
+    }
+    return INVENTORY_OK;
+}
 bool inventory_slot_resource(const InventoryLedger *l,ecs::EcsEntity actor,uint32_t slot,uint32_t *out){
     const auto *c=container(l,actor);Search search{};
     if(!out||!c||slot>=c->slot_count||!scan_equipment(l,actor,*c,slot,none,&search,nullptr))return false;
     ecs::EcsEntity item{};if(!instance_slot(l,*c,slot,&item)||(item.generation&&search.found!=none))return false;
     *out=item.generation?item_location(l,item)->resource:search.found==none?inventory_no_item:l->equipment[search.found].resource;return true;
+}
+bool inventory_visit_equipped(const InventoryLedger *l,ecs::EcsEntity actor,InventoryEquippedVisitor visit,void *ctx){
+    const auto *c=container(l,actor);
+    if(!c||!visit||!scan_equipment(l,actor,*c,none,none,nullptr,nullptr))return false;
+    for(uint32_t at=c->equipment_head;at!=none;at=l->equipment[at].next){
+        const auto &gear=l->equipment[at];if(!visit(ctx,gear.slot,gear.resource))return false;
+    }
+    uint32_t count=0;
+    for(auto at=c->item_head;at.generation;){
+        if(count++>=c->item_count)return false;
+        const auto *item=item_location(l,at);
+        if(!item||item->container!=actor)return false;
+        if(item->slot!=none&&(!slot_allows(l,*c,item->slot,item->resource)||!visit(ctx,item->slot,item->resource)))return false;
+        at=item->next;
+    }
+    return count==c->item_count;
 }
 bool inventory_equipped_quantity(const InventoryLedger *l,ecs::EcsEntity actor,uint32_t resource,uint64_t *out){
     const auto *c=container(l,actor);
@@ -840,14 +907,14 @@ bool inventory_equipment_layout(const InventoryLedger *l,ecs::EcsEntity actor,co
 }
 bool inventory_slot_accepts(const InventoryLedger *l,ecs::EcsEntity actor,uint32_t slot,uint32_t resource){
     const auto *c=container(l,actor);
-    return c&&slot_allows(l,*c,slot,resource);
+    return c&&slot_available(l,*c,actor,slot,resource);
 }
 bool inventory_choose_slot(const InventoryLedger *l,ecs::EcsEntity actor,uint32_t resource,uint32_t *slot){
     const auto *c=container(l,actor);
     if(!c||!slot||!resource_valid(l,resource))return false;
     uint32_t first=none,matching=none;
     for(uint32_t i=0;i<c->slot_count;++i){
-        if(!slot_allows(l,*c,i,resource))continue;
+        if(!slot_available(l,*c,actor,i,resource))continue;
         uint32_t current{};
         if(!inventory_slot_resource(l,actor,i,&current))return false;
         if(current==inventory_no_item){*slot=i;return true;}
@@ -869,7 +936,7 @@ InventoryStatus inventory_seed_slots(InventoryLedger *l,ecs::EcsEntity owner,ecs
     // before either stock or equipment changes.
     uint32_t terms=0,slots=0,added=0;
     for(uint32_t i=0;i<c->slot_count;++i){
-        const auto item=c->slots[i].initial;if(item==none)continue;if(unique_resource(l,item))return INVENTORY_INVALID;
+        const auto item=c->slots[i].initial;if(item==none)continue;if(unique_resource(l,item)||!slot_available(l,*c,actor,i,item))return INVENTORY_INVALID;
         ecs::EcsEntity existing{};if(!instance_slot(l,*c,i,&existing)||existing.generation)return INVENTORY_INVALID;
         if(slots==l->equipment_free_count)return INVENTORY_LIMIT;
         ++slots;uint32_t k=0;
@@ -1045,5 +1112,210 @@ InventoryStatus inventory_convert(InventoryLedger *l, ecs::EcsEntity owner, ecs:
         head = &l->stacks[index].next;
     }
     return INVENTORY_OK;
+}
+namespace {
+bool save_count_component(const InventoryLedger *l,ecs::EcsComponent component,uint64_t *out){
+    *out=0;if(component==none)return true;
+    ecs::EcsQuery q{};ecs::EcsBatch b{};ecs::EcsStatus rc{};
+    if(ecs::ecs_query_begin(l->world,{&component,1},{},&q)!=ecs::ECS_OK)return false;
+    while((rc=ecs::ecs_query_next(&q,&b))==ecs::ECS_OK)*out+=b.count;
+    return rc==ecs::ECS_END;
+}
+bool save_binding(const InventoryLedger *l,const World &w){
+    return l&&l->authority==&w&&l->world==w.ecs&&l->content==w.content&&world_identity_enabled(w);
+}
+bool save_instance_valid(const InventoryLedger *l,ecs::EcsEntity item,uint32_t resource,double *mass){
+    if(!instance_mass(l,item,resource,mass))return false;
+    const auto &def=*l->content->resources[resource];
+    return !prefab_motion(def)&&!prefab_footprint(def)&&!prefab_inventory_capacity(def)&&
+           !container(l,item)&&!ecs::ecs_has(l->world,item,l->deposit);
+}
+bool save_slot_row(const InventorySaveNative &r){
+    return (r.kind==save_reservation||r.kind==save_instance)&&r.slot_or_tool!=none;
+}
+}
+bool inventory_save_visit(const InventoryLedger *l,const World &w,InventorySaveVisit visitor,void *context){
+    if(!save_binding(l,w)||!l->sealed||!visitor||!inventory_integrity(l))return false;
+    uint64_t instances{};
+    if(!save_count_component(l,w.instance_item,&instances)||instances!=l->instance_count)return false;
+    ecs::EcsQuery q{};ecs::EcsBatch b{};ecs::EcsStatus rc{};
+    if(ecs::ecs_query_begin(l->world,{&l->stock,1},{},&q)!=ecs::ECS_OK)return false;
+    while((rc=ecs::ecs_query_next(&q,&b))==ecs::ECS_OK){
+        for(uint32_t i=0;i<b.count;++i){
+            const auto e=b.entities[i];const auto *c=container(l,e);
+            if(!c||!visitor(context,{e,{},save_container}))return false;
+            for(uint32_t at=c->head;at!=none;at=l->stacks[at].next){
+                const auto &s=l->stacks[at];
+                if(unique_resource(l,s.resource)||!visitor(context,{e,{},save_stack,s.resource,none,s.quantity}))return false;
+            }
+            for(uint32_t at=c->equipment_head;at!=none;at=l->equipment[at].next){
+                const auto &s=l->equipment[at];
+                if(unique_resource(l,s.resource)||!visitor(context,{e,{},save_reservation,s.resource,s.slot,0}))return false;
+            }
+            for(auto at=c->item_head;at.generation;){
+                const auto *p=item_location(l,at);double mass{};
+                if(!p||!save_instance_valid(l,at,p->resource,&mass)||
+                   !visitor(context,{e,at,save_instance,p->resource,p->slot,0}))return false;
+                at=p->next;
+            }
+        }
+    }
+    if(rc!=ecs::ECS_END||ecs::ecs_query_begin(l->world,{&l->deposit,1},{},&q)!=ecs::ECS_OK)return false;
+    while((rc=ecs::ecs_query_next(&q,&b))==ecs::ECS_OK){
+        for(uint32_t i=0;i<b.count;++i){
+            const auto e=b.entities[i];const auto *p=static_cast<const Deposit *>(ecs::ecs_get_const(l->world,e,l->deposit));
+            if(!p||!resource_valid(l,p->resource)||unique_resource(l,p->resource)||
+               (p->required_tool!=none&&!resource_valid(l,p->required_tool))||
+               !visitor(context,{e,{},save_deposit,p->resource,p->required_tool,p->remaining}))return false;
+        }
+    }
+    return rc==ecs::ECS_END;
+}
+bool inventory_save_restore(InventoryLedger *l,const World &w,InventorySaveNative *rows,uint32_t count){
+    if(!save_binding(l,w)||l->sealed||(count&&!rows)||l->free_count!=l->max_stacks||
+       l->equipment_free_count!=l->max_equipment||l->instance_count||!inventory_integrity(l))return false;
+    uint64_t expected_containers{},expected_deposits{},expected_items{};
+    if(!save_count_component(l,l->stock,&expected_containers)||!save_count_component(l,l->deposit,&expected_deposits)||
+       !save_count_component(l,w.instance_item,&expected_items))return false;
+    uint64_t containers=0,deposits=0,stacks=0,reservations=0,items=0;
+    for(uint32_t i=0;i<count;++i){
+        const auto &r=rows[i];const auto *c=container(l,r.subject);
+        if(!ecs::ecs_alive(l->world,r.subject)||r.subject==r.item)return false;
+        if(r.kind==save_deposit){
+            const auto *p=static_cast<const Deposit *>(ecs::ecs_get_const(l->world,r.subject,l->deposit));
+            if(!p||p->resource!=r.resource||p->required_tool!=r.slot_or_tool||r.quantity>p->remaining||
+               r.item.generation||!resource_valid(l,r.resource)||unique_resource(l,r.resource)||
+               (r.slot_or_tool!=none&&!resource_valid(l,r.slot_or_tool)))return false;
+            ++deposits;continue;
+        }
+        if(!c)return false;
+        switch(r.kind){
+        case save_container:++containers;break;
+        case save_stack:
+            if(!r.quantity||!resource_valid(l,r.resource)||unique_resource(l,r.resource))return false;
+            ++stacks;break;
+        case save_reservation:
+            if(unique_resource(l,r.resource)||!slot_available(l,*c,r.subject,r.slot_or_tool,r.resource))return false;
+            ++reservations;break;
+        case save_instance:{
+            double mass{};
+            if(l->location==none||!r.item.generation||item_location(l,r.item)||!save_instance_valid(l,r.item,r.resource,&mass)||
+               (r.slot_or_tool!=none&&!slot_available(l,*c,r.subject,r.slot_or_tool,r.resource)))return false;
+            ++items;break;
+        }
+        default:return false;
+        }
+    }
+    if(containers!=expected_containers||deposits!=expected_deposits||items!=expected_items||
+       stacks>l->max_stacks||reservations>l->max_equipment||items>l->max_instances)return false;
+    // Global duplicate item identities. Every candidate unique entity must
+    // have exactly one row (membership counts above plus real tag validation).
+    if(count)algorithm::heap_sort(rows,count,[](const auto &a,const auto &b){
+        return a.item.index<b.item.index||(a.item.index==b.item.index&&a.item.generation<b.item.generation);
+    });
+    for(uint32_t i=1;i<count;++i)if(rows[i].item.generation&&rows[i].item==rows[i-1].item)return false;
+    // Same physical slot cannot reserve a commodity and a unique instance,
+    // nor two unique instances. No slot array is duplicated in save scratch.
+    if(count)algorithm::heap_sort(rows,count,[](const auto &a,const auto &b){
+        if(a.subject.index!=b.subject.index)return a.subject.index<b.subject.index;
+        const uint32_t x=save_slot_row(a)?a.slot_or_tool:none,y=save_slot_row(b)?b.slot_or_tool:none;
+        return x<y;
+    });
+    for(uint32_t i=1;i<count;++i)if(rows[i].subject==rows[i-1].subject&&save_slot_row(rows[i])&&
+       save_slot_row(rows[i-1])&&rows[i].slot_or_tool==rows[i-1].slot_or_tool)return false;
+    // Validate reserved commodity count against its actual private stack.
+    if(count)algorithm::heap_sort(rows,count,[](const auto &a,const auto &b){
+        if(a.subject.index!=b.subject.index)return a.subject.index<b.subject.index;
+        if(a.resource!=b.resource)return a.resource<b.resource;
+        return a.kind<b.kind;
+    });
+    for(uint32_t begin=0;begin<count;){
+        uint32_t end=begin;uint64_t stock=0,reserved=0;
+        while(end<count&&rows[end].subject==rows[begin].subject&&rows[end].resource==rows[begin].resource){
+            const auto &r=rows[end++];
+            if(r.kind==save_stack){if(stock)return false;stock=r.quantity;}
+            if(r.kind==save_reservation)++reserved;
+        }
+        if(reserved>stock)return false;
+        begin=end;
+    }
+    // Same mass accumulation order as scan: commodity resource order,
+    // then individual resource/handle order. No aggregate item double count.
+    if(count)algorithm::heap_sort(rows,count,[](const auto &a,const auto &b){
+        if(a.subject.index!=b.subject.index)return a.subject.index<b.subject.index;
+        if(a.kind!=b.kind)return a.kind<b.kind;
+        if(a.resource!=b.resource)return a.resource<b.resource;
+        return a.item.index<b.item.index;
+    });
+    for(uint32_t begin=0;begin<count;){
+        uint32_t end=begin,markers=0,dep=0;Totals total{};bool has_stock=false;
+        while(end<count&&rows[end].subject==rows[begin].subject){
+            const auto &r=rows[end++];
+            switch(r.kind){
+            case save_container:++markers;has_stock=true;break;
+            case save_stack:has_stock=true;if(!add_totals(l,total,r.resource,r.quantity))return false;break;
+            case save_instance:{
+                has_stock=true;double mass{};
+                if(total.units==UINT64_MAX||!save_instance_valid(l,r.item,r.resource,&mass))return false;
+                ++total.units;total.mass+=mass;break;
+            }
+            case save_reservation:has_stock=true;break;
+            case save_deposit:++dep;break;
+            default:return false;
+            }
+        }
+        if(dep>1||(!has_stock&&markers)||(has_stock&&(markers!=1||!within(*capacity(l,rows[begin].subject),total))))return false;
+        begin=end;
+    }
+    // Candidate exclusively owned by caller. Only allocation during the ECS
+    // ItemLocation insertion can fail after full read-only validation;
+    // caller discards the candidate on failure, never publishes this ledger.
+    for(uint32_t i=0;i<count;++i){
+        const auto &r=rows[i];const auto owner=ledger_owner(l,r.subject);
+        if(r.kind==save_stack&&inventory_seed(l,owner,r.subject,{r.resource,r.quantity})!=INVENTORY_OK)return false;
+        if(r.kind==save_reservation&&inventory_equip_slot(l,owner,r.subject,r.slot_or_tool,r.resource)!=INVENTORY_OK)return false;
+        if(r.kind==save_instance){
+            const ItemLocation blank{};
+            if(ecs::ecs_add(l->world,r.item,l->location,&blank)!=ecs::ECS_OK)return false;
+            auto *c=static_cast<Container *>(ecs::ecs_get(l->world,r.subject,l->stock));
+            if(!c||!instance_incoming(l,r.subject,*c,r.item,r.resource))return false;
+            auto *link=instance_insertion_link(l,*c,r.item,r.resource);
+            auto *location=item_location_mut(l,r.item);
+            if(!link||!location)return false;
+            insert_instance(*c,*link,*location,r.item,r.subject,r.resource);
+            ++l->instance_count;
+            if(r.slot_or_tool!=none&&inventory_equip_instance(l,owner,r.item,r.slot_or_tool)!=INVENTORY_OK)return false;
+        }
+        if(r.kind==save_deposit){
+            auto *p=static_cast<Deposit *>(ecs::ecs_get(l->world,r.subject,l->deposit));
+            if(!p)return false;
+            p->remaining=r.quantity;
+        }
+    }
+    if(!inventory_integrity(l))return false;
+    inventory_finish_bootstrap(l);return true;
+}
+bool inventory_checkpoint_claim(const InventoryLedger *l,CheckpointComponents m){
+    if(!l||!checkpoint_claim(m,l->stock)||!checkpoint_claim(m,l->deposit)||(l->location!=UINT32_MAX&&!checkpoint_claim(m,l->location)))return false;
+    // The full composition loader currently restores native authored capacity
+    // first. Legacy inventory-owned capacity would change detach semantics.
+    // Standalone ledger adapters retain their existing contract.
+    ecs::EcsQuery q{};ecs::EcsBatch b{};ecs::EcsStatus s{};
+    if(ecs::ecs_query_begin(l->world,{&l->stock,1},{},&q)!=ecs::ECS_OK)return false;
+    while((s=ecs::ecs_query_next(&q,&b))==ecs::ECS_OK){
+        size_t stride{};const auto *c=static_cast<const Container *>(ecs::ecs_batch_column_const(&b,l->stock,&stride));
+        if(!c||stride!=sizeof(*c))return false;
+        for(uint32_t i=0;i<b.count;++i)if(c[i].owns_capacity)return false;
+    }
+    if(s!=ecs::ECS_END||ecs::ecs_query_begin(l->world,{&l->capacity,1},{},&q)!=ecs::ECS_OK)return false;
+    // The full save uses composition as inventory authority. Owned native
+    // capacity must have an attached ledger even when every stack is empty.
+    while((s=ecs::ecs_query_next(&q,&b))==ecs::ECS_OK)
+        for(uint32_t i=0;i<b.count;++i){
+            const auto e=b.entities[i];
+            if(ledger_owner(l,e).generation&&(!container(l,e)||!l->authority||
+               (!world_alive(*l->authority,e)&&!world_corpse(*l->authority,e))))return false;
+        }
+    return s==ecs::ECS_END;
 }
 } // namespace veingine::examples::veinbash

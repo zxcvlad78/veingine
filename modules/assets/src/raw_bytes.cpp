@@ -22,9 +22,9 @@ static AssetError decode_raw_bytes(const AssetInput &input, AssetArena *arena, v
     return {ASSET_OK, 0};
 }
 
+const void *raw_bytes_asset_tag(){static const char tag{};return &tag;}
 AssetLoader raw_bytes_asset_loader() {
-    static const char tag = 0;
-    return {decode_raw_bytes, nullptr, nullptr, nullptr, &tag};
+    return {decode_raw_bytes, nullptr, nullptr, nullptr, raw_bytes_asset_tag()};
 }
 
 } // namespace veingine::assets

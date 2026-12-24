@@ -1,3 +1,4 @@
+#include <errno.h>
 #include "veingine/assets/pack.hpp"
 #include "veingine/assets/server.hpp"
 #include "veingine/assets/raw_bytes.hpp"
@@ -33,10 +34,13 @@ int main(int argc,char **argv){
     FILE *f=fopen(one,"rb"),*g=fopen(two,"rb");check(f&&g,"open packages");
     int c;do{c=fgetc(f);check(c==fgetc(g),"exact deterministic bytes");}while(c!=EOF);
     fclose(f);fclose(g);
-    check(a::asset_pack_write(root,one,keys,2,l).status!=a::ASSET_OK,"no clobber");
+    const auto exists=a::asset_pack_write(root,one,keys,2,l);
+    check(exists.status==a::ASSET_IO&&exists.detail==EEXIST,"no clobber diagnostic");
     check(a::asset_pack_write(root,two,duplicate,2,l).status==a::ASSET_INVALID,"duplicate manifest");
     check(a::asset_pack_write(root,two,invalid,1,l).status==a::ASSET_INVALID,"escaping manifest");
     check(symlink(a_path,link_path)==0,"link fixture");
+    const auto link_exists=a::asset_pack_write(root,link_path,keys,2,l);
+    check(link_exists.status==a::ASSET_IO&&link_exists.detail==EEXIST,"no clobber symlink diagnostic");
     const char *symlink_key[]{"link"};
     check(a::asset_pack_write(root,bad,symlink_key,1,l).status!=a::ASSET_OK&&access(bad,F_OK)!=0,"no symlinks or partial output");
     const char *missing[]{"missing"};
@@ -88,6 +92,8 @@ int main(int argc,char **argv){
     // Ordinary requests retain the same loader and normalized key contract.
     a::AssetConfig cfg{nullptr,16,2,4,2,128,4096,65536,512};
     auto *s=a::asset_server_create_packed(cfg,one,l);check(s,"packed server");
+    check(a::asset_server_pack(s)&&a::asset_pack_count(a::asset_server_pack(s))==2&&
+        !strcmp(a::asset_pack_entry(a::asset_server_pack(s),0)->key,"a"),"same mounted TOC");
     a::AssetTypeId type{};a::AssetHandle handle{};
     check(a::asset_register(s,a::raw_bytes_asset_loader(),&type)==a::ASSET_OK,"register raw loader");
     check(a::asset_request(s,type,"./a",0,&handle)==a::ASSET_OK,"request alias");

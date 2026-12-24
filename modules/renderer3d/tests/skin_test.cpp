@@ -106,7 +106,7 @@ int main() {
     const auto ph = request(server, palette_type, "test.rig", rig, sizeof(rig));
     const auto *palette = r::skin_palette_asset(server, ph);
     uint32_t first{}, second{}, x{}, y{};
-    check(palette && palette->joint_count == 2 && palette->frame_count == 3 &&
+    check(palette && palette->joint_count == 2 && palette->frame_count == 3 && palette->clips[0].sample_rate==30&&palette->clips[1].sample_rate==30&&
               r::skin_palette_frame(*palette, 1, 0, &first) && first == 1 &&
               r::skin_palette_frame(*palette, 1, 1, &second) && second == 2 &&
               r::skin_palette_offsets(*palette, 2, first, second, .5f, &x, &y) && x == 6 && y == 12 &&
@@ -151,6 +151,14 @@ int main() {
     e::EcsComponent lod{};
     auto *hierarchy = s::hierarchy_create(16);
     auto *scratch = r::render_create(16, server, mesh_type, texture_type, {}, 3);
+    auto *rigid_capacity=r::render_create(16,server,mesh_type,texture_type);
+    auto *skin_capacity=r::render_create(16,server,mesh_type,texture_type,{},16);
+    check(rigid_capacity&&skin_capacity&&scratch&&
+          r::render_stats(scratch).allocated_bytes==r::render_stats(rigid_capacity).allocated_bytes&&
+          r::render_stats(skin_capacity).allocated_bytes-r::render_stats(rigid_capacity).allocated_bytes==
+              16*(sizeof(r::SkinInstance3D)-sizeof(r::Instance3D)),
+          "rigid and skin staging share one max-sized batch");
+    r::render_destroy(rigid_capacity);r::render_destroy(skin_capacity);
     check(world && hierarchy && scratch && s::scene_register(world, &scene) == e::ECS_OK &&
               r::render_register(world, scene, &ids) == e::ECS_OK &&
               r::lod_register(world,ids,&lod)==e::ECS_OK,

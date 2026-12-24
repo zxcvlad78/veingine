@@ -1,6 +1,7 @@
 #pragma once
 #include "content/client_config.hpp"
 #include "content/session_catalog.hpp"
+#include "content/session_schema.hpp"
 #include "content/match_config.hpp"
 #include "content/client_visuals.hpp"
 #include "content/economy_content.hpp"
@@ -12,6 +13,7 @@
 #include "veingine/renderer3d/skin.hpp"
 #include "veingine/renderer3d/lod.hpp"
 #include "veingine/animation/asset.hpp"
+#include "client/assets/console_assets.hpp"
 
 namespace veingine::examples::veinbash {
 struct CargoMeshAsset {uint32_t resource;assets::AssetHandle mesh,material;float corpse_ground_offset{};};
@@ -33,6 +35,8 @@ struct ActorSkinAsset {
 };
 struct ClientAssets {
     assets::AssetServer *server{};
+    ConsoleAssets console;
+    SessionSchemas schemas;
     assets::AssetTypeId catalog_type{};assets::AssetHandle catalog{};
     assets::AssetTypeId content_type{}, config_type{}, mesh_type{}, texture_type{}, raw_type{}, economy_type{}, visual_type{}, srgb_type{}, material_type{}, array_linear_type{}, array_srgb_type{},rig_type{},skin_palette_type{}, hud_texture_type{},environment_type{},match_type{};
     assets::AssetHandle content{}, config{}, terrain{}, minimap{}, font{}, economy{}, visuals{}, terrain_material{}, water_mesh{}, water_material{}, hud_atlas{},menu_background{},environment{},match{};
@@ -65,8 +69,13 @@ bool client_assets_preload_ui(ClientAssets *);
 bool client_assets_load_menu_background(ClientAssets &);
 bool client_assets_release_menu_background(ClientAssets &);
 bool client_assets_select_match(ClientAssets *,const char *match_config);
+// Exact root source leases used by typed authority decoders. No reread of
+// the source between fingerprint and decode. Caller releases all leases.
+bool client_authority_sources(ClientAssets &,const SessionPaths &,uint64_t selection,assets::AssetHandle (&)[SESSION_ROLE_COUNT],uint64_t *fingerprint,const char *const *schema_keys=nullptr,uint32_t schema_count=0);
+void client_authority_release(ClientAssets &,assets::AssetHandle (&)[SESSION_ROLE_COUNT]);
 bool client_assets_preload(ClientAssets *, const char *scenario,const char *match_config,const char *economy_config,
-                           const char *visual_config, const char *environment_config);
+                           const char *visual_config, const char *environment_config,
+                           const assets::AssetHandle *authority=nullptr);
 void client_assets_destroy(ClientAssets *);
 const Content *client_content(const ClientAssets &);
 const ClientConfig *client_config(const ClientAssets &);

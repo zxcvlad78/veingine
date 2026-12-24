@@ -1,11 +1,13 @@
 #pragma once
 #include "simulation/world/map.hpp"
 #include "content/prefab.hpp"
+#include "content/map_seed.hpp"
 #include "veingine/assets/loader.hpp"
 #include <stddef.h>
 #include <float.h>
 #include <stdint.h>
 
+namespace veingine::schema {struct SchemaBundle;}
 namespace veingine::examples::veinbash {
 
 // Resource and entity definition keys remain stable across array reordering.
@@ -57,6 +59,10 @@ struct Content {
     uint32_t object_count{};
     const MapPath *paths{};
     uint32_t path_count{};
+    // Zero version: authored map, unchanged. Generation identity is separate
+    // from source bytes and must participate in future session/save negotiation.
+    uint32_t generation_version{},generation_seed{},generation_slot_cells{},generation_groundcover_first{};
+    const schema::SchemaBundle *schema_bundle{}; // external pinned owner outlives Content and every World
 };
 inline const PrefabDefinition *map_object_prefab(const Content &c,const MapObject &o){
     return c.prefabs&&o.prefab<c.prefab_count?c.prefabs+o.prefab:nullptr;
@@ -91,6 +97,15 @@ struct ContentLimits {
     // Optional project/mod native reflection descriptors, borrowed for every
     // loaded Content/AssetServer lease. Duplicate keys are rejected by ECSDB.
     const schema::Schema *const *additional_schemas{};uint32_t additional_schema_count{};
+    // Optional immutable per-load seed and version. Passed as chunk arguments; a
+    // scenario must explicitly produce matching generated terrain or fail.
+    // AssetServer users must register distinct immutable configuration/cache
+    // identity for different seeds, not mutate a borrowed live loader limit.
+    bool has_seed_override{};uint32_t seed_override{};
+    uint32_t generation_version_override{map_generation_version};
+    // Typed immutable mod schema bundle; mutually exclusive with trusted
+    // additional_schemas. Carries the authored custom insertion graph.
+    const schema::SchemaBundle *schema_bundle{};
 };
 
 // Standalone bootstrap/test: load a restricted LuaJIT text chunk returning a version=3 component prefab table.

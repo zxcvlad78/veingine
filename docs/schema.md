@@ -19,3 +19,28 @@ end
 - SchemaFile owns its descriptors, strings and default bytes until destruction. Component descriptors are readonly; use copied default bytes when adding to ECS. Native descriptors can use the same schema API after validation. The property API takes a caller-owned component pointer; validate descriptor layout and storage before invoking it. Failed parsing/formatting leaves destination unchanged.
 - Untrusted file input is limited to 1 MiB and aggregate calculated default storage to 16 MiB. Layout arithmetic is checked; duplicate keys, overlapping native fields, malformed UTF-8 and non-regular files (including FIFOs) are rejected. Entire file must validate before publication.
 - The example in `editor/assets/project.schema` is authored project data. Types, keys and defaults can be changed without recompiling the engine/editor.
+
+### Asset-backed custom ECS components
+A ready schema asset can be pinned with `asset_pin_ready` (an additional
+reference which blocks reload until `asset_unpin`). `schema_bundle_pin`
+pins the selected typed SchemaFile assets, checks the shared canonical registry
+and exposes their existing immutable descriptor graph. Destroy all consumers,
+registries and worlds before releasing the bundle. This is not a second schema
+database. Ordinary retain alone does **not** prevent reload.
+
+For insertion-time ECS dependencies, authors may opt into format
+`veingine-schema<TAB>2` and add a line inside a component:
+`require<TAB>target.component.key`. The loader must explicitly set
+`SchemaFileLimits.max_requirements` to a nonzero budget. Legacy editor and
+argument-schema consumers default to zero and reject files with edges instead
+of silently ignoring them. The component declaration's existing `required`
+column is the editor removal policy, not an insertion-time dependency.
+The shared `schema_bundle_register_combined` resolves file-authored edges
+and trusted native specs together with atomic ECS registration. Custom-to-native
+requirements are rejected by default unless the project explicitly opts in
+and validates their gameplay capabilities. An unknown
+target, duplicate edge, invalid default or cycle rejects the candidate.
+Target defaults are exactly the target schema's defaults. Native behavior
+is not inferred from custom field names. A game must include exact source
+bytes in session identity, and must actually register this graph before
+spawning; the portable field wire signature alone excludes source defaults.

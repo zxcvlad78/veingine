@@ -1,4 +1,5 @@
 #include "client/app/world_runtime.hpp"
+#include "client/render/environment_view.hpp"
 #include "client/app/util.hpp"
 #include "client/assets/lod.hpp"
 #include "client/render/view.hpp"
@@ -126,21 +127,8 @@ bool place(Client &c, unsigned side, float x, float z) {
 bool apply_environment(Client &c){
     const auto *sample=environment_sample(c.match->environment);
     if(!sample||!c.config||!c.light.generation)return false;
-    r3::DirectionalLight light{};auto &env=light.environment;env.hemisphere=true;
-    for(unsigned i=0;i<3;++i){
-        light.color[i]=c.config->colors.light[i]*c.config->sun_intensity*sample->tone.direct[i];
-        light.ambient[i]=c.config->colors.ambient[i]*sample->tone.ambient[i];
-        env.sky[i]=c.config->sky[i]*sample->tone.sky[i];
-        env.ground[i]=c.config->bounce[i]*sample->tone.ground[i];
-        env.fog_color[i]=c.config->fog[i]*sample->tone.fog_color[i];
-        env.rim_color[i]=c.config->rim[i]*sample->tone.sky[i];
-    }
-    env.rim_strength=c.config->rim_strength;env.rim_power=c.config->rim_power;
-    env.fog_density=c.config->fog_density*sample->tone.fog_density;
-    env.fog_height_falloff=c.config->fog_falloff;env.fog_base_height=c.config->fog_base;
-    float q[4]{};auto *transform=view_local(c,c.light);
-    if(!transform||!environment_light_rotation(*sample,q))return false;
-    transform->rotation={q[0],q[1],q[2],q[3]};
+    r3::DirectionalLight light{};auto *transform=view_local(c,c.light);
+    if(!environment_light_view(*c.config,*sample,&light,transform))return false;
     return ecs::ecs_set(c.present.ecs,c.light,c.render_ids.light,&light)==ecs::ECS_OK;
 }
 bool create_world(Client &c) {
@@ -170,7 +158,7 @@ bool create_world(Client &c) {
         presentation_config.max_components,presentation_config.max_archetypes);
     const uint64_t observation_bytes=uint64_t(cfg.actors.max_actors)*sizeof(MatchActorFrame)+uint64_t(capacity)*sizeof(uint32_t);
     status(c,"Create authoritative match");
-    c.match=match_create(c.content,raw,c.environment_config,cfg,{observation_bytes<=SIZE_MAX?size_t(observation_bytes):0},error,sizeof(error));
+    if(!c.match)c.match=match_create(c.content,raw,c.environment_config,cfg,{observation_bytes<=SIZE_MAX?size_t(observation_bytes):0},error,sizeof(error));
     if(!c.match){fprintf(stderr,"Match configuration: %s\n",error);return false;}
     if(c.assets.deposit_count!=c.match->economy.deposit_count)return false;
     status(c,"Register presentation components and hierarchy");
@@ -191,14 +179,19 @@ bool create_world(Client &c) {
         if(c.match->economy.buildings[i]->construction_ns&&c.assets.buildings[i].generation&&!c.assets.site_meshes[i].generation)return false;
     for(uint32_t i=0;i<c.match->economy.deposit_count;++i)
         if(!attach(c,logistics_deposit_entity(c.match->logistics,i),c.assets.deposit_meshes[i],c.assets.deposit_materials[i],UINT32_MAX))return false;
-    for(uint32_t i=0;i<c.match->player_count;++i){
-        const auto *player=static_cast<const Player *>(ecs::ecs_get_const(c.match->world.ecs,c.match->players[i].entity,c.match->world.player));
-        if(!player)return false;
-        if(player->headquarters.generation){
-            const auto def=c.match->players[i].start->building;
-            if(!attach(c,player->headquarters,c.assets.buildings[def],c.assets.building_materials[def],i))return false;
-        }
+    // Actual building entities, not initial HQ or spawn lists. This is the
+    // same publication path for new and restored matches.
+    auto &world=c.match->world;ecs::EcsQuery buildings{};ecs::EcsBatch batch{};ecs::EcsStatus query_status{};
+    if(ecs::ecs_query_begin(world.ecs,{&world.construction_state,1},{},&buildings)!=ecs::ECS_OK)return false;
+    while((query_status=ecs::ecs_query_next(&buildings,&batch))==ecs::ECS_OK)for(uint32_t i=0;i<batch.count;++i){
+        const auto entity=batch.entities[i];BuildingView b{};
+        if(!world_building_view(world,entity,&b)||b.definition>=c.assets.building_count)return false;
+        uint32_t side{};if(!match_player_index(*c.match,b.owner,&side))return false;
+        if(!attach(c,entity,b.finished?c.assets.buildings[b.definition]:c.assets.site_meshes[b.definition],
+                   b.finished?c.assets.building_materials[b.definition]:c.assets.site_materials[b.definition],side))return false;
+        if(!b.finished){if(c.pending_count>=cfg.construction_limit)return false;c.pending_sites[c.pending_count++]=entity;}
     }
+    if(query_status!=ecs::ECS_END)return false;
     if(!selection_create(&c.selection,c.match_config->actors.max_actors,c.match->world.max_entities,c.config->group_count))return false;
     c.new_actors=static_cast<ecs::EcsEntity *>(calloc(actor_body_limit(c.match_config->actors),sizeof(ecs::EcsEntity)));
     c.command_members=static_cast<ecs::EcsEntity *>(calloc(c.match_config->actors.max_actors,sizeof(ecs::EcsEntity)));
@@ -209,21 +202,17 @@ bool create_world(Client &c) {
         if(tool==inventory_no_tool)c.gather_no_tool=true;
         else if(tool<c.content->resource_count)c.gather_tools[tool]=1;
     }
-    for(uint32_t i=0;i<c.match->initial_count;++i){
-        const auto entity=c.match->initial_entities[i];ActorView actor{};
-        if(!world_actor_view(c.match->world,entity,&actor))return false;
-        const auto faction=c.match_config->spawns[i].player,definition=actor.definition;
-        if(!attach_actor(c,entity,definition,faction))return false;
-        if(faction==c.local_player&&!c.diagnostics.first_actor.generation)c.diagnostics.first_actor=entity;
+    if(!refresh_recruits(c))return false;
+    for(uint32_t i=0;i<c.rendered_actors;++i)if(world_owner(c.match->world,c.new_actors[i])==c.match->players[c.local_player].entity&&world_motion(c.match->world,c.new_actors[i])){
+        c.diagnostics.first_actor=c.new_actors[i];break;
     }
-    c.rendered_actors=c.match->initial_count;
     status(c, "Attach generated terrain mesh");
     if (!renderable(c, c.assets.terrain, c.assets.terrain_material, 0, 0, 1,false))
         return false;
     status(c,"Attach actual water surface and bridge decks");
     if(c.assets.water_mesh.generation&&!renderable(c,c.assets.water_mesh,c.assets.water_material,0,0,1,false))return false;
     const auto *bridges=client_visuals(c.assets);
-    if(!bridges||bridges->bridge_count!=c.content->terrain.bridge_count)return false;
+    if(!bridges||(c.content->terrain.bridge_count&&bridges->bridge_count!=c.content->terrain.bridge_count))return false;
     for(uint32_t i=0;i<c.assets.bridge_count;++i){
         const auto &b=c.content->terrain.bridges[i];const auto &art=bridges->bridges[i];
         float x0{},z0{},x1{},z1{};
@@ -257,7 +246,7 @@ bool create_world(Client &c) {
     c.cx = c.match->players[c.local_player].start->x;
     c.cz = c.match->players[c.local_player].start->z;
     c.height = c.config->camera_height;
-    status(c, "Found HQ first. Choose green ground.");
+    status(c,c.match->tick?"Saved match restored.":"Found HQ first. Choose green ground.");
     return true;
 }
 bool refresh_presentation(Client &c){
@@ -321,7 +310,7 @@ bool refresh_sites(Client &c){
         if(!ecs::ecs_alive(c.match->world.ecs,e)){
             c.pending_sites[i]=c.pending_sites[--c.pending_count];continue;
         }
-        BuildingView b_data{};const auto *b=owned_building(c,e,&b_data);
+        BuildingView b_data{};const auto *b=world_building_view(c.match->world,e,&b_data);
         if(!b)return false;
         if(!b->finished){++i;continue;}
         const auto mesh=c.assets.buildings[b->definition],material=c.assets.building_materials[b->definition];

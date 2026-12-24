@@ -1,5 +1,10 @@
 #include "economy_fixture.hpp"
 #include "simulation/orders.hpp"
+#include "simulation/order_checkpoint.hpp"
+#include "simulation/economy/logistics_checkpoint.hpp"
+#include "simulation/economy/inventory_checkpoint.hpp"
+#include "simulation/actors/movement_checkpoint.hpp"
+#include "simulation/world/world_identity.hpp"
 #include "content/content.hpp"
 #include "simulation/world/map.hpp"
 #include "veingine/ecs/component.hpp"
@@ -27,7 +32,7 @@ struct Fixture {
     e::EcsEntity owner{},enemy{},store{},opponent_store{},units[2]{},target{};
     uint32_t timber{},axe{};v::InventoryEquipmentSlot slot{};
 };
-static void setup(Fixture &f,uint32_t route_count=8){
+static void setup(Fixture &f,uint32_t route_count=8,bool shifted=false,bool reversed=false,bool empty_inventory=false){
     char error[256]{};const v::ContentLimits limits{4096,1<<20,4<<20,1<<16,1000000};
     check(v::content_load(&f.c,source,sizeof(source)-1,limits,error,sizeof(error)),"content");
     check(v::content_find_resource(f.c,"timber",&f.timber)&&v::content_find_resource(f.c,"axe",&f.axe),"authored resources");
@@ -37,7 +42,8 @@ static void setup(Fixture &f,uint32_t route_count=8){
     f.deposit[0]={f.timber,f.axe,5,400000000,3.5f,-5.5f,1.1f};
     f.economy.deposits=f.deposit;f.economy.deposit_count=1;
     f.economy.blocked_retry_ns=500000000;
-    check(v::world_create(&f.w,&f.c,{{32,32,32},1<<20}),"world");
+    check(v::world_create(&f.w,&f.c,{{32,32,32},1<<20,1<<20}),"world");
+    if(shifted){e::EcsEntity dummy{};check(e::ecs_spawn(f.w.ecs,{},&dummy)==e::ECS_OK,"shift candidate handles");}
     f.actors=v::actors_create(&f.w,{8,route_count,1<<20,64,4,8});
     f.log=v::logistics_create(&f.w,f.actors,&f.economy,{64,4,1<<20});
     f.construction=v::construction_create(&f.w,f.actors,f.log,&f.economy,f.w.max_entities);
@@ -48,13 +54,23 @@ static void setup(Fixture &f,uint32_t route_count=8){
     check(f.orders&&v::world_add_player(&f.w,0,&f.owner)==e::ECS_OK&&v::world_add_player(&f.w,0,&f.enemy)==e::ECS_OK,"queue runtime and owners");
     check(v::world_place_headquarters(&f.w,f.owner,-5.5f,-5.5f,&f.store)==v::PLACEMENT_OK&&
           v::world_place_headquarters(&f.w,f.enemy,-5.5f,5.5f,&f.opponent_store)==v::PLACEMENT_OK,"HQ");
-    const v::ActorSpawn spawn[]{{f.owner,0,-1.5f,-5.5f},{f.owner,0,-1.5f,-3.5f},{f.enemy,0,4.5f,4.5f}};
+    v::ActorSpawn spawn[]{{f.owner,0,-1.5f,-5.5f},{f.owner,0,-1.5f,-3.5f},{f.enemy,0,4.5f,4.5f}};
+    if(reversed){const auto tmp=spawn[0];spawn[0]=spawn[1];spawn[1]=tmp;}
     e::EcsEntity ids[3]{};
     check(v::actors_spawn(f.actors,spawn,3,ids)==v::ACTORS_OK,"spawn");
-    f.units[0]=ids[0];f.units[1]=ids[1];f.target=ids[2];
-    for(auto id:f.units)check(v::logistics_register_actor(f.log,id)==v::INVENTORY_OK,"actor stock");
+    f.units[0]=ids[reversed?1:0];f.units[1]=ids[reversed?0:1];f.target=ids[2];
+    if(reversed){
+        veingine::ecsdb::SnapshotEntity identity[32]{};uint32_t count{};uint64_t issued{},scratch[1]{};
+        check(v::world_identity_collect(f.w,identity,32,&count,&issued),"native identity collection");
+        uint32_t first=UINT32_MAX,second=UINT32_MAX;
+        for(uint32_t i=0;i<count;++i){if(identity[i].entity==ids[0])first=i;if(identity[i].entity==ids[1])second=i;}
+        check(first<second&&second<count,"reverse allocation");
+        identity[first].entity=ids[1];identity[second].entity=ids[0];
+        check(v::world_identity_restore(f.w,identity,count,issued,scratch,1),"restore source stable identities to reversed handles");
+    }
+    for(auto id:f.units)check((empty_inventory?v::logistics_checkpoint_attach_inventory(f.log,id):v::logistics_register_actor(f.log,id))==v::INVENTORY_OK,"actor stock");
     check(v::logistics_register_building(f.log,f.store)==v::INVENTORY_OK&&v::logistics_register_building(f.log,f.opponent_store)==v::INVENTORY_OK,"building stock");
-    v::logistics_finish_bootstrap(f.log);
+    if(!empty_inventory)v::logistics_finish_bootstrap(f.log);
 }
 static void shutdown(Fixture &f){v::orders_destroy(f.orders);v::combat_destroy(f.combat);v::construction_destroy(f.construction);v::logistics_destroy(f.log);v::actors_destroy(f.actors);v::world_destroy(&f.w);v::content_destroy(&f.c);}
 static v::OrderView view(Fixture &f,e::EcsEntity actor){
@@ -337,4 +353,167 @@ static void registered_commands(){
           move(f,f.units[0]).state==v::MOVE_IDLE,"registered stop overrides append, only selected worker");
     shutdown(f);
 }
-int main(){registered_commands();group_access_batch();storage_group(false);storage_group(true);gather_visibility();moves();gather_attack();stale_target();temporary_limit();ownership_and_reissue();transfer_during_pursuit();stale_player();puts("ECS orders: budget, owner, shared FIFO, transactional rejection, selected Stop, full gather and attack, stale target PASS");}
+static void checkpoint(){
+    Fixture a{},b{};setup(a);setup(b,8,true,true);
+    check(a.units[0]!=b.units[0]&&a.units[0].index<a.units[1].index&&b.units[0].index>b.units[1].index&&v::world_identity(a.w,a.units[0])==v::world_identity(b.w,b.units[0]),"stable identity differs from handles");
+    check(issue(a,{v::ORDER_MOVE,{},{},{},-1.5f,.5f},false,2).accepted==2&&
+          issue(a,{v::ORDER_MOVE,{},{},{},2.5f,.5f},true,2).accepted==2&&
+          issue(a,{v::ORDER_MOVE,{},{},{},5.5f,.5f},true,2).accepted==2,"three group destinations");
+    for(unsigned i=0;i<5;++i)tick(a);
+    for(unsigned i=0;i<2;++i){
+        const auto *t=static_cast<const s::Transform *>(e::ecs_get_const(a.w.ecs,a.units[i],a.w.scene.local));
+        check(t&&e::ecs_set(b.w.ecs,b.units[i],b.w.scene.local,t)==e::ECS_OK,"restore portable transform fixture");
+    }
+    v::MovementCheckpointRow movement[8]{};v::OrderCheckpointRow orders[16]{};uint32_t mc{},oc{};uint64_t serial{},ticket{};
+    check(v::movement_checkpoint_collect(a.actors,movement,8,&mc,&serial)&&mc==3&&
+          v::order_checkpoint_collect(a.orders,orders,16,&oc,&ticket)&&oc==6&&ticket==2,"capture active movement and FIFO");
+    check(veingine::schema::schema_valid(v::movement_checkpoint_schema)&&veingine::schema::schema_valid(v::order_checkpoint_schema),"canonical descriptors");
+    auto bad=movement[0];movement[0].goal=999999;
+    check(!v::movement_checkpoint_restore(b.actors,movement,mc,serial,1<<20)&&move(b,b.units[0]).state==v::MOVE_IDLE,"bad cell no movement mutation");
+    movement[0]=bad;
+    check(v::movement_checkpoint_restore(b.actors,movement,mc,serial,1<<20),"restore actual shared route");
+    const auto old=orders[5];orders[5].x+=1;
+    v::OrderView absent{};
+    check(!v::order_checkpoint_restore(b.orders,orders,oc,ticket,1<<20)&&!v::orders_view(b.orders,b.units[0],&absent),"mixed group ticket malformed no queue mutation");
+    orders[5]=old;
+    check(!v::order_checkpoint_restore(b.orders,orders,oc,ticket-1,1<<20)&&!v::orders_view(b.orders,b.units[0],&absent),"watermark mismatch");
+    check(v::order_checkpoint_restore(b.orders,orders,oc,ticket,1<<20),"restore actual queues");
+    check(move(b,b.units[0]).route==move(b,b.units[1]).route,"shared field rebuilt");
+    for(unsigned i=0;i<300;++i){
+        tick(a);tick(b);
+        for(unsigned j=0;j<2;++j){
+            const auto pa=pos(a,a.units[j]),pb=pos(b,b.units[j]);
+            const auto qa=view(a,a.units[j]),qb=view(b,b.units[j]);
+            check(pa.x==pb.x&&pa.z==pb.z&&qa.pending==qb.pending&&qa.active==qb.active&&qa.last==qb.last,"exact next tick and FIFO continuation");
+        }
+        if(!view(a,a.units[0]).active&&!view(a,a.units[0]).pending&&!view(a,a.units[1]).active&&!view(a,a.units[1]).pending)break;
+    }
+    check(pos(b,b.units[0]).x>4&&view(b,b.units[0]).last==v::ORDER_COMPLETED,"resumed FIFO reached final target");
+    check(issue(b,{v::ORDER_MOVE,{},{},{},1.5f,1.5f},true).accepted==1&&
+          v::order_checkpoint_collect(b.orders,orders,16,&oc,&ticket)&&ticket==3,"restored ticket watermark monotonic");
+    shutdown(a);shutdown(b);
+}
+static void checkpoint_single_route(){
+    Fixture a{},b{};setup(a);setup(b,8,true);
+    check(issue(a,{v::ORDER_MOVE,{},{},{},7.5f,-5.5f},false).accepted==1,"singleton movement command");
+    for(unsigned i=0;i<5;++i)tick(a);
+    const auto *t=static_cast<const s::Transform *>(e::ecs_get_const(a.w.ecs,a.units[0],a.w.scene.local));
+    check(t&&e::ecs_set(b.w.ecs,b.units[0],b.w.scene.local,t)==e::ECS_OK,"restore singleton transform");
+    v::MovementCheckpointRow movement[8]{};v::OrderCheckpointRow orders[16]{};uint32_t mc{},oc{};uint64_t serial{},ticket{};
+    check(v::movement_checkpoint_collect(a.actors,movement,8,&mc,&serial)&&
+          v::order_checkpoint_collect(a.orders,orders,16,&oc,&ticket),"singleton checkpoint");
+    const auto id=v::world_identity(a.w,a.units[0]);
+    const v::MovementCheckpointRow *active=nullptr;
+    for(uint32_t i=0;i<mc;++i)if(movement[i].actor==id)active=movement+i;
+    check(active&&active->goal!=UINT32_MAX&&active->destination==active->goal&&!active->tree,"single target uses no tree and destination is explicit goal");
+    check(v::movement_checkpoint_restore(b.actors,movement,mc,serial,1<<20)&&
+          v::order_checkpoint_restore(b.orders,orders,oc,ticket,1<<20),"singleton restore");
+    for(unsigned i=0;i<100;++i){
+        tick(a);tick(b);const auto pa=pos(a,a.units[0]),pb=pos(b,b.units[0]);
+        const auto qa=view(a,a.units[0]),qb=view(b,b.units[0]);
+        check(pa.x==pb.x&&pa.z==pb.z&&qa.active==qb.active&&qa.last==qb.last,"singleton next tick continuation");
+        if(!qa.active)break;
+    }
+    check(view(b,b.units[0]).last==v::ORDER_COMPLETED,"singleton restored reaches destination");
+    shutdown(a);shutdown(b);
+}
+static void checkpoint_retry(){
+    Fixture a{},b{};setup(a,1);setup(b,1,true,true);
+    check(issue(a,{v::ORDER_MOVE,{},{},{},7.5f,-5.5f},false).accepted==1&&
+          v::orders_issue(a.orders,a.owner,a.units+1,1,{v::ORDER_MOVE,{},{},{},3.5f,3.5f},true).accepted==1,"active route with pending retry");
+    tick(a);check(view(a,a.units[1]).last==v::ORDER_WAITING,"source retry");
+    check(issue(a,{v::ORDER_STOP},false).accepted==1,"free route before save");
+    tick(a);tick(a); // part of authored retry elapsed, not yet ready
+    const auto *t=static_cast<const s::Transform *>(e::ecs_get_const(a.w.ecs,a.units[0],a.w.scene.local));
+    check(t&&e::ecs_set(b.w.ecs,b.units[0],b.w.scene.local,t)==e::ECS_OK,"candidate moved transform");
+    v::MovementCheckpointRow movement[8]{};v::OrderCheckpointRow orders[16]{};uint32_t mc{},oc{};uint64_t serial{},ticket{};
+    check(v::movement_checkpoint_collect(a.actors,movement,8,&mc,&serial)&&v::order_checkpoint_collect(a.orders,orders,16,&oc,&ticket),"retry snapshot");
+    check(v::movement_checkpoint_restore(b.actors,movement,mc,serial,1<<20)&&v::order_checkpoint_restore(b.orders,orders,oc,ticket,1<<20),"retry restore");
+    for(unsigned i=0;i<2;++i){tick(a);tick(b);check(view(a,a.units[1]).pending==1&&view(b,b.units[1]).pending==1,"retry delay retained");}
+    tick(a);tick(b);
+    check(view(a,a.units[1]).active&&view(b,b.units[1]).active&&!view(b,b.units[1]).pending,"retry resumes exact next deadline");
+    shutdown(a);shutdown(b);
+}
+static void checkpoint_storage(){
+    Fixture a{},b{};setup(a);setup(b,8,true,true);
+    check(issue(a,{v::ORDER_STORAGE_MOVE,{},a.store},false,2).accepted==2&&
+          issue(a,{v::ORDER_MOVE,{},{},{},2.5f,-.5f},true,2).accepted==2,"storage travel plus queued move");
+    tick(a);
+    for(unsigned i=0;i<2;++i){
+        const auto *t=static_cast<const s::Transform *>(e::ecs_get_const(a.w.ecs,a.units[i],a.w.scene.local));
+        check(t&&e::ecs_set(b.w.ecs,b.units[i],b.w.scene.local,t)==e::ECS_OK,"storage transform");
+    }
+    v::MovementCheckpointRow movement[8]{};v::OrderCheckpointRow orders[16]{};uint32_t mc{},oc{};uint64_t serial{},ticket{};
+    check(v::movement_checkpoint_collect(a.actors,movement,8,&mc,&serial)&&v::order_checkpoint_collect(a.orders,orders,16,&oc,&ticket),"storage snapshot");
+    check(orders[0].progress_current||orders[2].progress_current,"real storage progress tracker");
+    check(v::movement_checkpoint_restore(b.actors,movement,mc,serial,1<<20)&&v::order_checkpoint_restore(b.orders,orders,oc,ticket,1<<20),"storage restore");
+    for(unsigned i=0;i<250;++i){
+        tick(a);tick(b);
+        for(unsigned j=0;j<2;++j){
+            const auto pa=pos(a,a.units[j]),pb=pos(b,b.units[j]);const auto qa=view(a,a.units[j]),qb=view(b,b.units[j]);
+            check(pa.x==pb.x&&pa.z==pb.z&&qa.pending==qb.pending&&qa.last==qb.last&&qa.active==qb.active,"storage and following move continuation");
+        }
+        if(!view(a,a.units[0]).active&&!view(a,a.units[0]).pending&&!view(a,a.units[1]).active&&!view(a,a.units[1]).pending)break;
+    }
+    check(view(b,b.units[0]).last==v::ORDER_COMPLETED&&view(b,b.units[1]).last==v::ORDER_COMPLETED,"storage and successor finish");
+    shutdown(a);shutdown(b);
+}
+static void checkpoint_crossing(){
+    Fixture a{},b{};setup(a);setup(b,8,true,true);
+    const s::Vec3 positions[]{{-1.5f,0,-.5f},{-.5f,0,-1.5f}};
+    for(unsigned j=0;j<2;++j){
+        auto t=*static_cast<const s::Transform *>(e::ecs_get_const(a.w.ecs,a.units[j],a.w.scene.local));t.translation=positions[j];
+        check(e::ecs_set(a.w.ecs,a.units[j],a.w.scene.local,&t)==e::ECS_OK&&e::ecs_set(b.w.ecs,b.units[j],b.w.scene.local,&t)==e::ECS_OK,"perpendicular crowd positions");
+    }
+    check(issue(a,{v::ORDER_MOVE,{},{},{},.5f,-.5f},false).accepted==1&&
+          v::orders_issue(a.orders,a.owner,a.units+1,1,{v::ORDER_MOVE,{},{},{},-.5f,.5f},false).accepted==1,"perpendicular active routes");
+    v::MovementCheckpointRow movement[8]{};v::OrderCheckpointRow orders[16]{};uint32_t mc{},oc{};uint64_t serial{},ticket{};
+    check(v::movement_checkpoint_collect(a.actors,movement,8,&mc,&serial)&&v::order_checkpoint_collect(a.orders,orders,16,&oc,&ticket)&&
+          v::movement_checkpoint_restore(b.actors,movement,mc,serial,1<<20)&&v::order_checkpoint_restore(b.orders,orders,oc,ticket,1<<20),"crossing restore with reversed local handles");
+    bool blocked=false;
+    for(unsigned i=0;i<100;++i){
+        tick(a);tick(b);
+        for(unsigned j=0;j<2;++j){
+            const auto pa=pos(a,a.units[j]),pb=pos(b,b.units[j]);
+            check(pa.x==pb.x&&pa.z==pb.z&&move(a,a.units[j]).state==move(b,b.units[j]).state,"stable crowd arbitration exact trajectory");
+            blocked|=move(a,a.units[j]).state==v::MOVE_BLOCKED;
+        }
+        const auto p0=pos(b,b.units[0]),p1=pos(b,b.units[1]);
+        check(hypotf(p0.x-p1.x,p0.z-p1.z)>=.4f-.00001f,"crowd does not overlap");
+        if(!view(a,a.units[0]).active&&!view(a,a.units[1]).active)break;
+    }
+    check(blocked&&view(b,b.units[0]).last==v::ORDER_COMPLETED&&view(b,b.units[1]).last==v::ORDER_COMPLETED,"real contention resolves on both identity orders");
+    shutdown(a);shutdown(b);
+}
+static void checkpoint_active_gather_order(){
+    Fixture a{},b{};setup(a);setup(b,8,true,true,true);
+    const auto dep=v::logistics_deposit_entity(a.log,0);
+    check(issue(a,{v::ORDER_GATHER,dep,a.store},false).accepted==1&&issue(a,{v::ORDER_MOVE,{},{},{},2.5f,.5f},true).accepted==1,"real gather plus queued successor");
+    for(unsigned i=0;i<5;++i)tick(a);
+    const auto *t=static_cast<const s::Transform *>(e::ecs_get_const(a.w.ecs,a.units[0],a.w.scene.local));
+    check(t&&e::ecs_set(b.w.ecs,b.units[0],b.w.scene.local,t)==e::ECS_OK,"gather actor transform");
+    v::InventoryCheckpointRow stock[64]{};v::MovementCheckpointRow movement[8]{};v::LogisticsCheckpointRow tasks[8]{};
+    v::OrderCheckpointRow orders[16]{};uint32_t sc{},mc{},tc{},rc{},oc{};uint64_t serial{},saved_tick{},ticket{};
+    check(v::inventory_checkpoint_collect(v::logistics_inventory(a.log),a.w,stock,64,&sc)&&
+          v::movement_checkpoint_collect(a.actors,movement,8,&mc,&serial)&&
+          v::logistics_checkpoint_collect(a.log,tasks,8,&tc,nullptr,0,&rc,&saved_tick)&&tc==1&&
+          v::order_checkpoint_collect(a.orders,orders,16,&oc,&ticket),"capture active gather dispatcher with native task");
+    check(v::inventory_checkpoint_restore(v::logistics_inventory(b.log),b.w,stock,sc,1<<20)&&
+          v::movement_checkpoint_restore(b.actors,movement,mc,serial,1<<20),"restore real stock and movement");
+    check(!v::order_checkpoint_restore(b.orders,orders,oc,ticket,1<<20),"queue cannot invent missing active logistics task");
+    check(v::logistics_checkpoint_restore(b.log,tasks,tc,nullptr,0,saved_tick,1<<20)&&
+          v::order_checkpoint_restore(b.orders,orders,oc,ticket,1<<20),"restored task permits corresponding active order");
+    for(unsigned i=0;i<600;++i){
+        tick(a);tick(b);
+        const auto pa=pos(a,a.units[0]),pb=pos(b,b.units[0]);const auto qa=view(a,a.units[0]),qb=view(b,b.units[0]);
+        uint64_t sa{},sb{};
+        check(pa.x==pb.x&&pa.z==pb.z&&qa.active==qb.active&&qa.pending==qb.pending&&qa.last==qb.last&&
+              v::inventory_quantity(v::logistics_inventory(a.log),a.store,a.timber,&sa)&&
+              v::inventory_quantity(v::logistics_inventory(b.log),b.store,b.timber,&sb)&&sa==sb,"identical gather FIFO continuation");
+        if(!qa.active&&!qa.pending)break;
+    }
+    uint64_t actual{};check(v::inventory_quantity(v::logistics_inventory(b.log),b.store,b.timber,&actual)&&actual==5&&
+          view(b,b.units[0]).last==v::ORDER_COMPLETED&&pos(b,b.units[0]).x>2,"finite gather then queued move complete");
+    shutdown(a);shutdown(b);
+}
+int main(){checkpoint_active_gather_order();checkpoint_crossing();checkpoint();checkpoint_single_route();checkpoint_retry();checkpoint_storage();registered_commands();group_access_batch();storage_group(false);storage_group(true);gather_visibility();moves();gather_attack();stale_target();temporary_limit();ownership_and_reissue();transfer_during_pursuit();stale_player();puts("ECS orders: budget, owner, shared FIFO, transactional rejection, selected Stop, full gather and attack, stale target PASS");}

@@ -1,4 +1,4 @@
-#include "simulation/economy/recruitment.hpp"
+#include "simulation/economy/recruitment_detail.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/query.hpp"
@@ -6,16 +6,7 @@
 #include <stdlib.h>
 
 namespace veingine::examples::veinbash {
-struct Recruitment {
-    World *world;
-    Actors *actors;
-    Logistics *logistics;
-    const EconomyDefinitions *defs;
-    ecs::EcsComponent task;
-    ecs::EcsEntity *ready; // completion causes structural mutations; defer past query
-    uint32_t capacity;
-};
-namespace {
+namespace recruitment_detail {
 template <typename T> const T *get(const Recruitment *r,ecs::EcsEntity e,ecs::EcsComponent c){
     return static_cast<const T *>(ecs::ecs_get_const(r->world->ecs,e,c));
 }
@@ -48,6 +39,19 @@ RecruitmentStatus inventory_status(InventoryStatus s){
     }
 }
 void wait(RecruitmentTask &t,RecruitmentStatus s){t.phase=RECRUITMENT_WAITING;t.status=s;}
+bool reserve_capacity(Recruitment *r,uint32_t required){
+    if(required>r->world->max_entities)return false;
+    if(required<=r->capacity)return true;
+    uint32_t n=r->capacity?r->capacity:1;
+    while(n<required){
+        if(n>r->world->max_entities/2){n=r->world->max_entities;break;}
+        n*=2;
+    }
+    if(size_t(n)>SIZE_MAX/sizeof(ecs::EcsEntity))return false;
+    auto *next=static_cast<ecs::EcsEntity *>(realloc(r->ready,size_t(n)*sizeof(ecs::EcsEntity)));
+    if(!next)return false;
+    r->ready=next;r->capacity=n;return true;
+}
 bool reserve(Recruitment *r){
     ecs::EcsQuery q{};ecs::EcsBatch rows{};
     if(ecs::ecs_query_begin(r->world->ecs,{&r->task,1},{},&q)!=ecs::ECS_OK)return false;
@@ -56,17 +60,7 @@ bool reserve(Recruitment *r){
         if(rows.count>UINT32_MAX-count)return false;
         count+=rows.count;
     }
-    if(s!=ecs::ECS_END||count>=r->world->max_entities)return false;
-    if(count+1<=r->capacity)return true;
-    uint32_t n=r->capacity?r->capacity:1;
-    while(n<count+1){
-        if(n>r->world->max_entities/2){n=r->world->max_entities;break;}
-        n*=2;
-    }
-    if(size_t(n)>SIZE_MAX/sizeof(ecs::EcsEntity))return false;
-    auto *next=static_cast<ecs::EcsEntity *>(realloc(r->ready,size_t(n)*sizeof(ecs::EcsEntity)));
-    if(!next)return false;
-    r->ready=next;r->capacity=n;return true;
+    return s==ecs::ECS_END&&count<r->world->max_entities&&reserve_capacity(r,count+1);
 }
 // Do not retain ECS column pointers across actor spawn/sparse registration.
 // A failed transaction rolls back the private newborn actor and empty stock
@@ -112,7 +106,8 @@ bool complete(Recruitment *r,ecs::EcsEntity building){
     if(!out)return false;
     *out=t;return true;
 }
-} // namespace
+} // namespace recruitment_detail
+using namespace recruitment_detail;
 Recruitment *recruitment_create(World *w,Actors *actors,Logistics *log,const EconomyDefinitions *defs){
     if(!w||!w->ecs||!w->content||!w->map||!actors||!log||!logistics_inventory(log)||!defs||
        defs->content!=w->content||(defs->recruitment_count&&!defs->recruitments)||

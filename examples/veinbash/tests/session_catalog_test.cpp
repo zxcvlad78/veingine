@@ -28,19 +28,32 @@ int main(int argc,char **argv){
     actual=static_cast<const v::SessionCatalog *>(a::asset_get(server,shipped,catalog_type));
     check(actual&&v::session_resolve(*actual,actual->maps[0].key,nullptr,0,nullptr,nullptr,nullptr,0,&initial)==v::SESSION_RESOLVE_OK,"resident map after source publication");
     for(uint32_t i=0;i<v::SESSION_ROLE_COUNT;++i){const auto *raw=static_cast<const a::RawBytes *>(a::asset_get(server,sources[i],raw_type));check(raw&&raw->size,"actual root typed source bytes");bytes[i]={initial.sources.paths[i],raw->bytes,raw->size};}
-    uint64_t original{},changed{};check(v::session_source_fingerprint(initial,bytes,&original),"root-entrypoint byte fingerprint");
+    uint64_t original{},changed{};check(v::session_source_fingerprint(initial,bytes,&original)&&v::session_schema_fingerprint(original,nullptr,0,&changed)&&changed==original,"root-entrypoint byte fingerprint and unchanged legacy no-schema hash");
+    const v::SessionMap *generated=nullptr;
+    for(uint32_t i=0;i<actual->map_count;++i)if(actual->maps[i].generation_version)generated=actual->maps+i;
+    v::SessionResolved seeded{};uint64_t seed_a{},seed_b{};
+    check(generated&&v::session_resolve(*actual,generated->key,nullptr,0,nullptr,nullptr,nullptr,0,&seeded)==v::SESSION_RESOLVE_OK&&
+          v::session_set_seed(seeded,0)&&v::session_source_fingerprint(seeded,bytes,&seed_a)&&
+          v::session_set_seed(seeded,UINT32_MAX)&&v::session_source_fingerprint(seeded,bytes,&seed_b)&&seed_a!=seed_b&&
+          v::session_set_seed(seeded,0)&&v::session_source_fingerprint(seeded,bytes,&changed)&&changed==seed_a&&
+          !v::session_set_seed(initial,42),"generator version/seed + identical root source bytes fingerprint");
+    uint32_t parsed=17;
+    check(v::parse_map_seed("4294967295",&parsed)&&parsed==UINT32_MAX&&
+          !v::parse_map_seed("4294967296",&parsed)&&parsed==UINT32_MAX&&!v::parse_map_seed("-1",&parsed)&&
+          !v::parse_map_seed("1x",&parsed)&&!v::parse_map_seed("",&parsed),"decimal seed boundaries");
     const uint8_t different[]{1,2,3};bytes[0].bytes=different;bytes[0].size=sizeof(different);
     check(v::session_source_fingerprint(initial,bytes,&changed)&&original!=changed,"source bytes, not only path strings");
     bytes[0].path="../outside";check(!v::session_source_fingerprint(initial,bytes,&changed),"source role path mismatch");
     constexpr char fixture[]=R"LUA(
 local ver={major=1,minor=0,patch=0}
-local function mod(key, deps, conflicts, overrides)
- return {key=key,name=key,version=ver,dependencies=deps,conflicts=conflicts,overrides=overrides}
+local function mod(key, deps, conflicts, overrides, schemas)
+ return {key=key,name=key,version=ver,dependencies=deps,conflicts=conflicts,overrides=overrides,schemas=schemas}
 end
-session_catalog {version=1,maps={{key="test",name="Test",sources={scenario="a.lua",match="b.lua",economy="c.lua",visuals="d.lua",environment="e.lua",client="f.lua",audio="g.lua",impact_fx="h.lua"}},
- {key="z_other_map",name="Other map",sources={scenario="other.lua",match="b.lua",economy="c.lua",visuals="d.lua",environment="e.lua",client="f.lua",audio="g.lua",impact_fx="h.lua"}}},mods={
- mod("z_feature",{{key="core",version=ver}},{},{visuals="mods/feature/visuals.lua"}),
- mod("core",{},{},{economy="mods/core/economy.lua"}),
+session_catalog {version=1,maps={{key="test",name="Test",schemas={"schema/map.schema"},sources={scenario="a.lua",match="b.lua",economy="c.lua",visuals="d.lua",environment="e.lua",client="f.lua",audio="g.lua",impact_fx="h.lua"}},
+ {key="z_other_map",name="Other map",schemas={"schema/map.schema"},sources={scenario="other.lua",match="b.lua",economy="c.lua",visuals="d.lua",environment="e.lua",client="f.lua",audio="g.lua",impact_fx="h.lua"}}},mods={
+ mod("z_feature",{{key="core",version=ver}},{},{visuals="mods/feature/visuals.lua"},{"schema/z.feature.schema"}),
+ mod("core",{},{},{economy="mods/core/economy.lua"},{"schema/a.core.schema"}),
+ mod("schema_collision",{},{},{},{"schema/a.core.schema"}),
  mod("bad_version",{{key="core",version={major=2,minor=0,patch=0}}},{},{}),
  mod("missing",{{key="absent",version=ver}},{},{}),
  mod("cycle1",{{key="cycle2",version=ver}},{},{}),
@@ -50,13 +63,27 @@ session_catalog {version=1,maps={{key="test",name="Test",sources={scenario="a.lu
 }}
 )LUA";
     a::AssetHandle h{};check(a::asset_request_memory(server,catalog_type,"fixture.lua",0,fixture,sizeof(fixture)-1,&h)==a::ASSET_OK&&ready(h),"restricted manifest fixture");
-    const auto *c=static_cast<const v::SessionCatalog *>(a::asset_get(server,h,catalog_type));check(c&&c->mod_count==8,"parsed stable keys");
-    uint8_t states[8]{};uint32_t remaining[8]{};const v::SessionMod *order[8]{};v::SessionResolved result{};
-    auto resolve=[&](const char *const *selected,uint32_t count){return v::session_resolve(*c,"test",selected,count,states,remaining,order,8,&result);};
+    const auto *c=static_cast<const v::SessionCatalog *>(a::asset_get(server,h,catalog_type));check(c&&c->mod_count==9,"parsed stable keys");
+    uint8_t states[9]{};uint32_t remaining[9]{};const v::SessionMod *order[9]{};v::SessionResolved result{};
+    auto resolve=[&](const char *const *selected,uint32_t count){return v::session_resolve(*c,"test",selected,count,states,remaining,order,9,&result);};
     const char *feature[]{"z_feature"};check(resolve(feature,1)==v::SESSION_RESOLVE_OK&&result.mod_count==2&&
         !strcmp(result.mods[0]->key,"core")&&!strcmp(result.mods[1]->key,"z_feature")&&
         !strcmp(result.sources.paths[v::SESSION_ECONOMY],"mods/core/economy.lua")&&!strcmp(result.sources.paths[v::SESSION_VISUALS],"mods/feature/visuals.lua"),"dependencies automatically precede dependent with real role paths");
     const uint64_t fingerprint=v::session_selection_fingerprint(result);
+    const char *keys[v::session_schema_file_limit]{};uint32_t schema_count{};
+    check(v::session_schema_keys(result,keys,v::session_schema_file_limit,&schema_count)==v::SESSION_RESOLVE_OK&&schema_count==3&&
+          !strcmp(keys[0],"schema/a.core.schema")&&!strcmp(keys[1],"schema/map.schema")&&!strcmp(keys[2],"schema/z.feature.schema")&&
+          v::session_schema_keys(result,keys,2,&schema_count)==v::SESSION_RESOLVE_LIMIT,"canonical map + dependency schema union, bounded capacity");
+    const uint8_t exact[]{1,2,3},altered[]{1,2,4};
+    const v::SessionSourceBytes schema_sources[]{{"schema/a.core.schema",exact,sizeof(exact)},{"schema/map.schema",exact,sizeof(exact)},{"schema/z.feature.schema",exact,sizeof(exact)}};
+    v::SessionSourceBytes new_sources[3];memcpy(new_sources,schema_sources,sizeof(new_sources));new_sources[2].bytes=altered;
+    uint64_t first_hash{},second_hash{};
+    check(v::session_schema_fingerprint(fingerprint,schema_sources,3,&first_hash)&&v::session_schema_fingerprint(fingerprint,new_sources,3,&second_hash)&&
+          first_hash!=second_hash&&!v::session_source_fingerprint(result,bytes,&second_hash),"exact schema bytes influence session identity, role-only helper refuses partial closure");
+    const v::SessionSourceBytes repeated[]{schema_sources[0],schema_sources[0]};
+    check(!v::session_schema_fingerprint(fingerprint,repeated,2,&second_hash),"duplicate source hash refused");
+    const char *schema_collision[]{"core","schema_collision"};
+    check(resolve(schema_collision,2)==v::SESSION_RESOLVE_ROLE_CONFLICT,"same schema file across selected mods rejected");
     const char *reverse[]{"z_feature","core"};check(resolve(reverse,2)==v::SESSION_RESOLVE_OK&&v::session_selection_fingerprint(result)==fingerprint,"selection order irrelevant");
     const char *badver[]{"bad_version"},*missing[]{"missing"},*cycle[]{"cycle1"},*conflict[]{"conflict","core"},*collision[]{"other","z_feature"},*duplicate[]{"core","core"};
     check(resolve(badver,1)==v::SESSION_RESOLVE_VERSION&&resolve(missing,1)==v::SESSION_RESOLVE_MISSING&&
@@ -80,14 +107,25 @@ session_catalog {version=1,maps={{key="test",name="Test",sources={scenario="a.lu
           ui_client::session_selection_choice(ui,collision_index)==ui_client::SessionModChoice::disabled&&
           ui_client::session_selection_choice(ui,core_index)==ui_client::SessionModChoice::dependency&&
           ui_client::session_selection_launch(ui,launch,options),"conflicting page click preserves valid launch selection");
-    ui_client::session_selection_close(ui);
+    ui_client::SessionSelection retry{};
+    check(ui_client::session_selection_open(retry,*c)&&ui_client::session_selection_restore(retry,launch,options)&&
+          retry.map_index==alternate&&ui_client::session_selection_choice(retry,feature_index)==ui_client::SessionModChoice::explicit_enabled&&
+          ui_client::session_selection_choice(retry,core_index)==ui_client::SessionModChoice::dependency,
+          "failed save load retries exact selected mod closure and map");
+    ui_client::session_selection_close(retry);ui_client::session_selection_close(ui);
     check(a::asset_release(server,h)==a::ASSET_OK&&!strcmp(options.scenario,"other.lua")&&
           !strcmp(options.economy,"mods/core/economy.lua")&&!strcmp(options.visuals,"mods/feature/visuals.lua")&&
-          options.scenario==launch.paths[v::SESSION_SCENARIO]&&options.view==launch.paths[v::SESSION_CLIENT],
+          options.scenario==launch.paths[v::SESSION_SCENARIO]&&options.view==launch.paths[v::SESSION_CLIENT]&&
+          options.schema_count==3&&options.schema_keys==launch.schema_keys&&!strcmp(options.schema_keys[0],"schema/a.core.schema")&&
+          !strcmp(options.schema_keys[2],"schema/z.feature.schema"),
           "all launch paths own storage independently of destroyed catalog lease");
+    ui_client::session_launch_close(launch);
     constexpr char invalid[]=R"LUA(session_catalog{version=1,maps={{key=7,name="bad",sources={}}},mods={}})LUA";
     constexpr char traversal[]=R"LUA(session_catalog{version=1,maps={{key="bad",name="bad",sources={scenario="../bad.lua",match="x",economy="x",visuals="x",environment="x",client="x",audio="x",impact_fx="x"}}},mods={}})LUA";
-    const char *invalids[]{invalid,traversal};
-    for(uint32_t i=0;i<2;++i){a::AssetHandle rejected{};check(a::asset_request_memory(server,catalog_type,"reject.lua",i,invalids[i],strlen(invalids[i]),&rejected)==a::ASSET_OK&&!ready(rejected),"manifest strict type/path rejection");}
+    constexpr char bad_schema_path[]=R"LUA(session_catalog{version=1,maps={{key="bad",name="Bad",sources={scenario="a",match="b",economy="c",visuals="d",environment="e",client="f",audio="g",impact_fx="h"},schemas={"../bad.schema"}}},mods={}})LUA";
+    constexpr char duplicate_schema[]=R"LUA(session_catalog{version=1,maps={{key="bad",name="Bad",sources={scenario="a",match="b",economy="c",visuals="d",environment="e",client="f",audio="g",impact_fx="h"},schemas={"bad.schema","bad.schema"}}},mods={}})LUA";
+    constexpr char too_many_schemas[]=R"LUA(local files={} for i=1,257 do files[i]="schema/"..i..".schema" end session_catalog{version=1,maps={{key="bad",name="Bad",sources={scenario="a",match="b",economy="c",visuals="d",environment="e",client="f",audio="g",impact_fx="h"},schemas=files}},mods={}})LUA";
+    const char *invalids[]{invalid,traversal,bad_schema_path,duplicate_schema,too_many_schemas};
+    for(uint32_t i=0;i<sizeof(invalids)/sizeof(*invalids);++i){a::AssetHandle rejected{};check(a::asset_request_memory(server,catalog_type,"reject.lua",i,invalids[i],strlen(invalids[i]),&rejected)==a::ASSET_OK&&!ready(rejected),"manifest strict type/path rejection");}
     a::asset_server_destroy(server);puts("Session catalog: confined authored map, stable mod closure, exact version/conflict and root bytes PASS");
 }

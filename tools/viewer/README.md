@@ -1,0 +1,54 @@
+# Veingine Viewer — package browser and tools
+
+Build from the engine root with tools and rendering enabled, then open a package:
+
+```sh
+cmake --build build --target veingine_viewer vngpck -j2
+build/tools/viewer/veingine_viewer --pack my_assets.vngpck --font-key fonts/interface.ttf
+```
+
+The font key is a real TTF in the mounted archive. To begin without any archive, use `veingine_viewer --font-file /path/to/interface.ttf` (explicit local TTF). Add `--pack file.vngpck` if desired. The viewer mounts it exactly once in AssetServer and borrows its sorted immutable TOC. Search uses ASCII-case-insensitive byte substring matching; other UTF-8 bytes match exactly. It allocates one 32-bit index per entry and filters only on a changed TextField. The retained UI uses engine `VirtualList`/`VirtualRow`, a single `ScrollPosition` and at most 64 reusable row entities. Rows bind only changed logical indices, core wheel/keyboard seek and logical capture cancellation apply; no separate first/visible/scroll mirror. Selecting an entry shows its key, size and CRC32C. Registered native RGBA8 `.tex` assets are loaded asynchronously through the same texture loader as the engine and aspect-fit at real native dimensions; the handle remains retained until selection changes. Registered native rigid `.mesh` resources use the renderer3d AssetServer loader and one ECS scene subject. The viewer reports native vertex/triangle counts; its isolated 640×640 HDR/depth and display targets are allocated lazily on the first mesh selection and reused. The model uses actual native bounds for camera framing, neutral geometry-only lighting and the engine tone-mapping pass. Drag inside the preview to orbit; wheel to zoom. The preview only redraws on selection or orbit/zoom changes, and does not infer a material or fabricate textures. Unknown formats show metadata only without pretending to parse them.
+
+Use the existing shared `vngpck` CLI for pack/unpack/verify (run `vngpck` for syntax). The GUI calls the same shared operations without a second archive parser. Future milestones: graphical asset import/export, additional registered native preview formats (skinned mesh, rig, animation, material channels), explicit audio playback controls, image zoom and channel selection, improved text selection/IME. Package limits and viewport dimensions are explicit tool budgets, not game-content assumptions. This is not a full Source2 Viewer equivalent yet.
+
+Tests: `ctest --test-dir build -R veingine_viewer_model_test`; when GPU tests are enabled, the shipped real TTF/texture/mesh integration fixture also registers `veingine_viewer_gl_smoke`. The smoke sends actual SDL input through the same event adapter and retained ECS UI, selects entries, checks typed loader readiness and reads actual framebuffer variation. Mouse drag and wheel are delivered through the same SDL event adapter, and the mesh image must change in both cases; switching mesh → texture → mesh is also checked. To test a real package manually, append `--smoke-key ui/menu_backdrop.tex --capture frame.bmp` to the launch command. Set a software GL driver for unattended testing; do not infer user-GPU results from such tests.
+
+To test mesh inspection directly: `--smoke-key models/hearth.mesh --switch-key ui/menu_backdrop.tex --capture frame.bmp`.
+
+## Package tools
+
+Open the **Package tools** tab. Enter an explicit source root, manifest path (one canonical relative key per line) and new archive path, then click **Pack new archive**. Click **Open archive** to replace the currently mounted package after the candidate succeeds. The existing font atlas survives remount; the opened archive need not contain that font. **Unpack mounted** extracts the currently mounted archive to an explicitly entered new directory. **Verify mounted** checks every entry via shared CLI operations. Pack/unpack never overwrite an existing destination, including symlinks. No directory scan is performed.
+
+One background worker runs pack/unpack/verify from a snapshotted request; the mounted archive cannot be replaced until the operation is joined. The UI shows indeterminate running/completion/error status, not fabricated percent progress. In-flight atomic write/extraction is not cancelable; closing the window waits for the job to complete. Opening parses only the selected archive with the core AssetServer and publishes the candidate transactionally. GUI package support is Linux-specific wherever the current shared pack operations are Linux-specific.
+
+### File picker
+
+Each of the four package path fields has **Browse…**. The modal picker lists only the explicitly opened directory in one background scanner. It neither recurses, follows symlinks nor opens selected files. Directory navigation: Up / Go, select directory and Enter (or click the selected directory again), choose current directory for source root. Arrow Up/Down move the active row, Enter opens a directory or chooses an existing file; wheel and previous/next scroll the bounded row pool. New archive/extract names are typed in the bottom field; Choose only copies the resulting path to the parent field. Pack / Open / Unpack are separate explicit actions. Escape / Cancel never update that field. Existing symlinks and special files are marked blocked. The picker is a bounded snapshot (4,096 direct directory entries per scan); if truncated, unknown names cannot be validated in the picker and the explicit path field remains available. A concurrent filesystem edit can change the path later; the actual package operations still apply their normal validation and no-overwrite rules.
+
+Cancellation discards the pending scan result; it cannot interrupt a blocked kernel filesystem call. No scanning happens on the render thread; app destruction joins any outstanding worker. The reusable `tools/path_picker` target depends on ECS UI only, without Viewer/renderer dependencies.
+
+### Recorded audio waveform inspection
+
+Native `.pcm` and `.wav` preview uses the existing CPU PCM decoding and AssetServer worker. The preview shows exact duration (seconds, rounded to milliseconds), sample rate, channel count and measured linear peak; a 768 × 256 image displays per-channel min/max bins on the absolute −1…+1 scale, without normalization or synthesis. The decoded PCM exists only in bounded AssetServer staging, GPU finalize retains a small raster and metadata; no PCM copy stays resident and no playback device is opened. Stereo channels have separate lanes. Supported WAV encodings are exactly those admitted by the core decoder; compressed/unsupported data fails honestly. No sounds or music are generated, fetched or played.
+
+Tests compare actual supplied WAV with its native PCM encoding by exact min/max bins and independent peak measurement; real packaged WAV and native previews undergo SDL/OpenGL smoke and switch to another texture. The native test fixture uses only the existing recording’s samples.
+
+Browser and file picker share the ECS VirtualList primitive, with fixed-size virtual row pools independent of dataset size. Page controls update only ScrollPosition, input is skipped on stale binding, and row bindings use item/revision/owner. Viewport height is capped to the bounded pool (one extra row for fractional scrolling). Tests force thousands of logical entries and actual SDL hold/wheel, keyboard End/Home, idle zero text rebinds; a stable preview uses one layout per draw. The same bounded row pools pass 3840×2160 logical UI layout (not a hardware performance claim).
+
+### Skinned meshes and explicit rigs
+
+Select an actual `.skmesh` VSKM resource; geometry/joint metadata appears with no fabricated image until a compatible rig is attached. Enter an exact existing `.rig` package key in **EXPLICIT RIG KEY (V2)** and click Attach rig. The loader uses VRIG's canonical layout ID (ordered parent, stable joint keys and inverse bind matrix values, as validated by the engine), as well as exact joint count. Legacy unknown layout or mismatches are refused even with equal joint counts; a previously accepted rig remains in place if a replacement fails. No names or suffixes are guessed for pairing. Active rig key is shown separately.
+
+Choose a real clip index with Previous/Next; Play/Pause samples the authored VRIG frame rate using the same animation time sampler and actual GPU SkinPalette. No synthetic animation or inferred clip names. Only one ECS MeshRenderer/SkinRenderer preview subject and a bounded common HDR target. Neutral geometry inspection, not authored material reconstruction. Initial framing uses validated bind-only bounds, never animated culling; orbit/zoom can inspect larger motions. Playing is capped by the Viewer 60 FPS loop and paused when the inspector is hidden. Test includes actual Roadwarden/Salvager equal-count incompatible bind layout, actual Roadwarden clip and Ash Wolf clip with framebuffer changes, switching to texture and back without retained rig.
+
+### Static geometry conversion
+The Mesh conversion tab uses explicit source and new destination paths, with
+the same file picker and one background operation as package tools.
+Import triangulated OBJ to native .mesh; export single-frame triangle .mesh
+to OBJ. Existing targets and symbolic-link targets are never overwritten.
+The shared CPU AssetServer mesh loader and native encoder handle input;
+OBJ export writes C-locale decimal coordinates, triangle winding, normals
+and UVs. OBJ import expands indexed corners and normalizes normals; vertex
+colors, materials, groups, skeletons and animation are not preserved.
+The inspector also previews packaged OBJ geometry through the existing typed mesh loader.
+Mesh conversion is geometry-only, not a general scene/material importer.

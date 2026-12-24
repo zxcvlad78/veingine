@@ -1,5 +1,11 @@
 #include "economy_fixture.hpp"
 #include "simulation/economy/logistics.hpp"
+#include "simulation/economy/logistics_checkpoint.hpp"
+#include "simulation/economy/inventory_checkpoint.hpp"
+#include "simulation/actors/movement_checkpoint.hpp"
+#include "simulation/world/world_identity.hpp"
+#include "veingine/ecs/entity.hpp"
+#include <string.h>
 #include "simulation/world/map.hpp"
 #include "veingine/ecs/component.hpp"
 #include <math.h>
@@ -34,6 +40,8 @@ struct Fixture {
     v::ResourceAmount inputs[1], outputs[1];
     v::EconomyRecipe recipes[1];
     v::EconomyDefinitions defs;
+    v::EconomyContent checkpoint_content{};v::RecipeDef recipe_source{};
+    v::EconomyQuantityDef recipe_input_source[1]{},recipe_output_source[1]{};
     v::World w;
     v::Actors *actors;
     v::Logistics *log;
@@ -43,7 +51,7 @@ struct Fixture {
 struct HaulSeed {
     uint64_t source_timber{}, carried_timber{}, site_planks{}, site_timber{};
 };
-static void fixture(Fixture &f, bool storage_full, const HaulSeed *haul = nullptr,uint64_t retry_ns=0,bool crowd=false,bool close=false,bool harvest=false,uint64_t handling_ns=0,float store_offset=2.f) {
+static void fixture(Fixture &f, bool storage_full, const HaulSeed *haul = nullptr,uint64_t retry_ns=0,bool crowd=false,bool close=false,bool harvest=false,uint64_t handling_ns=0,float store_offset=2.f,bool checkpoint=false,bool candidate=false) {
     char error[256]{};
     char authored[sizeof(source)+192]{};
     const float range=crowd?.4f:1.1f;
@@ -72,7 +80,13 @@ static void fixture(Fixture &f, bool storage_full, const HaulSeed *haul = nullpt
     f.defs.deposit_count = 2;
     f.defs.recipes = f.recipes;
     f.defs.recipe_count = 1;
-    check(v::world_create(&f.w, &f.c, {{32, 32, 32}, 1 << 20}), "world");
+    if(checkpoint){
+        f.recipe_input_source[0]={"timber",2};f.recipe_output_source[0]={"plank",3};
+        f.recipe_source={"sawing","sawmill",UINT64_C(600000000),f.recipe_input_source,f.recipe_output_source,1,1};
+        f.checkpoint_content.version=2;f.checkpoint_content.recipes=&f.recipe_source;f.checkpoint_content.recipe_count=1;f.defs.source=&f.checkpoint_content;
+    }
+    check(v::world_create(&f.w, &f.c, {{32, 32, 32}, 1 << 20,checkpoint?size_t(1)<<20:0}), "world");
+    if(candidate){e::EcsEntity dummy{};check(e::ecs_spawn(f.w.ecs,{},&dummy)==e::ECS_OK,"shift candidate handles");}
     f.actors = v::actors_create(&f.w, {8, 8, 1 << 20, 64});
     check(f.actors, "actors");
     f.log = v::logistics_create(&f.w, f.actors, &f.defs, {64, 4, 1 << 20});
@@ -90,8 +104,8 @@ static void fixture(Fixture &f, bool storage_full, const HaulSeed *haul = nullpt
     check(v::actors_spawn(f.actors, &spawn, 1, &f.worker) == v::ACTORS_OK &&
               v::actors_spawn(f.actors, &bare, 1, &f.unarmed) == v::ACTORS_OK,
           "spawn");
-    check(v::logistics_register_actor(f.log, f.worker) == v::INVENTORY_OK &&
-              v::logistics_register_actor(f.log, f.unarmed) == v::INVENTORY_OK &&
+    check((candidate?v::logistics_checkpoint_attach_inventory(f.log,f.worker):v::logistics_register_actor(f.log, f.worker)) == v::INVENTORY_OK &&
+              (candidate?v::logistics_checkpoint_attach_inventory(f.log,f.unarmed):v::logistics_register_actor(f.log, f.unarmed)) == v::INVENTORY_OK &&
               v::logistics_register_building(f.log, f.store) == v::INVENTORY_OK &&
               v::logistics_register_building(f.log, f.mill) == v::INVENTORY_OK,
           "inventory attached");
@@ -99,10 +113,11 @@ static void fixture(Fixture &f, bool storage_full, const HaulSeed *haul = nullpt
     if(crowd){
         const v::ActorSpawn extra[]{{f.owner,worker,close?-1.5f:-2.5f,close?-3.5f:-4.5f},{f.owner,worker,-2.5f,-6.5f}};
         check(v::actors_spawn(f.actors,extra,2,f.crew+1)==v::ACTORS_OK&&
-              v::logistics_register_actor(f.log,f.crew[1])==v::INVENTORY_OK&&
-              v::logistics_register_actor(f.log,f.crew[2])==v::INVENTORY_OK,"two additional equipped workers");
+              (candidate?v::logistics_checkpoint_attach_inventory(f.log,f.crew[1]):v::logistics_register_actor(f.log,f.crew[1]))==v::INVENTORY_OK&&
+              (candidate?v::logistics_checkpoint_attach_inventory(f.log,f.crew[2]):v::logistics_register_actor(f.log,f.crew[2]))==v::INVENTORY_OK,"two additional equipped workers");
     }
     auto *stock = v::logistics_inventory(f.log);
+    if(candidate){if(haul)check(v::logistics_register_building(f.log,f.site)==v::INVENTORY_OK,"empty site");return;}
     if (storage_full)
         check(v::inventory_seed(stock, f.owner, f.store, {f.plank, 1}) == v::INVENTORY_OK, "full store");
     check(v::inventory_seed(stock, f.other, f.mill, {f.timber, 2}) == v::INVENTORY_OK,
@@ -678,7 +693,122 @@ static void harvest_placement_access(){
           "another physical access slot permits same foundation");
     shutdown(f);
 }
+template<typename Row> static void portable_roundtrip(const veingine::schema::Schema &schema,Row &row){
+    uint8_t bytes[4096]{};size_t size{};Row restored{};
+    check(veingine::schema::schema_wire_size(schema,&size)&&size<=sizeof(bytes)&&
+          veingine::schema::schema_wire_encode(schema,&row,bytes,size)&&
+          veingine::schema::schema_wire_decode(schema,bytes,size,&restored)&&veingine::schema::schema_value_valid(schema,&restored),"canonical wire roundtrip");
+    row=restored;
+}
+static void checkpoint(bool haul){
+    Fixture a{},b{};HaulSeed seed{5,0,0,0};
+    fixture(a,false,haul?&seed:nullptr,500000000,false,false,false,200000000,2.f,true,false);
+    fixture(b,false,haul?&seed:nullptr,500000000,false,false,false,200000000,2.f,true,true);
+    check(a.worker!=b.worker&&v::world_identity(a.w,a.worker)==v::world_identity(b.w,b.worker),"different local actor handles");
+    if(haul)check(v::logistics_haul(a.log,a.owner,a.worker,a.store,a.site,{a.timber,5})==v::LOGISTICS_OK,"haul starts");
+    else check(v::logistics_assign(a.log,a.owner,a.worker,v::logistics_deposit_entity(a.log,0),a.store)==v::LOGISTICS_OK,"gather starts");
+    v::LogisticsTask task{};
+    // Capture a genuine carried load, including the actual commit journal.
+    for(unsigned i=0;i<200;++i){
+        tick(a);check(v::logistics_task(a.log,a.worker,&task),"source task");
+        if(task.commit.kind==(haul?v::LOGISTICS_COMMIT_PICKUP:v::LOGISTICS_COMMIT_EXTRACT)&&task.commit.tick==v::logistics_tick_id(a.log))break;
+    }
+    check(task.commit.tick==v::logistics_tick_id(a.log)&&task.commit.amount&&qty(a,a.worker,a.timber)>0,"actual source work committed");
+    check(v::logistics_recipe_start(a.log,a.other,a.mill,0)==v::LOGISTICS_OK,"recipe begins");
+    tick(a);v::RecipeTask recipe{};check(v::logistics_recipe_task(a.log,a.mill,&recipe)&&recipe.elapsed_ns==100000000,"recipe partial elapsed");
+    const auto *tr=static_cast<const s::Transform *>(e::ecs_get_const(a.w.ecs,a.worker,a.w.scene.local));
+    check(tr&&e::ecs_set(b.w.ecs,b.worker,b.w.scene.local,tr)==e::ECS_OK,"restore actual worker transform");
+    v::InventoryCheckpointRow stock[64]{};uint32_t sc{};
+    v::MovementCheckpointRow movement[8]{};uint32_t mc{};uint64_t serial{};
+    v::LogisticsCheckpointRow rows[8]{};v::RecipeCheckpointRow recipes[8]{};uint32_t tc{},rc{};uint64_t saved_tick{};
+    check(v::inventory_checkpoint_collect(v::logistics_inventory(a.log),a.w,stock,64,&sc)&&
+          v::movement_checkpoint_collect(a.actors,movement,8,&mc,&serial)&&
+          v::logistics_checkpoint_collect(a.log,rows,8,&tc,recipes,8,&rc,&saved_tick)&&tc==1&&rc==1,"capture native stock, route, task and recipe");
+    check(v::inventory_checkpoint_restore(v::logistics_inventory(b.log),b.w,stock,sc,1<<20)&&
+          v::movement_checkpoint_restore(b.actors,movement,mc,serial,1<<20),"restore actual stock and movement without provisioning");
+    portable_roundtrip(v::logistics_checkpoint_schema,rows[0]);portable_roundtrip(v::recipe_checkpoint_schema,recipes[0]);
+    const auto good=rows[0];auto invalid=good;
+    strcpy(invalid.resource,"no_such_resource");
+    v::LogisticsTask absent{};v::RecipeTask absent_recipe{};
+    check(!v::logistics_checkpoint_restore(b.log,&invalid,1,recipes,rc,saved_tick,1<<20)&&
+          !v::logistics_task(b.log,b.worker,&absent)&&!v::logistics_recipe_task(b.log,b.mill,&absent_recipe)&&!v::logistics_bootstrap_finished(b.log),"unknown resource rejects whole candidate");
+    invalid=good;invalid.commit_tick=saved_tick+1;
+    check(!v::logistics_checkpoint_restore(b.log,&invalid,1,recipes,rc,saved_tick,1<<20),"future commit rejected");
+    if(haul){invalid=good;invalid.loaded=invalid.requested;check(!v::logistics_checkpoint_restore(b.log,&invalid,1,recipes,rc,saved_tick,1<<20),"invented carried load rejected");}
+    auto recipe_bad=recipes[0];strcpy(recipe_bad.recipe,"missing");
+    check(!v::logistics_checkpoint_restore(b.log,rows,tc,&recipe_bad,1,saved_tick,1<<20)&&!v::logistics_task(b.log,b.worker,&absent),"unknown recipe rejects whole candidate");
+    check(veingine::schema::schema_valid(v::logistics_checkpoint_schema)&&veingine::schema::schema_valid(v::recipe_checkpoint_schema),"shared canonical schemas");
+    check(v::logistics_checkpoint_restore(b.log,rows,tc,recipes,rc,saved_tick,1<<20)&&v::logistics_tick_id(b.log)==saved_tick,"restore actual native tasks");
+    v::LogisticsTask resumed{};
+    check(v::logistics_task(b.log,b.worker,&resumed)&&resumed.commit.tick==good.commit_tick&&resumed.commit.amount==good.commit_amount,"actual commit preserved");
+    for(unsigned i=0;i<500;++i){
+        tick(a);tick(b);
+        v::LogisticsTask ta{},tb{};v::RecipeTask ra{},rb{};
+        const auto pa=pos(a,a.worker),pb=pos(b,b.worker);
+        check(v::logistics_task(a.log,a.worker,&ta)&&v::logistics_task(b.log,b.worker,&tb)&&
+              v::logistics_recipe_task(a.log,a.mill,&ra)&&v::logistics_recipe_task(b.log,b.mill,&rb)&&
+              pa.x==pb.x&&pa.z==pb.z&&ta.phase==tb.phase&&ta.status==tb.status&&ta.elapsed_ns==tb.elapsed_ns&&
+              ta.loaded==tb.loaded&&ta.delivered==tb.delivered&&ta.commit.tick==tb.commit.tick&&ta.commit.amount==tb.commit.amount&&
+              ra.phase==rb.phase&&ra.elapsed_ns==rb.elapsed_ns&&qty(a,a.worker,a.timber)==qty(b,b.worker,b.timber)&&
+              qty(a,a.store,a.timber)==qty(b,b.store,b.timber)&&remaining(a,0)==remaining(b,0)&&
+              qty(a,a.mill,a.plank)==qty(b,b.mill,b.plank),"identical actual next ticks and inventory conservation");
+        if(haul)check(qty(a,a.site,a.timber)==qty(b,b.site,b.timber),"haul destination conserved");
+        if(ta.phase==v::LOGISTICS_COMPLETE&&!ta.release_pending&&ra.phase==v::RECIPE_COMPLETE)break;
+    }
+    check(v::logistics_task(b.log,b.worker,&resumed)&&resumed.phase==v::LOGISTICS_COMPLETE&&!resumed.release_pending&&
+          qty(b,b.worker,b.timber)==0&&qty(b,b.mill,b.plank)==3&&qty(b,b.mill,b.timber)==0,"completed resumed recipe and delivery");
+    check(haul?(qty(b,b.store,b.timber)==0&&qty(b,b.site,b.timber)==5&&resumed.delivered==5):
+               (remaining(b,0)==0&&qty(b,b.store,b.timber)==5),"all actual finite stock delivered once");
+    shutdown(a);shutdown(b);
+}
+static void checkpoint_contention(){
+    Fixture a{},b{};
+    fixture(a,false,nullptr,2000000000,true,false,false,0,2.f,true,false);
+    fixture(b,false,nullptr,2000000000,true,false,false,0,2.f,true,true);
+    const auto dep=v::logistics_deposit_entity(a.log,0);
+    // Deliberately submit in non-identity order: the native sparse task pool
+    // determines contested finite stock/access priority. Restore that exact
+    // logical scheduling sequence using stable IDs, never native row handles.
+    const unsigned schedule[]{2,0,1};
+    for(const unsigned j:schedule){bool accepted=false;
+        check(v::logistics_assign(a.log,a.owner,a.crew[j],dep,a.store,&accepted)==v::LOGISTICS_OK&&accepted,"three competing gather tasks");}
+    for(unsigned i=0;i<5;++i)tick(a);
+    for(unsigned j=0;j<3;++j){
+        const auto *t=static_cast<const s::Transform *>(e::ecs_get_const(a.w.ecs,a.crew[j],a.w.scene.local));
+        check(t&&e::ecs_set(b.w.ecs,b.crew[j],b.w.scene.local,t)==e::ECS_OK,"crowd actor transform");
+    }
+    v::InventoryCheckpointRow stock[64]{};v::MovementCheckpointRow movement[8]{};v::LogisticsCheckpointRow rows[8]{};
+    uint32_t sc{},mc{},tc{},rc{};uint64_t serial{},saved_tick{};
+    check(v::inventory_checkpoint_collect(v::logistics_inventory(a.log),a.w,stock,64,&sc)&&
+          v::movement_checkpoint_collect(a.actors,movement,8,&mc,&serial)&&
+          v::logistics_checkpoint_collect(a.log,rows,8,&tc,nullptr,0,&rc,&saved_tick)&&tc==3&&!rc&&
+          rows[0].actor==v::world_identity(a.w,a.crew[2])&&rows[1].actor==v::world_identity(a.w,a.crew[0]),"actual task sequence capture");
+    check(v::inventory_checkpoint_restore(v::logistics_inventory(b.log),b.w,stock,sc,1<<20)&&
+          v::movement_checkpoint_restore(b.actors,movement,mc,serial,1<<20),"restore crowd stock and reserved routes");
+    const auto row=rows[2];rows[2]=rows[0];rows[2].sequence=2;v::LogisticsTask absent{};
+    check(!v::logistics_checkpoint_restore(b.log,rows,tc,nullptr,0,saved_tick,1<<20)&&!v::logistics_task(b.log,b.crew[2],&absent),"duplicate actor/route reservation rejects whole candidate");
+    rows[2]=row;
+    check(v::logistics_checkpoint_restore(b.log,rows,tc,nullptr,0,saved_tick,1<<20),"restore contested tasks in native scheduling sequence");
+    uint32_t done=0;
+    for(unsigned i=0;i<3000;++i){
+        tick(a);tick(b);done=0;
+        for(unsigned j=0;j<3;++j){
+            v::LogisticsTask ta{},tb{};const auto pa=pos(a,a.crew[j]),pb=pos(b,b.crew[j]);
+            check(v::logistics_task(a.log,a.crew[j],&ta)&&v::logistics_task(b.log,b.crew[j],&tb)&&pa.x==pb.x&&pa.z==pb.z&&
+                  ta.phase==tb.phase&&ta.status==tb.status&&ta.commit.tick==tb.commit.tick&&ta.commit.amount==tb.commit.amount&&
+                  qty(a,a.crew[j],a.timber)==qty(b,b.crew[j],b.timber),"exact contention scheduling after restore");
+            done+=tb.phase==v::LOGISTICS_COMPLETE&&!tb.release_pending;
+        }
+        check(remaining(a,0)==remaining(b,0)&&qty(a,a.store,a.timber)==qty(b,b.store,b.timber),"contested finite stock conserved");
+        if(done==3)break;
+    }
+    if(done!=3)for(unsigned j=0;j<3;++j){v::LogisticsTask t{};v::logistics_task(b.log,b.crew[j],&t);fprintf(stderr,"checkpoint crowd task %u phase %u status %u stock %llu\n",j,unsigned(t.phase),unsigned(t.status),(unsigned long long)qty(b,b.crew[j],b.timber));}
+    check(done==3&&remaining(b,0)==0&&qty(b,b.store,b.timber)==12,"three resumed workers deliver finite source once");
+    shutdown(a);shutdown(b);
+}
 int main() {
+    checkpoint_contention();
+    checkpoint(false);checkpoint(true);
     harvest_placement_access();
     physical_handling();
     harvest_tree(false);harvest_tree(true);

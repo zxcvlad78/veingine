@@ -67,6 +67,19 @@ int parse_visuals(lua_State *l) {
                 }
             }
             lua_pop(l,1);
+            lua_read::field(l,lt,"shore_control");
+            if(!lua_isnil(l,-1)){
+                const int st=lua_gettop(l);auto &q=b.shore;
+                require(l,b.path_control&&lua_istable(l,st),"shore control shares the existing path control texture");
+                lua_read::keys(l,st,{"soil_layer","rock_layer","width_metres","height_fade_metres","rock_slope_min","rock_slope_max","edge_variation","noise_frequency"});
+                q.enabled=true;q.soil_layer=integer(l,st,"soil_layer",1,4)-1;q.rock_layer=integer(l,st,"rock_layer",1,4)-1;
+                require(l,q.soil_layer!=q.rock_layer,"shore material layers must differ");
+                q.width=lua_read::real(l,st,"width_metres",.1f,100);q.height_fade=lua_read::real(l,st,"height_fade_metres",.01f,100);
+                q.rock_slope_min=lua_read::real(l,st,"rock_slope_min",0,1);q.rock_slope_max=lua_read::real(l,st,"rock_slope_max",q.rock_slope_min,1);
+                require(l,q.rock_slope_max>q.rock_slope_min,"shore slope range");
+                q.edge_variation=lua_read::real(l,st,"edge_variation",0,q.width*.5f);q.noise_frequency=lua_read::real(l,st,"noise_frequency",.01f,10);
+            }
+            lua_pop(l,1);
 #define L(k,lo,hi) b.k=lua_read::real(l,lt,#k,lo,hi)
             L(relief_width,.001f,1);L(relief_strength,0,1);L(noise_frequency,0,100);L(noise_strength,0,1);L(macro_frequency,0,100);L(macro_strength,0,1);
 #undef L

@@ -1,4 +1,6 @@
+#include "client/ui/hud_canvas.hpp"
 #include "client/app/runtime.hpp"
+#include "client/app/save_slots.hpp"
 #include "client/ui/console_overlay.hpp"
 #include "client/app/world_runtime.hpp"
 #include "client/app/util.hpp"
@@ -15,6 +17,7 @@
 #include "veingine/assets/raw_bytes.hpp"
 #include "veingine/graphics/device.hpp"
 #include <stdlib.h>
+#include <unistd.h>
 
 namespace veingine::examples::veinbash::client {
 namespace {
@@ -32,22 +35,7 @@ bool init_shell(Client &c, const RunOptions &options) {
     status(c,"Load shared UI assets and validate selected match configuration");
     if(!client_assets_preload_ui(&c.assets)||!client_assets_select_match(&c.assets,options.match))return false;
     status(c, "Rasterize the font from confined AssetServer bytes");
-    const auto *font_data = static_cast<const assets::RawBytes *>(
-        assets::asset_get(c.assets.server, c.assets.font, c.assets.raw_type));
-    const ui::UiCodepointRange glyphs[] = {{32, 126},{0x00a0,0x00ff},{0x0400,0x045f}};
-    if (!font_data || ui::ui_font_build_memory(&c.font, font_data->bytes, font_data->size,
-        {nullptr, 22, 1024, 1024, 384, glyphs, 3, '?'}) != ui::UI_OK) return false;
-    // Atlas owns its raster/glyph data. Release temporary source bytes before
-    // creating the world, which borrows content for a frozen read-only phase.
-    font_data = nullptr;
-    if (assets::asset_release(c.assets.server, c.assets.font) != assets::ASSET_OK) return false;
-    c.assets.font = {};
-    if (!gfx::texture_create(&c.font_texture, int(c.font.width), int(c.font.height),
-                            gfx::TextureFormat::mask8, gfx::TextureFilter::linear, c.font.pixels, &c.error))
-        return false;
-    c.font.font.texture = c.font_texture.id;
-    ui::ui_font_release_pixels(&c.font);
-    c.hud = ui::ui_create({hud_vertex_budget, 4096, 8, c.font_texture.id, {}, {.5f / c.font.width, .5f / c.font.height}});
+    if(!hud_canvas_open(c.assets,c.font,c.font_texture,&c.hud,c.hud_gl,&c.error))return false;
     c.config=client_config(c.assets);
     c.match_config=client_match_config(c.assets);
     if(!c.config||!c.match_config)return false;
@@ -77,8 +65,12 @@ bool init_shell(Client &c, const RunOptions &options) {
             else { set_fullscreen(c,false);c.settings.fullscreen=fullscreen_now(c);c.settings_warning=true; }
         }else if(read==SettingsRead::invalid)c.settings_warning=true;
     }
-    SDL_SetWindowMinimumSize(c.window.handle,960,640);
-    return c.config&&c.hud&&ug::ui_gl_create(&c.hud_gl,&c.error);
+    if(!save_directory_open(c,options.save_dir,options.smoke||options.menu_smoke!=MenuSmoke::none)){
+        if(options.save_dir)return false;
+        status(c,"Save directory unavailable");
+    }
+    SDL_SetWindowMinimumSize(c.window.handle,hud_min_window_width,hud_min_window_height);
+    return c.config&&c.hud;
 }
 bool apply_settings(Client &c,const UserSettings &candidate,const char **error){
     if(error)*error=nullptr;
@@ -102,10 +94,38 @@ bool apply_settings(Client &c,const UserSettings &candidate,const char **error){
 bool init_match(Client &c,const RunOptions &options){
     status(c,"Preload content and visual assets into the same registry");
     c.config=nullptr;c.match_config=nullptr; // requests invalidate borrowed catalog pointers
-    if(!client_assets_preload(&c.assets,options.scenario,options.match,options.economy,options.visuals,options.environment))return false;
-    if(!console_overlay_create(c))return false;
+    // Loader settings are immutable from registration through the last asset lease.
+    c.assets.limits.has_seed_override=options.generation_version!=0;
+    c.assets.limits.seed_override=options.map_seed;
+    c.assets.limits.generation_version_override=options.generation_version;
+    assets::AssetHandle leases[SESSION_ROLE_COUNT]{};SessionPaths paths{};
+    paths.paths[SESSION_SCENARIO]=options.scenario;paths.paths[SESSION_MATCH]=options.match;
+    paths.paths[SESSION_ECONOMY]=options.economy;paths.paths[SESSION_ENVIRONMENT]=options.environment;
+    const bool exact=options.selection_fingerprint!=0;
+    if((!exact&&options.schema_count)||(exact&&!client_authority_sources(c.assets,paths,options.selection_fingerprint,leases,&c.authority_fingerprint,options.schema_keys,options.schema_count)))return false;
+    const bool loaded=client_assets_preload(&c.assets,options.scenario,options.match,options.economy,options.visuals,options.environment,exact?leases:nullptr);
+    client_authority_release(c.assets,leases);if(!loaded)return false;
+    const auto *selected=client_content(c.assets);
+    if(!selected||(options.generation_version&&(selected->generation_version!=options.generation_version||
+        selected->generation_seed!=options.map_seed))){status(c,"Selected map generator identity mismatch");return false;}
+    if(selected->generation_version)printf("Generated map: version=%u seed=%u objects=%u\n",selected->generation_version,selected->generation_seed,selected->object_count);
+    if(!console_assets_preload(c.assets))return false;
     if (!client_audio_load(&c.audio,c.assets.server,options.audio)||!client_audio_master_percent(c.audio,c.settings.master_percent)||
-        !client_impact_fx_load(&c.impact_fx,c.assets.server,c.assets.srgb_type,options.impact_fx,&c.error)||!create_world(c)) return false;
+        !client_impact_fx_load(&c.impact_fx,c.assets.server,c.assets.srgb_type,options.impact_fx,&c.error))return false;
+    if(options.load_slot[0]){
+        const auto *cfg=client_match_config(c.assets);const auto *raw=client_economy(c.assets);const auto *content=client_content(c.assets);
+        const auto *weather=static_cast<const EnvironmentConfig *>(assets::asset_get(c.assets.server,c.assets.environment,c.assets.environment_type));
+        char path[4096]{};const auto *client=client_config(c.assets);
+        if(!cfg||!raw||!content||!weather||!client||!c.authority_fingerprint){c.save_load_rejected=true;return false;}
+        const int pinned=save_slot_pin(c,options.load_slot,path,sizeof(path));if(pinned<0){c.save_load_rejected=true;status(c,"Save file inaccessible");return false;}
+        const uint64_t observed=uint64_t(cfg->actors.max_actors)*sizeof(MatchActorFrame)+uint64_t(cfg->world.ecs.max_entities)*sizeof(uint32_t);
+        const auto result=match_load_file(&c.match,path,c.authority_fingerprint,save_limits(*client),content,raw,weather,*cfg,{observed<=SIZE_MAX?size_t(observed):0});
+        close(pinned);
+        if(result!=MATCH_SAVE_OK){c.save_load_rejected=true;status(c,save_status_label(result));return false;}
+    }
+    if(!create_world(c))return false;
+    // AssetServer is now read-only; publish retained argument descriptors only here.
+    if(!console_overlay_create(c))return false;
     if(!client_audio_attach(c.audio,&c.match->world,c.match->logistics,c.present.ecs,c.present.scene,c.camera,!c.smoke,&c.match->economy)||
        !client_impact_fx_attach(c.impact_fx,&c.match->world,c.match->logistics))return false;
     if(size_t(c.content->resource_count)>SIZE_MAX/sizeof(ResourceAmount))return false;
@@ -171,29 +191,27 @@ bool init_match(Client &c,const RunOptions &options){
                        client_weather_fx_create(&c.weather_fx,&c.error);
     if (ready){
         if(!c.smoke||c.visible_smoke)SDL_HideCursor();
-        status(c, "Found HQ first. Choose green ground.");
+        status(c,c.match->tick?"Saved match restored.":"Found HQ first. Choose green ground.");
     }
     return ready;
 }
 void cleanup(Client &c) {
     console_overlay_destroy(c);
-    SDL_free(c.settings_path);c.settings_path=nullptr;
+    SDL_free(c.settings_path);c.settings_path=nullptr;save_directory_close(c);
     SDL_ShowCursor();free(c.deposit_bounds);free(c.deposit_bounds_valid);free(c.deposit_seen);
-    ui::ui_destroy(c.hud);
     if (c.window.context) {
         client_impact_fx_destroy(c.impact_fx);
         c.impact_fx=nullptr;
         client_weather_fx_destroy(&c.weather_fx);
         client_portrait_destroy(&c.portrait);
-        ug::ui_gl_destroy(&c.hud_gl);
-        gfx::texture_destroy(&c.font_texture);
+        hud_canvas_close(c.font,c.font_texture,&c.hud,c.hud_gl);
         gfx::texture_destroy(&c.fog_texture);gfx::texture_destroy(&c.minimap_marks);
         r3::lit_program_destroy(&c.lit);
         profile_destroy(&c.profile);
         r3::post_destroy(c.post);
         gfx::target_destroy(&c.hdr);
     }
-    ui::ui_font_destroy(&c.font);
+    else {ui::ui_destroy(c.hud);ui::ui_font_destroy(&c.font);}
     r3::shadow_destroy(c.shadow);
     r3::render_destroy(c.render);
     client_audio_detach(c.audio);

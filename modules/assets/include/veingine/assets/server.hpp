@@ -5,6 +5,7 @@ namespace veingine::assets {
 
 struct AssetServer;
 struct PackLimits;
+struct AssetPack;
 struct AssetConfig {
     const char *root; // captured directory descriptor; null disables file I/O
                       // Linux openat2 + procfs required for path-confined disk reads
@@ -16,7 +17,10 @@ struct AssetConfig {
 // each other if owner does not mutate server and has retained the handles.
 AssetServer *asset_server_create(const AssetConfig &);
 // Config root must be null; mount immutable package for ordinary requests.
-AssetServer *asset_server_create_packed(const AssetConfig &,const char *,const PackLimits &);
+AssetServer *asset_server_create_packed(const AssetConfig &,const char *,const PackLimits &,AssetError *error=nullptr);
+// Borrow the immutable mounted TOC; null for an ordinary root/memory server.
+// Valid until server destruction; no second archive or index is opened.
+const AssetPack *asset_server_pack(const AssetServer *);
 void asset_server_destroy(AssetServer *);
 AssetStatus asset_register(AssetServer *, AssetLoader, AssetTypeId *);
 // Owner-local registry validation (same threading contract as get/info).
@@ -35,6 +39,14 @@ AssetStatus asset_retain(AssetServer *, AssetHandle);
 // drains. A key hit may revive the job with a new generation. Queued work
 // skips or running work discards its result; callbacks aren't forcibly interrupted.
 AssetStatus asset_release(AssetServer *, AssetHandle);
+// Owner-thread immutable resident lease. Requires exact type, ready state and
+// no in-flight load/reload; success owns one additional reference and prevents
+// reload/reload_memory until matching unpin. The returned pointer and nested
+// borrowed memory remain valid across other asset mutations/unrelated pumps.
+// Out is untouched on failure. Destroy dependent consumers before unpin, and
+// release all pins before destroying the server. Ordinary release cannot consume a pin.
+AssetStatus asset_pin_ready(AssetServer *,AssetHandle,AssetTypeId expected,const void **out);
+AssetStatus asset_unpin(AssetServer *,AssetHandle);
 // Same handle; old ready resource remains accessible until successful pump.
 // Failed reload preserves old revision. A second pending operation is BUSY.
 AssetStatus asset_reload(AssetServer *, AssetHandle);

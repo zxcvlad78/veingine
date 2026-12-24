@@ -7,6 +7,7 @@ inline uint64_t wire_get(const uint8_t *p,size_t n){uint64_t v=0;for(size_t i=0;
 struct Draft { const Database *db; uint8_t *bytes,*present; ecs::EcsComponent *components; const void **initials; uint32_t component_capacity; };
 enum class EncodeStatus : uint8_t {ok,invalid,limit};
 EncodeStatus entity_encode_status(const Database *,ecs::EcsEntity,void *,size_t,size_t *);
+EncodeStatus draft_encode_status(const Draft *,void *,size_t,size_t *);
 const Entry *find_entry(const Database *,const char *);
 bool draft_add_entry(Draft *,const Entry *);
 } // namespace veingine::ecsdb

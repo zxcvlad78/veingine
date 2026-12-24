@@ -1,5 +1,6 @@
 #pragma once
 #include "veingine/ui/font.hpp"
+#include "veingine/ui/text_edit.hpp"
 #include "veingine/ui/types.hpp"
 
 namespace veingine::ui {
@@ -10,9 +11,6 @@ void ui_label(UiContext *, UiRect, const UiFont &, const char *text);
 bool ui_button(UiContext *, UiId, UiRect, const UiFont &, const char *label); // release over same ID
 bool ui_checkbox(UiContext *, UiId, UiRect, const UiFont &, const char *label, bool *value);
 bool ui_slider(UiContext *, UiId, UiRect, float min, float max, float *value); // drag, clamped
-struct UiEditResult {
-    bool changed, submitted, focused;
-};
 // Synchronize a retained keyboard target with the text widget before a
 // frame. Zero clears focus; changing target resets cursor to end.
 // Does not grant retained-tree keyboard permission; caller routes it.

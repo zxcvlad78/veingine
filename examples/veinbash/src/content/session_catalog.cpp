@@ -51,6 +51,20 @@ uint32_t array(lua_State *l,int table,const char *name,int type){
     require(l,length<=4096,"catalog entry count limit");
     return dense_array(l,lua_gettop(l),length,type);
 }
+SessionSchemaKeys read_schemas(lua_State *l,Parse &p,int table){
+    field(l,table,"schemas");
+    if(lua_isnil(l,-1)){lua_pop(l,1);return {};}
+    require(l,lua_istable(l,-1),"schema file key array");
+    const auto length=lua_objlen(l,-1);
+    require(l,length<=session_schema_file_limit,"schema file count limit");
+    const auto n=dense_array(l,lua_gettop(l),length,LUA_TSTRING);
+    auto **keys=allocate<const char *>(l,p,n);
+    for(uint32_t i=0;i<n;++i){lua_rawgeti(l,-1,int(i+1));keys[i]=string_value(l,p,-1,true,false);lua_pop(l,1);}
+    lua_pop(l,1);
+    if(n)qsort(keys,n,sizeof(*keys),[](const void *a,const void *b){return strcmp(*static_cast<const char *const *>(a),*static_cast<const char *const *>(b));});
+    for(uint32_t i=1;i<n;++i)require(l,strcmp(keys[i-1],keys[i]),"duplicate schema file key");
+    return {keys,n};
+}
 template<typename T>int key_compare(const void *a,const void *b){
     return strcmp(static_cast<const T *>(a)->key,static_cast<const T *>(b)->key);
 }
@@ -64,16 +78,23 @@ int parse(lua_State *l){
     auto &c=*p.catalog;c.map_count=array(l,1,"maps",LUA_TTABLE);
     require(l,c.map_count,"at least one map");auto *maps=allocate<SessionMap>(l,p,c.map_count);c.maps=maps;
     for(uint32_t i=0;i<c.map_count;++i){
-        lua_rawgeti(l,-1,int(i+1));const int t=lua_gettop(l);keys(l,t,{"key","name","sources"});
+        lua_rawgeti(l,-1,int(i+1));const int t=lua_gettop(l);keys(l,t,{"key","name","sources","generation","schemas"});
         maps[i]={read_text(l,p,t,"key",true),read_text(l,p,t,"name",false),read_paths(l,p,t,"sources",true)};
-        lua_pop(l,1);
+        maps[i].schemas=read_schemas(l,p,t);
+        field(l,t,"generation");
+        if(!lua_isnil(l,-1)){
+            const int g=lua_gettop(l);keys(l,g,{"version","seed"});
+            maps[i].generation_version=uint32_t(integer(l,g,"version",map_generation_version,map_generation_cluster_version));
+            maps[i].default_seed=uint32_t(integer(l,g,"seed",0,UINT32_MAX));
+        }
+        lua_pop(l,2);
     }
     lua_pop(l,1);sort_unique(l,maps,c.map_count);
     c.mod_count=array(l,1,"mods",LUA_TTABLE);auto *mods=allocate<SessionMod>(l,p,c.mod_count);c.mods=mods;
     for(uint32_t i=0;i<c.mod_count;++i){
-        lua_rawgeti(l,-1,int(i+1));const int t=lua_gettop(l);keys(l,t,{"key","name","version","dependencies","conflicts","overrides"});
+        lua_rawgeti(l,-1,int(i+1));const int t=lua_gettop(l);keys(l,t,{"key","name","version","dependencies","conflicts","overrides","schemas"});
         auto &m=mods[i];m={};m.key=read_text(l,p,t,"key",true);m.name=read_text(l,p,t,"name",false);m.version=read_version(l,t);
-        m.overrides=read_paths(l,p,t,"overrides",false);
+        m.overrides=read_paths(l,p,t,"overrides",false);m.schemas=read_schemas(l,p,t);
         m.dependency_count=array(l,t,"dependencies",LUA_TTABLE);auto *deps=allocate<SessionDependency>(l,p,m.dependency_count);m.dependencies=deps;
         for(uint32_t j=0;j<m.dependency_count;++j){
             lua_rawgeti(l,-1,int(j+1));const int d=lua_gettop(l);keys(l,d,{"key","version"});
@@ -149,7 +170,7 @@ SessionResolveStatus session_resolve(const SessionCatalog &c,const char *map,con
             const auto *other=session_find_mod(c,m.conflicts[j]);if(other&&states[other-c.mods])return SESSION_RESOLVE_CONFLICT;
         }
     }
-    SessionResolved resolved{chosen,chosen->sources,ordered,0};uint32_t replaced=0;
+    SessionResolved resolved{chosen,chosen->sources,ordered,0,chosen->default_seed};uint32_t replaced=0;
     // Stable ready-node ordering; each scan walks the key-sorted catalog.
     // 4096 cold nodes maximum, no recursion or per-node allocations.
     while(resolved.mod_count<total){
@@ -170,22 +191,99 @@ SessionResolveStatus session_resolve(const SessionCatalog &c,const char *map,con
         }
         if(!progress)return SESSION_RESOLVE_CYCLE;
     }
+    const char *schema_keys[session_schema_file_limit];uint32_t schema_count{};
+    const auto schemas=session_schema_keys(resolved,schema_keys,session_schema_file_limit,&schema_count);
+    if(schemas!=SESSION_RESOLVE_OK)return schemas;
     *out=resolved;return SESSION_RESOLVE_OK;
+}
+SessionResolveStatus session_schema_keys(const SessionResolved &r,const char **out,uint32_t capacity,uint32_t *count){
+    if(!r.map||!count||(capacity&&!out)||(r.mod_count&&!r.mods))return SESSION_RESOLVE_INVALID;
+    if(capacity>session_schema_file_limit)capacity=session_schema_file_limit;
+    uint32_t n=0;
+    auto append=[&](SessionSchemaKeys paths){
+        if(paths.count>capacity-n)return SESSION_RESOLVE_LIMIT;
+        if(paths.count&&!paths.keys)return SESSION_RESOLVE_INVALID;
+        for(uint32_t i=0;i<paths.count;++i){
+            const auto *key=paths.keys[i];if(!key||!path_valid(key,strlen(key)))return SESSION_RESOLVE_INVALID;
+            out[n++]=key;
+        }
+        return SESSION_RESOLVE_OK;
+    };
+    auto status=append(r.map->schemas);if(status!=SESSION_RESOLVE_OK)return status;
+    for(uint32_t i=0;i<r.mod_count;++i){if(!r.mods[i])return SESSION_RESOLVE_INVALID;
+        status=append(r.mods[i]->schemas);if(status!=SESSION_RESOLVE_OK)return status;}
+    if(n)qsort(out,n,sizeof(*out),[](const void *a,const void *b){return strcmp(*static_cast<const char *const *>(a),*static_cast<const char *const *>(b));});
+    for(uint32_t i=1;i<n;++i)if(!strcmp(out[i-1],out[i]))return SESSION_RESOLVE_ROLE_CONFLICT;
+    *count=n;return SESSION_RESOLVE_OK;
+}
+bool session_schema_keys_copy(const SessionResolved &r,OwnedSessionSchemaKeys *out){
+    if(!out||out->keys||out->count)return false;
+    const char *keys[session_schema_file_limit];uint32_t count{};
+    if(session_schema_keys(r,keys,session_schema_file_limit,&count)!=SESSION_RESOLVE_OK)return false;
+    size_t bytes=size_t(count)*sizeof(const char *);
+    for(uint32_t i=0;i<count;++i){const size_t n=strlen(keys[i])+1;if(n>SIZE_MAX-bytes)return false;bytes+=n;}
+    auto **owned=bytes?static_cast<const char **>(malloc(bytes)):nullptr;
+    if(bytes&&!owned)return false;
+    if(count){auto *text=reinterpret_cast<char *>(owned+count);
+        for(uint32_t i=0;i<count;++i){const size_t n=strlen(keys[i])+1;memcpy(text,keys[i],n);owned[i]=text;text+=n;}}
+    *out={owned,count};return true;
+}
+void session_schema_keys_destroy(OwnedSessionSchemaKeys *keys){if(keys){free(keys->keys);*keys={};}}
+bool session_set_seed(SessionResolved &r,uint32_t seed){
+    if(!r.map||!map_generation_supported(r.map->generation_version))return false;
+    r.seed=seed;return true;
 }
 uint64_t session_selection_fingerprint(const SessionResolved &r){
     if(!r.map)return 0;
     uint64_t h=hash_text(UINT64_C(14695981039346656037),r.map->key);h=hash_number(h,r.mod_count);
     for(uint32_t i=0;i<r.mod_count;++i){const auto &m=*r.mods[i];h=hash_text(h,m.key);h=hash_number(h,m.version.major);h=hash_number(h,m.version.minor);h=hash_number(h,m.version.patch);}
     for(uint32_t i=0;i<SESSION_ROLE_COUNT;++i)h=hash_text(h,r.sources.paths[i]);
+    if(r.map->generation_version){
+        h=hash_number(h,r.map->generation_version);h=hash_number(h,r.seed);
+    }
+    const char *schema_keys[session_schema_file_limit];uint32_t schema_count{};
+    if(session_schema_keys(r,schema_keys,session_schema_file_limit,&schema_count)!=SESSION_RESOLVE_OK)return 0;
+    if(schema_count){h=hash_text(h,"veinbash/schema-keys/v1");h=hash_number(h,schema_count);
+        for(uint32_t i=0;i<schema_count;++i)h=hash_text(h,schema_keys[i]);}
     return h;
+}
+bool session_role_fingerprint(uint64_t h,uint32_t role_mask,const SessionSourceBytes (&sources)[SESSION_ROLE_COUNT],uint64_t *out){
+    constexpr uint32_t all=(1u<<SESSION_ROLE_COUNT)-1;
+    if(!h||!out||!role_mask||(role_mask&~all))return false;
+    if(role_mask!=all)h=hash_number(h,role_mask);
+    for(uint32_t i=0;i<SESSION_ROLE_COUNT;++i){
+        const auto &s=sources[i];
+        if(!(role_mask&(1u<<i))){if(s.path||s.bytes||s.size)return false;continue;}
+        if(!s.path||!s.bytes||!s.size)return false;
+        h=hash_bytes(hash_number(h,s.size),s.bytes,s.size);
+    }
+    if(!h)return false;
+    *out=h;return true;
 }
 bool session_source_fingerprint(const SessionResolved &r,const SessionSourceBytes (&sources)[SESSION_ROLE_COUNT],uint64_t *out){
     if(!r.map||!out)return false;
-    uint64_t h=session_selection_fingerprint(r);
-    for(uint32_t i=0;i<SESSION_ROLE_COUNT;++i){
-        const auto &s=sources[i];if(!s.path||strcmp(s.path,r.sources.paths[i])||!s.bytes||!s.size)return false;
-        h=hash_bytes(hash_number(h,s.size),s.bytes,s.size);
+    const char *schema_keys[session_schema_file_limit];uint32_t schema_count{};
+    if(session_schema_keys(r,schema_keys,session_schema_file_limit,&schema_count)!=SESSION_RESOLVE_OK||schema_count)return false;
+    for(uint32_t i=0;i<SESSION_ROLE_COUNT;++i)
+        if(!sources[i].path||!r.sources.paths[i]||strcmp(sources[i].path,r.sources.paths[i]))return false;
+    return session_role_fingerprint(session_selection_fingerprint(r),(1u<<SESSION_ROLE_COUNT)-1,sources,out);
+}
+uint64_t session_schema_hash_begin(uint64_t authority,uint32_t count){
+    if(!authority||count>session_schema_file_limit)return 0;
+    return count?hash_number(hash_text(authority,"veinbash/schema-sources/v1"),count):authority;
+}
+uint64_t session_schema_hash_add(uint64_t h,const SessionSourceBytes &s){
+    if(!h||!s.path||!s.bytes||!s.size||!path_valid(s.path,strlen(s.path)))return 0;
+    h=hash_text(h,s.path);return hash_bytes(hash_number(h,s.size),s.bytes,s.size);
+}
+bool session_schema_fingerprint(uint64_t authority,const SessionSourceBytes *schemas,uint32_t count,uint64_t *out){
+    if(!out||(count&&!schemas))return false;
+    uint64_t h=session_schema_hash_begin(authority,count);
+    for(uint32_t i=0;h&&i<count;++i){
+        if(i&&(!schemas[i].path||strcmp(schemas[i-1].path,schemas[i].path)>=0))return false;
+        h=session_schema_hash_add(h,schemas[i]);
     }
+    if(!h)return false;
     *out=h;return true;
 }
 }

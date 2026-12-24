@@ -38,6 +38,32 @@ struct Parse {
     ClientConfig *out;
     bool assigned;
 };
+void parse_settings_help(lua_State *l,int menu,SettingsHelp &help){
+    lua_read::field(l,menu,"settings_help");
+    if(lua_isnil(l,-1)){lua_pop(l,1);return;}
+    require(l,lua_istable(l,-1),"settings help");
+    const int t=lua_gettop(l);
+    lua_read::keys(l,t,{"foreground","background","volume","fullscreen","delay_ms","font","padding","border","spacing"});
+    const char *names[]{"foreground","background","volume","fullscreen"};
+    char *values[]{help.foreground,help.background,help.volume,help.fullscreen};
+    for(unsigned i=0;i<sizeof(names)/sizeof(*names);++i){
+        string(l,t,names[i],values[i],sizeof(help.foreground));
+        // Existing content UTF-8 validator rejects controls; an explicit
+        // newline is the only permitted separator in a multiline hint.
+        const char *start=values[i];
+        for(const char *p=start;;++p)if(!*p||*p=='\n'){
+            require(l,text_valid(start,size_t(p-start)),names[i]);
+            if(!*p)break;
+            start=p+1;
+        }
+    }
+    help.delay_ms=integer(l,t,"delay_ms",0,5000);
+    help.font=integer(l,t,"font",12,32);
+    help.padding=integer(l,t,"padding",0,32);
+    help.border=integer(l,t,"border",0,8);
+    help.spacing=integer(l,t,"spacing",0,32);
+    help.present=true;lua_pop(l,1);
+}
 void parse_hud_art(lua_State *l,Parse &p,HudArt &art){
     lua_read::field(l,1,"hud_art");require(l,lua_istable(l,-1),"HUD art");
     const int t=lua_gettop(l);
@@ -133,7 +159,7 @@ int parse(lua_State *l) {
     auto &p = *static_cast<Parse *>(script::script_native_context(l));
     require(l, !p.assigned && lua_istable(l, 1), "one client_config table required");
     auto &c = *p.out;
-    lua_read::keys(l,1,{"title","scenario_title","font","console","menu","session_menu","hud_art","cursor_art","portrait","local_player","player_colors",
+    lua_read::keys(l,1,{"title","scenario_title","font","console","menu","session_menu","saves","hud_art","cursor_art","portrait","local_player","player_colors",
         "input","actions","group_input","edge_pan_pixels","order_marker_seconds","placement_snap_radius","placement_grid_radius","selection_ring_padding","selection_ring_width",
         "snap_toggle_input","placement_snap_enabled","camera_pitch","camera_fov","min_height","max_height","camera_height","camera_speed","zoom_step","drag_threshold","pick_radius",
         "shadow_extent","shadow_caster_margin","shadow_depth","shadow_bias","exposure","sun_intensity","ao_radius","ao_strength","ao_bias","fog_memory_darkness",
@@ -144,7 +170,7 @@ int parse(lua_State *l) {
     string(l, 1, "font", c.font, sizeof(c.font));
     lua_read::field(l,1,"menu");require(l,lua_istable(l,-1),"main menu");
     const int menu=lua_gettop(l);
-    lua_read::keys(l,menu,{"title","start","exit","settings","background","settings_title","foreground_label","background_label","volume_label","fullscreen_label","apply_label","cancel_label","settings_height","settings_row_height","settings_font","settings_step","volume_step","width_percent","max_width","height","padding","gap","title_height","map_height","button_height","title_font","map_font","button_font"});
+    lua_read::keys(l,menu,{"title","start","exit","settings","connect","connect_title","address_label","port_label","connect_scope","connect_invalid","connect_mods","connect_failed","connect_button","connect_host","connect_height","background","settings_title","foreground_label","background_label","volume_label","fullscreen_label","apply_label","cancel_label","settings_height","settings_row_height","settings_font","settings_step","volume_step","settings_help","width_percent","max_width","height","padding","frame_border","gap","title_height","map_height","button_height","title_font","map_font","button_font"});
     string(l,menu,"title",c.menu.title,sizeof(c.menu.title));string(l,menu,"start",c.menu.start,sizeof(c.menu.start));string(l,menu,"exit",c.menu.exit,sizeof(c.menu.exit));
     #define MENU_LABEL(k) string(l,menu,#k,c.menu.k,sizeof(c.menu.k));require(l,*c.menu.k,"empty menu label")
     require(l,*c.menu.title&&*c.menu.start&&*c.menu.exit,"empty menu label");
@@ -155,17 +181,20 @@ int parse(lua_State *l) {
         require(l,path_valid(c.menu.background,strlen(c.menu.background)),"invalid menu background path");
     }
     lua_pop(l,1);
-    MENU_LABEL(settings);MENU_LABEL(settings_title);MENU_LABEL(foreground_label);MENU_LABEL(background_label);
+    MENU_LABEL(settings);MENU_LABEL(connect);MENU_LABEL(connect_title);MENU_LABEL(address_label);MENU_LABEL(port_label);
+    MENU_LABEL(connect_scope);MENU_LABEL(connect_invalid);MENU_LABEL(connect_mods);MENU_LABEL(connect_failed);MENU_LABEL(connect_button);MENU_LABEL(connect_host);MENU_LABEL(settings_title);MENU_LABEL(foreground_label);MENU_LABEL(background_label);
     MENU_LABEL(volume_label);MENU_LABEL(fullscreen_label);MENU_LABEL(apply_label);MENU_LABEL(cancel_label);
 #undef MENU_LABEL
 #define M(k,lo,hi) c.menu.k=integer(l,menu,#k,lo,hi)
     M(width_percent,40,100);M(max_width,320,960);M(height,160,640);
-    M(padding,0,96);M(gap,0,64);M(title_height,32,120);M(map_height,24,80);M(button_height,32,100);
+    M(padding,0,96);M(frame_border,1,48);M(gap,0,64);M(title_height,32,120);M(map_height,24,80);M(button_height,32,100);
     M(title_font,12,72);M(map_font,12,40);M(button_font,12,48);
-    M(settings_height,280,640);M(settings_row_height,28,64);M(settings_font,12,32);
+    M(settings_height,280,640);M(connect_height,280,640);M(settings_row_height,28,64);M(settings_font,12,32);
     M(settings_step,1,20);M(volume_step,1,25);
+    parse_settings_help(l,menu,c.menu.settings_help);
 #undef M
-    require(l,2*c.menu.padding+4*c.menu.gap+c.menu.title_height+c.menu.map_height+3*c.menu.button_height<=c.menu.height&&
+    require(l,(!strcmp(c.menu.connect_host,"127.0.0.1")||!strcmp(c.menu.connect_host,"localhost"))&&2*c.menu.frame_border<=c.menu.padding&&2*c.menu.padding+5*c.menu.gap+c.menu.title_height+c.menu.map_height+4*c.menu.button_height<=c.menu.height&&
+              2*c.menu.padding+4*c.menu.gap+c.menu.title_height+4*c.menu.settings_row_height<=c.menu.connect_height&&
               2*c.menu.padding+6*c.menu.gap+c.menu.title_height+6*c.menu.settings_row_height<=c.menu.settings_height&&
               c.menu.settings_font<=c.menu.settings_row_height&&
               2*c.menu.padding< c.menu.max_width&&2*c.menu.padding<960*c.menu.width_percent/100&&
@@ -175,9 +204,9 @@ int parse(lua_State *l) {
     lua_read::field(l,1,"session_menu");require(l,lua_istable(l,-1),"session menu");
     const int session=lua_gettop(l);auto &style=c.session_menu;
     lua_read::keys(l,session,{"maps","mods","back","launch","previous","next","empty","selected","enabled","required","disabled",
-        "result","height","rows","title_height","tabs_height","row_height","nav_height","status_height","font","status_font"});
+        "result","height","rows","title_height","tabs_height","row_height","nav_height","status_height","font","status_font","seed_label","seed_invalid"});
 #define SL(k) string(l,session,#k,style.k,sizeof(style.k));require(l,*style.k,"empty session menu label")
-    SL(maps);SL(mods);SL(back);SL(launch);SL(previous);SL(next);SL(empty);SL(selected);SL(enabled);SL(required);SL(disabled);
+    SL(maps);SL(mods);SL(back);SL(launch);SL(previous);SL(next);SL(empty);SL(selected);SL(enabled);SL(required);SL(disabled);SL(seed_label);SL(seed_invalid);
 #undef SL
     lua_read::field(l,session,"result");require(l,lua_istable(l,-1)&&lua_objlen(l,-1)==SESSION_RESOLVE_LIMIT+1,"session result labels");
     lua_read::dense_array(l,lua_gettop(l),SESSION_RESOLVE_LIMIT+1,LUA_TSTRING);
@@ -190,14 +219,28 @@ int parse(lua_State *l) {
     S(height,240,640);S(rows,1,16);S(title_height,24,80);S(tabs_height,24,80);S(row_height,24,80);
     S(nav_height,24,80);S(status_height,20,80);S(font,12,40);S(status_font,12,32);
 #undef S
-    require(l,2*c.menu.padding+(style.rows+4)*c.menu.gap+style.title_height+style.tabs_height+style.rows*style.row_height+
+    require(l,2*c.menu.padding+(style.rows+5)*c.menu.gap+style.title_height+style.tabs_height+(style.rows+1)*style.row_height+
         2*style.nav_height+style.status_height<=style.height&&c.menu.map_font<=style.title_height&&style.font<=style.tabs_height&&
         style.font<=style.row_height&&style.font<=style.nav_height&&style.status_font<=style.status_height,"session menu exceeds minimum viewport");
+    lua_pop(l,1);
+    lua_read::field(l,1,"saves");
+    if(!lua_isnil(l,-1)){
+        require(l,lua_istable(l,-1),"save settings");const int saves=lua_gettop(l);auto &v=c.saves;
+        lua_read::keys(l,saves,{"directory","load","title","empty","help","failed","file_mib","scratch_mib","rows","slots"});
+#define SAVE_LABEL(k) string(l,saves,#k,v.k,sizeof(v.k));require(l,*v.k,"empty save label")
+        SAVE_LABEL(directory);SAVE_LABEL(load);SAVE_LABEL(title);SAVE_LABEL(empty);SAVE_LABEL(help);SAVE_LABEL(failed);
+#undef SAVE_LABEL
+        for(const char *p=v.directory;*p;++p)require(l,(*p>='a'&&*p<='z')||(*p>='A'&&*p<='Z')||(*p>='0'&&*p<='9')||*p=='_'||*p=='-',"invalid save directory name");
+        v.file_mib=integer(l,saves,"file_mib",1,1024);v.scratch_mib=integer(l,saves,"scratch_mib",1,1024);
+        v.rows=integer(l,saves,"rows",1,10000000);v.slots=integer(l,saves,"slots",1,4096);v.enabled=true;
+        require(l,2*c.menu.padding+(style.rows+6)*c.menu.gap+style.title_height+style.tabs_height+(style.rows+1)*style.row_height+
+                    3*style.nav_height+style.status_height<=style.height,"save action does not fit session menu");
+    }
     lua_pop(l,1);
     lua_read::field(l,1,"console");require(l,lua_istable(l,-1),"console configuration");
     const int console=lua_gettop(l);
     lua_read::keys(l,console,{"enabled","local_eval","input","title","hint","prompt","panel_alpha","line_bytes","history_entries","scrollback_rows","commands","fields",
-        "lua_memory_kib","lua_source_bytes","lua_instructions","lua_references","custom","height_percent","padding","gap","row_height","input_height","font_size","field_padding","field_border"});
+        "lua_memory_kib","lua_source_bytes","lua_instructions","lua_references","schema_source_bytes","custom","height_percent","padding","gap","row_height","input_height","font_size","field_padding","field_border","debug"});
     auto &con=c.console;
     string(l,console,"input",con.input,sizeof(con.input));string(l,console,"title",con.title,sizeof(con.title));string(l,console,"hint",con.hint,sizeof(con.hint));string(l,console,"prompt",con.prompt,sizeof(con.prompt));
     con.panel_alpha=lua_read::real(l,console,"panel_alpha",0.5f,1.f);
@@ -206,7 +249,7 @@ int parse(lua_State *l) {
     lua_read::field(l,console,"local_eval");require(l,lua_isboolean(l,-1),"console local eval");con.local_eval=lua_toboolean(l,-1);lua_pop(l,1);
 #define CON(k,lo,hi) con.k=integer(l,console,#k,lo,hi)
     CON(line_bytes,64,4096);CON(history_entries,1,128);CON(scrollback_rows,2,64);CON(commands,5,256);CON(fields,1,64);
-    CON(lua_memory_kib,128,8192);CON(lua_source_bytes,64,4096);CON(lua_instructions,1000,1000000);CON(lua_references,1,128);
+    CON(lua_memory_kib,128,8192);CON(lua_source_bytes,64,4096);CON(lua_instructions,1000,1000000);CON(lua_references,1,128);CON(schema_source_bytes,64,1024*1024);
     CON(height_percent,30,90);CON(padding,0,40);CON(gap,0,16);CON(row_height,16,40);CON(input_height,24,64);CON(font_size,12,24);CON(field_padding,0,12);CON(field_border,1,4);
 #undef CON
     require(l,con.row_height>=con.font_size&&con.input_height>=con.font_size+2*con.field_padding&&
@@ -219,14 +262,45 @@ int parse(lua_State *l) {
     require(l,!con.custom_count||custom,"console command allocation");
     for(uint32_t i=0;i<con.custom_count;++i){
         lua_rawgeti(l,-1,int(i+1));const int entry=lua_gettop(l);
-        lua_read::keys(l,entry,{"key","help","source"});
+        lua_read::keys(l,entry,{"key","help","source","schema"});
         auto &out=custom[i];
         string(l,entry,"key",out.key,sizeof(out.key));string(l,entry,"help",out.help,sizeof(out.help));string(l,entry,"source",out.source,sizeof(out.source));
+        lua_read::field(l,entry,"schema");
+        if(!lua_isnil(l,-1)){
+            lua_read::string_at(l,-1,out.schema_path,sizeof(out.schema_path),"console argument schema path");
+            require(l,path_valid(out.schema_path,strlen(out.schema_path)),"invalid console argument schema path");
+        }else out.schema_path[0]=0;
+        lua_pop(l,1);
         require(l,lua_read::key_valid(out.key,strlen(out.key))&&!strchr(out.key,':')&&text_valid(out.help,strlen(out.help))&&path_valid(out.source,strlen(out.source)),"console command descriptor");
         for(uint32_t j=0;j<i;++j)require(l,strcmp(out.key,custom[j].key)!=0,"duplicate console command");
         lua_pop(l,1);
     }
     con.custom=custom;lua_pop(l,1);
+    lua_read::field(l,console,"debug");require(l,lua_istable(l,-1),"debug popup configuration");
+    const int debug=lua_gettop(l);auto &dbg=con.debug;
+    lua_read::keys(l,debug,{"enabled","title","close","help","unavailable","local_match","labels","width_percent","max_width",
+                            "margin","padding","gap","row_height","font_size","border_width","refresh_ms"});
+    lua_read::field(l,debug,"enabled");require(l,lua_isboolean(l,-1),"debug enabled");dbg.enabled=lua_toboolean(l,-1);lua_pop(l,1);
+    require(l,!dbg.enabled||con.enabled,"debug requires console");
+    string(l,debug,"title",dbg.title,sizeof(dbg.title));string(l,debug,"close",dbg.close,sizeof(dbg.close));
+    string(l,debug,"help",dbg.help,sizeof(dbg.help));string(l,debug,"unavailable",dbg.unavailable,sizeof(dbg.unavailable));
+    string(l,debug,"local_match",dbg.local_match,sizeof(dbg.local_match));
+    const char *debug_texts[]{dbg.title,dbg.close,dbg.help,dbg.unavailable,dbg.local_match};
+    for(auto *v:debug_texts)require(l,text_valid(v,strlen(v)),"debug text");
+    require(l,array(l,debug,"labels",DEBUG_METRIC_COUNT)==DEBUG_METRIC_COUNT,"debug metric labels");
+    for(uint32_t i=0;i<DEBUG_METRIC_COUNT;++i){
+        lua_rawgeti(l,-1,int(i+1));lua_read::string_at(l,-1,dbg.labels[i],sizeof(dbg.labels[i]),"debug label");
+        require(l,text_valid(dbg.labels[i],strlen(dbg.labels[i])),"debug label text");lua_pop(l,1);
+    }
+    lua_pop(l,1);
+#define DBG(k,lo,hi) dbg.k=integer(l,debug,#k,lo,hi)
+    DBG(width_percent,30,90);DBG(max_width,320,960);DBG(margin,0,40);DBG(padding,0,40);
+    DBG(gap,0,12);DBG(row_height,16,40);DBG(font_size,12,24);DBG(border_width,1,4);DBG(refresh_ms,100,2000);
+#undef DBG
+    require(l,dbg.row_height>=dbg.font_size+2*dbg.border_width&&
+       uint64_t(dbg.row_height)*(DEBUG_METRIC_COUNT+2)+uint64_t(dbg.gap)*(DEBUG_METRIC_COUNT+1)+2ull*dbg.padding+dbg.margin<=640,
+       "debug layout too tall");
+    lua_pop(l,1);
     lua_pop(l,1);
     parse_hud_art(l,p,c.hud_art);
     parse_actions(l,c);

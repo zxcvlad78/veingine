@@ -67,6 +67,10 @@ endif()
 
 if(VEINGINE_TOOLS)
     add_subdirectory(tools/vngpck)
+    if(VEINGINE_RENDER)
+        add_subdirectory(tools/path_picker)
+        add_subdirectory(tools/viewer)
+    endif()
 endif()
 
 if(VEINGINE_EXAMPLES)

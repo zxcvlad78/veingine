@@ -103,9 +103,12 @@ ConsoleModel *console_model_create(const ConsoleSettings &s,ConsoleStatusProbe p
     }
     *m->output=0;return m;
 }
-bool console_model_register(ConsoleModel *m,const ConsoleCommandAsset &entry,const char *source,size_t bytes){
+bool console_model_register_local(ConsoleModel *m,const char *key,const char *help,co::Execute callback,void *context,const schema::Schema *arguments){
+    return m&&co::console_register(m->core,{key,help,arguments,local_permission,callback,context,false})==co::OK;
+}
+bool console_model_register(ConsoleModel *m,const ConsoleCommandAsset &entry,const schema::Schema *arguments,const char *source,size_t bytes){
     if(!m||!m->lua||!source)return false;
-    return co::console_lua_register(m->lua,m->core,entry.key,entry.help,nullptr,local_permission,true,source,bytes,m->output,m->bytes)==co::OK;
+    return co::console_lua_register(m->lua,m->core,entry.key,entry.help,arguments,local_permission,true,source,bytes,m->output,m->bytes)==co::OK;
 }
 void console_model_destroy(ConsoleModel *m){
     if(!m)return;

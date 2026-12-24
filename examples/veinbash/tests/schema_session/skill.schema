@@ -1,0 +1,8 @@
+veingine-schema	1
+component	mod.skill	Skill	sparse	optional
+field	score	Score	f32	0
+field	rank	Rank	u32	7
+end
+component	mod.passive	Passive	sparse	optional
+field	value	Value	u32	11
+end

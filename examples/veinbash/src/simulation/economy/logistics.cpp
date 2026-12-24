@@ -1,5 +1,6 @@
 #include "simulation/world/world_identity.hpp"
 #include "simulation/economy/logistics_detail.hpp"
+#include "simulation/economy/logistics_checkpoint.hpp"
 #include "simulation/world/map.hpp"
 #include "veingine/ecs/entity.hpp"
 #include <math.h>
@@ -105,9 +106,9 @@ void logistics_destroy(Logistics *l) {
 }
 InventoryLedger *logistics_inventory(Logistics *l) { return l ? l->stock : nullptr; }
 // Cold composition attachment: category is not inventory authority.
-static InventoryStatus attach_inventory(Logistics *l,ecs::EcsEntity e,bool seed){
+static InventoryStatus attach_inventory(Logistics *l,ecs::EcsEntity e,bool seed,bool retained_body=false){
     const auto owner=world_owner(*l->world,e);
-    if(!live_owner(l,owner)||!world_alive(*l->world,e))return INVENTORY_OWNER;
+    if(!live_owner(l,owner)||(!world_alive(*l->world,e)&&!(retained_body&&world_corpse(*l->world,e))))return INVENTORY_OWNER;
     const auto *definition=economy_prefab(*l->defs,world_prefab(*l->world,e));
     if(!definition)return INVENTORY_INVALID;
     const bool legacy=l->defs->source&&l->defs->source->version==1;
@@ -126,6 +127,10 @@ static InventoryStatus attach_inventory(Logistics *l,ecs::EcsEntity e,bool seed)
     if(result!=INVENTORY_OK){if(add_access)ecs::ecs_remove(l->world->ecs,e,l->world->interaction_access);return result;}
     if(!seed)return INVENTORY_OK;
     return inventory_seed_slots(l->stock,owner,e);
+}
+InventoryStatus logistics_checkpoint_attach_inventory(Logistics *l,ecs::EcsEntity e){
+    if(!l||l->sealed||l->failed||l->tick_id||inventory_bootstrap_finished(l->stock))return INVENTORY_INVALID;
+    return attach_inventory(l,e,false,true);
 }
 InventoryStatus logistics_register_actor(Logistics *l,ecs::EcsEntity e){
     if(!l||l->sealed)return l?INVENTORY_SEALED:INVENTORY_INVALID;

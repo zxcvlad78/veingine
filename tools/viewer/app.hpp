@@ -1,0 +1,26 @@
+#pragma once
+#include "view.hpp"
+#include "mount.hpp"
+#include "../../examples/ui_input.hpp"
+#include "veingine/platform/window.hpp"
+#include "veingine/ui_gl/renderer.hpp"
+#include "veingine/graphics/texture.hpp"
+namespace veingine::tools::viewer {
+struct Options {const char *pack{},*font{},*font_file{},*smoke{},*capture{},*switch_key{},*ops_root{},*ops_capture{},*picker_capture{},*list_capture{},*rig_key{},*wrong_rig_key{},*convert_root{},*convert_capture{};};
+struct App {
+    platform::Window window{};platform::WindowError window_error{};graphics::RenderError error{};
+    Mount *mount{};ui::UiFontAtlas font{};graphics::Texture font_texture{};ui_gl::UiGlRenderer renderer{};
+    ui::UiContext *ctx{};Browser empty_browser{};Preview empty_preview{};View view{};PackageJob package_job{};
+    examples::UiEventState input{};
+    int w{},h{},pw{},ph{};
+    uint64_t preview_ns{};
+};
+bool init(App &,const Options &);
+void cleanup(App &);
+bool sizes(App &);
+ui::UiRect viewport(const App &);
+bool dispatch(App &,const ui::UiInput &);
+bool draw(App &);
+bool interactive(App &);
+bool smoke(App &,const Options &);
+}

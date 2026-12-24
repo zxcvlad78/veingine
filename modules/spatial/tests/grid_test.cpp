@@ -45,6 +45,10 @@ static void bounds() {
     check(g, "finite extreme grid");
     const Point points[]{{1, -FLT_MAX, 0}, {2, 0, 0}, {3, FLT_MAX / 2, FLT_MAX / 2}};
     check(grid_rebuild(g, points, 3) == SPATIAL_OK, "extreme finite positions");
+    check(grid_contains(g, -FLT_MAX, -FLT_MAX) && grid_contains(g, FLT_MAX/2, FLT_MAX/2) &&
+              !grid_contains(g, FLT_MAX, 0) && !grid_contains(g, 0, FLT_MAX) &&
+              !grid_contains(g, NAN, 0) && !grid_contains(g, 0, INFINITY) && !grid_contains(nullptr, 0, 0),
+          "shared position validation covers half-open extreme bounds");
     Point out[3]{};
     auto q = grid_query_radius(g, 0, 0, FLT_MAX, out, 3);
     check(q.status == SPATIAL_OK && q.matched == 3 && q.written == 3,
@@ -113,6 +117,9 @@ static void deterministic() {
           "complete visitor and null callback");
     const Point upper[]{{7, 0, 0}, {8, 2, 0}};
     const Point invalid[]{{8, 0, 0}, {9, 0, NAN}};
+    check(grid_contains(g,-2,-2) && grid_contains(g,nextafterf(2,-INFINITY),0) &&
+              !grid_contains(g,2,0) && !grid_contains(g,0,2) && !grid_contains(g,nextafterf(-2,-INFINITY),0),
+          "same finite half-open bounds as rebuild");
     check(grid_rebuild(g, upper, 2) == SPATIAL_INVALID && grid_rebuild(g, invalid, 2) == SPATIAL_INVALID &&
               grid_rebuild(g, input, 10) == SPATIAL_LIMIT && grid_rebuild(g, nullptr, 1) == SPATIAL_INVALID &&
               grid_query_radius(g, 0, 0, 1, nullptr, 0).matched == 7 && grid_stats(g).points == 9,

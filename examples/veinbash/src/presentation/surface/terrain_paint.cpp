@@ -2,6 +2,7 @@
 #include "veingine/assets/binary.hpp"
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 namespace veingine::examples::veinbash {
 namespace {
 double lattice(uint32_t x,uint32_t z){
@@ -57,6 +58,69 @@ bool path_control_texture(const Content &c,float density,float fade,uint32_t lay
     const double dw=ceil(double(c.map_width)*density),dh=ceil(double(c.map_depth)*density);
     if(dw<1||dh<1||dw>UINT32_MAX||dh>UINT32_MAX)return false;
     return path_control_texture_grid(c,uint32_t(dw),uint32_t(dh),fade,layer,budget,out,out_size,variation,frequency);
+}
+
+namespace {
+uint32_t distance_step(uint32_t value,uint32_t step){return value<=UINT32_MAX-step?value+step:UINT32_MAX;}
+void relax(uint32_t &value,uint32_t neighbor,uint32_t step){const auto candidate=distance_step(neighbor,step);if(candidate<value)value=candidate;}
+double smooth01(double t){t=fmax(0.,fmin(1.,t));return t*t*(3.-2.*t);}
+double field_distance(const uint32_t *field,uint32_t cols,uint32_t rows,double gx,double gz){
+    gx=fmax(0.,fmin(double(cols-1),gx));gz=fmax(0.,fmin(double(rows-1),gz));
+    const auto x=uint32_t(floor(gx)),z=uint32_t(floor(gz)),xp=x+1<cols?x+1:x,zp=z+1<rows?z+1:z;
+    const double u=gx-x,v=gz-z;
+    return ((field[x+z*cols]*(1.-u)+field[xp+z*cols]*u)*(1.-v)+(field[x+zp*cols]*(1.-u)+field[xp+zp*cols]*u)*v)/3.;
+}
+}
+bool shore_control_apply(const Content &c,const ShoreControl &q,size_t budget,uint8_t *bytes,size_t size){
+    if(!q.enabled||!c.terrain.water_enabled)return true;
+    const auto &t=c.terrain;uint32_t count{};float width{},depth{};
+    if(!bytes||size<8||size>budget||!terrain_dimensions(t.columns,t.rows,t.cell_size,&count,&width,&depth)||width!=c.map_width||depth!=c.map_depth||
+       !t.heights||!isfinite(t.water_level)||q.soil_layer>=4||q.rock_layer>=4||q.soil_layer==q.rock_layer||
+       !(isfinite(q.width)&&q.width>0&&isfinite(q.height_fade)&&q.height_fade>0&&isfinite(q.rock_slope_min)&&q.rock_slope_min>=0&&
+       isfinite(q.rock_slope_max)&&q.rock_slope_max<=1&&q.rock_slope_max>q.rock_slope_min&&isfinite(q.edge_variation)&&
+       q.edge_variation>=0&&q.edge_variation<=q.width*.5f&&isfinite(q.noise_frequency)&&
+       q.noise_frequency>0&&double(q.noise_frequency)*fmax(c.map_width,c.map_depth)<double(INT64_MAX/4))||
+       size_t(count)>(budget-size)/sizeof(uint32_t))return false;
+    const uint32_t w=assets::read_u32_le(bytes),h=assets::read_u32_le(bytes+4);
+    if(!w||!h||size_t(w)>(size-8)/4/h||size!=8+size_t(w)*h*4)return false;
+    auto *field=static_cast<uint32_t *>(malloc(size_t(count)*sizeof(uint32_t)));if(!field)return false;
+    bool water=false;
+    for(uint32_t i=0;i<count;++i){const bool wet=terrain_cell_flooded(t,i);field[i]=wet?0:UINT32_MAX;water|=wet;}
+    if(!water){free(field);return true;}
+    // Two-pass 3/4 chamfer field, independent of authored shoreline width.
+    // Flood sources are actual water cells, never renderer categories.
+    for(uint32_t z=0;z<t.rows;++z)for(uint32_t x=0;x<t.columns;++x){
+        const uint32_t i=x+z*t.columns;
+        if(x)relax(field[i],field[i-1],3);
+        if(z){relax(field[i],field[i-t.columns],3);if(x)relax(field[i],field[i-t.columns-1],4);if(x+1<t.columns)relax(field[i],field[i-t.columns+1],4);}
+    }
+    for(uint32_t z=t.rows;z--;)for(uint32_t x=t.columns;x--;){
+        const uint32_t i=x+z*t.columns;
+        if(x+1<t.columns)relax(field[i],field[i+1],3);
+        if(z+1<t.rows){relax(field[i],field[i+t.columns],3);if(x)relax(field[i],field[i+t.columns-1],4);if(x+1<t.columns)relax(field[i],field[i+t.columns+1],4);}
+    }
+    const double dx=double(c.map_width)/w,dz=double(c.map_depth)/h;
+    for(uint32_t z=0;z<h;++z)for(uint32_t x=0;x<w;++x){
+        const double gx=(double(x)+.5)*t.columns/w-.5,gz=(double(z)+.5)*t.rows/h-.5;
+        const double distance=field_distance(field,t.columns,t.rows,gx,gz)*t.cell_size;
+        if(distance>double(q.width)+q.edge_variation)continue;
+        const float wx=float((double(x)+.5)*dx-double(c.map_width)*.5),wz=float((double(z)+.5)*dz-double(c.map_depth)*.5);
+        float elevation{},normal[3]{};
+        if(!terrain_sample(t,wx,wz,&elevation,normal)){free(field);return false;}
+        const double height=double(elevation)-t.water_level;
+        if(height<0||height>=q.height_fade)continue;
+        const double jitter=q.edge_variation?double(q.edge_variation)*road_noise(double(wx)*q.noise_frequency,double(wz)*q.noise_frequency):0.;
+        const double weight=(1.-smooth01((distance+jitter)/q.width))*(1.-smooth01(height/q.height_fade));
+        auto *pixel=bytes+8+(size_t(z)*w+x)*4;
+        const unsigned sum=unsigned(pixel[0])+pixel[1]+pixel[2]+pixel[3];
+        if(sum>=255)continue; // existing road/control painter has priority
+        const unsigned shore=unsigned(lround(weight*(255-sum)));
+        const double rock=smooth01((1.-normal[1]-q.rock_slope_min)/(q.rock_slope_max-q.rock_slope_min));
+        const unsigned stone=unsigned(lround(shore*rock));
+        pixel[q.soil_layer]=uint8_t(unsigned(pixel[q.soil_layer])+shore-stone);
+        pixel[q.rock_layer]=uint8_t(unsigned(pixel[q.rock_layer])+stone);
+    }
+    free(field);return true;
 }
 
 }

@@ -359,8 +359,15 @@ void unique_items(){
           inventory_transfer_instance(l,foreign,a,other)==INVENTORY_OWNER&&
           inventory_damage_instance(l,owner,a,60)==INVENTORY_OK&&inventory_has_equipped(l,src,relic),
           "same prefab distinct slots and broken item cannot duplicate or move reserved identity");
-    check(inventory_unequip_slot(l,owner,src,1)==INVENTORY_OK&&
-          !inventory_has_equipped(l,src,relic)&&inventory_transfer_instance(l,owner,b,dst)==INVENTORY_OK&&
+    const auto release_right=[](void *,uint32_t slot){return slot==1;};ItemInstanceView released{},retained{};
+    check(inventory_release_matching_slots(l,foreign,src,release_right,nullptr)==INVENTORY_OWNER&&
+          inventory_instance_view(l,b,&released)&&released.slot==1&&
+          inventory_release_matching_slots(l,owner,src,release_right,nullptr)==INVENTORY_OK&&
+          inventory_instance_view(l,b,&released)&&released.container==src&&released.slot==UINT32_MAX&&released.durability==90&&
+          inventory_instance_view(l,a,&retained)&&retained.container==src&&retained.slot==0&&retained.durability==0&&
+          world_identity(w,b)==stable_b&&inventory_integrity(l),
+          "batch capability release preserves exact unique item, durability and unaffected reservation; foreign preflight changes nothing");
+    check(!inventory_has_equipped(l,src,relic)&&inventory_transfer_instance(l,owner,b,dst)==INVENTORY_OK&&
           inventory_equip_instance(l,owner,b,0)==INVENTORY_OK&&inventory_has_equipped(l,dst,relic),
           "actual healthy instance moved and equipped; only broken old instance remains");
     ItemInstanceView state{};

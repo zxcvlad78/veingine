@@ -5,6 +5,7 @@
 #include "simulation/economy/recruitment.hpp"
 #include "simulation/orders.hpp"
 #include "simulation/world/fog.hpp"
+#include "content/anatomy.hpp"
 namespace veingine::examples::veinbash {
 // Match setup is independent of the viewing player. Positions are metres;
 // initial placement policy is authored per player, not inferred from client.
@@ -23,6 +24,7 @@ struct MatchConfig {
     const MatchSpawnDef *spawns;uint32_t spawn_count;
     const AppearanceLayout *appearances{};uint32_t appearance_count{};
     float corpse_loot_range{}; // metres between actual actor and corpse centers; zero disables loot
+    AnatomyConfig anatomy{};
 };
 struct MatchPlayer {ecs::EcsEntity entity;const StartSite *start;char id[128];};
 // Observation-only action snapshot, captured before queued orders can replace
@@ -40,7 +42,7 @@ struct MatchRuntime {
     Orders *orders{};Recruitment *recruitment{};Fog *fog{};jobs::JobPool jobs{};
     MatchPlayer *players{};uint32_t *owner_index{};ecs::EcsEntity *initial_entities{};
     ecs::EcsEntity *dead_bodies{};uint32_t death_capacity{};
-    uint32_t player_count{},initial_count{};uint64_t step_ns{},tick{};bool failed{};
+    uint32_t player_count{},initial_count{};uint64_t step_ns{},tick{};bool failed{},restoring{};
     MatchActorFrame *frames{};uint32_t *frame_index{};uint32_t frame_count{},frame_capacity{};
     uint64_t dropped_frames{};float corpse_loot_range{};
 };

@@ -30,6 +30,24 @@ bool actor_visual_skinned_capacity(const ClientAssets &,const ActorRuntimeConfig
 // False only for actors without an authored rig (distance fallback may be used).
 bool actor_visual_footfalls(const PresentationWorld &,const ActorVisualComponents &,ecs::EcsEntity actor,uint32_t *count);
 bool actor_visual_register(PresentationWorld &,ActorVisualComponents *,ecs::EcsComponent lod=UINT32_MAX);
+// The same rig/attachment renderer accepts a local ledger or a validated
+// visible network projection. The reader exposes only the item's authored
+// resource in one actual slot; false means invalid, empty is inventory_no_item.
+using ActorVisualSlotRead=bool (*)(void *,uint32_t slot,uint32_t *resource);
+struct ActorVisualRead {void *context;ActorVisualSlotRead slot;const CargoMeshAsset *cargo{};};
+bool actor_visual_register_proxy(ecs::EcsWorld *,ActorVisualComponents *,ecs::EcsComponent lod=UINT32_MAX);
+bool actor_visual_attach_proxy(ecs::EcsWorld *,const renderer3d::RenderComponents &,const ActorVisualComponents &,
+                               const ClientAssets &,ecs::EcsEntity proxy,uint32_t definition,uint64_t appearance_code,
+                               const scene::Transform &root,const renderer3d::MeshRenderer &,const ActorVisualRead &,bool include_cargo);
+struct ActorVisualStats {uint32_t wearables,cosmetics;bool walking;};
+bool actor_visual_proxy_stats(ecs::EcsWorld *,const renderer3d::RenderComponents &,const ActorVisualComponents &,
+                              const ClientAssets &,ecs::EcsEntity,const ActorVisualRead &,ActorVisualStats *);
+bool actor_visual_detach_proxy(ecs::EcsWorld *,const ActorVisualComponents &,ecs::EcsEntity proxy);
+// No native simulation or local task guessing. Only authored rig idle/walk,
+// derived from the actual presented root displacement and shared pose policy.
+bool actor_visual_update_proxy(ecs::EcsWorld *,const renderer3d::RenderComponents &,const ActorVisualComponents &,
+                               const ClientAssets &,ecs::EcsEntity proxy,const scene::Transform &root,double dt,const ActorVisualRead &);
+
 // Drop derived child entities before unbinding the retired root proxy.
 bool actor_visual_detach(PresentationWorld &,const ActorVisualComponents &,ecs::EcsEntity proxy);
 bool actor_visual_attach(PresentationWorld &,const World &,const renderer3d::RenderComponents &,const ActorVisualComponents &,

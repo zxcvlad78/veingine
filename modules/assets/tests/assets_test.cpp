@@ -1,4 +1,5 @@
 #include "veingine/assets/server.hpp"
+#include "../src/internal.hpp"
 #include "veingine/assets/file.hpp"
 #include "veingine/assets/raw_bytes.hpp"
 #include <errno.h>
@@ -109,6 +110,96 @@ static void write_file(const char *path, uint8_t byte, bool empty = false) {
         check(write(fd, &byte, 1) == 1, "fixture write");
     check(close(fd) == 0, "fixture close");
 }
+static bool write_byte(FILE *file, void *) { return fputc(42, file) == 42; }
+
+struct PublishRace {
+    const char *path;
+    const char *symlink_target;
+    bool fifo;
+};
+
+static bool publish_race(FILE *file, void *user) {
+    const auto &race = *static_cast<const PublishRace *>(user);
+    // Inject a competing publication between preliminary destination validation
+    // and final atomic commit. No sleeps or nondeterministic thread schedules.
+    if (race.fifo)
+        check(mkfifo(race.path, 0600) == 0, "competing FIFO");
+    else if (race.symlink_target)
+        check(symlink(race.symlink_target, race.path) == 0, "competing symlink");
+    else
+        write_file(race.path, 73);
+    return write_byte(file, nullptr);
+}
+
+static bool byte_at(const char *path, uint8_t expected) {
+    const int fd = open_regular_readonly(path);
+    uint8_t byte{};
+    const bool ok = fd >= 0 && read(fd, &byte, 1) == 1 && byte == expected && read(fd, &byte, 1) == 0;
+    return fd >= 0 && close(fd) == 0 && ok;
+}
+
+static void file_contract() {
+    char dir[] = "/tmp/vein-file-contract-XXXXXX";
+    check(mkdtemp(dir), "file contract fixture");
+    char path[512], original[512], target[512];
+    snprintf(path, sizeof(path), "%s/asset", dir);
+    snprintf(original, sizeof(original), "%s/original", dir);
+    snprintf(target, sizeof(target), "%s/publish", dir);
+    write_file(path, 17);
+
+    // Reopen must use the exact previously pinned inode, not a second lookup
+    // of the name: the original name has now become a FIFO.
+    const int pinned = open(path, O_PATH | O_CLOEXEC);
+    check(pinned >= 0 && rename(path, original) == 0 && mkfifo(path, 0600) == 0,
+          "replace pinned regular path with FIFO");
+    const int fd = detail::reopen_regular(pinned);
+    uint8_t byte{};
+    check(fd >= 0 && read(fd, &byte, 1) == 1 && byte == 17 && close(fd) == 0,
+          "read exact pin, not new FIFO");
+    errno = 0;
+    check(open_regular_readonly(path) < 0 && errno == EINVAL && unlink(path) == 0,
+          "direct lookup rejects replacement FIFO");
+
+    // Conversely, a special-file pin cannot become regular merely because
+    // the pathname is replaced before reopening.
+    check(mkfifo(path, 0600) == 0, "FIFO pin fixture");
+    const int special = open(path, O_PATH | O_CLOEXEC);
+    check(special >= 0 && unlink(path) == 0 && rename(original, path) == 0,
+          "replace pinned FIFO path with regular");
+    errno = 0;
+    check(detail::reopen_regular(special) < 0 && errno == EINVAL && byte_at(path, 17),
+          "FIFO pin rejected, regular replacement not opened");
+
+    check(write_file_atomic(target, true, write_byte, nullptr) && byte_at(target, 42) &&
+          unlink(target) == 0, "normal atomic create");
+    PublishRace race{target, nullptr, false};
+    for (unsigned kind = 0; kind < 3; ++kind) {
+        race.symlink_target = kind == 1 ? path : nullptr;
+        race.fifo = kind == 2;
+        errno = 0;
+        check(!write_file_atomic(target, true, publish_race, &race) && errno == EEXIST,
+              "atomic create loses competing destination without clobber");
+        struct stat st{};
+        check(lstat(target, &st) == 0 &&
+                  (kind == 0 ? S_ISREG(st.st_mode) && byte_at(target, 73) :
+                   kind == 1 ? S_ISLNK(st.st_mode) && byte_at(path, 17) : S_ISFIFO(st.st_mode)),
+              "competing destination intact");
+        check(unlink(target) == 0, "competing destination cleanup");
+    }
+    // A sequential check-then-rename would overwrite this competing FIFO.
+    // Replace mode revalidates after the callback (not a general filesystem CAS).
+    race = {target, nullptr, true};
+    check(!write_file_atomic(target, false, publish_race, &race) && errno == EINVAL,
+          "replace refuses special file created during callback");
+    struct stat status{};
+    check(lstat(target, &status) == 0 && S_ISFIFO(status.st_mode) && unlink(target) == 0,
+          "replacement FIFO intact");
+    check(unlink(path) == 0, "original source cleanup");
+    // All rejected publications must remove their temporary siblings;
+    // rmdir also catches an unexpected staging leak.
+    check(rmdir(dir) == 0, "no staging files leaked after rejected publication");
+}
+
 static void lifecycle() {
     char dir[] = "/tmp/vein-assets-XXXXXX";
     check(mkdtemp(dir), "fixture dir");
@@ -578,6 +669,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     check(argc == 1, "arguments");
+    file_contract();
     lifecycle();
     pinned_root();
     canceled_queue();

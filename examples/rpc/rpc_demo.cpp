@@ -68,6 +68,7 @@ int main() {
             RpcEvent event{};
             check(rpc_poll(endpoints[i], now_ms(), &event).status == net_ok);
             if (event.kind == rpc_session_event) {
+                if (i == 0 && event.session.kind == veingine::session::net_session_accept_deferred) continue;
                 check(event.session.kind == net_session_connected);
                 const uint32_t wire = htonl(100u + i);
                 check(!sent[i]);

@@ -39,11 +39,35 @@ int main(){
     const char *menu_settings[]{"veinbash","--menu-smoke-settings","--settings-path","prefs.vbs"};
     const char *menu_settings_missing[]{"veinbash","--menu-smoke-settings"};
     check(parse(o,menu_settings)&&o.menu_smoke==c::MenuSmoke::settings&&!strcmp(o.settings_path,"prefs.vbs")&&!parse(o,menu_settings_missing),"settings smoke uses explicit isolated profile");
+    const char *connect_smoke[]{"veinbash","--menu-smoke-connect-port","65535"};
+    const char *connect_refusal[]{"veinbash","--menu-smoke-connect-refusal-port","2222"};
+    const char *connect_zero[]{"veinbash","--menu-smoke-connect-port","0"};
+    const char *connect_overflow[]{"veinbash","--menu-smoke-connect-port","65536"};
+    const char *connect_duplicate[]{"veinbash","--menu-smoke-connect-port","1234","--menu-smoke-connect-port","5678"};
+    check(parse(o,connect_smoke)&&o.menu_smoke==c::MenuSmoke::connect&&o.remote_port==65535&&
+          !parse(o,connect_zero)&&!parse(o,connect_overflow)&&!parse(o,connect_duplicate)&&
+          parse(o,connect_refusal)&&o.menu_smoke==c::MenuSmoke::connect_refusal&&o.remote_port==2222,"strict Connect diagnostic port");
+    const char *tls[]{ "veinbash","--tls-ca","ca.pem","--tls-host","localhost" };
+    const char *tls_missing[]{ "veinbash","--tls-ca","ca.pem" };
+    const char *tls_duplicate[]{ "veinbash","--tls-ca","ca.pem","--tls-ca","other.pem","--tls-host","localhost" };
+    check(parse(o,tls)&&!strcmp(o.tls_trust,"ca.pem")&&!strcmp(o.tls_name,"localhost")&&
+          !parse(o,tls_missing)&&!parse(o,tls_duplicate),"explicit paired TLS path and reference name");
+    const char *auth[]{"veinbash","--tls-ca","ca.pem","--tls-host","localhost","--principal","test-principal","--ticket-file","ticket"};
+    const char *auth_plain[]{"veinbash","--principal","test-principal","--ticket-file","ticket"};
+    const char *auth_missing[]{"veinbash","--tls-ca","ca.pem","--tls-host","localhost","--principal","test-principal"};
+    check(parse(o,auth)&&!strcmp(o.principal,"test-principal")&&!strcmp(o.ticket_file,"ticket")&&
+          !parse(o,auth_plain)&&!parse(o,auth_missing),"authentication config requires explicit TLS and ticket path");
     const char *menu_conflict[]{"veinbash","--menu-smoke-start","--smoke"};
     const char *menu_session[]{"veinbash","--menu-smoke-session","--catalog","fixture.lua","--capture","session.bmp"};
     check(parse(o,menu_session)&&o.menu_smoke==c::MenuSmoke::session&&!strcmp(o.catalog,"fixture.lua")&&!strcmp(o.capture_path,"session.bmp"),"session diagnostic uses actual selected catalog and capture path");
     check(parse(o,menu_start)&&!o.smoke&&o.menu_smoke==c::MenuSmoke::start&&
           parse(o,menu_exit)&&o.menu_smoke==c::MenuSmoke::exit&&!parse(o,menu_conflict),"independent menu diagnostic modes");
+    const char *equipment[]{"veinbash","--menu-smoke-session","--menu-equipment-capture","brace"};
+    const char *equipment_orphan[]{"veinbash","--menu-equipment-capture","brace"};
+    const char *equipment_empty[]{"veinbash","--menu-smoke-session","--menu-equipment-capture",""};
+    const char *equipment_duplicate[]{"veinbash","--menu-smoke-session","--menu-equipment-capture","a","--menu-equipment-capture","b"};
+    check(parse(o,equipment)&&!strcmp(o.equipment_capture,"brace")&&!parse(o,equipment_orphan)&&
+          !parse(o,equipment_empty)&&!parse(o,equipment_duplicate),"equipment/frame diagnostic explicit and isolated");
     const char *pack[]{"veinbash","--asset-pack","game.vngpck","--menu-smoke-session"};
     const char *sources_conflict[]{"veinbash","--assets","dir","--asset-pack","game.vngpck"};
     const char *reverse_conflict[]{"veinbash","--asset-pack","game.vngpck","--assets","dir"};

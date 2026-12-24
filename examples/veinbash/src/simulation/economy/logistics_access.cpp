@@ -155,6 +155,12 @@ bool logistics_building_access(const Logistics *l, ecs::EcsEntity owner, ecs::Ec
 ecs::EcsEntity logistics_deposit_entity(const Logistics *l, uint32_t i) {
     return l && i < l->defs->deposit_count ? l->deposits[i] : ecs::EcsEntity{};
 }
+bool logistics_deposit_index(const Logistics *l,ecs::EcsEntity entity,uint32_t *out){
+    if(!l||!out)return false;
+    const auto *actual=get<uint32_t>(l,entity,l->deposit_index);
+    if(!actual||*actual>=l->defs->deposit_count||l->deposits[*actual]!=entity)return false;
+    *out=*actual;return true;
+}
 bool logistics_deposit_access(const Logistics *l,uint32_t index,LogisticsAccess *out){
     if(!l||!out||index>=l->defs->deposit_count)return false;
     const auto entity=l->deposits[index];

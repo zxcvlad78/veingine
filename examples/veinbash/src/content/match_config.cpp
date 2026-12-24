@@ -54,10 +54,67 @@ void appearance_layouts(lua_State *l,Parse &p,MatchConfig &c){
     }
     lua_pop(l,1);
 }
+void anatomy_items(lua_State *l,Parse &p,int row,const char *name,const AnatomySupportDef **out,uint32_t *count){
+    if(!present(l,row,name))return;
+    *count=array(l,row,name,max_array_size<AnatomySupportDef>());require(l,*count,"empty anatomy equipment mapping");
+    auto *items=allocate<AnatomySupportDef>(l,p,*count);*out=items;
+    for(uint32_t k=0;k<*count;++k){
+        lua_rawgeti(l,-1,int(k+1));const int at=lua_gettop(l);
+        keys(l,at,{"slot","resource","floor"});
+        items[k]={key(l,p,at,"slot"),key(l,p,at,"resource"),real(l,at,"floor",FLT_MIN,1)};
+        lua_pop(l,1);
+    }
+    lua_pop(l,1);
+}
+void anatomy_layouts(lua_State *l,Parse &p,MatchConfig &c){
+    const bool layouts=present(l,1,"anatomies"),budget=present(l,1,"anatomy_budget_kib");
+    require(l,layouts==budget,"anatomies and anatomy budget must be authored together");
+    if(!layouts)return;
+    auto &config=c.anatomy;
+    config.budget=size_t(integer(l,1,"anatomy_budget_kib",1,65536))*1024;
+    config.count=array(l,1,"anatomies",max_array_size<AnatomyLayoutDef>());
+    require(l,config.count,"anatomies must not be empty");
+    auto *defs=allocate<AnatomyLayoutDef>(l,p,config.count);config.layouts=defs;
+    for(uint32_t i=0;i<config.count;++i){
+        lua_rawgeti(l,-1,int(i+1));const int t=lua_gettop(l);keys(l,t,{"component","parts"});
+        auto &d=defs[i];d.component=key(l,p,t,"component");
+        for(uint32_t j=0;j<i;++j)require(l,strcmp(defs[j].component,d.component),"duplicate anatomy component");
+        d.count=array(l,t,"parts",max_array_size<AnatomyPartDef>());require(l,d.count,"empty anatomy parts");
+        auto *parts=allocate<AnatomyPartDef>(l,p,d.count);d.parts=parts;
+        for(uint32_t j=0;j<d.count;++j){
+            lua_rawgeti(l,-1,int(j+1));const int row=lua_gettop(l);
+            keys(l,row,{"field","capacity","hit_weight","attack_weight","supports","replacements","loss"});
+            auto &part=parts[j];part={key(l,p,row,"field"),real(l,row,"capacity",FLT_MIN,FLT_MAX),
+                real(l,row,"hit_weight",FLT_MIN,FLT_MAX),real(l,row,"attack_weight",0,FLT_MAX)};
+            for(uint32_t k=0;k<j;++k)require(l,strcmp(parts[k].field,part.field),"duplicate anatomy field");
+            anatomy_items(l,p,row,"supports",&part.supports,&part.support_count);
+            anatomy_items(l,p,row,"replacements",&part.replacements,&part.replacement_count);
+            if(present(l,row,"loss")){
+                field(l,row,"loss");const int at=lua_gettop(l);
+                keys(l,at,{"threshold","slots"});
+                auto &loss=part.loss;loss.enabled=true;loss.threshold=real(l,at,"threshold",0,1);
+                require(l,loss.threshold<1,"loss threshold must be below full function");
+                loss.count=array(l,at,"slots",max_array_size<const char *>());
+                auto **slots=allocate<const char *>(l,p,loss.count);loss.slots=slots;
+                for(uint32_t k=0;k<loss.count;++k){
+                    char name[128]{};lua_rawgeti(l,-1,int(k+1));string_at(l,-1,name,sizeof(name),"dependent slot");
+                    const auto n=strlen(name);require(l,key_valid(name,n),"invalid dependent slot");auto *copy=allocate<char>(l,p,uint32_t(n+1));
+                    memcpy(copy,name,n+1);slots[k]=copy;
+                    for(uint32_t q=0;q<k;++q)require(l,strcmp(slots[q],slots[k]),"duplicate dependent slot");
+                    lua_pop(l,1);
+                }
+                lua_pop(l,2);
+            }
+            lua_pop(l,1);
+        }
+        lua_pop(l,2);
+    }
+    lua_pop(l,1);
+}
 int parse(lua_State *l){
     auto &p=*static_cast<Parse *>(script::script_native_context(l));require(l,!p.assigned&&lua_istable(l,1),"one match_config table required");
     auto &c=*p.out;
-    keys(l,1,{"players","spawns","appearances","tick_hz","max_entities","max_components","max_archetypes","route_count","flow_budget_mib","terrain_budget_mib","identity_budget_mib","fog_budget_mib","workers","job_grain","job_min_items","job_min_cost","estimated_move_cost","inventory_stacks","inventory_terms","inventory_instances","inventory_budget_mib","economy_budget_mib","construction_limit","actor_limit","body_limit","corpse_loot_range","order_queue_capacity","order_queue_budget_mib","detour_near_metres","detour_max_metres"});
+    keys(l,1,{"players","spawns","appearances","tick_hz","max_entities","max_components","max_archetypes","route_count","flow_budget_mib","terrain_budget_mib","identity_budget_mib","fog_budget_mib","workers","job_grain","job_min_items","job_min_cost","estimated_move_cost","inventory_stacks","inventory_terms","inventory_instances","inventory_budget_mib","economy_budget_mib","construction_limit","actor_limit","body_limit","corpse_loot_range","order_queue_capacity","order_queue_budget_mib","detour_near_metres","detour_max_metres","anatomies","anatomy_budget_kib"});
 #define I(member,key,lo,hi) c.member=integer(l,1,key,lo,hi)
 #define B(member,key,lo,hi) c.member=size_t(integer(l,1,key,lo,hi))*mib
     c.step_ns=1000000000ULL/integer(l,1,"tick_hz",15,240);
@@ -86,6 +143,7 @@ int parse(lua_State *l){
     for(uint32_t i=1;i<c.player_count;++i)require(l,strcmp(players[i-1].id,players[i].id),"duplicate match player");
     require(l,uint64_t(c.actors.max_bodies)+2*uint64_t(c.player_count)+c.construction_limit<=c.world.ecs.max_entities,"match world capacity");
     appearance_layouts(l,p,c);
+    anatomy_layouts(l,p,c);
     c.spawn_count=array(l,1,"spawns",max_array_size<MatchSpawnDef>());
     require(l,c.spawn_count<=c.actors.max_actors,"initial deployment exceeds actor limit");
     auto *spawns=allocate<MatchSpawnDef>(l,p,c.spawn_count);c.spawns=spawns;

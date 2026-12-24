@@ -23,6 +23,8 @@ enum class SessionModChoice:uint8_t {disabled,explicit_enabled,dependency};
 SessionModChoice session_selection_choice(const SessionSelection &,uint32_t index);
 // Owned stack paths: remain valid after menu ECS/AssetServer destruction.
 // Required because RunOptions is a borrowed pointer view.
-struct SessionLaunchPaths {char paths[SESSION_ROLE_COUNT][1024];};
+struct SessionLaunchPaths {char map[128];char paths[SESSION_ROLE_COUNT][1024];char *mod_keys{};uint32_t mod_count{};const char **schema_keys{};uint32_t schema_count{};};
+void session_launch_close(SessionLaunchPaths &);
+bool session_selection_restore(SessionSelection &,const SessionLaunchPaths &,const RunOptions &);
 bool session_selection_launch(const SessionSelection &,SessionLaunchPaths &,RunOptions &);
 }

@@ -85,7 +85,7 @@ bool hud(Client &c){
         const uint64_t qty=has_stock&&row<headquarters_totals.stacks&&c.hud_stock_rows[row].resource==r?c.hud_stock_rows[row].quantity:0;
         if(has_stock)snprintf(line,sizeof(line),"%llu",(unsigned long long)qty);else snprintf(line,sizeof(line),"-");
         clipped_text({px+size+4,page.cells.y,fmaxf(0,page.stride-size-6),page.cells.height},line,ink,.72f);
-        if(hud_contains({px,page.cells.y,page.stride,page.cells.height},c.mx,c.my))snprintf(hover,sizeof(hover),"%s in headquarters: %s",prefab_name(*c.content->resources[r]),line);
+        if(hud_contains({px,page.cells.y,page.stride,page.cells.height},c.mx,c.my))hud_headquarters_stock_text(hover,sizeof(hover),prefab_name(*c.content->resources[r]),line);
     }
     if(page.previous.width>0){
         clipped_text(page.previous,"<",page.offset?accent:muted,.85f);
@@ -103,11 +103,7 @@ bool hud(Client &c){
     // minimap, portrait/info, and a compact action bar / icon grid.
     // One coherent stone/metal console with relief dividers, not four
     // individual repeated window boxes. Match the reference RTS layout.
-    const float lower_y=layout.map_frame.y,lower_h=layout.map_frame.height;
-    hud_frame(c.hud,tex,art,{0,lower_y,float(c.w),lower_h});
-    hud_divider(c.hud,tex,art,layout.details_frame.x,lower_y,lower_h);
-    hud_divider(c.hud,tex,art,layout.inventory_frame.x,lower_y,lower_h);
-    hud_divider(c.hud,tex,art,layout.commands_frame.x,lower_y,lower_h);
+    hud_lower_frame(c.hud,tex,art,layout,float(c.w));
     const auto map=layout.map;
     ui::ui_image(c.hud,map,{0,0,1,1},map_texture->id,white);
     ui::ui_image(c.hud,map,{0,0,1,1},c.fog_texture.id,{0,0,0,1});

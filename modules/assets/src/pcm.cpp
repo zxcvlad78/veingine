@@ -313,4 +313,22 @@ void pcm_free_file(PcmData *data) {
         *data = {};
     }
 }
+namespace {
+const char pcm_source_tag{};
+template<AssetError (*Decode)(const AssetInput &,AssetArena *,PcmData **)>
+AssetError decode_pcm_source(const AssetInput &input,AssetArena *arena,void *,void **out){
+    if(!out)return {ASSET_INVALID,0};
+    PcmData *data{};const auto status=Decode(input,arena,&data);
+    if(status.status==ASSET_OK)*out=data;
+    return status;
+}
+}
+const void *pcm_source_type_tag(){return &pcm_source_tag;}
+AssetLoader pcm_source_loader(PcmEncoding encoding){
+    switch(encoding){
+    case PcmEncoding::native:return {decode_pcm_source<pcm_decode_native>,nullptr,nullptr,nullptr,pcm_source_type_tag()};
+    case PcmEncoding::wav:return {decode_pcm_source<pcm_decode_wav>,nullptr,nullptr,nullptr,pcm_source_type_tag()};
+    }
+    return {};
+}
 } // namespace veingine::assets

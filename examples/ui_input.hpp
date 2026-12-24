@@ -29,6 +29,11 @@ inline ui::UiInput ui_cancel(UiEventState &state) {
 }
 inline uint32_t ui_key(SDL_Keycode key) {
     switch (key) {
+    case SDLK_TAB:
+        return ui::UI_TAB;
+    case SDLK_SPACE:return ui::UI_SPACE;
+    case SDLK_UP:return ui::UI_UP;
+    case SDLK_DOWN:return ui::UI_DOWN;
     case SDLK_LEFT:
         return ui::UI_LEFT;
     case SDLK_RIGHT:
@@ -90,6 +95,7 @@ inline UiEventKind ui_event(UiEventState &state, const SDL_Event &event, ui::UiI
         if (event.type == SDL_EVENT_KEY_UP)
             break;
         *out = ui_snapshot(state);
+        if(event.key.repeat&&(event.key.key==SDLK_SPACE||event.key.key==SDLK_RETURN))return UiEventKind::ignored;
         out->keys_pressed |= ui_key(event.key.key);
         if (event.key.key == SDLK_A && (event.key.mod & SDL_KMOD_CTRL))
             out->keys_pressed |= ui::UI_SELECT_ALL;

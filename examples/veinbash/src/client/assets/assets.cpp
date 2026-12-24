@@ -129,9 +129,10 @@ bool create_materials(ClientAssets &a) {
                 const auto *c=client_content(a);
                 uint8_t *pixels{};size_t bytes{};
                 if(!c||!path_control_texture(*c,src.control_density,src.path_fade,src.path_layer,a.limits.max_host_bytes,&pixels,&bytes,src.path_edge_variation,src.path_noise_frequency)){ok=false;break;}
+                if(!shore_control_apply(*c,src.shore,a.limits.max_host_bytes,pixels,bytes)){free(pixels);ok=false;break;}
                 b.control_origin[0]=-c->map_width*.5f;b.control_origin[1]=-c->map_depth*.5f;
                 b.control_extent[0]=c->map_width;b.control_extent[1]=c->map_depth;b.control_strength=src.control_strength;
-                char control_key[256]{};const int n=snprintf(control_key,sizeof(control_key),"generated/path_control/%s.tex",value.id);
+                char control_key[256]{};const int n=snprintf(control_key,sizeof(control_key),"generated/terrain_control/%s.tex",value.id);
                 const bool loaded=n>0&&size_t(n)<sizeof(control_key)&&
                     assets::asset_request_memory(a.server,a.texture_type,control_key,0,pixels,bytes,&m.layer_control)==assets::ASSET_OK&&asset_ready(a.server,m.layer_control);
                 free(pixels);
@@ -252,8 +253,8 @@ bool client_assets_open(ClientAssets *out,const char *root,const char *view_conf
     auto &a = *out; // Settings are borrowed by loader, so never move this object.
     // Immutable client setup registers 16 visual/content loaders, 2 audio
     // loaders and 1 authored particle definition. This is a technical registry cap.
-    constexpr uint32_t startup_types=16+2+1+1; // session catalog
-    const assets::AssetConfig config{root,a.limits.max_entries+128,startup_types,startup_pending,1,startup_path_bytes,16*1024*1024,128*1024*1024,4096};
+    constexpr uint32_t startup_types=16+2+1+1+1+1; // session catalog and command schemas
+    const assets::AssetConfig config{root,a.limits.max_entries+128+session_schema_file_limit,startup_types,startup_pending,1,startup_path_bytes,16*1024*1024,128*1024*1024,4096};
     // Bound the TOC by the same client host budget; individual entries remain
     // limited by the same max_source_bytes as loose files. Count and per-entry
     // limits also bound the total payload independently of the archive size.
@@ -312,10 +313,42 @@ bool client_assets_select_match(ClientAssets *out,const char *path){
     }
     a.match=next;return true;
 }
+void client_authority_release(ClientAssets &a,assets::AssetHandle (&leases)[SESSION_ROLE_COUNT]){
+    for(auto &h:leases)if(h.generation){assets::asset_release(a.server,h);h={};}
+}
+bool client_authority_sources(ClientAssets &a,const SessionPaths &paths,uint64_t selection,assets::AssetHandle (&leases)[SESSION_ROLE_COUNT],uint64_t *fingerprint,const char *const *schema_keys,uint32_t schema_count){
+    if(!a.server||!selection||!fingerprint)return false;
+    for(auto h:leases)if(h.generation)return false;
+    for(auto role:session_authority_roles)
+        if(!request_ready(a.server,a.raw_type,paths.paths[role],leases+role)){client_authority_release(a,leases);return false;}
+    SessionSourceBytes bytes[SESSION_ROLE_COUNT]{};
+    for(auto role:session_authority_roles){
+        const auto *raw=static_cast<const assets::RawBytes *>(assets::asset_get(a.server,leases[role],a.raw_type));
+        if(!raw){client_authority_release(a,leases);return false;}
+        bytes[role]={paths.paths[role],raw->bytes,raw->size};
+    }
+    uint64_t base{};
+    if(!session_role_fingerprint(selection,session_authority_mask,bytes,&base)||
+       !session_schemas_load(a.schemas,a.server,a.raw_type,schema_keys,schema_count,a.limits,base,fingerprint,
+           [](assets::AssetServer *server,assets::AssetHandle h,void *){return asset_ready(server,h);},nullptr)){
+        client_authority_release(a,leases);return false;
+    }
+    return true;
+}
 bool client_assets_preload(ClientAssets *out,const char *scenario,const char *match_config,const char *economy_config,
-                           const char *visual_config, const char *environment_config) {
+                           const char *visual_config, const char *environment_config,const assets::AssetHandle *authority) {
     if (!out || !out->server || !scenario || !match_config || !economy_config || !visual_config || !environment_config || !client_config(*out)) return false;
     auto &a = *out;
+    if(authority&&a.match.generation){
+        if(assets::asset_release(a.server,a.match)!=assets::ASSET_OK)return false;
+        a.match={};
+    }
+    auto load_role=[&](SessionRole role,assets::AssetTypeId type,const char *path,assets::AssetHandle *handle){
+        if(!authority)return request_ready(a.server,type,path,handle);
+        const auto *source=static_cast<const assets::RawBytes *>(assets::asset_get(a.server,authority[role],a.raw_type));
+        if(!source||!source->bytes||!source->size||handle->generation)return false;
+        return assets::asset_request_memory(a.server,type,path,0,source->bytes,source->size,handle)==assets::ASSET_OK&&asset_ready(a.server,*handle);
+    };
     if (assets::asset_register(a.server, content_asset_loader(&a.limits), &a.content_type) !=
             assets::ASSET_OK ||
         assets::asset_register(a.server, renderer3d::mesh_file_asset_loader(&a.mesh_settings),
@@ -331,10 +364,10 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
         assets::asset_register(a.server,animation::rig_asset_loader(),&a.rig_type)!=assets::ASSET_OK||
         assets::asset_register(a.server,renderer3d::skin_palette_asset_loader(),&a.skin_palette_type)!=assets::ASSET_OK||
         assets::asset_register(a.server,environment_config_loader(),&a.environment_type)!=assets::ASSET_OK||
-        !client_assets_select_match(&a,match_config)||
-        !request_ready(a.server,a.environment_type,environment_config,&a.environment)||
-        !request_ready(a.server,a.content_type,scenario,&a.content)||
-        !request_ready(a.server,a.economy_type,economy_config,&a.economy)||
+        !(authority?load_role(SESSION_MATCH,a.match_type,match_config,&a.match):client_assets_select_match(&a,match_config))||
+        !load_role(SESSION_ENVIRONMENT,a.environment_type,environment_config,&a.environment)||
+        !load_role(SESSION_SCENARIO,a.content_type,scenario,&a.content)||
+        !load_role(SESSION_ECONOMY,a.economy_type,economy_config,&a.economy)||
         !request_ready(a.server,a.visual_type,visual_config,&a.visuals)||!create_materials(a))
         return false;
     const auto *c = client_content(a);
@@ -550,7 +583,8 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
     }
     c=client_content(a);if(!c)return false;
     const auto *bridge_visuals=visuals(a);
-    if(!bridge_visuals||bridge_visuals->bridge_count!=c->terrain.bridge_count)return false;
+    // Authored bridge art can be shared by dry maps; only actual physical decks require a matching binding.
+    if(!bridge_visuals||(c->terrain.bridge_count&&bridge_visuals->bridge_count!=c->terrain.bridge_count))return false;
     a.bridge_count=c->terrain.bridge_count;
     a.bridge_meshes=static_cast<assets::AssetHandle *>(calloc(a.bridge_count,sizeof(assets::AssetHandle)));
     a.bridge_materials=static_cast<assets::AssetHandle *>(calloc(a.bridge_count,sizeof(assets::AssetHandle)));
@@ -625,7 +659,15 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
 void client_assets_destroy(ClientAssets *a) {
     if (!a)
         return;
+    console_assets_destroy(a->console,a->server);
+    if(a->schemas.bundle&&!assets::asset_stats(a->server).pending){
+        if(a->content.generation)assets::asset_release(a->server,a->content);
+        session_schemas_release(a->schemas);
+    }
     assets::asset_server_destroy(a->server);
+    // If startup timed out while a Content decoder was pending, the server
+    // joined workers before releasing the pinned resident descriptors.
+    session_schemas_discard_after_server_destroy(a->schemas);
     free(a->deposit_meshes);free(a->deposit_materials);free(a->scenery_meshes);free(a->scenery_materials);
     if(a->skins)for(uint32_t i=0;i<a->actor_count;++i){
         auto &skin=a->skins[i];

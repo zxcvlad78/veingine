@@ -29,12 +29,13 @@ EncodeStatus entity_encode_status(const Database *d,ecs::EcsEntity entity,void *
 bool entity_encode(const Database *d,ecs::EcsEntity entity,void *wire,size_t capacity,size_t *written){
     return entity_encode_status(d,entity,wire,capacity,written)==EncodeStatus::ok;
 }
-bool draft_encode(const Draft *a,void *wire,size_t capacity,size_t *written){
+EncodeStatus draft_encode_status(const Draft *a,void *wire,size_t capacity,size_t *written){
     if(written)*written=0;
-    if(!a)return false;
+    if(!a)return EncodeStatus::invalid;
     return encode(a->db,[&](uint32_t i,const Entry &){return a->present[i]!=0;},
-        [&](uint32_t,const Entry &e)->const void *{return e.binding.schema->storage.size?a->bytes+e.native_offset:nullptr;},wire,capacity,written)==EncodeStatus::ok;
+        [&](uint32_t,const Entry &e)->const void *{return e.binding.schema->storage.size?a->bytes+e.native_offset:nullptr;},wire,capacity,written);
 }
+bool draft_encode(const Draft *a,void *wire,size_t capacity,size_t *written){return draft_encode_status(a,wire,capacity,written)==EncodeStatus::ok;}
 bool draft_decode(Draft *a,const void *wire,size_t size){
     if(!a)return false;
     draft_reset(a);

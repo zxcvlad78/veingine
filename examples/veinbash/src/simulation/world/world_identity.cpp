@@ -1,5 +1,6 @@
 #include "simulation/world/world_identity.hpp"
 #include "veingine/net/replication.hpp"
+#include "veingine/algorithm/heap_sort.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/query.hpp"
 #include <stdlib.h>
@@ -97,11 +98,78 @@ uint64_t world_identity(const World &w,ecs::EcsEntity e){
     const auto *entry=slot(*w.identities,id->id);
     return entry&&entry->id==id->id&&entry->entity==e?id->id:0;
 }
+uint64_t world_arbitration_key(const World &w,ecs::EcsEntity e){
+    if(!w.identities)return (uint64_t(e.index)<<32)|e.generation;
+    if(!world_identity_enabled(w))return 0;
+    // Trusted native owner-thread command path. The identity index was
+    // validated on publication/restore; do not hash a handle again here.
+    const auto *id=identity(w,e);return id?id->id:0;
+}
 ecs::EcsEntity world_resolve_identity(const World &w,uint64_t id){
     if(!world_identity_enabled(w)||!id)return {};
     const auto *entry=slot(*w.identities,id);
     if(!entry||entry->id!=id)return {};
     const auto *value=identity(w,entry->entity);
     return value&&value->id==id?entry->entity:ecs::EcsEntity{};
+}
+bool world_identity_collect(const World &w,ecsdb::SnapshotEntity *rows,uint32_t capacity,
+                            uint32_t *count,uint64_t *issued){
+    if(count)*count=0;
+    if(issued)*issued=0;
+    if(!count||!issued||!world_identity_enabled(w)||(capacity&&!rows))return false;
+    ecs::EcsQuery q{};ecs::EcsBatch b{};ecs::EcsStatus status{};uint32_t n=0;
+    if(ecs::ecs_query_begin(w.ecs,{&w.network_identity,1},{},&q)!=ecs::ECS_OK)return false;
+    while((status=ecs::ecs_query_next(&q,&b))==ecs::ECS_OK){
+        if(b.count>capacity-n)return false;
+        for(uint32_t i=0;i<b.count;++i){
+            const auto entity=b.entities[i];const auto id=world_identity(w,entity);
+            if(!id)return false;
+            rows[n++]={id,entity};
+        }
+    }
+    if(status!=ecs::ECS_END)return false;
+    algorithm::heap_sort(rows,n,[](const auto &a,const auto &b){return a.id<b.id;});
+    for(uint32_t i=1;i<n;++i)if(rows[i-1].id>=rows[i].id)return false;
+    *count=n;*issued=w.identities->issued;return true;
+}
+bool world_identity_restore(World &w,const ecsdb::SnapshotEntity *rows,uint32_t count,
+                            uint64_t issued,uint64_t *scratch,size_t words){
+    if(!world_identity_enabled(w)||w.placement_batch_active||(count&&!rows)||
+       count>w.max_entities||count>w.identities->capacity/2)return false;
+    const size_t need=size_t(w.max_entities)/64+(w.max_entities%64!=0);
+    if(!scratch||words<need)return false;
+    memset(scratch,0,need*sizeof(*scratch));
+    uint64_t previous=0;
+    for(uint32_t i=0;i<count;++i){
+        const auto &r=rows[i];const auto e=r.entity;
+        if(!r.id||r.id<=previous||r.id>issued||!e.generation||e.index>=w.max_entities||
+           !ecs::ecs_get(w.ecs,e,w.network_identity))return false;
+        previous=r.id;
+        const uint64_t bit=UINT64_C(1)<<(e.index%64);
+        if(scratch[e.index/64]&bit)return false;
+        scratch[e.index/64]|=bit;
+    }
+    ecs::EcsQuery q{};ecs::EcsBatch b{};ecs::EcsStatus status{};uint32_t visited=0;
+    if(ecs::ecs_query_begin(w.ecs,{&w.network_identity,1},{},&q)!=ecs::ECS_OK)return false;
+    while((status=ecs::ecs_query_next(&q,&b))==ecs::ECS_OK){
+        if(b.count>count-visited)return false;
+        for(uint32_t i=0;i<b.count;++i){const auto e=b.entities[i];
+            if(e.index>=w.max_entities||!(scratch[e.index/64]&(UINT64_C(1)<<(e.index%64))))return false;
+        }
+        visited+=b.count;
+    }
+    if(status!=ecs::ECS_END||visited!=count)return false;
+    // No callbacks, structural operations or allocations after validation:
+    // existing native component addresses and bounded unique hash insertions
+    // are guaranteed by the owner-thread contract and complete preflight.
+    auto &index=*w.identities;
+    index.valid=false;index.used=0;index.issued=issued;
+    memset(index.entries,0,index.capacity*sizeof(Entry));
+    for(uint32_t i=0;i<count;++i){
+        const auto &r=rows[i];auto *native=static_cast<net::NetworkIdentity *>(ecs::ecs_get(w.ecs,r.entity,w.network_identity));
+        if(!native||!insert(index,r.id,r.entity))return false;
+        native->id=r.id;
+    }
+    index.valid=true;return true;
 }
 } // namespace veingine::examples::veinbash

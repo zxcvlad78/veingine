@@ -132,4 +132,8 @@ bool economy_resolve(const EconomyContent &, const Content &, EconomyDefinitions
                      char *error, size_t error_capacity);
 void economy_definitions_destroy(EconomyDefinitions *);
 const EconomyPrefab *economy_prefab(const EconomyDefinitions &,const PrefabDefinition *);
+const char *economy_recipe_key(const EconomyDefinitions &,uint32_t);
+bool economy_recipe_index(const EconomyDefinitions &,const char *,uint32_t *);
+const char *economy_recruitment_key(const EconomyDefinitions &,uint32_t);
+bool economy_recruitment_index(const EconomyDefinitions &,const char *,uint32_t *);
 } // namespace veingine::examples::veinbash

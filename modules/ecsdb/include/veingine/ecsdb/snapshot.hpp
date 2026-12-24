@@ -17,6 +17,12 @@ enum SnapshotStatus : uint8_t {SNAPSHOT_OK,SNAPSHOT_INVALID,SNAPSHOT_LIMIT,SNAPS
 // Caller-owned input, output and draft memory may not alias each other.
 SnapshotStatus snapshot_encode(const Database *,uint64_t content_signature,uint64_t tick,
                                const SnapshotEntity *,uint32_t count,void *wire,size_t capacity,size_t *written);
+// Same canonical envelope for a filtered/read-only projected view. Populate
+// receives a reset reusable draft for each row; no world mutation or allocation.
+// Row IDs/order are still caller-owned, native handles are never serialized.
+using SnapshotPopulate=bool (*)(Draft *,const SnapshotEntity &,void *);
+SnapshotStatus snapshot_encode_drafts(Draft *,uint64_t content_signature,uint64_t tick,
+    const SnapshotEntity *,uint32_t count,SnapshotPopulate,void *context,void *wire,size_t capacity,size_t *written);
 // Decode and validate the ENTIRE immutable byte span against the supplied
 // bounded draft before invoking any callback. During the second pass the draft
 // is borrowed for this row only; callbacks may spawn into an unpublished

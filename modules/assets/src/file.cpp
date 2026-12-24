@@ -162,7 +162,11 @@ int open_regular_readonly(const char *path) {
 namespace {
 bool regular_or_absent(const char *path,bool create_only) {
     struct stat status{};
-    if(lstat(path,&status)==0)return !create_only&&S_ISREG(status.st_mode);
+    if(lstat(path,&status)==0){
+        if(create_only){errno=EEXIST;return false;}
+        if(!S_ISREG(status.st_mode)){errno=EINVAL;return false;}
+        return true;
+    }
     return errno==ENOENT;
 }
 }
@@ -185,7 +189,7 @@ bool write_file_atomic(const char *path,bool create_only,FileWriter writer,void 
             if(ok)ok=create_only?renameat2(AT_FDCWD,temp,AT_FDCWD,path,RENAME_NOREPLACE)==0:
                                  regular_or_absent(path,false)&&rename(temp,path)==0;
         }else close(fd);
-        if(!ok)unlink(temp);
+        if(!ok){const int error=errno;unlink(temp);errno=error;}
     }
     free(temp);return ok;
 }

@@ -18,6 +18,13 @@ int main(){
           v::hud_world_marker_visible(640,0,1280,800,46,208,48.f)&&
           !v::hud_world_marker_visible(640,740,1280,800,46,208,48.f),
           "selected actor ring visible when header 46 is smaller than cull margin 48");
+    char tooltip[64]{},long_name[512];memset(long_name,'a',sizeof(long_name)-1);long_name[sizeof(long_name)-1]=0;
+    check(v::hud_headquarters_stock_text(tooltip,sizeof(tooltip),"Timber","18446744073709551615")&&
+          !strcmp(tooltip,"HQ stock: 18446744073709551615 | Timber"),"max stock shown in full");
+    check(v::hud_headquarters_stock_text(tooltip,sizeof(tooltip),long_name,"18446744073709551615")&&
+          strstr(tooltip,"HQ stock: 18446744073709551615 | ")&&strstr(tooltip,"...")&&strlen(tooltip)==sizeof(tooltip)-1,"long authored key never hides quantity");
+    char utf8[sizeof("HQ stock: - | ")+4]{};
+    check(v::hud_headquarters_stock_text(utf8,sizeof(utf8),"жжж","-")&&!strcmp(utf8,"HQ stock: - | ..."),"UTF8 clipped without partial scalar");
     char detail[128]{};
     v::hud_actor_motion_text(detail,sizeof(detail),2.5f,nullptr);
     check(!strcmp(detail,"1 selected  |  2.5 m/s"),"movement details visible without inventory");
@@ -135,6 +142,22 @@ int main(){
           v::hud_label(ctx,font,{0,0,35,20},"АААААААА",{1,1,1,1},1)&&ui::ui_end(ctx)==ui::UI_OK,"UTF-8 metric ellipsis");
     ui::UiDrawData draw{};check(ui::ui_draw_data(ctx,&draw)==ui::UI_OK&&draw.vertex_count>=18&&draw.vertex_count<48,"truncates full scalars and draws ellipsis rather than overflowing rect");
     ui::ui_destroy(ctx);
+    // Shared local/remote continuous ring is closed at real projected points
+    // and bounded independently of a malformed sample count.
+    auto *ring=ui::ui_create({1024,16,4,1,{}});check(ring&&ui::ui_begin(ring,{0,0,100,100},{})==ui::UI_OK,"ring canvas");
+    struct RingProbe {uint32_t count;ui::UiPoint first,last;};RingProbe probe{};
+    auto project=[](void *opaque,float x,float z,ui::UiPoint *out){
+        auto &p=*static_cast<RingProbe *>(opaque);*out={x,z};
+        if(!p.count)p.first=*out;
+        p.last=*out;++p.count;return true;
+    };
+    v::hud_selection_ring(ring,50,50,10,2,{0,1,0,1},UINT32_MAX,project,&probe);
+    check(!probe.count,"oversized ring sample count rejected");
+    v::hud_selection_ring(ring,50,50,10,2,{0,1,0,1},v::hud_ring_samples,project,&probe);
+    check(probe.count==v::hud_ring_samples+1&&probe.first.x==probe.last.x&&probe.first.y==probe.last.y&&
+          ui::ui_end(ring)==ui::UI_OK&&ui::ui_draw_data(ring,&draw)==ui::UI_OK&&draw.vertex_count==v::hud_ring_samples*12,
+          "shared closed double-stroke ring, exact bounded geometry");
+    ui::ui_destroy(ring);
     const v::HudIcon icons[]{{"a",2},{"z",7}};
     check(v::hud_icon(icons,2,"z",9)==7&&v::hud_icon(icons,2,"none",9)==9,"stable keyed icon lookup");
     v::HudArt art{};art.columns=8;art.rows=8;art.tile_size=128;art.padding=2;

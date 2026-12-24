@@ -27,6 +27,7 @@ using veingine::session::net_server_poll;
 using veingine::session::net_server_send;
 using veingine::session::net_server_shutdown;
 using veingine::session::net_session_connected;
+using veingine::session::net_session_accept_deferred;
 using veingine::session::net_session_message;
 using veingine::session::net_session_none;
 
@@ -65,7 +66,8 @@ int main() {
             check(net_server_send(&server, event.peer, 1, 2, event.message.data, event.message.size).status ==
                   net_ok);
         } else {
-            check(event.kind == net_session_none || event.kind == net_session_connected);
+            check(event.kind == net_session_none || event.kind == net_session_connected ||
+                  event.kind == net_session_accept_deferred);
         }
         for (unsigned i = 0; i < 2; ++i) {
             check(net_client_poll(&clients[i], now_ms(), &event).status == net_ok);

@@ -647,7 +647,7 @@ constexpr sc::Property request_fields[]{{"count","Count",sc::PropertyType::u32,o
 constexpr sc::Property response_fields[]{{"total","Total",sc::PropertyType::u64,offsetof(Response,total),0}};
 constexpr sc::Schema request{"gather.request","Request",request_fields,nullptr,{sizeof(Request),alignof(Request),veingine::ecs::ECS_ARCHETYPE},1,false,positive};
 constexpr sc::Schema response{"gather.response","Response",response_fields,nullptr,{sizeof(Response),alignof(Response),veingine::ecs::ECS_ARCHETYPE},1,false};
-void verify(){
+void verify(veingine::net::NetSecurity server_security={},veingine::net::NetSecurity client_security={}){
     const r::MethodSchema server_methods[]{{"gather",&request,&response,r::Direction::client_to_server},{"another",&request,&response,r::Direction::both}};
     const r::MethodSchema client_methods[]{server_methods[1],server_methods[0]};
     auto *sm=r::typed_methods_create(server_methods,2,64,64),*cm=r::typed_methods_create(client_methods,2,64,64);
@@ -655,8 +655,21 @@ void verify(){
     r::RpcConfig scfg{5,4,64,2000,nullptr,0},ccfg=scfg;
     CHECK(r::typed_methods_config(sm,&scfg)&&r::typed_methods_config(cm,&ccfg));
     NetServer server{};NetClient client{};NetAddress address{};Rpc sr{},cr{};
-    NetSessionConfig netconfig{{128,256},1,2000,1000};
-    CHECK(net_address(&address,"127.0.0.1",0).status==net_ok&&net_server_open(&server,&address,4,1,netconfig).status==net_ok&&net_local_address(server.listener,&address).status==net_ok&&net_client_open(&client,&address,netconfig,(ns()/1000000ull)).status==net_ok);
+    NetSessionConfig server_config{{128,256},1,2000,1000},client_config=server_config;
+    server_config.security=server_security;client_config.security=client_security;
+    CHECK(net_address(&address,"127.0.0.1",0).status==net_ok&&net_server_open(&server,&address,4,1,server_config).status==net_ok&&net_local_address(server.listener,&address).status==net_ok&&net_client_open(&client,&address,client_config,(ns()/1000000ull)).status==net_ok);
+    if(client_security.mode==veingine::net::NetSecurityMode::tls){
+        // TCP can establish before the server polls its listener. Binding
+        // RPC in the real TLS-client pre-welcome state must also be valid.
+        const auto until=ns()/1000000ull+1000;
+        while(client.session.state==veingine::session::net_session_connecting&&ns()/1000000ull<until){
+            veingine::session::NetSessionEvent event{};
+            CHECK(veingine::session::net_client_poll(&client,ns()/1000000ull,&event).status==net_ok&&
+                event.kind==veingine::session::net_session_none);
+            usleep(1000);
+        }
+        CHECK(client.session.state==veingine::session::net_session_tls_client);
+    }
     CHECK(r::rpc_open(&sr,&server,scfg).status==net_ok&&r::rpc_open(&cr,&client,ccfg).status==net_ok);
     NetPeerId sp{},cp{};auto deadline=(ns()/1000000ull)+5000;
     while((!sp.generation||!cp.generation)&&(ns()/1000000ull)<deadline){r::TypedEvent a{},b{};CHECK(r::typed_poll(sm,&sr,(ns()/1000000ull),&a).status==net_ok&&r::typed_poll(cm,&cr,(ns()/1000000ull),&b).status==net_ok);if(a.transport.kind==r::rpc_session_event&&a.transport.session.kind==net_session_connected)sp=a.transport.peer;if(b.transport.kind==r::rpc_session_event&&b.transport.session.kind==net_session_connected)cp=b.transport.peer;usleep(1000);}
@@ -680,6 +693,16 @@ void verify(){
 }
 } // namespace typed_test
 int main(int argc, char **argv) {
+    if(argc==7){
+        namespace n=veingine::net;
+        auto *server=n::net_tls_server_context(argv[3],argv[4]);
+        auto *client=n::net_tls_client_context(argv[1],"localhost");
+        CHECK(server&&client);
+        typed_test::verify({n::NetSecurityMode::tls,server},{n::NetSecurityMode::tls,client});
+        n::net_tls_context_release(server);n::net_tls_context_release(client);
+        puts("Existing typed RPC schema/direction/invalid-wire checks over verified TLS PASS");
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--bench")) {
         benchmark();
         idle_capacity_benchmark();

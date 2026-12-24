@@ -1,0 +1,7 @@
+veingine-schema	2
+component	ashbound.member	Ashbound member	archetype	optional
+require	ashbound.ledger
+end
+component	ashbound.ledger	Supply ledger	sparse	optional
+field	route_group	Supply group	u32	1
+end

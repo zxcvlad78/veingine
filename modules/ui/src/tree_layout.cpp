@@ -277,6 +277,13 @@ static TreeStatus intrinsic(UiTree *t, Record &r) {
         return TREE_OK;
     }
     ui::UiPoint size{};
+    if(r.text_field){
+        float scale{};
+        const auto *font=static_cast<const TextFont *>(ecs::ecs_get_const(t->world,r.entity,t->ids.text_font));
+        if(!text_scale(font,&scale))return TREE_INVALID;
+        size.y=font->font->line_height*scale;
+        if(!isfinite(size.y)||size.y<=0)return TREE_INVALID;
+    }
     if (auto *text = static_cast<const Text *>(ecs::ecs_get_const(t->world, r.entity, t->ids.text))) {
         auto *font = static_cast<const TextFont *>(ecs::ecs_get_const(t->world, r.entity, t->ids.text_font));
         float scale{};
@@ -300,7 +307,9 @@ static TreeStatus intrinsic(UiTree *t, Record &r) {
         size.y = fmaxf(size.y, image->intrinsic.y);
     }
     float gx = length(t, n.column_gap, 0, 0), gy = length(t, n.row_gap, 0, 0);
-    if (n.display == Display::Grid) {
+    if(r.virtual_list){
+        // Logical list length must never inflate the allocated viewport.
+    }else if (n.display == Display::Grid) {
         auto status = place_grid(t, r);
         if (status != TREE_OK)
             return status;
@@ -604,7 +613,7 @@ TreeStatus layout(UiTree *t) {
     for (uint32_t i = 0; i < t->count; ++i) {
         auto &r = t->records[t->preorder[i]];
         auto &n = *r.node;
-        if (n.display == Display::None || (r.parent != none && !t->records[r.parent].computed.laid_out)) {
+        if (n.display == Display::None || (r.virtual_row&&r.virtual_item==none) || (r.parent != none && !t->records[r.parent].computed.laid_out)) {
             r.computed = {};
             continue;
         }
@@ -624,6 +633,10 @@ TreeStatus layout(UiTree *t) {
                       true};
         if (!detail::rect_valid(r.computed.content) || !detail::rect_valid(r.computed.clip))
             return TREE_INVALID;
+        if(r.virtual_list){
+            const auto status=virtual_list_layout(t,r);if(status!=TREE_OK)return status;
+            continue;
+        }
         auto status = n.display == Display::Grid ? grid(t, r, r.computed.content)
                       : r.first != none          ? flex(t, r, r.computed.content)
                                                  : TREE_OK;

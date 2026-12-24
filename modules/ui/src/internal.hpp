@@ -1,8 +1,10 @@
 #pragma once
 #include "veingine/ui/context.hpp"
+#include "veingine/ui/components.hpp"
 #include "veingine/ui/draw.hpp"
 #include "veingine/ui/font.hpp"
 #include "veingine/ui/layout.hpp"
+#include "veingine/ui/text_edit.hpp"
 
 namespace veingine::ui {
 struct Layout {
@@ -20,8 +22,7 @@ struct UiContext {
     uint32_t vertex_count, command_count, clip_count, layout_count;
     UiStatus status;
     UiId hot, active, focus;
-    size_t cursor, anchor;
-    float text_scroll;
+    UiTextEditState edit;
     bool in_frame, published, focus_touched, focus_seen, wheel_used;
     size_t allocated_bytes;
 };
@@ -36,8 +37,18 @@ UiRect intersection(UiRect, UiRect);
 bool contains(UiRect, UiPoint);
 bool hover(UiContext *, UiRect);
 bool interact(UiContext *, UiId, UiRect);
+bool choice_toggle(bool &value,bool activated);
+bool choice_mark(UiContext *,UiRect,bool checked,bool radio,UiColor fill,UiColor border,UiColor mark,float border_width);
 UiColor control_color(const UiContext *, UiId);
 bool quad(UiContext *, UiRect, UiRect uv, UiTexture, UiColor);
 bool append(UiContext *, const UiVertex *, uint32_t count, UiTexture);
+// The sole UTF-8 reducer and glyph/selection painter; neither owns event routing.
+// text_edit length must be initialized via text_buffer_length before routing.
+bool text_buffer_length(const char *,size_t,size_t *);
+bool text_edit(UiTextEditState &,UiRect,const UiFont &,float scale,float caret_width,
+               char *,size_t,const UiInput &,bool focused,bool already_focused,bool pressed,bool dragging,
+               size_t *length,UiEditResult *);
+bool text_edit_draw(UiContext *,const UiTextEditState &,UiRect,const UiFont &,float scale,float caret_width,
+                    const char *,size_t,bool focused,UiColor text,UiColor selection,UiColor caret);
 } // namespace detail
 } // namespace veingine::ui

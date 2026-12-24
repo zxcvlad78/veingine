@@ -1,11 +1,13 @@
 #pragma once
 #include "content/console_settings.hpp"
 #include <stddef.h>
+#include "veingine/console/console.hpp"
 namespace veingine::examples::veinbash::client {
 struct ConsoleModel;
 using ConsoleStatusProbe=bool (*)(void *,char *,size_t);
 ConsoleModel *console_model_create(const ConsoleSettings &,ConsoleStatusProbe,void *);
-bool console_model_register(ConsoleModel *,const ConsoleCommandAsset &,const char *,size_t);
+bool console_model_register_local(ConsoleModel *,const char *key,const char *help,veingine::console::Execute,void *,const schema::Schema *arguments=nullptr);
+bool console_model_register(ConsoleModel *,const ConsoleCommandAsset &,const schema::Schema *,const char *,size_t);
 void console_model_destroy(ConsoleModel *);
 char *console_model_line(ConsoleModel *);
 size_t console_model_line_capacity(const ConsoleModel *);

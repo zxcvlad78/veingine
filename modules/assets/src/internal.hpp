@@ -13,7 +13,7 @@ struct AssetArena {
 };
 struct Slot {
     void *value;
-    uint32_t generation, references, type, work;
+    uint32_t generation, references, type, work, pins;
     AssetState state;
     AssetError error;
 };

@@ -24,21 +24,12 @@ void marker(Client &c, float x, float z, ui::UiColor ink) {
 // A continuous world-ground projected ring (not detached screen-space dots).
 // Project each sample independently over the real terrain/deck.
 void selection_ring(Client &c,float x,float z,float radius,ui::UiColor tint,uint32_t samples){
-    if(!(radius>0)||!samples)return;
-    const float width=c.config->selection_ring_width;
-    const ui::UiColor border{.015f,.025f,.015f,.85f};
-    r3::ScreenPoint3D previous{};bool prior=false;
-    for(uint32_t i=0;i<=samples;++i){
-        const float angle=float(i% samples)*6.28318530718f/samples;
-        r3::ScreenPoint3D point{};
-        const bool ok=project_ground(c,x+cosf(angle)*radius,z+sinf(angle)*radius,&point,.08f);
-        if(ok&&prior){
-            const ui::UiPoint a{previous.x,previous.y},b{point.x,point.y};
-            ui::ui_line(c.hud,a,b,width+2,border);
-            ui::ui_line(c.hud,a,b,width,tint);
-        }
-        prior=ok;previous=point;
-    }
+    hud_selection_ring(c.hud,x,z,radius,c.config->selection_ring_width,tint,samples,
+        [](void *user,float px,float pz,ui::UiPoint *out){
+            auto &client=*static_cast<Client *>(user);r3::ScreenPoint3D point{};
+            if(!project_ground(client,px,pz,&point,.08f))return false;
+            *out={point.x,point.y};return true;
+        },&c);
 }
 // Preview only bounded nearby candidates. Each coloured cell means the
 // complete chosen building can actually be placed at this cell centre,
@@ -96,7 +87,7 @@ void world_overlay(Client &c){
     }
     // Selection indicators are derived from actual actor ECS positions/HP and
     // mesh height, not from separately simulated proxies.
-    constexpr uint32_t ring_samples=32;
+    constexpr uint32_t ring_samples=hud_ring_samples;
     constexpr uint32_t ring_budget=hud_vertex_budget/3/(12*(ring_samples+8));
     uint32_t rings=0;
     for (uint32_t i = 0; i < c.selection.count&&rings<ring_budget; ++i) {

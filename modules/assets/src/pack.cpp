@@ -211,4 +211,5 @@ AssetError asset_pack_write(const char *root,const char *dest,const char *const 
     close(rootfd);free(table);free(sorted);
     return published?AssetError{ASSET_OK,0}:context.error.status!=ASSET_OK?context.error:AssetError{ASSET_IO,error};
 }
+uint32_t crc32c(const void *p,size_t n){return crc(p,n);}
 }

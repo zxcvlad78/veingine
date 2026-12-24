@@ -25,7 +25,6 @@ namespace pl=platform;
 namespace ug=ui_gl;
 // Private application composition state; subsystems remain independent ECS
 // owners. Diagnostics have their own state, not gameplay authority.
-constexpr uint32_t hud_vertex_budget=65536; // bounded UI draw storage
 struct SmokeState {
     ecs::EcsEntity first_actor{};
     float start_x{},start_z{};
@@ -40,7 +39,9 @@ struct Client {
     ConsoleOverlay *console{};
     MatchRuntime *match{};
     UserSettings settings{};
-    char *settings_path{};
+    char *settings_path{},*save_directory{};int save_dir_fd{-1};
+    uint64_t authority_fingerprint{};
+    bool save_load_rejected{};
     bool settings_warning{};
     ClientAssets assets{};
     ClientPortrait portrait{};

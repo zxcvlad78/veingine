@@ -194,7 +194,7 @@ AssetStatus request(AssetServer *s, AssetTypeId type, const char *path, uint64_t
     auto &meta = s->meta[id];
     s->free_slot = meta.next;
     const uint32_t generation = slot.generation;
-    slot = {nullptr, generation, 1, type.index, none, ASSET_LOADING, {ASSET_OK, 0}};
+    slot = {nullptr, generation, 1, type.index, none, 0, ASSET_LOADING, {ASSET_OK, 0}};
     meta = {key, length, hash, variant, 0, {s, nullptr, ASSET_OK}, none, memory};
     s->table[bucket] = id + 1;
     ++s->entries;
@@ -218,7 +218,7 @@ AssetStatus reload(AssetServer *s, AssetHandle h, bool memory, const void *bytes
         return ASSET_INVALID;
     if (size > s->config.max_source_bytes || s->meta[h.slot].revision == UINT64_MAX)
         return ASSET_LIMIT;
-    if (slot->work != none)
+    if (slot->work != none || slot->pins)
         return ASSET_BUSY;
     return enqueue(s, h.slot, bytes, size);
 }
@@ -415,16 +415,20 @@ AssetServer *asset_server_create(const AssetConfig &cfg) {
     }
     return s;
 }
-AssetServer *asset_server_create_packed(const AssetConfig &cfg,const char *path,const PackLimits &limits){
-    if(cfg.root||limits.max_path_bytes!=cfg.max_path_bytes||limits.max_file_bytes>cfg.max_source_bytes)return nullptr;
+AssetServer *asset_server_create_packed(const AssetConfig &cfg,const char *path,const PackLimits &limits,AssetError *error){
+    auto report=[&](AssetError result){if(error)*error=result;};
+    if(cfg.root||limits.max_path_bytes!=cfg.max_path_bytes||limits.max_file_bytes>cfg.max_source_bytes){report({ASSET_INVALID,0});return nullptr;}
     AssetPack *pack{};
-    if(asset_pack_open(path,limits,&pack).status!=ASSET_OK)return nullptr;
+    const auto opened=asset_pack_open(path,limits,&pack);report(opened);
+    if(opened.status!=ASSET_OK)return nullptr;
     auto *s=asset_server_create(cfg);
-    if(!s){asset_pack_close(pack);return nullptr;}
+    if(!s){asset_pack_close(pack);report({ASSET_MEMORY,0});return nullptr;}
     const size_t size=asset_pack_metadata_bytes(pack);
-    if(size>SIZE_MAX-s->metadata_bytes){asset_pack_close(pack);asset_server_destroy(s);return nullptr;}
+    if(size>SIZE_MAX-s->metadata_bytes){asset_pack_close(pack);asset_server_destroy(s);report({ASSET_LIMIT,0});return nullptr;}
     s->pack=pack;s->metadata_bytes+=size;return s;
 }
+
+const AssetPack *asset_server_pack(const AssetServer *s) { return s ? s->pack : nullptr; }
 
 void asset_server_destroy(AssetServer *s) {
     if (detail::owner(s))
@@ -477,6 +481,8 @@ AssetStatus asset_release(AssetServer *s, AssetHandle h) {
     if (!lookup(s, h))
         return ASSET_STALE;
     auto &slot = s->slots[h.slot];
+    if (slot.references == slot.pins)
+        return ASSET_INVALID;
     if (!--slot.references) {
         if (slot.state == ASSET_READY && s->ready_revision) ++s->ready_revision;
         // Every last release invalidates the lease immediately, including
@@ -488,6 +494,40 @@ AssetStatus asset_release(AssetServer *s, AssetHandle h) {
             __atomic_store_n(&s->work[slot.work].cancel_requested, true, __ATOMIC_RELEASE);
     }
     return ASSET_OK;
+}
+AssetStatus asset_pin_ready(AssetServer *s, AssetHandle h, AssetTypeId expected,const void **out) {
+    if (!s || !out)
+        return ASSET_INVALID;
+    if (!detail::owner(s))
+        return ASSET_BUSY;
+    if (!lookup(s,h))
+        return ASSET_STALE;
+    auto &slot=s->slots[h.slot];
+    if (expected.owner!=s->owner || expected.index!=slot.type)
+        return ASSET_INVALID;
+    if (slot.work!=none)
+        return ASSET_BUSY;
+    if (slot.state!=ASSET_READY || !slot.value)
+        return ASSET_INVALID;
+    if (slot.references==UINT32_MAX)
+        return ASSET_LIMIT;
+    ++slot.references;
+    ++slot.pins;
+    *out=slot.value;
+    return ASSET_OK;
+}
+AssetStatus asset_unpin(AssetServer *s,AssetHandle h) {
+    if (!s)
+        return ASSET_INVALID;
+    if (!detail::owner(s))
+        return ASSET_BUSY;
+    if (!lookup(s,h))
+        return ASSET_STALE;
+    auto &slot=s->slots[h.slot];
+    if (!slot.pins)
+        return ASSET_INVALID;
+    --slot.pins;
+    return asset_release(s,h);
 }
 AssetStatus asset_reload(AssetServer *s, AssetHandle h) { return reload(s, h, false, nullptr, 0); }
 AssetStatus asset_reload_memory(AssetServer *s, AssetHandle h, const void *bytes, size_t size) {

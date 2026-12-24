@@ -19,8 +19,7 @@ ui::UiColor owner_color(const Client &c, ecs::EcsEntity owner) {
 namespace {
 bool center_rect(const Client &c,float x,float z,TerrainCellRect *rect){
     uint32_t cell{};if(!map_world_to_cell(c.match->world.map,x,z,&cell))return false;
-    const uint32_t columns=c.content->terrain.columns,col=cell%columns,row=cell/columns;
-    *rect={col,row,col+1,row+1};return true;
+    return minimap_cell_rect(c.content->terrain,cell,rect);
 }
 bool observe_stamp(Client &c,TerrainCellRect rect,const float rgb[3],uint8_t priority,bool fog){
     return minimap_markers_add(&c.minimap_cache,{rect,{rgb[0],rgb[1],rgb[2]},priority,fog});
@@ -43,7 +42,7 @@ bool minimap_observe_entity(Client &c,ecs::EcsEntity e,ecs::EcsEntity side,const
     else if(!center_rect(c,t.translation.x,t.translation.z,&rect))return true;
     const bool friendly=side==c.match->players[c.local_player].entity;
     // Identical owned/structure priority and original last-wins ties.
-    const uint8_t priority=uint8_t(176+unsigned(friendly)*40+unsigned(building)*39);
+    const uint8_t priority=minimap_entity_priority(friendly,building);
     const auto color=owner_color(c,side);const float rgb[]{color.r,color.g,color.b};
     return observe_stamp(c,rect,rgb,priority,!friendly);
 }

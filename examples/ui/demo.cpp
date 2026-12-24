@@ -32,10 +32,10 @@ static Palette palette(bool light) {
             {.20f, .32f, .43f, 1},  {.24f, .43f, .58f, 1}, {.22f, .64f, .82f, 1},
             {.57f, .66f, .76f, 1},  {.92f, .95f, .98f, 1}, {.23f, .31f, .42f, 1}};
 }
-enum ActionKind { INCREMENT, TOGGLE, SLIDE, SELECT };
+constexpr uint32_t demo_row_pool=128,demo_items=100000;
+enum ActionKind { INCREMENT, SELECT };
 struct Action {
     ActionKind kind;
-    uint32_t value;
 };
 struct Demo {
     EcsWorld *world;
@@ -43,12 +43,13 @@ struct Demo {
     EcsComponent action;
     const UiFont *font;
     Palette colors;
-    EcsEntity root, inc, toggle, track, fill, count_label, toggle_label, exposure_label, selected_label;
+    EcsEntity root, inc, toggle, track, name_field, count_label, toggle_label, exposure_label, selected_label,radio_label;
     uint32_t count = 0, selected = 0;
-    bool enabled = true;
-    float exposure = .65f;
-    char count_text[64]{}, toggle_text[64]{}, exposure_text[64]{}, selected_text[64]{};
-    char rows[32][40]{};
+    EcsEntity radio_group{},radio_choices[2]{},combo{},combo_popup{},combo_options[3]{};
+    char count_text[64]{}, toggle_text[64]{}, exposure_text[64]{}, selected_text[64]{},radio_text[64]{};
+    char name[64]="Veinbash";
+    EcsEntity list{},row_nodes[demo_row_pool]{};
+    char rows[demo_row_pool][40]{};
 };
 static void check(bool valid, const char *label) {
     if (!valid) {
@@ -155,11 +156,12 @@ static void construct(Demo &d) {
     list.row_gap = px(4);
     list.overflow_y = Overflow::Scroll;
     auto container = node(d, left, 1, list);
-    ScrollPosition scroll{};
-    add(d, container, d.ids.scroll, &scroll);
-    for (uint32_t i = 0; i < 32; ++i) {
-        snprintf(d.rows[i], sizeof(d.rows[i]), "%02u  Node", i + 1);
-        button(d, container, int(i), d.rows[i], {SELECT, i}, 32);
+    d.list=container;const VirtualList virtual_list{demo_items,32,4,1};
+    add(d,container,d.ids.virtual_list,&virtual_list);
+    const VirtualRow row_binding{};const FocusTarget focus{};
+    for(uint32_t i=0;i<demo_row_pool;++i){
+        d.row_nodes[i]=button(d,container,int(i),d.rows[i],{SELECT},32);
+        add(d,d.row_nodes[i],d.ids.virtual_row,&row_binding);add(d,d.row_nodes[i],d.ids.focus,&focus);
     }
     Node center = panel_node();
     center.flex_grow = 1;
@@ -168,34 +170,59 @@ static void construct(Demo &d) {
     paint(d, middle, d.colors.panel, 10, true);
     label(d, middle, 0, "COMPONENT-DRIVEN CONTROLS", d.colors.accent, 18);
     label(d, middle, 1, "Node + BackgroundColor + Interaction", d.colors.muted, 16, 24);
-    d.inc = button(d, middle, 2, "Increment counter", {INCREMENT, 0}, 42);
-    d.toggle = button(d, middle, 3, "Toggle preview", {TOGGLE, 0}, 40);
-    label(d, middle, 4, "Exposure / drag to change Node.width", d.colors.muted, 16, 24);
+    d.inc = button(d, middle, 2, "Increment counter", {INCREMENT}, 42);
+    static constexpr char hint[]="Increment the counter\nDisabled when editing is off.";
+    const Tooltip counter_hint{{hint,sizeof(hint)-1},{d.font,17},350000000,true};
+    add(d,d.inc,d.ids.tooltip,&counter_hint);
+    const ChoiceStyle choice_skin{d.colors.normal,d.colors.hover,d.colors.held,d.colors.panel,d.colors.accent,d.colors.muted,d.colors.border,d.colors.accent,24,1};
+    Node choice_row{};choice_row.height=px(40);choice_row.flex_shrink=0;choice_row.column_gap=px(10);
+    auto toggle_row=node(d,middle,3,choice_row);
+    Node choice{};choice.width=px(36);choice.flex_shrink=0;
+    d.toggle=node(d,toggle_row,0,choice);const Checkbox checked{true};
+    add(d,d.toggle,d.ids.checkbox,&checked);add(d,d.toggle,d.ids.choice_style,&choice_skin);
+    Node choice_label{};choice_label.flex_grow=1;
+    auto caption=node(d,toggle_row,1,choice_label);
+    text(d,caption,"Enable slider",d.colors.text,17);
+
+    label(d, middle, 4, "Exposure / drag or arrow keys", d.colors.muted, 16, 24);
     Node track{};
     track.height = px(28);
     track.flex_shrink = 0;
     track.padding = all(px(2));
     track.border = all(px(1));
     d.track = node(d, middle, 5, track);
-    paint(d, d.track, d.colors.normal, 10, true);
-    Interaction inter{};
-    Action action{SLIDE, 0};
-    add(d, d.track, d.ids.interaction, &inter);
-    add(d, d.track, d.action, &action);
-    Node fill{};
-    fill.width = percent(d.exposure * 100);
-    fill.height = percent(100);
-    fill.flex_shrink = 0;
-    d.fill = node(d, d.track, 0, fill);
-    paint(d, d.fill, d.colors.accent, 8);
-    label(d, middle, 6, "Grid: fractional tracks", d.colors.muted, 16, 24);
+    const Slider value{0,1,.65f,.05f,0,false};
+    const SliderStyle skin{d.colors.normal,d.colors.accent,d.colors.text,d.colors.hover,d.colors.held,
+        d.colors.panel,d.colors.muted,d.colors.border,d.colors.border,d.colors.accent,10,16,1};
+    const Disabled state{false};
+    add(d,d.track,d.ids.slider,&value);
+    add(d,d.track,d.ids.slider_style,&skin);
+    add(d,d.track,d.ids.disabled,&state);
+    label(d,middle,6,"Name / UTF-8 field",d.colors.muted,16,24);
+    Node edit{};edit.height=px(32);edit.flex_shrink=0;edit.padding=all(px(5));edit.border=all(px(1));
+    d.name_field=node(d,middle,7,edit);paint(d,d.name_field,d.colors.normal,6,true);
+    const TextFont name_font{d.font,17};const TextColor name_color{d.colors.text};
+    const TextField field{d.name,sizeof(d.name)};
+    const TextFieldStyle field_skin{d.colors.accent,d.colors.text,d.colors.muted,1};
+    add(d,d.name_field,d.ids.text_font,&name_font);add(d,d.name_field,d.ids.text_color,&name_color);
+    add(d,d.name_field,d.ids.text_field,&field);add(d,d.name_field,d.ids.text_field_style,&field_skin);
+    d.radio_group=node(d,middle,8,choice_row);
+    for(uint32_t i=0;i<2;++i){
+        d.radio_choices[i]=node(d,d.radio_group,int(i*2),choice);const RadioButton option{};
+        add(d,d.radio_choices[i],d.ids.radio_button,&option);add(d,d.radio_choices[i],d.ids.choice_style,&choice_skin);
+        auto caption=node(d,d.radio_group,int(i*2+1),choice_label);
+        text(d,caption,i?"Precise":"Balanced",d.colors.text,17);
+    }
+    const RadioGroup group{d.radio_choices[0]};
+    add(d,d.radio_group,d.ids.radio_group,&group);
+    label(d, middle, 9, "Grid: fractional tracks", d.colors.muted, 16, 24);
     Node grid{};
     grid.display = Display::Grid;
     grid.flex_grow = 1;
     grid.min_height = px(0);
     grid.column_gap = px(10);
     grid.row_gap = px(10);
-    auto grid_e = node(d, middle, 7, grid);
+    auto grid_e = node(d, middle, 10, grid);
     GridTemplate template_{cols, 3, rows, 2};
     add(d, grid_e, d.ids.grid, &template_);
     static const char *names[] = {"1fr", "1fr", "1fr", "Span 2", "Auto cell"};
@@ -219,7 +246,29 @@ static void construct(Demo &d) {
     d.toggle_label = label(d, inspector, 2, d.toggle_text, d.colors.text);
     d.exposure_label = label(d, inspector, 3, d.exposure_text, d.colors.text);
     d.selected_label = label(d, inspector, 4, d.selected_text, d.colors.text);
-    label(d, inspector, 5, "All values live in ECS", d.colors.muted, 16, 26);
+    d.radio_label=label(d,inspector,5,d.radio_text,d.colors.text);
+    label(d, inspector, 6, "All values live in ECS", d.colors.muted, 16, 26);
+    label(d,inspector,7,"Quality / ComboBox",d.colors.muted,16,24);
+    Node dropdown{};dropdown.height=px(36);dropdown.flex_shrink=0;dropdown.padding=all(px(8));
+    d.combo=node(d,inspector,8,dropdown);
+    const TextFont combo_font{d.font,17};const TextColor combo_ink{d.colors.text};
+    add(d,d.combo,d.ids.text_font,&combo_font);add(d,d.combo,d.ids.text_color,&combo_ink);
+    add(d,d.combo,d.ids.choice_style,&choice_skin);
+    Node dropdown_list{};dropdown_list.position_type=PositionType::Absolute;dropdown_list.left=px(-8);dropdown_list.top=px(28);
+    dropdown_list.right=px(-8);dropdown_list.height=px(108);dropdown_list.flex_direction=FlexDirection::Column;
+    d.combo_popup=node(d,d.combo,0,dropdown_list);const Popup modal{false,true,true,true};
+    add(d,d.combo_popup,d.ids.popup,&modal);paint(d,d.combo_popup,d.colors.panel);
+    const char *qualities[]{"Low","Medium (disabled)","High"};
+    for(uint32_t i=0;i<3;++i){
+        Node option=dropdown;option.padding=all(px(8));
+        d.combo_options[i]=node(d,d.combo_popup,int(i),option);
+        const RadioButton radio{};add(d,d.combo_options[i],d.ids.radio_button,&radio);
+        add(d,d.combo_options[i],d.ids.choice_style,&choice_skin);text(d,d.combo_options[i],qualities[i],d.colors.text,16);
+    }
+    const Disabled disabled{};add(d,d.combo_options[1],d.ids.disabled,&disabled);
+    const RadioGroup quality{d.combo_options[0]};add(d,d.combo_popup,d.ids.radio_group,&quality);
+    const ComboBox combo{d.combo_popup};add(d,d.combo,d.ids.combo_box,&combo);
+
     Node footer{};
     footer.height = px(30);
     footer.flex_shrink = 0;
@@ -231,7 +280,25 @@ static void set_text(Demo &d, EcsEntity e, const char *str) {
     Text t{str, strlen(str)};
     check(ecs_set(d.world, e, d.ids.text, &t) == ECS_OK, "update text");
 }
-static void update(Demo &d, const UiInput &in) {
+static float exposure(const Demo &d){
+    return static_cast<const Slider *>(ecs_get_const(d.world,d.track,d.ids.slider))->value;
+}
+static bool enabled(const Demo &d){return static_cast<const Checkbox *>(ecs_get_const(d.world,d.toggle,d.ids.checkbox))->checked;}
+static EcsEntity combo_selected(const Demo &d){return static_cast<const RadioGroup *>(ecs_get_const(d.world,d.combo_popup,d.ids.radio_group))->selected;}
+static bool combo_open(const Demo &d){return static_cast<const Popup *>(ecs_get_const(d.world,d.combo_popup,d.ids.popup))->open;}
+static EcsEntity selected_radio(const Demo &d){return static_cast<const RadioGroup *>(ecs_get_const(d.world,d.radio_group,d.ids.radio_group))->selected;}
+static bool bind_virtual_rows(Demo &d){
+    for(uint32_t i=0;i<demo_row_pool;++i){
+        const auto *r=static_cast<const VirtualRow *>(ecs_get_const(d.world,d.row_nodes[i],d.ids.virtual_row));
+        if(!r)return false;
+        if(!r->changed)continue;
+        if(r->item==UINT32_MAX)d.rows[i][0]=0;
+        else snprintf(d.rows[i],sizeof(d.rows[i]),"%06u  Node",r->item+1);
+        set_text(d,d.row_nodes[i],d.rows[i]);
+    }
+    return true;
+}
+static void update(Demo &d,EcsEntity keyboard={}) {
     EcsQuery q{};
     EcsComponent types[] = {d.ids.interaction, d.action};
     check(ecs_query_begin(d.world, {types, 2}, {}, &q) == ECS_OK, "action query");
@@ -243,37 +310,30 @@ static void update(Demo &d, const UiInput &in) {
             auto *state = static_cast<Interaction *>(ecs_get(d.world, e, d.ids.interaction));
             if (!a || !state)
                 continue;
-            if (state->clicked) {
-                if (a->kind == INCREMENT)
-                    ++d.count;
-                else if (a->kind == TOGGLE)
-                    d.enabled = !d.enabled;
-                else if (a->kind == SELECT)
-                    d.selected = a->value;
-            }
-            if (a->kind == SLIDE && (state->held || state->pressed || state->released)) {
-                auto *n = static_cast<ComputedNode *>(ecs_get(d.world, e, d.ids.computed));
-                if (n && n->rect.width > 0)
-                    d.exposure = fminf(1, fmaxf(0, (in.mouse.x - n->rect.x) / n->rect.width));
+            const auto *binding=static_cast<const VirtualRow *>(ecs_get_const(d.world,e,d.ids.virtual_row));
+            if(state->clicked||e==keyboard){
+                if(a->kind==INCREMENT)++d.count;
+                else if(binding&&binding->item!=UINT32_MAX)d.selected=binding->item;
             }
             UiColor color = state->held ? d.colors.held : state->hovered ? d.colors.hover : d.colors.normal;
-            if (a->kind == SELECT && a->value == d.selected)
-                color = d.colors.hover;
+            if(binding&&binding->item==d.selected)color=d.colors.held;
             BackgroundColor b{color};
             ecs_set(d.world, e, d.ids.background, &b);
         }
-    auto *fill = static_cast<Node *>(ecs_get(d.world, d.fill, d.ids.node));
-    fill->width = percent(d.exposure * 100);
-    BackgroundColor fill_color{d.enabled ? d.colors.accent : d.colors.muted};
-    ecs_set(d.world, d.fill, d.ids.background, &fill_color);
+    // Application action only chooses whether this reusable control is disabled.
+    // Input reduction, value and rendering are owned by the UI component.
+    const Disabled state{!enabled(d)};
+    check(ecs_set(d.world,d.track,d.ids.disabled,&state)==ECS_OK,"slider disabled state");
     snprintf(d.count_text, sizeof(d.count_text), "Clicks: %u", d.count);
-    snprintf(d.toggle_text, sizeof(d.toggle_text), "Preview: %s", d.enabled ? "enabled" : "disabled");
-    snprintf(d.exposure_text, sizeof(d.exposure_text), "Exposure: %.2f", d.exposure);
+    snprintf(d.toggle_text, sizeof(d.toggle_text), "Slider: %s", enabled(d) ? "enabled" : "disabled");
+    snprintf(d.exposure_text, sizeof(d.exposure_text), "Exposure: %.2f", exposure(d));
     snprintf(d.selected_text, sizeof(d.selected_text), "Selected: %02u", d.selected + 1);
     set_text(d, d.count_label, d.count_text);
     set_text(d, d.toggle_label, d.toggle_text);
     set_text(d, d.exposure_label, d.exposure_text);
     set_text(d, d.selected_label, d.selected_text);
+    snprintf(d.radio_text,sizeof(d.radio_text),"Mode: %s",selected_radio(d)==d.radio_choices[0]?"Balanced":"Precise");
+    set_text(d,d.radio_label,d.radio_text);
 }
 static const char *font_path(FcConfig **fc, FcPattern **match) {
     *fc = FcInitLoadConfigAndFonts();
@@ -284,9 +344,23 @@ static const char *font_path(FcConfig **fc, FcPattern **match) {
         return nullptr;
     FcConfigSubstitute(*fc, p, FcMatchPattern);
     FcDefaultSubstitute(p);
-    FcResult result;
-    *match = FcFontMatch(*fc, p, &result);
-    FcPatternDestroy(p);
+    // A selected sans-serif font may not cover demo Cyrillic text. Pick the
+    // first ranked font actually covering the language sample, not the family
+    // alone (fallback glyphs would conceal the successful UTF-8 input).
+    auto *required=FcCharSetCreate();
+    if(!required){FcPatternDestroy(p);return nullptr;}
+    bool charset_ok=true;
+    for(FcChar32 cp=32;cp<=126&&charset_ok;++cp)charset_ok=FcCharSetAddChar(required,cp);
+    for(FcChar32 cp=0x410;cp<=0x44f&&charset_ok;++cp)charset_ok=FcCharSetAddChar(required,cp);
+    charset_ok=charset_ok&&FcCharSetAddChar(required,0x401)&&FcCharSetAddChar(required,0x451)&&
+               FcPatternAddCharSet(p,FC_CHARSET,required);
+    if(!charset_ok){FcCharSetDestroy(required);FcPatternDestroy(p);return nullptr;}
+    FcResult result;auto *fonts=FcFontSort(*fc,p,FcFalse,nullptr,&result);
+    if(fonts){for(int i=0;i<fonts->nfont&&!*match;++i){FcCharSet *provided=nullptr;
+        if(FcPatternGetCharSet(fonts->fonts[i],FC_CHARSET,0,&provided)==FcResultMatch&&FcCharSetIsSubset(required,provided))
+            *match=FcPatternDuplicate(fonts->fonts[i]);
+    }FcFontSetDestroy(fonts);}
+    FcCharSetDestroy(required);FcPatternDestroy(p);
     FcChar8 *f = nullptr;
     return *match && FcPatternGetString(*match, FC_FILE, 0, &f) == FcResultMatch
                ? reinterpret_cast<const char *>(f)
@@ -339,6 +413,7 @@ int main(int argc, char **argv) {
     UiFontAtlas atlas{};
     UiCodepointRange ranges[] = {{32, 126}, {0x400, 0x4ff}, {0x2022, 0x2022}};
     check(path && ui_font_build(&atlas, {path, 20, 1024, 512, 512, ranges, 3, '?'}) == UI_OK, "build font");
+    if(smoke){const auto *glyph=ui_font_glyph(atlas.font,0x410);check(glyph&&glyph->codepoint==0x410,"demo Cyrillic glyph present");}
     if (match)
         FcPatternDestroy(match);
     if (fc)
@@ -356,19 +431,23 @@ int main(int argc, char **argv) {
           error.message);
     atlas.font.texture = font_texture.id;
     ui_font_release_pixels(&atlas);
+    const auto colors=palette(light);
+    const UiStyle style{colors.panel,colors.normal,colors.hover,colors.held,colors.border,colors.text,colors.accent,8,1,6};
     auto *ctx =
-        ui_create({100000, 2048, 16, font_texture.id, UiStyle{}, {.5f / atlas.width, .5f / atlas.height}});
+        ui_create({100000, 2048, 16, font_texture.id, style, {.5f / atlas.width, .5f / atlas.height}});
     auto *tree = ui_tree_create({256, 16, 30});
     Demo demo{};
-    demo.world = ecs_create({256, 32, 8});
+    demo.world = ecs_create({256, ui_component_count()+1, 8});
     demo.font = &atlas.font;
     demo.colors = palette(light);
     check(ctx && tree && demo.world && ui_register_components(demo.world, &demo.ids) == ECS_OK &&
               ecs_register(demo.world, {sizeof(Action), alignof(Action), ECS_SPARSE}, &demo.action) == ECS_OK,
           "data registry");
     construct(demo);
-    update(demo, {});
+    update(demo);
     bool running = true, success = false, pending_cancel = false;
+    bool pointer_inside=smoke||(SDL_GetWindowFlags(window.handle)&SDL_WINDOW_MOUSE_FOCUS),
+         window_focused=smoke||(SDL_GetWindowFlags(window.handle)&SDL_WINDOW_INPUT_FOCUS);
     veingine::examples::UiEventState input_state{};
     input_state.modifiers = SDL_GetModState();
     unsigned frames = 0;
@@ -380,20 +459,32 @@ int main(int argc, char **argv) {
             return window_sizes(window, &w, &h, &pw, &ph) && w > 0 && h > 0 && pw > 0 && ph > 0;
         };
         bool ready = sizes(), ok = true;
-        auto dispatch = [&](const UiInput &event) {
+        auto layout_demo=[&](UiRect viewport){
+            return ui_tree_layout(tree,demo.world,demo.ids,viewport)==TREE_OK&&bind_virtual_rows(demo);
+        };
+        auto dispatch = [&](UiInput event) {
+            event.time_ns=SDL_GetTicksNS();event.pointer_available=window_focused&&pointer_inside;
             if (!ready) {
                 pending_cancel = true;
                 input_state.down = false;
                 return true;
             }
             const UiRect viewport{0, 0, float(w), float(h)};
-            if (ui_tree_layout(tree, demo.world, demo.ids, viewport) != TREE_OK ||
-                ui_tree_interact(tree, event) != TREE_OK)
-                return false;
-            update(demo, event);
+            UiTreeRoute route{};
+            if(!layout_demo(viewport)||ui_tree_interact(tree,event,&route)!=TREE_OK)return false;
+            update(demo,(event.keys_pressed&UI_ENTER)?route.keyboard_target:EcsEntity{});
+            if(route.layout_required&&!layout_demo(viewport))return false;
+            if(!smoke){const bool focused=ui_tree_focused(tree)==demo.name_field;
+                if(focused!=SDL_TextInputActive(window.handle))
+                    if(!(focused?SDL_StartTextInput(window.handle):SDL_StopTextInput(window.handle)))return false;
+            }
             return true;
         };
         auto deliver = [&](const SDL_Event &ev) {
+            if(ev.type==SDL_EVENT_WINDOW_FOCUS_LOST)window_focused=false;
+            else if(ev.type==SDL_EVENT_WINDOW_FOCUS_GAINED)window_focused=true;
+            else if(ev.type==SDL_EVENT_WINDOW_MOUSE_LEAVE)pointer_inside=false;
+            else if(ev.type==SDL_EVENT_WINDOW_MOUSE_ENTER||ev.type==SDL_EVENT_MOUSE_MOTION)pointer_inside=true;
             // Cancel a capture left behind by a temporarily unavailable drawable
             // before translating the next event, rather than dropping its new edge.
             if (pending_cancel && ready) {
@@ -433,13 +524,17 @@ int main(int argc, char **argv) {
                 break;
         }
         const UiRect viewport{0, 0, float(w), float(h)};
-        if (ui_tree_layout(tree, demo.world, demo.ids, viewport) != TREE_OK)
+        if (!layout_demo(viewport))
             break;
-        if (smoke && frames <= 2) {
-            const EcsEntity e = frames == 0 ? demo.inc : frames == 1 ? demo.toggle : demo.track;
-            const auto *n = static_cast<const ComputedNode *>(ecs_get(demo.world, e, demo.ids.computed));
-            const UiPoint point{n->rect.x + n->rect.width * (frames == 2 ? .25f : .5f),
-                                n->rect.y + n->rect.height * .5f};
+        if (smoke && frames<=4) {
+            // Toggle off, attempt blocked pointer, toggle on, then drag.
+            const EcsEntity e = frames==0?demo.inc:(frames==1||frames==3)?demo.toggle:demo.track;
+            const auto *n=static_cast<const ComputedNode *>(ecs_get(demo.world,e,demo.ids.computed));
+            UiPoint point{n->rect.x+n->rect.width*.5f,n->rect.y+n->rect.height*.5f};
+            if(e==demo.track){const auto *skin=static_cast<const SliderStyle *>(ecs_get_const(demo.world,e,demo.ids.slider_style));
+                const float thumb=fminf(skin->thumb_width,n->content.width);
+                point.x=n->content.x+thumb*.5f+(n->content.width-thumb)*.25f;
+            }
             if (frames == 0) {
                 // Press outside, release inside, and focus loss during capture
                 // are not clicks even when queued in a single render frame.
@@ -450,11 +545,72 @@ int main(int argc, char **argv) {
                      deliver(ex::ui_button_event(point, true)) && deliver(lost) &&
                      deliver(ex::ui_button_event(point, false)) && demo.count == 0;
             }
-            ok =
-                ok && deliver(ex::ui_button_event(point, true)) && deliver(ex::ui_button_event(point, false));
+            ok=ok&&deliver(ex::ui_button_event(point,true))&&deliver(ex::ui_button_event(point,false));
+            if(frames==2)ok=ok&&!enabled(demo)&&fabsf(exposure(demo)-.65f)<.001f;
+            if(frames==4)ok=ok&&enabled(demo)&&fabsf(exposure(demo)-.25f)<.001f;
+        }else if(smoke&&frames==5){
+            SDL_Event arrow{};arrow.type=SDL_EVENT_KEY_DOWN;arrow.key.key=SDLK_RIGHT;
+            ok=deliver(arrow)&&fabsf(exposure(demo)-.30f)<.001f;
+        }else if(smoke&&frames==6){
+            const auto *n=static_cast<const ComputedNode *>(ecs_get_const(demo.world,demo.name_field,demo.ids.computed));
+            const UiPoint point{n->rect.x+n->rect.width*.5f,n->rect.y+n->rect.height*.5f};
+            SDL_Event select{};select.type=SDL_EVENT_KEY_DOWN;select.key.key=SDLK_A;select.key.mod=SDL_KMOD_CTRL;
+            SDL_Event text{};text.type=SDL_EVENT_TEXT_INPUT;text.text.text="Rune \xD0\x90";
+            SDL_Event submit{};submit.type=SDL_EVENT_KEY_DOWN;submit.key.key=SDLK_RETURN;
+            ok=deliver(ex::ui_button_event(point,true))&&deliver(ex::ui_button_event(point,false))&&deliver(select)&&deliver(text)&&deliver(submit)&&
+                !strcmp(demo.name,"Rune \xD0\x90")&&static_cast<const TextField *>(ecs_get_const(demo.world,demo.name_field,demo.ids.text_field))->submitted;
+        }
+        else if(smoke&&frames==7){
+            const auto *n=static_cast<const ComputedNode *>(ecs_get_const(demo.world,demo.radio_choices[1],demo.ids.computed));
+            const UiPoint point{n->rect.x+n->rect.width*.5f,n->rect.y+n->rect.height*.5f};
+            SDL_Event left{};left.type=SDL_EVENT_KEY_DOWN;left.key.key=SDLK_LEFT;
+            SDL_Event right=left;right.key.key=SDLK_RIGHT;
+            ok=deliver(ex::ui_button_event(point,true))&&deliver(ex::ui_button_event(point,false))&&
+               selected_radio(demo)==demo.radio_choices[1]&&deliver(left)&&selected_radio(demo)==demo.radio_choices[0]&&deliver(right)&&selected_radio(demo)==demo.radio_choices[1];
+        }
+        else if(smoke&&frames==8){
+            const auto *n=static_cast<const ComputedNode *>(ecs_get_const(demo.world,demo.combo,demo.ids.computed));
+            const UiPoint point{n->rect.x+n->rect.width*.5f,n->rect.y+n->rect.height*.5f};
+            ok=deliver(ex::ui_button_event(point,true))&&deliver(ex::ui_button_event(point,false))&&combo_open(demo);
+        }else if(smoke&&frames==9){
+            SDL_Event down{};down.type=SDL_EVENT_KEY_DOWN;down.key.key=SDLK_DOWN;
+            SDL_Event enter=down;enter.key.key=SDLK_RETURN;
+            ok=deliver(down)&&combo_selected(demo)==demo.combo_options[0]&&deliver(enter)&&
+                !combo_open(demo)&&combo_selected(demo)==demo.combo_options[2]&&ui_tree_focused(tree)==demo.combo;
+        }else if(smoke&&frames==10){
+            SDL_Event enter{};enter.type=SDL_EVENT_KEY_DOWN;enter.key.key=SDLK_RETURN;
+            ok=deliver(enter)&&combo_open(demo);
+        }
+        else if(smoke&&frames==11){
+            SDL_Event escape{};escape.type=SDL_EVENT_KEY_DOWN;escape.key.key=SDLK_ESCAPE;
+            ok=combo_open(demo)&&combo_selected(demo)==demo.combo_options[2]&&deliver(escape)&&!combo_open(demo)&&ui_tree_focused(tree)==demo.combo;
+        }else if(smoke&&frames==12){
+            const auto *n=static_cast<const ComputedNode *>(ecs_get_const(demo.world,demo.list,demo.ids.computed));
+            SDL_Event wheel{};wheel.type=SDL_EVENT_MOUSE_WHEEL;wheel.wheel.y=-3;
+            wheel.wheel.mouse_x=n->content.x+10;wheel.wheel.mouse_y=n->content.y+10;
+            ok=deliver(wheel);
+        }else if(smoke&&frames==13){
+            const auto *r=static_cast<const VirtualRow *>(ecs_get_const(demo.world,demo.row_nodes[0],demo.ids.virtual_row));
+            const auto *n=static_cast<const ComputedNode *>(ecs_get_const(demo.world,demo.row_nodes[0],demo.ids.computed));
+            const UiPoint point{n->content.x+n->content.width*.5f,fmaxf(n->rect.y,n->clip.y)+2};
+            SDL_Event end{};end.type=SDL_EVENT_KEY_DOWN;end.key.key=SDLK_END;
+            ok=r->item>0&&deliver(ex::ui_button_event(point,true))&&deliver(ex::ui_button_event(point,false))&&deliver(end);
+        }else if(smoke&&frames==14){
+            const auto focus=ui_tree_focused(tree);
+            const auto *r=static_cast<const VirtualRow *>(ecs_get_const(demo.world,focus,demo.ids.virtual_row));
+            SDL_Event enter{};enter.type=SDL_EVENT_KEY_DOWN;enter.key.key=SDLK_RETURN;
+            ok=r&&r->item==demo_items-1&&deliver(enter)&&demo.selected==demo_items-1;
+        }
+        if(smoke&&frames==15){
+            const auto *n=static_cast<const ComputedNode *>(ecs_get_const(demo.world,demo.inc,demo.ids.computed));
+            SDL_Event motion{};motion.type=SDL_EVENT_MOUSE_MOTION;
+            motion.motion.x=n->rect.x+n->rect.width*.5f;motion.motion.y=n->rect.y+n->rect.height*.5f;
+            SDL_Event gained{};gained.type=SDL_EVENT_WINDOW_FOCUS_GAINED;
+            ok=deliver(gained)&&deliver(motion)&&dispatch(ex::ui_snapshot(input_state))&&!ui_tree_tooltip(tree).generation;
+            SDL_Delay(375); // real elapsed hover, not a synthetic timestamp
         }
         if (!ok || !dispatch(ex::ui_snapshot(input_state)) ||
-            ui_tree_layout(tree, demo.world, demo.ids, viewport) != TREE_OK ||
+            !layout_demo(viewport) ||
             ui_begin(ctx, viewport, ex::ui_snapshot(input_state)) != UI_OK ||
             ui_tree_draw(tree, ctx) != TREE_OK || ui_end(ctx) != UI_OK)
             break;
@@ -466,12 +622,12 @@ int main(int argc, char **argv) {
         glClear(GL_COLOR_BUFFER_BIT);
         if (!ui_gl_draw(&render, data, w, h, {0, 0, pw, ph}, &error))
             break;
-        if (smoke && frames == 3) {
-            success = demo.count == 1 && !demo.enabled && fabsf(demo.exposure - .25f) < .001f &&
+        if (smoke && frames == 15) {
+            success = ui_tree_tooltip(tree)==demo.inc&&!combo_open(demo)&&demo.selected==demo_items-1&&combo_selected(demo)==demo.combo_options[2]&&selected_radio(demo)==demo.radio_choices[1] && demo.count == 1 && enabled(demo) && fabsf(exposure(demo)-.30f)<.001f && !strcmp(demo.name,"Rune \xD0\x90") &&
                       capture(pw, ph, capture_path, &error);
-            printf("ECS UI: nodes=%u vertices=%u commands=%u clicks=%u enabled=%d exposure=%.2f\n",
-                   ui_tree_stats(tree).nodes, data.vertex_count, data.command_count, demo.count, demo.enabled,
-                   demo.exposure);
+            printf("ECS UI: nodes=%u vertices=%u commands=%u clicks=%u enabled=%d exposure=%.2f name=%s combo=%s item=%u/%u tooltip=%d\n",
+                   ui_tree_stats(tree).nodes, data.vertex_count, data.command_count, demo.count, enabled(demo),
+                   exposure(demo),demo.name,combo_selected(demo)==demo.combo_options[2]?"High":"other",demo.selected+1,demo_items,ui_tree_tooltip(tree)==demo.inc);
             break;
         }
         if (!smoke && capture_path && frames == 0 && !capture(pw, ph, capture_path, &error))
@@ -485,7 +641,7 @@ int main(int argc, char **argv) {
             uint64_t elapsed = SDL_GetTicksNS() - start;
             if (elapsed < 16666667)
                 SDL_DelayPrecise(16666667 - elapsed);
-        } else if (frames > 4)
+        } else if (frames > 16)
             break;
     }
     if (!smoke && !running)

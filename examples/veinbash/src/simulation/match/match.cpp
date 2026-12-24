@@ -1,4 +1,6 @@
 #include "simulation/match/match.hpp"
+#include "simulation/match/match_checkpoint.hpp"
+#include "simulation/anatomy.hpp"
 #include "veingine/jobs/dispatch.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/component.hpp"
@@ -14,7 +16,7 @@ template<typename T>const T *get(const MatchRuntime &m,ecs::EcsEntity e,ecs::Ecs
 float sight(const MatchRuntime &m){const auto *sample=environment_sample(m.environment);return sample?sample->tone.sight:1.f;}
 PlacementStatus placement(const MatchRuntime &m,ecs::EcsEntity owner,uint32_t definition,float x,float z,bool hq,bool visible){
     uint32_t player{};
-    if(m.failed||!match_player_index(m,owner,&player)||definition>=m.economy.building_count)return PLACEMENT_INVALID;
+    if(m.failed||m.restoring||!match_player_index(m,owner,&player)||definition>=m.economy.building_count)return PLACEMENT_INVALID;
     if(hq&&definition!=m.players[player].start->building)return PLACEMENT_INVALID;
     if(visible&&!match_visible(m,owner,x,z))return PLACEMENT_UNSEEN;
     if(!hq&&!construction_remaining(m.construction))return PLACEMENT_LIMIT;
@@ -99,9 +101,9 @@ bool capture_frames(MatchRuntime &m){
     return status==ecs::ECS_END;
 }
 } // namespace
-MatchRuntime *match_create(const Content *content,const EconomyContent *economy,const EnvironmentConfig *environment,
-                           const MatchConfig &config,MatchObservation observation,char *error,size_t capacity){
-    if(!content||!economy||!environment||!config.step_ns||!config.players||!config.player_count||!config.actors.max_actors||
+static MatchRuntime *create_match(const Content *content,const EconomyContent *economy,const EnvironmentConfig *environment,
+                                  const MatchConfig &config,MatchObservation observation,char *error,size_t capacity,bool restoring){
+    if(!content||!economy||!environment||(restoring&&!config.world.identity_bytes)||!config.step_ns||!config.players||!config.player_count||!config.actors.max_actors||
        config.spawn_count>config.actors.max_actors||(config.spawn_count&&!config.spawns)||!config.world.ecs.max_entities||
        config.player_count>config.world.ecs.max_entities||!isfinite(config.corpse_loot_range)||config.corpse_loot_range<0||actor_body_limit(config.actors)<config.actors.max_actors||
        actor_body_limit(config.actors)>config.world.ecs.max_entities){say(error,capacity,"Invalid match configuration");return nullptr;}
@@ -110,13 +112,14 @@ MatchRuntime *match_create(const Content *content,const EconomyContent *economy,
     auto fail=[&](const char *why)->MatchRuntime *{say(error,capacity,why);match_destroy(m);return nullptr;};
     if(!economy_resolve(*economy,*content,&m->economy,config.economy_bytes,error,capacity)){match_destroy(m);return nullptr;}
     if(!world_create(&m->world,content,config.world))return fail("World creation failed");
-    if(!environment_create(&m->environment,m->world.ecs,environment))return fail("Environment creation failed");
+    if(!anatomy_configure(m->world,config.anatomy,m->economy))return fail("Invalid or over-budget anatomy definitions");
+    if(!environment_create(&m->environment,m->world.ecs,environment,content->generation_version,content->generation_seed))return fail("Environment creation failed");
     if(config.step_ns>m->environment.minimum_duration_ns)return fail("Match tick exceeds shortest weather interval");
-    m->step_ns=config.step_ns;m->corpse_loot_range=config.corpse_loot_range;m->player_count=config.player_count;m->initial_count=config.spawn_count;
+    m->restoring=restoring;m->step_ns=config.step_ns;m->corpse_loot_range=config.corpse_loot_range;m->player_count=config.player_count;m->initial_count=restoring?0:config.spawn_count;
     m->players=static_cast<MatchPlayer *>(calloc(config.player_count,sizeof(MatchPlayer)));
     m->owner_index=static_cast<uint32_t *>(calloc(m->world.max_entities,sizeof(uint32_t)));
-    m->initial_entities=static_cast<ecs::EcsEntity *>(calloc(config.spawn_count,sizeof(ecs::EcsEntity)));
-    if(!m->players||!m->owner_index||(config.spawn_count&&!m->initial_entities))return fail("Deployment allocation failed");
+    m->initial_entities=m->initial_count?static_cast<ecs::EcsEntity *>(calloc(m->initial_count,sizeof(ecs::EcsEntity))):nullptr;
+    if(!m->players||!m->owner_index||(m->initial_count&&!m->initial_entities))return fail("Deployment allocation failed");
     for(uint32_t i=0;i<config.player_count;++i){
         const auto &def=config.players[i];auto &player=m->players[i];uint32_t start{};
         if(!def.id||!*def.id||strlen(def.id)>=sizeof(player.id)||!def.start||!content_find_start(*content,def.start,&start))return fail("Invalid player definition/start");
@@ -131,6 +134,7 @@ MatchRuntime *match_create(const Content *content,const EconomyContent *economy,
     m->dead_bodies=static_cast<ecs::EcsEntity *>(calloc(m->death_capacity,sizeof(ecs::EcsEntity)));
     if(!m->dead_bodies)return fail("Death staging allocation failed");
     m->logistics=logistics_create(&m->world,m->actors,&m->economy,config.inventory);if(!m->logistics)return fail("Logistics runtime creation failed");
+    if(!anatomy_bind_inventory(m->world,logistics_inventory(m->logistics)))return fail("Anatomy equipment binding failed");
     m->construction=construction_create(&m->world,m->actors,m->logistics,&m->economy,config.construction_limit);
     m->recruitment=recruitment_create(&m->world,m->actors,m->logistics,&m->economy);
     m->combat=combat_create(&m->world,m->actors,m->economy.blocked_retry_ns);
@@ -142,6 +146,12 @@ MatchRuntime *match_create(const Content *content,const EconomyContent *economy,
     // satisfy the exact shared auto policy in a small match; avoid idle threads.
     if(jobs::job_config_would_parallel(config.jobs,config.actors.max_actors,config.actors.estimated_move_cost,jobs::job_auto)&&
        jobs::job_pool_open(&m->jobs,config.jobs).status!=jobs::job_ok)return fail("Job pool creation failed");
+    if(restoring){
+        // No gameplay initialization on restore candidates. Actual serialized
+        // dynamic composition and inventories are rebuilt by the save loader.
+        if(observation.max_bytes&&!observation_init(*m,observation,config.actors.max_actors))++m->dropped_frames;
+        say(error,capacity,"");return m;
+    }
     for(uint32_t i=0;i<config.player_count;++i)if(config.players[i].place_at_start){
         const auto &player=m->players[i];ecs::EcsEntity headquarters{};
         if(place_headquarters(*m,player.entity,player.start->x,player.start->z,&headquarters,false)!=PLACEMENT_OK)return fail("Authored headquarters placement failed");
@@ -166,11 +176,19 @@ MatchRuntime *match_create(const Content *content,const EconomyContent *economy,
     logistics_finish_bootstrap(m->logistics);
     auto *owners=static_cast<ecs::EcsEntity *>(calloc(config.player_count,sizeof(ecs::EcsEntity)));if(!owners)return fail("Fog owner staging allocation failed");
     for(uint32_t i=0;i<config.player_count;++i)owners[i]=m->players[i].entity;
-    m->fog=fog_create(m->world,owners,config.player_count,config.fog_bytes);free(owners);
+    m->fog=fog_create(m->world,owners,config.player_count,config.fog_bytes,&m->jobs);free(owners);
     if(!m->fog||!fog_update(m->fog,m->world,sight(*m)))return fail("Initial visibility failed");
     // Optional observation failure never prevents an otherwise valid match.
     if(observation.max_bytes&&!observation_init(*m,observation,config.actors.max_actors))++m->dropped_frames;
     say(error,capacity,"");return m;
+}
+MatchRuntime *match_create(const Content *content,const EconomyContent *economy,const EnvironmentConfig *environment,
+                           const MatchConfig &config,MatchObservation observation,char *error,size_t capacity){
+    return create_match(content,economy,environment,config,observation,error,capacity,false);
+}
+MatchRuntime *match_create_checkpoint_candidate(const Content *content,const EconomyContent *economy,const EnvironmentConfig *environment,
+                                                const MatchConfig &config,MatchObservation observation,char *error,size_t capacity){
+    return create_match(content,economy,environment,config,observation,error,capacity,true);
 }
 void match_destroy(MatchRuntime *m){
     if(!m)return;
@@ -180,11 +198,11 @@ void match_destroy(MatchRuntime *m){
     free(m->dead_bodies);free(m->players);free(m->owner_index);free(m->initial_entities);free(m->frames);free(m->frame_index);free(m);
 }
 bool match_tick(MatchRuntime *m){
-    if(!m||m->failed||m->tick==UINT64_MAX)return false;
+    if(!m||m->failed||m->restoring||m->tick==UINT64_MAX)return false;
     const auto dt=m->step_ns;bool killed=false;
     if(!environment_tick(m->environment,dt)||!actors_tick(m->actors,float(double(dt)*1e-9),m->jobs.state?&m->jobs:nullptr)||
        !logistics_tick(m->logistics,dt)||!construction_tick(m->construction,dt)||!recruitment_tick(m->recruitment,dt)||
-       !fog_update(m->fog,m->world,sight(*m))||!combat_tick(m->combat,dt,match_target_visible,m,&killed)||
+       !fog_update(m->fog,m->world,sight(*m))||!combat_tick(m->combat,dt,match_target_visible,m,&killed,m->tick+1)||
        (killed&&!fog_update(m->fog,m->world,sight(*m)))){
         m->failed=true;return false;
     }
@@ -234,7 +252,7 @@ bool match_target_visible(void *context,ecs::EcsEntity owner,ecs::EcsEntity targ
 }
 namespace {bool accepts_command(const MatchRuntime *,ecs::EcsEntity);}
 OrderResult match_issue(MatchRuntime *m,ecs::EcsEntity owner,const ecs::EcsEntity *members,uint32_t count,OrderCommand command,bool append){
-    if(!m||m->failed)return {ORDER_INVALID,0,count,0};
+    if(!m||m->failed||m->restoring)return {ORDER_INVALID,0,count,0};
     if(!accepts_command(m,owner))return {ORDER_OWNER,0,count,0};
     return orders_issue(m->orders,owner,members,count,command,append,match_target_visible,m);
 }
@@ -244,7 +262,7 @@ OrderResult match_issue_key(MatchRuntime *m,ecs::EcsEntity owner,const ecs::EcsE
 }
 namespace {
 bool accepts_command(const MatchRuntime *m,ecs::EcsEntity owner){
-    uint32_t player{};return m&&!m->failed&&match_player_index(*m,owner,&player);
+    uint32_t player{};return m&&!m->failed&&!m->restoring&&match_player_index(*m,owner,&player);
 }
 bool owned_live_mover(const MatchRuntime &m,ecs::EcsEntity owner,ecs::EcsEntity actor){
     return world_motion(m.world,actor)&&world_alive(m.world,actor)&&world_owner(m.world,actor)==owner;
