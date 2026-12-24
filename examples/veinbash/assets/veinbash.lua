@@ -120,14 +120,14 @@ local map_prefabs={
 -- Component compositions, independently discoverable by gameplay systems.
 local function shared_prefabs()
 local prefabs={
-  {id="timber",components={identity={name="Timber"},item_mass={unit_mass=4.8}}},
+  {id="timber",components={cargo_visible={},identity={name="Timber"},item_mass={unit_mass=4.8}}},
   {id="fiber",components={identity={name="Plant fiber"},item_mass={unit_mass=.1}}},
-  {id="stone",components={identity={name="Darkstone"},item_mass={unit_mass=12}}},
-  {id="iron",components={identity={name="Iron ore"},item_mass={unit_mass=7.8}}},
+  {id="stone",components={cargo_visible={},identity={name="Darkstone"},item_mass={unit_mass=12}}},
+  {id="iron",components={cargo_visible={},identity={name="Iron ore"},item_mass={unit_mass=7.8}}},
   {id="axe",components={identity={name="Wood axe"},item_mass={unit_mass=1.6}}},
   {id="pickaxe",components={identity={name="Pickaxe"},item_mass={unit_mass=3.1}}},
-  {id="plank",components={identity={name="Sawn plank"},item_mass={unit_mass=2.4}}},
-  {id="iron_ingot",components={identity={name="Iron ingot"},item_mass={unit_mass=10}}},
+  {id="plank",components={cargo_visible={},identity={name="Sawn plank"},item_mass={unit_mass=2.4}}},
+  {id="iron_ingot",components={cargo_visible={},identity={name="Iron ingot"},item_mass={unit_mass=10}}},
   -- Real wardrobe items (kg per independent garment).
   {id="roadwarden_torso",components={identity={name="Warden coat"},item_mass={unit_mass=2.8}}},
   {id="roadwarden_legs",components={identity={name="Warden trousers"},item_mass={unit_mass=1.3}}},

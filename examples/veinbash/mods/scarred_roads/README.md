@@ -144,3 +144,92 @@ package keys are `mods/<key>/assets/<relative>`. Reference those keys in
 the ordinary typed role files. Source art and author tools remain outside
 the runtime manifest. Run the staging builder on stable local source
 directories, not concurrently changing untrusted files.
+
+## Actual right distal-arm geometry (1.3.0)
+
+The right forearm and hand are now real modular skin sections for both
+Roadwarden and Salvager. Their original body and torso meshes are partitioned
+at all three LODs into mutually exclusive unchanged triangle records
+(core + right distal section); the original UVs, winding, per-vertex skin
+weights and canonical bind layouts are retained. The selected visual role
+replaces the full body/torso binding by its core and actual section, with the
+same original material and LOD thresholds. The unselected base session keeps
+its own original visual role/assets. No complete-body alternate or double
+draw is used. A missing right region removes only those distal/sleeve
+triangles, leaving the upper arm/elbow/normal torso gear.
+
+Original Blender-authored closed stump cuff and actual Ashwood mechanical
+replacement (socket, hinge, articulated forearm and wrist gripper) use the
+same compatible rig and original PBR atlas as the armature. They are distinct
+assets, not a brace on intact anatomy. The original upper arm remains.
+The stump cuff exists only while the region is missing and that exact
+compatible replacement is not equipped in its actual slot. Removing the
+replacement restores the stump, not the biological limb. Basic animation
+uses the existing actual skeletal pose; individual mechanical articulation
+beyond those existing joints, left-arm/leg/canid visual loss and extra tool
+sockets are not claimed. Source Blender and partition/validation scripts
+remain in art/, outside the pack.
+
+An authored profile may add `sections` with `component`, `field`, `present`,
+optional `missing`, optional paired `slot/resource` identifying an actual
+wearable core, and optional paired `cover_slot/cover_resource` identifying
+an actual compatible replacement. The typed loader requires the intact
+section's exact core material and LOD thresholds; all skin layouts match.
+Cold local world binding resolves to the same authoritative anatomical
+region/loss predicate used by combat/inventory/save, no extra missing flag.
+Unknown regions, incompatible cover items, repeated bindings and wrong rigs
+reject before rendering. Remote custom region projection is not implemented.
+
+Region ECS lists are sparse, present only for actual opted-in actors;
+section children are created for current visible geometry and retired when
+no geometry is selected. Unchanged updates only write shared pose/mesh;
+structural changes are reconciled after the ECS query with the existing
+bounded actor scratch. Fixed original map worst-case presentation count
+8123 + (2 sections × 512 retained/live bodies) = 9147. The explicit local
+mod-only client role sets this authored ceiling; base view remains8192,
+the ceiling reserves bounded identity metadata, while actual section entities
+and sparse payload exist only as needed. No 512 pre-spawned section children.
+Actual live sections, entities and allocated bytes are measured by the smoke.
+
+Regression: real combat causes loss, actual finite materials craft a
+replacement, install/remove/reinstall at the same camera and exact pose,
+native saved missing region + replacement reconstructs through actual SDL
+menu load. The old armor remains intact, ordinary held tool stays released,
+stump and replacement are mutually exclusive. Earlier selected mod saves
+are not silently migrated across version/source selection changes.
+
+## Bilateral distal regions (1.4.0)
+
+Both fitted human profiles now partition their original body and clothing
+into independent left/right forearm+hand and lower-leg+foot sections, with
+unchanged original oriented triangle records and three original LOD levels.
+The authored body and torso cores exclude both matching distal arms;
+trousers exclude the lower legs. A pair of boots is one actual reserved
+inventory item whose two original meshes are independently bound to the
+corresponding biological regions. No common boot geometry exists.
+
+Authors can omit `mesh` from an explicit wearable slot/resource definition
+only when actual matching authored `sections` supply its geometry. All
+intact peer sections require the same material and LOD thresholds. The
+typed loader validates the actual allowed inventory slot/item and exact
+canonical rig. It requests no dummy mesh and creates no common attachment
+entity for a slot with only partitioned alternatives. Mixed slots can
+contain both common-mesh and entirely partitioned alternatives. An explicit
+stump cover still requires a real common replacement mesh; section-only
+items cannot silently suppress a stump without visible replacement geometry.
+
+The asset manifest has 129 runtime paths, including 90 new native fitted
+meshes and 39 retained paths (12 obsolete generated right-only core files
+are superseded, not packed). Original base assets remain untouched. Both
+arm stumps and compatible actual Ashwood replacements use the same shared
+PBR material and existing skeleton. Leg loss uses a closed protective cap,
+not a fictitious replacement or inventory item; the thigh/knee-side anatomy
+remains. A pair of boots stays a single physical item; missing lower-leg
+geometry independently suppresses its corresponding boot and trousers.
+No leg prosthesis or limb-specific locomotion is claimed. No remote custom
+anatomy projection, biological regrowth or individual digit articulation.
+
+With ten maximum region children and one fewer common wearable slot,
+the fixed-map selected mod-only hard ceiling is 9147 + (7 × 512) = 12731.
+Unchanged sections retain generations; children only exist for actual
+selected geometry. Original unselected session budget remains unchanged.

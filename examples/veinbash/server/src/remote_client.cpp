@@ -30,6 +30,7 @@ struct RemoteClient {
     StockRequest stock_request;StockReply stock_reply;uint64_t stock_call;RemoteStockState stock_state;
     RemoteState state;
     RemoteFailure failure;
+    RemoteFaultDetail detail;uint64_t last_call{},call_started{};
 };
 namespace {
 void remember(RemoteClient &,uint64_t,RemoteOrderState);
@@ -39,10 +40,14 @@ void finish(RemoteClient &c,RemoteState state){
     rpc::rpc_close(&c.rpc);session::net_client_close(&c.net);
     for(uint32_t i=0;i<c.count;++i)remember(c,c.queue[i].sequence,RemoteOrderState::abandoned);
     c.count=0;c.info_call=0;
-    c.stock_call=0;c.stock_reply={};if(c.stock_state!=RemoteStockState::unknown)c.stock_state=RemoteStockState::abandoned;c.inbox={};c.state=state;
+    c.stock_call=0;c.stock_reply={};if(c.stock_state!=RemoteStockState::unknown)c.stock_state=RemoteStockState::abandoned;projection_inbox_destroy(&c.inbox);c.state=state;
     projection_destroy(&c.projection);
 }
-bool fault(RemoteClient &c,RemoteFailure reason=RemoteFailure::transport){c.failure=reason;finish(c,RemoteState::fault);return false;}
+bool fault(RemoteClient &c,RemoteFailure reason=RemoteFailure::transport,RemoteFaultStage stage=RemoteFaultStage::protocol){
+    c.failure=reason;c.detail.stage=stage;c.detail.last_call=c.last_call;
+    c.detail.call_age_ms=c.last_call&&c.last_poll>=c.call_started?c.last_poll-c.call_started:0;
+    finish(c,RemoteState::fault);return false;
+}
 void remember(RemoteClient &c,uint64_t seq,RemoteOrderState state){
     c.history[c.history_next]={seq,state};
     c.history_next=(c.history_next+1)%c.cfg.queue_capacity;
@@ -55,22 +60,25 @@ void retire(RemoteClient &c,RemoteOrderState state){
 bool call(RemoteClient &c,const char *method,const void *value,uint64_t now,uint64_t *id){
     rpc::RpcCallId call{};auto result=rpc::typed_call(c.methods,&c.rpc,c.peer,method,value,now,call_timeout_ms,&call);
     if(result.status==net::net_backpressure||result.status==net::net_would_block)return true;
-    if(result.status!=net::net_ok||!call.value)return fault(c);
-    *id=call.value;return true;
+    if(result.status!=net::net_ok||!call.value){c.detail.network=result.status;return fault(c,RemoteFailure::transport,RemoteFaultStage::dispatch);}
+    *id=call.value;c.last_call=call.value;c.call_started=now;return true;
 }
 bool receive(RemoteClient &c,const rpc::TypedEvent &e,uint64_t now){
     const auto &r=e.transport;
+    c.detail.event=r.kind;c.detail.status=r.status;c.detail.session=r.session.kind;
+    c.detail.network=r.kind==rpc::rpc_session_event?r.session.result.status:r.transport.status;c.detail.event_call=r.call.value;
+    if(r.kind==rpc::rpc_timeout)return fault(c,RemoteFailure::transport,RemoteFaultStage::deadline);
     if(r.kind==rpc::rpc_session_event){
         if(r.session.kind==session::net_session_connected){
             if(c.state!=RemoteState::connecting||!r.peer.generation)return fault(c);
             c.peer=r.peer;c.state=c.auth_required?RemoteState::authenticating:RemoteState::verifying;return true;
         }
         if(!same(c.peer,r.peer)&&c.peer.generation)return fault(c);
-        if(r.session.kind==session::net_session_message)return projection_inbox_frame(&c.inbox,e)||fault(c);
-        if(r.session.kind==session::net_session_disconnected){finish(c,RemoteState::closed);return false;}
+        if(r.session.kind==session::net_session_message)return projection_inbox_frame(&c.inbox,e)||fault(c,RemoteFailure::transport,RemoteFaultStage::snapshot_chunk);
+        if(r.session.kind==session::net_session_disconnected){c.detail.stage=RemoteFaultStage::session;finish(c,RemoteState::closed);return false;}
         if(r.session.kind==session::net_session_fault&&r.session.result.status==net::net_tls_verify_failed)
-            return fault(c,RemoteFailure::certificate_verification);
-        return fault(c);
+            return fault(c,RemoteFailure::certificate_verification,RemoteFaultStage::session);
+        return fault(c,RemoteFailure::transport,RemoteFaultStage::session);
     }
     if(r.kind!=rpc::rpc_response||!same(c.peer,r.peer)||!e.valid||!e.method)return fault(c);
     if(c.auth_call&&r.call.value==c.auth_call){
@@ -82,8 +90,10 @@ bool receive(RemoteClient &c,const rpc::TypedEvent &e,uint64_t now){
         if(!strcmp(e.method->key,info_method)&&r.status==rpc::rpc_application_error)return fault(c,RemoteFailure::admission_denied);
         if(strcmp(e.method->key,info_method)||r.status!=rpc::rpc_success||!e.value)return fault(c);
         const auto &info=*static_cast<const PeerInfo *>(e.value);
-        if(!info.player[0])return fault(c);
+        if(!info.player[0]||!projection_limits_valid(info.projection_limits))return fault(c);
         if(info.authority_fingerprint!=c.cfg.authority_fingerprint)return fault(c,RemoteFailure::content_mismatch);
+        c.cfg.projection_limits=projection_limits_min(c.cfg.projection_limits,info.projection_limits);
+        c.projection.limits=c.cfg.projection_limits;
         memcpy(c.player,info.player,sizeof(c.player));c.authority_tick=info.tick;c.info_call=0;c.state=RemoteState::synchronizing;return true;
     }
     if(c.stock_call&&r.call.value==c.stock_call){
@@ -97,12 +107,12 @@ bool receive(RemoteClient &c,const rpc::TypedEvent &e,uint64_t now){
     }
     if(c.inbox.call.value&&r.call.value==c.inbox.call.value){
         const auto result=projection_inbox_finish(&c.inbox,&c.projection,e);
-        if(result==ProjectionReceive::fault)return fault(c);
-        if(result==ProjectionReceive::rejected){if(r.status!=rpc::rpc_busy)return fault(c);c.last_snapshot=now;return true;}
-        if(c.projection.tick<c.authority_tick||c.projection.processed_order!=c.authority_order)return fault(c);
+        if(result==ProjectionReceive::fault)return fault(c,RemoteFailure::transport,RemoteFaultStage::snapshot_decode);
+        if(result==ProjectionReceive::rejected){if(r.status!=rpc::rpc_busy)return fault(c,RemoteFailure::transport,RemoteFaultStage::snapshot_reject);c.last_snapshot=now;return true;}
+        if(c.projection.tick<c.authority_tick||c.projection.processed_order!=c.authority_order)return fault(c,RemoteFailure::transport,RemoteFaultStage::snapshot_order);
         c.authority_tick=c.projection.tick;c.last_snapshot=now;c.projection_time=now;c.state=RemoteState::ready;
         if(c.count&&c.queue[0].state==RemoteOrderState::accepted){
-            if(c.projection.processed_order!=c.queue[0].call)return fault(c);
+            if(c.projection.processed_order!=c.queue[0].call)return fault(c,RemoteFailure::transport,RemoteFaultStage::snapshot_order);
             retire(c,RemoteOrderState::reconciled);
         }
         return true;
@@ -121,7 +131,7 @@ bool receive(RemoteClient &c,const rpc::TypedEvent &e,uint64_t now){
 RemoteClient *remote_open(uint16_t port,RemoteConfig cfg,uint64_t now){
     const bool auth=cfg.admission.principal&&cfg.admission.ticket_file;
     if(bool(cfg.admission.principal)!=bool(cfg.admission.ticket_file)||(auth&&cfg.security.mode!=net::NetSecurityMode::tls)||
-       !port||!cfg.authority_fingerprint||!cfg.snapshot_interval_ms||!cfg.queue_capacity||cfg.queue_capacity>calls_per_peer||!net::net_security_valid(cfg.security,net::NetTlsRole::client))return nullptr;
+       !port||!cfg.authority_fingerprint||!cfg.snapshot_interval_ms||!cfg.queue_capacity||cfg.queue_capacity>calls_per_peer||!projection_limits_valid(cfg.projection_limits)||!net::net_security_valid(cfg.security,net::NetTlsRole::client))return nullptr;
     auto *c=static_cast<RemoteClient *>(calloc(1,sizeof(RemoteClient)));
     if(!c)return nullptr;
     c->net.session.peer.socket.fd=-1;c->cfg=cfg;c->state=RemoteState::connecting;c->last_poll=now;c->auth_required=auth;
@@ -131,7 +141,7 @@ RemoteClient *remote_open(uint16_t port,RemoteConfig cfg,uint64_t now){
     c->history=static_cast<RemoteOrderResult *>(calloc(cfg.queue_capacity,sizeof(RemoteOrderResult)));
     c->methods=local_methods();rpc::RpcConfig rpc_cfg{};net::NetAddress address{};
     auto session_cfg=local_session_config();session_cfg.security=cfg.security;
-    if(!c->queue||!c->history||!c->methods||!projection_init(&c->projection,cfg.authority_fingerprint)||
+    if(!c->queue||!c->history||!c->methods||!projection_init(&c->projection,cfg.authority_fingerprint,cfg.projection_limits)||
        !local_rpc_config(c->methods,1,&rpc_cfg)||net::net_address(&address,"127.0.0.1",port).status!=net::net_ok||
        session::net_client_open(&c->net,&address,session_cfg,now).status!=net::net_ok||
        rpc::rpc_open(&c->rpc,&c->net,rpc_cfg).status!=net::net_ok){remote_close(c);return nullptr;}
@@ -141,17 +151,31 @@ RemoteClient *remote_open(uint16_t port,RemoteConfig cfg,uint64_t now){
 void remote_close(RemoteClient *c){if(c){finish(*c,RemoteState::closed);rpc::typed_methods_destroy(c->methods);free(c->queue);free(c->history);free(c);}}
 RemoteState remote_state(const RemoteClient *c){return c?c->state:RemoteState::closed;}
 RemoteFailure remote_failure(const RemoteClient *c){return c?c->failure:RemoteFailure::none;}
+RemoteFaultDetail remote_fault_detail(const RemoteClient *c){return c?c->detail:RemoteFaultDetail{};}
 const Projection *remote_projection(const RemoteClient *c){return c&&c->state==RemoteState::ready?&c->projection:nullptr;}
 const char *remote_player(const RemoteClient *c){return remote_projection(c)?c->player:nullptr;}
-bool remote_tick(RemoteClient *c,uint64_t now){
+bool remote_call_pending(const RemoteClient *c,uint64_t now,uint64_t *remaining){
+    if(!c||!remaining||c->state==RemoteState::closed||c->state==RemoteState::fault)return false;
+    if(!c->auth_call&&!c->info_call&&!c->stock_call&&!c->inbox.call.value&&
+       !(c->count&&c->queue[0].state==RemoteOrderState::sent))return false;
+    const uint64_t age=now>=c->call_started?now-c->call_started:call_timeout_ms;
+    *remaining=age<call_timeout_ms?call_timeout_ms-age:0;return true;
+}
+bool remote_poll_only(RemoteClient *c,uint64_t now){
     if(!c||c->state==RemoteState::closed||c->state==RemoteState::fault)return false;
-    if(now<c->last_poll)return fault(*c);
-    c->last_poll=now;
+    c->detail={};
+    if(now<c->last_poll)return fault(*c,RemoteFailure::transport,RemoteFaultStage::clock);
+    c->detail.poll_gap_ms=now-c->last_poll;c->last_poll=now;
     for(uint32_t i=0;i<events_per_peer_tick;++i){
-        rpc::TypedEvent event{};if(rpc::typed_poll(c->methods,&c->rpc,now,&event).status!=net::net_ok)return fault(*c);
+        rpc::TypedEvent event{};const auto result=rpc::typed_poll(c->methods,&c->rpc,now,&event);
+        if(result.status!=net::net_ok){c->detail.network=result.status;return fault(*c,RemoteFailure::transport,RemoteFaultStage::poll);}
         if(event.transport.kind==rpc::rpc_none)break;
         if(!receive(*c,event,now))return false;
     }
+    return true;
+}
+bool remote_tick(RemoteClient *c,uint64_t now){
+    if(!remote_poll_only(c,now))return false;
     if(c->state==RemoteState::authenticating&&!c->auth_call){
         const bool sent=call(*c,admission_method,&c->auth_request,now,&c->auth_call);
         rpc::typed_clear_sensitive(c->methods,&c->rpc);
@@ -165,13 +189,14 @@ bool remote_tick(RemoteClient *c,uint64_t now){
     if(c->count&&c->queue[0].state==RemoteOrderState::sent)return true;
     // Refresh before sending further orders after an acceptance. A rejection
     // also advances the server processed ordinal and the next pull verifies it.
+    // A queued stock query must not starve under a slower render/poll cadence.
     if(c->state==RemoteState::synchronizing||awaiting||c->projection.processed_order!=c->authority_order||
-       (!c->count&&now-c->last_snapshot>=c->cfg.snapshot_interval_ms)){
+       (!c->count&&c->stock_state!=RemoteStockState::queued&&now-c->last_snapshot>=c->cfg.snapshot_interval_ms)){
         // Rate-limited pulls are retried on later ticks, not busy-spun.
         if(c->last_snapshot==now)return true;
-        SnapshotRequest request{c->cfg.authority_fingerprint};uint64_t id{};
+        SnapshotRequest request{c->cfg.authority_fingerprint,c->cfg.projection_limits};uint64_t id{};
         if(!call(*c,snapshot_method,&request,now,&id))return false;
-        return !id||projection_inbox_begin(&c->inbox,c->peer,{id})||fault(*c);
+        return !id||projection_inbox_begin(&c->inbox,c->peer,{id},c->cfg.projection_limits)||fault(*c);
     }
     if(c->count){
         auto &q=c->queue[0];uint64_t id{};

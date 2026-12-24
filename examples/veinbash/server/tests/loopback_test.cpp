@@ -6,6 +6,7 @@
 #include "order_input.hpp"
 #include "production_input.hpp"
 #include "motion_track.hpp"
+#include "action_track.hpp"
 #include "transport_internal.hpp"
 #include <sys/socket.h>
 #include <math.h>
@@ -27,6 +28,13 @@ void require(bool ok,const char *label){if(!ok){fprintf(stderr,"Local RPC test: 
 uint64_t ns(){uint64_t now{};require(l::loop_monotonic_now(nullptr,&now),"monotonic clock");return now;}
 uint64_t ms(){return ns()/UINT64_C(1000000);}
 void wait(){require(l::loop_sleep_until(nullptr,ns()+UINT64_C(1000000)),"sleep");}
+veingine::scene::Vec3 previous_motion_at(const v::remote::MotionTrack &track,uint64_t now,uint64_t duration){
+    const auto elapsed=now-track.started;
+    if(!duration||elapsed>=duration)return track.target;
+    if(!elapsed)return track.displayed;
+    const float weight=float(double(duration-elapsed)/double(duration));
+    return {track.target.x+track.offset.x*weight,track.target.y+track.offset.y*weight,track.target.z+track.offset.z*weight};
+}
 struct TestPump {s::LocalTransport *transport;v::MatchRuntime *match;};
 struct Client {t::NetClient net{};r::Rpc rpc{};r::TypedMethods *methods{};t::NetPeerId peer{};TestPump *pump{};};
 void pump(Client &c){
@@ -80,7 +88,7 @@ void snapshot(Client &c,s::Projection &projection){
     while(ms()<deadline){
         pump(c);r::TypedEvent event{};require(r::typed_poll(c.methods,&c.rpc,ms(),&event).status==n::net_ok,"snapshot poll");
         if(event.transport.kind==r::rpc_session_event&&event.transport.session.kind==t::net_session_message){
-            require(s::projection_inbox_frame(&inbox,event),"exactly one bounded raw snapshot frame");
+            require(s::projection_inbox_frame(&inbox,event),"bounded sequential snapshot chunk");
         }else if(event.transport.kind==r::rpc_response){
             require(event.transport.call.value==id.value&&event.valid&&event.value&&event.transport.status==r::rpc_success,"snapshot typed ack");
             const auto reply=*static_cast<const s::SnapshotReply *>(event.value);
@@ -96,7 +104,7 @@ void snapshot(Client &c,s::Projection &projection){
             s::Projection incompatible{};require(s::projection_init(&incompatible,projection.content_signature^1),"incompatible checker");
             require(!s::projection_apply(&incompatible,inbox.bytes,size,reply.tick,reply.ordinal,reply.processed_order)&&!incompatible.count,
                 "wrong content does not publish");
-            s::projection_destroy(&incompatible);
+            s::projection_destroy(&incompatible);s::projection_inbox_destroy(&inbox);
             return;
         }else require(event.transport.kind==r::rpc_none,"unexpected snapshot event");
         wait();
@@ -217,6 +225,25 @@ void remote_fixture(const s::Options &options,const v::PortableOrderRequest &own
     auto *b=s::remote_open(port,cfg,ms());require(b,"second remote");
     deadline=ms()+5000;while(!s::remote_projection(b)&&ms()<deadline)step(b);
     require(s::remote_projection(b)&&!strcmp(s::remote_player(b),other),"remote B verified");
+    // The slow graphical owner drains the outstanding call without launching
+    // new periodic pulls. Use actual TCP and actual monotonic deadlines.
+    uint64_t call_remaining{};
+    auto drain_a=[&](){
+        const auto until=ms()+s::call_timeout_ms;
+        while(s::remote_call_pending(a,ms(),&call_remaining)&&ms()<until){
+            require(s::transport_tick(transport,ms())&&v::match_tick(state.match)&&s::remote_poll_only(a,ms())&&s::remote_tick(b,ms()),"poll-only actual socket progress");
+            wait();
+        }
+        require(!s::remote_call_pending(a,ms(),&call_remaining),"single issued call drained");
+    };
+    drain_a();const auto idle_ordinal=s::remote_projection(a)->ordinal;
+    require(l::loop_sleep_until(nullptr,ns()+(cfg.snapshot_interval_ms+1)*UINT64_C(1000000)),"slow render interval before poll-only");
+    require(s::remote_poll_only(a,ms())&&!s::remote_call_pending(a,ms(),&call_remaining)&&s::remote_projection(a)->ordinal==idle_ordinal,
+            "poll-only never dispatches a periodic pull");
+    require(s::remote_tick(a,ms())&&s::remote_call_pending(a,ms(),&call_remaining)&&call_remaining<=s::call_timeout_ms,
+            "normal dispatch exposes original real call deadline");
+    drain_a();require(s::remote_projection(a)->ordinal>idle_ordinal,"drained actual snapshot publishes whole view");
+    puts("Actual TCP poll-only slow-frame service: no rescheduling, exact snapshot PASS");
     const auto *b_player=static_cast<const v::Player *>(veingine::ecs::ecs_get_const(state.match->world.ecs,state.match->players[1].entity,state.match->world.player));
     require(b_player&&b_player->headquarters.generation,"remote stock fixture building");
     const auto b_hq=v::world_identity(state.match->world,b_player->headquarters);
@@ -231,6 +258,20 @@ void remote_fixture(const s::Options &options,const v::PortableOrderRequest &own
     deadline=ms()+5000;while(s::remote_stock_result(b).state!=s::RemoteStockState::ready&&ms()<deadline)step(b);
     const auto result=s::remote_stock_result(b);
     require(result.state==s::RemoteStockState::ready&&result.building==b_hq&&result.quantity==amount&&!strcmp(result.resource,resource),"reusable typed actual stock reply");
+    // Real socket, polling slower than the periodic snapshot cadence. Before
+    // the fairness guard every idle frame launched another pull, leaving the
+    // queued read permanently unsent; mutation/required reconciliation still
+    // outrank optional queries as checked just above.
+    require(s::remote_stock_request(b,b_hq,resource),"queue stock on slow render cadence");
+    deadline=ms()+2000;
+    while(s::remote_stock_result(b).state!=s::RemoteStockState::ready&&ms()<deadline){
+        require(l::loop_sleep_until(nullptr,ns()+(cfg.snapshot_interval_ms+1)*UINT64_C(1000000)),"slow frame cadence");
+        step(b);
+    }
+    const auto slow=s::remote_stock_result(b);
+    require(slow.state==s::RemoteStockState::ready&&slow.building==b_hq&&slow.quantity==amount,"stock query cannot starve at low FPS");
+    puts("Actual TCP low-FPS queued stock fairness PASS");
+
     const auto *row=s::projection_find(*s::remote_projection(a),own.actor);
     require(row&&row->owned&&!s::projection_find(*s::remote_projection(a),foreign.actor)&&
         s::projection_find(*s::remote_projection(b),foreign.actor)&&s::projection_find(*s::remote_projection(b),foreign.actor)->owned,"initial isolated snapshots");
@@ -269,9 +310,9 @@ void remote_fixture(const s::Options &options,const v::PortableOrderRequest &own
         "first ACK rebases remaining Stop over fresh authoritative snapshot, not old predicted position");
     while(s::remote_order_result(a,seq2).state!=s::RemoteOrderState::reconciled&&ms()<deadline)step(b);
     require(s::remote_order_result(a,seq2).state==s::RemoteOrderState::reconciled&&s::transport_stats(transport).accepted==before+2,"two orders each accepted once and snapshot reconciled");
-    const auto correction_time=ms();
+    const auto correction_time=ms();const auto prior_ack=previous_motion_at(local_track,correction_time,cfg.snapshot_interval_ms);
     require(v::remote::motion_present(local_track,a,own.actor,2,correction_time,&preview)&&
-        preview.translation.x==displayed.translation.x&&preview.translation.z==displayed.translation.z&&
+        preview.translation.x==prior_ack.x&&preview.translation.z==prior_ack.z&&
         v::remote::motion_present(local_track,a,own.actor,2,correction_time+cfg.snapshot_interval_ms,&later)&&
         later.translation.x==s::projection_find(*s::remote_projection(a),own.actor)->transform.translation.x&&
         later.translation.z==s::projection_find(*s::remote_projection(a),own.actor)->transform.translation.z,
@@ -310,9 +351,9 @@ void remote_fixture(const s::Options &options,const v::PortableOrderRequest &own
     require(s::remote_order_result(a,seq).state==s::RemoteOrderState::rejected,"server rejection retires prediction");
     const auto *p=s::remote_projection(a);require(p,"last immutable snapshot");
     require(s::remote_preview(a,own.actor,2,ms()+100,&preview)&&preview.translation.x==s::projection_find(*p,own.actor)->transform.translation.x,"rejected prediction removed");
-    const auto reject_time=ms();
+    const auto reject_time=ms();const auto prior_reject=previous_motion_at(reject_track,reject_time,cfg.snapshot_interval_ms);
     require(v::remote::motion_present(reject_track,a,own.actor,2,reject_time,&preview)&&
-        preview.translation.x==displayed.translation.x&&preview.translation.z==displayed.translation.z&&
+        preview.translation.x==prior_reject.x&&preview.translation.z==prior_reject.z&&
         v::remote::motion_present(reject_track,a,own.actor,2,reject_time+cfg.snapshot_interval_ms,&later)&&
         later.translation.x==s::projection_find(*p,own.actor)->transform.translation.x&&
         later.translation.z==s::projection_find(*p,own.actor)->transform.translation.z,
@@ -333,7 +374,7 @@ void remote_fixture(const s::Options &options,const v::PortableOrderRequest &own
     // Simulate absent authority for the full RPC deadline with caller-provided
     // monotonic time; no wall-clock stall and no request retries.
     require(!s::remote_tick(a,ms()+s::call_timeout_ms+1)&&s::remote_state(a)==s::RemoteState::fault&&
-        !s::remote_projection(a)&&s::remote_order_result(a,seq).state==s::RemoteOrderState::abandoned,"missing response faults and abandons");
+        s::remote_fault_detail(a).stage==s::RemoteFaultStage::deadline&&!s::remote_projection(a)&&s::remote_order_result(a,seq).state==s::RemoteOrderState::abandoned,"missing response faults and abandons");
     s::remote_close(a);a=b;b=nullptr;
     auto wrong_cfg=cfg;wrong_cfg.authority_fingerprint^=1;
     auto *wrong=s::remote_open(port,wrong_cfg,ms());require(wrong,"incompatible remote open");
@@ -426,6 +467,111 @@ void fog_fixture(const s::Options &options,const char *player,const char *other)
     close(a);close(b);s::projection_destroy(&pa);s::projection_destroy(&pb);s::transport_close(transport);s::session_close(&state);
     puts("Actual two-client fog/deposits: byte-exact per-seat cells, finite extraction to zero, hidden/ explored stock excluded, atomic malformed frame PASS");
 }
+void generated_work_route_fixture(const s::Options &base,const char *player){
+    s::Options options=base;options.map="reach_of_the_fallen_shoregroves";options.has_map_seed=true;options.map_seed=0;
+    s::MatchSession state{};volatile sig_atomic_t stopping{};
+    require(s::session_open(&state,options,&stopping),"actual V4 route probe");
+    auto &m=*state.match;const auto owner=m.players[0].entity;const auto &start=*m.players[0].start;
+    const char *seats[]{player};uint16_t port{};
+    auto *transport=s::transport_open(&m,{0,seats,1,state.authority_fingerprint},&port);require(transport&&port,"V4 native TCP route fixture");
+    TestPump driver{transport,&m};Client client{};connect(client,port,&driver);info(client,player);
+    s::Projection projection{};require(s::projection_init(&projection,state.authority_fingerprint),"V4 projection");snapshot(client,projection);
+    v::PortablePlacementRequest placement{};strcpy(placement.key,v::immediate_key(v::IMMEDIATE_FOUND));
+    strcpy(placement.prefab,m.world.content->buildings[start.building]->id);placement.x=start.x;placement.z=start.z;
+    const auto placed=call(client,s::placement_method,&placement);
+    require(placed.transport.status==r::rpc_success&&placed.value&&static_cast<const s::OrderReply *>(placed.value)->accepted,"V4 actual founding");
+    snapshot(client,projection);
+    const auto *owner_state=static_cast<const v::Player *>(veingine::ecs::ecs_get_const(m.world.ecs,owner,m.world.player));
+    require(owner_state&&owner_state->headquarters.generation,"V4 real HQ");
+    const auto home=owner_state->headquarters;const uint64_t home_id=v::world_identity(m.world,home);
+    const auto *hq=s::projection_find(projection,home_id);require(hq,"V4 actual HQ projection");
+    v::PortableOrderRequest gather{};strcpy(gather.key,v::order_key(v::ORDER_GATHER));gather.target=home_id;
+    auto *ledger=v::logistics_inventory(m.logistics);double best=INFINITY;uint32_t resource=UINT32_MAX;
+    for(uint32_t i=0;i<projection.count;++i){
+        const auto &actor=projection.current[i];if(!actor.owned||!actor.movable)continue;
+        const auto e=v::world_resolve_identity(m.world,actor.id);if(!v::inventory_has_container(ledger,e))continue;
+        for(uint32_t j=0;j<projection.deposit_count;++j){
+            const auto &d=projection.deposits[j];const auto &def=m.economy.deposits[d.render.deposit];
+            if(!d.render.remaining||!v::prefab_cargo_visible(*m.world.content->resources[d.render.resource])||
+               (def.required_tool!=v::inventory_no_tool&&!v::inventory_has_equipped(ledger,e,def.required_tool)))continue;
+            const auto &x=actor.transform.translation,&y=d.transform.translation,&z=hq->transform.translation;
+            const double distance=hypot(double(x.x)-y.x,double(x.z)-y.z)+hypot(double(z.x)-y.x,double(z.z)-y.z);
+            if(distance<best){best=distance;gather.actor=actor.id;gather.source=d.id;resource=d.render.resource;}
+        }
+    }
+    require(gather.actor&&gather.source&&resource!=UINT32_MAX,"V4 same nearest equipped visible candidate as actual client");
+    printf("V4_ROUTE_SELECTED actor=%llu source=%llu home=%llu resource=%s\n",(unsigned long long)gather.actor,
+        (unsigned long long)gather.source,(unsigned long long)home_id,m.world.content->resources[resource]->id);
+    const auto worker=v::world_resolve_identity(m.world,gather.actor);
+    uint64_t initial{},stock{},carried{};require(v::inventory_quantity(ledger,home,resource,&initial)&&order(client,gather),"V4 real typed Gather");
+    v::LogisticsPhase last_phase=v::LOGISTICS_COMPLETE;v::LogisticsStatus last_status=v::LOGISTICS_LIMIT;
+    bool saw_extract=false,saw_cargo=false,saw_drop=false;
+    const uint64_t ticks=UINT64_C(90000000000)/m.step_ns;
+    for(uint64_t i=0;i<ticks&&stock<=initial;++i){
+        require(v::match_tick(&m)&&v::inventory_quantity(ledger,home,resource,&stock)&&v::inventory_quantity(ledger,worker,resource,&carried),"V4 route tick");
+        v::LogisticsTask task{};require(v::logistics_task(m.logistics,worker,&task),"V4 native task");
+        if(task.phase!=last_phase||task.status!=last_status||i%(UINT64_C(5000000000)/m.step_ns)==0){
+            const auto pos=pose(m,gather.actor).translation;v::RouteProgress route{};
+            const bool progress=v::actors_route_progress(m.actors,worker,&route);
+            printf("V4_ROUTE tick=%llu phase=%u status=%u carried=%llu stock=%llu x=%.3f z=%.3f route=%u destination=%u rank=%llu\n",
+                (unsigned long long)m.tick,unsigned(task.phase),unsigned(task.status),(unsigned long long)carried,
+                (unsigned long long)stock,double(pos.x),double(pos.z),unsigned(progress),route.destination,(unsigned long long)route.rank);
+            last_phase=task.phase;last_status=task.status;
+        }
+        saw_extract|=task.phase==v::LOGISTICS_EXTRACTING;saw_cargo|=carried>0;saw_drop|=task.phase==v::LOGISTICS_DELIVERING;
+    }
+    require(saw_extract&&saw_cargo&&saw_drop&&stock>initial,"V4 same native route completes physical delivery");
+    close(client);s::projection_destroy(&projection);s::transport_close(transport);s::session_close(&state);
+}
+void action_track_fixture(){
+    // One fresh ordinal on EVERY rendered frame, slower than interpolation.
+    // Old code continuously restarted at the last displayed position and
+    // therefore never moved/advanced even with valid new observations.
+    v::remote::MotionTrack motion{};veingine::scene::Vec3 position{};
+    constexpr uint64_t interval=50,frame_gap=100;
+    for(uint64_t i=0;i<5;++i){
+        const float target=float(i)*2,expected=i?float(i-1)*2:0;
+        require(v::remote::motion_track_sample(motion,{target,0,0},false,i+1,0,100+i*frame_gap,interval,&position)&&
+                position.x==expected,"fresh ordinal low-FPS motion advances previous known target");
+    }
+    require(v::remote::motion_track_sample(motion,{8,0,0},false,6,0,600,interval,&position)&&position.x==8&&
+            v::remote::motion_track_sample(motion,{8,0,0},false,7,0,700,interval,&position)&&position.x==8,
+            "unchanged/Stop authority exact without extrapolation or restart");
+    require(v::remote::motion_track_sample(motion,{1,0,0},true,8,0,800,interval,&position)&&position.x==1&&
+            v::remote::motion_track_sample(motion,{3,0,0},true,1,0,900,interval,&position)&&position.x==3,
+            "ownership and ordinal reset do not inherit stale motion");
+    motion={};
+    require(v::remote::motion_track_sample(motion,{0,0,0},true,1,0,100,interval,&position)&&
+            v::remote::motion_track_sample(motion,{10,0,0},true,2,1,200,interval,&position)&&position.x==0&&
+            v::remote::motion_track_sample(motion,{20,0,0},true,3,1,225,interval,&position)&&position.x==5&&
+            v::remote::motion_track_sample(motion,{20,0,0},true,3,1,275,interval,&position)&&position.x==20,
+            "fast retarget starts from elapsed prior correction then exact target");
+    v::remote::ActionTrack slow{};v::ActorActionSample work{},seen{};work.kind=v::ACTOR_ACTION_EXTRACT;
+    for(uint64_t i=0;i<5;++i){
+        work.phase=float(i)*.125f;const float expected=i?float(i-1)*.125f:0;
+        require(v::remote::action_present(slow,work,i+1,100+i*frame_gap,interval,&seen)&&seen.phase==expected,
+                "fresh ordinal low-FPS work advances previous known phase");
+    }
+    work.flags=v::ACTOR_ACTION_COMMITTED;work.phase=0;
+    require(v::remote::action_present(slow,work,6,600,interval,&seen)&&seen.phase==0&&seen.flags==work.flags,
+            "work commit snaps even after a skipped render interval");
+    work={};require(v::remote::action_present(slow,work,7,700,interval,&seen)&&seen.kind==v::ACTOR_ACTION_IDLE&&seen.phase==0,
+            "interrupted work/Stop exact reset");
+    puts("Deterministic low-FPS fresh ordinals: bounded motion/action progress and exact stop/commit PASS");
+    v::remote::ActionTrack track{};v::ActorActionSample sample{},display{};
+    sample.kind=v::ACTOR_ACTION_EXTRACT;sample.phase=.2f;
+    require(v::remote::action_present(track,sample,1,100,50,&display)&&display.phase==sample.phase,"first received action sample");
+    sample.phase=.6f;
+    require(v::remote::action_present(track,sample,2,200,50,&display)&&display.phase==.2f&&
+        v::remote::action_present(track,sample,2,225,50,&display)&&display.phase>.2f&&display.phase<sample.phase&&
+        v::remote::action_present(track,sample,2,400,50,&display)&&display.phase==sample.phase,"bounded interpolation no extrapolation");
+    sample.flags=v::ACTOR_ACTION_COMMITTED;sample.phase=0;
+    require(v::remote::action_present(track,sample,3,401,50,&display)&&display.phase==0&&display.flags==sample.flags,"actual commit snaps");
+    sample={};sample.cargo=0;
+    require(v::remote::action_present(track,sample,4,402,50,&display)&&display.kind==v::ACTOR_ACTION_IDLE&&display.cargo==0,"Stop/cargo update immediate");
+    sample.phase=1;
+    require(!v::remote::action_present(track,sample,5,403,50,&display),"invalid idle phase rejected");
+}
 void gather_fixture(const s::Options &options,const char *player,const char *other){
     s::MatchSession state{};volatile sig_atomic_t stopping{};
     require(s::session_open(&state,options,&stopping),"gather authority fixture");
@@ -470,7 +616,7 @@ void gather_fixture(const s::Options &options,const char *player,const char *oth
     uint64_t before{},stock_before{};uint32_t resource{};bool accepted=false;
     for(uint32_t i=0;i<pa.deposit_count&&!accepted;++i){
         const auto &row=pa.deposits[i];const auto &def=m.economy.deposits[row.render.deposit];
-        if(!row.render.remaining||s::projection_find_deposit(pb,row.id))continue;
+        if(!row.render.remaining||!v::prefab_cargo_visible(*m.world.content->resources[def.resource])||s::projection_find_deposit(pb,row.id))continue;
         for(uint32_t j=0;j<m.initial_count&&!accepted;++j){
             const auto actor=m.initial_entities[j];if(v::world_owner(m.world,actor)!=owner||
                (def.required_tool!=v::inventory_no_tool&&!v::inventory_has_equipped(ledger,actor,def.required_tool)))continue;
@@ -482,12 +628,41 @@ void gather_fixture(const s::Options &options,const char *player,const char *oth
     }
     require(accepted,"visible native typed Gather accepted");
     auto foreign=gather;require(!order(b,foreign),"foreign typed Gather denied");
-    const auto source=v::world_resolve_identity(m.world,gather.source);uint64_t left=before,stock=stock_before;
+    const auto source=v::world_resolve_identity(m.world,gather.source),gather_worker=v::world_resolve_identity(m.world,gather.actor);
+    uint64_t left=before,stock=stock_before;bool saw_extract=false,saw_cargo=false,stopped_with_cargo=false,saw_drop=false;
+    // Freeze only fixture ticking while both real TCP pulls sample the same
+    // authoritative tick; no position/inventory injection or local simulation.
+    auto sample=[&](){driver.match=nullptr;snapshot(a,pa);snapshot(b,pb);driver.match=&m;
+        const auto *actual=s::projection_find(pa,gather.actor);require(actual&&actual->owned&&!s::projection_find(pb,gather.actor),"owned action only, foreign worker hidden");return actual;};
     for(uint32_t i=0;i<6000&&stock<=stock_before;++i){
         require(v::match_tick(&m)&&v::inventory_deposit_remaining(ledger,source,&left)&&
                 v::inventory_quantity(ledger,home,resource,&stock),"native gather tick");
+        v::LogisticsTask task{};uint32_t cargo{};
+        require(v::logistics_task(m.logistics,gather_worker,&task)&&v::inventory_visual_cargo(ledger,gather_worker,&cargo),"actual native work and cargo");
+        const auto &deposit=m.economy.deposits[task.deposit_index];
+        if(!saw_extract&&task.phase==v::LOGISTICS_EXTRACTING&&task.elapsed_ns&&task.elapsed_ns<deposit.work_ns){
+            const auto *visual=sample();
+            require(visual->action.kind==v::ACTOR_ACTION_EXTRACT&&visual->action.tool==deposit.required_tool&&
+                fabsf(visual->action.phase-float(double(task.elapsed_ns)/deposit.work_ns))<1e-6f,"actual extraction phase and required tool");
+            saw_extract=true;
+        }
+        if(!saw_cargo&&cargo==resource){
+            const auto *visual=sample();require(visual->action.cargo==resource,"actual unreserved cargo identity");
+            v::PortableOrderRequest stop{};stop.actor=gather.actor;strcpy(stop.key,v::order_key(v::ORDER_STOP));
+            require(order(a,stop),"native Stop while carrying");
+            visual=sample();require(visual->action.kind==v::ACTOR_ACTION_IDLE&&visual->action.cargo==resource,"Stop retained actual visible cargo, no fake work");
+            stopped_with_cargo=true;require(order(a,gather),"resume physical Gather");saw_cargo=true;
+        }
+        if(!saw_drop&&task.phase==v::LOGISTICS_DELIVERING){
+            const auto *visual=sample();require(visual->action.kind==v::ACTOR_ACTION_DROP,"actual unloading phase");saw_drop=true;
+        }
     }
-    require(left<before&&stock>stock_before,"native typed Gather extracts and delivers actual finite stock");
+    require(left<before&&stock>stock_before&&saw_extract&&saw_cargo&&stopped_with_cargo&&saw_drop,
+        "native typed Gather extracts and delivers actual finite stock, visible work and cargo");
+    const auto *delivered=sample();uint32_t now_cargo{};
+    require(v::inventory_visual_cargo(ledger,gather_worker,&now_cargo)&&delivered->action.cargo==now_cargo&&now_cargo==v::inventory_no_item,
+        "actual delivered cargo removed");
+    puts("Actual TCP extraction phase/tool, visible cargo, Stop retained cargo, unload and hidden foreign PASS");
     snapshot(a,pa);snapshot(b,pb);require(!s::projection_find_deposit(pb,gather.source),"hidden gathering quantity absent for foreign client");
     const auto *seen=s::projection_find_deposit(pa,gather.source);
     require(!seen||seen->render.remaining==left,"visible source updated by native Gather");
@@ -666,9 +841,18 @@ void production_fixture(const char *root){
     haul(timber,1);
     auto construct=halt;strcpy(construct.key,v::order_key(v::ORDER_CONSTRUCT));construct.target=site_id;
     require(order(a,construct),"native construct");
-    v::BuildingView building{};
-    for(uint32_t i=0;i<6000;++i){require(v::world_building_view(m.world,site,&building),"native site");if(building.finished)break;require(v::match_tick(&m),"construction work");}
-    require(building.finished&&quantity(site,timber)==0,"site finished consumes real material");
+    v::BuildingView building{};bool saw_construct=false;
+    for(uint32_t i=0;i<6000;++i){
+        require(v::world_building_view(m.world,site,&building),"native site");if(building.finished)break;
+        require(v::match_tick(&m),"construction work");v::ConstructionTask task{};
+        if(!saw_construct&&v::construction_task(m.construction,site,&task)&&task.phase==v::CONSTRUCTION_WORKING){
+            driver.match=nullptr;snapshot(a,pa);driver.match=&m;
+            const auto *actual=s::projection_find(pa,gather.actor);
+            require(actual&&actual->action.kind==v::ACTOR_ACTION_CONSTRUCT,"actual projected construction work");
+            saw_construct=true;
+        }
+    }
+    require(building.finished&&quantity(site,timber)==0&&saw_construct,"site finished consumes real material and shows actual work");
     haul(plank,2);
     v::PortableProductionRequest recruit{};strcpy(recruit.key,v::immediate_key(v::IMMEDIATE_RECRUIT));recruit.building=site_id;strcpy(recruit.choice,"train");
     const auto before=veingine::ecs::ecs_entity_count(m.world.ecs);
@@ -811,8 +995,11 @@ void stock_fixture(const s::Options &options,const char *player,const char *othe
     stock_read(a,own_id,resource_key,false,0,state.authority_fingerprint^1);
     // Actual authored starting item, unequipped through the authoritative match
     // and transferred through the same inventory ledger. No post-bootstrap seed.
-    require(v::match_unequip_slot(&m,owner,worker,slot)==v::INVENTORY_OK&&
-        v::inventory_transfer(stock,owner,worker,home,{resource,1})==v::INVENTORY_OK,"actual owned stock change");
+    require(v::match_unequip_slot(&m,owner,worker,slot)==v::INVENTORY_OK,"actual unequip");
+    uint32_t private_cargo{};
+    require(!v::prefab_cargo_visible(*m.world.content->resources[resource])&&v::inventory_visual_cargo(stock,worker,&private_cargo)&&
+        private_cargo==v::inventory_no_item,"unreserved private item is not visible cargo");
+    require(v::inventory_transfer(stock,owner,worker,home,{resource,1})==v::INVENTORY_OK,"actual owned stock change");
     uint64_t changed{};v::InventoryTotals total{};
     require(v::inventory_quantity(stock,home,resource,&changed)&&changed==before+1&&v::inventory_totals(stock,home,&total),"ledger updated");
     stock_read(a,own_id,resource_key,true,changed,state.authority_fingerprint);snapshot(a,pa);
@@ -915,9 +1102,22 @@ void combat_fixture(const s::Options &options,const char *player,const char *oth
     require(v::remote::context_order(pa,attacker_id,none,&delivery,pick,&contextual)==v::remote::ContextOrderStatus::ready&&
         !strcmp(contextual.key,v::order_key(v::ORDER_ATTACK))&&contextual.actor==attacker_id&&contextual.target==victim_id&&
         order(a,contextual),"actual remote context selected visible hostile Attack");
-    for(uint32_t i=0;i<600&&v::world_health(m.world,victim)==hp;++i)require(v::match_tick(&m),"actual combat tick");
+    bool saw_strike=false;
+    for(uint32_t i=0;i<600&&v::world_health(m.world,victim)==hp;++i){
+        require(v::match_tick(&m),"actual combat tick");v::CombatTask task{};
+        if(!saw_strike&&v::combat_task(m.combat,attacker,&task)&&task.phase==v::COMBAT_STRIKING&&task.elapsed_ns&&!task.committed_hits){
+            driver.match=nullptr;snapshot(a,pa);snapshot(b,pb);driver.match=&m;
+            const auto *local=s::projection_find(pa,attacker_id),*foreign=s::projection_find(pb,attacker_id);
+            const float phase=float(double(task.elapsed_ns)/attack->period_ns);
+            require(local&&local->action.kind==v::ACTOR_ACTION_STRIKE&&fabsf(local->action.phase-phase)<1e-6f,
+                "actual visible strike phase");
+            require(foreign&&!foreign->owned&&foreign->action.kind==local->action.kind&&foreign->action.phase==local->action.phase,
+                "visible foreign actor has same actual pose without target or private stock");
+            saw_strike=true;
+        }
+    }
     const float damaged=v::world_health(m.world,victim);
-    require(damaged>0&&damaged<hp,"real native combat damage without client simulation");
+    require(damaged>0&&damaged<hp&&saw_strike,"real native combat damage and sampled strike without client simulation");
     v::PortableOrderRequest stop{};strcpy(stop.key,v::order_key(v::ORDER_STOP));stop.actor=attacker_id;
     require(!order(b,stop)&&order(a,stop),"foreign Stop denied, actual own Stop accepted");
     const uint64_t wait_ticks=2*(attack->period_ns/m.step_ns+1);
@@ -1252,7 +1452,7 @@ int main(int argc,char **argv){
     remote_fixture(options,own_a,own_b,player_a,player_b);
     stock_fixture(options,player_a,player_b);
     fog_fixture(options,player_a,player_b);
-    gather_fixture(options,player_a,player_b);
+    action_track_fixture();gather_fixture(options,player_a,player_b);generated_work_route_fixture(options,player_a);
     compatibility_fixture(options,own_a,own_b,player_a,player_b);
     environment_fixture(options,player_a,player_b);
     combat_fixture(options,player_a,player_b);

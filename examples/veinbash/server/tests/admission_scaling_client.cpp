@@ -23,7 +23,7 @@ void sleep(){require(l::loop_sleep_until(nullptr,ns()+1000000),"poll sleep");}
 struct Peer {t::NetClient net; r::Rpc rpc; r::TypedMethods *methods; t::NetPeerId peer;
     s::Projection projection; s::ProjectionInbox inbox; r::RpcCallId call;uint64_t actor,hall,latency,tick;
     const char *seat;bool done;};
-void close(Peer &p){r::rpc_close(&p.rpc);t::net_client_close(&p.net);r::typed_methods_destroy(p.methods);s::projection_destroy(&p.projection);p={};}
+void close(Peer &p){r::rpc_close(&p.rpc);t::net_client_close(&p.net);r::typed_methods_destroy(p.methods);s::projection_destroy(&p.projection);s::projection_inbox_destroy(&p.inbox);p={};}
 struct Group {Peer *peers;uint32_t count;uint64_t signature;};
 void open(Peer &p,const char *seat,n::NetTlsContext *ctx,uint16_t port,uint64_t signature){
     p={};p.seat=seat;auto conf=s::local_session_config();conf.security={n::NetSecurityMode::tls,ctx};n::NetAddress a{};r::RpcConfig rpc{};

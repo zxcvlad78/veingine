@@ -164,3 +164,17 @@
 - [x] Bounded client-side eligible Move/Stop preview/reconciliation and interpolation visible чужие entities, actual delayed TCP + software OpenGL; authority retains path/collision/inventory/health/visibility. Actual graphical contextual remote HUD and full gameplay controls remaining.
 - [x] Modular authored economy example Ashbound + Scarred Roads injury/support. Arbitrary region fields/weights in pinned schema, no race-specific hardcode, human+wolf damage and saved condition, finite equipped physical brace restores partial function without healing. True limb loss, incompatible ordinary equipment prevention, replacement installation, visuals, durability and healing remaining.
 - [x] Measured navigation queue and status/rank-only overhead reduction, exact per-tick state on actual expanded100k fixture. Full 100k stable60Hz remains unmet; repeated movement/spatial stage investigation continues.
+
+### 24 декабря 15:17 — Cloud checkpoint
+- [x] Actual authenticated remote animated portrait, occupied equipment, resize/reselect and lifecycle, per-tick indexed visibility/gear projection; combined179/179. Native 9df762c remains the earlier stable release.
+- [ ] Integrate and verify modular lost-region visuals, fitted stump/replacement, save/restore and exact intact actor appearance. Isolated local Release and sanitizer passed; combined full/standalone tests pending.
+- [ ] Bounded atomic multi-frame logical projection, explicit negotiated resource limits, no partial publish and per-seat fairness; retain 256KiB application frame. Test actual 513/1024/4096 rows, malformed/duplicate/reconnect.
+- [ ] Project only real visible work/animation phase and authored carried props; no private inventory/target leakage. Combine with next negotiated protocol.
+- [x] Exact1131 modular right forearm loss, stump and prosthesis verified root179/179 real software GL and standalone2/2 actual TCP/TLS; keep native release unchanged until grouped milestone.
+- [ ] Extend existing authored left-arm loss/replacement and lower-leg/foot loss visuals (both human rigs); no lower-leg replacement invented for absent authored item. Art asset partition must preserve full original triangles; section-only wearable support for boots if necessary. Later remote state replication.
+- [x] Isolated protocol13 bounded logical snapshots: actual native17/17, final5/5 and san5/5; 4096 rows two TLS seats. Default graphical512 stays bounded, larger GUI and WAN remain.
+- [x] Actual local multi-region visual/finite left replacement/save for both human rigs, section-only boot support, isolated Release+native san. No leg prosthesis or special gait yet.
+- [ ] Combined exact patches and full root regression; resolve graphical network unload scenario, then grouped native update only if safe.
+- [ ] 15:53 владелец: артикулированное дерево частей (кисть/предплечье/плечо, стопа/голень/бедро, голова и произвольная анатомия), локальные типы урона, жизненно важные части, собственное состояние и покрытие конкретной брони; новая вещь после ампутации не становится автоматически обрезанной. См. свежий root ROADMAP. До реализации проверить схему/инвентарь и native/визуальные регрессии.
+- [ ] 15:57 владелец: кровяные брызги при реальных повреждениях, остающиеся и высыхающие пятна на ландшафте, погодное смывание; авторские профили жидкостей существ, туман войны, ограниченный бюджет, сохранение/сеть. См. root ROADMAP.
+- [x] Root combined protocol13+Scarred1.4 Cloud181/181 and standalone6/6 actual, Arch118/118 CPU.

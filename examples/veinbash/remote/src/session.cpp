@@ -1,5 +1,7 @@
 #include "view.hpp"
 #include "session.hpp"
+#include "portrait_probe.hpp"
+#include "work_probe.hpp"
 #include "security_config.hpp"
 #include "placement_input.hpp"
 #include "haul_input.hpp"
@@ -22,7 +24,12 @@ bool run(r::Assets &assets,r::View &view,const r::Options &options,veingine::net
     auto remote_cfg=policy;remote_cfg.authority_fingerprint=assets.authority_signature;remote_cfg.security=security;remote_cfg.admission={options.principal,options.ticket_file};
     auto *client=s::remote_open(options.port,remote_cfg,SDL_GetTicks());
     if(!client){if(options.ticket_file)fprintf(stderr,"Private seat credential or connection rejected\n");return false;}
-    const bool movement_smoke=options.smoke&&!options.environment_smoke;
+    const bool movement_smoke=options.smoke&&!options.environment_smoke&&!options.work_smoke;
+    r::PortraitProbe portrait_probe{};
+    if(movement_smoke&&!r::portrait_probe_open(&portrait_probe,view)){s::remote_close(client);return false;}
+    r::WorkProbe work_probe{};
+    if(options.work_smoke&&!r::work_probe_open(&work_probe,assets.client)){s::remote_close(client);return false;}
+    bool portrait_complete=false;
     bool ok=true,running=true,captured=false,captured_night=false;char night_path[4096]{};
     if(options.environment_smoke){
         const int length=snprintf(night_path,sizeof(night_path),"%s.night.bmp",options.capture);
@@ -33,12 +40,37 @@ bool run(r::Assets &assets,r::View &view,const r::Options &options,veingine::net
     bool smoke_select_event{},smoke_move_event{},smoke_target_event{};
     uint32_t smoke_motion_samples{},smoke_intermediate_samples{},smoke_wearables{},smoke_cosmetics{};bool smoke_walk_pose{};
     r::CommandInput commands{};auto &placement=commands.placement;auto &haul=commands.haul;auto &production=commands.production;auto &latest_order=commands.latest_order;
-    const auto start=SDL_GetTicks();const uint64_t deadline=start+15000;
-    uint64_t previous_ns=SDL_GetTicksNS();char title[320]{},status_text[320]{};
+    const auto start=SDL_GetTicks();
+    // Work diagnostic observes real multi-second harvesting, walking and
+    // physical unload. Its generous test-only deadline never changes pacing.
+    constexpr uint64_t work_smoke_timeout_ms=90000;
+    // Only the movement smoke may need a longer wall-clock budget on software
+    // OpenGL; all movement/Stop/portrait assertions and RPC deadlines remain.
+    constexpr uint64_t movement_smoke_timeout_ms=45000;
+    const uint64_t deadline=start+(options.work_smoke?work_smoke_timeout_ms:movement_smoke?movement_smoke_timeout_ms:15000);
+    uint64_t previous_ns=SDL_GetTicksNS(),service_max_ms{};uint32_t service_barriers{};char title[320]{},status_text[320]{};
     auto notify=[&](const char *message){snprintf(status_text,sizeof(status_text),"%s",message);};
     while(ok&&running){
-        const auto frame=SDL_GetTicksNS(),now=SDL_GetTicks();
+        const auto frame=SDL_GetTicksNS();auto now=SDL_GetTicks();
         if(!s::remote_tick(client,now)){ok=false;break;}
+        // A graphical frame can take longer than the strict RPC deadline on
+        // a slow/suspended GPU. If measured cadence threatens an issued call,
+        // finish servicing that one call before drawing. Poll-only cannot
+        // launch another refresh or mutation; normal fast frames keep their
+        // asynchronous prediction. No borrowed published projection crosses
+        // this barrier, no clock/deadline is changed, and idle waits yield CPU.
+        const auto gap=s::remote_fault_detail(client).poll_gap_ms;
+        uint64_t remaining{};
+        const auto service_start=now;
+        if(s::remote_call_pending(client,now,&remaining)&&gap>=remaining/2+remaining%2){
+            if(options.smoke&&service_barriers<UINT32_MAX)++service_barriers;
+            do {
+                SDL_Delay(1);now=SDL_GetTicks();
+                if(!s::remote_poll_only(client,now)){ok=false;break;}
+            }while(s::remote_call_pending(client,now,&remaining));
+            if(options.smoke&&now-service_start>service_max_ms)service_max_ms=now-service_start;
+        }
+        if(!ok)break;
         const auto *p=s::remote_projection(client);
         if(!p){
             if(now>=deadline){ok=false;break;}
@@ -157,7 +189,7 @@ bool run(r::Assets &assets,r::View &view,const r::Options &options,veingine::net
         view.z+=float(keys[SDL_SCANCODE_DOWN]-keys[SDL_SCANCODE_UP])*cfg->camera_speed*delta;
         const float half_x=content->map_width*.5f,half_z=content->map_depth*.5f;
         view.x=fmaxf(-half_x,fminf(nextafterf(half_x,-INFINITY),view.x));view.z=fmaxf(-half_z,fminf(nextafterf(half_z,-INFINITY),view.z));
-        if(movement_smoke&&!smoke_founded){
+        if((movement_smoke||options.work_smoke)&&!smoke_founded){
             if(const auto *hq=r::placement_headquarters(placement,*p)){
                 if(placement.reported==s::RemoteOrderState::reconciled)
                     printf("REMOTE_PLACED seat=%s building=%llu tick=%llu ordinal=%llu\n",s::remote_player(client),(unsigned long long)hq->id,(unsigned long long)p->tick,(unsigned long long)p->ordinal);
@@ -166,6 +198,9 @@ bool run(r::Assets &assets,r::View &view,const r::Options &options,veingine::net
             else if(!r::placement_pending(placement)){
                 if(!r::placement_begin(placement,r::PlacementMode::headquarters)||!r::placement_queue(placement,client,placement.start->x,placement.start->z)){ok=false;break;}
             }
+        }
+        if(options.work_smoke&&smoke_founded){
+            if(now>=deadline||!r::work_probe_tick(work_probe,view,client,*p,placement,&selection)){ok=false;break;}
         }
         if(movement_smoke&&smoke_founded){
             if(!smoke_actor){
@@ -224,7 +259,7 @@ bool run(r::Assets &assets,r::View &view,const r::Options &options,veingine::net
         const auto flags=SDL_GetWindowFlags(assets.window.handle);
         if(!(flags&SDL_WINDOW_MINIMIZED)||options.smoke){
             const r::HudModel model{selection,deposit_selection,&placement,&haul,&production,commands.mode,status_text};
-            if(!r::view_draw(view,client,now,double(now-start)*.001)||!r::hud_draw(view.hud,view,client,model)){ok=false;break;}
+            if(!r::view_draw(view,client,now,double(now-start)*.001)||!r::view_portrait(view,*p,selection,frame,double(now-start)*.001)||!r::hud_draw(view.hud,view,client,model)){ok=false;break;}
             if(movement_smoke&&smoke_actor){
                 const auto *actual=s::projection_find(*p,smoke_actor);
                 const auto *rendered=actual?r::view_presented_pose(view,*p,uint32_t(actual-p->current)):nullptr;
@@ -236,10 +271,22 @@ bool run(r::Assets &assets,r::View &view,const r::Options &options,veingine::net
                 if(visual.wearables>smoke_wearables)smoke_wearables=visual.wearables;
                 if(visual.cosmetics>smoke_cosmetics)smoke_cosmetics=visual.cosmetics;
                 smoke_walk_pose|=visual.walking;
+                if(selection==smoke_actor&&!r::portrait_probe_sample(portrait_probe,view,*p,selection)){ok=false;break;}
                 ++smoke_motion_samples;if(!exact)++smoke_intermediate_samples;
                 smoke_converged=smoke_stopped&&exact;
+                if(smoke_converged&&!portrait_complete){
+                    bool resized{};
+                    if(!r::portrait_probe_resize(portrait_probe,view,&resized)){ok=false;break;}
+                    if(resized){
+                        if(!r::portrait_probe_selection(portrait_probe,view,*p,selection,frame,double(now-start)*.001)){ok=false;break;}
+                        portrait_complete=true;
+                    }else if(now>=deadline){ok=false;break;}
+                }
             }
-            if(options.environment_smoke){
+            if(options.work_smoke){
+                if(!r::work_probe_observe(work_probe,view,client,*p,options.capture)){ok=false;break;}
+                captured=work_probe.cargo;
+            }else if(options.environment_smoke){
                 // Capture actual authority-driven day/night with the existing
                 // rain shader, never a local clock or synthetic weather state.
                 const auto &weather=p->environment;
@@ -251,19 +298,23 @@ bool run(r::Assets &assets,r::View &view,const r::Options &options,veingine::net
                     printf("REMOTE_ENVIRONMENT_CAPTURE mode=%s tick=%llu phase=%.4f night=%.3f rain=%.3f submitted=%u\n",
                         day?"day":"night",(unsigned long long)p->tick,weather.phase,weather.night,weather.rain,view.rain_fx.submitted);
                 }
-            }else if(options.capture&&!captured&&(!options.smoke||(moved&&smoke_stopped&&smoke_converged))){
+            }else if(options.capture&&!captured&&(!options.smoke||(moved&&smoke_stopped&&smoke_converged&&portrait_complete))){
                 captured=r::view_capture(view,options.capture);if(!captured){ok=false;break;}
             }
             if(!veingine::platform::window_present(assets.window,&assets.error)){ok=false;break;}
         }
+        if(options.work_smoke&&work_probe.complete)break;
         if(options.environment_smoke){
             if(captured&&captured_night)break;
             if(now>=deadline){ok=false;break;}
         }
-        if(movement_smoke&&moved&&smoke_stopped&&smoke_converged){
+        if(movement_smoke&&moved&&smoke_stopped&&smoke_converged&&portrait_complete){
             printf("REMOTE_MOTION seat=%s samples=%u intermediate=%u exact_stop=1\n",s::remote_player(client),smoke_motion_samples,smoke_intermediate_samples);
             printf("REMOTE_VISUAL seat=%s wearables=%u cosmetics=%u walk=%u\n",s::remote_player(client),smoke_wearables,smoke_cosmetics,unsigned(smoke_walk_pose));
-            if(!smoke_intermediate_samples||!smoke_wearables||!smoke_walk_pose){ok=false;break;}
+            printf("REMOTE_PORTRAIT seat=%s samples=%u changed=%u pose_changes=%u submitted=%u resized=%d,%d selection=%u\n",
+                s::remote_player(client),portrait_probe.samples,portrait_probe.changes,portrait_probe.pose_changes,portrait_probe.submitted,
+                view.w,view.h,unsigned(portrait_probe.selection_lifecycle));
+            if(!smoke_intermediate_samples||!smoke_wearables||!smoke_walk_pose||!portrait_probe.pose_changes||portrait_probe.submitted<2){ok=false;break;}
             printf("REMOTE_HUD seat=%s keyboard_move=1 ecs_click_stop=1 selected=%llu actions=%u\n",s::remote_player(client),(unsigned long long)selection,unsigned(view.hud.mask));
             printf("REMOTE_STOPPED seat=%s actor=%llu sequence=%llu tick=%llu\n",s::remote_player(client),(unsigned long long)smoke_actor,(unsigned long long)smoke_stop_sequence,(unsigned long long)p->tick);
             printf("REMOTE_MOVED seat=%s actor=%llu tick=%llu ordinal=%llu submitted=%u drawcalls=%u\n",
@@ -278,13 +329,21 @@ bool run(r::Assets &assets,r::View &view,const r::Options &options,veingine::net
         const uint64_t period=(UINT64_C(1000000000)+hz-1)/hz,elapsed=SDL_GetTicksNS()-frame;
         if(elapsed<period)SDL_DelayNS(period-elapsed);
     }
+    if(options.smoke)printf("REMOTE_POLL_SERVICE barriers=%u max_ms=%llu\n",service_barriers,(unsigned long long)service_max_ms);
     if(!ok){
+        if(movement_smoke)fprintf(stderr,"Movement smoke elapsed_ms=%llu founded=%u moved=%u stopped=%u converged=%u portrait=%u samples=%u intermediate=%u\n",
+            (unsigned long long)(SDL_GetTicks()-start),unsigned(smoke_founded),unsigned(moved),unsigned(smoke_stopped),unsigned(smoke_converged),unsigned(portrait_complete),smoke_motion_samples,smoke_intermediate_samples);
         if(s::remote_failure(client)==s::RemoteFailure::certificate_verification)fprintf(stderr,"TLS server certificate verification failed\n");
         if(s::remote_failure(client)==s::RemoteFailure::admission_denied)fprintf(stderr,"Seat authentication denied\n");
         fprintf(stderr,"Remote fault state=%u reason=%u GL=%s window=%s\n",unsigned(s::remote_state(client)),unsigned(s::remote_failure(client)),view.error.message,assets.error.message);
+        const auto detail=s::remote_fault_detail(client);
+        fprintf(stderr,"Remote transport detail stage=%u event=%u rpc_status=%u session=%u net=%u event_call=%llu last_call=%llu age_ms=%llu poll_gap_ms=%llu\n",
+            unsigned(detail.stage),unsigned(detail.event),unsigned(detail.status),unsigned(detail.session),unsigned(detail.network),
+            (unsigned long long)detail.event_call,(unsigned long long)detail.last_call,(unsigned long long)detail.call_age_ms,(unsigned long long)detail.poll_gap_ms);
     }
-    s::remote_close(client);
-    return ok&&(!movement_smoke||(moved&&smoke_stopped&&smoke_converged&&smoke_intermediate_samples))&&(!options.capture||captured)&&(!options.environment_smoke||captured_night);
+    const bool work_complete=work_probe.complete;r::work_probe_close(&work_probe);
+    r::portrait_probe_close(&portrait_probe);s::remote_close(client);
+    return ok&&(!movement_smoke||(moved&&smoke_stopped&&smoke_converged&&smoke_intermediate_samples&&portrait_complete))&&(!options.capture||captured)&&(!options.environment_smoke||captured_night)&&(!options.work_smoke||work_complete);
 }
 }
 bool r::launch(const Options &options){
@@ -295,7 +354,13 @@ bool r::launch(const Options &options){
     Assets assets{};View view{};
     const bool ready=assets_open(&assets,options)&&view_open(&view,&assets);
     if(!ready)fprintf(stderr,"Remote view asset initialization failed: %s %s\n",view.error.message,assets.error.message);
-    const bool ok=ready&&run(assets,view,options,security);
+    bool ok=ready&&run(assets,view,options,security);
     veingine::net::net_tls_context_release(tls);
-    view_close(&view);assets_close(&assets);return ok;
+    const auto portrait_texture=view.portrait.display.color,portrait_framebuffer=view.portrait.display.framebuffer;
+    view_close(&view);
+    if(ready&&options.smoke){
+        const bool released=portrait_probe_released(portrait_texture,portrait_framebuffer);
+        printf("REMOTE_PORTRAIT_RELEASED %u\n",unsigned(released));ok=ok&&released;
+    }
+    assets_close(&assets);return ok;
 }

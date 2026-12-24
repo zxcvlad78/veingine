@@ -32,7 +32,14 @@ struct VisualBinding { char mesh[256]; uint32_t material, lod_count; const Visua
 struct VisualDepositModel { char resource[128], mesh[256]; };
 struct VisualScenery {char mesh[256];float x,z,scale,yaw;};
 struct VisualCargoDef {char resource[128],mesh[256];float corpse_ground_offset{};};
+// Omit mesh only when the complete item geometry is authored as sections.
 struct VisualWearableDef {char slot[128],resource[128],mesh[256];uint32_t work_clip{UINT32_MAX};float work_contact{};};
+// A section is original geometry partitioned from its body/wardrobe core.
+// Missing geometry is optional; cover is an explicitly bound replacement.
+struct VisualRegionSectionDef {
+    char component[128],field[128],present[256],missing[256];
+    char slot[128],resource[128],cover_slot[128],cover_resource[128];
+};
 struct AppearanceLayout;
 struct VisualCosmeticChoiceDef {char id[128],mesh[256];};
 struct VisualCosmeticDef {char id[128],hidden_by_slot[128];const VisualCosmeticChoiceDef *choices;uint32_t choice_count;};
@@ -46,6 +53,7 @@ struct VisualActorRig {
     float bounds_min[3],bounds_max[3],cargo_bounds_min[3],cargo_bounds_max[3];
     const VisualCargoDef *cargo;
     const VisualWearableDef *wearables;uint32_t wearable_count;
+    const VisualRegionSectionDef *sections;uint32_t section_count;
     const VisualCosmeticDef *cosmetics;uint32_t cosmetic_count;
     uint64_t cosmetic_combinations;
 };

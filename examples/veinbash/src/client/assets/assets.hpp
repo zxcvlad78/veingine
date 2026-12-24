@@ -7,6 +7,7 @@
 #include "content/economy_content.hpp"
 #include "content/content.hpp"
 #include "simulation/environment.hpp"
+#include "simulation/anatomy.hpp"
 #include "veingine/assets/server.hpp"
 #include "veingine/graphics/asset.hpp"
 #include "veingine/renderer3d/asset.hpp"
@@ -17,7 +18,13 @@
 
 namespace veingine::examples::veinbash {
 struct CargoMeshAsset {uint32_t resource;assets::AssetHandle mesh,material;float corpse_ground_offset{};};
+// An empty mesh is a validated section-only logical inventory binding.
 struct WearableMeshAsset {uint32_t slot,resource;assets::AssetHandle mesh,material;uint32_t work_clip{UINT32_MAX};float work_contact{},work_clip_seconds{};};
+struct RegionSectionAsset {
+    AnatomyRegionRef region{};
+    assets::AssetHandle present,present_material,missing,missing_material;
+    uint32_t slot{UINT32_MAX},resource{UINT32_MAX},cover_slot{UINT32_MAX},cover_resource{UINT32_MAX};
+};
 struct CosmeticChoiceAsset {assets::AssetHandle mesh,material;};
 struct CosmeticGroupAsset {uint32_t hidden_by_slot,choice_count;CosmeticChoiceAsset *choices;};
 struct ActorSkinAsset {
@@ -30,7 +37,8 @@ struct ActorSkinAsset {
     float *footfall_phases;
     uint32_t footfall_count;
     CargoMeshAsset *cargo;
-    WearableMeshAsset *wearables;uint32_t wearable_count,wearable_slot_count;
+    WearableMeshAsset *wearables;uint32_t wearable_count,wearable_core_slot_count;
+    RegionSectionAsset *sections;uint32_t section_count;
     CosmeticGroupAsset *cosmetics;uint32_t cosmetic_count;uint64_t cosmetic_combinations;
 };
 struct ClientAssets {
@@ -84,6 +92,8 @@ const EconomyContent *client_economy(const ClientAssets &);
 const VisualConfig *client_visuals(const ClientAssets &);
 bool client_assets_load_catalog(ClientAssets &,const char *path);
 const SessionCatalog *client_session_catalog(const ClientAssets &);
+// Binds visual section references to the exact local authoritative world.
+bool client_bind_regions(ClientAssets &,const World &);
 bool client_prepare_lods(ClientAssets &);
 bool client_mesh_lod(const ClientAssets &,assets::AssetHandle mesh,uint32_t *set);
 bool client_bound_mesh(const ClientAssets &,const char *name,assets::AssetHandle *mesh,assets::AssetHandle *material);

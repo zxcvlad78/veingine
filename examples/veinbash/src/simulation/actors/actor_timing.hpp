@@ -7,13 +7,16 @@ namespace veingine::examples::veinbash {
 // from neutral to an authored contact marker. Later cycles recover from the
 // preceding impact, loop around, and return to the same contact. On the
 // commit tick show the contact even when simulation immediately starts travel.
-inline double action_pose_phase(uint64_t elapsed,uint64_t period,double marker,bool repeated,bool committed){
+inline double action_pose_progress(double progress,double marker,bool repeated,bool committed){
     if(committed)return marker;
-    if(!period)return 0;
-    const double progress=fmin(1.,double(elapsed)/period);
     if(!repeated)return progress*marker;
     const double phase=marker+progress;
     return phase>=1?phase-1:phase;
+}
+inline double action_pose_phase(uint64_t elapsed,uint64_t period,double marker,bool repeated,bool committed){
+    if(committed)return marker;
+    if(!period)return 0;
+    return action_pose_progress(fmin(1.,double(elapsed)/period),marker,repeated,false);
 }
 // Count actual marker crossings in the same time interval that advances the
 // baked animation clip. Marker 0 is not a new footfall on initial entry.

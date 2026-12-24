@@ -1,5 +1,6 @@
 #pragma once
 #include "simulation/match/match_save.hpp"
+#include "projection.hpp"
 namespace veingine::examples::veinbash::server {
 struct Options {
     const char *root{},*catalog{},*map{};
@@ -13,6 +14,7 @@ struct Options {
     const char *load_save{},*save_on_stop{};
     bool replace_save{};
     // Technical memory/row budgets, independently configurable by operator.
+    ProjectionLimits projection_limits{};size_t projection_pending_bytes{};
     MatchSaveLimits save_limits{64u<<20,64u<<20,1u<<20};
 };
 // scratch has capacity 2*argc pointers.

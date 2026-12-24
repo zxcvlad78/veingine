@@ -6,10 +6,10 @@
 #include "projection.hpp"
 #include "veingine/rpc/typed.hpp"
 namespace veingine::examples::veinbash::server {
-struct PeerInfo {char player[128];uint64_t tick,authority_fingerprint;};
+struct PeerInfo {char player[128];uint64_t tick,authority_fingerprint;ProjectionLimits projection_limits{};};
 struct OrderReply {bool accepted;uint64_t tick,processed_order;};
-struct SnapshotRequest {uint64_t authority_fingerprint;};
-struct SnapshotReply {uint64_t tick,ordinal,processed_order;uint32_t bytes;};
+struct SnapshotRequest {uint64_t authority_fingerprint;ProjectionLimits limits{};};
+struct SnapshotReply {uint64_t tick,ordinal,processed_order;uint32_t bytes,chunks;};
 inline constexpr char stock_method[]="veinbash.stock.read";
 inline constexpr char snapshot_method[]="veinbash.snapshot.pull";
 inline constexpr char admission_method[]="veinbash.session.authenticate";
@@ -19,7 +19,7 @@ inline constexpr char production_method[]="veinbash.command.production";
 inline constexpr char order_method[]="veinbash.command.order";
 // Technical local transport bounds; one versioned protocol for both ends.
 // No native handles, owner fields or arbitrary state write methods.
-inline constexpr uint32_t local_protocol_version=12;
+inline constexpr uint32_t local_protocol_version=13;
 inline constexpr uint32_t calls_per_peer=16;
 inline constexpr uint32_t requests_per_tick=4;
 inline constexpr uint32_t events_per_peer_tick=16;

@@ -46,7 +46,7 @@ int main(int argc,char **argv){
     if(!scratch)return 1;
     v::server::Options options{};
     if(!v::server::options_parse(argc,argv,scratch,&options)){
-        fprintf(stderr,"Usage: veinbash_dedicated --assets DIRECTORY --catalog PATH --map KEY [--map-seed N] [--mod KEY]... [--ticks N] [--loopback-port N --seat PLAYER]... [--tls-cert PEM --tls-key PEM] [--admission-file PRIVATE_ROSTER --admission-pending N --admission-timeout-ms N] [--load-save PATH] [--save-on-stop PATH] [--replace-save yes] [--save-file-mib N] [--save-scratch-mib N] [--save-row-limit N]\n");
+        fprintf(stderr,"Usage: veinbash_dedicated --assets DIRECTORY --catalog PATH --map KEY [--map-seed N] [--mod KEY]... [--ticks N] [--loopback-port N --seat PLAYER]... [--tls-cert PEM --tls-key PEM] [--admission-file PRIVATE_ROSTER --admission-pending N --admission-timeout-ms N] [--load-save PATH] [--save-on-stop PATH] [--replace-save yes] [--save-file-mib N] [--save-scratch-mib N] [--save-row-limit N] [--snapshot-rows N --snapshot-mib N --snapshot-pending-mib N]\n");
         free(scratch);return 2;
     }
     if(!v::server::session_save_output_available(options)){
@@ -70,7 +70,7 @@ int main(int argc,char **argv){
         if(options.tls_cert&&!tls){free(scratch);v::server::session_close(&session);
             fprintf(stderr,"TLS unavailable or certificate/private key rejected; plaintext fallback disabled\n");return 1;}
         const veingine::net::NetSecurity security{tls?veingine::net::NetSecurityMode::tls:veingine::net::NetSecurityMode::plaintext,tls};
-        service.transport=v::server::transport_open(session.match,{options.port,options.seats,options.seat_count,session.authority_fingerprint,security,options.admission_file,options.admission_pending,options.admission_timeout_ms},&port);
+        service.transport=v::server::transport_open(session.match,{options.port,options.seats,options.seat_count,session.authority_fingerprint,security,options.admission_file,options.admission_pending,options.admission_timeout_ms,options.projection_limits,options.projection_pending_bytes},&port);
         veingine::net::net_tls_context_release(tls);
         if(!service.transport){free(scratch);v::server::session_close(&session);fprintf(stderr,"Local transport, configured seat or private admission roster rejected\n");return 1;}
     }

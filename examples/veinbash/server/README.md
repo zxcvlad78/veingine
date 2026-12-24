@@ -459,6 +459,115 @@ Candidate rows must be sorted, unique and reference a projected mobile actor;
 the remote validates the authored resource/slot association. The same
 client actor rig, skeleton identity, wardrobe and cosmetic renderer serves
 local and remote views. The remote idle/walk pose follows presented motion.
-Cargo, action clips, limb visuals, and a live remote portrait are not yet
-replicated; the remote portrait remains a type icon. Protocol 11 peers are
-intentionally incompatible. The 256 KiB frame limit is unchanged.
+Cargo, action clips, and limb visuals are not yet replicated. Protocol 11
+peers are intentionally incompatible. The 256 KiB frame limit is unchanged.
+
+The remote HUD now borrows the same live portrait render pass as the local
+client, with the selected owned presentation proxy, existing authored camera
+and current visible rig/gear/pose. It clears identity on selection change or
+unavailable model; no pre-baked actor type icon substitutes for the live
+model. This is a presentation-only change; protocol 12 is unchanged.
+
+### Shared projection membership per transport epoch
+
+When multiple already admitted peers pull during the same fixed-tick transport
+pump, the server lazily indexes only native entity handles, owner ordinals and
+owner/cell list links. Positions, stable IDs, health, inventory and fog are not
+copied into a second simulation. The actor/structure candidate validation and
+deposit access enumeration are shared with the fresh path, and stable-ID sorting
+and ECSDB wire format are unchanged. The owner list is independent of fog;
+foreign actors/structures and deposits are selected only from cells currently
+visible in the requesting player's authoritative fog. Current owner section and
+foreign visibility are rechecked before actual serialization, so an accidentally
+stale selected row cannot disclose hidden data. No camera interest is trusted.
+
+The index is invalidated at each transport pump and before every native mutation
+attempt (including same-tick placement); tick or map revision changes also force
+rebuild. Fog is always read fresh and never cached. If only one seat is currently
+admitted, the transport uses the fresh path instead. A newly admitted seat may
+use the fresh path until the next pump; the scheduling hint is not authority.
+Rows grow with actual eligible entities, bounded by the authored ECS entity and
+deposit capacities. Cell heads are bounded by the existing projection map limit.
+An allocation/validation failure emits no candidate frame. The existing 512
+visible entity, 4096 deposit, 256KiB application frame limits still fail closed.
+
+`veinbash_projection_index` covers exact fresh/cached bytes for each authored
+player, owned stock, fog, deposits, actual appearance/equipment and hidden attachment exclusion, same-tick HQ placement, owner/death/centre
+changes, deliberate stale selected row rejection, map revision and next
+tick rebuild. If Python 3 is available, `veinbash_projection_index_probe` generates
+bounded native fixtures: 256/1152/10128 actors with equal visible rows, 512/513
+visible boundary, 8/32 authored seats sparse and 128 actors per seat dense
+with actual equipped fixture tools. It
+prints paired fresh/batch first/reused CPU measurements and actual allocated
+index bytes. These are native startup-state encoding measurements, not full
+large-match tick, GPU or public WAN throughput claims.
+
+## Negotiated logical snapshots (protocol 13)
+
+The 256 KiB **application frame** cap remains fixed. A pull negotiates a
+separate logical ECSDB row/byte budget. Defaults remain 512 entity rows and
+256 KiB logical bytes; larger native clients explicitly configure
+`RemoteConfig::projection_limits`. The graphical client still uses the default
+budget (a larger native projection does not prove a large render workload).
+Operator overrides are `--snapshot-rows N`, `--snapshot-mib N`, and optionally
+`--snapshot-pending-mib N` for the total retained logical-flight byte budget.
+The effective advertised ceiling is bounded by the authored entity capacity
+and the equal per-seat share of that aggregate budget. No authored seat may
+retain more than one flight; an impossible budget is rejected at startup.
+The independent 4096 deposit bound stays unchanged.
+
+The server encodes the existing canonical logical projection once, capturing
+one tick, snapshot ordinal, processed-order ordinal and actual visible data.
+It sends ordered chunks with a 48-byte canonical identity/offset/count header,
+then a typed acknowledgement matching the complete logical capture. Large
+captures retain exactly their encoded logical bytes until queued; one shared
+writer and one application-frame scratch serve all seats. Each established
+peer gets at most one continuation chunk per transport pump; backpressure
+retries without recapturing or repeating a native mutation. In-flight peers
+cannot submit mutations until the full snapshot and acknowledgement are
+queued. Other seats and fixed ticks continue. A flight or acknowledgement
+that exceeds the existing call deadline closes the peer and frees retention.
+
+The receiver allocates only within the negotiated total after validating the
+first chunk. It rejects mixed identities, duplicate/out-of-order/truncated
+chunks, wrong peer/call and incomplete/mismatched acknowledgements. The
+existing full logical ECSDB validation must succeed before the new candidate
+replaces the published view. Partial failure, timeout or reconnect never
+publishes a prefix. Protocol 12 peers are intentionally incompatible.
+The server-owned visibility and ownership filters and canonical row order
+are unchanged; a larger budget is not permission to reveal hidden or private
+state. Over-budget observations still fail closed.
+
+`veinbash_snapshot_chunks` checks 513, 1024 and 4096 owned entity rows with
+actual equipped tools, exact fresh/indexed bytes, malformed atomic rejection,
+and two real TCP peers retaining simultaneous captures larger than one TX
+ring. It changes native gear and advances a fixed tick during flight, verifies
+the old immutable capture and next fresh view, rejects an intervening mutation,
+and reconnects after a partial pull. It then uses a genuine bounded kernel
+stream under congestion to prove that a stalled reader does not starve the
+other TCP seat and that draining releases retained bytes. With TLS enabled,
+`veinbash_snapshot_chunks_live` launches the actual dedicated process with two
+verified authenticated principals and 4096 visible entities each, negotiates
+an equal per-seat budget and reconciles native orders. These bounded loopback
+fixtures do not establish 100,000-entity rendering, full match throughput,
+public network deployment or a wider graphical budget.
+
+
+### Visible work and carried cargo
+
+The actor visual schema contains only the currently sampled native action,
+normalized work phase/facing, actual required tool resource and explicitly
+public carried-resource identity. No target IDs, target coordinates, private
+order queues, quantities, durability or item instances. Dedicated projection
+reads only already filtered projected actors, not a second per-tick observation
+world. The shared local/remote clip mapper uses authored rig work/handling
+clips and contact markers. Remote phase interpolation is bounded between
+received samples; it cannot invent a work cycle or future commit.
+
+Cargo is selected from actual unreserved stock by greatest physical mass among
+resource prefabs authored with the `cargo_visible={}` metadata component.
+The client validates matching rig cargo asset policy and skeleton identity.
+Unmarked/private stock is not a cargo visual, and Stop never removes actual
+carried stock. The initial visible resource markers alter the scenario's exact
+authority fingerprint; saves/peers bound to older source bytes remain rejected,
+not silently migrated.

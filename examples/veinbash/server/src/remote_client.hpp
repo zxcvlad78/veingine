@@ -10,8 +10,16 @@ struct RemoteConfig {
     uint32_t queue_capacity; // bounded by protocol call capacity
     net::NetSecurity security{}; // explicit server-verified TLS, or intentional local plaintext
     AdmissionClientFiles admission{};
+    ProjectionLimits projection_limits{}; // explicit client opt-in; graphical default unchanged
 };
 enum class RemoteFailure:uint8_t {none,transport,content_mismatch,certificate_verification,admission_denied};
+// Local diagnostic only: no payloads, admission fields or authority IDs.
+enum class RemoteFaultStage:uint8_t {none,clock,poll,dispatch,session,deadline,protocol,snapshot_chunk,snapshot_reject,snapshot_decode,snapshot_order};
+struct RemoteFaultDetail {
+    RemoteFaultStage stage{};rpc::RpcEventKind event{};rpc::RpcStatus status{};
+    session::NetSessionEventKind session{};net::NetStatus network{};
+    uint64_t event_call{},last_call{},call_age_ms{},poll_gap_ms{};
+};
 enum class RemoteOrderState:uint8_t {unknown,queued,sent,accepted,rejected,reconciled,abandoned};
 enum class RemoteStockState:uint8_t {unknown,queued,sent,ready,denied,abandoned};
 struct RemoteStockResult {RemoteStockState state;uint64_t building,tick,quantity;char resource[128];};
@@ -22,6 +30,13 @@ RemoteClient *remote_open(uint16_t port,RemoteConfig,uint64_t now_ms);
 void remote_close(RemoteClient *);
 RemoteState remote_state(const RemoteClient *);
 RemoteFailure remote_failure(const RemoteClient *);
+RemoteFaultDetail remote_fault_detail(const RemoteClient *);
+// Poll and flush only already-issued calls. No periodic refresh, auth,
+// queued order or follow-up reconciliation is dispatched by this operation.
+bool remote_poll_only(RemoteClient *,uint64_t now_ms);
+// Remaining real wall-clock deadline of the one issued call, if any.
+// A queued but unissued intent is not a call. No deadline is extended.
+bool remote_call_pending(const RemoteClient *,uint64_t now_ms,uint64_t *remaining_ms);
 bool remote_tick(RemoteClient *,uint64_t now_ms);
 const Projection *remote_projection(const RemoteClient *);
 const char *remote_player(const RemoteClient *);

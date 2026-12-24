@@ -33,7 +33,7 @@ bool attach(View &v,const server::Projection &p,const server::ProjectedEntity &a
     if(ecs::ecs_spawn(v.ecs,{&v.ids.scene.local,1},e)!=ecs::ECS_OK)return false;
     ProjectedVisualRead source{&p,&a};
     if(ecs::ecs_set(v.ecs,*e,v.ids.scene.local,&a.transform)==ecs::ECS_OK&&
-       actor_visual_attach_proxy(v.ecs,v.ids,v.visual,assets,*e,definition,a.appearance_code,a.transform,draw,{&source,projected_slot},false))return true;
+       actor_visual_attach_proxy(v.ecs,v.ids,v.visual,assets,*e,definition,a.appearance_code,a.transform,draw,{&source,projected_slot,actor_visual_cargo_asset(assets.skins[definition],a.action.cargo)},true))return true;
     ecs::ecs_despawn(v.ecs,*e);return false;
 }
 bool destroy_proxy(View &v,const Proxy &p){
@@ -93,11 +93,11 @@ bool view_open(View *v,Assets *a){
     SDL_SetWindowMinimumSize(a->window.handle,hud_min_window_width,hud_min_window_height);
     // No synthetic initial weather: the first actual authority snapshot
     // provides the only light, wind, fog and rain sample.
-    return client_weather_fx_create(&v->rain_fx,&v->error)&&hud_open(&v->hud,a->client,&v->error);
+    return client_portrait_create(&v->portrait,a->client,cfg->portrait,&v->error)&&client_weather_fx_create(&v->rain_fx,&v->error)&&hud_open(&v->hud,a->client,&v->error);
 }
 void view_close(View *v){
     if(!v)return;
-    hud_close(&v->hud);client_weather_fx_destroy(&v->rain_fx);graphics::texture_destroy(&v->fog_texture);free(v->fog_pixels);free(v->deposit_seen);
+    hud_close(&v->hud);client_portrait_destroy(&v->portrait);client_weather_fx_destroy(&v->rain_fx);graphics::texture_destroy(&v->fog_texture);free(v->fog_pixels);free(v->deposit_seen);
     graphics::target_destroy(&v->hdr);r3::lit_program_destroy(&v->lit);r3::post_destroy(v->post);
     r3::shadow_destroy(v->shadow);r3::render_destroy(v->render);scene::hierarchy_destroy(v->hierarchy);ecs::ecs_destroy(v->ecs);*v={};
 }
@@ -128,6 +128,9 @@ bool view_sync(View &v,const server::Projection &p){
         const auto &row=p.current[i];if(row.building)continue;
         const auto &skin=assets.skins[definition[i]];
         if(skin.rig.generation&&(skin.cosmetic_count?row.appearance_code>=skin.cosmetic_combinations:row.appearance_code!=0))return false;
+        if(!actor_action_sample_valid(row.action)||
+           (row.action.tool!=inventory_no_item&&row.action.tool>=c->resource_count)||
+           (row.action.cargo!=inventory_no_item&&(row.action.cargo>=c->resource_count||!prefab_cargo_visible(*c->resources[row.action.cargo]))))return false;
         uint32_t n{};const auto *equipment=server::projection_equipment_rows(p,row,&n);
         if(n!=row.equipment_count||(n&&!equipment))return false;
         const auto *layout=economy_inventory_layout(*economy,row.render.prefab);
@@ -150,11 +153,11 @@ bool view_sync(View &v,const server::Projection &p){
     }
     Proxy updated[server::projection_limit]{};uint32_t existing=0;
     for(uint32_t i=0;i<p.count;++i){
-        const auto &row=p.current[i];ecs::EcsEntity e{};MotionTrack motion{};
+        const auto &row=p.current[i];ecs::EcsEntity e{};MotionTrack motion{};ActionTrack action{};
         if(existing<kept&&v.proxies[existing].id==row.id){
             const auto &proxy=v.proxies[existing++];
             if(proxy.definition!=definition[i]||proxy.building!=row.building)return false; // stable identity must retain prefab/capability
-            e=proxy.entity;motion=proxy.motion;
+            e=proxy.entity;motion=proxy.motion;action=proxy.action;
             if(proxy.rigged&&proxy.appearance_code!=row.appearance_code){
                 if(!destroy_proxy(v,proxy)||!attach(v,p,row,definition[i],&e))return false;
             }
@@ -167,7 +170,7 @@ bool view_sync(View &v,const server::Projection &p){
                 if(!draw->mesh.generation)return false;
             }
         }else if(!attach(v,p,row,definition[i],&e))return false;
-        updated[i]={row.id,e,definition[i],row.building,row.finished,!row.building&&assets.skins[definition[i]].rig.generation!=0,row.appearance_code,motion};
+        updated[i]={row.id,e,definition[i],row.building,row.finished,!row.building&&assets.skins[definition[i]].rig.generation!=0,row.appearance_code,motion,action};
     }
     memcpy(v.proxies,updated,p.count*sizeof(Proxy));v.count=p.count;
     if(!v.ordinal)for(uint32_t i=0;i<p.count;++i)if(p.current[i].owned&&p.current[i].movable){v.x=p.current[i].transform.translation.x;v.z=p.current[i].transform.translation.z;break;}
@@ -215,13 +218,19 @@ bool view_draw(View &v,const server::RemoteClient *remote,uint64_t now,double se
         const float speed=proxy.building?0:prefab_speed(*content->actors[proxy.definition]);
         if(!motion_present(proxy.motion,remote,proxy.id,speed,now,&pose)||
            ecs::ecs_set(v.ecs,proxy.entity,v.ids.scene.local,&pose)!=ecs::ECS_OK)return false;
-        ProjectedVisualRead read{snapshot,&snapshot->current[i]};
-        if(proxy.rigged&&dt>0&&!actor_visual_update_proxy(v.ecs,v.ids,v.visual,assets,proxy.entity,pose,dt,{&read,projected_slot}))return false;
+        const auto &row=snapshot->current[i];ProjectedVisualRead read{snapshot,&row};
+        if(proxy.rigged&&dt>0){
+            ActorActionSample action{};
+            if(!action_present(proxy.action,row.action,snapshot->ordinal,now,server::remote_interpolation_ms(remote),&action)||
+               !actor_visual_update_proxy(v.ecs,v.ids,v.visual,assets,proxy.entity,pose,dt,
+                   {&read,projected_slot,actor_visual_cargo_asset(assets.skins[proxy.definition],row.action.cargo)},action))return false;
+        }
     }
     if(!platform::window_sizes(v.assets->window,&v.w,&v.h,&v.pw,&v.ph)||v.pw<=0||v.ph<=0||
        !pose_camera(v)||scene::hierarchy_update(v.hierarchy,v.ecs,v.ids.scene)!=scene::HIERARCHY_OK)return false;
     v.last_visual_ms=now;
-    // Shared authored idle/walk pose follows displayed authority motion; action clips and cargo are not projected.
+    // Shared authored motion/work clips and carried props reflect the visible
+    // authoritative sample; phase interpolation never extrapolates.
     if(v.hdr.width!=v.pw||v.hdr.height!=v.ph){
         graphics::RenderTarget target{};
         if(!graphics::target_create(&target,v.pw,v.ph,graphics::TargetColorFormat::rgba16f,true,graphics::TextureFilter::nearest,&v.error))return false;
@@ -243,12 +252,36 @@ bool view_draw(View &v,const server::RemoteClient *remote,uint64_t now,double se
     return r3::projection_perspective(&projection,v.view.vertical_fov,v.view.aspect,v.view.near_plane,v.view.far_plane)&&
         r3::post_draw(v.post,v.hdr,nullptr,v.pw,v.ph,projection,post,&v.error);
 }
+static const Proxy *portrait_subject(const View &v,const server::Projection &p,uint64_t selection){
+    if(!selection||v.ordinal!=p.ordinal)return nullptr;
+    const auto *row=server::projection_find(p,selection);
+    if(!row||!row->owned)return nullptr;
+    const auto i=uint32_t(row-p.current);
+    return i<v.count&&v.proxies[i].id==selection?&v.proxies[i]:nullptr;
+}
+bool view_portrait(View &v,const server::Projection &p,uint64_t selection,uint64_t now_ns,double visual_seconds){
+    const auto *subject=portrait_subject(v,p,selection);
+    const auto source=subject?subject->entity:ecs::EcsEntity{};
+    return client_portrait_draw_proxy(&v.portrait,v.ecs,v.ids,v.visual,v.assets->client,v.visual.lod,v.lit,v.post,
+        source,source,subject&&!subject->building,now_ns,visual_seconds,&v.error);
+}
+uint32_t view_portrait_texture(const View &v,const server::Projection &p,uint64_t selection){
+    const auto *subject=portrait_subject(v,p,selection);
+    return subject?client_portrait_texture(&v.portrait,subject->entity):0;
+}
+bool view_portrait_readback(View &v,void *pixels,size_t capacity){
+    if(!v.portrait.ready)return false;
+    GLint read{};glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&read);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,v.portrait.display.framebuffer);
+    const bool ok=graphics::read_rgba({0,0,v.portrait.display.width,v.portrait.display.height},pixels,capacity,&v.error);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,GLuint(read));return ok;
+}
 bool view_visual_stats(View &v,const server::Projection &p,uint64_t actor,ActorVisualStats *out){
     const auto *row=server::projection_find(p,actor);if(!row||!out||p.ordinal!=v.ordinal)return false;
     const auto index=uint32_t(row-p.current);if(index>=v.count||v.proxies[index].id!=actor)return false;
     const auto &proxy=v.proxies[index];if(!proxy.rigged){*out={};return true;}
     ProjectedVisualRead source{&p,row};
-    return actor_visual_proxy_stats(v.ecs,v.ids,v.visual,v.assets->client,proxy.entity,{&source,projected_slot},out);
+    return actor_visual_proxy_stats(v.ecs,v.ids,v.visual,v.assets->client,proxy.entity,{&source,projected_slot,actor_visual_cargo_asset(v.assets->client.skins[proxy.definition],row->action.cargo)},out);
 }
 const scene::Transform *view_presented_pose(const View &v,const server::Projection &p,uint32_t i){
     if(v.ordinal!=p.ordinal||i>=p.count||i>=v.count||v.proxies[i].id!=p.current[i].id)return nullptr;

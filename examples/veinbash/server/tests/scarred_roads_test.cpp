@@ -241,6 +241,74 @@ int support_phase(const char *root,const char *save_path){
     CHECK(enemy_actor.generation&&replacement_phase(state,opts,stop,actor,enemy_actor,resource[1],slot[1],save_path)==0);
     return 0;
 }
+// Boundary fixture calls the same regional impact kernel directly, not extra
+// full combat encounters. The preceding tests exercise real hostile strikes.
+int multi_region_phase(const char *root,const char *save_path){
+    s::Options opts{};opts.root=root;opts.catalog="session_catalog.lua";opts.map="reach_of_the_fallen";
+    const char *selected[]{"scarred_roads"};opts.mods=selected;opts.mod_count=1;
+    volatile sig_atomic_t stop{};s::MatchSession state{};CHECK(s::session_open(&state,opts,&stop));
+    auto &m=*state.match;const auto first=subject(m,"roadwarden",0),second=subject(m,"salvager",0),wolf=subject(m,"ash_wolf",1);
+    const auto owner=v::world_owner(m.world,first);auto *stock=v::logistics_inventory(m.logistics);
+    CHECK(first.generation&&second.generation&&wolf.generation&&owner.generation&&v::world_owner(m.world,second)==owner);
+    uint32_t replacement{},recipe=UINT32_MAX;
+    CHECK(v::content_find_resource(*m.world.content,"ashwood_left_prosthesis",&replacement));
+    for(uint32_t i=0;i<m.economy.recipe_count;++i){
+        const auto &r=m.economy.recipes[i];if(r.output_count==1&&r.outputs[0].resource==replacement)recipe=i;
+    }
+    CHECK(recipe!=UINT32_MAX);const auto &r=m.economy.recipes[recipe];const auto *start=m.players[0].start;e::EcsEntity hq{};
+    CHECK(v::match_place_headquarters(&m,owner,start->x,start->z,&hq)==v::PLACEMENT_OK);
+    for(uint32_t i=0;i<r.input_count;++i){
+        e::EcsEntity worker{};CHECK(veinbash_test::collect(m,owner,hq,r.inputs[i],&worker)&&veinbash_test::clear_access(m,owner,hq,worker));
+    }
+    uint64_t quantity{};CHECK(v::inventory_quantity(stock,hq,replacement,&quantity)&&!quantity&&
+          v::match_recipe_start(&m,owner,hq,recipe)==v::LOGISTICS_OK);
+    for(uint64_t t=0;t<r.duration_ns/m.step_ns+2;++t)CHECK(v::match_tick(&m));
+    CHECK(v::inventory_quantity(stock,hq,replacement,&quantity)&&quantity==1&&reach_storage(m,first,hq));
+    const e::EcsEntity subjects[]{first,second};uint64_t ids[2]{};uint32_t boots[2]{},feet[2]{UINT32_MAX,UINT32_MAX};
+    uint8_t before[2][6*sizeof(float)]{};uint32_t wounds{};
+    const auto source=v::world_identity(m.world,wolf);
+    for(uint32_t i=0;i<2;++i){
+        const auto actor=subjects[i];ids[i]=v::world_identity(m.world,actor);
+        const auto vitality=v::world_health(m.world,actor);
+        const v::InventoryEquipmentSlot *layout{};uint32_t count{};
+        CHECK(ids[i]&&v::inventory_equipment_layout(stock,actor,&layout,&count));
+        for(uint32_t j=0;j<count;++j)if(!strcmp(layout[j].id,"feet"))feet[i]=j;
+        uint64_t reserved{};
+        CHECK(feet[i]!=UINT32_MAX&&v::inventory_slot_resource(stock,actor,feet[i],boots+i)&&boots[i]!=v::inventory_no_item&&
+              v::inventory_equipped_quantity(stock,actor,boots[i],&reserved)&&reserved==1);
+        for(uint64_t t=1;t<=512;++t){
+            if(region_condition(m.world,actor,"left_arm")==0&&
+               (region_condition(m.world,actor,"left_leg")==0||region_condition(m.world,actor,"right_leg")==0))break;
+            CHECK(v::anatomy_impact(m.world,actor,8,source,ids[i],t));
+        }
+        CHECK(region_condition(m.world,actor,"left_arm")==0&&
+              (region_condition(m.world,actor,"left_leg")==0||region_condition(m.world,actor,"right_leg")==0)&&
+              v::world_health(m.world,actor)==vitality&&v::anatomy_entity_valid(m.world,actor)&&
+              v::inventory_slot_resource(stock,actor,feet[i],&count)&&count==boots[i]&&v::inventory_integrity(stock)&&
+              regions(m.world,actor,"scarred.human",6,before[i],sizeof(before[i]),&wounds));
+        printf("Native regional-impact boundary %s: left arm lost; legs %.5f/%.5f; one real pair of boots retained.\n",
+            v::prefab_name(*v::world_prefab(m.world,actor)),
+            double(region_condition(m.world,actor,"left_leg")),double(region_condition(m.world,actor,"right_leg")));
+    }
+    uint32_t slot{};CHECK(v::inventory_choose_slot(stock,first,replacement,&slot)&&
+        v::match_equip_slot(&m,owner,first,hq,slot,replacement)==v::INVENTORY_OK&&
+        v::inventory_quantity(stock,hq,replacement,&quantity)&&!quantity&&
+        v::inventory_equipped_quantity(stock,first,replacement,&quantity)&&quantity==1&&v::inventory_integrity(stock));
+    opts.save_on_stop=save_path;CHECK(s::session_save(state,opts)==v::MATCH_SAVE_OK);s::session_close(&state);
+    opts.save_on_stop=nullptr;opts.load_save=save_path;CHECK(s::session_open(&state,opts,&stop));
+    auto &loaded=*state.match;stock=v::logistics_inventory(loaded.logistics);
+    for(uint32_t i=0;i<2;++i){
+        const auto actor=v::world_resolve_identity(loaded.world,ids[i]);uint8_t after[sizeof(before[i])]{};uint32_t item{};
+        CHECK(actor.generation&&regions(loaded.world,actor,"scarred.human",6,after,sizeof(after),&wounds)&&
+              !memcmp(before[i],after,sizeof(after))&&v::inventory_slot_resource(stock,actor,feet[i],&item)&&item==boots[i]);
+        if(!i)CHECK(v::inventory_slot_resource(stock,actor,slot,&item)&&item==replacement&&
+                    v::inventory_equipped_quantity(stock,actor,replacement,&quantity)&&quantity==1);
+    }
+    CHECK(v::inventory_integrity(stock));s::session_close(&state);
+    puts("Scarred multi-region boundary: both human rigs, actual regional impact and finite left replacement, boot ownership, exact MatchSave reload PASS");
+    return 0;
+}
+
 }
 int main(int argc,char **argv){
     CHECK(argc==4);
@@ -295,4 +363,6 @@ int main(int argc,char **argv){
     puts("Scarred Roads: actual human and canid impacts, region-dependent outgoing damage, invalid-state capture and valid-CRC corrupt restore rejection, exact MatchSave reload PASS");
     char support_path[1024]{};const int n=snprintf(support_path,sizeof(support_path),"%s.support",argv[2]);
     CHECK(n>0&&size_t(n)<sizeof(support_path)&&support_phase(argv[1],support_path)==0);
+    char multi_path[1024]{};const int k=snprintf(multi_path,sizeof(multi_path),"%s.regions",argv[2]);
+    CHECK(k>0&&size_t(k)<sizeof(multi_path)&&multi_region_phase(argv[1],multi_path)==0);
 }

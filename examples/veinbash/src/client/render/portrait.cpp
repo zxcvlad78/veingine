@@ -38,8 +38,9 @@ void restore(const RasterState &s){
     enable(GL_SCISSOR_TEST,s.scissor);enable(GL_FRAMEBUFFER_SRGB,s.srgb);
     glUseProgram(GLuint(s.program));glBindVertexArray(GLuint(s.vao));glActiveTexture(GLenum(s.active_texture));
 }
-assets::AssetHandle finest(const PresentationWorld &w,const ClientAssets &a,ecs::EcsComponent lod,ecs::EcsEntity e){
-    const auto *link=static_cast<const r3::MeshLod *>(ecs::ecs_get_const(w.ecs,e,lod));
+assets::AssetHandle finest(const ecs::EcsWorld *world,const ClientAssets &a,ecs::EcsComponent lod,ecs::EcsEntity e){
+    if(lod==UINT32_MAX)return {};
+    const auto *link=static_cast<const r3::MeshLod *>(ecs::ecs_get_const(world,e,lod));
     if(!link||link->set>=a.lod_count)return {};
     const auto &set=a.lod_sets[link->set];return set.count&&set.levels?set.levels[0].mesh:assets::AssetHandle{};
 }
@@ -99,20 +100,20 @@ bool client_portrait_create(ClientPortrait *out,const ClientAssets &a,const Port
 }
 void client_portrait_destroy(ClientPortrait *p){if(!p)return;gfx::target_destroy(&p->display);gfx::target_destroy(&p->hdr);r3::render_destroy(p->scratch);free(p->items);free(p->children);*p={};}
 uint32_t client_portrait_texture(const ClientPortrait *p,ecs::EcsEntity selected){return p&&p->ready&&(p->entity == selected)?p->display.color:0;}
-bool client_portrait_draw(ClientPortrait *p,const PresentationWorld &w,const r3::RenderComponents &ids,
+bool client_portrait_draw_proxy(ClientPortrait *p,ecs::EcsWorld *world,const r3::RenderComponents &ids,
                           const ActorVisualComponents &visual,const ClientAssets &a,ecs::EcsComponent lod,
-                          const r3::LitProgram &program,r3::PostPass *post,ecs::EcsEntity selected,bool actor_mode,
+                          const r3::LitProgram &program,r3::PostPass *post,ecs::EcsEntity selected,ecs::EcsEntity source,bool actor_mode,
                           uint64_t now_ns,double visual_seconds,gfx::RenderError *error){
-    if(!p||!p->scratch||!post||!w.ecs)return fail(error,"uninitialized renderer");
-    if(!selected.generation||!scene::scene_visible(w.ecs,presentation_proxy(w,selected),w.scene)){p->ready=false;p->entity={};return true;}
-    const auto body=actor_mode?actor_visual_body(w,visual,selected):presentation_proxy(w,selected);
-    const auto *mesh=static_cast<const r3::MeshRenderer *>(ecs::ecs_get_const(w.ecs,body,ids.mesh));
-    const auto *global=static_cast<const scene::GlobalTransform *>(ecs::ecs_get_const(w.ecs,body,w.scene.global));
-    if(!mesh||!global){p->ready=false;p->entity={};return true;}
+    if(!p||!p->scratch||!post||!world)return fail(error,"uninitialized renderer");
+    if(!selected.generation||!source.generation||!scene::scene_visible(world,source,ids.scene)){p->ready=false;p->entity={};p->source={};return true;}
+    const auto body=actor_mode?actor_visual_body_proxy(world,visual,source):source;
+    const auto *mesh=static_cast<const r3::MeshRenderer *>(ecs::ecs_get_const(world,body,ids.mesh));
+    const auto *global=static_cast<const scene::GlobalTransform *>(ecs::ecs_get_const(world,body,ids.scene.global));
+    if(!mesh||!global){p->ready=false;p->entity={};p->source={};return true;}
     const auto period=(UINT64_C(1000000000)+p->settings.refresh_hz-1)/p->settings.refresh_hz;
-    if(p->ready&&(p->entity == selected)&&now_ns>=p->rendered_ns&&now_ns-p->rendered_ns<period)return true;
-    p->ready=false;p->entity={};
-    auto *items=p->items;items[0]={body,finest(w,a,lod,body)};
+    if(p->ready&&(p->entity == selected)&&(p->source==source)&&now_ns>=p->rendered_ns&&now_ns-p->rendered_ns<period)return true;
+    p->ready=false;p->entity={};p->source={};
+    auto *items=p->items;items[0]={body,finest(world,a,lod,body)};
     const auto selected_mesh=items[0].mesh_override.generation?items[0].mesh_override:mesh->mesh;
     const auto *native=static_cast<const r3::Mesh3D *>(assets::asset_get(a.server,selected_mesh,a.mesh_type));
     if(!native)return true; // resource may be unavailable, no stale display
@@ -122,8 +123,8 @@ bool client_portrait_draw(ClientPortrait *p,const PresentationWorld &w,const r3:
     if(!portrait_view(p->settings,*bounds,global->matrix,actor_mode,&view,&lighting))return true;
     uint32_t count=1;
     if(actor_mode){
-        uint32_t n{};if(!actor_visual_parts(w,visual,selected,p->children,p->capacity-1,&n))return fail(error,"invalid actor parts");
-        for(uint32_t i=0;i<n;++i)items[count++]={p->children[i],finest(w,a,lod,p->children[i])};
+        uint32_t n{};if(!actor_visual_parts_proxy(world,visual,source,p->children,p->capacity-1,&n))return fail(error,"invalid actor parts");
+        for(uint32_t i=0;i<n;++i)items[count++]={p->children[i],finest(world,a,lod,p->children[i])};
     }
     RasterState old{};capture(&old);
     gfx::target_bind(&p->hdr);glViewport(0,0,p->hdr.width,p->hdr.height);
@@ -131,7 +132,7 @@ bool client_portrait_draw(ClientPortrait *p,const PresentationWorld &w,const r3:
     glDepthMask(GL_TRUE);glDepthFunc(GL_LESS);glCullFace(GL_BACK);glFrontFace(GL_CCW);
     glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);glClearDepth(1);
     const auto *bg=p->settings.background;glClearColor(bg[0],bg[1],bg[2],1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
-    bool ok=r3::render_draw_entities(p->scratch,w.ecs,ids,items,count,view,lighting,program,error,visual_seconds);
+    bool ok=r3::render_draw_entities(p->scratch,world,ids,items,count,view,lighting,program,error,visual_seconds);
     const auto stats=r3::render_stats(p->scratch);
     // AO is intentionally disabled for the small portrait. PostSettings
     // requires a positive radius even at zero samples; normalized unit radius
@@ -141,7 +142,13 @@ bool client_portrait_draw(ClientPortrait *p,const PresentationWorld &w,const r3:
         r3::post_draw(post,p->hdr,&p->display,p->display.width,p->display.height,projection,tone,error);
     restore(old);
     if(!ok)return false;
-    if(stats.submitted){p->ready=true;p->entity=selected;p->rendered_ns=now_ns;p->submitted=stats.submitted;++p->refreshed;}
+    if(stats.submitted){p->ready=true;p->entity=selected;p->source=source;p->rendered_ns=now_ns;p->submitted=stats.submitted;++p->refreshed;}
     return true;
+}
+bool client_portrait_draw(ClientPortrait *p,const PresentationWorld &w,const r3::RenderComponents &ids,
+                          const ActorVisualComponents &visual,const ClientAssets &a,ecs::EcsComponent lod,
+                          const r3::LitProgram &program,r3::PostPass *post,ecs::EcsEntity selected,bool actor_mode,
+                          uint64_t now_ns,double visual_seconds,gfx::RenderError *error){
+    return client_portrait_draw_proxy(p,w.ecs,ids,visual,a,lod,program,post,selected,presentation_proxy(w,selected),actor_mode,now_ns,visual_seconds,error);
 }
 } // namespace veingine::examples::veinbash

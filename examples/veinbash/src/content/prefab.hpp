@@ -20,7 +20,7 @@ struct ItemMass {float unit_mass;};
 // Presence of instance_item means physical individual entities, not commodity stacks.
 struct Durability {uint32_t current,maximum;};
 extern const schema::Schema identity_schema, mesh_schema, health_schema, motion_schema, vision_schema,
-    attack_schema, appearance_schema, footprint_schema, item_mass_schema,instance_item_schema,durability_schema;
+    attack_schema, appearance_schema, footprint_schema, item_mass_schema,instance_item_schema,durability_schema,cargo_visible_schema;
 const schema::Schema *const *prefab_schemas(uint32_t *count);
 inline const void *prefab_component(const PrefabDefinition &prefab,const schema::Schema &type){
     for(uint32_t i=0;i<prefab.component_count;++i)if(prefab.components[i].schema==&type)return prefab.components[i].value;
@@ -37,6 +37,8 @@ inline const Vision *prefab_vision(const PrefabDefinition &p){return prefab_valu
 inline const Attack *prefab_attack(const PrefabDefinition &p){return prefab_value<Attack>(p,attack_schema);}
 inline const Appearance *prefab_appearance(const PrefabDefinition &p){return prefab_value<Appearance>(p,appearance_schema);}
 inline const Footprint *prefab_footprint(const PrefabDefinition &p){return prefab_value<Footprint>(p,footprint_schema);}
+// Authored public carrying-presentation policy, not inventory state.
+inline bool prefab_cargo_visible(const PrefabDefinition &p){return prefab_component(p,cargo_visible_schema)!=nullptr;}
 inline bool prefab_instance_item(const PrefabDefinition &p){return prefab_component(p,instance_item_schema)!=nullptr;}
 inline const Durability *prefab_durability(const PrefabDefinition &p){return prefab_value<Durability>(p,durability_schema);}
 inline const ItemMass *prefab_item_mass(const PrefabDefinition &p){return prefab_value<ItemMass>(p,item_mass_schema);}

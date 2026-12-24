@@ -195,6 +195,45 @@ bool anatomy_bind_inventory(World &w,InventoryLedger *stock){
     if(!stock||w.anatomy->inventory)return false;
     w.anatomy->inventory=stock;return true;
 }
+bool anatomy_region_resolve(const World &w,uint32_t actor_definition,const char *component,const char *field,AnatomyRegionRef *out){
+    if(!out||!w.anatomy||!w.content||!component||!field||actor_definition>=w.content->actor_count)return false;
+    const auto *prefab=w.content->actors[actor_definition];
+    if(!prefab)return false;
+    const uint32_t index=uint32_t(prefab-w.content->prefabs);
+    if(index>=w.content->prefab_count)return false;
+    const auto &a=*w.anatomy;const uint32_t encoded=a.by_prefab[index];
+    const auto *binding=ecsdb::database_find(w.prefab_database,component);
+    if(!encoded||encoded>a.count||!binding)return false;
+    const auto &layout=a.layouts[encoded-1];
+    if(layout.schema!=binding->schema||layout.component!=binding->component)return false;
+    const auto *p=find_field(*layout.schema,field);
+    if(!p)return false;
+    for(uint32_t i=0;i<layout.count;++i){
+        const auto &part=a.parts[layout.first+i];
+        if(part.offset==p->offset&&part.loss){*out={&a,encoded-1,i};return true;}
+    }
+    return false;
+}
+bool anatomy_region_missing(const World &w,ecs::EcsEntity actor,AnatomyRegionRef ref,bool *out){
+    if(!out||!w.anatomy||ref.owner!=w.anatomy||ref.layout>=w.anatomy->count)return false;
+    const auto *layout=layout_for(w,actor);
+    if(!layout||layout!=w.anatomy->layouts+ref.layout||ref.part>=layout->count)return false;
+    const auto *payload=ecs::ecs_get_const(w.ecs,actor,layout->component);if(!payload)return false;
+    const auto &part=w.anatomy->parts[layout->first+ref.part];const float v=condition(payload,part.offset);
+    if(!part.loss||!condition_valid(part,v))return false;
+    *out=missing(part,v);return true;
+}
+bool anatomy_region_replacement(const World &w,uint32_t actor_definition,AnatomyRegionRef ref,uint32_t slot,uint32_t resource){
+    if(!w.anatomy||ref.owner!=w.anatomy||ref.layout>=w.anatomy->count||!w.content||actor_definition>=w.content->actor_count)return false;
+    const auto *prefab=w.content->actors[actor_definition];if(!prefab)return false;
+    const uint32_t index=uint32_t(prefab-w.content->prefabs);
+    const auto &a=*w.anatomy;
+    if(index>=w.content->prefab_count||a.by_prefab[index]!=ref.layout+1||ref.part>=a.layouts[ref.layout].count)return false;
+    for(uint32_t i=support_begin(a,index);i<a.support_count&&a.supports[i].prefab==index;++i){
+        const auto &s=a.supports[i];if(s.part==ref.part&&s.slot==slot&&s.resource==resource)return s.replacement;
+    }
+    return false;
+}
 double anatomy_attack_scale(const World &w,ecs::EcsEntity actor){
     uint32_t prefab{};const auto *layout=layout_for(w,actor,&prefab);if(!layout)return 1;
     const auto &a=*w.anatomy;const auto *payload=ecs::ecs_get_const(w.ecs,actor,layout->component);if(!payload)return NAN;

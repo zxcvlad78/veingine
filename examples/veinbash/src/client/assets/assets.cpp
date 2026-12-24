@@ -169,6 +169,51 @@ bool load_bound_mesh(ClientAssets &a,const char *mesh,assets::AssetHandle *out,a
     if(!a.binding_meshes[index].generation&&!request_ready(a.server,a.mesh_type,mesh,&a.binding_meshes[index]))return false;
     *out=a.binding_meshes[index];return true;
 }
+bool section_slot(const EconomyContent &economy,const Content &content,const PrefabDefinition &prefab,const ActorSkinAsset &skin,
+                  const char *slot_key,const char *resource_key,uint32_t *slot,uint32_t *resource,bool require_core){
+    if(!*slot_key||!*resource_key)return false;
+    const auto *layout=economy_inventory_layout(economy,prefab.id);
+    if(!layout||!content_find_resource(content,resource_key,resource))return false;
+    uint32_t i=0;while(i<layout->slot_count&&strcmp(layout->slots[i].id,slot_key))++i;
+    if(i==layout->slot_count)return false;
+    for(uint32_t j=0;j<skin.wearable_count;++j)if(skin.wearables[j].slot==i&&skin.wearables[j].resource==*resource){
+        if(require_core&&!skin.wearables[j].mesh.generation)return false;
+        *slot=i;return true;
+    }
+    return false;
+}
+bool load_region_sections(ClientAssets &a,uint32_t actor){
+    const auto *content=client_content(a);const auto *v=visuals(a);
+    if(!content||!v||actor>=content->actor_count)return false;
+    const auto *rig=visual_find_actor_rig(*v,content->actors[actor]->id);
+    if(!rig)return false;
+    auto &skin=a.skins[actor];skin.section_count=rig->section_count;
+    if(!skin.section_count)return true;
+    skin.sections=static_cast<RegionSectionAsset *>(calloc(skin.section_count,sizeof(RegionSectionAsset)));
+    if(!skin.sections)return false;
+    for(uint32_t i=0;i<skin.section_count;++i){
+        content=client_content(a);v=visuals(a);const auto *economy=client_economy(a);
+        rig=content&&v?visual_find_actor_rig(*v,content->actors[actor]->id):nullptr;
+        if(!rig||!economy||i>=rig->section_count)return false;
+        const auto item=rig->sections[i];auto &out=skin.sections[i];out={};
+        const auto &prefab=*content->actors[actor];
+        if((*item.slot&&!section_slot(*economy,*content,prefab,skin,item.slot,item.resource,&out.slot,&out.resource,false))||
+           (*item.cover_slot&&!section_slot(*economy,*content,prefab,skin,item.cover_slot,item.cover_resource,&out.cover_slot,&out.cover_resource,true))){
+            fprintf(stderr,"Region section has no compatible wearable or visible cover: %s.%s\n",item.component,item.field);return false;
+        }
+        auto load=[&](const char *name,assets::AssetHandle *mesh,assets::AssetHandle *material){
+            if(!*name)return true;
+            if(!load_bound_mesh(a,name,mesh,material))return false;
+            const auto *native=static_cast<const renderer3d::Mesh3D *>(assets::asset_get(a.server,*mesh,a.mesh_type));
+            if(!native||!native->joint_count||!assets::skeleton_layout_matches(native->skeleton,skin.skeleton)){
+                fprintf(stderr,"Region section rig mismatch: %s\n",name);return false;
+            }
+            return true;
+        };
+        if(!load(item.present,&out.present,&out.present_material)||!load(item.missing,&out.missing,&out.missing_material))return false;
+    }
+    return true;
+}
 bool create_mesh_lods(ClientAssets &a){
     const auto *v=visuals(a);if(!v)return false;
     for(uint32_t i=0;i<v->binding_count;++i){
@@ -203,6 +248,7 @@ bool create_mesh_lods(ClientAssets &a){
                 for(uint32_t k=0;k<rig.cosmetics[j].choice_count&&!bound;++k)
                     bound=!strcmp(rig.cosmetics[j].choices[k].mesh,binding.mesh);
             for(uint32_t j=0;j<rig.cargo_count&&!bound;++j)bound=!strcmp(rig.cargo[j].mesh,binding.mesh);
+            for(uint32_t j=0;j<rig.section_count&&!bound;++j)bound=!strcmp(rig.sections[j].present,binding.mesh)||!strcmp(rig.sections[j].missing,binding.mesh);
             if(!bound)continue;
             for(unsigned k=0;k<3;++k){
                 if(!skinned||rig.bounds_min[k]<set.bounds.min[k])set.bounds.min[k]=rig.bounds_min[k];
@@ -484,7 +530,7 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
             const auto *rd=current&&v?visual_find_actor_rig(*v,current->actors[i]->id):nullptr;
             if(!rd||j>=rd->cargo_count)return false;
             const auto item=rd->cargo[j];auto &e=skin.cargo[j];e.corpse_ground_offset=item.corpse_ground_offset;
-            if(!content_find_resource(*current,item.resource,&e.resource)||!load_bound_mesh(a,item.mesh,&e.mesh,&e.material))return false;
+            if(!content_find_resource(*current,item.resource,&e.resource)||!prefab_cargo_visible(*current->resources[e.resource])||!load_bound_mesh(a,item.mesh,&e.mesh,&e.material))return false;
             const auto *mesh=static_cast<const renderer3d::Mesh3D *>(assets::asset_get(a.server,e.mesh,a.mesh_type));
             rig=static_cast<const animation::RigData *>(assets::asset_get(a.server,skin.rig,a.rig_type));
             if(!mesh||!rig||mesh->joint_count!=rig->joint_count||
@@ -510,7 +556,8 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
             for(uint32_t k=0;k<actor.slots[slot].item_count;++k)allowed|=!strcmp(actor.slots[slot].items[k],item.resource);
             auto &out=skin.wearables[j];out.slot=slot;out.work_clip=item.work_clip;out.work_contact=item.work_contact;
             if(!allowed||!content_find_resource(*current,item.resource,&out.resource)||
-               !load_bound_mesh(a,item.mesh,&out.mesh,&out.material))return false;
+               (*item.mesh&&!load_bound_mesh(a,item.mesh,&out.mesh,&out.material)))return false;
+            if(!*item.mesh){if(!duration(out.work_clip,&out.work_clip_seconds))return false;continue;}
             const auto *mesh=static_cast<const renderer3d::Mesh3D *>(assets::asset_get(a.server,out.mesh,a.mesh_type));
             rig=static_cast<const animation::RigData *>(assets::asset_get(a.server,skin.rig,a.rig_type));
             if(!mesh||!rig||mesh->joint_count!=rig->joint_count||
@@ -521,10 +568,17 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
             if(a.slot!=b.slot)return a.slot<b.slot?-1:1;
             return a.resource==b.resource?0:a.resource<b.resource?-1:1;
         });
-        for(uint32_t j=0;j<skin.wearable_count;++j){
-            if(!j||skin.wearables[j-1].slot!=skin.wearables[j].slot)++skin.wearable_slot_count;
-            else if(skin.wearables[j-1].resource==skin.wearables[j].resource)return false;
+        for(uint32_t begin=0;begin<skin.wearable_count;){
+            const auto &first=skin.wearables[begin];bool has_core=first.mesh.generation!=0;
+            uint32_t end=begin+1;
+            for(;end<skin.wearable_count&&skin.wearables[end].slot==first.slot;++end){
+                if(skin.wearables[end-1].resource==skin.wearables[end].resource)return false;
+                has_core|=skin.wearables[end].mesh.generation!=0;
+            }
+            if(has_core)++skin.wearable_core_slot_count;
+            begin=end;
         }
+        if(!load_region_sections(a,i))return false;
         // Intrinsic cosmetic groups are not inventory. A blank choice means
         // no geometry; optional wardrobe slot occlusion is resolved by ID.
         skin.cosmetic_count=def_copy.cosmetic_count;skin.cosmetic_combinations=1;
@@ -656,6 +710,23 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
     }
     return terrain_asset(a)&&water_asset(a)&&minimap_asset(a)&&create_mesh_lods(a);
 }
+bool client_bind_regions(ClientAssets &a,const World &world){
+    const auto *content=client_content(a);const auto *v=visuals(a);
+    if(!content||content!=world.content||!v)return false;
+    for(uint32_t actor=0;actor<a.actor_count;++actor){
+        auto &skin=a.skins[actor];if(!skin.section_count)continue;
+        const auto *rig=visual_find_actor_rig(*v,content->actors[actor]->id);
+        if(!rig||rig->section_count!=skin.section_count)return false;
+        for(uint32_t i=0;i<skin.section_count;++i){
+            auto &section=skin.sections[i];const auto &raw=rig->sections[i];
+            if(!anatomy_region_resolve(world,actor,raw.component,raw.field,&section.region)||
+               (section.cover_slot!=UINT32_MAX&&!anatomy_region_replacement(world,actor,section.region,section.cover_slot,section.cover_resource))){
+                fprintf(stderr,"Unbound anatomy region or incompatible replacement: %s.%s (%s)\n",raw.component,raw.field,rig->id);return false;
+            }
+        }
+    }
+    return true;
+}
 void client_assets_destroy(ClientAssets *a) {
     if (!a)
         return;
@@ -671,7 +742,7 @@ void client_assets_destroy(ClientAssets *a) {
     free(a->deposit_meshes);free(a->deposit_materials);free(a->scenery_meshes);free(a->scenery_materials);
     if(a->skins)for(uint32_t i=0;i<a->actor_count;++i){
         auto &skin=a->skins[i];
-        free(skin.cargo);free(skin.wearables);free(skin.footfall_phases);
+        free(skin.cargo);free(skin.wearables);free(skin.sections);free(skin.footfall_phases);
         if(skin.cosmetics)for(uint32_t j=0;j<skin.cosmetic_count;++j)free(skin.cosmetics[j].choices);
         free(skin.cosmetics);
     }

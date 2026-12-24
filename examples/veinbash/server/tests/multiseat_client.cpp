@@ -85,7 +85,7 @@ void wire_owner_check(Seat (&table)[seats],uint16_t port,uint64_t signature,cons
     }
     v::PortableOrderRequest stop{};strcpy(stop.key,v::order_key(v::ORDER_STOP));stop.actor=own_actor;
     const auto accepted=call(s::order_method,&stop);require(accepted.transport.status==r::rpc_success&&accepted.value&&static_cast<const s::OrderReply *>(accepted.value)->accepted,"same raw peer owns only its seat");
-    free(inbox);s::projection_destroy(&projection);r::rpc_close(&rpc);t::net_client_close(&net);r::typed_methods_destroy(methods);
+    s::projection_inbox_destroy(inbox);free(inbox);s::projection_destroy(&projection);r::rpc_close(&rpc);t::net_client_close(&net);r::typed_methods_destroy(methods);
 }
 
 }

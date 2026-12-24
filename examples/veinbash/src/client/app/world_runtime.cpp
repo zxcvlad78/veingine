@@ -160,7 +160,7 @@ bool create_world(Client &c) {
     status(c,"Create authoritative match");
     if(!c.match)c.match=match_create(c.content,raw,c.environment_config,cfg,{observation_bytes<=SIZE_MAX?size_t(observation_bytes):0},error,sizeof(error));
     if(!c.match){fprintf(stderr,"Match configuration: %s\n",error);return false;}
-    if(c.assets.deposit_count!=c.match->economy.deposit_count)return false;
+    if(c.assets.deposit_count!=c.match->economy.deposit_count||!client_bind_regions(c.assets,c.match->world))return false;
     status(c,"Register presentation components and hierarchy");
     // Component and signature budgets are presentation-only. Registration
     // detects insufficient configured capacity independently of the match.
@@ -197,6 +197,8 @@ bool create_world(Client &c) {
     c.command_members=static_cast<ecs::EcsEntity *>(calloc(c.match_config->actors.max_actors,sizeof(ecs::EcsEntity)));
     c.gather_tools=static_cast<uint8_t *>(calloc(c.content->resource_count,1));
     if(!c.new_actors||!c.command_members||(c.content->resource_count&&!c.gather_tools))return false;
+    c.actor_visual_ids.region_dirty=c.new_actors;
+    c.actor_visual_ids.region_dirty_capacity=actor_body_limit(c.match_config->actors);
     for(uint32_t i=0;i<c.match->economy.deposit_count;++i){
         const auto tool=c.match->economy.deposits[i].required_tool;
         if(tool==inventory_no_tool)c.gather_no_tool=true;

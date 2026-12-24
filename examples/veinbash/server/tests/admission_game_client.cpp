@@ -72,7 +72,7 @@ r::TypedEvent raw_call(Raw &c,Peers &p,const char *key,const void *request,s::Pr
         require(e.valid&&e.transport.call.value==id.value,"coherent typed response");
         if(inbox)require(s::projection_inbox_finish(inbox,projection,e)==s::ProjectionReceive::committed,"authorized real snapshot");
         response=e;return true;},"raw typed response");
-    free(inbox);return response;
+    s::projection_inbox_destroy(inbox);free(inbox);return response;
 }
 void raw_denied(Peers &p,const Config &cfg,const char *key,const void *request){
     Raw c{};raw_open(c,p,cfg);const auto e=raw_call(c,p,key,request);

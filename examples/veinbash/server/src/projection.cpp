@@ -1,17 +1,18 @@
 #include "projection.hpp"
+#include "projection_collection.hpp"
 #include "simulation/world/world_identity.hpp"
 #include "simulation/economy/logistics.hpp"
 #include "veingine/scene/schema.hpp"
-#include "veingine/ecs/query.hpp"
 #include "veingine/algorithm/heap_sort.hpp"
 #include <stdlib.h>
 #include <string.h>
 namespace veingine::examples::veinbash::server {
 struct ProjectionWriter {
+    detail::ProjectionIndex *index;
     ecsdb::Database *db,*deposit_db;ecsdb::Draft *draft,*deposit_draft;VisualEquipmentWriter *equipment;
     uint32_t transform_index,health_index,render_index,motion_index,appearance_index,construction_index,stock_index,deposit_transform_index,deposit_render_index;
-    ecsdb::SnapshotEntity rows[projection_limit],deposits[projection_deposit_limit];
-    uint8_t wire[projection_wire_limit];
+    ecsdb::SnapshotEntity *rows,deposits[projection_deposit_limit];
+    uint8_t *wire;ProjectionLimits limits;
 };
 namespace {
 constexpr schema::Property render_fields[]{
@@ -39,7 +40,7 @@ ecsdb::Database *create_deposit_catalog(){
     const schema::Schema *descriptors[]{&scene::transform_schema(),&deposit_key};
     return ecsdb::database_catalog(descriptors,sizeof(descriptors)/sizeof(*descriptors),deposit_native_budget);
 }
-struct EncodeContext {const MatchRuntime *match;const ProjectionWriter *writer;ecs::EcsEntity owner;uint32_t player;};
+struct EncodeContext {const MatchRuntime *match;const ProjectionWriter *writer;ecs::EcsEntity owner;uint32_t player;bool owned_section;};
 bool populate(ecsdb::Draft *draft,const ecsdb::SnapshotEntity &row,void *opaque){
     const auto &ctx=*static_cast<EncodeContext *>(opaque);const auto &w=ctx.match->world;const auto &writer=*ctx.writer;
     const auto *pose=static_cast<const scene::Transform *>(ecs::ecs_get_const(w.ecs,row.entity,w.scene.local));
@@ -47,7 +48,10 @@ bool populate(ecsdb::Draft *draft,const ecsdb::SnapshotEntity &row,void *opaque)
     const auto *prefab=world_prefab(w,row.entity);EntityRenderKey meta{};
     if(!pose||!prefab||!prefab->id||strlen(prefab->id)>=sizeof(meta.prefab)||
        !match_player_index(*ctx.match,world_owner(w,row.entity),&meta.player)||
-       !map_world_to_cell(w.map,pose->translation.x,pose->translation.z,&meta.visibility_cell))return false;
+       !map_world_to_cell(w.map,pose->translation.x,pose->translation.z,&meta.visibility_cell)||
+       (meta.player==ctx.player)!=ctx.owned_section||
+       (!ctx.owned_section&&fog_at(ctx.match->fog,ctx.player,meta.visibility_cell)!=FOG_VISIBLE)||
+       (health&&static_cast<const Health *>(health)->hp<=0))return false;
     strcpy(meta.prefab,prefab->id);
     const bool mobile=world_motion(w,row.entity)!=nullptr;
     const auto *building=static_cast<const ConstructionState *>(ecs::ecs_get_const(w.ecs,row.entity,w.construction_state));
@@ -56,6 +60,14 @@ bool populate(ecsdb::Draft *draft,const ecsdb::SnapshotEntity &row,void *opaque)
     if(mobile){
         if(!world_actor_view(w,row.entity,&actor)||actor.appearance_code==UINT64_MAX)return false;
         appearance.appearance_code=actor.appearance_code;
+        // The visibility/owner gate above precedes all task/ledger reads.
+        // No extra dedicated match observation or all-actor work scan.
+        const auto &match=*ctx.match;ActorActionObservation observation{};
+        const auto site=actor_action_construction(match.orders,match.construction,row.entity);
+        if(!actor_action_observe(w,row.entity,site,match.logistics,&match.economy,match.combat,nullptr,&observation))return false;
+        auto *ledger=logistics_inventory(match.logistics);
+        if(inventory_has_container(ledger,row.entity)&&!inventory_visual_cargo(ledger,row.entity,&observation.sample.cargo))return false;
+        appearance.action=observation.sample;
     }
     StockSummary stock{};const bool private_stock=building&&world_owner(w,row.entity)==ctx.owner&&
         inventory_has_container(logistics_inventory(ctx.match->logistics),row.entity);
@@ -81,9 +93,18 @@ bool populate_deposit(ecsdb::Draft *draft,const ecsdb::SnapshotEntity &row,void 
         ecsdb::draft_set_native(draft,ctx.writer->deposit_render_index,&data);
 }
 struct Candidate {Projection *p;const uint8_t *fog;size_t cells;uint32_t count,deposit_count;bool owned;};
+bool reserve_candidate(Projection &p,uint32_t required){
+    if(required>p.limits.entity_rows)return false;
+    if(required<=p.candidate_capacity)return true;
+    uint32_t capacity=p.candidate_capacity?p.candidate_capacity:(p.limits.entity_rows<projection_limit?p.limits.entity_rows:projection_limit);
+    while(capacity<required)capacity=capacity>p.limits.entity_rows/2?p.limits.entity_rows:capacity*2;
+    auto *rows=static_cast<ProjectedEntity *>(realloc(p.candidate,size_t(capacity)*sizeof(ProjectedEntity)));
+    if(!rows)return false;
+    p.candidate=rows;p.candidate_capacity=capacity;return true;
+}
 bool visit(uint64_t id,ecsdb::Draft *row,void *opaque){
     auto &c=*static_cast<Candidate *>(opaque);
-    if(c.count==projection_limit)return false;
+    if(c.count>=c.p->limits.entity_rows)return false;
     const auto *transform=static_cast<const scene::Transform *>(ecsdb::draft_value(row,scene::transform_schema().key));
     const auto *health=static_cast<const Health *>(ecsdb::draft_value(row,health_schema.key));
     const auto *render=static_cast<const EntityRenderKey *>(ecsdb::draft_value(row,render_key.key));
@@ -93,7 +114,8 @@ bool visit(uint64_t id,ecsdb::Draft *row,void *opaque){
     const auto *stock=static_cast<const StockSummary *>(ecsdb::draft_value(row,stock_summary_schema().key));
     if(!transform||!render||!render->prefab[0]||render->visibility_cell>=c.cells||(!mobile&&!building)||mobile!=bool(appearance)||(health&&health->hp<=0)||
        (stock&&(!building||!c.owned))||(!c.owned&&fog_projection_at(c.fog,c.cells,render->visibility_cell)!=FOG_VISIBLE))return false;
-    auto &v=c.p->candidate[c.count++];v={id,*transform,health?*health:Health{},health!=nullptr,c.owned,mobile,building!=nullptr,building&&building->finished,stock!=nullptr,*render,stock?*stock:StockSummary{},appearance?appearance->appearance_code:0,0,0};
+    if(!reserve_candidate(*c.p,c.count+1))return false;
+    auto &v=c.p->candidate[c.count++];v={id,*transform,health?*health:Health{},health!=nullptr,c.owned,mobile,building!=nullptr,building&&building->finished,stock!=nullptr,*render,stock?*stock:StockSummary{},appearance?appearance->appearance_code:0,0,0,appearance?appearance->action:ActorActionSample{}};
     return true;
 }
 bool visit_deposit(uint64_t id,ecsdb::Draft *row,void *opaque){
@@ -107,13 +129,23 @@ bool visit_deposit(uint64_t id,ecsdb::Draft *row,void *opaque){
 }
 }
 const schema::Schema &entity_render_key_schema(){return render_key;}
-ProjectionWriter *projection_writer_create(const MatchRuntime *m){
-    if(!m)return nullptr;
+bool projection_limits_valid(ProjectionLimits limits){
+    // Canonical snapshot rows contain at least stable u64 ID and u32 payload size.
+    return limits.entity_rows&&limits.logical_bytes>=projection_wire_limit&&
+        limits.entity_rows<=limits.logical_bytes/(sizeof(uint64_t)+sizeof(uint32_t))&&
+        limits.entity_rows<=SIZE_MAX/(2*sizeof(ProjectedEntity))&&limits.entity_rows<=SIZE_MAX/sizeof(ecsdb::SnapshotEntity);
+}
+ProjectionLimits projection_limits_min(ProjectionLimits a,ProjectionLimits b){return {a.entity_rows<b.entity_rows?a.entity_rows:b.entity_rows,a.logical_bytes<b.logical_bytes?a.logical_bytes:b.logical_bytes};}
+uint32_t projection_equipment_rows_limit(ProjectionLimits limits){return uint32_t(limits.logical_bytes/(sizeof(uint64_t)+sizeof(VisualEquipmentRow)));}
+ProjectionWriter *projection_writer_create(const MatchRuntime *m,ProjectionLimits limits){
+    if(!m||!projection_limits_valid(limits))return nullptr;
     auto *w=static_cast<ProjectionWriter *>(calloc(1,sizeof(ProjectionWriter)));if(!w)return nullptr;
-    w->db=create_catalog();w->deposit_db=create_deposit_catalog();w->equipment=visual_equipment_writer_create(projection_equipment_limit);
+    w->limits=limits;w->rows=static_cast<ecsdb::SnapshotEntity *>(malloc(size_t(limits.entity_rows)*sizeof(ecsdb::SnapshotEntity)));
+    w->wire=static_cast<uint8_t *>(malloc(limits.logical_bytes));
+    w->db=create_catalog();w->deposit_db=create_deposit_catalog();w->equipment=visual_equipment_writer_create(projection_equipment_rows_limit(limits));
     if(w->db)w->draft=ecsdb::draft_create(w->db);
     if(w->deposit_db)w->deposit_draft=ecsdb::draft_create(w->deposit_db);
-    if(!w->draft||!w->deposit_draft||!w->equipment){projection_writer_destroy(w);return nullptr;}
+    if(!w->rows||!w->wire||!w->draft||!w->deposit_draft||!w->equipment){projection_writer_destroy(w);return nullptr;}
     for(uint32_t i=0;i<ecsdb::database_count(w->db);++i){
         const auto *schema=ecsdb::database_binding(w->db,i)->schema;
         if(schema==&scene::transform_schema())w->transform_index=i;
@@ -131,60 +163,34 @@ ProjectionWriter *projection_writer_create(const MatchRuntime *m){
     }
     return w;
 }
-void projection_writer_destroy(ProjectionWriter *w){if(w){ecsdb::draft_destroy(w->draft);ecsdb::database_destroy(w->db);ecsdb::draft_destroy(w->deposit_draft);ecsdb::database_destroy(w->deposit_db);visual_equipment_writer_destroy(w->equipment);free(w);}}
-bool projection_encode(ProjectionWriter *w,const MatchRuntime &m,ecs::EcsEntity owner,uint64_t signature,
-                       const uint8_t **bytes,size_t *size){
+void projection_writer_destroy(ProjectionWriter *w){if(w){detail::projection_index_destroy(w->index);ecsdb::draft_destroy(w->draft);ecsdb::database_destroy(w->db);ecsdb::draft_destroy(w->deposit_draft);ecsdb::database_destroy(w->deposit_db);visual_equipment_writer_destroy(w->equipment);free(w->rows);free(w->wire);free(w);}}
+static bool encode(ProjectionWriter *w,const MatchRuntime &m,ecs::EcsEntity owner,uint64_t signature,
+                       const uint8_t **bytes,size_t *size,bool batch,ProjectionLimits limits){
     if(!w||!bytes||!size)return false;
     *bytes=nullptr;*size=0;uint32_t player{};
-    if(!match_player_index(m,owner,&player))return false;
+    if(!projection_limits_valid(limits)||!match_player_index(m,owner,&player))return false;
+    limits=projection_limits_min(limits,w->limits);
     ProjectionEnvelope header{};header.columns=map_columns(m.world.map);header.rows=map_rows(m.world.map);header.fog_revision=fog_revision(m.fog,player);
     size_t cells{},fog_size{},prefix{},environment_size{};
     if(!header.fog_revision||!fog_projection_size(header.columns,header.rows,&cells,&fog_size)||cells!=map_cell_count(m.world.map)||
-       !schema::schema_wire_size(projection_envelope_schema(),&prefix)||prefix>sizeof(w->wire)||fog_size>sizeof(w->wire)-prefix||
-       !schema::schema_wire_size(environment_sample_schema,&environment_size)||environment_size>sizeof(w->wire)-prefix-fog_size)return false;
+       !schema::schema_wire_size(projection_envelope_schema(),&prefix)||prefix>size_t(limits.logical_bytes)||fog_size>size_t(limits.logical_bytes)-prefix||
+       !schema::schema_wire_size(environment_sample_schema,&environment_size)||environment_size>size_t(limits.logical_bytes)-prefix-fog_size)return false;
     const auto *environment=environment_sample(m.environment);
     if(!environment||!environment_sample_valid(*environment))return false;
     const auto *fog=fog_cells(m.fog,player);
-    const size_t body_capacity=sizeof(w->wire)-prefix-fog_size-environment_size;
-    uint32_t count=0,foreign=0,deposit_count=0;
-    auto collect=[&](ecs::EcsComponent required,ecs::EcsTypes excluded,bool buildings){
-        ecs::EcsQuery query{};ecs::EcsBatch batch{};
-        if(ecs::ecs_query_begin(m.world.ecs,{&required,1},excluded,&query)!=ecs::ECS_OK)return false;
-        ecs::EcsStatus status{};
-        while((status=ecs::ecs_query_next(&query,&batch))==ecs::ECS_OK){
-            for(uint32_t i=0;i<batch.count;++i){
-                const auto entity=batch.entities[i];ActorView actor{};BuildingView building{};uint32_t owner_player{};
-                if(!(buildings?world_building_view(m.world,entity,&building)!=nullptr:world_actor_view(m.world,entity,&actor)!=nullptr)||
-                   !world_alive(m.world,entity))continue;
-                const auto entity_owner=world_owner(m.world,entity);
-                if(!match_player_index(m,entity_owner,&owner_player))continue;
-                const auto *pose=static_cast<const scene::Transform *>(ecs::ecs_get_const(m.world.ecs,entity,m.world.scene.local));
-                if(!pose)return false;
-                if(entity_owner!=owner&&!match_visible(m,owner,pose->translation.x,pose->translation.z))continue;
-                const auto id=world_identity(m.world,entity);
-                if(!id||count+foreign==projection_limit)return false;
-                if(entity_owner==owner)w->rows[count++]={id,entity};
-                else w->rows[projection_limit-1-foreign++]={id,entity};
-            }
-        }
-        return status==ecs::ECS_END;
-    };
-    if(!collect(m.world.motion,{},false)||!collect(m.world.construction_state,{&m.world.motion,1},true))return false;
-    for(uint32_t i=0;i<m.economy.deposit_count;++i){
-        LogisticsAccess access{};uint32_t cell{};
-        if(!logistics_deposit_access(m.logistics,i,&access)||!map_world_to_cell(m.world.map,access.x,access.z,&cell))return false;
-        if(fog_at(m.fog,player,cell)!=FOG_VISIBLE)continue;
-        const auto entity=logistics_deposit_entity(m.logistics,i);const auto id=world_identity(m.world,entity);
-        if(!id||deposit_count==projection_deposit_limit)return false;
-        w->deposits[deposit_count++]={id,entity};
-    }
+    const size_t body_capacity=size_t(limits.logical_bytes)-prefix-fog_size-environment_size;
+    detail::ProjectionRows selected{w->rows,w->deposits,limits.entity_rows};
+    if(batch&&!w->index)w->index=detail::projection_index_create();
+    if(!(batch?detail::projection_collect_batch(w->index,m,player,&selected):detail::projection_collect(m,player,&selected)))return false;
+    const auto count=selected.own,foreign=selected.foreign,deposit_count=selected.deposit_count;
     const auto by_id=[](const auto &a,const auto &b){return a.id<b.id;};
     algorithm::heap_sort(w->rows,count,by_id);
-    auto *foreign_rows=w->rows+projection_limit-foreign;algorithm::heap_sort(foreign_rows,foreign,by_id);
+    auto *foreign_rows=w->rows+limits.entity_rows-foreign;algorithm::heap_sort(foreign_rows,foreign,by_id);
     algorithm::heap_sort(w->deposits,deposit_count,by_id);
-    size_t own_bytes{},other_bytes{},deposit_bytes{},equipment_bytes{};EncodeContext context{&m,w,owner,player};
-    if(ecsdb::snapshot_encode_drafts(w->draft,signature,m.tick,w->rows,count,populate,&context,w->wire+prefix,body_capacity,&own_bytes)!=ecsdb::SNAPSHOT_OK||
-       ecsdb::snapshot_encode_drafts(w->draft,signature,m.tick,foreign_rows,foreign,populate,&context,w->wire+prefix+own_bytes,body_capacity-own_bytes,&other_bytes)!=ecsdb::SNAPSHOT_OK||
+    size_t own_bytes{},other_bytes{},deposit_bytes{},equipment_bytes{};EncodeContext context{&m,w,owner,player,true};
+    if(ecsdb::snapshot_encode_drafts(w->draft,signature,m.tick,w->rows,count,populate,&context,w->wire+prefix,body_capacity,&own_bytes)!=ecsdb::SNAPSHOT_OK)return false;
+    context.owned_section=false;
+    if(ecsdb::snapshot_encode_drafts(w->draft,signature,m.tick,foreign_rows,foreign,populate,&context,w->wire+prefix+own_bytes,body_capacity-own_bytes,&other_bytes)!=ecsdb::SNAPSHOT_OK||
        ecsdb::snapshot_encode_drafts(w->deposit_draft,signature,m.tick,w->deposits,deposit_count,populate_deposit,&context,w->wire+prefix+own_bytes+other_bytes,body_capacity-own_bytes-other_bytes,&deposit_bytes)!=ecsdb::SNAPSHOT_OK||
        !visual_equipment_encode(w->equipment,m,signature,w->rows,count,foreign_rows,foreign,w->wire+prefix+own_bytes+other_bytes+deposit_bytes,
                                 body_capacity-own_bytes-other_bytes-deposit_bytes,&equipment_bytes))return false;
@@ -196,18 +202,21 @@ bool projection_encode(ProjectionWriter *w,const MatchRuntime &m,ecs::EcsEntity 
        !schema::schema_wire_encode(projection_envelope_schema(),&header,w->wire,prefix))return false;
     *size=end+environment_size+fog_size;*bytes=w->wire;return true;
 }
-bool projection_init(Projection *p,uint64_t signature){
-    if(!p||p->catalog||!signature)return false;
+bool projection_encode(ProjectionWriter *w,const MatchRuntime &m,ecs::EcsEntity owner,uint64_t signature,const uint8_t **bytes,size_t *size,ProjectionLimits limits){return encode(w,m,owner,signature,bytes,size,false,limits);}
+bool projection_encode_batch(ProjectionWriter *w,const MatchRuntime &m,ecs::EcsEntity owner,uint64_t signature,const uint8_t **bytes,size_t *size,ProjectionLimits limits){return encode(w,m,owner,signature,bytes,size,true,limits);}
+void projection_writer_invalidate(ProjectionWriter *w){if(w)detail::projection_index_invalidate(w->index);}
+ProjectionIndexStats projection_writer_index_stats(const ProjectionWriter *w){return w?detail::projection_index_stats(w->index):ProjectionIndexStats{};}
+bool projection_init(Projection *p,uint64_t signature,ProjectionLimits limits){
+    if(!p||p->catalog||!signature||!projection_limits_valid(limits))return false;
+    p->limits=limits;
     p->catalog=create_catalog();p->deposit_catalog=create_deposit_catalog();p->equipment_catalog=visual_equipment_catalog();
     if(p->catalog)p->draft=ecsdb::draft_create(p->catalog);
     if(p->deposit_catalog)p->deposit_draft=ecsdb::draft_create(p->deposit_catalog);
     if(p->equipment_catalog)p->equipment_draft=ecsdb::draft_create(p->equipment_catalog);
-    p->current=static_cast<ProjectedEntity *>(calloc(projection_limit,sizeof(ProjectedEntity)));
-    p->candidate=static_cast<ProjectedEntity *>(calloc(projection_limit,sizeof(ProjectedEntity)));
     p->deposits=static_cast<ProjectedDeposit *>(calloc(projection_deposit_limit,sizeof(ProjectedDeposit)));
     p->deposit_candidate=static_cast<ProjectedDeposit *>(calloc(projection_deposit_limit,sizeof(ProjectedDeposit)));
     p->fog_wire=static_cast<uint8_t *>(calloc(fog_wire_limit,1));p->fog_candidate=static_cast<uint8_t *>(calloc(fog_wire_limit,1));
-    if(!p->draft||!p->current||!p->candidate||!p->deposit_draft||!p->equipment_draft||!p->deposits||!p->deposit_candidate||!p->fog_wire||!p->fog_candidate){projection_destroy(p);return false;}
+    if(!p->draft||!p->deposit_draft||!p->equipment_draft||!p->deposits||!p->deposit_candidate||!p->fog_wire||!p->fog_candidate){projection_destroy(p);return false;}
     p->content_signature=signature;return true;
 }
 void projection_destroy(Projection *p){
@@ -219,7 +228,7 @@ void projection_destroy(Projection *p){
     free(p->current);free(p->candidate);free(p->deposits);free(p->deposit_candidate);free(p->fog_wire);free(p->fog_candidate);*p={};
 }
 bool projection_apply(Projection *p,const void *wire,size_t size,uint64_t tick,uint64_t ordinal,uint64_t processed){
-    if(!p||!p->draft||!ordinal||ordinal<=p->ordinal||tick<p->tick||processed<p->processed_order||size>projection_wire_limit)return false;
+    if(!p||!p->draft||!ordinal||ordinal<=p->ordinal||tick<p->tick||processed<p->processed_order||size>p->limits.logical_bytes)return false;
     size_t prefix{},cells{},fog_size{},environment_size{};ProjectionEnvelope h{};
     if(!wire||!schema::schema_wire_size(projection_envelope_schema(),&prefix)||size<prefix||
        !schema::schema_wire_decode(projection_envelope_schema(),wire,prefix,&h)||
@@ -247,14 +256,14 @@ bool projection_apply(Projection *p,const void *wire,size_t size,uint64_t tick,u
     if(!fog_projection_validate(fog,fog_size,cells)||
        (h.fog_revision==p->fog.revision&&memcmp(fog,p->fog_wire,fog_size)))return false;
     Candidate c{p,fog,cells,0,0,true};ecsdb::SnapshotMetadata metadata{};
-    if(ecsdb::snapshot_visit(p->draft,owned,h.own_bytes,p->content_signature,projection_limit,visit,&c,&metadata)!=ecsdb::SNAPSHOT_OK||
+    if(ecsdb::snapshot_visit(p->draft,owned,h.own_bytes,p->content_signature,p->limits.entity_rows,visit,&c,&metadata)!=ecsdb::SNAPSHOT_OK||
        metadata.tick!=tick||metadata.entity_count!=c.count)return false;
     const auto own_count=c.count;c.owned=false;
-    if(ecsdb::snapshot_visit(p->draft,foreign,h.foreign_bytes,p->content_signature,projection_limit-own_count,visit,&c,&metadata)!=ecsdb::SNAPSHOT_OK||
+    if(ecsdb::snapshot_visit(p->draft,foreign,h.foreign_bytes,p->content_signature,p->limits.entity_rows-own_count,visit,&c,&metadata)!=ecsdb::SNAPSHOT_OK||
        metadata.tick!=tick||metadata.entity_count!=c.count-own_count||
        ecsdb::snapshot_visit(p->deposit_draft,deposits,h.deposit_bytes,p->content_signature,projection_deposit_limit,visit_deposit,&c,&metadata)!=ecsdb::SNAPSHOT_OK||
        metadata.tick!=tick||metadata.entity_count!=c.deposit_count||
-       !visual_equipment_decode(p->equipment_draft,equipment,h.equipment_bytes,p->content_signature,tick,projection_equipment_limit,&p->equipment_candidate))return false;
+       !visual_equipment_decode(p->equipment_draft,equipment,h.equipment_bytes,p->content_signature,tick,projection_equipment_rows_limit(p->limits),&p->equipment_candidate))return false;
     algorithm::heap_sort(p->candidate,c.count,[](const auto &a,const auto &b){return a.id<b.id;});
     for(uint32_t i=1;i<c.count;++i)if(p->candidate[i-1].id==p->candidate[i].id)return false;
     uint32_t entity=0;for(uint32_t i=0;i<c.deposit_count;++i){
@@ -279,6 +288,7 @@ bool projection_apply(Projection *p,const void *wire,size_t size,uint64_t tick,u
     memcpy(p->fog_candidate,fog,fog_size);
     const auto old_equipment=p->equipment;p->equipment=p->equipment_candidate;p->equipment_candidate=old_equipment;
     auto *old=p->current;p->current=p->candidate;p->candidate=old;p->count=c.count;
+    const auto old_capacity=p->entity_capacity;p->entity_capacity=p->candidate_capacity;p->candidate_capacity=old_capacity;
     auto *old_deposits=p->deposits;p->deposits=p->deposit_candidate;p->deposit_candidate=old_deposits;p->deposit_count=c.deposit_count;
     auto *old_fog=p->fog_wire;p->fog_wire=p->fog_candidate;p->fog_candidate=old_fog;p->fog={h.columns,h.rows,h.fog_revision,fog_size};
     p->environment=environment;p->tick=tick;p->ordinal=ordinal;p->processed_order=processed;return true;

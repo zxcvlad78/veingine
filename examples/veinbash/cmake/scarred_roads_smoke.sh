@@ -45,6 +45,7 @@ test ! -e "$root/collision"
 grep -q 'valid-CRC corrupt restore rejection, exact MatchSave reload PASS' "$out/native.log"
 grep -q 'effective combat support, removal and exact saved reservation PASS' "$out/native.log"
 grep -q 'valid-CRC stale reservation rejected, exact saved missing region and replacement PASS' "$out/native.log"
+grep -q 'Scarred multi-region boundary: both human rigs, actual regional impact and finite left replacement, boot ownership, exact MatchSave reload PASS' "$out/native.log"
 dir="$root/stage/mods/scarred_roads"
 cp "$dir/match.lua" "$root/match.lua"
 cp "$dir/anatomy.schema" "$root/anatomy.schema"
@@ -94,8 +95,19 @@ cp "$root/anatomy.schema" "$dir/anatomy.schema"
 grep -q '1 resolved mods).*scenario=mods/scarred_roads/scenario.lua' "$out/menu.log"
 grep -q 'actual ECS Start created and rendered match PASS' "$out/menu.log"
 "$client" --asset-pack "$root/scarred.vngpck" --menu-smoke-session --menu-equipment-capture "$out/brace" >"$out/equipment.log" 2>&1 || { cat "$out/equipment.log";exit 1; }
-grep -q 'actual lost region releases and hides brace, no prosthesis visual PASS' "$out/equipment.log"
-for phase in before equipped removed before-loss lost replacement; do test -s "$out/brace-$phase.bmp";done
+grep -q 'actual lost distal body+sleeve removed, stump/replacement exclusive, no structural churn when unchanged PASS' "$out/equipment.log"
+for phase in before equipped removed before-loss lost stump-before replacement stump-after replacement-again; do test -s "$out/brace-$phase.bmp";done
+# Independently captured native authority save, restored through actual
+# retained SDL menu with the exact selected mod and reconstructed sections.
+mkdir "$root/saves"
+cp "$root/scarred.save.support.replacement" "$root/saves/smoke.vbsave"
+"$client" --asset-pack "$root/scarred.vngpck" --save-dir "$root/saves" --menu-smoke-load --menu-equipment-capture "$out/brace" >"$out/restored.log" 2>&1 || { cat "$out/restored.log";exit 1; }
+grep -q 'missing distal region + exact equipped replacement reconstructed at launch, detach/reinstall sparse visual PASS' "$out/restored.log"
+for phase in restored restored-stump restored-replacement; do test -s "$out/brace-$phase.bmp";done
+cp "$root/scarred.save.regions" "$root/saves/smoke.vbsave"
+"$client" --asset-pack "$root/scarred.vngpck" --save-dir "$root/saves" --menu-smoke-load --menu-equipment-capture "$out/brace" >"$out/multi.log" 2>&1 || { cat "$out/multi.log";exit 1; }
+grep -q 'Scarred restored multi-region: both actual human rigs, simultaneous missing regions, section-only boot reservation/no dummy mesh, left replacement exclusive PASS' "$out/multi.log"
+for phase in multi-roadwarden multi-roadwarden-stump multi-roadwarden-replacement multi-salvager; do test -s "$out/brace-$phase.bmp";done
 # Same joint count is not enough: select a real incompatible native mesh
 # from the other authored rig while keeping the original binding/material.
 cp "$dir/visuals.lua" "$root/correct-visuals.lua"
@@ -106,5 +118,45 @@ if "$client" --assets "$root/stage" --menu-smoke-session >"$out/rig-mismatch.log
 fi
 ! grep -q 'actual ECS Start created and rendered match PASS' "$out/rig-mismatch.log"
 grep -F 'Wearable rig mismatch: mods/scarred_roads/assets/models/salvager_ashwood_left_armature.skmesh' "$out/rig-mismatch.log"
-cat "$out/native.log" "$out/menu.log" "$out/equipment.log"
+cp "$root/correct-visuals.lua" "$dir/visuals.lua"
+reject_visual(){
+    if "$client" --assets "$root/stage" --menu-smoke-session >"$out/$1.log" 2>&1; then
+        cat "$out/$1.log";exit 1
+    fi
+    ! grep -q 'actual ECS Start created and rendered match PASS' "$out/$1.log"
+}
+sed 's/field=arm,present=body\[arm\]/field=side=="right" and "absent_region" or arm,present=body[arm]/' "$root/correct-visuals.lua" >"$dir/visuals.lua"
+reject_visual section-unknown-region
+grep -F 'Unbound anatomy region or incompatible replacement:' "$out/section-unknown-region.log"
+sed 's/cover_resource=item/cover_resource=side=="right" and "ashwood_right_armature" or item/' "$root/correct-visuals.lua" >"$dir/visuals.lua"
+reject_visual section-wrong-cover
+grep -F 'Unbound anatomy region or incompatible replacement:' "$out/section-wrong-cover.log"
+sed 's/present=body\[arm\],missing=stump/present=fit.rig=="roadwarden" and side=="right" and "mods\/scarred_roads\/assets\/models\/salvager_rigged_right_forearm.skmesh" or body[arm],missing=stump/' "$root/correct-visuals.lua" >"$dir/visuals.lua"
+reject_visual section-rig-mismatch
+grep -F 'Region section rig mismatch: mods/scarred_roads/assets/models/salvager_rigged_right_forearm.skmesh' "$out/section-rig-mismatch.log"
+cp "$root/correct-visuals.lua" "$dir/visuals.lua"
+sed 's/min_pixels=level.min_pixels/min_pixels=level.min_pixels+(i==1 and string.find(stem,"_right_forearm",1,true) and 1 or 0)/' "$root/correct-visuals.lua" >"$dir/visuals.lua"
+reject_visual section-lod-mismatch
+grep -F 'region section LOD threshold differs from core' "$out/section-lod-mismatch.log"
+sed 's/section(arm,sleeves\[arm\],torso.slot,torso.resource)/&; &/' "$root/correct-visuals.lua" >"$dir/visuals.lua"
+reject_visual section-duplicate
+grep -F 'duplicate region section' "$out/section-duplicate.log"
+sed '/section(leg,footwear\[leg\],boots.slot,boots.resource)/d' "$root/correct-visuals.lua" >"$dir/visuals.lua"
+reject_visual coreless-empty
+grep -F 'section-only wearable has no region section' "$out/coreless-empty.log"
+sed 's/min_pixels=level.min_pixels/min_pixels=level.min_pixels+(i==1 and string.find(stem,"_boots_left_lower_leg",1,true) and 1 or 0)/' "$root/correct-visuals.lua" >"$dir/visuals.lua"
+reject_visual coreless-peer-lod
+grep -F 'region section LOD threshold differs from core' "$out/coreless-peer-lod.log"
+sed 's/cover_slot=support,cover_resource=item/cover_slot=boots.slot,cover_resource=boots.resource/' "$root/correct-visuals.lua" >"$dir/visuals.lua"
+reject_visual coreless-cover
+grep -F 'Region section has no compatible wearable or visible cover:' "$out/coreless-cover.log"
+cp "$root/correct-visuals.lua" "$dir/visuals.lua"
+cp "$dir/client.lua" "$root/correct-client.lua"
+sed 's/data.presentation.max_entities=12731/data.presentation.max_entities=12730/' "$root/correct-client.lua" >"$dir/client.lua"
+if "$client" --assets "$root/stage" --menu-smoke-session --menu-equipment-capture "$out/insufficient" >"$out/section-capacity.log" 2>&1; then
+    cat "$out/section-capacity.log";exit 1
+fi
+grep -F 'Client presentation entity ceiling is insufficient' "$out/section-capacity.log"
+cp "$root/correct-client.lua" "$dir/client.lua"
+cat "$out/native.log" "$out/menu.log" "$out/equipment.log" "$out/restored.log" "$out/multi.log"
 printf '%s\n' 'Scarred Roads: malformed author definitions reject before HEADLESS_READY, packed native SDL/OpenGL menu PASS'

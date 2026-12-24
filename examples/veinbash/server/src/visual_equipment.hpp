@@ -1,10 +1,11 @@
 #pragma once
 #include "simulation/match/match.hpp"
+#include "simulation/actors/action_sample.hpp"
 #include "veingine/ecsdb/snapshot.hpp"
 namespace veingine::examples::veinbash::server {
 // These ordinals identify immutable authored slot/resource keys in the exact
 // already-matched catalog. No quantity, durability, item instance or seed.
-struct ActorVisualKey {uint64_t appearance_code;};
+struct ActorVisualKey {uint64_t appearance_code;ActorActionSample action;};
 struct VisualEquipmentRow {uint64_t actor;uint32_t slot,resource;};
 struct VisualEquipmentList {VisualEquipmentRow *rows{};uint32_t count{},capacity{};};
 const schema::Schema &actor_visual_key_schema();

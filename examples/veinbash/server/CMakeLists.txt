@@ -21,7 +21,7 @@ if(NOT UNIX OR APPLE)
     message(FATAL_ERROR "Dedicated server currently requires the Linux monotonic clock and confined AssetServer backend")
 endif()
 
-add_library(veinbash_server_transport STATIC src/protocol.cpp src/transport.cpp src/projection.cpp src/projection_fog.cpp src/visual_equipment.cpp src/stock.cpp src/projection_client.cpp src/remote_client.cpp src/security_config.cpp src/admission.cpp)
+add_library(veinbash_server_transport STATIC src/protocol.cpp src/transport.cpp src/projection.cpp src/projection_collection.cpp src/projection_fog.cpp src/visual_equipment.cpp src/stock.cpp src/projection_chunk.cpp src/projection_client.cpp src/remote_client.cpp src/security_config.cpp src/admission.cpp)
 target_include_directories(veinbash_server_transport PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(veinbash_server_transport PUBLIC veinbash_sim veingine::rpc PRIVATE veingine::algorithm veingine::assets)
 if(VEINGINE_NET_TLS)
@@ -56,7 +56,30 @@ if(VEINBASH_SERVER_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS)
         "$<TARGET_FILE:veinbash_dedicated>" "${CMAKE_CURRENT_SOURCE_DIR}/../assets")
     # The remote stock-choice helper is CPU-only; test it against actual
     # authority here without adding any UI/renderer to the dedicated binary.
-    add_executable(veinbash_loopback_test tests/loopback_test.cpp src/assets.cpp ../remote/src/haul_input.cpp ../remote/src/order_input.cpp ../remote/src/production_input.cpp ../remote/src/motion_track.cpp)
+    add_executable(veinbash_snapshot_chunk_test tests/snapshot_chunk_test.cpp src/assets.cpp)
+    target_link_libraries(veinbash_snapshot_chunk_test PRIVATE veinbash_server_transport veingine::assets veingine::loop)
+    target_compile_features(veinbash_snapshot_chunk_test PRIVATE cxx_std_20)
+    target_compile_options(veinbash_snapshot_chunk_test PRIVATE -Wall -Wextra -Wpedantic)
+    set_target_properties(veinbash_snapshot_chunk_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_executable(veinbash_projection_index_test tests/projection_index_test.cpp src/assets.cpp)
+    target_link_libraries(veinbash_projection_index_test PRIVATE veinbash_server_transport veingine::assets veingine::loop)
+    target_compile_features(veinbash_projection_index_test PRIVATE cxx_std_20)
+    target_compile_options(veinbash_projection_index_test PRIVATE -Wall -Wextra -Wpedantic)
+    set_target_properties(veinbash_projection_index_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME veinbash_projection_index COMMAND veinbash_projection_index_test "${CMAKE_CURRENT_SOURCE_DIR}/../assets")
+    find_program(VEINGINE_PROJECTION_TEST_PYTHON python3)
+    if(VEINGINE_PROJECTION_TEST_PYTHON)
+        add_test(NAME veinbash_projection_index_probe COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/cmake/projection_index_probe.sh"
+            "$<TARGET_FILE:veinbash_projection_index_test>" "${CMAKE_CURRENT_SOURCE_DIR}/../assets"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/multiseat" "${VEINGINE_PROJECTION_TEST_PYTHON}")
+        set_tests_properties(veinbash_projection_index_probe PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
+        add_test(NAME veinbash_snapshot_chunks COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/cmake/snapshot_chunks.sh"
+            "$<TARGET_FILE:veinbash_snapshot_chunk_test>" "${CMAKE_CURRENT_SOURCE_DIR}/../assets"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/multiseat" "${VEINGINE_PROJECTION_TEST_PYTHON}")
+        set_tests_properties(veinbash_snapshot_chunks PROPERTIES TIMEOUT 90 RUN_SERIAL TRUE)
+
+    endif()
+    add_executable(veinbash_loopback_test tests/loopback_test.cpp src/assets.cpp ../remote/src/haul_input.cpp ../remote/src/order_input.cpp ../remote/src/production_input.cpp ../remote/src/motion_track.cpp ../remote/src/action_track.cpp)
     target_include_directories(veinbash_loopback_test PRIVATE "../remote/src")
     target_link_libraries(veinbash_loopback_test PRIVATE veinbash_server_transport veingine::assets veingine::loop)
     target_compile_features(veinbash_loopback_test PRIVATE cxx_std_20)
@@ -127,6 +150,12 @@ if(VEINBASH_SERVER_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS)
             "$<TARGET_FILE:veinbash_dedicated>" "$<TARGET_FILE:veinbash_admission_game_client>"
             "${CMAKE_CURRENT_SOURCE_DIR}/../assets" "${CMAKE_CURRENT_SOURCE_DIR}/tests/multiseat" "${VEINGINE_PYTHON_TEST_TOOL}")
         set_tests_properties(veinbash_dedicated_admission PROPERTIES TIMEOUT 60)
+        add_test(NAME veinbash_snapshot_chunks_live COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/../../../modules/session/tests/tls_fixture.sh"
+            "${VEINGINE_OPENSSL_TEST_TOOL}" /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/cmake/snapshot_chunks_live.sh"
+            "$<TARGET_FILE:veinbash_dedicated>" "$<TARGET_FILE:veinbash_snapshot_chunk_test>"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../assets" "${CMAKE_CURRENT_SOURCE_DIR}/tests/multiseat" "${VEINGINE_PYTHON_TEST_TOOL}")
+        set_tests_properties(veinbash_snapshot_chunks_live PROPERTIES TIMEOUT 90 RUN_SERIAL TRUE)
+
         if(CMAKE_SYSTEM_NAME STREQUAL "Linux") # TCP_INFO and /proc RSS measurements
             add_executable(veinbash_admission_scaling_client tests/admission_scaling_client.cpp src/assets.cpp)
             target_link_libraries(veinbash_admission_scaling_client PRIVATE veinbash_server_transport veingine::assets veingine::loop)

@@ -91,7 +91,7 @@ namespace {
 // Immutable presentation text remains in the content arena, rather than
 // consuming half a kilobyte per live entity. All actual stat payloads and
 // additional user-defined schemas (including tags) bind directly to ECS.
-bool metadata_schema(const schema::Schema *s){return s==&identity_schema||s==&mesh_schema||s==&appearance_schema;}
+bool metadata_schema(const schema::Schema *s){return s==&identity_schema||s==&mesh_schema||s==&appearance_schema||s==&cargo_visible_schema;}
 bool register_bundle_payloads(World &w,uint32_t limit){
     uint32_t native_count{},custom_count{};
     const auto *native=prefab_schemas(&native_count);

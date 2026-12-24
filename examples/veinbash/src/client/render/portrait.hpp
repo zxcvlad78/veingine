@@ -9,7 +9,7 @@ struct ClientPortrait {
     renderer3d::RenderItem *items{};ecs::EcsEntity *children{};uint32_t capacity{};
     graphics::RenderTarget hdr{},display{};
     PortraitSettings settings{};
-    ecs::EcsEntity entity{};
+    ecs::EcsEntity entity{},source{};
     uint64_t rendered_ns{};
     uint32_t refreshed{},submitted{};
     bool ready{};
@@ -26,6 +26,13 @@ bool client_portrait_draw(ClientPortrait *,const PresentationWorld &,const rende
                           const ActorVisualComponents &,const ClientAssets &,ecs::EcsComponent lod,
                           const renderer3d::LitProgram &,renderer3d::PostPass *,ecs::EcsEntity selected,
                           bool actor_mode,uint64_t now_ns,double visual_seconds,graphics::RenderError *);
+// Both local and remote presentation worlds borrow the actual ECS render
+// proxy. Identity is the caller's generational selection key; source is
+// the current render proxy. Neither contains or executes simulation state.
+bool client_portrait_draw_proxy(ClientPortrait *,ecs::EcsWorld *,const renderer3d::RenderComponents &,
+                                const ActorVisualComponents &,const ClientAssets &,ecs::EcsComponent lod,
+                                const renderer3d::LitProgram &,renderer3d::PostPass *,ecs::EcsEntity identity,
+                                ecs::EcsEntity source,bool actor_mode,uint64_t now_ns,double visual_seconds,graphics::RenderError *);
 // Opaque display-encoded sRGB texture, flipped Y when drawing in UI:
 // ui_image(...,{0,1,1,-1},id,white). Returns zero if current identity mismatch.
 uint32_t client_portrait_texture(const ClientPortrait *,ecs::EcsEntity selected);

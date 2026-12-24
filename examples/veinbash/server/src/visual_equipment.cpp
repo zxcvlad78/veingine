@@ -4,10 +4,18 @@
 #include <stdlib.h>
 namespace veingine::examples::veinbash::server {
 namespace {
-constexpr schema::Property appearance_fields[]{{"appearance","Actual authored appearance choice",schema::PropertyType::u64,offsetof(ActorVisualKey,appearance_code),0}};
-bool valid_appearance(const void *p){return static_cast<const ActorVisualKey *>(p)->appearance_code!=UINT64_MAX;}
-constexpr schema::Schema appearance{"veinbash.view.actor_visual","Visible actor appearance",appearance_fields,nullptr,
-    {sizeof(ActorVisualKey),alignof(ActorVisualKey),ecs::ECS_ARCHETYPE},1,false,valid_appearance};
+#define ACTION_FIELD(n,t) {#n,#n,schema::PropertyType::t,offsetof(ActorVisualKey,action)+offsetof(ActorActionSample,n),0}
+constexpr schema::Property appearance_fields[]{
+    {"appearance","Actual authored appearance choice",schema::PropertyType::u64,offsetof(ActorVisualKey,appearance_code),0},
+    ACTION_FIELD(kind,u32),ACTION_FIELD(tool,u32),ACTION_FIELD(cargo,u32),ACTION_FIELD(flags,u32),
+    ACTION_FIELD(phase,f32),ACTION_FIELD(face_x,f32),ACTION_FIELD(face_z,f32)};
+#undef ACTION_FIELD
+bool valid_appearance(const void *p){
+    const auto &v=*static_cast<const ActorVisualKey *>(p);
+    return v.appearance_code!=UINT64_MAX&&actor_action_sample_valid(v.action);
+}
+constexpr schema::Schema appearance{"veinbash.view.actor_visual","Visible actor appearance and action",appearance_fields,nullptr,
+    {sizeof(ActorVisualKey),alignof(ActorVisualKey),ecs::ECS_ARCHETYPE},uint32_t(sizeof(appearance_fields)/sizeof(*appearance_fields)),false,valid_appearance};
 constexpr schema::Property equipment_fields[]{
     {"actor","Projected actor stable identity",schema::PropertyType::u64,offsetof(VisualEquipmentRow,actor),0},
     {"slot","Authored equipment slot ordinal",schema::PropertyType::u32,offsetof(VisualEquipmentRow,slot),0},

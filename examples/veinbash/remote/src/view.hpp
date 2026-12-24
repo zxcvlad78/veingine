@@ -2,8 +2,10 @@
 #include "remote_assets.hpp"
 #include "remote_client.hpp"
 #include "motion_track.hpp"
+#include "action_track.hpp"
 #include "hud.hpp"
 #include "client/render/actor_visuals.hpp"
+#include "client/render/portrait.hpp"
 #include "client/render/environment_view.hpp"
 #include "client/render/weather_fx.hpp"
 #include "veingine/renderer3d/shadow.hpp"
@@ -11,7 +13,7 @@
 #include "veingine/scene/hierarchy.hpp"
 namespace veingine::examples::veinbash::remote {
 namespace r3=renderer3d;
-struct Proxy {uint64_t id;ecs::EcsEntity entity;uint32_t definition;bool building,finished,rigged;uint64_t appearance_code;MotionTrack motion;};
+struct Proxy {uint64_t id;ecs::EcsEntity entity;uint32_t definition;bool building,finished,rigged;uint64_t appearance_code;MotionTrack motion;ActionTrack action;};
 struct DepositProxy {uint64_t id;ecs::EcsEntity entity;uint32_t ordinal;};
 struct View {
     Assets *assets;
@@ -20,6 +22,7 @@ struct View {
     scene::Hierarchy *hierarchy;
     r3::RenderComponents ids;
     ActorVisualComponents visual;
+    ClientPortrait portrait;
     r3::RenderScratch *render;
     r3::ShadowPass *shadow;
     r3::PostPass *post;
@@ -43,6 +46,9 @@ void view_close(View *);
 bool view_sync(View &,const server::Projection &);
 bool view_draw(View &,const server::RemoteClient *,uint64_t now_ms,double seconds);
 bool view_capture(View &,const char *);
+bool view_portrait(View &,const server::Projection &,uint64_t selection,uint64_t now_ns,double visual_seconds);
+uint32_t view_portrait_texture(const View &,const server::Projection &,uint64_t selection);
+bool view_portrait_readback(View &,void *pixels,size_t capacity);
 bool view_visual_stats(View &,const server::Projection &,uint64_t actor,ActorVisualStats *);
 const scene::Transform *view_presented_pose(const View &,const server::Projection &,uint32_t row);
 uint64_t view_pick(const View &,const server::Projection &,float x,float y,bool hostile=false);

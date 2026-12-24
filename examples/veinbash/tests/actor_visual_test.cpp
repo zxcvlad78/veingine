@@ -1,6 +1,7 @@
 #include "../../../tests/skeleton_fixture.hpp"
 #include "asset_wait.hpp"
 #include "client/render/actor_visuals.hpp"
+#include "client/render/actor_sections.hpp"
 #include "client/assets/lod.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
@@ -109,10 +110,130 @@ static void construction_lod(v::ClientAssets &assets,e::EcsWorld *world,const r:
     assets.lod_sets=nullptr;assets.lod_count=0;assets.lod_offsets=nullptr;assets.lod_triangles=nullptr;
     assets.lod_triangle_capacity=0;assets.prepared_lods={};
 }
+// Renderer lifecycle fixture only: callback inputs simulate a validated
+// reader; actual anatomical authority/finite crafting is tested through SDL.
+struct SectionRead {bool missing{},covered{};};
+static bool section_slot(void *opaque,uint32_t slot,uint32_t *resource){
+    const auto &read=*static_cast<const SectionRead *>(opaque);
+    if(slot==0)*resource=7;
+    else if(slot==1)*resource=read.covered?8:v::inventory_no_item;
+    else return false;
+    return true;
+}
+static bool section_region(void *opaque,v::AnatomyRegionRef,bool *missing){
+    *missing=static_cast<const SectionRead *>(opaque)->missing;return true;
+}
+static void sparse_regions(){
+    auto *world=e::ecs_create({4,32,32});check(world,"region fixture world");
+    s::SceneComponents scene{};r::RenderComponents ids{};v::ActorVisualComponents visual{};
+    check(s::scene_register(world,&scene)==e::ECS_OK&&r::render_register(world,scene,&ids)==e::ECS_OK&&
+          v::actor_visual_register_proxy(world,&visual),"region fixture register");
+    e::EcsEntity proxy{},body{};const e::EcsComponent required[]{ids.mesh,ids.skin};
+    check(e::ecs_spawn(world,{nullptr,0},&proxy)==e::ECS_OK&&e::ecs_spawn(world,{required,2},&body)==e::ECS_OK,"region fixture body");
+    v::RegionSectionAsset sections[2]{};sections[0].present={1,1,1};sections[0].missing={1,2,1};
+    sections[0].cover_slot=1;sections[0].cover_resource=8;
+    sections[1].present={1,3,1};sections[1].slot=0;sections[1].resource=7;
+    v::ActorSkinAsset skin{};skin.sections=sections;skin.section_count=2;
+    v::ClientAssets assets{};SectionRead source{};const v::ActorVisualRead read{&source,section_slot,nullptr,section_region};
+    uint32_t count{};e::EcsEntity intact[2]{},current[2]{};
+    check(!v::actor_regions_attach(world,ids,visual,assets,skin,proxy,body,{&source,section_slot})&&e::ecs_entity_count(world)==2,"missing reader fails before creating sections");
+    check(v::actor_regions_attach(world,ids,visual,assets,skin,proxy,body,read)&&
+          v::actor_regions_parts(world,visual,proxy,intact,2,&count)&&count==2&&e::ecs_entity_count(world)==4,"only actual visible sections allocate");
+    const auto initial=e::ecs_stats(world);
+    const r::SkinRenderer pose{{1,9,1},2,3,.5f};bool dirty{};
+    for(uint32_t i=0;i<1000;++i)check(v::actor_regions_update(world,ids,visual,assets,skin,proxy,pose,read,&dirty)&&!dirty,"unchanged region state has no structural work");
+    check(v::actor_regions_parts(world,visual,proxy,current,2,&count)&&count==2&&current[0]==intact[0]&&current[1]==intact[1]&&
+          e::ecs_stats(world).allocated_bytes==initial.allocated_bytes,"same entity generations and bytes after 1000 updates");
+    source.missing=true;
+    check(v::actor_regions_update(world,ids,visual,assets,skin,proxy,pose,read,&dirty)&&dirty&&e::ecs_entity_count(world)==4&&
+          v::actor_regions_reconcile(world,ids,visual,assets,skin,proxy,body,read)&&v::actor_regions_parts(world,visual,proxy,current,2,&count)&&count==1&&
+          current[0]==intact[0]&&!e::ecs_alive(world,intact[1])&&e::ecs_entity_count(world)==3,"loss retires sleeve and switches body slot without structural query mutation");
+    source.covered=true;
+    check(v::actor_regions_update(world,ids,visual,assets,skin,proxy,pose,read,&dirty)&&dirty&&
+          v::actor_regions_reconcile(world,ids,visual,assets,skin,proxy,body,read)&&v::actor_regions_parts(world,visual,proxy,nullptr,0,&count)&&!count&&
+          !e::ecs_alive(world,intact[0])&&e::ecs_entity_count(world)==2,"covered stump is retired, not a hidden unused child");
+    source.covered=false;
+    check(v::actor_regions_update(world,ids,visual,assets,skin,proxy,pose,read,&dirty)&&dirty&&
+          v::actor_regions_reconcile(world,ids,visual,assets,skin,proxy,body,read)&&v::actor_regions_parts(world,visual,proxy,current,2,&count)&&
+          count==1&&current[0]!=intact[0]&&v::actor_regions_detach(world,visual,proxy)&&e::ecs_entity_count(world)==2,"uncover recreates valid generation then cleans all children");
+    // A one-free-entity limit fails on the second section; attach rolls back
+    // both the first child and its sparse list, leaving no orphan.
+    e::EcsEntity blocker{};check(e::ecs_spawn(world,{nullptr,0},&blocker)==e::ECS_OK,"reserve one remaining entity");
+    source.missing=false;
+    check(!v::actor_regions_attach(world,ids,visual,assets,skin,proxy,body,read)&&
+          v::actor_regions_parts(world,visual,proxy,nullptr,0,&count)&&!count&&e::ecs_entity_count(world)==3,"bounded partial attach rollback");
+    printf("Sparse sections CPU: 1000 unchanged updates, exact bytes %zu, visible count 2->1->0->1; capacity rollback PASS\n",initial.allocated_bytes);
+    e::ecs_destroy(world);
+}
 static bool same(const s::Transform &a,const s::Transform &b){
     return a.translation.x==b.translation.x&&a.translation.y==b.translation.y&&a.translation.z==b.translation.z&&
            a.rotation.x==b.rotation.x&&a.rotation.y==b.rotation.y&&a.rotation.z==b.rotation.z&&a.rotation.w==b.rotation.w&&
            a.scale.x==b.scale.x&&a.scale.y==b.scale.y&&a.scale.z==b.scale.z;
+}
+// Two completely partitioned items and a mixed slot use one logical
+// reservation each. Only real common geometry may own an attachment child.
+struct PartitionRead {uint32_t item[2]{7,8};bool missing[2]{};};
+static bool partition_slot(void *opaque,uint32_t slot,uint32_t *resource){
+    if(slot>=2)return false;
+    *resource=static_cast<const PartitionRead *>(opaque)->item[slot];return true;
+}
+static bool partition_region(void *opaque,v::AnatomyRegionRef region,bool *missing){
+    if(region.part>=2)return false;
+    *missing=static_cast<const PartitionRead *>(opaque)->missing[region.part];return true;
+}
+static void partitioned_wearables(const v::ClientAssets &assets,const v::ActorSkinAsset &original){
+    auto *world=e::ecs_create({32,64,64});check(world,"partition fixture world");
+    s::SceneComponents scene{};r::RenderComponents ids{};v::ActorVisualComponents visual{};
+    check(s::scene_register(world,&scene)==e::ECS_OK&&r::render_register(world,scene,&ids)==e::ECS_OK&&
+          v::actor_visual_register_proxy(world,&visual),"partition fixture register");
+    e::EcsEntity proxy{};check(e::ecs_spawn(world,{&scene.local,1},&proxy)==e::ECS_OK,"partition fixture root");
+    v::WearableMeshAsset wearables[3]{};
+    wearables[0].slot=0;wearables[0].resource=7;
+    wearables[1].slot=1;wearables[1].resource=8;
+    wearables[2].slot=1;wearables[2].resource=9;wearables[2].mesh={1,4,1};
+    v::RegionSectionAsset sections[3]{};
+    for(uint32_t i=0;i<3;++i){
+        sections[i].slot=i<2?0:1;sections[i].resource=i<2?7:8;
+        sections[i].region.part=i==1?1:0;sections[i].present={1,i+5,1};
+    }
+    auto skin=original;skin.wearables=wearables;skin.wearable_count=3;skin.wearable_core_slot_count=1;
+    skin.sections=sections;skin.section_count=3;
+    auto fixture=assets;fixture.skins=&skin;
+    PartitionRead source{};const v::ActorVisualRead read{&source,partition_slot,nullptr,partition_region};
+    const s::Transform root{};r::MeshRenderer draw{};draw.mesh={1,3,1};
+    check(v::actor_visual_attach_proxy(world,ids,visual,fixture,proxy,0,0,root,draw,read,false)&&
+          e::ecs_entity_count(world)==6,"three live sections, one real mixed-slot core, no dummy core");
+    e::EcsEntity parts[4]{},initial[3]{};uint32_t count{};
+    v::ActorVisualStats stats{};
+    check(v::actor_visual_parts_proxy(world,visual,proxy,parts,4,&count)&&count==4&&
+          v::actor_regions_parts(world,visual,proxy,initial,3,&count)&&count==3&&
+          v::actor_visual_proxy_stats(world,ids,visual,fixture,proxy,read,&stats)&&!stats.wearables,
+          "section-only alternatives hide common mesh, no fabricated visible common gear");
+    const auto *core=static_cast<const r::MeshRenderer *>(e::ecs_get_const(world,parts[0],ids.mesh));
+    check(core&&core->mesh.generation&&core->mesh.slot==wearables[2].mesh.slot,"mixed slot owns an actual alternate mesh");
+    const auto memory=e::ecs_stats(world).allocated_bytes;
+    for(uint32_t i=0;i<1000;++i)
+        check(v::actor_visual_update_proxy(world,ids,visual,fixture,proxy,root,.01,read),"partition unchanged update");
+    e::EcsEntity unchanged[3]{};
+    check(v::actor_regions_parts(world,visual,proxy,unchanged,3,&count)&&count==3&&
+          unchanged[0]==initial[0]&&unchanged[1]==initial[1]&&unchanged[2]==initial[2]&&
+          e::ecs_stats(world).allocated_bytes==memory,"unchanged region generations and allocation");
+    source.missing[0]=true;
+    check(v::actor_visual_update_proxy(world,ids,visual,fixture,proxy,root,.01,read)&&
+          v::actor_regions_parts(world,visual,proxy,unchanged,3,&count)&&count==1&&unchanged[0]==initial[1]&&
+          !e::ecs_alive(world,initial[0])&&!e::ecs_alive(world,initial[2]),"independent sections suppress only the lost region");
+    source.missing[1]=true;source.item[1]=9;
+    check(v::actor_visual_update_proxy(world,ids,visual,fixture,proxy,root,.01,read)&&
+          v::actor_regions_parts(world,visual,proxy,nullptr,0,&count)&&count==0&&e::ecs_entity_count(world)==3&&
+          v::actor_visual_proxy_stats(world,ids,visual,fixture,proxy,read,&stats)&&stats.wearables==1,
+          "simultaneous losses retire all affected children, normal mixed alternative appears");
+    source.item[1]=8;
+    check(v::actor_visual_update_proxy(world,ids,visual,fixture,proxy,root,.01,read)&&
+          v::actor_visual_proxy_stats(world,ids,visual,fixture,proxy,read,&stats)&&!stats.wearables&&
+          e::ecs_entity_count(world)==3,"section-only alternative cannot reintroduce a lost part");
+    check(v::actor_visual_detach_proxy(world,visual,proxy)&&e::ecs_entity_count(world)==1,"partitioned attachment cleanup");
+    printf("Partition-only/mixed wearables: visible section counts 3->1->0; unchanged bytes %zu PASS\n",memory);
+    e::ecs_destroy(world);
 }
 int main(){
     constexpr char source[]=
@@ -162,7 +283,7 @@ int main(){
         wearables[i].mesh.slot+=i;wearables[i].material=skin.palette;
         wearables[i].work_clip=i;wearables[i].work_contact=.5f;wearables[i].work_clip_seconds=1;
     }
-    skin.wearables=wearables;skin.wearable_count=skin.wearable_slot_count=2;
+    skin.wearables=wearables;skin.wearable_count=skin.wearable_core_slot_count=2;
     float stance=.25f;skin.footfall_phases=&stance;skin.footfall_count=1;
     assets.actor_count=1;assets.skins=&skin;
     s::Transform transform{};
@@ -310,6 +431,8 @@ int main(){
     check(e::ecs_set(world.ecs,actor,world.prefab,&changed)==e::ECS_OK&&
           v::presentation_sync(present)&&!v::actor_visual_update(present,world,render,visual,assets,stock,.25),"cached visual rejects changed prefab binding");
     construction_lod(assets,present.ecs,render);
+    sparse_regions();
+    partitioned_wearables(assets,skin);
     v::presentation_destroy(&present);
     v::inventory_destroy(stock);a::asset_server_destroy(assets.server);
     v::world_destroy(&world);v::content_destroy(&content);

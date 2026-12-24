@@ -86,6 +86,7 @@ int main(int argc,char **argv){
     if(o.menu_smoke==MenuSmoke::save){const bool ok=console_overlay_save_smoke(c);return finish(ok?0:1);}
     if(o.menu_smoke==MenuSmoke::load_invalid)return finish(1);
     if(o.menu_smoke==MenuSmoke::load){
+        if(o.equipment_capture)return finish(smoke_scarred_restored(c,o.equipment_capture)?0:1);
         const auto hq=c.match?local_headquarters(c):ecs::EcsEntity{};
         const auto proxy=hq.generation?presentation_proxy(c.present,hq):ecs::EcsEntity{};
         bool active_order=false;

@@ -113,6 +113,10 @@ bool inventory_choose_slot(const InventoryLedger *,ecs::EcsEntity actor,uint32_t
 // Missing resource in a valid stock is quantity zero; invalid leaves out unchanged.
 bool inventory_quantity(const InventoryLedger *, ecs::EcsEntity container, uint32_t resource, uint64_t *out);
 bool inventory_has_container(const InventoryLedger *,ecs::EcsEntity);
+// Only explicitly public authored cargo resources; select the largest actual
+// unreserved mass (stable resource ordinal on ties). No stock is copied or
+// modified and no quantity, item identity, or private resource is returned.
+bool inventory_visual_cargo(const InventoryLedger *,ecs::EcsEntity,uint32_t *resource);
 bool inventory_totals(const InventoryLedger *, ecs::EcsEntity container, InventoryTotals *out);
 // Owner-scoped, bounded read of actual nonempty stacks in ascending resource order.
 // A successful call fills exactly totals.stacks rows and computes totals in the

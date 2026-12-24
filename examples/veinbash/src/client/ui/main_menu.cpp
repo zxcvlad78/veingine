@@ -245,7 +245,12 @@ MenuResult main_menu(Client &c,RunOptions &o,SessionLaunchPaths &launch){
                         puts("Save menu: corrupt file rejected, no match/audio/presentation and retained retry page PASS");result=MenuResult::exit;break;
                     }
                     if(!in_session&&!in_save)intent=click(active,MenuAction::session,0);
-                    else if(in_session)intent=click(active,o.menu_smoke==MenuSmoke::save?MenuAction::start:MenuAction::save_page,0);
+                    else if(in_session){
+                        if(o.equipment_capture&&catalog->mod_count&&!session.mods)intent=click(active,MenuAction::mod_page,0);
+                        else if(o.equipment_capture&&catalog->mod_count&&session_selection_choice(session.selection,0)!=SessionModChoice::explicit_enabled)
+                            intent=click(active,MenuAction::mod_toggle,0);
+                        else intent=click(active,o.menu_smoke==MenuSmoke::save?MenuAction::start:MenuAction::save_page,0);
+                    }
                     else{
                         if(!saves.count||strcmp(saves.slots[0].name,"smoke")||(o.capture_path&&!capture(c,o.capture_path))){result=MenuResult::error;break;}
                         intent=click(active,MenuAction::save_select,0);

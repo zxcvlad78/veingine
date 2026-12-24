@@ -48,12 +48,13 @@ const schema::Schema attack_schema=describe<Attack>("attack",attack_fields,attac
 const schema::Schema appearance_schema=describe<Appearance>("appearance",appearance_fields,appearance_valid);
 const schema::Schema footprint_schema=describe<Footprint>("footprint",footprint_fields,footprint_valid);
 const schema::Schema item_mass_schema=describe<ItemMass>("item_mass",mass_fields,item_mass_valid);
+const schema::Schema cargo_visible_schema{"cargo_visible","cargo_visible",nullptr,nullptr,{0,1,ecs::ECS_ARCHETYPE},0,false};
 const schema::Schema instance_item_schema{"instance_item","instance_item",nullptr,nullptr,{0,1,ecs::ECS_ARCHETYPE},0,false};
 const schema::Schema durability_schema=describe<Durability>("durability",durability_fields,durability_valid);
 const schema::Schema inventory_capacity_schema=describe<InventoryCapacity>("inventory_capacity",inventory_capacity_fields,capacity_validate);
 const schema::Schema interaction_access_schema=describe<InteractionAccess>("interaction_access",interaction_access_fields,access_validate);
 const schema::Schema *const *prefab_schemas(uint32_t *count){
-    static const schema::Schema *const list[]{&identity_schema,&mesh_schema,&health_schema,&motion_schema,&vision_schema,&attack_schema,&appearance_schema,&footprint_schema,&item_mass_schema,&instance_item_schema,&durability_schema,&inventory_capacity_schema,&interaction_access_schema};
+    static const schema::Schema *const list[]{&identity_schema,&mesh_schema,&health_schema,&motion_schema,&vision_schema,&attack_schema,&appearance_schema,&footprint_schema,&item_mass_schema,&instance_item_schema,&durability_schema,&cargo_visible_schema,&inventory_capacity_schema,&interaction_access_schema};
     if(count)*count=uint32_t(sizeof(list)/sizeof(*list));
     return list;
 }

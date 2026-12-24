@@ -22,7 +22,7 @@ void optional_path(lua_State *l,int table,const char *key,char *dst,size_t cap) 
     lua_read::string_at(l,-1,dst,cap,key,true);
     lua_pop(l,1);
 }
-void optional_cosmetic_field(lua_State *l,int table,const char *key,char *dst,size_t cap){
+void optional_string_field(lua_State *l,int table,const char *key,char *dst,size_t cap){
     lua_read::field(l,table,key);
     if(!lua_isnil(l,-1))lua_read::string_at(l,-1,dst,cap,key,true);
     lua_pop(l,1);
@@ -329,8 +329,8 @@ int parse_visuals(lua_State *l) {
             for(uint32_t j=0;j<r.wearable_count;++j){
                 lua_rawgeti(l,-1,int(j+1));require(l,lua_istable(l,-1),"wearable mesh");const int wt=lua_gettop(l);
                 auto &e=wearables[j];e={};string(l,wt,"slot",e.slot,sizeof(e.slot));
-                string(l,wt,"resource",e.resource,sizeof(e.resource));string(l,wt,"mesh",e.mesh,sizeof(e.mesh));
-                require(l,visual_find_material(c,e.mesh,&m),"missing wearable mesh binding");
+                string(l,wt,"resource",e.resource,sizeof(e.resource));optional_string_field(l,wt,"mesh",e.mesh,sizeof(e.mesh));
+                require(l,!*e.mesh||visual_find_material(c,e.mesh,&m),"missing wearable mesh binding");
                 lua_read::field(l,wt,"work_clip");const bool work=!lua_isnil(l,-1);lua_pop(l,1);
                 lua_read::field(l,wt,"work_contact");const bool contact=!lua_isnil(l,-1);lua_pop(l,1);
                 require(l,work==contact,"work clip and contact must be paired");
@@ -346,6 +346,74 @@ int parse_visuals(lua_State *l) {
             for(uint32_t j=1;j<r.wearable_count;++j)require(l,strcmp(wearables[j-1].slot,wearables[j].slot)||
                 strcmp(wearables[j-1].resource,wearables[j].resource),"duplicate slot/resource wearable");
         }
+        lua_read::field(l,t,"sections");const bool has_sections=!lua_isnil(l,-1);lua_pop(l,1);
+        if(has_sections){
+            r.section_count=array(l,t,"sections",max_array_size<VisualRegionSectionDef>());
+            auto *sections=static_cast<VisualRegionSectionDef *>(assets::asset_allocate(p.arena,size_t(r.section_count)*sizeof(VisualRegionSectionDef),alignof(VisualRegionSectionDef)));
+            require(l,!r.section_count||sections,"region section budget");r.sections=sections;
+            for(uint32_t j=0;j<r.section_count;++j){
+                lua_rawgeti(l,-1,int(j+1));const int st=lua_gettop(l);
+                lua_read::keys(l,st,{"component","field","present","missing","slot","resource","cover_slot","cover_resource"});
+                auto &e=sections[j];e={};
+                string(l,st,"component",e.component,sizeof(e.component));string(l,st,"field",e.field,sizeof(e.field));
+                string(l,st,"present",e.present,sizeof(e.present));
+                optional_string_field(l,st,"missing",e.missing,sizeof(e.missing));
+                optional_string_field(l,st,"slot",e.slot,sizeof(e.slot));
+                optional_string_field(l,st,"resource",e.resource,sizeof(e.resource));
+                optional_string_field(l,st,"cover_slot",e.cover_slot,sizeof(e.cover_slot));
+                optional_string_field(l,st,"cover_resource",e.cover_resource,sizeof(e.cover_resource));
+                require(l,*e.component&&*e.field&&*e.present&&bool(*e.slot)==bool(*e.resource)&&
+                    bool(*e.cover_slot)==bool(*e.cover_resource)&&(!*e.cover_slot||*e.missing)&&
+                    (!*e.missing||strcmp(e.present,e.missing))&&visual_find_material(c,e.present,&m)&&
+                    (!*e.missing||visual_find_material(c,e.missing,&m)),"invalid region section");
+                // Intact sections partition one core: material and LOD
+                // thresholds must agree, otherwise a mixed-level seam can
+                // appear despite individually valid native meshes.
+                const char *core=r.mesh;
+                if(*e.slot){
+                    core=nullptr;
+                    for(uint32_t k=0;k<r.wearable_count;++k)if(!strcmp(r.wearables[k].slot,e.slot)&&!strcmp(r.wearables[k].resource,e.resource)){
+                        core=r.wearables[k].mesh;break;
+                    }
+                }
+                // A section-only wearable has an explicit slot/resource binding
+                // but no common geometry. Its first intact section determines
+                // the shared material and LOD policy for its other sections.
+                require(l,core,"region section has no matching core");
+                if(!*core){
+                    core=e.present;
+                    for(uint32_t k=0;k<j;++k)
+                        if(!strcmp(sections[k].slot,e.slot)&&!strcmp(sections[k].resource,e.resource)){
+                            core=sections[k].present;break;
+                        }
+                }
+                uint32_t core_id{},part_id{};
+                require(l,visual_find_binding(c,core,&core_id)&&visual_find_binding(c,e.present,&part_id),"region section has no matching core");
+                const auto &core_binding=c.bindings[core_id],&part_binding=c.bindings[part_id];
+                require(l,core_binding.material==part_binding.material&&core_binding.lod_count==part_binding.lod_count,"region section material/LOD differs from core");
+                for(uint32_t k=0;k<core_binding.lod_count;++k)
+                    require(l,core_binding.lods[k].min_pixels==part_binding.lods[k].min_pixels,"region section LOD threshold differs from core");
+                require(l,strcmp(r.mesh,e.present)&&(!*e.missing||strcmp(r.mesh,e.missing)),"region repeats body core mesh");
+                for(uint32_t k=0;k<r.wearable_count;++k)
+                    require(l,strcmp(r.wearables[k].mesh,e.present)&&(!*e.missing||strcmp(r.wearables[k].mesh,e.missing)),"region repeats wearable core mesh");
+                for(uint32_t k=0;k<j;++k){
+                    const auto &previous=sections[k];
+                    require(l,strcmp(previous.component,e.component)||strcmp(previous.field,e.field)||strcmp(previous.slot,e.slot)||strcmp(previous.resource,e.resource),"duplicate region section");
+                    require(l,strcmp(previous.present,e.present)&&(!*previous.missing||strcmp(previous.missing,e.present))&&
+                        (!*e.missing||(strcmp(previous.present,e.missing)&&(!*previous.missing||strcmp(previous.missing,e.missing)))),"repeated section mesh");
+                }
+                lua_pop(l,1);
+            }
+            lua_pop(l,1);
+        }
+        for(uint32_t j=0;j<r.wearable_count;++j){
+            const auto &item=r.wearables[j];
+            if(*item.mesh)continue;
+            bool found=false;
+            for(uint32_t k=0;k<r.section_count&&!found;++k)
+                found=!strcmp(r.sections[k].slot,item.slot)&&!strcmp(r.sections[k].resource,item.resource);
+            require(l,found,"section-only wearable has no region section");
+        }
         r.cosmetic_combinations=1;
         lua_read::field(l,t,"cosmetics");const bool has_cosmetics=!lua_isnil(l,-1);lua_pop(l,1);
         if(has_cosmetics){
@@ -354,7 +422,7 @@ int parse_visuals(lua_State *l) {
             require(l,!r.cosmetic_count||groups,"cosmetic group budget");r.cosmetics=groups;
             for(uint32_t j=0;j<r.cosmetic_count;++j){
                 lua_rawgeti(l,-1,int(j+1));require(l,lua_istable(l,-1),"cosmetic group table");const int gt=lua_gettop(l);
-                auto &g=groups[j];g={};string(l,gt,"id",g.id,sizeof(g.id));optional_cosmetic_field(l,gt,"hidden_by_slot",g.hidden_by_slot,sizeof(g.hidden_by_slot));
+                auto &g=groups[j];g={};string(l,gt,"id",g.id,sizeof(g.id));optional_string_field(l,gt,"hidden_by_slot",g.hidden_by_slot,sizeof(g.hidden_by_slot));
                 g.choice_count=array(l,gt,"choices",max_array_size<VisualCosmeticChoiceDef>());
                 require(l,g.choice_count&&r.cosmetic_combinations<=UINT64_MAX/g.choice_count,"appearance combination limit");
                 r.cosmetic_combinations*=g.choice_count;
@@ -362,7 +430,7 @@ int parse_visuals(lua_State *l) {
                 require(l,choices,"cosmetic choice budget");g.choices=choices;
                 for(uint32_t k=0;k<g.choice_count;++k){
                     lua_rawgeti(l,-1,int(k+1));require(l,lua_istable(l,-1),"cosmetic choice table");const int ct=lua_gettop(l);
-                    auto &v=choices[k];v={};string(l,ct,"id",v.id,sizeof(v.id));optional_cosmetic_field(l,ct,"mesh",v.mesh,sizeof(v.mesh));
+                    auto &v=choices[k];v={};string(l,ct,"id",v.id,sizeof(v.id));optional_string_field(l,ct,"mesh",v.mesh,sizeof(v.mesh));
                     require(l,!*v.mesh||visual_find_material(c,v.mesh,&m),"missing cosmetic mesh binding");lua_pop(l,1);
                 }
                 lua_pop(l,1);

@@ -107,7 +107,7 @@ bool parse_options(int argc,const char *const *argv,RunOptions *out){
     if(version_present&&!seed_present)return false;
     if(o.smoke&&o.menu_smoke!=MenuSmoke::none)return false;
     if((o.menu_world_capture||o.menu_bridge_capture)&&o.menu_smoke!=MenuSmoke::seed&&o.menu_smoke!=MenuSmoke::start&&o.menu_smoke!=MenuSmoke::session&&o.menu_smoke!=MenuSmoke::connect&&o.menu_smoke!=MenuSmoke::connect_refusal&&o.menu_smoke!=MenuSmoke::load)return false;
-    if(o.equipment_capture&&(o.menu_smoke!=MenuSmoke::session||!*o.equipment_capture))return false;
+    if(o.equipment_capture&&((o.menu_smoke!=MenuSmoke::session&&o.menu_smoke!=MenuSmoke::load)||!*o.equipment_capture))return false;
     if(o.console_smoke&&(o.visible_smoke||o.production_smoke||o.recruitment_smoke||o.crowd_smoke||o.combat_smoke||o.orders_smoke||o.environment_smoke))return false;
     if(o.menu_smoke==MenuSmoke::settings&&!o.settings_path)return false;
     if((o.menu_smoke==MenuSmoke::save||o.menu_smoke==MenuSmoke::load||o.menu_smoke==MenuSmoke::load_invalid)&&!o.save_dir)return false;

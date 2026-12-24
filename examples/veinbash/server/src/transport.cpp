@@ -15,6 +15,7 @@ bool seat_valid(const LocalTransport &t,const Seat &seat){
     return match_player_index(*t.match,seat.owner,&player)&&player==seat.player;
 }
 void clear(LocalTransport &t,Connection &c){
+    free(c.snapshot.logical);
     if(c.seat<t.seat_count)t.seats[c.seat].assigned=false;
     c={};
 }
@@ -53,6 +54,41 @@ void send(LocalTransport &t,Connection &c,Pending p,uint64_t now){
     // A second queued reply would exceed the per-peer bounded slot.
     // Revoke authority rather than apply more actions without acknowledgments.
     ++t.stats.reply_failures;retire(t,c,now);
+}
+net::NetResult queue_chunk(LocalTransport &t,Connection &c,const Pending &p,const uint8_t *wire,uint32_t index){
+    const auto &a=p.snapshot;const uint64_t offset=uint64_t(index)*projection_chunk_payload_limit;
+    if(offset>UINT32_MAX)return {net::net_invalid,0,0};
+    const ProjectionChunk h{p.event.transport.call.value,a.tick,a.ordinal,a.processed_order,a.bytes,uint32_t(offset),index,a.chunks};
+    size_t size{};if(!projection_chunk_write(h,wire,a.bytes,t.chunk_frame,sizeof(t.chunk_frame),&size))return {net::net_invalid,0,0};
+    return session::net_server_send(&t.listener,c.peer,projection_channel,projection_type,t.chunk_frame,size);
+}
+bool blocked(net::NetStatus status){return status==net::net_backpressure||status==net::net_would_block;}
+void snapshot_complete(LocalTransport &t,Connection &c,Pending p,uint64_t now){
+    c.snapshot_ordinal=p.snapshot.ordinal;c.synchronized=true;send(t,c,p,now);
+}
+void snapshot_advance(LocalTransport &t,Connection &c,uint64_t now){
+    auto &s=c.snapshot;
+    if(!s.logical)return;
+    const auto r=queue_chunk(t,c,s.ack,s.logical,s.next);
+    if(blocked(r.status))return;
+    if(r.status!=net::net_ok){++t.stats.reply_failures;retire(t,c,now);return;}
+    if(++s.next==s.ack.snapshot.chunks){const auto ack=s.ack;free(s.logical);s={};snapshot_complete(t,c,ack,now);}
+}
+void snapshot_start(LocalTransport &t,Connection &c,const rpc::TypedEvent &event,const uint8_t *wire,size_t bytes,uint64_t now){
+    if(!bytes||bytes>t.projection_limits.logical_bytes||bytes>UINT32_MAX||c.snapshot.logical){send(t,c,pending_event(event,ERROR,rpc::rpc_application_error),now);return;}
+    auto p=pending_event(event,SNAPSHOT);p.snapshot={t.match->tick,c.snapshot_ordinal+1,c.processed_order,uint32_t(bytes),projection_chunk_count(uint32_t(bytes))};
+    if(p.snapshot.chunks==1){
+        const auto queued=queue_chunk(t,c,p,wire,0);
+        if(blocked(queued.status)){send(t,c,pending_event(event,ERROR,rpc::rpc_busy),now);return;}
+        if(queued.status!=net::net_ok){++t.stats.reply_failures;retire(t,c,now);return;}
+        snapshot_complete(t,c,p,now);return;
+    }
+    // One retained immutable logical buffer per admitted seat. The effective
+    // per-seat byte cap is bounded by the aggregate operator budget / seats.
+    auto *logical=static_cast<uint8_t *>(malloc(bytes));
+    if(!logical){send(t,c,pending_event(event,ERROR,rpc::rpc_busy),now);return;}
+    memcpy(logical,wire,bytes);c.snapshot={logical,0,now,p};c.synchronized=false;
+    snapshot_advance(t,c,now); // at most one chunk this pump; round-robin next tick
 }
 void scrub(LocalTransport &t,session::NetPeerId peer){
     rpc::typed_clear_sensitive(t.methods,&t.endpoint);
@@ -96,7 +132,7 @@ void event_session(LocalTransport &t,const rpc::RpcEvent &e,uint64_t now){
 }
 LocalTransport *transport_open(MatchRuntime *m,LocalTransportConfig cfg,uint16_t *bound_port){
     if(!m||!cfg.authority_fingerprint||!bound_port||!world_identity_enabled(m->world)||
-       !net::net_security_valid(cfg.security,net::NetTlsRole::server))return nullptr;
+       !net::net_security_valid(cfg.security,net::NetTlsRole::server)||!projection_limits_valid(cfg.projection_limits))return nullptr;
     AdmissionTable *admission{};
     uint32_t seat_count=cfg.seat_count,pending=0;
     if(cfg.admission_file){
@@ -108,13 +144,24 @@ LocalTransport *transport_open(MatchRuntime *m,LocalTransportConfig cfg,uint16_t
     if(!seat_count||seat_count>m->player_count||pending>UINT32_MAX-seat_count||
        seat_count+pending>UINT32_MAX/events_per_peer_tick||seat_count+pending>uint32_t(INT_MAX)){
         admission_destroy(admission);return nullptr;}
+    ProjectionLimits limits=cfg.projection_limits;
+    if(cfg.projection_pending_bytes){const size_t share=cfg.projection_pending_bytes/seat_count;
+        if(share<limits.logical_bytes)limits.logical_bytes=uint32_t(share);
+    }
+    // Every admitted seat can reserve one maximum-sized logical snapshot;
+    // a faster peer cannot consume another seat's retention share.
+    if(limits.logical_bytes<projection_wire_limit||size_t(limits.logical_bytes)>SIZE_MAX/seat_count){admission_destroy(admission);return nullptr;}
+    const auto row_bytes=uint32_t(sizeof(uint64_t)+sizeof(uint32_t));const auto row_cap=limits.logical_bytes/row_bytes;
+    if(limits.entity_rows>row_cap)limits.entity_rows=row_cap;
+    if(limits.entity_rows>m->world.max_entities)limits.entity_rows=m->world.max_entities;
+    if(!projection_limits_valid(limits)){admission_destroy(admission);return nullptr;}
     auto *t=static_cast<LocalTransport *>(calloc(1,sizeof(LocalTransport)));if(!t){admission_destroy(admission);return nullptr;}
     // NetSocket defaults to fd=-1, Connection defaults to no_seat. calloc
     // does not execute these initializers; establish the explicit state.
     t->listener={};t->endpoint={};t->match=m;t->count=seat_count+pending;t->seat_count=seat_count;
     t->authority_fingerprint=cfg.authority_fingerprint;t->admission=admission;
     t->admission_timeout_ms=cfg.admission_timeout_ms?cfg.admission_timeout_ms:call_timeout_ms;
-    t->projection=projection_writer_create(m);
+    t->projection_limits=limits;t->projection=projection_writer_create(m,limits);
     t->seats=static_cast<Seat *>(calloc(t->seat_count,sizeof(Seat)));
     t->connections=static_cast<Connection *>(calloc(t->count,sizeof(Connection)));
     auto fail=[&]()->LocalTransport *{transport_close(t);return nullptr;};
@@ -144,17 +191,24 @@ LocalTransport *transport_open(MatchRuntime *m,LocalTransportConfig cfg,uint16_t
 }
 bool transport_tick(LocalTransport *t,uint64_t now){
     if(!t)return true;
+    projection_writer_invalidate(t->projection); // next authoritative transport epoch
+    uint32_t active_seats=0; // ephemeral scheduling hint, not admission authority
     for(uint32_t i=0;i<t->count;++i){auto &c=t->connections[i];
         c.requests=0;
         if(t->admission&&c.peer.generation&&c.seat==detail::no_seat&&
            now>=c.admission_started&&now-c.admission_started>=t->admission_timeout_ms){
             ++t->stats.auth_timeout;retire(*t,c,now);continue;
         }
+        if(c.snapshot.logical&&(now<c.snapshot.started_ms||now-c.snapshot.started_ms>=call_timeout_ms)){
+            ++t->stats.reply_failures;retire(*t,c,now);continue;
+        }
         if(c.pending.kind!=NONE){
             net::NetStatus status{};
             if(reply(*t,c.pending,&status)){if(c.close_after_reply)retire(*t,c,now);}
             else if(status!=net::net_backpressure){++t->stats.reply_failures;retire(*t,c,now);}
         }
+        if(c.peer.generation&&c.snapshot.logical&&c.pending.kind==NONE)snapshot_advance(*t,c,now);
+        if(c.peer.generation&&c.seat<t->seat_count)++active_seats;
     }
     const uint32_t budget=t->count*events_per_peer_tick;
     for(uint32_t i=0;i<budget;++i){
@@ -188,9 +242,11 @@ bool transport_tick(LocalTransport *t,uint64_t now){
         if((e.kind==rpc::rpc_unknown_method||e.kind==rpc::rpc_overloaded)&&e.transport.status!=net::net_ok){
             retire(*t,*c,now);continue;
         }
+        if((e.kind==rpc::rpc_timeout||e.kind==rpc::rpc_cancelled||e.kind==rpc::rpc_disconnected)&&e.incoming&&c->snapshot.logical&&
+           c->snapshot.ack.event.transport.call.value==e.call.value){++t->stats.reply_failures;retire(*t,*c,now);continue;}
         if((e.kind==rpc::rpc_timeout||e.kind==rpc::rpc_cancelled||e.kind==rpc::rpc_disconnected)&&e.incoming&&
            c->pending.kind!=NONE&&c->pending.event.transport.call.value==e.call.value){
-            if(c->close_after_reply||c->pending.kind==AUTH){++t->stats.reply_failures;retire(*t,*c,now);continue;}
+            if(c->close_after_reply||c->pending.kind==AUTH||c->pending.kind==SNAPSHOT){++t->stats.reply_failures;retire(*t,*c,now);continue;}
             c->pending={};++t->stats.reply_failures;continue;
         }
         if(e.kind!=rpc::rpc_request||!event.valid||!event.method)continue;
@@ -203,7 +259,7 @@ bool transport_tick(LocalTransport *t,uint64_t now){
         if(c->seat>=t->seat_count){retire(*t,*c,now);continue;}
         const bool repeat_auth=!strcmp(event.method->key,admission_method);
         if(repeat_auth)scrub(*t,c->peer);
-        if(c->requests>=requests_per_tick||c->pending.kind!=NONE){
+        if(c->requests>=requests_per_tick||c->pending.kind!=NONE||c->snapshot.logical){
             ++t->stats.rate_limited;
             send(*t,*c,pending_event(event,ERROR,rpc::rpc_busy),now);continue;
         }
@@ -217,7 +273,7 @@ bool transport_tick(LocalTransport *t,uint64_t now){
         if(!seat_valid(*t,seat)){++t->stats.rejected;retire(*t,*c,now);continue;}
         if(!strcmp(event.method->key,info_method)){
             auto p=pending_event(event,INFO);strcpy(p.info.player,t->match->players[seat.player].id);
-            p.info.tick=t->match->tick;p.info.authority_fingerprint=t->authority_fingerprint;send(*t,*c,p,now);
+            p.info.tick=t->match->tick;p.info.authority_fingerprint=t->authority_fingerprint;p.info.projection_limits=t->projection_limits;send(*t,*c,p,now);
         }else if((!strcmp(event.method->key,order_method)||!strcmp(event.method->key,placement_method)||!strcmp(event.method->key,production_method))&&event.value){
             // MatchRuntime, not the transport, performs ownership, visibility,
             // target and native subsystem checks. Peer supplies only intent.
@@ -230,6 +286,7 @@ bool transport_tick(LocalTransport *t,uint64_t now){
                 send(*t,*c,pending_event(event,ERROR,rpc::rpc_application_error),now);continue;
             }
             c->processed_order=e.call.value;
+            projection_writer_invalidate(t->projection); // same-tick mutation may change membership/centre
             bool accepted{};
             if(!strcmp(event.method->key,placement_method))accepted=match_place_portable(t->match,seat.owner,*static_cast<const PortablePlacementRequest *>(event.value));
             else if(!strcmp(event.method->key,production_method))accepted=match_production_portable(t->match,seat.owner,*static_cast<const PortableProductionRequest *>(event.value));
@@ -253,21 +310,13 @@ bool transport_tick(LocalTransport *t,uint64_t now){
                 c->synchronized=false; // require revalidation after a mismatched request
                 send(*t,*c,pending_event(event,ERROR,rpc::rpc_application_error),now);continue;
             }
-            if(c->snapshot_ordinal==UINT64_MAX||
-               !projection_encode(t->projection,*t->match,seat.owner,t->authority_fingerprint,&wire,&bytes)){
+            const auto limits=projection_limits_min(t->projection_limits,request.limits);
+            if(c->snapshot_ordinal==UINT64_MAX||!projection_limits_valid(limits)||
+               !(active_seats>1?projection_encode_batch(t->projection,*t->match,seat.owner,t->authority_fingerprint,&wire,&bytes,limits):
+                 projection_encode(t->projection,*t->match,seat.owner,t->authority_fingerprint,&wire,&bytes,limits))){
                 send(*t,*c,pending_event(event,ERROR,rpc::rpc_application_error),now);continue;
             }
-            const auto queued=session::net_server_send(&t->listener,c->peer,projection_channel,projection_type,wire,bytes);
-            if(queued.status!=net::net_ok){
-                send(*t,*c,pending_event(event,ERROR,rpc::rpc_busy),now);continue;
-            }
-            c->synchronized=true;
-            // One immutable raw frame precedes its typed acknowledgement on
-            // the same ordered stream. A retry of the small ACK never
-            // regenerates or resends the already queued frame.
-            auto p=pending_event(event,SNAPSHOT);
-            p.snapshot={t->match->tick,++c->snapshot_ordinal,c->processed_order,uint32_t(bytes)};
-            send(*t,*c,p,now);
+            snapshot_start(*t,*c,event,wire,bytes,now);
         }else send(*t,*c,pending_event(event,ERROR,rpc::rpc_application_error),now);
     }
     return true;
@@ -276,6 +325,8 @@ TransportStats transport_stats(const LocalTransport *t){return t?t->stats:Transp
 void transport_close(LocalTransport *t){
     if(!t)return;
     rpc::rpc_close(&t->endpoint);session::net_server_close(&t->listener);rpc::typed_methods_destroy(t->methods);
-    projection_writer_destroy(t->projection);admission_destroy(t->admission);free(t->seats);free(t->connections);free(t);
+    projection_writer_destroy(t->projection);admission_destroy(t->admission);
+    if(t->connections)for(uint32_t i=0;i<t->count;++i)free(t->connections[i].snapshot.logical);
+    free(t->seats);free(t->connections);free(t);
 }
 } // namespace veingine::examples::veinbash::server

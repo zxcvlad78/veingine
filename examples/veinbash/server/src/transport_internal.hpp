@@ -1,5 +1,6 @@
 #pragma once
 #include "transport.hpp"
+#include "projection_chunk.hpp"
 // Private transport storage; production callers see only the opaque API.
 // Regression tests use this header to induce actual socket backpressure and
 // stale-generation failures without adding any diagnostic production endpoint.
@@ -16,10 +17,11 @@ struct Pending {
     SnapshotReply snapshot{};
     StockReply stock{};
 };
+struct SnapshotFlight {uint8_t *logical{};uint32_t next{};uint64_t started_ms{};Pending ack{};};
 struct Connection {
     session::NetPeerId peer{};
     uint32_t seat{no_seat},requests{};
-    Pending pending{};
+    Pending pending{};SnapshotFlight snapshot{};
     uint64_t processed_order{},snapshot_ordinal{},admission_started{};
     bool close_after_reply{},synchronized{}; // matching snapshot successfully enqueued for this peer generation
 };
@@ -33,6 +35,8 @@ struct LocalTransport {
     detail::Seat *seats;
     detail::Connection *connections;
     ProjectionWriter *projection;
+    ProjectionLimits projection_limits;
+    uint8_t chunk_frame[projection_wire_limit]; // shared frame scratch, never logical capacity
     uint64_t authority_fingerprint;
     AdmissionTable *admission;
     uint64_t admission_timeout_ms;

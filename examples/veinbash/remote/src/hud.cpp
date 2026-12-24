@@ -187,8 +187,15 @@ bool hud_draw(HudState &h,View &v,const server::RemoteClient *remote,const HudMo
     if(selected&&selected->owned){
         const uint32_t index=uint32_t(selected-p->current),def=v.proxies[index].definition;
         const auto &prefab=*(selected->building?c->buildings[def]:c->actors[def]);
-        const auto icon=selected->building?hud_icon(art.building_icons,art.building_count,prefab.id,art.fallback):hud_icon(art.actor_icons,art.actor_count,prefab.id,art.fallback);
-        hud_sprite(h.canvas,tex->id,art,icon,l.portrait,white);ok=detail(0,prefab_name(prefab),accent)&&ok;
+        hud_frame(h.canvas,tex->id,art,l.portrait);
+        const auto live=view_portrait_texture(v,*p,model.selection);
+        // Same live rendered proxy as the map, never a misleading pre-baked
+        // armor icon. A genuinely unavailable model is explicitly labeled.
+        if(live&&l.portrait.width>8&&l.portrait.height>8){
+            const auto box=l.portrait;
+            ok=ui::ui_image(h.canvas,{box.x+4,box.y+4,box.width-8,box.height-8},{0,1,1,-1},live,white)&&ok;
+        }else ok=label(l.portrait,"No live model",muted)&&ok;
+        ok=detail(0,prefab_name(prefab),accent)&&ok;
         if(selected->has_health){
             const float hp=selected->health.hp,max=prefab_hp(prefab);snprintf(line,sizeof(line),"HP %.0f / %.0f",double(hp),double(max));
             ok=detail(1,line,ink)&&ok;

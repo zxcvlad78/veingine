@@ -530,6 +530,11 @@ bool orders_view(const Orders *o,ecs::EcsEntity e,OrderView *out){
     const auto *q=queue(o,e);if(!q)return false;
     *out={q->running,q->active.kind,q->count,q->last,q->native_status,q->terminal_valid,q->terminal_kind,q->terminal_status,q->terminal_native_status};return true;
 }
+bool orders_active_command(const Orders *o,ecs::EcsEntity actor,OrderCommand *out){
+    if(!o||!out)return false;
+    const auto *q=queue(o,actor);if(!q||!q->running)return false;
+    *out=q->active;return true;
+}
 namespace {
 using schema::Property;using schema::PropertyType;
 #define CHECKPOINT_FIELD(n,t) {#n,#n,PropertyType::t,offsetof(OrderCheckpointRow,n),0}

@@ -16,6 +16,7 @@ bool smoke_command(Client &);
 bool smoke_order_fifo(Client &,uint64_t,const char *capture_path);
 bool smoke_environment(Client &,uint64_t,const char *prefix);
 bool smoke_scarred_equipment(Client &,const char *capture_prefix);
+bool smoke_scarred_restored(Client &,const char *capture_prefix);
 bool smoke_river(Client &,const char *capture_path);
 bool smoke_gather(Client &,uint64_t,const char *cargo_capture);
 bool smoke_combat(Client &,uint64_t);

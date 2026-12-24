@@ -43,4 +43,6 @@ bool orders_can_issue(const Orders *,ecs::EcsEntity owner,ecs::EcsEntity actor,c
 bool orders_tick(Orders *,uint64_t dt_ns,CombatVisible=nullptr,void *context=nullptr);
 bool orders_retire_dead_actor(Orders *,ecs::EcsEntity);
 bool orders_view(const Orders *,ecs::EcsEntity,OrderView *);
+// Native read-only current command. No queue copy or portable authority.
+bool orders_active_command(const Orders *,ecs::EcsEntity,OrderCommand *);
 } // namespace veingine::examples::veinbash

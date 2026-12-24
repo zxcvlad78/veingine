@@ -11,6 +11,7 @@ bool parse(int argc,const char *const *argv,Options *out){
         const auto *key=argv[i];
         if(!strcmp(key,"--smoke")&&!o.smoke){o.smoke=true;continue;}
         if(!strcmp(key,"--environment-smoke")&&!o.smoke){o.smoke=true;o.environment_smoke=true;continue;}
+        if(!strcmp(key,"--work-smoke")&&!o.smoke){o.smoke=true;o.work_smoke=true;continue;}
         if(i+1>=argc||!argv[i+1]||!*argv[i+1])return false;
         const auto *value=argv[++i];
         if(!strcmp(key,"--assets")&&!o.root&&!o.pack)o.root=value;
@@ -27,7 +28,7 @@ bool parse(int argc,const char *const *argv,Options *out){
         else if(!strcmp(key,"--map-seed")&&!o.seed_override){if(!parse_map_seed(value,&o.seed))return false;o.seed_override=true;}
         else return false;
     }
-    if((!o.root&&!o.pack)||(o.root&&o.pack)||!o.map||!o.port||bool(o.tls_trust)!=bool(o.tls_name)||bool(o.principal)!=bool(o.ticket_file)||(o.principal&&!o.tls_trust)||(o.environment_smoke&&!o.capture))return false;
+    if((!o.root&&!o.pack)||(o.root&&o.pack)||!o.map||!o.port||bool(o.tls_trust)!=bool(o.tls_name)||bool(o.principal)!=bool(o.ticket_file)||(o.principal&&!o.tls_trust)||((o.environment_smoke||o.work_smoke)&&!o.capture))return false;
     *out=o;return true;
 }
 bool assets_open(Assets *out,const Options &o){

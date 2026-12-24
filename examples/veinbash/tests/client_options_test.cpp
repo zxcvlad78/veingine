@@ -66,8 +66,11 @@ int main(){
     const char *equipment_orphan[]{"veinbash","--menu-equipment-capture","brace"};
     const char *equipment_empty[]{"veinbash","--menu-smoke-session","--menu-equipment-capture",""};
     const char *equipment_duplicate[]{"veinbash","--menu-smoke-session","--menu-equipment-capture","a","--menu-equipment-capture","b"};
+    const char *equipment_load[]{"veinbash","--menu-smoke-load","--save-dir","fixture","--menu-equipment-capture","restored"};
+    const char *equipment_load_missing[]{"veinbash","--menu-smoke-load","--menu-equipment-capture","restored"};
     check(parse(o,equipment)&&!strcmp(o.equipment_capture,"brace")&&!parse(o,equipment_orphan)&&
-          !parse(o,equipment_empty)&&!parse(o,equipment_duplicate),"equipment/frame diagnostic explicit and isolated");
+          !parse(o,equipment_empty)&&!parse(o,equipment_duplicate)&&parse(o,equipment_load)&&o.menu_smoke==c::MenuSmoke::load&&
+          !parse(o,equipment_load_missing),"equipment/frame diagnostic explicit and isolated");
     const char *pack[]{"veinbash","--asset-pack","game.vngpck","--menu-smoke-session"};
     const char *sources_conflict[]{"veinbash","--assets","dir","--asset-pack","game.vngpck"};
     const char *reverse_conflict[]{"veinbash","--asset-pack","game.vngpck","--assets","dir"};

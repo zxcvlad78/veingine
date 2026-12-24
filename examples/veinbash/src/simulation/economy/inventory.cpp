@@ -646,6 +646,33 @@ bool inventory_totals(const InventoryLedger *l, ecs::EcsEntity entity, Inventory
     *out=stock_totals(l,entity,*c,t);
     return true;
 }
+bool inventory_visual_cargo(const InventoryLedger *l,ecs::EcsEntity entity,uint32_t *out){
+    const auto *c=container(l,entity);Totals total{};
+    if(!out||!c||!scan(l,entity,*c,none,&total,nullptr)||!scan_equipment(l,entity,*c,none,none,nullptr,nullptr))return false;
+    uint32_t choice=none;long double best=0;
+    if(total.units<=uint64_t(c->equipment_count)+total.instance_slots){*out=choice;return true;}
+    auto eligible=[&](uint32_t resource){return prefab_cargo_visible(*l->content->resources[resource]);};
+    auto consider=[&](uint32_t resource,long double mass){
+        if(mass>best||(mass>0&&mass==best&&resource<choice)){best=mass;choice=resource;}
+    };
+    for(uint32_t at=c->head;at!=none;at=l->stacks[at].next){
+        const auto &s=l->stacks[at];if(!eligible(s.resource))continue;
+        uint64_t reserved{};
+        if(!scan_equipment(l,entity,*c,none,s.resource,nullptr,&reserved)||reserved>s.quantity)return false;
+        consider(s.resource,static_cast<long double>(s.quantity-reserved)*prefab_unit_mass(*l->content->resources[s.resource]));
+    }
+    uint32_t group=none;long double weight=0;
+    for(auto at=c->item_head;at.generation;){
+        const auto *item=item_location(l,at);if(!item||item->container!=entity)return false;
+        if(group!=item->resource){if(group!=none)consider(group,weight);weight=0;group=item->resource;}
+        if(item->slot==none&&eligible(group)){
+            double mass{};if(!instance_mass(l,at,group,&mass))return false;weight+=mass;
+        }
+        at=item->next;
+    }
+    if(group!=none)consider(group,weight);
+    *out=choice;return true;
+}
 bool inventory_read_stacks(const InventoryLedger *l,ecs::EcsEntity owner,ecs::EcsEntity entity,
                            ResourceAmount *rows,uint32_t capacity,InventoryTotals *out){
     const auto *c=container(l,entity);Totals total{};

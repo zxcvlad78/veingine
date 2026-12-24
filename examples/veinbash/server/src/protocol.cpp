@@ -14,23 +14,30 @@ constexpr schema::Schema info_request{"veinbash.session.info.request","Session i
 constexpr Property info_fields[]{
     {"player","Assigned player",PropertyType::text,offsetof(PeerInfo,player),sizeof(PeerInfo::player)},
     {"tick","Authority tick",PropertyType::u64,offsetof(PeerInfo,tick),0},
-    {"authority","Authority fingerprint",PropertyType::u64,offsetof(PeerInfo,authority_fingerprint),0}};
+    {"authority","Authority fingerprint",PropertyType::u64,offsetof(PeerInfo,authority_fingerprint),0},
+    {"projection_rows","Server entity row budget",PropertyType::u32,offsetof(PeerInfo,projection_limits)+offsetof(ProjectionLimits,entity_rows),0},
+    {"projection_bytes","Server logical byte budget",PropertyType::u32,offsetof(PeerInfo,projection_limits)+offsetof(ProjectionLimits,logical_bytes),0}};
 constexpr schema::Schema info_reply{"veinbash.session.info.reply","Session info reply",info_fields,nullptr,
-    {sizeof(PeerInfo),alignof(PeerInfo),ecs::ECS_ARCHETYPE},3,false};
+    {sizeof(PeerInfo),alignof(PeerInfo),ecs::ECS_ARCHETYPE},uint32_t(sizeof(info_fields)/sizeof(*info_fields)),false};
 constexpr Property order_fields[]{
     {"accepted","Accepted",PropertyType::boolean,offsetof(OrderReply,accepted),0},
     {"tick","Authority tick",PropertyType::u64,offsetof(OrderReply,tick),0},
     {"processed","Processed order RPC ordinal",PropertyType::u64,offsetof(OrderReply,processed_order),0}};
 constexpr schema::Schema order_reply{"veinbash.command.order.reply","Order reply",order_fields,nullptr,
     {sizeof(OrderReply),alignof(OrderReply),ecs::ECS_ARCHETYPE},3,false};
-constexpr Property snapshot_request_fields[]{{"authority","Expected authority fingerprint",PropertyType::u64,offsetof(SnapshotRequest,authority_fingerprint),0}};
-constexpr schema::Schema snapshot_request{"veinbash.snapshot.pull.request","Snapshot pull request",snapshot_request_fields,nullptr,{sizeof(SnapshotRequest),alignof(SnapshotRequest),ecs::ECS_ARCHETYPE},1,false};
+constexpr Property snapshot_request_fields[]{
+    {"authority","Expected authority fingerprint",PropertyType::u64,offsetof(SnapshotRequest,authority_fingerprint),0},
+    {"rows","Client entity row budget",PropertyType::u32,offsetof(SnapshotRequest,limits)+offsetof(ProjectionLimits,entity_rows),0},
+    {"bytes","Client logical byte budget",PropertyType::u32,offsetof(SnapshotRequest,limits)+offsetof(ProjectionLimits,logical_bytes),0}};
+bool snapshot_request_valid(const void *value){return value&&projection_limits_valid(static_cast<const SnapshotRequest *>(value)->limits);}
+constexpr schema::Schema snapshot_request{"veinbash.snapshot.pull.request","Snapshot pull request",snapshot_request_fields,nullptr,{sizeof(SnapshotRequest),alignof(SnapshotRequest),ecs::ECS_ARCHETYPE},uint32_t(sizeof(snapshot_request_fields)/sizeof(*snapshot_request_fields)),false,snapshot_request_valid};
 constexpr Property snapshot_fields[]{
     {"tick","Authority tick",PropertyType::u64,offsetof(SnapshotReply,tick),0},
     {"ordinal","Snapshot ordinal",PropertyType::u64,offsetof(SnapshotReply,ordinal),0},
     {"processed","Processed order ordinal",PropertyType::u64,offsetof(SnapshotReply,processed_order),0},
-    {"bytes","Snapshot bytes",PropertyType::u32,offsetof(SnapshotReply,bytes),0}};
-constexpr schema::Schema snapshot_reply{"veinbash.snapshot.pull.reply","Snapshot pull reply",snapshot_fields,nullptr,{sizeof(SnapshotReply),alignof(SnapshotReply),ecs::ECS_ARCHETYPE},4,false};
+    {"bytes","Logical snapshot bytes",PropertyType::u32,offsetof(SnapshotReply,bytes),0},
+    {"chunks","Snapshot chunk count",PropertyType::u32,offsetof(SnapshotReply,chunks),0}};
+constexpr schema::Schema snapshot_reply{"veinbash.snapshot.pull.reply","Snapshot pull reply",snapshot_fields,nullptr,{sizeof(SnapshotReply),alignof(SnapshotReply),ecs::ECS_ARCHETYPE},uint32_t(sizeof(snapshot_fields)/sizeof(*snapshot_fields)),false};
 constexpr Property stock_request_fields[]{
     {"authority","Expected authority fingerprint",PropertyType::u64,offsetof(StockRequest,authority_fingerprint),0},
     {"building","Stable building identity",PropertyType::u64,offsetof(StockRequest,building),0},
