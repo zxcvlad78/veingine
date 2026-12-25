@@ -420,5 +420,5 @@
 
 ## 25 декабря 23:41 — GitHub publication
 - [x] Owner selected GPL-3.0-only for publicly released original Veingine code. Add standard GPL license and explicit separately licensed third-party asset policy.
-- [ ] Prepare release-safe repository projection, inspect code and dependencies, exclude credentials/private working notes and unverified redistribution rights (including historical blobs), verify public build presets and examples from a fresh clean checkout. Preserve private local history and game data.
-- [ ] Publish verified public zxcvlad78/veingine repository after release-scope confirmation and audit; verify GitHub visibility, default branch, license and clone/build. Veinbash assets with uncertain permissions must be cleared or replaced before distribution.
+- [x] Preflight tracked master history (5060 blobs, 4413 text-like secret scan, no candidate secrets or >=100 MiB blobs). Owner explicitly chose full tracked repository including Veinbash after unresolved third-party asset license warning; retain notices and leave untracked files and private archive branch local.
+- [ ] Push tracked master to public zxcvlad78/veingine and verify remote commit, default branch, SPDX license and clean checkout. Full source publication is not a distributable game release; review third-party content before packaged releases.
