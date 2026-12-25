@@ -21,6 +21,9 @@ struct ActorVisualComponents {
 // Rigid actors render on the root; skinned actors use a client-only child.
 ecs::EcsEntity actor_visual_body(const PresentationWorld &,const ActorVisualComponents &,ecs::EcsEntity actor);
 ecs::EcsEntity actor_visual_body_proxy(const ecs::EcsWorld *,const ActorVisualComponents &,ecs::EcsEntity proxy);
+// Actual shared rig definition of the live presentation proxy (rigid actors
+// without a skin return null). No search by unit or equipment names.
+const ActorSkinAsset *actor_visual_skin_proxy(const ecs::EcsWorld *,const ActorVisualComponents &,const ClientAssets &,ecs::EcsEntity proxy);
 // Maximum presentation entity cost per body: root plus rig/attachment children.
 uint32_t actor_visual_world_capacity(const ClientAssets &);
 // Borrowed attachment entity handles for a portrait/additional render pass.
@@ -54,10 +57,12 @@ struct ActorVisualStats {uint32_t wearables,cosmetics,frame_a,frame_b,clip;float
 bool actor_visual_proxy_stats(ecs::EcsWorld *,const renderer3d::RenderComponents &,const ActorVisualComponents &,
                               const ClientAssets &,ecs::EcsEntity,const ActorVisualRead &,ActorVisualStats *);
 bool actor_visual_detach_proxy(ecs::EcsWorld *,const ActorVisualComponents &,ecs::EcsEntity proxy);
-// No native simulation or local task guessing. Only authored rig idle/walk,
-// derived from the actual presented root displacement and shared pose policy.
+// Authoritative stationary work/attack may arrive while a remote presentation
+// correction is still moving the root. Preserve the smooth position, but use
+// the shared actual work pose rather than inventing locomotion from correction.
+// A pending owned Move/Stop prediction remains eligible for normal gait.
 bool actor_visual_update_proxy(ecs::EcsWorld *,const renderer3d::RenderComponents &,const ActorVisualComponents &,
-                               const ClientAssets &,ecs::EcsEntity proxy,const scene::Transform &root,double dt,const ActorVisualRead &,const ActorActionSample &action={});
+                               const ClientAssets &,ecs::EcsEntity proxy,const scene::Transform &root,double dt,const ActorVisualRead &,const ActorActionSample &action={},bool authoritative_stationary=false);
 
 // Drop derived child entities before unbinding the retired root proxy.
 bool actor_visual_detach(PresentationWorld &,const ActorVisualComponents &,ecs::EcsEntity proxy);

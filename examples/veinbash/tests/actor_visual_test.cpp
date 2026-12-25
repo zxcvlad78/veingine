@@ -3,6 +3,7 @@
 #include "client/render/actor_visuals.hpp"
 #include "client/render/actor_sections.hpp"
 #include "client/assets/lod.hpp"
+#include "simulation/actors/actor_timing.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/query.hpp"
@@ -198,6 +199,8 @@ static void partitioned_wearables(const v::ClientAssets &assets,const v::ActorSk
     wearables[0].slot=0;wearables[0].resource=7;
     wearables[1].slot=1;wearables[1].resource=8;
     wearables[2].slot=1;wearables[2].resource=9;wearables[2].mesh={1,4,1};
+    v::WearableFitAsset fit{7,{1,21,1},{1,22,1}};
+    wearables[2].fit_slot=0;wearables[2].fits=&fit;wearables[2].fit_count=1;
     v::RegionSectionAsset sections[3]{};
     for(uint32_t i=0;i<3;++i){
         sections[i].slot=i<2?0:1;sections[i].resource=i<2?7:8;
@@ -219,6 +222,20 @@ static void partitioned_wearables(const v::ClientAssets &assets,const v::ActorSk
     const auto *core=static_cast<const r::MeshRenderer *>(e::ecs_get_const(world,parts[0],ids.mesh));
     check(core&&core->mesh.generation&&core->mesh.slot==wearables[2].mesh.slot,"mixed slot owns an actual alternate mesh");
     const auto memory=e::ecs_stats(world).allocated_bytes;
+    // Real rig distinguishes a stationary committed work action from visual
+    // movement caused only by remote position correction. Pending prediction
+    // must continue to show gait despite the previous authority action sample.
+    check(skin.handle_clip!=UINT32_MAX&&skin.move_clip!=skin.handle_clip,"distinct authored work and gait");
+    v::ActorActionSample drop{};drop.kind=v::ACTOR_ACTION_DROP;drop.phase=.25f;drop.face_x=1;
+    auto corrected=root;corrected.translation.x=.2f;
+    check(v::actor_visual_update_proxy(world,ids,visual,fixture,proxy,corrected,.01,read,drop,true)&&
+          v::actor_visual_proxy_stats(world,ids,visual,fixture,proxy,read,&stats)&&stats.clip==skin.handle_clip&&!stats.walking,
+          "authoritative stationary DROP wins over residual render correction");
+    corrected.translation.x=.4f;
+    check(v::actor_visual_update_proxy(world,ids,visual,fixture,proxy,corrected,.01,read,drop,false)&&
+          v::actor_visual_proxy_stats(world,ids,visual,fixture,proxy,read,&stats)&&stats.clip==skin.move_clip&&stats.walking,
+          "actual predicted motion retains walking before reconciliation");
+    check(!v::actor_visual_update_proxy(world,ids,visual,fixture,proxy,corrected,.01,read,{},true),"idle cannot claim stationary work");
     for(uint32_t i=0;i<1000;++i)
         check(v::actor_visual_update_proxy(world,ids,visual,fixture,proxy,root,.01,read),"partition unchanged update");
     e::EcsEntity unchanged[3]{};
@@ -234,6 +251,18 @@ static void partitioned_wearables(const v::ClientAssets &assets,const v::ActorSk
           v::actor_regions_parts(world,visual,proxy,nullptr,0,&count)&&count==0&&e::ecs_entity_count(world)==3&&
           v::actor_visual_proxy_stats(world,ids,visual,fixture,proxy,read,&stats)&&stats.wearables==1,
           "simultaneous losses retire all affected children, normal mixed alternative appears");
+    const auto *fitted=static_cast<const r::MeshRenderer *>(e::ecs_get_const(world,parts[0],ids.mesh));
+    check(fitted&&fitted->mesh.slot==fit.mesh.slot&&fitted->material.slot==fit.material.slot,"actual fit mesh and material use other equipped resource");
+    source.item[0]=v::inventory_no_item;
+    check(v::actor_visual_update_proxy(world,ids,visual,fixture,proxy,root,.01,read)&&
+          v::actor_visual_proxy_stats(world,ids,visual,fixture,proxy,read,&stats)&&stats.wearables==1&&
+          e::ecs_entity_count(world)==3,"fit removal returns same attachment to base");
+    fitted=static_cast<const r::MeshRenderer *>(e::ecs_get_const(world,parts[0],ids.mesh));
+    check(fitted&&fitted->mesh.slot==wearables[2].mesh.slot,"naked fit fallback exact geometry");
+    source.item[0]=7;
+    check(v::actor_visual_update_proxy(world,ids,visual,fixture,proxy,root,.01,read)&&
+          v::actor_visual_proxy_stats(world,ids,visual,fixture,proxy,read,&stats)&&stats.wearables==1&&
+          e::ecs_entity_count(world)==3,"fit restored with no structural recreation");
     source.item[1]=8;
     check(v::actor_visual_update_proxy(world,ids,visual,fixture,proxy,root,.01,read)&&
           v::actor_visual_proxy_stats(world,ids,visual,fixture,proxy,read,&stats)&&!stats.wearables&&
@@ -243,6 +272,14 @@ static void partitioned_wearables(const v::ClientAssets &assets,const v::ActorSk
     e::ecs_destroy(world);
 }
 int main(){
+    double phase{};
+    check(v::finite_action_pose_progress(.3,.6,.4,false,&phase)&&fabs(phase-.2)<1e-8&&
+          v::finite_action_pose_progress(.59,.6,.4,true,&phase)&&phase==.4&&
+          v::finite_action_pose_progress(.8,.6,.4,false,&phase)&&fabs(phase-.7)<1e-8&&
+          v::finite_action_pose_progress(1,.6,.4,false,&phase)&&phase==1&&
+          v::finite_action_pose_progress(1,1,.4,true,&phase)&&phase==.4&&
+          !v::finite_action_pose_progress(.5,0,.4,false,&phase),"finite native pickup contact/recovery maps to authored marker without loop");
+
     constexpr char source[]=
         "return {version=3,prefabs={"
         "{id='worker',components={identity={name='Worker'},motion={speed=1,radius=.25}}},"

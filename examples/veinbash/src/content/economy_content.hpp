@@ -13,11 +13,17 @@ struct EconomyQuantityDef {
 struct ToolDef {
     const char *resource;
 };
+struct EconomyWorkSupportDef {
+    const char *resource;const char *const *slots;uint32_t slot_count;
+    const char *output_slot{};float release_forward_metres{},release_lateral_metres{},release_yaw{};uint64_t pickup_ns{},pickup_recovery_ns{};
+};
 struct EconomySlotDef {
     const char *id;
     const char *const *items;
     uint32_t item_count;
     const char *initial;
+    GripCapacity grip{};
+    const EconomyWorkSupportDef *work{};uint32_t work_count{};
 };
 // v1 quantities are normalized into these same native types on decode.
 // v2 obtains capacity/access only from prefab components; absent is legal.
@@ -33,6 +39,7 @@ struct ConstructionPlanDef {
     uint64_t construction_ns{};
     const EconomyQuantityDef *construction_inputs{};
     uint32_t construction_input_count{};
+    InteractionAccess work_access{}; // optional local physical work point, distinct from delivery access
 };
 struct DepositDef {
     const char *id, *resource, *required_tool;
@@ -89,6 +96,7 @@ struct EconomyPrefab {
     uint64_t construction_ns{};
     const ResourceAmount *construction_inputs{};
     uint32_t construction_input_count{};
+    const InteractionAccess *work_access{}; // borrowed authored plan; absent uses existing interaction access
 };
 struct EconomyDeposit {
     uint32_t resource, required_tool;
@@ -132,6 +140,8 @@ bool economy_resolve(const EconomyContent &, const Content &, EconomyDefinitions
                      char *error, size_t error_capacity);
 void economy_definitions_destroy(EconomyDefinitions *);
 const EconomyPrefab *economy_prefab(const EconomyDefinitions &,const PrefabDefinition *);
+// Cold validation and count of actual unique recipe outputs.
+bool economy_recipe_unique_outputs(const Content &,const EconomyRecipe &,uint32_t *);
 const char *economy_recipe_key(const EconomyDefinitions &,uint32_t);
 bool economy_recipe_index(const EconomyDefinitions &,const char *,uint32_t *);
 const char *economy_recruitment_key(const EconomyDefinitions &,uint32_t);

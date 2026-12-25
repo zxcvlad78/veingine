@@ -58,6 +58,19 @@ const WearableMeshAsset *find_wearable(const ActorSkinAsset &skin,uint32_t slot,
     }
     return lo<skin.wearable_count&&skin.wearables[lo].slot==slot&&skin.wearables[lo].resource==resource?skin.wearables+lo:nullptr;
 }
+// Shared by the actual local/remote attachment update and its native matcher.
+struct WearableGeometry {assets::AssetHandle mesh{},material{};};
+bool wearable_geometry(const WearableMeshAsset *choice,const ActorVisualRead &read,WearableGeometry *out){
+    *out={};if(!choice)return true;
+    *out={choice->mesh,choice->material};
+    if(!choice->fit_count)return true;
+    uint32_t resource{};
+    if(!choice->fits||!read.slot(read.context,choice->fit_slot,&resource))return false;
+    uint32_t lo=0,hi=choice->fit_count;
+    while(lo<hi){const uint32_t mid=lo+(hi-lo)/2u;if(choice->fits[mid].resource<resource)lo=mid+1;else hi=mid;}
+    if(lo<choice->fit_count&&choice->fits[lo].resource==resource)*out={choice->fits[lo].mesh,choice->fits[lo].material};
+    return true;
+}
 bool update_attachments_source(ecs::EcsWorld *world,const r3::RenderComponents &ids,const ActorVisualComponents &visual,
                         const ClientAssets &assets,const ActorSkinAsset &skin,
                         const VisualMotion &state,const r3::SkinRenderer &pose,const ActorVisualRead &read){
@@ -81,8 +94,9 @@ bool update_attachments_source(ecs::EcsWorld *world,const r3::RenderComponents &
         }else{
             uint32_t resource{};
             if(!read.slot(read.context,layer->slot,&resource))return false;
-            const auto *choice=find_wearable(skin,layer->slot,resource);
-            if(choice){chosen_mesh=choice->mesh;chosen_material=choice->material;}
+            WearableGeometry chosen{};
+            if(!wearable_geometry(find_wearable(skin,layer->slot,resource),read,&chosen))return false;
+            chosen_mesh=chosen.mesh;chosen_material=chosen.material;
         }
         if(!actor_attachment_update(world,ids,child,chosen_mesh,chosen_material,pose))return false;
         if(chosen_mesh.generation&&layer->has_lod){
@@ -127,8 +141,10 @@ bool spawn_wearables(ecs::EcsWorld *world,const r3::RenderComponents &ids,const 
         ecs::EcsEntity child{};
         if(!actor_attachment_spawn(world,ids,actor,body,pose,first_core.mesh,first_core.material,skin.bounds,&child))return false;
         uint32_t first_set{};bool lod=visual.lod!=UINT32_MAX&&client_mesh_lod(assets,first_core.mesh,&first_set);
-        for(uint32_t j=core+1;lod&&j<end;++j)if(skin.wearables[j].mesh.generation){
-            uint32_t set{};lod=client_mesh_lod(assets,skin.wearables[j].mesh,&set);
+        for(uint32_t j=core;lod&&j<end;++j){
+            const auto &w=skin.wearables[j];uint32_t set{};
+            if(w.mesh.generation)lod=client_mesh_lod(assets,w.mesh,&set);
+            for(uint32_t k=0;lod&&k<w.fit_count;++k)lod=client_mesh_lod(assets,w.fits[k].mesh,&set);
         }
         WearableVisual layer{state.wearables,first.slot,lod};
         if(ecs::ecs_add(world,child,visual.wearable,&layer)!=ecs::ECS_OK||
@@ -223,7 +239,7 @@ bool corpse_ground_contact(const ActorSkinAsset &skin,const scene::Transform &ro
         float(h*2*(double(rot.y)*rot.z-double(rot.x)*rot.w)/norm)};
     return true;
 }
-struct PoseAction {uint32_t clip;float face_x,face_z;double time;bool synchronized,contact,count_contacts;};
+struct PoseAction {uint32_t clip;float face_x,face_z;double time;bool synchronized,contact,count_contacts,nonloop;uint32_t exact_frame{UINT32_MAX};};
 const WearableMeshAsset *equipped_work_visual_source(const ActorSkinAsset &skin,const ActorVisualRead &read,uint32_t resource){
     if(resource==inventory_no_tool||!read.slot)return nullptr;
     for(uint32_t i=0;i<skin.wearable_count;++i){
@@ -233,9 +249,9 @@ const WearableMeshAsset *equipped_work_visual_source(const ActorSkinAsset &skin,
     return nullptr;
 }
 bool map_pose_action(const ActorSkinAsset &skin,const ActorVisualRead &read,const ActorActionSample &sample,float dx,float dz,
-                     bool moved,bool count_contacts,PoseAction *out){
+                     bool moved,bool count_contacts,const ActorActionObservation *observed,PoseAction *out){
     if(!out||!actor_action_sample_valid(sample))return false;
-    PoseAction result{skin.idle_clip,sample.face_x,sample.face_z,0,false,false,count_contacts};
+    PoseAction result{skin.idle_clip,sample.face_x,sample.face_z,0,false,false,count_contacts,false};
     const bool commit=sample.flags&ACTOR_ACTION_COMMITTED;
     switch(sample.kind){
     case ACTOR_ACTION_IDLE:break;
@@ -260,12 +276,28 @@ bool map_pose_action(const ActorSkinAsset &skin,const ActorVisualRead &read,cons
             result.time=action_pose_progress(sample.phase,sample.kind==ACTOR_ACTION_PICKUP?skin.pickup_contact:skin.drop_contact,false,commit)*skin.handle_clip_seconds;
         }else result.face_x=result.face_z=0;
         break;
+    case ACTOR_ACTION_GROUND_PICKUP:{
+        // Local native observation supplies the actual equipped support tool
+        // and contact fraction. No new remote wire state; an unbound action
+        // never pretends that the legacy warehouse clip meets the ground.
+        if(observed&&read.slot)for(uint32_t i=0;i<skin.ground_pickup_count;++i){
+            const auto &binding=skin.ground_pickups[i];uint32_t equipped{};
+            if(binding.slot!=observed->ground_slot||binding.tool!=observed->ground_tool||binding.resource!=observed->ground_resource||
+               !read.slot(read.context,binding.slot,&equipped)||equipped!=binding.tool)continue;
+            double phase{};
+            if(!finite_action_pose_progress(sample.phase,observed->ground_contact_phase,binding.contact,commit,&phase))return false;
+            result.clip=binding.clip;result.synchronized=true;result.contact=commit;result.nonloop=true;
+            result.time=phase*binding.seconds;if(commit)result.exact_frame=binding.contact_frame;
+            break;
+        }
+        break;
+    }
     case ACTOR_ACTION_STRIKE:
         if(skin.attack_clip==UINT32_MAX)return false;
         result.clip=skin.attack_clip;result.synchronized=true;result.time=double(sample.phase)*skin.attack_clip_seconds;
         break;
     }
-    if(moved){result.face_x=dx;result.face_z=dz;}
+    if(moved&&!result.nonloop){result.face_x=dx;result.face_z=dz;}
     *out=result;return true;
 }
 bool advance_pose(const ClientAssets &assets,const ActorSkinAsset &skin,VisualMotion &m,animation::AnimationPlayer &player,
@@ -289,11 +321,13 @@ bool advance_pose(const ClientAssets &assets,const ActorSkinAsset &skin,VisualMo
     const float scale=t.scale.x;
     if(!isfinite(scale)||scale<=0)return false;
     player.rate=moved?float(distance/(dt*skin.move_speed*scale)):1;
+    player.loop=moved||!action.nonloop;
     if(action.synchronized&&!moved)player.time=action.time;
     if(moved&&action.count_contacts)m.footfalls=walk_contact_crossings(player.time,dt*player.rate,skin.move_clip_seconds,
         skin.footfall_phases,skin.footfall_count);
     if(action.contact&&!moved)m.blending=false;
     if(!animation::animation_player_update(&player,assets.server,assets.rig_type,(action.synchronized&&!moved)?0:dt)){fprintf(stderr,"Animation sample failed: clip=%u rate=%g t=%g\n",player.clip,player.rate,player.time);return false;}
+    if(!moved&&action.exact_frame!=UINT32_MAX)player.sample={action.exact_frame,action.exact_frame,0};
     uint32_t f0{},f1{};if(!palette_sample(assets,skin,player,&f0,&f1)){fprintf(stderr,"Palette sample failed\n");return false;}
     pose={skin.palette,f0,f1,player.sample.fraction};
     if(m.blending){
@@ -319,6 +353,10 @@ const WearableMeshAsset *actor_equipped_work_visual(const ActorSkinAsset &skin,c
 ecs::EcsEntity actor_visual_body_proxy(const ecs::EcsWorld *world,const ActorVisualComponents &visual,ecs::EcsEntity proxy){
     const auto *state=static_cast<const VisualMotion *>(ecs::ecs_get_const(world,proxy,visual.state));
     return state?state->body:proxy;
+}
+const ActorSkinAsset *actor_visual_skin_proxy(const ecs::EcsWorld *world,const ActorVisualComponents &visual,const ClientAssets &assets,ecs::EcsEntity proxy){
+    const auto *state=static_cast<const VisualMotion *>(ecs::ecs_get_const(world,proxy,visual.state));
+    return state&&assets.skins&&state->definition<assets.actor_count?assets.skins+state->definition:nullptr;
 }
 ecs::EcsEntity actor_visual_body(const PresentationWorld &p,const ActorVisualComponents &visual,ecs::EcsEntity actor){
     return actor_visual_body_proxy(p.ecs,visual,presentation_proxy(p,actor));
@@ -465,7 +503,9 @@ bool actor_visual_equipment_matches(PresentationWorld &p,const World &w,const r3
                 uint32_t item{};bool shown{};
                 if(!inventory_slot_resource(stock,e,layer->slot,&item))return false;
                 const auto *expected=find_wearable(skin,layer->slot,item);
-                if(!attachment_matches(p.ecs,ids,child,expected,*pose,&shown))return false;
+                LedgerVisualRead source{stock,e,&w};const ActorVisualRead read{&source,ledger_slot,nullptr,ledger_region};
+                WearableGeometry fitted{};
+                if(!wearable_geometry(expected,read,&fitted)||!attachment_matches(p.ecs,ids,child,&fitted,*pose,&shown))return false;
                 *visible|=shown&&expected&&expected->work_clip!=UINT32_MAX;
             }
         }
@@ -508,7 +548,9 @@ bool actor_visual_proxy_stats(ecs::EcsWorld *world,const r3::RenderComponents &i
             result.cosmetics+=shown;
         }else{
             uint32_t resource{};
-            if(!read.slot(read.context,layer->slot,&resource)||!attachment_matches(world,ids,child,find_wearable(skin,layer->slot,resource),*pose,&shown))return false;
+            WearableGeometry fitted{};
+            if(!read.slot(read.context,layer->slot,&resource)||!wearable_geometry(find_wearable(skin,layer->slot,resource),read,&fitted)||
+               !attachment_matches(world,ids,child,&fitted,*pose,&shown))return false;
             result.wearables+=shown;
         }
         child=layer->next;
@@ -517,8 +559,8 @@ bool actor_visual_proxy_stats(ecs::EcsWorld *world,const r3::RenderComponents &i
     *out=result;return true;
 }
 bool actor_visual_update_proxy(ecs::EcsWorld *world,const r3::RenderComponents &ids,const ActorVisualComponents &visual,
-                               const ClientAssets &assets,ecs::EcsEntity proxy,const scene::Transform &root,double dt,const ActorVisualRead &read,const ActorActionSample &sample){
-    if(!isfinite(dt)||dt<=0)return false;
+                               const ClientAssets &assets,ecs::EcsEntity proxy,const scene::Transform &root,double dt,const ActorVisualRead &read,const ActorActionSample &sample,bool authoritative_stationary){
+    if(!isfinite(dt)||dt<=0||(authoritative_stationary&&sample.kind==ACTOR_ACTION_IDLE))return false;
     auto *m=get<VisualMotion>(world,proxy,visual.state);auto *player=get<animation::AnimationPlayer>(world,proxy,visual.animation);
     if(!m||!player||m->definition>=assets.actor_count)return false;
     const auto &skin=assets.skins[m->definition];
@@ -527,9 +569,11 @@ bool actor_visual_update_proxy(ecs::EcsWorld *world,const r3::RenderComponents &
     auto *pose=get<r3::SkinRenderer>(world,m->body,ids.skin);
     if(!body||!pose)return false;
     const float dx=root.translation.x-m->x,dz=root.translation.z-m->z;m->x=root.translation.x;m->z=root.translation.z;
-    const double distance=hypot(double(dx),double(dz));
+    // Always consume the presented position, including residual correction,
+    // so leaving the stationary phase cannot accumulate synthetic gait.
+    const double distance=authoritative_stationary?0:hypot(double(dx),double(dz));
     PoseAction action{};
-    if(!map_pose_action(skin,read,sample,dx,dz,distance>0,false,&action))return false;
+    if(!map_pose_action(skin,read,sample,dx,dz,distance>0,false,nullptr,&action))return false;
     bool dirty{};const auto body_entity=m->body;
     return advance_pose(assets,skin,*m,*player,root,*body,*pose,dt,distance,action)&&
            update_attachments_source(world,ids,visual,assets,skin,*m,*pose,read)&&
@@ -598,23 +642,31 @@ bool actor_visual_update(PresentationWorld &p,const World &w,const renderer3d::R
             }
             const float dx=t.translation.x-m.x,dz=t.translation.z-m.z;
             m.x=t.translation.x;m.z=t.translation.z;
-            const double distance=hypot(double(dx),double(dz));const bool moved=distance>0;
+            double distance=hypot(double(dx),double(dz));
             ecs::EcsEntity site=m.work_site;m.work_site={};
             if(match){const auto *f=match_actor_frame(*match,actors[i]);site=f?f->construction_site:ecs::EcsEntity{};}
             ActorActionObservation observed{};
             if(!actor_action_observe(w,actors[i],site,logistics,economy,combat,match,&observed))return false;
             auto sample=observed.sample;
+            // A presentation refresh can span the last movement and entry
+            // into a stationary task (e.g. after load or a late frame).
+            // Do not turn that already consumed displacement into new gait.
+            if(distance>0&&sample.kind!=ACTOR_ACTION_IDLE){
+                const auto *move=static_cast<const MoveOrder *>(ecs::ecs_get_const(w.ecs,actors[i],w.movement));
+                if(move&&!move->route.generation&&(move->state==MOVE_IDLE||move->state==MOVE_ARRIVED))distance=0;
+            }
+            const bool moved=distance>0;
             const bool repeated=sample.kind==ACTOR_ACTION_EXTRACT&&m.extraction_continues&&m.extraction_source==observed.target;
             if(sample.kind==ACTOR_ACTION_EXTRACT){
                 sample.flags&=~ACTOR_ACTION_REPEATED;if(repeated)sample.flags|=ACTOR_ACTION_REPEATED;
             }
             LedgerVisualRead read{stock,actors[i],&w};PoseAction pose_action{};
-            if(!map_pose_action(skin,{&read,ledger_slot,nullptr,ledger_region},sample,dx,dz,moved,moved&&world_alive(w,actors[i]),&pose_action))return false;
+            if(!map_pose_action(skin,{&read,ledger_slot,nullptr,ledger_region},sample,dx,dz,moved,moved&&world_alive(w,actors[i]),&observed,&pose_action))return false;
             if(sample.kind==ACTOR_ACTION_EXTRACT&&pose_action.synchronized){
                 m.extraction_source=observed.target;
                 m.extraction_continues=(repeated||(sample.flags&ACTOR_ACTION_COMMITTED))&&observed.extracting;
             }else {m.extraction_continues=false;m.extraction_source={};}
-            if(!advance_pose(assets,skin,m,player,t,*body,*render_pose,dt,distance,pose_action))return false;
+            if(!advance_pose(assets,skin,m,player,t,*body,*render_pose,dt,pose_action.nonloop?0:distance,pose_action))return false;
             if(!update_parts()){fprintf(stderr,"Attachment state failed\n");return false;}
         }
     }

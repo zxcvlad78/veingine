@@ -45,4 +45,7 @@ bool orders_retire_dead_actor(Orders *,ecs::EcsEntity);
 bool orders_view(const Orders *,ecs::EcsEntity,OrderView *);
 // Native read-only current command. No queue copy or portable authority.
 bool orders_active_command(const Orders *,ecs::EcsEntity,OrderCommand *);
+// The current FIFO command owns this exact authoritative logistics task.
+bool orders_active_logistics(const Orders *,ecs::EcsEntity actor,ecs::EcsEntity owner);
+bool orders_active_construction(const Orders *,ecs::EcsEntity actor,ecs::EcsEntity owner);
 } // namespace veingine::examples::veinbash

@@ -17,6 +17,11 @@ EcsStatus ecs_spawn_many(EcsWorld *world, EcsTypes types, uint32_t count, EcsEnt
 // per component, including implicit requirements; null means zero default.
 // It must not reenter/mutate the world. Failure publishes no entities.
 using EcsInitialCheck=bool (*)(EcsComponent,const void *,void *);
+// Identical composition/initial validation to spawn, but only reserves the
+// native table and sparse capacity. No entity, generation or initial bytes
+// are published. A zero capacity still registers the exact table signature.
+EcsStatus ecs_reserve_values(EcsWorld *,EcsTypes,const void *const *values,uint32_t capacity,
+                             EcsInitialCheck check=nullptr,void *context=nullptr);
 EcsStatus ecs_spawn_many_values(EcsWorld *,EcsTypes,const void *const *values,uint32_t count,EcsEntity *out,
                                 EcsInitialCheck check=nullptr,void *context=nullptr);
 EcsStatus ecs_despawn(EcsWorld *world, EcsEntity entity);

@@ -128,6 +128,28 @@ return {version=3,prefabs={{id="hall",components={identity={name="Hall"},mesh={k
     check(v::world_add_player(&original,0,&next_a)==e::ECS_OK&&v::world_add_player(&candidate,0,&next_b)==e::ECS_OK&&
           v::world_identity(original,next_a)==issued+1&&v::world_identity(candidate,next_b)==issued+1&&
           digest(candidate)==digest(original),"continued identity issuance and links deterministic");
+    // Independently restore an unpublished candidate near portable-ID
+    // exhaustion. A promised future entity protects the final ID even when
+    // many reusable ECS handles remain; consuming it never resurrects IDs.
+    v::World exhausted{};check(v::world_create(&exhausted,&content,cfg),"exhaustion candidate");
+    db::SnapshotEntity last_rows[16]{};uint32_t last_count{};uint64_t last_issued{};
+    check(v::world_identity_collect(exhausted,last_rows,16,&last_count,&last_issued)&&
+          v::world_identity_restore(exhausted,last_rows,last_count,UINT64_MAX-1,scratch,1)&&
+          v::world_identity_reservation_room(exhausted,1),"final ID reservation admission");
+    v::world_identity_reservation_add(exhausted);
+    check(v::world_identity_reserved(exhausted)==1&&!v::world_identity_reservation_room(exhausted,1)&&
+          !v::world_identity_prepare(exhausted,1)&&v::world_identity_prepare(exhausted,1,1),
+          "ordinary spawn cannot consume promised final ID");
+    e::EcsEntity final_entity{};
+    check(e::ecs_spawn(exhausted.ecs,{&exhausted.network_identity,1},&final_entity)==e::ECS_OK&&
+          !v::world_identity_can_publish(exhausted,&final_entity,1)&&
+          v::world_identity_publish(exhausted,&final_entity,1,1),"publication consumes exact future credit");
+    v::world_identity_reservation_remove(exhausted);
+    check(v::world_identity(exhausted,final_entity)==UINT64_MAX&&v::world_identity_reserved(exhausted)==0&&
+          e::ecs_despawn(exhausted.ecs,final_entity)==e::ECS_OK&&
+          !v::world_identity_prepare(exhausted,1)&&!v::world_identity_reservation_room(exhausted,1),
+          "retirement cannot reuse an issued portable ID");
+    v::world_destroy(&exhausted);
     v::world_destroy(&candidate);v::world_destroy(&original);v::content_destroy(&content);
     puts("World save links: actual cross-world portable identity and HQ/Owner graph roundtrip, retired watermark and transactional validation PASS");
 }

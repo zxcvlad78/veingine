@@ -167,7 +167,7 @@ bool hud(Client &c){
     }else if(chosen){
         const auto worker=c.selection.entries[0];
         LogisticsTask task{};
-        const bool has_inventory=world_inventory_capacity(c.match->world,worker)&&inventory_has_container(stock,worker);
+        const bool has_inventory=inventory_has_container(stock,worker)&&(world_inventory_capacity(c.match->world,worker)||world_physical_inventory(c.match->world,worker));
         hud_actor_motion_text(line,sizeof(line),world_effective_speed(c.match->world,worker));
         detail(25,line,ink);
         const auto *move=static_cast<const MoveOrder *>(ecs::ecs_get_const(c.match->world.ecs,worker,c.match->world.movement));
@@ -177,6 +177,7 @@ bool hud(Client &c){
             switch(task.phase){
             case LOGISTICS_TO_SOURCE:phase="To warehouse";break;case LOGISTICS_LOADING:phase="Loading";break;
             case LOGISTICS_TO_DEPOSIT:phase="To resource";break;case LOGISTICS_EXTRACTING:phase="Gathering";break;
+            case LOGISTICS_PICKING_GROUND:phase="Picking up";break;case LOGISTICS_PICKUP_RECOVERING:phase="Recovering";break;
             case LOGISTICS_TO_STORAGE:phase="Carrying";break;case LOGISTICS_DELIVERING:phase="Unloading";break;
             case LOGISTICS_COMPLETE:phase="Order complete";break;case LOGISTICS_PAUSED:phase="Paused: retry";break;
             }
@@ -185,6 +186,8 @@ bool hud(Client &c){
             if(task.resource<c.content->resource_count&&task.phase!=LOGISTICS_COMPLETE)subject=prefab_name(*c.content->resources[task.resource]);
             if(task.phase==LOGISTICS_EXTRACTING&&task.deposit_index<c.match->economy.deposit_count)
                 progress=float(double(task.elapsed_ns)/c.match->economy.deposits[task.deposit_index].work_ns);
+            else if(LogisticsGroundAction ground{};logistics_ground_action(c.match->logistics,worker,&ground)&&ground.duration)
+                progress=float(double(ground.elapsed)/ground.duration);
             else if((task.phase==LOGISTICS_LOADING||task.phase==LOGISTICS_DELIVERING)&&c.match->economy.handling_ns)
                 progress=float(double(task.elapsed_ns)/c.match->economy.handling_ns);
         }
@@ -255,7 +258,7 @@ bool hud(Client &c){
             progress=ordered?float(double(t.elapsed_ns)/r.duration_ns):0;show_progress=ordered;
             const char *recipe_name=r.output_count==1?prefab_name(*c.content->resources[r.outputs[0].resource]):c.match->economy.source->recipes[c.recipe_choice].id;
             snprintf(line,sizeof(line),"%s | %.1fs | %s",recipe_name,double(r.duration_ns)*1e-9,
-                !ordered?"recipe ready":t.phase==RECIPE_RUNNING?"processing":t.phase==RECIPE_PAUSED?"paused":"complete");
+                !ordered?recipe_status_text(capabilities.recipe_status,capabilities.recipe_busy):t.phase==RECIPE_RUNNING?"processing":t.phase==RECIPE_PAUSED?recipe_status_text(t.status):"complete");
             costs=r.inputs;cost_count=r.input_count;outputs=r.outputs;output_count=r.output_count;
             input.material_key={HudMaterialKind::recipe,c.recipe_choice,c.selected_building};
         }else snprintf(line,sizeof(line),"Owned warehouse | %s",building->finished?"ready":"unfinished");
@@ -300,9 +303,20 @@ bool hud(Client &c){
         if(hud_contains(rect,c.mx,c.my))snprintf(hover,sizeof(hover),"Ctrl-click: assign | Click: recall | Double-click: focus");
     }
     const auto container=displayed_stock(c);
+    const auto popup_subject=inventory_popup_subject(c);
     clipped_text(layout.inventory_heading,
-        source?"RESOURCE":container.generation&&c.inventory_popup?c.config->inventory_popup.open:owned_building(c,container)?"WAREHOUSE":"INVENTORY",accent,.70f);
-    if(container.generation&&c.build_definition==UINT32_MAX&&!needs_headquarters(c)){
+        source?"RESOURCE":popup_subject.generation&&c.inventory_popup?c.config->inventory_popup.open:owned_building(c,container)?"WAREHOUSE":"INVENTORY",accent,.70f);
+    const bool physical=popup_subject.generation&&world_physical_inventory(c.match->world,popup_subject);
+    if(physical&&c.build_definition==UINT32_MAX&&!needs_headquarters(c)){
+        InventoryTotals total{};const auto *lift=world_body_lift(c.match->world,popup_subject);
+        const InventoryEquipmentSlot *slots{};uint32_t slot_count{};
+        if(lift&&inventory_totals(stock,popup_subject,&total)&&inventory_equipment_layout(stock,popup_subject,&slots,&slot_count)){
+            snprintf(line,sizeof(line),"%.1f / %.1f kg",total.mass_kg,lift->max_kg);
+            clipped_text({layout.inventory.x,layout.inventory.y,layout.inventory.width,20},line,ink,.68f);
+            snprintf(line,sizeof(line),"%s %u/%u",c.config->inventory_popup.equipment,total.equipped_slots,slot_count);
+            clipped_text({layout.inventory.x,layout.inventory.y+24,layout.inventory.width,20},line,muted,.68f);
+        }
+    }else if(container.generation&&c.build_definition==UINT32_MAX&&!needs_headquarters(c)){
         StockPage inventory{};const bool valid_stock=present_stock_page(c,layout,container,&inventory);
         const uint32_t offset=inventory.offset,cap=inventory.capacity;
         // Empty presentation cells make the stock browser readable. They
@@ -366,12 +380,13 @@ bool hud(Client &c){
         if(!(box.width>0))continue;
         uint32_t tile_id=c.config->actions[i].tile;
         if(act==HUD_GATHER&&capabilities.gather_tool<c.content->resource_count)tile_id=resource_icon(capabilities.gather_tool);
-        icon(tile_id,box,white);
+        const bool blocked=(capabilities.blocked&hud_action_bit(act))!=0;
+        icon(tile_id,box,blocked?ui::UiColor{.38f,.38f,.38f,1}:white);
         if(hover_action==act||c.command_mode==act)ui::ui_border(c.hud,box,2,accent);
         const auto *key=action_key(c,act);
         const float key_width=fminf(box.width-6,ui::ui_measure_text(c.font.font,key,strlen(key)).x*.50f+6);
         ui::ui_fill(c.hud,{box.x+2,box.y+2,key_width,12},{.015f,.015f,.015f,.83f});
-        clipped_text({box.x+5,box.y+1,key_width-3,14},key,accent,.50f);
+        clipped_text({box.x+5,box.y+1,key_width-3,14},key,blocked?muted:accent,.50f);
         if(c.selection.count>1&&capabilities.eligible[i]<c.selection.count){
             char count_label[32]{};snprintf(count_label,sizeof(count_label),"%u/%u",capabilities.eligible[i],c.selection.count);
             ui::ui_fill(c.hud,{box.x+2,box.y+box.height-14,box.width-4,12},{.015f,.015f,.015f,.83f});
@@ -408,7 +423,9 @@ bool hud(Client &c){
     const char *status_text=c.status;char command_hint[256]{};
     if(hover_action<HUD_ACTION_COUNT){
         status_text=action_help(c,hover_action);
-        if(hover_action==HUD_GATHER&&capabilities.gather_tool<c.content->resource_count){
+        if(hover_action==HUD_START_RECIPE&&(capabilities.blocked&hud_action_bit(hover_action))){
+            status_text=recipe_status_text(capabilities.recipe_status,capabilities.recipe_busy);
+        }else if(hover_action==HUD_GATHER&&capabilities.gather_tool<c.content->resource_count){
             snprintf(command_hint,sizeof(command_hint),"%s [%s]",status_text,prefab_name(*c.content->resources[capabilities.gather_tool]));
             status_text=command_hint;
         }else if(c.selection.count>1&&capabilities.eligible[hover_action]){

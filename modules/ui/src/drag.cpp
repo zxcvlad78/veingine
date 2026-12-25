@@ -4,7 +4,7 @@ namespace veingine::ui::tree_detail {
 namespace {
 bool token_valid(const DragToken &t){return t.type&&t.revision;}
 bool token_equal(const DragToken &a,const DragToken &b){
-    return a.type==b.type&&a.key[0]==b.key[0]&&a.key[1]==b.key[1]&&a.revision==b.revision;
+    return a==b;
 }
 bool endpoint_equal(const UiDragEndpoint &a,const UiDragEndpoint &b){
     return same(a.entity,b.entity)&&token_equal(a.token,b.token);
@@ -18,9 +18,19 @@ const DragSource *source_live(const UiTree *t){
     const auto &e=t->drag.view.source;
     if(!e.entity.generation||!same(t->active,e.entity))return nullptr;
     const auto n=record_index(t,e.entity);
-    if(!present(t,n))return nullptr;
+    if(n==none||!shown(t->records[n])||t->records[n].disabled||!within(t,n,t->modal))return nullptr;
     const auto *s=t->records[n].drag_source;
-    return s&&s->enabled&&drag_source_valid(*s)&&token_equal(s->token,e.token)?s:nullptr;
+    if(!s||!s->enabled||!drag_source_valid(*s)||!token_equal(s->token,e.token))return nullptr;
+    if(present(t,n))return s;
+    // A stable non-recycled item in a scroll pane may remain captured after
+    // an already-started drag scrolls it out of view. Still require the same
+    // entity/token/modal and actual visible layout; hiding/rebinding cancels.
+    if(!s->retain_when_scrolled||!t->drag.view.dragging)return nullptr;
+    for(uint32_t p=t->records[n].parent;p!=none;p=t->records[p].parent){
+        const auto &r=t->records[p];
+        if(r.scroll&&(r.computed.max_scroll.x>0||r.computed.max_scroll.y>0))return s;
+    }
+    return nullptr;
 }
 UiDragEndpoint target_at(const UiTree *t,ecs::EcsEntity e,UiPoint point){
     if(!e.generation||same(e,t->drag.view.source.entity))return {};

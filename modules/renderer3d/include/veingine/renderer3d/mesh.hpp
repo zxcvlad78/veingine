@@ -7,6 +7,9 @@ enum class Primitive { triangles, lines, points };
 struct Bounds3D {
     float min[3], max[3];
 };
+// Shared optional bind-space envelope of vertices influenced by one joint.
+// Arena-owned by the native asset, never a per-entity vertex/pose copy.
+struct SkinInfluenceBounds {Bounds3D bounds{};bool used{};};
 struct Mesh3D {
     uint32_t vao{}, vertices{}, indices{}, instances{};
     int vertex_count{}, index_count{}, instance_count{};
@@ -20,6 +23,7 @@ struct Mesh3D {
     uint32_t joint_count{}; // zero rigid; otherwise one bind-pose frame
     bool instance_layout_valid{}, instance_skin_layout{};
     assets::SkeletonLayoutId skeleton{};
+    const SkinInfluenceBounds *influence_bounds{};float skin_weight_min{},skin_weight_max{};
 };
 struct Vertex3D {
     float position[3], color[3], normal[3];

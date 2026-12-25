@@ -92,7 +92,7 @@ bool view_open(View *v,Assets *a){
     if(ecs::ecs_spawn(v->ecs,{&v->ids.camera,1},&v->camera)!=ecs::ECS_OK||
        ecs::ecs_spawn(v->ecs,{&v->ids.light,1},&v->light)!=ecs::ECS_OK)return false;
     v->height=cfg->camera_height;
-    SDL_SetWindowMinimumSize(a->window.handle,hud_min_window_width,hud_min_window_height);
+    SDL_SetWindowMinimumSize(a->window.handle,client_min_window_width,client_min_window_height);
     // No synthetic initial weather: the first actual authority snapshot
     // provides the only light, wind, fog and rain sample.
     return client_portrait_create(&v->portrait,a->client,cfg->portrait,&v->error)&&client_weather_fx_create(&v->rain_fx,&v->error)&&selection_rings_create(&v->rings,&v->error)&&hud_open(&v->hud,a->client,&v->error);
@@ -222,9 +222,10 @@ bool view_draw(View &v,const server::RemoteService *remote,uint64_t now,double s
         const auto &row=snapshot->current[i];ProjectedVisualRead read{snapshot,&row};
         if(proxy.rigged&&dt>0){
             ActorActionSample action{};
-            if(!action_present(proxy.action,row.action,snapshot->ordinal,now,server::remote_interpolation_ms(remote),&action)||
-               !actor_visual_update_proxy(v.ecs,v.ids,v.visual,assets,proxy.entity,pose,dt,
-                   {&read,projected_slot,actor_visual_cargo_asset(assets.skins[proxy.definition],row.action.cargo)},action))return false;
+            if(!action_present(proxy.action,row.action,snapshot->ordinal,now,server::remote_interpolation_ms(remote),&action))return false;
+            const bool stationary=action.kind!=ACTOR_ACTION_IDLE&&!proxy.motion.sequence;
+            if(!actor_visual_update_proxy(v.ecs,v.ids,v.visual,assets,proxy.entity,pose,dt,
+                   {&read,projected_slot,actor_visual_cargo_asset(assets.skins[proxy.definition],row.action.cargo)},action,stationary))return false;
         }
     }
     if(!platform::window_sizes(v.assets->window,&v.w,&v.h,&v.pw,&v.ph)||v.pw<=0||v.ph<=0||
@@ -290,10 +291,10 @@ uint32_t view_portrait_texture(const View &v,const server::Projection &p,uint64_
     return subject?client_portrait_texture(&v.portrait,subject->entity):0;
 }
 bool view_portrait_readback(View &v,void *pixels,size_t capacity){
-    if(!v.portrait.ready)return false;
+    if(!v.portrait.head.ready)return false;
     GLint read{};glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&read);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER,v.portrait.display.framebuffer);
-    const bool ok=graphics::read_rgba({0,0,v.portrait.display.width,v.portrait.display.height},pixels,capacity,&v.error);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,v.portrait.head.display.framebuffer);
+    const bool ok=graphics::read_rgba({0,0,v.portrait.head.display.width,v.portrait.head.display.height},pixels,capacity,&v.error);
     glBindFramebuffer(GL_READ_FRAMEBUFFER,GLuint(read));return ok;
 }
 bool view_visual_stats(View &v,const server::Projection &p,uint64_t actor,ActorVisualStats *out){

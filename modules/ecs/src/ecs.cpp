@@ -88,6 +88,7 @@ static void add_bytes(size_t &total, size_t count, size_t size) {
 }
 EcsConfig ecs_config(const EcsWorld *w) { return w ? w->config : EcsConfig{}; }
 uint32_t ecs_entity_count(const EcsWorld *w){return w?w->live:0;}
+uint32_t ecs_available_entities(const EcsWorld *w){return w?w->free_count:0;}
 EcsStats ecs_stats(const EcsWorld *w) {
     if (!w)
         return {};

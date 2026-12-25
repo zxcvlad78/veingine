@@ -18,6 +18,17 @@ inline double action_pose_phase(uint64_t elapsed,uint64_t period,double marker,b
     if(!period)return 0;
     return action_pose_progress(fmin(1.,double(elapsed)/period),marker,repeated,false);
 }
+// Finite two-interval native action. The authored visual contact frame can
+// differ from the native contact fraction; neither interval loops. An exact
+// committed event always displays the authored contact even with float roundoff.
+inline bool finite_action_pose_progress(double phase,double native_contact,double marker,bool committed,double *out){
+    if(!out||!isfinite(phase)||phase<0||phase>1||!isfinite(native_contact)||native_contact<=0||native_contact>1||
+       !isfinite(marker)||marker<=0||marker>1)return false;
+    if(committed){*out=marker;return true;}
+    *out=phase<=native_contact?marker*phase/native_contact:
+        marker+(1-marker)*(phase-native_contact)/(1-native_contact);
+    return true;
+}
 // Count actual marker crossings in the same time interval that advances the
 // baked animation clip. Marker 0 is not a new footfall on initial entry.
 inline uint32_t walk_contact_crossings(double previous,double advance,double period,const float *markers,uint32_t count){

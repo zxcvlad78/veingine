@@ -360,7 +360,7 @@ bool r::launch(const Options &options){
     if(!ready)fprintf(stderr,"Remote view asset initialization failed: %s %s\n",view.error.message,assets.error.message);
     bool ok=ready&&run(assets,view,options,security);
     veingine::net::net_tls_context_release(tls);
-    const auto portrait_texture=view.portrait.display.color,portrait_framebuffer=view.portrait.display.framebuffer;
+    const auto portrait_texture=view.portrait.head.display.color,portrait_framebuffer=view.portrait.head.display.framebuffer;
     view_close(&view);
     if(ready&&options.smoke){
         const bool released=portrait_probe_released(portrait_texture,portrait_framebuffer);

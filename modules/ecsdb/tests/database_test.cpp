@@ -43,10 +43,17 @@ static void dependency_validation(){
           e::ecs_require(w,swimmer,motion,nullptr)==e::ECS_OK,"invalid external require fixture");
     const d::Binding bindings[]{{&strict,motion},{&tag,swimmer}};
     auto *db=d::database_create(w,bindings,2,4096);auto *draft=d::draft_create(db);e::EcsEntity output{};
-    check(db&&draft&&d::draft_add(draft,"swimmer")&&d::draft_spawn(draft,&output)==e::ECS_INVALID&&e::ecs_stats(w).entities==0,"implicit invalid zero default rejected before entity publication");
+    check(db&&draft&&d::draft_add(draft,"swimmer")&&d::draft_reserve_with(draft,{},1)==e::ECS_INVALID&&
+          d::draft_spawn(draft,&output)==e::ECS_INVALID&&e::ecs_stats(w).entities==0,
+          "implicit invalid zero default rejected before reserve or entity publication");
     d::draft_reset(draft);
     check(d::draft_spawn_many_with(draft,{&motion,1},1,&output)==e::ECS_INVALID&&e::ecs_stats(w).entities==0,"extra native IDs cannot bypass reflected schema validation");
-    check(d::draft_add(draft,"swimmer")&&d::draft_add(draft,"motion")&&d::draft_spawn(draft,&output)==e::ECS_OK,"explicit valid root overrides bad implicit default");
+    check(d::draft_add(draft,"swimmer")&&d::draft_add(draft,"motion")&&
+          d::draft_reserve_with(draft,{},1)==e::ECS_OK&&!e::ecs_stats(w).entities,
+          "actual valid composition reserves without consuming entities");
+    const auto reserved=e::ecs_stats(w);
+    check(d::draft_spawn(draft,&output)==e::ECS_OK&&e::ecs_stats(w).archetypes==reserved.archetypes&&
+          e::ecs_stats(w).allocated_bytes==reserved.allocated_bytes,"explicit valid root overrides bad implicit default; exact dense reservation");
     d::draft_destroy(draft);d::database_destroy(db);e::ecs_destroy(w);
 }
 static void register_bundle(){

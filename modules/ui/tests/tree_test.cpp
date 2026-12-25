@@ -453,6 +453,31 @@ static void retained_slider(){
     check(ui_tree_stats(tree).allocated_bytes==bytes,"slider no extra frame memory");
     ui_destroy(ctx);ui_tree_destroy(tree);ecs_destroy(w);
 }
+static void retained_label_overflow(){
+    auto *w=ecs_create({8,ui_component_count(),8});UiComponents ids{};
+    auto *tree=ui_tree_create({8,4,0});auto *ctx=ui_create({4096,16,8,1,{}});
+    check(w&&tree&&ctx&&ui_register_components(w,&ids)==ECS_OK,"label overflow registry");
+    const UiGlyph glyphs[]{{63,4,8,0,8,5,{0,0,.1f,.1f}},{65,4,8,0,8,5,{0,0,.1f,.1f}}};
+    const UiFont font{glyphs,2,10,8,1,63,10};const TextFont style{&font,10};
+    Node n{};n.width=px(20);n.height=px(20);n.overflow_x=Overflow::Clip;
+    const auto label=spawn(w,ids,n);const Text text{"AAAAAAAAAA",10};const TextColor white{{1,1,1,1}};
+    check(ecs_add(w,label,ids.text_font,&style)==ECS_OK&&ecs_add(w,label,ids.text,&text)==ECS_OK&&ecs_add(w,label,ids.text_color,&white)==ECS_OK&&
+          ui_tree_layout(tree,w,ids,{0,0,100,80})==TREE_OK&&ui_begin(ctx,{0,0,100,80},{})==UI_OK&&
+          ui_tree_draw(tree,ctx)==TREE_OK&&ui_end(ctx)==UI_OK,"draw overflowing label");
+    UiDrawData draw{};check(ui_draw_data(ctx,&draw)==UI_OK&&draw.vertex_count&&draw.command_count,"label glyphs");
+    bool clipped=false;for(uint32_t i=0;i<draw.command_count;++i)if(rect(draw.commands[i].clip,0,0,20,80))clipped=true;
+    check(clipped,"own label horizontal clip prevents sibling overlap, vertical remains visible");
+    n.width=px(22);n.overflow_x=Overflow::Visible;
+    const TextLayout fit{TextAlign::Right,false,true};
+    check(ecs_set(w,label,ids.node,&n)==ECS_OK&&ecs_add(w,label,ids.text_layout,&fit)==ECS_OK&&
+          ui_tree_layout(tree,w,ids,{0,0,100,80})==TREE_OK&&ui_begin(ctx,{0,0,100,80},{})==UI_OK&&
+          ui_tree_draw(tree,ctx)==TREE_OK&&ui_end(ctx)==UI_OK&&ui_draw_data(ctx,&draw)==UI_OK&&
+          draw.vertex_count==24&&near(draw.vertices[0].position[0],2),
+          "retained ellipsis emits exactly one prefix and three suffix glyphs, right aligned within width");
+    clipped=false;for(uint32_t i=0;i<draw.command_count;++i)if(rect(draw.commands[i].clip,0,0,22,80))clipped=true;
+    check(clipped,"ellipsis clips its glyph bearings even on otherwise visible overflow");
+    ui_destroy(ctx);ui_tree_destroy(tree);ecs_destroy(w);
+}
 static void retained_text_field(){
     auto *w=ecs_create({32,ui_component_count(),16});UiComponents ids{};
     check(w&&ui_register_components(w,&ids)==ECS_OK,"text field registry");
@@ -610,6 +635,7 @@ int main(int argc, char **argv) {
     interaction();
     popup_interaction();
     retained_slider();
+    retained_label_overflow();
     retained_text_field();
     puts("ECS UI tests passed");
 }

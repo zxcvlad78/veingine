@@ -77,5 +77,19 @@ int main(){
     scroll()->y=21;CHECK(layout()==TREE_OK&&binding(0).item==1&&fabsf(computed(rows[0]).rect.y-1)<.01f);
     revised.revision=0;CHECK(ecs_set(w,list,ids.virtual_list,&revised)==ECS_OK&&layout()==TREE_INVALID);
     revised.revision=6;revised.row_height=NAN;CHECK(ecs_set(w,list,ids.virtual_list,&revised)==ECS_OK&&layout()==TREE_INVALID);
+    // Uniform grid uses the same bounded pool and logical binding, not one
+    // node per item. Geometry and keyboard seek account for rows/columns.
+    revised={100000,20,2,7,2,4};scroll()->y=0;
+    CHECK(ecs_set(w,list,ids.virtual_list,&revised)==ECS_OK&&layout(42)==TREE_OK&&
+          binding(0).item==0&&binding(1).item==1&&binding(2).item==2&&binding(3).item==3&&
+          computed(rows[0]).rect.width==48&&computed(rows[1]).rect.x==62&&computed(rows[2]).rect.y==22);
+    CHECK(ui_tree_focus(tree,rows[0])==TREE_OK&&input({},false,false,false,UI_RIGHT)&&ui_tree_focused(tree)==rows[1]&&
+          input({},false,false,false,UI_DOWN)&&ui_tree_focused(tree)==rows[3]&&
+          input({},false,false,false,UI_DOWN)&&route.layout_required&&layout(42)==TREE_OK&&binding(3).item==5&&ui_tree_focused(tree)==rows[3]);
+    CHECK(input({},false,false,false,UI_HOME)&&route.layout_required&&layout(42)==TREE_OK&&binding(0).item==0);
+    CHECK(input({20,15},true,true)&&input({20,15},true,false,false,0,-1)&&route.layout_required&&layout(42)==TREE_OK&&
+          binding(0).item==2&&input({20,15},false,false,true)&&!clicked(0));
+    revised.columns=0;CHECK(ecs_set(w,list,ids.virtual_list,&revised)==ECS_OK&&layout(42)==TREE_INVALID);
+    revised.columns=2;revised.column_gap=101;CHECK(ecs_set(w,list,ids.virtual_list,&revised)==ECS_OK&&layout(42)==TREE_INVALID);
     ui_tree_destroy(tree);ecs_destroy(w);return 0;
 }

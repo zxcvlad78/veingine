@@ -22,7 +22,7 @@ enum InputControl : uint8_t { CAMERA_LEFT,CAMERA_RIGHT,CAMERA_UP,CAMERA_DOWN,INP
 enum HudAction : uint8_t {
     HUD_MOVE,HUD_STOP,HUD_BUILD,HUD_RECIPE,HUD_START_RECIPE,
     HUD_TRAIN,HUD_START_TRAIN,HUD_CANCEL_TRAIN,HUD_TOOL,HUD_EQUIP,
-    HUD_HAUL,HUD_RETRY,HUD_FOUND,HUD_CARGO,HUD_CENTER,HUD_ATTACK,HUD_GATHER,HUD_CONSTRUCT,HUD_FOCUS,HUD_ACTION_COUNT
+    HUD_HAUL,HUD_RETRY,HUD_FOUND,HUD_CARGO,HUD_CENTER,HUD_ATTACK,HUD_GATHER,HUD_CONSTRUCT,HUD_FOCUS,HUD_CANCEL_RECIPE,HUD_ACTION_COUNT
 };
 // Temporary native UI intent adapter. Metadata belongs to the authored keyed
 // rows, not parallel positional icon/label/input arrays. Local UI keys are not
@@ -75,7 +75,23 @@ struct InventoryPopupStyle {
     char input[32],open[64],title[64],close[64],equip[64],unequip[64],hint[160],carried[64],equipment[64],empty[64];
     uint32_t width_percent,max_width,height_percent,max_height,padding,gap,row_height,font_size,frame_border,storage_max_width,storage_max_height,drag_threshold,drag_preview_size,drag_target_percent;
     bool present{};
+    struct Physical {
+        char vicinity[64],read_only[160],body_load[64],capacity[64],corpse[32];uint32_t portrait_size{};bool present{};
+        PortraitInspectionSettings inspect{};
+        // Optional three-pane, uniform equipment cards; no gameplay fields.
+        struct Layout {
+            char character[64],no_storage[96],all[24],ground[24],bodies[24],storage[24];
+            uint32_t vicinity_weight{},character_weight{},equipment_weight{},slot_columns{},slot_min_width{},slot_height{},slot_icon{},slot_visible_rows{};
+            bool present{};
+        } layout{};
+        struct Grid {char heading[64],unavailable[96],hint[128],rotate_input[32],fits[64],blocked[64];uint32_t max_cells{},cell_px{},min_cell_px{},height_percent{};bool present{};
+            struct Quantity {char input[32],title[64],confirm[64],cancel[64],invalid[64];uint32_t width{};bool present{};} quantity{};
+        } grid{};
+    } physical{};
 };
+// Single supported logical viewport floor for native startup, resizing and
+// HUD/UI regression checks. Defaults remain separately authored.
+inline constexpr int client_min_window_width=960,client_min_window_height=540;
 struct ClientConfig {
     InventoryPopupStyle inventory_popup;
     SaveMenuSettings saves;
@@ -116,6 +132,7 @@ assets::AssetLoader client_config_loader();
 // Resolve the exact safe view entity bound using lifetime match quotas and
 // loaded visual counts. Authored view limits do not alter the match config.
 // Failure leaves output untouched.
+uint32_t client_ground_capacity(const MatchConfig &,const Content &);
 bool client_presentation_config(const ClientConfig &,const MatchConfig &,const Content &,PresentationAssetCounts,ecs::EcsConfig *out);
 bool client_pacing_valid(uint32_t foreground,uint32_t background,uint32_t max_catchup,uint64_t step_ns);
 bool client_pacing_valid(const ClientConfig &,const MatchConfig &);

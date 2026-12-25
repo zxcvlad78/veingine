@@ -4,7 +4,6 @@
 #include "veingine/ui/font.hpp"
 #include "veingine/ecs/types.hpp"
 namespace veingine::examples::veinbash {
-inline constexpr int hud_min_window_width=960,hud_min_window_height=640;
 inline constexpr uint32_t hud_vertex_budget=65536; // bounded UI draw storage
 inline constexpr uint32_t hud_ring_samples=32;
 struct HudLayout {

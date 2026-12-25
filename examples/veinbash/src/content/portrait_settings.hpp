@@ -12,6 +12,19 @@ struct PortraitSettings {
     float background[3]{},exposure{};
     float light[3]{},ambient[3]{},sky[3]{},ground[3]{},rim[3]{},rim_strength{};
 };
+// Optional inventory presentation. Only framing/resolution/cadence differs
+// from the HUD portrait; both borrow the same lighting and real actor pose.
+struct PortraitInspectionSettings {
+    uint32_t target_width{},target_height{},refresh_hz{},display_height{},min_vicinity_rows{};
+    float yaw{},pitch{},margin{};
+    bool present{};
+};
+inline bool portrait_inspection_valid(const PortraitInspectionSettings &s){
+    return s.present&&s.target_width>=64&&s.target_width<=512&&s.target_height>=64&&s.target_height<=512&&
+        s.refresh_hz>0&&s.refresh_hz<=60&&s.display_height>=64&&s.display_height<=512&&
+        s.min_vicinity_rows>0&&s.min_vicinity_rows<=4&&isfinite(s.yaw)&&fabsf(s.yaw)<=3.141593f&&
+        isfinite(s.pitch)&&fabsf(s.pitch)<=1.2f&&isfinite(s.margin)&&s.margin>=1&&s.margin<=2;
+}
 inline bool portrait_settings_valid(const PortraitSettings &s){
     const auto rgb=[](const float v[3],float hi){
         for(unsigned i=0;i<3;++i)if(!isfinite(v[i])||v[i]<0||v[i]>hi)return false;

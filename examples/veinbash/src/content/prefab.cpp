@@ -21,6 +21,9 @@ bool footprint_valid(const void *p){const auto &v=value<Footprint>(p);return v.w
 bool item_mass_valid(const void *p){return value<ItemMass>(p).unit_mass>0;}
 bool durability_valid(const void *p){const auto &v=value<Durability>(p);return v.maximum&&v.current<=v.maximum;}
 bool capacity_validate(const void *p){return inventory_capacity_valid(value<InventoryCapacity>(p));}
+bool lift_validate(const void *p){return body_lift_valid(value<BodyLift>(p));}
+bool grid_validate(const void *p){return storage_grid_valid(value<StorageGrid>(p));}
+bool storage_footprint_validate(const void *p){return storage_footprint_valid(value<StorageFootprint>(p));}
 bool access_validate(const void *p){return interaction_access_valid(value<InteractionAccess>(p));}
 #define FIELD(T,F,K) {#F,#F,PropertyType::K,offsetof(T,F),0}
 #define TEXT(T,F) {#F,#F,PropertyType::text,offsetof(T,F),sizeof(T::F)}
@@ -38,6 +41,9 @@ const Property footprint_fields[]{FIELD(Footprint,width,f32),FIELD(Footprint,dep
 const Property mass_fields[]{FIELD(ItemMass,unit_mass,f32)};
 const Property durability_fields[]{FIELD(Durability,current,u32),FIELD(Durability,maximum,u32)};
 const Property inventory_capacity_fields[]{FIELD(InventoryCapacity,units,u64),FIELD(InventoryCapacity,mass_kg,f64)};
+const Property body_lift_fields[]{FIELD(BodyLift,max_kg,f64)};
+const Property storage_grid_fields[]{FIELD(StorageGrid,width,u32),FIELD(StorageGrid,height,u32)};
+const Property storage_footprint_fields[]{FIELD(StorageFootprint,max_stack,u64),FIELD(StorageFootprint,width,u32),FIELD(StorageFootprint,height,u32),FIELD(StorageFootprint,rotatable,boolean)};
 const Property interaction_access_fields[]{FIELD(InteractionAccess,offset_x,f32),FIELD(InteractionAccess,offset_z,f32),FIELD(InteractionAccess,range,f32)};
 #undef FIELD
 #undef TEXT
@@ -62,9 +68,14 @@ const schema::Schema instance_item_schema{"instance_item","instance_item",nullpt
 const schema::Schema durability_schema=describe<Durability>("durability",durability_fields,durability_valid);
 const schema::Schema inventory_capacity_schema=describe<InventoryCapacity>("inventory_capacity",inventory_capacity_fields,capacity_validate);
 const schema::Schema interaction_access_schema=describe<InteractionAccess>("interaction_access",interaction_access_fields,access_validate);
-const schema::Schema *const *prefab_schemas(uint32_t *count){
-    static const schema::Schema *const list[]{&identity_schema,&mesh_schema,&health_schema,&motion_schema,&vision_schema,&attack_schema,&attack_damage_profile_schema,&appearance_schema,&footprint_schema,&item_mass_schema,&instance_item_schema,&durability_schema,&cargo_visible_schema,&inventory_capacity_schema,&interaction_access_schema,&locomotion_profile_schema,&armor_profile_schema};
-    if(count)*count=uint32_t(sizeof(list)/sizeof(*list));
+const schema::Schema physical_inventory_schema{"physical_inventory","Physical inventory",nullptr,nullptr,{0,1,ecs::ECS_ARCHETYPE},0,false};
+const schema::Schema body_lift_schema=describe<BodyLift>("body_lift",body_lift_fields,lift_validate);
+const schema::Schema storage_grid_schema=describe<StorageGrid>("storage_grid",storage_grid_fields,grid_validate);
+const schema::Schema storage_footprint_schema=describe<StorageFootprint>("storage_footprint",storage_footprint_fields,storage_footprint_validate);
+const schema::Schema *const *prefab_schemas(uint32_t *count,bool physical_profile,bool grid_profile){
+    static const schema::Schema *const list[]{&identity_schema,&mesh_schema,&health_schema,&motion_schema,&vision_schema,&attack_schema,&attack_damage_profile_schema,&appearance_schema,&footprint_schema,&item_mass_schema,&instance_item_schema,&durability_schema,&cargo_visible_schema,&inventory_capacity_schema,&interaction_access_schema,&locomotion_profile_schema,&armor_profile_schema,&physical_inventory_schema,&body_lift_schema,&storage_grid_schema,&storage_footprint_schema};
+    // Legacy registry prefix and ordering are unchanged.
+    if(count)*count=uint32_t(sizeof(list)/sizeof(*list))-(physical_profile?(grid_profile?0u:2u):4u);
     return list;
 }
 }

@@ -6,6 +6,7 @@ namespace veingine::renderer3d {
 // veingine::assets; the owner-thread finalizer only uploads validated MeshData.
 struct MeshAssetSettings {
     graphics::BufferUsage usage;
+    bool skin_influence_bounds{}; // opt-in cold metadata for posed inspection
 };
 // Custom compatible loaders returning Mesh3D may opt in to this native type tag.
 const void *mesh_asset_type_tag();

@@ -78,8 +78,9 @@ bool check_initial(ecs::EcsComponent id,const void *value,void *context){
     return schema::schema_value_valid(s,value);
 }
 }
-ecs::EcsStatus draft_spawn_many_with(Draft *a,ecs::EcsTypes extra,uint32_t count,ecs::EcsEntity *out){
-    if(!a||!out||!count||size_t(count)>SIZE_MAX/sizeof(*out)||(extra.count&&!extra.ids))return ecs::ECS_INVALID;
+namespace {
+ecs::EcsStatus draft_composition(Draft *a,ecs::EcsTypes extra,ecs::EcsTypes *composition){
+    if(!a||(extra.count&&!extra.ids))return ecs::ECS_INVALID;
     if(extra.count>a->component_capacity)return ecs::ECS_LIMIT;
     for(uint32_t i=1;i<extra.count;++i)if(extra.ids[i]<=extra.ids[i-1])return ecs::ECS_INVALID;
     auto *world=schema::registry_world(a->db);if(!world)return ecs::ECS_INVALID;
@@ -103,7 +104,17 @@ ecs::EcsStatus draft_spawn_many_with(Draft *a,ecs::EcsTypes extra,uint32_t count
         if(lo>=n||a->components[lo]!=e.binding.component)return ecs::ECS_INVALID;
         if(e.binding.schema->storage.size)a->initials[lo]=a->bytes+e.native_offset;
     }
-    return ecs::ecs_spawn_many_values(world,{a->components,n},a->initials,count,out,check_initial,a);
+    *composition={a->components,n};return ecs::ECS_OK;
+}
+}
+ecs::EcsStatus draft_reserve_with(Draft *a,ecs::EcsTypes extra,uint32_t capacity){
+    ecs::EcsTypes composition{};const auto rc=draft_composition(a,extra,&composition);
+    return rc==ecs::ECS_OK?ecs::ecs_reserve_values(schema::registry_world(a->db),composition,a->initials,capacity,check_initial,a):rc;
+}
+ecs::EcsStatus draft_spawn_many_with(Draft *a,ecs::EcsTypes extra,uint32_t count,ecs::EcsEntity *out){
+    if(!out||!count||size_t(count)>SIZE_MAX/sizeof(*out))return ecs::ECS_INVALID;
+    ecs::EcsTypes composition{};const auto rc=draft_composition(a,extra,&composition);
+    return rc==ecs::ECS_OK?ecs::ecs_spawn_many_values(schema::registry_world(a->db),composition,a->initials,count,out,check_initial,a):rc;
 }
 ecs::EcsStatus draft_spawn_many(Draft *a,uint32_t count,ecs::EcsEntity *out){return draft_spawn_many_with(a,{},count,out);}
 ecs::EcsStatus draft_spawn(Draft *a,ecs::EcsEntity *out){

@@ -63,12 +63,17 @@ ActorCommandFacts actor_command_facts(Client &c,ecs::EcsEntity e){
     InventoryTotals totals{};
     if(inventory_totals(logistics_inventory(c.match->logistics),e,&totals)){
         f.carry=totals.capacity.units>0&&totals.capacity.mass_kg>0;
+        const bool physical=world_physical_inventory(c.match->world,e)&&world_body_lift(c.match->world,e);
         const auto *stock=logistics_inventory(c.match->logistics);
         const InventoryEquipmentSlot *slots{};uint32_t count{};bool has_tool=false,ambiguous=false;
         if(inventory_equipment_layout(stock,e,&slots,&count))for(uint32_t i=0;i<count;++i){
             uint32_t item{};
+            // Physical carriers are actual authored grips, not pooled actor
+            // capacity. Availability of a specific resource is checked by
+            // the native order handler, including type, load and range.
+            if(physical&&slots[i].grip)f.carry=true;
             if(!inventory_slot_resource(stock,e,i,&item)||item>=c.content->resource_count||
-               !c.gather_tools[item])continue;
+               !c.gather_tools[item]||!inventory_has_equipped(stock,e,item))continue;
             if(has_tool&&f.gather_tool!=item)ambiguous=true;
             else f.gather_tool=item;
             has_tool=true;
@@ -260,7 +265,7 @@ bool any_actual_tool(Client &c){
 namespace {
 enum Fact : uint32_t { F_OWNED=1u<<0,F_MOVE=1u<<1,F_ATTACK=1u<<2,F_GATHER=1u<<3,F_HAUL=1u<<4,F_CONSTRUCT=1u<<5,
     F_TOOL=1u<<6,F_EQUIP=1u<<7,F_RETRY=1u<<8,F_FOCUS=1u<<9,F_FOUND=1u<<10,F_CENTER=1u<<11,F_CARGO=1u<<12,
-    F_RECIPES=1u<<13,F_RECIPE_SELECTED=1u<<14,F_TRAINING=1u<<15,F_TRAIN_SELECTED=1u<<16,F_TRAIN_ACTIVE=1u<<17 };
+    F_RECIPES=1u<<13,F_RECIPE_SELECTED=1u<<14,F_TRAINING=1u<<15,F_TRAIN_SELECTED=1u<<16,F_TRAIN_ACTIVE=1u<<17,F_RECIPE_ACTIVE=1u<<18 };
 struct ChoiceProvider {uint32_t (*count)(const Client &);bool (*available)(Client &,uint32_t);void (*choose)(Client &,uint32_t);ChoiceDisplay (*display)(const Client &,uint32_t);};
 uint32_t building_count(const Client &c){return c.match->economy.building_count;}
 uint32_t recipe_count(const Client &c){return c.match->economy.recipe_count;}
@@ -307,6 +312,7 @@ bool invoke_facility(Client &c,HudAction a,ImmediateKind kind,uint32_t choice){
     snprintf(c.status,sizeof(c.status),"%s: %s (%u).",action_name(c,a),r.accepted?"accepted":"rejected",r.native_status);return r.accepted;
 }
 bool invoke_produce(Client &c,HudAction a){return invoke_facility(c,a,IMMEDIATE_RECIPE,c.recipe_choice);}
+bool invoke_cancel_recipe(Client &c,HudAction a){return invoke_facility(c,a,IMMEDIATE_CANCEL_RECIPE,0);}
 bool invoke_recruit(Client &c,HudAction a){return invoke_facility(c,a,IMMEDIATE_RECRUIT,c.recruitment_choice);}
 bool invoke_cancel_train(Client &c,HudAction a){return invoke_facility(c,a,IMMEDIATE_CANCEL_RECRUIT,0);}
 bool invoke_equip(Client &c,HudAction a){
@@ -355,7 +361,8 @@ constexpr UiActionHandler action_handlers[]{
     {HUD_ATTACK,F_ATTACK,OrderMode::attack,ORDER_ATTACK,CURSOR_ATTACK,nullptr,invoke_target,nullptr,N_ATTACK,false,true,true,attack_error},
     {HUD_GATHER,F_GATHER,OrderMode::gather,ORDER_GATHER,CURSOR_GATHER,nullptr,invoke_target,nullptr,N_MOVE|N_CARRY,true,true,false,gather_error},
     {HUD_CONSTRUCT,F_CONSTRUCT,OrderMode::construct,ORDER_CONSTRUCT,CURSOR_CONSTRUCT,nullptr,invoke_target,nullptr,N_MOVE,false,true,false,construct_error},
-    {HUD_FOCUS,F_FOCUS,OrderMode::context,no_order,CURSOR_DEFAULT,nullptr,invoke_focus,nullptr}};
+    {HUD_FOCUS,F_FOCUS,OrderMode::context,no_order,CURSOR_DEFAULT,nullptr,invoke_focus,nullptr},
+    {HUD_CANCEL_RECIPE,F_RECIPE_ACTIVE,OrderMode::context,no_order,CURSOR_DEFAULT,nullptr,invoke_cancel_recipe,nullptr}};
 constexpr bool actions_valid(){
     if(sizeof(action_handlers)/sizeof(*action_handlers)!=HUD_ACTION_COUNT)return false;
     for(uint32_t i=0;i<HUD_ACTION_COUNT;++i){const auto &a=action_handlers[i];if(a.kind!=HudAction(i)||!a.invoke||(!a.need&&!a.global))return false;
@@ -375,7 +382,12 @@ bool eligible_native_order(Client &c,ecs::EcsEntity actor,OrderKind kind,uint32_
     const auto *h=order_action(kind);if(!h||!h->actor_need)return false;
     const auto f=actor_command_facts(c,actor);if(!f.owned)return false;
     uint8_t facts=N_OWNED;if(f.move)facts|=N_MOVE;if(f.attack)facts|=N_ATTACK;if(f.carry)facts|=N_CARRY;
-    return (facts&h->actor_need)==h->actor_need&&(!h->tool||tool==inventory_no_tool||inventory_has_equipped(logistics_inventory(c.match->logistics),actor,tool));
+    const auto *stock=logistics_inventory(c.match->logistics);
+    // For staged physical work the output resource is part of the authority
+    // check in target_eligible. The coarse tool filter must not reject a real
+    // two-hand tool (or a currently loaded output grip) before that check.
+    return (facts&h->actor_need)==h->actor_need&&(!h->tool||tool==inventory_no_tool||
+        (world_physical_inventory(c.match->world,actor)?inventory_has_equipped(stock,actor,tool):inventory_tool_usable(stock,actor,tool,true)));
 }
 bool order_uses_tool(OrderKind kind){const auto *h=order_action(kind);return h&&h->tool;}
 const char *order_name(const Client &c,OrderKind kind){const auto *h=order_action(kind);return h&&c.config->actions[h->kind].present?action_name(c,h->kind):order_key(kind);}
@@ -423,7 +435,15 @@ CommandCapabilities command_capabilities(Client &c){
         if(inventory_totals(logistics_inventory(c.match->logistics),c.selected_building,&totals)&&totals.stacks)facts|=F_CARGO;
         if(b->finished){
             for(uint32_t i=0;i<c.match->economy.recipe_count;++i)if(c.match->economy.recipes[i].building==b->definition){facts|=F_RECIPES;break;}
-            if(recipe_choice(c,c.recipe_choice))facts|=F_RECIPE_SELECTED;
+            RecipeTask recipe_task{};
+            if(logistics_recipe_task(c.match->logistics,c.selected_building,&recipe_task)&&recipe_task.phase!=RECIPE_COMPLETE){
+                facts|=F_RECIPE_ACTIVE;result.recipe_busy=recipe_task.phase==RECIPE_RUNNING;
+            }
+            if(recipe_choice(c,c.recipe_choice)){
+                facts|=F_RECIPE_SELECTED;
+                result.recipe_status=match_recipe_start_status(*c.match,b->owner,c.selected_building,c.recipe_choice);
+                if(result.recipe_status!=LOGISTICS_OK)result.blocked|=hud_action_bit(HUD_START_RECIPE);
+            }
             for(uint32_t i=0;i<c.match->economy.recruitment_count;++i)if(c.match->economy.recruitments[i].building==b->definition){facts|=F_TRAINING;break;}
             if(training_choice(c,c.recruitment_choice))facts|=F_TRAIN_SELECTED;
             RecruitmentTask task{};if(recruitment_task(c.match->recruitment,c.selected_building,&task)&&task.phase!=RECRUITMENT_COMPLETE)facts|=F_TRAIN_ACTIVE;
@@ -434,7 +454,8 @@ CommandCapabilities command_capabilities(Client &c){
 }
 bool action_enabled(Client &c,HudAction act){
     const auto *h=action_handler(act);if(!h||!c.config->actions[act].present)return false;
-    return h->global?h->global(c):(command_capabilities(c).mask&hud_action_bit(act))!=0;
+    if(h->global)return h->global(c);
+    const auto caps=command_capabilities(c);return (caps.mask&~caps.blocked&hud_action_bit(act))!=0;
 }
 HudLayout command_layout(Client &c,const CommandCapabilities &caps){
     auto layout=hud_layout(float(c.w),float(c.h),*c.config);
@@ -444,6 +465,18 @@ HudLayout command_layout(Client &c,const CommandCapabilities &caps){
 HudLayout command_layout(Client &c){return command_layout(c,command_capabilities(c));}
 const char *action_name(const Client &c,HudAction a){return a<HUD_ACTION_COUNT?c.config->actions[a].label:"";}
 const char *action_help(const Client &c,HudAction a){return a<HUD_ACTION_COUNT?c.config->actions[a].help:"";}
+const char *recipe_status_text(LogisticsStatus status,bool busy){
+    if(busy)return "Production in progress";
+    switch(status){
+    case LOGISTICS_OK:return "Recipe ready";
+    case LOGISTICS_INSUFFICIENT:return "Missing materials";
+    case LOGISTICS_CAPACITY:return "Storage full";
+    case LOGISTICS_LIMIT:return "Item or entity limit reached";
+    case LOGISTICS_BLOCKED:return "Workshop unavailable";
+    case LOGISTICS_STALE:return "Workshop or recipe changed";
+    default:return "Production unavailable";
+    }
+}
 const char *action_key(const Client &c,HudAction a){return a<HUD_ACTION_COUNT?c.config->actions[a].hint:"";}
 // Direct authored choice menu. The same index lookup drives click and rendering;
 // no copied recipe/building data or arbitrary key dispatch.
@@ -502,7 +535,11 @@ bool open_choices(Client &c,HudAction action){
 }
 bool invoke_action(Client &c,HudAction action){
     const auto *h=action_handler(action);
-    if(!h||!action_enabled(c,action)){status(c,action_help(c,action));return false;}
+    if(!h||!action_enabled(c,action)){
+        if(action==HUD_START_RECIPE){const auto caps=command_capabilities(c);status(c,recipe_status_text(caps.recipe_status,caps.recipe_busy));}
+        else status(c,action_help(c,action));
+        return false;
+    }
     c.command_mode=HUD_ACTION_COUNT;c.choice_mode=HUD_ACTION_COUNT;return h->invoke(c,action);
 }
 HudAction key_action(const Client &c,SDL_Scancode key){

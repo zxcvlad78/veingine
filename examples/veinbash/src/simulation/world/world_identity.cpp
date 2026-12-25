@@ -4,6 +4,8 @@
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/query.hpp"
 #include <stdlib.h>
+#include <assert.h>
+#include "veingine/ecs/world.hpp"
 #include <string.h>
 namespace veingine::examples::veinbash {
 namespace {
@@ -11,7 +13,7 @@ struct Entry {uint64_t id;ecs::EcsEntity entity;};
 // SplitMix64 finalizer: spread monotonic external IDs over a power-of-two table.
 uint64_t hash(uint64_t x){x^=x>>30;x*=UINT64_C(0xbf58476d1ce4e5b9);x^=x>>27;x*=UINT64_C(0x94d049bb133111eb);return x^(x>>31);}
 }
-struct WorldIdentityIndex {Entry *entries;size_t capacity,used;uint64_t issued;bool valid;};
+struct WorldIdentityIndex {Entry *entries;size_t capacity,used;uint64_t issued;uint32_t reserved;bool valid;};
 namespace {
 Entry *slot(const WorldIdentityIndex &index,uint64_t id){
     size_t i=size_t(hash(id))&(index.capacity-1);
@@ -62,25 +64,45 @@ bool world_identity_create(World &w,size_t budget){
 }
 void world_identity_destroy(World &w){if(w.identities){free(w.identities->entries);free(w.identities);w.identities=nullptr;}}
 bool world_identity_enabled(const World &w){return w.identities&&w.identities->valid;}
-bool world_identity_prepare(World &w,uint32_t count){
-    if(!w.identities)return true;
+uint32_t world_identity_reserved(const World &w){return w.identities?w.identities->reserved:0;}
+bool world_identity_reservation_room(const World &w,uint32_t count,uint32_t credit,ecs::EcsEntity retiring){
+    if(!w.identities)return !count&&!credit;
+    const auto &index=*w.identities;
+    if(!index.valid||credit>index.reserved)return false;
+    const uint64_t required=uint64_t(index.reserved-credit)+count;
+    const uint64_t reusable=uint64_t(ecs::ecs_available_entities(w.ecs))+
+        (retiring.generation&&retiring.generation!=UINT32_MAX&&ecs::ecs_alive(w.ecs,retiring));
+    return required<=reusable&&required<=UINT64_MAX-index.issued;
+}
+void world_identity_reservation_add(World &w){
+    assert(w.identities&&world_identity_reservation_room(w,1));
+    ++w.identities->reserved;
+}
+void world_identity_reservation_remove(World &w){
+    assert(w.identities&&w.identities->reserved);
+    --w.identities->reserved;
+}
+bool world_identity_prepare(World &w,uint32_t count,uint32_t credit){
+    if(!w.identities)return !credit;
     auto &index=*w.identities;
-    if(!index.valid||count>UINT64_MAX-index.issued||count>index.capacity/2)return false;
+    if(!world_identity_reservation_room(w,count,credit)||count>index.capacity/2)return false;
     if(count>index.capacity/2-index.used&&!rebuild(w))return false;
     return count<=index.capacity/2-index.used;
 }
-bool world_identity_can_publish(const World &w,const ecs::EcsEntity *entities,uint32_t count){
-    if(!w.identities)return true;
+bool world_identity_can_publish(const World &w,const ecs::EcsEntity *entities,uint32_t count,uint32_t credit){
+    if(!w.identities)return !credit;
     const auto &index=*w.identities;
-    if(!index.valid||(count&&!entities)||count>UINT64_MAX-index.issued||count>index.capacity/2-index.used)return false;
+    if(!index.valid||(count&&!entities)||credit>index.reserved||
+       uint64_t(index.reserved-credit)+count>UINT64_MAX-index.issued||
+       index.reserved-credit>ecs::ecs_available_entities(w.ecs)||count>index.capacity/2-index.used)return false;
     // Internal callers pass unique entities from one successful ECS spawn.
     // No structural or identity mutation is allowed in subsequent setup.
     for(uint32_t i=0;i<count;++i){const auto *id=identity(w,entities[i]);if(!id||id->id)return false;}
     return true;
 }
-bool world_identity_publish(World &w,const ecs::EcsEntity *entities,uint32_t count){
-    if(!w.identities)return true;
-    if(!world_identity_can_publish(w,entities,count))return false;
+bool world_identity_publish(World &w,const ecs::EcsEntity *entities,uint32_t count,uint32_t credit){
+    if(!w.identities)return !credit;
+    if(!world_identity_can_publish(w,entities,count,credit))return false;
     auto &index=*w.identities;
     // All capacity and component existence were preflighted. Writes are
     // nonstructural and no allocation can occur. A trusted invariant breach
@@ -134,7 +156,7 @@ bool world_identity_collect(const World &w,ecsdb::SnapshotEntity *rows,uint32_t 
 }
 bool world_identity_restore(World &w,const ecsdb::SnapshotEntity *rows,uint32_t count,
                             uint64_t issued,uint64_t *scratch,size_t words){
-    if(!world_identity_enabled(w)||w.placement_batch_active||(count&&!rows)||
+    if(!world_identity_enabled(w)||w.identities->reserved||w.placement_batch_active||(count&&!rows)||
        count>w.max_entities||count>w.identities->capacity/2)return false;
     const size_t need=size_t(w.max_entities)/64+(w.max_entities%64!=0);
     if(!scratch||words<need)return false;

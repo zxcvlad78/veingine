@@ -12,7 +12,7 @@
 namespace veingine::examples::veinbash {
 namespace {
 struct Coverage {AnatomyRegionRef ref;double fraction;};
-struct Profile {const ArmorProfileDef *source;Coverage *regions;bool bound;};
+struct Profile {const ArmorProfileDef *source;Coverage *regions;AnatomyRegionRef anchor;bool bound;};
 struct Fit {uint32_t prefab,slot,resource,profile;};
 struct Staged {ItemInstanceView before;uint64_t identity;const Profile *profile;uint32_t remaining;double wear,hit_coverage;InventoryWearWrite write;};
 bool same(AnatomyRegionRef a,AnatomyRegionRef b){return a.owner==b.owner&&a.layout==b.layout&&a.part==b.part;}
@@ -65,16 +65,16 @@ bool armor_create(World &w,const EconomyDefinitions &economy,InventoryLedger *st
     a->profiles=allocate<Profile>(budget,config.count);a->regions=allocate<Coverage>(budget,regions);
     a->fits=allocate<Fit>(budget,fits);a->staged=allocate<Staged>(budget,maximum);a->capacity=maximum;
     if(!a->profiles||!a->regions||!a->fits||!a->staged)return fail();
-    uint32_t at=0;for(uint32_t i=0;i<config.count;++i){a->profiles[i]={config.profiles+i,a->regions+at,false};at+=config.profiles[i].region_count;}
+    uint32_t at=0;for(uint32_t i=0;i<config.count;++i){a->profiles[i]={config.profiles+i,a->regions+at,{},false};at+=config.profiles[i].region_count;}
     for(uint32_t i=0;i<content.actor_count;++i){const auto *e=economy.actors[i];if(!e)continue;const uint32_t prefab=uint32_t(content.actors[i]-content.prefabs);
         for(uint32_t slot=0;slot<e->slot_count;++slot){const auto &s=e->slots[slot];
             for(uint32_t j=0;j<s.allowed_count;++j){const uint32_t resource=s.allowed[j];const auto *key=prefab_armor_profile(*content.resources[resource]);if(!key)continue;
                 uint32_t index{};if(!armor_profile_find(config,key->key,&index))return fail();auto &profile=a->profiles[index];const auto &p=*profile.source;AnatomyRegionRef anchor{};
-                if(strcmp(s.id,p.slot)||!anatomy_region_resolve(w,i,p.component,p.anchor,&anchor)||!anatomy_permanent_armor_anchor(w,i,anchor,slot,resource))return fail();
+                if(strcmp(s.id,p.slot)||!anatomy_region_resolve(w,i,p.component,p.anchor,&anchor)||!anatomy_armor_anchor(w,i,anchor,slot,resource)||(profile.bound&&!same(profile.anchor,anchor)))return fail();
                 for(uint32_t r=0;r<p.region_count;++r){AnatomyRegionRef ref{};
                     if(!anatomy_region_resolve(w,i,p.component,p.regions[r].field,&ref)||(profile.bound&&!same(profile.regions[r].ref,ref)))return fail();
                     profile.regions[r]={ref,p.regions[r].coverage};}
-                profile.bound=true;a->fits[a->fit_count++]={prefab,slot,resource,index};
+                profile.anchor=anchor;profile.bound=true;a->fits[a->fit_count++]={prefab,slot,resource,index};
             }}
     }
     for(uint32_t i=0;i<config.count;++i)if(!a->profiles[i].bound)return fail();
@@ -113,11 +113,20 @@ bool armor_begin(ArmorRuntime *a,ecs::EcsEntity target){
         return x.profile->source->layer!=y.profile->source->layer?x.profile->source->layer<y.profile->source->layer:x.identity<y.identity;});
     return true;
 }
-bool armor_hit_begin(ArmorRuntime *a,AnatomyRegionRef region){
+bool armor_hit_begin(ArmorRuntime *a,AnatomyRegionRef region,const AnatomyImpactPlan *plan){
     if(!a)return true;
-    if(!a->active||a->hit||a->prepared)return false;
+    if(!a->active||a->hit||a->prepared||(plan&&plan->actor!=a->target))return false;
     a->region=region;a->hit=true;
-    for(uint32_t i=0;i<a->count;++i){auto &s=a->staged[i];s.wear=0;s.hit_coverage=coverage(*s.profile,region);}
+    for(uint32_t i=0;i<a->count;++i){
+        auto &s=a->staged[i];s.wear=0;s.hit_coverage=coverage(*s.profile,region);
+        if(!(s.hit_coverage>0))continue;
+        // A previous impact in this same target transaction can sever the
+        // attachment while custody is still staged. It cannot protect again.
+        AnatomyRegionState state{};
+        if(!(plan?anatomy_plan_region_state(*a->world,*plan,s.profile->anchor,&state):
+                  anatomy_region_state(*a->world,a->target,s.profile->anchor,&state)))return false;
+        if(state!=ANATOMY_PRESENT)s.hit_coverage=0;
+    }
     return true;
 }
 bool armor_transmit(void *opaque,uint32_t type,double incident,double *out){

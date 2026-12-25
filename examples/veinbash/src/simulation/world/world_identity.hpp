@@ -11,9 +11,19 @@ bool world_identity_enabled(const World &);
 // Owner-thread publication protocol: prepare capacity/counter before creating
 // entities, validate their zeroed identity components before fallible setup,
 // then publish after setup/terrain commit. Setup must not publish other IDs.
-bool world_identity_prepare(World &,uint32_t count);
-bool world_identity_can_publish(const World &,const ecs::EcsEntity *,uint32_t count);
-bool world_identity_publish(World &,const ecs::EcsEntity *,uint32_t count);
+// credit may consume only a previously admitted obligation from the same
+// transaction. Remaining obligations always protect handle and ID capacity.
+bool world_identity_prepare(World &,uint32_t count,uint32_t credit=0);
+bool world_identity_can_publish(const World &,const ecs::EcsEntity *,uint32_t count,uint32_t credit=0);
+bool world_identity_publish(World &,const ecs::EcsEntity *,uint32_t count,uint32_t credit=0);
+// Future portable entities promised by authoritative physical custody.
+// A retiring source may credit one reusable handle, never an issued ID.
+uint32_t world_identity_reserved(const World &);
+bool world_identity_reservation_room(const World &,uint32_t count,uint32_t credit=0,ecs::EcsEntity retiring={});
+// Owner-thread commit after successful preflight; no fallible allocation.
+// The inventory's actual grips are the only current users of this budget.
+void world_identity_reservation_add(World &);
+void world_identity_reservation_remove(World &);
 uint64_t world_identity(const World &,ecs::EcsEntity);
 // Stable arbitration for addressed matches; legacy isolated worlds without
 // a portable identity index retain the original local handle order.

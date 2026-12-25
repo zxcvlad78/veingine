@@ -13,6 +13,8 @@ struct MatchWorldEntityRow {
     bool stamp{},occupied{};
 };
 extern const schema::Schema match_world_entity_schema;
+// Native immutable capabilities must match authored origin before capture and after candidate restore.
+bool match_world_physical_authoring(const World &,ecs::EcsEntity);
 // Caller bounds output rows and ECSDB bytes, plus a terrain base-cost span.
 // Unknown/unaddressed simulation state, non-flat hierarchy, unsupported legacy
 // synthetic capacity or inconsistent physical raster fail closed.

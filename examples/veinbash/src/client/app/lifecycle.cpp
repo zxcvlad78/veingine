@@ -71,7 +71,7 @@ bool init_shell(Client &c, const RunOptions &options) {
         if(options.save_dir)return false;
         status(c,"Save directory unavailable");
     }
-    SDL_SetWindowMinimumSize(c.window.handle,hud_min_window_width,hud_min_window_height);
+    SDL_SetWindowMinimumSize(c.window.handle,client_min_window_width,client_min_window_height);
     return c.config&&c.hud;
 }
 bool apply_settings(Client &c,const UserSettings &candidate,const char **error){
@@ -100,6 +100,7 @@ bool init_match(Client &c,const RunOptions &options){
     c.assets.limits.has_seed_override=options.generation_version!=0;
     c.assets.limits.seed_override=options.map_seed;
     c.assets.limits.generation_version_override=options.generation_version;
+    if(!session_inventory_limits(options.inventory_profile,c.assets.limits))return false;
     assets::AssetHandle leases[SESSION_ROLE_COUNT]{};SessionPaths paths{};
     paths.paths[SESSION_SCENARIO]=options.scenario;paths.paths[SESSION_MATCH]=options.match;
     paths.paths[SESSION_ECONOMY]=options.economy;paths.paths[SESSION_ENVIRONMENT]=options.environment;
@@ -194,7 +195,7 @@ bool init_match(Client &c,const RunOptions &options){
                        client_stain_overlay_create(&c.stain_overlay,c.assets,*c.match,*client_visuals(c.assets),c.present.ecs,c.local_player,&c.error);
     if (ready){
         if(!c.smoke||c.visible_smoke)SDL_HideCursor();
-        status(c,c.match->tick?"Saved match restored.":"Found HQ first. Choose green ground.");
+        status(c,options.load_slot[0]?"Saved match restored.":local_headquarters(c).generation?"":"Found HQ first. Choose green ground.");
     }
     return ready;
 }
@@ -219,6 +220,7 @@ void cleanup(Client &c) {
     r3::shadow_destroy(c.shadow);
     r3::render_destroy(c.render);
     client_audio_detach(c.audio);
+    ground_view_destroy(c.ground_view);
     presentation_destroy(&c.present);
     match_destroy(c.match);c.match=nullptr;
     minimap_markers_destroy(&c.minimap_cache);free(c.fog_pixels);free(c.map_marks);free(c.map_marks_previous);free(c.hud_stock_rows);

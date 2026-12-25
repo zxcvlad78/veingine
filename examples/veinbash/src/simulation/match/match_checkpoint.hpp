@@ -16,6 +16,9 @@ extern const schema::Schema match_checkpoint_header_schema,match_checkpoint_play
 MatchRuntime *match_create_checkpoint_candidate(const Content *,const EconomyContent *,const EnvironmentConfig *,
                                                 const MatchConfig &,MatchObservation={},char *error=nullptr,size_t error_capacity=0);
 bool match_checkpoint_collect(const MatchRuntime &,MatchCheckpointHeader *,MatchCheckpointPlayer *,uint32_t capacity);
+// Rebuild the optional read-only presentation snapshot of a fully restored,
+// unpublished candidate. Previous tick contact/impact events are not replayed.
+void match_checkpoint_refresh_observation(MatchRuntime &);
 // Only an unpublished candidate after its exact world identity/link and all
 // authoritative simulation data (including logistics clock) are restored.
 // Validate full authored player roster, rebuild owner lookup and allocate the

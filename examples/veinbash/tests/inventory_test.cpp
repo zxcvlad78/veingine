@@ -1,5 +1,6 @@
 #include "content/content.hpp"
 #include "simulation/economy/inventory.hpp"
+#include "simulation/economy/inventory_save_access.hpp"
 #include "simulation/world/world.hpp"
 #include "simulation/world/world_identity.hpp"
 #include "veingine/ecs/entity.hpp"
@@ -477,6 +478,111 @@ void unique_items(){
 
     inventory_destroy(l);world_destroy(&w);content_destroy(&c);
 }
+void physical_slots_and_bags(){
+    constexpr char source[]=R"LUA(return {version=3,prefabs={
+      {id='ore',components={item_mass={unit_mass=2}}},
+      {id='bag',components={item_mass={unit_mass=1},instance_item={},inventory_capacity={units=3,mass_kg=6},durability={current=100,maximum=100}}},
+      {id='tool',components={item_mass={unit_mass=3},instance_item={}}},
+      {id='body',components={motion={speed=1,radius=.2}}},
+      {id='hall',components={footprint={width=1,depth=1}}}},
+      map={columns=4,rows=4,cell_size=2,costs={1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},starts={{id='a',building='hall',x=-3,z=-3}}}})LUA";
+    Content c{};char error[128]{};
+    check(content_load(&c,source,sizeof(source)-1,{64,65536,1<<20,65536,100000},error,sizeof(error)),error);
+    World w{};check(world_create(&w,&c,{{48,64,96},1<<20,1<<20}),"physical native world");
+    InventoryConfig cfg{16,8,budget};cfg.max_instances=3;
+    auto *l=inventory_create(w.ecs,&c,cfg,w.owner,w.inventory_capacity,&w);check(l,"physical ledger");
+    const auto owner=spawn(w.ecs),foreign=spawn(w.ecs),stock=spawn(w.ecs),tight=spawn(w.ecs),foreign_stock=spawn(w.ecs);
+    const auto rejected=spawn(w.ecs),deposit=spawn(w.ecs);
+    ecs::EcsEntity a{},b{};uint32_t body{};
+    check(content_find_actor(c,"body",&body)&&world_spawn_prefab(w,*c.actors[body],{nullptr,0},1,&a)==ecs::ECS_OK&&
+          world_spawn_prefab(w,*c.actors[body],{nullptr,0},1,&b)==ecs::ECS_OK,"actual capacity-free actor prefab");
+    uint32_t bag{},ore{},tool{};
+    check(content_find_resource(c,"bag",&bag)&&content_find_resource(c,"ore",&ore)&&content_find_resource(c,"tool",&tool),"actual authored material keys");
+    const InventoryEquipmentSlot slots[]{{"back",&bag,1},{"grip",&tool,1}};
+    const InventoryEquipmentSlot loose[]{{"fake",&ore,1}};
+    check(inventory_attach(l,stock,owner,{20,40})==INVENTORY_OK&&inventory_attach(l,tight,owner,{20,6})==INVENTORY_OK&&
+          inventory_attach(l,foreign_stock,foreign,{20,40})==INVENTORY_OK&&
+          inventory_attach_slots(l,a,owner,slots,2)==INVENTORY_OK&&inventory_attach_slots(l,b,owner,slots,2)==INVENTORY_OK&&
+          !ecs::ecs_has(w.ecs,a,w.inventory_capacity)&&!ecs::ecs_has(w.ecs,b,w.inventory_capacity)&&
+          inventory_attach_slots(l,rejected,owner,loose,1)==INVENTORY_INVALID&&!inventory_has_container(l,rejected)&&
+          inventory_attach(l,a,owner,{20,40})==INVENTORY_INVALID&&!ecs::ecs_has(w.ecs,a,w.inventory_capacity)&&
+          inventory_add_deposit(l,deposit,ore,4,inventory_no_tool)==INVENTORY_OK,
+          "only physical roots have unique equipment sockets, no capacity or magical commodity slots");
+    InventoryTotals total{};uint64_t room{};
+    check(inventory_totals(l,a,&total)&&total.units==0&&!total.capacity.units&&inventory_available(l,a,ore,&room)&&!room&&
+          inventory_seed(l,owner,a,{ore,1})==INVENTORY_CAPACITY&&inventory_seed(l,owner,stock,{ore,4})==INVENTORY_OK&&
+          inventory_extract(l,owner,a,deposit,1)==INVENTORY_CAPACITY&&remaining(l,deposit)==4,
+          "naked body cannot receive or extract loose material");
+    ecs::EcsEntity first{},second{},held{},bad{};
+    check(inventory_seed_instance(l,owner,stock,bag,&bad)==INVENTORY_INVALID&&
+          inventory_seed_container_instance(l,owner,stock,bag,&first)==INVENTORY_OK&&
+          inventory_seed_container_instance(l,owner,stock,bag,&second)==INVENTORY_OK&&
+          inventory_seed_instance(l,owner,stock,tool,&held)==INVENTORY_OK&&first!=second&&
+          ecs::ecs_has(w.ecs,first,w.inventory_capacity)&&!ecs::ecs_has(w.ecs,first,w.owner)&&
+          inventory_has_container(l,first)&&inventory_has_container(l,second)&&inventory_seed_slots(l,owner,a)==INVENTORY_INVALID,
+          "capacity comes from two independent physical instances, not duplicated actor components");
+    const auto stable=world_identity(w,first);uint64_t r1{},r2{};
+    check(stable&&inventory_read_revision(l,owner,first,&r1)&&
+          inventory_transfer_instance(l,owner,first,a)==INVENTORY_CAPACITY&&
+          inventory_transfer_and_equip_instance(l,owner,first,a,0)==INVENTORY_OK&&
+          inventory_transfer_and_equip_instance(l,owner,second,a,0)==INVENTORY_TOOL&&
+          inventory_transfer_and_equip_instance(l,owner,second,b,0)==INVENTORY_OK&&
+          inventory_transfer_and_equip_instance(l,owner,held,a,1)==INVENTORY_OK&&
+          inventory_read_revision(l,owner,first,&r2)&&r1!=r2,
+          "exact compatible empty slot attaches physical bag or tool without loose intermediary");
+    auto revision=[&](ecs::EcsEntity e){uint64_t r{};check(inventory_read_revision(l,owner,e,&r),"scope revision");return r;};
+    auto move=[&](ecs::EcsEntity item,ecs::EcsEntity src,uint32_t slot,ecs::EcsEntity dst,uint32_t target=inventory_no_item){
+        return inventory_move_equipped_instance(l,owner,item,src,slot,revision(src),dst,target,revision(dst));
+    };
+    inventory_finish_bootstrap(l);
+    const auto before_a=revision(a),before_b=revision(b);
+    check(inventory_transfer(l,owner,stock,first,{ore,3})==INVENTORY_OK&&qty(l,first,ore)==3&&qty(l,second,ore)==0&&
+          inventory_totals(l,a,&total)&&total.units==2&&total.mass_kg==10&&total.equipped_slots==2&&!total.capacity.units&&
+          inventory_totals(l,first,&total)&&total.units==3&&total.mass_kg==6&&total.capacity.units==3&&
+          revision(a)!=before_a&&revision(b)==before_b&&inventory_available(l,first,ore,&room)&&!room,
+          "bag contents exact, disjoint, root mass includes real load once; unrelated root unchanged");
+    const auto loaded_a=revision(a),loaded_bag=revision(first),remaining_stock=qty(l,stock,ore);
+    const ResourceAmount consume[]{{ore,1}};
+    const auto release_back=[](void *,uint32_t slot){return slot==0;};
+    check(inventory_transfer(l,owner,stock,first,{ore,1})==INVENTORY_CAPACITY&&
+          inventory_transfer(l,owner,stock,a,{ore,1})==INVENTORY_CAPACITY&&
+          inventory_transfer(l,foreign,foreign_stock,first,{ore,1})==INVENTORY_OWNER&&
+          !inventory_read_revision(l,foreign,first,&r1)&&
+          inventory_unequip_slot(l,owner,a,0)==INVENTORY_TOOL&&inventory_detach(l,first,owner)==INVENTORY_INVALID&&
+          inventory_convert(l,owner,a,consume,1,nullptr,0)==INVENTORY_CAPACITY&&
+          inventory_preflight_release_matching_slots(l,owner,a,release_back,nullptr)==INVENTORY_TOOL&&
+          inventory_release_matching_slots(l,owner,a,release_back,nullptr)==INVENTORY_TOOL&&
+          inventory_transfer_instance(l,owner,first,first)==INVENTORY_TOOL&&
+          move(first,a,0,second)==INVENTORY_CAPACITY&&move(first,a,0,tight)==INVENTORY_CAPACITY&&
+          revision(a)==loaded_a&&revision(first)==loaded_bag&&qty(l,stock,ore)==remaining_stock&&qty(l,first,ore)==3&&
+          inventory_integrity(l),"reject overflow, foreign, phantom unwear, self/nesting, and filled bag too heavy for warehouse");
+    check(inventory_damage_instance(l,owner,first,17)==INVENTORY_OK&&revision(first)!=loaded_bag&&revision(a)!=loaded_a&&
+          revision(b)==before_b,"per-instance wear invalidates exact bag and root only");
+    const auto old_source=revision(a),old_dest=revision(stock);
+    check(move(first,a,0,stock)==INVENTORY_OK&&qty(l,first,ore)==3&&
+          inventory_totals(l,stock,&total)&&total.mass_kg==9&&inventory_totals(l,a,&total)&&total.mass_kg==3&&
+          inventory_transfer(l,owner,first,stock,{ore,1})==INVENTORY_CAPACITY&&
+          inventory_transfer(l,owner,stock,first,{ore,1})==INVENTORY_CAPACITY&&
+          inventory_transfer_and_equip_instance(l,owner,first,a,0)==INVENTORY_OK&&
+          inventory_move_equipped_instance(l,owner,first,a,0,old_source,stock,inventory_no_item,old_dest)==INVENTORY_STALE,
+          "full bag moves whole, warehouse mass includes contents, stale ABA transaction rejected");
+    ItemInstanceView state{};
+    check(inventory_instance_view(l,first,&state)&&state.container==a&&state.slot==0&&state.durability==83&&world_identity(w,first)==stable&&
+          inventory_transfer(l,owner,first,second,{ore,2})==INVENTORY_OK&&qty(l,first,ore)==1&&qty(l,second,ore)==2&&
+          inventory_totals(l,a,&total)&&total.mass_kg==6&&inventory_totals(l,b,&total)&&total.mass_kg==5&&
+          inventory_integrity(l),"exact identity/durability/contents preserved and mass conserved across two worn bags");
+    uint32_t rows{};
+    const auto visit=[](void *ctx,const InventorySaveNative &){++*static_cast<uint32_t *>(ctx);return true;};
+    check(!inventory_save_visit(l,w,visit,&rows)&&rows==0,"unsupported physical profile rejects save before writing any rows");
+    // Root owner is the only source of truth for the bag; no copied Owner.
+    const Owner takeover{foreign};check(ecs::ecs_set(w.ecs,a,w.owner,&takeover)==ecs::ECS_OK&&
+          !inventory_read_revision(l,owner,first,&r1)&&inventory_read_revision(l,foreign,first,&r1)&&
+          inventory_transfer(l,owner,first,second,{ore,1})==INVENTORY_OWNER&&
+          inventory_transfer(l,foreign,first,foreign_stock,{ore,1})==INVENTORY_OK&&qty(l,first,ore)==0&&
+          inventory_integrity(l),"bag authority follows real owner dynamically");
+    inventory_destroy(l);world_destroy(&w);content_destroy(&c);
+    puts("Physical inventory pilot: slot-only body, distinct capacity-bearing bags, exact worn transfers, conservation and reject gates PASS");
+}
 } // namespace
 int main() {
     auto c = content();
@@ -491,6 +597,7 @@ int main() {
     arbitrary_equipment();
     unique_items();
     unique_starter();
+    physical_slots_and_bags();
     economy();
     bounded();
     exact_room();

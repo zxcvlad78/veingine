@@ -266,6 +266,17 @@ static void utf8() {
     check(ui_utf8_next(bad, 2, &off) == 0xfffd && off == 1, "reject overlong");
     check(ui_measure_text(font, "A\nA", 3).y == 24 && ui_measure_text(font, "A", 1).x == 6,
           "fallback measure");
+    UiTextFit fit{};
+    const char multi[]="A\xD0\x90" "AAAAA";
+    check(ui_fit_text_line(font,multi,sizeof(multi)-1,30,&fit)&&fit.ellipsis&&fit.prefix_bytes==3&&
+          fit.prefix_width==12&&fit.width==30,"ellipsized UTF-8 keeps whole multibyte scalar");
+    check(ui_fit_text_line(font,multi,sizeof(multi)-1,17,&fit)&&!fit.prefix_bytes&&!fit.ellipsis&&!fit.width,
+          "too-narrow suffix emits nothing");
+    check(ui_fit_text_line(font,"A",1,6,&fit)&&fit.prefix_bytes==1&&!fit.ellipsis&&fit.width==6,
+          "fitting label remains exact");
+    check(ui_fit_text_line(font,"A\nA",3,24,&fit)&&fit.prefix_bytes==1&&fit.ellipsis&&fit.width==24,
+          "single-line ellipsis stops on newline");
+    check(!ui_fit_text_line(font,"A",1,-1,&fit),"invalid width rejected");
 }
 static uint64_t ns() {
     timespec t{};

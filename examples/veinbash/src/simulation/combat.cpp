@@ -302,7 +302,7 @@ bool apply_hits(Combat *c,bool &death,uint64_t tick){
                 // An authored anatomy with no remaining selectable region
                 // has no physical typed target. No ghost vitality or injury.
                 if(plan.owner&&!region.owner)continue;
-                if(!armor_hit_begin(c->armor,region)||!damage_resolve(c->damage,hit.profile,hit.damage,&impact,c->armor?armor_transmit:nullptr,c->armor)||
+                if(!armor_hit_begin(c->armor,region,plan.owner?&plan:nullptr)||!damage_resolve(c->damage,hit.profile,hit.damage,&impact,c->armor?armor_transmit:nullptr,c->armor)||
                    !armor_hit_end(c->armor))return abort();
             }
             AnatomyInjury injury{};
@@ -322,6 +322,10 @@ bool apply_hits(Combat *c,bool &death,uint64_t tick){
             if(!isfinite(damage))return abort();
         }
         if((plan.owner&&!anatomy_plan_preflight(*c->world,plan,&fatal))||!armor_preflight(c->armor))return abort();
+        // Physical support-loss preflight may stage new ECS compositions.
+        // Never reuse a borrowed Health address across structural preparation.
+        victim=static_cast<Health *>(ecs::ecs_get(c->world->ecs,target,c->world->health));
+        if(!victim||!(victim->hp>0))return abort();
         const bool lethal=fatal||damage>=victim->hp;
         // Preflight all regional/slot transitions before the fallible route
         // retirement; then publish one local payload and one vitality value.
@@ -332,9 +336,9 @@ bool apply_hits(Combat *c,bool &death,uint64_t tick){
         victim=static_cast<Health *>(ecs::ecs_get(c->world->ecs,target,c->world->health));
         if(!victim||!(victim->hp>0))return abort();
         if(!armor_preflight(c->armor)||(plan.owner&&!anatomy_plan_commit(*c->world,plan)))return abort();
-        // Anatomy commit is nonstructural for item entities, so the exact
-        // preflight Durability addresses are still valid. No fallible calls
-        // remain before the single authority publication.
+        // All physical ground structure was staged before the final
+        // preflight. Anatomy commit changes only existing payload/links;
+        // the refreshed Durability and Health addresses stay valid.
         armor_commit(c->armor);
         if(lethal){
             victim->hp=0;death=true;

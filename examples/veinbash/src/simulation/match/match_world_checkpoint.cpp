@@ -15,6 +15,28 @@
 #include <stdlib.h>
 #include <string.h>
 namespace veingine::examples::veinbash {
+bool match_world_physical_authoring(const World &w,ecs::EcsEntity e){
+    const auto *p=world_prefab(w,e);if(!p||ecs::ecs_has(w.ecs,e,w.map_object))return true;
+    const auto *cap=world_inventory_capacity(w,e),*expected= prefab_inventory_capacity(*p);
+    const auto *lift=world_body_lift(w,e),*expected_lift=prefab_body_lift(*p);
+    const auto *mass=static_cast<const ItemMass *>(ecs::ecs_get_const(w.ecs,e,w.item_mass)),*expected_mass=prefab_item_mass(*p);
+    const auto *durability=static_cast<const Durability *>(ecs::ecs_get_const(w.ecs,e,w.durability)),*expected_durability=prefab_durability(*p);
+    if(w.content->storage_grid_profile){
+        const auto *grid=static_cast<const StorageGrid *>(ecs::ecs_get_const(w.ecs,e,w.storage_grid)),*auth_grid=prefab_storage_grid(*p);
+        const auto *binding=ecsdb::database_find(w.prefab_database,storage_footprint_schema.key);
+        const auto *shape=binding?static_cast<const StorageFootprint *>(ecs::ecs_get_const(w.ecs,e,binding->component)):nullptr;
+        const auto *auth_shape=prefab_storage_footprint(*p);
+        if(bool(grid)!=bool(auth_grid)||(grid&&(grid->width!=auth_grid->width||grid->height!=auth_grid->height))||
+           bool(shape)!=bool(auth_shape)||(shape&&(shape->width!=auth_shape->width||shape->height!=auth_shape->height||
+              shape->max_stack!=auth_shape->max_stack||shape->rotatable!=auth_shape->rotatable)))return false;
+    }
+    return world_physical_inventory(w,e)==prefab_physical_inventory(*p)&&
+        ecs::ecs_has(w.ecs,e,w.instance_item)==prefab_instance_item(*p)&&
+        bool(cap)==bool(expected)&&(!cap||(cap->units==expected->units&&cap->mass_kg==expected->mass_kg))&&
+        bool(lift)==bool(expected_lift)&&(!lift||lift->max_kg==expected_lift->max_kg)&&
+        bool(mass)==bool(expected_mass)&&(!mass||mass->unit_mass==expected_mass->unit_mass)&&
+        bool(durability)==bool(expected_durability)&&(!durability||(durability->maximum==expected_durability->maximum&&durability->current<=durability->maximum));
+}
 namespace {
 using schema::Property;using schema::PropertyType;
 constexpr uint32_t none=UINT32_MAX;
@@ -86,7 +108,7 @@ bool capture_meta(const MatchRuntime &m,const ecsdb::SnapshotEntity *ids,MatchWo
     for(uint32_t i=0;i<count;++i){
         const auto e=ids[i].entity;auto &r=rows[i];r={};r.id=ids[i].id;
         for(uint32_t c=0;c<mask.count;++c)if(!mask.present[c]&&ecs::ecs_has(w.ecs,e,c))return false;
-        if(!validate_body(w,e,m.tick))return false;
+        if(!validate_body(w,e,m.tick)||(w.content->physical_inventory_profile&&!match_world_physical_authoring(w,e)))return false;
         if(const auto *p=world_prefab(w,e)){if(!p->id||strlen(p->id)>=sizeof(r.prefab))return false;strcpy(r.prefab,p->id);}
         if(const auto *map=static_cast<const MapObjectRef *>(ecs::ecs_get_const(w.ecs,e,w.map_object))){
             if(map->index>=w.content->object_count||world_map_object(w,map->index)!=e)return false;

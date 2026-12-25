@@ -26,7 +26,8 @@ enum LogisticsPhase : uint8_t {
     LOGISTICS_COMPLETE,
     LOGISTICS_PAUSED,
     LOGISTICS_TO_SOURCE,
-    LOGISTICS_LOADING
+    LOGISTICS_LOADING,
+    LOGISTICS_PICKING_GROUND,LOGISTICS_PICKUP_RECOVERING
 };
 enum LogisticsKind : uint8_t { LOGISTICS_GATHER, LOGISTICS_HAUL };
 enum LogisticsCommitKind : uint8_t { LOGISTICS_COMMIT_NONE, LOGISTICS_COMMIT_EXTRACT, LOGISTICS_COMMIT_PICKUP, LOGISTICS_COMMIT_DROP };
@@ -57,6 +58,7 @@ struct LogisticsTask {
     LogisticsCommit commit{};
     RouteProgressTracker progress{};
     AccessRetryHistory failed_access{};
+    InventoryCarrier carrier{}; // actual profile endpoint, legacy remains absent
 };
 struct LogisticsAccess { float x, z, range; };
 enum RecipePhase : uint8_t { RECIPE_RUNNING, RECIPE_COMPLETE, RECIPE_PAUSED };
@@ -70,7 +72,7 @@ struct RecipeTask {
 // Setup before bootstrap. World, actors and immutable definitions must outlive
 // logistics. Failed setup/initial inventory registration requires discarding
 // the partially bootstrapped world (no rollback of ECS registrations).
-Logistics *logistics_create(World *, Actors *, const EconomyDefinitions *, InventoryConfig);
+Logistics *logistics_create(World *, Actors *, const EconomyDefinitions *, InventoryConfig,uint32_t max_physical_workers=0,float ground_reach=0);
 void logistics_destroy(Logistics *);
 InventoryLedger *logistics_inventory(Logistics *);
 InventoryStatus logistics_register_actor(Logistics *, ecs::EcsEntity);
@@ -86,6 +88,10 @@ bool logistics_storage_placement_clear(const Logistics *, uint32_t building_defi
 // unfinished construction site with authored access). No mutation.
 bool logistics_building_access(const Logistics *, ecs::EcsEntity owner, ecs::EcsEntity building,
                                LogisticsAccess *out);
+// Separate authored site work point; the old access is still used for cargo.
+bool logistics_construction_access(const Logistics *,ecs::EcsEntity owner,ecs::EcsEntity site,LogisticsAccess *out);
+// Read-only actual owned finished storage access; no stock or readiness change.
+bool logistics_storage_equipment_access(const Logistics *,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity storage);
 // Equip an already-carried unreserved item directly; otherwise atomically
 // transfer and reserve one compatible item at an actual owned storage access.
 InventoryStatus logistics_equip_slot_from_storage(Logistics *,ecs::EcsEntity owner,ecs::EcsEntity actor,
@@ -122,9 +128,17 @@ bool logistics_task(const Logistics *, ecs::EcsEntity actor, LogisticsTask *);
 // No stock transfer outside actual interaction distance. At most one timed
 // extraction batch/recipe batch per task per tick; unused route time is not work.
 bool logistics_tick(Logistics *, uint64_t dt_ns);
+// Process only timed requests emitted by logistics_tick, after current fog
+// publication, outside the task query and actor access batch.
+bool logistics_commit_ground_contacts(Logistics *,GroundContactVisible,void *);
+bool logistics_gather_tool_available(const Logistics *,ecs::EcsEntity actor,ecs::EcsEntity deposit);
+struct LogisticsGroundAction {ecs::EcsEntity target{};float x{},z{};uint64_t elapsed{},duration{};bool committed{};uint64_t contact{};uint32_t primary_slot{inventory_no_item};};
+bool logistics_ground_action(const Logistics *,ecs::EcsEntity actor,LogisticsGroundAction *);
+
 uint64_t logistics_tick_id(const Logistics *);
 // A single authored recipe batch, on its actual building definition.
 // Inputs must remain available on sampled work ticks; stock transition atomic.
+LogisticsStatus logistics_recipe_start_status(const Logistics *,ecs::EcsEntity owner,ecs::EcsEntity building,uint32_t recipe);
 LogisticsStatus logistics_recipe_start(Logistics *, ecs::EcsEntity owner, ecs::EcsEntity building,
                                        uint32_t recipe);
 LogisticsStatus logistics_recipe_cancel(Logistics *, ecs::EcsEntity owner, ecs::EcsEntity building);

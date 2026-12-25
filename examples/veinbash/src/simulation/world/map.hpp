@@ -55,6 +55,9 @@ bool terrain_footprint_clear(const TerrainDefinition &, float x, float z, float 
 // during a read-only phase; effective cost changes invalidate built flows.
 struct TerrainMap;
 bool map_sample(const TerrainMap *, float x, float z, float *height, float normal[3] = nullptr);
+// Point on the effective traversable surface, including current terrain overlay.
+// Fails for blocked/out-of-map/nonfinite points; no output mutation on failure.
+bool map_sample_walkable(const TerrainMap *,float x,float z,float *height);
 TerrainMap *map_create(const TerrainDefinition &, size_t max_bytes);
 void map_destroy(TerrainMap *);
 size_t map_allocated_bytes(const TerrainMap *); // requested object and cell arrays

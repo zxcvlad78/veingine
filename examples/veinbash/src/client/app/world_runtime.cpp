@@ -167,7 +167,8 @@ bool create_world(Client &c) {
     if(!presentation_create(&c.present,c.match->world.ecs,c.match->world.scene,presentation_config)||
        r3::render_register(c.present.ecs,c.present.scene,&c.render_ids)!=ecs::ECS_OK||
        r3::lod_register(c.present.ecs,c.render_ids,&c.lod_id)!=ecs::ECS_OK||
-       !actor_visual_register(c.present,&c.actor_visual_ids,c.lod_id))return false;
+       !actor_visual_register(c.present,&c.actor_visual_ids,c.lod_id)||
+       !ground_view_create(c.ground_view,c.present,client_ground_capacity(cfg,*c.content)))return false;
     fprintf(stdout,"Presentation ECS allocated bytes after registration: %zu\n",ecs::ecs_stats(c.present.ecs).allocated_bytes);
     c.deposit_bounds=static_cast<r3::Bounds3D *>(calloc(c.match->economy.deposit_count,sizeof(r3::Bounds3D)));
     c.deposit_bounds_valid=static_cast<uint8_t *>(calloc(c.match->economy.deposit_count,1));
@@ -204,7 +205,7 @@ bool create_world(Client &c) {
         if(tool==inventory_no_tool)c.gather_no_tool=true;
         else if(tool<c.content->resource_count)c.gather_tools[tool]=1;
     }
-    if(!refresh_recruits(c))return false;
+    if(!refresh_recruits(c)||!refresh_ground(c))return false;
     for(uint32_t i=0;i<c.rendered_actors;++i)if(world_owner(c.match->world,c.new_actors[i])==c.match->players[c.local_player].entity&&world_motion(c.match->world,c.new_actors[i])){
         c.diagnostics.first_actor=c.new_actors[i];break;
     }
@@ -248,11 +249,16 @@ bool create_world(Client &c) {
     c.cx = c.match->players[c.local_player].start->x;
     c.cz = c.match->players[c.local_player].start->z;
     c.height = c.config->camera_height;
-    status(c,c.match->tick?"Saved match restored.":"Found HQ first. Choose green ground.");
     return true;
 }
+bool refresh_ground(Client &c){
+    return ground_view_update(c.ground_view,c.present,c.match->world,c.render_ids,c.lod_id,c.assets,
+        logistics_inventory(c.match->logistics),[](void *ctx,float x,float z){return surveyed(*static_cast<Client *>(ctx),x,z);},&c);
+}
 bool refresh_presentation(Client &c){
-    if(!presentation_sync(c.present))return false;
+    // Ground unique item can remain alive after pickup, but loses scene root.
+    // Unbind ground proxies before ordinary presentation sync.
+    if(!refresh_ground(c)||!presentation_sync(c.present))return false;
     for(uint32_t i=0;i<c.present.retired_count;++i){
         const auto retired=c.present.retired[i];
         const bool actor=ecs::ecs_has(c.present.ecs,retired.proxy,c.actor_visual_ids.actor);

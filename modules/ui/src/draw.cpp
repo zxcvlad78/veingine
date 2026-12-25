@@ -173,6 +173,13 @@ bool ui_text_scaled(UiContext *c, const UiFont &font, UiPoint pos, const char *t
     }
     return true;
 }
+bool ui_text_fitted(UiContext *c,const UiFont &font,UiPoint pos,const char *text,size_t bytes,UiColor color,float scale,const UiTextFit &fit){
+    if(!detail::active_frame(c))return false;
+    if(fit.prefix_bytes>bytes||!isfinite(fit.prefix_width)||fit.prefix_width<0||!isfinite(fit.width)||fit.width<fit.prefix_width)
+        return detail::fail(c,UI_INVALID);
+    return ui_text_scaled(c,font,pos,text,fit.prefix_bytes,color,scale)&&
+        (!fit.ellipsis||ui_text_scaled(c,font,{pos.x+fit.prefix_width*scale,pos.y},ui_ellipsis,sizeof(ui_ellipsis)-1,color,scale));
+}
 bool ui_text(UiContext *c, const UiFont &font, UiPoint pos, const char *text, size_t bytes, UiColor color) {
     return ui_text_scaled(c, font, pos, text, bytes, color, 1);
 }

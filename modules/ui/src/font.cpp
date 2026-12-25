@@ -100,6 +100,26 @@ UiPoint ui_measure_text(const UiFont &font, const char *text, size_t bytes) {
     }
     return {fmaxf(width, x), height};
 }
+bool ui_fit_text_line(const UiFont &font,const char *text,size_t bytes,float available,UiTextFit *out){
+    if(!out||(bytes&&!text)||!detail::font_metrics_valid(font)||!isfinite(available)||available<0)return false;
+    const auto suffix=ui_measure_text(font,ui_ellipsis,sizeof(ui_ellipsis)-1);
+    if(suffix.y<=0||!isfinite(suffix.x))return false;
+    UiTextFit fit{};float advance=0;bool clipped=false;
+    for(size_t offset=0;offset<bytes;){
+        const auto cp=ui_utf8_next(text,bytes,&offset);
+        if(cp=='\n'||cp=='\r'){clipped=true;break;}
+        const auto *glyph=ui_font_glyph(font,cp);
+        if(glyph&&!detail::glyph_metrics_valid(*glyph))return false;
+        advance+=glyph?glyph->advance:0.f;
+        if(!isfinite(advance))return false;
+        if(advance>available){clipped=true;break;}
+        if(advance<=available-suffix.x){fit.prefix_bytes=offset;fit.prefix_width=advance;}
+    }
+    if(!clipped)fit={bytes,advance,advance,false};
+    else if(suffix.x<=available){fit.width=fit.prefix_width+suffix.x;fit.ellipsis=true;}
+    else fit={};
+    *out=fit;return true;
+}
 static UiStatus build_font(UiFontAtlas *out, const UiFontConfig &cfg, const uint8_t *source,
                            size_t source_size) {
     if (!out || out->pixels || out->font.glyphs || (!source && !cfg.path) || !cfg.pixel_height ||

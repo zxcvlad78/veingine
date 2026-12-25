@@ -3,6 +3,7 @@
 
 namespace veingine::ui {
 struct UiFont;
+struct UiTextFit;
 // Atlas frame: independent center, two rail strips (reused on opposite
 // sides), and four corners. Rail and corner sizes scale together when
 // the rectangle is too small. All dimensions in logical pixels.
@@ -41,4 +42,6 @@ bool ui_border(UiContext *, UiRect, float thickness, UiColor);
 bool ui_text(UiContext *, const UiFont &, UiPoint top_left, const char *text, size_t bytes, UiColor);
 bool ui_text_scaled(UiContext *, const UiFont &, UiPoint top_left, const char *text, size_t bytes, UiColor,
                     float scale);
+// Draw the previously measured prefix and optional suffix using one fit.
+bool ui_text_fitted(UiContext *,const UiFont &,UiPoint,const char *,size_t bytes,UiColor,float scale,const UiTextFit &);
 } // namespace veingine::ui

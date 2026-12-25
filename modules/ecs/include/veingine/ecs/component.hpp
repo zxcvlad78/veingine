@@ -46,6 +46,15 @@ EcsStatus ecs_remove(EcsWorld *world, EcsEntity entity, EcsComponent component);
 // sparse. A remaining component's dependency may not be removed. Any failure
 // leaves all membership and payload bytes unchanged (capacity may grow).
 EcsStatus ecs_remove_many(EcsWorld *,EcsEntity,EcsTypes);
+// Atomic exact removal plus insertion of one absent component and its transitive
+// requirements. A removed ID cannot be required by a retained or new component.
+// Sorted unique removals; caller-owned initial bytes. One final migration; on
+// failure all membership and payload bytes remain unchanged (capacity may grow).
+EcsStatus ecs_exchange(EcsWorld *,EcsEntity,EcsTypes,EcsComponent added,const void *initial);
+// Reserve the exact prospective exchange table, sparse extent and entity
+// index pages, without modifying membership or overwriting values. Owner
+// thread only; can invalidate borrowed storage. Same validation as exchange.
+EcsStatus ecs_reserve_exchange(EcsWorld *,EcsEntity,EcsTypes,EcsComponent added);
 EcsStatus ecs_set(EcsWorld *world, EcsEntity entity, EcsComponent component, const void *value);
 void *ecs_get(EcsWorld *world, EcsEntity entity, EcsComponent component);
 const void *ecs_get_const(const EcsWorld *world, EcsEntity entity, EcsComponent component);

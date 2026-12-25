@@ -162,12 +162,14 @@ void locomotion_profiles(lua_State *l,Parse &p,MatchConfig &c){
 int parse(lua_State *l){
     auto &p=*static_cast<Parse *>(script::script_native_context(l));require(l,!p.assigned&&lua_istable(l,1),"one match_config table required");
     auto &c=*p.out;
-    keys(l,1,{"players","spawns","appearances","tick_hz","max_entities","max_components","max_archetypes","route_count","flow_budget_mib","terrain_budget_mib","identity_budget_mib","fog_budget_mib","workers","job_grain","job_min_items","job_min_cost","estimated_move_cost","inventory_stacks","inventory_terms","inventory_instances","inventory_budget_mib","economy_budget_mib","construction_limit","actor_limit","body_limit","corpse_loot_range","order_queue_capacity","order_queue_budget_mib","detour_near_metres","detour_max_metres","anatomies","anatomy_budget_kib","damage","surface_stains","locomotion_profiles","locomotion_budget_kib","armor"});
+    keys(l,1,{"players","spawns","appearances","tick_hz","max_entities","max_components","max_archetypes","route_count","flow_budget_mib","terrain_budget_mib","identity_budget_mib","fog_budget_mib","workers","job_grain","job_min_items","job_min_cost","estimated_move_cost","inventory_stacks","inventory_terms","inventory_instances","inventory_budget_mib","economy_budget_mib","construction_limit","actor_limit","body_limit","corpse_loot_range","order_queue_capacity","order_queue_budget_mib","detour_near_metres","detour_max_metres","anatomies","anatomy_budget_kib","damage","surface_stains","locomotion_profiles","locomotion_budget_kib","armor","initial_containers","initial_instances","ground_item_reach","inventory_ground_stacks"});
 #define I(member,key,lo,hi) c.member=integer(l,1,key,lo,hi)
 #define B(member,key,lo,hi) c.member=size_t(integer(l,1,key,lo,hi))*mib
     c.step_ns=1000000000ULL/integer(l,1,"tick_hz",15,240);
     I(world.ecs.max_entities,"max_entities",1,10000000);I(world.ecs.max_components,"max_components",1,65536);I(world.ecs.max_archetypes,"max_archetypes",1,65536);
-    I(actors.max_actors,"actor_limit",1,1000000);I(actors.max_bodies,"body_limit",c.actors.max_actors,c.world.ecs.max_entities);c.corpse_loot_range=real(l,1,"corpse_loot_range",0,FLT_MAX);I(actors.max_routes,"route_count",1,64);
+    I(actors.max_actors,"actor_limit",1,1000000);I(actors.max_bodies,"body_limit",c.actors.max_actors,c.world.ecs.max_entities);c.corpse_loot_range=real(l,1,"corpse_loot_range",0,FLT_MAX);
+    if(present(l,1,"ground_item_reach"))c.ground_item_reach=real(l,1,"ground_item_reach",0,FLT_MAX);
+    I(actors.max_routes,"route_count",1,64);
     B(actors.max_flow_bytes,"flow_budget_mib",1,64);B(world.terrain_bytes,"terrain_budget_mib",1,64);B(world.identity_bytes,"identity_budget_mib",1,512);
     require(l,uint64_t(c.actors.max_routes)*c.actors.max_flow_bytes<=256*mib,"aggregate flow budget exceeded");
     B(fog_bytes,"fog_budget_mib",1,256);I(jobs.worker_count,"workers",0,3);
@@ -178,6 +180,7 @@ int parse(lua_State *l){
     c.actors.detour_max_metres=real(l,1,"detour_max_metres",c.actors.detour_near_metres,16);
     I(inventory.max_stacks,"inventory_stacks",1,INT_MAX);I(inventory.max_recipe_terms,"inventory_terms",1,INT_MAX);
     if(present(l,1,"inventory_instances"))I(inventory.max_instances,"inventory_instances",0,c.world.ecs.max_entities);
+    if(present(l,1,"inventory_ground_stacks"))I(inventory.max_ground_stacks,"inventory_ground_stacks",0,c.world.ecs.max_entities);
     B(inventory.max_bytes,"inventory_budget_mib",1,256);B(economy_bytes,"economy_budget_mib",1,256);
     I(construction_limit,"construction_limit",0,4096);I(pending_orders,"order_queue_capacity",1,128);B(order_bytes,"order_queue_budget_mib",1,256);
 #undef I
@@ -195,6 +198,23 @@ int parse(lua_State *l){
     if(present(l,1,"surface_stains")){field(l,1,"surface_stains");stain_content_read(l,-1,p.arena,&c.stains);lua_pop(l,1);}
     if(present(l,1,"damage")){field(l,1,"damage");damage_catalog_read(l,-1,p.arena,&c.damage);lua_pop(l,1);}
     if(present(l,1,"armor")){field(l,1,"armor");armor_config_read(l,-1,p.arena,c.damage,&c.armor);lua_pop(l,1);}
+    const bool legacy_initial=present(l,1,"initial_containers"),generic_initial=present(l,1,"initial_instances");
+    require(l,!(legacy_initial&&generic_initial),"choose one authored initial instance list");
+    if(legacy_initial||generic_initial){
+        c.initial_instance_count=array(l,1,legacy_initial?"initial_containers":"initial_instances",max_array_size<MatchInitialInstance>());
+        require(l,c.initial_instance_count&&c.initial_instance_count<=c.inventory.max_instances,"initial instance supply budget");
+        auto *items=allocate<MatchInitialInstance>(l,p,c.initial_instance_count);c.initial_instances=items;uint64_t total=0;
+        for(uint32_t i=0;i<c.initial_instance_count;++i){
+            lua_rawgeti(l,-1,int(i+1));const int t=lua_gettop(l);keys(l,t,{"resource","owner","count"});
+            auto &item=items[i];item.require_container=legacy_initial;item.resource=key(l,p,t,"resource");char owner[128]{};name(l,t,"owner",owner,sizeof(owner));
+            uint32_t lo=0,hi=c.player_count;while(lo<hi){const uint32_t mid=lo+(hi-lo)/2;if(strcmp(players[mid].id,owner)<0)lo=mid+1;else hi=mid;}
+            require(l,lo<c.player_count&&!strcmp(players[lo].id,owner)&&players[lo].place_at_start,"initial supply owner needs authored HQ");
+            item.player=lo;const uint64_t count=integer(l,t,"count",1,c.inventory.max_instances);
+            require(l,count<=c.inventory.max_instances-total,"initial instance supply budget");
+            total+=count;item.count=uint32_t(count);lua_pop(l,1);
+        }
+        lua_pop(l,1);
+    }
     c.spawn_count=array(l,1,"spawns",max_array_size<MatchSpawnDef>());
     require(l,c.spawn_count<=c.actors.max_actors,"initial deployment exceeds actor limit");
     auto *spawns=allocate<MatchSpawnDef>(l,p,c.spawn_count);c.spawns=spawns;

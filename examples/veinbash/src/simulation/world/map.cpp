@@ -308,6 +308,11 @@ bool terrain_sample(const TerrainDefinition &def, float x, float z, float *heigh
 bool map_sample(const TerrainMap *map, float x, float z, float *height, float normal[3]) {
     return map && sample(definition(map), x, z, height, normal,map->decks);
 }
+bool map_sample_walkable(const TerrainMap *map,float x,float z,float *height){
+    uint32_t cell{};uint16_t cost{};float y{};
+    if(!height||!map_world_to_cell(map,x,z,&cell)||!map_cell_cost(map,cell,&cost)||!cost||!map_sample(map,x,z,&y)||!isfinite(y))return false;
+    *height=y;return true;
+}
 bool terrain_foundation_clear(const TerrainDefinition &def, float x, float z, float width, float depth,
                               float max_height_delta) {
     CellRect rect{};

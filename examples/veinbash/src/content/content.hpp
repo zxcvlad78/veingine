@@ -65,6 +65,8 @@ struct Content {
     const uint8_t *biome_surface{}; // optional normalized row-major four surface weights per terrain cell
     uint8_t biome_strength{}; // authored control coverage, leaving physical slope/height blend in the residual
     const schema::SchemaBundle *schema_bundle{}; // external pinned owner outlives Content and every World
+    bool physical_inventory_profile{}; // opt-in authoring policy, not a component or storage authority
+    bool storage_grid_profile{}; // explicit authored grid format; older physical profile unchanged
 };
 inline const PrefabDefinition *map_object_prefab(const Content &c,const MapObject &o){
     return c.prefabs&&o.prefab<c.prefab_count?c.prefabs+o.prefab:nullptr;
@@ -108,6 +110,8 @@ struct ContentLimits {
     // Typed immutable mod schema bundle; mutually exclusive with trusted
     // additional_schemas. Carries the authored custom insertion graph.
     const schema::SchemaBundle *schema_bundle{};
+    bool physical_inventory_profile{}; // explicit experimental profile; legacy registry otherwise unchanged
+    bool storage_grid_profile{}; // requires physical inventory profile
 };
 
 // Standalone bootstrap/test: load a restricted LuaJIT text chunk returning a version=3 component prefab table.

@@ -53,7 +53,7 @@ bool assets_open(Assets *out,const Options &o){
     SessionResolved selection{};
     const auto resolved=session_resolve(*cat,o.map,nullptr,0,states,remaining,ordered,count,&selection);
     free(states);free(remaining);free(ordered); // no selected mods, no borrowed ordered entries
-    if(resolved!=SESSION_RESOLVE_OK)return false;
+    if(resolved!=SESSION_RESOLVE_OK||selection.inventory_profile!=SessionInventoryProfile::legacy)return false;
     if(o.seed_override&&!session_set_seed(selection,o.seed))return false;
     if(strcmp(selection.sources.paths[SESSION_CLIENT],o.view))return false;
     const auto generation=selection.map->generation_version;

@@ -209,7 +209,7 @@ TreeStatus ui_tree_interact(UiTree *t,const UiInput &input,UiTreeRoute *route){
     // Blank popup chrome owns the entire pointer gesture as well as controls.
     if(input.left_pressed&&((layer!=none&&!hot.generation)||disabled_hot))t->suppress_pointer=true;
     if(t->suppress_pointer){hot={};wheel=nullptr;wheel_node=none;}
-    if(top!=none||t->suppress_pointer||t->active.generation||input.left_down||input.left_pressed||input.left_released||
+    if((top!=none&&(hover_hint==none||!tree_detail::within(t,hover_hint,top)))||t->suppress_pointer||t->active.generation||input.left_down||input.left_pressed||input.left_released||
        input.wheel_y||(input.keys_pressed&~UI_SHIFT)||input.text_bytes||!input.pointer_available)tree_detail::tooltip_reset(t);
     else tree_detail::tooltip_update(t,hover_hint,input);
     const bool press=input.left_pressed&&!t->active.generation&&hot.generation&&!t->suppress_pointer;
@@ -288,16 +288,19 @@ TreeStatus ui_tree_interact(UiTree *t,const UiInput &input,UiTreeRoute *route){
                 }
             }
             result.focused=t->focused;result.layout_required=result.opened_popup.generation!=0;
-        }else if(n!=none&&t->records[n].virtual_row&&(input.keys_pressed&(UI_UP|UI_DOWN|UI_HOME|UI_END))){
+        }else if(n!=none&&t->records[n].virtual_row&&((input.keys_pressed&(UI_UP|UI_DOWN|UI_HOME|UI_END))||
+                   (t->records[t->records[n].parent].virtual_list->columns>1&&(input.keys_pressed&(UI_LEFT|UI_RIGHT))))){
             auto &row=t->records[n];const auto &list=t->records[row.parent];const auto item=row.virtual_item;
-            const auto count=list.virtual_list->item_count;
+            const auto count=list.virtual_list->item_count,columns=list.virtual_list->columns;
             uint32_t target=item;
             if(input.keys_pressed&UI_HOME)target=0;
             else if(input.keys_pressed&UI_END)target=count-1;
-            else if((input.keys_pressed&UI_UP)&&item)target=item-1;
-            else if((input.keys_pressed&UI_DOWN)&&item+1<count)target=item+1;
+            else if((input.keys_pressed&UI_UP)&&item>=columns)target=item-columns;
+            else if((input.keys_pressed&UI_DOWN)&&uint64_t(item)+columns<count)target=item+columns;
+            else if(columns>1&&(input.keys_pressed&UI_LEFT)&&item%columns)target=item-1;
+            else if(columns>1&&(input.keys_pressed&UI_RIGHT)&&item%columns+1<columns&&item+1<count)target=item+1;
             if(target!=item){
-                const bool backwards=(input.keys_pressed&(UI_UP|UI_END))!=0;
+                const bool backwards=(input.keys_pressed&(UI_UP|UI_END|UI_LEFT))!=0;
                 uint32_t first=none,last=0,chosen=none;
                 for(uint32_t i=list.first;i!=none;i=t->records[i].next){
                     const auto value=t->records[i].virtual_item;if(value==none)continue;
@@ -384,9 +387,11 @@ TreeStatus ui_tree_draw(UiTree *t, ui::UiContext *ctx) {
                 if (!tree_detail::text_scale(font, &scale) || (layout && layout->align > TextAlign::Right))
                     ok = false;
                 else {
-                    ui::UiPoint pos{n.content.x, n.content.y};
+                    ui::UiPoint pos{n.content.x, n.content.y};UiTextFit fit{};
+                    const bool fitted=layout&&layout->ellipsize;
+                    if(fitted&&!ui_fit_text_line(*font->font,text->bytes,text->length,fmaxf(0,n.content.width/scale),&fit))ok=false;
                     if (layout && (layout->align != TextAlign::Left || layout->vertical_center)) {
-                        auto measured = ui::ui_measure_text(*font->font, text->bytes, text->length);
+                        auto measured = fitted?UiPoint{fit.width,font->font->line_height}:ui::ui_measure_text(*font->font,text->bytes,text->length);
                         measured.x *= scale;
                         measured.y *= scale;
                         float spare = fmaxf(0, n.content.width - measured.x);
@@ -397,8 +402,19 @@ TreeStatus ui_tree_draw(UiTree *t, ui::UiContext *ctx) {
                         if (layout->vertical_center)
                             pos.y += fmaxf(0, (n.content.height - measured.y) * .5f);
                     }
-                    ok = ui::ui_text_scaled(ctx, *font->font, pos, text->bytes, text->length,
-                                            color ? color->color : ctx->config.style.text, scale);
+                    // Overflow applies to a node's own text as well as its
+                    // children. Otherwise a clipped label overlaps siblings.
+                    const bool clip_text=fitted||r.node->overflow_x!=Overflow::Visible||r.node->overflow_y!=Overflow::Visible;
+                    const auto ink=color?color->color:ctx->config.style.text;
+                    auto draw_text=[&](){return fitted?ui_text_fitted(ctx,*font->font,pos,text->bytes,text->length,ink,scale,fit):
+                        ui_text_scaled(ctx,*font->font,pos,text->bytes,text->length,ink,scale);};
+                    if(ok&&clip_text){
+                        auto clip=n.clip;const auto own=detail::intersection(n.clip,n.content);
+                        if(fitted||r.node->overflow_x!=Overflow::Visible){clip.x=own.x;clip.width=own.width;}
+                        if(r.node->overflow_y!=Overflow::Visible){clip.y=own.y;clip.height=own.height;}
+                        ok=ui::ui_push_clip(ctx,clip);
+                        if(ok){ok=draw_text();const bool popped=ui::ui_pop_clip(ctx);ok=ok&&popped;}
+                    }else if(ok)ok=draw_text();
                 }
             }
         bool popped = ui::ui_pop_clip(ctx);

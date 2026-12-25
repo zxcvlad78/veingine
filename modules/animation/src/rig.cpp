@@ -67,4 +67,18 @@ bool rig_palette(const RigData &rig, uint32_t clip_index, const Sample &sample, 
             clip.frames + size_t(sample.frame1) * rig.joint_count, rig.joint_count, sample.fraction};
     return true;
 }
+bool rig_palette_absolute(const RigData &rig,uint32_t first,uint32_t second,float fraction,PaletteView *out){
+    if(!out||!rig.joint_count||!rig.clips||!isfinite(fraction)||fraction<0||fraction>1)return false;
+    const AffineMatrix *a=nullptr,*b=nullptr;uint64_t offset=0;
+    for(uint32_t i=0;i<rig.clip_count&&(!a||!b);++i){
+        const auto &clip=rig.clips[i];
+        if(!clip.frame_count||!clip.frames||size_t(clip.frame_count)>SIZE_MAX/sizeof(AffineMatrix)/rig.joint_count)return false;
+        const uint64_t end=offset+clip.frame_count;
+        if(first>=offset&&first<end)a=clip.frames+size_t(first-offset)*rig.joint_count;
+        if(second>=offset&&second<end)b=clip.frames+size_t(second-offset)*rig.joint_count;
+        offset=end;
+    }
+    if(!a||!b)return false;
+    *out={a,b,rig.joint_count,fraction};return true;
+}
 } // namespace veingine::animation

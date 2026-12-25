@@ -35,5 +35,8 @@ bool clip_sample(const Clip &, double time_seconds, bool loop, Sample *);
 bool clip_advance(const Clip &, double time_seconds, double delta_seconds, bool loop,
                   double *normalized_time, Sample *);
 bool rig_palette(const RigData &, uint32_t clip, const Sample &, PaletteView *);
+// Same flattened clip order as the GPU palette; supports a transition across
+// clips without storing a second matrix array.
+bool rig_palette_absolute(const RigData &,uint32_t first,uint32_t second,float fraction,PaletteView *);
 
 } // namespace veingine::animation

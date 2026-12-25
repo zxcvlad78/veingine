@@ -107,7 +107,7 @@ static bool mesh_upload_impl(Mesh3D *m, const void *vertices, size_t count, unsi
     // Once upload starts previous geometry may change even if GL reports an
     // error. Old native bounds must not survive direct buffer mutation.
     m->has_bounds = m->has_bind_bounds = false;
-    m->bounds = {};
+    m->bounds = {};m->influence_bounds=nullptr;m->skin_weight_min=m->skin_weight_max=0;
     glBindVertexArray(m->vao);
     glBindBuffer(GL_ARRAY_BUFFER, m->vertices);
     bool uploaded = buffer_upload(GL_ARRAY_BUFFER, vertices, count * frames * stride, &m->capacity, usage, e);

@@ -10,6 +10,16 @@ struct View3D {
     Vec3 eye, target, up;
     float vertical_fov, aspect, near_plane, far_plane; // radians
 };
+// Streaming camera-space bounds for fitting an arbitrary collection of
+// visible geometry. The caller supplies corners; no entity or heap ownership.
+struct PerspectiveFit {
+    Vec3 axes[3]{}; // right, up, camera-back; orthonormal
+    double min[3]{},max[3]{};
+    bool initialized{},populated{};
+};
+bool perspective_fit_begin(PerspectiveFit *,Vec3 camera_back,Vec3 up);
+bool perspective_fit_add(PerspectiveFit *,Vec3 point);
+bool perspective_fit_view(const PerspectiveFit &,float vertical_fov,float aspect,float margin,View3D *);
 struct ScreenPoint3D {
     float x, y, depth;
 };

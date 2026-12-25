@@ -17,7 +17,7 @@ extern "C" {
 }
 namespace veingine::examples::veinbash {
 namespace {
-constexpr const char *action_keys[]{"ui.move","ui.stop","ui.build","ui.recipe","ui.start_recipe","ui.train","ui.start_train","ui.cancel_train","ui.tool","ui.equip","ui.haul","ui.retry","ui.found","ui.cargo","ui.center","ui.attack","ui.gather","ui.construct","ui.focus"};
+constexpr const char *action_keys[]{"ui.move","ui.stop","ui.build","ui.recipe","ui.start_recipe","ui.train","ui.start_train","ui.cancel_train","ui.tool","ui.equip","ui.haul","ui.retry","ui.found","ui.cargo","ui.center","ui.attack","ui.gather","ui.construct","ui.focus","ui.cancel_recipe"};
 static_assert(sizeof(action_keys)/sizeof(*action_keys)==HUD_ACTION_COUNT);
 }
 const char *hud_action_key(HudAction action){return action<HUD_ACTION_COUNT?action_keys[action]:nullptr;}
@@ -186,7 +186,7 @@ int parse(lua_State *l) {
     lua_read::field(l,1,"inventory_popup");
     if(!lua_isnil(l,-1)){
         require(l,lua_istable(l,-1),"inventory popup configuration");const int t=lua_gettop(l);auto &v=c.inventory_popup;
-        lua_read::keys(l,t,{"input","open","title","close","equip","unequip","hint","carried","equipment","empty","width_percent","max_width","height_percent","max_height","padding","gap","row_height","font_size","frame_border","storage_max_width","storage_max_height","drag_threshold","drag_preview_size","drag_target_percent"});
+        lua_read::keys(l,t,{"input","open","title","close","equip","unequip","hint","carried","equipment","empty","width_percent","max_width","height_percent","max_height","padding","gap","row_height","font_size","frame_border","storage_max_width","storage_max_height","drag_threshold","drag_preview_size","drag_target_percent","physical"});
 #define INV_TEXT(k) string(l,t,#k,v.k,sizeof(v.k));require(l,*v.k&&text_valid(v.k,strlen(v.k)),"inventory popup label")
         INV_TEXT(input);INV_TEXT(open);INV_TEXT(title);INV_TEXT(close);INV_TEXT(equip);INV_TEXT(unequip);INV_TEXT(hint);INV_TEXT(carried);INV_TEXT(equipment);INV_TEXT(empty);
 #undef INV_TEXT
@@ -194,6 +194,87 @@ int parse(lua_State *l) {
         INV_INT(width_percent,40,100);INV_INT(max_width,320,1920);INV_INT(height_percent,50,100);INV_INT(max_height,320,1080);
         INV_INT(padding,8,32);INV_INT(gap,2,12);INV_INT(row_height,24,64);INV_INT(font_size,12,24);INV_INT(frame_border,4,24);INV_INT(storage_max_width,320,1920);INV_INT(storage_max_height,320,1080);INV_INT(drag_threshold,1,32);INV_INT(drag_preview_size,16,96);INV_INT(drag_target_percent,1,50);
 #undef INV_INT
+        lua_read::field(l,t,"physical");
+        if(!lua_isnil(l,-1)){
+            require(l,lua_istable(l,-1),"physical inventory popup configuration");const int pt=lua_gettop(l);auto &physical=v.physical;
+            lua_read::keys(l,pt,{"vicinity","read_only","body_load","capacity","portrait_size","grid","inspect","corpse","layout"});
+#define PHYSICAL_TEXT(k) string(l,pt,#k,physical.k,sizeof(physical.k));require(l,*physical.k&&text_valid(physical.k,strlen(physical.k)),"physical inventory label")
+            PHYSICAL_TEXT(vicinity);PHYSICAL_TEXT(read_only);PHYSICAL_TEXT(body_load);PHYSICAL_TEXT(capacity);
+            lua_read::field(l,pt,"corpse");const bool corpse_label=!lua_isnil(l,-1);lua_pop(l,1);
+            if(corpse_label){PHYSICAL_TEXT(corpse);}
+#undef PHYSICAL_TEXT
+            physical.portrait_size=integer(l,pt,"portrait_size",32,256);
+            require(l,physical.portrait_size<=v.max_height-4*v.row_height-2*v.padding-5*v.gap,"physical portrait layout budget");physical.present=true;
+            lua_read::field(l,pt,"layout");
+            if(!lua_isnil(l,-1)){
+                require(l,lua_istable(l,-1),"physical three-pane layout configuration");
+                const int lt=lua_gettop(l);auto &q=physical.layout;
+                lua_read::keys(l,lt,{"character","no_storage","all","ground","bodies","storage","vicinity_weight","character_weight","equipment_weight","slot_columns","slot_min_width","slot_height","slot_icon","slot_visible_rows"});
+#define LAYOUT_TEXT(k) string(l,lt,#k,q.k,sizeof(q.k));require(l,*q.k&&text_valid(q.k,strlen(q.k)),"physical layout label")
+                LAYOUT_TEXT(character);LAYOUT_TEXT(no_storage);LAYOUT_TEXT(all);LAYOUT_TEXT(ground);LAYOUT_TEXT(bodies);LAYOUT_TEXT(storage);
+#undef LAYOUT_TEXT
+                q.vicinity_weight=integer(l,lt,"vicinity_weight",1,16);q.character_weight=integer(l,lt,"character_weight",1,16);q.equipment_weight=integer(l,lt,"equipment_weight",1,16);
+                q.slot_columns=integer(l,lt,"slot_columns",1,12);q.slot_min_width=integer(l,lt,"slot_min_width",40,160);
+                q.slot_height=integer(l,lt,"slot_height",v.row_height,144);q.slot_icon=integer(l,lt,"slot_icon",20,q.slot_min_width);
+                q.slot_visible_rows=integer(l,lt,"slot_visible_rows",1,8);
+                require(l,q.slot_icon+v.font_size+2*v.gap<=q.slot_height&&q.slot_icon+v.gap<=q.slot_min_width,"physical equipment card layout");
+                q.present=true;
+            }
+            lua_pop(l,1);
+            lua_read::field(l,pt,"inspect");
+            if(!lua_isnil(l,-1)){
+                require(l,lua_istable(l,-1),"physical inspection configuration");const int it=lua_gettop(l);auto &inspect=physical.inspect;
+                lua_read::keys(l,it,{"target_width","target_height","refresh_hz","display_height","min_vicinity_rows","yaw","pitch","margin"});
+                inspect.target_width=integer(l,it,"target_width",64,512);inspect.target_height=integer(l,it,"target_height",64,512);
+                inspect.refresh_hz=integer(l,it,"refresh_hz",1,60);inspect.display_height=integer(l,it,"display_height",64,physical.layout.present?512:384);
+                inspect.min_vicinity_rows=integer(l,it,"min_vicinity_rows",1,4);
+                inspect.yaw=lua_read::real(l,it,"yaw",-3.141593f,3.141593f);inspect.pitch=lua_read::real(l,it,"pitch",-1.2f,1.2f);
+                inspect.margin=lua_read::real(l,it,"margin",1,2);inspect.present=true;
+                require(l,portrait_inspection_valid(inspect)&&
+                    (physical.layout.present||uint64_t(inspect.display_height)+uint64_t(5+inspect.min_vicinity_rows)*v.row_height+2*v.padding+6*v.gap<=v.max_height),
+                    "physical inspection layout budget");
+            }
+            lua_pop(l,1);
+            lua_read::field(l,pt,"grid");
+            if(!lua_isnil(l,-1)){
+                require(l,lua_istable(l,-1),"physical grid popup configuration");const int gt=lua_gettop(l);auto &grid=physical.grid;
+                lua_read::keys(l,gt,{"heading","unavailable","hint","rotate_input","fits","blocked","max_cells","cell_px","min_cell_px","height_percent","quantity"});
+#define GRID_TEXT(k) string(l,gt,#k,grid.k,sizeof(grid.k));require(l,*grid.k&&text_valid(grid.k,strlen(grid.k)),"grid inventory label")
+                GRID_TEXT(heading);GRID_TEXT(unavailable);GRID_TEXT(hint);GRID_TEXT(rotate_input);GRID_TEXT(fits);GRID_TEXT(blocked);
+#undef GRID_TEXT
+                grid.max_cells=integer(l,gt,"max_cells",1,256);grid.cell_px=integer(l,gt,"cell_px",20,96);grid.min_cell_px=integer(l,gt,"min_cell_px",16,grid.cell_px);grid.height_percent=integer(l,gt,"height_percent",50,100);
+                lua_read::field(l,gt,"quantity");
+                if(!lua_isnil(l,-1)){
+                    require(l,lua_istable(l,-1),"physical grid quantity configuration");const int qt=lua_gettop(l);auto &q=grid.quantity;
+                    lua_read::keys(l,qt,{"input","title","confirm","cancel","invalid","width"});
+#define QUANTITY_TEXT(k) string(l,qt,#k,q.k,sizeof(q.k));require(l,*q.k&&text_valid(q.k,strlen(q.k)),"grid quantity label")
+                    QUANTITY_TEXT(input);QUANTITY_TEXT(title);QUANTITY_TEXT(confirm);QUANTITY_TEXT(cancel);QUANTITY_TEXT(invalid);
+#undef QUANTITY_TEXT
+                    q.width=integer(l,qt,"width",160,v.max_width);
+                    const uint32_t minimum_height=uint32_t(client_min_window_height)*grid.height_percent/100;
+                    const uint32_t dialog_height=4*v.row_height+3*v.gap+4*v.padding;
+                    require(l,dialog_height<=v.max_height&&dialog_height<=minimum_height,"grid quantity layout budget");
+                    q.present=true;
+                }
+                lua_pop(l,1);
+                grid.present=true;
+            }
+            lua_pop(l,1);
+            if(physical.layout.present){
+                const auto &q=physical.layout;
+                const uint32_t minimum_width=uint32_t(client_min_window_width)*v.width_percent/100;
+                const uint32_t minimum_height=uint32_t(client_min_window_height)*(physical.grid.present?physical.grid.height_percent:v.height_percent)/100;
+                const uint32_t width=minimum_width<v.max_width?minimum_width:v.max_width;
+                const uint32_t height=minimum_height<v.max_height?minimum_height:v.max_height;
+                const uint32_t weights=q.vicinity_weight+q.character_weight+q.equipment_weight;
+                require(l,physical.inspect.present&&physical.grid.present&&width>2*v.padding+4*v.gap&&
+                    uint64_t(width-2*v.padding-4*v.gap)*q.equipment_weight>=uint64_t(q.slot_min_width)*weights&&
+                    uint64_t(width-2*v.padding-4*v.gap)*q.vicinity_weight>=uint64_t(q.slot_min_width)*weights&&
+                    uint64_t(width-2*v.padding-4*v.gap)*q.character_weight>=uint64_t(q.slot_min_width)*weights&&
+                    height>2*v.padding+4*v.row_height+4*v.gap+q.slot_height,"physical three-pane viewport budget");
+            }
+        }
+        lua_pop(l,1);
         require(l,v.row_height>=v.font_size+4&&v.max_height>=6*v.row_height+2*v.padding+5*v.gap,"inventory popup layout budget");v.present=true;
     }
     lua_pop(l,1);
@@ -389,8 +470,8 @@ int parse(lua_State *l) {
 #undef N
 #define I(k, lo, hi) c.k = integer(l, 1, #k, lo, hi)
     I(group_double_click_ms,100,1000);
-    I(window_width, 960, 3840);
-    I(window_height, 640, 2160);
+    I(window_width, client_min_window_width, 3840);
+    I(window_height, client_min_window_height, 2160);
     I(hud_height, 120, 240);
     I(map_side, 64, c.hud_height - 24);
     I(header_height, 30, 80);
@@ -465,6 +546,11 @@ assets::AssetError decode(const assets::AssetInput &in, assets::AssetArena *aren
 }
 } // namespace
 assets::AssetLoader client_config_loader() { return {decode, nullptr, nullptr, nullptr}; }
+uint32_t client_ground_capacity(const MatchConfig &match,const Content &content){
+    if(!content.physical_inventory_profile)return 0;
+    const uint64_t count=uint64_t(match.inventory.max_instances)+match.inventory.max_ground_stacks;
+    return uint32_t(count<match.world.ecs.max_entities?count:match.world.ecs.max_entities);
+}
 bool client_presentation_config(const ClientConfig &view,const MatchConfig &match,const Content &content,
                                 PresentationAssetCounts assets,ecs::EcsConfig *out){
     const auto limits=view.presentation_limits;
@@ -483,6 +569,7 @@ bool client_presentation_config(const ClientConfig &view,const MatchConfig &matc
     required+=uint64_t(assets.deposits)+match.construction_limit+match.player_count+
         assets.scenery+assets.bridges+uint64_t(assets.water)+assets.audio_emitters;
     constexpr uint32_t terrain_entities=1,camera_entities=1,light_entities=1;
+    required+=client_ground_capacity(match,content);
     required+=terrain_entities+camera_entities+light_entities+uint64_t(match.stains.fluid_count!=0); // one optional visible stain snapshot
     if(required>limits.max_entities)return false;
     *out={uint32_t(required),limits.max_components,limits.max_archetypes};

@@ -200,6 +200,9 @@
 - [ ] Remaining blood work: original readable airborne/impact effect, authored creature fluid quantities/appearance at RTS distance, multiple surfaces/profile variety and visible-only network replication with authoritative persistence, real GPU/profile QA. Do not mark the overall blood feature complete from the fixture.
 - [ ] Next: rebase protocol14 effective speed onto existing independent worker (no replay or deadline regression); then exact worn armor/garment network state and validated inter-container DnD (no UI-only transaction).
 
+## 25 декабря — предыдущая native точка
+- [x] v14 effective-speed projection and independent worker: Cloud202/202 + native139/139. Stable binary f578789 remains unchanged.
+
 ## Физический инвентарь (референс DayZ, 24.12 20:26)
 
 - [ ] Убрать абстрактную вместимость живого юнита: без соответствующей анатомии/захвата нельзя держать предмет; без реальной сумки, одежды с карманами или другого носителя недоступно хранение. ECS `inventory_capacity` принадлежит конкретному физическому контейнеру/уникальному экземпляру, не произвольному типу юнита. Экипировка/руки — отдельные авторские сокеты, не хранилище; здания/ящики используют ту же систему. Волк/другая раса получает возможности из компонентов и анатомии, не hardcoded class.
@@ -212,9 +215,56 @@
 
 - [x] Partial v14 effective-speed wire gate: immutable worker frame/real TCP and TLS, authority load/zero/recovery, actual graphical zero/held cargo/drop/unloaded. Opt-in armor/stains still rejected. Full grouped release and presentation residual interpolation remain pending.
 
-## 25 декабря — следующий этап
+- [x] Native pilot only: actual capacity-free body sockets and distinct unique bag commodity storage, exact filled transfer and revision/mass/authorization rejection, integrated scope 11/11.
+- [ ] Next physical profile integration: component-authored body load and grips distinct from capacity, actual MatchRuntime logistics endpoints, physical world drop and loss, complete save/reload; actual UI and remote are gated. See `examples/veinbash/docs/PHYSICAL_INVENTORY.md`.
 
-- [x] Same-container actual local DnD and runtime semantic revision; exact unique/commodity reservation, cancel/stale/ABA and input focus tested.
-- [x] v14 effective-speed projection and independent worker with actual local TCP/TLS/GL. Full Cloud202/202 + native139/139. 
-- [ ] Физический inventory DayZ: отдельный проверенный native authority prototype (slot-only body, actual unique bag contents) пока не входит в игру; ECSDB authored integration, руки/грузчики, вложенность/сетка, физические падения, versioned saves and network/UI required.
+- [x] Partial authored physical MatchRuntime profile: ECSDB body/lift, actual HQ bags, naked body no pooled storage, exact equip and mass/owner/revision. Explicit unsupported save/network/loss gates. Not enabled in shipped content.
+- [x] Opt-in native physical commodity grips and exact carrier endpoint: actual Gather/Haul/Deliver/Construction route, Stop/Retry without substitution, quantity conservation, same-root lift. Isolated 14/14 and root19/19.
+- [x] Opt-in native unique item ground drop/pickup: actual ownerless world Transform, exact filled bag identity/condition/contents, two-owner visibility/reach/overweight/ABA and atomic structural failure; root21/21 + legacy GL2/2.
+- [x] Opt-in native commodity ground stacks with actual authored budget, partial same identity/revision, full retirement; two-owner exact grip/bag conservation and atomic capacity/state refusals. Isolated24/24, ASan/UBSan6/6 (LSan unverified), combined22/22 + legacy GL2/2.
+- [x] Opt-in authored exact work-tool support eligibility and fail-closed unsafe direct two-hand transfer, tested malformed/occupied/broken/missing policy and prior order unchanged.
+- [x] Trusted internal Stage7A actual ground extraction contact with authored forward/lateral/yaw, genuine passive output entity and atomic deposit/footprint preflight. Normal two-hand order still denied; combined native24/24 and legacy GL3/3.
+- [x] Opt-in native bounded deferred timed extraction→actual ownerless ground→exact pickup/recovery→unload FSM; actual theft/Stop/retry/depleted unload/final footprint and simultaneous stable-ID arbitration, native25/25 + legacy actual GL3/3.
+- [x] Opt-in local ground presentation of actual canonical item/stack entities: typed authored mesh/material/LOD, fog, same proxy partial/full withdrawal and live equipped item cleanup; actual software GL model fixture and legacy full client regression.
+- [ ] Physically aligned contact/animation binding, then genuine bag stow. Native clip art candidate still limited by right tool/cuff and old segmented clothing, no production binding. Actual ground fixture is not final gameplay scene. See PHYSICAL_TOOL_SUPPORT.md and PHYSICAL_CLIENT_ACTION_BINDING.md.
+- [x] Opt-in stopped/idle physical V3 save/reload of exact held and grounded bags/commodities/grips, stable portable IDs and canonical graph; native26/26 + actual GL3/3 + ASan/UBSan10/10, seven actual V1/V2 saves byte-identical. Active/paused/recovery saves fail before file mutation.
+- [ ] V3 active timed physical task/order/route checkpoints, physical injury/corpse preserving released items, grid and actual UI/private network projections.
+- [x] Isolated actual SDL/OpenGL Ashroad pack legacy equipped fixture on both human rigs; actual idle/walking/gather/handling frames and native asset QA.
+- [ ] Pack production integration blocked by legacy chest cargo intersection: author actual grip-fit slot wearables, no duplicate chest cargo, private bag contents invisible, icon/grid/ground visual/actual physical profile.
+- [x] Remote stationary work pose vs residual movement: actual normal1s DROP first sampled pose is correct; predicted moves unaffected.
+- [x] Actual opt-in authored physical profile, exact V4 grid identities and independent real compartments; original Ashroad pouch crafted from finite fiber, real waist socket, actual fitted naked/over-torso meshes, real transfer/drop/pickup and native save; packed257 assets and actual packed menu start. Core shared fit rule and retained text ellipsis verified.
+- [ ] Full-body live inventory inspection with honest actual armor/pouch display (separate HUD face frame), exact same-compartment split/merge, physical Haul/construction/combat/corpse, and authoritative private multiplayer before default activation.
+- [x] Actual full-body inventory inspection with author-configurable target/fit, real pose and worn items, independent existing HUD face, lazy shared scratch, real 1280×800/960×540 full staged UI. Shared posed bounds and camera fit, native and actual remote/legacy validated.
+- [ ] Native and actual retained UI exact same-compartment split/merge, arbitrary quantity selection, preserve identity/revision/mass, V4 and no magical hands; then physical Haul/construction and private multiplayer.
+- [x] Native same-compartment exact split/partial/full merge preserving identities and mass, V4 split state byte-exact. [ ] Actual pointer merge plus explicit exact quantity chooser, stale/escape and viewport regression.
+- [x] Actual exact commodity grid-to-grid quantity modal, ordinary merge; real native original-map 1280×800/960×540, finite fiber, exact split2/cross split1, stale/overflow/cancel, V4. [ ] Hand/vicinity exact quantity where useful, manual physical Haul/construction/combat/corpse and private multiplayer.
+- [x] Native physical direct hand Haul V4 exact, corrupt save negatives, pause/Retry with FIFO and Stop/manual construction, actual consumption. [ ] Original-map actual unit/command UI and carrier animation, active construction save and real grid auto-stow stages.
+- [x] Original-map actual HQ→workshop physical hand Haul and construction; V4 travel/work resume, actual cargo and construct animation, true material usage. [ ] Site preparation/clear real vegetation without magical destruction, corpse/loot, anatomy/armor across genuine physical containers, private net.
+- [x] Separate authored construction work point vs logistics access; actual edge approach and clip, V4 preserved, both sizes and native6/6. Exact physical contact and clearing vegetation remain.
+- [ ] Next real corpse custody: V4 retained worn bags/contents/grips; visible/range-gated exact transfers from corpse to real slot/grip, per-source+recipient revisions and actual mass, no magical loot stock. Native negatives and actual vicinity UI before anatomy/armor integration.
 
+### 25 декабря 18:46 — physical corpse custody (opt-in)
+- [x] Сохранение физической экипировки/груза после реального убийства; точный перенос целого предмета/сумки и grip между разными владельцами по actual совместимому слоту. Native exact V4 до/после, source/dest revisions, preview, wrong/hidden/range/capacity refusal, пустое тело удаляется явно.
+- [x] Vicinity corpse rows, native retained мышь drag/drop (оба разрешения Release и ASan/UBSan, QA seat/starting position только для испытания), авторский badge, адаптивная область списка, защита ABA и Escape. Только local opt-in Ashroad0.2.4; no automatic flattening or remote private inventory.
+- [x] Local opt-in физические anatomy/armor: независимые support/attachment, фактическое изменение целостности и ground custody, exact V4. [ ] Отдельно проверять металлические/тканевые крепления и логичный разрыв по материалу/удару; private online gate remains.
+- [ ] Default east-side HQ reach / scout route: фактический original-map тест east roadwarden (25,-13) не добрался до own HQ; route остановился около (26,-12.5), MOVE_BLOCKED. QA с корректной авторской стартовой клеткой позволил проверить corpse, но не закрывает этот дефект. Нужен отдельный repro маршрутов/placement/occupancy и реальные маршруты через мост, не править gameplay spawn ради теста.
+
+### 25 декабря 19:20 — staged physical anatomy release
+- [x] Native authored active-support capability: actual slots without pooled InventoryCapacity, present-but-nonfunctional region cannot perform tool work. Independent passive attachment unaffected.
+- [x] Exact staged physical release of occupied dependent gear/cargo on typed ancestor cut, preserving stable unique ID, nested grid/mass/condition, real ground commodity and true remaining torso item; rollback, source revision/pose, memory/identity/pool exhaustion, structural lock and conflicting plan tests. Real ground render + popup/ordinary V4 in separate actual opt-in fixture. Legacy anatomy/armor/render checks.
+- [x] Exact finite ordinary ground/ECS/identity capacity admission for occupied detachable grip, and native configured local anatomy/armor structural preflight + V4. [ ] Independent impact-based release physics and private authoritative replication.
+
+- [x] Physical custody budget includes detach-capable occupied grips (actual authored ancestry), future reusable entity and portable ID; full pickup/drop/transfer recycles only real exact custody capacity, partial split requires room. Native exact saturation regression and ASan/UBSan; legacy real GL/V4 unchanged.
+- [x] Structural admission for canonical ground/existing unique transition, finite archetype protection and shared workspace, real configured combat/restore. Exceptional OOM/lock not claimed impossible.
+
+- [x] Cold authored ground composition pre-reserve, exact native item ground exchange pre-admission, shared release workspace; archetype, ledger, ground, ECS handle and portable identity saturation regressions; same native route-specific hover/commit for ground commodity, actual retained drag pick/redrop.
+- [x] Actual configured local physical anatomy/armor admission with inaccessible terrain contact policy, independent worn anchors, cut body visuals and exact native V4. [ ] Final stump/prosthesis meshes and authoritative private network; no default promotion.
+
+- [x] Actual configured local authored physical body/anatomy and exact V4: valid typed hand cuts remove real visual sections, real tool/grip ground and mounted pack stay coherent, blocked contact remains physically valid, ordinary pickup gated; existing surface blood from true joint loss persists and dries after real client load (isolated QA).
+- [x] Local-only exact permanent and detachable armor fitting and staged typed wear; actual same-tick residual 13+16, dropped unique guard condition8/10, independent broken coat remains, late equip unaffected. Real original helmet 98% ground after actual head loss, exact V4 and post-load retained UI drag/equip; native Werror16/16, ASan/UBSan14/14 and 4 actual real GL runs.
+- [ ] Damage and release of actual attachment independent of material wear; distinct authored detach conditions, deterministic contact/flight/landing, no magical movement or pickup in midair, no partial authority publication/duplication; actual independent clothing sleeve state and wound cap/prosthetic visuals. Add blood/impact particle and recorded foley, preserve native save/network validation. All physical network still gated. Mod runtime structural changes require custody re-admission.
+
+### 25 декабря 21:53 — UI/UX приоритет
+- [x] Реальный трёхпанельный physical inventory в стиле принципов DayZ, настоящая 3D модель, фильтры vicinity, карточки actual slots, независимые grids and mass, scroll indicator + stable scroll-drag, native exact bindings, Escape/ABA, V4, real GL 1280×800/960×540 Release/san. Old author/legacy unaffected.
+- [ ] Продолжить UI visual hierarchy: авторские читаемые названия слотов/пустые силуэты, предметные иконки, contextual hover, без текстового хаоса. Warcraft III/WoW inspired main HUD: minimap, real selected body/command, resource grouping/tooltip, action and ability grid, responsive screens; no copied assets. Compare actual screenshots vs owner references. No new gameplay authority duplication.
+- [ ] После UI/UX продолжить material attachment integrity vs armor wear, actual release/flight and physical landing, wounds/prosthesis, particles/recorded foley and navigation; no default/online promotion yet.

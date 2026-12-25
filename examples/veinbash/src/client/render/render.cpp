@@ -1,6 +1,7 @@
 #include "client/render/render.hpp"
 #include "client/app/world_runtime.hpp"
 #include "client/ui/hud.hpp"
+#include "client/ui/inventory_popup.hpp"
 #include "simulation/economy/logistics.hpp"
 #include "client/render/environment_view.hpp"
 #include "client/ui/console_overlay.hpp"
@@ -100,7 +101,7 @@ bool draw(void *opaque, const loop::LoopFrame *frame) {
         c.view_valid = false;
         return advance_audio(c,audio_seconds,false);
     }
-    if(!fog_present(c)){status(c,"Fog presentation failed.");c.failed=true;return false;}
+    if(!refresh_ground(c)||!fog_present(c)){status(c,"Fog presentation failed.");c.failed=true;return false;}
     if(!camera_pose(c)){status(c,"Camera update failed.");c.failed=true;return false;}
     const auto *weather=environment_sample(c.match->environment);EnvironmentDrawSettings environment{};
     if(!weather||!c.environment_config||!environment_draw_settings(*c.config,*c.environment_config,*weather,&environment)){c.failed=true;return false;}
@@ -163,6 +164,10 @@ bool draw(void *opaque, const loop::LoopFrame *frame) {
     const auto selected=portrait_subject(c);
     ok=ok&&client_portrait_draw(&c.portrait,c.present,c.render_ids,c.actor_visual_ids,c.assets,c.lod_id,c.lit,c.post,
         selected,c.selection.count!=0,started,c.visual_seconds,&c.error);
+    uint64_t inspection_revision{};
+    const auto inspection=inventory_popup_inspection(c,&inspection_revision);
+    ok=ok&&client_inspection_draw(&c.portrait,c.present,c.render_ids,c.actor_visual_ids,c.assets,c.lod_id,c.lit,c.post,
+        c.config->inventory_popup.physical.inspect,inspection,inspection_revision,started,c.visual_seconds,&c.error);
     ok=ok&&hud(c);profile_mark(c.profile,ProfileBoundary::ui_end);
     ok=ok&&profile_collect(&c.profile);
     if(ok)console_overlay_frame_record(c,started,SDL_GetTicksNS());

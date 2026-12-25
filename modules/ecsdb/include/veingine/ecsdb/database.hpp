@@ -53,4 +53,7 @@ ecs::EcsStatus draft_spawn_many(Draft *,uint32_t count,ecs::EcsEntity *out);
 // must be sorted, unique, and disjoint from explicitly authored components.
 // Create the draft after registering all intended native component IDs.
 ecs::EcsStatus draft_spawn_many_with(Draft *,ecs::EcsTypes extra,uint32_t count,ecs::EcsEntity *out);
+// Reserve the exact same authored + native + implicit composition, without
+// populating any entity or consuming a handle. Capacity is absolute.
+ecs::EcsStatus draft_reserve_with(Draft *,ecs::EcsTypes extra,uint32_t capacity);
 } // namespace veingine::ecsdb

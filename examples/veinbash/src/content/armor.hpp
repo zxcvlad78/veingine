@@ -2,8 +2,7 @@
 #include "content/damage.hpp"
 #include <stddef.h>
 namespace veingine::examples::veinbash {
-// Coverage and attachment are separate immutable author data. First version
-// supports permanent anatomical anchors only. Numeric wear is durability units
+// Coverage and attachment are separate immutable author data. Numeric wear is durability units
 // per absorbed damage-equivalent unit; no energy/real material simulation claim.
 struct ArmorRegionDef {char field[128];double coverage;};
 struct ArmorResponseDef {uint32_t type;double attenuation,wear;};

@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include "content/session_catalog.hpp"
 
 namespace veingine::examples::veinbash::client {
 enum class MenuSmoke:uint8_t {none,start,exit,settings,session,seed,connect,connect_refusal,save,load,load_invalid};
@@ -9,6 +10,7 @@ struct RunOptions {
     bool combat_smoke{},capture_hq{},orders_smoke{},environment_smoke{};
     float capture_height{};
     uint32_t generation_version{},map_seed{};
+    SessionInventoryProfile inventory_profile{};
     uint64_t selection_fingerprint{};
     const char *const *schema_keys{};uint32_t schema_count{}; // borrowed owned launch selection
     char load_slot[64]{};bool load_retry{};

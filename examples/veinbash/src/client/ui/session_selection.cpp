@@ -84,7 +84,7 @@ bool session_selection_launch(const SessionSelection &s,SessionLaunchPaths &stor
     o.audio=storage.paths[SESSION_AUDIO];o.impact_fx=storage.paths[SESSION_IMPACT_FX];
     o.selection_fingerprint=session_selection_fingerprint(s.resolved);
     o.schema_keys=storage.schema_keys;o.schema_count=storage.schema_count;
-    o.generation_version=s.resolved.map->generation_version;o.map_seed=s.resolved.seed;
+    o.generation_version=s.resolved.map->generation_version;o.map_seed=s.resolved.seed;o.inventory_profile=s.resolved.inventory_profile;
     return true;
 }
 }

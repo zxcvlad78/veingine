@@ -19,7 +19,10 @@
 namespace veingine::examples::veinbash {
 struct CargoMeshAsset {uint32_t resource;assets::AssetHandle mesh,material;float corpse_ground_offset{};};
 // An empty mesh is a validated section-only logical inventory binding.
-struct WearableMeshAsset {uint32_t slot,resource;assets::AssetHandle mesh,material;uint32_t work_clip{UINT32_MAX};float work_contact{},work_clip_seconds{};};
+struct WearableFitAsset {uint32_t resource;assets::AssetHandle mesh,material;};
+struct WearableMeshAsset {uint32_t slot,resource;assets::AssetHandle mesh,material;uint32_t work_clip{UINT32_MAX};float work_contact{},work_clip_seconds{};
+    uint32_t fit_slot{UINT32_MAX};WearableFitAsset *fits{};uint32_t fit_count{};};
+struct GroundPickupAsset {uint32_t slot,tool,resource,clip,contact_frame;double contact,seconds;};
 struct RegionSectionAsset {
     AnatomyRegionRef region{};
     assets::AssetHandle present,present_material,missing,missing_material;
@@ -38,9 +41,11 @@ struct ActorSkinAsset {
     uint32_t footfall_count;
     CargoMeshAsset *cargo;
     WearableMeshAsset *wearables;uint32_t wearable_count,wearable_core_slot_count;
+    GroundPickupAsset *ground_pickups{};uint32_t ground_pickup_count{};
     RegionSectionAsset *sections;uint32_t section_count;
     CosmeticGroupAsset *cosmetics;uint32_t cosmetic_count;uint64_t cosmetic_combinations;
 };
+struct GroundModelAsset {uint32_t resource;assets::AssetHandle mesh,material;};
 struct ClientAssets {
     assets::AssetServer *server{};
     ConsoleAssets console;
@@ -54,6 +59,7 @@ struct ClientAssets {
     assets::AssetHandle *deposit_meshes{}, *deposit_materials{}, *scenery_meshes{}, *scenery_materials{}, *binding_meshes{};
     assets::AssetHandle *bridge_meshes{}, *bridge_materials{},*site_meshes{},*site_materials{};
     uint32_t bridge_count{};
+    GroundModelAsset *ground_models{};uint32_t ground_model_count{};
     ActorSkinAsset *skins{};
     renderer3d::MeshLodSet *lod_sets{};
     uint32_t lod_count{};
@@ -97,5 +103,11 @@ const SessionCatalog *client_session_catalog(const ClientAssets &);
 bool client_bind_regions(ClientAssets &,const World &);
 bool client_prepare_lods(ClientAssets &);
 bool client_mesh_lod(const ClientAssets &,assets::AssetHandle mesh,uint32_t *set);
+inline const GroundModelAsset *client_ground_model(const ClientAssets &a,uint32_t resource){
+    if(a.ground_model_count&&!a.ground_models)return nullptr;
+    uint32_t lo=0,hi=a.ground_model_count;
+    while(lo<hi){const uint32_t mid=lo+(hi-lo)/2;if(a.ground_models[mid].resource<resource)lo=mid+1;else hi=mid;}
+    return lo<a.ground_model_count&&a.ground_models[lo].resource==resource?a.ground_models+lo:nullptr;
+}
 bool client_bound_mesh(const ClientAssets &,const char *name,assets::AssetHandle *mesh,assets::AssetHandle *material);
 } // namespace veingine::examples::veinbash

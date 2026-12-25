@@ -9,7 +9,8 @@ struct ActorCommandFacts {
     uint32_t gather_tool{inventory_no_tool};
 };
 struct CommandCapabilities {
-    HudActionMask mask{};
+    HudActionMask mask{},blocked{}; // present capabilities may be temporarily unavailable
+    LogisticsStatus recipe_status{LOGISTICS_INVALID};bool recipe_busy{};
     uint32_t eligible[HUD_ACTION_COUNT]{};
     uint32_t gather_tool{inventory_no_tool};
 };
@@ -33,6 +34,7 @@ HudLayout command_layout(Client &,const CommandCapabilities &);
 HudLayout command_layout(Client &);
 const char *action_name(const Client &,HudAction);
 const char *action_help(const Client &,HudAction);
+const char *recipe_status_text(LogisticsStatus,bool busy=false);
 const char *action_key(const Client &,HudAction);
 uint32_t choice_total(Client &);
 uint32_t choice_index(Client &,uint32_t ordinal);

@@ -51,7 +51,7 @@ struct Anatomy {
     uint8_t *scratch{};size_t scratch_bytes{};
     uint32_t *gait_order{};GaitPart *gait_scratch{};
     uint64_t serial{},active{};ecs::EcsEntity subject{};
-    uint32_t plan_prefab{},plan_layout{};bool prepared{},releasing{};
+    uint32_t plan_prefab{},plan_layout{};bool prepared{},releasing{},physical_release{};
 };
 namespace {
 const Layout *layout_for(const World &w,ecs::EcsEntity e,uint32_t *prefab_index=nullptr){
@@ -114,7 +114,7 @@ const SlotRule *slot_rule(const Anatomy &a,uint32_t prefab,uint32_t slot){
     return lo<a.rule_count&&a.rules[lo].prefab==prefab&&a.rules[lo].slot==slot?a.rules+lo:nullptr;
 }
 uint32_t named_slot(const EconomyPrefab &gear,const char *name){
-    if(!name||!gear.capacity||!gear.slots)return UINT32_MAX;
+    if(!name||!gear.slots||!gear.slot_count)return UINT32_MAX;
     for(uint32_t i=0;i<gear.slot_count;++i)if(!strcmp(gear.slots[i].id,name))return i;
     return UINT32_MAX;
 }
@@ -129,7 +129,7 @@ bool release_dependent(void *opaque,uint32_t slot){
 bool plan_matches(const World &w,const AnatomyImpactPlan &plan){
     return w.anatomy&&plan.owner==w.anatomy&&plan.token&&w.anatomy->active==plan.token&&w.anatomy->subject==plan.actor;
 }
-void close_plan(Anatomy &a){a.active=0;a.subject={};a.prepared=a.releasing=false;}
+void close_plan(Anatomy &a){a.active=0;a.subject={};a.prepared=a.releasing=a.physical_release=false;}
 
 }
 void anatomy_destroy(Anatomy *a){if(a){free(a->layouts);free(a->parts);free(a->by_prefab);free(a->supports);free(a->rules);free(a->mapped_items);free(a->scratch);free(a->gait_order);free(a->gait_scratch);free(a);}}
@@ -315,10 +315,39 @@ bool anatomy_configure(World &w,const AnatomyConfig &cfg,const EconomyDefinition
     algorithm::heap_sort(a->rules,a->rule_count,[](const SlotRule &x,const SlotRule &y){return x.prefab<y.prefab||(x.prefab==y.prefab&&x.slot<y.slot);});
     w.anatomy=a;return true;
 }
-bool anatomy_bind_inventory(World &w,InventoryLedger *stock){
+namespace {
+bool detachable_part(const Anatomy &a,const Layout &layout,uint32_t part){
+    // Validated authored ancestry, independent of present tissue/function.
+    for(uint32_t i=part;i!=UINT32_MAX;i=a.parts[layout.first+i].parent)
+        if(a.parts[layout.first+i].loss)return true;
+    return false;
+}
+}
+bool anatomy_bind_inventory(World &w,InventoryLedger *stock,const EconomyDefinitions &economy){
     if(!w.anatomy||!w.anatomy->rule_count)return true;
-    if(!stock||w.anatomy->inventory)return false;
-    w.anatomy->inventory=stock;return true;
+    auto &a=*w.anatomy;
+    if(!stock||a.inventory||economy.content!=w.content)return false;
+    uint32_t max_slots=0;
+    for(uint32_t begin=0;begin<a.rule_count;){
+        const uint32_t prefab=a.rules[begin].prefab;
+        uint32_t end=begin+1;while(end<a.rule_count&&a.rules[end].prefab==prefab)++end;
+        if(prefab_physical_inventory(w.content->prefabs[prefab])){
+            const auto &layout=a.layouts[a.by_prefab[prefab]-1];
+            const auto &gear=economy.prefabs[prefab];uint32_t slots=0;
+            for(uint32_t i=begin;i<end;++i){
+                const auto &rule=a.rules[i];
+                if(!detachable_part(a,layout,rule.part))continue;
+                ++slots;
+                const auto &slot=gear.slots[rule.slot];
+                for(uint32_t j=0;j<slot.allowed_count;++j)
+                    if(!inventory_reserve_ground_resource(stock,slot.allowed[j]))return false;
+            }
+            if(slots>max_slots)max_slots=slots;
+        }
+        begin=end;
+    }
+    if(max_slots&&!inventory_reserve_release_workspace(stock,max_slots))return false;
+    a.inventory=stock;return true;
 }
 bool anatomy_region_resolve(const World &w,uint32_t actor_definition,const char *component,const char *field,AnatomyRegionRef *out){
     if(!out||!w.anatomy||!w.content||!component||!field||actor_definition>=w.content->actor_count)return false;
@@ -345,15 +374,17 @@ bool anatomy_region_state(const World &w,ecs::EcsEntity actor,AnatomyRegionRef r
     if(!layout||layout!=w.anatomy->layouts+ref.layout||ref.part>=layout->count)return false;
     return region_state(*w.anatomy,*layout,ecs::ecs_get_const(w.ecs,actor,layout->component),ref.part,out);
 }
-bool anatomy_permanent_armor_anchor(const World &w,uint32_t actor_definition,AnatomyRegionRef ref,uint32_t slot,uint32_t resource){
-    if(!w.anatomy||ref.owner!=w.anatomy||ref.layout>=w.anatomy->count||actor_definition>=w.content->actor_count||resource>=w.content->resource_count)return false;
+bool anatomy_armor_anchor(const World &w,uint32_t actor_definition,AnatomyRegionRef ref,uint32_t slot,uint32_t resource){
+    if(!w.anatomy||!w.content||ref.owner!=w.anatomy||ref.layout>=w.anatomy->count||actor_definition>=w.content->actor_count||resource>=w.content->resource_count)return false;
     const auto &a=*w.anatomy;const auto &layout=a.layouts[ref.layout];
     const uint32_t prefab=uint32_t(w.content->actors[actor_definition]-w.content->prefabs);
     if(layout.version!=2||prefab>=w.content->prefab_count||a.by_prefab[prefab]!=ref.layout+1||ref.part>=layout.count||
-       slot_rule(a,prefab,slot)||(a.mapped_items&&(a.mapped_items[resource/64]&(UINT64_C(1)<<(resource%64)))))return false;
-    for(uint32_t part=ref.part,depth=0;part!=UINT32_MAX;part=a.parts[layout.first+part].parent)
-        if(part>=layout.count||depth++>=layout.count||a.parts[layout.first+part].loss)return false;
-    return true;
+       (a.mapped_items&&(a.mapped_items[resource/64]&(UINT64_C(1)<<(resource%64)))))return false;
+    const auto *rule=slot_rule(a,prefab,slot);
+    if(!detachable_part(a,layout,ref.part))return !rule;
+    // Legacy stock has no physical ground release. A detachable armor item
+    // must use the exact slot released by the authoritative anatomy plan.
+    return prefab_physical_inventory(w.content->prefabs[prefab])&&rule&&rule->part==ref.part;
 }
 bool anatomy_region_info(const World &w,AnatomyRegionRef ref,AnatomyRegionInfo *out){
     if(!out||!w.anatomy||ref.owner!=w.anatomy||ref.layout>=w.anatomy->count)return false;
@@ -446,6 +477,38 @@ double anatomy_attack_scale(const World &w,ecs::EcsEntity actor){
     }
     return layout->attack_total>0?fmin(1.0,sum/layout->attack_total):1.0;
 }
+bool anatomy_slot_detachable(const World &w,ecs::EcsEntity actor,uint32_t slot){
+    uint32_t prefab{};const auto *layout=layout_for(w,actor,&prefab);
+    if(!layout)return false;
+    const auto &a=*w.anatomy;const auto *rule=slot_rule(a,prefab,slot);
+    if(!rule)return false;
+    return detachable_part(a,*layout,rule->part);
+}
+bool anatomy_slot_functional(const World &w,ecs::EcsEntity actor,uint32_t slot){
+    uint32_t prefab{};const auto *layout=layout_for(w,actor,&prefab);
+    if(!layout)return true;
+    const auto &a=*w.anatomy;const auto *rule=slot_rule(a,prefab,slot);
+    const auto *payload=ecs::ecs_get_const(w.ecs,actor,layout->component);
+    if(!rule||!payload)return false;
+    // Do not infer a hand from a name or from a passive compatible slot.
+    // The full authored chain must retain function; braces can support
+    // present tissue but a cut ancestor cannot secretly regain a child.
+    for(uint32_t i=rule->part,depth=0;i!=UINT32_MAX;){
+        if(i>=layout->count||depth++>=layout->count)return false;
+        const auto &p=a.parts[layout->first+i];
+        if(!part_valid(p,payload)||direct_cut(p,payload))return false;
+        float value=condition(payload,p.offset);
+        if(p.joint_offset!=SIZE_MAX)value=fminf(value,condition(payload,p.joint_offset));
+        for(uint32_t at=part_support_begin(a,prefab,i);at<a.support_count&&a.supports[at].prefab==prefab&&a.supports[at].part==i;++at){
+            const auto &support=a.supports[at];if(support.replacement||support.floor<=value)continue;
+            bool active{};if(!functional_support(w,a,actor,support,&active))return false;
+            if(active)value=support.floor;
+        }
+        if(!(value>0))return false;
+        i=p.parent;
+    }
+    return true;
+}
 bool anatomy_slot_accepts(const World &w,ecs::EcsEntity actor,uint32_t slot,uint32_t resource){
     if(!w.anatomy)return true;
     const auto &a=*w.anatomy;
@@ -471,6 +534,11 @@ bool anatomy_plan_begin(World &w,ecs::EcsEntity actor,AnatomyImpactPlan *out){
     memcpy(a.scratch,payload,bytes);memcpy(a.scratch+a.scratch_bytes,payload,bytes);
     a.active=++a.serial;a.subject=actor;a.plan_prefab=prefab;a.plan_layout=uint32_t(layout-a.layouts);
     a.prepared=a.releasing=false;*out={&a,actor,a.active};return true;
+}
+bool anatomy_plan_region_state(const World &w,const AnatomyImpactPlan &plan,AnatomyRegionRef ref,AnatomyRegionState *out){
+    if(!out||!plan_matches(w,plan)||ref.owner!=w.anatomy)return false;
+    const auto &a=*w.anatomy;const auto &layout=a.layouts[a.plan_layout];
+    return ref.layout==a.plan_layout&&ref.part<layout.count&&region_state(a,layout,a.scratch+a.scratch_bytes,ref.part,out);
 }
 bool anatomy_plan_select(const World &w,const AnatomyImpactPlan &plan,uint64_t attacker,uint64_t target,uint64_t tick,AnatomyRegionRef *out){
     if(!out||!attacker||!target||!tick||!plan_matches(w,plan))return false;
@@ -518,7 +586,9 @@ bool anatomy_plan_injure(World &w,const AnatomyImpactPlan &plan,AnatomyRegionRef
 }
 bool anatomy_plan_preflight(World &w,const AnatomyImpactPlan &plan,bool *fatal){
     if(!fatal||!plan_matches(w,plan))return false;
-    auto &a=*w.anatomy;a.prepared=a.releasing=false;
+    auto &a=*w.anatomy;
+    if(a.physical_release&&!inventory_abort_physical_release(a.inventory))return false;
+    a.prepared=a.releasing=a.physical_release=false;
     const auto &layout=a.layouts[a.plan_layout];const auto *next=a.scratch+a.scratch_bytes;
     const auto *current=ecs::ecs_get_const(w.ecs,plan.actor,layout.component);
     uint32_t prefab{};bool death{};
@@ -528,7 +598,19 @@ bool anatomy_plan_preflight(World &w,const AnatomyImpactPlan &plan,bool *fatal){
     bool release=false;
     for(uint32_t i=rule_lower_bound(a,prefab,0);i<a.rule_count&&a.rules[i].prefab==prefab&&!release;++i)
         release=release_dependent(&c,a.rules[i].slot);
-    if(release&&(!a.inventory||inventory_preflight_release_matching_slots(a.inventory,world_owner(w,plan.actor),plan.actor,release_dependent,&c)!=INVENTORY_OK))return false;
+    if(release){
+        if(!a.inventory)return false;
+        const bool physical=world_physical_inventory(w,plan.actor);
+        const auto owner=world_owner(w,plan.actor);
+        bool staged=false;
+        const auto rc=physical?inventory_stage_physical_release(a.inventory,owner,plan.actor,release_dependent,&c,&staged):
+            inventory_preflight_release_matching_slots(a.inventory,owner,plan.actor,release_dependent,&c);
+        // Only a plan actually owned by this impact may be rolled back.
+        // On failed rollback the staging API still reports its ownership.
+        a.physical_release=staged;
+        if(rc!=INVENTORY_OK)return false;
+        if(physical)release=staged;
+    }
     a.prepared=true;a.releasing=release;*fatal=death;return true;
 }
 bool anatomy_plan_commit(World &w,const AnatomyImpactPlan &plan){
@@ -539,7 +621,12 @@ bool anatomy_plan_commit(World &w,const AnatomyImpactPlan &plan){
     if(layout_for(w,plan.actor,&prefab)!=&layout||prefab!=a.plan_prefab||!current||
        memcmp(current,a.scratch,layout.schema->storage.size))return false;
     ReleaseContext c{&a,prefab,&layout,a.scratch,next};
-    if(a.releasing&&inventory_release_matching_slots(a.inventory,world_owner(w,plan.actor),plan.actor,release_dependent,&c)!=INVENTORY_OK)return false;
+    if(a.releasing){
+        const auto owner=world_owner(w,plan.actor);
+        const auto rc=a.physical_release?inventory_commit_physical_release(a.inventory,owner,plan.actor):
+            inventory_release_matching_slots(a.inventory,owner,plan.actor,release_dependent,&c);
+        if(rc!=INVENTORY_OK)return false;
+    }
     // The ledger commit changes only existing reservations; no structural
     // operation or fallible work remains before publication of this payload.
     const bool changed=memcmp(current,next,layout.schema->storage.size)!=0;
@@ -547,7 +634,12 @@ bool anatomy_plan_commit(World &w,const AnatomyImpactPlan &plan){
     if(changed)mobility_mark_dirty(w,plan.actor);
     return true;
 }
-void anatomy_plan_abort(World &w,const AnatomyImpactPlan &plan){if(plan_matches(w,plan))close_plan(*w.anatomy);}
+bool anatomy_plan_abort(World &w,const AnatomyImpactPlan &plan){
+    if(!plan_matches(w,plan))return false;
+    auto &a=*w.anatomy;
+    if(a.physical_release&&!inventory_abort_physical_release(a.inventory))return false;
+    close_plan(a);return true;
+}
 bool anatomy_impact(World &w,ecs::EcsEntity actor,double damage,uint64_t attacker,uint64_t target,uint64_t tick){
     if(!isfinite(damage)||damage<=0||!attacker||!target||!tick)return false;
     AnatomyImpactPlan plan{};if(!anatomy_plan_begin(w,actor,&plan))return false;

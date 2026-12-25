@@ -64,7 +64,7 @@ void message(char *error, size_t capacity, const char *text) {
 }
 bool valid_limits(const ContentLimits &l) {
     return l.max_entries && l.max_entries < uint32_t(INT_MAX) && l.max_host_bytes && l.lua_memory_bytes &&
-           l.max_source_bytes && l.instruction_budget > 0 &&
+           l.max_source_bytes && l.instruction_budget > 0 && (!l.storage_grid_profile||l.physical_inventory_profile) &&
            (!l.additional_schema_count||l.additional_schemas)&&(!l.schema_bundle||(!l.additional_schema_count&&!l.additional_schemas))&&(!l.has_seed_override||map_generation_supported(l.generation_version_override));
 }
 struct Parse {
@@ -170,6 +170,20 @@ void parse_prefabs(lua_State *l,Parse &p,int root){
         const bool item=ecsdb::draft_value(p.draft,item_mass_schema.key)!=nullptr;
         const bool structure=ecsdb::draft_value(p.draft,footprint_schema.key)!=nullptr;
         const bool individual=ecsdb::draft_value(p.draft,instance_item_schema.key)!=nullptr;
+        if(p.limits->physical_inventory_profile){
+            const bool physical=ecsdb::draft_value(p.draft,physical_inventory_schema.key)!=nullptr;
+            const auto *lift=static_cast<const BodyLift *>(ecsdb::draft_value(p.draft,body_lift_schema.key));
+            const bool capacity=ecsdb::draft_value(p.draft,inventory_capacity_schema.key)!=nullptr;
+            require(l,physical==bool(lift)&&(!physical||(!capacity&&!individual&&body_lift_valid(*lift))),"physical root requires separate positive BodyLift and forbids pooled capacity/instance item");
+            require(l,!(individual&&capacity)||(!motion&&!structure),"capacity-bearing items cannot be movers or structures");
+        }
+        if(p.limits->storage_grid_profile){
+            const auto *grid=static_cast<const StorageGrid *>(ecsdb::draft_value(p.draft,storage_grid_schema.key));
+            const auto *shape=static_cast<const StorageFootprint *>(ecsdb::draft_value(p.draft,storage_footprint_schema.key));
+            const bool capacity=ecsdb::draft_value(p.draft,inventory_capacity_schema.key)!=nullptr;
+            require(l,!grid||(capacity&&individual&&!motion&&!structure&&item),"storage grid requires an actual capacity-bearing item");
+            require(l,!shape||(item&&(!individual||shape->max_stack==1)),"storage footprint requires mass; unique items have stack size one");
+        }
         require(l,!ecsdb::draft_value(p.draft,locomotion_profile_schema.key)||motion,"locomotion profile requires Motion");
         require(l,!individual||item,"instance item requires physical mass");
         require(l,!ecsdb::draft_value(p.draft,cargo_visible_schema.key)||item,"visible cargo requires physical mass");
@@ -591,7 +605,9 @@ void parse_content(lua_State *l, void *opaque) {
 }
 script::ScriptStatus run_parse(Parse &p, char *error, size_t capacity) {
     const auto &limits = *p.limits;
-    uint32_t native_count{};const auto *schemas=prefab_schemas(&native_count);
+    p.data.physical_inventory_profile=limits.physical_inventory_profile;
+    p.data.storage_grid_profile=limits.storage_grid_profile;
+    uint32_t native_count{};const auto *schemas=prefab_schemas(&native_count,limits.physical_inventory_profile,limits.storage_grid_profile);
     uint32_t additional_count=limits.additional_schema_count;const auto *additional=limits.additional_schemas;
     if(limits.schema_bundle){additional=schema::schema_bundle_data(limits.schema_bundle,&additional_count);p.data.schema_bundle=limits.schema_bundle;}
     if(additional_count>UINT32_MAX-native_count){message(error,capacity,"component registry count overflow");return script::SCRIPT_MEMORY;}

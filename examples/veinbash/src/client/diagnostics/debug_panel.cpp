@@ -5,6 +5,9 @@
 #include <stdlib.h>
 namespace veingine::examples::veinbash::client {
 namespace {
+constexpr size_t metric_value_capacity=192;
+// Both buffers contain a terminator. Include ": " and the final NUL.
+constexpr size_t metric_line_capacity=sizeof(DebugSettings{}.labels[0])+metric_value_capacity+1;
 struct FrameSample {
     uint64_t start{},interval{},cpu_draw{};
     r3::RenderStats color{},shadow{};
@@ -17,7 +20,7 @@ struct DebugPanel {
     ecs::EcsWorld *world{};
     ui::UiComponents ids{};
     ecs::EcsEntity root{},close{},rows[DEBUG_METRIC_COUNT]{};
-    char text[DEBUG_METRIC_COUNT][256]{};
+    char text[DEBUG_METRIC_COUNT][metric_line_capacity]{};
     FrameSample sample{};
     ui::UiColor normal{},highlight{};
     uint64_t refreshed{};
@@ -109,7 +112,7 @@ bool debug_panel_refresh(DebugPanel *p,const Client &c,uint64_t now){
         snprintf(line,sizeof(line),"%s: %s",cfg.labels[m],value);
         memcpy(p->text[m],line,sizeof(line));
     };
-    char value[192]{};
+    char value[metric_value_capacity]{};
     if(s.valid&&s.interval){snprintf(value,sizeof(value),"%.1f FPS | %.2f ms",1e9/double(s.interval),s.interval/1e6);write(DEBUG_FRAME,value);}
     else write(DEBUG_FRAME,cfg.unavailable);
     if(s.valid){

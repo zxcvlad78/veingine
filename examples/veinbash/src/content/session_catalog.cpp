@@ -1,4 +1,5 @@
 #include "content/session_catalog.hpp"
+#include "content/content.hpp"
 #include "content/lua_read.hpp"
 #include "content/text.hpp"
 #include "veingine/script/native.hpp"
@@ -27,6 +28,17 @@ const char *string_value(lua_State *l,Parse &p,int index,bool path,bool key){
 }
 const char *read_text(lua_State *l,Parse &p,int table,const char *field_name,bool key){
     field(l,table,field_name);const auto *v=string_value(l,p,-1,false,key);lua_pop(l,1);return v;
+}
+SessionInventoryProfile read_inventory_profile(lua_State *l,int table){
+    field(l,table,"inventory_profile");SessionInventoryProfile result{};
+    if(!lua_isnil(l,-1)){
+        require(l,lua_type(l,-1)==LUA_TSTRING,"inventory profile must be text");
+        size_t n{};const char *name=lua_tolstring(l,-1,&n);
+        if(n==8&&!memcmp(name,"physical",8))result=SessionInventoryProfile::physical;
+        else if(n==4&&!memcmp(name,"grid",4))result=SessionInventoryProfile::grid;
+        else require(l,n==6&&!memcmp(name,"legacy",6),"invalid inventory profile");
+    }
+    lua_pop(l,1);return result;
 }
 SessionVersion read_version(lua_State *l,int table){
     field(l,table,"version");require(l,lua_istable(l,-1),"version table");const int t=lua_gettop(l);
@@ -78,9 +90,9 @@ int parse(lua_State *l){
     auto &c=*p.catalog;c.map_count=array(l,1,"maps",LUA_TTABLE);
     require(l,c.map_count,"at least one map");auto *maps=allocate<SessionMap>(l,p,c.map_count);c.maps=maps;
     for(uint32_t i=0;i<c.map_count;++i){
-        lua_rawgeti(l,-1,int(i+1));const int t=lua_gettop(l);keys(l,t,{"key","name","sources","generation","schemas"});
+        lua_rawgeti(l,-1,int(i+1));const int t=lua_gettop(l);keys(l,t,{"key","name","sources","generation","schemas","inventory_profile"});
         maps[i]={read_text(l,p,t,"key",true),read_text(l,p,t,"name",false),read_paths(l,p,t,"sources",true)};
-        maps[i].schemas=read_schemas(l,p,t);
+        maps[i].schemas=read_schemas(l,p,t);maps[i].inventory_profile=read_inventory_profile(l,t);
         field(l,t,"generation");
         if(!lua_isnil(l,-1)){
             const int g=lua_gettop(l);keys(l,g,{"version","seed"});
@@ -92,9 +104,10 @@ int parse(lua_State *l){
     lua_pop(l,1);sort_unique(l,maps,c.map_count);
     c.mod_count=array(l,1,"mods",LUA_TTABLE);auto *mods=allocate<SessionMod>(l,p,c.mod_count);c.mods=mods;
     for(uint32_t i=0;i<c.mod_count;++i){
-        lua_rawgeti(l,-1,int(i+1));const int t=lua_gettop(l);keys(l,t,{"key","name","version","dependencies","conflicts","overrides","schemas"});
+        lua_rawgeti(l,-1,int(i+1));const int t=lua_gettop(l);keys(l,t,{"key","name","version","dependencies","conflicts","overrides","schemas","inventory_profile"});
         auto &m=mods[i];m={};m.key=read_text(l,p,t,"key",true);m.name=read_text(l,p,t,"name",false);m.version=read_version(l,t);
-        m.overrides=read_paths(l,p,t,"overrides",false);m.schemas=read_schemas(l,p,t);
+        m.overrides=read_paths(l,p,t,"overrides",false);m.schemas=read_schemas(l,p,t);m.inventory_profile=read_inventory_profile(l,t);
+        require(l,m.inventory_profile==SessionInventoryProfile::legacy||m.overrides.paths[SESSION_SCENARIO],"inventory profile requires explicit scenario override");
         m.dependency_count=array(l,t,"dependencies",LUA_TTABLE);auto *deps=allocate<SessionDependency>(l,p,m.dependency_count);m.dependencies=deps;
         for(uint32_t j=0;j<m.dependency_count;++j){
             lua_rawgeti(l,-1,int(j+1));const int d=lua_gettop(l);keys(l,d,{"key","version"});
@@ -140,6 +153,11 @@ uint64_t hash_number(uint64_t h,uint64_t n){
 }
 uint64_t hash_text(uint64_t h,const char *s){const size_t n=strlen(s);return hash_bytes(hash_number(h,n),reinterpret_cast<const uint8_t *>(s),n);}
 }
+bool session_inventory_limits(SessionInventoryProfile profile,ContentLimits &limits){
+    if(profile!=SessionInventoryProfile::legacy&&profile!=SessionInventoryProfile::physical&&profile!=SessionInventoryProfile::grid)return false;
+    limits.physical_inventory_profile=profile!=SessionInventoryProfile::legacy;
+    limits.storage_grid_profile=profile==SessionInventoryProfile::grid;return true;
+}
 assets::AssetLoader session_catalog_loader(){return {decode,nullptr,nullptr,nullptr};}
 const SessionMap *session_find_map(const SessionCatalog &c,const char *key){return find(c.maps,c.map_count,key);}
 const SessionMod *session_find_mod(const SessionCatalog &c,const char *key){return find(c.mods,c.mod_count,key);}
@@ -170,7 +188,7 @@ SessionResolveStatus session_resolve(const SessionCatalog &c,const char *map,con
             const auto *other=session_find_mod(c,m.conflicts[j]);if(other&&states[other-c.mods])return SESSION_RESOLVE_CONFLICT;
         }
     }
-    SessionResolved resolved{chosen,chosen->sources,ordered,0,chosen->default_seed};uint32_t replaced=0;
+    SessionResolved resolved{chosen,chosen->sources,ordered,0,chosen->default_seed,chosen->inventory_profile};uint32_t replaced=0;
     // Stable ready-node ordering; each scan walks the key-sorted catalog.
     // 4096 cold nodes maximum, no recursion or per-node allocations.
     while(resolved.mod_count<total){
@@ -178,6 +196,10 @@ SessionResolveStatus session_resolve(const SessionCatalog &c,const char *map,con
         for(uint32_t i=0;i<c.mod_count;++i){
             if(states[i]!=1||remaining[i])continue;
             const auto &m=c.mods[i];
+            if(m.inventory_profile!=SessionInventoryProfile::legacy){
+                if(resolved.inventory_profile!=SessionInventoryProfile::legacy&&resolved.inventory_profile!=m.inventory_profile)return SESSION_RESOLVE_ROLE_CONFLICT;
+                resolved.inventory_profile=m.inventory_profile;
+            }
             for(uint32_t role=0;role<SESSION_ROLE_COUNT;++role)if(m.overrides.paths[role]){
                 const uint32_t bit=1u<<role;if(replaced&bit)return SESSION_RESOLVE_ROLE_CONFLICT;
                 replaced|=bit;resolved.sources.paths[role]=m.overrides.paths[role];
@@ -240,6 +262,11 @@ uint64_t session_selection_fingerprint(const SessionResolved &r){
     for(uint32_t i=0;i<SESSION_ROLE_COUNT;++i)h=hash_text(h,r.sources.paths[i]);
     if(r.map->generation_version){
         h=hash_number(h,r.map->generation_version);h=hash_number(h,r.seed);
+    }
+    // Legacy selections retain their exact prior fingerprints and save identity.
+    if(r.inventory_profile!=SessionInventoryProfile::legacy){
+        if(r.inventory_profile!=SessionInventoryProfile::physical&&r.inventory_profile!=SessionInventoryProfile::grid)return 0;
+        h=hash_text(h,"veinbash/inventory-profile/v1");h=hash_number(h,uint8_t(r.inventory_profile));
     }
     const char *schema_keys[session_schema_file_limit];uint32_t schema_count{};
     if(session_schema_keys(r,schema_keys,session_schema_file_limit,&schema_count)!=SESSION_RESOLVE_OK)return 0;

@@ -10,7 +10,7 @@ struct StainContent;
 // A successful zero-layout configuration needs no allocation.
 bool anatomy_configure(World &,const AnatomyConfig &,const EconomyDefinitions &,const StainContent *stains=nullptr);
 // The ledger remains the sole owner of equipment; bind only after logistics setup.
-bool anatomy_bind_inventory(World &,InventoryLedger *);
+bool anatomy_bind_inventory(World &,InventoryLedger *,const EconomyDefinitions &);
 void anatomy_destroy(Anatomy *);
 // Neutral factor one for actors without an authored anatomy; NaN for invalid
 // state. No string lookup or actor-local allocation at impact time.
@@ -24,6 +24,12 @@ bool anatomy_impact(World &,ecs::EcsEntity,double damage,uint64_t attacker,uint6
 // Shared inventory capability predicate: ordinary gear and braces require a
 // present region; a replacement requires an authored missing region.
 bool anatomy_slot_accepts(const World &,ecs::EcsEntity actor,uint32_t slot,uint32_t resource);
+// Active use requires an authored, present, functional chain, independent
+// of passive attachment. An actor without anatomy has neutral capability.
+bool anatomy_slot_functional(const World &,ecs::EcsEntity actor,uint32_t slot);
+// An authored slot whose supporting region or ancestor can be lost.
+// Independent of current tissue state; used for custody admission.
+bool anatomy_slot_detachable(const World &,ecs::EcsEntity actor,uint32_t slot);
 // Cold immutable reference for read-only presentation/inspection. It is
 // bound to the exact authoritative Anatomy lifetime, never serialized.
 struct AnatomyRegionRef {const Anatomy *owner{};uint32_t layout{UINT32_MAX},part{UINT32_MAX};};
@@ -33,8 +39,9 @@ bool anatomy_region_resolve(const World &,uint32_t actor_definition,const char *
 enum AnatomyRegionState : uint8_t {ANATOMY_PRESENT,ANATOMY_CUT_BOUNDARY,ANATOMY_ANCESTOR_MISSING};
 bool anatomy_region_state(const World &,ecs::EcsEntity actor,AnatomyRegionRef,AnatomyRegionState *);
 struct AnatomyRegionInfo {uint32_t author_version;bool detachable;};
-// For opt-in armor: anchor chain must be permanent and slot independent of any loss/support/replacement rule.
-bool anatomy_permanent_armor_anchor(const World &,uint32_t actor_definition,AnatomyRegionRef,uint32_t slot,uint32_t resource);
+// Armor is either independently anchored or on an exact detachable physical
+// slot. An item mapped to biological support/replacement cannot be armor.
+bool anatomy_armor_anchor(const World &,uint32_t actor_definition,AnatomyRegionRef,uint32_t slot,uint32_t resource);
 bool anatomy_region_info(const World &,AnatomyRegionRef,AnatomyRegionInfo *);
 // One bounded owner-thread target transaction reuses world scratch. Begin
 // succeeds with an empty handle for actors without anatomy. Selection sees
@@ -44,6 +51,7 @@ bool anatomy_region_info(const World &,AnatomyRegionRef,AnatomyRegionInfo *);
 // retire fatal targets before committing this same target batch.
 struct AnatomyImpactPlan {const Anatomy *owner{};ecs::EcsEntity actor{};uint64_t token{};};
 bool anatomy_plan_begin(World &,ecs::EcsEntity actor,AnatomyImpactPlan *);
+bool anatomy_plan_region_state(const World &,const AnatomyImpactPlan &,AnatomyRegionRef,AnatomyRegionState *);
 bool anatomy_plan_select(const World &,const AnatomyImpactPlan &,uint64_t attacker,uint64_t target,uint64_t tick,AnatomyRegionRef *);
 struct AnatomyInjury {uint32_t fluid{UINT32_MAX};double tissue_applied{},ul_per_tissue{};uint32_t cut_ul{};bool direct_cut{};};
 // Optional outcome is staged actual clipped tissue change and this region's
@@ -51,7 +59,7 @@ struct AnatomyInjury {uint32_t fluid{UINT32_MAX};double tissue_applied{},ul_per_
 bool anatomy_plan_injure(World &,const AnatomyImpactPlan &,AnatomyRegionRef,double tissue_damage,double joint_damage,AnatomyInjury *out=nullptr);
 bool anatomy_plan_preflight(World &,const AnatomyImpactPlan &,bool *fatal);
 bool anatomy_plan_commit(World &,const AnatomyImpactPlan &);
-void anatomy_plan_abort(World &,const AnatomyImpactPlan &);
+bool anatomy_plan_abort(World &,const AnatomyImpactPlan &);
 bool anatomy_region_replacement(const World &,uint32_t actor_definition,AnatomyRegionRef,uint32_t slot,uint32_t resource);
 // Exact expected prefab composition and normalized local state, checked at
 // the cold save/restore boundary; invalid data never publishes a candidate.

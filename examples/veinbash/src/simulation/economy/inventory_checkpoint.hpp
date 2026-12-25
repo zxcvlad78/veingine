@@ -14,8 +14,16 @@ struct InventoryCheckpointRow {
     uint64_t subject{},item{},quantity{};
     uint32_t kind{};
     char resource[128]{},slot[128]{},required_tool[128]{};
+    uint64_t stack_identity{};uint32_t x{},y{};bool rotated{};
 };
 extern const schema::Schema inventory_checkpoint_schema;
+extern const schema::Schema physical_inventory_checkpoint_schema;
+extern const schema::Schema grid_inventory_checkpoint_schema;
+// Candidate-only attach of ownerless unique authored storage, independently
+// of untrusted inventory rows. No bootstrap grants.
+bool inventory_checkpoint_attach_bag(InventoryLedger *,const World &,ecs::EcsEntity);
+uint64_t inventory_checkpoint_revision_floor(const InventoryLedger *);
+bool inventory_checkpoint_set_revision_floor(InventoryLedger *,uint64_t);
 // Sorted canonical output, count=0 on failure; caller owns bounded storage.
 // Requires a sealed authoritative ledger and exact authored source fingerprint
 // maintained by the enclosing save format.

@@ -169,6 +169,47 @@ bool load_bound_mesh(ClientAssets &a,const char *mesh,assets::AssetHandle *out,a
     if(!a.binding_meshes[index].generation&&!request_ready(a.server,a.mesh_type,mesh,&a.binding_meshes[index]))return false;
     *out=a.binding_meshes[index];return true;
 }
+// Resolve optional fitted geometry from another real authored equipment slot.
+// All alternatives share the same item, core slot and original skeleton.
+bool load_wearable_fits(ClientAssets &a,const ActorSkinAsset &skin,uint32_t actor,uint32_t wearable,
+                        const VisualWearableDef &item,WearableMeshAsset &out){
+    if(!item.fit_count)return true;
+    const auto *current=client_content(a);const auto *raw=client_economy(a);
+    const auto *layout=current&&raw?economy_inventory_layout(*raw,current->actors[actor]->id):nullptr;
+    if(!layout)return false;
+    uint32_t fit=0;while(fit<layout->slot_count&&strcmp(layout->slots[fit].id,item.fit_slot))++fit;
+    if(fit>=layout->slot_count||fit==out.slot){
+        fprintf(stderr,"Wearable %s references invalid fit slot %s\n",item.resource,item.fit_slot);return false;
+    }
+    out.fit_slot=fit;out.fit_count=item.fit_count;
+    out.fits=static_cast<WearableFitAsset *>(calloc(out.fit_count,sizeof(WearableFitAsset)));
+    if(!out.fits)return false;
+    for(uint32_t k=0;k<out.fit_count;++k){
+        // Asset requests may refresh resident pointers; never retain an
+        // authored array element across another load.
+        current=client_content(a);const auto *v=visuals(a);raw=client_economy(a);
+        const auto *rd=current&&v?visual_find_actor_rig(*v,current->actors[actor]->id):nullptr;
+        layout=current&&raw?economy_inventory_layout(*raw,current->actors[actor]->id):nullptr;
+        if(!layout||!rd||wearable>=rd->wearable_count||k>=rd->wearables[wearable].fit_count||fit>=layout->slot_count)return false;
+        const auto def=rd->wearables[wearable].fits[k];auto &f=out.fits[k];bool allowed=false;
+        for(uint32_t g=0;g<layout->slots[fit].item_count;++g)allowed|=!strcmp(layout->slots[fit].items[g],def.resource);
+        if(!allowed||!content_find_resource(*current,def.resource,&f.resource)){
+            fprintf(stderr,"Wearable %s fit requires %s in incompatible slot %s\n",item.resource,def.resource,item.fit_slot);return false;
+        }
+        if(!load_bound_mesh(a,def.mesh,&f.mesh,&f.material))return false;
+        const auto *fm=static_cast<const renderer3d::Mesh3D *>(assets::asset_get(a.server,f.mesh,a.mesh_type));
+        const auto *rig=static_cast<const animation::RigData *>(assets::asset_get(a.server,skin.rig,a.rig_type));
+        if(!fm||!rig||fm->joint_count!=rig->joint_count||!assets::skeleton_layout_matches(fm->skeleton,skin.skeleton)){
+            fprintf(stderr,"Wearable fit rig mismatch: %s\n",def.mesh);return false;
+        }
+    }
+    qsort(out.fits,out.fit_count,sizeof(WearableFitAsset),[](const void *a,const void *b){
+        const auto x=static_cast<const WearableFitAsset *>(a)->resource,y=static_cast<const WearableFitAsset *>(b)->resource;
+        return x==y?0:x<y?-1:1;
+    });
+    for(uint32_t k=1;k<out.fit_count;++k)if(out.fits[k-1].resource==out.fits[k].resource)return false;
+    return true;
+}
 bool section_slot(const EconomyContent &economy,const Content &content,const PrefabDefinition &prefab,const ActorSkinAsset &skin,
                   const char *slot_key,const char *resource_key,uint32_t *slot,uint32_t *resource,bool require_core){
     if(!*slot_key||!*resource_key)return false;
@@ -243,7 +284,10 @@ bool create_mesh_lods(ClientAssets &a){
         bool skinned=false;
         for(uint32_t r=0;r<v->actor_rig_count;++r){
             const auto &rig=v->actor_rigs[r];bool bound=!strcmp(rig.mesh,binding.mesh);
-            for(uint32_t j=0;j<rig.wearable_count&&!bound;++j)bound=!strcmp(rig.wearables[j].mesh,binding.mesh);
+            for(uint32_t j=0;j<rig.wearable_count&&!bound;++j){
+                const auto &w=rig.wearables[j];bound=!strcmp(w.mesh,binding.mesh);
+                for(uint32_t k=0;k<w.fit_count&&!bound;++k)bound=!strcmp(w.fits[k].mesh,binding.mesh);
+            }
             for(uint32_t j=0;j<rig.cosmetic_count&&!bound;++j)
                 for(uint32_t k=0;k<rig.cosmetics[j].choice_count&&!bound;++k)
                     bound=!strcmp(rig.cosmetics[j].choices[k].mesh,binding.mesh);
@@ -385,6 +429,7 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
                            const char *visual_config, const char *environment_config,const assets::AssetHandle *authority) {
     if (!out || !out->server || !scenario || !match_config || !economy_config || !visual_config || !environment_config || !client_config(*out)) return false;
     auto &a = *out;
+    a.mesh_settings.skin_influence_bounds=client_config(a)->inventory_popup.physical.inspect.present;
     if(authority&&a.match.generation){
         if(assets::asset_release(a.server,a.match)!=assets::ASSET_OK)return false;
         a.match={};
@@ -571,11 +616,13 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
             auto &out=skin.wearables[j];out.slot=slot;out.work_clip=item.work_clip;out.work_contact=item.work_contact;
             if(!allowed||!content_find_resource(*current,item.resource,&out.resource)||
                (*item.mesh&&!load_bound_mesh(a,item.mesh,&out.mesh,&out.material)))return false;
+            rig=static_cast<const animation::RigData *>(assets::asset_get(a.server,skin.rig,a.rig_type));
+            if(!rig)return false;
             if(!*item.mesh){if(!duration(out.work_clip,&out.work_clip_seconds))return false;continue;}
             const auto *mesh=static_cast<const renderer3d::Mesh3D *>(assets::asset_get(a.server,out.mesh,a.mesh_type));
-            rig=static_cast<const animation::RigData *>(assets::asset_get(a.server,skin.rig,a.rig_type));
             if(!mesh||!rig||mesh->joint_count!=rig->joint_count||
                !assets::skeleton_layout_matches(mesh->skeleton,skin.skeleton)||!duration(out.work_clip,&out.work_clip_seconds)){fprintf(stderr,"Wearable rig mismatch: %s\n",item.mesh);return false;}
+            if(!load_wearable_fits(a,skin,i,j,item,out))return false;
         }
         if(skin.wearable_count)qsort(skin.wearables,skin.wearable_count,sizeof(WearableMeshAsset),[](const void *x,const void *y){
             const auto &a=*static_cast<const WearableMeshAsset *>(x),&b=*static_cast<const WearableMeshAsset *>(y);
@@ -591,6 +638,36 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
             }
             if(has_core)++skin.wearable_core_slot_count;
             begin=end;
+        }
+        // Optional per actual tool/slot/output resource binding. Resolve a
+        // compact immutable array once, with the native work policy and actual
+        // rig frame range, not a race name or assumed clip number.
+        skin.ground_pickup_count=def_copy.ground_pickup_count;
+        if(skin.ground_pickup_count){
+            skin.ground_pickups=static_cast<GroundPickupAsset *>(calloc(skin.ground_pickup_count,sizeof(GroundPickupAsset)));
+            const auto *current=client_content(a);v=visuals(a);const auto *raw=client_economy(a);
+            const auto *rd=current&&v?visual_find_actor_rig(*v,current->actors[i]->id):nullptr;
+            const auto *layout=current&&raw?economy_inventory_layout(*raw,current->actors[i]->id):nullptr;
+            rig=static_cast<const animation::RigData *>(assets::asset_get(a.server,skin.rig,a.rig_type));
+            if(!skin.ground_pickups||!rd||!layout||!rig||!prefab_physical_inventory(*current->actors[i])||rd->ground_pickup_count!=skin.ground_pickup_count)return false;
+            for(uint32_t j=0;j<skin.ground_pickup_count;++j){
+                const auto &def=rd->ground_pickups[j];auto &out=skin.ground_pickups[j];out.clip=def.clip;out.contact_frame=def.contact_frame;
+                if(!content_find_resource(*current,def.tool,&out.tool)||!content_find_resource(*current,def.resource,&out.resource)||out.clip>=rig->clip_count)return false;
+                uint32_t slot=0;while(slot<layout->slot_count&&strcmp(layout->slots[slot].id,def.slot))++slot;
+                if(slot==layout->slot_count)return false;
+                out.slot=slot;bool staged=false,rendered=false;
+                for(uint32_t k=0;k<layout->slots[slot].work_count;++k){const auto &work=layout->slots[slot].work[k];
+                    if(strcmp(work.resource,def.tool)||!work.output_slot||!work.pickup_ns)continue;
+                    for(uint32_t g=0;g<layout->slot_count;++g)if(!strcmp(layout->slots[g].id,work.output_slot))
+                        for(uint32_t q=0;q<layout->slots[g].item_count;++q)if(!strcmp(layout->slots[g].items[q],def.resource))staged=true;
+                }
+                for(uint32_t k=0;k<skin.wearable_count;++k)if(skin.wearables[k].slot==slot&&skin.wearables[k].resource==out.tool&&skin.wearables[k].work_clip!=UINT32_MAX)rendered=true;
+                const auto &clip=rig->clips[out.clip];
+                if(!staged||!rendered||clip.frame_count<2||out.contact_frame>=clip.frame_count||!isfinite(clip.sample_rate)||clip.sample_rate<=0){
+                    fprintf(stderr,"Invalid authored finite pickup binding: %s / %s\n",def.tool,def.resource);return false;
+                }
+                out.seconds=double(clip.frame_count-1)/clip.sample_rate;out.contact=double(out.contact_frame)/double(clip.frame_count-1);
+            }
         }
         if(!load_region_sections(a,i))return false;
         // Intrinsic cosmetic groups are not inventory. A blank choice means
@@ -702,6 +779,42 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
         ++deposit_index;
     }
     const auto *v=visuals(a);if(!v)return false;
+    a.ground_model_count=v->ground_model_count;
+    if(a.ground_model_count){
+        a.ground_models=static_cast<GroundModelAsset *>(calloc(a.ground_model_count,sizeof(GroundModelAsset)));
+        if(!a.ground_models)return false;
+        for(uint32_t i=0;i<a.ground_model_count;++i){
+            v=visuals(a);c=client_content(a);
+            if(!v||!c||i>=v->ground_model_count)return false;
+            const auto def=v->ground_models[i];auto &model=a.ground_models[i];
+            if(!content_find_resource(*c,def.resource,&model.resource)||!load_bound_mesh(a,def.mesh,&model.mesh,&model.material)){
+                fprintf(stderr,"Invalid ground resource model: %s\n",def.resource);return false;
+            }
+            const auto *mesh=static_cast<const renderer3d::Mesh3D *>(assets::asset_get(a.server,model.mesh,a.mesh_type));
+            if(!mesh||!mesh->has_bounds||mesh->joint_count){fprintf(stderr,"Ground resource requires a rigid mesh: %s\n",def.resource);return false;}
+        }
+        qsort(a.ground_models,a.ground_model_count,sizeof(GroundModelAsset),[](const void *x,const void *y){
+            const auto a=static_cast<const GroundModelAsset *>(x)->resource,b=static_cast<const GroundModelAsset *>(y)->resource;
+            return a==b?0:a<b?-1:1;
+        });
+        for(uint32_t i=1;i<a.ground_model_count;++i)
+            if(a.ground_models[i-1].resource==a.ground_models[i].resource)return false;
+    }
+    // Every actual physical slot can lead to a ground transaction. Fail at
+    // session preload, not after a committed drop in a live match.
+    c=client_content(a);econ=client_economy(a);
+    if(!c||!econ)return false;
+    if(c->storage_grid_profile)for(uint32_t i=0;i<econ->layout_count;++i){
+        const auto &layout=econ->layouts[i];uint32_t actor{};
+        if(!content_find_actor(*c,layout.prefab,&actor)||!prefab_physical_inventory(*c->actors[actor]))continue;
+        for(uint32_t j=0;j<layout.slot_count;++j)for(uint32_t k=0;k<layout.slots[j].item_count;++k){
+            const auto *key=layout.slots[j].items[k];uint32_t resource{};
+            if(!content_find_resource(*c,key,&resource)||!client_ground_model(a,resource)){
+                fprintf(stderr,"Missing ground model for physical slot item: %s\n",key);return false;
+            }
+        }
+    }
+    v=visuals(a);if(!v)return false;
     a.scenery_count=v->scenery_count;
     a.scenery_meshes=static_cast<assets::AssetHandle *>(calloc(a.scenery_count,sizeof(assets::AssetHandle)));
     a.scenery_materials=static_cast<assets::AssetHandle *>(calloc(a.scenery_count,sizeof(assets::AssetHandle)));
@@ -762,10 +875,11 @@ void client_assets_destroy(ClientAssets *a) {
     // If startup timed out while a Content decoder was pending, the server
     // joined workers before releasing the pinned resident descriptors.
     session_schemas_discard_after_server_destroy(a->schemas);
-    free(a->deposit_meshes);free(a->deposit_materials);free(a->scenery_meshes);free(a->scenery_materials);
+    free(a->ground_models);free(a->deposit_meshes);free(a->deposit_materials);free(a->scenery_meshes);free(a->scenery_materials);
     if(a->skins)for(uint32_t i=0;i<a->actor_count;++i){
         auto &skin=a->skins[i];
-        free(skin.cargo);free(skin.wearables);free(skin.sections);free(skin.footfall_phases);
+        if(skin.wearables)for(uint32_t j=0;j<skin.wearable_count;++j)free(skin.wearables[j].fits);
+        free(skin.cargo);free(skin.wearables);free(skin.ground_pickups);free(skin.sections);free(skin.footfall_phases);
         if(skin.cosmetics)for(uint32_t j=0;j<skin.cosmetic_count;++j)free(skin.cosmetics[j].choices);
         free(skin.cosmetics);
     }

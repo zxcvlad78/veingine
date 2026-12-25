@@ -108,12 +108,26 @@ static MatchRuntime *create_match(const Content *content,const EconomyContent *e
                                   const MatchConfig &config,MatchObservation observation,char *error,size_t capacity,bool restoring){
     if(!content||!economy||!environment||(restoring&&!config.world.identity_bytes)||!config.step_ns||!config.players||!config.player_count||!config.actors.max_actors||
        config.spawn_count>config.actors.max_actors||(config.spawn_count&&!config.spawns)||!config.world.ecs.max_entities||
-       config.player_count>config.world.ecs.max_entities||!isfinite(config.corpse_loot_range)||config.corpse_loot_range<0||actor_body_limit(config.actors)<config.actors.max_actors||
-       actor_body_limit(config.actors)>config.world.ecs.max_entities){say(error,capacity,"Invalid match configuration");return nullptr;}
+       config.player_count>config.world.ecs.max_entities||!isfinite(config.corpse_loot_range)||config.corpse_loot_range<0||!isfinite(config.ground_item_reach)||config.ground_item_reach<0||
+       (config.ground_item_reach>0&&!content->physical_inventory_profile)||actor_body_limit(config.actors)<config.actors.max_actors||
+       actor_body_limit(config.actors)>config.world.ecs.max_entities||
+       bool(config.initial_instance_count)!=bool(config.initial_instances)||
+       (config.initial_instance_count&&!content->physical_inventory_profile)||
+       (content->physical_inventory_profile&&!config.inventory.max_instances)){say(error,capacity,"Invalid match configuration");return nullptr;}
+    // An explicitly authored physical inventory + anatomy profile is
+    // admitted locally through the cold structural/custody validation below.
+    // Armor fitting uses the same cold exact-item anchor validation. Network
+    // replication remains independently gated.
     auto *m=static_cast<MatchRuntime *>(calloc(1,sizeof(MatchRuntime)));
     if(!m){say(error,capacity,"Match allocation failed");return nullptr;}
     auto fail=[&](const char *why)->MatchRuntime *{say(error,capacity,why);match_destroy(m);return nullptr;};
     if(!economy_resolve(*economy,*content,&m->economy,config.economy_bytes,error,capacity)){match_destroy(m);return nullptr;}
+    for(uint32_t i=0;i<m->economy.recipe_count;++i){
+        uint32_t unique{};
+        if(!economy_recipe_unique_outputs(*content,m->economy.recipes[i],&unique)||
+           unique>config.inventory.max_instances||unique>config.world.ecs.max_entities)
+            return fail("Physical recipe output exceeds unique instance capacity");
+    }
     if(!world_create(&m->world,content,config.world))return fail("World creation failed");
     if(!stain_content_valid(config.stains))return fail("Invalid stain content");
     if(config.stains.fluid_count){m->stains=stain_runtime_create(config.stains,m->world,config.actors.max_actors);if(!m->stains)return fail("Stain budget exceeded");}
@@ -121,7 +135,7 @@ static MatchRuntime *create_match(const Content *content,const EconomyContent *e
     if(!mobility_configure(m->world,config.locomotion))return fail("Invalid or over-budget locomotion profiles");
     if(!environment_create(&m->environment,m->world.ecs,environment,content->generation_version,content->generation_seed))return fail("Environment creation failed");
     if(config.step_ns>m->environment.minimum_duration_ns)return fail("Match tick exceeds shortest weather interval");
-    m->restoring=restoring;m->step_ns=config.step_ns;m->corpse_loot_range=config.corpse_loot_range;m->player_count=config.player_count;m->initial_count=restoring?0:config.spawn_count;
+    m->restoring=restoring;m->step_ns=config.step_ns;m->corpse_loot_range=config.corpse_loot_range;m->ground_item_reach=config.ground_item_reach;m->player_count=config.player_count;m->initial_count=restoring?0:config.spawn_count;
     m->players=static_cast<MatchPlayer *>(calloc(config.player_count,sizeof(MatchPlayer)));
     m->owner_index=static_cast<uint32_t *>(calloc(m->world.max_entities,sizeof(uint32_t)));
     m->initial_entities=m->initial_count?static_cast<ecs::EcsEntity *>(calloc(m->initial_count,sizeof(ecs::EcsEntity))):nullptr;
@@ -139,8 +153,8 @@ static MatchRuntime *create_match(const Content *content,const EconomyContent *e
     m->death_capacity=config.actors.max_actors;
     m->dead_bodies=static_cast<ecs::EcsEntity *>(calloc(m->death_capacity,sizeof(ecs::EcsEntity)));
     if(!m->dead_bodies)return fail("Death staging allocation failed");
-    m->logistics=logistics_create(&m->world,m->actors,&m->economy,config.inventory);if(!m->logistics)return fail("Logistics runtime creation failed");
-    if(!anatomy_bind_inventory(m->world,logistics_inventory(m->logistics)))return fail("Anatomy equipment binding failed");
+    m->logistics=logistics_create(&m->world,m->actors,&m->economy,config.inventory,config.actors.max_actors,config.ground_item_reach);if(!m->logistics)return fail("Logistics runtime creation failed");
+    if(!anatomy_bind_inventory(m->world,logistics_inventory(m->logistics),m->economy))return fail("Anatomy equipment binding failed");
     if(!mobility_bind_inventory(m->world,logistics_inventory(m->logistics)))return fail("Locomotion inventory binding failed");
     m->construction=construction_create(&m->world,m->actors,m->logistics,&m->economy,config.construction_limit);
     m->recruitment=recruitment_create(&m->world,m->actors,m->logistics,&m->economy);
@@ -163,6 +177,26 @@ static MatchRuntime *create_match(const Content *content,const EconomyContent *e
     for(uint32_t i=0;i<config.player_count;++i)if(config.players[i].place_at_start){
         const auto &player=m->players[i];ecs::EcsEntity headquarters{};
         if(place_headquarters(*m,player.entity,player.start->x,player.start->z,&headquarters,false)!=PLACEMENT_OK)return fail("Authored headquarters placement failed");
+    }
+    uint64_t instances=0;
+    for(uint32_t i=0;i<config.initial_instance_count;++i){
+        const auto &def=config.initial_instances[i];uint32_t resource{};
+        if(!def.resource||!def.count||def.player>=config.player_count||
+           def.count>config.inventory.max_instances-instances||!config.players[def.player].place_at_start||
+           !content_find_resource(*content,def.resource,&resource)||
+           !prefab_instance_item(*content->resources[resource])||(def.require_container&&!prefab_inventory_capacity(*content->resources[resource])))
+            return fail("Invalid initial physical instance supply");
+        instances+=def.count;
+        const bool bag=prefab_inventory_capacity(*content->resources[resource])!=nullptr;
+        const auto owner=m->players[def.player].entity;
+        const auto *player=get<Player>(*m,owner,m->world.player);
+        if(!player||!player->headquarters.generation)return fail("Initial physical supply needs actual HQ");
+        for(uint32_t j=0;j<def.count;++j){
+            ecs::EcsEntity item{};
+            const auto status=bag?inventory_seed_container_instance(logistics_inventory(m->logistics),owner,player->headquarters,resource,&item):
+                inventory_seed_instance(logistics_inventory(m->logistics),owner,player->headquarters,resource,&item);
+            if(status!=INVENTORY_OK)return fail("Initial physical instance supply failed");
+        }
     }
     if(config.spawn_count){
         auto *spawns=static_cast<ActorSpawn *>(calloc(config.spawn_count,sizeof(ActorSpawn)));if(!spawns)return fail("Spawn staging allocation failed");
@@ -199,6 +233,11 @@ MatchRuntime *match_create_checkpoint_candidate(const Content *content,const Eco
                                                 const MatchConfig &config,MatchObservation observation,char *error,size_t capacity){
     return create_match(content,economy,environment,config,observation,error,capacity,true);
 }
+void match_checkpoint_refresh_observation(MatchRuntime &m){
+    if(!m.restoring)return;
+    if(!capture_frames(m)){clear_frames(m);++m.dropped_frames;return;}
+    for(uint32_t i=0;i<m.frame_count;++i){m.frames[i].commit={};m.frames[i].combat_hits=0;}
+}
 void match_destroy(MatchRuntime *m){
     if(!m)return;
     if(m->jobs.state)jobs::job_pool_close(&m->jobs);
@@ -206,12 +245,29 @@ void match_destroy(MatchRuntime *m){
     logistics_destroy(m->logistics);actors_destroy(m->actors);fog_destroy(m->fog);world_destroy(&m->world);economy_definitions_destroy(&m->economy);
     free(m->dead_bodies);free(m->players);free(m->owner_index);free(m->initial_entities);free(m->frames);free(m->frame_index);free(m);
 }
+namespace {
+struct GroundFog {MatchRuntime *match;uint64_t revision;};
+bool refresh_ground_fog(GroundFog &state){
+    auto &m=*state.match;const auto revision=map_revision(m.world.map);
+    if(revision==state.revision)return !m.failed;
+    if(!fog_update(m.fog,m.world,sight(m))){m.failed=true;return false;}
+    state.revision=revision;return true;
+}
+bool commit_ground_contacts(MatchRuntime &m){
+    GroundFog state{&m,map_revision(m.world.map)};
+    const auto visible=[](void *ctx,ecs::EcsEntity owner,float x,float z){
+        auto &v=*static_cast<GroundFog *>(ctx);return refresh_ground_fog(v)&&match_visible(*v.match,owner,x,z);
+    };
+    return logistics_commit_ground_contacts(m.logistics,visible,&state)&&refresh_ground_fog(state);
+}
+}
 bool match_tick(MatchRuntime *m){
     if(!m||m->failed||m->restoring||m->tick==UINT64_MAX)return false;
     const auto dt=m->step_ns;bool killed=false;
     if(!environment_tick(m->environment,dt)||!actors_tick(m->actors,float(double(dt)*1e-9),m->jobs.state?&m->jobs:nullptr)||
        !logistics_tick(m->logistics,dt)||!construction_tick(m->construction,dt)||!recruitment_tick(m->recruitment,dt)||
-       !fog_update(m->fog,m->world,sight(*m))||!combat_tick(m->combat,dt,match_target_visible,m,&killed,m->tick+1)||
+       !fog_update(m->fog,m->world,sight(*m))||
+       !commit_ground_contacts(*m)||!combat_tick(m->combat,dt,match_target_visible,m,&killed,m->tick+1)||
        (killed&&!fog_update(m->fog,m->world,sight(*m)))){
         m->failed=true;return false;
     }
@@ -299,6 +355,7 @@ bool match_can_change_equipment(const MatchRuntime &m,ecs::EcsEntity owner,ecs::
 namespace {
 ImmediateResult result(uint32_t status,uint32_t success){return {status==success,status,{}};}
 ImmediateResult execute_recipe(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){return result(logistics_recipe_start(m.logistics,owner,c.subject,c.choice),LOGISTICS_OK);}
+ImmediateResult execute_cancel_recipe(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){return result(logistics_recipe_cancel(m.logistics,owner,c.subject),LOGISTICS_OK);}
 ImmediateResult execute_recruit(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){return result(recruitment_start(m.recruitment,owner,c.subject,c.choice),RECRUITMENT_OK);}
 ImmediateResult execute_cancel_recruit(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){return result(recruitment_cancel(m.recruitment,owner,c.subject),RECRUITMENT_OK);}
 ImmediateResult execute_equip(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){
@@ -313,8 +370,10 @@ ImmediateResult execute_unequip(MatchRuntime &m,ecs::EcsEntity owner,const Immed
     if(!owned_live_mover(m,owner,c.subject))return {false,INVENTORY_OWNER,{}};
     return result(match_can_change_equipment(m,owner,c.subject)?inventory_unequip_slot(logistics_inventory(m.logistics),owner,c.subject,c.slot):INVENTORY_INVALID,INVENTORY_OK);
 }
-bool loot_access(const MatchRuntime &m,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity body){
-    if(!world_corpse(m.world,body)||!match_can_change_equipment(m,owner,actor)||!(m.corpse_loot_range>0))return false;
+}
+bool match_corpse_observable(const MatchRuntime &m,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity body){
+    if(!accepts_command(&m,owner)||!owned_live_mover(m,owner,actor)||!world_corpse(m.world,body)||
+       world_alive(m.world,body)||!(m.corpse_loot_range>0))return false;
     const auto *from=get<scene::Transform>(m,body,m.world.scene.local);
     const auto *to=get<scene::Transform>(m,actor,m.world.scene.local);
     if(!from||!to||!match_visible(m,owner,from->translation.x,from->translation.z))return false;
@@ -322,6 +381,26 @@ bool loot_access(const MatchRuntime &m,ecs::EcsEntity owner,ecs::EcsEntity actor
                  dz=double(from->translation.z)-to->translation.z;
     const double distance2=dx*dx+dy*dy+dz*dz;
     return isfinite(distance2)&&distance2<=double(m.corpse_loot_range)*m.corpse_loot_range;
+}
+namespace {
+bool loot_access(const MatchRuntime &m,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity body){
+    return match_corpse_observable(m,owner,actor,body)&&match_can_change_equipment(m,owner,actor);
+}
+InventoryStatus corpse_slot_transfer(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c,bool instance,bool commit){
+    if(!owned_live_mover(m,owner,c.subject))return INVENTORY_OWNER;
+    if(!loot_access(m,owner,c.subject,c.storage)||c.slot==inventory_no_item||
+       c.endpoint.slot==inventory_no_item||c.endpoint.container!=c.storage)return INVENTORY_INVALID;
+    auto *stock=logistics_inventory(m.logistics);
+    const InventoryEndpoint destination{c.subject,c.slot};
+    if(instance)return inventory_loot_instance_exact(stock,m.world,owner,world_resolve_identity(m.world,c.grid_identity),
+        c.endpoint,c.source_revision,destination,c.destination_revision,commit);
+    return inventory_loot_grip_exact(stock,m.world,owner,c.endpoint,c.source_revision,destination,c.destination_revision,{c.choice,c.quantity},commit);
+}
+ImmediateResult execute_loot_slot_instance(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){
+    return result(corpse_slot_transfer(m,owner,c,true,true),INVENTORY_OK);
+}
+ImmediateResult execute_loot_grip(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){
+    return result(corpse_slot_transfer(m,owner,c,false,true),INVENTORY_OK);
 }
 ImmediateResult execute_loot(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){
     if(!owned_live_mover(m,owner,c.subject))return {false,INVENTORY_OWNER,{}};
@@ -349,8 +428,12 @@ ImmediateResult execute_dispose(MatchRuntime &m,ecs::EcsEntity owner,const Immed
 }
 ImmediateResult execute_retry(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){
     if(!owned_live_mover(m,owner,c.subject))return {false,LOGISTICS_OWNER,{}};
-    // Retry continues paused work; it cannot override an unrelated route/FIFO.
-    return result(idle_order_actor(m,owner,c.subject)?logistics_retry(m.logistics,owner,c.subject):LOGISTICS_INTERRUPTED,LOGISTICS_OK);
+    // Retry the exact paused logistics command without discarding its FIFO.
+    // Unrelated active commands and moving actors remain out of bounds.
+    const auto *move=get<MoveOrder>(m,c.subject,m.world.movement);
+    const bool own_task=move&&!move->route.generation&&(move->state==MOVE_IDLE||move->state==MOVE_ARRIVED)&&
+        orders_active_logistics(m.orders,c.subject,owner);
+    return result((own_task||idle_order_actor(m,owner,c.subject))?logistics_retry(m.logistics,owner,c.subject):LOGISTICS_INTERRUPTED,LOGISTICS_OK);
 }
 ImmediateResult execute_found(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){
     ecs::EcsEntity entity{};const auto status=place_headquarters(m,owner,c.x,c.z,&entity,true);
@@ -361,6 +444,147 @@ ImmediateResult execute_place(MatchRuntime &m,ecs::EcsEntity owner,const Immedia
     if(checked!=PLACEMENT_OK)return {false,checked==PLACEMENT_LIMIT?CONSTRUCTION_LIMIT:checked==PLACEMENT_INVALID?CONSTRUCTION_INVALID:CONSTRUCTION_PLACEMENT,{}};
     ecs::EcsEntity entity{};const auto status=construction_place(m.construction,owner,c.choice,c.x,c.z,&entity);
     return {status==CONSTRUCTION_OK,status,entity,true};
+}
+}
+bool match_ground_observable(const MatchRuntime &m,ecs::EcsEntity owner,ecs::EcsEntity actor,float x,float y,float z){
+    if(!accepts_command(&m,owner)||!owned_live_mover(m,owner,actor)||
+       !m.world.content->physical_inventory_profile||!(m.ground_item_reach>0)||
+       !world_physical_inventory(m.world,actor)||
+       !isfinite(x)||!isfinite(y)||!isfinite(z)||!match_visible(m,owner,x,z))return false;
+    const auto *from=get<scene::Transform>(m,actor,m.world.scene.local);if(!from)return false;
+    const double dx=double(from->translation.x)-x,dy=double(from->translation.y)-y,dz=double(from->translation.z)-z;
+    const double distance2=dx*dx+dy*dy+dz*dz;
+    return isfinite(distance2)&&distance2<=double(m.ground_item_reach)*m.ground_item_reach;
+}
+bool match_storage_observable(const MatchRuntime &m,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity storage){
+    if(!accepts_command(&m,owner)||!m.world.content->storage_grid_profile||!world_physical_inventory(m.world,actor)||
+       !owned_live_mover(m,owner,actor)||!logistics_storage_equipment_access(m.logistics,owner,actor,storage))return false;
+    LogisticsAccess p{};return logistics_building_access(m.logistics,owner,storage,&p)&&match_visible(m,owner,p.x,p.z);
+}
+namespace {
+bool ground_access(const MatchRuntime &m,ecs::EcsEntity owner,ecs::EcsEntity actor,float x,float y,float z){
+    return match_ground_observable(m,owner,actor,x,y,z)&&match_can_change_equipment(m,owner,actor);
+}
+ImmediateResult execute_drop_instance(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){
+    if(!owned_live_mover(m,owner,c.subject))return {false,INVENTORY_OWNER,{}};
+    float y{};
+    if(!map_sample_walkable(m.world.map,c.x,c.z,&y)||!ground_access(m,owner,c.subject,c.x,y,c.z))return {false,INVENTORY_INVALID,{}};
+    return result(inventory_drop_instance(logistics_inventory(m.logistics),owner,c.subject,c.storage,c.slot,c.source_revision,c.x,c.z),INVENTORY_OK);
+}
+ImmediateResult execute_pickup_instance(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){
+    if(!owned_live_mover(m,owner,c.subject))return {false,INVENTORY_OWNER,{}};
+    auto *stock=logistics_inventory(m.logistics);GroundItemView ground{};
+    if(!inventory_ground_view(stock,c.storage,&ground))return {false,INVENTORY_STALE,{}};
+    if(!ground_access(m,owner,c.subject,ground.x,ground.y,ground.z))return {false,INVENTORY_INVALID,{}};
+    return result(inventory_pickup_instance(stock,owner,c.subject,c.storage,c.slot,c.source_revision,c.destination_revision),INVENTORY_OK);
+}
+ImmediateResult ground_drop_stack(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c,bool commit){
+    if(!owned_live_mover(m,owner,c.subject))return {false,INVENTORY_OWNER,{}};
+    float y{};
+    if(!map_sample_walkable(m.world.map,c.x,c.z,&y)||!ground_access(m,owner,c.subject,c.x,y,c.z))return {false,INVENTORY_INVALID,{}};
+    ecs::EcsEntity item{};const auto rc=inventory_drop_stack(logistics_inventory(m.logistics),owner,c.subject,c.endpoint,
+        {c.choice,c.quantity},c.source_revision,c.x,c.z,&item,commit);
+    return {rc==INVENTORY_OK,rc,item,commit&&rc==INVENTORY_OK};
+}
+ImmediateResult execute_drop_stack(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){return ground_drop_stack(m,owner,c,true);}
+ImmediateResult ground_pickup_stack(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c,bool commit){
+    if(!owned_live_mover(m,owner,c.subject))return {false,INVENTORY_OWNER,{}};
+    auto *stock=logistics_inventory(m.logistics);GroundStackView ground{};
+    if(!inventory_ground_stack_view(stock,c.storage,&ground))return {false,INVENTORY_STALE,{}};
+    if(!ground_access(m,owner,c.subject,ground.x,ground.y,ground.z))return {false,INVENTORY_INVALID,{}};
+    return result(inventory_pickup_stack(stock,owner,c.subject,c.storage,c.endpoint,c.quantity,c.source_revision,c.destination_revision,commit),INVENTORY_OK);
+}
+ImmediateResult execute_pickup_stack(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){return ground_pickup_stack(m,owner,c,true);}
+InventoryStatus grid_command_access(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){
+    if(!owned_live_mover(m,owner,c.subject))return INVENTORY_OWNER;
+    if(!m.world.content->storage_grid_profile||!match_can_change_equipment(m,owner,c.subject))return INVENTORY_INVALID;
+    ItemInstanceView item{};
+    if(!inventory_instance_view(logistics_inventory(m.logistics),c.storage,&item)||item.container!=c.subject||item.slot==inventory_no_item)return INVENTORY_STALE;
+    return INVENTORY_OK;
+}
+InventoryStatus grid_transfer(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c,bool instance,InventoryGridMode mode){
+    const auto rc=grid_command_access(m,owner,c);if(rc!=INVENTORY_OK)return rc;
+    auto *stock=logistics_inventory(m.logistics);
+    if(instance)return inventory_grid_transfer_instance(stock,owner,c.storage,c.grid_destination,{c.subject,c.slot},
+        c.grid_transfer,world_resolve_identity(m.world,c.grid_identity),c.grid_placement,mode);
+    return inventory_grid_transfer(stock,owner,c.storage,c.grid_destination,{c.subject,c.slot},
+        c.grid_transfer,c.grid_identity,c.quantity,c.grid_placement,c.grid_merge,mode);
+}
+ImmediateResult execute_grid_transfer(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){
+    return result(grid_transfer(m,owner,c,false,InventoryGridMode::commit),INVENTORY_OK);
+}
+ImmediateResult execute_grid_transfer_instance(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){
+    return result(grid_transfer(m,owner,c,true,InventoryGridMode::commit),INVENTORY_OK);
+}
+ImmediateResult execute_grid_stow(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){
+    const auto rc=grid_command_access(m,owner,c);if(rc!=INVENTORY_OK)return result(rc,INVENTORY_OK);
+    return result(inventory_grid_stow(logistics_inventory(m.logistics),owner,{c.subject,c.slot},c.storage,
+        {c.source_revision,c.destination_revision},{c.choice,c.quantity},c.grid_placement,c.grid_identity),INVENTORY_OK);
+}
+ImmediateResult execute_grid_take(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){
+    const auto rc=grid_command_access(m,owner,c);if(rc!=INVENTORY_OK)return result(rc,INVENTORY_OK);
+    return result(inventory_grid_take(logistics_inventory(m.logistics),owner,c.storage,c.grid_identity,{c.subject,c.slot},
+        {c.source_revision,c.destination_revision},c.quantity),INVENTORY_OK);
+}
+ImmediateResult execute_grid_reposition(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){
+    const auto rc=grid_command_access(m,owner,c);if(rc!=INVENTORY_OK)return result(rc,INVENTORY_OK);
+    return result(inventory_grid_reposition(logistics_inventory(m.logistics),owner,c.storage,c.grid_identity,c.destination_revision,c.grid_placement),INVENTORY_OK);
+}
+ImmediateResult execute_grid_stow_instance(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){
+    const auto rc=grid_command_access(m,owner,c);if(rc!=INVENTORY_OK)return result(rc,INVENTORY_OK);
+    return result(inventory_grid_stow_instance(logistics_inventory(m.logistics),owner,{c.subject,c.slot},c.storage,
+        {c.source_revision,c.destination_revision},world_resolve_identity(m.world,c.grid_identity),c.grid_placement),INVENTORY_OK);
+}
+ImmediateResult execute_grid_take_instance(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){
+    const auto rc=grid_command_access(m,owner,c);if(rc!=INVENTORY_OK)return result(rc,INVENTORY_OK);
+    return result(inventory_grid_take_instance(logistics_inventory(m.logistics),owner,c.storage,world_resolve_identity(m.world,c.grid_identity),
+        {c.subject,c.slot},{c.source_revision,c.destination_revision}),INVENTORY_OK);
+}
+ImmediateResult execute_grid_reposition_instance(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){
+    const auto rc=grid_command_access(m,owner,c);if(rc!=INVENTORY_OK)return result(rc,INVENTORY_OK);
+    return result(inventory_grid_reposition_instance(logistics_inventory(m.logistics),owner,c.storage,world_resolve_identity(m.world,c.grid_identity),
+        c.destination_revision,c.grid_placement),INVENTORY_OK);
+}
+ImmediateResult execute_grid_drop_stack(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){
+    const auto rc=grid_command_access(m,owner,c);if(rc!=INVENTORY_OK)return result(rc,INVENTORY_OK);
+    float y{};if(!map_sample_walkable(m.world.map,c.x,c.z,&y)||!ground_access(m,owner,c.subject,c.x,y,c.z))return result(INVENTORY_INVALID,INVENTORY_OK);
+    ecs::EcsEntity item{};const auto state=inventory_grid_drop_stack(logistics_inventory(m.logistics),owner,c.storage,c.grid_identity,
+        {c.subject,c.slot},{c.source_revision,c.destination_revision},c.quantity,c.x,c.z,&item);
+    return {state==INVENTORY_OK,state,item,state==INVENTORY_OK};
+}
+ImmediateResult execute_grid_pickup_stack(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){
+    const auto rc=grid_command_access(m,owner,c);if(rc!=INVENTORY_OK)return result(rc,INVENTORY_OK);
+    auto *stock=logistics_inventory(m.logistics);const auto entity=world_resolve_identity(m.world,c.ground_identity);GroundStackView ground{};
+    if(!inventory_ground_stack_view(stock,entity,&ground))return result(INVENTORY_STALE,INVENTORY_OK);
+    if(!ground_access(m,owner,c.subject,ground.x,ground.y,ground.z))return result(INVENTORY_INVALID,INVENTORY_OK);
+    return result(inventory_grid_pickup_stack(stock,owner,entity,c.ground_revision,c.storage,{c.subject,c.slot},
+        {c.source_revision,c.destination_revision},c.quantity,c.grid_placement,c.grid_identity),INVENTORY_OK);
+}
+ImmediateResult execute_grid_drop_instance(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){
+    const auto rc=grid_command_access(m,owner,c);if(rc!=INVENTORY_OK)return result(rc,INVENTORY_OK);
+    float y{};if(!map_sample_walkable(m.world.map,c.x,c.z,&y)||!ground_access(m,owner,c.subject,c.x,y,c.z))return result(INVENTORY_INVALID,INVENTORY_OK);
+    return result(inventory_grid_drop_instance(logistics_inventory(m.logistics),owner,c.storage,world_resolve_identity(m.world,c.grid_identity),
+        {c.subject,c.slot},{c.source_revision,c.destination_revision},c.x,c.z),INVENTORY_OK);
+}
+ImmediateResult execute_grid_pickup_instance(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){
+    const auto rc=grid_command_access(m,owner,c);if(rc!=INVENTORY_OK)return result(rc,INVENTORY_OK);
+    auto *stock=logistics_inventory(m.logistics);const auto entity=world_resolve_identity(m.world,c.ground_identity);GroundItemView ground{};
+    if(!inventory_ground_view(stock,entity,&ground))return result(INVENTORY_STALE,INVENTORY_OK);
+    if(!ground_access(m,owner,c.subject,ground.x,ground.y,ground.z))return result(INVENTORY_INVALID,INVENTORY_OK);
+    return result(inventory_grid_pickup_instance(stock,owner,entity,c.ground_revision,c.storage,{c.subject,c.slot},
+        {c.source_revision,c.destination_revision},c.grid_placement),INVENTORY_OK);
+}
+InventoryStatus storage_instance_transfer(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c,bool commit){
+    if(!owned_live_mover(m,owner,c.subject))return INVENTORY_OWNER;
+    if(c.choice>1||c.slot==inventory_no_item||!match_storage_observable(m,owner,c.subject,c.storage)||!match_can_change_equipment(m,owner,c.subject))return INVENTORY_INVALID;
+    const bool to_actor=c.choice!=0;
+    const auto item=world_resolve_identity(m.world,c.grid_identity);
+    return inventory_move_instance_exact(logistics_inventory(m.logistics),owner,item,
+        to_actor?c.storage:c.subject,to_actor?inventory_no_item:c.slot,c.source_revision,
+        to_actor?c.subject:c.storage,to_actor?c.slot:inventory_no_item,c.destination_revision,commit);
+}
+ImmediateResult execute_storage_instance_transfer(MatchRuntime &m,ecs::EcsEntity owner,const ImmediateCommand &c){
+    return result(storage_instance_transfer(m,owner,c,true),INVENTORY_OK);
 }
 struct ImmediateHandler {ImmediateKind kind;const char *key;uint32_t denied;ImmediateResult (*execute)(MatchRuntime &,ecs::EcsEntity,const ImmediateCommand &);};
 constexpr ImmediateHandler immediates[]{
@@ -375,9 +599,29 @@ constexpr ImmediateHandler immediates[]{
     {IMMEDIATE_PLACE_SITE,"match.place_site",CONSTRUCTION_INVALID,execute_place},
     {IMMEDIATE_LOOT_CORPSE,"match.loot_corpse",INVENTORY_OWNER,execute_loot},
     {IMMEDIATE_LOOT_INSTANCE,"match.loot_item_instance",INVENTORY_OWNER,execute_loot_instance},
-    {IMMEDIATE_EQUIP_INSTANCE,"match.equip_item_instance",INVENTORY_OWNER,execute_equip_instance}};
+    {IMMEDIATE_EQUIP_INSTANCE,"match.equip_item_instance",INVENTORY_OWNER,execute_equip_instance},
+    {IMMEDIATE_DROP_INSTANCE,"match.drop_item_instance",INVENTORY_OWNER,execute_drop_instance},
+    {IMMEDIATE_PICKUP_INSTANCE,"match.pickup_item_instance",INVENTORY_OWNER,execute_pickup_instance},
+    {IMMEDIATE_DROP_STACK,"match.drop_stack",INVENTORY_OWNER,execute_drop_stack},
+    {IMMEDIATE_PICKUP_STACK,"match.pickup_stack",INVENTORY_OWNER,execute_pickup_stack},
+    {IMMEDIATE_GRID_STOW,"match.grid_stow",INVENTORY_OWNER,execute_grid_stow},
+    {IMMEDIATE_GRID_TAKE,"match.grid_take",INVENTORY_OWNER,execute_grid_take},
+    {IMMEDIATE_GRID_REPOSITION,"match.grid_reposition",INVENTORY_OWNER,execute_grid_reposition},
+    {IMMEDIATE_GRID_STOW_INSTANCE,"match.grid_stow_instance",INVENTORY_OWNER,execute_grid_stow_instance},
+    {IMMEDIATE_GRID_TAKE_INSTANCE,"match.grid_take_instance",INVENTORY_OWNER,execute_grid_take_instance},
+    {IMMEDIATE_GRID_REPOSITION_INSTANCE,"match.grid_reposition_instance",INVENTORY_OWNER,execute_grid_reposition_instance},
+    {IMMEDIATE_GRID_DROP_STACK,"match.grid_drop_stack",INVENTORY_OWNER,execute_grid_drop_stack},
+    {IMMEDIATE_GRID_PICKUP_STACK,"match.grid_pickup_stack",INVENTORY_OWNER,execute_grid_pickup_stack},
+    {IMMEDIATE_GRID_DROP_INSTANCE,"match.grid_drop_instance",INVENTORY_OWNER,execute_grid_drop_instance},
+    {IMMEDIATE_GRID_PICKUP_INSTANCE,"match.grid_pickup_instance",INVENTORY_OWNER,execute_grid_pickup_instance},
+    {IMMEDIATE_STORAGE_INSTANCE_TRANSFER,"match.storage_instance_transfer",INVENTORY_OWNER,execute_storage_instance_transfer},
+    {IMMEDIATE_GRID_TRANSFER,"match.grid_transfer",INVENTORY_OWNER,execute_grid_transfer},
+    {IMMEDIATE_GRID_TRANSFER_INSTANCE,"match.grid_transfer_instance",INVENTORY_OWNER,execute_grid_transfer_instance},
+    {IMMEDIATE_CANCEL_RECIPE,"match.recipe_cancel",LOGISTICS_OWNER,execute_cancel_recipe},
+    {IMMEDIATE_LOOT_SLOT_INSTANCE,"match.loot_slot_instance",INVENTORY_OWNER,execute_loot_slot_instance},
+    {IMMEDIATE_LOOT_GRIP,"match.loot_grip",INVENTORY_OWNER,execute_loot_grip}};
 constexpr bool immediate_handlers_valid(){
-    if(sizeof(immediates)/sizeof(*immediates)!=IMMEDIATE_EQUIP_INSTANCE+1)return false;
+    if(sizeof(immediates)/sizeof(*immediates)!=IMMEDIATE_LOOT_GRIP+1)return false;
     for(uint32_t i=0;i<sizeof(immediates)/sizeof(*immediates);++i){const auto &h=immediates[i];if(h.kind!=ImmediateKind(i)||!h.key||!*h.key||!h.execute)return false;
         for(uint32_t j=0;j<i;++j){const char *a=h.key,*b=immediates[j].key;while(*a&&*a==*b){++a;++b;}if(*a==*b)return false;}}
     return true;
@@ -400,7 +644,11 @@ ImmediateResult match_execute_immediate_key(MatchRuntime *m,ecs::EcsEntity owner
     return {};
 }
 // Typed compatibility adapters delegate to the same authoritative boundary.
+LogisticsStatus match_recipe_start_status(const MatchRuntime &m,ecs::EcsEntity owner,ecs::EcsEntity building,uint32_t recipe){
+    return accepts_command(&m,owner)?logistics_recipe_start_status(m.logistics,owner,building,recipe):LOGISTICS_OWNER;
+}
 LogisticsStatus match_recipe_start(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity building,uint32_t recipe){return LogisticsStatus(match_execute_immediate(m,owner,IMMEDIATE_RECIPE,{building,{},recipe}).native_status);}
+LogisticsStatus match_recipe_cancel(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity building){return LogisticsStatus(match_execute_immediate(m,owner,IMMEDIATE_CANCEL_RECIPE,{building}).native_status);}
 RecruitmentStatus match_recruitment_start(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity building,uint32_t recruitment){return RecruitmentStatus(match_execute_immediate(m,owner,IMMEDIATE_RECRUIT,{building,{},recruitment}).native_status);}
 RecruitmentStatus match_recruitment_cancel(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity building){return RecruitmentStatus(match_execute_immediate(m,owner,IMMEDIATE_CANCEL_RECRUIT,{building}).native_status);}
 InventoryStatus match_equip_slot(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity storage,uint32_t slot,uint32_t resource){return InventoryStatus(match_execute_immediate(m,owner,IMMEDIATE_EQUIP_SLOT,{actor,storage,resource,slot}).native_status);}
@@ -409,7 +657,135 @@ InventoryStatus match_equip_item_instance(MatchRuntime *m,ecs::EcsEntity owner,e
     const auto item=world_resolve_identity(m->world,item_identity);
     return InventoryStatus(match_execute_immediate(m,owner,IMMEDIATE_EQUIP_INSTANCE,{actor,item,0,slot}).native_status);
 }
+InventoryStatus match_storage_instance_transfer(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,uint64_t storage,
+        uint64_t item,uint32_t slot,bool to_actor,uint64_t source_revision,uint64_t destination_revision,bool commit){
+    if(!m||!accepts_command(m,owner)||slot==inventory_no_item)return INVENTORY_INVALID;
+    const ImmediateCommand c{actor,world_resolve_identity(m->world,storage),uint32_t(to_actor),slot,0,0,0,source_revision,destination_revision,{},item};
+    return commit?InventoryStatus(match_execute_immediate(m,owner,IMMEDIATE_STORAGE_INSTANCE_TRANSFER,c).native_status):storage_instance_transfer(*m,owner,c,false);
+}
+InventoryStatus match_drop_item_instance(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,uint64_t id,uint32_t slot,uint64_t revision,float x,float z){
+    if(!m)return INVENTORY_INVALID;
+    const auto item=world_resolve_identity(m->world,id);
+    return InventoryStatus(match_execute_immediate(m,owner,IMMEDIATE_DROP_INSTANCE,{actor,item,0,slot,x,z,0,revision,0}).native_status);
+}
+InventoryStatus match_pickup_item_instance(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,uint64_t id,uint32_t slot,uint64_t ground_revision,uint64_t destination_revision){
+    if(!m)return INVENTORY_INVALID;
+    const auto item=world_resolve_identity(m->world,id);
+    return InventoryStatus(match_execute_immediate(m,owner,IMMEDIATE_PICKUP_INSTANCE,{actor,item,0,slot,0,0,0,ground_revision,destination_revision}).native_status);
+}
+InventoryStatus match_drop_stack(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,InventoryEndpoint endpoint,
+        ResourceAmount amount,uint64_t revision,float x,float z,ecs::EcsEntity *out,bool commit){
+    if(!m||(commit&&!out))return INVENTORY_INVALID;
+    if(!commit&&!accepts_command(m,owner))return INVENTORY_OWNER;
+    const ImmediateCommand c{actor,{},amount.resource,0,x,z,amount.quantity,revision,0,endpoint};
+    const auto r=commit?match_execute_immediate(m,owner,IMMEDIATE_DROP_STACK,c):ground_drop_stack(*m,owner,c,false);
+    if(r.wrote_created)*out=r.created;
+    return InventoryStatus(r.native_status);
+}
+InventoryStatus match_pickup_stack(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,uint64_t id,InventoryEndpoint endpoint,
+        uint64_t quantity,uint64_t ground_revision,uint64_t destination_revision,bool commit){
+    if(!m)return INVENTORY_INVALID;
+    if(!commit&&!accepts_command(m,owner))return INVENTORY_OWNER;
+    const auto item=world_resolve_identity(m->world,id);
+    const ImmediateCommand c{actor,item,0,0,0,0,quantity,ground_revision,destination_revision,endpoint};
+    return InventoryStatus((commit?match_execute_immediate(m,owner,IMMEDIATE_PICKUP_STACK,c):ground_pickup_stack(*m,owner,c,false)).native_status);
+}
+InventoryStatus match_grid_stow(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,uint64_t bag,uint32_t grip,
+        InventoryGridGesture gesture,ResourceAmount amount,StoragePlacement placement,uint64_t merge){
+    if(!m)return INVENTORY_INVALID;
+    const auto item=world_resolve_identity(m->world,bag);
+    return InventoryStatus(match_execute_immediate(m,owner,IMMEDIATE_GRID_STOW,{actor,item,amount.resource,grip,0,0,amount.quantity,
+        gesture.body_revision,gesture.bag_revision,{},merge,placement}).native_status);
+}
+InventoryStatus match_grid_take(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,uint64_t bag,uint32_t grip,
+        InventoryGridGesture gesture,uint64_t stack,uint64_t quantity){
+    if(!m)return INVENTORY_INVALID;
+    const auto item=world_resolve_identity(m->world,bag);
+    return InventoryStatus(match_execute_immediate(m,owner,IMMEDIATE_GRID_TAKE,{actor,item,0,grip,0,0,quantity,
+        gesture.body_revision,gesture.bag_revision,{},stack,{}}).native_status);
+}
+InventoryStatus match_grid_reposition(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,uint64_t bag,uint64_t stack,uint64_t revision,StoragePlacement placement){
+    if(!m)return INVENTORY_INVALID;
+    const auto item=world_resolve_identity(m->world,bag);
+    return InventoryStatus(match_execute_immediate(m,owner,IMMEDIATE_GRID_REPOSITION,{actor,item,0,0,0,0,0,0,revision,{},stack,placement}).native_status);
+}
+namespace {
+InventoryStatus match_grid_transfer_impl(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,uint64_t source,uint64_t destination,uint32_t grip,
+        InventoryGridTransferGesture gesture,uint64_t identity,uint64_t quantity,StoragePlacement placement,uint64_t merge,bool instance,InventoryGridMode mode){
+    if(!m||!accepts_command(m,owner))return INVENTORY_OWNER;
+    ImmediateCommand c{};c.subject=actor;c.storage=world_resolve_identity(m->world,source);
+    c.grid_destination=world_resolve_identity(m->world,destination);c.slot=grip;c.grid_transfer=gesture;
+    c.grid_identity=identity;c.quantity=quantity;c.grid_placement=placement;c.grid_merge=merge;
+    if(mode==InventoryGridMode::preview)return grid_transfer(*m,owner,c,instance,mode);
+    if(mode!=InventoryGridMode::commit)return INVENTORY_INVALID;
+    return InventoryStatus(match_execute_immediate(m,owner,instance?IMMEDIATE_GRID_TRANSFER_INSTANCE:IMMEDIATE_GRID_TRANSFER,c).native_status);
+}
+}
+InventoryStatus match_grid_transfer(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,uint64_t source,uint64_t destination,uint32_t grip,
+        InventoryGridTransferGesture gesture,uint64_t stack,uint64_t quantity,StoragePlacement placement,uint64_t merge,InventoryGridMode mode){
+    return match_grid_transfer_impl(m,owner,actor,source,destination,grip,gesture,stack,quantity,placement,merge,false,mode);
+}
+InventoryStatus match_grid_transfer_instance(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,uint64_t source,uint64_t destination,uint32_t grip,
+        InventoryGridTransferGesture gesture,uint64_t item,StoragePlacement placement,InventoryGridMode mode){
+    return match_grid_transfer_impl(m,owner,actor,source,destination,grip,gesture,item,0,placement,0,true,mode);
+}
+InventoryStatus match_grid_stow_instance(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,uint64_t bag,uint32_t slot,
+        InventoryGridGesture gesture,uint64_t item,StoragePlacement placement){
+    if(!m)return INVENTORY_INVALID;
+    return InventoryStatus(match_execute_immediate(m,owner,IMMEDIATE_GRID_STOW_INSTANCE,{actor,world_resolve_identity(m->world,bag),0,slot,0,0,0,
+        gesture.body_revision,gesture.bag_revision,{},item,placement}).native_status);
+}
+InventoryStatus match_grid_take_instance(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,uint64_t bag,uint32_t slot,
+        InventoryGridGesture gesture,uint64_t item){
+    if(!m)return INVENTORY_INVALID;
+    return InventoryStatus(match_execute_immediate(m,owner,IMMEDIATE_GRID_TAKE_INSTANCE,{actor,world_resolve_identity(m->world,bag),0,slot,0,0,0,
+        gesture.body_revision,gesture.bag_revision,{},item,{}}).native_status);
+}
+InventoryStatus match_grid_reposition_instance(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,uint64_t bag,uint64_t item,uint64_t revision,StoragePlacement placement){
+    if(!m)return INVENTORY_INVALID;
+    return InventoryStatus(match_execute_immediate(m,owner,IMMEDIATE_GRID_REPOSITION_INSTANCE,{actor,world_resolve_identity(m->world,bag),0,0,0,0,0,0,revision,{},item,placement}).native_status);
+}
+InventoryStatus match_grid_drop_stack(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,uint64_t bag,uint32_t grip,
+        InventoryGridGesture gesture,uint64_t stack,uint64_t quantity,float x,float z,ecs::EcsEntity *out){
+    if(!m||!out)return INVENTORY_INVALID;
+    const auto r=match_execute_immediate(m,owner,IMMEDIATE_GRID_DROP_STACK,{actor,world_resolve_identity(m->world,bag),0,grip,x,z,quantity,
+        gesture.body_revision,gesture.bag_revision,{},stack,{}});
+    if(r.wrote_created)*out=r.created;
+    return InventoryStatus(r.native_status);
+}
+InventoryStatus match_grid_pickup_stack(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,uint64_t ground,uint64_t ground_revision,
+        uint64_t bag,uint32_t grip,InventoryGridGesture gesture,uint64_t quantity,StoragePlacement placement,uint64_t merge){
+    if(!m)return INVENTORY_INVALID;
+    return InventoryStatus(match_execute_immediate(m,owner,IMMEDIATE_GRID_PICKUP_STACK,{actor,world_resolve_identity(m->world,bag),0,grip,0,0,quantity,
+        gesture.body_revision,gesture.bag_revision,{},merge,placement,ground,ground_revision}).native_status);
+}
+InventoryStatus match_grid_drop_instance(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,uint64_t bag,uint32_t grip,
+        InventoryGridGesture gesture,uint64_t item,float x,float z){
+    if(!m)return INVENTORY_INVALID;
+    return InventoryStatus(match_execute_immediate(m,owner,IMMEDIATE_GRID_DROP_INSTANCE,{actor,world_resolve_identity(m->world,bag),0,grip,x,z,0,
+        gesture.body_revision,gesture.bag_revision,{},item,{}}).native_status);
+}
+InventoryStatus match_grid_pickup_instance(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,uint64_t item,uint64_t ground_revision,
+        uint64_t bag,uint32_t grip,InventoryGridGesture gesture,StoragePlacement placement){
+    if(!m)return INVENTORY_INVALID;
+    return InventoryStatus(match_execute_immediate(m,owner,IMMEDIATE_GRID_PICKUP_INSTANCE,{actor,world_resolve_identity(m->world,bag),0,grip,0,0,0,
+        gesture.body_revision,gesture.bag_revision,{},0,placement,item,ground_revision}).native_status);
+}
 InventoryStatus match_unequip_slot(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,uint32_t slot){return InventoryStatus(match_execute_immediate(m,owner,IMMEDIATE_UNEQUIP_SLOT,{actor,{},0,slot}).native_status);}
+InventoryStatus match_loot_slot_instance(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,uint64_t body,uint64_t item,
+        uint32_t source_slot,uint32_t destination_slot,uint64_t source_revision,uint64_t destination_revision,bool commit){
+    if(!m||!accepts_command(m,owner))return INVENTORY_OWNER;
+    const auto corpse=world_resolve_identity(m->world,body);
+    const ImmediateCommand c{actor,corpse,0,destination_slot,0,0,0,source_revision,destination_revision,{corpse,source_slot},item};
+    return commit?InventoryStatus(match_execute_immediate(m,owner,IMMEDIATE_LOOT_SLOT_INSTANCE,c).native_status):corpse_slot_transfer(*m,owner,c,true,false);
+}
+InventoryStatus match_loot_grip(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,uint64_t body,ResourceAmount amount,
+        uint32_t source_slot,uint32_t destination_slot,uint64_t source_revision,uint64_t destination_revision,bool commit){
+    if(!m||!accepts_command(m,owner))return INVENTORY_OWNER;
+    const auto corpse=world_resolve_identity(m->world,body);
+    const ImmediateCommand c{actor,corpse,amount.resource,destination_slot,0,0,amount.quantity,source_revision,destination_revision,{corpse,source_slot}};
+    return commit?InventoryStatus(match_execute_immediate(m,owner,IMMEDIATE_LOOT_GRIP,c).native_status):corpse_slot_transfer(*m,owner,c,false,false);
+}
 InventoryStatus match_loot_item_instance(MatchRuntime *m,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity item){
     return InventoryStatus(match_execute_immediate(m,owner,IMMEDIATE_LOOT_INSTANCE,{actor,item}).native_status);
 }

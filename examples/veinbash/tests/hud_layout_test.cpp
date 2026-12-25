@@ -34,7 +34,7 @@ int main(){
     check(!strcmp(detail,"Moving"),"no duplicated inventory mass in phase");
     v::ClientConfig cfg{};cfg.hud_height=208;cfg.header_height=46;cfg.map_side=180;cfg.group_count=10;
     cfg.action_count=v::HUD_ACTION_COUNT;for(uint32_t i=0;i<v::HUD_ACTION_COUNT;++i){cfg.action_order[i]=v::HudAction(i);cfg.actions[i].present=true;}
-    const float widths[]{960.f,1280.f,1920.f,3840.f},heights[]{640.f,800.f,1080.f,2160.f};
+    const float widths[]{960.f,1280.f,1920.f,3840.f},heights[]{540.f,640.f,800.f,1080.f,2160.f};
     for(float width:widths)for(float height:heights){
         auto l=v::hud_layout(width,height,cfg);
         const v::HudActionMask all=(v::HudActionMask(1)<<v::HUD_ACTION_COUNT)-1;
@@ -105,7 +105,7 @@ int main(){
     check(wide.x==10&&wide.y==65&&wide.width==180&&wide.height==90&&
           tall.x==55&&tall.y==20&&tall.width==90&&tall.height==180,"actual rectangular map aspect, letterbox centered");
     cfg.hud_height=240;cfg.map_side=216;
-    const auto cramped=v::hud_layout(960,640,cfg);
+    const auto cramped=v::hud_layout(v::client_min_window_width,v::client_min_window_height,cfg);
     const auto many=v::hud_resource_page(cramped,1000,0);
     check(many.count>0&&many.count<1000&&many.offset==0&&many.previous.width>0&&many.next.width>0&&
           within(many.previous,cramped.top_resources)&&within(many.next,cramped.top_resources)&&within(many.cells,cramped.top_resources),

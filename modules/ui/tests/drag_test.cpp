@@ -67,6 +67,10 @@ int main(){
     auto rebound=source;++rebound.token.revision;
     CHECK(ecs_set(w,a,ids.drag_source,&rebound)==ECS_OK&&layout()==TREE_OK&&!ui_tree_drag_view(tree).source.entity.generation&&
           input({90,10},false,false,true)&&route.pointer_consumed&&!route.drop.source.entity.generation);
+    CHECK(ecs_set(w,a,ids.drag_source,&source)==ECS_OK&&layout()==TREE_OK&&drag());
+    auto scoped=source;++scoped.token.scope;
+    CHECK(ecs_set(w,a,ids.drag_source,&scoped)==ECS_OK&&layout()==TREE_OK&&!ui_tree_drag_view(tree).source.entity.generation&&
+          input({90,10},false,false,true)&&!route.drop.source.entity.generation);
     CHECK(ecs_set(w,a,ids.drag_source,&source)==ECS_OK&&layout()==TREE_OK&&drag()&&input({90,10})&&
           !ui_tree_drag_view(tree).source.entity.generation&&input({90,10},false,false,true)&&!route.drop.source.entity.generation);
     const Disabled disabled{};
@@ -134,6 +138,26 @@ int main(){
           ecs_add(w,slider,ids.drop_target,&target)==ECS_OK&&layout()==TREE_INVALID);
     CHECK(ecs_remove(w,slider,ids.drop_target)==ECS_OK&&layout()==TREE_OK);
     CHECK(input({10,120},true,true)&&input({30,120},true)&&input({30,120},false,false,true)&&!route.drop.source.entity.generation);
+    // Stable scroll-pane item, unlike a recycled virtual row: opt-in
+    // retained capture across clipping, still exact target confirmation.
+    EcsEntity scroll_pane{},scroll_source{},scroll_extent{};
+    Node pane{};pane.position_type=PositionType::Absolute;pane.left=px(150);pane.top=px(70);
+    pane.width=px(80);pane.height=px(60);pane.overflow_y=Overflow::Scroll;
+    const ScrollPosition zero{};
+    CHECK(ui_node_spawn(w,ids,pane,{},&scroll_pane)==ECS_OK&&ecs_add(w,scroll_pane,ids.scroll,&zero)==ECS_OK&&
+          make(0,0,40,30,scroll_pane,0,&scroll_source)&&make(0,140,40,30,scroll_pane,1,&scroll_extent));
+    auto stable=source;stable.retain_when_scrolled=true;
+    CHECK(ecs_add(w,scroll_source,ids.drag_source,&stable)==ECS_OK&&layout()==TREE_OK);
+    CHECK(input({160,80},true,true)&&input({90,10},true)&&ui_tree_drag_view(tree).source.entity==scroll_source&&
+          input({160,100},true,false,false,0,-10)&&route.wheel_consumed&&route.layout_required&&layout()==TREE_OK&&
+          ui_tree_drag_view(tree).source.entity==scroll_source&&!ui_tree_drag_view(tree).target.entity.generation);
+    CHECK(input({90,10},true)&&ui_tree_drag_view(tree).target.entity==b&&input({90,10},false,false,true)&&
+          route.drop.source.entity==scroll_source&&route.drop.target.entity==b);
+    CHECK(ecs_set(w,scroll_pane,ids.scroll,&zero)==ECS_OK&&layout()==TREE_OK&&input({160,80},true,true)&&input({90,10},true));
+    CHECK(input({160,100},true,false,false,0,-10)&&layout()==TREE_OK&&ui_tree_drag_view(tree).dragging);
+    ++stable.token.revision;
+    CHECK(ecs_set(w,scroll_source,ids.drag_source,&stable)==ECS_OK&&layout()==TREE_OK&&!ui_tree_drag_view(tree).source.entity.generation&&
+          input({90,10},false,false,true)&&!route.drop.source.entity.generation);
     CHECK(ui_tree_stats(tree).allocated_bytes==bytes);
     ui_destroy(ctx);ui_tree_destroy(tree);ecs_destroy(w);puts("ECS drag/drop exact value, modal, stale, virtual pool and passive preview PASS");return 0;
 }

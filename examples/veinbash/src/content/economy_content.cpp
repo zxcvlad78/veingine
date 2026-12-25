@@ -123,8 +123,27 @@ ToolDef tool(lua_State *l, Parse &p, int t) {
     keys(l, t, allowed);
     return {key(l, p, t, "resource")};
 }
+EconomyWorkSupportDef work_support(lua_State *l,Parse &p,int t){
+    const char *const fields[]{"resource","slots","output_slot","release_forward_metres","release_lateral_metres","release_yaw","pickup_ns","pickup_recovery_ns"};keys(l,t,fields);
+    EconomyWorkSupportDef def{};def.resource=key(l,p,t,"resource");
+    def.slot_count=array(l,p,t,"slots",LUA_TSTRING);
+    auto **slots=allocate<const char *>(l,p,def.slot_count);
+    for(uint32_t i=0;i<def.slot_count;++i){lua_rawgeti(l,-1,int(i+1));slots[i]=key_value(l,p);lua_pop(l,1);}
+    lua_pop(l,1);sort_keys(l,slots,def.slot_count);def.slots=slots;
+    def.output_slot=key(l,p,t,"output_slot",true);
+    field(l,t,"release_forward_metres");const bool release=!lua_isnil(l,-1);lua_pop(l,1);
+    field(l,t,"release_lateral_metres");const bool lateral=!lua_isnil(l,-1);lua_pop(l,1);
+    field(l,t,"pickup_ns");const bool pickup=!lua_isnil(l,-1);lua_pop(l,1);
+    field(l,t,"release_yaw");const bool yaw=!lua_isnil(l,-1);lua_pop(l,1);
+    field(l,t,"pickup_recovery_ns");const bool recovery=!lua_isnil(l,-1);lua_pop(l,1);
+    require(l,release==bool(def.output_slot)&&pickup==release&&lateral==release&&(!yaw||release)&&(!recovery||release),"incomplete work contact policy");
+    if(recovery)def.pickup_recovery_ns=integer(l,t,"pickup_recovery_ns",false);
+    if(yaw)def.release_yaw=real(l,t,"release_yaw",false);
+    if(release){def.release_forward_metres=real(l,t,"release_forward_metres",false);def.release_lateral_metres=real(l,t,"release_lateral_metres",false);def.pickup_ns=integer(l,t,"pickup_ns",true);require(l,def.slot_count&&(def.release_forward_metres||def.release_lateral_metres),"contact requires support slots and nonzero offset");}
+    return def;
+}
 EconomySlotDef slot(lua_State *l,Parse &p,int t){
-    const char *const fields[]{"id","items","initial"};keys(l,t,fields);
+    const char *const fields[]{"id","items","initial","grip","work"};keys(l,t,fields);
     EconomySlotDef s{};s.id=key(l,p,t,"id");s.initial=key(l,p,t,"initial",true);
     s.item_count=array(l,p,t,"items",LUA_TSTRING);
     require(l,s.item_count>0,"equipment slot compatible items");
@@ -134,7 +153,17 @@ EconomySlotDef slot(lua_State *l,Parse &p,int t){
     bool initial=!s.initial;
     for(uint32_t i=0;i<s.item_count;++i)initial|=s.initial&&!strcmp(s.initial,items[i]);
     require(l,initial,"initial item incompatible with equipment slot");
-    s.items=items;return s;
+    s.items=items;
+    field(l,t,"grip");if(!lua_isnil(l,-1)){
+        require(l,p.data.version==2,"grip is a native layout policy");const int row=lua_gettop(l);
+        const char *const keys_allowed[]{"units","mass_kg"};keys(l,row,keys_allowed);
+        s.grip={integer(l,row,"units",true),mass(l,row,"mass_kg")};
+        require(l,grip_capacity_valid(s.grip),"invalid grip policy");
+    }
+    lua_pop(l,1);
+    field(l,t,"work");const bool has_work=!lua_isnil(l,-1);lua_pop(l,1);
+    if(has_work){require(l,p.data.version==2,"work support requires native layout");s.work=definitions<EconomyWorkSupportDef,work_support>(l,p,t,"work",s.work_count);}
+    return s;
 }
 InventoryLayoutDef layout(lua_State *l,Parse &p,int t){
     InventoryLayoutDef a{};const char *legacy_tool=nullptr;
@@ -186,11 +215,22 @@ ConstructionPlanDef plan(lua_State *l,Parse &p,int t){
     field(l,t,"construction");
     if(!lua_isnil(l,-1)){
         const int c=lua_gettop(l);
-        const char *const fields[]{"duration_ns","inputs"};
-        keys(l,c,fields);
+        const char *const legacy_fields[]{"duration_ns","inputs"};
+        const char *const fields[]{"duration_ns","inputs","work_access"};
+        if(p.data.version==1)keys(l,c,legacy_fields);else keys(l,c,fields);
         b.construction_ns=integer(l,c,"duration_ns",true);
         b.construction_inputs=definitions<EconomyQuantityDef,quantity>(l,p,c,"inputs",b.construction_input_count);
         require(l,b.construction_input_count>0,"construction requires materials");
+        if(p.data.version!=1){
+            field(l,c,"work_access");
+            if(!lua_isnil(l,-1)){
+                require(l,lua_istable(l,-1),"construction work access table");const int at=lua_gettop(l);
+                const char *const access_fields[]{"offset_x","offset_z","range"};keys(l,at,access_fields);
+                b.work_access={real(l,at,"offset_x",false),real(l,at,"offset_z",false),real(l,at,"range",true)};
+                require(l,interaction_access_valid(b.work_access),"construction work access");
+            }
+            lua_pop(l,1);
+        }
     }
     lua_pop(l,1);
     require(l,p.data.version==1||b.construction_ns,"empty construction plan is absent, not a row");
@@ -356,15 +396,17 @@ bool point_clear(const Content &c, float x, float z) {
     return t.costs[uint32_t(cell_x) + uint32_t(cell_z) * t.columns] != 0;
 }
 bool quantity_list(const Content &c, const EconomyQuantityDef *source, uint32_t count, ResourceAmount *out,
-                   const InventoryCapacity *store) {
+                   const InventoryCapacity *store,bool physical_outputs=false) {
     uint64_t units = 0;
     long double mass_kg = 0;
     if(count&&(!source||!out||!store))return false;
     for (uint32_t i = 0; i < count; ++i) {
         uint32_t res;
-        if (!content_find_resource(c, source[i].resource, &res) ||prefab_instance_item(*c.resources[res])|| !source[i].quantity ||
+        if (!content_find_resource(c, source[i].resource, &res) || !source[i].quantity ||
             (i&&out[i-1].resource>=res) || source[i].quantity > UINT64_MAX - units)
             return false;
+        const auto &prefab=*c.resources[res];
+        if(prefab_instance_item(prefab)&&(!physical_outputs||!prefab_passive_instance(prefab)))return false;
         units += source[i].quantity;
         mass_kg += static_cast<long double>(source[i].quantity) * prefab_unit_mass(*c.resources[res]);
         if (!isfinite(mass_kg) || units>store->units||mass_kg>store->mass_kg)
@@ -427,11 +469,14 @@ const char *resolve(EconomyDefinitions &out, const EconomyContent &d, const Cont
         const auto *shape=prefab_footprint(def);
         if(shape&&native.access&&fabsf(native.access->offset_x)<=shape->width*.5f&&fabsf(native.access->offset_z)<=shape->depth*.5f)
             return "interaction access lies inside footprint";
+        const bool physical=c.physical_inventory_profile&&prefab_physical_inventory(def);
+        if(physical&&(!a||!a->slot_count||native.capacity||!prefab_body_lift(def)))return "physical root requires authored empty slot layout and no storage capacity";
         if(a&&a->slot_count){
-            if(!a->slots||!native.capacity)return "equipment slots require inventory capacity";
+            if(!a->slots||(!native.capacity&&!physical))return "equipment slots require inventory capability";
             auto *slots=resolve_array<InventoryEquipmentSlot>(out,max,a->slot_count);
             if(!slots)return "equipment slot allocation";
             native.slots=slots;native.slot_count=a->slot_count;
+            for(uint32_t j=0;j<a->slot_count;++j)if(!a->slots[j].id||!*a->slots[j].id||(j&&strcmp(a->slots[j-1].id,a->slots[j].id)>=0))return "invalid equipment slot key";
             uint64_t units=0;
             long double mass=0;
             for(uint32_t j=0;j<a->slot_count;++j){
@@ -441,11 +486,50 @@ const char *resolve(EconomyDefinitions &out, const EconomyContent &d, const Cont
                 auto *items=resolve_array<uint32_t>(out,max,s.item_count);
                 if(!items)return "equipment compatible item allocation";
                 slots[j]={s.id,items,s.item_count,inventory_no_item};
+                if(s.grip.units||s.grip.mass_kg){
+                    if(!physical||!grip_capacity_valid(s.grip))return "grip requires physical inventory root";
+                    slots[j].grip=&s.grip;
+                }
                 for(uint32_t k=0;k<s.item_count;++k){
                     if(!s.items[k]||!content_find_resource(c,s.items[k],&items[k])||(k&&items[k-1]>=items[k]))
                         return "unknown/duplicate equipment resource";
+                    if(physical&&!slots[j].grip&&!prefab_instance_item(*c.resources[items[k]]))return "commodity requires authored grip policy";
+                }
+                if(s.work_count){
+                    if(!physical||!s.work)return "work support requires physical inventory root";
+                    auto *bindings=resolve_array<InventoryWorkSupport>(out,max,s.work_count);
+                    if(!bindings)return "work support allocation";
+                    slots[j].work=bindings;slots[j].work_count=s.work_count;
+                    for(uint32_t k=0;k<s.work_count;++k){
+                        const auto &work=s.work[k];uint32_t resource{};
+                        if(!work.resource||!content_find_resource(c,work.resource,&resource)||
+                           !prefab_instance_item(*c.resources[resource])||(k&&bindings[k-1].resource>=resource))
+                            return "work support requires unique compatible item";
+                        bool allowed=false;for(uint32_t x=0;x<s.item_count;++x)allowed|=items[x]==resource;
+                        if(!allowed||work.slot_count>=a->slot_count||(work.slot_count&&!work.slots))return "invalid work support";
+                        auto *indices=work.slot_count?resolve_array<uint32_t>(out,max,work.slot_count):nullptr;
+                        if(work.slot_count&&!indices)return "work support slot allocation";
+                        bindings[k]={resource,indices,work.slot_count};
+                        for(uint32_t x=0;x<work.slot_count;++x){
+                            if(!work.slots[x])return "invalid work support slot";
+                            uint32_t lo=0,hi=a->slot_count;
+                            while(lo<hi){const uint32_t mid=lo+(hi-lo)/2;if(strcmp(a->slots[mid].id,work.slots[x])<0)lo=mid+1;else hi=mid;}
+                            if(lo>=a->slot_count||strcmp(a->slots[lo].id,work.slots[x])||lo==j||(x&&indices[x-1]>=lo))
+                                return "unknown/duplicate/self support slot";
+                            indices[x]=lo;
+                        }
+                        auto &binding=bindings[k];
+                        if(work.output_slot){
+                            for(uint32_t x=0;x<work.slot_count;++x)if(!strcmp(a->slots[indices[x]].id,work.output_slot))binding.output_slot=indices[x];
+                            if(binding.output_slot==inventory_no_item||!grip_capacity_valid(a->slots[binding.output_slot].grip))return "work output requires actual support grip";
+                            binding.release_forward_metres=work.release_forward_metres;binding.release_lateral_metres=work.release_lateral_metres;binding.release_yaw=work.release_yaw;binding.pickup_ns=work.pickup_ns;binding.pickup_recovery_ns=work.pickup_recovery_ns;
+                        }else if(work.release_forward_metres||work.release_lateral_metres||work.release_yaw||work.pickup_ns||work.pickup_recovery_ns)return "incomplete work contact";
+                        if(!inventory_work_contact_valid(binding))return "invalid work contact";
+
+                    }
                 }
                 if(s.initial){
+                    if(physical)return "physical pilot root starts empty";
                     uint32_t initial{};
                     if(!content_find_resource(c,s.initial,&initial))return "unknown initial equipment";
                     bool permitted=false;
@@ -454,7 +538,7 @@ const char *resolve(EconomyDefinitions &out, const EconomyContent &d, const Cont
                     slots[j].initial=initial;++units;mass+=prefab_unit_mass(*c.resources[initial]);
                 }
             }
-            if(units>native.capacity->units||mass>native.capacity->mass_kg)return "initial equipment exceeds inventory capacity";
+            if(native.capacity&&(units>native.capacity->units||mass>native.capacity->mass_kg))return "initial equipment exceeds inventory capacity";
         }
         if(b){
             if(bool(b->construction_ns)!=bool(b->construction_input_count)||bool(b->construction_inputs)!=bool(b->construction_input_count))
@@ -463,6 +547,10 @@ const char *resolve(EconomyDefinitions &out, const EconomyContent &d, const Cont
                 if(!shape||!native.access||!native.capacity)return "construction needs footprint, inventory and access capabilities";
                 auto *inputs=resolve_array<ResourceAmount>(out,max,b->construction_input_count);
                 native.construction_ns=b->construction_ns;native.construction_inputs=inputs;native.construction_input_count=b->construction_input_count;
+                if(b->work_access.range||b->work_access.offset_x||b->work_access.offset_z){
+                    if(!interaction_access_valid(b->work_access))return "invalid construction work access";
+                    native.work_access=&b->work_access;
+                }
                 if(!inputs||!quantity_list(c,b->construction_inputs,b->construction_input_count,inputs,native.capacity))
                     return "construction materials exceed capacity or unknown resource";
             }
@@ -526,7 +614,7 @@ const char *resolve(EconomyDefinitions &out, const EconomyContent &d, const Cont
         if (!inputs || !outputs)
             return "resolved recipe allocation";
         if(!buildings[building]->access||!quantity_list(c, recipe.inputs, recipe.input_count, inputs,buildings[building]->capacity) ||
-            !quantity_list(c, recipe.outputs, recipe.output_count, outputs,buildings[building]->capacity))
+            !quantity_list(c, recipe.outputs, recipe.output_count, outputs,buildings[building]->capacity,d.version==2&&c.physical_inventory_profile))
             return "unknown recipe resource or recipe batch exceeds storage";
     }
     for(uint32_t i=0;i<d.recruitment_count;++i){
@@ -561,7 +649,11 @@ void economy_definitions_destroy(EconomyDefinitions *d) {
     free(const_cast<EconomyDeposit *>(d->deposits));
     if(d->prefabs)for(uint32_t i=0;i<d->prefab_count;++i){
         const auto &p=d->prefabs[i];
-        if(p.slots)for(uint32_t j=0;j<p.slot_count;++j)free(const_cast<uint32_t *>(p.slots[j].allowed));
+        if(p.slots)for(uint32_t j=0;j<p.slot_count;++j){
+            const auto &slot=p.slots[j];free(const_cast<uint32_t *>(slot.allowed));
+            if(slot.work)for(uint32_t k=0;k<slot.work_count;++k)free(const_cast<uint32_t *>(slot.work[k].slots));
+            free(const_cast<InventoryWorkSupport *>(slot.work));
+        }
         free(const_cast<InventoryEquipmentSlot *>(p.slots));
         free(const_cast<ResourceAmount *>(p.construction_inputs));
     }
@@ -576,6 +668,19 @@ const EconomyPrefab *economy_prefab(const EconomyDefinitions &d,const PrefabDefi
     if(address<base||(address-base)%sizeof(PrefabDefinition))return nullptr;
     const auto index=(address-base)/sizeof(PrefabDefinition);
     return index<d.prefab_count?d.prefabs+index:nullptr;
+}
+bool economy_recipe_unique_outputs(const Content &content,const EconomyRecipe &recipe,uint32_t *out){
+    if(!out||(recipe.output_count&&!recipe.outputs))return false;
+    uint32_t unique=0;
+    for(uint32_t i=0;i<recipe.output_count;++i){
+        const auto &amount=recipe.outputs[i];
+        if(amount.resource>=content.resource_count||!amount.quantity)return false;
+        const auto &prefab=*content.resources[amount.resource];
+        if(!prefab_instance_item(prefab))continue;
+        if(!content.physical_inventory_profile||!prefab_passive_instance(prefab)||amount.quantity>UINT32_MAX-unique)return false;
+        unique+=uint32_t(amount.quantity);
+    }
+    *out=unique;return true;
 }
 bool economy_resolve(const EconomyContent &d, const Content &c, EconomyDefinitions *out, size_t max,
                      char *error, size_t error_capacity) {

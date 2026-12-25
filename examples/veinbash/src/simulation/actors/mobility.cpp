@@ -50,9 +50,15 @@ bool refresh(World &w,ecs::EcsEntity e){
     double load=1;
     if(policy.count){
         InventoryTotals total{};
-        if(!m.inventory||!inventory_totals(m.inventory,e,&total)||!inventory_capacity_valid(total.capacity)||
-           !isfinite(total.mass_kg)||total.mass_kg<0||total.mass_kg>total.capacity.mass_kg)return false;
-        load=burden(policy,total.mass_kg/total.capacity.mass_kg);
+        if(!m.inventory||!inventory_totals(m.inventory,e,&total)||!isfinite(total.mass_kg)||total.mass_kg<0)return false;
+        if(world_physical_inventory(w,e)){
+            const auto *lift=world_body_lift(w,e);
+            if(!lift||!body_lift_valid(*lift)||total.capacity.units)return false;
+            load=burden(policy,total.mass_kg>=lift->max_kg?1:total.mass_kg/lift->max_kg);
+        }else{
+            if(!inventory_capacity_valid(total.capacity)||total.mass_kg>total.capacity.mass_kg)return false;
+            load=burden(policy,total.mass_kg/total.capacity.mass_kg);
+        }
     }
     const double function=anatomy_locomotion_scale(w,e);
     if(!isfinite(function)||function<0||function>1||!isfinite(load)||load<0||load>1)return false;
@@ -79,7 +85,7 @@ bool mobility_configure(World &w,const LocomotionConfig &c){
         if(!key){if(gait)return false;continue;}
         const uint32_t n=find_profile(c,key->key);
         if(n==none||!prefab_motion(p)||(!c.profiles[n].count&&!gait)||
-           (c.profiles[n].count&&!prefab_inventory_capacity(p)))return false;
+           (c.profiles[n].count&&!prefab_inventory_capacity(p)&&!(prefab_physical_inventory(p)&&prefab_body_lift(p))))return false;
         used=true;
     }
     if(!used)return true; // legacy: no registration, no queue, no extra arena

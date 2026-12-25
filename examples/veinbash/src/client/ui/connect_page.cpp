@@ -9,23 +9,23 @@ bool validate(ConnectPage &p){
     uint32_t port{};
     p.validated_port=0;
     net::NetAddress endpoint{};
-    if(p.unsupported_mods||!parse_map_seed(p.port,&port)||!port||port>UINT16_MAX||
+    if(p.unsupported_content||!parse_map_seed(p.port,&port)||!port||port>UINT16_MAX||
        net::net_tcp_endpoint(&endpoint,p.address,uint16_t(port),false).status!=net::net_ok||
        (!net::net_address_is_loopback(&endpoint)&&!p.secure_remote))return false;
     p.validated_port=uint16_t(port);return true;
 }
 bool refresh(ConnectPage &p,MenuTree &m,Client &c,bool show_invalid){
     const auto &style=c.config->menu;const bool valid=validate(p);
-    strcpy(p.status,p.unsupported_mods?style.connect_mods:(p.failed?style.connect_failed:(!valid&&show_invalid?style.connect_invalid:style.connect_scope)));
+    strcpy(p.status,p.unsupported_content?style.connect_mods:(p.failed?style.connect_failed:(!valid&&show_invalid?style.connect_invalid:style.connect_scope)));
     auto *text=static_cast<ui::Text *>(ecs::ecs_get(m.world,p.note,m.ids.text));
     auto *tint=static_cast<ui::TextColor *>(ecs::ecs_get(m.world,p.note,m.ids.text_color));
     if(!text||!tint)return false;
-    text->length=strlen(p.status);tint->color=color(p.unsupported_mods||p.failed||(!valid&&show_invalid)?c.config->colors.ui_warning:c.config->colors.ui_text);
+    text->length=strlen(p.status);tint->color=color(p.unsupported_content||p.failed||(!valid&&show_invalid)?c.config->colors.ui_warning:c.config->colors.ui_text);
     m.layout_dirty=true;m.presented=false;return true;
 }
 }
 bool connect_page_show(ConnectPage &p,MenuTree &m,Client &c,bool unsupported,bool secure_remote){
-    const auto &style=c.config->menu;p.unsupported_mods=unsupported;p.secure_remote=secure_remote;
+    const auto &style=c.config->menu;p.unsupported_content=unsupported;p.secure_remote=secure_remote;
     if(!*p.address)strcpy(p.address,style.connect_host);
     if(!menu_tree_create(m,c,16))return false;
     ecs::EcsEntity panel{},heading{};ui::Node row{};row.height=ui::px(float(style.title_height));

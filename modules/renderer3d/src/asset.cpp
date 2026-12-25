@@ -1,6 +1,7 @@
 #include "veingine/renderer3d/asset.hpp"
 #include "veingine/assets/mesh.hpp"
 #include "veingine/assets/skinned_mesh.hpp"
+#include "veingine/renderer3d/skin.hpp"
 #include <string.h>
 
 namespace veingine::renderer3d {
@@ -75,6 +76,14 @@ assets::AssetError finalize_skinned(const void *data, assets::AssetArena *arena,
     memcpy(m->bounds.min,d.bounds_min,sizeof(m->bounds.min));
     memcpy(m->bounds.max,d.bounds_max,sizeof(m->bounds.max));
     m->has_bind_bounds=true;
+    if(static_cast<MeshAssetSettings *>(opaque)->skin_influence_bounds){
+        if(size_t(d.joint_count)>SIZE_MAX/sizeof(SkinInfluenceBounds))return {assets::ASSET_LIMIT,0};
+        auto *influence=static_cast<SkinInfluenceBounds *>(assets::asset_allocate(arena,size_t(d.joint_count)*sizeof(SkinInfluenceBounds),alignof(SkinInfluenceBounds)));
+        if(!influence)return {assets::asset_allocation_status(arena),0};
+        if(!skin_influence_bounds(d.vertices,d.count,d.joint_count,influence,&m->skin_weight_min,&m->skin_weight_max))
+            return {assets::ASSET_FINALIZE,0};
+        m->influence_bounds=influence;
+    }
     // Bind-pose bounds cannot cull arbitrary animated skin; require an explicit
     // conservative MeshRenderer override until animation bounds are authored.
     return {assets::ASSET_OK, 0};

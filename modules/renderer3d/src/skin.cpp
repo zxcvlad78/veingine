@@ -1,4 +1,5 @@
 #include "veingine/renderer3d/skin.hpp"
+#include <float.h>
 #include "veingine/animation/asset.hpp"
 #include "veingine/graphics/detail/gl.hpp"
 #include <limits.h>
@@ -105,5 +106,67 @@ bool skin_palette_offsets(const SkinPalette &p, uint32_t joints, uint32_t first,
     *a = first * joints * 3;
     *b = second * joints * 3;
     return true;
+}
+bool skin_influence_bounds(const assets::SkinnedMeshVertex *vertices,size_t count,uint32_t joints,
+                           SkinInfluenceBounds *out,float *weight_min,float *weight_max){
+    if(!out||!weight_min||!weight_max||!count||!assets::skinned_mesh_vertices_valid(vertices,count,joints))return false;
+    for(uint32_t i=0;i<joints;++i)out[i]={};
+    double lo=INFINITY,hi=0;
+    for(size_t i=0;i<count;++i){
+        const auto &v=vertices[i];double sum=0;
+        for(unsigned j=0;j<4;++j){
+            const auto weight=v.weights[j];sum+=weight;if(weight<=0)continue;
+            auto &joint=out[v.joints[j]];
+            for(unsigned k=0;k<3;++k){
+                const float position=v.vertex.vertex.position[k];
+                joint.bounds.min[k]=joint.used?fminf(joint.bounds.min[k],position):position;
+                joint.bounds.max[k]=joint.used?fmaxf(joint.bounds.max[k],position):position;
+            }
+            joint.used=true;
+        }
+        lo=fmin(lo,sum);hi=fmax(hi,sum);
+    }
+    *weight_min=nextafterf(float(lo),0);*weight_max=nextafterf(float(hi),INFINITY);return true;
+}
+bool skin_pose_bounds(const Mesh3D &mesh,const animation::PaletteView &pose,Bounds3D *out){
+    if(!out||!mesh.influence_bounds||!mesh.joint_count||mesh.joint_count!=pose.joint_count||!pose.first||!pose.second||
+       !isfinite(pose.fraction)||pose.fraction<0||pose.fraction>1||!isfinite(mesh.skin_weight_min)||
+       !isfinite(mesh.skin_weight_max)||mesh.skin_weight_min<=0||mesh.skin_weight_max<mesh.skin_weight_min)return false;
+    double lo[3]{INFINITY,INFINITY,INFINITY},hi[3]{-INFINITY,-INFINITY,-INFINITY},magnitude[3]{};
+    bool any=false;
+    for(uint32_t j=0;j<mesh.joint_count;++j){
+        const auto &b=mesh.influence_bounds[j];if(!b.used)continue;
+        any=true;
+        for(unsigned k=0;k<3;++k)if(!isfinite(b.bounds.min[k])||!isfinite(b.bounds.max[k])||b.bounds.min[k]>b.bounds.max[k])return false;
+        for(unsigned row=0;row<3;++row){
+            double coeff[4]{},endpoint[4]{};for(unsigned i=0;i<4;++i){
+                const auto a=pose.first[j].values[row*4+i],z=pose.second[j].values[row*4+i];
+                if(!isfinite(a)||!isfinite(z))return false;
+                coeff[i]=double(a)+(double(z)-a)*pose.fraction;
+                endpoint[i]=fmax(fabs(double(a)),fabs(double(z)));
+            }
+            double min=coeff[3],max=coeff[3],size=endpoint[3];
+            for(unsigned k=0;k<3;++k){
+                const auto a=coeff[k]*b.bounds.min[k],z=coeff[k]*b.bounds.max[k];
+                min+=fmin(a,z);max+=fmax(a,z);size+=endpoint[k]*fmax(fabs(double(b.bounds.min[k])),fabs(double(b.bounds.max[k])));
+            }
+            lo[row]=fmin(lo[row],min);hi[row]=fmax(hi[row],max);magnitude[row]=fmax(magnitude[row],size);
+        }
+    }
+    if(!any)return false;
+    Bounds3D bound{};
+    // Each positive normalized weight is a convex combination of joint
+    // positions. Native weights are allowed a tiny sum tolerance; apply the
+    // actual extreme total weights. Guard GPU float interpolation/dot rounding
+    // with an outward FP epsilon bound on the magnitude of the operations.
+    for(unsigned k=0;k<3;++k){
+        const double min=fmin(lo[k]*mesh.skin_weight_min,lo[k]*mesh.skin_weight_max);
+        const double max=fmax(hi[k]*mesh.skin_weight_min,hi[k]*mesh.skin_weight_max);
+        const double pad=64.0*FLT_EPSILON*fmax(1.0,magnitude[k]*mesh.skin_weight_max);
+        if(!isfinite(min)||!isfinite(max)||min-pad< -FLT_MAX||max+pad>FLT_MAX)return false;
+        bound.min[k]=nextafterf(float(min-pad),-INFINITY);bound.max[k]=nextafterf(float(max+pad),INFINITY);
+        if(!isfinite(bound.min[k])||!isfinite(bound.max[k]))return false;
+    }
+    *out=bound;return true;
 }
 } // namespace veingine::renderer3d

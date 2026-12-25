@@ -2,7 +2,7 @@
 
 namespace veingine::ecs {
 
-EcsStatus ecs_reserve(EcsWorld *w, EcsTypes types, uint32_t capacity) {
+EcsStatus ecs_reserve_values(EcsWorld *w,EcsTypes types,const void *const *values,uint32_t capacity,EcsInitialCheck check,void *context) {
     if (!w || !valid_types(w, types))
         return ECS_INVALID;
     if (!mutable_world(w) || capacity > w->config.max_entities)
@@ -11,21 +11,23 @@ EcsStatus ecs_reserve(EcsWorld *w, EcsTypes types, uint32_t capacity) {
     uint32_t index{}, n{};
     EcsStatus status = ECS_OK;
     if (expands(w, types)) {
-        if (!collect_requirements(w, types, nullptr, &n))
+        if (!collect_requirements(w,types,nullptr,&n,values))
             return ECS_MEMORY;
+        if(check)for(uint32_t i=0;i<n;++i)if(!check(w->require_queue[i].type,w->require_queue[i].value,context))return ECS_INVALID;
         types = required_table(w);
         for (uint32_t i = 0; i < n && status == ECS_OK; ++i) {
             const auto id = w->require_queue[i].type;
             if (w->components[id].desc.storage == ECS_SPARSE)
                 status = prepare_sparse(w, id, capacity, {}, 0, changed);
         }
-    }
+    }else if(check)for(uint32_t i=0;i<types.count;++i)if(!check(types.ids[i],values?values[i]:nullptr,context))return ECS_INVALID;
     if (status == ECS_OK)
         status = ensure_table(w, types, 0, capacity, &index, &changed);
     if (changed)
         ++w->version;
     return status;
 }
+EcsStatus ecs_reserve(EcsWorld *w,EcsTypes types,uint32_t capacity){return ecs_reserve_values(w,types,nullptr,capacity);}
 bool ecs_alive(const EcsWorld *w, EcsEntity e) {
     if (!w || !allowed_world(w)|| !e.generation || e.index >= w->config.max_entities)
         return false;
@@ -208,41 +210,7 @@ static EcsStatus migrate(EcsWorld *w, EcsEntity e, EcsComponent type, bool addin
     return ECS_OK;
 }
 
-// Insert the complete closure in one table migration, after reserving every
-// missing sparse pool/page. Existing component bytes are never overwritten.
-static EcsStatus add_required(EcsWorld *w, EcsEntity e, EcsComponent type, const void *initial) {
-    uint32_t n{};
-    if (!collect_requirements(w, {&type, 1}, initial, &n))
-        return ECS_MEMORY;
-    auto &l = w->locations[e.index];
-    auto &source = w->tables[l.table];
-    EcsTypes types = required_table(w, &source);
-    bool changed{};
-    EcsStatus status = ECS_OK;
-    for (uint32_t i = 0; i < n && status == ECS_OK; ++i) {
-        auto id = w->require_queue[i].type;
-        auto &c = w->components[id];
-        if (c.desc.storage == ECS_SPARSE && !ecs_has(w, e, id))
-            status = prepare_sparse(w, id, c.sparse.dense.count + 1, e, 0, changed);
-    }
-    uint32_t dest_index = l.table;
-    if (status == ECS_OK && types.count != source.count)
-        status = ensure_table(w, types, 1, 0, &dest_index, &changed);
-    if (status != ECS_OK) {
-        if (changed)
-            ++w->version;
-        return status;
-    }
-    if (dest_index != l.table)
-        move_table_row(w, e, dest_index, nullptr, true);
-    for (uint32_t i = 0; i < n; ++i) {
-        const auto edge = w->require_queue[i];
-        if (w->components[edge.type].desc.storage == ECS_SPARSE && !ecs_has(w, e, edge.type))
-            insert_prepared_sparse(w, edge.type, e, edge.value);
-    }
-    ++w->version;
-    return ECS_OK;
-}
+static EcsStatus exchange_components(EcsWorld *w,EcsEntity e,EcsTypes removed,EcsComponent added,const void *initial,bool reserve_only=false);
 EcsStatus ecs_add(EcsWorld *w, EcsEntity e, EcsComponent component, const void *initial) {
     if (!ecs_alive(w, e) || component >= w->component_count)
         return ECS_INVALID;
@@ -252,7 +220,7 @@ EcsStatus ecs_add(EcsWorld *w, EcsEntity e, EcsComponent component, const void *
         return ECS_LIMIT;
     auto &c = w->components[component];
     if (c.requirement_count)
-        return add_required(w, e, component, initial);
+        return exchange_components(w,e,{},component,initial);
     if (c.desc.storage == ECS_ARCHETYPE)
         return migrate(w, e, component, true, initial);
     bool changed{};
@@ -278,10 +246,15 @@ EcsStatus ecs_remove(EcsWorld *w, EcsEntity e, EcsComponent component) {
     return ECS_OK;
 }
 
-EcsStatus ecs_remove_many(EcsWorld *w,EcsEntity e,EcsTypes removed){
+// Cold exact structural transaction: prepare the complete final table and
+// all new sparse storage before changing a single membership. Retained
+// components keep their original bytes; both directions share removal rules.
+static EcsStatus exchange_components(EcsWorld *w,EcsEntity e,EcsTypes removed,EcsComponent added,const void *initial,bool reserve_only){
     if(!ecs_alive(w,e)||!valid_types(w,removed))return ECS_INVALID;
-    if(!removed.count)return ECS_OK;
+    if(added!=none&&added>=w->component_count)return ECS_INVALID;
+    if(!removed.count&&added==none)return ECS_OK;
     if(!mutable_world(w))return ECS_LIMIT;
+    if(added!=none&&ecs_has(w,e,added))return ECS_EXISTS;
     for(uint32_t i=0;i<removed.count;++i)
         if(!ecs_has(w,e,removed.ids[i]))return ECS_NOT_FOUND;
     auto requested=[&](EcsComponent id){
@@ -291,30 +264,56 @@ EcsStatus ecs_remove_many(EcsWorld *w,EcsEntity e,EcsTypes removed){
     };
     // Existing insertion-time relations are not cascaded. Reject if a
     // retained component explicitly depends on one of the removed IDs.
-    for(uint32_t id=0;id<w->component_count;++id){
+    for(uint32_t id=0;removed.count&&id<w->component_count;++id){
         const auto &c=w->components[id];
         if(!c.requirement_count||requested(id)||!ecs_has(w,e,id))continue;
         for(uint32_t j=0;j<c.requirement_count;++j)
             if(requested(c.requirements[j].type))return ECS_INVALID;
     }
+    uint32_t closure=0;
+    if(added!=none){
+        if(!collect_requirements(w,{&added,1},initial,&closure))return ECS_MEMORY;
+        for(uint32_t i=0;i<closure;++i)if(requested(w->require_queue[i].type))return ECS_INVALID;
+    }
     const auto source_index=w->locations[e.index].table;
     const auto &source=w->tables[source_index];
+    const EcsTypes combined=closure?required_table(w,&source):EcsTypes{source.ids,source.count};
     uint32_t n=0;
-    for(uint32_t i=0;i<source.count;++i)if(!requested(source.ids[i]))w->scratch[n++]=source.ids[i];
+    for(uint32_t i=0;i<combined.count;++i)if(!requested(combined.ids[i]))w->scratch[n++]=combined.ids[i];
+    const bool same=n==source.count&&(!n||!memcmp(w->scratch,source.ids,size_t(n)*sizeof(EcsComponent)));
     uint32_t dest=source_index;
     bool changed=false;
-    if(n!=source.count){
-        const auto rc=ensure_table(w,{w->scratch,n},1,0,&dest,&changed);
-        if(rc!=ECS_OK){if(changed)++w->version;return rc;}
+    EcsStatus rc=ECS_OK;
+    for(uint32_t i=0;i<closure&&rc==ECS_OK;++i){
+        const auto id=w->require_queue[i].type;auto &c=w->components[id];
+        if(c.desc.storage==ECS_SPARSE&&!ecs_has(w,e,id))rc=prepare_sparse(w,id,c.sparse.dense.count+1,e,0,changed);
     }
+    if(rc==ECS_OK&&!same)rc=ensure_table(w,{w->scratch,n},1,0,&dest,&changed);
+    if(rc!=ECS_OK||reserve_only){if(changed)++w->version;return rc;}
     // All possible allocations have completed. Exactly one table migration
-    // and only infallible sparse erasures remain.
-    if(dest!=source_index)move_table_row(w,e,dest,nullptr,false);
+    // and only infallible sparse operations remain.
+    if(dest!=source_index)move_table_row(w,e,dest,nullptr,closure!=0);
     for(uint32_t i=0;i<removed.count;++i){
         const auto id=removed.ids[i];
         if(w->components[id].desc.storage==ECS_SPARSE)erase_sparse(w,id,e.index);
     }
+    for(uint32_t i=0;i<closure;++i){
+        const auto edge=w->require_queue[i];
+        if(w->components[edge.type].desc.storage==ECS_SPARSE&&!ecs_has(w,e,edge.type))
+            insert_prepared_sparse(w,edge.type,e,edge.value);
+    }
     ++w->version;return ECS_OK;
+}
+EcsStatus ecs_remove_many(EcsWorld *w,EcsEntity e,EcsTypes removed){
+    return exchange_components(w,e,removed,none,nullptr);
+}
+EcsStatus ecs_exchange(EcsWorld *w,EcsEntity e,EcsTypes removed,EcsComponent added,const void *initial){
+    if(added==none)return ECS_INVALID;
+    return exchange_components(w,e,removed,added,initial);
+}
+EcsStatus ecs_reserve_exchange(EcsWorld *w,EcsEntity e,EcsTypes removed,EcsComponent added){
+    if(added==none)return ECS_INVALID;
+    return exchange_components(w,e,removed,added,nullptr,true);
 }
 
 } // namespace veingine::ecs

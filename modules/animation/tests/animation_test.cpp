@@ -90,6 +90,11 @@ int main() {
     CHECK(!an::rig_palette(*rig,0,{3,0,0},&view));
     CHECK(!an::rig_palette(*rig,2,sample,&view));
     CHECK(!an::rig_palette(*rig,0,{0,1,NAN},&view));
+    CHECK(an::rig_palette_absolute(*rig,2,3,.25f,&view)&&view.first==rig->clips[0].frames+4&&
+          view.second==rig->clips[1].frames&&view.fraction==.25f&&view.joint_count==2);
+    const auto previous_view=view;
+    CHECK(!an::rig_palette_absolute(*rig,4,0,.5f,&view)&&view.first==previous_view.first);
+    CHECK(!an::rig_palette_absolute(*rig,0,1,NAN,&view));
 
     CHECK(rejected(server,type,bytes,sizeof(bytes)-1));
     memcpy(bad,bytes,sizeof(bytes));

@@ -53,6 +53,28 @@ void read_stains(lua_State *l,VisualParse &p,VisualConfig &c){
     }
     lua_pop(l,2);
 }
+const VisualResourceModel *resource_models(lua_State *l,assets::AssetArena *arena,const VisualConfig &c,
+                                          const char *key,uint32_t *count,bool optional){
+    if(optional){
+        lua_read::field(l,1,key);const bool omitted=lua_isnil(l,-1);lua_pop(l,1);
+        if(omitted){*count=0;return nullptr;}
+    }
+    *count=array(l,1,key,max_array_size<VisualResourceModel>());
+    auto *models=static_cast<VisualResourceModel *>(assets::asset_allocate(arena,size_t(*count)*sizeof(VisualResourceModel),alignof(VisualResourceModel)));
+    require(l,!*count||models,"resource model budget");
+    for(uint32_t i=0;i<*count;++i){
+        lua_rawgeti(l,-1,int(i+1));require(l,lua_istable(l,-1),"resource model table");
+        const int t=lua_gettop(l);auto &m=models[i];m={};
+        if(optional)lua_read::keys(l,t,{"resource","mesh"});
+        string(l,t,"resource",m.resource,sizeof(m.resource));string(l,t,"mesh",m.mesh,sizeof(m.mesh));
+        if(optional)require(l,lua_read::key_valid(m.resource,strlen(m.resource)),"invalid ground resource key");
+        uint32_t material{};require(l,visual_find_material(c,m.mesh,&material),"resource mesh binding missing");lua_pop(l,1);
+    }
+    lua_pop(l,1);
+    if(*count)qsort(models,*count,sizeof(VisualResourceModel),[](const void *a,const void *b){return strcmp(static_cast<const VisualResourceModel *>(a)->resource,static_cast<const VisualResourceModel *>(b)->resource);});
+    for(uint32_t i=1;i<*count;++i)require(l,strcmp(models[i-1].resource,models[i].resource)!=0,"duplicate resource model");
+    return models;
+}
 int parse_visuals(lua_State *l) {
     auto &p=*static_cast<VisualParse *>(script::script_native_context(l));
     require(l,!p.assigned&&lua_istable(l,1),"one visual_config table required");
@@ -244,19 +266,8 @@ int parse_visuals(lua_State *l) {
         }
         lua_pop(l,1);
     }
-    c.deposit_model_count=array(l,1,"deposit_models",max_array_size<VisualDepositModel>());
-    auto *models=static_cast<VisualDepositModel *>(assets::asset_allocate(p.arena,size_t(c.deposit_model_count)*sizeof(VisualDepositModel),alignof(VisualDepositModel)));
-    require(l,!c.deposit_model_count||models,"deposit model budget");
-    for(uint32_t i=0;i<c.deposit_model_count;++i){
-        lua_rawgeti(l,-1,int(i+1));require(l,lua_istable(l,-1),"deposit model table");
-        const int t=lua_gettop(l);auto &m=models[i];m={};
-        string(l,t,"resource",m.resource,sizeof(m.resource));string(l,t,"mesh",m.mesh,sizeof(m.mesh));
-        uint32_t material{};require(l,visual_find_material(c,m.mesh,&material),"deposit mesh binding missing");lua_pop(l,1);
-    }
-    lua_pop(l,1);
-    if(c.deposit_model_count)qsort(models,c.deposit_model_count,sizeof(VisualDepositModel),[](const void *a,const void *b){return strcmp(static_cast<const VisualDepositModel *>(a)->resource,static_cast<const VisualDepositModel *>(b)->resource);});
-    for(uint32_t i=1;i<c.deposit_model_count;++i)require(l,strcmp(models[i-1].resource,models[i].resource)!=0,"duplicate deposit resource model");
-    c.deposit_models=models;
+    c.deposit_models=resource_models(l,p.arena,c,"deposit_models",&c.deposit_model_count,false);
+    c.ground_models=resource_models(l,p.arena,c,"ground_models",&c.ground_model_count,true);
     c.scenery_count=array(l,1,"scenery",max_array_size<VisualScenery>());
     auto *scenery=static_cast<VisualScenery *>(assets::asset_allocate(p.arena,size_t(c.scenery_count)*sizeof(VisualScenery),alignof(VisualScenery)));
     require(l,!c.scenery_count||scenery,"scenery budget");
@@ -356,6 +367,27 @@ int parse_visuals(lua_State *l) {
                 require(l,work==contact,"work clip and contact must be paired");
                 e.work_clip=work?integer(l,wt,"work_clip",1,INT_MAX)-1:UINT32_MAX;
                 if(work)e.work_contact=lua_read::real(l,wt,"work_contact",.001f,.999f);
+                optional_string_field(l,wt,"fit_slot",e.fit_slot,sizeof(e.fit_slot));
+                lua_read::field(l,wt,"fits");const bool fitted=!lua_isnil(l,-1);lua_pop(l,1);
+                require(l,fitted==bool(*e.fit_slot),"wearable fit slot and variants must be paired");
+                if(fitted){
+                    require(l,*e.mesh&&strcmp(e.slot,e.fit_slot),"wearable fit requires a core and another slot");
+                    e.fit_count=array(l,wt,"fits",max_array_size<VisualWearableFitDef>());
+                    auto *fits=static_cast<VisualWearableFitDef *>(assets::asset_allocate(p.arena,size_t(e.fit_count)*sizeof(VisualWearableFitDef),alignof(VisualWearableFitDef)));
+                    require(l,e.fit_count&&fits,"wearable fits must be nonempty and bounded");e.fits=fits;
+                    for(uint32_t k=0;k<e.fit_count;++k){
+                        lua_rawgeti(l,-1,int(k+1));require(l,lua_istable(l,-1),"wearable fit");
+                        auto &f=fits[k];string(l,lua_gettop(l),"resource",f.resource,sizeof(f.resource));
+                        string(l,lua_gettop(l),"mesh",f.mesh,sizeof(f.mesh));
+                        require(l,*f.resource&&*f.mesh&&visual_find_material(c,f.mesh,&m),"missing wearable fit binding");
+                        lua_pop(l,1);
+                    }
+                    lua_pop(l,1);
+                    qsort(fits,e.fit_count,sizeof(VisualWearableFitDef),[](const void *a,const void *b){
+                        return strcmp(static_cast<const VisualWearableFitDef *>(a)->resource,static_cast<const VisualWearableFitDef *>(b)->resource);
+                    });
+                    for(uint32_t k=1;k<e.fit_count;++k)require(l,strcmp(fits[k-1].resource,fits[k].resource),"duplicate wearable fit resource");
+                }
                 lua_pop(l,1);
             }
             lua_pop(l,1);
@@ -365,6 +397,25 @@ int parse_visuals(lua_State *l) {
             });
             for(uint32_t j=1;j<r.wearable_count;++j)require(l,strcmp(wearables[j-1].slot,wearables[j].slot)||
                 strcmp(wearables[j-1].resource,wearables[j].resource),"duplicate slot/resource wearable");
+        }
+        lua_read::field(l,t,"ground_pickups");const bool has_pickups=!lua_isnil(l,-1);lua_pop(l,1);
+        if(has_pickups){
+            r.ground_pickup_count=array(l,t,"ground_pickups",max_array_size<VisualGroundPickupDef>());
+            auto *pickups=static_cast<VisualGroundPickupDef *>(assets::asset_allocate(p.arena,size_t(r.ground_pickup_count)*sizeof(VisualGroundPickupDef),alignof(VisualGroundPickupDef)));
+            require(l,!r.ground_pickup_count||pickups,"ground pickup binding budget");r.ground_pickups=pickups;
+            for(uint32_t j=0;j<r.ground_pickup_count;++j){
+                lua_rawgeti(l,-1,int(j+1));const int pt=lua_gettop(l);lua_read::keys(l,pt,{"slot","tool","resource","clip","contact_frame"});
+                auto &e=pickups[j];e={};string(l,pt,"slot",e.slot,sizeof(e.slot));string(l,pt,"tool",e.tool,sizeof(e.tool));
+                string(l,pt,"resource",e.resource,sizeof(e.resource));e.clip=integer(l,pt,"clip",1,INT_MAX)-1;
+                e.contact_frame=integer(l,pt,"contact_frame",1,INT_MAX);lua_pop(l,1);
+            }
+            lua_pop(l,1);
+            if(r.ground_pickup_count)qsort(pickups,r.ground_pickup_count,sizeof(*pickups),[](const void *a,const void *b){
+                const auto &x=*static_cast<const VisualGroundPickupDef *>(a),&y=*static_cast<const VisualGroundPickupDef *>(b);
+                const int slot=strcmp(x.slot,y.slot),tool=strcmp(x.tool,y.tool);return slot?slot:tool?tool:strcmp(x.resource,y.resource);
+            });
+            for(uint32_t j=1;j<r.ground_pickup_count;++j)require(l,strcmp(pickups[j-1].slot,pickups[j].slot)||strcmp(pickups[j-1].tool,pickups[j].tool)||
+                strcmp(pickups[j-1].resource,pickups[j].resource),"duplicate ground pickup binding");
         }
         lua_read::field(l,t,"sections");const bool has_sections=!lua_isnil(l,-1);lua_pop(l,1);
         if(has_sections){

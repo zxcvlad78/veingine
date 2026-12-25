@@ -86,9 +86,10 @@ bool authorize_move(const Orders *o,ecs::EcsEntity,ecs::EcsEntity,const OrderCom
 bool authorize_storage(const Orders *o,ecs::EcsEntity owner,ecs::EcsEntity,const OrderCommand &c,CombatVisible,void *,bool){
     return building(o,owner,c.target);
 }
-bool authorize_gather(const Orders *o,ecs::EcsEntity owner,ecs::EcsEntity,const OrderCommand &c,CombatVisible visible,void *context,bool accepting){
+bool authorize_gather(const Orders *o,ecs::EcsEntity owner,ecs::EcsEntity actor,const OrderCommand &c,CombatVisible visible,void *context,bool accepting){
     uint64_t left{};return (!accepting||!visible||visible(context,owner,c.source))&&building(o,owner,c.target)&&
-        inventory_deposit_remaining(logistics_inventory(o->logistics),c.source,&left)&&left>0;
+        inventory_deposit_remaining(logistics_inventory(o->logistics),c.source,&left)&&
+        (world_physical_inventory(*o->world,actor)?logistics_gather_tool_available(o->logistics,actor,c.source):left>0);
 }
 bool authorize_haul(const Orders *o,ecs::EcsEntity owner,ecs::EcsEntity,const OrderCommand &c,CombatVisible,void *,bool){
     return building(o,owner,c.source)&&building(o,owner,c.target)&&(c.source != c.target)&&
@@ -703,9 +704,10 @@ bool order_checkpoint_restore(Orders *o,const OrderCheckpointRow *rows,uint32_t 
             if(r.terminal_valid&&!order_kind(r.terminal_key,&q->terminal_kind)){ok=false;break;}
             const auto *m=get<MoveOrder>(o,n.actor,w.movement);
             if(r.route_matches)q->route=m->route;
-            // A detached arrival/stale route is not equal to the empty handle:
-            // observe_storage distinguishes waiting on arrival from idle.
-            else if(r.running&&movement_channel(n.command.kind))q->route={UINT32_MAX,1};
+            // Preserve the saved detached relationship even for a terminal
+            // movement row. An empty handle would compare equal to the empty
+            // restored route and change route_matches on the next save.
+            else if(movement_channel(n.command.kind))q->route={UINT32_MAX,1};
             route_monitor_checkpoint_restore(r,*m,revision,&q->progress,&q->failed_access);
         }else{
             auto *q=queue(o,n.actor);if(!q){ok=false;break;}
@@ -714,6 +716,15 @@ bool order_checkpoint_restore(Orders *o,const OrderCheckpointRow *rows,uint32_t 
     }
     if(ok)o->ticket=ticket;
     free(native);return ok;
+}
+bool orders_active_logistics(const Orders *o,ecs::EcsEntity actor,ecs::EcsEntity owner){
+    const auto *q=o?queue(o,actor):nullptr;
+    return q&&q->running&&q->owner==owner&&(q->active.kind==ORDER_GATHER||q->active.kind==ORDER_HAUL)&&
+           checkpoint_active_supported(o,actor,owner,q->active);
+}
+bool orders_active_construction(const Orders *o,ecs::EcsEntity actor,ecs::EcsEntity owner){
+    const auto *q=o?queue(o,actor):nullptr;
+    return q&&q->running&&q->owner==owner&&q->active.kind==ORDER_CONSTRUCT&&checkpoint_active_supported(o,actor,owner,q->active);
 }
 bool order_checkpoint_claim(const Orders *o,CheckpointComponents m){return o&&checkpoint_claim(m,o->component);}
 }

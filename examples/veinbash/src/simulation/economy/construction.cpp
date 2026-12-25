@@ -175,7 +175,14 @@ ConstructionStatus construction_deliver(Construction *c,ecs::EcsEntity owner,ecs
     const auto *m=get<MoveOrder>(c,worker,c->world->movement);
     if(!logistics_building_access(c->logistics,owner,site,&p)||!near(c,worker,p))return CONSTRUCTION_BLOCKED;
     if(!m||m->route.generation||logistics_busy(c,worker))return CONSTRUCTION_BUSY;
-    return inventory_status(inventory_transfer(logistics_inventory(c->logistics),owner,worker,site,amount));
+    auto *stock=logistics_inventory(c->logistics);
+    if(world_physical_inventory(*c->world,worker)){
+        InventoryCarrier carrier{};uint64_t held{};
+        if(!inventory_choose_carrier(stock,owner,worker,amount.resource,true,&carrier)||
+           !inventory_endpoint_quantity(stock,carrier.endpoint,amount.resource,&held)||held<amount.quantity)return CONSTRUCTION_INSUFFICIENT;
+        return inventory_status(inventory_transfer_endpoint(stock,owner,carrier.endpoint,{site,inventory_no_item},amount));
+    }
+    return inventory_status(inventory_transfer(stock,owner,worker,site,amount));
 }
 ConstructionStatus construction_assign(Construction *c,ecs::EcsEntity owner,ecs::EcsEntity worker,
                                        ecs::EcsEntity site,bool replace_order) {
@@ -196,7 +203,7 @@ ConstructionStatus construction_assign(Construction *c,ecs::EcsEntity owner,ecs:
         t->status=CONSTRUCTION_INSUFFICIENT;return t->status;
     }
     LogisticsAccess p{};
-    if(!logistics_building_access(c->logistics,owner,site,&p))return CONSTRUCTION_INVALID;
+    if(!logistics_construction_access(c->logistics,owner,site,&p))return CONSTRUCTION_INVALID;
     if(near(c,worker,p)){
         if(actors_stop(c->actors,owner,&worker,1)!=ACTORS_OK)return CONSTRUCTION_INVALID;
         t->phase=CONSTRUCTION_WORKING;t->route={};
@@ -282,7 +289,7 @@ bool construction_tick(Construction *c,uint64_t dt) {
             }
             if(logistics_busy(c,t.worker)){pause(c,t,CONSTRUCTION_INTERRUPTED,false);continue;}
             LogisticsAccess p{};
-            if(!logistics_building_access(c->logistics,t.owner,site,&p)){
+            if(!logistics_construction_access(c->logistics,t.owner,site,&p)){
                 pause(c,t,CONSTRUCTION_INVALID,true);continue;
             }
             const auto *m=get<MoveOrder>(c,t.worker,c->world->movement);

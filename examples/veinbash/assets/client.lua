@@ -22,7 +22,7 @@ client_config{
  -- Retained main menu: dimensions in logical pixels, width as viewport percent.
  menu={title="VEINBASH",background="ui/menu_backdrop.tex",start="Singleplayer",settings="Settings",connect="Connect (Local)",exit="Exit",
   connect_title="Connect to server",address_label="Address",port_label="Port",connect_scope="Local development or remote TLS with a private seat ticket.",
-  connect_invalid="Enter IP or localhost and port 1-65535. Remote requires TLS and seat ticket.",connect_mods="Remote diagnostic does not support selected mods yet.",connect_failed="Connection failed. Check address, port, map, seed and credentials.",connect_button="Connect",connect_host="127.0.0.1",connect_height=460,width_percent=88,max_width=720,height=550,
+  connect_invalid="Enter IP or localhost and port 1-65535. Remote requires TLS and seat ticket.",connect_mods="Selected content is currently supported only in local play.",connect_failed="Connection failed. Check address, port, map, seed and credentials.",connect_button="Connect",connect_host="127.0.0.1",connect_height=460,width_percent=88,max_width=720,height=550,
   padding=34,frame_border=14,gap=12,title_height=70,map_height=40,button_height=66,title_font=52,map_font=25,button_font=29,
   settings_title="Settings",foreground_label="Foreground FPS",background_label="Background FPS",
   volume_label="Master volume",fullscreen_label="Fullscreen",apply_label="Apply",cancel_label="Cancel",

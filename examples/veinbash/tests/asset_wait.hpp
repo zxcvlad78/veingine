@@ -20,4 +20,14 @@ inline bool wait_asset(veingine::assets::AssetServer *server, veingine::assets::
         nanosleep(&pause, nullptr);
     }
 }
+// Request one authored fixture asset and wait for its exact ready state.
+inline bool request_ready_asset(veingine::assets::AssetServer *server,veingine::assets::AssetTypeId type,
+                                const char *key,const void *bytes,size_t size,uint32_t timeout_ms,veingine::assets::AssetHandle *out){
+    if(!out)return false;
+    veingine::assets::AssetHandle handle{};veingine::assets::AssetInfo info{};
+    const auto rc=bytes?veingine::assets::asset_request_memory(server,type,key,0,bytes,size,&handle):
+                        veingine::assets::asset_request(server,type,key,0,&handle);
+    if(rc!=veingine::assets::ASSET_OK||!wait_asset(server,handle,&info,timeout_ms)||info.state!=veingine::assets::ASSET_READY)return false;
+    *out=handle;return true;
+}
 } // namespace veinbash_test

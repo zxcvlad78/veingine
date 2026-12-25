@@ -170,12 +170,13 @@ local conf={title='Test',scenario_title='Test',console={enabled=true,local_eval=
   {key="ui.attack",label="Attack",help="Attack a visible enemy; right-click also uses context.",hint="A",keyboard=true,tile=36},
   {key="ui.gather",label="Gather",help="Gather from a resource matching each equipped tool. Shift queues.",hint="D",keyboard=true,tile=15},
   {key="ui.construct",label="Construct",help="Assign one eligible worker to an owned unfinished site.",hint="RMB",keyboard=false,tile=10},
-  {key="ui.focus",label="Focus",help="Center camera on the selection.",hint="F",keyboard=true,tile=34}
+  {key="ui.focus",label="Focus",help="Center camera on the selection.",hint="F",keyboard=true,tile=34},
+  {key="ui.cancel_recipe",label="Cancel production",help="Cancel the current recipe.",hint="Click",keyboard=false,tile=14}
  },colors={clear={0,0,0},light={1,1,1},ambient={1,1,1},ground={0,0,0},
  rough={0,0,0},blocked={0,0,0},ui_panel={0,0,0},ui_accent={1,1,1},ui_text={1,1,1},ui_muted={0,0,0},ui_valid={0,1,0},ui_warning={1,0,0},map_path={.5,.4,.3},map_obstacle={.1,.2,.1}}}
 )LUA";
     char source[16384]{};
-    const char *variants[]{"conf.menu.background='custom/menu.tex'; conf.menu.settings_help={foreground='A\\nB',background='C',volume='D',fullscreen='E',delay_ms=123,font=18,padding=7,border=2,spacing=3}; conf.hud_art.top_resources={'test_b','test_a'}; conf.frame_hz=30; conf.actions[1],conf.actions[2]=conf.actions[2],conf.actions[1]; conf.actions[2].label='Advance'; client_config(conf)","table.remove(conf.actions,10); client_config(conf)","conf.tick_hz=60; client_config(conf)",
+    const char *variants[]{"conf.menu.background='custom/menu.tex'; conf.menu.settings_help={foreground='A\\nB',background='C',volume='D',fullscreen='E',delay_ms=123,font=18,padding=7,border=2,spacing=3}; conf.hud_art.top_resources={'test_b','test_a'}; conf.frame_hz=30; conf.actions[1],conf.actions[2]=conf.actions[2],conf.actions[1]; conf.actions[2].label='Advance'; client_config(conf)","table.remove(conf.actions,10); client_config(conf)","table.remove(conf.actions,#conf.actions); client_config(conf)","conf.tick_hz=60; client_config(conf)",
         "conf.group_input={'1','1'}; client_config(conf)","conf.group_double_click_ms=0; client_config(conf)","conf.fog_memory_darkness=1.1; client_config(conf)","conf.fog_budget_mib=8; client_config(conf)","conf.frame_hz=61; client_config(conf)","conf.console=nil; client_config(conf)","conf.console.line_bytes=4097; client_config(conf)","conf.console.local_eval=1; client_config(conf)","conf.console.debug.labels[11]=nil; client_config(conf)","conf.console.debug.refresh_ms=0; client_config(conf)","conf.console.custom={{key='a',help='x',source='x.lua'},{key='a',help='y',source='y.lua'}}; client_config(conf)","conf.console.custom={{key='x',help='bad',source='../x.lua'}}; client_config(conf)","conf.console.schema_source_bytes=0; client_config(conf)","conf.console.custom={{key='x',help='bad',source='x.lua',schema='../x.txt'}}; client_config(conf)","conf.console.custom={{key='x',help='bad',source='x.lua',schema=true}}; client_config(conf)","conf.console.enabled=false; conf.console.local_eval=true; client_config(conf)","conf.frame_hz=0; client_config(conf)","conf.background_frame_hz=61; client_config(conf)",
         "conf.presentation=nil; client_config(conf)","conf.presentation.max_entities=0; client_config(conf)","conf.presentation.max_components=-1; client_config(conf)","conf.presentation.max_archetypes=65537; client_config(conf)","conf.presentation.max_entities=1.5; client_config(conf)","conf.presentation.extra=1; client_config(conf)",
         "conf.session_menu=nil; client_config(conf)","conf.session_menu.rows=16; client_config(conf)","conf.menu.background='../escape.tex'; client_config(conf)","conf.menu.background=true; client_config(conf)","conf.menu.background=''; client_config(conf)","conf.menu=nil; client_config(conf)","conf.menu.height=160; client_config(conf)","conf.menu.connect_host='example.org'; client_config(conf)","conf.menu.connect_height=280; client_config(conf)","conf.menu.frame_border=24; client_config(conf)","conf.menu.title_font=73; client_config(conf)","conf.menu.settings_step=0; client_config(conf)","conf.menu.settings_height=280; client_config(conf)","conf.menu.exit=''; client_config(conf)",
@@ -210,8 +211,98 @@ local conf={title='Test',scenario_title='Test',console={enabled=true,local_eval=
         }else if(i==1){
             c=static_cast<const v::ClientConfig *>(a::asset_get(server,handle,type));
             check(c&&c->action_count==v::HUD_ACTION_COUNT-1&&!c->menu.background[0]&&!c->menu.settings_help.present&&!c->actions[v::HUD_EQUIP].present&&c->actions[v::HUD_MOVE].present,"authored action subset remains valid");
+        }else if(i==2){
+            c=static_cast<const v::ClientConfig *>(a::asset_get(server,handle,type));
+            check(c&&c->action_count==v::HUD_ACTION_COUNT-1&&!c->actions[v::HUD_CANCEL_RECIPE].present,"older view may omit local recipe cancel action");
         }else check(info.state==a::ASSET_FAILED&&!a::asset_get(server,handle,type),"invalid view config rejected");
         check(a::asset_release(server,handle)==a::ASSET_OK,"fixture release");
+    }
+    const char inspection_fixture[]=R"LUA(
+conf.inventory_popup={input='I',open='Inventory',title='Inventory',close='Close',equip='Equip',unequip='Unequip',hint='Drag',carried='Cargo',equipment='Equipment',empty='Empty',
+ width_percent=94,max_width=1060,height_percent=90,max_height=680,padding=18,gap=6,row_height=42,font_size=17,frame_border=12,storage_max_width=480,storage_max_height=360,drag_threshold=6,drag_preview_size=36,drag_target_percent=12,
+ physical={vicinity='Vicinity',read_only='Read only',body_load='Body load',capacity='Capacity',portrait_size=96,
+ inspect={target_width=224,target_height=352,refresh_hz=15,display_height=300,min_vicinity_rows=1,yaw=.4,pitch=.12,margin=1.12}}}
+)LUA";
+    const char *inspection_variants[]{
+        "conf.window_height=540; client_config(conf)",
+        "conf.inventory_popup.physical.inspect=nil; client_config(conf)",
+        "conf.inventory_popup.physical.inspect.target_width=513; client_config(conf)",
+        "conf.inventory_popup.physical.inspect.target_height=0; client_config(conf)",
+        "conf.inventory_popup.physical.inspect.refresh_hz=0; client_config(conf)",
+        "conf.inventory_popup.physical.inspect.margin=.5; client_config(conf)",
+        "conf.inventory_popup.physical.inspect.display_height=384; client_config(conf)",
+        "conf.inventory_popup.physical.inspect.min_vicinity_rows=0; client_config(conf)",
+        "conf.inventory_popup.physical.inspect.extra=true; client_config(conf)",
+        "conf.window_height=539; client_config(conf)"};
+    for(unsigned i=0;i<sizeof(inspection_variants)/sizeof(*inspection_variants);++i){
+        const int n=snprintf(source,sizeof(source),"%s%s%s",prefix,inspection_fixture,inspection_variants[i]);
+        check(n>0&&size_t(n)<sizeof(source),"inspection fixture source");
+        check(a::asset_request_memory(server,type,"inspection_fixture.lua",i,source,size_t(n),&handle)==a::ASSET_OK&&
+              veinbash_test::wait_asset(server,handle,&info,5000),"inspection fixture completion");
+        if(i<2){
+            c=static_cast<const v::ClientConfig *>(a::asset_get(server,handle,type));
+            check(c&&c->inventory_popup.physical.present&&c->inventory_popup.physical.portrait_size==96,
+                  "previous physical portrait compatibility");
+            const auto &inspect=c->inventory_popup.physical.inspect;
+            check(!i?(v::portrait_inspection_valid(inspect)&&inspect.target_width==224&&inspect.target_height==352&&inspect.refresh_hz==15&&
+                  inspect.display_height==300&&c->window_height==540):!inspect.present,"opt-in bounded authored full-body inspection");
+        }else check(info.state==a::ASSET_FAILED,"malformed inspection configuration rejected");
+        check(a::asset_release(server,handle)==a::ASSET_OK,"inspection fixture release");
+    }
+    const char quantity_fixture[]=R"LUA(
+conf.inventory_popup.physical.grid={heading='Compartment',unavailable='Unavailable',hint='Drag',rotate_input='R',fits='Fits',blocked='Blocked',max_cells=32,cell_px=64,min_cell_px=24,height_percent=90,
+ quantity={input='Left Shift',title='Move quantity',confirm='Move',cancel='Cancel',invalid='Invalid amount',width=360}}
+)LUA";
+    const char *quantity_variants[]{
+        "client_config(conf)",
+        "conf.inventory_popup.physical.grid.quantity=nil; client_config(conf)",
+        "conf.inventory_popup.physical.grid.quantity.width=0; client_config(conf)",
+        "conf.inventory_popup.physical.grid.quantity.width=1061; client_config(conf)",
+        "conf.inventory_popup.physical.grid.quantity.input=''; client_config(conf)",
+        "conf.inventory_popup.physical.grid.quantity.confirm=''; client_config(conf)",
+        "conf.inventory_popup.physical.grid.quantity.extra=true; client_config(conf)",
+        "conf.inventory_popup.row_height=64; conf.inventory_popup.physical.inspect=nil; conf.inventory_popup.physical.grid.height_percent=50; client_config(conf)"};
+    for(unsigned i=0;i<sizeof(quantity_variants)/sizeof(*quantity_variants);++i){
+        const int n=snprintf(source,sizeof(source),"%s%s%s%s",prefix,inspection_fixture,quantity_fixture,quantity_variants[i]);
+        check(n>0&&size_t(n)<sizeof(source),"quantity fixture source");
+        check(a::asset_request_memory(server,type,"quantity_fixture.lua",i,source,size_t(n),&handle)==a::ASSET_OK&&
+              veinbash_test::wait_asset(server,handle,&info,5000),"quantity fixture completion");
+        if(i<2){
+            c=static_cast<const v::ClientConfig *>(a::asset_get(server,handle,type));
+            check(c&&c->inventory_popup.physical.grid.present,"legacy grid remains valid");
+            const auto &q=c->inventory_popup.physical.grid.quantity;
+            check(!i?(q.present&&q.width==360&&!strcmp(q.input,"Left Shift")&&!strcmp(q.title,"Move quantity")):!q.present,
+                  "opt-in authored quantity settings");
+        }else check(info.state==a::ASSET_FAILED,"malformed quantity settings rejected");
+        check(a::asset_release(server,handle)==a::ASSET_OK,"quantity fixture release");
+    }
+    const char layout_fixture[]=R"LUA(
+conf.inventory_popup.physical.layout={character='Character',no_storage='No container equipped',all='All',ground='Ground',bodies='Bodies',storage='Storage',
+ vicinity_weight=3,character_weight=3,equipment_weight=5,slot_columns=4,slot_min_width=76,slot_height=80,slot_icon=48,slot_visible_rows=3}
+conf.inventory_popup.physical.inspect.display_height=512
+conf.inventory_popup.physical.grid.height_percent=96
+)LUA";
+    const char *layout_variants[]{
+        "client_config(conf)",
+        "conf.inventory_popup.physical.layout.slot_columns=0; client_config(conf)",
+        "conf.inventory_popup.physical.layout.slot_icon=76; client_config(conf)",
+        "conf.inventory_popup.physical.layout.vicinity_weight=1;conf.inventory_popup.physical.layout.character_weight=16;conf.inventory_popup.physical.layout.equipment_weight=16; client_config(conf)",
+        "conf.inventory_popup.physical.layout.ground=''; client_config(conf)",
+        "conf.inventory_popup.physical.layout.extra=true; client_config(conf)",
+        "conf.inventory_popup.physical.inspect=nil; client_config(conf)",
+        "conf.inventory_popup.physical.grid=nil; client_config(conf)",
+        "conf.inventory_popup.physical.grid.height_percent=50; client_config(conf)"};
+    for(unsigned i=0;i<sizeof(layout_variants)/sizeof(*layout_variants);++i){
+        const int n=snprintf(source,sizeof(source),"%s%s%s%s%s",prefix,inspection_fixture,quantity_fixture,layout_fixture,layout_variants[i]);
+        check(n>0&&size_t(n)<sizeof(source),"three-pane fixture source");
+        check(a::asset_request_memory(server,type,"physical_layout_fixture.lua",i,source,size_t(n),&handle)==a::ASSET_OK&&
+              veinbash_test::wait_asset(server,handle,&info,5000),"three-pane fixture completion");
+        if(!i){c=static_cast<const v::ClientConfig *>(a::asset_get(server,handle,type));
+            check(c&&c->inventory_popup.physical.layout.present&&c->inventory_popup.physical.layout.slot_columns==4&&
+                  c->inventory_popup.physical.inspect.display_height==512&&!strcmp(c->inventory_popup.physical.layout.storage,"Storage"),
+                  "valid optional physical three-pane layout and authored filter labels");
+        }else check(info.state==a::ASSET_FAILED,"invalid three-pane layout rejected");
+        check(a::asset_release(server,handle)==a::ASSET_OK,"three-pane fixture release");
     }
     a::AssetTypeId visual_type{};
     check(a::asset_register(server,v::visual_config_loader(),&visual_type)==a::ASSET_OK,"register visual schema");
@@ -281,6 +372,29 @@ conf.actor_profile_refs={{prefab="carrier",profile=rig.id}}
 
         }else check(info.state==a::ASSET_FAILED,"malformed cargo mapping rejected");
         check(a::asset_release(server,handle)==a::ASSET_OK,"attachment fixture release");
+    }
+    const char *fit_variants[]{
+        "rig.wearables[1].fit_slot='torso'; rig.wearables[1].fits={{resource='z',mesh='load.skmesh'},{resource='a',mesh='tool.skmesh'}}; visual_config(conf)",
+        "rig.wearables[1].fit_slot='torso'; visual_config(conf)",
+        "rig.wearables[1].fits={{resource='a',mesh='tool.skmesh'}}; visual_config(conf)",
+        "rig.wearables[1].fit_slot='held'; rig.wearables[1].fits={{resource='a',mesh='tool.skmesh'}}; visual_config(conf)",
+        "rig.wearables[1].fit_slot='torso'; rig.wearables[1].fits={}; visual_config(conf)",
+        "rig.wearables[1].fit_slot='torso'; rig.wearables[1].fits={{resource='a',mesh='tool.skmesh'},{resource='a',mesh='load.skmesh'}}; visual_config(conf)",
+        "rig.wearables[1].fit_slot='torso'; rig.wearables[1].fits={{resource='a',mesh='unknown.skmesh'}}; visual_config(conf)",
+        "rig.wearables[1].mesh=nil; rig.wearables[1].fit_slot='torso'; rig.wearables[1].fits={{resource='a',mesh='tool.skmesh'}}; visual_config(conf)"};
+    for(unsigned i=0;i<sizeof(fit_variants)/sizeof(*fit_variants);++i){
+        const int n=snprintf(source,sizeof(source),"%s%s%s",visual_prefix,attachment_fixture,fit_variants[i]);
+        check(n>0&&size_t(n)<sizeof(source),"wearable fit fixture source");
+        check(a::asset_request_memory(server,visual_type,"wearable_fit.lua",i,source,size_t(n),&handle)==a::ASSET_OK&&
+              veinbash_test::wait_asset(server,handle,&info,5000),"wearable fit fixture completion");
+        if(!i){
+            const auto *v=static_cast<const veingine::examples::veinbash::VisualConfig *>(a::asset_get(server,handle,visual_type));
+            check(v&&v->actor_rig_count==1&&v->actor_rigs[0].wearable_count==1,"wearable fit config");
+            const auto &w=v->actor_rigs[0].wearables[0];
+            check(w.fit_count==2&&!strcmp(w.fit_slot,"torso")&&!strcmp(w.fits[0].resource,"a")&&
+                  !strcmp(w.fits[1].mesh,"load.skmesh"),"authored wearable fit variants sorted");
+        }else check(info.state==a::ASSET_FAILED,"malformed wearable fit rejected");
+        check(a::asset_release(server,handle)==a::ASSET_OK,"wearable fit fixture release");
     }
     const char shared_body_fixture[]=R"LUA(
 local other={id="guard_profile",mesh=rig.mesh,rig=rig.rig,idle_clip=rig.idle_clip,move_clip=rig.move_clip,

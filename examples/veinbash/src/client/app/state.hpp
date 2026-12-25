@@ -6,6 +6,7 @@
 #include "client/render/portrait.hpp"
 #include "client/render/weather_fx.hpp"
 #include "client/render/selection_rings.hpp"
+#include "client/render/ground_view.hpp"
 #include "presentation/selection.hpp"
 #include "client/diagnostics/profile.hpp"
 #include "simulation/match/match.hpp"
@@ -62,6 +63,7 @@ struct Client {
     MinimapMarkerCache minimap_cache{};
     r3::Bounds3D *deposit_bounds{};uint8_t *deposit_bounds_valid{},*deposit_seen{};bool deposit_bounds_ready{};
     PresentationWorld present{};
+    GroundPresentation ground_view{};
     r3::RenderComponents render_ids{};
     ecs::EcsComponent lod_id{};
     r3::LodStats lod_stats{};

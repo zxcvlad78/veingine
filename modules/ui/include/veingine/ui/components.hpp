@@ -36,6 +36,7 @@ enum class TextAlign : uint8_t { Left, Center, Right };
 struct TextLayout {
     TextAlign align = TextAlign::Left;
     bool vertical_center = false;
+    bool ellipsize = false; // opt-in single-line width fit; default remains unchanged
 };
 struct ImageNode {
     ui::UiTexture texture;
@@ -45,8 +46,12 @@ struct ImageNode {
 };
 // Opaque semantic identity, not a pointer or a transient physical row index.
 // The caller advances revision whenever the bound payload/target changes.
-struct DragToken {uint64_t type{},key[2]{},revision{};};
-struct DragSource {DragToken token{};float threshold{};ImageNode preview{};UiPoint preview_offset{};bool enabled{};};
+// Source revision and optional independent gesture-context revision.
+struct DragToken {uint64_t type{},key[2]{},revision{},scope{};};
+inline bool operator==(const DragToken &a,const DragToken &b){
+    return a.type==b.type&&a.key[0]==b.key[0]&&a.key[1]==b.key[1]&&a.revision==b.revision&&a.scope==b.scope;
+}
+struct DragSource {DragToken token{};float threshold{};ImageNode preview{};UiPoint preview_offset{};bool enabled{};bool retain_when_scrolled{};};
 struct DropTarget {uint64_t accepted_type{};DragToken token{};bool enabled{};};
 struct Visibility {
     bool visible = true;
@@ -54,11 +59,11 @@ struct Visibility {
 struct ScrollPosition {
     float x, y;
 }; // typed scroll offset, clamped to content range
-// Fixed-height vertical list: direct VirtualRow children form a bounded
+// Fixed-height vertical list or uniform multi-column grid: direct VirtualRow children form a bounded
 // reusable pool, in Parent.order. No entity is required per logical item.
 // Revision must change when item identity/order changes, even at equal count.
 // Node must use overflow_y Scroll, authored height or flex allocation.
-struct VirtualList {uint32_t item_count{};float row_height{},row_gap{};uint64_t revision=1;};
+struct VirtualList {uint32_t item_count{};float row_height{},row_gap{};uint64_t revision=1;uint32_t columns=1;float column_gap{};};
 // Layout-owned binding output. UINT32_MAX means an unused pool row.
 // Consume changed and rebind row content after successful layout, before draw
 // or further input. No structural changes while the tree borrows components.

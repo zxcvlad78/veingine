@@ -58,6 +58,44 @@ bool projection_perspective(Matrix4 *out, float fov, float aspect, float n, floa
         q / aspect, 0, 0, 0, 0, q, 0, 0, 0, 0, (far + near) / depth, -1, 0, 0, (2 * far * near) / depth, 0};
     return projection_values(out, raw, 14);
 }
+bool perspective_fit_begin(PerspectiveFit *out,Vec3 back,Vec3 up){
+    PerspectiveFit fit{};Vec3 f{},r{},u{};
+    if(!out||!basis(back,{0,0,0},up,&f,&r,&u))return false;
+    fit.axes[0]=r;fit.axes[1]=u;fit.axes[2]={-f.x,-f.y,-f.z};fit.initialized=true;*out=fit;return true;
+}
+bool perspective_fit_add(PerspectiveFit *fit,Vec3 point){
+    if(!fit||!fit->initialized||!finite(point))return false;
+    double v[3]{};
+    for(unsigned i=0;i<3;++i){v[i]=dot(fit->axes[i],point);if(!isfinite(v[i]))return false;}
+    for(unsigned i=0;i<3;++i){
+        fit->min[i]=fit->populated?fmin(fit->min[i],v[i]):v[i];
+        fit->max[i]=fit->populated?fmax(fit->max[i],v[i]):v[i];
+    }
+    fit->populated=true;return true;
+}
+bool perspective_fit_view(const PerspectiveFit &fit,float fov,float aspect,float margin,View3D *out){
+    if(!out||!fit.initialized||!fit.populated||!perspective_valid(fov,aspect,1,2)||!isfinite(margin)||margin<1)return false;
+    double mid[3]{},half[3]{};
+    for(unsigned i=0;i<3;++i){
+        if(!finite(fit.axes[i])||!isfinite(fit.min[i])||!isfinite(fit.max[i])||fit.max[i]<fit.min[i])return false;
+        for(unsigned j=0;j<=i;++j)if(fabs(dot(fit.axes[i],fit.axes[j])-double(i==j))>1.e-5)return false;
+        half[i]=(fit.max[i]-fit.min[i])*.5;mid[i]=fit.min[i]+half[i];
+    }
+    const double t=tan(double(fov)*.5);
+    // The projected bounding box is conservative even when separate points
+    // define its depth and horizontal/vertical extrema.
+    const double front_gap=fmax(half[1]/t,half[0]/(t*aspect))*margin;
+    const double distance=half[2]+front_gap,near=front_gap*.5,far=distance+half[2]+front_gap*.5;
+    if(!(front_gap>0)||!isfinite(distance)||!isfinite(far)||far>FLT_MAX||near<=0)return false;
+    const auto &r=fit.axes[0],&u=fit.axes[1],&b=fit.axes[2];
+    const double target[]{r.x*mid[0]+u.x*mid[1]+b.x*mid[2],r.y*mid[0]+u.y*mid[1]+b.y*mid[2],r.z*mid[0]+u.z*mid[1]+b.z*mid[2]};
+    const double eye[]{target[0]+b.x*distance,target[1]+b.y*distance,target[2]+b.z*distance};
+    for(unsigned i=0;i<3;++i)if(!isfinite(target[i])||!isfinite(eye[i])||fabs(target[i])>FLT_MAX||fabs(eye[i])>FLT_MAX)return false;
+    const View3D view{{float(eye[0]),float(eye[1]),float(eye[2])},{float(target[0]),float(target[1]),float(target[2])},u,
+        fov,aspect,float(near),float(far)};
+    Matrix4 matrix{};if(!camera3d_matrix(&matrix,view))return false;
+    *out=view;return true;
+}
 bool projection_orthographic(Matrix4 *out, float l, float r, float b, float t, float n, float f) {
     if (!out || !isfinite(l) || !isfinite(r) || !isfinite(b) || !isfinite(t) || !isfinite(n) ||
         !isfinite(f) || !(r > l) || !(t > b) || !(f > n))

@@ -1,4 +1,5 @@
 #include "content/session_catalog.hpp"
+#include "content/content.hpp"
 #include "client/ui/session_selection.hpp"
 #include "asset_wait.hpp"
 #include "veingine/assets/raw_bytes.hpp"
@@ -120,12 +121,42 @@ session_catalog {version=1,maps={{key="test",name="Test",schemas={"schema/map.sc
           !strcmp(options.schema_keys[2],"schema/z.feature.schema"),
           "all launch paths own storage independently of destroyed catalog lease");
     ui_client::session_launch_close(launch);
+    // Explicit native inventory profile selection is catalog data, not a
+    // particular map/mod name. Legacy mode has exactly the old hash domain.
+    constexpr char profiles[]=R"LUA(
+local source={scenario="a",match="b",economy="c",visuals="d",environment="e",client="f",audio="g",impact_fx="h"}
+session_catalog{version=1,maps={{key="base",name="Base",sources=source},{key="modern",name="Modern",sources=source,inventory_profile="grid"}},
+mods={{key="carry",name="Carry",version={major=1,minor=0,patch=0},dependencies={},conflicts={},overrides={scenario="physical.lua"},inventory_profile="physical"},
+{key="pockets",name="Pockets",version={major=1,minor=0,patch=0},dependencies={},conflicts={},overrides={scenario="grid.lua"},inventory_profile="grid"}}})LUA";
+    a::AssetHandle profile_handle{};check(a::asset_request_memory(server,catalog_type,"profiles.lua",0,profiles,sizeof(profiles)-1,&profile_handle)==a::ASSET_OK&&ready(profile_handle),"actual profile catalog parse");
+    const auto *pc=static_cast<const v::SessionCatalog *>(a::asset_get(server,profile_handle,catalog_type));
+    uint8_t ps[2]{};uint32_t pr[2]{};const v::SessionMod *po[2]{};v::SessionResolved profile{};
+    check(pc&&v::session_resolve(*pc,"base",nullptr,0,ps,pr,po,2,&profile)==v::SESSION_RESOLVE_OK&&profile.inventory_profile==v::SessionInventoryProfile::legacy,"legacy map profile default");
+    const auto base_hash=v::session_selection_fingerprint(profile);auto changed_profile=profile;changed_profile.inventory_profile=v::SessionInventoryProfile::grid;
+    check(base_hash&&v::session_selection_fingerprint(changed_profile)!=base_hash,"same sources with different profile have different fingerprint");
+    const char *carry[]={"carry"},*pockets[]={"pockets"};
+    check(v::session_resolve(*pc,"modern",carry,1,ps,pr,po,2,&profile)==v::SESSION_RESOLVE_ROLE_CONFLICT&&
+          v::session_resolve(*pc,"base",pockets,1,ps,pr,po,2,&profile)==v::SESSION_RESOLVE_OK&&profile.inventory_profile==v::SessionInventoryProfile::grid&&
+          v::session_resolve(*pc,"base",carry,1,ps,pr,po,2,&profile)==v::SESSION_RESOLVE_OK&&profile.inventory_profile==v::SessionInventoryProfile::physical,"profile conflict and explicit override");
+    v::ContentLimits limits{};
+    check(v::session_inventory_limits(profile.inventory_profile,limits)&&limits.physical_inventory_profile&&!limits.storage_grid_profile&&
+          v::session_inventory_limits(v::SessionInventoryProfile::grid,limits)&&limits.physical_inventory_profile&&limits.storage_grid_profile&&
+          !v::session_inventory_limits(static_cast<v::SessionInventoryProfile>(255),limits)&&limits.storage_grid_profile&&
+          v::session_inventory_limits(v::SessionInventoryProfile::legacy,limits)&&!limits.physical_inventory_profile&&!limits.storage_grid_profile,"profile changes only native loader flags and rejects unknown");
+    ui_client::SessionSelection profile_ui{};ui_client::SessionLaunchPaths profile_launch{};ui_client::RunOptions profile_options{};
+    check(ui_client::session_selection_open(profile_ui,*pc)&&ui_client::session_selection_map(profile_ui,1)==v::SESSION_RESOLVE_OK&&
+          ui_client::session_selection_launch(profile_ui,profile_launch,profile_options)&&profile_options.inventory_profile==v::SessionInventoryProfile::grid&&
+          ui_client::session_selection_map(profile_ui,0)==v::SESSION_RESOLVE_OK&&ui_client::session_selection_launch(profile_ui,profile_launch,profile_options)&&
+          profile_options.inventory_profile==v::SessionInventoryProfile::legacy,"actual launch selection applies and resets profile");
+    ui_client::session_selection_close(profile_ui);ui_client::session_launch_close(profile_launch);check(a::asset_release(server,profile_handle)==a::ASSET_OK,"profile lease released");
     constexpr char invalid[]=R"LUA(session_catalog{version=1,maps={{key=7,name="bad",sources={}}},mods={}})LUA";
     constexpr char traversal[]=R"LUA(session_catalog{version=1,maps={{key="bad",name="bad",sources={scenario="../bad.lua",match="x",economy="x",visuals="x",environment="x",client="x",audio="x",impact_fx="x"}}},mods={}})LUA";
     constexpr char bad_schema_path[]=R"LUA(session_catalog{version=1,maps={{key="bad",name="Bad",sources={scenario="a",match="b",economy="c",visuals="d",environment="e",client="f",audio="g",impact_fx="h"},schemas={"../bad.schema"}}},mods={}})LUA";
     constexpr char duplicate_schema[]=R"LUA(session_catalog{version=1,maps={{key="bad",name="Bad",sources={scenario="a",match="b",economy="c",visuals="d",environment="e",client="f",audio="g",impact_fx="h"},schemas={"bad.schema","bad.schema"}}},mods={}})LUA";
     constexpr char too_many_schemas[]=R"LUA(local files={} for i=1,257 do files[i]="schema/"..i..".schema" end session_catalog{version=1,maps={{key="bad",name="Bad",sources={scenario="a",match="b",economy="c",visuals="d",environment="e",client="f",audio="g",impact_fx="h"},schemas=files}},mods={}})LUA";
-    const char *invalids[]{invalid,traversal,bad_schema_path,duplicate_schema,too_many_schemas};
+    constexpr char invalid_profile[]=R"LUA(session_catalog{version=1,maps={{key="bad",name="Bad",sources={scenario="a",match="b",economy="c",visuals="d",environment="e",client="f",audio="g",impact_fx="h"},inventory_profile="invented"}},mods={}})LUA";
+    constexpr char implicit_profile[]=R"LUA(session_catalog{version=1,maps={{key="base",name="Base",sources={scenario="a",match="b",economy="c",visuals="d",environment="e",client="f",audio="g",impact_fx="h"}}},mods={{key="bad",name="Bad",version={major=1,minor=0,patch=0},dependencies={},conflicts={},overrides={},inventory_profile="grid"}}})LUA";
+    const char *invalids[]{invalid,traversal,bad_schema_path,duplicate_schema,too_many_schemas,invalid_profile,implicit_profile};
     for(uint32_t i=0;i<sizeof(invalids)/sizeof(*invalids);++i){a::AssetHandle rejected{};check(a::asset_request_memory(server,catalog_type,"reject.lua",i,invalids[i],strlen(invalids[i]),&rejected)==a::ASSET_OK&&!ready(rejected),"manifest strict type/path rejection");}
     a::asset_server_destroy(server);puts("Session catalog: confined authored map, stable mod closure, exact version/conflict and root bytes PASS");
 }

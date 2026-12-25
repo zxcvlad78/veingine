@@ -104,6 +104,23 @@ static bool stats_equal(EcsStats a,EcsStats b){
     return a.entities==b.entities&&a.components==b.components&&a.archetypes==b.archetypes&&
         a.allocated_bytes==b.allocated_bytes;
 }
+static void reserve_exchange_contract(){
+    auto *w=ecs_create({8,8,3});check(w,"reserve exchange world");
+    const auto base=reg(w,ECS_ARCHETYPE),ground=reg(w,ECS_ARCHETYPE,true),payload=reg(w,ECS_SPARSE),other=reg(w,ECS_ARCHETYPE,true);
+    int value=9,default_payload=17;
+    check(ecs_require(w,ground,payload,&default_payload)==ECS_OK,"ground closure");
+    EcsEntity item{};check(ecs_spawn(w,{&base,1},&item)==ECS_OK&&ecs_set(w,item,base,&value)==ECS_OK,"existing exact entity");
+    const auto available=ecs_available_entities(w);
+    check(ecs_reserve_exchange(w,item,{},ground)==ECS_OK&&ecs_stats(w).archetypes==3&&
+          ecs_available_entities(w)==available&&!ecs_has(w,item,ground)&&!ecs_has(w,item,payload)&&read(w,item,base)==value,
+          "prospective exact closure reserves native storage without membership or entity mutation");
+    const auto reserved=ecs_stats(w);
+    check(ecs_reserve_exchange(w,item,{},other)==ECS_LIMIT&&!ecs_has(w,item,other)&&read(w,item,base)==value&&
+          ecs_add(w,item,ground,nullptr)==ECS_OK&&ecs_stats(w).archetypes==reserved.archetypes&&
+          ecs_stats(w).allocated_bytes==reserved.allocated_bytes&&read(w,item,payload)==17,
+          "full archetype budget still admits exact reserved closure without allocation");
+    ecs_destroy(w);
+}
 static void registration_bundle(){
     auto *w=ecs_create({8,3,8});
     check(w,"registration bundle world");const auto existing=reg(w,ECS_ARCHETYPE);
@@ -305,6 +322,40 @@ static void atomic_remove_many(){
     check(ecs_remove_many(w,e,{all,3})==ECS_NOT_FOUND&&read(w,e,keep)==value,"missing membership rejects atomically");
     ecs_destroy(w);
 }
+static void atomic_exchange(){
+    auto *w=ecs_create({8,9,8});check(w,"exchange world");
+    const auto keep=reg(w,ECS_ARCHETYPE),old=reg(w,ECS_SPARSE),added=reg(w,ECS_SPARSE),dense=reg(w,ECS_ARCHETYPE),
+        required=reg(w,ECS_SPARSE),retained=reg(w,ECS_SPARSE),conflict=reg(w,ECS_ARCHETYPE);
+    const int value=27,other_value=52;
+    check(ecs_require(w,added,dense,&value)==ECS_OK&&ecs_require(w,dense,required,&value)==ECS_OK&&
+          ecs_require(w,retained,keep)==ECS_OK&&ecs_require(w,conflict,old)==ECS_OK,"exchange dependencies");
+    const EcsComponent initial[]{keep,old,retained};EcsEntity e{},other{};
+    check(ecs_spawn(w,{initial,3},&e)==ECS_OK&&ecs_spawn(w,{initial,3},&other)==ECS_OK&&
+          ecs_set(w,e,keep,&other_value)==ECS_OK&&ecs_set(w,e,old,&value)==ECS_OK,"exchange source");
+    check(ecs_exchange(w,e,{&old,1},conflict,&value)==ECS_INVALID&&
+          ecs_exchange(w,e,{&keep,1},added,&value)==ECS_INVALID&&
+          ecs_exchange(w,e,{&old,1},retained,&value)==ECS_EXISTS&&
+          ecs_lock_structure(w)&&ecs_exchange(w,e,{&old,1},added,&value)==ECS_LIMIT,"exchange rejects conflict, existing and lock");
+    ecs_unlock_structure(w);
+    check(read(w,e,old)==value&&!ecs_has(w,e,added)&&!ecs_has(w,e,dense)&&read(w,e,keep)==other_value,"rejected exchange unchanged");
+    const auto before=ecs_stats(w).archetypes;EcsQuery q{};EcsBatch batch{};
+    check(ecs_query_begin(w,{}, {},&q)==ECS_OK&&ecs_exchange(w,e,{&old,1},added,&other_value)==ECS_OK&&
+          ecs_query_next(&q,&batch)==ECS_STALE&&ecs_stats(w).archetypes==before+1&&
+          !ecs_has(w,e,old)&&read(w,e,added)==other_value&&read(w,e,dense)==value&&read(w,e,required)==value&&
+          read(w,e,keep)==other_value&&ecs_has(w,e,retained)&&ecs_has(w,other,old),"one final exchange preserves unrelated values and identity");
+    const EcsComponent remove[]{added,dense,required};
+    check(ecs_exchange(w,e,{remove,3},old,&value)==ECS_OK&&read(w,e,old)==value&&
+          !ecs_has(w,e,added)&&!ecs_has(w,e,dense)&&!ecs_has(w,e,required)&&read(w,e,keep)==other_value,
+          "reverse mixed dense/sparse exchange");
+    ecs_destroy(w);
+    w=ecs_create({8,4,2});check(w,"bounded exchange world");
+    const auto a=reg(w,ECS_ARCHETYPE),b=reg(w,ECS_ARCHETYPE),c=reg(w,ECS_SPARSE);
+    const EcsComponent source[]{a,c};
+    check(ecs_spawn(w,{source,2},&e)==ECS_OK&&ecs_set(w,e,c,&value)==ECS_OK&&
+          ecs_exchange(w,e,{source,2},b,&value)==ECS_LIMIT&&ecs_has(w,e,a)&&read(w,e,c)==value&&!ecs_has(w,e,b),
+          "archetype capacity refusal preserves old membership");
+    ecs_destroy(w);
+}
 #if defined(VEINGINE_TEST_WRAP_ECS_ALLOC)
 static void injected_remove_many(){
     bool success=false;unsigned failures=0;
@@ -325,17 +376,38 @@ static void injected_remove_many(){
     }
     check(success&&failures>0,"remove allocation fault exercised");
 }
+static void injected_exchange(){
+    bool success=false;unsigned failures=0;
+    for(unsigned n=1;n<40;++n){
+        auto *w=ecs_create({8,8,8});check(w,"exchange OOM world");
+        const auto keep=reg(w,ECS_ARCHETYPE),old=reg(w,ECS_SPARSE),added=reg(w,ECS_SPARSE),dense=reg(w,ECS_ARCHETYPE);
+        const int value=57;check(ecs_require(w,added,dense,&value)==ECS_OK,"exchange OOM requirement");
+        const EcsComponent initial[]{keep,old};EcsEntity e{};
+        check(ecs_spawn(w,{initial,2},&e)==ECS_OK&&ecs_set(w,e,keep,&value)==ECS_OK&&ecs_set(w,e,old,&value)==ECS_OK,"exchange OOM source");
+        fail_alloc_countdown=n;const auto rc=ecs_exchange(w,e,{&old,1},added,&value);fail_alloc_countdown=0;
+        if(rc!=ECS_OK){
+            ++failures;check(rc==ECS_MEMORY&&ecs_alive(w,e)&&read(w,e,keep)==value&&read(w,e,old)==value&&
+               !ecs_has(w,e,added)&&!ecs_has(w,e,dense),"exchange OOM exact unchanged membership and payload");
+            check(ecs_exchange(w,e,{&old,1},added,&value)==ECS_OK,"exchange retry after OOM");
+        }else success=true;
+        check(ecs_alive(w,e)&&read(w,e,keep)==value&&!ecs_has(w,e,old)&&read(w,e,added)==value&&read(w,e,dense)==value,"exchange OOM postcondition");
+        ecs_destroy(w);if(success)break;
+    }
+    check(success&&failures>0,"exchange allocation fault exercised");
+}
 #endif
 int main() {
     graph();
     atomic_remove_many();
-    registration_bundle();
+    atomic_exchange();
+    registration_bundle();reserve_exchange_contract();
     aligned_requirement_defaults();
     failures();
 #if defined(VEINGINE_TEST_WRAP_ECS_ALLOC)
     bundle_allocation_failures();
     injected_allocation_failures();
     injected_remove_many();
+    injected_exchange();
 #endif
     wide();
     puts("Required components: mixed storage, precedence, cycles, deep dependency graph and atomic failures "

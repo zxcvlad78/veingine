@@ -12,7 +12,7 @@ constexpr schema::Property appearance_fields[]{
 #undef ACTION_FIELD
 bool valid_appearance(const void *p){
     const auto &v=*static_cast<const ActorVisualKey *>(p);
-    return v.appearance_code!=UINT64_MAX&&actor_action_sample_valid(v.action);
+    return v.appearance_code!=UINT64_MAX&&v.action.kind<=ACTOR_ACTION_STRIKE&&actor_action_sample_valid(v.action);
 }
 constexpr schema::Schema appearance{"veinbash.view.actor_visual","Visible actor appearance and action",appearance_fields,nullptr,
     {sizeof(ActorVisualKey),alignof(ActorVisualKey),ecs::ECS_ARCHETYPE},uint32_t(sizeof(appearance_fields)/sizeof(*appearance_fields)),false,valid_appearance};

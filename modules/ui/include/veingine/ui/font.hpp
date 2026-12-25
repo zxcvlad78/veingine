@@ -43,6 +43,11 @@ void ui_font_destroy(UiFontAtlas *);
 const UiGlyph *ui_font_glyph(const UiFont &, uint32_t codepoint);
 // Returns {0,0} for invalid metrics/input or overflowing measured extent.
 UiPoint ui_measure_text(const UiFont &, const char *, size_t bytes);
+// Single-line UTF-8 fit measured in unscaled font units. No allocation or
+// text mutation; a too-narrow suffix produces an empty visible line.
+inline constexpr char ui_ellipsis[]="...";
+struct UiTextFit {size_t prefix_bytes{};float prefix_width{},width{};bool ellipsis{};};
+bool ui_fit_text_line(const UiFont &,const char *,size_t bytes,float available,UiTextFit *);
 // Advances by one valid UTF-8 scalar; malformed sequence consumes one byte as U+FFFD.
 uint32_t ui_utf8_next(const char *, size_t bytes, size_t *offset);
 } // namespace veingine::ui

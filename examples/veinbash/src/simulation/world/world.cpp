@@ -95,7 +95,7 @@ namespace {
 bool metadata_schema(const schema::Schema *s){return s==&identity_schema||s==&mesh_schema||s==&appearance_schema||s==&cargo_visible_schema||s==&attack_damage_profile_schema||s==&locomotion_profile_schema||s==&armor_profile_schema;}
 bool register_bundle_payloads(World &w,uint32_t limit){
     uint32_t native_count{},custom_count{};
-    const auto *native=prefab_schemas(&native_count);
+    const auto *native=prefab_schemas(&native_count,w.content->physical_inventory_profile,w.content->storage_grid_profile);
     const auto *custom=schema::schema_bundle_data(w.content->schema_bundle,&custom_count);
     if(!custom||!custom_count||custom_count>limit||size_t(native_count)>SIZE_MAX/sizeof(schema::ComponentSpec))return false;
     auto *specs=static_cast<schema::ComponentSpec *>(calloc(native_count,sizeof(schema::ComponentSpec)));
@@ -126,6 +126,17 @@ bool register_bundle_payloads(World &w,uint32_t limit){
         if(!binding||binding->schema!=entry.schema)return false;
         *entry.id=binding->component;
     }
+    if(w.content->physical_inventory_profile){
+        const auto *physical=ecsdb::database_find(w.prefab_database,physical_inventory_schema.key);
+        const auto *lift=ecsdb::database_find(w.prefab_database,body_lift_schema.key);
+        if(!physical||physical->schema!=&physical_inventory_schema||!lift||lift->schema!=&body_lift_schema)return false;
+        w.physical_inventory=physical->component;w.body_lift=lift->component;
+    }
+    if(w.content->storage_grid_profile){
+        const auto *grid=ecsdb::database_find(w.prefab_database,storage_grid_schema.key);
+        if(!grid||grid->schema!=&storage_grid_schema)return false;
+        w.storage_grid=grid->component;
+    }
     w.prefab_draft=ecsdb::draft_create(w.prefab_database);
     return w.prefab_draft!=nullptr;
 }
@@ -149,6 +160,8 @@ bool register_prefab_payloads(World &w,uint32_t limit){
     bool ok=add(&health_schema,&w.health)&&add(&motion_schema,&w.motion)&&add(&vision_schema,&w.vision)&&
         add(&attack_schema,&w.attack)&&add(&footprint_schema,&w.footprint)&&
         add(&inventory_capacity_schema,&w.inventory_capacity)&&add(&interaction_access_schema,&w.interaction_access);
+    if(ok&&w.content->physical_inventory_profile)ok=add(&physical_inventory_schema,&w.physical_inventory)&&add(&body_lift_schema,&w.body_lift);
+    if(ok&&w.content->storage_grid_profile)ok=add(&storage_grid_schema,&w.storage_grid);
     for(uint32_t i=0;ok&&i<w.content->prefab_count;++i){const auto &p=w.content->prefabs[i];
         for(uint32_t j=0;ok&&j<p.component_count;++j){
             const auto *schema=p.components[j].schema;
@@ -204,10 +217,13 @@ const BuildingView *world_building_view(const World &w,ecs::EcsEntity e,Building
 }
 float world_health(const World &w,ecs::EcsEntity e){const auto *v=static_cast<const Health *>(ecs::ecs_get_const(w.ecs,e,w.health));return v?v->hp:0.f;}
 const InventoryCapacity *world_inventory_capacity(const World &w,ecs::EcsEntity e){return static_cast<const InventoryCapacity *>(ecs::ecs_get_const(w.ecs,e,w.inventory_capacity));}
+bool world_physical_inventory(const World &w,ecs::EcsEntity e){return w.physical_inventory!=UINT32_MAX&&ecs::ecs_has(w.ecs,e,w.physical_inventory);}
+const BodyLift *world_body_lift(const World &w,ecs::EcsEntity e){return w.body_lift==UINT32_MAX?nullptr:static_cast<const BodyLift *>(ecs::ecs_get_const(w.ecs,e,w.body_lift));}
 const InteractionAccess *world_interaction_access(const World &w,ecs::EcsEntity e){return static_cast<const InteractionAccess *>(ecs::ecs_get_const(w.ecs,e,w.interaction_access));}
 const Motion *world_motion(const World &w,ecs::EcsEntity e){return world_corpse(w,e)?nullptr:static_cast<const Motion *>(ecs::ecs_get_const(w.ecs,e,w.motion));}
 const Attack *world_attack(const World &w,ecs::EcsEntity e){return static_cast<const Attack *>(ecs::ecs_get_const(w.ecs,e,w.attack));}
-ecs::EcsStatus world_spawn_prefab(World &w,const PrefabDefinition &p,ecs::EcsTypes extras,uint32_t count,ecs::EcsEntity *out){
+namespace {
+ecs::EcsStatus prepare_prefab_draft(World &w,const PrefabDefinition &p,ecs::EcsTypes extras,ecs::EcsTypes *composition,uint32_t *effective_out){
     if(!w.prefab_draft||!w.prefab_database)return ecs::ECS_INVALID;
     ecsdb::draft_reset(w.prefab_draft);
     for(uint32_t i=0;i<p.component_count;++i){
@@ -233,7 +249,19 @@ ecs::EcsStatus world_spawn_prefab(World &w,const PrefabDefinition &p,ecs::EcsTyp
         if(at&&ids[at-1]==effective)return ecs::ECS_INVALID;
         ids[at]=effective;++n;
     }
-    const auto result=ecsdb::draft_spawn_many_with(w.prefab_draft,{ids,n},count,out);
+    *composition={ids,n};*effective_out=effective;return ecs::ECS_OK;
+}
+}
+ecs::EcsStatus world_reserve_prefab(World &w,const PrefabDefinition &p,ecs::EcsTypes extras,uint32_t capacity){
+    ecs::EcsTypes composition{};uint32_t effective{};
+    const auto rc=prepare_prefab_draft(w,p,extras,&composition,&effective);
+    return rc==ecs::ECS_OK?ecsdb::draft_reserve_with(w.prefab_draft,composition,capacity):rc;
+}
+ecs::EcsStatus world_spawn_prefab(World &w,const PrefabDefinition &p,ecs::EcsTypes extras,uint32_t count,ecs::EcsEntity *out){
+    ecs::EcsTypes composition{};uint32_t effective{};
+    const auto rc=prepare_prefab_draft(w,p,extras,&composition,&effective);
+    if(rc!=ecs::ECS_OK)return rc;
+    const auto result=ecsdb::draft_spawn_many_with(w.prefab_draft,composition,count,out);
     if(result!=ecs::ECS_OK)return result;
     const PrefabRef ref{&p};
     for(uint32_t i=0;i<count;++i)if(ecs::ecs_set(w.ecs,out[i],w.prefab,&ref)!=ecs::ECS_OK){for(uint32_t j=0;j<count;++j)ecs::ecs_despawn(w.ecs,out[j]);return ecs::ECS_INVALID;}

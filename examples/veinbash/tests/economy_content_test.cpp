@@ -264,6 +264,22 @@ return {version=3,prefabs={
         check(raw&&!economy_resolve(*raw,mixed,&d,1<<20,error,sizeof(error))&&!d.allocated_bytes,"reject missing native capacity/access required by action");
         check(a::asset_release(server,h)==a::ASSET_OK,"release invalid native layout");
     }
+    const char *work_variants[]{
+        "return {version=2,equipment_layouts={},construction_plans={{prefab='stockhouse',construction={duration_ns=1,inputs={{resource='item',quantity=1}},work_access={offset_x=0,offset_z=2,range=1}}}},deposits={},recipes={}}",
+        "return {version=2,equipment_layouts={},construction_plans={{prefab='stockhouse',construction={duration_ns=1,inputs={{resource='item',quantity=1}}}}},deposits={},recipes={}}",
+        "return {version=2,equipment_layouts={},construction_plans={{prefab='stockhouse',construction={duration_ns=1,inputs={{resource='item',quantity=1}},work_access={offset_x=0,offset_z=2,range=0}}}},deposits={},recipes={}}",
+        "return {version=2,equipment_layouts={},construction_plans={{prefab='stockhouse',construction={duration_ns=1,inputs={{resource='item',quantity=1}},work_access={offset_x=0,offset_z=2,range=1,unexpected=true}}}},deposits={},recipes={}}",
+        "return {version=2,equipment_layouts={},construction_plans={{prefab='stockhouse',construction={duration_ns=1,inputs={{resource='item',quantity=1}},work_access={offset_x=0/0,offset_z=2,range=1}}}},deposits={},recipes={}}"};
+    for(uint32_t i=0;i<sizeof(work_variants)/sizeof(*work_variants);++i){
+        raw=load(server,type,"construction-work-access.lua",work_variants[i],&h,&info);
+        if(i<2){
+            uint32_t building{};check(raw&&economy_resolve(*raw,mixed,&d,1<<20,error,sizeof(error))&&content_find_building(mixed,"stockhouse",&building),"valid construction work access");
+            const auto &native=*d.buildings[building];
+            check(native.access&&native.access->offset_x==2&&(!i?(native.work_access==&raw->plans[0].work_access&&native.work_access->offset_z==2):!native.work_access),"separate immutable authored work access, legacy omission");
+            economy_definitions_destroy(&d);
+        }else check(!raw&&info.state==a::ASSET_FAILED,"reject malformed construction work access");
+        check(a::asset_release(server,h)==a::ASSET_OK,"release construction work access fixture");
+    }
     content_destroy(&mixed);
     content_destroy(&c);
     if (argc == 2) {

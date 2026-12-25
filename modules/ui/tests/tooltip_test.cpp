@@ -58,7 +58,11 @@ int main(){
           input(inside,2500)&&input(inside,2600)&&ui_tree_tooltip(tree)==source);
     CHECK(ui_tree_popup_open(tree,popup)==TREE_OK&&layout()&&!ui_tree_tooltip(tree).generation&&
           input(inside,2700)&&input(inside,2800)&&!ui_tree_tooltip(tree).generation&&ui_tree_popup_close(tree,popup)==TREE_OK);
-    CHECK(input(inside,2900)&&input(inside,3000)&&ui_tree_tooltip(tree)==source);
+    EcsEntity modal_hint{};
+    CHECK(make(10,5,40,20,popup,0,&modal_hint)&&ecs_add(w,modal_hint,ids.tooltip,&hint)==ECS_OK&&layout()&&
+          ui_tree_popup_open(tree,popup)==TREE_OK&&layout()&&input({15,10},2810)&&input({15,10},2910)&&ui_tree_tooltip(tree)==modal_hint&&
+          layout()&&ui_tree_tooltip(tree)==modal_hint&&input(inside,2920)&&!ui_tree_tooltip(tree).generation&&ui_tree_popup_close(tree,popup)==TREE_OK);
+    CHECK(input(inside,3000)&&input(inside,3100)&&ui_tree_tooltip(tree)==source);
     viewport.width=98;CHECK(layout()&&!ui_tree_tooltip(tree).generation);
     CHECK(ecs_remove(w,source,ids.disabled)==ECS_OK&&layout()&&input(inside,3100)&&input(inside,3200)&&ui_tree_tooltip(tree)==source);
     CHECK(input(inside,3300,true,true)&&!ui_tree_tooltip(tree).generation&&input(inside,3400,true)&&

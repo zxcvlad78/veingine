@@ -9,7 +9,7 @@ struct InventoryLedger;
 bool armor_create(World &,const EconomyDefinitions &,InventoryLedger *,const ArmorConfig &,const DamageCatalog &,ArmorRuntime **);
 void armor_destroy(ArmorRuntime *);
 bool armor_begin(ArmorRuntime *,ecs::EcsEntity target);
-bool armor_hit_begin(ArmorRuntime *,AnatomyRegionRef);
+bool armor_hit_begin(ArmorRuntime *,AnatomyRegionRef,const AnatomyImpactPlan *plan=nullptr);
 // DamageTransmission callback: only staged scratch, no live writes.
 bool armor_transmit(void *,uint32_t type,double incident,double *transmitted);
 bool armor_hit_end(ArmorRuntime *);

@@ -48,7 +48,7 @@ bool decode(const Construction *c,const ConstructionCheckpointRow &r,Native *out
     if(r.worker){
         if(!owns_actor(c,t.owner,t.worker)||logistics_busy(c,t.worker))return false;
         const auto *m=static_cast<const MoveOrder *>(ecs::ecs_get_const(w.ecs,t.worker,w.movement));LogisticsAccess p{};
-        if(!m||!logistics_building_access(c->logistics,t.owner,n.site,&p))return false;
+        if(!m||!logistics_construction_access(c->logistics,t.owner,n.site,&p))return false;
         if(t.phase==CONSTRUCTION_WORKING){if(m->route.generation||m->state!=MOVE_IDLE||!near(c,t.worker,p))return false;}
         else if(r.route_link==route_current){
             if(!m->route.generation)return false;

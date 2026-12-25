@@ -9,6 +9,7 @@
 #include "veingine/platform/window.hpp"
 #include "veingine/renderer3d/asset.hpp"
 #include "veingine/renderer3d/system.hpp"
+#include "veingine/renderer3d/skin.hpp"
 #include "veingine/renderer3d/lod.hpp"
 #include "veingine/renderer3d/shadow.hpp"
 #include "veingine/scene/hierarchy.hpp"
@@ -76,7 +77,7 @@ int main() {
     check(p::window_open(&window, {"Skin palette", 64, 64, 3, 3, 0, true, false}, &we), we.message);
     auto *server = a::asset_server_create({nullptr, 8, 4, 8, 1, 128, 4096, 65536, 1024});
     g::TextureAssetSettings texture_settings{g::TextureFormat::rgba8, g::TextureFilter::nearest};
-    r::MeshAssetSettings mesh_settings{g::BufferUsage::immutable};
+    r::MeshAssetSettings mesh_settings{g::BufferUsage::immutable,true};
     a::AssetTypeId texture_type{}, mesh_type{}, palette_type{};
     check(server &&
               a::asset_register(server, g::texture_asset_loader(&texture_settings), &texture_type) ==
@@ -123,6 +124,11 @@ int main() {
     check(a::skinned_mesh_asset_encode(mesh_wire, sizeof(mesh_wire), vertices,3,indices,3,2,{bind,sizeof(bind)}),
           "mesh encode");
     const auto mh = request(server, mesh_type, "test.skmesh", mesh_wire, sizeof(mesh_wire));
+    const auto *meta=static_cast<const r::Mesh3D *>(a::asset_get(server,mh,mesh_type));
+    check(meta&&meta->influence_bounds&&meta->has_bind_bounds&&!meta->has_bounds&&
+          meta->influence_bounds[0].used&&meta->influence_bounds[1].used&&meta->skin_weight_min<=1&&meta->skin_weight_max>=1,
+          "optional shared joint envelope resident with the actual native GL mesh, not a culling override");
+
     const uint32_t high_indices[]{0,1,2,0,1,2};
     uint8_t high_wire[24+sizeof(bind)+sizeof(vertices)+sizeof(high_indices)]{};
     check(a::skinned_mesh_asset_encode(high_wire, sizeof(high_wire), vertices, 3,

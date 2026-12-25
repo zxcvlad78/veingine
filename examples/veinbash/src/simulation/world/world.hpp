@@ -29,6 +29,7 @@ struct World {
     ecs::EcsComponent health{}, motion{}, vision{}, attack{}, footprint{},inventory_capacity{},interaction_access{};
     ecs::EcsComponent map_object{}, occupancy{},corpse{};
     ecs::EcsComponent item_mass{UINT32_MAX},instance_item{UINT32_MAX},durability{UINT32_MAX};
+    ecs::EcsComponent physical_inventory{UINT32_MAX},body_lift{UINT32_MAX},storage_grid{UINT32_MAX};
     ecs::EcsEntity *map_objects{}; // derived authored index to actual ECS entity
     ecsdb::Database *prefab_database{};
     ecsdb::Draft *prefab_draft{};
@@ -80,11 +81,15 @@ float actor_collision_radius(const PrefabDefinition &,float body_scale);
 float actor_collision_radius(const World &,ecs::EcsEntity);
 float world_health(const World &,ecs::EcsEntity);
 const InventoryCapacity *world_inventory_capacity(const World &,ecs::EcsEntity);
+bool world_physical_inventory(const World &,ecs::EcsEntity);
+const BodyLift *world_body_lift(const World &,ecs::EcsEntity);
 const InteractionAccess *world_interaction_access(const World &,ecs::EcsEntity);
 const Motion *world_motion(const World &,ecs::EcsEntity);
 const Attack *world_attack(const World &,ecs::EcsEntity);
 // Spawn actual authored native payloads and native-only runtime metadata in one archetype.
 ecs::EcsStatus world_spawn_prefab(World &,const PrefabDefinition &,ecs::EcsTypes extras,uint32_t count,ecs::EcsEntity *out);
+// Cold exact prefab composition admission; no handles or portable IDs.
+ecs::EcsStatus world_reserve_prefab(World &,const PrefabDefinition &,ecs::EcsTypes extras,uint32_t capacity);
 float actor_max_collision_radius(const PrefabDefinition &);
 struct RouteHandle { uint32_t index, generation; };
 constexpr bool operator==(RouteHandle lhs, RouteHandle rhs) {

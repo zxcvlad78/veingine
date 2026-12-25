@@ -4,15 +4,21 @@
 #include "veingine/renderer3d/post.hpp"
 #include "veingine/renderer3d/system.hpp"
 namespace veingine::examples::veinbash {
+// Two independently cached color surfaces share one bounded render scratch
+// and actual actor entity list. The optional inspection surface allocates
+// only on first valid use and never submits while its modal is closed.
+struct PortraitSurface {
+    graphics::RenderTarget hdr{},display{};
+    ecs::EcsEntity entity{},source{};
+    uint64_t rendered_ns{},revision{};
+    uint32_t refreshed{},submitted{};
+    bool ready{};
+};
 struct ClientPortrait {
     renderer3d::RenderScratch *scratch{};
     renderer3d::RenderItem *items{};ecs::EcsEntity *children{};uint32_t capacity{};
-    graphics::RenderTarget hdr{},display{};
     PortraitSettings settings{};
-    ecs::EcsEntity entity{},source{};
-    uint64_t rendered_ns{};
-    uint32_t refreshed{},submitted{};
-    bool ready{};
+    PortraitSurface head{},inspection{};
 };
 bool client_portrait_create(ClientPortrait *, const ClientAssets &,const PortraitSettings &,graphics::RenderError *);
 void client_portrait_destroy(ClientPortrait *);
@@ -36,4 +42,12 @@ bool client_portrait_draw_proxy(ClientPortrait *,ecs::EcsWorld *,const renderer3
 // Opaque display-encoded sRGB texture, flipped Y when drawing in UI:
 // ui_image(...,{0,1,1,-1},id,white). Returns zero if current identity mismatch.
 uint32_t client_portrait_texture(const ClientPortrait *,ecs::EcsEntity selected);
+// The popup pins its real subject and live inventory revision. Empty subject
+// invalidates cached inspection immediately without another render or asset load.
+bool client_inspection_draw(ClientPortrait *,const PresentationWorld &,const renderer3d::RenderComponents &,
+                            const ActorVisualComponents &,const ClientAssets &,ecs::EcsComponent lod,
+                            const renderer3d::LitProgram &,renderer3d::PostPass *,const PortraitInspectionSettings &,
+                            ecs::EcsEntity selected,uint64_t revision,uint64_t now_ns,double visual_seconds,graphics::RenderError *);
+void client_inspection_clear(ClientPortrait *);
+uint32_t client_inspection_texture(const ClientPortrait *,ecs::EcsEntity selected,uint64_t revision);
 } // namespace veingine::examples::veinbash

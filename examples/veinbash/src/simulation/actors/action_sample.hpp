@@ -3,7 +3,7 @@
 #include <stdint.h>
 namespace veingine::examples::veinbash {
 struct World;struct MatchRuntime;struct EconomyDefinitions;struct Logistics;struct Combat;struct Construction;struct Orders;
-enum ActorActionKind : uint32_t {ACTOR_ACTION_IDLE,ACTOR_ACTION_CONSTRUCT,ACTOR_ACTION_EXTRACT,ACTOR_ACTION_PICKUP,ACTOR_ACTION_DROP,ACTOR_ACTION_STRIKE};
+enum ActorActionKind : uint32_t {ACTOR_ACTION_IDLE,ACTOR_ACTION_CONSTRUCT,ACTOR_ACTION_EXTRACT,ACTOR_ACTION_PICKUP,ACTOR_ACTION_DROP,ACTOR_ACTION_STRIKE,ACTOR_ACTION_GROUND_PICKUP};
 enum ActorActionFlag : uint32_t {ACTOR_ACTION_REPEATED=1u,ACTOR_ACTION_COMMITTED=2u};
 // Presentation only. No target identity/coordinate, inventory amount, private
 // order queue, or task authorization. Phase is normalized native elapsed work;
@@ -16,7 +16,8 @@ struct ActorActionSample {
 bool actor_action_sample_valid(const ActorActionSample &);
 // Target and extraction-active are local observations used by the shared clip
 // mapper only; never included in the projection.
-struct ActorActionObservation {ActorActionSample sample;ecs::EcsEntity target;bool extracting{};};
+struct ActorActionObservation {ActorActionSample sample;ecs::EcsEntity target;bool extracting{};bool ground_target_valid{};float ground_x{},ground_z{};
+    uint32_t ground_tool{inventory_no_item},ground_resource{inventory_no_item},ground_slot{inventory_no_item};float ground_contact_phase{};};
 // A local presentation may consume pre-queue native observations; a server
 // passes null and samples actual current native tasks only for projected actors.
 // Construction site must be an actual working assignment (or pre-queue frame).

@@ -90,6 +90,10 @@ bool session_open(MatchSession *s,const Options &o,const volatile sig_atomic_t *
     const auto status=session_resolve(*catalog,o.map,o.mods,o.mod_count,states,remaining,ordered,count,&resolved);
     char paths[authority_count][path_capacity]{};
     bool valid=status==SESSION_RESOLVE_OK;uint32_t expected_generation{};
+    if(valid&&resolved.inventory_profile!=SessionInventoryProfile::legacy){
+        fprintf(stderr,"Physical inventory profiles require local play until authoritative private replication is supported\n");
+        free(states);free(remaining);free(ordered);return fail();
+    }
     if(valid&&o.has_map_seed&&!session_set_seed(resolved,o.map_seed)){
         fprintf(stderr,"Map seed override requires a generated map\n");valid=false;
     }

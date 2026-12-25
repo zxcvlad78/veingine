@@ -134,7 +134,7 @@ LocalTransport *transport_open(MatchRuntime *m,LocalTransportConfig cfg,uint16_t
     net::NetAddress address{};
     // Protocol v14 carries authoritative effective speed. Opt-in armor and
     // persistent surface marks still lack matching wire projections.
-    if(!m||combat_has_armor(m->combat)||m->stains||!cfg.authority_fingerprint||!bound_port||!world_identity_enabled(m->world)||
+    if(!m||!m->world.content||m->world.content->physical_inventory_profile||combat_has_armor(m->combat)||m->stains||!cfg.authority_fingerprint||!bound_port||!world_identity_enabled(m->world)||
        !net::net_security_valid(cfg.security,net::NetTlsRole::server)||!projection_limits_valid(cfg.projection_limits)||
        net::net_tcp_endpoint(&address,cfg.bind_address,cfg.port,true).status!=net::net_ok||
        (!net::net_address_is_loopback(&address)&&(cfg.security.mode!=net::NetSecurityMode::tls||!cfg.admission_file)))return nullptr;

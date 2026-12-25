@@ -93,22 +93,9 @@ bool hud_label(ui::UiContext *ctx,const ui::UiFont &font,ui::UiRect r,const char
     if(extent.x>0)scale=fminf(scale,fmaxf(scale*.85f,(r.width-1)/extent.x));
     const float y=r.y+fmaxf(0,(r.height-extent.y*scale)*.5f);
     const float available=(r.width-1)/scale;
-    size_t accepted=bytes;float advance=0;bool ellipsis=false;
-    constexpr char dots[]="...";
-    if(extent.x>available){
-        const float suffix=ui::ui_measure_text(font,dots,sizeof(dots)-1).x;
-        if(suffix>available)return true;
-        accepted=0;ellipsis=true;
-        for(size_t offset=0;offset<bytes;){
-            const auto cp=ui::ui_utf8_next(label,bytes,&offset);if(cp=='\n'||cp=='\r')break;
-            const auto *glyph=ui::ui_font_glyph(font,cp);const float next=advance+(glyph?glyph->advance:0);
-            if(next+suffix>available)break;
-            advance=next;accepted=offset;
-        }
-    }
+    ui::UiTextFit fit{};if(!ui::ui_fit_text_line(font,label,bytes,available,&fit))return false;
     if(!ui::ui_push_clip(ctx,r))return false;
-    const bool ok=ui::ui_text_scaled(ctx,font,{r.x,y},label,accepted,tint,scale)&&
-        (!ellipsis||ui::ui_text_scaled(ctx,font,{r.x+advance*scale,y},dots,sizeof(dots)-1,tint,scale));
+    const bool ok=ui::ui_text_fitted(ctx,font,{r.x,y},label,bytes,tint,scale,fit);
     return ui::ui_pop_clip(ctx)&&ok;
 }
 void hud_commands(HudLayout *l,const ClientConfig &config,HudActionMask mask,bool global_build){

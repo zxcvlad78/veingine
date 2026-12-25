@@ -26,7 +26,7 @@ struct ItemMass {float unit_mass;};
 struct Durability {uint32_t current,maximum;};
 extern const schema::Schema identity_schema, mesh_schema, health_schema, motion_schema, vision_schema,
     attack_schema, attack_damage_profile_schema, locomotion_profile_schema, armor_profile_schema, appearance_schema, footprint_schema, item_mass_schema,instance_item_schema,durability_schema,cargo_visible_schema;
-const schema::Schema *const *prefab_schemas(uint32_t *count);
+const schema::Schema *const *prefab_schemas(uint32_t *count,bool physical_profile=false,bool grid_profile=false);
 inline const void *prefab_component(const PrefabDefinition &prefab,const schema::Schema &type){
     for(uint32_t i=0;i<prefab.component_count;++i)if(prefab.components[i].schema==&type)return prefab.components[i].value;
     return nullptr;
@@ -51,7 +51,17 @@ inline bool prefab_instance_item(const PrefabDefinition &p){return prefab_compon
 inline const Durability *prefab_durability(const PrefabDefinition &p){return prefab_value<Durability>(p,durability_schema);}
 inline const ItemMass *prefab_item_mass(const PrefabDefinition &p){return prefab_value<ItemMass>(p,item_mass_schema);}
 inline const InventoryCapacity *prefab_inventory_capacity(const PrefabDefinition &p){return prefab_value<InventoryCapacity>(p,inventory_capacity_schema);}
+inline bool prefab_physical_inventory(const PrefabDefinition &p){return prefab_component(p,physical_inventory_schema)!=nullptr;}
+inline const StorageGrid *prefab_storage_grid(const PrefabDefinition &p){return prefab_value<StorageGrid>(p,storage_grid_schema);}
+inline const StorageFootprint *prefab_storage_footprint(const PrefabDefinition &p){return prefab_value<StorageFootprint>(p,storage_footprint_schema);}
+inline const BodyLift *prefab_body_lift(const PrefabDefinition &p){return prefab_value<BodyLift>(p,body_lift_schema);}
 inline const InteractionAccess *prefab_interaction_access(const PrefabDefinition &p){return prefab_value<InteractionAccess>(p,interaction_access_schema);}
+// A physical inventory instance may carry its own storage or condition, but
+// cannot also be a simulated body, structure, or combat/vision source.
+inline bool prefab_passive_instance(const PrefabDefinition &p){
+    return prefab_instance_item(p)&&prefab_item_mass(p)&&!prefab_motion(p)&&!prefab_footprint(p)&&
+           !prefab_health(p)&&!prefab_attack(p)&&!prefab_vision(p)&&!prefab_physical_inventory(p)&&!prefab_body_lift(p);
+}
 // Required component capabilities are checked at authoring; optional ones
 // remain absent. Scalar queries express neutral gameplay where absence is legal.
 inline const char *prefab_name(const PrefabDefinition &p){const auto *v=prefab_identity(p);return v?v->name:p.id;}

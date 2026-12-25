@@ -41,7 +41,7 @@ LogisticsStatus status(InventoryStatus s) {
 }
 } // namespace logistics_detail
 using namespace logistics_detail;
-Logistics *logistics_create(World *w, Actors *actors, const EconomyDefinitions *d, InventoryConfig cfg) {
+Logistics *logistics_create(World *w, Actors *actors, const EconomyDefinitions *d, InventoryConfig cfg,uint32_t max_physical_workers,float ground_reach) {
     if (!w || !w->ecs || !actors || !d || d->content != w->content ||
         d->actor_count != w->content->actor_count || d->building_count != w->content->building_count ||
         (d->actor_count && !d->actors) || (d->building_count && !d->buildings) ||
@@ -49,16 +49,42 @@ Logistics *logistics_create(World *w, Actors *actors, const EconomyDefinitions *
         d->deposit_count > w->max_entities ||
         (d->deposit_count && sizeof(ecs::EcsEntity) > (SIZE_MAX - sizeof(Logistics)) / d->deposit_count))
         return nullptr;
+    // Bound all optional deferred queues and the ledger from the same
+    // authored inventory budget; private recipe staging cannot spend bytes
+    // already committed to physical contact queues.
+    bool staged=false;
+    if(cfg.max_ground_stacks&&ground_reach>0){
+        if(d->prefab_count&&!d->prefabs)return nullptr;
+        for(uint32_t p=0;p<d->prefab_count;++p)
+            for(uint32_t slot=0;slot<d->prefabs[p].slot_count;++slot)
+                for(uint32_t j=0;j<d->prefabs[p].slots[slot].work_count;++j)
+                    staged|=d->prefabs[p].slots[slot].work[j].output_slot!=inventory_no_item;
+    }
+    uint32_t largest_recipe=0;
+    for(uint32_t i=0;i<d->recipe_count;++i){
+        uint32_t count{};if(!economy_recipe_unique_outputs(*w->content,d->recipes[i],&count)||count>cfg.max_instances||count>w->max_entities)return nullptr;
+        if(count>largest_recipe)largest_recipe=count;
+    }
+    if(staged){
+        if(!max_physical_workers||max_physical_workers>w->max_entities||!isfinite(ground_reach)||
+           size_t(max_physical_workers)>cfg.max_bytes/sizeof(GroundContactRequest))return nullptr;
+        cfg.max_bytes-=size_t(max_physical_workers)*sizeof(GroundContactRequest);
+    }
+    if(largest_recipe){
+        if(!world_identity_enabled(*w)||size_t(w->max_entities)>cfg.max_bytes/sizeof(RecipeCompletion))return nullptr;
+        cfg.max_bytes-=size_t(w->max_entities)*sizeof(RecipeCompletion);
+    }
     auto *l = static_cast<Logistics *>(
         calloc(1, sizeof(Logistics) + size_t(d->deposit_count) * sizeof(ecs::EcsEntity)));
     if (!l)
         return nullptr;
+    l->ground_work=UINT32_MAX;
     l->world = w;
     l->actors = actors;
     l->defs = d;
     l->deposits = reinterpret_cast<ecs::EcsEntity *>(l + 1);
     l->stock = inventory_create(w->ecs,w->content,cfg,w->owner,w->inventory_capacity,w);
-    if (!l->stock ||
+    if (!l->stock || !inventory_reserve_unique_outputs(l->stock,largest_recipe) ||
         ecs::ecs_register(w->ecs, {sizeof(uint32_t), alignof(uint32_t), ecs::ECS_SPARSE},
                           &l->deposit_index) != ecs::ECS_OK ||
         ecs::ecs_register(w->ecs, {sizeof(LogisticsTask), alignof(LogisticsTask), ecs::ECS_SPARSE},
@@ -67,6 +93,19 @@ Logistics *logistics_create(World *w, Actors *actors, const EconomyDefinitions *
             ecs::ECS_OK) {
         logistics_destroy(l);
         return nullptr;
+    }
+    if(staged){
+        if(ecs::ecs_register(w->ecs,{sizeof(PhysicalGroundWork),alignof(PhysicalGroundWork),ecs::ECS_SPARSE},&l->ground_work)!=ecs::ECS_OK){
+            logistics_destroy(l);return nullptr;
+        }
+        l->contacts=static_cast<GroundContactRequest *>(calloc(max_physical_workers,sizeof(GroundContactRequest)));
+        if(!l->contacts){logistics_destroy(l);return nullptr;}
+        l->contact_capacity=max_physical_workers;l->ground_reach=ground_reach;
+    }
+    if(largest_recipe){
+        l->recipe_completions=static_cast<RecipeCompletion *>(calloc(w->max_entities,sizeof(RecipeCompletion)));
+        if(!l->recipe_completions){logistics_destroy(l);return nullptr;}
+        l->recipe_capacity=w->max_entities;
     }
     for (uint32_t i = 0; i < d->deposit_count; ++i) {
         const auto &def = d->deposits[i];
@@ -101,7 +140,7 @@ Logistics *logistics_create(World *w, Actors *actors, const EconomyDefinitions *
 void logistics_destroy(Logistics *l) {
     if (l) {
         inventory_destroy(l->stock);
-        free(l);
+        free(l->recipe_completions);free(l->contacts);free(l);
     }
 }
 InventoryLedger *logistics_inventory(Logistics *l) { return l ? l->stock : nullptr; }
@@ -118,6 +157,23 @@ static InventoryStatus attach_inventory(Logistics *l,ecs::EcsEntity e,bool seed,
     const auto *access=world_interaction_access(*l->world,e);
     const bool add_access=!access&&legacy&&definition->access;
     if(add_access&&ecs::ecs_add(l->world->ecs,e,l->world->interaction_access,definition->access)!=ecs::ECS_OK)return INVENTORY_LIMIT;
+    if(world_physical_inventory(*l->world,e)){
+        const auto *lift=world_body_lift(*l->world,e);
+        if(has_cap||!lift||!body_lift_valid(*lift)||!definition->slot_count){
+            if(add_access)ecs::ecs_remove(l->world->ecs,e,l->world->interaction_access);
+            return INVENTORY_INVALID;
+        }
+        bool staged=false;
+        if(l->ground_work!=UINT32_MAX)for(uint32_t slot=0;slot<definition->slot_count;++slot)
+            for(uint32_t j=0;j<definition->slots[slot].work_count;++j)
+                staged|=definition->slots[slot].work[j].output_slot!=inventory_no_item;
+        if(staged){const PhysicalGroundWork empty{};
+            if(ecs::ecs_add(l->world->ecs,e,l->ground_work,&empty)!=ecs::ECS_OK)return INVENTORY_LIMIT;
+        }
+        const auto result=inventory_attach_slots(l->stock,e,owner,definition->slots,definition->slot_count);
+        if(result!=INVENTORY_OK){if(staged)ecs::ecs_remove(l->world->ecs,e,l->ground_work);if(add_access)ecs::ecs_remove(l->world->ecs,e,l->world->interaction_access);}
+        return result; // authored slots are explicitly empty in this profile
+    }
     if(!has_cap){
         if(!definition->slot_count)return INVENTORY_OK;
         if(add_access)ecs::ecs_remove(l->world->ecs,e,l->world->interaction_access);
@@ -155,12 +211,15 @@ InventoryStatus equip_ready(Logistics *l,ecs::EcsEntity owner,ecs::EcsEntity act
     return !m||m->route.generation||(m->state!=MOVE_IDLE&&m->state!=MOVE_ARRIVED)||
        (t&&t->phase!=LOGISTICS_COMPLETE)?INVENTORY_INVALID:INVENTORY_OK;
 }
-InventoryStatus equip_storage_ready(Logistics *l,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity storage){
+InventoryStatus equip_storage_ready(const Logistics *l,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity storage){
     BuildingView b_data{};const auto *b=building_owned(l,storage,owner,&b_data);
     if(!b)return INVENTORY_OWNER;
     LogisticsAccess p{};
     return b->finished&&building_point(l,owner,storage,&p)&&near(l,actor,p)?INVENTORY_OK:INVENTORY_INVALID;
 }
+}
+bool logistics_storage_equipment_access(const Logistics *l,ecs::EcsEntity owner,ecs::EcsEntity actor,ecs::EcsEntity storage){
+    return l&&actor_owned(l,actor,owner)&&equip_storage_ready(l,owner,actor,storage)==INVENTORY_OK;
 }
 InventoryStatus logistics_equip_slot_from_storage(Logistics *l,ecs::EcsEntity owner,ecs::EcsEntity actor,
                                                  ecs::EcsEntity storage,uint32_t slot,uint32_t resource){
@@ -193,9 +252,11 @@ void logistics_finish_bootstrap(Logistics *l) {
 }
 bool logistics_bootstrap_finished(const Logistics *l){return l&&l->sealed;}
 bool logistics_tick(Logistics *l,uint64_t dt){
-    if(!l||!l->sealed||l->failed||!dt||l->tick_id==UINT64_MAX||!actors_access_begin(l->actors))return false;
+    if(!l)return false;
+    if(!l->sealed||l->failed||!dt||l->contact_count||l->tick_id==UINT64_MAX||!actors_access_begin(l->actors)){l->contact_count=0;return false;}
     ++l->tick_id;
-    const bool ok=tick_tasks(l,dt)&&tick_recipes(l,dt);actors_access_end(l->actors);return ok;
+    const bool tasks=tick_tasks(l,dt);actors_access_end(l->actors);
+    const bool ok=tasks&&tick_recipes(l,dt);if(!ok)l->contact_count=0;return ok;
 }
 uint64_t logistics_tick_id(const Logistics *l){return l?l->tick_id:0;}
 } // namespace veingine::examples::veinbash

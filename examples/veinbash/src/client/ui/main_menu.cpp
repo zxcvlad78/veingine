@@ -343,7 +343,7 @@ MenuResult main_menu(Client &c,RunOptions &o,SessionLaunchPaths &launch){
                 const auto action=connect_page_intent(connect,m,c,intent);
                 if(action.action==MenuAction::error){result=MenuResult::error;break;}
                 if(action.action==MenuAction::connect_submit){
-                    if(!session_selection_launch(session.selection,launch,o)||!connect.validated_port||session.selection.resolved.mod_count){result=MenuResult::error;break;}
+                    if(!session_selection_launch(session.selection,launch,o)||!connect.validated_port||session.selection.resolved.mod_count||session.selection.resolved.inventory_profile!=SessionInventoryProfile::legacy){result=MenuResult::error;break;}
                     o.remote_port=connect.validated_port;strcpy(o.remote_address,connect.address);
                     if(o.menu_smoke==MenuSmoke::connect||o.menu_smoke==MenuSmoke::connect_refusal)printf("Connect menu: actual ECS text fields, invalid remote address rejected, valid %s port selected PASS\n",o.remote_address);
                     result=MenuResult::connect;break;
@@ -370,7 +370,7 @@ MenuResult main_menu(Client &c,RunOptions &o,SessionLaunchPaths &launch){
                     o.load_slot[0]=0;
                     if(remote_session){
                         session_page_hide(session);in_session=false;in_connect=true;
-                        if(!connect_page_show(connect,m,c,session.selection.resolved.mod_count!=0,o.tls_trust&&o.principal)){result=MenuResult::error;break;}
+                        if(!connect_page_show(connect,m,c,(session.selection.resolved.mod_count!=0||session.selection.resolved.inventory_profile!=SessionInventoryProfile::legacy),o.tls_trust&&o.principal)){result=MenuResult::error;break;}
                         continue;
                     }
                     if(!session_selection_launch(session.selection,launch,o)){result=MenuResult::error;break;}

@@ -22,9 +22,9 @@ static bool building_access(const InteractionAccess &def,const scene::Transform 
     *p = {target.x, target.z, def.range};
     return true;
 }
-bool building_point(const Logistics *l, ecs::EcsEntity owner, ecs::EcsEntity entity, LogisticsAccess *p) {
+bool building_point(const Logistics *l, ecs::EcsEntity owner, ecs::EcsEntity entity, LogisticsAccess *p,const InteractionAccess *work) {
     const auto *tr=get<scene::Transform>(l,entity,l->world->scene.local);
-    const auto *access=world_interaction_access(*l->world,entity);
+    const auto *access=work?work:world_interaction_access(*l->world,entity);
     return live_owner(l,owner)&&world_owner(*l->world,entity)==owner&&world_alive(*l->world,entity)&&tr&&access&&building_access(*access,*tr,p);
 }
 bool storage_point(const Logistics *l, const LogisticsTask &t, LogisticsAccess *p) {
@@ -73,7 +73,7 @@ bool logistics_storage_placement_clear(const Logistics *l, uint32_t definition, 
     // conservative square clearance used by the movement/flow field.
     float diameter = 0;
     for (uint32_t i = 0; i < l->defs->actor_count; ++i)
-        if (l->defs->actors[i]->capacity)
+        if (l->defs->actors[i]->capacity||prefab_physical_inventory(*content.actors[i]))
             diameter = fmaxf(diameter, actor_max_collision_radius(*content.actors[i])*2);
     if (!diameter)
         diameter = map_cell_size(map); // no configured cargo actors; preserve goal cell
@@ -100,7 +100,7 @@ bool logistics_storage_placement_clear(const Logistics *l, uint32_t definition, 
         const uint32_t x0=uint32_t(fmax(0.,floor(cx-extent))),x1=uint32_t(fmin(cols-1.,floor(cx+extent)));
         const uint32_t z0=uint32_t(fmax(0.,floor(cz-extent))),z1=uint32_t(fmin(rows-1.,floor(cz+extent)));
         for(uint32_t actor=0;actor<l->defs->actor_count;++actor){
-            if(!l->defs->actors[actor]->capacity)continue;
+            if(!l->defs->actors[actor]->capacity&&!prefab_physical_inventory(*content.actors[actor]))continue;
             const float width=actor_max_collision_radius(*content.actors[actor])*2;
             bool legal=false,preserved=false;
             for(uint32_t iz=z0;iz<=z1&&!preserved;++iz)for(uint32_t ix=x0;ix<=x1&&!preserved;++ix){
@@ -132,7 +132,8 @@ bool logistics_storage_placement_clear(const Logistics *l, uint32_t definition, 
     };
     scene::Transform transform{};
     transform.translation = {x, 0, z};
-    if (!access_clear(l->defs->buildings[definition]->access,transform,true))
+    const auto &plan=*l->defs->buildings[definition];
+    if(!access_clear(plan.access,transform,true)||!access_clear(plan.work_access,transform,true))
         return false;
     const ecs::EcsComponent types[]{l->world->scene.local,l->world->interaction_access};
     ecs::EcsQuery query{};ecs::EcsBatch batch{};
@@ -143,14 +144,24 @@ bool logistics_storage_placement_clear(const Logistics *l, uint32_t definition, 
         const auto *transforms=static_cast<const scene::Transform *>(ecs::ecs_batch_column_const(&batch,types[0],&ts));
         const auto *access=static_cast<const InteractionAccess *>(ecs::ecs_batch_column_const(&batch,types[1],&as));
         if(!transforms||!access||ts!=sizeof(scene::Transform)||as!=sizeof(InteractionAccess))return false;
-        for(uint32_t i=0;i<batch.count;++i)
+        for(uint32_t i=0;i<batch.count;++i){
             if(!access_clear(access+i,transforms[i],false))return false;
+            BuildingView b{};
+            if(world_building_view(*l->world,batch.entities[i],&b)&&!b.finished&&b.definition<l->defs->building_count&&
+               !access_clear(l->defs->buildings[b.definition]->work_access,transforms[i],false))return false;
+        }
     }
     return result == ecs::ECS_END;
 }
 bool logistics_building_access(const Logistics *l, ecs::EcsEntity owner, ecs::EcsEntity building,
                                LogisticsAccess *out) {
     return l && out && building_point(l, owner, building, out);
+}
+bool logistics_construction_access(const Logistics *l,ecs::EcsEntity owner,ecs::EcsEntity site,LogisticsAccess *out){
+    BuildingView b{};
+    if(!l||!out||!world_building_view(*l->world,site,&b)||b.finished||b.definition>=l->defs->building_count||
+       !l->defs->buildings[b.definition]->construction_ns)return false;
+    return building_point(l,owner,site,out,l->defs->buildings[b.definition]->work_access);
 }
 ecs::EcsEntity logistics_deposit_entity(const Logistics *l, uint32_t i) {
     return l && i < l->defs->deposit_count ? l->deposits[i] : ecs::EcsEntity{};

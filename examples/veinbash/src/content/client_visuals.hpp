@@ -29,11 +29,16 @@ struct VisualMaterialDef {
 };
 struct VisualLodLevel { char mesh[256]; float min_pixels; };
 struct VisualBinding { char mesh[256]; uint32_t material, lod_count; const VisualLodLevel *lods; };
-struct VisualDepositModel { char resource[128], mesh[256]; };
+struct VisualResourceModel { char resource[128], mesh[256]; };
 struct VisualScenery {char mesh[256];float x,z,scale,yaw;};
 struct VisualCargoDef {char resource[128],mesh[256];float corpse_ground_offset{};};
 // Omit mesh only when the complete item geometry is authored as sections.
-struct VisualWearableDef {char slot[128],resource[128],mesh[256];uint32_t work_clip{UINT32_MAX};float work_contact{};};
+struct VisualWearableFitDef {char resource[128],mesh[256];};
+// A core wearable may select authored fitted geometry from another actual
+// equipment slot. Its identity, mass and native equipment remain independent.
+struct VisualWearableDef {char slot[128],resource[128],mesh[256];uint32_t work_clip{UINT32_MAX};float work_contact{};
+    char fit_slot[128]{};const VisualWearableFitDef *fits{};uint32_t fit_count{};};
+struct VisualGroundPickupDef {char slot[128],tool[128],resource[128];uint32_t clip,contact_frame;};
 // A section is original geometry partitioned from its body/wardrobe core.
 // Missing geometry is optional; cover is an explicitly bound replacement.
 struct VisualRegionSectionDef {
@@ -53,6 +58,7 @@ struct VisualActorRig {
     float bounds_min[3],bounds_max[3],cargo_bounds_min[3],cargo_bounds_max[3];
     const VisualCargoDef *cargo;
     const VisualWearableDef *wearables;uint32_t wearable_count;
+    const VisualGroundPickupDef *ground_pickups{};uint32_t ground_pickup_count{};
     const VisualRegionSectionDef *sections;uint32_t section_count;
     const VisualCosmeticDef *cosmetics;uint32_t cosmetic_count;
     uint64_t cosmetic_combinations;
@@ -76,8 +82,9 @@ struct VisualConfig {
     uint32_t actor_profile_ref_count;
     const VisualScenery *scenery;
     uint32_t scenery_count;
-    const VisualDepositModel *deposit_models;
+    const VisualResourceModel *deposit_models;
     uint32_t deposit_model_count;
+    const VisualResourceModel *ground_models{};uint32_t ground_model_count{};
     const VisualMaterialDef *materials;
     const VisualBinding *bindings;
     uint32_t material_count, binding_count, terrain_material;

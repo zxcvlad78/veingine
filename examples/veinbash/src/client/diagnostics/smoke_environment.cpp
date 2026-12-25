@@ -14,13 +14,13 @@ bool smoke_environment(Client &c,uint64_t step_ns,const char *prefix){
         return draw(&c,nullptr)&&capture(c,output);
     };
     const auto selected=c.selection.entries[0];
-    if(!frame("day-0")||!client_portrait_texture(&c.portrait,selected)||!c.portrait.submitted)return false;
-    const uint32_t first_refresh=c.portrait.refreshed;
+    if(!frame("day-0")||!client_portrait_texture(&c.portrait,selected)||!c.portrait.head.submitted)return false;
+    const uint32_t first_refresh=c.portrait.head.refreshed;
     for(uint64_t i=0;i<500000000ULL/step_ns;++i)if(!smoke_tick(c,step_ns))return false;
     const uint64_t period=(1000000000ULL+c.config->portrait.refresh_hz-1)/c.config->portrait.refresh_hz;
     const uint64_t now=SDL_GetTicksNS();
-    if(now>=c.portrait.rendered_ns&&now-c.portrait.rendered_ns<period)SDL_DelayNS(period-(now-c.portrait.rendered_ns));
-    if(!frame("day-1")||c.portrait.refreshed<=first_refresh||!client_portrait_texture(&c.portrait,selected))return false;
+    if(now>=c.portrait.head.rendered_ns&&now-c.portrait.head.rendered_ns<period)SDL_DelayNS(period-(now-c.portrait.head.rendered_ns));
+    if(!frame("day-1")||c.portrait.head.refreshed<=first_refresh||!client_portrait_texture(&c.portrait,selected))return false;
     auto advance=[&](uint64_t dt){
         if(!environment_tick(c.match->environment,dt))return false;
         c.visual_seconds+=double(dt)*1e-9;
