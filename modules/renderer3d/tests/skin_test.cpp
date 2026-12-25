@@ -208,8 +208,9 @@ int main() {
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     check(r::render_draw(scratch, world, ids, eye, sun, lit, nullptr, &error), "draw skinned batch");
-    check(r::render_stats(scratch).draw_calls == 1 && r::render_stats(scratch).submitted == 3 && r::render_stats(scratch).triangles == 3,
-          "one draw, 3 independent samples");
+    check(r::render_stats(scratch).draw_calls==1&&r::render_stats(scratch).submitted==3&&r::render_stats(scratch).triangles==3&&
+          r::render_stats(scratch).mesh_lookups==1&&r::render_stats(scratch).palette_lookups==1,
+          "one draw, one shared palette lookup, 3 independent samples");
     pixel(20, 31, true);
     pixel(32, 31, true);
     pixel(44, 31, true);
@@ -230,7 +231,8 @@ int main() {
         check(g::read_rgba({xs[i],31,1,1},rgba,sizeof(rgba),&error),"read colored skin");
         check(abs(int(rgba[0])-red[i])<=1&&rgba[1]<5&&rgba[2]<5,"independent skin pose and color pixel");
     }
-    check(r::shadow_draw(shadow,world,ids,sun,sv,&error)&&r::shadow_stats(shadow).triangles==3,"shadow after appearance upload");
+    check(r::shadow_draw(shadow,world,ids,sun,sv,&error)&&r::shadow_stats(shadow).triangles==3&&
+          r::shadow_stats(shadow).mesh_lookups==1&&r::shadow_stats(shadow).palette_lookups==1,"shadow after appearance upload uses one shared palette lookup");
     for(uint32_t i=0;i<actor_count;++i){
         auto *m=static_cast<r::MeshRenderer *>(e::ecs_get(world,actors[i],ids.mesh));m->tint[0]=1;
     }

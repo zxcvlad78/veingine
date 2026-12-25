@@ -186,8 +186,8 @@ bool init_match(Client &c,const RunOptions &options){
     }
     printf("Presentation skinned scratch budget: %u meshes for %u retained/live bodies\n",
            skinned_limit,actor_body_limit(c.match_config->actors));
-    c.render=r3::render_create(presentation_limit,c.assets.server,c.assets.mesh_type,c.assets.texture_type,c.assets.material_type,skinned_limit);
-    c.shadow=r3::shadow_create(presentation_limit,int(c.config->shadow_resolution),c.assets.server,c.assets.mesh_type,c.assets.texture_type,&c.error,c.assets.material_type,skinned_limit);
+    c.render=r3::render_create(presentation_limit,c.assets.server,c.assets.mesh_type,c.assets.texture_type,c.assets.material_type,skinned_limit,c.assets.material_count);
+    c.shadow=r3::shadow_create(presentation_limit,int(c.config->shadow_resolution),c.assets.server,c.assets.mesh_type,c.assets.texture_type,&c.error,c.assets.material_type,skinned_limit,c.assets.material_count);
     c.post = r3::post_create(&c.error);
     const bool ready = c.render && c.shadow && c.post && r3::lit_program_create(&c.lit, &c.error) &&
                        client_portrait_create(&c.portrait,c.assets,c.config->portrait,&c.error)&&

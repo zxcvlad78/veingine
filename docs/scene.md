@@ -138,3 +138,51 @@ uniform (one draw in both). Varied stream 114,688 bytes; CPU scratch
 852,088 → 852,104 bytes (stats only). Both 512×512 images and both 64×64 PBR
 alpha/team-color images were byte-identical to baseline. These figures are
 not owner GPU measurements or whole-game FPS.
+
+## Bounded 3D resource working set
+
+Color, explicit-entity/portrait and shadow passes use the same frame-local
+resource lookup and skin validation. One-entry mesh/legacy-albedo/palette
+lookups include unavailable results and compare the complete handle tuple.
+The material working set has an explicit `material_cache_entries` capacity
+hint on `render_create` and `shadow_create` (zero/one = inline fallback,
+otherwise clamped to `max_visible`). It reserves dense resolved material
+slots and a compact half-full index once at renderer creation. Exact handle
+checks on every hit distinguish foreign owners and recycled generations;
+linear probing handles noncontiguous asset slots. A full working set uses an
+inline fallback rather than limiting scene composition. The index is cleared
+for each pass, so no successful or failed lookup survives AssetServer mutations
+between draws. No heap operation occurs for the cache during drawing. The
+color mesh key carries the already-validated material slot/generation instead
+of a pointer without increasing the 64-bit per-instance scratch stride.
+The Veinbash client obtains the capacity from its actual authored material
+count for color, shadow and portrait passes, not a hardcoded material limit.
+
+`RenderStats` reports actual mesh, legacy-albedo, material and palette
+lookup calls plus material resolutions and texture/array resolver calls.
+The latter counts dependency-resolution attempts (not GL binds or the
+multiple internal AssetServer operations a typed texture resolver can use).
+The material result includes invalid/unavailable states and derived UV
+requirements, and is shared by color and shadow validation. It does not
+replace the AssetServer or retain asset references across a frame.
+
+Run the independent actual OpenGL ECS benchmark:
+
+```sh
+./out/ecs3d/veingine_ecs_scene3d --instances 100000 --frames 20 --size 512 --uniform --materials 8
+./out/ecs3d/veingine_ecs_scene3d --instances 4096 --frames 45 --uniform --materials 8 --cache-entries 2
+./out/ecs3d/veingine_ecs_scene3d --instances 4096 --frames 45 --uniform --legacy-texture
+```
+
+The PBR case alternates independently authored materials sharing three real
+texture assets. The output reports counts and CPU submit/complete timings;
+`--cache-entries` can deliberately exhaust the working-set capacity without
+changing the image. Three paired Cloud SDL/OpenGL llvmpipe runs, 100,000
+objects/eight materials: median of run p50 submit values 53.344 → 44.908 ms,
+material resolutions 100,008 → 8, dependency requests 300,024 → 24, mesh
+lookups 100,000 → 1; scratch increases 3,600 bytes (eight 440-byte resolved
+slots, 64-byte lookup index, 16-byte storage metadata on this build). Actual
+512×512 RGBA8 before/after matched exactly; this is not owner GPU or whole
+match FPS. 4,096 legacy/shared-material timings stayed within small variation;
+no universal speedup claim. All four 4,096-object cases and the undersized
+working set reproduced the same pixels as their baseline.

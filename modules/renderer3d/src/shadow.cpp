@@ -1,5 +1,5 @@
 #include "veingine/renderer3d/shadow.hpp"
-#include "render_validation.hpp"
+#include "render_resources.hpp"
 #include "bend_shader.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/query.hpp"
@@ -310,6 +310,7 @@ struct ShadowPass {
     ShadowKey *keys{};
     Instance3D *instances{};
     void *batch{}; // shared scratch, max(rigid capacity, skin capacity) in bytes
+    detail::MaterialStorage materials{};
     graphics::RenderTarget target{};
     ShadowProgram program{};
     RenderStats stats{};
@@ -318,14 +319,15 @@ struct ShadowPass {
 };
 ShadowPass *shadow_create(uint32_t max, int resolution, const assets::AssetServer *server,
                           assets::AssetTypeId mesh_type, assets::AssetTypeId texture_type,
-                          graphics::RenderError *e, assets::AssetTypeId material_type, uint32_t max_skinned) {
+                          graphics::RenderError *e, assets::AssetTypeId material_type, uint32_t max_skinned,
+                          uint32_t material_cache_entries) {
     constexpr size_t max_stride = sizeof(ShadowKey) + sizeof(Instance3D) + sizeof(SkinInstance3D);
     if (!max || max_skinned > max || max > uint32_t(INT_MAX) || resolution <= 0 || !server ||
         !assets::asset_type_matches(server, mesh_type, mesh_asset_type_tag()) ||
         !assets::asset_type_matches(server, texture_type, graphics::texture_asset_type_tag()) ||
         (material_type.index &&
          !assets::asset_type_matches(server, material_type, pbr_material_asset_type_tag())) ||
-        (!material_type.index && material_type.owner) ||
+        (!material_type.index && (material_type.owner||material_cache_entries)) ||
         size_t(max) > (SIZE_MAX - sizeof(ShadowPass)) / max_stride) {
         render_fail(e, "invalid shadow pass capacity or mesh type");
         return nullptr;
@@ -348,6 +350,9 @@ ShadowPass *shadow_create(uint32_t max, int resolution, const assets::AssetServe
     const size_t batch_bytes = rigid_bytes > skin_bytes ? rigid_bytes : skin_bytes;
     s->stats.allocated_bytes =
         sizeof(ShadowPass) + size_t(max) * (sizeof(ShadowKey) + sizeof(Instance3D)) + batch_bytes;
+    if(!detail::material_storage_create(&s->materials,material_cache_entries,max,&s->stats.allocated_bytes)){
+        render_fail(e,"shadow material cache allocation failed");shadow_destroy(s);return nullptr;
+    }
     s->keys = static_cast<ShadowKey *>(malloc(size_t(max) * sizeof(ShadowKey)));
     s->instances = static_cast<Instance3D *>(malloc(size_t(max) * sizeof(Instance3D)));
     s->batch = malloc(batch_bytes);
@@ -372,36 +377,11 @@ void shadow_destroy(ShadowPass *s) {
     free(s->keys);
     free(s->instances);
     free(s->batch);
+    detail::material_storage_destroy(&s->materials);
     free(s);
 }
 RenderStats shadow_stats(const ShadowPass *s) { return s ? s->stats : RenderStats{}; }
 const DirectionalShadow *shadow_result(const ShadowPass *s) { return s && s->ready ? &s->result : nullptr; }
-namespace {
-struct ReadyCache {
-    const PbrMaterialAsset *material{};
-    bool valid{}, unavailable{}, needs_uv{};
-    GLuint alpha_texture{};
-    float alpha_cutoff{};
-};
-bool texture_ready(const ShadowPass &s, assets::AssetHandle h) {
-    return !h.generation || assets::asset_get(s.assets, h, s.texture_type) != nullptr;
-}
-void resolve_material(const ShadowPass &s, const PbrMaterialAsset &material, ReadyCache *cache) {
-    if (cache->material == &material)
-        return;
-    *cache = {};
-    cache->material = &material;
-    Material3D resolved{};
-    cache->valid = detail::resolve_pbr_material(s.assets, material, &resolved, &cache->unavailable);
-    if (cache->valid) {
-        cache->alpha_cutoff = resolved.pbr.alpha_cutoff;
-        cache->alpha_texture = cache->alpha_cutoff > 0 && resolved.albedo ? resolved.albedo->id : 0;
-        cache->needs_uv = resolved.albedo || resolved.orm || resolved.normal || resolved.emissive_map ||
-                          resolved.team_mask ||
-                          (resolved.layer_blend.enabled && !resolved.layer_blend.world_uv);
-    }
-}
-} // namespace
 bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsEntity light,
                  const ShadowView &view, graphics::RenderError *e,double visual_seconds,const PbrWind *wind) {
     if (!s)
@@ -428,7 +408,8 @@ bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, e
     if (ecs::ecs_query_begin(w, {&ids.mesh, 1}, {}, &q) != ecs::ECS_OK)
         return render_fail(e, "shadow mesh query");
     ecs::EcsStatus status{};
-    ReadyCache cache{};
+    detail::PassResources resources{};
+    detail::material_cache_begin(resources.materials,s->materials);
     while ((status = ecs::ecs_query_next(&q, &b)) == ecs::ECS_OK) {
         size_t ms{}, gs{}, ss{};
         const auto *skins = static_cast<const SkinRenderer *>(ecs::ecs_batch_column_const(&b, ids.skin, &ss));
@@ -448,8 +429,7 @@ bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, e
                 ++s->stats.culled;
                 continue;
             }
-            const auto *mesh =
-                static_cast<const Mesh3D *>(assets::asset_get(s->assets, m.mesh, s->mesh_type));
+            const auto *mesh=detail::typed_lookup(resources.meshes,s->assets,m.mesh,s->mesh_type,s->stats.mesh_lookups);
             if (!mesh) {
                 ++s->stats.unavailable;
                 continue;
@@ -457,8 +437,9 @@ bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, e
             if (!detail::mesh_geometry_valid(m, *mesh, mat))
                 return render_fail(e, "invalid shadow mesh component");
             const auto *bounds = m.has_bounds ? &m.bounds : mesh->has_bounds ? &mesh->bounds : nullptr;
-            const auto *material=m.material.generation&&s->material_type.index?
-                static_cast<const PbrMaterialAsset *>(assets::asset_get(s->assets,m.material,s->material_type)):nullptr;
+            auto *material_slot=m.material.generation&&s->material_type.index?
+                &detail::material_lookup(resources.materials,s->assets,m.material,s->material_type,s->stats):nullptr;
+            const auto *material=material_slot?material_slot->asset:nullptr;
             const PbrBend *bend=material&&material->bend.amplitude>0?&material->bend:nullptr;
             Bounds3D expanded{};
             if(bend){
@@ -472,7 +453,7 @@ bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, e
             // Match the color pass's publication policy. A mesh omitted because
             // a required material dependency is unavailable must not cast an
             // invisible silhouette onto visible geometry.
-            if (!texture_ready(*s, m.albedo)) {
+            if(m.albedo.generation&&!detail::typed_lookup(resources.albedo,s->assets,m.albedo,s->texture_type,s->stats.albedo_lookups)){
                 ++s->stats.unavailable;
                 continue;
             }
@@ -485,19 +466,16 @@ bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, e
                     ++s->stats.unavailable;
                     continue;
                 }
-                resolve_material(*s, *material, &cache);
-                if (cache.unavailable) {
-                    ++s->stats.unavailable;
-                    continue;
-                }
-                if (!cache.valid || (cache.needs_uv && !mesh->textured))
-                    return render_fail(e, "invalid shared shadow material");
-                alpha_cutoff = cache.alpha_cutoff;
+                const auto &cache=detail::material_resolve(*material_slot,s->assets,s->stats);
+                if(cache.unavailable){++s->stats.unavailable;continue;}
+                if(!cache.valid||(cache.needs_uv&&!mesh->textured))
+                    return render_fail(e,"invalid shared shadow material");
+                alpha_cutoff=cache.value.pbr.alpha_cutoff;
                 if (alpha_cutoff > 0) {
                     if (!isfinite(m.tint[3]) || m.tint[3] < 0 || m.tint[3] > 1)
                         return render_fail(e, "invalid alpha caster tint");
                     alpha_tint = m.tint[3];
-                    alpha_texture = cache.alpha_texture;
+                    alpha_texture=cache.value.albedo?cache.value.albedo->id:0;
                 }
             }
             const SkinPalette *palette{};
@@ -508,8 +486,7 @@ bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, e
                 if (!skin)
                     return render_fail(e, "skinned shadow mesh missing pose");
                 bool unavailable{};
-                if (!detail::resolve_skin(s->assets, *mesh, *skin, &palette, &skin_a, &skin_b,
-                                          &unavailable)) {
+                if(!detail::resolve_skin(resources.palettes,s->assets,*mesh,*skin,&palette,&skin_a,&skin_b,&unavailable,s->stats)){
                     if (unavailable) {
                         ++s->stats.unavailable;
                         continue;

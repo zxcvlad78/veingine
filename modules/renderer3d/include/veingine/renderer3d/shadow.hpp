@@ -33,7 +33,7 @@ struct ShadowPass;
 ShadowPass *shadow_create(uint32_t max_visible, int resolution, const assets::AssetServer *,
                           assets::AssetTypeId mesh_type, assets::AssetTypeId texture_type,
                           graphics::RenderError *, assets::AssetTypeId material_type = {},
-                          uint32_t max_skinned = 0);
+                          uint32_t max_skinned = 0,uint32_t material_cache_entries = 0);
 void shadow_destroy(ShadowPass *);
 // Call after hierarchy update. Uses authoritative ECS renderables and the
 // light's transformed +Z axis, not a second scene. Mesh frame/instance caches

@@ -10,12 +10,17 @@ struct RenderStats {
     uint64_t triangles{}; // actual submitted triangle primitives, including instances
     uint32_t appearance_instances{}; // actual varying color instance stream uploads
     uint64_t appearance_bytes{}; // bytes uploaded this pass, not resident GPU capacity
+    uint64_t mesh_lookups{}, albedo_lookups{}, material_lookups{}, palette_lookups{};
+    uint64_t material_resolutions{}, material_dependency_lookups{}; // texture/array resolver calls
 };
 // texture_type is the legacy albedo type. PBR dependencies use their actual
 // registered native texture payload tags (sRGB/linear/mask types may differ).
+// material_cache_entries is an optional working-set hint, clamped to max_visible.
+// Zero/one uses one inline slot. Others allocate once; excess distinct handles
+// use the inline fallback and never limit valid material composition.
 RenderScratch *render_create(uint32_t max_visible, const assets::AssetServer *, assets::AssetTypeId mesh_type,
                              assets::AssetTypeId texture_type, assets::AssetTypeId material_type = {},
-                             uint32_t max_skinned = 0);
+                             uint32_t max_skinned = 0,uint32_t material_cache_entries = 0);
 void render_destroy(RenderScratch *);
 RenderStats render_stats(const RenderScratch *);
 // Shared immutable material and ECS lighting resolution for extra bounded

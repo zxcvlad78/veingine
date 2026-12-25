@@ -51,3 +51,10 @@ instanced submission/complete times, draw calls and optional appearance
 upload bytes. Use `--instances 4096 --frames 45 --size 512`; add `--uniform`
 for the uniform fast path and `--rgba path` for actual readback. See
 [scene documentation](../docs/scene.md#ecs-3d-per-instance-appearance).
+
+The same `veingine_ecs_scene3d` example accepts `--legacy-texture` and
+`--materials N` for actual textured/PBR asset working sets. PBR materials
+are interleaved by instance and share real albedo, ORM and normal textures.
+Use `--cache-entries N` to exercise a deliberately undersized working set;
+output includes actual lookup/resolution counts and the image is unchanged.
+The full workload is documented in [scene resource working set](../docs/scene.md#bounded-3d-resource-working-set).

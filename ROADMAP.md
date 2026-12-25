@@ -438,3 +438,7 @@
 ### 26 декабря 00:43 — ECS 3D instance appearance
 - [x] Actual rigid/skinned per-instance tint/team batching, optional mesh-owned GPU stream, shared CPU staging, legacy uniform and shadow behavior; exact count/finite/range checks, actual PBR alpha/team and 4096-object baseline/final readbacks, independent skin samples and architecture/regression tests.
 - [ ] Next: further measured 3D material/resource access and pass telemetry; advanced render capabilities, native dynamic plugin lifecycle and managed C# host; physics contacts/constraints/2D and remaining module/platform stabilization. Editor remains deferred. No owner GPU or full gameplay FPS claim.
+
+### 26 декабря 01:15 — shared frame-local 3D resource working set
+- [x] Exact frame-local mesh/legacy-albedo/skin palette lookup and configurable bounded PBR material working set shared by world color, explicit/portrait and shadow. Actual authored Veinbash material count sets capacity; bounded index + fallback (no per-entity memory growth or per-frame allocation), reload/foreign/stale/reused handle, missing maps, saturation and actual GL readbacks verified.
+- [ ] Next: native dynamic trusted script/plugin lifecycle using the existing C ABI and ECSDB (explicit local load/unload, lifecycle/failure regression and independent example), then managed C# host and physics contacts/constraints/2D. Further 3D mesh/palette extraction and sorting measured bottlenecks remain (real game smoke still 438 mesh lookups per pass); no claim of owner GPU/game FPS. Editor remains deferred.

@@ -104,6 +104,12 @@ bool smoke_frame(Client &c,const RunOptions &o,uint64_t fixed_ns,uint32_t *frame
                 const auto color=r3::render_stats(c.render),shadow=r3::shadow_stats(c.shadow);
                 printf("Veinbash GPU geometry: %llu color, %llu shadow submitted triangles\n",
                        (unsigned long long)color.triangles,(unsigned long long)shadow.triangles);
+                printf("Veinbash asset lookups: color mesh=%llu material=%llu resolved=%llu dependencies=%llu palette=%llu; shadow mesh=%llu material=%llu resolved=%llu dependencies=%llu palette=%llu\n",
+                    (unsigned long long)color.mesh_lookups,(unsigned long long)color.material_lookups,
+                    (unsigned long long)color.material_resolutions,(unsigned long long)color.material_dependency_lookups,
+                    (unsigned long long)color.palette_lookups,(unsigned long long)shadow.mesh_lookups,
+                    (unsigned long long)shadow.material_lookups,(unsigned long long)shadow.material_resolutions,
+                    (unsigned long long)shadow.material_dependency_lookups,(unsigned long long)shadow.palette_lookups);
             }
         }
         *finished=true;return ok;

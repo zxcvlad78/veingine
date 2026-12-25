@@ -192,7 +192,7 @@ bool client_portrait_create(ClientPortrait *out,const ClientAssets &a,const Port
         return fail(error,"invalid part capacity");
     p.capacity=max_parts;p.items=static_cast<r3::RenderItem *>(calloc(max_parts,sizeof(r3::RenderItem)));
     p.children=static_cast<ecs::EcsEntity *>(calloc(max_parts,sizeof(ecs::EcsEntity)));
-    p.scratch=r3::render_create(max_parts,a.server,a.mesh_type,a.texture_type,a.material_type,max_parts);
+    p.scratch=r3::render_create(max_parts,a.server,a.mesh_type,a.texture_type,a.material_type,max_parts,a.material_count);
     if(!p.items||!p.children||!p.scratch||!surface_create(p.head,settings.size,settings.size,error)){
         client_portrait_destroy(&p);return false;
     }

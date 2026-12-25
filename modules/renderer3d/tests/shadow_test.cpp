@@ -281,7 +281,7 @@ int main() {
     constexpr float half_sqrt = .7071067811865475f;
     auto light_entity = spawn(world, ids, ids.light, &light, {0, 0, 0}, {-half_sqrt, 0, 0, half_sqrt});
     check(s::hierarchy_update(hierarchy, world, scene) == s::HIERARCHY_OK, "scene globals");
-    auto *shadow = r::shadow_create(6, 128, server, mesh_type, texture_type, &error, material_type, 2);
+    auto *shadow = r::shadow_create(6,128,server,mesh_type,texture_type,&error,material_type,2,6);
     auto *render = r::render_create(6, server, mesh_type, texture_type, material_type);
     r::LitProgram lit{};
     g::RenderTarget target{};
@@ -390,6 +390,13 @@ int main() {
               r::shadow_stats(shadow).unavailable == 1 && r::shadow_stats(shadow).submitted == 2 &&
               fabs(depth_at(*r::shadow_result(shadow), {-.9f, 0, .2f}) - plain_depth) < .01f,
           "unavailable shared PBR texture does not cast invisible shadow");
+    check(e::ecs_set(world,second,ids.mesh,&unavailable)==e::ECS_OK&&
+          r::shadow_draw(shadow,world,ids,light_entity,view,&error)&&
+          r::shadow_stats(shadow).unavailable==2&&r::shadow_stats(shadow).submitted==1&&
+          r::shadow_stats(shadow).material_lookups==1&&r::shadow_stats(shadow).material_resolutions==1&&
+          r::shadow_stats(shadow).material_dependency_lookups==1,
+          "shared missing material dependency is resolved once in shadow pass");
+    check(e::ecs_set(world,second,ids.mesh,&caster)==e::ECS_OK,"restore second caster after unavailable material");
     unavailable.material = missing_array;
     check(e::ecs_set(world, first, ids.mesh, &unavailable) == e::ECS_OK &&
               r::shadow_draw(shadow, world, ids, light_entity, view, &error) &&
@@ -417,7 +424,9 @@ int main() {
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, saved_texture);
     glActiveTexture(GL_TEXTURE3);
-    check(r::shadow_draw(shadow, world, ids, light_entity, view, &error), "draw alpha casters");
+    check(r::shadow_draw(shadow,world,ids,light_entity,view,&error)&&r::shadow_stats(shadow).material_lookups==1&&
+          r::shadow_stats(shadow).material_resolutions==1&&r::shadow_stats(shadow).material_dependency_lookups==1,
+          "draw alpha casters using one shared material/dependency resolution");
     GLint saved_unit{}, saved_binding{};
     glGetIntegerv(GL_ACTIVE_TEXTURE, &saved_unit);
     glActiveTexture(GL_TEXTURE0);
@@ -432,6 +441,13 @@ int main() {
               fabs(depth_at(*alpha_shadow, {.75f, 0, 0}) - plain_depth) < .01f &&
               fabs(depth_at(*alpha_shadow, {1.25f, 0, 0}) - occluded_depth) < .01f,
           "instanced cutout preserves transparent holes and opaque depth");
+    auto layered_caster=caster;layered_caster.material=valid_layered;
+    check(e::ecs_set(world,second,ids.mesh,&layered_caster)==e::ECS_OK&&
+          r::shadow_draw(shadow,world,ids,light_entity,view,&error)&&
+          r::shadow_stats(shadow).submitted==3&&r::shadow_stats(shadow).material_lookups==2&&
+          r::shadow_stats(shadow).material_resolutions==2&&
+          fabs(depth_at(*r::shadow_result(shadow),{-.75f,0,0})-occluded_depth)<.01f,
+          "two independent resident PBR materials resolve once in the same shadow pass");
     alpha_caster.tint[3] = .25f;
     check(e::ecs_set(world, second, ids.mesh, &alpha_caster) == e::ECS_OK &&
               r::shadow_draw(shadow, world, ids, light_entity, view, &error) &&
@@ -450,8 +466,8 @@ int main() {
           "skinned ECS casters");
     check(s::hierarchy_update(hierarchy, world, scene) == s::HIERARCHY_OK, "refresh skinned transforms");
     check(r::shadow_draw(shadow, world, ids, light_entity, view, &error) &&
-              r::shadow_stats(shadow).draw_calls == 2 && r::shadow_stats(shadow).submitted == 3,
-          "different animation frames share one palette draw");
+              r::shadow_stats(shadow).draw_calls==2&&r::shadow_stats(shadow).submitted==3&&r::shadow_stats(shadow).palette_lookups==1,
+          "different animation frames share one palette draw and lookup");
     auto *limited_skin = r::shadow_create(6, 32, server, mesh_type, texture_type, &error, material_type, 1);
     check(limited_skin && !r::shadow_draw(limited_skin, world, ids, light_entity, view, &error) &&
               !r::shadow_result(limited_skin),

@@ -44,25 +44,32 @@ bool spawn(e::EcsWorld *w,const s::SceneComponents &scene,e::EcsComponent compon
 }
 }
 int main(int argc,char **argv){
-    uint32_t count=4096,frames=30,side=512;const char *capture=nullptr;bool uniform=false;
+    uint32_t count=4096,frames=30,side=512,material_count=0,cache_entries=0;
+    const char *capture=nullptr;bool uniform=false,legacy_texture=false,cache_explicit=false;
     for(int i=1;i<argc;++i){
         if(!strcmp(argv[i],"--uniform"))uniform=true;
+        else if(!strcmp(argv[i],"--legacy-texture"))legacy_texture=true;
+        else if(!strcmp(argv[i],"--materials")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&material_count))return 2;}
+        else if(!strcmp(argv[i],"--cache-entries")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&cache_entries))return 2;cache_explicit=true;}
         else if(!strcmp(argv[i],"--rgba")&&i+1<argc)capture=argv[++i];
         else if(!strcmp(argv[i],"--instances")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&count))return 2;}
         else if(!strcmp(argv[i],"--frames")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],1000,&frames))return 2;}
         else if(!strcmp(argv[i],"--size")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],2048,&side))return 2;}
         else return 2;
     }
-    if(!count||!frames||!side)return 2;
+    if(!count||!frames||!side||material_count>count||(material_count&&legacy_texture)||(cache_explicit&&!material_count))return 2;
+    if(!cache_explicit)cache_entries=material_count;
     p::Window window{};p::WindowError we{};g::RenderError error{};
     if(!p::window_open(&window,{"ECS 3D appearance benchmark",int(side),int(side),3,3,0,true,false},&we)){
         fprintf(stderr,"%s\n",we.message);return 1;
     }
     auto *world=e::ecs_create({count+2,16,16});auto *hierarchy=s::hierarchy_create(count+2);
-    auto *server=a::asset_server_create({nullptr,4,2,2,1,128,4096,1<<20,4096});
+    auto *server=a::asset_server_create({nullptr,material_count+8,4,2,1,128,4096,1<<20,4096});
     r::RenderScratch *scratch{};r::LitProgram program{};g::RenderTarget target{};
-    a::AssetTypeId mesh_type{},texture_type{};a::AssetHandle mesh{};
+    a::AssetTypeId mesh_type{},texture_type{},srgb_type{},material_type{};a::AssetHandle mesh{},maps[3]{};
+    auto *materials=material_count?static_cast<a::AssetHandle *>(calloc(material_count,sizeof(a::AssetHandle))):nullptr;
     g::TextureAssetSettings texture_settings{g::TextureFormat::rgba8,g::TextureFilter::nearest};
+    g::TextureAssetSettings srgb_settings{g::TextureFormat::srgb8_alpha8,g::TextureFilter::nearest};
     r::MeshAssetSettings mesh_settings{g::BufferUsage::immutable};
     auto *entities=static_cast<e::EcsEntity *>(malloc(size_t(count)*sizeof(e::EcsEntity)));
     auto *samples=static_cast<uint64_t *>(malloc(size_t(frames)*sizeof(uint64_t)));
@@ -71,15 +78,40 @@ int main(int argc,char **argv){
     bool ok=false;const char *failure="allocate/register ECS and mesh";
     do{
         s::SceneComponents scene{};r::RenderComponents ids{};
-        if(!world||!hierarchy||!server||!entities||!samples||!complete||!pixels||
+        if(!world||!hierarchy||!server||!entities||!samples||!complete||!pixels||(material_count&&!materials)||
            s::scene_register(world,&scene)!=e::ECS_OK||r::render_register(world,scene,&ids)!=e::ECS_OK||
            a::asset_register(server,r::mesh_asset_loader(&mesh_settings),&mesh_type)!=a::ASSET_OK||
            a::asset_register(server,g::texture_asset_loader(&texture_settings),&texture_type)!=a::ASSET_OK)break;
-        const r::Vertex3D verts[]{{{-.5f,-.5f,0},{1,1,1},{0,0,1}},{{.5f,-.5f,0},{1,1,1},{0,0,1}},{{0,.5f,0},{1,1,1},{0,0,1}}};
+        const r::TexturedVertex3D verts[]{{{{-.5f,-.5f,0},{1,1,1},{0,0,1}},{0,0}},
+            {{{.5f,-.5f,0},{1,1,1},{0,0,1}},{1,0}},{{{0,.5f,0},{1,1,1},{0,0,1}},{.5f,1}}};
         uint8_t wire[16+sizeof(verts)]{};
-        if(!a::mesh_asset_encode(wire,sizeof(wire),verts,3,1,nullptr,0,false)||
+        if(!a::mesh_asset_encode(wire,sizeof(wire),verts,3,1,nullptr,0,true)||
            a::asset_request_memory(server,mesh_type,"bench/triangle",0,wire,sizeof(wire),&mesh)!=a::ASSET_OK||!ready(server,mesh))break;
-        scratch=r::render_create(count,server,mesh_type,texture_type);
+        failure="real shared material dependencies";
+        if(material_count||legacy_texture){
+            if(material_count&&(a::asset_register(server,g::texture_asset_loader(&srgb_settings),&srgb_type)!=a::ASSET_OK||
+                a::asset_register(server,r::pbr_material_asset_loader(),&material_type)!=a::ASSET_OK))break;
+            const uint8_t albedo[]{1,0,0,0,1,0,0,0,210,170,130,255};
+            if(a::asset_request_memory(server,material_count?srgb_type:texture_type,"bench/albedo",0,albedo,sizeof(albedo),&maps[0])!=a::ASSET_OK||!ready(server,maps[0]))break;
+            if(material_count){
+                const uint8_t orm[]{1,0,0,0,1,0,0,0,255,140,30,255};
+                const uint8_t normal[]{1,0,0,0,1,0,0,0,128,128,255,255};
+                if(a::asset_request_memory(server,texture_type,"bench/orm",0,orm,sizeof(orm),&maps[1])!=a::ASSET_OK||!ready(server,maps[1])||
+                   a::asset_request_memory(server,texture_type,"bench/normal",0,normal,sizeof(normal),&maps[2])!=a::ASSET_OK||!ready(server,maps[2]))break;
+                const auto bytes=r::pbr_material_asset_size();auto *material_wire=malloc(bytes);
+                if(!material_wire)break;
+                uint32_t i=0;
+                for(;i<material_count;++i){
+                    r::PbrMaterialAsset descriptor{};descriptor.albedo=maps[0];descriptor.orm=maps[1];descriptor.normal=maps[2];
+                    descriptor.roughness=.25f+.5f*float(i)/float(material_count);descriptor.metallic=float(i)/float(material_count);
+                    char key[64];const int n=snprintf(key,sizeof(key),"bench/material/%u",i);
+                    if(n<0||size_t(n)>=sizeof(key)||!r::pbr_material_asset_encode(material_wire,bytes,descriptor)||
+                       a::asset_request_memory(server,material_type,key,0,material_wire,bytes,&materials[i])!=a::ASSET_OK||!ready(server,materials[i]))break;
+                }
+                free(material_wire);if(i!=material_count)break;
+            }
+        }
+        scratch=r::render_create(count,server,mesh_type,texture_type,material_type,0,cache_entries);
         if(!scratch||!r::lit_program_create(&program,&error)||
            !g::target_create(&target,int(side),int(side),true,true,g::TextureFilter::nearest,&error))break;
         e::EcsEntity camera{},sun{};
@@ -97,6 +129,8 @@ int main(int argc,char **argv){
             s::Transform transform{};transform.translation={(float(i%width)+.5f)*spacing-1.4f,(float(i/width)+.5f)*spacing-1.4f,0};
             transform.scale={spacing*.9f,spacing*.9f,1};
             auto authored=appearance;
+            if(material_count)authored.material=materials[i%material_count];
+            else if(legacy_texture)authored.albedo=maps[0];
             // Unique normalized RGB factors; avoid all-black to verify coverage.
             if(!uniform){
                 authored.tint[0]=.2f+.8f*float(i&255u)/255.f;
@@ -119,8 +153,12 @@ int main(int argc,char **argv){
             g::render_finish();
             if(!ex::elapsed_ns(start,&elapsed))break;
             const auto stats=r::render_stats(scratch);
-            if(stats.submitted!=count||stats.culled||stats.unavailable||stats.triangles!=count||stats.draw_calls!=1||
-               stats.appearance_instances!=(uniform||count==1?0u:count))break;
+            if(stats.submitted!=count||stats.culled||stats.unavailable||stats.triangles!=count||
+               stats.draw_calls!=(material_count?material_count:1)||
+               (!material_count&&stats.appearance_instances!=(uniform||count==1?0u:count))||stats.mesh_lookups!=1||
+               (legacy_texture&&stats.albedo_lookups!=1)||
+               (material_count&&cache_entries>=material_count&&(stats.material_lookups!=material_count||
+                  stats.material_resolutions!=material_count||stats.material_dependency_lookups!=uint64_t(material_count)*3)))break;
             if(frame>=warmup){samples[frame-warmup]=submit;complete[frame-warmup]=elapsed;}
         }
         if(frame!=frames+warmup)break;
@@ -137,16 +175,22 @@ int main(int argc,char **argv){
         qsort(samples,frames,sizeof(uint64_t),ex::compare_samples<uint64_t>);
         qsort(complete,frames,sizeof(uint64_t),ex::compare_samples<uint64_t>);
         const auto stats=r::render_stats(scratch);
-        printf("ECS 3D: instances=%u frames=%u uniform=%u draws=%u appearance_instances=%u appearance_bytes=%llu colored_pixels=%u scratch_bytes=%zu "
+        printf("ECS 3D: instances=%u frames=%u uniform=%u materials=%u cache_entries=%u legacy_texture=%u draws=%u appearance_instances=%u appearance_bytes=%llu colored_pixels=%u scratch_bytes=%zu "
+            "mesh_lookups=%llu albedo_lookups=%llu material_lookups=%llu palette_lookups=%llu material_resolutions=%llu material_dependency_lookups=%llu "
             "submit_p50_ms=%.3f p95_ms=%.3f complete_p50_ms=%.3f p95_ms=%.3f\n",
-            count,frames,unsigned(uniform),stats.draw_calls,stats.appearance_instances,(unsigned long long)stats.appearance_bytes,colored,stats.allocated_bytes,
+            count,frames,unsigned(uniform),material_count,cache_entries,unsigned(legacy_texture),stats.draw_calls,stats.appearance_instances,(unsigned long long)stats.appearance_bytes,colored,stats.allocated_bytes,
+            (unsigned long long)stats.mesh_lookups,(unsigned long long)stats.albedo_lookups,(unsigned long long)stats.material_lookups,
+            (unsigned long long)stats.palette_lookups,(unsigned long long)stats.material_resolutions,(unsigned long long)stats.material_dependency_lookups,
             double(samples[ex::percentile_index(frames,50)])/1e6,double(samples[ex::percentile_index(frames,95)])/1e6,
             double(complete[ex::percentile_index(frames,50)])/1e6,double(complete[ex::percentile_index(frames,95)])/1e6);
         ok=true;
     }while(false);
     if(!ok)fprintf(stderr,"ECS 3D benchmark: %s (%s)\n",failure,error.message);
     r::render_destroy(scratch);r::lit_program_destroy(&program);g::target_destroy(&target);
+    for(uint32_t i=0;materials&&i<material_count;++i)if(materials[i].generation)a::asset_release(server,materials[i]);
+    for(auto h:maps)if(h.generation)a::asset_release(server,h);
     if(mesh.generation)a::asset_release(server,mesh);
+    free(materials);
     a::asset_server_destroy(server);s::hierarchy_destroy(hierarchy);e::ecs_destroy(world);
     free(entities);free(samples);free(complete);free(pixels);p::window_close(&window);
     return ok?0:1;

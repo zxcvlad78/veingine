@@ -117,7 +117,9 @@ int main(int argc,char **argv) {
               !renderer3d::render_create(32, server, mesh_type, foreign),
           "foreign native asset types");
     auto *render2 = renderer2d::render_create(32, server, texture_type);
-    auto *render3 = renderer3d::render_create(32, server, mesh_type, texture_type, material_type);
+    check(!renderer3d::render_create(32,server,mesh_type,texture_type,{},0,2),"material cache needs a typed material registry");
+    // Ten server slots: collision-free fixture capacity; smaller cache tested below.
+    auto *render3 = renderer3d::render_create(32,server,mesh_type,texture_type,material_type,0,10);
     check(world && hierarchy && render2 && render3 && scene_register(world, &scene) == ECS_OK,
           "register scene");
     SceneComponents forged_scene = scene;
@@ -205,7 +207,7 @@ int main(int argc,char **argv) {
     check(!renderer3d::render_draw(render3, world, forged3, camera3, sun, lit, nullptr, &error),
           "reject forged render3 component IDs");
     auto stats3 = renderer3d::render_stats(render3);
-    check(stats3.submitted == 2 && stats3.culled == 1 && stats3.draw_calls == 1, "3d culling and instancing");
+    check(stats3.submitted==2&&stats3.culled==1&&stats3.draw_calls==1&&stats3.mesh_lookups==1,"3d culling, instancing and exact shared mesh lookup");
     pixel(18, 31, 26, 51, 230);
     pixel(46, 31, 26, 51, 230);
     pixel(32, 31, 0, 0, 0);
@@ -232,8 +234,9 @@ int main(int argc,char **argv) {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     check(renderer3d::render_draw(render3, world, ids3, camera3, sun, lit, nullptr, &error) &&
               renderer3d::render_stats(render3).submitted == 2 &&
-              renderer3d::render_stats(render3).draw_calls == 1,
-          "shared PBR material retains instancing");
+              renderer3d::render_stats(render3).draw_calls==1&&renderer3d::render_stats(render3).material_lookups==1&&
+              renderer3d::render_stats(render3).material_resolutions==1,
+          "shared PBR material retains instancing and one resolution");
     right_material->tint[3] = .4f;
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     check(renderer3d::render_draw(render3, world, ids3, camera3, sun, lit, nullptr, &error)&&
@@ -258,18 +261,62 @@ int main(int argc,char **argv) {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     check(renderer3d::render_draw(render3, world, ids3, camera3, sun, lit, nullptr, &error) &&
               renderer3d::render_stats(render3).submitted == 2 &&
-              renderer3d::render_stats(render3).draw_calls == 2,
-          "distinct shared material assets split batches");
+              renderer3d::render_stats(render3).draw_calls==2&&renderer3d::render_stats(render3).material_lookups==2&&
+              renderer3d::render_stats(render3).material_resolutions==2,
+          "distinct shared material assets split batches and resolve once each");
+    uint8_t expected[64*64*4]{},collision[64*64*4]{};
+    check(read_rgba({0,0,64,64},expected,sizeof(expected),&error),"read collision-free materials");
+    auto *small_cache=renderer3d::render_create(32,server,mesh_type,texture_type,material_type,0,1);
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    check(small_cache&&renderer3d::render_draw(small_cache,world,ids3,camera3,sun,lit,nullptr,&error)&&
+          renderer3d::render_stats(small_cache).material_lookups>2&&
+          read_rgba({0,0,64,64},collision,sizeof(collision),&error)&&!memcmp(expected,collision,sizeof(expected)),
+          "cache collision may re-resolve but never changes actual pixels");
+    renderer3d::render_destroy(small_cache);
+    // Same slot/generation, foreign owner must not alias a successful lookup.
+    right_material->material=shared;right_material->material.owner^=1;
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    check(renderer3d::render_draw(render3,world,ids3,camera3,sun,lit,nullptr,&error)&&
+          renderer3d::render_stats(render3).submitted==1&&renderer3d::render_stats(render3).unavailable==1&&
+          renderer3d::render_stats(render3).material_lookups>=2,"foreign material owner rejected despite same slot/generation");
+    pixel(46,31,0,0,0);
+    // Successful reload retains the handle but must invalidate the previous pass.
+    descriptor.metallic=0;descriptor.alpha_cutoff=.75f;
+    check(renderer3d::pbr_material_asset_encode(material_bytes,material_size,descriptor)&&
+          assets::asset_reload_memory(server,shared,material_bytes,material_size)==assets::ASSET_OK,"reload shared material");
+    ready(server,shared);
+    right_material->material=shared;right_material->tint[3]=.6f;
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    check(renderer3d::render_draw(render3,world,ids3,camera3,sun,lit,nullptr,&error)&&
+          renderer3d::render_stats(render3).material_resolutions==1,"same-handle material reload seen next frame");
+    pixel(46,31,0,0,0);
+    right_material->tint[3]=1;right_material->material=metal;
     descriptor.metallic = 2;
     check(!renderer3d::pbr_material_asset_encode(material_bytes, material_size, descriptor),
           "invalid PBR factor rejected before publication");
-    free(material_bytes);
     check(assets::asset_release(server, metal) == assets::ASSET_OK, "release material");
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     check(renderer3d::render_draw(render3, world, ids3, camera3, sun, lit, nullptr, &error) &&
               renderer3d::render_stats(render3).submitted == 1 &&
               renderer3d::render_stats(render3).unavailable == 1,
           "stale material reference skipped");
+    left_material->material=metal;
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    check(renderer3d::render_draw(render3,world,ids3,camera3,sun,lit,nullptr,&error)&&
+          renderer3d::render_stats(render3).submitted==0&&renderer3d::render_stats(render3).unavailable==2&&
+          renderer3d::render_stats(render3).material_lookups==1,"repeated unavailable material cached only in this pass");
+    descriptor.metallic=0;descriptor.alpha_cutoff=.5f;
+    assets::AssetHandle fresh_material{};
+    check(renderer3d::pbr_material_asset_encode(material_bytes,material_size,descriptor)&&
+          assets::asset_request_memory(server,material_type,"test/fresh-material",0,material_bytes,material_size,&fresh_material)==assets::ASSET_OK&&
+          fresh_material.slot==metal.slot&&fresh_material.generation!=metal.generation,"actual material slot reuse");
+    free(material_bytes);ready(server,fresh_material);right_material->material=fresh_material;
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    check(renderer3d::render_draw(render3,world,ids3,camera3,sun,lit,nullptr,&error)&&
+          renderer3d::render_stats(render3).submitted==1&&renderer3d::render_stats(render3).unavailable==1&&
+          renderer3d::render_stats(render3).material_lookups>=2,"stale and fresh same-slot material cannot alias");
+    pixel(18,31,0,0,0);
+    check(assets::asset_release(server,fresh_material)==assets::ASSET_OK,"release replacement material");
     left_material->material = right_material->material = {};
     right_material->team_color[0] = 1;
     check(assets::asset_release(server, shared) == assets::ASSET_OK, "release shared material");
@@ -369,8 +416,10 @@ int main(int argc,char **argv) {
     check(renderer3d::render_draw(render3, world, ids3, camera3, sun, lit, nullptr, &error) &&
               renderer3d::render_stats(render3).submitted == 2 &&
               renderer3d::render_stats(render3).draw_calls == 1&&renderer3d::render_stats(render3).appearance_instances==2&&
-              renderer3d::render_stats(render3).appearance_bytes==2*sizeof(renderer3d::InstanceAppearance3D),
-          "separate loader type maps resolve and masked team colors share one batch");
+              renderer3d::render_stats(render3).appearance_bytes==2*sizeof(renderer3d::InstanceAppearance3D)&&
+              renderer3d::render_stats(render3).material_lookups==1&&renderer3d::render_stats(render3).material_resolutions==1&&
+              renderer3d::render_stats(render3).material_dependency_lookups==2,
+          "separate loader type maps resolve once and masked team colors share one batch");
     capture_stage("team");
     textured_renderer.team_color[0] = 1;
     textured_renderer.team_color[2] = 0;
@@ -380,9 +429,16 @@ int main(int argc,char **argv) {
               renderer3d::render_stats(render3).submitted == 2 &&
               renderer3d::render_stats(render3).draw_calls == 1&&renderer3d::render_stats(render3).appearance_instances==0,
           "same shared material and masked team tint use constant uniforms");
+    // A material can remain valid as an asset while one dependency disappears.
+    check(assets::asset_release(server,team_mask)==assets::ASSET_OK,"release live material dependency");
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    check(renderer3d::render_draw(render3,world,ids3,camera3,sun,lit,nullptr,&error)&&
+          renderer3d::render_stats(render3).submitted==0&&renderer3d::render_stats(render3).unavailable==2&&
+          renderer3d::render_stats(render3).material_resolutions==1&&renderer3d::render_stats(render3).material_dependency_lookups==2,
+          "both draws skip newly missing dependency; failed resolve cached within pass");
+    pixel(32,31,0,0,0);pixel(46,31,0,0,0);
     check(ecs_despawn(world, blue_entity) == ECS_OK &&
               assets::asset_release(server, masked_material) == assets::ASSET_OK &&
-              assets::asset_release(server, team_mask) == assets::ASSET_OK &&
               assets::asset_release(server, srgb_texture) == assets::ASSET_OK,
           "release shared material and texture dependencies");
     const uint8_t layer_colors[]{255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255};
