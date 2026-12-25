@@ -1,4 +1,5 @@
 #include "veingine/algorithm/heap_sort.hpp"
+#include "veingine/algorithm/identity.hpp"
 #include <stdlib.h>
 #include <stdio.h>
 
@@ -43,5 +44,10 @@ int main(){
             seen[a[i].id]=true;
         }
     }
-    puts("algorithm heap sort passed");return 0;
+    uint64_t counter=0;
+    if(veingine::algorithm::next_identity(counter)!=1||veingine::algorithm::next_identity(counter)!=2)return 6;
+    counter=UINT64_MAX-1;
+    if(veingine::algorithm::next_identity(counter)!=UINT64_MAX||veingine::algorithm::next_identity(counter)!=0||
+       veingine::algorithm::next_identity(counter)!=0||counter!=UINT64_MAX)return 7;
+    puts("algorithm heap sort and nonwrapping identity passed");return 0;
 }

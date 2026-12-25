@@ -48,3 +48,69 @@ Veinbash's actual prefab and map-instance loaders propagate the diagnostic
 via the existing protected Lua error path with the prefab/instance context.
 No runtime reflection lookup, allocation or string formatting is added to
 ECS iteration; diagnostics are for authoring, validation and developer APIs.
+
+## Trusted native C ABI (v1)
+
+`veingine/ecsdb/native_api.h` is a C11-compatible, same-process function
+table. Native modules implement a versioned `vng_native_module_v1` with
+`attach`, `tick`, and `detach`. The C++ owner opens a `NativeSession`
+with `native_session_open` on a bound ECSDB registry. Version, exact table
+size, required and granted capability flags, and all callbacks are checked
+before attach. It copies the module table, but borrows the registry, world,
+user state and native executable code; those outlive the session. A host
+can stamp a live existing entity with `native_session_entity`. The
+`vng_entity` handle carries session identity, index and generation, and
+is rejected if stale or from another session. Session identity never
+wraps; it is not a network ID. Host and module must run in the same process
+and architecture.
+
+Use a non-parallel, exclusive owner-thread system in the existing Schedule
+Fixed phase (the native test runs the actual Loop/Schedule). The function
+table is available only within the synchronous callback, not asynchronously
+or after destruction. Attach and detach may inspect metadata or prepare
+drafts but cannot mutate the live world. A granted capability is a check
+on the provided API, **not a security sandbox**; arbitrary trusted native
+code can do anything its process permits. Never pass network-provided
+machine code to this API or treat capability flags as remote authorization.
+
+API features:
+
+- Resolve a stable component key once to a registry index and wire size.
+- Prepare an existing ECSDB draft with component keys and textual
+  properties; spawn actual ECS membership including required components.
+- Read a component's existing canonical portable wire payload (exact
+  length, no native padding); tags have zero-byte payload.
+- Edit an existing reflected property by staging the complete native
+  value, using the same schema conversion and validator, and publishing
+  only after validation. Unreflected bytes are retained. The host can
+  grant read, compose, write, and despawn separately.
+- Get the last bounded diagnostic without exposing internal pointers;
+  bad owner/phase, disallowed operations and stale identities fail closed.
+- The owner allocates a reusable draft only if composition is granted
+  and a largest-component aligned value workspace only if property writes
+  are granted. The bridge adds no per-entity storage or per-tick allocations;
+  the existing textual schema conversion may allocate locale state.
+  Reflection-based authoring is not a substitute for native dense ECS
+  systems in a performance-critical 100k-entity loop.
+
+Attach failure never publishes a session or live world mutation through
+the bridge; a trusted callback is responsible for rolling back its own
+resources. Tick failure faults the session and prevents replay; individually
+successful operations in the tick are already committed, **not** rolled
+back globally. Close calls detach exactly once for a successful attach,
+then releases its workspace; no access after close. To reload, close and
+open a new session explicitly. Dynamic shared-library loading, managed
+runtime hosting, and ABI compatibility beyond same-process v1 are not
+implemented yet.
+
+A real C11 module and C++ host are available in
+`examples/native_script`. No additional gameplay-specific adapter or
+duplicate schema is used.
+
+```sh
+cmake -S examples/native_script -B out/native-script -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build out/native-script -j1
+ctest --test-dir out/native-script -N
+ctest --test-dir out/native-script --output-on-failure
+./out/native-script/veingine_native_script_demo --ticks 10000
+```

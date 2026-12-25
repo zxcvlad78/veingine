@@ -1,4 +1,5 @@
 #include "veingine/script/native.hpp"
+#include "veingine/algorithm/identity.hpp"
 #include "veingine/script/reference.hpp"
 #include "veingine/script/vm.hpp"
 
@@ -25,14 +26,6 @@ static char references_key;
 // Allocate a non-repeating process-local VM identity even across independent
 // owner threads. A recycled malloc address must never revive an old handle.
 static uint64_t next_vm_id;
-static uint64_t allocate_vm_id() {
-    uint64_t id = __atomic_load_n(&next_vm_id, __ATOMIC_RELAXED);
-    while (id != UINT64_MAX) {
-        if (__atomic_compare_exchange_n(&next_vm_id, &id, id + 1, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
-            return id + 1;
-    }
-    return 0;
-}
 static constexpr uint32_t no_slot = UINT32_MAX;
 
 struct ScriptVm {
@@ -242,7 +235,7 @@ ScriptVm *script_create(ScriptLimits limits, char *error, size_t capacity) {
         return nullptr;
     }
     vm->owner = pthread_self();
-    vm->id = allocate_vm_id();
+    vm->id = algorithm::next_identity(next_vm_id);
     if (!vm->id) {
         free(vm);
         write_error(error, capacity, "script state identity exhausted");

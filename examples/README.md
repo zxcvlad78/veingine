@@ -12,6 +12,7 @@ engine APIs; engine modules never depend on examples.
 | renderer3d | indexed textured meshes, perspective camera, GPU instances |
 | session | two loopback TCP clients and server |
 | rpc | bidirectional asynchronous remote procedure calls |
+| native_script | trusted C11 module and C++ host through versioned ECSDB ABI |
 
 Build one example from the repository root:
 

@@ -426,3 +426,7 @@
 ### 25 декабря 23:58 — ECSDB developer diagnostics
 - [x] Optional structured native/Lua draft diagnostics, shared schema/property validation, explicit context and bounded key excerpts, actual Veinbash content errors, rollback/stack/default/capacity tests. Core49/49 + sanitizer49/49 and actual game content Werror1/1.
 - [ ] Next real shared trusted C ABI integration; C and C++ working example with generation, lifetimes, version, status and schema-based composition. C# managed host later. Continue core renderer/physics backlog before editor.
+
+### 26 декабря 00:12 — native trusted scripting
+- [x] Actual C11-compatible versioned native C ABI v1 and C++ owner lifecycle, explicit capabilities, session-qualified ECS entity handles, shared ECSDB authoring/reflection/canonical codec, atomic individual property mutation, existing kernel Schedule Fixed example, real C/C++ tests and standalone example. 50/50 core + 50/50 sanitizer; separate actual content test. Not a security sandbox, dynamic loader or managed host.
+- [ ] Next: measured Renderer2D/3D bottleneck/API improvement with actual verified scenes and source assets owned by AssetServer. Continue actual dynamic native plugin loading/unloading, managed C# hosting, additional typed adapters, core physics remaining and platform portability in later verified slices. Editor remains deferred.

@@ -39,6 +39,7 @@ A test-enabled aggregate build checks the actual acyclic CMake module graph and 
 | assets / veingine::assets | async typed resources, bounded arenas, cached handles, reload, rooted catalog, CPU mesh format/import and metadata | POSIX threads; Linux 5.6+ and procfs for disk |
 | ecs / veingine::ecs | paged sparse sets, compact archetype SoA, arbitrary-length signatures, generational entities and queries | none |
 | schema / veingine::schema | registered POD component descriptors, typed properties, external project schema parsing | ecs |
+| ecsdb / veingine::ecsdb | canonical ECS composition, diagnostics, Lua and trusted native C ABI ([docs](docs/ecsdb.md#trusted-native-c-abi-v1)) | schema, algorithm, script |
 | spatial / veingine::spatial | bounded XZ point index, stable exact radius queries and read-only job visitors | none |
 | scene / veingine::scene | ECS local/global transforms and hierarchy | ecs |
 | physics / veingine::physics (optional) | ECS fixed-step rigid bodies, collision queries and typed backend contract | scene, optional Bullet |
