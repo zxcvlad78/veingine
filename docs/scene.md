@@ -24,12 +24,12 @@ Uses the same SceneComponents supplied by caller. Register once:
 - MeshRenderer: mesh/albedo AssetHandle, material tint, optional local bounds,
   animation frame pair/mix; Camera3D derives eye/-Z forward/+Y up from Transform; View3D is its derived math descriptor.
   DirectionalLight uses +Z direction, color and ambient.
-- scene::Visibility: optional shared sparse false excludes from rendering. Despawn or
+- scene::Visibility: optional shared sparse false on the entity or any ancestor excludes from rendering. Despawn or
   remove a render component immediately excludes from next frame.
 
 After hierarchy_update, renderer2d::render_draw or renderer3d::render_draw queries current entity
 columns directly. Screen bounds/frustum culling; bounded scratch; a
-no-sort fast path, otherwise allocation-free heapsort. 2D preserves painter
+no-sort fast path, otherwise the shared allocation-free algorithm heapsort. 2D preserves painter
 order and groups adjacent same texture/blend. 3D groups compatible *opaque*
 mesh/material/frame data into instanced draw calls. AssetServer is borrowed by each renderer; resolve typed handles at extraction. Missing assets are skipped and counted as unavailable. Resource ownership
 remains explicit: meshes, textures, shaders, device/context, and shadow
@@ -39,9 +39,10 @@ Camera/light entities chosen by the caller, no hidden active camera global.
 GPU driver buffer growth is independently governed by low-level backend.
 No retained game-object list, invisible fallback mesh, or content IDs.
 
-Scope: this adds actual ECS scene and render paths; low-level renderer APIs
-stay available for custom tools/backends. No PBR pipeline, transparent 3D
-sorting, automatic dirty update, asset manager or render graph implied.
+Scope: the ECS scene and render paths include the shared PBR material system,
+layered terrain, skinning and directional shadow paths. Low-level renderer
+APIs stay available for custom tools/backends. General sorted transparent
+3D rendering, automatic dirty update and a render graph are not implied.
 
 GPU test: real 3D camera + frustum + two triangle instances in one draw;
 offscreen third skipped. Despawn/remove draw no pixels. Two overlapping
@@ -61,3 +62,47 @@ taskset -c 1 build/modules/scene/veingine_scene_test --benchmark
 ```
 
 100,000 changing ECS transforms, GCC Release -O3, 10 warmups and 51 timed samples, pinned one core: p50/p95 before → after (ms): identity roots 3.837/4.334 → 1.142/1.848; rotated roots 4.081/4.536 → 3.561/3.781; 1% parented 6.147/6.988 → 5.924/6.453. Requested scratch 11,048,624 → 11,048,632 bytes. Multi-batch transactional/cycle regression verifies no partial publication. These are transform timings, not full game frames or GPU FPS.
+
+
+## ECS 2D submission benchmark
+
+The 2D renderer borrows the dense scene Parent column per archetype batch
+through the same visibility API as 3D, retaining ancestor visibility and
+fail-closed fallback for malformed composition. The last exact AssetHandle
+(owner, slot, generation) is resolved at most once while consecutive sprites
+use it. Both ready and unavailable results can be reused during that one
+exclusive draw; the cache is discarded at frame end, not a second asset
+manager. Texture reload/release and slot reuse therefore take effect on the
+next draw. `RenderStats::texture_lookups` records actual AssetServer calls.
+
+Sorted painter keys index a permutation of the gathered instances. The 2D
+system moves complete instance payloads around permutation cycles, using
+one temporary and the now-unneeded key indices as progress markers. This
+eliminates the second full instance array without changing painter order,
+blend/texture batch boundaries, or introducing per-frame allocations.
+At a capacity of 100,000 this reduces requested renderer2D scratch from
+13,200,080 to 7,600,080 bytes (5.6 MB, 42.4%); excludes ECS storage and
+GPU buffers.
+
+Independent ECS benchmark using a real AssetServer atlas and SDL/OpenGL
+offscreen readback:
+
+```sh
+cmake -S examples/renderer2d -B out/ecs2d -G Ninja -DCMAKE_BUILD_TYPE=Release -DVEINGINE_GPU_TESTS=ON
+cmake --build out/ecs2d --target veingine_ecs_scene2d -j1
+./out/ecs2d/veingine_ecs_scene2d --sprites 100000 --frames 45 --size 512
+./out/ecs2d/veingine_ecs_scene2d --sprites 100000 --frames 45 --size 512 --scrambled-order
+```
+
+The optional `--rgba path` records the actual bottom-up RGBA8 framebuffer.
+Run GPU tests only with a permitted/safe display or software renderer.
+Three interleaved before/after runs in Cloud llvmpipe of 100,000 same-atlas
+visible sprites (45 measured frames, 10 warmups) showed median of run p50s
+25.329 to 23.452 ms CPU submission before eliminating the sorted copy;
+p95 varied notably between runs. With scrambled painter keys and varied
+tints, eliminating the second array changed median submission p50 from
+39.304 to 38.371 ms; p95 varied (45.997 to 47.558 ms median). Full
+before/after raw readbacks of both sorted and scrambled 512x512 scenes
+matched all 1,048,576 RGBA bytes, with one instanced draw. Actual texture
+lookups fell from 100,000 to one for a single atlas. These are isolated
+software-GL ECS sprite measurements, not owner GPU FPS or full RTS units.

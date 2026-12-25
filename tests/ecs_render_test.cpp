@@ -478,7 +478,7 @@ int main() {
     check(!renderer2d::render_draw(render2, world, forged2, camera2, &batch, 64, 64, {0, 0, 64, 64}, &error),
           "reject forged render2 component IDs");
     auto stats = renderer2d::render_stats(render2);
-    check(stats.submitted == 2 && stats.culled == 1 && stats.draw_calls == 1 &&
+    check(stats.submitted == 2 && stats.culled == 1 && stats.draw_calls == 1 && stats.texture_lookups==1 &&
               stats.allocated_bytes == bytes,
           "2d painter-order batching");
     pixel(9, 54, 255, 0, 0);
@@ -489,6 +489,16 @@ int main() {
     auto *back_sprite = static_cast<renderer2d::Sprite2D *>(ecs_get(world, back, ids2.sprite));
     auto *front_sprite = static_cast<renderer2d::Sprite2D *>(ecs_get(world, front, ids2.sprite));
     check(back_sprite && front_sprite, "sprite orders");
+    // Same slot/generation but another owner must miss the exact handle cache.
+    front_sprite->texture.owner^=UINT64_C(1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    check(renderer2d::render_draw(render2,world,ids2,camera2,&batch,64,64,{0,0,64,64},&error),"foreign texture render");
+    stats=renderer2d::render_stats(render2);
+    check(stats.submitted==1&&stats.unavailable==1&&stats.culled==1&&stats.texture_lookups==3,
+        "foreign texture owner cannot alias a live cached texture");
+    pixel(16,47,255,0,0);
+    front_sprite->texture=texture;
+
     for (unsigned frame = 0; frame < 4; ++frame) {
         back_sprite->order = frame % 2 == 0 ? 2 : 0;
         glClear(GL_COLOR_BUFFER_BIT);
@@ -499,7 +509,7 @@ int main() {
         else
             pixel(16, 47, 0, 255, 0);
         const auto reordered = renderer2d::render_stats(render2);
-        check(reordered.submitted == 2 && reordered.draw_calls == 1 && reordered.allocated_bytes == bytes,
+        check(reordered.submitted == 2 && reordered.draw_calls == 1 && reordered.texture_lookups==1 && reordered.allocated_bytes == bytes,
               "reordered batch stats unchanged");
     }
     Visibility hidden{false};
@@ -510,6 +520,17 @@ int main() {
     check(renderer2d::render_draw(render2, world, ids2, camera2, &batch, 64, 64, {0, 0, 64, 64}, &error),
           "visibility update");
     pixel(16, 47, 255, 0, 0);
+    const Transform root{};
+    const auto hidden_parent=spawn(world,scene,scene.local,&root,{0,0,0});
+    const Visibility visible{true};const Parent parent{hidden_parent};
+    check(ecs_add(world,hidden_parent,scene.visibility,&hidden)==ECS_OK&&
+          ecs_set(world,front,scene.visibility,&visible)==ECS_OK&&ecs_set(world,front,scene.parent,&parent)==ECS_OK&&
+          hierarchy_update(hierarchy,world,scene)==HIERARCHY_OK,"hidden parent with visible child");
+    glClear(GL_COLOR_BUFFER_BIT);
+    check(renderer2d::render_draw(render2,world,ids2,camera2,&batch,64,64,{0,0,64,64},&error)&&
+          renderer2d::render_stats(render2).submitted==1&&renderer2d::render_stats(render2).culled==2,
+          "batched visibility inherits hidden parent");
+    pixel(16,47,255,0,0);
     image[8] = image[9] = image[10] = 128;
     check(assets::asset_reload_memory(server, texture, image, sizeof(image)) == assets::ASSET_OK,
           "texture reload");
@@ -522,9 +543,25 @@ int main() {
     glClear(GL_COLOR_BUFFER_BIT);
     check(renderer2d::render_draw(render2, world, ids2, camera2, &batch, 64, 64, {0, 0, 64, 64}, &error) &&
               renderer2d::render_stats(render2).submitted == 0 &&
-              renderer2d::render_stats(render2).unavailable == 2,
+              renderer2d::render_stats(render2).unavailable == 2&&renderer2d::render_stats(render2).texture_lookups==1,
           "stale asset skipped");
     pixel(16, 47, 0, 0, 0);
+    // Actual same-slot generation reuse must not hit a cached stale handle.
+    assets::AssetHandle fresh{};
+    image[8]=image[9]=image[10]=200;
+    check(assets::asset_request_memory(server,texture_type,"test/white_replacement",0,image,sizeof(image),&fresh)==assets::ASSET_OK,
+          "request replacement texture");
+    ready(server,fresh);
+    check(fresh.slot==texture.slot&&fresh.generation!=texture.generation,"actual texture slot generation reuse");
+    auto *live_sprite=static_cast<renderer2d::Sprite2D *>(ecs_get(world,back,ids2.sprite));
+    check(live_sprite,"reacquire sprite after structural visibility changes");
+    live_sprite->texture=fresh;
+    glClear(GL_COLOR_BUFFER_BIT);
+    check(renderer2d::render_draw(render2,world,ids2,camera2,&batch,64,64,{0,0,64,64},&error)&&
+          renderer2d::render_stats(render2).submitted==1&&renderer2d::render_stats(render2).unavailable==1&&
+          renderer2d::render_stats(render2).texture_lookups==2,"stale/reused same slot uses exact generations");
+    pixel(16,47,200,0,0);
+    check(assets::asset_release(server,fresh)==assets::ASSET_OK,"release replacement texture");
     renderer2d::sprite_instance_batch_destroy(&batch);
     renderer3d::lit_program_destroy(&lit);
     check(assets::asset_release(server, mesh) == assets::ASSET_OK, "release mesh asset");

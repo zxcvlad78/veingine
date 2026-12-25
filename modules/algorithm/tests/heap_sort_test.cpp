@@ -22,9 +22,11 @@ bool verify(Record *a,Record *reference,uint32_t n){
 }
 int main(){
     using veingine::algorithm::heap_sort;
-    heap_sort(static_cast<Record *>(nullptr),0,less);
-    Record one{UINT64_MAX,0};heap_sort(&one,1,less);
+    if(heap_sort(static_cast<Record *>(nullptr),0,less))return 1;
+    Record one{UINT64_MAX,0};if(heap_sort(&one,1,less))return 1;
     if(one.key!=UINT64_MAX||one.id)return 1;
+    Record order[]{{2,0},{1,1}};
+    if(!heap_sort(order,2,less)||heap_sort(order,2,less)||order[0].key!=1)return 8;
     Record a[capacity],reference[capacity];
     for(uint32_t i=0;i<capacity;++i)a[i]=reference[i]={i,i};
     if(!verify(a,reference,capacity))return 2;

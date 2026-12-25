@@ -19,3 +19,13 @@ if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS) AND VE
     add_test(NAME veingine_scene2d_instanced COMMAND veingine_scene2d --instanced --sprites 1024 --frames 60 --size 256)
     set_tests_properties(veingine_scene2d_instanced PROPERTIES TIMEOUT 20)
 endif()
+
+add_executable(veingine_ecs_scene2d ecs_sprites.cpp)
+target_link_libraries(veingine_ecs_scene2d PRIVATE veingine::platform veingine::renderer2d)
+target_compile_options(veingine_ecs_scene2d PRIVATE -Wall -Wextra -Wpedantic)
+set_target_properties(veingine_ecs_scene2d PROPERTIES CXX_EXTENSIONS OFF)
+if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS) AND VEINGINE_GPU_TESTS)
+    add_test(NAME veingine_ecs_scene2d COMMAND veingine_ecs_scene2d --sprites 1024 --frames 15 --size 256)
+    add_test(NAME veingine_ecs_scene2d_scrambled COMMAND veingine_ecs_scene2d --sprites 1024 --frames 15 --size 256 --scrambled-order)
+    set_tests_properties(veingine_ecs_scene2d veingine_ecs_scene2d_scrambled PROPERTIES TIMEOUT 20)
+endif()

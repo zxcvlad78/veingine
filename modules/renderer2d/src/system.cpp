@@ -3,7 +3,7 @@
 #include "veingine/ecs/query.hpp"
 #include "veingine/graphics/asset.hpp"
 #include "veingine/graphics/detail/error.hpp"
-#include "veingine/graphics/detail/sort.hpp"
+#include "veingine/algorithm/heap_sort.hpp"
 #include "veingine/graphics/texture.hpp"
 #include "veingine/renderer2d/camera.hpp"
 #include "veingine/scene/visibility.hpp"
@@ -21,7 +21,7 @@ struct RenderScratch {
     const assets::AssetServer *assets;
     assets::AssetTypeId texture_type;
     SpriteKey *sprites;
-    SpriteInstance *sprite_instances, *sprite_sorted;
+    SpriteInstance *sprite_instances;
     RenderStats stats;
 };
 ecs::EcsStatus render_register(ecs::EcsWorld *w, const scene::SceneComponents &scene, RenderComponents *out) {
@@ -40,7 +40,7 @@ RenderScratch *render_create(uint32_t max, const assets::AssetServer *server,
                              assets::AssetTypeId texture_type) {
     if (!max || !server ||
         !assets::asset_type_matches(server, texture_type, graphics::texture_asset_type_tag()) ||
-        size_t(max) > (SIZE_MAX - sizeof(RenderScratch)) / (sizeof(SpriteKey) + 2 * sizeof(SpriteInstance)))
+        size_t(max) > (SIZE_MAX - sizeof(RenderScratch)) / (sizeof(SpriteKey) + sizeof(SpriteInstance)))
         return nullptr;
     auto *r = static_cast<RenderScratch *>(calloc(1, sizeof(RenderScratch)));
     if (!r)
@@ -49,11 +49,10 @@ RenderScratch *render_create(uint32_t max, const assets::AssetServer *server,
     r->assets = server;
     r->texture_type = texture_type;
     r->stats.allocated_bytes =
-        sizeof(RenderScratch) + size_t(max) * (sizeof(SpriteKey) + 2 * sizeof(SpriteInstance));
+        sizeof(RenderScratch) + size_t(max) * (sizeof(SpriteKey) + sizeof(SpriteInstance));
     r->sprites = static_cast<SpriteKey *>(malloc(size_t(max) * sizeof(SpriteKey)));
     r->sprite_instances = static_cast<SpriteInstance *>(malloc(size_t(max) * sizeof(SpriteInstance)));
-    r->sprite_sorted = static_cast<SpriteInstance *>(malloc(size_t(max) * sizeof(SpriteInstance)));
-    if (!r->sprites || !r->sprite_instances || !r->sprite_sorted) {
+    if (!r->sprites || !r->sprite_instances) {
         render_destroy(r);
         return nullptr;
     }
@@ -64,7 +63,6 @@ void render_destroy(RenderScratch *r) {
         return;
     free(r->sprites);
     free(r->sprite_instances);
-    free(r->sprite_sorted);
     free(r);
 }
 RenderStats render_stats(const RenderScratch *r) { return r ? r->stats : RenderStats{}; }
@@ -108,6 +106,25 @@ bool project_sprite(const Sprite2D &s, const scene::Matrix4 &m, const View2D &ca
     *out = {origin, ax, ay, s.uv_min, s.uv_max, {s.tint[0], s.tint[1], s.tint[2], s.tint[3]}};
     return true;
 }
+// The sorted keys' indices are a permutation of the collected instance
+// indices. Move whole payloads along each cycle and mark destinations by
+// rewriting only the now-unneeded source index. One temporary per cycle;
+// no second full instance array or visited bitmap. Keys are regenerated
+// on every draw, and order/texture/blend are never altered here.
+void reorder_instances(RenderScratch &r,uint32_t count){
+    for(uint32_t i=0;i<count;++i){
+        if(r.sprites[i].index==i)continue;
+        const auto saved=r.sprite_instances[i];
+        uint32_t destination=i;
+        for(;;){
+            const uint32_t source=r.sprites[destination].index;
+            r.sprites[destination].index=destination;
+            if(source==i){r.sprite_instances[destination]=saved;break;}
+            r.sprite_instances[destination]=r.sprite_instances[source];
+            destination=source;
+        }
+    }
+}
 bool offscreen(const renderer2d::SpriteInstance &i, int w, int h) {
     const float minx = i.origin.x + fminf(0, i.axis_x.x) + fminf(0, i.axis_y.x),
                 maxx = i.origin.x + fmaxf(0, i.axis_x.x) + fmaxf(0, i.axis_y.x),
@@ -136,8 +153,14 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
     ecs::EcsQuery query{};
     if (ecs::ecs_query_begin(w, {&ids.sprite, 1}, {}, &query) != ecs::ECS_OK)
         return graphics::detail::render_fail(error, "sprite query");
-    r->stats = {0, 0, 0, 0, r->stats.allocated_bytes};
+    r->stats = {0, 0, 0, 0, r->stats.allocated_bytes,0};
     uint32_t count = 0;
+    // The AssetServer is not pumped/released during this exclusive draw.
+    // Reuse the most recent exact handle only inside this pass, including
+    // failed lookups. Never retain a backend object or stale revision.
+    assets::AssetHandle last_texture{};
+    uint32_t last_id{};
+    bool cached=false;
     ecs::EcsBatch rows{};
     ecs::EcsStatus status{};
     while ((status = ecs::ecs_query_next(&query, &rows)) == ecs::ECS_OK) {
@@ -147,14 +170,20 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
             static_cast<const scene::GlobalTransform *>(ecs::ecs_batch_column_const(&rows, ids.scene.global, &gs));
         if (!sprites || !transforms || ss != sizeof(Sprite2D) || gs != sizeof(scene::GlobalTransform))
             return graphics::detail::render_fail(error, "sprite missing global transform");
+        scene::VisibilityBatch visibility{};
+        const bool prepared=scene::scene_visibility_batch(rows,ids.scene,&visibility);
         for (uint32_t i = 0; i < rows.count; ++i) {
-            if (!scene::scene_visible(w, rows.entities[i], ids.scene)) {
+            if (!(prepared?scene::scene_visible_at(visibility,i):scene::scene_visible(w,rows.entities[i],ids.scene))) {
                 ++r->stats.culled;
                 continue;
             }
-            const auto *tex = static_cast<const graphics::Texture *>(
-                assets::asset_get(r->assets, sprites[i].texture, r->texture_type));
-            if (!tex || !tex->id) {
+            const auto h=sprites[i].texture;
+            if(!cached||h.owner!=last_texture.owner||h.slot!=last_texture.slot||h.generation!=last_texture.generation){
+                const auto *tex=static_cast<const graphics::Texture *>(assets::asset_get(r->assets,h,r->texture_type));
+                last_texture=h;last_id=tex?tex->id:0;cached=true;
+                ++r->stats.texture_lookups;
+            }
+            if (!last_id) {
                 ++r->stats.unavailable;
                 continue;
             }
@@ -168,19 +197,17 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
             if (count == r->max)
                 return graphics::detail::render_fail(error, "sprite render scratch limit");
             const auto &s = sprites[i];
-            r->sprites[count] = {rows.entities[i].index, count, tex->id, s.order, s.blend};
+            r->sprites[count] = {rows.entities[i].index, count, last_id, s.order, s.blend};
             r->sprite_instances[count++] = instance;
         }
     }
     if (status != ecs::ECS_END)
         return graphics::detail::render_fail(error, "stale sprite query");
-    const bool sorted = graphics::detail::sort(r->sprites, count, [](const SpriteKey &a, const SpriteKey &b) {
+    const bool sorted = algorithm::heap_sort(r->sprites, count, [](const SpriteKey &a, const SpriteKey &b) {
         return a.order != b.order ? a.order < b.order : a.entity_index < b.entity_index;
     });
-    if (sorted)
-        for (uint32_t i = 0; i < count; ++i)
-            r->sprite_sorted[i] = r->sprite_instances[r->sprites[i].index];
-    const auto *instances = sorted ? r->sprite_sorted : r->sprite_instances;
+    if(sorted)reorder_instances(*r,count);
+    const auto *instances=r->sprite_instances;
     // Preserve painter order; merge only adjacent same material/texture.
     for (uint32_t i = 0; i < count;) {
         const auto key = r->sprites[i];

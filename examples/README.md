@@ -8,7 +8,7 @@ engine APIs; engine modules never depend on examples.
 | loop_jobs | calibrated serial/parallel ECS systems on fixed simulation ticks |
 | ecs | hybrid archetype/sparse storage, migration, batch query and benchmark |
 | audio | offline mixing, spatial audio and dummy device playback |
-| renderer2d | atlas sprites, expanded and instanced batches |
+| renderer2d | atlas sprites, expanded/instanced batches, actual ECS submission and memory benchmark |
 | renderer3d | indexed textured meshes, perspective camera, GPU instances |
 | session | two loopback TCP clients and server |
 | rpc | bidirectional asynchronous remote procedure calls |

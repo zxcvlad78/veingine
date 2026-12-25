@@ -430,3 +430,7 @@
 ### 26 декабря 00:12 — native trusted scripting
 - [x] Actual C11-compatible versioned native C ABI v1 and C++ owner lifecycle, explicit capabilities, session-qualified ECS entity handles, shared ECSDB authoring/reflection/canonical codec, atomic individual property mutation, existing kernel Schedule Fixed example, real C/C++ tests and standalone example. 50/50 core + 50/50 sanitizer; separate actual content test. Not a security sandbox, dynamic loader or managed host.
 - [ ] Next: measured Renderer2D/3D bottleneck/API improvement with actual verified scenes and source assets owned by AssetServer. Continue actual dynamic native plugin loading/unloading, managed C# hosting, additional typed adapters, core physics remaining and platform portability in later verified slices. Editor remains deferred.
+
+### 26 декабря 00:22 — measured 2D ECS renderer and common sort
+- [x] One shared allocation-free heapsort and permutation indicator across core/2D/3D/shadows; 2D dense parent visibility, exact frame-local last texture cache, in-place payload permutation. Actual 100k ECS sprite benchmark 100000→1 texture lookup, 13.2→7.6 MB core scratch; two byte-exact baseline/final real GL readbacks, real 2D/3D/shadow and sanitizer tests. Benchmark is software GL, not owner GPU/game FPS.
+- [ ] Next: measured 3D instancing/material submission improvement, actual real render scenes and telemetry, more capable render pipeline, then remaining core (managed C# and native dynamic loader, physics events/colliders/2D, modules and portability). Editor later.

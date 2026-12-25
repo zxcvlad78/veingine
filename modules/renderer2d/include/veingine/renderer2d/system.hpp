@@ -6,6 +6,7 @@ struct RenderScratch;
 struct RenderStats {
     uint32_t submitted, culled, unavailable, draw_calls;
     size_t allocated_bytes;
+    uint32_t texture_lookups; // actual AssetServer lookups in this pass
 };
 RenderScratch *render_create(uint32_t max_visible, const assets::AssetServer *,
                              assets::AssetTypeId texture_type);
