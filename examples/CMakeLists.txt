@@ -37,3 +37,7 @@ endif()
 if(TARGET veingine::scene AND TARGET veingine::script AND TARGET veingine::spatial)
     add_subdirectory(veinbash)
 endif()
+
+if(TARGET veingine::physics AND VEINGINE_PHYSICS_BULLET)
+    add_subdirectory(physics)
+endif()

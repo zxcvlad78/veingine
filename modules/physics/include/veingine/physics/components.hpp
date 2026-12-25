@@ -1,0 +1,37 @@
+#pragma once
+#include "veingine/scene/transform.hpp"
+
+namespace veingine::physics {
+
+enum class Motion3D : uint32_t { invalid, static_body, dynamic_body, kinematic_body };
+enum class Shape3D : uint32_t { invalid, box, sphere, capsule_y };
+
+// All lengths in metres, mass in kilograms, velocities in m/s and rad/s.
+// A box uses xyz half extents. A sphere uses x radius (y=z=0).
+// A Y-axis capsule uses x radius and y half cylinder height (z=0).
+// Zero is deliberately an invalid shape, not an implicit gameplay shape.
+struct Collider3D {
+    Shape3D shape{};
+    scene::Vec3 dimensions{};
+    float convex_margin{}; // explicit box margin; sphere/capsule radius is intrinsic
+};
+struct RigidBody3D {
+    Motion3D motion{};
+    float mass{},friction{},restitution{},linear_damping{},angular_damping{};
+    uint32_t group{},mask{};
+};
+struct Velocity3D {
+    scene::Vec3 linear{},angular{};
+};
+struct PhysicsComponents {ecs::EcsComponent body,collider,velocity;};
+
+// A body requires Collider3D, Velocity3D and the scene Transform.
+// The body/collider must be explicitly configured before the next fixed tick.
+ecs::EcsStatus physics_register(ecs::EcsWorld *,const scene::SceneComponents &,PhysicsComponents *);
+bool physics_components_valid(const ecs::EcsWorld *,const scene::SceneComponents &,const PhysicsComponents &);
+bool rigid_body_valid(const RigidBody3D &);
+bool collider_valid(const Collider3D &);
+bool velocity_valid(const Velocity3D &);
+bool physics_body_valid(const RigidBody3D &,const Collider3D &);
+
+} // namespace veingine::physics

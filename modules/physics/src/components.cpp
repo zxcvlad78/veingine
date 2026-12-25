@@ -1,0 +1,54 @@
+#include "veingine/physics/components.hpp"
+#include "veingine/physics/schema.hpp"
+#include "veingine/ecs/component.hpp"
+#include <math.h>
+
+namespace veingine::physics {
+ecs::EcsStatus physics_register(ecs::EcsWorld *w,const scene::SceneComponents &scene_ids,PhysicsComponents *out) {
+    if(!out||!scene::scene_components_valid(w,scene_ids))return ecs::ECS_INVALID;
+    const ecs::EcsComponentDesc descs[]{
+        rigid_body_schema().storage,collider_schema().storage,velocity_schema().storage
+    };
+    const scene::Transform identity{};
+    const ecs::EcsBundleRequirement req[]{
+        {0,1,true,collider_schema().initial},{0,2,true,velocity_schema().initial},{0,scene_ids.local,false,&identity}
+    };
+    ecs::EcsComponent ids[3]{};
+    const auto status=ecs::ecs_register_bundle(w,descs,3,req,3,ids);
+    if(status==ecs::ECS_OK)*out={ids[0],ids[1],ids[2]};
+    return status;
+}
+bool physics_components_valid(const ecs::EcsWorld *w,const scene::SceneComponents &s,const PhysicsComponents &p) {
+    return scene::scene_components_valid(w,s)&&p.body!=p.collider&&p.body!=p.velocity&&p.collider!=p.velocity&&
+        ecs::ecs_component_matches(w,p.body,rigid_body_schema().storage)&&
+        ecs::ecs_component_matches(w,p.collider,collider_schema().storage)&&
+        ecs::ecs_component_matches(w,p.velocity,velocity_schema().storage);
+}
+bool rigid_body_valid(const RigidBody3D &b) {
+    if(!isfinite(b.mass)||!isfinite(b.friction)||!isfinite(b.restitution)||
+       b.friction<0||b.restitution<0||b.restitution>1||!b.group||
+       !isfinite(b.linear_damping)||b.linear_damping<0||b.linear_damping>1||
+       !isfinite(b.angular_damping)||b.angular_damping<0||b.angular_damping>1)return false;
+    switch(b.motion) {
+    case Motion3D::dynamic_body: if(!(b.mass>0))return false;break;
+    case Motion3D::static_body:case Motion3D::kinematic_body: if(b.mass!=0)return false;break;
+    default:return false;
+    }
+    return true;
+}
+bool collider_valid(const Collider3D &c){
+    const auto d=c.dimensions;
+    if(!isfinite(d.x)||!isfinite(d.y)||!isfinite(d.z)||!(d.x>0)||!isfinite(c.convex_margin)||c.convex_margin<0)return false;
+    switch(c.shape) {
+    case Shape3D::box:return d.y>0&&d.z>0&&c.convex_margin<fminf(d.x,fminf(d.y,d.z));
+    case Shape3D::sphere:return d.y==0&&d.z==0&&c.convex_margin==0;
+    case Shape3D::capsule_y:return d.y>0&&d.z==0&&c.convex_margin==0;
+    default:return false;
+    }
+}
+bool velocity_valid(const Velocity3D &v){
+    const auto a=v.linear,b=v.angular;
+    return isfinite(a.x)&&isfinite(a.y)&&isfinite(a.z)&&isfinite(b.x)&&isfinite(b.y)&&isfinite(b.z);
+}
+bool physics_body_valid(const RigidBody3D &b,const Collider3D &c){return rigid_body_valid(b)&&collider_valid(c);}
+} // namespace veingine::physics
