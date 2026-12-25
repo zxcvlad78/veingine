@@ -53,6 +53,8 @@ bool mesh_upload_skinned(Mesh3D *, const assets::SkinnedMeshVertex *, size_t cou
 bool mesh_select_frames(Mesh3D *, unsigned first, unsigned next, graphics::RenderError *);
 // Low-level draw requires a current GL context/program. Unready mesh or invalid primitive is a no-op.
 void mesh_draw(const Mesh3D &, Primitive);
+// Validated nonindexed subrange of a shared streaming triangle mesh.
+bool mesh_draw_range(const Mesh3D &,uint32_t first,uint32_t count);
 bool mesh_upload_instances(Mesh3D *, const Instance3D *, size_t count, graphics::BufferUsage,
                            graphics::RenderError *);
 // Uploads a skin transform + two frame offsets and interpolation fraction per

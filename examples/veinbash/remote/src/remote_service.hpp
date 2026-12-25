@@ -31,6 +31,6 @@ bool remote_production(RemoteService *,const PortableProductionRequest &,uint64_
 RemoteOrderResult remote_order_result(const RemoteService *,uint64_t);
 bool remote_stock_request(RemoteService *,uint64_t,const char *);
 RemoteStockResult remote_stock_result(const RemoteService *);
-bool remote_preview(const RemoteService *,uint64_t actor,float speed,uint64_t now_ms,scene::Transform *,uint64_t *sequence=nullptr);
+bool remote_preview(const RemoteService *,uint64_t actor,uint64_t now_ms,scene::Transform *,uint64_t *sequence=nullptr);
 uint64_t remote_interpolation_ms(const RemoteService *);
 }

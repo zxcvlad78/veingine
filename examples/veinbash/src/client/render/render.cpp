@@ -10,6 +10,7 @@
 #include "client/ui/ui_draw.hpp"
 #include "client/audio/audio.hpp"
 #include "client/render/impact_fx.hpp"
+#include "client/render/stain_overlay.hpp"
 #include "veingine/graphics/device.hpp"
 #include "veingine/scene/hierarchy.hpp"
 #include <GL/glew.h>
@@ -139,7 +140,8 @@ bool draw(void *opaque, const loop::LoopFrame *frame) {
         const auto *result=r3::shadow_result(c.shadow);
         if(!result)ok=false;
         else {auto shadow=*result;shadow.pcf_radius=c.config->shadow_pcf;
-            ok=r3::render_draw(c.render,c.present.ecs,c.render_ids,c.camera,c.light,c.lit,&shadow,&c.error,c.visual_seconds,&wind);}
+            ok=r3::render_draw(c.render,c.present.ecs,c.render_ids,c.camera,c.light,c.lit,&shadow,&c.error,c.visual_seconds,&wind)&&
+                client_stain_overlay_draw(c.stain_overlay,c.render_ids,c.light,c.lit,&shadow,c.vp,c.view,&c.error);}
     }
     if(ok)ok=draw_selection_rings(c);
     if(ok)ok=client_impact_fx_draw(c.impact_fx,c.vp,c.view,weather->tone.direct,&c.error,

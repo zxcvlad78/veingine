@@ -1,4 +1,5 @@
 #include "client/render/view.hpp"
+#include "client/render/stain_overlay.hpp"
 #include "client/app/util.hpp"
 #include "client/ui/ui_draw.hpp"
 #include "presentation/surface/terrain.hpp"
@@ -177,8 +178,10 @@ bool fog_present(Client &c){
     if(revision!=c.fog_uploaded){
         const auto *cells=fog_cells(c.match->fog,c.local_player);
         const uint8_t memory=uint8_t(lroundf(c.config->fog_memory_darkness*UINT8_MAX));
-        for(uint32_t i=0;i<map_cell_count(c.match->world.map);++i)
+        for(uint32_t i=0;i<map_cell_count(c.match->world.map);++i){
             c.fog_pixels[i]=cells[i]==FOG_UNKNOWN?UINT8_MAX:cells[i]==FOG_EXPLORED?memory:0;
+            ok=client_stain_overlay_visibility(c.stain_overlay,i,cells[i]==FOG_VISIBLE)&&ok;
+        }
         // Initial upload happens once, thereafter only on a changed grid.
         if(c.fog_texture.id){
             ok=gfx::texture_update(c.fog_texture,c.fog_pixels,map_cell_count(c.match->world.map),&c.error)&&ok;

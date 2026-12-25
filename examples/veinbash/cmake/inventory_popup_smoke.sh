@@ -6,3 +6,4 @@ trap 'rm -rf -- "$root"' EXIT INT TERM
 "$cmake" "-Dassets=$assets" "-Dmanifest=$manifest" "-Dmod=$mod" "-Doutput=$root/stage" -P "$builder"
 "$client" --assets "$root/stage" --scenario mods/inventory_popup/scenario.lua --match mods/inventory_popup/match.lua --economy mods/inventory_popup/economy.lua --inventory-smoke --capture "$capture"
 test -s "$capture"
+test -s "$capture-drag.bmp"

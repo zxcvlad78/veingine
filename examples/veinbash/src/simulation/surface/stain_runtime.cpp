@@ -19,18 +19,22 @@ bool fixed_clock(const surface::StainClock &c,uint64_t tick,uint64_t step){
         (tick?(c.has_batch&&c.last_batch_ns==c.simulation_ns):(!c.has_batch&&!c.last_batch_ns));
 }
 bool material_at(const StainRuntime &r,uint32_t cell,uint32_t subcell,uint32_t *out){
-    const auto &w=*r.world;const auto &terrain=w.content->terrain;const uint32_t n=r.config.subcells;
-    float cx{},cz{},h{};if(!out||subcell>=uint64_t(n)*n||!map_cell_center(w.map,cell,&cx,&cz))return false;
-    const double size=map_cell_size(w.map);
-    const auto representative=[&](uint32_t part,float center){return float(center+((double(part)+.5)/n-.5)*size);};
-    // The quantized mark location uniquely selects the surface. Both hit
-    // staging and checkpoint validation use this same physical classifier.
-    if(!terrain_sample(terrain,representative(subcell%n,cx),representative(subcell/n,cz),&h))return false;
-    const uint32_t column=cell%terrain.columns,row=cell/terrain.columns;
-    uint32_t material=terrain.water_enabled&&h<terrain.water_level?r.config.water:r.config.ground;
-    for(uint32_t i=0;i<terrain.bridge_count;++i){const auto &b=terrain.bridges[i];if(column>=b.x0&&column<b.x1&&row>=b.z0&&row<b.z1){material=r.config.deck;break;}}
-    *out=material;return true;
+    StainSurfaceLocation location{};if(!out||!stain_surface_location(r.world->content->terrain,r.config,cell,subcell,&location))return false;
+    *out=location.surface;return true;
 }
+}
+bool stain_surface_location(const TerrainDefinition &terrain,const StainContent &c,uint32_t cell,uint32_t subcell,StainSurfaceLocation *out){
+    const uint32_t n=c.subcells;const double size=terrain.cell_size;
+    if(!out||!n||!terrain.columns||!terrain.rows||cell>=uint64_t(terrain.columns)*terrain.rows||subcell>=uint64_t(n)*n||!isfinite(size)||size<=0)return false;
+    const uint32_t column=cell%terrain.columns,row=cell/terrain.columns;
+    // Same centered binary32 cell center as map_cell_center, followed by the
+    // existing v2 subcell representative. All consumers share this function.
+    const float cx=float((double(column)+.5-double(terrain.columns)/2)*size),cz=float((double(row)+.5-double(terrain.rows)/2)*size);
+    const double x=cx+((double(subcell%n)+.5)/n-.5)*size,z=cz+((double(subcell/n)+.5)/n-.5)*size;
+    float h{};if(!terrain_sample(terrain,float(x),float(z),&h))return false;
+    for(uint32_t i=0;i<terrain.bridge_count;++i){const auto &b=terrain.bridges[i];if(column>=b.x0&&column<b.x1&&row>=b.z0&&row<b.z1){*out={x,z,b.height,c.deck,true};return true;}}
+    const bool water=terrain.water_enabled&&h<terrain.water_level;
+    *out={x,z,water?terrain.water_level:h,water?c.water:c.ground,water};return true;
 }
 StainRuntime *stain_runtime_create(const StainContent &c,const World &w,uint32_t capacity){
     if(!stain_content_valid(c)||!c.fluid_count||!w.content||!w.map||!capacity||c.budget<sizeof(StainRuntime)||capacity>(c.budget-sizeof(StainRuntime))/sizeof(surface::StainEvent))return nullptr;
@@ -72,5 +76,7 @@ bool stain_runtime_restore(StainRuntime *r,uint64_t tick,uint64_t step,const sur
     surface::stain_destroy(r->state);r->state=surface::stain_restore(state_config(*r),clock,rows,count);
     return r->state!=nullptr;
 }
+bool stain_runtime_observe(StainRuntime *r,size_t bytes,surface::StainChanged changed,void *context){return r&&surface::stain_observe(r->state,bytes,changed,context);}
+void stain_runtime_unobserve(StainRuntime *r){if(r)surface::stain_unobserve(r->state);}
 const surface::StainState *stain_runtime_state(const StainRuntime *r){return r?r->state:nullptr;}
 }

@@ -19,7 +19,7 @@ inline constexpr char production_method[]="veinbash.command.production";
 inline constexpr char order_method[]="veinbash.command.order";
 // Technical local transport bounds; one versioned protocol for both ends.
 // No native handles, owner fields or arbitrary state write methods.
-inline constexpr uint32_t local_protocol_version=13;
+inline constexpr uint32_t local_protocol_version=14;
 inline constexpr uint32_t calls_per_peer=16;
 inline constexpr uint32_t requests_per_tick=4;
 inline constexpr uint32_t events_per_peer_tick=16;

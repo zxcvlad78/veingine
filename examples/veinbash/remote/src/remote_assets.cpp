@@ -18,6 +18,7 @@ bool parse(int argc,const char *const *argv,Options *out){
         if(!strcmp(key,"--smoke")&&!o.smoke){o.smoke=true;continue;}
         if(!strcmp(key,"--environment-smoke")&&!o.smoke){o.smoke=true;o.environment_smoke=true;continue;}
         if(!strcmp(key,"--work-smoke")&&!o.smoke){o.smoke=true;o.work_smoke=true;continue;}
+        if(!strcmp(key,"--mobility-work-smoke")&&!o.smoke){o.smoke=o.work_smoke=o.mobility_smoke=true;continue;}
         if(!strcmp(key,"--service-stall-smoke")&&!o.smoke){o.smoke=o.service_stall_smoke=true;continue;}
         if(i+1>=argc||!argv[i+1]||!*argv[i+1])return false;
         const auto *value=argv[++i];

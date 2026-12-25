@@ -186,13 +186,13 @@ int parse(lua_State *l) {
     lua_read::field(l,1,"inventory_popup");
     if(!lua_isnil(l,-1)){
         require(l,lua_istable(l,-1),"inventory popup configuration");const int t=lua_gettop(l);auto &v=c.inventory_popup;
-        lua_read::keys(l,t,{"input","open","title","close","equip","unequip","hint","carried","equipment","empty","width_percent","max_width","height_percent","max_height","padding","gap","row_height","font_size","frame_border","storage_max_width","storage_max_height"});
+        lua_read::keys(l,t,{"input","open","title","close","equip","unequip","hint","carried","equipment","empty","width_percent","max_width","height_percent","max_height","padding","gap","row_height","font_size","frame_border","storage_max_width","storage_max_height","drag_threshold","drag_preview_size","drag_target_percent"});
 #define INV_TEXT(k) string(l,t,#k,v.k,sizeof(v.k));require(l,*v.k&&text_valid(v.k,strlen(v.k)),"inventory popup label")
         INV_TEXT(input);INV_TEXT(open);INV_TEXT(title);INV_TEXT(close);INV_TEXT(equip);INV_TEXT(unequip);INV_TEXT(hint);INV_TEXT(carried);INV_TEXT(equipment);INV_TEXT(empty);
 #undef INV_TEXT
 #define INV_INT(k,lo,hi) v.k=integer(l,t,#k,lo,hi)
         INV_INT(width_percent,40,100);INV_INT(max_width,320,1920);INV_INT(height_percent,50,100);INV_INT(max_height,320,1080);
-        INV_INT(padding,8,32);INV_INT(gap,2,12);INV_INT(row_height,24,64);INV_INT(font_size,12,24);INV_INT(frame_border,4,24);INV_INT(storage_max_width,320,1920);INV_INT(storage_max_height,320,1080);
+        INV_INT(padding,8,32);INV_INT(gap,2,12);INV_INT(row_height,24,64);INV_INT(font_size,12,24);INV_INT(frame_border,4,24);INV_INT(storage_max_width,320,1920);INV_INT(storage_max_height,320,1080);INV_INT(drag_threshold,1,32);INV_INT(drag_preview_size,16,96);INV_INT(drag_target_percent,1,50);
 #undef INV_INT
         require(l,v.row_height>=v.font_size+4&&v.max_height>=6*v.row_height+2*v.padding+5*v.gap,"inventory popup layout budget");v.present=true;
     }
@@ -483,7 +483,7 @@ bool client_presentation_config(const ClientConfig &view,const MatchConfig &matc
     required+=uint64_t(assets.deposits)+match.construction_limit+match.player_count+
         assets.scenery+assets.bridges+uint64_t(assets.water)+assets.audio_emitters;
     constexpr uint32_t terrain_entities=1,camera_entities=1,light_entities=1;
-    required+=terrain_entities+camera_entities+light_entities;
+    required+=terrain_entities+camera_entities+light_entities+uint64_t(match.stains.fluid_count!=0); // one optional visible stain snapshot
     if(required>limits.max_entities)return false;
     *out={uint32_t(required),limits.max_components,limits.max_archetypes};
     return true;

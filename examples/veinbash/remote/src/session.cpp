@@ -32,6 +32,7 @@ bool run(r::Assets &assets,r::View &view,const r::Options &options,veingine::net
     if(movement_smoke&&!r::portrait_probe_open(&portrait_probe,view)){s::remote_service_close(client);return false;}
     r::WorkProbe work_probe{};
     if(options.work_smoke&&!r::work_probe_open(&work_probe,assets.client)){s::remote_service_close(client);return false;}
+    work_probe.mobility=options.mobility_smoke;
     bool portrait_complete=false;
     bool ok=true,running=true,captured=false,captured_night=false;char night_path[4096]{};
     if(options.environment_smoke){

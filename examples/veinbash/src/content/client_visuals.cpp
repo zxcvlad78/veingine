@@ -33,6 +33,26 @@ bool find_material(const VisualConfig &c,const char *key,uint32_t *out) {
     if(lo==c.material_count||strcmp(c.materials[lo].id,key))return false;
     *out=lo;return true;
 }
+void read_stains(lua_State *l,VisualParse &p,VisualConfig &c){
+    lua_read::field(l,1,"surface_stains");if(lua_isnil(l,-1)){lua_pop(l,1);return;}
+    const int table=lua_gettop(l);lua_read::keys(l,table,{"visible_limit","dirty_limit","wet_steps","budget_kib","styles"});
+    auto &v=c.stains;v.visible_limit=uint32_t(integer(l,table,"visible_limit",1,INT_MAX/6));
+    v.dirty_limit=uint32_t(integer(l,table,"dirty_limit",1,UINT32_MAX));v.wet_steps=uint32_t(integer(l,table,"wet_steps",2,256));
+    v.bytes=size_t(integer(l,table,"budget_kib",1,256*1024))*1024;
+    v.count=array(l,table,"styles",max_array_size<VisualStainStyle>());require(l,v.count,"empty surface style catalog");
+    auto *rows=static_cast<VisualStainStyle *>(assets::asset_allocate(p.arena,size_t(v.count)*sizeof(VisualStainStyle),alignof(VisualStainStyle)));
+    require(l,rows,"surface style budget");v.styles=rows;
+    for(uint32_t i=0;i<v.count;++i){lua_rawgeti(l,-1,int(i+1));const int row=lua_gettop(l);lua_read::keys(l,row,{"fluid","surface","material","dry","wet","dry_roughness","wet_roughness"});
+        auto &style=rows[i];style={};char material[128]{};
+        string(l,row,"fluid",style.fluid,sizeof(style.fluid));string(l,row,"surface",style.surface,sizeof(style.surface));string(l,row,"material",material,sizeof(material));
+        require(l,lua_read::key_valid(style.fluid,strlen(style.fluid))&&lua_read::key_valid(style.surface,strlen(style.surface))&&find_material(c,material,&style.material),"invalid surface style keys");
+        rgb(l,row,"dry",style.dry);rgb(l,row,"wet",style.wet);
+        style.dry_roughness=lua_read::real(l,row,"dry_roughness",0,1);style.wet_roughness=lua_read::real(l,row,"wet_roughness",0,1);
+        for(uint32_t j=0;j<i;++j)require(l,strcmp(rows[j].fluid,style.fluid)||strcmp(rows[j].surface,style.surface),"duplicate surface style");
+        lua_pop(l,1);
+    }
+    lua_pop(l,2);
+}
 int parse_visuals(lua_State *l) {
     auto &p=*static_cast<VisualParse *>(script::script_native_context(l));
     require(l,!p.assigned&&lua_istable(l,1),"one visual_config table required");
@@ -152,7 +172,7 @@ int parse_visuals(lua_State *l) {
     lua_pop(l,1);
     qsort(materials,c.material_count,sizeof(VisualMaterialDef),[](const void *a,const void *b){return strcmp(static_cast<const VisualMaterialDef *>(a)->id,static_cast<const VisualMaterialDef *>(b)->id);});
     for(uint32_t i=1;i<c.material_count;++i)require(l,strcmp(materials[i-1].id,materials[i].id)!=0,"duplicate material id");
-    c.materials=materials;
+    c.materials=materials;read_stains(l,p,c);
     char terrain[128]{};string(l,1,"terrain_material",terrain,sizeof(terrain));
     require(l,find_material(c,terrain,&c.terrain_material),"unknown terrain material");
     lua_read::field(l,1,"water");

@@ -61,6 +61,9 @@ struct VisualProfileRef {char prefab[128];uint32_t profile;};
 struct VisualWater { WaterSurfaceStyle style; float minimap[3]; uint32_t material; bool enabled; };
 struct VisualConstructionSite {char building[128],mesh[256];};
 struct VisualBridge { char mesh[256]; float span, lane; };
+struct VisualStainStyle {char fluid[128],surface[128];uint32_t material;float dry[3],wet[3],dry_roughness,wet_roughness;};
+// Separate visual-only budgets; no authoritative stain allocation or rule.
+struct VisualStains {const VisualStainStyle *styles{};uint32_t count{},visible_limit{},dirty_limit{},wet_steps{};size_t bytes{};};
 struct VisualConfig {
     VisualWater water;
     const VisualConstructionSite *sites;
@@ -78,6 +81,7 @@ struct VisualConfig {
     const VisualMaterialDef *materials;
     const VisualBinding *bindings;
     uint32_t material_count, binding_count, terrain_material;
+    VisualStains stains{};
 };
 assets::AssetLoader visual_config_loader();
 const VisualActorRig *visual_find_profile(const VisualConfig &,const char *profile);

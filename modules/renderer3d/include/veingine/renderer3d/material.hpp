@@ -163,9 +163,10 @@ void lit_program_destroy(LitProgram *);
 // Standard averaged texture mip alpha does not preserve coverage.
 bool pbr_factors_valid(const PbrFactors &);
 bool pbr_layer_textures_valid(const Material3D &);
+struct LitDrawRange {uint32_t first,count;};
 bool lit_draw(const LitProgram &, const Mesh3D &, const Material3D &, const DirectionalLightParams &,
               const DirectionalShadow *, const float view_projection[16], const float model[16],
               float frame_mix, bool instanced, graphics::RenderError *,
               const float camera_position[3] = nullptr, const SkinPalette *palette = nullptr,
-              double visual_seconds = 0,const PbrWind *wind=nullptr);
+              double visual_seconds = 0,const PbrWind *wind=nullptr,const LitDrawRange *range=nullptr);
 } // namespace veingine::renderer3d

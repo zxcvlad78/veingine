@@ -49,7 +49,7 @@ struct ActorVisualRead {void *context;ActorVisualSlotRead slot;const CargoMeshAs
 bool actor_visual_register_proxy(ecs::EcsWorld *,ActorVisualComponents *,ecs::EcsComponent lod=UINT32_MAX);
 bool actor_visual_attach_proxy(ecs::EcsWorld *,const renderer3d::RenderComponents &,const ActorVisualComponents &,
                                const ClientAssets &,ecs::EcsEntity proxy,uint32_t definition,uint64_t appearance_code,
-                               const scene::Transform &root,const renderer3d::MeshRenderer &,const ActorVisualRead &,bool include_cargo);
+                               const scene::Transform &root,const renderer3d::MeshRenderer &,const ActorVisualRead &,bool include_cargo,bool corpse=false);
 struct ActorVisualStats {uint32_t wearables,cosmetics,frame_a,frame_b,clip;float mix;bool walking,cargo;};
 bool actor_visual_proxy_stats(ecs::EcsWorld *,const renderer3d::RenderComponents &,const ActorVisualComponents &,
                               const ClientAssets &,ecs::EcsEntity,const ActorVisualRead &,ActorVisualStats *);

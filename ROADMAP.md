@@ -287,3 +287,27 @@
 - [ ] Дожать травмы/протезы, независимые секции и отсоединение брони, кровь/высыхание/смывание, реальные анимации и записанные звуки материалов по физическому контакту; визуальные GL и сетевые проверки.
 - [ ] Разнообразные биомы/растительность/грунт и процедурные карты; сверять реальные кадры с Warcraft III/Kenshi, не выпускать слабые пластмассовые ассеты.
 - [ ] Полная синхронизация механик, WAN multiplayer, client prediction, переносимость Windows/macOS, реальные профили 100k; затем editor. Не считать CPU benchmark полноценной симуляцией+рендером 100k при 60 FPS.
+
+
+- [x] Partial local stain visual acceptance: authoritative committed mark, actual terrain/deck depth, visible fog cells only, load wet/dry/rain wash, bounded dirty cache and explicit no-wire admission refusal. Real software GL 36/36/0 changed RGB pixels; both restored corpses correct on first frame.
+- [ ] Remaining blood work: original readable airborne/impact effect, authored creature fluid quantities/appearance at RTS distance, multiple surfaces/profile variety and visible-only network replication with authoritative persistence, real GPU/profile QA. Do not mark the overall blood feature complete from the fixture.
+- [ ] Next: rebase protocol14 effective speed onto existing independent worker (no replay or deadline regression); then exact worn armor/garment network state and validated inter-container DnD (no UI-only transaction).
+
+## Физический инвентарь (референс DayZ, 24.12 20:26)
+
+- [ ] Убрать абстрактную вместимость живого юнита: без соответствующей анатомии/захвата нельзя держать предмет; без реальной сумки, одежды с карманами или другого носителя недоступно хранение. ECS `inventory_capacity` принадлежит конкретному физическому контейнеру/уникальному экземпляру, не произвольному типу юнита. Экипировка/руки — отдельные авторские сокеты, не хранилище; здания/ящики используют ту же систему. Волк/другая раса получает возможности из компонентов и анатомии, не hardcoded class.
+- [ ] Уникальное снаряжение и контейнеры: физические размеры предметов, сетка карманов/мешка, допустимая ориентация, отдельные слоты крепления; commodity stacks занимают реально авторскую площадь/объём, масса по всему дереву вложенности учитывается один раз. Один authoritative ledger на ECS-сущностях; предмет, надетый или в руках, остаётся точным экземпляром. Опциональная вложенность с запретом циклов, bounded depth/размер, атомарные транзакции, dirty revisions и пересчёт только цепи изменившихся контейнеров. Не добавлять общий фиктивный «backpack slots» на актёра.
+- [ ] Потеря/снятие/разрушение одежды, мешка, ремня, части тела: содержимое не исчезает и не телепортируется; остаётся в реальном предмете либо явно переносится/падает с точным состоянием в мире согласно авторскому способу крепления. Тяжесть/ранения/комфорт влияют на действия из единого фактического load. Не создавать «новые карманы» при респавне.
+- [ ] UI: вместо единого списка показать фактическое снаряжение/руки и раскрываемые карманы конкретных предметов с клетками, размером, состоянием, количеством и массой; рядом — доступные предметы на земле/реальные контейнеры, в центре настоящая модель персонажа. Визуальный язык Veinbash/WoW, архитектура доступа по DayZ, не копирование графики. Generic ECS DnD, точный перенос/поворот/разделение, мелкие быстрые действия, однозначные причины отказа.
+- [ ] Серверная власть: на каждый перенос/экипировку проверять фактическое владение и достижимость, текущий слот/контейнер, идентификатор и ревизии обоих концов, отсутствие циклов, размеры, массу и свободную область; отказ атомарен, replay/stale безопасны. Клиенту только разрешённый обзор (не чужие карманы через fog), prediction лишь для интерфейса без авторитетного изменения. ECSDB единая схема для modding, save и wire.
+- [ ] Миграция существующих save: не выкидывать вещи/сохранения, не добавлять невидимую сумку автоматически. Версионированный отказ или явно проверенная миграция с сохранением всех идентичностей и количества; предусмотреть реальное первоначальное снаряжение/доступный физический груз для authored starts, реальные работники и цепочки добычи.
+- [ ] Приёмка: голый человек без одежды/сумки не принимает груз вне реальных рук; карманы дают только конкретную ёмкость; надевание/снятие заполненного контейнера сохраняет идентичности/массу/занятые клетки; путь контейнера после падения/передачи, запрет самовложения/переполнения/чужой кражи, save/reload точные, actual UI/GL на минимальном и широком разрешениях, настоящий локальный и сетевой transfer. Прежний DnD единичных предметов — основа, не финальная реализация.
+
+- [x] Partial v14 effective-speed wire gate: immutable worker frame/real TCP and TLS, authority load/zero/recovery, actual graphical zero/held cargo/drop/unloaded. Opt-in armor/stains still rejected. Full grouped release and presentation residual interpolation remain pending.
+
+## 25 декабря — следующий этап
+
+- [x] Same-container actual local DnD and runtime semantic revision; exact unique/commodity reservation, cancel/stale/ABA and input focus tested.
+- [x] v14 effective-speed projection and independent worker with actual local TCP/TLS/GL. Full Cloud202/202 + native139/139. 
+- [ ] Физический inventory DayZ: отдельный проверенный native authority prototype (slot-only body, actual unique bag contents) пока не входит в игру; ECSDB authored integration, руки/грузчики, вложенность/сетка, физические падения, versioned saves and network/UI required.
+

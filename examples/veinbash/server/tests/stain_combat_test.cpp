@@ -1,4 +1,5 @@
 #include "assets.hpp"
+#include "transport.hpp"
 #include "../../tests/support/combat_fixture.hpp"
 #include "simulation/surface/stain_runtime.hpp"
 #include "simulation/surface/stain_checkpoint.hpp"
@@ -64,11 +65,13 @@ bool samples(const v::MatchRuntime &m,f::StainRecord (&rows)[16],uint32_t expect
 }
 }
 int main(int argc,char **argv){
-    CHECK(argc==4);const bool tissue=!strcmp(argv[3],"tissue"),none=!strcmp(argv[3],"no-fluid"),reject=!strcmp(argv[3],"reject");
+    CHECK(argc==4||argc==5);const bool tissue=!strcmp(argv[3],"tissue"),none=!strcmp(argv[3],"no-fluid"),reject=!strcmp(argv[3],"reject");
     s::Options opts{};opts.root=argv[1];opts.catalog="session_catalog.lua";opts.map="reach_of_the_fallen";const char *selected[]{"typed_anatomy"};opts.mods=selected;opts.mod_count=1;
     volatile sig_atomic_t stop{};s::MatchSession session{};
     if(reject){CHECK(!s::session_open(&session,opts,&stop)&&!session.match);puts("Unknown authored fluid rejected before match publication.");return 0;}
     CHECK(s::session_open(&session,opts,&stop));auto &m=*session.match;auto &w=m.world;CHECK(m.stains);
+    const char *seat[]{"covenant"};uint16_t refused_port=123;
+    CHECK(!s::transport_open(session.match,{0,seat,1,session.authority_fingerprint},&refused_port)&&refused_port==123);
     const auto blunt=veinbash_test::subject(m,"roadwarden",1),sever=veinbash_test::subject(m,"ash_wolf",1),first=veinbash_test::subject(m,"roadwarden",0),second=veinbash_test::subject(m,"salvager",0);
     CHECK(blunt.generation&&sever.generation&&first.generation&&second.generation);
     CHECK(veinbash_test::order(m,blunt,{v::ORDER_ATTACK,{},first})&&wait_damage(m,first)&&v::world_corpse(w,first));
@@ -85,6 +88,7 @@ int main(int argc,char **argv){
     const auto *content=m.world.content;const auto limits=opts.save_limits;
     auto load=[&](v::MatchRuntime **slot,const char *path,uint64_t id,const v::MatchConfig &cfg){return v::match_load_file(slot,path,id,limits,content,in.economy,in.weather,cfg);};
     CHECK(v::match_save_file(m,argv[2],fingerprint,limits)==v::MATCH_SAVE_OK);
+    if(argc==5)CHECK(v::match_save_file(m,argv[4],fingerprint,limits)==v::MATCH_SAVE_OK);
     v::MatchRuntime *shadow=nullptr;CHECK(load(&shadow,argv[2],fingerprint,*in.config)==v::MATCH_SAVE_OK&&shadow&&same(m,*shadow));
     // Actual CRC-valid malformed snapshot rows must be rejected before the
     // old live candidate is swapped. Test fixture only; no user save edits.

@@ -3,6 +3,7 @@
 #include "security_config.hpp"
 #include "transport.hpp"
 #include "simulation/world/world_identity.hpp"
+#include "simulation/actors/mobility.hpp"
 #include "veingine/loop/clock.hpp"
 #include <pthread.h>
 #include <stdio.h>
@@ -119,7 +120,10 @@ void service(const char *assets,n::NetTlsContext *listener,n::NetTlsContext *tru
     pause(authority);
     const auto *origin=s::projection_find(*s::remote_projection(a),move.actor);
     require(origin&&origin->owned&&!s::projection_find(*s::remote_projection(a),home),"initial own/foreign visibility gate");
-    const auto before=origin->transform.translation;
+    const auto actor=v::world_resolve_identity(m.world,move.actor);
+    require(actor.generation&&isfinite(origin->effective_speed)&&origin->effective_speed>0&&
+        origin->effective_speed==v::world_effective_speed(m.world,actor),"pinned wire speed equals authority");
+    const auto before=origin->transform.translation;const float speed=origin->effective_speed;
     uint64_t sequence{};
     require(!s::remote_stock_request(a,home,resource)&&s::remote_order(a,move,&sequence)&&
         s::remote_stock_request(b,home,resource),"bounded existing mutation and own stock queue");
@@ -131,6 +135,12 @@ void service(const char *assets,n::NetTlsContext *listener,n::NetTlsContext *tru
     }
     require(s::remote_order_result(a,sequence).state==s::RemoteOrderState::sent&&
         s::remote_stock_result(b).state==s::RemoteStockState::sent,"real calls in flight before UI pause, no fake time");
+    veingine::scene::Transform preview{},later{};uint64_t predicted{};
+    const auto sample=ms();
+    require(s::remote_preview(a,move.actor,sample+1000,&preview,&predicted)&&predicted==sequence&&
+        distance(before,preview.translation)>0&&distance(before,preview.translation)<=double(speed)*policy.prediction_limit_ms/1000+1e-4&&
+        s::remote_preview(a,move.actor,sample+5000,&later,&predicted)&&predicted==sequence&&distance(preview.translation,later.translation)==0,
+        "worker immutable frame uses bounded authoritative speed");
     const auto *pinned_a=s::remote_projection(a),*pinned_b=s::remote_projection(b);
     require(pinned_a&&pinned_b&&!pinned_a->catalog&&!pinned_a->draft&&!pinned_a->candidate&&!pinned_b->equipment_candidate.rows,
         "read lease has no decoder or candidate");

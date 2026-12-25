@@ -30,7 +30,7 @@ bool projection_encode_batch(ProjectionWriter *,const MatchRuntime &,ecs::EcsEnt
 ProjectionIndexStats projection_writer_index_stats(const ProjectionWriter *);
 struct EntityRenderKey {char prefab[128];uint32_t player,visibility_cell;};
 const schema::Schema &entity_render_key_schema();
-struct ProjectedEntity {uint64_t id;scene::Transform transform;Health health;bool has_health,owned,movable,building,finished,has_stock;EntityRenderKey render;StockSummary stock;uint64_t appearance_code;uint32_t equipment_offset,equipment_count;ActorActionSample action;};
+struct ProjectedEntity {uint64_t id;scene::Transform transform;Health health;bool has_health,owned,movable,building,finished,has_stock;EntityRenderKey render;StockSummary stock;uint64_t appearance_code;uint32_t equipment_offset,equipment_count;ActorActionSample action;float effective_speed;};
 struct DepositRenderData {uint32_t deposit,resource,access_cell;uint64_t remaining;};
 struct ProjectedDeposit {uint64_t id;scene::Transform transform;DepositRenderData render;};
 struct Projection {

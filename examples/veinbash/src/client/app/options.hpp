@@ -17,7 +17,7 @@ struct RunOptions {
     const char *tls_trust{},*tls_name{},*principal{},*ticket_file{};
     const char *motion_prefix{},*cargo_capture{},*ui_capture{},*orders_capture{},*environment_capture{};
     const char *work_capture_prefix{},*resource_capture{},*selection_capture{},*combat_capture{},*capture_path{};
-    const char *save_dir{},*settings_path{},*menu_world_capture{},*menu_bridge_capture{},*equipment_capture{};
+    const char *save_dir{},*settings_path{},*menu_world_capture{},*menu_bridge_capture{},*equipment_capture{},*stain_capture{};
     const char *catalog{"session_catalog.lua"};
     const char *root{},*asset_pack{},*scenario{"veinbash.lua"},*view{"client.lua"},*match{"match.lua"},*economy{"economy.lua"},*visuals{"visuals.lua"},*environment{"environment.lua"},*audio{"audio.lua"},*impact_fx{"impact_fx.lua"};
 };

@@ -185,8 +185,8 @@ bool remote_stock_request(RemoteService *s,uint64_t building,const char *resourc
     s->read_status.stock.building=building;strcpy(s->read_status.stock.resource,resource);
     return true;
 }
-bool remote_preview(const RemoteService *s,uint64_t actor,float speed,uint64_t now,scene::Transform *out,uint64_t *seq){
-    const auto *p=remote_projection(s);return p&&remote_preview_read(*p,s->read_replay,actor,speed,now,out,seq);
+bool remote_preview(const RemoteService *s,uint64_t actor,uint64_t now,scene::Transform *out,uint64_t *seq){
+    const auto *p=remote_projection(s);return p&&remote_preview_read(*p,s->read_replay,actor,now,out,seq);
 }
 uint64_t remote_interpolation_ms(const RemoteService *s){return s?s->interpolation:0;}
 }

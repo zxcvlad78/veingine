@@ -13,7 +13,7 @@ struct InventoryRow {
 };
 struct InventoryModel {
     ecs::EcsEntity owner{},target{};
-    uint64_t target_identity{},revision{1};
+    uint64_t owner_identity{},target_identity{},inventory_revision{},revision{1};
     InventoryTotals totals{};
     InventoryRow *rows{};uint32_t count{},capacity{},carried_count{};
     ResourceAmount *stacks{};uint32_t stack_capacity{};
@@ -27,5 +27,13 @@ const InventoryRow *inventory_model_find(const InventoryModel &,InventoryRowKey)
 enum class InventoryAction:uint8_t {none,equip,unequip};
 InventoryAction inventory_model_action(const InventoryModel &,const MatchRuntime &,InventoryRowKey item,InventoryRowKey slot);
 InventoryStatus inventory_model_execute(const InventoryModel &,MatchRuntime &,InventoryRowKey item,InventoryRowKey slot,InventoryAction expected);
+// Optimistic gesture scope, invalidated by every committed inventory change,
+// including fill/empty ABA with identical visible contents.
+struct InventoryDragScope {uint64_t owner{},target{},revision{};};
+bool inventory_model_live_revision(const InventoryModel &,const MatchRuntime &,uint64_t *);
+InventoryDragScope inventory_model_drag_scope(const InventoryModel &);
+InventoryAction inventory_model_drag_action(const InventoryModel &,const MatchRuntime &,InventoryDragScope,InventoryRowKey source,InventoryRowKey destination);
+InventoryStatus inventory_model_drag_execute(const InventoryModel &,MatchRuntime &,InventoryDragScope,InventoryRowKey source,InventoryRowKey destination);
+
 }
 }

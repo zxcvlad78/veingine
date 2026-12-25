@@ -16,6 +16,10 @@ RenderScratch *render_create(uint32_t max_visible, const assets::AssetServer *, 
                              uint32_t max_skinned = 0);
 void render_destroy(RenderScratch *);
 RenderStats render_stats(const RenderScratch *);
+// Shared immutable material and ECS lighting resolution for extra bounded
+// passes using the same lit program and resident typed texture assets.
+bool render_material_resolve(const assets::AssetServer *,const PbrMaterialAsset &,Material3D *);
+bool render_light_resolve(const ecs::EcsWorld *,const RenderComponents &,ecs::EcsEntity,DirectionalLightParams *);
 // Borrow backend and target. Call after scene hierarchy update, on GL owner
 // thread; query current world, no second scene ownership or CPU frame alloc.
 bool render_draw(RenderScratch *, ecs::EcsWorld *, const RenderComponents &, ecs::EcsEntity camera,

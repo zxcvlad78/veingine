@@ -278,10 +278,10 @@ void remote_fixture(const s::Options &options,const v::PortableOrderRequest &own
     uint64_t seq{},seq2{},extra{};
     const auto base=row->transform;const auto before=s::transport_stats(transport).accepted;
     v::remote::MotionTrack local_track{};veingine::scene::Transform preview{},later{},displayed{};
-    require(v::remote::motion_present(local_track,a,own.actor,2,ms(),&displayed),"initial actual displayed pose");
+    require(v::remote::motion_present(local_track,a,own.actor,ms(),&displayed),"initial actual displayed pose");
     require(!s::remote_order(a,foreign,&extra)&&s::remote_order(a,own,&seq),"local queue rejects foreign");
     uint64_t predicted{};
-    require(s::remote_preview(a,own.actor,2,ms()+20,&preview,&predicted)&&predicted==seq&&
+    require(s::remote_preview(a,own.actor,ms()+20,&preview,&predicted)&&predicted==seq&&
         (preview.translation.x!=base.translation.x||preview.translation.z!=base.translation.z)&&
         s::remote_order_result(a,seq).state==s::RemoteOrderState::queued&&s::transport_stats(transport).accepted==before,
         "queued input predicts before send/authority");
@@ -290,36 +290,36 @@ void remote_fixture(const s::Options &options,const v::PortableOrderRequest &own
     require(s::remote_order_result(a,seq).state==s::RemoteOrderState::sent,"order outstanding");
     // Delay authority delivery while sampling real-time bounded presentation.
     const auto delayed=ms()+30;
-    while(ms()<delayed){require(s::remote_tick(a,ms()),"flush pending order");require(v::remote::motion_present(local_track,a,own.actor,2,ms(),&displayed),"sample queued motion");wait();}
-    require(s::remote_preview(a,own.actor,2.0f,ms()+100,&preview)&&s::remote_preview(a,own.actor,2.0f,ms()+1000,&later),"preview sampled");
+    while(ms()<delayed){require(s::remote_tick(a,ms()),"flush pending order");require(v::remote::motion_present(local_track,a,own.actor,ms(),&displayed),"sample queued motion");wait();}
+    require(s::remote_preview(a,own.actor,ms()+100,&preview)&&s::remote_preview(a,own.actor,ms()+1000,&later),"preview sampled");
     require(preview.translation.x==later.translation.x&&preview.translation.z==later.translation.z&&
         (preview.translation.x!=base.translation.x||preview.translation.z!=base.translation.z)&&
         s::projection_find(*s::remote_projection(a),own.actor)->transform.translation.x==base.translation.x&&
         s::transport_stats(transport).accepted==before,"delay: bounded presentation only, immutable authority");
     auto stop_order=own;strcpy(stop_order.key,v::order_key(v::ORDER_STOP));stop_order.x=stop_order.z=0;
     require(s::remote_order(a,stop_order,&seq2)&&seq2>seq&&!s::remote_order(a,own,&extra),"bounded ordered queue");
-    require(s::remote_preview(a,own.actor,2,ms()+50,&preview,&predicted)&&predicted==seq2&&
-        s::remote_preview(a,own.actor,2,ms()+1000,&later)&&preview.translation.x==later.translation.x&&preview.translation.z==later.translation.z,
+    require(s::remote_preview(a,own.actor,ms()+50,&preview,&predicted)&&predicted==seq2&&
+        s::remote_preview(a,own.actor,ms()+1000,&later)&&preview.translation.x==later.translation.x&&preview.translation.z==later.translation.z,
         "queued Stop halts earlier predicted Move before ACK");
     deadline=ms()+5000;while(s::remote_order_result(a,seq).state!=s::RemoteOrderState::reconciled&&ms()<deadline)step(b);
     require(s::remote_order_result(a,seq).state==s::RemoteOrderState::reconciled&&
         s::remote_order_result(a,seq2).state!=s::RemoteOrderState::reconciled&&
-        s::remote_preview(a,own.actor,2,ms()+100,&preview,&predicted)&&predicted==seq2&&
+        s::remote_preview(a,own.actor,ms()+100,&preview,&predicted)&&predicted==seq2&&
         preview.translation.x==s::projection_find(*s::remote_projection(a),own.actor)->transform.translation.x&&
         preview.translation.z==s::projection_find(*s::remote_projection(a),own.actor)->transform.translation.z,
         "first ACK rebases remaining Stop over fresh authoritative snapshot, not old predicted position");
     while(s::remote_order_result(a,seq2).state!=s::RemoteOrderState::reconciled&&ms()<deadline)step(b);
     require(s::remote_order_result(a,seq2).state==s::RemoteOrderState::reconciled&&s::transport_stats(transport).accepted==before+2,"two orders each accepted once and snapshot reconciled");
     const auto correction_time=ms();const auto prior_ack=previous_motion_at(local_track,correction_time,cfg.snapshot_interval_ms);
-    require(v::remote::motion_present(local_track,a,own.actor,2,correction_time,&preview)&&
+    require(v::remote::motion_present(local_track,a,own.actor,correction_time,&preview)&&
         preview.translation.x==prior_ack.x&&preview.translation.z==prior_ack.z&&
-        v::remote::motion_present(local_track,a,own.actor,2,correction_time+cfg.snapshot_interval_ms,&later)&&
+        v::remote::motion_present(local_track,a,own.actor,correction_time+cfg.snapshot_interval_ms,&later)&&
         later.translation.x==s::projection_find(*s::remote_projection(a),own.actor)->transform.translation.x&&
         later.translation.z==s::projection_find(*s::remote_projection(a),own.actor)->transform.translation.z,
         "ACK correction starts at displayed position then reaches exact authority");
     // Authored append order remains authoritative-only even before transmission.
     auto appended=own;appended.append=true;const auto append_base=s::projection_find(*s::remote_projection(a),own.actor)->transform;
-    require(s::remote_order(a,appended,&seq)&&s::remote_preview(a,own.actor,2,ms()+100,&preview,&predicted)&&!predicted&&
+    require(s::remote_order(a,appended,&seq)&&s::remote_preview(a,own.actor,ms()+100,&preview,&predicted)&&!predicted&&
         preview.translation.x==append_base.translation.x&&preview.translation.z==append_base.translation.z,
         "queued append is never locally predicted");
     require(s::remote_order(a,stop_order,&seq2),"stop after authoritative append");
@@ -342,19 +342,19 @@ void remote_fixture(const s::Options &options,const v::PortableOrderRequest &own
     v::remote::MotionTrack reject_track{};
     require(s::remote_order(a,invalid,&seq),"queue invalid native destination");
     const auto first_reject_sample=ms(),delay_reject=first_reject_sample+30;
-    require(v::remote::motion_present(reject_track,a,own.actor,2,first_reject_sample,&displayed)&&
-        v::remote::motion_present(reject_track,a,own.actor,2,delay_reject,&displayed),"deterministic delayed visual samples");
+    require(v::remote::motion_present(reject_track,a,own.actor,first_reject_sample,&displayed)&&
+        v::remote::motion_present(reject_track,a,own.actor,delay_reject,&displayed),"deterministic delayed visual samples");
     while(ms()<delay_reject){require(s::remote_tick(a,ms()),"delay invalid input delivery");wait();}
     const auto rejected_origin=s::projection_find(*s::remote_projection(a),own.actor)->transform;
     require(displayed.translation.x!=rejected_origin.translation.x||displayed.translation.z!=rejected_origin.translation.z,"nontrivial predicted visual displacement before reject");
     deadline=ms()+5000;while(s::remote_order_result(a,seq).state!=s::RemoteOrderState::rejected&&ms()<deadline)step(b);
     require(s::remote_order_result(a,seq).state==s::RemoteOrderState::rejected,"server rejection retires prediction");
     const auto *p=s::remote_projection(a);require(p,"last immutable snapshot");
-    require(s::remote_preview(a,own.actor,2,ms()+100,&preview)&&preview.translation.x==s::projection_find(*p,own.actor)->transform.translation.x,"rejected prediction removed");
+    require(s::remote_preview(a,own.actor,ms()+100,&preview)&&preview.translation.x==s::projection_find(*p,own.actor)->transform.translation.x,"rejected prediction removed");
     const auto reject_time=ms();const auto prior_reject=previous_motion_at(reject_track,reject_time,cfg.snapshot_interval_ms);
-    require(v::remote::motion_present(reject_track,a,own.actor,2,reject_time,&preview)&&
+    require(v::remote::motion_present(reject_track,a,own.actor,reject_time,&preview)&&
         preview.translation.x==prior_reject.x&&preview.translation.z==prior_reject.z&&
-        v::remote::motion_present(reject_track,a,own.actor,2,reject_time+cfg.snapshot_interval_ms,&later)&&
+        v::remote::motion_present(reject_track,a,own.actor,reject_time+cfg.snapshot_interval_ms,&later)&&
         later.translation.x==s::projection_find(*p,own.actor)->transform.translation.x&&
         later.translation.z==s::projection_find(*p,own.actor)->transform.translation.z,
         "rejected input corrects exactly without snap or authority mutation");
@@ -365,7 +365,7 @@ void remote_fixture(const s::Options &options,const v::PortableOrderRequest &own
     deadline=ms()+5000;while(!s::projection_find(*s::remote_projection(a),foreign.actor)&&ms()<deadline)step(b);
     const auto *visible=s::projection_find(*s::remote_projection(a),foreign.actor);
     require(visible&&!visible->owned&&!s::remote_order(a,foreign,&extra),"currently visible foreign actor remains ineligible for local intent");
-    require(s::remote_preview(a,foreign.actor,100,ms()+1000,&preview)&&preview.translation.x==visible->transform.translation.x&&preview.translation.z==visible->transform.translation.z,"foreign actor never predicted");
+    require(s::remote_preview(a,foreign.actor,ms()+1000,&preview)&&preview.translation.x==visible->transform.translation.x&&preview.translation.z==visible->transform.translation.z,"foreign actor never predicted");
     puts("Actual TCP movement: pre-send replay, delayed Move/Stop and exact ACK/reject correction PASS");
     require(s::remote_order(a,own,&seq),"queue before loss");
     deadline=ms()+1000;
@@ -917,7 +917,7 @@ void production_fixture(const char *root){
     require(visible&&!visible->owned,"real foreign actor entered projected visibility");
     v::remote::MotionTrack foreign_track{};const auto foreign_base=visible->transform;
     veingine::scene::Transform preview{},displayed{},later{};
-    require(v::remote::motion_present(foreign_track,remote,foreign_move.actor,100,ms(),&preview),"initial foreign display");
+    require(v::remote::motion_present(foreign_track,remote,foreign_move.actor,ms(),&preview),"initial foreign display");
     bool changed=false;until=ms()+5000;
     while(ms()<until&&!changed){
         step();const auto *next=s::projection_find(*s::remote_projection(remote),foreign_move.actor);
@@ -926,12 +926,12 @@ void production_fixture(const char *root){
     const auto *actual=s::projection_find(*s::remote_projection(remote),foreign_move.actor);
     require(changed&&actual,"actual visible foreign authority pose moved");
     const auto new_pose_time=ms(),interval=s::remote_interpolation_ms(remote);
-    require(v::remote::motion_present(foreign_track,remote,foreign_move.actor,100,new_pose_time,&preview)&&
+    require(v::remote::motion_present(foreign_track,remote,foreign_move.actor,new_pose_time,&preview)&&
         preview.translation.x==foreign_base.translation.x&&preview.translation.z==foreign_base.translation.z&&
-        v::remote::motion_present(foreign_track,remote,foreign_move.actor,100,new_pose_time+interval/2,&displayed)&&
+        v::remote::motion_present(foreign_track,remote,foreign_move.actor,new_pose_time+interval/2,&displayed)&&
         fabs(double(displayed.translation.x)-(double(foreign_base.translation.x)+actual->transform.translation.x)*.5)<.0001&&
         fabs(double(displayed.translation.z)-(double(foreign_base.translation.z)+actual->transform.translation.z)*.5)<.0001&&
-        v::remote::motion_present(foreign_track,remote,foreign_move.actor,100,new_pose_time+interval,&later)&&
+        v::remote::motion_present(foreign_track,remote,foreign_move.actor,new_pose_time+interval,&later)&&
         later.translation.x==actual->transform.translation.x&&later.translation.z==actual->transform.translation.z,
         "visible foreign interpolates from known old to new authority pose, no extrapolation");
     puts("Actual two seat native Move: foreign interpolation between authorized visible snapshots PASS");

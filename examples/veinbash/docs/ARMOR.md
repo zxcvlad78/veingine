@@ -60,6 +60,6 @@ same item identity/condition and anatomy; no parallel armor save format.
 When native locomotion is enabled, both direct and staged worn durability
 writes use the same ledger invalidation hook; the derived effective speed
 cache is dirtied only on a real condition change. Wear preflight is read-only.
-Protocol v13 does not project exact individual armor condition, so the
+Protocol v14 does not project exact individual armor condition, so the
 dedicated listener refuses opt-in armor matches before READY. The ordinary
 unprofiled network path and explicit locomotion refusal remain unchanged.

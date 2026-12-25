@@ -217,8 +217,7 @@ bool view_draw(View &v,const server::RemoteService *remote,uint64_t now,double s
     const double dt=v.last_visual_ms&&now>v.last_visual_ms?double(now-v.last_visual_ms)/1000:0;
     for(uint32_t i=0;i<v.count;++i){
         auto &proxy=v.proxies[i];scene::Transform pose{};
-        const float speed=proxy.building?0:prefab_speed(*content->actors[proxy.definition]);
-        if(!motion_present(proxy.motion,remote,proxy.id,speed,now,&pose)||
+        if(!motion_present(proxy.motion,remote,proxy.id,now,&pose)||
            ecs::ecs_set(v.ecs,proxy.entity,v.ids.scene.local,&pose)!=ecs::ECS_OK)return false;
         const auto &row=snapshot->current[i];ProjectedVisualRead read{snapshot,&row};
         if(proxy.rigged&&dt>0){

@@ -184,6 +184,10 @@ void mesh_draw(const Mesh3D &m, Primitive primitive) {
     else
         glDrawArrays(mode, 0, m.vertex_count);
 }
+bool mesh_draw_range(const Mesh3D &m,uint32_t first,uint32_t count){
+    if(!m.vao||!m.layout_valid||m.vertex_count<=0||m.index_count||!count||first%3||count%3||first>uint32_t(m.vertex_count)||count>uint32_t(m.vertex_count)-first)return false;
+    glBindVertexArray(m.vao);glDrawArrays(GL_TRIANGLES,int(first),int(count));return true;
+}
 namespace {
 bool instance_transform_valid(const Instance3D &instance) {
     const auto &transform = instance.transform;

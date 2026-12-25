@@ -187,7 +187,7 @@ bool hud_draw(HudState &h,View &v,const server::RemoteService *remote,const HudM
         }
         if(selected->has_stock){snprintf(line,sizeof(line),"%llu units | %u stacks",(unsigned long long)selected->stock.units,selected->stock.stacks);ok=detail(3,line,ink)&&ok;}
         if(selected->building)ok=detail(4,selected->finished?"Finished":"Construction site",muted)&&ok;
-        else {snprintf(line,sizeof(line),"%.1f m/s (authored)",double(prefab_speed(prefab)));ok=detail(4,line,muted)&&ok;}
+        else {snprintf(line,sizeof(line),"%.2f m/s",double(selected->effective_speed));ok=detail(4,line,muted)&&ok;}
     }else if(const auto *d=server::projection_find_deposit(*p,model.deposit)){
         if(d->render.resource<c->resource_count){
             const auto &resource=*c->resources[d->render.resource];

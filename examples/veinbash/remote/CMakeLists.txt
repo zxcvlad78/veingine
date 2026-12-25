@@ -44,6 +44,12 @@ if(VEINBASH_REMOTE_TESTS)
     add_test(NAME veinbash_remote_work_loopback COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/cmake/work_loopback.sh"
         "$<TARGET_FILE:veinbash_dedicated>" "$<TARGET_FILE:veinbash_remote>"
         "${CMAKE_CURRENT_SOURCE_DIR}/../assets" "${CMAKE_CURRENT_BINARY_DIR}/test-capture-work")
+    add_test(NAME veinbash_remote_mobility_loopback COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/cmake/mobility_loopback.sh"
+        "${CMAKE_COMMAND}" "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/build_author_mod.cmake"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/mobility_graphical"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../assets" "$<TARGET_FILE:veinbash_dedicated>" "$<TARGET_FILE:veinbash_remote>"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/work_loopback.sh" "${CMAKE_CURRENT_BINARY_DIR}/test-capture-mobility")
+    set_tests_properties(veinbash_remote_mobility_loopback PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
     # Actual authored work cycle includes travel/extraction, not accelerated simulation.
     set_tests_properties(veinbash_remote_work_loopback PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
     if(VEINGINE_NET_TLS)

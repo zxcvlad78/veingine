@@ -74,6 +74,7 @@ bool parse_options(int argc,const char *const *argv,RunOptions *out){
         else if(!strcmp(argv[i],"--capture-motion-prefix")&&i+1<argc)o.motion_prefix=argv[++i];
         else if(!strcmp(argv[i],"--menu-world-capture")&&i+1<argc)o.menu_world_capture=argv[++i];
         else if(!strcmp(argv[i],"--menu-equipment-capture")&&i+1<argc&&!o.equipment_capture)o.equipment_capture=argv[++i];
+        else if(!strcmp(argv[i],"--menu-stain-capture")&&i+1<argc&&!o.stain_capture)o.stain_capture=argv[++i];
         else if(!strcmp(argv[i],"--menu-bridge-capture")&&i+1<argc)o.menu_bridge_capture=argv[++i];
         else if (!strcmp(argv[i], "--capture") && i + 1 < argc)
             o.capture_path = argv[++i];
@@ -114,6 +115,7 @@ bool parse_options(int argc,const char *const *argv,RunOptions *out){
     if(version_present&&!seed_present)return false;
     if(o.smoke&&o.menu_smoke!=MenuSmoke::none)return false;
     if((o.menu_world_capture||o.menu_bridge_capture)&&o.menu_smoke!=MenuSmoke::seed&&o.menu_smoke!=MenuSmoke::start&&o.menu_smoke!=MenuSmoke::session&&o.menu_smoke!=MenuSmoke::connect&&o.menu_smoke!=MenuSmoke::connect_refusal&&o.menu_smoke!=MenuSmoke::load)return false;
+    if(o.stain_capture&&(o.menu_smoke!=MenuSmoke::load||!*o.stain_capture||o.equipment_capture))return false;
     if(o.equipment_capture&&((o.menu_smoke!=MenuSmoke::session&&o.menu_smoke!=MenuSmoke::load)||!*o.equipment_capture))return false;
     if(o.console_smoke&&(o.visible_smoke||o.production_smoke||o.recruitment_smoke||o.crowd_smoke||o.combat_smoke||o.orders_smoke||o.environment_smoke))return false;
     if(o.menu_smoke==MenuSmoke::settings&&!o.settings_path)return false;

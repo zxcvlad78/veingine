@@ -6,9 +6,9 @@ trap 'rm -rf -- "$root"' EXIT INT TERM
 printf '%s\n' session_catalog.lua veinbash.lua match.lua economy.lua environment.lua >"$root/authority.manifest"
 "$cmake" "-Dassets=$assets" "-Dmanifest=$root/authority.manifest" "-Dmod=$mod" "-Doutput=$root/stage" -P "$builder"
 "$native" "$root/stage" "$root/mobility.save"
-if "$server" --assets "$root/stage" --catalog session_catalog.lua --map reach_of_the_fallen --mod mobility_fixture --loopback-port 0 --seat covenant --ticks 1 >"$root/unsupported.log" 2>&1;then cat "$root/unsupported.log";exit 1;fi
-grep -q '^Locomotion profiles require a newer effective-speed network protocol$' "$root/unsupported.log"
-! grep -q '^HEADLESS_READY' "$root/unsupported.log"
+# The native fixture already exercised actual protocol14 transport above.
+"$server" --assets "$root/stage" --catalog session_catalog.lua --map reach_of_the_fallen --mod mobility_fixture --loopback-port 0 --seat covenant --ticks 1 >"$root/supported.log" 2>&1
+grep -q '^HEADLESS_READY' "$root/supported.log"
 dir="$root/stage/mods/mobility_fixture";cp "$dir/match.lua" "$root/match.lua"
 reject(){
  if "$server" --assets "$root/stage" --catalog session_catalog.lua --map reach_of_the_fallen --mod mobility_fixture --ticks 1 >"$root/reject.log" 2>&1;then cat "$root/reject.log";exit 1;fi

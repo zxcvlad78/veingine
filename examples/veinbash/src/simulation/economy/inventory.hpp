@@ -127,6 +127,9 @@ bool inventory_choose_slot(const InventoryLedger *,ecs::EcsEntity actor,uint32_t
 // Missing resource in a valid stock is quantity zero; invalid leaves out unchanged.
 bool inventory_quantity(const InventoryLedger *, ecs::EcsEntity container, uint32_t resource, uint64_t *out);
 bool inventory_has_container(const InventoryLedger *,ecs::EcsEntity);
+// Owner-scoped runtime revision. UINT64_MAX means exhausted; callers must
+// disable optimistic gestures rather than reuse an old semantic token.
+bool inventory_read_revision(const InventoryLedger *,ecs::EcsEntity owner,ecs::EcsEntity container,uint64_t *out);
 // Only explicitly public authored cargo resources; select the largest actual
 // unreserved mass (stable resource ordinal on ties). No stock is copied or
 // modified and no quantity, item identity, or private resource is returned.

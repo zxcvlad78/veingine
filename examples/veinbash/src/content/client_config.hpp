@@ -73,7 +73,7 @@ struct SaveMenuSettings {
 };
 struct InventoryPopupStyle {
     char input[32],open[64],title[64],close[64],equip[64],unequip[64],hint[160],carried[64],equipment[64],empty[64];
-    uint32_t width_percent,max_width,height_percent,max_height,padding,gap,row_height,font_size,frame_border,storage_max_width,storage_max_height;
+    uint32_t width_percent,max_width,height_percent,max_height,padding,gap,row_height,font_size,frame_border,storage_max_width,storage_max_height,drag_threshold,drag_preview_size,drag_target_percent;
     bool present{};
 };
 struct ClientConfig {

@@ -14,5 +14,6 @@ struct StainContent {
 };
 bool stain_content_valid(const StainContent &);
 bool stain_fluid_find(const StainContent &,const char *,uint32_t *);
+bool stain_surface_find(const StainContent &,const char *,uint32_t *);
 void stain_content_read(lua_State *,int table,assets::AssetArena *,StainContent *);
 }

@@ -27,11 +27,19 @@ void work_probe_close(WorkProbe *p){if(p){economy_definitions_destroy(&p->econom
 bool work_probe_tick(WorkProbe &probe,View &v,s::RemoteService *client,const s::Projection &p,const PlacementInput &placement,uint64_t *selection){
     if(!selection||!client)return false;
     const auto *content=client_content(v.assets->client);const auto *cfg=client_config(v.assets->client);
+    if(probe.mobility&&!probe.zero_verified){
+        for(uint32_t i=0;i<p.count;++i){
+            const auto &row=p.current[i];if(!row.owned||!row.movable||row.effective_speed!=0)continue;
+            probe.zero_actor=row.id;*selection=row.id;
+            v.x=row.transform.translation.x;v.z=row.transform.translation.z;v.height=cfg->min_height;return true;
+        }
+        return false;
+    }
     if(!probe.actor){
         const auto *hq=placement_headquarters(placement,p);if(!hq)return false;
         double best=INFINITY;
         for(uint32_t i=0;i<p.count;++i){
-            const auto &actor=p.current[i];if(!actor.owned||!actor.movable)continue;
+            const auto &actor=p.current[i];if(!actor.owned||!actor.movable||actor.effective_speed<=0)continue;
             uint32_t definition{};
             if(!content_find_actor(*content,actor.render.prefab,&definition))return false;
             const auto &skin=v.assets->client.skins[definition];if(!skin.rig.generation)continue;
@@ -50,6 +58,7 @@ bool work_probe_tick(WorkProbe &probe,View &v,s::RemoteService *client,const s::
             }
         }
         if(!probe.actor||probe.resource>=content->resource_count)return false;
+        probe.initial_speed=s::projection_find(p,probe.actor)->effective_speed;
         printf("REMOTE_WORK_SELECTED actor=%llu source=%llu home=%llu resource=%s\n",(unsigned long long)probe.actor,
             (unsigned long long)probe.source,(unsigned long long)probe.home,content->resources[probe.resource]->id);fflush(stdout);
     }
@@ -89,6 +98,10 @@ bool work_probe_tick(WorkProbe &probe,View &v,s::RemoteService *client,const s::
             if(result.building!=probe.home||strcmp(result.resource,key)||result.quantity<=probe.initial_stock)return false;
             const auto *source=s::projection_find_deposit(p,probe.source);
             if(source&&source->render.remaining>=probe.initial_remaining)return false;
+            if(probe.mobility&&(!probe.zero_verified||!(probe.loaded_speed>0&&probe.loaded_speed<probe.initial_speed)||
+               probe.unloaded_speed!=probe.initial_speed))return false;
+            if(probe.mobility)printf("REMOTE_MOBILITY_WORK actor=%llu initial=%.5f carried=%.5f unloaded=%.5f zero_actor=%llu PASS\n",
+                (unsigned long long)probe.actor,double(probe.initial_speed),double(probe.loaded_speed),double(probe.unloaded_speed),(unsigned long long)probe.zero_actor);
             probe.complete=true;
             printf("REMOTE_WORK_DELIVERED actor=%llu source=%llu resource=%s before=%llu after=%llu tick=%llu\n",
                 (unsigned long long)probe.actor,(unsigned long long)probe.source,key,
@@ -98,6 +111,15 @@ bool work_probe_tick(WorkProbe &probe,View &v,s::RemoteService *client,const s::
     return true;
 }
 bool work_probe_observe(WorkProbe &probe,View &v,s::RemoteService *client,const s::Projection &p,const char *capture){
+    if(probe.mobility&&probe.zero_actor&&!probe.zero_verified){
+        const auto *row=s::projection_find(p,probe.zero_actor);
+        const auto *pose=row?view_presented_pose(v,p,uint32_t(row-p.current)):nullptr;ActorVisualStats stats{};
+        if(!row||row->effective_speed!=0||!pose||pose->translation.x!=row->transform.translation.x||
+           pose->translation.z!=row->transform.translation.z||!view_visual_stats(v,p,row->id,&stats)||stats.walking||
+           !v.hud.presented||v.hud.presented_selection!=row->id||!capture_phase(v,capture,"zero"))return false;
+        probe.zero_verified=true;printf("REMOTE_MOBILITY_ZERO actor=%llu speed=0 exact_pose=1 idle=1 PASS\n",(unsigned long long)row->id);
+        return true;
+    }
     if(!probe.issued||s::remote_order_result(client,probe.sequence).state!=s::RemoteOrderState::reconciled)return true;
     const auto *row=s::projection_find(p,probe.actor);ActorVisualStats actual{};
     if(!row||!view_visual_stats(v,p,probe.actor,&actual))return false;
@@ -122,15 +144,18 @@ bool work_probe_observe(WorkProbe &probe,View &v,s::RemoteService *client,const 
     }
     if(!probe.cargo&&row->action.cargo==probe.resource&&actual.cargo&&actual.walking){
         if(!view_capture(v,capture))return false;
-        probe.cargo=true;printf("REMOTE_WORK_CARGO actor=%llu resource=%u walk=1\n",(unsigned long long)probe.actor,probe.resource);
+        probe.loaded_speed=row->effective_speed;probe.cargo=true;printf("REMOTE_WORK_CARGO actor=%llu resource=%u walk=1\n",(unsigned long long)probe.actor,probe.resource);
     }
+    if(probe.mobility&&probe.cargo&&!probe.drop&&row->action.kind==ACTOR_ACTION_DROP)
+        printf("REMOTE_MOBILITY_DROP_SAMPLE tick=%llu phase=%.4f clip=%u expected=%u walking=%u speed=%.5f\n",
+            (unsigned long long)p.tick,double(row->action.phase),actual.clip,skin.handle_clip,unsigned(actual.walking),double(row->effective_speed));
     if(probe.cargo&&!probe.drop&&row->action.kind==ACTOR_ACTION_DROP&&actual.clip==skin.handle_clip&&!actual.walking){
         if(!capture_phase(v,capture,"drop"))return false;
         probe.drop=true;printf("REMOTE_WORK_DROP actor=%llu phase=%.4f clip=%u\n",(unsigned long long)probe.actor,double(row->action.phase),actual.clip);
     }
     if(probe.extract&&probe.cargo&&probe.drop&&!probe.unloaded&&row->action.cargo==inventory_no_item&&!actual.cargo){
         if(!capture_phase(v,capture,"unloaded"))return false;
-        probe.unloaded=true;printf("REMOTE_WORK_UNLOADED actor=%llu\n",(unsigned long long)probe.actor);
+        probe.unloaded_speed=row->effective_speed;probe.unloaded=true;printf("REMOTE_WORK_UNLOADED actor=%llu\n",(unsigned long long)probe.actor);
     }
     return true;
 }

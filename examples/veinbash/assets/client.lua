@@ -17,8 +17,8 @@ client_config{
  -- Retained local inventory panel. Layout is view-only; permissions and
  -- exact item identities remain on the match authority.
  inventory_popup={input="I",open="Inventory [I]",title="Inventory",close="Close",equip="Equip",
-  unequip="Unequip",hint="Choose an item or slot",carried="Carried",equipment="Equipment",empty="Empty",
-  width_percent=85,max_width=780,storage_max_width=480,storage_max_height=360,height_percent=65,max_height=550,padding=18,gap=6,row_height=42,font_size=17,frame_border=12},
+  unequip="Unequip",hint="Drag to an empty slot; drag worn gear to carried",carried="Carried",equipment="Equipment",empty="Empty",
+  width_percent=85,max_width=780,storage_max_width=480,storage_max_height=360,height_percent=65,max_height=550,padding=18,gap=6,row_height=42,font_size=17,frame_border=12,drag_threshold=6,drag_preview_size=36,drag_target_percent=12},
  -- Retained main menu: dimensions in logical pixels, width as viewport percent.
  menu={title="VEINBASH",background="ui/menu_backdrop.tex",start="Singleplayer",settings="Settings",connect="Connect (Local)",exit="Exit",
   connect_title="Connect to server",address_label="Address",port_label="Port",connect_scope="Local development or remote TLS with a private seat ticket.",

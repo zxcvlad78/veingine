@@ -1,5 +1,5 @@
 #include "client/render/selection_rings.hpp"
-#include <GL/glew.h>
+#include "client/render/ground_overlay_depth.hpp"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -90,11 +90,8 @@ bool selection_rings_draw(SelectionRings *s,const r3::LitProgram &program,const 
     const r3::Material3D material{nullptr,{1,1,1,1}};
     const r3::DirectionalLightParams light{{0,1,0},{0,0,0},{1,1,1}};
     const float identity[]{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
-    const bool depth=glIsEnabled(GL_DEPTH_TEST),offset=glIsEnabled(GL_POLYGON_OFFSET_FILL);
-    GLboolean write{},colors[4]{};GLint func{};GLfloat factor{},units{};
-    glGetBooleanv(GL_DEPTH_WRITEMASK,&write);glGetBooleanv(GL_COLOR_WRITEMASK,colors);glGetIntegerv(GL_DEPTH_FUNC,&func);
-    glGetFloatv(GL_POLYGON_OFFSET_FACTOR,&factor);glGetFloatv(GL_POLYGON_OFFSET_UNITS,&units);
-    glEnable(GL_DEPTH_TEST);glDepthMask(GL_FALSE);glDepthFunc(GL_LEQUAL);glEnable(GL_POLYGON_OFFSET_FILL);glPolygonOffset(-1,-1);
+    GLboolean colors[4]{};glGetBooleanv(GL_COLOR_WRITEMASK,colors);
+    const auto depth=ground_overlay_begin();
     probe=probe&&!s->probed;s->probed|=probe;
     GLuint queries[2]{};if(probe){glGenQueries(2,queries);glBeginQuery(GL_SAMPLES_PASSED,queries[0]);}
     bool ok=r3::lit_draw(program,s->mesh,material,light,nullptr,vp.values,identity,0,false,error);
@@ -105,9 +102,7 @@ bool selection_rings_draw(SelectionRings *s,const r3::LitProgram &program,const 
         glEndQuery(GL_SAMPLES_PASSED);GLuint visible{},total{};glGetQueryObjectuiv(queries[0],GL_QUERY_RESULT,&visible);glGetQueryObjectuiv(queries[1],GL_QUERY_RESULT,&total);
         glDeleteQueries(2,queries);fprintf(stderr,"SELECTION_RING_DEPTH visible=%u total=%u vertices=%u\n",visible,total,s->count);
     }
-    glColorMask(colors[0],colors[1],colors[2],colors[3]);glDepthMask(write);glDepthFunc(GLenum(func));glPolygonOffset(factor,units);
-    if(!offset)glDisable(GL_POLYGON_OFFSET_FILL);
-    if(depth)glEnable(GL_DEPTH_TEST);else glDisable(GL_DEPTH_TEST);
+    glColorMask(colors[0],colors[1],colors[2],colors[3]);ground_overlay_end(depth);
     return ok;
 }
 }

@@ -5,6 +5,8 @@
 #include "veingine/scene/schema.hpp"
 #include "veingine/algorithm/heap_sort.hpp"
 #include <stdlib.h>
+#include <math.h>
+#include "simulation/actors/mobility.hpp"
 #include <string.h>
 namespace veingine::examples::veinbash::server {
 struct ProjectionWriter {
@@ -20,7 +22,10 @@ constexpr schema::Property render_fields[]{
     {"player","Authored player ordinal",schema::PropertyType::u32,offsetof(EntityRenderKey,player),0},
     {"visibility_cell","Authoritative target-center cell",schema::PropertyType::u32,offsetof(EntityRenderKey,visibility_cell),0}};
 constexpr schema::Schema render_key{"veinbash.view.entity","Entity render key",render_fields,nullptr,{sizeof(EntityRenderKey),alignof(EntityRenderKey),ecs::ECS_ARCHETYPE},uint32_t(sizeof(render_fields)/sizeof(*render_fields)),false,nullptr,2};
-constexpr schema::Schema mover{"veinbash.view.mover","Movable capability",nullptr,nullptr,{0,1,ecs::ECS_ARCHETYPE},0,false};
+struct ProjectedMotion {float effective_speed;};
+constexpr schema::Property motion_fields[]{{"effective_speed","Authoritative effective speed (m/s)",schema::PropertyType::f32,offsetof(ProjectedMotion,effective_speed),0}};
+bool valid_motion(const void *p){const float speed=static_cast<const ProjectedMotion *>(p)->effective_speed;return isfinite(speed)&&speed>=0;}
+constexpr schema::Schema mover{"veinbash.view.mover","Movable capability and effective speed",motion_fields,nullptr,{sizeof(ProjectedMotion),alignof(ProjectedMotion),ecs::ECS_ARCHETYPE},1,false,valid_motion,2};
 constexpr schema::Property construction_fields[]{{"finished","Finished",schema::PropertyType::boolean,offsetof(ConstructionState,finished),0}};
 constexpr schema::Schema construction{"veinbash.view.construction","Construction state",construction_fields,nullptr,{sizeof(ConstructionState),alignof(ConstructionState),ecs::ECS_ARCHETYPE},1,false};
 constexpr schema::Property deposit_fields[]{
@@ -30,8 +35,8 @@ constexpr schema::Property deposit_fields[]{
     {"remaining","Actual remaining resource units",schema::PropertyType::u64,offsetof(DepositRenderData,remaining),0}};
 constexpr schema::Schema deposit_key{"veinbash.view.deposit","Visible finite deposit",deposit_fields,nullptr,{sizeof(DepositRenderData),alignof(DepositRenderData),ecs::ECS_ARCHETYPE},uint32_t(sizeof(deposit_fields)/sizeof(*deposit_fields)),false};
 constexpr size_t deposit_native_budget=sizeof(scene::Transform)+sizeof(DepositRenderData)+alignof(scene::Transform)+alignof(DepositRenderData);
-constexpr size_t native_budget=sizeof(scene::Transform)+sizeof(Health)+sizeof(EntityRenderKey)+sizeof(ConstructionState)+sizeof(StockSummary)+sizeof(ActorVisualKey)+
-    alignof(scene::Transform)+alignof(Health)+alignof(EntityRenderKey)+alignof(ConstructionState)+alignof(StockSummary)+alignof(ActorVisualKey);
+constexpr size_t native_budget=sizeof(scene::Transform)+sizeof(Health)+sizeof(EntityRenderKey)+sizeof(ConstructionState)+sizeof(StockSummary)+sizeof(ActorVisualKey)+sizeof(ProjectedMotion)+
+    alignof(scene::Transform)+alignof(Health)+alignof(EntityRenderKey)+alignof(ConstructionState)+alignof(StockSummary)+alignof(ActorVisualKey)+alignof(ProjectedMotion);
 ecsdb::Database *create_catalog(){
     const schema::Schema *descriptors[]{&scene::transform_schema(),&health_schema,&render_key,&mover,&construction,&stock_summary_schema(),&actor_visual_key_schema()};
     return ecsdb::database_catalog(descriptors,sizeof(descriptors)/sizeof(*descriptors),native_budget);
@@ -56,10 +61,11 @@ bool populate(ecsdb::Draft *draft,const ecsdb::SnapshotEntity &row,void *opaque)
     const bool mobile=world_motion(w,row.entity)!=nullptr;
     const auto *building=static_cast<const ConstructionState *>(ecs::ecs_get_const(w.ecs,row.entity,w.construction_state));
     if(!mobile&&!building)return false;
-    ActorVisualKey appearance{};ActorView actor{};
+    ActorVisualKey appearance{};ActorView actor{};ProjectedMotion motion{};
     if(mobile){
         if(!world_actor_view(w,row.entity,&actor)||actor.appearance_code==UINT64_MAX)return false;
         appearance.appearance_code=actor.appearance_code;
+        motion.effective_speed=world_effective_speed(w,row.entity);
         // The visibility/owner gate above precedes all task/ledger reads.
         // No extra dedicated match observation or all-actor work scan.
         const auto &match=*ctx.match;ActorActionObservation observation{};
@@ -72,7 +78,7 @@ bool populate(ecsdb::Draft *draft,const ecsdb::SnapshotEntity &row,void *opaque)
     StockSummary stock{};const bool private_stock=building&&world_owner(w,row.entity)==ctx.owner&&
         inventory_has_container(logistics_inventory(ctx.match->logistics),row.entity);
     if(private_stock&&!stock_summary(*ctx.match,ctx.owner,row.entity,&stock))return false;
-    return (!mobile||(ecsdb::draft_set_native(draft,writer.motion_index,nullptr)&&ecsdb::draft_set_native(draft,writer.appearance_index,&appearance)))&&
+    return (!mobile||(ecsdb::draft_set_native(draft,writer.motion_index,&motion)&&ecsdb::draft_set_native(draft,writer.appearance_index,&appearance)))&&
         (!building||ecsdb::draft_set_native(draft,writer.construction_index,building))&&
         (!private_stock||ecsdb::draft_set_native(draft,writer.stock_index,&stock))&&ecsdb::draft_set_native(draft,writer.transform_index,pose)&&
         (!health||ecsdb::draft_set_native(draft,writer.health_index,health))&&
@@ -108,14 +114,15 @@ bool visit(uint64_t id,ecsdb::Draft *row,void *opaque){
     const auto *transform=static_cast<const scene::Transform *>(ecsdb::draft_value(row,scene::transform_schema().key));
     const auto *health=static_cast<const Health *>(ecsdb::draft_value(row,health_schema.key));
     const auto *render=static_cast<const EntityRenderKey *>(ecsdb::draft_value(row,render_key.key));
-    const bool mobile=ecsdb::draft_value(row,mover.key)!=nullptr;
+    const auto *motion=static_cast<const ProjectedMotion *>(ecsdb::draft_value(row,mover.key));
+    const bool mobile=motion!=nullptr;
     const auto *appearance=static_cast<const ActorVisualKey *>(ecsdb::draft_value(row,actor_visual_key_schema().key));
     const auto *building=static_cast<const ConstructionState *>(ecsdb::draft_value(row,construction.key));
     const auto *stock=static_cast<const StockSummary *>(ecsdb::draft_value(row,stock_summary_schema().key));
     if(!transform||!render||!render->prefab[0]||render->visibility_cell>=c.cells||(!mobile&&!building)||mobile!=bool(appearance)||(health&&health->hp<=0)||
        (stock&&(!building||!c.owned))||(!c.owned&&fog_projection_at(c.fog,c.cells,render->visibility_cell)!=FOG_VISIBLE))return false;
     if(!reserve_candidate(*c.p,c.count+1))return false;
-    auto &v=c.p->candidate[c.count++];v={id,*transform,health?*health:Health{},health!=nullptr,c.owned,mobile,building!=nullptr,building&&building->finished,stock!=nullptr,*render,stock?*stock:StockSummary{},appearance?appearance->appearance_code:0,0,0,appearance?appearance->action:ActorActionSample{}};
+    auto &v=c.p->candidate[c.count++];v={id,*transform,health?*health:Health{},health!=nullptr,c.owned,mobile,building!=nullptr,building&&building->finished,stock!=nullptr,*render,stock?*stock:StockSummary{},appearance?appearance->appearance_code:0,0,0,appearance?appearance->action:ActorActionSample{},motion?motion->effective_speed:0};
     return true;
 }
 bool visit_deposit(uint64_t id,ecsdb::Draft *row,void *opaque){

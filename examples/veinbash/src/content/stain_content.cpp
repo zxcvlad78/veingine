@@ -39,6 +39,7 @@ bool stain_content_valid(const StainContent &c){
         (i&&(c.rules[i-1].fluid>r.fluid||(c.rules[i-1].fluid==r.fluid&&c.rules[i-1].surface>=r.surface))))return false;}
     return uint64_t(c.subcells)*c.subcells<=UINT32_MAX;
 }
+bool stain_surface_find(const StainContent &c,const char *id,uint32_t *out){return find(c.surfaces,c.surface_count,id,out);}
 void stain_content_read(lua_State *l,int table,assets::AssetArena *arena,StainContent *out){
     require(l,arena&&out,"stain content destination");if(table<0&&table>LUA_REGISTRYINDEX)table=lua_gettop(l)+table+1;
     keys(l,table,{"fluids","surfaces","ground","deck","water","subcells","max_marks","budget_kib","rules"});StainContent c{};

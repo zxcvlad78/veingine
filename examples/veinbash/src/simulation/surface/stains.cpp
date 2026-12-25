@@ -7,6 +7,8 @@ namespace veingine::examples::veinbash::surface {
 namespace {
 constexpr uint32_t none=UINT32_MAX;
 constexpr uint64_t rain_denominator=UINT16_MAX;
+struct CellSlot {uint32_t cell,head;}; // head index+1, zero means empty
+struct Observer {CellSlot *cells;uint32_t *next,*prior;size_t bytes;StainChanged changed;void *context;};
 struct Entry {StainRecord record;uint64_t update_ns,rain_ns,expiry;uint32_t rule,heap_pos,hash_pos;bool expires;};
 bool key_less(StainKey a,StainKey b){return a.cell!=b.cell?a.cell<b.cell:a.subcell!=b.subcell?a.subcell<b.subcell:a.fluid<b.fluid;}
 bool key_equal(StainKey a,StainKey b){return a.cell==b.cell&&a.subcell==b.subcell&&a.fluid==b.fluid;}
@@ -64,7 +66,7 @@ bool priority_less(const Entry &a,const Entry &b){
     return key_less(a.record.key,b.record.key);
 }
 }
-struct StainState {StainConfig config;StainClock clock;Entry *entries;uint32_t *hash,*heap;uint32_t count,table;size_t bytes;};
+struct StainState {StainConfig config;StainClock clock;Entry *entries;uint32_t *hash,*heap;uint32_t count,table;size_t bytes;Observer *observer;};
 namespace {
 bool config_bytes(const StainConfig &c,size_t *out){
     const uint32_t table=table_capacity(c.max_marks);
@@ -107,17 +109,55 @@ void heap_down(StainState &s,uint32_t at,uint32_t count){
     }
 }
 void heap_fix(StainState &s,uint32_t index){const auto pos=s.entries[index].heap_pos;heap_up(s,pos);heap_down(s,s.entries[index].heap_pos,s.count);}
+uint32_t cell_hash(uint32_t cell){return cell*UINT32_C(2654435761);}
+uint32_t cell_slot(const StainState &s,uint32_t cell){
+    const uint32_t mask=s.table-1;uint32_t at=cell_hash(cell)&mask;const auto *cells=s.observer->cells;
+    while(cells[at].head&&cells[at].cell!=cell)at=(at+1)&mask;
+    return at;
+}
+void cell_insert(StainState &s,uint32_t index){
+    auto &o=*s.observer;const uint32_t cell=s.entries[index].record.key.cell,at=cell_slot(s,cell);
+    auto &bucket=o.cells[at];o.prior[index]=0;o.next[index]=bucket.head;
+    if(bucket.head)o.prior[bucket.head-1]=index+1;
+    bucket={cell,index+1};
+}
+void cell_remove_slot(StainState &s,uint32_t hole){
+    auto &o=*s.observer;const uint32_t mask=s.table-1;uint32_t scan=(hole+1)&mask;
+    while(o.cells[scan].head){const uint32_t home=cell_hash(o.cells[scan].cell)&mask;
+        if(((hole-home)&mask)<((scan-home)&mask)){o.cells[hole]=o.cells[scan];hole=scan;}
+        scan=(scan+1)&mask;
+    }
+    o.cells[hole]={};
+}
+void cell_erase(StainState &s,uint32_t index){
+    auto &o=*s.observer;const uint32_t at=cell_slot(s,s.entries[index].record.key.cell);
+    const uint32_t previous=o.prior[index],next=o.next[index];
+    if(previous)o.next[previous-1]=next;else o.cells[at].head=next;
+    if(next)o.prior[next-1]=previous;
+    if(!o.cells[at].head)cell_remove_slot(s,at);
+}
+void cell_move(StainState &s,uint32_t from,uint32_t to){
+    auto &o=*s.observer;const uint32_t at=cell_slot(s,s.entries[from].record.key.cell);
+    const uint32_t previous=o.prior[from],next=o.next[from];
+    if(previous)o.next[previous-1]=to+1;else o.cells[at].head=to+1;
+    if(next)o.prior[next-1]=to+1;
+    o.prior[to]=previous;o.next[to]=next;
+}
+void notify(StainState &s,uint32_t cell){if(s.observer&&s.observer->changed)s.observer->changed(s.observer->context,cell);}
 void insert(StainState &s,Entry e){
     const uint32_t index=s.count++,slot=hash_slot(s,e.record.key);
     e.hash_pos=slot;e.heap_pos=index;s.entries[index]=e;s.hash[slot]=index+1;s.heap[index]=index;heap_up(s,index);
+    if(s.observer)cell_insert(s,index);
+    notify(s,e.record.key.cell);
 }
 void erase(StainState &s,uint32_t index){
-    const uint32_t last=s.count-1,pos=s.entries[index].heap_pos;
+    const uint32_t last=s.count-1,pos=s.entries[index].heap_pos,cell=s.entries[index].record.key.cell;
+    if(s.observer)cell_erase(s,index);
     hash_erase(s,s.entries[index].hash_pos);
     if(pos!=last){const auto replacement=s.heap[last];s.heap[pos]=replacement;s.entries[replacement].heap_pos=pos;
         heap_up(s,pos);heap_down(s,s.entries[replacement].heap_pos,last);}
-    if(index!=last){s.entries[index]=s.entries[last];const auto &moved=s.entries[index];s.heap[moved.heap_pos]=index;s.hash[moved.hash_pos]=index+1;}
-    --s.count;
+    if(index!=last){if(s.observer)cell_move(s,last,index);s.entries[index]=s.entries[last];const auto &moved=s.entries[index];s.heap[moved.heap_pos]=index;s.hash[moved.hash_pos]=index+1;}
+    --s.count;notify(s,cell);
 }
 void prune(StainState &s){
     while(s.count){const auto index=s.heap[0];const auto &entry=s.entries[index];
@@ -156,7 +196,7 @@ StainState *stain_create(const StainConfig &c){
     s->heap=static_cast<uint32_t *>(malloc(size_t(c.max_marks)*sizeof(uint32_t)));
     if(!s->entries||!s->hash||!s->heap){stain_destroy(s);return nullptr;}return s;
 }
-void stain_destroy(StainState *s){if(s){free(s->entries);free(s->hash);free(s->heap);free(s);}}
+void stain_destroy(StainState *s){if(s){stain_unobserve(s);free(s->entries);free(s->hash);free(s->heap);free(s);}}
 size_t stain_allocated_bytes(const StainState *s){return s?s->bytes:0;}
 uint32_t stain_count(const StainState *s){return s?s->count:0;}
 StainClock stain_clock(const StainState *s){return s?s->clock:StainClock{};}
@@ -237,6 +277,42 @@ bool stain_valid(const StainState *s){
         auto copy=e;expiry(copy,r);if(copy.expires!=e.expires||(copy.expires&&(copy.expiry!=e.expiry||copy.expiry<=s->clock.rain_ns)))return false;
         if(e.heap_pos&&priority_less(e,s->entries[s->heap[(e.heap_pos-1)/2]]))return false;
         if(!canonical_valid(s->config,s->clock,evaluate(e,r,s->clock)))return false;
+    }
+    if(s->observer){
+        const auto &o=*s->observer;uint32_t visited=0;
+        for(uint32_t slot=0;slot<s->table;++slot){const auto &bucket=o.cells[slot];if(!bucket.head)continue;
+            if(cell_slot(*s,bucket.cell)!=slot)return false;
+            uint32_t previous=0;for(uint32_t at=bucket.head;at;at=o.next[at-1]){
+                if(at>s->count||++visited>s->count||o.prior[at-1]!=previous||s->entries[at-1].record.key.cell!=bucket.cell)return false;
+                previous=at;
+            }
+        }
+        if(visited!=s->count)return false;
+    }
+    return true;
+}
+bool stain_observe(StainState *s,size_t budget,StainChanged changed,void *context){
+    if(!s||s->observer||!changed)return false;
+    size_t bytes=sizeof(Observer);if(!add_bytes(bytes,s->table,sizeof(CellSlot))||!add_bytes(bytes,s->config.max_marks,2*sizeof(uint32_t))||bytes>budget)return false;
+    auto *o=static_cast<Observer *>(calloc(1,sizeof(Observer)));if(!o)return false;
+    o->cells=static_cast<CellSlot *>(calloc(s->table,sizeof(CellSlot)));
+    o->next=static_cast<uint32_t *>(malloc(size_t(s->config.max_marks)*sizeof(uint32_t)));
+    o->prior=static_cast<uint32_t *>(malloc(size_t(s->config.max_marks)*sizeof(uint32_t)));
+    if(!o->cells||!o->next||!o->prior){free(o->cells);free(o->next);free(o->prior);free(o);return false;}
+    o->bytes=bytes;o->changed=changed;o->context=context;s->observer=o;
+    for(uint32_t i=0;i<s->count;++i)cell_insert(*s,i);
+    return true;
+}
+void stain_unobserve(StainState *s){if(s&&s->observer){auto *o=s->observer;s->observer=nullptr;free(o->cells);free(o->next);free(o->prior);free(o);}}
+size_t stain_observer_bytes(const StainState *s){return s&&s->observer?s->observer->bytes:0;}
+bool stain_visit_cell(const StainState *s,uint32_t cell,StainVisitor visit,void *context){
+    if(!s||!s->observer||!visit||cell>=uint64_t(s->config.columns)*s->config.rows)return false;
+    const auto &o=*s->observer;uint32_t at=o.cells[cell_slot(*s,cell)].head,count=0;
+    while(at){if(at>s->count||++count>s->count)return false;
+        const auto &e=s->entries[at-1];if(e.record.key.cell!=cell)return false;
+        const auto row=evaluate(e,s->config.rules[e.rule],s->clock);
+        if(row.volume_ul&&!visit(context,row))return false;
+        at=o.next[at-1];
     }
     return true;
 }

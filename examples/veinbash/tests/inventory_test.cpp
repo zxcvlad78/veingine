@@ -47,6 +47,27 @@ Content content() {
     c.resource_count = sizeof(resources) / sizeof(*resources);
     return c;
 }
+void revision_identity(){
+    auto c=content();auto *w=ecs::ecs_create({16,8,8});auto *l=inventory_create(w,&c,{16,8,budget,3});
+    check(w&&l,"revision ledger");const auto owner=spawn(w),other=spawn(w),a=spawn(w),b=spawn(w),empty=spawn(w);
+    const uint32_t allowed[]{4};const InventoryEquipmentSlot slots[]{{"held",allowed,1}};
+    check(inventory_attach(l,a,owner,{8,20},slots,1)==INVENTORY_OK&&inventory_attach(l,b,owner,{8,20})==INVENTORY_OK&&
+          inventory_attach(l,empty,owner,{8,20})==INVENTORY_OK,"revision attach");
+    auto revision=[&](ecs::EcsEntity e){uint64_t r{};check(inventory_read_revision(l,owner,e,&r)&&r&&r!=UINT64_MAX,"owned live revision");return r;};
+    const auto initial=revision(a),unrelated=revision(b),before_detach=revision(empty);
+    check(inventory_seed(l,owner,a,{4,2})==INVENTORY_OK,"seed real commodity");
+    const auto filled=revision(a);
+    check(filled!=initial&&revision(b)==unrelated&&inventory_seed(l,owner,b,{0,1})==INVENTORY_OK&&revision(a)==filled,"unrelated change doesn't cancel gesture");
+    uint64_t unchanged=123;check(!inventory_read_revision(l,other,a,&unchanged)&&unchanged==123,"foreign revision read denied");
+    check(inventory_equip_slot(l,owner,a,0,4)==INVENTORY_OK,"actual equip revision");const auto worn=revision(a);
+    check(worn!=filled&&inventory_equip_slot(l,owner,a,0,4)==INVENTORY_OK&&revision(a)==worn&&
+          inventory_equip_slot(l,owner,a,0,0)==INVENTORY_TOOL&&revision(a)==worn,"no-op and rejected writes preserve revision");
+    check(inventory_unequip_slot(l,owner,a,0)==INVENTORY_OK&&qty(l,a,4)==2&&revision(a)!=filled&&revision(a)!=worn,
+          "fill/empty ABA changes revision without changing physical quantity");
+    check(inventory_detach(l,empty,owner)==INVENTORY_OK&&!inventory_read_revision(l,owner,empty,&unchanged)&&
+          inventory_attach(l,empty,owner,{8,20})==INVENTORY_OK&&revision(empty)!=before_detach,"reattach cannot recycle revision");
+    check(inventory_integrity(l),"revision ledger integrity");inventory_destroy(l);ecs::ecs_destroy(w);
+}
 void arbitrary_equipment(){
     auto c=content();auto *w=ecs::ecs_create({16,8,8});
     auto *l=inventory_create(w,&c,{16,8,budget,3});check(w&&l,"equipment ledger");
@@ -406,10 +427,13 @@ void unique_items(){
           inventory_seed_instance(l,owner,src,relic,&a)==INVENTORY_OK&&inventory_seed_instance(l,owner,src,relic,&b)==INVENTORY_OK&&a!=b&&
           inventory_seed_instance(l,owner,src,relic,&blocked)==INVENTORY_LIMIT&&!blocked.generation,
           "unique identity not represented as a stack and explicit instance budget");
+    uint64_t before_wear{},after_wear{};check(inventory_read_revision(l,owner,src,&before_wear),"unworn wear revision baseline");
     check(world_prefab(w,a)==c.resources[relic]&&world_prefab(w,b)==c.resources[relic]&&
           world_identity(w,a)&&world_identity(w,b)&&world_identity(w,a)!=world_identity(w,b)&&world_resolve_identity(w,world_identity(w,a))==a&&
           inventory_damage_instance(l,owner,a,40)==INVENTORY_OK&&inventory_damage_instance(l,owner,b,10)==INVENTORY_OK,
           "actual native durability per item");
+    check(inventory_read_revision(l,owner,src,&after_wear)&&after_wear!=before_wear&&inventory_damage_instance(l,owner,b,0)==INVENTORY_OK&&
+          inventory_read_revision(l,owner,src,&before_wear)&&before_wear==after_wear,"unworn durability changes revision; zero wear is not a change");
     InventoryTotals totals{};ResourceAmount rows[2]{};ItemInstanceView items[2]{};uint32_t count{};
     check(inventory_read_stacks(l,owner,src,rows,2,&totals)&&totals.units==4&&totals.mass_kg==6&&totals.stacks==2&&totals.instances==2&&
           rows[0].resource==ore&&rows[0].quantity==2&&rows[1].resource==relic&&rows[1].quantity==2&&
@@ -460,6 +484,7 @@ int main() {
     check(w && !inventory_create(w, &c, {10, 10, 1}) && !inventory_create(w, &c, {0, 10, budget}),
           "explicit bounded config validation");
     ecs::ecs_destroy(w);
+    revision_identity();
     stock_rows();
     ownership_capture();
     native_capacity();

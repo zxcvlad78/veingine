@@ -193,6 +193,36 @@ bool palette_sample(const ClientAssets &assets,const ActorSkinAsset &skin,const 
            assets::skeleton_layout_matches(skin.skeleton,palette->skeleton)&&player.ready&&r3::skin_palette_frame(*palette,player.clip,player.sample.frame0,a)&&
            r3::skin_palette_frame(*palette,player.clip,player.sample.frame1,b);
 }
+// Initial attachment and a live-to-dead transition share one authored static
+// pose. Loading a save never advances authoritative time just to lie a body down.
+bool corpse_pose(const ClientAssets &assets,const ActorSkinAsset &skin,VisualMotion &m,
+                animation::AnimationPlayer &player,const scene::Transform &root,
+                scene::Transform &body,r3::SkinRenderer &pose){
+    m.footfalls=0;
+    if(m.corpse_pose)return true;
+    if(skin.corpse_clip!=UINT32_MAX){
+        player.clip=skin.corpse_clip;player.time=skin.corpse_time;player.rate=1;
+        if(!animation::animation_player_update(&player,assets.server,assets.rig_type,0))return false;
+        uint32_t f0{},f1{};if(!palette_sample(assets,skin,player,&f0,&f1))return false;
+        pose={skin.palette,f0,f1,player.sample.fraction};
+        scene::Quaternion q{};if(!body_rotation(root.rotation,m.yaw,&q))return false;
+        const float sn=sinf(skin.corpse_roll*.5f),cs=cosf(skin.corpse_roll*.5f);
+        body.rotation={q.x*cs+q.y*sn,q.y*cs-q.x*sn,q.z*cs+q.w*sn,q.w*cs-q.z*sn};
+    }
+    m.corpse_pose=true;m.blending=false;m.extraction_continues=false;return true;
+}
+bool corpse_ground_contact(const ActorSkinAsset &skin,const scene::Transform &root,
+                           const CargoMeshAsset *cargo,scene::Transform &body){
+    if(skin.corpse_clip==UINT32_MAX)return true;
+    const auto rot=root.rotation;
+    const double norm=double(rot.x)*rot.x+double(rot.y)*rot.y+double(rot.z)*rot.z+double(rot.w)*rot.w;
+    if(!isfinite(norm)||norm<=0)return false;
+    const double h=fmaxf(skin.corpse_offset,cargo?cargo->corpse_ground_offset:0);
+    body.translation={float(h*2*(double(rot.x)*rot.y+double(rot.z)*rot.w)/norm),
+        float(h*(1-2*(double(rot.x)*rot.x+double(rot.z)*rot.z)/norm)),
+        float(h*2*(double(rot.y)*rot.z-double(rot.x)*rot.w)/norm)};
+    return true;
+}
 struct PoseAction {uint32_t clip;float face_x,face_z;double time;bool synchronized,contact,count_contacts;};
 const WearableMeshAsset *equipped_work_visual_source(const ActorSkinAsset &skin,const ActorVisualRead &read,uint32_t resource){
     if(resource==inventory_no_tool||!read.slot)return nullptr;
@@ -376,7 +406,7 @@ bool actor_visual_detach_proxy(ecs::EcsWorld *world,const ActorVisualComponents 
 bool actor_visual_detach(PresentationWorld &p,const ActorVisualComponents &visual,ecs::EcsEntity proxy){return actor_visual_detach_proxy(p.ecs,visual,proxy);}
 bool actor_visual_attach_proxy(ecs::EcsWorld *world,const r3::RenderComponents &ids,const ActorVisualComponents &visual,
                          const ClientAssets &assets,ecs::EcsEntity proxy,uint32_t definition,uint64_t appearance_code,
-                         const scene::Transform &root,const r3::MeshRenderer &body,const ActorVisualRead &read,bool include_cargo){
+                         const scene::Transform &root,const r3::MeshRenderer &body,const ActorVisualRead &read,bool include_cargo,bool corpse){
     if(!world||!proxy.generation||definition>=assets.actor_count||!read.slot)return false;
     const auto &skin=assets.skins[definition];if(!skin.rig.generation||(skin.section_count&&!read.region))return false;
     const auto root_rotation=root.rotation;
@@ -386,12 +416,14 @@ bool actor_visual_attach_proxy(ecs::EcsWorld *world,const r3::RenderComponents &
     if(!animation::animation_player_update(&player,assets.server,assets.rig_type,0))return false;
     r3::SkinRenderer render_pose{skin.palette,0,0,player.sample.fraction};
     if(!palette_sample(assets,skin,player,&render_pose.frame_a,&render_pose.frame_b))return false;
+    scene::Transform body_transform{};
+    if(!body_rotation(root_rotation,state.yaw,&body_transform.rotation)||
+       (corpse&&(!corpse_pose(assets,skin,state,player,root,body_transform,render_pose)||
+                 !corpse_ground_contact(skin,root,read.cargo,body_transform))))return false;
     state.previous_frame=render_pose.frame_a;
     auto mesh=body;mesh.bounds=skin.bounds;mesh.has_bounds=true;
     if(!actor_attachment_spawn(world,ids,proxy,mesh,render_pose,mesh.mesh,mesh.material,skin.bounds,&state.body))return false;
     auto fail=[&](){actor_regions_detach(world,visual,proxy);discard_parts(world,visual,state);ecs::ecs_despawn(world,state.body);return false;};
-    scene::Transform body_transform{};
-    if(!body_rotation(root_rotation,state.yaw,&body_transform.rotation))return fail();
     const scene::Visibility shown{true};r3::MeshLod lod{};
     if(ecs::ecs_set(world,state.body,ids.scene.local,&body_transform)!=ecs::ECS_OK||
        ecs::ecs_set(world,state.body,ids.scene.visibility,&shown)!=ecs::ECS_OK||
@@ -413,7 +445,7 @@ bool actor_visual_attach(PresentationWorld &p,const World &w,const renderer3d::R
     const auto proxy=presentation_proxy(p,actor);const auto &skin=assets.skins[a->definition];const CargoMeshAsset *cargo{};
     if(!root||!selected_cargo(w,stock,skin,actor,&cargo))return false;
     LedgerVisualRead source{stock,actor,&w};
-    return actor_visual_attach_proxy(p.ecs,ids,visual,assets,proxy,a->definition,a->appearance_code,*root,body,{&source,ledger_slot,cargo,ledger_region},true);
+    return actor_visual_attach_proxy(p.ecs,ids,visual,assets,proxy,a->definition,a->appearance_code,*root,body,{&source,ledger_slot,cargo,ledger_region},true,world_corpse(w,actor));
 }
 bool actor_visual_equipment_matches(PresentationWorld &p,const World &w,const r3::RenderComponents &ids,const ActorVisualComponents &visual,
                                     const ClientAssets &assets,InventoryLedger *stock,ecs::EcsEntity e,bool *visible) {
@@ -557,35 +589,11 @@ bool actor_visual_update(PresentationWorld &p,const World &w,const renderer3d::R
                 return true;
             };
             if(world_corpse(w,actors[i])){
-                m.footfalls=0;
-                if(!m.corpse_pose){
-                    if(skin.corpse_clip!=UINT32_MAX){
-                        player.clip=skin.corpse_clip;player.time=skin.corpse_time;player.rate=1;
-                        if(!animation::animation_player_update(&player,assets.server,assets.rig_type,0))return false;
-                        uint32_t f0{},f1{};if(!palette_sample(assets,skin,player,&f0,&f1))return false;
-                        *render_pose={skin.palette,f0,f1,player.sample.fraction};
-                        scene::Quaternion q{};if(!body_rotation(t.rotation,m.yaw,&q))return false;
-                        const float sn=sinf(skin.corpse_roll*.5f),cs=cosf(skin.corpse_roll*.5f);
-                        body->rotation={q.x*cs+q.y*sn,q.y*cs-q.x*sn,q.z*cs+q.w*sn,q.w*cs-q.z*sn};
-
-                    }
-                    m.corpse_pose=true;m.blending=false;m.extraction_continues=false;
-                }
+                if(!corpse_pose(assets,skin,m,player,t,*body,*render_pose))return false;
                 // Static retained body, no clip advancement, gait, or work
                 // animation. Its actual equipment still follows the ledger.
                 const CargoMeshAsset *cargo{};
-                if(!update_parts(&cargo))return false;
-                if(skin.corpse_clip!=UINT32_MAX){
-                    // The actual carried bundle can extend below the authored
-                    // body ground contact. Derive only from its chosen mesh.
-                    const auto rot=t.rotation;
-                    const double norm=double(rot.x)*rot.x+double(rot.y)*rot.y+double(rot.z)*rot.z+double(rot.w)*rot.w;
-                    if(!isfinite(norm)||norm<=0)return false;
-                    const double h=fmaxf(skin.corpse_offset,cargo?cargo->corpse_ground_offset:0);
-                    body->translation={float(h*2*(double(rot.x)*rot.y+double(rot.z)*rot.w)/norm),
-                        float(h*(1-2*(double(rot.x)*rot.x+double(rot.z)*rot.z)/norm)),
-                        float(h*2*(double(rot.y)*rot.z-double(rot.x)*rot.w)/norm)};
-                }
+                if(!update_parts(&cargo)||!corpse_ground_contact(skin,t,cargo,*body))return false;
                 continue;
             }
             const float dx=t.translation.x-m.x,dz=t.translation.z-m.z;

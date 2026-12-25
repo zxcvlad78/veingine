@@ -17,7 +17,7 @@
 #include "veingine/scene/hierarchy.hpp"
 
 namespace veingine::examples::veinbash {
-struct Actors;struct Fog;struct Logistics;struct Construction;struct Combat;struct Orders;struct Recruitment;struct ClientAudio;struct ClientImpactFx;
+struct Actors;struct Fog;struct Logistics;struct Construction;struct Combat;struct Orders;struct Recruitment;struct ClientAudio;struct ClientImpactFx;struct ClientStainOverlay;
 }
 namespace veingine::examples::veinbash::client {
 namespace r3=renderer3d;
@@ -48,7 +48,7 @@ struct Client {
     ClientAssets assets{};
     ClientPortrait portrait{};
     ClientAudio *audio{};
-    ClientImpactFx *impact_fx{};
+    ClientImpactFx *impact_fx{};ClientStainOverlay *stain_overlay{};
     ClientWeatherFx weather_fx{};
     SelectionRings rings{};
     const EnvironmentConfig *environment_config{};

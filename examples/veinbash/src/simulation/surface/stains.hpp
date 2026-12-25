@@ -64,4 +64,15 @@ bool stain_capture(const StainState *,StainRecord *,uint32_t capacity,uint32_t *
 StainState *stain_restore(const StainConfig &,const StainClock &,const StainRecord *,uint32_t count);
 // Cold ownership/index consistency check for tests and diagnostics.
 bool stain_valid(const StainState *);
+// Optional read-side observer/index. Disabled dedicated worlds allocate no
+// index or per-mark cache. Callback only marks a dirty cell, may not reenter
+// or mutate the state, and cannot fail the authoritative operation.
+using StainChanged=void (*)(void *,uint32_t cell);
+using StainVisitor=bool (*)(void *,const StainRecord &);
+bool stain_observe(StainState *,size_t byte_budget,StainChanged,void *);
+void stain_unobserve(StainState *);
+size_t stain_observer_bytes(const StainState *);
+// Query one committed cell from the optional sparse index, current exact
+// evaluated rows in unspecified traversal order. Caller must filter fog.
+bool stain_visit_cell(const StainState *,uint32_t cell,StainVisitor,void *);
 }

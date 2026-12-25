@@ -12,6 +12,6 @@ struct MotionTrack {
 // snapshot/owned-preview target. No velocity or future position is inferred.
 bool motion_track_sample(MotionTrack &,scene::Vec3 target,bool owned,uint64_t ordinal,uint64_t sequence,
                          uint64_t now_ms,uint64_t interpolation_ms,scene::Vec3 *);
-bool motion_present(MotionTrack &,const server::RemoteClient *,uint64_t actor,float speed,uint64_t now_ms,scene::Transform *);
-bool motion_present(MotionTrack &,const server::RemoteService *,uint64_t actor,float speed,uint64_t now_ms,scene::Transform *);
+bool motion_present(MotionTrack &,const server::RemoteClient *,uint64_t actor,uint64_t now_ms,scene::Transform *);
+bool motion_present(MotionTrack &,const server::RemoteService *,uint64_t actor,uint64_t now_ms,scene::Transform *);
 }

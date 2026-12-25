@@ -132,10 +132,9 @@ void event_session(LocalTransport &t,const rpc::RpcEvent &e,uint64_t now){
 }
 LocalTransport *transport_open(MatchRuntime *m,LocalTransportConfig cfg,uint16_t *bound_port){
     net::NetAddress address{};
-    // Protocol v13 still has only authored-speed client prediction. Profiled
-    // native matches must wait for an explicit effective-speed wire field.
-    // Opt-in armor also lacks the exact worn instance/condition projection.
-    if(!m||m->world.mobility||combat_has_armor(m->combat)||!cfg.authority_fingerprint||!bound_port||!world_identity_enabled(m->world)||
+    // Protocol v14 carries authoritative effective speed. Opt-in armor and
+    // persistent surface marks still lack matching wire projections.
+    if(!m||combat_has_armor(m->combat)||m->stains||!cfg.authority_fingerprint||!bound_port||!world_identity_enabled(m->world)||
        !net::net_security_valid(cfg.security,net::NetTlsRole::server)||!projection_limits_valid(cfg.projection_limits)||
        net::net_tcp_endpoint(&address,cfg.bind_address,cfg.port,true).status!=net::net_ok||
        (!net::net_address_is_loopback(&address)&&(cfg.security.mode!=net::NetSecurityMode::tls||!cfg.admission_file)))return nullptr;

@@ -38,10 +38,15 @@ running obstacle detours/retries; in-range hand work is independent.
 The save codec claims the native cache but does not encode it: a restoring
 candidate reconstructs from the actual body and ledger before movement.
 
-This first slice is native-only. Protocol v13 does not carry effective
-speed, and refuses a profiled authority before opening a listener. Legacy
-network matches are unchanged. A future explicit protocol revision must
-publish the authoritative visible speed and use it in client prediction;
-do not infer it from local authored base speed. Durations for gathering,
-construction and attacks, armor articulation and more complex physical
-burden are separate authored work-capability slices.
+Protocol v14 carries the same authoritative finite nonnegative f32
+effective speed in its movable component (metres/second, zero remains
+an actor). The previous v13 tag-only schema and version are incompatible;
+old connections fail at the session version handshake. Owner prediction
+uses this last accepted speed, not local prefab defaults or private mass.
+Foreign snapshots only interpolate known positions, never extrapolate.
+Public/owned entity collection and negotiated snapshot byte/row ceilings
+are unchanged. The armor-profile network guard remains until exact private
+condition and explicitly authored physical region visuals are available.
+
+Durations for gathering, construction and attacks, armor articulation and
+more complex physical burden are separate authored work-capability slices.

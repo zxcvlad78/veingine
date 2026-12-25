@@ -304,10 +304,11 @@ bool remote_replay_capture(const RemoteClient *c,RemoteReplay *out){
     }
     return true;
 }
-bool remote_preview_read(const Projection &p,const RemoteReplay &replay,uint64_t actor,float speed,uint64_t now,
+bool remote_preview_read(const Projection &p,const RemoteReplay &replay,uint64_t actor,uint64_t now,
                          scene::Transform *out,uint64_t *predicted_sequence){
-    if(!out||!isfinite(speed)||speed<0||!p.ordinal||replay.ordinal!=p.ordinal||replay.count>calls_per_peer)return false;
-    const auto *row=projection_find(p,actor);if(!row)return false;
+    if(!out||!p.ordinal||replay.ordinal!=p.ordinal||replay.count>calls_per_peer)return false;
+    const auto *row=projection_find(p,actor);if(!row||!isfinite(row->effective_speed)||row->effective_speed<0)return false;
+    const float speed=row->effective_speed;
     *out=row->transform;if(predicted_sequence)*predicted_sequence=0;
     if(!row->owned||!row->movable||!replay.count||!replay.limit_ms)return true;
     const RemotePreviewIntent *move{};uint64_t cursor{},end{},sequence{};
@@ -342,8 +343,8 @@ bool remote_preview_read(const Projection &p,const RemoteReplay &replay,uint64_t
     if(sequence){advance(now<end?now:end);if(predicted_sequence)*predicted_sequence=sequence;}
     return true;
 }
-bool remote_preview(const RemoteClient *c,uint64_t actor,float speed,uint64_t now,scene::Transform *out,uint64_t *predicted_sequence){
+bool remote_preview(const RemoteClient *c,uint64_t actor,uint64_t now,scene::Transform *out,uint64_t *predicted_sequence){
     RemoteReplay replay{};
-    return remote_replay_capture(c,&replay)&&remote_preview_read(c->projection,replay,actor,speed,now,out,predicted_sequence);
+    return remote_replay_capture(c,&replay)&&remote_preview_read(c->projection,replay,actor,now,out,predicted_sequence);
 }
 }

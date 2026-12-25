@@ -43,7 +43,7 @@ struct RemoteReadStatus {
 void remote_read_status(const RemoteClient *,RemoteReadStatus *);
 bool remote_replay_capture(const RemoteClient *,RemoteReplay *);
 RemoteOrderResult remote_read_order(const RemoteReadStatus &,uint64_t sequence);
-bool remote_preview_read(const Projection &,const RemoteReplay &,uint64_t actor,float speed,uint64_t now_ms,
+bool remote_preview_read(const Projection &,const RemoteReplay &,uint64_t actor,uint64_t now_ms,
                          scene::Transform *,uint64_t *predicted_sequence=nullptr);
 
 // Loopback development or explicit non-loopback with verified TLS and seat admission. Client owns no MatchRuntime.
@@ -74,8 +74,9 @@ RemoteStockResult remote_stock_result(const RemoteClient *);
 // Replay only unacknowledged, non-append Move/Stop intents over the last
 // published authority pose. Queue timestamps are local monotonic milliseconds;
 // prediction is bounded, never modifies authority or extrapolates foreign actors.
-// Speed is authored presentation metres/second; no physics/path claim.
-bool remote_preview(const RemoteClient *,uint64_t actor,float speed,uint64_t now_ms,scene::Transform *,
+// The last accepted authoritative effective speed is the sole distance
+// budget; this presentation replay does not solve obstacle routes.
+bool remote_preview(const RemoteClient *,uint64_t actor,uint64_t now_ms,scene::Transform *,
                     uint64_t *predicted_sequence=nullptr);
 uint64_t remote_interpolation_ms(const RemoteClient *);
 }

@@ -11,7 +11,7 @@ template<typename T>bool reserve(T **p,uint32_t *capacity,uint32_t requested){
     *p=next;*capacity=requested;return true;
 }
 bool current(const InventoryModel &m,const MatchRuntime &match){
-    return inventory_model_access(match,m.owner,m.target)&&world_identity(match.world,m.target)==m.target_identity;
+    return inventory_model_access(match,m.owner,m.target)&&world_identity(match.world,m.target)==m.target_identity&&world_identity(match.world,m.owner)==m.owner_identity;
 }
 bool exact_slot(const InventoryModel &m,const MatchRuntime &match,const InventoryRow &row){
     auto *stock=logistics_inventory(match.logistics);uint32_t resource{};ecs::EcsEntity instance{};
@@ -30,8 +30,8 @@ bool inventory_model_refresh(InventoryModel &m,const MatchRuntime &match,ecs::Ec
     if(!inventory_model_access(match,owner,target))return false;
     auto *stock=logistics_inventory(match.logistics);InventoryTotals totals{};
     const InventoryEquipmentSlot *slots{};uint32_t slot_count{},instances{};
-    const uint64_t id=world_identity(match.world,target);
-    if(!id||!reserve(&m.stacks,&m.stack_capacity,match.world.content->resource_count)||
+    const uint64_t id=world_identity(match.world,target),owner_id=world_identity(match.world,owner);uint64_t inventory_revision{};
+    if(!id||!owner_id||!inventory_read_revision(stock,owner,target,&inventory_revision)||!reserve(&m.stacks,&m.stack_capacity,match.world.content->resource_count)||
        !inventory_read_stacks(stock,owner,target,m.stacks,m.stack_capacity,&totals)||
        !reserve(&m.instances,&m.instance_capacity,totals.instances)||
        !inventory_read_instances(stock,owner,target,m.instances,m.instance_capacity,&instances)||instances!=totals.instances||
@@ -79,7 +79,7 @@ bool inventory_model_refresh(InventoryModel &m,const MatchRuntime &match,ecs::Ec
     }
     changed|=m.count!=n||m.carried_count!=carried;
     if(changed){if(m.revision==UINT64_MAX)return false;++m.revision;}
-    m.target=target;m.owner=owner;m.target_identity=id;m.count=n;m.carried_count=carried;m.totals=totals;m.slots=slots;m.slot_count=slot_count;return true;
+    m.target=target;m.owner=owner;m.target_identity=id;m.owner_identity=owner_id;m.inventory_revision=inventory_revision;m.count=n;m.carried_count=carried;m.totals=totals;m.slots=slots;m.slot_count=slot_count;return true;
 }
 const InventoryRow *inventory_model_find(const InventoryModel &m,InventoryRowKey key){
     if(key.kind==InventoryRowKind::none)return nullptr;
@@ -106,5 +106,34 @@ InventoryStatus inventory_model_execute(const InventoryModel &m,MatchRuntime &ma
     const auto *i=inventory_model_find(m,item);
     return i->key.kind==InventoryRowKind::instance?match_equip_item_instance(&match,m.owner,m.target,i->identity,s->slot):
         match_equip_slot(&match,m.owner,m.target,{},s->slot,i->resource);
+}
+
+bool inventory_model_live_revision(const InventoryModel &m,const MatchRuntime &match,uint64_t *out){
+    return current(m,match)&&inventory_read_revision(logistics_inventory(match.logistics),m.owner,m.target,out);
+}
+InventoryDragScope inventory_model_drag_scope(const InventoryModel &m){
+    return m.owner_identity&&m.target_identity&&m.inventory_revision&&m.inventory_revision!=UINT64_MAX?
+        InventoryDragScope{m.owner_identity,m.target_identity,m.inventory_revision}:InventoryDragScope{};
+}
+InventoryAction inventory_model_drag_action(const InventoryModel &m,const MatchRuntime &match,InventoryDragScope scope,InventoryRowKey source,InventoryRowKey destination){
+    const auto current_scope=inventory_model_drag_scope(m);uint64_t live{};
+    if(!scope.revision||scope.owner!=current_scope.owner||scope.target!=current_scope.target||scope.revision!=current_scope.revision||
+       !inventory_model_live_revision(m,match,&live)||live!=scope.revision)return InventoryAction::none;
+    const auto *from=inventory_model_find(m,source);
+    if(!from||!from->quantity)return InventoryAction::none;
+    if(source.kind==InventoryRowKind::slot&&destination.kind==InventoryRowKind::none)
+        return inventory_model_action(m,match,{},source)==InventoryAction::unequip?InventoryAction::unequip:InventoryAction::none;
+    if(source.kind==InventoryRowKind::commodity||source.kind==InventoryRowKind::instance){
+        const auto *to=inventory_model_find(m,destination);
+        if(to&&to->key.kind==InventoryRowKind::slot&&to->resource==inventory_no_item&&
+           inventory_model_action(m,match,source,destination)==InventoryAction::equip)return InventoryAction::equip;
+    }
+    return InventoryAction::none;
+}
+InventoryStatus inventory_model_drag_execute(const InventoryModel &m,MatchRuntime &match,InventoryDragScope scope,InventoryRowKey source,InventoryRowKey destination){
+    const auto action=inventory_model_drag_action(m,match,scope,source,destination);
+    if(action==InventoryAction::equip)return inventory_model_execute(m,match,source,destination,action);
+    if(action==InventoryAction::unequip)return inventory_model_execute(m,match,{},source,action);
+    return INVENTORY_STALE;
 }
 }

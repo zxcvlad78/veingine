@@ -8,6 +8,7 @@
 #include "client/render/view.hpp"
 #include "client/audio/audio.hpp"
 #include "client/render/impact_fx.hpp"
+#include "client/render/stain_overlay.hpp"
 #include "simulation/actors/actors.hpp"
 #include "simulation/world/fog.hpp"
 #include "simulation/economy/logistics.hpp"
@@ -189,7 +190,8 @@ bool init_match(Client &c,const RunOptions &options){
     c.post = r3::post_create(&c.error);
     const bool ready = c.render && c.shadow && c.post && r3::lit_program_create(&c.lit, &c.error) &&
                        client_portrait_create(&c.portrait,c.assets,c.config->portrait,&c.error)&&
-                       client_weather_fx_create(&c.weather_fx,&c.error)&&selection_rings_create(&c.rings,&c.error);
+                       client_weather_fx_create(&c.weather_fx,&c.error)&&selection_rings_create(&c.rings,&c.error)&&client_visuals(c.assets)&&
+                       client_stain_overlay_create(&c.stain_overlay,c.assets,*c.match,*client_visuals(c.assets),c.present.ecs,c.local_player,&c.error);
     if (ready){
         if(!c.smoke||c.visible_smoke)SDL_HideCursor();
         status(c,c.match->tick?"Saved match restored.":"Found HQ first. Choose green ground.");
@@ -201,6 +203,7 @@ void cleanup(Client &c) {
     SDL_free(c.settings_path);c.settings_path=nullptr;save_directory_close(c);
     SDL_ShowCursor();free(c.deposit_bounds);free(c.deposit_bounds_valid);free(c.deposit_seen);
     if (c.window.context) {
+        client_stain_overlay_destroy(c.stain_overlay);c.stain_overlay=nullptr;
         client_impact_fx_destroy(c.impact_fx);
         c.impact_fx=nullptr;
         client_weather_fx_destroy(&c.weather_fx);selection_rings_destroy(&c.rings);

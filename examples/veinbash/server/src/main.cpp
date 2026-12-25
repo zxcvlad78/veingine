@@ -73,11 +73,11 @@ int main(int argc,char **argv){
         service.transport=v::server::transport_open(session.match,{options.port,options.seats,options.seat_count,session.authority_fingerprint,security,options.admission_file,options.admission_pending,options.admission_timeout_ms,options.projection_limits,options.projection_pending_bytes,options.bind_address},&port);
         veingine::net::net_tls_context_release(tls);
         if(!service.transport){
-            const bool needs_motion_wire=session.match->world.mobility!=nullptr;
             const bool needs_armor_wire=v::combat_has_armor(session.match->combat);
+            const bool needs_stain_wire=session.match->stains!=nullptr;
             free(scratch);v::server::session_close(&session);
-            fprintf(stderr,"%s\n",needs_motion_wire?"Locomotion profiles require a newer effective-speed network protocol":
-                needs_armor_wire?"Armor profiles require a newer exact-item condition network protocol":"Listener, configured seat or private admission roster rejected");
+            fprintf(stderr,"%s\n",needs_armor_wire?"Armor profiles require a newer exact-item condition network protocol":
+                needs_stain_wire?"Persistent surface marks require a newer fog-filtered network protocol":"Listener, configured seat or private admission roster rejected");
             return 1;
         }
     }

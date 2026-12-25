@@ -246,8 +246,9 @@ MenuResult main_menu(Client &c,RunOptions &o,SessionLaunchPaths &launch){
                     }
                     if(!in_session&&!in_save)intent=click(active,MenuAction::session,0);
                     else if(in_session){
-                        if(o.equipment_capture&&catalog->mod_count&&!session.mods)intent=click(active,MenuAction::mod_page,0);
-                        else if(o.equipment_capture&&catalog->mod_count&&session_selection_choice(session.selection,0)!=SessionModChoice::explicit_enabled)
+                        const bool fixture_capture=o.equipment_capture||o.stain_capture;
+                        if(fixture_capture&&catalog->mod_count&&!session.mods)intent=click(active,MenuAction::mod_page,0);
+                        else if(fixture_capture&&catalog->mod_count&&session_selection_choice(session.selection,0)!=SessionModChoice::explicit_enabled)
                             intent=click(active,MenuAction::mod_toggle,0);
                         else intent=click(active,o.menu_smoke==MenuSmoke::save?MenuAction::start:MenuAction::save_page,0);
                     }

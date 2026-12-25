@@ -81,6 +81,8 @@ add_library(veinbash_view STATIC
     src/presentation/selection.cpp
     src/presentation/surface/ground_ring.cpp
     src/presentation/surface/terrain.cpp
+    src/presentation/surface/stain_view.cpp
+    src/presentation/surface/stain_geometry.cpp
     src/presentation/surface/terrain_paint.cpp
     src/presentation/surface/water.cpp)
 target_include_directories(veinbash_view PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -98,6 +100,10 @@ if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
     add_test(NAME veinbash_architecture_test COMMAND "${CMAKE_COMMAND}"
         "-Dsource_root=${CMAKE_CURRENT_SOURCE_DIR}" "-Dsim_sources=${sim_sources}"
         "-Dview_sources=${view_sources}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_layers.cmake")
+    add_executable(veinbash_stain_view_test tests/stain_view_test.cpp)
+    target_link_libraries(veinbash_stain_view_test PRIVATE veinbash_view)
+    target_compile_options(veinbash_stain_view_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME veinbash_stain_view_test COMMAND veinbash_stain_view_test)
     add_executable(veinbash_stains_test tests/stains_test.cpp)
     target_link_libraries(veinbash_stains_test PRIVATE veinbash_sim)
     target_compile_options(veinbash_stains_test PRIVATE -Wall -Wextra -Wpedantic)
@@ -243,10 +249,10 @@ if(VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))
         src/client/app/main.cpp src/client/app/settings.cpp src/client/app/save_slots.cpp src/client/app/options.cpp src/client/app/lifecycle.cpp src/client/app/runtime.cpp src/client/app/world_runtime.cpp
         src/client/render/view.cpp src/client/input/select_input.cpp src/client/input/commands.cpp src/client/input/input.cpp
         src/client/render/render.cpp src/client/render/selection_rings.cpp src/client/ui/minimap.cpp src/client/ui/minimap_data.cpp src/client/ui/world_overlay.cpp src/client/ui/hud_view.cpp src/client/ui/main_menu.cpp src/client/ui/menu_tree.cpp src/client/ui/settings_page.cpp src/client/ui/session_page.cpp src/client/ui/save_page.cpp src/client/ui/session_selection.cpp src/client/ui/connect_page.cpp src/client/ui/console_model.cpp src/client/ui/console_overlay.cpp src/client/ui/inventory_model.cpp src/client/ui/inventory_popup.cpp src/client/diagnostics/debug_panel.cpp
-        src/client/assets/assets.cpp src/client/assets/console_assets.cpp src/client/assets/lod.cpp src/client/diagnostics/profile.cpp src/client/render/actor_visuals.cpp src/client/render/actor_attachment.cpp src/client/render/actor_sections.cpp src/client/ui/hud.cpp src/client/ui/hud_canvas.cpp src/client/render/portrait.cpp src/client/audio/audio.cpp src/client/audio/definition.cpp src/client/render/weather_fx.cpp src/client/render/environment_view.cpp src/client/render/impact_fx.cpp
+        src/client/assets/assets.cpp src/client/assets/console_assets.cpp src/client/assets/lod.cpp src/client/diagnostics/profile.cpp src/client/render/actor_visuals.cpp src/client/render/actor_attachment.cpp src/client/render/actor_sections.cpp src/client/ui/hud.cpp src/client/ui/hud_canvas.cpp src/client/render/portrait.cpp src/client/audio/audio.cpp src/client/audio/definition.cpp src/client/render/weather_fx.cpp src/client/render/environment_view.cpp src/client/render/impact_fx.cpp src/client/render/stain_overlay.cpp
         remote/src/session.cpp remote/src/portrait_probe.cpp remote/src/work_probe.cpp remote/src/remote_assets.cpp remote/src/view.cpp remote/src/placement_input.cpp remote/src/haul_input.cpp remote/src/order_input.cpp remote/src/production_input.cpp remote/src/motion_track.cpp remote/src/action_track.cpp remote/src/hud.cpp remote/src/command_input.cpp
         src/client/diagnostics/smoke_common.cpp src/client/diagnostics/smoke_input.cpp src/client/diagnostics/smoke_environment.cpp src/client/diagnostics/smoke_harvest.cpp
-        src/client/diagnostics/smoke_combat.cpp src/client/diagnostics/smoke_economy.cpp src/client/diagnostics/smoke_runner.cpp src/client/diagnostics/smoke_river.cpp src/client/diagnostics/smoke_equipment.cpp)
+        src/client/diagnostics/smoke_combat.cpp src/client/diagnostics/smoke_economy.cpp src/client/diagnostics/smoke_runner.cpp src/client/diagnostics/smoke_river.cpp src/client/diagnostics/smoke_equipment.cpp src/client/diagnostics/smoke_stains.cpp)
     target_compile_features(veinbash_client PRIVATE cxx_std_20)
     set_target_properties(veinbash_client PROPERTIES CXX_EXTENSIONS OFF)
     target_compile_options(veinbash_client PRIVATE -Wall -Wextra -Wpedantic)
@@ -365,6 +371,15 @@ if(VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))
                 "$<TARGET_FILE:veinbash_scarred_roads_test>" "$<TARGET_FILE:veinbash_dedicated>" "$<TARGET_FILE:vngpck>" "$<TARGET_FILE:veinbash_client>"
                 "${CMAKE_CURRENT_BINARY_DIR}/scarred-capture")
             set_tests_properties(veinbash_scarred_roads_smoke PROPERTIES TIMEOUT 150 RUN_SERIAL TRUE)
+        endif()
+        if(TARGET veinbash_stain_combat_test)
+            add_test(NAME veinbash_stain_visual_smoke COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/cmake/stain_visual_smoke.sh"
+                "${CMAKE_COMMAND}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_author_mod.cmake"
+                "${CMAKE_CURRENT_BINARY_DIR}/assets" "${runtime_asset_manifest}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/server/tests/fixtures/jointed_anatomy"
+                "${CMAKE_CURRENT_SOURCE_DIR}/server/tests/fixtures/typed_anatomy" "${CMAKE_CURRENT_SOURCE_DIR}/server/tests/fixtures/stain_anatomy"
+                "$<TARGET_FILE:veinbash_stain_combat_test>" "$<TARGET_FILE:veinbash_client>" "${CMAKE_CURRENT_BINARY_DIR}/stain-capture")
+            set_tests_properties(veinbash_stain_visual_smoke PROPERTIES TIMEOUT 150 RUN_SERIAL TRUE)
         endif()
         if(TARGET vngpck AND TARGET veinbash_anatomy_hierarchy_test)
             add_test(NAME veinbash_jointed_visual_smoke COMMAND /bin/sh "${CMAKE_CURRENT_SOURCE_DIR}/cmake/jointed_visual_smoke.sh"

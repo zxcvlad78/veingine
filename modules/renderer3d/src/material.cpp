@@ -766,13 +766,15 @@ bool pbr_layer_textures_valid(const Material3D &m) {
 bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &material,
               const DirectionalLightParams &light, const DirectionalShadow *shadow, const float view[16],
               const float model[16], float frame_mix, bool instanced, RenderError *e,
-              const float camera_position[3], const SkinPalette *palette,double visual_seconds,const PbrWind *wind) {
+              const float camera_position[3], const SkinPalette *palette,double visual_seconds,const PbrWind *wind,const LitDrawRange *range) {
     if (!p.id || !mesh.vao || !mesh.layout_valid ||
         (material.albedo && (!material.albedo->id || !mesh.textured)) || !finite_array(view, 16) ||
         !finite_array(model, 16) || !finite_array(material.tint, 4) || !finite_array(light.direction, 3) ||
         !finite_array(light.color, 3) || !finite_array(light.ambient, 3) || !isfinite(frame_mix) ||
         frame_mix < 0 || frame_mix > 1)
         return render_fail(e, "invalid lit draw");
+    if(range&&(instanced||mesh.joint_count||mesh.vertex_count<=0||mesh.index_count||!range->count||range->first%3||range->count%3||
+       range->first>uint32_t(mesh.vertex_count)||range->count>uint32_t(mesh.vertex_count)-range->first))return render_fail(e,"invalid lit draw range");
     if (bool(mesh.joint_count) != bool(palette) ||
         (palette && (!instanced || !mesh.instance_skin_layout || !mesh.instance_layout_valid ||
                      mesh.instance_count <= 0 || !palette->texture || !palette->buffer ||
@@ -947,7 +949,8 @@ bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &materia
     const bool restore_cull = pbr.enabled && pbr.double_sided && glIsEnabled(GL_CULL_FACE);
     if (restore_cull)
         glDisable(GL_CULL_FACE);
-    if (instanced)
+    if(range)mesh_draw_range(mesh,range->first,range->count);
+    else if (instanced)
         mesh_draw_instances(mesh, Primitive::triangles);
     else
         mesh_draw(mesh, Primitive::triangles);

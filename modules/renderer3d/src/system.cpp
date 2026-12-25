@@ -427,6 +427,19 @@ bool draw_collected(RenderScratch *r, uint32_t count, MaterialCache &material_ca
     return true;
 }
 } // namespace
+bool render_material_resolve(const assets::AssetServer *server,const PbrMaterialAsset &asset,Material3D *out){
+    bool unavailable{};return detail::resolve_pbr_material(server,asset,out,&unavailable);
+}
+bool render_light_resolve(const ecs::EcsWorld *w,const RenderComponents &ids,ecs::EcsEntity light,DirectionalLightParams *out){
+    if(!w||!out)return false;
+    const auto *l=static_cast<const DirectionalLight *>(ecs::ecs_get_const(w,light,ids.light));
+    const auto *lg=static_cast<const scene::GlobalTransform *>(ecs::ecs_get_const(w,light,ids.scene.global));
+    if(!l||!lg||!scene::matrix_affine(lg->matrix))return false;
+    const auto direction=scene::transform_vector(lg->matrix,{0,0,1});
+    if(!finite(direction)||hypotf(hypotf(direction.x,direction.y),direction.z)<=0)return false;
+    *out={{direction.x,direction.y,direction.z},{l->color[0],l->color[1],l->color[2]},
+          {l->ambient[0],l->ambient[1],l->ambient[2]},l->environment};return true;
+}
 bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsEntity camera,
                  ecs::EcsEntity light, const renderer3d::LitProgram &program,
                  const renderer3d::DirectionalShadow *shadow, graphics::RenderError *error,double visual_seconds,const PbrWind *wind) {
@@ -435,21 +448,12 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
     const auto *c = static_cast<const Camera3D *>(ecs::ecs_get_const(w, camera, ids.camera));
     const auto *cg =
         static_cast<const scene::GlobalTransform *>(ecs::ecs_get_const(w, camera, ids.scene.global));
-    const auto *l = static_cast<const DirectionalLight *>(ecs::ecs_get_const(w, light, ids.light));
-    const auto *lg =
-        static_cast<const scene::GlobalTransform *>(ecs::ecs_get_const(w, light, ids.scene.global));
-    if (!c || !cg || !l || !lg || !scene::matrix_affine(cg->matrix) || !scene::matrix_affine(lg->matrix))
+    DirectionalLightParams lighting{};
+    if (!c || !cg || !scene::matrix_affine(cg->matrix)||!render_light_resolve(w,ids,light,&lighting))
         return graphics::detail::render_fail(error, "missing ECS camera/light");
     auto eye = scene::transform_point(cg->matrix, {0, 0, 0}),
          target = scene::transform_point(cg->matrix, {0, 0, -1}),
-         up = scene::transform_vector(cg->matrix, {0, 1, 0}),
-         direction = scene::transform_vector(lg->matrix, {0, 0, 1});
-    if (!finite(direction) || hypotf(hypotf(direction.x, direction.y), direction.z) <= 0)
-        return graphics::detail::render_fail(error, "bad light direction");
-    const DirectionalLightParams lighting{{direction.x, direction.y, direction.z},
-                                          {l->color[0], l->color[1], l->color[2]},
-                                          {l->ambient[0], l->ambient[1], l->ambient[2]},
-                                          l->environment};
+         up = scene::transform_vector(cg->matrix, {0, 1, 0});
     const View3D view{vec(eye),  vec(target),   vec(up),     c->vertical_fov,
                       c->aspect, c->near_plane, c->far_plane};
     renderer3d::Matrix4 vp{};
