@@ -277,6 +277,15 @@ static void utf8() {
     check(ui_fit_text_line(font,"A\nA",3,24,&fit)&&fit.prefix_bytes==1&&fit.ellipsis&&fit.width==24,
           "single-line ellipsis stops on newline");
     check(!ui_fit_text_line(font,"A",1,-1,&fit),"invalid width rejected");
+    UiWrappedLine wrap{};
+    check(ui_wrap_text_line(font,"AA BB",5,18,&wrap)&&wrap.bytes==2&&wrap.consumed==3&&wrap.width==12,"wrap at actual word boundary");
+    const char cyrillic[]="ААА А";
+    check(ui_wrap_text_line(font,cyrillic,sizeof(cyrillic)-1,12,&wrap)&&wrap.bytes==4&&wrap.consumed==4&&wrap.width==12,"long UTF-8 word splits on full scalars");
+    check(ui_wrap_text_line(font,cyrillic,sizeof(cyrillic)-1,1,&wrap)&&wrap.bytes==2&&wrap.consumed==2,"too-wide glyph still advances a full scalar");
+    check(ui_wrap_text_line(font,"A\r\nB",4,18,&wrap)&&wrap.bytes==1&&wrap.consumed==3,"CRLF is one physical line break");
+    check(ui_wrap_text_line(font,"AA   B",6,24,&wrap)&&wrap.bytes==2&&wrap.consumed==5&&wrap.width==12,"multiple word separators consumed together");
+    check(!ui_wrap_text_line(font,"A",1,0,&wrap),"invalid wrap width refused");
+
 }
 static uint64_t ns() {
     timespec t{};

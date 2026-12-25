@@ -7,8 +7,9 @@ namespace veingine::examples::veinbash {
 inline constexpr uint32_t hud_vertex_budget=65536; // bounded UI draw storage
 inline constexpr uint32_t hud_ring_samples=32;
 struct HudLayout {
-    ui::UiRect top,top_title,top_resources,top_population,map_frame,map,details_frame,portrait,details,commands_frame,command_cells[HUD_ACTION_COUNT],global_build,commands_heading,inventory_frame,inventory_heading,inventory,status,roster,group_cells[max_control_groups];
+    ui::UiRect top,top_title,top_clock,top_resources,top_population,map_frame,map,details_frame,portrait,portrait_health,details,commands_frame,command_cells[HUD_ACTION_COUNT],global_build,commands_heading,inventory_frame,inventory_heading,inventory,status,roster,group_cells[max_control_groups];
     uint32_t group_count;
+    uint32_t command_label_min_px;
 };
 HudLayout hud_layout(float width,float height,const ClientConfig &);
 struct HudResourcePage {ui::UiRect cells,previous,next;uint32_t offset,count,total;float stride;};
@@ -40,6 +41,14 @@ void hud_actor_phase_text(char *,size_t,const char *phase,const char *subject);
 // Font metric-aware single-line label: vertical centering, bounded shrinking,
 // UTF-8 scalar-safe ellipsis rather than clipping half a glyph.
 bool hud_label(ui::UiContext *,const ui::UiFont &,ui::UiRect,const char *,ui::UiColor,float scale);
+// Shared small top hotkey + authored label overlay. The cell is also the hit region.
+bool hud_command_badges(ui::UiContext *,const ui::UiFont &,const HudLayout &,ui::UiRect,const HudActionMeta &,ui::UiColor ink,ui::UiColor accent);
+bool hud_health(ui::UiContext *,const ui::UiFont &,ui::UiRect,float hp,float max_hp,ui::UiColor panel,ui::UiColor fill,ui::UiColor ink);
+// Passive, width-bounded word-wrapped help positioned around the actual hover.
+ui::UiRect hud_help_anchor(const HudLayout &,ui::UiRect);
+bool hud_context_help(ui::UiContext *,const ui::UiFont &,const ClientConfig &,ui::UiRect viewport,ui::UiRect anchor,const char *title,const char *message);
+
+
 using HudActionMask=uint32_t;
 static_assert(HUD_ACTION_COUNT<32);
 constexpr HudActionMask hud_action_bit(HudAction action){return action<HUD_ACTION_COUNT?HudActionMask(1)<<action:0;}

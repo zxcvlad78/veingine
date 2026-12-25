@@ -309,25 +309,27 @@ endif()
 # A headless aggregate must never pull in rendering through an example.
 option(VEINBASH_CLIENT "Build the visible Veinbash client" ON)
 option(VEINGINE_GPU_TESTS "Register tests requiring a real display" OFF)
+# The aggregate owns its dedicated target even with rendering/client disabled.
+# The separate server/remote projects bootstrap only game simulation, then
+# configure the transport themselves; do not recursively add their project.
+if(NOT TARGET veinbash_server_transport AND
+   (TARGET veingine::veingine OR (VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))))
+    if(VEINGINE_TESTS AND VEINGINE_ALL_MODULE_TESTS)
+        add_subdirectory(server "${CMAKE_CURRENT_BINARY_DIR}/server")
+    else()
+        add_subdirectory(server "${CMAKE_CURRENT_BINARY_DIR}/server" EXCLUDE_FROM_ALL)
+    endif()
+endif()
 if(VEINBASH_CLIENT AND (PROJECT_IS_TOP_LEVEL OR TARGET veingine::renderer3d))
     foreach(module IN ITEMS platform renderer3d ui ui_gl loop audio)
         if(NOT TARGET veingine::${module})
             add_subdirectory("../../modules/${module}" "${CMAKE_CURRENT_BINARY_DIR}/dependencies/${module}")
         endif()
     endforeach()
-    if(NOT TARGET veinbash_server_transport)
-        # Aggregate tests register the standalone server's own CTests, so their
-        # executable targets must also participate in the default test build.
-        if(VEINGINE_TESTS AND VEINGINE_ALL_MODULE_TESTS)
-            add_subdirectory(server "${CMAKE_CURRENT_BINARY_DIR}/server")
-        else()
-            add_subdirectory(server "${CMAKE_CURRENT_BINARY_DIR}/server" EXCLUDE_FROM_ALL)
-        endif()
-    endif()
     add_executable(veinbash_client
         src/client/app/main.cpp src/client/app/settings.cpp src/client/app/save_slots.cpp src/client/app/options.cpp src/client/app/lifecycle.cpp src/client/app/runtime.cpp src/client/app/world_runtime.cpp
         src/client/render/view.cpp src/client/input/select_input.cpp src/client/input/commands.cpp src/client/input/input.cpp
-        src/client/render/render.cpp src/client/render/selection_rings.cpp src/client/ui/minimap.cpp src/client/ui/minimap_data.cpp src/client/ui/world_overlay.cpp src/client/ui/hud_view.cpp src/client/ui/main_menu.cpp src/client/ui/menu_tree.cpp src/client/ui/settings_page.cpp src/client/ui/session_page.cpp src/client/ui/save_page.cpp src/client/ui/session_selection.cpp src/client/ui/connect_page.cpp src/client/ui/console_model.cpp src/client/ui/console_overlay.cpp src/client/ui/inventory_model.cpp src/client/ui/inventory_grid_view.cpp src/client/ui/inventory_quantity_popup.cpp src/client/ui/inventory_physical_drag.cpp src/client/ui/inventory_vicinity_view.cpp src/client/ui/inventory_popup.cpp src/client/diagnostics/debug_panel.cpp
+        src/client/render/render.cpp src/client/render/selection_rings.cpp src/client/ui/minimap.cpp src/client/ui/minimap_data.cpp src/client/ui/world_overlay.cpp src/client/ui/hud_view.cpp src/client/ui/hud_equipped.cpp src/client/ui/main_menu.cpp src/client/ui/menu_tree.cpp src/client/ui/settings_page.cpp src/client/ui/session_page.cpp src/client/ui/save_page.cpp src/client/ui/session_selection.cpp src/client/ui/connect_page.cpp src/client/ui/console_model.cpp src/client/ui/console_overlay.cpp src/client/ui/inventory_model.cpp src/client/ui/inventory_grid_view.cpp src/client/ui/inventory_quantity_popup.cpp src/client/ui/inventory_physical_drag.cpp src/client/ui/inventory_vicinity_view.cpp src/client/ui/inventory_popup.cpp src/client/diagnostics/debug_panel.cpp
         src/client/assets/assets.cpp src/client/assets/console_assets.cpp src/client/assets/lod.cpp src/client/diagnostics/profile.cpp src/client/render/actor_visuals.cpp src/client/render/ground_view.cpp src/client/render/actor_attachment.cpp src/client/render/actor_sections.cpp src/client/ui/hud.cpp src/client/ui/hud_canvas.cpp src/client/render/portrait.cpp src/client/audio/audio.cpp src/client/audio/definition.cpp src/client/render/weather_fx.cpp src/client/render/environment_view.cpp src/client/render/impact_fx.cpp src/client/render/stain_overlay.cpp
         remote/src/session.cpp remote/src/portrait_probe.cpp remote/src/work_probe.cpp remote/src/remote_assets.cpp remote/src/view.cpp remote/src/placement_input.cpp remote/src/haul_input.cpp remote/src/order_input.cpp remote/src/production_input.cpp remote/src/motion_track.cpp remote/src/action_track.cpp remote/src/hud.cpp remote/src/command_input.cpp
         src/client/diagnostics/smoke_common.cpp src/client/diagnostics/smoke_input.cpp src/client/diagnostics/smoke_environment.cpp src/client/diagnostics/smoke_harvest.cpp

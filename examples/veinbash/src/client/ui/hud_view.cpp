@@ -2,6 +2,7 @@
 #include "client/ui/ui_draw.hpp"
 #include "client/ui/console_overlay.hpp"
 #include "client/ui/inventory_popup.hpp"
+#include "client/ui/hud_equipped.hpp"
 #include "client/app/util.hpp"
 #include "client/render/view.hpp"
 #include "client/input/commands.hpp"
@@ -20,6 +21,7 @@ bool hud(Client &c){
     if(!update_minimap_marks(c)||!console_overlay_prepare_draw(c,&console_input)||ui::ui_begin(c.hud,{0,0,float(c.w),float(c.h)},console_input)!=ui::UI_OK)return false;
     world_overlay(c);
     const auto &p=c.config->colors;
+    const bool adaptive=c.config->hud_presentation.present;
     const auto accent=color(p.ui_accent),ink=color(p.ui_text),
         muted=color(p.ui_muted),enemy=color(p.ui_warning);
     auto *stock=logistics_inventory(c.match->logistics);
@@ -80,6 +82,10 @@ bool hud(Client &c){
     InventoryTotals headquarters_totals{};const bool has_stock=read_stock(c,headquarters,&headquarters_totals);
     for(uint32_t slot=0;slot<page.count;++slot){
         const uint32_t r=c.assets.top_resources[page.offset+slot];const float px=page.cells.x+page.stride*slot;
+        if(adaptive){
+            const ui::UiRect card{px+1,page.cells.y,page.stride-3,page.cells.height};
+            tile(c,card,color(p.ui_panel),hud_contains(card,c.mx,c.my)?accent:color(p.ui_panel));
+        }
         const float size=fminf(page.cells.height,page.stride*.48f);
         const ui::UiRect box{px,page.cells.y+(page.cells.height-size)*.5f,size,size};icon(resource_icon(r),box);
         uint32_t row=0,hi=has_stock?headquarters_totals.stacks:0;
@@ -127,7 +133,9 @@ bool hud(Client &c){
         const auto box=layout.portrait;
         ui::ui_image(c.hud,{box.x+4,box.y+4,box.width-8,box.height-8},{0,1,1,-1},live,white);
     }
-    if(max_hp>0&&layout.portrait.width>6&&layout.portrait.height>19){
+    if(adaptive&&max_hp>0){
+        if(!hud_health(c.hud,c.font.font,layout.portrait_health,hp,max_hp,color(p.ui_panel),color(p.ui_valid),ink))return false;
+    }else if(max_hp>0&&layout.portrait.width>6&&layout.portrait.height>19){
         const ui::UiRect health{layout.portrait.x+3,layout.portrait.y+layout.portrait.height-19,layout.portrait.width-6,15};
         bar(health,hp/max_hp,color(p.ui_valid));
         snprintf(line,sizeof(line),"%.0f / %.0f",hp,max_hp);
@@ -168,7 +176,8 @@ bool hud(Client &c){
         const auto worker=c.selection.entries[0];
         LogisticsTask task{};
         const bool has_inventory=inventory_has_container(stock,worker)&&(world_inventory_capacity(c.match->world,worker)||world_physical_inventory(c.match->world,worker));
-        hud_actor_motion_text(line,sizeof(line),world_effective_speed(c.match->world,worker));
+        if(adaptive)snprintf(line,sizeof(line),"Speed %.1f m/s",double(world_effective_speed(c.match->world,worker)));
+        else hud_actor_motion_text(line,sizeof(line),world_effective_speed(c.match->world,worker));
         detail(25,line,ink);
         const auto *move=static_cast<const MoveOrder *>(ecs::ecs_get_const(c.match->world.ecs,worker,c.match->world.movement));
         const char *phase=move&&move->route.generation?(mobility_immobile(c.match->world,worker)?"Unable to move":move->state==MOVE_BLOCKED?"Waiting for path":"Moving"):"Idle";
@@ -226,6 +235,13 @@ bool hud(Client &c){
             const auto destination=owned_building(c,c.delivery_target)?c.delivery_target:local_headquarters(c);
             BuildingView store_data{};const auto *store=owned_building(c,destination,&store_data);
             if(store){snprintf(line,sizeof(line),"Deliver to: %s",prefab_name(*c.content->buildings[store->definition]));detail(68,line,accent,.64f);}
+        }
+        // Base component values, not fictitious final damage through armor.
+        if(adaptive&&d.height>=127)if(const auto *attack=world_attack(c.match->world,worker)){
+            snprintf(line,sizeof(line),"Base damage %.3g",double(attack->damage));
+            clipped_text({d.x,d.y+91,d.width,18},line,ink,.68f);
+            snprintf(line,sizeof(line),"Reach %.3g m",double(attack->reach));
+            clipped_text({d.x,d.y+109,d.width,18},line,ink,.68f);
         }
     }else if(source){
         uint64_t remaining{};
@@ -304,6 +320,10 @@ bool hud(Client &c){
     }
     const auto container=displayed_stock(c);
     const auto popup_subject=inventory_popup_subject(c);
+    if(adaptive&&popup_subject.generation&&c.inventory_popup){
+        const auto bounds=layout.inventory_heading;
+        tile(c,bounds,color(p.ui_panel),hud_contains(bounds,c.mx,c.my)?accent:muted);
+    }
     clipped_text(layout.inventory_heading,
         source?"RESOURCE":popup_subject.generation&&c.inventory_popup?c.config->inventory_popup.open:owned_building(c,container)?"WAREHOUSE":"INVENTORY",accent,.70f);
     const bool physical=popup_subject.generation&&world_physical_inventory(c.match->world,popup_subject);
@@ -315,6 +335,10 @@ bool hud(Client &c){
             clipped_text({layout.inventory.x,layout.inventory.y,layout.inventory.width,20},line,ink,.68f);
             snprintf(line,sizeof(line),"%s %u/%u",c.config->inventory_popup.equipment,total.equipped_slots,slot_count);
             clipped_text({layout.inventory.x,layout.inventory.y+24,layout.inventory.width,20},line,muted,.68f);
+            if(adaptive){
+                const ui::UiRect area{layout.inventory.x,layout.inventory.y+45,layout.inventory.width,fmaxf(0,layout.inventory.height-45)};
+                if(!hud_equipped_preview(c,popup_subject,stock,area,hover,sizeof(hover)))return false;
+            }
         }
     }else if(container.generation&&c.build_definition==UINT32_MAX&&!needs_headquarters(c)){
         StockPage inventory{};const bool valid_stock=present_stock_page(c,layout,container,&inventory);
@@ -383,14 +407,19 @@ bool hud(Client &c){
         const bool blocked=(capabilities.blocked&hud_action_bit(act))!=0;
         icon(tile_id,box,blocked?ui::UiColor{.38f,.38f,.38f,1}:white);
         if(hover_action==act||c.command_mode==act)ui::ui_border(c.hud,box,2,accent);
-        const auto *key=action_key(c,act);
-        const float key_width=fminf(box.width-6,ui::ui_measure_text(c.font.font,key,strlen(key)).x*.50f+6);
-        ui::ui_fill(c.hud,{box.x+2,box.y+2,key_width,12},{.015f,.015f,.015f,.83f});
-        clipped_text({box.x+5,box.y+1,key_width-3,14},key,blocked?muted:accent,.50f);
+        if(adaptive){
+            if(!hud_command_badges(c.hud,c.font.font,layout,box,c.config->actions[i],blocked?muted:ink,blocked?muted:accent))return false;
+        }else{
+            const auto *key=action_key(c,act);
+            const float key_width=fminf(box.width-6,ui::ui_measure_text(c.font.font,key,strlen(key)).x*.50f+6);
+            ui::ui_fill(c.hud,{box.x+2,box.y+2,key_width,12},{.015f,.015f,.015f,.83f});
+            clipped_text({box.x+5,box.y+1,key_width-3,14},key,blocked?muted:accent,.50f);
+        }
         if(c.selection.count>1&&capabilities.eligible[i]<c.selection.count){
             char count_label[32]{};snprintf(count_label,sizeof(count_label),"%u/%u",capabilities.eligible[i],c.selection.count);
-            ui::ui_fill(c.hud,{box.x+2,box.y+box.height-14,box.width-4,12},{.015f,.015f,.015f,.83f});
-            clipped_text({box.x+4,box.y+box.height-15,box.width-8,14},count_label,accent,.49f);
+            const float y=box.y+box.height-14-(adaptive&&box.width>=layout.command_label_min_px?17:0);
+            ui::ui_fill(c.hud,{box.x+2,y,box.width-4,12},{.015f,.015f,.015f,.83f});
+            clipped_text({box.x+4,y-1,box.width-8,14},count_label,accent,.49f);
         }
     }
     if(input.mode!=HUD_ACTION_COUNT){
@@ -416,9 +445,9 @@ bool hud(Client &c){
         const uint32_t minutes=uint32_t(weather->phase*24*60);
         char clock[96]{};
         snprintf(clock,sizeof(clock),"%02u:%02u | %s",(minutes/60)%24,minutes%60,c.environment_config->weather[weather->weather_to].name);
-        const ui::UiRect box{12,float(c.config->header_height)+5,190,25};
+        const ui::UiRect box=adaptive?layout.top_clock:ui::UiRect{12,float(c.config->header_height)+5,190,25};
         tile(c,box,{.035f,.04f,.04f,.86f},muted);
-        clipped_text({box.x+7,box.y+3,box.width-14,19},clock,accent,.65f);
+        clipped_text({box.x+7,box.y+2,box.width-14,fmaxf(0,box.height-4)},clock,accent,.65f);
     }
     const char *status_text=c.status;char command_hint[256]{};
     if(hover_action<HUD_ACTION_COUNT){
@@ -437,8 +466,17 @@ bool hud(Client &c){
         // over the game field and clipped long tool descriptions.
     }
     else if(hover[0])status_text=hover;
-    tile(c,layout.status,{.028f,.031f,.034f,1},muted);
-    clipped_text({layout.status.x+6,layout.status.y+4,layout.status.width-12,layout.status.height-8},status_text,ink,.65f);
+    const bool contextual=hover_action<HUD_ACTION_COUNT||hover[0];
+    const bool help_popup=adaptive&&contextual&&!inventory_popup_open(c)&&!console_overlay_open(c);
+    if(help_popup){
+        auto anchor=hover_action==HUD_BUILD?layout.global_build:
+            hover_action<HUD_ACTION_COUNT?layout.command_cells[hover_action]:ui::UiRect{c.mx,c.my,1,1};
+        if(!hud_context_help(c.hud,c.font.font,*c.config,{0,0,float(c.w),float(c.h)},hud_help_anchor(layout,anchor),
+            hover_action<HUD_ACTION_COUNT?action_name(c,hover_action):nullptr,status_text))return false;
+    }else if(!adaptive||(!contextual&&*status_text)){
+        tile(c,layout.status,color(p.ui_panel),muted);
+        clipped_text({layout.status.x+6,layout.status.y+4,layout.status.width-12,layout.status.height-8},status_text,ink,.65f);
+    }
     const auto *cursor=static_cast<const gfx::Texture *>(assets::asset_get(c.assets.server,c.assets.cursors[c.cursor_role],c.assets.hud_texture_type));
     if(!cursor)return false;
     if(c.mx>=0&&c.my>=0&&c.mx<c.w&&c.my<c.h)

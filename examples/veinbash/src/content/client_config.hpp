@@ -35,6 +35,11 @@ struct HudIcon { char key[128]; uint32_t tile; };
 struct HudResourcePin {char key[128];};
 enum CursorRole : uint8_t { CURSOR_DEFAULT,CURSOR_MOVE,CURSOR_GATHER,CURSOR_WOOD,CURSOR_ORE,CURSOR_CONSTRUCT,CURSOR_HAUL,CURSOR_INSPECT,CURSOR_INVALID,CURSOR_ATTACK,CURSOR_COUNT };
 struct CursorArt { char paths[CURSOR_COUNT][128]; uint32_t hot_x,hot_y; const HudIcon *tools; uint32_t tool_count; };
+struct HudPresentationStyle {
+    uint32_t command_width_percent{},command_max_px{},command_columns{},command_label_min_px{};
+    uint32_t portrait_max_px{},clock_width{},population_width{},resource_cell_width{},help_width{},help_font{};
+    bool present{};
+};
 struct HudArt {
     char atlas[256];
     uint32_t columns,rows,tile_size,padding,frame[HUD_FRAME_COUNT],population,fallback;
@@ -119,6 +124,7 @@ struct ClientConfig {
     float fog_memory_darkness;
     ClientPalette colors;
     HudArt hud_art;
+    HudPresentationStyle hud_presentation;
     CursorArt cursor_art;
     PortraitSettings portrait;
     char local_player_id[128];

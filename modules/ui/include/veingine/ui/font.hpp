@@ -48,6 +48,12 @@ UiPoint ui_measure_text(const UiFont &, const char *, size_t bytes);
 inline constexpr char ui_ellipsis[]="...";
 struct UiTextFit {size_t prefix_bytes{};float prefix_width{},width{};bool ellipsis{};};
 bool ui_fit_text_line(const UiFont &,const char *,size_t bytes,float available,UiTextFit *);
+// One word-wrapped line, including bytes consumed through its separator.
+// UTF-8 scalar boundaries, no allocation; a too-wide single glyph still consumes
+// that scalar so callers can clip it and always make forward progress.
+struct UiWrappedLine {size_t bytes{},consumed{};float width{};};
+bool ui_wrap_text_line(const UiFont &,const char *,size_t bytes,float available,UiWrappedLine *);
+
 // Advances by one valid UTF-8 scalar; malformed sequence consumes one byte as U+FFFD.
 uint32_t ui_utf8_next(const char *, size_t bytes, size_t *offset);
 } // namespace veingine::ui

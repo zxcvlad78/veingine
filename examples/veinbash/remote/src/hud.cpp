@@ -179,15 +179,18 @@ bool hud_draw(HudState &h,View &v,const server::RemoteService *remote,const HudM
             ok=ui::ui_image(h.canvas,{box.x+4,box.y+4,box.width-8,box.height-8},{0,1,1,-1},live,white)&&ok;
         }else ok=label(l.portrait,"No live model",muted)&&ok;
         ok=detail(0,prefab_name(prefab),accent)&&ok;
-        if(selected->has_health){
+        if(selected->has_health&&cfg->hud_presentation.present){
+            ok=hud_health(h.canvas,h.font.font,l.portrait_health,selected->health.hp,prefab_hp(prefab),color(palette.ui_panel),valid,ink)&&ok;
+        }else if(selected->has_health){
             const float hp=selected->health.hp,max=prefab_hp(prefab);snprintf(line,sizeof(line),"HP %.0f / %.0f",double(hp),double(max));
             ok=detail(1,line,ink)&&ok;
             if(max>0&&row>3){const ui::UiRect bar{details.x,details.y+2*row,details.width,row*.45f};
                 ok=ui::ui_fill(h.canvas,bar,color(palette.ui_panel))&&ui::ui_fill(h.canvas,{bar.x,bar.y,bar.width*fminf(1,fmaxf(0,hp/max)),bar.height},valid)&&ui::ui_border(h.canvas,bar,1,accent)&&ok;}
         }
-        if(selected->has_stock){snprintf(line,sizeof(line),"%llu units | %u stacks",(unsigned long long)selected->stock.units,selected->stock.stacks);ok=detail(3,line,ink)&&ok;}
-        if(selected->building)ok=detail(4,selected->finished?"Finished":"Construction site",muted)&&ok;
-        else {snprintf(line,sizeof(line),"%.2f m/s",double(selected->effective_speed));ok=detail(4,line,muted)&&ok;}
+        const bool adaptive=cfg->hud_presentation.present;
+        if(selected->has_stock){snprintf(line,sizeof(line),"%llu units | %u stacks",(unsigned long long)selected->stock.units,selected->stock.stacks);ok=detail(adaptive?2:3,line,ink)&&ok;}
+        if(selected->building)ok=detail(adaptive?1:4,selected->finished?"Finished":"Construction site",muted)&&ok;
+        else {snprintf(line,sizeof(line),adaptive?"Speed %.2f m/s":"%.2f m/s",double(selected->effective_speed));ok=detail(adaptive?1:4,line,adaptive?ink:muted)&&ok;}
     }else if(const auto *d=server::projection_find_deposit(*p,model.deposit)){
         if(d->render.resource<c->resource_count){
             const auto &resource=*c->resources[d->render.resource];
@@ -212,20 +215,27 @@ bool hud_draw(HudState &h,View &v,const server::RemoteService *remote,const HudM
     }
     if(model.placement&&placement_prefab(*model.placement))ok=inventory(4,placement_prefab(*model.placement),accent)&&ok;
     const char *heading="Commands",*help=model.status?model.status:"Right click for contextual orders";
+    ui::UiRect help_anchor{};bool hovered=false;
     for(uint32_t i=0;i<HUD_ACTION_COUNT;++i){
         const auto box=i==HUD_BUILD?l.global_build:l.command_cells[i];
         if(box.width<=0)continue;
         const auto *state=static_cast<const ui::Interaction *>(ecs::ecs_get_const(h.world,h.actions[i],h.ids.interaction));
-        if(state&&state->hovered){heading=cfg->actions[i].label;help=cfg->actions[i].help;break;}
+        if(state&&state->hovered){heading=cfg->actions[i].label;help=cfg->actions[i].help;help_anchor=box;hovered=true;break;}
         if(model.mode==HudAction(i))heading=cfg->actions[i].label;
     }
-    ok=label(l.commands_heading,heading,accent)&&label(l.status,help,ink,.7f)&&ok;
+    ok=label(l.commands_heading,heading,accent)&&ok;
+    if(!cfg->hud_presentation.present||!hovered)ok=label(l.status,help,ink,.7f)&&ok;
     if(ui::ui_tree_draw(h.tree,h.canvas)!=ui::TREE_OK)ok=false;
     for(uint32_t i=0;i<HUD_ACTION_COUNT;++i){
         const auto box=i==HUD_BUILD?l.global_build:l.command_cells[i];if(box.width<=0)continue;
         const auto *interaction=static_cast<const ui::Interaction *>(ecs::ecs_get_const(h.world,h.actions[i],h.ids.interaction));
         if((interaction&&interaction->hovered)||model.mode==HudAction(i))ok=ui::ui_border(h.canvas,box,2,accent)&&ok;
-        if(cfg->actions[i].keyboard)ok=label({box.x+2,box.y+1,box.width*.42f,box.height*.35f},cfg->actions[i].hint,accent,.54f)&&ok;
+        if(cfg->hud_presentation.present)
+            ok=hud_command_badges(h.canvas,h.font.font,l,box,cfg->actions[i],ink,accent)&&ok;
+        else if(cfg->actions[i].keyboard)ok=label({box.x+2,box.y+1,box.width*.42f,box.height*.35f},cfg->actions[i].hint,accent,.54f)&&ok;
+    }
+    if(cfg->hud_presentation.present&&hovered){
+        ok=hud_context_help(h.canvas,h.font.font,*cfg,{0,0,float(v.w),float(v.h)},hud_help_anchor(l,help_anchor),heading,help)&&ok;
     }
     if(ui::ui_end(h.canvas)!=ui::UI_OK||!ok)return false;
     ui::UiDrawData draw{};if(ui::ui_draw_data(h.canvas,&draw)!=ui::UI_OK)return false;

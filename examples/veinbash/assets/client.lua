@@ -60,7 +60,9 @@ client_config{
   background={.018,.027,.039},exposure=1,light={2.2,1.8,1.4},ambient={.10,.10,.12},sky={.25,.33,.42},ground={.14,.095,.06},rim={.38,.55,.72},rim_strength=.16},
  camera_height=25,camera_pitch=1.04,camera_fov=.82,min_height=12,max_height=70,
  camera_speed=17,zoom_step=.15,edge_pan_pixels=10,order_marker_seconds=1.4,placement_snap_radius=6,placement_grid_radius=8,selection_ring_padding=.30,selection_ring_width=2.5,snap_toggle_input="G",placement_snap_enabled=true,group_double_click_ms=300,group_input={"1","2","3","4","5","6","7","8","9","0"},drag_threshold=7,pick_radius=13,
- window_width=1280,window_height=800,hud_height=208,map_side=180,header_height=46,
+ window_width=1280,window_height=800,hud_height=192,map_side=164,header_height=44,
+ -- Optional adaptive HUD, physical pixel bounds and authored label thresholds.
+ hud_presentation={command_width_percent=28,command_max_px=64,command_columns=8,command_label_min_px=44,portrait_max_px=134,clock_width=138,population_width=84,resource_cell_width=104,help_width=400,help_font=16},
  -- Simulation ticks and maximum render FPS are independent.
  frame_hz=60,background_frame_hz=20,max_catchup=4,fog_memory_darkness=.64,
  -- View-only allocation ceiling; actual entity capacity is resolved from the

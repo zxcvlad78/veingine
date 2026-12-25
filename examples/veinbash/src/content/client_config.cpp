@@ -174,7 +174,7 @@ int parse(lua_State *l) {
     auto &p = *static_cast<Parse *>(script::script_native_context(l));
     require(l, !p.assigned && lua_istable(l, 1), "one client_config table required");
     auto &c = *p.out;
-    lua_read::keys(l,1,{"title","scenario_title","font","console","inventory_popup","menu","session_menu","saves","hud_art","cursor_art","portrait","local_player","player_colors",
+    lua_read::keys(l,1,{"title","scenario_title","font","console","inventory_popup","menu","session_menu","saves","hud_art","hud_presentation","cursor_art","portrait","local_player","player_colors",
         "input","actions","group_input","edge_pan_pixels","order_marker_seconds","placement_snap_radius","placement_grid_radius","selection_ring_padding","selection_ring_width",
         "snap_toggle_input","placement_snap_enabled","camera_pitch","camera_fov","min_height","max_height","camera_height","camera_speed","zoom_step","drag_threshold","pick_radius",
         "shadow_extent","shadow_caster_margin","shadow_depth","shadow_bias","exposure","sun_intensity","ao_radius","ao_strength","ao_bias","fog_memory_darkness",
@@ -475,6 +475,23 @@ int parse(lua_State *l) {
     I(hud_height, 120, 240);
     I(map_side, 64, c.hud_height - 24);
     I(header_height, 30, 80);
+    lua_read::field(l,1,"hud_presentation");
+    if(!lua_isnil(l,-1)){
+        require(l,lua_istable(l,-1),"HUD presentation configuration");const int t=lua_gettop(l);auto &q=c.hud_presentation;
+        lua_read::keys(l,t,{"command_width_percent","command_max_px","command_columns","command_label_min_px","portrait_max_px","clock_width","population_width","resource_cell_width","help_width","help_font"});
+        q.command_width_percent=integer(l,t,"command_width_percent",20,34);
+        q.command_max_px=integer(l,t,"command_max_px",32,96);
+        q.command_columns=integer(l,t,"command_columns",6,10);
+        q.command_label_min_px=integer(l,t,"command_label_min_px",32,q.command_max_px);
+        q.portrait_max_px=integer(l,t,"portrait_max_px",48,180);
+        q.clock_width=integer(l,t,"clock_width",96,180);
+        q.population_width=integer(l,t,"population_width",64,120);
+        q.resource_cell_width=integer(l,t,"resource_cell_width",64,144);
+        q.help_width=integer(l,t,"help_width",240,600);q.help_font=integer(l,t,"help_font",12,22);
+        require(l,c.hud_height>=160&&c.header_height>=36,"HUD presentation minimum height");
+        q.present=true;
+    }
+    lua_pop(l,1);
     I(frame_hz,minimum_foreground_fps,maximum_foreground_fps);I(background_frame_hz,1,c.frame_hz);I(max_catchup,1,8);
     lua_read::field(l,1,"presentation");
     require(l,lua_istable(l,-1),"presentation ECS limits");

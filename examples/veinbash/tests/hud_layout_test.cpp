@@ -130,6 +130,53 @@ int main(){
     check(small.count==3&&!small.offset&&!small.previous.width&&!small.next.width,"fit catalogue uses entire header without controls");
     check(within(cramped.details,cramped.details_frame)&&cramped.details_frame.width>=960*.29f-1&&
           within(cramped.status,cramped.details_frame),"max HUD height reserves usable details even at minimum window width");
+    // Adaptive authored presentation: real contextual actions become larger,
+    // with the same exact hit region and no hidden/redirected command.
+    cfg.hud_height=192;cfg.map_side=164;cfg.header_height=44;
+    cfg.hud_presentation={28,64,8,44,134,138,84,104,400,16,true};
+    cfg.hud_art.top_resource_count=6;
+    cfg.actions[v::HUD_MOVE].present=true;
+    const auto context=v::hud_action_bit(v::HUD_MOVE)|v::hud_action_bit(v::HUD_STOP)|v::hud_action_bit(v::HUD_GATHER)|
+        v::hud_action_bit(v::HUD_ATTACK)|v::hud_action_bit(v::HUD_TOOL)|v::hud_action_bit(v::HUD_FOCUS);
+    for(float width:widths)for(float height:heights){
+        auto adaptive=v::hud_layout(width,height,cfg);
+        check(within(adaptive.top_clock,adaptive.top)&&within(adaptive.top_resources,adaptive.top)&&
+            adaptive.top_clock.x+adaptive.top_clock.width<=adaptive.top_resources.x+.001f&&
+            adaptive.top_resources.x+adaptive.top_resources.width<=adaptive.top_population.x+.001f,"top clock and real stock don't overlap");
+        check(within(adaptive.portrait_health,adaptive.details_frame)&&
+            adaptive.portrait_health.y>=adaptive.portrait.y+adaptive.portrait.height&&
+            adaptive.portrait_health.y+adaptive.portrait_health.height<=adaptive.status.y+.001f,
+            "health is below real portrait and above status");
+        v::hud_commands(&adaptive,cfg,context,true);
+        uint32_t visible=0;
+        for(uint32_t i=0;i<v::HUD_ACTION_COUNT;++i){
+            if(i==v::HUD_BUILD)continue;
+            const auto box=adaptive.command_cells[i];
+            if(!(context&v::hud_action_bit(v::HudAction(i)))){check(box.width==0,"irrelevant commands absent");continue;}
+            check(within(box,adaptive.commands_frame)&&box.width>=cfg.hud_presentation.command_label_min_px&&
+                v::hud_hit(adaptive,box.x+box.width*.5f,box.y+box.height-3)==v::HudAction(i),"label belongs to exact large command hit");
+            ++visible;
+        }
+        check(visible==6,"six actual contextual controls");
+        const auto bottom_help=v::hud_help_anchor(adaptive,adaptive.command_cells[v::HUD_MOVE]);
+        const auto top_help=v::hud_help_anchor(adaptive,adaptive.top_resources);
+        check(bottom_help.y==adaptive.map_frame.y&&bottom_help.height==0&&top_help.y==0&&top_help.height==adaptive.top.height,
+            "context help clears HUD bands");
+
+        v::hud_commands(&adaptive,cfg,(v::HudActionMask(1)<<v::HUD_ACTION_COUNT)-1,true);
+        for(unsigned i=0;i<v::HUD_ACTION_COUNT;++i){
+            if(i==v::HUD_BUILD)continue;
+            const auto a=adaptive.command_cells[i];
+            check(within(a,adaptive.commands_frame)&&v::hud_hit(adaptive,a.x+1,a.y+1)==v::HudAction(i),"dense command catalog remains reachable");
+            for(unsigned j=0;j<i;++j){
+                if(j==v::HUD_BUILD)continue;
+                const auto b=adaptive.command_cells[j];
+                check(a.x+a.width<=b.x||b.x+b.width<=a.x||a.y+a.height<=b.y||b.y+b.height<=a.y,"adaptive dense controls never overlap");
+            }
+        }
+        const auto page=v::hud_resource_page(adaptive,1000,0);
+        check(page.count&&page.count<1000&&within(page.cells,adaptive.top_resources)&&within(page.next,adaptive.top_resources),"adaptive resource paging retained");
+    }
     const ui::UiGlyph glyphs[]{{'.',4,4,0,4,4,{0,0,1,1}},{'A',8,8,0,8,8,{0,0,1,1}},{0x410,8,8,0,8,8,{0,0,1,1}}};
     const ui::UiFont font{glyphs,3,16,12,1,0,16};
     auto *ctx=ui::ui_create({256,16,4,1,{}});check(ctx,"label context");

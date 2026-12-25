@@ -120,6 +120,37 @@ bool ui_fit_text_line(const UiFont &font,const char *text,size_t bytes,float ava
     else fit={};
     *out=fit;return true;
 }
+bool ui_wrap_text_line(const UiFont &font,const char *text,size_t bytes,float available,UiWrappedLine *out){
+    if(!out||(bytes&&!text)||!detail::font_metrics_valid(font)||!isfinite(available)||available<=0)return false;
+    UiWrappedLine line{},word{};float advance=0;bool breakable=false;
+    for(size_t offset=0;offset<bytes;){
+        const size_t start=offset;const auto cp=ui_utf8_next(text,bytes,&offset);
+        if(cp=='\r'||cp=='\n'){
+            line={start,offset,advance};
+            if(cp=='\r'&&offset<bytes&&text[offset]=='\n')++line.consumed;
+            *out=line;return true;
+        }
+        const auto *glyph=ui_font_glyph(font,cp);
+        if(glyph&&!detail::glyph_metrics_valid(*glyph))return false;
+        const float next=advance+(glyph?glyph->advance:0.f);
+        if(!isfinite(next))return false;
+        if(cp==' '||cp=='\t'){
+            if(!breakable){word={start,offset,advance};breakable=true;}
+            else if(word.consumed==start)word.consumed=offset;
+            else word={start,offset,advance};
+        }
+        if(next>available){
+            if(word.consumed&&word.bytes){*out=word;return true;}
+            // Consume a leading run of spaces that could not fit. If one
+            // non-space glyph alone exceeds the width, never loop forever.
+            *out=start?UiWrappedLine{start,start,advance}:UiWrappedLine{offset,offset,next};
+            return true;
+        }
+        advance=next;line={offset,offset,advance};
+        if(cp!=' '&&cp!='\t')breakable=false;
+    }
+    *out=line;return true;
+}
 static UiStatus build_font(UiFontAtlas *out, const UiFontConfig &cfg, const uint8_t *source,
                            size_t source_size) {
     if (!out || out->pixels || out->font.glyphs || (!source && !cfg.path) || !cfg.pixel_height ||

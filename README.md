@@ -47,6 +47,52 @@ Public headers live in each module's `include/veingine/`. Native client code lin
 
 ## Build and tests
 
+### Repeatable Linux development profiles
+
+Use the checked-in CMake 3.25+ presets (Ninja). All build profiles use a
+separate ignored directory under `out/presets/`, warnings-as-errors,
+`compile_commands.json` for language tooling, TLS support, GPU tests OFF,
+and one build job by default. Override jobs only on a safe development
+machine; these presets are not a thermal monitor.
+
+```sh
+# Small headless engine iteration, no renderer, audio device, editor or game.
+cmake --preset core
+cmake --build --preset core
+ctest --preset core -N
+ctest --preset core
+
+# Instrumented engine checks. Leak detection is enabled by the runtime by
+# default; only disable it explicitly on a runner that cannot support LSan.
+cmake --preset core-san
+cmake --build --preset core-san
+ctest --preset core-san -N
+ctest --preset core-san
+
+# Game/client tools: don't replace the existing standard build/ binary.
+cmake --preset dev
+cmake --build --preset veinbash
+./out/presets/dev/examples/veinbash/veinbash_client
+
+# Dedicated server target, without configuring render/audio projects.
+cmake --preset server
+cmake --build --preset server
+./out/presets/server/examples/veinbash/server/veinbash_dedicated --assets examples/veinbash/assets --catalog session_catalog.lua --map reach_of_the_fallen --loopback-port 7777 --seat covenant
+```
+
+The `core` / `core-san` test presets select an explicit CPU regression
+allowlist. Keep the list in sync when adding a test: inspect
+`ctest --test-dir out/presets/core -N` and `ctest --preset core -N`
+before running. GPU tests are intentionally not registered by these presets.
+On the owner PC keep thermal monitoring active (stop our build at 84°C);
+only run graphical tests with the owner's current supervision and 60 FPS cap.
+The profiles target the currently supported Linux platform, not an unverified
+Windows/macOS toolchain. The server preset shares the same authoritative
+simulation target; for a minimal deployment-only configuration use the
+independent `examples/veinbash/server` CMake project directly.
+
+### Manual / independent module builds
+
 ```sh
 cmake -S . -B /tmp/veingine-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DVEINGINE_GPU_TESTS=OFF
 cmake --build /tmp/veingine-build -j2

@@ -1,0 +1,94 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {"major": 3, "minor": 25, "patch": 0},
+  "configurePresets": [
+    {
+      "name": "base-linux",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/out/presets/${presetName}",
+      "condition": {"type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux"},
+      "cacheVariables": {
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "CMAKE_COMPILE_WARNING_AS_ERROR": "ON",
+        "VEINGINE_GPU_TESTS": "OFF",
+        "VEINGINE_NET_TLS": "ON"
+      }
+    },
+    {
+      "name": "dev",
+      "inherits": "base-linux",
+      "displayName": "Development: full client and engine (no GPU tests)",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "VEINGINE_RENDER": "ON",
+        "VEINGINE_AUDIO": "ON",
+        "VEINGINE_EXAMPLES": "ON",
+        "VEINGINE_EDITOR": "ON",
+        "VEINGINE_TOOLS": "ON",
+        "VEINGINE_TESTS": "ON",
+        "VEINBASH_CLIENT": "ON"
+      }
+    },
+    {
+      "name": "core",
+      "inherits": "base-linux",
+      "displayName": "Engine only: CPU development and regression tests",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "VEINGINE_RENDER": "OFF",
+        "VEINGINE_AUDIO": "OFF",
+        "VEINGINE_EXAMPLES": "OFF",
+        "VEINGINE_EDITOR": "OFF",
+        "VEINGINE_TOOLS": "ON",
+        "VEINGINE_TESTS": "ON"
+      }
+    },
+    {
+      "name": "core-san",
+      "inherits": "core",
+      "displayName": "Engine only: ASan and UBSan",
+      "cacheVariables": {
+        "CMAKE_CXX_FLAGS": "-O1 -g1 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-pie",
+        "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address,undefined -no-pie"
+      }
+    },
+    {
+      "name": "server",
+      "inherits": "base-linux",
+      "displayName": "Headless dedicated server",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "VEINGINE_RENDER": "OFF",
+        "VEINGINE_AUDIO": "OFF",
+        "VEINGINE_EDITOR": "OFF",
+        "VEINGINE_TESTS": "OFF",
+        "VEINGINE_TOOLS": "OFF",
+        "VEINGINE_EXAMPLES": "ON",
+        "VEINBASH_CLIENT": "OFF"
+      }
+    }
+  ],
+  "buildPresets": [
+    {"name": "dev", "configurePreset": "dev", "jobs": 1},
+    {"name": "veinbash", "configurePreset": "dev", "jobs": 1, "targets": ["veinbash_check_runtime_assets", "veinbash_dedicated"]},
+    {"name": "core", "configurePreset": "core", "jobs": 1},
+    {"name": "core-san", "configurePreset": "core-san", "jobs": 1},
+    {"name": "server", "configurePreset": "server", "jobs": 1, "targets": ["veinbash_dedicated"]}
+  ],
+  "testPresets": [
+    {
+      "name": "core",
+      "configurePreset": "core",
+      "output": {"outputOnFailure": true},
+      "execution": {"jobs": 1, "noTestsAction": "error"},
+      "filter": {"include": {"name": "^(procedural_style|module_boundaries|dependency_graph_fixtures|veingine_(algorithm|animation|assets(_pack|_pack_server|_catalog|_mesh_import|_mesh|_skinned_mesh|_texture|_pcm|_create_failure)?|console|ecs(_required)?|ecsdb(_snapshot)?|jobs|level(_preview)?|loop(_relative_clock)?|net(_replication)?|rpc(_tls)?|scene|schedule|schema(_asset|_bundle)?|script(_system)?|session(_tls|_replication)?|spatial|ui(_font_source|_tree|_choice|_combo|_virtual_list|_tooltip|_drag)?|pack_cli)_test)$"}}
+    },
+    {
+      "name": "core-san",
+      "inherits": "core",
+      "configurePreset": "core-san",
+      "environment": {"UBSAN_OPTIONS": "halt_on_error=1"}
+    }
+  ]
+}
