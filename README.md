@@ -2,6 +2,13 @@
 
 Standalone procedural C++20 game-engine library. No game-specific IDs, assets, STL containers or object hierarchy.
 
+## Contributors
+
+- [zxcvlad78](https://github.com/zxcvlad78) — project owner and developer.
+- dot (OpenAI AI assistant) — development, testing and documentation.
+
+See [CONTRIBUTORS.md](CONTRIBUTORS.md).
+
 ## License
 
 Original Veingine source code is licensed under **GPL-3.0-only**; see [LICENSE](LICENSE). Third-party libraries, fonts, recordings and other separately licensed assets retain their respective licenses and notices. No redistribution rights are asserted for recordings or other assets whose provenance is unresolved. Such assets are not eligible for public release until cleared or replaced.
