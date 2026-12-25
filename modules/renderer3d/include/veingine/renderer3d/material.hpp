@@ -88,7 +88,7 @@ size_t pbr_material_asset_size();
 bool pbr_material_asset_encode(void *, size_t capacity, const PbrMaterialAsset &);
 struct LitProgram {
     uint32_t id{};
-    int view{}, model{}, frame_mix{}, instanced{}, texture{}, textured{}, tint{};
+    int view{}, model{}, frame_mix{}, instanced{}, texture{}, textured{}, tint{}, instance_appearance{};
     int light_direction{}, light_color{}, ambient{}, shadow_map{}, has_shadow{}, light_matrix{},
         shadow_bias{};
     int pbr_enabled{}, pbr_encode{}, eye{}, pbr_scalar{}, pbr_emissive{}, pbr_team{}, team_strength{},

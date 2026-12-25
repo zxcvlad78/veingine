@@ -250,17 +250,10 @@ int compare(const MeshKey &a, const MeshKey &b) {
         return uintptr_t(a.mesh) < uintptr_t(b.mesh) ? -1 : 1;
     if (a.albedo != b.albedo)
         return uintptr_t(a.albedo) < uintptr_t(b.albedo) ? -1 : 1;
-    for (unsigned i = 0; i < 4; ++i)
-        if (a.tint[i] != b.tint[i])
-            return a.tint[i] < b.tint[i] ? -1 : 1;
     if (a.pbr != b.pbr)
         return compare_value(uintptr_t(a.pbr), uintptr_t(b.pbr));
-    // Identical shared material => same mask presence. Team tint only affects
-    // the key when the shader samples a team mask.
-    if (a.team && b.team)
-        for (unsigned i = 0; i < 3; ++i)
-            if (const int c = compare_value(a.team[i], b.team[i]))
-                return c;
+    // Appearance is an optional instance stream, not a batching key.
+    // Material, geometry, palette and uniform frame state still must match.
     if (a.palette != b.palette)
         return compare_value(uintptr_t(a.palette), uintptr_t(b.palette));
     if (a.frame_a != b.frame_a)
@@ -270,6 +263,12 @@ int compare(const MeshKey &a, const MeshKey &b) {
     if (a.frame_mix != b.frame_mix)
         return a.frame_mix < b.frame_mix ? -1 : 1;
     return 0;
+}
+bool appearance_differs(const MeshKey &a,const MeshKey &b){
+    for(unsigned i=0;i<4;++i)if(a.tint[i]!=b.tint[i])return true;
+    if(bool(a.team)!=bool(b.team))return true;
+    if(a.team)for(unsigned i=0;i<3;++i)if(a.team[i]!=b.team[i])return true;
+    return false;
 }
 renderer3d::Vec3 vec(scene::Vec3 v) { return {v.x, v.y, v.z}; }
 bool collect_mesh(RenderScratch *r, const MeshRenderer &m, const scene::Matrix4 &mat,
@@ -374,8 +373,11 @@ bool draw_collected(RenderScratch *r, uint32_t count, MaterialCache &material_ca
     for (uint32_t i = 0; i < count;) {
         const auto &m = r->meshes[i];
         uint32_t end = i + 1;
-        while (end < count && !compare(m, r->meshes[end]))
+        bool varying=false;
+        while (end < count && !compare(m, r->meshes[end])){
+            varying=varying||appearance_differs(m,r->meshes[end]);
             ++end;
+        }
         if (!renderer3d::mesh_select_frames(m.mesh, m.frame_a, m.frame_b, error))
             return false;
         const bool instanced = m.palette || end - i > 1;
@@ -403,6 +405,22 @@ bool draw_collected(RenderScratch *r, uint32_t count, MaterialCache &material_ca
             }
             if (!mesh_upload_instances(m.mesh, instances, end - i, graphics::BufferUsage::stream, error))
                 return false;
+        }
+        if(varying){
+            // The previous transform upload has copied its source. Reuse
+            // the same bounded staging storage, not a second CPU frame pool.
+            static_assert(sizeof(InstanceAppearance3D)<=sizeof(Instance3D));
+            auto *appearance=static_cast<InstanceAppearance3D *>(r->batch);
+            for(uint32_t j=i;j<end;++j){
+                auto &entry=appearance[j-i];entry={};
+                const auto &key=r->meshes[j];
+                memcpy(entry.tint,key.tint,sizeof(entry.tint));
+                if(key.team)memcpy(entry.team_color,key.team,sizeof(entry.team_color));
+            }
+            if(!mesh_upload_instance_appearance(m.mesh,appearance,end-i,graphics::BufferUsage::stream,error))
+                return false;
+            r->stats.appearance_instances+=end-i;
+            r->stats.appearance_bytes+=uint64_t(end-i)*sizeof(InstanceAppearance3D);
         }
         Material3D material{};
         if (m.pbr) {

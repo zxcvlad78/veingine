@@ -31,6 +31,8 @@ layout(location=10) in uvec4 joints;
 layout(location=11) in vec4 weights;
 layout(location=12) in uvec2 skin_offsets;
 layout(location=13) in float skin_mix;
+layout(location=14) in vec4 instance_tint;
+layout(location=15) in vec3 instance_team;
 uniform samplerBuffer skin_palette;
 uniform bool skin_enabled;
 uniform mat4 view_projection,model,light_matrix;
@@ -39,6 +41,8 @@ uniform bool instanced;
 out vec3 n,tint_vertex,world_position;
 out vec2 uv;
 out vec4 light_clip;
+flat out vec4 appearance_tint;
+flat out vec3 appearance_team;
 )" VEIN_BEND_GLSL R"(
 void main(){
     mat4 transform=instanced?instance_transform:model;
@@ -65,11 +69,15 @@ void main(){
     gl_Position=view_projection*world;
     n=transpose(inverse(mat3(transform)))*local_normal;
     tint_vertex=color; uv=uv_in; world_position=world.xyz; light_clip=light_matrix*world;
+    appearance_tint=instance_tint;appearance_team=instance_team;
 })";
     const char *fs = R"(#version 330 core
 in vec3 n,tint_vertex,world_position;
 in vec2 uv;
 in vec4 light_clip;
+flat in vec4 appearance_tint;
+flat in vec3 appearance_team;
+uniform bool instance_appearance;
 uniform sampler2D albedo,shadow_map,orm_map,normal_map,emissive_map,team_mask;
 uniform bool textured,has_shadow,pbr_enabled,pbr_encode,pbr_double_sided;
 uniform float pbr_alpha_cutoff;
@@ -309,7 +317,7 @@ vec3 pbr_light(vec3 base,vec3 N,vec3 orm){
     float ao=pbr_scalar.z*orm.r;
     vec3 emissive=pbr_emissive;
     if((pbr_maps&4u)!=0u) emissive*=texture(emissive_map,uv).rgb;
-    if((pbr_maps&8u)!=0u) base*=mix(vec3(1),pbr_team,texture(team_mask,uv).a*team_strength);
+    if((pbr_maps&8u)!=0u) base*=mix(vec3(1),instance_appearance?appearance_team:pbr_team,texture(team_mask,uv).a*team_strength);
     vec3 direct=vec3(0);
     if(NoL>0.0&&NoV>0.0){
         vec3 h=safe_normal(v+l);
@@ -366,15 +374,16 @@ vec3 apply_fog(vec3 color){
     return mix(fog_color,color,exp(-tau));
 }
 void main(){
+    vec4 effective_tint=instance_appearance?appearance_tint:tint;
     vec4 sample_color=textured?texture(albedo,uv):vec4(1.0);
     if(!pbr_enabled){
-        vec4 base=tint*vec4(tint_vertex,1.0)*sample_color;
+        vec4 base=effective_tint*vec4(tint_vertex,1.0)*sample_color;
         float nn=length(n);
         float ndl=nn>0.0?max(0.0,dot(n/nn,light_direction)):0.0;
         fragment=vec4(base.rgb*(ambient+light_color*ndl*visibility()),base.a);
         return;
     }
-    if(pbr_alpha_cutoff>0.0 && tint.a*sample_color.a<pbr_alpha_cutoff) discard;
+    if(pbr_alpha_cutoff>0.0 && effective_tint.a*sample_color.a<pbr_alpha_cutoff) discard;
     vec3 geom=safe_normal(n);
     if(pbr_double_sided&&!gl_FrontFacing)geom=-geom;
     vec3 N=geom,orm=vec3(1),albedo_value=sample_color.rgb;
@@ -385,7 +394,7 @@ void main(){
         N=surface_normal(geom);
         if((pbr_maps&1u)!=0u)orm=texture(orm_map,uv).rgb;
     }
-    vec4 base=tint*vec4(tint_vertex,1.0)*sample_color;
+    vec4 base=effective_tint*vec4(tint_vertex,1.0)*sample_color;
     vec3 color=apply_fog(pbr_light(clamp(base.rgb,vec3(0),vec3(1)),N,orm));
     fragment=vec4(pbr_encode?encode_srgb(color):color,pbr_alpha_cutoff>0.0?1.0:base.a);
 })";
@@ -399,6 +408,7 @@ void main(){
     p.texture = glGetUniformLocation(p.id, "albedo");
     p.textured = glGetUniformLocation(p.id, "textured");
     p.tint = glGetUniformLocation(p.id, "tint");
+    p.instance_appearance=glGetUniformLocation(p.id,"instance_appearance");
     p.light_direction = glGetUniformLocation(p.id, "light_direction");
     p.light_color = glGetUniformLocation(p.id, "light_color");
     p.ambient = glGetUniformLocation(p.id, "ambient");
@@ -452,7 +462,7 @@ void main(){
     p.skin_palette = glGetUniformLocation(p.id, "skin_palette");
     const bool uniforms_ok = gl_ok(error, "lit program uniforms");
     if (!uniforms_ok || p.view < 0 || p.model < 0 || p.frame_mix < 0 || p.instanced < 0 || p.texture < 0 ||
-        p.textured < 0 || p.tint < 0 || p.light_direction < 0 || p.light_color < 0 || p.ambient < 0 ||
+        p.textured < 0 || p.tint < 0 || p.instance_appearance < 0 || p.light_direction < 0 || p.light_color < 0 || p.ambient < 0 ||
         p.shadow_map < 0 || p.has_shadow < 0 || p.light_matrix < 0 || p.shadow_bias < 0 ||
         p.pbr_enabled < 0 || p.pbr_encode < 0 || p.eye < 0 || p.pbr_scalar < 0 || p.pbr_emissive < 0 ||
         p.pbr_team < 0 || p.team_strength < 0 || p.pbr_maps < 0 || p.orm < 0 || p.normal_map < 0 ||
@@ -809,6 +819,8 @@ bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &materia
         for (float channel : material.tint)
             if (!unit_interval(channel))
                 return render_fail(e, "invalid PBR base color factor");
+        if(instanced&&mesh.instance_appearance&&!mesh.appearance_normalized)
+            return render_fail(e,"invalid PBR instance color factor");
         for (unsigned i = 0; i < 3; ++i)
             if (light.color[i] < 0 || light.ambient[i] < 0)
                 return render_fail(e, "negative PBR light radiance");
@@ -832,6 +844,7 @@ bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &materia
     glUniformMatrix4fv(p.model, 1, GL_FALSE, model);
     glUniform1f(p.frame_mix, frame_mix);
     glUniform1i(p.instanced, instanced);
+    glUniform1i(p.instance_appearance,instanced&&mesh.instance_appearance);
     glUniform1i(p.skin_enabled, palette != nullptr);
     detail::bend_uniforms(p.bend_params,p.bend_wave,&material.bend,visual_seconds,wind);
     glUniform1i(p.skin_palette, 10);

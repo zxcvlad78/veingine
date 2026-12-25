@@ -176,7 +176,7 @@ int main() {
     r::MeshRenderer mesh{};
     mesh.mesh = high;
     const r::SkinRenderer skins[]{{ph, first, second, 0}, {ph, first, second, .5f}, {ph, first, second, 1}};
-    e::EcsEntity selected{};
+    e::EcsEntity selected{},actors[3]{};uint32_t actor_count=0;
     for (const auto &skin : skins) {
         const e::EcsComponent components[]{ids.mesh, ids.skin, lod};
         e::EcsEntity actor{};
@@ -184,6 +184,7 @@ int main() {
                   e::ecs_set(world, actor, ids.mesh, &mesh) == e::ECS_OK &&
                   e::ecs_set(world, actor, ids.skin, &skin) == e::ECS_OK,
               "skinned actor");
+        actors[actor_count++]=actor;
         if(skin.mix==.5f)selected=actor;
     }
     check(s::hierarchy_update(hierarchy, world, scene) == s::HIERARCHY_OK, "hierarchy update");
@@ -213,6 +214,31 @@ int main() {
     pixel(32, 31, true);
     pixel(44, 31, true);
     pixel(8, 31, false);
+    // Individually tinted skinned actors with independently sampled poses
+    // must keep one draw and the correct deformation / appearance pairing.
+    for(uint32_t i=0;i<actor_count;++i){
+        auto *m=static_cast<r::MeshRenderer *>(e::ecs_get(world,actors[i],ids.mesh));
+        check(m,"actual skin mesh component");m->tint[0]=float(i+1)*.25f;
+    }
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    check(r::render_draw(scratch,world,ids,eye,sun,lit,nullptr,&error)&&
+          r::render_stats(scratch).draw_calls==1&&r::render_stats(scratch).appearance_instances==3,"colored skinned batch");
+    // The first sample translates +0.8 along X, the last -0.8.
+    const int xs[]{20,32,44};const int red[]{191,128,64};
+    for(uint32_t i=0;i<3;++i){
+        uint8_t rgba[4]{};
+        check(g::read_rgba({xs[i],31,1,1},rgba,sizeof(rgba),&error),"read colored skin");
+        check(abs(int(rgba[0])-red[i])<=1&&rgba[1]<5&&rgba[2]<5,"independent skin pose and color pixel");
+    }
+    check(r::shadow_draw(shadow,world,ids,sun,sv,&error)&&r::shadow_stats(shadow).triangles==3,"shadow after appearance upload");
+    for(uint32_t i=0;i<actor_count;++i){
+        auto *m=static_cast<r::MeshRenderer *>(e::ecs_get(world,actors[i],ids.mesh));m->tint[0]=1;
+    }
+    g::target_bind(&target);glViewport(0,0,64,64);
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    check(r::render_draw(scratch,world,ids,eye,sun,lit,nullptr,&error)&&r::render_stats(scratch).appearance_instances==0,
+          "recover uniform skin batch after shadow pass");
+    pixel(20,31,true);pixel(32,31,true);pixel(44,31,true);
     // Explicit secondary view selects only the actual middle actor and its
     // current mix, optionally using the finest mesh without altering world LOD.
     auto *portrait=r::render_create(1,server,mesh_type,texture_type,{},1);

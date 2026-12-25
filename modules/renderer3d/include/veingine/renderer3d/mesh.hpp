@@ -22,6 +22,10 @@ struct Mesh3D {
     Bounds3D bounds{};
     uint32_t joint_count{}; // zero rigid; otherwise one bind-pose frame
     bool instance_layout_valid{}, instance_skin_layout{};
+    // Optional appearance stream for this instance upload, released with mesh.
+    uint32_t appearance_buffer{};
+    size_t appearance_capacity{};
+    bool instance_appearance{}, appearance_normalized{};
     assets::SkeletonLayoutId skeleton{};
     const SkinInfluenceBounds *influence_bounds{};float skin_weight_min{},skin_weight_max{};
 };
@@ -34,6 +38,12 @@ struct TexturedVertex3D {
 };
 struct Instance3D {
     float transform[16]; // column-major affine matrix, shader locations 5..8
+};
+// Optional per-instance color factors (locations 14 and 15). Tint may be
+// any finite legacy factor; PBR requires normalized tint. Team is normalized.
+struct InstanceAppearance3D {
+    float tint[4]{1,1,1,1};
+    float team_color[3]{1,1,1};
 };
 struct SkinInstance3D {
     Instance3D instance;
@@ -65,6 +75,11 @@ bool mesh_upload_instances(Mesh3D *, const Instance3D *, size_t count, graphics:
 // instance. Palette resource bounds must be validated by the draw pass.
 bool mesh_upload_skin_instances(Mesh3D *, const SkinInstance3D *, size_t count, graphics::BufferUsage,
                                 graphics::RenderError *);
+// Optional second stream for the currently uploaded rigid or skin instances.
+// Exact count match. For lit instanced draws it overrides material tint and
+// team color; ordinary instance uploads disable it. No change to old layouts.
+bool mesh_upload_instance_appearance(Mesh3D *,const InstanceAppearance3D *,size_t count,
+                                     graphics::BufferUsage,graphics::RenderError *);
 // Same contract; no-op without uploaded instances.
 void mesh_draw_instances(const Mesh3D &, Primitive);
 } // namespace veingine::renderer3d

@@ -59,7 +59,21 @@ static void pixel(int x, int y, int red, int green, int blue) {
     check(abs(int(rgba[0]) - red) <= 1 && abs(int(rgba[1]) - green) <= 1 && abs(int(rgba[2]) - blue) <= 1,
           "pixel color");
 }
-int main() {
+static const char *capture_prefix{};
+static void capture_stage(const char *stage){
+    if(!capture_prefix)return;
+    char path[512]{};
+    const int n=snprintf(path,sizeof(path),"%s-%s.rgba",capture_prefix,stage);
+    check(n>0&&size_t(n)<sizeof(path),"capture path");
+    uint8_t bytes[64*64*4]{};
+    check(read_rgba({0,0,64,64},bytes,sizeof(bytes),&error),"capture actual frame");
+    FILE *file=fopen(path,"wb");check(file,"open frame capture");
+    const auto written=fwrite(bytes,1,sizeof(bytes),file);const int closed=fclose(file);
+    check(written==sizeof(bytes)&&!closed,"write frame capture");
+}
+int main(int argc,char **argv) {
+    check(argc==1||argc==2,"optional capture prefix");
+    if(argc==2)capture_prefix=argv[1];
     Window window{};
     WindowError we{};
     check(window_open(&window, {"ECS renderer test", 64, 64, 3, 3, 0, true, false}, &we), we.message);
@@ -222,16 +236,18 @@ int main() {
           "shared PBR material retains instancing");
     right_material->tint[3] = .4f;
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    check(renderer3d::render_draw(render3, world, ids3, camera3, sun, lit, nullptr, &error),
-          "ECS tint alpha below shared cutoff");
+    check(renderer3d::render_draw(render3, world, ids3, camera3, sun, lit, nullptr, &error)&&
+          renderer3d::render_stats(render3).draw_calls==1&&renderer3d::render_stats(render3).appearance_instances==2,
+          "ECS varied tint alpha below shared cutoff in one batch");
     pixel(46, 31, 0, 0, 0);
+    capture_stage("alpha");
     right_material->tint[3] = 1;
     // Team tint is irrelevant without a mask and must not split this batch.
     right_material->team_color[0] = 0;
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     check(renderer3d::render_draw(render3, world, ids3, camera3, sun, lit, nullptr, &error) &&
-              renderer3d::render_stats(render3).draw_calls == 1,
-          "unmasked team tint does not split shared material");
+              renderer3d::render_stats(render3).draw_calls == 1&&renderer3d::render_stats(render3).appearance_instances==0,
+          "unmasked team tint needs no appearance stream");
     descriptor.metallic = .9f;
     check(renderer3d::pbr_material_asset_encode(material_bytes, material_size, descriptor) &&
               assets::asset_request_memory(server, material_type, "test/metal-material", 0, material_bytes,
@@ -352,16 +368,18 @@ int main() {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     check(renderer3d::render_draw(render3, world, ids3, camera3, sun, lit, nullptr, &error) &&
               renderer3d::render_stats(render3).submitted == 2 &&
-              renderer3d::render_stats(render3).draw_calls == 2,
-          "separate loader type maps resolve and masked team colors split batches");
+              renderer3d::render_stats(render3).draw_calls == 1&&renderer3d::render_stats(render3).appearance_instances==2&&
+              renderer3d::render_stats(render3).appearance_bytes==2*sizeof(renderer3d::InstanceAppearance3D),
+          "separate loader type maps resolve and masked team colors share one batch");
+    capture_stage("team");
     textured_renderer.team_color[0] = 1;
     textured_renderer.team_color[2] = 0;
     check(ecs_set(world, blue_entity, ids3.mesh, &textured_renderer) == ECS_OK, "same team tint");
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     check(renderer3d::render_draw(render3, world, ids3, camera3, sun, lit, nullptr, &error) &&
               renderer3d::render_stats(render3).submitted == 2 &&
-              renderer3d::render_stats(render3).draw_calls == 1,
-          "same shared material and masked team tint batch together");
+              renderer3d::render_stats(render3).draw_calls == 1&&renderer3d::render_stats(render3).appearance_instances==0,
+          "same shared material and masked team tint use constant uniforms");
     check(ecs_despawn(world, blue_entity) == ECS_OK &&
               assets::asset_release(server, masked_material) == assets::ASSET_OK &&
               assets::asset_release(server, team_mask) == assets::ASSET_OK &&

@@ -93,6 +93,17 @@ in vec3 tint;out vec4 fragment;void main(){fragment=vec4(tint,1.0);})";
     CHECK(!mesh_upload_instances(&mesh, transforms, 1, static_cast<BufferUsage>(-1), &err) &&
           mesh.instance_count == 2);
     CHECK(!mesh_upload_instances(&mesh, nullptr, 2, BufferUsage::stream, &err));
+    InstanceAppearance3D appearances[2]{};
+    CHECK(!mesh_upload_instance_appearance(&mesh,appearances,1,BufferUsage::stream,&err)&&!mesh.instance_appearance);
+    appearances[1].team_color[0]=-1;
+    CHECK(!mesh_upload_instance_appearance(&mesh,appearances,2,BufferUsage::stream,&err)&&!mesh.instance_appearance);
+    appearances[1].team_color[0]=1;appearances[1].tint[0]=2;
+    CHECK(mesh_upload_instance_appearance(&mesh,appearances,2,BufferUsage::stream,&err)&&mesh.instance_appearance&&
+          !mesh.appearance_normalized);
+    CHECK(mesh_upload_instances(&mesh,transforms,2,BufferUsage::stream,&err)&&!mesh.instance_appearance);
+    glBindVertexArray(mesh.vao);
+    GLint attr14{},attr15{};glGetVertexAttribiv(14,GL_VERTEX_ATTRIB_ARRAY_ENABLED,&attr14);glGetVertexAttribiv(15,GL_VERTEX_ATTRIB_ARRAY_ENABLED,&attr15);
+    CHECK(!attr14&&!attr15);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     mesh_draw_instances(mesh, Primitive::triangles);
     CHECK(read_rgba({16, 32, 1, 1}, pixel, 4, &err));

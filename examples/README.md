@@ -42,3 +42,12 @@ cmake --build /tmp/vein-loop-jobs -j1
 The example calibrates serial and parallel paths on identical scratch inputs,
 then runs ECS systems at fixed ticks. --realtime uses real monotonic pacing;
 the default synthetic clock is suitable for deterministic tests.
+
+### ECS 3D instance appearance benchmark
+
+`examples/renderer3d` also builds `veingine_ecs_scene3d`. It loads a real mesh
+through AssetServer, creates ECS render entities, and measures colored
+instanced submission/complete times, draw calls and optional appearance
+upload bytes. Use `--instances 4096 --frames 45 --size 512`; add `--uniform`
+for the uniform fast path and `--rgba path` for actual readback. See
+[scene documentation](../docs/scene.md#ecs-3d-per-instance-appearance).

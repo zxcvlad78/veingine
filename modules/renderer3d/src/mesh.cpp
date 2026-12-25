@@ -12,7 +12,7 @@ using graphics::detail::gl_ok;
 using graphics::detail::render_fail;
 
 bool mesh_create(Mesh3D *m, RenderError *e) {
-    if (!m || m->vao || m->vertices || m->indices || m->instances)
+    if (!m || m->vao || m->vertices || m->indices || m->instances || m->appearance_buffer)
         return render_fail(e, "mesh already initialized");
     if (!gl_begin(e))
         return false;
@@ -37,6 +37,8 @@ void mesh_destroy(Mesh3D *m) {
             glDeleteBuffers(1, &m->indices);
         if (m->instances)
             glDeleteBuffers(1, &m->instances);
+        if (m->appearance_buffer)
+            glDeleteBuffers(1,&m->appearance_buffer);
         if (m->vao)
             glDeleteVertexArrays(1, &m->vao);
         *m = {};
@@ -189,6 +191,15 @@ bool mesh_draw_range(const Mesh3D &m,uint32_t first,uint32_t count){
     glBindVertexArray(m.vao);glDrawArrays(GL_TRIANGLES,int(first),int(count));return true;
 }
 namespace {
+// VAO already bound. Ordinary transform uploads must never leave an older
+// appearance stream enabled when its size no longer matches the new batch.
+void disable_appearance(Mesh3D &m){
+    if(m.appearance_buffer){
+        glDisableVertexAttribArray(14);glVertexAttribDivisor(14,0);
+        glDisableVertexAttribArray(15);glVertexAttribDivisor(15,0);
+    }
+    m.instance_appearance=false;m.appearance_normalized=false;
+}
 bool instance_transform_valid(const Instance3D &instance) {
     const auto &transform = instance.transform;
     for (float value : transform)
@@ -205,6 +216,12 @@ bool upload_instances(Mesh3D *m, const void *instances, size_t count, size_t str
     if (!gl_begin(e))
         return false;
     glBindVertexArray(m->vao);
+    if(m->appearance_buffer){
+        disable_appearance(*m);
+        if(!gl_ok(e,"disable previous instance appearance")){
+            m->instance_count=0;return false;
+        }
+    }
     const bool created = !m->instances;
     if (created)
         glGenBuffers(1, &m->instances);
@@ -279,6 +296,40 @@ bool mesh_upload_skin_instances(Mesh3D *m, const SkinInstance3D *instances, size
             return render_fail(e, "invalid skin instance pose or affine transform");
     }
     return upload_instances(m, instances, count, sizeof(SkinInstance3D), true, usage, e);
+}
+bool mesh_upload_instance_appearance(Mesh3D *m,const InstanceAppearance3D *values,size_t count,
+                                     BufferUsage usage,RenderError *e){
+    if(!m||!m->vao||!m->instance_layout_valid||m->instance_count<=0||
+       count!=size_t(m->instance_count)||!values||count>size_t(PTRDIFF_MAX)/sizeof(InstanceAppearance3D)||
+       !valid_usage(usage))
+        return render_fail(e,"invalid instance appearance buffer");
+    bool normalized=true;
+    for(size_t i=0;i<count;++i){
+        for(float c:values[i].tint){
+            if(!isfinite(c))return render_fail(e,"invalid instance tint");
+            normalized=normalized&&c>=0&&c<=1;
+        }
+        for(float c:values[i].team_color)
+            if(!isfinite(c)||c<0||c>1)return render_fail(e,"invalid instance team color");
+    }
+    if(!gl_begin(e))return false;
+    glBindVertexArray(m->vao);
+    if(!m->appearance_buffer)glGenBuffers(1,&m->appearance_buffer);
+    if(!m->appearance_buffer){
+        disable_appearance(*m);
+        return render_fail(e,"instance appearance buffer generation failed");
+    }
+    glBindBuffer(GL_ARRAY_BUFFER,m->appearance_buffer);
+    if(!buffer_upload(GL_ARRAY_BUFFER,values,count*sizeof(InstanceAppearance3D),&m->appearance_capacity,usage,e)){
+        disable_appearance(*m);return false;
+    }
+    attribute(14,4,sizeof(InstanceAppearance3D),offsetof(InstanceAppearance3D,tint));
+    glVertexAttribDivisor(14,1);
+    attribute(15,3,sizeof(InstanceAppearance3D),offsetof(InstanceAppearance3D,team_color));
+    glVertexAttribDivisor(15,1);
+    if(!gl_ok(e,"instance appearance layout")){disable_appearance(*m);return false;}
+    m->appearance_normalized=normalized;m->instance_appearance=true;
+    return true;
 }
 void mesh_draw_instances(const Mesh3D &m, Primitive primitive) {
     GLenum mode{};

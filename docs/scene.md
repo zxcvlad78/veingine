@@ -106,3 +106,35 @@ before/after raw readbacks of both sorted and scrambled 512x512 scenes
 matched all 1,048,576 RGBA bytes, with one instanced draw. Actual texture
 lookups fell from 100,000 to one for a single atlas. These are isolated
 software-GL ECS sprite measurements, not owner GPU FPS or full RTS units.
+
+## ECS 3D per-instance appearance
+
+Opaque and alpha-tested meshes with equal geometry, shared material, palette
+and uniform frame state can share a draw even when tint or team color differs.
+The ordinary transform and skin-instance layouts are unchanged. Only a group
+with differing effective appearances uploads `InstanceAppearance3D` (28 bytes
+per instance) into an optional mesh-owned GPU buffer; the transform staging
+storage is reused after upload. A normal instance upload disables the previous
+appearance attributes. Uniform batches do not allocate/upload this stream;
+shadow batches retain the previous alpha-cutoff grouping. The appearance API
+validates finite tint, normalized team colors and exact instance count; PBR
+additionally rejects non-normalized tint. No transparent painter ordering is
+promised by this opaque/alpha-test pass.
+
+`RenderStats::appearance_instances` and `appearance_bytes` measure actual
+uploads (not allocated GPU capacity). The independent real ECS microbenchmark:
+
+```sh
+cmake -S examples/renderer3d -B out/ecs3d -G Ninja -DCMAKE_BUILD_TYPE=Release -DVEINGINE_GPU_TESTS=ON
+cmake --build out/ecs3d --target veingine_ecs_scene3d -j1
+./out/ecs3d/veingine_ecs_scene3d --instances 4096 --frames 45 --size 512
+./out/ecs3d/veingine_ecs_scene3d --instances 4096 --frames 45 --size 512 --uniform
+```
+
+Optional `--rgba path` writes the actual RGBA8 framebuffer. Three interleaved
+45-frame runs in Cloud SDL/OpenGL llvmpipe: median of run p50 submit values
+16.377 → 1.625 ms for varied appearance (4096 → 1 draw), 1.528 → 1.545 ms for
+uniform (one draw in both). Varied stream 114,688 bytes; CPU scratch
+852,088 → 852,104 bytes (stats only). Both 512×512 images and both 64×64 PBR
+alpha/team-color images were byte-identical to baseline. These figures are
+not owner GPU measurements or whole-game FPS.

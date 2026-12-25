@@ -17,3 +17,13 @@ if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS) AND VE
     add_test(NAME veingine_scene3d COMMAND veingine_scene3d --instances 128 --frames 60 --size 256)
     set_tests_properties(veingine_scene3d PROPERTIES TIMEOUT 20)
 endif()
+
+add_executable(veingine_ecs_scene3d ecs_instances.cpp)
+target_link_libraries(veingine_ecs_scene3d PRIVATE veingine::platform veingine::renderer3d)
+target_compile_options(veingine_ecs_scene3d PRIVATE -Wall -Wextra -Wpedantic)
+set_target_properties(veingine_ecs_scene3d PROPERTIES CXX_EXTENSIONS OFF)
+if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS) AND VEINGINE_GPU_TESTS)
+    add_test(NAME veingine_ecs_scene3d COMMAND veingine_ecs_scene3d --instances 1024 --frames 10 --size 256)
+    add_test(NAME veingine_ecs_scene3d_uniform COMMAND veingine_ecs_scene3d --instances 1024 --frames 10 --size 256 --uniform)
+    set_tests_properties(veingine_ecs_scene3d veingine_ecs_scene3d_uniform PROPERTIES TIMEOUT 20)
+endif()

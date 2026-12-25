@@ -8,6 +8,8 @@ struct RenderStats {
     uint32_t submitted, culled, unavailable, draw_calls;
     size_t allocated_bytes;
     uint64_t triangles{}; // actual submitted triangle primitives, including instances
+    uint32_t appearance_instances{}; // actual varying color instance stream uploads
+    uint64_t appearance_bytes{}; // bytes uploaded this pass, not resident GPU capacity
 };
 // texture_type is the legacy albedo type. PBR dependencies use their actual
 // registered native texture payload tags (sRGB/linear/mask types may differ).

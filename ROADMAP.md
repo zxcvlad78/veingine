@@ -434,3 +434,7 @@
 ### 26 декабря 00:22 — measured 2D ECS renderer and common sort
 - [x] One shared allocation-free heapsort and permutation indicator across core/2D/3D/shadows; 2D dense parent visibility, exact frame-local last texture cache, in-place payload permutation. Actual 100k ECS sprite benchmark 100000→1 texture lookup, 13.2→7.6 MB core scratch; two byte-exact baseline/final real GL readbacks, real 2D/3D/shadow and sanitizer tests. Benchmark is software GL, not owner GPU/game FPS.
 - [ ] Next: measured 3D instancing/material submission improvement, actual real render scenes and telemetry, more capable render pipeline, then remaining core (managed C# and native dynamic loader, physics events/colliders/2D, modules and portability). Editor later.
+
+### 26 декабря 00:43 — ECS 3D instance appearance
+- [x] Actual rigid/skinned per-instance tint/team batching, optional mesh-owned GPU stream, shared CPU staging, legacy uniform and shadow behavior; exact count/finite/range checks, actual PBR alpha/team and 4096-object baseline/final readbacks, independent skin samples and architecture/regression tests.
+- [ ] Next: further measured 3D material/resource access and pass telemetry; advanced render capabilities, native dynamic plugin lifecycle and managed C# host; physics contacts/constraints/2D and remaining module/platform stabilization. Editor remains deferred. No owner GPU or full gameplay FPS claim.
