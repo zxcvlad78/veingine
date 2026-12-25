@@ -146,8 +146,8 @@ shared modules, including wrong entry/version/size/capabilities, owner and
 reentry rejection, failed lifecycle operations, simultaneous references,
 unload/reopen and canonical ECS operations. The macOS POSIX path and Windows
 loader backend are provided but their native runtimes are not yet verified;
-other engine portability blockers remain. Managed C# runtime hosting and ABI
-compatibility beyond same-process v1 are not implemented yet.
+other engine portability blockers remain. ABI compatibility beyond same-process
+v1 is not promised.
 
 A real C11 shared counter plugin and independently linked C++ host are in
 `examples/native_script`. The host queries the actual ECS counter; it does
@@ -162,3 +162,65 @@ ctest --test-dir out/native-script --output-on-failure
 ```
 
 CTest passes the exact generated library path on each supported build platform.
+
+### Managed C# scripts
+
+Optional `veingine/ecsdb/managed.hpp` hosts the official framework-dependent
+.NET runtime directly in the engine process. It is not a subprocess, a second
+ECS or a managed serialization implementation. A caller supplies absolute
+local hostfxr, runtimeconfig and assembly paths, an assembly-qualified type
+and a public static method tagged `UnmanagedCallersOnly` with Cdecl. Its
+signature is `(Plugin* descriptor, uint capacity) -> uint status` and it fills
+the existing native plugin descriptor. `bindings/csharp/NativeAbi.cs` declares
+the C ABI layouts; **game component fields and wire formats remain solely in
+Schema/ECSDB**, not in this binding. The actual tests verify both table-size
+checks and native canonical reads, writes, required components and lifecycle.
+
+The host uses the official `hostfxr.h` and `coreclr_delegates.h`, initializes
+from the explicit config, obtains `load_assembly_and_get_function_pointer`,
+closes the host context and resolves the managed method. A single hostfxr
+loader reference stays resident for process lifetime alongside CoreCLR. Future
+sessions must use that same hostfxr; incompatible runtime configurations and
+different runtime properties are rejected, not silently switched. Cold host
+operations are serialized. Do not reenter hosting during assembly initialization.
+The normal native session owns the created script state, runs on its owner
+thread, checks the same capabilities and handles, and destroys it exactly once.
+Closing a session does **not** unload the CLR or the assembly or reset static
+managed state (use separate processes when that is required). Managed callbacks
+must catch exceptions and return an ABI status; no exception may cross languages.
+Trusted local C# code can access the host process just like native C++ code;
+it is not a network sandbox or an automatic externally downloaded mod loader.
+
+The normal build still requires no .NET SDK, headers or runtime: enable the
+optional source with `VEINGINE_DOTNET_HOST_INCLUDE`, and for the real C# tests
+and examples additionally set `VEINGINE_DOTNET_EXECUTABLE` and
+`VEINGINE_DOTNET_HOSTFXR` to explicit installed SDK/runtime locations. The
+example uses .NET 10, packages no external NuGet dependencies, and builds its
+outputs outside the source directory. Obtain matching host headers from the
+installed SDK (the `Microsoft.NETCore.App.Host.<rid>` pack).
+
+Linux example (set these three environment variables to actual absolute installed
+paths; no engine-specific runtime installation or implicit dependency download):
+
+```sh
+cmake -S examples/native_script -B out/managed-script -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DVEINGINE_DOTNET_HOST_INCLUDE="$VNG_DOTNET_HOST_INCLUDE" \
+  -DVEINGINE_DOTNET_EXECUTABLE="$VNG_DOTNET_EXECUTABLE" \
+  -DVEINGINE_DOTNET_HOSTFXR="$VNG_DOTNET_HOSTFXR"
+cmake --build out/managed-script -j1
+ctest --test-dir out/managed-script -N
+ctest --test-dir out/managed-script -R '^veingine_(native|managed)_script_demo$' --output-on-failure
+./out/managed-script/veingine_native_script_demo \
+  --hostfxr "$VNG_DOTNET_HOSTFXR" \
+  --runtime-config "$PWD/out/managed-script/managed-counter/Veingine.ManagedCounter.runtimeconfig.json" \
+  --assembly "$PWD/out/managed-script/managed-counter/Veingine.ManagedCounter.dll" --ticks 10000
+```
+
+The same host queries the actual ECS counter for C11 and C#; the managed demo
+uses stack buffers, an opaque per-session state, and no per-tick hostfxr lookup.
+The Linux x86-64 path is tested with the actual .NET SDK 10.0.405/runtime
+10.0.16; Windows/macOS managed runtime and arbitrary language bindings are
+not yet certified. Official API reference:
+[Microsoft native hosting](https://learn.microsoft.com/en-us/dotnet/core/tutorials/netcore-hosting)
+and [UnmanagedCallersOnly](https://learn.microsoft.com/en-us/dotnet/api/system.runtime.interopservices.unmanagedcallersonlyattribute?view=net-10.0).
