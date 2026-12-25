@@ -99,18 +99,66 @@ resources. Tick failure faults the session and prevents replay; individually
 successful operations in the tick are already committed, **not** rolled
 back globally. Close calls detach exactly once for a successful attach,
 then releases its workspace; no access after close. To reload, close and
-open a new session explicitly. Dynamic shared-library loading, managed
-runtime hosting, and ABI compatibility beyond same-process v1 are not
-implemented yet.
+open a new session explicitly. The statically linked entry still borrows its
+caller-owned code and state.
 
-A real C11 module and C++ host are available in
-`examples/native_script`. No additional gameplay-specific adapter or
-duplicate schema is used.
+### Explicit trusted shared-library loading
+
+`native_session_open_library` uses the same `NativeSession` and canonical
+ECSDB ABI, with an explicit caller-selected absolute shared-library path.
+`veingine/ecsdb/native_plugin.h` is self-contained C11 and defines the library
+ABI version, exact descriptor size, embedded `vng_native_module_v1`, create
+and destroy callbacks, and required exported C-linkage symbol
+`veingine_native_plugin_v1` (use `VNG_NATIVE_PLUGIN_EXPORT`). The C++ host
+never needs to know the plugin's private state layout. Configuration is an
+opaque byte span borrowed by create only, not a save/network format. It can
+be empty. Create transfers one private state only on success; failed create
+cleans up its own partial state. Destroy runs exactly once after every
+successful create, even if session construction or attach later fails.
+
+The library is loaded on the calling thread, with explicit path (native
+filesystem bytes on POSIX, UTF-8 absolute drive path on Windows). The loader
+checks a regular file before load, exact library and module versions/sizes,
+callbacks and granted capabilities before create. POSIX uses local/eager
+symbol loading; the Windows backend uses safe DLL dependency search flags.
+Neither platform mechanism is a code sandbox: library initialization can
+execute before a descriptor is queried, and trusted dependencies execute too.
+Do not auto-load machine code from data packs, mods downloaded from peers,
+untrusted paths or network RPC. The regular-file check is not path confinement.
+An application must explicitly decide which local plugin code it trusts.
+
+The same owner-thread session owns the successful plugin state and loader
+reference. Close runs detach, changes phase to deny reentry/API access,
+destroys state, releases the library reference, and releases host workspace.
+Failed attach does not detach but still destroys/unloads while session API
+memory is valid and disabled. A C++ callback is required not to throw across
+the ABI; defensive exception handling finishes unwinding before unloading
+code (even an exception destructor can reside in that library). A valid
+owner-thread close consumes the session even if cleanup reports an error.
+If another session or the OS retains a library, releasing our reference may
+not physically unload it; do not rely on unloading for resetting global state.
+Plugin threads and asynchronous API use after callbacks are unsupported;
+plugins must stop their own threads before destruction. No per-tick library
+lookup, bridge allocation or extra entity representation is introduced.
+
+The Linux backend is verified with actual separately compiled C11 and C++
+shared modules, including wrong entry/version/size/capabilities, owner and
+reentry rejection, failed lifecycle operations, simultaneous references,
+unload/reopen and canonical ECS operations. The macOS POSIX path and Windows
+loader backend are provided but their native runtimes are not yet verified;
+other engine portability blockers remain. Managed C# runtime hosting and ABI
+compatibility beyond same-process v1 are not implemented yet.
+
+A real C11 shared counter plugin and independently linked C++ host are in
+`examples/native_script`. The host queries the actual ECS counter; it does
+not know or link the plugin state. On Linux:
 
 ```sh
 cmake -S examples/native_script -B out/native-script -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build out/native-script -j1
 ctest --test-dir out/native-script -N
 ctest --test-dir out/native-script --output-on-failure
-./out/native-script/veingine_native_script_demo --ticks 10000
+./out/native-script/veingine_native_script_demo --plugin "$PWD/out/native-script/libveingine_native_counter.so" --ticks 10000
 ```
+
+CTest passes the exact generated library path on each supported build platform.

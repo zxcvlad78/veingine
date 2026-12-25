@@ -1,6 +1,12 @@
-#include "counter.h"
+#include "veingine/ecsdb/native_plugin.h"
+#include <stdlib.h>
 #include <stdio.h>
 #include <inttypes.h>
+
+typedef struct counter_script {
+    vng_entity entity;
+    uint32_t component;
+} counter_script;
 
 static vng_status attach(void *user,const vng_ecsdb_api_v1 *api){
     counter_script *s=(counter_script *)user;
@@ -26,8 +32,16 @@ static vng_status tick(void *user,const vng_ecsdb_api_v1 *api,uint64_t delta_ns)
     return api->entity_property(api->context,s->entity,s->component,"value",text);
 }
 static void detach(void *user,const vng_ecsdb_api_v1 *api){(void)user;(void)api;}
-vng_native_module_v1 counter_module(void){
-    const vng_native_module_v1 module={VNG_ECSDB_ABI_V1,sizeof(vng_native_module_v1),
-        VNG_ECSDB_READ|VNG_ECSDB_COMPOSE|VNG_ECSDB_WRITE,attach,tick,detach};
-    return module;
+static vng_status create(const void *configuration,uint64_t size,void **state){
+    if(configuration||size||!state)return VNG_INVALID;
+    counter_script *script=(counter_script *)calloc(1,sizeof(counter_script));
+    if(!script)return VNG_MEMORY;
+    *state=script;return VNG_OK;
+}
+static void destroy(void *state){free(state);}
+VNG_NATIVE_PLUGIN_EXPORT const vng_native_plugin_v1 *veingine_native_plugin_v1(void){
+    static const vng_native_plugin_v1 plugin={VNG_NATIVE_PLUGIN_ABI_V1,sizeof(vng_native_plugin_v1),
+        {VNG_ECSDB_ABI_V1,sizeof(vng_native_module_v1),VNG_ECSDB_READ|VNG_ECSDB_COMPOSE|VNG_ECSDB_WRITE,attach,tick,detach},
+        create,destroy};
+    return &plugin;
 }

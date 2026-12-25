@@ -9,7 +9,7 @@ namespace veingine::ecsdb::detail {
 namespace {
 NativeSession *active(void *opaque){
     auto *s=static_cast<NativeSession *>(opaque);
-    return owner(s)&&s->phase!=Phase::idle?s:nullptr;
+    return owner(s)&&(s->phase==Phase::attach||s->phase==Phase::tick||s->phase==Phase::detach)?s:nullptr;
 }
 vng_status error(NativeSession &s,vng_status status,const char *message){
     snprintf(s.error,sizeof(s.error),"%s",message);return status;

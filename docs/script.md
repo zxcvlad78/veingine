@@ -47,6 +47,10 @@ All symbols live in `veingine::script`. Include only the API needed:
 
 ## Stable callback lifetime and native modules
 
+This section concerns C/C++ functions registered into a Lua VM. For explicit
+trusted compiled libraries that use the shared ECSDB schema directly, see
+[the separate native plugin contract](ecsdb.md#explicit-trusted-shared-library-loading).
+
 - `script_capture_ref(state, 1, &ref)` pins an arbitrary Lua function received
   by a native function, including anonymous closures; call it only within the
   protected callback/task. `script_ref_global` is the protected named variant.

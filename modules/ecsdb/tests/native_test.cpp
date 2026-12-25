@@ -1,8 +1,5 @@
 #include "native_fixture.h"
-#include "veingine/ecsdb/native.hpp"
-#include "veingine/ecs/world.hpp"
-#include "veingine/ecs/component.hpp"
-#include "veingine/schedule/schedule.hpp"
+#include "native_test_support.hpp"
 #include "veingine/loop/core.hpp"
 #include <pthread.h>
 #include <stdio.h>
@@ -11,36 +8,16 @@
 
 namespace d=veingine::ecsdb;
 namespace e=veingine::ecs;
-namespace s=veingine::schema;
 namespace sch=veingine::schedule;
 namespace loop=veingine::loop;
 namespace {
-struct Score {uint32_t value,unreflected;};
-constexpr Score initial{3,42};
-constexpr s::Property fields[]{{"value","Value",s::PropertyType::u32,offsetof(Score,value),0}};
-bool valid(const void *p){return static_cast<const Score *>(p)->value<=100;}
-constexpr s::Schema score{"score","Score",fields,&initial,{sizeof(Score),alignof(Score),e::ECS_ARCHETYPE},1,false,valid};
-void check(bool yes,const char *label){if(!yes){fprintf(stderr,"Native ECSDB: %s\n",label);exit(1);}}
-constexpr s::Schema tag{"tag","Tag",nullptr,nullptr,{0,1,e::ECS_SPARSE},0,false};
-struct Fixture {
-    e::EcsWorld *ecs{};
-    d::Database *db{};
-    e::EcsComponent score{},tag{};
-};
-Fixture create(){
-    Fixture f{};f.ecs=e::ecs_create({4,8,16});
-    check(f.ecs&&e::ecs_register(f.ecs,score.storage,&f.score)==e::ECS_OK&&e::ecs_register(f.ecs,tag.storage,&f.tag)==e::ECS_OK&&e::ecs_require(f.ecs,f.score,f.tag)==e::ECS_OK,"register score/tag requirement");
-    const d::Binding bindings[]{{&score,f.score},{&tag,f.tag}};f.db=d::database_create(f.ecs,bindings,2,4096);check(f.db,"registry");
-    return f;
-}
-void destroy(Fixture &f){d::database_destroy(f.db);e::ecs_destroy(f.ecs);}
-bool fixed(e::EcsWorld *,const sch::SystemFrame &frame,void *user){
-    return frame.phase==sch::Phase::Fixed&&frame.tick&&
-        d::native_session_tick(static_cast<d::NativeSession *>(user),frame.tick->step_ns)==VNG_OK;
-}
-const Score *get(const Fixture &f,vng_entity entity){
-    return static_cast<const Score *>(e::ecs_get_const(f.ecs,{entity.index,entity.generation},f.score));
-}
+using d::test::Fixture;
+using d::test::initial;
+using d::test::check;
+using d::test::create;
+using d::test::destroy;
+using d::test::get;
+using d::test::fixed;
 struct Worker {d::NativeSession *session;vng_status result;};
 void *other_thread(void *opaque){
     auto &w=*static_cast<Worker *>(opaque);w.result=d::native_session_tick(w.session,1);return nullptr;

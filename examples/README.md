@@ -12,7 +12,7 @@ engine APIs; engine modules never depend on examples.
 | renderer3d | indexed textured meshes, perspective camera, GPU instances |
 | session | two loopback TCP clients and server |
 | rpc | bidirectional asynchronous remote procedure calls |
-| native_script | trusted C11 module and C++ host through versioned ECSDB ABI |
+| native_script | explicitly loaded trusted C11 shared library and C++ ECSDB host |
 
 Build one example from the repository root:
 
@@ -58,3 +58,8 @@ are interleaved by instance and share real albedo, ORM and normal textures.
 Use `--cache-entries N` to exercise a deliberately undersized working set;
 output includes actual lookup/resolution counts and the image is unchanged.
 The full workload is documented in [scene resource working set](../docs/scene.md#bounded-3d-resource-working-set).
+
+### Native shared script
+
+`examples/native_script` builds an independent host and a shared C11 plugin.
+On Linux run `veingine_native_script_demo --plugin /absolute/path/to/libveingine_native_counter.so --ticks 10000`; the actual ECS counter must equal the tick count. The loader requires an explicit trusted local library, not network-provided executable code. See [the ECSDB plugin contract](../docs/ecsdb.md#explicit-trusted-shared-library-loading).
