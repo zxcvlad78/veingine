@@ -125,7 +125,7 @@ authoring; no separate physics-side queue or direct Bullet escape hatch.
   vector has an explicit magnitude budget; a zero budget disables that
   channel. For off-centre loads, supply the matching cross product as torque
   or angular impulse. Nonzero loads require a dynamic body and a backend
-  advertising `physics_loads` (ABI 2). Force and torque act for exactly one
+  advertising `physics_loads` (ABI 3; load callback unchanged from ABI 2). Force and torque act for exactly one
   configured step; impulses act once before it. The owning gameplay system
   writes/accumulates a load before the physics tick, not inside a backend
   callback. Successful commit zeros all four vectors, without structural
@@ -139,16 +139,69 @@ authoring; no separate physics-side queue or direct Bullet escape hatch.
   preserve any pending state only with an explicitly chosen save policy.
 - Actual closest raycast and read-only contact manifold visitor after a
   fixed step, with real ECS entities, point, normal, signed separation and
-  normal impulse. Contacts include only touching or penetrating manifold
-  points, not positive-separation speculative margins. No fabricated damage
-  or event data. Visitors are synchronous, read-only, nonreentrant (busy
-  status protects the owner operation); stale ECS hits are rejected.
+  normal impulse. Raw queries include only touching or penetrating manifold
+  points, not positive-separation speculative margins. Visitors are synchronous,
+  read-only, nonreentrant (busy status protects the owner operation); stale ECS
+  hits are rejected. Optional generation-qualified pair events below are a
+  derived fixed-step snapshot, not an independent authority.
 - The backend contract distinguishes optional ray/contact/load capabilities;
   no placeholder results purporting to implement unsupported queries.
 
+## Optional contact lifecycle
+
+Set `PhysicsConfig.max_contact_pairs` explicitly to the maximum distinct
+simultaneous pairs. Zero (default) does not allocate contact history, enumerate
+contacts at step time, or perform pair lookups. The raw point visitor remains
+available independently when the backend supports it. The history is two
+canonical sparse-in-use pair snapshots, a bounded open-addressed index and
+its touched-bucket list. Reversed pairs and multiple manifold points coalesce.
+Only touched buckets are cleared. The shared allocation-free heap sort orders
+pairs by entity index and generation; merging the two snapshots during a
+visitor needs no event allocation or per-body history. The current snapshot is
+built from the actual backend's final manifold points after validating dynamic
+outputs, **before** ECS/queued load publication. Capacity overflow after solve
+returns `PhysicsStatus::contact_capacity`, faults the world, and preserves ECS
+poses, velocities and queued loads; no partial event list is visible. Recreate
+from the unchanged ECS with a suitable budget. A rejected preflight does not
+alter the previously committed event snapshot, and faulted worlds cannot expose
+partial contact events.
+
+This works through the new ABI 3 `contacts(context, max_separation, visitor,
+user)` callback: backend reports actual points at or below the requested signed
+separation in metres. Only actual touching/penetrating points (`<=0`) can
+create Begin. Author `contact_release_distance` (metres, zero exact) to keep an
+already-touching pair across tiny actual positive Bullet manifold gaps; the
+current snapshot may persist within this explicit limit but no new contact is
+invented from a speculative point. If the backend no longer has a qualifying
+manifold or separation exceeds the limit, End is emitted. The raw point query
+always requests zero; no change to impulses, solver, positions or collision
+filter semantics. Example: 1 mm opt-in in the floor demonstration avoids
+reopening the same resting contact due to numeric jitter. This is not a hidden
+contact thickness, geometric proximity query, trigger sensor, CCD, or guarantee
+of identical events across different solvers/platforms.
+
+`physics_visit_contact_events` reports one Begin/Persist/End per unordered pair
+on the last successful fixed step. Events are generation-qualified historical
+values: End can refer to removed/recycled entities; do not treat identifiers as
+live pointers. Validate before mutating ECS through its owner. Check
+`physics_stats(world).contact_step` to process each step once; repeated reads or
+early stop are non-consuming and do not advance it. Call after **each** fixed
+step if history matters, not after a slow render frame (only the last step is
+retained). Do not mutate ECS or reenter the physics backend from a visitor.
+For disabled history, visitor returns `unsupported`; before first enabled step
+it produces no events. Raw contact details remain independently accessible.
+
+```sh
+./out/physics-demo/veingine_physics_demo --bodies 1000 --ticks 180 --contact-events
+./out/physics-demo/veingine_physics_demo --bodies 1000 --ticks 180 --contact-events --contact-release-mm 1
+```
+
+The fixture processes actual events in the fixed scheduler and validates all
+real body positions/velocities, contact begin/end balance and committed step.
+
 This is a verified first 3D backend, not the finished physics engine.
 Follow-up: constraints, convex/mesh/
-compound collider assets via AssetServer, robust contact lifecycle events,
+compound collider assets via AssetServer,
 CCD and sensor/query features, real 2D backend, native OS coverage and
 comparison of backend threading/performance. The RTS does not automatically
 gain expensive physics on every agent. Cross-platform or network deterministic

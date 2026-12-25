@@ -12,6 +12,7 @@ struct Slot {
     uint32_t dense{},next_free{};
     bool seen{};
 };
+struct ContactHistory;
 struct Row {
     ecs::EcsEntity entity{};
     const RigidBody3D *body{};
@@ -31,12 +32,18 @@ struct PhysicsWorld {
     void *context{};
     detail::Slot *slots{};
     detail::Row *rows{};
+    detail::ContactHistory *contacts{};
     uint32_t *active{},*map{};
     uint32_t map_size{},count{},free_head{};
     size_t bytes{};
     bool faulted{},busy{};
 };
 namespace detail {
+inline PhysicsResult fault(PhysicsWorld &w,ecs::EcsEntity e={}){w.faulted=true;return {PhysicsStatus::backend_failed,e};}
+bool contact_history_create(PhysicsWorld &);
+void contact_history_destroy(ContactHistory *);
+void contact_history_stats(const PhysicsWorld &,PhysicsStats *);
+PhysicsResult capture_contacts(PhysicsWorld &);
 uint32_t lookup(const PhysicsWorld &,ecs::EcsEntity);
 void map_insert(PhysicsWorld &,uint32_t slot);
 void map_remove(PhysicsWorld &,uint32_t slot);

@@ -17,6 +17,11 @@ struct PhysicsConfig {
     scene::Vec3 gravity{};
     uint32_t solver_iterations{};
     PhysicsLimits3D limits{};
+    // Optional bounded distinct touching body pairs; zero disables lifecycle tracking.
+    uint32_t max_contact_pairs{};
+    // Explicit exit hysteresis in metres for existing touching pairs only.
+    // Zero = exact touching; cannot generate Begin from a speculative point.
+    float contact_release_distance{};
 };
 struct Pose3D {scene::Vec3 translation{};scene::Quaternion rotation{};};
 struct BodyState3D {Pose3D pose{};Velocity3D velocity{};};
@@ -39,7 +44,7 @@ struct BackendContact3D {
 using BackendContactVisitor=bool (*)(void *,const BackendContact3D &);
 // A capability bit is present iff its callback is provided.
 inline constexpr uint32_t physics_rays=1u,physics_contacts=2u,physics_loads=4u;
-inline constexpr uint32_t physics_capabilities_v2=physics_rays|physics_contacts|physics_loads;
+inline constexpr uint32_t physics_capabilities_v3=physics_rays|physics_contacts|physics_loads;
 
 // Trusted, in-process backend contract. The core assigns bounded slot indices;
 // no ECS pointers or persistent IDs cross this boundary. Table is copied at
@@ -47,7 +52,7 @@ inline constexpr uint32_t physics_capabilities_v2=physics_rays|physics_contacts|
 // Callbacks must not throw or reenter the owner world.
 // Backend failure makes that physics world unusable until recreated. A
 // failing operation must leave the context destroyable, never publish ECS.
-inline constexpr uint32_t physics_backend_abi=2;
+inline constexpr uint32_t physics_backend_abi=3;
 struct Backend3D {
     uint32_t version{},size{},capabilities{};
     void *(*create)(const PhysicsConfig &){};
@@ -58,9 +63,11 @@ struct Backend3D {
     bool (*read)(void *,uint32_t slot,BodyState3D *){};
     bool (*step)(void *,float seconds){};
     bool (*raycast)(void *,const Ray3D &,BackendHit3D *){};
-    // Visit actual contacts in the last solver step. False visitor return
-    // stops normally; backend false means an error.
-    bool (*contacts)(void *,BackendContactVisitor,void *){};
+    // Visit actual manifold points from last solver step with separation <=
+    // supplied maximum (metres, >=0). 0 gives strictly touching/penetrating
+    // points; a positive limit can keep an already touching pair alive.
+    // False visitor return stops normally; backend false means an error.
+    bool (*contacts)(void *,float max_separation,BackendContactVisitor,void *){};
     // Only nonzero, validated loads for dynamic bodies, just before step.
     bool (*apply_load)(void *,uint32_t slot,const Load3D &){};
 };

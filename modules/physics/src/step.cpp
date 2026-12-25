@@ -7,9 +7,7 @@
 namespace veingine::physics {
 namespace {
 using detail::none;
-PhysicsResult fault(PhysicsWorld &w,ecs::EcsEntity e={}){
-    w.faulted=true;return {PhysicsStatus::backend_failed,e};
-}
+using detail::fault;
 template<class T>const T *read_column(const ecs::EcsBatch &b,ecs::EcsComponent id){
     size_t stride{};const auto *v=static_cast<const T *>(ecs::ecs_batch_column_const(&b,id,&stride));
     return stride==sizeof(T)?v:nullptr;
@@ -99,6 +97,9 @@ PhysicsResult step_internal(PhysicsWorld *w){
                 return fault(*w,r.entity);
         }
     }
+    // Contact snapshot is also validated before publication. No failed
+    // backend/capacity step consumes loads or exposes partial lifecycle events.
+    if(w->contacts){const auto contacts=detail::capture_contacts(*w);if(contacts.status!=PhysicsStatus::ok)return contacts;}
     for(uint32_t i=0;i<count;++i){
         auto &r=w->rows[i];
         if(r.body->motion==Motion3D::dynamic_body){
@@ -134,32 +135,6 @@ PhysicsResult physics_raycast(PhysicsWorld *w,const Ray3D &ray,PhysicsHit3D *out
     const auto e=w->slots[hit.slot].entity;
     if(!ecs::ecs_alive(w->ecs,e)||!ecs::ecs_has(w->ecs,e,w->ids.body))return {PhysicsStatus::stale,e};
     *out={e,hit.fraction,hit.position,hit.normal,true};return {};
-}
-namespace {
-struct ContactContext {PhysicsWorld *world;PhysicsContactVisitor visitor;void *user;PhysicsResult result{};};
-bool contact_row(void *opaque,const BackendContact3D &c){
-    auto &ctx=*static_cast<ContactContext *>(opaque);auto &w=*ctx.world;
-    if(c.a>=w.config.max_bodies||c.b>=w.config.max_bodies||c.a==c.b||
-       !w.slots[c.a].entity.generation||!w.slots[c.b].entity.generation||
-       !isfinite(c.separation)||c.separation>0||!isfinite(c.normal_impulse)||c.normal_impulse<0||
-       !detail::finite(c.point_a)||!detail::finite(c.point_b)||!detail::finite(c.normal_on_b)){
-        ctx.result=fault(w);return false;
-    }
-    const auto a=w.slots[c.a].entity,b=w.slots[c.b].entity;
-    if(!ecs::ecs_alive(w.ecs,a)||!ecs::ecs_has(w.ecs,a,w.ids.body)){ctx.result={PhysicsStatus::stale,a};return false;}
-    if(!ecs::ecs_alive(w.ecs,b)||!ecs::ecs_has(w.ecs,b,w.ids.body)){ctx.result={PhysicsStatus::stale,b};return false;}
-    return ctx.visitor(ctx.user,{a,b,c.point_a,c.point_b,c.normal_on_b,c.separation,c.normal_impulse});
-}
-}
-PhysicsResult physics_visit_contacts(PhysicsWorld *w,PhysicsContactVisitor visitor,void *ctx){
-    if(!w||!visitor)return {PhysicsStatus::invalid,{}};
-    if(w->busy)return {PhysicsStatus::busy,{}};
-    if(w->faulted)return {PhysicsStatus::faulted,{}};
-    if(!(w->backend.capabilities&physics_contacts))return {PhysicsStatus::unsupported,{}};
-    ContactContext context{w,visitor,ctx};
-    w->busy=true;const bool ok=w->backend.contacts(w->context,contact_row,&context);w->busy=false;
-    if(!ok)return fault(*w);
-    return context.result;
 }
 uint32_t physics_capabilities(const PhysicsWorld *w){return w&&!w->faulted?w->backend.capabilities:0;}
 } // namespace veingine::physics

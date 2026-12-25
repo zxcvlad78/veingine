@@ -131,8 +131,8 @@ bool raycast(void *opaque,const Ray3D &ray,BackendHit3D *out){
     *out={uint32_t(slot),float(cb.m_closestHitFraction),vector(cb.m_hitPointWorld),vector(cb.m_hitNormalWorld),true};
     return true;
 }
-bool contacts(void *opaque,BackendContactVisitor visit,void *ctx){
-    auto &w=*static_cast<BulletWorld *>(opaque);if(!visit)return false;
+bool contacts(void *opaque,float max_separation,BackendContactVisitor visit,void *ctx){
+    auto &w=*static_cast<BulletWorld *>(opaque);if(!visit||!isfinite(max_separation)||max_separation<0)return false;
     const int manifolds=w.dispatcher->getNumManifolds();
     for(int i=0;i<manifolds;++i){
         const auto *m=w.dispatcher->getManifoldByIndexInternal(i);
@@ -143,7 +143,7 @@ bool contacts(void *opaque,BackendContactVisitor visit,void *ctx){
         for(int j=0;j<m->getNumContacts();++j){
             const auto &point=m->getContactPoint(j);
             const float distance=float(point.getDistance());
-            if(distance>0)continue; // speculative margin contact, not touch/penetration
+            if(distance>max_separation)continue; // only actual manifold points within the requested distance
             const BackendContact3D row{uint32_t(as),uint32_t(bs),vector(point.getPositionWorldOnA()),
                 vector(point.getPositionWorldOnB()),vector(point.m_normalWorldOnB),distance,float(point.getAppliedImpulse())};
             if(!visit(ctx,row))return true;
@@ -153,6 +153,6 @@ bool contacts(void *opaque,BackendContactVisitor visit,void *ctx){
 }
 }
 Backend3D bullet_backend(){
-    return {physics_backend_abi,sizeof(Backend3D),physics_capabilities_v2,create,destroy,add,remove,write,read,step,raycast,contacts,apply_load};
+    return {physics_backend_abi,sizeof(Backend3D),physics_capabilities_v3,create,destroy,add,remove,write,read,step,raycast,contacts,apply_load};
 }
 } // namespace veingine::physics

@@ -23,10 +23,23 @@ struct Demo {
     s::Hierarchy *hierarchy{};
     uint64_t *samples{},step_ns{};
     uint32_t samples_count{},sample_capacity{};
+    e::EcsEntity floor{};
+    uint64_t begins{},persists{},ends{};
+    bool track_contacts{};
 };
 void cleanup(Demo &d){
     sch::schedule_destroy(d.schedule);p::physics_destroy(d.physics);s::hierarchy_destroy(d.hierarchy);
     e::ecs_destroy(d.ecs);free(d.samples);
+}
+bool contact_event(void *opaque,const p::PhysicsContactEvent3D &event){
+    auto &d=*static_cast<Demo *>(opaque);
+    if(event.a!=d.floor&&event.b!=d.floor)return true;
+    switch(event.phase){
+    case p::ContactPhase::begin:++d.begins;break;
+    case p::ContactPhase::persist:++d.persists;break;
+    case p::ContactPhase::end:++d.ends;break;
+    }
+    return true;
 }
 bool fixed(e::EcsWorld *world,const sch::SystemFrame &frame,void *user){
     auto &d=*static_cast<Demo *>(user);
@@ -35,6 +48,7 @@ bool fixed(e::EcsWorld *world,const sch::SystemFrame &frame,void *user){
     if(!veingine::examples::monotonic_ns(&start))return false;
     const auto r=p::physics_step(d.physics);
     if(r.status!=p::PhysicsStatus::ok){fprintf(stderr,"Physics step: %s entity %u/%u\n",p::physics_status_text(r.status),r.entity.index,r.entity.generation);return false;}
+    if(d.track_contacts&&p::physics_visit_contact_events(d.physics,contact_event,&d).status!=p::PhysicsStatus::ok)return false;
     if(!veingine::examples::elapsed_ns(start,&elapsed)||d.samples_count>=d.sample_capacity)return false;
     d.samples[d.samples_count++]=elapsed;return true;
 }
@@ -68,13 +82,16 @@ bool count_contact(void *opaque,const p::PhysicsContact3D &c){
 }
 }
 int main(int argc,char **argv){
-    uint32_t bodies=64,ticks=180;
+    uint32_t bodies=64,ticks=180,release_mm=0;bool track=false;
     for(int i=1;i<argc;++i){
         if(!strcmp(argv[i],"--bodies")&&i+1<argc){if(!veingine::examples::bounded_decimal(argv[++i],10000,&bodies)||!bodies)return 2;}
         else if(!strcmp(argv[i],"--ticks")&&i+1<argc){if(!veingine::examples::bounded_decimal(argv[++i],1000,&ticks)||ticks<180)return 2;}
+        else if(!strcmp(argv[i],"--contact-events"))track=true;
+        else if(!strcmp(argv[i],"--contact-release-mm")&&i+1<argc){if(!veingine::examples::bounded_decimal(argv[++i],1000,&release_mm))return 2;}
         else return 2;
     }
-    Demo d{};d.step_ns=16666667;d.sample_capacity=ticks;
+    if(release_mm&&!track)return 2;
+    Demo d{};d.track_contacts=track;d.step_ns=16666667;d.sample_capacity=ticks;
     d.samples=static_cast<uint64_t *>(calloc(ticks,sizeof(uint64_t)));
     d.ecs=e::ecs_create({bodies+1,32,32});d.hierarchy=s::hierarchy_create(bodies+1);
     s::SceneComponents scene{};p::PhysicsComponents ids{};e::EcsEntity first{},floor{};bool ok=false;
@@ -85,11 +102,12 @@ int main(int argc,char **argv){
            e::ecs_reserve(d.ecs,{&ids.body,1},bodies+1)!=e::ECS_OK)break;
         failure="create bounded physics world";
         const uint32_t side=uint32_t(ceil(sqrt(double(bodies))));const float extent=float(side)+2;
-        const p::PhysicsConfig cfg{bodies+1,d.step_ns,{0,-9.81f,0},10,{4*extent+10,.01f,extent+1,.01f,100,100,100,20,4,0,0,20,0}};
+        const p::PhysicsConfig cfg{bodies+1,d.step_ns,{0,-9.81f,0},10,{4*extent+10,.01f,extent+1,.01f,100,100,100,20,4,0,0,20,0},track?bodies:0,float(release_mm)*.001f};
         d.physics=p::physics_create(d.ecs,scene,ids,cfg,p::bullet_backend());if(!d.physics)break;
         failure="spawn static floor";
         const p::RigidBody3D ground{p::Motion3D::static_body,0,.7f,0,0,0,1,1};
         if(!spawn(d,scene,ids,ground,{p::Shape3D::box,{extent,.5f,extent},.01f},{0,-.5f,0},&floor))break;
+        d.floor=floor;
         const p::RigidBody3D ball{p::Motion3D::dynamic_body,2,.7f,0,.02f,.02f,1,1};
         failure="spawn dynamic bodies";
         uint32_t spawned=0;
@@ -136,6 +154,11 @@ int main(int argc,char **argv){
         constexpr uint32_t warmup=20;
         const uint32_t count=ticks-warmup;auto *samples=d.samples+warmup;qsort(samples,count,sizeof(uint64_t),veingine::examples::compare_samples<uint64_t>);
         const auto stats=p::physics_stats(d.physics);
+        failure="real contact lifecycle does not match fixed scheduler";
+        if(track&&(stats.contact_step!=ticks||d.begins<bodies||!d.persists||d.begins-d.ends!=stats.contact_pairs))break;
+        if(track)printf("Contact events: begin=%llu persist=%llu end=%llu active=%u step=%llu\n",
+            static_cast<unsigned long long>(d.begins),static_cast<unsigned long long>(d.persists),static_cast<unsigned long long>(d.ends),
+            stats.contact_pairs,static_cast<unsigned long long>(stats.contact_step));
         printf("Physics demo: bodies=%u ticks=%u floor_contacts=%u first_y=%.5f core_bytes=%zu fixed_step_p50_us=%.2f p95_us=%.2f\n",
             stats.bodies,ticks,contacts.count,double(actual->matrix.values[13]),stats.core_allocated_bytes,
             double(samples[veingine::examples::percentile_index(count,50)])/1000,
