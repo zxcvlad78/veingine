@@ -10,4 +10,7 @@ EncodeStatus entity_encode_status(const Database *,ecs::EcsEntity,void *,size_t,
 EncodeStatus draft_encode_status(const Draft *,void *,size_t,size_t *);
 const Entry *find_entry(const Database *,const char *);
 bool draft_add_entry(Draft *,const Entry *);
+const schema::Property *find_property(const schema::Schema &,const char *key);
+void diagnose(DraftDiagnostic *,DraftError,const char *component=nullptr,const char *field=nullptr,
+              ecs::EcsStatus=ecs::ECS_INVALID);
 } // namespace veingine::ecsdb

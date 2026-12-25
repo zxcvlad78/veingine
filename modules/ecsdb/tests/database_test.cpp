@@ -43,9 +43,13 @@ static void dependency_validation(){
           e::ecs_require(w,swimmer,motion,nullptr)==e::ECS_OK,"invalid external require fixture");
     const d::Binding bindings[]{{&strict,motion},{&tag,swimmer}};
     auto *db=d::database_create(w,bindings,2,4096);auto *draft=d::draft_create(db);e::EcsEntity output{};
-    check(db&&draft&&d::draft_add(draft,"swimmer")&&d::draft_reserve_with(draft,{},1)==e::ECS_INVALID&&
-          d::draft_spawn(draft,&output)==e::ECS_INVALID&&e::ecs_stats(w).entities==0,
-          "implicit invalid zero default rejected before reserve or entity publication");
+    d::DraftDiagnostic diagnostic{};
+    using Error=d::DraftError;
+    check(db&&draft&&d::draft_add(draft,"swimmer")&&d::draft_reserve_with(draft,{},1,&diagnostic)==e::ECS_INVALID&&
+          diagnostic.code==Error::invalid_required_default&&!strcmp(diagnostic.component,"motion")&&
+          d::draft_spawn(draft,&output,&diagnostic)==e::ECS_INVALID&&diagnostic.code==Error::invalid_required_default&&
+          !strcmp(diagnostic.component,"motion")&&e::ecs_stats(w).entities==0,
+          "implicit invalid zero default diagnosed before reserve or entity publication");
     d::draft_reset(draft);
     check(d::draft_spawn_many_with(draft,{&motion,1},1,&output)==e::ECS_INVALID&&e::ecs_stats(w).entities==0,"extra native IDs cannot bypass reflected schema validation");
     check(d::draft_add(draft,"swimmer")&&d::draft_add(draft,"motion")&&
@@ -161,9 +165,65 @@ int main(int argc,char **argv){
     // marker tag entry precedes motion; locate bool after four-byte float.
     bytes[28]=2;check(!d::draft_decode(y,bytes,written),"reject invalid bool payload");bytes[28]=1;
     lua_settop(l,0);
-    const char *invalid[]{"return {motion={unknown=1}}","return {unknown={}}","return {motion={active=1}}","return {motion={label='a\\0b'}}","return {motion={serial=2^64}}","return {motion={speed=0/0}}","return {motion={speed=1e-300}}","return {motion={serial=1.5}}","return {motion={serial=-1}}"};
-    for(const auto *code:invalid){check(luaL_dostring(l,code)==0&&!d::draft_read_lua(x,l,-1),"strict Lua rejection");lua_settop(l,0);}
-    check(d::draft_add(x,"motion")&&d::draft_property(x,"motion","speed","-1")&&!d::draft_value(x,"motion")&&d::draft_spawn(x,&first)==e::ECS_INVALID,"domain invariant checked before spawn");
+    using Error=d::DraftError;
+    struct Invalid {const char *code;Error error;const char *component,*field;};
+    const Invalid invalid[]{
+        {"return {motion={unknown=1}}",Error::unknown_field,"motion","unknown"},
+        {"return {unknown={}}",Error::unknown_component,"unknown",""},
+        {"return {motion={active=1}}",Error::wrong_value_type,"motion","active"},
+        {"return {motion={label='a\\0b'}}",Error::invalid_value,"motion","label"},
+        {"return {motion={serial=2^64}}",Error::invalid_value,"motion","serial"},
+        {"return {motion={speed=0/0}}",Error::invalid_value,"motion","speed"},
+        {"return {motion={speed=1e-300}}",Error::invalid_value,"motion","speed"},
+        {"return {motion={serial=1.5}}",Error::invalid_value,"motion","serial"},
+        {"return {motion={serial=-1}}",Error::invalid_value,"motion","serial"},
+        {"return {motion={speed=-1}}",Error::invalid_component_value,"motion",""},
+        {"return {motion=2}",Error::expected_table,"motion",""},
+        {"return {[3]={}}",Error::invalid_component_key,"",""},
+        {"return {motion={[2]=true}}",Error::invalid_field_key,"motion",""},
+        {"return {motion={speed='3'}}",Error::wrong_value_type,"motion","speed"},
+        {"return 5",Error::expected_table,"",""}
+    };
+    d::DraftDiagnostic diagnostic{};
+    d::draft_reset(x);
+    for(const auto &item:invalid){
+        check(d::draft_add(x,"swimmer"),"prior valid draft before rejection");
+        lua_pushinteger(l,19);
+        check(luaL_dostring(l,item.code)==0,"diagnostic fixture");
+        const int top=lua_gettop(l);
+        check(!d::draft_read_lua(x,l,-1,&diagnostic)&&diagnostic.code==item.error&&
+              !strcmp(diagnostic.component,item.component)&&!strcmp(diagnostic.field,item.field)&&
+              lua_gettop(l)==top&&lua_tointeger(l,1)==19&&!d::draft_value(x,"swimmer")&&!d::draft_value(x,"motion"),
+              "strict Lua rejection reports location, preserves stack and resets draft");
+        lua_settop(l,0);
+    }
+    char long_key[256];memset(long_key,'x',sizeof(long_key)-1);long_key[0]='\n';long_key[sizeof(long_key)-1]=0;
+    lua_newtable(l);lua_pushstring(l,long_key);lua_newtable(l);lua_rawset(l,-3);
+    check(!d::draft_read_lua(x,l,-1,&diagnostic)&&diagnostic.code==Error::unknown_component&&diagnostic.truncated&&
+        diagnostic.component[0]=='?'&&strlen(diagnostic.component)==d::draft_diagnostic_key_capacity-1,"bounded sanitized key excerpt");
+    lua_settop(l,0);
+    char tiny[5]{};
+    check(!d::draft_diagnostic_format(diagnostic,tiny,sizeof(tiny))&&tiny[4]==0,"tiny message storage remains terminated");
+    char formatted[256]{};
+    check(d::draft_diagnostic_format(diagnostic,formatted,sizeof(formatted))&&strstr(formatted,"key truncated")&&
+        !strchr(formatted,'\n'),"formatted diagnostic safe to log");
+    check(luaL_dostring(l,"return {motion={speed=2}}")==0&&d::draft_read_lua(x,l,-1,&diagnostic)&&
+        diagnostic.code==Error::none&&!*diagnostic.component&&!*diagnostic.field&&!diagnostic.truncated,
+        "success clears prior diagnostic");
+    lua_settop(l,0);d::draft_reset(x);
+    check(!d::draft_add(x,"missing",&diagnostic)&&diagnostic.code==Error::unknown_component&&
+        !d::draft_property(x,"motion","speed","1",&diagnostic)&&diagnostic.code==Error::component_not_present,
+        "native lookup diagnostics");
+    check(d::draft_add(x,"motion",&diagnostic)&&!d::draft_add(x,"motion",&diagnostic)&&diagnostic.code==Error::duplicate_component&&
+        !d::draft_property(x,"motion","missing","1",&diagnostic)&&diagnostic.code==Error::unknown_field&&
+        !d::draft_property(x,"motion","speed","inf",&diagnostic)&&diagnostic.code==Error::invalid_value&&
+        static_cast<const MotionA *>(d::draft_value(x,"motion"))->speed==defaults_a.speed,
+        "native failures preserve existing component value");
+    const auto previous=first;
+    check(d::draft_property(x,"motion","speed","-1",&diagnostic)&&diagnostic.code==Error::none&&
+        !d::draft_value(x,"motion")&&d::draft_spawn(x,&first,&diagnostic)==e::ECS_INVALID&&
+        diagnostic.code==Error::invalid_component_value&&!strcmp(diagnostic.component,"motion")&&first==previous,
+        "domain invariant diagnostics checked before spawn and output unchanged");
     d::draft_reset(x);
     check(d::draft_add(x,"swimmer")&&d::draft_spawn(x,&first)==e::ECS_OK&&!e::ecs_has(a,first,ma)&&e::ecs_has(a,first,ta),"no forced actor/resource fields");
     d::draft_reset(x);MotionA native{3,true,42,"custom"};
@@ -174,7 +234,7 @@ int main(int argc,char **argv){
     check(d::draft_spawn_many_with(x,{&ma,1},1,&first)==e::ECS_INVALID,"duplicate reflected and native ID rejected");
     for(auto entity:group){const auto *motion=static_cast<const MotionA *>(e::ecs_get_const(a,entity,ma));check(motion&&motion->speed==3&&motion->serial==42&&!e::ecs_has(a,entity,ta)&&e::ecs_has(a,entity,native_only),"bulk correct actual data without implicit other type");}
     const auto live=e::ecs_stats(a).entities; e::EcsEntity overflow[20]{};
-    check(d::draft_spawn_many(x,20,overflow)==e::ECS_LIMIT&&e::ecs_stats(a).entities==live,"bulk capacity failure atomic");
+    check(d::draft_spawn_many(x,20,overflow,&diagnostic)==e::ECS_LIMIT&&diagnostic.code==Error::ecs_failure&&diagnostic.ecs_status==e::ECS_LIMIT&&e::ecs_stats(a).entities==live,"bulk capacity failure atomic");
     lua_close(l);d::draft_destroy(x);d::draft_destroy(y);d::database_destroy(da);d::database_destroy(db);e::ecs_destroy(a);e::ecs_destroy(b);
     puts("ECSDB composition, reflection, Lua, canonical wire, and strict rollback passed");
 }

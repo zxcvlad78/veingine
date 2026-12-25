@@ -42,13 +42,26 @@ bool draft_add_entry(Draft *a,const Entry *e){
     if(s.storage.size){if(s.initial)memcpy(a->bytes+e->native_offset,s.initial,s.storage.size);else memset(a->bytes+e->native_offset,0,s.storage.size);}
     a->present[i]=1;return true;
 }
-bool draft_add(Draft *a,const char *key){return a&&draft_add_entry(a,find_entry(a->db,key));}
-bool draft_property(Draft *a,const char *key,const char *field,const char *value){
-    if(!a||!field||!value)return false;
-    const auto *e=find_entry(a->db,key);if(!e||!a->present[schema::registry_index(a->db,e)])return false;
-    const auto &s=*e->binding.schema;
-    for(uint32_t i=0;i<s.property_count;++i)if(!strcmp(field,s.properties[i].key))return schema::property_parse(s.properties[i],a->bytes+e->native_offset,value);
-    return false;
+bool draft_add(Draft *a,const char *key,DraftDiagnostic *diagnostic){
+    if(diagnostic)*diagnostic={};
+    if(!a||!key||!*key){diagnose(diagnostic,DraftError::invalid_argument);return false;}
+    const auto *e=find_entry(a->db,key);
+    if(!e){diagnose(diagnostic,DraftError::unknown_component,key);return false;}
+    if(!draft_add_entry(a,e)){diagnose(diagnostic,DraftError::duplicate_component,key);return false;}
+    return true;
+}
+bool draft_property(Draft *a,const char *key,const char *field,const char *value,DraftDiagnostic *diagnostic){
+    if(diagnostic)*diagnostic={};
+    if(!a||!key||!*key||!field||!*field||!value){diagnose(diagnostic,DraftError::invalid_argument,key,field);return false;}
+    const auto *e=find_entry(a->db,key);
+    if(!e){diagnose(diagnostic,DraftError::unknown_component,key);return false;}
+    if(!a->present[schema::registry_index(a->db,e)]){diagnose(diagnostic,DraftError::component_not_present,key);return false;}
+    const auto *property=find_property(*e->binding.schema,field);
+    if(!property){diagnose(diagnostic,DraftError::unknown_field,key,field);return false;}
+    if(!schema::property_parse(*property,a->bytes+e->native_offset,value)){
+        diagnose(diagnostic,DraftError::invalid_value,key,field);return false;
+    }
+    return true;
 }
 bool draft_set_native(Draft *a,uint32_t i,const void *value){
     if(!a||i>=database_count(a->db))return false;
@@ -70,16 +83,22 @@ namespace {
 // Actual ECS closure validation: explicit values and implicit requirement
 // defaults go through the same schema; a zero default is not silently treated
 // as the schema's (possibly different) authored initial value.
+struct InitialValidation {Draft *draft;DraftDiagnostic *diagnostic;};
 bool check_initial(ecs::EcsComponent id,const void *value,void *context){
-    auto &a=*static_cast<Draft *>(context);const auto *e=schema::registry_find_component(a.db,id);
+    const auto &validation=*static_cast<const InitialValidation *>(context);
+    auto &a=*validation.draft;const auto *e=schema::registry_find_component(a.db,id);
     if(!e)return true;
     const auto &s=*e->binding.schema;
     if(!value&&s.storage.size){memset(a.bytes+e->native_offset,0,s.storage.size);value=a.bytes+e->native_offset;}
-    return schema::schema_value_valid(s,value);
+    if(!schema::schema_value_valid(s,value)){
+        diagnose(validation.diagnostic,DraftError::invalid_required_default,s.key);
+        return false;
+    }
+    return true;
 }
 }
 namespace {
-ecs::EcsStatus draft_composition(Draft *a,ecs::EcsTypes extra,ecs::EcsTypes *composition){
+ecs::EcsStatus draft_composition(Draft *a,ecs::EcsTypes extra,ecs::EcsTypes *composition,DraftDiagnostic *diagnostic){
     if(!a||(extra.count&&!extra.ids))return ecs::ECS_INVALID;
     if(extra.count>a->component_capacity)return ecs::ECS_LIMIT;
     for(uint32_t i=1;i<extra.count;++i)if(extra.ids[i]<=extra.ids[i-1])return ecs::ECS_INVALID;
@@ -87,12 +106,16 @@ ecs::EcsStatus draft_composition(Draft *a,ecs::EcsTypes extra,ecs::EcsTypes *com
     const auto total=database_count(a->db);uint32_t n=0;
     for(uint32_t i=0;i<total;++i)if(a->present[i]){
         const auto &e=*schema::registry_entry(a->db,i);
-        if(!schema::schema_value_valid(*e.binding.schema,e.binding.schema->storage.size?a->bytes+e.native_offset:nullptr))return ecs::ECS_INVALID;
+        if(!schema::schema_value_valid(*e.binding.schema,e.binding.schema->storage.size?a->bytes+e.native_offset:nullptr)){
+            diagnose(diagnostic,DraftError::invalid_component_value,e.binding.schema->key);return ecs::ECS_INVALID;
+        }
         a->components[n++]=e.binding.component;
     }
     if(extra.count>a->component_capacity-n)return ecs::ECS_LIMIT;
     for(uint32_t i=0;i<extra.count;++i){
-        if(schema::registry_find_component(a->db,extra.ids[i]))return ecs::ECS_INVALID;
+        if(const auto *e=schema::registry_find_component(a->db,extra.ids[i])){
+            diagnose(diagnostic,DraftError::invalid_composition,e->binding.schema->key);return ecs::ECS_INVALID;
+        }
         a->components[n++]=extra.ids[i];
     }
     qsort(a->components,n,sizeof(*a->components),id_compare);
@@ -107,19 +130,36 @@ ecs::EcsStatus draft_composition(Draft *a,ecs::EcsTypes extra,ecs::EcsTypes *com
     *composition={a->components,n};return ecs::ECS_OK;
 }
 }
-ecs::EcsStatus draft_reserve_with(Draft *a,ecs::EcsTypes extra,uint32_t capacity){
-    ecs::EcsTypes composition{};const auto rc=draft_composition(a,extra,&composition);
-    return rc==ecs::ECS_OK?ecs::ecs_reserve_values(schema::registry_world(a->db),composition,a->initials,capacity,check_initial,a):rc;
+namespace {
+ecs::EcsStatus report_status(ecs::EcsStatus status,DraftDiagnostic *diagnostic,DraftError code){
+    if(status!=ecs::ECS_OK&&diagnostic&&diagnostic->code==DraftError::none)
+        diagnose(diagnostic,code,nullptr,nullptr,status);
+    return status;
 }
-ecs::EcsStatus draft_spawn_many_with(Draft *a,ecs::EcsTypes extra,uint32_t count,ecs::EcsEntity *out){
-    if(!out||!count||size_t(count)>SIZE_MAX/sizeof(*out))return ecs::ECS_INVALID;
-    ecs::EcsTypes composition{};const auto rc=draft_composition(a,extra,&composition);
-    return rc==ecs::ECS_OK?ecs::ecs_spawn_many_values(schema::registry_world(a->db),composition,a->initials,count,out,check_initial,a):rc;
 }
-ecs::EcsStatus draft_spawn_many(Draft *a,uint32_t count,ecs::EcsEntity *out){return draft_spawn_many_with(a,{},count,out);}
-ecs::EcsStatus draft_spawn(Draft *a,ecs::EcsEntity *out){
-    if(!out)return ecs::ECS_INVALID;
-    ecs::EcsEntity entity{};const auto status=draft_spawn_many(a,1,&entity);
+ecs::EcsStatus draft_reserve_with(Draft *a,ecs::EcsTypes extra,uint32_t capacity,DraftDiagnostic *diagnostic){
+    if(diagnostic)*diagnostic={};
+    ecs::EcsTypes composition{};const auto rc=draft_composition(a,extra,&composition,diagnostic);
+    if(rc!=ecs::ECS_OK)return report_status(rc,diagnostic,DraftError::invalid_composition);
+    InitialValidation validation{a,diagnostic};
+    return report_status(ecs::ecs_reserve_values(schema::registry_world(a->db),composition,a->initials,capacity,check_initial,&validation),
+                         diagnostic,DraftError::ecs_failure);
+}
+ecs::EcsStatus draft_spawn_many_with(Draft *a,ecs::EcsTypes extra,uint32_t count,ecs::EcsEntity *out,DraftDiagnostic *diagnostic){
+    if(diagnostic)*diagnostic={};
+    if(!out||!count||size_t(count)>SIZE_MAX/sizeof(*out)){
+        diagnose(diagnostic,DraftError::invalid_argument);return ecs::ECS_INVALID;
+    }
+    ecs::EcsTypes composition{};const auto rc=draft_composition(a,extra,&composition,diagnostic);
+    if(rc!=ecs::ECS_OK)return report_status(rc,diagnostic,DraftError::invalid_composition);
+    InitialValidation validation{a,diagnostic};
+    return report_status(ecs::ecs_spawn_many_values(schema::registry_world(a->db),composition,a->initials,count,out,check_initial,&validation),
+                         diagnostic,DraftError::ecs_failure);
+}
+ecs::EcsStatus draft_spawn_many(Draft *a,uint32_t count,ecs::EcsEntity *out,DraftDiagnostic *diagnostic){return draft_spawn_many_with(a,{},count,out,diagnostic);}
+ecs::EcsStatus draft_spawn(Draft *a,ecs::EcsEntity *out,DraftDiagnostic *diagnostic){
+    if(!out){diagnose(diagnostic,DraftError::invalid_argument);return ecs::ECS_INVALID;}
+    ecs::EcsEntity entity{};const auto status=draft_spawn_many(a,1,&entity,diagnostic);
     if(status==ecs::ECS_OK)*out=entity;
     return status;
 }

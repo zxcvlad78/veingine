@@ -2,7 +2,7 @@
 
 The database is an immutable reflection-to-ECS binding, not another simulation database. The ECS world owns component values. `schema::Schema` declares the stable name, typed reflected fields, defaults, storage descriptor and optional pure native invariant once; `ecsdb::Binding` associates this schema with an already registered world-local component ID. Existing ECS `ecs_require` remains the sole authority for insertion dependencies. A registry never creates a second storage pool of live entities.
 
-A reusable, aligned `Draft` represents an external composition before publication. Lua can author `{motion={speed=2.25}, swimmer={}}`; a tag is a real zero-byte component, not a kind dispatch. `draft_value` exposes validated native prototype bytes for a bounded asset loader. A draft can spawn actual ECS membership atomically with ECS dependencies; reflected data is applied after successful ECS spawn. No string matching or reflection is needed in hot ECS queries.
+A reusable, aligned `Draft` represents an external composition before publication. Lua can author `{motion={speed=2.25}, swimmer={}}`; a tag is a real zero-byte component, not a kind dispatch. `draft_value` exposes validated native prototype bytes for a bounded asset loader. A draft can spawn actual ECS membership atomically with ECS dependencies; reflected data initializes the actual dense/sparse storage during the ECS transaction. No string matching or reflection is needed in hot ECS queries.
 
 The component codec is in `schema`, so ECSDB compositions, net replication, and level persistence reuse the same portable little-endian payload. Schema signatures include stable name, explicit semantic version, property key/type/order and text capacity—not host memory offsets, storage strategy, or ECS IDs. They detect compatibility mismatches, not cryptographic authenticity. Text uses zero-padded fixed-width UTF-8 bytes; scalar values exclude native padding; tags encode to zero bytes. Decode stages and validates, then publishes. Native unreflected fields are preserved in net updates. New level format V3 writes binary payloads; legacy V1/V2 loading is retained solely for old documents. Net snapshot messages now use a matching schema fingerprint; old packets are deliberately incompatible. Transport sequence and authority remain independent from component reflection.
 
@@ -21,3 +21,30 @@ Native `scene::transform_schema()` lives in the owning scene module, provides th
 Portable registry entries cache the exact payload size after validation. `registry_wire_encode/decode` reuse this metadata with the same primitive/native validation, rather than recalculating structural widths for every entity. Net `ReplicaFilter` is an explicit pure per-peer interest policy evaluated before packet entity IDs/data are written, with the packet limit applied to selected entities. Session receive pins the locally selected transport peer slot/generation; this is not account authentication. Game-specific fog/ownership policy still belongs to the authoritative match layer.
 
 Typed RPC (`rpc/typed.hpp`) is an opt-in data-driven layer over the existing bounded raw RPC transport. Registered method keys derive stable sorted projection IDs; request and response use the same Schema Registry/portable codec, method signature includes name/direction and both schemas. `typed_poll` returns validated, borrowed native values only; wrong direction, mismatched signature, malformed payload or invalid native domain value cannot become a valid application event. Error status has no typed payload. One reusable registry wire/native buffer per endpoint, no per-call allocation. Game/account authority still belongs in authoritative match command handler, not just transport direction.
+
+
+## Authored component diagnostics
+
+`draft_read_lua`, `draft_add`, `draft_property`, `draft_reserve_with` and
+the `draft_spawn*` functions accept an optional caller-owned `DraftDiagnostic*`.
+Existing call sites can omit it. Each call resets the diagnostic on success.
+Failure reports a stable `DraftError`, relevant component and field when
+known, and the original ECS status for runtime/capacity failures. For example,
+an unknown key may produce
+`unknown field component=motion field=acceleraton`.
+Wrong Lua types, invalid numeric/text values and whole-component native
+invariants are distinct errors; required-component default failures identify
+the particular required component. Native field editing still permits an
+intermediate draft violating cross-field invariants until validation/spawn.
+
+Diagnostics copy only bounded, sanitized key excerpts (95 characters plus
+NUL per key); arbitrary authored values or Lua pointers are never retained.
+Truncation is indicated explicitly. `draft_diagnostic_format` writes into the
+caller's buffer and returns false if the formatted message will not fit.
+The Lua parser still restores the original stack and resets the entire draft
+on invalid input. Native property failure leaves previously authored fields
+unchanged; spawn/reserve preserve their existing atomic entity guarantees.
+Veinbash's actual prefab and map-instance loaders propagate the diagnostic
+via the existing protected Lua error path with the prefab/instance context.
+No runtime reflection lookup, allocation or string formatting is added to
+ECS iteration; diagnostics are for authoring, validation and developer APIs.

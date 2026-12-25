@@ -6,5 +6,5 @@ namespace veingine::ecsdb {
 // Defaults are supplied by the same native schema. Rejects unknown fields,
 // coercions, embedded NUL, and inexact Lua integers; uint64 text is supported.
 // Run inside a protected Lua frame; draft is reset on invalid input.
-bool draft_read_lua(Draft *, lua_State *, int table);
+bool draft_read_lua(Draft *, lua_State *, int table,DraftDiagnostic *diagnostic=nullptr);
 } // namespace veingine::ecsdb

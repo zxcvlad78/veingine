@@ -154,6 +154,13 @@ bool find_catalog(const PrefabDefinition *const *defs,uint32_t count,const char 
     if(lo==count||strcmp(defs[lo]->id,id))return false;
     *index=lo;return true;
 }
+void require_component_table(lua_State *l,ecsdb::Draft *draft,const char *context){
+    ecsdb::DraftDiagnostic diagnostic{};
+    if(ecsdb::draft_read_lua(draft,l,-1,&diagnostic))return;
+    char detail[256]{};
+    ecsdb::draft_diagnostic_format(diagnostic,detail,sizeof(detail));
+    luaL_error(l,"%s: %s",context,detail);
+}
 void parse_prefabs(lua_State *l,Parse &p,int root){
     auto &data=p.data;
     data.prefab_count=array(l,p,root,"prefabs",data.prefab_count);
@@ -163,7 +170,7 @@ void parse_prefabs(lua_State *l,Parse &p,int root){
         const char *const allowed[]{"id","components"};keys(l,t,allowed);
         PrefabDefinition prefab{};prefab.id=string_field(l,p,t,"id",StringKind::key,true);
         field(l,t,"components");
-        require(l,ecsdb::draft_read_lua(p.draft,l,-1),"invalid prefab component table");lua_pop(l,1);
+        require_component_table(l,p.draft,prefab.id);lua_pop(l,1);
         const auto *health=static_cast<const Health *>(ecsdb::draft_value(p.draft,health_schema.key));
         const auto *motion=static_cast<const Motion *>(ecsdb::draft_value(p.draft,motion_schema.key));
         const auto *appearance=static_cast<const Appearance *>(ecsdb::draft_value(p.draft,appearance_schema.key));
@@ -426,7 +433,7 @@ void map_objects(lua_State *l, Parse &p, int map) {
         if(!lua_isnil(l,-1)){
             require(l,named&&lua_type(l,-1)==LUA_TTABLE,"map instance components require a named prefab");
             const char *const overrides[]{"footprint"};keys(l,lua_gettop(l),overrides);
-            require(l,ecsdb::draft_read_lua(p.draft,l,-1),"invalid native map instance footprint");
+            require_component_table(l,p.draft,"map instance components");
             const auto *shape=static_cast<const Footprint *>(ecsdb::draft_value(p.draft,footprint_schema.key));
             require(l,shape&&(!p.copying||prefab_footprint(*map_object_prefab(data,object))),"instance footprint requires shared native Footprint");
             object.width=shape->width;object.depth=shape->depth;object.foundation_max_height_delta=shape->foundation_max_height_delta;

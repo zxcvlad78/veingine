@@ -422,3 +422,7 @@
 - [x] Owner selected GPL-3.0-only for publicly released original Veingine code. Add standard GPL license and explicit separately licensed third-party asset policy.
 - [x] Preflight tracked master history (5060 blobs, 4413 text-like secret scan, no candidate secrets or >=100 MiB blobs). Owner explicitly chose full tracked repository including Veinbash after unresolved third-party asset license warning; retain notices and leave untracked files and private archive branch local.
 - [x] Tracked master published to [zxcvlad78/veingine](https://github.com/zxcvlad78/veingine), PUBLIC, default master, remote commit and actual LICENSE blob verified. GitHub license API identifies GPL-3.0; README explicitly states GPL-3.0-only. Fresh remote checkout/build not repeated; prior tested source checkpoint supplies core validation. Full source publication is not a distributable game release; review third-party content before packaged releases.
+
+### 25 декабря 23:58 — ECSDB developer diagnostics
+- [x] Optional structured native/Lua draft diagnostics, shared schema/property validation, explicit context and bounded key excerpts, actual Veinbash content errors, rollback/stack/default/capacity tests. Core49/49 + sanitizer49/49 and actual game content Werror1/1.
+- [ ] Next real shared trusted C ABI integration; C and C++ working example with generation, lifetimes, version, status and schema-based composition. C# managed host later. Continue core renderer/physics backlog before editor.

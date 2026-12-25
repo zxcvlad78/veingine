@@ -298,6 +298,15 @@ return {version=3,prefabs={
             "return {version=3,prefabs={{id='bad id',components={identity={name='R'},item_mass={unit_mass=1}}}},map={columns=1,rows=1,cell_size=10,costs="
     "{1},starts={}}}",
             "invalid stable key");
+    {
+        const auto *old=c.strings;
+        const char invalid_prefab[]="return {version=3,prefabs={{id='diagnostic_fixture',components={item_mass={unused=true}}}},map={columns=1,rows=1,cell_size=10,costs={1},starts={}}}";
+        check(!load(&c,invalid_prefab,error,sizeof(error))&&c.strings==old&&
+              strstr(error,"diagnostic_fixture")&&strstr(error,"unknown field")&&
+              strstr(error,"component=item_mass")&&strstr(error,"field=unused"),
+              "actual content load reports prefab, component and field without replacing old content",error);
+        printf("Veinbash diagnostic: %s\n",error);
+    }
     invalid(&c, "while true do end", "restricted instruction budget");
     const auto *old = c.strings;
     auto restricted = limits;
