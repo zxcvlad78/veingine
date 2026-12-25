@@ -5,7 +5,7 @@ namespace veingine::physics {
 
 struct PhysicsWorld;
 enum class PhysicsStatus : uint8_t {
-    ok,invalid,invalid_body,invalid_transform,capacity,backend_failed,faulted,stale,unsupported,busy
+    ok,invalid,invalid_body,invalid_transform,capacity,backend_failed,faulted,stale,unsupported,busy,invalid_load
 };
 struct PhysicsResult {
     PhysicsStatus status{};
@@ -32,7 +32,8 @@ struct PhysicsHit3D {
 // Owner-thread only. World and registered components must outlive PhysicsWorld.
 // One physics world per governed ECS body set. No simultaneous ECS mutations.
 // Fixed tick: preflight actual ECS data, sync changed/new/removed bodies, step
-// backend once, validate all dynamic results, then publish Transform/Velocity.
+// apply queued loads, step once, validate all dynamic results, and publish
+// Transform/Velocity and consume loads together. Failed ticks preserve loads.
 // Root/unscaled transforms only in v1; collisions have explicit authored sizes.
 PhysicsWorld *physics_create(ecs::EcsWorld *,const scene::SceneComponents &,const PhysicsComponents &,
                              const PhysicsConfig &,const Backend3D &);

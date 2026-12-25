@@ -66,6 +66,9 @@ PhysicsResult step_internal(PhysicsWorld *w){
     // All ECS input validation and capacity preflight precede backend mutation.
     uint32_t count{};const auto preflight=gather(*w,&count);
     if(preflight.status!=PhysicsStatus::ok)return preflight;
+    detail::LoadBatch loads{};
+    const auto load_preflight=detail::gather_loads(*w,&loads);
+    if(load_preflight.status!=PhysicsStatus::ok)return load_preflight;
     for(uint32_t i=0;i<w->count;++i)w->slots[w->active[i]].seen=false;
     for(uint32_t i=0;i<count;++i){
         auto &r=w->rows[i];
@@ -84,6 +87,8 @@ PhysicsResult step_internal(PhysicsWorld *w){
             if(!detail::state_matches(s,r)&&!w->backend.write(w->context,r.slot,r.state))return fault(*w,r.entity);
         }
     }
+    const auto applied=detail::apply_loads(*w,loads);
+    if(applied.status!=PhysicsStatus::ok)return fault(*w,applied.entity);
     const float dt=float(double(w->config.fixed_step_ns)*1e-9);
     if(!w->backend.step(w->context,dt))return fault(*w);
     // Staged dynamic outputs: all validated before any native ECS write.
@@ -103,6 +108,7 @@ PhysicsResult step_internal(PhysicsWorld *w){
         // outputs are committed once, the backend is only a solver cache.
         w->slots[r.slot].last={{r.transform->translation,r.transform->rotation},*r.velocity};
     }
+    detail::consume_loads(loads);
     return {};
 }
 }

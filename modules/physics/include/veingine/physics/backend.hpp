@@ -8,6 +8,8 @@ namespace veingine::physics {
 struct PhysicsLimits3D {
     float max_position{},min_extent{},max_extent{},min_mass{},max_mass{};
     float max_linear_speed{},max_angular_speed{},max_acceleration{},max_friction{};
+    // Explicit magnitude budgets (0 disables that load channel).
+    float max_force{},max_torque{},max_impulse{},max_angular_impulse{};
 };
 struct PhysicsConfig {
     uint32_t max_bodies{};
@@ -36,8 +38,8 @@ struct BackendContact3D {
 };
 using BackendContactVisitor=bool (*)(void *,const BackendContact3D &);
 // A capability bit is present iff its callback is provided.
-inline constexpr uint32_t physics_rays=1u,physics_contacts=2u;
-inline constexpr uint32_t physics_capabilities_v1=physics_rays|physics_contacts;
+inline constexpr uint32_t physics_rays=1u,physics_contacts=2u,physics_loads=4u;
+inline constexpr uint32_t physics_capabilities_v2=physics_rays|physics_contacts|physics_loads;
 
 // Trusted, in-process backend contract. The core assigns bounded slot indices;
 // no ECS pointers or persistent IDs cross this boundary. Table is copied at
@@ -45,7 +47,7 @@ inline constexpr uint32_t physics_capabilities_v1=physics_rays|physics_contacts;
 // Callbacks must not throw or reenter the owner world.
 // Backend failure makes that physics world unusable until recreated. A
 // failing operation must leave the context destroyable, never publish ECS.
-inline constexpr uint32_t physics_backend_abi=1;
+inline constexpr uint32_t physics_backend_abi=2;
 struct Backend3D {
     uint32_t version{},size{},capabilities{};
     void *(*create)(const PhysicsConfig &){};
@@ -59,6 +61,8 @@ struct Backend3D {
     // Visit actual contacts in the last solver step. False visitor return
     // stops normally; backend false means an error.
     bool (*contacts)(void *,BackendContactVisitor,void *){};
+    // Only nonzero, validated loads for dynamic bodies, just before step.
+    bool (*apply_load)(void *,uint32_t slot,const Load3D &){};
 };
 bool physics_backend_valid(const Backend3D &);
 

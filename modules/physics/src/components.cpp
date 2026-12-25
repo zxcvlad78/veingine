@@ -7,22 +7,24 @@ namespace veingine::physics {
 ecs::EcsStatus physics_register(ecs::EcsWorld *w,const scene::SceneComponents &scene_ids,PhysicsComponents *out) {
     if(!out||!scene::scene_components_valid(w,scene_ids))return ecs::ECS_INVALID;
     const ecs::EcsComponentDesc descs[]{
-        rigid_body_schema().storage,collider_schema().storage,velocity_schema().storage
+        rigid_body_schema().storage,collider_schema().storage,velocity_schema().storage,load_schema().storage
     };
     const scene::Transform identity{};
     const ecs::EcsBundleRequirement req[]{
-        {0,1,true,collider_schema().initial},{0,2,true,velocity_schema().initial},{0,scene_ids.local,false,&identity}
+        {0,1,true,collider_schema().initial},{0,2,true,velocity_schema().initial},{0,scene_ids.local,false,&identity},
+        {3,0,true,rigid_body_schema().initial}
     };
-    ecs::EcsComponent ids[3]{};
-    const auto status=ecs::ecs_register_bundle(w,descs,3,req,3,ids);
-    if(status==ecs::ECS_OK)*out={ids[0],ids[1],ids[2]};
+    ecs::EcsComponent ids[4]{};
+    const auto status=ecs::ecs_register_bundle(w,descs,4,req,4,ids);
+    if(status==ecs::ECS_OK)*out={ids[0],ids[1],ids[2],ids[3]};
     return status;
 }
 bool physics_components_valid(const ecs::EcsWorld *w,const scene::SceneComponents &s,const PhysicsComponents &p) {
     return scene::scene_components_valid(w,s)&&p.body!=p.collider&&p.body!=p.velocity&&p.collider!=p.velocity&&
         ecs::ecs_component_matches(w,p.body,rigid_body_schema().storage)&&
         ecs::ecs_component_matches(w,p.collider,collider_schema().storage)&&
-        ecs::ecs_component_matches(w,p.velocity,velocity_schema().storage);
+        ecs::ecs_component_matches(w,p.velocity,velocity_schema().storage)&&
+        ecs::ecs_component_matches(w,p.load,load_schema().storage);
 }
 bool rigid_body_valid(const RigidBody3D &b) {
     if(!isfinite(b.mass)||!isfinite(b.friction)||!isfinite(b.restitution)||
@@ -49,6 +51,11 @@ bool collider_valid(const Collider3D &c){
 bool velocity_valid(const Velocity3D &v){
     const auto a=v.linear,b=v.angular;
     return isfinite(a.x)&&isfinite(a.y)&&isfinite(a.z)&&isfinite(b.x)&&isfinite(b.y)&&isfinite(b.z);
+}
+bool load_valid(const Load3D &l){
+    const scene::Vec3 vectors[]{l.force,l.torque,l.impulse,l.angular_impulse};
+    for(const auto v:vectors)if(!isfinite(v.x)||!isfinite(v.y)||!isfinite(v.z))return false;
+    return true;
 }
 bool physics_body_valid(const RigidBody3D &b,const Collider3D &c){return rigid_body_valid(b)&&collider_valid(c);}
 } // namespace veingine::physics

@@ -30,7 +30,7 @@ static Fixture fixture(){
 }
 static p::PhysicsConfig config(uint32_t capacity){
     // Authored test environment, all dimensional bounds explicit.
-    return {capacity,16666667,{0,-9.81f,0},10,{1000,.01f,100,.01f,10000,150,100,100,4}};
+    return {capacity,16666667,{0,-9.81f,0},10,{1000,.01f,100,.01f,10000,150,100,100,4,1000,100,100,100}};
 }
 static p::RigidBody3D body(p::Motion3D motion,uint32_t group=1,uint32_t mask=1){
     return {motion,motion==p::Motion3D::dynamic_body?2.f:0.f,.7f,0,0,0,group,mask};
@@ -80,12 +80,12 @@ static bool contact(void *opaque,const p::PhysicsContact3D &c){
 static void reflection(Fixture &f){
     namespace schema=veingine::schema;
     check(schema::schema_valid(p::rigid_body_schema())&&schema::schema_valid(p::collider_schema())&&
-        schema::schema_valid(p::velocity_schema()),"native schemas validated");
+        schema::schema_valid(p::velocity_schema())&&schema::schema_valid(p::load_schema()),"native schemas validated");
     check(!schema::schema_default_valid(p::rigid_body_schema())&&!schema::schema_default_valid(p::collider_schema())&&
-        schema::schema_default_valid(p::velocity_schema()),"no invisible body or collider defaults");
+        schema::schema_default_valid(p::velocity_schema())&&schema::schema_default_valid(p::load_schema()),"no invisible body or collider defaults");
     const schema::ComponentBinding bindings[]{{&s::transform_schema(),f.scene.local},{&p::rigid_body_schema(),f.ids.body},
-        {&p::collider_schema(),f.ids.collider},{&p::velocity_schema(),f.ids.velocity}};
-    auto *registry=schema::registry_bind(f.ecs,bindings,4,1024);check(registry&&schema::registry_count(registry)==4,"actual shared registry/physics bindings");
+        {&p::collider_schema(),f.ids.collider},{&p::velocity_schema(),f.ids.velocity},{&p::load_schema(),f.ids.load}};
+    auto *registry=schema::registry_bind(f.ecs,bindings,5,1024);check(registry&&schema::registry_count(registry)==5,"actual shared registry/physics bindings");
     const auto *entry=schema::registry_find(registry,"physics.body3d");
     check(entry&&entry->binding.component==f.ids.body&&entry->wire_size<=64,"single canonical schema");
     auto b=body(p::Motion3D::dynamic_body,0x80000000u,0x80000001u);b.linear_damping=.2f;b.angular_damping=.5f;
@@ -94,11 +94,20 @@ static void reflection(Fixture &f){
         roundtrip.group==b.group&&roundtrip.mask==b.mask&&roundtrip.motion==b.motion&&roundtrip.mass==b.mass&&roundtrip.linear_damping==b.linear_damping&&
         schema::schema_value_valid(p::rigid_body_schema(),&roundtrip),"actual canonical reflected body state roundtrip");
     roundtrip.mass=0;check(!schema::schema_value_valid(p::rigid_body_schema(),&roundtrip),"invalid native domain through common schema");
+    const auto *load_entry=schema::registry_find(registry,"physics.load3d");
+    const p::Load3D load{{1,2,3},{4,5,6},{7,8,9},{10,11,12}};
+    p::Load3D decoded{};
+    check(load_entry&&load_entry->binding.component==f.ids.load&&load_entry->wire_size==12*sizeof(float)&&
+        schema::registry_wire_encode(*load_entry,&load,wire,load_entry->wire_size)&&
+        schema::registry_wire_decode(*load_entry,wire,load_entry->wire_size,&decoded)&&
+        decoded.force.x==1&&decoded.torque.z==6&&decoded.impulse.y==8&&decoded.angular_impulse.z==12,
+        "load uses existing registry wire codec with explicit SI fields");
+    decoded.torque.y=NAN;check(!schema::schema_value_valid(p::load_schema(),&decoded),"nonfinite reflected load refused");
     schema::registry_destroy(registry);
 }
 static void collision(){
     auto f=fixture();const auto backend=p::bullet_backend();reflection(f);
-    check(p::physics_backend_valid(backend)&&backend.capabilities==p::physics_capabilities_v1,"versioned real backend");
+    check(p::physics_backend_valid(backend)&&backend.capabilities==p::physics_capabilities_v2,"versioned real backend");
     auto wrong_caps=backend;wrong_caps.capabilities=0;
     check(!p::physics_backend_valid(wrong_caps),"mismatched capability table refused");
     auto bad=backend;bad.version++;
@@ -184,7 +193,8 @@ static void malformed_binding(){
     p::PhysicsComponents ids{};
     check(e::ecs_register(w,p::rigid_body_schema().storage,&ids.body)==e::ECS_OK&&
           e::ecs_register(w,p::collider_schema().storage,&ids.collider)==e::ECS_OK&&
-          e::ecs_register(w,p::velocity_schema().storage,&ids.velocity)==e::ECS_OK,"raw ids without requirements");
+          e::ecs_register(w,p::velocity_schema().storage,&ids.velocity)==e::ECS_OK&&
+          e::ecs_register(w,p::load_schema().storage,&ids.load)==e::ECS_OK,"raw ids without requirements");
     e::EcsEntity ent{};check(e::ecs_spawn(w,{&ids.body,1},&ent)==e::ECS_OK,"raw body lacks required columns");
     auto *physics=p::physics_create(w,scene,ids,config(2),p::bullet_backend());check(physics,"mapping shape valid");
     const auto r=p::physics_step(physics);
@@ -193,7 +203,7 @@ static void malformed_binding(){
 }
 static void hash_and_capabilities(){
     auto f=fixture();auto backend=p::bullet_backend();
-    backend.capabilities=0;backend.raycast=nullptr;backend.contacts=nullptr;
+    backend.capabilities=0;backend.raycast=nullptr;backend.contacts=nullptr;backend.apply_load=nullptr;
     auto *w=p::physics_create(f.ecs,f.scene,f.ids,config(4),backend);check(w,"real backend with optional queries disabled");
     p::PhysicsHit3D hit{};
     check(p::physics_raycast(w,{{0,3,0},{0,-1,0},1,1},&hit).status==p::PhysicsStatus::unsupported,"capabilities are explicit");
@@ -275,4 +285,126 @@ static void backend_failure(){
     steps(w,1);check(pose(f,e).translation.y<original.translation.y,"actual backend restarts from ECS");
     p::physics_destroy(w);e::ecs_destroy(f.ecs);
 }
-int main(){collision();capacity();malformed_binding();hash_and_capabilities();shapes_damping_and_filters();atomic_outputs();backend_failure();puts("Physics real Bullet backend PASS");}
+static p::Load3D load_of(const Fixture &f,e::EcsEntity ent){
+    const auto *l=static_cast<const p::Load3D *>(e::ecs_get_const(f.ecs,ent,f.ids.load));
+    check(l,"actual sparse load");return *l;
+}
+static void add_load(Fixture &f,e::EcsEntity ent,const p::Load3D &load){
+    check(e::ecs_add(f.ecs,ent,f.ids.load,&load)==e::ECS_OK,"queue real ECS load");
+}
+static void set_load(Fixture &f,e::EcsEntity ent,const p::Load3D &load){
+    check(e::ecs_set(f.ecs,ent,f.ids.load,&load)==e::ECS_OK,"replace queued load");
+}
+static void loads(){
+    auto f=fixture();auto cfg=config(2);cfg.gravity={};
+    const auto a=spawn(f,body(p::Motion3D::dynamic_body),sphere(.5f),{0,0,0});
+    const auto b=spawn(f,body(p::Motion3D::dynamic_body),sphere(.5f),{0,5,0});
+    const auto kernel=p::bullet_backend();
+    check(!e::ecs_has(f.ecs,a,f.ids.load),"load is optional, no per-body component overhead");
+    // Sphere I=2/5*m*r^2=.2 kg*m^2; dt=1/60 s, mass=2 kg.
+    const p::Load3D launch{{120,0,0},{0,0,12},{2,0,0},{0,0,.2f}};
+    add_load(f,a,launch);
+    add_load(f,b,{{},{},{NAN,0,0},{}});
+    auto *w=p::physics_create(f.ecs,f.scene,f.ids,cfg,kernel);check(w,"load world");
+    auto r=p::physics_step(w);
+    check(r.status==p::PhysicsStatus::invalid_load&&r.entity==b&&load_of(f,a).force.x==120&&
+        velocity(f,a).linear.x==0&&pose(f,a).translation.x==0&&!p::physics_stats(w).bodies,
+        "invalid second load preflights before any solver mutation or consumption");
+    set_load(f,b,{{},{},{80,80,0},{}});
+    r=p::physics_step(w);
+    check(r.status==p::PhysicsStatus::invalid_load&&r.entity==b&&load_of(f,a).impulse.x==2,"vector magnitude, not per-axis budget");
+    set_load(f,b,{});
+    // A genuine load on a static body is not silently discarded.
+    const auto static_body=body(p::Motion3D::static_body);
+    check(e::ecs_set(f.ecs,b,f.ids.body,&static_body)==e::ECS_OK,"make second static");
+    set_load(f,b,{{},{},{1,0,0},{}});
+    r=p::physics_step(w);
+    check(r.status==p::PhysicsStatus::invalid_load&&r.entity==b&&load_of(f,b).impulse.x==1,"static nonzero load rejected");
+    set_load(f,b,{});
+    // An extra actual body exceeds capacity, with first load still queued.
+    const auto c=spawn(f,static_body,sphere(.5f),{10,0,0});
+    r=p::physics_step(w);
+    check(r.status==p::PhysicsStatus::capacity&&load_of(f,a).torque.z==12&&velocity(f,a).linear.x==0,"capacity refuses before load consumption");
+    check(e::ecs_despawn(f.ecs,c)==e::ECS_OK,"free excess body");
+    steps(w,1);
+    const auto v=velocity(f,a);
+    check(fabsf(v.linear.x-2.f)<.001f&&fabsf(v.angular.z-2.f)<.001f&&pose(f,a).translation.x>0,
+        "real combined Bullet force/impulse and torque/angular impulse satisfy SI dynamics");
+    const auto consumed=load_of(f,a);
+    const s::Vec3 channels[]{consumed.force,consumed.torque,consumed.impulse,consumed.angular_impulse};
+    for(const auto vec:channels)check(vec.x==0&&vec.y==0&&vec.z==0,"all committed load fields zeroed");
+
+    steps(w,1);
+    check(fabsf(velocity(f,a).linear.x-2.f)<.001f&&fabsf(velocity(f,a).angular.z-2.f)<.001f,
+        "consumed load never repeats automatically");
+    check(e::ecs_remove(f.ecs,a,f.ids.load)==e::ECS_OK,"remove idle sparse load");
+    steps(w,1);check(fabsf(velocity(f,a).linear.x-2.f)<.001f,"no hidden load after exact component removal");
+    printf("Loads: after one real tick linear=%.5f m/s angular=%.5f rad/s; all validation/consumption checks passed\n",double(v.linear.x),double(v.angular.z));
+    p::physics_destroy(w);e::ecs_destroy(f.ecs);
+
+    f=fixture();const auto actor=spawn(f,body(p::Motion3D::dynamic_body),sphere(.5f),{0,0,0});
+    // A sparse load requires body and its transitive requirements.
+    e::EcsEntity raw{};check(e::ecs_spawn(f.ecs,{&f.ids.load,1},&raw)==e::ECS_OK&&
+        e::ecs_has(f.ecs,raw,f.ids.body)&&e::ecs_has(f.ecs,raw,f.ids.collider)&&
+        e::ecs_has(f.ecs,raw,f.scene.local),"load requires full body composition without fake shape");
+    check(e::ecs_despawn(f.ecs,raw)==e::ECS_OK,"remove raw fixture");
+    add_load(f,actor,launch);
+    auto no_load=kernel;no_load.capabilities&=~p::physics_loads;no_load.apply_load=nullptr;
+    w=p::physics_create(f.ecs,f.scene,f.ids,cfg,no_load);check(w,"real backend without load capability");
+    r=p::physics_step(w);
+    check(r.status==p::PhysicsStatus::unsupported&&r.entity==actor&&load_of(f,actor).impulse.x==2&&
+        !p::physics_stats(w).bodies,"unsupported capability preserves queue");
+    p::physics_destroy(w);
+    auto bad_cfg=cfg;bad_cfg.limits.max_force=NAN;
+    check(!p::physics_create(f.ecs,f.scene,f.ids,bad_cfg,kernel),"nonfinite load limit rejected");
+    cfg.limits.max_force=0;
+    w=p::physics_create(f.ecs,f.scene,f.ids,cfg,kernel);check(w,"zero disables force only");
+    check(p::physics_step(w).status==p::PhysicsStatus::invalid_load,"explicit disabled channel cannot accept force");
+    set_load(f,actor,{{},{},{2,0,0},{}});
+    steps(w,1);check(fabsf(velocity(f,actor).linear.x-1)<.001f,"enabled impulse channel works independently");
+    p::physics_destroy(w);e::ecs_destroy(f.ecs);
+
+    f=fixture();cfg=config(2);
+    const auto floor=spawn(f,body(p::Motion3D::static_body),box({10,.5f,10}),{0,-.5f,0});
+    const auto sleeper=spawn(f,body(p::Motion3D::dynamic_body),sphere(.5f),{0,2,0});
+    w=p::physics_create(f.ecs,f.scene,f.ids,cfg,kernel);check(w,"sleep and stale load world");
+    steps(w,480);
+    check(fabsf(pose(f,sleeper).translation.y-.5f)<.01f&&fabsf(velocity(f,sleeper).linear.y)<.01f,"real settled body before wake");
+    add_load(f,sleeper,{{},{},{0,8,0},{}});
+    steps(w,1);
+    check(velocity(f,sleeper).linear.y>3.7f&&pose(f,sleeper).translation.y>.55f,"real load wakes settled body and rises");
+    set_load(f,sleeper,{{},{},{0,8,0},{}});
+    check(e::ecs_despawn(f.ecs,sleeper)==e::ECS_OK,"despawn queued load");
+    const auto next=spawn(f,body(p::Motion3D::dynamic_body),sphere(.5f),{0,3,0});
+    check(next.index==sleeper.index&&next.generation!=sleeper.generation&&!e::ecs_has(f.ecs,next,f.ids.load),
+        "recycled entity never inherits old sparse load");
+    steps(w,1);
+    check(pose(f,next).translation.y<3&&velocity(f,next).linear.y<0&&e::ecs_alive(f.ecs,floor),"no impulse replay across ECS generations");
+    p::physics_destroy(w);e::ecs_destroy(f.ecs);
+}
+static bool refuse_second_load(void *ctx,uint32_t slot,const p::Load3D &load){
+    return slot!=1&&p::bullet_backend().apply_load(ctx,slot,load);
+}
+static void load_failure(){
+    auto f=fixture();auto cfg=config(2);cfg.gravity={};
+    const auto a=spawn(f,body(p::Motion3D::dynamic_body),sphere(.5f),{0,0,0});
+    const auto b=spawn(f,body(p::Motion3D::dynamic_body),sphere(.5f),{0,5,0});
+    const p::Load3D request{{},{},{2,0,0},{}};
+    add_load(f,a,request);add_load(f,b,request);
+    auto backend=p::bullet_backend();backend.apply_load=refuse_second_load;
+    auto *w=p::physics_create(f.ecs,f.scene,f.ids,cfg,backend);check(w,"injected actual second load failure");
+    check(p::physics_step(w).status==p::PhysicsStatus::backend_failed&&p::physics_stats(w).faulted&&
+        velocity(f,a).linear.x==0&&velocity(f,b).linear.x==0&&load_of(f,a).impulse.x==2&&load_of(f,b).impulse.x==2,
+        "partially applied backend loads cannot leak into ECS or consume either request");
+    p::physics_destroy(w);
+    backend=p::bullet_backend();backend.read=invalid_second_read;
+    w=p::physics_create(f.ecs,f.scene,f.ids,cfg,backend);check(w,"injected output fault after both actual loads and solve");
+    check(p::physics_step(w).status==p::PhysicsStatus::backend_failed&&load_of(f,a).impulse.x==2&&load_of(f,b).impulse.x==2&&
+        velocity(f,a).linear.x==0&&pose(f,a).translation.x==0,"output fault preserves all loads and ECS state");
+    p::physics_destroy(w);
+    w=p::physics_create(f.ecs,f.scene,f.ids,cfg,p::bullet_backend());check(w,"reinitialize from committed ECS and intact requests");
+    steps(w,1);check(fabsf(velocity(f,a).linear.x-1)<.001f&&fabsf(velocity(f,b).linear.x-1)<.001f&&
+        load_of(f,a).impulse.x==0&&load_of(f,b).impulse.x==0,"retry actual loads once on restored backend");
+    p::physics_destroy(w);e::ecs_destroy(f.ecs);
+}
+int main(){collision();capacity();malformed_binding();hash_and_capabilities();shapes_damping_and_filters();atomic_outputs();backend_failure();loads();load_failure();puts("Physics real Bullet backend PASS");}

@@ -85,7 +85,7 @@ int main(int argc,char **argv){
            e::ecs_reserve(d.ecs,{&ids.body,1},bodies+1)!=e::ECS_OK)break;
         failure="create bounded physics world";
         const uint32_t side=uint32_t(ceil(sqrt(double(bodies))));const float extent=float(side)+2;
-        const p::PhysicsConfig cfg{bodies+1,d.step_ns,{0,-9.81f,0},10,{4*extent+10,.01f,extent+1,.01f,100,100,100,20,4}};
+        const p::PhysicsConfig cfg{bodies+1,d.step_ns,{0,-9.81f,0},10,{4*extent+10,.01f,extent+1,.01f,100,100,100,20,4,0,0,20,0}};
         d.physics=p::physics_create(d.ecs,scene,ids,cfg,p::bullet_backend());if(!d.physics)break;
         failure="spawn static floor";
         const p::RigidBody3D ground{p::Motion3D::static_body,0,.7f,0,0,0,1,1};
@@ -99,14 +99,17 @@ int main(int argc,char **argv){
             if(!spawned)first=entity;
         }
         if(spawned!=bodies)break;
+        failure="queue one-shot real impulse";
+        const p::Load3D impulse{{},{},{0,-2,0},{}};
+        if(e::ecs_add(d.ecs,first,ids.load,&impulse)!=e::ECS_OK)break;
         failure="create fixed scheduler";
-        d.schedule=sch::schedule_create(d.ecs,nullptr,{1,5,0});if(!d.schedule)break;
+        d.schedule=sch::schedule_create(d.ecs,nullptr,{1,6,0});if(!d.schedule)break;
         sch::Access access[]{{ids.body,sch::AccessMode::Read},{ids.collider,sch::AccessMode::Read},
-            {ids.velocity,sch::AccessMode::Write},{scene.local,sch::AccessMode::Write},{scene.parent,sch::AccessMode::Read}};
-        for(uint32_t i=1;i<5;++i){const auto a=access[i];uint32_t j=i;while(j&&access[j-1].component>a.component){access[j]=access[j-1];--j;}access[j]=a;}
+            {ids.velocity,sch::AccessMode::Write},{scene.local,sch::AccessMode::Write},{scene.parent,sch::AccessMode::Read},{ids.load,sch::AccessMode::Write}};
+        for(uint32_t i=1;i<6;++i){const auto a=access[i];uint32_t j=i;while(j&&access[j-1].component>a.component){access[j]=access[j-1];--j;}access[j]=a;}
         sch::SystemId system{};
         // A shared backend is exclusive owner-thread work, never a parallel entity callback.
-        if(sch::schedule_add(d.schedule,{sch::Phase::Fixed,fixed,&d,access,5,false,bodies},&system)!=sch::SCHEDULE_OK||
+        if(sch::schedule_add(d.schedule,{sch::Phase::Fixed,fixed,&d,access,6,false,bodies},&system)!=sch::SCHEDULE_OK||
            sch::schedule_compile(d.schedule)!=sch::SCHEDULE_OK)break;
         failure="execute fixed loop and publish scene hierarchy";
         loop::LoopState state{};const auto callbacks=sch::schedule_callbacks(d.schedule);
@@ -114,6 +117,9 @@ int main(int argc,char **argv){
         for(uint32_t i=1;i<=ticks;++i)if(loop::loop_frame(&state,uint64_t(i)*d.step_ns,callbacks)!=loop::LOOP_OK)break;
         if(state.stats.ticks!=ticks||state.stats.dropped_ns||d.samples_count!=ticks||
            s::hierarchy_update(d.hierarchy,d.ecs,scene)!=s::HIERARCHY_OK)break;
+        failure="one-shot load not consumed by schedule";
+        const auto *load=static_cast<const p::Load3D *>(e::ecs_get_const(d.ecs,first,ids.load));
+        if(!load||load->impulse.y!=0)break;
         failure="first body did not settle on actual floor";
         const auto *actual=static_cast<const s::GlobalTransform *>(e::ecs_get_const(d.ecs,first,scene.global));
         if(!actual||fabsf(actual->matrix.values[13]-.4f)>.05f)break;

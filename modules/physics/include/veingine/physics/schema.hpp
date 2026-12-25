@@ -8,5 +8,6 @@ namespace veingine::physics {
 const schema::Schema &rigid_body_schema();
 const schema::Schema &collider_schema();
 const schema::Schema &velocity_schema();
+const schema::Schema &load_schema();
 
 } // namespace veingine::physics

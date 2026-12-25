@@ -71,7 +71,10 @@ contract, not yet a dynamic C# or C ABI plugin loader.
    All actual bodies are validated and capacity preflighted before mutation.
    Static/kinematic transforms are ECS inputs, dynamic changed pose or
    velocity is explicit external control; solver state is a runtime cache.
-   Dynamic poses and velocities are validated together before ECS publication.
+   Optional one-shot loads are preflighted in the sparse pool before
+   any backend mutation, applied after body synchronization and before the
+   solver. Dynamic poses and velocities are validated together before ECS
+   publication and before consuming any load.
    An invalid authored row leaves the existing simulation untouched. An
    external backend failure faults the world, prevents further ticks and
    preserves the last committed ECS data; recreate the backend from ECS.
@@ -85,10 +88,27 @@ contract, not yet a dynamic C# or C ABI plugin loader.
    allocations, including new bodies/shapes and solver structures.
    The example reports requested *core* workspace, not Bullet RSS.
 5. The same native `rigid_body_schema`, `collider_schema` and
-   `velocity_schema` descriptors register the real ECS shapes and bind to the
+   `velocity_schema` and `load_schema` descriptors register the real ECS shapes and bind to the
    existing Schema Registry/ECSDB canonical codec. No separate physics
    serializer or invented body identity. Cross-component operating limits
    are enforced on the actual tick, not by an incomplete individual schema.
+
+## Queue a load
+
+The component is not auto-created for bodies. A trusted owner system can
+add it on demand, then re-use or clear it:
+
+```cpp
+// Body and collider already authored; configuration admits a 3 N*s impulse.
+const veingine::physics::Load3D push{{}, {}, {3, 0, 0}, {}};
+auto status = veingine::ecs::ecs_add(ecs, entity, ids.load, &push);
+// If the component already exists, use ecs_set to replace its current
+// contents, or mutate it via a declared Write system to accumulate loads.
+// Check status before stepping. physics_step consumes on success only.
+```
+
+This is the same ECS write path used by native systems and reflected
+authoring; no separate physics-side queue or direct Bullet escape hatch.
 
 ## Components and current capabilities
 
@@ -100,17 +120,34 @@ contract, not yet a dynamic C# or C ABI plugin loader.
 - Velocity3D: linear and angular vectors. Static and kinematic bodies take
   actual Transform input, require zero ECS velocity; dynamic velocity is
   committed output and may be changed explicitly by the owner.
+- Load3D: optional sparse component with world-space central force (N),
+  torque (N*m), linear impulse (N*s), and angular impulse (N*m*s). Each
+  vector has an explicit magnitude budget; a zero budget disables that
+  channel. For off-centre loads, supply the matching cross product as torque
+  or angular impulse. Nonzero loads require a dynamic body and a backend
+  advertising `physics_loads` (ABI 2). Force and torque act for exactly one
+  configured step; impulses act once before it. The owning gameplay system
+  writes/accumulates a load before the physics tick, not inside a backend
+  callback. Successful commit zeros all four vectors, without structural
+  mutation; failed input/output/backend ticks preserve all pending loads.
+  To avoid retained zero rows, remove the sparse component outside a physics
+  tick when it is no longer needed (also before removing its required body).
+  An idle body without Load3D has no extra per-body allocation or lookup.
+  A schedule must declare Write to the load component, even if its sparse
+  pool is empty. The canonical schema describes values, not permission to
+  execute a load from a network peer. Saves at fixed tick boundaries should
+  preserve any pending state only with an explicitly chosen save policy.
 - Actual closest raycast and read-only contact manifold visitor after a
   fixed step, with real ECS entities, point, normal, signed separation and
   normal impulse. Contacts include only touching or penetrating manifold
   points, not positive-separation speculative margins. No fabricated damage
   or event data. Visitors are synchronous, read-only, nonreentrant (busy
   status protects the owner operation); stale ECS hits are rejected.
-- The backend contract distinguishes optional ray/contact capabilities;
+- The backend contract distinguishes optional ray/contact/load capabilities;
   no placeholder results purporting to implement unsupported queries.
 
 This is a verified first 3D backend, not the finished physics engine.
-Follow-up: typed applied impulses/forces and constraints, convex/mesh/
+Follow-up: constraints, convex/mesh/
 compound collider assets via AssetServer, robust contact lifecycle events,
 CCD and sensor/query features, real 2D backend, native OS coverage and
 comparison of backend threading/performance. The RTS does not automatically

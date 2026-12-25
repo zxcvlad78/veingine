@@ -9,6 +9,7 @@ namespace veingine::physics {
 namespace detail {
 namespace {
 bool positive(float v){return isfinite(v)&&v>0;}
+bool nonnegative(float v){return isfinite(v)&&v>=0;}
 bool bounded(scene::Vec3 v,float bound){
     return finite(v)&&fabsf(v.x)<=bound&&fabsf(v.y)<=bound&&fabsf(v.z)<=bound;
 }
@@ -24,12 +25,22 @@ bool config_valid(const PhysicsConfig &cfg) {
        !positive(l.max_extent)||l.min_extent>l.max_extent||!positive(l.min_mass)||
        !positive(l.max_mass)||l.min_mass>l.max_mass||!positive(l.max_linear_speed)||
        !positive(l.max_angular_speed)||!positive(l.max_acceleration)||!positive(l.max_friction)||
-       !speed_bounded(cfg.gravity,l.max_acceleration))return false;
+       !speed_bounded(cfg.gravity,l.max_acceleration)||!nonnegative(l.max_force)||
+       !nonnegative(l.max_torque)||!nonnegative(l.max_impulse)||!nonnegative(l.max_angular_impulse))return false;
     // Leave room for representative squared distance/inertia calculations
     // and their inverses in a float backend. This is not a solver guarantee.
     const double extent_max=l.max_extent,extent_min=l.min_extent;
     const double span=2*double(l.max_position)+4*extent_max+2*double(l.max_linear_speed)+double(l.max_acceleration);
-    return span*span<FLT_MAX&&double(l.max_mass)*extent_max*extent_max*16<FLT_MAX&&
+    // Conservative representability bounds for combined one-tick loads,
+    // small mass and small principal inertia. Real solver results still
+    // have to pass the configured velocity/position bounds.
+    const double seconds=double(cfg.fixed_step_ns)*1e-9;
+    const double linear=(l.max_force*seconds+l.max_impulse)/l.min_mass;
+    const double angular=(l.max_torque*seconds+l.max_angular_impulse)/(double(l.min_mass)*extent_min*extent_min/16);
+    const double raw_linear=double(l.max_force)+l.max_impulse,raw_angular=double(l.max_torque)+l.max_angular_impulse;
+    return span*span<FLT_MAX&&linear*linear<FLT_MAX&&angular*angular<FLT_MAX&&
+           raw_linear*raw_linear<FLT_MAX&&raw_angular*raw_angular<FLT_MAX&&
+           double(l.max_mass)*extent_max*extent_max*16<FLT_MAX&&
            double(l.min_mass)*extent_min*extent_min/16>FLT_MIN&&
            double(l.max_angular_speed)*l.max_angular_speed<FLT_MAX&&double(l.max_friction)*l.max_friction<FLT_MAX&&
            double(l.max_mass)/l.min_mass<FLT_MAX&&1./l.min_mass<FLT_MAX&&1./l.min_extent<FLT_MAX;
@@ -99,9 +110,10 @@ bool body_matches(const Slot &s,const Row &r){
 }
 }
 bool physics_backend_valid(const Backend3D &b){
-    return b.version==physics_backend_abi&&b.size==sizeof(Backend3D)&&!(b.capabilities&~physics_capabilities_v1)&&
+    return b.version==physics_backend_abi&&b.size==sizeof(Backend3D)&&!(b.capabilities&~physics_capabilities_v2)&&
        b.create&&b.destroy&&b.add&&b.remove&&b.write&&b.read&&b.step&&
-       bool(b.capabilities&physics_rays)==bool(b.raycast)&&bool(b.capabilities&physics_contacts)==bool(b.contacts);
+       bool(b.capabilities&physics_rays)==bool(b.raycast)&&bool(b.capabilities&physics_contacts)==bool(b.contacts)&&
+       bool(b.capabilities&physics_loads)==bool(b.apply_load);
 }
 PhysicsWorld *physics_create(ecs::EcsWorld *ecs,const scene::SceneComponents &s,const PhysicsComponents &ids,
         const PhysicsConfig &config,const Backend3D &backend){
@@ -140,6 +152,7 @@ const char *physics_status_text(PhysicsStatus s){
     case PhysicsStatus::ok:return "ok";
     case PhysicsStatus::invalid:return "invalid physics arguments or component mapping";
     case PhysicsStatus::invalid_body:return "invalid body, collider or velocity";
+    case PhysicsStatus::invalid_load:return "invalid fixed-step load, body motion, or load budget";
     case PhysicsStatus::invalid_transform:return "physics requires finite unscaled root transform";
     case PhysicsStatus::capacity:return "physics body capacity exceeded";
     case PhysicsStatus::backend_failed:return "backend failed; recreate physics world from ECS";

@@ -101,6 +101,20 @@ bool read(void *opaque,uint32_t i,BodyState3D *out){
     *out={pose(body.getWorldTransform()),{vector(body.getLinearVelocity()),vector(body.getAngularVelocity())}};
     return true;
 }
+bool apply_load(void *opaque,uint32_t i,const Load3D &load){
+    auto &w=*static_cast<BulletWorld *>(opaque);
+    if(i>=w.capacity||!w.slots[i].body||!load_valid(load))return false;
+    auto &body=*w.slots[i].body;
+    if(body.isStaticOrKinematicObject())return false;
+    try {
+        body.activate(true);
+        body.applyCentralImpulse(vector(load.impulse));
+        body.applyTorqueImpulse(vector(load.angular_impulse));
+        body.applyCentralForce(vector(load.force));
+        body.applyTorque(vector(load.torque));
+        return true;
+    } catch(...) {return false;}
+}
 bool step(void *opaque,float seconds){
     auto &w=*static_cast<BulletWorld *>(opaque);
     try {return w.world->stepSimulation(seconds,0)==1;}catch(...){return false;}
@@ -139,6 +153,6 @@ bool contacts(void *opaque,BackendContactVisitor visit,void *ctx){
 }
 }
 Backend3D bullet_backend(){
-    return {physics_backend_abi,sizeof(Backend3D),physics_capabilities_v1,create,destroy,add,remove,write,read,step,raycast,contacts};
+    return {physics_backend_abi,sizeof(Backend3D),physics_capabilities_v2,create,destroy,add,remove,write,read,step,raycast,contacts,apply_load};
 }
 } // namespace veingine::physics

@@ -40,6 +40,11 @@ namespace detail {
 uint32_t lookup(const PhysicsWorld &,ecs::EcsEntity);
 void map_insert(PhysicsWorld &,uint32_t slot);
 void map_remove(PhysicsWorld &,uint32_t slot);
+// Sparse batch is borrowed during one owner-thread fixed step only.
+struct LoadBatch {const ecs::EcsEntity *entities{};Load3D *values{};uint32_t count{};};
+PhysicsResult gather_loads(PhysicsWorld &,LoadBatch *);
+PhysicsResult apply_loads(PhysicsWorld &,const LoadBatch &);
+void consume_loads(const LoadBatch &);
 bool config_valid(const PhysicsConfig &);
 bool body_within(const PhysicsConfig &,const RigidBody3D &,const Collider3D &);
 bool state_within(const PhysicsConfig &,const BodyState3D &);

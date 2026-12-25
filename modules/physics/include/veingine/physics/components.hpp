@@ -23,7 +23,14 @@ struct RigidBody3D {
 struct Velocity3D {
     scene::Vec3 linear{},angular{};
 };
-struct PhysicsComponents {ecs::EcsComponent body,collider,velocity;};
+// World-space load for exactly one successful fixed step. Force (N) and
+// torque (N*m) act for that step; impulses (N*s, N*m*s) act once at its start.
+// Applied about the centre of mass; for off-centre loads supply r × force
+// or r × impulse. Zero means no queued work. Sparse, never auto-added.
+struct Load3D {
+    scene::Vec3 force{},torque{},impulse{},angular_impulse{};
+};
+struct PhysicsComponents {ecs::EcsComponent body,collider,velocity,load;};
 
 // A body requires Collider3D, Velocity3D and the scene Transform.
 // The body/collider must be explicitly configured before the next fixed tick.
@@ -32,6 +39,7 @@ bool physics_components_valid(const ecs::EcsWorld *,const scene::SceneComponents
 bool rigid_body_valid(const RigidBody3D &);
 bool collider_valid(const Collider3D &);
 bool velocity_valid(const Velocity3D &);
+bool load_valid(const Load3D &);
 bool physics_body_valid(const RigidBody3D &,const Collider3D &);
 
 } // namespace veingine::physics
