@@ -417,3 +417,8 @@
 ### 25 декабря 23:38 — fixed-step load capability
 - [x] Optional sparse Load3D and one canonical native schema; explicit SI budgets, real Bullet force/torque/linear and angular impulse, ABI 2 capability, preflight and all-or-nothing consumption after successful ECS outputs, no per-body component overhead. Real dynamics/settled wake, rollback/retry, generation, schema, Schedule/Loop and full core+sanitizer tests verified.
 - [ ] Next: practical ECSDB and scripting diagnostics / versioned trusted C ABI lifecycle with actual native adapter and tests; then renderer2D/3D improvement with measured actual output. Physics contact lifecycle, constraints, shape assets/CCD/sensors and independent 2D still pending.
+
+## 25 декабря 23:41 — GitHub publication
+- [x] Owner selected GPL-3.0-only for publicly released original Veingine code. Add standard GPL license and explicit separately licensed third-party asset policy.
+- [ ] Prepare release-safe repository projection, inspect code and dependencies, exclude credentials/private working notes and unverified redistribution rights (including historical blobs), verify public build presets and examples from a fresh clean checkout. Preserve private local history and game data.
+- [ ] Publish verified public zxcvlad78/veingine repository after release-scope confirmation and audit; verify GitHub visibility, default branch, license and clone/build. Veinbash assets with uncertain permissions must be cleared or replaced before distribution.

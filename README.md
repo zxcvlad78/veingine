@@ -2,6 +2,10 @@
 
 Standalone procedural C++20 game-engine library. No game-specific IDs, assets, STL containers or object hierarchy.
 
+## License
+
+Original Veingine source code is licensed under **GPL-3.0-only**; see [LICENSE](LICENSE). Third-party libraries, fonts, recordings and other separately licensed assets retain their respective licenses and notices. No redistribution rights are asserted for recordings or other assets whose provenance is unresolved. Such assets are not eligible for public release until cleared or replaced.
+
 ## ECS-first architecture
 
 The engine runtime uses one ECS world for scene/component data. UI, renderers, audio, script and network own their ECS public APIs directly; no separate adapter modules or compatibility namespaces. AssetServer is a shared service, ECS references resources through typed generational handles. Low-level device and transport services remain explicit resources; runtime integration milestones are tracked in ROADMAP.md. ECS supports transitive [required components](docs/ecs.md#required-components), used by retained UI. [Schedule](docs/schedule.md) drives fixed/update/render systems from the main loop. [Scene and render ECS](docs/scene.md) provide shared transforms and component-driven 2D/3D drawing. [ECS runtime](docs/runtime.md) connects scripts, spatial audio and replication to the same entities; `examples/runtime` verifies the complete path.
