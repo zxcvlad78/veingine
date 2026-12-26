@@ -21,6 +21,7 @@ bool client_shadow_cascade_view(const ClientConfig &cfg,const r3::View3D &camera
     if(!out||source.count<2||source.count>client_shadow_cascade_limit||
        !isfinite(source.caster_extension)||source.caster_extension<0||
        !isfinite(source.margin)||source.margin<0||
+       !isfinite(source.transition_fraction)||source.transition_fraction<0||source.transition_fraction>=.5f||
        !isfinite(cfg.shadow_bias)||cfg.shadow_bias<0||cfg.shadow_bias>1||
        !isfinite(camera.near_plane)||camera.near_plane<=0||
        !isfinite(camera.far_plane)||camera.far_plane<=camera.near_plane)return false;
@@ -31,6 +32,7 @@ bool client_shadow_cascade_view(const ClientConfig &cfg,const r3::View3D &camera
     result.count=source.count;
     result.caster_extension=source.caster_extension;result.margin=source.margin;
     result.bias=cfg.shadow_bias;result.stabilize=source.stabilize;
+    result.transition_fraction=source.transition_fraction;
     float previous=camera.near_plane;
     for(uint32_t i=0;i<source.count;++i){
         const double far=distance*source.target_distance_ratios[i];

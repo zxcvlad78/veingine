@@ -1,4 +1,5 @@
 #include "veingine/renderer3d/shadow.hpp"
+#include <float.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -88,7 +89,9 @@ static void check_slice_geometry(const ShadowCascades &fit,const View3D &camera,
     float near=camera.near_plane;
     const double norm=hypot(hypot(double(light.x),light.y),light.z);
     for(unsigned i=0;i<fit.count;++i) {
-        const float depths[]{near,cfg.far_depth[i]}, edges[]{0,512,1024};
+        const float start=i&&cfg.transition_fraction>0?fit.blend_depths[i-1][0]:near;
+        const float end=i+1<fit.count&&cfg.transition_fraction>0?fit.blend_depths[i][1]:cfg.far_depth[i];
+        const float depths[]{start,end}, edges[]{0,512,1024};
         for(float depth:depths) for(float x:edges) for(float y:edges) {
             Ray3D ray{};
             check(camera3d_ray(&ray,camera,x,y,1024,1024),"independent camera ray");
@@ -123,6 +126,7 @@ static void cascades_test() {
         ShadowCascades fit{};
         check(shadow_cascade_fit(&fit,camera,light,cfg,1024),"four camera slices");
         check(fit.count==4&&fit.near_depth==camera.near_plane,"slice metadata");
+        for(const auto &range:fit.blend_depths)check(range[0]==0&&range[1]==0,"legacy zero overlap");
         check_slice_geometry(fit,camera,cfg,light);
         check(fabsf(fit.matrices[0].values[0])>=fabsf(fit.matrices[3].values[0]),"near fitting resolution");
         const auto saved=fit;
@@ -131,6 +135,28 @@ static void cascades_test() {
         invalid=cfg;invalid.far_depth[3]=151;
         check(!shadow_cascade_fit(&fit,camera,light,invalid,1024)&&!memcmp(&fit,&saved,sizeof(fit)),"split exceeds far");
         check(!shadow_cascade_fit(&fit,camera,light,cfg,1)&&!memcmp(&fit,&saved,sizeof(fit)),"invalid stabilized tile size");
+        auto overlap=cfg;overlap.transition_fraction=.25f;
+        check(shadow_cascade_fit(&fit,camera,light,overlap,1024),"four actual overlapping slices");
+        check_slice_geometry(fit,camera,overlap,light);
+        float previous_end=fit.near_depth;
+        for(unsigned i=0;i+1<fit.count;++i){
+            const auto *range=fit.blend_depths[i];
+            const float previous=i?fit.far_depth[i-1]:fit.near_depth;
+            const double half=fmin(double(fit.far_depth[i])-previous,
+                                   double(fit.far_depth[i+1])-fit.far_depth[i])*.25;
+            check(range[0]==float(double(fit.far_depth[i])-half)&&range[1]==float(double(fit.far_depth[i])+half)&&
+                  range[0]>previous_end&&range[0]<fit.far_depth[i]&&range[1]>fit.far_depth[i],
+                  "exact actual overlap, no triple membership");
+            previous_end=range[1];
+        }
+        check(fit.blend_depths[3][0]==0&&fit.blend_depths[3][1]==0,"no terminal blend");
+        fit=saved;
+        const float invalid_fractions[]{-.1f,.5f,1.f,NAN,INFINITY,FLT_MIN};
+        for(float fraction:invalid_fractions){
+            overlap.transition_fraction=fraction;
+            check(!shadow_cascade_fit(&fit,camera,light,overlap,1024)&&
+                  !memcmp(&fit,&saved,sizeof(fit)),"invalid or unrepresentable transition atomic rejection");
+        }
     }
     const View3D centered{{0,0,8},{0,0,0},{0,1,0},.8f,1,.1f,30};
     cfg={2,{4,12},2,.1f,.001f,true};
@@ -153,7 +179,9 @@ static void cascades_test() {
                           eye.z+10*cosf(pitch)*sinf(yaw)};
         const View3D varied{eye,target,{0,1,0},.25f+1.85f*random_unit(),.5f+2.3f*random_unit(),.15f,300};
         const Vec3 sun{random_unit()*2-1,.05f+random_unit(),random_unit()*2-1};
-        const CascadeShadowView slices{4,{3,13,51,275},random_unit()*80,.5f,.001f,bool(i&1)};
+        CascadeShadowView slices{4,{3,13,51,275},random_unit()*80,.5f,.001f,bool(i&1)};
+        // Both actual legacy and expanded volumes, varied camera/light geometry.
+        if(i&2)slices.transition_fraction=.01f+.48f*random_unit();
         ShadowCascades result{};
         check(shadow_cascade_fit(&result,varied,sun,slices,256+int(i%769)),"varied finite camera/light/extents");
         check_slice_geometry(result,varied,slices,sun);
@@ -196,5 +224,5 @@ int main() {
     ground_extent_test();
     cascades_test();
     puts("Directional orthographic volume, depth order, cardinal basis, texel stabilization and invalid "
-         "input, camera-fitted extent, 512 varied cascaded frusta and conservative receiver/caster bounds passed.");
+         "input, camera-fitted extent, 512 varied discrete/overlap cascaded frusta and conservative receiver/caster bounds passed.");
 }

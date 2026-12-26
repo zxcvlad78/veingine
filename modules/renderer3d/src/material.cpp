@@ -95,6 +95,7 @@ uniform vec2 shadow_receiver_params[4]; // normalized world bias, bounded correc
 uniform int shadow_pcf_radius,cascade_count;
 uniform mat4 cascade_matrices[4],light_matrix;
 uniform float cascade_far[4],cascade_near;
+uniform vec2 cascade_blend[4];
 uniform vec3 cascade_eye,cascade_forward;
 uniform bool hemisphere_enabled;
 uniform vec3 environment_up,sky_irradiance,ground_irradiance,rim_color,fog_color;
@@ -131,17 +132,7 @@ vec2 receiver_gradient(mat4 projection,vec3 world_dx,vec3 world_dy,vec2 size){
     if(!(abs(plane.z)>1e-7))return vec2(0);
     return -plane.xy/plane.z/size;
 }
-float visibility(vec3 world_dx,vec3 world_dy){
-    if(!has_shadow) return 1.0;
-    vec4 clip=light_clip;
-    int tile=0;
-    if(cascade_count>0){
-        float depth=dot(world_position-cascade_eye,cascade_forward);
-        if(depth<cascade_near) return 1.0;
-        while(tile<cascade_count && depth>cascade_far[tile]) ++tile;
-        if(tile==cascade_count) return 1.0;
-        clip=cascade_matrices[tile]*vec4(world_position,1.0);
-    }
+float tile_visibility(int tile,vec4 clip,vec3 world_dx,vec3 world_dy){
     if(clip.w<=0.0) return 1.0;
     vec3 p=clip.xyz/clip.w*0.5+0.5;
     if(any(lessThan(p,vec3(0.0)))||any(greaterThan(p,vec3(1.0)))) return 1.0;
@@ -184,6 +175,29 @@ float visibility(vec3 world_dx,vec3 world_dy){
         }
     float side=float(2*shadow_pcf_radius+1);
     return visible/(side*side);
+}
+float cascade_visibility(int tile,vec3 world_dx,vec3 world_dy){
+    return tile_visibility(tile,cascade_matrices[tile]*vec4(world_position,1.0),world_dx,world_dy);
+}
+float visibility(vec3 world_dx,vec3 world_dy){
+    if(!has_shadow)return 1.0;
+    if(cascade_count==0)return tile_visibility(0,light_clip,world_dx,world_dy);
+    float depth=dot(world_position-cascade_eye,cascade_forward);
+    if(depth<cascade_near)return 1.0;
+    int tile=0;
+    while(tile<cascade_count&&depth>cascade_far[tile])++tile;
+    if(tile==cascade_count)return 1.0;
+    // Only the overlap samples both genuinely fitted tiles. Blend comparison
+    // results, never depth values or texel coordinates from different tiles.
+    int boundary=tile;
+    if(tile>0&&depth<cascade_blend[tile-1].y)boundary=tile-1;
+    vec2 blend=cascade_blend[boundary];
+    if(blend.y>blend.x&&depth>blend.x&&depth<blend.y){
+        float weight=smoothstep(blend.x,blend.y,depth);
+        return mix(cascade_visibility(boundary,world_dx,world_dy),
+                   cascade_visibility(boundary+1,world_dx,world_dy),weight);
+    }
+    return cascade_visibility(tile,world_dx,world_dy);
 }
 // Direct-light metallic-roughness model: GGX NDF, height-correlated
 // Smith visibility and Schlick Fresnel, following glTF Appendix B.
@@ -489,6 +503,7 @@ void main(){
     p.cascade_eye=glGetUniformLocation(p.id,"cascade_eye");
     p.cascade_forward=glGetUniformLocation(p.id,"cascade_forward");
     p.cascade_near=glGetUniformLocation(p.id,"cascade_near");
+    p.cascade_blend=glGetUniformLocation(p.id,"cascade_blend[0]");
     p.pbr_enabled = glGetUniformLocation(p.id, "pbr_enabled");
     p.pbr_encode = glGetUniformLocation(p.id, "pbr_encode");
     p.eye = glGetUniformLocation(p.id, "eye");
@@ -542,7 +557,7 @@ void main(){
         p.emissive_map < 0 || p.team_mask < 0 || p.hemisphere < 0 || p.environment_up < 0 || p.sky < 0 ||
         p.ground < 0 || p.rim_color < 0 || p.rim_settings < 0 || p.fog_color < 0 || p.fog_settings < 0 ||
         p.shadow_pcf_radius < 0 || p.cascade_count<0 || p.cascade_matrices<0 || p.cascade_far<0 ||
-        p.cascade_eye<0 || p.cascade_forward<0 || p.cascade_near<0 || p.layer_enabled < 0 || p.layer_mode < 0 || p.layer_height < 0 ||
+        p.cascade_eye<0 || p.cascade_forward<0 || p.cascade_near<0 || p.cascade_blend<0 || p.layer_enabled < 0 || p.layer_mode < 0 || p.layer_height < 0 ||
         p.layer_slope < 0 || p.layer_settings < 0 || p.layer_macro < 0 || p.layer_albedo < 0 ||
         p.layer_patch<0 || p.layer_patch_mask<0 || p.layer_patch_seed<0 ||
         p.layer_orm < 0 || p.layer_normal < 0 || p.alpha_cutoff < 0 || p.double_sided < 0 ||
@@ -917,12 +932,23 @@ bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &materia
             !isfinite(c.eye.x)||!isfinite(c.eye.y)||!isfinite(c.eye.z)||
             !isfinite(norm)||fabs(norm-1)>1.e-5||!isfinite(c.near_depth)||c.near_depth<=0)
             return render_fail(e,"invalid shadow atlas metadata");
-        float near=c.near_depth;
+        float near=c.near_depth,previous_end=near;
         for(uint32_t i=0;i<c.count;++i){
             scene::Matrix4 projection{};
             memcpy(projection.values,c.matrices[i].values,sizeof(projection.values));
             if(!isfinite(c.far_depth[i])||c.far_depth[i]<=near||!scene::matrix_invertible(projection))
                 return render_fail(e,"invalid shadow cascade");
+            const float start=c.blend_depths[i][0],end=c.blend_depths[i][1];
+            if(start!=0||end!=0){
+                if(i+1==c.count||!isfinite(start)||!isfinite(end)||
+                   !(start>previous_end&&start>near&&start<c.far_depth[i]&&
+                     end>c.far_depth[i]&&end<c.far_depth[i+1]))
+                    return render_fail(e,"invalid shadow cascade overlap");
+                previous_end=end;
+            }else{
+                if(previous_end>=c.far_depth[i])return render_fail(e,"invalid shadow cascade overlap");
+                previous_end=c.far_depth[i];
+            }
             near=c.far_depth[i];
         }
     }
@@ -988,6 +1014,7 @@ bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &materia
         memcpy(matrices,cascades->matrices,cascades->count*sizeof(Matrix4));
         glUniformMatrix4fv(p.cascade_matrices,int(cascades->count),GL_FALSE,matrices);
         glUniform1fv(p.cascade_far,int(cascades->count),cascades->far_depth);
+        glUniform2fv(p.cascade_blend,int(cascades->count),&cascades->blend_depths[0][0]);
         glUniform3f(p.cascade_eye,cascades->eye.x,cascades->eye.y,cascades->eye.z);
         glUniform3f(p.cascade_forward,cascades->forward.x,cascades->forward.y,cascades->forward.z);
         glUniform1f(p.cascade_near,cascades->near_depth);

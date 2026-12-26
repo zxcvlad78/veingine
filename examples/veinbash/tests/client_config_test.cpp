@@ -243,6 +243,31 @@ conf.shadow_cascades={target_distance_ratios={.65,1.4,2.1},caster_extension=24,m
         }else check(info.state==a::ASSET_FAILED,"invalid receiver plane rejected");
         check(a::asset_release(server,handle)==a::ASSET_OK,"receiver plane fixture release");
     }
+    const char *transition_variants[]{
+        "client_config(conf)",
+        "conf.shadow_cascades.transition_fraction=0; client_config(conf)",
+        "conf.shadow_cascades.transition_fraction=.15; client_config(conf)",
+        "conf.shadow_cascades.transition_fraction=.499; client_config(conf)",
+        "conf.shadow_cascades.transition_fraction=-.1; client_config(conf)",
+        "conf.shadow_cascades.transition_fraction=.5; client_config(conf)",
+        "conf.shadow_cascades.transition_fraction=.499999999999; client_config(conf)",
+        "conf.shadow_cascades.transition_fraction=1/0; client_config(conf)",
+        "conf.shadow_cascades.transition_fraction=0/0; client_config(conf)",
+        "conf.shadow_cascades.transition_fraction='0.15'; client_config(conf)",
+        "conf.shadow_cascades.transition_fraction=1e-100; client_config(conf)"
+    };
+    const float expected_transition[]{0,0,.15f,.499f};
+    for(uint32_t i=0;i<sizeof(transition_variants)/sizeof(*transition_variants);++i){
+        const int n=snprintf(source,sizeof(source),"%s%s%s",prefix,cascade_profile,transition_variants[i]);
+        check(n>0&&size_t(n)<sizeof(source),"transition config fixture source");
+        check(a::asset_request_memory(server,type,"transition_profile.lua",i,source,size_t(n),&handle)==a::ASSET_OK&&
+              veinbash_test::wait_asset(server,handle,&info,5000),"transition config fixture completion");
+        if(i<sizeof(expected_transition)/sizeof(*expected_transition)){
+            const auto *profile=static_cast<const v::ClientConfig *>(a::asset_get(server,handle,type));
+            check(profile&&profile->shadow_cascades.transition_fraction==expected_transition[i],"exact optional transition fraction");
+        }else check(info.state==a::ASSET_FAILED,"invalid transition rejected");
+        check(a::asset_release(server,handle)==a::ASSET_OK,"transition config fixture release");
+    }
     const char hud_profile[]=R"LUA(
 conf.hud_height=192
 conf.map_side=164

@@ -34,6 +34,9 @@ struct CascadeShadowView {
     float far_depth[max_shadow_cascades]{};
     float caster_extension{}, margin{}, bias{};
     bool stabilize{};
+    // Half-width as fraction of the smaller neighboring camera slice.
+    // Zero disables transitions; strictly less than 1/2 prevents triple overlap.
+    float transition_fraction{};
 };
 bool shadow_cascade_fit(ShadowCascades *, const View3D &, Vec3 towards_light,
                         const CascadeShadowView &, int tile_resolution);

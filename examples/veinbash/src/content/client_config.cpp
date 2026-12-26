@@ -175,7 +175,7 @@ void parse_shadow_cascades(lua_State *l,ClientShadowCascades &c){
     if(lua_isnil(l,-1)){lua_pop(l,1);return;}
     require(l,lua_istable(l,-1),"shadow_cascades table");
     const int table=lua_gettop(l);
-    lua_read::keys(l,table,{"target_distance_ratios","caster_extension","margin","stabilize","receiver_plane"});
+    lua_read::keys(l,table,{"target_distance_ratios","caster_extension","margin","stabilize","receiver_plane","transition_fraction"});
     c.count=array(l,table,"target_distance_ratios",client_shadow_cascade_limit);
     require(l,c.count>=2,"shadow_cascades requires at least two splits");
     float previous=0;
@@ -204,6 +204,15 @@ void parse_shadow_cascades(lua_State *l,ClientShadowCascades &c){
         c.receiver_plane.world_bias=lua_read::real(l,rt,"world_bias",0,10000);
         c.receiver_plane.max_correction=lua_read::real(l,rt,"max_correction",0,10000);
         c.receiver_plane.enabled=true;
+    }
+    lua_pop(l,1);
+    lua_read::field(l,table,"transition_fraction");
+    if(!lua_isnil(l,-1)){
+        const double fraction=lua_tonumber(l,-1);
+        require(l,lua_type(l,-1)==LUA_TNUMBER&&isfinite(fraction)&&fraction>=0&&fraction<.5&&
+                   float(fraction)<.5f&&(fraction==0||float(fraction)>0),
+                "shadow cascade transition fraction must be in [0,0.5)");
+        c.transition_fraction=float(fraction);
     }
     lua_pop(l,2);
 }

@@ -11,6 +11,7 @@ shadow_cascades={
     margin=3,
     stabilize=true,
     receiver_plane={world_bias=.005,max_correction=.5},
+    transition_fraction=.15, -- optional overlap; zero/absent is discrete
 },
 shadow_resolution=1024, -- existing field, now resolution per atlas tile
 shadow_bias=.0012,     -- normalized fallback only if receiver_plane is absent
@@ -67,12 +68,26 @@ Existing single-map and atlas normalized-bias paths remain unchanged when
 the table is absent. Engine callers can also select receiver-plane comparison
 on a single directional map.
 
-Current CSM uses discrete depth-slice selection and tile-local PCF taps.
-Different texel footprints/bias at slice transitions can still cause visible
-edges; blending requires overlapping actual light volumes and its own render
-and performance validation. No default activation until visual quality and
-hardware budget have been accepted. Keep the existing 60 FPS foreground and
-20 FPS background limits.
+### Optional cascade transition
+The two neighboring tiles may have different world sizes per texel, causing
+visible discontinuity even with physically scaled receiver bias. Optional
+`transition_fraction` in [0, 0.5) defines a symmetric half-width around each
+internal split, as a fraction of the smaller adjacent camera-depth interval.
+Zero or absence preserves discrete selection and the old fitted depth maps.
+For each nonzero transition both neighboring light projections include the
+actual expanded camera slice and caster extrusion, using the same narrowed
+depth bounds as the shader. Degenerate or overlapping transition bands after
+float conversion are rejected, and there is no transition after the final
+split. In the band only, smoothstep blends two independent visibility results
+(including each tile's world-depth bias/receiver plane gradient and isolated
+PCF taps); outside it only the selected tile participates. It does not blend
+depth values or fetch across atlas boundaries.
+Overlap expands caster volumes, reduces spatial texel density and can increase
+geometry submissions and color cost. It is not a guarantee of identical
+penumbra size, temporal stability, or equivalent hardware performance. The
+example .15 value is opt-in and not a universal setting. No default activation
+until visual quality and hardware budget have been accepted. Keep the existing
+60 FPS foreground and 20 FPS background limits.
 
 ## Diagnostic captures
 Existing client command on an isolated local test config with a deterministic

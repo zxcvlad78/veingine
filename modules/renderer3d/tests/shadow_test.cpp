@@ -560,6 +560,80 @@ int main() {
     printf("receiver plane actual contact split sweep %u near/%u far, brightness %d..%d\n",
            contact_near,contact_far,darkest,brightest);
     check(contact_near&&contact_far&&brightest-darkest<=2,"actual hard contact continuous across split fixture");
+    // Actual moving shallow blocker, two different texel footprints.
+    // Probe on either side of the real split within +/-4cm camera depth.
+    // Both maps are rendered from ECS geometry in every case.
+    auto overlap_view=tilted_view;overlap_view.transition_fraction=.15f;
+
+    const auto probe_caster=[&](const r::CascadeShadowView &settings,uint8_t *pixels,uint32_t radius){
+        check(e::ecs_remove(world,first,scene.visibility)==e::ECS_OK&&
+              e::ecs_set(world,first,scene.local,&shallow)==e::ECS_OK&&
+              s::hierarchy_update(hierarchy,world,scene)==s::HIERARCHY_OK&&
+              r::shadow_draw_cascades(atlas,world,ids,light_entity,atlas_camera,settings,&error)&&
+              e::ecs_add(world,first,scene.visibility,&invisible)==e::ECS_OK&&
+              s::hierarchy_update(hierarchy,world,scene)==s::HIERARCHY_OK,"actual moving overlap caster");
+        auto sample=*r::shadow_result(atlas);sample.pcf_radius=radius;
+        sample.receiver_plane={.005f,1.f,true};
+        read_plane(&sample,pixels);
+    };
+    const bool pbr_modes[]{false,true};
+    const float fractions[]{.075f,.15f};
+    for(float fraction:fractions){
+        overlap_view.transition_fraction=fraction;
+        for(bool use_pbr:pbr_modes){
+            check(e::ecs_set(world,floor_entity,ids.mesh,use_pbr?&pbr_floor:&receiver)==e::ECS_OK,
+                  "actual overlap receiver material");
+            uint64_t seam_sum[2]{};
+            unsigned seam_max[2]{},seam_count=0;
+            for(int motion=-2;motion<=2;++motion){
+                const float local_x=-.9f+.07f*motion;
+                const auto center=floor_point(local_x,0);
+                shallow.translation={center.x,center.y+.04f,center.z};
+                probe_caster(tilted_view,legacy,4);
+                probe_caster(overlap_view,corrected,4);
+                const auto &metadata=*r::shadow_result(atlas)->cascades;
+                check(metadata.blend_depths[0][0]<metadata.far_depth[0]&&metadata.blend_depths[0][1]>metadata.far_depth[0],
+                      "actual overlapping fitted depth");
+                for(int x=-16;x<=16;++x){
+                    const float xx=local_x+.04f*x;
+                    const auto point=floor_point(xx,0);
+                    const float depth=(point.x-metadata.eye.x)*metadata.forward.x+
+                        (point.y-metadata.eye.y)*metadata.forward.y+(point.z-metadata.eye.z)*metadata.forward.z;
+                    const float z0=(metadata.far_depth[0]-.04f-depth)/metadata.forward.z;
+                    const float z1=(metadata.far_depth[0]+.04f-depth)/metadata.forward.z;
+                    const auto i0=pixel_index(xx,z0),i1=pixel_index(xx,z1);
+                    const unsigned steps[]{unsigned(abs(int(legacy[i0])-int(legacy[i1]))),
+                                           unsigned(abs(int(corrected[i0])-int(corrected[i1])))};
+                    for(unsigned mode=0;mode<2;++mode){
+                        seam_sum[mode]+=steps[mode];if(steps[mode]>seam_max[mode])seam_max[mode]=steps[mode];
+                    }
+                    ++seam_count;
+                }
+            }
+            printf("moving real soft shadow split fraction %.3f %s %u sample pairs, total brightness jump %llu -> %llu, max %u -> %u\n",
+                   fraction,use_pbr?"PBR":"legacy",seam_count,(unsigned long long)seam_sum[0],(unsigned long long)seam_sum[1],seam_max[0],seam_max[1]);
+            check(seam_sum[0]>100&&seam_sum[1]<seam_sum[0]*.7&&seam_max[1]<seam_max[0],
+                  "actual soft transition reduces split discontinuity");
+        }
+    }
+    check(e::ecs_set(world,floor_entity,ids.mesh,&receiver)==e::ECS_OK,"restore actual legacy receiver");
+    // Contact still dark with hard sampling in the actual blended volume.
+    probe_caster(overlap_view,corrected,0);
+    check(int(reference[pixel_index(-.66f,0)])-corrected[pixel_index(-.66f,0)]>20,
+          "actual blended contact survives");
+    auto malformed_overlap=*r::shadow_result(atlas)->cascades;
+    malformed_overlap.blend_depths[0][1]=malformed_overlap.far_depth[1];
+    auto bad_overlap=*r::shadow_result(atlas);bad_overlap.cascades=&malformed_overlap;
+    check(!r::render_draw(render,world,ids,camera_entity,light_entity,lit,&bad_overlap,&error),
+          "borrowed overlap escapes next slice rejected");
+    malformed_overlap=*r::shadow_result(atlas)->cascades;
+    malformed_overlap.blend_depths[1][0]=1;malformed_overlap.blend_depths[1][1]=2;
+    check(!r::render_draw(render,world,ids,camera_entity,light_entity,lit,&bad_overlap,&error),
+          "last tile cannot blend beyond atlas");
+    // Restore the original contact fixture for original receiver regressions.
+    shallow.translation={contact.x,contact.y+.04f,contact.z};
+    probe_caster(tilted_view,corrected,0);
+    plane_shadow=*r::shadow_result(atlas);plane_shadow.receiver_plane={.005f,1.f,true};
     auto malformed_plane=plane_shadow;malformed_plane.receiver_plane.world_bias=NAN;
     check(!r::render_draw(render,world,ids,camera_entity,light_entity,lit,&malformed_plane,&error),
           "invalid world bias rejected");
@@ -600,6 +674,17 @@ int main() {
     atlas_color(&four_result,near_shadow,far_shadow);
     check(int(near_lit[0])-near_shadow[0]>15&&int(far_lit[0])-far_shadow[0]>15,
         "actual second and third cascade shader selection");
+    auto four_overlap=four_view;four_overlap.transition_fraction=.15f;
+    check(r::shadow_draw_cascades(four,world,ids,light_entity,atlas_camera,four_overlap,&error),
+          "actual overlapped four-tile atlas");
+    four_result=*r::shadow_result(four);four_result.pcf_radius=1;
+    four_result.receiver_plane={.005f,.5f,true};
+    atlas_color(&four_result,near_shadow,far_shadow);
+    check(int(near_lit[0])-near_shadow[0]>15&&int(far_lit[0])-far_shadow[0]>15,
+          "actual second and third overlap-capable cascade shadows");
+    four_overlap.transition_fraction=.5f;
+    check(!r::shadow_draw_cascades(four,world,ids,light_entity,atlas_camera,four_overlap,&error)&&
+          !r::shadow_result(four),"invalid transition invalidates actual completed atlas");
     r::shadow_destroy(four);
     // A deliberately adversarial neighboring tile: first is fully lit and
     // second completely occluded. Move the actual near receiver to the
@@ -621,6 +706,19 @@ int main() {
     atlas_color(&filtered,near_shadow,far_shadow);
     check(abs(int(near_lit[0])-near_shadow[0])<=2&&int(far_lit[0])-far_shadow[0]>15,
         "receiver-plane 9x9 PCF never samples the hostile neighboring tile");
+    // Supplemental hostile tiles: the blend deliberately samples two
+    // independent comparison results. First all-lit tile's edge has only
+    // lit/border taps, second all-dark tile's center has only dark taps.
+    const r::Vec3 near_point{-.9f,0,2.f};
+    const float near_depth=(near_point.x-edge.eye.x)*edge.forward.x+
+        (near_point.y-edge.eye.y)*edge.forward.y+(near_point.z-edge.eye.z)*edge.forward.z;
+    edge.far_depth[0]=near_depth;
+    edge.blend_depths[0][0]=near_depth-.5f;edge.blend_depths[0][1]=near_depth+.5f;
+    check(r::shadow_view_projection(&edge.matrices[1],{0,1,0},edge_view,128),"independent dark tile center");
+    atlas_color(&filtered,near_shadow,far_shadow);
+    // Allow a pixel-center camera-depth displacement from exact 50/50.
+    check(near_shadow[0]>110&&near_shadow[0]<160,
+          "actual overlapping PCF blends independently isolated comparison results");
     edge.far_depth[0]=edge.near_depth;
     g::target_bind(&target);
     check(!r::render_draw(render,world,ids,camera_entity,light_entity,lit,&filtered,&error),

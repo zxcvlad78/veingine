@@ -102,7 +102,7 @@ struct LitProgram {
     int skin_enabled{}, skin_palette{};
     int alpha_cutoff{}, double_sided{}, layer_control{}, control_bounds{}, control_strength{};
     int normal_motion{},normal_phase{},bend_params{},bend_wave{};
-    int cascade_count{},cascade_matrices{},cascade_far{},cascade_eye{},cascade_forward{},cascade_near{};
+    int cascade_count{},cascade_matrices{},cascade_far{},cascade_eye{},cascade_forward{},cascade_near{},cascade_blend{};
     int shadow_receiver_plane{},shadow_receiver_params{};
 };
 struct Material3D {
@@ -147,6 +147,9 @@ struct ShadowCascades {
     Vec3 eye{}, forward{};
     float near_depth{}, far_depth[max_shadow_cascades]{};
     Matrix4 matrices[max_shadow_cascades]{};
+    // Actual fitted camera-depth overlap [start,end] for each boundary.
+    // {0,0} means no transition. Last tile has no following boundary.
+    float blend_depths[max_shadow_cascades][2]{};
 };
 // Optional receiver-plane depth correction. Both distances are world metres
 // along the light depth axis, not normalized depth. The signed correction

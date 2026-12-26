@@ -33,7 +33,8 @@ bool shadow_cascade_fit(ShadowCascades *out,const View3D &camera,Vec3 towards,
     Matrix4 basis{},perspective{};
     if (!out||view.count<2||view.count>max_shadow_cascades||resolution<=0||
         (view.stabilize&&resolution<2)||!isfinite(view.caster_extension)||view.caster_extension<0||
-        !isfinite(view.margin)||view.margin<0||!isfinite(view.bias)||view.bias<0||view.bias>1||
+        !isfinite(view.margin)||view.margin<0||!isfinite(view.transition_fraction)||
+        view.transition_fraction<0||view.transition_fraction>=.5f||!isfinite(view.bias)||view.bias<0||view.bias>1||
         !view_look_at(&basis,camera.eye,camera.target,camera.up)||
         !projection_perspective(&perspective,camera.vertical_fov,camera.aspect,camera.near_plane,camera.far_plane))
         return false;
@@ -46,11 +47,31 @@ bool shadow_cascade_fit(ShadowCascades *out,const View3D &camera,Vec3 towards,
     fit.count=view.count;fit.eye=camera.eye;
     fit.forward={-basis.values[2],-basis.values[6],-basis.values[10]};
     fit.near_depth=camera.near_plane;
-    double near=camera.near_plane;
+    double previous=camera.near_plane;
     for(uint32_t i=0;i<view.count;++i) {
         const double far=view.far_depth[i];
-        if (!isfinite(far)||far<=near||far>camera.far_plane) return false;
+        if (!isfinite(far)||far<=previous||far>camera.far_plane) return false;
         fit.far_depth[i]=float(far);
+        previous=far;
+    }
+    if(view.transition_fraction>0){
+        float before=fit.near_depth;
+        for(uint32_t i=0;i+1<fit.count;++i){
+            const double split=fit.far_depth[i];
+            const double preceding=i?fit.far_depth[i-1]:fit.near_depth;
+            const double next=fit.far_depth[i+1];
+            const double half=fmin(split-preceding,next-split)*view.transition_fraction;
+            const float start=float(split-half),end=float(split+half);
+            // Use the *same* rounded boundaries for fitting and GLSL sampling.
+            // Reject nonrepresentable/adjacent transitions instead of guessing.
+            if(!(start>before&&start<split&&end>split&&end<next))return false;
+            fit.blend_depths[i][0]=start;fit.blend_depths[i][1]=end;
+            before=end;
+        }
+    }
+    for(uint32_t i=0;i<view.count;++i) {
+        const double near=i?(view.transition_fraction>0?fit.blend_depths[i-1][0]:fit.far_depth[i-1]):fit.near_depth;
+        const double far=i+1<view.count&&view.transition_fraction>0?fit.blend_depths[i][1]:fit.far_depth[i];
         const double mid=near+(far-near)*.5;
         double center[3],delta[3]{};
         float narrowed[3];
@@ -82,7 +103,6 @@ bool shadow_cascade_fit(ShadowCascades *out,const View3D &camera,Vec3 towards,
             for(unsigned axis=0;axis<3;++axis) point[axis]+=sun[axis]*view.caster_extension;
             if (!contains(matrix,point)) return false;
         }
-        near=far;
     }
     *out=fit;
     return true;

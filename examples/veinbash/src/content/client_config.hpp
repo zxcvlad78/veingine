@@ -106,6 +106,7 @@ struct ClientShadowCascades {
     float caster_extension{},margin{};
     bool stabilize{};
     struct { float world_bias{},max_correction{};bool enabled{}; } receiver_plane{};
+    float transition_fraction{};
 };
 struct ClientConfig {
     InventoryPopupStyle inventory_popup;

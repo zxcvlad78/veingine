@@ -254,8 +254,8 @@ the final `cascade_count` argument (default one). Its resolution is **per
 square tile**; atlas dimensions are `cascade_count * resolution` by
 `resolution`. The creating GL context checks texture and viewport limits.
 The CPU mesh keys, transforms, instance staging and bounded material cache
-are allocated once and reused; the actual ECS query is traversed for each
-slice. Draw and triangle statistics count real submissions, including a
+are allocated once for the union of visible casters and reused; one
+actual ECS traversal derives per-tile membership and resource resolution. Draw and triangle statistics count real submissions, including a
 caster appearing in more than one slice. GPU depth area grows with the
 number of tiles; this is a quality/budget choice, not a free optimization.
 
@@ -290,9 +290,18 @@ valid until the next draw or destruction of their owner.
 The common lit shader selects the slice by camera-space world depth; hard
 shadow and up to 9×9 PCF comparisons use tile-local pixel coordinates.
 Taps outside a tile are lit, never taken from another tile. Legacy single
-shadow shading remains supported. CSM currently has discrete transitions
-(no split blending), an explicit finite caster extrusion, and a horizontal
-atlas; it does not automatically tune cascades to scene content. The
+shadow shading remains supported. Optional `CascadeShadowView::transition_fraction`
+is in [0, 0.5), with zero preserving discrete transitions. It defines a
+symmetric half-width as a fraction of the smaller adjacent slice interval.
+The actual fitted projections expand to cover the authored overlap and
+caster extrusion. Within that band only, smoothstep blends independent
+visibility comparisons from both tiles, not depth values. The last slice
+has no blend to beyond the atlas. Nonrepresentable or overlapping bands
+are rejected transactionally. Overlap can increase geometry work and
+reduce effective texel density; CSM does not automatically tune its
+cascades to scene content. Optional `DirectionalShadow::receiver_plane`
+uses physical world distances and actual triangle derivatives to correct
+per-texel depth comparisons for either shadow mode. The
 Veinbash game retains its single-shadow configuration until separate
 visual and performance acceptance.
 
