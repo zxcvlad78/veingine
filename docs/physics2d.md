@@ -4,7 +4,7 @@ The physics module has a separate planar rigid-body contract and an actual
 Box2D **2.4.x** backend. It is not a constrained Bullet 3D scene, a hand-written
 AABB collision substitute, or automatically enabled in Veinbash. The native
 dependency is independently selectable; default engine/game configuration
-remains unchanged. The versioned in-process `Backend2D` ABI 3 table permits a
+remains unchanged. The versioned in-process `Backend2D` ABI 4 table permits a
 different real 2D solver. This version does not claim support for Box2D 3.x's
 different C API.
 
@@ -31,6 +31,7 @@ cmake --build out/physics2d-demo -j1
 ./out/physics2d-demo/veingine_physics2d_demo --bodies 1000 --ticks 600 --sensor-stride 10 --contact-events --profile-solver
 ./out/physics2d-demo/veingine_physics2d_demo --bodies 1000 --ticks 600 --ccd-stride 10 --profile-solver
 ./out/physics2d-demo/veingine_physics2d_demo --bodies 1000 --ticks 600 --distance-joints --profile-solver
+./out/physics2d-demo/veingine_physics2d_demo --bodies 1000 --ticks 600 --compound --contact-events --profile-solver
 ```
 
 Standalone module (no Bullet dependency):
@@ -53,7 +54,7 @@ explicit CPU test selection, no unattended graphics load.
 
 Call `scene_register` and `physics_register` **once per ECS scene**, share that
 same component mapping with both physical worlds. Registration now contains
-17 physical component IDs (plus the 4 scene IDs), so rebuild native integration
+18 physical component IDs (plus the 4 scene IDs), so rebuild native integration
 against the expanded mapping and size the configured
 component capacity accordingly. The actual entities have only the components
 they use; a 3D world does not instantiate a 2D solver.
@@ -67,6 +68,7 @@ they use; a 3D world does not instantiate a 2D solver.
   the native 16-bit range reject at authoring/preflight, never truncate.
 - `physics.collider2d`: shape 1 = box, dimensions are XY half extents in
   metres; shape 2 = circle, radius in X and Y = 0. No implicit default shape.
+  Shape 3 = native two-sided finite edge, half length in X, Y = 0. Edge lies on local X, has native polygon skin but zero area; only static/kinematic bodies or their fixture children. Shape 4 = compound root, both dimensions zero; actual child fixtures are required.
   The oriented physical geometry follows the actual scene quaternion around
   positive Z.
 - `physics.velocity2d`: XY m/s, scalar angular rad/s; default zero.
@@ -148,6 +150,94 @@ extended registry; absent sensor stays absent. Tests verify the old registry
 still round-trips the same bytes and actual migrated native behavior, then
 restore the new sensor tag and observe real overlap begin/persist/end.
 
+## Actual multi-fixture compounds and edge geometry (ABI 4)
+
+A `physics.compound_child2d` zero-size sparse marker requires the real
+`Collider2D` and scene local Transform (which transitively requires Parent
+and global transform). It **does not** require a rigid body, velocity,
+load, or second native body. Its exact scene Parent is the owning compound
+body; local XY position and Z rotation locate the native fixture. Local
+Z remains a finite render-layer offset, not a physical collision axis.
+Local scale must be one. Nested compounds, self/empty parent, parent with
+noncompound body, dual physical dimensions and a dynamic edge fixture are
+rejected. Removed parent generations are inactive orphan children, never
+rebound by recycled index. A root must have at least one valid active child.
+No invented root envelope. Circle uses native local centre; box uses native
+locally rotated rectangle; edge uses true finite two-sided segment with
+native edge skin. Native contacts, rays and CCD use actual fixtures; a gap
+between children remains physically open.
+
+Explicit `PhysicsConfig2D.compounds` (same generic `CompoundConfig` and
+zero-disabled semantics as 3D) bounds root count, total active children,
+and active children per body. The configured maximum physical extent
+bounds distance from authored root origin plus actual conservative fixture
+radius. Both 2D and 3D share the existing bounded parent hash index,
+counting-scatter/sorted child order, staged/active ownership, and scratch
+allocation. Validate each exact parent/root once per staged group (edge motion remains checked where needed), then reuse its existing hash bucket; no repeated string/parent lookup per sibling or extra per-body group data. The actual native compound
+capability is `physics2d_compound` (synchronous borrowed
+`BackendCompoundChild2D` descriptors); `physics2d_edges` is separate and
+required for edge shapes. ABI 3 callback tables do not match ABI 4.
+Canonical child order and exact authored geometry comparison avoid root
+recreation when the sparse pool order changes. Real edit, removal or
+reparent retires existing native joints before body/fixture destruction,
+then creates the new native fixture set. Old/new support wakes actual
+nearby sleeping rigid bodies. If ECS did not edit the quaternion, native
+unwrapped rotation is retained across body recreation rather than jumping
+by a full turn. All authored capacity/relationship/shape bounds are
+preflighted; backend numeric representability or native failures fault the
+world and preserve committed ECS pose/velocity/load state.
+
+- **Actual mass and inertia:** dynamic body mass is the authored total kg.
+  All its area fixtures share uniform density = total mass / actual sum
+  of native shape areas. Fixture mass is not duplicated as per-child
+  gameplay data. Create fixtures with zero density, assign actual
+  densities, validate native float mass/centre/inertia representability
+  (including positive COM inertia and a 1e-4 relative total-mass
+  tolerance), then call native ResetMassData once. This avoids
+  intermediate inaccurate centres and O(n²) recomputation as fixtures
+  are added. Native local centre can differ from authored root origin.
+  The scene Transform is the root origin and Velocity2D.linear is native
+  **centre-of-mass velocity**, restored after fixture creation. A central
+  impulse acts at the actual native COM; angular impulse uses native COM
+  inertia. Actual unequal-radius circle example verifies x=.4m COM,
+  total5kg, I=3.73125kg*m² and the trajectory of the offset origin.
+  Mass is the sum of area fixtures (including any overlap in authored
+  fixture volumes), not a geometric union; author nonoverlapping physical
+  pieces when union mass is intended. Edges have zero volume and are
+  rejected on dynamic roots. Root-level material, group/mask and sensor
+  flag apply to all its fixtures; independent per-fixture override and
+  arbitrary convex/chain polygons are future work, not simulated.
+- **Committed outputs:** root is the actual query/contact identity; no
+  per-fixture ECS body or synthetic child hit. Solid raw points can contain
+  several real fixture contacts, while lifecycle is one root pair. With
+  multi-fixture sensors/targets, native candidate traversal emits each
+  actual overlapping root pair once; a lazy bounded uint32 stamp array
+  is allocated only when sensors and multiple fixtures coexist, and
+  reused without per-query allocation. One sensor/solid or two sensor
+  roots still produce root Begin/Persist/End, not fixture-specific events.
+  The existing dense sensor index is maintained on native body ownership.
+- **Portable authoring:** add `compound_child2d_schema()` to the same
+  ECSDB bindings; the ordinary collider and scene transform layouts and
+  original registry records remain byte-compatible. Old registry bytes
+  require explicit decode/re-encode migration to the extended registry;
+  no invented compound tag. Native local Parent does not serialize.
+  Decode and explicitly resolve/bind it to the correct generation of the
+  restored root before stepping, as with 3D; missing relation rejects.
+
+Example child:
+
+```lua
+return {
+  ["physics.compound_child2d"] = {},
+  ["physics.collider2d"] = {shape=3, ["dimensions.x"]=.7},
+  transform = {["position.x"]=2, ["position.y"]=.2}
+}
+```
+
+Actual native version-specific sources: [body mass aggregation/fixture insertion](https://github.com/erincatto/box2d/blob/v2.4.1/src/dynamics/b2_body.cpp),
+[polygon geometry](https://github.com/erincatto/box2d/blob/v2.4.1/src/collision/b2_polygon_shape.cpp),
+[two-sided edge](https://github.com/erincatto/box2d/blob/v2.4.1/include/box2d/b2_edge_shape.h).
+
 ## Native dynamic-body CCD and joints
 
 - `physics.ccd2d` is an optional zero-size sparse tag and requires a real
@@ -157,7 +247,7 @@ restore the new sensor tag and observe real overlap begin/persist/end.
   No invented sphere proxy, threshold or widened collider schema. Removing
   the tag resets the live native flag without recreating a body; a recycled
   body slot never inherits that flag. A sensor, static or kinematic author is
-  invalid. A backend without explicit `physics2d_ccd` rejects the tag.
+  invalid. A backend without explicit `physics2d_ccd` rejects the tag. A compound dynamic solid body uses the actual native fixtures with the same bullet policy.
   `PhysicsStats2D.ccd_bodies` counts authors at the last successful step.
   CCD does not create swept sensor events. The real thin dynamic wall
   regression compares the same physical trajectory with and without the tag.
@@ -243,7 +333,8 @@ Non-response sensor edits do not run the extra solid support wake query.
 Run one exclusive owner-thread system in `Schedule::Phase::Fixed`, followed
 by normal scene hierarchy synchronization. Declare Read for `ids.body2d`,
 `ids.collider2d`, `ids.sensor2d`, `ids.ccd2d`, `ids.constraint2d`,
-`ids.constraint`, `ids.constraint_bodies`, `scene.parent`, `ids.body` and `ids.compound_child`;
+`ids.constraint`, `ids.constraint_bodies`, `scene.parent`, `ids.body`,
+`ids.compound_child`, `ids.compound_child2d`;
 Write for `ids.velocity2d`, `scene.local`, `ids.load2d`. The real examples
 run in the existing fixed Loop, including checked-access execution.
 `physics2d_raycast` and `physics2d_visit_contacts` are synchronous snapshots
@@ -315,11 +406,11 @@ committed pose/velocity still must satisfy configured bounds. Native
 mass comes from real fixture density (authored mass / native unit-density
 shape mass) and actual shape inertia; no forced unit mass or fake kick.
 
-Current slice: actual circles and oriented boxes, static/dynamic/kinematic
+Current slice: actual circles, oriented boxes, finite two-sided edges and multi-fixture compounds, static/dynamic/kinematic
 bodies, real collisions/filter groups, impulse/force/torque, closest ray,
 raw solid contact snapshot, real non-response sensor overlap, bounded
-contact and overlap begin/persist/end, ECSDB and fixed schedule. More shapes,
-multi-fixture compounds, additional joint kinds, swept sensor queries, alternative
+contact and overlap begin/persist/end, ECSDB and fixed schedule. Arbitrary
+convex polygons/chains, additional joint kinds, swept sensor queries, alternative
 native/version-specific backends and Windows/macOS runtime tests remain
 future work. No networking/determinism or 100k rendered-game claim.
 See [PROGRESS.md](../PROGRESS.md) for measured benchmark cases and failures,

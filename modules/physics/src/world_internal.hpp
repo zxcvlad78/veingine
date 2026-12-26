@@ -17,7 +17,9 @@ struct Slot {
 template<class P>struct JointState;
 using ConstraintState=JointState<Constraint3D>;
 struct MeshColliderState;
-struct CompoundState;
+struct CompoundChild3D;
+template<class Child,class Native>struct CompoundCache;
+using CompoundState=CompoundCache<CompoundChild3D,BackendCompoundChild3D>;
 struct Row {
     ecs::EcsEntity entity{};
     const RigidBody3D *body{};

@@ -8,6 +8,9 @@ namespace veingine::physics {
 namespace detail {
 template<class P>struct JointState;
 using ConstraintState2D=JointState<Constraint2D>;
+struct CompoundChild2D;
+template<class Child,class Native>struct CompoundCache;
+using CompoundState2D=CompoundCache<CompoundChild2D,BackendCompoundChild2D>;
 struct Slot2D {
     ecs::EcsEntity entity{};
     RigidBody2D body{};
@@ -36,6 +39,7 @@ inline bool zero2(Vec2 v){return v.x==0&&v.y==0;}
 inline bool zero2(Velocity2D v){return zero2(v.linear)&&v.angular==0;}
 bool point_within2(const PhysicsConfig2D &,Vec2);
 bool state_within2(const PhysicsConfig2D &,const BodyState2D &);
+bool collider_within2(const PhysicsConfig2D &,const Collider2D &);
 bool body_within2(const PhysicsConfig2D &,const RigidBody2D &,const Collider2D &);
 bool pose_from_transform(const scene::Transform &,Pose2D *);
 }
@@ -50,6 +54,7 @@ struct PhysicsWorld2D {
     detail::Row2D *rows{};
     detail::ContactHistory *contacts{},*overlaps{};
     detail::ConstraintState2D *constraints{};
+    detail::CompoundState2D *compounds{};
     uint32_t *active{},*map{};
     uint32_t map_size{},count{},free_head{},sensors{},ccd_bodies{};
     size_t bytes{};
@@ -58,6 +63,13 @@ struct PhysicsWorld2D {
 namespace detail {
 inline bool valid_slot2(const PhysicsWorld2D &w,uint32_t slot){return slot<w.config.max_bodies&&w.slots[slot].entity.generation!=0;}
 PhysicsResult capture_pairs2(PhysicsWorld2D &);
+bool compound_state_create2(PhysicsWorld2D &);
+void compound_state_destroy2(CompoundState2D *);
+void compound_state_stats2(const PhysicsWorld2D &,PhysicsStats2D *);
+PhysicsResult gather_compounds2(PhysicsWorld2D &,uint32_t count);
+bool compound_matches2(const PhysicsWorld2D &,const Row2D &);
+bool add_compound_body2(PhysicsWorld2D &,uint32_t slot,const Row2D &);
+void commit_compounds2(PhysicsWorld2D &);
 bool constraint_state_create2(PhysicsWorld2D &);
 void constraint_state_destroy2(ConstraintState2D *);
 void constraint_state_stats2(const PhysicsWorld2D &,PhysicsStats2D *);

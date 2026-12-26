@@ -16,6 +16,7 @@ PhysicsResult gather(PhysicsWorld2D &w,uint32_t *count,bool has_sensors){
         if(!body||!collider||!velocity||!transform||!parent)return {PhysicsStatus::invalid,b.count?b.entities[0]:ecs::EcsEntity{}};
         for(uint32_t i=0;i<b.count;++i){
             const auto e=b.entities[i];if(*count==w.config.max_bodies)return {PhysicsStatus::capacity,e};
+            if((collider[i].shape==Shape2D::compound&&!w.compounds)||(collider[i].shape==Shape2D::edge&&!(w.backend.capabilities&physics2d_edges)))return {PhysicsStatus::unsupported,e};
             if(!body_within2(w.config,body[i],collider[i])||(body[i].motion==Motion2D::static_body&&!zero2(velocity[i])))
                 return {PhysicsStatus::invalid_body,e};
             BodyState2D state{};state.velocity=velocity[i];
@@ -68,12 +69,24 @@ PhysicsResult tick(PhysicsWorld2D &w){
         if(!body||body->motion!=Motion2D::dynamic_body||ecs::ecs_has(w.ecs,ent,w.ids.sensor2d))return {PhysicsStatus::invalid_ccd,ent};
     }
     uint32_t count{};const auto bodies=gather(w,&count,sensors!=0);if(bodies.status!=PhysicsStatus::ok)return bodies;
+    const auto compounds=gather_compounds2(w,count);if(compounds.status!=PhysicsStatus::ok)return compounds;
     const auto joints=gather_constraints2(w);if(joints.status!=PhysicsStatus::ok)return joints;
     LoadBatch2D loads{};const auto load=gather_loads(w,&loads);if(load.status!=PhysicsStatus::ok)return load;
     for(uint32_t i=0;i<w.count;++i)w.slots[w.active[i]].seen=false;
     for(uint32_t i=0;i<count;++i){
         auto &r=w.rows[i];
-        if(r.slot!=none&&same_body(w.slots[r.slot],r))w.slots[r.slot].seen=true;else r.slot=none;
+        if(r.slot==none)continue;
+        auto &old=w.slots[r.slot];
+        if(same_body(old,r)&&(r.collider->shape!=Shape2D::compound||compound_matches2(w,r))){old.seen=true;continue;}
+        // Recreate exact geometry, but keep the native rotation winding if
+        // the owner did not author a different quaternion. A joint reference
+        // angle must not jump by full turns after a fixture edit.
+        if(old.last_z==r.transform->rotation.z&&old.last_w==r.transform->rotation.w){
+            BodyState2D native{};
+            if(!w.backend.read(w.context,r.slot,&native)||!isfinite(native.pose.angle))return fault2(w,r.entity);
+            r.state.pose.angle=native.pose.angle;
+        }
+        r.slot=none;
     }
     const auto retired=retire_constraints2(w);if(retired.status!=PhysicsStatus::ok)return retired;
     for(uint32_t i=0;i<w.count;){
@@ -85,7 +98,7 @@ PhysicsResult tick(PhysicsWorld2D &w){
         auto &r=w.rows[i];
         if(r.slot==none){
             const auto slot=w.free_head;
-            if(slot==none||!w.backend.add(w.context,slot,*r.body,*r.collider,r.state,r.sensor))return fault2(w,r.entity);
+            if(slot==none||!(r.collider->shape==Shape2D::compound?add_compound_body2(w,slot,r):w.backend.add(w.context,slot,*r.body,*r.collider,r.state,r.sensor)))return fault2(w,r.entity);
             slot_link(w,slot,r.entity);auto &s=w.slots[slot];s.body=*r.body;s.collider=*r.collider;s.sensor=r.sensor;remember(s,r);r.slot=slot;
         }else{
             auto &s=w.slots[r.slot];
@@ -127,7 +140,7 @@ PhysicsResult tick(PhysicsWorld2D &w){
         }
         remember(w.slots[r.slot],r);
     }
-    w.sensors=sensors;w.ccd_bodies=ccd.count;consume_loads(loads);
+    commit_compounds2(w);w.sensors=sensors;w.ccd_bodies=ccd.count;consume_loads(loads);
     return {};
 }
 }

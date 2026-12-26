@@ -77,6 +77,54 @@ void author_ccd_joint(){
     p::physics2d_destroy(world);lua_close(lua);d::draft_destroy(next);d::database_destroy(new_db);d::draft_destroy(draft);d::database_destroy(db);e::ecs_destroy(w);
 }
 
+void author_compound(){
+    auto *w=e::ecs_create({16,24,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
+    check(w&&s::scene_register(w,&scene)==e::ECS_OK&&p::physics_register(w,scene,&ids)==e::ECS_OK,"compound registry world");
+    const d::Binding old[]{{&p::rigid_body2d_schema(),ids.body2d},{&p::collider2d_schema(),ids.collider2d},
+        {&p::velocity2d_schema(),ids.velocity2d},{&s::transform_schema(),scene.local},{&p::sensor2d_schema(),ids.sensor2d},
+        {&p::ccd2d_schema(),ids.ccd2d},{&p::constraint2d_schema(),ids.constraint2d}};
+    const d::Binding ext[]{{&p::rigid_body2d_schema(),ids.body2d},{&p::collider2d_schema(),ids.collider2d},
+        {&p::velocity2d_schema(),ids.velocity2d},{&s::transform_schema(),scene.local},{&p::sensor2d_schema(),ids.sensor2d},
+        {&p::ccd2d_schema(),ids.ccd2d},{&p::constraint2d_schema(),ids.constraint2d},{&p::compound_child2d_schema(),ids.compound_child2d}};
+    auto *db=d::database_create(w,old,sizeof(old)/sizeof(*old),4096);auto *draft=d::draft_create(db);
+    auto *new_db=d::database_create(w,ext,sizeof(ext)/sizeof(*ext),4096);auto *next=d::draft_create(new_db);
+    auto *lua=luaL_newstate();check(db&&draft&&new_db&&next&&lua,"real separate registry versions, single owning schema");
+    check(read(draft,lua,"return {['physics.body2d']={motion=1,group=1,mask=1},['physics.collider2d']={shape=1,['dimensions.x']=1,['dimensions.y']=.5}}"),"old rectangle author");
+    e::EcsEntity original{};check(d::draft_spawn(draft,&original)==e::ECS_OK,"old body");
+    uint8_t bytes[1024]{},copy[1024]{};size_t n{},m{};
+    check(d::entity_encode(db,original,bytes,sizeof(bytes),&n)&&!d::draft_decode(next,bytes,n)&&d::database_signature(db)!=d::database_signature(new_db),"explicit binding migration");
+    check(d::entity_encode(new_db,original,copy,sizeof(copy),&m)&&d::draft_decode(next,copy,m),"legacy re-encode");
+    e::EcsEntity migrated{};check(d::draft_spawn(next,&migrated)==e::ECS_OK&&!e::ecs_has(w,migrated,ids.compound_child2d)&&
+        d::entity_encode(db,migrated,copy,sizeof(copy),&m)&&m==n&&!memcmp(bytes,copy,n)&&e::ecs_despawn(w,original)==e::ECS_OK&&e::ecs_despawn(w,migrated)==e::ECS_OK,"portable legacy bytes unchanged; no invented tag");
+    check(read(next,lua,"return {['physics.body2d']={motion=1,group=1,mask=1},['physics.collider2d']={shape=4},transform={['position.z']=7}}"),"Lua authored compound root");
+    e::EcsEntity root{};check(d::draft_spawn(next,&root)==e::ECS_OK&&d::entity_encode(new_db,root,bytes,sizeof(bytes),&n)&&d::draft_decode(next,bytes,n),"canonical authored compound root");
+    e::EcsEntity restored{};check(d::draft_spawn(next,&restored)==e::ECS_OK&&d::entity_encode(new_db,restored,copy,sizeof(copy),&m)&&m==n&&!memcmp(bytes,copy,m)&&e::ecs_despawn(w,root)==e::ECS_OK,"actual restored root bytes");
+    size_t sizes[2]{};e::EcsEntity children[2]{};
+    const char *child_code[]{"return {['physics.compound_child2d']={},['physics.collider2d']={shape=2,['dimensions.x']=.3},transform={['position.x']=-2}}",
+        "return {['physics.compound_child2d']={},['physics.collider2d']={shape=3,['dimensions.x']=.7},transform={['position.x']=2,['position.y']=.2}}"};
+    for(unsigned i=0;i<2;++i){
+        e::EcsEntity child{};check(read(next,lua,child_code[i])&&d::draft_spawn(next,&child)==e::ECS_OK&&
+            e::ecs_has(w,child,ids.compound_child2d)&&e::ecs_has(w,child,scene.parent)&&!e::ecs_has(w,child,ids.body2d)&&
+            !e::ecs_has(w,child,ids.velocity2d),"child required actual collider and native relation only");
+        const s::Parent relation{restored};check(e::ecs_set(w,child,scene.parent,&relation)==e::ECS_OK,"explicit native author binding");
+        check(d::entity_encode(new_db,child,bytes,sizeof(bytes),&sizes[i])&&d::draft_decode(next,bytes,sizes[i])&&
+            d::draft_spawn(next,&children[i])==e::ECS_OK&&d::entity_encode(new_db,children[i],copy,sizeof(copy),&m)&&m==sizes[i]&&!memcmp(bytes,copy,m)&&
+            e::ecs_despawn(w,child)==e::ECS_OK,"portable child bytes validated and restored without native parent");
+        const auto *parent=static_cast<const s::Parent *>(e::ecs_get_const(w,children[i],scene.parent));check(parent&&!parent->entity.generation,"no fabricated native parent identity");
+    }
+    p::PhysicsConfig2D cfg{1,16666667,{},8,3,{1000,.01f,100,.01f,10000,100,80,100,4,1000,100,100,100}};
+    cfg.compounds={1,2,2};auto *world=p::physics2d_create(w,scene,ids,cfg,p::box2d_backend());
+    check(world&&p::physics2d_step(world).status==p::PhysicsStatus::invalid_compound&&!p::physics2d_stats(world).bodies,"restored relation must bind before stepping");
+    for(const auto c:children){const s::Parent relation{restored};check(e::ecs_set(w,c,scene.parent,&relation)==e::ECS_OK,"bind exact current native parent");}
+    check(p::physics2d_step(world).status==p::PhysicsStatus::ok&&p::physics2d_stats(world).bodies==1&&p::physics2d_stats(world).compound_children==2,"Lua to real native two-fixture root");
+    p::PhysicsHit2D left{},right{},gap{};
+    check(p::physics2d_raycast(world,{{-2,2},{-2,-2},1,1},&left).status==p::PhysicsStatus::ok&&left.entity==restored&&fabsf(left.position.y-.3f)<.01f&&
+        p::physics2d_raycast(world,{{2,2},{2,-2},1,1},&right).status==p::PhysicsStatus::ok&&right.entity==restored&&fabsf(right.position.y-.2f)<.01f&&
+        p::physics2d_raycast(world,{{0,2},{0,-2},1,1},&gap).status==p::PhysicsStatus::ok&&!gap.hit,"real decoded circle and native edge geometry, not a fake envelope");
+    printf("2D ECSDB actual compound root %zu bytes, child circle/edge %zu/%zu bytes; decoded native ray Y=%.5f/%.5f, gap empty\n",n,sizes[0],sizes[1],double(left.position.y),double(right.position.y));
+    p::physics2d_destroy(world);lua_close(lua);d::draft_destroy(next);d::database_destroy(new_db);d::draft_destroy(draft);d::database_destroy(db);e::ecs_destroy(w);
+}
+
 }
 int main(){
     auto *w=e::ecs_create({16,24,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
@@ -138,5 +186,5 @@ int main(){
         p::physics2d_raycast(physics,{{0,3},{0,-2},1,1},&hit).status==p::PhysicsStatus::ok&&hit.entity==restored,"Lua entity real collision, ray and layer");
     printf("Physics2D ECSDB: actual Lua -> %zu portable bytes -> native Box2D y=%.5f, Z layer=%.1f; sensor %zu bytes, begin=%u persist=%u end=%u\n",n,double(pose->translation.y),double(pose->translation.z),sn,seen.begins,seen.persists,seen.ends);
     check(p::physics2d_raycast(physics,{{0,3},{0,-2},1,1,p::SensorRayMode2D::only},&hit).status==p::PhysicsStatus::ok&&hit.entity==zone&&hit.sensor,"real sensor-only ray on restored entity");
-    p::physics2d_destroy(physics);lua_close(lua);d::draft_destroy(sensor_draft);d::database_destroy(sensor_db);d::draft_destroy(draft);d::database_destroy(db);e::ecs_destroy(w);author_ccd_joint();return 0;
+    p::physics2d_destroy(physics);lua_close(lua);d::draft_destroy(sensor_draft);d::database_destroy(sensor_db);d::draft_destroy(draft);d::database_destroy(db);e::ecs_destroy(w);author_ccd_joint();author_compound();return 0;
 }

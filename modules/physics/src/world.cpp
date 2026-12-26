@@ -1,4 +1,5 @@
 #include "world_internal.hpp"
+#include "compound_cache.hpp"
 #include "limits_internal.hpp"
 #include "body_cache.hpp"
 #include "veingine/assets/server.hpp"
@@ -37,10 +38,7 @@ bool config_valid(const PhysicsConfig &cfg) {
        (cfg.mesh_colliders.triangle_edge_distance&&(!cfg.mesh_colliders.max_triangles||
         cfg.mesh_colliders.triangle_edge_distance>l.max_extent||cfg.mesh_colliders.triangle_weld_distance>l.min_extent||
         double(cfg.mesh_colliders.triangle_weld_distance)*cfg.mesh_colliders.triangle_weld_distance<FLT_MIN))||
-       (cfg.compounds.max_compounds?(!cfg.compounds.max_children||!cfg.compounds.max_children_per_body||
-        cfg.compounds.max_compounds>cfg.max_bodies||cfg.compounds.max_children>UINT32_MAX/4||cfg.compounds.max_children_per_body>cfg.compounds.max_children||
-        cfg.compounds.max_children_per_body>uint32_t(INT_MAX)):
-        (cfg.compounds.max_children||cfg.compounds.max_children_per_body))||
+       !compound_config_valid(cfg.compounds,cfg.max_bodies)||
        (cfg.solver_partition!=SolverPartition3D::backend_default&&
         (cfg.solver_partition!=SolverPartition3D::single_batch_with_constraints||!cfg.max_constraints)))return false;
     return true;

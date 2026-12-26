@@ -113,6 +113,7 @@ constexpr schema::Schema ccd{"physics.ccd3d","Rigid body CCD 3D",ccd_fields,null
 constexpr schema::Schema sensor{"physics.sensor3d","3D sensor",nullptr,nullptr,{0,1,ecs::ECS_SPARSE},0,false};
 constexpr schema::Schema ccd2d{"physics.ccd2d","2D dynamic continuous collision",nullptr,nullptr,{0,1,ecs::ECS_SPARSE},0,false};
 constexpr schema::Schema constraint2d{"physics.constraint2d","Constraint 2D",constraint2d_fields,nullptr,{sizeof(Constraint2D),alignof(Constraint2D),ecs::ECS_SPARSE},uint32_t(sizeof(constraint2d_fields)/sizeof(*constraint2d_fields)),false,valid_constraint2d};
+constexpr schema::Schema compound_child2d{"physics.compound_child2d","2D compound fixture child",nullptr,nullptr,{0,1,ecs::ECS_SPARSE},0,false};
 constexpr schema::Schema sensor2d{"physics.sensor2d","2D sensor",nullptr,nullptr,{0,1,ecs::ECS_SPARSE},0,false};
 constexpr Velocity2D rest2d{};
 constexpr Load2D unloaded2d{};
@@ -142,4 +143,5 @@ const schema::Schema &sensor_schema(){return sensor;}
 const schema::Schema &ccd_schema(){return ccd;}
 const schema::Schema &ccd2d_schema(){return ccd2d;}
 const schema::Schema &constraint2d_schema(){return constraint2d;}
+const schema::Schema &compound_child2d_schema(){return compound_child2d;}
 } // namespace veingine::physics

@@ -1,4 +1,5 @@
 #pragma once
+#include "veingine/physics/compound.hpp"
 #include "veingine/physics/components.hpp"
 #include "veingine/physics/limits.hpp"
 #include "veingine/physics/sensor.hpp"
@@ -18,9 +19,6 @@ struct MeshColliderConfig3D {
     // Optional native internal-edge adjustment: both zero = raw triangles.
     // Metres, explicitly authored; no smoothing across arbitrary gaps.
     float triangle_edge_distance{},triangle_weld_distance{};
-};
-struct CompoundConfig3D {
-    uint32_t max_compounds{},max_children{},max_children_per_body{}; // actual native roots and active child descriptors; all zero disables
 };
 struct PhysicsConfig {
     uint32_t max_bodies{};

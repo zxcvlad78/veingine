@@ -1,4 +1,5 @@
 #include "world2d_internal.hpp"
+#include "compound_cache.hpp"
 #include "limits_internal.hpp"
 #include "veingine/ecs/world.hpp"
 #include "veingine/ecs/entity.hpp"
@@ -16,12 +17,15 @@ bool state_within2(const PhysicsConfig2D &c,const BodyState2D &s){
         within_speed2(s.velocity.linear,c.limits.max_linear_speed)&&isfinite(s.velocity.angular)&&
         fabsf(s.velocity.angular)<=c.limits.max_angular_speed;
 }
-bool body_within2(const PhysicsConfig2D &c,const RigidBody2D &b,const Collider2D &s){
+bool collider_within2(const PhysicsConfig2D &c,const Collider2D &s){
     const auto &l=c.limits;
-    return rigid_body2d_valid(b)&&collider2d_valid(s)&&
-        body_limits(b,l)&&
-        s.dimensions.x>=l.min_extent&&s.dimensions.x<=l.max_extent&&
-        (s.shape!=Shape2D::box||(s.dimensions.y>=l.min_extent&&s.dimensions.y<=l.max_extent));
+    return collider2d_valid(s)&&(s.shape==Shape2D::compound||
+        (s.dimensions.x>=l.min_extent&&s.dimensions.x<=l.max_extent&&
+        (s.shape!=Shape2D::box||(s.dimensions.y>=l.min_extent&&s.dimensions.y<=l.max_extent))));
+}
+bool body_within2(const PhysicsConfig2D &c,const RigidBody2D &b,const Collider2D &s){
+    return rigid_body2d_valid(b)&&collider_within2(c,s)&&body_limits(b,c.limits)&&
+        !(s.shape==Shape2D::edge&&b.motion==Motion::dynamic_body);
 }
 bool pose_from_transform(const scene::Transform &t,Pose2D *out){
     if(t.scale.x!=1||t.scale.y!=1||t.scale.z!=1||t.rotation.x!=0||t.rotation.y!=0||
@@ -38,7 +42,7 @@ bool pose_from_transform(const scene::Transform &t,Pose2D *out){
 namespace {
 bool config_valid2(const PhysicsConfig2D &c){
     return c.max_bodies&&c.max_bodies<=UINT32_MAX/4&&c.fixed_step_ns&&c.fixed_step_ns<=1000000000ULL&&
-        c.max_contact_pairs<=UINT32_MAX/4&&c.max_overlap_pairs<=UINT32_MAX/4&&c.velocity_iterations&&c.position_iterations&&c.velocity_iterations<=INT_MAX&&c.position_iterations<=INT_MAX&&
+        detail::compound_config_valid(c.compounds,c.max_bodies)&&c.max_contact_pairs<=UINT32_MAX/4&&c.max_overlap_pairs<=UINT32_MAX/4&&c.velocity_iterations&&c.position_iterations&&c.velocity_iterations<=INT_MAX&&c.position_iterations<=INT_MAX&&
         (c.max_constraints?(detail::positive(c.max_constraint_anchor)&&detail::positive(c.max_constraint_length)&&
          c.max_constraint_length>=c.limits.min_extent&&detail::positive(c.max_constraint_angle)&&
          double(c.max_constraint_angle)*c.max_constraint_angle<FLT_MAX):
@@ -48,16 +52,18 @@ bool config_valid2(const PhysicsConfig2D &c){
 }
 bool physics2d_backend_valid(const Backend2D &b){
     return b.version==physics_backend2d_abi&&b.size==sizeof(Backend2D)&&
-        !(b.capabilities&~(physics2d_rays|physics2d_contacts|physics2d_loads|physics2d_sensors|physics2d_ccd|physics2d_constraints))&&b.create&&b.destroy&&b.add&&
+        !(b.capabilities&~(physics2d_rays|physics2d_contacts|physics2d_loads|physics2d_sensors|physics2d_ccd|physics2d_constraints|physics2d_edges|physics2d_compound))&&b.create&&b.destroy&&b.add&&
         b.remove&&b.write&&b.read&&b.step&&bool(b.capabilities&physics2d_rays)==bool(b.raycast)&&
         bool(b.capabilities&physics2d_contacts)==bool(b.contacts)&&bool(b.capabilities&physics2d_loads)==bool(b.apply_load)&&
         bool(b.capabilities&physics2d_sensors)==bool(b.overlaps)&&bool(b.capabilities&physics2d_ccd)==bool(b.configure_ccd)&&
-        bool(b.capabilities&physics2d_constraints)==bool(b.add_constraint)&&bool(b.capabilities&physics2d_constraints)==bool(b.remove_constraint);
+        bool(b.capabilities&physics2d_constraints)==bool(b.add_constraint)&&bool(b.capabilities&physics2d_constraints)==bool(b.remove_constraint)&&
+        bool(b.capabilities&physics2d_compound)==bool(b.add_compound);
 }
 PhysicsWorld2D *physics2d_create(ecs::EcsWorld *ecs,const scene::SceneComponents &scene,const PhysicsComponents &ids,
         const PhysicsConfig2D &config,const Backend2D &backend){
     if(!ecs||!physics_components_valid(ecs,scene,ids)||!config_valid2(config)||!physics2d_backend_valid(backend)||
        config.max_bodies>ecs::ecs_config(ecs).max_entities||config.max_constraints>ecs::ecs_config(ecs).max_entities||
+       config.compounds.max_children>ecs::ecs_config(ecs).max_entities||(config.compounds.max_compounds&&!(backend.capabilities&physics2d_compound))||
        (config.max_constraints&&!(backend.capabilities&physics2d_constraints))||
        (config.max_contact_pairs&&!(backend.capabilities&physics2d_contacts))||
        (config.max_overlap_pairs&&!(backend.capabilities&physics2d_sensors)))return nullptr;
@@ -74,7 +80,7 @@ PhysicsWorld2D *physics2d_create(ecs::EcsWorld *ecs,const scene::SceneComponents
     w->map=static_cast<uint32_t *>(calloc(map_size,sizeof(uint32_t)));
     if(!w->slots||!w->rows||!w->active||!w->map||
        !detail::pair_history_create(config.max_contact_pairs,&w->bytes,&w->contacts)||
-       !detail::pair_history_create(config.max_overlap_pairs,&w->bytes,&w->overlaps)||!detail::constraint_state_create2(*w)){physics2d_destroy(w);return nullptr;}
+       !detail::pair_history_create(config.max_overlap_pairs,&w->bytes,&w->overlaps)||!detail::constraint_state_create2(*w)||!detail::compound_state_create2(*w)){physics2d_destroy(w);return nullptr;}
     detail::slot_free_list(*w,config.max_bodies);
     w->context=backend.create(config);
     if(!w->context){physics2d_destroy(w);return nullptr;}
@@ -84,13 +90,13 @@ PhysicsStatus physics2d_destroy(PhysicsWorld2D *w){
     if(!w)return PhysicsStatus::ok;
     if(w->busy)return PhysicsStatus::busy;
     if(w->context)w->backend.destroy(w->context);
-    detail::constraint_state_destroy2(w->constraints);detail::pair_history_destroy(w->overlaps);detail::pair_history_destroy(w->contacts);
+    detail::compound_state_destroy2(w->compounds);detail::constraint_state_destroy2(w->constraints);detail::pair_history_destroy(w->overlaps);detail::pair_history_destroy(w->contacts);
     free(w->map);free(w->active);free(w->rows);free(w->slots);free(w);return PhysicsStatus::ok;
 }
 PhysicsStats2D physics2d_stats(const PhysicsWorld2D *w){
     if(!w)return {};
     PhysicsStats2D out{w->count,w->config.max_bodies,w->bytes,w->faulted,w->sensors};
-    out.ccd_bodies=w->ccd_bodies;detail::constraint_state_stats2(*w,&out);
+    out.ccd_bodies=w->ccd_bodies;detail::constraint_state_stats2(*w,&out);detail::compound_state_stats2(*w,&out);
     if(w->contacts){out.contact_pairs=w->contacts->current_count;out.contact_capacity=w->contacts->capacity;out.contact_step=w->contacts->step;}
     if(w->overlaps){out.overlap_pairs=w->overlaps->current_count;out.overlap_capacity=w->overlaps->capacity;out.overlap_step=w->overlaps->step;}
     return out;

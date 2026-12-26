@@ -98,23 +98,26 @@ double percentile(uint64_t *samples,uint32_t count,unsigned pctl){
 }
 }
 int main(int argc,char **argv){
-    uint32_t bodies=64,ticks=180,sensor_stride=0,ccd_stride=0;bool profile=false,track_contacts=false,joints=false;
+    uint32_t bodies=64,ticks=180,sensor_stride=0,ccd_stride=0;bool profile=false,track_contacts=false,joints=false,compound=false;
     for(int i=1;i<argc;++i){
         if(!strcmp(argv[i],"--bodies")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&bodies)||!bodies)return 2;}
         else if(!strcmp(argv[i],"--ticks")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],1000,&ticks)||ticks<180)return 2;}
         else if(!strcmp(argv[i],"--sensor-stride")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&sensor_stride)||!sensor_stride)return 2;}
         else if(!strcmp(argv[i],"--ccd-stride")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&ccd_stride)||!ccd_stride)return 2;}
         else if(!strcmp(argv[i],"--distance-joints"))joints=true;
+        else if(!strcmp(argv[i],"--compound"))compound=true;
         else if(!strcmp(argv[i],"--contact-events"))track_contacts=true;
         else if(!strcmp(argv[i],"--profile-solver"))profile=true;else return 2;
     }
-    if(joints&&(sensor_stride||ccd_stride||track_contacts))return 2;
+    if(joints&&(sensor_stride||ccd_stride||track_contacts||compound))return 2;
     // Independent horizontal lanes. Each row has a real static Box2D
     // floor; no giant-coordinate single line or artificial clamping.
     const uint32_t columns=uint32_t(ceil(sqrt(double(bodies)))),rows=(bodies+columns-1)/columns;
-    const uint32_t sensors=sensor_stride?(bodies+sensor_stride-1)/sensor_stride:0,total=joints?bodies*3:bodies+rows+sensors;
-    const uint32_t native_bodies=joints?bodies*2:total,ccd_count=ccd_stride?(bodies+ccd_stride-1)/ccd_stride:0;
-    constexpr float spacing=2,lane=6,spawn_height=3,layer=7;
+    const uint32_t sensors=sensor_stride?(bodies+sensor_stride-1)/sensor_stride:0,native_bodies=joints?bodies*2:bodies+rows+sensors;
+    constexpr uint32_t fixtures_per_compound=2;
+    const uint32_t total=joints?bodies*3:native_bodies+(compound?bodies*fixtures_per_compound:0),ccd_count=ccd_stride?(bodies+ccd_stride-1)/ccd_stride:0;
+    const float spacing=compound?3.f:2.f;
+    constexpr float lane=6,spawn_height=3,layer=7,child_offset=.6f;
     const float extent=float(columns)*spacing*.5f+1;
     Demo d{};d.capacity=total;d.step_ns=16666667;d.ticks=ticks;d.sensors=sensors;d.track_contacts=track_contacts;
     d.ecs=e::ecs_create({total,24,24});d.hierarchy=s::hierarchy_create(total);
@@ -128,6 +131,7 @@ int main(int argc,char **argv){
         failure="create real native solver";
         p::PhysicsConfig2D config{native_bodies,d.step_ns,{0,-9.81f},8,3,
             {float(rows)*lane+extent+10,.01f,extent+.5f,.01f,100,100,80,100,4,0,0,0,0},track_contacts?bodies:0,sensors};
+        if(compound)config.compounds={bodies,bodies*fixtures_per_compound,fixtures_per_compound};
         if(joints){config.max_constraints=bodies;config.max_constraint_anchor=2;config.max_constraint_length=2;config.max_constraint_angle=4;}
         auto backend=p::box2d_backend();if(profile)backend.step=measured_step;
         d.physics=p::physics2d_create(d.ecs,scene,ids,config,backend);if(!d.physics)break;
@@ -156,7 +160,20 @@ int main(int argc,char **argv){
             for(uint32_t x=0;x<columns&&spawned<bodies;++x){
                 const float px=(float(x)+.5f-float(columns)*.5f)*spacing;
                 e::EcsEntity ent{};
-                if(!spawn(d,scene,ids,ball,{p::Shape2D::circle,{radius,0}},{px,floor_y+spawn_height,layer},&ent)||ent.index>=total)break;
+                const p::Collider2D root_shape=compound?p::Collider2D{p::Shape2D::compound,{}}:p::Collider2D{p::Shape2D::circle,{radius,0}};
+                if(!spawn(d,scene,ids,ball,root_shape,{px,floor_y+spawn_height,layer},&ent)||ent.index>=total)break;
+                if(compound){
+                    bool complete=true;
+                    for(uint32_t i=0;i<fixtures_per_compound;++i){
+                        e::EcsEntity child{};const p::Collider2D shape{p::Shape2D::circle,{radius,0}};
+                        const s::Parent relation{ent};s::Transform local{};local.translation.x=i?child_offset:-child_offset;
+                        if(e::ecs_spawn(d.ecs,{&ids.compound_child2d,1},&child)!=e::ECS_OK||
+                            e::ecs_set(d.ecs,child,ids.collider2d,&shape)!=e::ECS_OK||
+                            e::ecs_set(d.ecs,child,scene.local,&local)!=e::ECS_OK||
+                            e::ecs_set(d.ecs,child,scene.parent,&relation)!=e::ECS_OK){complete=false;break;}
+                    }
+                    if(!complete)break;
+                }
                 if(ccd_stride&&spawned%ccd_stride==0&&e::ecs_add(d.ecs,ent,ids.ccd2d,nullptr)!=e::ECS_OK)break;
                 e::EcsEntity zone{};
                 if(sensor_stride&&spawned%sensor_stride==0){
@@ -174,7 +191,7 @@ int main(int argc,char **argv){
         failure="compile real schedule with 2D and 3D authority reads";
         sch::Access access[]{{ids.body2d,sch::AccessMode::Read},{ids.collider2d,sch::AccessMode::Read},{ids.velocity2d,sch::AccessMode::Write},
             {scene.local,sch::AccessMode::Write},{scene.parent,sch::AccessMode::Read},{ids.load2d,sch::AccessMode::Write},
-            {ids.body,sch::AccessMode::Read},{ids.compound_child,sch::AccessMode::Read},{ids.sensor2d,sch::AccessMode::Read},{ids.ccd2d,sch::AccessMode::Read},{ids.constraint2d,sch::AccessMode::Read},{ids.constraint,sch::AccessMode::Read},{ids.constraint_bodies,sch::AccessMode::Read}};
+            {ids.body,sch::AccessMode::Read},{ids.compound_child,sch::AccessMode::Read},{ids.compound_child2d,sch::AccessMode::Read},{ids.sensor2d,sch::AccessMode::Read},{ids.ccd2d,sch::AccessMode::Read},{ids.constraint2d,sch::AccessMode::Read},{ids.constraint,sch::AccessMode::Read},{ids.constraint_bodies,sch::AccessMode::Read}};
         constexpr uint32_t access_count=sizeof(access)/sizeof(*access);
         d.schedule=sch::schedule_create(d.ecs,nullptr,{1,access_count,0});if(!d.schedule)break;
         for(uint32_t i=1;i<access_count;++i){const auto a=access[i];uint32_t j=i;while(j&&access[j-1].component>a.component){access[j]=access[j-1];--j;}access[j]=a;}
@@ -208,7 +225,7 @@ int main(int argc,char **argv){
         }
         failure="actual floor-contact manifold and all dynamic transforms";
         ContactCheck c{&d};
-        if(p::physics2d_visit_contacts(d.physics,contact,&c).status!=p::PhysicsStatus::ok||!c.valid||c.contacts!=bodies){
+        if(p::physics2d_visit_contacts(d.physics,contact,&c).status!=p::PhysicsStatus::ok||!c.valid||c.contacts!=bodies*(compound?fixtures_per_compound:1)){
             fprintf(stderr,"Contacts: %u/%u valid=%d\n",c.contacts,bodies,int(c.valid));break;
         }
         ContactCheck overlaps{&d};
@@ -221,18 +238,19 @@ int main(int argc,char **argv){
             const auto &x=d.expected[i];if(!x.body.generation)continue;
             const auto *t=static_cast<const s::GlobalTransform *>(e::ecs_get_const(d.ecs,x.body,scene.global));
             const auto *v=static_cast<const p::Velocity2D *>(e::ecs_get_const(d.ecs,x.body,ids.velocity2d));
-            if(!t||!v||x.contacts!=1||x.overlaps!=uint32_t(x.sensor.generation!=0)||fabsf(t->matrix.values[12]-x.x)>.03f||fabsf(t->matrix.values[13]-x.y)>.03f||
+            if(!t||!v||x.contacts!=(compound?fixtures_per_compound:1)||x.overlaps!=uint32_t(x.sensor.generation!=0)||fabsf(t->matrix.values[12]-x.x)>.03f||fabsf(t->matrix.values[13]-x.y)>.03f||
                t->matrix.values[14]!=x.z||fabsf(v->linear.x)>.03f||fabsf(v->linear.y)>.03f||fabsf(v->angular)>.03f)break;
             ++checked;
         }
         if(checked!=bodies){fprintf(stderr,"Verified bodies %u/%u\n",checked,bodies);break;}
         const auto stats=p::physics2d_stats(d.physics);
-        if(stats.bodies!=total||stats.faulted||stats.sensors!=sensors||stats.ccd_bodies!=ccd_count||
+        if(stats.bodies!=native_bodies||stats.faulted||stats.sensors!=sensors||stats.ccd_bodies!=ccd_count||
+           stats.compounds!=(compound?bodies:0)||stats.compound_children!=(compound?bodies*fixtures_per_compound:0)||
            (track_contacts&&(stats.contact_step!=ticks||stats.contact_pairs!=bodies||
             d.contact_events.begin!=d.contact_events.end+bodies))||
            (sensors&&(stats.overlap_step!=ticks||stats.overlap_pairs!=sensors||
             d.overlap_events.begin!=d.overlap_events.end+sensors)))break;
-        printf("CCD2D: enabled=%u\n",stats.ccd_bodies);
+        printf("CCD2D: enabled=%u; compound roots=%u fixtures=%u\n",stats.ccd_bodies,stats.compounds,stats.compound_children);
         if(track_contacts||sensors)printf("Events2D: sensors=%u raw_overlaps=%u contacts_begin=%llu contacts_persist=%llu contacts_end=%llu overlaps_begin=%llu overlaps_persist=%llu overlaps_end=%llu\n",
             sensors,overlaps.contacts,(unsigned long long)d.contact_events.begin,(unsigned long long)d.contact_events.persist,
             (unsigned long long)d.contact_events.end,(unsigned long long)d.overlap_events.begin,

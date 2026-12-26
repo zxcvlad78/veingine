@@ -51,7 +51,9 @@ inline PhysicsResult conflicting_pair(ecs::EcsWorld *w,ecs::EcsComponent a,ecs::
     return {PhysicsStatus::conflicting_body,batch.entities[0]};
 }
 inline PhysicsResult conflicting_bodies(ecs::EcsWorld *w,const PhysicsComponents &ids){
-    const auto both=conflicting_pair(w,ids.body,ids.body2d);
-    return both.status==PhysicsStatus::ok?conflicting_pair(w,ids.compound_child,ids.body2d):both;
+    const ecs::EcsComponent pairs[][2]{{ids.body,ids.body2d},{ids.compound_child,ids.body2d},
+        {ids.compound_child2d,ids.body},{ids.compound_child2d,ids.body2d},{ids.compound_child2d,ids.compound_child}};
+    for(const auto &pair:pairs){const auto r=conflicting_pair(w,pair[0],pair[1]);if(r.status!=PhysicsStatus::ok)return r;}
+    return {};
 }
 } // namespace veingine::physics::detail

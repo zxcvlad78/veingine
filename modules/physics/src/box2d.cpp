@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <math.h>
 #include <float.h>
+#include <string.h>
 
 namespace veingine::physics {
 namespace {
@@ -10,7 +11,8 @@ struct NativeWorld2D {
     b2World *world{};
     b2Body **bodies{};
     b2Joint **joints{};uint32_t joint_capacity{};
-    uint32_t *sensor_slots{}; // dense native fixture index, allocated only on first sensor
+    uint32_t *sensor_slots{}; // dense native body index, allocated only on first sensor
+    uint32_t *overlap_stamp{},overlap_epoch{},multi_fixture_bodies{},max_children_per_body{};
     uint32_t capacity{},velocity_iterations{},position_iterations{},sensors{};
     bool stepped{};
 };
@@ -51,7 +53,7 @@ void wake_near(NativeWorld2D &w,b2Body *body){
 void destroy(void *opaque){
     auto *w=static_cast<NativeWorld2D *>(opaque);if(!w)return;
     if(w->world&&w->joints)for(uint32_t i=0;i<w->joint_capacity;++i)if(w->joints[i])w->world->DestroyJoint(w->joints[i]);
-    delete w->world;free(w->joints);free(w->sensor_slots);free(w->bodies);free(w);
+    delete w->world;free(w->joints);free(w->overlap_stamp);free(w->sensor_slots);free(w->bodies);free(w);
 }
 void *create(const PhysicsConfig2D &config){
     // Native 2.4 clamps per-tick displacement/rotation; do not silently
@@ -61,7 +63,7 @@ void *create(const PhysicsConfig2D &config){
        config.limits.max_angular_speed*seconds>b2_maxRotation)return nullptr;
     auto *w=static_cast<NativeWorld2D *>(calloc(1,sizeof(NativeWorld2D)));
     if(!w)return nullptr;
-    w->capacity=config.max_bodies;w->joint_capacity=config.max_constraints;w->velocity_iterations=config.velocity_iterations;w->position_iterations=config.position_iterations;
+    w->capacity=config.max_bodies;w->max_children_per_body=config.compounds.max_children_per_body;w->joint_capacity=config.max_constraints;w->velocity_iterations=config.velocity_iterations;w->position_iterations=config.position_iterations;
     w->bodies=static_cast<b2Body **>(calloc(config.max_bodies,sizeof(b2Body *)));
     if(!w->bodies){destroy(w);return nullptr;}
     if(w->joint_capacity){
@@ -79,7 +81,7 @@ bool remove(void *opaque,uint32_t slot){
         auto *body=w.bodies[slot];
         // Core must retire all exact attached native joints first.
         if(body->GetJointList())return false;
-        auto *fixture=body->GetFixtureList();const bool sensor=fixture&&fixture->IsSensor();
+        auto *fixture=body->GetFixtureList();const bool sensor=fixture&&fixture->IsSensor(),multiple=fixture&&fixture->GetNext();
         uint32_t dense=0;
         if(sensor){
             const auto key=fixture->GetUserData().pointer;
@@ -87,6 +89,7 @@ bool remove(void *opaque,uint32_t slot){
             dense=uint32_t(key-1);
         }
         wake_near(w,body);w.world->DestroyBody(body);w.bodies[slot]=nullptr;
+        if(multiple)--w.multi_fixture_bodies;
         if(sensor){
             const auto moved=w.sensor_slots[--w.sensors];
             if(dense!=w.sensors){w.sensor_slots[dense]=moved;w.bodies[moved]->GetFixtureList()->GetUserData().pointer=uintptr_t(dense)+1;}
@@ -94,46 +97,114 @@ bool remove(void *opaque,uint32_t slot){
         return true;
     }catch(...){return false;}
 }
-float density_for(const b2Shape &shape,const RigidBody2D &b){
-    if(b.motion!=Motion2D::dynamic_body)return 0;
-    b2MassData unit{};shape.ComputeMass(&unit,1);
-    const double density=double(b.mass)/unit.mass;
-    if(!isfinite(unit.mass)||unit.mass<=0||!isfinite(density)||density<FLT_MIN||density>FLT_MAX)return -1;
-    b2MassData actual{};shape.ComputeMass(&actual,float(density));
-    if(!isfinite(actual.mass)||actual.mass<=0||!isfinite(actual.I)||actual.I<=0)return -1;
-    return float(density);
-}
-bool add(void *opaque,uint32_t slot,const RigidBody2D &body,const Collider2D &collider,const BodyState2D &state,bool sensor){
-    auto &w=*static_cast<NativeWorld2D *>(opaque);
-    if(slot>=w.capacity||w.bodies[slot]||!rigid_body2d_valid(body)||!collider2d_valid(collider))
-        return false;
-    if(sensor&&!w.sensor_slots){
-        w.sensor_slots=static_cast<uint32_t *>(calloc(w.capacity,sizeof(uint32_t)));
-        if(!w.sensor_slots)return false;
+// Every fixture has the same body-level material/filter/sensor policy.
+// A compound has exactly one native body; native local shapes carry the
+// authored offsets, and native mass is derived from their actual geometry.
+const b2Shape *native_shape(const BackendCompoundChild2D &child,b2PolygonShape &box,b2CircleShape &circle,b2EdgeShape &edge){
+    const auto &c=child.collider;const auto &pose=child.local;
+    if(!collider2d_valid(c)||!isfinite(pose.position.x)||!isfinite(pose.position.y)||!isfinite(pose.angle))return nullptr;
+    if(c.shape==Shape2D::box){
+        box.SetAsBox(c.dimensions.x,c.dimensions.y,native(pose.position),pose.angle);
+        // Reject collapsed translated float polygons before native ComputeMass
+        // (which requires positive area above native epsilon).
+        for(int32 i=0;i<box.m_count;++i){
+            const auto v=box.m_vertices[i],u=box.m_vertices[(i+1)%box.m_count],t=box.m_vertices[(i+2)%box.m_count];
+            if(!v.IsValid()||!(b2Cross(u-v,t-u)>2*b2_epsilon))return nullptr;
+        }
+        return &box;
     }
-    b2PolygonShape box;b2CircleShape circle;const b2Shape *shape{};
-    if(collider.shape==Shape2D::box){box.SetAsBox(collider.dimensions.x,collider.dimensions.y);shape=&box;}
-    else{circle.m_radius=collider.dimensions.x;shape=&circle;}
-    const float density=density_for(*shape,body);if(density<0)return false;
+    if(c.shape==Shape2D::circle){circle.m_p=native(pose.position);circle.m_radius=c.dimensions.x;return &circle;}
+    if(c.shape!=Shape2D::edge)return nullptr;
+    const b2Rot rotation(pose.angle);const auto center=native(pose.position),delta=b2Mul(rotation,b2Vec2(c.dimensions.x,0));
+    const auto a=center-delta,b=center+delta;
+    if(!a.IsValid()||!b.IsValid()||(a-b).LengthSquared()<b2_linearSlop*b2_linearSlop)return nullptr;
+    edge.SetTwoSided(a,b);return &edge;
+}
+bool sensor_storage(NativeWorld2D &w,bool sensor,bool multiple){
+    if(sensor&&!w.sensor_slots){
+        w.sensor_slots=static_cast<uint32_t *>(calloc(w.capacity,sizeof(uint32_t)));if(!w.sensor_slots)return false;
+    }
+    if((sensor||w.sensors)&&(multiple||w.multi_fixture_bodies)&&!w.overlap_stamp){
+        w.overlap_stamp=static_cast<uint32_t *>(calloc(w.capacity,sizeof(uint32_t)));if(!w.overlap_stamp)return false;
+    }
+    return true;
+}
+bool unit_mass(const b2Shape &shape,float *out){
+    b2MassData m{};shape.ComputeMass(&m,1);
+    if(!isfinite(m.mass)||m.mass<=0||!m.center.IsValid()||!isfinite(m.I)||m.I<=0)return false;
+    *out=m.mass;return true;
+}
+bool native_mass(b2Body *body,float density,float expected){
+    // Fixtures were created at zero density; assign the real uniform
+    // density then let native ResetMassData aggregate once. Check native
+    // float representability in the same fixture order before it solves.
+    float mass=0,inertia=0;b2Vec2 center(0,0);
+    for(auto *f=body->GetFixtureList();f;f=f->GetNext()){
+        f->SetDensity(density);
+        b2MassData m{};f->GetMassData(&m);
+        if(!isfinite(m.mass)||m.mass<=0||!m.center.IsValid()||!isfinite(m.I)||m.I<=0)return false;
+        mass+=m.mass;center+=m.mass*m.center;inertia+=m.I;
+    }
+    if(!isfinite(mass)||mass<=0||!isfinite(1.f/mass)||!center.IsValid()||!isfinite(inertia)||
+        fabsf(mass-expected)>expected*1e-4f)return false;
+    center*=1.f/mass;
+    const float com_inertia=inertia-mass*b2Dot(center,center);
+    if(!center.IsValid()||!isfinite(com_inertia)||!(com_inertia>0)||!isfinite(1.f/com_inertia))return false;
+    body->ResetMassData();
+    return isfinite(body->GetMass())&&body->GetMass()>0&&isfinite(body->GetInertia())&&body->GetInertia()>0;
+}
+bool add_shapes(NativeWorld2D &w,uint32_t slot,const RigidBody2D &body,const BodyState2D &state,
+        const BackendCompoundChild2D *children,uint32_t count,bool sensor){
+    if(slot>=w.capacity||w.bodies[slot]||!rigid_body2d_valid(body)||!children||!count)return false;
+    const bool dynamic=body.motion==Motion::dynamic_body,multiple=count>1;
+    if(!sensor_storage(w,sensor,multiple))return false;
+    double area=0;
+    for(uint32_t i=0;i<count;++i){
+        b2PolygonShape box;b2CircleShape circle;b2EdgeShape edge;
+        const auto *shape=native_shape(children[i],box,circle,edge);if(!shape)return false;
+        if(dynamic){float m{};if(children[i].collider.shape==Shape2D::edge||!unit_mass(*shape,&m))return false;area+=m;}
+    }
+    const double density=dynamic?double(body.mass)/area:0;
+    if(dynamic&&(!isfinite(density)||density<FLT_MIN||density>FLT_MAX))return false;
     b2BodyDef def;def.type=native_motion(body.motion);def.position=native(state.pose.position);def.angle=state.pose.angle;
-    def.linearVelocity=native(state.velocity.linear);def.angularVelocity=state.velocity.angular;
+    def.linearVelocity.SetZero();def.angularVelocity=0;
     def.linearDamping=body.linear_damping;def.angularDamping=body.angular_damping;def.userData.pointer=uintptr_t(slot)+1;
-    b2FixtureDef fixture;fixture.shape=shape;fixture.density=density;fixture.friction=body.friction;
+    b2FixtureDef fixture;fixture.density=0;fixture.friction=body.friction;
     fixture.restitution=body.restitution;fixture.isSensor=sensor;fixture.filter.categoryBits=uint16_t(body.group);fixture.filter.maskBits=uint16_t(body.mask);
-    try {
-        auto *created=w.world->CreateBody(&def);if(!created)return false;w.bodies[slot]=created;
-        auto *native_fixture=created->CreateFixture(&fixture);
-        if(!native_fixture){remove(&w,slot);return false;}
+    b2Body *created=nullptr;
+    try{
+        created=w.world->CreateBody(&def);if(!created)return false;
+        bool ok=true;
+        for(uint32_t i=0;i<count;++i){
+            b2PolygonShape box;b2CircleShape circle;b2EdgeShape edge;
+            fixture.shape=native_shape(children[i],box,circle,edge);
+            if(!fixture.shape||!created->CreateFixture(&fixture)){ok=false;break;}
+        }
+        if(ok&&dynamic)ok=native_mass(created,float(density),body.mass);
+        if(!ok){w.world->DestroyBody(created);return false;}
+        // ECS velocity is COM velocity. Fixture addition can shift native
+        // COM; restore authored linear/angular velocity after mass creation.
+        if(body.motion!=Motion::static_body){
+            created->SetLinearVelocity(native(state.velocity.linear));created->SetAngularVelocity(state.velocity.angular);
+        }
         if(sensor){
-            native_fixture->GetUserData().pointer=uintptr_t(w.sensors)+1;
+            created->GetFixtureList()->GetUserData().pointer=uintptr_t(w.sensors)+1;
             w.sensor_slots[w.sensors++]=slot;
         }
-        if(body.motion==Motion2D::dynamic_body&&
-           (!isfinite(created->GetMass())||created->GetMass()<=0||!isfinite(created->GetInertia())||created->GetInertia()<=0)){
-            remove(&w,slot);return false;
-        }
-        wake_near(w,created);return true;
-    }catch(...){if(w.bodies[slot])remove(&w,slot);return false;}
+        if(multiple)++w.multi_fixture_bodies;
+        w.bodies[slot]=created;wake_near(w,created);return true;
+    }catch(...){
+        if(w.bodies[slot])remove(&w,slot);else if(created)w.world->DestroyBody(created);
+        return false;
+    }
+}
+bool add(void *opaque,uint32_t slot,const RigidBody2D &body,const Collider2D &collider,const BodyState2D &state,bool sensor){
+    const BackendCompoundChild2D child{collider,{}};
+    return add_shapes(*static_cast<NativeWorld2D *>(opaque),slot,body,state,&child,1,sensor);
+}
+bool add_compound(void *opaque,uint32_t slot,const RigidBody2D &body,const BodyState2D &state,const BackendCompoundChild2D *children,uint32_t count,bool sensor){
+    auto &w=*static_cast<NativeWorld2D *>(opaque);
+    return count<=w.max_children_per_body&&add_shapes(w,slot,body,state,children,count,sensor);
 }
 bool write(void *opaque,uint32_t slot,const BodyState2D &state,uint32_t changes){
     auto &w=*static_cast<NativeWorld2D *>(opaque);if(slot>=w.capacity||!w.bodies[slot])return false;
@@ -272,6 +343,11 @@ bool overlaps(void *opaque,BackendOverlapVisitor2D visitor,void *user){
         const auto slot=w.sensor_slots[i];
         if(slot>=w.capacity||!w.bodies[slot])return false;
         auto *sensor=w.bodies[slot];
+        const bool dedup=w.multi_fixture_bodies!=0;
+        if(dedup){
+            if(!w.overlap_stamp)return false;
+            if(++w.overlap_epoch==0){memset(w.overlap_stamp,0,size_t(w.capacity)*sizeof(uint32_t));++w.overlap_epoch;}
+        }
         for(auto *edge=sensor->GetContactList();edge;edge=edge->next){
             auto *c=edge->contact;auto *fa=c->GetFixtureA(),*fb=c->GetFixtureB();
             if(!c->IsEnabled())continue;
@@ -281,7 +357,10 @@ bool overlaps(void *opaque,BackendOverlapVisitor2D visitor,void *user){
             // Each sensor/solid pair has one sensor edge; each sensor/sensor
             // pair has two. Emit the latter once using the lower native slot.
             if(fa->IsSensor()&&fb->IsSensor()&&slot!=(a<b?a:b))continue;
+            const auto other=a==slot?b:a;
+            if(dedup&&w.overlap_stamp[other]==w.overlap_epoch)continue;
             if(!b2TestOverlap(fa->GetShape(),c->GetChildIndexA(),fb->GetShape(),c->GetChildIndexB(),ba->GetTransform(),bb->GetTransform()))continue;
+            if(dedup)w.overlap_stamp[other]=w.overlap_epoch;
             if(!visitor(user,{a,b}))return true;
         }
     }
@@ -290,7 +369,7 @@ bool overlaps(void *opaque,BackendOverlapVisitor2D visitor,void *user){
 
 }
 Backend2D box2d_backend(){
-    return {physics_backend2d_abi,sizeof(Backend2D),physics2d_rays|physics2d_contacts|physics2d_loads|physics2d_sensors|physics2d_ccd|physics2d_constraints,
-        create,destroy,add,remove,write,read,step,raycast,contacts,apply,overlaps,configure_ccd,add_constraint,remove_constraint};
+    return {physics_backend2d_abi,sizeof(Backend2D),physics2d_rays|physics2d_contacts|physics2d_loads|physics2d_sensors|physics2d_ccd|physics2d_constraints|physics2d_edges|physics2d_compound,
+        create,destroy,add,remove,write,read,step,raycast,contacts,apply,overlaps,configure_ccd,add_constraint,remove_constraint,add_compound};
 }
 } // namespace veingine::physics

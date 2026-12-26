@@ -2,10 +2,10 @@
 #include "veingine/physics/body.hpp"
 namespace veingine::physics {
 struct Vec2 {float x{},y{};};
-enum class Shape2D : uint32_t { invalid,box,circle };
+enum class Shape2D : uint32_t { invalid,box,circle,edge,compound };
 struct Collider2D {
     Shape2D shape{};
-    Vec2 dimensions{}; // box half extents; circle radius x, y zero
+    Vec2 dimensions{}; // box half extents; circle radius or edge half length x, y zero; compound all zero
 };
 struct Velocity2D {Vec2 linear{};float angular{};};
 struct Load2D {Vec2 force{},impulse{};float torque{},angular_impulse{};};
