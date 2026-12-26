@@ -269,7 +269,7 @@ int main(int argc,char **argv){
         fprintf(stderr,"Jolt backend was not configured\n");return 2;
 #endif
         if(!resources.max_body_pairs||!resources.max_contact_constraints||!resources.scratch_bytes||
-           track||constrained||ccd_stride||
+           track||single_batch||ccd_stride||
            mesh_shapes||triangle_grid||compound_children)return 2;
     }else if(resources.max_body_pairs||resources.max_contact_constraints||resources.scratch_bytes)return 2;
 
@@ -478,6 +478,7 @@ int main(int argc,char **argv){
             printf("Compound shapes: roots=%u children=%u mesh_shapes=%u ECS_allocated_bytes=%zu\n",
                 stats.compounds,stats.compound_children,stats.mesh_shapes,e::ecs_stats(d.ecs).allocated_bytes);
         }
+        if(constrained)printf("Joint cold first fixed tick: %.2fus\n",double(d.samples[0])/1000);
         if(constrained)printf("Joints: kind=%s count=%u max_anchor_error=%.6fm partition=%s\n",
             joints==p::ConstraintKind3D::point?"point":"fixed",stats.constraints,double(max_anchor_error),single_batch?"single-batch":"backend-default");
         if(track)printf("Contact events: begin=%llu persist=%llu end=%llu active=%u step=%llu\n",

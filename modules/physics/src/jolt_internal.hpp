@@ -34,12 +34,14 @@ inline scene::Vec3 engine_vec(JPH::Vec3Arg v){return {v.GetX(),v.GetY(),v.GetZ()
 inline scene::Vec3 engine_position(JPH::RVec3Arg v){return {float(v.GetX()),float(v.GetY()),float(v.GetZ())};}
 inline scene::Quaternion engine_rotation(JPH::QuatArg q){return {q.GetX(),q.GetY(),q.GetZ(),q.GetW()};}
 
+struct JointState;
 struct Context {
     uint32_t capacity{};
     JPH::BodyID *slots{};
     uint32_t *sensor_slots{};
     uint32_t sensor_count{},sensor_capacity{};
     bool failed{};
+    JointState *joints{};
     PhysicsLimits3D limits{};
     LayerPair pair_filter{};
     // One conservative broadphase layer: no assumption about authored
@@ -71,4 +73,11 @@ bool raycast(void *,const Ray3D &,BackendHit3D *);
 bool sweep(void *,const Sweep3D &,uint32_t,BackendHit3D *);
 bool query_overlap(void *,const OverlapQuery3D &,uint32_t,BackendVolumeVisitor,void *);
 bool overlaps(void *,BackendOverlapVisitor,void *);
+bool create_joints(Context &,uint32_t);
+void destroy_joints(Context &);
+bool flush_joints(Context &);
+JPH::CollisionGroup linked_group(const Context &,uint32_t);
+bool linked_collision(const Context &,uint32_t,uint32_t);
+bool add_constraint(void *,uint32_t,uint32_t,uint32_t,const Constraint3D &);
+bool remove_constraint(void *,uint32_t);
 } // namespace veingine::physics::jolt_detail

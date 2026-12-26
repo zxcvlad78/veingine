@@ -127,6 +127,9 @@ struct Backend3D {
     bool (*apply_load)(void *,uint32_t slot,const Load3D &){};
     // Constraint slots are independent from body slots. Core removes all
     // affected constraints before removing/replacing either referenced body.
+    // A native object may be staged for batched solver insertion, but step
+    // must install every pending joint before solving. Removal cancels an
+    // uninstalled joint as well as retiring one already in the solver.
     // Backend destroy always releases every remaining joint before bodies.
     bool (*add_constraint)(void *,uint32_t slot,uint32_t body_a,uint32_t body_b,const Constraint3D &){};
     bool (*remove_constraint)(void *,uint32_t slot){};

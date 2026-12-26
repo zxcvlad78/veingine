@@ -10,8 +10,8 @@ not acquire a new required dependency. The backend is linked only when
 selected. No system libraries are silently fetched or installed.
 
 **Backend status:** native Bullet remains available; Jolt 5.7.0 is a separate
-opt-in 3D backend with primitive bodies, rays, sweeps, fixed volumes and sensors
-and an intentionally smaller capability set. Both use
+opt-in 3D backend with primitive bodies, rays, sweeps, fixed volumes,
+sensors and point/fixed joints. Its capability set is intentionally smaller. Both use
 Backend3D ABI **11** (explicit optional solver working-set configuration);
 the Bullet V10 feature set is unchanged. Box2D remains the independent
 [2D backend](physics2d.md). See [Jolt](physics-jolt.md) for its exact

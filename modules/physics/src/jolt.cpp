@@ -127,6 +127,7 @@ void remove(void *opaque,uint32_t slot){
 void destroy(void *opaque){
     if(!opaque)return;
     auto *c=static_cast<Context *>(opaque);
+    destroy_joints(*c);
     for(uint32_t i=0;i<c->capacity;++i)remove(c,i);
     auto *slots=c->slots;
     free(c->sensor_slots);
@@ -159,6 +160,7 @@ void *create(const PhysicsConfig &cfg){
         settings.mNumPositionSteps=cfg.solver_iterations;
         c->system.SetPhysicsSettings(settings);
         c->system.SetGravity(vec(cfg.gravity));
+        if(!create_joints(*c,cfg.max_constraints)){delete c;delete[] slots;release_runtime();return nullptr;}
         return c;
     }catch(...){
         delete c;delete[] slots;release_runtime();return nullptr;
@@ -177,6 +179,7 @@ bool add(void *opaque,uint32_t slot,const RigidBody3D &body,const Collider3D &co
             rotation(state.pose.rotation),motion,layer(body.group,body.mask));
         settings.mUserData=uint64_t(slot)|(sensor?(uint64_t(c.sensor_count+1)<<32):0);
         settings.mIsSensor=sensor;
+        settings.mCollisionGroup=linked_group(c,slot);
         settings.mFriction=body.friction;settings.mRestitution=body.restitution;
         settings.mLinearDamping=body.linear_damping;settings.mAngularDamping=body.angular_damping;
         // Keep Jolt's clamp above the core's authored bound, so a native
@@ -218,7 +221,7 @@ bool read(void *opaque,uint32_t slot,BodyState3D *out){
 }
 bool step(void *opaque,float seconds){
     auto &c=*static_cast<Context *>(opaque);
-    if(c.failed)return false;
+    if(c.failed||!flush_joints(c))return false;
     bool ok=false;
 #if defined(JPH_ENABLE_ASSERTS)
     native_update_active=true;
@@ -248,10 +251,11 @@ Backend3D jolt_backend(){
     using namespace jolt_detail;
     Backend3D backend{};
     backend.version=physics_backend_abi;backend.size=sizeof(Backend3D);
-    backend.capabilities=physics_rays|physics_loads|physics_solver_resources|physics_sweeps|physics_volume_queries|physics_sensors;
+    backend.capabilities=physics_rays|physics_loads|physics_solver_resources|physics_sweeps|physics_volume_queries|physics_sensors|physics_constraints;
     backend.create=create;backend.destroy=destroy;backend.add=add;backend.remove=remove;
     backend.write=write;backend.read=read;backend.step=step;backend.raycast=raycast;backend.apply_load=apply_load;
     backend.sweep=sweep;backend.query_overlap=query_overlap;backend.overlaps=overlaps;
+    backend.add_constraint=add_constraint;backend.remove_constraint=remove_constraint;
     return backend;
 }
 } // namespace veingine::physics

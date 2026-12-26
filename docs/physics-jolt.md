@@ -101,7 +101,8 @@ failures are not promised to be recoverable.
 | Solver resource configuration | explicit Jolt budget | existing Bullet policy |
 | Public contact manifold/events | not yet implemented | implemented |
 | Actual non-response sensors, raw overlaps and lifecycle | implemented for primitive bodies | implemented |
-| Constraints, convex/triangle mesh, compound | not yet implemented | implemented |
+| Point and fixed constraints | implemented for primitive bodies | implemented |
+| Convex/triangle mesh, compound | not yet implemented | implemented |
 | Fixed-orientation primitive sweeps and fixed-pose volumes | implemented for primitive bodies | implemented |
 | Continuous collision detection (CCD) | not yet implemented | implemented |
 
@@ -142,7 +143,8 @@ enumerates candidates through the real broadphase and reuses the actual
 Boolean volume geometry test above. At least one body must be dynamic;
 sleeping dynamics are eligible. Static/kinematic-only pairs are excluded,
 matching the existing Bullet policy. Mutual authored 32-bit masks are
-applied. Sensor/sensor pairs are visited once, regardless of iteration order.
+applied. The same linked-body exclusion policy as the native solver is
+also applied. Sensor/sensor pairs are visited once, regardless of iteration order.
 A body traversing the entire region between fixed samples does not produce
 a fictitious swept trigger.
 
@@ -156,6 +158,41 @@ resolution and pair-history publication remain in the common ECS core.
 history. A bounded history overflow faults the world before ECS transforms,
 velocities or pending loads are published. No public physical contact
 manifolds or contact impulses are claimed here.
+
+## Actual point and fixed constraints
+
+Use the shared `Constraint3D` and generation-qualified native
+`ConstraintBodies` ECS relation (see [3D physics](physics.md)). The
+`max_constraints` and `max_constraint_anchor` budgets control the
+optional native table. Both endpoints must exist and at least one must be
+dynamic. Point uses Jolt's actual `PointConstraintSettings`
+`LocalToBodyCOM` anchors; fixed uses the authored normalized local
+frame rotations to supply both native X/Y reference axes. No automatic
+anchor detection, inferred world orientation or forced interpolation.
+
+The native Jolt object-layer mask still represents the full authored
+32-bit group and mask. Separately, a world-local native `GroupFilter`
+uses root slots and a bounded sparse exclusion hash. Each distinct
+disabled linked pair has a reference count, so enabling/removing one
+constraint cannot restore collision while another disables it. The table
+is allocated only on first actual exclusion, with capacity derived from
+the configured constraint budget; no quadratic subgroup bit matrix and
+no per-body exclusion table. First disable/last enable invalidates the
+native contact cache of both endpoints and activates dynamic endpoints.
+Raw sensor overlap uses the same linked policy; arbitrary external
+ray/sweep/volume queries keep their own filter semantics.
+
+Stable bounded backend slots own actual native joint references. New
+constraints stage in a bounded list and install with one Jolt
+`AddConstraints` call before the next native Update; installed joints
+are also retained by the native manager. Cancellation before installation
+releases the pending joint, and destruction cleans both states. The common core retires joints before
+replacing or destroying a body and rejects stale endpoint generations.
+Native destruction retires every joint before the bodies, including
+faulted worlds. No native IDs are serialized. Default solver partition is
+the Jolt SDK policy; Bullet-specific single-batch partition is deliberately
+unsupported. Native contact manifolds/normal impulses still are not
+published through the engine API.
 
 ## Standalone and comparison demo
 
@@ -173,7 +210,7 @@ Bullet and Jolt, then selects Jolt with `--jolt` and explicit
 `--solver-pairs`, `--solver-contacts`, `--solver-scratch-kib`. It validates
 all dynamic body heights and velocities on the same real ECS fixed schedule.
 The Jolt mode reports public floor-contact counts as unavailable rather than
-fabricating them. It also supports `--sensor-stride` (primitive trigger zones),
+fabricating them. It also supports `--joints point|fixed`, `--sensor-stride` (primitive trigger zones),
 `--sweep-probes`, `--volume-probes` and
 `--volume-broad-repeats` on the same settled native ECS fixture. See [physics.md](physics.md) for Bullet-only demo modes.
 
@@ -262,3 +299,43 @@ bytes equal 23,717,632. Jolt native sensor index capacity 1,024 / 4,096 B.
 Most median steps are settled; solver p50 10.12 µs vs 266.68 ms,
 adapter/consumer 23.20 vs 20.67 ms. A single run per backend, not fully
 active 100k simulation, neither in 60Hz budget, not whole-game FPS.
+
+## Native constraint measurements (V189)
+
+Actual ECS demo, Release, serial pinned Cloud CPU, 180 fixed ticks with
+20 warmup ticks excluded. Each dynamic sphere starts at its joint anchor on
+the common static body; all native joint identities and anchor errors are
+checked, with zero measured final anchor error. These are settled-heavy
+workloads, not 100k fully active characters or whole-game FPS.
+
+Two counterbalanced processes for each 10k case; median of per-run percentiles.
+Bullet uses its explicitly supported single-batch partition:
+
+| 10k native joints | Fixed step p50 / p95 | Peak process RSS range |
+|---|---:|---:|
+| Jolt point (batched installation) | 2.104 / 7.857 ms | 23,632–23,676 KiB |
+| Jolt fixed (batched installation) | 2.040 / 8.602 ms | 25,776–25,932 KiB |
+| Bullet point (single-batch partition) | 10.156 / 11.584 ms | 39,764–39,920 KiB |
+| Bullet fixed (single-batch partition) | 21.958 / 28.734 ms | 55,392–55,452 KiB |
+
+Core allocation is 3,651,928 bytes for each case. Native Jolt manager
+receives one AddConstraints call per pending batch instead of individually
+reserving on every addition. This removes repeated exact-size reserves
+from that code path, but **did not resolve** the cold first-tick bottleneck:
+10k point cold median 572.22 -> 609.91 ms, fixed 607.49 -> 586.98 ms.
+These differences do not establish an end-to-end startup speedup.
+Profile body creation, broadphase insertion, constraint setup and the first
+native solver update separately before further optimization.
+
+One 100k process per kind, 100,000 dynamic spheres + common static body,
+100,000 joints, 400,000 pairs, 200,000 contact constraints, 64 MiB scratch,
+same 180 ticks. All final anchors verified:
+
+| Jolt case | Cold first tick, unbatched -> batched | Batched step p50 / p95 | Peak RSS |
+|---|---:|---:|---:|
+| point | 62.206 -> 62.616 s | 32.032 / 115.944 ms | 185,328 KiB |
+| fixed | 60.978 -> 57.120 s | 30.334 / 124.160 ms | 207,216 KiB |
+
+Core 36,249,432 bytes in both cases; median solver ~10 µs while
+adapter/consumer ~30–32 ms after settling. Neither meets the 60 Hz
+budget even at the median; the cold path remains an explicit open issue.

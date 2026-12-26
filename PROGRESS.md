@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V188 — Jolt 3D sensors (26.12.2026). Ранее записанные
+Текущий проверенный срез: V189 — Jolt 3D constraints (26.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -14,11 +14,11 @@
 - 2D/3D renderer, atlas/skeleton animation, batching/instancing, culling,
   CSM, UI и пространственный звук. Editor существует, развитие отложено.
 - Опциональные реальные Bullet 3D и Box2D 2.4 2D с query/contacts/sensors,
-  constraints/CCD/compound/asset geometry; Jolt 5.7.0 — opt-in 3D backend, primitive sweeps/volumes/sensors;
-  public contact manifold, CCD, constraints и mesh/compound ещё не реализованы.
+  constraints/CCD/compound/asset geometry; Jolt 5.7.0 — opt-in 3D backend, primitive sweeps/volumes/sensors, point/fixed constraints;
+  public contact manifold, CCD и mesh/compound ещё не реализованы.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний verified build: 87/87 CPU, 87/87 ASan/UBSan, 3/3 реальный
+- Последний verified build: 88/88 CPU, 88/88 ASan/UBSan, 3/3 реальный
   SDL/Mesa GL. Видеокарта владельца и текущий бинарник не затронуты.
 
 ### 26 декабря 21:11 — V185: native work budget для LuaJIT
@@ -217,3 +217,42 @@
   impulses remain unsupported: pre-solver callback cannot expose actual
   post-solver impulse; don't fabricate. Next real constraints/CCD policy
   or a proven native post-solver API, adapter scale profiling, Lua query.
+
+### 26 декабря 23:25 — V189: native Jolt point/fixed constraints
+
+- Реальные Jolt PointConstraint/FixedConstraint с локальными anchor/frame;
+  ECS joint lifecycle, native generation, orphan/rebind, замена тела,
+  коммутативная linked-collision policy, отдельная от 32-bit layer masks.
+  Sparse exact hash исключённых пар, refcount для нескольких joints одной
+  пары, выделение только при первом исключении. При изменении политики
+  native contact cache очищается, dynamic endpoints просыпаются. Sensors
+  соблюдают тот же linked policy. ABI11 неизменён. Public solver manifold
+  and impulse, CCD, asset mesh/compound пока unsupported.
+- Native joint manager получает batch; pending add/cancel до шага,
+  проверка всех rows до native mutation, освобождение refs до bodies.
+  Вне core stats: 24B slot и 8B pending pointer на capacity, таблица
+  исключений по documented max_constraints только при необходимости.
+- Общие Bullet/Jolt fixtures без копии логики, real anchor corrections
+  point 0.27mm/fixed 0.006mm; native collision-enabled и disabled contacts,
+  refcounts, 16 independent pairs, swap deletion, sensor policy, cancellation
+  до установки, rollback, quaternion frames, orphan/reuse. Standalone
+  Jolt 4/4 (0.16s), aggregate Werror 88/88 (17.48s), ASan/UBSan 88/88
+  (23.16s), actual Jolt/Bullet demos 9/9 (0.43s). Official Jolt SDK itself
+  instrumented; LSan not verified.
+- Actual SDL/Mesa GL (physics OFF) 3/3; 11 skin RGBA identical V188,
+  menu 25/614400 and full frame 51/1024000 differing RGB. Screenshot
+  inspected; no art change. 9 timber/27.70s, 9 contacts/99 particles,
+  121 starts min568.995ms software GL, cap60. Dedicated60 ticks2405
+  entities/dropped0, transport disabled. No owner GPU, .NET rerun,
+  Win/macOS/WAN; no owner binary replacement.
+- Изолированный Release Cloud benchmark, 10k dynamic bodies + 10k joints,
+  180 ticks: batched Jolt point p50/p95 2.104/7.857ms, fixed
+  2.040/8.602ms; Bullet single-batch 10.156/11.584ms и 21.958/28.734ms.
+  При 100k joints (по одному прогону на тип) point 32.032/115.944ms,
+  fixed 30.334/124.160ms, all anchors exact, core 36249432B,
+  RSS185328/207216KiB. Batch removes repeated native exact-size reserves,
+  но холодный первый tick остался ~62.6/57.1s (до batch 62.2/61.0s).
+  Это не подтверждённое ускорение загрузки; next profile actual native
+  body insertion, sync and first solver update separately. Нет 60Hz на
+  100k rigid bodies, нет вывода о FPS игры.
+  [Полная методика](docs/physics-jolt.md#native-constraint-measurements-v189).

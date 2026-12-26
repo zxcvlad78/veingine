@@ -48,19 +48,19 @@ System libraries are not necessarily instrumented.
 - Dedicated headless local transport or transport-disabled tests do not
   establish public WAN availability, authentication or attack resistance.
 
-## Latest measured engine snapshot (V188, 26 December 2026)
+## Latest measured engine snapshot (V189, 26 December 2026)
 
 | Check | Result |
 |---|---|
-| CPU aggregate, warnings as errors, Bullet + Box2D + Jolt | 87/87 |
-| Same selection ASan/UBSan | 87/87, Jolt SDK instrumented; LSan not verified |
-| Standalone Jolt-only physics / comparison demo | 3/3 and 5/5 |
+| CPU aggregate, warnings as errors, Bullet + Box2D + Jolt | 88/88 |
+| Same selection ASan/UBSan | 88/88, Jolt SDK instrumented; LSan not verified |
+| Standalone Jolt-only physics / comparison demo | 4/4 and 9/9 |
 | Previous standalone LuaJIT module (V185) | 3/3 |
-| Actual SDL/Mesa GL | 3/3; 11 skin RGBA images identical to V187 |
+| Actual SDL/Mesa GL | 3/3; 11 skin RGBA images identical to V188 |
 | Actual Veinbash smoke | 9 timber / 27.70 simulated seconds; harvest, cargo, skin, fog, audio timing; cap60 retained |
 | Dedicated server | 60 ticks, 2,405 entities, zero dropped time; transport disabled |
 
-V183 actual .NET tests passed before the Cloud SDK disappeared; V184–V188
+V183 actual .NET tests passed before the Cloud SDK disappeared; V184–V189
 managed runtime was not rerun. Windows/macOS and owner-GPU performance are
 not validated by this snapshot. No owner binary replaced.
 
@@ -80,6 +80,10 @@ V188 native sensor regression: 20,000 solid/mixed selector volumes and
 100k dynamic + 1k sensor isolated comparison verifies all root identities and
 event history; Jolt 27.124/225.022 ms p50/p95 vs Bullet 287.519/351.209 ms.
 [Workload and caveats](physics-jolt.md#native-sensor-measurements-v188).
+
+V189 actual native point/fixed joint fixtures: shared Bullet/Jolt tests,
+linked-pair exclusion and pending cancellation, all anchor identities checked.
+[Native constraint measurements](physics-jolt.md#native-constraint-measurements-v189).
 
 ## Performance requirements
 

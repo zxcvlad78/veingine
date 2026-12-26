@@ -15,7 +15,7 @@ static void collision(){
     auto f=fixture();
     const auto backend=p::jolt_backend();
     check(p::physics_backend_valid(backend)&&backend.capabilities==(p::physics_rays|p::physics_loads|
-        p::physics_solver_resources|p::physics_sweeps|p::physics_volume_queries|p::physics_sensors),"Jolt capability table matches actual implementation");
+        p::physics_solver_resources|p::physics_sweeps|p::physics_volume_queries|p::physics_sensors|p::physics_constraints),"Jolt capability table matches actual implementation");
     check(!p::physics_create(f.ecs,f.scene,f.ids,config(8),backend),"missing solver resources refused");
     auto invalid=jolt_config(8);invalid.solver_resources.max_body_pairs=0;
     check(!p::physics_create(f.ecs,f.scene,f.ids,invalid,backend),"partial native resources refused");

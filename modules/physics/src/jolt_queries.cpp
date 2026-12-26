@@ -92,7 +92,7 @@ struct RootVolume final : JPH::CollideShapeBodyCollector {
         // Match the existing 3D pair policy: at least one dynamic body
         // and one sensor. Emit a sensor/sensor root pair only once.
         if(sensor_source!=UINT32_MAX&&
-           ((!source_dynamic&&!body.IsDynamic())||(body.IsSensor()&&slot<sensor_source)))return;
+           ((!source_dynamic&&!body.IsDynamic())||(body.IsSensor()&&slot<sensor_source)||!linked_collision(*context,sensor_source,slot)))return;
         bool touching=center_inside(*source,pose,body);
         if(!touching){
             const auto transformed=body.GetTransformedShape();

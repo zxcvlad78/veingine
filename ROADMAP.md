@@ -16,9 +16,11 @@
   transactional result, shared primitive interior witness; differential test.
 - [x] Jolt: primitive sensors, final-pose raw overlap and Begin/Persist/End,
   common filters and bounded atomic history.
+- [x] Jolt: native point/fixed joints, local frames, exact linked pair
+  exclusion and joint/body lifecycle.
 - [ ] Jolt: расширять заявленные capabilities только реальными операциями
   (CCD, contacts с настоящими
-  нормалями/импульсами, constraints, compound/mesh assets). Уменьшить
+  нормалями/импульсами, compound/mesh assets). Уменьшить
   overhead adapter на 100k, измерить активную нагрузку, shared geometry,
   multithread scheduling в общем CPU budget. Bullet/Box2D сохраняются.
 - [ ] LuaJIT ECSDB read-only runtime query над общим V184 query kernel:
