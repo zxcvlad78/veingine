@@ -28,6 +28,8 @@ static char references_key;
 static uint64_t next_vm_id;
 static constexpr uint32_t no_slot = UINT32_MAX;
 
+enum BudgetFailure : uint8_t { BUDGET_NONE, BUDGET_INSTRUCTIONS, BUDGET_NATIVE_WORK };
+
 struct ScriptVm {
     lua_State *state;
     pthread_t owner;
@@ -42,7 +44,8 @@ struct ScriptVm {
     int dispatcher_ref;
     ScriptTask active_task;
     void *active_user;
-    bool budget_hit;
+    BudgetFailure budget_failure;
+    uint64_t native_work_remaining;
     ScriptStatus load_status;
     ReferenceSlot *references;
     uint32_t free_slot;
@@ -81,10 +84,39 @@ static void *allocate(void *user, void *pointer, size_t previous, size_t size) {
     return result;
 }
 
+// Inspect only a native callback's live state, never a borrowed state on
+// another thread. Verify the allocator before interpreting its context.
+static ScriptVm *active_vm(lua_State *state) {
+    if (!state)
+        return nullptr;
+    void *context = nullptr;
+    if (lua_getallocf(state, &context) != allocate || !context)
+        return nullptr;
+    auto *vm = static_cast<ScriptVm *>(context);
+    return script_is_owner(vm) && vm->busy && !vm->closing && vm->state == state ? vm : nullptr;
+}
+
+uint64_t script_native_work_limit(lua_State *state) {
+    const auto *vm = active_vm(state);
+    return vm ? vm->limits.native_work_per_call : 0;
+}
+
+bool script_charge_native_work(lua_State *state, uint64_t units) {
+    auto *vm = active_vm(state);
+    if (!vm || vm->budget_failure != BUDGET_NONE)
+        return false;
+    if (units > vm->native_work_remaining) {
+        vm->budget_failure = BUDGET_NATIVE_WORK;
+        return false;
+    }
+    vm->native_work_remaining -= units;
+    return true;
+}
+
 static void instruction_hook(lua_State *state, lua_Debug *) {
     void *context = nullptr;
     lua_getallocf(state, &context);
-    static_cast<ScriptVm *>(context)->budget_hit = true;
+    static_cast<ScriptVm *>(context)->budget_failure = BUDGET_INSTRUCTIONS;
     luaL_error(state, "instruction budget exceeded");
 }
 
@@ -176,7 +208,8 @@ ScriptStatus script_protect(ScriptVm *vm, ScriptTask task, void *user, char *err
     auto *state = vm->state;
     const int top = lua_gettop(state);
     vm->busy = true;
-    vm->budget_hit = false;
+    vm->budget_failure = BUDGET_NONE;
+    vm->native_work_remaining = vm->limits.native_work_per_call;
     vm->load_status = SCRIPT_OK;
     vm->active_task = task;
     vm->active_user = user;
@@ -197,8 +230,10 @@ ScriptStatus script_protect(ScriptVm *vm, ScriptTask task, void *user, char *err
     if (restricted)
         lua_sethook(state, nullptr, 0, 0);
     ScriptStatus status = SCRIPT_OK;
-    if (vm->budget_hit) {
-        write_error(error, capacity, "instruction budget exceeded");
+    if (vm->budget_failure != BUDGET_NONE) {
+        write_error(error, capacity, vm->budget_failure == BUDGET_INSTRUCTIONS
+                                         ? "instruction budget exceeded"
+                                         : "native work budget exceeded");
         status = SCRIPT_BUDGET;
     } else if (result) {
         const char *message =
@@ -425,11 +460,8 @@ ScriptStatus script_capture_ref(lua_State *state, int index, ScriptRef *out) {
     if (!state || !out)
         return SCRIPT_INVALID;
     *out = {};
-    void *context = nullptr;
-    if (lua_getallocf(state, &context) != allocate || !context)
-        return SCRIPT_INVALID;
-    auto *vm = static_cast<ScriptVm *>(context);
-    if (!script_is_owner(vm) || !vm->busy || vm->closing || vm->state != state)
+    auto *vm = active_vm(state);
+    if (!vm)
         return SCRIPT_INVALID;
     const int top = lua_gettop(state);
     if (!index || index > top || index < -top || !lua_isfunction(state, index))
@@ -609,6 +641,7 @@ ScriptStatus script_release_ref(ScriptVm *vm, ScriptRef ref, char *error, size_t
 }
 
 struct CallContext {
+    const ScriptVm *vm;
     const char *name;
     ScriptRef reference;
     ScriptArguments arguments;
@@ -635,7 +668,7 @@ static void invoke_callback(lua_State *state, void *user) {
     if (!lua_checkstack(state, call->result_count))
         luaL_error(state, "insufficient Lua result stack");
     lua_call(state, count, call->result_count);
-    if (call->results)
+    if (call->results && call->vm->budget_failure == BUDGET_NONE)
         call->results(state, call->result_count, call->user);
 }
 
@@ -645,7 +678,7 @@ ScriptStatus script_call(ScriptVm *vm, const char *name, ScriptArguments argumen
         write_error(error, capacity, "invalid script call");
         return SCRIPT_INVALID;
     }
-    CallContext context{name, {}, arguments, result_count, results, user};
+    CallContext context{vm, name, {}, arguments, result_count, results, user};
     return script_protect(vm, invoke_callback, &context, error, capacity);
 }
 
@@ -655,7 +688,7 @@ ScriptStatus script_call_ref(ScriptVm *vm, ScriptRef ref, ScriptArguments argume
         write_error(error, capacity, "invalid or expired script reference");
         return SCRIPT_INVALID;
     }
-    CallContext context{nullptr, ref, arguments, result_count, results, user};
+    CallContext context{vm, nullptr, ref, arguments, result_count, results, user};
     return script_protect(vm, invoke_callback, &context, error, capacity);
 }
 

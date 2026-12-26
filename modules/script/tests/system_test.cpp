@@ -8,6 +8,7 @@
 #include <unistd.h>
 extern "C" {
 #include <lua.h>
+#include <lauxlib.h>
 }
 #include <stdio.h>
 #include <stdlib.h>
@@ -43,6 +44,26 @@ static int tick(lua_State *l) {
     }
     return 0;
 }
+static int meter(lua_State *l) {
+    if (!script_charge_native_work(l, static_cast<uint64_t>(luaL_checkinteger(l, 1))))
+        return luaL_error(l, "meter refused");
+    return 0;
+}
+static void reload_ready(assets::AssetServer *server, assets::AssetHandle ref, const char *code,
+                         uint64_t revision) {
+    check(assets::asset_reload_memory(server, ref, code, strlen(code)) == assets::ASSET_OK, "callback reload");
+    for (unsigned i = 0; i < 2000; ++i) {
+        assets::asset_pump(server, 4);
+        assets::AssetInfo info{};
+        check(assets::asset_info(server, ref, &info) == assets::ASSET_OK, "info");
+        if (!info.pending) {
+            check(info.revision == revision && info.error.status == assets::ASSET_OK, "reload revision");
+            return;
+        }
+        usleep(1000);
+    }
+    check(false, "reload timeout");
+}
 int main() {
     auto *w = ecs_create({8, 8, 8});
     EcsComponent instance{}, value{};
@@ -50,16 +71,17 @@ int main() {
               ecs_register(w, {sizeof(double), alignof(double), ECS_ARCHETYPE}, &value) == ECS_OK,
           "components");
     char error[256]{};
-    auto *vm = script_create({1 << 20, 4096, 10000, 8, SCRIPT_RESTRICTED}, error, sizeof(error));
+    auto *vm = script_create({1 << 20, 4096, 10000, 8, SCRIPT_RESTRICTED, 8}, error, sizeof(error));
     check(vm, error);
     Context c{w, value, {}, 0};
     check(script_register(vm, nullptr, "native_tick", tick, &c, error, sizeof(error)) == SCRIPT_OK, error);
+    check(script_register(vm, nullptr, "native_meter", meter, nullptr, error, sizeof(error)) == SCRIPT_OK, error);
     auto *server = assets::asset_server_create({nullptr, 8, 2, 4, 1, 128, 4096, 65536, 256});
     assets::AssetTypeId type{};
     assets::AssetHandle ref{};
     const char *code = "step_size=1; return function(i,g,dt) "
         "assert(string.sub('abc',2)=='bc' and table.concat({'a','b'})=='ab'); "
-        "native_tick(i,g,dt*math.floor(step_size)) end";
+        "native_meter(4); native_meter(4); native_tick(i,g,dt*math.floor(step_size)) end";
     check(server && assets::asset_register(server, callback_asset_loader(vm), &type) == assets::ASSET_OK &&
               assets::asset_request_memory(server, type, "test/step.lua", 0, code, strlen(code), &ref) ==
                   assets::ASSET_OK,
@@ -142,19 +164,8 @@ int main() {
               *static_cast<double *>(ecs_get(w, e[0], value)) == 2,
           "failed reload did not change previous callback globals or standard libraries");
 
-    const char *replacement = "return function(i,g,dt) native_tick(i,g,dt*2) end";
-    check(assets::asset_reload_memory(server, ref, replacement, strlen(replacement)) == assets::ASSET_OK,
-          "callback reload");
-    for (unsigned i = 0; i < 2000; ++i) {
-        assets::asset_pump(server, 4);
-        assets::AssetInfo info{};
-        check(assets::asset_info(server, ref, &info) == assets::ASSET_OK, "info");
-        if (!info.pending) {
-            check(info.revision == 2 && info.error.status == assets::ASSET_OK, "reload revision");
-            break;
-        }
-        usleep(1000);
-    }
+    const char *replacement = "return function(i,g,dt) native_meter(8); native_tick(i,g,dt*2) end";
+    reload_ready(server, ref, replacement, 2);
     in.enabled = true;
     check(ecs_set(w, e[0], instance, &in) == ECS_OK &&
               loop_frame(&loop, 4000000000, schedule_callbacks(schedule)) == LOOP_OK && c.called == 3 &&
@@ -170,6 +181,18 @@ int main() {
     check(script_system_callback(w, {Phase::Update, &inactive_tick, &active_frame, nullptr}, system) &&
               c.called == 4 && *static_cast<double *>(ecs_get(w, e[0], value)) == 5,
           "update uses frame delta, not inactive tick");
+    const char *over_budget = "return function(i,g,dt) native_meter(5); native_meter(4); native_tick(i,g,dt) end";
+    reload_ready(server, ref, over_budget, 3);
+    check(!script_system_callback(w, {Phase::Update, &inactive_tick, &active_frame, nullptr}, system) &&
+              strstr(script_system_error(system), "native work budget") &&
+              script_system_stats(system).invoked == 0 && c.called == 4 &&
+              *static_cast<double *>(ecs_get(w, e[0], value)) == 5,
+          "asset callback over native budget stops before mutation");
+    reload_ready(server, ref, replacement, 4);
+    check(script_system_callback(w, {Phase::Update, &inactive_tick, &active_frame, nullptr}, system) &&
+              script_system_stats(system).invoked == 1 && c.called == 5 &&
+              *static_cast<double *>(ecs_get(w, e[0], value)) == 6 && script_references_used(vm) == 1,
+          "reload recovers and executes under fresh budget");
     schedule_destroy(schedule);
     script_system_destroy(system);
     check(assets::asset_release(server, ref) == assets::ASSET_OK && script_references_used(vm) == 0,

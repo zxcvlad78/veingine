@@ -20,6 +20,14 @@ ScriptStatus script_protect(ScriptVm *vm, ScriptTask task, void *user, char *err
 ScriptStatus script_register(ScriptVm *vm, const char *module, const char *name, ScriptNative native,
                              void *user, char *error, size_t error_capacity);
 void *script_native_context(lua_State *state);
+// Owner VM, active protected frame only. Charge before doing native work,
+// including traversal/allocation. A failed charge must stop the operation.
+// Exhaustion is sticky across nested lua_pcall and cannot be reset by Lua;
+// the outer host call returns SCRIPT_BUDGET even if Lua catches the error.
+// Zero limit denies positive charges; this is cooperative host accounting,
+// not a CPU timer or automatic sandbox for arbitrary native code.
+uint64_t script_native_work_limit(lua_State *state);
+bool script_charge_native_work(lua_State *state, uint64_t units);
 // In a restricted VM, seal a flat table of scalars/native functions before source.
 // The resulting userdata supports field reads, not edits (including rawset).
 ScriptStatus script_seal_module(ScriptVm *vm, const char *module, char *error, size_t error_capacity);

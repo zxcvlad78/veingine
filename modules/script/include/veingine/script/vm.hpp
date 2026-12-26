@@ -18,6 +18,10 @@ struct ScriptLimits {
     // Restricted requires positive instruction budget; trusted requires zero.
     // Trusted has all standard LuaJIT capabilities and no instruction budget.
     ScriptPolicy policy = SCRIPT_RESTRICTED;
+    // Aggregate units explicitly charged by native APIs during one protected
+    // call. Zero disallows positive charges; existing unmetered APIs are
+    // unchanged. The host chooses each API's conservative cost model.
+    uint64_t native_work_per_call = 0;
 };
 
 enum ScriptStatus {
