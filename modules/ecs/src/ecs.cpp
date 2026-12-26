@@ -9,8 +9,19 @@ bool ecs_lock_structure(EcsWorld *w) {
     return true;
 }
 void ecs_unlock_structure(EcsWorld *w) {
-    if (w&&allowed_barrier())
+    if (w&&allowed_barrier()&&!w->read_locked)
         w->structure_locked = false;
+}
+bool ecs_lock_read(EcsWorld *w) {
+    if(!ecs_lock_structure(w))return false;
+    w->read_locked=true;
+    return true;
+}
+void ecs_unlock_read(EcsWorld *w) {
+    if(w&&allowed_barrier()&&w->read_locked){
+        w->read_locked=false;
+        w->structure_locked=false;
+    }
 }
 
 EcsWorld *ecs_create(EcsConfig config) {

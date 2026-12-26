@@ -61,8 +61,12 @@ struct EcsWorld {
     Requirement *require_queue;
     uint32_t *require_marks;
     uint32_t require_capacity, require_count;
-    bool structure_locked;
+    bool structure_locked, read_locked;
 };
+
+inline bool phase_allows(const EcsWorld *w,EcsAccessMode mode){
+    return mode==EcsAccessMode::Read||(w&&!w->read_locked);
+}
 
 #ifdef VEINGINE_ECS_CHECK_ACCESS
 // Inline checks retain the existing checked hot-path cost; release erases them.
@@ -72,8 +76,9 @@ inline bool allowed_world(const EcsWorld *w){
     return !access_scope||access_scope->world==w||violation();
 }
 inline bool allowed(const EcsWorld *w,EcsComponent c,EcsAccessMode mode){
-    if(!access_scope)return true;
+    if(!access_scope)return phase_allows(w,mode);
     if(!allowed_world(w))return false;
+    if(!phase_allows(w,mode))return violation();
     const auto *a=access_scope->access;uint32_t lo=0,hi=access_scope->count;
     while(lo<hi){const uint32_t mid=lo+(hi-lo)/2;if(a[mid].component<c)lo=mid+1;else hi=mid;}
     return (lo<access_scope->count&&a[lo].component==c&&a[lo].mode>=mode)||violation();
@@ -87,7 +92,9 @@ inline bool allowed_types(const EcsWorld *w,EcsTypes types){
 inline bool allowed_barrier(){return !access_scope||violation();}
 #else
 inline constexpr bool allowed_world(const EcsWorld *){return true;}
-inline constexpr bool allowed(const EcsWorld *,EcsComponent,EcsAccessMode){return true;}
+inline bool allowed(const EcsWorld *w,EcsComponent,EcsAccessMode mode){
+    return phase_allows(w,mode);
+}
 inline constexpr bool allowed_types(const EcsWorld *,EcsTypes){return true;}
 inline constexpr bool allowed_barrier(){return true;}
 #endif

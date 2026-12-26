@@ -180,12 +180,15 @@ only the final remainder may be shorter. The data are overwritten on the next
 delivery. Copy any handle or wire value that must survive a callback, and
 validate the handle normally after structural changes.
 
-Each query is synchronous: the exclusive owner acquires the ECS structure
+Each query is synchronous: the exclusive owner acquires the ECS read
 barrier, rejects nested queries and host/session reentry on this thread,
 allows metadata and normal read operations, but not draft or live-world
-mutation through the API. A preexisting barrier is never stolen. The
-barrier is released on completion, early stop, invalid data and caught C++
-exception. `VNG_QUERY_STOP` is an explicit early-stop result; a visitor
+mutation through the API. The ECS barrier also rejects mutable component
+and batch-column access and existing-value writes. Releasing an ordinary
+structural barrier cannot release the read barrier; neither kind of
+preexisting barrier is stolen. The read barrier is released on completion,
+early stop, invalid data and caught C++ exceptions. A previously acquired
+raw writable pointer must not be used during this exclusive phase. `VNG_QUERY_STOP` is an explicit early-stop result; a visitor
 error aborts with a bounded diagnostic. Invalid filters/buffers never
 deliver a batch; an invalid native component fails encoding before delivery
 of that batch. Prior observed batches and caller scratch are not rolled
@@ -193,6 +196,13 @@ back, and an undelivered batch is not valid output. This is a trusted,
 exclusive same-process read phase, not a sandbox or transactional world
 snapshot. Native code must not use other raw pointers, threads or network
 inputs to circumvent the authority contract.
+
+The internal query kernel is independent of NativeSession lifecycle and
+diagnostics. It owns filter mapping, traversal, read-phase entry/exit and
+canonical projection; the native bridge keeps the existing V1/V2 ABI and
+capability checks. Future language adapters must supply protected callbacks
+that cannot bypass kernel cleanup by a nonlocal exit, plus explicit bounded
+scratch and work budgets. The runtime Lua query adapter is not yet exposed.
 
 No per-query or per-entity heap allocation is introduced by this bridge:
 the owner allocates filter scratch only for a grant of QUERY (one native

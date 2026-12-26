@@ -29,5 +29,11 @@ uint32_t ecs_available_entities(const EcsWorld *world);
 // responsibility. Never destroy the world while a lock is held.
 bool ecs_lock_structure(EcsWorld *world);
 void ecs_unlock_structure(EcsWorld *world);
+// Exclusive owner-thread read phase. Structural mutations and acquisition of
+// writable component/column values fail until the matching unlock. Existing
+// borrowed writable pointers must not be used; this is not a security sandbox.
+// Do not overlap with workers, checked scheduler scopes or another barrier.
+bool ecs_lock_read(EcsWorld *world);
+void ecs_unlock_read(EcsWorld *world);
 
 } // namespace veingine::ecs

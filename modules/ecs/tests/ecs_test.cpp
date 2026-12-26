@@ -1,4 +1,5 @@
 #include "veingine/ecs/component.hpp"
+#include "veingine/ecs/access.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/query.hpp"
 #include "veingine/ecs/world.hpp"
@@ -645,12 +646,53 @@ static void benchmark() {
     ecs_destroy(w);
 }
 
+static void read_phase(){
+    auto *w=ecs_create({8,4,8});
+    EcsComponent dense{},sparse{};
+    check(w&&ecs_register(w,{sizeof(uint32_t),alignof(uint32_t),ECS_ARCHETYPE},&dense)==ECS_OK&&
+          ecs_register(w,{sizeof(uint32_t),alignof(uint32_t),ECS_SPARSE},&sparse)==ECS_OK,"read phase registry");
+    const EcsComponent types[]{dense,sparse};
+    EcsEntity ent{};
+    const uint32_t first=42,second=73;
+    check(ecs_spawn(w,{types,2},&ent)==ECS_OK&&ecs_set(w,ent,dense,&first)==ECS_OK&&
+          ecs_set(w,ent,sparse,&first)==ECS_OK,"read phase entity");
+    const auto before=ecs_stats(w).allocated_bytes;
+    check(ecs_lock_structure(w)&&!ecs_lock_read(w),"ordinary barrier cannot be stolen");
+    ecs_unlock_read(w);
+    check(!ecs_lock_structure(w)&&ecs_set(w,ent,dense,&first)==ECS_OK,"ordinary barrier still supports existing writes");
+    ecs_unlock_structure(w);
+    check(ecs_lock_read(w)&&!ecs_lock_read(w)&&!ecs_lock_structure(w),"exclusive read lock");
+    ecs_unlock_structure(w);
+#ifdef VEINGINE_ECS_CHECK_ACCESS
+    EcsAccessScope scope{};
+    const EcsAccess declared{dense,EcsAccessMode::Write};
+    check(!ecs_access_begin(&scope,w,&declared,1),"scheduler access scope cannot enter read phase");
+#endif
+    for(auto type:types){
+        EcsQuery query{};EcsBatch batch{};size_t stride=0;
+        check(!ecs_get(w,ent,type)&&ecs_set(w,ent,type,&second)!=ECS_OK&&
+              ecs_query_begin(w,{&type,1},{},&query)==ECS_OK&&ecs_query_next(&query,&batch)==ECS_OK&&
+              !ecs_batch_column(&batch,type,&stride)&&stride==0,"read phase rejects write acquisitions");
+        auto *value=static_cast<const uint32_t *>(ecs_batch_column_const(&batch,type,&stride));
+        check(value&&*value==first&&stride==sizeof(first)&&
+              *static_cast<const uint32_t *>(ecs_get_const(w,ent,type))==first,"read phase preserves native data");
+    }
+    EcsEntity unexpected{};
+    check(ecs_spawn(w,{types,2},&unexpected)!=ECS_OK&&ecs_despawn(w,ent)!=ECS_OK&&
+          ecs_alive(w,ent)&&!ecs_lock_structure(w)&&ecs_stats(w).allocated_bytes==before,"read phase structural invariants");
+    ecs_unlock_read(w);
+    check(ecs_get(w,ent,dense)&&ecs_get(w,ent,sparse)&&ecs_set(w,ent,sparse,&second)==ECS_OK&&
+          ecs_despawn(w,ent)==ECS_OK,"read phase releases normally");
+    ecs_destroy(w);
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--benchmark")) {
         benchmark();
         return 0;
     }
     check(argc == 1, "unexpected argument");
+    read_phase();
     lifecycle();
     alternating_exclusion();
     initialized_padding();

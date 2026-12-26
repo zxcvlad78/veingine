@@ -172,7 +172,18 @@ extern "C" vng_status guard_attach(void *,const vng_ecsdb_api_v1 *api){return vn
 extern "C" void guard_detach(void *,const vng_ecsdb_api_v1 *){}
 extern "C" vng_status throw_visit(void *user,const vng_entity *,const void *,uint32_t,uint64_t){
     auto &g=*static_cast<GuardProbe *>(user);
-    if(e::ecs_despawn(g.w->ecs,g.target)==e::ECS_OK||d::native_session_tick(g.other,1)!=VNG_BAD_STATE||
+    e::ecs_unlock_structure(g.w->ecs); // cannot release the independent read phase
+    const Score changed{99,42};
+    e::EcsQuery q{};e::EcsBatch batch{};
+    if(e::ecs_query_begin(g.w->ecs,{&g.w->score,1},{},&q)!=e::ECS_OK||
+       e::ecs_query_next(&q,&batch)!=e::ECS_OK||
+       !e::ecs_batch_column_const(&batch,g.w->score,nullptr)||
+       e::ecs_batch_column(&batch,g.w->score,nullptr)||
+       e::ecs_get(g.w->ecs,g.target,g.w->score)||
+       e::ecs_set(g.w->ecs,g.target,g.w->score,&changed)==e::ECS_OK||
+       e::ecs_despawn(g.w->ecs,g.target)==e::ECS_OK||
+       e::ecs_lock_structure(g.w->ecs)||e::ecs_lock_read(g.w->ecs)||
+       d::native_session_tick(g.other,1)!=VNG_BAD_STATE||
        d::native_session_close(g.other)!=VNG_BAD_STATE)return VNG_INVALID;
     ++g.checks;throw 1; // host catches at the synchronous query boundary
 }
@@ -193,7 +204,11 @@ void guards(){
     const vng_native_module_v1 guard{VNG_ECSDB_ABI_V2,sizeof(guard),VNG_ECSDB_READ|VNG_ECSDB_QUERY,guard_attach,guard_tick,guard_detach};
     check(d::native_session_open(w.db,guard,VNG_ECSDB_READ|VNG_ECSDB_QUERY,&p,&session)==VNG_OK,"C++ query guard open");
     check(d::native_session_tick(session,1)==VNG_OK&&p.checks==1&&e::ecs_alive(w.ecs,ent),"visitor exception, foreign host reentry and structure lock");
-    check(e::ecs_despawn(w.ecs,ent)==e::ECS_OK,"lock released on exception");
+    const auto *value=static_cast<const Score *>(e::ecs_get_const(w.ecs,ent,w.score));
+    check(value&&value->value==5,"protected native value unchanged");
+    const Score after{6,42};
+    check(e::ecs_get(w.ecs,ent,w.score)&&e::ecs_set(w.ecs,ent,w.score,&after)==e::ECS_OK&&
+          e::ecs_despawn(w.ecs,ent)==e::ECS_OK,"read lock released on exception");
     check(d::native_session_close(session)==VNG_OK&&d::native_session_close(other)==VNG_OK,"both sessions close");
     destroy(w);
 }

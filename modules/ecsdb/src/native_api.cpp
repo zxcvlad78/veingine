@@ -14,19 +14,9 @@ vng_status error(NativeSession &s,vng_status status,const char *message){
     snprintf(s.error,sizeof(s.error),"%s",message);return status;
 }
 vng_status success(NativeSession &s){s.error[0]=0;return VNG_OK;}
-vng_status status_from_ecs(ecs::EcsStatus status){
-    switch(status){
-    case ecs::ECS_OK:return VNG_OK;
-    case ecs::ECS_LIMIT:return VNG_LIMIT;
-    case ecs::ECS_MEMORY:return VNG_MEMORY;
-    case ecs::ECS_NOT_FOUND:return VNG_NOT_FOUND;
-    case ecs::ECS_STALE:return VNG_STALE;
-    default:return VNG_INVALID;
-    }
-}
 vng_status permit(NativeSession &s,uint32_t capability,bool mutation){
     if((s.api.base.capabilities&capability)!=capability)return error(s,VNG_DENIED,"native capability denied");
-    if(native_query_scope&&capability!=VNG_ECSDB_READ)return error(s,VNG_BAD_STATE,"native query is read-only");
+    if(query_scope_active&&capability!=VNG_ECSDB_READ)return error(s,VNG_BAD_STATE,"native query is read-only");
     if(mutation&&s.phase!=Phase::tick)return error(s,VNG_BAD_STATE,"world mutation requires native tick");
     return VNG_OK;
 }

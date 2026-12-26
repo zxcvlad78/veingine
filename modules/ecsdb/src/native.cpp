@@ -34,7 +34,7 @@ void detail::native_error_copy(char *out,size_t cap,const char *message){
 }
 bool detail::owner(const NativeSession *s){return s&&pthread_equal(s->owner,pthread_self());}
 bool detail::native_request_valid(const Database *db,uint32_t granted,NativeSession **out){
-    return !native_query_scope&&db&&schema::registry_world(db)&&out&&!(granted&~uint32_t(VNG_ECSDB_CAPS_V2))&&
+    return !query_scope_active&&db&&schema::registry_world(db)&&out&&!(granted&~uint32_t(VNG_ECSDB_CAPS_V2))&&
         (!(granted&VNG_ECSDB_QUERY)||(granted&VNG_ECSDB_READ));
 }
 bool detail::native_module_valid(const vng_native_module_v1 &m,uint32_t granted){
@@ -94,7 +94,7 @@ vng_status native_session_open(const Database *db,const vng_native_module_v1 &mo
 }
 vng_status native_session_tick(NativeSession *s,uint64_t delta_ns){
     if(!s||!delta_ns)return VNG_INVALID;
-    if(detail::native_query_scope||!detail::owner(s)||s->phase!=detail::Phase::idle)return VNG_BAD_STATE;
+    if(detail::query_scope_active||!detail::owner(s)||s->phase!=detail::Phase::idle)return VNG_BAD_STATE;
     if(s->faulted)return VNG_FAULTED;
     s->error[0]=0;s->phase=detail::Phase::tick;
     vng_status result=VNG_BACKEND_ERROR;
@@ -108,7 +108,7 @@ vng_status native_session_tick(NativeSession *s,uint64_t delta_ns){
 }
 vng_status native_session_close(NativeSession *s){
     if(!s)return VNG_OK;
-    if(detail::native_query_scope||!detail::owner(s)||s->phase!=detail::Phase::idle)return VNG_BAD_STATE;
+    if(detail::query_scope_active||!detail::owner(s)||s->phase!=detail::Phase::idle)return VNG_BAD_STATE;
     s->phase=detail::Phase::detach;
     vng_status result=VNG_OK;
     try{s->module.detach(s->user,&s->api.base);}catch(...){result=VNG_BACKEND_ERROR;}
@@ -116,7 +116,7 @@ vng_status native_session_close(NativeSession *s){
 }
 vng_status native_session_entity(NativeSession *s,ecs::EcsEntity e,vng_entity *out){
     if(!s||!out)return VNG_INVALID;
-    if(detail::native_query_scope||!detail::owner(s)||s->phase!=detail::Phase::idle)return VNG_BAD_STATE;
+    if(detail::query_scope_active||!detail::owner(s)||s->phase!=detail::Phase::idle)return VNG_BAD_STATE;
     if(s->faulted)return VNG_FAULTED;
     if(!ecs::ecs_alive(schema::registry_world(s->db),e))return VNG_STALE;
     *out={s->id,e.index,e.generation};return VNG_OK;
