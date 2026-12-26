@@ -49,7 +49,7 @@ void lifecycle(){
     cfg.max_contact_pairs=1;
     auto no_contacts=backend;no_contacts.capabilities&=~p::physics_contacts;no_contacts.contacts=nullptr;
     check(!p::physics_create(f.ecs,f.scene,f.ids,cfg,no_contacts),"cannot enable lifecycle without real contacts capability");
-    auto old_backend=backend;old_backend.version=2;
+    auto old_backend=backend;old_backend.version=3;
     check(!p::physics_create(f.ecs,f.scene,f.ids,cfg,old_backend),"old config ABI not silently accepted");
     backend.contacts=duplicate_reverse;
     w=p::physics_create(f.ecs,f.scene,f.ids,cfg,backend);check(w,"tracked actual contacts, distinct-pair cap one");

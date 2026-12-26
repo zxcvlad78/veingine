@@ -67,12 +67,16 @@ PhysicsResult step_internal(PhysicsWorld *w){
     detail::LoadBatch loads{};
     const auto load_preflight=detail::gather_loads(*w,&loads);
     if(load_preflight.status!=PhysicsStatus::ok)return load_preflight;
+    const auto constraint_preflight=detail::gather_constraints(*w);
+    if(constraint_preflight.status!=PhysicsStatus::ok)return constraint_preflight;
     for(uint32_t i=0;i<w->count;++i)w->slots[w->active[i]].seen=false;
     for(uint32_t i=0;i<count;++i){
         auto &r=w->rows[i];
         if(r.slot!=none&&detail::body_matches(w->slots[r.slot],r))w->slots[r.slot].seen=true;
         else r.slot=none; // absent or changed authored body; recreate from current ECS state
     }
+    // All removed/changed joints retire before either endpoint is destroyed.
+    const auto retired=detail::retire_constraints(*w);if(retired.status!=PhysicsStatus::ok)return retired;
     for(uint32_t i=0;i<w->count;){
         const auto slot=w->active[i];
         if(w->slots[slot].seen)++i;else remove_slot(*w,slot);
@@ -85,6 +89,7 @@ PhysicsResult step_internal(PhysicsWorld *w){
             if(!detail::state_matches(s,r)&&!w->backend.write(w->context,r.slot,r.state))return fault(*w,r.entity);
         }
     }
+    const auto joints=detail::sync_constraints(*w);if(joints.status!=PhysicsStatus::ok)return joints;
     const auto applied=detail::apply_loads(*w,loads);
     if(applied.status!=PhysicsStatus::ok)return fault(*w,applied.entity);
     const float dt=float(double(w->config.fixed_step_ns)*1e-9);

@@ -13,6 +13,7 @@ struct Slot {
     bool seen{};
 };
 struct ContactHistory;
+struct ConstraintState;
 struct Row {
     ecs::EcsEntity entity{};
     const RigidBody3D *body{};
@@ -33,6 +34,7 @@ struct PhysicsWorld {
     detail::Slot *slots{};
     detail::Row *rows{};
     detail::ContactHistory *contacts{};
+    detail::ConstraintState *constraints{};
     uint32_t *active{},*map{};
     uint32_t map_size{},count{},free_head{};
     size_t bytes{};
@@ -40,6 +42,12 @@ struct PhysicsWorld {
 };
 namespace detail {
 inline PhysicsResult fault(PhysicsWorld &w,ecs::EcsEntity e={}){w.faulted=true;return {PhysicsStatus::backend_failed,e};}
+bool constraint_state_create(PhysicsWorld &);
+void constraint_state_destroy(ConstraintState *);
+void constraint_state_stats(const PhysicsWorld &,PhysicsStats *);
+PhysicsResult gather_constraints(PhysicsWorld &);
+PhysicsResult retire_constraints(PhysicsWorld &);
+PhysicsResult sync_constraints(PhysicsWorld &);
 bool contact_history_create(PhysicsWorld &);
 void contact_history_destroy(ContactHistory *);
 void contact_history_stats(const PhysicsWorld &,PhysicsStats *);
@@ -52,6 +60,9 @@ struct LoadBatch {const ecs::EcsEntity *entities{};Load3D *values{};uint32_t cou
 PhysicsResult gather_loads(PhysicsWorld &,LoadBatch *);
 PhysicsResult apply_loads(PhysicsWorld &,const LoadBatch &);
 void consume_loads(const LoadBatch &);
+inline bool entity_less(ecs::EcsEntity a,ecs::EcsEntity b){return a.index<b.index||(a.index==b.index&&a.generation<b.generation);}
+bool same(scene::Vec3,scene::Vec3);
+bool same(scene::Quaternion,scene::Quaternion);
 bool config_valid(const PhysicsConfig &);
 bool body_within(const PhysicsConfig &,const RigidBody3D &,const Collider3D &);
 bool state_within(const PhysicsConfig &,const BodyState3D &);

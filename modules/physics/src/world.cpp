@@ -28,11 +28,14 @@ bool config_valid(const PhysicsConfig &cfg) {
        !speed_bounded(cfg.gravity,l.max_acceleration)||!nonnegative(l.max_force)||
        !nonnegative(l.max_torque)||!nonnegative(l.max_impulse)||!nonnegative(l.max_angular_impulse)||
        !nonnegative(cfg.contact_release_distance)||cfg.contact_release_distance>l.max_extent||
-       (!cfg.max_contact_pairs&&cfg.contact_release_distance!=0))return false;
+       (!cfg.max_contact_pairs&&cfg.contact_release_distance!=0)||
+       (cfg.max_constraints? !positive(cfg.max_constraint_anchor):cfg.max_constraint_anchor!=0)||
+       (cfg.solver_partition!=SolverPartition3D::backend_default&&
+        (cfg.solver_partition!=SolverPartition3D::single_batch_with_constraints||!cfg.max_constraints)))return false;
     // Leave room for representative squared distance/inertia calculations
     // and their inverses in a float backend. This is not a solver guarantee.
     const double extent_max=l.max_extent,extent_min=l.min_extent;
-    const double span=2*double(l.max_position)+4*extent_max+2*double(l.max_linear_speed)+double(l.max_acceleration);
+    const double span=2*double(l.max_position)+4*extent_max+2*double(l.max_linear_speed)+double(l.max_acceleration)+4*double(cfg.max_constraint_anchor);
     // Conservative representability bounds for combined one-tick loads,
     // small mass and small principal inertia. Real solver results still
     // have to pass the configured velocity/position bounds.
@@ -74,9 +77,9 @@ bool normalize(Pose3D *p){
 }
 namespace {
 uint32_t home(const PhysicsWorld &w,uint32_t index){return (index*2654435761u)&(w.map_size-1);}
+}
 bool same(scene::Vec3 a,scene::Vec3 b){return a.x==b.x&&a.y==b.y&&a.z==b.z;}
 bool same(scene::Quaternion a,scene::Quaternion b){return a.x==b.x&&a.y==b.y&&a.z==b.z&&a.w==b.w;}
-}
 uint32_t lookup(const PhysicsWorld &w,ecs::EcsEntity entity){
     const uint32_t mask=w.map_size-1;
     for(uint32_t pos=home(w,entity.index);w.map[pos];pos=(pos+1)&mask){
@@ -112,17 +115,23 @@ bool body_matches(const Slot &s,const Row &r){
 }
 }
 bool physics_backend_valid(const Backend3D &b){
-    return b.version==physics_backend_abi&&b.size==sizeof(Backend3D)&&!(b.capabilities&~physics_capabilities_v3)&&
+    return b.version==physics_backend_abi&&b.size==sizeof(Backend3D)&&!(b.capabilities&~physics_capabilities_v4)&&
        b.create&&b.destroy&&b.add&&b.remove&&b.write&&b.read&&b.step&&
        bool(b.capabilities&physics_rays)==bool(b.raycast)&&bool(b.capabilities&physics_contacts)==bool(b.contacts)&&
-       bool(b.capabilities&physics_loads)==bool(b.apply_load);
+       bool(b.capabilities&physics_loads)==bool(b.apply_load)&&
+       bool(b.capabilities&physics_constraints)==bool(b.add_constraint)&&
+       bool(b.capabilities&physics_constraints)==bool(b.remove_constraint)&&
+       (!(b.capabilities&physics_single_batch)||(b.capabilities&physics_constraints));
 }
 PhysicsWorld *physics_create(ecs::EcsWorld *ecs,const scene::SceneComponents &s,const PhysicsComponents &ids,
         const PhysicsConfig &config,const Backend3D &backend){
     if(!ecs||!physics_components_valid(ecs,s,ids)||!detail::config_valid(config)||
        !physics_backend_valid(backend)||config.max_bodies>ecs::ecs_config(ecs).max_entities||
        config.max_bodies>UINT32_MAX/4||config.max_contact_pairs>UINT32_MAX/4||
-       (config.max_contact_pairs&&!(backend.capabilities&physics_contacts)))return nullptr;
+       (config.max_contact_pairs&&!(backend.capabilities&physics_contacts))||
+       config.max_constraints>ecs::ecs_config(ecs).max_entities||
+       (config.max_constraints&&!(backend.capabilities&physics_constraints))||
+       (config.solver_partition==SolverPartition3D::single_batch_with_constraints&&!(backend.capabilities&physics_single_batch)))return nullptr;
     uint32_t map_size=2;
     while(map_size<config.max_bodies*2u)map_size*=2u;
     const uint64_t bytes=sizeof(PhysicsWorld)+uint64_t(config.max_bodies)*(sizeof(detail::Slot)+sizeof(detail::Row)+sizeof(uint32_t))+
@@ -135,7 +144,7 @@ PhysicsWorld *physics_create(ecs::EcsWorld *ecs,const scene::SceneComponents &s,
     w->rows=static_cast<detail::Row *>(calloc(config.max_bodies,sizeof(detail::Row)));
     w->active=static_cast<uint32_t *>(calloc(config.max_bodies,sizeof(uint32_t)));
     w->map=static_cast<uint32_t *>(calloc(map_size,sizeof(uint32_t)));
-    if(!w->slots||!w->rows||!w->active||!w->map||!detail::contact_history_create(*w)){physics_destroy(w);return nullptr;}
+    if(!w->slots||!w->rows||!w->active||!w->map||!detail::contact_history_create(*w)||!detail::constraint_state_create(*w)){physics_destroy(w);return nullptr;}
     for(uint32_t i=0;i<config.max_bodies;++i)w->slots[i].next_free=i+1<config.max_bodies?i+1:detail::none;
     w->context=backend.create(config);
     if(!w->context){physics_destroy(w);return nullptr;}
@@ -145,13 +154,14 @@ PhysicsStatus physics_destroy(PhysicsWorld *w){
     if(!w)return PhysicsStatus::ok;
     if(w->busy)return PhysicsStatus::busy;
     if(w->context)w->backend.destroy(w->context);
+    detail::constraint_state_destroy(w->constraints);
     detail::contact_history_destroy(w->contacts);
     free(w->map);free(w->active);free(w->rows);free(w->slots);free(w);return PhysicsStatus::ok;
 }
 PhysicsStats physics_stats(const PhysicsWorld *w){
     if(!w)return {};
     PhysicsStats stats{w->count,w->config.max_bodies,w->bytes,w->faulted};
-    detail::contact_history_stats(*w,&stats);return stats;
+    detail::contact_history_stats(*w,&stats);detail::constraint_state_stats(*w,&stats);return stats;
 }
 const char *physics_status_text(PhysicsStatus s){
     switch(s){
@@ -160,6 +170,8 @@ const char *physics_status_text(PhysicsStatus s){
     case PhysicsStatus::invalid_body:return "invalid body, collider or velocity";
     case PhysicsStatus::invalid_load:return "invalid fixed-step load, body motion, or load budget";
     case PhysicsStatus::invalid_transform:return "physics requires finite unscaled root transform";
+    case PhysicsStatus::invalid_constraint:return "invalid constraint parameters, relation or endpoint motion";
+    case PhysicsStatus::constraint_capacity:return "active constraint capacity exceeded";
     case PhysicsStatus::contact_capacity:return "contact pair budget exceeded after solve; recreate physics world";
     case PhysicsStatus::capacity:return "physics body capacity exceeded";
     case PhysicsStatus::backend_failed:return "backend failed; recreate physics world from ECS";

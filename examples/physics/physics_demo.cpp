@@ -21,7 +21,7 @@ struct Demo {
     p::PhysicsWorld *physics{};
     sch::Schedule *schedule{};
     s::Hierarchy *hierarchy{};
-    uint64_t *samples{},step_ns{};
+    uint64_t *samples{},*solver_samples{},*adapter_samples{},step_ns{};
     uint32_t samples_count{},sample_capacity{};
     e::EcsEntity floor{};
     uint64_t begins{},persists{},ends{};
@@ -29,7 +29,7 @@ struct Demo {
 };
 void cleanup(Demo &d){
     sch::schedule_destroy(d.schedule);p::physics_destroy(d.physics);s::hierarchy_destroy(d.hierarchy);
-    e::ecs_destroy(d.ecs);free(d.samples);
+    e::ecs_destroy(d.ecs);free(d.adapter_samples);free(d.solver_samples);free(d.samples);
 }
 bool contact_event(void *opaque,const p::PhysicsContactEvent3D &event){
     auto &d=*static_cast<Demo *>(opaque);
@@ -41,15 +41,29 @@ bool contact_event(void *opaque,const p::PhysicsContactEvent3D &event){
     }
     return true;
 }
+// Optional measurement of the actual backend callback only. Example is an
+// exclusive owner-thread simulation, not part of the production hot path.
+uint64_t measured_solver_ns{};
+bool measured_step(void *context,float seconds){
+    uint64_t start{};
+    if(!veingine::examples::monotonic_ns(&start)||!p::bullet_backend().step(context,seconds))return false;
+    return veingine::examples::elapsed_ns(start,&measured_solver_ns);
+}
 bool fixed(e::EcsWorld *world,const sch::SystemFrame &frame,void *user){
     auto &d=*static_cast<Demo *>(user);
     if(world!=d.ecs||frame.phase!=sch::Phase::Fixed||!frame.tick||frame.tick->step_ns!=d.step_ns)return false;
     uint64_t start{},elapsed{};
     if(!veingine::examples::monotonic_ns(&start))return false;
+    if(d.solver_samples)measured_solver_ns=0;
     const auto r=p::physics_step(d.physics);
     if(r.status!=p::PhysicsStatus::ok){fprintf(stderr,"Physics step: %s entity %u/%u\n",p::physics_status_text(r.status),r.entity.index,r.entity.generation);return false;}
     if(d.track_contacts&&p::physics_visit_contact_events(d.physics,contact_event,&d).status!=p::PhysicsStatus::ok)return false;
     if(!veingine::examples::elapsed_ns(start,&elapsed)||d.samples_count>=d.sample_capacity)return false;
+    if(d.solver_samples){
+        if(elapsed<measured_solver_ns)return false;
+        d.solver_samples[d.samples_count]=measured_solver_ns;
+        d.adapter_samples[d.samples_count]=elapsed-measured_solver_ns;
+    }
     d.samples[d.samples_count++]=elapsed;return true;
 }
 bool spawn(Demo &d,const s::SceneComponents &scene,const p::PhysicsComponents &ids,
@@ -59,7 +73,7 @@ bool spawn(Demo &d,const s::SceneComponents &scene,const p::PhysicsComponents &i
     return e::ecs_set(d.ecs,*out,ids.body,&body)==e::ECS_OK&&e::ecs_set(d.ecs,*out,ids.collider,&collider)==e::ECS_OK&&
            e::ecs_set(d.ecs,*out,scene.local,&transform)==e::ECS_OK;
 }
-bool all_settled(Demo &d,const s::SceneComponents &scene,const p::PhysicsComponents &ids,uint32_t expected){
+bool all_settled(Demo &d,const s::SceneComponents &scene,const p::PhysicsComponents &ids,uint32_t expected,float expected_y){
     e::EcsQuery q{};if(e::ecs_query_begin(d.ecs,{&ids.body,1},{},&q)!=e::ECS_OK)return false;
     e::EcsBatch batch{};e::EcsStatus status{};uint32_t count=0;
     while((status=e::ecs_query_next(&q,&batch))==e::ECS_OK){
@@ -70,11 +84,30 @@ bool all_settled(Demo &d,const s::SceneComponents &scene,const p::PhysicsCompone
         if(!body||!pose||!velocity||body_stride!=sizeof(*body)||pose_stride!=sizeof(*pose)||velocity_stride!=sizeof(*velocity))return false;
         for(uint32_t i=0;i<batch.count;++i)if(body[i].motion==p::Motion3D::dynamic_body){
             const auto v=velocity[i].linear;
-            if(fabsf(pose[i].translation.y-.4f)>.05f||v.x*v.x+v.y*v.y+v.z*v.z>.01f)return false;
+            if(fabsf(pose[i].translation.y-expected_y)>.05f||v.x*v.x+v.y*v.y+v.z*v.z>.01f)return false;
             ++count;
         }
     }
     return status==e::ECS_END&&count==expected;
+}
+bool all_joints_held(Demo &d,const s::SceneComponents &scene,const p::PhysicsComponents &ids,uint32_t expected,float *max_error){
+    e::EcsQuery q{};if(e::ecs_query_begin(d.ecs,{&ids.constraint,1},{},&q)!=e::ECS_OK)return false;
+    e::EcsBatch batch{};if(e::ecs_query_next(&q,&batch)!=e::ECS_OK||batch.count!=expected)return false;
+    size_t stride{};const auto *params=static_cast<const p::Constraint3D *>(e::ecs_batch_column_const(&batch,ids.constraint,&stride));
+    if(!params||stride!=sizeof(*params))return false;
+    *max_error=0;
+    for(uint32_t i=0;i<batch.count;++i){
+        const auto *r=static_cast<const p::ConstraintBodies3D *>(e::ecs_get_const(d.ecs,batch.entities[i],ids.constraint_bodies));
+        if(!r)return false;
+        const auto *a=static_cast<const s::GlobalTransform *>(e::ecs_get_const(d.ecs,r->a,scene.global));
+        const auto *b=static_cast<const s::GlobalTransform *>(e::ecs_get_const(d.ecs,r->b,scene.global));
+        if(!a||!b)return false;
+        const auto wa=s::transform_point(a->matrix,params[i].anchor_a),wb=s::transform_point(b->matrix,params[i].anchor_b);
+        const float dx=wa.x-wb.x,dy=wa.y-wb.y,dz=wa.z-wb.z;const float error=sqrtf(dx*dx+dy*dy+dz*dz);
+        if(!isfinite(error)||error>.05f)return false;
+        *max_error=fmaxf(*max_error,error);
+    }
+    e::EcsBatch end{};return e::ecs_query_next(&q,&end)==e::ECS_END;
 }
 struct Contacts {e::EcsEntity floor;uint32_t count{};};
 bool count_contact(void *opaque,const p::PhysicsContact3D &c){
@@ -82,52 +115,79 @@ bool count_contact(void *opaque,const p::PhysicsContact3D &c){
 }
 }
 int main(int argc,char **argv){
-    uint32_t bodies=64,ticks=180,release_mm=0;bool track=false;
+    uint32_t bodies=64,ticks=180,release_mm=0;bool track=false,profile=false,single_batch=false;
+    p::ConstraintKind3D joints=p::ConstraintKind3D::invalid;
     for(int i=1;i<argc;++i){
         if(!strcmp(argv[i],"--bodies")&&i+1<argc){if(!veingine::examples::bounded_decimal(argv[++i],10000,&bodies)||!bodies)return 2;}
         else if(!strcmp(argv[i],"--ticks")&&i+1<argc){if(!veingine::examples::bounded_decimal(argv[++i],1000,&ticks)||ticks<180)return 2;}
         else if(!strcmp(argv[i],"--contact-events"))track=true;
+        else if(!strcmp(argv[i],"--profile-solver"))profile=true;
+        else if(!strcmp(argv[i],"--single-batch"))single_batch=true;
         else if(!strcmp(argv[i],"--contact-release-mm")&&i+1<argc){if(!veingine::examples::bounded_decimal(argv[++i],1000,&release_mm))return 2;}
-        else return 2;
+        else if(!strcmp(argv[i],"--joints")&&i+1<argc&&joints==p::ConstraintKind3D::invalid){
+            const char *kind=argv[++i];
+            if(!strcmp(kind,"point"))joints=p::ConstraintKind3D::point;
+            else if(!strcmp(kind,"fixed"))joints=p::ConstraintKind3D::fixed;
+            else return 2;
+        }else return 2;
     }
     if(release_mm&&!track)return 2;
+    const bool constrained=joints!=p::ConstraintKind3D::invalid;
+    if(single_batch&&!constrained)return 2;
+    const uint32_t entity_capacity=bodies+1+(constrained?bodies:0);
+    constexpr float spawn_height=4,floor_height=-.5f,ball_radius=.4f;
+    const float expected_y=constrained?spawn_height:ball_radius;
     Demo d{};d.track_contacts=track;d.step_ns=16666667;d.sample_capacity=ticks;
     d.samples=static_cast<uint64_t *>(calloc(ticks,sizeof(uint64_t)));
-    d.ecs=e::ecs_create({bodies+1,32,32});d.hierarchy=s::hierarchy_create(bodies+1);
+    if(profile){d.solver_samples=static_cast<uint64_t *>(calloc(ticks,sizeof(uint64_t)));d.adapter_samples=static_cast<uint64_t *>(calloc(ticks,sizeof(uint64_t)));}
+    d.ecs=e::ecs_create({entity_capacity,32,32});d.hierarchy=s::hierarchy_create(entity_capacity);
     s::SceneComponents scene{};p::PhysicsComponents ids{};e::EcsEntity first{},floor{};bool ok=false;
     const char *failure="allocate demo resources and register components";
     do{
-        if(!d.samples||!d.ecs||!d.hierarchy||s::scene_register(d.ecs,&scene)!=e::ECS_OK||
+        if(!d.samples||(profile&&(!d.solver_samples||!d.adapter_samples))||!d.ecs||!d.hierarchy||s::scene_register(d.ecs,&scene)!=e::ECS_OK||
            p::physics_register(d.ecs,scene,&ids)!=e::ECS_OK||
            e::ecs_reserve(d.ecs,{&ids.body,1},bodies+1)!=e::ECS_OK)break;
         failure="create bounded physics world";
         const uint32_t side=uint32_t(ceil(sqrt(double(bodies))));const float extent=float(side)+2;
-        const p::PhysicsConfig cfg{bodies+1,d.step_ns,{0,-9.81f,0},10,{4*extent+10,.01f,extent+1,.01f,100,100,100,20,4,0,0,20,0},track?bodies:0,float(release_mm)*.001f};
-        d.physics=p::physics_create(d.ecs,scene,ids,cfg,p::bullet_backend());if(!d.physics)break;
+        const p::PhysicsConfig cfg{bodies+1,d.step_ns,{0,-9.81f,0},10,{4*extent+10,.01f,extent+1,.01f,100,100,100,20,4,0,0,20,0},track?bodies:0,float(release_mm)*.001f,constrained?bodies:0,constrained?2*extent+spawn_height-floor_height:0,
+            single_batch?p::SolverPartition3D::single_batch_with_constraints:p::SolverPartition3D::backend_default};
+        auto backend=p::bullet_backend();if(profile)backend.step=measured_step;
+        d.physics=p::physics_create(d.ecs,scene,ids,cfg,backend);if(!d.physics)break;
         failure="spawn static floor";
         const p::RigidBody3D ground{p::Motion3D::static_body,0,.7f,0,0,0,1,1};
-        if(!spawn(d,scene,ids,ground,{p::Shape3D::box,{extent,.5f,extent},.01f},{0,-.5f,0},&floor))break;
+        if(!spawn(d,scene,ids,ground,{p::Shape3D::box,{extent,.5f,extent},.01f},{0,floor_height,0},&floor))break;
         d.floor=floor;
         const p::RigidBody3D ball{p::Motion3D::dynamic_body,2,.7f,0,.02f,.02f,1,1};
         failure="spawn dynamic bodies";
         uint32_t spawned=0;
         for(;spawned<bodies;++spawned){
             e::EcsEntity entity{};const float x=float(spawned%side)*1.5f-float(side)*.75f,z=float(spawned/side)*1.5f-float(side)*.75f;
-            if(!spawn(d,scene,ids,ball,{p::Shape3D::sphere,{.4f,0,0},0},{x,4,z},&entity))break;
+            if(!spawn(d,scene,ids,ball,{p::Shape3D::sphere,{ball_radius,0,0},0},{x,spawn_height,z},&entity))break;
             if(!spawned)first=entity;
+            if(constrained){
+                // Explicit frame on the single static support, no extra body
+                // or transform for a joint. Every ball starts at its anchor.
+                e::EcsEntity joint{};const p::ConstraintBodies3D endpoints{floor,entity};
+                p::Constraint3D parameters{};parameters.kind=joints;parameters.collide_connected=true;
+                parameters.anchor_a={x,spawn_height-floor_height,z};
+                if(e::ecs_spawn(d.ecs,{&ids.constraint,1},&joint)!=e::ECS_OK||
+                   e::ecs_set(d.ecs,joint,ids.constraint,&parameters)!=e::ECS_OK||
+                   e::ecs_set(d.ecs,joint,ids.constraint_bodies,&endpoints)!=e::ECS_OK)break;
+            }
         }
         if(spawned!=bodies)break;
         failure="queue one-shot real impulse";
         const p::Load3D impulse{{},{},{0,-2,0},{}};
         if(e::ecs_add(d.ecs,first,ids.load,&impulse)!=e::ECS_OK)break;
         failure="create fixed scheduler";
-        d.schedule=sch::schedule_create(d.ecs,nullptr,{1,6,0});if(!d.schedule)break;
+        d.schedule=sch::schedule_create(d.ecs,nullptr,{1,8,0});if(!d.schedule)break;
         sch::Access access[]{{ids.body,sch::AccessMode::Read},{ids.collider,sch::AccessMode::Read},
-            {ids.velocity,sch::AccessMode::Write},{scene.local,sch::AccessMode::Write},{scene.parent,sch::AccessMode::Read},{ids.load,sch::AccessMode::Write}};
-        for(uint32_t i=1;i<6;++i){const auto a=access[i];uint32_t j=i;while(j&&access[j-1].component>a.component){access[j]=access[j-1];--j;}access[j]=a;}
+            {ids.velocity,sch::AccessMode::Write},{scene.local,sch::AccessMode::Write},{scene.parent,sch::AccessMode::Read},{ids.load,sch::AccessMode::Write},
+            {ids.constraint,sch::AccessMode::Read},{ids.constraint_bodies,sch::AccessMode::Read}};
+        for(uint32_t i=1;i<8;++i){const auto a=access[i];uint32_t j=i;while(j&&access[j-1].component>a.component){access[j]=access[j-1];--j;}access[j]=a;}
         sch::SystemId system{};
         // A shared backend is exclusive owner-thread work, never a parallel entity callback.
-        if(sch::schedule_add(d.schedule,{sch::Phase::Fixed,fixed,&d,access,6,false,bodies},&system)!=sch::SCHEDULE_OK||
+        if(sch::schedule_add(d.schedule,{sch::Phase::Fixed,fixed,&d,access,8,false,bodies},&system)!=sch::SCHEDULE_OK||
            sch::schedule_compile(d.schedule)!=sch::SCHEDULE_OK)break;
         failure="execute fixed loop and publish scene hierarchy";
         loop::LoopState state{};const auto callbacks=sch::schedule_callbacks(d.schedule);
@@ -138,16 +198,19 @@ int main(int argc,char **argv){
         failure="one-shot load not consumed by schedule";
         const auto *load=static_cast<const p::Load3D *>(e::ecs_get_const(d.ecs,first,ids.load));
         if(!load||load->impulse.y!=0)break;
-        failure="first body did not settle on actual floor";
+        failure="first body did not reach expected committed height";
         const auto *actual=static_cast<const s::GlobalTransform *>(e::ecs_get_const(d.ecs,first,scene.global));
-        if(!actual||fabsf(actual->matrix.values[13]-.4f)>.05f)break;
+        if(!actual||fabsf(actual->matrix.values[13]-expected_y)>.05f)break;
         failure="not every actual dynamic body settled";
-        if(!all_settled(d,scene,ids,bodies))break;
+        if(!all_settled(d,scene,ids,bodies,expected_y))break;
+        float max_anchor_error=0;
+        failure="actual joint anchor error";
+        if(constrained&&!all_joints_held(d,scene,ids,bodies,&max_anchor_error))break;
         failure="missing actual floor contacts";
         Contacts contacts{floor};
         // Exact penetrating/touching contacts exclude positive-separation
         // manifold points. Every body's real position/velocity is independently verified.
-        if(p::physics_visit_contacts(d.physics,count_contact,&contacts).status!=p::PhysicsStatus::ok||!contacts.count){
+        if(p::physics_visit_contacts(d.physics,count_contact,&contacts).status!=p::PhysicsStatus::ok||(constrained?contacts.count!=0:contacts.count==0)){
             fprintf(stderr,"Contacts: %u / %u; first y %.6f\n",contacts.count,bodies,double(actual->matrix.values[13]));break;
         }
         // Steady readout excludes initial creation/cold startup, not solver work.
@@ -155,7 +218,12 @@ int main(int argc,char **argv){
         const uint32_t count=ticks-warmup;auto *samples=d.samples+warmup;qsort(samples,count,sizeof(uint64_t),veingine::examples::compare_samples<uint64_t>);
         const auto stats=p::physics_stats(d.physics);
         failure="real contact lifecycle does not match fixed scheduler";
-        if(track&&(stats.contact_step!=ticks||d.begins<bodies||!d.persists||d.begins-d.ends!=stats.contact_pairs))break;
+        if(track&&(stats.contact_step!=ticks||d.begins-d.ends!=stats.contact_pairs||
+            (constrained?(d.begins||d.persists||d.ends):(d.begins<bodies||!d.persists))))break;
+        failure="actual joint count mismatch";
+        if(constrained&&(stats.constraints!=bodies||stats.orphaned_constraints))break;
+        if(constrained)printf("Joints: kind=%s count=%u max_anchor_error=%.6fm partition=%s\n",
+            joints==p::ConstraintKind3D::point?"point":"fixed",stats.constraints,double(max_anchor_error),single_batch?"single-batch":"backend-default");
         if(track)printf("Contact events: begin=%llu persist=%llu end=%llu active=%u step=%llu\n",
             static_cast<unsigned long long>(d.begins),static_cast<unsigned long long>(d.persists),static_cast<unsigned long long>(d.ends),
             stats.contact_pairs,static_cast<unsigned long long>(stats.contact_step));
@@ -163,6 +231,14 @@ int main(int argc,char **argv){
             stats.bodies,ticks,contacts.count,double(actual->matrix.values[13]),stats.core_allocated_bytes,
             double(samples[veingine::examples::percentile_index(count,50)])/1000,
             double(samples[veingine::examples::percentile_index(count,95)])/1000);
+        if(profile){
+            auto *solver=d.solver_samples+warmup,*adapter=d.adapter_samples+warmup;
+            qsort(solver,count,sizeof(uint64_t),veingine::examples::compare_samples<uint64_t>);
+            qsort(adapter,count,sizeof(uint64_t),veingine::examples::compare_samples<uint64_t>);
+            printf("Profile: actual_backend_step_p50_us=%.2f adapter_and_consumer_p50_us=%.2f\n",
+                double(solver[veingine::examples::percentile_index(count,50)])/1000,
+                double(adapter[veingine::examples::percentile_index(count,50)])/1000);
+        }
         ok=true;
     }while(false);
     if(!ok)fprintf(stderr,"Physics demo failed: %s\n",failure);

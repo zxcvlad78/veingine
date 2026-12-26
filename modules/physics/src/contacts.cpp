@@ -35,7 +35,6 @@ void contact_history_stats(const PhysicsWorld &w,PhysicsStats *out){
     if(w.contacts){out->contact_pairs=w.contacts->current_count;out->contact_capacity=w.config.max_contact_pairs;out->contact_step=w.contacts->step;}
 }
 namespace {
-bool entity_less(ecs::EcsEntity a,ecs::EcsEntity b){return a.index<b.index||(a.index==b.index&&a.generation<b.generation);}
 bool pair_less(ContactPair a,ContactPair b){return entity_less(a.a,b.a)||(a.a==b.a&&entity_less(a.b,b.b));}
 bool equal(ContactPair a,ContactPair b){return a.a==b.a&&a.b==b.b;}
 ContactPair canonical(ecs::EcsEntity a,ecs::EcsEntity b){return entity_less(a,b)?ContactPair{a,b}:ContactPair{b,a};}

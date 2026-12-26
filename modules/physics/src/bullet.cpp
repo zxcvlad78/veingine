@@ -1,5 +1,6 @@
 #include "veingine/physics/bullet.hpp"
 #include <btBulletDynamicsCommon.h>
+#include <BulletCollision/CollisionDispatch/btSimulationIslandManager.h>
 #include <stdlib.h>
 #include <math.h>
 
@@ -15,6 +16,9 @@ struct BulletWorld {
     btDiscreteDynamicsWorld *world{};
     BulletSlot *slots{};
     uint32_t capacity{};
+    btTypedConstraint **constraints{};
+    uint32_t constraint_capacity{},constraint_count{};
+    bool single_batch{};
 };
 btVector3 vector(scene::Vec3 v){return {v.x,v.y,v.z};}
 scene::Vec3 vector(const btVector3 &v){return {float(v.x()),float(v.y()),float(v.z())};}
@@ -29,18 +33,48 @@ void remove(void *opaque,uint32_t i){
     if(s.body){if(s.body->isInWorld())w.world->removeRigidBody(s.body);delete s.body;}
     delete s.shape;s={};
 }
+bool linked_collision(const btRigidBody &a,const btRigidBody &b){return a.checkCollideWith(&b)&&b.checkCollideWith(&a);}
+void refresh_linked_collision(BulletWorld &w,btRigidBody &a,btRigidBody &b,bool previous){
+    if(previous==linked_collision(a,b)||!a.getBroadphaseHandle()||!b.getBroadphaseHandle())return;
+    // Bullet retains cached manifold algorithms for existing broadphase pairs
+    // when a constraint changes checkCollideWith. Invalidate only the affected
+    // pair so obsolete contact/impulse rows cannot survive the policy change.
+    auto *cache=w.broadphase->getOverlappingPairCache();
+    auto *pair=cache->findPair(a.getBroadphaseHandle(),b.getBroadphaseHandle());
+    if(pair)cache->cleanOverlappingPair(*pair,w.dispatcher);
+}
+bool remove_constraint(void *opaque,uint32_t i){
+    auto &w=*static_cast<BulletWorld *>(opaque);
+    if(i>=w.constraint_capacity||!w.constraints||!w.constraints[i]||!w.world)return false;
+    auto *joint=w.constraints[i];auto &a=joint->getRigidBodyA();auto &b=joint->getRigidBodyB();
+    const bool previous=linked_collision(a,b);w.world->removeConstraint(joint);refresh_linked_collision(w,a,b,previous);
+    // Removing support must wake any sleeping dynamic endpoint; this is not
+    // an artificial impulse and does not change velocities directly.
+    if(!a.isStaticOrKinematicObject())a.activate(true);
+    if(!b.isStaticOrKinematicObject())b.activate(true);
+    delete joint;w.constraints[i]=nullptr;--w.constraint_count;return true;
+}
 void destroy(void *opaque){
     auto *w=static_cast<BulletWorld *>(opaque);if(!w)return;
+    // Joint objects reference actual btRigidBody instances, release first even
+    // when the core faulted halfway through synchronization.
+    if(w->constraints)for(uint32_t i=0;i<w->constraint_capacity;++i)if(w->constraints[i])remove_constraint(w,i);
     if(w->slots)for(uint32_t i=0;i<w->capacity;++i)remove(w,i);
     delete w->world;delete w->solver;delete w->broadphase;delete w->dispatcher;delete w->configuration;
-    free(w->slots);free(w);
+    free(w->constraints);free(w->slots);free(w);
 }
 void *create(const PhysicsConfig &config){
     auto *w=static_cast<BulletWorld *>(calloc(1,sizeof(BulletWorld)));if(!w)return nullptr;
-    *w={};w->capacity=config.max_bodies;
+    *w={};w->capacity=config.max_bodies;w->constraint_capacity=config.max_constraints;
+    w->single_batch=config.solver_partition==SolverPartition3D::single_batch_with_constraints;
     if(!w->capacity||w->capacity>SIZE_MAX/sizeof(BulletSlot)){destroy(w);return nullptr;}
     w->slots=static_cast<BulletSlot *>(calloc(w->capacity,sizeof(BulletSlot)));
     if(!w->slots){destroy(w);return nullptr;}
+    if(w->constraint_capacity){
+        if(w->constraint_capacity>SIZE_MAX/sizeof(btTypedConstraint *)){destroy(w);return nullptr;}
+        w->constraints=static_cast<btTypedConstraint **>(calloc(w->constraint_capacity,sizeof(btTypedConstraint *)));
+        if(!w->constraints){destroy(w);return nullptr;}
+    }
     try {
         w->configuration=new btDefaultCollisionConfiguration();
         w->dispatcher=new btCollisionDispatcher(w->configuration);
@@ -101,6 +135,34 @@ bool read(void *opaque,uint32_t i,BodyState3D *out){
     *out={pose(body.getWorldTransform()),{vector(body.getLinearVelocity()),vector(body.getAngularVelocity())}};
     return true;
 }
+bool add_constraint(void *opaque,uint32_t i,uint32_t a,uint32_t b,const Constraint3D &p){
+    auto &w=*static_cast<BulletWorld *>(opaque);
+    if(i>=w.constraint_capacity||!w.constraints||w.constraints[i]||a==b||a>=w.capacity||b>=w.capacity||
+       !w.slots[a].body||!w.slots[b].body||!constraint_valid(p))return false;
+    auto &body_a=*w.slots[a].body;auto &body_b=*w.slots[b].body;
+    if(body_a.isStaticOrKinematicObject()&&body_b.isStaticOrKinematicObject())return false;
+    btTypedConstraint *joint=nullptr;
+    try {
+        switch(p.kind){
+        case ConstraintKind3D::point:joint=new btPoint2PointConstraint(body_a,body_b,vector(p.anchor_a),vector(p.anchor_b));break;
+        case ConstraintKind3D::fixed:joint=new btFixedConstraint(body_a,body_b,transform({p.anchor_a,p.rotation_a}),transform({p.anchor_b,p.rotation_b}));break;
+        default:return false;
+        }
+        const bool previous=linked_collision(body_a,body_b);
+        w.world->addConstraint(joint,!p.collide_connected);refresh_linked_collision(w,body_a,body_b,previous);
+        // A newly attached/edited joint must solve even if both endpoints
+        // were previously sleeping. Removing a joint does not add an impulse.
+        if(!body_a.isStaticOrKinematicObject())body_a.activate(true);
+        if(!body_b.isStaticOrKinematicObject())body_b.activate(true);
+        w.constraints[i]=joint;++w.constraint_count;return true;
+    }catch(...){
+        if(joint){
+            for(int j=0;j<w.world->getNumConstraints();++j)if(w.world->getConstraint(j)==joint){w.world->removeConstraint(joint);break;}
+            delete joint;
+        }
+        return false;
+    }
+}
 bool apply_load(void *opaque,uint32_t i,const Load3D &load){
     auto &w=*static_cast<BulletWorld *>(opaque);
     if(i>=w.capacity||!w.slots[i].body||!load_valid(load))return false;
@@ -117,7 +179,16 @@ bool apply_load(void *opaque,uint32_t i,const Load3D &load){
 }
 bool step(void *opaque,float seconds){
     auto &w=*static_cast<BulletWorld *>(opaque);
-    try {return w.world->stepSimulation(seconds,0)==1;}catch(...){return false;}
+    try {
+        if(w.single_batch){
+            // Avoid Bullet 3.24's repeated per-island joint scan when opted in.
+            // With zero active joints use ordinary islands: no joint scan and
+            // no empty constraint-array access in its unsplit solver path.
+            auto *islands=w.world->getSimulationIslandManager();const bool split=w.constraint_count==0;
+            if(islands->getSplitIslands()!=split)islands->setSplitIslands(split);
+        }
+        return w.world->stepSimulation(seconds,0)==1;
+    }catch(...){return false;}
 }
 bool raycast(void *opaque,const Ray3D &ray,BackendHit3D *out){
     auto &w=*static_cast<BulletWorld *>(opaque);if(!out)return false;
@@ -153,6 +224,6 @@ bool contacts(void *opaque,float max_separation,BackendContactVisitor visit,void
 }
 }
 Backend3D bullet_backend(){
-    return {physics_backend_abi,sizeof(Backend3D),physics_capabilities_v3,create,destroy,add,remove,write,read,step,raycast,contacts,apply_load};
+    return {physics_backend_abi,sizeof(Backend3D),physics_capabilities_v4,create,destroy,add,remove,write,read,step,raycast,contacts,apply_load,add_constraint,remove_constraint};
 }
 } // namespace veingine::physics

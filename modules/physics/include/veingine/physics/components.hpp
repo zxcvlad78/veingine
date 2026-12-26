@@ -30,7 +30,20 @@ struct Velocity3D {
 struct Load3D {
     scene::Vec3 force{},torque{},impulse{},angular_impulse{};
 };
-struct PhysicsComponents {ecs::EcsComponent body,collider,velocity,load;};
+enum class ConstraintKind3D : uint32_t { invalid,point,fixed };
+// Authored local, unscaled anchors/frames. Point aligns anchor positions
+// but leaves relative rotation free; fixed aligns both frames. For point
+// constraints the rotations must be identity (not ignored authoring data).
+struct Constraint3D {
+    ConstraintKind3D kind{};
+    bool collide_connected{};
+    scene::Vec3 anchor_a{},anchor_b{};
+    scene::Quaternion rotation_a{0,0,0,1},rotation_b{0,0,0,1};
+};
+// Native world-local relationship, not a reflected portable property.
+// A constraint is an independent ECS entity, never a body or scene requirement.
+struct ConstraintBodies3D {ecs::EcsEntity a{},b{};};
+struct PhysicsComponents {ecs::EcsComponent body,collider,velocity,load,constraint,constraint_bodies;};
 
 // A body requires Collider3D, Velocity3D and the scene Transform.
 // The body/collider must be explicitly configured before the next fixed tick.
@@ -40,6 +53,7 @@ bool rigid_body_valid(const RigidBody3D &);
 bool collider_valid(const Collider3D &);
 bool velocity_valid(const Velocity3D &);
 bool load_valid(const Load3D &);
+bool constraint_valid(const Constraint3D &);
 bool physics_body_valid(const RigidBody3D &,const Collider3D &);
 
 } // namespace veingine::physics

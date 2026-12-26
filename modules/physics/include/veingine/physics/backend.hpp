@@ -11,6 +11,10 @@ struct PhysicsLimits3D {
     // Explicit magnitude budgets (0 disables that load channel).
     float max_force{},max_torque{},max_impulse{},max_angular_impulse{};
 };
+// Backend-default preserves normal island/sleep policy. Optional single batch
+// while at least one joint is active avoids quadratic island joint scans in
+// supported solvers, at the cost of different scheduling/sleep behavior.
+enum class SolverPartition3D : uint8_t { backend_default,single_batch_with_constraints };
 struct PhysicsConfig {
     uint32_t max_bodies{};
     uint64_t fixed_step_ns{};
@@ -22,6 +26,10 @@ struct PhysicsConfig {
     // Explicit exit hysteresis in metres for existing touching pairs only.
     // Zero = exact touching; cannot generate Begin from a speculative point.
     float contact_release_distance{};
+    // Optional bounded active constraints; zero disables solver joints.
+    uint32_t max_constraints{};
+    float max_constraint_anchor{}; // explicit local-anchor magnitude limit (metres)
+    SolverPartition3D solver_partition{};
 };
 struct Pose3D {scene::Vec3 translation{};scene::Quaternion rotation{};};
 struct BodyState3D {Pose3D pose{};Velocity3D velocity{};};
@@ -42,9 +50,10 @@ struct BackendContact3D {
     float separation{},normal_impulse{}; // signed metres, N*s
 };
 using BackendContactVisitor=bool (*)(void *,const BackendContact3D &);
-// A capability bit is present iff its callback is provided.
-inline constexpr uint32_t physics_rays=1u,physics_contacts=2u,physics_loads=4u;
-inline constexpr uint32_t physics_capabilities_v3=physics_rays|physics_contacts|physics_loads;
+// Callback capabilities match their tables; single-batch is a create-time
+// policy capability implemented internally by a backend, not a second API.
+inline constexpr uint32_t physics_rays=1u,physics_contacts=2u,physics_loads=4u,physics_constraints=8u,physics_single_batch=16u;
+inline constexpr uint32_t physics_capabilities_v4=physics_rays|physics_contacts|physics_loads|physics_constraints|physics_single_batch;
 
 // Trusted, in-process backend contract. The core assigns bounded slot indices;
 // no ECS pointers or persistent IDs cross this boundary. Table is copied at
@@ -52,7 +61,7 @@ inline constexpr uint32_t physics_capabilities_v3=physics_rays|physics_contacts|
 // Callbacks must not throw or reenter the owner world.
 // Backend failure makes that physics world unusable until recreated. A
 // failing operation must leave the context destroyable, never publish ECS.
-inline constexpr uint32_t physics_backend_abi=3;
+inline constexpr uint32_t physics_backend_abi=4;
 struct Backend3D {
     uint32_t version{},size{},capabilities{};
     void *(*create)(const PhysicsConfig &){};
@@ -70,6 +79,11 @@ struct Backend3D {
     bool (*contacts)(void *,float max_separation,BackendContactVisitor,void *){};
     // Only nonzero, validated loads for dynamic bodies, just before step.
     bool (*apply_load)(void *,uint32_t slot,const Load3D &){};
+    // Constraint slots are independent from body slots. Core removes all
+    // affected constraints before removing/replacing either referenced body.
+    // Backend destroy always releases every remaining joint before bodies.
+    bool (*add_constraint)(void *,uint32_t slot,uint32_t body_a,uint32_t body_b,const Constraint3D &){};
+    bool (*remove_constraint)(void *,uint32_t slot){};
 };
 bool physics_backend_valid(const Backend3D &);
 

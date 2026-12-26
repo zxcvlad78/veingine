@@ -72,8 +72,9 @@ contract, not yet a dynamic C# or C ABI plugin loader.
    Static/kinematic transforms are ECS inputs, dynamic changed pose or
    velocity is explicit external control; solver state is a runtime cache.
    Optional one-shot loads are preflighted in the sparse pool before
-   any backend mutation, applied after body synchronization and before the
-   solver. Dynamic poses and velocities are validated together before ECS
+   any backend mutation, applied after body and constraint synchronization and before the
+   solver. All authored joint inputs are also preflighted; affected constraints are
+   retired before either endpoint body is removed or replaced. Dynamic poses and velocities are validated together before ECS
    publication and before consuming any load.
    An invalid authored row leaves the existing simulation untouched. An
    external backend failure faults the world, prevents further ticks and
@@ -125,7 +126,7 @@ authoring; no separate physics-side queue or direct Bullet escape hatch.
   vector has an explicit magnitude budget; a zero budget disables that
   channel. For off-centre loads, supply the matching cross product as torque
   or angular impulse. Nonzero loads require a dynamic body and a backend
-  advertising `physics_loads` (ABI 3; load callback unchanged from ABI 2). Force and torque act for exactly one
+  advertising `physics_loads` (ABI 4; load callback unchanged from ABI 2). Force and torque act for exactly one
   configured step; impulses act once before it. The owning gameplay system
   writes/accumulates a load before the physics tick, not inside a backend
   callback. Successful commit zeros all four vectors, without structural
@@ -166,7 +167,7 @@ from the unchanged ECS with a suitable budget. A rejected preflight does not
 alter the previously committed event snapshot, and faulted worlds cannot expose
 partial contact events.
 
-This works through the new ABI 3 `contacts(context, max_separation, visitor,
+This works through the ABI 4 `contacts(context, max_separation, visitor,
 user)` callback: backend reports actual points at or below the requested signed
 separation in metres. Only actual touching/penetrating points (`<=0`) can
 create Begin. Author `contact_release_distance` (metres, zero exact) to keep an
@@ -199,8 +200,125 @@ it produces no events. Raw contact details remain independently accessible.
 The fixture processes actual events in the fixed scheduler and validates all
 real body positions/velocities, contact begin/end balance and committed step.
 
+## Independent ECS constraints (ABI 4)
+
+`Constraint3D` is a sparse, ordinary authored component. It requires the
+native sparse `ConstraintBodies3D` relation on the same entity, **not** a body
+or a scene Transform. `constraint_schema()` provides the same typed physical
+parameters for ECSDB, Lua and canonical wire values. It has no valid implicit
+kind/default; authors must provide actual kind and frame values. The native
+relationship stores two exact world-local generation-qualified body handles.
+There is deliberately no reflection of those local IDs, pointer bytes or
+backend slots. The external document/network owner must resolve stable
+identities into this world before stepping; a general portable entity relation
+codec is not yet implemented. The integration test authors a real joint from
+LuaJIT via ECSDB, encodes identical canonical parameters before and after
+binding the local relation, and runs an actual Bullet constraint. A restored
+portable component requires a fresh native relationship binding; it cannot
+silently inherit a local handle from a save or peer.
+
+- `ConstraintKind3D::point`: keeps the two local anchor positions together,
+  allows relative rotation; both local frame rotations must be identity so
+  nonidentity unused data cannot silently be accepted.
+- `ConstraintKind3D::fixed`: matches both anchor positions and local frame
+  rotations. Frames are normalized through the same pose validation as
+  bodies before the backend. Both kinds use SI local coordinates on unscaled
+  root bodies. At least one endpoint must be dynamic. No hidden breaking
+  threshold, motor, limit or damage behavior is claimed.
+- `collide_connected`: explicit boolean. The real Bullet backend uses its
+  linked collision policy and invalidates **only** the affected cached
+  broadphase pair when that policy changes, avoiding stale cached contact
+  manifolds when collision is turned off. Multiple constraints may disable
+  the same pair; removing just one does not override the remaining policy.
+  Removing a joint wakes its dynamic endpoints so gravity/support changes
+  take effect even if the body was sleeping.
+
+To enable, set `PhysicsConfig.max_constraints` (active joint budget) and a
+positive finite `max_constraint_anchor` (magnitude in metres). With budget
+zero, no joint arrays/backend joint table are allocated and authored joints
+are explicitly rejected as unsupported rather than silently ignored. The
+solver advertises `physics_constraints` iff both versioned callbacks are
+present; ABI 3 tables do not match ABI 4. Every actual constraint sparse row
+is preflighted for explicit parameters, relation presence, nonzero distinct
+in-world indices, finite anchors and frames, and live endpoint motion. If an
+exact endpoint generation or its body component disappears, the relation
+becomes inactive, the old native joint retires and the ECS owner retains the
+authored component. The generation must never be rebound by index. Restore
+an exact same-generation body or explicitly bind a different generation to
+reactivate the constraint. Empty, self, impossible-index, incompatible and
+malformed relations or active-capacity overflow reject before backend side
+effects. `PhysicsStats.constraints`, `constraint_capacity` and
+`orphaned_constraints` expose the synchronized current counts (on a faulted world, use them only
+as diagnostic counters, not a committed live joint inventory).
+
+The core keeps bounded active joint snapshots and sparse row pointers plus
+free joint slots only when enabled; sorted incremental merge retains unchanged
+joints, retires those with changed parameters, endpoints, or destroyed/replaced
+body objects before body removal, then re-adds after body synchronization.
+No per-ordinary-body relationship storage or hot core allocation. A normal
+pose edit does not rebuild a joint. On partial backend add/retirement failure,
+world faults and ECS/queued loads remain uncommitted. Backend destruction
+always removes every actual constraint before either endpoint, even after a
+fault. No hidden automatic deletion of authoring data or partial outcome.
+Schedule Fixed declares Read to `ids.constraint` and `ids.constraint_bodies`
+in addition to existing body reads and pose/velocity/load writes, including
+when there are no joints.
+
+Native example (all authored local anchor values explicit):
+
+```cpp
+veingine::ecs::EcsEntity link{};
+veingine::physics::Constraint3D constraint{};
+constraint.kind=veingine::physics::ConstraintKind3D::fixed;
+constraint.anchor_a={1,0,0};
+constraint.collide_connected=false;
+const veingine::physics::ConstraintBodies3D endpoints{body_a,body_b};
+// Check each status and only step once the full composition is bound.
+veingine::ecs::ecs_spawn(world,{&ids.constraint,1},&link);
+veingine::ecs::ecs_set(world,link,ids.constraint,&constraint);
+veingine::ecs::ecs_set(world,link,ids.constraint_bodies,&endpoints);
+```
+
+Actual fixed scheduler examples with 1,000 suspended dynamic spheres and
+1,000 distinct real constraints against one static support:
+
+```sh
+./out/physics-demo/veingine_physics_demo --bodies 1000 --ticks 180 --joints point
+./out/physics-demo/veingine_physics_demo --bodies 1000 --ticks 180 --joints fixed
+```
+
+All authoritative body velocities and positions and every transformed anchor
+are checked from ECS after real simulation, not from a decorative scene.
+
+### Solver partition and the heavily jointed workload
+
+Bullet 3.24's default per-island callback searches the sorted constraint list
+from its start for each island ([upstream tagged source](https://github.com/bulletphysics/bullet3/blob/3.24/src/BulletDynamics/Dynamics/btDiscreteDynamicsWorld.cpp)).
+Many independent constrained dynamic bodies can therefore spend quadratic
+work looking up joints. The optional `SolverPartition3D::single_batch_with_constraints`
+policy, supported by `physics_single_batch`, requests its existing single solver
+batch path when at least one actual joint is present. With no actual joints it
+uses ordinary islands, avoiding unnecessary global solving and the empty-list
+path in Bullet's unsplit implementation. Default policy remains unchanged;
+unsupported/nondefault policies are rejected; there is no automatic heuristic
+or hidden body count threshold. The explicit policy can change sleeping/island
+scheduling and floating-point order in complex scenes, not a universal speedup
+or cross-policy determinism guarantee. Actual point/fixed joints, dynamic
+pair momentum, collision policy, detachment and no-joint restoration are tested
+in both policies. Example profiling times the actual complete backend step vs
+native adapter plus optional consumer, not just draw submission:
+
+```sh
+./out/physics-demo/veingine_physics_demo --bodies 10000 --ticks 180 --joints point --profile-solver
+./out/physics-demo/veingine_physics_demo --bodies 10000 --ticks 180 --joints point --single-batch --profile-solver
+```
+
+This policy uses official Bullet APIs; no vendored solver fork or stripped
+collision checks. Results are workload-specific real rigid body tests, not
+100,000 units in a full RTS or graphics/network frame rate.
+
 This is a verified first 3D backend, not the finished physics engine.
-Follow-up: constraints, convex/mesh/
+Follow-up: additional constraint types, articulated mechanisms, convex/mesh/
 compound collider assets via AssetServer,
 CCD and sensor/query features, real 2D backend, native OS coverage and
 comparison of backend threading/performance. The RTS does not automatically
