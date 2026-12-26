@@ -45,14 +45,50 @@ p::BackendHit2D exhaustive(const d::NativeWorld2D &native,const p::Sweep2D &quer
     }
     return best;
 }
+// Independent exhaustive volume oracle: no native tree pruning,
+// no stamps, no result ordering assumptions. True fixture-child geometry.
+void exhaustive_volume(const d::NativeWorld2D &native,const p::OverlapQuery2D &query,uint32_t ignore,bool *out){
+    b2PolygonShape box;b2CircleShape circle;b2EdgeShape edge;
+    const auto *source=d::native_shape({query.shape,{},query.polygon},box,circle,edge);check(source,"actual volume geometry");
+    b2Transform pose;pose.Set(d::native(query.pose.position),query.pose.angle);
+    for(auto *body=native.world->GetBodyList();body;body=body->GetNext()){
+        const auto slot=d::body_slot(native,body);check(slot!=UINT32_MAX,"real native root slot");
+        if(slot==ignore)continue;
+        for(auto *f=body->GetFixtureList();f&&!out[slot];f=f->GetNext()){
+            const auto filters=f->GetFilterData();
+            if(!p::sensor_ray_matches(query.sensors,f->IsSensor())||!(uint32_t(filters.categoryBits)&query.mask)||
+                !(uint32_t(filters.maskBits)&query.group))continue;
+            const auto *target=f->GetShape();
+            for(int32 child=0;child<target->GetChildCount();++child){
+                if(b2TestOverlap(target,child,source,0,body->GetTransform(),pose)){out[slot]=true;break;}
+            }
+        }
+    }
+}
+struct SeenVolume {bool *hits;uint32_t cap,count{};bool valid{true};};
+bool collect_volume(void *opaque,uint32_t slot){
+    auto &seen=*static_cast<SeenVolume *>(opaque);
+    if(slot>=seen.cap||seen.hits[slot]){seen.valid=false;return false;}
+    seen.hits[slot]=true;++seen.count;return true;
+}
+void ordinary_query_memory(){
+    auto cfg=config2(128);cfg.max_query_hits=1;cfg.gravity={};const auto backend=p::box2d_backend();
+    void *opaque=backend.create(cfg);check(opaque,"ordinary query world");
+    const auto &native=*static_cast<d::NativeWorld2D *>(opaque);
+    check(!native.overlap_stamp,"no native stamp just for enabled query capacity");
+    check(backend.add(opaque,0,body(p::Motion::static_body),circle(.4f),{{{},0},{}},false)&&backend.step(opaque,1.f/60.f),"ordinary native body");
+    bool hits[128]{};SeenVolume seen{hits,128};const p::OverlapQuery2D q{circle(.2f),{{},0},1,1};
+    check(backend.query_overlap(opaque,q,UINT32_MAX,collect_volume,&seen)&&seen.count==1&&seen.valid&&!native.overlap_stamp,"ordinary single-proxy volume allocates no stamp");
+    backend.destroy(opaque);
+}
 void matches_exhaustive(){
     constexpr uint32_t count=100;
-    auto config=config2(count);config.gravity={};config.compounds={2,4,2};
+    auto config=config2(count);config.gravity={};config.compounds={2,4,2};config.max_query_hits=count;
     // Native backend fixture is already validated here; variable chain
     // uses actual authored native vertices (no fake bounding shape).
     config.chains.max_chains=1;config.chains.max_vertices=65;config.chains.max_segments=64;
     const auto backend=p::box2d_backend();void *opaque=backend.create(config);check(opaque,"native oracle world");
-    const auto &native=*static_cast<d::NativeWorld2D *>(opaque);
+    auto &native=*static_cast<d::NativeWorld2D *>(opaque);
     const p::Polygon2D triangle{3,{{-.4f,-.2f},{.8f,-.2f},{-.4f,.7f}}};
     uint32_t seed=0x9b2d8e17u;
     for(uint32_t i=0;i<count-3;++i){
@@ -105,7 +141,48 @@ void matches_exhaustive(){
     }
     check(hits&&misses&&chain_hits&&diagonal,"nonvacuous real mixed query coverage");
     printf("2D differential actual native fixtures: %u exact casts, %u hits / %u misses / %u chain hits, %u diagonal; all slot/fraction/point/normal equal exhaustive native oracle\n",queries,hits,misses,chain_hits,diagonal);
+    uint32_t volume_queries=10000,nonempty=0,empty=0,volume_hits=0,volume_chain_hits=0;
+    // Force wrap of the one shared native sensor/volume dedup epoch.
+    check(native.overlap_stamp,"actual multi-proxy query stamp storage");native.overlap_epoch=UINT32_MAX;
+    p::OverlapQuery2D all{{p::Shape2D::circle,{40,0}},{{},0},7,7,p::SensorRayMode::include};
+    bool all_hits[count]{};SeenVolume all_seen{all_hits,count};
+    check(backend.query_overlap(opaque,all,UINT32_MAX,collect_volume,&all_seen)&&all_seen.valid&&all_seen.count==count&&native.overlap_epoch==1,"native stamp wraps safely and unique all-root selection");
+    for(uint32_t i=0;i<volume_queries;++i){
+        p::OverlapQuery2D q{};q.pose={{uniform(seed,-21,21),uniform(seed,-21,21)},uniform(seed,-3,3)};
+        q.group=1u<<(random_next(seed)%3);q.mask=random_next(seed)%8;q.sensors=p::SensorRayMode(random_next(seed)%3);
+        if(i%3==0)q.shape=circle(uniform(seed,.05f,7.f));
+        else if(i%3==1)q.shape=rectangle({uniform(seed,.05f,5.f),uniform(seed,.05f,5.f)});
+        else {q.shape={p::Shape2D::polygon,{}};q.polygon=&triangle;}
+        const uint32_t ignore=i%4==0?random_next(seed)%count:UINT32_MAX;
+        bool expected[count]{},actual[count]{};exhaustive_volume(native,q,ignore,expected);SeenVolume seen{actual,count};
+        check(backend.query_overlap(opaque,q,ignore,collect_volume,&seen)&&seen.valid,"unique native volume results");
+        for(uint32_t slot=0;slot<count;++slot)if(actual[slot]!=expected[slot]){
+            fprintf(stderr,"volume mismatch query=%u slot=%u expected=%d actual=%d\n",i,slot,int(expected[slot]),int(actual[slot]));exit(1);
+        }
+        if(seen.count){++nonempty;volume_hits+=seen.count;if(actual[count-1])++volume_chain_hits;}else ++empty;
+    }
+    check(nonempty&&empty&&volume_chain_hits,"nonvacuous native volume oracle");
+    printf("2D volume differential actual native fixtures: %u exact queries, %u nonempty/%u empty, %u unique root hits, %u chain queries; same exhaustive set, stamp rollover tested\n",volume_queries,nonempty,empty,volume_hits,volume_chain_hits);
+    constexpr uint32_t boundary_queries=10000;
+    uint32_t boundary_hits=0;
+    for(uint32_t i=0;i<boundary_queries;++i){
+        const auto slot=random_next(seed)%count;auto *f=native.bodies[slot]->GetFixtureList();
+        const auto *shape=f->GetShape();const int32 child=int32(random_next(seed)%uint32_t(shape->GetChildCount()));
+        b2DistanceProxy target;target.Set(shape,child);const auto center=b2Mul(f->GetBody()->GetTransform(),target.GetVertex(0));
+        const float radius=uniform(seed,.01f,1.f),offset=radius+uniform(seed,-.02f,.02f);
+        const float angle=uniform(seed,-3,3);
+        const auto at=center+offset*b2Vec2(cosf(angle),sinf(angle));
+        p::OverlapQuery2D q{circle(radius),{d::engine(at),angle},7,7,p::SensorRayMode::include};
+        if(i%3==1)q.shape=rectangle({radius,radius*.5f});
+        if(i%3==2){q.shape={p::Shape2D::polygon,{}};q.polygon=&triangle;}
+        bool expected[count]{},actual[count]{};exhaustive_volume(native,q,UINT32_MAX,expected);SeenVolume seen{actual,count};
+        check(backend.query_overlap(opaque,q,UINT32_MAX,collect_volume,&seen)&&seen.valid,"boundary volume query");
+        for(uint32_t k=0;k<count;++k)check(expected[k]==actual[k],"strict witness/native GJK boundary agreement");
+        boundary_hits+=seen.count;
+    }
+    check(boundary_hits>0,"near-boundary coverage");
+    printf("2D boundary volume differential: %u exact near-witness queries, %u actual unique hits\n",boundary_queries,boundary_hits);
     backend.destroy(opaque);
 }
 }
-int main(){matches_exhaustive();}
+int main(){ordinary_query_memory();matches_exhaustive();}

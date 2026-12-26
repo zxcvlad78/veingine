@@ -27,8 +27,9 @@ struct EventCounts {uint64_t begin{},persist{},end{};};
 struct Demo {
     e::EcsWorld *ecs{};p::PhysicsWorld2D *physics{};sch::Schedule *schedule{};s::Hierarchy *hierarchy{};
     a::AssetServer *assets{};a::AssetHandle chain_asset{};a::ChainImportLimits2D chain_import{};
-    Expected *expected{};uint64_t *samples{},*solver{},*adapter{},*sweep_samples{},step_ns{};
-    uint32_t count{},capacity{},ticks{},sensors{},sweep_count{};
+    Expected *expected{};uint64_t *samples{},*solver{},*adapter{},*sweep_samples{},*volume_samples{},step_ns{};
+    p::PhysicsVolumeHit2D *volume_hits{};
+    uint32_t count{},capacity{},ticks{},sensors{},sweep_count{},volume_count{};
     EventCounts contact_events{},overlap_events{};bool track_contacts{},events_valid{true};
 };
 uint64_t solver_ns{};
@@ -39,7 +40,7 @@ void cleanup(Demo &d){
     sch::schedule_destroy(d.schedule);p::physics2d_destroy(d.physics);
     if(d.assets){if(d.chain_asset.generation)a::asset_release(d.assets,d.chain_asset);a::asset_server_destroy(d.assets);}
     s::hierarchy_destroy(d.hierarchy);e::ecs_destroy(d.ecs);
-    free(d.expected);free(d.samples);free(d.solver);free(d.adapter);free(d.sweep_samples);
+    free(d.expected);free(d.samples);free(d.solver);free(d.adapter);free(d.sweep_samples);free(d.volume_samples);free(d.volume_hits);
 }
 bool prepare_chain_floor(Demo &d,uint32_t columns,float spacing,a::AssetTypeId *type,p::ChainColliderSource2D *source){
     const uint32_t count=columns+1;
@@ -126,6 +127,11 @@ double percentile(uint64_t *samples,uint32_t count,unsigned pctl){
     qsort(samples+warmup,count-warmup,sizeof(uint64_t),ex::compare_samples<uint64_t>);
     return double(samples[warmup+ex::percentile_index(count-warmup,pctl)])/1000;
 }
+struct ProbeTimes {double cold{},p50{},p95{};};
+ProbeTimes summarize_probes(uint64_t *samples,uint32_t count){
+    const auto cold=samples[0];qsort(samples,count,sizeof(uint64_t),ex::compare_samples<uint64_t>);
+    return {double(cold)/1000,double(samples[ex::percentile_index(count,50)])/1000,double(samples[ex::percentile_index(count,95)])/1000};
+}
 bool verify_sweeps(Demo &d){
     if(!d.sweep_count)return true;
     uint32_t verified=0;
@@ -144,15 +150,31 @@ bool verify_sweeps(Demo &d){
         d.sweep_samples[verified++]=elapsed;
     }
     if(verified!=d.sweep_count)return false;
-    const auto cold=d.sweep_samples[0];qsort(d.sweep_samples,d.sweep_count,sizeof(uint64_t),ex::compare_samples<uint64_t>);
-    printf("Sweeps2D: verified=%u cold_us=%.2f p50_us=%.2f p95_us=%.2f\n",verified,double(cold)/1000,
-        double(d.sweep_samples[ex::percentile_index(verified,50)])/1000,double(d.sweep_samples[ex::percentile_index(verified,95)])/1000);
+    const auto t=summarize_probes(d.sweep_samples,verified);
+    printf("Sweeps2D: verified=%u cold_us=%.2f p50_us=%.2f p95_us=%.2f\n",verified,t.cold,t.p50,t.p95);
     return true;
 }
 
+bool verify_volumes(Demo &d){
+    if(!d.volume_count)return true;
+    uint32_t verified=0;
+    for(uint32_t i=0;i<d.capacity&&verified<d.volume_count;++i){
+        const auto &x=d.expected[i];if(!x.body.generation)continue;
+        constexpr float probe_radius=.1f;
+        const p::OverlapQuery2D q{{p::Shape2D::circle,{probe_radius,0}},{{x.x,x.y},0},1,1};
+        p::PhysicsVolumeHit2D hit{};uint32_t count{};uint64_t start{},elapsed{};
+        if(!ex::monotonic_ns(&start)||p::physics2d_query_overlap(d.physics,q,&hit,1,&count).status!=p::PhysicsStatus::ok||
+           !ex::elapsed_ns(start,&elapsed)||count!=1||hit.entity!=x.body||hit.sensor)return false;
+        d.volume_samples[verified++]=elapsed;
+    }
+    if(verified!=d.volume_count)return false;
+    const auto t=summarize_probes(d.volume_samples,verified);
+    printf("Volumes2D: verified=%u cold_us=%.2f p50_us=%.2f p95_us=%.2f\n",verified,t.cold,t.p50,t.p95);
+    return true;
+}
 // Query-only fixture with ONE real variable-length native chain. Tests
 // localized casts over very long terrain, independent of solver load.
-int long_chain_sweeps(uint32_t segments,uint32_t probes){
+int long_chain_queries(uint32_t segments,uint32_t probes,bool volume){
     Demo d{};d.ecs=e::ecs_create({1,24,24});d.sweep_count=probes;
     d.sweep_samples=static_cast<uint64_t *>(calloc(probes,sizeof(uint64_t)));
     constexpr float spacing=.1f,probe_radius=.02f,height=1;
@@ -164,7 +186,7 @@ int long_chain_sweeps(uint32_t segments,uint32_t probes){
         a::AssetTypeId type{};p::ChainColliderSource2D source{};
         if(!prepare_chain_floor(d,segments,spacing,&type,&source))break;
         p::PhysicsConfig2D cfg{1,16666667,{},8,3,{extent+10,.01f,extent,.01f,100,100,80,100,4,0,0,0,0}};
-        cfg.chains={d.assets,type,1,segments+1,segments};
+        cfg.chains={d.assets,type,1,segments+1,segments};cfg.max_query_hits=volume?1u:0u;
         d.physics=p::physics2d_create(d.ecs,scene,ids,cfg,p::box2d_backend());
         const p::RigidBody2D ground{p::Motion::static_body,0,.7f,0,0,0,1,1};
         e::EcsEntity ent{};
@@ -179,32 +201,43 @@ int long_chain_sweeps(uint32_t segments,uint32_t probes){
             const uint32_t child=probes>=segments?i%segments:uint32_t(uint64_t(i)*(segments-1)/(probes>1?probes-1:1));
             const float x=half-(float(child)+.5f)*spacing;
             const p::Sweep2D query{{p::Shape2D::circle,{probe_radius,0}},{x,height},{x,-height},0,1,1};
-            p::PhysicsHit2D hit{};uint64_t start{},elapsed{};
-            if(!ex::monotonic_ns(&start)||p::physics2d_sweep(d.physics,query,&hit).status!=p::PhysicsStatus::ok||
-                !ex::elapsed_ns(start,&elapsed)||hit.entity!=ent||!hit.hit||hit.sensor||
-                fabsf(hit.position.y)>.03f||hit.normal.y<.98f||fabsf(hit.fraction-(height-probe_radius)/(2*height))>.015f)break;
+            uint64_t start{},elapsed{};
+            if(volume){
+                // Wide volume covers the real entire chain, but there is
+                // exactly one native root no matter how many child edges.
+                const p::OverlapQuery2D q{{p::Shape2D::box,{half+.5f,.2f}},{{},0},1,1};
+                p::PhysicsVolumeHit2D hit{};uint32_t count{};
+                if(!ex::monotonic_ns(&start)||p::physics2d_query_overlap(d.physics,q,&hit,1,&count).status!=p::PhysicsStatus::ok||
+                   !ex::elapsed_ns(start,&elapsed)||count!=1||hit.entity!=ent||hit.sensor)break;
+            }else{
+                p::PhysicsHit2D hit{};
+                if(!ex::monotonic_ns(&start)||p::physics2d_sweep(d.physics,query,&hit).status!=p::PhysicsStatus::ok||
+                    !ex::elapsed_ns(start,&elapsed)||hit.entity!=ent||!hit.hit||hit.sensor||
+                    fabsf(hit.position.y)>.03f||hit.normal.y<.98f||fabsf(hit.fraction-(height-probe_radius)/(2*height))>.015f)break;
+            }
             d.sweep_samples[i]=elapsed;++verified;
         }
         if(verified!=probes||!ex::elapsed_ns(all_start,&all_elapsed))break;
-        const auto cold=d.sweep_samples[0];qsort(d.sweep_samples,probes,sizeof(uint64_t),ex::compare_samples<uint64_t>);
-        printf("Long chain sweeps: native_bodies=1 native_segments=%u verified=%u core_bytes=%zu asset_payload_bytes=%zu cold_us=%.2f p50_us=%.2f p95_us=%.2f total_ms=%.3f\n",
-            segments,verified,stats.core_allocated_bytes,a::asset_stats(d.assets).payload_bytes,double(cold)/1000,
-            double(d.sweep_samples[ex::percentile_index(probes,50)])/1000,double(d.sweep_samples[ex::percentile_index(probes,95)])/1000,double(all_elapsed)/1e6);
+        const auto t=summarize_probes(d.sweep_samples,verified);
+        printf("Long chain %s: native_bodies=1 native_segments=%u verified=%u core_bytes=%zu asset_payload_bytes=%zu cold_us=%.2f p50_us=%.2f p95_us=%.2f total_ms=%.3f\n",
+            volume?"volumes":"sweeps",segments,verified,stats.core_allocated_bytes,a::asset_stats(d.assets).payload_bytes,t.cold,t.p50,t.p95,double(all_elapsed)/1e6);
         ok=true;
     }while(false);
     cleanup(d);return ok?0:1;
 }
 
-int diagonal_sweeps(uint32_t side,uint32_t probes){
+int grid_queries(uint32_t side,uint32_t probes,bool volume){
     const uint32_t bodies=side*(side-1)+1;Demo d{};d.ecs=e::ecs_create({bodies,24,24});
     d.sweep_samples=static_cast<uint64_t *>(calloc(probes,sizeof(uint64_t)));
+    if(volume)d.volume_hits=static_cast<p::PhysicsVolumeHit2D *>(calloc(bodies,sizeof(p::PhysicsVolumeHit2D)));
     constexpr float spacing=2,target_radius=.25f,probe_radius=.2f;
     const float half=float(side)*spacing*.5f;
     bool ok=false;
     do{
         s::SceneComponents scene{};p::PhysicsComponents ids{};
-        if(!d.ecs||!d.sweep_samples||s::scene_register(d.ecs,&scene)!=e::ECS_OK||p::physics_register(d.ecs,scene,&ids)!=e::ECS_OK)break;
-        const p::PhysicsConfig2D cfg{bodies,16666667,{},8,3,{half+10,.01f,10,.01f,100,100,80,100,4,0,0,0,0}};
+        if(!d.ecs||!d.sweep_samples||(volume&&!d.volume_hits)||s::scene_register(d.ecs,&scene)!=e::ECS_OK||p::physics_register(d.ecs,scene,&ids)!=e::ECS_OK)break;
+        p::PhysicsConfig2D cfg{bodies,16666667,{},8,3,{half+10,.01f,half+2,.01f,100,100,80,100,4,0,0,0,0}};
+        cfg.max_query_hits=volume?bodies:0;
         d.physics=p::physics2d_create(d.ecs,scene,ids,cfg,p::box2d_backend());if(!d.physics)break;
         const p::RigidBody2D ground{p::Motion::static_body,0,.7f,0,0,0,1,1};
         const p::Collider2D circle{p::Shape2D::circle,{target_radius,0}};
@@ -226,18 +259,33 @@ int diagonal_sweeps(uint32_t side,uint32_t probes){
         uint64_t all_start{},all_elapsed{};if(!ex::monotonic_ns(&all_start))break;
         uint32_t verified=0;
         for(uint32_t i=0;i<probes;++i){
-            p::PhysicsHit2D hit{};uint64_t start{},elapsed{};
-            if(!ex::monotonic_ns(&start)||p::physics2d_sweep(d.physics,query,&hit).status!=p::PhysicsStatus::ok||
-                !ex::elapsed_ns(start,&elapsed)||hit.entity!=target||!hit.hit||hit.sensor||
-                fabsf(hit.fraction-expected)*distance>.03f||hit.normal.x>-.6f||hit.normal.y>-.6f||
-                fabsf(hypotf(hit.position.x-half,hit.position.y-half)-target_radius)>.03f)break;
+            uint64_t start{},elapsed{};
+            if(volume){
+                const p::OverlapQuery2D q{{p::Shape2D::box,{half+1,half+1}},{{},0},1,1};
+                uint32_t count{};
+                if(!ex::monotonic_ns(&start)||p::physics2d_query_overlap(d.physics,q,d.volume_hits,bodies,&count).status!=p::PhysicsStatus::ok||
+                   !ex::elapsed_ns(start,&elapsed)||count!=bodies)break;
+                uint32_t checked=0;
+                for(uint32_t j=0;j<count;++j){
+                    const auto &hit=d.volume_hits[j];
+                    if(hit.sensor||!e::ecs_alive(d.ecs,hit.entity)||!e::ecs_has(d.ecs,hit.entity,ids.body2d)||
+                        (j&&d.volume_hits[j-1].entity.index>=hit.entity.index))break;
+                    ++checked;
+                }
+                if(checked!=bodies)break;
+            }else{
+                p::PhysicsHit2D hit{};
+                if(!ex::monotonic_ns(&start)||p::physics2d_sweep(d.physics,query,&hit).status!=p::PhysicsStatus::ok||
+                    !ex::elapsed_ns(start,&elapsed)||hit.entity!=target||!hit.hit||hit.sensor||
+                    fabsf(hit.fraction-expected)*distance>.03f||hit.normal.x>-.6f||hit.normal.y>-.6f||
+                    fabsf(hypotf(hit.position.x-half,hit.position.y-half)-target_radius)>.03f)break;
+            }
             d.sweep_samples[i]=elapsed;++verified;
         }
         if(verified!=probes||!ex::elapsed_ns(all_start,&all_elapsed))break;
-        const auto cold=d.sweep_samples[0];qsort(d.sweep_samples,probes,sizeof(uint64_t),ex::compare_samples<uint64_t>);
-        printf("Diagonal sweeps: real_static_bodies=%u verified=%u core_bytes=%zu cold_us=%.2f p50_us=%.2f p95_us=%.2f total_ms=%.3f\n",
-            bodies,verified,stats.core_allocated_bytes,double(cold)/1000,
-            double(d.sweep_samples[ex::percentile_index(probes,50)])/1000,double(d.sweep_samples[ex::percentile_index(probes,95)])/1000,double(all_elapsed)/1e6);
+        const auto t=summarize_probes(d.sweep_samples,verified);
+        printf("%s: real_static_bodies=%u verified=%u core_bytes=%zu cold_us=%.2f p50_us=%.2f p95_us=%.2f total_ms=%.3f\n",
+            volume?"Grid volumes":"Diagonal sweeps",bodies,verified,stats.core_allocated_bytes,t.cold,t.p50,t.p95,double(all_elapsed)/1e6);
         ok=true;
     }while(false);
     cleanup(d);return ok?0:1;
@@ -245,12 +293,15 @@ int diagonal_sweeps(uint32_t side,uint32_t probes){
 
 }
 int main(int argc,char **argv){
-    uint32_t bodies=64,ticks=180,sensor_stride=0,ccd_stride=0,polygon_stride=0,sweep_probes=0,long_chain_segments=0,diagonal_side=0;bool profile=false,track_contacts=false,joints=false,compound=false,polygon_reorder=false,chain_floor=false;
+    uint32_t bodies=64,ticks=180,sensor_stride=0,ccd_stride=0,polygon_stride=0,sweep_probes=0,long_chain_segments=0,diagonal_side=0,volume_probes=0;bool profile=false,track_contacts=false,joints=false,compound=false,polygon_reorder=false,chain_floor=false,volume_bench=false;
     for(int i=1;i<argc;++i){
         if(!strcmp(argv[i],"--bodies")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&bodies)||!bodies)return 2;}
         else if(!strcmp(argv[i],"--ticks")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],1000,&ticks)||ticks<180)return 2;}
         else if(!strcmp(argv[i],"--sensor-stride")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&sensor_stride)||!sensor_stride)return 2;}
         else if(!strcmp(argv[i],"--polygon-stride")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&polygon_stride)||!polygon_stride)return 2;}
+        else if(!strcmp(argv[i],"--volume-benchmark")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],316,&diagonal_side)||diagonal_side<2)return 2;volume_bench=true;}
+        else if(!strcmp(argv[i],"--chain-volume-benchmark")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&long_chain_segments)||!long_chain_segments)return 2;volume_bench=true;}
+        else if(!strcmp(argv[i],"--volume-probes")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&volume_probes)||!volume_probes)return 2;}
         else if(!strcmp(argv[i],"--diagonal-sweep-benchmark")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],316,&diagonal_side)||diagonal_side<2)return 2;}
         else if(!strcmp(argv[i],"--chain-sweep-benchmark")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&long_chain_segments)||!long_chain_segments)return 2;}
         else if(!strcmp(argv[i],"--sweep-probes")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&sweep_probes)||!sweep_probes)return 2;}
@@ -262,9 +313,10 @@ int main(int argc,char **argv){
         else if(!strcmp(argv[i],"--contact-events"))track_contacts=true;
         else if(!strcmp(argv[i],"--profile-solver"))profile=true;else return 2;
     }
-    if(long_chain_segments||diagonal_side){if(!sweep_probes||(long_chain_segments&&diagonal_side)||joints||sensor_stride||ccd_stride||polygon_stride||track_contacts||compound||chain_floor)return 2;
-        return long_chain_segments?long_chain_sweeps(long_chain_segments,sweep_probes):diagonal_sweeps(diagonal_side,sweep_probes);}
-    if((joints&&(sensor_stride||ccd_stride||polygon_stride||track_contacts||compound||chain_floor||sweep_probes))||(polygon_reorder&&!polygon_stride)||sweep_probes>bodies)return 2;
+    if(long_chain_segments||diagonal_side){const auto probes=volume_bench?volume_probes:sweep_probes;
+        if(!probes||(volume_bench?sweep_probes:volume_probes)||(long_chain_segments&&diagonal_side)||joints||sensor_stride||ccd_stride||polygon_stride||track_contacts||compound||chain_floor)return 2;
+        return long_chain_segments?long_chain_queries(long_chain_segments,probes,volume_bench):grid_queries(diagonal_side,probes,volume_bench);}
+    if((joints&&(sensor_stride||ccd_stride||polygon_stride||track_contacts||compound||chain_floor||sweep_probes||volume_probes))||(polygon_reorder&&!polygon_stride)||sweep_probes>bodies||volume_probes>bodies||(compound&&volume_probes))return 2;
     // Independent horizontal lanes. Each row has a real static Box2D
     // floor; no giant-coordinate single line or artificial clamping.
     const uint32_t columns=uint32_t(ceil(sqrt(double(bodies)))),rows=(bodies+columns-1)/columns;
@@ -276,21 +328,22 @@ int main(int argc,char **argv){
     const float spacing=compound?3.f:2.f;
     constexpr float lane=6,spawn_height=3,layer=7,child_offset=.6f;
     const float extent=float(columns)*spacing*.5f+1;
-    Demo d{};d.capacity=total;d.step_ns=16666667;d.ticks=ticks;d.sensors=sensors;d.track_contacts=track_contacts;d.sweep_count=sweep_probes;
+    Demo d{};d.capacity=total;d.step_ns=16666667;d.ticks=ticks;d.sensors=sensors;d.track_contacts=track_contacts;d.sweep_count=sweep_probes;d.volume_count=volume_probes;
     d.ecs=e::ecs_create({total,24,24});d.hierarchy=s::hierarchy_create(total);
     d.expected=static_cast<Expected *>(calloc(total,sizeof(Expected)));d.samples=static_cast<uint64_t *>(calloc(ticks,sizeof(uint64_t)));
     if(sweep_probes)d.sweep_samples=static_cast<uint64_t *>(calloc(sweep_probes,sizeof(uint64_t)));
+    if(volume_probes)d.volume_samples=static_cast<uint64_t *>(calloc(volume_probes,sizeof(uint64_t)));
     if(profile){d.solver=static_cast<uint64_t *>(calloc(ticks,sizeof(uint64_t)));d.adapter=static_cast<uint64_t *>(calloc(ticks,sizeof(uint64_t)));}
     bool ok=false;const char *failure="allocate owner workspace";
     do{
         s::SceneComponents scene{};p::PhysicsComponents ids{};
-        if(!d.ecs||!d.hierarchy||!d.expected||!d.samples||(sweep_probes&&!d.sweep_samples)||(profile&&(!d.solver||!d.adapter))||
+        if(!d.ecs||!d.hierarchy||!d.expected||!d.samples||(sweep_probes&&!d.sweep_samples)||(volume_probes&&!d.volume_samples)||(profile&&(!d.solver||!d.adapter))||
            s::scene_register(d.ecs,&scene)!=e::ECS_OK||p::physics_register(d.ecs,scene,&ids)!=e::ECS_OK)break;
         failure="create real native solver";
         p::PhysicsConfig2D config{native_bodies,d.step_ns,{0,-9.81f},8,3,
             {float(rows)*lane+extent+10,.01f,extent+.5f,.01f,100,100,80,100,4,0,0,0,0},track_contacts?bodies:0,sensors};
         if(compound)config.compounds={bodies,bodies*fixtures_per_compound,fixtures_per_compound};
-        config.max_polygons=polygons;
+        config.max_polygons=polygons;config.max_query_hits=volume_probes?1u:0u;
         p::ChainColliderSource2D chain_source{};
         if(chain_floor){
             a::AssetTypeId type{};
@@ -431,6 +484,7 @@ int main(int argc,char **argv){
            (sensors&&(stats.overlap_step!=ticks||stats.overlap_pairs!=sensors||
             d.overlap_events.begin!=d.overlap_events.end+sensors)))break;
         failure="actual closest native swept probes";if(!verify_sweeps(d))break;
+        failure="actual local native volume probes";if(!verify_volumes(d))break;
         printf("CCD2D: enabled=%u; compound roots=%u fixtures=%u polygons=%u reordered=%d\n",stats.ccd_bodies,stats.compounds,stats.compound_children,stats.polygons,int(polygon_reorder));
         if(chain_floor)printf("Terrain2D: shared AssetServer payload=%zu B chains=%u native_segments=%u\n",a::asset_stats(d.assets).payload_bytes,stats.chains,stats.chain_segments);
         if(track_contacts||sensors)printf("Events2D: sensors=%u raw_overlaps=%u contacts_begin=%llu contacts_persist=%llu contacts_end=%llu overlaps_begin=%llu overlaps_persist=%llu overlaps_end=%llu\n",

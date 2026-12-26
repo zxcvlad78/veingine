@@ -45,7 +45,7 @@ void *create(const PhysicsConfig2D &config){
        config.limits.max_angular_speed*seconds>b2_maxRotation)return nullptr;
     auto *w=static_cast<NativeWorld2D *>(calloc(1,sizeof(NativeWorld2D)));
     if(!w)return nullptr;
-    w->capacity=config.max_bodies;w->max_children_per_body=config.compounds.max_children_per_body;w->joint_capacity=config.max_constraints;w->velocity_iterations=config.velocity_iterations;w->position_iterations=config.position_iterations;
+    w->volume_queries=config.max_query_hits!=0;w->capacity=config.max_bodies;w->max_children_per_body=config.compounds.max_children_per_body;w->joint_capacity=config.max_constraints;w->velocity_iterations=config.velocity_iterations;w->position_iterations=config.position_iterations;
     w->bodies=static_cast<b2Body **>(calloc(config.max_bodies,sizeof(b2Body *)));
     if(!w->bodies){destroy(w);return nullptr;}
     if(config.chains.max_chains){
@@ -96,7 +96,7 @@ bool sensor_storage(NativeWorld2D &w,bool sensor,bool multiple){
     if(sensor&&!w.sensor_slots){
         w.sensor_slots=static_cast<uint32_t *>(calloc(w.capacity,sizeof(uint32_t)));if(!w.sensor_slots)return false;
     }
-    if((sensor||w.sensors)&&(multiple||w.multi_proxy_bodies)&&!w.overlap_stamp){
+    if((sensor||w.sensors||w.volume_queries)&&(multiple||w.multi_proxy_bodies)&&!w.overlap_stamp){
         w.overlap_stamp=static_cast<uint32_t *>(calloc(w.capacity,sizeof(uint32_t)));if(!w.overlap_stamp)return false;
     }
     return true;
@@ -327,10 +327,7 @@ bool overlaps(void *opaque,BackendOverlapVisitor2D visitor,void *user){
         if(slot>=w.capacity||!w.bodies[slot])return false;
         auto *sensor=w.bodies[slot];
         const bool dedup=w.multi_proxy_bodies!=0;
-        if(dedup){
-            if(!w.overlap_stamp)return false;
-            if(++w.overlap_epoch==0){memset(w.overlap_stamp,0,size_t(w.capacity)*sizeof(uint32_t));++w.overlap_epoch;}
-        }
+        if(dedup&&!begin_overlap_epoch(w))return false;
         for(auto *edge=sensor->GetContactList();edge;edge=edge->next){
             auto *c=edge->contact;auto *fa=c->GetFixtureA(),*fb=c->GetFixtureB();
             if(!c->IsEnabled())continue;
@@ -352,7 +349,7 @@ bool overlaps(void *opaque,BackendOverlapVisitor2D visitor,void *user){
 
 }
 Backend2D box2d_backend(){
-    return {physics_backend2d_abi,sizeof(Backend2D),physics2d_rays|physics2d_contacts|physics2d_loads|physics2d_sensors|physics2d_ccd|physics2d_constraints|physics2d_edges|physics2d_compound|physics2d_polygons|physics2d_chains|physics2d_sweeps,
-        create,destroy,add,remove,write,read,step,detail::native_raycast2,contacts,apply,overlaps,configure_ccd,add_constraint,remove_constraint,add_compound,add_polygon,add_chain,detail::native_sweep2};
+    return {physics_backend2d_abi,sizeof(Backend2D),physics2d_rays|physics2d_contacts|physics2d_loads|physics2d_sensors|physics2d_ccd|physics2d_constraints|physics2d_edges|physics2d_compound|physics2d_polygons|physics2d_chains|physics2d_sweeps|physics2d_volume_queries,
+        create,destroy,add,remove,write,read,step,detail::native_raycast2,contacts,apply,overlaps,configure_ccd,add_constraint,remove_constraint,add_compound,add_polygon,add_chain,detail::native_sweep2,detail::native_volume2};
 }
 } // namespace veingine::physics

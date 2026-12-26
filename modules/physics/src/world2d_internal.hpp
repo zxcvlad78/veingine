@@ -60,6 +60,7 @@ struct PhysicsWorld2D {
     detail::CompoundState2D *compounds{};
     detail::PolygonState2D *polygons{};
     detail::ChainState2D *chains{};
+    PhysicsVolumeHit2D *query_hits{};
     uint32_t *active{},*map{};
     uint32_t map_size{},count{},free_head{},sensors{},ccd_bodies{};
     size_t bytes{};

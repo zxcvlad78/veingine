@@ -51,7 +51,7 @@ void native_geometry_and_revision(){
     auto src=source("terrain.chain",h,7);
     const auto ground=spawn_chain(f,src),second=spawn_chain(f,src,{20,0});
     const auto ball=spawn2(f,body(p::Motion::dynamic_body),circle(.3f),{-4,3});
-    auto cfg=chain_config(as);auto *w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,backend());check(w,"native chain world");
+    auto cfg=chain_config(as);cfg.max_query_hits=cfg.max_bodies;auto *w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,backend());check(w,"native chain world");
     steps2(w,180);
     const auto resting=pose(f,ball);check(resting.translation.y>.28f&&resting.translation.y<.34f&&fabsf(velocity2(f,ball).linear.y)<.01f,"native circle rests on later child, not first segment");
     const auto hit=ray2(w,{1,4},{1,-2});check(hit.entity==ground&&fabsf(hit.position.y-.5f)<.001f&&hit.normal.y>.8f,"actual slope edge, not bounding box");
@@ -68,6 +68,11 @@ void native_geometry_and_revision(){
     cast.from={7,3};cast.to={7,-2};
     check(p::physics2d_sweep(w,cast,&ghost).status==p::PhysicsStatus::ok&&!ghost.hit,"ghost has no shape cast target");
     printf("Native chain swept slope fraction %.5f, backside %.5f; late child hit/ghost miss\n",double(sweep_hit.fraction),double(back_sweep.fraction));
+    p::OverlapQuery2D volume{circle(.25f),{{0,1.05f},0},1,1};p::PhysicsVolumeHit2D volume_hits[8]{};uint32_t volume_count{};
+    check(p::physics2d_query_overlap(w,volume,volume_hits,8,&volume_count).status==p::PhysicsStatus::ok&&volume_count==1&&volume_hits[0].entity==ground,
+        "true chain corner touches multiple edges but emits one root");
+    volume.pose.position={-5,0};check(p::physics2d_query_overlap(w,volume,volume_hits,8,&volume_count).status==p::PhysicsStatus::ok&&volume_count==1&&volume_hits[0].entity==ground,"late chain child actual volume overlap");
+    volume.pose.position={7,0};check(p::physics2d_query_overlap(w,volume,volume_hits,8,&volume_count).status==p::PhysicsStatus::ok&&!volume_count,"ghost is not overlap target");
     check(spy.added==2&&p::physics2d_stats(w).chain_segments==8,"one fixture per chain, actual segment budget, no rebuild");
     // Real sparse swap-reorder, rejected after chain gather, must restore
     // the committed index. Neither valid native chain is rebuilt on retry.
@@ -80,6 +85,9 @@ void native_geometry_and_revision(){
     const auto zone=spawn2(f,body(p::Motion::dynamic_body),circle(.5f),{0,1.05f});
     check(e::ecs_add(f.ecs,zone,f.ids.sensor2d,nullptr)==e::ECS_OK,"separate native sensor");
     steps2(w,1);PairProbe pair{ground,zone};check(p::physics2d_visit_overlaps(w,overlap,&pair).status==p::PhysicsStatus::ok&&pair.count==1,"native multiple child overlap collapsed by body pair");
+    volume.pose.position={0,1.05f};volume.sensors=p::SensorRayMode::include;
+    check(p::physics2d_query_overlap(w,volume,volume_hits,8,&volume_count).status==p::PhysicsStatus::ok&&volume_count==2,"volume query shares native multi-proxy stamp with sensor pairs");
+    pair.count=0;check(p::physics2d_visit_overlaps(w,overlap,&pair).status==p::PhysicsStatus::ok&&pair.count==1,"sensor pair snapshot unaffected by volume stamp reuse");
     check(e::ecs_despawn(f.ecs,zone)==e::ECS_OK,"remove sensor");steps2(w,1);
     // Failed world preflight must not replace the old, sleeping-support shape.
     const a::ChainPoint2D elevated[]{{6,0},{2,0},{0,2},{-2,0},{-6,0}};
@@ -152,11 +160,14 @@ void loop_and_rejections(){
     const auto h=request(as,"loop.chain",loop);const auto src=source("loop.chain",h);
     const auto ent=spawn_chain(f,src);auto cfg=chain_config(as,4,1,8,3);
     auto *w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,p::box2d_backend());check(w&&p::physics2d_step(w).status==p::PhysicsStatus::chain_capacity&&!p::physics2d_stats(w).bodies,"aggregate segment budget atomic");
-    p::physics2d_destroy(w);cfg.chains.max_segments=4;w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,p::box2d_backend());check(w,"exact chain cap");
+    p::physics2d_destroy(w);cfg.chains.max_segments=4;cfg.max_query_hits=cfg.max_bodies;w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,p::box2d_backend());check(w,"exact chain cap");
     const auto moving=body(p::Motion::dynamic_body);check(e::ecs_set(f.ecs,ent,f.ids.body2d,&moving)==e::ECS_OK&&p::physics2d_step(w).status==p::PhysicsStatus::invalid_body,"zero-area dynamic chain rejected");
     const auto fixed=body(p::Motion::static_body);check(e::ecs_set(f.ecs,ent,f.ids.body2d,&fixed)==e::ECS_OK,"restore static");
     check(e::ecs_add(f.ecs,ent,f.ids.sensor2d,nullptr)==e::ECS_OK&&p::physics2d_step(w).status==p::PhysicsStatus::invalid_chain&&e::ecs_remove(f.ecs,ent,f.ids.sensor2d)==e::ECS_OK,"solid-only chain source");
     steps2(w,1);check(p::physics2d_stats(w).chain_segments==4&&ray2(w,{-3,0},{0,0}).entity==ent&&ray2(w,{3,0},{0,0}).entity==ent,"real closed loop including closing edge");
+    p::OverlapQuery2D volume{circle(.3f),{{0,0},0},1,1};p::PhysicsVolumeHit2D volume_hits[4]{};uint32_t volume_count{};
+    check(p::physics2d_query_overlap(w,volume,volume_hits,4,&volume_count).status==p::PhysicsStatus::ok&&!volume_count,"closed chain interior is not a solid polygon");
+    volume.pose.position={-2,0};check(p::physics2d_query_overlap(w,volume,volume_hits,4,&volume_count).status==p::PhysicsStatus::ok&&volume_count==1&&volume_hits[0].entity==ent,"actual closed chain closing edge volume hit");
     const auto over=spawn_chain(f,src,{10,0});
     check(p::physics2d_step(w).status==p::PhysicsStatus::chain_capacity&&p::physics2d_stats(w).chains==1&&ray2(w,{-3,0},{0,0}).entity==ent,"active root capacity rejects before native mutation");
     check(e::ecs_despawn(f.ecs,over)==e::ECS_OK,"remove over-cap root");steps2(w,1);

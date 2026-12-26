@@ -21,6 +21,7 @@ struct PhysicsConfig2D {
     CompoundConfig compounds{};
     uint32_t max_polygons{}; // actual body/marked child authored polygon records, zero disables
     ChainConfig2D chains{};
+    uint32_t max_query_hits{}; // bounded transactional overlap result scratch; zero disables
 };
 struct Pose2D {Vec2 position{};float angle{};}; // radians about +Z
 struct BodyState2D {Pose2D pose{};Velocity2D velocity{};};
@@ -32,6 +33,10 @@ struct Ray2D {Vec2 from{},to{};uint32_t group{},mask{};SensorRayMode sensors{};}
 // Fixed-orientation translation of actual box/circle/convex polygon.
 // polygon is borrowed only for this synchronous query, null for primitives.
 struct Sweep2D {Collider2D shape{};Vec2 from{},to{};float angle{};uint32_t group{},mask{};SensorRayMode sensors{};const Polygon2D *polygon{};};
+// Actual fixed-pose convex volume; source polygon borrowed for this call.
+struct OverlapQuery2D {Collider2D shape{};Pose2D pose{};uint32_t group{},mask{};SensorRayMode sensors{};const Polygon2D *polygon{};};
+// Native root slot only, emitted once; false stops traversal successfully.
+using BackendVolumeVisitor2D=bool (*)(void *,uint32_t slot);
 struct BackendHit2D {uint32_t slot{};float fraction{};Vec2 position{},normal{};bool hit{};};
 struct BackendContact2D {
     uint32_t a{},b{};
@@ -42,11 +47,11 @@ using BackendContactVisitor2D=bool (*)(void *,const BackendContact2D &);
 // A real sensor pair, no fictitious manifold, normal, or impulse.
 using BackendOverlap2D=BackendOverlap;
 using BackendOverlapVisitor2D=BackendOverlapVisitor;
-inline constexpr uint32_t physics2d_rays=1u,physics2d_contacts=2u,physics2d_loads=4u,physics2d_sensors=8u,physics2d_ccd=16u,physics2d_constraints=32u,physics2d_edges=64u,physics2d_compound=128u,physics2d_polygons=256u,physics2d_chains=512u,physics2d_sweeps=1024u;
+inline constexpr uint32_t physics2d_rays=1u,physics2d_contacts=2u,physics2d_loads=4u,physics2d_sensors=8u,physics2d_ccd=16u,physics2d_constraints=32u,physics2d_edges=64u,physics2d_compound=128u,physics2d_polygons=256u,physics2d_chains=512u,physics2d_sweeps=1024u,physics2d_volume_queries=2048u;
 // Exact authored field changes: unselected fields remain native-owned.
 // Velocity-only edits never reset an unwrapped native rotation.
 inline constexpr uint32_t physics2d_write_position=1u,physics2d_write_rotation=2u,physics2d_write_velocity=4u;
-inline constexpr uint32_t physics_backend2d_abi=7;
+inline constexpr uint32_t physics_backend2d_abi=8;
 // Trusted synchronous in-process native solver. No ECS handles cross the ABI.
 // Failure must leave a destroyable context. No callbacks may reenter ECS.
 struct Backend2D {
@@ -72,6 +77,7 @@ struct Backend2D {
     bool (*add_polygon)(void *,uint32_t,const RigidBody2D &,const BodyState2D &,const Polygon2D &,bool sensor){};
     bool (*add_chain)(void *,uint32_t,const RigidBody2D &,const BodyState2D &,const assets::ChainData2D &){};
     bool (*sweep)(void *,const Sweep2D &,uint32_t ignored_slot,BackendHit2D *){};
+    bool (*query_overlap)(void *,const OverlapQuery2D &,uint32_t ignored_slot,BackendVolumeVisitor2D,void *){};
 };
 bool physics2d_backend_valid(const Backend2D &);
 } // namespace veingine::physics

@@ -23,6 +23,26 @@ struct RayQuery final : b2RayCastCallback {
         return fraction;
     }
 };
+enum class CandidateKind : uint8_t {skip,accept,invalid};
+struct Candidate {b2Body *body{};const b2Shape *shape{};int32 child{};uint32_t slot{};};
+CandidateKind candidate(const NativeWorld2D &w,const b2BroadPhase &phase,int32 id,
+        uint32_t group,uint32_t mask,SensorRayMode sensors,uint32_t ignored,Candidate *out){
+    auto *proxy=static_cast<const b2FixtureProxy *>(phase.GetUserData(id));
+    if(!proxy||!proxy->fixture||proxy->proxyId!=id)return CandidateKind::invalid;
+    auto *fixture=proxy->fixture;
+    if(!sensor_ray_matches(sensors,fixture->IsSensor())||!matches_filter(fixture->GetFilterData(),group,mask))return CandidateKind::skip;
+    auto *body=fixture->GetBody();const auto slot=body_slot(w,body);
+    if(slot==UINT32_MAX)return CandidateKind::invalid;
+    if(slot==ignored)return CandidateKind::skip;
+    const auto *shape=fixture->GetShape();const int32 child=proxy->childIndex;
+    if(child<0||child>=shape->GetChildCount())return CandidateKind::invalid;
+    *out={body,shape,child,slot};return CandidateKind::accept;
+}
+b2Vec2 query_padding(const b2AABB &start,b2Vec2 delta){
+    const auto bound=[](float a,float b,float d){return fmaxf(fabsf(a),fabsf(b))+fabsf(d);};
+    return {b2_polygonRadius+4*FLT_EPSILON*bound(start.lowerBound.x,start.upperBound.x,delta.x),
+        b2_polygonRadius+4*FLT_EPSILON*bound(start.lowerBound.y,start.upperBound.y,delta.y)};
+}
 b2AABB swept_bounds(const b2AABB &start,b2Vec2 translation,float first,float last,b2Vec2 padding){
     const b2Vec2 a=first*translation,b=last*translation;
     b2AABB result;
@@ -53,17 +73,12 @@ struct SweepQuery {
         // If it overlapped the preceding actual queried box, it was already
         // visited. This deduplicates without a stamp array or fixture scan.
         if(has_previous&&b2TestOverlap(previous,phase->GetFatAABB(id)))return true;
-        auto *proxy=static_cast<const b2FixtureProxy *>(phase->GetUserData(id));
-        if(!proxy||!proxy->fixture||proxy->proxyId!=id){valid=false;return false;}
-        auto *fixture=proxy->fixture;
-        if(!sensor_ray_matches(query->sensors,fixture->IsSensor())||
-           !matches_filter(fixture->GetFilterData(),query->group,query->mask))return true;
-        auto *body=fixture->GetBody();const auto slot=body_slot(*w,body);
-        if(slot==UINT32_MAX){valid=false;return false;}
-        if(slot==ignored)return true;
-        const auto *shape=fixture->GetShape();const int32 child=proxy->childIndex;
-        if(child<0||child>=shape->GetChildCount()){valid=false;return false;}
-        const auto transform=body->GetTransform();
+        Candidate hit_candidate{};
+        const auto kind=candidate(*w,*phase,id,query->group,query->mask,query->sensors,ignored,&hit_candidate);
+        if(kind==CandidateKind::skip)return true;
+        if(kind==CandidateKind::invalid){valid=false;return false;}
+        const auto shape=hit_candidate.shape;const auto child=hit_candidate.child;const auto slot=hit_candidate.slot;
+        const auto transform=hit_candidate.body->GetTransform();
         b2AABB target{};shape->ComputeAABB(&target,transform,child);
         // The native chain AABB is vertex-only; also preserve the native
         // shape-cast tolerance when pruning other fixture bounds.
@@ -88,6 +103,46 @@ struct SweepQuery {
         return true;
     }
 };
+// A genuine sufficient overlap proof, never an AABB verdict. The first
+// native distance-proxy vertex is on/in the real target child. If that
+// witness is strictly INSIDE the actual query's convex core (not its box),
+// the two geometries intersect. Keep a conservative native skin/rounding
+// margin; all inconclusive cases still use native GJK overlap.
+bool strict_witness(const b2Shape &source,const b2Transform &pose,const Candidate &target,float margin){
+    b2DistanceProxy proxy;proxy.Set(target.shape,target.child);
+    const auto point=b2MulT(pose,b2Mul(target.body->GetTransform(),proxy.GetVertex(0)));
+    if(source.GetType()==b2Shape::e_circle){
+        const auto &circle=static_cast<const b2CircleShape &>(source);
+        const float radius=circle.m_radius-margin;const auto delta=point-circle.m_p;
+        return radius>0&&delta.LengthSquared()<radius*radius;
+    }
+    if(source.GetType()!=b2Shape::e_polygon)return false;
+    const auto &polygon=static_cast<const b2PolygonShape &>(source);
+    for(int32 i=0;i<polygon.m_count;++i){
+        if(!(b2Dot(polygon.m_normals[i],point-polygon.m_vertices[i])<-margin))return false;
+    }
+    return true;
+}
+struct VolumeQuery {
+    NativeWorld2D *w{};const b2BroadPhase *phase{};const OverlapQuery2D *query{};
+    const b2Shape *source{};b2Transform pose{};
+    BackendVolumeVisitor2D visitor{};void *user{};uint32_t ignored{},remaining{};float inner_margin{};bool dedup{},valid{true};
+    bool QueryCallback(int32 id){
+        Candidate c{};
+        const auto kind=candidate(*w,*phase,id,query->group,query->mask,query->sensors,ignored,&c);
+        if(kind==CandidateKind::skip)return true;
+        if(kind==CandidateKind::invalid){valid=false;return false;}
+        if(dedup&&w->overlap_stamp[c.slot]==w->overlap_epoch)return true;
+        // Only stamp on an actual hit. A different child of the same
+        // compound or chain can overlap even when this child does not.
+        if(!strict_witness(*source,pose,c,inner_margin)&&!b2TestOverlap(c.shape,c.child,source,0,c.body->GetTransform(),pose))return true;
+        if(dedup)w->overlap_stamp[c.slot]=w->overlap_epoch;
+        // If every possible root is emitted, no later proxy can add a
+        // result. Particularly useful for a query covering one giant chain.
+        --remaining;return visitor(user,c.slot)&&remaining!=0;
+    }
+};
+
 }
 bool native_raycast2(void *opaque,const Ray2D &ray,BackendHit2D *out){
     auto &w=*static_cast<NativeWorld2D *>(opaque);if(!out)return false;
@@ -112,9 +167,7 @@ bool native_sweep2(void *opaque,const Sweep2D &query,uint32_t ignored_slot,Backe
     // A constant conservative pad keeps adjacent boxes overlapping even on
     // a rounding boundary, and monotonicity (dedup proof) remains intact.
     const auto delta=cb.input.translationB;
-    const auto bound=[](float a,float b,float d){return fmaxf(fabsf(a),fabsf(b))+fabsf(d);};
-    cb.padding={b2_polygonRadius+4*FLT_EPSILON*bound(cb.start_aabb.lowerBound.x,cb.start_aabb.upperBound.x,delta.x),
-        b2_polygonRadius+4*FLT_EPSILON*bound(cb.start_aabb.lowerBound.y,cb.start_aabb.upperBound.y,delta.y)};
+    cb.padding=query_padding(cb.start_aabb,delta);
     cb.initial_bounds=swept_bounds(cb.start_aabb,delta,0,0,cb.padding);
     if(!cb.initial_bounds.IsValid()||!swept_bounds(cb.start_aabb,delta,0,1,cb.padding).IsValid())return false;
     const auto slices=subdivisions(cb.start_aabb,delta,cb.padding,cb.phase->GetProxyCount());
@@ -132,5 +185,25 @@ bool native_sweep2(void *opaque,const Sweep2D &query,uint32_t ignored_slot,Backe
         }
         return true;
     }catch(...){return false;}
+}
+bool native_volume2(void *opaque,const OverlapQuery2D &query,uint32_t ignored_slot,BackendVolumeVisitor2D visitor,void *user){
+    auto &w=*static_cast<NativeWorld2D *>(opaque);
+    if(!w.volume_queries||!visitor||!sensor_ray_valid(query.sensors)||!filter2d_valid(query.group,query.mask)||
+       (ignored_slot!=UINT32_MAX&&(ignored_slot>=w.capacity||!w.bodies[ignored_slot]))||
+       (query.shape.shape!=Shape2D::box&&query.shape.shape!=Shape2D::circle&&query.shape.shape!=Shape2D::polygon))return false;
+    b2PolygonShape box;b2CircleShape circle;b2EdgeShape edge;
+    const auto *shape=native_shape({query.shape,{},query.polygon},box,circle,edge);if(!shape)return false;
+    VolumeQuery cb{};cb.w=&w;cb.phase=&w.world->GetContactManager().m_broadPhase;cb.query=&query;
+    cb.source=shape;cb.visitor=visitor;cb.user=user;cb.ignored=ignored_slot;
+    cb.pose.Set(native(query.pose.position),query.pose.angle);
+    b2AABB bounds{};shape->ComputeAABB(&bounds,cb.pose,0);
+    if(!bounds.IsValid())return false;
+    const auto pad=query_padding(bounds,b2Vec2_zero);cb.inner_margin=fmaxf(pad.x,pad.y);bounds.lowerBound-=pad;bounds.upperBound+=pad;
+    if(!bounds.IsValid())return false;
+    cb.remaining=uint32_t(w.world->GetBodyCount())-(ignored_slot!=UINT32_MAX?1u:0u);
+    if(!cb.remaining||!query.mask)return true;
+    cb.dedup=w.multi_proxy_bodies!=0;
+    if(cb.dedup&&!begin_overlap_epoch(w))return false;
+    try{cb.phase->Query(&cb,bounds);return cb.valid;}catch(...){return false;}
 }
 } // namespace veingine::physics::detail

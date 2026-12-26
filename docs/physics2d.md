@@ -4,7 +4,7 @@ The physics module has a separate planar rigid-body contract and an actual
 Box2D **2.4.x** backend. It is not a constrained Bullet 3D scene, a hand-written
 AABB collision substitute, or automatically enabled in Veinbash. The native
 dependency is independently selectable; default engine/game configuration
-remains unchanged. The versioned in-process `Backend2D` ABI 7 table permits a
+remains unchanged. The versioned in-process `Backend2D` ABI 8 table permits a
 different real 2D solver. This version does not claim support for Box2D 3.x's
 different C API.
 
@@ -38,6 +38,9 @@ cmake --build out/physics2d-demo -j1
 ./out/physics2d-demo/veingine_physics2d_demo --bodies 1000 --ticks 180 --chain-floor --sweep-probes 1000 --profile-solver
 ./out/physics2d-demo/veingine_physics2d_demo --chain-sweep-benchmark 100000 --sweep-probes 100000
 ./out/physics2d-demo/veingine_physics2d_demo --diagonal-sweep-benchmark 316 --sweep-probes 128
+./out/physics2d-demo/veingine_physics2d_demo --bodies 1000 --ticks 180 --chain-floor --volume-probes 1000
+./out/physics2d-demo/veingine_physics2d_demo --volume-benchmark 316 --volume-probes 32
+./out/physics2d-demo/veingine_physics2d_demo --chain-volume-benchmark 100000 --volume-probes 128
 ```
 
 Standalone module (no Bullet dependency):
@@ -182,7 +185,7 @@ counting-scatter/sorted child order, staged/active ownership, and scratch
 allocation. Validate each exact parent/root once per staged group (edge motion remains checked where needed), then reuse its existing hash bucket; no repeated string/parent lookup per sibling or extra per-body group data. The actual native compound
 capability is `physics2d_compound` (synchronous borrowed
 `BackendCompoundChild2D` descriptors); `physics2d_edges` is separate and
-required for edge shapes. ABI 3 introduced joints, ABI 4 introduced edges/compounds; ABI 5 introduced polygons, ABI 6 terrain chains; the current ABI 7 table is version-checked.
+required for edge shapes. ABI 3 introduced joints, ABI 4 introduced edges/compounds; ABI 5 introduced polygons, ABI 6 terrain chains, ABI 7 sweeps; the current ABI 8 table is version-checked.
 Canonical child order and exact authored geometry comparison avoid root
 recreation when the sparse pool order changes. Real edit, removal or
 reparent retires existing native joints before body/fixture destruction,
@@ -284,7 +287,7 @@ compound root collider fields remain unchanged.
   children retained as authored data); zero disables this optional
   workspace. Inactive authoring prototypes are not counted. Configured
   cap requires backend capability `physics2d_polygons` and native
-  `add_polygon`. Current ABI7 rejects earlier native tables. The compound
+  `add_polygon`. Current ABI8 rejects earlier native tables. The compound
   callback borrows the same polygon source only during actual native
   creation. No per-body or per-child vertex array for ordinary shapes:
   an optional source snapshot/cache is allocated only to the explicit
@@ -387,7 +390,7 @@ Upstream [Box2D 2.4.1 chain shape](https://github.com/erincatto/box2d/blob/v2.4.
 and [native chain implementation](https://github.com/erincatto/box2d/blob/v2.4.1/src/collision/b2_chain_shape.cpp).
 
 
-## Native fixed-orientation convex shape casts (ABI 7)
+## Native fixed-orientation convex shape casts (introduced in ABI 7)
 
 `physics2d_sweep(world, Sweep2D, PhysicsHit2D*, ignore={})` performs
 a **linear native Box2D 2.4 GJK shape cast** at committed body poses.
@@ -418,7 +421,7 @@ index-only exclusion; stale handle or stale hit fails closed. Invalid,
 unsupported, stale or faulty outputs do not overwrite the caller's
 result. A malformed native hit (wrong filter/ignored slot, nonunit or
 nonfinite normal, invalid fraction/position) faults the world. The native
-callback is optional under `physics2d_sweeps`; ABI7 is version/size checked.
+callback is optional under `physics2d_sweeps`; Current ABI8 is version/size checked.
 3D ABI9 and all component layouts are unchanged.
 
 - **Actual geometry:** native `b2DistanceProxy` for both real cast source
@@ -471,6 +474,88 @@ Upstream pinned [Box2D 2.4.1 GJK distance and shape cast](https://github.com/eri
 [broad-phase](https://github.com/erincatto/box2d/blob/v2.4.1/include/box2d/b2_broad_phase.h),
 [tree query](https://github.com/erincatto/box2d/blob/v2.4.1/include/box2d/b2_dynamic_tree.h).
 Measured targeted performance and full regression commands in PROGRESS.md.
+
+
+## Native fixed-pose overlap-volume queries (ABI 8)
+
+`physics2d_query_overlap(world, OverlapQuery2D, out, capacity, count,
+ignore={})` retrieves unique actual intersecting roots at committed
+native poses. This is complementary to sweeps (which skip initial
+overlap) and distinct from the fixed-tick sensor/contact histories.
+It does not create a physical body, assign mass, change ECS or produce
+invented penetration directions.
+
+```cpp
+namespace p = veingine::physics;
+// Explicit world creation budget: config.max_query_hits=128.
+const p::OverlapQuery2D q{{p::Shape2D::circle,{2,0}},{{0,0},0},1,1};
+p::PhysicsVolumeHit2D hits[128]{};
+uint32_t count=0;
+const auto result=p::physics2d_query_overlap(world,q,hits,128,&count);
+// On success, hits[0..count) contains actual roots in ascending ECS index.
+```
+
+- Actual circle, oriented box, strict convex 3–8 point polygon sources
+  use the same source validator and native fixture builder as the sweep.
+  Polygon data borrowed synchronously, null for primitive sources.
+  Edge/compound/chain sources are unsupported rather than fabricated
+  area volumes; their actual fixture children are valid targets.
+  Actual native geometry overlap includes shape radii and native
+  tolerance, no invented contact normal/penetration. Closed chain
+  interior is empty (not a filled polygon), open ghosts nonphysical,
+  chain/edge volume queries geometric/two-sided like native GJK.
+- Explicit `PhysicsConfig2D.max_query_hits` (0 disables) bounded by
+  max_bodies. Caller capacity and this budget jointly bound hits.
+  Allocation is one reusable staged result buffer, only if configured,
+  counted in core bytes. Null buffer with zero capacity is permissible
+  (success only if no eligible hit). Failure/overflow/stale leaves caller
+  bytes and count unchanged, capacity error is recoverable without
+  faulting world. Caller owns valid aligned, disjoint count/result
+  storage. Native failure/malformed slot/filter/duplicate root faults
+  world without partial output. No user callback runs mid-query;
+  synchronous owner-thread only. Exact ignored ECS generation and
+  sensor mode/mutual masks, same native query policy as sweeps. If a
+  capacity error stops enumeration, it is not also a claim that all
+  unvisited native roots were live.
+- Native actual broadphase proxy/child selection reuses sweep filtering.
+  Every positive result must have genuine geometric proof: native
+  `b2TestOverlap` or a conservative **strict interior witness** from
+  an actual native target distance-proxy vertex. If that point is
+  inside the true circle or all true native polygon planes by a
+  positive native skin/float margin, the convex volumes intersect;
+  every inconclusive case goes through actual native GJK overlap. No
+  AABB verdict. Native compound/chain root may have many proxy hits;
+  stamp only on actual overlap. Reuse existing sensor overlap stamp
+  and epoch when actual multiproxy bodies exist, allocated at fixture
+  creation if an enabled volume query needs it, retained for the
+  world lifetime. Ordinary single-proxy worlds allocate no stamp.
+  Epoch wrap resets the existing stamp array. Stop after all possible
+  native roots have been emitted: the unvisited proxies cannot add
+  another root. In particular a broad query over one 100k-edge chain
+  does not traverse all 100k edges after the first real intersection.
+- Native order is spatial. Stage committed root identity/filter, then
+  in-place unsigned ECS-index radix sort plus small comparison-sort
+  fallback, exact live generation and component validation in sorted
+  index order, then publish. At most four recursive byte levels,
+  fixed counter arrays on stack; no duplicate result array or new
+  per-entity storage. One live generation per index, so ascending
+  index uniquely orders all legitimate results. All aligned caller
+  result bytes preserved on invalid/unsupported/stale/overflow/fault.
+  `PhysicsStats2D.query_capacity` reports configured stage budget;
+  external native proxy/stamp memory separate from core bytes.
+- Verified native mixed-scene exhaustive differential (20,000
+  queries including 10,000 near-boundary actual witness choices),
+  identical unique root sets, stamp rollover and interleaving with
+  sensor pair snapshots. Real compound gap, later child hit,
+  chain seam dedup, loop empty interior, ghost miss, rotated box
+  and strict polygon actual geometry, sensors/filters/exact ignored
+  root, current vs stale generations and bounded result retries.
+  See PROGRESS.md for controlled CPU benchmarks and test counts.
+
+`physics2d_volume_queries` optional ABI8 callback emits actual native
+root slots only; the engine owns transactional ECS identity resolution
+and bounded publication. Existing pair event streams remain unchanged.
+3D ABI9 and all component layouts remain unchanged.
 
 
 ## Native dynamic-body CCD and joints
@@ -643,8 +728,8 @@ shape mass) and actual shape inertia; no forced unit mass or fake kick.
 
 Current slice: actual circles, oriented boxes, arbitrary valid convex polygons, finite two-sided edges, one-sided asset-owned terrain chains and multi-fixture compounds, static/dynamic/kinematic
 bodies, real collisions/filter groups, impulse/force/torque, closest ray,
-native fixed-orientation convex shape casts, raw solid contact snapshot, real non-response sensor overlap, bounded
-contact and overlap begin/persist/end, ECSDB and fixed schedule. Compound chain children, additional joint kinds, explicit overlap-volume queries, alternative
+native fixed-orientation convex shape casts and fixed-pose volume queries, raw solid contact snapshot, real non-response sensor overlap, bounded
+contact and overlap begin/persist/end, ECSDB and fixed schedule. Compound chain children, additional joint kinds, alternative
 native/version-specific backends and Windows/macOS runtime tests remain
 future work. No networking/determinism or 100k rendered-game claim.
 See [PROGRESS.md](../PROGRESS.md) for measured benchmark cases and failures,

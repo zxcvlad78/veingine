@@ -13,8 +13,10 @@ struct PhysicsStats2D {
     uint32_t compounds{},compound_children{},orphaned_compound_children{},compound_capacity{},compound_child_capacity{};
     uint32_t polygons{},polygon_capacity{};
     uint32_t chains{},chain_capacity{},chain_segments{},chain_segment_capacity{};
+    uint32_t query_capacity{};
 };
 struct PhysicsHit2D {ecs::EcsEntity entity{};float fraction{};Vec2 position{},normal{};bool hit{},sensor{};};
+struct PhysicsVolumeHit2D {ecs::EcsEntity entity{};bool sensor{};};
 struct PhysicsContact2D {
     ecs::EcsEntity a{},b{};
     Vec2 point{},normal_a_to_b{};
@@ -36,6 +38,10 @@ PhysicsResult physics2d_raycast(PhysicsWorld2D *,const Ray2D &,PhysicsHit2D *);
 // overlapping fixture children; returns native geometric TOI (two-sided
 // edge/chain query, not one-sided solid collision response).
 PhysicsResult physics2d_sweep(PhysicsWorld2D *,const Sweep2D &,PhysicsHit2D *,ecs::EcsEntity ignore={});
+// True fixed-pose convex overlap, one hit per root, ascending entity ID.
+// Caller owns aligned disjoint output storage. On any failure both count
+// and result bytes are unchanged; capacity=min(caller, configured budget).
+PhysicsResult physics2d_query_overlap(PhysicsWorld2D *,const OverlapQuery2D &,PhysicsVolumeHit2D *out,uint32_t capacity,uint32_t *count,ecs::EcsEntity ignore={});
 PhysicsResult physics2d_visit_contacts(PhysicsWorld2D *,PhysicsContactVisitor2D,void *);
 PhysicsResult physics2d_visit_overlaps(PhysicsWorld2D *,PhysicsOverlapVisitor2D,void *);
 // Optional last committed fixed-step pair diff, repeatable and stable.
