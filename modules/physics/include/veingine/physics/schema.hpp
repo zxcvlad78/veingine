@@ -7,6 +7,7 @@ namespace veingine::physics {
 // Schema Registry / ECSDB; solver cache and backend slots are never serialized.
 const schema::Schema &rigid_body_schema();
 const schema::Schema &collider_schema();
+const schema::Schema &mesh_collider_source_schema();
 const schema::Schema &velocity_schema();
 const schema::Schema &load_schema();
 // Reflected physical values only; ConstraintBodies3D is native relation wiring.

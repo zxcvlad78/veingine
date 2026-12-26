@@ -1,4 +1,5 @@
 #include "veingine/physics/bullet.hpp"
+#include "veingine/assets/mesh.hpp"
 #include <btBulletDynamicsCommon.h>
 #include <BulletCollision/CollisionDispatch/btSimulationIslandManager.h>
 #include <stdlib.h>
@@ -8,6 +9,7 @@ namespace veingine::physics {
 namespace {
 // All third-party objects and allocator behavior are confined to this file.
 struct BulletSlot {btCollisionShape *shape{};btRigidBody *body{};};
+struct BulletHull {btConvexHullShape *shape{};uint32_t references{};};
 struct BulletWorld {
     btDefaultCollisionConfiguration *configuration{};
     btCollisionDispatcher *dispatcher{};
@@ -16,6 +18,7 @@ struct BulletWorld {
     btDiscreteDynamicsWorld *world{};
     BulletSlot *slots{};
     uint32_t capacity{};
+    BulletHull *hulls{};uint32_t *hull_slots{};uint32_t hull_capacity{};
     btTypedConstraint **constraints{};
     uint32_t constraint_capacity{},constraint_count{};
     bool single_batch{};
@@ -31,7 +34,12 @@ void remove(void *opaque,uint32_t i){
     if(i>=w.capacity||!w.slots)return;
     auto &s=w.slots[i];
     if(s.body){if(s.body->isInWorld())w.world->removeRigidBody(s.body);delete s.body;}
-    delete s.shape;s={};
+    if(w.hull_slots&&w.hull_slots[i]){
+        auto &h=w.hulls[w.hull_slots[i]-1];
+        w.hull_slots[i]=0;
+        if(!--h.references){delete h.shape;h={};}
+    }else delete s.shape;
+    s={};
 }
 bool linked_collision(const btRigidBody &a,const btRigidBody &b){return a.checkCollideWith(&b)&&b.checkCollideWith(&a);}
 void refresh_linked_collision(BulletWorld &w,btRigidBody &a,btRigidBody &b,bool previous){
@@ -61,7 +69,7 @@ void destroy(void *opaque){
     if(w->constraints)for(uint32_t i=0;i<w->constraint_capacity;++i)if(w->constraints[i])remove_constraint(w,i);
     if(w->slots)for(uint32_t i=0;i<w->capacity;++i)remove(w,i);
     delete w->world;delete w->solver;delete w->broadphase;delete w->dispatcher;delete w->configuration;
-    free(w->constraints);free(w->slots);free(w);
+    free(w->hull_slots);free(w->hulls);free(w->constraints);free(w->slots);free(w);
 }
 void *create(const PhysicsConfig &config){
     auto *w=static_cast<BulletWorld *>(calloc(1,sizeof(BulletWorld)));if(!w)return nullptr;
@@ -70,6 +78,13 @@ void *create(const PhysicsConfig &config){
     if(!w->capacity||w->capacity>SIZE_MAX/sizeof(BulletSlot)){destroy(w);return nullptr;}
     w->slots=static_cast<BulletSlot *>(calloc(w->capacity,sizeof(BulletSlot)));
     if(!w->slots){destroy(w);return nullptr;}
+    w->hull_capacity=config.mesh_colliders.max_shapes;
+    if(w->hull_capacity){
+        if(w->hull_capacity>SIZE_MAX/sizeof(BulletHull)){destroy(w);return nullptr;}
+        w->hulls=static_cast<BulletHull *>(calloc(w->hull_capacity,sizeof(BulletHull)));
+        w->hull_slots=static_cast<uint32_t *>(calloc(w->capacity,sizeof(uint32_t)));
+        if(!w->hulls||!w->hull_slots){destroy(w);return nullptr;}
+    }
     if(w->constraint_capacity){
         if(w->constraint_capacity>SIZE_MAX/sizeof(btTypedConstraint *)){destroy(w);return nullptr;}
         w->constraints=static_cast<btTypedConstraint **>(calloc(w->constraint_capacity,sizeof(btTypedConstraint *)));
@@ -86,6 +101,23 @@ void *create(const PhysicsConfig &config){
     } catch(...) {destroy(w);return nullptr;}
     return w;
 }
+bool add_body(BulletWorld &w,uint32_t i,const RigidBody3D &b,const BodyState3D &state){
+    auto &s=w.slots[i];
+    const btScalar mass=b.motion==Motion3D::dynamic_body?b.mass:0;
+    btVector3 inertia(0,0,0);if(mass>0)s.shape->calculateLocalInertia(mass,inertia);
+    btRigidBody::btRigidBodyConstructionInfo info(mass,nullptr,s.shape,inertia);
+    info.m_startWorldTransform=transform(state.pose);info.m_friction=b.friction;info.m_restitution=b.restitution;info.m_linearDamping=b.linear_damping;info.m_angularDamping=b.angular_damping;
+    s.body=new btRigidBody(info);
+    if(b.motion==Motion3D::kinematic_body){
+        s.body->setCollisionFlags((s.body->getCollisionFlags()&~btCollisionObject::CF_STATIC_OBJECT)|btCollisionObject::CF_KINEMATIC_OBJECT);
+        s.body->setActivationState(DISABLE_DEACTIVATION);
+    }
+    // Stable caller-assigned bounded slot: no ECS pointer inside Bullet.
+    s.body->setUserIndex(int(i));
+    if(mass>0){s.body->setLinearVelocity(vector(state.velocity.linear));s.body->setAngularVelocity(vector(state.velocity.angular));}
+    w.world->addRigidBody(s.body,int(b.group),int(b.mask));
+    return true;
+}
 bool add(void *opaque,uint32_t i,const RigidBody3D &b,const Collider3D &c,const BodyState3D &state){
     auto &w=*static_cast<BulletWorld *>(opaque);if(i>=w.capacity||w.slots[i].body||w.slots[i].shape||!physics_body_valid(b,c))return false;
     auto &s=w.slots[i];
@@ -96,21 +128,34 @@ bool add(void *opaque,uint32_t i,const RigidBody3D &b,const Collider3D &c,const 
         case Shape3D::capsule_y:s.shape=new btCapsuleShape(c.dimensions.x,2*c.dimensions.y);break;
         default:return false;
         }
-        const btScalar mass=b.motion==Motion3D::dynamic_body?b.mass:0;
-        btVector3 inertia(0,0,0);if(mass>0)s.shape->calculateLocalInertia(mass,inertia);
-        btRigidBody::btRigidBodyConstructionInfo info(mass,nullptr,s.shape,inertia);
-        info.m_startWorldTransform=transform(state.pose);info.m_friction=b.friction;info.m_restitution=b.restitution;info.m_linearDamping=b.linear_damping;info.m_angularDamping=b.angular_damping;
-        s.body=new btRigidBody(info);
-        if(b.motion==Motion3D::kinematic_body){
-            s.body->setCollisionFlags((s.body->getCollisionFlags()&~btCollisionObject::CF_STATIC_OBJECT)|btCollisionObject::CF_KINEMATIC_OBJECT);
-            s.body->setActivationState(DISABLE_DEACTIVATION);
+        return add_body(w,i,b,state);
+    }catch(...){remove(&w,i);return false;}
+}
+bool add_mesh(void *opaque,uint32_t i,uint32_t shape_slot,const RigidBody3D &b,const Collider3D &c,
+              const BodyState3D &state,const assets::MeshData &mesh){
+    auto &w=*static_cast<BulletWorld *>(opaque);
+    if(i>=w.capacity||shape_slot>=w.hull_capacity||w.slots[i].body||w.slots[i].shape||
+       c.shape!=Shape3D::convex_mesh||!physics_body_valid(b,c))return false;
+    auto &s=w.slots[i];auto &h=w.hulls[shape_slot];
+    try {
+        if(!h.shape){
+            // Native hull owns its points, never retains AssetServer memory.
+            auto *shape=new btConvexHullShape();
+            try {
+                for(uint32_t j=0;j<mesh.count;++j){
+                    const auto *p=assets::mesh_vertex(mesh,j).position;
+                    shape->addPoint(btVector3(p[0],p[1],p[2]),false);
+                }
+                shape->optimizeConvexHull();
+                if(shape->getNumPoints()<4){delete shape;return false;}
+                shape->setMargin(c.convex_margin);
+                shape->recalcLocalAabb();
+            }catch(...){delete shape;throw;}
+            h.shape=shape;
         }
-        // Stable caller-assigned bounded slot: no ECS pointer inside Bullet.
-        s.body->setUserIndex(int(i));
-        if(mass>0){s.body->setLinearVelocity(vector(state.velocity.linear));s.body->setAngularVelocity(vector(state.velocity.angular));}
-        w.world->addRigidBody(s.body,int(b.group),int(b.mask));
-    } catch(...) {remove(&w,i);return false;}
-    return true;
+        ++h.references;w.hull_slots[i]=shape_slot+1;s.shape=h.shape;
+        return add_body(w,i,b,state);
+    }catch(...){remove(&w,i);return false;}
 }
 bool write(void *opaque,uint32_t i,const BodyState3D &state){
     auto &w=*static_cast<BulletWorld *>(opaque);if(i>=w.capacity||!w.slots[i].body)return false;
@@ -224,6 +269,6 @@ bool contacts(void *opaque,float max_separation,BackendContactVisitor visit,void
 }
 }
 Backend3D bullet_backend(){
-    return {physics_backend_abi,sizeof(Backend3D),physics_capabilities_v4,create,destroy,add,remove,write,read,step,raycast,contacts,apply_load,add_constraint,remove_constraint};
+    return {physics_backend_abi,sizeof(Backend3D),physics_capabilities_v5,create,destroy,add,remove,write,read,step,raycast,contacts,apply_load,add_constraint,remove_constraint,add_mesh};
 }
 } // namespace veingine::physics

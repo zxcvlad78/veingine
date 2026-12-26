@@ -48,7 +48,7 @@ static void reflection(Fixture &f){
 }
 static void collision(){
     auto f=fixture();const auto backend=p::bullet_backend();reflection(f);
-    check(p::physics_backend_valid(backend)&&backend.capabilities==p::physics_capabilities_v4,"versioned real backend");
+    check(p::physics_backend_valid(backend)&&backend.capabilities==p::physics_capabilities_v5,"versioned real backend");
     auto wrong_caps=backend;wrong_caps.capabilities=0;
     check(!p::physics_backend_valid(wrong_caps),"mismatched capability table refused");
     auto bad=backend;bad.version++;
@@ -137,7 +137,8 @@ static void malformed_binding(){
           e::ecs_register(w,p::velocity_schema().storage,&ids.velocity)==e::ECS_OK&&
           e::ecs_register(w,p::load_schema().storage,&ids.load)==e::ECS_OK&&
           e::ecs_register(w,p::constraint_schema().storage,&ids.constraint)==e::ECS_OK&&
-          e::ecs_register(w,{sizeof(p::ConstraintBodies3D),alignof(p::ConstraintBodies3D),e::ECS_SPARSE},&ids.constraint_bodies)==e::ECS_OK,"raw ids without requirements");
+          e::ecs_register(w,{sizeof(p::ConstraintBodies3D),alignof(p::ConstraintBodies3D),e::ECS_SPARSE},&ids.constraint_bodies)==e::ECS_OK&&
+          e::ecs_register(w,p::mesh_collider_source_schema().storage,&ids.mesh_source)==e::ECS_OK,"raw ids without requirements");
     e::EcsEntity ent{};check(e::ecs_spawn(w,{&ids.body,1},&ent)==e::ECS_OK,"raw body lacks required columns");
     auto *physics=p::physics_create(w,scene,ids,config(2),p::bullet_backend());check(physics,"mapping shape valid");
     const auto r=p::physics_step(physics);
@@ -146,7 +147,7 @@ static void malformed_binding(){
 }
 static void hash_and_capabilities(){
     auto f=fixture();auto backend=p::bullet_backend();
-    backend.capabilities=0;backend.raycast=nullptr;backend.contacts=nullptr;backend.apply_load=nullptr;backend.add_constraint=nullptr;backend.remove_constraint=nullptr;
+    backend.capabilities=0;backend.raycast=nullptr;backend.contacts=nullptr;backend.apply_load=nullptr;backend.add_constraint=nullptr;backend.remove_constraint=nullptr;backend.add_convex_mesh=nullptr;
     auto *w=p::physics_create(f.ecs,f.scene,f.ids,config(4),backend);check(w,"real backend with optional queries disabled");
     p::PhysicsHit3D hit{};
     check(p::physics_raycast(w,{{0,3,0},{0,-1,0},1,1},&hit).status==p::PhysicsStatus::unsupported,"capabilities are explicit");

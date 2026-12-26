@@ -1,10 +1,11 @@
 #pragma once
 #include "veingine/scene/transform.hpp"
+#include "veingine/assets/types.hpp"
 
 namespace veingine::physics {
 
 enum class Motion3D : uint32_t { invalid, static_body, dynamic_body, kinematic_body };
-enum class Shape3D : uint32_t { invalid, box, sphere, capsule_y };
+enum class Shape3D : uint32_t { invalid, box, sphere, capsule_y, convex_mesh };
 
 // All lengths in metres, mass in kilograms, velocities in m/s and rad/s.
 // A box uses xyz half extents. A sphere uses x radius (y=z=0).
@@ -13,7 +14,17 @@ enum class Shape3D : uint32_t { invalid, box, sphere, capsule_y };
 struct Collider3D {
     Shape3D shape{};
     scene::Vec3 dimensions{};
-    float convex_margin{}; // explicit box margin; sphere/capsule radius is intrinsic
+    float convex_margin{}; // explicit box/hull margin; sphere/capsule radius is intrinsic
+};
+// Sparse source for convex_mesh. Positions are local metres, dimensions
+// must be zero. The portable path/variant is reflected; the handle is resolved
+// by the caller in the configured AssetServer (never serialized or retained).
+// The caller keeps a strong reference until the source is removed or replaced.
+inline constexpr size_t mesh_collider_path_capacity=256;
+struct MeshColliderSource3D {
+    char path[mesh_collider_path_capacity]{};
+    uint64_t variant{};
+    assets::AssetHandle handle{};
 };
 struct RigidBody3D {
     Motion3D motion{};
@@ -43,7 +54,7 @@ struct Constraint3D {
 // Native world-local relationship, not a reflected portable property.
 // A constraint is an independent ECS entity, never a body or scene requirement.
 struct ConstraintBodies3D {ecs::EcsEntity a{},b{};};
-struct PhysicsComponents {ecs::EcsComponent body,collider,velocity,load,constraint,constraint_bodies;};
+struct PhysicsComponents {ecs::EcsComponent body,collider,velocity,load,constraint,constraint_bodies,mesh_source;};
 
 // A body requires Collider3D, Velocity3D and the scene Transform.
 // The body/collider must be explicitly configured before the next fixed tick.

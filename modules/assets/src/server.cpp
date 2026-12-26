@@ -568,6 +568,12 @@ AssetStatus asset_info(const AssetServer *s, AssetHandle h, AssetInfo *out) {
         slot->error};
     return ASSET_OK;
 }
+bool asset_matches_key(const AssetServer *s,AssetHandle h,AssetTypeId type,const char *key,size_t size,uint64_t variant) {
+    const auto *slot=lookup(s,h);
+    if(!slot||!valid_type(s,type)||slot->type!=type.index||!key)return false;
+    const auto &m=s->meta[h.slot];
+    return size==m.length&&variant==m.variant&&!memcmp(m.key,key,size);
+}
 uint64_t asset_ready_revision(const AssetServer *s) { return s ? s->ready_revision : 0; }
 AssetStats asset_stats(const AssetServer *s) {
     if (!s)

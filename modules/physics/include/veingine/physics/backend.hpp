@@ -1,5 +1,6 @@
 #pragma once
 #include "veingine/physics/components.hpp"
+namespace veingine::assets {struct AssetServer;struct MeshData;}
 
 namespace veingine::physics {
 
@@ -15,6 +16,11 @@ struct PhysicsLimits3D {
 // while at least one joint is active avoids quadratic island joint scans in
 // supported solvers, at the cost of different scheduling/sleep behavior.
 enum class SolverPartition3D : uint8_t { backend_default,single_batch_with_constraints };
+struct MeshColliderConfig3D {
+    assets::AssetServer *server{}; // outlives PhysicsWorld; owner-thread only
+    assets::AssetTypeId type{}; // native CPU MeshData, not GPU renderer payload
+    uint32_t max_shapes{},max_vertices{}; // distinct (asset revision, margin), points per source
+};
 struct PhysicsConfig {
     uint32_t max_bodies{};
     uint64_t fixed_step_ns{};
@@ -30,6 +36,7 @@ struct PhysicsConfig {
     uint32_t max_constraints{};
     float max_constraint_anchor{}; // explicit local-anchor magnitude limit (metres)
     SolverPartition3D solver_partition{};
+    MeshColliderConfig3D mesh_colliders{};
 };
 struct Pose3D {scene::Vec3 translation{};scene::Quaternion rotation{};};
 struct BodyState3D {Pose3D pose{};Velocity3D velocity{};};
@@ -52,8 +59,8 @@ struct BackendContact3D {
 using BackendContactVisitor=bool (*)(void *,const BackendContact3D &);
 // Callback capabilities match their tables; single-batch is a create-time
 // policy capability implemented internally by a backend, not a second API.
-inline constexpr uint32_t physics_rays=1u,physics_contacts=2u,physics_loads=4u,physics_constraints=8u,physics_single_batch=16u;
-inline constexpr uint32_t physics_capabilities_v4=physics_rays|physics_contacts|physics_loads|physics_constraints|physics_single_batch;
+inline constexpr uint32_t physics_rays=1u,physics_contacts=2u,physics_loads=4u,physics_constraints=8u,physics_single_batch=16u,physics_convex_mesh=32u;
+inline constexpr uint32_t physics_capabilities_v5=physics_rays|physics_contacts|physics_loads|physics_constraints|physics_single_batch|physics_convex_mesh;
 
 // Trusted, in-process backend contract. The core assigns bounded slot indices;
 // no ECS pointers or persistent IDs cross this boundary. Table is copied at
@@ -61,7 +68,7 @@ inline constexpr uint32_t physics_capabilities_v4=physics_rays|physics_contacts|
 // Callbacks must not throw or reenter the owner world.
 // Backend failure makes that physics world unusable until recreated. A
 // failing operation must leave the context destroyable, never publish ECS.
-inline constexpr uint32_t physics_backend_abi=4;
+inline constexpr uint32_t physics_backend_abi=5;
 struct Backend3D {
     uint32_t version{},size{},capabilities{};
     void *(*create)(const PhysicsConfig &){};
@@ -84,6 +91,12 @@ struct Backend3D {
     // Backend destroy always releases every remaining joint before bodies.
     bool (*add_constraint)(void *,uint32_t slot,uint32_t body_a,uint32_t body_b,const Constraint3D &){};
     bool (*remove_constraint)(void *,uint32_t slot){};
+    // An immutable mesh is borrowed only during this callback. The core
+    // assigns a bounded shared shape slot; live bodies using that slot have
+    // identical geometry revision and margin. Backend copies/owns native
+    // shape once per slot, releases it when the last referencing body goes.
+    bool (*add_convex_mesh)(void *,uint32_t body_slot,uint32_t shape_slot,const RigidBody3D &,
+                            const Collider3D &,const BodyState3D &,const assets::MeshData &){};
 };
 bool physics_backend_valid(const Backend3D &);
 

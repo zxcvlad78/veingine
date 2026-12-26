@@ -1,4 +1,5 @@
 #include "veingine/physics/schema.hpp"
+#include "veingine/assets/mesh.hpp"
 
 namespace veingine::physics {
 namespace {
@@ -16,7 +17,11 @@ constexpr schema::Property collider_fields[]{
     VECTOR(Collider3D,"dimensions.x","Dimension X (m)",dimensions,x),
     VECTOR(Collider3D,"dimensions.y","Dimension Y (m)",dimensions,y),
     VECTOR(Collider3D,"dimensions.z","Dimension Z (m)",dimensions,z),
-    {"convex_margin","Box convex margin (m)",schema::PropertyType::f32,offsetof(Collider3D,convex_margin),0}
+    {"convex_margin","Convex margin (m)",schema::PropertyType::f32,offsetof(Collider3D,convex_margin),0}
+};
+constexpr schema::Property mesh_fields[]{
+    {"path","Collision mesh",schema::PropertyType::text,offsetof(MeshColliderSource3D,path),mesh_collider_path_capacity,assets::mesh_asset_kind},
+    {"variant","Asset variant",schema::PropertyType::u64,offsetof(MeshColliderSource3D,variant),0}
 };
 constexpr schema::Property velocity_fields[]{
     VECTOR(Velocity3D,"linear.x","Linear X (m/s)",linear,x),VECTOR(Velocity3D,"linear.y","Linear Y (m/s)",linear,y),
@@ -45,6 +50,7 @@ constexpr schema::Property constraint_fields[]{
 #undef VECTOR
 bool valid_body(const void *p){return p&&rigid_body_valid(*static_cast<const RigidBody3D *>(p));}
 bool valid_collider(const void *p){return p&&collider_valid(*static_cast<const Collider3D *>(p));}
+bool valid_mesh(const void *p){return p&&static_cast<const MeshColliderSource3D *>(p)->path[0]!=0;}
 bool valid_velocity(const void *p){return p&&velocity_valid(*static_cast<const Velocity3D *>(p));}
 bool valid_load(const void *p){return p&&load_valid(*static_cast<const Load3D *>(p));}
 bool valid_constraint(const void *p){return p&&constraint_valid(*static_cast<const Constraint3D *>(p));}
@@ -54,6 +60,8 @@ constexpr schema::Schema body{"physics.body3d","Rigid body 3D",body_fields,nullp
     {sizeof(RigidBody3D),alignof(RigidBody3D),ecs::ECS_ARCHETYPE},uint32_t(sizeof(body_fields)/sizeof(*body_fields)),false,valid_body};
 constexpr schema::Schema collider{"physics.collider3d","Collider 3D",collider_fields,nullptr,
     {sizeof(Collider3D),alignof(Collider3D),ecs::ECS_ARCHETYPE},uint32_t(sizeof(collider_fields)/sizeof(*collider_fields)),false,valid_collider};
+constexpr schema::Schema mesh{"physics.mesh_collider_source3d","Collision mesh source",mesh_fields,nullptr,
+    {sizeof(MeshColliderSource3D),alignof(MeshColliderSource3D),ecs::ECS_SPARSE},uint32_t(sizeof(mesh_fields)/sizeof(*mesh_fields)),false,valid_mesh};
 constexpr schema::Schema velocity{"physics.velocity3d","Velocity 3D",velocity_fields,&rest,
     {sizeof(Velocity3D),alignof(Velocity3D),ecs::ECS_ARCHETYPE},uint32_t(sizeof(velocity_fields)/sizeof(*velocity_fields)),false,valid_velocity};
 constexpr schema::Schema constraint{"physics.constraint3d","Constraint 3D",constraint_fields,nullptr,
@@ -63,6 +71,7 @@ constexpr schema::Schema load{"physics.load3d","Fixed-step load 3D",load_fields,
 }
 const schema::Schema &rigid_body_schema(){return body;}
 const schema::Schema &collider_schema(){return collider;}
+const schema::Schema &mesh_collider_source_schema(){return mesh;}
 const schema::Schema &velocity_schema(){return velocity;}
 const schema::Schema &load_schema(){return load;}
 const schema::Schema &constraint_schema(){return constraint;}

@@ -116,8 +116,9 @@ authoring; no separate physics-side queue or direct Bullet escape hatch.
 - RigidBody3D: static/dynamic/kinematic motion, mass, friction, restitution,
   linear/angular damping, actual 32-bit collision group/mask.
 - Collider3D: box half extents, sphere radius, Y capsule radius and half
-  cylinder height. Box convex margin is explicitly authored; sphere and
-  capsule radii are intrinsic. No zero/negative shapes.
+  cylinder height, or convex_mesh with zero numeric dimensions and a sparse
+  MeshColliderSource3D source. Box/hull margin is explicitly authored; sphere and
+  capsule radii are intrinsic. No implicit default shape.
 - Velocity3D: linear and angular vectors. Static and kinematic bodies take
   actual Transform input, require zero ECS velocity; dynamic velocity is
   committed output and may be changed explicitly by the owner.
@@ -126,7 +127,7 @@ authoring; no separate physics-side queue or direct Bullet escape hatch.
   vector has an explicit magnitude budget; a zero budget disables that
   channel. For off-centre loads, supply the matching cross product as torque
   or angular impulse. Nonzero loads require a dynamic body and a backend
-  advertising `physics_loads` (ABI 4; load callback unchanged from ABI 2). Force and torque act for exactly one
+  advertising `physics_loads` (ABI 5; load callback unchanged from ABI 2). Force and torque act for exactly one
   configured step; impulses act once before it. The owning gameplay system
   writes/accumulates a load before the physics tick, not inside a backend
   callback. Successful commit zeros all four vectors, without structural
@@ -167,7 +168,7 @@ from the unchanged ECS with a suitable budget. A rejected preflight does not
 alter the previously committed event snapshot, and faulted worlds cannot expose
 partial contact events.
 
-This works through the ABI 4 `contacts(context, max_separation, visitor,
+This works through the ABI 5 `contacts(context, max_separation, visitor,
 user)` callback: backend reports actual points at or below the requested signed
 separation in metres. Only actual touching/penetrating points (`<=0`) can
 create Begin. Author `contact_release_distance` (metres, zero exact) to keep an
@@ -200,7 +201,7 @@ it produces no events. Raw contact details remain independently accessible.
 The fixture processes actual events in the fixed scheduler and validates all
 real body positions/velocities, contact begin/end balance and committed step.
 
-## Independent ECS constraints (ABI 4)
+## Independent ECS constraints (introduced in ABI 4)
 
 `Constraint3D` is a sparse, ordinary authored component. It requires the
 native sparse `ConstraintBodies3D` relation on the same entity, **not** a body
@@ -238,7 +239,7 @@ positive finite `max_constraint_anchor` (magnitude in metres). With budget
 zero, no joint arrays/backend joint table are allocated and authored joints
 are explicitly rejected as unsupported rather than silently ignored. The
 solver advertises `physics_constraints` iff both versioned callbacks are
-present; ABI 3 tables do not match ABI 4. Every actual constraint sparse row
+present; ABI 3/4 tables do not match the current ABI 5. Every actual constraint sparse row
 is preflighted for explicit parameters, relation presence, nonzero distinct
 in-world indices, finite anchors and frames, and live endpoint motion. If an
 exact endpoint generation or its body component disappears, the relation
@@ -317,8 +318,74 @@ This policy uses official Bullet APIs; no vendored solver fork or stripped
 collision checks. Results are workload-specific real rigid body tests, not
 100,000 units in a full RTS or graphics/network frame rate.
 
+## Actual convex collision mesh (ABI 5)
+
+A convex body uses `Collider3D{Shape3D::convex_mesh, {}, margin}` and
+the sparse `MeshColliderSource3D` on the same entity. Its typed, portable
+`path` (up to 255 bytes plus NUL) and `variant` are described by
+`mesh_collider_source_schema()`, the same descriptor used by ECSDB/Lua/canonical
+wire data. The source component is independent of the shape kind; only
+convex mesh geometry is supported in this slice. The native `handle` is never encoded. The owner resolves the
+exact authored resource and keeps a strong AssetServer reference while
+the component uses it. No renderer or GPU asset is required.
+
+- Register (or reuse) the AssetServer CPU `mesh_source_loader(true)` type for
+  OBJ/native mesh, then supply `PhysicsConfig::mesh_colliders` with that server,
+  exact type, explicit maximum distinct active shapes and maximum source
+  vertices per shape. Zero shapes disables the feature and allocates no
+  per-body hull cache. A backend must advertise `physics_convex_mesh` and
+  implement the ABI 5 callback.
+- Collision geometry is the convex hull of all local source positions
+  (in metres). Both CPU vertex layouts are supported; indices and render
+  attributes do not affect a convex hull. One frame only. This is not a
+  concave triangle collider, compound shape, or animated/skinned collision
+  surface. Margin expands the hull outside its vertices; it is a physical
+  authoring parameter, not a hidden default.
+- Source must be ready, exact owner/type/generation/path/variant, and have
+  a nonzero published revision. Initial loading/unresolved/stale references,
+  arbitrary paths, mismatched key, foreign type/handle, excessive source points,
+  nonfinite or degenerate/coplanar geometry, out-of-bounds vertices/margin
+  and distinct shape budget overflow fail before solver mutation. Primitive
+  bodies cannot silently retain an unused source. Geometry validation uses
+  linear passes to establish finite extents and a nondegenerate tetrahedron
+  under the configured minimum extent.
+- Two bounded hash-indexed shape working sets resolve exact asset revision
+  and margin, not string-based asset lookup. The native core has no retained
+  asset payload pointers. It validates each new unique shape once, not once
+  per body. Existing revision geometry is reused across ticks. AssetServer
+  remains the sole CPU resource owner. Bullet builds and optimizes one actual
+  convex hull per native shape slot, shares it among referencing bodies,
+  and deletes it when the last referencing body is removed. Native solver
+  geometry never borrows the source allocation after the callback returns.
+- Successful asset publication changes revision and replaces affected shapes
+  and bodies at the next successful fixed step. A pending/failed reload
+  preserves the previous ready geometry; a newly published but invalid
+  collision source rejects the tick without a partial solve. Removing the
+  final source reference invalidates its handle; an existing native copy
+  remains safe, but the next step refuses the unresolved component. Exact
+  generation rebind is explicit. Constraints retire before affected
+  bodies and recreate after synchronization. No automatic reload or fallback
+  to a box. No mutation of the AssetServer while physics is stepping.
+- The scheduler must declare `ids.mesh_source` Read and run on the same
+  owner thread as the AssetServer; the source server outlives PhysicsWorld.
+  Restore the portable fields, resolve the resource locally before stepping.
+
+Example: actual AssetServer-loaded diamond prism bodies, contacts,
+fixed-schedule transform/velocity checks and shared shape telemetry:
+
+```sh
+./out/physics-demo/veingine_physics_demo --bodies 1000 --ticks 600 --mesh-shapes 1 --profile-solver --contact-events
+./out/physics-demo/veingine_physics_demo --bodies 1000 --ticks 600 --mesh-shapes 1000 --profile-solver --contact-events
+```
+
+The example intentionally varies the number of exact source variants with
+identical geometry; shared versus distinct is a source/shape reuse comparison,
+not equivalent optimizations of arbitrary different art. All actual transformed
+local support vertices are checked against the floor after the dynamic bodies
+settle, including bodies which legitimately settled on a different face.
+
 This is a verified first 3D backend, not the finished physics engine.
-Follow-up: additional constraint types, articulated mechanisms, convex/mesh/
+Follow-up: other constraint types, articulated mechanisms, static triangle/
 compound collider assets via AssetServer,
 CCD and sensor/query features, real 2D backend, native OS coverage and
 comparison of backend threading/performance. The RTS does not automatically

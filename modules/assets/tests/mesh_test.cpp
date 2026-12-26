@@ -70,6 +70,11 @@ int main() {
           "encoder overlapping buffers rejected");
     auto h = request(s, raw, "binary/no_suffix", bytes, sizeof(bytes));
     const auto *mesh = asset_get(s, TypedAssetHandle<MeshData>{h, raw});
+    check(asset_matches_key(s,h,raw,"binary/no_suffix",sizeof("binary/no_suffix")-1,0)&&
+          !asset_matches_key(s,h,file,"binary/no_suffix",sizeof("binary/no_suffix")-1,0)&&
+          !asset_matches_key(s,h,raw,"binary/no_suffix",sizeof("binary/no_suffix")-1,1)&&
+          !asset_matches_key(s,h,raw,"binary/./no_suffix",sizeof("binary/./no_suffix")-1,0),
+          "exact canonical key, type and variant without alias normalization");
     check(mesh && mesh->count == 3 && mesh->frames == 2 && mesh->index_count == 3 && !mesh->textured &&
               mesh->bounds_min[0] == -2 && mesh->bounds_min[1] == -3 && mesh->bounds_min[2] == -4 &&
               mesh->bounds_max[0] == 5 && mesh->bounds_max[1] == 6 && mesh->bounds_max[2] == 7 &&
@@ -77,6 +82,7 @@ int main() {
               !memcmp(mesh->indices, indices, sizeof(indices)),
           "multi-frame CPU vertices, indices and conservative bounds");
     release(s, h);
+    check(!asset_matches_key(s,h,raw,"binary/no_suffix",sizeof("binary/no_suffix")-1,0),"released handle no longer matches key");
     h = request(s, file, "asset.mesh", bytes, sizeof(bytes));
     mesh = asset_get(s, TypedAssetHandle<MeshData>{h, file});
     check(mesh && mesh->frames == 2 && mesh->bounds_max[2] == 7, "file-aware native bytes");

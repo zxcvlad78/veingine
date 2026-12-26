@@ -5,7 +5,7 @@ namespace veingine::physics {
 
 struct PhysicsWorld;
 enum class PhysicsStatus : uint8_t {
-    ok,invalid,invalid_body,invalid_transform,capacity,backend_failed,faulted,stale,unsupported,busy,invalid_load,contact_capacity,invalid_constraint,constraint_capacity
+    ok,invalid,invalid_body,invalid_transform,capacity,backend_failed,faulted,stale,unsupported,busy,invalid_load,contact_capacity,invalid_constraint,constraint_capacity,invalid_mesh,mesh_capacity
 };
 struct PhysicsResult {
     PhysicsStatus status{};
@@ -18,6 +18,7 @@ struct PhysicsStats {
     uint32_t contact_pairs{},contact_capacity{};
     uint64_t contact_step{}; // monotonically increasing committed lifecycle snapshot, zero before first
     uint32_t constraints{},constraint_capacity{},orphaned_constraints{};
+    uint32_t convex_shapes{},convex_shape_capacity{};
 };
 struct PhysicsContact3D {
     ecs::EcsEntity a{},b{};
@@ -45,7 +46,7 @@ struct PhysicsHit3D {
 // Fixed tick: preflight actual ECS data, retire affected joints before bodies,
 // sync bodies/joints, apply queued loads, step once, validate outputs, publish
 // Transform/Velocity and consume loads together. Failed ticks preserve loads.
-// Root/unscaled transforms only in v1; collisions have explicit authored sizes.
+// Root/unscaled transforms only currently; collisions have explicit authored sizes.
 PhysicsWorld *physics_create(ecs::EcsWorld *,const scene::SceneComponents &,const PhysicsComponents &,
                              const PhysicsConfig &,const Backend3D &);
 PhysicsStatus physics_destroy(PhysicsWorld *); // busy while a visitor/step is active

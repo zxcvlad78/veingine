@@ -20,6 +20,12 @@ struct MeshData {
     const uint32_t *indices;
     float bounds_min[3], bounds_max[3]; // local AABB includes every frame
 };
+// Borrow a vertex from already validated MeshData. Caller bounds index by
+// count*frames; the native textured/untextured layouts share this base vertex.
+inline const MeshVertex &mesh_vertex(const MeshData &mesh,size_t index){
+    return mesh.textured?static_cast<const TexturedMeshVertex *>(mesh.vertices)[index].vertex:
+        static_cast<const MeshVertex *>(mesh.vertices)[index];
+}
 // Native format: LE u32 count, frames, index_count, layout (0/1), finite LE
 // f32 attributes and LE u32 indices. Encoded size zero means invalid counts.
 size_t mesh_asset_size(size_t count, unsigned frames, size_t index_count, bool textured);

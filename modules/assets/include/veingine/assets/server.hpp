@@ -58,6 +58,9 @@ uint32_t asset_pump(AssetServer *, uint32_t max_results);
 // O(1), no heap allocation, string lookup or locks. Borrowed until next mutation.
 const void *asset_get(const AssetServer *, AssetHandle, AssetTypeId expected);
 AssetStatus asset_info(const AssetServer *, AssetHandle, AssetInfo *);
+// Exact canonical key (not a lookup or normalization), including variant and
+// native type. Works for a live memory or disk entry; caller selects the source.
+bool asset_matches_key(const AssetServer *,AssetHandle,AssetTypeId,const char *,size_t,uint64_t variant);
 // Owner or read-only phase, like get/info. Does not lock worker queues.
 AssetStats asset_stats(const AssetServer *);
 // Changes on publication or final release of a ready asset. Zero denotes

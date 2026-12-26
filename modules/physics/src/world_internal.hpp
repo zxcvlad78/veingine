@@ -14,6 +14,7 @@ struct Slot {
 };
 struct ContactHistory;
 struct ConstraintState;
+struct HullState;
 struct Row {
     ecs::EcsEntity entity{};
     const RigidBody3D *body{};
@@ -35,6 +36,7 @@ struct PhysicsWorld {
     detail::Row *rows{};
     detail::ContactHistory *contacts{};
     detail::ConstraintState *constraints{};
+    detail::HullState *hulls{};
     uint32_t *active{},*map{};
     uint32_t map_size{},count{},free_head{};
     size_t bytes{};
@@ -42,6 +44,15 @@ struct PhysicsWorld {
 };
 namespace detail {
 inline PhysicsResult fault(PhysicsWorld &w,ecs::EcsEntity e={}){w.faulted=true;return {PhysicsStatus::backend_failed,e};}
+bool hull_state_create(PhysicsWorld &);
+void hull_state_destroy(HullState *);
+void hull_state_stats(const PhysicsWorld &,PhysicsStats *);
+PhysicsResult hull_begin(PhysicsWorld &);
+PhysicsResult gather_hull(PhysicsWorld &,uint32_t row,ecs::EcsEntity,const Collider3D &);
+PhysicsResult prepare_hulls(PhysicsWorld &);
+bool hull_matches(const PhysicsWorld &,uint32_t row,uint32_t slot);
+bool add_hull_body(PhysicsWorld &,uint32_t row,uint32_t slot,const Row &);
+void commit_hulls(PhysicsWorld &,uint32_t row_count);
 bool constraint_state_create(PhysicsWorld &);
 void constraint_state_destroy(ConstraintState *);
 void constraint_state_stats(const PhysicsWorld &,PhysicsStats *);
