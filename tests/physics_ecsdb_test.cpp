@@ -31,7 +31,7 @@ e::EcsEntity body(e::EcsWorld *w,const s::SceneComponents &scene,const p::Physic
 }
 void mesh_authoring(bool triangle){
     namespace a=veingine::assets;
-    auto *w=e::ecs_create({16,16,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
+    auto *w=e::ecs_create({16,24,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
     check(w&&s::scene_register(w,&scene)==e::ECS_OK&&p::physics_register(w,scene,&ids)==e::ECS_OK,"mesh owning module registration");
     const d::Binding bindings[]{{&p::rigid_body_schema(),ids.body},{&p::collider_schema(),ids.collider},
         {&p::mesh_collider_source_schema(),ids.mesh_source},{&p::velocity_schema(),ids.velocity},{&s::transform_schema(),scene.local}};
@@ -80,7 +80,7 @@ void mesh_authoring(bool triangle){
 
 void compound_authoring(){
     namespace a=veingine::assets;
-    auto *w=e::ecs_create({16,16,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
+    auto *w=e::ecs_create({16,24,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
     check(w&&s::scene_register(w,&scene)==e::ECS_OK&&p::physics_register(w,scene,&ids)==e::ECS_OK,"compound owning module register");
     const d::Binding bindings[]{{&p::rigid_body_schema(),ids.body},{&p::collider_schema(),ids.collider},
         {&p::compound_child_schema(),ids.compound_child},{&p::mesh_collider_source_schema(),ids.mesh_source},
@@ -132,7 +132,7 @@ void compound_authoring(){
 
 }
 int main(){
-    auto *w=e::ecs_create({16,16,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
+    auto *w=e::ecs_create({16,24,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
     check(w&&s::scene_register(w,&scene)==e::ECS_OK&&p::physics_register(w,scene,&ids)==e::ECS_OK,"register owning modules");
     const d::Binding binding{&p::constraint_schema(),ids.constraint};auto *db=d::database_create(w,&binding,1,4096);auto *draft=d::draft_create(db);
     lua_State *l=luaL_newstate();check(db&&draft&&l,"actual registry and LuaJIT state");

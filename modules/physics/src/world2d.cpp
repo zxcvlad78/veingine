@@ -1,6 +1,8 @@
 #include "world2d_internal.hpp"
 #include "limits_internal.hpp"
 #include "veingine/ecs/world.hpp"
+#include "veingine/ecs/entity.hpp"
+#include "veingine/ecs/component.hpp"
 #include <stdlib.h>
 #include <limits.h>
 
@@ -36,23 +38,23 @@ bool pose_from_transform(const scene::Transform &t,Pose2D *out){
 namespace {
 bool config_valid2(const PhysicsConfig2D &c){
     return c.max_bodies&&c.max_bodies<=UINT32_MAX/4&&c.fixed_step_ns&&c.fixed_step_ns<=1000000000ULL&&
-        c.velocity_iterations&&c.position_iterations&&c.velocity_iterations<=INT_MAX&&c.position_iterations<=INT_MAX&&
+        c.max_contact_pairs<=UINT32_MAX/4&&c.max_overlap_pairs<=UINT32_MAX/4&&c.velocity_iterations&&c.position_iterations&&c.velocity_iterations<=INT_MAX&&c.position_iterations<=INT_MAX&&
         detail::limits_valid(c.limits,c.fixed_step_ns,0)&&detail::within_speed2(c.gravity,c.limits.max_acceleration);
-}
-bool valid_slot(const PhysicsWorld2D &w,uint32_t slot){
-    return slot<w.config.max_bodies&&w.slots[slot].entity.generation!=0;
 }
 }
 bool physics2d_backend_valid(const Backend2D &b){
     return b.version==physics_backend2d_abi&&b.size==sizeof(Backend2D)&&
-        !(b.capabilities&~(physics2d_rays|physics2d_contacts|physics2d_loads))&&b.create&&b.destroy&&b.add&&
+        !(b.capabilities&~(physics2d_rays|physics2d_contacts|physics2d_loads|physics2d_sensors))&&b.create&&b.destroy&&b.add&&
         b.remove&&b.write&&b.read&&b.step&&bool(b.capabilities&physics2d_rays)==bool(b.raycast)&&
-        bool(b.capabilities&physics2d_contacts)==bool(b.contacts)&&bool(b.capabilities&physics2d_loads)==bool(b.apply_load);
+        bool(b.capabilities&physics2d_contacts)==bool(b.contacts)&&bool(b.capabilities&physics2d_loads)==bool(b.apply_load)&&
+        bool(b.capabilities&physics2d_sensors)==bool(b.overlaps);
 }
 PhysicsWorld2D *physics2d_create(ecs::EcsWorld *ecs,const scene::SceneComponents &scene,const PhysicsComponents &ids,
         const PhysicsConfig2D &config,const Backend2D &backend){
     if(!ecs||!physics_components_valid(ecs,scene,ids)||!config_valid2(config)||!physics2d_backend_valid(backend)||
-       config.max_bodies>ecs::ecs_config(ecs).max_entities)return nullptr;
+       config.max_bodies>ecs::ecs_config(ecs).max_entities||
+       (config.max_contact_pairs&&!(backend.capabilities&physics2d_contacts))||
+       (config.max_overlap_pairs&&!(backend.capabilities&physics2d_sensors)))return nullptr;
     const uint32_t map_size=detail::slot_map_size(config.max_bodies);
     const uint64_t bytes=sizeof(PhysicsWorld2D)+uint64_t(config.max_bodies)*(sizeof(detail::Slot2D)+sizeof(detail::Row2D)+sizeof(uint32_t))+
         uint64_t(map_size)*sizeof(uint32_t);
@@ -64,7 +66,9 @@ PhysicsWorld2D *physics2d_create(ecs::EcsWorld *ecs,const scene::SceneComponents
     w->rows=static_cast<detail::Row2D *>(calloc(config.max_bodies,sizeof(detail::Row2D)));
     w->active=static_cast<uint32_t *>(calloc(config.max_bodies,sizeof(uint32_t)));
     w->map=static_cast<uint32_t *>(calloc(map_size,sizeof(uint32_t)));
-    if(!w->slots||!w->rows||!w->active||!w->map){physics2d_destroy(w);return nullptr;}
+    if(!w->slots||!w->rows||!w->active||!w->map||
+       !detail::pair_history_create(config.max_contact_pairs,&w->bytes,&w->contacts)||
+       !detail::pair_history_create(config.max_overlap_pairs,&w->bytes,&w->overlaps)){physics2d_destroy(w);return nullptr;}
     detail::slot_free_list(*w,config.max_bodies);
     w->context=backend.create(config);
     if(!w->context){physics2d_destroy(w);return nullptr;}
@@ -74,42 +78,30 @@ PhysicsStatus physics2d_destroy(PhysicsWorld2D *w){
     if(!w)return PhysicsStatus::ok;
     if(w->busy)return PhysicsStatus::busy;
     if(w->context)w->backend.destroy(w->context);
+    detail::pair_history_destroy(w->overlaps);detail::pair_history_destroy(w->contacts);
     free(w->map);free(w->active);free(w->rows);free(w->slots);free(w);return PhysicsStatus::ok;
 }
 PhysicsStats2D physics2d_stats(const PhysicsWorld2D *w){
-    return w?PhysicsStats2D{w->count,w->config.max_bodies,w->bytes,w->faulted}:PhysicsStats2D{};
+    if(!w)return {};
+    PhysicsStats2D out{w->count,w->config.max_bodies,w->bytes,w->faulted,w->sensors};
+    if(w->contacts){out.contact_pairs=w->contacts->current_count;out.contact_capacity=w->contacts->capacity;out.contact_step=w->contacts->step;}
+    if(w->overlaps){out.overlap_pairs=w->overlaps->current_count;out.overlap_capacity=w->overlaps->capacity;out.overlap_step=w->overlaps->step;}
+    return out;
 }
-uint32_t physics2d_capabilities(const PhysicsWorld2D *w){return w?w->backend.capabilities:0;}
+uint32_t physics2d_capabilities(const PhysicsWorld2D *w){return w&&!w->faulted?w->backend.capabilities:0;}
 PhysicsResult physics2d_raycast(PhysicsWorld2D *w,const Ray2D &ray,PhysicsHit2D *out){
-    if(!w||!out||!filter2d_valid(ray.group,ray.mask)||!detail::point_within2(w->config,ray.from)||
+    if(!w||!out||!sensor_ray_valid(ray.sensors)||!filter2d_valid(ray.group,ray.mask)||!detail::point_within2(w->config,ray.from)||
        !detail::point_within2(w->config,ray.to)||detail::same2(ray.from,ray.to))return {PhysicsStatus::invalid,{}};
     if(w->busy)return {PhysicsStatus::busy,{}};
     if(w->faulted)return {PhysicsStatus::faulted,{}};
-    if(!(w->backend.capabilities&physics2d_rays))return {PhysicsStatus::unsupported,{}};
+    if(!(w->backend.capabilities&physics2d_rays)||(ray.sensors!=SensorRayMode2D::exclude&&!(w->backend.capabilities&physics2d_sensors)))return {PhysicsStatus::unsupported,{}};
     BackendHit2D hit{};w->busy=true;const bool ok=w->backend.raycast(w->context,ray,&hit);w->busy=false;
     if(!ok)return detail::fault2(*w);
     if(!hit.hit){*out={};return {};}
-    if(!valid_slot(*w,hit.slot)||!isfinite(hit.fraction)||hit.fraction<0||hit.fraction>1||!detail::finite2(hit.position)||
+    if(!detail::valid_slot2(*w,hit.slot)||!sensor_ray_matches(ray.sensors,w->slots[hit.slot].sensor)||!isfinite(hit.fraction)||hit.fraction<0||hit.fraction>1||!detail::finite2(hit.position)||
        !detail::finite2(hit.normal))return detail::fault2(*w);
-    *out={w->slots[hit.slot].entity,hit.fraction,hit.position,hit.normal,true};return {};
-}
-namespace {
-struct ContactBridge2 {PhysicsWorld2D *w;PhysicsContactVisitor2D visitor;void *user;bool valid{true};};
-bool contact_bridge2(void *opaque,const BackendContact2D &p){
-    auto &b=*static_cast<ContactBridge2 *>(opaque);
-    if(!valid_slot(*b.w,p.a)||!valid_slot(*b.w,p.b)||p.a==p.b||!detail::finite2(p.point)||
-       !detail::finite2(p.normal_a_to_b)||!isfinite(p.separation)||p.separation>0||
-       !isfinite(p.normal_impulse)||p.normal_impulse<0){b.valid=false;return false;}
-    return b.visitor(b.user,{b.w->slots[p.a].entity,b.w->slots[p.b].entity,p.point,p.normal_a_to_b,p.separation,p.normal_impulse});
-}
-}
-PhysicsResult physics2d_visit_contacts(PhysicsWorld2D *w,PhysicsContactVisitor2D visitor,void *user){
-    if(!w||!visitor)return {PhysicsStatus::invalid,{}};
-    if(w->busy)return {PhysicsStatus::busy,{}};
-    if(w->faulted)return {PhysicsStatus::faulted,{}};
-    if(!(w->backend.capabilities&physics2d_contacts))return {PhysicsStatus::unsupported,{}};
-    ContactBridge2 bridge{w,visitor,user};w->busy=true;
-    const bool ok=w->backend.contacts(w->context,contact_bridge2,&bridge);w->busy=false;
-    return ok&&bridge.valid?PhysicsResult{}:detail::fault2(*w);
+    const auto e=w->slots[hit.slot].entity;
+    if(!ecs::ecs_alive(w->ecs,e)||!ecs::ecs_has(w->ecs,e,w->ids.body2d))return {PhysicsStatus::stale,e};
+    *out={e,hit.fraction,hit.position,hit.normal,true,w->slots[hit.slot].sensor};return {};
 }
 } // namespace veingine::physics

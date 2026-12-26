@@ -1,6 +1,7 @@
 #pragma once
 #include "veingine/physics/physics2d.hpp"
 #include "body_cache.hpp"
+#include "pair_history.hpp"
 #include <math.h>
 
 namespace veingine::physics {
@@ -14,7 +15,7 @@ struct Slot2D {
     float last_z{},last_w{};
     Velocity2D last_velocity{};
     uint32_t dense{},next_free{};
-    bool seen{};
+    bool seen{},sensor{};
 };
 struct Row2D {
     ecs::EcsEntity entity{};
@@ -23,7 +24,7 @@ struct Row2D {
     scene::Transform *transform{};
     Velocity2D *velocity{};
     BodyState2D state{};
-    uint32_t slot{none};
+    uint32_t slot{none};bool sensor{};
 };
 inline bool finite2(Vec2 v){return isfinite(v.x)&&isfinite(v.y);}
 inline bool same2(Vec2 a,Vec2 b){return a.x==b.x&&a.y==b.y;}
@@ -45,12 +46,15 @@ struct PhysicsWorld2D {
     void *context{};
     detail::Slot2D *slots{};
     detail::Row2D *rows{};
+    detail::ContactHistory *contacts{},*overlaps{};
     uint32_t *active{},*map{};
-    uint32_t map_size{},count{},free_head{};
+    uint32_t map_size{},count{},free_head{},sensors{};
     size_t bytes{};
     bool faulted{},busy{};
 };
 namespace detail {
+inline bool valid_slot2(const PhysicsWorld2D &w,uint32_t slot){return slot<w.config.max_bodies&&w.slots[slot].entity.generation!=0;}
+PhysicsResult capture_pairs2(PhysicsWorld2D &);
 inline PhysicsResult fault2(PhysicsWorld2D &w,ecs::EcsEntity entity={}){w.faulted=true;return {PhysicsStatus::backend_failed,entity};}
 }
 } // namespace veingine::physics

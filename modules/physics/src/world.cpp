@@ -137,7 +137,7 @@ PhysicsStatus physics_destroy(PhysicsWorld *w){
     detail::compound_state_destroy(w->compounds);
     detail::mesh_state_destroy(w->mesh_state);
     detail::constraint_state_destroy(w->constraints);
-    detail::contact_history_destroy(w->contacts);
+    detail::pair_history_destroy(w->contacts);
     free(w->map);free(w->active);free(w->rows);free(w->slots);free(w);return PhysicsStatus::ok;
 }
 PhysicsStats physics_stats(const PhysicsWorld *w){
@@ -160,6 +160,7 @@ const char *physics_status_text(PhysicsStatus s){
     case PhysicsStatus::invalid_constraint:return "invalid constraint parameters, relation or endpoint motion";
     case PhysicsStatus::constraint_capacity:return "active constraint capacity exceeded";
     case PhysicsStatus::contact_capacity:return "contact pair budget exceeded after solve; recreate physics world";
+    case PhysicsStatus::overlap_capacity:return "overlap pair budget exceeded after solve; recreate physics world";
     case PhysicsStatus::capacity:return "physics body capacity exceeded";
     case PhysicsStatus::backend_failed:return "backend failed; recreate physics world from ECS";
     case PhysicsStatus::faulted:return "physics world is faulted";

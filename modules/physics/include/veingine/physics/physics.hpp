@@ -1,6 +1,7 @@
 #pragma once
 #include "veingine/physics/backend.hpp"
 #include "veingine/physics/result.hpp"
+#include "veingine/physics/pair_events.hpp"
 
 namespace veingine::physics {
 
@@ -21,14 +22,6 @@ struct PhysicsContact3D {
     float separation{},normal_impulse{};
 };
 using PhysicsContactVisitor=bool (*)(void *,const PhysicsContact3D &);
-// One event per generation-qualified unordered body pair, not per manifold
-// point. Canonical order (index, generation); end can refer to removed entities.
-enum class ContactPhase : uint8_t { begin,persist,end };
-struct PhysicsContactEvent3D {
-    ecs::EcsEntity a{},b{};
-    ContactPhase phase{};
-};
-using PhysicsContactEventVisitor=bool (*)(void *,const PhysicsContactEvent3D &);
 struct PhysicsHit3D {
     ecs::EcsEntity entity{};
     float fraction{};

@@ -16,11 +16,13 @@ namespace p=veingine::physics;namespace e=veingine::ecs;namespace s=veingine::sc
 namespace sch=veingine::schedule;namespace loop=veingine::loop;namespace ex=veingine::examples;
 namespace {
 constexpr float radius=.5f;
-struct Expected {e::EcsEntity body{},floor{};float x{},y{},z{};uint32_t contacts{};};
+struct Expected {e::EcsEntity body{},floor{},sensor{};float x{},y{},z{};uint32_t contacts{},overlaps{};};
+struct EventCounts {uint64_t begin{},persist{},end{};};
 struct Demo {
     e::EcsWorld *ecs{};p::PhysicsWorld2D *physics{};sch::Schedule *schedule{};s::Hierarchy *hierarchy{};
     Expected *expected{};uint64_t *samples{},*solver{},*adapter{},step_ns{};
-    uint32_t count{},capacity{},ticks{};
+    uint32_t count{},capacity{},ticks{},sensors{};
+    EventCounts contact_events{},overlap_events{};bool track_contacts{},events_valid{true};
 };
 uint64_t solver_ns{};
 bool measured_step(void *context,float seconds){
@@ -30,13 +32,31 @@ void cleanup(Demo &d){
     sch::schedule_destroy(d.schedule);p::physics2d_destroy(d.physics);s::hierarchy_destroy(d.hierarchy);e::ecs_destroy(d.ecs);
     free(d.expected);free(d.samples);free(d.solver);free(d.adapter);
 }
+const Expected *expected_pair(const Demo &d,e::EcsEntity a,e::EcsEntity b,bool sensor){
+    if(a.index>=d.capacity||b.index>=d.capacity)return nullptr;
+    const auto &x=d.expected[a.index],&y=d.expected[b.index];
+    if(x.body.generation&&x.body==a&&(sensor?x.sensor:x.floor)==b)return &x;
+    if(y.body.generation&&y.body==b&&(sensor?y.sensor:y.floor)==a)return &y;
+    return nullptr;
+}
+bool event(Demo &d,const p::PhysicsContactEvent2D &e,bool sensor){
+    if(!expected_pair(d,e.a,e.b,sensor)){d.events_valid=false;return false;}
+    auto &counts=sensor?d.overlap_events:d.contact_events;
+    switch(e.phase){case p::ContactPhase::begin:++counts.begin;break;case p::ContactPhase::persist:++counts.persist;break;
+    case p::ContactPhase::end:++counts.end;break;}
+    return true;
+}
+bool contact_event(void *opaque,const p::PhysicsContactEvent2D &e){return event(*static_cast<Demo *>(opaque),e,false);}
+bool overlap_event(void *opaque,const p::PhysicsOverlapEvent2D &e){return event(*static_cast<Demo *>(opaque),e,true);}
 bool fixed(e::EcsWorld *world,const sch::SystemFrame &frame,void *opaque){
     auto &d=*static_cast<Demo *>(opaque);
     if(world!=d.ecs||frame.phase!=sch::Phase::Fixed||!frame.tick||frame.tick->step_ns!=d.step_ns||d.count>=d.ticks)return false;
     uint64_t start{},elapsed{};if(!ex::monotonic_ns(&start))return false;
     solver_ns=0;const auto r=p::physics2d_step(d.physics);
     if(r.status!=p::PhysicsStatus::ok){fprintf(stderr,"2D fixed: %s entity=%u/%u\n",p::physics_status_text(r.status),r.entity.index,r.entity.generation);return false;}
-    if(!ex::elapsed_ns(start,&elapsed)||elapsed<solver_ns)return false;
+    if(d.track_contacts&&p::physics2d_visit_contact_events(d.physics,contact_event,&d).status!=p::PhysicsStatus::ok)return false;
+    if(d.sensors&&p::physics2d_visit_overlap_events(d.physics,overlap_event,&d).status!=p::PhysicsStatus::ok)return false;
+    if(!d.events_valid||!ex::elapsed_ns(start,&elapsed)||elapsed<solver_ns)return false;
     d.samples[d.count]=elapsed;
     if(d.solver){d.solver[d.count]=solver_ns;d.adapter[d.count]=elapsed-solver_ns;}
     ++d.count;return true;
@@ -63,6 +83,14 @@ bool contact(void *opaque,const p::PhysicsContact2D &c){
     }
     t.valid=false;return false;
 }
+bool overlap(void *opaque,const p::PhysicsOverlap2D &o){
+    auto &t=*static_cast<ContactCheck *>(opaque);auto &d=*t.d;
+    const auto *x=expected_pair(d,o.a,o.b,true);
+    if(!x||o.sensor_a==o.sensor_b){t.valid=false;return false;}
+    const auto actor=o.sensor_a?o.b:o.a;
+    if(x->body!=actor){t.valid=false;return false;}
+    ++d.expected[actor.index].overlaps;++t.contacts;return true;
+}
 double percentile(uint64_t *samples,uint32_t count,unsigned pctl){
     constexpr uint32_t warmup=20;
     qsort(samples+warmup,count-warmup,sizeof(uint64_t),ex::compare_samples<uint64_t>);
@@ -70,19 +98,21 @@ double percentile(uint64_t *samples,uint32_t count,unsigned pctl){
 }
 }
 int main(int argc,char **argv){
-    uint32_t bodies=64,ticks=180;bool profile=false;
+    uint32_t bodies=64,ticks=180,sensor_stride=0;bool profile=false,track_contacts=false;
     for(int i=1;i<argc;++i){
         if(!strcmp(argv[i],"--bodies")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&bodies)||!bodies)return 2;}
         else if(!strcmp(argv[i],"--ticks")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],1000,&ticks)||ticks<180)return 2;}
+        else if(!strcmp(argv[i],"--sensor-stride")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&sensor_stride)||!sensor_stride)return 2;}
+        else if(!strcmp(argv[i],"--contact-events"))track_contacts=true;
         else if(!strcmp(argv[i],"--profile-solver"))profile=true;else return 2;
     }
     // Independent horizontal lanes. Each row has a real static Box2D
     // floor; no giant-coordinate single line or artificial clamping.
     const uint32_t columns=uint32_t(ceil(sqrt(double(bodies)))),rows=(bodies+columns-1)/columns;
-    const uint32_t total=bodies+rows;
+    const uint32_t sensors=sensor_stride?(bodies+sensor_stride-1)/sensor_stride:0,total=bodies+rows+sensors;
     constexpr float spacing=2,lane=6,spawn_height=3,layer=7;
     const float extent=float(columns)*spacing*.5f+1;
-    Demo d{};d.capacity=total;d.step_ns=16666667;d.ticks=ticks;
+    Demo d{};d.capacity=total;d.step_ns=16666667;d.ticks=ticks;d.sensors=sensors;d.track_contacts=track_contacts;
     d.ecs=e::ecs_create({total,24,24});d.hierarchy=s::hierarchy_create(total);
     d.expected=static_cast<Expected *>(calloc(total,sizeof(Expected)));d.samples=static_cast<uint64_t *>(calloc(ticks,sizeof(uint64_t)));
     if(profile){d.solver=static_cast<uint64_t *>(calloc(ticks,sizeof(uint64_t)));d.adapter=static_cast<uint64_t *>(calloc(ticks,sizeof(uint64_t)));}
@@ -93,13 +123,13 @@ int main(int argc,char **argv){
            s::scene_register(d.ecs,&scene)!=e::ECS_OK||p::physics_register(d.ecs,scene,&ids)!=e::ECS_OK)break;
         failure="create real native solver";
         const p::PhysicsConfig2D config{total,d.step_ns,{0,-9.81f},8,3,
-            {float(rows)*lane+extent+10,.01f,extent+.5f,.01f,100,100,80,100,4,0,0,0,0}};
+            {float(rows)*lane+extent+10,.01f,extent+.5f,.01f,100,100,80,100,4,0,0,0,0},track_contacts?bodies:0,sensors};
         auto backend=p::box2d_backend();if(profile)backend.step=measured_step;
         d.physics=p::physics2d_create(d.ecs,scene,ids,config,backend);if(!d.physics)break;
         const p::RigidBody2D ground{p::Motion2D::static_body,0,.7f,0,0,0,1,1};
         const p::RigidBody2D ball{p::Motion2D::dynamic_body,2,.7f,0,.02f,.02f,1,1};
         failure="spawn actual ECS bodies and independent lanes";
-        uint32_t spawned=0;
+        uint32_t spawned=0,spawned_sensors=0;
         for(uint32_t y=0;y<rows;++y){
             const float floor_y=float(y)*lane;
             e::EcsEntity floor{};if(!spawn(d,scene,ids,ground,{p::Shape2D::box,{extent,.5f}},{0,floor_y-.5f,layer},&floor))break;
@@ -107,14 +137,23 @@ int main(int argc,char **argv){
                 const float px=(float(x)+.5f-float(columns)*.5f)*spacing;
                 e::EcsEntity ent{};
                 if(!spawn(d,scene,ids,ball,{p::Shape2D::circle,{radius,0}},{px,floor_y+spawn_height,layer},&ent)||ent.index>=total)break;
-                d.expected[ent.index]={ent,floor,px,floor_y+radius,layer,0};++spawned;
+                e::EcsEntity zone{};
+                if(sensor_stride&&spawned%sensor_stride==0){
+                    // Exactly one native non-response fixture for each selected
+                    // lane body. Its authored half-extents enclose the resting
+                    // circle, without reaching neighbouring circles.
+                    if(!spawn(d,scene,ids,ground,{p::Shape2D::box,{radius+.1f,radius+.1f}},
+                        {px,floor_y+radius,layer},&zone)||e::ecs_add(d.ecs,zone,ids.sensor2d,nullptr)!=e::ECS_OK)break;
+                    ++spawned_sensors;
+                }
+                d.expected[ent.index]={ent,floor,zone,px,floor_y+radius,layer,0,0};++spawned;
             }
         }
-        if(spawned!=bodies)break;
+        if(spawned!=bodies||spawned_sensors!=sensors)break;
         failure="compile real schedule with 2D and 3D authority reads";
         sch::Access access[]{{ids.body2d,sch::AccessMode::Read},{ids.collider2d,sch::AccessMode::Read},{ids.velocity2d,sch::AccessMode::Write},
             {scene.local,sch::AccessMode::Write},{scene.parent,sch::AccessMode::Read},{ids.load2d,sch::AccessMode::Write},
-            {ids.body,sch::AccessMode::Read},{ids.compound_child,sch::AccessMode::Read}};
+            {ids.body,sch::AccessMode::Read},{ids.compound_child,sch::AccessMode::Read},{ids.sensor2d,sch::AccessMode::Read}};
         constexpr uint32_t access_count=sizeof(access)/sizeof(*access);
         d.schedule=sch::schedule_create(d.ecs,nullptr,{1,access_count,0});if(!d.schedule)break;
         for(uint32_t i=1;i<access_count;++i){const auto a=access[i];uint32_t j=i;while(j&&access[j-1].component>a.component){access[j]=access[j-1];--j;}access[j]=a;}
@@ -131,17 +170,31 @@ int main(int argc,char **argv){
         if(p::physics2d_visit_contacts(d.physics,contact,&c).status!=p::PhysicsStatus::ok||!c.valid||c.contacts!=bodies){
             fprintf(stderr,"Contacts: %u/%u valid=%d\n",c.contacts,bodies,int(c.valid));break;
         }
+        ContactCheck overlaps{&d};
+        if(p::physics2d_visit_overlaps(d.physics,overlap,&overlaps).status!=p::PhysicsStatus::ok||
+           !overlaps.valid||overlaps.contacts!=sensors){
+            fprintf(stderr,"Overlaps: %u/%u valid=%d\n",overlaps.contacts,sensors,int(overlaps.valid));break;
+        }
         uint32_t checked=0;
         for(uint32_t i=0;i<total;++i){
             const auto &x=d.expected[i];if(!x.body.generation)continue;
             const auto *t=static_cast<const s::GlobalTransform *>(e::ecs_get_const(d.ecs,x.body,scene.global));
             const auto *v=static_cast<const p::Velocity2D *>(e::ecs_get_const(d.ecs,x.body,ids.velocity2d));
-            if(!t||!v||x.contacts!=1||fabsf(t->matrix.values[12]-x.x)>.03f||fabsf(t->matrix.values[13]-x.y)>.03f||
+            if(!t||!v||x.contacts!=1||x.overlaps!=uint32_t(x.sensor.generation!=0)||fabsf(t->matrix.values[12]-x.x)>.03f||fabsf(t->matrix.values[13]-x.y)>.03f||
                t->matrix.values[14]!=x.z||fabsf(v->linear.x)>.03f||fabsf(v->linear.y)>.03f||fabsf(v->angular)>.03f)break;
             ++checked;
         }
         if(checked!=bodies){fprintf(stderr,"Verified bodies %u/%u\n",checked,bodies);break;}
-        const auto stats=p::physics2d_stats(d.physics);if(stats.bodies!=total||stats.faulted)break;
+        const auto stats=p::physics2d_stats(d.physics);
+        if(stats.bodies!=total||stats.faulted||stats.sensors!=sensors||
+           (track_contacts&&(stats.contact_step!=ticks||stats.contact_pairs!=bodies||
+            d.contact_events.begin!=d.contact_events.end+bodies))||
+           (sensors&&(stats.overlap_step!=ticks||stats.overlap_pairs!=sensors||
+            d.overlap_events.begin!=d.overlap_events.end+sensors)))break;
+        if(track_contacts||sensors)printf("Events2D: sensors=%u raw_overlaps=%u contacts_begin=%llu contacts_persist=%llu contacts_end=%llu overlaps_begin=%llu overlaps_persist=%llu overlaps_end=%llu\n",
+            sensors,overlaps.contacts,(unsigned long long)d.contact_events.begin,(unsigned long long)d.contact_events.persist,
+            (unsigned long long)d.contact_events.end,(unsigned long long)d.overlap_events.begin,
+            (unsigned long long)d.overlap_events.persist,(unsigned long long)d.overlap_events.end);
         printf("Physics2D demo: dynamic=%u floors=%u ticks=%u floor_contacts=%u verified=%u core_bytes=%zu ECS_allocated_bytes=%zu fixed_step_p50_us=%.2f p95_us=%.2f\n",
             bodies,rows,ticks,c.contacts,checked,stats.core_allocated_bytes,e::ecs_stats(d.ecs).allocated_bytes,percentile(d.samples,ticks,50),percentile(d.samples,ticks,95));
         if(profile)printf("Profile: actual_backend_step_p50_us=%.2f adapter_p50_us=%.2f\n",percentile(d.solver,ticks,50),percentile(d.adapter,ticks,50));

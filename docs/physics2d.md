@@ -4,7 +4,7 @@ The physics module has a separate planar rigid-body contract and an actual
 Box2D **2.4.x** backend. It is not a constrained Bullet 3D scene, a hand-written
 AABB collision substitute, or automatically enabled in Veinbash. The native
 dependency is independently selectable; default engine/game configuration
-remains unchanged. The versioned in-process `Backend2D` table permits a
+remains unchanged. The versioned in-process `Backend2D` ABI 2 table permits a
 different real 2D solver. This version does not claim support for Box2D 3.x's
 different C API.
 
@@ -28,6 +28,7 @@ ctest --preset physics2d-san
 cmake -S examples/physics2d -B out/physics2d-demo -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build out/physics2d-demo -j1
 ./out/physics2d-demo/veingine_physics2d_demo --bodies 1000 --ticks 600 --profile-solver
+./out/physics2d-demo/veingine_physics2d_demo --bodies 1000 --ticks 600 --sensor-stride 10 --contact-events --profile-solver
 ```
 
 Standalone module (no Bullet dependency):
@@ -50,7 +51,7 @@ explicit CPU test selection, no unattended graphics load.
 
 Call `scene_register` and `physics_register` **once per ECS scene**, share that
 same component mapping with both physical worlds. Registration now contains
-12 physical component IDs (plus the 4 scene IDs), so rebuild native integration
+13 physical component IDs (plus the 4 scene IDs), so rebuild native integration
 against the expanded mapping and size the configured
 component capacity accordingly. The actual entities have only the components
 they use; a 3D world does not instantiate a 2D solver.
@@ -76,9 +77,20 @@ they use; a 3D world does not instantiate a 2D solver.
   dynamic-body loads are legal, all four magnitude limits are explicit
   (zero disables the corresponding channel). Consumed exactly once on a
   successful tick, not silently on validation or backend failure.
+- `physics.sensor2d`: optional zero-size sparse ECS tag. It marks the
+  body's native fixture as a real non-response sensor. Requires the actual
+  body2d and transitively its collider/velocity/root Transform, but does
+  not supply missing authored body properties or a fictional shape.
+  Adding/removing it changes actual native fixture behaviour at the
+  next successful fixed step. The ordinary Collider2D layout, property
+  schema and portable fields are unchanged. Static, kinematic or dynamic
+  sensors use the same material/mass rules; native Box2D contact eligibility
+  still requires at least one dynamic body (no static-static,
+  static-kinematic or kinematic-kinematic contact pair). Collision group/mask
+  applies to overlaps too.
 
 Body requires its collider, velocity and existing scene local Transform,
-which transitively requires the scene global and Parent. Loads require body.
+which transitively requires the scene global and Parent. Loads and sensors require body.
 No duplicate transform, fake body instance, 2D-specific scene graph or
 independent serialization format. A 2D body is a unit-scale scene root: XY
 metres, rotation quaternion X/Y must be zero and Z/W finite/nonzero together.
@@ -113,29 +125,53 @@ actual component bytes. Spawn via the ECSDB draft, encode/decode
 canonical bytes and restore without serializing native slots or pointers.
 The tested Lua example creates real ECS entities, restores them through the
 same canonical codec, applies the stored impulse once, lands on an actual
-native floor and returns the restored entity ID from a raycast.
+native floor and returns the restored entity ID from a raycast. Adding a trigger
+is an ordinary composition, not a separate authoring system:
+
+```lua
+return {
+  ["physics.sensor2d"] = {},
+  ["physics.body2d"] = {motion=1, group=1, mask=1},
+  ["physics.collider2d"] = {shape=1, ["dimensions.x"]=.7, ["dimensions.y"]=.2},
+  transform = {["position.y"]=2}
+}
+```
+
+Register `sensor2d_schema()` with the extended database. Old physical fields
+and old registry bindings remain byte-compatible. The ECSDB **registry
+signature** includes schema composition, so adding a binding changes the
+signature and the new decoder explicitly rejects an old registry stream.
+For old content, decode with its old binding, spawn, then re-encode in the
+extended registry; absent sensor stays absent. Tests verify the old registry
+still round-trips the same bytes and actual migrated native behavior, then
+restore the new sensor tag and observe real overlap begin/persist/end.
 
 ## Fixed-step implementation and queries
 
 `PhysicsConfig2D` gives body capacity, explicit fixed step, native gravity,
-velocity/position solver iterations and SI limits. The core validates inputs,
+velocity/position solver iterations, SI limits, optional `max_contact_pairs`
+and `max_overlap_pairs` snapshot budgets (zero disables the corresponding history).
+The core validates inputs,
 all conflicts and capacities before sync, replaces a native body when its
-authored material/mass/collider changes, stages all native outputs and
+authored material/mass/collider/sensor membership changes, stages all native outputs and
 validates them before any ECS write. Failure before mutation preserves
 previous committed native state; native failure faults the world until it is
 destroyed/recreated from ECS. No partial pose/velocity/load publication.
 Destroy the native world before ECS destruction. No hidden hot-step heap
 allocation in the core. 2D and 3D share the exact generational slot hash,
 free-list logic, physical material/limit validation, typed dense column
-helpers and sparse load-pool rules. Native Box2D owns its separate internal
+helpers, sparse load-pool rules and the bounded generational pair-history
+algorithm. Contact and sensor-overlap histories use distinct buffers;
+there is no allocation or per-pair string lookup during a physics step. Native Box2D owns its separate internal
 allocation. Native edit masks distinguish position, angle and velocity
 changes, so changing only commanded velocity cannot accidentally reset an
 unwrapped native rotation. Static geometry changes wake sleeping dynamic
 neighbours from native old/new broad-phase bounds, not a global scan.
+Non-response sensor edits do not run the extra solid support wake query.
 
 Run one exclusive owner-thread system in `Schedule::Phase::Fixed`, followed
 by normal scene hierarchy synchronization. Declare Read for `ids.body2d`,
-`ids.collider2d`, `scene.parent`, `ids.body` and `ids.compound_child`;
+`ids.collider2d`, `ids.sensor2d`, `scene.parent`, `ids.body` and `ids.compound_child`;
 Write for `ids.velocity2d`, `scene.local`, `ids.load2d`. The real examples
 run in the existing fixed Loop, including checked-access execution.
 `physics2d_raycast` and `physics2d_visit_contacts` are synchronous snapshots
@@ -143,10 +179,56 @@ of committed native geometry. The ray returns nearest qualifying fixture's
 real generation-qualified ECS entity, world XY position, normal, fraction;
 a ray starting inside a fixture follows Box2D 2.4's native semantics
 (no initial-inside hit). Collision and ray masks require mutual compatibility.
-The contact visitor uses actual native world manifold points with
+With `Ray2D::sensors` (SensorRayMode2D), the default `exclude` mode skips
+trigger fixtures; `include` includes them; `only` requires a sensor hit.
+A selected hit includes the real `sensor` flag. Requesting sensor modes
+without the backend capability returns unsupported, not a solid hit.
+The contact visitor uses actual **solid** native world manifold points with
 nonpositive separation, A-to-B normal, and the native stored normal impulse;
 it is not a continuous-collision callback or a begin/end lifecycle event.
-Visitor may stop early; reentrant step/destroy/query returns busy.
+`physics2d_visit_overlaps` returns canonical actual sensor pairs with
+sensor flags for both endpoints. No fictitious normal, manifold or impulse
+is emitted for sensors. Raw visitors/rays reject a despawned or removed-body
+generation (stale) rather than returning an invalid ECS target from the last
+native snapshot. Visitor may stop early; reentrant step/destroy/query
+returns busy. Do not mutate ECS/backend from callbacks.
+
+### Pair lifecycle snapshots
+
+- `physics2d_visit_contact_events` and `physics2d_visit_overlap_events`
+  are separate repeatable snapshots of the last successful fixed tick:
+  one unordered generation-qualified ECS pair, canonical ordering, phase
+  `begin`, `persist` or `end`. The latter may refer to a removed generation.
+  A recycled ECS index creates a new generation pair, never a false persist.
+  Consume each snapshot once per corresponding `PhysicsStats2D.contact_step` /
+  `overlap_step`. Zero history capacity disables its event API; raw contacts
+  or raw overlaps still work with the capability.
+- Solid pairs come from actual solved nonpositive manifold points. Multiple
+  points on a box face count once. In 2D no positive-separation release
+  hysteresis is authored in this slice. Sensor pairs come from actual
+  native fixture overlap at the final native pose, not contact manifold points.
+  Both history captures run after output validation, before Transform,
+  Velocity or queued Load commit. If either distinct pair budget is exceeded,
+  the solver world faults and neither history commits; no partial event
+  snapshot or ECS output escapes. Rejected preflight preserves the previous
+  history and native state. The faulted world must be destroyed/recreated.
+- Native Box2D 2.4 updates its broad-phase pair graph after solving and
+  its sensor `IsTouching` flag may still describe the earlier pose. The
+  adapter evaluates actual sensor candidate geometry using Box2D's own
+  `b2TestOverlap` at the final transforms. This prevents a one-tick
+  entrance/exit delay and still uses native collision eligibility. Native
+  sensors have no manifold and never apply a contact response. Pair snapshots
+  are not swept sensor events: a very fast object passing entirely through
+  a thin sensor between committed poses does not produce a fabricated
+  begin/end. That limitation is tested; continuous sensor queries are future work.
+- The backend lazily allocates a bounded dense uint32 sensor-slot index
+  (4 bytes per configured body when the first sensor is created, retained
+  for reuse until world destruction). It visits native contact edges of
+  those sensors instead of scanning unrelated solid contacts. Swap removal
+  maintains exact slot ownership and sensor/sensor pairs emit only once.
+  No sensor index or second native traversal is allocated/executed in a
+  scene with no sensors and histories disabled. The core only probes
+  per-body sparse sensor membership when the tag pool is nonempty.
 
 ## Native bounds and limitations
 
@@ -163,11 +245,14 @@ shape mass) and actual shape inertia; no forced unit mass or fake kick.
 
 Current slice: actual circles and oriented boxes, static/dynamic/kinematic
 bodies, real collisions/filter groups, impulse/force/torque, closest ray,
-raw contact snapshot, ECSDB and fixed schedule. More shapes, multi-fixture
-compounds, joints, sensors, explicit CCD policy, contact lifecycle, alternative
+raw solid contact snapshot, real non-response sensor overlap, bounded
+contact and overlap begin/persist/end, ECSDB and fixed schedule. More shapes,
+multi-fixture compounds, joints, swept sensor queries, explicit CCD policy, alternative
 native/version-specific backends and Windows/macOS runtime tests remain
 future work. No networking/determinism or 100k rendered-game claim.
 See [PROGRESS.md](../PROGRESS.md) for measured benchmark cases and failures,
 not just headline speeds. Upstream [Box2D 2.4.1 dynamics manual](https://github.com/erincatto/box2d/blob/v2.4.1/docs/dynamics.md),
 [overview](https://github.com/erincatto/box2d/blob/v2.4.1/docs/overview.md),
+[native contact update](https://github.com/erincatto/box2d/blob/v2.4.1/src/dynamics/b2_contact.cpp),
+[native world step](https://github.com/erincatto/box2d/blob/v2.4.1/src/dynamics/b2_world.cpp),
 [MIT license](https://github.com/erincatto/box2d/blob/v2.4.1/LICENSE).

@@ -52,7 +52,8 @@ contract, not yet a dynamic C# or C ABI plugin loader.
 ## Ownership and the fixed tick
 
 1. Register scene components, then `physics_register(ecs, scene_ids, &ids)` once.
-   The same mapping registers both 3D and 2D component IDs; declare
+   The same expanded mapping registers both 3D and 2D component IDs
+   (including the optional 2D sensor tag); declare
    `ids.body2d` Read in a 3D scheduler system as well as existing
    body/compound child access. A dual 2D+3D body or 2D body marked as a
    3D compound child fails preflight before native mutation in either world.
@@ -207,6 +208,10 @@ it produces no events. Raw contact details remain independently accessible.
 ./out/physics-demo/veingine_physics_demo --bodies 1000 --ticks 180 --contact-events
 ./out/physics-demo/veingine_physics_demo --bodies 1000 --ticks 180 --contact-events --contact-release-mm 1
 ```
+
+The 3D contact history and independent 2D contact/sensor histories now
+reuse the same bounded canonical pair buffer, hash and event merge. The 3D
+ABI and positive-separation retention policy are unchanged. See [Physics 2D](physics2d.md).
 
 The fixture processes actual events in the fixed scheduler and validates all
 real body positions/velocities, contact begin/end balance and committed step.

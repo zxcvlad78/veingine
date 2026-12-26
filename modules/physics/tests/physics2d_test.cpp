@@ -1,36 +1,10 @@
-#include "test_fixture.hpp"
-#include "veingine/physics/physics2d.hpp"
-#include "veingine/physics/box2d.hpp"
+#include "fixture2d.hpp"
 
 namespace p=veingine::physics;
 namespace e=veingine::ecs;
 namespace s=veingine::scene;
 using namespace veingine::physics::test;
 namespace {
-p::PhysicsConfig2D config2(uint32_t count){
-    return {count,16666667,{0,-9.81f},8,3,{1000,.01f,100,.01f,10000,100,80,100,4,1000,100,100,100}};
-}
-p::Collider2D circle(float radius){return {p::Shape2D::circle,{radius,0}};}
-p::Collider2D rectangle(p::Vec2 extents){return {p::Shape2D::box,extents};}
-e::EcsEntity spawn2(Fixture &f,const p::RigidBody2D &b,const p::Collider2D &c,p::Vec2 at,float z=7,float angle=0,p::Velocity2D v={}){
-    e::EcsEntity ent{};check(e::ecs_spawn(f.ecs,{&f.ids.body2d,1},&ent)==e::ECS_OK&&
-        e::ecs_has(f.ecs,ent,f.ids.collider2d)&&e::ecs_has(f.ecs,ent,f.ids.velocity2d)&&e::ecs_has(f.ecs,ent,f.scene.parent)&&
-        !e::ecs_has(f.ecs,ent,f.ids.body)&&!e::ecs_has(f.ecs,ent,f.ids.load2d),"2D required ECS composition only");
-    s::Transform t{{at.x,at.y,z},{0,0,sinf(angle*.5f),cosf(angle*.5f)},{1,1,1}};
-    check(e::ecs_set(f.ecs,ent,f.ids.body2d,&b)==e::ECS_OK&&e::ecs_set(f.ecs,ent,f.ids.collider2d,&c)==e::ECS_OK&&
-        e::ecs_set(f.ecs,ent,f.scene.local,&t)==e::ECS_OK&&e::ecs_set(f.ecs,ent,f.ids.velocity2d,&v)==e::ECS_OK,"authored 2D body");
-    return ent;
-}
-p::Velocity2D velocity2(const Fixture &f,e::EcsEntity ent){
-    const auto *v=static_cast<const p::Velocity2D *>(e::ecs_get_const(f.ecs,ent,f.ids.velocity2d));check(v,"actual 2D velocity");return *v;
-}
-void steps2(p::PhysicsWorld2D *w,uint32_t n){
-    for(uint32_t i=0;i<n;++i){const auto r=p::physics2d_step(w);if(r.status!=p::PhysicsStatus::ok){
-        fprintf(stderr,"2D step %u: %s (%u/%u)\n",i,p::physics_status_text(r.status),r.entity.index,r.entity.generation);exit(1);}}
-}
-p::PhysicsHit2D ray2(p::PhysicsWorld2D *w,p::Vec2 a,p::Vec2 b,uint32_t group=1,uint32_t mask=1){
-    p::PhysicsHit2D hit{};check(p::physics2d_raycast(w,{a,b,group,mask},&hit).status==p::PhysicsStatus::ok,"real native 2D ray");return hit;
-}
 struct Touch {p::PhysicsWorld2D *w; e::EcsEntity floor,ball;uint32_t count{};float impulse{},normal_y{};};
 bool touches(void *opaque,const p::PhysicsContact2D &c){
     auto &t=*static_cast<Touch *>(opaque);
@@ -163,7 +137,7 @@ void optional_capabilities(){
     const auto actor=spawn2(f,body(p::Motion2D::dynamic_body),circle(.4f),{0,0});
     auto native=p::box2d_backend();auto bad=native;--bad.version;
     check(!p::physics2d_create(f.ecs,f.scene,f.ids,cfg,bad),"reject incompatible native backend ABI");
-    native.capabilities=0;native.raycast=nullptr;native.contacts=nullptr;native.apply_load=nullptr;
+    native.capabilities=0;native.raycast=nullptr;native.contacts=nullptr;native.apply_load=nullptr;native.overlaps=nullptr;
     auto *w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,native);check(w,"actual native solver without optional callbacks");steps2(w,1);
     p::PhysicsHit2D hit{};uint32_t visits=0;
     check(p::physics2d_capabilities(w)==0&&p::physics2d_raycast(w,{{0,2},{0,-2},1,1},&hit).status==p::PhysicsStatus::unsupported&&

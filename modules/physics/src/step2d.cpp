@@ -4,7 +4,18 @@
 namespace veingine::physics {
 namespace {
 using namespace detail;
-PhysicsResult gather(PhysicsWorld2D &w,uint32_t *count){
+PhysicsResult sensor_preflight(PhysicsWorld2D &w,uint32_t *count){
+    ecs::EcsQuery q{};ecs::EcsBatch b{};
+    if(ecs::ecs_query_begin(w.ecs,{&w.ids.sensor2d,1},{},&q)!=ecs::ECS_OK)return {PhysicsStatus::invalid,{}};
+    const auto status=ecs::ecs_query_next(&q,&b);
+    if(status==ecs::ECS_END){*count=0;return {};}
+    if(status!=ecs::ECS_OK||!b.count)return {PhysicsStatus::invalid,{}};
+    if(!(w.backend.capabilities&physics2d_sensors))return {PhysicsStatus::unsupported,b.entities[0]};
+    for(uint32_t i=0;i<b.count;++i)if(!ecs::ecs_has(w.ecs,b.entities[i],w.ids.body2d))return {PhysicsStatus::invalid_body,b.entities[i]};
+    *count=b.count;ecs::EcsBatch end{};
+    return {ecs::ecs_query_next(&q,&end)==ecs::ECS_END?PhysicsStatus::ok:PhysicsStatus::invalid,{}};
+}
+PhysicsResult gather(PhysicsWorld2D &w,uint32_t *count,bool has_sensors){
     ecs::EcsQuery q{};if(ecs::ecs_query_begin(w.ecs,{&w.ids.body2d,1},{},&q)!=ecs::ECS_OK)return {PhysicsStatus::invalid,{}};
     ecs::EcsBatch b{};ecs::EcsStatus status{};*count=0;
     while((status=ecs::ecs_query_next(&q,&b))==ecs::ECS_OK){
@@ -22,14 +33,14 @@ PhysicsResult gather(PhysicsWorld2D &w,uint32_t *count){
             if(parent[i].entity.generation||!pose_from_transform(transform[i],&state.pose)||!point_within2(w.config,state.pose.position))
                 return {PhysicsStatus::invalid_transform,e};
             if(!state_within2(w.config,state))return {PhysicsStatus::invalid_body,e};
-            w.rows[(*count)++]={e,&body[i],&collider[i],&transform[i],&velocity[i],state,slot_lookup(w,e)};
+            w.rows[(*count)++]={e,&body[i],&collider[i],&transform[i],&velocity[i],state,slot_lookup(w,e),has_sensors&&ecs::ecs_has(w.ecs,e,w.ids.sensor2d)};
         }
     }
     return {status==ecs::ECS_END?PhysicsStatus::ok:PhysicsStatus::invalid,{}};
 }
 bool same_body(const Slot2D &s,const Row2D &r){
     return same_body_properties(s.body,*r.body)&&
-        s.collider.shape==r.collider->shape&&same2(s.collider.dimensions,r.collider->dimensions);
+        s.collider.shape==r.collider->shape&&same2(s.collider.dimensions,r.collider->dimensions)&&s.sensor==r.sensor;
 }
 uint32_t changed_fields(const Slot2D &s,const Row2D &r){
     uint32_t flags=0;
@@ -60,7 +71,8 @@ PhysicsResult gather_loads(PhysicsWorld2D &w,LoadBatch2D *out){
 }
 PhysicsResult tick(PhysicsWorld2D &w){
     const auto conflict=conflicting_bodies(w.ecs,w.ids);if(conflict.status!=PhysicsStatus::ok)return conflict;
-    uint32_t count{};const auto bodies=gather(w,&count);if(bodies.status!=PhysicsStatus::ok)return bodies;
+    uint32_t sensors{};const auto sensor_result=sensor_preflight(w,&sensors);if(sensor_result.status!=PhysicsStatus::ok)return sensor_result;
+    uint32_t count{};const auto bodies=gather(w,&count,sensors!=0);if(bodies.status!=PhysicsStatus::ok)return bodies;
     LoadBatch2D loads{};const auto load=gather_loads(w,&loads);if(load.status!=PhysicsStatus::ok)return load;
     for(uint32_t i=0;i<w.count;++i)w.slots[w.active[i]].seen=false;
     for(uint32_t i=0;i<count;++i){
@@ -76,8 +88,8 @@ PhysicsResult tick(PhysicsWorld2D &w){
         auto &r=w.rows[i];
         if(r.slot==none){
             const auto slot=w.free_head;
-            if(slot==none||!w.backend.add(w.context,slot,*r.body,*r.collider,r.state))return fault2(w,r.entity);
-            slot_link(w,slot,r.entity);auto &s=w.slots[slot];s.body=*r.body;s.collider=*r.collider;remember(s,r);r.slot=slot;
+            if(slot==none||!w.backend.add(w.context,slot,*r.body,*r.collider,r.state,r.sensor))return fault2(w,r.entity);
+            slot_link(w,slot,r.entity);auto &s=w.slots[slot];s.body=*r.body;s.collider=*r.collider;s.sensor=r.sensor;remember(s,r);r.slot=slot;
         }else{
             const auto flags=changed_fields(w.slots[r.slot],r);
             if(flags&&!w.backend.write(w.context,r.slot,r.state,flags))return fault2(w,r.entity);
@@ -94,6 +106,7 @@ PhysicsResult tick(PhysicsWorld2D &w){
         auto &r=w.rows[i];if(r.body->motion==Motion2D::static_body)continue;
         if(!w.backend.read(w.context,r.slot,&r.state)||!state_within2(w.config,r.state))return fault2(w,r.entity);
     }
+    const auto pairs=capture_pairs2(w);if(pairs.status!=PhysicsStatus::ok)return pairs;
     for(uint32_t i=0;i<count;++i){
         auto &r=w.rows[i];if(r.body->motion!=Motion2D::static_body){
             r.transform->translation.x=r.state.pose.position.x;r.transform->translation.y=r.state.pose.position.y;
@@ -104,7 +117,7 @@ PhysicsResult tick(PhysicsWorld2D &w){
         }
         remember(w.slots[r.slot],r);
     }
-    consume_loads(loads);
+    w.sensors=sensors;consume_loads(loads);
     return {};
 }
 }

@@ -57,7 +57,7 @@ struct ConstraintBodies3D {ecs::EcsEntity a{},b{};};
 // Transform are its authored shape and local pose, existing scene::Parent
 // is the exact native root-body relation. No RigidBody3D on a child.
 struct PhysicsComponents {ecs::EcsComponent body,collider,velocity,load,constraint,constraint_bodies,mesh_source,compound_child;
-    ecs::EcsComponent body2d,collider2d,velocity2d,load2d;
+    ecs::EcsComponent body2d,collider2d,velocity2d,load2d,sensor2d;
 };
 
 // Register once per ECS scene; both dimensions share this mapping.

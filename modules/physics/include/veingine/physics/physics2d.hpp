@@ -2,16 +2,23 @@
 #include "veingine/physics/backend2d.hpp"
 #include "veingine/physics/components.hpp"
 #include "veingine/physics/result.hpp"
+#include "veingine/physics/pair_events.hpp"
 namespace veingine::physics {
 struct PhysicsWorld2D;
-struct PhysicsStats2D {uint32_t bodies{},capacity{};size_t core_allocated_bytes{};bool faulted{};};
-struct PhysicsHit2D {ecs::EcsEntity entity{};float fraction{};Vec2 position{},normal{};bool hit{};};
+struct PhysicsStats2D {
+    uint32_t bodies{},capacity{};size_t core_allocated_bytes{};bool faulted{};
+    uint32_t sensors{},contact_pairs{},contact_capacity{},overlap_pairs{},overlap_capacity{};
+    uint64_t contact_step{},overlap_step{};
+};
+struct PhysicsHit2D {ecs::EcsEntity entity{};float fraction{};Vec2 position{},normal{};bool hit{},sensor{};};
 struct PhysicsContact2D {
     ecs::EcsEntity a{},b{};
     Vec2 point{},normal_a_to_b{};
     float separation{},normal_impulse{};
 };
 using PhysicsContactVisitor2D=bool (*)(void *,const PhysicsContact2D &);
+struct PhysicsOverlap2D {ecs::EcsEntity a{},b{};bool sensor_a{},sensor_b{};};
+using PhysicsOverlapVisitor2D=bool (*)(void *,const PhysicsOverlap2D &);
 // Own one world per 2D ECS body set, using the same physics_register mapping
 // as 3D. XY metres, Z is an untouched render layer, +Z rotation only.
 // Static pose authored; dynamic/kinematic pose and velocity native output.
@@ -22,6 +29,11 @@ PhysicsStatus physics2d_destroy(PhysicsWorld2D *);
 PhysicsResult physics2d_step(PhysicsWorld2D *);
 PhysicsResult physics2d_raycast(PhysicsWorld2D *,const Ray2D &,PhysicsHit2D *);
 PhysicsResult physics2d_visit_contacts(PhysicsWorld2D *,PhysicsContactVisitor2D,void *);
+PhysicsResult physics2d_visit_overlaps(PhysicsWorld2D *,PhysicsOverlapVisitor2D,void *);
+// Optional last committed fixed-step pair diff, repeatable and stable.
+// End can refer to removed generations; no callback reentry or mutations.
+PhysicsResult physics2d_visit_contact_events(PhysicsWorld2D *,PhysicsContactEventVisitor2D,void *);
+PhysicsResult physics2d_visit_overlap_events(PhysicsWorld2D *,PhysicsOverlapEventVisitor2D,void *);
 PhysicsStats2D physics2d_stats(const PhysicsWorld2D *);
 uint32_t physics2d_capabilities(const PhysicsWorld2D *);
 } // namespace veingine::physics

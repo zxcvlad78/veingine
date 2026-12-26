@@ -9,7 +9,8 @@ namespace {
 struct NativeWorld2D {
     b2World *world{};
     b2Body **bodies{};
-    uint32_t capacity{},velocity_iterations{},position_iterations{};
+    uint32_t *sensor_slots{}; // dense native fixture index, allocated only on first sensor
+    uint32_t capacity{},velocity_iterations{},position_iterations{},sensors{};
     bool stepped{};
 };
 b2Vec2 native(Vec2 v){return {v.x,v.y};}
@@ -33,7 +34,7 @@ struct WakeQuery final : b2QueryCallback {
     b2Filter filter{};
     bool ReportFixture(b2Fixture *fixture) override {
         auto *body=fixture->GetBody();
-        if(body!=source&&body->GetType()==b2_dynamicBody&&!body->IsAwake()&&
+        if(body!=source&&!fixture->IsSensor()&&body->GetType()==b2_dynamicBody&&!body->IsAwake()&&
            matches_filter(fixture->GetFilterData(),filter.categoryBits,filter.maskBits))body->SetAwake(true);
         return true;
     }
@@ -41,13 +42,14 @@ struct WakeQuery final : b2QueryCallback {
 void wake_near(NativeWorld2D &w,b2Body *body){
     if(!w.stepped)return;
     for(auto *f=body->GetFixtureList();f;f=f->GetNext()){
+        if(f->IsSensor())continue;
         WakeQuery query;query.source=body;query.filter=f->GetFilterData();
         w.world->QueryAABB(&query,f->GetAABB(0));
     }
 }
 void destroy(void *opaque){
     auto *w=static_cast<NativeWorld2D *>(opaque);if(!w)return;
-    delete w->world;free(w->bodies);free(w);
+    delete w->world;free(w->sensor_slots);free(w->bodies);free(w);
 }
 void *create(const PhysicsConfig2D &config){
     // Native 2.4 clamps per-tick displacement/rotation; do not silently
@@ -66,7 +68,21 @@ void *create(const PhysicsConfig2D &config){
 bool remove(void *opaque,uint32_t slot){
     auto &w=*static_cast<NativeWorld2D *>(opaque);
     if(slot>=w.capacity||!w.bodies[slot])return false;
-    try{wake_near(w,w.bodies[slot]);w.world->DestroyBody(w.bodies[slot]);w.bodies[slot]=nullptr;return true;}catch(...){return false;}
+    try{
+        auto *body=w.bodies[slot];auto *fixture=body->GetFixtureList();const bool sensor=fixture&&fixture->IsSensor();
+        uint32_t dense=0;
+        if(sensor){
+            const auto key=fixture->GetUserData().pointer;
+            if(!w.sensor_slots||!key||key>w.sensors||w.sensor_slots[key-1]!=slot)return false;
+            dense=uint32_t(key-1);
+        }
+        wake_near(w,body);w.world->DestroyBody(body);w.bodies[slot]=nullptr;
+        if(sensor){
+            const auto moved=w.sensor_slots[--w.sensors];
+            if(dense!=w.sensors){w.sensor_slots[dense]=moved;w.bodies[moved]->GetFixtureList()->GetUserData().pointer=uintptr_t(dense)+1;}
+        }
+        return true;
+    }catch(...){return false;}
 }
 float density_for(const b2Shape &shape,const RigidBody2D &b){
     if(b.motion!=Motion2D::dynamic_body)return 0;
@@ -77,10 +93,14 @@ float density_for(const b2Shape &shape,const RigidBody2D &b){
     if(!isfinite(actual.mass)||actual.mass<=0||!isfinite(actual.I)||actual.I<=0)return -1;
     return float(density);
 }
-bool add(void *opaque,uint32_t slot,const RigidBody2D &body,const Collider2D &collider,const BodyState2D &state){
+bool add(void *opaque,uint32_t slot,const RigidBody2D &body,const Collider2D &collider,const BodyState2D &state,bool sensor){
     auto &w=*static_cast<NativeWorld2D *>(opaque);
     if(slot>=w.capacity||w.bodies[slot]||!rigid_body2d_valid(body)||!collider2d_valid(collider))
         return false;
+    if(sensor&&!w.sensor_slots){
+        w.sensor_slots=static_cast<uint32_t *>(calloc(w.capacity,sizeof(uint32_t)));
+        if(!w.sensor_slots)return false;
+    }
     b2PolygonShape box;b2CircleShape circle;const b2Shape *shape{};
     if(collider.shape==Shape2D::box){box.SetAsBox(collider.dimensions.x,collider.dimensions.y);shape=&box;}
     else{circle.m_radius=collider.dimensions.x;shape=&circle;}
@@ -89,10 +109,15 @@ bool add(void *opaque,uint32_t slot,const RigidBody2D &body,const Collider2D &co
     def.linearVelocity=native(state.velocity.linear);def.angularVelocity=state.velocity.angular;
     def.linearDamping=body.linear_damping;def.angularDamping=body.angular_damping;def.userData.pointer=uintptr_t(slot)+1;
     b2FixtureDef fixture;fixture.shape=shape;fixture.density=density;fixture.friction=body.friction;
-    fixture.restitution=body.restitution;fixture.filter.categoryBits=uint16_t(body.group);fixture.filter.maskBits=uint16_t(body.mask);
+    fixture.restitution=body.restitution;fixture.isSensor=sensor;fixture.filter.categoryBits=uint16_t(body.group);fixture.filter.maskBits=uint16_t(body.mask);
     try {
         auto *created=w.world->CreateBody(&def);if(!created)return false;w.bodies[slot]=created;
-        if(!created->CreateFixture(&fixture)){remove(&w,slot);return false;}
+        auto *native_fixture=created->CreateFixture(&fixture);
+        if(!native_fixture){remove(&w,slot);return false;}
+        if(sensor){
+            native_fixture->GetUserData().pointer=uintptr_t(w.sensors)+1;
+            w.sensor_slots[w.sensors++]=slot;
+        }
         if(body.motion==Motion2D::dynamic_body&&
            (!isfinite(created->GetMass())||created->GetMass()<=0||!isfinite(created->GetInertia())||created->GetInertia()<=0)){
             remove(&w,slot);return false;
@@ -141,7 +166,7 @@ bool apply(void *opaque,uint32_t slot,const Load2D &load){
 struct RayQuery final : b2RayCastCallback {
     NativeWorld2D *w{};const Ray2D *ray{};BackendHit2D *out{};bool valid{true};
     float ReportFixture(b2Fixture *fixture,const b2Vec2 &p,const b2Vec2 &n,float fraction) override {
-        if(!matches_filter(fixture->GetFilterData(),ray->group,ray->mask))return -1;
+        if(!sensor_ray_matches(ray->sensors,fixture->IsSensor())||!matches_filter(fixture->GetFilterData(),ray->group,ray->mask))return -1;
         const auto slot=body_slot(*w,fixture->GetBody());
         if(slot==UINT32_MAX){valid=false;return 0;}
         if(!out->hit||fraction<out->fraction||
@@ -157,7 +182,7 @@ bool raycast(void *opaque,const Ray2D &ray,BackendHit2D *out){
 bool contacts(void *opaque,BackendContactVisitor2D visitor,void *user){
     auto &w=*static_cast<NativeWorld2D *>(opaque);if(!visitor)return false;
     for(auto *c=w.world->GetContactList();c;c=c->GetNext()){
-        if(!c->IsTouching()||!c->IsEnabled())continue;
+        if(!c->IsTouching()||!c->IsEnabled()||c->GetFixtureA()->IsSensor()||c->GetFixtureB()->IsSensor())continue;
         const auto a=body_slot(w,c->GetFixtureA()->GetBody()),b=body_slot(w,c->GetFixtureB()->GetBody());
         if(a==UINT32_MAX||b==UINT32_MAX)return false;
         const auto *m=c->GetManifold();b2WorldManifold world{};c->GetWorldManifold(&world);
@@ -169,9 +194,37 @@ bool contacts(void *opaque,BackendContactVisitor2D visitor,void *user){
     }
     return true;
 }
+bool overlaps(void *opaque,BackendOverlapVisitor2D visitor,void *user){
+    auto &w=*static_cast<NativeWorld2D *>(opaque);if(!visitor)return false;
+    if(!w.sensors)return true;
+    if(!w.sensor_slots)return false;
+    // Dense sensors own their native contact edges. Do not iterate every
+    // unrelated solid contact in the world. The native broad-phase graph
+    // updates at the end of Step; IsTouching may describe the pre-integration
+    // pose, so use the same Box2D overlap primitive at final native poses.
+    for(uint32_t i=0;i<w.sensors;++i){
+        const auto slot=w.sensor_slots[i];
+        if(slot>=w.capacity||!w.bodies[slot])return false;
+        auto *sensor=w.bodies[slot];
+        for(auto *edge=sensor->GetContactList();edge;edge=edge->next){
+            auto *c=edge->contact;auto *fa=c->GetFixtureA(),*fb=c->GetFixtureB();
+            if(!c->IsEnabled())continue;
+            auto *ba=fa->GetBody(),*bb=fb->GetBody();
+            const auto a=body_slot(w,ba),b=body_slot(w,bb);
+            if(a==UINT32_MAX||b==UINT32_MAX)return false;
+            // Each sensor/solid pair has one sensor edge; each sensor/sensor
+            // pair has two. Emit the latter once using the lower native slot.
+            if(fa->IsSensor()&&fb->IsSensor()&&slot!=(a<b?a:b))continue;
+            if(!b2TestOverlap(fa->GetShape(),c->GetChildIndexA(),fb->GetShape(),c->GetChildIndexB(),ba->GetTransform(),bb->GetTransform()))continue;
+            if(!visitor(user,{a,b}))return true;
+        }
+    }
+    return true;
+}
+
 }
 Backend2D box2d_backend(){
-    return {physics_backend2d_abi,sizeof(Backend2D),physics2d_rays|physics2d_contacts|physics2d_loads,
-        create,destroy,add,remove,write,read,step,raycast,contacts,apply};
+    return {physics_backend2d_abi,sizeof(Backend2D),physics2d_rays|physics2d_contacts|physics2d_loads|physics2d_sensors,
+        create,destroy,add,remove,write,read,step,raycast,contacts,apply,overlaps};
 }
 } // namespace veingine::physics

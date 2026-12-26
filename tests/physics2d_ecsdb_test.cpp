@@ -21,6 +21,14 @@ void check(bool valid,const char *label){if(!valid){fprintf(stderr,"Physics2D EC
 bool read(d::Draft *draft,lua_State *lua,const char *code){
     const bool ok=luaL_dostring(lua,code)==0&&d::draft_read_lua(draft,lua,-1);lua_settop(lua,0);return ok;
 }
+struct SeenOverlap {e::EcsEntity actor,zone;uint32_t begins{},persists{},ends{};bool valid{true};};
+bool overlap_event(void *opaque,const p::PhysicsOverlapEvent2D &event){
+    auto &v=*static_cast<SeenOverlap *>(opaque);
+    if(!((event.a==v.actor&&event.b==v.zone)||(event.a==v.zone&&event.b==v.actor))){v.valid=false;return false;}
+    switch(event.phase){case p::ContactPhase::begin:++v.begins;break;case p::ContactPhase::persist:++v.persists;break;case p::ContactPhase::end:++v.ends;break;}
+    return true;
+}
+
 }
 int main(){
     auto *w=e::ecs_create({16,24,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
@@ -40,17 +48,47 @@ int main(){
     check(d::entity_encode(db,actor,bytes,sizeof(bytes),&n)&&d::draft_decode(draft,bytes,n),"canonical ECSDB serialization");
     e::EcsEntity restored{};check(d::draft_spawn(draft,&restored)==e::ECS_OK&&d::entity_encode(db,restored,restored_bytes,sizeof(restored_bytes),&m)&&
         n==m&&!memcmp(bytes,restored_bytes,n)&&e::ecs_despawn(w,actor)==e::ECS_OK,"exact portable restored data without native cache");
-    const p::PhysicsConfig2D cfg{2,16666667,{0,-9.81f},8,3,{1000,.01f,100,.01f,10000,100,80,100,4,1000,100,100,100}};
+    // Old binding remains byte-identical; a registry with an added tag
+    // has a deliberately different schema signature and needs explicit migration.
+    const d::Binding extended[]{{&p::rigid_body2d_schema(),ids.body2d},{&p::collider2d_schema(),ids.collider2d},
+        {&p::velocity2d_schema(),ids.velocity2d},{&p::load2d_schema(),ids.load2d},{&s::transform_schema(),scene.local},
+        {&p::sensor2d_schema(),ids.sensor2d}};
+    auto *sensor_db=d::database_create(w,extended,sizeof(extended)/sizeof(*extended),4096);
+    auto *sensor_draft=d::draft_create(sensor_db);
+    check(sensor_db&&sensor_draft&&d::database_signature(db)!=d::database_signature(sensor_db)&&
+        !d::draft_decode(sensor_draft,bytes,n)&&d::entity_encode(db,restored,restored_bytes,sizeof(restored_bytes),&m)&&
+        m==n&&!memcmp(bytes,restored_bytes,n),"old binding remains byte-identical and extended signature fails closed");
+    check(d::entity_encode(sensor_db,restored,restored_bytes,sizeof(restored_bytes),&m)&&d::draft_decode(sensor_draft,restored_bytes,m),
+        "explicit re-encode decoded legacy entity in extended registry");
+    e::EcsEntity migrated{};size_t old_again{};
+    check(d::draft_spawn(sensor_draft,&migrated)==e::ECS_OK&&!e::ecs_has(w,migrated,ids.sensor2d)&&
+        d::entity_encode(db,migrated,restored_bytes,sizeof(restored_bytes),&old_again)&&old_again==n&&!memcmp(bytes,restored_bytes,n)&&
+        e::ecs_despawn(w,restored)==e::ECS_OK,"legacy semantics preserved without fabricated sensor");restored=migrated;
+    check(read(sensor_draft,lua,"return {['physics.sensor2d']={},['physics.body2d']={motion=1,group=1,mask=1},['physics.collider2d']={shape=1,['dimensions.x']=.7,['dimensions.y']=.2},transform={['position.y']=2}}"),"Lua authored native sensor tag");
+    e::EcsEntity sensor{};check(d::draft_spawn(sensor_draft,&sensor)==e::ECS_OK&&e::ecs_has(w,sensor,ids.sensor2d)&&
+        e::ecs_has(w,sensor,ids.body2d)&&!e::ecs_has(w,sensor,ids.body),"required 2D physical composition for sensor");
+    uint8_t sensor_bytes[1024]{};size_t sn{};
+    check(d::entity_encode(sensor_db,sensor,sensor_bytes,sizeof(sensor_bytes),&sn)&&d::draft_decode(sensor_draft,sensor_bytes,sn),"sensor tag canonical encode/decode");
+    e::EcsEntity zone{};check(d::draft_spawn(sensor_draft,&zone)==e::ECS_OK&&e::ecs_has(w,zone,ids.sensor2d)&&
+        d::entity_encode(sensor_db,zone,restored_bytes,sizeof(restored_bytes),&m)&&m==sn&&!memcmp(sensor_bytes,restored_bytes,sn)&&
+        e::ecs_despawn(w,sensor)==e::ECS_OK,"restore portable authored sensor exactly");
+    const p::PhysicsConfig2D cfg{3,16666667,{0,-9.81f},8,3,{1000,.01f,100,.01f,10000,100,80,100,4,1000,100,100,100},1,1};
     auto *physics=p::physics2d_create(w,scene,ids,cfg,p::box2d_backend());check(physics,"native solver from restored Lua data");
     check(p::physics2d_step(physics).status==p::PhysicsStatus::ok,"real first step");
     const auto *v=static_cast<const p::Velocity2D *>(e::ecs_get_const(w,restored,ids.velocity2d));
     const auto *load=static_cast<const p::Load2D *>(e::ecs_get_const(w,restored,ids.load2d));
     check(v&&fabsf(v->linear.y-(1.f-9.81f/60))<.002f&&load&&load->impulse.y==0,"restored physical queued impulse executed exactly once");
-    for(uint32_t i=0;i<240;++i)check(p::physics2d_step(physics).status==p::PhysicsStatus::ok,"real fixed steps");
+    SeenOverlap seen{restored,zone};
+    for(uint32_t i=0;i<240;++i){
+        check(p::physics2d_step(physics).status==p::PhysicsStatus::ok,"real fixed steps");
+        check(p::physics2d_visit_overlap_events(physics,overlap_event,&seen).status==p::PhysicsStatus::ok&&seen.valid,"actual native sensor events");
+    }
+    check(seen.begins==1&&seen.persists>0&&seen.ends==1,"fall through real native sensor then reach actual floor");
     const auto *pose=static_cast<const s::Transform *>(e::ecs_get_const(w,restored,scene.local));
     p::PhysicsHit2D hit{};
     check(pose&&fabsf(pose->translation.y-.5f)<.03f&&pose->translation.z==9&&
         p::physics2d_raycast(physics,{{0,3},{0,-2},1,1},&hit).status==p::PhysicsStatus::ok&&hit.entity==restored,"Lua entity real collision, ray and layer");
-    printf("Physics2D ECSDB: actual Lua -> %zu portable bytes -> native Box2D y=%.5f, Z layer=%.1f\n",n,double(pose->translation.y),double(pose->translation.z));
-    p::physics2d_destroy(physics);lua_close(lua);d::draft_destroy(draft);d::database_destroy(db);e::ecs_destroy(w);return 0;
+    printf("Physics2D ECSDB: actual Lua -> %zu portable bytes -> native Box2D y=%.5f, Z layer=%.1f; sensor %zu bytes, begin=%u persist=%u end=%u\n",n,double(pose->translation.y),double(pose->translation.z),sn,seen.begins,seen.persists,seen.ends);
+    check(p::physics2d_raycast(physics,{{0,3},{0,-2},1,1,p::SensorRayMode2D::only},&hit).status==p::PhysicsStatus::ok&&hit.entity==zone&&hit.sensor,"real sensor-only ray on restored entity");
+    p::physics2d_destroy(physics);lua_close(lua);d::draft_destroy(sensor_draft);d::database_destroy(sensor_db);d::draft_destroy(draft);d::database_destroy(db);e::ecs_destroy(w);return 0;
 }
