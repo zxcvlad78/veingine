@@ -1,4 +1,5 @@
 #include "veingine/renderer2d/system.hpp"
+#include "veingine/animation/atlas_player.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/query.hpp"
 #include "veingine/graphics/asset.hpp"
@@ -187,10 +188,14 @@ bool draw_slot_runs(RenderScratch &r,uint32_t count,SpriteInstanceBatch *batch,
 } // namespace
 bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsEntity camera,
                  renderer2d::SpriteInstanceBatch *batch, int width, int height, graphics::Viewport viewport,
-                 graphics::RenderError *error) {
+                 graphics::RenderError *error, const AtlasBinding *atlas) {
     if (!r || !w || !batch || !batch->vao || width <= 0 || height <= 0 || viewport.width <= 0 ||
         viewport.height <= 0 || !valid_components(w, ids))
         return graphics::detail::render_fail(error, "invalid ECS 2D render");
+    animation::AtlasReadPass atlas_pass{};
+    if(atlas&&(!animation::atlas_component_matches(w,atlas->player)||
+       !animation::atlas_read_begin(&atlas_pass,r->assets,atlas->type)))
+        return graphics::detail::render_fail(error,"invalid ECS atlas binding");
     const auto *c = static_cast<const Camera2D *>(ecs::ecs_get_const(w, camera, ids.camera));
     const auto *g =
         static_cast<const scene::GlobalTransform *>(ecs::ecs_get_const(w, camera, ids.scene.global));
@@ -205,7 +210,7 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
     ecs::EcsQuery query{};
     if (ecs::ecs_query_begin(w, {&ids.sprite, 1}, {}, &query) != ecs::ECS_OK)
         return graphics::detail::render_fail(error, "sprite query");
-    r->stats = {0, 0, 0, 0, r->stats.allocated_bytes,0};
+    r->stats = {0, 0, 0, 0, r->stats.allocated_bytes,0,0};
     uint32_t count = 0;
     // The AssetServer is not pumped/released during this exclusive draw.
     // Reuse the most recent exact handle only inside this pass, including
@@ -222,6 +227,11 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
             static_cast<const scene::GlobalTransform *>(ecs::ecs_batch_column_const(&rows, ids.scene.global, &gs));
         if (!sprites || !transforms || ss != sizeof(Sprite2D) || gs != sizeof(scene::GlobalTransform))
             return graphics::detail::render_fail(error, "sprite missing global transform");
+        size_t as{};
+        const auto *players=atlas?static_cast<const animation::AtlasPlayer *>(
+            ecs::ecs_batch_column_const(&rows,atlas->player,&as)):nullptr;
+        if(players&&as!=sizeof(animation::AtlasPlayer))
+            return graphics::detail::render_fail(error,"invalid ECS atlas player column");
         scene::VisibilityBatch visibility{};
         const bool prepared=scene::scene_visibility_batch(rows,ids.scene,&visibility);
         for (uint32_t i = 0; i < rows.count; ++i) {
@@ -242,6 +252,13 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
             renderer2d::SpriteInstance instance{};
             if (!project_sprite(sprites[i], transforms[i].matrix, cam, cos_rotation, sin_rotation, &instance))
                 return graphics::detail::render_fail(error, "invalid sprite component");
+            if(players){
+                animation::AtlasRect uv{};
+                if(!animation::atlas_read_rect(&atlas_pass,players[i],&uv)){
+                    ++r->stats.unavailable;continue;
+                }
+                instance.uv_min={uv.u0,uv.v0};instance.uv_max={uv.u1,uv.v1};
+            }
             if (offscreen(instance, width, height)) {
                 ++r->stats.culled;
                 continue;
@@ -253,6 +270,7 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
             r->sprite_instances[count++] = instance;
         }
     }
+    r->stats.atlas_lookups=atlas_pass.lookups;
     if (status != ecs::ECS_END)
         return graphics::detail::render_fail(error, "stale sprite query");
     const bool sorted = algorithm::radix_sort_u64(r->sprites, count, [](const SpriteKey &key) {

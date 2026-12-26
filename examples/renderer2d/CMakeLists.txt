@@ -21,7 +21,7 @@ if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS) AND VE
 endif()
 
 add_executable(veingine_ecs_scene2d ecs_sprites.cpp)
-target_link_libraries(veingine_ecs_scene2d PRIVATE veingine::platform veingine::renderer2d)
+target_link_libraries(veingine_ecs_scene2d PRIVATE veingine::platform veingine::renderer2d veingine::animation)
 target_compile_options(veingine_ecs_scene2d PRIVATE -Wall -Wextra -Wpedantic)
 set_target_properties(veingine_ecs_scene2d PROPERTIES CXX_EXTENSIONS OFF)
 if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS) AND VEINGINE_GPU_TESTS)
@@ -30,6 +30,7 @@ if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS) AND VE
     add_test(NAME veingine_ecs_scene2d_sparse_affine COMMAND veingine_ecs_scene2d --sprites 10000 --visible 100 --frames 15 --size 256 --scrambled-order --mixed-pose)
     add_test(NAME veingine_ecs_scene2d_texture_slots COMMAND veingine_ecs_scene2d --sprites 1024 --textures 8 --slots 8 --overlap --scrambled-order --frames 15 --size 256)
     add_test(NAME veingine_ecs_scene2d_slot_limit COMMAND veingine_ecs_scene2d --sprites 1024 --textures 8 --slots 4 --overlap --frames 15 --size 256)
-    set_tests_properties(veingine_ecs_scene2d veingine_ecs_scene2d_scrambled veingine_ecs_scene2d_sparse_affine
+    add_test(NAME veingine_ecs_scene2d_animated COMMAND veingine_ecs_scene2d --sprites 1024 --animated --frames 15 --size 256)
+    set_tests_properties(veingine_ecs_scene2d_animated veingine_ecs_scene2d veingine_ecs_scene2d_scrambled veingine_ecs_scene2d_sparse_affine
                          veingine_ecs_scene2d_texture_slots veingine_ecs_scene2d_slot_limit PROPERTIES TIMEOUT 20)
 endif()

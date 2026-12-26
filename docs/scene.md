@@ -425,3 +425,91 @@ tiles. The capture is packed row-major float32 depth covering the entire
 horizontal atlas. The sample uses a distinct scene layout from the
 single-volume benchmark, so the two are not an equivalent-quality
 performance comparison.
+
+## Variable-duration atlas animation (optional renderer2d binding)
+
+An animated sprite is still an ordinary `Sprite2D` with its authored
+texture, size, anchor, transform, tint, blend and painter order. Add an
+`animation::AtlasPlayer` component only to entities that use a clip.
+The animation module owns timeline sampling and AssetServer owns the
+immutable clip; the renderer only overrides the instance UV, never
+changes the original sprite component. A sprite without a player
+renders normally. A player with an unavailable/stale asset does not
+render until a successful update, rather than silently showing another
+frame. Both ordinary and multi-texture batching retain painter order.
+
+The `VATL` asset stream is portable little-endian, with no native
+pointers or struct padding. In order:
+- four ASCII bytes `VATL`, u32 version 1, nonzero u32 clip count;
+- per clip: nonzero u32 frame count;
+- per frame: five IEEE754 f32 values, duration in seconds, u0, v0, u1, v1.
+  Duration must be positive; normalized UVs form a positive-area
+  rectangle within [0,1]. No trailing bytes.
+The loader validates the complete stream, including cumulative time
+representability, before allocating. Resident frames retain just the
+derived double end times and UVs, not a second duration list. Clip
+indices are zero-based in file order. Atlas texture and filtering are
+independently authored; use padding/gutters for filtered frame edges.
+
+A data-authoring example (fixture only, no engine hardcoded content):
+```python
+import struct
+clips = [
+    [(0.125, 0.0, 0.0, 0.25, 1.0),
+     (0.375, 0.25, 0.0, 0.5, 1.0),
+     (0.5, 0.5, 0.0, 0.75, 1.0)],
+]
+with open("walk.vatl", "wb") as stream:
+    stream.write(struct.pack("<4sII", b"VATL", 1, len(clips)))
+    for clip in clips:
+        stream.write(struct.pack("<I", len(clip)))
+        for frame in clip:
+            stream.write(struct.pack("<5f", *frame))
+```
+
+Register the native loader once per AssetServer using
+`asset_register(server, animation::atlas_asset_loader(), &atlas_type)`
+and the ECS component using `animation::atlas_register(world, &player_id)`.
+Request the .vatl through ordinary disk/memory/packed AssetServer APIs.
+The enclosing asset owner retains its handle while players use it.
+Initialize each player explicitly (including rate/loop/playing);
+bare zero-initialized ECS rows are not authored players.
+
+```cpp
+animation::AtlasPlayer player{};
+player.atlas = retained_clip_handle;
+player.clip = authored_clip_index;
+ecs::ecs_add(world, entity, player_id, &player);
+
+// Owner pump and all component edits precede the read phase.
+animation::atlas_update(world, player_id, server, atlas_type, dt_seconds);
+renderer2d::AtlasBinding binding{player_id, atlas_type};
+renderer2d::render_draw(scratch, world, render_components, camera, batch,
+                        width, height, viewport, error, &binding);
+```
+
+Intervals are half-open: on a boundary choose the next frame, on loop
+end wrap to frame zero; nonlooping end clamps to the last frame for
+its full authored duration. Negative rate plays backward; pause
+preserves the phase, including when seeking via `time` followed by an
+update at dt=0. Invalid dt does not mutate players; an individual
+invalid/stale clip or nonfinite player value clears its readiness.
+The published revision must match the sample; a failed reload keeps
+the old resident revision, a successful reload requires another update.
+AssetServer mutation must not overlap ECS animation or rendering.
+`AtlasReadPass` is a stack-scoped borrowed read cache, not an asset
+lease: do not copy it into components or hold it across pump/release.
+There is no per-player heap, per-frame atlas parsing or duplicated
+sprite payload. The current native component is not a portable
+ECSDB save/network schema; serialize authored asset references and
+phase through a future explicit stable-reference codec, never raw
+AssetHandles or cached frame/revision.
+
+Actual diagnostic benchmark:
+```sh
+./out/ecs2d/veingine_ecs_scene2d --animated --sprites 100000 --frames 30 --size 512 --rgba animated.rgba
+```
+This advances real ECS players and verifies actual sprite submissions
+and framebuffer pixels. It reports animation-update timings separately
+from renderer submission/completion and actual atlas handle resolutions;
+neither alone is game FPS.
