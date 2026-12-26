@@ -25,7 +25,7 @@ bool config_valid(const PhysicsConfig &cfg) {
     const auto &l=cfg.limits;
     if(!cfg.max_bodies||cfg.max_query_hits>cfg.max_bodies||!cfg.fixed_step_ns||cfg.fixed_step_ns>1000000000ULL||!cfg.solver_iterations||
        cfg.solver_iterations>INT_MAX||!limits_valid(l,cfg.fixed_step_ns,cfg.max_constraint_anchor)||
-       !speed_bounded(cfg.gravity,l.max_acceleration)||!nonnegative(cfg.ccd_allowed_penetration)||cfg.ccd_allowed_penetration>l.max_extent||!nonnegative(cfg.contact_release_distance)||cfg.contact_release_distance>l.max_extent||
+       !linear_cast_config_valid(cfg.linear_cast)||!speed_bounded(cfg.gravity,l.max_acceleration)||!nonnegative(cfg.ccd_allowed_penetration)||cfg.ccd_allowed_penetration>l.max_extent||!nonnegative(cfg.contact_release_distance)||cfg.contact_release_distance>l.max_extent||
        (!cfg.max_contact_pairs&&cfg.contact_release_distance!=0)||
        (cfg.max_constraints? !positive(cfg.max_constraint_anchor):cfg.max_constraint_anchor!=0)||
        (cfg.mesh_colliders.max_shapes?
@@ -89,7 +89,7 @@ bool body_matches(const Slot &s,const Row &r,bool sensor){
 }
 }
 bool physics_backend_valid(const Backend3D &b){
-    return b.version==physics_backend_abi&&b.size==sizeof(Backend3D)&&!(b.capabilities&~physics_capabilities_v13)&&
+    return b.version==physics_backend_abi&&b.size==sizeof(Backend3D)&&!(b.capabilities&~physics_capabilities_v15)&&
        b.create&&b.destroy&&b.add&&b.remove&&b.write&&b.read&&b.step&&
        bool(b.capabilities&physics_rays)==bool(b.raycast)&&bool(b.capabilities&physics_contacts)==bool(b.contacts)&&
        bool(b.capabilities&physics_loads)==bool(b.apply_load)&&
@@ -103,6 +103,7 @@ bool physics_backend_valid(const Backend3D &b){
        (!b.prepare_compound||b.add_compound)&&
        bool(b.capabilities&physics_sensors)==bool(b.overlaps)&&
        bool(b.capabilities&physics_sweeps)==bool(b.sweep)&&bool(b.capabilities&physics_ccd)==bool(b.configure_ccd)&&
+       bool(b.capabilities&physics_ccd_linear_cast)==bool(b.configure_linear_cast)&&
        bool(b.capabilities&physics_volume_queries)==bool(b.query_overlap)&&
        (!(b.capabilities&physics_triangle_edges)||(b.capabilities&physics_triangle_mesh))&&
        (!(b.capabilities&physics_single_batch)||(b.capabilities&physics_constraints));
@@ -121,6 +122,7 @@ PhysicsWorld *physics_create(ecs::EcsWorld *ecs,const scene::SceneComponents &s,
        (config.max_overlap_pairs&&!(backend.capabilities&physics_sensors))||
        (config.max_query_hits&&!(backend.capabilities&physics_volume_queries))||
        (config.ccd_allowed_penetration&&!(backend.capabilities&physics_ccd))||
+       (config.linear_cast.threshold_fraction&&!(backend.capabilities&physics_ccd_linear_cast))||
        (config.max_contact_pairs&&!(backend.capabilities&physics_contacts))||
        (config.mesh_colliders.max_shapes&&(!(backend.capabilities&(config.mesh_colliders.max_triangles?triangle_mesh_capability(config.mesh_colliders.triangle_surface):physics_convex_mesh_any))||
           !assets::asset_type_matches(config.mesh_colliders.server,config.mesh_colliders.type,assets::mesh_source_type_tag())))||

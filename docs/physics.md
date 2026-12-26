@@ -32,7 +32,7 @@ Do not conflate an isolated rigid-body benchmark with 100k RTS gameplay.
   - [Authored continuous collision detection](#authored-continuous-collision-detection)
 - [Independent ECS constraints (introduced in ABI 4)](#independent-ecs-constraints-introduced-in-abi-4)
   - [Solver partition and the heavily jointed workload](#solver-partition-and-the-heavily-jointed-workload)
-- [Actual convex collision mesh (introduced in ABI 5, current ABI 14)](#actual-convex-collision-mesh-introduced-in-abi-5-current-abi-14)
+- [Actual convex collision mesh (introduced in ABI 5, current ABI 15)](#actual-convex-collision-mesh-introduced-in-abi-5-current-abi-15)
 - [Actual static concave triangle collision mesh (ABI 6)](#actual-static-concave-triangle-collision-mesh-abi-6)
   - [Geometry edits and sleeping contact support](#geometry-edits-and-sleeping-contact-support)
   - [Explicit internal edge policy](#explicit-internal-edge-policy)
@@ -76,15 +76,15 @@ project can pass `-DVEINGINE_PHYSICS=ON`; with all native options OFF
 compiles only the generic engine contracts. Without Bullet or another real
 3D backend, a 3D world cannot be created. There is no fake fallback. External engines must
 implement the documented `Backend3D` ABI table and declare optional
-capabilities. The current ABI 14 table is a versioned same-process C++
+capabilities. The current ABI 15 table is a versioned same-process C++
 contract, not yet a dynamic C# or C ABI plugin loader.
 
 ## Ownership and the fixed tick
 
 1. Register scene components, then `physics_register(ecs, scene_ids, &ids)` once.
    The same expanded mapping registers both 3D and 2D component IDs
-   (20 physical IDs plus four scene IDs, including both optional sensor/CCD components and 2D joint descriptors); declare
-   `ids.body2d`, `ids.sensor` and `ids.ccd` Read in a 3D scheduler system as well as existing
+   (21 physical IDs plus four scene IDs, including optional sensor/CCD components and 2D joint descriptors); declare
+   `ids.body2d`, `ids.sensor`, `ids.ccd` and `ids.ccd_linear_cast` Read in a 3D scheduler system as well as existing
    body/compound child access (including `ids.compound_child2d` Read). A dual 2D+3D body or 2D body marked as a
    3D compound child fails preflight before native mutation in either world.
    No additional 2D native context is created by a 3D world.
@@ -212,7 +212,7 @@ from the unchanged ECS with a suitable budget. A rejected preflight does not
 alter the previously committed event snapshot, and faulted worlds cannot expose
 partial contact events.
 
-This works through the current ABI 14 `contacts(context, max_separation, visitor,
+This works through the current ABI 15 `contacts(context, max_separation, visitor,
 user)` callback: backend reports actual points at or below the requested signed
 separation in metres. Only actual touching/penetrating points (`<=0`) can
 create Begin. Author `contact_release_distance` (metres, zero exact) to keep an
@@ -463,7 +463,7 @@ the physics step:
 ./out/physics-demo/veingine_physics_demo --bodies 1000 --ticks 180 --volume-probes 1000 --volume-broad-repeats 32 --contact-events --profile-solver
 ```
 
-### Authored continuous collision detection
+### Authored swept-sphere continuous collision detection
 
 `physics.ccd3d` (`Ccd3D`, sparse; `ccd_schema()`) requires the actual
 3D body and its transitively required collider, velocity and transform.
@@ -480,7 +480,7 @@ disables it. Author both positive, finite fields in metres:
 
 `PhysicsConfig.ccd_allowed_penetration` is explicit world-local native CCD
 tolerance in metres, zero default, nonnegative and strictly smaller than
-every enabled proxy radius. Native CCD is a **translated sphere proxy**
+every enabled proxy radius. This Bullet CCD is a **translated sphere proxy**
 even on box/capsule bodies; unlike the public oriented primitive sweep
 query, it does not promise exact full-shape, rotating, arbitrary mesh, or
 moving-versus-moving continuous geometry. Dynamic hull/compound CCD is
@@ -510,7 +510,7 @@ component is removed, with no widened per-body core row or duplicated
 numeric state. Unchanged native scalars do not get rewritten; native
 slot retirement clears its CCD state. `PhysicsStats.ccd_bodies` reports
 only the committed successful tick. A backend without `physics_ccd`
-rejects authored CCD rather than silently pretending to support it.
+rejects the authored swept-sphere policy rather than silently pretending to support it.
 
 Bullet creates internal predictive contact manifolds for this CCD
 algorithm. They are not touching-contact events: use the actual native
@@ -542,6 +542,55 @@ The example verifies all dynamic local poses/velocities, real active pairs,
 expected CCD count, then actual nearest sweep identity/fraction/target
 point for every requested probe. It reports isolated CPU solver/adapter
 timings and cold/warm native query timings, not GPU or game FPS.
+
+### Authored full-shape linear cast CCD (ABI 15)
+
+A separate sparse marker, physics.ccd_linear_cast3d (ids.ccd_linear_cast,
+ccd_linear_cast_schema()), explicitly selects native full-shape linear
+translation. It is not a replacement for the Bullet metre-valued Ccd3D
+component. The marker requires the same actual 3D body and transitive
+collider/velocity/Transform. The two policies are mutually exclusive on one
+entity. A backend must advertise physics_ccd_linear_cast and implement
+configure_linear_cast; a world must author PhysicsConfig::linear_cast
+with a positive threshold fraction and a penetration fraction from zero to
+one (both zero disables the world feature). Jolt's actual inner radius is
+the sphere/capsule radius or smallest box half extent. Threshold is a
+fraction of that radius per fixed step; allowed penetration is the authored
+fraction capped by native ordinary solver penetration slop (Jolt 5.7.0
+default 0.02 m). It is not ccd_allowed_penetration from Bullet.
+
+```lua
+return {
+  ["physics.ccd_linear_cast3d"] = {},
+  ["physics.body3d"] = {motion=2, mass=2, group=1, mask=1},
+  ["physics.collider3d"] = {shape=2, ["dimensions.x"]=.15},
+  ["physics.velocity3d"] = {["linear.x"]=120},
+  transform = {["position.x"]=-1}
+}
+```
+
+Jolt supports actual dynamic solid primitive sources, including box and
+capsule full-shape geometry, and actual admitted native solid targets
+(including compound and CCW triangle mesh). The initial source capability
+does not include hull/compound sources, static/kinematic sources or
+sensors. Linear cast is not an exact rotational sweep or a guarantee for
+every possible movement/target combination. Native relative CCD on
+two translating dynamic bodies, sensor and bilateral layer filters, and
+linked-pair exclusion are verified. No synthetic public contact impulse,
+swept sensor or fake velocity clamp is published. If solver results exceed
+the authored operating limits, the native world faults and the ECS/loads
+are not committed.
+
+The shared Schema/ECSDB registry owns the marker as zero-size presence,
+not a new numeric duplicate. Adding a binding changes the signature; old
+registries preserve old bytes, explicit migration retains old proxy
+values and absence of the new tag. Legacy formats are never interpreted
+as native linear cast. A canonical snapshot restores the marker in a
+separate candidate world and actual native simulation. The caller must
+include the actual world policy in its content compatibility signature.
+The common slot tracks only a one-byte derived CCD mode; enable/disable
+native quality in place and configure only on tag addition/replacement.
+Current active-burst example and measured limitations: [Jolt guide](physics-jolt.md#native-full-shape-linear-cast-ccd-abi-15).
 
 ## Independent ECS constraints (introduced in ABI 4)
 
@@ -581,7 +630,7 @@ positive finite `max_constraint_anchor` (magnitude in metres). With budget
 zero, no joint arrays/backend joint table are allocated and authored joints
 are explicitly rejected as unsupported rather than silently ignored. The
 solver advertises `physics_constraints` iff both versioned callbacks are
-present; ABI 3–13 tables do not match the current ABI 14. Every actual constraint sparse row
+present; ABI 3–14 tables do not match the current ABI 15. Every actual constraint sparse row
 is preflighted for explicit parameters, relation presence, nonzero distinct
 in-world indices, finite anchors and frames, and live endpoint motion. If an
 exact endpoint generation or its body component disappears, the relation
@@ -662,7 +711,7 @@ collision checks. Results are workload-specific real rigid body tests, not
 
 The 2D distance and revolute joints (introduced in ABI 3, current ABI 8) share the same ECS-local `ConstraintBodies` relation and bounded generation-qualified joint cache. `ConstraintBodies3D` remains a source-compatible alias. Do not attach both joint descriptors to a single entity; either world rejects that composition. See [Physics 2D](physics2d.md).
 
-## Actual convex collision mesh (introduced in ABI 5, current ABI 14)
+## Actual convex collision mesh (introduced in ABI 5, current ABI 15)
 
 A convex body uses `Collider3D{Shape3D::convex_mesh, {}, margin}` and
 the sparse `MeshColliderSource3D` on the same entity. Its typed, portable
@@ -679,7 +728,7 @@ the component uses it. No renderer or GPU asset is required.
   vertices per shape. Zero shapes disables the feature and allocates no
   per-body mesh cache. A backend advertises `physics_convex_mesh` for
   outward-margin support or `physics_convex_mesh_zero_margin` for exact
-  zero-margin hulls, with the current ABI 14 shared mesh callback.
+  zero-margin hulls, with the current ABI 15 shared mesh callback.
 - Collision geometry is the convex hull of all local source positions
   (in metres). Both CPU vertex layouts are supported; indices and render
   attributes do not affect a convex hull. One frame only. This shape is not a
@@ -946,7 +995,7 @@ The independently versioned 2D ABI 8 uses the same bounded parent-index/counting
 
 Follow-up: other constraint types, articulated mechanisms, nested/static
 triangle compound semantics if required, additional rotating/multi-hit or
-asset-shaped queries, advanced CCD beyond the documented proxy, additional
+asset-shaped queries, advanced CCD beyond the documented native policies, additional
 2D geometry/joints/opt-in native continuous motion, native OS coverage and
 comparison of backend threading/performance. The RTS does not automatically
 gain expensive physics on every agent. Cross-platform or network deterministic

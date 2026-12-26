@@ -236,6 +236,48 @@ bool verify_sweeps(Demo &d,const s::SceneComponents &scene,float radius){
         double(samples[ex::percentile_index(warm,50)])/1000,double(samples[ex::percentile_index(warm,95)])/1000);
     return true;
 }
+// Deliberate active CCD stress fixture: reset each authored body outside
+// the measured fixed-step callback; every burst must cross a genuinely thin
+// slab if discrete, or stop at the real surface with native cast enabled.
+constexpr float burst_height=.6f,burst_speed=90.f,burst_floor_half=.05f;
+bool reset_cast_burst(Demo &d,const s::SceneComponents &scene,const p::PhysicsComponents &ids,uint32_t expected){
+    e::EcsQuery q{};if(e::ecs_query_begin(d.ecs,{&ids.body,1},{},&q)!=e::ECS_OK)return false;
+    e::EcsBatch b{};e::EcsStatus status{};uint32_t count=0;
+    while((status=e::ecs_query_next(&q,&b))==e::ECS_OK){
+        size_t body_stride{},pose_stride{},velocity_stride{};
+        const auto *body=static_cast<const p::RigidBody3D *>(e::ecs_batch_column_const(&b,ids.body,&body_stride));
+        auto *pose=static_cast<s::Transform *>(e::ecs_batch_column(&b,scene.local,&pose_stride));
+        auto *velocity=static_cast<p::Velocity3D *>(e::ecs_batch_column(&b,ids.velocity,&velocity_stride));
+        if(!body||!pose||!velocity||body_stride!=sizeof(*body)||pose_stride!=sizeof(*pose)||velocity_stride!=sizeof(*velocity))return false;
+        for(uint32_t i=0;i<b.count;++i)if(body[i].motion==p::Motion3D::dynamic_body){
+            pose[i].translation.y=burst_height;pose[i].rotation={0,0,0,1};velocity[i]={{0,-burst_speed,0},{}};++count;
+        }
+    }
+    return status==e::ECS_END&&count==expected;
+}
+bool verify_cast_burst(Demo &d,const s::SceneComponents &scene,const p::PhysicsComponents &ids,uint32_t expected,uint32_t ccd_expected,float radius){
+    e::EcsQuery q{};if(e::ecs_query_begin(d.ecs,{&ids.body,1},{},&q)!=e::ECS_OK)return false;
+    e::EcsBatch b{};e::EcsStatus status{};uint32_t count=0,stopped=0;
+    while((status=e::ecs_query_next(&q,&b))==e::ECS_OK){
+        size_t body_stride{},pose_stride{},velocity_stride{};
+        const auto *body=static_cast<const p::RigidBody3D *>(e::ecs_batch_column_const(&b,ids.body,&body_stride));
+        const auto *pose=static_cast<const s::Transform *>(e::ecs_batch_column_const(&b,scene.local,&pose_stride));
+        const auto *velocity=static_cast<const p::Velocity3D *>(e::ecs_batch_column_const(&b,ids.velocity,&velocity_stride));
+        if(!body||!pose||!velocity||body_stride!=sizeof(*body)||pose_stride!=sizeof(*pose)||velocity_stride!=sizeof(*velocity))return false;
+        for(uint32_t i=0;i<b.count;++i)if(body[i].motion==p::Motion3D::dynamic_body){
+            const bool cast=e::ecs_has(d.ecs,b.entities[i],ids.ccd_linear_cast);
+            const float altitude=pose[i].translation.y,speed=velocity[i].linear.y;
+            // Tagless bodies must entirely clear the floor, not merely
+            // penetrate it; tagged bodies must retain actual solver response.
+            if(cast?(fabsf(altitude-radius)>.05f||fabsf(speed)>.1f):
+                    (altitude+radius>=-2*burst_floor_half||speed>-80.f)){
+                fprintf(stderr,"Burst body %u cast=%d altitude=%.6f speed=%.6f\n",b.entities[i].index,int(cast),double(altitude),double(speed));return false;
+            }
+            stopped+=cast;++count;
+        }
+    }
+    return status==e::ECS_END&&count==expected&&stopped==ccd_expected;
+}
 struct Contacts {e::EcsEntity floor;uint32_t count{};};
 bool count_contact(void *opaque,const p::PhysicsContact3D &c){
     auto &ctx=*static_cast<Contacts *>(opaque);if(c.a==ctx.floor||c.b==ctx.floor)++ctx.count;return true;
@@ -244,13 +286,14 @@ bool count_contact(void *opaque,const p::PhysicsContact3D &c){
 int main(int argc,char **argv){
     uint32_t bodies=64,ticks=180,release_mm=0,mesh_shapes=0,mesh_margin_mm=20,triangle_grid=0,compound_children=0,compound_gap_mm=0,sensor_stride=0,ccd_stride=0,ccd_threshold_mm=0,ccd_radius_mm=0,sweep_probes=0,volume_probes=0,volume_broad_repeats=0;bool track=false,profile=false,single_batch=false,compound_mesh=false;
     p::ConstraintKind3D joints=p::ConstraintKind3D::invalid;
-    bool use_jolt=false,triangle_front_faces=false;
+    bool use_jolt=false,triangle_front_faces=false,linear_burst=false,linear_penetration_set=false;
+    uint32_t linear_stride=0,linear_threshold=0,linear_penetration=0;
     uint32_t grid_reference_bodies=0,grid_first_body=0;
     p::SolverResources3D resources{};
 
     for(int i=1;i<argc;++i){
         if(!strcmp(argv[i],"--bodies")&&i+1<argc){if(!veingine::examples::bounded_decimal(argv[++i],100000,&bodies)||!bodies)return 2;}
-        else if(!strcmp(argv[i],"--ticks")&&i+1<argc){if(!veingine::examples::bounded_decimal(argv[++i],1000,&ticks)||ticks<180)return 2;}
+        else if(!strcmp(argv[i],"--ticks")&&i+1<argc){if(!veingine::examples::bounded_decimal(argv[++i],1000,&ticks)||!ticks)return 2;}
         else if(!strcmp(argv[i],"--mesh-shapes")&&i+1<argc){if(!veingine::examples::bounded_decimal(argv[++i],10000,&mesh_shapes)||!mesh_shapes)return 2;}
         else if(!strcmp(argv[i],"--mesh-margin-mm")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],1000,&mesh_margin_mm))return 2;}
         else if(!strcmp(argv[i],"--triangle-grid")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],256,&triangle_grid)||!triangle_grid)return 2;}
@@ -264,6 +307,10 @@ int main(int argc,char **argv){
         else if(!strcmp(argv[i],"--ccd-stride")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&ccd_stride)||!ccd_stride)return 2;}
         else if(!strcmp(argv[i],"--ccd-threshold-mm")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&ccd_threshold_mm)||!ccd_threshold_mm)return 2;}
         else if(!strcmp(argv[i],"--ccd-radius-mm")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&ccd_radius_mm)||!ccd_radius_mm)return 2;}
+        else if(!strcmp(argv[i],"--linear-cast-stride")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&linear_stride)||!linear_stride)return 2;}
+        else if(!strcmp(argv[i],"--linear-cast-threshold-permille")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],1000,&linear_threshold)||!linear_threshold)return 2;}
+        else if(!strcmp(argv[i],"--linear-cast-penetration-permille")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],1000,&linear_penetration))return 2;linear_penetration_set=true;}
+        else if(!strcmp(argv[i],"--linear-cast-burst"))linear_burst=true;
         else if(!strcmp(argv[i],"--sweep-probes")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&sweep_probes)||!sweep_probes)return 2;}
         else if(!strcmp(argv[i],"--volume-probes")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&volume_probes)||!volume_probes)return 2;}
         else if(!strcmp(argv[i],"--volume-broad-repeats")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],1000,&volume_broad_repeats)||!volume_broad_repeats)return 2;}
@@ -294,6 +341,10 @@ int main(int argc,char **argv){
        (triangle_grid&&use_jolt&&!triangle_front_faces)||
        (compound_gap_mm&&!compound_children)||(release_mm&&!track)||mesh_shapes>bodies||(mesh_shapes&&triangle_grid)||(compound_children&&mesh_shapes)||(compound_mesh&&(!compound_children||triangle_grid)))return 2;
     const bool constrained=joints!=p::ConstraintKind3D::invalid;
+    if((!linear_burst&&ticks<180)||(linear_burst&&ticks<2)||
+       ((linear_stride||linear_threshold||linear_penetration_set||linear_burst)&&
+        (!use_jolt||!linear_threshold||!linear_penetration_set||(!linear_stride&&!linear_burst)||ccd_stride||ccd_threshold_mm||ccd_radius_mm||constrained||mesh_shapes||compound_children||sensor_stride))||
+       (linear_burst&&(triangle_grid||sweep_probes||volume_probes||volume_broad_repeats||track)))return 2;
     if(use_jolt){
 #if !defined(VEINGINE_PHYSICS_HAS_JOLT)
         fprintf(stderr,"Jolt backend was not configured\n");return 2;
@@ -308,10 +359,13 @@ int main(int argc,char **argv){
         (sweep_probes&&(sweep_probes>bodies||constrained||mesh_shapes||compound_children))||
         ((volume_probes||volume_broad_repeats)&&(volume_probes>bodies||constrained||mesh_shapes||compound_children||sensor_stride)))return 2;
     const uint32_t sensors=sensor_stride?(bodies+sensor_stride-1)/sensor_stride:0;
-    const uint32_t ccd_bodies=ccd_stride?(bodies+ccd_stride-1)/ccd_stride:0;
+    const uint32_t ccd_bodies=ccd_stride?(bodies+ccd_stride-1)/ccd_stride:linear_stride?(bodies+linear_stride-1)/linear_stride:0;
+    const p::LinearCastConfig3D authored_linear{float(linear_threshold)*.001f,float(linear_penetration)*.001f};
     const p::Ccd3D authored_ccd{float(ccd_threshold_mm)*.001f,float(ccd_radius_mm)*.001f};
     const uint32_t entity_capacity=bodies+1+sensors+(constrained?bodies:0)+bodies*compound_children;
-    constexpr float spawn_height=4,ball_radius=.4f;const float floor_height=triangle_grid?0.f:-.5f;
+    constexpr float ball_radius=.4f;
+    const float spawn_height=linear_burst?burst_height:4.f,floor_half=linear_burst?burst_floor_half:.5f;
+    const float floor_height=triangle_grid?0.f:-floor_half;
     const float expected_y=constrained?spawn_height:ball_radius;
     Demo d{};d.track_contacts=track;d.step_ns=16666667;d.sample_capacity=ticks;
     d.samples=static_cast<uint64_t *>(calloc(ticks,sizeof(uint64_t)));
@@ -359,11 +413,11 @@ int main(int argc,char **argv){
             if(backend.prepare_mesh){profiled_prepare_mesh=backend.prepare_mesh;backend.prepare_mesh=measured_prepare_mesh;}
             if(backend.prepare_compound){profiled_prepare_compound=backend.prepare_compound;backend.prepare_compound=measured_prepare_compound;}
         }
-        cfg.solver_resources=resources;
+        cfg.solver_resources=resources;cfg.linear_cast=authored_linear;
         d.physics=p::physics_create(d.ecs,scene,ids,cfg,backend);if(!d.physics)break;
         failure="spawn static floor";
         const p::RigidBody3D ground{p::Motion3D::static_body,0,.7f,0,0,0,1,1};
-        const p::Collider3D floor_shape=triangle_grid?p::Collider3D{p::Shape3D::triangle_mesh,{},0}:p::Collider3D{p::Shape3D::box,{extent,.5f,extent},.01f};
+        const p::Collider3D floor_shape=triangle_grid?p::Collider3D{p::Shape3D::triangle_mesh,{},0}:p::Collider3D{p::Shape3D::box,{extent,floor_half,extent},.01f};
         if(!spawn(d,scene,ids,ground,floor_shape,{0,floor_height,0},&floor))break;
         if(triangle_grid){
             p::MeshColliderSource3D source{};memcpy(source.path,ex::grid_key,sizeof(ex::grid_key));source.handle=d.meshes.handles[0];
@@ -379,6 +433,7 @@ int main(int argc,char **argv){
             const p::Collider3D shape=compound_children?p::Collider3D{p::Shape3D::compound,{},0}:mesh_shapes?p::Collider3D{p::Shape3D::convex_mesh,{},float(mesh_margin_mm)*.001f}:p::Collider3D{p::Shape3D::sphere,{ball_radius,0,0},0};
             if(!spawn(d,scene,ids,ball,shape,{x,spawn_height,z},&entity))break;
             if(ccd_stride&&spawned%ccd_stride==0&&e::ecs_add(d.ecs,entity,ids.ccd,&authored_ccd)!=e::ECS_OK)break;
+            if(linear_stride&&spawned%linear_stride==0&&e::ecs_add(d.ecs,entity,ids.ccd_linear_cast,nullptr)!=e::ECS_OK)break;
             if(spawned<target_count)d.probe_targets[spawned]=entity;
             if(d.grid_origins){if(entity.index>=d.grid_origin_count)break;d.grid_origins[entity.index]={x,spawn_height,z};}
             if(mesh_shapes){
@@ -427,7 +482,7 @@ int main(int argc,char **argv){
         failure="create fixed scheduler";
         sch::Access access[]{{ids.body,sch::AccessMode::Read},{ids.collider,sch::AccessMode::Read},
             {ids.velocity,sch::AccessMode::Write},{scene.local,sch::AccessMode::Write},{scene.parent,sch::AccessMode::Read},{ids.load,sch::AccessMode::Write},
-            {ids.constraint,sch::AccessMode::Read},{ids.constraint_bodies,sch::AccessMode::Read},{ids.mesh_source,sch::AccessMode::Read},{ids.compound_child,sch::AccessMode::Read},{ids.compound_child2d,sch::AccessMode::Read},{ids.body2d,sch::AccessMode::Read},{ids.sensor,sch::AccessMode::Read},{ids.ccd,sch::AccessMode::Read},{ids.constraint2d,sch::AccessMode::Read}};
+            {ids.constraint,sch::AccessMode::Read},{ids.constraint_bodies,sch::AccessMode::Read},{ids.mesh_source,sch::AccessMode::Read},{ids.compound_child,sch::AccessMode::Read},{ids.compound_child2d,sch::AccessMode::Read},{ids.body2d,sch::AccessMode::Read},{ids.sensor,sch::AccessMode::Read},{ids.ccd,sch::AccessMode::Read},{ids.ccd_linear_cast,sch::AccessMode::Read},{ids.constraint2d,sch::AccessMode::Read}};
         constexpr uint32_t access_count=sizeof(access)/sizeof(*access);
         d.schedule=sch::schedule_create(d.ecs,nullptr,{1,access_count,0});if(!d.schedule)break;
         for(uint32_t i=1;i<access_count;++i){const auto a=access[i];uint32_t j=i;while(j&&access[j-1].component>a.component){access[j]=access[j-1];--j;}access[j]=a;}
@@ -438,7 +493,13 @@ int main(int argc,char **argv){
         failure="execute fixed loop and publish scene hierarchy";
         loop::LoopState state{};const auto callbacks=sch::schedule_callbacks(d.schedule);
         if(loop::loop_init(&state,{d.step_ns,d.step_ns,1,0},0)!=loop::LOOP_OK)break;
-        for(uint32_t i=1;i<=ticks;++i)if(loop::loop_frame(&state,uint64_t(i)*d.step_ns,callbacks)!=loop::LOOP_OK)break;
+        uint32_t verified=0;
+        for(uint32_t i=1;i<=ticks;++i){
+            if(linear_burst&&!reset_cast_burst(d,scene,ids,bodies))break;
+            if(loop::loop_frame(&state,uint64_t(i)*d.step_ns,callbacks)!=loop::LOOP_OK)break;
+            if(linear_burst){if(!verify_cast_burst(d,scene,ids,bodies,ccd_bodies,ball_radius))break;++verified;}
+        }
+        if(linear_burst&&verified!=ticks){failure="actual active CCD burst geometry";break;}
         if(state.stats.ticks!=ticks||state.stats.dropped_ns||d.samples_count!=ticks||
            s::hierarchy_update(d.hierarchy,d.ecs,scene)!=s::HIERARCHY_OK)break;
         failure="one-shot load not consumed by schedule";
@@ -446,9 +507,9 @@ int main(int argc,char **argv){
         if(!load||load->impulse.y!=0)break;
         failure="first body did not reach expected committed height";
         const auto *actual=static_cast<const s::GlobalTransform *>(e::ecs_get_const(d.ecs,first,scene.global));
-        if(!actual||(((!mesh_shapes&&!compound_mesh)||constrained)&&fabsf(actual->matrix.values[13]-expected_y)>.05f)){if(actual)fprintf(stderr,"first_y=%.6f expected=%.6f\n",double(actual->matrix.values[13]),double(expected_y));break;}
+        if(!actual||(!linear_burst&&((!mesh_shapes&&!compound_mesh)||constrained)&&fabsf(actual->matrix.values[13]-expected_y)>.05f)){if(actual)fprintf(stderr,"first_y=%.6f expected=%.6f\n",double(actual->matrix.values[13]),double(expected_y));break;}
         failure="not every actual dynamic body settled";
-        if(!all_settled(d,scene,ids,bodies,expected_y,mesh_shapes&&!constrained,compound_mesh&&!constrained))break;
+        if(!linear_burst&&!all_settled(d,scene,ids,bodies,expected_y,mesh_shapes&&!constrained,compound_mesh&&!constrained))break;
         failure="actual compound child support";
         if(compound_mesh&&!constrained&&!compound_supports(d,scene,ids,bodies,compound_children))break;
         float max_anchor_error=0;
@@ -463,7 +524,7 @@ int main(int argc,char **argv){
             fprintf(stderr,"Contacts: %u / %u; first y %.6f\n",contacts.count,bodies,double(actual->matrix.values[13]));break;
         }
         // Steady readout excludes initial creation/cold startup, not solver work.
-        constexpr uint32_t warmup=20;
+        const uint32_t warmup=linear_burst?(ticks>5?5:ticks-1):20;
         const uint32_t count=ticks-warmup;auto *samples=d.samples+warmup;qsort(samples,count,sizeof(uint64_t),veingine::examples::compare_samples<uint64_t>);
         const auto stats=p::physics_stats(d.physics);
         failure="real contact lifecycle does not match fixed scheduler";
@@ -484,8 +545,12 @@ int main(int argc,char **argv){
         }
         failure="native CCD configuration count";
         if(stats.ccd_bodies!=ccd_bodies)break;
-        if(ccd_bodies)printf("CCD: bodies=%u threshold_m=%.3f swept_radius_m=%.3f ECS_allocated_bytes=%zu\n",
+        if(ccd_stride)printf("CCD: bodies=%u threshold_m=%.3f swept_radius_m=%.3f ECS_allocated_bytes=%zu\n",
             stats.ccd_bodies,double(authored_ccd.motion_threshold),double(authored_ccd.swept_radius),e::ecs_stats(d.ecs).allocated_bytes);
+        if(linear_stride||linear_burst)printf("Linear cast: bodies=%u threshold_fraction=%.3f penetration_fraction=%.3f ECS_allocated_bytes=%zu\n",
+            stats.ccd_bodies,double(authored_linear.threshold_fraction),double(authored_linear.max_penetration_fraction),e::ecs_stats(d.ecs).allocated_bytes);
+        if(linear_burst)printf("Active cast burst: actual stopped=%llu actual discrete crossings=%llu warmup_ticks=%u cold_tick_us=%.2f\n",
+            (unsigned long long)ccd_bodies*ticks,(unsigned long long)(bodies-ccd_bodies)*ticks,warmup,double(d.samples[0])/1000);
         failure="real native final-pose sweep probes";
         if(!verify_sweeps(d,scene,ball_radius))break;
         failure="real native final-pose volume probes";

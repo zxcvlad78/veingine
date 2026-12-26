@@ -48,19 +48,19 @@ System libraries are not necessarily instrumented.
 - Dedicated headless local transport or transport-disabled tests do not
   establish public WAN availability, authentication or attack resistance.
 
-## Latest measured engine snapshot (V194, 27 December 2026)
+## Latest measured engine snapshot (V195, 27 December 2026)
 
 | Check | Result |
 |---|---|
-| CPU aggregate, warnings as errors, Bullet + Box2D + Jolt | 92/92 |
-| Same selection ASan/UBSan | 92/92, Jolt SDK instrumented; LSan not verified |
-| Standalone Jolt-only physics / comparison demo | 8/8 and 25/25 |
+| CPU aggregate, warnings as errors, Bullet + Box2D + Jolt | 93/93 |
+| Same selection ASan/UBSan | 93/93, Jolt SDK instrumented; LSan not verified |
+| Standalone Jolt-only physics / comparison demo | 9/9 and 29/29 |
 | Previous standalone LuaJIT module (V185) | 3/3 |
-| Actual SDL/Mesa GL | 3/3; 11 skin RGBA images identical to V193 |
+| Actual SDL/Mesa GL | 3/3; 11 skin RGBA images identical to V194 |
 | Actual Veinbash smoke | 9 timber / 27.70 simulated seconds; harvest, cargo, skin, fog, audio timing; cap60 retained |
 | Dedicated server | 60 ticks, 2,405 entities, zero dropped time; transport disabled |
 
-V183 actual .NET tests passed before the Cloud SDK disappeared; V184–V194
+V183 actual .NET tests passed before the Cloud SDK disappeared; V184–V195
 managed runtime was not rerun. Windows/macOS and owner-GPU performance are
 not validated by this snapshot. No owner binary replaced.
 
@@ -130,3 +130,15 @@ native preflight refusal and fault/reuse. Two 100k actual compound-root runs
 median p50/p95 47.881/304.535 ms. Isolated physics, not 60 Hz/full game.
 At 10k zero-margin compound hulls Jolt uses one native hull for 20k children.
 [Measured workloads and limitations](physics-jolt.md#native-compound-measurements-v194).
+
+
+V195 native full-shape linear cast CCD: separate explicit world policy and
+portable sparse tag, actual thin-wall/long-box off-axis impact, native
+threshold/penetration, both moving sources, joint filtering, compound and
+front-face triangle targets, atomic fault and replacement/reuse. Legacy
+Bullet swept-sphere behavior unchanged. Lua/ECSDB canonical 364 B snapshot
+restores the native tag and actual solver impact. Actual active repeated
+100k source bursts (12 ticks, two runs) verify 2.4 million real stops;
+separate discrete control verifies 2.4 million actual crossings.
+100k full CCD median p50/p95 399.598/599.418 ms; active work is not 60 Hz
+or whole-game FPS. [Measured workload](physics-jolt.md#actively-casting-bodies-measurements-v195).

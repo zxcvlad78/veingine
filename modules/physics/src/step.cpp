@@ -100,9 +100,9 @@ PhysicsResult step_internal(PhysicsWorld *w){
             auto &s=w->slots[r.slot];
             // Disable removed sparse CCD during the existing live-body sync,
             // not by running a second complete body scan.
-            if(s.ccd&&!ecs::ecs_has(w->ecs,s.entity,w->ids.ccd)){
-                if(!w->backend.configure_ccd(w->context,r.slot,nullptr))return fault(*w,r.entity);
-                s.ccd=false;
+            if(s.ccd!=detail::CcdMode::discrete){
+                const auto removed=detail::disable_removed_ccd(*w,r.slot);
+                if(removed.status!=PhysicsStatus::ok)return removed;
             }
             if(!detail::state_matches(s,r)&&!w->backend.write(w->context,r.slot,r.state))return fault(*w,r.entity);
         }
@@ -134,7 +134,7 @@ PhysicsResult step_internal(PhysicsWorld *w){
         w->slots[r.slot].last={{r.transform->translation,r.transform->rotation},*r.velocity};
     }
     detail::commit_compounds(*w);detail::commit_meshes(*w,count);
-    w->sensors=sensors;w->ccd_bodies=ccd.count;detail::consume_loads(loads);
+    w->sensors=sensors;w->ccd_bodies=ccd.count+ccd.linear.count;detail::consume_loads(loads);
     return {};
 }
 }

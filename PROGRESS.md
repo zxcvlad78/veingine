@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V194 — native Jolt compound colliders (27.12.2026). Ранее записанные
+Текущий проверенный срез: V195 — native Jolt full-shape linear cast CCD (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -17,13 +17,25 @@
   constraints/CCD/compound/asset geometry; Jolt 5.7.0 — opt-in 3D backend, primitive sweeps/volumes/sensors, point/fixed constraints, batched native insertion;
   asset convex hull and explicit static CCW triangle surfaces at zero outward margin;
   actual primitive/zero-margin convex compound roots;
-  public contact manifold, CCD, positive outward hull margin ещё не реализованы.
+  actual full-primitive native linear cast CCD, отдельная ECS policy;
+  public contact manifold, positive outward hull margin, hull/compound CCD sources и rotational CCD ещё не реализованы.
   проверенный 100k sphere/mesh planar-grid fixture теперь проходит без
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний verified build: 92/92 CPU, 92/92 ASan/UBSan, 3/3 реальный
+- Последний verified build: 93/93 CPU, 93/93 ASan/UBSan, 3/3 реальный
   SDL/Mesa GL. Видеокарта владельца и текущий бинарник не затронуты.
+
+### 27 декабря — V195: native full-shape Jolt linear cast CCD
+
+- ABI15 with separate capability physics_ccd_linear_cast, explicit PhysicsConfig::linear_cast threshold/penetration fractions (0/0 means disabled), reflective sparse zero-byte physics.ccd_linear_cast3d tag. 21 physical IDs + four scene IDs, previous registration order intact. Legacy Bullet Ccd3D metre-valued swept-sphere proxy unchanged, old/new policies mutually exclusive, unsupported backend rejects authoring/config before mutation. Native Jolt MotionQuality::LinearCast uses actual primitive geometry, inner-radius threshold and min(native solver slop .02m, authored penetration fraction×radius), not a proxy or late pose clamp. Only dynamic solid box/sphere/Y capsule sources admitted initially; hull/compound source, static/kinematic/sensor source rejected, actual hull/compound/triangle targets supported by native cast. No rotational arc CCD claim.
+- Common preflight validates both sparse policies/actual body/collider, reachable representable threshold and finite fraction; actual native BodyInterface::SetMotionQuality only on tag switch/add/recreation, pending native body supported; removing tag clears actual native quality, stale slots never retain mode. No duplicated numeric value or extra native per-body array; one-byte derived slot mode instead of bool. Core faults atomically if native high-energy result exceeds authored bounds, no ECS output or load consumption. Old ABI14 and incorrect capability tables refused; C ABI languages unchanged.
+- Actual thin wall: discrete x=1.00000, CCD x=-.18000; same native BodyID in-place toggle, no repeated configure; shape replacement to capsule retains tag, recycled ID discrete. Off-axis small obstacle: actual inscribed sphere sweep misses, long box native cast at x=-.15500 produces genuine eccentric angular speed 121.24352rad/s; 100rad/s declared budget refuses and preserves ECS, same actual geometry/timestep with explicit 180rad/s budget commits. Threshold fraction .25/.75 x=-.18000/-.16000, zero/.25 penetration x=-.20000/-.18000. Actual relative-moving pair x=-.13000/.15000 with zero total momentum and no swap; joint collision disabled/enabled x=.99848/-.17999; high-bit bilateral filters, sensor target ignores, no fabricated swept sensor events. Native CCW triangle front/back x=-.13000/-1.00000; true actual kinematic compound gap passes and child blocks. Actual native zero-margin tetrahedron target stops x=-.13000, trajectory through true AABB gap passes. Unsupported hull/compound sources, static/kinematic/sensor, wrong policy/invalid ratios/threshold underflow and native failure tested; no fake contact manifold/impulse capability.
+- Actual Lua/ECSDB same legacy 160-byte proxy entity, unchanged old encoding/signature, new signature rejects old bytes, explicit migration preserves old component and absence of native tag; Jolt refuses old proxy, Bullet refuses new tag. Native zero-size reflected tag actual canonical 364B ECSDB snapshot roundtrip in separate candidate world with different local entity IDs; restored actual simulation x=-.18000. World ratios external content compatibility input, no second serializer. Existing Bullet legacy CCD result x=-.20000 and 148/160 bytes identical V194.
+- Actual highly ACTIVE stress fixture, not sleeping-heavy: reset each root outside measured fixed callback to y=.6m, sphere r=.4m, thin .1m slab, speed -90m/s; each tick tagged body stops (first y=.38000), untagged crosses entirely (first y=-.90222). Pinned Cloud Release, same world ratios .75/.25 and resources, 5 warmup. 10k 40 ticks, two processes/mode: control 15.045/19.503ms p50/p95, 50% 23.547/33.057ms, all CCD 31.633/35.675ms. All 400k outcomes/each process verified, native solver median 5.588/13.843/21.639ms; core2371944B all modes, RSS18796–18800 /19596–19600 /20188–20292KiB. 100k roots, 12 ticks, two counterbalanced runs/mode: control 187.425/366.353ms, all CCD 399.598/599.418ms; every run 1.2m actual correct outcomes, 2.4m actual stops across both CCD runs. Native solver p50 82.785/281.469ms, adapter/consumer 107.279/122.405ms; core23449448B same, ECS20811700/22012496B, RSS133416–133464 /149476–149480KiB. Earlier same geometry 100k control 216.269/334.696ms, all CCD 432.207/526.642ms; all outcomes also passed. Seven measured samples/100k process, tails noisy; includes actual per-tick pose sync/wake, external reset/verification excluded. Active 100k CCD far from 60Hz, don't attach to all RTS units. [Полная методика](docs/physics-jolt.md#actively-casting-bodies-measurements-v195).
+- Standalone Jolt Werror9/9 (.29s), aggregate Werror93/93 (17.60s), official SDK ASan/UBSan93/93 (24.18s), scoped LSan exit1 Cloud ptrace (not leak-free claim), actual physical demos29/29 (3.23s); 7 invalid CLI combinations exit2.
+- Actual SDL/Mesa GL (physics OFF, Cloud, не GPU владельца) 3/3 (1.91s), 11 skin RGBA идентичны V194; actual menu/game frames проверены, 1/614400 и 49/1024000 differing RGB pixels, art unchanged. 9 timber /27.70s, actual extraction9 contacts/99 particles, 121 draw starts min557.765ms cap60 PASS, dedicated60 ticks2405 dropped0 transport disabled; Cloud client/server SHA равны V194. No owner GPU/binary replacement, .NET rerun, Windows/macOS/WAN.
+- Далее genuine native contact manifold/impulse only if SDK exposes real solver values, no EstimatedCollisionResponse; otherwise keep capability unsupported and proceed to bounded LuaJIT ECSDB read-only runtime query, all core modules. Editor deferred.
 
 ### 27 декабря — V194: native Jolt compound colliders
 

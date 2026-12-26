@@ -46,7 +46,7 @@ struct Context {
     uint32_t pending_capacity{},pending_count{},pending_dynamic_capacity{},pending_dynamic_count{};
     uint32_t *sensor_slots{};
     uint32_t sensor_count{},sensor_capacity{};
-    bool failed{},has_stepped{},front_face_triangles{};
+    bool failed{},has_stepped{},front_face_triangles{},linear_cast_enabled{};
     JointState *joints{};
     MeshState *meshes{};
     CompoundState *compounds{};
@@ -95,6 +95,7 @@ uint32_t mesh_prepared_count(const Context &);
 void discard_meshes_after(Context &,uint32_t);
 bool retain_pinned_mesh(Context &,uint32_t);
 void release_mesh(Context &,uint32_t);
+bool configure_linear_cast(void *,uint32_t,bool);
 bool create_compounds(Context &,const CompoundConfig3D &);
 void destroy_compounds(Context &);
 void release_compound_body(Context &,uint32_t);

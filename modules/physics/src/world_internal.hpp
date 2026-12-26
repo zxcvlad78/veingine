@@ -6,13 +6,14 @@
 
 namespace veingine::physics {
 namespace detail {
+enum class CcdMode : uint8_t {discrete,swept_sphere,linear_cast};
 struct Slot {
     ecs::EcsEntity entity{};
     RigidBody3D body{};
     Collider3D collider{};
     BodyState3D last{};
     uint32_t dense{},next_free{};
-    bool seen{},sensor{},ccd{};
+    bool seen{},sensor{};CcdMode ccd{};
 };
 template<class P>struct JointState;
 using ConstraintState=JointState<Constraint3D>;
@@ -82,9 +83,10 @@ PhysicsResult sync_constraints(PhysicsWorld &);
 bool contact_history_create(PhysicsWorld &);
 void contact_history_stats(const PhysicsWorld &,PhysicsStats *);
 PhysicsResult capture_pairs(PhysicsWorld &);
-struct CcdBatch {const ecs::EcsEntity *entities{};const Ccd3D *values{};uint32_t count{};};
+struct CcdBatch {const ecs::EcsEntity *entities{};const Ccd3D *values{};uint32_t count{};TagBatch linear{};};
 PhysicsResult gather_ccd(PhysicsWorld &,CcdBatch *);
 PhysicsResult apply_ccd(PhysicsWorld &,const CcdBatch &);
+PhysicsResult disable_removed_ccd(PhysicsWorld &,uint32_t);
 uint32_t lookup(const PhysicsWorld &,ecs::EcsEntity);
 // Sparse batch is borrowed during one owner-thread fixed step only.
 using LoadBatch=DenseLoadBatch<Load3D>;

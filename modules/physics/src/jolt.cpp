@@ -158,7 +158,7 @@ void *create(const PhysicsConfig &cfg){
     constexpr uint64_t pair_upper_bytes=UINT32_MAX/JPH::PhysicsSystem::cMaxBodyPairsLimit+1ULL;
     const uint64_t cache_upper=uint64_t(r.max_body_pairs)*pair_upper_bytes+
         uint64_t(r.max_contact_constraints)*JPH::ContactConstraintManager::cMaxConstraintSize;
-    if(cache_upper>UINT32_MAX)return nullptr;
+    if(cache_upper>UINT32_MAX||!linear_cast_config_valid(cfg.linear_cast)||cfg.ccd_allowed_penetration)return nullptr;
     if((cfg.mesh_colliders.max_triangles&&cfg.mesh_colliders.triangle_surface!=TriangleSurface3D::front_faces)||
        cfg.mesh_colliders.triangle_edge_distance||cfg.mesh_colliders.triangle_weld_distance||
        !cfg.max_bodies||cfg.max_bodies>JPH::PhysicsSystem::cMaxBodiesLimit||
@@ -177,6 +177,11 @@ void *create(const PhysicsConfig &cfg){
         auto settings=c->system.GetPhysicsSettings();
         settings.mNumVelocitySteps=cfg.solver_iterations;
         settings.mNumPositionSteps=cfg.solver_iterations;
+        if(cfg.linear_cast.threshold_fraction>0){
+            settings.mLinearCastThreshold=cfg.linear_cast.threshold_fraction;
+            settings.mLinearCastMaxPenetration=cfg.linear_cast.max_penetration_fraction;
+            c->linear_cast_enabled=true;
+        }
         c->system.SetPhysicsSettings(settings);
         c->system.SetGravity(vec(cfg.gravity));
         if(c->front_face_triangles)c->system.SetSimCollideBodyVsBody(collide_mesh);
@@ -336,7 +341,7 @@ Backend3D jolt_backend(){
     using namespace jolt_detail;
     Backend3D backend{};
     backend.version=physics_backend_abi;backend.size=sizeof(Backend3D);
-    backend.capabilities=physics_rays|physics_loads|physics_solver_resources|physics_sweeps|physics_volume_queries|physics_sensors|physics_constraints|physics_convex_mesh_zero_margin|physics_triangle_front_faces|physics_compound;
+    backend.capabilities=physics_rays|physics_loads|physics_solver_resources|physics_sweeps|physics_volume_queries|physics_sensors|physics_constraints|physics_convex_mesh_zero_margin|physics_triangle_front_faces|physics_compound|physics_ccd_linear_cast;
     backend.create=create;backend.destroy=destroy;backend.add=add;backend.remove=remove;
     backend.write=write;backend.read=read;backend.step=step;backend.raycast=raycast;backend.apply_load=apply_load;
     backend.sweep=sweep;backend.query_overlap=query_overlap;backend.overlaps=overlaps;
@@ -344,6 +349,7 @@ Backend3D jolt_backend(){
     backend.add_mesh=add_mesh;backend.prepare_mesh=prepare_mesh;backend.discard_prepared_meshes=discard_prepared_meshes;
     backend.add_compound=add_compound;backend.prepare_compound=prepare_compound;
     backend.add_prepared_compound=add_prepared_compound;backend.discard_prepared_compounds=discard_prepared_compounds;
+    backend.configure_linear_cast=configure_linear_cast;
     return backend;
 }
 } // namespace veingine::physics

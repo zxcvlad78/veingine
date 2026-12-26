@@ -32,8 +32,10 @@
 - [x] Jolt: native compound roots, primitive/zero-margin AssetServer hull
   children, authored COM/inertia, shared mesh lifetime and transactional
   native preflight (ABI 14), actual gaps/sensors/sweeps/volume/joints.
+- [x] Jolt: native full-primitive translational CCD, отдельный marker/policy
+  ABI15, legacy Bullet proxy сохранён, реальные solver/Schema/ECSDB тесты.
 - [ ] Jolt: расширять заявленные capabilities только реальными операциями
-  (CCD, contacts с настоящими
+  (additional CCD source geometry/rotational semantics, contacts с настоящими
   нормалями/импульсами, positive outward hull margin). Уменьшить
   overhead adapter на 100k (stable compound topology/child gathering included), измерить активную нагрузку, shared immutable compound geometry,
   multithread scheduling в общем CPU budget. Bullet/Box2D сохраняются.

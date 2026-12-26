@@ -29,6 +29,11 @@ struct MeshColliderConfig3D {
 struct SolverResources3D {
     uint32_t max_body_pairs{},max_contact_constraints{},scratch_bytes{};
 };
+// Full-shape translational CCD. Fractions of the native shape's inner
+// radius; both zero disables authoring. Penetration is additionally capped by
+// the native solver's ordinary penetration slop (not the Bullet metre field).
+struct LinearCastConfig3D {float threshold_fraction{},max_penetration_fraction{};};
+bool linear_cast_config_valid(const LinearCastConfig3D &);
 struct PhysicsConfig {
     uint32_t max_bodies{};
     uint64_t fixed_step_ns{};
@@ -47,9 +52,10 @@ struct PhysicsConfig {
     MeshColliderConfig3D mesh_colliders{};
     CompoundConfig3D compounds{};
     uint32_t max_overlap_pairs{}; // zero disables bounded sensor pair history
-    float ccd_allowed_penetration{}; // explicit world-local native CCD tolerance (metres)
+    float ccd_allowed_penetration{}; // explicit swept-sphere proxy CCD tolerance (metres)
     uint32_t max_query_hits{}; // bounded transactional overlap result scratch; zero disables
     SolverResources3D solver_resources{}; // required by physics_solver_resources capability
+    LinearCastConfig3D linear_cast{};
 };
 struct Pose3D {scene::Vec3 translation{};scene::Quaternion rotation{};};
 // Borrowed validated child descriptor during compound preparation/add only. Local pose
@@ -123,7 +129,10 @@ inline constexpr uint32_t physics_capabilities_v13=physics_capabilities_v12|phys
 // Callbacks must not throw or reenter the owner world.
 // Backend failure makes that physics world unusable until recreated. A
 // failing operation must leave the context destroyable, never publish ECS.
-inline constexpr uint32_t physics_backend_abi=14;
+// ABI15: separate native full-shape translation, not a swept sphere proxy.
+inline constexpr uint32_t physics_ccd_linear_cast=65536u;
+inline constexpr uint32_t physics_capabilities_v15=physics_capabilities_v13|physics_ccd_linear_cast;
+inline constexpr uint32_t physics_backend_abi=15;
 struct Backend3D {
     uint32_t version{},size{},capabilities{};
     void *(*create)(const PhysicsConfig &){};
@@ -191,6 +200,7 @@ struct Backend3D {
     bool (*prepare_compound)(void *,uint32_t token,const BackendCompoundChild3D *,uint32_t child_count){};
     bool (*add_prepared_compound)(void *,uint32_t slot,uint32_t token,const RigidBody3D &,const BodyState3D &,bool sensor){};
     void (*discard_prepared_compounds)(void *){};
+    bool (*configure_linear_cast)(void *,uint32_t slot,bool enabled){};
 };
 bool physics_backend_valid(const Backend3D &);
 

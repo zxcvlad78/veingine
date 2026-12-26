@@ -2,6 +2,10 @@
 #include "veingine/assets/server.hpp"
 #include "veingine/assets/mesh.hpp"
 #include "veingine/physics/bullet.hpp"
+#if defined(VEINGINE_PHYSICS_HAS_JOLT)
+#include "veingine/physics/jolt.hpp"
+#include "veingine/ecsdb/snapshot.hpp"
+#endif
 #include "veingine/physics/schema.hpp"
 #include "veingine/ecsdb/database.hpp"
 #include "veingine/scene/schema.hpp"
@@ -31,7 +35,7 @@ e::EcsEntity body(e::EcsWorld *w,const s::SceneComponents &scene,const p::Physic
 }
 void mesh_authoring(bool triangle){
     namespace a=veingine::assets;
-    auto *w=e::ecs_create({16,24,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
+    auto *w=e::ecs_create({16,25,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
     check(w&&s::scene_register(w,&scene)==e::ECS_OK&&p::physics_register(w,scene,&ids)==e::ECS_OK,"mesh owning module registration");
     const d::Binding bindings[]{{&p::rigid_body_schema(),ids.body},{&p::collider_schema(),ids.collider},
         {&p::mesh_collider_source_schema(),ids.mesh_source},{&p::velocity_schema(),ids.velocity},{&s::transform_schema(),scene.local}};
@@ -80,7 +84,7 @@ void mesh_authoring(bool triangle){
 
 void compound_authoring(){
     namespace a=veingine::assets;
-    auto *w=e::ecs_create({16,24,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
+    auto *w=e::ecs_create({16,25,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
     check(w&&s::scene_register(w,&scene)==e::ECS_OK&&p::physics_register(w,scene,&ids)==e::ECS_OK,"compound owning module register");
     const d::Binding bindings[]{{&p::rigid_body_schema(),ids.body},{&p::collider_schema(),ids.collider},
         {&p::compound_child_schema(),ids.compound_child},{&p::mesh_collider_source_schema(),ids.mesh_source},
@@ -141,7 +145,7 @@ bool sensor_event(void *opaque,const p::PhysicsContactEvent3D &event){
     return true;
 }
 void sensor_authoring(){
-    auto *w=e::ecs_create({16,24,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
+    auto *w=e::ecs_create({16,25,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
     check(w&&s::scene_register(w,&scene)==e::ECS_OK&&p::physics_register(w,scene,&ids)==e::ECS_OK,"sensor owning registry");
     const d::Binding old[]{{&p::rigid_body_schema(),ids.body},{&p::collider_schema(),ids.collider},{&p::velocity_schema(),ids.velocity},
         {&p::load_schema(),ids.load},{&s::transform_schema(),scene.local}};
@@ -186,7 +190,7 @@ void sensor_authoring(){
 }
 
 void ccd_authoring(){
-    auto *w=e::ecs_create({16,24,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
+    auto *w=e::ecs_create({16,25,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
     check(w&&s::scene_register(w,&scene)==e::ECS_OK&&p::physics_register(w,scene,&ids)==e::ECS_OK,"CCD owning registry");
     const d::Binding old[]{{&p::rigid_body_schema(),ids.body},{&p::collider_schema(),ids.collider},{&p::velocity_schema(),ids.velocity},
         {&s::transform_schema(),scene.local},{&p::sensor_schema(),ids.sensor}};
@@ -226,9 +230,74 @@ void ccd_authoring(){
     p::physics_destroy(physics);lua_close(lua);d::draft_destroy(ccd_draft);d::database_destroy(ccd_db);d::draft_destroy(draft);d::database_destroy(db);e::ecs_destroy(w);
 }
 
+#if defined(VEINGINE_PHYSICS_HAS_JOLT)
+void cast_bindings(const s::SceneComponents &scene,const p::PhysicsComponents &ids,d::Binding (&out)[7]){
+    const d::Binding values[]{{&p::rigid_body_schema(),ids.body},{&p::collider_schema(),ids.collider},{&p::velocity_schema(),ids.velocity},
+        {&s::transform_schema(),scene.local},{&p::sensor_schema(),ids.sensor},{&p::ccd_schema(),ids.ccd},
+        {&p::ccd_linear_cast_schema(),ids.ccd_linear_cast}};
+    for(uint32_t i=0;i<7;++i)out[i]=values[i];
+}
+void linear_cast_authoring(){
+    auto *w=e::ecs_create({16,25,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
+    check(w&&s::scene_register(w,&scene)==e::ECS_OK&&p::physics_register(w,scene,&ids)==e::ECS_OK,"linear cast owning registry");
+    d::Binding bindings[7]{};cast_bindings(scene,ids,bindings);
+    auto *legacy=d::database_create(w,bindings,6,4096);auto *legacy_draft=d::draft_create(legacy);
+    auto *db=d::database_create(w,bindings,7,4096);auto *draft=d::draft_create(db);auto *lua=luaL_newstate();
+    check(legacy&&legacy_draft&&db&&draft&&lua&&d::database_signature(legacy)!=d::database_signature(db),"explicit new registry signature");
+    constexpr char authored_proxy[]="return {['physics.ccd3d']={motion_threshold=.1,swept_radius=.15},['physics.body3d']={motion=2,mass=2,group=1,mask=1},['physics.collider3d']={shape=2,['dimensions.x']=.15},['physics.velocity3d']={['linear.x']=120},transform={['position.x']=-1}}";
+    check(read_sensor_lua(legacy_draft,lua,authored_proxy),"legacy authored Bullet CCD");
+    e::EcsEntity actor{};check(d::draft_spawn(legacy_draft,&actor)==e::ECS_OK,"old proxy entity");
+    uint8_t bytes[2048]{},again[2048]{},snapshot[4096]{};size_t n{},m{},saved{};
+    check(d::entity_encode(legacy,actor,bytes,sizeof(bytes),&n)&&!d::draft_decode(draft,bytes,n)&&d::entity_encode(legacy,actor,again,sizeof(again),&m)&&
+        m==n&&!memcmp(bytes,again,n),"old bytes unchanged; new signature rejects old bytes");
+    check(d::entity_encode(db,actor,again,sizeof(again),&m)&&d::draft_decode(draft,again,m),"explicit migration with old schema values");
+    e::EcsEntity migrated{};check(d::draft_spawn(draft,&migrated)==e::ECS_OK&&e::ecs_has(w,migrated,ids.ccd)&&!e::ecs_has(w,migrated,ids.ccd_linear_cast)&&
+          e::ecs_despawn(w,actor)==e::ECS_OK&&d::entity_encode(legacy,migrated,again,sizeof(again),&m)&&m==n&&!memcmp(bytes,again,n),"no implicit conversion of legacy proxy");
+    auto cfg=p::PhysicsConfig{2,16666667,{0,0,0},10,{1000,.01f,100,.01f,10000,150,100,100,4,1000,100,100,100}};
+    cfg.solver_resources={128,128,1024*1024};cfg.linear_cast={.75f,.25f};
+    auto *physics=p::physics_create(w,scene,ids,cfg,p::jolt_backend());check(physics,"native world with explicit full-shape policy");
+    check(p::physics_step(physics).status==p::PhysicsStatus::unsupported&&!p::physics_stats(physics).bodies,"legacy proxy refused on Jolt without mutation");
+    p::physics_destroy(physics);check(e::ecs_despawn(w,migrated)==e::ECS_OK,"remove migrated legacy actor");
+    check(read_sensor_lua(draft,lua,"return {['physics.body3d']={motion=1,group=1,mask=1},['physics.collider3d']={shape=1,['dimensions.x']=.05,['dimensions.y']=2,['dimensions.z']=2,convex_margin=.01}}"),"actual Lua thin wall");
+    e::EcsEntity wall{};check(d::draft_spawn(draft,&wall)==e::ECS_OK,"actual wall");
+    check(read_sensor_lua(draft,lua,"return {['physics.ccd_linear_cast3d']={},['physics.body3d']={motion=2,mass=2,group=1,mask=1},['physics.collider3d']={shape=2,['dimensions.x']=.15},['physics.velocity3d']={['linear.x']=120},transform={['position.x']=-1}}")&&
+        d::draft_spawn(draft,&actor)==e::ECS_OK&&e::ecs_has(w,actor,ids.ccd_linear_cast)&&!e::ecs_has(w,actor,ids.ccd)&&e::ecs_has(w,actor,ids.body),"actual Lua native tag, distinct from proxy");
+    const auto bullet_cfg=p::PhysicsConfig{2,16666667,{0,0,0},10,{1000,.01f,100,.01f,10000,150,100,100,4,1000,100,100,100}};
+    auto wrong=bullet_cfg;wrong.linear_cast=cfg.linear_cast;
+    check(!p::physics_create(w,scene,ids,wrong,p::bullet_backend())&&!p::bullet_backend().create(wrong),"wrong backend rejects explicit linear cast config");
+    physics=p::physics_create(w,scene,ids,bullet_cfg,p::bullet_backend());check(physics,"legacy backend without unsupported config");
+    check(p::physics_step(physics).status==p::PhysicsStatus::unsupported&&!p::physics_stats(physics).bodies,"Bullet refuses authored full-shape tag");
+    p::physics_destroy(physics);
+    constexpr uint64_t signature=0x5080135a7ULL;const d::SnapshotEntity rows[]{{10,wall},{20,actor}};
+    check(d::snapshot_encode(db,signature,0,rows,2,snapshot,sizeof(snapshot),&saved)==d::SNAPSHOT_OK,"actual portable snapshot of tagged scene");
+    auto *dest=e::ecs_create({16,25,16});s::SceneComponents ds{};p::PhysicsComponents di{};
+    check(dest&&s::scene_register(dest,&ds)==e::ECS_OK&&p::physics_register(dest,ds,&di)==e::ECS_OK,"candidate world own registry");
+    d::Binding dest_bindings[7]{};cast_bindings(ds,di,dest_bindings);auto *dd=d::database_create(dest,dest_bindings,7,4096);auto *dr=d::draft_create(dd);
+    e::EcsEntity spacer{};check(e::ecs_spawn(dest,{nullptr,0},&spacer)==e::ECS_OK&&dd&&dr,"unrelated local entity changes mapping");
+    struct Restore {d::SnapshotEntity rows[2]{};uint32_t count{};} restored{};
+    const auto visit=[](uint64_t id,d::Draft *row,void *opaque){
+        auto &c=*static_cast<Restore *>(opaque);if(c.count>=2)return false;
+        e::EcsEntity ent{};if(d::draft_spawn(row,&ent)!=e::ECS_OK)return false;c.rows[c.count++]={id,ent};return true;
+    };
+    d::SnapshotMetadata meta{};
+    check(d::snapshot_visit(dr,snapshot,saved,signature,2,visit,&restored,&meta)==d::SNAPSHOT_OK&&restored.count==2&&
+        restored.rows[0].id==10&&restored.rows[1].id==20&&e::ecs_has(dest,restored.rows[1].entity,di.ccd_linear_cast)&&
+        !e::ecs_has(dest,restored.rows[1].entity,di.ccd),"restore real tag in distinct candidate");
+    uint8_t snapshot2[4096]{};
+    check(d::snapshot_encode(dd,signature,0,restored.rows,2,snapshot2,sizeof(snapshot2),&m)==d::SNAPSHOT_OK&&m==saved&&!memcmp(snapshot,snapshot2,m),"canonical snapshot byte-identical across runtime IDs");
+    physics=p::physics_create(dest,ds,di,cfg,p::jolt_backend());check(physics,"actual restored Jolt world");
+    check(p::physics_step(physics).status==p::PhysicsStatus::ok&&p::physics_stats(physics).ccd_bodies==1,"native restored full-shape quality");
+    const auto *pos=static_cast<const s::Transform *>(e::ecs_get_const(dest,restored.rows[1].entity,ds.local));
+    check(pos&&pos->translation.x<-.1f&&pos->translation.x>-.4f,"actual restored CCD stops thin wall");
+    printf("Jolt linear cast ECSDB: legacy %zu bytes, actual canonical snapshot %zu bytes, restored CCD x=%.5f\n",n,saved,double(pos->translation.x));
+    p::physics_destroy(physics);d::draft_destroy(dr);d::database_destroy(dd);e::ecs_destroy(dest);
+    lua_close(lua);d::draft_destroy(draft);d::database_destroy(db);d::draft_destroy(legacy_draft);d::database_destroy(legacy);e::ecs_destroy(w);
+}
+#endif
+
 }
 int main(){
-    auto *w=e::ecs_create({16,24,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
+    auto *w=e::ecs_create({16,25,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
     check(w&&s::scene_register(w,&scene)==e::ECS_OK&&p::physics_register(w,scene,&ids)==e::ECS_OK,"register owning modules");
     const d::Binding binding{&p::constraint_schema(),ids.constraint};auto *db=d::database_create(w,&binding,1,4096);auto *draft=d::draft_create(db);
     lua_State *l=luaL_newstate();check(db&&draft&&l,"actual registry and LuaJIT state");
@@ -252,5 +321,9 @@ int main(){
     const auto *pose=static_cast<const s::Transform *>(e::ecs_get_const(w,b,scene.local));
     check(pose&&fabsf(pose->translation.y-4)<.02f&&fabsf(pose->translation.x-1)<.02f&&p::physics_stats(physics).constraints==1,"Lua-authored constraint actually holds the native dynamic body");
     p::physics_destroy(physics);lua_close(l);d::draft_destroy(draft);d::database_destroy(db);e::ecs_destroy(w);
-    puts("Physics ECSDB: actual Lua authored joint, canonical roundtrip, explicit native endpoint binding and real Bullet solve passed");mesh_authoring(false);mesh_authoring(true);compound_authoring();sensor_authoring();ccd_authoring();return 0;
+    puts("Physics ECSDB: actual Lua authored joint, canonical roundtrip, explicit native endpoint binding and real Bullet solve passed");mesh_authoring(false);mesh_authoring(true);compound_authoring();sensor_authoring();ccd_authoring();
+#if defined(VEINGINE_PHYSICS_HAS_JOLT)
+    linear_cast_authoring();
+#endif
+    return 0;
 }

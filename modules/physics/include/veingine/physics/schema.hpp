@@ -20,6 +20,7 @@ const schema::Schema &load2d_schema();
 const schema::Schema &sensor2d_schema();
 const schema::Schema &sensor_schema();
 const schema::Schema &ccd_schema();
+const schema::Schema &ccd_linear_cast_schema();
 const schema::Schema &ccd2d_schema();
 const schema::Schema &constraint2d_schema();
 const schema::Schema &compound_child2d_schema();

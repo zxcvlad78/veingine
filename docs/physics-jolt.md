@@ -3,10 +3,11 @@
 Jolt is an additional optional native 3D solver, not a replacement for Bullet
 or Box2D. Engine-facing implementation uses the same procedural ECS
 `PhysicsWorld`, components, validation, fixed step and slot/entity lifecycle.
-No Jolt types appear in public headers. Native interface ABI 14 includes
+No Jolt types appear in public headers. Native interface ABI 15 includes
 explicit solver resource capacities and optional mesh preparation/discard
 callbacks, an explicit static triangle surface policy and optional transactional
-compound preparation/install/discard. ABI 13 and older backend tables
+compound preparation/install/discard and a separate native linear-cast
+quality policy. ABI 14 and older backend tables
 are rejected rather than misinterpreted. The C ABI for language scripts is
 unchanged.
 
@@ -109,7 +110,8 @@ failures are not promised to be recoverable.
 | Compound root (primitive / zero-margin convex children) | implemented | implemented |
 | Positive outward hull margin | not implemented | implemented |
 | Fixed-orientation primitive sweeps and fixed-pose volumes | primitive casts/volumes against primitives, hulls, compounds and static front-face meshes | implemented |
-| Continuous collision detection (CCD) | not yet implemented | implemented |
+| CCD: authored swept-sphere proxy | not supported | implemented |
+| CCD: native full primitive linear cast | implemented | not supported |
 
 Unsupported capability flags are absent; creation/query/authoring rejects
 them through the shared core, with no substitute geometry or fake events.
@@ -207,7 +209,7 @@ It advertises `physics_convex_mesh_zero_margin`: a real convex hull of all
 source positions at zero outward margin. Jolt's native convex radius
 shrinks the hull internally and is not the engine's expanding margin.
 Positive margin is rejected by common preflight, before native mutation.
-Bullet retains its existing positive-margin capability. Jolt static triangle meshes use a separate explicit surface policy; CCD remains unsupported.
+Bullet retains its existing positive-margin capability. Jolt static triangle meshes use a separate explicit surface policy; native linear cast against their front faces is supported. Hull and compound CCD sources are not admitted by the initial linear-cast capability.
 
 The official SDK has at most 256 hull vertices. The input source can contain
 more vertices (within the authored source budget), if the native hull actually
@@ -232,6 +234,69 @@ Installed geometry is shared by the same world-local shape slot until the
 last body is removed. With max_shapes=0 there is no native mesh allocation;
 when enabled, a bounded 4B body-slot map and per-shape reference table own
 only native derived data. No duplicated ECS or AssetServer authority.
+
+## Native full-shape linear cast CCD (ABI 15)
+
+Jolt's EMotionQuality::LinearCast is actual full-shape translational CCD,
+not the engine's existing Bullet swept-sphere proxy. The SDK integrates
+rotation first, measures translation against its shape inner radius
+multiplied by mLinearCastThreshold, and when appropriate performs the
+actual native shape cast and impulse response. Its allowed penetration is
+min(mPenetrationSlop, mLinearCastMaxPenetration * inner_radius).
+See the pinned [native PhysicsSystem source](https://github.com/jrouwe/JoltPhysics/blob/cf16769bb0ede9c45d57d06068ff0689e9702f5c/Jolt/Physics/PhysicsSystem.cpp)
+and PhysicsSettings.h. No additional query pretending to be continuous
+simulation, velocity correction or axis-aligned approximation.
+
+The author opts in per body with the ordinary ECS sparse zero-byte
+physics.ccd_linear_cast3d marker and explicit PhysicsConfig::linear_cast
+ratios, not the legacy Ccd3D metre fields. Example world config:
+
+```cpp
+cfg.linear_cast = {.75f, .25f}; // fractions, no magic per-body radius
+```
+
+Both zero disables this policy; threshold must be positive, both fractions
+in [0,1], threshold squared representable and reachable under the authored
+linear speed × timestep. Native SDK penetration slop remains its ordinary
+world setting (0.02 m in pinned 5.7.0); the Bullet CCD metre penetration
+field cannot be used with Jolt. Zero penetration fraction has actual
+zero additional native penetration. Only box/sphere/Y capsule dynamic
+solid sources have a proven inner radius at common preflight in this
+slice. Native compound/hull/triangle targets can still be hit; compound
+and hull dynamic cast sources must explicitly fail closed until their
+native geometry/inner-radius contract is supported. Sensors and static/
+kinematic cast sources are invalid; sensors are not blocking CCD targets
+and final-pose overlap history does not invent swept sensor events.
+
+The core preflights both sparse policies without native side effects; if
+both markers are present or the backend cannot support the authored
+policy, the tick fails without consuming loads or changing ECS. Native
+motion quality is changed only on tag additions/removal or body
+recreation, by actual BodyInterface::SetMotionQuality, including pending
+native bodies before batch installation. Native active CCD bookkeeping
+belongs to Jolt. No extra per-body array or proxy shape is allocated.
+Existing Bullet numeric policy remains independently authored, and both
+backends reject the other when unsupported. A high-speed eccentric impact
+can legitimately produce a larger angular velocity than the authored
+operating bound: the core faults rather than clamp/commit a false result.
+
+The native tests show discrete wall crossing x=+1.00000 vs x=-.18000
+with full-shape CCD; exact off-axis sphere sweep misses a small obstacle
+while a long real box stops at x=-.15500 (actual eccentric angular speed
+121.24352 rad/s, refused under the 100 rad/s fixture budget and committed
+under an explicitly appropriate 180 rad/s budget, same geometry/timestep).
+Threshold fractions .25/.75 yield x=-.18000/-0.16000 on a short actual
+translation, penetration fractions 0/.25 x=-.20000/-.18000. Actual
+two-moving-body x=-.13000/.15000 with zero total momentum; connected
+collision off/on x=.99848/-.17999. Native triangle front/back x=-.13000/
+-1.00000, actual kinematic compound gap passes and child blocks. A true
+zero-margin tetrahedron CCD target stops x=-.13000 while a trajectory
+inside its AABB but outside the convex hull passes.
+Rotational tunnelling, arbitrary angular swept arcs, all untested source
+shapes, and public native contact/impulse/events remain unsupported.
+Legacy entity encoding and actual Lua-authored snapshot reconstruction
+use the shared ECSDB registry; world ratios are external configuration,
+not an implicit value stored in the marker.
 
 ## Native compound colliders (ABI 14)
 
@@ -772,3 +837,62 @@ impulse; repaired retry consumes it once. Analytic angular impulse about
 the asymmetric authored root gives 0.245580 rad/s, identical to measured
 native angular velocity to six decimal places; the distant child rotates
 about the preserved root, not about the SDK's default natural COM.
+
+## Actively casting bodies, measurements (V195)
+
+Unlike the earlier settled-heavy benchmarks, the explicit linear-cast
+burst fixture makes every dynamic body attempt to cross a real 0.1 m slab
+on each scheduled fixed tick. Source sphere radius 0.4 m, authored height
+0.6 m, downward speed 90 m/s, original native damping/gravity and
+16,666,667 ns step. The fixture authors the reset outside the fixed-step
+timer, then measures actual engine synchronization and native simulation;
+the per-root validation is also outside the timer. No body is skipped.
+Every tagged body must stop at the true support within 5 cm and speed
+within 0.1 m/s; every untagged body must entirely clear the slab with
+downward speed >80 m/s. Native controls actually cross (first y=-.90222),
+native tagged bodies stop (first y=.38000). First body retains the
+existing one-shot impulse fixture. Both explicit linear-cast ratios
+(.75/.25) identical across control/cast/mixed. No fake contact counts.
+
+Pinned serial Cloud CPU, Release GCC 14.2.0, five warmup ticks excluded.
+Final rebuild: two processes/mode; 10k control/cast/cast/control plus two 50% mixed
+processes; 100k control/cast/cast/control. 40 ticks at 10k, 12 ticks
+at 100k (seven measured ticks; the tail percentile is necessarily noisy).
+Explicit native pair/contact capacity 8N and 16 MiB/128 MiB scratch,
+respectively. The stress workload includes physical synchronization of
+every teleported body, which is not the normal settled-world cost.
+
+| Dynamic bodies | CCD opt-in | Stops / discrete crosses per run | Median p50 / p95 ms | Native solver p50 ms | Adapter/consumer p50 ms | Peak RSS KiB |
+|---:|---:|---:|---:|---:|---:|---:|
+| 10,000 | 0% | 0 / 400,000 | 15.045 / 19.503 | 5.588 | 9.366 | 18,796–18,800 |
+| 10,000 | 50% | 200,000 / 200,000 | 23.547 / 33.057 | 13.843 | 9.475 | 19,596–19,600 |
+| 10,000 | 100% | 400,000 / 0 | 31.633 / 35.675 | 21.639 | 9.854 | 20,188–20,292 |
+| 100,000 | 0% | 0 / 1,200,000 | 187.425 / 366.353 | 82.785 | 107.279 | 133,416–133,464 |
+| 100,000 | 100% | 1,200,000 / 0 | 399.598 / 599.418 | 281.469 | 122.405 | 149,476–149,480 |
+
+Core allocation is identical for control/mixed/cast within each population
+(2,371,944 B at 10k; 23,449,448 B at 100k). ECS allocation at 10k:
+2,090,996 / 2,196,616 / 2,211,088 B; at 100k control/cast:
+20,811,700 / 22,012,496 B. Zero-byte marker stores real membership, not
+duplicated numeric values; no dedicated per-body native adapter array.
+Median cold tick control/mixed/cast at 10k 19.786/26.058/52.998 ms;
+100k control/cast 273.922/359.879 ms. These are isolated repeatedly
+active rigid-body workloads, not frame-rate promises. The earlier identical-geometry runs also passed every outcome: 100k control p50/p95 216.269/334.696 ms and all CCD 432.207/526.642 ms; timing varies. A full 100k
+active CCD step is far from 60 Hz. Opt in only where native continuous
+motion matters, not on all RTS agents.
+
+```sh
+# Exact verified control, same two explicit world ratios
+./out/physics-demo/veingine_physics_demo --jolt --bodies 10000 --ticks 40 --linear-cast-burst --linear-cast-threshold-permille 750 --linear-cast-penetration-permille 250 --solver-pairs 80000 --solver-contacts 80000 --solver-scratch-kib 16384 --profile-solver
+# Same scene and timing, all actual bodies opt in
+./out/physics-demo/veingine_physics_demo --jolt --bodies 10000 --ticks 40 --linear-cast-burst --linear-cast-stride 1 --linear-cast-threshold-permille 750 --linear-cast-penetration-permille 250 --solver-pairs 80000 --solver-contacts 80000 --solver-scratch-kib 16384 --profile-solver
+# 50% opt-in: change stride to 2
+# 100k: --bodies 100000 --ticks 12 --solver-pairs 800000 --solver-contacts 800000 --solver-scratch-kib 131072
+```
+
+Actual Lua/ECSDB test: legacy proxy encoding remains 160 bytes, new registry
+signature rejects old bytes, explicit migration retains original numeric
+proxy and refuses it on Jolt. Separate actual full-shape tag authoring
+restores a canonical byte-identical 364 B scene snapshot in a candidate
+world with different local ECS identities, and native simulation stops
+at x=-.18000; Bullet refuses that marker. C ABI unchanged.

@@ -32,7 +32,7 @@ bool overlap_event(void *opaque,const p::PhysicsOverlapEvent2D &event){
 }
 
 void author_ccd_joint(){
-    auto *w=e::ecs_create({16,24,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
+    auto *w=e::ecs_create({16,25,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
     check(w&&s::scene_register(w,&scene)==e::ECS_OK&&p::physics_register(w,scene,&ids)==e::ECS_OK,"new fixture");
     const d::Binding old[]{{&p::rigid_body2d_schema(),ids.body2d},{&p::collider2d_schema(),ids.collider2d},
         {&p::velocity2d_schema(),ids.velocity2d},{&s::transform_schema(),scene.local},{&p::sensor2d_schema(),ids.sensor2d}};
@@ -80,7 +80,7 @@ void author_ccd_joint(){
 }
 
 void author_compound(){
-    auto *w=e::ecs_create({16,24,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
+    auto *w=e::ecs_create({16,25,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
     check(w&&s::scene_register(w,&scene)==e::ECS_OK&&p::physics_register(w,scene,&ids)==e::ECS_OK,"compound registry world");
     const d::Binding old[]{{&p::rigid_body2d_schema(),ids.body2d},{&p::collider2d_schema(),ids.collider2d},
         {&p::velocity2d_schema(),ids.velocity2d},{&s::transform_schema(),scene.local},{&p::sensor2d_schema(),ids.sensor2d},
@@ -128,7 +128,7 @@ void author_compound(){
 }
 
 void author_polygon(){
-    auto *w=e::ecs_create({16,24,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
+    auto *w=e::ecs_create({16,25,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
     check(w&&s::scene_register(w,&scene)==e::ECS_OK&&p::physics_register(w,scene,&ids)==e::ECS_OK,"polygon world with common owning registry");
     const d::Binding old[]{{&p::rigid_body2d_schema(),ids.body2d},{&p::collider2d_schema(),ids.collider2d},
         {&p::velocity2d_schema(),ids.velocity2d},{&s::transform_schema(),scene.local},{&p::sensor2d_schema(),ids.sensor2d},
@@ -182,7 +182,7 @@ void author_polygon(){
 
 void author_chain(){
     namespace a=veingine::assets;
-    auto *w=e::ecs_create({16,24,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
+    auto *w=e::ecs_create({16,25,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
     check(w&&s::scene_register(w,&scene)==e::ECS_OK&&p::physics_register(w,scene,&ids)==e::ECS_OK,"terrain owning module");
     const d::Binding bindings[]{{&p::rigid_body2d_schema(),ids.body2d},{&p::collider2d_schema(),ids.collider2d},
         {&p::velocity2d_schema(),ids.velocity2d},{&s::transform_schema(),scene.local},{&p::chain_collider_source2d_schema(),ids.chain_source2d}};
@@ -221,7 +221,7 @@ void author_chain(){
 
 }
 int main(){
-    auto *w=e::ecs_create({16,24,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
+    auto *w=e::ecs_create({16,25,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
     check(w&&s::scene_register(w,&scene)==e::ECS_OK&&p::physics_register(w,scene,&ids)==e::ECS_OK,"register common owning module");
     check(p::rigid_body_schema().properties==p::rigid_body2d_schema().properties,"shared body property metadata");
     const d::Binding bindings[]{{&p::rigid_body2d_schema(),ids.body2d},{&p::collider2d_schema(),ids.collider2d},

@@ -39,8 +39,10 @@ struct Velocity3D {
     scene::Vec3 linear{},angular{};
 };
 // Optional native dynamic-body translational CCD using an authored swept
-// sphere proxy. Absence disables CCD. Both fields are metres.
+// sphere proxy. Absence disables this policy. Both fields are metres.
 struct Ccd3D {float motion_threshold{},swept_radius{};};
+// Separately registered zero-size ccd_linear_cast tag: full actual shape
+// translation under the authored world policy. Mutually exclusive with Ccd3D.
 // World-space load for exactly one successful fixed step. Force (N) and
 // torque (N*m) act for that step; impulses (N*s, N*m*s) act once at its start.
 // Applied about the centre of mass; for off-centre loads supply r × force
@@ -66,7 +68,7 @@ using ConstraintBodies3D=ConstraintBodies; // existing 3D source name, same owni
 // Transform are its authored shape and local pose, existing scene::Parent
 // is the exact native root-body relation. No RigidBody3D on a child.
 struct PhysicsComponents {ecs::EcsComponent body,collider,velocity,load,constraint,constraint_bodies,mesh_source,compound_child;
-    ecs::EcsComponent body2d,collider2d,velocity2d,load2d,sensor2d,sensor,ccd,ccd2d,constraint2d,compound_child2d,polygon2d,chain_source2d;
+    ecs::EcsComponent body2d,collider2d,velocity2d,load2d,sensor2d,sensor,ccd,ccd2d,constraint2d,compound_child2d,polygon2d,chain_source2d,ccd_linear_cast;
 };
 
 // Register once per ECS scene; both dimensions share this mapping.

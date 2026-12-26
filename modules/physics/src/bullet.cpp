@@ -337,6 +337,7 @@ struct NativeWorld final : btDiscreteDynamicsWorld {
 };
 void release_predictive(BulletWorld &w){if(w.world)static_cast<NativeWorld *>(w.world)->finish_predictive();}
 void *create(const PhysicsConfig &config){
+    if(config.linear_cast.threshold_fraction||config.linear_cast.max_penetration_fraction)return nullptr;
     // The compressed BVH leaf encodes subpart + triangle index in a
     // signed 32-bit integer (one subpart here). Fail at world creation rather
     // than overflow a native leaf after the ECS preflight.
