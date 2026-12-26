@@ -65,6 +65,9 @@ bool client_shadow_draw(r3::ShadowPass *pass,ecs::EcsWorld *world,const r3::Rend
     const auto *completed=ok?r3::shadow_result(pass):nullptr;
     if(!completed)return false;
     *out=*completed;out->pcf_radius=cfg.shadow_pcf;
+    const auto &plane=cfg.shadow_cascades.receiver_plane;
+    if(cfg.shadow_cascades.count&&plane.enabled)
+        out->receiver_plane={plane.world_bias,plane.max_correction,true};
     return true;
 }
 }

@@ -426,10 +426,160 @@ int main() {
     fprintf(stderr,"atlas near %u -> %u far %u -> %u\n",near_lit[0],near_shadow[0],far_lit[0],far_shadow[0]);
     check(int(near_lit[0])-near_shadow[0]>15&&int(far_lit[0])-far_shadow[0]>15,
         "near/far shadow from actual different tiles");
-    // A real PBR material uses the same visibility function, with a
-    // resident descriptor and one material cache across all atlas tiles.
+    filtered.receiver_plane={.005f,.5f,true};
+    atlas_color(&filtered,near_shadow,far_shadow);
+    check(int(near_lit[0])-near_shadow[0]>15&&int(far_lit[0])-far_shadow[0]>15,
+        "world receiver bias retains actual near and far shadows");
     const auto pbr_receiver=material_asset(server,material_type,"material/atlas-receiver",{});
     auto pbr_floor=receiver;pbr_floor.material=pbr_receiver;
+    // Actual oblique receiver triangle, no other caster. Compare a grid
+    // spanning both depth slices to the true unshadowed reference; fixed
+    // low normalized bias creates false self-occlusion on this same floor.
+    const float slope=.6f;
+    s::Transform tilted{};
+    tilted.rotation={0,0,sinf(slope*.5f),cosf(slope*.5f)};
+    check(e::ecs_set(world,floor_entity,scene.local,&tilted)==e::ECS_OK&&
+          e::ecs_add(world,first,scene.visibility,&invisible)==e::ECS_OK&&
+          e::ecs_add(world,second,scene.visibility,&invisible)==e::ECS_OK&&
+          s::hierarchy_update(hierarchy,world,scene)==s::HIERARCHY_OK,"actual tilted floor fixture");
+    auto floor_point=[&](float x,float z){return r::Vec3{x*cosf(slope),x*sinf(slope),z};};
+    constexpr unsigned side=256;
+    uint8_t reference[side*side*4],legacy[side*side*4],corrected[side*side*4];
+    auto read_plane=[&](const r::DirectionalShadow *resource,uint8_t *pixels){
+        g::target_bind(&target);glViewport(0,0,side,side);
+        glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+        check(r::render_draw(render,world,ids,camera_entity,light_entity,lit,resource,&error)&&
+              g::read_rgba({0,0,side,side},pixels,sizeof(reference),&error),"read actual receiver image");
+    };
+    auto pixel_index=[&](float x,float z){
+        r::ScreenPoint3D pt{};
+        check(r::project3d(&pt,camera_vp,floor_point(x,z),float(side),float(side))&&
+              pt.x>=0&&pt.x<side&&pt.y>=0&&pt.y<side,"actual receiver sample in frame");
+        return 4*(size_t(side-1-unsigned(pt.y))*side+unsigned(pt.x));
+    };
+    auto compare_plane=[&](uint32_t radius,const char *label){
+        unsigned before=0,after=0,near_count=0,far_count=0;
+        uint64_t before_error=0,after_error=0;
+        for(int x=-10;x<=10;++x)for(int z=-10;z<=10;++z){
+            const auto idx=pixel_index(.16f*x,.16f*z);
+            check(reference[idx]>20,"actual lit sloped receiver pixel");
+            const int d0=abs(int(reference[idx])-int(legacy[idx])),d1=abs(int(reference[idx])-int(corrected[idx]));
+            before+=d0>4;after+=d1>4;before_error+=d0;after_error+=d1;
+            const auto p=floor_point(.16f*x,.16f*z);
+            const auto &metadata=*r::shadow_result(atlas)->cascades;
+            const float depth=(p.x-metadata.eye.x)*metadata.forward.x+(p.y-metadata.eye.y)*metadata.forward.y+
+                              (p.z-metadata.eye.z)*metadata.forward.z;
+            if(depth<=metadata.far_depth[0])++near_count;else ++far_count;
+        }
+        printf("receiver plane %s radius=%u near=%u far=%u false pixels %u -> %u error %llu -> %llu\n",
+            label,radius,near_count,far_count,before,after,(unsigned long long)before_error,(unsigned long long)after_error);
+        check(near_count&&far_count&&before>100&&after<=5&&after_error<before_error/20,
+              "per-texel correction removes false actual self-shadow across slices");
+    };
+    auto tilted_view=cascades;tilted_view.bias=.00001f;
+    check(r::shadow_draw_cascades(atlas,world,ids,light_entity,atlas_camera,tilted_view,&error),"sloped actual atlas");
+    read_plane(nullptr,reference);
+    auto plane_shadow=*r::shadow_result(atlas);
+    const uint32_t radii[]{0,1,4};
+    for(uint32_t radius:radii){
+        plane_shadow.pcf_radius=radius;plane_shadow.receiver_plane={};
+        read_plane(&plane_shadow,legacy);
+        plane_shadow.receiver_plane={.005f,1.f,true};
+        read_plane(&plane_shadow,corrected);
+        compare_plane(radius,"legacy material");
+    }
+    check(e::ecs_set(world,floor_entity,ids.mesh,&pbr_floor)==e::ECS_OK&&
+          r::shadow_draw_cascades(atlas,world,ids,light_entity,atlas_camera,tilted_view,&error),
+          "real PBR sloped floor");
+    read_plane(nullptr,reference);
+    plane_shadow=*r::shadow_result(atlas);plane_shadow.pcf_radius=4;
+    read_plane(&plane_shadow,legacy);
+    plane_shadow.receiver_plane={.005f,1.f,true};
+    read_plane(&plane_shadow,corrected);
+    compare_plane(4,"PBR material");
+    check(e::ecs_set(world,floor_entity,ids.mesh,&receiver)==e::ECS_OK,"restore legacy material");
+    read_plane(nullptr,reference);
+    auto single_view=view;single_view.bias=tilted_view.bias;
+    check(r::shadow_draw(shadow,world,ids,light_entity,single_view,&error),"actual single map tilted floor");
+    auto single_plane=*r::shadow_result(shadow);single_plane.pcf_radius=1;
+    read_plane(&single_plane,legacy);
+    single_plane.receiver_plane={.005f,1.f,true};
+    read_plane(&single_plane,corrected);
+    compare_plane(1,"single map");
+    // A real receiver crossing both light-depth clip planes. A wide PCF
+    // kernel extrapolates some neighboring points beyond the depth volume:
+    // these must be lit, not compare against the cleared far-depth value.
+    auto thin_view=single_view;thin_view.depth=.8f;
+    check(r::shadow_draw(shadow,world,ids,light_entity,thin_view,&error),"actual clipped sloped floor");
+    auto thin=*r::shadow_result(shadow);thin.pcf_radius=4;
+    thin.receiver_plane={.005f,.5f,true};
+    read_plane(&thin,corrected);
+    unsigned border_points=0,border_false=0;
+    const int signs[]{-1,1};
+    for(int sign:signs)for(int x=60;x<=69;++x)for(int z=-8;z<=8;++z){
+        const auto idx=pixel_index(sign*.01f*x,.1f*z);
+        border_false+=abs(int(reference[idx])-int(corrected[idx]))>4;
+        ++border_points;
+    }
+    printf("receiver plane actual depth clip border %u false pixels of %u\n",border_false,border_points);
+    check(!border_false,"plane PCF across both light-depth boundaries stays lit");
+    // Real shallow blocker at 4cm above the receiver. Capture its shadow
+    // with genuine depth geometry, then hide only the blocker for the color
+    // probe so the actual receiver beneath it can be inspected.
+    s::Transform shallow=tilted;
+    const auto contact=floor_point(-.9f,0);
+    shallow.translation={contact.x,contact.y+.04f,contact.z};
+    shallow.scale={1,1,1.5f};
+    check(e::ecs_remove(world,first,scene.visibility)==e::ECS_OK&&
+          e::ecs_set(world,first,scene.local,&shallow)==e::ECS_OK&&
+          s::hierarchy_update(hierarchy,world,scene)==s::HIERARCHY_OK&&
+          r::shadow_draw_cascades(atlas,world,ids,light_entity,atlas_camera,tilted_view,&error)&&
+          e::ecs_add(world,first,scene.visibility,&invisible)==e::ECS_OK&&
+          s::hierarchy_update(hierarchy,world,scene)==s::HIERARCHY_OK,"real shallow contact caster");
+    plane_shadow=*r::shadow_result(atlas);plane_shadow.pcf_radius=0;
+    plane_shadow.receiver_plane={.005f,1.f,true};
+    read_plane(&plane_shadow,corrected);
+    const auto contact_index=pixel_index(-.8f,0);
+    printf("receiver plane shallow contact %u -> %u\n",reference[contact_index],corrected[contact_index]);
+    check(int(reference[contact_index])-corrected[contact_index]>20,"4cm actual contact shadow survives");
+    unsigned contact_near=0,contact_far=0;
+    int darkest=255,brightest=0;
+    const auto &contact_cascades=*plane_shadow.cascades;
+    for(int z=-12;z<=16;++z){
+        const float local_z=.025f*z;
+        const auto idx=pixel_index(-.8f,local_z);
+        const auto point=floor_point(-.8f,local_z);
+        const float depth=(point.x-contact_cascades.eye.x)*contact_cascades.forward.x+
+                          (point.y-contact_cascades.eye.y)*contact_cascades.forward.y+
+                          (point.z-contact_cascades.eye.z)*contact_cascades.forward.z;
+        if(depth<=contact_cascades.far_depth[0])++contact_near;else ++contact_far;
+        check(int(reference[idx])-corrected[idx]>20,"4cm contact survives across actual split");
+        if(corrected[idx]<darkest)darkest=corrected[idx];
+        if(corrected[idx]>brightest)brightest=corrected[idx];
+    }
+    printf("receiver plane actual contact split sweep %u near/%u far, brightness %d..%d\n",
+           contact_near,contact_far,darkest,brightest);
+    check(contact_near&&contact_far&&brightest-darkest<=2,"actual hard contact continuous across split fixture");
+    auto malformed_plane=plane_shadow;malformed_plane.receiver_plane.world_bias=NAN;
+    check(!r::render_draw(render,world,ids,camera_entity,light_entity,lit,&malformed_plane,&error),
+          "invalid world bias rejected");
+    malformed_plane=plane_shadow;malformed_plane.receiver_plane.max_correction=1e20f;
+    check(!r::render_draw(render,world,ids,camera_entity,light_entity,lit,&malformed_plane,&error),
+          "unrepresentable correction rejected");
+    auto nonaffine=*plane_shadow.cascades;
+    nonaffine.matrices[0].values[3]=.01f;
+    malformed_plane=plane_shadow;malformed_plane.cascades=&nonaffine;
+    check(!r::render_draw(render,world,ids,camera_entity,light_entity,lit,&malformed_plane,&error),
+          "receiver plane rejects nonaffine borrowed projection");
+    s::Transform restored_floor{};
+    moved.translation={-1,1,1.8f};
+    check(e::ecs_set(world,floor_entity,scene.local,&restored_floor)==e::ECS_OK&&
+          e::ecs_set(world,first,scene.local,&moved)==e::ECS_OK&&
+          e::ecs_remove(world,first,scene.visibility)==e::ECS_OK&&
+          e::ecs_remove(world,second,scene.visibility)==e::ECS_OK&&
+          s::hierarchy_update(hierarchy,world,scene)==s::HIERARCHY_OK,"restore actual near/far atlas fixture");
+    // A real PBR material uses the same visibility function, with a
+    // resident descriptor and one material cache across all atlas tiles.
     check(e::ecs_set(world,floor_entity,ids.mesh,&pbr_floor)==e::ECS_OK&&
         r::shadow_draw_cascades(atlas,world,ids,light_entity,atlas_camera,cascades,&error)&&
         r::shadow_stats(atlas).material_lookups==1&&r::shadow_stats(atlas).material_resolutions==1,
@@ -467,6 +617,10 @@ int main() {
     atlas_color(&filtered,near_shadow,far_shadow);
     check(abs(int(near_lit[0])-near_shadow[0])<=2&&int(far_lit[0])-far_shadow[0]>15,
         "9x9 atlas PCF at tile boundary never samples dark neighbor");
+    filtered.receiver_plane={.005f,.5f,true};
+    atlas_color(&filtered,near_shadow,far_shadow);
+    check(abs(int(near_lit[0])-near_shadow[0])<=2&&int(far_lit[0])-far_shadow[0]>15,
+        "receiver-plane 9x9 PCF never samples the hostile neighboring tile");
     edge.far_depth[0]=edge.near_depth;
     g::target_bind(&target);
     check(!r::render_draw(render,world,ids,camera_entity,light_entity,lit,&filtered,&error),

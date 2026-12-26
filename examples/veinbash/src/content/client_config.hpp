@@ -105,6 +105,7 @@ struct ClientShadowCascades {
     float target_distance_ratios[client_shadow_cascade_limit]{};
     float caster_extension{},margin{};
     bool stabilize{};
+    struct { float world_bias{},max_correction{};bool enabled{}; } receiver_plane{};
 };
 struct ClientConfig {
     InventoryPopupStyle inventory_popup;

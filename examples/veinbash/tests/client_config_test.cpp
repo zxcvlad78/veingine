@@ -211,13 +211,37 @@ conf.shadow_cascades={target_distance_ratios={.65,1.4,2.1},caster_extension=24,m
         if(i<4){
             const auto *profile=static_cast<const v::ClientConfig *>(a::asset_get(server,handle,type));
             const uint32_t expected[]{3,2,4,0};
-            check(profile&&profile->shadow_cascades.count==expected[i]&&profile->shadow_resolution==1024,
+            check(profile&&profile->shadow_cascades.count==expected[i]&&profile->shadow_resolution==1024&&!profile->shadow_cascades.receiver_plane.enabled,
                   "authored cascades or absent single path");
             if(!i)check(profile->shadow_cascades.target_distance_ratios[2]==2.1f&&
                 profile->shadow_cascades.caster_extension==24&&profile->shadow_cascades.margin==3&&
                 profile->shadow_cascades.stabilize,"exact authored cascade fields");
         }else check(info.state==a::ASSET_FAILED,"invalid shadow cascade configuration refused");
         check(a::asset_release(server,handle)==a::ASSET_OK,"shadow config fixture release");
+    }
+    const char *plane_variants[]{
+        "conf.shadow_cascades.receiver_plane={world_bias=.02,max_correction=.35}; client_config(conf)",
+        "conf.shadow_cascades.receiver_plane={world_bias=0,max_correction=0}; client_config(conf)",
+        "conf.shadow_cascades.receiver_plane={world_bias=-1,max_correction=.3}; client_config(conf)",
+        "conf.shadow_cascades.receiver_plane={world_bias=.02,max_correction=-1}; client_config(conf)",
+        "conf.shadow_cascades.receiver_plane={world_bias=.02,max_correction=1/0}; client_config(conf)",
+        "conf.shadow_cascades.receiver_plane={world_bias='0.02',max_correction=.3}; client_config(conf)",
+        "conf.shadow_cascades.receiver_plane={world_bias=.02}; client_config(conf)",
+        "conf.shadow_cascades.receiver_plane={world_bias=.02,max_correction=.3,extra=1}; client_config(conf)",
+        "conf.shadow_cascades.receiver_plane=true; client_config(conf)"
+    };
+    for(uint32_t i=0;i<sizeof(plane_variants)/sizeof(*plane_variants);++i){
+        const int n=snprintf(source,sizeof(source),"%s%s%s",prefix,cascade_profile,plane_variants[i]);
+        check(n>0&&size_t(n)<sizeof(source),"receiver plane fixture source");
+        check(a::asset_request_memory(server,type,"receiver_plane.lua",i,source,size_t(n),&handle)==a::ASSET_OK&&
+              veinbash_test::wait_asset(server,handle,&info,5000),"receiver plane fixture completion");
+        if(i<2){
+            const auto *profile=static_cast<const v::ClientConfig *>(a::asset_get(server,handle,type));
+            check(profile&&profile->shadow_cascades.receiver_plane.enabled&&
+                  profile->shadow_cascades.receiver_plane.world_bias==(i?0.f:.02f)&&
+                  profile->shadow_cascades.receiver_plane.max_correction==(i?0.f:.35f),"authored physical receiver plane values");
+        }else check(info.state==a::ASSET_FAILED,"invalid receiver plane rejected");
+        check(a::asset_release(server,handle)==a::ASSET_OK,"receiver plane fixture release");
     }
     const char hud_profile[]=R"LUA(
 conf.hud_height=192

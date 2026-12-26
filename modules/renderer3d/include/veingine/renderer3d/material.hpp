@@ -103,6 +103,7 @@ struct LitProgram {
     int alpha_cutoff{}, double_sided{}, layer_control{}, control_bounds{}, control_strength{};
     int normal_motion{},normal_phase{},bend_params{},bend_wave{};
     int cascade_count{},cascade_matrices{},cascade_far{},cascade_eye{},cascade_forward{},cascade_near{};
+    int shadow_receiver_plane{},shadow_receiver_params{};
 };
 struct Material3D {
     const graphics::Texture *albedo;
@@ -147,12 +148,20 @@ struct ShadowCascades {
     float near_depth{}, far_depth[max_shadow_cascades]{};
     Matrix4 matrices[max_shadow_cascades]{};
 };
+// Optional receiver-plane depth correction. Both distances are world metres
+// along the light depth axis, not normalized depth. The signed correction
+// is bounded per tap; a zero maximum disables only the plane adjustment.
+struct ShadowReceiverPlane {
+    float world_bias{},max_correction{};
+    bool enabled{};
+};
 struct DirectionalShadow {
     const graphics::RenderTarget *target; // completed depth-only render
     float view_projection[16];
     float bias;
     uint32_t pcf_radius{}; // Depth texels, 0=hard, 1=3x3; maximum 4=9x9.
     const ShadowCascades *cascades{}; // optional borrowed camera-slice metadata
+    ShadowReceiverPlane receiver_plane{}; // optional, legacy normalized bias otherwise
 };
 bool lit_program_create(LitProgram *, graphics::RenderError *);
 void lit_program_destroy(LitProgram *);

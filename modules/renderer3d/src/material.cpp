@@ -90,8 +90,10 @@ uniform vec4 normal_phase; // wrapped UV phases for each layer
 uniform vec4 tint;
 uniform vec3 light_direction,light_color,ambient;
 uniform float shadow_bias;
+uniform bool shadow_receiver_plane;
+uniform vec2 shadow_receiver_params[4]; // normalized world bias, bounded correction
 uniform int shadow_pcf_radius,cascade_count;
-uniform mat4 cascade_matrices[4];
+uniform mat4 cascade_matrices[4],light_matrix;
 uniform float cascade_far[4],cascade_near;
 uniform vec3 cascade_eye,cascade_forward;
 uniform bool hemisphere_enabled;
@@ -111,7 +113,25 @@ uniform sampler2D layer_control;
 uniform vec4 control_bounds; // world XZ origin, extent
 uniform float control_strength;
 out vec4 fragment;
-float visibility(){
+// Exact local receiver triangle plane in projected coordinates. Derivatives
+// are taken before any nonuniform control flow/discard, then transformed using
+// this tile's actual affine projection. Independent rescaling avoids overflow.
+vec3 plane_scaled(vec3 v){
+    if(any(isnan(v))||any(isinf(v)))return vec3(0);
+    float m=max(max(abs(v.x),abs(v.y)),abs(v.z));
+    if(!(m>0.0))return vec3(0);
+    return v/m;
+}
+vec2 receiver_gradient(mat4 projection,vec3 world_dx,vec3 world_dy,vec2 size){
+    vec3 a=plane_scaled(mat3(projection)*world_dx);
+    vec3 b=plane_scaled(mat3(projection)*world_dy);
+    vec3 plane=cross(a,b);
+    // A grazing/degenerate projected triangle has no reliable Z(X,Y)
+    // solution. Keep world bias, with no plane extrapolation in this case.
+    if(!(abs(plane.z)>1e-7))return vec2(0);
+    return -plane.xy/plane.z/size;
+}
+float visibility(vec3 world_dx,vec3 world_dy){
     if(!has_shadow) return 1.0;
     vec4 clip=light_clip;
     int tile=0;
@@ -125,20 +145,42 @@ float visibility(){
     if(clip.w<=0.0) return 1.0;
     vec3 p=clip.xyz/clip.w*0.5+0.5;
     if(any(lessThan(p,vec3(0.0)))||any(greaterThan(p,vec3(1.0)))) return 1.0;
-    if(cascade_count==0 && shadow_pcf_radius==0)
+    if(!shadow_receiver_plane && cascade_count==0 && shadow_pcf_radius==0)
         return p.z-shadow_bias<=texture(shadow_map,p.xy).r?1.0:0.0;
     ivec2 size=textureSize(shadow_map,0);
     if(cascade_count>0) size.x=size.y;
     ivec2 center=ivec2(floor(p.xy*vec2(size)));
     ivec2 atlas_offset=ivec2(tile*size.x,0);
     float visible=0.0;
+    float bias=shadow_bias,limit=0.0;
+    vec2 gradient=vec2(0),fraction=vec2(0);
+    if(shadow_receiver_plane){
+        vec2 params=shadow_receiver_params[tile];
+        bias=params.x;limit=params.y;
+        if(limit>0.0){
+            mat4 projection=cascade_count>0?cascade_matrices[tile]:light_matrix;
+            gradient=receiver_gradient(projection,world_dx,world_dy,vec2(size));
+            fraction=vec2(center)+vec2(.5)-p.xy*vec2(size);
+        }
+    }
     // Percentage-closer filtering averages *comparisons*, never depths.
     // Outside the shadow map is unshadowed, matching border behavior.
     for(int y=-shadow_pcf_radius;y<=shadow_pcf_radius;++y)
         for(int x=-shadow_pcf_radius;x<=shadow_pcf_radius;++x){
             ivec2 q=center+ivec2(x,y);
             if(any(lessThan(q,ivec2(0)))||any(greaterThanEqual(q,size))) visible+=1.0;
-            else visible+=p.z-shadow_bias<=texelFetch(shadow_map,q+atlas_offset,0).r?1.0:0.0;
+            else{
+                // Compare at the actual texel-center receiver depth rather
+                // than comparing neighboring sloped surfaces to one Z.
+                float receiver_depth=p.z;
+                if(shadow_receiver_plane&&limit>0.0){
+                    receiver_depth+=clamp(dot(gradient,vec2(x,y)+fraction),-limit,limit);
+                    // Neighboring plane points outside the fitted depth
+                    // volume have no valid shadow sample, like XY borders.
+                    if(receiver_depth<0.0||receiver_depth>1.0){visible+=1.0;continue;}
+                }
+                visible+=receiver_depth-bias<=texelFetch(shadow_map,q+atlas_offset,0).r?1.0:0.0;
+            }
         }
     float side=float(2*shadow_pcf_radius+1);
     return visible/(side*side);
@@ -325,7 +367,7 @@ void layered_surface(vec3 geometric_N,out vec3 albedo_value,out vec3 orm_value,o
                           coherent_noise(world_position.xz*layer_macro.x));
     normal_value=map_normal(geometric_N,coord,safe_normal(tangent_normal));
 }
-vec3 pbr_light(vec3 base,vec3 N,vec3 orm){
+vec3 pbr_light(vec3 base,vec3 N,vec3 orm,vec3 world_dx,vec3 world_dy){
     vec3 v=safe_normal(eye-world_position),l=light_direction;
     float NoL=max(dot(N,l),0.0),NoV=max(dot(N,v),0.0);
     float metallic=pbr_scalar.x*orm.b;
@@ -348,7 +390,7 @@ vec3 pbr_light(vec3 base,vec3 N,vec3 orm){
         float f=1.0-VoH,f2=f*f;
         vec3 F=F0+(1.0-F0)*f2*f2*f;
         vec3 diffuse=(1.0-F)*(1.0-metallic)*base/PI;
-        direct=(diffuse+D*Vis*F)*light_color*NoL*visibility();
+        direct=(diffuse+D*Vis*F)*light_color*NoL*visibility(world_dx,world_dy);
     }
     // Ambient is a caller-provided approximation of indirect diffuse light;
     // AO affects only this contribution, not direct light or emission.
@@ -390,13 +432,19 @@ vec3 apply_fog(vec3 color){
     return mix(fog_color,color,exp(-tau));
 }
 void main(){
+    // Uniform gate, before alpha discard, lighting, or tile-selection branch.
+    vec3 world_dx=vec3(0),world_dy=vec3(0);
+    if(shadow_receiver_plane){
+        world_dx=dFdx(world_position);
+        world_dy=dFdy(world_position);
+    }
     vec4 effective_tint=instance_appearance?appearance_tint:tint;
     vec4 sample_color=textured?texture(albedo,uv):vec4(1.0);
     if(!pbr_enabled){
         vec4 base=effective_tint*vec4(tint_vertex,1.0)*sample_color;
         float nn=length(n);
         float ndl=nn>0.0?max(0.0,dot(n/nn,light_direction)):0.0;
-        fragment=vec4(base.rgb*(ambient+light_color*ndl*visibility()),base.a);
+        fragment=vec4(base.rgb*(ambient+light_color*ndl*visibility(world_dx,world_dy)),base.a);
         return;
     }
     if(pbr_alpha_cutoff>0.0 && effective_tint.a*sample_color.a<pbr_alpha_cutoff) discard;
@@ -411,7 +459,7 @@ void main(){
         if((pbr_maps&1u)!=0u)orm=texture(orm_map,uv).rgb;
     }
     vec4 base=effective_tint*vec4(tint_vertex,1.0)*sample_color;
-    vec3 color=apply_fog(pbr_light(clamp(base.rgb,vec3(0),vec3(1)),N,orm));
+    vec3 color=apply_fog(pbr_light(clamp(base.rgb,vec3(0),vec3(1)),N,orm,world_dx,world_dy));
     fragment=vec4(pbr_encode?encode_srgb(color):color,pbr_alpha_cutoff>0.0?1.0:base.a);
 })";
     LitProgram p{};
@@ -432,6 +480,8 @@ void main(){
     p.has_shadow = glGetUniformLocation(p.id, "has_shadow");
     p.light_matrix = glGetUniformLocation(p.id, "light_matrix");
     p.shadow_bias = glGetUniformLocation(p.id, "shadow_bias");
+    p.shadow_receiver_plane=glGetUniformLocation(p.id,"shadow_receiver_plane");
+    p.shadow_receiver_params=glGetUniformLocation(p.id,"shadow_receiver_params[0]");
     static_assert(max_shadow_cascades==4);
     p.cascade_count=glGetUniformLocation(p.id,"cascade_count");
     p.cascade_matrices=glGetUniformLocation(p.id,"cascade_matrices[0]");
@@ -486,7 +536,7 @@ void main(){
     const bool uniforms_ok = gl_ok(error, "lit program uniforms");
     if (!uniforms_ok || p.view < 0 || p.model < 0 || p.frame_mix < 0 || p.instanced < 0 || p.texture < 0 ||
         p.textured < 0 || p.tint < 0 || p.instance_appearance < 0 || p.light_direction < 0 || p.light_color < 0 || p.ambient < 0 ||
-        p.shadow_map < 0 || p.has_shadow < 0 || p.light_matrix < 0 || p.shadow_bias < 0 ||
+        p.shadow_map < 0 || p.has_shadow < 0 || p.light_matrix < 0 || p.shadow_bias < 0 || p.shadow_receiver_plane<0 || p.shadow_receiver_params<0 ||
         p.pbr_enabled < 0 || p.pbr_encode < 0 || p.eye < 0 || p.pbr_scalar < 0 || p.pbr_emissive < 0 ||
         p.pbr_team < 0 || p.team_strength < 0 || p.pbr_maps < 0 || p.orm < 0 || p.normal_map < 0 ||
         p.emissive_map < 0 || p.team_mask < 0 || p.hemisphere < 0 || p.environment_up < 0 || p.sky < 0 ||
@@ -876,6 +926,29 @@ bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &materia
             near=c.far_depth[i];
         }
     }
+    // Per orthographic tile, convert physical distances along the light
+    // depth axis to [0,1] clip depth using the actual projection row.
+    const bool receiver_plane=shadow&&shadow->receiver_plane.enabled;
+    float receiver_params[max_shadow_cascades*2]{};
+    if(receiver_plane){
+        const auto &receiver=shadow->receiver_plane;
+        if(!isfinite(receiver.world_bias)||receiver.world_bias<0||
+           !isfinite(receiver.max_correction)||receiver.max_correction<0||
+           shadow->target->width<=0||shadow->target->height<=0)
+            return render_fail(e,"invalid shadow receiver plane settings");
+        const uint32_t count=cascades?cascades->count:1;
+        for(uint32_t i=0;i<count;++i){
+            const auto *matrix=cascades?cascades->matrices[i].values:shadow->view_projection;
+            scene::Matrix4 affine{};
+            memcpy(affine.values,matrix,sizeof(affine.values));
+            const double scale=hypot(hypot(double(matrix[2]),matrix[6]),matrix[10])*.5;
+            const double bias=scale*receiver.world_bias,cap=scale*receiver.max_correction;
+            if(!scene::matrix_affine(affine)||(!cascades&&!scene::matrix_invertible(affine))||
+               !(scale>0)||!isfinite(bias)||!isfinite(cap)||bias>1||cap>1)
+                return render_fail(e,"invalid shadow receiver plane projection or distance");
+            receiver_params[2*i]=float(bias);receiver_params[2*i+1]=float(cap);
+        }
+    }
     const float length = hypotf(hypotf(light.direction[0], light.direction[1]), light.direction[2]);
     if (length <= 0 || !isfinite(length))
         return render_fail(e, "invalid direction");
@@ -908,6 +981,8 @@ bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &materia
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, shadow ? shadow->target->depth : 0);
     glUniform1i(p.cascade_count,cascades?int(cascades->count):0);
+    glUniform1i(p.shadow_receiver_plane,receiver_plane);
+    if(receiver_plane)glUniform2fv(p.shadow_receiver_params,cascades?int(cascades->count):1,receiver_params);
     if(cascades){
         float matrices[max_shadow_cascades*16];
         memcpy(matrices,cascades->matrices,cascades->count*sizeof(Matrix4));

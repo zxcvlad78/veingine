@@ -175,7 +175,7 @@ void parse_shadow_cascades(lua_State *l,ClientShadowCascades &c){
     if(lua_isnil(l,-1)){lua_pop(l,1);return;}
     require(l,lua_istable(l,-1),"shadow_cascades table");
     const int table=lua_gettop(l);
-    lua_read::keys(l,table,{"target_distance_ratios","caster_extension","margin","stabilize"});
+    lua_read::keys(l,table,{"target_distance_ratios","caster_extension","margin","stabilize","receiver_plane"});
     c.count=array(l,table,"target_distance_ratios",client_shadow_cascade_limit);
     require(l,c.count>=2,"shadow_cascades requires at least two splits");
     float previous=0;
@@ -195,6 +195,16 @@ void parse_shadow_cascades(lua_State *l,ClientShadowCascades &c){
     lua_read::field(l,table,"stabilize");
     require(l,lua_isboolean(l,-1),"shadow cascade stabilize must be boolean");
     c.stabilize=lua_toboolean(l,-1)!=0;
+    lua_pop(l,1);
+    lua_read::field(l,table,"receiver_plane");
+    if(!lua_isnil(l,-1)){
+        require(l,lua_istable(l,-1),"shadow receiver plane table");
+        const int rt=lua_gettop(l);
+        lua_read::keys(l,rt,{"world_bias","max_correction"});
+        c.receiver_plane.world_bias=lua_read::real(l,rt,"world_bias",0,10000);
+        c.receiver_plane.max_correction=lua_read::real(l,rt,"max_correction",0,10000);
+        c.receiver_plane.enabled=true;
+    }
     lua_pop(l,2);
 }
 int parse(lua_State *l) {
