@@ -237,3 +237,17 @@ the same authored metadata, independent of the original ECS world or the
 receiving component layout. The receiving native consumer can then bind only
 a matching ready asset. This is a shared native resolution API, not an
 automatic Lua/C#/network asset download or scripting-host binding.
+
+### Live entity asset references
+
+`veingine/ecsdb/asset_reference.hpp` resolves a typed path through the existing
+database index and property index on a live entity. It uses the registry's
+actual native ComponentBinding and the shared schema resolver; no caller-side
+path extraction or local layout guessing is necessary. A catalog-only database
+has no entity storage and is rejected. Unassigned/absent component, stale
+entity, invalid property/layout, pending, changed path and loader error are
+distinct outcomes. No mutation of the reflected entity or wire format occurs.
+The variant remains an explicit consumer input (for example an authored
+variant field or a renderer configuration); the exact selected variant is
+checked when accepting a ready lease. The caller controls native publication
+and release. World-local ECS handles must be used with their own database.

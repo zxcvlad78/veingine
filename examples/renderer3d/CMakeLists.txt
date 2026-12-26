@@ -36,3 +36,16 @@ if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS) AND VE
     set_tests_properties(veingine_ecs_scene3d_atlas_two veingine_ecs_scene3d_atlas_four PROPERTIES TIMEOUT 20)
     set_tests_properties(veingine_ecs_scene3d_culling veingine_ecs_scene3d_culling_shadow veingine_ecs_scene3d_mixed_shadow veingine_ecs_scene3d_mixed veingine_ecs_scene3d veingine_ecs_scene3d_uniform veingine_ecs_scene3d_pbr veingine_ecs_scene3d_pbr_collision PROPERTIES TIMEOUT 20)
 endif()
+
+# Independent actual authored level-to-native-render integration fixture.
+if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS) AND VEINGINE_GPU_TESTS)
+    if(NOT TARGET veingine::level)
+        add_subdirectory("../../modules/level" "${CMAKE_CURRENT_BINARY_DIR}/dependencies/level")
+    endif()
+    add_executable(veingine_level_asset_render_test level_assets.cpp)
+    target_link_libraries(veingine_level_asset_render_test PRIVATE veingine::level veingine::platform veingine::renderer3d)
+    target_compile_options(veingine_level_asset_render_test PRIVATE -Wall -Wextra -Wpedantic)
+    set_target_properties(veingine_level_asset_render_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME veingine_level_asset_render_test COMMAND veingine_level_asset_render_test)
+    set_tests_properties(veingine_level_asset_render_test PROPERTIES TIMEOUT 20)
+endif()

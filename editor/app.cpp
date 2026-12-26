@@ -266,12 +266,12 @@ bool inside(ui::UiRect r, float x, float y) {
     return r.width > 0 && r.height > 0 && x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height;
 }
 void cancel_asset_choice(App &a){
-    viewport_asset_release(a.viewport,a.asset_choice.lease);
+    viewport_asset_release(a.viewport,&a.asset_choice.lease);
     a.asset_choice={};
 }
 void poll_asset_choice(App &a){
     auto &choice=a.asset_choice;
-    if(!choice.lease.generation||choice.accepted)return;
+    if(!choice.lease.handle.generation||choice.accepted)return;
     if(!a.doc||choice.generation!=veingine::level::document_world_generation(a.doc)||
         choice.revision!=veingine::level::document_revision(a.doc)||choice.selected!=a.selected||
         choice.focus!=a.focus||strcmp(choice.entry,a.entry)){
@@ -279,14 +279,21 @@ void poll_asset_choice(App &a){
         message(a,"Asset assignment canceled: selection or property changed");
         return;
     }
-    assets::AssetState state{};
-    const auto status=viewport_asset_poll(a.viewport,choice.lease,&state);
-    if(status!=assets::ASSET_OK||state==assets::ASSET_FAILED){
+    uint32_t schema_index{},property_index{};
+    const auto *descriptor=editor_ui_property_at(a.ui,a.focus,&schema_index,&property_index)?
+        veingine::level::document_schema(a.doc,schema_index):nullptr;
+    if(!descriptor||property_index>=descriptor->property_count){
+        cancel_asset_choice(a);
+        message(a,"Asset assignment canceled: property unavailable");
+        return;
+    }
+    const auto result=viewport_asset_poll(a.viewport,descriptor->properties[property_index],choice.path,choice.lease);
+    if(result.status==schema::AssetReferenceStatus::waiting)return;
+    if(result.status!=schema::AssetReferenceStatus::ok){
         cancel_asset_choice(a);
         message(a,"Asset could not be decoded by the selected resource loader; property unchanged");
         return;
     }
-    if(state!=assets::ASSET_READY)return;
     if(!copy(a.entry,sizeof(a.entry),choice.path)){cancel_asset_choice(a);return;}
     a.cursor=strlen(a.entry);a.all_selected=false;
     if(!apply_field(a)){
@@ -433,12 +440,11 @@ void act(App &a, Action action, const ui::UiInput &in, graphics::RenderError &er
             break;
         }
         auto &choice=a.asset_choice;
-        if(!a.selected||!veingine::schema::property_asset_path_valid(*field,path)||
-            !copy(choice.path,sizeof(choice.path),path)||!copy(choice.entry,sizeof(choice.entry),a.entry)){
+        if(!a.selected||!copy(choice.path,sizeof(choice.path),path)||!copy(choice.entry,sizeof(choice.entry),a.entry)){
             cancel_asset_choice(a);message(a,"Invalid asset reference path; property unchanged");break;
         }
-        const auto status=viewport_asset_request(a.viewport,field->asset_kind,choice.path,&choice.lease);
-        if(status!=assets::ASSET_OK){
+        const auto result=viewport_asset_request(a.viewport,*field,choice.path,&choice.lease);
+        if(result.status!=veingine::schema::AssetReferenceStatus::ok){
             cancel_asset_choice(a);message(a,"Asset request rejected; property unchanged");break;
         }
         choice.generation=veingine::level::document_world_generation(a.doc);

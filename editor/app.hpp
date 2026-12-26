@@ -17,7 +17,7 @@ struct ThemeEntry {
     char filename[256];
 };
 struct PendingAssetChoice {
-    assets::AssetHandle lease{};
+    schema::AssetReferenceLease lease{};
     uint64_t generation{}, revision{};
     veingine::level::ObjectId selected{};
     Field focus{};

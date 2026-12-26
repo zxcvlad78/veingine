@@ -579,3 +579,7 @@
 ### 26 декабря 16:25 — portable typed asset references
 - [x] AssetKindCatalog, native strong reference lifecycle, shared schema path/type validation, real ECSDB Lua→wire→native independent disk/pack and real Bullet/Box2D collider binding. CPU 79/79 + san 79/79, focal 2/2 + san 2/2, standalone ECSDB and Physics; renderer/Viewer 50/50 + san50/50, standalone Viewer 10/10, actual default game/dedicated smoke. No native handle on wire, no filename guessing or hot-path name lookup.
 - [ ] Next portable typed references integrated into relevant existing runtime presentation consumers / ECSDB workflows; retain precise AssetServer ownership and transactional reload; use existing data and shared schema metadata, no editor until core stability.
+
+### 26 декабря 16:54 — typed authored references on live ECS scenes
+- [x] Actual ComponentBinding/Schema native-field resolution, ECSDB bound registry, Level stable object/custom component, existing viewport/chooser consumer unification; real disk/VNGPCK GPU scene replacement, failed and pending remain same frame, save/load; Werror80/80 + san80/80, GL56/56 + san56/56, standalone Level/ECSDB/Physics/renderer/Viewer, actual game smoke. No native handle on wire, no per-frame request/metadata/scratch growth.
+- [ ] Next typed texture/atlas/animation resource preparation for actual 2D/native consumers or other validated core resource lifecycle improvements; avoid duplicate owner schema or render layer. Continue broader native cross-platform, language adapters, advanced 2D/3D core.

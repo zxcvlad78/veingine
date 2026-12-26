@@ -1,5 +1,6 @@
 #include "viewport_internal.hpp"
 #include "veingine/assets/server.hpp"
+#include "veingine/assets/mesh.hpp"
 #include "veingine/graphics/shader.hpp"
 #include <limits.h>
 #include <math.h>
@@ -96,6 +97,14 @@ Viewport *viewport_create(const char *asset_root, uint32_t max_objects, graphics
         viewport_destroy(v);
         return nullptr;
     }
+    const assets::AssetKindBinding mesh_binding{assets::mesh_asset_kind,v->mesh_type,
+        renderer3d::mesh_asset_type_tag(),&v->mesh_settings};
+    if(assets::asset_kind_catalog_create(v->assets,&mesh_binding,1,sizeof(assets::mesh_asset_kind),
+                                         &v->asset_kinds)!=assets::ASSET_OK){
+        fail(error,"viewport asset kind registration failed");
+        viewport_destroy(v);
+        return nullptr;
+    }
     v->render = renderer3d::render_create(max_objects, v->assets, v->mesh_type, v->texture_type);
     const char *vs = R"(#version 330 core
 layout(location=0) in vec3 position;
@@ -133,6 +142,7 @@ bool viewport_destroy(Viewport *v) {
     if (!viewport_unbind(v)) return false; // caller must not hold an ECS structure lock
     renderer3d::render_destroy(v->render);
     // The AssetServer owns mesh payload GPU handles, destroyed on this owner thread.
+    assets::asset_kind_catalog_destroy(v->asset_kinds);
     assets::asset_server_destroy(v->assets);
     renderer3d::lit_program_destroy(&v->lit);
     renderer3d::mesh_destroy(&v->grid);

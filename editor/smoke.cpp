@@ -236,20 +236,20 @@ bool smoke_step(App &a, int frame, ui::UiInput *in, graphics::RenderError &err, 
         begin_field(a,name);
         act(a,{ActionKind::assets,0},{},err);
         act(a,{ActionKind::asset_choose,model},{},err);
-        if(a.asset_choice.lease.generation||!property_equals(a,first,schema_index(a.doc,"name"),"name",prior_name))return false;
+        if(a.asset_choice.lease.handle.generation||!property_equals(a,first,schema_index(a.doc,"name"),"name",prior_name))return false;
         close_field(a);begin_field(a,mesh);
         act(a,{ActionKind::assets,0},{},err);
         act(a,{ActionKind::asset_choose,incompatible},{},err);
-        if(!a.asset_choice.lease.generation)return false;
-        for(unsigned i=0;a.asset_choice.lease.generation&&!a.asset_choice.accepted&&i<2000;++i){
+        if(!a.asset_choice.lease.handle.generation)return false;
+        for(unsigned i=0;a.asset_choice.lease.handle.generation&&!a.asset_choice.accepted&&i<2000;++i){
             poll_asset_choice(a);SDL_Delay(1);
         }
-        if(a.asset_choice.lease.generation||!property_equals(a,first,schema_index(a.doc,"mesh"),"path",prior_mesh))return false;
+        if(a.asset_choice.lease.handle.generation||!property_equals(a,first,schema_index(a.doc,"mesh"),"path",prior_mesh))return false;
         act(a,{ActionKind::assets,0},{},err);
         act(a,{ActionKind::asset_choose,model},{},err);
-        if(!a.asset_choice.lease.generation)return false;
+        if(!a.asset_choice.lease.handle.generation)return false;
         close_field(a);poll_asset_choice(a);
-        if(a.asset_choice.lease.generation||veingine::level::document_revision(a.doc)!=before||
+        if(a.asset_choice.lease.handle.generation||veingine::level::document_revision(a.doc)!=before||
            !property_equals(a,first,schema_index(a.doc,"mesh"),"path",prior_mesh))return false;
         edit_field(mesh);break;
     }
@@ -264,7 +264,7 @@ bool smoke_step(App &a, int frame, ui::UiInput *in, graphics::RenderError &err, 
     case 34:
         // Async validation uses the real loader, so this test waits only
         // for its bounded lease, not an arbitrary frame delay.
-        for(unsigned i=0;a.asset_choice.lease.generation&&!a.asset_choice.accepted&&i<2000;++i){
+        for(unsigned i=0;a.asset_choice.lease.handle.generation&&!a.asset_choice.accepted&&i<2000;++i){
             poll_asset_choice(a);SDL_Delay(1);
         }
         if (!property_equals(a, first, schema_index(a.doc, "mesh"), "path", "example.obj") ||

@@ -434,6 +434,7 @@ void asset_server_destroy(AssetServer *s) {
     if (detail::owner(s))
         destroy_server(s);
 }
+bool asset_server_can_mutate(const AssetServer *s){return detail::owner(s);}
 AssetStatus asset_register(AssetServer *s, AssetLoader loader, AssetTypeId *out) {
     if (!s || !out || !loader.decode)
         return ASSET_INVALID;

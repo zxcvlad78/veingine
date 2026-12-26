@@ -1,6 +1,6 @@
 #include "viewport_internal.hpp"
 #include "veingine/assets/server.hpp"
-#include "veingine/assets/mesh.hpp"
+#include "veingine/level/asset_reference.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/world.hpp"
@@ -13,7 +13,7 @@ namespace {
 constexpr uint32_t pump_budget = 4;
 static void release_binding(Viewport *v, Binding &b) {
     if (b.asset.generation)
-        assets::asset_release(v->assets, b.asset);
+        assets::asset_release_typed(v->assets,b.asset,v->mesh_type);
     b.asset = {};
 }
 static void release_all(Viewport *v) {
@@ -133,8 +133,15 @@ static bool apply_binding(Viewport *v, Binding &b, graphics::RenderError *error)
             return fail(error, "remove editor mesh component failed");
         return true;
     }
-    if (!b.asset.generation && (b.request == assets::ASSET_BUSY || b.request == assets::ASSET_LIMIT))
-        b.request = assets::asset_request(v->assets, v->mesh_type, b.path, 0, &b.asset);
+    if (!b.asset.generation && (b.request == assets::ASSET_BUSY || b.request == assets::ASSET_LIMIT)) {
+        schema::AssetReferenceLease lease{};
+        const auto result=level::document_asset_reference_request(v->document,b.id,
+            level::document_mesh_asset_field(),v->asset_kinds,0,&lease,v->mesh_type);
+        b.request=result.asset.status;
+        if(result.status==schema::AssetReferenceStatus::ok)b.asset=lease.handle;
+        // The binding's native type is constant for this viewport. Its one
+        // owned reference is released through the exact-type AssetServer API.
+    }
     // Pending/failed mesh is not a fabricated replacement; the ECS renderer
     // skips unavailable handles and the viewport still displays its origin marker.
     renderer3d::MeshRenderer mesh{};
@@ -295,33 +302,25 @@ bool viewport_detail::refresh_scene(Viewport *v,level::Document *doc,graphics::R
     return true;
 }
 bool viewport_asset_kind_supported(const Viewport *v,const char *kind){
-    // Only the actual mesh loader is currently exposed to the authored level.
-    // Other schema kinds remain valid portable references but have no editor
-    // chooser validation adapter yet.
-    return v&&kind&&!strcmp(kind,assets::mesh_asset_kind)&&
-        assets::asset_type_matches(v->assets,v->mesh_type,renderer3d::mesh_asset_type_tag());
+    return v&&assets::asset_kind_catalog_find(v->asset_kinds,kind).index!=0;
 }
-assets::AssetStatus viewport_asset_request(Viewport *v,const char *kind,const char *path,assets::AssetHandle *out){
-    if(!viewport_asset_kind_supported(v,kind))return assets::ASSET_INVALID;
-    return assets::asset_request(v->assets,v->mesh_type,path,0,out);
+schema::AssetReferenceResult viewport_asset_request(Viewport *v,const schema::Property &field,
+    const char *path,schema::AssetReferenceLease *out){
+    return schema::asset_reference_request(v?v->asset_kinds:nullptr,field,path,0,out);
 }
-assets::AssetStatus viewport_asset_poll(Viewport *v,assets::AssetHandle handle,assets::AssetState *state){
-    if(!v||!state)return assets::ASSET_INVALID;
-    assets::AssetInfo info{};
-    auto status=assets::asset_info(v->assets,handle,&info);
-    if(status!=assets::ASSET_OK)return status;
-    if(info.pending){
+schema::AssetReferenceResult viewport_asset_poll(Viewport *v,const schema::Property &field,
+    const char *path,const schema::AssetReferenceLease &lease){
+    using Status=schema::AssetReferenceStatus;
+    auto result=schema::asset_reference_ready(v?v->asset_kinds:nullptr,field,path,0,lease);
+    if(v&&result.status==Status::waiting){
         // Bounded owner-thread finalize; normal draw also pumps this server.
         if(assets::asset_pump(v->assets,1))v->asset_pumped_elsewhere=true;
-        status=assets::asset_info(v->assets,handle,&info);
-        if(status!=assets::ASSET_OK)return status;
+        result=schema::asset_reference_ready(v->asset_kinds,field,path,0,lease);
     }
-    *state=info.state;
-    return info.state==assets::ASSET_FAILED?info.error.status:assets::ASSET_OK;
+    return result;
 }
-void viewport_asset_release(Viewport *v,assets::AssetHandle handle){
-    if(v&&handle.generation)assets::asset_release(v->assets,handle);
+void viewport_asset_release(Viewport *v,schema::AssetReferenceLease *lease){
+    if(v)schema::asset_reference_release(v->asset_kinds,lease);
 }
-
 
 } // namespace veingine::editor

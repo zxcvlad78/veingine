@@ -204,3 +204,47 @@ explicitly owned: do not copy it as an additional reference, and never
 serialize a native handle. The catalog must outlive its lease users and the
 server must outlive the catalog. See [ECSDB](ecsdb.md) and
 [physics](physics.md) for the actual schema/physics integration.
+
+### Resolve directly from reflected ECS storage
+
+The overloads taking a validated Schema/native value or a live ECS
+ComponentBinding read the selected text path directly. Before a native read,
+the field index, type, offset and capacity are checked against the declared
+storage; the ECS overload additionally checks the actual registered component
+size, alignment and storage kind and the live world-local entity. A missing
+optional component supplies an empty path. A stale entity, malformed
+descriptor or wrong storage layout cannot initiate IO. The caller must pass
+the genuine binding in the given world; a layout match alone does not make
+an unrelated component the same semantic type.
+
+ECSDB uses its existing registry binding and Level uses the existing
+Document schema/component mapping, including custom asset fields. Neither
+copies a path into another authored representation or adds a per-frame query.
+These are explicit cold preparation and publication checks, not automatic
+asset loading on every ECS query. Revalidate the current authored field
+before installing a candidate into a runtime render/physics component;
+retain the existing lease until replacement is ready and committed.
+
+For a Level document, `veingine/level/asset_reference.hpp` provides the
+same operation with a stable ObjectId and document schema/property index
+(`document_mesh_asset_field()` exposes the existing builtin descriptor).
+It does not add a renderer dependency to Level. Resolve again by ID after load;
+native render components must be rebound to the new ECS world. The returned
+lease remains owned by the caller and is not saved or part of undo/history.
+The existing viewport and chooser now use this shared preparation and
+validation rather than a second resource-kind/path dispatch. No new editor
+features, UI layout or authored file format are introduced.
+
+The `veingine_level_asset_render_test` example proves the integration with the
+actual GPU mesh loaders, two independent disk/pack AssetServers, a Level ECS
+world and the existing renderer3d draw path. A pending or malformed candidate
+is not installed; an old frame remains identical until a validated new
+candidate is committed. A same-handle reload changes only the native revision,
+and an independently mounted pack retains its original geometry. This is a
+small integration fixture, not an automatic render streaming system.
+
+Mutation admission is checked before dereferencing live native/ECS/document
+storage on a request: the AssetServer must be on its owning thread and not in
+a callback. Read-only ready checks still require the caller's existing
+immutable read phase or owner-thread access. This does not grant concurrent
+ECS writes or extend the world lifetime.

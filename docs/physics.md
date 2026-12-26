@@ -913,3 +913,9 @@ not a per-body lookup; the physics shape cache and reload semantics are
 unchanged. Both a native Bullet convex mesh and a Box2D chain can be prepared
 from disk or a mounted VNGPCK in independently configured worlds. No asset
 parsing or path inference is introduced in the solver.
+
+The source adapter now also uses the shared native-value overload of the
+schema reference resolver: the chosen field is verified against the actual
+source schema and read from its native offset. This replaces separate path
+extraction, while retaining the whole-source invariant checks and all prior
+Bullet/Box2D behavior.

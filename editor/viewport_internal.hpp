@@ -70,6 +70,7 @@ struct Viewport {
     renderer3d::View3D view{};
     renderer3d::Vertex3D *marker_vertices{};
     assets::AssetServer *assets{};
+    assets::AssetKindCatalog *asset_kinds{};
     assets::AssetHandle *reloads{};
     uint32_t reload_head{}, reload_count{}, reload_submit_failed{};
     bool asset_pumped_elsewhere{};

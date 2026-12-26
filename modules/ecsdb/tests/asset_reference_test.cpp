@@ -1,4 +1,5 @@
 #include "veingine/ecsdb/database.hpp"
+#include "veingine/ecsdb/asset_reference.hpp"
 #include "veingine/ecsdb/lua.hpp"
 #include "veingine/schema/asset_reference.hpp"
 #include "veingine/assets/raw_bytes.hpp"
@@ -47,12 +48,17 @@ struct ForeignThread {
     const a::AssetKindCatalog *catalog;
     s::AssetReferenceLease lease;
     s::AssetReferenceLease request{};
-    s::AssetReferenceResult requested{};
+    s::AssetReferenceResult requested{},native_requested{},entity_requested{};
     a::AssetStatus released{};
+    const d::Database *db;
+    e::EcsEntity stale_entity;
 };
 void *foreign_thread(void *arg){
     auto &data=*static_cast<ForeignThread *>(arg);
     data.requested=s::asset_reference_request(data.catalog,fields_a[0],"source.bin",7,&data.request);
+    data.native_requested=s::asset_reference_request(data.catalog,schema_a,0,nullptr,7,&data.request);
+    // Stale would win if the world were accessed before mutation admission.
+    data.entity_requested=d::entity_asset_reference_request(data.db,data.stale_entity,0,0,data.catalog,7,&data.request);
     data.released=s::asset_reference_release(data.catalog,&data.lease);
     return nullptr;
 }
@@ -116,6 +122,17 @@ void run(){
           s::asset_reference_request(ca,unknown,"",0,&unused).status==Status::unassigned&&
           s::asset_reference_request(ca,plain,"source.bin",0,&unused).status==Status::invalid_descriptor&&
           s::asset_reference_request(ca,bad_kind,"source.bin",0,&unused).status==Status::invalid_descriptor,"typed descriptor and optional unset");
+    auto malformed_field=fields_a[0];malformed_field.offset=SIZE_MAX;
+    auto malformed_schema=schema_a;malformed_schema.properties=&malformed_field;malformed_schema.property_count=1;
+    RefA valid_native{};strcpy(valid_native.path,"source.bin");
+    check(s::asset_reference_request(ca,malformed_schema,0,&valid_native,7,&unused).status==Status::invalid_descriptor,
+          "native offset overflow refused before reading value");
+    malformed_field.offset=0;malformed_field.text_capacity=sizeof(RefA)+1;
+    check(s::asset_reference_request(ca,malformed_schema,0,&valid_native,7,&unused).status==Status::invalid_descriptor,
+          "native capacity larger than storage refused");
+    malformed_schema.properties=nullptr;
+    check(s::asset_reference_request(ca,malformed_schema,0,&valid_native,7,&unused).status==Status::invalid_descriptor,
+          "missing native property array refused");
     const char *invalid_paths[]{"../source.bin","./source.bin","/source.bin","a//source.bin","a/../source.bin","a:source.bin","a\\source.bin","source.bin/","\xC0\xAF"};
     for(auto key:invalid_paths)check(s::asset_reference_request(ca,fields_a[0],key,0,&unused).status==Status::invalid_path,"reject noncanonical path");
     char unterminated[128];memset(unterminated,'x',sizeof(unterminated));
@@ -137,25 +154,50 @@ void run(){
           d::draft_spawn(drafta,&ea)==e::ECS_OK,"Lua authoring through actual ECSDB draft");
     auto *ra=static_cast<RefA *>(e::ecs_get(wa,ea,ida));check(ra&&ra->variant==7&&!strcmp(ra->path,"source.bin"),"Lua native component");
     s::AssetReferenceLease la{},lb{};
-    check(s::asset_reference_request(ca,fields_a[0],ra->path,ra->variant,&la,ar).status==Status::ok&&
-          s::asset_reference_ready(ca,fields_a[0],ra->path,ra->variant,la).status==Status::waiting,
+    check(d::entity_asset_reference_request(da,ea,0,0,ca,ra->variant,&la,ar).status==Status::ok&&
+          d::entity_asset_reference_ready(da,ea,0,0,ca,ra->variant,la).status==Status::waiting,
           "actual disk request not published before pump");
     a::AssetInfo old{};old.revision=123;
-    check(s::asset_reference_ready(ca,fields_a[0],ra->path,ra->variant,la,&old).status==Status::waiting&&old.revision==123,
+    check(d::entity_asset_reference_ready(da,ea,0,0,ca,ra->variant,la,&old).status==Status::waiting&&old.revision==123,
           "not-ready result untouched");
     pump(disk);
-    check(s::asset_reference_ready(ca,fields_a[0],ra->path,ra->variant,la,&old).status==Status::ok&&raw(disk,la,"alpha"),"actual disk resident");
+    check(d::entity_asset_reference_ready(da,ea,0,0,ca,ra->variant,la,&old).status==Status::ok&&raw(disk,la,"alpha"),"actual disk resident");
     ra->native=la.handle; // explicitly native-only, never portable
     uint8_t bytes[512]{};size_t written{};
     check(d::entity_encode(da,ea,bytes,sizeof(bytes),&written)&&d::draft_decode(draftb,bytes,written)&&
           d::draft_spawn(draftb,&eb)==e::ECS_OK,"same ECSDB network/save composition wire");
     auto *rb=static_cast<RefB *>(e::ecs_get(wb,eb,idb));
     check(rb&&rb->variant==7&&!strcmp(rb->path,ra->path)&&!rb->native.owner&&!rb->native.generation,"runtime handle excluded from wire");
-    check(s::asset_reference_request(cb,fields_b[0],rb->path,rb->variant,&lb,br).status==Status::ok,
+    check(d::entity_asset_reference_request(db,eb,0,0,cb,rb->variant,&lb,br).status==Status::ok,
           "resolve independently from actual mounted package");
     pump(packed);
-    check(s::asset_reference_ready(cb,fields_b[0],rb->path,rb->variant,lb).status==Status::ok&&raw(packed,lb,"alpha")&&
+    check(d::entity_asset_reference_ready(db,eb,0,0,cb,rb->variant,lb).status==Status::ok&&raw(packed,lb,"alpha")&&
           la.handle.owner!=lb.handle.owner,"same authored path independent current native resource owner");
+    // Actual registry entry and live storage, not a copied path or guessed layout.
+    e::EcsEntity absent{};check(e::ecs_spawn(wb,{nullptr,0},&absent)==e::ECS_OK,"empty entity");
+    const auto requests_before=a::asset_stats(packed).requests;
+    const s::Schema *schemas[]{&schema_b};
+    auto *catalog_only=d::database_catalog(schemas,1,4096);
+    check(catalog_only&&
+          d::entity_asset_reference_request(catalog_only,eb,0,0,cb,7,&unused).status==Status::invalid_descriptor&&
+          d::entity_asset_reference_request(db,eb,1,0,cb,7,&unused).status==Status::invalid_descriptor&&
+          d::entity_asset_reference_request(db,eb,0,1,cb,7,&unused).status==Status::invalid_descriptor&&
+          d::entity_asset_reference_request(db,absent,0,0,cb,7,&unused).status==Status::unassigned&&
+          s::asset_reference_request(cb,wb,eb,{&schema_b,dummy},0,7,&unused).status==Status::invalid_descriptor,
+          "reject unbound registry/wrong property/layout; optional absent is unassigned");
+    check(e::ecs_despawn(wb,absent)==e::ECS_OK&&
+          d::entity_asset_reference_request(db,absent,0,0,cb,7,&unused).status==Status::stale&&
+          !unused.handle.generation&&a::asset_stats(packed).requests==requests_before,
+          "dead entity cannot request; no side effects on invalid inputs");
+    d::database_destroy(catalog_only);
+    // Reacquire from the entity after structural mutations might relocate a table.
+    rb=static_cast<RefB *>(e::ecs_get(wb,eb,idb));check(rb,"reacquire native component");
+    strcpy(rb->path,"other.bin");
+    check(d::entity_asset_reference_ready(db,eb,0,0,cb,7,lb).status==Status::key_mismatch,
+          "current authored path changed; no publication of old candidate");
+    strcpy(rb->path,"source.bin");
+    check(d::entity_asset_reference_ready(db,eb,0,0,cb,7,lb).status==Status::ok,
+          "current portable field restored");
     rb->native=lb.handle;
     uint8_t again[512]{};size_t size{};
     check(d::entity_encode(db,eb,again,sizeof(again),&size)&&size==written&&!memcmp(bytes,again,size),"portable bytes equal with independently resolved native handles");
@@ -167,11 +209,13 @@ void run(){
     auto wrong_type=la;wrong_type.type=am;
     check(s::asset_reference_release(ca,&wrong_type)==a::ASSET_INVALID&&same(wrong_type.handle,la.handle),
           "same owner wrong native type cannot release actual reference");
-    ForeignThread attempt{ca,la};
+    ForeignThread attempt{};attempt.catalog=ca;attempt.lease=la;attempt.db=da;
     pthread_t thread{};
     check(!pthread_create(&thread,nullptr,foreign_thread,&attempt)&&!pthread_join(thread,nullptr),
           "nonowner mutation thread joined");
     check(attempt.requested.status==Status::request_failed&&attempt.requested.asset.status==a::ASSET_BUSY&&
+          attempt.native_requested.status==Status::request_failed&&attempt.native_requested.asset.status==a::ASSET_BUSY&&
+          attempt.entity_requested.status==Status::request_failed&&attempt.entity_requested.asset.status==a::ASSET_BUSY&&
           attempt.released==a::ASSET_BUSY&&!attempt.request.handle.generation&&same(attempt.lease.handle,la.handle),
           "nonowner request and release refuse mutation before touching slot");
     auto foreign=la;foreign.type=br;
@@ -185,7 +229,7 @@ void run(){
     // Shared same-key native lease doesn't duplicate actual resident data.
     constexpr uint32_t count=128;s::AssetReferenceLease shared[count]{};
     const auto stable=a::asset_stats(disk);
-    for(auto &l:shared)check(s::asset_reference_request(ca,fields_a[0],ra->path,7,&l,ar).status==Status::ok&&same(l.handle,la.handle),"same current immutable asset");
+    for(auto &l:shared)check(d::entity_asset_reference_request(da,ea,0,0,ca,7,&l,ar).status==Status::ok&&same(l.handle,la.handle),"same current immutable asset");
     check(a::asset_stats(disk).payload_bytes==stable.payload_bytes&&a::asset_stats(disk).hits==stable.hits+count&&
           a::asset_info(disk,la.handle,&old)==a::ASSET_OK&&old.references==count+1,"dedup exact strong leases no payload replication");
     for(auto &l:shared)check(s::asset_reference_release(ca,&l)==a::ASSET_OK&&!l.handle.generation,"release only acquired reference");

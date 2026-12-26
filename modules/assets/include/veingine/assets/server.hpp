@@ -22,6 +22,9 @@ AssetServer *asset_server_create_packed(const AssetConfig &,const char *,const P
 // Valid until server destruction; no second archive or index is opened.
 const AssetPack *asset_server_pack(const AssetServer *);
 void asset_server_destroy(AssetServer *);
+// Cold mutation admission, before a higher-level caller reads mutable ECS
+// state. Requires a live server; false on foreign threads or in a callback.
+bool asset_server_can_mutate(const AssetServer *);
 AssetStatus asset_register(AssetServer *, AssetLoader, AssetTypeId *);
 // Owner-local registry validation (same threading contract as get/info).
 // Null tag never matches: untagged resources lack a declared native schema.

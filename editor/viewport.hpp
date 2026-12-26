@@ -1,5 +1,6 @@
 #pragma once
 #include "veingine/level/document.hpp"
+#include "veingine/schema/asset_reference.hpp"
 #include "theme.hpp"
 #include "veingine/graphics/types.hpp"
 #include "veingine/renderer3d/components.hpp"
@@ -45,9 +46,11 @@ bool viewport_reload_assets(Viewport *);
 // Asset chooser uses the viewport's registered loader (not filename guesses).
 // A ready validation lease is retained by the caller until assignment/draw.
 bool viewport_asset_kind_supported(const Viewport *,const char *kind);
-assets::AssetStatus viewport_asset_request(Viewport *,const char *kind,const char *path,assets::AssetHandle *);
-assets::AssetStatus viewport_asset_poll(Viewport *,assets::AssetHandle,assets::AssetState *);
-void viewport_asset_release(Viewport *,assets::AssetHandle);
+schema::AssetReferenceResult viewport_asset_request(Viewport *,const schema::Property &,const char *path,
+                                                    schema::AssetReferenceLease *);
+schema::AssetReferenceResult viewport_asset_poll(Viewport *,const schema::Property &,const char *path,
+                                                 const schema::AssetReferenceLease &);
+void viewport_asset_release(Viewport *,schema::AssetReferenceLease *);
 // Pick visible origin markers first, then nearest ray hit of actual mesh world AABBs
 // (coarse, not triangles), in local top-left pixels of the last successful draw.
 veingine::level::ObjectId viewport_pick(const Viewport *, float local_x, float local_y);

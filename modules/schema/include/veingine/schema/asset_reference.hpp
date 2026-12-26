@@ -28,6 +28,25 @@ AssetReferenceResult asset_reference_request(const assets::AssetKindCatalog *,co
 AssetReferenceResult asset_reference_ready(const assets::AssetKindCatalog *,const Property &,
     const char *path,uint64_t variant,const AssetReferenceLease &,assets::AssetInfo *info=nullptr,
     assets::AssetTypeId required={});
+// Read a typed text field directly from an existing reflected native value.
+// The descriptor is borrowed validated schema; the value has its native
+// layout/lifetime, or is nullptr for an absent optional component. Bounded
+// offset/capacity checks precede any read. The same resolver handles the path.
+AssetReferenceResult asset_reference_request(const assets::AssetKindCatalog *,const Schema &,
+    uint32_t property,const void *value,uint64_t variant,AssetReferenceLease *out,
+    assets::AssetTypeId required={});
+AssetReferenceResult asset_reference_ready(const assets::AssetKindCatalog *,const Schema &,
+    uint32_t property,const void *value,uint64_t variant,const AssetReferenceLease &,
+    assets::AssetInfo *info=nullptr,assets::AssetTypeId required={});
+// Read through a live ECS binding. Check actual component storage layout
+// and entity lifetime before reading. The mapping must be the genuine one for
+// this world (same-layout arbitrary components are not a semantic binding).
+AssetReferenceResult asset_reference_request(const assets::AssetKindCatalog *,const ecs::EcsWorld *,
+    ecs::EcsEntity,ComponentBinding,uint32_t property,uint64_t variant,AssetReferenceLease *out,
+    assets::AssetTypeId required={});
+AssetReferenceResult asset_reference_ready(const assets::AssetKindCatalog *,const ecs::EcsWorld *,
+    ecs::EcsEntity,ComponentBinding,uint32_t property,uint64_t variant,const AssetReferenceLease &,
+    assets::AssetInfo *info=nullptr,assets::AssetTypeId required={});
 // Owner-thread release. Release only the exact lease through this catalog's server. On success
 // clear the lease. Empty is a no-op; foreign or stale is an error.
 assets::AssetStatus asset_reference_release(const assets::AssetKindCatalog *,AssetReferenceLease *);
