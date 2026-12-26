@@ -15,7 +15,7 @@ vng_status release(NativeSession *s){
     // attach. A borrowed static callback has no owned code to release.
     s->phase=detail::Phase::release;
     const auto status=detail::release_native_code(&s->owned,s->user);
-    draft_destroy(s->draft);free(s->scratch);free(s);return status;
+    draft_destroy(s->draft);free(s->scratch);free(s->query_types);free(s);return status;
 }
 void callback_failure(NativeSession *s,vng_status status){
     if(!s->error[0])snprintf(s->error,sizeof(s->error),"native callback failed (status %u)",status);
@@ -34,11 +34,15 @@ void detail::native_error_copy(char *out,size_t cap,const char *message){
 }
 bool detail::owner(const NativeSession *s){return s&&pthread_equal(s->owner,pthread_self());}
 bool detail::native_request_valid(const Database *db,uint32_t granted,NativeSession **out){
-    return db&&schema::registry_world(db)&&out&&!(granted&~uint32_t(VNG_ECSDB_CAPS_V1));
+    return !native_query_scope&&db&&schema::registry_world(db)&&out&&!(granted&~uint32_t(VNG_ECSDB_CAPS_V2))&&
+        (!(granted&VNG_ECSDB_QUERY)||(granted&VNG_ECSDB_READ));
 }
 bool detail::native_module_valid(const vng_native_module_v1 &m,uint32_t granted){
-    return m.version==VNG_ECSDB_ABI_V1&&m.size==sizeof(m)&&
-        !(granted&~uint32_t(VNG_ECSDB_CAPS_V1))&&!(m.required_capabilities&~granted)&&
+    const uint32_t supported=m.version==VNG_ECSDB_ABI_V1?VNG_ECSDB_CAPS_V1:
+        m.version==VNG_ECSDB_ABI_V2?VNG_ECSDB_CAPS_V2:0;
+    return supported&&m.size==sizeof(m)&&!(granted&~supported)&&
+        !(m.required_capabilities&~granted)&&
+        (!(m.required_capabilities&VNG_ECSDB_QUERY)||(m.required_capabilities&VNG_ECSDB_READ))&&
         m.attach&&m.tick&&m.detach;
 }
 vng_status detail::native_session_open_owned(const Database *db,const vng_native_module_v1 &module,uint32_t granted,
@@ -67,9 +71,18 @@ vng_status detail::native_session_open_owned(const Database *db,const vng_native
         if(posix_memalign(&s->scratch,schema::registry_native_alignment(db),scratch_bytes)!=0)
             return open_failure(s,VNG_MEMORY,error,capacity,"native property workspace allocation failed");
     }
+    if(granted&VNG_ECSDB_QUERY){
+        const auto count=schema::registry_count(db);
+        if(size_t(count)>SIZE_MAX/sizeof(ecs::EcsComponent))
+            return open_failure(s,VNG_LIMIT,error,capacity,"native query workspace size overflow");
+        if(count){
+            s->query_types=static_cast<ecs::EcsComponent *>(malloc(size_t(count)*sizeof(ecs::EcsComponent)));
+            if(!s->query_types)return open_failure(s,VNG_MEMORY,error,capacity,"native query workspace allocation failed");
+        }
+    }
     s->api=detail::native_api(s,granted);s->phase=detail::Phase::attach;
     vng_status status=VNG_BACKEND_ERROR;
-    try{status=s->module.attach(s->user,&s->api);}
+    try{status=s->module.attach(s->user,&s->api.base);}
     catch(...){native_error_copy(s->error,sizeof(s->error),"native attach threw an exception");}
     s->phase=detail::Phase::idle;
     if(status!=VNG_OK){callback_failure(s,status);return open_failure(s,VNG_BACKEND_ERROR,error,capacity,s->error);}
@@ -81,11 +94,11 @@ vng_status native_session_open(const Database *db,const vng_native_module_v1 &mo
 }
 vng_status native_session_tick(NativeSession *s,uint64_t delta_ns){
     if(!s||!delta_ns)return VNG_INVALID;
-    if(!detail::owner(s)||s->phase!=detail::Phase::idle)return VNG_BAD_STATE;
+    if(detail::native_query_scope||!detail::owner(s)||s->phase!=detail::Phase::idle)return VNG_BAD_STATE;
     if(s->faulted)return VNG_FAULTED;
     s->error[0]=0;s->phase=detail::Phase::tick;
     vng_status result=VNG_BACKEND_ERROR;
-    try{result=s->module.tick(s->user,&s->api,delta_ns);}
+    try{result=s->module.tick(s->user,&s->api.base,delta_ns);}
     catch(...){detail::native_error_copy(s->error,sizeof(s->error),"native tick threw an exception");}
     s->phase=detail::Phase::idle;
     if(result!=VNG_OK){
@@ -95,15 +108,15 @@ vng_status native_session_tick(NativeSession *s,uint64_t delta_ns){
 }
 vng_status native_session_close(NativeSession *s){
     if(!s)return VNG_OK;
-    if(!detail::owner(s)||s->phase!=detail::Phase::idle)return VNG_BAD_STATE;
+    if(detail::native_query_scope||!detail::owner(s)||s->phase!=detail::Phase::idle)return VNG_BAD_STATE;
     s->phase=detail::Phase::detach;
     vng_status result=VNG_OK;
-    try{s->module.detach(s->user,&s->api);}catch(...){result=VNG_BACKEND_ERROR;}
+    try{s->module.detach(s->user,&s->api.base);}catch(...){result=VNG_BACKEND_ERROR;}
     const auto cleanup=release(s);return result==VNG_OK?cleanup:result;
 }
 vng_status native_session_entity(NativeSession *s,ecs::EcsEntity e,vng_entity *out){
     if(!s||!out)return VNG_INVALID;
-    if(!detail::owner(s)||s->phase!=detail::Phase::idle)return VNG_BAD_STATE;
+    if(detail::native_query_scope||!detail::owner(s)||s->phase!=detail::Phase::idle)return VNG_BAD_STATE;
     if(s->faulted)return VNG_FAULTED;
     if(!ecs::ecs_alive(schema::registry_world(s->db),e))return VNG_STALE;
     *out={s->id,e.index,e.generation};return VNG_OK;

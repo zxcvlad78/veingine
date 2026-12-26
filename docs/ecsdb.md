@@ -102,6 +102,112 @@ then releases its workspace; no access after close. To reload, close and
 open a new session explicitly. The statically linked entry still borrows its
 caller-owned code and state.
 
+### Native composition queries (ABI v2)
+
+For a new module, set `vng_native_module_v1.version = VNG_ECSDB_ABI_V2`
+and keep the exact existing descriptor size and callback signatures. Request
+`VNG_ECSDB_READ | VNG_ECSDB_QUERY`; both must be granted by the owner.
+The **plugin descriptor ABI is still v1**, including the exported plugin
+entry point. A V1 module receives the original table with version 1 and
+`sizeof(vng_ecsdb_api_v1)`; a V2 module receives the base subobject of
+`vng_ecsdb_api_v2` with version 2 and its exact larger size. Use
+`vng_ecsdb_api_as_v2(api)` to check before accessing the extension. Never
+cast an unnegotiated V1 table. V2 without the explicit QUERY grant cannot use
+the query. The original C and .NET V1 consumers need no source or binary
+changes.
+
+The query traverses **actual ECS composition**, not a second catalog of
+entities. Required/excluded arrays contain the registry indices returned
+by `component_find`, in any order. The bridge translates to native IDs,
+sorts in a reusable session-owned array, and rejects duplicate/unknown/
+overlapping terms before any delivery. There is no 32/64-component bitmask
+limit. Empty required/excluded lists select all live entities, including
+an empty archetype. Required components, dense/sparse storage and tags use
+the ordinary ECS query semantics. A caller may omit the projection with
+`VNG_ECSDB_NO_PROJECTION` or project one required component into tightly
+packed canonical schema-wire rows. The projection uses the same
+`registry_wire_encode` codec as `entity_read`, not raw native bytes or
+another serializer. A tag has zero-byte rows. Additional components can
+be inspected using the original `entity_read` inside the visitor.
+
+For example, this plain C11 helper counts live instances of a caller-selected
+registered component, without heap allocation or knowledge of its fields:
+
+```c
+#include "veingine/ecsdb/native_api.h"
+
+static vng_status count_rows(void *user, const vng_entity *entities,
+                             const void *wire, uint32_t count,
+                             uint64_t row_bytes) {
+    (void)entities; (void)wire; (void)row_bytes;
+    *(uint64_t *)user += count;
+    return VNG_OK;
+}
+
+static vng_status count_component(const vng_ecsdb_api_v1 *api,
+                                  const char *component, uint64_t *total) {
+    const vng_ecsdb_api_v2 *v2 = vng_ecsdb_api_as_v2(api);
+    if (!v2 || !total) return VNG_INVALID;
+
+    uint32_t index;
+    uint64_t wire_size;
+    vng_status status = api->component_find(api->context, component,
+                                            &index, &wire_size);
+    if (status != VNG_OK) return status;
+
+    vng_entity rows[64];
+    vng_query_v2 query = {
+        .required = &index, .required_count = 1,
+        .projection = VNG_ECSDB_NO_PROJECTION,
+        .capacity = 64, .entities = rows
+    };
+    uint64_t result = 0;
+    status = v2->query(api->context, &query, count_rows, &result);
+    if (status == VNG_OK) *total = result;
+    return status;
+}
+```
+
+For a projected query, choose a required index as `projection`, supply
+exclusive caller-owned `wire` storage of at least `capacity * wire_size`
+bytes (checked for overflow), and consume `row_bytes` from the visitor.
+The entity array and wire scratch must be valid, aligned where applicable,
+nonoverlapping, and live throughout the call. For a zero-byte/no projection,
+pass null/zero wire storage. The visitor receives at most the chosen capacity
+of session-qualified handles and portable rows at a time. Small native
+sparse/archetype batches are coalesced into complete caller-sized chunks;
+only the final remainder may be shorter. The data are overwritten on the next
+delivery. Copy any handle or wire value that must survive a callback, and
+validate the handle normally after structural changes.
+
+Each query is synchronous: the exclusive owner acquires the ECS structure
+barrier, rejects nested queries and host/session reentry on this thread,
+allows metadata and normal read operations, but not draft or live-world
+mutation through the API. A preexisting barrier is never stolen. The
+barrier is released on completion, early stop, invalid data and caught C++
+exception. `VNG_QUERY_STOP` is an explicit early-stop result; a visitor
+error aborts with a bounded diagnostic. Invalid filters/buffers never
+deliver a batch; an invalid native component fails encoding before delivery
+of that batch. Prior observed batches and caller scratch are not rolled
+back, and an undelivered batch is not valid output. This is a trusted,
+exclusive same-process read phase, not a sandbox or transactional world
+snapshot. Native code must not use other raw pointers, threads or network
+inputs to circumvent the authority contract.
+
+No per-query or per-entity heap allocation is introduced by this bridge:
+the owner allocates filter scratch only for a grant of QUERY (one native
+component ID per registry entry); output scratch is chosen and owned by
+the caller. The C11 fixture in `modules/ecsdb/tests/native_query_fixture.c`
+and C++ test in `native_query_test.cpp` exercise mixed archetypes, sparse
+projections, 70 required types, optional projection, real shared modules,
+bounds, stop/failure, foreign session and actual fixed schedule. The C#
+declarations `ApiV2` and `QuerySpec` are in
+`modules/ecsdb/bindings/csharp/NativeAbi.cs`, with real .NET
+`UnmanagedCallersOnly` consumer in `tests/managed/Fixture.cs`. A projected
+query currently has one portable component column; batching multiple
+columns or scheduling query-backed writes is a separate extension. All
+network validation and authorization remain outside this trusted ABI.
+
 ### Explicit trusted shared-library loading
 
 `native_session_open_library` uses the same `NativeSession` and canonical

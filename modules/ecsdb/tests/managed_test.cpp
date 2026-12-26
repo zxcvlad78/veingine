@@ -2,19 +2,59 @@
 #include "veingine/ecsdb/managed.hpp"
 #include "veingine/loop/core.hpp"
 #include <string.h>
+#include <time.h>
 namespace d=veingine::ecsdb;
 namespace e=veingine::ecs;
 namespace sch=veingine::schedule;
 namespace loop=veingine::loop;
 namespace {
 using namespace d::test;
-struct Probe {uint32_t mode,created,attached,ticks,detached,destroyed,cleanup_status;vng_entity own;};
+struct Probe {uint32_t mode,created,attached,ticks,detached,destroyed,cleanup_status;vng_entity own;uint32_t query_count,query_guards;uint64_t query_sum;};
 vng_status open(const Fixture &f,const d::ManagedPlugin &plugin,uint32_t caps,Probe &probe,d::NativeSession **out,char *error,size_t capacity){
     Probe *p=&probe;return d::native_session_open_managed(f.db,plugin,caps,&p,sizeof(p),out,error,capacity);
 }
+double now(){timespec t{};check(!clock_gettime(CLOCK_MONOTONIC,&t),"managed query clock");return double(t.tv_sec)*1e3+t.tv_nsec/1e6;}
+int compare(const void *p,const void *q){const auto a=*static_cast<const double *>(p),b=*static_cast<const double *>(q);return (a>b)-(a<b);}
+void query_benchmark(const d::ManagedPlugin &plugin){
+    constexpr uint32_t count=100000,runs=30;
+    Fixture f{};f.ecs=e::ecs_create({count,8,8});e::EcsComponent extra{};
+    check(f.ecs&&e::ecs_register(f.ecs,score.storage,&f.score)==e::ECS_OK&&
+          e::ecs_register(f.ecs,tag.storage,&f.tag)==e::ECS_OK&&
+          e::ecs_register(f.ecs,{0,1,e::ECS_ARCHETYPE},&extra)==e::ECS_OK&&
+          e::ecs_require(f.ecs,f.score,f.tag)==e::ECS_OK,"managed benchmark registry");
+    const d::Binding bindings[]{{&score,f.score},{&tag,f.tag}};
+    f.db=d::database_create(f.ecs,bindings,2,4096);check(f.db,"managed benchmark ECSDB");
+    auto *ids=static_cast<e::EcsEntity *>(malloc(size_t(count)*sizeof(e::EcsEntity)));check(ids,"managed benchmark entities");
+    const e::EcsComponent first[]{f.score},second[]{f.score,extra};
+    const void *a[]{&initial},*b[]{&initial,nullptr};
+    check(e::ecs_spawn_many_values(f.ecs,{first,1},a,count/2,ids)==e::ECS_OK&&
+          e::ecs_spawn_many_values(f.ecs,{second,2},b,count/2,ids+count/2)==e::ECS_OK,"managed actual 100k two archetypes");
+    uint64_t sum=0;
+    for(uint32_t i=0;i<count;++i){const Score v{ids[i].index%101,42};sum+=v.value;
+        check(e::ecs_set(f.ecs,ids[i],f.score,&v)==e::ECS_OK,"managed benchmark native value");}
+    Probe p{};d::NativeSession *session{};
+    check(open(f,plugin,VNG_ECSDB_READ|VNG_ECSDB_QUERY,p,&session,nullptr,0)==VNG_OK,"managed benchmark V2 session");
+    const auto bytes=e::ecs_stats(f.ecs).allocated_bytes;
+    constexpr uint32_t sequence[]{5,4,4,5,4,5,5,4};
+    constexpr uint32_t workloads[]{0,2};
+    for(uint32_t workload:workloads)for(uint32_t mode:sequence){
+        p.mode=mode+workload;check(d::native_session_tick(session,1)==VNG_OK&&p.query_count==count&&p.query_sum==sum,"managed warm exact all rows");
+        double times[runs]{};
+        for(uint32_t k=0;k<runs;++k){const auto start=now();
+            check(d::native_session_tick(session,1)==VNG_OK&&p.query_count==count&&p.query_sum==sum,"managed exact 100k query");
+            times[k]=now()-start;
+        }
+        qsort(times,runs,sizeof(double),compare);
+        printf("Managed 100k %s %s: p50 %.6f ms p95 %.6f ms sum=%llu\n",workload?"mixed-sparse":"dense",mode==4?"projected":"per-entity",
+            (times[14]+times[15])*.5,times[28],(unsigned long long)p.query_sum);
+    }
+    check(e::ecs_stats(f.ecs).allocated_bytes==bytes&&d::native_session_close(session)==VNG_OK&&p.destroyed==1,"managed no ECS growth and release");
+    printf("Managed query ECS allocated %zu B, batch scratch 2560 B, all rows exact\n",bytes);
+    free(ids);destroy(f);
+}
 }
 int main(int argc,char **argv){
-    check(argc==5,"hostfxr, runtimeconfig, assembly, unavailable config arguments");
+    check(argc==5||argc==6,"hostfxr, runtimeconfig, assembly, unavailable config and optional --scale");
     auto f=create();const d::ManagedPlugin plugin{argv[1],argv[2],argv[3],"Veingine.Tests.Fixture, Veingine.ManagedFixture","Entry"};
     char error[256]{};Probe p{};d::NativeSession *session=nullptr;
     auto invalid=plugin;invalid.runtime_config_path="relative.json";
@@ -48,5 +88,27 @@ int main(int argc,char **argv){
     check(open(f,plugin,VNG_ECSDB_CAPS_V1,other,&second,error,sizeof(error))==VNG_OK&&d::native_session_tick(second,step_ns)==VNG_OK&&other.own.session!=p.own.session&&get(f,other.own)->value==7,"independent managed GCHandle/session identity");
     check(d::native_session_close(second)==VNG_OK&&other.destroyed==1&&other.detached==1,"close second managed session");
     check(d::native_session_close(session)==VNG_OK&&p.created==1&&p.attached==1&&p.detached==1&&p.destroyed==1&&p.cleanup_status==VNG_BAD_STATE,"managed cleanup exactly once, no detach mutation");
-    destroy(f);puts("Actual .NET managed plugin: lifecycle, two sessions, fixed ECS draft/read/write and faults passed");return 0;
+    // Actual C# V2 plugin uses the same V1 descriptor layout; earlier V1
+    // sessions still received exact size/version and their normal callbacks.
+    auto query_plugin=plugin;query_plugin.method="QueryEntry";
+    Probe query{};d::NativeSession *qs{};
+    check(open(f,query_plugin,VNG_ECSDB_CAPS_V1,query,&qs,error,sizeof(error))==VNG_INVALID&&
+          !qs&&!query.created,"managed V2 required capability refused by old grant");
+    const Score extra_score{9,42};const e::EcsComponent ids[]{f.score};const void *values[]{&extra_score};
+    e::EcsEntity extra{};
+    check(e::ecs_spawn_many_values(f.ecs,{ids,1},values,1,&extra)==e::ECS_OK,"existing native entity for managed query");
+    check(open(f,query_plugin,VNG_ECSDB_CAPS_V2,query,&qs,error,sizeof(error))==VNG_OK,"actual C# V2 query open");
+    auto *query_schedule=sch::schedule_create(f.ecs,nullptr,{1,2,0});check(query_schedule,"managed query schedule");
+    const sch::Access query_access[]{{f.score,sch::AccessMode::Read},{f.tag,sch::AccessMode::Read}};
+    check(sch::schedule_add(query_schedule,{sch::Phase::Fixed,fixed,qs,query_access,2,false,1},&id)==sch::SCHEDULE_OK&&
+          sch::schedule_compile(query_schedule)==sch::SCHEDULE_OK,"managed exclusive read system");
+    loop::LoopState qls{};
+    check(loop::loop_init(&qls,{step_ns,step_ns,1,0},0)==loop::LOOP_OK&&
+          loop::loop_frame(&qls,step_ns,sch::schedule_callbacks(query_schedule))==loop::LOOP_OK&&
+          query.query_count==3&&query.query_sum==24&&query.query_guards==3,
+          "actual C# V2 query of existing native and managed-created required-tag entities");
+    sch::schedule_destroy(query_schedule);
+    check(e::ecs_entity_count(f.ecs)==3&&e::ecs_alive(f.ecs,extra)&&
+          d::native_session_close(qs)==VNG_OK&&query.destroyed==1,"managed query guards and cleanup");
+    destroy(f);if(argc==6&&strcmp(argv[5],"--scale")==0)query_benchmark(query_plugin);puts("Actual .NET managed plugin: V1 lifecycle and V2 composition query, canonical wire and guards passed");return 0;
 }

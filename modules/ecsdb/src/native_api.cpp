@@ -6,7 +6,6 @@
 #include <string.h>
 
 namespace veingine::ecsdb::detail {
-namespace {
 NativeSession *active(void *opaque){
     auto *s=static_cast<NativeSession *>(opaque);
     return owner(s)&&(s->phase==Phase::attach||s->phase==Phase::tick||s->phase==Phase::detach)?s:nullptr;
@@ -25,13 +24,15 @@ vng_status status_from_ecs(ecs::EcsStatus status){
     default:return VNG_INVALID;
     }
 }
-vng_status diagnostic(NativeSession &s,const DraftDiagnostic &d,vng_status status){
-    draft_diagnostic_format(d,s.error,sizeof(s.error));return status;
-}
-vng_status permit(NativeSession &s,uint32_t capability,bool mutation=false){
-    if(!(s.api.capabilities&capability))return error(s,VNG_DENIED,"native capability denied");
+vng_status permit(NativeSession &s,uint32_t capability,bool mutation){
+    if((s.api.base.capabilities&capability)!=capability)return error(s,VNG_DENIED,"native capability denied");
+    if(native_query_scope&&capability!=VNG_ECSDB_READ)return error(s,VNG_BAD_STATE,"native query is read-only");
     if(mutation&&s.phase!=Phase::tick)return error(s,VNG_BAD_STATE,"world mutation requires native tick");
     return VNG_OK;
+}
+namespace {
+vng_status diagnostic(NativeSession &s,const DraftDiagnostic &d,vng_status status){
+    draft_diagnostic_format(d,s.error,sizeof(s.error));return status;
 }
 bool entity(NativeSession &s,vng_entity handle,ecs::EcsEntity *out){
     const ecs::EcsEntity e{handle.index,handle.generation};
@@ -133,8 +134,9 @@ static vng_status last_error(void *ctx,char *out,uint64_t capacity){
 }
 } // extern "C"
 }
-vng_ecsdb_api_v1 native_api(NativeSession *s,uint32_t capabilities){
-    return {VNG_ECSDB_ABI_V1,sizeof(vng_ecsdb_api_v1),capabilities,s,component_find,reset,add,property,spawn,
-        read,write_property,despawn,last_error};
+vng_ecsdb_api_v2 native_api(NativeSession *s,uint32_t capabilities){
+    const bool v2=s->module.version==VNG_ECSDB_ABI_V2;
+    return {{s->module.version,uint32_t(v2?sizeof(vng_ecsdb_api_v2):sizeof(vng_ecsdb_api_v1)),capabilities,s,
+        component_find,reset,add,property,spawn,read,write_property,despawn,last_error},v2?native_query:nullptr};
 }
 } // namespace veingine::ecsdb::detail

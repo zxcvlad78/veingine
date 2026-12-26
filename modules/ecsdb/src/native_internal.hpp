@@ -15,10 +15,11 @@ struct NativeSession {
     const Database *db{};
     Draft *draft{};
     void *scratch{};
+    ecs::EcsComponent *query_types{};
     pthread_t owner{};
     uint64_t id{};
     vng_native_module_v1 module{};
-    vng_ecsdb_api_v1 api{};
+    vng_ecsdb_api_v2 api{};
     void *user{};
     detail::OwnedNativeCode owned{};
     detail::Phase phase{};
@@ -49,6 +50,15 @@ void *library_symbol(void *library,const char *name,char *error,size_t capacity)
 vng_status library_failure(OwnedNativeCode &,vng_status,char *error,size_t capacity);
 vng_status plugin_start(const Database *,const vng_native_plugin_v1 *,uint32_t granted,
     const void *configuration,size_t bytes,OwnedNativeCode,NativeSession **out,char *error,size_t capacity);
-vng_ecsdb_api_v1 native_api(NativeSession *,uint32_t capabilities);
+// Thread-local scope rejects host/module API reentry into other sessions too.
+extern thread_local NativeSession *native_query_scope;
+// Shared admission/diagnostics for the native table and query implementation.
+NativeSession *active(void *);
+vng_status error(NativeSession &,vng_status,const char *);
+vng_status success(NativeSession &);
+vng_status status_from_ecs(ecs::EcsStatus);
+vng_status permit(NativeSession &,uint32_t capability,bool mutation=false);
+extern "C" vng_status native_query(void *,const vng_query_v2 *,vng_query_visit_v2,void *);
+vng_ecsdb_api_v2 native_api(NativeSession *,uint32_t capabilities);
 }
 }
