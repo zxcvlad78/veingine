@@ -40,6 +40,7 @@ struct PhysicsConfig {
     MeshColliderConfig3D mesh_colliders{};
     CompoundConfig3D compounds{};
     uint32_t max_overlap_pairs{}; // zero disables bounded sensor pair history
+    float ccd_allowed_penetration{}; // explicit world-local native CCD tolerance (metres)
 };
 struct Pose3D {scene::Vec3 translation{};scene::Quaternion rotation{};};
 // Borrowed validated child descriptor during add_compound only. Local pose
@@ -53,6 +54,15 @@ struct BackendCompoundChild3D {
 struct BodyState3D {Pose3D pose{};Velocity3D velocity{};};
 struct Ray3D {
     scene::Vec3 from{},to{};
+    uint32_t group{},mask{};
+    SensorRayMode sensors{};
+};
+// Fixed-orientation translation of actual primitive convex geometry.
+// No mesh/compound cast source or implicit bounding proxy.
+struct Sweep3D {
+    Collider3D shape{};
+    scene::Vec3 from{},to{};
+    scene::Quaternion rotation{0,0,0,1};
     uint32_t group{},mask{};
     SensorRayMode sensors{};
 };
@@ -72,8 +82,8 @@ using BackendContactVisitor=bool (*)(void *,const BackendContact3D &);
 // Callback capabilities match their tables; single-batch solving
 // and triangle edge adjustment are create-time policies implemented internally
 // by a backend, not extra callbacks.
-inline constexpr uint32_t physics_rays=1u,physics_contacts=2u,physics_loads=4u,physics_constraints=8u,physics_single_batch=16u,physics_convex_mesh=32u,physics_triangle_mesh=64u,physics_triangle_edges=128u,physics_compound=256u,physics_sensors=512u;
-inline constexpr uint32_t physics_capabilities_v8=physics_rays|physics_contacts|physics_loads|physics_constraints|physics_single_batch|physics_convex_mesh|physics_triangle_mesh|physics_triangle_edges|physics_compound|physics_sensors;
+inline constexpr uint32_t physics_rays=1u,physics_contacts=2u,physics_loads=4u,physics_constraints=8u,physics_single_batch=16u,physics_convex_mesh=32u,physics_triangle_mesh=64u,physics_triangle_edges=128u,physics_compound=256u,physics_sensors=512u,physics_sweeps=1024u,physics_ccd=2048u;
+inline constexpr uint32_t physics_capabilities_v9=physics_rays|physics_contacts|physics_loads|physics_constraints|physics_single_batch|physics_convex_mesh|physics_triangle_mesh|physics_triangle_edges|physics_compound|physics_sensors|physics_sweeps|physics_ccd;
 
 // Trusted, in-process backend contract. The core assigns bounded slot indices;
 // no ECS pointers or persistent IDs cross this boundary. Table is copied at
@@ -81,7 +91,7 @@ inline constexpr uint32_t physics_capabilities_v8=physics_rays|physics_contacts|
 // Callbacks must not throw or reenter the owner world.
 // Backend failure makes that physics world unusable until recreated. A
 // failing operation must leave the context destroyable, never publish ECS.
-inline constexpr uint32_t physics_backend_abi=8;
+inline constexpr uint32_t physics_backend_abi=9;
 struct Backend3D {
     uint32_t version{},size{},capabilities{};
     void *(*create)(const PhysicsConfig &){};
@@ -118,6 +128,11 @@ struct Backend3D {
                          const BackendCompoundChild3D *,uint32_t child_count,bool sensor){};
     // True narrow-phase sensor pairs at final committed native poses.
     bool (*overlaps)(void *,BackendOverlapVisitor,void *){};
+    // Exact translated primitive convex cast; ignored_slot==UINT32_MAX means
+    // no excluded native body. Target point/normal and TOI fraction.
+    bool (*sweep)(void *,const Sweep3D &,uint32_t ignored_slot,BackendHit3D *){};
+    // Set validated CCD proxy on a native dynamic primitive. nullptr disables.
+    bool (*configure_ccd)(void *,uint32_t slot,const Ccd3D *){};
 };
 bool physics_backend_valid(const Backend3D &);
 

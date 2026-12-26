@@ -16,6 +16,7 @@ struct PhysicsStats {
     uint32_t mesh_shapes{},mesh_shape_capacity{},convex_shapes{},triangle_shapes{};
     uint32_t compounds{},compound_children{},compound_capacity{},compound_child_capacity{},orphaned_compound_children{};
     uint32_t sensors{},overlap_pairs{},overlap_capacity{};uint64_t overlap_step{};
+    uint32_t ccd_bodies{};
 };
 struct PhysicsContact3D {
     ecs::EcsEntity a{},b{};
@@ -41,6 +42,9 @@ PhysicsWorld *physics_create(ecs::EcsWorld *,const scene::SceneComponents &,cons
 PhysicsStatus physics_destroy(PhysicsWorld *); // busy while a visitor/step is active
 PhysicsResult physics_step(PhysicsWorld *);
 PhysicsResult physics_raycast(PhysicsWorld *,const Ray3D &,PhysicsHit3D *);
+// Read-only translated primitive sweep at committed native poses. Optional
+// exact live body exclusion; stale/unsynchronized exclusions fail closed.
+PhysicsResult physics_sweep(PhysicsWorld *,const Sweep3D &,PhysicsHit3D *,ecs::EcsEntity ignore={});
 // Read-only synchronous visitor of actual penetrating/touching contacts from
 // last fixed tick. No ECS/backend mutations or reentry inside the visitor.
 PhysicsResult physics_visit_contacts(PhysicsWorld *,PhysicsContactVisitor,void *);

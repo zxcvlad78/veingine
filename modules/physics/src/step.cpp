@@ -4,6 +4,7 @@
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/query.hpp"
 #include <math.h>
+#include <float.h>
 
 namespace veingine::physics {
 namespace {
@@ -65,6 +66,7 @@ PhysicsResult step_internal(PhysicsWorld *w){
     if(sensor_result.status!=PhysicsStatus::ok)return sensor_result;
     uint32_t count{};const auto preflight=gather(*w,&count);
     if(preflight.status!=PhysicsStatus::ok)return preflight;
+    detail::CcdBatch ccd{};const auto ccd_preflight=detail::gather_ccd(*w,&ccd);if(ccd_preflight.status!=PhysicsStatus::ok)return ccd_preflight;
     const auto compound_preflight=detail::gather_compounds(*w,count);if(compound_preflight.status!=PhysicsStatus::ok)return compound_preflight;
     detail::LoadBatch loads{};
     const auto load_preflight=detail::gather_loads(*w,&loads);
@@ -90,9 +92,16 @@ PhysicsResult step_internal(PhysicsWorld *w){
         if(r.slot==none){if(!add_slot(*w,i,r,sensors&&ecs::ecs_has(w->ecs,r.entity,w->ids.sensor)))return fault(*w,r.entity);}
         else {
             auto &s=w->slots[r.slot];
+            // Disable removed sparse CCD during the existing live-body sync,
+            // not by running a second complete body scan.
+            if(s.ccd&&!ecs::ecs_has(w->ecs,s.entity,w->ids.ccd)){
+                if(!w->backend.configure_ccd(w->context,r.slot,nullptr))return fault(*w,r.entity);
+                s.ccd=false;
+            }
             if(!detail::state_matches(s,r)&&!w->backend.write(w->context,r.slot,r.state))return fault(*w,r.entity);
         }
     }
+    const auto ccd_applied=detail::apply_ccd(*w,ccd);if(ccd_applied.status!=PhysicsStatus::ok)return ccd_applied;
     const auto joints=detail::sync_constraints(*w);if(joints.status!=PhysicsStatus::ok)return joints;
     const auto applied=detail::apply_loads(*w,loads);
     if(applied.status!=PhysicsStatus::ok)return fault(*w,applied.entity);
@@ -119,7 +128,7 @@ PhysicsResult step_internal(PhysicsWorld *w){
         w->slots[r.slot].last={{r.transform->translation,r.transform->rotation},*r.velocity};
     }
     detail::commit_compounds(*w);detail::commit_meshes(*w,count);
-    w->sensors=sensors;detail::consume_loads(loads);
+    w->sensors=sensors;w->ccd_bodies=ccd.count;detail::consume_loads(loads);
     return {};
 }
 }
@@ -129,22 +138,54 @@ PhysicsResult physics_step(PhysicsWorld *w){
     if(w->faulted)return {PhysicsStatus::faulted,{}};
     w->busy=true;const auto result=step_internal(w);w->busy=false;return result;
 }
+namespace {
+bool translation_valid(scene::Vec3 a,scene::Vec3 b){
+    const double x=double(b.x)-a.x,y=double(b.y)-a.y,z=double(b.z)-a.z;
+    const double length2=x*x+y*y+z*z;
+    // Native ray/sweep broadphase normalizes its direction in float.
+    return length2>=FLT_MIN&&length2<FLT_MAX;
+}
+PhysicsResult resolve_hit(PhysicsWorld &w,const BackendHit3D &hit,SensorRayMode mode,uint32_t ignored,PhysicsHit3D *out){
+    if(!hit.hit){*out={};return {};}
+    if(hit.slot>=w.config.max_bodies||hit.slot==ignored||!w.slots[hit.slot].entity.generation||
+       !sensor_ray_matches(mode,w.slots[hit.slot].sensor)||!isfinite(hit.fraction)||hit.fraction<0||hit.fraction>1||!detail::finite(hit.position)||!detail::finite(hit.normal))
+        return fault(w);
+    const auto ent=w.slots[hit.slot].entity;
+    if(!ecs::ecs_alive(w.ecs,ent)||!ecs::ecs_has(w.ecs,ent,w.ids.body))return {PhysicsStatus::stale,ent};
+    *out={ent,hit.fraction,hit.position,hit.normal,true,w.slots[hit.slot].sensor};return {};
+}
+PhysicsStatus query_status(const PhysicsWorld &w,uint32_t capability,SensorRayMode mode){
+    if(w.busy)return PhysicsStatus::busy;
+    if(w.faulted)return PhysicsStatus::faulted;
+    if(!(w.backend.capabilities&capability)||(mode!=SensorRayMode::exclude&&!(w.backend.capabilities&physics_sensors)))return PhysicsStatus::unsupported;
+    return PhysicsStatus::ok;
+}
+}
 PhysicsResult physics_raycast(PhysicsWorld *w,const Ray3D &ray,PhysicsHit3D *out){
-    if(!w||!out||!ray.group||!sensor_ray_valid(ray.sensors)||!detail::point_within(w->config,ray.from)||!detail::point_within(w->config,ray.to)||
-       (ray.from.x==ray.to.x&&ray.from.y==ray.to.y&&ray.from.z==ray.to.z))return {PhysicsStatus::invalid,{}};
-    if(w->busy)return {PhysicsStatus::busy,{}};
-    if(w->faulted)return {PhysicsStatus::faulted,{}};
-    if(!(w->backend.capabilities&physics_rays)||(ray.sensors!=SensorRayMode::exclude&&!(w->backend.capabilities&physics_sensors)))return {PhysicsStatus::unsupported,{}};
+    if(!w||!out||!ray.group||!sensor_ray_valid(ray.sensors)||!detail::point_within(w->config,ray.from)||!detail::point_within(w->config,ray.to)||!translation_valid(ray.from,ray.to))
+        return {PhysicsStatus::invalid,{}};
+    const auto status=query_status(*w,physics_rays,ray.sensors);if(status!=PhysicsStatus::ok)return {status,{}};
     BackendHit3D hit{};
     w->busy=true;const bool ok=w->backend.raycast(w->context,ray,&hit);w->busy=false;
     if(!ok)return fault(*w);
-    if(!hit.hit){*out={};return {};}
-    if(hit.slot>=w->config.max_bodies||!w->slots[hit.slot].entity.generation||
-       !sensor_ray_matches(ray.sensors,w->slots[hit.slot].sensor)||!isfinite(hit.fraction)||hit.fraction<0||hit.fraction>1||!detail::finite(hit.position)||!detail::finite(hit.normal))
-        return fault(*w);
-    const auto e=w->slots[hit.slot].entity;
-    if(!ecs::ecs_alive(w->ecs,e)||!ecs::ecs_has(w->ecs,e,w->ids.body))return {PhysicsStatus::stale,e};
-    *out={e,hit.fraction,hit.position,hit.normal,true,w->slots[hit.slot].sensor};return {};
+    return resolve_hit(*w,hit,ray.sensors,none,out);
+}
+PhysicsResult physics_sweep(PhysicsWorld *w,const Sweep3D &query,PhysicsHit3D *out,ecs::EcsEntity ignore){
+    if(!w||!out||!query.group||!sensor_ray_valid(query.sensors)||!detail::point_within(w->config,query.from)||
+        !detail::point_within(w->config,query.to)||!translation_valid(query.from,query.to)||!detail::collider_within(w->config,query.shape))return {PhysicsStatus::invalid,{}};
+    Pose3D orientation{query.from,query.rotation};if(!detail::normalize(&orientation))return {PhysicsStatus::invalid,{}};
+    const auto status=query_status(*w,physics_sweeps,query.sensors);if(status!=PhysicsStatus::ok)return {status,{}};
+    if(mesh_shape(query.shape.shape)||query.shape.shape==Shape3D::compound)return {PhysicsStatus::unsupported,{}};
+    uint32_t ignored=none;
+    if(ignore.generation){
+        if(!ecs::ecs_alive(w->ecs,ignore)||!ecs::ecs_has(w->ecs,ignore,w->ids.body)||(ignored=detail::lookup(*w,ignore))==none)
+            return {PhysicsStatus::stale,ignore};
+    }else if(ignore.index)return {PhysicsStatus::invalid,ignore};
+    auto normalized=query;normalized.rotation=orientation.rotation;
+    BackendHit3D hit{};
+    w->busy=true;const bool ok=w->backend.sweep(w->context,normalized,ignored,&hit);w->busy=false;
+    if(!ok)return fault(*w);
+    return resolve_hit(*w,hit,query.sensors,ignored,out);
 }
 uint32_t physics_capabilities(const PhysicsWorld *w){return w&&!w->faulted?w->backend.capabilities:0;}
 } // namespace veingine::physics

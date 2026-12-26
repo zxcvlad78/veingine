@@ -33,6 +33,9 @@ struct MeshColliderSource3D {
 struct Velocity3D {
     scene::Vec3 linear{},angular{};
 };
+// Optional native dynamic-body translational CCD using an authored swept
+// sphere proxy. Absence disables CCD. Both fields are metres.
+struct Ccd3D {float motion_threshold{},swept_radius{};};
 // World-space load for exactly one successful fixed step. Force (N) and
 // torque (N*m) act for that step; impulses (N*s, N*m*s) act once at its start.
 // Applied about the centre of mass; for off-centre loads supply r × force
@@ -57,7 +60,7 @@ struct ConstraintBodies3D {ecs::EcsEntity a{},b{};};
 // Transform are its authored shape and local pose, existing scene::Parent
 // is the exact native root-body relation. No RigidBody3D on a child.
 struct PhysicsComponents {ecs::EcsComponent body,collider,velocity,load,constraint,constraint_bodies,mesh_source,compound_child;
-    ecs::EcsComponent body2d,collider2d,velocity2d,load2d,sensor2d,sensor;
+    ecs::EcsComponent body2d,collider2d,velocity2d,load2d,sensor2d,sensor,ccd;
 };
 
 // Register once per ECS scene; both dimensions share this mapping.
@@ -68,6 +71,7 @@ bool physics_components_valid(const ecs::EcsWorld *,const scene::SceneComponents
 bool collider_valid(const Collider3D &);
 bool velocity_valid(const Velocity3D &);
 bool load_valid(const Load3D &);
+bool ccd_valid(const Ccd3D &);
 bool constraint_valid(const Constraint3D &);
 bool physics_body_valid(const RigidBody3D &,const Collider3D &);
 

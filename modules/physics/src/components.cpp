@@ -2,6 +2,7 @@
 #include "veingine/physics/schema.hpp"
 #include "veingine/ecs/component.hpp"
 #include <math.h>
+#include <float.h>
 
 namespace veingine::physics {
 ecs::EcsStatus physics_register(ecs::EcsWorld *w,const scene::SceneComponents &scene_ids,PhysicsComponents *out) {
@@ -9,7 +10,7 @@ ecs::EcsStatus physics_register(ecs::EcsWorld *w,const scene::SceneComponents &s
     const ecs::EcsComponentDesc descs[]{
         rigid_body_schema().storage,collider_schema().storage,velocity_schema().storage,load_schema().storage,
         constraint_schema().storage,{sizeof(ConstraintBodies3D),alignof(ConstraintBodies3D),ecs::ECS_SPARSE},mesh_collider_source_schema().storage,compound_child_schema().storage,
-        rigid_body2d_schema().storage,collider2d_schema().storage,velocity2d_schema().storage,load2d_schema().storage,sensor2d_schema().storage,sensor_schema().storage
+        rigid_body2d_schema().storage,collider2d_schema().storage,velocity2d_schema().storage,load2d_schema().storage,sensor2d_schema().storage,sensor_schema().storage,ccd_schema().storage
     };
     const scene::Transform identity{};
     const ecs::EcsBundleRequirement req[]{
@@ -17,15 +18,15 @@ ecs::EcsStatus physics_register(ecs::EcsWorld *w,const scene::SceneComponents &s
         {3,0,true,rigid_body_schema().initial},{4,5,true,nullptr},{6,1,true,collider_schema().initial},
         {7,1,true,collider_schema().initial},{7,scene_ids.local,false,&identity},
         {8,9,true,collider2d_schema().initial},{8,10,true,velocity2d_schema().initial},{8,scene_ids.local,false,&identity},{11,8,true,rigid_body2d_schema().initial},
-        {12,8,true,rigid_body2d_schema().initial},{13,0,true,rigid_body_schema().initial}
+        {12,8,true,rigid_body2d_schema().initial},{13,0,true,rigid_body_schema().initial},{14,0,true,rigid_body_schema().initial}
     };
     ecs::EcsComponent ids[sizeof(descs)/sizeof(*descs)]{};
     const auto status=ecs::ecs_register_bundle(w,descs,sizeof(descs)/sizeof(*descs),req,sizeof(req)/sizeof(*req),ids);
-    if(status==ecs::ECS_OK)*out={ids[0],ids[1],ids[2],ids[3],ids[4],ids[5],ids[6],ids[7],ids[8],ids[9],ids[10],ids[11],ids[12],ids[13]};
+    if(status==ecs::ECS_OK)*out={ids[0],ids[1],ids[2],ids[3],ids[4],ids[5],ids[6],ids[7],ids[8],ids[9],ids[10],ids[11],ids[12],ids[13],ids[14]};
     return status;
 }
 bool physics_components_valid(const ecs::EcsWorld *w,const scene::SceneComponents &s,const PhysicsComponents &p) {
-    const ecs::EcsComponent ids[]{p.body,p.collider,p.velocity,p.load,p.constraint,p.constraint_bodies,p.mesh_source,p.compound_child,p.body2d,p.collider2d,p.velocity2d,p.load2d,p.sensor2d,p.sensor};
+    const ecs::EcsComponent ids[]{p.body,p.collider,p.velocity,p.load,p.constraint,p.constraint_bodies,p.mesh_source,p.compound_child,p.body2d,p.collider2d,p.velocity2d,p.load2d,p.sensor2d,p.sensor,p.ccd};
     const uint32_t count=sizeof(ids)/sizeof(*ids);
     for(uint32_t i=0;i<count;++i)for(uint32_t j=0;j<i;++j)if(ids[i]==ids[j])return false;
     return scene::scene_components_valid(w,s)&&
@@ -42,7 +43,8 @@ bool physics_components_valid(const ecs::EcsWorld *w,const scene::SceneComponent
         ecs::ecs_component_matches(w,p.velocity2d,velocity2d_schema().storage)&&
         ecs::ecs_component_matches(w,p.load2d,load2d_schema().storage)&&
         ecs::ecs_component_matches(w,p.sensor2d,sensor2d_schema().storage)&&
-        ecs::ecs_component_matches(w,p.sensor,sensor_schema().storage);
+        ecs::ecs_component_matches(w,p.sensor,sensor_schema().storage)&&
+        ecs::ecs_component_matches(w,p.ccd,ccd_schema().storage);
 }
 bool rigid_body_valid(const RigidBody3D &b) {
     if(!isfinite(b.mass)||!isfinite(b.friction)||!isfinite(b.restitution)||
@@ -71,6 +73,10 @@ bool collider_valid(const Collider3D &c){
 bool velocity_valid(const Velocity3D &v){
     const auto a=v.linear,b=v.angular;
     return isfinite(a.x)&&isfinite(a.y)&&isfinite(a.z)&&isfinite(b.x)&&isfinite(b.y)&&isfinite(b.z);
+}
+bool ccd_valid(const Ccd3D &c){
+    const double threshold2=double(c.motion_threshold)*c.motion_threshold,radius2=double(c.swept_radius)*c.swept_radius;
+    return c.motion_threshold>0&&c.swept_radius>0&&threshold2>=FLT_MIN&&threshold2<FLT_MAX&&radius2>=FLT_MIN&&radius2<FLT_MAX;
 }
 bool load_valid(const Load3D &l){
     const scene::Vec3 vectors[]{l.force,l.torque,l.impulse,l.angular_impulse};

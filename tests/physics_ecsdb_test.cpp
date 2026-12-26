@@ -185,6 +185,47 @@ void sensor_authoring(){
     p::physics_destroy(physics);lua_close(lua);d::draft_destroy(sensor_draft);d::database_destroy(sensor_db);d::draft_destroy(draft);d::database_destroy(db);e::ecs_destroy(w);
 }
 
+void ccd_authoring(){
+    auto *w=e::ecs_create({16,24,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
+    check(w&&s::scene_register(w,&scene)==e::ECS_OK&&p::physics_register(w,scene,&ids)==e::ECS_OK,"CCD owning registry");
+    const d::Binding old[]{{&p::rigid_body_schema(),ids.body},{&p::collider_schema(),ids.collider},{&p::velocity_schema(),ids.velocity},
+        {&s::transform_schema(),scene.local},{&p::sensor_schema(),ids.sensor}};
+    auto *db=d::database_create(w,old,sizeof(old)/sizeof(*old),4096);auto *draft=d::draft_create(db);auto *lua=luaL_newstate();
+    check(db&&draft&&lua,"actual former 3D registry");
+    check(read_sensor_lua(draft,lua,"return {['physics.body3d']={motion=1,group=1,mask=1},['physics.collider3d']={shape=1,['dimensions.x']=.05,['dimensions.y']=2,['dimensions.z']=2,convex_margin=.01}}"),"actual authored thin wall");
+    e::EcsEntity wall{};check(d::draft_spawn(draft,&wall)==e::ECS_OK,"wall entity");
+    constexpr char original[]="return {['physics.body3d']={motion=2,mass=2,group=1,mask=1},['physics.collider3d']={shape=2,['dimensions.x']=.15},['physics.velocity3d']={['linear.x']=120},transform={['position.x']=-1}}";
+    check(read_sensor_lua(draft,lua,original),"original actual dynamic body");
+    e::EcsEntity actor{};check(d::draft_spawn(draft,&actor)==e::ECS_OK,"spawn original");
+    uint8_t bytes[1024]{},roundtrip[1024]{},ccd_bytes[1024]{};size_t n{},m{},cn{};
+    check(d::entity_encode(db,actor,bytes,sizeof(bytes),&n)&&d::draft_decode(draft,bytes,n),"legacy exact encode/decode");
+    e::EcsEntity restored{};check(d::draft_spawn(draft,&restored)==e::ECS_OK&&d::entity_encode(db,restored,roundtrip,sizeof(roundtrip),&m)&&
+        n==m&&!memcmp(bytes,roundtrip,n)&&e::ecs_despawn(w,actor)==e::ECS_OK,"legacy entity roundtrip");
+    const d::Binding extended[]{old[0],old[1],old[2],old[3],old[4],{&p::ccd_schema(),ids.ccd}};
+    auto *ccd_db=d::database_create(w,extended,sizeof(extended)/sizeof(*extended),4096);auto *ccd_draft=d::draft_create(ccd_db);
+    check(ccd_db&&ccd_draft&&d::database_signature(db)!=d::database_signature(ccd_db)&&!d::draft_decode(ccd_draft,bytes,n)&&d::entity_encode(db,restored,roundtrip,sizeof(roundtrip),&m)&&m==n&&!memcmp(bytes,roundtrip,n),"legacy registry identical, new signature rejects old bytes");
+    check(d::entity_encode(ccd_db,restored,roundtrip,sizeof(roundtrip),&m)&&d::draft_decode(ccd_draft,roundtrip,m)&&
+        d::draft_spawn(ccd_draft,&actor)==e::ECS_OK&&!e::ecs_has(w,actor,ids.ccd)&&e::ecs_despawn(w,restored)==e::ECS_OK,"explicit migration keeps CCD absent");
+    check(d::entity_encode(db,actor,roundtrip,sizeof(roundtrip),&m)&&m==n&&!memcmp(bytes,roundtrip,n),"migrated legacy fields unchanged");
+    auto cfg=p::PhysicsConfig{2,16666667,{0,0,0},10,{1000,.01f,100,.01f,10000,150,100,100,4,1000,100,100,100}};
+    auto *physics=p::physics_create(w,scene,ids,cfg,p::bullet_backend());check(physics,"native Bullet legacy migrated body");
+    check(p::physics_step(physics).status==p::PhysicsStatus::ok,"legacy discrete simulation");
+    auto *transform=static_cast<const s::Transform *>(e::ecs_get_const(w,actor,scene.local));
+    check(transform&&transform->translation.x>.8f&&!p::physics_stats(physics).ccd_bodies,"legacy migrated body really remains discrete");const float control=transform->translation.x;
+    p::physics_destroy(physics);check(e::ecs_despawn(w,actor)==e::ECS_OK,"retire migrated body");
+    check(!read_sensor_lua(ccd_draft,lua,"return {['physics.ccd3d']={motion_threshold=0,swept_radius=.15}}"),"invalid CCD schema authoring rejected");
+    check(read_sensor_lua(ccd_draft,lua,"return {['physics.ccd3d']={motion_threshold=.1,swept_radius=.15},['physics.body3d']={motion=2,mass=2,group=1,mask=1},['physics.collider3d']={shape=2,['dimensions.x']=.15},['physics.velocity3d']={['linear.x']=120},transform={['position.x']=-1}}"),"actual Lua CCD authored using own schema");
+    check(d::draft_spawn(ccd_draft,&actor)==e::ECS_OK&&e::ecs_has(w,actor,ids.ccd)&&e::ecs_has(w,actor,ids.body)&&!e::ecs_has(w,actor,ids.body2d)&&
+        d::entity_encode(ccd_db,actor,ccd_bytes,sizeof(ccd_bytes),&cn)&&d::draft_decode(ccd_draft,ccd_bytes,cn),"actual CCD portable encode decode");
+    check(d::draft_spawn(ccd_draft,&restored)==e::ECS_OK&&d::entity_encode(ccd_db,restored,roundtrip,sizeof(roundtrip),&m)&&m==cn&&!memcmp(ccd_bytes,roundtrip,cn)&&e::ecs_despawn(w,actor)==e::ECS_OK,"CCD exact portable reconstruction");
+    physics=p::physics_create(w,scene,ids,cfg,p::bullet_backend());check(physics,"native restored CCD");
+    check(p::physics_step(physics).status==p::PhysicsStatus::ok&&p::physics_stats(physics).ccd_bodies==1,"native authored CCD applied");
+    transform=static_cast<const s::Transform *>(e::ecs_get_const(w,restored,scene.local));
+    check(transform&&transform->translation.x<-.1f&&transform->translation.x>-.4f,"actual restored CCD clamps near thin wall");
+    printf("Physics CCD ECSDB: legacy %zu bytes x=%.5f; CCD %zu bytes x=%.5f\n",n,double(control),cn,double(transform->translation.x));
+    p::physics_destroy(physics);lua_close(lua);d::draft_destroy(ccd_draft);d::database_destroy(ccd_db);d::draft_destroy(draft);d::database_destroy(db);e::ecs_destroy(w);
+}
+
 }
 int main(){
     auto *w=e::ecs_create({16,24,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
@@ -211,5 +252,5 @@ int main(){
     const auto *pose=static_cast<const s::Transform *>(e::ecs_get_const(w,b,scene.local));
     check(pose&&fabsf(pose->translation.y-4)<.02f&&fabsf(pose->translation.x-1)<.02f&&p::physics_stats(physics).constraints==1,"Lua-authored constraint actually holds the native dynamic body");
     p::physics_destroy(physics);lua_close(l);d::draft_destroy(draft);d::database_destroy(db);e::ecs_destroy(w);
-    puts("Physics ECSDB: actual Lua authored joint, canonical roundtrip, explicit native endpoint binding and real Bullet solve passed");mesh_authoring(false);mesh_authoring(true);compound_authoring();sensor_authoring();return 0;
+    puts("Physics ECSDB: actual Lua authored joint, canonical roundtrip, explicit native endpoint binding and real Bullet solve passed");mesh_authoring(false);mesh_authoring(true);compound_authoring();sensor_authoring();ccd_authoring();return 0;
 }

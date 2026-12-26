@@ -24,7 +24,7 @@ bool config_valid(const PhysicsConfig &cfg) {
     const auto &l=cfg.limits;
     if(!cfg.max_bodies||!cfg.fixed_step_ns||cfg.fixed_step_ns>1000000000ULL||!cfg.solver_iterations||
        cfg.solver_iterations>INT_MAX||!limits_valid(l,cfg.fixed_step_ns,cfg.max_constraint_anchor)||
-       !speed_bounded(cfg.gravity,l.max_acceleration)||!nonnegative(cfg.contact_release_distance)||cfg.contact_release_distance>l.max_extent||
+       !speed_bounded(cfg.gravity,l.max_acceleration)||!nonnegative(cfg.ccd_allowed_penetration)||cfg.ccd_allowed_penetration>l.max_extent||!nonnegative(cfg.contact_release_distance)||cfg.contact_release_distance>l.max_extent||
        (!cfg.max_contact_pairs&&cfg.contact_release_distance!=0)||
        (cfg.max_constraints? !positive(cfg.max_constraint_anchor):cfg.max_constraint_anchor!=0)||
        (cfg.mesh_colliders.max_shapes?
@@ -88,7 +88,7 @@ bool body_matches(const Slot &s,const Row &r,bool sensor){
 }
 }
 bool physics_backend_valid(const Backend3D &b){
-    return b.version==physics_backend_abi&&b.size==sizeof(Backend3D)&&!(b.capabilities&~physics_capabilities_v8)&&
+    return b.version==physics_backend_abi&&b.size==sizeof(Backend3D)&&!(b.capabilities&~physics_capabilities_v9)&&
        b.create&&b.destroy&&b.add&&b.remove&&b.write&&b.read&&b.step&&
        bool(b.capabilities&physics_rays)==bool(b.raycast)&&bool(b.capabilities&physics_contacts)==bool(b.contacts)&&
        bool(b.capabilities&physics_loads)==bool(b.apply_load)&&
@@ -97,6 +97,7 @@ bool physics_backend_valid(const Backend3D &b){
        bool(b.capabilities&(physics_convex_mesh|physics_triangle_mesh))==bool(b.add_mesh)&&
        bool(b.capabilities&physics_compound)==bool(b.add_compound)&&
        bool(b.capabilities&physics_sensors)==bool(b.overlaps)&&
+       bool(b.capabilities&physics_sweeps)==bool(b.sweep)&&bool(b.capabilities&physics_ccd)==bool(b.configure_ccd)&&
        (!(b.capabilities&physics_triangle_edges)||(b.capabilities&physics_triangle_mesh))&&
        (!(b.capabilities&physics_single_batch)||(b.capabilities&physics_constraints));
 }
@@ -106,6 +107,7 @@ PhysicsWorld *physics_create(ecs::EcsWorld *ecs,const scene::SceneComponents &s,
        !physics_backend_valid(backend)||config.max_bodies>ecs::ecs_config(ecs).max_entities||
        config.max_bodies>UINT32_MAX/4||config.max_contact_pairs>UINT32_MAX/4||config.max_overlap_pairs>UINT32_MAX/4||
        (config.max_overlap_pairs&&!(backend.capabilities&physics_sensors))||
+       (config.ccd_allowed_penetration&&!(backend.capabilities&physics_ccd))||
        (config.max_contact_pairs&&!(backend.capabilities&physics_contacts))||
        (config.mesh_colliders.max_shapes&&(!(backend.capabilities&(config.mesh_colliders.max_triangles?physics_triangle_mesh:physics_convex_mesh))||
           !assets::asset_type_matches(config.mesh_colliders.server,config.mesh_colliders.type,assets::mesh_source_type_tag())))||
@@ -145,7 +147,7 @@ PhysicsStatus physics_destroy(PhysicsWorld *w){
 PhysicsStats physics_stats(const PhysicsWorld *w){
     if(!w)return {};
     PhysicsStats stats{w->count,w->config.max_bodies,w->bytes,w->faulted};
-    stats.sensors=w->sensors;detail::compound_state_stats(*w,&stats);detail::mesh_state_stats(*w,&stats);detail::contact_history_stats(*w,&stats);detail::constraint_state_stats(*w,&stats);return stats;
+    stats.sensors=w->sensors;stats.ccd_bodies=w->ccd_bodies;detail::compound_state_stats(*w,&stats);detail::mesh_state_stats(*w,&stats);detail::contact_history_stats(*w,&stats);detail::constraint_state_stats(*w,&stats);return stats;
 }
 const char *physics_status_text(PhysicsStatus s){
     switch(s){
@@ -153,6 +155,7 @@ const char *physics_status_text(PhysicsStatus s){
     case PhysicsStatus::invalid:return "invalid physics arguments or component mapping";
     case PhysicsStatus::invalid_body:return "invalid body, collider or velocity";
     case PhysicsStatus::conflicting_body:return "entity cannot have both 2D and 3D body authority";
+    case PhysicsStatus::invalid_ccd:return "invalid CCD motion, primitive, swept radius or threshold";
     case PhysicsStatus::invalid_load:return "invalid fixed-step load, body motion, or load budget";
     case PhysicsStatus::invalid_transform:return "physics requires finite unscaled root transform";
     case PhysicsStatus::invalid_mesh:return "invalid or unresolved mesh source or geometry";

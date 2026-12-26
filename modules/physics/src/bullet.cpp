@@ -1,5 +1,6 @@
 #include "veingine/physics/bullet.hpp"
 #include "veingine/assets/mesh.hpp"
+#include "veingine/algorithm/heap_sort.hpp"
 #include <btBulletDynamicsCommon.h>
 #include <LinearMath/btAabbUtil2.h>
 #include <BulletCollision/CollisionDispatch/btSimulationIslandManager.h>
@@ -36,12 +37,14 @@ void destroy_mesh(BulletMesh &mesh){
     }
     mesh={};
 }
+struct NativeWorld;
 struct BulletWorld {
     btDefaultCollisionConfiguration *configuration{};
     btCollisionDispatcher *dispatcher{};
     btDbvtBroadphase *broadphase{};
     btSequentialImpulseConstraintSolver *solver{};
     btDiscreteDynamicsWorld *world{};
+    uint32_t *predictive_indices{}; // only edge adjustment + CCD, bounded by body capacity
     BulletSlot *slots{};
     uint32_t capacity{};
     uint32_t sensor_count{};
@@ -149,14 +152,16 @@ bool remove_constraint(void *opaque,uint32_t i){
     if(!b.isStaticOrKinematicObject())b.activate(true);
     delete joint;w.constraints[i]=nullptr;--w.constraint_count;return true;
 }
+void release_predictive(BulletWorld &w);
 void destroy(void *opaque){
     auto *w=static_cast<BulletWorld *>(opaque);if(!w)return;w->destroying=true;
     // Joint objects reference actual btRigidBody instances, release first even
     // when the core faulted halfway through synchronization.
+    release_predictive(*w);
     if(w->constraints)for(uint32_t i=0;i<w->constraint_capacity;++i)if(w->constraints[i])remove_constraint(w,i);
     if(w->slots)for(uint32_t i=0;i<w->capacity;++i)remove(w,i);
     delete w->world;delete w->solver;delete w->broadphase;delete w->dispatcher;delete w->configuration;
-    free(w->compound_slots);free(w->mesh_slots);free(w->meshes);free(w->constraints);free(w->slots);free(w);
+    free(w->predictive_indices);free(w->compound_slots);free(w->mesh_slots);free(w->meshes);free(w->constraints);free(w->slots);free(w);
 }
 // A sphere touching a welded planar seam has an exact support point,
 // independent of which constituent triangle supplied Bullet's edge normal.
@@ -216,12 +221,15 @@ bool exact_sphere_support(const btCollisionObject &mesh,const btCollisionObject 
     point->setDistance(depth);
     return true;
 }
-void adjust_triangle_contacts(BulletWorld &w){
+void adjust_triangle_contacts(BulletWorld &w,uint32_t predictive_count){
     // Bullet generates edge adjacency once per actual native mesh. Apply its
     // utility only to this world's real manifolds after collision detection
     // and before solving. No process-global gContactAddedCallback.
-    const int count=w.dispatcher->getNumManifolds();
+    const int count=w.dispatcher->getNumManifolds();uint32_t predictive=0;
     for(int i=0;i<count;++i){
+        // CCD predictive manifolds do not contain actual triangle indices.
+        // Merge exact sorted dispatcher indices, never guess from point flags.
+        if(predictive<predictive_count&&w.predictive_indices[predictive]==uint32_t(i)){++predictive;continue;}
         auto *manifold=w.dispatcher->getManifoldByIndexInternal(i);
         const auto *a=manifold->getBody0(),*b=manifold->getBody1();
         const bool mesh_a=a->getCollisionShape()->getShapeType()==TRIANGLE_MESH_SHAPE_PROXYTYPE;
@@ -336,14 +344,32 @@ void adjust_triangle_contacts(BulletWorld &w){
 }
 // External Bullet virtual hook only. Actual simulation, manifold generation,
 // broadphase and solver remain Bullet; the owning engine stays procedural.
-struct EdgeWorld final : btDiscreteDynamicsWorld {
+struct NativeWorld final : btDiscreteDynamicsWorld {
     BulletWorld *owner;
-    explicit EdgeWorld(BulletWorld &w):btDiscreteDynamicsWorld(w.dispatcher,w.broadphase,w.solver,w.configuration),owner(&w){}
+    explicit NativeWorld(BulletWorld &w):btDiscreteDynamicsWorld(w.dispatcher,w.broadphase,w.solver,w.configuration),owner(&w){}
+    void finish_predictive(){
+        // Bullet normally releases these at the next predictive solve.
+        // They are not actual touching manifold rows and may reference a
+        // body retired before that next solve. Release after completed solve.
+        if(m_predictiveManifolds.size())releasePredictiveContacts();
+    }
     void performDiscreteCollisionDetection() override {
         btDiscreteDynamicsWorld::performDiscreteCollisionDetection();
-        adjust_triangle_contacts(*owner);
+        if(!owner->edge_distance)return;
+        const int n=m_predictiveManifolds.size();
+        if(n<0||uint32_t(n)>owner->capacity||(n&&!owner->predictive_indices)){owner->failed=true;return;}
+        for(int i=0;i<n;++i){
+            const auto *m=m_predictiveManifolds[i];const int index=m->m_index1a;
+            if(index<0||index>=owner->dispatcher->getNumManifolds()||owner->dispatcher->getManifoldByIndexInternal(index)!=m){
+                owner->failed=true;return;
+            }
+            owner->predictive_indices[i]=uint32_t(index);
+        }
+        if(n>1)algorithm::heap_sort(owner->predictive_indices,uint32_t(n),[](uint32_t a,uint32_t b){return a<b;});
+        adjust_triangle_contacts(*owner,uint32_t(n));
     }
 };
+void release_predictive(BulletWorld &w){if(w.world)static_cast<NativeWorld *>(w.world)->finish_predictive();}
 void *create(const PhysicsConfig &config){
     // The compressed BVH leaf encodes subpart + triangle index in a
     // signed 32-bit integer (one subpart here). Fail at world creation rather
@@ -382,7 +408,8 @@ void *create(const PhysicsConfig &config){
         w->broadphase=new btDbvtBroadphase();
         w->broadphase->m_deferedcollide=false; // immediate pair insertion at final-pose proxy updates
         w->solver=new btSequentialImpulseConstraintSolver();
-        w->world=w->edge_distance?static_cast<btDiscreteDynamicsWorld *>(new EdgeWorld(*w)):new btDiscreteDynamicsWorld(w->dispatcher,w->broadphase,w->solver,w->configuration);
+        w->world=new NativeWorld(*w);
+        w->world->getDispatchInfo().m_allowedCcdPenetration=config.ccd_allowed_penetration;
         w->world->setGravity(vector(config.gravity));
         w->world->getSolverInfo().m_numIterations=int(config.solver_iterations);
     } catch(...) {destroy(w);return nullptr;}
@@ -586,6 +613,46 @@ bool apply_load(void *opaque,uint32_t i,const Load3D &load){
         return true;
     } catch(...) {return false;}
 }
+bool configure_ccd(void *opaque,uint32_t slot,const Ccd3D *value){
+    auto &w=*static_cast<BulletWorld *>(opaque);
+    if(slot>=w.capacity||!w.slots[slot].body)return false;
+    auto &body=*w.slots[slot].body;
+    if(value){
+        const int shape=body.getCollisionShape()->getShapeType();
+        if(!ccd_valid(*value)||body.isStaticOrKinematicObject()||!body.hasContactResponse()||
+           (shape!=BOX_SHAPE_PROXYTYPE&&shape!=SPHERE_SHAPE_PROXYTYPE&&shape!=CAPSULE_SHAPE_PROXYTYPE))return false;
+        // Exact predictive manifold indices are needed only when authored
+        // triangle-edge smoothing and CCD coexist. Native storage allocated
+        // once on first use, not in the solver callback.
+        if(w.edge_distance&&!w.predictive_indices){
+            if(w.capacity>SIZE_MAX/sizeof(uint32_t))return false;
+            w.predictive_indices=static_cast<uint32_t *>(malloc(size_t(w.capacity)*sizeof(uint32_t)));
+            if(!w.predictive_indices)return false;
+        }
+    }
+    const float threshold=value?value->motion_threshold:0,radius=value?value->swept_radius:0;
+    if(body.getCcdMotionThreshold()!=threshold)body.setCcdMotionThreshold(threshold);
+    if(body.getCcdSweptSphereRadius()!=radius)body.setCcdSweptSphereRadius(radius);
+    return true;
+}
+bool refresh_final_bounds(BulletWorld &w){
+    const auto &moving=w.world->getNonStaticRigidBodies();
+    try{
+        for(int i=0;i<moving.size();++i){
+            auto *body=moving[i];const auto *proxy=body->getBroadphaseHandle();
+            if(!proxy)return false;
+            btVector3 lo,hi;body->getCollisionShape()->getAabb(body->getWorldTransform(),lo,hi);
+            // The broadphase proxy may already encompass the actual final
+            // pose (including Bullet's predictive fat bounds). Only refresh
+            // escaped geometry. This is a fixed-step operation in every
+            // world; issuing a ray/sweep never mutates solver pair ordering.
+            if(lo.x()<proxy->m_aabbMin.x()||lo.y()<proxy->m_aabbMin.y()||lo.z()<proxy->m_aabbMin.z()||
+                hi.x()>proxy->m_aabbMax.x()||hi.y()>proxy->m_aabbMax.y()||hi.z()>proxy->m_aabbMax.z())
+                w.world->updateSingleAabb(body);
+        }
+        return true;
+    }catch(...){return false;}
+}
 bool step(void *opaque,float seconds){
     auto &w=*static_cast<BulletWorld *>(opaque);if(w.failed)return false;
     try {
@@ -597,14 +664,11 @@ bool step(void *opaque,float seconds){
             if(islands->getSplitIslands()!=split)islands->setSplitIslands(split);
         }
         const bool ok=w.world->stepSimulation(seconds,0)==1&&!w.failed;
+        release_predictive(w);
         if(!ok)return false;
-        if(w.sensor_count){
-            // Bullet detects solver contacts before integrating. Refresh final
-            // moving proxies for the sensor broadphase query (and rays); no
-            // second solver call, no speculative/manifold reuse.
-            const auto &moving=w.world->getNonStaticRigidBodies();
-            for(int i=0;i<moving.size();++i)w.world->updateSingleAabb(moving[i]);
-        }
+        // Final pose query bounds are committed independent of whether the
+        // application reads rays, sweeps or overlaps this tick.
+        if(!refresh_final_bounds(w))return false;
         w.has_stepped=true;return true;
     }catch(...){return false;}
 }
@@ -627,6 +691,43 @@ bool raycast(void *opaque,const Ray3D &ray,BackendHit3D *out){
     if(slot<0||uint32_t(slot)>=w.capacity||w.slots[slot].body!=cb.m_collisionObject)return false;
     *out={uint32_t(slot),float(cb.m_closestHitFraction),vector(cb.m_hitPointWorld),vector(cb.m_hitNormalWorld),true};
     return true;
+}
+struct ConvexSweep final : btCollisionWorld::ClosestConvexResultCallback {
+    SensorRayMode mode;
+    const btCollisionObject *ignore;
+    ConvexSweep(const btVector3 &from,const btVector3 &to,SensorRayMode m,const btCollisionObject *ignored)
+        :ClosestConvexResultCallback(from,to),mode(m),ignore(ignored){}
+    bool needsCollision(btBroadphaseProxy *proxy) const override {
+        const auto *body=static_cast<const btCollisionObject *>(proxy->m_clientObject);
+        return body&&body!=ignore&&sensor_ray_matches(mode,!body->hasContactResponse())&&ClosestConvexResultCallback::needsCollision(proxy);
+    }
+};
+bool sweep(void *opaque,const Sweep3D &query,uint32_t ignored_slot,BackendHit3D *out){
+    auto &w=*static_cast<BulletWorld *>(opaque);
+    if(!out||!sensor_ray_valid(query.sensors)||!collider_valid(query.shape))return false;
+    btCollisionObject *ignored=nullptr;
+    if(ignored_slot!=UINT32_MAX){
+        if(ignored_slot>=w.capacity||!w.slots[ignored_slot].body)return false;
+        ignored=w.slots[ignored_slot].body;
+    }
+    const auto from=transform({query.from,query.rotation}),to=transform({query.to,query.rotation});
+    ConvexSweep cb(from.getOrigin(),to.getOrigin(),query.sensors,ignored);
+    cb.m_collisionFilterGroup=int(query.group);cb.m_collisionFilterMask=int(query.mask);
+    // Actual supported primitive with its own geometry, stack lifetime.
+    // Same margin/dimension convention as the existing native body shapes.
+    try{
+        const auto &c=query.shape;
+        switch(c.shape){
+        case Shape3D::box:{btBoxShape shape(vector(c.dimensions));shape.setMargin(c.convex_margin);w.world->convexSweepTest(&shape,from,to,cb,0);break;}
+        case Shape3D::sphere:{btSphereShape shape(c.dimensions.x);w.world->convexSweepTest(&shape,from,to,cb,0);break;}
+        case Shape3D::capsule_y:{btCapsuleShape shape(c.dimensions.x,2*c.dimensions.y);w.world->convexSweepTest(&shape,from,to,cb,0);break;}
+        default:return false;
+        }
+    }catch(...){return false;}
+    if(!cb.hasHit()){*out={};return true;}
+    const int slot=cb.m_hitCollisionObject->getUserIndex();
+    if(slot<0||uint32_t(slot)>=w.capacity||w.slots[slot].body!=cb.m_hitCollisionObject)return false;
+    *out={uint32_t(slot),float(cb.m_closestHitFraction),vector(cb.m_hitPointWorld),vector(cb.m_hitNormalWorld),true};return true;
 }
 bool contacts(void *opaque,float max_separation,BackendContactVisitor visit,void *ctx){
     auto &w=*static_cast<BulletWorld *>(opaque);if(!visit||!isfinite(max_separation)||max_separation<0)return false;
@@ -693,6 +794,6 @@ bool overlaps(void *opaque,BackendOverlapVisitor visitor,void *user){
 
 }
 Backend3D bullet_backend(){
-    return {physics_backend_abi,sizeof(Backend3D),physics_capabilities_v8,create,destroy,add,remove,write,read,step,raycast,contacts,apply_load,add_constraint,remove_constraint,add_mesh,add_compound,overlaps};
+    return {physics_backend_abi,sizeof(Backend3D),physics_capabilities_v9,create,destroy,add,remove,write,read,step,raycast,contacts,apply_load,add_constraint,remove_constraint,add_mesh,add_compound,overlaps,sweep,configure_ccd};
 }
 } // namespace veingine::physics

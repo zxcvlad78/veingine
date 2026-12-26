@@ -12,7 +12,7 @@ struct Slot {
     Collider3D collider{};
     BodyState3D last{};
     uint32_t dense{},next_free{};
-    bool seen{},sensor{};
+    bool seen{},sensor{},ccd{};
 };
 struct ConstraintState;
 struct MeshColliderState;
@@ -41,7 +41,7 @@ struct PhysicsWorld {
     detail::MeshColliderState *mesh_state{};
     detail::CompoundState *compounds{};
     uint32_t *active{},*map{};
-    uint32_t map_size{},count{},free_head{},sensors{};
+    uint32_t map_size{},count{},free_head{},sensors{},ccd_bodies{};
     size_t bytes{};
     bool faulted{},busy{};
 };
@@ -77,6 +77,9 @@ PhysicsResult sync_constraints(PhysicsWorld &);
 bool contact_history_create(PhysicsWorld &);
 void contact_history_stats(const PhysicsWorld &,PhysicsStats *);
 PhysicsResult capture_pairs(PhysicsWorld &);
+struct CcdBatch {const ecs::EcsEntity *entities{};const Ccd3D *values{};uint32_t count{};};
+PhysicsResult gather_ccd(PhysicsWorld &,CcdBatch *);
+PhysicsResult apply_ccd(PhysicsWorld &,const CcdBatch &);
 uint32_t lookup(const PhysicsWorld &,ecs::EcsEntity);
 // Sparse batch is borrowed during one owner-thread fixed step only.
 using LoadBatch=DenseLoadBatch<Load3D>;

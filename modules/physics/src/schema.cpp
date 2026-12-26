@@ -28,6 +28,10 @@ constexpr schema::Property velocity_fields[]{
     VECTOR(Velocity3D,"linear.z","Linear Z (m/s)",linear,z),VECTOR(Velocity3D,"angular.x","Angular X (rad/s)",angular,x),
     VECTOR(Velocity3D,"angular.y","Angular Y (rad/s)",angular,y),VECTOR(Velocity3D,"angular.z","Angular Z (rad/s)",angular,z)
 };
+constexpr schema::Property ccd_fields[]{
+    {"motion_threshold","CCD translation threshold (m)",schema::PropertyType::f32,offsetof(Ccd3D,motion_threshold),0},
+    {"swept_radius","CCD swept sphere radius (m)",schema::PropertyType::f32,offsetof(Ccd3D,swept_radius),0}
+};
 constexpr schema::Property load_fields[]{
     VECTOR(Load3D,"force.x","Force X (N)",force,x),VECTOR(Load3D,"force.y","Force Y (N)",force,y),
     VECTOR(Load3D,"force.z","Force Z (N)",force,z),VECTOR(Load3D,"torque.x","Torque X (N*m)",torque,x),
@@ -75,6 +79,7 @@ bool valid_body(const void *p){return p&&rigid_body_valid(*static_cast<const Rig
 bool valid_collider(const void *p){return p&&collider_valid(*static_cast<const Collider3D *>(p));}
 bool valid_mesh(const void *p){return p&&static_cast<const MeshColliderSource3D *>(p)->path[0]!=0;}
 bool valid_velocity(const void *p){return p&&velocity_valid(*static_cast<const Velocity3D *>(p));}
+bool valid_ccd(const void *p){return p&&ccd_valid(*static_cast<const Ccd3D *>(p));}
 bool valid_load(const void *p){return p&&load_valid(*static_cast<const Load3D *>(p));}
 bool valid_constraint(const void *p){return p&&constraint_valid(*static_cast<const Constraint3D *>(p));}
 constexpr Velocity3D rest{};
@@ -92,6 +97,7 @@ constexpr schema::Schema constraint{"physics.constraint3d","Constraint 3D",const
     {sizeof(Constraint3D),alignof(Constraint3D),ecs::ECS_SPARSE},uint32_t(sizeof(constraint_fields)/sizeof(*constraint_fields)),false,valid_constraint};
 constexpr schema::Schema load{"physics.load3d","Fixed-step load 3D",load_fields,&unloaded,
     {sizeof(Load3D),alignof(Load3D),ecs::ECS_SPARSE},uint32_t(sizeof(load_fields)/sizeof(*load_fields)),false,valid_load};
+constexpr schema::Schema ccd{"physics.ccd3d","Rigid body CCD 3D",ccd_fields,nullptr,{sizeof(Ccd3D),alignof(Ccd3D),ecs::ECS_SPARSE},uint32_t(sizeof(ccd_fields)/sizeof(*ccd_fields)),false,valid_ccd};
 constexpr schema::Schema sensor{"physics.sensor3d","3D sensor",nullptr,nullptr,{0,1,ecs::ECS_SPARSE},0,false};
 constexpr schema::Schema sensor2d{"physics.sensor2d","2D sensor",nullptr,nullptr,{0,1,ecs::ECS_SPARSE},0,false};
 constexpr Velocity2D rest2d{};
@@ -119,4 +125,5 @@ const schema::Schema &velocity2d_schema(){return velocity2d;}
 const schema::Schema &load2d_schema(){return load2d;}
 const schema::Schema &sensor2d_schema(){return sensor2d;}
 const schema::Schema &sensor_schema(){return sensor;}
+const schema::Schema &ccd_schema(){return ccd;}
 } // namespace veingine::physics
