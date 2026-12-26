@@ -2,6 +2,8 @@
 #include "veingine/assets/loader.hpp"
 
 namespace veingine::assets {
+// Portable schema affinity for a single 2D image; independent of GPU format.
+inline constexpr char texture_asset_kind[]="texture";
 // Backend-independent native image data. Pixels are tightly packed rows,
 // either one byte of coverage or four bytes RGBA per pixel.
 struct TextureData {

@@ -251,3 +251,19 @@ The variant remains an explicit consumer input (for example an authored
 variant field or a renderer configuration); the exact selected variant is
 checked when accepting a ready lease. The caller controls native publication
 and release. World-local ECS handles must be used with their own database.
+
+### Authored 2D sprite and animation composition
+
+The actual renderer2d `Sprite2D` and animation `AtlasPlayer` now have
+owner-supplied reflection descriptors sharing their native registration
+storage definitions. Sparse `SpriteTextureSource` / `AtlasSource` specify
+typed paths plus explicit variants; the dense sprite/player contain no
+duplicated authored paths. Lua, native and wire paths use one registry:
+source fields, sprite geometry/tint/blend/order and player controls/phase
+are portable; the GPU texture handle, atlas handle, sampled frame and
+revision are reconstructed locally. The receiving native caller resolves
+both resources through its own catalog and publishes only a validated
+ready pair (or a static texture alone). This extends the schemas for new
+compositions without changing the existing ECSDB wire format or old
+registry signatures. It does not expose a new asset download command or an
+automatic Lua/C# host binding.

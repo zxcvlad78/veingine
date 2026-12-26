@@ -500,10 +500,11 @@ AssetServer mutation must not overlap ECS animation or rendering.
 `AtlasReadPass` is a stack-scoped borrowed read cache, not an asset
 lease: do not copy it into components or hold it across pump/release.
 There is no per-player heap, per-frame atlas parsing or duplicated
-sprite payload. The current native component is not a portable
-ECSDB save/network schema; serialize authored asset references and
-phase through a future explicit stable-reference codec, never raw
-AssetHandles or cached frame/revision.
+sprite payload. The native player and sprite now have explicit portable
+ECSDB schemas for authored fields, with separate sparse source components
+for the asset paths/variants. Never serialize AssetHandles or cached
+frame/revision. The memory/procedural path above is unchanged; for disk
+and packed authored sources use the typed path below.
 
 Actual diagnostic benchmark:
 ```sh
@@ -513,3 +514,72 @@ This advances real ECS players and verifies actual sprite submissions
 and framebuffer pixels. It reports animation-update timings separately
 from renderer submission/completion and actual atlas handle resolutions;
 neither alone is game FPS.
+
+### Portable authored sprite and atlas source binding
+
+The owning modules provide one reflection declaration each:
+
+- `renderer2d::sprite2d_schema()` describes the actual dense Sprite2D
+  (size, anchor, base UV, tint, order, blend), excluding its derived texture
+  handle. Native registration and reflection use the same component storage
+  declaration; the schema and renderer share the same state validation.
+- `renderer2d::sprite_texture_source_schema()` describes a sparse authored
+  texture path and explicit variant (stable kind `texture`). A static sprite
+  needs only this source and Sprite2D, not an animation component.
+- `animation::atlas_source_schema()` describes the separate sparse authored
+  VATL path and variant (stable kind `animation.atlas`).
+- `animation::atlas_player_schema()` describes the actual dense AtlasPlayer
+  controls/phase (time, clip, rate, loop, playing). Its native handle,
+  frame and revision are not encoded; registration shares the same storage
+  descriptor. Defaults are explicitly supplied by the schemas.
+
+Bind these actual schemas to their registered ECS component IDs using
+ECSDB. An authored composition can use, for example:
+
+```lua
+return {
+  transform = { ["position.x"]=4, ["position.y"]=4 },
+  sprite2d = { ["size.x"]=24, ["size.y"]=24, blend=1 },
+  sprite_texture = { path="color-strip.tex", variant=7 },
+  atlas_source = { path="motion.vatl", variant=11 },
+  atlas_player = { clip=0, time=0, rate=1, loop=true, playing=true }
+}
+```
+
+These are fixture file keys, not required names for game content. The two
+asset paths are intentionally independent. Create one explicit kind catalog
+per native consumer using the actual registered texture and atlas loader
+types, tags and immutable settings as in [Assets](assets.md).
+Request a cold lease using `sprite_texture_request` and
+`atlas_source_request`, or the existing shared ECSDB field resolver.
+After owner pumping, call `sprite_texture_bind` for a static sprite or
+`atlas_source_bind` for a player. The latter samples the candidate at
+dt=0 with the current controls; an out-of-range clip or invalid time/rate
+is incompatible with the consumer and leaves the original state unchanged.
+
+When replacing both texture and timing/UV data, use
+`renderer2d::sprite_atlas_bind` to validate and stage both actual components
+before publishing either. A pending, stale, malformed, wrong kind/variant
+or incompatible candidate does not change either component. The consumer
+owns the strong current/candidate leases; keep the prior pair until the
+whole commit succeeds, release failed candidates explicitly, and release
+the old pair only after success. No hidden retain inside the hot components.
+Owner mutation admission is checked before reading live source/player state.
+The native draw path is unchanged after binding: it reads only resident
+handles and sampled UVs, no path or registry lookup per frame. A successful
+same-handle atlas reload still requires the existing `atlas_update` before
+the next sample is used.
+
+`veingine_typed_atlas_render_test` in the standalone renderer2d examples
+exercises Lua -> ECSDB wire -> independent native registry with disk-backed
+and mounted VNGPCK resources, exact 2D framebuffer comparisons and
+transactional pair replacement. It is a real integration fixture, not an
+automatic streaming or network asset-download system.
+
+For large repeated groups, keep the cold authored source and the shared
+strong lease at the asset/prefab owner; it can initialize many native sprite
+or player components. Do not copy both 192-byte path fields into every hot
+runtime entity merely to render it. The sparse source components are useful
+where individual entities have independently authored paths that must be
+saved or replicated. The existing 100k render/update loop needs only the
+native dense runtime components.

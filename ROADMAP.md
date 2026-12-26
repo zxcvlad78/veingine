@@ -583,3 +583,7 @@
 ### 26 декабря 16:54 — typed authored references on live ECS scenes
 - [x] Actual ComponentBinding/Schema native-field resolution, ECSDB bound registry, Level stable object/custom component, existing viewport/chooser consumer unification; real disk/VNGPCK GPU scene replacement, failed and pending remain same frame, save/load; Werror80/80 + san80/80, GL56/56 + san56/56, standalone Level/ECSDB/Physics/renderer/Viewer, actual game smoke. No native handle on wire, no per-frame request/metadata/scratch growth.
 - [ ] Next typed texture/atlas/animation resource preparation for actual 2D/native consumers or other validated core resource lifecycle improvements; avoid duplicate owner schema or render layer. Continue broader native cross-platform, language adapters, advanced 2D/3D core.
+
+### 26 декабря 17:24 — typed 2D sprite/atlas authored sources
+- [x] Stable texture and animation atlas affinity, sparse sources + reflected native Sprite2D/AtlasPlayer controls; exact owner/type/context/path/variant, transactional pair publication, Lua550B wire roundtrip, independent disk/pack and 15 actual framebuffer checks, 128 shared pairs without payload copies. CPU81/81 + san81/81, GL57/57 + san57/57, standalone animation/renderer2d/Viewer, real 100k/game smoke. No native handles on wire or per-frame path requests.
+- [ ] Next typed rig/skeletal animation native preparation with compatible layouts, or useful core resource lifecycle / developer tools; native Windows/macOS and language adapters remain, no editor new features until stability.

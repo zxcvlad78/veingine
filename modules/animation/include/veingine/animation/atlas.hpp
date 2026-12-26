@@ -2,6 +2,8 @@
 #include "veingine/assets/loader.hpp"
 
 namespace veingine::animation {
+// Portable schema affinity independent of the native registered type.
+inline constexpr char atlas_asset_kind[]="animation.atlas";
 // Immutable, atlas-relative normalized UVs. Frame intervals are half-open;
 // the final frame remains visible at the nonlooping endpoint.
 struct AtlasRect { float u0,v0,u1,v1; };

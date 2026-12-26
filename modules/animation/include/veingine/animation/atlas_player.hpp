@@ -14,6 +14,7 @@ struct AtlasPlayer {
     float rate{1};
     bool loop{true},playing{true};
 };
+inline constexpr ecs::EcsComponentDesc atlas_player_storage{sizeof(AtlasPlayer),alignof(AtlasPlayer),ecs::ECS_ARCHETYPE};
 ecs::EcsStatus atlas_register(ecs::EcsWorld *,ecs::EcsComponent *);
 bool atlas_component_matches(const ecs::EcsWorld *,ecs::EcsComponent);
 bool atlas_player_update(AtlasPlayer *,const assets::AssetServer *,assets::AssetTypeId,double dt);

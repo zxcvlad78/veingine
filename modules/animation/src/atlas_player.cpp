@@ -4,7 +4,6 @@
 
 namespace veingine::animation {
 namespace {
-constexpr ecs::EcsComponentDesc desc{sizeof(AtlasPlayer),alignof(AtlasPlayer),ecs::ECS_ARCHETYPE};
 void lookup(AtlasReadPass &cache,assets::AssetHandle handle){
     if(cache.resolved&&cache.last.owner==handle.owner&&cache.last.slot==handle.slot&&
        cache.last.generation==handle.generation)return;
@@ -24,8 +23,8 @@ bool update(AtlasPlayer &p,AtlasReadPass &cache,double dt){
     p.revision=cache.revision;return p.revision!=0;
 }
 } // namespace
-ecs::EcsStatus atlas_register(ecs::EcsWorld *w,ecs::EcsComponent *out){return ecs::ecs_register(w,desc,out);}
-bool atlas_component_matches(const ecs::EcsWorld *w,ecs::EcsComponent id){return ecs::ecs_component_matches(w,id,desc);}
+ecs::EcsStatus atlas_register(ecs::EcsWorld *w,ecs::EcsComponent *out){return ecs::ecs_register(w,atlas_player_storage,out);}
+bool atlas_component_matches(const ecs::EcsWorld *w,ecs::EcsComponent id){return ecs::ecs_component_matches(w,id,atlas_player_storage);}
 bool atlas_player_update(AtlasPlayer *p,const assets::AssetServer *s,assets::AssetTypeId t,double dt){
     AtlasReadPass cache{};
     return p&&isfinite(dt)&&dt>=0&&atlas_read_begin(&cache,s,t)&&update(*p,cache,dt);

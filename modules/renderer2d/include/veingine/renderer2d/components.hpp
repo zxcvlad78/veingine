@@ -1,5 +1,6 @@
 #pragma once
 #include "veingine/assets/types.hpp"
+#include "veingine/ecs/component.hpp"
 #include "veingine/renderer2d/instances.hpp"
 #include "veingine/scene/transform.hpp"
 
@@ -16,6 +17,7 @@ struct Sprite2D {
     int32_t order;
     BlendMode blend = BlendMode::alpha;
 };
+inline constexpr ecs::EcsComponentDesc sprite2d_storage{sizeof(Sprite2D),alignof(Sprite2D),ecs::ECS_ARCHETYPE};
 struct RenderComponents {
     scene::SceneComponents scene;
     ecs::EcsComponent camera, sprite;

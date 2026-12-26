@@ -248,3 +248,19 @@ storage on a request: the AssetServer must be on its owning thread and not in
 a callback. Read-only ready checks still require the caller's existing
 immutable read phase or owner-thread access. This does not grant concurrent
 ECS writes or extend the world lifetime.
+
+### Explicit texture / atlas sources
+
+A portable single texture has the kind `texture`
+(`assets::texture_asset_kind`); the VATL atlas clip asset has
+`animation.atlas` (`animation::atlas_asset_kind`). Kind names designate
+semantic affinity, not filename extensions or native registered type IDs.
+The caller's catalog binds these to an exact GPU texture loader with its
+filter/format/context and the native AtlasData loader. Identical keys and
+variants on independent AssetServers have independent native handles.
+The existing generic resolver also accepts the new native reflected
+source values. The renderer2d transaction validates both leases together
+if a sprite/atlas pair is being replaced; the binding writes neither
+component until both are ready and compatible. The caller retains and
+releases each lease, so multiple entities can share the same resident
+texture and clip. See [Scene](scene.md) for the actual ECSDB workflow.

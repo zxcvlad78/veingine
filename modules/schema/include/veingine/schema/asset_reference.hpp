@@ -9,7 +9,8 @@ namespace veingine::schema {
 struct AssetReferenceLease {assets::AssetHandle handle{};assets::AssetTypeId type{};};
 enum class AssetReferenceStatus:uint8_t {
     ok,unassigned,invalid_descriptor,invalid_path,unknown_kind,type_mismatch,
-    invalid_lease,request_failed,waiting,load_failed,stale,key_mismatch
+    invalid_lease,request_failed,waiting,load_failed,stale,key_mismatch,
+    incompatible_payload // ready asset cannot drive current native consumer state
 };
 struct AssetReferenceResult {
     AssetReferenceStatus status{};

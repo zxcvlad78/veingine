@@ -34,3 +34,19 @@ if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS) AND VE
     set_tests_properties(veingine_ecs_scene2d_animated veingine_ecs_scene2d veingine_ecs_scene2d_scrambled veingine_ecs_scene2d_sparse_affine
                          veingine_ecs_scene2d_texture_slots veingine_ecs_scene2d_slot_limit PROPERTIES TIMEOUT 20)
 endif()
+
+# Actual Lua/ECSDB authored sprite + atlas source integration.
+if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS) AND VEINGINE_GPU_TESTS)
+    if(NOT TARGET veingine::ecsdb)
+        add_subdirectory("../../modules/ecsdb" "${CMAKE_CURRENT_BINARY_DIR}/dependencies/ecsdb")
+    endif()
+    if(NOT TARGET veingine::script)
+        add_subdirectory("../../modules/script" "${CMAKE_CURRENT_BINARY_DIR}/dependencies/script")
+    endif()
+    add_executable(veingine_typed_atlas_render_test typed_atlas.cpp)
+    target_link_libraries(veingine_typed_atlas_render_test PRIVATE veingine::platform veingine::renderer2d veingine::ecsdb veingine::script)
+    target_compile_options(veingine_typed_atlas_render_test PRIVATE -Wall -Wextra -Wpedantic)
+    set_target_properties(veingine_typed_atlas_render_test PROPERTIES CXX_EXTENSIONS OFF)
+    add_test(NAME veingine_typed_atlas_render_test COMMAND veingine_typed_atlas_render_test)
+    set_tests_properties(veingine_typed_atlas_render_test PROPERTIES TIMEOUT 20)
+endif()
