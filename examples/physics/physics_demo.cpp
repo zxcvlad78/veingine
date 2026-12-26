@@ -79,6 +79,15 @@ bool measured_prepare_mesh(void *context,uint32_t slot,const p::Collider3D &coll
         measured_mesh_prepare_ns>UINT64_MAX-elapsed||measured_mesh_prepares==UINT32_MAX)return false;
     measured_mesh_prepare_ns+=elapsed;++measured_mesh_prepares;return true;
 }
+bool (*profiled_prepare_compound)(void *,uint32_t,const p::BackendCompoundChild3D *,uint32_t){};
+uint64_t measured_compound_prepare_ns{};
+uint32_t measured_compound_prepares{};
+bool measured_prepare_compound(void *context,uint32_t token,const p::BackendCompoundChild3D *children,uint32_t count){
+    uint64_t start{},elapsed{};
+    if(!ex::monotonic_ns(&start)||!profiled_prepare_compound(context,token,children,count)||!ex::elapsed_ns(start,&elapsed)||
+        measured_compound_prepare_ns>UINT64_MAX-elapsed||measured_compound_prepares==UINT32_MAX)return false;
+    measured_compound_prepare_ns+=elapsed;++measured_compound_prepares;return true;
+}
 bool measured_step(void *context,float seconds){
     uint64_t start{};
     if(!veingine::examples::monotonic_ns(&start)||!profiled_step(context,seconds))return false;
@@ -291,7 +300,7 @@ int main(int argc,char **argv){
 #endif
         if(!resources.max_body_pairs||!resources.max_contact_constraints||!resources.scratch_bytes||
            track||single_batch||ccd_stride||
-           (mesh_shapes&&mesh_margin_mm)||compound_children)return 2;
+           ((mesh_shapes||compound_mesh)&&mesh_margin_mm))return 2;
     }else if(resources.max_body_pairs||resources.max_contact_constraints||resources.scratch_bytes)return 2;
 
     if((single_batch&&!constrained)||(sensor_stride&&(constrained||mesh_shapes||compound_children||triangle_grid))||
@@ -348,6 +357,7 @@ int main(int argc,char **argv){
         if(profile){
             profiled_step=backend.step;backend.step=measured_step;
             if(backend.prepare_mesh){profiled_prepare_mesh=backend.prepare_mesh;backend.prepare_mesh=measured_prepare_mesh;}
+            if(backend.prepare_compound){profiled_prepare_compound=backend.prepare_compound;backend.prepare_compound=measured_prepare_compound;}
         }
         cfg.solver_resources=resources;
         d.physics=p::physics_create(d.ecs,scene,ids,cfg,backend);if(!d.physics)break;
@@ -378,7 +388,7 @@ int main(int argc,char **argv){
             if(compound_children){
                 bool ok_children=true;
                 for(uint32_t j=0;j<compound_children;++j){
-                    e::EcsEntity child{};const p::Collider3D collider=compound_mesh?p::Collider3D{p::Shape3D::convex_mesh,{},.02f}:
+                    e::EcsEntity child{};const p::Collider3D collider=compound_mesh?p::Collider3D{p::Shape3D::convex_mesh,{},float(mesh_margin_mm)*.001f}:
                         p::Collider3D{p::Shape3D::box,{ball_radius,ball_radius,ball_radius},.01f};
                     s::Transform local{};local.translation.x=(float(j)-float(compound_children-1)*.5f)*child_spacing;
                     const s::Parent parent{entity};
@@ -508,7 +518,12 @@ int main(int argc,char **argv){
         if(compound_children){
             failure="actual compound root/child and shared asset counts";
             if(stats.compounds!=bodies||stats.compound_children!=bodies*compound_children||stats.orphaned_compound_children||
-               stats.mesh_shapes!=(compound_mesh?1u:(triangle_grid?1u:0u)))break;
+               stats.mesh_shapes!=(compound_mesh?1u:(triangle_grid?1u:0u))||
+               (profiled_prepare_compound&&measured_compound_prepares!=bodies)||
+               (compound_mesh&&profiled_prepare_mesh&&measured_mesh_prepares!=1))break;
+            if(profiled_prepare_compound)printf("Profile: native_compound_prepares=%u total_prepare_us=%.2f\n",measured_compound_prepares,double(measured_compound_prepare_ns)/1000);
+            if(compound_mesh&&profiled_prepare_mesh)printf("Profile: native_mesh_prepares=%u total_prepare_us=%.2f\n",measured_mesh_prepares,double(measured_mesh_prepare_ns)/1000);
+            printf("Compound cold first fixed tick: %.2fus\n",double(d.samples[0])/1000);
             printf("Compound shapes: roots=%u children=%u mesh_shapes=%u ECS_allocated_bytes=%zu\n",
                 stats.compounds,stats.compound_children,stats.mesh_shapes,e::ecs_stats(d.ecs).allocated_bytes);
         }

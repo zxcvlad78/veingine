@@ -85,8 +85,12 @@ void release_mesh_body(Context &c,uint32_t body_slot){
     auto *m=c.meshes;if(!m)return;
     const auto index=m->body_slots[body_slot];if(!index)return;
     m->body_slots[body_slot]=0;
-    if(index>m->capacity||!m->shapes[index-1].refs){c.failed=true;return;}
-    auto &slot=m->shapes[index-1];
+    release_mesh(c,index-1);
+}
+void release_mesh(Context &c,uint32_t index){
+    auto *m=c.meshes;
+    if(!m||index>=m->capacity||!m->shapes[index].refs){c.failed=true;return;}
+    auto &slot=m->shapes[index];
     if(!--slot.refs)slot.live=nullptr;
 }
 namespace {
@@ -107,10 +111,31 @@ bool prepare_mesh(void *opaque,uint32_t index,const Collider3D &collider,const a
         m->shapes[index].prepared=shape;m->prepared_slots[m->prepared_count++]=index;return true;
     }catch(...){return false;}
 }
-void discard_prepared_meshes(void *opaque){
-    auto *m=static_cast<Context *>(opaque)->meshes;if(!m)return;
-    for(uint32_t i=0;i<m->prepared_count;++i)m->shapes[m->prepared_slots[i]].prepared=nullptr;
-    m->prepared_count=0;
+uint32_t mesh_prepared_count(const Context &c){return c.meshes?c.meshes->prepared_count:0;}
+void discard_meshes_after(Context &c,uint32_t first){
+    auto *m=c.meshes;if(!m)return;
+    while(m->prepared_count>first)m->shapes[m->prepared_slots[--m->prepared_count]].prepared=nullptr;
+}
+void discard_prepared_meshes(void *opaque){discard_meshes_after(*static_cast<Context *>(opaque),0);}
+JPH::RefConst<JPH::Shape> pin_compound_mesh(Context &c,uint32_t index,const Collider3D &collider,const assets::MeshData &mesh){
+    auto *m=c.meshes;
+    if(!m||index>=m->capacity||!hull_input(collider,mesh,m->max_vertices))return {};
+    auto &slot=m->shapes[index];
+    if(!slot.prepared){
+        if(m->prepared_count>=m->capacity)return {};
+        // Pin an existing key across retirement of its last old root. Raw
+        // callers may also prepare a previously unused slot here.
+        slot.prepared=slot.live?slot.live:make_mesh(c,*m,collider,mesh);
+        if(!slot.prepared)return {};
+        m->prepared_slots[m->prepared_count++]=index;
+    }
+    return slot.prepared;
+}
+bool retain_pinned_mesh(Context &c,uint32_t index){
+    auto &slot=c.meshes->shapes[index];
+    if(!slot.prepared||slot.refs==UINT32_MAX||(slot.refs&&slot.live!=slot.prepared))return false;
+    if(!slot.refs)slot.live=slot.prepared;
+    ++slot.refs;return true;
 }
 bool add_mesh(void *opaque,uint32_t body_slot,uint32_t index,const RigidBody3D &body,const Collider3D &collider,
               const BodyState3D &state,const assets::MeshData &mesh,bool sensor){

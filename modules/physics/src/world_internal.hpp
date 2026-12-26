@@ -56,6 +56,7 @@ void compound_state_destroy(CompoundState *);
 void compound_state_stats(const PhysicsWorld &,PhysicsStats *);
 PhysicsResult gather_compounds(PhysicsWorld &,uint32_t row_count);
 bool compound_matches(const PhysicsWorld &,const Row &);
+PhysicsResult prepare_compound_body(PhysicsWorld &,const Row &);
 bool add_compound_body(PhysicsWorld &,uint32_t slot,const Row &,bool sensor);
 void commit_compounds(PhysicsWorld &);
 bool mesh_state_create(PhysicsWorld &);

@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V193 — Jolt sphere/mesh seam contact reduction (27.12.2026). Ранее записанные
+Текущий проверенный срез: V194 — native Jolt compound colliders (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -16,13 +16,26 @@
 - Опциональные реальные Bullet 3D и Box2D 2.4 2D с query/contacts/sensors,
   constraints/CCD/compound/asset geometry; Jolt 5.7.0 — opt-in 3D backend, primitive sweeps/volumes/sensors, point/fixed constraints, batched native insertion;
   asset convex hull and explicit static CCW triangle surfaces at zero outward margin;
-  public contact manifold, CCD, positive hull margin, compound ещё не реализованы.
+  actual primitive/zero-margin convex compound roots;
+  public contact manifold, CCD, positive outward hull margin ещё не реализованы.
   проверенный 100k sphere/mesh planar-grid fixture теперь проходит без
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний verified build: 91/91 CPU, 91/91 ASan/UBSan, 3/3 реальный
+- Последний verified build: 92/92 CPU, 92/92 ASan/UBSan, 3/3 реальный
   SDL/Mesa GL. Видеокарта владельца и текущий бинарник не затронуты.
+
+### 27 декабря — V194: native Jolt compound colliders
+
+- Native StaticCompoundShape (immutable topology, в том числе dynamic root), actual box/sphere/Y capsule/zero-margin convex hull children. Existing ECS marker/Parent/Collider3D/local Transform and AssetServer typed key/revision — единая authoritative композиция, без дублирования gameplay/serialization. Один native body на root; реальные локальные rotation/translation, SDK single-child shortcut, COM offset/inertia в authored root. Никаких AABB proxy, fake children, nested/triangle children, positive outward hull margin.
+- ABI14: optional prepare/add-prepared/discard native compound callbacks (bounded group token independent of body slot). Stage only changed roots after mesh preflight, before retiring any live body/joint. Refusal preserves old solver/ECS and one-shot loads. Existing Bullet add_compound unchanged; old ABI13 table and incomplete callback set rejected. C ABI языков/Schema/ECSDB formats unchanged.
+- Jolt native mesh slot live/prepared refs share the actual asset hull among direct bodies and compound children. Pin existing key across last-live-root removal; old/new revision independent at full budget; release actual child refs after native body destruction, clear unused staging on any outcome. Optional bounded native compound cache: zero side-table allocations when disabled; pointer per configured body slot only when enabled, bounded group staging, actual per-root metadata and mesh slot indices. Identical immutable compound trees across distinct roots not deduplicated yet. Native half-float BVH span limit enforced conservatively before creation and actual decoded bounds verified afterwards. Existing sphere/triangle seam reducer stays limited to standalone solid sphere/mesh pairs.
+- Regression: true gap, rotated capsule top y=.25000, actual support edit wakes sleeper, generation-safe orphan/reparent, actual joint survives shared mesh reload, direct/three child native pointer identical, pin last-existing native shape through replacement, stale/capacity/positive margin refusal, raw partial native mesh acquisition/cleanup, second staged refusal and native fault teardown. Actual compound sensor root only, no response, true sweep gap, multi-child volume returns root once. Native finite but half-float-unrepresentable child span rejects before old roots retire; queued impulse remains then repaired retry consumes once. Asymmetric analytic angular velocity 0.245580 rad/s equals native to six decimals, actual distal child rotates about authored root.
+- Pinned serial Cloud actual Release comparison, 2 counterbalanced processes/mode 10k roots/20k children, 20 warmup ticks, actual all-body settling. Two boxes 180 ticks Bullet p50/p95 75.644/105.853ms versus Jolt 4.304/31.600ms, RSS70972–71076 vs37764–37824KiB. Two zero-margin shared hull children, 600 ticks p50/p95 Bullet 10.242/112.869 vs Jolt 4.964/24.584ms, RSS77080–77088 vs42968–42996KiB, exactly one native hull for 20k references; all actual child supports verified. Native sleep/manifold policies differ; box centre .40000/.38000m both within original .05m support tolerance.
+- 100k Jolt roots/200k real box children, 180 fixed ticks: both runs pass original settling/speed checks, p50/p95 median 47.881/304.535ms, cold 343.760–717.966ms, 100000 native prepares 80.027–254.692ms, core56746808B, ECS63212952B, RSS320260–320332KiB. Native solver p50 ~10µs resting, adapter/consumer p50 44.981–46.677ms dominates. Not 60Hz, not full-game FPS; no claim that 100k units need rigid bodies. [Полная методика и ограничения](docs/physics-jolt.md#native-compound-measurements-v194).
+- Standalone Jolt Release Werror 8/8 (0.42s); aggregate Werror 92/92 (17.90s), ASan/UBSan 92/92 (25.07s), official Jolt SDK instrumented; scoped LSan exit1 (Cloud ptrace), not leak-free claim; actual physical demos 25/25 (3.50s).
+- Actual SDL/Mesa GL (physics OFF, Cloud, не GPU владельца) 3/3 (1.80s), 11 skin RGBA идентичны V193. Реальные menu/game frames проверены: 6/614400 и 24/1024000 differing RGB pixels, art unchanged. 9 timber / 27.70s, actual cargo/skin/fog, 9 contacts/99 particles, 121 draw starts min541.944ms cap60 PASS, dedicated60 ticks/2405 entities/dropped0 transport disabled; Cloud client/server SHA равны V193. No owner GPU/binary replacement, .NET rerun, Windows/macOS/WAN.
+- Далее реальный Jolt CCD: не подменять Bullet swept-sphere авторскую семантику линейным cast без явного policy; genuine native contacts only, then bounded Lua ECSDB and advanced modules. Adapter 100k требует профилирования stable topology, не скрывать активную нагрузку. Editor отложен.
 
 ### 27 декабря 01:17 — V193: устранение ghost contact сферы на стыках mesh
 

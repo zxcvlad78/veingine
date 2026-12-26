@@ -99,6 +99,8 @@ bool physics_backend_valid(const Backend3D &b){
        (b.capabilities&physics_convex_mesh_any)!=physics_convex_mesh_any&&
        bool(b.prepare_mesh)==bool(b.discard_prepared_meshes)&&(!b.prepare_mesh||b.add_mesh)&&
        bool(b.capabilities&physics_compound)==bool(b.add_compound)&&
+       bool(b.prepare_compound)==bool(b.add_prepared_compound)&&bool(b.prepare_compound)==bool(b.discard_prepared_compounds)&&
+       (!b.prepare_compound||b.add_compound)&&
        bool(b.capabilities&physics_sensors)==bool(b.overlaps)&&
        bool(b.capabilities&physics_sweeps)==bool(b.sweep)&&bool(b.capabilities&physics_ccd)==bool(b.configure_ccd)&&
        bool(b.capabilities&physics_volume_queries)==bool(b.query_overlap)&&

@@ -15,7 +15,11 @@ static void collision(){
     auto f=fixture();
     const auto backend=p::jolt_backend();
     check(p::physics_backend_valid(backend)&&backend.capabilities==(p::physics_rays|p::physics_loads|
-        p::physics_solver_resources|p::physics_sweeps|p::physics_volume_queries|p::physics_sensors|p::physics_constraints|p::physics_convex_mesh_zero_margin|p::physics_triangle_front_faces),"Jolt capability table matches actual implementation");
+        p::physics_solver_resources|p::physics_sweeps|p::physics_volume_queries|p::physics_sensors|p::physics_constraints|p::physics_convex_mesh_zero_margin|p::physics_triangle_front_faces|p::physics_compound),"Jolt capability table matches actual implementation");
+    auto old_table=backend;old_table.version=13;
+    check(!p::physics_backend_valid(old_table),"obsolete ABI13 rejected");
+    auto incomplete=backend;incomplete.discard_prepared_compounds=nullptr;
+    check(!p::physics_backend_valid(incomplete),"partial compound staging callback set rejected");
     check(!p::physics_create(f.ecs,f.scene,f.ids,config(8),backend),"missing solver resources refused");
     auto invalid=jolt_config(8);invalid.solver_resources.max_body_pairs=0;
     check(!p::physics_create(f.ecs,f.scene,f.ids,invalid,backend),"partial native resources refused");

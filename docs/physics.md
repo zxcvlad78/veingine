@@ -32,7 +32,7 @@ Do not conflate an isolated rigid-body benchmark with 100k RTS gameplay.
   - [Authored continuous collision detection](#authored-continuous-collision-detection)
 - [Independent ECS constraints (introduced in ABI 4)](#independent-ecs-constraints-introduced-in-abi-4)
   - [Solver partition and the heavily jointed workload](#solver-partition-and-the-heavily-jointed-workload)
-- [Actual convex collision mesh (introduced in ABI 5, current ABI 13)](#actual-convex-collision-mesh-introduced-in-abi-5-current-abi-13)
+- [Actual convex collision mesh (introduced in ABI 5, current ABI 14)](#actual-convex-collision-mesh-introduced-in-abi-5-current-abi-14)
 - [Actual static concave triangle collision mesh (ABI 6)](#actual-static-concave-triangle-collision-mesh-abi-6)
   - [Geometry edits and sleeping contact support](#geometry-edits-and-sleeping-contact-support)
   - [Explicit internal edge policy](#explicit-internal-edge-policy)
@@ -76,7 +76,7 @@ project can pass `-DVEINGINE_PHYSICS=ON`; with all native options OFF
 compiles only the generic engine contracts. Without Bullet or another real
 3D backend, a 3D world cannot be created. There is no fake fallback. External engines must
 implement the documented `Backend3D` ABI table and declare optional
-capabilities. The current ABI 13 table is a versioned same-process C++
+capabilities. The current ABI 14 table is a versioned same-process C++
 contract, not yet a dynamic C# or C ABI plugin loader.
 
 ## Ownership and the fixed tick
@@ -212,7 +212,7 @@ from the unchanged ECS with a suitable budget. A rejected preflight does not
 alter the previously committed event snapshot, and faulted worlds cannot expose
 partial contact events.
 
-This works through the current ABI 13 `contacts(context, max_separation, visitor,
+This works through the current ABI 14 `contacts(context, max_separation, visitor,
 user)` callback: backend reports actual points at or below the requested signed
 separation in metres. Only actual touching/penetrating points (`<=0`) can
 create Begin. Author `contact_release_distance` (metres, zero exact) to keep an
@@ -581,7 +581,7 @@ positive finite `max_constraint_anchor` (magnitude in metres). With budget
 zero, no joint arrays/backend joint table are allocated and authored joints
 are explicitly rejected as unsupported rather than silently ignored. The
 solver advertises `physics_constraints` iff both versioned callbacks are
-present; ABI 3–12 tables do not match the current ABI 13. Every actual constraint sparse row
+present; ABI 3–13 tables do not match the current ABI 14. Every actual constraint sparse row
 is preflighted for explicit parameters, relation presence, nonzero distinct
 in-world indices, finite anchors and frames, and live endpoint motion. If an
 exact endpoint generation or its body component disappears, the relation
@@ -662,7 +662,7 @@ collision checks. Results are workload-specific real rigid body tests, not
 
 The 2D distance and revolute joints (introduced in ABI 3, current ABI 8) share the same ECS-local `ConstraintBodies` relation and bounded generation-qualified joint cache. `ConstraintBodies3D` remains a source-compatible alias. Do not attach both joint descriptors to a single entity; either world rejects that composition. See [Physics 2D](physics2d.md).
 
-## Actual convex collision mesh (introduced in ABI 5, current ABI 13)
+## Actual convex collision mesh (introduced in ABI 5, current ABI 14)
 
 A convex body uses `Collider3D{Shape3D::convex_mesh, {}, margin}` and
 the sparse `MeshColliderSource3D` on the same entity. Its typed, portable
@@ -679,7 +679,7 @@ the component uses it. No renderer or GPU asset is required.
   vertices per shape. Zero shapes disables the feature and allocates no
   per-body mesh cache. A backend advertises `physics_convex_mesh` for
   outward-margin support or `physics_convex_mesh_zero_margin` for exact
-  zero-margin hulls, with the current ABI 13 shared mesh callback.
+  zero-margin hulls, with the current ABI 14 shared mesh callback.
 - Collision geometry is the convex hull of all local source positions
   (in metres). Both CPU vertex layouts are supported; indices and render
   attributes do not affect a convex hull. One frame only. This shape is not a
@@ -903,6 +903,12 @@ veingine::ecs::ecs_set(ecs, child, ids.collider, &box);
 - The authored root position is the center of mass. Bullet uses its standard
   native compound AABB inertia approximation; no child-mass accumulation,
   automatic COM recenter, breakable joints or articulated ragdoll is claimed.
+  Jolt uses its SDK compound mass/inertia, translated to the authored local
+  root with an OffsetCenterOfMassShape, and permits only zero-margin mesh
+  children. Optional ABI 14 prepare/install/discard callbacks stage all
+  changed native compounds before retiring any live body or joint. A native
+  refusal rejects the tick without consuming ECS loads. Existing shared
+  immutable mesh shapes are pinned across last-old-root retirement.
   Parent disappearance makes a marked child physically inactive, never
   accidentally reattaching it to a reused entity index. Scene hierarchy
   consumers still need the caller to remove/reparent stale scene children.

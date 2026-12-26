@@ -79,7 +79,13 @@ PhysicsResult step_internal(PhysicsWorld *w){
         auto &r=w->rows[i];
         if(r.slot!=none&&detail::body_matches(w->slots[r.slot],r,sensors&&ecs::ecs_has(w->ecs,r.entity,w->ids.sensor))&&(!w->mesh_state||detail::mesh_matches(*w,i,r.slot))&&
            (r.collider->shape!=Shape3D::compound||detail::compound_matches(*w,r)))w->slots[r.slot].seen=true;
-        else r.slot=none; // absent or changed authored body; recreate from current ECS state
+        else {
+            r.slot=none; // absent or changed authored body; recreate from current ECS state
+            if(r.collider->shape==Shape3D::compound&&w->backend.prepare_compound){
+                const auto prepared=detail::prepare_compound_body(*w,r);
+                if(prepared.status!=PhysicsStatus::ok)return prepared;
+            }
+        }
     }
     // All removed/changed joints retire before either endpoint is destroyed.
     const auto retired=detail::retire_constraints(*w);if(retired.status!=PhysicsStatus::ok)return retired;
@@ -137,6 +143,7 @@ PhysicsResult physics_step(PhysicsWorld *w){
     if(w->busy)return {PhysicsStatus::busy,{}};
     if(w->faulted)return {PhysicsStatus::faulted,{}};
     w->busy=true;const auto result=step_internal(w);
+    if(w->backend.discard_prepared_compounds)w->backend.discard_prepared_compounds(w->context);
     if(w->backend.discard_prepared_meshes)w->backend.discard_prepared_meshes(w->context);
     w->busy=false;return result;
 }

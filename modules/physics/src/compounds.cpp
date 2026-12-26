@@ -104,7 +104,8 @@ bool compound_matches(const PhysicsWorld &w,const Row &r){
     }
     return true;
 }
-bool add_compound_body(PhysicsWorld &w,uint32_t slot,const Row &r,bool sensor){
+namespace {
+template<class F> bool with_children(PhysicsWorld &w,const Row &r,F callback){
     auto &s=*w.compounds;const auto *g=find(s.staged,r.entity);if(!g)return false;
     bool ok=true;
     for(uint32_t i=0;i<g->count;++i){
@@ -112,10 +113,26 @@ bool add_compound_body(PhysicsWorld &w,uint32_t slot,const Row &r,bool sensor){
         native={c.collider,c.local,none,nullptr};
         if(c.mesh!=none){native.mesh=mesh_reference_payload(w,c.mesh,&native.mesh_slot);if(!native.mesh){ok=false;break;}}
     }
-    if(ok)ok=w.backend.add_compound(w.context,slot,*r.body,r.state,s.scratch,g->count,sensor);
+    if(ok)ok=callback(uint32_t(g-s.staged.groups),s.scratch,g->count);
     // Do not retain borrowed AssetServer payloads in the workspace.
     for(uint32_t i=0;i<g->count;++i)s.scratch[i]={};
     return ok;
+}
+}
+PhysicsResult prepare_compound_body(PhysicsWorld &w,const Row &r){
+    const bool ok=with_children(w,r,[&](uint32_t token,const BackendCompoundChild3D *children,uint32_t count){
+        return w.backend.prepare_compound(w.context,token,children,count);
+    });
+    return ok?PhysicsResult{}:PhysicsResult{PhysicsStatus::invalid_compound,r.entity};
+}
+bool add_compound_body(PhysicsWorld &w,uint32_t slot,const Row &r,bool sensor){
+    if(w.backend.add_prepared_compound){
+        const auto &s=w.compounds->staged;const auto *g=find(s,r.entity);
+        return g&&w.backend.add_prepared_compound(w.context,slot,uint32_t(g-s.groups),*r.body,r.state,sensor);
+    }
+    return with_children(w,r,[&](uint32_t,const BackendCompoundChild3D *children,uint32_t count){
+        return w.backend.add_compound(w.context,slot,*r.body,r.state,children,count,sensor);
+    });
 }
 void commit_compounds(PhysicsWorld &w){compound_cache_commit(w.compounds);}
 } // namespace veingine::physics::detail

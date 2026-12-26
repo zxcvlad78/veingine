@@ -52,7 +52,7 @@ struct PhysicsConfig {
     SolverResources3D solver_resources{}; // required by physics_solver_resources capability
 };
 struct Pose3D {scene::Vec3 translation{};scene::Quaternion rotation{};};
-// Borrowed validated child descriptor during add_compound only. Local pose
+// Borrowed validated child descriptor during compound preparation/add only. Local pose
 // is relative to the root COM. Mesh children use the same shared slot pool.
 struct BackendCompoundChild3D {
     Collider3D collider{};
@@ -123,7 +123,7 @@ inline constexpr uint32_t physics_capabilities_v13=physics_capabilities_v12|phys
 // Callbacks must not throw or reenter the owner world.
 // Backend failure makes that physics world unusable until recreated. A
 // failing operation must leave the context destroyable, never publish ECS.
-inline constexpr uint32_t physics_backend_abi=13;
+inline constexpr uint32_t physics_backend_abi=14;
 struct Backend3D {
     uint32_t version{},size{},capabilities{};
     void *(*create)(const PhysicsConfig &){};
@@ -184,6 +184,13 @@ struct Backend3D {
     // Called after every attempted physics step, including preflight errors.
     // Drop unused staging references; installed native shapes remain live.
     void (*discard_prepared_meshes)(void *){};
+    // ABI14 optional transactional native compound plan. Token is a bounded
+    // staged group index, independent of the eventual body slot. The whole
+    // batch is prepared before any old body/joint is retired. The descriptor
+    // and asset payloads are borrowed only during prepare.
+    bool (*prepare_compound)(void *,uint32_t token,const BackendCompoundChild3D *,uint32_t child_count){};
+    bool (*add_prepared_compound)(void *,uint32_t slot,uint32_t token,const RigidBody3D &,const BodyState3D &,bool sensor){};
+    void (*discard_prepared_compounds)(void *){};
 };
 bool physics_backend_valid(const Backend3D &);
 

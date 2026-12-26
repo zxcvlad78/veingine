@@ -36,6 +36,7 @@ inline scene::Quaternion engine_rotation(JPH::QuatArg q){return {q.GetX(),q.GetY
 
 struct JointState;
 struct MeshState;
+struct CompoundState;
 struct Context {
     uint32_t capacity{};
     JPH::BodyID *slots{};
@@ -48,6 +49,7 @@ struct Context {
     bool failed{},has_stepped{},front_face_triangles{};
     JointState *joints{};
     MeshState *meshes{};
+    CompoundState *compounds{};
     PhysicsLimits3D limits{};
     LayerPair pair_filter{};
     // One conservative broadphase layer: no assumption about authored
@@ -88,6 +90,18 @@ JPH::RefConst<JPH::Shape> make_triangle(const Context &,const assets::MeshData &
 bool wake_neighbours(Context &,uint32_t slot);
 void destroy_meshes(Context &);
 void release_mesh_body(Context &,uint32_t);
+JPH::RefConst<JPH::Shape> pin_compound_mesh(Context &,uint32_t,const Collider3D &,const assets::MeshData &);
+uint32_t mesh_prepared_count(const Context &);
+void discard_meshes_after(Context &,uint32_t);
+bool retain_pinned_mesh(Context &,uint32_t);
+void release_mesh(Context &,uint32_t);
+bool create_compounds(Context &,const CompoundConfig3D &);
+void destroy_compounds(Context &);
+void release_compound_body(Context &,uint32_t);
+bool prepare_compound(void *,uint32_t,const BackendCompoundChild3D *,uint32_t);
+bool add_prepared_compound(void *,uint32_t,uint32_t,const RigidBody3D &,const BodyState3D &,bool);
+void discard_prepared_compounds(void *);
+bool add_compound(void *,uint32_t,const RigidBody3D &,const BodyState3D &,const BackendCompoundChild3D *,uint32_t,bool);
 bool prepare_mesh(void *,uint32_t,const Collider3D &,const assets::MeshData &);
 void discard_prepared_meshes(void *);
 bool add_mesh(void *,uint32_t,uint32_t,const RigidBody3D &,const Collider3D &,const BodyState3D &,const assets::MeshData &,bool);

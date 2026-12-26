@@ -3,9 +3,10 @@
 Jolt is an additional optional native 3D solver, not a replacement for Bullet
 or Box2D. Engine-facing implementation uses the same procedural ECS
 `PhysicsWorld`, components, validation, fixed step and slot/entity lifecycle.
-No Jolt types appear in public headers. Native interface ABI 13 includes
+No Jolt types appear in public headers. Native interface ABI 14 includes
 explicit solver resource capacities and optional mesh preparation/discard
-callbacks and an explicit static triangle surface policy. ABI 12 and older backend tables
+callbacks, an explicit static triangle surface policy and optional transactional
+compound preparation/install/discard. ABI 13 and older backend tables
 are rejected rather than misinterpreted. The C ABI for language scripts is
 unchanged.
 
@@ -101,12 +102,13 @@ failures are not promised to be recoverable.
 | Forces, torque, linear/angular impulses | implemented | implemented |
 | Solver resource configuration | explicit Jolt budget | existing Bullet policy |
 | Public contact manifold/events | not yet implemented | implemented |
-| Actual non-response sensors, raw overlaps and lifecycle | primitives, hulls and static front-face meshes | implemented |
-| Point and fixed constraints | primitives, hulls and static front-face meshes | implemented |
+| Actual non-response sensors, raw overlaps and lifecycle | primitives, hulls, compounds and static front-face meshes | implemented |
+| Point and fixed constraints | primitives, hulls, compounds and static front-face meshes | implemented |
 | Convex mesh at zero outward margin | implemented | implemented |
 | Static triangle mesh | explicit CCW front-face, zero margin | legacy two-sided, optional native edge policy |
-| Positive outward hull margin, compound | not yet implemented | implemented |
-| Fixed-orientation primitive sweeps and fixed-pose volumes | primitives, hulls and static front-face meshes | implemented |
+| Compound root (primitive / zero-margin convex children) | implemented | implemented |
+| Positive outward hull margin | not implemented | implemented |
+| Fixed-orientation primitive sweeps and fixed-pose volumes | primitive casts/volumes against primitives, hulls, compounds and static front-face meshes | implemented |
 | Continuous collision detection (CCD) | not yet implemented | implemented |
 
 Unsupported capability flags are absent; creation/query/authoring rejects
@@ -205,7 +207,7 @@ It advertises `physics_convex_mesh_zero_margin`: a real convex hull of all
 source positions at zero outward margin. Jolt's native convex radius
 shrinks the hull internally and is not the engine's expanding margin.
 Positive margin is rejected by common preflight, before native mutation.
-Bullet retains its existing positive-margin capability. Jolt static triangle meshes use a separate explicit surface policy; compound and CCD remain unsupported.
+Bullet retains its existing positive-margin capability. Jolt static triangle meshes use a separate explicit surface policy; CCD remains unsupported.
 
 The official SDK has at most 256 hull vertices. The input source can contain
 more vertices (within the authored source budget), if the native hull actually
@@ -230,6 +232,40 @@ Installed geometry is shared by the same world-local shape slot until the
 last body is removed. With max_shapes=0 there is no native mesh allocation;
 when enabled, a bounded 4B body-slot map and per-shape reference table own
 only native derived data. No duplicated ECS or AssetServer authority.
+
+## Native compound colliders (ABI 14)
+
+The same ECS root/child and AssetServer contract used by Bullet now drives a
+Jolt static compound *shape* (immutable topology, usable by dynamic,
+kinematic and static bodies). Each marked child contributes one real
+primitive or zero-margin convex hull with its authored local pose. Only the
+root is an independent native body, ray/sweep/volume/sensor output and
+constraint endpoint. The SDK may optimize a single child into a native
+decorated shape. The root's authored local origin is the center of mass;
+native inertia is translated using the SDK offset-COM decorator, preserving
+the geometry rather than silently moving the ECS root.
+
+The optional ABI 14 callbacks use bounded transient group indices, independent
+of native body slots, to prepare every new/changed compound before retiring
+any old joint/body. Invalid native shapes and oversized local BVH spans reject
+the whole preflight. The native tree stores half-float bounds: the full local
+span must fit the largest finite half-float for multi-child compounds; this
+conservative bound is explicit. No fake geometry, triangle/nested child,
+or positive outward convex margin. The existing sphere/triangle contact
+reduction applies only to actual standalone sphere/mesh pairs, not compound
+children. Jolt still does not expose a public solver contact impulse/manifold.
+
+Existing mesh keys are pinned in the same shared native shape pool during
+preparation; new revisions have separate staged references even at full
+capacity. A compound-only key retained through the deletion of its last old
+body is not rebuilt or copied. Discard drops unused transient references on
+success or any error. Primitive world with zero compound budget allocates
+no compound native side tables. When enabled, the backend allocates one root
+pointer per native body slot plus bounded group staging pointers/indices;
+actual per-root metadata and shared mesh reference indices are allocated
+only during composition creation. Identical immutable compound trees are not
+yet deduplicated across different roots.
+
 
 ## Asset-owned static triangle surfaces
 
@@ -676,3 +712,63 @@ slightly (~2.3%) and p95 decreased (~11.2%) on these final runs; the earlier
 trial had +4.5% median and ~17% lower p95. The timing varies; no universal
 speed improvement is claimed. This confirms the formerly failing grid fixture, not
 100k full RTS units, all active bodies or a ready game.
+
+## Native compound measurements (V194)
+
+Actual scheduled simulation in the same standalone example, serial pinned
+Cloud CPU, Release GCC 14.2, 20 warm-up fixed ticks excluded, 16,666,667 ns
+per step. Each dynamic root consists of two real children. Two processes
+per backend and geometry at 10k, counterbalanced Bullet/Jolt/Jolt/Bullet;
+100k Jolt primitive repeated twice. Geometry, spacing, mass, iterations,
+and authored fixed-step policy match the corresponding Bullet fixture. Jolt
+uses explicit 8N pair/contact budgets and 16 MiB (10k) or 128 MiB (100k)
+scratch. Backend-specific sleep, manifold and penetration policies differ:
+the box-root committed heights are .40000 m Bullet and .38000 m Jolt, both
+inside the original 5 cm support tolerance. All root positions and linear
+speeds (<= 0.1 m/s) were checked, and the hull-child fixture additionally
+checks actual transformed child geometry touching the floor. No public
+Jolt contact count was synthesized.
+
+| Geometry | Backend | Dynamic roots / children | Ticks | Median p50 / p95 ms | Cold tick ms | Peak RSS KiB |
+|---|---|---:|---:|---:|---:|---:|
+| Two boxes | Bullet | 10,000 / 20,000 | 180 | 75.644 / 105.853 | 59.356 | 70,972–71,076 |
+| Two boxes | Jolt | 10,000 / 20,000 | 180 | 4.304 / 31.600 | 26.124 | 37,764–37,824 |
+| Two zero-margin hulls | Bullet | 10,000 / 20,000 | 600 | 10.242 / 112.869 | 56.209 | 77,080–77,088 |
+| Two zero-margin hulls | Jolt | 10,000 / 20,000 | 600 | 4.964 / 24.584 | 28.897 | 42,968–42,996 |
+| Two boxes | Jolt | 100,000 / 200,000 | 180 | 47.881 / 304.535 | 343.760–717.966 | 320,260–320,332 |
+
+10k core allocations are identical between backends for each configuration:
+5,754,296 B primitive and 5,834,521 B hull. Native Jolt prepared exactly
+10,000 immutable compound trees per 10k run and exactly one shared convex
+asset for 20,000 hull references (35.00 µs median native hull preparation);
+total compound preparation 8.105 ms primitive / 6.855 ms hull. No steady
+recreation. 100k core 56,746,808 B, ECS allocations 63,212,952 B;
+exactly 100,000 native compound preparations in each run, 80.027–254.692 ms.
+Actual native solver callback median near 10 µs when sleeping; adapter
+and consumer p50 44.981–46.677 ms, so the common ECS grouping, native
+state synchronization and consumer pipeline dominate settled ticks. These
+are isolated rigid-body measurements, **not** 60 Hz at 100k and not an RTS
+frame-rate claim. Shared asset geometry, tiny settled native callback and
+full-budget active simulation are different costs; profile before changing
+ECS grouping or native sleeping.
+
+Reproduce with the built example:
+
+```sh
+./out/physics-demo/veingine_physics_demo --jolt --bodies 10000 --ticks 180 --compound-children 2 --solver-pairs 80000 --solver-contacts 80000 --solver-scratch-kib 16384 --profile-solver
+./out/physics-demo/veingine_physics_demo --jolt --bodies 10000 --ticks 600 --compound-children 2 --compound-mesh --mesh-margin-mm 0 --compound-gap-mm 3500 --solver-pairs 80000 --solver-contacts 80000 --solver-scratch-kib 16384 --profile-solver
+./out/physics-demo/veingine_physics_demo --jolt --bodies 100000 --ticks 180 --compound-children 2 --solver-pairs 800000 --solver-contacts 800000 --solver-scratch-kib 131072 --profile-solver
+```
+
+Shared Bullet/Jolt fixture verifies true gaps, rotated capsules, sleeping
+support changes, stale generations, real reparenting, capacity failures,
+native cleanup and fault teardown. Jolt also proves identical native hull
+pointer across a standalone body and three children, one native preparation
+per key, pinning across last-old-root replacement, full-cache revision
+reload with attached joint, no silent positive margin, actual sensor sweep
+and multi-child volume deduplication. Failed native half-float BVH bounds
+preflight with two changed roots preserves both old geometries and queued
+impulse; repaired retry consumes it once. Analytic angular impulse about
+the asymmetric authored root gives 0.245580 rad/s, identical to measured
+native angular velocity to six decimal places; the distant child rotates
+about the preserved root, not about the SDK's default natural COM.

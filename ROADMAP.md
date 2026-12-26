@@ -29,10 +29,13 @@
   Исходная сетка 100k тел / 131072 triangles: 0.000000m lateral drift,
   1mm критерий сохранён. Истинные углы/края и overflow tested; не означает
   универсальную гарантию всех mesh/shape workloads или 60Hz игры.
+- [x] Jolt: native compound roots, primitive/zero-margin AssetServer hull
+  children, authored COM/inertia, shared mesh lifetime and transactional
+  native preflight (ABI 14), actual gaps/sensors/sweeps/volume/joints.
 - [ ] Jolt: расширять заявленные capabilities только реальными операциями
   (CCD, contacts с настоящими
-  нормалями/импульсами, positive outward hull margin and compound assets). Уменьшить
-  overhead adapter на 100k, измерить активную нагрузку, shared geometry,
+  нормалями/импульсами, positive outward hull margin). Уменьшить
+  overhead adapter на 100k (stable compound topology/child gathering included), измерить активную нагрузку, shared immutable compound geometry,
   multithread scheduling в общем CPU budget. Bullet/Box2D сохраняются.
 - [ ] LuaJIT ECSDB read-only runtime query над общим V184 query kernel:
   V185 native work budget, restricted sealed binding/lifetime/revoke,

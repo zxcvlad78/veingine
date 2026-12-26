@@ -121,6 +121,7 @@ void release_body(Context &c,uint32_t slot){
     remove_sensor(c,slot);
     b.RemoveBody(c.slots[slot]);
     b.DestroyBody(c.slots[slot]);
+    release_compound_body(c,slot);
     release_mesh_body(c,slot);
     c.slots[slot]=JPH::BodyID();
 }
@@ -142,6 +143,7 @@ void destroy(void *opaque){
     destroy_joints(*c);
     // Never install pending bodies merely to destroy a faulted world.
     for(uint32_t i=0;i<c->capacity;++i)release_body(*c,i);
+    destroy_compounds(*c);
     destroy_meshes(*c);
     delete[] c->pending_dynamic;delete[] c->pending_bodies;
     auto *slots=c->slots;
@@ -178,8 +180,8 @@ void *create(const PhysicsConfig &cfg){
         c->system.SetPhysicsSettings(settings);
         c->system.SetGravity(vec(cfg.gravity));
         if(c->front_face_triangles)c->system.SetSimCollideBodyVsBody(collide_mesh);
-        if(!create_meshes(*c,cfg.mesh_colliders)||!create_joints(*c,cfg.max_constraints)){
-            destroy_joints(*c);destroy_meshes(*c);delete c;delete[] slots;release_runtime();return nullptr;
+        if(!create_meshes(*c,cfg.mesh_colliders)||!create_compounds(*c,cfg.compounds)||!create_joints(*c,cfg.max_constraints)){
+            destroy_joints(*c);destroy_compounds(*c);destroy_meshes(*c);delete c;delete[] slots;release_runtime();return nullptr;
         }
         return c;
     }catch(...){
@@ -334,12 +336,14 @@ Backend3D jolt_backend(){
     using namespace jolt_detail;
     Backend3D backend{};
     backend.version=physics_backend_abi;backend.size=sizeof(Backend3D);
-    backend.capabilities=physics_rays|physics_loads|physics_solver_resources|physics_sweeps|physics_volume_queries|physics_sensors|physics_constraints|physics_convex_mesh_zero_margin|physics_triangle_front_faces;
+    backend.capabilities=physics_rays|physics_loads|physics_solver_resources|physics_sweeps|physics_volume_queries|physics_sensors|physics_constraints|physics_convex_mesh_zero_margin|physics_triangle_front_faces|physics_compound;
     backend.create=create;backend.destroy=destroy;backend.add=add;backend.remove=remove;
     backend.write=write;backend.read=read;backend.step=step;backend.raycast=raycast;backend.apply_load=apply_load;
     backend.sweep=sweep;backend.query_overlap=query_overlap;backend.overlaps=overlaps;
     backend.add_constraint=add_constraint;backend.remove_constraint=remove_constraint;
     backend.add_mesh=add_mesh;backend.prepare_mesh=prepare_mesh;backend.discard_prepared_meshes=discard_prepared_meshes;
+    backend.add_compound=add_compound;backend.prepare_compound=prepare_compound;
+    backend.add_prepared_compound=add_prepared_compound;backend.discard_prepared_compounds=discard_prepared_compounds;
     return backend;
 }
 } // namespace veingine::physics
