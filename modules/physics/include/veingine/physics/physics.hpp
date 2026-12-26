@@ -18,7 +18,7 @@ struct PhysicsStats {
     uint32_t contact_pairs{},contact_capacity{};
     uint64_t contact_step{}; // monotonically increasing committed lifecycle snapshot, zero before first
     uint32_t constraints{},constraint_capacity{},orphaned_constraints{};
-    uint32_t convex_shapes{},convex_shape_capacity{};
+    uint32_t mesh_shapes{},mesh_shape_capacity{},convex_shapes{},triangle_shapes{};
 };
 struct PhysicsContact3D {
     ecs::EcsEntity a{},b{};

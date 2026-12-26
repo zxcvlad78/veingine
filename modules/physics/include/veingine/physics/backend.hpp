@@ -19,7 +19,11 @@ enum class SolverPartition3D : uint8_t { backend_default,single_batch_with_const
 struct MeshColliderConfig3D {
     assets::AssetServer *server{}; // outlives PhysicsWorld; owner-thread only
     assets::AssetTypeId type{}; // native CPU MeshData, not GPU renderer payload
-    uint32_t max_shapes{},max_vertices{}; // distinct (asset revision, margin), points per source
+    uint32_t max_shapes{},max_vertices{}; // distinct (kind, asset revision, margin), points per source
+    uint32_t max_triangles{}; // per triangle mesh; zero disables concave collision
+    // Optional native internal-edge adjustment: both zero = raw triangles.
+    // Metres, explicitly authored; no smoothing across arbitrary gaps.
+    float triangle_edge_distance{},triangle_weld_distance{};
 };
 struct PhysicsConfig {
     uint32_t max_bodies{};
@@ -57,10 +61,11 @@ struct BackendContact3D {
     float separation{},normal_impulse{}; // signed metres, N*s
 };
 using BackendContactVisitor=bool (*)(void *,const BackendContact3D &);
-// Callback capabilities match their tables; single-batch is a create-time
-// policy capability implemented internally by a backend, not a second API.
-inline constexpr uint32_t physics_rays=1u,physics_contacts=2u,physics_loads=4u,physics_constraints=8u,physics_single_batch=16u,physics_convex_mesh=32u;
-inline constexpr uint32_t physics_capabilities_v5=physics_rays|physics_contacts|physics_loads|physics_constraints|physics_single_batch|physics_convex_mesh;
+// Callback capabilities match their tables; single-batch solving
+// and triangle edge adjustment are create-time policies implemented internally
+// by a backend, not extra callbacks.
+inline constexpr uint32_t physics_rays=1u,physics_contacts=2u,physics_loads=4u,physics_constraints=8u,physics_single_batch=16u,physics_convex_mesh=32u,physics_triangle_mesh=64u,physics_triangle_edges=128u;
+inline constexpr uint32_t physics_capabilities_v6=physics_rays|physics_contacts|physics_loads|physics_constraints|physics_single_batch|physics_convex_mesh|physics_triangle_mesh|physics_triangle_edges;
 
 // Trusted, in-process backend contract. The core assigns bounded slot indices;
 // no ECS pointers or persistent IDs cross this boundary. Table is copied at
@@ -68,7 +73,7 @@ inline constexpr uint32_t physics_capabilities_v5=physics_rays|physics_contacts|
 // Callbacks must not throw or reenter the owner world.
 // Backend failure makes that physics world unusable until recreated. A
 // failing operation must leave the context destroyable, never publish ECS.
-inline constexpr uint32_t physics_backend_abi=5;
+inline constexpr uint32_t physics_backend_abi=6;
 struct Backend3D {
     uint32_t version{},size{},capabilities{};
     void *(*create)(const PhysicsConfig &){};
@@ -93,9 +98,10 @@ struct Backend3D {
     bool (*remove_constraint)(void *,uint32_t slot){};
     // An immutable mesh is borrowed only during this callback. The core
     // assigns a bounded shared shape slot; live bodies using that slot have
-    // identical geometry revision and margin. Backend copies/owns native
-    // shape once per slot, releases it when the last referencing body goes.
-    bool (*add_convex_mesh)(void *,uint32_t body_slot,uint32_t shape_slot,const RigidBody3D &,
+    // identical shape kind, geometry revision and margin. Backend copies/owns
+    // native shape once per slot, releases it when the last referencing body goes.
+    // Triangle meshes are static-only; backend must advertise the relevant kind.
+    bool (*add_mesh)(void *,uint32_t body_slot,uint32_t shape_slot,const RigidBody3D &,
                             const Collider3D &,const BodyState3D &,const assets::MeshData &){};
 };
 bool physics_backend_valid(const Backend3D &);

@@ -1,6 +1,5 @@
 #include "../benchmark_util.hpp"
-#include "veingine/assets/server.hpp"
-#include "veingine/assets/mesh.hpp"
+#include "mesh_fixtures.hpp"
 #include "veingine/physics/physics.hpp"
 #include "veingine/physics/bullet.hpp"
 #include "veingine/ecs/component.hpp"
@@ -14,10 +13,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
-#include <unistd.h>
+
 
 namespace p=veingine::physics;namespace e=veingine::ecs;namespace s=veingine::scene;
-namespace sch=veingine::schedule;namespace loop=veingine::loop;namespace a=veingine::assets;
+namespace sch=veingine::schedule;namespace loop=veingine::loop;namespace a=veingine::assets;namespace ex=veingine::examples;
 namespace {
 struct Demo {
     e::EcsWorld *ecs{};
@@ -29,39 +28,13 @@ struct Demo {
     e::EcsEntity floor{};
     uint64_t begins{},persists{},ends{};
     bool track_contacts{};
-    a::AssetServer *assets{};a::AssetTypeId mesh_type{};a::AssetHandle *meshes{};
+    ex::MeshFixture meshes{};
+    s::Vec3 *grid_origins{};uint32_t grid_origin_count{};float max_grid_drift{};
 };
 void cleanup(Demo &d){
     sch::schedule_destroy(d.schedule);p::physics_destroy(d.physics);s::hierarchy_destroy(d.hierarchy);
-    a::asset_server_destroy(d.assets);free(d.meshes);
+    ex::mesh_fixture_destroy(&d.meshes);free(d.grid_origins);
     e::ecs_destroy(d.ecs);free(d.adapter_samples);free(d.solver_samples);free(d.samples);
-}
-// Authored diamond prism, flat bottom/top for a stable contact fixture.
-constexpr char mesh_key[]="demo/diamond.mesh";
-bool create_meshes(Demo &d,uint32_t count){
-    if(!count)return true;
-    const uint32_t limit=count<64?count:64;
-    d.assets=a::asset_server_create({nullptr,count,1,limit,1,128,4096,size_t(count)*4096+limit*4096,512});
-    d.meshes=static_cast<a::AssetHandle *>(calloc(count,sizeof(a::AssetHandle)));
-    if(!d.assets||!d.meshes||a::asset_register(d.assets,a::mesh_source_loader(false),&d.mesh_type)!=a::ASSET_OK)return false;
-    const a::MeshVertex vertices[]{
-        {{-.65f,-.4f,0},{1,1,1},{0,-1,0}},{{0,-.4f,-.65f},{1,1,1},{0,-1,0}},
-        {{.65f,-.4f,0},{1,1,1},{0,-1,0}},{{0,-.4f,.65f},{1,1,1},{0,-1,0}},
-        {{-.65f,.4f,0},{1,1,1},{0,1,0}},{{0,.4f,-.65f},{1,1,1},{0,1,0}},
-        {{.65f,.4f,0},{1,1,1},{0,1,0}},{{0,.4f,.65f},{1,1,1},{0,1,0}}
-    };
-    uint8_t bytes[16+sizeof(vertices)]{};
-    if(!a::mesh_asset_encode(bytes,sizeof(bytes),vertices,sizeof(vertices)/sizeof(*vertices),1,nullptr,0,false))return false;
-    for(uint32_t first=0;first<count;){
-        const uint32_t end=count-first<limit?count:first+limit;
-        for(uint32_t i=first;i<end;++i)
-            if(a::asset_request_memory(d.assets,d.mesh_type,mesh_key,i,bytes,sizeof(bytes),&d.meshes[i])!=a::ASSET_OK)return false;
-        for(uint32_t attempt=0;attempt<5000&&a::asset_stats(d.assets).pending;++attempt){a::asset_pump(d.assets,limit);usleep(1000);}
-        if(a::asset_stats(d.assets).pending)return false;
-        for(uint32_t i=first;i<end;++i)if(!a::asset_get(d.assets,d.meshes[i],d.mesh_type))return false;
-        first=end;
-    }
-    return true;
 }
 bool contact_event(void *opaque,const p::PhysicsContactEvent3D &event){
     auto &d=*static_cast<Demo *>(opaque);
@@ -123,7 +96,7 @@ bool all_settled(Demo &d,const s::SceneComponents &scene,const p::PhysicsCompone
                 const auto *source=static_cast<const p::MeshColliderSource3D *>(e::ecs_get_const(d.ecs,batch.entities[i],ids.mesh_source));
                 const auto *collider=static_cast<const p::Collider3D *>(e::ecs_get_const(d.ecs,batch.entities[i],ids.collider));
                 if(!source||!collider)return false;
-                const auto *mesh=a::asset_get(d.assets,a::TypedAssetHandle<a::MeshData>{source->handle,d.mesh_type});
+                const auto *mesh=a::asset_get(d.meshes.server,a::TypedAssetHandle<a::MeshData>{source->handle,d.meshes.type});
                 s::Matrix4 matrix{};if(!mesh||!s::transform_matrix(pose[i],&matrix))return false;
                 target_y=collider->convex_margin;actual_y=INFINITY;
                 for(uint32_t j=0;j<mesh->count;++j){
@@ -133,6 +106,11 @@ bool all_settled(Demo &d,const s::SceneComponents &scene,const p::PhysicsCompone
             }
             if(fabsf(actual_y-target_y)>.05f||v.x*v.x+v.y*v.y+v.z*v.z>.01f){
                 fprintf(stderr,"unsettled entity=%u y=%.5f target=%.5f speed=%.5f\n",batch.entities[i].index,double(actual_y),double(target_y),double(sqrtf(v.x*v.x+v.y*v.y+v.z*v.z)));return false;
+            }
+            if(d.grid_origins){
+                const auto index=batch.entities[i].index;if(index>=d.grid_origin_count)return false;
+                const auto origin=d.grid_origins[index];const float dx=pose[i].translation.x-origin.x,dz=pose[i].translation.z-origin.z;
+                d.max_grid_drift=fmaxf(d.max_grid_drift,sqrtf(dx*dx+dz*dz));
             }
             ++count;
         }
@@ -164,12 +142,13 @@ bool count_contact(void *opaque,const p::PhysicsContact3D &c){
 }
 }
 int main(int argc,char **argv){
-    uint32_t bodies=64,ticks=180,release_mm=0,mesh_shapes=0;bool track=false,profile=false,single_batch=false;
+    uint32_t bodies=64,ticks=180,release_mm=0,mesh_shapes=0,triangle_grid=0;bool track=false,profile=false,single_batch=false;
     p::ConstraintKind3D joints=p::ConstraintKind3D::invalid;
     for(int i=1;i<argc;++i){
         if(!strcmp(argv[i],"--bodies")&&i+1<argc){if(!veingine::examples::bounded_decimal(argv[++i],10000,&bodies)||!bodies)return 2;}
         else if(!strcmp(argv[i],"--ticks")&&i+1<argc){if(!veingine::examples::bounded_decimal(argv[++i],1000,&ticks)||ticks<180)return 2;}
         else if(!strcmp(argv[i],"--mesh-shapes")&&i+1<argc){if(!veingine::examples::bounded_decimal(argv[++i],10000,&mesh_shapes)||!mesh_shapes)return 2;}
+        else if(!strcmp(argv[i],"--triangle-grid")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],256,&triangle_grid)||!triangle_grid)return 2;}
         else if(!strcmp(argv[i],"--contact-events"))track=true;
         else if(!strcmp(argv[i],"--profile-solver"))profile=true;
         else if(!strcmp(argv[i],"--single-batch"))single_batch=true;
@@ -181,34 +160,42 @@ int main(int argc,char **argv){
             else return 2;
         }else return 2;
     }
-    if((release_mm&&!track)||mesh_shapes>bodies)return 2;
+    if((release_mm&&!track)||mesh_shapes>bodies||(mesh_shapes&&triangle_grid))return 2;
     const bool constrained=joints!=p::ConstraintKind3D::invalid;
     if(single_batch&&!constrained)return 2;
     const uint32_t entity_capacity=bodies+1+(constrained?bodies:0);
-    constexpr float spawn_height=4,floor_height=-.5f,ball_radius=.4f;
+    constexpr float spawn_height=4,ball_radius=.4f;const float floor_height=triangle_grid?0.f:-.5f;
     const float expected_y=constrained?spawn_height:ball_radius;
     Demo d{};d.track_contacts=track;d.step_ns=16666667;d.sample_capacity=ticks;
     d.samples=static_cast<uint64_t *>(calloc(ticks,sizeof(uint64_t)));
     if(profile){d.solver_samples=static_cast<uint64_t *>(calloc(ticks,sizeof(uint64_t)));d.adapter_samples=static_cast<uint64_t *>(calloc(ticks,sizeof(uint64_t)));}
     d.ecs=e::ecs_create({entity_capacity,32,32});d.hierarchy=s::hierarchy_create(entity_capacity);
+    if(triangle_grid){d.grid_origin_count=entity_capacity;d.grid_origins=static_cast<s::Vec3 *>(calloc(entity_capacity,sizeof(s::Vec3)));}
     s::SceneComponents scene{};p::PhysicsComponents ids{};e::EcsEntity first{},floor{};bool ok=false;
     const char *failure="allocate demo resources and register components";
     do{
-        if(!d.samples||(profile&&(!d.solver_samples||!d.adapter_samples))||!d.ecs||!d.hierarchy||s::scene_register(d.ecs,&scene)!=e::ECS_OK||
+        if(!d.samples||(triangle_grid&&!d.grid_origins)||(profile&&(!d.solver_samples||!d.adapter_samples))||!d.ecs||!d.hierarchy||s::scene_register(d.ecs,&scene)!=e::ECS_OK||
            p::physics_register(d.ecs,scene,&ids)!=e::ECS_OK||
            e::ecs_reserve(d.ecs,{&ids.body,1},bodies+1)!=e::ECS_OK)break;
-        failure="load actual CPU mesh assets";
-        if(!create_meshes(d,mesh_shapes))break;
-        failure="create bounded physics world";
         const uint32_t side=uint32_t(ceil(sqrt(double(bodies))));const float spacing=mesh_shapes?3.f:1.5f;const float extent=mesh_shapes?float(side)*spacing*.5f+2:float(side)+2;
+        failure="load actual CPU mesh assets";
+        if(mesh_shapes&&!ex::diamond_meshes(&d.meshes,mesh_shapes))break;
+        if(triangle_grid&&!ex::grid_mesh(&d.meshes,triangle_grid,extent))break;
+        failure="create bounded physics world";
         p::PhysicsConfig cfg{bodies+1,d.step_ns,{0,-9.81f,0},10,{4*extent+10,.01f,extent+1,.01f,100,100,100,20,4,0,0,20,0},track?bodies:0,float(release_mm)*.001f,constrained?bodies:0,constrained?2*extent+spawn_height-floor_height:0,
             single_batch?p::SolverPartition3D::single_batch_with_constraints:p::SolverPartition3D::backend_default};
-        if(mesh_shapes)cfg.mesh_colliders={d.assets,d.mesh_type,mesh_shapes,8};
+        if(mesh_shapes)cfg.mesh_colliders={d.meshes.server,d.meshes.type,mesh_shapes,8};
+        if(triangle_grid)cfg.mesh_colliders={d.meshes.server,d.meshes.type,1,(triangle_grid+1)*(triangle_grid+1),triangle_grid*triangle_grid*2,.05f,.0001f};
         auto backend=p::bullet_backend();if(profile)backend.step=measured_step;
         d.physics=p::physics_create(d.ecs,scene,ids,cfg,backend);if(!d.physics)break;
         failure="spawn static floor";
         const p::RigidBody3D ground{p::Motion3D::static_body,0,.7f,0,0,0,1,1};
-        if(!spawn(d,scene,ids,ground,{p::Shape3D::box,{extent,.5f,extent},.01f},{0,floor_height,0},&floor))break;
+        const p::Collider3D floor_shape=triangle_grid?p::Collider3D{p::Shape3D::triangle_mesh,{},0}:p::Collider3D{p::Shape3D::box,{extent,.5f,extent},.01f};
+        if(!spawn(d,scene,ids,ground,floor_shape,{0,floor_height,0},&floor))break;
+        if(triangle_grid){
+            p::MeshColliderSource3D source{};memcpy(source.path,ex::grid_key,sizeof(ex::grid_key));source.handle=d.meshes.handles[0];
+            if(e::ecs_add(d.ecs,floor,ids.mesh_source,&source)!=e::ECS_OK)break;
+        }
         d.floor=floor;
         const p::RigidBody3D ball{p::Motion3D::dynamic_body,2,.7f,0,.02f,.02f,1,1};
         failure="spawn dynamic bodies";
@@ -217,8 +204,9 @@ int main(int argc,char **argv){
             e::EcsEntity entity{};const float x=float(spawned%side)*spacing-float(side)*spacing*.5f,z=float(spawned/side)*spacing-float(side)*spacing*.5f;
             const p::Collider3D shape=mesh_shapes?p::Collider3D{p::Shape3D::convex_mesh,{},.02f}:p::Collider3D{p::Shape3D::sphere,{ball_radius,0,0},0};
             if(!spawn(d,scene,ids,ball,shape,{x,spawn_height,z},&entity))break;
+            if(d.grid_origins){if(entity.index>=d.grid_origin_count)break;d.grid_origins[entity.index]={x,spawn_height,z};}
             if(mesh_shapes){
-                p::MeshColliderSource3D source{};memcpy(source.path,mesh_key,sizeof(mesh_key));source.variant=spawned%mesh_shapes;source.handle=d.meshes[source.variant];
+                p::MeshColliderSource3D source{};memcpy(source.path,ex::diamond_key,sizeof(ex::diamond_key));source.variant=spawned%mesh_shapes;source.handle=d.meshes.handles[source.variant];
                 if(e::ecs_add(d.ecs,entity,ids.mesh_source,&source)!=e::ECS_OK)break;
             }
             if(!spawned)first=entity;
@@ -284,8 +272,20 @@ int main(int argc,char **argv){
         if(mesh_shapes){
             failure="actual shared mesh cache count mismatch";
             if(stats.convex_shapes!=mesh_shapes)break;
-            const auto assets=a::asset_stats(d.assets);printf("Convex mesh: distinct_shapes=%u resident_source_bytes=%zu ECS_allocated_bytes=%zu\n",
+            const auto assets=a::asset_stats(d.meshes.server);printf("Convex mesh: distinct_shapes=%u resident_source_bytes=%zu ECS_allocated_bytes=%zu\n",
                 stats.convex_shapes,assets.payload_bytes,e::ecs_stats(d.ecs).allocated_bytes);
+        }
+        if(triangle_grid){
+            failure="actual triangle grid geometry and cache count";
+            if(d.max_grid_drift>.001f){fprintf(stderr,"unphysical lateral drift %.6f m on planar grid\n",double(d.max_grid_drift));break;}
+            p::PhysicsHit3D hit{},miss{};
+            if(stats.mesh_shapes!=1||stats.triangle_shapes!=1||stats.convex_shapes||
+               p::physics_raycast(d.physics,{{extent-.25f,3,extent-.25f},{extent-.25f,-1,extent-.25f},1,1},&hit).status!=p::PhysicsStatus::ok||
+               !hit.hit||hit.entity!=floor||fabsf(hit.position.y)>.001f||
+               p::physics_raycast(d.physics,{{extent+1,3,extent+1},{extent+1,-1,extent+1},1,1},&miss).status!=p::PhysicsStatus::ok||miss.hit)break;
+            const auto assets=a::asset_stats(d.meshes.server);
+            printf("Triangle mesh: triangles=%u source_vertices=%u shapes=%u resident_source_bytes=%zu ECS_allocated_bytes=%zu max_horizontal_drift_m=%.6f\n",
+                triangle_grid*triangle_grid*2,(triangle_grid+1)*(triangle_grid+1),stats.triangle_shapes,assets.payload_bytes,e::ecs_stats(d.ecs).allocated_bytes,double(d.max_grid_drift));
         }
         if(constrained)printf("Joints: kind=%s count=%u max_anchor_error=%.6fm partition=%s\n",
             joints==p::ConstraintKind3D::point?"point":"fixed",stats.constraints,double(max_anchor_error),single_batch?"single-batch":"backend-default");

@@ -38,8 +38,8 @@ PhysicsResult gather(PhysicsWorld &w,uint32_t *count){
             if(parent[i].entity.generation||t.scale.x!=1||t.scale.y!=1||t.scale.z!=1||!detail::normalize(&state.pose)||!detail::point_within(w.config,state.pose.translation))
                 return {PhysicsStatus::invalid_transform,e};
             if(!detail::state_within(w.config,state))return {PhysicsStatus::invalid_body,e};
-            if(w.hulls||collider[i].shape==Shape3D::convex_mesh){
-                const auto hull=detail::gather_hull(w,*count,e,collider[i]);if(hull.status!=PhysicsStatus::ok)return hull;
+            if(w.mesh_state||mesh_shape(collider[i].shape)){
+                const auto mesh=detail::gather_mesh(w,*count,e,collider[i]);if(mesh.status!=PhysicsStatus::ok)return mesh;
             }
             w.rows[(*count)++]={e,&body[i],&collider[i],&transform[i],&velocity[i],state,detail::lookup(w,e)};
         }
@@ -55,7 +55,7 @@ void remove_slot(PhysicsWorld &w,uint32_t slot){
 }
 bool add_slot(PhysicsWorld &w,uint32_t row,detail::Row &r){
     const auto slot=w.free_head;if(slot==none)return false;
-    if(r.collider->shape==Shape3D::convex_mesh){if(!detail::add_hull_body(w,row,slot,r))return false;}
+    if(mesh_shape(r.collider->shape)){if(!detail::add_mesh_body(w,row,slot,r))return false;}
     else if(!w.backend.add(w.context,slot,*r.body,*r.collider,r.state))return false;
     auto &s=w.slots[slot];w.free_head=s.next_free;
     s={};s.dense=w.count;s.entity=r.entity;s.body=*r.body;s.collider=*r.collider;
@@ -66,7 +66,7 @@ bool add_slot(PhysicsWorld &w,uint32_t row,detail::Row &r){
 namespace {
 PhysicsResult step_internal(PhysicsWorld *w){
     // All ECS input validation and capacity preflight precede backend mutation.
-    const auto mesh_start=detail::hull_begin(*w);if(mesh_start.status!=PhysicsStatus::ok)return mesh_start;
+    const auto mesh_start=detail::mesh_begin(*w);if(mesh_start.status!=PhysicsStatus::ok)return mesh_start;
     uint32_t count{};const auto preflight=gather(*w,&count);
     if(preflight.status!=PhysicsStatus::ok)return preflight;
     detail::LoadBatch loads{};
@@ -74,11 +74,11 @@ PhysicsResult step_internal(PhysicsWorld *w){
     if(load_preflight.status!=PhysicsStatus::ok)return load_preflight;
     const auto constraint_preflight=detail::gather_constraints(*w);
     if(constraint_preflight.status!=PhysicsStatus::ok)return constraint_preflight;
-    const auto hull_preflight=detail::prepare_hulls(*w);if(hull_preflight.status!=PhysicsStatus::ok)return hull_preflight;
+    const auto mesh_preflight=detail::prepare_meshes(*w);if(mesh_preflight.status!=PhysicsStatus::ok)return mesh_preflight;
     for(uint32_t i=0;i<w->count;++i)w->slots[w->active[i]].seen=false;
     for(uint32_t i=0;i<count;++i){
         auto &r=w->rows[i];
-        if(r.slot!=none&&detail::body_matches(w->slots[r.slot],r)&&(!w->hulls||detail::hull_matches(*w,i,r.slot)))w->slots[r.slot].seen=true;
+        if(r.slot!=none&&detail::body_matches(w->slots[r.slot],r)&&(!w->mesh_state||detail::mesh_matches(*w,i,r.slot)))w->slots[r.slot].seen=true;
         else r.slot=none; // absent or changed authored body; recreate from current ECS state
     }
     // All removed/changed joints retire before either endpoint is destroyed.
@@ -120,7 +120,7 @@ PhysicsResult step_internal(PhysicsWorld *w){
         // outputs are committed once, the backend is only a solver cache.
         w->slots[r.slot].last={{r.transform->translation,r.transform->rotation},*r.velocity};
     }
-    detail::commit_hulls(*w,count);
+    detail::commit_meshes(*w,count);
     detail::consume_loads(loads);
     return {};
 }

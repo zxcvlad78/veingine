@@ -49,7 +49,7 @@ bool collider_valid(const Collider3D &c){
     const auto d=c.dimensions;
     if(!isfinite(d.x)||!isfinite(d.y)||!isfinite(d.z)||!isfinite(c.convex_margin)||c.convex_margin<0)return false;
     switch(c.shape) {
-    case Shape3D::convex_mesh:return d.x==0&&d.y==0&&d.z==0;
+    case Shape3D::triangle_mesh:case Shape3D::convex_mesh:return d.x==0&&d.y==0&&d.z==0;
     case Shape3D::box:return d.x>0&&d.y>0&&d.z>0&&c.convex_margin<fminf(d.x,fminf(d.y,d.z));
     case Shape3D::sphere:return d.x>0&&d.y==0&&d.z==0&&c.convex_margin==0;
     case Shape3D::capsule_y:return d.x>0&&d.y>0&&d.z==0&&c.convex_margin==0;
@@ -80,5 +80,5 @@ bool constraint_valid(const Constraint3D &c){
     }
     return true;
 }
-bool physics_body_valid(const RigidBody3D &b,const Collider3D &c){return rigid_body_valid(b)&&collider_valid(c);}
+bool physics_body_valid(const RigidBody3D &b,const Collider3D &c){return rigid_body_valid(b)&&collider_valid(c)&&(c.shape!=Shape3D::triangle_mesh||b.motion==Motion3D::static_body);}
 } // namespace veingine::physics

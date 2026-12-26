@@ -116,8 +116,8 @@ authoring; no separate physics-side queue or direct Bullet escape hatch.
 - RigidBody3D: static/dynamic/kinematic motion, mass, friction, restitution,
   linear/angular damping, actual 32-bit collision group/mask.
 - Collider3D: box half extents, sphere radius, Y capsule radius and half
-  cylinder height, or convex_mesh with zero numeric dimensions and a sparse
-  MeshColliderSource3D source. Box/hull margin is explicitly authored; sphere and
+  cylinder height, or convex_mesh/triangle_mesh with zero numeric dimensions and a sparse
+  MeshColliderSource3D source. Box/hull/triangle native margin is explicitly authored; sphere and
   capsule radii are intrinsic. No implicit default shape.
 - Velocity3D: linear and angular vectors. Static and kinematic bodies take
   actual Transform input, require zero ECS velocity; dynamic velocity is
@@ -127,7 +127,7 @@ authoring; no separate physics-side queue or direct Bullet escape hatch.
   vector has an explicit magnitude budget; a zero budget disables that
   channel. For off-centre loads, supply the matching cross product as torque
   or angular impulse. Nonzero loads require a dynamic body and a backend
-  advertising `physics_loads` (ABI 5; load callback unchanged from ABI 2). Force and torque act for exactly one
+  advertising `physics_loads` (ABI 6; load callback unchanged from ABI 2). Force and torque act for exactly one
   configured step; impulses act once before it. The owning gameplay system
   writes/accumulates a load before the physics tick, not inside a backend
   callback. Successful commit zeros all four vectors, without structural
@@ -168,7 +168,7 @@ from the unchanged ECS with a suitable budget. A rejected preflight does not
 alter the previously committed event snapshot, and faulted worlds cannot expose
 partial contact events.
 
-This works through the ABI 5 `contacts(context, max_separation, visitor,
+This works through the ABI 6 `contacts(context, max_separation, visitor,
 user)` callback: backend reports actual points at or below the requested signed
 separation in metres. Only actual touching/penetrating points (`<=0`) can
 create Begin. Author `contact_release_distance` (metres, zero exact) to keep an
@@ -239,7 +239,7 @@ positive finite `max_constraint_anchor` (magnitude in metres). With budget
 zero, no joint arrays/backend joint table are allocated and authored joints
 are explicitly rejected as unsupported rather than silently ignored. The
 solver advertises `physics_constraints` iff both versioned callbacks are
-present; ABI 3/4 tables do not match the current ABI 5. Every actual constraint sparse row
+present; ABI 3/4/5 tables do not match the current ABI 6. Every actual constraint sparse row
 is preflighted for explicit parameters, relation presence, nonzero distinct
 in-world indices, finite anchors and frames, and live endpoint motion. If an
 exact endpoint generation or its body component disappears, the relation
@@ -318,14 +318,14 @@ This policy uses official Bullet APIs; no vendored solver fork or stripped
 collision checks. Results are workload-specific real rigid body tests, not
 100,000 units in a full RTS or graphics/network frame rate.
 
-## Actual convex collision mesh (ABI 5)
+## Actual convex collision mesh (introduced in ABI 5, current ABI 6)
 
 A convex body uses `Collider3D{Shape3D::convex_mesh, {}, margin}` and
 the sparse `MeshColliderSource3D` on the same entity. Its typed, portable
 `path` (up to 255 bytes plus NUL) and `variant` are described by
 `mesh_collider_source_schema()`, the same descriptor used by ECSDB/Lua/canonical
-wire data. The source component is independent of the shape kind; only
-convex mesh geometry is supported in this slice. The native `handle` is never encoded. The owner resolves the
+wire data. The source component is independent of the shape kind and shared by convex
+and static triangle geometry. The native `handle` is never encoded. The owner resolves the
 exact authored resource and keeps a strong AssetServer reference while
 the component uses it. No renderer or GPU asset is required.
 
@@ -333,11 +333,11 @@ the component uses it. No renderer or GPU asset is required.
   OBJ/native mesh, then supply `PhysicsConfig::mesh_colliders` with that server,
   exact type, explicit maximum distinct active shapes and maximum source
   vertices per shape. Zero shapes disables the feature and allocates no
-  per-body hull cache. A backend must advertise `physics_convex_mesh` and
-  implement the ABI 5 callback.
+  per-body mesh cache. A backend must advertise `physics_convex_mesh` and
+  implement the ABI 6 shared mesh callback.
 - Collision geometry is the convex hull of all local source positions
   (in metres). Both CPU vertex layouts are supported; indices and render
-  attributes do not affect a convex hull. One frame only. This is not a
+  attributes do not affect a convex hull. One frame only. This shape is not a
   concave triangle collider, compound shape, or animated/skinned collision
   surface. Margin expands the hull outside its vertices; it is a physical
   authoring parameter, not a hidden default.
@@ -384,9 +384,100 @@ not equivalent optimizations of arbitrary different art. All actual transformed
 local support vertices are checked against the floor after the dynamic bodies
 settle, including bodies which legitimately settled on a different face.
 
+## Actual static concave triangle collision mesh (ABI 6)
+
+Use `Collider3D{Shape3D::triangle_mesh, {}, margin}` with the **same**
+`MeshColliderSource3D` and schema/AssetServer type above, and a static body
+(zero mass, zero authored velocity, root unit-scale Transform). Neither
+dynamic nor kinematic concave bodies are supported in this slice; invalid
+compositions fail before backend mutation. No convexification, no AABB
+fallback, no dedicated duplicate CPU loader. Explicit
+`PhysicsConfig::mesh_colliders.max_triangles` enables concave collision and
+bounds triangles per source. Max vertices and shared max_shapes also apply.
+The ABI 6 shared `add_mesh` callback advertises convex and/or triangle
+capabilities separately; key includes shape kind, exact asset generation,
+published revision and margin. Same source can be used by both kinds, but
+native geometry is correctly distinct. Mesh shape stats count both kinds.
+
+Indexed CPU meshes retain their vertex/index topology; nonindexed meshes
+interpret each consecutive triplet as an actual triangle. Require complete
+triplets, finite bounded local vertices and in-range indices, nondegenerate
+triangles with at least the configured minimum altitude, and a normal that
+is representable by the float backend. Animated meshes are not accepted.
+Unused vertices still count against source limits. The compressed Bullet
+BVH has a finite leaf index range; a larger configured budget is rejected
+when creating the native world. Mesh shape owns the compact native XYZ
+and index arrays, one BVH and interface per exact shared shape, and optional
+edge adjacency. Owner destroys BVH before its interface and arrays. Source
+memory never escapes the callback; pending/failed reload preserves the
+previous ready revision, successful reload replaces affected bodies and
+retired joints, and an incompatible published source rejects preflight.
+A missing/released source is rejected even though old native geometry still
+owns safe copied data.
+
+### Geometry edits and sleeping contact support
+
+Actual testing found Bullet could leave a sleeping sphere suspended after
+its static support was removed/rebuilt. The owning backend now queries the
+edited body's old/new broadphase bounds and activates only sleeping dynamic,
+filter/relationship-compatible candidates. No full-world traversal per edit,
+no artificial velocity, no query during initial population, unchanged ticks,
+or backend destruction. This also covers primitive support removal and
+authored transform edits; real falling-body tests verify the generic fix.
+
+### Explicit internal edge policy
+
+Raw triangle collision has a real artifact on tessellated planar surfaces:
+diagonal contact normals at internal edges can push bodies sideways. Positive
+`triangle_edge_distance` and `triangle_weld_distance` (metres) enable a
+world-local, separately advertised `physics_triangle_edges` capability; both
+zero select raw Bullet triangles. Weld distance must not exceed the authored
+minimum extent. Edge adjacency is built once on the owned native shape via
+Bullet's official [internal edge utility](https://github.com/bulletphysics/bullet3/blob/3.24/src/BulletCollision/CollisionDispatch/btInternalEdgeUtility.cpp).
+It uses the explicit weld/distance thresholds, native angular epsilon/default
+edge-angle policy, and a degeneracy threshold derived from minimum extent.
+The native world applies that utility before solving its actual manifolds,
+not by installing a global contact callback or forking the solver. Ordinary
+non-mesh worlds keep the original Bullet world and no extra manifold scan.
+Authored triangle winding should face the intended surface; standard raw
+collision works on both sides, the utility's ordinary front-facing policy
+is used for general edge normals.
+
+Corrected planar sphere contacts require actual support on that finite
+triangle or a real coplanar neighbour found using the existing BVH; if
+the projection falls outside the mesh, the original boundary contact is
+preserved. The support point and signed depth are recomputed from the
+actual sphere radius and triangle plane. Bullet's
+[SphereTriangleDetector](https://github.com/bulletphysics/bullet3/blob/3.24/src/BulletCollision/CollisionDispatch/SphereTriangleDetector.cpp)
+uses the actual plane and the sphere radius (not the triangle margin);
+the correction preserves those native face semantics rather than inflating
+a sphere only at seams. Actual concave openings and slope normals remain.
+For general convex contacts use the native edge adjustment, discard only
+redundant corrected coplanar rows when a true deeper face contact exists,
+and keep isolated contacts and nonplanar creases. Coincident sphere contact
+rows are merged at float roundoff tolerance with stable deepest retention.
+Stale friction basis/impulses are reconciled on changed normals. The
+correction is not a general remeshing, mesh welding operation, dynamic
+concave solver, or guarantee that arbitrary nonmanifold art has no artifacts.
+
+Actual fixed scheduler examples using indexed static ground with an explicit
+edge policy and real sphere-floor contacts (same total floor area, varying
+triangle count), actual all-body height/velocity and lateral drift validation:
+
+```sh
+./out/physics-demo/veingine_physics_demo --bodies 1000 --ticks 600 --triangle-grid 1 --profile-solver --contact-events
+./out/physics-demo/veingine_physics_demo --bodies 1000 --ticks 600 --triangle-grid 256 --profile-solver --contact-events
+```
+
+Actual tests also prove a U-shaped opening with falling sphere and real
+surface contacts, indexed and OBJ triplets, margin semantics, a real slope,
+static-only rejection, exact source replacement/sharing, actual constraints
+and ECSDB/Lua typed source authoring. Performance is CPU workload-specific,
+not a graphics FPS or full-scale RTS benchmark.
+
 This is a verified first 3D backend, not the finished physics engine.
-Follow-up: other constraint types, articulated mechanisms, static triangle/
-compound collider assets via AssetServer,
+Follow-up: other constraint types, articulated mechanisms, compound
+collider assets via AssetServer,
 CCD and sensor/query features, real 2D backend, native OS coverage and
 comparison of backend threading/performance. The RTS does not automatically
 gain expensive physics on every agent. Cross-platform or network deterministic

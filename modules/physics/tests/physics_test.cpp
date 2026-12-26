@@ -48,7 +48,7 @@ static void reflection(Fixture &f){
 }
 static void collision(){
     auto f=fixture();const auto backend=p::bullet_backend();reflection(f);
-    check(p::physics_backend_valid(backend)&&backend.capabilities==p::physics_capabilities_v5,"versioned real backend");
+    check(p::physics_backend_valid(backend)&&backend.capabilities==p::physics_capabilities_v6,"versioned real backend");
     auto wrong_caps=backend;wrong_caps.capabilities=0;
     check(!p::physics_backend_valid(wrong_caps),"mismatched capability table refused");
     auto bad=backend;bad.version++;
@@ -147,7 +147,7 @@ static void malformed_binding(){
 }
 static void hash_and_capabilities(){
     auto f=fixture();auto backend=p::bullet_backend();
-    backend.capabilities=0;backend.raycast=nullptr;backend.contacts=nullptr;backend.apply_load=nullptr;backend.add_constraint=nullptr;backend.remove_constraint=nullptr;backend.add_convex_mesh=nullptr;
+    backend.capabilities=0;backend.raycast=nullptr;backend.contacts=nullptr;backend.apply_load=nullptr;backend.add_constraint=nullptr;backend.remove_constraint=nullptr;backend.add_mesh=nullptr;
     auto *w=p::physics_create(f.ecs,f.scene,f.ids,config(4),backend);check(w,"real backend with optional queries disabled");
     p::PhysicsHit3D hit{};
     check(p::physics_raycast(w,{{0,3,0},{0,-1,0},1,1},&hit).status==p::PhysicsStatus::unsupported,"capabilities are explicit");
@@ -351,4 +351,22 @@ static void load_failure(){
         load_of(f,a).impulse.x==0&&load_of(f,b).impulse.x==0,"retry actual loads once on restored backend");
     p::physics_destroy(w);e::ecs_destroy(f.ecs);
 }
-int main(){collision();capacity();malformed_binding();hash_and_capabilities();shapes_damping_and_filters();atomic_outputs();backend_failure();loads();load_failure();puts("Physics real Bullet backend PASS");}
+static void sleeping_support_edits(){
+    auto f=fixture();auto cfg=config(5);
+    const auto floor=spawn(f,body(p::Motion3D::static_body),box({2,.5f,2}),{0,-.5f,0});
+    const auto other_floor=spawn(f,body(p::Motion3D::static_body),box({2,.5f,2}),{15,-.5f,0});
+    const auto ball=spawn(f,body(p::Motion3D::dynamic_body),sphere(.3f),{0,3,0});
+    const auto distant=spawn(f,body(p::Motion3D::dynamic_body),sphere(.3f),{15,3,0});
+    auto *w=p::physics_create(f.ecs,f.scene,f.ids,cfg,p::bullet_backend());check(w,"primitive waking world");steps(w,480);
+    check(fabsf(pose(f,ball).translation.y-.3f)<.03f&&fabsf(pose(f,distant).translation.y-.3f)<.03f,"both balls settled and sleeping");
+    auto moved=pose(f,floor);moved.translation.y=-2.5f;
+    check(e::ecs_set(f.ecs,floor,f.scene.local,&moved)==e::ECS_OK,"move static support away");steps(w,1);
+    check(velocity(f,ball).linear.y<-.1f&&fabsf(velocity(f,distant).linear.y)<.001f&&fabsf(pose(f,distant).translation.y-.3f)<.03f,"local old support move wakes actual falling ball only");
+    steps(w,480);check(fabsf(pose(f,ball).translation.y+1.7f)<.03f,"ball rests on moved support");
+    check(e::ecs_despawn(f.ecs,floor)==e::ECS_OK,"remove primitive support");steps(w,1);
+    check(velocity(f,ball).linear.y<-.1f&&ray(w,{15,2,0},{15,-1,0}).entity==distant,"local support removal wakes actual falling ball");
+    check(e::ecs_despawn(f.ecs,other_floor)==e::ECS_OK,"remove distant support");steps(w,1);
+    check(velocity(f,distant).linear.y<-.1f,"later independent support removal wakes its own body");
+    p::physics_destroy(w);e::ecs_destroy(f.ecs);
+}
+int main(){sleeping_support_edits();collision();capacity();malformed_binding();hash_and_capabilities();shapes_damping_and_filters();atomic_outputs();backend_failure();loads();load_failure();puts("Physics real Bullet backend PASS");}

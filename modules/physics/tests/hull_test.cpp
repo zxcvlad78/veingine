@@ -1,57 +1,19 @@
-#include "test_fixture.hpp"
-#include "veingine/assets/mesh.hpp"
-#include "veingine/assets/server.hpp"
-#include <unistd.h>
+#include "mesh_test_fixture.hpp"
 namespace p=veingine::physics;
 namespace e=veingine::ecs;
 namespace s=veingine::scene;
 namespace a=veingine::assets;
 using namespace veingine::physics::test;
 namespace {
-struct Assets {a::AssetServer *server{};a::AssetTypeId type{};};
-Assets assets(){
-    Assets result{a::asset_server_create({nullptr,16,2,8,1,256,65536,262144,1024}),{}};
-    check(result.server&&a::asset_register(result.server,a::mesh_source_loader(true),&result.type)==a::ASSET_OK,"actual typed CPU mesh source");
-    return result;
-}
-void pump(Assets source){
-    for(uint32_t i=0;i<5000&&a::asset_stats(source.server).pending;++i){a::asset_pump(source.server,8);usleep(1000);}
-    check(!a::asset_stats(source.server).pending,"asset jobs complete");
-}
 // Actual tetrahedron is deliberately not its AABB: the slanted face
 // x+y+z=1 excludes a ray well inside its bounding box.
 constexpr char tetra[]="v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n";
 constexpr char wider[]="v 0 0 0\nv 2 0 0\nv 0 2 0\nv 0 0 2\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n";
 constexpr char planar[]="v 0 0 0\nv 1 0 1\nv 0 1 1\nv 1 1 2\nf 1 2 3\nf 2 4 3\n";
-a::AssetHandle request(Assets as,const char *key,const char *obj=tetra,uint64_t variant=0){
-    a::AssetHandle h{};check(a::asset_request_memory(as.server,as.type,key,variant,obj,strlen(obj),&h)==a::ASSET_OK,"actual mesh request");
-    pump(as);return h;
-}
-p::MeshColliderSource3D source(const char *key,a::AssetHandle handle,uint64_t variant=0){
-    p::MeshColliderSource3D value{};check(strlen(key)<sizeof(value.path),"fixture path");strcpy(value.path,key);value.handle=handle;value.variant=variant;return value;
-}
+a::AssetHandle request(Assets as,const char *key,const char *obj=tetra,uint64_t variant=0){return request_mesh(as,key,obj,strlen(obj),variant);}
 p::Collider3D hull(float margin=0){return {p::Shape3D::convex_mesh,{},margin};}
 e::EcsEntity spawn_hull(Fixture &f,const p::MeshColliderSource3D &value,s::Vec3 at,p::Motion3D motion=p::Motion3D::static_body,float margin=0){
-    const auto entity=spawn(f,body(motion),hull(margin),at);
-    check(e::ecs_add(f.ecs,entity,f.ids.mesh_source,&value)==e::ECS_OK,"sparse mesh source");return entity;
-}
-p::PhysicsConfig hull_config(Assets as,uint32_t bodies,uint32_t shapes){
-    auto cfg=config(bodies);cfg.mesh_colliders={as.server,as.type,shapes,128};return cfg;
-}
-struct Probe {uint32_t adds{},removes{},slots[32]{},joints_added{},joints_removed{};bool fail_second{},require_joint_retired{};};
-Probe observed;
-bool add(void *ctx,uint32_t slot,uint32_t shape,const p::RigidBody3D &body,const p::Collider3D &c,const p::BodyState3D &state,const a::MeshData &mesh){
-    const uint32_t i=observed.adds++;if(i<32)observed.slots[i]=shape;
-    if(observed.fail_second&&i==1)return false;
-    return p::bullet_backend().add_convex_mesh(ctx,slot,shape,body,c,state,mesh);
-}
-void remove(void *ctx,uint32_t slot){if(observed.require_joint_retired)check(observed.joints_added==observed.joints_removed,"retire native joint before shape body");++observed.removes;p::bullet_backend().remove(ctx,slot);}
-bool add_joint(void *ctx,uint32_t slot,uint32_t a,uint32_t b,const p::Constraint3D &value){
-    ++observed.joints_added;return p::bullet_backend().add_constraint(ctx,slot,a,b,value);
-}
-bool remove_joint(void *ctx,uint32_t slot){++observed.joints_removed;return p::bullet_backend().remove_constraint(ctx,slot);}
-p::Backend3D backend(){
-    observed={};auto result=p::bullet_backend();result.add_convex_mesh=add;result.remove=remove;result.add_constraint=add_joint;result.remove_constraint=remove_joint;return result;
+    return spawn_mesh(f,value,hull(margin),at,motion);
 }
 void source_and_revision(){
     auto f=fixture();const auto as=assets();const auto h=request(as,"tetra.obj",tetra,7);
@@ -59,7 +21,7 @@ void source_and_revision(){
           !a::asset_matches_key(as.server,h,as.type,"Tetra.obj",sizeof("Tetra.obj")-1,7),"exact typed path and variant");
     auto src=source("tetra.obj",h,7);
     const auto first=spawn_hull(f,src,{0,0,0}),second=spawn_hull(f,src,{4,0,0});
-    auto cfg=hull_config(as,4,1);cfg.gravity={};auto *w=p::physics_create(f.ecs,f.scene,f.ids,cfg,backend());check(w,"shared hull world");
+    auto cfg=mesh_config(as,4,1);cfg.gravity={};auto *w=p::physics_create(f.ecs,f.scene,f.ids,cfg,backend());check(w,"shared hull world");
     steps(w,1);check(observed.adds==2&&observed.slots[0]==observed.slots[1]&&p::physics_stats(w).convex_shapes==1,"two native bodies share one actual shape slot");
     const auto hit=ray(w,{.2f,3,.2f},{.2f,-1,.2f});
     check(hit.hit&&hit.entity==first&&fabsf(hit.position.y-.6f)<.03f,"actual tetrahedron slope ray");
@@ -106,7 +68,7 @@ void attached_reload(){
     const p::ConstraintBodies3D endpoints{base,ball};e::EcsEntity joint{};
     check(e::ecs_spawn(f.ecs,{&f.ids.constraint,1},&joint)==e::ECS_OK&&
           e::ecs_set(f.ecs,joint,f.ids.constraint,&params)==e::ECS_OK&&e::ecs_set(f.ecs,joint,f.ids.constraint_bodies,&endpoints)==e::ECS_OK,"real joint endpoints");
-    auto cfg=hull_config(as,2,1);cfg.max_constraints=1;cfg.max_constraint_anchor=4;
+    auto cfg=mesh_config(as,2,1);cfg.max_constraints=1;cfg.max_constraint_anchor=4;
     auto *w=p::physics_create(f.ecs,f.scene,f.ids,cfg,backend());check(w,"joint hull world");observed.require_joint_retired=true;
     steps(w,120);check(observed.adds==1&&observed.joints_added==1&&fabsf(pose(f,ball).translation.y-4)<.02f,"real fixed joint on hull body");
     check(a::asset_reload_memory(as.server,h,wider,sizeof(wider)-1)==a::ASSET_OK,"reload actual joint endpoint mesh");pump(as);steps(w,120);
@@ -125,7 +87,7 @@ void textured_native(){
     uint8_t bytes[16+sizeof(vertices)]{};check(a::mesh_asset_encode(bytes,sizeof(bytes),vertices,4,1,nullptr,0,true),"encode real textured native asset");
     a::AssetHandle h{};check(a::asset_request_memory(as.server,as.type,"textured.mesh",0,bytes,sizeof(bytes),&h)==a::ASSET_OK,"typed native memory request");pump(as);
     const auto ent=spawn_hull(f,source("textured.mesh",h),{0,0,0});
-    auto cfg=hull_config(as,1,1);cfg.mesh_colliders.max_vertices=4;
+    auto cfg=mesh_config(as,1,1);cfg.mesh_colliders.max_vertices=4;
     auto *w=p::physics_create(f.ecs,f.scene,f.ids,cfg,p::bullet_backend());check(w,"textured native body");steps(w,1);
     check(ray(w,{.2f,3,.2f},{.2f,-1,.2f}).entity==ent&&!ray(w,{.8f,3,.8f},{.8f,-1,.8f}).hit,"textured CPU layout position extraction and actual hull geometry");
     a::TexturedMeshVertex animated[8]{};memcpy(animated,vertices,sizeof(vertices));memcpy(animated+4,vertices,sizeof(vertices));
@@ -142,7 +104,7 @@ void textured_native(){
 void cache_reassignment(){
     auto f=fixture();const auto as=assets();const auto ha=request(as,"a.obj"),hb=request(as,"b.obj",wider),hc=request(as,"c.obj",tetra);
     const auto first=spawn_hull(f,source("a.obj",ha),{0,0,0}),second=spawn_hull(f,source("b.obj",hb),{4,0,0});
-    auto cfg=hull_config(as,3,2);cfg.gravity={};auto *w=p::physics_create(f.ecs,f.scene,f.ids,cfg,backend());check(w,"two cache slots");
+    auto cfg=mesh_config(as,3,2);cfg.gravity={};auto *w=p::physics_create(f.ecs,f.scene,f.ids,cfg,backend());check(w,"two cache slots");
     steps(w,1);check(observed.adds==2&&observed.slots[0]!=observed.slots[1],"distinct shape slots");
     const auto replacement=source("c.obj",hc);
     check(e::ecs_set(f.ecs,first,f.ids.mesh_source,&replacement)==e::ECS_OK,"replace one key at full capacity");
@@ -162,10 +124,10 @@ void invalid_and_capacity(){
     auto f=fixture();const auto as=assets(),other=assets();const auto h=request(as,"shape.obj"),foreign=request(other,"shape.obj");
     const auto h2=request(as,"other.obj",wider);
     auto src=source("shape.obj",h);const auto first=spawn_hull(f,src,{0,0,0},p::Motion3D::dynamic_body);
-    const auto second=spawn_hull(f,src,{4,0,0});auto cfg=hull_config(as,3,1);cfg.gravity={};
+    const auto second=spawn_hull(f,src,{4,0,0});auto cfg=mesh_config(as,3,1);cfg.gravity={};
     const p::Load3D load{{},{},{2,0,0},{}};
     check(e::ecs_add(f.ecs,first,f.ids.load,&load)==e::ECS_OK,"actual queued load");
-    auto no_mesh=p::bullet_backend();no_mesh.capabilities&=~p::physics_convex_mesh;no_mesh.add_convex_mesh=nullptr;
+    auto no_mesh=p::bullet_backend();no_mesh.capabilities&=~(p::physics_convex_mesh|p::physics_triangle_mesh|p::physics_triangle_edges);no_mesh.add_mesh=nullptr;
     check(!p::physics_create(f.ecs,f.scene,f.ids,cfg,no_mesh),"missing hull capability");
     auto wrong_type=cfg;wrong_type.mesh_colliders.type=other.type;
     check(!p::physics_create(f.ecs,f.scene,f.ids,wrong_type,p::bullet_backend()),"foreign type");

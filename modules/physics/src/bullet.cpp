@@ -2,6 +2,12 @@
 #include "veingine/assets/mesh.hpp"
 #include <btBulletDynamicsCommon.h>
 #include <BulletCollision/CollisionDispatch/btSimulationIslandManager.h>
+#include <BulletCollision/CollisionShapes/btBvhTriangleMeshShape.h>
+#include <BulletCollision/CollisionShapes/btTriangleIndexVertexArray.h>
+#include <BulletCollision/CollisionDispatch/btInternalEdgeUtility.h>
+#include <BulletCollision/CollisionShapes/btTriangleShape.h>
+#include <float.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <math.h>
 
@@ -9,7 +15,24 @@ namespace veingine::physics {
 namespace {
 // All third-party objects and allocator behavior are confined to this file.
 struct BulletSlot {btCollisionShape *shape{};btRigidBody *body{};};
-struct BulletHull {btConvexHullShape *shape{};uint32_t references{};};
+// Concave meshes need native compact position/index arrays for the BVH's
+// whole lifetime. Convex shapes only own their optimized support points.
+struct TriangleStorage {
+    float *vertices{};
+    int *indices{};
+    btTriangleIndexVertexArray *interface{};
+    btTriangleInfoMap *edge_info{};
+    uint32_t triangle_count{};
+};
+struct BulletMesh {btCollisionShape *shape{};TriangleStorage *triangles{};uint32_t references{};};
+void destroy_mesh(BulletMesh &mesh){
+    delete mesh.shape; // BVH references the interface and arrays
+    if(mesh.triangles){
+        delete mesh.triangles->edge_info;delete mesh.triangles->interface;
+        free(mesh.triangles->indices);free(mesh.triangles->vertices);free(mesh.triangles);
+    }
+    mesh={};
+}
 struct BulletWorld {
     btDefaultCollisionConfiguration *configuration{};
     btCollisionDispatcher *dispatcher{};
@@ -18,10 +41,11 @@ struct BulletWorld {
     btDiscreteDynamicsWorld *world{};
     BulletSlot *slots{};
     uint32_t capacity{};
-    BulletHull *hulls{};uint32_t *hull_slots{};uint32_t hull_capacity{};
+    BulletMesh *meshes{};uint32_t *mesh_slots{};uint32_t mesh_capacity{};
     btTypedConstraint **constraints{};
     uint32_t constraint_capacity{},constraint_count{};
-    bool single_batch{};
+    bool single_batch{},has_stepped{},destroying{},failed{};
+    float edge_distance{},weld_distance{},min_extent{};
 };
 btVector3 vector(scene::Vec3 v){return {v.x,v.y,v.z};}
 scene::Vec3 vector(const btVector3 &v){return {float(v.x()),float(v.y()),float(v.z())};}
@@ -29,15 +53,41 @@ btTransform transform(const Pose3D &p){return btTransform(btQuaternion(p.rotatio
 Pose3D pose(const btTransform &t){
     const auto q=t.getRotation();return {vector(t.getOrigin()),{float(q.x()),float(q.y()),float(q.z()),float(q.w())}};
 }
+// Bullet's interface requires this small in-process callback adapter;
+// no engine state/ownership or per-body allocations live in it.
+struct WakeOverlap : btBroadphaseAabbCallback {
+    const btRigidBody *body{};
+    const btBroadphaseProxy *source{};
+    bool process(const btBroadphaseProxy *proxy) override {
+        if(proxy==source||!(proxy->m_collisionFilterGroup&source->m_collisionFilterMask)||
+           !(source->m_collisionFilterGroup&proxy->m_collisionFilterMask))return true;
+        auto *other=btRigidBody::upcast(static_cast<btCollisionObject *>(proxy->m_clientObject));
+        if(other&&!other->isStaticOrKinematicObject()&&other->getActivationState()==ISLAND_SLEEPING&&
+           body->checkCollideWith(other)&&other->checkCollideWith(body))other->activate(true);
+        return true;
+    }
+};
+bool wake_neighbours(BulletWorld &w,const btRigidBody &body){
+    // Removing support or inserting/moving geometry changes contact
+    // eligibility while Bullet may leave nearby dynamic bodies asleep.
+    // Query only the edited object's broadphase bounds; conservatively
+    // wake sleeping, filter-compatible dynamic candidates, not all bodies.
+    // No query on initial population, unchanged ticks or world destruction.
+    if(!w.has_stepped||w.destroying||!w.world||!w.world->getNonStaticRigidBodies().size())return true;
+    const auto *proxy=body.getBroadphaseHandle();if(!proxy)return true;
+    WakeOverlap callback;callback.body=&body;callback.source=proxy;
+    try{w.broadphase->aabbTest(proxy->m_aabbMin,proxy->m_aabbMax,callback);return true;}
+    catch(...){w.failed=true;return false;}
+}
 void remove(void *opaque,uint32_t i){
     auto &w=*static_cast<BulletWorld *>(opaque);
     if(i>=w.capacity||!w.slots)return;
     auto &s=w.slots[i];
-    if(s.body){if(s.body->isInWorld())w.world->removeRigidBody(s.body);delete s.body;}
-    if(w.hull_slots&&w.hull_slots[i]){
-        auto &h=w.hulls[w.hull_slots[i]-1];
-        w.hull_slots[i]=0;
-        if(!--h.references){delete h.shape;h={};}
+    if(s.body){if(s.body->isInWorld()){wake_neighbours(w,*s.body);w.world->removeRigidBody(s.body);}delete s.body;}
+    if(w.mesh_slots&&w.mesh_slots[i]){
+        auto &h=w.meshes[w.mesh_slots[i]-1];
+        w.mesh_slots[i]=0;
+        if(!--h.references)destroy_mesh(h);
     }else delete s.shape;
     s={};
 }
@@ -63,27 +113,220 @@ bool remove_constraint(void *opaque,uint32_t i){
     delete joint;w.constraints[i]=nullptr;--w.constraint_count;return true;
 }
 void destroy(void *opaque){
-    auto *w=static_cast<BulletWorld *>(opaque);if(!w)return;
+    auto *w=static_cast<BulletWorld *>(opaque);if(!w)return;w->destroying=true;
     // Joint objects reference actual btRigidBody instances, release first even
     // when the core faulted halfway through synchronization.
     if(w->constraints)for(uint32_t i=0;i<w->constraint_capacity;++i)if(w->constraints[i])remove_constraint(w,i);
     if(w->slots)for(uint32_t i=0;i<w->capacity;++i)remove(w,i);
     delete w->world;delete w->solver;delete w->broadphase;delete w->dispatcher;delete w->configuration;
-    free(w->hull_slots);free(w->hulls);free(w->constraints);free(w->slots);free(w);
+    free(w->mesh_slots);free(w->meshes);free(w->constraints);free(w->slots);free(w);
 }
+// A sphere touching a welded planar seam has an exact support point,
+// independent of which constituent triangle supplied Bullet's edge normal.
+// Confirm the projection is on a real coplanar triangle (including a BVH
+// neighbour), so this cannot bridge an open boundary or a concave gap.
+bool contains_on_plane(const btVector3 &p,const btVector3 &n,const btVector3 *v,btScalar tolerance){
+    const auto e0=v[1]-v[0],e1=v[2]-v[1],e2=v[0]-v[2];
+    const auto face=e0.cross(v[2]-v[0]).normalized();
+    if(btFabs(face.dot(n))<btScalar(1)-SIMD_EPSILON*8||btFabs((p-v[0]).dot(n))>tolerance)return false;
+    return e0.cross(p-v[0]).dot(face)>=-tolerance*e0.length()&&
+           e1.cross(p-v[1]).dot(face)>=-tolerance*e1.length()&&
+           e2.cross(p-v[2]).dot(face)>=-tolerance*e2.length();
+}
+struct SurfaceQuery : btTriangleCallback {
+    btVector3 point,normal;
+    btScalar tolerance{};
+    bool hit{};
+    void processTriangle(btVector3 *vertices,int,int) override {
+        if(!hit)hit=contains_on_plane(point,normal,vertices,tolerance);
+    }
+};
+bool exact_sphere_support(const btCollisionObject &mesh,const btCollisionObject &other,const btTriangleShape &tri,
+                          const btVector3 &normal,btScalar breaking,btManifoldPoint *point){
+    const auto &transform=mesh.getWorldTransform();
+    const auto local_normal=transform.getBasis().transpose()*normal;
+    btVector3 plane;tri.calcNormal(plane);
+    // Only the planar case is analytic. Keep the native internal-edge
+    // adjustment for genuine nonplanar creases.
+    if(btFabs(local_normal.dot(plane))<btScalar(1)-SIMD_EPSILON*8)return false;
+    if(local_normal.dot(plane)<0)plane=-plane;
+    const auto exact_normal=transform.getBasis()*plane;
+    const auto center=transform.invXform(other.getWorldTransform().getOrigin());
+    const auto &v0=tri.getVertexPtr(0);
+    const btScalar height=(center-v0).dot(plane);
+    if(height<0)return false; // never flip to an unsupported side
+    const auto projection=center-plane*height;
+    const btScalar scale=btMax(btScalar(1),btMax(projection.length(),v0.length()));
+    const btScalar tolerance=scale*SIMD_EPSILON*8;
+    const btVector3 vertices[]{v0,tri.getVertexPtr(1),tri.getVertexPtr(2)};
+    if(!contains_on_plane(projection,plane,vertices,tolerance)){
+        SurfaceQuery query;query.point=projection;query.normal=plane;query.tolerance=tolerance;
+        const btVector3 delta(tolerance,tolerance,tolerance);
+        static_cast<const btBvhTriangleMeshShape *>(mesh.getCollisionShape())->processAllTriangles(&query,projection-delta,projection+delta);
+        if(!query.hit)return false;
+    }
+    const auto radius=static_cast<const btSphereShape *>(other.getCollisionShape())->getRadius();
+    // Bullet 3.24 SphereTriangleDetector uses its intrinsic sphere radius
+    // and the actual triangle plane (not the triangle's convex margin).
+    const auto depth=height-radius;if(depth>breaking)return false;
+    // Recompute the actual two support points and signed separation, rather
+    // than applying a vertical impulse at a sphere's earlier side contact.
+    point->m_normalWorldOnB=exact_normal;
+    point->m_positionWorldOnA=other.getWorldTransform().getOrigin()-exact_normal*radius;
+    point->m_positionWorldOnB=transform*projection;
+    point->m_localPointA=other.getWorldTransform().invXform(point->m_positionWorldOnA);
+    point->m_localPointB=transform.invXform(point->m_positionWorldOnB);
+    point->setDistance(depth);
+    return true;
+}
+void adjust_triangle_contacts(BulletWorld &w){
+    // Bullet generates edge adjacency once per actual native mesh. Apply its
+    // utility only to this world's real manifolds after collision detection
+    // and before solving. No process-global gContactAddedCallback.
+    const int count=w.dispatcher->getNumManifolds();
+    for(int i=0;i<count;++i){
+        auto *manifold=w.dispatcher->getManifoldByIndexInternal(i);
+        const auto *a=manifold->getBody0(),*b=manifold->getBody1();
+        const bool mesh_a=a->getCollisionShape()->getShapeType()==TRIANGLE_MESH_SHAPE_PROXYTYPE;
+        const bool mesh_b=b->getCollisionShape()->getShapeType()==TRIANGLE_MESH_SHAPE_PROXYTYPE;
+        if(mesh_a==mesh_b)continue;
+        const auto *mesh=mesh_a?a:b,*other=mesh_a?b:a;
+        if(!other->isActive())continue;
+        const bool sphere=other->getCollisionShape()->getShapeType()==SPHERE_SHAPE_PROXYTYPE;
+        const int slot=mesh->getUserIndex();
+        if(slot<0||uint32_t(slot)>=w.capacity||!w.mesh_slots[slot]){w.failed=true;return;}
+        const auto *storage=w.meshes[w.mesh_slots[slot]-1].triangles;
+        if(!storage||!storage->edge_info){w.failed=true;return;}
+        struct PlaneContact {btVector3 normal,origin;bool adjusted{};};
+        PlaneContact planes[MANIFOLD_CACHE_SIZE]{};
+        const int rows=manifold->getNumContacts();
+        if(rows<0||rows>MANIFOLD_CACHE_SIZE){w.failed=true;return;}
+        for(int j=0;j<rows;++j){
+            auto &cp=manifold->getContactPoint(j);
+            const int part=mesh_a?cp.m_partId0:cp.m_partId1,triangle=mesh_a?cp.m_index0:cp.m_index1;
+            if(part!=0||triangle<0||uint32_t(triangle)>=storage->triangle_count){w.failed=true;return;}
+            const auto *idx=storage->indices+size_t(triangle)*3;
+            const auto *v0=storage->vertices+size_t(idx[0])*3,*v1=storage->vertices+size_t(idx[1])*3,*v2=storage->vertices+size_t(idx[2])*3;
+            btTriangleShape tri(btVector3(v0[0],v0[1],v0[2]),btVector3(v1[0],v1[1],v1[2]),btVector3(v2[0],v2[1],v2[2]));
+            tri.setMargin(mesh->getCollisionShape()->getMargin());
+            tri.calcNormal(planes[j].normal);planes[j].origin=tri.getVertexPtr(0);
+            const btCollisionObjectWrapper triangle_wrap(nullptr,&tri,mesh,mesh->getWorldTransform(),part,triangle);
+            const btCollisionObjectWrapper other_wrap(nullptr,other->getCollisionShape(),other,other->getWorldTransform(),-1,-1);
+            // The utility expects the triangle to be manifold B. Reorient
+            // the temporary contact only when the native manifold is reversed.
+            btManifoldPoint adjusted=cp;
+            if(mesh_a){
+                adjusted.m_normalWorldOnB=-cp.m_normalWorldOnB;
+                adjusted.m_localPointB=cp.m_localPointA;adjusted.m_localPointA=cp.m_localPointB;
+                adjusted.m_positionWorldOnB=cp.m_positionWorldOnA;
+                adjusted.m_positionWorldOnA=cp.m_positionWorldOnB;
+            }
+            btAdjustInternalEdgeContacts(adjusted,&triangle_wrap,&other_wrap,part,triangle);
+            auto normal=mesh_a?-adjusted.m_normalWorldOnB:adjusted.m_normalWorldOnB;
+            if(normal==cp.m_normalWorldOnB)continue;
+            bool exact=false;
+            if(sphere){
+                const auto local=mesh->getWorldTransform().getBasis().transpose()*adjusted.m_normalWorldOnB;
+                if(btFabs(local.dot(planes[j].normal))>=btScalar(1)-SIMD_EPSILON*8){
+                    exact=exact_sphere_support(*mesh,*other,tri,adjusted.m_normalWorldOnB,manifold->getContactBreakingThreshold(),&adjusted);
+                    if(!exact)continue; // real boundary: preserve original edge contact
+                    normal=mesh_a?-adjusted.m_normalWorldOnB:adjusted.m_normalWorldOnB;
+                }
+            }
+            planes[j].adjusted=true;
+            if(!isfinite(float(normal.x()))||!isfinite(float(normal.y()))||!isfinite(float(normal.z()))){w.failed=true;return;}
+            // A changed normal makes cached friction directions stale. Keep
+            // only the previous normal impulse projected onto the new normal.
+            cp.m_appliedImpulse*=btMax(btScalar(0),cp.m_normalWorldOnB.dot(normal));
+            cp.m_normalWorldOnB=normal;
+            if(mesh_a){
+                cp.m_localPointA=adjusted.m_localPointB;cp.m_positionWorldOnA=adjusted.m_positionWorldOnB;
+                if(exact){cp.m_localPointB=adjusted.m_localPointA;cp.m_positionWorldOnB=adjusted.m_positionWorldOnA;}
+            }else{
+                cp.m_localPointB=adjusted.m_localPointB;cp.m_positionWorldOnB=adjusted.m_positionWorldOnB;
+                if(exact){cp.m_localPointA=adjusted.m_localPointA;cp.m_positionWorldOnA=adjusted.m_positionWorldOnA;}
+            }
+            if(exact)cp.setDistance(adjusted.getDistance());
+            cp.m_appliedImpulseLateral1=cp.m_appliedImpulseLateral2=0;
+            cp.m_contactPointFlags&=~BT_CONTACT_FLAG_LATERAL_FRICTION_INITIALIZED;
+            btPlaneSpace1(normal,cp.m_lateralFrictionDir1,cp.m_lateralFrictionDir2);
+        }
+        // An internal edge can generate an additional diagonal contact on
+        // the convex's side while another triangle already reports its true
+        // deeper face contact. Keeping both after normal correction creates
+        // a spurious torque/friction couple. Retain the real face contact,
+        // and discard only corrected rows on the same coplanar surface.
+        // Sharp creases and isolated contacts are not discarded.
+        uint32_t drop=0;
+        for(int j=0;j<rows;++j){
+            if(!planes[j].adjusted)continue;
+            const auto &cp=manifold->getContactPoint(j);
+            const auto local_normal=mesh->getWorldTransform().getBasis().transpose()*(mesh_a?-cp.m_normalWorldOnB:cp.m_normalWorldOnB);
+            if(btFabs(local_normal.dot(planes[j].normal))<btScalar(1)-SIMD_EPSILON*8)continue;
+            for(int k=0;k<rows;++k){
+                if(planes[k].adjusted)continue;
+                const auto &other_point=manifold->getContactPoint(k);
+                if(other_point.getDistance()>cp.getDistance()+SIMD_EPSILON*8||btFabs(planes[j].normal.dot(planes[k].normal))<btScalar(1)-SIMD_EPSILON*8||
+                   cp.m_normalWorldOnB.dot(other_point.m_normalWorldOnB)<btScalar(1)-SIMD_EPSILON*8)continue;
+                const auto delta=planes[k].origin-planes[j].origin;
+                const btScalar scale=btMax(btScalar(1),btMax(planes[k].origin.length(),planes[j].origin.length()));
+                if(btFabs(planes[j].normal.dot(delta))>SIMD_EPSILON*scale*8)continue;
+                drop|=uint32_t(1)<<j;break;
+            }
+        }
+        // A sphere has only one support point along a plane normal.
+        // Fine tessellation can now yield several numerically identical
+        // true contact rows. Merge only coincident points on both bodies
+        // with the same normal/depth, retaining the deepest stable row.
+        if(sphere)for(int j=0;j<rows;++j){
+            if(drop&(uint32_t(1)<<j))continue;
+            const auto &cp=manifold->getContactPoint(j);
+            for(int k=j+1;k<rows;++k){
+                if(drop&(uint32_t(1)<<k))continue;
+                const auto &q=manifold->getContactPoint(k);
+                if(cp.m_normalWorldOnB.dot(q.m_normalWorldOnB)<btScalar(1)-SIMD_EPSILON*8)continue;
+                const btScalar scale=btMax(btScalar(1),btMax(cp.m_positionWorldOnA.length(),cp.m_positionWorldOnB.length()));
+                const btScalar tolerance=scale*SIMD_EPSILON*8;
+                if(btFabs(cp.getDistance()-q.getDistance())>tolerance||
+                   (cp.m_positionWorldOnA-q.m_positionWorldOnA).length2()>tolerance*tolerance||
+                   (cp.m_positionWorldOnB-q.m_positionWorldOnB).length2()>tolerance*tolerance)continue;
+                if(q.getDistance()<cp.getDistance()){drop|=uint32_t(1)<<j;break;}
+                drop|=uint32_t(1)<<k;
+            }
+        }
+        for(int j=rows-1;j>=0;--j)if(drop&(uint32_t(1)<<j))manifold->removeContactPoint(j);
+    }
+}
+// External Bullet virtual hook only. Actual simulation, manifold generation,
+// broadphase and solver remain Bullet; the owning engine stays procedural.
+struct EdgeWorld final : btDiscreteDynamicsWorld {
+    BulletWorld *owner;
+    explicit EdgeWorld(BulletWorld &w):btDiscreteDynamicsWorld(w.dispatcher,w.broadphase,w.solver,w.configuration),owner(&w){}
+    void performDiscreteCollisionDetection() override {
+        btDiscreteDynamicsWorld::performDiscreteCollisionDetection();
+        adjust_triangle_contacts(*owner);
+    }
+};
 void *create(const PhysicsConfig &config){
+    // The compressed BVH leaf encodes subpart + triangle index in a
+    // signed 32-bit integer (one subpart here). Fail at world creation rather
+    // than overflow a native leaf after the ECS preflight.
+    static_assert(sizeof(int)*CHAR_BIT==32);
+    constexpr uint32_t triangle_limit=uint32_t(1)<<(31-MAX_NUM_PARTS_IN_BITS);
+    if(config.mesh_colliders.max_triangles>triangle_limit)return nullptr;
     auto *w=static_cast<BulletWorld *>(calloc(1,sizeof(BulletWorld)));if(!w)return nullptr;
     *w={};w->capacity=config.max_bodies;w->constraint_capacity=config.max_constraints;
     w->single_batch=config.solver_partition==SolverPartition3D::single_batch_with_constraints;
+    w->edge_distance=config.mesh_colliders.triangle_edge_distance;w->weld_distance=config.mesh_colliders.triangle_weld_distance;w->min_extent=config.limits.min_extent;
     if(!w->capacity||w->capacity>SIZE_MAX/sizeof(BulletSlot)){destroy(w);return nullptr;}
     w->slots=static_cast<BulletSlot *>(calloc(w->capacity,sizeof(BulletSlot)));
     if(!w->slots){destroy(w);return nullptr;}
-    w->hull_capacity=config.mesh_colliders.max_shapes;
-    if(w->hull_capacity){
-        if(w->hull_capacity>SIZE_MAX/sizeof(BulletHull)){destroy(w);return nullptr;}
-        w->hulls=static_cast<BulletHull *>(calloc(w->hull_capacity,sizeof(BulletHull)));
-        w->hull_slots=static_cast<uint32_t *>(calloc(w->capacity,sizeof(uint32_t)));
-        if(!w->hulls||!w->hull_slots){destroy(w);return nullptr;}
+    w->mesh_capacity=config.mesh_colliders.max_shapes;
+    if(w->mesh_capacity){
+        if(w->mesh_capacity>SIZE_MAX/sizeof(BulletMesh)){destroy(w);return nullptr;}
+        w->meshes=static_cast<BulletMesh *>(calloc(w->mesh_capacity,sizeof(BulletMesh)));
+        w->mesh_slots=static_cast<uint32_t *>(calloc(w->capacity,sizeof(uint32_t)));
+        if(!w->meshes||!w->mesh_slots){destroy(w);return nullptr;}
     }
     if(w->constraint_capacity){
         if(w->constraint_capacity>SIZE_MAX/sizeof(btTypedConstraint *)){destroy(w);return nullptr;}
@@ -95,7 +338,7 @@ void *create(const PhysicsConfig &config){
         w->dispatcher=new btCollisionDispatcher(w->configuration);
         w->broadphase=new btDbvtBroadphase();
         w->solver=new btSequentialImpulseConstraintSolver();
-        w->world=new btDiscreteDynamicsWorld(w->dispatcher,w->broadphase,w->solver,w->configuration);
+        w->world=w->edge_distance?static_cast<btDiscreteDynamicsWorld *>(new EdgeWorld(*w)):new btDiscreteDynamicsWorld(w->dispatcher,w->broadphase,w->solver,w->configuration);
         w->world->setGravity(vector(config.gravity));
         w->world->getSolverInfo().m_numIterations=int(config.solver_iterations);
     } catch(...) {destroy(w);return nullptr;}
@@ -116,7 +359,7 @@ bool add_body(BulletWorld &w,uint32_t i,const RigidBody3D &b,const BodyState3D &
     s.body->setUserIndex(int(i));
     if(mass>0){s.body->setLinearVelocity(vector(state.velocity.linear));s.body->setAngularVelocity(vector(state.velocity.angular));}
     w.world->addRigidBody(s.body,int(b.group),int(b.mask));
-    return true;
+    return wake_neighbours(w,*s.body);
 }
 bool add(void *opaque,uint32_t i,const RigidBody3D &b,const Collider3D &c,const BodyState3D &state){
     auto &w=*static_cast<BulletWorld *>(opaque);if(i>=w.capacity||w.slots[i].body||w.slots[i].shape||!physics_body_valid(b,c))return false;
@@ -131,29 +374,68 @@ bool add(void *opaque,uint32_t i,const RigidBody3D &b,const Collider3D &c,const 
         return add_body(w,i,b,state);
     }catch(...){remove(&w,i);return false;}
 }
+bool build_convex(BulletMesh &native,const Collider3D &c,const assets::MeshData &mesh){
+    auto *shape=new btConvexHullShape();
+    try {
+        for(uint32_t j=0;j<mesh.count;++j){
+            const auto *p=assets::mesh_vertex(mesh,j).position;
+            shape->addPoint(btVector3(p[0],p[1],p[2]),false);
+        }
+        shape->optimizeConvexHull();
+        if(shape->getNumPoints()<4){delete shape;return false;}
+        shape->setMargin(c.convex_margin);
+        shape->recalcLocalAabb();
+    }catch(...){delete shape;throw;}
+    native.shape=shape;return true;
+}
+bool build_triangles(const BulletWorld &w,BulletMesh &native,const Collider3D &c,const assets::MeshData &mesh){
+    const uint32_t indices=mesh.index_count?mesh.index_count:mesh.count;
+    if(uint64_t(mesh.count)*3*sizeof(float)>SIZE_MAX||uint64_t(indices)*sizeof(int)>SIZE_MAX)return false;
+    auto *storage=static_cast<TriangleStorage *>(calloc(1,sizeof(TriangleStorage)));if(!storage)return false;
+    native.triangles=storage;storage->triangle_count=indices/3;
+    storage->vertices=static_cast<float *>(malloc(size_t(mesh.count)*3*sizeof(float)));
+    storage->indices=static_cast<int *>(malloc(size_t(indices)*sizeof(int)));
+    if(!storage->vertices||!storage->indices){destroy_mesh(native);return false;}
+    // Copy only positions and index topology. No render attributes, no
+    // duplicate of indexed vertices, no persistent AssetServer pointer.
+    for(uint32_t j=0;j<mesh.count;++j){
+        const auto *p=assets::mesh_vertex(mesh,j).position;auto *v=storage->vertices+size_t(j)*3;
+        v[0]=p[0];v[1]=p[1];v[2]=p[2];
+    }
+    for(uint32_t j=0;j<indices;++j)storage->indices[j]=int(mesh.index_count?mesh.indices[j]:j);
+    try {
+        storage->interface=new btTriangleIndexVertexArray();
+        btIndexedMesh desc{};
+        desc.m_numTriangles=int(indices/3);desc.m_triangleIndexBase=reinterpret_cast<const unsigned char *>(storage->indices);
+        desc.m_triangleIndexStride=3*sizeof(int);desc.m_numVertices=int(mesh.count);
+        desc.m_vertexBase=reinterpret_cast<const unsigned char *>(storage->vertices);desc.m_vertexStride=3*sizeof(float);
+        desc.m_vertexType=PHY_FLOAT;
+        storage->interface->addIndexedMesh(desc,PHY_INTEGER);
+        auto *shape=new btBvhTriangleMeshShape(storage->interface,true);
+        native.shape=shape;shape->setMargin(c.convex_margin);shape->recalcLocalAabb();
+        if(w.edge_distance){
+            storage->edge_info=new btTriangleInfoMap();
+            storage->edge_info->m_edgeDistanceThreshold=w.edge_distance;
+            storage->edge_info->m_equalVertexThreshold=w.weld_distance*w.weld_distance;
+            const double min_squared=double(w.min_extent)*w.min_extent;
+            storage->edge_info->m_zeroAreaThreshold=btScalar(fmax(double(FLT_MIN),fmin(double(FLT_MAX),min_squared*min_squared)));
+            btGenerateInternalEdgeInfo(shape,storage->edge_info);
+        }
+        return true;
+    }catch(...){destroy_mesh(native);throw;}
+}
 bool add_mesh(void *opaque,uint32_t i,uint32_t shape_slot,const RigidBody3D &b,const Collider3D &c,
               const BodyState3D &state,const assets::MeshData &mesh){
     auto &w=*static_cast<BulletWorld *>(opaque);
-    if(i>=w.capacity||shape_slot>=w.hull_capacity||w.slots[i].body||w.slots[i].shape||
-       c.shape!=Shape3D::convex_mesh||!physics_body_valid(b,c))return false;
-    auto &s=w.slots[i];auto &h=w.hulls[shape_slot];
+    if(i>=w.capacity||shape_slot>=w.mesh_capacity||w.slots[i].body||w.slots[i].shape||
+       !mesh_shape(c.shape)||!physics_body_valid(b,c))return false;
+    auto &s=w.slots[i];auto &native=w.meshes[shape_slot];
     try {
-        if(!h.shape){
-            // Native hull owns its points, never retains AssetServer memory.
-            auto *shape=new btConvexHullShape();
-            try {
-                for(uint32_t j=0;j<mesh.count;++j){
-                    const auto *p=assets::mesh_vertex(mesh,j).position;
-                    shape->addPoint(btVector3(p[0],p[1],p[2]),false);
-                }
-                shape->optimizeConvexHull();
-                if(shape->getNumPoints()<4){delete shape;return false;}
-                shape->setMargin(c.convex_margin);
-                shape->recalcLocalAabb();
-            }catch(...){delete shape;throw;}
-            h.shape=shape;
+        if(!native.shape){
+            const bool ok=c.shape==Shape3D::convex_mesh?build_convex(native,c,mesh):build_triangles(w,native,c,mesh);
+            if(!ok)return false;
         }
-        ++h.references;w.hull_slots[i]=shape_slot+1;s.shape=h.shape;
+        ++native.references;w.mesh_slots[i]=shape_slot+1;s.shape=native.shape;
         return add_body(w,i,b,state);
     }catch(...){remove(&w,i);return false;}
 }
@@ -161,7 +443,8 @@ bool write(void *opaque,uint32_t i,const BodyState3D &state){
     auto &w=*static_cast<BulletWorld *>(opaque);if(i>=w.capacity||!w.slots[i].body)return false;
     try {
         auto &body=*w.slots[i].body;
-        const auto t=transform(state.pose);
+        const auto t=transform(state.pose);const bool moved=!(t==body.getWorldTransform());
+        if(moved&&!wake_neighbours(w,body))return false;
         if(!body.isStaticOrKinematicObject()){
             // RigidBody setter also recalculates world-space inverse inertia.
             body.setCenterOfMassTransform(t);body.setInterpolationWorldTransform(t);
@@ -171,7 +454,7 @@ bool write(void *opaque,uint32_t i,const BodyState3D &state){
             if(!body.isKinematicObject())body.setInterpolationWorldTransform(t);
         }
         w.world->updateSingleAabb(&body);
-        return true;
+        return !moved||wake_neighbours(w,body);
     }catch(...){return false;}
 }
 bool read(void *opaque,uint32_t i,BodyState3D *out){
@@ -223,7 +506,7 @@ bool apply_load(void *opaque,uint32_t i,const Load3D &load){
     } catch(...) {return false;}
 }
 bool step(void *opaque,float seconds){
-    auto &w=*static_cast<BulletWorld *>(opaque);
+    auto &w=*static_cast<BulletWorld *>(opaque);if(w.failed)return false;
     try {
         if(w.single_batch){
             // Avoid Bullet 3.24's repeated per-island joint scan when opted in.
@@ -232,7 +515,7 @@ bool step(void *opaque,float seconds){
             auto *islands=w.world->getSimulationIslandManager();const bool split=w.constraint_count==0;
             if(islands->getSplitIslands()!=split)islands->setSplitIslands(split);
         }
-        return w.world->stepSimulation(seconds,0)==1;
+        const bool ok=w.world->stepSimulation(seconds,0)==1&&!w.failed;if(ok)w.has_stepped=true;return ok;
     }catch(...){return false;}
 }
 bool raycast(void *opaque,const Ray3D &ray,BackendHit3D *out){
@@ -269,6 +552,6 @@ bool contacts(void *opaque,float max_separation,BackendContactVisitor visit,void
 }
 }
 Backend3D bullet_backend(){
-    return {physics_backend_abi,sizeof(Backend3D),physics_capabilities_v5,create,destroy,add,remove,write,read,step,raycast,contacts,apply_load,add_constraint,remove_constraint,add_mesh};
+    return {physics_backend_abi,sizeof(Backend3D),physics_capabilities_v6,create,destroy,add,remove,write,read,step,raycast,contacts,apply_load,add_constraint,remove_constraint,add_mesh};
 }
 } // namespace veingine::physics
