@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V190 — Jolt batched body insertion (26.12.2026). Ранее записанные
+Текущий проверенный срез: V191 — Jolt AssetServer convex hulls (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -15,10 +15,11 @@
   CSM, UI и пространственный звук. Editor существует, развитие отложено.
 - Опциональные реальные Bullet 3D и Box2D 2.4 2D с query/contacts/sensors,
   constraints/CCD/compound/asset geometry; Jolt 5.7.0 — opt-in 3D backend, primitive sweeps/volumes/sensors, point/fixed constraints, batched native insertion;
-  public contact manifold, CCD и mesh/compound ещё не реализованы.
+  asset convex hull at zero outward margin; public contact manifold, CCD,
+  positive hull margin, triangle/compound ещё не реализованы.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний verified build: 88/88 CPU, 88/88 ASan/UBSan, 3/3 реальный
+- Последний verified build: 89/89 CPU, 89/89 ASan/UBSan, 3/3 реальный
   SDL/Mesa GL. Видеокарта владельца и текущий бинарник не затронуты.
 
 ### 26 декабря 21:11 — V185: native work budget для LuaJIT
@@ -300,3 +301,53 @@
   No owner GPU, .NET rerun, Win/macOS/WAN, owner binary not replaced.
   Next native AssetServer geometry Jolt (convex hull + COM) and steady
   adapter profiling; no fabricated contact impulse or CCD.
+
+### 27 декабря 00:21 — V191: Jolt AssetServer convex hull
+
+- Общий Backend3D ABI12: optional paired native mesh prepare/discard,
+  новый флаг `physics_convex_mesh_zero_margin`. Native форма готовится
+  один раз для нового exact typed AssetServer key/revision/shape slot
+  до удаления старых тел/constraints; отказ не мутирует ECS/solver/loads.
+  Staged refs отдельно от live refs при переиспользовании полного кэша,
+  очистка на любом исходе step; последний body освобождает native shape.
+  ABI11 таблицы отклоняются, language C ABI unchanged. Bullet positive
+  outward margin сохраняется, Jolt не подменяет его inward convex radius:
+  положительное значение unsupported до native mutation.
+- Actual Jolt ConvexHullShape radius zero, SDK-owned vertex array,
+  точная проверка исходных точек по native planes с FP tolerance
+  8*FLT_EPSILON*max(1m, local coordinate scale). 257 исходных точек
+  с дублями приняты как точный hull из четырёх вершин; 257 разных
+  экстремальных точек (SDK hull cap256) отклонены без усечения геометрии.
+  Native OffsetCenterOfMassShape сдвигает COM в authored root и
+  транслирует inertia; реальные геометрия, transforms, joints, impulses,
+  ray/sweep/volume/sensor корректны. No native mesh arrays при max_shapes=0;
+  when enabled 4B/body slot map + shape references.
+- Shared Bullet/Jolt fixture tests: real native shape pointer identity,
+  ray slope .60000/reload .40000, rotated ray y4.60000, actual sphere cast,
+  native volume and sensor exit, COM impulse vx1; hot reload with fixed
+  joint, positive margin/stale/source/path/type/geometry/vertex limit/
+  full shape budget rejection; native failure on second newly prepared
+  key discards first, old world/queued load untouched, repaired retry
+  consumes once. Standalone Jolt 5/5 (0.23s), aggregate Werror 89/89
+  (19.02s), ASan/UBSan 89/89 (24.88s), instrumented official SDK;
+  Scoped hull LSan attempted and blocked by Cloud ptrace (not leak-free claim);
+  final example style/module checks 2/2. Actual physics
+  comparison demos 13/13 (0.65s).
+- Actual SDL/Mesa GL (physics OFF) 3/3 (1.68s), 11 skin RGBA matches V190,
+  menu 0/614400, full frame 65/1024000 differing RGB pixels;
+  screenshot inspected, art unchanged. 9 timber/27.70s, actual cargo/skin/fog,
+  cap60, 121 starts min 572.629ms software GL. Dedicated60 ticks2405
+  entities/dropped0 transport disabled; no owner GPU, .NET rerun,
+  Win/macOS/WAN, no owner binary replacement.
+- Actual isolated zero-margin diamond-prism benchmark: at 10k dynamic
+  bodies one common shape vs 10k distinct keys, exactly 1 vs 10000 native
+  prepares, median cold 19.640 vs 104.295ms; peak RSS 27708–27800 vs
+  45248–45312KiB, native prep median .096 vs 80.744ms. 100k shared
+  one native prepare .0476ms, first tick 392.910ms, fixed p50/p95
+  28.534/233.346ms, RSS219064KiB. Same authored geometry/timestep; no simulated bodies skipped. Bullet zero margin did not settle by 180 ticks, same 600-tick
+  criterion then both passed: 10k shared Jolt p50/p95 1.967/12.107ms,
+  Bullet 4.796/56.775ms. Different native sleep/contact behavior.
+  [measurement table](docs/physics-jolt.md#native-assetserver-convex-hull-measurements-v191).
+  Every actual dynamic body support/settling checked; not full-game FPS.
+  Next native static concave mesh/compound, exact margin/CCD policy and
+  true solver contact impulse only if supported, then bounded Lua ECSDB.

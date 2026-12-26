@@ -70,6 +70,15 @@ bool verify_overlap(void *opaque,const p::PhysicsOverlap &pair){
 // exclusive owner-thread simulation, not part of the production hot path.
 uint64_t measured_solver_ns{};
 bool (*profiled_step)(void *,float){};
+bool (*profiled_prepare_mesh)(void *,uint32_t,const p::Collider3D &,const a::MeshData &){};
+uint64_t measured_mesh_prepare_ns{};
+uint32_t measured_mesh_prepares{};
+bool measured_prepare_mesh(void *context,uint32_t slot,const p::Collider3D &collider,const a::MeshData &mesh){
+    uint64_t start{},elapsed{};
+    if(!ex::monotonic_ns(&start)||!profiled_prepare_mesh(context,slot,collider,mesh)||!ex::elapsed_ns(start,&elapsed)||
+        measured_mesh_prepare_ns>UINT64_MAX-elapsed||measured_mesh_prepares==UINT32_MAX)return false;
+    measured_mesh_prepare_ns+=elapsed;++measured_mesh_prepares;return true;
+}
 bool measured_step(void *context,float seconds){
     uint64_t start{};
     if(!veingine::examples::monotonic_ns(&start)||!profiled_step(context,seconds))return false;
@@ -220,7 +229,7 @@ bool count_contact(void *opaque,const p::PhysicsContact3D &c){
 }
 }
 int main(int argc,char **argv){
-    uint32_t bodies=64,ticks=180,release_mm=0,mesh_shapes=0,triangle_grid=0,compound_children=0,compound_gap_mm=0,sensor_stride=0,ccd_stride=0,ccd_threshold_mm=0,ccd_radius_mm=0,sweep_probes=0,volume_probes=0,volume_broad_repeats=0;bool track=false,profile=false,single_batch=false,compound_mesh=false;
+    uint32_t bodies=64,ticks=180,release_mm=0,mesh_shapes=0,mesh_margin_mm=20,triangle_grid=0,compound_children=0,compound_gap_mm=0,sensor_stride=0,ccd_stride=0,ccd_threshold_mm=0,ccd_radius_mm=0,sweep_probes=0,volume_probes=0,volume_broad_repeats=0;bool track=false,profile=false,single_batch=false,compound_mesh=false;
     p::ConstraintKind3D joints=p::ConstraintKind3D::invalid;
     bool use_jolt=false;
     p::SolverResources3D resources{};
@@ -229,6 +238,7 @@ int main(int argc,char **argv){
         if(!strcmp(argv[i],"--bodies")&&i+1<argc){if(!veingine::examples::bounded_decimal(argv[++i],100000,&bodies)||!bodies)return 2;}
         else if(!strcmp(argv[i],"--ticks")&&i+1<argc){if(!veingine::examples::bounded_decimal(argv[++i],1000,&ticks)||ticks<180)return 2;}
         else if(!strcmp(argv[i],"--mesh-shapes")&&i+1<argc){if(!veingine::examples::bounded_decimal(argv[++i],10000,&mesh_shapes)||!mesh_shapes)return 2;}
+        else if(!strcmp(argv[i],"--mesh-margin-mm")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],1000,&mesh_margin_mm))return 2;}
         else if(!strcmp(argv[i],"--triangle-grid")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],256,&triangle_grid)||!triangle_grid)return 2;}
         else if(!strcmp(argv[i],"--compound-children")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],8,&compound_children)||!compound_children)return 2;}
         else if(!strcmp(argv[i],"--compound-mesh"))compound_mesh=true;
@@ -270,7 +280,7 @@ int main(int argc,char **argv){
 #endif
         if(!resources.max_body_pairs||!resources.max_contact_constraints||!resources.scratch_bytes||
            track||single_batch||ccd_stride||
-           mesh_shapes||triangle_grid||compound_children)return 2;
+           (mesh_shapes&&mesh_margin_mm)||triangle_grid||compound_children)return 2;
     }else if(resources.max_body_pairs||resources.max_contact_constraints||resources.scratch_bytes)return 2;
 
     if((single_batch&&!constrained)||(sensor_stride&&(constrained||mesh_shapes||compound_children||triangle_grid))||
@@ -320,7 +330,10 @@ int main(int argc,char **argv){
 #if defined(VEINGINE_PHYSICS_HAS_JOLT)
         if(use_jolt)backend=p::jolt_backend();
 #endif
-        if(profile){profiled_step=backend.step;backend.step=measured_step;}
+        if(profile){
+            profiled_step=backend.step;backend.step=measured_step;
+            if(backend.prepare_mesh){profiled_prepare_mesh=backend.prepare_mesh;backend.prepare_mesh=measured_prepare_mesh;}
+        }
         cfg.solver_resources=resources;
         d.physics=p::physics_create(d.ecs,scene,ids,cfg,backend);if(!d.physics)break;
         failure="spawn static floor";
@@ -337,7 +350,7 @@ int main(int argc,char **argv){
         uint32_t spawned=0;
         for(;spawned<bodies;++spawned){
             e::EcsEntity entity{};const float x=float(spawned%side)*spacing-float(side)*spacing*.5f,z=float(spawned/side)*spacing-float(side)*spacing*.5f;
-            const p::Collider3D shape=compound_children?p::Collider3D{p::Shape3D::compound,{},0}:mesh_shapes?p::Collider3D{p::Shape3D::convex_mesh,{},.02f}:p::Collider3D{p::Shape3D::sphere,{ball_radius,0,0},0};
+            const p::Collider3D shape=compound_children?p::Collider3D{p::Shape3D::compound,{},0}:mesh_shapes?p::Collider3D{p::Shape3D::convex_mesh,{},float(mesh_margin_mm)*.001f}:p::Collider3D{p::Shape3D::sphere,{ball_radius,0,0},0};
             if(!spawn(d,scene,ids,ball,shape,{x,spawn_height,z},&entity))break;
             if(ccd_stride&&spawned%ccd_stride==0&&e::ecs_add(d.ecs,entity,ids.ccd,&authored_ccd)!=e::ECS_OK)break;
             if(spawned<target_count)d.probe_targets[spawned]=entity;
@@ -455,7 +468,9 @@ int main(int argc,char **argv){
         if(constrained&&(stats.constraints!=bodies||stats.orphaned_constraints))break;
         if(mesh_shapes){
             failure="actual shared mesh cache count mismatch";
-            if(stats.convex_shapes!=mesh_shapes)break;
+            if(stats.convex_shapes!=mesh_shapes||(profiled_prepare_mesh&&measured_mesh_prepares!=mesh_shapes))break;
+            if(profiled_prepare_mesh)printf("Profile: native_mesh_prepares=%u total_prepare_us=%.2f\n",measured_mesh_prepares,double(measured_mesh_prepare_ns)/1000);
+            printf("Mesh cold first fixed tick: %.2fus\n",double(d.samples[0])/1000);
             const auto assets=a::asset_stats(d.meshes.server);printf("Convex mesh: distinct_shapes=%u resident_source_bytes=%zu ECS_allocated_bytes=%zu\n",
                 stats.convex_shapes,assets.payload_bytes,e::ecs_stats(d.ecs).allocated_bytes);
         }

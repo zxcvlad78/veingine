@@ -3,9 +3,10 @@
 Jolt is an additional optional native 3D solver, not a replacement for Bullet
 or Box2D. Engine-facing implementation uses the same procedural ECS
 `PhysicsWorld`, components, validation, fixed step and slot/entity lifecycle.
-No Jolt types appear in public headers. Native interface ABI 11 adds explicit
-solver resource capacities to `PhysicsConfig`; old ABI 10 backend tables are
-rejected rather than misinterpreted. The C ABI for language scripts is
+No Jolt types appear in public headers. Native interface ABI 12 includes
+explicit solver resource capacities and optional mesh preparation/discard
+callbacks. ABI 11 and older backend tables
+are rejected rather than misinterpreted. The C ABI for language scripts is
 unchanged.
 
 ## Verified dependency and build
@@ -102,7 +103,8 @@ failures are not promised to be recoverable.
 | Public contact manifold/events | not yet implemented | implemented |
 | Actual non-response sensors, raw overlaps and lifecycle | implemented for primitive bodies | implemented |
 | Point and fixed constraints | implemented for primitive bodies | implemented |
-| Convex/triangle mesh, compound | not yet implemented | implemented |
+| Convex mesh at zero outward margin | implemented | implemented |
+| Positive outward hull margin, triangle mesh, compound | not yet implemented | implemented |
 | Fixed-orientation primitive sweeps and fixed-pose volumes | implemented for primitive bodies | implemented |
 | Continuous collision detection (CCD) | not yet implemented | implemented |
 
@@ -193,6 +195,41 @@ faulted worlds. No native IDs are serialized. Default solver partition is
 the Jolt SDK policy; Bullet-specific single-batch partition is deliberately
 unsupported. Native contact manifolds/normal impulses still are not
 published through the engine API.
+
+## Asset-owned convex hulls
+
+Jolt now consumes the existing typed CPU MeshData through `MeshColliderSource3D`
+and `PhysicsConfig::mesh_colliders`, not through renderer assets.
+It advertises `physics_convex_mesh_zero_margin`: a real convex hull of all
+source positions at zero outward margin. Jolt's native convex radius
+shrinks the hull internally and is not the engine's expanding margin.
+Positive margin is rejected by common preflight, before native mutation.
+Bullet retains its existing positive-margin capability; Jolt triangle mesh,
+compound and CCD are not enabled by this change.
+
+The official SDK has at most 256 hull vertices. The input source can contain
+more vertices (within the authored source budget), if the native hull actually
+represents them. The adapter verifies every source point against its native
+hull planes under a floating-point tolerance of eight float epsilons times
+the largest local coordinate scale (minimum one metre). If the SDK cannot
+produce an exact-enough hull (including truncated extreme geometry),
+the authored mesh is refused, rather than replaced with a simplified proxy.
+The SDK-owned settings array is populated directly. Native hull COM is
+offset to the authored local root with the official OffsetCenterOfMassShape
+decorator and native translated inertia, preserving root transforms,
+impulse/torque convention, constraints and the original source geometry.
+
+ABI 12 adds optional paired native `prepare_mesh` / `discard_prepared_meshes`
+callbacks. For each new validated distinct key, the common core assigns a
+bounded shared slot and prepares the native shape before removing old bodies
+or joints. The native cache keeps prepared references separately from live
+references even if a slot is reassigned at its full capacity. If any shape
+fails, the ECS pose, velocity, queued loads, old geometry and native joins
+remain untouched and all unused preparation references are released.
+Installed geometry is shared by the same world-local shape slot until the
+last body is removed. With max_shapes=0 there is no native mesh allocation;
+when enabled, a bounded 4B body-slot map and per-shape reference table own
+only native derived data. No duplicated ECS or AssetServer authority.
 
 ## Native body staging and broadphase insertion
 
@@ -418,3 +455,46 @@ The sensor fixture has 100,000 dynamic spheres, 1,000 actual static sensors
 and the floor, with all 1,000 final overlap IDs and 1,000 Begin /
 133,006 Persist / 0 End verified. No sensor events or native solver work
 were dropped. Full game was separately checked with optional physics OFF.
+
+## Native AssetServer convex hull measurements (V191)
+
+Reproduce the 10k shared fixture (choose one or 10,000 distinct asset keys):
+
+```sh
+./out/physics-demo/veingine_physics_demo --jolt --bodies 10000 --ticks 180 \
+  --mesh-shapes 1 --mesh-margin-mm 0 --solver-pairs 50000 \
+  --solver-contacts 30000 --solver-scratch-kib 16384 --profile-solver
+```
+
+Actual unchanged diamond-prism source mesh, zero outward margin, dynamic
+bodies above a static floor, real asset handles and independent variants
+with identical geometry; all transformed bottom heights/velocities and
+distinct native shape keys checked after the indicated number of fixed ticks. Same pinned
+serial Cloud Release SDK/config, 20 warmup ticks excluded. Median of per-run
+percentiles; RSS is process high-water, not core accounting. Different
+native inertia/contact/sleep algorithms mean this is not a universal
+solver speed comparison or full game FPS. The Jolt example counts actual
+native shape preparations, exactly one per distinct key across each run.
+Bullet has no separate preparation callback; its 0 table value means not
+measured separately, not zero construction work. Bullet zero-margin at
+180 ticks failed the existing settling criterion (actual speed 0.12465 m/s
+vs 0.1 m/s limit), so a separate equal 600-tick comparison is reported
+only for successful workloads. No acceptance criterion was relaxed.
+
+| Backend | Dynamic bodies | Distinct asset keys | Ticks | Runs | Fixed p50 / p95 ms | Cold tick ms | Native prepare ms (Jolt) | Core bytes | Resident source bytes | RSS KiB range |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Jolt | 10,000 | 1 | 180 | 2 | 2.043 / 16.307 | 19.640 | 0.096 | 2,452,121 | 562 | 27,708–27,800 |
+| Jolt | 10,000 | 10,000 | 180 | 2 | 2.703 / 19.567 | 104.295 | 80.744 | 3,844,136 | 5,620,000 | 45,248–45,312 |
+| Bullet | 10,000 | 1 | 600 | 2 | 4.796 / 56.775 | 43.279 | 0.000 | 2,452,121 | 562 | 37,904–38,040 |
+| Jolt | 10,000 | 1 | 600 | 2 | 1.967 / 12.107 | 20.557 | 0.036 | 2,452,121 | 562 | 27,688–27,708 |
+| Jolt | 100,000 | 1 | 180 | 1 | 28.534 / 233.346 | 392.910 | 0.048 | 24,249,625 | 562 | 219,064–219,064 |
+
+The native fixture independently verifies identical shared shape pointers,
+zero authored-root COM offset, rotated asymmetric hull ray at y=4.60000,
+sphere sweep and volume, real sensor exit and actual central impulse vx=1.
+Reload of a jointed source retains the authored fixed anchor; 257 duplicate-
+rich source vertices produce the exact four-point hull, while 257 distinct
+extreme sphere points exceeding the native hull limit are rejected before
+any live body is modified. Old geometry and queued impulse survive; retry
+consumes the impulse once. No unsupported margin, CCD, manifold impulse,
+triangle or compound approximation is advertised.

@@ -100,6 +100,11 @@ inline constexpr uint32_t physics_capabilities_v10=physics_rays|physics_contacts
 // ABI 11 extends PhysicsConfig with explicit solver working-set capacities.
 inline constexpr uint32_t physics_solver_resources=8192u;
 inline constexpr uint32_t physics_capabilities_v11=physics_capabilities_v10|physics_solver_resources;
+// Some native solvers cannot implement outward rounded hull margins. This
+// is a separate capability: zero-margin real hulls, not an approximation.
+inline constexpr uint32_t physics_convex_mesh_zero_margin=16384u;
+inline constexpr uint32_t physics_convex_mesh_any=physics_convex_mesh|physics_convex_mesh_zero_margin;
+inline constexpr uint32_t physics_capabilities_v12=physics_capabilities_v11|physics_convex_mesh_zero_margin;
 
 // Trusted, in-process backend contract. The core assigns bounded slot indices;
 // no ECS pointers or persistent IDs cross this boundary. Table is copied at
@@ -107,7 +112,7 @@ inline constexpr uint32_t physics_capabilities_v11=physics_capabilities_v10|phys
 // Callbacks must not throw or reenter the owner world.
 // Backend failure makes that physics world unusable until recreated. A
 // failing operation must leave the context destroyable, never publish ECS.
-inline constexpr uint32_t physics_backend_abi=11;
+inline constexpr uint32_t physics_backend_abi=12;
 struct Backend3D {
     uint32_t version{},size{},capabilities{};
     void *(*create)(const PhysicsConfig &){};
@@ -159,6 +164,15 @@ struct Backend3D {
     // Each actual touching/penetrating native root emitted once, not its children.
     // False visitor return stops successfully; backend false is failure.
     bool (*query_overlap)(void *,const OverlapQuery3D &,uint32_t ignored_slot,BackendVolumeVisitor,void *){};
+    // Optional pair: build a new native mesh resource before retiring old
+    // bodies. The same bounded shape slot may still hold an old live shape.
+    // Preparation owns transient native data independently of live bodies;
+    // false rejects the authored mesh without mutating the live solver.
+    // Called only for a newly staged key, once per distinct shape.
+    bool (*prepare_mesh)(void *,uint32_t shape_slot,const Collider3D &,const assets::MeshData &){};
+    // Called after every attempted physics step, including preflight errors.
+    // Drop unused staging references; installed native shapes remain live.
+    void (*discard_prepared_meshes)(void *){};
 };
 bool physics_backend_valid(const Backend3D &);
 

@@ -136,6 +136,8 @@ PhysicsResult physics_step(PhysicsWorld *w){
     if(!w)return {PhysicsStatus::invalid,{}};
     if(w->busy)return {PhysicsStatus::busy,{}};
     if(w->faulted)return {PhysicsStatus::faulted,{}};
-    w->busy=true;const auto result=step_internal(w);w->busy=false;return result;
+    w->busy=true;const auto result=step_internal(w);
+    if(w->backend.discard_prepared_meshes)w->backend.discard_prepared_meshes(w->context);
+    w->busy=false;return result;
 }
 } // namespace veingine::physics

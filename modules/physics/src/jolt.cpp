@@ -121,6 +121,7 @@ void release_body(Context &c,uint32_t slot){
     remove_sensor(c,slot);
     b.RemoveBody(c.slots[slot]);
     b.DestroyBody(c.slots[slot]);
+    release_mesh_body(c,slot);
     c.slots[slot]=JPH::BodyID();
 }
 void remove(void *opaque,uint32_t slot){
@@ -140,6 +141,7 @@ void destroy(void *opaque){
     destroy_joints(*c);
     // Never install pending bodies merely to destroy a faulted world.
     for(uint32_t i=0;i<c->capacity;++i)release_body(*c,i);
+    destroy_meshes(*c);
     delete[] c->pending_dynamic;delete[] c->pending_bodies;
     auto *slots=c->slots;
     free(c->sensor_slots);
@@ -172,7 +174,9 @@ void *create(const PhysicsConfig &cfg){
         settings.mNumPositionSteps=cfg.solver_iterations;
         c->system.SetPhysicsSettings(settings);
         c->system.SetGravity(vec(cfg.gravity));
-        if(!create_joints(*c,cfg.max_constraints)){delete c;delete[] slots;release_runtime();return nullptr;}
+        if(!create_meshes(*c,cfg.mesh_colliders.max_shapes,cfg.mesh_colliders.max_vertices)||!create_joints(*c,cfg.max_constraints)){
+            destroy_joints(*c);destroy_meshes(*c);delete c;delete[] slots;release_runtime();return nullptr;
+        }
         return c;
     }catch(...){
         delete c;delete[] slots;release_runtime();return nullptr;
@@ -186,14 +190,11 @@ bool reserve_ids(JPH::BodyID *&ids,uint32_t &capacity,uint32_t count,uint32_t li
     for(uint32_t i=0;i<count;++i)larger[i]=ids[i];
     delete[] ids;ids=larger;capacity=next;return true;
 }
-bool add(void *opaque,uint32_t slot,const RigidBody3D &body,const Collider3D &collider,
-         const BodyState3D &state,bool sensor){
-    auto &c=*static_cast<Context *>(opaque);
-    if(c.failed||slot>=c.capacity||valid_slot(c,slot)||!physics_body_valid(body,collider)||(sensor&&!reserve_sensor(c)))return false;
+bool add_internal(Context &c,uint32_t slot,const RigidBody3D &body,const JPH::Shape *native_shape,
+                       const BodyState3D &state,bool sensor){
+    if(c.failed||slot>=c.capacity||valid_slot(c,slot)||!native_shape||!rigid_body_valid(body)||(sensor&&!reserve_sensor(c)))return false;
     try{
         if(!reserve_ids(c.pending_bodies,c.pending_capacity,c.pending_count,c.capacity))return false;
-        JPH::RefConst<JPH::Shape> native_shape;
-        if(!primitive(collider,[&]<class S>(auto... args){native_shape=new S(args...);return true;}))return false;
         const auto motion=body.motion==Motion3D::dynamic_body?JPH::EMotionType::Dynamic:
             body.motion==Motion3D::kinematic_body?JPH::EMotionType::Kinematic:JPH::EMotionType::Static;
         if(motion==JPH::EMotionType::Dynamic&&
@@ -225,6 +226,16 @@ bool add(void *opaque,uint32_t slot,const RigidBody3D &body,const Collider3D &co
         if(motion==JPH::EMotionType::Dynamic)c.pending_dynamic[c.pending_dynamic_count++]=id;
         if(sensor)c.sensor_slots[c.sensor_count++]=slot;
         return true;
+    }catch(...){return false;}
+}
+bool add(void *opaque,uint32_t slot,const RigidBody3D &body,const Collider3D &collider,
+         const BodyState3D &state,bool sensor){
+    auto &c=*static_cast<Context *>(opaque);
+    if(c.failed||slot>=c.capacity||valid_slot(c,slot)||!physics_body_valid(body,collider))return false;
+    try{
+        JPH::RefConst<JPH::Shape> shape;
+        if(!primitive(collider,[&]<class S>(auto... args){shape=new S(args...);return true;}))return false;
+        return add_internal(c,slot,body,shape.GetPtr(),state,sensor);
     }catch(...){return false;}
 }
 bool write(void *opaque,uint32_t slot,const BodyState3D &state){
@@ -274,6 +285,9 @@ bool apply_load(void *opaque,uint32_t slot,const Load3D &load){
 
 }
 namespace jolt_detail {
+bool add_native_body(Context &c,uint32_t slot,const RigidBody3D &body,const JPH::Shape *shape,const BodyState3D &state,bool sensor){
+    return add_internal(c,slot,body,shape,state,sensor);
+}
 bool flush_bodies(Context &c){
     if(c.failed)return false;
     if(!c.pending_count)return true;
@@ -297,11 +311,12 @@ Backend3D jolt_backend(){
     using namespace jolt_detail;
     Backend3D backend{};
     backend.version=physics_backend_abi;backend.size=sizeof(Backend3D);
-    backend.capabilities=physics_rays|physics_loads|physics_solver_resources|physics_sweeps|physics_volume_queries|physics_sensors|physics_constraints;
+    backend.capabilities=physics_rays|physics_loads|physics_solver_resources|physics_sweeps|physics_volume_queries|physics_sensors|physics_constraints|physics_convex_mesh_zero_margin;
     backend.create=create;backend.destroy=destroy;backend.add=add;backend.remove=remove;
     backend.write=write;backend.read=read;backend.step=step;backend.raycast=raycast;backend.apply_load=apply_load;
     backend.sweep=sweep;backend.query_overlap=query_overlap;backend.overlaps=overlaps;
     backend.add_constraint=add_constraint;backend.remove_constraint=remove_constraint;
+    backend.add_mesh=add_mesh;backend.prepare_mesh=prepare_mesh;backend.discard_prepared_meshes=discard_prepared_meshes;
     return backend;
 }
 } // namespace veingine::physics

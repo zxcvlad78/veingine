@@ -35,6 +35,7 @@ inline scene::Vec3 engine_position(JPH::RVec3Arg v){return {float(v.GetX()),floa
 inline scene::Quaternion engine_rotation(JPH::QuatArg q){return {q.GetX(),q.GetY(),q.GetZ(),q.GetW()};}
 
 struct JointState;
+struct MeshState;
 struct Context {
     uint32_t capacity{};
     JPH::BodyID *slots{};
@@ -46,6 +47,7 @@ struct Context {
     uint32_t sensor_count{},sensor_capacity{};
     bool failed{};
     JointState *joints{};
+    MeshState *meshes{};
     PhysicsLimits3D limits{};
     LayerPair pair_filter{};
     // One conservative broadphase layer: no assumption about authored
@@ -77,6 +79,13 @@ bool raycast(void *,const Ray3D &,BackendHit3D *);
 bool sweep(void *,const Sweep3D &,uint32_t,BackendHit3D *);
 bool query_overlap(void *,const OverlapQuery3D &,uint32_t,BackendVolumeVisitor,void *);
 bool overlaps(void *,BackendOverlapVisitor,void *);
+bool add_native_body(Context &,uint32_t,const RigidBody3D &,const JPH::Shape *,const BodyState3D &,bool);
+bool create_meshes(Context &,uint32_t,uint32_t);
+void destroy_meshes(Context &);
+void release_mesh_body(Context &,uint32_t);
+bool prepare_mesh(void *,uint32_t,const Collider3D &,const assets::MeshData &);
+void discard_prepared_meshes(void *);
+bool add_mesh(void *,uint32_t,uint32_t,const RigidBody3D &,const Collider3D &,const BodyState3D &,const assets::MeshData &,bool);
 bool flush_bodies(Context &);
 bool create_joints(Context &,uint32_t);
 void destroy_joints(Context &);

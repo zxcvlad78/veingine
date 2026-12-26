@@ -21,6 +21,7 @@ struct Record {
     Key key{};
     uint32_t backend_slot{none};
     double radius{}; // conservative local Bounding sphere, including margin
+    ecs::EcsEntity source_entity{}; // representative authored row for native preflight diagnostics
 };
 struct Cache {
     Record *records{};
@@ -167,8 +168,9 @@ PhysicsResult stage_mesh_reference(PhysicsWorld &w,ecs::EcsEntity entity,const C
     if(!w.mesh_state)return {PhysicsStatus::unsupported,entity};
     auto &s=*w.mesh_state;
     const bool convex=collider.shape==Shape3D::convex_mesh;
-    if(!(w.backend.capabilities&(convex?physics_convex_mesh:physics_triangle_mesh))||
-       (!convex&&!w.config.mesh_colliders.max_triangles))return {PhysicsStatus::unsupported,entity};
+    if(!(w.backend.capabilities&(convex?physics_convex_mesh_any:physics_triangle_mesh))||
+       (!convex&&!w.config.mesh_colliders.max_triangles)||
+       (convex&&collider.convex_margin!=0&&!(w.backend.capabilities&physics_convex_mesh)))return {PhysicsStatus::unsupported,entity};
     const auto *source=static_cast<const MeshColliderSource3D *>(ecs::ecs_get_const(w.ecs,entity,w.ids.mesh_source));
     const auto invalid=PhysicsResult{PhysicsStatus::invalid_mesh,entity};
     if(!source)return invalid;
@@ -191,7 +193,7 @@ PhysicsResult stage_mesh_reference(PhysicsWorld &w,ecs::EcsEntity entity,const C
         if(!schema::schema_value_valid(mesh_collider_source_schema(),source)||!mesh||!geometry_valid(w.config,*mesh,key,&radius))return invalid;
     }
     const uint32_t next=s.staged.count++;if(convex)++s.staged.convex_count;
-    s.staged.records[next]={key,backend_slot,radius};s.staged.map[pos]=next+1;*record=next;return {};
+    s.staged.records[next]={key,backend_slot,radius,entity};s.staged.map[pos]=next+1;*record=next;return {};
 }
 PhysicsResult gather_mesh(PhysicsWorld &w,uint32_t row,ecs::EcsEntity entity,const Collider3D &collider){
     if(!w.mesh_state)return {mesh_shape(collider.shape)?PhysicsStatus::unsupported:PhysicsStatus::ok,mesh_shape(collider.shape)?entity:ecs::EcsEntity{}};
@@ -201,7 +203,7 @@ PhysicsResult skip_orphan_mesh(PhysicsWorld &w,ecs::EcsEntity entity,const Colli
     // Inactive child never uses a solver resource; the source can remain
     // unresolved until explicitly rebound to a live compound root.
     if(!mesh_shape(collider.shape))return {};
-    if(!w.mesh_state||!(w.backend.capabilities&physics_convex_mesh))return {PhysicsStatus::unsupported,entity};
+    if(!w.mesh_state||!(w.backend.capabilities&physics_convex_mesh_any))return {PhysicsStatus::unsupported,entity};
     if(!ecs::ecs_has(w.ecs,entity,w.ids.mesh_source))return {PhysicsStatus::invalid_mesh,entity};
     ++w.mesh_state->gathered;return {};
 }
@@ -227,6 +229,13 @@ PhysicsResult prepare_meshes(PhysicsWorld &w){
         while(slot<w.config.mesh_colliders.max_shapes&&s.reserved[slot])++slot;
         if(slot==w.config.mesh_colliders.max_shapes)return {PhysicsStatus::invalid,{}};
         record.backend_slot=slot;s.reserved[slot++]=true;
+        if(w.backend.prepare_mesh){
+            const auto &cfg=w.config.mesh_colliders;
+            const auto *mesh=static_cast<const assets::MeshData *>(assets::asset_get(cfg.server,record.key.handle,cfg.type));
+            const Collider3D collider{record.key.kind,{},record.key.margin};
+            if(!mesh||!w.backend.prepare_mesh(w.context,record.backend_slot,collider,*mesh))
+                return {PhysicsStatus::invalid_mesh,record.source_entity};
+        }
     }
     return {};
 }

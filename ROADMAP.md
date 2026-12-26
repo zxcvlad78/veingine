@@ -20,9 +20,11 @@
   exclusion and joint/body lifecycle.
 - [x] Jolt: cold startup, native batched broadphase insertion and original
   dynamic activation order; actual 10k/100k before/after + lifecycle tests.
+- [x] Jolt: AssetServer native convex hull at zero outward margin, shared
+  shapes, staged native validation, authored COM and real reload/query tests.
 - [ ] Jolt: расширять заявленные capabilities только реальными операциями
   (CCD, contacts с настоящими
-  нормалями/импульсами, compound/mesh assets). Уменьшить
+  нормалями/импульсами, positive outward hull margin, static triangle and compound assets). Уменьшить
   overhead adapter на 100k, измерить активную нагрузку, shared geometry,
   multithread scheduling в общем CPU budget. Bullet/Box2D сохраняются.
 - [ ] LuaJIT ECSDB read-only runtime query над общим V184 query kernel:
