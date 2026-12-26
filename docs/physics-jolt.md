@@ -3,9 +3,9 @@
 Jolt is an additional optional native 3D solver, not a replacement for Bullet
 or Box2D. Engine-facing implementation uses the same procedural ECS
 `PhysicsWorld`, components, validation, fixed step and slot/entity lifecycle.
-No Jolt types appear in public headers. Native interface ABI 12 includes
+No Jolt types appear in public headers. Native interface ABI 13 includes
 explicit solver resource capacities and optional mesh preparation/discard
-callbacks. ABI 11 and older backend tables
+callbacks and an explicit static triangle surface policy. ABI 12 and older backend tables
 are rejected rather than misinterpreted. The C ABI for language scripts is
 unchanged.
 
@@ -101,11 +101,12 @@ failures are not promised to be recoverable.
 | Forces, torque, linear/angular impulses | implemented | implemented |
 | Solver resource configuration | explicit Jolt budget | existing Bullet policy |
 | Public contact manifold/events | not yet implemented | implemented |
-| Actual non-response sensors, raw overlaps and lifecycle | implemented for primitive bodies | implemented |
-| Point and fixed constraints | implemented for primitive bodies | implemented |
+| Actual non-response sensors, raw overlaps and lifecycle | primitives, hulls and static front-face meshes | implemented |
+| Point and fixed constraints | primitives, hulls and static front-face meshes | implemented |
 | Convex mesh at zero outward margin | implemented | implemented |
-| Positive outward hull margin, triangle mesh, compound | not yet implemented | implemented |
-| Fixed-orientation primitive sweeps and fixed-pose volumes | implemented for primitive bodies | implemented |
+| Static triangle mesh | explicit CCW front-face, zero margin | legacy two-sided, optional native edge policy |
+| Positive outward hull margin, compound | not yet implemented | implemented |
+| Fixed-orientation primitive sweeps and fixed-pose volumes | primitives, hulls and static front-face meshes | implemented |
 | Continuous collision detection (CCD) | not yet implemented | implemented |
 
 Unsupported capability flags are absent; creation/query/authoring rejects
@@ -204,8 +205,7 @@ It advertises `physics_convex_mesh_zero_margin`: a real convex hull of all
 source positions at zero outward margin. Jolt's native convex radius
 shrinks the hull internally and is not the engine's expanding margin.
 Positive margin is rejected by common preflight, before native mutation.
-Bullet retains its existing positive-margin capability; Jolt triangle mesh,
-compound and CCD are not enabled by this change.
+Bullet retains its existing positive-margin capability. Jolt static triangle meshes use a separate explicit surface policy; compound and CCD remain unsupported.
 
 The official SDK has at most 256 hull vertices. The input source can contain
 more vertices (within the authored source budget), if the native hull actually
@@ -230,6 +230,49 @@ Installed geometry is shared by the same world-local shape slot until the
 last body is removed. With max_shapes=0 there is no native mesh allocation;
 when enabled, a bounded 4B body-slot map and per-shape reference table own
 only native derived data. No duplicated ECS or AssetServer authority.
+
+## Asset-owned static triangle surfaces
+
+Set `PhysicsConfig::mesh_colliders.triangle_surface = TriangleSurface3D::front_faces`
+and a nonzero triangle budget to opt in to the native Jolt triangle mesh.
+The capability `physics_triangle_front_faces` is separate from legacy
+`physics_triangle_mesh` because Jolt's native simulation is one-sided.
+CCW source triangles define the front side; ray, sphere/box/capsule sweep,
+volume tests and sensor pairs use the same front-face policy. Primitive/hull
+ray behaviour is unchanged for worlds without this option. Static root
+bodies only, zero outward margin, no Bullet-specific edge/weld parameters.
+The backend rejects incompatible settings before mutating live state.
+
+The shared AssetServer mesh source, key/cache, revision and native staging
+are reused unchanged. A cold exact-position sorted remap welds render seams
+without moving positions, preserving every authored indexed or nonindexed
+triangle and winding. The SDK owns its BVH, using 21-bit coordinate compression
+over the referenced local bounds (approximately one part in 2^21 per axis,
+plus float roundoff). There is no implicit tolerance welding. The adapter calls
+the native constructor directly rather than Sanitize, so quantization collapse
+does not silently drop triangles. A conservative error bound (two full 21-bit
+bins per axis plus eight float epsilons at that coordinate scale) rejects
+faces whose cross-product orientation cannot survive quantization. It also
+validates all decompressed triangles
+with the same minimum-altitude/float-normal rule and exact triangle count.
+No native source vertices or duplicate CPU decode stay resident. The SDK's
+native active-edge angle is its documented default (cosine of five degrees);
+it is not equivalent to Bullet's distance/weld policy. The native
+`mEnhancedInternalEdgeRemoval` flag is set only on solid mesh bodies, not on
+ordinary primitives/hulls or non-response meshes. Actual 512-triangle grid
+tests with the initial SDK default failed: 180-tick residual speed 0.20415 m/s;
+at 600/1000 ticks the lateral drift was 0.754536 m. With the native enhanced
+collector, the same 180-tick test passes the original 0.1 m/s and 1 mm limits
+(drift 0.000060 m). No velocity correction, geometry proxy or removed contacts.
+
+Old/new broadphase bounds of edited installed bodies are queried only after
+the first solver tick, using native speculative contact distance to cover
+sleeping contact separation. Only sleeping dynamic solid neighbours satisfying
+bilateral masks and linked-pair exclusions are activated. No full-world
+iteration per edit, no wake query during initial population, ordinary ticks,
+velocity-only writes or destruction. A sleeping dynamic body teleported
+with zero velocity is explicitly activated; native gravity resumes. Actual native sleep is checked before mesh support revision
+and removal; a ball then falls and settles at the new authored height.
 
 ## Native body staging and broadphase insertion
 
@@ -497,4 +540,44 @@ rich source vertices produce the exact four-point hull, while 257 distinct
 extreme sphere points exceeding the native hull limit are rejected before
 any live body is modified. Old geometry and queued impulse survive; retry
 consumes the impulse once. No unsupported margin, CCD, manifold impulse,
-triangle or compound approximation is advertised.
+two-sided triangle or compound approximation is advertised.
+
+
+## Native static triangle surface measurements (V192)
+
+The standalone comparison example loads the same AssetServer grid resource,
+131,072 real triangles, 66,049 positions, ~3.95 MB resident CPU asset.
+This is isolated native rigid-body simulation, not game frame time.
+
+```sh
+./out/physics-demo/veingine_physics_demo --bodies 10000 --ticks 180 \
+  --triangle-grid 256 --profile-solver
+./out/physics-demo/veingine_physics_demo --jolt --bodies 10000 --ticks 180 \
+  --triangle-grid 256 --triangle-front-faces --solver-pairs 50000 \
+  --solver-contacts 30000 --solver-scratch-kib 16384 --profile-solver
+```
+
+Two counterbalanced processes for each backend, same pinned serial Cloud
+Release environment, first 20 ticks excluded from steady percentiles.
+No simulation work removed; Bullet's public contact traversal is checked
+after timing and Jolt has no public solver contact capability. Jolt's
+native sleep/contact policy differs from Bullet's; settled-heavy median is
+not the active-frame cost. Native prepare is separately measured for Jolt.
+
+| Backend | Dynamic bodies | Fixed p50 / p95 ms | Cold tick ms | Native prepare ms | Core bytes | RSS KiB range | Max horizontal drift |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Bullet, two-sided | 10,000 | 48.324 / 61.733 | 443.629 | not separately measured | 2,452,121 | 49,848–49,864 | 0 m |
+| Jolt, CCW front-face | 10,000 | 1.735 / 13.715 | 162.025 | 147.286 | 2,452,121 | 40,872–40,952 | 0.000945 m |
+
+All 10,000 bodies pass the unchanged per-body settling and 1 mm planar
+drift criterion, with exact mesh shape count and actual native ray probes.
+At 100,000 dynamic spheres over the larger 640m-class grid, the identical
+180-tick acceptance test **failed**: 0.166495 m worst lateral drift despite
+the native enhanced internal-edge collector. Worst body 35602 moved from
+(-92.250000, -69.750000) to (-92.367424, -69.868034) in XZ. The separate trial disabling
+native manifold reduction on mesh pairs worsened drift to 0.181604 m,
+so it was discarded. This is a known native solver/large-grid stability
+limitation, not a 100k success or a performance result. Next: isolate the
+worst seam/vertex contact in a minimal reproducer, then compare native
+contact policies and authored terrain chunking without hiding drift or
+relaxing the existing 1 mm limit.

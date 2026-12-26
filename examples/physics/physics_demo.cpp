@@ -34,7 +34,7 @@ struct Demo {
     e::EcsEntity *probe_targets{};uint64_t *probe_samples{};uint32_t sweep_count{};
     SensorExpected *sensor_expected{};uint32_t sensor_count{},sensor_capacity{};uint64_t overlap_begins{},overlap_persists{},overlap_ends{};
     ex::MeshFixture meshes{};
-    s::Vec3 *grid_origins{};uint32_t grid_origin_count{};float max_grid_drift{};
+    s::Vec3 *grid_origins{};uint32_t grid_origin_count{};float max_grid_drift{};e::EcsEntity worst_grid_body{};s::Vec3 worst_grid_origin{},worst_grid_position{};
 };
 void cleanup(Demo &d){
     sch::schedule_destroy(d.schedule);p::physics_destroy(d.physics);s::hierarchy_destroy(d.hierarchy);
@@ -145,7 +145,11 @@ bool all_settled(Demo &d,const s::SceneComponents &scene,const p::PhysicsCompone
             if(d.grid_origins){
                 const auto index=batch.entities[i].index;if(index>=d.grid_origin_count)return false;
                 const auto origin=d.grid_origins[index];const float dx=pose[i].translation.x-origin.x,dz=pose[i].translation.z-origin.z;
-                d.max_grid_drift=fmaxf(d.max_grid_drift,sqrtf(dx*dx+dz*dz));
+                const float drift=sqrtf(dx*dx+dz*dz);
+                if(drift>d.max_grid_drift){
+                    d.max_grid_drift=drift;d.worst_grid_body=batch.entities[i];
+                    d.worst_grid_origin=origin;d.worst_grid_position=pose[i].translation;
+                }
             }
             ++count;
         }
@@ -231,7 +235,7 @@ bool count_contact(void *opaque,const p::PhysicsContact3D &c){
 int main(int argc,char **argv){
     uint32_t bodies=64,ticks=180,release_mm=0,mesh_shapes=0,mesh_margin_mm=20,triangle_grid=0,compound_children=0,compound_gap_mm=0,sensor_stride=0,ccd_stride=0,ccd_threshold_mm=0,ccd_radius_mm=0,sweep_probes=0,volume_probes=0,volume_broad_repeats=0;bool track=false,profile=false,single_batch=false,compound_mesh=false;
     p::ConstraintKind3D joints=p::ConstraintKind3D::invalid;
-    bool use_jolt=false;
+    bool use_jolt=false,triangle_front_faces=false;
     p::SolverResources3D resources{};
 
     for(int i=1;i<argc;++i){
@@ -240,6 +244,7 @@ int main(int argc,char **argv){
         else if(!strcmp(argv[i],"--mesh-shapes")&&i+1<argc){if(!veingine::examples::bounded_decimal(argv[++i],10000,&mesh_shapes)||!mesh_shapes)return 2;}
         else if(!strcmp(argv[i],"--mesh-margin-mm")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],1000,&mesh_margin_mm))return 2;}
         else if(!strcmp(argv[i],"--triangle-grid")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],256,&triangle_grid)||!triangle_grid)return 2;}
+        else if(!strcmp(argv[i],"--triangle-front-faces"))triangle_front_faces=true;
         else if(!strcmp(argv[i],"--compound-children")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],8,&compound_children)||!compound_children)return 2;}
         else if(!strcmp(argv[i],"--compound-mesh"))compound_mesh=true;
         else if(!strcmp(argv[i],"--compound-gap-mm")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],10000,&compound_gap_mm)||!compound_gap_mm)return 2;}
@@ -272,7 +277,9 @@ int main(int argc,char **argv){
             else return 2;
         }else return 2;
     }
-    if((compound_gap_mm&&!compound_children)||(release_mm&&!track)||mesh_shapes>bodies||(mesh_shapes&&triangle_grid)||(compound_children&&mesh_shapes)||(compound_mesh&&(!compound_children||triangle_grid)))return 2;
+    if((triangle_front_faces&&(!triangle_grid||!use_jolt))||
+       (triangle_grid&&use_jolt&&!triangle_front_faces)||
+       (compound_gap_mm&&!compound_children)||(release_mm&&!track)||mesh_shapes>bodies||(mesh_shapes&&triangle_grid)||(compound_children&&mesh_shapes)||(compound_mesh&&(!compound_children||triangle_grid)))return 2;
     const bool constrained=joints!=p::ConstraintKind3D::invalid;
     if(use_jolt){
 #if !defined(VEINGINE_PHYSICS_HAS_JOLT)
@@ -280,7 +287,7 @@ int main(int argc,char **argv){
 #endif
         if(!resources.max_body_pairs||!resources.max_contact_constraints||!resources.scratch_bytes||
            track||single_batch||ccd_stride||
-           (mesh_shapes&&mesh_margin_mm)||triangle_grid||compound_children)return 2;
+           (mesh_shapes&&mesh_margin_mm)||compound_children)return 2;
     }else if(resources.max_body_pairs||resources.max_contact_constraints||resources.scratch_bytes)return 2;
 
     if((single_batch&&!constrained)||(sensor_stride&&(constrained||mesh_shapes||compound_children||triangle_grid))||
@@ -325,7 +332,11 @@ int main(int argc,char **argv){
         if(mesh_shapes)cfg.mesh_colliders={d.meshes.server,d.meshes.type,mesh_shapes,8};
         if(compound_mesh)cfg.mesh_colliders={d.meshes.server,d.meshes.type,1,8};
         if(compound_children)cfg.compounds={bodies,bodies*compound_children,compound_children};
-        if(triangle_grid)cfg.mesh_colliders={d.meshes.server,d.meshes.type,1,(triangle_grid+1)*(triangle_grid+1),triangle_grid*triangle_grid*2,.05f,.0001f};
+        if(triangle_grid){
+            cfg.mesh_colliders={d.meshes.server,d.meshes.type,1,(triangle_grid+1)*(triangle_grid+1),triangle_grid*triangle_grid*2};
+            if(triangle_front_faces)cfg.mesh_colliders.triangle_surface=p::TriangleSurface3D::front_faces;
+            else {cfg.mesh_colliders.triangle_edge_distance=.05f;cfg.mesh_colliders.triangle_weld_distance=.0001f;}
+        }
         auto backend=p::bullet_backend();
 #if defined(VEINGINE_PHYSICS_HAS_JOLT)
         if(use_jolt)backend=p::jolt_backend();
@@ -476,12 +487,14 @@ int main(int argc,char **argv){
         }
         if(triangle_grid){
             failure="actual triangle grid geometry and cache count";
-            if(d.max_grid_drift>.001f){fprintf(stderr,"unphysical lateral drift %.6f m on planar grid\n",double(d.max_grid_drift));break;}
+            if(d.max_grid_drift>.001f){fprintf(stderr,"unphysical lateral drift %.6f m on planar grid: entity=%u origin=(%.6f,%.6f) final=(%.6f,%.6f)\n",double(d.max_grid_drift),d.worst_grid_body.index,double(d.worst_grid_origin.x),double(d.worst_grid_origin.z),double(d.worst_grid_position.x),double(d.worst_grid_position.z));break;}
             p::PhysicsHit3D hit{},miss{};
-            if(stats.mesh_shapes!=1||stats.triangle_shapes!=1||stats.convex_shapes||
+            if(stats.mesh_shapes!=1||stats.triangle_shapes!=1||stats.convex_shapes||(profiled_prepare_mesh&&measured_mesh_prepares!=1)||
                p::physics_raycast(d.physics,{{extent-.25f,3,extent-.25f},{extent-.25f,-1,extent-.25f},1,1},&hit).status!=p::PhysicsStatus::ok||
                !hit.hit||hit.entity!=floor||fabsf(hit.position.y)>.001f||
                p::physics_raycast(d.physics,{{extent+1,3,extent+1},{extent+1,-1,extent+1},1,1},&miss).status!=p::PhysicsStatus::ok||miss.hit)break;
+            if(profiled_prepare_mesh)printf("Profile: native_mesh_prepares=%u total_prepare_us=%.2f\n",measured_mesh_prepares,double(measured_mesh_prepare_ns)/1000);
+            printf("Triangle cold first fixed tick: %.2fus\n",double(d.samples[0])/1000);
             const auto assets=a::asset_stats(d.meshes.server);
             printf("Triangle mesh: triangles=%u source_vertices=%u shapes=%u resident_source_bytes=%zu ECS_allocated_bytes=%zu max_horizontal_drift_m=%.6f\n",
                 triangle_grid*triangle_grid*2,(triangle_grid+1)*(triangle_grid+1),stats.triangle_shapes,assets.payload_bytes,e::ecs_stats(d.ecs).allocated_bytes,double(d.max_grid_drift));

@@ -39,6 +39,7 @@ inline e::EcsEntity spawn_mesh(Fixture &f,const p::MeshColliderSource3D &value,p
 }
 inline p::PhysicsConfig mesh_config(Assets as,uint32_t bodies,uint32_t shapes,uint32_t triangles=0,uint32_t vertices=128){
     auto cfg=config(bodies);cfg.mesh_colliders={as.server,as.type,shapes,vertices,triangles};
+    if(triangles&&(real_mesh_backend().capabilities&p::physics_triangle_front_faces))cfg.mesh_colliders.triangle_surface=p::TriangleSurface3D::front_faces;
     if(real_mesh_backend().capabilities&p::physics_solver_resources)cfg.solver_resources={128,128,1024*1024};
     return cfg;
 }

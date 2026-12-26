@@ -22,9 +22,15 @@
   dynamic activation order; actual 10k/100k before/after + lifecycle tests.
 - [x] Jolt: AssetServer native convex hull at zero outward margin, shared
   shapes, staged native validation, authored COM and real reload/query tests.
+- [x] Jolt: static front-face triangle mesh, AssetServer shared BVH, explicit
+  face policy, quantization preflight and sleeping-support lifecycle.
+- [ ] Jolt: устранить остаточные ghost contacts на большом planar triangle
+  grid (100k тел, исходный предел дрейфа 1 мм, сейчас тест не пройден).
+  Минимальный repro конкретного стыка/вершины, native solver policy и
+  authored terrain chunks, без ослабления критериев или фиктивных контактов.
 - [ ] Jolt: расширять заявленные capabilities только реальными операциями
   (CCD, contacts с настоящими
-  нормалями/импульсами, positive outward hull margin, static triangle and compound assets). Уменьшить
+  нормалями/импульсами, positive outward hull margin and compound assets). Уменьшить
   overhead adapter на 100k, измерить активную нагрузку, shared geometry,
   multithread scheduling в общем CPU budget. Bullet/Box2D сохраняются.
 - [ ] LuaJIT ECSDB read-only runtime query над общим V184 query kernel:

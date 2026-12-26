@@ -48,19 +48,19 @@ System libraries are not necessarily instrumented.
 - Dedicated headless local transport or transport-disabled tests do not
   establish public WAN availability, authentication or attack resistance.
 
-## Latest measured engine snapshot (V191, 27 December 2026)
+## Latest measured engine snapshot (V192, 27 December 2026)
 
 | Check | Result |
 |---|---|
-| CPU aggregate, warnings as errors, Bullet + Box2D + Jolt | 89/89 |
-| Same selection ASan/UBSan | 89/89, Jolt SDK instrumented; LSan not verified |
-| Standalone Jolt-only physics / comparison demo | 5/5 and 13/13 |
+| CPU aggregate, warnings as errors, Bullet + Box2D + Jolt | 90/90 |
+| Same selection ASan/UBSan | 90/90, Jolt SDK instrumented; LSan not verified |
+| Standalone Jolt-only physics / comparison demo | 6/6 and 18/18 |
 | Previous standalone LuaJIT module (V185) | 3/3 |
-| Actual SDL/Mesa GL | 3/3; 11 skin RGBA images identical to V190 |
+| Actual SDL/Mesa GL | 3/3; 11 skin RGBA images identical to V191 |
 | Actual Veinbash smoke | 9 timber / 27.70 simulated seconds; harvest, cargo, skin, fog, audio timing; cap60 retained |
 | Dedicated server | 60 ticks, 2,405 entities, zero dropped time; transport disabled |
 
-V183 actual .NET tests passed before the Cloud SDK disappeared; V184–V191
+V183 actual .NET tests passed before the Cloud SDK disappeared; V184–V192
 managed runtime was not rerun. Windows/macOS and owner-GPU performance are
 not validated by this snapshot. No owner binary replaced.
 
@@ -95,6 +95,14 @@ V191 actual Jolt asset-owned zero-margin convex hull tests: shared native
 shape identity, rotated COM/root geometry, real sweep/volume/sensor and
 reload with attached joint, preflight refusal of 257 extreme vertices and
 retry, duplicate-rich source accepted. [Workload and limits](physics-jolt.md#native-assetserver-convex-hull-measurements-v191).
+
+V192 actual static CCW triangle mesh: shared native BVH, exact open U
+gap and slope, front/back primitive ray/sweep/volume and sensor behaviour,
+native sleeping-body teleport/reload/removal, joint and shape lifetime,
+compressed-geometry refusal before mutation. The 10k body / 131072-triangle
+grid passes the original 1 mm drift and settling criteria. 100k large-grid
+test fails on 0.166495m worst lateral drift; not declared stable.
+[Native measurements and limitations](physics-jolt.md#native-static-triangle-surface-measurements-v192).
 
 ## Performance requirements
 

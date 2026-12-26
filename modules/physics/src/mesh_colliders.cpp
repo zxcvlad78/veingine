@@ -1,4 +1,5 @@
 #include "world_internal.hpp"
+#include "triangle_geometry.hpp"
 #include "veingine/physics/schema.hpp"
 #include "veingine/assets/server.hpp"
 #include "veingine/assets/mesh.hpp"
@@ -87,25 +88,11 @@ bool triangles_valid(const PhysicsConfig &cfg,const assets::MeshData &mesh,doubl
     const uint32_t count=mesh.index_count?mesh.index_count:mesh.count;
     if(count<3||count%3||count/3>cfg.mesh_colliders.max_triangles||(mesh.index_count&&!mesh.indices))return false;
     for(uint32_t i=0;i<mesh.count;++i)if(!position_valid(point(mesh,i),limit))return false;
-    const double min_squared=double(cfg.limits.min_extent)*cfg.limits.min_extent;
     for(uint32_t i=0;i<count;i+=3){
         const uint32_t a=mesh.index_count?mesh.indices[i]:i,b=mesh.index_count?mesh.indices[i+1]:i+1,c=mesh.index_count?mesh.indices[i+2]:i+2;
         if(a>=mesh.count||b>=mesh.count||c>=mesh.count)return false;
-        const auto pa=point(mesh,a),pb=point(mesh,b),pc=point(mesh,c);
-        const auto ab=difference(pb,pa),ac=difference(pc,pa),bc=difference(pc,pb);
-        const double longest=fmax(dot(ab,ab),fmax(dot(ac,ac),dot(bc,bc)));
-        const auto n=cross(ab,ac);
-        // Absent/collinear/repeated/too thin triangles are rejected, not
-        // silently discarded. Minimum altitude is authored in metres.
-        const double normal_squared=dot(n,n);
-        if(longest<min_squared||normal_squared<longest*min_squared||normal_squared<double(FLT_EPSILON)*FLT_EPSILON||normal_squared>FLT_MAX)return false;
-        // Bullet's ordinary float triangle normal must also survive float
-        // subtraction/cross/normalization, not just ideal double geometry.
-        const scene::Vec3 abf{float(pb.x)-float(pa.x),float(pb.y)-float(pa.y),float(pb.z)-float(pa.z)};
-        const scene::Vec3 acf{float(pc.x)-float(pa.x),float(pc.y)-float(pa.y),float(pc.z)-float(pa.z)};
-        const scene::Vec3 nf{abf.y*acf.z-abf.z*acf.y,abf.z*acf.x-abf.x*acf.z,abf.x*acf.y-abf.y*acf.x};
-        const float sq=nf.x*nf.x+nf.y*nf.y+nf.z*nf.z;
-        if(!isfinite(sq)||sq<FLT_EPSILON*FLT_EPSILON)return false;
+        const auto *pa=assets::mesh_vertex(mesh,a).position,*pb=assets::mesh_vertex(mesh,b).position,*pc=assets::mesh_vertex(mesh,c).position;
+        if(!triangle_geometry_valid({pa[0],pa[1],pa[2]},{pb[0],pb[1],pb[2]},{pc[0],pc[1],pc[2]},cfg.limits.min_extent))return false;
     }
     return true;
 }
@@ -168,8 +155,9 @@ PhysicsResult stage_mesh_reference(PhysicsWorld &w,ecs::EcsEntity entity,const C
     if(!w.mesh_state)return {PhysicsStatus::unsupported,entity};
     auto &s=*w.mesh_state;
     const bool convex=collider.shape==Shape3D::convex_mesh;
-    if(!(w.backend.capabilities&(convex?physics_convex_mesh_any:physics_triangle_mesh))||
-       (!convex&&!w.config.mesh_colliders.max_triangles)||
+    const bool front=w.config.mesh_colliders.triangle_surface==TriangleSurface3D::front_faces;
+    if(!(w.backend.capabilities&(convex?physics_convex_mesh_any:triangle_mesh_capability(w.config.mesh_colliders.triangle_surface)))||
+       (!convex&&(!w.config.mesh_colliders.max_triangles||(front&&collider.convex_margin!=0)))||
        (convex&&collider.convex_margin!=0&&!(w.backend.capabilities&physics_convex_mesh)))return {PhysicsStatus::unsupported,entity};
     const auto *source=static_cast<const MeshColliderSource3D *>(ecs::ecs_get_const(w.ecs,entity,w.ids.mesh_source));
     const auto invalid=PhysicsResult{PhysicsStatus::invalid_mesh,entity};

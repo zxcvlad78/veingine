@@ -150,7 +150,7 @@ void invalid_and_capacity(){
     const auto second=spawn_hull(f,src,{4,0,0});auto cfg=mesh_config(as,3,1);cfg.gravity={};
     const p::Load3D load{{},{},{2,0,0},{}};
     check(e::ecs_add(f.ecs,first,f.ids.load,&load)==e::ECS_OK,"actual queued load");
-    auto no_mesh=real_mesh_backend();no_mesh.capabilities&=~(p::physics_convex_mesh_any|p::physics_triangle_mesh|p::physics_triangle_edges);no_mesh.add_mesh=nullptr;no_mesh.prepare_mesh=nullptr;no_mesh.discard_prepared_meshes=nullptr;
+    auto no_mesh=real_mesh_backend();no_mesh.capabilities&=~(p::physics_convex_mesh_any|p::physics_triangle_mesh_any|p::physics_triangle_edges);no_mesh.add_mesh=nullptr;no_mesh.prepare_mesh=nullptr;no_mesh.discard_prepared_meshes=nullptr;
     check(!p::physics_create(f.ecs,f.scene,f.ids,cfg,no_mesh),"missing hull capability");
     auto wrong_type=cfg;wrong_type.mesh_colliders.type=other.type;
     check(!p::physics_create(f.ecs,f.scene,f.ids,wrong_type,real_mesh_backend()),"foreign type");

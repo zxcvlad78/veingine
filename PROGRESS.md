@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V191 — Jolt AssetServer convex hulls (27.12.2026). Ранее записанные
+Текущий проверенный срез: V192 — Jolt static AssetServer triangle surfaces (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -15,12 +15,22 @@
   CSM, UI и пространственный звук. Editor существует, развитие отложено.
 - Опциональные реальные Bullet 3D и Box2D 2.4 2D с query/contacts/sensors,
   constraints/CCD/compound/asset geometry; Jolt 5.7.0 — opt-in 3D backend, primitive sweeps/volumes/sensors, point/fixed constraints, batched native insertion;
-  asset convex hull at zero outward margin; public contact manifold, CCD,
-  positive hull margin, triangle/compound ещё не реализованы.
+  asset convex hull and explicit static CCW triangle surfaces at zero outward margin;
+  public contact manifold, CCD, positive hull margin, compound ещё не реализованы.
+  100k large-grid seam stability пока не подтверждена.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний verified build: 89/89 CPU, 89/89 ASan/UBSan, 3/3 реальный
+- Последний verified build: 90/90 CPU, 90/90 ASan/UBSan, 3/3 реальный
   SDL/Mesa GL. Видеокарта владельца и текущий бинарник не затронуты.
+
+### 27 декабря 00:51 — V192: Jolt static CCW triangle assets
+
+- Проблема: V191 умел лишь native convex hull; Jolt mesh simulation односторонняя и не эквивалентна legacy Bullet two-sided triangle. ABI13 добавляет явно авторский `TriangleSurface3D::front_faces` и capability `physics_triangle_front_faces` (только static, zero outward margin); default two_sided сохраняет существующую Bullet семантику. Неподдерживаемые face policy/margin/edge-weld параметры отклоняются до native mutation. C ABI языков/сохраняемых ECSDB полей не меняется.
+- Общий AssetServer typed MeshData/schema, exact revision/key, shared shape slots, prepare/discard lifecycle V191. `jolt_triangle.cpp`: exact position remap по одинаковым координатам без tolerance-weld, no reverse/fake triangles, SDK-owned compressed BVH (21 bits per axis). Shared triangle geometry validator проверяет authored и native decoded minimum altitude/float normal, консервативная граница ошибки гарантирует ориентацию winding; нативная компрессия с неустойчивой шириной отклоняется вместо silent Sanitize. Действительное число треугольников проверяется после декодирования; scratch released before native bodies, один ресурс на distinct key. Jolt raw front-ray, primitive box/sphere/capsule sweep/volume и sensor intersections согласованы по CCW.
+- `jolt_wake.cpp`: на изменение геометрии/удаление установленных тел проверяются old/new AABB с native speculative band; пробуждение только sleeping dynamic solid, bilateral mask + linked-pair. Нет full-world scans, initial population/per-tick wake либо фальшивого импульса. Velocity-only writes не обновляют broadphase; sleeping dynamic без начальной скорости после teleport действительно активируется. Реальный native sleeper проверен до reload, сфера падает на новую опору; mixed convex/triangle на одном ассете используют разные native slots, joint lifecycle/revision/generation сохранены.
+- Реальные тесты выявили ghost contacts даже на 512 coplanar triangles: 180 ticks остаточная скорость 0.20415 m/s, 600/1000 ticks боковой дрейф 0.754536m. Штатный SDK enhanced internal edge removal включён только для solid triangle mesh, не для обычных primitive/hull/sensor pairs. Исходный тест 180 ticks проходит с 0.000060m drift, без ослабления допусков. Отключение native manifold reduction на mesh в отдельной пробе ухудшило 100k drift (0.181604m); вариант отброшен.
+- Тест 10k dynamic spheres + actual 131072-triangle grid (66049 source positions, 3951257 resident asset bytes, core 2452121B). Два контрбалансированных процесса, Release pinned Cloud CPU, 180 fixed ticks, 20 warmup. Jolt 1.735/13.715ms p50/p95 vs Bullet 48.324/61.733ms, cold 162.025 vs 443.629ms; Jolt one prepare 147.286ms, peak RSS 40872–40952 vs 49848–49864KiB, все тела прошли original support/speed/drift, drift 0.945mm vs 0. Это изолированное settled-heavy измерение, не игровой FPS. **100k тест не пройден:** 0.166495m drift вместо <=1mm, body 35602 origin(-92.25,-69.75), final(-92.367424,-69.868034). Не заявлять стабилизацию 100k нативных rigid bodies. Следующий шаг: минимальный repro шва/вершины и native/terrain chunk policy, затем compound/CCD и остальное ядро.
+- Проверки: standalone Jolt Release Werror 6/6, aggregate Werror 90/90 и ASan/UBSan 90/90 (официальный SDK instrumented; LSan отдельно не гарантирован из-за Cloud ptrace), сравнение native examples 18/18. Реальные SDL/Mesa GL (physics OFF, Cloud, не GPU владельца) 3/3; 11 skin RGBA идентичны V191, 5/614400 и 17/1024000 RGB pixels differ in real menu/game smoke, reviewed frames. Клиент/сервер Cloud SHA неизменны V191, 9 timber / 27.70s, 9 extraction contacts/99 particles, 121 draw starts cap60 PASS, dedicated 60 ticks/2405 entities/dropped0, transport disabled. Без owner build/GPU/бинарника; Windows/macOS/WAN/.NET runtime не перепроверялись.
 
 ### 26 декабря 21:11 — V185: native work budget для LuaJIT
 

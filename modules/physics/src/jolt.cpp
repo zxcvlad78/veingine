@@ -133,6 +133,7 @@ void remove(void *opaque,uint32_t slot){
     // Core retires old bodies before queuing new ones on every fixed tick.
     if(!c.failed&&c.pending_count&&!c.system.GetBodyInterface().IsAdded(c.slots[slot])&&
         !flush_bodies(c))c.failed=true;
+    if(!c.failed&&!wake_neighbours(c,slot))c.failed=true;
     release_body(c,slot);
 }
 void destroy(void *opaque){
@@ -156,7 +157,9 @@ void *create(const PhysicsConfig &cfg){
     const uint64_t cache_upper=uint64_t(r.max_body_pairs)*pair_upper_bytes+
         uint64_t(r.max_contact_constraints)*JPH::ContactConstraintManager::cMaxConstraintSize;
     if(cache_upper>UINT32_MAX)return nullptr;
-    if(!cfg.max_bodies||cfg.max_bodies>JPH::PhysicsSystem::cMaxBodiesLimit||
+    if((cfg.mesh_colliders.max_triangles&&cfg.mesh_colliders.triangle_surface!=TriangleSurface3D::front_faces)||
+       cfg.mesh_colliders.triangle_edge_distance||cfg.mesh_colliders.triangle_weld_distance||
+       !cfg.max_bodies||cfg.max_bodies>JPH::PhysicsSystem::cMaxBodiesLimit||
        r.max_body_pairs<4||r.max_contact_constraints<4||!r.scratch_bytes||
        r.max_body_pairs>JPH::PhysicsSystem::cMaxBodyPairsLimit||
        r.max_contact_constraints>JPH::PhysicsSystem::cMaxContactConstraintsLimit||
@@ -165,7 +168,7 @@ void *create(const PhysicsConfig &cfg){
     Context *c=nullptr;
     try{
         slots=new JPH::BodyID[cfg.max_bodies];
-        c=new Context{.capacity=cfg.max_bodies,.slots=slots,.limits=cfg.limits,
+        c=new Context{.capacity=cfg.max_bodies,.slots=slots,.front_face_triangles=cfg.mesh_colliders.max_triangles!=0,.limits=cfg.limits,
             .scratch=JPH::TempAllocatorImplWithMallocFallback(r.scratch_bytes)};
         c->system.Init(cfg.max_bodies,0,r.max_body_pairs,r.max_contact_constraints,
             c->broad_layers,c->broad_filter,c->pair_filter);
@@ -174,7 +177,7 @@ void *create(const PhysicsConfig &cfg){
         settings.mNumPositionSteps=cfg.solver_iterations;
         c->system.SetPhysicsSettings(settings);
         c->system.SetGravity(vec(cfg.gravity));
-        if(!create_meshes(*c,cfg.mesh_colliders.max_shapes,cfg.mesh_colliders.max_vertices)||!create_joints(*c,cfg.max_constraints)){
+        if(!create_meshes(*c,cfg.mesh_colliders)||!create_joints(*c,cfg.max_constraints)){
             destroy_joints(*c);destroy_meshes(*c);delete c;delete[] slots;release_runtime();return nullptr;
         }
         return c;
@@ -203,6 +206,10 @@ bool add_internal(Context &c,uint32_t slot,const RigidBody3D &body,const JPH::Sh
             rotation(state.pose.rotation),motion,layer(body.group,body.mask));
         settings.mUserData=uint64_t(slot)|(sensor?(uint64_t(c.sensor_count+1)<<32):0);
         settings.mIsSensor=sensor;
+        // Only actual solid triangle meshes opt into the SDK's enhanced
+        // internal-edge collector (the flag is bilateral). Primitive/hull
+        // pairs retain the cheaper ordinary narrow phase.
+        settings.mEnhancedInternalEdgeRemoval=!sensor&&native_shape->GetType()==JPH::EShapeType::Mesh;
         settings.mCollisionGroup=linked_group(c,slot);
         settings.mFriction=body.friction;settings.mRestitution=body.restitution;
         settings.mLinearDamping=body.linear_damping;settings.mAngularDamping=body.angular_damping;
@@ -241,12 +248,22 @@ bool add(void *opaque,uint32_t slot,const RigidBody3D &body,const Collider3D &co
 bool write(void *opaque,uint32_t slot,const BodyState3D &state){
     auto &c=*static_cast<Context *>(opaque);if(c.failed||!valid_slot(c,slot))return false;
     auto &b=c.system.GetBodyInterface();const auto id=c.slots[slot];
-    if(b.GetMotionType(id)==JPH::EMotionType::Dynamic)
-        b.SetPositionRotationAndVelocity(id,position(state.pose.translation),rotation(state.pose.rotation),
-            vec(state.velocity.linear),vec(state.velocity.angular));
-    else b.SetPositionAndRotation(id,position(state.pose.translation),rotation(state.pose.rotation),
-            JPH::EActivation::DontActivate);
-    return true;
+    const auto target=position(state.pose.translation);const auto target_rotation=rotation(state.pose.rotation);
+    JPH::RVec3 old_position;JPH::Quat old_rotation;
+    b.GetPositionAndRotation(id,old_position,old_rotation);
+    const bool moved=old_position!=target||!(old_rotation==target_rotation);
+    if(moved&&!wake_neighbours(c,slot))return false;
+    if(b.GetMotionType(id)==JPH::EMotionType::Dynamic){
+        if(moved){
+            b.SetPositionRotationAndVelocity(id,target,target_rotation,vec(state.velocity.linear),vec(state.velocity.angular));
+            // Jolt's combined setter activates only for nonzero velocity.
+            // A sleeping body teleported off support at zero velocity must
+            // also resume gravity. Staged bodies activate during flush.
+            if(b.IsAdded(id)&&!b.IsActive(id))b.ActivateBody(id);
+        }else b.SetLinearAndAngularVelocity(id,vec(state.velocity.linear),vec(state.velocity.angular));
+    }else if(moved)b.SetPositionAndRotation(id,target,target_rotation,JPH::EActivation::DontActivate);
+    // Velocity-only writes do not edit geometry or query its broadphase.
+    return !moved||wake_neighbours(c,slot);
 }
 bool read(void *opaque,uint32_t slot,BodyState3D *out){
     auto &c=*static_cast<Context *>(opaque);if(c.failed||!out||!valid_slot(c,slot))return false;
@@ -266,6 +283,7 @@ bool step(void *opaque,float seconds){
     try{
         const auto error=c.system.Update(seconds,1,&c.scratch,&c.jobs);
         ok=error==JPH::EPhysicsUpdateError::None;
+        if(ok)c.has_stepped=true;
         if(!ok)JPH::Trace("Jolt Update failed: status flags 0x%x",uint32_t(error));
     }catch(...){ok=false;}
 #if defined(JPH_ENABLE_ASSERTS)
@@ -302,6 +320,10 @@ bool flush_bodies(Context &c){
             b.AddBodiesFinalize(c.pending_bodies,int(c.pending_count),state,JPH::EActivation::DontActivate);
             if(c.pending_dynamic_count)b.ActivateBodies(c.pending_dynamic,int(c.pending_dynamic_count));
         }
+        if(c.has_stepped)for(uint32_t i=0;i<c.pending_count;++i){
+            const auto slot=uint32_t(b.GetUserData(c.pending_bodies[i]));
+            if(!wake_neighbours(c,slot)){c.failed=true;return false;}
+        }
         c.pending_count=0;c.pending_dynamic_count=0;
         return true;
     }catch(...){c.failed=true;return false;}
@@ -311,7 +333,7 @@ Backend3D jolt_backend(){
     using namespace jolt_detail;
     Backend3D backend{};
     backend.version=physics_backend_abi;backend.size=sizeof(Backend3D);
-    backend.capabilities=physics_rays|physics_loads|physics_solver_resources|physics_sweeps|physics_volume_queries|physics_sensors|physics_constraints|physics_convex_mesh_zero_margin;
+    backend.capabilities=physics_rays|physics_loads|physics_solver_resources|physics_sweeps|physics_volume_queries|physics_sensors|physics_constraints|physics_convex_mesh_zero_margin|physics_triangle_front_faces;
     backend.create=create;backend.destroy=destroy;backend.add=add;backend.remove=remove;
     backend.write=write;backend.read=read;backend.step=step;backend.raycast=raycast;backend.apply_load=apply_load;
     backend.sweep=sweep;backend.query_overlap=query_overlap;backend.overlaps=overlaps;

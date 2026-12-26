@@ -11,6 +11,8 @@ namespace veingine::physics {
 // while at least one joint is active avoids quadratic island joint scans in
 // supported solvers, at the cost of different scheduling/sleep behavior.
 enum class SolverPartition3D : uint8_t { backend_default,single_batch_with_constraints };
+// Native one-sided CCW surfaces differ from the legacy two-sided mesh contract.
+enum class TriangleSurface3D : uint8_t { two_sided,front_faces };
 struct MeshColliderConfig3D {
     assets::AssetServer *server{}; // outlives PhysicsWorld; owner-thread only
     assets::AssetTypeId type{}; // native CPU MeshData, not GPU renderer payload
@@ -19,6 +21,7 @@ struct MeshColliderConfig3D {
     // Optional native internal-edge adjustment: both zero = raw triangles.
     // Metres, explicitly authored; no smoothing across arbitrary gaps.
     float triangle_edge_distance{},triangle_weld_distance{};
+    TriangleSurface3D triangle_surface{};
 };
 // Explicit native-solver working-set capacities for backends that require
 // them. Scratch reserves reusable bytes; the backend documents fallback
@@ -106,13 +109,21 @@ inline constexpr uint32_t physics_convex_mesh_zero_margin=16384u;
 inline constexpr uint32_t physics_convex_mesh_any=physics_convex_mesh|physics_convex_mesh_zero_margin;
 inline constexpr uint32_t physics_capabilities_v12=physics_capabilities_v11|physics_convex_mesh_zero_margin;
 
+// ABI 13 adds explicit zero-margin front-face triangle support.
+inline constexpr uint32_t physics_triangle_front_faces=32768u;
+inline constexpr uint32_t physics_triangle_mesh_any=physics_triangle_mesh|physics_triangle_front_faces;
+inline constexpr uint32_t triangle_mesh_capability(TriangleSurface3D surface){
+    return surface==TriangleSurface3D::front_faces?physics_triangle_front_faces:surface==TriangleSurface3D::two_sided?physics_triangle_mesh:0;
+}
+inline constexpr uint32_t physics_capabilities_v13=physics_capabilities_v12|physics_triangle_front_faces;
+
 // Trusted, in-process backend contract. The core assigns bounded slot indices;
 // no ECS pointers or persistent IDs cross this boundary. Table is copied at
 // creation; all callbacks execute serially on the physics owner thread.
 // Callbacks must not throw or reenter the owner world.
 // Backend failure makes that physics world unusable until recreated. A
 // failing operation must leave the context destroyable, never publish ECS.
-inline constexpr uint32_t physics_backend_abi=12;
+inline constexpr uint32_t physics_backend_abi=13;
 struct Backend3D {
     uint32_t version{},size{},capabilities{};
     void *(*create)(const PhysicsConfig &){};

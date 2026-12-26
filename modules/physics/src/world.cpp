@@ -33,6 +33,9 @@ bool config_valid(const PhysicsConfig &cfg) {
            cfg.mesh_colliders.max_vertices<(cfg.mesh_colliders.max_triangles?3u:4u)||cfg.mesh_colliders.max_vertices>uint32_t(INT_MAX)||
            cfg.mesh_colliders.max_shapes>UINT32_MAX/4||uint64_t(cfg.mesh_colliders.max_shapes)>uint64_t(cfg.max_bodies)+cfg.compounds.max_children||cfg.mesh_colliders.max_triangles>uint32_t(INT_MAX/3)):
           (cfg.mesh_colliders.server||cfg.mesh_colliders.type.owner||cfg.mesh_colliders.type.index||cfg.mesh_colliders.max_vertices||cfg.mesh_colliders.max_triangles))||
+       (cfg.mesh_colliders.triangle_surface!=TriangleSurface3D::two_sided&&
+        (cfg.mesh_colliders.triangle_surface!=TriangleSurface3D::front_faces||!cfg.mesh_colliders.max_triangles||
+         cfg.mesh_colliders.triangle_edge_distance||cfg.mesh_colliders.triangle_weld_distance))||
        !nonnegative(cfg.mesh_colliders.triangle_edge_distance)||!nonnegative(cfg.mesh_colliders.triangle_weld_distance)||
        (bool(cfg.mesh_colliders.triangle_edge_distance)!=bool(cfg.mesh_colliders.triangle_weld_distance))||
        (cfg.mesh_colliders.triangle_edge_distance&&(!cfg.mesh_colliders.max_triangles||
@@ -86,13 +89,13 @@ bool body_matches(const Slot &s,const Row &r,bool sensor){
 }
 }
 bool physics_backend_valid(const Backend3D &b){
-    return b.version==physics_backend_abi&&b.size==sizeof(Backend3D)&&!(b.capabilities&~physics_capabilities_v12)&&
+    return b.version==physics_backend_abi&&b.size==sizeof(Backend3D)&&!(b.capabilities&~physics_capabilities_v13)&&
        b.create&&b.destroy&&b.add&&b.remove&&b.write&&b.read&&b.step&&
        bool(b.capabilities&physics_rays)==bool(b.raycast)&&bool(b.capabilities&physics_contacts)==bool(b.contacts)&&
        bool(b.capabilities&physics_loads)==bool(b.apply_load)&&
        bool(b.capabilities&physics_constraints)==bool(b.add_constraint)&&
        bool(b.capabilities&physics_constraints)==bool(b.remove_constraint)&&
-       bool(b.capabilities&(physics_convex_mesh_any|physics_triangle_mesh))==bool(b.add_mesh)&&
+       bool(b.capabilities&(physics_convex_mesh_any|physics_triangle_mesh_any))==bool(b.add_mesh)&&
        (b.capabilities&physics_convex_mesh_any)!=physics_convex_mesh_any&&
        bool(b.prepare_mesh)==bool(b.discard_prepared_meshes)&&(!b.prepare_mesh||b.add_mesh)&&
        bool(b.capabilities&physics_compound)==bool(b.add_compound)&&
@@ -117,7 +120,7 @@ PhysicsWorld *physics_create(ecs::EcsWorld *ecs,const scene::SceneComponents &s,
        (config.max_query_hits&&!(backend.capabilities&physics_volume_queries))||
        (config.ccd_allowed_penetration&&!(backend.capabilities&physics_ccd))||
        (config.max_contact_pairs&&!(backend.capabilities&physics_contacts))||
-       (config.mesh_colliders.max_shapes&&(!(backend.capabilities&(config.mesh_colliders.max_triangles?physics_triangle_mesh:physics_convex_mesh_any))||
+       (config.mesh_colliders.max_shapes&&(!(backend.capabilities&(config.mesh_colliders.max_triangles?triangle_mesh_capability(config.mesh_colliders.triangle_surface):physics_convex_mesh_any))||
           !assets::asset_type_matches(config.mesh_colliders.server,config.mesh_colliders.type,assets::mesh_source_type_tag())))||
        (config.mesh_colliders.triangle_edge_distance&&!(backend.capabilities&physics_triangle_edges))||
        config.compounds.max_children>ecs::ecs_config(ecs).max_entities||

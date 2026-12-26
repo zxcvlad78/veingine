@@ -118,7 +118,13 @@ bool raycast(void *opaque,const Ray3D &query,BackendHit3D *out){
     JPH::RayCastResult hit;
     const JPH::DefaultObjectLayerFilter filter(c.pair_filter,layer(query.group,query.mask));
     try{
-        if(!c.system.GetNarrowPhaseQuery().CastRay(ray,hit,{},filter,sensor_filter))return true;
+        if(c.front_face_triangles){
+            JPH::RayCastSettings settings;
+            JPH::ClosestHitCollisionCollector<JPH::CastRayCollector> closest;
+            c.system.GetNarrowPhaseQuery().CastRay(ray,settings,closest,{},filter,sensor_filter);
+            if(!closest.HadHit())return true;
+            hit=closest.mHit;
+        }else if(!c.system.GetNarrowPhaseQuery().CastRay(ray,hit,{},filter,sensor_filter))return true;
         const JPH::BodyLockRead lock(c.system.GetBodyLockInterface(),hit.mBodyID);
         uint32_t slot{};
         if(!lock.SucceededAndIsInBroadPhase()||!body_slot(c,lock.GetBody(),&slot))return false;
