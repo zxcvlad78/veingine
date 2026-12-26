@@ -29,6 +29,9 @@ struct BodyState2D {Pose2D pose{};Velocity2D velocity{};};
 struct BackendCompoundChild2D {Collider2D collider{};Pose2D local{};const Polygon2D *polygon{};}; // borrowed only during add
 using SensorRayMode2D=SensorRayMode;
 struct Ray2D {Vec2 from{},to{};uint32_t group{},mask{};SensorRayMode sensors{};};
+// Fixed-orientation translation of actual box/circle/convex polygon.
+// polygon is borrowed only for this synchronous query, null for primitives.
+struct Sweep2D {Collider2D shape{};Vec2 from{},to{};float angle{};uint32_t group{},mask{};SensorRayMode sensors{};const Polygon2D *polygon{};};
 struct BackendHit2D {uint32_t slot{};float fraction{};Vec2 position{},normal{};bool hit{};};
 struct BackendContact2D {
     uint32_t a{},b{};
@@ -39,11 +42,11 @@ using BackendContactVisitor2D=bool (*)(void *,const BackendContact2D &);
 // A real sensor pair, no fictitious manifold, normal, or impulse.
 using BackendOverlap2D=BackendOverlap;
 using BackendOverlapVisitor2D=BackendOverlapVisitor;
-inline constexpr uint32_t physics2d_rays=1u,physics2d_contacts=2u,physics2d_loads=4u,physics2d_sensors=8u,physics2d_ccd=16u,physics2d_constraints=32u,physics2d_edges=64u,physics2d_compound=128u,physics2d_polygons=256u,physics2d_chains=512u;
+inline constexpr uint32_t physics2d_rays=1u,physics2d_contacts=2u,physics2d_loads=4u,physics2d_sensors=8u,physics2d_ccd=16u,physics2d_constraints=32u,physics2d_edges=64u,physics2d_compound=128u,physics2d_polygons=256u,physics2d_chains=512u,physics2d_sweeps=1024u;
 // Exact authored field changes: unselected fields remain native-owned.
 // Velocity-only edits never reset an unwrapped native rotation.
 inline constexpr uint32_t physics2d_write_position=1u,physics2d_write_rotation=2u,physics2d_write_velocity=4u;
-inline constexpr uint32_t physics_backend2d_abi=6;
+inline constexpr uint32_t physics_backend2d_abi=7;
 // Trusted synchronous in-process native solver. No ECS handles cross the ABI.
 // Failure must leave a destroyable context. No callbacks may reenter ECS.
 struct Backend2D {
@@ -68,6 +71,7 @@ struct Backend2D {
     bool (*add_compound)(void *,uint32_t,const RigidBody2D &,const BodyState2D &,const BackendCompoundChild2D *,uint32_t,bool sensor){};
     bool (*add_polygon)(void *,uint32_t,const RigidBody2D &,const BodyState2D &,const Polygon2D &,bool sensor){};
     bool (*add_chain)(void *,uint32_t,const RigidBody2D &,const BodyState2D &,const assets::ChainData2D &){};
+    bool (*sweep)(void *,const Sweep2D &,uint32_t ignored_slot,BackendHit2D *){};
 };
 bool physics2d_backend_valid(const Backend2D &);
 } // namespace veingine::physics

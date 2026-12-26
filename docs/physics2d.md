@@ -4,7 +4,7 @@ The physics module has a separate planar rigid-body contract and an actual
 Box2D **2.4.x** backend. It is not a constrained Bullet 3D scene, a hand-written
 AABB collision substitute, or automatically enabled in Veinbash. The native
 dependency is independently selectable; default engine/game configuration
-remains unchanged. The versioned in-process `Backend2D` ABI 6 table permits a
+remains unchanged. The versioned in-process `Backend2D` ABI 7 table permits a
 different real 2D solver. This version does not claim support for Box2D 3.x's
 different C API.
 
@@ -35,6 +35,9 @@ cmake --build out/physics2d-demo -j1
 ./out/physics2d-demo/veingine_physics2d_demo --bodies 1000 --ticks 600 --polygon-stride 10 --polygon-reorder --contact-events --profile-solver
 ./out/physics2d-demo/veingine_physics2d_demo --bodies 1000 --ticks 600 --compound --polygon-stride 1 --polygon-reorder --contact-events --profile-solver
 ./out/physics2d-demo/veingine_physics2d_demo --bodies 1000 --ticks 600 --chain-floor --contact-events --profile-solver
+./out/physics2d-demo/veingine_physics2d_demo --bodies 1000 --ticks 180 --chain-floor --sweep-probes 1000 --profile-solver
+./out/physics2d-demo/veingine_physics2d_demo --chain-sweep-benchmark 100000 --sweep-probes 100000
+./out/physics2d-demo/veingine_physics2d_demo --diagonal-sweep-benchmark 316 --sweep-probes 128
 ```
 
 Standalone module (no Bullet dependency):
@@ -179,7 +182,7 @@ counting-scatter/sorted child order, staged/active ownership, and scratch
 allocation. Validate each exact parent/root once per staged group (edge motion remains checked where needed), then reuse its existing hash bucket; no repeated string/parent lookup per sibling or extra per-body group data. The actual native compound
 capability is `physics2d_compound` (synchronous borrowed
 `BackendCompoundChild2D` descriptors); `physics2d_edges` is separate and
-required for edge shapes. ABI 3 introduced joints, ABI 4 introduced edges/compounds; ABI 5 introduced polygons; the current ABI 6 table is version-checked.
+required for edge shapes. ABI 3 introduced joints, ABI 4 introduced edges/compounds; ABI 5 introduced polygons, ABI 6 terrain chains; the current ABI 7 table is version-checked.
 Canonical child order and exact authored geometry comparison avoid root
 recreation when the sparse pool order changes. Real edit, removal or
 reparent retires existing native joints before body/fixture destruction,
@@ -281,7 +284,7 @@ compound root collider fields remain unchanged.
   children retained as authored data); zero disables this optional
   workspace. Inactive authoring prototypes are not counted. Configured
   cap requires backend capability `physics2d_polygons` and native
-  `add_polygon`. Current ABI6 rejects earlier native tables. The compound
+  `add_polygon`. Current ABI7 rejects earlier native tables. The compound
   callback borrows the same polygon source only during actual native
   creation. No per-body or per-child vertex array for ordinary shapes:
   an optional source snapshot/cache is allocated only to the explicit
@@ -321,7 +324,7 @@ recreate attached native joints/fixtures through the same actual
 lifecycle. Native source:
 [Box2D 2.4.1 polygon construction and mass](https://github.com/erincatto/box2d/blob/v2.4.1/src/collision/b2_polygon_shape.cpp).
 
-## Variable-length terrain chain assets (ABI 6)
+## Variable-length terrain chain assets (introduced in ABI 6)
 
 `Shape2D::chain` (value 6) is actual native `b2ChainShape`, not a list of
 disconnected edges, area polygons or a bounding box. Root body must be
@@ -378,10 +381,96 @@ collide. Native overlap reports geometry, not one-sided solid response.
   zero, so a sleeping body on a later segment wakes after support removal.
   Overlap stamp dedup includes any multi-proxy body, not just multi-fixture
   compounds. Backend requires capability `physics2d_chains`, `add_chain`,
-  ABI6. The 3D ABI and existing shape values are unchanged.
+  introduced in ABI6. The 3D ABI and existing shape values are unchanged.
 
 Upstream [Box2D 2.4.1 chain shape](https://github.com/erincatto/box2d/blob/v2.4.1/include/box2d/b2_chain_shape.h)
 and [native chain implementation](https://github.com/erincatto/box2d/blob/v2.4.1/src/collision/b2_chain_shape.cpp).
+
+
+## Native fixed-orientation convex shape casts (ABI 7)
+
+`physics2d_sweep(world, Sweep2D, PhysicsHit2D*, ignore={})` performs
+a **linear native Box2D 2.4 GJK shape cast** at committed body poses.
+The source is an actual circle, oriented box, or strictly authored
+convex polygon (3–8 ordered CCW points), with the same shape construction
+as real fixtures. No implied area for edge/chain/compound sources, which
+return unsupported. Those geometries are supported as actual **targets**.
+The source has fixed angle in radians around +Z, the XY origin moves
+from `from` to `to`; no rotating sweep/CCD update.
+
+```cpp
+namespace p = veingine::physics;
+const p::Sweep2D cast{{p::Shape2D::circle,{0.25f,0}}, {0,3}, {0,-1}, 0, 1, 1};
+p::PhysicsHit2D hit{};
+const auto result=p::physics2d_sweep(world,cast,&hit,actor);
+// Check result.status and hit.hit; actor is optional, exact world-local ID.
+```
+
+For a polygon source, set shape kind polygon with zero dimensions and
+the `polygon` pointer to a validated actual `Polygon2D` for the
+synchronous call. For primitives that pointer must be null; no per-body
+cast source storage. The existing polygon author validator, native
+vertices and radius convention are shared. Input finite bounds, native
+16-bit mutual group/mask and sensor mode enforced, nonrepresentable/zero
+translation rejected (the same float direction check protects rays).
+`ignore` is an exact current world-local generational body, not an
+index-only exclusion; stale handle or stale hit fails closed. Invalid,
+unsupported, stale or faulty outputs do not overwrite the caller's
+result. A malformed native hit (wrong filter/ignored slot, nonunit or
+nonfinite normal, invalid fraction/position) faults the world. The native
+callback is optional under `physics2d_sweeps`; ABI7 is version/size checked.
+3D ABI9 and all component layouts are unchanged.
+
+- **Actual geometry:** native `b2DistanceProxy` for both real cast source
+  and exact target fixture child; `b2ShapeCast` yields fraction on the
+  full translation, native target witness point and outward normal,
+  including the solver's native skin/tolerance rather than exact
+  analytic contact in all cases. Closest hit wins; equal fractions use
+  lower native slot, and same-slot equal hits have a stable numeric
+  point/normal tie break. Circle curved edge hit, true oriented
+  rectangle, polygon excluding its bounding-box corner, true compound
+  gap and actual edge/chain children verified. Native shape casts against
+  chain/edge are **two-sided geometric queries** (like native ray/distance
+  queries), not the separate one-sided solid chain solver response.
+  Ghost segments have no native proxy and cannot be hit.
+- **Initial intersections:** test actual geometry/radii via native
+  `b2TestOverlap` at start, skip an initially overlapping **child**;
+  later distinct children of the same root remain eligible. No invented
+  zero-fraction penetration normal. Native shape-cast tolerance can also
+  reject shapes already very close at start. Use separate overlap/contact
+  logic for initial penetration. Initial overlap is not an implicit
+  ignored whole root; explicit ignore skips all its fixtures.
+- **Broad-phase:** pinned 2.4 public headers expose
+  `b2World::GetContactManager().m_broadPhase` and per-proxy
+  `b2FixtureProxy::childIndex`. Query actual native tree leaves, not
+  whole-chain scans for each duplicate fixture callback. Axis-aligned
+  and short sweeps use one AABB. Long diagonal sweeps partition their
+  translated source AABB into chronological overlapping slice boxes.
+  Number of slices is bounded by geometric source thickness and
+  sqrt(actual native proxy count), avoiding a fixed scene-specific
+  subdivision. Each fixed fat proxy can overlap only a contiguous
+  interval of these monotonic boxes; if it overlaps the preceding
+  **actually queried** box it was already visited. Deduplicate using
+  the native fat AABB and one previous box, no stamp map, scratch pool
+  or per-body allocation. Every narrow-phase cast always uses the full
+  original translation. When a closest fraction lies within the already
+  covered range, later slices cannot supply an earlier geometric hit.
+  Bounds are conservative for native skin and float interpolation.
+  AABB is only a candidate filter, never the returned hit.
+- **Correctness oracle:** 10,000 seeded mixed queries against 100 actual
+  native roots (primitive, polygon, edge, compound, sensors and 64-chain
+  children), including dynamic/kinematic committed poses, filters and
+  ignored slots, compared exact root slot/fraction/point/normal to
+  exhaustive native fixture-child casting without any broadphase.
+  Actual 4204 hits / 5796 misses / 276 chain hits, 6000 diagonal.
+  Query interleaving leaves tested native trajectories/contact histories
+  unchanged. Owner-thread synchronous read; native external solver
+  allocation/threading limits remain.
+
+Upstream pinned [Box2D 2.4.1 GJK distance and shape cast](https://github.com/erincatto/box2d/blob/v2.4.1/src/collision/b2_distance.cpp),
+[broad-phase](https://github.com/erincatto/box2d/blob/v2.4.1/include/box2d/b2_broad_phase.h),
+[tree query](https://github.com/erincatto/box2d/blob/v2.4.1/include/box2d/b2_dynamic_tree.h).
+Measured targeted performance and full regression commands in PROGRESS.md.
 
 
 ## Native dynamic-body CCD and joints
@@ -554,8 +643,8 @@ shape mass) and actual shape inertia; no forced unit mass or fake kick.
 
 Current slice: actual circles, oriented boxes, arbitrary valid convex polygons, finite two-sided edges, one-sided asset-owned terrain chains and multi-fixture compounds, static/dynamic/kinematic
 bodies, real collisions/filter groups, impulse/force/torque, closest ray,
-raw solid contact snapshot, real non-response sensor overlap, bounded
-contact and overlap begin/persist/end, ECSDB and fixed schedule. Compound chain children, additional joint kinds, swept sensor queries, alternative
+native fixed-orientation convex shape casts, raw solid contact snapshot, real non-response sensor overlap, bounded
+contact and overlap begin/persist/end, ECSDB and fixed schedule. Compound chain children, additional joint kinds, explicit overlap-volume queries, alternative
 native/version-specific backends and Windows/macOS runtime tests remain
 future work. No networking/determinism or 100k rendered-game claim.
 See [PROGRESS.md](../PROGRESS.md) for measured benchmark cases and failures,

@@ -32,6 +32,10 @@ PhysicsWorld2D *physics2d_create(ecs::EcsWorld *,const scene::SceneComponents &,
 PhysicsStatus physics2d_destroy(PhysicsWorld2D *);
 PhysicsResult physics2d_step(PhysicsWorld2D *);
 PhysicsResult physics2d_raycast(PhysicsWorld2D *,const Ray2D &,PhysicsHit2D *);
+// Read-only translation at committed native poses. Ignores initially
+// overlapping fixture children; returns native geometric TOI (two-sided
+// edge/chain query, not one-sided solid collision response).
+PhysicsResult physics2d_sweep(PhysicsWorld2D *,const Sweep2D &,PhysicsHit2D *,ecs::EcsEntity ignore={});
 PhysicsResult physics2d_visit_contacts(PhysicsWorld2D *,PhysicsContactVisitor2D,void *);
 PhysicsResult physics2d_visit_overlaps(PhysicsWorld2D *,PhysicsOverlapVisitor2D,void *);
 // Optional last committed fixed-step pair diff, repeatable and stable.

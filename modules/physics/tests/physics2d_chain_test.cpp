@@ -58,6 +58,16 @@ void native_geometry_and_revision(){
     const auto back=ray2(w,{1,-2},{1,4});
     check(back.entity==ground&&back.normal.y<-.8f&&fabsf(back.position.y-.5f)<.001f,"Box2D 2.4 chain ray is two-sided, unlike solid contact");
     check(ray2(w,{21,4},{21,-2}).entity==second&&!ray2(w,{7,3},{7,-2}).hit&&!ray2(w,{1,4},{1,-2},2,1).hit,"shared asset translated, ghost noncolliding, filter");
+    p::Sweep2D cast{circle(.2f),{1,4},{1,-2},0,1,1};p::PhysicsHit2D sweep_hit{},back_sweep{},later{},ghost{};
+    check(p::physics2d_sweep(w,cast,&sweep_hit).status==p::PhysicsStatus::ok&&sweep_hit.entity==ground&&
+          sweep_hit.normal.y>.8f&&fabsf(sweep_hit.position.y-.5f)<.15f,"actual chain slope shape cast");
+    cast.from={1,-2};cast.to={1,4};
+    check(p::physics2d_sweep(w,cast,&back_sweep).status==p::PhysicsStatus::ok&&back_sweep.entity==ground&&back_sweep.normal.y<-.8f,"actual native two-sided chain sweep");
+    cast.from={-5,3};cast.to={-5,-2};
+    check(p::physics2d_sweep(w,cast,&later).status==p::PhysicsStatus::ok&&later.entity==ground&&fabsf(later.position.y)<.03f,"actual late chain child proxy");
+    cast.from={7,3};cast.to={7,-2};
+    check(p::physics2d_sweep(w,cast,&ghost).status==p::PhysicsStatus::ok&&!ghost.hit,"ghost has no shape cast target");
+    printf("Native chain swept slope fraction %.5f, backside %.5f; late child hit/ghost miss\n",double(sweep_hit.fraction),double(back_sweep.fraction));
     check(spy.added==2&&p::physics2d_stats(w).chain_segments==8,"one fixture per chain, actual segment budget, no rebuild");
     // Real sparse swap-reorder, rejected after chain gather, must restore
     // the committed index. Neither valid native chain is rebuilt on retry.

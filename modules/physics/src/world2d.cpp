@@ -1,6 +1,7 @@
 #include "world2d_internal.hpp"
 #include "compound_cache.hpp"
 #include "limits_internal.hpp"
+#include "polygon_geometry2d.hpp"
 #include "veingine/ecs/world.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/component.hpp"
@@ -52,12 +53,12 @@ bool config_valid2(const PhysicsConfig2D &c){
 }
 bool physics2d_backend_valid(const Backend2D &b){
     return b.version==physics_backend2d_abi&&b.size==sizeof(Backend2D)&&
-        !(b.capabilities&~(physics2d_rays|physics2d_contacts|physics2d_loads|physics2d_sensors|physics2d_ccd|physics2d_constraints|physics2d_edges|physics2d_compound|physics2d_polygons|physics2d_chains))&&b.create&&b.destroy&&b.add&&
+        !(b.capabilities&~(physics2d_rays|physics2d_contacts|physics2d_loads|physics2d_sensors|physics2d_ccd|physics2d_constraints|physics2d_edges|physics2d_compound|physics2d_polygons|physics2d_chains|physics2d_sweeps))&&b.create&&b.destroy&&b.add&&
         b.remove&&b.write&&b.read&&b.step&&bool(b.capabilities&physics2d_rays)==bool(b.raycast)&&
         bool(b.capabilities&physics2d_contacts)==bool(b.contacts)&&bool(b.capabilities&physics2d_loads)==bool(b.apply_load)&&
         bool(b.capabilities&physics2d_sensors)==bool(b.overlaps)&&bool(b.capabilities&physics2d_ccd)==bool(b.configure_ccd)&&
         bool(b.capabilities&physics2d_constraints)==bool(b.add_constraint)&&bool(b.capabilities&physics2d_constraints)==bool(b.remove_constraint)&&
-        bool(b.capabilities&physics2d_compound)==bool(b.add_compound)&&bool(b.capabilities&physics2d_polygons)==bool(b.add_polygon)&&bool(b.capabilities&physics2d_chains)==bool(b.add_chain);
+        bool(b.capabilities&physics2d_compound)==bool(b.add_compound)&&bool(b.capabilities&physics2d_polygons)==bool(b.add_polygon)&&bool(b.capabilities&physics2d_chains)==bool(b.add_chain)&&bool(b.capabilities&physics2d_sweeps)==bool(b.sweep);
 }
 PhysicsWorld2D *physics2d_create(ecs::EcsWorld *ecs,const scene::SceneComponents &scene,const PhysicsComponents &ids,
         const PhysicsConfig2D &config,const Backend2D &backend){
@@ -103,19 +104,55 @@ PhysicsStats2D physics2d_stats(const PhysicsWorld2D *w){
     return out;
 }
 uint32_t physics2d_capabilities(const PhysicsWorld2D *w){return w&&!w->faulted?w->backend.capabilities:0;}
+namespace {
+bool translation_valid(Vec2 from,Vec2 to){
+    const float x=to.x-from.x,y=to.y-from.y,length2=x*x+y*y;
+    // Native Box2D ray broadphase normalizes in float; its epsilon is
+    // FLT_EPSILON. Reject zero/underflow and nonrepresentable directions.
+    return isfinite(length2)&&length2>=FLT_EPSILON*FLT_EPSILON;
+}
+PhysicsStatus query_status(const PhysicsWorld2D &w,uint32_t capability,SensorRayMode mode){
+    if(w.busy)return PhysicsStatus::busy;
+    if(w.faulted)return PhysicsStatus::faulted;
+    if(!(w.backend.capabilities&capability)||(mode!=SensorRayMode::exclude&&!(w.backend.capabilities&physics2d_sensors)))return PhysicsStatus::unsupported;
+    return PhysicsStatus::ok;
+}
+PhysicsResult resolve_hit(PhysicsWorld2D &w,const BackendHit2D &hit,SensorRayMode mode,uint32_t group,uint32_t mask,uint32_t ignore,PhysicsHit2D *out){
+    if(!hit.hit){*out={};return {};}
+    if(!detail::valid_slot2(w,hit.slot)||hit.slot==ignore||!sensor_ray_matches(mode,w.slots[hit.slot].sensor)||
+       !(w.slots[hit.slot].body.group&mask)||!(w.slots[hit.slot].body.mask&group)||
+       !isfinite(hit.fraction)||hit.fraction<0||hit.fraction>1||!detail::finite2(hit.position)||!detail::finite2(hit.normal)||fabs(detail::squared2(hit.normal)-1)>64*double(FLT_EPSILON))return detail::fault2(w);
+    const auto e=w.slots[hit.slot].entity;
+    if(!ecs::ecs_alive(w.ecs,e)||!ecs::ecs_has(w.ecs,e,w.ids.body2d))return {PhysicsStatus::stale,e};
+    *out={e,hit.fraction,hit.position,hit.normal,true,w.slots[hit.slot].sensor};return {};
+}
+}
 PhysicsResult physics2d_raycast(PhysicsWorld2D *w,const Ray2D &ray,PhysicsHit2D *out){
     if(!w||!out||!sensor_ray_valid(ray.sensors)||!filter2d_valid(ray.group,ray.mask)||!detail::point_within2(w->config,ray.from)||
-       !detail::point_within2(w->config,ray.to)||detail::same2(ray.from,ray.to))return {PhysicsStatus::invalid,{}};
-    if(w->busy)return {PhysicsStatus::busy,{}};
-    if(w->faulted)return {PhysicsStatus::faulted,{}};
-    if(!(w->backend.capabilities&physics2d_rays)||(ray.sensors!=SensorRayMode2D::exclude&&!(w->backend.capabilities&physics2d_sensors)))return {PhysicsStatus::unsupported,{}};
+       !detail::point_within2(w->config,ray.to)||!translation_valid(ray.from,ray.to))return {PhysicsStatus::invalid,{}};
+    const auto status=query_status(*w,physics2d_rays,ray.sensors);if(status!=PhysicsStatus::ok)return {status,{}};
     BackendHit2D hit{};w->busy=true;const bool ok=w->backend.raycast(w->context,ray,&hit);w->busy=false;
     if(!ok)return detail::fault2(*w);
-    if(!hit.hit){*out={};return {};}
-    if(!detail::valid_slot2(*w,hit.slot)||!sensor_ray_matches(ray.sensors,w->slots[hit.slot].sensor)||!isfinite(hit.fraction)||hit.fraction<0||hit.fraction>1||!detail::finite2(hit.position)||
-       !detail::finite2(hit.normal))return detail::fault2(*w);
-    const auto e=w->slots[hit.slot].entity;
-    if(!ecs::ecs_alive(w->ecs,e)||!ecs::ecs_has(w->ecs,e,w->ids.body2d))return {PhysicsStatus::stale,e};
-    *out={e,hit.fraction,hit.position,hit.normal,true,w->slots[hit.slot].sensor};return {};
+    return resolve_hit(*w,hit,ray.sensors,ray.group,ray.mask,detail::none,out);
+}
+PhysicsResult physics2d_sweep(PhysicsWorld2D *w,const Sweep2D &query,PhysicsHit2D *out,ecs::EcsEntity ignore){
+    if(!w||!out||!sensor_ray_valid(query.sensors)||!filter2d_valid(query.group,query.mask)||
+       !detail::point_within2(w->config,query.from)||!detail::point_within2(w->config,query.to)||
+       !translation_valid(query.from,query.to)||!isfinite(query.angle)||!detail::collider_within2(w->config,query.shape))return {PhysicsStatus::invalid,{}};
+    const auto shape=query.shape.shape;
+    if(shape!=Shape2D::box&&shape!=Shape2D::circle&&shape!=Shape2D::polygon)return {PhysicsStatus::unsupported,{}};
+    if(shape==Shape2D::polygon){
+        const auto &l=w->config.limits;
+        if(!query.polygon||!detail::polygon_bounds2(*query.polygon,l.min_extent,l.max_extent,nullptr))return {PhysicsStatus::invalid,{}};
+    }else if(query.polygon)return {PhysicsStatus::invalid,{}};
+    const auto status=query_status(*w,physics2d_sweeps,query.sensors);if(status!=PhysicsStatus::ok)return {status,{}};
+    uint32_t ignored=detail::none;
+    if(ignore.generation){
+        if(!ecs::ecs_alive(w->ecs,ignore)||!ecs::ecs_has(w->ecs,ignore,w->ids.body2d)||(ignored=detail::slot_lookup(*w,ignore))==detail::none)
+            return {PhysicsStatus::stale,ignore};
+    }else if(ignore.index)return {PhysicsStatus::invalid,ignore};
+    BackendHit2D hit{};w->busy=true;const bool ok=w->backend.sweep(w->context,query,ignored,&hit);w->busy=false;
+    if(!ok)return detail::fault2(*w);
+    return resolve_hit(*w,hit,query.sensors,query.group,query.mask,ignored,out);
 }
 } // namespace veingine::physics

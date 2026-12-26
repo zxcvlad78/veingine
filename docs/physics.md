@@ -559,7 +559,7 @@ This policy uses official Bullet APIs; no vendored solver fork or stripped
 collision checks. Results are workload-specific real rigid body tests, not
 100,000 units in a full RTS or graphics/network frame rate.
 
-The 2D distance and revolute joints (introduced in ABI 3, current ABI 6) share the same ECS-local `ConstraintBodies` relation and bounded generation-qualified joint cache. `ConstraintBodies3D` remains a source-compatible alias. Do not attach both joint descriptors to a single entity; either world rejects that composition. See [Physics 2D](physics2d.md).
+The 2D distance and revolute joints (introduced in ABI 3, current ABI 7) share the same ECS-local `ConstraintBodies` relation and bounded generation-qualified joint cache. `ConstraintBodies3D` remains a source-compatible alias. Do not attach both joint descriptors to a single entity; either world rejects that composition. See [Physics 2D](physics2d.md).
 
 ## Actual convex collision mesh (introduced in ABI 5, current ABI 9)
 
@@ -812,7 +812,7 @@ for densely interacting convex bodies. The engine does not teleport or
 clamp those shapes to the ground.
 
 This is a verified first 3D backend, not the finished physics engine.
-The independently versioned 2D ABI 6 uses the same bounded parent-index/counting-scatter/sorted-child/cache owner implementation and common compound configuration, but true native Box2D fixtures and planar COM semantics. There is no 3D backend ABI or layout change. See [Physics 2D](physics2d.md).
+The independently versioned 2D ABI 7 uses the same bounded parent-index/counting-scatter/sorted-child/cache owner implementation and common compound configuration, but true native Box2D fixtures and planar COM semantics. There is no 3D backend ABI or layout change. See [Physics 2D](physics2d.md).
 
 Follow-up: other constraint types, articulated mechanisms, nested/static
 triangle compound semantics if required, additional rotating/multi-hit or
