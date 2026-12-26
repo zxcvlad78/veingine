@@ -211,3 +211,37 @@ appearance upload count, asset lookups and nonempty actual framebuffer
 coverage. The optional capture is native RGBA8 or float32 depth, respectively.
 The two distinct fixtures use the same ECS scene setup; PBR materials are
 tested separately by the earlier `--materials` option.
+
+## Frustum culling diagnostics
+
+The renderer tests local mesh bounds against frustum planes, using the
+transformed positive support vertex and double-precision conservative
+roundoff bound. The common visibility function recognizes exact affine
+structure and diagonal linear transforms once per box; zero homogeneous
+products and diagonal cross-terms do not need evaluation. Non-affine
+inputs retain the previous general calculation, and the same roundoff
+test remains in all paths. The selected extent has the same absolute-max
+value and single-NaN semantics without out-of-line libm calls. This does
+not add ECS bounds components or cache transforms, and neither changes
+asset lifetime nor weakens matrix/bounds validation.
+
+The real ECS fixture can place an authored visible grid and remaining
+objects beyond six clip planes. Mixed poses contain diagonal, rotated
+and nonuniformly scaled transforms. Independently uploaded mesh/texture
+resources remain interleaved as before:
+
+```sh
+./out/ecs3d/veingine_ecs_scene3d --instances 100000 --visible 1000 --variants 8 --legacy-texture --mixed-pose --profile-culling --frames 45 --size 512 --rgba visible.rgba
+./out/ecs3d/veingine_ecs_scene3d --instances 100000 --visible 1000 --variants 8 --legacy-texture --mixed-pose --profile-culling --frames 45 --size 512 --shadow --depth visible.f32
+```
+
+Omit `--visible` for the whole grid and `--mixed-pose` for diagonal
+transforms. The benchmark checks the submitted and culled entity counts,
+triangles, draw batches, appearance streams and actual color/depth
+coverage. `--profile-culling` copies the real committed ECS transforms
+and borrows the resident mesh bounds while the fixture retains its leases,
+outside the measured frame loop; it separately times invertibility
+and visibility checks over those same objects. This optional diagnostic
+memory is not production renderer scratch. Direct probe timings are
+not full-frame timings; offscreen test geometry does not simulate game
+logic or measure owner GPU performance.

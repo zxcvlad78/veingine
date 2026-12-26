@@ -99,36 +99,67 @@ bool frustum_create(Frustum *out, const float m[16]) {
     *out = f;
     return true;
 }
-bool frustum_visible(const Frustum &f, const Bounds3D &b, const float m[16]) {
-    for (const auto &p : f.planes) {
+namespace {
+enum class PlaneTransform {identity,diagonal,affine,general};
+// fmax(abs(lo),abs(hi)) including its single-NaN semantics. This is
+// the rejection hot path; avoid three out-of-line libm calls per box.
+float absolute_extent(float lo,float hi){
+    lo=fabsf(lo);hi=fabsf(hi);
+    return lo>=hi||isnan(hi)?lo:hi;
+}
+// Specialize structure once per box, not once per transformed coefficient.
+// Exactly the same support point and conservative roundoff test in every path.
+template<PlaneTransform mode>
+bool visible(const Frustum &f,const Bounds3D &b,const float *m){
+    for(const auto &p:f.planes){
         double local[4];
-        for (unsigned j = 0; j < 4; ++j)
-            local[j] =
-                m ? p[0] * m[j * 4] + p[1] * m[j * 4 + 1] + p[2] * m[j * 4 + 2] + p[3] * m[j * 4 + 3] : p[j];
-        // Positive supporting vertex gives the maximum signed plane distance.
-        double distance = local[3];
-        for (unsigned axis = 0; axis < 3; ++axis)
-            distance += local[axis] * (local[axis] >= 0 ? b.max[axis] : b.min[axis]);
-        if (distance < 0) {
-            // Bound cancellation in the local-plane transform as well as the
-            // support-point sum. Only possible rejections need this calculation.
-            double magnitude = 0;
-            for (unsigned j = 0; j < 4; ++j) {
-                double terms = fabs(p[j]);
-                if (m) {
-                    terms = 0;
-                    for (unsigned k = 0; k < 4; ++k)
-                        terms += fabs(p[k] * m[j * 4 + k]);
-                }
-                const double extent = j < 3 ? fmax(fabs(b.min[j]), fabs(b.max[j])) : 1;
-                magnitude += terms * extent;
+        if constexpr(mode==PlaneTransform::identity){
+            for(unsigned j=0;j<4;++j)local[j]=p[j];
+        }else if constexpr(mode==PlaneTransform::diagonal){
+            local[0]=p[0]*m[0];local[1]=p[1]*m[5];local[2]=p[2]*m[10];
+            local[3]=p[0]*m[12]+p[1]*m[13]+p[2]*m[14]+p[3];
+        }else{
+            for(unsigned j=0;j<4;++j){
+                local[j]=p[0]*m[j*4]+p[1]*m[j*4+1]+p[2]*m[j*4+2];
+                if constexpr(mode==PlaneTransform::general)local[j]+=p[3]*m[j*4+3];
             }
-            // Each term passes through at most two products and a short sum;
-            // 16 epsilons conservatively cover these rounding operations.
-            if (distance < -16 * DBL_EPSILON * magnitude)
-                return false;
+            if constexpr(mode==PlaneTransform::affine)local[3]+=p[3];
+        }
+        // Positive supporting vertex gives the maximum signed plane distance.
+        double distance=local[3];
+        for(unsigned axis=0;axis<3;++axis)
+            distance+=local[axis]*(local[axis]>=0?b.max[axis]:b.min[axis]);
+        if(distance<0){
+            // Preserve the sum of absolute product magnitudes used by the
+            // original cancellation bound. Structural zero products and the
+            // homogeneous scale of one are exact for finite inputs.
+            double magnitude=0;
+            for(unsigned j=0;j<4;++j){
+                double terms{};
+                if constexpr(mode==PlaneTransform::identity)terms=fabs(p[j]);
+                else if constexpr(mode==PlaneTransform::diagonal){
+                    if(j<3)terms=fabs(p[j]*m[j*5]);
+                    else terms=fabs(p[0]*m[12])+fabs(p[1]*m[13])+fabs(p[2]*m[14])+fabs(p[3]);
+                }else{
+                    terms=fabs(p[0]*m[j*4])+fabs(p[1]*m[j*4+1])+fabs(p[2]*m[j*4+2]);
+                    if constexpr(mode==PlaneTransform::general)terms+=fabs(p[3]*m[j*4+3]);
+                    else if(j==3)terms+=fabs(p[3]);
+                }
+                const double extent=j<3?absolute_extent(b.min[j],b.max[j]):1;
+                magnitude+=terms*extent;
+            }
+            if(distance < -16*DBL_EPSILON*magnitude)return false;
         }
     }
     return true;
+}
+}
+bool frustum_visible(const Frustum &f,const Bounds3D &b,const float m[16]){
+    if(!m)return visible<PlaneTransform::identity>(f,b,m);
+    if(m[3]!=0||m[7]!=0||m[11]!=0||m[15]!=1)
+        return visible<PlaneTransform::general>(f,b,m);
+    if(m[1]==0&&m[2]==0&&m[4]==0&&m[6]==0&&m[8]==0&&m[9]==0)
+        return visible<PlaneTransform::diagonal>(f,b,m);
+    return visible<PlaneTransform::affine>(f,b,m);
 }
 } // namespace veingine::renderer3d

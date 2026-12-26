@@ -6,6 +6,7 @@
 #include "veingine/scene/hierarchy.hpp"
 #include "veingine/renderer3d/system.hpp"
 #include "veingine/renderer3d/shadow.hpp"
+#include "visibility_probe.hpp"
 #include "veingine/renderer3d/asset.hpp"
 #include "veingine/assets/server.hpp"
 #include "veingine/graphics/asset.hpp"
@@ -45,12 +46,18 @@ bool spawn(e::EcsWorld *w,const s::SceneComponents &scene,e::EcsComponent compon
 }
 }
 int main(int argc,char **argv){
-    uint32_t count=4096,frames=30,side=512,material_count=0,cache_entries=0,variant_count=1;
-    const char *capture=nullptr;bool uniform=false,legacy_texture=false,cache_explicit=false,shadow_mode=false,depth_capture=false;
+    uint32_t count=4096,frames=30,side=512,material_count=0,cache_entries=0,variant_count=1,visible_count=0;
+    const char *capture=nullptr;bool uniform=false,legacy_texture=false,cache_explicit=false,shadow_mode=false,depth_capture=false,visible_explicit=false,mixed_pose=false,profile_culling=false;
     for(int i=1;i<argc;++i){
         if(!strcmp(argv[i],"--uniform"))uniform=true;
         else if(!strcmp(argv[i],"--legacy-texture"))legacy_texture=true;
         else if(!strcmp(argv[i],"--shadow"))shadow_mode=true;
+        else if(!strcmp(argv[i],"--mixed-pose"))mixed_pose=true;
+        else if(!strcmp(argv[i],"--profile-culling"))profile_culling=true;
+        else if(!strcmp(argv[i],"--visible")&&i+1<argc&&!visible_explicit){
+            if(!ex::bounded_decimal(argv[++i],100000,&visible_count))return 2;
+            visible_explicit=true;
+        }
         else if(!strcmp(argv[i],"--variants")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&variant_count))return 2;}
         else if(!strcmp(argv[i],"--materials")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&material_count))return 2;}
         else if(!strcmp(argv[i],"--cache-entries")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&cache_entries))return 2;cache_explicit=true;}
@@ -60,9 +67,11 @@ int main(int argc,char **argv){
         else if(!strcmp(argv[i],"--size")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],2048,&side))return 2;}
         else return 2;
     }
+    if(!visible_explicit)visible_count=count;
+    if(!visible_count||visible_count>count||variant_count>visible_count||material_count>visible_count)return 2;
     if((capture&&depth_capture!=shadow_mode)||!count||!frames||!side||!variant_count||variant_count>count||
        (variant_count>1&&material_count)||material_count>count||(material_count&&(legacy_texture||shadow_mode))||
-       (cache_explicit&&!material_count))return 2;
+       (cache_explicit&&!material_count)||(profile_culling&&material_count))return 2;
     if(!cache_explicit)cache_entries=material_count;
     p::Window window{};p::WindowError we{};g::RenderError error{};
     if(!p::window_open(&window,{"ECS 3D appearance benchmark",int(side),int(side),3,3,0,true,false},&we)){
@@ -140,14 +149,33 @@ int main(int argc,char **argv){
         if(!spawn(world,scene,ids.camera,&camera_value,{0,0,3},&camera)||
            !spawn(world,scene,ids.light,&light,{0,0,0},&sun))break;
         failure="bulk spawn and hierarchy";
-        const uint32_t width=uint32_t(ceil(sqrt(double(count))));const float spacing=2.8f/width;
+        const uint32_t width=uint32_t(ceil(sqrt(double(visible_count))));const float spacing=2.8f/width;
         r::MeshRenderer appearance{};appearance.mesh=meshes[0];
         const void *values[]{&appearance};
         if(e::ecs_spawn_many_values(world,{&ids.mesh,1},values,count,entities)!=e::ECS_OK)break;
         bool positioned=true;
         for(uint32_t i=0;i<count;++i){
-            s::Transform transform{};transform.translation={(float(i%width)+.5f)*spacing-1.4f,(float(i/width)+.5f)*spacing-1.4f,0};
+            s::Transform transform{};
+            const uint32_t cell=i%visible_count;
+            transform.translation={(float(cell%width)+.5f)*spacing-1.4f,(float(cell/width)+.5f)*spacing-1.4f,0};
             transform.scale={spacing*.9f,spacing*.9f,1};
+            if(mixed_pose&&i%3){
+                const float half_angle=.2f+float(i%7)*.07f;
+                transform.rotation={i%3==1?sinf(half_angle):0,0,i%3==2?sinf(half_angle):0,cosf(half_angle)};
+                transform.scale={spacing*.62f,spacing*.75f,1};
+            }
+            // A fixed camera sees the first authored grid. All other real
+            // meshes occupy grids well beyond distinct clip planes.
+            if(i>=visible_count){
+                switch(i%6){
+                    case 0:transform.translation.x-=8;break;
+                    case 1:transform.translation.x+=8;break;
+                    case 2:transform.translation.y-=8;break;
+                    case 3:transform.translation.y+=8;break;
+                    case 4:transform.translation.z=10;break;
+                    case 5:transform.translation.z=-30;break;
+                }
+            }
             auto authored=appearance;authored.mesh=meshes[i%variant_count];
             if(material_count)authored.material=materials[i%material_count];
             else if(legacy_texture)authored.albedo=textures[i%variant_count];
@@ -166,7 +194,7 @@ int main(int argc,char **argv){
         if(!shadow_mode){g::target_bind(&target);glViewport(0,0,int(side),int(side));glEnable(GL_DEPTH_TEST);}
         const r::ShadowView shadow_view{{0,0,0},3,3,4,.001f,true};
         const uint32_t groups=material_count?material_count:variant_count;
-        const uint32_t varying_count=shadow_mode||uniform?0u:count/groups>=2?count:2*(count%groups);
+        const uint32_t varying_count=shadow_mode||uniform?0u:visible_count/groups>=2?visible_count:2*(visible_count%groups);
         constexpr uint32_t warmup=5;
         uint32_t frame=0;
         for(;frame<frames+warmup;++frame){
@@ -179,10 +207,10 @@ int main(int argc,char **argv){
             g::render_finish();
             if(!ex::elapsed_ns(start,&elapsed))break;
             const auto stats=shadow_mode?r::shadow_stats(shadow):r::render_stats(scratch);
-            if(stats.submitted!=count||stats.culled||stats.unavailable||stats.triangles!=count||
+            if(stats.submitted!=visible_count||stats.culled!=count-visible_count||stats.unavailable||stats.triangles!=visible_count||
                stats.draw_calls!=groups||stats.appearance_instances!=varying_count||
                stats.mesh_lookups!=(variant_count==1?1u:count)||
-               (legacy_texture&&stats.albedo_lookups!=(variant_count==1?1u:count))||
+               (legacy_texture&&stats.albedo_lookups!=(variant_count==1?1u:shadow_mode?visible_count:count))||
                (material_count&&cache_entries>=material_count&&(stats.material_lookups!=material_count||
                   stats.material_resolutions!=material_count||stats.material_dependency_lookups!=uint64_t(material_count)*3)))break;
             if(frame>=warmup){samples[frame-warmup]=submit;complete[frame-warmup]=elapsed;}
@@ -215,14 +243,22 @@ int main(int argc,char **argv){
         qsort(samples,frames,sizeof(uint64_t),ex::compare_samples<uint64_t>);
         qsort(complete,frames,sizeof(uint64_t),ex::compare_samples<uint64_t>);
         const auto stats=shadow_mode?r::shadow_stats(shadow):r::render_stats(scratch);
-        printf("ECS 3D: shadow=%u instances=%u frames=%u uniform=%u materials=%u cache_entries=%u variants=%u legacy_texture=%u draws=%u appearance_instances=%u appearance_bytes=%llu covered_pixels=%u scratch_bytes=%zu "
+        printf("ECS 3D: shadow=%u instances=%u visible=%u culled=%u mixed_pose=%u frames=%u uniform=%u materials=%u cache_entries=%u variants=%u legacy_texture=%u draws=%u appearance_instances=%u appearance_bytes=%llu covered_pixels=%u scratch_bytes=%zu "
             "mesh_lookups=%llu albedo_lookups=%llu material_lookups=%llu palette_lookups=%llu material_resolutions=%llu material_dependency_lookups=%llu "
             "submit_p50_ms=%.3f p95_ms=%.3f complete_p50_ms=%.3f p95_ms=%.3f\n",
-            unsigned(shadow_mode),count,frames,unsigned(uniform),material_count,cache_entries,variant_count,unsigned(legacy_texture),stats.draw_calls,stats.appearance_instances,(unsigned long long)stats.appearance_bytes,colored,stats.allocated_bytes,
+            unsigned(shadow_mode),count,stats.submitted,stats.culled,unsigned(mixed_pose),frames,unsigned(uniform),material_count,cache_entries,variant_count,unsigned(legacy_texture),stats.draw_calls,stats.appearance_instances,(unsigned long long)stats.appearance_bytes,colored,stats.allocated_bytes,
             (unsigned long long)stats.mesh_lookups,(unsigned long long)stats.albedo_lookups,(unsigned long long)stats.material_lookups,
             (unsigned long long)stats.palette_lookups,(unsigned long long)stats.material_resolutions,(unsigned long long)stats.material_dependency_lookups,
             double(samples[ex::percentile_index(frames,50)])/1e6,double(samples[ex::percentile_index(frames,95)])/1e6,
             double(complete[ex::percentile_index(frames,50)])/1e6,double(complete[ex::percentile_index(frames,95)])/1e6);
+        failure="isolated matrix/visibility CPU profile";
+        if(profile_culling){
+            const r::View3D view{{0,0,3},{0,0,2},{0,1,0},camera_value.vertical_fov,camera_value.aspect,
+                camera_value.near_plane,camera_value.far_plane};
+            r::Matrix4 vp{};
+            if(!(shadow_mode?r::shadow_view_projection(&vp,{0,0,1},shadow_view,int(side)):r::camera3d_matrix(&vp,view))||
+               !profile_visibility(world,scene,ids,server,mesh_type,vp,entities,count,visible_count,frames,samples,complete))break;
+        }
         ok=true;
     }while(false);
     if(!ok)fprintf(stderr,"ECS 3D benchmark: %s (%s)\n",failure,error.message);
