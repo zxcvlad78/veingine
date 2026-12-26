@@ -24,10 +24,11 @@
   shapes, staged native validation, authored COM and real reload/query tests.
 - [x] Jolt: static front-face triangle mesh, AssetServer shared BVH, explicit
   face policy, quantization preflight and sleeping-support lifecycle.
-- [ ] Jolt: устранить остаточные ghost contacts на большом planar triangle
-  grid (100k тел, исходный предел дрейфа 1 мм, сейчас тест не пройден).
-  Минимальный repro конкретного стыка/вершины, native solver policy и
-  authored terrain chunks, без ослабления критериев или фиктивных контактов.
+- [x] Jolt: остаточный sphere/triangle ghost contact, реальный native repro,
+  консервативный выбор подтверждённого face contact только в той же плоскости.
+  Исходная сетка 100k тел / 131072 triangles: 0.000000m lateral drift,
+  1mm критерий сохранён. Истинные углы/края и overflow tested; не означает
+  универсальную гарантию всех mesh/shape workloads или 60Hz игры.
 - [ ] Jolt: расширять заявленные capabilities только реальными операциями
   (CCD, contacts с настоящими
   нормалями/импульсами, positive outward hull margin and compound assets). Уменьшить

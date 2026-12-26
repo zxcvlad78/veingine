@@ -81,6 +81,8 @@ bool query_overlap(void *,const OverlapQuery3D &,uint32_t,BackendVolumeVisitor,v
 bool overlaps(void *,BackendOverlapVisitor,void *);
 bool add_native_body(Context &,uint32_t,const RigidBody3D &,const JPH::Shape *,const BodyState3D &,bool);
 bool create_meshes(Context &,const MeshColliderConfig3D &);
+void collide_mesh(const JPH::Body &,const JPH::Body &,JPH::Mat44Arg,JPH::Mat44Arg,
+                  JPH::CollideShapeSettings &,JPH::CollideShapeCollector &,const JPH::ShapeFilter &);
 bool triangle_input(const Collider3D &,const assets::MeshData &,uint32_t max_vertices,uint32_t max_triangles);
 JPH::RefConst<JPH::Shape> make_triangle(const Context &,const assets::MeshData &);
 bool wake_neighbours(Context &,uint32_t slot);

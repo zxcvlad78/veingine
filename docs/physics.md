@@ -778,6 +778,9 @@ every native decompressed triangle must satisfy the same minimum-altitude /
 float-normal validation as the authored geometry. Native quantization can
 therefore reject a source that is otherwise valid for Bullet. See the
 [Jolt backend guide](physics-jolt.md#asset-owned-static-triangle-surfaces).
+V193 preserves the native enhanced edge collector while reducing only
+redundant exact coplanar sphere/mesh contacts with a proven native face
+witness; [limits and measured regression](physics-jolt.md#spheremesh-native-face-witness-reduction-v193).
 
 ### Geometry edits and sleeping contact support
 

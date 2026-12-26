@@ -177,6 +177,7 @@ void *create(const PhysicsConfig &cfg){
         settings.mNumPositionSteps=cfg.solver_iterations;
         c->system.SetPhysicsSettings(settings);
         c->system.SetGravity(vec(cfg.gravity));
+        if(c->front_face_triangles)c->system.SetSimCollideBodyVsBody(collide_mesh);
         if(!create_meshes(*c,cfg.mesh_colliders)||!create_joints(*c,cfg.max_constraints)){
             destroy_joints(*c);destroy_meshes(*c);delete c;delete[] slots;release_runtime();return nullptr;
         }

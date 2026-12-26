@@ -576,8 +576,103 @@ At 100,000 dynamic spheres over the larger 640m-class grid, the identical
 the native enhanced internal-edge collector. Worst body 35602 moved from
 (-92.250000, -69.750000) to (-92.367424, -69.868034) in XZ. The separate trial disabling
 native manifold reduction on mesh pairs worsened drift to 0.181604 m,
-so it was discarded. This is a known native solver/large-grid stability
-limitation, not a 100k success or a performance result. Next: isolate the
-worst seam/vertex contact in a minimal reproducer, then compare native
-contact policies and authored terrain chunking without hiding drift or
-relaxing the existing 1 mm limit.
+so it was discarded. This was a native solver/large-grid stability limitation, not a V192
+100k success or a performance result. The reproduced sphere/mesh seam defect
+is addressed in V193 below.
+
+
+## Sphere/mesh native face-witness reduction (V193)
+
+The precise defect is reproducible with just one Jolt sphere at
+(-92.25, 4, -69.75), radius 0.4m, on the full 638m grid, without Veingine's
+ECS, assets or any other dynamic bodies. A native contact listener reproduced
+0.166494772m drift. At landing the SDK's enhanced internal edge collector
+forwarded two actual candidates: one face axis (0,-1,0) at depth
+-0.0078392m and one near-face internal edge axis (0.00985756,-0.999903,
+0.00985756) at depth -0.00787887m. Native manifold reduction averaged them
+to (-0.0049289,0.999976,-0.0049289) in the solver's floor-to-sphere
+orientation, producing lateral velocity -0.05515876m/s on each X/Z axis
+from a vertical fall. SDK default active-edge mode without enhanced
+collection (0.772473m drift) and a zero movement-direction hint (1.096595m
+drift, even with vertical normal but multiple off-axis points) were tested
+and rejected; neither is the fix.
+
+The engine retains the existing enhanced collector and native solver.
+Only in a world enabling the explicit triangle policy, its pair collision
+callback wraps the native results for a solid sphere versus a static mesh.
+If an actual native hit confirms the sphere-centre projection onto its
+decoded CCW triangle, its projected point is inside the real triangle,
+and its native axis/point match the geometric projection within the float
+roundoff bound (16 float epsilons, scaled for position), the redundant
+other hit may be omitted **only** on the exact same oriented plane and
+native material, with no deeper separation/penetration than the face
+witness beyond numerical roundoff. Plane tests use double over native
+face vertices, with no distance/angle seam welding or terrain flattening.
+Among equivalent face witnesses keep the deepest actual native hit.
+No existing contact's normal, point, penetration depth, subshape ID or
+face vertices is changed, and no contact is invented.
+
+The bounded stack collector buffers at most eight final native hits per
+pair. On overflow or external collision context it forwards all native
+results unchanged in original order. There is no retained per-body state,
+heap allocation by the wrapper, global terrain scan, or query invocation.
+Other primitives/hulls, sensors and non-mesh worlds keep the original
+native path. Distinct planes (including corners, different heights),
+different native materials and real exposed edges without an actual face
+witness are not suppressed. This conservative policy does not promise to
+fix every dense or rotated manifold: if proof fails or the bound overflows,
+the SDK's ordinary enhanced edge behavior is retained.
+
+Actual native regression tests: the same static mesh's perpendicular
+floor/wall both appear in a single solver tick, sphere stops at x=0.60000
+and y=0.40000. An exposed edge with no supporting face still produces
+inclined contact and moves the sphere to x=0.16992, y=0.33983. A densely
+tessellated fixture returns 32 native candidates; overflow passes every
+candidate, in order, with exactly the original native points/axes/IDs/depth
+and supporting faces. Two distinct shallow planes with about 0.57 degree
+angle retain both original native hits, with all fields and faces unchanged.
+The existing U-shaped gap, slope, sensor, query and
+asset lifecycle tests still pass.
+
+### Reproduce and measure
+
+The example can select a contiguous subset of the original grid's bodies
+while retaining its exact terrain and spawn coordinates. Reference count
+and first index are explicit test inputs, not runtime game data:
+
+```sh
+./out/physics-demo/veingine_physics_demo --jolt --bodies 1 --ticks 180 \
+  --triangle-grid 256 --triangle-front-faces --grid-reference-bodies 100000 \
+  --grid-first-body 35601 --solver-pairs 128 --solver-contacts 128 \
+  --solver-scratch-kib 4096 --profile-solver
+```
+
+With only the new callback disabled in the same example build, this ECS
+subset fails its original <=1mm drift threshold (0.001543m). With the
+callback enabled, it passes with reported drift 0.000000m. Direct SDK
+diagnostic above reproduces the exact original 100k worst drift; native
+insertion order influences the subset trajectory but both baselines fail.
+
+Repeated actual full grid benchmarks, 131072 triangles, 66049 vertices,
+180 fixed ticks with first 20 excluded, serial pinned Cloud, same compiler,
+budgets/geometry/body count and native SDK. Baseline/candidate alternated
+for 10k, each two processes. Values are median of per-process percentiles,
+not full game FPS; native sleep policy means the steady median is settled-heavy.
+
+| Version | Dynamic bodies | Fixed p50 / p95 ms | Cold tick ms | Native prepare ms | Core bytes | RSS KiB range | Drift |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| V192 policy (callback disabled) | 10,000 | 1.613 / 11.171 | 152.670 | 138.566 | 2,452,121 | 40,824–40,908 | 0.000945m |
+| V193 | 10,000 | 1.576 / 9.925 | 173.381 | 159.340 | 2,452,121 | 40,724–40,764 | 0.000000m |
+| V193 | 100,000 | 20.537 / 167.814 | 353.393 | 139.799 | 24,249,625 | 175,516–175,576 | 0.000000m |
+
+All bodies satisfy the original settling/speed/1mm drift criteria; both
+100k candidate runs succeed, the equivalent baseline repeats its 0.166495m
+failure (no successful timing comparison claimed). Jolt's actual solver
+median for the settled-heavy 100k run is ~10 microseconds; the adapter and
+consumer capture the remaining actual fixed-step work (~18ms median).
+The active-phase p95 is still far from 60Hz; across the earlier and final
+100k candidate runs individual p95 ranged 144–181ms. The 10k median decreased
+slightly (~2.3%) and p95 decreased (~11.2%) on these final runs; the earlier
+trial had +4.5% median and ~17% lower p95. The timing varies; no universal
+speed improvement is claimed. This confirms the formerly failing grid fixture, not
+100k full RTS units, all active bodies or a ready game.

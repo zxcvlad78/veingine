@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V192 — Jolt static AssetServer triangle surfaces (27.12.2026). Ранее записанные
+Текущий проверенный срез: V193 — Jolt sphere/mesh seam contact reduction (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -17,11 +17,22 @@
   constraints/CCD/compound/asset geometry; Jolt 5.7.0 — opt-in 3D backend, primitive sweeps/volumes/sensors, point/fixed constraints, batched native insertion;
   asset convex hull and explicit static CCW triangle surfaces at zero outward margin;
   public contact manifold, CCD, positive hull margin, compound ещё не реализованы.
-  100k large-grid seam stability пока не подтверждена.
+  проверенный 100k sphere/mesh planar-grid fixture теперь проходит без
+  измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний verified build: 90/90 CPU, 90/90 ASan/UBSan, 3/3 реальный
+- Последний verified build: 91/91 CPU, 91/91 ASan/UBSan, 3/3 реальный
   SDL/Mesa GL. Видеокарта владельца и текущий бинарник не затронуты.
+
+### 27 декабря 01:17 — V193: устранение ghost contact сферы на стыках mesh
+
+- Реальный источник дефекта: отдельная нативная Jolt 5.7.0 симуляция (без ECS/asset pipeline/других тел) с тем же full grid 638m/131072 triangles, sphere r=.4m в (-92.25,4,-69.75), 180 ticks: дрейф 0.166494772m, совпадает с worst-case 100k V192. Native listener на tick51 увидел face axis (0,-1,0) depth -0.0078392m и near-face edge axis (0.00985756,-0.999903,0.00985756) depth -0.00787887m. Native manifold усреднил нормаль в (-0.0049289,0.999976,-0.0049289) floor→sphere; из чисто вертикального падения появилась скорость X/Z -0.05515876 m/s. Default active-edge без enhanced (0.772473m) и zero movement hint (1.096595m: вертикальная нормаль, но лишние off-axis points) отвергнуты. Не изменять depth/normal или искусственно гасить скорость.
+- `modules/physics/src/jolt_sphere_mesh.cpp`: только simulation solid sphere vs static Mesh при explicit front-face triangle world, штатный SDK enhanced collector остаётся. Native candidate является face witness лишь если проекция центра реально внутри decoded triangle, native axis и point согласованы в пределах FP roundoff (16 float eps). Избыточный контакт отбрасывается только на *точной* той же ориентированной плоскости (double проверки), с тем же native material и не более глубоким native penetration за пределами roundoff. Выбранный contact остаётся реальным, points/normal/depth/subshape IDs/faces не подменяются. Bounded stack 8 native candidates; overflow/внешний context passthrough всех native hits в исходном порядке. Без per-body storage, новых heap alloc, скрытых настроек, ABI и ECSDB изменений. Другие shapes/sensors/queries и worlds без mesh используют SDK как раньше.
+- Реальные тесты: один mesh содержит floor и wall, оба actual solver contacts в одном tick, sphere x=.60000/y=.40000; открытый edge без witness оставляет наклонный контакт и движение x=.16992/y=.33983; две близкие, но различающиеся плоскости (`Distinct shallow planes`) сохраняют обе native contact rows; 32 native candidates в dense geometry проходят overflow побитово по geometry/IDs/order, без обрезания. U-gap, slope, reload/sleep, ray/sweep/volume, sensor, joint/mesh lifetime не изменились. Native contact listener только в тестах, public solver manifold/impulse capability ещё нет.
+- Example: `--grid-reference-bodies 100000 --grid-first-body 35601 --bodies 1 --triangle-grid 256` воспроизводит исходную геометрию/координаты без остальных тел. Исходный backend (только новый callback выключен при том же build) fail с drift .001543m, исправленный 0.000000m. Пять невалидных CLI комбинаций отвергнуты exit2.
+- A/B Release pinned Cloud CPU, 2 counterbalanced processes/mode 10k dynamic bodies, 180 ticks/20 warmup, одна сетка 131072 triangles/66049 vertices, core 2452121B, source3951257B. Старый p50/p95 1.613/11.171ms, новый 1.576/9.925ms; исходный drift .945mm, новый 0.000000m. 100k baseline повторно fail .166495m; 2 полных candidate runs с original settling/speed/1mm criteria проходят с drift 0.000000m: median p50/p95 20.537/167.814ms, cold353.393ms, one native prepare139.799ms, core24249625B, RSS175516–175576KiB. Не выдавать за ready 100k RTS или 60Hz, active-frame p95 остаётся высоким; dense overflow/non-sphere/недоказанная копланарность сохраняют native policy, универсальной гарантии ghost-free всех mesh нет.
+- Проверки: standalone Jolt Release Werror 7/7, aggregate Werror 91/91, ASan/UBSan 91/91 официальный SDK instrumented; LSan отдельно недоступен в Cloud ptrace. 19/19 физических демо, 3/3 реальный SDL/Mesa GL (physics OFF, Cloud, не GPU владельца); 11 skin RGBA идентичны V192, menu20/614400 и full8/1024000 differing RGB pixels, фактические кадры проверены. Cloud client/server SHA равны V192; 9 timber / 27.70s, 9 contacts/99 particles, 121 draw starts min554.185ms cap60 PASS, dedicated60 ticks/2405 entities/dropped0 transport disabled. Бинарник владельца/GPU не затрагивались. Windows/macOS/WAN/.NET runtime не перепроверялись.
+- Далее native Jolt compound collider (реальные primitive/convex children, shared asset geometry + authored root COM, transactional lifecycle), CCD, genuine native contacts, ECSDB Lua runtime query. Editor после стабилизации ядра.
 
 ### 27 декабря 00:51 — V192: Jolt static CCW triangle assets
 

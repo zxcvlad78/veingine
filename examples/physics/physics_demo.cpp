@@ -236,6 +236,7 @@ int main(int argc,char **argv){
     uint32_t bodies=64,ticks=180,release_mm=0,mesh_shapes=0,mesh_margin_mm=20,triangle_grid=0,compound_children=0,compound_gap_mm=0,sensor_stride=0,ccd_stride=0,ccd_threshold_mm=0,ccd_radius_mm=0,sweep_probes=0,volume_probes=0,volume_broad_repeats=0;bool track=false,profile=false,single_batch=false,compound_mesh=false;
     p::ConstraintKind3D joints=p::ConstraintKind3D::invalid;
     bool use_jolt=false,triangle_front_faces=false;
+    uint32_t grid_reference_bodies=0,grid_first_body=0;
     p::SolverResources3D resources{};
 
     for(int i=1;i<argc;++i){
@@ -244,6 +245,8 @@ int main(int argc,char **argv){
         else if(!strcmp(argv[i],"--mesh-shapes")&&i+1<argc){if(!veingine::examples::bounded_decimal(argv[++i],10000,&mesh_shapes)||!mesh_shapes)return 2;}
         else if(!strcmp(argv[i],"--mesh-margin-mm")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],1000,&mesh_margin_mm))return 2;}
         else if(!strcmp(argv[i],"--triangle-grid")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],256,&triangle_grid)||!triangle_grid)return 2;}
+        else if(!strcmp(argv[i],"--grid-reference-bodies")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&grid_reference_bodies)||!grid_reference_bodies)return 2;}
+        else if(!strcmp(argv[i],"--grid-first-body")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],99999,&grid_first_body))return 2;}
         else if(!strcmp(argv[i],"--triangle-front-faces"))triangle_front_faces=true;
         else if(!strcmp(argv[i],"--compound-children")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],8,&compound_children)||!compound_children)return 2;}
         else if(!strcmp(argv[i],"--compound-mesh"))compound_mesh=true;
@@ -277,7 +280,8 @@ int main(int argc,char **argv){
             else return 2;
         }else return 2;
     }
-    if((triangle_front_faces&&(!triangle_grid||!use_jolt))||
+    if((grid_first_body&&!grid_reference_bodies)||(grid_reference_bodies&&(!triangle_grid||bodies>grid_reference_bodies||grid_first_body>grid_reference_bodies-bodies))||
+       (triangle_front_faces&&(!triangle_grid||!use_jolt))||
        (triangle_grid&&use_jolt&&!triangle_front_faces)||
        (compound_gap_mm&&!compound_children)||(release_mm&&!track)||mesh_shapes>bodies||(mesh_shapes&&triangle_grid)||(compound_children&&mesh_shapes)||(compound_mesh&&(!compound_children||triangle_grid)))return 2;
     const bool constrained=joints!=p::ConstraintKind3D::invalid;
@@ -320,7 +324,7 @@ int main(int argc,char **argv){
         if(!d.samples||(target_count&&(!d.probe_targets||!d.probe_samples))||(sensors&&!d.sensor_expected)||(triangle_grid&&!d.grid_origins)||(profile&&(!d.solver_samples||!d.adapter_samples))||!d.ecs||!d.hierarchy||s::scene_register(d.ecs,&scene)!=e::ECS_OK||
            p::physics_register(d.ecs,scene,&ids)!=e::ECS_OK||
            e::ecs_reserve(d.ecs,{&ids.body,1},bodies+1+sensors)!=e::ECS_OK)break;
-        const uint32_t side=uint32_t(ceil(sqrt(double(bodies))));const float child_spacing=compound_mesh?1.5f:.9f;const float compound_gap=compound_gap_mm?float(compound_gap_mm)*.001f:compound_mesh?3.5f:1.5f;const float spacing=compound_children?float(compound_children)*child_spacing+compound_gap:mesh_shapes?3.f:1.5f;const float extent=(mesh_shapes||compound_children)?float(side)*spacing*.5f+2:float(side)+2;
+        const uint32_t side=uint32_t(ceil(sqrt(double(grid_reference_bodies?grid_reference_bodies:bodies))));const float child_spacing=compound_mesh?1.5f:.9f;const float compound_gap=compound_gap_mm?float(compound_gap_mm)*.001f:compound_mesh?3.5f:1.5f;const float spacing=compound_children?float(compound_children)*child_spacing+compound_gap:mesh_shapes?3.f:1.5f;const float extent=(mesh_shapes||compound_children)?float(side)*spacing*.5f+2:float(side)+2;
         failure="load actual CPU mesh assets";
         if(mesh_shapes&&!ex::diamond_meshes(&d.meshes,mesh_shapes))break;
         if(compound_mesh&&!ex::diamond_meshes(&d.meshes,1))break;
@@ -360,7 +364,8 @@ int main(int argc,char **argv){
         failure="spawn dynamic bodies";
         uint32_t spawned=0;
         for(;spawned<bodies;++spawned){
-            e::EcsEntity entity{};const float x=float(spawned%side)*spacing-float(side)*spacing*.5f,z=float(spawned/side)*spacing-float(side)*spacing*.5f;
+            e::EcsEntity entity{};const uint32_t index=spawned+grid_first_body;
+            const float x=float(index%side)*spacing-float(side)*spacing*.5f,z=float(index/side)*spacing-float(side)*spacing*.5f;
             const p::Collider3D shape=compound_children?p::Collider3D{p::Shape3D::compound,{},0}:mesh_shapes?p::Collider3D{p::Shape3D::convex_mesh,{},float(mesh_margin_mm)*.001f}:p::Collider3D{p::Shape3D::sphere,{ball_radius,0,0},0};
             if(!spawn(d,scene,ids,ball,shape,{x,spawn_height,z},&entity))break;
             if(ccd_stride&&spawned%ccd_stride==0&&e::ecs_add(d.ecs,entity,ids.ccd,&authored_ccd)!=e::ECS_OK)break;
@@ -496,6 +501,7 @@ int main(int argc,char **argv){
             if(profiled_prepare_mesh)printf("Profile: native_mesh_prepares=%u total_prepare_us=%.2f\n",measured_mesh_prepares,double(measured_mesh_prepare_ns)/1000);
             printf("Triangle cold first fixed tick: %.2fus\n",double(d.samples[0])/1000);
             const auto assets=a::asset_stats(d.meshes.server);
+            if(grid_reference_bodies)printf("Grid subset: reference_bodies=%u first=%u count=%u extent=%.3f m\n",grid_reference_bodies,grid_first_body,bodies,double(extent));
             printf("Triangle mesh: triangles=%u source_vertices=%u shapes=%u resident_source_bytes=%zu ECS_allocated_bytes=%zu max_horizontal_drift_m=%.6f\n",
                 triangle_grid*triangle_grid*2,(triangle_grid+1)*(triangle_grid+1),stats.triangle_shapes,assets.payload_bytes,e::ecs_stats(d.ecs).allocated_bytes,double(d.max_grid_drift));
         }

@@ -48,19 +48,19 @@ System libraries are not necessarily instrumented.
 - Dedicated headless local transport or transport-disabled tests do not
   establish public WAN availability, authentication or attack resistance.
 
-## Latest measured engine snapshot (V192, 27 December 2026)
+## Latest measured engine snapshot (V193, 27 December 2026)
 
 | Check | Result |
 |---|---|
-| CPU aggregate, warnings as errors, Bullet + Box2D + Jolt | 90/90 |
-| Same selection ASan/UBSan | 90/90, Jolt SDK instrumented; LSan not verified |
-| Standalone Jolt-only physics / comparison demo | 6/6 and 18/18 |
+| CPU aggregate, warnings as errors, Bullet + Box2D + Jolt | 91/91 |
+| Same selection ASan/UBSan | 91/91, Jolt SDK instrumented; LSan not verified |
+| Standalone Jolt-only physics / comparison demo | 7/7 and 19/19 |
 | Previous standalone LuaJIT module (V185) | 3/3 |
-| Actual SDL/Mesa GL | 3/3; 11 skin RGBA images identical to V191 |
+| Actual SDL/Mesa GL | 3/3; 11 skin RGBA images identical to V192 |
 | Actual Veinbash smoke | 9 timber / 27.70 simulated seconds; harvest, cargo, skin, fog, audio timing; cap60 retained |
 | Dedicated server | 60 ticks, 2,405 entities, zero dropped time; transport disabled |
 
-V183 actual .NET tests passed before the Cloud SDK disappeared; V184–V192
+V183 actual .NET tests passed before the Cloud SDK disappeared; V184–V193
 managed runtime was not rerun. Windows/macOS and owner-GPU performance are
 not validated by this snapshot. No owner binary replaced.
 
@@ -103,6 +103,14 @@ compressed-geometry refusal before mutation. The 10k body / 131072-triangle
 grid passes the original 1 mm drift and settling criteria. 100k large-grid
 test fails on 0.166495m worst lateral drift; not declared stable.
 [Native measurements and limitations](physics-jolt.md#native-static-triangle-surface-measurements-v192).
+
+V193: exact native reproduction of the V192 sphere/mesh drift and
+conservative native face-witness reduction. Genuine floor+wall corner,
+exposed edge, shallow distinct planes and all 32 overflow contacts verified.
+The original 100k sphere/131072-triangle grid passes twice (0.000000m reported
+lateral drift; original 1mm threshold). p50/p95 20.537/167.814ms, isolated
+settled-heavy solver workload, not full-game FPS or active 60Hz.
+[Reproducer and workload](physics-jolt.md#spheremesh-native-face-witness-reduction-v193).
 
 ## Performance requirements
 
