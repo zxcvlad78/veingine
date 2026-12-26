@@ -62,8 +62,9 @@ contract, not yet a dynamic C# or C ABI plugin loader.
    kilogram, seconds and radians and bound finite inputs; they do not
    promise physical precision at arbitrary extremes. First slice supports
    root transforms with unit scale (collider extents are authored separately).
-   Hierarchical, scaled and compound collision bodies will require future
-   explicit semantics, not an invisible transform conversion.
+   Direct compound children have an explicit unit-scale local pose and
+   scene parent relation (below). Arbitrary scaled bodies, nested compounds
+   or bodies parented to other bodies are not implicitly converted.
 3. Call `physics_step()` at exactly the configured fixed tick, on the ECS
    owner thread, before scene hierarchy updates. The example uses the
    existing Schedule Fixed phase and Loop with accurate declared reads/writes.
@@ -117,8 +118,11 @@ authoring; no separate physics-side queue or direct Bullet escape hatch.
   linear/angular damping, actual 32-bit collision group/mask.
 - Collider3D: box half extents, sphere radius, Y capsule radius and half
   cylinder height, or convex_mesh/triangle_mesh with zero numeric dimensions and a sparse
-  MeshColliderSource3D source. Box/hull/triangle native margin is explicitly authored; sphere and
+  MeshColliderSource3D source, or compound with zero dimensions and margin.
+  Box/hull/triangle native margin is explicitly authored; sphere and
   capsule radii are intrinsic. No implicit default shape.
+- Compound child: zero-size sparse marker requiring a collider, actual
+  scene local Transform and Parent, but no body or velocity (see below).
 - Velocity3D: linear and angular vectors. Static and kinematic bodies take
   actual Transform input, require zero ECS velocity; dynamic velocity is
   committed output and may be changed explicitly by the owner.
@@ -127,7 +131,7 @@ authoring; no separate physics-side queue or direct Bullet escape hatch.
   vector has an explicit magnitude budget; a zero budget disables that
   channel. For off-centre loads, supply the matching cross product as torque
   or angular impulse. Nonzero loads require a dynamic body and a backend
-  advertising `physics_loads` (ABI 6; load callback unchanged from ABI 2). Force and torque act for exactly one
+  advertising `physics_loads` (ABI 7; load callback unchanged from ABI 2). Force and torque act for exactly one
   configured step; impulses act once before it. The owning gameplay system
   writes/accumulates a load before the physics tick, not inside a backend
   callback. Successful commit zeros all four vectors, without structural
@@ -168,7 +172,7 @@ from the unchanged ECS with a suitable budget. A rejected preflight does not
 alter the previously committed event snapshot, and faulted worlds cannot expose
 partial contact events.
 
-This works through the ABI 6 `contacts(context, max_separation, visitor,
+This works through the current ABI 7 `contacts(context, max_separation, visitor,
 user)` callback: backend reports actual points at or below the requested signed
 separation in metres. Only actual touching/penetrating points (`<=0`) can
 create Begin. Author `contact_release_distance` (metres, zero exact) to keep an
@@ -239,7 +243,7 @@ positive finite `max_constraint_anchor` (magnitude in metres). With budget
 zero, no joint arrays/backend joint table are allocated and authored joints
 are explicitly rejected as unsupported rather than silently ignored. The
 solver advertises `physics_constraints` iff both versioned callbacks are
-present; ABI 3/4/5 tables do not match the current ABI 6. Every actual constraint sparse row
+present; ABI 3–6 tables do not match the current ABI 7. Every actual constraint sparse row
 is preflighted for explicit parameters, relation presence, nonzero distinct
 in-world indices, finite anchors and frames, and live endpoint motion. If an
 exact endpoint generation or its body component disappears, the relation
@@ -318,7 +322,7 @@ This policy uses official Bullet APIs; no vendored solver fork or stripped
 collision checks. Results are workload-specific real rigid body tests, not
 100,000 units in a full RTS or graphics/network frame rate.
 
-## Actual convex collision mesh (introduced in ABI 5, current ABI 6)
+## Actual convex collision mesh (introduced in ABI 5, current ABI 7)
 
 A convex body uses `Collider3D{Shape3D::convex_mesh, {}, margin}` and
 the sparse `MeshColliderSource3D` on the same entity. Its typed, portable
@@ -334,7 +338,7 @@ the component uses it. No renderer or GPU asset is required.
   exact type, explicit maximum distinct active shapes and maximum source
   vertices per shape. Zero shapes disables the feature and allocates no
   per-body mesh cache. A backend must advertise `physics_convex_mesh` and
-  implement the ABI 6 shared mesh callback.
+  implement the current ABI 7 shared mesh callback.
 - Collision geometry is the convex hull of all local source positions
   (in metres). Both CPU vertex layouts are supported; indices and render
   attributes do not affect a convex hull. One frame only. This shape is not a
@@ -354,8 +358,8 @@ the component uses it. No renderer or GPU asset is required.
   asset payload pointers. It validates each new unique shape once, not once
   per body. Existing revision geometry is reused across ticks. AssetServer
   remains the sole CPU resource owner. Bullet builds and optimizes one actual
-  convex hull per native shape slot, shares it among referencing bodies,
-  and deletes it when the last referencing body is removed. Native solver
+  convex hull per native shape slot, shares it among referencing bodies and convex compound children,
+  and deletes it when the last native reference is removed. Native solver
   geometry never borrows the source allocation after the callback returns.
 - Successful asset publication changes revision and replaces affected shapes
   and bodies at the next successful fixed step. A pending/failed reload
@@ -394,7 +398,7 @@ compositions fail before backend mutation. No convexification, no AABB
 fallback, no dedicated duplicate CPU loader. Explicit
 `PhysicsConfig::mesh_colliders.max_triangles` enables concave collision and
 bounds triangles per source. Max vertices and shared max_shapes also apply.
-The ABI 6 shared `add_mesh` callback advertises convex and/or triangle
+The ABI 6–introduced shared `add_mesh` callback advertises convex and/or triangle
 capabilities separately; key includes shape kind, exact asset generation,
 published revision and margin. Same source can be used by both kinds, but
 native geometry is correctly distinct. Mesh shape stats count both kinds.
@@ -475,10 +479,103 @@ static-only rejection, exact source replacement/sharing, actual constraints
 and ECSDB/Lua typed source authoring. Performance is CPU workload-specific,
 not a graphics FPS or full-scale RTS benchmark.
 
+## Actual compound shapes (ABI 7)
+
+A real composite rigid body is authored as an ECS root with
+`RigidBody3D` + `Collider3D{Shape3D::compound, {}, 0}`, a unit-scale
+root Transform, and zero or more ordinary scene entities; only entities
+with the zero-size sparse `physics.compound_child3d` marker contribute
+collision geometry. The root must have **at least one active child**.
+Each marked child requires a local scene Transform, actual scene Parent
+pointing to the root (exact generation) and its independently authored
+Collider3D. A child is **not** a RigidBody or an independent solver island.
+The root is the entity returned by rays, raw contacts and contact lifecycle
+events. The child uses the root's mass, collision group/mask and body settings.
+
+```cpp
+// Root has a registered body and valid root Transform.
+const veingine::physics::Collider3D compound{
+    veingine::physics::Shape3D::compound, {}, 0};
+veingine::ecs::ecs_set(ecs, root, ids.collider, &compound);
+
+veingine::ecs::EcsEntity child{};
+veingine::ecs::ecs_spawn(ecs, {&ids.compound_child, 1}, &child);
+const veingine::scene::Parent parent{root};
+const veingine::scene::Transform local{{2, 0, 0}, {0, 0, 0, 1}, {1, 1, 1}};
+const veingine::physics::Collider3D box{
+    veingine::physics::Shape3D::box, {.5f, .4f, .3f}, .01f};
+veingine::ecs::ecs_set(ecs, child, scene_ids.parent, &parent);
+veingine::ecs::ecs_set(ecs, child, scene_ids.local, &local);
+veingine::ecs::ecs_set(ecs, child, ids.collider, &box);
+// Check every ECS status; author other children independently.
+```
+
+- Explicit `PhysicsConfig::compounds` bounds roots, total active children
+  and children per root. All zero disables the feature and allocates no
+  compound workspace/side table; the backend must advertise
+  `physics_compound` and implement ABI 7 `add_compound`.
+- Box, sphere, Y capsule and AssetServer convex hull children are actual
+  native shapes with normalized local rotation and translation, no AABB
+  substitution or dummy body. The configured maximum extent bounds the
+  conservative sum of child center distance plus primitive/mesh radius.
+  No child scaling; use authored extents/vertices. Nested compound children
+  and concave triangle children are rejected; an ordinary standalone static
+  triangle mesh may collide with a compound.
+- `MeshColliderSource3D` requires Collider3D, not RigidBody3D; it can be
+  used on real marked children without implicitly creating a body. The
+  same exact asset generation/revision/margin shape pool supplies convex
+  children and independent rigid bodies. Each actual native reference is
+  acquired/released, including partial native add failure; no retained
+  AssetServer pointer. The distinct shape budget can exceed body count
+  only within the configured compound-child budget.
+- Sparse tagged children are collected into bounded staged data, grouped
+  by exact parent generation with a hash index and linear counting scatter.
+  Only compact indices within an individual parent are sorted by entity;
+  arbitrary sparse order does not rebuild unchanged bodies. Core allocates
+  once at world creation. Changed local pose, collider, exact mesh revision,
+  child membership or parent rebuilds affected roots; joints retire first.
+  The native compound owns its primitive shapes and borrows reference-counted
+  convex shapes. It destroys the native composite before releasing children.
+  Sleeping neighbors in edited support bounds wake as for standalone shapes.
+- The authored root position is the center of mass. Bullet uses its standard
+  native compound AABB inertia approximation; no child-mass accumulation,
+  automatic COM recenter, breakable joints or articulated ragdoll is claimed.
+  Parent disappearance makes a marked child physically inactive, never
+  accidentally reattaching it to a reused entity index. Scene hierarchy
+  consumers still need the caller to remove/reparent stale scene children.
+  A live noncompound body parent, self/nested parent, invalid local pose,
+  empty root or exceeded budgets rejects the tick before mutation.
+- Schema/ECSDB/Lua uses the same marker, Collider3D, Transform and typed
+  mesh path descriptors. Native Parent entity/AssetHandle are resolved
+  world-local relationships, not portable fields. Author the relation and
+  resolve resource before tick. The scheduler declares Read for
+  `ids.compound_child` and existing scene parent/mesh source; local Transform
+  is already declared Write for dynamic body synchronization.
+
+Real scheduled examples (root/child counts, all-body settling checks,
+actual floor contacts and shared shape telemetry):
+
+```sh
+./out/physics-demo/veingine_physics_demo --bodies 1000 --ticks 600 --compound-children 2 --profile-solver --contact-events
+./out/physics-demo/veingine_physics_demo --bodies 1000 --ticks 600 --compound-children 2 --compound-mesh --compound-gap-mm 3500 --profile-solver --contact-events
+```
+
+The example's `--compound-gap-mm` controls fixture center spacing beyond
+child-count times local child spacing (default 1500 for primitive children,
+3500 for the convex fixture), not a change to the physics engine. The
+convex test validates the actual transformed support vertices minus each
+child's authored margin against the floor with the same 0.05 m tolerance
+as the original single-hull example. At 1000 convex compound roots with
+1500 mm extra spacing the actual native solver left at least one root beyond this
+tolerance even after 1000 ticks (surface y=-0.050217 m). The wider 3500 mm
+fixture passed; do not interpret that as a solver correction or a guarantee
+for densely interacting convex bodies. The engine does not teleport or
+clamp those shapes to the ground.
+
 This is a verified first 3D backend, not the finished physics engine.
-Follow-up: other constraint types, articulated mechanisms, compound
-collider assets via AssetServer,
-CCD and sensor/query features, real 2D backend, native OS coverage and
+Follow-up: other constraint types, articulated mechanisms, nested/static
+triangle compound semantics if required, CCD and sensor/query features,
+real 2D backend, native OS coverage and
 comparison of backend threading/performance. The RTS does not automatically
 gain expensive physics on every agent. Cross-platform or network deterministic
 physics is not claimed. Current tests use the actual Bullet 3.24 package in

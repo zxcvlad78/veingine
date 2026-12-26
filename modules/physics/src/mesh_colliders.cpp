@@ -20,6 +20,7 @@ struct Key {
 struct Record {
     Key key{};
     uint32_t backend_slot{none};
+    double radius{}; // conservative local Bounding sphere, including margin
 };
 struct Cache {
     Record *records{};
@@ -52,7 +53,7 @@ double dot(Point a,Point b){return a.x*b.x+a.y*b.y+a.z*b.z;}
 bool position_valid(Point p,double limit){
     return isfinite(p.x)&&isfinite(p.y)&&isfinite(p.z)&&fabs(p.x)<=limit&&fabs(p.y)<=limit&&fabs(p.z)<=limit;
 }
-bool convex_valid(const PhysicsConfig &cfg,const assets::MeshData &mesh,float margin,double limit){
+bool convex_valid(const PhysicsConfig &cfg,const assets::MeshData &mesh,float margin,double limit,double *radius){
     if(mesh.count<4)return false;
     const Point origin=point(mesh,0);
     Point lo=origin,hi=origin,edge{};double farthest=0;
@@ -65,6 +66,8 @@ bool convex_valid(const PhysicsConfig &cfg,const assets::MeshData &mesh,float ma
     }
     const double min_extent=cfg.limits.min_extent,min_squared=min_extent*min_extent;
     const double half_width=.5*fmin(hi.x-lo.x,fmin(hi.y-lo.y,hi.z-lo.z));
+    const Point far{fmax(fabs(lo.x),fabs(hi.x)),fmax(fabs(lo.y),fabs(hi.y)),fmax(fabs(lo.z),fabs(hi.z))};
+    *radius=sqrt(dot(far,far))+margin;
     if(half_width<min_extent||margin>=half_width||farthest<min_squared)return false;
     // A nondegenerate tetrahedron must exist in the source. Three linear
     // passes with double intermediate products; no quadratic triangle scan,
@@ -105,10 +108,10 @@ bool triangles_valid(const PhysicsConfig &cfg,const assets::MeshData &mesh,doubl
     }
     return true;
 }
-bool geometry_valid(const PhysicsConfig &cfg,const assets::MeshData &mesh,const Key &key){
+bool geometry_valid(const PhysicsConfig &cfg,const assets::MeshData &mesh,const Key &key,double *radius){
     if(mesh.frames!=1||!mesh.count||mesh.count>cfg.mesh_colliders.max_vertices||!mesh.vertices)return false;
     const double limit=double(cfg.limits.max_extent)-key.margin;
-    return limit>0&&(key.kind==Shape3D::convex_mesh?convex_valid(cfg,mesh,key.margin,limit):triangles_valid(cfg,mesh,limit));
+    return limit>0&&(key.kind==Shape3D::convex_mesh?convex_valid(cfg,mesh,key.margin,limit,radius):triangles_valid(cfg,mesh,limit));
 }
 }
 struct MeshColliderState {
@@ -157,11 +160,12 @@ PhysicsResult mesh_begin(PhysicsWorld &w){
     memset(s.staged.map,0,size_t(s.map_size)*sizeof(uint32_t));
     memset(s.reserved,0,size_t(w.config.mesh_colliders.max_shapes)*sizeof(bool));return {};
 }
-PhysicsResult gather_mesh(PhysicsWorld &w,uint32_t row,ecs::EcsEntity entity,const Collider3D &collider){
+PhysicsResult stage_mesh_reference(PhysicsWorld &w,ecs::EcsEntity entity,const Collider3D &collider,uint32_t *record){
+    *record=none;
     const bool is_mesh=mesh_shape(collider.shape);
-    if(!w.mesh_state)return {is_mesh?PhysicsStatus::unsupported:PhysicsStatus::ok,is_mesh?entity:ecs::EcsEntity{}};
-    auto &s=*w.mesh_state;s.rows[row]=none;
     if(!is_mesh)return {};
+    if(!w.mesh_state)return {PhysicsStatus::unsupported,entity};
+    auto &s=*w.mesh_state;
     const bool convex=collider.shape==Shape3D::convex_mesh;
     if(!(w.backend.capabilities&(convex?physics_convex_mesh:physics_triangle_mesh))||
        (!convex&&!w.config.mesh_colliders.max_triangles))return {PhysicsStatus::unsupported,entity};
@@ -176,17 +180,30 @@ PhysicsResult gather_mesh(PhysicsWorld &w,uint32_t row,ecs::EcsEntity entity,con
     if(assets::asset_info(cfg.server,source->handle,&info)!=assets::ASSET_OK||info.state!=assets::ASSET_READY||!info.revision)return invalid;
     const Key key{source->handle,info.revision,collider.convex_margin,collider.shape};
     const uint32_t pos=home(s.staged,s.map_size-1,key);
-    if(s.staged.map[pos]){s.rows[row]=s.staged.map[pos]-1;return {};}
+    if(s.staged.map[pos]){*record=s.staged.map[pos]-1;return {};}
     if(s.staged.count==cfg.max_shapes)return {PhysicsStatus::mesh_capacity,entity};
-    const uint32_t previous=home(s.active,s.map_size-1,key);uint32_t backend_slot=none;
+    const uint32_t previous=home(s.active,s.map_size-1,key);uint32_t backend_slot=none;double radius=0;
     if(s.active.map[previous]){
-        backend_slot=s.active.records[s.active.map[previous]-1].backend_slot;s.reserved[backend_slot]=true;
+        const auto &old=s.active.records[s.active.map[previous]-1];
+        backend_slot=old.backend_slot;radius=old.radius;s.reserved[backend_slot]=true;
     }else{
         const auto *mesh=static_cast<const assets::MeshData *>(assets::asset_get(cfg.server,source->handle,cfg.type));
-        if(!schema::schema_value_valid(mesh_collider_source_schema(),source)||!mesh||!geometry_valid(w.config,*mesh,key))return invalid;
+        if(!schema::schema_value_valid(mesh_collider_source_schema(),source)||!mesh||!geometry_valid(w.config,*mesh,key,&radius))return invalid;
     }
     const uint32_t next=s.staged.count++;if(convex)++s.staged.convex_count;
-    s.staged.records[next]={key,backend_slot};s.staged.map[pos]=next+1;s.rows[row]=next;return {};
+    s.staged.records[next]={key,backend_slot,radius};s.staged.map[pos]=next+1;*record=next;return {};
+}
+PhysicsResult gather_mesh(PhysicsWorld &w,uint32_t row,ecs::EcsEntity entity,const Collider3D &collider){
+    if(!w.mesh_state)return {mesh_shape(collider.shape)?PhysicsStatus::unsupported:PhysicsStatus::ok,mesh_shape(collider.shape)?entity:ecs::EcsEntity{}};
+    return stage_mesh_reference(w,entity,collider,&w.mesh_state->rows[row]);
+}
+PhysicsResult skip_orphan_mesh(PhysicsWorld &w,ecs::EcsEntity entity,const Collider3D &collider){
+    // Inactive child never uses a solver resource; the source can remain
+    // unresolved until explicitly rebound to a live compound root.
+    if(!mesh_shape(collider.shape))return {};
+    if(!w.mesh_state||!(w.backend.capabilities&physics_convex_mesh))return {PhysicsStatus::unsupported,entity};
+    if(!ecs::ecs_has(w.ecs,entity,w.ids.mesh_source))return {PhysicsStatus::invalid_mesh,entity};
+    ++w.mesh_state->gathered;return {};
 }
 PhysicsResult prepare_meshes(PhysicsWorld &w){
     if(!w.mesh_state)return {};
@@ -200,7 +217,7 @@ PhysicsResult prepare_meshes(PhysicsWorld &w){
         for(uint32_t i=0;i<b.count;++i){
             const auto e=b.entities[i];
             const auto *c=static_cast<const Collider3D *>(ecs::ecs_get_const(w.ecs,e,w.ids.collider));
-            if(!c||!ecs::ecs_has(w.ecs,e,w.ids.body)||!mesh_shape(c->shape))return {PhysicsStatus::invalid_mesh,e};
+            if(!c||(!ecs::ecs_has(w.ecs,e,w.ids.body)&&!ecs::ecs_has(w.ecs,e,w.ids.compound_child))||!mesh_shape(c->shape))return {PhysicsStatus::invalid_mesh,e};
         }
         return {PhysicsStatus::invalid,{}};
     }
@@ -213,17 +230,26 @@ PhysicsResult prepare_meshes(PhysicsWorld &w){
     }
     return {};
 }
+bool mesh_reference_matches(const PhysicsWorld &w,uint32_t staged,uint32_t active){
+    if(staged==none||active==none)return staged==active;
+    const auto &s=*w.mesh_state;
+    return equal(s.staged.records[staged].key,s.active.records[active].key);
+}
 bool mesh_matches(const PhysicsWorld &w,uint32_t row,uint32_t slot){
     if(!w.mesh_state)return true;
-    const auto &s=*w.mesh_state;const uint32_t a=s.rows[row],b=s.slots[slot];
-    if(a==none||b==none)return a==b;
-    return equal(s.staged.records[a].key,s.active.records[b].key);
+    const auto &s=*w.mesh_state;return mesh_reference_matches(w,s.rows[row],s.slots[slot]);
+}
+double mesh_reference_radius(const PhysicsWorld &w,uint32_t staged){
+    return w.mesh_state->staged.records[staged].radius;
+}
+const assets::MeshData *mesh_reference_payload(const PhysicsWorld &w,uint32_t staged,uint32_t *backend_slot){
+    const auto &record=w.mesh_state->staged.records[staged];
+    const auto &cfg=w.config.mesh_colliders;*backend_slot=record.backend_slot;
+    return static_cast<const assets::MeshData *>(assets::asset_get(cfg.server,record.key.handle,cfg.type));
 }
 bool add_mesh_body(PhysicsWorld &w,uint32_t row,uint32_t slot,const Row &r){
-    const auto &s=*w.mesh_state;const auto &record=s.staged.records[s.rows[row]];
-    const auto &cfg=w.config.mesh_colliders;
-    const auto *mesh=static_cast<const assets::MeshData *>(assets::asset_get(cfg.server,record.key.handle,cfg.type));
-    return mesh&&w.backend.add_mesh(w.context,slot,record.backend_slot,*r.body,*r.collider,r.state,*mesh);
+    uint32_t backend_slot{};const auto *mesh=mesh_reference_payload(w,w.mesh_state->rows[row],&backend_slot);
+    return mesh&&w.backend.add_mesh(w.context,slot,backend_slot,*r.body,*r.collider,r.state,*mesh);
 }
 void commit_meshes(PhysicsWorld &w,uint32_t row_count){
     if(!w.mesh_state)return;

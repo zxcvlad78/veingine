@@ -42,7 +42,7 @@ A test-enabled aggregate build checks the actual acyclic CMake module graph and 
 | ecsdb / veingine::ecsdb | canonical ECS composition, diagnostics, Lua, trusted native C ABI/shared-library host and optional managed .NET host ([docs](docs/ecsdb.md#managed-c-scripts)) | schema, algorithm, script |
 | spatial / veingine::spatial | bounded XZ point index, stable exact radius queries and read-only job visitors | none |
 | scene / veingine::scene | ECS local/global transforms and hierarchy | ecs |
-| physics / veingine::physics (optional) | ECS fixed-step rigid bodies, actual collision queries, bounded contact lifecycle, point/fixed constraints, AssetServer convex hulls/static triangle BVH and typed backend contract | scene, assets, algorithm, optional Bullet |
+| physics / veingine::physics (optional) | ECS fixed-step rigid bodies, actual collision queries, bounded contact lifecycle, point/fixed constraints, AssetServer convex hulls/static triangle BVH, ECS-authored compounds and typed backend contract | scene, assets, algorithm, optional Bullet |
 | level / veingine::level | authored ECS level, stable entity IDs, component operations, history, portable level codec and scoped transform preview | scene, schema |
 | ui / veingine::ui | ECS Node tree, layout, interaction and draw primitives, UTF-8/font atlas | ecs, FreeType, no GL |
 | ui_gl / veingine::ui_gl | single-upload GL backend, clipped command batches | ui, graphics |

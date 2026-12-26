@@ -25,6 +25,9 @@ struct MeshColliderConfig3D {
     // Metres, explicitly authored; no smoothing across arbitrary gaps.
     float triangle_edge_distance{},triangle_weld_distance{};
 };
+struct CompoundConfig3D {
+    uint32_t max_compounds{},max_children{},max_children_per_body{}; // actual native roots and active child descriptors; all zero disables
+};
 struct PhysicsConfig {
     uint32_t max_bodies{};
     uint64_t fixed_step_ns{};
@@ -41,8 +44,17 @@ struct PhysicsConfig {
     float max_constraint_anchor{}; // explicit local-anchor magnitude limit (metres)
     SolverPartition3D solver_partition{};
     MeshColliderConfig3D mesh_colliders{};
+    CompoundConfig3D compounds{};
 };
 struct Pose3D {scene::Vec3 translation{};scene::Quaternion rotation{};};
+// Borrowed validated child descriptor during add_compound only. Local pose
+// is relative to the root COM. Mesh children use the same shared slot pool.
+struct BackendCompoundChild3D {
+    Collider3D collider{};
+    Pose3D local{};
+    uint32_t mesh_slot{UINT32_MAX};
+    const assets::MeshData *mesh{};
+};
 struct BodyState3D {Pose3D pose{};Velocity3D velocity{};};
 struct Ray3D {
     scene::Vec3 from{},to{};
@@ -64,8 +76,8 @@ using BackendContactVisitor=bool (*)(void *,const BackendContact3D &);
 // Callback capabilities match their tables; single-batch solving
 // and triangle edge adjustment are create-time policies implemented internally
 // by a backend, not extra callbacks.
-inline constexpr uint32_t physics_rays=1u,physics_contacts=2u,physics_loads=4u,physics_constraints=8u,physics_single_batch=16u,physics_convex_mesh=32u,physics_triangle_mesh=64u,physics_triangle_edges=128u;
-inline constexpr uint32_t physics_capabilities_v6=physics_rays|physics_contacts|physics_loads|physics_constraints|physics_single_batch|physics_convex_mesh|physics_triangle_mesh|physics_triangle_edges;
+inline constexpr uint32_t physics_rays=1u,physics_contacts=2u,physics_loads=4u,physics_constraints=8u,physics_single_batch=16u,physics_convex_mesh=32u,physics_triangle_mesh=64u,physics_triangle_edges=128u,physics_compound=256u;
+inline constexpr uint32_t physics_capabilities_v7=physics_rays|physics_contacts|physics_loads|physics_constraints|physics_single_batch|physics_convex_mesh|physics_triangle_mesh|physics_triangle_edges|physics_compound;
 
 // Trusted, in-process backend contract. The core assigns bounded slot indices;
 // no ECS pointers or persistent IDs cross this boundary. Table is copied at
@@ -73,7 +85,7 @@ inline constexpr uint32_t physics_capabilities_v6=physics_rays|physics_contacts|
 // Callbacks must not throw or reenter the owner world.
 // Backend failure makes that physics world unusable until recreated. A
 // failing operation must leave the context destroyable, never publish ECS.
-inline constexpr uint32_t physics_backend_abi=6;
+inline constexpr uint32_t physics_backend_abi=7;
 struct Backend3D {
     uint32_t version{},size{},capabilities{};
     void *(*create)(const PhysicsConfig &){};
@@ -103,6 +115,11 @@ struct Backend3D {
     // Triangle meshes are static-only; backend must advertise the relevant kind.
     bool (*add_mesh)(void *,uint32_t body_slot,uint32_t shape_slot,const RigidBody3D &,
                             const Collider3D &,const BodyState3D &,const assets::MeshData &){};
+    // Children in canonical generational entity order. Convex mesh child
+    // references a shared mesh slot; backend acquires and releases it.
+    // Primitive children have no mesh. Nested/triangle children unsupported.
+    bool (*add_compound)(void *,uint32_t slot,const RigidBody3D &,const BodyState3D &,
+                         const BackendCompoundChild3D *,uint32_t child_count){};
 };
 bool physics_backend_valid(const Backend3D &);
 

@@ -8,6 +8,7 @@ namespace veingine::physics {
 const schema::Schema &rigid_body_schema();
 const schema::Schema &collider_schema();
 const schema::Schema &mesh_collider_source_schema();
+const schema::Schema &compound_child_schema();
 const schema::Schema &velocity_schema();
 const schema::Schema &load_schema();
 // Reflected physical values only; ConstraintBodies3D is native relation wiring.

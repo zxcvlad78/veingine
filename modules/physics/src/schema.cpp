@@ -62,6 +62,7 @@ constexpr schema::Schema collider{"physics.collider3d","Collider 3D",collider_fi
     {sizeof(Collider3D),alignof(Collider3D),ecs::ECS_ARCHETYPE},uint32_t(sizeof(collider_fields)/sizeof(*collider_fields)),false,valid_collider};
 constexpr schema::Schema mesh{"physics.mesh_collider_source3d","Collision mesh source",mesh_fields,nullptr,
     {sizeof(MeshColliderSource3D),alignof(MeshColliderSource3D),ecs::ECS_SPARSE},uint32_t(sizeof(mesh_fields)/sizeof(*mesh_fields)),false,valid_mesh};
+constexpr schema::Schema compound_child{"physics.compound_child3d","Compound collider child",nullptr,nullptr,{0,1,ecs::ECS_SPARSE},0,false};
 constexpr schema::Schema velocity{"physics.velocity3d","Velocity 3D",velocity_fields,&rest,
     {sizeof(Velocity3D),alignof(Velocity3D),ecs::ECS_ARCHETYPE},uint32_t(sizeof(velocity_fields)/sizeof(*velocity_fields)),false,valid_velocity};
 constexpr schema::Schema constraint{"physics.constraint3d","Constraint 3D",constraint_fields,nullptr,
@@ -72,6 +73,7 @@ constexpr schema::Schema load{"physics.load3d","Fixed-step load 3D",load_fields,
 const schema::Schema &rigid_body_schema(){return body;}
 const schema::Schema &collider_schema(){return collider;}
 const schema::Schema &mesh_collider_source_schema(){return mesh;}
+const schema::Schema &compound_child_schema(){return compound_child;}
 const schema::Schema &velocity_schema(){return velocity;}
 const schema::Schema &load_schema(){return load;}
 const schema::Schema &constraint_schema(){return constraint;}

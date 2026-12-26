@@ -25,6 +25,8 @@ struct TriangleStorage {
     uint32_t triangle_count{};
 };
 struct BulletMesh {btCollisionShape *shape{};TriangleStorage *triangles{};uint32_t references{};};
+struct NativeChild {btCollisionShape *shape{};uint32_t mesh_slot{UINT32_MAX};};
+struct NativeCompound {NativeChild *children{};uint32_t count{};};
 void destroy_mesh(BulletMesh &mesh){
     delete mesh.shape; // BVH references the interface and arrays
     if(mesh.triangles){
@@ -42,6 +44,7 @@ struct BulletWorld {
     BulletSlot *slots{};
     uint32_t capacity{};
     BulletMesh *meshes{};uint32_t *mesh_slots{};uint32_t mesh_capacity{};
+    NativeCompound **compound_slots{};uint32_t compound_child_capacity{};
     btTypedConstraint **constraints{};
     uint32_t constraint_capacity{},constraint_count{};
     bool single_batch{},has_stepped{},destroying{},failed{};
@@ -79,16 +82,29 @@ bool wake_neighbours(BulletWorld &w,const btRigidBody &body){
     try{w.broadphase->aabbTest(proxy->m_aabbMin,proxy->m_aabbMax,callback);return true;}
     catch(...){w.failed=true;return false;}
 }
+void release_mesh(BulletWorld &w,uint32_t slot){
+    auto &mesh=w.meshes[slot];if(!--mesh.references)destroy_mesh(mesh);
+}
+void release_compound(BulletWorld &w,uint32_t slot){
+    auto *compound=w.compound_slots[slot];
+    // btCompoundShape borrows each child shape. Destroy it before both its
+    // owned primitives and shared native convex asset references.
+    delete w.slots[slot].shape;w.slots[slot].shape=nullptr;
+    for(uint32_t i=0;i<compound->count;++i){
+        const auto &child=compound->children[i];
+        if(child.mesh_slot!=UINT32_MAX)release_mesh(w,child.mesh_slot);else delete child.shape;
+    }
+    free(compound->children);free(compound);w.compound_slots[slot]=nullptr;
+}
 void remove(void *opaque,uint32_t i){
     auto &w=*static_cast<BulletWorld *>(opaque);
     if(i>=w.capacity||!w.slots)return;
     auto &s=w.slots[i];
     if(s.body){if(s.body->isInWorld()){wake_neighbours(w,*s.body);w.world->removeRigidBody(s.body);}delete s.body;}
     if(w.mesh_slots&&w.mesh_slots[i]){
-        auto &h=w.meshes[w.mesh_slots[i]-1];
-        w.mesh_slots[i]=0;
-        if(!--h.references)destroy_mesh(h);
-    }else delete s.shape;
+        const uint32_t slot=w.mesh_slots[i]-1;w.mesh_slots[i]=0;release_mesh(w,slot);
+    }else if(w.compound_slots&&w.compound_slots[i])release_compound(w,i);
+    else delete s.shape;
     s={};
 }
 bool linked_collision(const btRigidBody &a,const btRigidBody &b){return a.checkCollideWith(&b)&&b.checkCollideWith(&a);}
@@ -119,7 +135,7 @@ void destroy(void *opaque){
     if(w->constraints)for(uint32_t i=0;i<w->constraint_capacity;++i)if(w->constraints[i])remove_constraint(w,i);
     if(w->slots)for(uint32_t i=0;i<w->capacity;++i)remove(w,i);
     delete w->world;delete w->solver;delete w->broadphase;delete w->dispatcher;delete w->configuration;
-    free(w->mesh_slots);free(w->meshes);free(w->constraints);free(w->slots);free(w);
+    free(w->compound_slots);free(w->mesh_slots);free(w->meshes);free(w->constraints);free(w->slots);free(w);
 }
 // A sphere touching a welded planar seam has an exact support point,
 // independent of which constituent triangle supplied Bullet's edge normal.
@@ -328,6 +344,12 @@ void *create(const PhysicsConfig &config){
         w->mesh_slots=static_cast<uint32_t *>(calloc(w->capacity,sizeof(uint32_t)));
         if(!w->meshes||!w->mesh_slots){destroy(w);return nullptr;}
     }
+    w->compound_child_capacity=config.compounds.max_children_per_body;
+    if(config.compounds.max_compounds){
+        if(w->capacity>SIZE_MAX/sizeof(NativeCompound *)){destroy(w);return nullptr;}
+        w->compound_slots=static_cast<NativeCompound **>(calloc(w->capacity,sizeof(NativeCompound *)));
+        if(!w->compound_slots){destroy(w);return nullptr;}
+    }
     if(w->constraint_capacity){
         if(w->constraint_capacity>SIZE_MAX/sizeof(btTypedConstraint *)){destroy(w);return nullptr;}
         w->constraints=static_cast<btTypedConstraint **>(calloc(w->constraint_capacity,sizeof(btTypedConstraint *)));
@@ -361,16 +383,21 @@ bool add_body(BulletWorld &w,uint32_t i,const RigidBody3D &b,const BodyState3D &
     w.world->addRigidBody(s.body,int(b.group),int(b.mask));
     return wake_neighbours(w,*s.body);
 }
+btCollisionShape *primitive_shape(const Collider3D &c){
+    switch(c.shape){
+    case Shape3D::box:{
+        auto *shape=new btBoxShape(vector(c.dimensions));shape->setMargin(c.convex_margin);return shape;
+    }
+    case Shape3D::sphere:return new btSphereShape(c.dimensions.x);
+    case Shape3D::capsule_y:return new btCapsuleShape(c.dimensions.x,2*c.dimensions.y);
+    default:return nullptr;
+    }
+}
 bool add(void *opaque,uint32_t i,const RigidBody3D &b,const Collider3D &c,const BodyState3D &state){
     auto &w=*static_cast<BulletWorld *>(opaque);if(i>=w.capacity||w.slots[i].body||w.slots[i].shape||!physics_body_valid(b,c))return false;
     auto &s=w.slots[i];
     try {
-        switch(c.shape){
-        case Shape3D::box:s.shape=new btBoxShape(vector(c.dimensions));s.shape->setMargin(c.convex_margin);break;
-        case Shape3D::sphere:s.shape=new btSphereShape(c.dimensions.x);break;
-        case Shape3D::capsule_y:s.shape=new btCapsuleShape(c.dimensions.x,2*c.dimensions.y);break;
-        default:return false;
-        }
+        s.shape=primitive_shape(c);if(!s.shape)return false;
         return add_body(w,i,b,state);
     }catch(...){remove(&w,i);return false;}
 }
@@ -424,18 +451,49 @@ bool build_triangles(const BulletWorld &w,BulletMesh &native,const Collider3D &c
         return true;
     }catch(...){destroy_mesh(native);throw;}
 }
+btCollisionShape *acquire_mesh(BulletWorld &w,uint32_t slot,const Collider3D &c,const assets::MeshData &mesh){
+    if(slot>=w.mesh_capacity||!mesh_shape(c.shape))return nullptr;
+    auto &native=w.meshes[slot];
+    if(!native.shape){
+        const bool ok=c.shape==Shape3D::convex_mesh?build_convex(native,c,mesh):build_triangles(w,native,c,mesh);
+        if(!ok)return nullptr;
+    }
+    ++native.references;return native.shape;
+}
 bool add_mesh(void *opaque,uint32_t i,uint32_t shape_slot,const RigidBody3D &b,const Collider3D &c,
               const BodyState3D &state,const assets::MeshData &mesh){
     auto &w=*static_cast<BulletWorld *>(opaque);
     if(i>=w.capacity||shape_slot>=w.mesh_capacity||w.slots[i].body||w.slots[i].shape||
        !mesh_shape(c.shape)||!physics_body_valid(b,c))return false;
-    auto &s=w.slots[i];auto &native=w.meshes[shape_slot];
+    auto &s=w.slots[i];
     try {
-        if(!native.shape){
-            const bool ok=c.shape==Shape3D::convex_mesh?build_convex(native,c,mesh):build_triangles(w,native,c,mesh);
-            if(!ok)return false;
+        s.shape=acquire_mesh(w,shape_slot,c,mesh);if(!s.shape)return false;
+        w.mesh_slots[i]=shape_slot+1;
+        return add_body(w,i,b,state);
+    }catch(...){remove(&w,i);return false;}
+}
+bool add_compound(void *opaque,uint32_t i,const RigidBody3D &b,const BodyState3D &state,const BackendCompoundChild3D *children,uint32_t count){
+    auto &w=*static_cast<BulletWorld *>(opaque);
+    if(i>=w.capacity||!w.compound_slots||w.compound_slots[i]||w.slots[i].body||w.slots[i].shape||
+       !children||!count||count>w.compound_child_capacity||!rigid_body_valid(b)||count>SIZE_MAX/sizeof(NativeChild))return false;
+    auto *native=static_cast<NativeCompound *>(calloc(1,sizeof(NativeCompound)));if(!native)return false;
+    native->children=static_cast<NativeChild *>(calloc(count,sizeof(NativeChild)));
+    if(!native->children){free(native);return false;}
+    w.compound_slots[i]=native;
+    try {
+        auto *shape=new btCompoundShape(true,int(count));
+        w.slots[i].shape=shape;
+        for(uint32_t j=0;j<count;++j){
+            const auto &c=children[j];btCollisionShape *child=nullptr;
+            if(c.collider.shape==Shape3D::convex_mesh&&c.mesh&&c.mesh_slot!=UINT32_MAX)
+                child=acquire_mesh(w,c.mesh_slot,c.collider,*c.mesh);
+            else if(c.mesh_slot==UINT32_MAX&&!c.mesh)child=primitive_shape(c.collider);
+            if(!child){remove(&w,i);return false;}
+            native->children[native->count++]={child,c.mesh_slot};
+            shape->addChildShape(transform(c.local),child);
         }
-        ++native.references;w.mesh_slots[i]=shape_slot+1;s.shape=native.shape;
+        // Root is the authored COM. Bullet's compound inertia is its
+        // standard AABB approximation; no implicit recenter or child masses.
         return add_body(w,i,b,state);
     }catch(...){remove(&w,i);return false;}
 }
@@ -552,6 +610,6 @@ bool contacts(void *opaque,float max_separation,BackendContactVisitor visit,void
 }
 }
 Backend3D bullet_backend(){
-    return {physics_backend_abi,sizeof(Backend3D),physics_capabilities_v6,create,destroy,add,remove,write,read,step,raycast,contacts,apply_load,add_constraint,remove_constraint,add_mesh};
+    return {physics_backend_abi,sizeof(Backend3D),physics_capabilities_v7,create,destroy,add,remove,write,read,step,raycast,contacts,apply_load,add_constraint,remove_constraint,add_mesh,add_compound};
 }
 } // namespace veingine::physics

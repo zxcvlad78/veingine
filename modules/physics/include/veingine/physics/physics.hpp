@@ -5,7 +5,7 @@ namespace veingine::physics {
 
 struct PhysicsWorld;
 enum class PhysicsStatus : uint8_t {
-    ok,invalid,invalid_body,invalid_transform,capacity,backend_failed,faulted,stale,unsupported,busy,invalid_load,contact_capacity,invalid_constraint,constraint_capacity,invalid_mesh,mesh_capacity
+    ok,invalid,invalid_body,invalid_transform,capacity,backend_failed,faulted,stale,unsupported,busy,invalid_load,contact_capacity,invalid_constraint,constraint_capacity,invalid_mesh,mesh_capacity,invalid_compound,compound_capacity
 };
 struct PhysicsResult {
     PhysicsStatus status{};
@@ -19,6 +19,7 @@ struct PhysicsStats {
     uint64_t contact_step{}; // monotonically increasing committed lifecycle snapshot, zero before first
     uint32_t constraints{},constraint_capacity{},orphaned_constraints{};
     uint32_t mesh_shapes{},mesh_shape_capacity{},convex_shapes{},triangle_shapes{};
+    uint32_t compounds{},compound_children{},compound_capacity{},compound_child_capacity{},orphaned_compound_children{};
 };
 struct PhysicsContact3D {
     ecs::EcsEntity a{},b{};
