@@ -15,6 +15,7 @@ struct PhysicsStats {
     uint32_t constraints{},constraint_capacity{},orphaned_constraints{};
     uint32_t mesh_shapes{},mesh_shape_capacity{},convex_shapes{},triangle_shapes{};
     uint32_t compounds{},compound_children{},compound_capacity{},compound_child_capacity{},orphaned_compound_children{};
+    uint32_t sensors{},overlap_pairs{},overlap_capacity{};uint64_t overlap_step{};
 };
 struct PhysicsContact3D {
     ecs::EcsEntity a{},b{};
@@ -26,7 +27,7 @@ struct PhysicsHit3D {
     ecs::EcsEntity entity{};
     float fraction{};
     scene::Vec3 position{},normal{};
-    bool hit{};
+    bool hit{},sensor{};
 };
 
 // Owner-thread only. World and registered components must outlive PhysicsWorld.
@@ -43,12 +44,14 @@ PhysicsResult physics_raycast(PhysicsWorld *,const Ray3D &,PhysicsHit3D *);
 // Read-only synchronous visitor of actual penetrating/touching contacts from
 // last fixed tick. No ECS/backend mutations or reentry inside the visitor.
 PhysicsResult physics_visit_contacts(PhysicsWorld *,PhysicsContactVisitor,void *);
+PhysicsResult physics_visit_overlaps(PhysicsWorld *,PhysicsOverlapVisitor,void *);
 // Optional last committed fixed-step pair diff; stable order, repeatable read.
 // Compare PhysicsStats.contact_step with your last consumed step. No mutation
 // or reentry from the visitor. A rejected preflight keeps the previous snapshot.
 // If unique pairs exceed the authored budget after solve, the world faults;
 // ECS transforms/velocities/loads are not published and no partial events escape.
 PhysicsResult physics_visit_contact_events(PhysicsWorld *,PhysicsContactEventVisitor,void *);
+PhysicsResult physics_visit_overlap_events(PhysicsWorld *,PhysicsContactEventVisitor,void *);
 uint32_t physics_capabilities(const PhysicsWorld *);
 PhysicsStats physics_stats(const PhysicsWorld *);
 

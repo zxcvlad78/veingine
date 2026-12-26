@@ -84,7 +84,7 @@ void collision_policy(bool batch){
 // Instrument only actual backend operations, never substitute a fake solver.
 struct ProbeSlot {uint32_t a{},b{};bool active{};};
 struct Probe {ProbeSlot joints[8]{};uint32_t body_add{},body_remove{},joint_add{},joint_remove{};bool fail_add{},fail_remove{};} probe;
-bool add_body(void *ctx,uint32_t slot,const p::RigidBody3D &body_def,const p::Collider3D &shape,const p::BodyState3D &state){++probe.body_add;return p::bullet_backend().add(ctx,slot,body_def,shape,state);}
+bool add_body(void *ctx,uint32_t slot,const p::RigidBody3D &body_def,const p::Collider3D &shape,const p::BodyState3D &state,bool sensor){++probe.body_add;return p::bullet_backend().add(ctx,slot,body_def,shape,state,sensor);}
 void remove_body(void *ctx,uint32_t slot){
     for(const auto &j:probe.joints)check(!j.active||(j.a!=slot&&j.b!=slot),"no native body removed with an active constraint reference");
     ++probe.body_remove;p::bullet_backend().remove(ctx,slot);

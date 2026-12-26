@@ -130,6 +130,61 @@ void compound_authoring(){
     puts("Physics ECSDB: actual Lua compound tag/local pose/primitive+mesh source, identical portable bytes after native binding and actual gap/rays passed");
 }
 
+bool read_sensor_lua(d::Draft *draft,lua_State *lua,const char *code){
+    lua_settop(lua,0);return luaL_dostring(lua,code)==0&&d::draft_read_lua(draft,lua,-1);
+}
+struct SensorEvents {e::EcsEntity actor,zone;uint32_t begin{},persist{},end{};bool valid{true};};
+bool sensor_event(void *opaque,const p::PhysicsContactEvent3D &event){
+    auto &seen=*static_cast<SensorEvents *>(opaque);
+    if(!((event.a==seen.actor&&event.b==seen.zone)||(event.a==seen.zone&&event.b==seen.actor))){seen.valid=false;return false;}
+    switch(event.phase){case p::ContactPhase::begin:++seen.begin;break;case p::ContactPhase::persist:++seen.persist;break;case p::ContactPhase::end:++seen.end;break;}
+    return true;
+}
+void sensor_authoring(){
+    auto *w=e::ecs_create({16,24,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
+    check(w&&s::scene_register(w,&scene)==e::ECS_OK&&p::physics_register(w,scene,&ids)==e::ECS_OK,"sensor owning registry");
+    const d::Binding old[]{{&p::rigid_body_schema(),ids.body},{&p::collider_schema(),ids.collider},{&p::velocity_schema(),ids.velocity},
+        {&p::load_schema(),ids.load},{&s::transform_schema(),scene.local}};
+    auto *db=d::database_create(w,old,sizeof(old)/sizeof(*old),4096);auto *draft=d::draft_create(db);auto *lua=luaL_newstate();
+    check(db&&draft&&lua,"actual original 3D registry");
+    check(read_sensor_lua(draft,lua,"return {['physics.body3d']={motion=1,group=1,mask=1},['physics.collider3d']={shape=1,['dimensions.x']=4,['dimensions.y']=.5,['dimensions.z']=4,convex_margin=.01},transform={['position.y']=-.5}}"),"actual floor authored");
+    e::EcsEntity floor{};check(d::draft_spawn(draft,&floor)==e::ECS_OK,"actual floor entity");
+    check(read_sensor_lua(draft,lua,"return {['physics.body3d']={motion=2,mass=2,group=1,mask=1},['physics.collider3d']={shape=2,['dimensions.x']=.4},['physics.load3d']={['impulse.y']=2},transform={['position.y']=3}}"),"legacy authored physical body");
+    e::EcsEntity actor{};check(d::draft_spawn(draft,&actor)==e::ECS_OK,"spawn original 3D entity");
+    uint8_t bytes[1024]{},roundtrip[1024]{},sensor_bytes[1024]{};size_t n{},m{},sn{};
+    check(d::entity_encode(db,actor,bytes,sizeof(bytes),&n)&&d::draft_decode(draft,bytes,n),"legacy exact encode/decode");
+    e::EcsEntity restored{};check(d::draft_spawn(draft,&restored)==e::ECS_OK&&d::entity_encode(db,restored,roundtrip,sizeof(roundtrip),&m)&&
+        n==m&&!memcmp(bytes,roundtrip,n)&&e::ecs_despawn(w,actor)==e::ECS_OK,"legacy entity roundtrip");
+    const d::Binding extended[]{old[0],old[1],old[2],old[3],old[4],{&p::sensor_schema(),ids.sensor}};
+    auto *sensor_db=d::database_create(w,extended,sizeof(extended)/sizeof(*extended),4096);auto *sensor_draft=d::draft_create(sensor_db);
+    check(sensor_db&&sensor_draft&&d::database_signature(db)!=d::database_signature(sensor_db)&&!d::draft_decode(sensor_draft,bytes,n)&&
+        d::entity_encode(db,restored,roundtrip,sizeof(roundtrip),&m)&&m==n&&!memcmp(bytes,roundtrip,n),"legacy registry identical, new signature rejects old bytes");
+    check(d::entity_encode(sensor_db,restored,roundtrip,sizeof(roundtrip),&m)&&d::draft_decode(sensor_draft,roundtrip,m)&&
+        d::draft_spawn(sensor_draft,&actor)==e::ECS_OK&&!e::ecs_has(w,actor,ids.sensor)&&e::ecs_despawn(w,restored)==e::ECS_OK,"explicit migration retains absence of sensor");
+    check(d::entity_encode(db,actor,roundtrip,sizeof(roundtrip),&m)&&m==n&&!memcmp(bytes,roundtrip,n),"migrated legacy fields unchanged");
+    check(read_sensor_lua(sensor_draft,lua,"return {['physics.sensor3d']={},['physics.body3d']={motion=1,group=1,mask=1},['physics.collider3d']={shape=1,['dimensions.x']=.6,['dimensions.y']=.2,['dimensions.z']=.6,convex_margin=.01},transform={['position.y']=1.7}}"),"Lua authoring of real 3D sensor");
+    e::EcsEntity zone{};check(d::draft_spawn(sensor_draft,&zone)==e::ECS_OK&&e::ecs_has(w,zone,ids.sensor)&&
+        e::ecs_has(w,zone,ids.body)&&!e::ecs_has(w,zone,ids.body2d)&&d::entity_encode(sensor_db,zone,sensor_bytes,sizeof(sensor_bytes),&sn)&&
+        d::draft_decode(sensor_draft,sensor_bytes,sn),"sensor tag through same portable codec");
+    e::EcsEntity decoded{};check(d::draft_spawn(sensor_draft,&decoded)==e::ECS_OK&&e::ecs_has(w,decoded,ids.sensor)&&
+        d::entity_encode(sensor_db,decoded,roundtrip,sizeof(roundtrip),&m)&&sn==m&&!memcmp(sensor_bytes,roundtrip,sn)&&e::ecs_despawn(w,zone)==e::ECS_OK,"restore portable sensor exactly");
+    auto cfg=p::PhysicsConfig{3,16666667,{0,-9.81f,0},10,{1000,.01f,100,.01f,10000,150,100,100,4,1000,100,100,100}};
+    cfg.max_overlap_pairs=1;cfg.max_contact_pairs=1;
+    auto *physics=p::physics_create(w,scene,ids,cfg,p::bullet_backend());check(physics,"native Bullet from authored restored entities");
+    SensorEvents seen{actor,decoded};
+    for(uint32_t i=0;i<240;++i){
+        check(p::physics_step(physics).status==p::PhysicsStatus::ok&&p::physics_visit_overlap_events(physics,sensor_event,&seen).status==p::PhysicsStatus::ok&&seen.valid,"actual overlap lifecycle from ECSDB");
+        if(!i){const auto *v=static_cast<const p::Velocity3D *>(e::ecs_get_const(w,actor,ids.velocity));const auto *load=static_cast<const p::Load3D *>(e::ecs_get_const(w,actor,ids.load));
+            check(v&&fabsf(v->linear.y-(1.f-9.81f/60))<.002f&&load&&load->impulse.y==0,"legacy authored impulse once");}
+    }
+    const auto *pose=static_cast<const s::Transform *>(e::ecs_get_const(w,actor,scene.local));
+    p::PhysicsHit3D hit{};
+    check(seen.begin==1&&seen.persist>0&&seen.end==1&&pose&&fabsf(pose->translation.y-.4f)<.03f&&
+        p::physics_raycast(physics,{{0,3,0},{0,-1,0},1,1,p::SensorRayMode::only},&hit).status==p::PhysicsStatus::ok&&hit.hit&&hit.sensor&&hit.entity==decoded,"true trigger then actual floor; sensor-only ray");
+    printf("Physics3D ECSDB: legacy %zu bytes; sensor %zu bytes, begin=%u persist=%u end=%u, floor y=%.5f\n",n,sn,seen.begin,seen.persist,seen.end,double(pose->translation.y));
+    p::physics_destroy(physics);lua_close(lua);d::draft_destroy(sensor_draft);d::database_destroy(sensor_db);d::draft_destroy(draft);d::database_destroy(db);e::ecs_destroy(w);
+}
+
 }
 int main(){
     auto *w=e::ecs_create({16,24,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
@@ -156,5 +211,5 @@ int main(){
     const auto *pose=static_cast<const s::Transform *>(e::ecs_get_const(w,b,scene.local));
     check(pose&&fabsf(pose->translation.y-4)<.02f&&fabsf(pose->translation.x-1)<.02f&&p::physics_stats(physics).constraints==1,"Lua-authored constraint actually holds the native dynamic body");
     p::physics_destroy(physics);lua_close(l);d::draft_destroy(draft);d::database_destroy(db);e::ecs_destroy(w);
-    puts("Physics ECSDB: actual Lua authored joint, canonical roundtrip, explicit native endpoint binding and real Bullet solve passed");mesh_authoring(false);mesh_authoring(true);compound_authoring();return 0;
+    puts("Physics ECSDB: actual Lua authored joint, canonical roundtrip, explicit native endpoint binding and real Bullet solve passed");mesh_authoring(false);mesh_authoring(true);compound_authoring();sensor_authoring();return 0;
 }

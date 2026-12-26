@@ -83,12 +83,12 @@ bool state_matches(const Slot &s,const Row &r){
     return same(s.last.pose.translation,r.transform->translation)&&same(s.last.pose.rotation,r.transform->rotation)&&
            same(s.last.velocity.linear,r.velocity->linear)&&same(s.last.velocity.angular,r.velocity->angular);
 }
-bool body_matches(const Slot &s,const Row &r){
-    return same_body_properties(s.body,*r.body)&&s.collider.shape==r.collider->shape&&s.collider.convex_margin==r.collider->convex_margin&&same(s.collider.dimensions,r.collider->dimensions);
+bool body_matches(const Slot &s,const Row &r,bool sensor){
+    return s.sensor==sensor&&same_body_properties(s.body,*r.body)&&s.collider.shape==r.collider->shape&&s.collider.convex_margin==r.collider->convex_margin&&same(s.collider.dimensions,r.collider->dimensions);
 }
 }
 bool physics_backend_valid(const Backend3D &b){
-    return b.version==physics_backend_abi&&b.size==sizeof(Backend3D)&&!(b.capabilities&~physics_capabilities_v7)&&
+    return b.version==physics_backend_abi&&b.size==sizeof(Backend3D)&&!(b.capabilities&~physics_capabilities_v8)&&
        b.create&&b.destroy&&b.add&&b.remove&&b.write&&b.read&&b.step&&
        bool(b.capabilities&physics_rays)==bool(b.raycast)&&bool(b.capabilities&physics_contacts)==bool(b.contacts)&&
        bool(b.capabilities&physics_loads)==bool(b.apply_load)&&
@@ -96,6 +96,7 @@ bool physics_backend_valid(const Backend3D &b){
        bool(b.capabilities&physics_constraints)==bool(b.remove_constraint)&&
        bool(b.capabilities&(physics_convex_mesh|physics_triangle_mesh))==bool(b.add_mesh)&&
        bool(b.capabilities&physics_compound)==bool(b.add_compound)&&
+       bool(b.capabilities&physics_sensors)==bool(b.overlaps)&&
        (!(b.capabilities&physics_triangle_edges)||(b.capabilities&physics_triangle_mesh))&&
        (!(b.capabilities&physics_single_batch)||(b.capabilities&physics_constraints));
 }
@@ -103,7 +104,8 @@ PhysicsWorld *physics_create(ecs::EcsWorld *ecs,const scene::SceneComponents &s,
         const PhysicsConfig &config,const Backend3D &backend){
     if(!ecs||!physics_components_valid(ecs,s,ids)||!detail::config_valid(config)||
        !physics_backend_valid(backend)||config.max_bodies>ecs::ecs_config(ecs).max_entities||
-       config.max_bodies>UINT32_MAX/4||config.max_contact_pairs>UINT32_MAX/4||
+       config.max_bodies>UINT32_MAX/4||config.max_contact_pairs>UINT32_MAX/4||config.max_overlap_pairs>UINT32_MAX/4||
+       (config.max_overlap_pairs&&!(backend.capabilities&physics_sensors))||
        (config.max_contact_pairs&&!(backend.capabilities&physics_contacts))||
        (config.mesh_colliders.max_shapes&&(!(backend.capabilities&(config.mesh_colliders.max_triangles?physics_triangle_mesh:physics_convex_mesh))||
           !assets::asset_type_matches(config.mesh_colliders.server,config.mesh_colliders.type,assets::mesh_source_type_tag())))||
@@ -137,13 +139,13 @@ PhysicsStatus physics_destroy(PhysicsWorld *w){
     detail::compound_state_destroy(w->compounds);
     detail::mesh_state_destroy(w->mesh_state);
     detail::constraint_state_destroy(w->constraints);
-    detail::pair_history_destroy(w->contacts);
+    detail::pair_history_destroy(w->overlaps);detail::pair_history_destroy(w->contacts);
     free(w->map);free(w->active);free(w->rows);free(w->slots);free(w);return PhysicsStatus::ok;
 }
 PhysicsStats physics_stats(const PhysicsWorld *w){
     if(!w)return {};
     PhysicsStats stats{w->count,w->config.max_bodies,w->bytes,w->faulted};
-    detail::compound_state_stats(*w,&stats);detail::mesh_state_stats(*w,&stats);detail::contact_history_stats(*w,&stats);detail::constraint_state_stats(*w,&stats);return stats;
+    stats.sensors=w->sensors;detail::compound_state_stats(*w,&stats);detail::mesh_state_stats(*w,&stats);detail::contact_history_stats(*w,&stats);detail::constraint_state_stats(*w,&stats);return stats;
 }
 const char *physics_status_text(PhysicsStatus s){
     switch(s){

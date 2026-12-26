@@ -32,10 +32,10 @@ inline p::PhysicsConfig mesh_config(Assets as,uint32_t bodies,uint32_t shapes,ui
 }
 struct Probe {uint32_t adds{},removes{},slots[32]{},joints_added{},joints_removed{};bool fail_second{},require_joint_retired{};};
 inline Probe observed;
-inline bool add(void *ctx,uint32_t slot,uint32_t shape,const p::RigidBody3D &body,const p::Collider3D &c,const p::BodyState3D &state,const a::MeshData &mesh){
+inline bool add(void *ctx,uint32_t slot,uint32_t shape,const p::RigidBody3D &body,const p::Collider3D &c,const p::BodyState3D &state,const a::MeshData &mesh,bool sensor){
     const uint32_t i=observed.adds++;if(i<32)observed.slots[i]=shape;
     if(observed.fail_second&&i==1)return false;
-    return p::bullet_backend().add_mesh(ctx,slot,shape,body,c,state,mesh);
+    return p::bullet_backend().add_mesh(ctx,slot,shape,body,c,state,mesh,sensor);
 }
 inline void remove(void *ctx,uint32_t slot){if(observed.require_joint_retired)check(observed.joints_added==observed.joints_removed,"retire native joint before shape body");++observed.removes;p::bullet_backend().remove(ctx,slot);}
 inline bool add_joint(void *ctx,uint32_t slot,uint32_t a,uint32_t b,const p::Constraint3D &value){

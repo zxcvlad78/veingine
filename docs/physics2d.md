@@ -51,7 +51,7 @@ explicit CPU test selection, no unattended graphics load.
 
 Call `scene_register` and `physics_register` **once per ECS scene**, share that
 same component mapping with both physical worlds. Registration now contains
-13 physical component IDs (plus the 4 scene IDs), so rebuild native integration
+14 physical component IDs (plus the 4 scene IDs), so rebuild native integration
 against the expanded mapping and size the configured
 component capacity accordingly. The actual entities have only the components
 they use; a 3D world does not instantiate a 2D solver.

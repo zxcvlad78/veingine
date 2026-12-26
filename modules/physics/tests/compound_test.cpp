@@ -25,13 +25,13 @@ struct CompoundProbe {
     bool fail_second{};
 };
 CompoundProbe compounds;
-bool add_compound(void *ctx,uint32_t slot,const p::RigidBody3D &body,const p::BodyState3D &state,const p::BackendCompoundChild3D *children,uint32_t count){
+bool add_compound(void *ctx,uint32_t slot,const p::RigidBody3D &body,const p::BodyState3D &state,const p::BackendCompoundChild3D *children,uint32_t count,bool sensor){
     const uint32_t n=compounds.adds++;if(n<32)compounds.counts[n]=count;
     for(uint32_t i=0;i<count;++i)if(children[i].mesh){
         if(compounds.mesh_slot_count<32)compounds.mesh_slots[compounds.mesh_slot_count++]=children[i].mesh_slot;
     }
     if(compounds.fail_second&&n==1)return false;
-    return p::bullet_backend().add_compound(ctx,slot,body,state,children,count);
+    return p::bullet_backend().add_compound(ctx,slot,body,state,children,count,sensor);
 }
 p::Backend3D compound_backend(){
     compounds={};auto result=backend();result.add_compound=add_compound;return result;
@@ -243,11 +243,11 @@ void shared_budget_and_partial_native_cleanup(){
     };
     const p::BodyState3D state{{{0,0,0},{0,0,0,1}},{}};
     const auto fixed=body(p::Motion3D::static_body);
-    check(!native.add_compound(ctx,0,fixed,state,descriptors,2),"native second child fails after first actual acquisition");
+    check(!native.add_compound(ctx,0,fixed,state,descriptors,2,false),"native second child fails after first actual acquisition");
     // Reuse same body AND mesh slot with different real payload; leaked
     // ownership would leave the original smaller hull alive in slot zero.
     descriptors[0].mesh=other;descriptors[1].mesh_slot=1;
-    check(native.add_compound(ctx,0,fixed,state,descriptors,2)&&native.step(ctx,.016f),"native body/shared shape slots reusable after partial failure");
+    check(native.add_compound(ctx,0,fixed,state,descriptors,2,false)&&native.step(ctx,.016f),"native body/shared shape slots reusable after partial failure");
     p::BackendHit3D hit{};
     check(native.raycast(ctx,{{.8f,3,.8f},{.8f,-1,.8f},1,1},&hit)&&hit.hit&&hit.slot==0,
         "new larger shared mesh is actual native geometry after failed acquisition");

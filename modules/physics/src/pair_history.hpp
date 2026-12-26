@@ -1,5 +1,6 @@
 #pragma once
 #include "veingine/physics/pair_events.hpp"
+#include "veingine/physics/sensor.hpp"
 #include <stddef.h>
 
 namespace veingine::physics::detail {
@@ -15,6 +16,11 @@ struct PairCapture {
     uint32_t count{};
 };
 inline bool entity_less(ecs::EcsEntity a,ecs::EcsEntity b){return a.index<b.index||(a.index==b.index&&a.generation<b.generation);}
+template<class Slot> bool resolve_sensor_pair(const Slot &a,const Slot &b,PhysicsOverlap *out){
+    if(!a.entity.generation||!b.entity.generation||a.entity==b.entity||(!a.sensor&&!b.sensor))return false;
+    *out=entity_less(a.entity,b.entity)?PhysicsOverlap{a.entity,b.entity,a.sensor,b.sensor}:PhysicsOverlap{b.entity,a.entity,b.sensor,a.sensor};
+    return true;
+}
 bool pair_history_create(uint32_t capacity,size_t *bytes,ContactHistory **out);
 void pair_history_destroy(ContactHistory *);
 bool pair_capture_add(PairCapture &,ecs::EcsEntity,ecs::EcsEntity,bool existing_only=false);

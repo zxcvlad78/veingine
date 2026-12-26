@@ -46,13 +46,13 @@ void remove_slot(PhysicsWorld &w,uint32_t slot){
     w.backend.remove(w.context,slot);
     detail::slot_unlink(w,slot);
 }
-bool add_slot(PhysicsWorld &w,uint32_t row,detail::Row &r){
+bool add_slot(PhysicsWorld &w,uint32_t row,detail::Row &r,bool sensor){
     const auto slot=w.free_head;if(slot==none)return false;
-    if(r.collider->shape==Shape3D::compound){if(!detail::add_compound_body(w,slot,r))return false;}
-    else if(mesh_shape(r.collider->shape)){if(!detail::add_mesh_body(w,row,slot,r))return false;}
-    else if(!w.backend.add(w.context,slot,*r.body,*r.collider,r.state))return false;
+    if(r.collider->shape==Shape3D::compound){if(!detail::add_compound_body(w,slot,r,sensor))return false;}
+    else if(mesh_shape(r.collider->shape)){if(!detail::add_mesh_body(w,row,slot,r,sensor))return false;}
+    else if(!w.backend.add(w.context,slot,*r.body,*r.collider,r.state,sensor))return false;
     detail::slot_link(w,slot,r.entity);
-    auto &s=w.slots[slot];s.body=*r.body;s.collider=*r.collider;
+    auto &s=w.slots[slot];s.body=*r.body;s.collider=*r.collider;s.sensor=sensor;
     s.last={{r.transform->translation,r.transform->rotation},*r.velocity};r.slot=slot;return true;
 }
 }
@@ -61,6 +61,8 @@ PhysicsResult step_internal(PhysicsWorld *w){
     // All ECS input validation and capacity preflight precede backend mutation.
     const auto conflict=detail::conflicting_bodies(w->ecs,w->ids);if(conflict.status!=PhysicsStatus::ok)return conflict;
     const auto mesh_start=detail::mesh_begin(*w);if(mesh_start.status!=PhysicsStatus::ok)return mesh_start;
+    uint32_t sensors{};const auto sensor_result=detail::sensor_preflight(w->ecs,w->ids.sensor,w->ids.body,bool(w->backend.capabilities&physics_sensors),&sensors);
+    if(sensor_result.status!=PhysicsStatus::ok)return sensor_result;
     uint32_t count{};const auto preflight=gather(*w,&count);
     if(preflight.status!=PhysicsStatus::ok)return preflight;
     const auto compound_preflight=detail::gather_compounds(*w,count);if(compound_preflight.status!=PhysicsStatus::ok)return compound_preflight;
@@ -73,7 +75,7 @@ PhysicsResult step_internal(PhysicsWorld *w){
     for(uint32_t i=0;i<w->count;++i)w->slots[w->active[i]].seen=false;
     for(uint32_t i=0;i<count;++i){
         auto &r=w->rows[i];
-        if(r.slot!=none&&detail::body_matches(w->slots[r.slot],r)&&(!w->mesh_state||detail::mesh_matches(*w,i,r.slot))&&
+        if(r.slot!=none&&detail::body_matches(w->slots[r.slot],r,sensors&&ecs::ecs_has(w->ecs,r.entity,w->ids.sensor))&&(!w->mesh_state||detail::mesh_matches(*w,i,r.slot))&&
            (r.collider->shape!=Shape3D::compound||detail::compound_matches(*w,r)))w->slots[r.slot].seen=true;
         else r.slot=none; // absent or changed authored body; recreate from current ECS state
     }
@@ -85,7 +87,7 @@ PhysicsResult step_internal(PhysicsWorld *w){
     }
     for(uint32_t i=0;i<count;++i){
         auto &r=w->rows[i];
-        if(r.slot==none){if(!add_slot(*w,i,r))return fault(*w,r.entity);}
+        if(r.slot==none){if(!add_slot(*w,i,r,sensors&&ecs::ecs_has(w->ecs,r.entity,w->ids.sensor)))return fault(*w,r.entity);}
         else {
             auto &s=w->slots[r.slot];
             if(!detail::state_matches(s,r)&&!w->backend.write(w->context,r.slot,r.state))return fault(*w,r.entity);
@@ -106,7 +108,7 @@ PhysicsResult step_internal(PhysicsWorld *w){
     }
     // Contact snapshot is also validated before publication. No failed
     // backend/capacity step consumes loads or exposes partial lifecycle events.
-    if(w->contacts){const auto contacts=detail::capture_contacts(*w);if(contacts.status!=PhysicsStatus::ok)return contacts;}
+    const auto pairs=detail::capture_pairs(*w);if(pairs.status!=PhysicsStatus::ok)return pairs;
     for(uint32_t i=0;i<count;++i){
         auto &r=w->rows[i];
         if(r.body->motion==Motion3D::dynamic_body){
@@ -117,7 +119,7 @@ PhysicsResult step_internal(PhysicsWorld *w){
         w->slots[r.slot].last={{r.transform->translation,r.transform->rotation},*r.velocity};
     }
     detail::commit_compounds(*w);detail::commit_meshes(*w,count);
-    detail::consume_loads(loads);
+    w->sensors=sensors;detail::consume_loads(loads);
     return {};
 }
 }
@@ -128,21 +130,21 @@ PhysicsResult physics_step(PhysicsWorld *w){
     w->busy=true;const auto result=step_internal(w);w->busy=false;return result;
 }
 PhysicsResult physics_raycast(PhysicsWorld *w,const Ray3D &ray,PhysicsHit3D *out){
-    if(!w||!out||!ray.group||!detail::point_within(w->config,ray.from)||!detail::point_within(w->config,ray.to)||
+    if(!w||!out||!ray.group||!sensor_ray_valid(ray.sensors)||!detail::point_within(w->config,ray.from)||!detail::point_within(w->config,ray.to)||
        (ray.from.x==ray.to.x&&ray.from.y==ray.to.y&&ray.from.z==ray.to.z))return {PhysicsStatus::invalid,{}};
     if(w->busy)return {PhysicsStatus::busy,{}};
     if(w->faulted)return {PhysicsStatus::faulted,{}};
-    if(!(w->backend.capabilities&physics_rays))return {PhysicsStatus::unsupported,{}};
+    if(!(w->backend.capabilities&physics_rays)||(ray.sensors!=SensorRayMode::exclude&&!(w->backend.capabilities&physics_sensors)))return {PhysicsStatus::unsupported,{}};
     BackendHit3D hit{};
     w->busy=true;const bool ok=w->backend.raycast(w->context,ray,&hit);w->busy=false;
     if(!ok)return fault(*w);
     if(!hit.hit){*out={};return {};}
     if(hit.slot>=w->config.max_bodies||!w->slots[hit.slot].entity.generation||
-       !isfinite(hit.fraction)||hit.fraction<0||hit.fraction>1||!detail::finite(hit.position)||!detail::finite(hit.normal))
+       !sensor_ray_matches(ray.sensors,w->slots[hit.slot].sensor)||!isfinite(hit.fraction)||hit.fraction<0||hit.fraction>1||!detail::finite(hit.position)||!detail::finite(hit.normal))
         return fault(*w);
     const auto e=w->slots[hit.slot].entity;
     if(!ecs::ecs_alive(w->ecs,e)||!ecs::ecs_has(w->ecs,e,w->ids.body))return {PhysicsStatus::stale,e};
-    *out={e,hit.fraction,hit.position,hit.normal,true};return {};
+    *out={e,hit.fraction,hit.position,hit.normal,true,w->slots[hit.slot].sensor};return {};
 }
 uint32_t physics_capabilities(const PhysicsWorld *w){return w&&!w->faulted?w->backend.capabilities:0;}
 } // namespace veingine::physics

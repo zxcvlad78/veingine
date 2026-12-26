@@ -18,6 +18,7 @@
 namespace p=veingine::physics;namespace e=veingine::ecs;namespace s=veingine::scene;
 namespace sch=veingine::schedule;namespace loop=veingine::loop;namespace a=veingine::assets;namespace ex=veingine::examples;
 namespace {
+struct SensorExpected {e::EcsEntity mover{};bool seen{};};
 struct Demo {
     e::EcsWorld *ecs{};
     p::PhysicsWorld *physics{};
@@ -28,12 +29,13 @@ struct Demo {
     e::EcsEntity floor{};
     uint64_t begins{},persists{},ends{};
     bool track_contacts{};
+    SensorExpected *sensor_expected{};uint32_t sensor_count{},sensor_capacity{};uint64_t overlap_begins{},overlap_persists{},overlap_ends{};
     ex::MeshFixture meshes{};
     s::Vec3 *grid_origins{};uint32_t grid_origin_count{};float max_grid_drift{};
 };
 void cleanup(Demo &d){
     sch::schedule_destroy(d.schedule);p::physics_destroy(d.physics);s::hierarchy_destroy(d.hierarchy);
-    ex::mesh_fixture_destroy(&d.meshes);free(d.grid_origins);
+    ex::mesh_fixture_destroy(&d.meshes);free(d.grid_origins);free(d.sensor_expected);
     e::ecs_destroy(d.ecs);free(d.adapter_samples);free(d.solver_samples);free(d.samples);
 }
 bool contact_event(void *opaque,const p::PhysicsContactEvent3D &event){
@@ -45,6 +47,21 @@ bool contact_event(void *opaque,const p::PhysicsContactEvent3D &event){
     case p::ContactPhase::end:++d.ends;break;
     }
     return true;
+}
+bool overlap_event(void *opaque,const p::PhysicsContactEvent3D &event){
+    auto &d=*static_cast<Demo *>(opaque);
+    switch(event.phase){case p::ContactPhase::begin:++d.overlap_begins;break;case p::ContactPhase::persist:++d.overlap_persists;break;case p::ContactPhase::end:++d.overlap_ends;break;}
+    return true;
+}
+struct ActualOverlaps {Demo *demo;uint32_t count{};bool valid{true};};
+bool verify_overlap(void *opaque,const p::PhysicsOverlap &pair){
+    auto &o=*static_cast<ActualOverlaps *>(opaque);auto &d=*o.demo;
+    if(pair.sensor_a==pair.sensor_b){o.valid=false;return false;}
+    const auto sensor=pair.sensor_a?pair.a:pair.b,mover=pair.sensor_a?pair.b:pair.a;
+    if(sensor.index>=d.sensor_capacity){o.valid=false;return false;}
+    auto &expected=d.sensor_expected[sensor.index];
+    if(expected.seen||expected.mover!=mover){o.valid=false;return false;}
+    expected.seen=true;++o.count;return true;
 }
 // Optional measurement of the actual backend callback only. Example is an
 // exclusive owner-thread simulation, not part of the production hot path.
@@ -63,6 +80,7 @@ bool fixed(e::EcsWorld *world,const sch::SystemFrame &frame,void *user){
     const auto r=p::physics_step(d.physics);
     if(r.status!=p::PhysicsStatus::ok){fprintf(stderr,"Physics step: %s entity %u/%u\n",p::physics_status_text(r.status),r.entity.index,r.entity.generation);return false;}
     if(d.track_contacts&&p::physics_visit_contact_events(d.physics,contact_event,&d).status!=p::PhysicsStatus::ok)return false;
+    if(d.sensor_count&&p::physics_visit_overlap_events(d.physics,overlap_event,&d).status!=p::PhysicsStatus::ok)return false;
     if(!veingine::examples::elapsed_ns(start,&elapsed)||d.samples_count>=d.sample_capacity)return false;
     if(d.solver_samples){
         if(elapsed<measured_solver_ns)return false;
@@ -175,16 +193,17 @@ bool count_contact(void *opaque,const p::PhysicsContact3D &c){
 }
 }
 int main(int argc,char **argv){
-    uint32_t bodies=64,ticks=180,release_mm=0,mesh_shapes=0,triangle_grid=0,compound_children=0,compound_gap_mm=0;bool track=false,profile=false,single_batch=false,compound_mesh=false;
+    uint32_t bodies=64,ticks=180,release_mm=0,mesh_shapes=0,triangle_grid=0,compound_children=0,compound_gap_mm=0,sensor_stride=0;bool track=false,profile=false,single_batch=false,compound_mesh=false;
     p::ConstraintKind3D joints=p::ConstraintKind3D::invalid;
     for(int i=1;i<argc;++i){
-        if(!strcmp(argv[i],"--bodies")&&i+1<argc){if(!veingine::examples::bounded_decimal(argv[++i],10000,&bodies)||!bodies)return 2;}
+        if(!strcmp(argv[i],"--bodies")&&i+1<argc){if(!veingine::examples::bounded_decimal(argv[++i],100000,&bodies)||!bodies)return 2;}
         else if(!strcmp(argv[i],"--ticks")&&i+1<argc){if(!veingine::examples::bounded_decimal(argv[++i],1000,&ticks)||ticks<180)return 2;}
         else if(!strcmp(argv[i],"--mesh-shapes")&&i+1<argc){if(!veingine::examples::bounded_decimal(argv[++i],10000,&mesh_shapes)||!mesh_shapes)return 2;}
         else if(!strcmp(argv[i],"--triangle-grid")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],256,&triangle_grid)||!triangle_grid)return 2;}
         else if(!strcmp(argv[i],"--compound-children")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],8,&compound_children)||!compound_children)return 2;}
         else if(!strcmp(argv[i],"--compound-mesh"))compound_mesh=true;
         else if(!strcmp(argv[i],"--compound-gap-mm")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],10000,&compound_gap_mm)||!compound_gap_mm)return 2;}
+        else if(!strcmp(argv[i],"--sensor-stride")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&sensor_stride)||!sensor_stride)return 2;}
         else if(!strcmp(argv[i],"--contact-events"))track=true;
         else if(!strcmp(argv[i],"--profile-solver"))profile=true;
         else if(!strcmp(argv[i],"--single-batch"))single_batch=true;
@@ -198,29 +217,33 @@ int main(int argc,char **argv){
     }
     if((compound_gap_mm&&!compound_children)||(release_mm&&!track)||mesh_shapes>bodies||(mesh_shapes&&triangle_grid)||(compound_children&&mesh_shapes)||(compound_mesh&&(!compound_children||triangle_grid)))return 2;
     const bool constrained=joints!=p::ConstraintKind3D::invalid;
-    if(single_batch&&!constrained)return 2;
-    const uint32_t entity_capacity=bodies+1+(constrained?bodies:0)+bodies*compound_children;
+    if((single_batch&&!constrained)||(sensor_stride&&(constrained||mesh_shapes||compound_children||triangle_grid)))return 2;
+    const uint32_t sensors=sensor_stride?(bodies+sensor_stride-1)/sensor_stride:0;
+    const uint32_t entity_capacity=bodies+1+sensors+(constrained?bodies:0)+bodies*compound_children;
     constexpr float spawn_height=4,ball_radius=.4f;const float floor_height=triangle_grid?0.f:-.5f;
     const float expected_y=constrained?spawn_height:ball_radius;
     Demo d{};d.track_contacts=track;d.step_ns=16666667;d.sample_capacity=ticks;
     d.samples=static_cast<uint64_t *>(calloc(ticks,sizeof(uint64_t)));
     if(profile){d.solver_samples=static_cast<uint64_t *>(calloc(ticks,sizeof(uint64_t)));d.adapter_samples=static_cast<uint64_t *>(calloc(ticks,sizeof(uint64_t)));}
+    d.sensor_count=sensors;d.sensor_capacity=entity_capacity;
+    if(sensors)d.sensor_expected=static_cast<SensorExpected *>(calloc(entity_capacity,sizeof(SensorExpected)));
     d.ecs=e::ecs_create({entity_capacity,32,32});d.hierarchy=s::hierarchy_create(entity_capacity);
     if(triangle_grid){d.grid_origin_count=entity_capacity;d.grid_origins=static_cast<s::Vec3 *>(calloc(entity_capacity,sizeof(s::Vec3)));}
     s::SceneComponents scene{};p::PhysicsComponents ids{};e::EcsEntity first{},floor{};bool ok=false;
     const char *failure="allocate demo resources and register components";
     do{
-        if(!d.samples||(triangle_grid&&!d.grid_origins)||(profile&&(!d.solver_samples||!d.adapter_samples))||!d.ecs||!d.hierarchy||s::scene_register(d.ecs,&scene)!=e::ECS_OK||
+        if(!d.samples||(sensors&&!d.sensor_expected)||(triangle_grid&&!d.grid_origins)||(profile&&(!d.solver_samples||!d.adapter_samples))||!d.ecs||!d.hierarchy||s::scene_register(d.ecs,&scene)!=e::ECS_OK||
            p::physics_register(d.ecs,scene,&ids)!=e::ECS_OK||
-           e::ecs_reserve(d.ecs,{&ids.body,1},bodies+1)!=e::ECS_OK)break;
+           e::ecs_reserve(d.ecs,{&ids.body,1},bodies+1+sensors)!=e::ECS_OK)break;
         const uint32_t side=uint32_t(ceil(sqrt(double(bodies))));const float child_spacing=compound_mesh?1.5f:.9f;const float compound_gap=compound_gap_mm?float(compound_gap_mm)*.001f:compound_mesh?3.5f:1.5f;const float spacing=compound_children?float(compound_children)*child_spacing+compound_gap:mesh_shapes?3.f:1.5f;const float extent=(mesh_shapes||compound_children)?float(side)*spacing*.5f+2:float(side)+2;
         failure="load actual CPU mesh assets";
         if(mesh_shapes&&!ex::diamond_meshes(&d.meshes,mesh_shapes))break;
         if(compound_mesh&&!ex::diamond_meshes(&d.meshes,1))break;
         if(triangle_grid&&!ex::grid_mesh(&d.meshes,triangle_grid,extent))break;
         failure="create bounded physics world";
-        p::PhysicsConfig cfg{bodies+1,d.step_ns,{0,-9.81f,0},10,{4*extent+10,.01f,extent+1,.01f,100,100,100,20,4,0,0,20,0},track?bodies:0,float(release_mm)*.001f,constrained?bodies:0,constrained?2*extent+spawn_height-floor_height:0,
+        p::PhysicsConfig cfg{bodies+1+sensors,d.step_ns,{0,-9.81f,0},10,{4*extent+10,.01f,extent+1,.01f,100,100,100,20,4,0,0,20,0},track?bodies:0,float(release_mm)*.001f,constrained?bodies:0,constrained?2*extent+spawn_height-floor_height:0,
             single_batch?p::SolverPartition3D::single_batch_with_constraints:p::SolverPartition3D::backend_default};
+        cfg.max_overlap_pairs=sensors;
         if(mesh_shapes)cfg.mesh_colliders={d.meshes.server,d.meshes.type,mesh_shapes,8};
         if(compound_mesh)cfg.mesh_colliders={d.meshes.server,d.meshes.type,1,8};
         if(compound_children)cfg.compounds={bodies,bodies*compound_children,compound_children};
@@ -265,6 +288,12 @@ int main(int argc,char **argv){
                 }
                 if(!ok_children)break;
             }
+            if(sensor_stride&&spawned%sensor_stride==0){
+                e::EcsEntity zone{};const p::Collider3D volume{p::Shape3D::sphere,{ball_radius*.5f,0,0},0};
+                if(!spawn(d,scene,ids,ground,volume,{x,ball_radius,z},&zone)||zone.index>=d.sensor_capacity||
+                    e::ecs_add(d.ecs,zone,ids.sensor,nullptr)!=e::ECS_OK)break;
+                d.sensor_expected[zone.index].mover=entity;
+            }
             if(!spawned)first=entity;
             if(constrained){
                 // Explicit frame on the single static support, no extra body
@@ -284,7 +313,7 @@ int main(int argc,char **argv){
         failure="create fixed scheduler";
         sch::Access access[]{{ids.body,sch::AccessMode::Read},{ids.collider,sch::AccessMode::Read},
             {ids.velocity,sch::AccessMode::Write},{scene.local,sch::AccessMode::Write},{scene.parent,sch::AccessMode::Read},{ids.load,sch::AccessMode::Write},
-            {ids.constraint,sch::AccessMode::Read},{ids.constraint_bodies,sch::AccessMode::Read},{ids.mesh_source,sch::AccessMode::Read},{ids.compound_child,sch::AccessMode::Read},{ids.body2d,sch::AccessMode::Read}};
+            {ids.constraint,sch::AccessMode::Read},{ids.constraint_bodies,sch::AccessMode::Read},{ids.mesh_source,sch::AccessMode::Read},{ids.compound_child,sch::AccessMode::Read},{ids.body2d,sch::AccessMode::Read},{ids.sensor,sch::AccessMode::Read}};
         constexpr uint32_t access_count=sizeof(access)/sizeof(*access);
         d.schedule=sch::schedule_create(d.ecs,nullptr,{1,access_count,0});if(!d.schedule)break;
         for(uint32_t i=1;i<access_count;++i){const auto a=access[i];uint32_t j=i;while(j&&access[j-1].component>a.component){access[j]=access[j-1];--j;}access[j]=a;}
@@ -325,6 +354,19 @@ int main(int argc,char **argv){
         failure="real contact lifecycle does not match fixed scheduler";
         if(track&&(stats.contact_step!=ticks||d.begins-d.ends!=stats.contact_pairs||
             (constrained?(d.begins||d.persists||d.ends):(d.begins<bodies||!d.persists))))break;
+        failure="native sensor pair geometry and history";
+        if(sensors){
+            ActualOverlaps actual_overlaps{&d};
+            if(p::physics_visit_overlaps(d.physics,verify_overlap,&actual_overlaps).status!=p::PhysicsStatus::ok||
+                !actual_overlaps.valid||actual_overlaps.count!=sensors||stats.sensors!=sensors||stats.overlap_pairs!=sensors||
+                stats.overlap_step!=ticks||d.overlap_begins!=d.overlap_ends+sensors||!d.overlap_persists||
+                (track&&release_mm&&stats.contact_pairs!=bodies)){fprintf(stderr,"Sensor validation: true=%u expected=%u valid=%d history=%u contact_pairs=%u begin=%llu persist=%llu end=%llu\n",actual_overlaps.count,sensors,int(actual_overlaps.valid),stats.overlap_pairs,stats.contact_pairs,static_cast<unsigned long long>(d.overlap_begins),static_cast<unsigned long long>(d.overlap_persists),static_cast<unsigned long long>(d.overlap_ends));break;}
+            for(uint32_t i=0;i<d.sensor_capacity;++i)if(d.sensor_expected[i].mover.generation&&!d.sensor_expected[i].seen){actual_overlaps.valid=false;break;}
+            if(!actual_overlaps.valid)break;
+            printf("Sensor events: zones=%u verified_overlaps=%u begin=%llu persist=%llu end=%llu ECS_allocated_bytes=%zu\n",
+                sensors,actual_overlaps.count,static_cast<unsigned long long>(d.overlap_begins),static_cast<unsigned long long>(d.overlap_persists),
+                static_cast<unsigned long long>(d.overlap_ends),e::ecs_stats(d.ecs).allocated_bytes);
+        }
         failure="actual joint count mismatch";
         if(constrained&&(stats.constraints!=bodies||stats.orphaned_constraints))break;
         if(mesh_shapes){

@@ -2,6 +2,7 @@
 #include "veingine/physics/components.hpp"
 #include "veingine/physics/result.hpp"
 #include "veingine/ecs/query.hpp"
+#include "veingine/ecs/component.hpp"
 namespace veingine::physics::detail {
 template<class T>const T *read_column(const ecs::EcsBatch &b,ecs::EcsComponent id){
     size_t stride{};const auto *v=static_cast<const T *>(ecs::ecs_batch_column_const(&b,id,&stride));
@@ -24,6 +25,17 @@ template<class Load> PhysicsResult load_pool(ecs::EcsWorld *w,ecs::EcsComponent 
 }
 template<class Load> void consume_loads(const DenseLoadBatch<Load> &b){
     for(uint32_t i=0;i<b.count;++i)b.values[i]={};
+}
+inline PhysicsResult sensor_preflight(ecs::EcsWorld *world,ecs::EcsComponent sensor,ecs::EcsComponent body,bool supported,uint32_t *count){
+    ecs::EcsQuery q{};ecs::EcsBatch b{};
+    if(ecs::ecs_query_begin(world,{&sensor,1},{},&q)!=ecs::ECS_OK)return {PhysicsStatus::invalid,{}};
+    const auto status=ecs::ecs_query_next(&q,&b);
+    if(status==ecs::ECS_END){*count=0;return {};}
+    if(status!=ecs::ECS_OK||!b.count)return {PhysicsStatus::invalid,{}};
+    if(!supported)return {PhysicsStatus::unsupported,b.entities[0]};
+    for(uint32_t i=0;i<b.count;++i)if(!ecs::ecs_has(world,b.entities[i],body))return {PhysicsStatus::invalid_body,b.entities[i]};
+    *count=b.count;ecs::EcsBatch end{};
+    return {ecs::ecs_query_next(&q,&end)==ecs::ECS_END?PhysicsStatus::ok:PhysicsStatus::invalid,{}};
 }
 inline PhysicsResult conflicting_pair(ecs::EcsWorld *w,ecs::EcsComponent a,ecs::EcsComponent b){
     const ecs::EcsComponent ids[]{a<b?a:b,a<b?b:a};

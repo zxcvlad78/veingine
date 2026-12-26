@@ -1,6 +1,7 @@
 #pragma once
 #include "veingine/physics/components2d.hpp"
 #include "veingine/physics/limits.hpp"
+#include "veingine/physics/sensor.hpp"
 namespace veingine::physics {
 struct PhysicsConfig2D {
     uint32_t max_bodies{};
@@ -13,14 +14,8 @@ struct PhysicsConfig2D {
 };
 struct Pose2D {Vec2 position{};float angle{};}; // radians about +Z
 struct BodyState2D {Pose2D pose{};Velocity2D velocity{};};
-enum class SensorRayMode2D : uint8_t { exclude,include,only };
-struct Ray2D {Vec2 from{},to{};uint32_t group{},mask{};SensorRayMode2D sensors{};};
-inline constexpr bool sensor_ray_valid(SensorRayMode2D mode){
-    return mode==SensorRayMode2D::exclude||mode==SensorRayMode2D::include||mode==SensorRayMode2D::only;
-}
-inline constexpr bool sensor_ray_matches(SensorRayMode2D mode,bool sensor){
-    return mode==SensorRayMode2D::include||(sensor?mode==SensorRayMode2D::only:mode==SensorRayMode2D::exclude);
-}
+using SensorRayMode2D=SensorRayMode;
+struct Ray2D {Vec2 from{},to{};uint32_t group{},mask{};SensorRayMode sensors{};};
 struct BackendHit2D {uint32_t slot{};float fraction{};Vec2 position{},normal{};bool hit{};};
 struct BackendContact2D {
     uint32_t a{},b{};
@@ -29,8 +24,8 @@ struct BackendContact2D {
 };
 using BackendContactVisitor2D=bool (*)(void *,const BackendContact2D &);
 // A real sensor pair, no fictitious manifold, normal, or impulse.
-struct BackendOverlap2D {uint32_t a{},b{};};
-using BackendOverlapVisitor2D=bool (*)(void *,const BackendOverlap2D &);
+using BackendOverlap2D=BackendOverlap;
+using BackendOverlapVisitor2D=BackendOverlapVisitor;
 inline constexpr uint32_t physics2d_rays=1u,physics2d_contacts=2u,physics2d_loads=4u,physics2d_sensors=8u;
 // Exact authored field changes: unselected fields remain native-owned.
 // Velocity-only edits never reset an unwrapped native rotation.

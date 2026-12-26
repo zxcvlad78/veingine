@@ -247,9 +247,9 @@ const assets::MeshData *mesh_reference_payload(const PhysicsWorld &w,uint32_t st
     const auto &cfg=w.config.mesh_colliders;*backend_slot=record.backend_slot;
     return static_cast<const assets::MeshData *>(assets::asset_get(cfg.server,record.key.handle,cfg.type));
 }
-bool add_mesh_body(PhysicsWorld &w,uint32_t row,uint32_t slot,const Row &r){
+bool add_mesh_body(PhysicsWorld &w,uint32_t row,uint32_t slot,const Row &r,bool sensor){
     uint32_t backend_slot{};const auto *mesh=mesh_reference_payload(w,w.mesh_state->rows[row],&backend_slot);
-    return mesh&&w.backend.add_mesh(w.context,slot,backend_slot,*r.body,*r.collider,r.state,*mesh);
+    return mesh&&w.backend.add_mesh(w.context,slot,backend_slot,*r.body,*r.collider,r.state,*mesh,sensor);
 }
 void commit_meshes(PhysicsWorld &w,uint32_t row_count){
     if(!w.mesh_state)return;

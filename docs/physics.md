@@ -46,15 +46,15 @@ project can pass `-DVEINGINE_PHYSICS=ON`; with both native options OFF
 compiles only the generic engine contracts. Without Bullet or another real
 3D backend, a 3D world cannot be created. There is no fake fallback. External engines must
 implement the documented `Backend3D` ABI table and declare optional
-capabilities. This first native table is a versioned same-process C++
+capabilities. The current ABI 8 table is a versioned same-process C++
 contract, not yet a dynamic C# or C ABI plugin loader.
 
 ## Ownership and the fixed tick
 
 1. Register scene components, then `physics_register(ecs, scene_ids, &ids)` once.
    The same expanded mapping registers both 3D and 2D component IDs
-   (including the optional 2D sensor tag); declare
-   `ids.body2d` Read in a 3D scheduler system as well as existing
+   (14 physical IDs plus four scene IDs, including both optional sensor tags); declare
+   `ids.body2d` and `ids.sensor` Read in a 3D scheduler system as well as existing
    body/compound child access. A dual 2D+3D body or 2D body marked as a
    3D compound child fails preflight before native mutation in either world.
    No additional 2D native context is created by a 3D world.
@@ -138,7 +138,7 @@ authoring; no separate physics-side queue or direct Bullet escape hatch.
   vector has an explicit magnitude budget; a zero budget disables that
   channel. For off-centre loads, supply the matching cross product as torque
   or angular impulse. Nonzero loads require a dynamic body and a backend
-  advertising `physics_loads` (ABI 7; load callback unchanged from ABI 2). Force and torque act for exactly one
+  advertising `physics_loads` (ABI 8; load callback unchanged from ABI 2). Force and torque act for exactly one
   configured step; impulses act once before it. The owning gameplay system
   writes/accumulates a load before the physics tick, not inside a backend
   callback. Successful commit zeros all four vectors, without structural
@@ -157,7 +157,10 @@ authoring; no separate physics-side queue or direct Bullet escape hatch.
   read-only, nonreentrant (busy status protects the owner operation); stale ECS
   hits are rejected. Optional generation-qualified pair events below are a
   derived fixed-step snapshot, not an independent authority.
-- The backend contract distinguishes optional ray/contact/load capabilities;
+- `physics.sensor3d`: optional zero-size sparse tag requiring the actual 3D body
+  and its collider, velocity and scene root (see below). No response from
+  collisions, independent real overlap queries.
+- The backend contract distinguishes optional ray/contact/load/sensor capabilities;
   no placeholder results purporting to implement unsupported queries.
 
 ## Optional contact lifecycle
@@ -179,7 +182,7 @@ from the unchanged ECS with a suitable budget. A rejected preflight does not
 alter the previously committed event snapshot, and faulted worlds cannot expose
 partial contact events.
 
-This works through the current ABI 7 `contacts(context, max_separation, visitor,
+This works through the current ABI 8 `contacts(context, max_separation, visitor,
 user)` callback: backend reports actual points at or below the requested signed
 separation in metres. Only actual touching/penetrating points (`<=0`) can
 create Begin. Author `contact_release_distance` (metres, zero exact) to keep an
@@ -209,12 +212,104 @@ it produces no events. Raw contact details remain independently accessible.
 ./out/physics-demo/veingine_physics_demo --bodies 1000 --ticks 180 --contact-events --contact-release-mm 1
 ```
 
-The 3D contact history and independent 2D contact/sensor histories now
-reuse the same bounded canonical pair buffer, hash and event merge. The 3D
-ABI and positive-separation retention policy are unchanged. See [Physics 2D](physics2d.md).
+The 3D and 2D contact and sensor histories reuse the same bounded canonical
+pair buffer, hash and event merge. The 3D positive-separation retention policy
+is unchanged. See [Physics 2D](physics2d.md).
 
 The fixture processes actual events in the fixed scheduler and validates all
 real body positions/velocities, contact begin/end balance and committed step.
+
+## Native 3D non-response sensors (ABI 8)
+
+Add `ids.sensor` to an actual 3D body to describe a trigger, using the
+owning `sensor_schema()` (`physics.sensor3d`). It is a zero-byte sparse
+tag; author the ordinary physical body and actual collider explicitly.
+It requires the same body, collider, velocity and scene root; no dummy
+geometry or duplicate native body. The ordinary Collider3D and body
+field layouts remain unchanged. Current primitive, convex mesh, static
+triangle surface and compound roots all use their actual collision
+geometry. A triangle trigger represents its surface, not the enclosed
+AABB or a solid volume. Removing the tag restores actual solid collision
+on the next successful step; affected joints retire before body replacement,
+as for other changed physical definitions. The body retains its real mass,
+gravity/velocity and explicit joint behavior: the tag disables collision
+response, not explicit constraint forces.
+
+```lua
+return {
+  ["physics.sensor3d"] = {},
+  ["physics.body3d"] = {motion=1, group=1, mask=1},
+  ["physics.collider3d"] = {
+    shape=1, ["dimensions.x"]=.6, ["dimensions.y"]=.2,
+    ["dimensions.z"]=.6, convex_margin=.01
+  },
+  transform = {["position.y"]=1.7}
+}
+```
+
+This schema is a new binding in the shared ECSDB registry. The original
+binding and its portable bytes are unchanged. Adding the tag schema
+changes the registry signature: decode existing streams with their old
+registry, then re-encode in the extended registry. A missing sensor tag
+stays absent. Native slot/pair data is not serialized.
+
+Bullet bodies use its no-contact-response flag. The world-local near
+callback omits solver manifolds for a sensor pair, since a second,
+pre-integration sensor test would have no physical purpose. The ordinary
+callback is restored when no sensors remain. After native integration,
+moving proxies are refreshed at their actual final poses; Bullet DBVT's
+immediate pair insertion and unique hashed candidate array are used
+without a second tree query per sensor or a duplicate index. Candidate
+pairs can retain broadphase false positives: use **actual native
+`contactPairTest`** (closest-point collision algorithms) and only results
+of non-positive separation. No extra solver step, simulated impulse,
+or fictitious contact point. Actual generation-qualified pair identity
+and sensor flags are verified by the core. Bullet's internal query scratch
+allocation is separate from the allocation-free core. See the upstream
+[Bullet 3.24 dispatch source](https://github.com/bulletphysics/bullet3/blob/3.24/src/BulletCollision/CollisionDispatch/btCollisionDispatcher.cpp),
+[discrete geometry query](https://github.com/bulletphysics/bullet3/blob/3.24/src/BulletCollision/CollisionDispatch/btCollisionWorld.cpp)
+and [DBVT pair insertion](https://github.com/bulletphysics/bullet3/blob/3.24/src/BulletCollision/BroadphaseCollision/btDbvtBroadphase.cpp).
+The explicit overlap policy, as with 2D, requires at least one dynamic
+body, mutual group/mask and permitted linked collision (constraints may
+disable it). Sleeping dynamics are eligible; changing only sensor
+geometry does not run extra support wake queries. These are discrete
+committed snapshots, not swept triggers: passing entirely between two
+steps produces no invented Begin/End event.
+
+Set `PhysicsConfig.max_overlap_pairs` to an independent nonzero history
+budget if events are needed. Zero disables allocated history, not raw
+native queries. `physics_visit_overlaps` returns the actual sensor pairs
+once per query, canonical generation-qualified IDs and flags, without
+normals or impulses. `physics_visit_overlap_events` reads the last
+committed Begin/Persist/End diff; `overlap_step`, `overlap_pairs`,
+`overlap_capacity` and `sensors` are available in PhysicsStats. Contact
+history and overlap history stage and publish together; either history
+overflow faults the world, preserves both committed counters and all ECS
+poses/velocities/queued loads, and makes partial event data inaccessible.
+Invalid authored preflight leaves previous valid history readable.
+Raw contacts exclude sensor pairs and reject stale bodies; raw overlaps
+reject stale bodies too. Historical End can refer to removed generations.
+
+`Ray3D.sensors` uses the common `SensorRayMode`: `exclude` (default),
+`include`, or `only`. The real closest qualifying geometry is returned
+with `PhysicsHit3D.sensor`. Old ray aggregate initializers keep excluding
+sensors; the 2D aliases share the same mode. A backend without
+`physics_sensors` fails closed when a tag, overlap history or nondefault
+ray mode is requested. ABI 8 adds the native sensor boolean to the
+primitive, mesh and compound add callbacks and the optional overlap
+callback; rebuild clients against the new table rather than pretending
+ABI 7 is compatible.
+
+```sh
+./out/physics-demo/veingine_physics_demo --bodies 1000 --ticks 180 --sensor-stride 10 --contact-events --contact-release-mm 1 --profile-solver
+```
+
+This real fixed scheduler example authors one static sensor per chosen
+dynamic body and verifies each final overlap against its exact expected
+entity, all dynamic poses/velocities, real floor contacts and event balance.
+It is an isolated CPU fixture, not a game-frame or 100k real-time claim.
+The intentionally expensive stress invocation is available with
+`--bodies 100000 --sensor-stride 100`; run only on a safe CPU environment.
 
 ## Independent ECS constraints (introduced in ABI 4)
 
@@ -254,7 +349,7 @@ positive finite `max_constraint_anchor` (magnitude in metres). With budget
 zero, no joint arrays/backend joint table are allocated and authored joints
 are explicitly rejected as unsupported rather than silently ignored. The
 solver advertises `physics_constraints` iff both versioned callbacks are
-present; ABI 3–6 tables do not match the current ABI 7. Every actual constraint sparse row
+present; ABI 3–7 tables do not match the current ABI 8. Every actual constraint sparse row
 is preflighted for explicit parameters, relation presence, nonzero distinct
 in-world indices, finite anchors and frames, and live endpoint motion. If an
 exact endpoint generation or its body component disappears, the relation
@@ -333,7 +428,7 @@ This policy uses official Bullet APIs; no vendored solver fork or stripped
 collision checks. Results are workload-specific real rigid body tests, not
 100,000 units in a full RTS or graphics/network frame rate.
 
-## Actual convex collision mesh (introduced in ABI 5, current ABI 7)
+## Actual convex collision mesh (introduced in ABI 5, current ABI 8)
 
 A convex body uses `Collider3D{Shape3D::convex_mesh, {}, margin}` and
 the sparse `MeshColliderSource3D` on the same entity. Its typed, portable
@@ -349,7 +444,7 @@ the component uses it. No renderer or GPU asset is required.
   exact type, explicit maximum distinct active shapes and maximum source
   vertices per shape. Zero shapes disables the feature and allocates no
   per-body mesh cache. A backend must advertise `physics_convex_mesh` and
-  implement the current ABI 7 shared mesh callback.
+  implement the current ABI 8 shared mesh callback.
 - Collision geometry is the convex hull of all local source positions
   (in metres). Both CPU vertex layouts are supported; indices and render
   attributes do not affect a convex hull. One frame only. This shape is not a
@@ -490,7 +585,7 @@ static-only rejection, exact source replacement/sharing, actual constraints
 and ECSDB/Lua typed source authoring. Performance is CPU workload-specific,
 not a graphics FPS or full-scale RTS benchmark.
 
-## Actual compound shapes (ABI 7)
+## Actual compound shapes (introduced in ABI 7)
 
 A real composite rigid body is authored as an ECS root with
 `RigidBody3D` + `Collider3D{Shape3D::compound, {}, 0}`, a unit-scale
@@ -524,7 +619,7 @@ veingine::ecs::ecs_set(ecs, child, ids.collider, &box);
 - Explicit `PhysicsConfig::compounds` bounds roots, total active children
   and children per root. All zero disables the feature and allocates no
   compound workspace/side table; the backend must advertise
-  `physics_compound` and implement ABI 7 `add_compound`.
+  `physics_compound` and implement ABI 8 `add_compound`.
 - Box, sphere, Y capsule and AssetServer convex hull children are actual
   native shapes with normalized local rotation and translation, no AABB
   substitution or dummy body. The configured maximum extent bounds the
@@ -585,8 +680,8 @@ clamp those shapes to the ground.
 
 This is a verified first 3D backend, not the finished physics engine.
 Follow-up: other constraint types, articulated mechanisms, nested/static
-triangle compound semantics if required, CCD and sensor/query features,
-real 2D backend, native OS coverage and
+triangle compound semantics if required, CCD and advanced shape/sweep queries,
+additional 2D geometry/joints, native OS coverage and
 comparison of backend threading/performance. The RTS does not automatically
 gain expensive physics on every agent. Cross-platform or network deterministic
 physics is not claimed. Current tests use the actual Bullet 3.24 package in

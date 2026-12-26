@@ -12,7 +12,7 @@ struct Slot {
     Collider3D collider{};
     BodyState3D last{};
     uint32_t dense{},next_free{};
-    bool seen{};
+    bool seen{},sensor{};
 };
 struct ConstraintState;
 struct MeshColliderState;
@@ -36,12 +36,12 @@ struct PhysicsWorld {
     void *context{};
     detail::Slot *slots{};
     detail::Row *rows{};
-    detail::ContactHistory *contacts{};
+    detail::ContactHistory *contacts{},*overlaps{};
     detail::ConstraintState *constraints{};
     detail::MeshColliderState *mesh_state{};
     detail::CompoundState *compounds{};
     uint32_t *active{},*map{};
-    uint32_t map_size{},count{},free_head{};
+    uint32_t map_size{},count{},free_head{},sensors{};
     size_t bytes{};
     bool faulted{},busy{};
 };
@@ -52,7 +52,7 @@ void compound_state_destroy(CompoundState *);
 void compound_state_stats(const PhysicsWorld &,PhysicsStats *);
 PhysicsResult gather_compounds(PhysicsWorld &,uint32_t row_count);
 bool compound_matches(const PhysicsWorld &,const Row &);
-bool add_compound_body(PhysicsWorld &,uint32_t slot,const Row &);
+bool add_compound_body(PhysicsWorld &,uint32_t slot,const Row &,bool sensor);
 void commit_compounds(PhysicsWorld &);
 bool mesh_state_create(PhysicsWorld &);
 void mesh_state_destroy(MeshColliderState *);
@@ -66,7 +66,7 @@ double mesh_reference_radius(const PhysicsWorld &,uint32_t staged);
 const assets::MeshData *mesh_reference_payload(const PhysicsWorld &,uint32_t staged,uint32_t *backend_slot);
 PhysicsResult prepare_meshes(PhysicsWorld &);
 bool mesh_matches(const PhysicsWorld &,uint32_t row,uint32_t slot);
-bool add_mesh_body(PhysicsWorld &,uint32_t row,uint32_t slot,const Row &);
+bool add_mesh_body(PhysicsWorld &,uint32_t row,uint32_t slot,const Row &,bool sensor);
 void commit_meshes(PhysicsWorld &,uint32_t row_count);
 bool constraint_state_create(PhysicsWorld &);
 void constraint_state_destroy(ConstraintState *);
@@ -76,7 +76,7 @@ PhysicsResult retire_constraints(PhysicsWorld &);
 PhysicsResult sync_constraints(PhysicsWorld &);
 bool contact_history_create(PhysicsWorld &);
 void contact_history_stats(const PhysicsWorld &,PhysicsStats *);
-PhysicsResult capture_contacts(PhysicsWorld &);
+PhysicsResult capture_pairs(PhysicsWorld &);
 uint32_t lookup(const PhysicsWorld &,ecs::EcsEntity);
 // Sparse batch is borrowed during one owner-thread fixed step only.
 using LoadBatch=DenseLoadBatch<Load3D>;
@@ -94,6 +94,6 @@ bool finite(scene::Vec3);
 bool finite(Velocity3D);
 bool zero(Velocity3D);
 bool state_matches(const Slot &,const Row &);
-bool body_matches(const Slot &,const Row &);
+bool body_matches(const Slot &,const Row &,bool sensor);
 }
 } // namespace veingine::physics

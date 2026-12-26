@@ -42,7 +42,7 @@ A test-enabled aggregate build checks the actual acyclic CMake module graph and 
 | ecsdb / veingine::ecsdb | canonical ECS composition, diagnostics, Lua, trusted native C ABI/shared-library host and optional managed .NET host ([docs](docs/ecsdb.md#managed-c-scripts)) | schema, algorithm, script |
 | spatial / veingine::spatial | bounded XZ point index, stable exact radius queries and read-only job visitors | none |
 | scene / veingine::scene | ECS local/global transforms and hierarchy | ecs |
-| physics / veingine::physics (optional) | ECS fixed-step rigid bodies, actual collision queries, bounded 2D/3D contact and 2D sensor pair lifecycle, point/fixed 3D constraints, AssetServer convex hulls/static triangle BVH, ECS-authored compounds, independent native 2D/3D backends and typed contracts | scene, assets, algorithm, optional Bullet and Box2D 2.4 |
+| physics / veingine::physics (optional) | ECS fixed-step rigid bodies, actual collision queries, bounded 2D/3D contact and sensor pair lifecycle, point/fixed 3D constraints, AssetServer convex hulls/static triangle BVH, ECS-authored compounds, independent native 2D/3D backends and typed contracts | scene, assets, algorithm, optional Bullet and Box2D 2.4 |
 | level / veingine::level | authored ECS level, stable entity IDs, component operations, history, portable level codec and scoped transform preview | scene, schema |
 | ui / veingine::ui | ECS Node tree, layout, interaction and draw primitives, UTF-8/font atlas | ecs, FreeType, no GL |
 | ui_gl / veingine::ui_gl | single-upload GL backend, clipped command batches | ui, graphics |

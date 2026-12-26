@@ -4,17 +4,6 @@
 namespace veingine::physics {
 namespace {
 using namespace detail;
-PhysicsResult sensor_preflight(PhysicsWorld2D &w,uint32_t *count){
-    ecs::EcsQuery q{};ecs::EcsBatch b{};
-    if(ecs::ecs_query_begin(w.ecs,{&w.ids.sensor2d,1},{},&q)!=ecs::ECS_OK)return {PhysicsStatus::invalid,{}};
-    const auto status=ecs::ecs_query_next(&q,&b);
-    if(status==ecs::ECS_END){*count=0;return {};}
-    if(status!=ecs::ECS_OK||!b.count)return {PhysicsStatus::invalid,{}};
-    if(!(w.backend.capabilities&physics2d_sensors))return {PhysicsStatus::unsupported,b.entities[0]};
-    for(uint32_t i=0;i<b.count;++i)if(!ecs::ecs_has(w.ecs,b.entities[i],w.ids.body2d))return {PhysicsStatus::invalid_body,b.entities[i]};
-    *count=b.count;ecs::EcsBatch end{};
-    return {ecs::ecs_query_next(&q,&end)==ecs::ECS_END?PhysicsStatus::ok:PhysicsStatus::invalid,{}};
-}
 PhysicsResult gather(PhysicsWorld2D &w,uint32_t *count,bool has_sensors){
     ecs::EcsQuery q{};if(ecs::ecs_query_begin(w.ecs,{&w.ids.body2d,1},{},&q)!=ecs::ECS_OK)return {PhysicsStatus::invalid,{}};
     ecs::EcsBatch b{};ecs::EcsStatus status{};*count=0;
@@ -71,7 +60,7 @@ PhysicsResult gather_loads(PhysicsWorld2D &w,LoadBatch2D *out){
 }
 PhysicsResult tick(PhysicsWorld2D &w){
     const auto conflict=conflicting_bodies(w.ecs,w.ids);if(conflict.status!=PhysicsStatus::ok)return conflict;
-    uint32_t sensors{};const auto sensor_result=sensor_preflight(w,&sensors);if(sensor_result.status!=PhysicsStatus::ok)return sensor_result;
+    uint32_t sensors{};const auto sensor_result=sensor_preflight(w.ecs,w.ids.sensor2d,w.ids.body2d,bool(w.backend.capabilities&physics2d_sensors),&sensors);if(sensor_result.status!=PhysicsStatus::ok)return sensor_result;
     uint32_t count{};const auto bodies=gather(w,&count,sensors!=0);if(bodies.status!=PhysicsStatus::ok)return bodies;
     LoadBatch2D loads{};const auto load=gather_loads(w,&loads);if(load.status!=PhysicsStatus::ok)return load;
     for(uint32_t i=0;i<w.count;++i)w.slots[w.active[i]].seen=false;

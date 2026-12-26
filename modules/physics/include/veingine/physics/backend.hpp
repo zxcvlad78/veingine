@@ -1,6 +1,7 @@
 #pragma once
 #include "veingine/physics/components.hpp"
 #include "veingine/physics/limits.hpp"
+#include "veingine/physics/sensor.hpp"
 namespace veingine::assets {struct AssetServer;struct MeshData;}
 
 namespace veingine::physics {
@@ -38,6 +39,7 @@ struct PhysicsConfig {
     SolverPartition3D solver_partition{};
     MeshColliderConfig3D mesh_colliders{};
     CompoundConfig3D compounds{};
+    uint32_t max_overlap_pairs{}; // zero disables bounded sensor pair history
 };
 struct Pose3D {scene::Vec3 translation{};scene::Quaternion rotation{};};
 // Borrowed validated child descriptor during add_compound only. Local pose
@@ -52,6 +54,7 @@ struct BodyState3D {Pose3D pose{};Velocity3D velocity{};};
 struct Ray3D {
     scene::Vec3 from{},to{};
     uint32_t group{},mask{};
+    SensorRayMode sensors{};
 };
 struct BackendHit3D {
     uint32_t slot{};
@@ -69,8 +72,8 @@ using BackendContactVisitor=bool (*)(void *,const BackendContact3D &);
 // Callback capabilities match their tables; single-batch solving
 // and triangle edge adjustment are create-time policies implemented internally
 // by a backend, not extra callbacks.
-inline constexpr uint32_t physics_rays=1u,physics_contacts=2u,physics_loads=4u,physics_constraints=8u,physics_single_batch=16u,physics_convex_mesh=32u,physics_triangle_mesh=64u,physics_triangle_edges=128u,physics_compound=256u;
-inline constexpr uint32_t physics_capabilities_v7=physics_rays|physics_contacts|physics_loads|physics_constraints|physics_single_batch|physics_convex_mesh|physics_triangle_mesh|physics_triangle_edges|physics_compound;
+inline constexpr uint32_t physics_rays=1u,physics_contacts=2u,physics_loads=4u,physics_constraints=8u,physics_single_batch=16u,physics_convex_mesh=32u,physics_triangle_mesh=64u,physics_triangle_edges=128u,physics_compound=256u,physics_sensors=512u;
+inline constexpr uint32_t physics_capabilities_v8=physics_rays|physics_contacts|physics_loads|physics_constraints|physics_single_batch|physics_convex_mesh|physics_triangle_mesh|physics_triangle_edges|physics_compound|physics_sensors;
 
 // Trusted, in-process backend contract. The core assigns bounded slot indices;
 // no ECS pointers or persistent IDs cross this boundary. Table is copied at
@@ -78,12 +81,12 @@ inline constexpr uint32_t physics_capabilities_v7=physics_rays|physics_contacts|
 // Callbacks must not throw or reenter the owner world.
 // Backend failure makes that physics world unusable until recreated. A
 // failing operation must leave the context destroyable, never publish ECS.
-inline constexpr uint32_t physics_backend_abi=7;
+inline constexpr uint32_t physics_backend_abi=8;
 struct Backend3D {
     uint32_t version{},size{},capabilities{};
     void *(*create)(const PhysicsConfig &){};
     void (*destroy)(void *){};
-    bool (*add)(void *,uint32_t slot,const RigidBody3D &,const Collider3D &,const BodyState3D &){};
+    bool (*add)(void *,uint32_t slot,const RigidBody3D &,const Collider3D &,const BodyState3D &,bool sensor){};
     void (*remove)(void *,uint32_t slot){};
     bool (*write)(void *,uint32_t slot,const BodyState3D &){};
     bool (*read)(void *,uint32_t slot,BodyState3D *){};
@@ -107,12 +110,14 @@ struct Backend3D {
     // native shape once per slot, releases it when the last referencing body goes.
     // Triangle meshes are static-only; backend must advertise the relevant kind.
     bool (*add_mesh)(void *,uint32_t body_slot,uint32_t shape_slot,const RigidBody3D &,
-                            const Collider3D &,const BodyState3D &,const assets::MeshData &){};
+                            const Collider3D &,const BodyState3D &,const assets::MeshData &,bool sensor){};
     // Children in canonical generational entity order. Convex mesh child
     // references a shared mesh slot; backend acquires and releases it.
     // Primitive children have no mesh. Nested/triangle children unsupported.
     bool (*add_compound)(void *,uint32_t slot,const RigidBody3D &,const BodyState3D &,
-                         const BackendCompoundChild3D *,uint32_t child_count){};
+                         const BackendCompoundChild3D *,uint32_t child_count,bool sensor){};
+    // True narrow-phase sensor pairs at final committed native poses.
+    bool (*overlaps)(void *,BackendOverlapVisitor,void *){};
 };
 bool physics_backend_valid(const Backend3D &);
 

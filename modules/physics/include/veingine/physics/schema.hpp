@@ -18,5 +18,6 @@ const schema::Schema &collider2d_schema();
 const schema::Schema &velocity2d_schema();
 const schema::Schema &load2d_schema();
 const schema::Schema &sensor2d_schema();
+const schema::Schema &sensor_schema();
 
 } // namespace veingine::physics

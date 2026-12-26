@@ -174,7 +174,7 @@ bool compound_matches(const PhysicsWorld &w,const Row &r){
     }
     return true;
 }
-bool add_compound_body(PhysicsWorld &w,uint32_t slot,const Row &r){
+bool add_compound_body(PhysicsWorld &w,uint32_t slot,const Row &r,bool sensor){
     auto &s=*w.compounds;const auto *g=find(s.staged,r.entity);if(!g)return false;
     bool ok=true;
     for(uint32_t i=0;i<g->count;++i){
@@ -182,7 +182,7 @@ bool add_compound_body(PhysicsWorld &w,uint32_t slot,const Row &r){
         native={c.collider,c.local,none,nullptr};
         if(c.mesh!=none){native.mesh=mesh_reference_payload(w,c.mesh,&native.mesh_slot);if(!native.mesh){ok=false;break;}}
     }
-    if(ok)ok=w.backend.add_compound(w.context,slot,*r.body,r.state,s.scratch,g->count);
+    if(ok)ok=w.backend.add_compound(w.context,slot,*r.body,r.state,s.scratch,g->count,sensor);
     // Do not retain borrowed AssetServer payloads in the workspace.
     for(uint32_t i=0;i<g->count;++i)s.scratch[i]={};
     return ok;

@@ -12,13 +12,7 @@ bool resolve_contact(const PhysicsWorld2D &w,const BackendContact2D &p,ecs::EcsE
     *a=w.slots[p.a].entity;*b=w.slots[p.b].entity;return true;
 }
 bool resolve_overlap(const PhysicsWorld2D &w,const BackendOverlap2D &p,PhysicsOverlap2D *out){
-    if(!valid_slot2(w,p.a)||!valid_slot2(w,p.b)||p.a==p.b||
-       (!w.slots[p.a].sensor&&!w.slots[p.b].sensor))return false;
-    const auto &a=w.slots[p.a],&b=w.slots[p.b];
-    // Unordered pair identity and matching sensor flags stay canonical.
-    *out=entity_less(a.entity,b.entity)?PhysicsOverlap2D{a.entity,b.entity,a.sensor,b.sensor}:
-        PhysicsOverlap2D{b.entity,a.entity,b.sensor,a.sensor};
-    return true;
+    return valid_slot2(w,p.a)&&valid_slot2(w,p.b)&&resolve_sensor_pair(w.slots[p.a],w.slots[p.b],out);
 }
 struct Capture2D {PhysicsWorld2D *w;PairCapture pairs;PhysicsResult result{};};
 bool capture_contact(void *opaque,const BackendContact2D &p){

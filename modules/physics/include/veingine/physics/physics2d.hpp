@@ -17,8 +17,8 @@ struct PhysicsContact2D {
     float separation{},normal_impulse{};
 };
 using PhysicsContactVisitor2D=bool (*)(void *,const PhysicsContact2D &);
-struct PhysicsOverlap2D {ecs::EcsEntity a{},b{};bool sensor_a{},sensor_b{};};
-using PhysicsOverlapVisitor2D=bool (*)(void *,const PhysicsOverlap2D &);
+using PhysicsOverlap2D=PhysicsOverlap;
+using PhysicsOverlapVisitor2D=PhysicsOverlapVisitor;
 // Own one world per 2D ECS body set, using the same physics_register mapping
 // as 3D. XY metres, Z is an untouched render layer, +Z rotation only.
 // Static pose authored; dynamic/kinematic pose and velocity native output.

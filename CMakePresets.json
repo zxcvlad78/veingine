@@ -186,7 +186,7 @@
       },
       "filter": {
         "include": {
-          "name": "^(procedural_style|module_boundaries|dependency_graph_fixtures|veingine_(algorithm|animation|assets(_pack|_pack_server|_catalog|_mesh_import|_mesh|_skinned_mesh|_texture|_pcm|_create_failure)?|console|ecs(_required)?|ecsdb(_snapshot|_native|_native_library|_managed)?|jobs|level(_preview)?|loop(_relative_clock)?|net(_replication)?|rpc(_tls)?|scene|schedule|schema(_asset|_bundle)?|script(_system)?|session(_tls|_replication)?|spatial|ui(_font_source|_tree|_choice|_combo|_virtual_list|_tooltip|_drag)?|pack_cli|physics(_contact|_constraint|_hull|_triangle|_compound|_ecsdb)?|physics2d(_ecsdb|_contact)?)_test)$"
+          "name": "^(procedural_style|module_boundaries|dependency_graph_fixtures|veingine_(algorithm|animation|assets(_pack|_pack_server|_catalog|_mesh_import|_mesh|_skinned_mesh|_texture|_pcm|_create_failure)?|console|ecs(_required)?|ecsdb(_snapshot|_native|_native_library|_managed)?|jobs|level(_preview)?|loop(_relative_clock)?|net(_replication)?|rpc(_tls)?|scene|schedule|schema(_asset|_bundle)?|script(_system)?|session(_tls|_replication)?|spatial|ui(_font_source|_tree|_choice|_combo|_virtual_list|_tooltip|_drag)?|pack_cli|physics(_contact|_sensor|_constraint|_hull|_triangle|_compound|_ecsdb)?|physics2d(_ecsdb|_contact)?)_test)$"
         }
       }
     },

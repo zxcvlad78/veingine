@@ -92,6 +92,7 @@ constexpr schema::Schema constraint{"physics.constraint3d","Constraint 3D",const
     {sizeof(Constraint3D),alignof(Constraint3D),ecs::ECS_SPARSE},uint32_t(sizeof(constraint_fields)/sizeof(*constraint_fields)),false,valid_constraint};
 constexpr schema::Schema load{"physics.load3d","Fixed-step load 3D",load_fields,&unloaded,
     {sizeof(Load3D),alignof(Load3D),ecs::ECS_SPARSE},uint32_t(sizeof(load_fields)/sizeof(*load_fields)),false,valid_load};
+constexpr schema::Schema sensor{"physics.sensor3d","3D sensor",nullptr,nullptr,{0,1,ecs::ECS_SPARSE},0,false};
 constexpr schema::Schema sensor2d{"physics.sensor2d","2D sensor",nullptr,nullptr,{0,1,ecs::ECS_SPARSE},0,false};
 constexpr Velocity2D rest2d{};
 constexpr Load2D unloaded2d{};
@@ -117,4 +118,5 @@ const schema::Schema &collider2d_schema(){return collider2d;}
 const schema::Schema &velocity2d_schema(){return velocity2d;}
 const schema::Schema &load2d_schema(){return load2d;}
 const schema::Schema &sensor2d_schema(){return sensor2d;}
+const schema::Schema &sensor_schema(){return sensor;}
 } // namespace veingine::physics
