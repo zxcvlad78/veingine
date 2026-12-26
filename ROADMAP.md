@@ -12,8 +12,10 @@
   backend рядом с Bullet/Box2D, ABI 11 и resource budgets, primitive
   rigid bodies, layer/filter, ray, forces/impulses, kinematic/replacement,
   capacity failure preflight/rollback и real 100k comparison.
+- [x] Jolt: native fixed-pose volumes/sweeps, exact filters/ignore, bounded
+  transactional result, shared primitive interior witness; differential test.
 - [ ] Jolt: расширять заявленные capabilities только реальными операциями
-  (fixed-pose volumes, sweeps, sensor overlap, CCD, contacts с настоящими
+  (sensor overlap, CCD, contacts с настоящими
   нормалями/импульсами, constraints, compound/mesh assets). Уменьшить
   overhead adapter на 100k, измерить активную нагрузку, shared geometry,
   multithread scheduling в общем CPU budget. Bullet/Box2D сохраняются.

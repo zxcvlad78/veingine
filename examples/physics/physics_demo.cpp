@@ -269,7 +269,7 @@ int main(int argc,char **argv){
         fprintf(stderr,"Jolt backend was not configured\n");return 2;
 #endif
         if(!resources.max_body_pairs||!resources.max_contact_constraints||!resources.scratch_bytes||
-           track||constrained||sensor_stride||ccd_stride||sweep_probes||volume_probes||volume_broad_repeats||
+           track||constrained||sensor_stride||ccd_stride||
            mesh_shapes||triangle_grid||compound_children)return 2;
     }else if(resources.max_body_pairs||resources.max_contact_constraints||resources.scratch_bytes)return 2;
 

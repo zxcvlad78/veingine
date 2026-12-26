@@ -90,7 +90,7 @@ faulted ECS physics world, with no partial ECS output or load replay.
 Other assertions are not suppressed. Ordinary library memory allocation
 failures are not promised to be recoverable.
 
-## Capability matrix (initial adapter)
+## Capability matrix
 
 | Capability | Jolt | Bullet |
 |---|---|---|
@@ -101,12 +101,35 @@ failures are not promised to be recoverable.
 | Solver resource configuration | explicit Jolt budget | existing Bullet policy |
 | Public contact manifold/events, sensor overlaps | not yet implemented | implemented |
 | Constraints, convex/triangle mesh, compound | not yet implemented | implemented |
-| Sweeps, CCD, overlap-volume queries | not yet implemented | implemented |
+| Fixed-orientation primitive sweeps and fixed-pose volumes | implemented for primitive bodies | implemented |
+| Continuous collision detection (CCD) | not yet implemented | implemented |
 
 Unsupported capability flags are absent; creation/query/authoring rejects
 them through the shared core, with no substitute geometry or fake events.
 Physical rigid-body contacts still occur inside the Jolt solver even without
 public contact events. All authored output stays subject to core validation.
+
+## Native shape queries
+
+Use the same `physics_sweep` and `physics_query_overlap` API as Bullet
+([3D query contracts](physics.md)). Box, sphere and Y capsule sources use
+the same native dimensions as body creation. Query shapes are embedded on
+the stack, not inserted as temporary world bodies. Sweep uses Jolt's
+native translated shape cast with fixed orientation, nearest fraction,
+target surface point, outward normal and genuine initial overlaps (including
+movement away from an intersected body). Overlap uses the native broadphase
+only to enumerate candidate body roots. Actual narrowphase decides boundary
+and nontrivial cases; a strictly proven primitive-center interior witness
+skips expensive penetration-depth calculation when only a Boolean root hit
+is requested. Shared conservative witness math is also used by Bullet.
+AABBs are never returned as actual shape hits.
+
+Both query forms preserve full bilateral 32-bit groups/masks, exact ignored
+body identity and committed native poses. Overlap emits roots once, stops
+when the bounded core visitor rejects another result, and uses the existing
+transactional `PhysicsConfig::max_query_hits` scratch/ordered ECS results.
+No per-body query table or visitor allocation. Sensor include/only remain
+unsupported until actual sensors are implemented; no proxy behavior.
 
 ## Standalone and comparison demo
 
@@ -124,7 +147,8 @@ Bullet and Jolt, then selects Jolt with `--jolt` and explicit
 `--solver-pairs`, `--solver-contacts`, `--solver-scratch-kib`. It validates
 all dynamic body heights and velocities on the same real ECS fixed schedule.
 The Jolt mode reports public floor-contact counts as unavailable rather than
-fabricating them. See [physics.md](physics.md) for Bullet-only demo modes.
+fabricating them. It also supports `--sweep-probes`, `--volume-probes` and
+`--volume-broad-repeats` on the same settled native ECS fixture. See [physics.md](physics.md) for Bullet-only demo modes.
 
 ## Measured isolated ECS workload (26 December 2026)
 
@@ -151,3 +175,34 @@ median is still above a 60 Hz tick, and active-phase p95 is far above it.
 No claim of 60 FPS, 100k fully active rigid bodies in budget, or complete
 Veinbash simulation. Further mixed-active load, shared geometry and
 multi-threaded benchmarks are needed.
+
+## Native query measurements (V187)
+
+Same Release ECS demo, serial pinned Cloud CPU, 10,000 dynamic spheres and a
+floor, 180 fixed ticks, then 10,000 sweep probes, 10,000 local overlap probes
+and eight broad volumes (10,000 roots per query). Every sweep checks the
+actual target entity, impact time and surface point; every volume checks the
+exact returned roots. Two processes per implementation before and after the
+interior-witness optimization; medians of their measured percentiles:
+
+| Jolt query | Native narrowphase for every candidate | Strict witness + native fallback |
+|---|---:|---:|
+| Sweep p50 / p95 | 1.61 / 1.97 µs | 1.59 / 1.87 µs |
+| Local volume p50 / p95 | 31.31 / 52.90 µs | 0.39 / 0.58 µs |
+| Broad volume p50 / p95 | 21.12 / 57.39 ms | 1.15 / 1.71 ms |
+
+The shortcut avoids expensive GJK/EPA penetration-depth work for guaranteed
+interior intersections. It does not approximate boundary tests. Broad timing
+was noisy (individual runs reported separately in the progress evidence).
+The exhaustive independent native oracle compared 5,000 mixed/rotated volumes
+and 5,000 near-boundary volumes across 64 real mixed rigid bodies: 2,792 mixed
+and 1,510 boundary roots, zero mismatches; early-out and unique-root checks.
+Existing Bullet exhaustive differential remains unchanged in result.
+
+One additional 100,000 dynamic body run with 100,000 sweep/local probes and
+eight broad volumes verified all target IDs/geometry and root identities:
+sweep p50/p95 1.90/2.34 µs; local volume 0.51/0.79 µs; broad volume
+28.24/35.62 ms. Explicit core query capacity 100,000 adds 1,200,000 bytes
+(one result scratch row per capacity; not per-frame allocation).
+The fixed tick p50/p95 25.47/201.52 ms still misses 60 Hz. These are isolated
+CPU queries over settled geometry, not fully active simulation or game FPS.

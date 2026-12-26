@@ -1,0 +1,70 @@
+#pragma once
+#include "veingine/physics/jolt.hpp"
+#include <Jolt/Jolt.h>
+#include <Jolt/Core/JobSystemSingleThreaded.h>
+#include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayerInterfaceMask.h>
+#include <Jolt/Physics/Collision/BroadPhase/ObjectVsBroadPhaseLayerFilterMask.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+
+namespace veingine::physics::jolt_detail {
+// Jolt reserves all-one bits as its invalid layer. Engine groups are
+// nonzero, so zero is otherwise unused; encode the full group/mask into it.
+// The only virtual callback adapter converts the native layer representation.
+// No user-defined hierarchy or per-collision lookup table.
+inline JPH::ObjectLayer layer(uint32_t group,uint32_t mask){
+    const uint64_t packed=(uint64_t(mask)<<32)|group;
+    return packed==UINT64_MAX?0:packed;
+}
+inline uint64_t unpack(JPH::ObjectLayer value){return value?value:UINT64_MAX;}
+struct LayerPair final : JPH::ObjectLayerPairFilter {
+    bool ShouldCollide(JPH::ObjectLayer a,JPH::ObjectLayer b) const override {
+        const auto x=unpack(a),y=unpack(b);
+        return (uint32_t(x)&uint32_t(y>>32))&&(uint32_t(y)&uint32_t(x>>32));
+    }
+};
+
+inline JPH::Vec3 vec(scene::Vec3 v){return {v.x,v.y,v.z};}
+inline JPH::RVec3 position(scene::Vec3 v){return {v.x,v.y,v.z};}
+inline JPH::Quat rotation(scene::Quaternion q){return {q.x,q.y,q.z,q.w};}
+inline scene::Vec3 engine_vec(JPH::Vec3Arg v){return {v.GetX(),v.GetY(),v.GetZ()};}
+inline scene::Vec3 engine_position(JPH::RVec3Arg v){return {float(v.GetX()),float(v.GetY()),float(v.GetZ())};}
+inline scene::Quaternion engine_rotation(JPH::QuatArg q){return {q.GetX(),q.GetY(),q.GetZ(),q.GetW()};}
+
+struct Context {
+    uint32_t capacity{};
+    JPH::BodyID *slots{};
+    PhysicsLimits3D limits{};
+    LayerPair pair_filter{};
+    // One conservative broadphase layer: no assumption about authored
+    // group bits or motion type. Narrowphase uses exact bilateral masks.
+    JPH::BroadPhaseLayerInterfaceMask broad_layers{1};
+    JPH::ObjectVsBroadPhaseLayerFilterMask broad_filter{broad_layers};
+    JPH::JobSystemSingleThreaded jobs{JPH::cMaxPhysicsJobs};
+    JPH::TempAllocatorImplWithMallocFallback scratch;
+    JPH::PhysicsSystem system{};
+};
+
+inline bool valid_slot(const Context &c,uint32_t slot){return slot<c.capacity&&!c.slots[slot].IsInvalid();}
+inline bool body_slot(const Context &c,const JPH::Body &body,uint32_t *out){
+    const auto slot=body.GetUserData();
+    if(slot>=c.capacity||c.slots[slot]!=body.GetID())return false;
+    *out=uint32_t(slot);return true;
+}
+// Use identical native shape dimensions for retained bodies and temporary queries.
+// The callback chooses the lifetime: retained heap shape or embedded stack shape.
+template<class F> bool primitive(const Collider3D &c,F callback){
+    switch(c.shape){
+    case Shape3D::box:return callback.template operator()<JPH::BoxShape>(vec(c.dimensions),c.convex_margin);
+    case Shape3D::sphere:return callback.template operator()<JPH::SphereShape>(c.dimensions.x);
+    case Shape3D::capsule_y:return callback.template operator()<JPH::CapsuleShape>(c.dimensions.y,c.dimensions.x);
+    default:return false;
+    }
+}
+bool raycast(void *,const Ray3D &,BackendHit3D *);
+bool sweep(void *,const Sweep3D &,uint32_t,BackendHit3D *);
+bool query_overlap(void *,const OverlapQuery3D &,uint32_t,BackendVolumeVisitor,void *);
+} // namespace veingine::physics::jolt_detail

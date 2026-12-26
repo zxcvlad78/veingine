@@ -1,19 +1,7 @@
-#include "veingine/physics/jolt.hpp"
-#include <Jolt/Jolt.h>
+#include "jolt_internal.hpp"
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/Factory.h>
-#include <Jolt/Core/JobSystemSingleThreaded.h>
-#include <Jolt/Core/TempAllocator.h>
-#include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
-#include <Jolt/Physics/Body/BodyLock.h>
-#include <Jolt/Physics/Collision/CastResult.h>
-#include <Jolt/Physics/Collision/RayCast.h>
-#include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayerInterfaceMask.h>
-#include <Jolt/Physics/Collision/BroadPhase/ObjectVsBroadPhaseLayerFilterMask.h>
-#include <Jolt/Physics/Collision/Shape/BoxShape.h>
-#include <Jolt/Physics/Collision/Shape/SphereShape.h>
-#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <pthread.h>
 #include <math.h>
 #include <float.h>
@@ -23,26 +11,11 @@
 
 namespace veingine::physics {
 namespace {
+using namespace jolt_detail;
 static_assert(JPH_VERSION_MAJOR==5&&JPH_VERSION_MINOR==7&&JPH_VERSION_PATCH==0,
     "This adapter is verified with Jolt 5.7.0; validate upgrades explicitly");
 static_assert(sizeof(JPH::ObjectLayer)==sizeof(uint64_t),
     "Veingine requires Jolt configured with OBJECT_LAYER_BITS=64");
-
-// Jolt reserves all-one bits as its invalid layer. Engine groups are
-// nonzero, so zero is otherwise unused; encode the full group/mask into it.
-// The only virtual callback adapter converts the native layer representation.
-// No user-defined hierarchy or per-collision lookup table.
-JPH::ObjectLayer layer(uint32_t group,uint32_t mask){
-    const uint64_t packed=(uint64_t(mask)<<32)|group;
-    return packed==UINT64_MAX?0:packed;
-}
-uint64_t unpack(JPH::ObjectLayer value){return value?value:UINT64_MAX;}
-struct LayerPair final : JPH::ObjectLayerPairFilter {
-    bool ShouldCollide(JPH::ObjectLayer a,JPH::ObjectLayer b) const override {
-        const auto x=unpack(a),y=unpack(b);
-        return (uint32_t(x)&uint32_t(y>>32))&&(uint32_t(y)&uint32_t(x>>32));
-    }
-};
 
 pthread_mutex_t runtime_mutex=PTHREAD_MUTEX_INITIALIZER;
 uint32_t runtime_users{};
@@ -115,26 +88,6 @@ void release_runtime(){
     pthread_mutex_unlock(&runtime_mutex);
 }
 
-JPH::Vec3 vec(scene::Vec3 v){return {v.x,v.y,v.z};}
-JPH::RVec3 position(scene::Vec3 v){return {v.x,v.y,v.z};}
-JPH::Quat rotation(scene::Quaternion q){return {q.x,q.y,q.z,q.w};}
-scene::Vec3 engine_vec(JPH::Vec3Arg v){return {v.GetX(),v.GetY(),v.GetZ()};}
-scene::Vec3 engine_position(JPH::RVec3Arg v){return {float(v.GetX()),float(v.GetY()),float(v.GetZ())};}
-scene::Quaternion engine_rotation(JPH::QuatArg q){return {q.GetX(),q.GetY(),q.GetZ(),q.GetW()};}
-
-struct Context {
-    uint32_t capacity{};
-    JPH::BodyID *slots{};
-    PhysicsLimits3D limits{};
-    LayerPair pair_filter{};
-    // One conservative broadphase layer: no assumption about authored
-    // group bits or motion type. Narrowphase uses exact bilateral masks.
-    JPH::BroadPhaseLayerInterfaceMask broad_layers{1};
-    JPH::ObjectVsBroadPhaseLayerFilterMask broad_filter{broad_layers};
-    JPH::JobSystemSingleThreaded jobs{JPH::cMaxPhysicsJobs};
-    JPH::TempAllocatorImplWithMallocFallback scratch;
-    JPH::PhysicsSystem system{};
-};
 
 void remove(void *opaque,uint32_t slot){
     auto &c=*static_cast<Context *>(opaque);
@@ -183,22 +136,13 @@ void *create(const PhysicsConfig &cfg){
         delete c;delete[] slots;release_runtime();return nullptr;
     }
 }
-JPH::RefConst<JPH::Shape> shape(const Collider3D &c){
-    switch(c.shape){
-    case Shape3D::box: return new JPH::BoxShape(vec(c.dimensions),c.convex_margin);
-    case Shape3D::sphere: return new JPH::SphereShape(c.dimensions.x);
-    case Shape3D::capsule_y: return new JPH::CapsuleShape(c.dimensions.y,c.dimensions.x);
-    default:return {};
-    }
-}
-bool valid_slot(const Context &c,uint32_t slot){return slot<c.capacity&&!c.slots[slot].IsInvalid();}
 bool add(void *opaque,uint32_t slot,const RigidBody3D &body,const Collider3D &collider,
          const BodyState3D &state,bool sensor){
     auto &c=*static_cast<Context *>(opaque);
     if(slot>=c.capacity||valid_slot(c,slot)||sensor||!physics_body_valid(body,collider))return false;
     try{
-        const auto native_shape=shape(collider);
-        if(native_shape==nullptr)return false;
+        JPH::RefConst<JPH::Shape> native_shape;
+        if(!primitive(collider,[&]<class S>(auto... args){native_shape=new S(args...);return true;}))return false;
         const auto motion=body.motion==Motion3D::dynamic_body?JPH::EMotionType::Dynamic:
             body.motion==Motion3D::kinematic_body?JPH::EMotionType::Kinematic:JPH::EMotionType::Static;
         JPH::BodyCreationSettings settings(native_shape,position(state.pose.translation),
@@ -266,32 +210,16 @@ bool apply_load(void *opaque,uint32_t slot,const Load3D &load){
     b.AddAngularImpulse(id,vec(load.angular_impulse));
     return true;
 }
-bool raycast(void *opaque,const Ray3D &query,BackendHit3D *out){
-    if(!out)return false;
-    *out={};
-    auto &c=*static_cast<Context *>(opaque);
-    if(query.sensors!=SensorRayMode::exclude)return false; // unsupported native sensor query
-    const JPH::RRayCast ray(position(query.from),vec({query.to.x-query.from.x,query.to.y-query.from.y,query.to.z-query.from.z}));
-    JPH::RayCastResult hit;
-    const JPH::DefaultObjectLayerFilter filter(c.pair_filter,layer(query.group,query.mask));
-    if(!c.system.GetNarrowPhaseQuery().CastRay(ray,hit,{},filter))return true;
-    JPH::BodyLockRead lock(c.system.GetBodyLockInterface(),hit.mBodyID);
-    if(!lock.Succeeded())return false;
-    const auto &body=lock.GetBody();
-    const auto slot=body.GetUserData();
-    if(slot>=c.capacity||c.slots[slot]!=hit.mBodyID)return false;
-    const auto point=ray.GetPointOnRay(hit.mFraction);
-    *out={uint32_t(slot),hit.mFraction,engine_position(point),
-        engine_vec(body.GetWorldSpaceSurfaceNormal(hit.mSubShapeID2,point)),true};
-    return true;
-}
+
 }
 Backend3D jolt_backend(){
+    using namespace jolt_detail;
     Backend3D backend{};
     backend.version=physics_backend_abi;backend.size=sizeof(Backend3D);
-    backend.capabilities=physics_rays|physics_loads|physics_solver_resources;
+    backend.capabilities=physics_rays|physics_loads|physics_solver_resources|physics_sweeps|physics_volume_queries;
     backend.create=create;backend.destroy=destroy;backend.add=add;backend.remove=remove;
     backend.write=write;backend.read=read;backend.step=step;backend.raycast=raycast;backend.apply_load=apply_load;
+    backend.sweep=sweep;backend.query_overlap=query_overlap;
     return backend;
 }
 } // namespace veingine::physics

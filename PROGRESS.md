@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V186 — Jolt 3D (26.12.2026). Ранее записанные
+Текущий проверенный срез: V187 — Jolt 3D queries (26.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -14,11 +14,11 @@
 - 2D/3D renderer, atlas/skeleton animation, batching/instancing, culling,
   CSM, UI и пространственный звук. Editor существует, развитие отложено.
 - Опциональные реальные Bullet 3D и Box2D 2.4 2D с query/contacts/sensors,
-  constraints/CCD/compound/asset geometry; Jolt 5.7.0 — opt-in базовый 3D backend,
-  расширенные возможности в Jolt ещё не реализованы.
+  constraints/CCD/compound/asset geometry; Jolt 5.7.0 — opt-in 3D backend, primitive sweeps/volumes;
+  sensors, contacts, CCD, constraints и mesh/compound ещё не реализованы.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний verified build: 85/85 CPU, 85/85 ASan/UBSan, 3/3 реальный
+- Последний verified build: 86/86 CPU, 86/86 ASan/UBSan, 3/3 реальный
   SDL/Mesa GL. Видеокарта владельца и текущий бинарник не затронуты.
 
 ### 26 декабря 21:11 — V185: native work budget для LuaJIT
@@ -104,3 +104,54 @@
   [Jolt guide](docs/physics-jolt.md), ABI11, build/presets, статус/ограничения,
   фактические измерения. Следом продолжить настоящие Jolt native queries /
   sensors и оптимизацию; затем остальные capabilities и bounded Lua reader.
+
+
+### 26 декабря 22:10 — V187: Jolt primitive sweeps и volumes
+
+- Native `CastShape` реальной сферы, Y capsule, ориентированного бокса;
+  fixed orientation, ближайшая fraction, точка на цели, наружная нормаль,
+  initial overlap при движении наружу. Общий core проверяет quaternion,
+  bounds, finite, generation, точное исключение body и bilateral masks.
+  Native query shape на стеке (embedded SDK refcount), одна геометрия
+  создания body/query; разделены jolt.cpp, jolt_internal.hpp, jolt_queries.cpp.
+- Fixed-pose volume: native broadphase перечисляет roots, native narrowphase
+  решает неоднозначные/граничные случаи. Строгое внутреннее свидетельство
+  (центр настоящего примитива внутри другого, с консервативным округлением)
+  исключает вычисление penetration depth, когда нужен Boolean. Вынесена
+  общая математика с Bullet в interior_witness.hpp; никаких AABB-proxy hits.
+  Bounded core scratch, отсутствие пер-query heap для shape/collector,
+  ранний stop при capacity, sorted generational roots, atomic stale/error.
+  ABI11 без изменения, unsupported sensors/CCD/contacts/mesh/joints сохраняются.
+- Actual query regression: sphere TOI .45000, curved edge .46233, oriented
+  box .41667/.46667, capsule .45000/.38333; exact boundary, masks, ignore,
+  capacity retry, stale ID and same-index reuse; repeated reads unchanged
+  native trajectory across independent worlds, committed moving targets.
+  Native differential 5000 mixed + 5000 boundary queries across 64 actual
+  bodies, 1563 nonempty/3437 empty, 2792 mixed + 1510 boundary roots, 0
+  mismatches. Early abort and unique roots verified. Bullet differential
+  unchanged.
+- Identical Release demo 10k dynamic spheres + floor, 180 ticks then 10k
+  sweeps, 10k local and 8 broad volumes; 2 processes per variant, pinned
+  Cloud CPU. Baseline native full narrowphase → strict witness:
+  local p50/p95 31.31/52.90 → .39/.58µs, broad 21.12/57.39 → 1.15/1.71ms,
+  sweep 1.61/1.97 → 1.59/1.87µs. Broad run timing noisy; no general speed
+  claim outside this actual workload. All roots and impact geometry checked,
+  core storage unchanged. Broad result sorting is shared, no duplicate
+  per-body query table.
+- 100k actual dynamic + floor, one process, 180 ticks, 100000 sweep and
+  local probes each + 8 broad volumes of 100000 roots each: all verified.
+  p50/p95 sweep1.90/2.34µs, local .51/.79µs, broad28.24/35.62ms; core
+  24649384B (+1200000B explicit query result scratch). Fixed step
+  25.47/201.52ms, solver9.97µs median vs adapter/consumer21.48ms median.
+  Settled-heavy case, not full active 100k / 60Hz / Veinbash FPS.
+- Final Werror CPU 86/86 (17.39s), ASan/UBSan 86/86 (23.91s), SDK Jolt
+  также инструментирован, LSan not verified. Standalone Jolt 2/2 (0.21s),
+  comparative actual demo 3/3 (0.16s). Procedural/style/module-boundaries
+  passed. Actual SDL/Mesa GL 3/3 (0.45s), 11 skin RGBA exact V186,
+  client/dedicated hashes exact V186 (physics OFF). Menu 0/614400 and
+  full49/1024000 differing RGB pixels; screenshot viewed, no art change.
+  Actual 9 timber/27.70s, 9 contacts/99 particles, 121 starts min539.980ms
+  software GL cap60. Dedicated60 ticks2405 entities/dropped0, transport
+  disabled. No owner GPU, .NET rerun, Win/macOS/WAN; stable owner binary
+  unchanged. Next native sensor/overlap lifecycle, real contacts only
+  once impulse semantics established; later other Jolt capabilities and Lua.

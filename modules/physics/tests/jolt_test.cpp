@@ -15,7 +15,7 @@ static void collision(){
     auto f=fixture();
     const auto backend=p::jolt_backend();
     check(p::physics_backend_valid(backend)&&backend.capabilities==(p::physics_rays|p::physics_loads|
-        p::physics_solver_resources),"Jolt capability table matches actual implementation");
+        p::physics_solver_resources|p::physics_sweeps|p::physics_volume_queries),"Jolt capability table matches actual implementation");
     check(!p::physics_create(f.ecs,f.scene,f.ids,config(8),backend),"missing solver resources refused");
     auto invalid=jolt_config(8);invalid.solver_resources.max_body_pairs=0;
     check(!p::physics_create(f.ecs,f.scene,f.ids,invalid,backend),"partial native resources refused");
@@ -109,4 +109,111 @@ static void exhaustion(){
     check(p::physics_step(w).status==p::PhysicsStatus::faulted,"failed solver cannot replay");
     p::physics_destroy(w);e::ecs_destroy(f.ecs);
 }
-int main(){collision();loads();exhaustion();puts("Jolt independent ECS backend PASS");}
+static void queries(){
+    auto f=fixture();auto cfg=jolt_config(8);cfg.gravity={};cfg.max_query_hits=8;
+    const auto wall=spawn(f,body(p::Motion3D::static_body),box({.1f,.5f,.5f}),{});
+    const auto farther=spawn(f,body(p::Motion3D::static_body),box({.1f,.5f,.5f}),{2,0,0});
+    const uint32_t high=0x80000000u;
+    const auto filtered=spawn(f,body(p::Motion3D::static_body,high,high),sphere(.4f),{-2,0,0});
+    const auto corner=spawn(f,body(p::Motion3D::static_body),sphere(.05f),{10.85f,.85f,.85f});
+    const auto inside=spawn(f,body(p::Motion3D::static_body),sphere(.05f),{10.1f,.1f,.1f});
+    const auto right=spawn(f,body(p::Motion3D::static_body),sphere(.05f),{14.6f,0,0});
+    const auto up=spawn(f,body(p::Motion3D::static_body),sphere(.05f),{14,.6f,0});
+    auto *w=p::physics_create(f.ecs,f.scene,f.ids,cfg,p::jolt_backend());check(w,"Jolt query world");steps(w,1);
+    auto cast=[&](const p::Sweep3D &q,e::EcsEntity ignore={}){
+        p::PhysicsHit3D h{};check(p::physics_sweep(w,q,&h,ignore).status==p::PhysicsStatus::ok,"real Jolt cast");return h;
+    };
+    p::Sweep3D q{sphere(.2f),{-3,0,0},{3,0,0},{0,0,0,1},1,1};
+    const auto h=cast(q);
+    check(h.hit&&h.entity==wall&&fabsf(h.fraction-.45f)<.005f&&fabsf(h.position.x+.1f)<.01f&&h.normal.x<-.98f,"target point and outward normal");
+    check(cast(q,wall).entity==farther,"precise ignore selects farther");
+    q.from.y=q.to.y=.65f;const auto grazing=cast(q);
+    check(!ray(w,q.from,q.to).hit&&grazing.hit&&grazing.entity==wall&&grazing.normal.y>.4f,"curved edge actual geometry");
+    q.from.y=q.to.y=.75f;check(!cast(q).hit,"separated cast misses");
+    q.from.y=q.to.y=0;q.group=q.mask=high;
+    check(cast(q).entity==filtered,"high filter bits");
+    q.group=q.mask=1;q.shape=box({.4f,.1f,.1f});
+    const auto long_box=cast(q);q.rotation={0,0,1,1};const auto rotated=cast(q);
+    check(long_box.hit&&rotated.hit&&fabsf(long_box.fraction-2.5f/6)<.005f&&fabsf(rotated.fraction-2.8f/6)<.005f,"rotated actual box support");
+    q.shape={p::Shape3D::capsule_y,{.2f,.4f,0},0};q.rotation={0,0,0,1};
+    const auto vertical=cast(q);q.rotation={0,0,1,1};const auto horizontal=cast(q);
+    check(vertical.hit&&horizontal.hit&&fabsf(vertical.fraction-.45f)<.005f&&fabsf(horizontal.fraction-2.3f/6)<.008f,"actual capsule half-height and orientation");
+    q={sphere(.2f),{.15f,0,0},{3,0,0},{0,0,0,1},1,1};
+    const auto initial=cast(q);check(initial.hit&&initial.entity==wall&&initial.fraction==0&&initial.normal.x>.9f,"starting overlap moving away");
+    q.from={-3,0,0};q.mask=0;check(!cast(q).hit,"zero mask cast");q.mask=1;
+    p::PhysicsVolumeHit3D hits[8]{};uint32_t count=0;
+    auto volume=[&](const p::OverlapQuery3D &r,e::EcsEntity ignore={}){
+        check(p::physics_query_overlap(w,r,hits,8,&count,ignore).status==p::PhysicsStatus::ok,"real native overlap");return count;
+    };
+    p::OverlapQuery3D v{sphere(3),{{},{0,0,0,1}},1,1};
+    check(volume(v)==2&&hits[0].entity==wall&&hits[1].entity==farther,"sorted unique roots");
+    check(volume(v,wall)==1&&hits[0].entity==farther,"overlap ignore");
+    v.group=v.mask=high;check(volume(v)==1&&hits[0].entity==filtered,"bilateral high layer");
+    v.group=1;check(!volume(v),"both group and mask must match");
+    v.group=v.mask=1;v.shape=sphere(1);v.pose.translation={10,0,0};
+    check(volume(v)==1&&hits[0].entity==inside&&hits[0].entity!=corner,"sphere AABB corner not geometric overlap");
+    v={box({.8f,.15f,.15f}),{{14,0,0},{0,0,0,1}},1,1};
+    check(volume(v)==1&&hits[0].entity==right,"actual oriented volume box");
+    v.pose.rotation={0,0,1,1};check(volume(v)==1&&hits[0].entity==up,"normalized rotated box");
+    v.shape={p::Shape3D::capsule_y,{.15f,.7f,0},0};v.pose.rotation={0,0,0,1};
+    check(volume(v)==1&&hits[0].entity==up,"actual capsule volume");
+    v.pose.rotation={0,0,1,1};check(volume(v)==1&&hits[0].entity==right,"rotated capsule volume");
+    v={sphere(.1f),{{-2.5f,0,0},{0,0,0,1}},high,high};
+    check(volume(v)==1&&hits[0].entity==filtered,"sphere exact boundary");
+    v.pose.translation.x=-2.5002f;check(!volume(v),"positive separation excluded");
+    v={sphere(3),{{},{0,0,0,1}},1,1};
+    p::PhysicsVolumeHit3D unchanged[2]{{inside,true},{right,true}};
+    unsigned char before[sizeof(unchanged)];memcpy(before,unchanged,sizeof(before));count=77;
+    check(p::physics_query_overlap(w,v,unchanged,1,&count).status==p::PhysicsStatus::query_capacity&&count==77&&!memcmp(before,unchanged,sizeof(before))&&!p::physics_stats(w).faulted,"bounded overflow atomic");
+    check(p::physics_query_overlap(w,v,nullptr,0,&count).status==p::PhysicsStatus::query_capacity&&count==77,"zero capacity actual hit");
+    auto invalid=v;invalid.shape.dimensions.x=-1;
+    check(p::physics_query_overlap(w,invalid,unchanged,2,&count).status==p::PhysicsStatus::invalid&&count==77,"invalid volume");
+    invalid=v;invalid.sensors=p::SensorRayMode::include;
+    check(p::physics_query_overlap(w,invalid,unchanged,2,&count).status==p::PhysicsStatus::unsupported,"sensors not yet advertised");
+    p::PhysicsHit3D untouched{wall,.8f,{}, {},true,false};
+    auto invalid_cast=q;invalid_cast.rotation={0,0,0,0};
+    check(p::physics_sweep(w,invalid_cast,&untouched).status==p::PhysicsStatus::invalid&&untouched.fraction==.8f,"invalid cast atomic");
+    check(e::ecs_despawn(f.ecs,wall)==e::ECS_OK,"despawn before sync");
+    check(p::physics_query_overlap(w,v,unchanged,2,&count).status==p::PhysicsStatus::stale&&count==77&&!memcmp(before,unchanged,sizeof(before)),"stale overlap atomic");
+    check(p::physics_sweep(w,q,&untouched).status==p::PhysicsStatus::stale&&untouched.fraction==.8f,"stale cast atomic");
+    check(p::physics_sweep(w,q,&untouched,wall).status==p::PhysicsStatus::stale,"stale ignored body");
+    const auto reused=spawn(f,body(p::Motion3D::static_body),box({.1f,.5f,.5f}),{});
+    check(reused.index==wall.index&&reused.generation!=wall.generation,"recycled generation");
+    steps(w,1);check(cast(q).entity==reused&&volume(v)==2&&hits[0].entity==reused,"actual new body after sync");
+    p::physics_destroy(w);cfg.max_query_hits=1;
+    w=p::physics_create(f.ecs,f.scene,f.ids,cfg,p::jolt_backend());check(w,"configured small scratch");steps(w,1);
+    count=77;check(p::physics_query_overlap(w,v,unchanged,2,&count).status==p::PhysicsStatus::query_capacity&&count==77&&!memcmp(before,unchanged,sizeof(before)),"configured capacity atomic");
+    check(volume(v,farther)==1&&hits[0].entity==reused,"retry after overflow");
+    printf("Jolt query TOI: sphere %.5f, grazing %.5f, boxes %.5f/%.5f, capsules %.5f/%.5f\n",double(h.fraction),double(grazing.fraction),double(long_box.fraction),double(rotated.fraction),double(vertical.fraction),double(horizontal.fraction));
+    p::physics_destroy(w);e::ecs_destroy(f.ecs);
+}
+static void committed_queries(){
+    auto a=fixture(),b=fixture();auto cfg=jolt_config(2);cfg.gravity={};cfg.max_query_hits=2;
+    auto setup=[](Fixture &f){
+        const auto ent=spawn(f,body(p::Motion3D::dynamic_body),sphere(.3f),{-2,2,4});
+        const p::Velocity3D v{{120,0,0},{}};
+        check(e::ecs_set(f.ecs,ent,f.ids.velocity,&v)==e::ECS_OK,"moving native target");
+        return ent;
+    };
+    const auto ea=setup(a),eb=setup(b);
+    auto *wa=p::physics_create(a.ecs,a.scene,a.ids,cfg,p::jolt_backend());
+    auto *wb=p::physics_create(b.ecs,b.scene,b.ids,cfg,p::jolt_backend());check(wa&&wb,"two native query worlds");
+    const auto stats=p::physics_stats(wb);
+    for(uint32_t i=0;i<8;++i){
+        steps(wa,1);steps(wb,1);
+        const auto pa=pose(a,ea),pb=pose(b,eb);const auto va=velocity(a,ea),vb=velocity(b,eb);
+        check(pa.translation.x==pb.translation.x&&pa.translation.y==pb.translation.y&&pa.translation.z==pb.translation.z&&
+              va.linear.x==vb.linear.x&&va.linear.y==vb.linear.y&&va.linear.z==vb.linear.z,"queries never alter native tick trajectory");
+        const auto x=pb.translation.x;
+        const p::Sweep3D q{sphere(.2f),{x,5,4},{x,-1,4},{0,0,0,1},1,1};
+        p::PhysicsHit3D hit{};
+        check(p::physics_sweep(wb,q,&hit).status==p::PhysicsStatus::ok&&hit.hit&&hit.entity==eb&&fabsf(hit.position.y-2.3f)<.01f,"committed moving target sweep");
+        const p::OverlapQuery3D r{sphere(.1f),{pb.translation,{0,0,0,1}},1,1};
+        p::PhysicsVolumeHit3D result[2]{};uint32_t count=0;
+        check(p::physics_query_overlap(wb,r,result,2,&count).status==p::PhysicsStatus::ok&&count==1&&result[0].entity==eb&&
+              ray(wb,q.from,q.to).entity==eb&&p::physics_stats(wb).core_allocated_bytes==stats.core_allocated_bytes,
+              "native final pose shared by all query forms");
+    }
+    p::physics_destroy(wa);p::physics_destroy(wb);e::ecs_destroy(a.ecs);e::ecs_destroy(b.ecs);
+}
+int main(){collision();loads();exhaustion();queries();committed_queries();puts("Jolt independent ECS backend PASS");}

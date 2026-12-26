@@ -1,4 +1,5 @@
 #include "bullet_internal.hpp"
+#include "interior_witness.hpp"
 #include <math.h>
 #include <float.h>
 namespace veingine::physics::bullet_detail {
@@ -99,23 +100,19 @@ bool primitive_center_inside(const btCollisionObject &source,const btCollisionOb
     const double span=fabs(x)+fabs(y)+fabs(z);
     if(shape->getShapeType()==SPHERE_SHAPE_PROXYTYPE){
         const double radius=static_cast<const btSphereShape *>(shape)->getRadius();
-        const double inner=radius-32*double(FLT_EPSILON)*(span+radius);
-        return inner>0&&x*x+y*y+z*z<inner*inner;
+        return detail::interior_sphere(x,y,z,radius);
     }
     const double lx=x*basis[0][0]+y*basis[1][0]+z*basis[2][0];
     const double ly=x*basis[0][1]+y*basis[1][1]+z*basis[2][1];
     const double lz=x*basis[0][2]+y*basis[1][2]+z*basis[2][2];
     if(shape->getShapeType()==BOX_SHAPE_PROXYTYPE){
         const auto half=static_cast<const btBoxShape *>(shape)->getHalfExtentsWithoutMargin();
-        const double guard=32*double(FLT_EPSILON)*(span+half.x()+half.y()+half.z());
-        return fabs(lx)+guard<half.x()&&fabs(ly)+guard<half.y()&&fabs(lz)+guard<half.z();
+        return detail::interior_box(lx,ly,lz,span,half.x(),half.y(),half.z());
     }
     if(shape->getShapeType()==CAPSULE_SHAPE_PROXYTYPE){
         const auto *capsule=static_cast<const btCapsuleShape *>(shape);
         const double radius=capsule->getRadius(),half=capsule->getHalfHeight();
-        const double dy=fmax(0.,fabs(ly)-half);
-        const double inner=radius-32*double(FLT_EPSILON)*(span+radius+half);
-        return inner>0&&lx*lx+dy*dy+lz*lz<inner*inner;
+        return detail::interior_capsule(lx,ly,lz,span,radius,half);
     }
     return false;
 }
