@@ -36,6 +36,7 @@ bool valid_view(const ShadowView &v) {
 double dot_row(const Matrix4 &m, unsigned row, Vec3 p) {
     return double(m.values[row]) * p.x + double(m.values[4 + row]) * p.y + double(m.values[8 + row]) * p.z;
 }
+static_assert(max_shadow_cascades<=8); // one byte of per-caster membership
 struct ShadowKey {
     Mesh3D *mesh;
     uint32_t index, frame_a, frame_b;
@@ -46,6 +47,7 @@ struct ShadowKey {
     const SkinPalette *palette;
     uint32_t skin_a, skin_b;
     float skin_mix;
+    uint8_t tiles; // one bit per actual intersected shadow volume
 };
 int compare(const ShadowKey &a, const ShadowKey &b) {
     if (a.mesh != b.mesh)
@@ -417,14 +419,25 @@ static bool begin_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &
     *direction = {dir.x, dir.y, dir.z};
     return true;
 }
-static bool draw_tile(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, const Matrix4 &vp,
-                      int tile, detail::PassResources &resources, graphics::RenderError *e,double visual_seconds,const PbrWind *wind) {
-    Frustum frustum{};
-    if (!frustum_create(&frustum, vp.values))
-        return render_fail(e, "invalid shadow light volume");
+static bool add_visits(uint32_t &total,uint32_t visits,graphics::RenderError *e) {
+    if(visits>UINT32_MAX-total)return render_fail(e,"shadow atlas statistics overflow");
+    total+=visits;
+    return true;
+}
+// Resolve each committed caster once; each draw tile consumes this bounded union.
+static bool collect_casters(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids,
+                            const Matrix4 *matrices, uint32_t &count, bool &sorted,
+                            graphics::RenderError *e) {
+    Frustum frustums[max_shadow_cascades]{};
+    for(uint32_t tile=0;tile<s->tiles;++tile)
+        if(!frustum_create(&frustums[tile],matrices[tile].values))
+            return render_fail(e,"invalid shadow light volume");
+    detail::PassResources resources{};
+    detail::material_cache_begin(resources.materials,s->materials);
     ecs::EcsQuery q{};
     ecs::EcsBatch b{};
-    uint32_t count = 0, skinned_count = 0;
+    count=0;
+    uint32_t skinned_count[max_shadow_cascades]{};
     if (ecs::ecs_query_begin(w, {&ids.mesh, 1}, {}, &q) != ecs::ECS_OK)
         return render_fail(e, "shadow mesh query");
     ecs::EcsStatus status{};
@@ -444,12 +457,12 @@ static bool draw_tile(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &i
             const auto &m = renderers[i];
             const auto &mat = transforms[i].matrix;
             if (!(prepared?scene::scene_visible_at(visibility,i):scene::scene_visible(w,b.entities[i],ids.scene))) {
-                ++s->stats.culled;
+                if(!add_visits(s->stats.culled,s->tiles,e))return false;
                 continue;
             }
             const auto *mesh=detail::typed_lookup(resources.meshes,s->assets,m.mesh,s->mesh_type,s->stats.mesh_lookups);
             if (!mesh) {
-                ++s->stats.unavailable;
+                if(!add_visits(s->stats.unavailable,s->tiles,e))return false;
                 continue;
             }
             if (!detail::mesh_geometry_valid(m, *mesh, mat))
@@ -465,14 +478,21 @@ static bool draw_tile(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &i
                     return render_fail(e,"invalid bent shadow bounds");
                 if(bounds)bounds=&expanded;
             }
-            if(bounds&&!frustum_visible(frustum,*bounds,mat.values)){
-                ++s->stats.culled;continue;
+            uint8_t mask=0;
+            uint32_t visits=0;
+            for(uint32_t tile=0;tile<s->tiles;++tile){
+                if(!bounds||frustum_visible(frustums[tile],*bounds,mat.values)){
+                    mask|=uint8_t(1u<<tile);
+                    ++visits;
+                }
             }
+            if(!add_visits(s->stats.culled,s->tiles-visits,e))return false;
+            if(!mask)continue;
             // Match the color pass's publication policy. A mesh omitted because
             // a required material dependency is unavailable must not cast an
             // invisible silhouette onto visible geometry.
             if(m.albedo.generation&&!detail::typed_lookup(resources.albedo,s->assets,m.albedo,s->texture_type,s->stats.albedo_lookups)){
-                ++s->stats.unavailable;
+                if(!add_visits(s->stats.unavailable,visits,e))return false;
                 continue;
             }
             GLuint alpha_texture = 0;
@@ -481,11 +501,11 @@ static bool draw_tile(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &i
                 if (m.albedo.generation || !s->material_type.index)
                     return render_fail(e, "invalid shared shadow material reference");
                 if (!material) {
-                    ++s->stats.unavailable;
+                    if(!add_visits(s->stats.unavailable,visits,e))return false;
                     continue;
                 }
                 const auto &cache=detail::material_resolve(*material_slot,s->assets,s->stats);
-                if(cache.unavailable){++s->stats.unavailable;continue;}
+                if(cache.unavailable){if(!add_visits(s->stats.unavailable,visits,e))return false;continue;}
                 if(!cache.valid||(cache.needs_uv&&!mesh->textured))
                     return render_fail(e,"invalid shared shadow material");
                 alpha_cutoff=cache.value.pbr.alpha_cutoff;
@@ -506,14 +526,17 @@ static bool draw_tile(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &i
                 bool unavailable{};
                 if(!detail::resolve_skin(resources.palettes,s->assets,*mesh,*skin,&palette,&skin_a,&skin_b,&unavailable,s->stats)){
                     if (unavailable) {
-                        ++s->stats.unavailable;
+                        if(!add_visits(s->stats.unavailable,visits,e))return false;
                         continue;
                     }
                     return render_fail(e, "invalid skinned shadow pose");
                 }
-                if (skinned_count == s->max_skinned)
-                    return render_fail(e, "skinned shadow scratch limit");
-                ++skinned_count;
+                for(uint32_t tile=0;tile<s->tiles;++tile){
+                    if(!(mask&(1u<<tile)))continue;
+                    if(skinned_count[tile]==s->max_skinned)
+                        return render_fail(e,"skinned shadow scratch limit");
+                    ++skinned_count[tile];
+                }
                 skin_mix = skin->mix;
             } else if (skin)
                 return render_fail(e, "skin component on rigid shadow mesh");
@@ -531,20 +554,26 @@ static bool draw_tile(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &i
                               palette,
                               skin_a,
                               skin_b,
-                              skin_mix};
+                              skin_mix,
+                              mask};
             memcpy(s->instances[count++].transform, mat.values, sizeof(mat.values));
         }
     }
     if (status != ecs::ECS_END)
         return render_fail(e, "stale shadow mesh query");
-    const bool sorted = algorithm::group_sort(
-        s->keys, count, [](const ShadowKey &a, const ShadowKey &b) { return compare(a, b); });
+    sorted=algorithm::group_sort(
+        s->keys,count,[](const ShadowKey &a,const ShadowKey &b){return compare(a,b);});
+    return true;
+}
+static bool draw_tile(ShadowPass *s,const Matrix4 &vp,uint32_t tile,uint32_t count,bool sorted,
+                      graphics::RenderError *e,double visual_seconds,const PbrWind *wind) {
+    const uint8_t bit=uint8_t(1u<<tile);
     if (!gl_begin(e))
         return false;
     SavedState state{};
     if (!save_state(state, e))
         return false;
-    setup(s->target, state, tile, int(s->tiles));
+    setup(s->target, state, int(tile), int(s->tiles));
     bool ok = gl_ok(e, "shadow depth target setup");
     if (ok) {
         glUseProgram(s->program.id);
@@ -560,30 +589,41 @@ static bool draw_tile(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &i
         uint32_t end = i + 1;
         while (end < count && !compare(key, s->keys[end]))
             ++end;
+        uint32_t first=i,selected=end-i;
+        if(s->tiles>1){
+            selected=0;
+            for(uint32_t j=i;j<end;++j){
+                if(!(s->keys[j].tiles&bit))continue;
+                if(!selected)first=j;
+                ++selected;
+            }
+        }
+        if(!selected){i=end;continue;}
         const bool skinned = key.palette != nullptr;
-        const bool instanced = skinned || end - i > 1;
+        const bool instanced = skinned || selected > 1;
         ok = mesh_select_frames(key.mesh, key.frame_a, key.frame_b, e);
         if (ok && instanced) {
             if (skinned) {
                 auto *batch = static_cast<SkinInstance3D *>(s->batch);
-                for (uint32_t j = i; j < end; ++j) {
-                    const auto &k = s->keys[j];
-                    batch[j - i] = {s->instances[k.index], k.skin_a, k.skin_b, k.skin_mix};
+                uint32_t n=0;
+                for(uint32_t j=first;j<end;++j){
+                    const auto &k=s->keys[j];
+                    if(k.tiles&bit)batch[n++]={s->instances[k.index],k.skin_a,k.skin_b,k.skin_mix};
                 }
-                ok = mesh_upload_skin_instances(key.mesh, batch, end - i, graphics::BufferUsage::stream, e);
-            } else if (sorted) {
-                auto *batch = static_cast<Instance3D *>(s->batch);
-                for (uint32_t j = i; j < end; ++j)
-                    batch[j - i] = s->instances[s->keys[j].index];
-                ok = mesh_upload_instances(key.mesh, batch, end - i, graphics::BufferUsage::stream, e);
-            } else
-                ok = mesh_upload_instances(key.mesh, s->instances + i, end - i, graphics::BufferUsage::stream,
-                                           e);
+                ok=mesh_upload_skin_instances(key.mesh,batch,selected,graphics::BufferUsage::stream,e);
+            }else if(sorted||selected!=end-i){
+                auto *batch=static_cast<Instance3D *>(s->batch);
+                uint32_t n=0;
+                for(uint32_t j=first;j<end;++j)
+                    if(s->keys[j].tiles&bit)batch[n++]=s->instances[s->keys[j].index];
+                ok=mesh_upload_instances(key.mesh,batch,selected,graphics::BufferUsage::stream,e);
+            }else
+                ok=mesh_upload_instances(key.mesh,s->instances+i,selected,graphics::BufferUsage::stream,e);
         }
         if (!ok)
             break;
         glUniformMatrix4fv(s->program.model, 1, GL_FALSE,
-                           instanced ? identity : s->instances[key.index].transform);
+                           instanced ? identity : s->instances[s->keys[first].index].transform);
         glUniform1i(s->program.skin_enabled, skinned);
         if (skinned) {
             glActiveTexture(GL_TEXTURE10);
@@ -604,9 +644,12 @@ static bool draw_tile(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &i
             mesh_draw(*key.mesh, Primitive::triangles);
         ok = gl_ok(e, "shadow depth draw");
         if (ok) {
-            ++s->stats.draw_calls;
-            s->stats.submitted += end - i;
-            s->stats.triangles += detail::mesh_triangle_count(*key.mesh) * (end - i);
+            const uint64_t triangles=detail::mesh_triangle_count(*key.mesh);
+            if(triangles>(UINT64_MAX-s->stats.triangles)/selected)
+                ok=render_fail(e,"shadow atlas triangle statistics overflow");
+            else if(add_visits(s->stats.draw_calls,1,e)&&add_visits(s->stats.submitted,selected,e))
+                s->stats.triangles+=triangles*selected;
+            else ok=false;
         }
         i = end;
     }
@@ -624,9 +667,10 @@ bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, e
     Matrix4 vp{};
     if (s->tiles != 1 || !shadow_view_projection(&vp,direction,view,s->target.height))
         return render_fail(e,"invalid single shadow volume or atlas");
-    detail::PassResources resources{};
-    detail::material_cache_begin(resources.materials,s->materials);
-    if (!draw_tile(s,w,ids,vp,0,resources,e,visual_seconds,wind)) return false;
+    uint32_t count{};
+    bool sorted{};
+    if(!collect_casters(s,w,ids,&vp,count,sorted,e)||
+        !draw_tile(s,vp,0,count,sorted,e,visual_seconds,wind))return false;
     s->result = {};
     s->result.target = &s->target;
     memcpy(s->result.view_projection,vp.values,sizeof(vp.values));
@@ -642,28 +686,11 @@ bool shadow_draw_cascades(ShadowPass *s, ecs::EcsWorld *w, const RenderComponent
     if (s->tiles < 2 || s->tiles != view.count ||
         !shadow_cascade_fit(&s->cascades,camera,direction,view,s->target.height))
         return render_fail(e,"invalid cascaded shadow volume or atlas");
-    // All tile counters are actual work; check against overflow rather than
-    // silently wrapping the combined statistics on very large worlds.
-    RenderStats total{};
-    total.allocated_bytes = s->stats.allocated_bytes;
-    detail::PassResources resources{};
-    detail::material_cache_begin(resources.materials,s->materials);
-    for (uint32_t i=0;i<s->tiles;++i) {
-        s->stats = {0,0,0,0,total.allocated_bytes};
-        if (!draw_tile(s,w,ids,s->cascades.matrices[i],int(i),resources,e,visual_seconds,wind)) return false;
-        const auto &v=s->stats;
-        if (v.submitted>UINT32_MAX-total.submitted || v.culled>UINT32_MAX-total.culled ||
-            v.unavailable>UINT32_MAX-total.unavailable || v.draw_calls>UINT32_MAX-total.draw_calls ||
-            v.triangles>UINT64_MAX-total.triangles)
-            return render_fail(e,"shadow atlas statistics overflow");
-        total.submitted+=v.submitted;total.culled+=v.culled;total.unavailable+=v.unavailable;
-        total.draw_calls+=v.draw_calls;total.triangles+=v.triangles;
-        total.mesh_lookups+=v.mesh_lookups;total.albedo_lookups+=v.albedo_lookups;
-        total.material_lookups+=v.material_lookups;total.palette_lookups+=v.palette_lookups;
-        total.material_resolutions+=v.material_resolutions;
-        total.material_dependency_lookups+=v.material_dependency_lookups;
-    }
-    s->stats=total;
+    uint32_t count{};
+    bool sorted{};
+    if(!collect_casters(s,w,ids,s->cascades.matrices,count,sorted,e))return false;
+    for(uint32_t tile=0;tile<s->tiles;++tile)
+        if(!draw_tile(s,s->cascades.matrices[tile],tile,count,sorted,e,visual_seconds,wind))return false;
     s->result={};
     s->result.target=&s->target;
     s->result.bias=view.bias;

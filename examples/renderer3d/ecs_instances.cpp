@@ -234,7 +234,7 @@ int main(int argc,char **argv){
                 if(stats.submitted<visible_count||stats.submitted>visible_count*cascade_count||
                    stats.culled+stats.submitted!=count*cascade_count||stats.unavailable||stats.triangles!=stats.submitted||
                    !stats.draw_calls||stats.draw_calls>groups*cascade_count||stats.appearance_instances||
-                   (variant_count==1&&stats.mesh_lookups!=1))break;
+                   stats.mesh_lookups!=(variant_count==1?1u:count))break;
             }else if(stats.submitted!=visible_count||stats.culled!=count-visible_count||stats.unavailable||stats.triangles!=visible_count||
                stats.draw_calls!=groups||stats.appearance_instances!=varying_count||
                stats.mesh_lookups!=(variant_count==1?1u:count)||

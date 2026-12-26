@@ -479,8 +479,57 @@ int main() {
     auto *limited_atlas=r::shadow_create(1,32,server,mesh_type,texture_type,&error,material_type,0,1,2);
     check(limited_atlas&&!r::shadow_draw_cascades(limited_atlas,world,ids,light_entity,atlas_camera,cascades,&error)&&
         !r::shadow_result(limited_atlas)&&strstr(error.message,"scratch limit"),
-        "later tile capacity failure never publishes partial atlas");
+        "bounded union capacity failure never publishes partial atlas");
     r::shadow_destroy(limited_atlas);
+    // Two disjoint light volumes, one mesh per tile with the same draw key.
+    // A one-caster *union* budget fails before any partial atlas publication;
+    // a two-caster budget succeeds with a real singleton draw in each tile.
+    const r::View3D disjoint_camera{{0,0,3},{0,0,2},{0,1,0},.2f,1,.1f,30};
+    const r::CascadeShadowView disjoint_view{2,{4,30},0,.05f,.002f,true};
+    check(e::ecs_add(world,floor_entity,scene.visibility,&invisible)==e::ECS_OK,
+          "hide unrelated floor for disjoint atlas");
+    moved.translation={0,0,2.5f};
+    check(e::ecs_set(world,first,scene.local,&moved)==e::ECS_OK,"move exclusive near caster");
+    moved.translation={0,0,-24};
+    check(e::ecs_set(world,second,scene.local,&moved)==e::ECS_OK&&
+          s::hierarchy_update(hierarchy,world,scene)==s::HIERARCHY_OK,"move exclusive far caster");
+    auto *union_atlas=r::shadow_create(2,128,server,mesh_type,texture_type,&error,material_type,0,1,2);
+    check(union_atlas&&r::shadow_draw_cascades(union_atlas,world,ids,light_entity,disjoint_camera,disjoint_view,&error),
+          "two unique casters fit bounded union");
+    const auto union_stats=r::shadow_stats(union_atlas);
+    fprintf(stderr,"disjoint atlas: %u submissions, %u culled, %u draws, %llu mesh lookups\n",
+            union_stats.submitted,union_stats.culled,union_stats.draw_calls,(unsigned long long)union_stats.mesh_lookups);
+    check(union_stats.submitted==2&&union_stats.culled==8&&union_stats.draw_calls==2&&
+          !union_stats.unavailable&&union_stats.mesh_lookups==1,
+          "one actual traversal and two exclusive singleton draws");
+    check(depth_at(*r::shadow_result(union_atlas),{0,0,2.5f},0)<.99f&&
+          depth_at(*r::shadow_result(union_atlas),{0,0,-24},1)<.99f,
+          "selected singleton transform reaches the actual tile");
+    auto *one_caster=r::shadow_create(1,128,server,mesh_type,texture_type,&error,material_type,0,1,2);
+    check(one_caster&&!r::shadow_draw_cascades(one_caster,world,ids,light_entity,disjoint_camera,disjoint_view,&error)&&
+          !r::shadow_result(one_caster)&&strstr(error.message,"scratch limit"),
+          "disjoint tiles require two union slots even though each fits one");
+    auto invalid_caster=caster;
+    invalid_caster.mesh=alpha_descriptor.albedo; // resident texture is not a mesh
+    check(e::ecs_set(world,first,ids.mesh,&invalid_caster)==e::ECS_OK&&
+          r::shadow_draw_cascades(one_caster,world,ids,light_entity,disjoint_camera,disjoint_view,&error),
+          "unavailable mesh does not consume union capacity");
+    const auto unavailable_stats=r::shadow_stats(one_caster);
+    check(unavailable_stats.submitted==1&&unavailable_stats.culled==7&&unavailable_stats.unavailable==2&&
+          unavailable_stats.draw_calls==1,"missing mesh counted once per tile, actual far singleton retained");
+    invalid_caster=caster;
+    invalid_caster.albedo=floor; // mesh is not a legacy texture
+    check(e::ecs_set(world,first,ids.mesh,&invalid_caster)==e::ECS_OK&&
+          r::shadow_draw_cascades(one_caster,world,ids,light_entity,disjoint_camera,disjoint_view,&error),
+          "missing dependency skips actual intersected tile only");
+    const auto dependency_stats=r::shadow_stats(one_caster);
+    check(dependency_stats.submitted==1&&dependency_stats.culled==8&&dependency_stats.unavailable==1&&
+          dependency_stats.albedo_lookups==1,"missing albedo preserves per-tile culling and unavailable statistics");
+    check(e::ecs_set(world,first,ids.mesh,&caster)==e::ECS_OK&&
+          !r::shadow_draw_cascades(one_caster,world,ids,light_entity,disjoint_camera,disjoint_view,&error)&&
+          !r::shadow_result(one_caster),"failed retry invalidates previous completed atlas");
+    r::shadow_destroy(one_caster);r::shadow_destroy(union_atlas);
+    check(e::ecs_remove(world,floor_entity,scene.visibility)==e::ECS_OK,"restore floor visibility");
     cascades.far_depth[0]=6.7f;
     moved.translation={-1,1,0};
     check(e::ecs_set(world,first,scene.local,&moved)==e::ECS_OK,"restore near caster");
@@ -607,6 +656,39 @@ int main() {
         depth_at(*skin_atlas,{2.0f,0,0},1)<atlas_plain-.01f,
         "atlas casts actual independently animated poses");
 
+    // Skinned asset bind bounds alone are not suitable for animated culling.
+    // Fixture geometry spans +/- .45; baked joint translation reaches +.8 X.
+    auto bounded_pose=posed;
+    bounded_pose.has_bounds=true;
+    bounded_pose.bounds={{-.45f,0,-.45f},{1.25f,0,.45f}};
+    check(e::ecs_set(world,first,ids.mesh,&bounded_pose)==e::ECS_OK&&
+          e::ecs_set(world,second,ids.mesh,&bounded_pose)==e::ECS_OK,"authored full-animation bounds");
+    check(e::ecs_add(world,floor_entity,scene.visibility,&invisible)==e::ECS_OK,
+          "hide unrelated floor for disjoint skin atlas");
+    moved.translation={0,0,2.5f};
+    check(e::ecs_set(world,first,scene.local,&moved)==e::ECS_OK,"move exclusive near skin");
+    moved.translation={0,0,-24};
+    check(e::ecs_set(world,second,scene.local,&moved)==e::ECS_OK&&
+          s::hierarchy_update(hierarchy,world,scene)==s::HIERARCHY_OK,"move exclusive far skin");
+    auto *skin_budget=r::shadow_create(2,128,server,mesh_type,texture_type,&error,material_type,1,1,2);
+    check(skin_budget&&r::shadow_draw_cascades(skin_budget,world,ids,light_entity,disjoint_camera,disjoint_view,&error)&&
+          r::shadow_stats(skin_budget).submitted==2&&r::shadow_stats(skin_budget).draw_calls==2&&
+          r::shadow_stats(skin_budget).palette_lookups==1,"one skin slot per tile, two unique skins across atlas");
+    moved.translation={0,0,2.5f};
+    check(e::ecs_set(world,second,scene.local,&moved)==e::ECS_OK&&
+          s::hierarchy_update(hierarchy,world,scene)==s::HIERARCHY_OK&&
+          !r::shadow_draw_cascades(skin_budget,world,ids,light_entity,disjoint_camera,disjoint_view,&error)&&
+          !r::shadow_result(skin_budget)&&strstr(error.message,"skinned shadow scratch limit"),
+          "same tile exceeds skin slot budget and invalidates atlas");
+    r::shadow_destroy(skin_budget);
+    moved.translation={-1,1,0};
+    check(e::ecs_set(world,first,scene.local,&moved)==e::ECS_OK,"restore near skin");
+    moved.translation={1,1,0};
+    check(e::ecs_set(world,second,scene.local,&moved)==e::ECS_OK&&
+          e::ecs_set(world,first,ids.mesh,&posed)==e::ECS_OK&&
+          e::ecs_set(world,second,ids.mesh,&posed)==e::ECS_OK&&
+          e::ecs_remove(world,floor_entity,scene.visibility)==e::ECS_OK&&
+          s::hierarchy_update(hierarchy,world,scene)==s::HIERARCHY_OK,"restore far skin and floor");
     auto missing_pose = pose_a;
     missing_pose.palette = floor;
     check(e::ecs_set(world, first, ids.skin, &missing_pose) == e::ECS_OK &&

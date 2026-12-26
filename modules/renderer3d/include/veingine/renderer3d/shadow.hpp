@@ -56,7 +56,10 @@ void shadow_destroy(ShadowPass *);
 bool shadow_draw(ShadowPass *, ecs::EcsWorld *, const RenderComponents &, ecs::EcsEntity light,
                  const ShadowView &, graphics::RenderError *, double visual_seconds=0,const PbrWind *wind=nullptr);
 // Optional atlas pass; create with matching cascade_count >= 2. Staging
-// buffers are reused sequentially. Stats sum actual tile submissions.
+// buffers hold the union of visible casters (max_visible counts unique ECS
+// casters across the atlas); max_skinned remains the per-tile capacity.
+// Stats sum actual tile submissions, but resource resolution counts actual
+// shared traversal calls. Failure never publishes a partial atlas.
 bool shadow_draw_cascades(ShadowPass *, ecs::EcsWorld *, const RenderComponents &, ecs::EcsEntity light,
                           const View3D &, const CascadeShadowView &, graphics::RenderError *,
                           double visual_seconds=0,const PbrWind *wind=nullptr);
