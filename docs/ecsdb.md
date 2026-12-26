@@ -455,6 +455,30 @@ not yet certified. Official API reference:
 [Microsoft native hosting](https://learn.microsoft.com/en-us/dotnet/core/tutorials/netcore-hosting)
 and [UnmanagedCallersOnly](https://learn.microsoft.com/en-us/dotnet/api/system.runtime.interopservices.unmanagedcallersonlyattribute?view=net-10.0).
 
+V197 revalidated the same official SDK and runtime on the current V196
+implementation, not a mock CLR. The download was checked against Microsoft's
+[published 10.0 release metadata](https://dotnetcli.blob.core.windows.net/dotnet/release-metadata/10.0/releases.json)
+for SDK 10.0.405 Linux x64 (SHA-512
+`04194d97c08e371b9a91fa0617ad23dc6b228d3f7c776201c01af1433d569f95f3f30c88c6617c3bbc70f54eb8b4c4333a8b02bdb3ec80fb684dce54e2a37da5`).
+Standalone ECSDB Werror 8/8, actual native and managed examples 2/2,
+one million managed ticks produce exactly one million ECS counter increments.
+No project or system-wide SDK installation is required. In a read-only Cloud
+home, use process-local writable `HOME`, `DOTNET_CLI_HOME`,
+`XDG_RUNTIME_DIR`, `XDG_DATA_HOME`, `XDG_CONFIG_HOME` and
+`XDG_CACHE_HOME` for .NET first-run migrations. Keep NuGet package sources
+empty as in the fixture; no dependencies are fetched on build.
+
+The real managed query benchmark (`veingine_ecsdb_managed_test ... --scale`)
+validates 100,000 rows of the actual one-u32-field schema: 4 runs × 30 scans
+plus warmup per mode. Median of run p50s, projected/per-entity: dense
+1.275/4.204 ms; mixed sparse 2.667/4.943 ms, exact sum 4,999,545. The
+ECS allocation remains 4,001,924 bytes and the batch scratch 2,560 bytes.
+This measures the common native query kernel through actual CLR callbacks;
+it does not measure total gameplay or directly compare with the eight-field
+Lua benchmark. No claim of CLR-wide zero allocation, cross-platform runtime
+or sandboxing.
+
+
 ### Asset reference resolution
 
 The portable data path remains the existing typed property in the component

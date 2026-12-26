@@ -52,7 +52,7 @@
 - [ ] ECSDB query: multi-column/selected-field projection, adaptive scratch
   layouts for wide registries, explicit query grants and convenient language
   adapters; measure actual Lua/native/managed workloads.
-- [ ] Повторить .NET runtime на официальном проверенном SDK после восстановления
+- [x] Повторить .NET runtime на официальном проверенном SDK после восстановления
   окружения; совместимость ABI, native/managed/Lua lifecycle и диагностика.
 
 ## Core quality and developer experience

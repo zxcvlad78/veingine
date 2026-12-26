@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V196 — restricted LuaJIT ECSDB runtime query (27.12.2026). Ранее записанные
+Текущий проверенный срез: V197 — actual .NET 10 revalidation (27.12.2026); V196 runtime code unchanged. Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -23,8 +23,39 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний verified build: 94/94 CPU, 94/94 ASan/UBSan, 3/3 реальный
+- Последний verified build: 95/95 CPU, 95/95 ASan/UBSan с actual .NET;
+  V196 без .NET 94/94 + 3/3 реальный
   SDL/Mesa GL. Видеокарта владельца и текущий бинарник не затронуты.
+
+### 27 декабря — V197: повторная проверка actual .NET runtime
+
+- Восстановлен официальный SDK 10.0.405 / CoreCLR 10.0.16 для Linux x64,
+  SHA-512 из Microsoft release metadata совпал с полным SDK tar.gz.
+  Установка исключительно в изолированное Cloud workspace, без NuGet
+  package sources или SDK на ПК владельца. Первый запуск в read-only HOME
+  блокировал NuGet-Migrations; исправлено только окружение HOME/XDG/CLI_HOME,
+  без изменения кода, отключения проверки или обхода sandbox.
+- На неизменённом V196 коде: standalone ECSDB Release Werror 8/8, включая
+  реальный CLR с C# V1/V2, обязательные компоненты, сохранение unreflected
+  native поля, разные session IDs, исключения create/attach/tick, fault
+  без replay, отказ неверным capabilities/descriptor/runtime/method/path,
+  actual fixed scheduler, canonical projection, запрет mutation при query.
+  Native C/C++ DSO и Lua query в той же сборке проверены. Actual demos 2/2,
+  C# plugin 1,000,000 ticks = точный ECS counter 1,000,000.
+- Реальный C# 100k, два archetype и требуемый sparse tag. Один u32
+  reflected field; 4 повтора × 30 измеренных scans плюс warmup на каждый
+  режим; all 49.6m row checks including warmup, exact sum 4,999,545.
+  Медиана из четырёх p50: dense per-entity 4.204ms vs projected 1.275ms
+  (−69.7%); mixed sparse 4.943ms vs 2.667ms (−46.0%).
+  p95 across runs: dense 4.498–14.919 vs 1.353–1.566ms; mixed 5.202–5.626
+  vs 2.884–3.966ms. ECS 4,001,924 bytes unchanged; stack batch scratch
+  2,560 bytes. No synthetic game FPS or direct comparison with Lua's richer
+  eight-field projection. Isolated Cloud single logical CPU Release.
+- Full CPU Werror 95/95 (18.75s) with Bullet/Box2D/Jolt/actual CLR;
+  ASan/UBSan 95/95 (24.18s) including host instrumentation and real managed
+  test (SDK/CoreCLR itself is not instrumented), LSan not claimed due ptrace.
+  No rendering code changed; previous V196 SDL/Mesa GL remains the baseline.
+  No owner build, GPU, binaries or push; Windows/macOS/WAN remain unverified.
 
 ### 27 декабря — V196: LuaJIT ECSDB runtime query
 

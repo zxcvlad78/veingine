@@ -48,22 +48,23 @@ System libraries are not necessarily instrumented.
 - Dedicated headless local transport or transport-disabled tests do not
   establish public WAN availability, authentication or attack resistance.
 
-## Latest measured engine snapshot (V196, 27 December 2026)
+## Latest measured engine snapshot (V197, 27 December 2026)
 
 | Check | Result |
 |---|---|
-| CPU aggregate, warnings as errors, Bullet + Box2D + Jolt | 94/94 |
-| Same selection ASan/UBSan | 94/94, Jolt SDK instrumented; LSan not verified |
+| CPU aggregate, warnings as errors, Bullet + Box2D + Jolt + real .NET | 95/95; V196 without .NET 94/94 |
+| Same selection ASan/UBSan | 95/95; Jolt SDK instrumented, CoreCLR not instrumented; LSan not verified |
 | Previous standalone Jolt-only physics / comparison demo (V195) | 9/9 and 29/29 |
-| Standalone ECSDB (V196) | 7/7; actual Lua query via ScriptSystem |
+| Standalone ECSDB (V197) | 8/8; actual Lua ScriptSystem and C# V1/V2 |
+| Actual native/managed demos (V197) | 2/2; 1,000,000 managed ticks = 1,000,000 ECS counter |
 | Previous standalone LuaJIT module (V185) | 3/3 |
-| Actual SDL/Mesa GL | 3/3; 11 skin RGBA images identical to V195 |
+| Actual SDL/Mesa GL (V196; no code change in V197) | 3/3; 11 skin RGBA images identical to V195 |
 | Actual Veinbash smoke | 9 timber / 27.70 simulated seconds; harvest, cargo, skin, fog, audio timing; cap60 retained |
 | Dedicated server | 60 ticks, 2,405 entities, zero dropped time; transport disabled |
 
-V183 actual .NET tests passed before the Cloud SDK disappeared; V184–V196
-managed runtime was not rerun. Windows/macOS and owner-GPU performance are
-not validated by this snapshot. No owner binary replaced.
+V197 restored the official SHA-512 verified .NET SDK 10.0.405 / CoreCLR
+10.0.16 and reran real managed tests on the unchanged V196 code. Windows/macOS
+and owner-GPU performance are not validated; no owner binary replaced.
 
 V196 restricted LuaJIT query benchmark: real 100,000 ECS rows, rich
 8-field reflected component, one Lua field sum validated across 23 scans/batch
