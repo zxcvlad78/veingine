@@ -35,6 +35,17 @@ pointer. Contexts must remain valid while a closure can be reached.
   changed after an error; applications requiring atomicity must stage native
   commands and commit only after a successful call.
 
+## Contents
+
+- [Public headers](#public-headers)
+- [Stable callback lifetime and native modules](#stable-callback-lifetime-and-native-modules)
+- [Policy selection](#policy-selection)
+- [Restricted policy](#restricted-policy)
+- [Native work budgets](#native-work-budgets)
+- [Reproducible test](#reproducible-test)
+  - [Callback boundary benchmark](#callback-boundary-benchmark)
+  - [Stabilization measurements (current Arch checkout, single logical CPU)](#stabilization-measurements-current-arch-checkout-single-logical-cpu)
+
 ## Public headers
 
 All symbols live in `veingine::script`. Include only the API needed:
@@ -141,19 +152,45 @@ semantics. This is not a claim of deterministic floating-point or LuaJIT behavio
 across architectures or versions. Do not iterate unordered native data or expose
 wall-clock/environment-dependent results to lockstep simulation.
 
-## Reproducible test
+## Native work budgets
 
-From repository root:
+Since V185, `ScriptLimits::native_work_per_call` also bounds cooperative
+native work, independently from the interpreted instruction counter.
+Default zero rejects **positive metered charges**, not existing unmetered
+APIs. A registered native callback must choose a conservative cost and
+charge **before** doing the work:
 
-```sh
-c++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -Imodules/script/include \
-  $(pkg-config --cflags luajit) modules/script/src/script.cpp modules/script/tests/script_test.cpp \
-  $(pkg-config --libs luajit) -pthread -o /tmp/veingine_script_test
-timeout 15 /tmp/veingine_script_test
+```cpp
+// Inside the trusted native callback, before traversal or allocation.
+if (!veingine::script::script_charge_native_work(state, estimated_units))
+    return luaL_error(state, "native work budget exceeded");
 ```
 
-LuaJIT C API: https://luajit.org/ext_c_api.html ; Lua 5.1 API:
-https://www.lua.org/manual/5.1/manual.html .
+`script_native_work_limit(state)` exposes the configured cap inside a live
+owner protected frame. Charges use checked subtraction, accumulate within
+that frame, and reset per outer invocation; nested `lua_pcall` cannot reset
+the failure latch. Even a caught exhaustion returns `SCRIPT_BUDGET` to the
+host and suppresses successful result publication. A failed asset callback
+load cannot retain a newly captured reference. Earlier committed side effects
+are not rolled back; stage mutations when atomicity is required.
+Native work limits apply only to APIs that explicitly charge them and are
+not a process sandbox, wall-clock timeout or limit on arbitrary C code.
+The ECSDB runtime Lua query adapter is a separate open roadmap item.
+
+## Reproducible test
+
+From the repository root, build the independently configurable module:
+
+```sh
+cmake -S modules/script -B out/standalone-script -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build out/standalone-script -j1
+ctest --test-dir out/standalone-script -N
+ctest --test-dir out/standalone-script --output-on-failure
+```
+
+The module's CMake target owns its dependencies (LuaJIT, schedule, assets and
+algorithm), and registers VM, native-work budget and real ECS callback asset
+tests. Latest measurements are in [progress](../PROGRESS.md).
 
 ### Callback boundary benchmark
 

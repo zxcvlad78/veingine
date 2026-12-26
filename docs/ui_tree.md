@@ -2,6 +2,18 @@
 
 `veingine::ui` is the single UI module, depending on ECS and FreeType. Retained Node and drawing primitives share the module; no separate ECS adapter target. Its retained tree is ordinary ECS data, inspired by [Bevy Node](https://docs.rs/bevy/latest/bevy/ui/struct.Node.html) and its [flex layout example](https://bevy.org/examples/ui-user-interface/flex-layout/). There is no CSS parser, selector engine, virtual DOM or dedicated widget object hierarchy. The lower-level UI drawing API and OpenGL adapter remain independently usable.
 
+## Contents
+
+- [Components and example](#components-and-example)
+  - [Atlas frame chrome](#atlas-frame-chrome)
+- [Frame sequence](#frame-sequence)
+- [Scope](#scope)
+- [Build and verification](#build-and-verification)
+- [Retained binary and exclusive choices](#retained-binary-and-exclusive-choices)
+- [ComboBox (dropdown)](#combobox-dropdown)
+- [VirtualList (fixed-height vertical row virtualization)](#virtuallist-fixed-height-vertical-row-virtualization)
+  - [Tooltip](#tooltip)
+
 ## Components and example
 
 Register once in the application-owned ECS world (reserve ui_component_count() component registrations); IDs belong to that world. Node declares ComputedNode and Parent through ecs_require. Spawning or adding Node automatically inserts both if absent. The convenience function sets authored Node/Parent values; all optional components can be added with the normal ECS API.

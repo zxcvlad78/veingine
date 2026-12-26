@@ -15,6 +15,15 @@ Tests: `ctest --test-dir build -R veingine_viewer_model_test`; when GPU tests ar
 
 To test mesh inspection directly: `--smoke-key models/hearth.mesh --switch-key ui/menu_backdrop.tex --capture frame.bmp`.
 
+## Contents
+
+- [Package tools](#package-tools)
+  - [File picker](#file-picker)
+  - [Recorded audio waveform inspection](#recorded-audio-waveform-inspection)
+  - [Skinned meshes and explicit rigs](#skinned-meshes-and-explicit-rigs)
+  - [Static geometry conversion](#static-geometry-conversion)
+- [Native 2D atlas animation inspector](#native-2d-atlas-animation-inspector)
+
 ## Package tools
 
 Open the **Package tools** tab. Enter an explicit source root, manifest path (one canonical relative key per line) and new archive path, then click **Pack new archive**. Click **Open archive** to replace the currently mounted package after the candidate succeeds. The existing font atlas survives remount; the opened archive need not contain that font. **Unpack mounted** extracts the currently mounted archive to an explicitly entered new directory. **Verify mounted** checks every entry via shared CLI operations. Pack/unpack never overwrite an existing destination, including symlinks. No directory scan is performed.

@@ -152,6 +152,18 @@ swap-remove. The module intentionally does not provide parallel mutations,
 cross-world handle validation or component lifecycle callbacks. Native code must not hold or mutate a borrowed span
 across a structural operation.
 
+## Exclusive query read phase
+
+`ecs_lock_read(world)` / `ecs_unlock_read(world)` establish the owner-only
+read phase used by ECSDB native queries. Structural changes, mutable
+`ecs_get`, `ecs_set`, and mutable batch-column access are rejected during
+that phase. Const lookup and read-only columns remain available.
+`ecs_lock_structure` is a distinct scheduling barrier that still permits
+ordinary component writes; its unlock cannot release a read phase.
+Do not use a raw mutable pointer obtained before locking. This is a
+same-process contract, not isolation from arbitrary trusted native code.
+Use the normal ECS query APIs and release the phase on every exit.
+
 ## Verification and performance
 
 Standalone entry point:

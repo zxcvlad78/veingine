@@ -23,6 +23,29 @@ Portable registry entries cache the exact payload size after validation. `regist
 Typed RPC (`rpc/typed.hpp`) is an opt-in data-driven layer over the existing bounded raw RPC transport. Registered method keys derive stable sorted projection IDs; request and response use the same Schema Registry/portable codec, method signature includes name/direction and both schemas. `typed_poll` returns validated, borrowed native values only; wrong direction, mismatched signature, malformed payload or invalid native domain value cannot become a valid application event. Error status has no typed payload. One reusable registry wire/native buffer per endpoint, no per-call allocation. Game/account authority still belongs in authoritative match command handler, not just transport direction.
 
 
+## Contents
+
+- [Runtime status](#runtime-status)
+- [Authored component diagnostics](#authored-component-diagnostics)
+- [Trusted native C ABI (v1)](#trusted-native-c-abi-v1)
+  - [Native composition queries (ABI v2)](#native-composition-queries-abi-v2)
+  - [Explicit trusted shared-library loading](#explicit-trusted-shared-library-loading)
+  - [Managed C# scripts](#managed-c-scripts)
+  - [Asset reference resolution](#asset-reference-resolution)
+  - [Live entity asset references](#live-entity-asset-references)
+  - [Authored 2D sprite and animation composition](#authored-2d-sprite-and-animation-composition)
+  - [Authored skeletal animation composition](#authored-skeletal-animation-composition)
+
+## Runtime status
+
+The canonical component draft and Lua authoring parser, trusted C ABI v1/v2
+query interface, shared-library host and optional managed C# host are
+implemented. V184 extracted one canonical query kernel and exclusive ECS
+read phase. V185 adds the cooperative native work limit to LuaJIT.
+A restricted **live ECSDB query adapter for LuaJIT is not yet implemented**;
+do not infer it from authoring support. See [script budgets](script.md#native-work-budgets)
+and the [active roadmap](../ROADMAP.md).
+
 ## Authored component diagnostics
 
 `draft_read_lua`, `draft_add`, `draft_property`, `draft_reserve_with` and

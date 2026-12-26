@@ -1,10 +1,11 @@
-# Veinbash dedicated process (first headless slice)
+# Veinbash dedicated server
 
 Build independently on Linux (same LuaJIT/AssetServer and authoritative
 simulation as the game, no SDL window, renderer, audio or presentation):
 ```sh
 cmake -S examples/veinbash/server -B build-server -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build-server -j 1
+ctest --test-dir build-server -N
 ctest --test-dir build-server --output-on-failure
 build-server/veinbash_dedicated --assets examples/veinbash/assets --catalog session_catalog.lua --map reach_of_the_fallen
 ```
@@ -15,6 +16,47 @@ authoritative role files, keeps their typed leases until MatchRuntime is
 destroyed, and fails before readiness if any authored data is invalid.
 Fixed tick length comes from match config. Scheduler overload fails explicitly
 rather than silently skipping authoritative time.
+
+## Contents
+
+- [Current protocol 14](#current-protocol-14)
+- [Local development RPC only](#local-development-rpc-only)
+- [Read-only local projection v3](#read-only-local-projection-v3)
+- [Reusable remote client](#reusable-remote-client)
+- [Generated map selection](#generated-map-selection)
+- [Owned building projection and stock v5](#owned-building-projection-and-stock-v5)
+- [Per-seat fog and visible finite resources v6](#per-seat-fog-and-visible-finite-resources-v6)
+- [Authoritative physical placement v7](#authoritative-physical-placement-v7)
+- [Per-generation compatibility gate v8](#per-generation-compatibility-gate-v8)
+- [Operator checkpoints (same portable format as local matches)](#operator-checkpoints-same-portable-format-as-local-matches)
+- [Current visible authority environment v9](#current-visible-authority-environment-v9)
+- [Existing portable Attack, Stop and physical Haul](#existing-portable-attack-stop-and-physical-haul)
+- [Optional server-verified TLS on loopback](#optional-server-verified-tls-on-loopback)
+- [Authenticated loopback seats (protocol 11)](#authenticated-loopback-seats-protocol-11)
+  - [Authenticated local admission scaling test (Linux)](#authenticated-local-admission-scaling-test-linux)
+- [Visible actor visual state (protocol 12)](#visible-actor-visual-state-protocol-12)
+  - [Shared projection membership per transport epoch](#shared-projection-membership-per-transport-epoch)
+- [Negotiated logical snapshots (protocol 13)](#negotiated-logical-snapshots-protocol-13)
+  - [Visible work and carried cargo](#visible-work-and-carried-cargo)
+  - [Explicit listener address](#explicit-listener-address)
+
+## Current protocol 14
+
+The active version is `local_protocol_version = 14` in
+[src/protocol.hpp](src/protocol.hpp). It extends the prior bounded logical
+snapshot protocol with authoritative effective movement speed, including zero
+for immobilized actors; older v13 peers fail the session version handshake.
+Owner presentation prediction uses the last accepted speed, not local prefab
+defaults or private inventory mass; remote foreign actors interpolate known
+samples. This is a limited presentation path, not complete collision-aware
+prediction/reconciliation. See [mobility](../docs/MOBILITY.md).
+Default listener is disabled; local unauthenticated testing is opt-in and
+non-loopback requires TLS plus a validated private admission roster.
+For a root headless build, use the [server preset](../../../docs/build.md#game-and-standalone-server).
+
+The following protocol milestone sections document how the current interface
+evolved. Their old caps/omissions are historical unless restated in the latest
+section; do not treat v3/v5/v13 limits as the current negotiation contract.
 
 ## Local development RPC only
 

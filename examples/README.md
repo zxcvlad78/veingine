@@ -13,6 +13,12 @@ engine APIs; engine modules never depend on examples.
 | session | two loopback TCP clients and server |
 | rpc | bidirectional asynchronous remote procedure calls |
 | native_script | explicitly loaded trusted C11 shared library and C++ ECSDB host |
+| assets | typed AssetServer lifecycle |
+| physics | actual optional Bullet ECS rigid-body solver |
+| physics2d | actual optional Box2D planar solver |
+| runtime | shared ECS render/audio/script/replication |
+| ui / ui_primitives | ECS UI and low-level drawing |
+| veinbash | separate dark-fantasy RTS client, simulation and server |
 
 Build one example from the repository root:
 
@@ -22,7 +28,7 @@ cmake --build /tmp/vein-rpc-example -j2
 ctest --test-dir /tmp/vein-rpc-example --output-on-failure
 ```
 
-For GPU examples add `-DVEINGINE_GPU_TESTS=ON` to register the real display test.
+GPU tests are opt-in; use Cloud software GL for automated frames, or supervised owner hardware only under [validation policy](../docs/validation.md).
 
 When adding a new example, create a directory with its own `CMakeLists.txt`
 and application source. Link only the needed engine modules. If a target is

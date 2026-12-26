@@ -1,13 +1,38 @@
 # Physics 3D — independent ECS module
 
 The optional 3D implementation is an actual Bullet CPU rigid-body
-backend. Bullet is confined to one translation unit, and is not included in
-public headers. The engine is procedural C++20 with a versioned backend
+backend. Bullet is confined to its native adapter implementation files and is
+not included in public headers. The engine is procedural C++20 with a versioned backend
 function table; the core is procedural without STL. Only native API
 callback adapters use the third-party library interface.
 The default aggregate build has physics OFF so that existing projects do
 not acquire a new required dependency. The backend is linked only when
 selected. No system libraries are silently fetched or installed.
+
+**Backend status:** Bullet 3D (Backend3D ABI 10) is the implemented native
+3D backend. The independent 2D solver is [Box2D](physics2d.md). Jolt is an
+upcoming optional backend experiment, not yet available; see the [roadmap](../ROADMAP.md).
+Do not conflate an isolated rigid-body benchmark with 100k RTS gameplay.
+
+## Contents
+
+- [Configure and test](#configure-and-test)
+- [Ownership and the fixed tick](#ownership-and-the-fixed-tick)
+- [Queue a load](#queue-a-load)
+- [Components and current capabilities](#components-and-current-capabilities)
+- [Optional contact lifecycle](#optional-contact-lifecycle)
+- [Native 3D non-response sensors (introduced in ABI 8)](#native-3d-non-response-sensors-introduced-in-abi-8)
+- [Fixed-orientation native convex sweeps and CCD (ABI 9)](#fixed-orientation-native-convex-sweeps-and-ccd-abi-9)
+  - [Fixed-pose native overlap volumes (ABI 10)](#fixed-pose-native-overlap-volumes-abi-10)
+  - [Authored continuous collision detection](#authored-continuous-collision-detection)
+- [Independent ECS constraints (introduced in ABI 4)](#independent-ecs-constraints-introduced-in-abi-4)
+  - [Solver partition and the heavily jointed workload](#solver-partition-and-the-heavily-jointed-workload)
+- [Actual convex collision mesh (introduced in ABI 5, current ABI 10)](#actual-convex-collision-mesh-introduced-in-abi-5-current-abi-10)
+- [Actual static concave triangle collision mesh (ABI 6)](#actual-static-concave-triangle-collision-mesh-abi-6)
+  - [Geometry edits and sleeping contact support](#geometry-edits-and-sleeping-contact-support)
+  - [Explicit internal edge policy](#explicit-internal-edge-policy)
+- [Actual compound shapes (introduced in ABI 7)](#actual-compound-shapes-introduced-in-abi-7)
+  - [Typed authored collider asset sources](#typed-authored-collider-asset-sources)
 
 ## Configure and test
 

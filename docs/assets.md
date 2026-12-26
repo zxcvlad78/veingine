@@ -6,6 +6,20 @@ Typed resources are shared service data; ECS entities hold handles, never own a
 second scene registry. No extension list or hardcoded content. Every type is
 registered with its own decode/finalize/destroy functions.
 
+## Contents
+
+- [Request, lookup and lifetime](#request-lookup-and-lifetime)
+- [Threading and memory](#threading-and-memory)
+- [Custom types](#custom-types)
+- [Mesh and file catalog](#mesh-and-file-catalog)
+- [Build and verification](#build-and-verification)
+  - [Raw-byte sources](#raw-byte-sources)
+- [Portable typed asset references](#portable-typed-asset-references)
+  - [Resolve directly from reflected ECS storage](#resolve-directly-from-reflected-ecs-storage)
+  - [Explicit texture / atlas sources](#explicit-texture--atlas-sources)
+  - [One skeletal source, separate native views](#one-skeletal-source-separate-native-views)
+  - [Bounded ready-resource read passes](#bounded-ready-resource-read-passes)
+
 ## Request, lookup and lifetime
 
 - Create AssetServer using explicit maximum entries, types, outstanding work,

@@ -1,83 +1,71 @@
 # Veinbash
 
-Multiplayer/singleplayer dark fantasy 3D RTS on Veingine. [Design](DESIGN.md), [graphics standard](GRAPHICS_STYLE.md), [roadmap](ROADMAP.md), [progress](PROGRESS.md), [source architecture](docs/ARCHITECTURE.md).
+Dark-fantasy 3D RTS example built on Veingine. The intended gameplay combines
+deep production, individual units and large strategy battles. This is a
+playable development build, **not** a finished game or final artwork.
 
-Status: functional first 3D RTS client and shared game simulation. It loads authored data through AssetServer/LuaJIT, starts the scenario, lets the local player place a headquarters, select an actor or a group and issue real movement orders. Map uses authored terrain costs and blocker geometry, shared flow fields, batched actor spawn, ownership checks and swept non-overlap. Finite resource extraction and storage logistics are simulated, and the visible client uses shared textured PBR materials, PCF shadows, HDR/ACES tone mapping, height/distance fog and depth-based SSAO. The actual triangulated heightfield controls slope passability, foundations, movement elevation and cursor rays; four authored terrain layers blend by rendered geometry height/slope/noise and micro-relief. The forest scenario adds authored static object footprints and road segments, with shared instanced needle/grass meshes, alpha-cutout shadows and a road control map baked from the same world data as movement costs. This is not a finished game or final art: small authored map, visible edge at wide zoom, first two original rigged characters with walk/idle and actual separate equipped tools, first work/combat animations and bounded local crowd steering, but no full combat/death lifecycle or multiplayer game sessions yet. Test scenarios under `tests/fixtures/` contain test values and references only, not production balance or art.
+- [Design](DESIGN.md) and [graphics standard](GRAPHICS_STYLE.md) describe the target.
+- [Roadmap](ROADMAP.md) and [progress](PROGRESS.md) distinguish current work
+  from verified features.
+- [Game documentation](docs/README.md) covers implementation, server and content.
 
-From the repository root, configure the aggregate build and verify that the executable and its copied runtime assets belong to the same build before launching:
+## Build and play
 
-```sh
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DVEINGINE_GPU_TESTS=OFF
-cmake --build build --target veinbash_check_runtime_assets -j2 && \
-  ./build/examples/veinbash/veinbash_client
-```
-
-The verification target builds the client, checks SHA-256 of every runtime asset selected by CMake against its source, and reports files left in the copy directory that are not in the current runtime manifest. It never deletes those files. Do not mix a stale executable with the source assets via `--assets`; that explicit override is for a compatible custom asset root. Only build output is generated under `build/` and `out/`; editable originals stay under the source tree.
-
-**First launch:** Click the bright Found HQ command or press Return to found your headquarters at the validated suggested site; H centers it. Alternatively choose any green placement footprint with the mouse (red explains the real rejection). Then click/drag-select actors; right click to move or gather from a labelled finite resource site. The textured HUD uses the real top HQ inventory, minimap, actor/building portraits and health, context-sensitive clickable command grid, and a distinct scrollable inventory pane that renders real stacks and mass. Hover an icon for help; click a warehouse item to select hauling cargo (tool items also choose equipment), click Order or Haul then a world target; existing keyboard shortcuts remain. The real inventory pane does not fabricate empty gear slots or item instances. Original texture atlas and reproducible art source: [assets/ui/README.md](assets/ui/README.md). Workers need equipped tools and automatically deliver actual cargo to your headquarters; full storage pauses the order. The playable map now supports actual construction sites, a timber workshop and iron smelter, stone mining, timed production and physical hauling. B cycles authored constructible types; click a valid footprint. Select the site to direct future gathering there, then select workers and RMB a resource deposit. With all materials supplied, RMB the site with a worker selected to assign construction labor. Select a finished workshop, R cycle recipes, T start. Select a source building, V cycle actual available cargo, select a worker then Ctrl+RMB the destination building to physically haul that stock. S stops the worker order without deleting cargo. L retries a paused logistics order, preserving the counted load and remaining quantity. Short congestion may recover automatically within the authored wait budget. All controls are authored in client.lua. At a finished headquarters, N cycles data-driven training choices, M starts/retries, C cancels. Training requires real input stock and elapsed work; a blocked access point or full actor limit pauses completion without consuming materials. Newly trained workers start unarmed. Craft an axe/pickaxe with actual planks and iron ingots at HQ using R/T. Select the supply building, Q chooses an authored tool, select the worker and RMB that finished building to approach its actual access point; E equips one owned tool from the warehouse or switches to one already carried. Stop/cancel outstanding logistics before equipping. No free inventory is added. A carried material bundle is visible on the actor's chest-bound backpack/harness according to the dominant actual inventory mass; it hides on unloading, independent of order state. This is representative cargo art, not yet one mesh per unit or physical extra-item storage. A training order is not yet a simulation of a pre-existing neutral population, monetary transactions or skill XP. Full inventory/equipment slots and advanced production remain future work. Arrow keys/edge pan, mouse wheel zoom, H suggested start, F focus; W Move, A Attack, S Stop, D Gather. Controls and view configuration are authored in `assets/client.lua`; simulation budgets, players, initial deployment, appearance layouts and tick rate are authored independently in `assets/match.lua` (--match). `frame_hz=60` caps actual draw starts including diagnostic runs, independently of `tick_hz=60` and VSync; `background_frame_hz=20` limits inactive windows and minimized windows skip GPU drawing. For additional thermal headroom lower the frame limits (background must not exceed foreground). The build copies the file next to the executable under `assets/`. `--smoke` runs deterministic input/placement/selection/movement and real GPU pixel readback; `--capture path.bmp` writes an actual frame. Editable Blender/GIMP authoring files and reproducible export instructions: [art/material pipeline](docs/art-material-pass.md). The supplied scenario is a small initial map, not an accepted art/scale benchmark. Mesh LOD sets are authored in `assets/visuals.lua` as descending pixel-size thresholds ending at zero; color and shadow use the same selected mesh. Masked albedo mips preserve alpha coverage approximately. Actual side-by-side GPU comparisons: [30 m](docs/screenshots/lod-comparison-30m.png), [50 m (LOD)](docs/screenshots/lod-50m.png), [70 m](docs/screenshots/lod-comparison-70m.png). See [current character QA](docs/screenshots/people-qa.png), [actual moving poses](docs/screenshots/people-walking-sheet.png), [current forest QA at 30 m](docs/screenshots/forest-30m.png), [50 m](docs/screenshots/forest-50m.png), [70 m](docs/screenshots/forest-70m.png), and [terrain material source](docs/terrain-materials.md).
-
-**Context commands:** the lower command grid only displays actions belonging to the current selection. Unit movement uses actual authored speed, attack uses the authored attack definition, Gather requires actual carrying capacity and an equipped tool matching an authored source (or a tool-free source), and cargo/construct/equip/retry use actual inventory and work state. A mixed group displays the union of its capabilities and counts eligible members; commands leave unsuitable members and their existing queues untouched. Haul and construction reserve one eligible worker because they act on one finite cargo order or one site. Gather uses the equipped tool icon for a uniform group; mixed tools use the generic icon. Facilities only expose recipe/training commands when those definitions belong to that building, cargo when actual stock exists, and training cancel while an actual task is present. Neutral resource inspection has only Focus; global Build is a separate top-bar button and B, not a fictional unit action. Gameplay authority and queue semantics are not duplicated by this presentation.
-
-**Queued unit orders:** normal RMB or an action's target replaces only successfully accepted orders; Shift+RMB (including minimap) or Shift+action target appends to each selected actor's FIFO. Move, storage approach, gather, haul, attack and construction dispatch through the existing authoritative simulation APIs. Gather remains active until its finite source and all carried output are delivered and access is released; haul runs the captured finite requested amount. Waiting logistics can be resumed with L, equipment E and production/training commands are immediate actions, not queued. Stop clears the selected actors' active and pending orders without deleting cargo. Temporary route capacity, occupied route destination, or unavailable construction materials keep a queued head for the authored economy retry interval; permanently invalid/stale targets are rejected and the next order can start. Active task interference cancels the affected queue instead of overriding other authoritative work. Queued ground orders sharing a ticket preserve formation movement for members ready at the same tick; different completion times can split the ready subsets. The command header displays pending count and selected unit details show rejected/waiting/interrupted orders. `order_queue_capacity` (pending per actor, currently 8) and `order_queue_budget_mib` (currently 2) are authored in match.lua. Queue component rows, sparse pages and scratch are reserved before gameplay; setup checks requested ECS storage delta plus own buffers, not process RSS. Current fixed inline queue is bounded but future 100k-scale deployment may need pooled sparse pending slots to avoid reserving unused tails. A queue itself performs no allocations each tick; an accepted dispatch can still grow existing authoritative route/task caches under their own budgets. Attack-move with automatic target acquisition is not implemented. Run `--smoke --orders-smoke --orders-capture queued.bmp` for actual input and FIFO arrivals plus queued HUD capture (separate from economy/combat smoke).
-
-For deterministic GPU smoke with pass timing run veinbash_client --smoke --profile. Add `--production-smoke` to exercise real material delivery, construction and recipes, then capture the finished facilities. `--recruitment-smoke` extends this through actual output hauling, HQ tool crafting and recruitment, then actual tool transfer; `--cargo-capture cargo.bmp` captures the loaded worker during the real gather cycle. `--ui-capture initial.bmp` captures the founding UI, while actual command-grid clicks and warehouse item/equipment clicks are exercised by the full recruitment diagnostic. For a supervised visible diagnostic, `--smoke --visible-smoke` opens a window and accepts quit/minimize to stop the run; it does not accept arbitrary gameplay input. A user-stopped run is not visual QA acceptance. Never use this as a thermal safety guarantee. To capture a different RTS altitude after the actual order and delivery append --capture-height 70 --capture frame.bmp. These profiling queries are not created in normal play.
-
-Standalone build:
+From the engine repository root:
 
 ```sh
-cmake -S examples/veinbash -B /tmp/veinbash -G Ninja -DCMAKE_BUILD_TYPE=Release -DVEINGINE_GPU_TESTS=OFF
-cmake --build /tmp/veinbash -j2
-ctest --test-dir /tmp/veinbash --output-on-failure
-cmake --build /tmp/veinbash --target veinbash_check_runtime_assets -j2 && \
-  /tmp/veinbash/veinbash_client
+cmake --preset dev
+cmake --build --preset veinbash
+./out/presets/dev/examples/veinbash/veinbash_client
 ```
 
-On the owner PC, do not run unattended GPU diagnostics. Use the independent cloud renderer for automated real-frame checks (not for GTX performance); a supervised visible test must retain the 60 FPS cap. For independent headless builds use `-DVEINBASH_CLIENT=OFF -DVEINGINE_GPU_TESTS=OFF`.
+The build verifies runtime asset hashes. Keep executable and copied asset
+root from the same build. Existing `build/` is not overwritten by presets.
+Choose a map/mod profile in the main menu. For local gameplay, found your HQ
+at a valid site, select workers and assign actual resource gathering,
+construction, production and hauling. Available actions depend on selected
+entities, tools and real stock. Physical inventory profiles are opt-in where
+documented; not all legacy content uses the physical model yet.
 
-Game code is separate from all engine modules. `content` owns validation of game definition schema and registers a custom resource type with AssetServer, which owns IO/queues/arena and publication. `world` owns authoritative game ECS operations; it borrows immutable validated content with explicit lifetime. A borrowed AssetServer payload is only valid during a read-only phase; the current tests freeze the server until world teardown. Runtime will resolve stable handles on appropriate phase boundaries instead of retaining raw views across reload/pump.
+## Controls
 
-Scenario content version 3 has one `prefabs` array; each entry owns a stable `id` and independent `components` table. Example: `{id="axe", components={identity={name="Wood axe"},item_mass={unit_mass=1.6}}}`. ECSDB reads the same native reflected schemas used for component values, rejects unknown keys and invalid values, and the AssetServer keeps one immutable packed component payload per prefab. Item, motion and footprint catalogs are derived from component presence; these views may overlap and never duplicate their payload. Unspecified optional capabilities (such as attack or appearance) are absent. Dense view indices are valid only within a Content lease; stable prefab IDs remain independent of authored order. The loader executes Lua in a bounded restricted VM. New mechanics may register additional component schemas; there is no C++ dispatch by prefab ID. Map placements, economy rules and visual binding configuration still have dedicated data schemas. No direct production input file reader bypasses AssetServer; the UI font atlas is built synchronously from a confined raw byte asset and releases the source before the world borrows the frozen resource view.
+Authored in `assets/client.lua`; HUD tooltips/context actions are authoritative
+for the active profile.
 
-The independent 100k synthetic core scale benchmark is documented in [loop_jobs](../loop_jobs/README.md); it is not a measure of game simulation or FPS.
+| Input | Action |
+|---|---|
+| Left-click / drag | Select actors, resources or buildings |
+| Right-click | Context order to ground or applicable target |
+| Arrow keys / screen edges | Move camera |
+| Wheel | Zoom |
+| W / A / S / D | Move / Attack / Stop / Gather |
+| Shift + order | Queue supported orders |
+| B / R / T | Build / recipe / production |
+| N / M / C | Training choice / start / cancel |
+| H / F | Site / selected focus |
+| I | Inventory |
+| Esc | Cancel current target or choice |
+| Backtick | Console |
 
-Movement regression: `build/examples/veinbash/veinbash_movement_test` checks real orders and navigation around obstacles; `--scale 100000` runs ten fixed ticks on 100k actual actor entities with serial and parallel state equality. Current terrain uses the real heightfield, raster blockage is conservative, and congestion is resolved by stopping conflicts rather than advanced steering. Neither this test nor the engine-only benchmark represents a complete game frame. See PROGRESS.md.
+Select a current command, then a valid target; the interface shows the active
+order. Workers need physically available tools and deliver actual cargo.
+The minimap is derived from world state. Day/night and weather, fog of war,
+recorded spatial audio and animated assets exist; the art and UX are not final.
 
-Fog of war: each actor/building definition can author a `sight` distance in
-metres (zero disables that source). Each player owns a terrain-cell visibility
-map: unknown, remembered terrain, current vision. `fog_memory_darkness` controls
-remembered terrain dimming; `fog_budget_mib` caps simulation allocation. Moving
-people reveal new ground; foreign actors/buildings, their attached visuals,
-resource quantities and minimap markers are hidden without current sight.
-Initial version is radial coverage on the terrain grid; terrain/obstacle LOS
-and server-side network replication filtering are not implemented yet.
+## Multiplayer
 
-### Unit controls
-- Left click selects a unit/building, drag selects a group; Shift-click toggles
-  an individual, Ctrl-click or double-click selects visible units of that type.
-- Ctrl + authored number key (default 1–0) assigns a control group; key recalls,
-  Shift-key recalls additively, double-press focuses its center. Assigned group
-  chips and per-member portraits are clickable, Shift-click removes one.
-- Right-click ground/mapped coordinates to move selected units. Groups receive
-  distinct reachable formation slots on shared navigation, not one exact point.
-  Clicks on obstacles select nearby accessible ground; stopping and new accepted
-  orders release prior assignments. Exact access routes remain for logistics.
-- Left-click/drag minimap pans; right-click orders selected units. Arrow keys/edge
-  move camera; WASD issues Move/Attack/Stop/Gather; wheel zooms toward cursor. Esc cancels target/choice mode first.
-- Build, Recipe, Train, Tool buttons open direct icon-based lists of actual
-  definitions. Choose a building then a green site. Choose an available
-  recipe/worker and use Produce/Recruit. Inventory still reflects actual stock.
-- Workers targeting the same access circle share anchor routing and reserve
-  legal distinct positions. If no access slot is free they physically queue
-  outside the target (and previous access circle), then retry; completed
-  workers clear the access when a real egress is available. Cargo and stock
-  are unchanged while waiting. Explicit movement/stop overrides egress.
-- Separate game diagnostic `--smoke --crowd-smoke`: three authored local
-  workers, shared source/HQ, real orders, per-tick conservation and physical
-  delivery, no manual parking. Run GPU diagnostics only under the normal
-  supervised/capped hardware-safety policy.
+Use the separate [dedicated server](server/README.md) and [remote client](remote/README.md).
+The simulation owns authoritative state and validated commands. Local TLS and
+replication tests exist; public WAN, full N-player load/prediction and all
+security claims require further testing.
 
-### Environment, HUD and recorded sound
+## Development
 
-`assets/environment.lua` authors the fixed-tick clock, smooth weather transitions, light/fog/wind/rain and sight scaling. The rain render pass uses actual world positions/depth; vegetation bend is shared between colour and shadows. Terrain anti-tiling is authored in `visuals.lua` and operates on coherent albedo/normal/ORM world patches; remove the optional `patch` block for the original sampling path. Selected entity portraits use the real ECS renderable subtree and current skeleton pose in a small independently refreshed target; no copied simulation. Command slots are capability-driven and unavailable actions are omitted.
+[Architecture](docs/ARCHITECTURE.md) · [Inventory](docs/PHYSICAL_INVENTORY.md) ·
+[Anatomy](docs/ANATOMY.md) · [Mod schemas](docs/MOD_SCHEMAS.md) ·
+[Save formats](docs/SAVES.md) · [HUD](docs/HUD_PRESENTATION.md).
 
-`assets/audio.lua` defines spatial recorded ambience and work events, with bounded persistent emitters. Source groups follow actual authored trees/shrubs, terrain and wet cells; the camera's full 3D position drives attenuation. Day/night and weather smoothly mix user-supplied recordings; forest clusters retire on depletion. Source provenance, fixed individually reviewed trim/gain edits and reproduction instructions are in [assets/audio/README.txt](assets/audio/README.txt). No runtime sound generation. No verified physical acoustics, headphone listening acceptance or commercial redistribution clearance. `veinbash_client_audio_test` checks actual work events and PCM near/far/altitude/conditions offline. `--smoke --environment-smoke --environment-capture-prefix /tmp/vein-weather` exercises actual environment frames, live portrait and weather. Owner-PC 60 FPS / unfocused 20 FPS caps remain unchanged.
+The original detailed control and diagnostic command notes are preserved in
+[documentation history](../../docs/history.md). Tests and fixture scenarios
+are not production balance. Owner GPU testing is supervised with foreground
+60 FPS/background 20 FPS limits; see [validation](../../docs/validation.md).

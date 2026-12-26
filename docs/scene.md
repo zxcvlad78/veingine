@@ -1,6 +1,6 @@
 # ECS scene and rendering
 
-`veingine::scene` is headless (depends on ecs only). Transform is a POD TRS
+`veingine::scene` is headless (depends on ECS and Schema). Transform is a POD TRS
 (translation, quaternion XYZW, scale); it requires GlobalTransform and Parent.
 Parent uses generational entity handles. Zero generation means a root.
 Register once with scene_register, set Transform to authored values after
@@ -52,6 +52,22 @@ sprites from same texture render in painter order in one instanced draw,
 offscreen third skipped, visibility toggling reveals underlying sprite.
 
 See [AssetServer](assets.md) for native mesh/texture loading and tested hot reload without ECS rewrites.
+
+## Contents
+
+- [Large root-transform updates](#large-root-transform-updates)
+- [ECS 2D submission benchmark](#ecs-2d-submission-benchmark)
+  - [Total painter-key sorting](#total-painter-key-sorting)
+  - [Optional bounded multiple-texture painter batches](#optional-bounded-multiple-texture-painter-batches)
+- [ECS 3D per-instance appearance](#ecs-3d-per-instance-appearance)
+- [Bounded 3D resource working set](#bounded-3d-resource-working-set)
+- [Repeated render keys](#repeated-render-keys)
+- [Frustum culling diagnostics](#frustum-culling-diagnostics)
+- [Optional cascaded directional shadow atlas](#optional-cascaded-directional-shadow-atlas)
+- [Variable-duration atlas animation (optional renderer2d binding)](#variable-duration-atlas-animation-optional-renderer2d-binding)
+  - [Portable authored sprite and atlas source binding](#portable-authored-sprite-and-atlas-source-binding)
+  - [Portable skeletal animation and native skin projection](#portable-skeletal-animation-and-native-skin-projection)
+  - [Skeletal playback read phase](#skeletal-playback-read-phase)
 
 ## Large root-transform updates
 

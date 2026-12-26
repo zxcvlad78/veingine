@@ -11,6 +11,14 @@ Do not copy an owning socket to another owner. Open/listen/accept require a
 closed destination. Addresses accept numeric IPv4/IPv6 literals (no DNS).
 Port zero permits an OS-assigned ephemeral local port.
 
+## Contents
+
+- [Low level](#low-level)
+- [Message level](#message-level)
+- [Session level](#session-level)
+- [Minimal two-client example](#minimal-two-client-example)
+- [Independent modules](#independent-modules)
+
 ## Low level
 
 - `net_udp_open`, `net_udp_send`, `net_udp_receive`: datagram boundaries are

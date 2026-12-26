@@ -1,4 +1,4 @@
-# Veinbash remote-rendering diagnostic
+# Veinbash remote client (development diagnostic)
 
 Standalone Linux development viewer. It defaults to a loopback TCP session
 and supports explicit TLS-authenticated endpoints; no public WAN deployment,
@@ -10,10 +10,15 @@ resolved, exact root-role source fingerprint. The scenario and four
 authoritative role decoders consume the exact bytes fingerprinted through the
 existing AssetServer. Client configuration and visual assets are local.
 
+The current compatible server protocol is **14**, including projected
+authoritative effective speed. Earlier peers are rejected rather than
+silently downgraded. Selected actor speed and owner prediction use the
+server-provided field. See [mobility](../docs/MOBILITY.md) and the [server](../server/README.md).
+
 Build the diagnostic and dedicated executable together:
 
     cmake -S examples/veinbash/remote -B build-remote -G Ninja -DCMAKE_BUILD_TYPE=Release
-    cmake --build build-remote -j2 --target veinbash_remote veinbash_dedicated
+    cmake --build build-remote -j1 --target veinbash_remote veinbash_dedicated
 
 Start the local service (terminal one):
 
@@ -87,6 +92,14 @@ server, observes the real incompatible fingerprint refusal, and verifies the
 Connect page was rebuilt with the failure message and no local MatchRuntime.
 No owner GPU tests unless explicitly supervised.
 
+
+## Contents
+
+  - [Physical placement and orders](#physical-placement-and-orders)
+  - [Authority weather](#authority-weather)
+  - [Contextual Attack, Stop and Haul](#contextual-attack-stop-and-haul)
+  - [Explicit connection endpoint](#explicit-connection-endpoint)
+- [Independent network service](#independent-network-service)
 
 ### Physical placement and orders
 

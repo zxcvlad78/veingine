@@ -10,6 +10,13 @@ configuration and events, or `<veingine/rpc/endpoint.hpp>` for the owning RPC
 context and operations. Dependent session and transport types retain their
 own namespaces.
 
+## Contents
+
+- [Ownership and usage](#ownership-and-usage)
+- [Wire format](#wire-format)
+- [Limits and failure semantics](#limits-and-failure-semantics)
+- [Example and verification](#example-and-verification)
+
 ## Ownership and usage
 
 1. Open a session server or initiate a client connection, then `rpc_open`

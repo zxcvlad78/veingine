@@ -8,6 +8,25 @@ remains unchanged. The versioned in-process `Backend2D` ABI 8 table permits a
 different real 2D solver. This version does not claim support for Box2D 3.x's
 different C API.
 
+**Backend status:** Box2D 2.4.x (Backend2D ABI 8) implements the
+independent planar solver. Bullet is the separate 3D backend; planned Jolt
+work does not replace this 2D implementation.
+
+## Contents
+
+- [Build and run](#build-and-run)
+- [Data and authority](#data-and-authority)
+  - [Lua/ECSDB authoring example](#luaecsdb-authoring-example)
+- [Actual multi-fixture compounds and edge geometry (ABI 4)](#actual-multi-fixture-compounds-and-edge-geometry-abi-4)
+- [Actual authored convex polygons (introduced in ABI 5)](#actual-authored-convex-polygons-introduced-in-abi-5)
+- [Variable-length terrain chain assets (introduced in ABI 6)](#variable-length-terrain-chain-assets-introduced-in-abi-6)
+- [Native fixed-orientation convex shape casts (introduced in ABI 7)](#native-fixed-orientation-convex-shape-casts-introduced-in-abi-7)
+- [Native fixed-pose overlap-volume queries (ABI 8)](#native-fixed-pose-overlap-volume-queries-abi-8)
+- [Native dynamic-body CCD and joints](#native-dynamic-body-ccd-and-joints)
+- [Fixed-step implementation and queries](#fixed-step-implementation-and-queries)
+  - [Pair lifecycle snapshots](#pair-lifecycle-snapshots)
+- [Native bounds and limitations](#native-bounds-and-limitations)
+
 ## Build and run
 
 Install development files for the compatible **2.4.x** Box2D version through the
