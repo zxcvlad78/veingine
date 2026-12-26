@@ -12,9 +12,9 @@ bool sample(AtlasPlayer &p,const AtlasData *data,uint64_t revision,double dt){
        !atlas_clip_advance(data->clips[p.clip],p.time,p.playing?dt*p.rate:0,p.loop,&p.time,&p.frame))return false;
     p.revision=revision;return p.revision!=0;
 }
-bool update(AtlasPlayer &p,AtlasReadPass &cache,double dt){
+bool update(AtlasPlayer &p,assets::ReadyReadWorkingSet<AtlasData> &cache,double dt,uint64_t epoch){
     if(!reset(p))return false;
-    const auto *data=assets::asset_read_ready(cache,p.atlas);
+    const auto *data=assets::detail::asset_read_ready_epoch(cache,p.atlas,epoch);
     return sample(p,data,cache.revision,dt);
 }
 bool rect(const AtlasData *data,uint64_t revision,const AtlasPlayer &p,AtlasRect *out){
@@ -34,14 +34,17 @@ bool atlas_player_update(AtlasPlayer *p,const assets::AssetServer *s,assets::Ass
 }
 bool atlas_update(ecs::EcsWorld *w,ecs::EcsComponent id,const assets::AssetServer *s,assets::AssetTypeId t,double dt){
     using namespace ecs;
-    AtlasReadPass cache{};
-    if(!atlas_component_matches(w,id)||!isfinite(dt)||dt<0||!atlas_read_begin(&cache,s,t))return false;
+    assets::ReadyReadWorkingSet<AtlasData> cache{};
+    assets::ReadyReadEntry<AtlasData> entries[assets::dense_read_cache_entries];
+    if(!atlas_component_matches(w,id)||!isfinite(dt)||dt<0||!t.index||
+       !assets::asset_read_begin(&cache,s,t,atlas_asset_type_tag(),entries,assets::dense_read_cache_entries))return false;
+    const uint64_t epoch=assets::asset_ready_revision(s);
     EcsQuery query{};if(ecs_query_begin(w,{&id,1},{},&query)!=ECS_OK)return false;
     EcsBatch batch{};EcsStatus status{};
     while((status=ecs_query_next(&query,&batch))==ECS_OK){
         size_t stride{};auto *players=static_cast<AtlasPlayer *>(ecs_batch_column(&batch,id,&stride));
         if(!players||stride!=sizeof(AtlasPlayer))return false;
-        for(uint32_t i=0;i<batch.count;++i)update(players[i],cache,dt);
+        for(uint32_t i=0;i<batch.count;++i)update(players[i],cache,dt,epoch);
     }
     return status==ECS_END;
 }

@@ -153,14 +153,37 @@ int main() {
           a::asset_request_memory(server,type,"other",0,bytes,sizeof(bytes),&other)==a::ASSET_OK&&
           a::asset_request_memory(server,raw,"wrong",0,bytes,sizeof(bytes),&wrong)==a::ASSET_OK);
     an::AnimationPlayer pending{};pending.rig=other;
+    a::ReadyReadWorkingSet<an::RigData> work{};
+    a::ReadyReadEntry<an::RigData> working[8];
+    CHECK(!a::asset_read_begin(&work,server,type,an::rig_asset_type_tag(),working,3)&&
+          !a::asset_read_ready(work,handle)&&a::asset_read_begin(&work,server,type,an::rig_asset_type_tag(),working,8));
+    // A cached pending miss remains a miss across other reads, but a
+    // publication must invalidate the non-last entry before it is reused.
+    CHECK(!a::asset_read_ready(work,other)&&a::asset_read_ready(work,handle)&&
+          !a::asset_read_ready(work,other)&&work.lookups==2);
     CHECK(!an::animation_read_update(&pass,&pending,0)&&!pending.ready&&!an::animation_read_rig(&pass,pending));
     const auto missed=pass.lookups;
     CHECK(wait(server)&&an::animation_read_update(&pass,&pending,0)&&
           an::animation_read_rig(&pass,pending)&&pass.lookups==missed+1);
+    CHECK(a::asset_read_ready(work,other)==a::asset_get(server,other,type)&&
+          a::asset_read_ready(work,handle)==a::asset_get(server,handle,type)&&work.lookups==4);
+    for(uint32_t n=0;n<64;++n){
+        CHECK(a::asset_read_ready(work,other)==a::asset_get(server,other,type)&&
+              a::asset_read_ready(work,handle)==a::asset_get(server,handle,type));
+    }
+    CHECK(work.lookups==4);
+
     auto *foreign_server=a::asset_server_create({nullptr,8,2,8,1,128,4096,32768,256});
     a::AssetTypeId foreign_type{};a::AssetHandle foreign{};
     CHECK(foreign_server&&a::asset_register(foreign_server,an::rig_asset_loader(),&foreign_type)==a::ASSET_OK&&
           a::asset_request_memory(foreign_server,foreign_type,"rig",0,bytes,sizeof(bytes),&foreign)==a::ASSET_OK&&wait(foreign_server));
+    // A one-entry cache forces collisions. The foreign handle can have the
+    // same numeric slot/generation; it must never return the resident rig.
+    CHECK(a::asset_read_begin(&work,server,type,an::rig_asset_type_tag(),working,1)&&a::asset_read_ready(work,handle)&&
+          !a::asset_read_ready(work,foreign)&&a::asset_read_ready(work,handle)&&
+          !a::asset_read_ready(work,wrong));
+    CHECK(a::asset_read_begin(&work,server,type,an::rig_asset_type_tag(),working,8)&&a::asset_read_ready(work,handle)&&
+          a::asset_read_ready(work,other));
     uint64_t native_revision=UINT64_MAX; a::AssetInfo current{};
     CHECK(a::asset_info(server,handle,&current)==a::ASSET_OK&&
           a::asset_get_ready(server,handle,type,an::rig_asset_type_tag(),&native_revision)==a::asset_get(server,handle,type)&&native_revision==current.revision);
@@ -190,20 +213,38 @@ int main() {
     }
     CHECK(an::animation_read_update(&pass,p1,0)&&an::animation_read_rig(&pass,*p1)==a::asset_get(server,handle,type));
     uint32_t lookups=pass.lookups;
+    const auto work_before=work.lookups;
+    const auto work_revision=work.revision;
     CHECK(a::asset_reload_memory(server,handle,bytes,3)==a::ASSET_OK&&wait(server)&&
           an::animation_read_rig(&pass,*p1)==a::asset_get(server,handle,type)&&pass.lookups==lookups);
+    CHECK(a::asset_read_ready(work,handle)==a::asset_get(server,handle,type)&&
+          a::asset_read_ready(work,other)&&work.revision==work_revision&&work.lookups==work_before);
+
     CHECK(a::asset_reload_memory(server,handle,bytes,sizeof(bytes))==a::ASSET_OK&&wait(server));
+    CHECK(a::asset_read_ready(work,handle)&&work.revision!=p1->revision&&work.lookups==work_before+1&&
+          a::asset_read_ready(work,other)&&work.lookups==work_before+2);
+
     CHECK(!an::animation_read_rig(&pass,*p1)&&pass.lookups==lookups+1&&
           !an::animation_player_palette(*p1,server,type,&v1)); // stale exact CPU revision
     CHECK(an::animation_read_update(&pass,p1,0)&&an::animation_read_rig(&pass,*p1)&&pass.lookups==lookups+1&&
           an::animation_update(world,component,server,type,0)&&an::animation_player_palette(*p1,server,type,&v1));
     lookups=pass.lookups;
     CHECK(a::asset_release(server,handle)==a::ASSET_OK&&!an::animation_read_rig(&pass,*p1)&&pass.lookups==lookups+1);
+    CHECK(!a::asset_read_ready(work,handle)&&!work.revision&&a::asset_read_ready(work,other));
+
     // Reuse the slot under a new generation (the same numeric key remains distinct).
     a::AssetHandle renewed{};
     CHECK(a::asset_request_memory(server,type,"rig",0,bytes,sizeof(bytes),&renewed)==a::ASSET_OK&&wait(server)&&
           renewed.slot==handle.slot&&renewed.generation!=handle.generation);
     auto renewed_player=*p1;renewed_player.rig=renewed;
+    CHECK(a::asset_read_ready(work,renewed)==a::asset_get(server,renewed,type)&&
+          !a::asset_read_ready(work,handle)&&!work.revision&&
+          a::asset_read_ready(work,renewed)==a::asset_get(server,renewed,type));
+    CHECK(!a::asset_read_begin(&work,server,raw,an::rig_asset_type_tag(),working,8)&&
+          !a::asset_read_ready(work,renewed)&&
+          a::asset_read_begin(&work,server,type,an::rig_asset_type_tag(),working,8)&&
+          !a::asset_read_ready(work,handle)&&a::asset_read_ready(work,renewed));
+
     CHECK(an::animation_read_update(&pass,&renewed_player,0)&&an::animation_read_rig(&pass,renewed_player)&&
           !an::animation_read_rig(&pass,*p1)&&a::asset_release(server,renewed)==a::ASSET_OK);
     CHECK(an::animation_update(world,component,server,type,.1) && !p1->ready && !p2->ready);

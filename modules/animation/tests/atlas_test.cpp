@@ -215,6 +215,24 @@ int main(int argc,char **argv){
     CHECK(a::asset_request_memory(server,type,"other",0,bad,length,&other)==a::ASSET_OK&&wait(server));
     an::AtlasPlayer independent{};independent.atlas=other;
     CHECK(an::atlas_player_update(&independent,server,type,0));
+    // Real mixed atlas players in dense ECS columns (including a different
+    // archetype and a foreign owner). Compare every updated row against the
+    // independent direct native player sampler.
+    for(uint32_t i=2;i<count;++i){
+        auto *p=static_cast<an::AtlasPlayer *>(e::ecs_get(world,entities[i],id));
+        CHECK(p);*p=base;p->atlas=i%3==0?other:i%3==1?handle:foreign_handle;
+        p->time=double(i%1024)/1024;p->rate=i%2?-1:1;
+    }
+    CHECK(an::atlas_update(world,id,server,type,.0625));
+    for(uint32_t i=2;i<count;++i){
+        auto *p=static_cast<an::AtlasPlayer *>(e::ecs_get(world,entities[i],id));
+        auto expected=base;expected.atlas=i%3==0?other:i%3==1?handle:foreign_handle;
+        expected.time=double(i%1024)/1024;expected.rate=i%2?-1:1;
+        CHECK(an::atlas_player_update(&expected,server,type,.0625)==(p->revision!=0)&&
+              p->revision==expected.revision&&p->frame==expected.frame&&p->time==expected.time);
+        *p=base;
+    }
+
     an::AtlasReadPass read{};
     auto foreign_player=*first;foreign_player.atlas=foreign_handle;
     CHECK(an::atlas_read_begin(&read,server,type)&&an::atlas_read_rect(&read,*first,&rect)&&rect.u0==.75f&&

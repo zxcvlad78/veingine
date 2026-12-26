@@ -17,9 +17,9 @@ static bool sample_player(AnimationPlayer &p,const RigData *rig,uint64_t revisio
     if(!clip_advance(rig->clips[p.clip],p.time,p.playing?dt*p.rate:0,p.loop,&time,&sample))return false;
     p.time=time;p.sample=sample;p.revision=revision;p.ready=true;return true;
 }
-static bool update_player(AnimationPlayer &p,RigReadPass &pass,double dt){
+template<typename ReadPass> static bool update_player(AnimationPlayer &p,ReadPass &pass,double dt,uint64_t epoch){
     if(!reset_player(p))return false;
-    const auto *rig=assets::asset_read_ready(pass,p.rig);
+    const auto *rig=assets::detail::asset_read_ready_epoch(pass,p.rig,epoch);
     return sample_player(p,rig,pass.revision,dt);
 }
 bool animation_read_begin(RigReadPass *pass,const assets::AssetServer *server,assets::AssetTypeId type){
@@ -28,7 +28,7 @@ bool animation_read_begin(RigReadPass *pass,const assets::AssetServer *server,as
     return assets::asset_read_begin(pass,server,type,rig_asset_type_tag());
 }
 bool animation_read_update(RigReadPass *pass,AnimationPlayer *p,double dt){
-    return pass&&pass->server&&p&&isfinite(dt)&&dt>=0&&update_player(*p,*pass,dt);
+    return pass&&pass->server&&p&&isfinite(dt)&&dt>=0&&update_player(*p,*pass,dt,assets::asset_ready_revision(pass->server));
 }
 bool animation_player_update(AnimationPlayer *p,const assets::AssetServer *server,
                              assets::AssetTypeId type,double dt) {
@@ -40,10 +40,13 @@ bool animation_player_update(AnimationPlayer *p,const assets::AssetServer *serve
 bool animation_update(ecs::EcsWorld *world,ecs::EcsComponent id,const assets::AssetServer *server,
                       assets::AssetTypeId type,double dt) {
     using namespace ecs;
-    RigReadPass pass{};
+    assets::ReadyReadWorkingSet<RigData> pass{};
+    assets::ReadyReadEntry<RigData> entries[assets::dense_read_cache_entries];
     if (!ecs_component_matches(world,id,animation_player_storage) ||
-        !isfinite(dt) || dt < 0 || !animation_read_begin(&pass,server,type))
+        !isfinite(dt) || dt < 0 || !type.index ||
+        !assets::asset_read_begin(&pass,server,type,rig_asset_type_tag(),entries,assets::dense_read_cache_entries))
         return false;
+    const uint64_t epoch=assets::asset_ready_revision(server);
     EcsQuery query{};
     if (ecs_query_begin(world,{&id,1},{},&query) != ECS_OK) return false;
     EcsStatus status{};
@@ -52,7 +55,7 @@ bool animation_update(ecs::EcsWorld *world,ecs::EcsComponent id,const assets::As
         size_t stride{};
         auto *players = static_cast<AnimationPlayer *>(ecs_batch_column(&batch,id,&stride));
         if (!players || stride != sizeof(AnimationPlayer)) return false;
-        for (uint32_t i = 0; i < batch.count; ++i) update_player(players[i],pass,dt);
+        for (uint32_t i = 0; i < batch.count; ++i) update_player(players[i],pass,dt,epoch);
     }
     return status == ECS_END;
 }
