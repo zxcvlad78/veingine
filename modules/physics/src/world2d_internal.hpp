@@ -11,6 +11,8 @@ using ConstraintState2D=JointState<Constraint2D>;
 struct CompoundChild2D;
 template<class Child,class Native>struct CompoundCache;
 using CompoundState2D=CompoundCache<CompoundChild2D,BackendCompoundChild2D>;
+struct PolygonState2D;
+struct PolygonStage2D {ecs::EcsEntity entity{};const Polygon2D *source{};double radius{};Pose2D local{};bool changed{},child{};};
 struct Slot2D {
     ecs::EcsEntity entity{};
     RigidBody2D body{};
@@ -55,6 +57,7 @@ struct PhysicsWorld2D {
     detail::ContactHistory *contacts{},*overlaps{};
     detail::ConstraintState2D *constraints{};
     detail::CompoundState2D *compounds{};
+    detail::PolygonState2D *polygons{};
     uint32_t *active{},*map{};
     uint32_t map_size{},count{},free_head{},sensors{},ccd_bodies{};
     size_t bytes{};
@@ -63,6 +66,14 @@ struct PhysicsWorld2D {
 namespace detail {
 inline bool valid_slot2(const PhysicsWorld2D &w,uint32_t slot){return slot<w.config.max_bodies&&w.slots[slot].entity.generation!=0;}
 PhysicsResult capture_pairs2(PhysicsWorld2D &);
+bool polygon_state_create2(PhysicsWorld2D &);
+void polygon_state_destroy2(PolygonState2D *);
+void polygon_state_stats2(const PhysicsWorld2D &,PhysicsStats2D *);
+PhysicsResult gather_polygons2(PhysicsWorld2D &);
+const PolygonStage2D *polygon_stage2(const PhysicsWorld2D &,ecs::EcsEntity);
+bool polygon_matches2(const PhysicsWorld2D &,ecs::EcsEntity);
+void commit_polygons2(PhysicsWorld2D &);
+void discard_polygons2(PhysicsWorld2D &);
 bool compound_state_create2(PhysicsWorld2D &);
 void compound_state_destroy2(CompoundState2D *);
 void compound_state_stats2(const PhysicsWorld2D &,PhysicsStats2D *);

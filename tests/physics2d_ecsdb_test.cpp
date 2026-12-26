@@ -125,6 +125,59 @@ void author_compound(){
     p::physics2d_destroy(world);lua_close(lua);d::draft_destroy(next);d::database_destroy(new_db);d::draft_destroy(draft);d::database_destroy(db);e::ecs_destroy(w);
 }
 
+void author_polygon(){
+    auto *w=e::ecs_create({16,24,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
+    check(w&&s::scene_register(w,&scene)==e::ECS_OK&&p::physics_register(w,scene,&ids)==e::ECS_OK,"polygon world with common owning registry");
+    const d::Binding old[]{{&p::rigid_body2d_schema(),ids.body2d},{&p::collider2d_schema(),ids.collider2d},
+        {&p::velocity2d_schema(),ids.velocity2d},{&s::transform_schema(),scene.local},{&p::sensor2d_schema(),ids.sensor2d},
+        {&p::ccd2d_schema(),ids.ccd2d},{&p::constraint2d_schema(),ids.constraint2d},{&p::compound_child2d_schema(),ids.compound_child2d}};
+    const d::Binding ext[]{{&p::rigid_body2d_schema(),ids.body2d},{&p::collider2d_schema(),ids.collider2d},
+        {&p::velocity2d_schema(),ids.velocity2d},{&s::transform_schema(),scene.local},{&p::sensor2d_schema(),ids.sensor2d},
+        {&p::ccd2d_schema(),ids.ccd2d},{&p::constraint2d_schema(),ids.constraint2d},{&p::compound_child2d_schema(),ids.compound_child2d},
+        {&p::polygon2d_schema(),ids.polygon2d}};
+    auto *db=d::database_create(w,old,sizeof(old)/sizeof(*old),4096);auto *draft=d::draft_create(db);
+    auto *new_db=d::database_create(w,ext,sizeof(ext)/sizeof(*ext),4096);auto *next=d::draft_create(new_db);
+    auto *lua=luaL_newstate();check(db&&draft&&new_db&&next&&lua,"real canonical polygon registry");
+    check(read(draft,lua,"return {['physics.body2d']={motion=1,group=1,mask=1},['physics.collider2d']={shape=2,['dimensions.x']=.3}}"),"old circle author");
+    e::EcsEntity old_entity{};check(d::draft_spawn(draft,&old_entity)==e::ECS_OK,"old body");
+    uint8_t bytes[1024]{},copy[1024]{};size_t old_n{},n{},m{};
+    check(d::entity_encode(db,old_entity,bytes,sizeof(bytes),&old_n)&&d::database_signature(db)!=d::database_signature(new_db)&&
+        !d::draft_decode(next,bytes,old_n),"explicit extended schema migration");
+    check(d::entity_encode(new_db,old_entity,copy,sizeof(copy),&m)&&d::draft_decode(next,copy,m),"legacy decode/re-encode migration");
+    e::EcsEntity migrated{};check(d::draft_spawn(next,&migrated)==e::ECS_OK&&!e::ecs_has(w,migrated,ids.polygon2d)&&
+        d::entity_encode(db,migrated,copy,sizeof(copy),&m)&&m==old_n&&!memcmp(bytes,copy,m)&&e::ecs_despawn(w,old_entity)==e::ECS_OK&&e::ecs_despawn(w,migrated)==e::ECS_OK,
+        "old exact bytes unchanged, no invented vertex source");
+    check(!read(next,lua,"return {['physics.polygon2d']={count=3,['vertices.1.x']=1,['vertices.2.x']=.5}}"),"shared native schema rejects collinear author");
+    check(!read(next,lua,"return {['physics.polygon2d']={count=3,['vertices.1.y']=1,['vertices.2.x']=1}}"),"shared schema rejects clockwise author");
+    const char *active="return {['physics.body2d']={motion=1,group=1,mask=1},['physics.collider2d']={shape=5},['physics.polygon2d']={count=3,['vertices.1.x']=2,['vertices.2.y']=1},transform={['position.z']=7}}";
+    check(read(next,lua,active),"Lua authored exact CCW polygon");
+    e::EcsEntity standalone{},restored{};check(d::draft_spawn(next,&standalone)==e::ECS_OK&&
+        d::entity_encode(new_db,standalone,bytes,sizeof(bytes),&n)&&d::draft_decode(next,bytes,n)&&d::draft_spawn(next,&restored)==e::ECS_OK&&
+        d::entity_encode(new_db,restored,copy,sizeof(copy),&m)&&m==n&&!memcmp(bytes,copy,n)&&e::ecs_despawn(w,standalone)==e::ECS_OK,"real standalone polygon canonical restore");
+    const size_t standalone_bytes=n;
+    check(read(next,lua,"return {['physics.body2d']={motion=1,group=1,mask=1},['physics.collider2d']={shape=4},transform={['position.x']=5}}"),"Lua authored compound root");
+    e::EcsEntity root{};check(d::draft_spawn(next,&root)==e::ECS_OK,"actual compound owner");
+    check(read(next,lua,"return {['physics.compound_child2d']={},['physics.collider2d']={shape=5},['physics.polygon2d']={count=3,['vertices.1.x']=2,['vertices.2.y']=1},transform={['position.y']=2}}"),"Lua authored polygon fixture");
+    e::EcsEntity child{},restored_child{};check(d::draft_spawn(next,&child)==e::ECS_OK&&e::ecs_has(w,child,ids.polygon2d)&&
+        e::ecs_has(w,child,scene.parent)&&!e::ecs_has(w,child,ids.body2d),"child required actual collider and relation without body");
+    const s::Parent relation{root};check(e::ecs_set(w,child,scene.parent,&relation)==e::ECS_OK,"native parent bind");
+    check(d::entity_encode(new_db,child,bytes,sizeof(bytes),&n)&&d::draft_decode(next,bytes,n)&&d::draft_spawn(next,&restored_child)==e::ECS_OK&&
+        d::entity_encode(new_db,restored_child,copy,sizeof(copy),&m)&&m==n&&!memcmp(bytes,copy,n)&&e::ecs_despawn(w,child)==e::ECS_OK,"actual canonical child bytes without local identity");
+    const auto *parent=static_cast<const s::Parent *>(e::ecs_get_const(w,restored_child,scene.parent));check(parent&&!parent->entity.generation,"decoded parent must resolve explicitly");
+    p::PhysicsConfig2D cfg{2,16666667,{},8,3,{1000,.01f,100,.01f,10000,100,80,100,4,1000,100,100,100}};
+    cfg.compounds={1,1,1};cfg.max_polygons=2;
+    auto *world=p::physics2d_create(w,scene,ids,cfg,p::box2d_backend());
+    check(world&&p::physics2d_step(world).status==p::PhysicsStatus::invalid_compound&&!p::physics2d_stats(world).bodies,"reject unbound portable parent");
+    check(e::ecs_set(w,restored_child,scene.parent,&relation)==e::ECS_OK&&p::physics2d_step(world).status==p::PhysicsStatus::ok&&
+        p::physics2d_stats(world).bodies==2&&p::physics2d_stats(world).polygons==2&&p::physics2d_stats(world).compound_children==1,"actual body and compound fixture restored");
+    p::PhysicsHit2D a{},b{},gap{};
+    check(p::physics2d_raycast(world,{{1,2},{1,-2},1,1},&a).status==p::PhysicsStatus::ok&&a.entity==restored&&fabsf(a.position.y-.5f)<.002f&&
+        p::physics2d_raycast(world,{{6,4},{6,0},1,1},&b).status==p::PhysicsStatus::ok&&b.entity==root&&fabsf(b.position.y-2.5f)<.002f&&
+        p::physics2d_raycast(world,{{3,4},{3,-2},1,1},&gap).status==p::PhysicsStatus::ok&&!gap.hit,"real decoded triangle shapes and empty gap");
+    printf("2D ECSDB polygon legacy %zu bytes, standalone %zu bytes, child %zu bytes; decoded native ray Y=%.5f/%.5f\n",old_n,standalone_bytes,n,double(a.position.y),double(b.position.y));
+    p::physics2d_destroy(world);lua_close(lua);d::draft_destroy(next);d::database_destroy(new_db);d::draft_destroy(draft);d::database_destroy(db);e::ecs_destroy(w);
+}
+
 }
 int main(){
     auto *w=e::ecs_create({16,24,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
@@ -186,5 +239,5 @@ int main(){
         p::physics2d_raycast(physics,{{0,3},{0,-2},1,1},&hit).status==p::PhysicsStatus::ok&&hit.entity==restored,"Lua entity real collision, ray and layer");
     printf("Physics2D ECSDB: actual Lua -> %zu portable bytes -> native Box2D y=%.5f, Z layer=%.1f; sensor %zu bytes, begin=%u persist=%u end=%u\n",n,double(pose->translation.y),double(pose->translation.z),sn,seen.begins,seen.persists,seen.ends);
     check(p::physics2d_raycast(physics,{{0,3},{0,-2},1,1,p::SensorRayMode2D::only},&hit).status==p::PhysicsStatus::ok&&hit.entity==zone&&hit.sensor,"real sensor-only ray on restored entity");
-    p::physics2d_destroy(physics);lua_close(lua);d::draft_destroy(sensor_draft);d::database_destroy(sensor_db);d::draft_destroy(draft);d::database_destroy(db);e::ecs_destroy(w);author_ccd_joint();author_compound();return 0;
+    p::physics2d_destroy(physics);lua_close(lua);d::draft_destroy(sensor_draft);d::database_destroy(sensor_db);d::draft_destroy(draft);d::database_destroy(db);e::ecs_destroy(w);author_ccd_joint();author_compound();author_polygon();return 0;
 }

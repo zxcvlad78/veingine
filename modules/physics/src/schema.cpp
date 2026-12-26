@@ -58,6 +58,18 @@ constexpr schema::Property collider2d_fields[]{
     {"shape","Shape kind",schema::PropertyType::u32,offsetof(Collider2D,shape),0},
     V2(Collider2D,"dimensions.x","Dimension X (m)",dimensions,x),V2(Collider2D,"dimensions.y","Dimension Y (m)",dimensions,y)
 };
+constexpr schema::Property polygon2d_fields[]{
+    {"count","Vertex count",schema::PropertyType::u32,offsetof(Polygon2D,count),0},
+    V2(Polygon2D,"vertices.0.x","Vertex 1 X (m)",vertices[0],x),V2(Polygon2D,"vertices.0.y","Vertex 1 Y (m)",vertices[0],y),
+    V2(Polygon2D,"vertices.1.x","Vertex 2 X (m)",vertices[1],x),V2(Polygon2D,"vertices.1.y","Vertex 2 Y (m)",vertices[1],y),
+    V2(Polygon2D,"vertices.2.x","Vertex 3 X (m)",vertices[2],x),V2(Polygon2D,"vertices.2.y","Vertex 3 Y (m)",vertices[2],y),
+    V2(Polygon2D,"vertices.3.x","Vertex 4 X (m)",vertices[3],x),V2(Polygon2D,"vertices.3.y","Vertex 4 Y (m)",vertices[3],y),
+    V2(Polygon2D,"vertices.4.x","Vertex 5 X (m)",vertices[4],x),V2(Polygon2D,"vertices.4.y","Vertex 5 Y (m)",vertices[4],y),
+    V2(Polygon2D,"vertices.5.x","Vertex 6 X (m)",vertices[5],x),V2(Polygon2D,"vertices.5.y","Vertex 6 Y (m)",vertices[5],y),
+    V2(Polygon2D,"vertices.6.x","Vertex 7 X (m)",vertices[6],x),V2(Polygon2D,"vertices.6.y","Vertex 7 Y (m)",vertices[6],y),
+    V2(Polygon2D,"vertices.7.x","Vertex 8 X (m)",vertices[7],x),V2(Polygon2D,"vertices.7.y","Vertex 8 Y (m)",vertices[7],y)
+};
+static_assert(sizeof(polygon2d_fields)/sizeof(*polygon2d_fields)==1+2*polygon2d_vertex_limit);
 constexpr schema::Property velocity2d_fields[]{
     V2(Velocity2D,"linear.x","Linear X (m/s)",linear,x),V2(Velocity2D,"linear.y","Linear Y (m/s)",linear,y),
     F2(Velocity2D,"angular","Angular (rad/s)",angular)
@@ -83,6 +95,7 @@ constexpr schema::Property constraint2d_fields[]{
 bool valid_body2d(const void *p){
     return p&&rigid_body2d_valid(*static_cast<const RigidBody2D *>(p));
 }
+bool valid_polygon2d(const void *p){return p&&polygon2d_valid(*static_cast<const Polygon2D *>(p));}
 bool valid_collider2d(const void *p){return p&&collider2d_valid(*static_cast<const Collider2D *>(p));}
 bool valid_velocity2d(const void *p){return p&&velocity2d_valid(*static_cast<const Velocity2D *>(p));}
 bool valid_load2d(const void *p){return p&&load2d_valid(*static_cast<const Load2D *>(p));}
@@ -121,6 +134,8 @@ constexpr schema::Schema body2d{"physics.body2d","Rigid body 2D",body_fields,nul
     {sizeof(RigidBody2D),alignof(RigidBody2D),ecs::ECS_ARCHETYPE},uint32_t(sizeof(body_fields)/sizeof(*body_fields)),false,valid_body2d};
 constexpr schema::Schema collider2d{"physics.collider2d","Collider 2D",collider2d_fields,nullptr,
     {sizeof(Collider2D),alignof(Collider2D),ecs::ECS_ARCHETYPE},uint32_t(sizeof(collider2d_fields)/sizeof(*collider2d_fields)),false,valid_collider2d};
+constexpr schema::Schema polygon2d{"physics.polygon2d","Convex polygon 2D",polygon2d_fields,nullptr,
+    {sizeof(Polygon2D),alignof(Polygon2D),ecs::ECS_SPARSE},uint32_t(sizeof(polygon2d_fields)/sizeof(*polygon2d_fields)),false,valid_polygon2d};
 constexpr schema::Schema velocity2d{"physics.velocity2d","Velocity 2D",velocity2d_fields,&rest2d,
     {sizeof(Velocity2D),alignof(Velocity2D),ecs::ECS_ARCHETYPE},uint32_t(sizeof(velocity2d_fields)/sizeof(*velocity2d_fields)),false,valid_velocity2d};
 constexpr schema::Schema load2d{"physics.load2d","Fixed-step load 2D",load2d_fields,&unloaded2d,
@@ -144,4 +159,5 @@ const schema::Schema &ccd_schema(){return ccd;}
 const schema::Schema &ccd2d_schema(){return ccd2d;}
 const schema::Schema &constraint2d_schema(){return constraint2d;}
 const schema::Schema &compound_child2d_schema(){return compound_child2d;}
+const schema::Schema &polygon2d_schema(){return polygon2d;}
 } // namespace veingine::physics

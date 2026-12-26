@@ -153,6 +153,8 @@ const char *physics_status_text(PhysicsStatus s){
     case PhysicsStatus::invalid:return "invalid physics arguments or component mapping";
     case PhysicsStatus::invalid_body:return "invalid body, collider or velocity";
     case PhysicsStatus::conflicting_body:return "entity cannot have both 2D and 3D body authority";
+    case PhysicsStatus::invalid_polygon:return "invalid authored convex polygon geometry, local pose or component";
+    case PhysicsStatus::polygon_capacity:return "authored polygon capacity exceeded";
     case PhysicsStatus::invalid_ccd:return "invalid CCD body, motion or authored parameters";
     case PhysicsStatus::invalid_load:return "invalid fixed-step load, body motion, or load budget";
     case PhysicsStatus::invalid_transform:return "physics requires finite unscaled root transform";

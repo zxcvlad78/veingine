@@ -1,4 +1,5 @@
 #include "veingine/physics/box2d.hpp"
+#include "polygon_geometry2d.hpp"
 #include <box2d/box2d.h>
 #include <stdlib.h>
 #include <math.h>
@@ -100,9 +101,30 @@ bool remove(void *opaque,uint32_t slot){
 // Every fixture has the same body-level material/filter/sensor policy.
 // A compound has exactly one native body; native local shapes carry the
 // authored offsets, and native mass is derived from their actual geometry.
+bool native_polygon(const Polygon2D &source,const Pose2D &pose,b2PolygonShape &shape){
+    static_assert(polygon2d_vertex_limit<=b2_maxPolygonVertices);
+    Polygon2D local{};
+    if(!polygon2d_valid(source)||!detail::polygon_local2(source,pose,&local)||
+        !detail::polygon_bounds2(local,b2_linearSlop,sqrtf(FLT_MAX)*.25f,nullptr))return false;
+    b2Vec2 vertices[polygon2d_vertex_limit];
+    for(uint32_t i=0;i<local.count;++i)vertices[i]=native(local.vertices[i]);
+    // The native API may weld/reorder a hull. Only a cyclic change of
+    // starting vertex of this already strictly convex author is permitted.
+    // Validate before Set (native assertions for degenerate input) and
+    // prove the exact authored vertex sequence survives the native hull.
+    shape.Set(vertices,int32(local.count));
+    if(shape.m_count!=int32(local.count)||!shape.Validate()||!shape.m_centroid.IsValid())return false;
+    uint32_t first=0;while(first<local.count&&shape.m_vertices[0]!=vertices[first])++first;
+    if(first==local.count)return false;
+    for(uint32_t i=0;i<local.count;++i)
+        if(shape.m_vertices[i]!=vertices[(i+first)%local.count]||!shape.m_normals[i].IsValid())return false;
+    return true;
+}
 const b2Shape *native_shape(const BackendCompoundChild2D &child,b2PolygonShape &box,b2CircleShape &circle,b2EdgeShape &edge){
     const auto &c=child.collider;const auto &pose=child.local;
     if(!collider2d_valid(c)||!isfinite(pose.position.x)||!isfinite(pose.position.y)||!isfinite(pose.angle))return nullptr;
+    if(c.shape==Shape2D::polygon)return child.polygon&&native_polygon(*child.polygon,pose,box)?&box:nullptr;
+    if(child.polygon)return nullptr;
     if(c.shape==Shape2D::box){
         box.SetAsBox(c.dimensions.x,c.dimensions.y,native(pose.position),pose.angle);
         // Reject collapsed translated float polygons before native ComputeMass
@@ -200,6 +222,10 @@ bool add_shapes(NativeWorld2D &w,uint32_t slot,const RigidBody2D &body,const Bod
 }
 bool add(void *opaque,uint32_t slot,const RigidBody2D &body,const Collider2D &collider,const BodyState2D &state,bool sensor){
     const BackendCompoundChild2D child{collider,{}};
+    return add_shapes(*static_cast<NativeWorld2D *>(opaque),slot,body,state,&child,1,sensor);
+}
+bool add_polygon(void *opaque,uint32_t slot,const RigidBody2D &body,const BodyState2D &state,const Polygon2D &polygon,bool sensor){
+    const BackendCompoundChild2D child{{Shape2D::polygon,{}},{},&polygon};
     return add_shapes(*static_cast<NativeWorld2D *>(opaque),slot,body,state,&child,1,sensor);
 }
 bool add_compound(void *opaque,uint32_t slot,const RigidBody2D &body,const BodyState2D &state,const BackendCompoundChild2D *children,uint32_t count,bool sensor){
@@ -369,7 +395,7 @@ bool overlaps(void *opaque,BackendOverlapVisitor2D visitor,void *user){
 
 }
 Backend2D box2d_backend(){
-    return {physics_backend2d_abi,sizeof(Backend2D),physics2d_rays|physics2d_contacts|physics2d_loads|physics2d_sensors|physics2d_ccd|physics2d_constraints|physics2d_edges|physics2d_compound,
-        create,destroy,add,remove,write,read,step,raycast,contacts,apply,overlaps,configure_ccd,add_constraint,remove_constraint,add_compound};
+    return {physics_backend2d_abi,sizeof(Backend2D),physics2d_rays|physics2d_contacts|physics2d_loads|physics2d_sensors|physics2d_ccd|physics2d_constraints|physics2d_edges|physics2d_compound|physics2d_polygons,
+        create,destroy,add,remove,write,read,step,raycast,contacts,apply,overlaps,configure_ccd,add_constraint,remove_constraint,add_compound,add_polygon};
 }
 } // namespace veingine::physics

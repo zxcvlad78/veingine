@@ -15,12 +15,13 @@ struct PhysicsConfig2D {
     uint32_t max_constraints{};
     float max_constraint_anchor{},max_constraint_length{},max_constraint_angle{}; // m, m, rad
     CompoundConfig compounds{};
+    uint32_t max_polygons{}; // actual body/marked child authored polygon records, zero disables
 };
 struct Pose2D {Vec2 position{};float angle{};}; // radians about +Z
 struct BodyState2D {Pose2D pose{};Velocity2D velocity{};};
 // Validated fixture geometry and local pose relative to the authored body origin.
 // The native solver computes the actual center of mass from all area fixtures.
-struct BackendCompoundChild2D {Collider2D collider{};Pose2D local{};};
+struct BackendCompoundChild2D {Collider2D collider{};Pose2D local{};const Polygon2D *polygon{};}; // borrowed only during add
 using SensorRayMode2D=SensorRayMode;
 struct Ray2D {Vec2 from{},to{};uint32_t group{},mask{};SensorRayMode sensors{};};
 struct BackendHit2D {uint32_t slot{};float fraction{};Vec2 position{},normal{};bool hit{};};
@@ -33,11 +34,11 @@ using BackendContactVisitor2D=bool (*)(void *,const BackendContact2D &);
 // A real sensor pair, no fictitious manifold, normal, or impulse.
 using BackendOverlap2D=BackendOverlap;
 using BackendOverlapVisitor2D=BackendOverlapVisitor;
-inline constexpr uint32_t physics2d_rays=1u,physics2d_contacts=2u,physics2d_loads=4u,physics2d_sensors=8u,physics2d_ccd=16u,physics2d_constraints=32u,physics2d_edges=64u,physics2d_compound=128u;
+inline constexpr uint32_t physics2d_rays=1u,physics2d_contacts=2u,physics2d_loads=4u,physics2d_sensors=8u,physics2d_ccd=16u,physics2d_constraints=32u,physics2d_edges=64u,physics2d_compound=128u,physics2d_polygons=256u;
 // Exact authored field changes: unselected fields remain native-owned.
 // Velocity-only edits never reset an unwrapped native rotation.
 inline constexpr uint32_t physics2d_write_position=1u,physics2d_write_rotation=2u,physics2d_write_velocity=4u;
-inline constexpr uint32_t physics_backend2d_abi=4;
+inline constexpr uint32_t physics_backend2d_abi=5;
 // Trusted synchronous in-process native solver. No ECS handles cross the ABI.
 // Failure must leave a destroyable context. No callbacks may reenter ECS.
 struct Backend2D {
@@ -60,6 +61,7 @@ struct Backend2D {
     bool (*add_constraint)(void *,uint32_t slot,uint32_t body_a,uint32_t body_b,const Constraint2D &){};
     bool (*remove_constraint)(void *,uint32_t slot){};
     bool (*add_compound)(void *,uint32_t,const RigidBody2D &,const BodyState2D &,const BackendCompoundChild2D *,uint32_t,bool sensor){};
+    bool (*add_polygon)(void *,uint32_t,const RigidBody2D &,const BodyState2D &,const Polygon2D &,bool sensor){};
 };
 bool physics2d_backend_valid(const Backend2D &);
 } // namespace veingine::physics

@@ -24,13 +24,15 @@ PhysicsResult gather_compounds2(PhysicsWorld2D &w,uint32_t row_count){
     for(uint32_t i=0;i<b.count;++i){
         const auto ent=b.entities[i];const PhysicsResult invalid{PhysicsStatus::invalid_compound,ent};
         const auto *c=static_cast<const Collider2D *>(ecs::ecs_get_const(w.ecs,ent,w.ids.collider2d));
-        const auto *t=static_cast<const scene::Transform *>(ecs::ecs_get_const(w.ecs,ent,w.scene.local));
+        const auto *polygon=c&&c->shape==Shape2D::polygon?polygon_stage2(w,ent):nullptr;
+        if(c&&c->shape==Shape2D::polygon&&!polygon)return {w.polygons?PhysicsStatus::invalid_polygon:PhysicsStatus::unsupported,ent};
+        const auto *t=polygon?nullptr:static_cast<const scene::Transform *>(ecs::ecs_get_const(w.ecs,ent,w.scene.local));
         const auto *parent=static_cast<const scene::Parent *>(ecs::ecs_get_const(w.ecs,ent,w.scene.parent));
-        Pose2D local{};
-        if(!c||!t||!parent||c->shape==Shape2D::compound||!collider_within2(w.config,*c)||
+        Pose2D local=polygon?polygon->local:Pose2D{};
+        if(!c||(!polygon&&!t)||!parent||c->shape==Shape2D::compound||!collider_within2(w.config,*c)||
             !parent->entity.generation||parent->entity.index>=capacity||parent->entity==ent||
-            !pose_from_transform(*t,&local))return invalid;
-        const double room=double(w.config.limits.max_extent)-radius(*c);
+            (!polygon&&!pose_from_transform(*t,&local)))return invalid;
+        const double room=double(w.config.limits.max_extent)-(polygon?polygon->radius:radius(*c));
         if(room<0||squared2(local.position)>room*room)return invalid;
         if(c->shape==Shape2D::edge&&!(w.backend.capabilities&physics2d_edges))return {PhysicsStatus::unsupported,ent};
         const uint32_t bucket=home(s,parent->entity);
@@ -67,14 +69,22 @@ bool compound_matches2(const PhysicsWorld2D &w,const Row2D &r){
     for(uint32_t i=0;i<a->count;++i){
         const auto &old=ordered(s.active,*a,i),&now=ordered(s.staged,*b,i);
         if(old.entity!=now.entity||!same_collider(old.collider,now.collider)||
-            !same2(old.local.position,now.local.position)||old.local.angle!=now.local.angle)return false;
+            !same2(old.local.position,now.local.position)||old.local.angle!=now.local.angle||
+            (now.collider.shape==Shape2D::polygon&&!polygon_matches2(w,now.entity)))return false;
     }
     return true;
 }
 bool add_compound_body2(PhysicsWorld2D &w,uint32_t slot,const Row2D &r){
     auto &s=*w.compounds;const auto *g=find(s.staged,r.entity);if(!g)return false;
-    for(uint32_t i=0;i<g->count;++i){const auto &c=ordered(s.staged,*g,i);s.scratch[i]={c.collider,c.local};}
-    return w.backend.add_compound(w.context,slot,*r.body,r.state,s.scratch,g->count,r.sensor);
+    bool ok=true;
+    for(uint32_t i=0;i<g->count;++i){
+        const auto &c=ordered(s.staged,*g,i);auto &native=s.scratch[i];native={c.collider,c.local,nullptr};
+        if(c.collider.shape==Shape2D::polygon){const auto *p=polygon_stage2(w,c.entity);if(!p){ok=false;break;}native.polygon=p->source;}
+    }
+    if(ok)ok=w.backend.add_compound(w.context,slot,*r.body,r.state,s.scratch,g->count,r.sensor);
+    // Borrowed sparse ECS pointers have no lifetime beyond this callback.
+    for(uint32_t i=0;i<g->count;++i)s.scratch[i].polygon=nullptr;
+    return ok;
 }
 void commit_compounds2(PhysicsWorld2D &w){compound_cache_commit(w.compounds);}
 } // namespace veingine::physics::detail
