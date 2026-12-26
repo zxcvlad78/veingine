@@ -21,6 +21,10 @@ struct RigData {
     const Joint *joints;
     const Clip *clips;
     assets::SkeletonLayoutId layout{};
+    // Diagnostic content identity for independently decoded CPU/GPU assets.
+    // Not authentication or an identifier serialized to ECSDB.
+    uint64_t source_size{};
+    uint32_t source_crc32c{};
 };
 struct Sample { uint32_t frame0, frame1; float fraction; };
 struct PaletteView {

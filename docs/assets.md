@@ -264,3 +264,26 @@ if a sprite/atlas pair is being replaced; the binding writes neither
 component until both are ready and compatible. The caller retains and
 releases each lease, so multiple entities can share the same resident
 texture and clip. See [Scene](scene.md) for the actual ECSDB workflow.
+
+### One skeletal source, separate native views
+
+The stable `animation.rig` affinity is mapped to the CPU RigData loader or
+GPU SkinPalette loader by separate explicit catalogs. The one sparse
+RigSource path/variant can be resolved twice through ECSDB using those
+catalogs; no duplicate authored metadata is required. Native loaders both
+use the same VRIG decoder and retain only a source length + existing
+CRC32C fingerprint in addition to the already canonical skeleton layout.
+This fingerprint detects accidental mixed file revisions (including changes
+only to animation matrices). It is not a cryptographic identity, signature,
+or security boundary. It is not serialized and does not change VRIG or
+VNGPCK bytes. CPU clip matrices and GPU buffer data remain owned by their
+existing native assets, with no extra per-entity payload.
+
+`schema::asset_reference_native_admit` centralizes the owner-thread and
+native type-tag check used by typed sprite, atlas, rig and palette consumers.
+The ordinary schema resolver still validates the exact catalog mapping,
+source path, variant and actual registered native context.
+
+For replacement semantics see [Scene](scene.md): different source/variant
+leases can be prepared atomically; same-handle reload needs coordinated
+revalidation before rendering, or an immutable pin while the pair is live.

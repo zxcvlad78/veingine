@@ -93,7 +93,7 @@ assets::AssetError decode(const assets::AssetInput &input, assets::AssetArena *a
         }
         offset += count;
     }
-    *rig = {joints,clips,joint_data,clip_data,layout};
+    *rig = {joints,clips,joint_data,clip_data,layout,input.size,crc32c(input.bytes,input.size)};
     *out = rig;
     return {ASSET_OK,0};
 }

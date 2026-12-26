@@ -1,4 +1,5 @@
 #include "veingine/renderer3d/skin.hpp"
+#include "veingine/renderer3d/components.hpp"
 #include <float.h>
 #include "veingine/animation/asset.hpp"
 #include "veingine/graphics/detail/gl.hpp"
@@ -47,7 +48,7 @@ assets::AssetError finalize(const void *decoded, assets::AssetArena *arena, void
         assets::asset_allocate(arena, size_t(rig.clip_count) * sizeof(SkinClip), alignof(SkinClip)));
     if (!clips)
         return {assets::asset_allocation_status(arena), 0};
-    *p = {0, 0, rig.joint_count, static_cast<uint32_t>(frames), rig.clip_count,clips,rig.layout};
+    *p = {0, 0, rig.joint_count, static_cast<uint32_t>(frames), rig.clip_count,clips,rig.layout,rig.source_size,rig.source_crc32c};
     *out = p;
     glGenBuffers(1, &p->buffer);
     glGenTextures(1, &p->texture);
@@ -87,6 +88,26 @@ const SkinPalette *skin_palette_asset(const assets::AssetServer *server, assets:
         !assets::asset_type_matches(server, info.type, skin_palette_asset_type_tag()))
         return nullptr;
     return static_cast<const SkinPalette *>(assets::asset_get(server, handle, info.type));
+}
+bool skin_palette_matches_rig(const SkinPalette &p,const animation::RigData &rig){
+    return p.source_size&&p.source_size==rig.source_size&&p.source_crc32c==rig.source_crc32c&&
+           p.joint_count==rig.joint_count&&p.clip_count==rig.clip_count&&
+           assets::skeleton_layout_matches(p.skeleton,rig.layout);
+}
+bool skin_renderer_sample(const assets::AssetServer *server,assets::AssetTypeId type,
+    const animation::AnimationPlayer &player,assets::AssetHandle handle,assets::SkeletonLayoutId expected,SkinRenderer *out){
+    if(!out||!isfinite(player.sample.fraction)||player.sample.fraction<0||player.sample.fraction>1)return false;
+    const auto *rig=animation::animation_player_rig(player,server,type);
+    const auto *palette=skin_palette_asset(server,handle);
+    if(!rig||!palette||!skin_palette_matches_rig(*palette,*rig)||
+       !assets::skeleton_layout_matches(expected,rig->layout)||player.clip>=rig->clip_count||
+       !rig->clips||!palette->clips)return false;
+    const auto &cpu=rig->clips[player.clip];const auto &gpu=palette->clips[player.clip];
+    SkinRenderer next{handle,0,0,player.sample.fraction};
+    if(cpu.frame_count!=gpu.frame_count||cpu.sample_rate!=gpu.sample_rate||
+       !skin_palette_frame(*palette,player.clip,player.sample.frame0,&next.frame_a)||
+       !skin_palette_frame(*palette,player.clip,player.sample.frame1,&next.frame_b))return false;
+    *out=next;return true;
 }
 bool skin_palette_frame(const SkinPalette &p, uint32_t clip, uint32_t local, uint32_t *absolute) {
     if (!absolute || !p.clips || clip >= p.clip_count)

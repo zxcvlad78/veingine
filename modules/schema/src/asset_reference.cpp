@@ -42,6 +42,13 @@ AssetReferenceResult request_path(const AssetKindCatalog *catalog,const Property
     *out={handle,type};return {};
 }
 }
+AssetReferenceResult asset_reference_native_admit(const assets::AssetKindCatalog *catalog,
+    assets::AssetTypeId expected,const void *tag){
+    const auto *server=assets::asset_kind_catalog_server(catalog);
+    if(server&&!assets::asset_server_can_mutate(server))return error(Status::request_failed,assets::ASSET_BUSY);
+    if(!assets::asset_type_matches(server,expected,tag))return error(Status::type_mismatch);
+    return {};
+}
 AssetReferenceResult asset_reference_request(const assets::AssetKindCatalog *catalog,const Property &p,
     const char *path,uint64_t variant,AssetReferenceLease *out,assets::AssetTypeId required){
     const auto admission=request_admission(catalog,out);

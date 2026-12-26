@@ -16,6 +16,11 @@ struct AssetReferenceResult {
     AssetReferenceStatus status{};
     assets::AssetError asset{}; // actual native error when applicable
 };
+// Cold native consumer admission before reading source/component data. Checks
+// owner thread and the declared payload tag; normal resolution still checks
+// the exact catalog mapping, including its registered loader context.
+AssetReferenceResult asset_reference_native_admit(const assets::AssetKindCatalog *,
+    assets::AssetTypeId,const void *type_tag);
 // Owner-thread cold resolve/request. required={} accepts the catalog's exact
 // native mapping; otherwise require the given owner/index. No implicit memory
 // asset fallback. The output must be empty and remains unchanged on failure or

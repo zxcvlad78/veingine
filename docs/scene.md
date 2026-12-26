@@ -583,3 +583,55 @@ runtime entity merely to render it. The sparse source components are useful
 where individual entities have independently authored paths that must be
 saved or replicated. The existing 100k render/update loop needs only the
 native dense runtime components.
+
+### Portable skeletal animation and native skin projection
+
+The optional sparse `animation::RigSource` is a single authored path and
+variant. Bind `rig_source_schema()` and `animation_player_schema()` to
+the actual scene ECS IDs. The dense AnimationPlayer schema shares its
+registration layout and common playback field descriptors with AtlasPlayer;
+only time, clip, rate, loop and playing are serialized.
+
+```lua
+return {
+  transform = {},
+  rig_source = { path = "motion.rig", variant = 7 },
+  animation_player = { clip = 0, time = 0, rate = 1, loop = true, playing = false }
+}
+```
+
+This example does not require that filename or a particular asset extension.
+Two explicit native catalogs on the same AssetServer can map
+`animation.rig` to the CPU RigData and GPU SkinPalette loaders respectively.
+Request the same reflected source through each catalog; there is no second
+authored palette path. CPU-only uses `rig_source_request/bind`. A renderer
+can use `skin_palette_source_request` and `skin_source_bind` to stage the
+actual CPU AnimationPlayer and derived SkinRenderer together. The latter
+validates both file-key leases, the active mesh's known ordered skeleton,
+joint count, matching source fingerprint and clip/sample compatibility.
+A rejected candidate does not change either component.
+
+The native hot path uses `animation_player_update` or dense
+`animation_update`, then `skin_renderer_sample` to translate the sampled
+local clip frames to a native absolute palette pose. The latter checks
+the sampled CPU revision and the two decoded source fingerprints, and
+leaves its output unchanged on failure. Veinbash's live actor visual
+update, attachment and corpse sampling use the same projection. It performs
+no path request, string comparison, copy of matrices or retain per player.
+The renderer still checks the mesh/palette and actual texel offsets at draw.
+
+The owner holds the strong CPU and GPU leases. For transactional hot swap,
+stage distinct key/variant candidates until both are ready, then release
+the old pair; optional immutable pins prevent publication into live handles.
+In-place AssetServer reload is not a two-resource transaction: after either
+revision changes, resample and revalidate the pair before drawing. The
+binding cannot undo a native resource already replaced by AssetServer.
+Legacy rigs with unknown layout can be sampled on CPU but are not accepted
+as a known-layout mesh/palette pair.
+
+The standalone `veingine_typed_skin_render_test` proves real Lua/ECSDB
+composition, independent disk and mounted package native registries, actual
+weighted GPU deformation, safe refusal of a same-joint-count different
+layout, same-layout mixed source revisions and failed decode/reload. This
+is a native preparation API and fixture, not automatic streaming, editor
+work, or asset synchronization over a network.

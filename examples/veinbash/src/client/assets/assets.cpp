@@ -557,9 +557,9 @@ bool client_assets_preload(ClientAssets *out,const char *scenario,const char *ma
         const auto *rig=static_cast<const animation::RigData *>(assets::asset_get(a.server,skin.rig,a.rig_type));
         const auto *palette=renderer3d::skin_palette_asset(a.server,skin.palette);
         const auto *body=static_cast<const renderer3d::Mesh3D *>(assets::asset_get(a.server,a.actors[i],a.mesh_type));
-        if(!rig||!palette||!body||body->joint_count!=rig->joint_count||rig->joint_count!=palette->joint_count||
+        if(!rig||!palette||!body||body->joint_count!=rig->joint_count||
            !assets::skeleton_layout_matches(body->skeleton,rig->layout)||
-           !assets::skeleton_layout_matches(rig->layout,palette->skeleton)||
+           !renderer3d::skin_palette_matches_rig(*palette,*rig)||
            skin.idle_clip>=rig->clip_count||skin.move_clip>=rig->clip_count)return false;
         skin.skeleton=rig->layout;
         const auto duration=[&](uint32_t clip,float *seconds){

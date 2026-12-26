@@ -3,6 +3,7 @@
 #include "veingine/assets/loader.hpp"
 
 namespace veingine::animation {
+inline constexpr char rig_asset_kind[]="animation.rig";
 // Legacy little-endian codec (unknown skeleton identity):
 // u32 joint_count, u32 clip_count;
 // joint_count records of u32 parent + 12 f32 inverse bind (row-major);

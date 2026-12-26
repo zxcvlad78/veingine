@@ -267,3 +267,15 @@ ready pair (or a static texture alone). This extends the schemas for new
 compositions without changing the existing ECSDB wire format or old
 registry signatures. It does not expose a new asset download command or an
 automatic Lua/C# host binding.
+
+### Authored skeletal animation composition
+
+`rig_source` (path + variant) and `animation_player` (time, clip, rate,
+loop, playing) are actual sparse/dense native ECS component descriptors, not
+a parallel serialization structure. Runtime rig handles, sample indices,
+revision and the derived SkinRenderer are deliberately excluded from wire.
+The same field can resolve the native CPU rig and GPU palette through two
+catalogs on the receiving AssetServer. The native caller stages and checks
+the mesh layout, source fingerprint and both leases before publishing the
+runtime pair. CPU-only consumers use the same source and player schema.
+See [Scene](scene.md) for a Lua example and reload/lifecycle constraints.

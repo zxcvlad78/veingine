@@ -18,6 +18,7 @@ struct AnimationPlayer {
     bool playing{true};
     bool ready{};
 };
+inline constexpr ecs::EcsComponentDesc animation_player_storage{sizeof(AnimationPlayer),alignof(AnimationPlayer),ecs::ECS_ARCHETYPE};
 ecs::EcsStatus animation_register(ecs::EcsWorld *, ecs::EcsComponent *);
 bool animation_player_update(AnimationPlayer *, const assets::AssetServer *,
                              assets::AssetTypeId, double dt);
@@ -25,6 +26,8 @@ bool animation_player_update(AnimationPlayer *, const assets::AssetServer *,
 // Unavailable/stale rigs clear readiness. dt must be finite and nonnegative.
 bool animation_update(ecs::EcsWorld *, ecs::EcsComponent, const assets::AssetServer *,
                       assets::AssetTypeId, double dt);
+// Ready rig of the exact sampled revision. Borrowed until asset mutation.
+const RigData *animation_player_rig(const AnimationPlayer &,const assets::AssetServer *,assets::AssetTypeId);
 // Borrowed only until asset mutation; call after the player update and do not
 // mutate its rig/clip/time/sample before consuming the view.
 bool animation_player_palette(const AnimationPlayer &, const assets::AssetServer *,

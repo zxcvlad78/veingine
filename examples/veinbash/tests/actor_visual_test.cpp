@@ -28,7 +28,7 @@ constexpr an::AffineMatrix identity{{1,0,0,0,0,1,0,0,0,0,1,0}};
 constexpr an::Joint joint{an::root_joint,identity};
 constexpr an::AffineMatrix frames[]{identity,identity};
 constexpr an::Clip clips[]{{2,2,frames},{2,2,frames}};
-constexpr r::SkinClip palette_clips[]{{0,2},{2,2}};
+constexpr r::SkinClip palette_clips[]{{0,2,2},{2,2,2}};
 template<typename T> static a::AssetError decoded(a::AssetArena *arena,const T &value,void **out){
     auto *p=static_cast<T *>(a::asset_allocate(arena,sizeof(T),alignof(T)));
     if(!p)return {a::asset_allocation_status(arena),0};
@@ -40,12 +40,12 @@ static a::SkeletonLayoutId skeleton(){
     check(a::skeleton_layout_decode({bind,sizeof(bind)},1,&id),"fixture skeleton");
     return id;
 }
-static a::AssetError rig(const a::AssetInput &,a::AssetArena *arena,void *,void **out){
-    return decoded(arena,an::RigData{1,2,&joint,clips,skeleton()},out);
+static a::AssetError rig(const a::AssetInput &input,a::AssetArena *arena,void *,void **out){
+    return decoded(arena,an::RigData{1,2,&joint,clips,skeleton(),input.size,a::crc32c(input.bytes,input.size)},out);
 }
-static a::AssetError palette(const a::AssetInput &,a::AssetArena *arena,void *,void **out){
+static a::AssetError palette(const a::AssetInput &input,a::AssetArena *arena,void *,void **out){
     // CPU fixture has valid timing metadata, no graphics context or GL handles.
-    return decoded(arena,r::SkinPalette{0,0,1,4,2,palette_clips,skeleton()},out);
+    return decoded(arena,r::SkinPalette{0,0,1,4,2,palette_clips,skeleton(),input.size,a::crc32c(input.bytes,input.size)},out);
 }
 static a::AssetHandle request(a::AssetServer *server,a::AssetTypeId type,const char *key){
     const char byte{};a::AssetHandle handle{};

@@ -4,9 +4,8 @@
 #include <math.h>
 
 namespace veingine::animation {
-static constexpr ecs::EcsComponentDesc player_desc{sizeof(AnimationPlayer),alignof(AnimationPlayer),ecs::ECS_ARCHETYPE};
 ecs::EcsStatus animation_register(ecs::EcsWorld *world, ecs::EcsComponent *out) {
-    return ecs::ecs_register(world,player_desc,out);
+    return ecs::ecs_register(world,animation_player_storage,out);
 }
 static bool update_player(AnimationPlayer &p, const assets::AssetServer *server, assets::AssetTypeId type,
                           double dt) {
@@ -38,7 +37,7 @@ bool animation_player_update(AnimationPlayer *p,const assets::AssetServer *serve
 bool animation_update(ecs::EcsWorld *world,ecs::EcsComponent id,const assets::AssetServer *server,
                       assets::AssetTypeId type,double dt) {
     using namespace ecs;
-    if (!ecs_component_matches(world,id,player_desc) ||
+    if (!ecs_component_matches(world,id,animation_player_storage) ||
         !assets::asset_type_matches(server,type,rig_asset_type_tag()) || !isfinite(dt) || dt < 0)
         return false;
     EcsQuery query{};
@@ -53,15 +52,19 @@ bool animation_update(ecs::EcsWorld *world,ecs::EcsComponent id,const assets::As
     }
     return status == ECS_END;
 }
-bool animation_player_palette(const AnimationPlayer &p,const assets::AssetServer *server,
-                              assets::AssetTypeId type,PaletteView *out) {
-    if (!out || !p.ready || !assets::asset_type_matches(server,type,rig_asset_type_tag()))
-        return false;
+const RigData *animation_player_rig(const AnimationPlayer &p,const assets::AssetServer *server,
+                                    assets::AssetTypeId type) {
+    if (!p.ready || !assets::asset_type_matches(server,type,rig_asset_type_tag()))
+        return nullptr;
     assets::AssetInfo info{};
     if (assets::asset_info(server,p.rig,&info) != assets::ASSET_OK ||
         info.state != assets::ASSET_READY || info.revision != p.revision)
-        return false;
-    const auto *rig = static_cast<const RigData *>(assets::asset_get(server,p.rig,type));
+        return nullptr;
+    return static_cast<const RigData *>(assets::asset_get(server,p.rig,type));
+}
+bool animation_player_palette(const AnimationPlayer &p,const assets::AssetServer *server,
+                              assets::AssetTypeId type,PaletteView *out) {
+    const auto *rig=animation_player_rig(p,server,type);
     return rig && rig_palette(*rig,p.clip,p.sample,out);
 }
 } // namespace veingine::animation

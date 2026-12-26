@@ -202,12 +202,8 @@ template<typename Attachment> bool attachment_matches(ecs::EcsWorld *world,const
        m->material.owner==expected->material.owner&&m->material.slot==expected->material.slot&&m->material.generation==expected->material.generation);
 }
 bool palette_sample(const ClientAssets &assets,const ActorSkinAsset &skin,const animation::AnimationPlayer &player,
-                    uint32_t *a,uint32_t *b){
-    const auto *palette=r3::skin_palette_asset(assets.server,skin.palette);
-    const auto *rig=static_cast<const animation::RigData *>(assets::asset_get(assets.server,skin.rig,assets.rig_type));
-    return palette&&rig&&assets::skeleton_layout_matches(skin.skeleton,rig->layout)&&
-           assets::skeleton_layout_matches(skin.skeleton,palette->skeleton)&&player.ready&&r3::skin_palette_frame(*palette,player.clip,player.sample.frame0,a)&&
-           r3::skin_palette_frame(*palette,player.clip,player.sample.frame1,b);
+                    r3::SkinRenderer *pose){
+    return r3::skin_renderer_sample(assets.server,assets.rig_type,player,skin.palette,skin.skeleton,pose);
 }
 // Initial attachment and a live-to-dead transition share one authored static
 // pose. Loading a save never advances authoritative time just to lie a body down.
@@ -219,8 +215,7 @@ bool corpse_pose(const ClientAssets &assets,const ActorSkinAsset &skin,VisualMot
     if(skin.corpse_clip!=UINT32_MAX){
         player.clip=skin.corpse_clip;player.time=skin.corpse_time;player.rate=1;
         if(!animation::animation_player_update(&player,assets.server,assets.rig_type,0))return false;
-        uint32_t f0{},f1{};if(!palette_sample(assets,skin,player,&f0,&f1))return false;
-        pose={skin.palette,f0,f1,player.sample.fraction};
+        if(!palette_sample(assets,skin,player,&pose))return false;
         scene::Quaternion q{};if(!body_rotation(root.rotation,m.yaw,&q))return false;
         const float sn=sinf(skin.corpse_roll*.5f),cs=cosf(skin.corpse_roll*.5f);
         body.rotation={q.x*cs+q.y*sn,q.y*cs-q.x*sn,q.z*cs+q.w*sn,q.w*cs-q.z*sn};
@@ -328,8 +323,8 @@ bool advance_pose(const ClientAssets &assets,const ActorSkinAsset &skin,VisualMo
     if(action.contact&&!moved)m.blending=false;
     if(!animation::animation_player_update(&player,assets.server,assets.rig_type,(action.synchronized&&!moved)?0:dt)){fprintf(stderr,"Animation sample failed: clip=%u rate=%g t=%g\n",player.clip,player.rate,player.time);return false;}
     if(!moved&&action.exact_frame!=UINT32_MAX)player.sample={action.exact_frame,action.exact_frame,0};
-    uint32_t f0{},f1{};if(!palette_sample(assets,skin,player,&f0,&f1)){fprintf(stderr,"Palette sample failed\n");return false;}
-    pose={skin.palette,f0,f1,player.sample.fraction};
+    if(!palette_sample(assets,skin,player,&pose)){fprintf(stderr,"Palette sample failed\n");return false;}
+    const uint32_t f0=pose.frame_a,f1=pose.frame_b;
     if(m.blending){
         m.fade_elapsed+=float(dt);
         const float blend=fminf(1,m.fade_elapsed/skin.transition_seconds);
@@ -425,7 +420,7 @@ bool actor_visual_footfalls(const PresentationWorld &p,const ActorVisualComponen
 bool actor_visual_register_proxy(ecs::EcsWorld *world,ActorVisualComponents *out,ecs::EcsComponent lod){
     if(!out)return false;
     const ecs::EcsComponentDesc defs[]{
-        {sizeof(animation::AnimationPlayer),alignof(animation::AnimationPlayer),ecs::ECS_ARCHETYPE},
+        animation::animation_player_storage,
         {sizeof(VisualMotion),alignof(VisualMotion),ecs::ECS_ARCHETYPE},
         {sizeof(WearableVisual),alignof(WearableVisual),ecs::ECS_ARCHETYPE},
         {0,1,ecs::ECS_ARCHETYPE},
@@ -452,8 +447,8 @@ bool actor_visual_attach_proxy(ecs::EcsWorld *world,const r3::RenderComponents &
     state.yaw=skin.forward_yaw;state.definition=definition;state.root_rotated=!identity_rotation(root_rotation);
     animation::AnimationPlayer player{};player.rig=skin.rig;player.clip=skin.idle_clip;
     if(!animation::animation_player_update(&player,assets.server,assets.rig_type,0))return false;
-    r3::SkinRenderer render_pose{skin.palette,0,0,player.sample.fraction};
-    if(!palette_sample(assets,skin,player,&render_pose.frame_a,&render_pose.frame_b))return false;
+    r3::SkinRenderer render_pose{};
+    if(!palette_sample(assets,skin,player,&render_pose))return false;
     scene::Transform body_transform{};
     if(!body_rotation(root_rotation,state.yaw,&body_transform.rotation)||
        (corpse&&(!corpse_pose(assets,skin,state,player,root,body_transform,render_pose)||

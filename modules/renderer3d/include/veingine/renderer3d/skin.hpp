@@ -4,9 +4,10 @@
 #include "veingine/assets/server.hpp"
 #include "veingine/graphics/types.hpp"
 #include "veingine/renderer3d/mesh.hpp"
-#include "veingine/animation/rig.hpp"
+#include "veingine/animation/player.hpp"
 
 namespace veingine::renderer3d {
+struct SkinRenderer;
 struct SkinClip {
     uint32_t first_frame, frame_count;
     float sample_rate{}; // actual native VRIG clip timing, retained without CPU matrices
@@ -17,11 +18,20 @@ struct SkinPalette {
     uint32_t texture{}, buffer{}, joint_count{}, frame_count{}, clip_count{};
     const SkinClip *clips{};
     assets::SkeletonLayoutId skeleton{};
+    uint64_t source_size{};
+    uint32_t source_crc32c{};
 };
 const void *skin_palette_asset_type_tag();
 assets::AssetLoader skin_palette_asset_loader();
 // The palette is borrowed from the resource server until its next mutation.
 const SkinPalette *skin_palette_asset(const assets::AssetServer *, assets::AssetHandle);
+// Native rig/palette derived from the same source fingerprint and known layout.
+// Fingerprint detects accidental revision mismatch, not malicious tampering.
+bool skin_palette_matches_rig(const SkinPalette &,const animation::RigData &);
+// Resolve a current sampled CPU player to actual absolute GPU frame indices.
+// Does not mutate out on failure; caller must retain both native resources.
+bool skin_renderer_sample(const assets::AssetServer *,assets::AssetTypeId rig_type,
+    const animation::AnimationPlayer &,assets::AssetHandle palette,assets::SkeletonLayoutId expected,SkinRenderer *);
 bool skin_palette_frame(const SkinPalette &, uint32_t clip, uint32_t local_frame, uint32_t *absolute);
 bool skin_palette_offsets(const SkinPalette &, uint32_t joint_count, uint32_t first, uint32_t second,
                           float fraction, uint32_t *texel_a, uint32_t *texel_b);
