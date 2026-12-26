@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
+#include <stdlib.h>
 
 namespace veingine::physics {
 namespace {
@@ -89,10 +90,36 @@ void release_runtime(){
 }
 
 
+// The native Body user-data low word remains the root slot; the upper
+// word is a one-based dense sensor index. The optional list grows only
+// with actual sensors, not the full configured rigid-body capacity.
+bool reserve_sensor(Context &c){
+    if(c.sensor_count<c.sensor_capacity)return true;
+    if(c.sensor_count>=c.capacity)return false;
+    const uint32_t next=c.sensor_capacity?(c.sensor_capacity>c.capacity/2?c.capacity:2*c.sensor_capacity):1u;
+    auto *slots=static_cast<uint32_t *>(realloc(c.sensor_slots,size_t(next)*sizeof(uint32_t)));
+    if(!slots)return false;
+    c.sensor_slots=slots;c.sensor_capacity=next;return true;
+}
+void remove_sensor(Context &c,uint32_t slot){
+    if(!c.sensor_count)return;
+    auto &b=c.system.GetBodyInterface();
+    const auto packed=b.GetUserData(c.slots[slot]);
+    const uint32_t index=uint32_t(packed>>32);
+    if(!index)return;
+    if(index>c.sensor_count||c.sensor_slots[index-1]!=slot){c.failed=true;return;}
+    const auto moved=c.sensor_slots[--c.sensor_count];
+    if(moved!=slot){
+        if(!valid_slot(c,moved)){c.failed=true;return;}
+        c.sensor_slots[index-1]=moved;
+        b.SetUserData(c.slots[moved],(uint64_t(index)<<32)|moved);
+    }
+}
 void remove(void *opaque,uint32_t slot){
     auto &c=*static_cast<Context *>(opaque);
     if(slot>=c.capacity||c.slots[slot].IsInvalid())return;
     auto &b=c.system.GetBodyInterface();
+    remove_sensor(c,slot);
     b.RemoveBody(c.slots[slot]);
     b.DestroyBody(c.slots[slot]);
     c.slots[slot]=JPH::BodyID();
@@ -102,6 +129,7 @@ void destroy(void *opaque){
     auto *c=static_cast<Context *>(opaque);
     for(uint32_t i=0;i<c->capacity;++i)remove(c,i);
     auto *slots=c->slots;
+    free(c->sensor_slots);
     delete c;delete[] slots;
     release_runtime();
 }
@@ -139,7 +167,7 @@ void *create(const PhysicsConfig &cfg){
 bool add(void *opaque,uint32_t slot,const RigidBody3D &body,const Collider3D &collider,
          const BodyState3D &state,bool sensor){
     auto &c=*static_cast<Context *>(opaque);
-    if(slot>=c.capacity||valid_slot(c,slot)||sensor||!physics_body_valid(body,collider))return false;
+    if(c.failed||slot>=c.capacity||valid_slot(c,slot)||!physics_body_valid(body,collider)||(sensor&&!reserve_sensor(c)))return false;
     try{
         JPH::RefConst<JPH::Shape> native_shape;
         if(!primitive(collider,[&]<class S>(auto... args){native_shape=new S(args...);return true;}))return false;
@@ -147,16 +175,17 @@ bool add(void *opaque,uint32_t slot,const RigidBody3D &body,const Collider3D &co
             body.motion==Motion3D::kinematic_body?JPH::EMotionType::Kinematic:JPH::EMotionType::Static;
         JPH::BodyCreationSettings settings(native_shape,position(state.pose.translation),
             rotation(state.pose.rotation),motion,layer(body.group,body.mask));
-        settings.mUserData=slot;
+        settings.mUserData=uint64_t(slot)|(sensor?(uint64_t(c.sensor_count+1)<<32):0);
+        settings.mIsSensor=sensor;
         settings.mFriction=body.friction;settings.mRestitution=body.restitution;
         settings.mLinearDamping=body.linear_damping;settings.mAngularDamping=body.angular_damping;
-        settings.mLinearVelocity=vec(state.velocity.linear);
-        settings.mAngularVelocity=vec(state.velocity.angular);
         // Keep Jolt's clamp above the core's authored bound, so a native
         // overflow cannot masquerade as an accepted speed at that bound.
         settings.mMaxLinearVelocity=2.f*c.limits.max_linear_speed;
         settings.mMaxAngularVelocity=2.f*c.limits.max_angular_speed;
         if(motion==JPH::EMotionType::Dynamic){
+            settings.mLinearVelocity=vec(state.velocity.linear);
+            settings.mAngularVelocity=vec(state.velocity.angular);
             settings.mOverrideMassProperties=JPH::EOverrideMassProperties::CalculateInertia;
             settings.mMassPropertiesOverride.mMass=body.mass;
         }
@@ -164,7 +193,9 @@ bool add(void *opaque,uint32_t slot,const RigidBody3D &body,const Collider3D &co
         const auto id=b.CreateAndAddBody(settings,motion==JPH::EMotionType::Dynamic?
             JPH::EActivation::Activate:JPH::EActivation::DontActivate);
         if(id.IsInvalid())return false;
-        c.slots[slot]=id;return true;
+        c.slots[slot]=id;
+        if(sensor)c.sensor_slots[c.sensor_count++]=slot;
+        return true;
     }catch(...){return false;}
 }
 bool write(void *opaque,uint32_t slot,const BodyState3D &state){
@@ -187,6 +218,7 @@ bool read(void *opaque,uint32_t slot,BodyState3D *out){
 }
 bool step(void *opaque,float seconds){
     auto &c=*static_cast<Context *>(opaque);
+    if(c.failed)return false;
     bool ok=false;
 #if defined(JPH_ENABLE_ASSERTS)
     native_update_active=true;
@@ -216,10 +248,10 @@ Backend3D jolt_backend(){
     using namespace jolt_detail;
     Backend3D backend{};
     backend.version=physics_backend_abi;backend.size=sizeof(Backend3D);
-    backend.capabilities=physics_rays|physics_loads|physics_solver_resources|physics_sweeps|physics_volume_queries;
+    backend.capabilities=physics_rays|physics_loads|physics_solver_resources|physics_sweeps|physics_volume_queries|physics_sensors;
     backend.create=create;backend.destroy=destroy;backend.add=add;backend.remove=remove;
     backend.write=write;backend.read=read;backend.step=step;backend.raycast=raycast;backend.apply_load=apply_load;
-    backend.sweep=sweep;backend.query_overlap=query_overlap;
+    backend.sweep=sweep;backend.query_overlap=query_overlap;backend.overlaps=overlaps;
     return backend;
 }
 } // namespace veingine::physics

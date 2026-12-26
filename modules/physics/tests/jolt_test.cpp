@@ -15,7 +15,7 @@ static void collision(){
     auto f=fixture();
     const auto backend=p::jolt_backend();
     check(p::physics_backend_valid(backend)&&backend.capabilities==(p::physics_rays|p::physics_loads|
-        p::physics_solver_resources|p::physics_sweeps|p::physics_volume_queries),"Jolt capability table matches actual implementation");
+        p::physics_solver_resources|p::physics_sweeps|p::physics_volume_queries|p::physics_sensors),"Jolt capability table matches actual implementation");
     check(!p::physics_create(f.ecs,f.scene,f.ids,config(8),backend),"missing solver resources refused");
     auto invalid=jolt_config(8);invalid.solver_resources.max_body_pairs=0;
     check(!p::physics_create(f.ecs,f.scene,f.ids,invalid,backend),"partial native resources refused");
@@ -48,7 +48,7 @@ static void collision(){
     check(!ray(w,{0,5,0},{0,-1,0},2,2).hit,"ray excludes disallowed layers");
     check(ray(w,{9,2,0},{9,-1,0},high,high).entity==floor,"actual static floor ray");
     p::PhysicsHit3D sensor_hit{};
-    check(p::physics_raycast(w,{{0,5,0},{0,-1,0},high,high,p::SensorRayMode::only},&sensor_hit).status==p::PhysicsStatus::unsupported&&
+    check(p::physics_raycast(w,{{0,5,0},{0,-1,0},high,high,p::SensorRayMode::only},&sensor_hit).status==p::PhysicsStatus::ok&&
           !sensor_hit.hit,"no false sensor hits");
     const auto stats=p::physics_stats(w);
     auto transform=pose(f,kin);transform.translation.x=-4;
@@ -168,8 +168,9 @@ static void queries(){
     check(p::physics_query_overlap(w,v,nullptr,0,&count).status==p::PhysicsStatus::query_capacity&&count==77,"zero capacity actual hit");
     auto invalid=v;invalid.shape.dimensions.x=-1;
     check(p::physics_query_overlap(w,invalid,unchanged,2,&count).status==p::PhysicsStatus::invalid&&count==77,"invalid volume");
-    invalid=v;invalid.sensors=p::SensorRayMode::include;
-    check(p::physics_query_overlap(w,invalid,unchanged,2,&count).status==p::PhysicsStatus::unsupported,"sensors not yet advertised");
+    invalid=v;invalid.sensors=p::SensorRayMode::only;
+    check(p::physics_query_overlap(w,invalid,unchanged,2,&count).status==p::PhysicsStatus::ok&&!count,"sensor-only empty when no sensors");
+    count=77;
     p::PhysicsHit3D untouched{wall,.8f,{}, {},true,false};
     auto invalid_cast=q;invalid_cast.rotation={0,0,0,0};
     check(p::physics_sweep(w,invalid_cast,&untouched).status==p::PhysicsStatus::invalid&&untouched.fraction==.8f,"invalid cast atomic");

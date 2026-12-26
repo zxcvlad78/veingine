@@ -14,8 +14,10 @@
   capacity failure preflight/rollback и real 100k comparison.
 - [x] Jolt: native fixed-pose volumes/sweeps, exact filters/ignore, bounded
   transactional result, shared primitive interior witness; differential test.
+- [x] Jolt: primitive sensors, final-pose raw overlap and Begin/Persist/End,
+  common filters and bounded atomic history.
 - [ ] Jolt: расширять заявленные capabilities только реальными операциями
-  (sensor overlap, CCD, contacts с настоящими
+  (CCD, contacts с настоящими
   нормалями/импульсами, constraints, compound/mesh assets). Уменьшить
   overhead adapter на 100k, измерить активную нагрузку, shared geometry,
   multithread scheduling в общем CPU budget. Bullet/Box2D сохраняются.

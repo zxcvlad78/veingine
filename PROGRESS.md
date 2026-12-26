@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V187 — Jolt 3D queries (26.12.2026). Ранее записанные
+Текущий проверенный срез: V188 — Jolt 3D sensors (26.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -14,11 +14,11 @@
 - 2D/3D renderer, atlas/skeleton animation, batching/instancing, culling,
   CSM, UI и пространственный звук. Editor существует, развитие отложено.
 - Опциональные реальные Bullet 3D и Box2D 2.4 2D с query/contacts/sensors,
-  constraints/CCD/compound/asset geometry; Jolt 5.7.0 — opt-in 3D backend, primitive sweeps/volumes;
-  sensors, contacts, CCD, constraints и mesh/compound ещё не реализованы.
+  constraints/CCD/compound/asset geometry; Jolt 5.7.0 — opt-in 3D backend, primitive sweeps/volumes/sensors;
+  public contact manifold, CCD, constraints и mesh/compound ещё не реализованы.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний verified build: 86/86 CPU, 86/86 ASan/UBSan, 3/3 реальный
+- Последний verified build: 87/87 CPU, 87/87 ASan/UBSan, 3/3 реальный
   SDL/Mesa GL. Видеокарта владельца и текущий бинарник не затронуты.
 
 ### 26 декабря 21:11 — V185: native work budget для LuaJIT
@@ -155,3 +155,65 @@
   disabled. No owner GPU, .NET rerun, Win/macOS/WAN; stable owner binary
   unchanged. Next native sensor/overlap lifecycle, real contacts only
   once impulse semantics established; later other Jolt capabilities and Lua.
+
+
+### 26 декабря 22:42 — V188: Jolt native sensors / overlap lifecycle
+
+- Native `BodyCreationSettings::mIsSensor` для реальных box/sphere/capsule:
+  нет физической response constraint, динамические тела сохраняют скорость.
+  После интеграции native broadphase + реальная Boolean narrowphase из V187;
+  не использовать callback до solver как финальный contact. Общая политика
+  3D: хотя бы одно dynamic; sleeping dynamic учитывается, static/kinematic-only
+  не создают пары, mutual full 32-bit masks, sensor/sensor ровно одна пара.
+  Дискретный проход целиком между шагами не создаёт выдуманных events.
+- Dense native sensor slots растут с реальным числом sensors (4B/slot
+  capacity), one-based index в старшем слове native Body user data,
+  root slot в младшем. Swap removal O(1), exact native ID + ECS generation.
+  Нет выделяемого sensor массива в мирах без sensors; high-water capacity
+  переиспользуется. Shared `SensorRayMode` для ray/sweep/volume, ignore
+  сохраняется. Raw query без истории, optional max_overlap_pairs,
+  canonical Begin/Persist/End и атомарная публикация в существующем core.
+  ABI11 без изменения, unsupported physical manifold/impulse, CCD,
+  constraints, mesh/compound не объявлены.
+- Regression: первое реальное x=-.55, два Persist, End при x=.95,
+  30m/s без response. Два moving bodies сохраняют ±36m/s. Граница,
+  separated sphere AABB, mask edit, native query modes, sensor/sensor
+  dedup, native slot swap, generation reuse, stale, kinematic sensor into
+  sleeping body, toggling solid, discrete skip, history capacity сохраняет
+  ECS pose/velocity/load. Dense oracle обнаружил некорректный прямой fixture
+  c nonzero kinematic velocity (core уже запрещает); исправлен fixture и
+  Jolt native initialization только для dynamic, как Bullet.
+- Independent native exhaustive narrowphase: 10k solid + 10k mixed
+  sensor-selector volume queries, 2820/1636 solid and 1690/7263 mixed/
+  boundary roots, zero mismatches; 15 actual sensor pairs verified
+  independently, no duplicate. Standalone Jolt 3/3 (0.17s);
+  aggregate Werror 87/87 (19.84s), ASan/UBSan 87/87 (24.33s) with instrumented
+  official SDK, LSan not verified; actual demo 5/5 (0.37s).
+- Serial pinned Release Cloud, 10k real dynamic spheres + floor, 180 ticks:
+  same new Jolt binary, two runs with 0 vs 10k real trigger spheres.
+  Fixed-step median of run p50/p95: 1.881/13.543ms vs 9.766/29.692ms.
+  Native solver median 3.55 vs 6.45µs (settled-heavy), adapter/consumer
+  median 1.631 vs 8.844ms. Core 2371880 vs 5234080B, peak RSS range
+  22988–23012 vs 35492–35496 KiB. Dense native index 65536B capacity
+  for 10000 sensors (outside core stats). Both sensor runs exact 10000 Begin,
+  1330006 Persist, 0 End, 10000 final verified overlaps. More work, not
+  a baseline speedup, cannot claim 60Hz p95 or whole-game FPS.
+- 100k dynamic spheres + floor + 1000 real sensors, 180 ticks, same Release
+  serial pinned Cloud fixture, one process/backend. Both exactly 1000 Begin,
+  133006 Persist, 0 End, 1000 verified final overlap IDs. Jolt p50/p95
+  27.124/225.022ms vs Bullet287.519/351.209ms; core23717632B equal,
+  peak RSS166304 vs318148KiB. Native Jolt sensor index 4096B capacity,
+  solver10.12µs vs266.68ms median, adapter/consumer23.20 vs20.67ms median.
+  Settled-heavy; no active 100k or 60Hz claim, adapter remains bottleneck.
+- Cloud окружение восстановлено из проверенных source/deps архивов, обе
+  Jolt 5.7.0 SDK сборки пересобраны; sanitizer symbols проверены. Actual
+  SDL/Mesa GL 3/3 (0.33s), 11 skin RGBA exact V187, menu 0/614400 и full
+  49/1024000 differing RGB pixels; screenshot viewed, no art change.
+  9 timber/27.70s, 9 contacts/99 particles, 121 starts min588.279ms software
+  GL cap60. Dedicated60 ticks2405 entities/dropped0, transport disabled.
+  Fresh Release physics-OFF build; binary hashes differ from previous
+  Cloud build (no claim of bit reproducibility); owner binary unchanged.
+  No owner GPU, .NET rerun, Win/macOS/WAN. Public Jolt solver contact
+  impulses remain unsupported: pre-solver callback cannot expose actual
+  post-solver impulse; don't fabricate. Next real constraints/CCD policy
+  or a proven native post-solver API, adapter scale profiling, Lua query.

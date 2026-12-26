@@ -99,7 +99,8 @@ failures are not promised to be recoverable.
 | Bilateral 32-bit collision masks and native closest ray | implemented | implemented |
 | Forces, torque, linear/angular impulses | implemented | implemented |
 | Solver resource configuration | explicit Jolt budget | existing Bullet policy |
-| Public contact manifold/events, sensor overlaps | not yet implemented | implemented |
+| Public contact manifold/events | not yet implemented | implemented |
+| Actual non-response sensors, raw overlaps and lifecycle | implemented for primitive bodies | implemented |
 | Constraints, convex/triangle mesh, compound | not yet implemented | implemented |
 | Fixed-orientation primitive sweeps and fixed-pose volumes | implemented for primitive bodies | implemented |
 | Continuous collision detection (CCD) | not yet implemented | implemented |
@@ -128,8 +129,33 @@ Both query forms preserve full bilateral 32-bit groups/masks, exact ignored
 body identity and committed native poses. Overlap emits roots once, stops
 when the bounded core visitor rejects another result, and uses the existing
 transactional `PhysicsConfig::max_query_hits` scratch/ordered ECS results.
-No per-body query table or visitor allocation. Sensor include/only remain
-unsupported until actual sensors are implemented; no proxy behavior.
+No per-body query table or visitor allocation. Ray, sweep and volume use
+the same native sensor selector: exclude, include or only.
+
+## Actual sensors
+
+The same sparse ECS sensor tag controls native Jolt `mIsSensor` on static,
+kinematic and dynamic rigid bodies. Jolt omits physical response constraints
+for sensor pairs. The adapter does not publish pre-solver contact callbacks
+as final overlaps. After integration, the sparse native sensor index
+enumerates candidates through the real broadphase and reuses the actual
+Boolean volume geometry test above. At least one body must be dynamic;
+sleeping dynamics are eligible. Static/kinematic-only pairs are excluded,
+matching the existing Bullet policy. Mutual authored 32-bit masks are
+applied. Sensor/sensor pairs are visited once, regardless of iteration order.
+A body traversing the entire region between fixed samples does not produce
+a fictitious swept trigger.
+
+Native user data stores the root slot and one-based dense sensor index.
+The latter is an internal derived index repaired on removal by swap-and-pop.
+No additional per-body slot table is allocated in worlds that never contain
+sensors; the optional array grows geometrically with actual sensor count
+and retains its high-water capacity for reuse. All native slot/generation
+resolution and pair-history publication remain in the common ECS core.
+`max_overlap_pairs=0` keeps raw queries available but does not allocate
+history. A bounded history overflow faults the world before ECS transforms,
+velocities or pending loads are published. No public physical contact
+manifolds or contact impulses are claimed here.
 
 ## Standalone and comparison demo
 
@@ -147,7 +173,8 @@ Bullet and Jolt, then selects Jolt with `--jolt` and explicit
 `--solver-pairs`, `--solver-contacts`, `--solver-scratch-kib`. It validates
 all dynamic body heights and velocities on the same real ECS fixed schedule.
 The Jolt mode reports public floor-contact counts as unavailable rather than
-fabricating them. It also supports `--sweep-probes`, `--volume-probes` and
+fabricating them. It also supports `--sensor-stride` (primitive trigger zones),
+`--sweep-probes`, `--volume-probes` and
 `--volume-broad-repeats` on the same settled native ECS fixture. See [physics.md](physics.md) for Bullet-only demo modes.
 
 ## Measured isolated ECS workload (26 December 2026)
@@ -206,3 +233,32 @@ sweep p50/p95 1.90/2.34 µs; local volume 0.51/0.79 µs; broad volume
 (one result scratch row per capacity; not per-frame allocation).
 The fixed tick p50/p95 25.47/201.52 ms still misses 60 Hz. These are isolated
 CPU queries over settled geometry, not fully active simulation or game FPS.
+
+## Native sensor measurements (V188)
+
+Release actual ECS demo, serial pinned Cloud CPU, 180 fixed ticks with
+20 warmup ticks excluded. 10,000 dynamic spheres + floor with zero sensors
+versus the same dynamic bodies plus 10,000 real static trigger spheres;
+two processes each, counterbalanced. Median of per-run percentiles:
+
+| Workload | Fixed step p50 / p95 | Core bytes | Peak process RSS range |
+|---|---:|---:|---:|
+| 10k dynamic, no sensors | 1.881 / 13.543 ms | 2,371,880 | 22,988–23,012 KiB |
+| 10k dynamic + 10k sensors | 9.766 / 29.692 ms | 5,234,080 | 35,492–35,496 KiB |
+
+Both sensor runs observed exactly 10,000 Begin, 1,330,006 Persist and no
+End events, with all 10,000 final overlap identities checked.
+The optional native index capacity is 16,384 slots / 65,536 bytes, outside
+core accounting. The sensor workload adds real work and native bodies;
+no claim of a speedup versus the no-sensor case.
+
+One further actual comparison used 100,000 dynamic spheres + floor and
+1,000 static zone sensors (stride 100), same ECS/geometry/ticks, Jolt explicit
+500,000 candidate pairs, 200,000 contact constraints and 64 MiB scratch.
+Both produced exactly 1,000 Begin, 133,006 Persist, zero End, and all 1,000
+final native pair identities verified. Jolt p50/p95 27.124/225.022 ms,
+Bullet 287.519/351.209 ms; process peak RSS 166,304 vs 318,148 KiB, core
+bytes equal 23,717,632. Jolt native sensor index capacity 1,024 / 4,096 B.
+Most median steps are settled; solver p50 10.12 µs vs 266.68 ms,
+adapter/consumer 23.20 vs 20.67 ms. A single run per backend, not fully
+active 100k simulation, neither in 60Hz budget, not whole-game FPS.

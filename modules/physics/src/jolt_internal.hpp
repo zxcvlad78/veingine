@@ -37,6 +37,9 @@ inline scene::Quaternion engine_rotation(JPH::QuatArg q){return {q.GetX(),q.GetY
 struct Context {
     uint32_t capacity{};
     JPH::BodyID *slots{};
+    uint32_t *sensor_slots{};
+    uint32_t sensor_count{},sensor_capacity{};
+    bool failed{};
     PhysicsLimits3D limits{};
     LayerPair pair_filter{};
     // One conservative broadphase layer: no assumption about authored
@@ -50,9 +53,9 @@ struct Context {
 
 inline bool valid_slot(const Context &c,uint32_t slot){return slot<c.capacity&&!c.slots[slot].IsInvalid();}
 inline bool body_slot(const Context &c,const JPH::Body &body,uint32_t *out){
-    const auto slot=body.GetUserData();
+    const auto slot=uint32_t(body.GetUserData());
     if(slot>=c.capacity||c.slots[slot]!=body.GetID())return false;
-    *out=uint32_t(slot);return true;
+    *out=slot;return true;
 }
 // Use identical native shape dimensions for retained bodies and temporary queries.
 // The callback chooses the lifetime: retained heap shape or embedded stack shape.
@@ -67,4 +70,5 @@ template<class F> bool primitive(const Collider3D &c,F callback){
 bool raycast(void *,const Ray3D &,BackendHit3D *);
 bool sweep(void *,const Sweep3D &,uint32_t,BackendHit3D *);
 bool query_overlap(void *,const OverlapQuery3D &,uint32_t,BackendVolumeVisitor,void *);
+bool overlaps(void *,BackendOverlapVisitor,void *);
 } // namespace veingine::physics::jolt_detail

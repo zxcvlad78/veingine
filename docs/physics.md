@@ -10,7 +10,7 @@ not acquire a new required dependency. The backend is linked only when
 selected. No system libraries are silently fetched or installed.
 
 **Backend status:** native Bullet remains available; Jolt 5.7.0 is a separate
-opt-in 3D backend with primitive bodies, rays, sweeps and fixed volumes
+opt-in 3D backend with primitive bodies, rays, sweeps, fixed volumes and sensors
 and an intentionally smaller capability set. Both use
 Backend3D ABI **11** (explicit optional solver working-set configuration);
 the Bullet V10 feature set is unchanged. Box2D remains the independent
@@ -299,6 +299,10 @@ allocation is separate from the allocation-free core. See the upstream
 [Bullet 3.24 dispatch source](https://github.com/bulletphysics/bullet3/blob/3.24/src/BulletCollision/CollisionDispatch/btCollisionDispatcher.cpp),
 [discrete geometry query](https://github.com/bulletphysics/bullet3/blob/3.24/src/BulletCollision/CollisionDispatch/btCollisionWorld.cpp)
 and [DBVT pair insertion](https://github.com/bulletphysics/bullet3/blob/3.24/src/BulletCollision/BroadphaseCollision/btDbvtBroadphase.cpp).
+Jolt uses its native `mIsSensor` flag and an optional dense sensor index
+to enumerate actual final-pose broadphase/narrowphase volumes (see
+[the Jolt implementation](physics-jolt.md#actual-sensors)); it does not
+expose unsupported public solver manifold/impulse data.
 The explicit overlap policy, as with 2D, requires at least one dynamic
 body, mutual group/mask and permitted linked collision (constraints may
 disable it). Sleeping dynamics are eligible; changing only sensor
