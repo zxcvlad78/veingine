@@ -9,9 +9,12 @@ The default aggregate build has physics OFF so that existing projects do
 not acquire a new required dependency. The backend is linked only when
 selected. No system libraries are silently fetched or installed.
 
-**Backend status:** Bullet 3D (Backend3D ABI 10) is the implemented native
-3D backend. The independent 2D solver is [Box2D](physics2d.md). Jolt is an
-upcoming optional backend experiment, not yet available; see the [roadmap](../ROADMAP.md).
+**Backend status:** native Bullet remains available; Jolt 5.7.0 is a separate
+opt-in 3D backend with an intentionally smaller capability set. Both use
+Backend3D ABI **11** (explicit optional solver working-set configuration);
+the Bullet V10 feature set is unchanged. Box2D remains the independent
+[2D backend](physics2d.md). See [Jolt](physics-jolt.md) for its exact
+configuration, tested features and currently unsupported operations.
 Do not conflate an isolated rigid-body benchmark with 100k RTS gameplay.
 
 ## Contents
@@ -27,7 +30,7 @@ Do not conflate an isolated rigid-body benchmark with 100k RTS gameplay.
   - [Authored continuous collision detection](#authored-continuous-collision-detection)
 - [Independent ECS constraints (introduced in ABI 4)](#independent-ecs-constraints-introduced-in-abi-4)
   - [Solver partition and the heavily jointed workload](#solver-partition-and-the-heavily-jointed-workload)
-- [Actual convex collision mesh (introduced in ABI 5, current ABI 10)](#actual-convex-collision-mesh-introduced-in-abi-5-current-abi-10)
+- [Actual convex collision mesh (introduced in ABI 5, current ABI 11)](#actual-convex-collision-mesh-introduced-in-abi-5-current-abi-11)
 - [Actual static concave triangle collision mesh (ABI 6)](#actual-static-concave-triangle-collision-mesh-abi-6)
   - [Geometry edits and sleeping contact support](#geometry-edits-and-sleeping-contact-support)
   - [Explicit internal edge policy](#explicit-internal-edge-policy)
@@ -66,12 +69,12 @@ cmake --build out/physics-demo -j1
 ```
 
 Use a cool CPU and the existing owner thermal restrictions. An aggregate
-project can pass `-DVEINGINE_PHYSICS=ON`; with both native options OFF
-(`VEINGINE_PHYSICS_BULLET` and `VEINGINE_PHYSICS_BOX2D`) the module
+project can pass `-DVEINGINE_PHYSICS=ON`; with all native options OFF
+(`VEINGINE_PHYSICS_BULLET`, `VEINGINE_PHYSICS_BOX2D`, `VEINGINE_PHYSICS_JOLT`) the module
 compiles only the generic engine contracts. Without Bullet or another real
 3D backend, a 3D world cannot be created. There is no fake fallback. External engines must
 implement the documented `Backend3D` ABI table and declare optional
-capabilities. The current ABI 10 table is a versioned same-process C++
+capabilities. The current ABI 11 table is a versioned same-process C++
 contract, not yet a dynamic C# or C ABI plugin loader.
 
 ## Ownership and the fixed tick
@@ -207,7 +210,7 @@ from the unchanged ECS with a suitable budget. A rejected preflight does not
 alter the previously committed event snapshot, and faulted worlds cannot expose
 partial contact events.
 
-This works through the current ABI 10 `contacts(context, max_separation, visitor,
+This works through the current ABI 11 `contacts(context, max_separation, visitor,
 user)` callback: backend reports actual points at or below the requested signed
 separation in metres. Only actual touching/penetrating points (`<=0`) can
 create Begin. Author `contact_release_distance` (metres, zero exact) to keep an
@@ -572,7 +575,7 @@ positive finite `max_constraint_anchor` (magnitude in metres). With budget
 zero, no joint arrays/backend joint table are allocated and authored joints
 are explicitly rejected as unsupported rather than silently ignored. The
 solver advertises `physics_constraints` iff both versioned callbacks are
-present; ABI 3–9 tables do not match the current ABI 10. Every actual constraint sparse row
+present; ABI 3–10 tables do not match the current ABI 11. Every actual constraint sparse row
 is preflighted for explicit parameters, relation presence, nonzero distinct
 in-world indices, finite anchors and frames, and live endpoint motion. If an
 exact endpoint generation or its body component disappears, the relation
@@ -653,7 +656,7 @@ collision checks. Results are workload-specific real rigid body tests, not
 
 The 2D distance and revolute joints (introduced in ABI 3, current ABI 8) share the same ECS-local `ConstraintBodies` relation and bounded generation-qualified joint cache. `ConstraintBodies3D` remains a source-compatible alias. Do not attach both joint descriptors to a single entity; either world rejects that composition. See [Physics 2D](physics2d.md).
 
-## Actual convex collision mesh (introduced in ABI 5, current ABI 10)
+## Actual convex collision mesh (introduced in ABI 5, current ABI 11)
 
 A convex body uses `Collider3D{Shape3D::convex_mesh, {}, margin}` and
 the sparse `MeshColliderSource3D` on the same entity. Its typed, portable
@@ -669,7 +672,7 @@ the component uses it. No renderer or GPU asset is required.
   exact type, explicit maximum distinct active shapes and maximum source
   vertices per shape. Zero shapes disables the feature and allocates no
   per-body mesh cache. A backend must advertise `physics_convex_mesh` and
-  implement the current ABI 10 shared mesh callback.
+  implement the current ABI 11 shared mesh callback.
 - Collision geometry is the convex hull of all local source positions
   (in metres). Both CPU vertex layouts are supported; indices and render
   attributes do not affect a convex hull. One frame only. This shape is not a

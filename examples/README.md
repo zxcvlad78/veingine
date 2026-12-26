@@ -14,7 +14,7 @@ engine APIs; engine modules never depend on examples.
 | rpc | bidirectional asynchronous remote procedure calls |
 | native_script | explicitly loaded trusted C11 shared library and C++ ECSDB host |
 | assets | typed AssetServer lifecycle |
-| physics | actual optional Bullet ECS rigid-body solver |
+| physics | actual Bullet/Jolt ECS solver comparison (Jolt opt-in; primitive subset) |
 | physics2d | actual optional Box2D planar solver |
 | runtime | shared ECS render/audio/script/replication |
 | ui / ui_primitives | ECS UI and low-level drawing |

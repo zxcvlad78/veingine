@@ -86,7 +86,7 @@ bool body_matches(const Slot &s,const Row &r,bool sensor){
 }
 }
 bool physics_backend_valid(const Backend3D &b){
-    return b.version==physics_backend_abi&&b.size==sizeof(Backend3D)&&!(b.capabilities&~physics_capabilities_v10)&&
+    return b.version==physics_backend_abi&&b.size==sizeof(Backend3D)&&!(b.capabilities&~physics_capabilities_v11)&&
        b.create&&b.destroy&&b.add&&b.remove&&b.write&&b.read&&b.step&&
        bool(b.capabilities&physics_rays)==bool(b.raycast)&&bool(b.capabilities&physics_contacts)==bool(b.contacts)&&
        bool(b.capabilities&physics_loads)==bool(b.apply_load)&&
@@ -102,6 +102,12 @@ bool physics_backend_valid(const Backend3D &b){
 }
 PhysicsWorld *physics_create(ecs::EcsWorld *ecs,const scene::SceneComponents &s,const PhysicsComponents &ids,
         const PhysicsConfig &config,const Backend3D &backend){
+    const auto &resources=config.solver_resources;
+    const bool configured=resources.max_body_pairs||resources.max_contact_constraints||resources.scratch_bytes;
+    const bool requires_resources=bool(backend.capabilities&physics_solver_resources);
+    if(configured!=requires_resources||
+       (configured&&(!resources.max_body_pairs||!resources.max_contact_constraints||!resources.scratch_bytes)))
+        return nullptr;
     if(!ecs||!physics_components_valid(ecs,s,ids)||!detail::config_valid(config)||
        !physics_backend_valid(backend)||config.max_bodies>ecs::ecs_config(ecs).max_entities||
        config.max_bodies>UINT32_MAX/4||config.max_contact_pairs>UINT32_MAX/4||config.max_overlap_pairs>UINT32_MAX/4||

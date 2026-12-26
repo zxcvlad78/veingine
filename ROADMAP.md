@@ -8,13 +8,15 @@
 ## Ближайшие приоритеты
 
 - [x] Обновить документацию, разделить текущее использование и исторические замеры.
-- [ ] **Jolt Physics:** попробовать независимый opt-in 3D backend, не заменяя
-  Bullet/Box2D. Проверить официальную версию и лицензию, интеграцию CMake,
-  совместимость Backend3D ABI, SI units, body/shape identity, fixed step,
-  layer/filter, contact, queries, forces, constraints и доступные capabilities.
-  Неподдерживаемые возможности должны явно отклоняться, не имитироваться.
-  Реальные регрессии, standalone и aggregate, ASan/UBSan, независимые сравнимые
-  замеры. Не утверждать готовность до фактической проверки.
+- [x] **Jolt Physics, первый проверенный срез:** независимый opt-in 5.7.0
+  backend рядом с Bullet/Box2D, ABI 11 и resource budgets, primitive
+  rigid bodies, layer/filter, ray, forces/impulses, kinematic/replacement,
+  capacity failure preflight/rollback и real 100k comparison.
+- [ ] Jolt: расширять заявленные capabilities только реальными операциями
+  (fixed-pose volumes, sweeps, sensor overlap, CCD, contacts с настоящими
+  нормалями/импульсами, constraints, compound/mesh assets). Уменьшить
+  overhead adapter на 100k, измерить активную нагрузку, shared geometry,
+  multithread scheduling в общем CPU budget. Bullet/Box2D сохраняются.
 - [ ] LuaJIT ECSDB read-only runtime query над общим V184 query kernel:
   V185 native work budget, restricted sealed binding/lifetime/revoke,
   bounded scratch/rows/bytes, protected callback errors после unlock,

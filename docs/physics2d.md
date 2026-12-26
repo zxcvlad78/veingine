@@ -9,8 +9,8 @@ different real 2D solver. This version does not claim support for Box2D 3.x's
 different C API.
 
 **Backend status:** Box2D 2.4.x (Backend2D ABI 8) implements the
-independent planar solver. Bullet is the separate 3D backend; planned Jolt
-work does not replace this 2D implementation.
+independent planar solver. Bullet and [Jolt](physics-jolt.md) are separate optional 3D backends; neither
+replaces this 2D implementation.
 
 ## Contents
 

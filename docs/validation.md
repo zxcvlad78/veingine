@@ -48,20 +48,26 @@ System libraries are not necessarily instrumented.
 - Dedicated headless local transport or transport-disabled tests do not
   establish public WAN availability, authentication or attack resistance.
 
-## Latest measured engine snapshot (V185, 26 December 2026)
+## Latest measured engine snapshot (V186, 26 December 2026)
 
 | Check | Result |
 |---|---|
-| CPU aggregate, warnings as errors, Bullet + Box2D | 84/84 |
-| Same selection ASan/UBSan | 84/84 (LSan not verified) |
-| Standalone LuaJIT module | 3/3 |
-| Actual SDL/Mesa GL | 3/3; 11 skin RGBA images identical to V184 |
+| CPU aggregate, warnings as errors, Bullet + Box2D + Jolt | 85/85 |
+| Same selection ASan/UBSan | 85/85, Jolt SDK instrumented; LSan not verified |
+| Standalone Jolt-only physics / comparison demo | 1/1 and 2/2 |
+| Previous standalone LuaJIT module (V185) | 3/3 |
+| Actual SDL/Mesa GL | 3/3; 11 skin RGBA images identical to V185 |
 | Actual Veinbash smoke | 9 timber / 27.70 simulated seconds; harvest, cargo, skin, fog, audio timing; cap60 retained |
 | Dedicated server | 60 ticks, 2,405 entities, zero dropped time; transport disabled |
 
-V183 actual .NET tests passed before the Cloud SDK disappeared; V184/V185
+V183 actual .NET tests passed before the Cloud SDK disappeared; V184–V186
 managed runtime was not rerun. Windows/macOS and owner-GPU performance are
 not validated by this snapshot. No owner binary replaced.
+
+Jolt primitive comparison: 100,000 dynamic spheres + floor, 180 fixed ticks,
+p50 23.762ms versus Bullet 252.650ms; p95 210.367ms versus 312.744ms, process
+peak RSS 163,460 versus 314,848 KiB. See [the complete workload and limitations](physics-jolt.md#measured-isolated-ecs-workload-26-december-2026).
+Different sleep/contact policies, isolated physics, serial Cloud; not full-game FPS.
 
 ## Performance requirements
 

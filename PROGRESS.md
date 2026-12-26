@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V185, `9280afa` (26.12.2026). Ранее записанные
+Текущий проверенный срез: V186 — Jolt 3D (26.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -14,10 +14,11 @@
 - 2D/3D renderer, atlas/skeleton animation, batching/instancing, culling,
   CSM, UI и пространственный звук. Editor существует, развитие отложено.
 - Опциональные реальные Bullet 3D и Box2D 2.4 2D с query/contacts/sensors,
-  constraints/CCD/compound/asset geometry. Jolt пока не подключён.
+  constraints/CCD/compound/asset geometry; Jolt 5.7.0 — opt-in базовый 3D backend,
+  расширенные возможности в Jolt ещё не реализованы.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний verified build: 84/84 CPU, 84/84 ASan/UBSan, 3/3 реальный
+- Последний verified build: 85/85 CPU, 85/85 ASan/UBSan, 3/3 реальный
   SDL/Mesa GL. Видеокарта владельца и текущий бинарник не затронуты.
 
 ### 26 декабря 21:11 — V185: native work budget для LuaJIT
@@ -48,3 +49,58 @@
 - Проверены 80 Markdown-файлов, 324 относительные ссылки и якоря, 0 ошибок;
   `git diff --check` чист. Это документационная итерация: runtime не менялся,
   повторная компиляция/CTest на ПК владельца не выполнялись, бинарники прежние.
+
+### 26 декабря 21:55 — V186: optional Jolt Physics 3D
+
+- Подключён реальный Jolt 5.7.0 (MIT, официальный immutable release commit
+  cf16769bb0ede9c45d57d06068ff0689e9702f5c). Новый независимый opt-in
+  `VEINGINE_PHYSICS_JOLT`, внешний `Jolt::Jolt` package, без автоскачивания
+  или нового default dependency. Bullet и Box2D не заменены. Public Jolt
+  headers не протекают в API, одна native callback bridge для layer mask;
+  процедурное ECS ядро и authoritative slot mapping общие.
+- Backend3D ABI 11 расширяет конфигурацию явными solver resource budgets
+  (pair/contact capacity, reusable scratch; SDK malloc fallback при исчерпании,
+  не жёсткий RSS cap). Старые ABI10 таблицы отклоняются; Bullet feature mask
+  прежний, C ABI скриптов не менялся. Native SDK требует OBJECT_LAYER_BITS64.
+  Сохранены все 32-bit group/mask включая Jolt invalid-sentinel combination.
+  Реальные box/sphere/capsule, gravity, static/dynamic/kinematic, mass/damping,
+  closest ray, силы/torque/impulse/angular impulse, replacement, ECS generation
+  reuse и независимые native worlds/lifetime; один поток на этом этапе.
+- Native Jolt contact pair/constraint capacity overflow (SDK error flags 0x7)
+  проверен на 32 overlapping dynamic spheres: мир faulted, ECS без частичной
+  публикации, последующий шаг отклонён, cleanup работает. Jolt 5.7.0 debug
+  assert на документированном Update error-status обработан только в
+  синхронном вызове Update; прочие asserts сохраняют breakpoint. Trace/Assert
+  handlers восстанавливаются при уничтожении последнего мира. Незаявленные
+  capabilities (events/manifolds, sensors, sweeps/volumes, CCD, constraints,
+  mesh/compound) отклоняются общим core; не заменять геометрию фиктивными прокси.
+- Werror aggregate Bullet + Box2D + Jolt 85/85 (17.20s); ASan/UBSan 85/85
+  (21.23s), отдельный SDK Jolt также собран и инструментирован ASan/UBSan
+  (проверены sanitizer symbols); LSan Cloud отключён по известному ограничению.
+  Standalone Jolt-only 1/1, сравнительный реальный ECS schedule/loop demo 2/2.
+  Jolt native SDK GCC14 soft-body array-bounds warning оставлен видимым,
+  только external SDK `-Wno-error=array-bounds`; собственный код Werror,
+  procedural/style/module boundary checks прошли. Soft-body не вызывается.
+- Контроль одинаковой ECS сцены, serial pinned Cloud, 180 fixed ticks,
+  первые 20 исключены, все фактические тела завершили движение в допуске.
+  1k/10k: 4 counterbalanced процесса каждого варианта, медианы p50/p95
+  Bullet → Jolt: 1k 1.787/2.214 → 0.162/0.933ms; 10k
+  21.406/31.259 → 1.775/11.408ms. 100k actual dynamic + floor, один
+  процесс каждого: 252.650/312.744 → 23.762/210.367ms; peak RSS
+  314848 → 163460 KiB; core storage 23449384B одинаково. Jolt budgets
+  400000 candidate pairs, 200000 contacts, scratch 65536 KiB, native
+  step p50 10.50us vs Bullet237859.97us, adapter/consumer p50 Jolt20.95ms.
+  Большая часть p50 — settled/sleeping фаза, разные contact/sleep policies;
+  это не fully active 100k и не FPS Veinbash. 100k p50/p95 не укладываются
+  в 60Hz. Оптимизировать core adapter и проверить mixed active/parallel.
+- Реальный SDL/Mesa GL 3/3 (0.47s), 11 skin RGBA exact V185; фактический
+  client/dedicated без physics зависимостей (Cloud binary SHA прежние).
+  Menu 0/614400 и full58/1024000 differing RGB по V185, кадр просмотрен:
+  графика не изменялась. 9 timber/27.70s, реальные 9 contacts/99 particles,
+  121 starts min622.793ms software GL cap60. Dedicated60 ticks2405
+  entities/dropped0, transport disabled. No owner GPU, .NET rerun,
+  Win/macOS/WAN. Бинарник владельца прежний.
+- Документы обновлены после предыдущего большого docs-коммита 218449e:
+  [Jolt guide](docs/physics-jolt.md), ABI11, build/presets, статус/ограничения,
+  фактические измерения. Следом продолжить настоящие Jolt native queries /
+  sensors и оптимизацию; затем остальные capabilities и bounded Lua reader.

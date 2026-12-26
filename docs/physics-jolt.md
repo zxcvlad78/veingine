@@ -1,0 +1,153 @@
+# Jolt 3D backend
+
+Jolt is an additional optional native 3D solver, not a replacement for Bullet
+or Box2D. Engine-facing implementation uses the same procedural ECS
+`PhysicsWorld`, components, validation, fixed step and slot/entity lifecycle.
+No Jolt types appear in public headers. Native interface ABI 11 adds explicit
+solver resource capacities to `PhysicsConfig`; old ABI 10 backend tables are
+rejected rather than misinterpreted. The C ABI for language scripts is
+unchanged.
+
+## Verified dependency and build
+
+Use the official [Jolt 5.7.0 release](https://github.com/jrouwe/JoltPhysics/releases/tag/v5.7.0),
+MIT license, git commit `cf16769bb0ede9c45d57d06068ff0689e9702f5c`.
+This adapter verifies the exact SDK version in compilation and requires
+`OBJECT_LAYER_BITS=64`. The two 32-bit engine group/mask fields cannot be
+silently truncated to narrower Jolt object layers. CMake does not fetch or
+install Jolt automatically. Obtain and build the official source separately;
+use its existing package target `Jolt::Jolt`. The source tar.gz from the
+immutable tag used for development has SHA-256
+`9a0a405f2375dc4bd9f72486c56e1cbc7794c6a62e42fc48fadea45dfc93dacc`.
+
+Example independent CPU Jolt package (use the actual SDK path and an isolated
+prefix; no system install required):
+
+```sh
+cmake -S /path/to/JoltPhysics-5.7.0/Build -B out/jolt-sdk -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/absolute/jolt-prefix \
+  -DOBJECT_LAYER_BITS=64 -DOVERRIDE_CXX_FLAGS=OFF \
+  -DINTERPROCEDURAL_OPTIMIZATION=OFF -DCPP_EXCEPTIONS_ENABLED=ON -DCPP_RTTI_ENABLED=ON \
+  -DJPH_USE_DX12=OFF -DJPH_USE_VK=OFF -DJPH_USE_MTL=OFF -DJPH_USE_CPU_COMPUTE=OFF \
+  -DTARGET_UNIT_TESTS=OFF -DTARGET_HELLO_WORLD=OFF -DTARGET_PERFORMANCE_TEST=OFF \
+  -DTARGET_SAMPLES=OFF -DTARGET_VIEWER=OFF
+cmake --build out/jolt-sdk -j1 --target Jolt
+cmake --install out/jolt-sdk
+
+cmake --preset physics-jolt -DJolt_DIR=/absolute/jolt-prefix/lib/cmake/Jolt
+cmake --build --preset physics-jolt
+ctest --preset physics-jolt -N
+ctest --preset physics-jolt
+```
+
+The first verification build disabled optional higher x86 SIMD instructions
+and kept SSE2, enabled Jolt assertions, and used GCC 14.2. The official SDK
+emitted GCC array-bounds warnings in its unused soft-body Optimize code;
+the isolated SDK build used `-Wno-error=array-bounds` (warnings remain
+visible). Veingine code was built with warnings-as-errors. No external
+source modifications or blanket warning suppression in Veingine. For
+instrumented tests, use a separately ASan/UBSan-built Jolt package.
+
+To build Bullet, Box2D and Jolt together, configure
+`cmake --preset physics -DVEINGINE_PHYSICS_BOX2D=ON -DVEINGINE_PHYSICS_JOLT=ON -DJolt_DIR=...`.
+Jolt is OFF by default; existing projects acquire no additional dependency.
+
+## Create a world
+
+Register scene and physical components as in [physics.md](physics.md).
+Choose the backend at world creation. No hardcoded game categories or
+separate simulation world:
+
+```cpp
+#include <veingine/physics/physics.hpp>
+#include <veingine/physics/jolt.hpp>
+
+// cfg is the application's already validated PhysicsConfig.
+// Capacities below are explicit author-provided native solver budgets.
+cfg.solver_resources = {pair_capacity, contact_capacity, scratch_bytes};
+auto *world = veingine::physics::physics_create(
+    ecs, scene_ids, physics_ids, cfg, veingine::physics::jolt_backend());
+```
+
+The `physics_solver_resources` capability requires all three positive
+capacities; other backends reject these fields instead of silently ignoring
+them. Jolt pair/contact capacities must be at least four (SDK hash-map
+minimum) and within SDK limits. Scratch reserves reusable bytes; the SDK
+uses its malloc fallback if this is exhausted. It is not a hard process
+memory limit. Actual solver allocation is not included in ECS/core bytes.
+The initial adapter is single-threaded, with one conservative broadphase
+layer and exact bilateral layer masks. Future worker-pool integration
+requires measurement and an explicit shared CPU budget.
+
+Jolt's factory, allocator, type registration and trace callbacks are
+process-global. The adapter shares one lifetime across its own worlds,
+refuses an already externally owned factory, and restores prior diagnostics
+when the last world is destroyed. Native code must not race or mutate
+those globals. Native assertion diagnostics retain break behavior except the
+specific Jolt 5.7.0 Update error-status assertion that immediately precedes
+a documented non-success return: that case is converted into the existing
+faulted ECS physics world, with no partial ECS output or load replay.
+Other assertions are not suppressed. Ordinary library memory allocation
+failures are not promised to be recoverable.
+
+## Capability matrix (initial adapter)
+
+| Capability | Jolt | Bullet |
+|---|---|---|
+| Static/dynamic/kinematic box, sphere, Y capsule | implemented | implemented |
+| Fixed-step gravity, mass, inertia, damping, friction, restitution | implemented | implemented |
+| Bilateral 32-bit collision masks and native closest ray | implemented | implemented |
+| Forces, torque, linear/angular impulses | implemented | implemented |
+| Solver resource configuration | explicit Jolt budget | existing Bullet policy |
+| Public contact manifold/events, sensor overlaps | not yet implemented | implemented |
+| Constraints, convex/triangle mesh, compound | not yet implemented | implemented |
+| Sweeps, CCD, overlap-volume queries | not yet implemented | implemented |
+
+Unsupported capability flags are absent; creation/query/authoring rejects
+them through the shared core, with no substitute geometry or fake events.
+Physical rigid-body contacts still occur inside the Jolt solver even without
+public contact events. All authored output stays subject to core validation.
+
+## Standalone and comparison demo
+
+```sh
+cmake -S modules/physics -B out/standalone-jolt -G Ninja \
+  -DVEINGINE_PHYSICS_BULLET=OFF -DVEINGINE_PHYSICS_BOX2D=OFF \
+  -DVEINGINE_PHYSICS_JOLT=ON -DJolt_DIR=/absolute/jolt-prefix/lib/cmake/Jolt
+cmake --build out/standalone-jolt -j1
+ctest --test-dir out/standalone-jolt -N
+ctest --test-dir out/standalone-jolt --output-on-failure
+```
+
+The existing independent `examples/physics` demo can be built with both
+Bullet and Jolt, then selects Jolt with `--jolt` and explicit
+`--solver-pairs`, `--solver-contacts`, `--solver-scratch-kib`. It validates
+all dynamic body heights and velocities on the same real ECS fixed schedule.
+The Jolt mode reports public floor-contact counts as unavailable rather than
+fabricating them. See [physics.md](physics.md) for Bullet-only demo modes.
+
+## Measured isolated ECS workload (26 December 2026)
+
+Same Release demo, same authored falling sphere grid and static floor,
+180 fixed ticks with the first 20 excluded, serial pinned Cloud CPU,
+actual final positions/heights validated for every body. The SDKs use
+different contact slop/sleep policies; the long settled phase strongly
+favours Jolt's sleeping path. This is not a game-frame or fully active
+solver benchmark.
+
+| Dynamic bodies | Bullet p50 / p95 | Jolt p50 / p95 |
+|---:|---:|---:|
+| 1,000 (4 processes/version median) | 1.787 / 2.214 ms | 0.162 / 0.933 ms |
+| 10,000 (4 processes/version median) | 21.406 / 31.259 ms | 1.775 / 11.408 ms |
+| 100,000 (one run/version) | 252.650 / 312.744 ms | 23.762 / 210.367 ms |
+
+The 100k case used explicit Jolt budgets 400,000 candidate pairs, 200,000
+contact constraints, 65,536 KiB reusable scratch. Both had 23,449,384 bytes
+tracked core physics storage. Process peak RSS was 314,848 KiB Bullet vs
+163,460 KiB Jolt. Jolt's median native solver callback was 10.50 µs in this
+settled-heavy run; adapter/consumer p50 was 20.95 ms, now the important
+optimization target. The Bullet callback p50 was 237.86 ms. Jolt's 100k
+median is still above a 60 Hz tick, and active-phase p95 is far above it.
+No claim of 60 FPS, 100k fully active rigid bodies in budget, or complete
+Veinbash simulation. Further mixed-active load, shared geometry and
+multi-threaded benchmarks are needed.

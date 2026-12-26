@@ -13,7 +13,7 @@ dependencies are declared by their own CMake files.
 | Core | C++20 compiler, CMake, Ninja, pthreads, pkg-config, LuaJIT, FreeType, OpenSSL for TLS |
 | Renderer / editor / viewer | SDL3, OpenGL, GLEW |
 | Audio device | SDL3 |
-| Optional 3D physics | Bullet development headers/libraries |
+| Optional 3D physics | Bullet or [Jolt 5.7.0](physics-jolt.md) development libraries |
 | Optional 2D physics | Box2D **2.4.x** development headers/libraries (not 3.x) |
 | Optional managed scripting | Official .NET SDK/hostfxr, explicitly configured; see [ECSDB](ecsdb.md#managed-c-scripts) |
 
@@ -31,6 +31,8 @@ implementation; Windows/macOS support is not yet a verified release.
 | physics-san | physics-san | physics-san | instrumented physics |
 | physics2d | physics2d | physics2d | independent Box2D, no Bullet |
 | physics2d-san | physics2d-san | physics2d-san | instrumented Box2D |
+| physics-jolt | physics-jolt | physics-jolt | independent Jolt, no Bullet/Box2D |
+| physics-jolt-san | physics-jolt-san | physics-jolt-san | instrumented Jolt adapter (use instrumented package) |
 | dev | dev / veinbash | explicit CTest selection | client, tools, examples, editor |
 | server | server | none registered | headless dedicated server |
 

@@ -3,6 +3,7 @@
 #include "volume_probes.hpp"
 #include "veingine/physics/physics.hpp"
 #include "veingine/physics/bullet.hpp"
+#include "veingine/physics/jolt.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/query.hpp"
@@ -68,9 +69,10 @@ bool verify_overlap(void *opaque,const p::PhysicsOverlap &pair){
 // Optional measurement of the actual backend callback only. Example is an
 // exclusive owner-thread simulation, not part of the production hot path.
 uint64_t measured_solver_ns{};
+bool (*profiled_step)(void *,float){};
 bool measured_step(void *context,float seconds){
     uint64_t start{};
-    if(!veingine::examples::monotonic_ns(&start)||!p::bullet_backend().step(context,seconds))return false;
+    if(!veingine::examples::monotonic_ns(&start)||!profiled_step(context,seconds))return false;
     return veingine::examples::elapsed_ns(start,&measured_solver_ns);
 }
 bool fixed(e::EcsWorld *world,const sch::SystemFrame &frame,void *user){
@@ -220,6 +222,9 @@ bool count_contact(void *opaque,const p::PhysicsContact3D &c){
 int main(int argc,char **argv){
     uint32_t bodies=64,ticks=180,release_mm=0,mesh_shapes=0,triangle_grid=0,compound_children=0,compound_gap_mm=0,sensor_stride=0,ccd_stride=0,ccd_threshold_mm=0,ccd_radius_mm=0,sweep_probes=0,volume_probes=0,volume_broad_repeats=0;bool track=false,profile=false,single_batch=false,compound_mesh=false;
     p::ConstraintKind3D joints=p::ConstraintKind3D::invalid;
+    bool use_jolt=false;
+    p::SolverResources3D resources{};
+
     for(int i=1;i<argc;++i){
         if(!strcmp(argv[i],"--bodies")&&i+1<argc){if(!veingine::examples::bounded_decimal(argv[++i],100000,&bodies)||!bodies)return 2;}
         else if(!strcmp(argv[i],"--ticks")&&i+1<argc){if(!veingine::examples::bounded_decimal(argv[++i],1000,&ticks)||ticks<180)return 2;}
@@ -235,6 +240,17 @@ int main(int argc,char **argv){
         else if(!strcmp(argv[i],"--sweep-probes")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&sweep_probes)||!sweep_probes)return 2;}
         else if(!strcmp(argv[i],"--volume-probes")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&volume_probes)||!volume_probes)return 2;}
         else if(!strcmp(argv[i],"--volume-broad-repeats")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],1000,&volume_broad_repeats)||!volume_broad_repeats)return 2;}
+        else if(!strcmp(argv[i],"--jolt"))use_jolt=true;
+        else if(!strcmp(argv[i],"--solver-pairs")&&i+1<argc){
+            if(!ex::bounded_decimal(argv[++i],UINT32_MAX,&resources.max_body_pairs)||!resources.max_body_pairs)return 2;
+        }
+        else if(!strcmp(argv[i],"--solver-contacts")&&i+1<argc){
+            if(!ex::bounded_decimal(argv[++i],UINT32_MAX,&resources.max_contact_constraints)||!resources.max_contact_constraints)return 2;
+        }
+        else if(!strcmp(argv[i],"--solver-scratch-kib")&&i+1<argc){
+            uint32_t kib{};if(!ex::bounded_decimal(argv[++i],UINT32_MAX/1024,&kib)||!kib)return 2;
+            resources.scratch_bytes=kib*1024;
+        }
         else if(!strcmp(argv[i],"--contact-events"))track=true;
         else if(!strcmp(argv[i],"--profile-solver"))profile=true;
         else if(!strcmp(argv[i],"--single-batch"))single_batch=true;
@@ -248,6 +264,15 @@ int main(int argc,char **argv){
     }
     if((compound_gap_mm&&!compound_children)||(release_mm&&!track)||mesh_shapes>bodies||(mesh_shapes&&triangle_grid)||(compound_children&&mesh_shapes)||(compound_mesh&&(!compound_children||triangle_grid)))return 2;
     const bool constrained=joints!=p::ConstraintKind3D::invalid;
+    if(use_jolt){
+#if !defined(VEINGINE_PHYSICS_HAS_JOLT)
+        fprintf(stderr,"Jolt backend was not configured\n");return 2;
+#endif
+        if(!resources.max_body_pairs||!resources.max_contact_constraints||!resources.scratch_bytes||
+           track||constrained||sensor_stride||ccd_stride||sweep_probes||volume_probes||volume_broad_repeats||
+           mesh_shapes||triangle_grid||compound_children)return 2;
+    }else if(resources.max_body_pairs||resources.max_contact_constraints||resources.scratch_bytes)return 2;
+
     if((single_batch&&!constrained)||(sensor_stride&&(constrained||mesh_shapes||compound_children||triangle_grid))||
         ((ccd_stride||ccd_threshold_mm||ccd_radius_mm)&&(!ccd_stride||!ccd_threshold_mm||!ccd_radius_mm||constrained||mesh_shapes||compound_children))||
         (sweep_probes&&(sweep_probes>bodies||constrained||mesh_shapes||compound_children))||
@@ -291,7 +316,12 @@ int main(int argc,char **argv){
         if(compound_mesh)cfg.mesh_colliders={d.meshes.server,d.meshes.type,1,8};
         if(compound_children)cfg.compounds={bodies,bodies*compound_children,compound_children};
         if(triangle_grid)cfg.mesh_colliders={d.meshes.server,d.meshes.type,1,(triangle_grid+1)*(triangle_grid+1),triangle_grid*triangle_grid*2,.05f,.0001f};
-        auto backend=p::bullet_backend();if(profile)backend.step=measured_step;
+        auto backend=p::bullet_backend();
+#if defined(VEINGINE_PHYSICS_HAS_JOLT)
+        if(use_jolt)backend=p::jolt_backend();
+#endif
+        if(profile){profiled_step=backend.step;backend.step=measured_step;}
+        cfg.solver_resources=resources;
         d.physics=p::physics_create(d.ecs,scene,ids,cfg,backend);if(!d.physics)break;
         failure="spawn static floor";
         const p::RigidBody3D ground{p::Motion3D::static_body,0,.7f,0,0,0,1,1};
@@ -389,7 +419,8 @@ int main(int argc,char **argv){
         Contacts contacts{floor};
         // Exact penetrating/touching contacts exclude positive-separation
         // manifold points. Every body's real position/velocity is independently verified.
-        if(p::physics_visit_contacts(d.physics,count_contact,&contacts).status!=p::PhysicsStatus::ok||(constrained?contacts.count!=0:contacts.count==0)){
+        const bool contacts_supported=bool(backend.capabilities&p::physics_contacts);
+        if(contacts_supported&&(p::physics_visit_contacts(d.physics,count_contact,&contacts).status!=p::PhysicsStatus::ok||(constrained?contacts.count!=0:contacts.count==0))){
             fprintf(stderr,"Contacts: %u / %u; first y %.6f\n",contacts.count,bodies,double(actual->matrix.values[13]));break;
         }
         // Steady readout excludes initial creation/cold startup, not solver work.
@@ -452,8 +483,12 @@ int main(int argc,char **argv){
         if(track)printf("Contact events: begin=%llu persist=%llu end=%llu active=%u step=%llu\n",
             static_cast<unsigned long long>(d.begins),static_cast<unsigned long long>(d.persists),static_cast<unsigned long long>(d.ends),
             stats.contact_pairs,static_cast<unsigned long long>(stats.contact_step));
-        printf("Physics demo: bodies=%u ticks=%u floor_contacts=%u first_y=%.5f core_bytes=%zu fixed_step_p50_us=%.2f p95_us=%.2f\n",
-            stats.bodies,ticks,contacts.count,double(actual->matrix.values[13]),stats.core_allocated_bytes,
+        printf("Physics demo: backend=%s bodies=%u ticks=%u ",
+            use_jolt?"Jolt":"Bullet",stats.bodies,ticks);
+        if(contacts_supported)printf("floor_contacts=%u ",contacts.count);
+        else printf("floor_contacts=unavailable ");
+        printf("first_y=%.5f core_bytes=%zu fixed_step_p50_us=%.2f p95_us=%.2f\n",
+            double(actual->matrix.values[13]),stats.core_allocated_bytes,
             double(samples[veingine::examples::percentile_index(count,50)])/1000,
             double(samples[veingine::examples::percentile_index(count,95)])/1000);
         if(profile){

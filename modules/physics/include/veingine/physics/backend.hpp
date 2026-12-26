@@ -20,6 +20,12 @@ struct MeshColliderConfig3D {
     // Metres, explicitly authored; no smoothing across arbitrary gaps.
     float triangle_edge_distance{},triangle_weld_distance{};
 };
+// Explicit native-solver working-set capacities for backends that require
+// them. Scratch reserves reusable bytes; the backend documents fallback
+// allocation semantics. Zero-initialized preserves existing Bullet config.
+struct SolverResources3D {
+    uint32_t max_body_pairs{},max_contact_constraints{},scratch_bytes{};
+};
 struct PhysicsConfig {
     uint32_t max_bodies{};
     uint64_t fixed_step_ns{};
@@ -40,6 +46,7 @@ struct PhysicsConfig {
     uint32_t max_overlap_pairs{}; // zero disables bounded sensor pair history
     float ccd_allowed_penetration{}; // explicit world-local native CCD tolerance (metres)
     uint32_t max_query_hits{}; // bounded transactional overlap result scratch; zero disables
+    SolverResources3D solver_resources{}; // required by physics_solver_resources capability
 };
 struct Pose3D {scene::Vec3 translation{};scene::Quaternion rotation{};};
 // Borrowed validated child descriptor during add_compound only. Local pose
@@ -90,6 +97,9 @@ using BackendContactVisitor=bool (*)(void *,const BackendContact3D &);
 // by a backend, not extra callbacks.
 inline constexpr uint32_t physics_rays=1u,physics_contacts=2u,physics_loads=4u,physics_constraints=8u,physics_single_batch=16u,physics_convex_mesh=32u,physics_triangle_mesh=64u,physics_triangle_edges=128u,physics_compound=256u,physics_sensors=512u,physics_sweeps=1024u,physics_ccd=2048u,physics_volume_queries=4096u;
 inline constexpr uint32_t physics_capabilities_v10=physics_rays|physics_contacts|physics_loads|physics_constraints|physics_single_batch|physics_convex_mesh|physics_triangle_mesh|physics_triangle_edges|physics_compound|physics_sensors|physics_sweeps|physics_ccd|physics_volume_queries;
+// ABI 11 extends PhysicsConfig with explicit solver working-set capacities.
+inline constexpr uint32_t physics_solver_resources=8192u;
+inline constexpr uint32_t physics_capabilities_v11=physics_capabilities_v10|physics_solver_resources;
 
 // Trusted, in-process backend contract. The core assigns bounded slot indices;
 // no ECS pointers or persistent IDs cross this boundary. Table is copied at
@@ -97,7 +107,7 @@ inline constexpr uint32_t physics_capabilities_v10=physics_rays|physics_contacts
 // Callbacks must not throw or reenter the owner world.
 // Backend failure makes that physics world unusable until recreated. A
 // failing operation must leave the context destroyable, never publish ECS.
-inline constexpr uint32_t physics_backend_abi=10;
+inline constexpr uint32_t physics_backend_abi=11;
 struct Backend3D {
     uint32_t version{},size{},capabilities{};
     void *(*create)(const PhysicsConfig &){};
