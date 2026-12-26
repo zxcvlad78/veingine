@@ -489,7 +489,7 @@ invented penetration directions.
 namespace p = veingine::physics;
 // Explicit world creation budget: config.max_query_hits=128.
 const p::OverlapQuery2D q{{p::Shape2D::circle,{2,0}},{{0,0},0},1,1};
-p::PhysicsVolumeHit2D hits[128]{};
+p::PhysicsVolumeHit2D hits[128]{}; // shared PhysicsVolumeHit record
 uint32_t count=0;
 const auto result=p::physics2d_query_overlap(world,q,hits,128,&count);
 // On success, hits[0..count) contains actual roots in ascending ECS index.

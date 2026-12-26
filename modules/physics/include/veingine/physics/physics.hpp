@@ -17,6 +17,7 @@ struct PhysicsStats {
     uint32_t compounds{},compound_children{},compound_capacity{},compound_child_capacity{},orphaned_compound_children{};
     uint32_t sensors{},overlap_pairs{},overlap_capacity{};uint64_t overlap_step{};
     uint32_t ccd_bodies{};
+    uint32_t query_capacity{};
 };
 struct PhysicsContact3D {
     ecs::EcsEntity a{},b{};
@@ -24,6 +25,7 @@ struct PhysicsContact3D {
     float separation{},normal_impulse{};
 };
 using PhysicsContactVisitor=bool (*)(void *,const PhysicsContact3D &);
+using PhysicsVolumeHit3D=PhysicsVolumeHit;
 struct PhysicsHit3D {
     ecs::EcsEntity entity{};
     float fraction{};
@@ -45,6 +47,9 @@ PhysicsResult physics_raycast(PhysicsWorld *,const Ray3D &,PhysicsHit3D *);
 // Read-only translated primitive sweep at committed native poses. Optional
 // exact live body exclusion; stale/unsynchronized exclusions fail closed.
 PhysicsResult physics_sweep(PhysicsWorld *,const Sweep3D &,PhysicsHit3D *,ecs::EcsEntity ignore={});
+// Fixed-pose volume, unique live roots in entity-index order. Caller output
+// and count remain unchanged on error (including configured/caller capacity).
+PhysicsResult physics_query_overlap(PhysicsWorld *,const OverlapQuery3D &,PhysicsVolumeHit3D *out,uint32_t capacity,uint32_t *count,ecs::EcsEntity ignore={});
 // Read-only synchronous visitor of actual penetrating/touching contacts from
 // last fixed tick. No ECS/backend mutations or reentry inside the visitor.
 PhysicsResult physics_visit_contacts(PhysicsWorld *,PhysicsContactVisitor,void *);

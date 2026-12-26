@@ -8,6 +8,9 @@ inline constexpr bool sensor_ray_valid(SensorRayMode mode){
 inline constexpr bool sensor_ray_matches(SensorRayMode mode,bool sensor){
     return mode==SensorRayMode::include||(sensor?mode==SensorRayMode::only:mode==SensorRayMode::exclude);
 }
+// Shared fixed-pose volume result: one actual native root, no fabricated manifold.
+using BackendVolumeVisitor=bool (*)(void *,uint32_t slot);
+struct PhysicsVolumeHit {ecs::EcsEntity entity{};bool sensor{};};
 // Native slot pair only, never a fabricated contact manifold.
 struct BackendOverlap {uint32_t a{},b{};};
 using BackendOverlapVisitor=bool (*)(void *,const BackendOverlap &);

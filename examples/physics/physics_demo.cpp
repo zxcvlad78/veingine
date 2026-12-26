@@ -1,5 +1,6 @@
 #include "../benchmark_util.hpp"
 #include "mesh_fixtures.hpp"
+#include "volume_probes.hpp"
 #include "veingine/physics/physics.hpp"
 #include "veingine/physics/bullet.hpp"
 #include "veingine/ecs/component.hpp"
@@ -29,14 +30,14 @@ struct Demo {
     e::EcsEntity floor{};
     uint64_t begins{},persists{},ends{};
     bool track_contacts{};
-    e::EcsEntity *sweep_targets{};uint64_t *sweep_samples{};uint32_t sweep_count{};
+    e::EcsEntity *probe_targets{};uint64_t *probe_samples{};uint32_t sweep_count{};
     SensorExpected *sensor_expected{};uint32_t sensor_count{},sensor_capacity{};uint64_t overlap_begins{},overlap_persists{},overlap_ends{};
     ex::MeshFixture meshes{};
     s::Vec3 *grid_origins{};uint32_t grid_origin_count{};float max_grid_drift{};
 };
 void cleanup(Demo &d){
     sch::schedule_destroy(d.schedule);p::physics_destroy(d.physics);s::hierarchy_destroy(d.hierarchy);
-    ex::mesh_fixture_destroy(&d.meshes);free(d.grid_origins);free(d.sensor_expected);free(d.sweep_targets);free(d.sweep_samples);
+    ex::mesh_fixture_destroy(&d.meshes);free(d.grid_origins);free(d.sensor_expected);free(d.probe_targets);free(d.probe_samples);
     e::ecs_destroy(d.ecs);free(d.adapter_samples);free(d.solver_samples);free(d.samples);
 }
 bool contact_event(void *opaque,const p::PhysicsContactEvent3D &event){
@@ -193,7 +194,7 @@ bool verify_sweeps(Demo &d,const s::SceneComponents &scene,float radius){
     constexpr float probe_radius=.1f,above=3.f,below=2.f;
     const auto expected=(above-radius-probe_radius)/(above+below);
     for(uint32_t i=0;i<d.sweep_count;++i){
-        const auto ent=d.sweep_targets[i];const auto *t=static_cast<const s::Transform *>(e::ecs_get_const(d.ecs,ent,scene.local));
+        const auto ent=d.probe_targets[i];const auto *t=static_cast<const s::Transform *>(e::ecs_get_const(d.ecs,ent,scene.local));
         if(!t)return false;
         const auto pos=t->translation;
         const p::Sweep3D query{{p::Shape3D::sphere,{probe_radius,0,0},0},{pos.x,pos.y+above,pos.z},{pos.x,pos.y-below,pos.z},{0,0,0,1},1,1};
@@ -201,11 +202,11 @@ bool verify_sweeps(Demo &d,const s::SceneComponents &scene,float radius){
         if(!ex::monotonic_ns(&start)||p::physics_sweep(d.physics,query,&hit).status!=p::PhysicsStatus::ok||
            !ex::elapsed_ns(start,&elapsed)||!hit.hit||hit.sensor||hit.entity!=ent||fabsf(hit.fraction-expected)>.005f||
            fabsf(hit.position.y-(pos.y+radius))>.01f)return false;
-        d.sweep_samples[i]=elapsed;
+        d.probe_samples[i]=elapsed;
     }
-    const auto cold=d.sweep_samples[0];
+    const auto cold=d.probe_samples[0];
     const uint32_t warm=d.sweep_count>1?d.sweep_count-1:1;
-    auto *samples=d.sweep_samples+(d.sweep_count>1?1:0);
+    auto *samples=d.probe_samples+(d.sweep_count>1?1:0);
     qsort(samples,warm,sizeof(uint64_t),ex::compare_samples<uint64_t>);
     printf("Sweeps: verified=%u cold_us=%.2f warm_p50_us=%.2f p95_us=%.2f\n",d.sweep_count,double(cold)/1000,
         double(samples[ex::percentile_index(warm,50)])/1000,double(samples[ex::percentile_index(warm,95)])/1000);
@@ -217,7 +218,7 @@ bool count_contact(void *opaque,const p::PhysicsContact3D &c){
 }
 }
 int main(int argc,char **argv){
-    uint32_t bodies=64,ticks=180,release_mm=0,mesh_shapes=0,triangle_grid=0,compound_children=0,compound_gap_mm=0,sensor_stride=0,ccd_stride=0,ccd_threshold_mm=0,ccd_radius_mm=0,sweep_probes=0;bool track=false,profile=false,single_batch=false,compound_mesh=false;
+    uint32_t bodies=64,ticks=180,release_mm=0,mesh_shapes=0,triangle_grid=0,compound_children=0,compound_gap_mm=0,sensor_stride=0,ccd_stride=0,ccd_threshold_mm=0,ccd_radius_mm=0,sweep_probes=0,volume_probes=0,volume_broad_repeats=0;bool track=false,profile=false,single_batch=false,compound_mesh=false;
     p::ConstraintKind3D joints=p::ConstraintKind3D::invalid;
     for(int i=1;i<argc;++i){
         if(!strcmp(argv[i],"--bodies")&&i+1<argc){if(!veingine::examples::bounded_decimal(argv[++i],100000,&bodies)||!bodies)return 2;}
@@ -232,6 +233,8 @@ int main(int argc,char **argv){
         else if(!strcmp(argv[i],"--ccd-threshold-mm")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&ccd_threshold_mm)||!ccd_threshold_mm)return 2;}
         else if(!strcmp(argv[i],"--ccd-radius-mm")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&ccd_radius_mm)||!ccd_radius_mm)return 2;}
         else if(!strcmp(argv[i],"--sweep-probes")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&sweep_probes)||!sweep_probes)return 2;}
+        else if(!strcmp(argv[i],"--volume-probes")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&volume_probes)||!volume_probes)return 2;}
+        else if(!strcmp(argv[i],"--volume-broad-repeats")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],1000,&volume_broad_repeats)||!volume_broad_repeats)return 2;}
         else if(!strcmp(argv[i],"--contact-events"))track=true;
         else if(!strcmp(argv[i],"--profile-solver"))profile=true;
         else if(!strcmp(argv[i],"--single-batch"))single_batch=true;
@@ -247,7 +250,8 @@ int main(int argc,char **argv){
     const bool constrained=joints!=p::ConstraintKind3D::invalid;
     if((single_batch&&!constrained)||(sensor_stride&&(constrained||mesh_shapes||compound_children||triangle_grid))||
         ((ccd_stride||ccd_threshold_mm||ccd_radius_mm)&&(!ccd_stride||!ccd_threshold_mm||!ccd_radius_mm||constrained||mesh_shapes||compound_children))||
-        (sweep_probes&&(sweep_probes>bodies||constrained||mesh_shapes||compound_children)))return 2;
+        (sweep_probes&&(sweep_probes>bodies||constrained||mesh_shapes||compound_children))||
+        ((volume_probes||volume_broad_repeats)&&(volume_probes>bodies||constrained||mesh_shapes||compound_children||sensor_stride)))return 2;
     const uint32_t sensors=sensor_stride?(bodies+sensor_stride-1)/sensor_stride:0;
     const uint32_t ccd_bodies=ccd_stride?(bodies+ccd_stride-1)/ccd_stride:0;
     const p::Ccd3D authored_ccd{float(ccd_threshold_mm)*.001f,float(ccd_radius_mm)*.001f};
@@ -258,9 +262,12 @@ int main(int argc,char **argv){
     d.samples=static_cast<uint64_t *>(calloc(ticks,sizeof(uint64_t)));
     if(profile){d.solver_samples=static_cast<uint64_t *>(calloc(ticks,sizeof(uint64_t)));d.adapter_samples=static_cast<uint64_t *>(calloc(ticks,sizeof(uint64_t)));}
     d.sensor_count=sensors;d.sensor_capacity=entity_capacity;d.sweep_count=sweep_probes;
-    if(sweep_probes){
-        d.sweep_targets=static_cast<e::EcsEntity *>(calloc(sweep_probes,sizeof(e::EcsEntity)));
-        d.sweep_samples=static_cast<uint64_t *>(calloc(sweep_probes,sizeof(uint64_t)));
+    const uint32_t local_probes=sweep_probes>volume_probes?sweep_probes:volume_probes;
+    const uint32_t target_count=volume_broad_repeats?bodies:local_probes;
+    const uint32_t sample_count=local_probes>volume_broad_repeats?local_probes:volume_broad_repeats;
+    if(target_count){
+        d.probe_targets=static_cast<e::EcsEntity *>(calloc(target_count,sizeof(e::EcsEntity)));
+        d.probe_samples=static_cast<uint64_t *>(calloc(sample_count,sizeof(uint64_t)));
     }
     if(sensors)d.sensor_expected=static_cast<SensorExpected *>(calloc(entity_capacity,sizeof(SensorExpected)));
     d.ecs=e::ecs_create({entity_capacity,32,32});d.hierarchy=s::hierarchy_create(entity_capacity);
@@ -268,7 +275,7 @@ int main(int argc,char **argv){
     s::SceneComponents scene{};p::PhysicsComponents ids{};e::EcsEntity first{},floor{};bool ok=false;
     const char *failure="allocate demo resources and register components";
     do{
-        if(!d.samples||(sweep_probes&&(!d.sweep_targets||!d.sweep_samples))||(sensors&&!d.sensor_expected)||(triangle_grid&&!d.grid_origins)||(profile&&(!d.solver_samples||!d.adapter_samples))||!d.ecs||!d.hierarchy||s::scene_register(d.ecs,&scene)!=e::ECS_OK||
+        if(!d.samples||(target_count&&(!d.probe_targets||!d.probe_samples))||(sensors&&!d.sensor_expected)||(triangle_grid&&!d.grid_origins)||(profile&&(!d.solver_samples||!d.adapter_samples))||!d.ecs||!d.hierarchy||s::scene_register(d.ecs,&scene)!=e::ECS_OK||
            p::physics_register(d.ecs,scene,&ids)!=e::ECS_OK||
            e::ecs_reserve(d.ecs,{&ids.body,1},bodies+1+sensors)!=e::ECS_OK)break;
         const uint32_t side=uint32_t(ceil(sqrt(double(bodies))));const float child_spacing=compound_mesh?1.5f:.9f;const float compound_gap=compound_gap_mm?float(compound_gap_mm)*.001f:compound_mesh?3.5f:1.5f;const float spacing=compound_children?float(compound_children)*child_spacing+compound_gap:mesh_shapes?3.f:1.5f;const float extent=(mesh_shapes||compound_children)?float(side)*spacing*.5f+2:float(side)+2;
@@ -279,7 +286,7 @@ int main(int argc,char **argv){
         failure="create bounded physics world";
         p::PhysicsConfig cfg{bodies+1+sensors,d.step_ns,{0,-9.81f,0},10,{4*extent+10,.01f,extent+1,.01f,100,100,100,20,4,0,0,20,0},track?bodies:0,float(release_mm)*.001f,constrained?bodies:0,constrained?2*extent+spawn_height-floor_height:0,
             single_batch?p::SolverPartition3D::single_batch_with_constraints:p::SolverPartition3D::backend_default};
-        cfg.max_overlap_pairs=sensors;
+        cfg.max_overlap_pairs=sensors;cfg.max_query_hits=volume_broad_repeats?bodies:volume_probes?1:0;
         if(mesh_shapes)cfg.mesh_colliders={d.meshes.server,d.meshes.type,mesh_shapes,8};
         if(compound_mesh)cfg.mesh_colliders={d.meshes.server,d.meshes.type,1,8};
         if(compound_children)cfg.compounds={bodies,bodies*compound_children,compound_children};
@@ -303,7 +310,7 @@ int main(int argc,char **argv){
             const p::Collider3D shape=compound_children?p::Collider3D{p::Shape3D::compound,{},0}:mesh_shapes?p::Collider3D{p::Shape3D::convex_mesh,{},.02f}:p::Collider3D{p::Shape3D::sphere,{ball_radius,0,0},0};
             if(!spawn(d,scene,ids,ball,shape,{x,spawn_height,z},&entity))break;
             if(ccd_stride&&spawned%ccd_stride==0&&e::ecs_add(d.ecs,entity,ids.ccd,&authored_ccd)!=e::ECS_OK)break;
-            if(spawned<sweep_probes)d.sweep_targets[spawned]=entity;
+            if(spawned<target_count)d.probe_targets[spawned]=entity;
             if(d.grid_origins){if(entity.index>=d.grid_origin_count)break;d.grid_origins[entity.index]={x,spawn_height,z};}
             if(mesh_shapes){
                 p::MeshColliderSource3D source{};memcpy(source.path,ex::diamond_key,sizeof(ex::diamond_key));source.variant=spawned%mesh_shapes;source.handle=d.meshes.handles[source.variant];
@@ -411,6 +418,8 @@ int main(int argc,char **argv){
             stats.ccd_bodies,double(authored_ccd.motion_threshold),double(authored_ccd.swept_radius),e::ecs_stats(d.ecs).allocated_bytes);
         failure="real native final-pose sweep probes";
         if(!verify_sweeps(d,scene,ball_radius))break;
+        failure="real native final-pose volume probes";
+        if(!ex::verify_volume_probes(d.physics,d.ecs,scene,d.probe_targets,volume_probes,volume_broad_repeats,bodies,ball_radius,extent,d.probe_samples))break;
         failure="actual joint count mismatch";
         if(constrained&&(stats.constraints!=bodies||stats.orphaned_constraints))break;
         if(mesh_shapes){

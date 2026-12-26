@@ -16,7 +16,7 @@ struct PhysicsStats2D {
     uint32_t query_capacity{};
 };
 struct PhysicsHit2D {ecs::EcsEntity entity{};float fraction{};Vec2 position{},normal{};bool hit{},sensor{};};
-struct PhysicsVolumeHit2D {ecs::EcsEntity entity{};bool sensor{};};
+using PhysicsVolumeHit2D=PhysicsVolumeHit;
 struct PhysicsContact2D {
     ecs::EcsEntity a{},b{};
     Vec2 point{},normal_a_to_b{};

@@ -48,7 +48,7 @@ static void reflection(Fixture &f){
 }
 static void collision(){
     auto f=fixture();const auto backend=p::bullet_backend();reflection(f);
-    check(p::physics_backend_valid(backend)&&backend.capabilities==p::physics_capabilities_v9,"versioned real backend");
+    check(p::physics_backend_valid(backend)&&backend.capabilities==p::physics_capabilities_v10,"versioned real backend");
     auto wrong_caps=backend;wrong_caps.capabilities=0;
     check(!p::physics_backend_valid(wrong_caps),"mismatched capability table refused");
     auto bad=backend;bad.version++;
@@ -160,7 +160,7 @@ static void malformed_binding(){
 }
 static void hash_and_capabilities(){
     auto f=fixture();auto backend=p::bullet_backend();
-    backend.capabilities=0;backend.raycast=nullptr;backend.contacts=nullptr;backend.apply_load=nullptr;backend.add_constraint=nullptr;backend.remove_constraint=nullptr;backend.add_mesh=nullptr;backend.add_compound=nullptr;backend.overlaps=nullptr;backend.sweep=nullptr;backend.configure_ccd=nullptr;
+    backend.capabilities=0;backend.raycast=nullptr;backend.contacts=nullptr;backend.apply_load=nullptr;backend.add_constraint=nullptr;backend.remove_constraint=nullptr;backend.add_mesh=nullptr;backend.add_compound=nullptr;backend.overlaps=nullptr;backend.sweep=nullptr;backend.configure_ccd=nullptr;backend.query_overlap=nullptr;
     auto *w=p::physics_create(f.ecs,f.scene,f.ids,config(4),backend);check(w,"real backend with optional queries disabled");
     p::PhysicsHit3D hit{};
     check(p::physics_raycast(w,{{0,3,0},{0,-1,0},1,1},&hit).status==p::PhysicsStatus::unsupported,"capabilities are explicit");

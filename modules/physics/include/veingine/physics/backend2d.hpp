@@ -36,7 +36,7 @@ struct Sweep2D {Collider2D shape{};Vec2 from{},to{};float angle{};uint32_t group
 // Actual fixed-pose convex volume; source polygon borrowed for this call.
 struct OverlapQuery2D {Collider2D shape{};Pose2D pose{};uint32_t group{},mask{};SensorRayMode sensors{};const Polygon2D *polygon{};};
 // Native root slot only, emitted once; false stops traversal successfully.
-using BackendVolumeVisitor2D=bool (*)(void *,uint32_t slot);
+using BackendVolumeVisitor2D=BackendVolumeVisitor;
 struct BackendHit2D {uint32_t slot{};float fraction{};Vec2 position{},normal{};bool hit{};};
 struct BackendContact2D {
     uint32_t a{},b{};

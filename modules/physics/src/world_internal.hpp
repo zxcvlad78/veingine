@@ -38,6 +38,7 @@ struct PhysicsWorld {
     Backend3D backend{};
     void *context{};
     detail::Slot *slots{};
+    PhysicsVolumeHit *query_hits{};
     detail::Row *rows{};
     detail::ContactHistory *contacts{},*overlaps{};
     detail::ConstraintState *constraints{};

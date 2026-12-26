@@ -1,4 +1,4 @@
-#include "veingine/physics/bullet.hpp"
+#include "bullet_internal.hpp"
 #include "veingine/assets/mesh.hpp"
 #include "veingine/algorithm/heap_sort.hpp"
 #include <btBulletDynamicsCommon.h>
@@ -15,20 +15,7 @@
 
 namespace veingine::physics {
 namespace {
-// All third-party objects and allocator behavior are confined to this file.
-struct BulletSlot {btCollisionShape *shape{};btRigidBody *body{};};
-// Concave meshes need native compact position/index arrays for the BVH's
-// whole lifetime. Convex shapes only own their optimized support points.
-struct TriangleStorage {
-    float *vertices{};
-    int *indices{};
-    btTriangleIndexVertexArray *interface{};
-    btTriangleInfoMap *edge_info{};
-    uint32_t triangle_count{};
-};
-struct BulletMesh {btCollisionShape *shape{};TriangleStorage *triangles{};uint32_t references{};};
-struct NativeChild {btCollisionShape *shape{};uint32_t mesh_slot{UINT32_MAX};};
-struct NativeCompound {NativeChild *children{};uint32_t count{};};
+using namespace bullet_detail;
 void destroy_mesh(BulletMesh &mesh){
     delete mesh.shape; // BVH references the interface and arrays
     if(mesh.triangles){
@@ -37,27 +24,6 @@ void destroy_mesh(BulletMesh &mesh){
     }
     mesh={};
 }
-struct NativeWorld;
-struct BulletWorld {
-    btDefaultCollisionConfiguration *configuration{};
-    btCollisionDispatcher *dispatcher{};
-    btDbvtBroadphase *broadphase{};
-    btSequentialImpulseConstraintSolver *solver{};
-    btDiscreteDynamicsWorld *world{};
-    uint32_t *predictive_indices{}; // only edge adjustment + CCD, bounded by body capacity
-    BulletSlot *slots{};
-    uint32_t capacity{};
-    uint32_t sensor_count{};
-    BulletMesh *meshes{};uint32_t *mesh_slots{};uint32_t mesh_capacity{};
-    NativeCompound **compound_slots{};uint32_t compound_child_capacity{};
-    btTypedConstraint **constraints{};
-    uint32_t constraint_capacity{},constraint_count{};
-    bool single_batch{},has_stepped{},destroying{},failed{};
-    float edge_distance{},weld_distance{},min_extent{};
-};
-btVector3 vector(scene::Vec3 v){return {v.x,v.y,v.z};}
-scene::Vec3 vector(const btVector3 &v){return {float(v.x()),float(v.y()),float(v.z())};}
-btTransform transform(const Pose3D &p){return btTransform(btQuaternion(p.rotation.x,p.rotation.y,p.rotation.z,p.rotation.w),vector(p.translation));}
 Pose3D pose(const btTransform &t){
     const auto q=t.getRotation();return {vector(t.getOrigin()),{float(q.x()),float(q.y()),float(q.z()),float(q.w())}};
 }
@@ -379,6 +345,7 @@ void *create(const PhysicsConfig &config){
     if(config.mesh_colliders.max_triangles>triangle_limit)return nullptr;
     auto *w=static_cast<BulletWorld *>(calloc(1,sizeof(BulletWorld)));if(!w)return nullptr;
     *w={};w->capacity=config.max_bodies;w->constraint_capacity=config.max_constraints;
+    w->volume_queries=config.max_query_hits!=0;
     w->single_batch=config.solver_partition==SolverPartition3D::single_batch_with_constraints;
     w->edge_distance=config.mesh_colliders.triangle_edge_distance;w->weld_distance=config.mesh_colliders.triangle_weld_distance;w->min_extent=config.limits.min_extent;
     if(!w->capacity||w->capacity>SIZE_MAX/sizeof(BulletSlot)){destroy(w);return nullptr;}
@@ -672,63 +639,6 @@ bool step(void *opaque,float seconds){
         w.has_stepped=true;return true;
     }catch(...){return false;}
 }
-struct SensorRay final : btCollisionWorld::ClosestRayResultCallback {
-    SensorRayMode mode;
-    SensorRay(const btVector3 &from,const btVector3 &to,SensorRayMode m):ClosestRayResultCallback(from,to),mode(m){}
-    bool needsCollision(btBroadphaseProxy *proxy) const override {
-        const auto *body=static_cast<const btCollisionObject *>(proxy->m_clientObject);
-        return body&&sensor_ray_matches(mode,!body->hasContactResponse())&&ClosestRayResultCallback::needsCollision(proxy);
-    }
-};
-bool raycast(void *opaque,const Ray3D &ray,BackendHit3D *out){
-    auto &w=*static_cast<BulletWorld *>(opaque);if(!out||!sensor_ray_valid(ray.sensors))return false;
-    const auto from=vector(ray.from),to=vector(ray.to);
-    SensorRay cb(from,to,ray.sensors);
-    cb.m_collisionFilterGroup=int(ray.group);cb.m_collisionFilterMask=int(ray.mask);
-    try {w.world->rayTest(from,to,cb);}catch(...){return false;}
-    if(!cb.hasHit()){*out={};return true;}
-    const int slot=cb.m_collisionObject->getUserIndex();
-    if(slot<0||uint32_t(slot)>=w.capacity||w.slots[slot].body!=cb.m_collisionObject)return false;
-    *out={uint32_t(slot),float(cb.m_closestHitFraction),vector(cb.m_hitPointWorld),vector(cb.m_hitNormalWorld),true};
-    return true;
-}
-struct ConvexSweep final : btCollisionWorld::ClosestConvexResultCallback {
-    SensorRayMode mode;
-    const btCollisionObject *ignore;
-    ConvexSweep(const btVector3 &from,const btVector3 &to,SensorRayMode m,const btCollisionObject *ignored)
-        :ClosestConvexResultCallback(from,to),mode(m),ignore(ignored){}
-    bool needsCollision(btBroadphaseProxy *proxy) const override {
-        const auto *body=static_cast<const btCollisionObject *>(proxy->m_clientObject);
-        return body&&body!=ignore&&sensor_ray_matches(mode,!body->hasContactResponse())&&ClosestConvexResultCallback::needsCollision(proxy);
-    }
-};
-bool sweep(void *opaque,const Sweep3D &query,uint32_t ignored_slot,BackendHit3D *out){
-    auto &w=*static_cast<BulletWorld *>(opaque);
-    if(!out||!sensor_ray_valid(query.sensors)||!collider_valid(query.shape))return false;
-    btCollisionObject *ignored=nullptr;
-    if(ignored_slot!=UINT32_MAX){
-        if(ignored_slot>=w.capacity||!w.slots[ignored_slot].body)return false;
-        ignored=w.slots[ignored_slot].body;
-    }
-    const auto from=transform({query.from,query.rotation}),to=transform({query.to,query.rotation});
-    ConvexSweep cb(from.getOrigin(),to.getOrigin(),query.sensors,ignored);
-    cb.m_collisionFilterGroup=int(query.group);cb.m_collisionFilterMask=int(query.mask);
-    // Actual supported primitive with its own geometry, stack lifetime.
-    // Same margin/dimension convention as the existing native body shapes.
-    try{
-        const auto &c=query.shape;
-        switch(c.shape){
-        case Shape3D::box:{btBoxShape shape(vector(c.dimensions));shape.setMargin(c.convex_margin);w.world->convexSweepTest(&shape,from,to,cb,0);break;}
-        case Shape3D::sphere:{btSphereShape shape(c.dimensions.x);w.world->convexSweepTest(&shape,from,to,cb,0);break;}
-        case Shape3D::capsule_y:{btCapsuleShape shape(c.dimensions.x,2*c.dimensions.y);w.world->convexSweepTest(&shape,from,to,cb,0);break;}
-        default:return false;
-        }
-    }catch(...){return false;}
-    if(!cb.hasHit()){*out={};return true;}
-    const int slot=cb.m_hitCollisionObject->getUserIndex();
-    if(slot<0||uint32_t(slot)>=w.capacity||w.slots[slot].body!=cb.m_hitCollisionObject)return false;
-    *out={uint32_t(slot),float(cb.m_closestHitFraction),vector(cb.m_hitPointWorld),vector(cb.m_hitNormalWorld),true};return true;
-}
 bool contacts(void *opaque,float max_separation,BackendContactVisitor visit,void *ctx){
     auto &w=*static_cast<BulletWorld *>(opaque);if(!visit||!isfinite(max_separation)||max_separation<0)return false;
     const int manifolds=w.dispatcher->getNumManifolds();
@@ -750,16 +660,6 @@ bool contacts(void *opaque,float max_separation,BackendContactVisitor visit,void
     }
     return true;
 }
-struct SensorTouch final : btCollisionWorld::ContactResultCallback {
-    bool touching{},valid{true};
-    btScalar addSingleResult(btManifoldPoint &point,const btCollisionObjectWrapper *,int,int,
-                             const btCollisionObjectWrapper *,int,int) override {
-        const auto distance=point.getDistance();
-        if(!isfinite(float(distance)))valid=false;
-        else if(distance<=0)touching=true;
-        return 0;
-    }
-};
 bool overlaps(void *opaque,BackendOverlapVisitor visitor,void *user){
     auto &w=*static_cast<BulletWorld *>(opaque);if(!visitor||w.failed)return false;
     if(!w.sensor_count)return true;
@@ -784,9 +684,8 @@ bool overlaps(void *opaque,BackendOverlapVisitor visitor,void *user){
             const int as=a->getUserIndex(),bs=b->getUserIndex();
             if(as<0||bs<0||uint32_t(as)>=w.capacity||uint32_t(bs)>=w.capacity||w.slots[as].body!=a||w.slots[bs].body!=b)return false;
             if(!TestAabbAgainstAabb2(pa->m_aabbMin,pa->m_aabbMax,pb->m_aabbMin,pb->m_aabbMax))continue;
-            SensorTouch touch;w.world->contactPairTest(a,b,touch);
-            if(!touch.valid)return false;
-            if(touch.touching&&!visitor(user,{uint32_t(as),uint32_t(bs)}))return true;
+            bool touching{};if(!native_touching(*w.world,*a,*b,&touching))return false;
+            if(touching&&!visitor(user,{uint32_t(as),uint32_t(bs)}))return true;
         }
         return true;
     }catch(...){return false;}
@@ -794,6 +693,6 @@ bool overlaps(void *opaque,BackendOverlapVisitor visitor,void *user){
 
 }
 Backend3D bullet_backend(){
-    return {physics_backend_abi,sizeof(Backend3D),physics_capabilities_v9,create,destroy,add,remove,write,read,step,raycast,contacts,apply_load,add_constraint,remove_constraint,add_mesh,add_compound,overlaps,sweep,configure_ccd};
+    return {physics_backend_abi,sizeof(Backend3D),physics_capabilities_v10,create,destroy,add,remove,write,read,step,raycast,contacts,apply_load,add_constraint,remove_constraint,add_mesh,add_compound,overlaps,sweep,configure_ccd,query_overlap};
 }
 } // namespace veingine::physics

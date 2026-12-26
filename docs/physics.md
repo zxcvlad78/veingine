@@ -46,7 +46,7 @@ project can pass `-DVEINGINE_PHYSICS=ON`; with both native options OFF
 compiles only the generic engine contracts. Without Bullet or another real
 3D backend, a 3D world cannot be created. There is no fake fallback. External engines must
 implement the documented `Backend3D` ABI table and declare optional
-capabilities. The current ABI 9 table is a versioned same-process C++
+capabilities. The current ABI 10 table is a versioned same-process C++
 contract, not yet a dynamic C# or C ABI plugin loader.
 
 ## Ownership and the fixed tick
@@ -138,7 +138,7 @@ authoring; no separate physics-side queue or direct Bullet escape hatch.
   vector has an explicit magnitude budget; a zero budget disables that
   channel. For off-centre loads, supply the matching cross product as torque
   or angular impulse. Nonzero loads require a dynamic body and a backend
-  advertising `physics_loads` (ABI 9; load callback unchanged from ABI 2). Force and torque act for exactly one
+  advertising `physics_loads` (ABI 10; load callback unchanged from ABI 2). Force and torque act for exactly one
   configured step; impulses act once before it. The owning gameplay system
   writes/accumulates a load before the physics tick, not inside a backend
   callback. Successful commit zeros all four vectors, without structural
@@ -182,7 +182,7 @@ from the unchanged ECS with a suitable budget. A rejected preflight does not
 alter the previously committed event snapshot, and faulted worlds cannot expose
 partial contact events.
 
-This works through the current ABI 9 `contacts(context, max_separation, visitor,
+This works through the current ABI 10 `contacts(context, max_separation, visitor,
 user)` callback: backend reports actual points at or below the requested signed
 separation in metres. Only actual touching/penetrating points (`<=0`) can
 create Begin. Author `contact_release_distance` (metres, zero exact) to keep an
@@ -362,6 +362,73 @@ The tested two-world fixture verifies identical CCD path/contact history
 with or without per-tick public queries; this is not a claim of universal
 cross-platform physics determinism.
 
+### Fixed-pose native overlap volumes (ABI 10)
+
+`PhysicsConfig::max_query_hits` explicitly enables bounded result scratch (0
+disables; at most `max_bodies`). A backend must advertise
+`physics_volume_queries` and provide its matching callback. No per-body
+query stamp, second result buffer, or ECS/query-body allocation is needed in
+Bullet: each native DBVT proxy identifies one rigid-body root. ABI 10
+appends the capability/callback; prior 3D tables require recompilation.
+The Box2D backend table remains ABI 8. Both dimensions now share
+`PhysicsVolumeHit` (the dimension-specific public names are aliases),
+root resolution, bounded staging, in-place unsigned radix ordering and
+transactional publication. Recompile callers of the C++ API.
+
+```cpp
+namespace p = veingine::physics;
+// Example authored query: sphere radius .4 m, at an actual world position.
+p::OverlapQuery3D query{
+    {p::Shape3D::sphere, {.4f,0,0}, 0},
+    {{2,1,3}, {0,0,0,1}}, 1, 1, p::SensorRayMode::include
+};
+p::PhysicsVolumeHit3D hits[32]{};
+uint32_t count{};
+const auto result=p::physics_query_overlap(physics, query, hits, 32, &count);
+```
+
+Source geometry and quaternion normalization match sweep (actual box, sphere
+or Y capsule; fixed pose, no mesh/compound source). Mutual 32-bit groups and
+masks, sensor inclusion/exclusion, exact generation-qualified optional ignore,
+and committed native final poses match ray/sweep. An empty mask yields no
+results. Actual primitive, asset-backed convex hull, static triangle BVH and
+compound geometry can be targets. A triangle surface is not an implicit
+solid volume. A root with several touching children or manifold points
+appears exactly once. Native broadphase bounds only enumerate candidates,
+never establish a hit. For remaining boundary/complex candidates Bullet
+`contactPairTest` reports a real finite signed separation <= 0; positive
+speculative separation is excluded. No extra acceptance distance is applied.
+An unambiguous actual primitive center strictly inside the query geometry
+is also a genuine overlap witness; conservative native rounding guard and
+box inner support extents ensure this proof never grows the shape.
+Hull/triangle/compound origins are not used as witnesses. No native solver
+body, temporary proxy, pair cache insertion or user callback is involved.
+
+Output is a unique array of exact live root handles sorted by ECS index,
+each with a sensor marker. There is deliberately no fabricated nearest
+point, normal, or penetration depth for a volume. If either the caller's
+capacity or configured result budget is exceeded, return
+`PhysicsStatus::query_capacity` without modifying caller bytes or count;
+retry a smaller region or with sufficient configured scratch. An empty
+zero-capacity query is valid, an actual hit is not. Invalid/aliasing buffers,
+stale/unsynchronized generations, malformed backend slots/duplicates and
+backend failure likewise never publish partial lists. A backend failure
+faults the world; ordinary capacity failures do not. Queries execute on the
+owner thread against the already committed native data and do not mutate
+solver state or trigger a tick. The native DBVT may enumerate remaining
+nodes after early stop; there are no further contact tests or emissions.
+
+The independent exhaustive Bullet oracle compares actual native contact
+sets without a broadphase over mixed and near-boundary volumes; additional
+ECS tests cover compound gaps, asset hull and triangle geometry, filters,
+rotations, movement, stale handles and fault/capacity transactions.
+The scheduled example measures actual verified queries, separately from
+the physics step:
+
+```sh
+./out/physics-demo/veingine_physics_demo --bodies 1000 --ticks 180 --volume-probes 1000 --volume-broad-repeats 32 --contact-events --profile-solver
+```
+
 ### Authored continuous collision detection
 
 `physics.ccd3d` (`Ccd3D`, sparse; `ccd_schema()`) requires the actual
@@ -480,7 +547,7 @@ positive finite `max_constraint_anchor` (magnitude in metres). With budget
 zero, no joint arrays/backend joint table are allocated and authored joints
 are explicitly rejected as unsupported rather than silently ignored. The
 solver advertises `physics_constraints` iff both versioned callbacks are
-present; ABI 3–8 tables do not match the current ABI 9. Every actual constraint sparse row
+present; ABI 3–9 tables do not match the current ABI 10. Every actual constraint sparse row
 is preflighted for explicit parameters, relation presence, nonzero distinct
 in-world indices, finite anchors and frames, and live endpoint motion. If an
 exact endpoint generation or its body component disappears, the relation
@@ -561,7 +628,7 @@ collision checks. Results are workload-specific real rigid body tests, not
 
 The 2D distance and revolute joints (introduced in ABI 3, current ABI 8) share the same ECS-local `ConstraintBodies` relation and bounded generation-qualified joint cache. `ConstraintBodies3D` remains a source-compatible alias. Do not attach both joint descriptors to a single entity; either world rejects that composition. See [Physics 2D](physics2d.md).
 
-## Actual convex collision mesh (introduced in ABI 5, current ABI 9)
+## Actual convex collision mesh (introduced in ABI 5, current ABI 10)
 
 A convex body uses `Collider3D{Shape3D::convex_mesh, {}, margin}` and
 the sparse `MeshColliderSource3D` on the same entity. Its typed, portable
@@ -577,7 +644,7 @@ the component uses it. No renderer or GPU asset is required.
   exact type, explicit maximum distinct active shapes and maximum source
   vertices per shape. Zero shapes disables the feature and allocates no
   per-body mesh cache. A backend must advertise `physics_convex_mesh` and
-  implement the current ABI 9 shared mesh callback.
+  implement the current ABI 10 shared mesh callback.
 - Collision geometry is the convex hull of all local source positions
   (in metres). Both CPU vertex layouts are supported; indices and render
   attributes do not affect a convex hull. One frame only. This shape is not a
@@ -752,7 +819,7 @@ veingine::ecs::ecs_set(ecs, child, ids.collider, &box);
 - Explicit `PhysicsConfig::compounds` bounds roots, total active children
   and children per root. All zero disables the feature and allocates no
   compound workspace/side table; the backend must advertise
-  `physics_compound` and implement ABI 9 `add_compound`.
+  `physics_compound` and implement ABI 10 `add_compound`.
 - Box, sphere, Y capsule and AssetServer convex hull children are actual
   native shapes with normalized local rotation and translation, no AABB
   substitution or dummy body. The configured maximum extent bounds the

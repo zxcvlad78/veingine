@@ -23,7 +23,7 @@ bool extent(float v,const PhysicsLimits3D &l){return v>=l.min_extent&&v<=l.max_e
 }
 bool config_valid(const PhysicsConfig &cfg) {
     const auto &l=cfg.limits;
-    if(!cfg.max_bodies||!cfg.fixed_step_ns||cfg.fixed_step_ns>1000000000ULL||!cfg.solver_iterations||
+    if(!cfg.max_bodies||cfg.max_query_hits>cfg.max_bodies||!cfg.fixed_step_ns||cfg.fixed_step_ns>1000000000ULL||!cfg.solver_iterations||
        cfg.solver_iterations>INT_MAX||!limits_valid(l,cfg.fixed_step_ns,cfg.max_constraint_anchor)||
        !speed_bounded(cfg.gravity,l.max_acceleration)||!nonnegative(cfg.ccd_allowed_penetration)||cfg.ccd_allowed_penetration>l.max_extent||!nonnegative(cfg.contact_release_distance)||cfg.contact_release_distance>l.max_extent||
        (!cfg.max_contact_pairs&&cfg.contact_release_distance!=0)||
@@ -86,7 +86,7 @@ bool body_matches(const Slot &s,const Row &r,bool sensor){
 }
 }
 bool physics_backend_valid(const Backend3D &b){
-    return b.version==physics_backend_abi&&b.size==sizeof(Backend3D)&&!(b.capabilities&~physics_capabilities_v9)&&
+    return b.version==physics_backend_abi&&b.size==sizeof(Backend3D)&&!(b.capabilities&~physics_capabilities_v10)&&
        b.create&&b.destroy&&b.add&&b.remove&&b.write&&b.read&&b.step&&
        bool(b.capabilities&physics_rays)==bool(b.raycast)&&bool(b.capabilities&physics_contacts)==bool(b.contacts)&&
        bool(b.capabilities&physics_loads)==bool(b.apply_load)&&
@@ -96,6 +96,7 @@ bool physics_backend_valid(const Backend3D &b){
        bool(b.capabilities&physics_compound)==bool(b.add_compound)&&
        bool(b.capabilities&physics_sensors)==bool(b.overlaps)&&
        bool(b.capabilities&physics_sweeps)==bool(b.sweep)&&bool(b.capabilities&physics_ccd)==bool(b.configure_ccd)&&
+       bool(b.capabilities&physics_volume_queries)==bool(b.query_overlap)&&
        (!(b.capabilities&physics_triangle_edges)||(b.capabilities&physics_triangle_mesh))&&
        (!(b.capabilities&physics_single_batch)||(b.capabilities&physics_constraints));
 }
@@ -105,6 +106,7 @@ PhysicsWorld *physics_create(ecs::EcsWorld *ecs,const scene::SceneComponents &s,
        !physics_backend_valid(backend)||config.max_bodies>ecs::ecs_config(ecs).max_entities||
        config.max_bodies>UINT32_MAX/4||config.max_contact_pairs>UINT32_MAX/4||config.max_overlap_pairs>UINT32_MAX/4||
        (config.max_overlap_pairs&&!(backend.capabilities&physics_sensors))||
+       (config.max_query_hits&&!(backend.capabilities&physics_volume_queries))||
        (config.ccd_allowed_penetration&&!(backend.capabilities&physics_ccd))||
        (config.max_contact_pairs&&!(backend.capabilities&physics_contacts))||
        (config.mesh_colliders.max_shapes&&(!(backend.capabilities&(config.mesh_colliders.max_triangles?physics_triangle_mesh:physics_convex_mesh))||
@@ -117,7 +119,7 @@ PhysicsWorld *physics_create(ecs::EcsWorld *ecs,const scene::SceneComponents &s,
        (config.solver_partition==SolverPartition3D::single_batch_with_constraints&&!(backend.capabilities&physics_single_batch)))return nullptr;
     const uint32_t map_size=detail::slot_map_size(config.max_bodies);
     const uint64_t bytes=sizeof(PhysicsWorld)+uint64_t(config.max_bodies)*(sizeof(detail::Slot)+sizeof(detail::Row)+sizeof(uint32_t))+
-        uint64_t(map_size)*sizeof(uint32_t);
+        uint64_t(map_size)*sizeof(uint32_t)+uint64_t(config.max_query_hits)*sizeof(PhysicsVolumeHit);
     if(bytes>SIZE_MAX)return nullptr;
     auto *w=static_cast<PhysicsWorld *>(calloc(1,sizeof(PhysicsWorld)));
     if(!w)return nullptr;
@@ -126,7 +128,8 @@ PhysicsWorld *physics_create(ecs::EcsWorld *ecs,const scene::SceneComponents &s,
     w->rows=static_cast<detail::Row *>(calloc(config.max_bodies,sizeof(detail::Row)));
     w->active=static_cast<uint32_t *>(calloc(config.max_bodies,sizeof(uint32_t)));
     w->map=static_cast<uint32_t *>(calloc(map_size,sizeof(uint32_t)));
-    if(!w->slots||!w->rows||!w->active||!w->map||!detail::contact_history_create(*w)||!detail::constraint_state_create(*w)||!detail::mesh_state_create(*w)||!detail::compound_state_create(*w)){physics_destroy(w);return nullptr;}
+    if(config.max_query_hits)w->query_hits=static_cast<PhysicsVolumeHit *>(calloc(config.max_query_hits,sizeof(PhysicsVolumeHit)));
+    if((config.max_query_hits&&!w->query_hits)||!w->slots||!w->rows||!w->active||!w->map||!detail::contact_history_create(*w)||!detail::constraint_state_create(*w)||!detail::mesh_state_create(*w)||!detail::compound_state_create(*w)){physics_destroy(w);return nullptr;}
     detail::slot_free_list(*w,config.max_bodies);
     w->context=backend.create(config);
     if(!w->context){physics_destroy(w);return nullptr;}
@@ -140,12 +143,12 @@ PhysicsStatus physics_destroy(PhysicsWorld *w){
     detail::mesh_state_destroy(w->mesh_state);
     detail::constraint_state_destroy(w->constraints);
     detail::pair_history_destroy(w->overlaps);detail::pair_history_destroy(w->contacts);
-    free(w->map);free(w->active);free(w->rows);free(w->slots);free(w);return PhysicsStatus::ok;
+    free(w->query_hits);free(w->map);free(w->active);free(w->rows);free(w->slots);free(w);return PhysicsStatus::ok;
 }
 PhysicsStats physics_stats(const PhysicsWorld *w){
     if(!w)return {};
     PhysicsStats stats{w->count,w->config.max_bodies,w->bytes,w->faulted};
-    stats.sensors=w->sensors;stats.ccd_bodies=w->ccd_bodies;detail::compound_state_stats(*w,&stats);detail::mesh_state_stats(*w,&stats);detail::contact_history_stats(*w,&stats);detail::constraint_state_stats(*w,&stats);return stats;
+    stats.query_capacity=w->config.max_query_hits;stats.sensors=w->sensors;stats.ccd_bodies=w->ccd_bodies;detail::compound_state_stats(*w,&stats);detail::mesh_state_stats(*w,&stats);detail::contact_history_stats(*w,&stats);detail::constraint_state_stats(*w,&stats);return stats;
 }
 const char *physics_status_text(PhysicsStatus s){
     switch(s){

@@ -39,6 +39,7 @@ struct PhysicsConfig {
     CompoundConfig3D compounds{};
     uint32_t max_overlap_pairs{}; // zero disables bounded sensor pair history
     float ccd_allowed_penetration{}; // explicit world-local native CCD tolerance (metres)
+    uint32_t max_query_hits{}; // bounded transactional overlap result scratch; zero disables
 };
 struct Pose3D {scene::Vec3 translation{};scene::Quaternion rotation{};};
 // Borrowed validated child descriptor during add_compound only. Local pose
@@ -64,6 +65,13 @@ struct Sweep3D {
     uint32_t group{},mask{};
     SensorRayMode sensors{};
 };
+// Actual fixed-pose primitive volume, using the same geometry as sweep.
+struct OverlapQuery3D {
+    Collider3D shape{};
+    Pose3D pose{{},{0,0,0,1}};
+    uint32_t group{},mask{};
+    SensorRayMode sensors{};
+};
 struct BackendHit3D {
     uint32_t slot{};
     float fraction{};
@@ -80,8 +88,8 @@ using BackendContactVisitor=bool (*)(void *,const BackendContact3D &);
 // Callback capabilities match their tables; single-batch solving
 // and triangle edge adjustment are create-time policies implemented internally
 // by a backend, not extra callbacks.
-inline constexpr uint32_t physics_rays=1u,physics_contacts=2u,physics_loads=4u,physics_constraints=8u,physics_single_batch=16u,physics_convex_mesh=32u,physics_triangle_mesh=64u,physics_triangle_edges=128u,physics_compound=256u,physics_sensors=512u,physics_sweeps=1024u,physics_ccd=2048u;
-inline constexpr uint32_t physics_capabilities_v9=physics_rays|physics_contacts|physics_loads|physics_constraints|physics_single_batch|physics_convex_mesh|physics_triangle_mesh|physics_triangle_edges|physics_compound|physics_sensors|physics_sweeps|physics_ccd;
+inline constexpr uint32_t physics_rays=1u,physics_contacts=2u,physics_loads=4u,physics_constraints=8u,physics_single_batch=16u,physics_convex_mesh=32u,physics_triangle_mesh=64u,physics_triangle_edges=128u,physics_compound=256u,physics_sensors=512u,physics_sweeps=1024u,physics_ccd=2048u,physics_volume_queries=4096u;
+inline constexpr uint32_t physics_capabilities_v10=physics_rays|physics_contacts|physics_loads|physics_constraints|physics_single_batch|physics_convex_mesh|physics_triangle_mesh|physics_triangle_edges|physics_compound|physics_sensors|physics_sweeps|physics_ccd|physics_volume_queries;
 
 // Trusted, in-process backend contract. The core assigns bounded slot indices;
 // no ECS pointers or persistent IDs cross this boundary. Table is copied at
@@ -89,7 +97,7 @@ inline constexpr uint32_t physics_capabilities_v9=physics_rays|physics_contacts|
 // Callbacks must not throw or reenter the owner world.
 // Backend failure makes that physics world unusable until recreated. A
 // failing operation must leave the context destroyable, never publish ECS.
-inline constexpr uint32_t physics_backend_abi=9;
+inline constexpr uint32_t physics_backend_abi=10;
 struct Backend3D {
     uint32_t version{},size{},capabilities{};
     void *(*create)(const PhysicsConfig &){};
@@ -131,6 +139,9 @@ struct Backend3D {
     bool (*sweep)(void *,const Sweep3D &,uint32_t ignored_slot,BackendHit3D *){};
     // Set validated CCD proxy on a native dynamic primitive. nullptr disables.
     bool (*configure_ccd)(void *,uint32_t slot,const Ccd3D *){};
+    // Each actual touching/penetrating native root emitted once, not its children.
+    // False visitor return stops successfully; backend false is failure.
+    bool (*query_overlap)(void *,const OverlapQuery3D &,uint32_t ignored_slot,BackendVolumeVisitor,void *){};
 };
 bool physics_backend_valid(const Backend3D &);
 
