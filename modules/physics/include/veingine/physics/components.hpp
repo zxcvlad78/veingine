@@ -55,12 +55,13 @@ struct Constraint3D {
 };
 // Native world-local relationship, not a reflected portable property.
 // A constraint is an independent ECS entity, never a body or scene requirement.
-struct ConstraintBodies3D {ecs::EcsEntity a{},b{};};
+struct ConstraintBodies {ecs::EcsEntity a{},b{};};
+using ConstraintBodies3D=ConstraintBodies; // existing 3D source name, same owning component
 // compound_child is a zero-byte sparse tag. Existing Collider3D + scene
 // Transform are its authored shape and local pose, existing scene::Parent
 // is the exact native root-body relation. No RigidBody3D on a child.
 struct PhysicsComponents {ecs::EcsComponent body,collider,velocity,load,constraint,constraint_bodies,mesh_source,compound_child;
-    ecs::EcsComponent body2d,collider2d,velocity2d,load2d,sensor2d,sensor,ccd;
+    ecs::EcsComponent body2d,collider2d,velocity2d,load2d,sensor2d,sensor,ccd,ccd2d,constraint2d;
 };
 
 // Register once per ECS scene; both dimensions share this mapping.

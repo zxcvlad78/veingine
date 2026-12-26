@@ -137,7 +137,7 @@ void optional_capabilities(){
     const auto actor=spawn2(f,body(p::Motion2D::dynamic_body),circle(.4f),{0,0});
     auto native=p::box2d_backend();auto bad=native;--bad.version;
     check(!p::physics2d_create(f.ecs,f.scene,f.ids,cfg,bad),"reject incompatible native backend ABI");
-    native.capabilities=0;native.raycast=nullptr;native.contacts=nullptr;native.apply_load=nullptr;native.overlaps=nullptr;
+    native.capabilities=0;native.raycast=nullptr;native.contacts=nullptr;native.apply_load=nullptr;native.overlaps=nullptr;native.configure_ccd=nullptr;native.add_constraint=nullptr;native.remove_constraint=nullptr;
     auto *w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,native);check(w,"actual native solver without optional callbacks");steps2(w,1);
     p::PhysicsHit2D hit{};uint32_t visits=0;
     check(p::physics2d_capabilities(w)==0&&p::physics2d_raycast(w,{{0,2},{0,-2},1,1},&hit).status==p::PhysicsStatus::unsupported&&

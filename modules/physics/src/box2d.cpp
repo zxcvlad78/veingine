@@ -9,6 +9,7 @@ namespace {
 struct NativeWorld2D {
     b2World *world{};
     b2Body **bodies{};
+    b2Joint **joints{};uint32_t joint_capacity{};
     uint32_t *sensor_slots{}; // dense native fixture index, allocated only on first sensor
     uint32_t capacity{},velocity_iterations{},position_iterations{},sensors{};
     bool stepped{};
@@ -49,7 +50,8 @@ void wake_near(NativeWorld2D &w,b2Body *body){
 }
 void destroy(void *opaque){
     auto *w=static_cast<NativeWorld2D *>(opaque);if(!w)return;
-    delete w->world;free(w->sensor_slots);free(w->bodies);free(w);
+    if(w->world&&w->joints)for(uint32_t i=0;i<w->joint_capacity;++i)if(w->joints[i])w->world->DestroyJoint(w->joints[i]);
+    delete w->world;free(w->joints);free(w->sensor_slots);free(w->bodies);free(w);
 }
 void *create(const PhysicsConfig2D &config){
     // Native 2.4 clamps per-tick displacement/rotation; do not silently
@@ -59,9 +61,14 @@ void *create(const PhysicsConfig2D &config){
        config.limits.max_angular_speed*seconds>b2_maxRotation)return nullptr;
     auto *w=static_cast<NativeWorld2D *>(calloc(1,sizeof(NativeWorld2D)));
     if(!w)return nullptr;
-    w->capacity=config.max_bodies;w->velocity_iterations=config.velocity_iterations;w->position_iterations=config.position_iterations;
+    w->capacity=config.max_bodies;w->joint_capacity=config.max_constraints;w->velocity_iterations=config.velocity_iterations;w->position_iterations=config.position_iterations;
     w->bodies=static_cast<b2Body **>(calloc(config.max_bodies,sizeof(b2Body *)));
     if(!w->bodies){destroy(w);return nullptr;}
+    if(w->joint_capacity){
+        if(w->joint_capacity>SIZE_MAX/sizeof(b2Joint *)){destroy(w);return nullptr;}
+        w->joints=static_cast<b2Joint **>(calloc(w->joint_capacity,sizeof(b2Joint *)));
+        if(!w->joints){destroy(w);return nullptr;}
+    }
     try {w->world=new b2World(native(config.gravity));} catch(...){destroy(w);return nullptr;}
     return w;
 }
@@ -69,7 +76,10 @@ bool remove(void *opaque,uint32_t slot){
     auto &w=*static_cast<NativeWorld2D *>(opaque);
     if(slot>=w.capacity||!w.bodies[slot])return false;
     try{
-        auto *body=w.bodies[slot];auto *fixture=body->GetFixtureList();const bool sensor=fixture&&fixture->IsSensor();
+        auto *body=w.bodies[slot];
+        // Core must retire all exact attached native joints first.
+        if(body->GetJointList())return false;
+        auto *fixture=body->GetFixtureList();const bool sensor=fixture&&fixture->IsSensor();
         uint32_t dense=0;
         if(sensor){
             const auto key=fixture->GetUserData().pointer;
@@ -149,6 +159,62 @@ bool read(void *opaque,uint32_t slot,BodyState2D *out){
     *out={{engine(body->GetPosition()),body->GetAngle()},{engine(body->GetLinearVelocity()),body->GetAngularVelocity()}};
     return true;
 }
+bool configure_ccd(void *opaque,uint32_t slot,bool enabled){
+    auto &w=*static_cast<NativeWorld2D *>(opaque);
+    if(slot>=w.capacity||!w.bodies[slot])return false;
+    auto *body=w.bodies[slot];
+    if(enabled&&(body->GetType()!=b2_dynamicBody||!body->GetFixtureList()||body->GetFixtureList()->IsSensor()))return false;
+    if(body->IsBullet()!=enabled)body->SetBullet(enabled);
+    return true;
+}
+bool add_constraint(void *opaque,uint32_t slot,uint32_t a,uint32_t b,const Constraint2D &p){
+    auto &w=*static_cast<NativeWorld2D *>(opaque);
+    if(slot>=w.joint_capacity||!w.joints||w.joints[slot]||a==b||a>=w.capacity||b>=w.capacity||
+        !w.bodies[a]||!w.bodies[b]||!constraint2d_valid(p))return false;
+    auto *body_a=w.bodies[a],*body_b=w.bodies[b];
+    if(body_a->GetType()!=b2_dynamicBody&&body_b->GetType()!=b2_dynamicBody)return false;
+    try{
+        b2Joint *joint=nullptr;
+        if(p.kind==ConstraintKind2D::distance){
+            if(p.length<b2_linearSlop)return false;
+            b2DistanceJointDef def;def.bodyA=body_a;def.bodyB=body_b;def.collideConnected=p.collide_connected;
+            def.localAnchorA=native(p.anchor_a);def.localAnchorB=native(p.anchor_b);
+            def.length=def.minLength=def.maxLength=p.length;def.stiffness=0;def.damping=0;
+            joint=w.world->CreateJoint(&def);
+        }else if(p.kind==ConstraintKind2D::revolute){
+            b2RevoluteJointDef def;def.bodyA=body_a;def.bodyB=body_b;def.collideConnected=p.collide_connected;
+            def.localAnchorA=native(p.anchor_a);def.localAnchorB=native(p.anchor_b);def.referenceAngle=p.reference_angle;
+            def.enableLimit=p.enable_limit;def.lowerAngle=p.lower_angle;def.upperAngle=p.upper_angle;
+            def.enableMotor=p.enable_motor;def.motorSpeed=p.motor_speed;def.maxMotorTorque=p.max_motor_torque;
+            joint=w.world->CreateJoint(&def);
+        }
+        if(!joint)return false;
+        w.joints[slot]=joint;
+        // Box2D CreateJoint does not wake. Newly inserted/revised constraints
+        // must participate even for previously sleeping endpoint bodies.
+        if(body_a->GetType()!=b2_staticBody)body_a->SetAwake(true);
+        if(body_b->GetType()!=b2_staticBody)body_b->SetAwake(true);
+        return true;
+    }catch(...){return false;}
+}
+bool remove_constraint(void *opaque,uint32_t slot){
+    auto &w=*static_cast<NativeWorld2D *>(opaque);
+    if(slot>=w.joint_capacity||!w.joints||!w.joints[slot])return false;
+    try{
+        auto *joint=w.joints[slot];auto *a=joint->GetBodyA(),*b=joint->GetBodyB();
+        const bool suppressed=!joint->GetCollideConnected();
+        w.world->DestroyJoint(joint);w.joints[slot]=nullptr;
+        // DestroyJoint flags extant contacts, but pairs suppressed by a
+        // joint may have no native contact yet. Touch one actual endpoint's
+        // proxies so Box2D can discover them again, still using its genuine
+        // remaining-joint and fixture mask filtering.
+        if(suppressed){
+            auto *dynamic=a->GetType()==b2_dynamicBody?a:b;
+            for(auto *f=dynamic->GetFixtureList();f;f=f->GetNext())f->Refilter();
+        }
+        return true;
+    }catch(...){return false;}
+}
 bool step(void *opaque,float seconds){
     auto &w=*static_cast<NativeWorld2D *>(opaque);
     try{w.world->Step(seconds,int32(w.velocity_iterations),int32(w.position_iterations));w.stepped=true;return true;}catch(...){return false;}
@@ -224,7 +290,7 @@ bool overlaps(void *opaque,BackendOverlapVisitor2D visitor,void *user){
 
 }
 Backend2D box2d_backend(){
-    return {physics_backend2d_abi,sizeof(Backend2D),physics2d_rays|physics2d_contacts|physics2d_loads|physics2d_sensors,
-        create,destroy,add,remove,write,read,step,raycast,contacts,apply,overlaps};
+    return {physics_backend2d_abi,sizeof(Backend2D),physics2d_rays|physics2d_contacts|physics2d_loads|physics2d_sensors|physics2d_ccd|physics2d_constraints,
+        create,destroy,add,remove,write,read,step,raycast,contacts,apply,overlaps,configure_ccd,add_constraint,remove_constraint};
 }
 } // namespace veingine::physics

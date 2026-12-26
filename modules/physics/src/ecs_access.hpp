@@ -26,16 +26,20 @@ template<class Load> PhysicsResult load_pool(ecs::EcsWorld *w,ecs::EcsComponent 
 template<class Load> void consume_loads(const DenseLoadBatch<Load> &b){
     for(uint32_t i=0;i<b.count;++i)b.values[i]={};
 }
-inline PhysicsResult sensor_preflight(ecs::EcsWorld *world,ecs::EcsComponent sensor,ecs::EcsComponent body,bool supported,uint32_t *count){
+struct TagBatch {const ecs::EcsEntity *entities{};uint32_t count{};};
+inline PhysicsResult required_tag_pool(ecs::EcsWorld *world,ecs::EcsComponent tag,ecs::EcsComponent required,bool supported,TagBatch *out){
     ecs::EcsQuery q{};ecs::EcsBatch b{};
-    if(ecs::ecs_query_begin(world,{&sensor,1},{},&q)!=ecs::ECS_OK)return {PhysicsStatus::invalid,{}};
+    if(ecs::ecs_query_begin(world,{&tag,1},{},&q)!=ecs::ECS_OK)return {PhysicsStatus::invalid,{}};
     const auto status=ecs::ecs_query_next(&q,&b);
-    if(status==ecs::ECS_END){*count=0;return {};}
+    if(status==ecs::ECS_END){*out={};return {};}
     if(status!=ecs::ECS_OK||!b.count)return {PhysicsStatus::invalid,{}};
     if(!supported)return {PhysicsStatus::unsupported,b.entities[0]};
-    for(uint32_t i=0;i<b.count;++i)if(!ecs::ecs_has(world,b.entities[i],body))return {PhysicsStatus::invalid_body,b.entities[i]};
-    *count=b.count;ecs::EcsBatch end{};
-    return {ecs::ecs_query_next(&q,&end)==ecs::ECS_END?PhysicsStatus::ok:PhysicsStatus::invalid,{}};
+    for(uint32_t i=0;i<b.count;++i)if(!ecs::ecs_has(world,b.entities[i],required))return {PhysicsStatus::invalid_body,b.entities[i]};
+    ecs::EcsBatch end{};if(ecs::ecs_query_next(&q,&end)!=ecs::ECS_END)return {PhysicsStatus::invalid,{}};
+    *out={b.entities,b.count};return {};
+}
+inline PhysicsResult sensor_preflight(ecs::EcsWorld *world,ecs::EcsComponent sensor,ecs::EcsComponent body,bool supported,uint32_t *count){
+    TagBatch tags{};const auto result=required_tag_pool(world,sensor,body,supported,&tags);*count=tags.count;return result;
 }
 inline PhysicsResult conflicting_pair(ecs::EcsWorld *w,ecs::EcsComponent a,ecs::EcsComponent b){
     const ecs::EcsComponent ids[]{a<b?a:b,a<b?b:a};

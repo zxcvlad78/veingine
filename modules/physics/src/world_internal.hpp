@@ -14,7 +14,8 @@ struct Slot {
     uint32_t dense{},next_free{};
     bool seen{},sensor{},ccd{};
 };
-struct ConstraintState;
+template<class P>struct JointState;
+using ConstraintState=JointState<Constraint3D>;
 struct MeshColliderState;
 struct CompoundState;
 struct Row {

@@ -146,7 +146,9 @@ static void malformed_binding(){
           e::ecs_register(w,p::load2d_schema().storage,&ids.load2d)==e::ECS_OK&&
           e::ecs_register(w,p::sensor2d_schema().storage,&ids.sensor2d)==e::ECS_OK&&
           e::ecs_register(w,p::sensor_schema().storage,&ids.sensor)==e::ECS_OK&&
-          e::ecs_register(w,p::ccd_schema().storage,&ids.ccd)==e::ECS_OK,"raw ids without requirements");
+          e::ecs_register(w,p::ccd_schema().storage,&ids.ccd)==e::ECS_OK&&
+          e::ecs_register(w,p::ccd2d_schema().storage,&ids.ccd2d)==e::ECS_OK&&
+          e::ecs_register(w,p::constraint2d_schema().storage,&ids.constraint2d)==e::ECS_OK,"raw ids without requirements");
     e::EcsEntity ent{};check(e::ecs_spawn(w,{&ids.body,1},&ent)==e::ECS_OK,"raw body lacks required columns");
     auto *physics=p::physics_create(w,scene,ids,config(2),p::bullet_backend());check(physics,"mapping shape valid");
     const auto r=p::physics_step(physics);

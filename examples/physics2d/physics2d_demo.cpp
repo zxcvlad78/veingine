@@ -98,18 +98,22 @@ double percentile(uint64_t *samples,uint32_t count,unsigned pctl){
 }
 }
 int main(int argc,char **argv){
-    uint32_t bodies=64,ticks=180,sensor_stride=0;bool profile=false,track_contacts=false;
+    uint32_t bodies=64,ticks=180,sensor_stride=0,ccd_stride=0;bool profile=false,track_contacts=false,joints=false;
     for(int i=1;i<argc;++i){
         if(!strcmp(argv[i],"--bodies")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&bodies)||!bodies)return 2;}
         else if(!strcmp(argv[i],"--ticks")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],1000,&ticks)||ticks<180)return 2;}
         else if(!strcmp(argv[i],"--sensor-stride")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&sensor_stride)||!sensor_stride)return 2;}
+        else if(!strcmp(argv[i],"--ccd-stride")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&ccd_stride)||!ccd_stride)return 2;}
+        else if(!strcmp(argv[i],"--distance-joints"))joints=true;
         else if(!strcmp(argv[i],"--contact-events"))track_contacts=true;
         else if(!strcmp(argv[i],"--profile-solver"))profile=true;else return 2;
     }
+    if(joints&&(sensor_stride||ccd_stride||track_contacts))return 2;
     // Independent horizontal lanes. Each row has a real static Box2D
     // floor; no giant-coordinate single line or artificial clamping.
     const uint32_t columns=uint32_t(ceil(sqrt(double(bodies)))),rows=(bodies+columns-1)/columns;
-    const uint32_t sensors=sensor_stride?(bodies+sensor_stride-1)/sensor_stride:0,total=bodies+rows+sensors;
+    const uint32_t sensors=sensor_stride?(bodies+sensor_stride-1)/sensor_stride:0,total=joints?bodies*3:bodies+rows+sensors;
+    const uint32_t native_bodies=joints?bodies*2:total,ccd_count=ccd_stride?(bodies+ccd_stride-1)/ccd_stride:0;
     constexpr float spacing=2,lane=6,spawn_height=3,layer=7;
     const float extent=float(columns)*spacing*.5f+1;
     Demo d{};d.capacity=total;d.step_ns=16666667;d.ticks=ticks;d.sensors=sensors;d.track_contacts=track_contacts;
@@ -122,21 +126,38 @@ int main(int argc,char **argv){
         if(!d.ecs||!d.hierarchy||!d.expected||!d.samples||(profile&&(!d.solver||!d.adapter))||
            s::scene_register(d.ecs,&scene)!=e::ECS_OK||p::physics_register(d.ecs,scene,&ids)!=e::ECS_OK)break;
         failure="create real native solver";
-        const p::PhysicsConfig2D config{total,d.step_ns,{0,-9.81f},8,3,
+        p::PhysicsConfig2D config{native_bodies,d.step_ns,{0,-9.81f},8,3,
             {float(rows)*lane+extent+10,.01f,extent+.5f,.01f,100,100,80,100,4,0,0,0,0},track_contacts?bodies:0,sensors};
+        if(joints){config.max_constraints=bodies;config.max_constraint_anchor=2;config.max_constraint_length=2;config.max_constraint_angle=4;}
         auto backend=p::box2d_backend();if(profile)backend.step=measured_step;
         d.physics=p::physics2d_create(d.ecs,scene,ids,config,backend);if(!d.physics)break;
         const p::RigidBody2D ground{p::Motion2D::static_body,0,.7f,0,0,0,1,1};
         const p::RigidBody2D ball{p::Motion2D::dynamic_body,2,.7f,0,.02f,.02f,1,1};
         failure="spawn actual ECS bodies and independent lanes";
         uint32_t spawned=0,spawned_sensors=0;
-        for(uint32_t y=0;y<rows;++y){
+        if(joints){
+            constexpr float joint_spacing=4,joint_length=1;
+            const p::Collider2D fixture{p::Shape2D::circle,{.2f,0}};
+            p::Constraint2D joint{};joint.kind=p::ConstraintKind2D::distance;joint.length=joint_length;
+            for(uint32_t i=0;i<bodies;++i){
+                const float px=(float(i%columns)+.5f-float(columns)*.5f)*joint_spacing,py=float(i/columns)*joint_spacing;
+                e::EcsEntity fixed_body{},bob{},link{};
+                if(!spawn(d,scene,ids,ground,fixture,{px,py,layer},&fixed_body)||
+                    !spawn(d,scene,ids,ball,fixture,{px+joint_length,py,layer},&bob)||
+                    e::ecs_spawn(d.ecs,{&ids.constraint2d,1},&link)!=e::ECS_OK)break;
+                const p::ConstraintBodies relation{fixed_body,bob};
+                if(e::ecs_set(d.ecs,link,ids.constraint2d,&joint)!=e::ECS_OK||
+                    e::ecs_set(d.ecs,link,ids.constraint_bodies,&relation)!=e::ECS_OK)break;
+                d.expected[bob.index]={bob,fixed_body,{},px,py,layer,0,0};++spawned;
+            }
+        }else for(uint32_t y=0;y<rows;++y){
             const float floor_y=float(y)*lane;
             e::EcsEntity floor{};if(!spawn(d,scene,ids,ground,{p::Shape2D::box,{extent,.5f}},{0,floor_y-.5f,layer},&floor))break;
             for(uint32_t x=0;x<columns&&spawned<bodies;++x){
                 const float px=(float(x)+.5f-float(columns)*.5f)*spacing;
                 e::EcsEntity ent{};
                 if(!spawn(d,scene,ids,ball,{p::Shape2D::circle,{radius,0}},{px,floor_y+spawn_height,layer},&ent)||ent.index>=total)break;
+                if(ccd_stride&&spawned%ccd_stride==0&&e::ecs_add(d.ecs,ent,ids.ccd2d,nullptr)!=e::ECS_OK)break;
                 e::EcsEntity zone{};
                 if(sensor_stride&&spawned%sensor_stride==0){
                     // Exactly one native non-response fixture for each selected
@@ -153,7 +174,7 @@ int main(int argc,char **argv){
         failure="compile real schedule with 2D and 3D authority reads";
         sch::Access access[]{{ids.body2d,sch::AccessMode::Read},{ids.collider2d,sch::AccessMode::Read},{ids.velocity2d,sch::AccessMode::Write},
             {scene.local,sch::AccessMode::Write},{scene.parent,sch::AccessMode::Read},{ids.load2d,sch::AccessMode::Write},
-            {ids.body,sch::AccessMode::Read},{ids.compound_child,sch::AccessMode::Read},{ids.sensor2d,sch::AccessMode::Read}};
+            {ids.body,sch::AccessMode::Read},{ids.compound_child,sch::AccessMode::Read},{ids.sensor2d,sch::AccessMode::Read},{ids.ccd2d,sch::AccessMode::Read},{ids.constraint2d,sch::AccessMode::Read},{ids.constraint,sch::AccessMode::Read},{ids.constraint_bodies,sch::AccessMode::Read}};
         constexpr uint32_t access_count=sizeof(access)/sizeof(*access);
         d.schedule=sch::schedule_create(d.ecs,nullptr,{1,access_count,0});if(!d.schedule)break;
         for(uint32_t i=1;i<access_count;++i){const auto a=access[i];uint32_t j=i;while(j&&access[j-1].component>a.component){access[j]=access[j-1];--j;}access[j]=a;}
@@ -165,6 +186,26 @@ int main(int argc,char **argv){
         if(loop::loop_init(&state,{d.step_ns,d.step_ns,1,0},0)!=loop::LOOP_OK)break;
         for(uint32_t i=1;i<=ticks;++i)if(loop::loop_frame(&state,uint64_t(i)*d.step_ns,callbacks)!=loop::LOOP_OK)break;
         if(state.stats.ticks!=ticks||state.stats.dropped_ns||d.count!=ticks||s::hierarchy_update(d.hierarchy,d.ecs,scene)!=s::HIERARCHY_OK)break;
+        if(joints){
+            failure="every actual bound distance and moving bob";
+            const auto stats=p::physics2d_stats(d.physics);
+            if(stats.bodies!=native_bodies||stats.constraints!=bodies||stats.orphaned_constraints||stats.faulted)break;
+            uint32_t verified=0;float max_error=0;
+            for(uint32_t i=0;i<total;++i){
+                const auto &x=d.expected[i];if(!x.body.generation)continue;
+                const auto *t=static_cast<const s::GlobalTransform *>(e::ecs_get_const(d.ecs,x.body,scene.global));
+                if(!t||t->matrix.values[14]!=x.z)break;
+                const float dx=t->matrix.values[12]-x.x,dy=t->matrix.values[13]-x.y;
+                const float err=fabsf(hypotf(dx,dy)-1);if(err>max_error)max_error=err;
+                if(err>.025f||fabsf(dy)<.1f)break;
+                ++verified;
+            }
+            if(verified!=bodies){fprintf(stderr,"verified actual joints %u/%u error %.6f\n",verified,bodies,double(max_error));break;}
+            printf("Physics2D joints: dynamic=%u anchors=%u joints=%u ticks=%u verified=%u max_distance_error_m=%.6f core_bytes=%zu ECS_allocated_bytes=%zu fixed_step_p50_us=%.2f p95_us=%.2f\n",
+                bodies,bodies,stats.constraints,ticks,verified,double(max_error),stats.core_allocated_bytes,e::ecs_stats(d.ecs).allocated_bytes,percentile(d.samples,ticks,50),percentile(d.samples,ticks,95));
+            if(profile)printf("Profile: actual_backend_step_p50_us=%.2f adapter_p50_us=%.2f\n",percentile(d.solver,ticks,50),percentile(d.adapter,ticks,50));
+            ok=true;break;
+        }
         failure="actual floor-contact manifold and all dynamic transforms";
         ContactCheck c{&d};
         if(p::physics2d_visit_contacts(d.physics,contact,&c).status!=p::PhysicsStatus::ok||!c.valid||c.contacts!=bodies){
@@ -186,11 +227,12 @@ int main(int argc,char **argv){
         }
         if(checked!=bodies){fprintf(stderr,"Verified bodies %u/%u\n",checked,bodies);break;}
         const auto stats=p::physics2d_stats(d.physics);
-        if(stats.bodies!=total||stats.faulted||stats.sensors!=sensors||
+        if(stats.bodies!=total||stats.faulted||stats.sensors!=sensors||stats.ccd_bodies!=ccd_count||
            (track_contacts&&(stats.contact_step!=ticks||stats.contact_pairs!=bodies||
             d.contact_events.begin!=d.contact_events.end+bodies))||
            (sensors&&(stats.overlap_step!=ticks||stats.overlap_pairs!=sensors||
             d.overlap_events.begin!=d.overlap_events.end+sensors)))break;
+        printf("CCD2D: enabled=%u\n",stats.ccd_bodies);
         if(track_contacts||sensors)printf("Events2D: sensors=%u raw_overlaps=%u contacts_begin=%llu contacts_persist=%llu contacts_end=%llu overlaps_begin=%llu overlaps_persist=%llu overlaps_end=%llu\n",
             sensors,overlaps.contacts,(unsigned long long)d.contact_events.begin,(unsigned long long)d.contact_events.persist,
             (unsigned long long)d.contact_events.end,(unsigned long long)d.overlap_events.begin,

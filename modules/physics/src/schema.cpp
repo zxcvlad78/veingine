@@ -67,6 +67,17 @@ constexpr schema::Property load2d_fields[]{
     V2(Load2D,"impulse.x","Impulse X (N*s)",impulse,x),V2(Load2D,"impulse.y","Impulse Y (N*s)",impulse,y),
     F2(Load2D,"torque","Torque (N*m)",torque),F2(Load2D,"angular_impulse","Angular impulse (N*m*s)",angular_impulse)
 };
+constexpr schema::Property constraint2d_fields[]{
+    {"kind","Constraint kind",schema::PropertyType::u32,offsetof(Constraint2D,kind),0},
+    {"collide_connected","Connected bodies collide",schema::PropertyType::boolean,offsetof(Constraint2D,collide_connected),0},
+    {"enable_limit","Enable hinge limits",schema::PropertyType::boolean,offsetof(Constraint2D,enable_limit),0},
+    {"enable_motor","Enable motor",schema::PropertyType::boolean,offsetof(Constraint2D,enable_motor),0},
+    V2(Constraint2D,"anchor_a.x","Anchor A X (m)",anchor_a,x),V2(Constraint2D,"anchor_a.y","Anchor A Y (m)",anchor_a,y),
+    V2(Constraint2D,"anchor_b.x","Anchor B X (m)",anchor_b,x),V2(Constraint2D,"anchor_b.y","Anchor B Y (m)",anchor_b,y),
+    F2(Constraint2D,"length","Distance (m)",length),F2(Constraint2D,"reference_angle","Reference angle (rad)",reference_angle),
+    F2(Constraint2D,"lower_angle","Lower limit (rad)",lower_angle),F2(Constraint2D,"upper_angle","Upper limit (rad)",upper_angle),
+    F2(Constraint2D,"motor_speed","Motor speed (rad/s)",motor_speed),F2(Constraint2D,"max_motor_torque","Maximum motor torque (N*m)",max_motor_torque)
+};
 #undef F2
 #undef V2
 bool valid_body2d(const void *p){
@@ -81,6 +92,7 @@ bool valid_mesh(const void *p){return p&&static_cast<const MeshColliderSource3D 
 bool valid_velocity(const void *p){return p&&velocity_valid(*static_cast<const Velocity3D *>(p));}
 bool valid_ccd(const void *p){return p&&ccd_valid(*static_cast<const Ccd3D *>(p));}
 bool valid_load(const void *p){return p&&load_valid(*static_cast<const Load3D *>(p));}
+bool valid_constraint2d(const void *p){return p&&constraint2d_valid(*static_cast<const Constraint2D *>(p));}
 bool valid_constraint(const void *p){return p&&constraint_valid(*static_cast<const Constraint3D *>(p));}
 constexpr Velocity3D rest{};
 constexpr Load3D unloaded{};
@@ -99,6 +111,8 @@ constexpr schema::Schema load{"physics.load3d","Fixed-step load 3D",load_fields,
     {sizeof(Load3D),alignof(Load3D),ecs::ECS_SPARSE},uint32_t(sizeof(load_fields)/sizeof(*load_fields)),false,valid_load};
 constexpr schema::Schema ccd{"physics.ccd3d","Rigid body CCD 3D",ccd_fields,nullptr,{sizeof(Ccd3D),alignof(Ccd3D),ecs::ECS_SPARSE},uint32_t(sizeof(ccd_fields)/sizeof(*ccd_fields)),false,valid_ccd};
 constexpr schema::Schema sensor{"physics.sensor3d","3D sensor",nullptr,nullptr,{0,1,ecs::ECS_SPARSE},0,false};
+constexpr schema::Schema ccd2d{"physics.ccd2d","2D dynamic continuous collision",nullptr,nullptr,{0,1,ecs::ECS_SPARSE},0,false};
+constexpr schema::Schema constraint2d{"physics.constraint2d","Constraint 2D",constraint2d_fields,nullptr,{sizeof(Constraint2D),alignof(Constraint2D),ecs::ECS_SPARSE},uint32_t(sizeof(constraint2d_fields)/sizeof(*constraint2d_fields)),false,valid_constraint2d};
 constexpr schema::Schema sensor2d{"physics.sensor2d","2D sensor",nullptr,nullptr,{0,1,ecs::ECS_SPARSE},0,false};
 constexpr Velocity2D rest2d{};
 constexpr Load2D unloaded2d{};
@@ -126,4 +140,6 @@ const schema::Schema &load2d_schema(){return load2d;}
 const schema::Schema &sensor2d_schema(){return sensor2d;}
 const schema::Schema &sensor_schema(){return sensor;}
 const schema::Schema &ccd_schema(){return ccd;}
+const schema::Schema &ccd2d_schema(){return ccd2d;}
+const schema::Schema &constraint2d_schema(){return constraint2d;}
 } // namespace veingine::physics

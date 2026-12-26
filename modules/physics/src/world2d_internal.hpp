@@ -6,6 +6,8 @@
 
 namespace veingine::physics {
 namespace detail {
+template<class P>struct JointState;
+using ConstraintState2D=JointState<Constraint2D>;
 struct Slot2D {
     ecs::EcsEntity entity{};
     RigidBody2D body{};
@@ -15,7 +17,7 @@ struct Slot2D {
     float last_z{},last_w{};
     Velocity2D last_velocity{};
     uint32_t dense{},next_free{};
-    bool seen{},sensor{};
+    bool seen{},sensor{},ccd{};
 };
 struct Row2D {
     ecs::EcsEntity entity{};
@@ -47,14 +49,21 @@ struct PhysicsWorld2D {
     detail::Slot2D *slots{};
     detail::Row2D *rows{};
     detail::ContactHistory *contacts{},*overlaps{};
+    detail::ConstraintState2D *constraints{};
     uint32_t *active{},*map{};
-    uint32_t map_size{},count{},free_head{},sensors{};
+    uint32_t map_size{},count{},free_head{},sensors{},ccd_bodies{};
     size_t bytes{};
     bool faulted{},busy{};
 };
 namespace detail {
 inline bool valid_slot2(const PhysicsWorld2D &w,uint32_t slot){return slot<w.config.max_bodies&&w.slots[slot].entity.generation!=0;}
 PhysicsResult capture_pairs2(PhysicsWorld2D &);
+bool constraint_state_create2(PhysicsWorld2D &);
+void constraint_state_destroy2(ConstraintState2D *);
+void constraint_state_stats2(const PhysicsWorld2D &,PhysicsStats2D *);
+PhysicsResult gather_constraints2(PhysicsWorld2D &);
+PhysicsResult retire_constraints2(PhysicsWorld2D &);
+PhysicsResult sync_constraints2(PhysicsWorld2D &);
 inline PhysicsResult fault2(PhysicsWorld2D &w,ecs::EcsEntity entity={}){w.faulted=true;return {PhysicsStatus::backend_failed,entity};}
 }
 } // namespace veingine::physics

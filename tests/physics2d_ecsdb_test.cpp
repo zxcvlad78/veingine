@@ -29,6 +29,54 @@ bool overlap_event(void *opaque,const p::PhysicsOverlapEvent2D &event){
     return true;
 }
 
+void author_ccd_joint(){
+    auto *w=e::ecs_create({16,24,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
+    check(w&&s::scene_register(w,&scene)==e::ECS_OK&&p::physics_register(w,scene,&ids)==e::ECS_OK,"new fixture");
+    const d::Binding old[]{{&p::rigid_body2d_schema(),ids.body2d},{&p::collider2d_schema(),ids.collider2d},
+        {&p::velocity2d_schema(),ids.velocity2d},{&s::transform_schema(),scene.local},{&p::sensor2d_schema(),ids.sensor2d}};
+    const d::Binding ext[]{{&p::rigid_body2d_schema(),ids.body2d},{&p::collider2d_schema(),ids.collider2d},
+        {&p::velocity2d_schema(),ids.velocity2d},{&s::transform_schema(),scene.local},{&p::sensor2d_schema(),ids.sensor2d},
+        {&p::ccd2d_schema(),ids.ccd2d},{&p::constraint2d_schema(),ids.constraint2d}};
+    auto *db=d::database_create(w,old,sizeof(old)/sizeof(*old),4096);auto *draft=d::draft_create(db);
+    auto *new_db=d::database_create(w,ext,sizeof(ext)/sizeof(*ext),4096);auto *next=d::draft_create(new_db);
+    auto *lua=luaL_newstate();check(db&&draft&&new_db&&next&&lua,"one shared registry per version");
+    const char *actor_code="return {['physics.body2d']={motion=2,mass=2,group=1,mask=1},['physics.collider2d']={shape=2,['dimensions.x']=.15},['physics.velocity2d']={['linear.x']=90},transform={['position.x']=-.6,['position.z']=9}}";
+    check(read(draft,lua,actor_code),"old authored body");
+    e::EcsEntity actor{};check(d::draft_spawn(draft,&actor)==e::ECS_OK,"old body");
+    uint8_t bytes[1024]{},copy[1024]{};size_t n{},m{};
+    check(d::entity_encode(db,actor,bytes,sizeof(bytes),&n)&&!d::draft_decode(next,bytes,n)&&d::database_signature(db)!=d::database_signature(new_db),"explicit extended schema migration");
+    check(d::entity_encode(new_db,actor,copy,sizeof(copy),&m)&&d::draft_decode(next,copy,m),"re-encode old decoded body");
+    e::EcsEntity migrated{};check(d::draft_spawn(next,&migrated)==e::ECS_OK&&!e::ecs_has(w,migrated,ids.ccd2d)&&
+        d::entity_encode(db,migrated,copy,sizeof(copy),&m)&&m==n&&!memcmp(bytes,copy,n)&&e::ecs_despawn(w,actor)==e::ECS_OK&&e::ecs_despawn(w,migrated)==e::ECS_OK,"no invented CCD on migration");
+    check(read(next,lua,"return {['physics.ccd2d']={},['physics.body2d']={motion=2,mass=2,group=1,mask=1},['physics.collider2d']={shape=2,['dimensions.x']=.15},['physics.velocity2d']={['linear.x']=90},transform={['position.x']=-.6,['position.z']=9}}")&&d::draft_spawn(next,&actor)==e::ECS_OK,"actual Lua CCD tag");
+    size_t ccd_bytes{};check(d::entity_encode(new_db,actor,bytes,sizeof(bytes),&ccd_bytes)&&d::draft_decode(next,bytes,ccd_bytes),"canonical CCD bytes");
+    e::EcsEntity restored{};check(d::draft_spawn(next,&restored)==e::ECS_OK&&e::ecs_has(w,restored,ids.ccd2d)&&d::entity_encode(new_db,restored,copy,sizeof(copy),&m)&&m==ccd_bytes&&!memcmp(bytes,copy,m)&&e::ecs_despawn(w,actor)==e::ECS_OK,"actual restored CCD body");
+    e::EcsEntity target{};check(read(next,lua,"return {['physics.body2d']={motion=2,mass=100,group=1,mask=1},['physics.collider2d']={shape=1,['dimensions.x']=.04,['dimensions.y']=.6}}")&&d::draft_spawn(next,&target)==e::ECS_OK,"actual dynamic obstacle");
+    p::PhysicsConfig2D cfg{4,16666667,{},8,3,{1000,.01f,100,.01f,10000,100,80,100,4,1000,100,100,100}};
+    cfg.max_constraints=1;cfg.max_constraint_anchor=10;cfg.max_constraint_length=20;cfg.max_constraint_angle=20;
+    auto *world=p::physics2d_create(w,scene,ids,cfg,p::box2d_backend());check(world&&p::physics2d_step(world).status==p::PhysicsStatus::ok,"real restored CCD solve");
+    const auto *t=static_cast<const s::Transform *>(e::ecs_get_const(w,restored,scene.local));
+    check(t&&t->translation.x<-.08f&&t->translation.z==9&&p::physics2d_stats(world).ccd_bodies==1,"native restored bullet prevents dynamic tunnelling");const float ccd_x=t->translation.x;
+    check(e::ecs_despawn(w,restored)==e::ECS_OK&&e::ecs_despawn(w,target)==e::ECS_OK,"retire exact CCD bodies");
+    e::EcsEntity a{},b{},joint{};
+    check(read(next,lua,"return {['physics.body2d']={motion=1,group=1,mask=1},['physics.collider2d']={shape=2,['dimensions.x']=.2},transform={['position.y']=3}}")&&d::draft_spawn(next,&a)==e::ECS_OK,"actual anchor");
+    check(read(next,lua,"return {['physics.body2d']={motion=2,mass=2,group=1,mask=1},['physics.collider2d']={shape=2,['dimensions.x']=.2},transform={['position.x']=2.3,['position.y']=3}}")&&d::draft_spawn(next,&b)==e::ECS_OK,"actual bob");
+    check(read(next,lua,"return {['physics.constraint2d']={kind=1,length=2}}")&&d::draft_spawn(next,&joint)==e::ECS_OK&&e::ecs_has(w,joint,ids.constraint_bodies),"Lua authored constraint requires real relation");
+    const p::ConstraintBodies relation{a,b};check(e::ecs_set(w,joint,ids.constraint_bodies,&relation)==e::ECS_OK,"native bind original relationship");
+    size_t joint_bytes{};check(d::entity_encode(new_db,joint,bytes,sizeof(bytes),&joint_bytes)&&d::draft_decode(next,bytes,joint_bytes),"portable joint schema");
+    e::EcsEntity decoded{};check(d::draft_spawn(next,&decoded)==e::ECS_OK&&e::ecs_has(w,decoded,ids.constraint_bodies)&&
+        d::entity_encode(new_db,decoded,copy,sizeof(copy),&m)&&m==joint_bytes&&!memcmp(bytes,copy,m)&&e::ecs_despawn(w,joint)==e::ECS_OK,"portable bytes omit local relationship");
+    const auto *rel=static_cast<const p::ConstraintBodies *>(e::ecs_get_const(w,decoded,ids.constraint_bodies));
+    check(rel&&!rel->a.generation&&!rel->b.generation&&p::physics2d_step(world).status==p::PhysicsStatus::invalid_constraint&&!p::physics2d_stats(world).faulted,"decode never invents endpoint identities");
+    check(e::ecs_set(w,decoded,ids.constraint_bodies,&relation)==e::ECS_OK,"explicitly bind current generation endpoints");
+    for(unsigned i=0;i<60;++i)check(p::physics2d_step(world).status==p::PhysicsStatus::ok,"real restored native joint");
+    const auto *pa=static_cast<const s::Transform *>(e::ecs_get_const(w,a,scene.local));const auto *pb=static_cast<const s::Transform *>(e::ecs_get_const(w,b,scene.local));
+    const float len=hypotf(pa->translation.x-pb->translation.x,pa->translation.y-pb->translation.y);
+    check(fabsf(len-2)<.02f&&p::physics2d_stats(world).constraints==1,"actual native authored length");
+    printf("2D ECSDB extended: old %zu bytes, CCD %zu bytes x=%.5f; joint %zu bytes bound distance=%.5f\n",n,ccd_bytes,double(ccd_x),joint_bytes,double(len));
+    p::physics2d_destroy(world);lua_close(lua);d::draft_destroy(next);d::database_destroy(new_db);d::draft_destroy(draft);d::database_destroy(db);e::ecs_destroy(w);
+}
+
 }
 int main(){
     auto *w=e::ecs_create({16,24,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
@@ -90,5 +138,5 @@ int main(){
         p::physics2d_raycast(physics,{{0,3},{0,-2},1,1},&hit).status==p::PhysicsStatus::ok&&hit.entity==restored,"Lua entity real collision, ray and layer");
     printf("Physics2D ECSDB: actual Lua -> %zu portable bytes -> native Box2D y=%.5f, Z layer=%.1f; sensor %zu bytes, begin=%u persist=%u end=%u\n",n,double(pose->translation.y),double(pose->translation.z),sn,seen.begins,seen.persists,seen.ends);
     check(p::physics2d_raycast(physics,{{0,3},{0,-2},1,1,p::SensorRayMode2D::only},&hit).status==p::PhysicsStatus::ok&&hit.entity==zone&&hit.sensor,"real sensor-only ray on restored entity");
-    p::physics2d_destroy(physics);lua_close(lua);d::draft_destroy(sensor_draft);d::database_destroy(sensor_db);d::draft_destroy(draft);d::database_destroy(db);e::ecs_destroy(w);return 0;
+    p::physics2d_destroy(physics);lua_close(lua);d::draft_destroy(sensor_draft);d::database_destroy(sensor_db);d::draft_destroy(draft);d::database_destroy(db);e::ecs_destroy(w);author_ccd_joint();return 0;
 }

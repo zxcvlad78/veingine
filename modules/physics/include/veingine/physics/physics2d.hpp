@@ -9,6 +9,7 @@ struct PhysicsStats2D {
     uint32_t bodies{},capacity{};size_t core_allocated_bytes{};bool faulted{};
     uint32_t sensors{},contact_pairs{},contact_capacity{},overlap_pairs{},overlap_capacity{};
     uint64_t contact_step{},overlap_step{};
+    uint32_t ccd_bodies{},constraints{},constraint_capacity{},orphaned_constraints{};
 };
 struct PhysicsHit2D {ecs::EcsEntity entity{};float fraction{};Vec2 position{},normal{};bool hit{},sensor{};};
 struct PhysicsContact2D {

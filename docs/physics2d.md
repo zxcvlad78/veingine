@@ -4,7 +4,7 @@ The physics module has a separate planar rigid-body contract and an actual
 Box2D **2.4.x** backend. It is not a constrained Bullet 3D scene, a hand-written
 AABB collision substitute, or automatically enabled in Veinbash. The native
 dependency is independently selectable; default engine/game configuration
-remains unchanged. The versioned in-process `Backend2D` ABI 2 table permits a
+remains unchanged. The versioned in-process `Backend2D` ABI 3 table permits a
 different real 2D solver. This version does not claim support for Box2D 3.x's
 different C API.
 
@@ -29,6 +29,8 @@ cmake -S examples/physics2d -B out/physics2d-demo -G Ninja -DCMAKE_BUILD_TYPE=Re
 cmake --build out/physics2d-demo -j1
 ./out/physics2d-demo/veingine_physics2d_demo --bodies 1000 --ticks 600 --profile-solver
 ./out/physics2d-demo/veingine_physics2d_demo --bodies 1000 --ticks 600 --sensor-stride 10 --contact-events --profile-solver
+./out/physics2d-demo/veingine_physics2d_demo --bodies 1000 --ticks 600 --ccd-stride 10 --profile-solver
+./out/physics2d-demo/veingine_physics2d_demo --bodies 1000 --ticks 600 --distance-joints --profile-solver
 ```
 
 Standalone module (no Bullet dependency):
@@ -51,7 +53,7 @@ explicit CPU test selection, no unattended graphics load.
 
 Call `scene_register` and `physics_register` **once per ECS scene**, share that
 same component mapping with both physical worlds. Registration now contains
-15 physical component IDs (plus the 4 scene IDs), so rebuild native integration
+17 physical component IDs (plus the 4 scene IDs), so rebuild native integration
 against the expanded mapping and size the configured
 component capacity accordingly. The actual entities have only the components
 they use; a 3D world does not instantiate a 2D solver.
@@ -90,7 +92,7 @@ they use; a 3D world does not instantiate a 2D solver.
   applies to overlaps too.
 
 Body requires its collider, velocity and existing scene local Transform,
-which transitively requires the scene global and Parent. Loads and sensors require body.
+which transitively requires the scene global and Parent. Loads, sensors and CCD tags require body. A joint requires only the shared relation, not a body.
 No duplicate transform, fake body instance, 2D-specific scene graph or
 independent serialization format. A 2D body is a unit-scale scene root: XY
 metres, rotation quaternion X/Y must be zero and Z/W finite/nonzero together.
@@ -146,6 +148,75 @@ extended registry; absent sensor stays absent. Tests verify the old registry
 still round-trips the same bytes and actual migrated native behavior, then
 restore the new sensor tag and observe real overlap begin/persist/end.
 
+## Native dynamic-body CCD and joints
+
+- `physics.ccd2d` is an optional zero-size sparse tag and requires a real
+  dynamic solid body. It maps directly to native Box2D `SetBullet(true)`:
+  normal native dynamic/static continuous collision remains unchanged,
+  and bullet mode additionally performs dynamic/dynamic continuous collision.
+  No invented sphere proxy, threshold or widened collider schema. Removing
+  the tag resets the live native flag without recreating a body; a recycled
+  body slot never inherits that flag. A sensor, static or kinematic author is
+  invalid. A backend without explicit `physics2d_ccd` rejects the tag.
+  `PhysicsStats2D.ccd_bodies` counts authors at the last successful step.
+  CCD does not create swept sensor events. The real thin dynamic wall
+  regression compares the same physical trajectory with and without the tag.
+- `physics.constraint2d` stores a `Constraint2D` with local XY anchors in
+  metres and a true native joint kind: 1 = fixed distance (native distance
+  min/max/length equal to the exact authored positive length), 2 = revolute
+  hinge (native local anchors and explicit reference angle, radians).
+  A hinge optionally has lower/upper angles in radians and an angular
+  motor with signed speed rad/s and maximum positive torque N*m. Fields
+  irrelevant to the chosen kind or disabled option must be zero; absent
+  options are not implicit limits or motor forces. The actual solver uses
+  native joint constraint compliance/tolerances, not teleported endpoints.
+  The explicit `collide_connected` flag determines native collision
+  suppression; multiple suppressing joints retain suppression until all
+  relevant links allow collision.
+- Both joint dimensions use one ECS-local sparse `ConstraintBodies`
+  generation-qualified endpoint relation (`ids.constraint_bodies`); the
+  joint entity has no rigid body or collider requirement. A relation with
+  zero handles, self-link, two nondynamic bodies, invalid author or dual
+  2D/3D joint descriptors rejects preflight. Previously bound missing
+  endpoint generations become inactive orphan rows; an index reused by
+  another entity cannot silently bind. Valid reauthoring and actual body
+  replacement retire old native joints before destruction, then recreate
+  the exact link. Native add/remove failures fault the world; on a faulted
+  world synchronized counts are diagnostic, not ECS-authoritative.
+- Explicit nonzero `max_constraints`, `max_constraint_anchor`,
+  `max_constraint_length`, `max_constraint_angle` bound active native joint
+  slots and authored physical values. The length must be at least
+  `limits.min_extent` (which itself meets Box2D native linear slop).
+  Motor speed and torque are additionally bounded by existing physical
+  limits. All four joint config fields zero disables their workspace;
+  backend capability `physics2d_constraints` required when configured.
+  The core shares its bounded sorted joint-cache algorithm with 3D;
+  there is no duplicate portable codec or per-body list of joints.
+- ECSDB authoring adds `ccd2d_schema()` and `constraint2d_schema()` to
+  the same registry. Old binding bytes remain exact; explicit migration
+  has no invented CCD or joint. Encode only authored portable fields,
+  never native or ECS-local endpoint handles. Restored joint requires
+  explicit resolution/binding of endpoint IDs before stepping.
+
+Example portable joint:
+
+```lua
+return {
+  ["physics.constraint2d"] = {
+    kind=2, ["anchor_b.x"]=-1, enable_limit=true,
+    lower_angle=-.5, upper_angle=.5, enable_motor=true,
+    motor_speed=2, max_motor_torque=20
+  }
+}
+```
+
+Native Box2D 2.4.1 documentation and implementation:
+[dynamics](https://github.com/erincatto/box2d/blob/v2.4.1/docs/dynamics.md),
+[world CCD/joints](https://github.com/erincatto/box2d/blob/v2.4.1/src/dynamics/b2_world.cpp),
+[distance](https://github.com/erincatto/box2d/blob/v2.4.1/include/box2d/b2_distance_joint.h),
+[revolute](https://github.com/erincatto/box2d/blob/v2.4.1/include/box2d/b2_revolute_joint.h),
+[fixture filter](https://github.com/erincatto/box2d/blob/v2.4.1/src/dynamics/b2_fixture.cpp).
+
 ## Fixed-step implementation and queries
 
 `PhysicsConfig2D` gives body capacity, explicit fixed step, native gravity,
@@ -171,7 +242,8 @@ Non-response sensor edits do not run the extra solid support wake query.
 
 Run one exclusive owner-thread system in `Schedule::Phase::Fixed`, followed
 by normal scene hierarchy synchronization. Declare Read for `ids.body2d`,
-`ids.collider2d`, `ids.sensor2d`, `scene.parent`, `ids.body` and `ids.compound_child`;
+`ids.collider2d`, `ids.sensor2d`, `ids.ccd2d`, `ids.constraint2d`,
+`ids.constraint`, `ids.constraint_bodies`, `scene.parent`, `ids.body` and `ids.compound_child`;
 Write for `ids.velocity2d`, `scene.local`, `ids.load2d`. The real examples
 run in the existing fixed Loop, including checked-access execution.
 `physics2d_raycast` and `physics2d_visit_contacts` are synchronous snapshots
@@ -247,7 +319,7 @@ Current slice: actual circles and oriented boxes, static/dynamic/kinematic
 bodies, real collisions/filter groups, impulse/force/torque, closest ray,
 raw solid contact snapshot, real non-response sensor overlap, bounded
 contact and overlap begin/persist/end, ECSDB and fixed schedule. More shapes,
-multi-fixture compounds, joints, swept sensor queries, explicit CCD policy, alternative
+multi-fixture compounds, additional joint kinds, swept sensor queries, alternative
 native/version-specific backends and Windows/macOS runtime tests remain
 future work. No networking/determinism or 100k rendered-game claim.
 See [PROGRESS.md](../PROGRESS.md) for measured benchmark cases and failures,

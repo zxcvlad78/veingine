@@ -61,13 +61,21 @@ PhysicsResult gather_loads(PhysicsWorld2D &w,LoadBatch2D *out){
 PhysicsResult tick(PhysicsWorld2D &w){
     const auto conflict=conflicting_bodies(w.ecs,w.ids);if(conflict.status!=PhysicsStatus::ok)return conflict;
     uint32_t sensors{};const auto sensor_result=sensor_preflight(w.ecs,w.ids.sensor2d,w.ids.body2d,bool(w.backend.capabilities&physics2d_sensors),&sensors);if(sensor_result.status!=PhysicsStatus::ok)return sensor_result;
+    TagBatch ccd{};const auto ccd_result=required_tag_pool(w.ecs,w.ids.ccd2d,w.ids.body2d,bool(w.backend.capabilities&physics2d_ccd),&ccd);
+    if(ccd_result.status!=PhysicsStatus::ok)return ccd_result;
+    for(uint32_t i=0;i<ccd.count;++i){
+        const auto ent=ccd.entities[i];const auto *body=static_cast<const RigidBody2D *>(ecs::ecs_get_const(w.ecs,ent,w.ids.body2d));
+        if(!body||body->motion!=Motion2D::dynamic_body||ecs::ecs_has(w.ecs,ent,w.ids.sensor2d))return {PhysicsStatus::invalid_ccd,ent};
+    }
     uint32_t count{};const auto bodies=gather(w,&count,sensors!=0);if(bodies.status!=PhysicsStatus::ok)return bodies;
+    const auto joints=gather_constraints2(w);if(joints.status!=PhysicsStatus::ok)return joints;
     LoadBatch2D loads{};const auto load=gather_loads(w,&loads);if(load.status!=PhysicsStatus::ok)return load;
     for(uint32_t i=0;i<w.count;++i)w.slots[w.active[i]].seen=false;
     for(uint32_t i=0;i<count;++i){
         auto &r=w.rows[i];
         if(r.slot!=none&&same_body(w.slots[r.slot],r))w.slots[r.slot].seen=true;else r.slot=none;
     }
+    const auto retired=retire_constraints2(w);if(retired.status!=PhysicsStatus::ok)return retired;
     for(uint32_t i=0;i<w.count;){
         const auto slot=w.active[i];if(w.slots[slot].seen){++i;continue;}
         if(!w.backend.remove(w.context,slot))return fault2(w,w.slots[slot].entity);
@@ -80,10 +88,23 @@ PhysicsResult tick(PhysicsWorld2D &w){
             if(slot==none||!w.backend.add(w.context,slot,*r.body,*r.collider,r.state,r.sensor))return fault2(w,r.entity);
             slot_link(w,slot,r.entity);auto &s=w.slots[slot];s.body=*r.body;s.collider=*r.collider;s.sensor=r.sensor;remember(s,r);r.slot=slot;
         }else{
-            const auto flags=changed_fields(w.slots[r.slot],r);
+            auto &s=w.slots[r.slot];
+            if(s.ccd&&!ecs::ecs_has(w.ecs,r.entity,w.ids.ccd2d)){
+                if(!w.backend.configure_ccd(w.context,r.slot,false))return fault2(w,r.entity);
+                s.ccd=false;
+            }
+            const auto flags=changed_fields(s,r);
             if(flags&&!w.backend.write(w.context,r.slot,r.state,flags))return fault2(w,r.entity);
         }
     }
+    for(uint32_t i=0;i<ccd.count;++i){
+        const auto ent=ccd.entities[i];const auto slot=slot_lookup(w,ent);if(slot==none)return fault2(w,ent);
+        if(!w.slots[slot].ccd){
+            if(!w.backend.configure_ccd(w.context,slot,true))return fault2(w,ent);
+            w.slots[slot].ccd=true;
+        }
+    }
+    const auto synced=sync_constraints2(w);if(synced.status!=PhysicsStatus::ok)return synced;
     for(uint32_t i=0;i<loads.count;++i){
         const auto &l=loads.values[i];if(empty(l))continue;
         const auto e=loads.entities[i];const auto slot=slot_lookup(w,e);
@@ -106,7 +127,7 @@ PhysicsResult tick(PhysicsWorld2D &w){
         }
         remember(w.slots[r.slot],r);
     }
-    w.sensors=sensors;consume_loads(loads);
+    w.sensors=sensors;w.ccd_bodies=ccd.count;consume_loads(loads);
     return {};
 }
 }

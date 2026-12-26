@@ -53,7 +53,7 @@ contract, not yet a dynamic C# or C ABI plugin loader.
 
 1. Register scene components, then `physics_register(ecs, scene_ids, &ids)` once.
    The same expanded mapping registers both 3D and 2D component IDs
-   (15 physical IDs plus four scene IDs, including both optional sensor tags and sparse CCD); declare
+   (17 physical IDs plus four scene IDs, including both optional sensor/CCD components and 2D joint descriptors); declare
    `ids.body2d`, `ids.sensor` and `ids.ccd` Read in a 3D scheduler system as well as existing
    body/compound child access. A dual 2D+3D body or 2D body marked as a
    3D compound child fails preflight before native mutation in either world.
@@ -502,7 +502,7 @@ pose edit does not rebuild a joint. On partial backend add/retirement failure,
 world faults and ECS/queued loads remain uncommitted. Backend destruction
 always removes every actual constraint before either endpoint, even after a
 fault. No hidden automatic deletion of authoring data or partial outcome.
-Schedule Fixed declares Read to `ids.constraint` and `ids.constraint_bodies`
+Schedule Fixed declares Read to `ids.constraint`, `ids.constraint2d` and `ids.constraint_bodies`
 in addition to existing body reads and pose/velocity/load writes, including
 when there are no joints.
 
@@ -558,6 +558,8 @@ native adapter plus optional consumer, not just draw submission:
 This policy uses official Bullet APIs; no vendored solver fork or stripped
 collision checks. Results are workload-specific real rigid body tests, not
 100,000 units in a full RTS or graphics/network frame rate.
+
+The 2D ABI 3 distance and revolute joints share the same ECS-local `ConstraintBodies` relation and bounded generation-qualified joint cache. `ConstraintBodies3D` remains a source-compatible alias. Do not attach both joint descriptors to a single entity; either world rejects that composition. See [Physics 2D](physics2d.md).
 
 ## Actual convex collision mesh (introduced in ABI 5, current ABI 9)
 

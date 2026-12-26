@@ -10,7 +10,7 @@ ecs::EcsStatus physics_register(ecs::EcsWorld *w,const scene::SceneComponents &s
     const ecs::EcsComponentDesc descs[]{
         rigid_body_schema().storage,collider_schema().storage,velocity_schema().storage,load_schema().storage,
         constraint_schema().storage,{sizeof(ConstraintBodies3D),alignof(ConstraintBodies3D),ecs::ECS_SPARSE},mesh_collider_source_schema().storage,compound_child_schema().storage,
-        rigid_body2d_schema().storage,collider2d_schema().storage,velocity2d_schema().storage,load2d_schema().storage,sensor2d_schema().storage,sensor_schema().storage,ccd_schema().storage
+        rigid_body2d_schema().storage,collider2d_schema().storage,velocity2d_schema().storage,load2d_schema().storage,sensor2d_schema().storage,sensor_schema().storage,ccd_schema().storage,ccd2d_schema().storage,constraint2d_schema().storage
     };
     const scene::Transform identity{};
     const ecs::EcsBundleRequirement req[]{
@@ -18,15 +18,15 @@ ecs::EcsStatus physics_register(ecs::EcsWorld *w,const scene::SceneComponents &s
         {3,0,true,rigid_body_schema().initial},{4,5,true,nullptr},{6,1,true,collider_schema().initial},
         {7,1,true,collider_schema().initial},{7,scene_ids.local,false,&identity},
         {8,9,true,collider2d_schema().initial},{8,10,true,velocity2d_schema().initial},{8,scene_ids.local,false,&identity},{11,8,true,rigid_body2d_schema().initial},
-        {12,8,true,rigid_body2d_schema().initial},{13,0,true,rigid_body_schema().initial},{14,0,true,rigid_body_schema().initial}
+        {12,8,true,rigid_body2d_schema().initial},{13,0,true,rigid_body_schema().initial},{14,0,true,rigid_body_schema().initial},{15,8,true,rigid_body2d_schema().initial},{16,5,true,nullptr}
     };
     ecs::EcsComponent ids[sizeof(descs)/sizeof(*descs)]{};
     const auto status=ecs::ecs_register_bundle(w,descs,sizeof(descs)/sizeof(*descs),req,sizeof(req)/sizeof(*req),ids);
-    if(status==ecs::ECS_OK)*out={ids[0],ids[1],ids[2],ids[3],ids[4],ids[5],ids[6],ids[7],ids[8],ids[9],ids[10],ids[11],ids[12],ids[13],ids[14]};
+    if(status==ecs::ECS_OK)*out={ids[0],ids[1],ids[2],ids[3],ids[4],ids[5],ids[6],ids[7],ids[8],ids[9],ids[10],ids[11],ids[12],ids[13],ids[14],ids[15],ids[16]};
     return status;
 }
 bool physics_components_valid(const ecs::EcsWorld *w,const scene::SceneComponents &s,const PhysicsComponents &p) {
-    const ecs::EcsComponent ids[]{p.body,p.collider,p.velocity,p.load,p.constraint,p.constraint_bodies,p.mesh_source,p.compound_child,p.body2d,p.collider2d,p.velocity2d,p.load2d,p.sensor2d,p.sensor,p.ccd};
+    const ecs::EcsComponent ids[]{p.body,p.collider,p.velocity,p.load,p.constraint,p.constraint_bodies,p.mesh_source,p.compound_child,p.body2d,p.collider2d,p.velocity2d,p.load2d,p.sensor2d,p.sensor,p.ccd,p.ccd2d,p.constraint2d};
     const uint32_t count=sizeof(ids)/sizeof(*ids);
     for(uint32_t i=0;i<count;++i)for(uint32_t j=0;j<i;++j)if(ids[i]==ids[j])return false;
     return scene::scene_components_valid(w,s)&&
@@ -44,7 +44,9 @@ bool physics_components_valid(const ecs::EcsWorld *w,const scene::SceneComponent
         ecs::ecs_component_matches(w,p.load2d,load2d_schema().storage)&&
         ecs::ecs_component_matches(w,p.sensor2d,sensor2d_schema().storage)&&
         ecs::ecs_component_matches(w,p.sensor,sensor_schema().storage)&&
-        ecs::ecs_component_matches(w,p.ccd,ccd_schema().storage);
+        ecs::ecs_component_matches(w,p.ccd,ccd_schema().storage)&&
+        ecs::ecs_component_matches(w,p.ccd2d,ccd2d_schema().storage)&&
+        ecs::ecs_component_matches(w,p.constraint2d,constraint2d_schema().storage);
 }
 bool rigid_body_valid(const RigidBody3D &b) {
     if(!isfinite(b.mass)||!isfinite(b.friction)||!isfinite(b.restitution)||
@@ -110,6 +112,21 @@ bool velocity2d_valid(const Velocity2D &v){
 bool load2d_valid(const Load2D &l){
     return isfinite(l.force.x)&&isfinite(l.force.y)&&isfinite(l.impulse.x)&&isfinite(l.impulse.y)&&
         isfinite(l.torque)&&isfinite(l.angular_impulse);
+}
+bool constraint2d_valid(const Constraint2D &v){
+    static_assert(sizeof(bool)==1);
+    if(*reinterpret_cast<const unsigned char *>(&v.collide_connected)>1||
+        *reinterpret_cast<const unsigned char *>(&v.enable_limit)>1||
+        *reinterpret_cast<const unsigned char *>(&v.enable_motor)>1)return false;
+    if(!isfinite(v.anchor_a.x)||!isfinite(v.anchor_a.y)||!isfinite(v.anchor_b.x)||!isfinite(v.anchor_b.y))return false;
+    if(v.kind==ConstraintKind2D::distance)return isfinite(v.length)&&v.length>0&&
+        !v.enable_limit&&!v.enable_motor&&v.reference_angle==0&&v.lower_angle==0&&v.upper_angle==0&&v.motor_speed==0&&v.max_motor_torque==0;
+    if(v.kind!=ConstraintKind2D::revolute||v.length!=0||!isfinite(v.reference_angle))return false;
+    if(v.enable_limit){if(!isfinite(v.lower_angle)||!isfinite(v.upper_angle)||v.lower_angle>v.upper_angle)return false;}
+    else if(v.lower_angle!=0||v.upper_angle!=0)return false;
+    if(v.enable_motor){if(!isfinite(v.motor_speed)||!isfinite(v.max_motor_torque)||v.max_motor_torque<=0)return false;}
+    else if(v.motor_speed!=0||v.max_motor_torque!=0)return false;
+    return true;
 }
 bool physics_body_valid(const RigidBody3D &b,const Collider3D &c){return rigid_body_valid(b)&&collider_valid(c)&&(c.shape!=Shape3D::triangle_mesh||b.motion==Motion3D::static_body);}
 } // namespace veingine::physics
