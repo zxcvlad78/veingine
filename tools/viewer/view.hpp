@@ -3,6 +3,7 @@
 #include "preview.hpp"
 #include "package_panel.hpp"
 #include "skinned_panel.hpp"
+#include "atlas_panel.hpp"
 #include "../common/ui_widgets.hpp"
 #include "../path_picker/picker.hpp"
 #include "veingine/ui/tree.hpp"
@@ -25,6 +26,7 @@ struct View {
     char query[256]{},summary_text[128]{},meta_text[128]{},status_text[128]{};
     PackagePanel packages{};
     SkinnedPanel skinned{};
+    AtlasPanel atlas{};
     path_picker::Picker picker{};
     ViewMode mode{};
     bool dirty=true,orbit_drag{};

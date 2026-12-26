@@ -86,6 +86,7 @@ bool draw(App &app){
     app.preview_ns=now;
     if(app.mount){a::asset_pump(app.mount->server,4);
         mesh_preview_tick(app.mount->mesh,app.mount->preview,delta<.1?delta:.1,app.view.mode==ViewMode::browse);
+        atlas_preview_tick(app.mount->atlas,app.mount->preview,delta<.1?delta:.1,app.view.mode==ViewMode::browse);
         if(preview_poll(app.mount->preview))app.view.dirty=true;}
     if(!view_layout(app.view,viewport(app))||u::ui_begin(app.ctx,viewport(app),{})!=u::UI_OK||
        u::ui_tree_draw(app.view.tree,app.ctx)!=u::TREE_OK||u::ui_end(app.ctx)!=u::UI_OK)return false;

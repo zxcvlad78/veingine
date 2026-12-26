@@ -1,5 +1,6 @@
 #pragma once
 #include "mesh_preview.hpp"
+#include "atlas_preview.hpp"
 #include "waveform.hpp"
 #include "model.hpp"
 #include "package_job.hpp"
@@ -11,8 +12,9 @@ struct Mount {
     Browser browser{};
     Preview preview{};
     graphics::TextureAssetSettings texture_settings{graphics::TextureFormat::rgba8,graphics::TextureFilter::linear};
-    PreviewType types[6]{};
+    PreviewType types[7]{};
     MeshPreview mesh{};
+    AtlasPreview atlas{};
 };
 Mount *mount_create(const char *,assets::AssetError *);
 bool mount_enable_preview(Mount *,graphics::RenderError *);

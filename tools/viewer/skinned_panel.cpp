@@ -10,9 +10,7 @@ MeshPreview *mesh_context(View &v){
     const auto &p=*v.preview;
     return p.state==PREVIEW_READY&&p.type&&p.type->rig_controls?static_cast<MeshPreview *>(p.type->context):nullptr;
 }
-template<size_t N> bool sync_text(View &v,EcsEntity e,char (&buffer)[N],const char *text){
-    if(strcmp(buffer,text)){snprintf(buffer,N,"%s",text);return set_text(v,e,buffer);}return true;
-}
+
 }
 bool skinned_panel_create(View &v,ecs::EcsEntity parent,int order){
     auto &p=v.skinned;Node body{};body.display=Display::None;body.flex_direction=FlexDirection::Column;body.row_gap=px(5);body.flex_shrink=0;

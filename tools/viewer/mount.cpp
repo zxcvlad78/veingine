@@ -22,7 +22,8 @@ bool mount_enable_preview(Mount *m,graphics::RenderError *error){
     if(!preview_register_texture(m->server,&m->texture_settings,&m->types[0])||
        !mesh_preview_create(&m->mesh,m->server,m->types[0].asset_type,&m->types[1],&m->types[4],error)||
        !waveform_register(m->server,assets::PcmEncoding::wav,&m->types[2])||
-       !waveform_register(m->server,assets::PcmEncoding::native,&m->types[3]))return false;
+       !waveform_register(m->server,assets::PcmEncoding::native,&m->types[3])||
+       !atlas_preview_register(&m->atlas,m->server,m->types[0],&m->types[6]))return false;
     // OBJ uses the same typed renderer3d file loader, not a second parser or registration.
     m->types[5]=m->types[1];m->types[5].suffix=".obj";m->types[5].label="OBJ geometry only";
     m->preview={m->server,m->types,sizeof(m->types)/sizeof(*m->types)};return true;

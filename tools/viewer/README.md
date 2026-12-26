@@ -9,7 +9,7 @@ build/tools/viewer/veingine_viewer --pack my_assets.vngpck --font-key fonts/inte
 
 The font key is a real TTF in the mounted archive. To begin without any archive, use `veingine_viewer --font-file /path/to/interface.ttf` (explicit local TTF). Add `--pack file.vngpck` if desired. The viewer mounts it exactly once in AssetServer and borrows its sorted immutable TOC. Search uses ASCII-case-insensitive byte substring matching; other UTF-8 bytes match exactly. It allocates one 32-bit index per entry and filters only on a changed TextField. The retained UI uses engine `VirtualList`/`VirtualRow`, a single `ScrollPosition` and at most 64 reusable row entities. Rows bind only changed logical indices, core wheel/keyboard seek and logical capture cancellation apply; no separate first/visible/scroll mirror. Selecting an entry shows its key, size and CRC32C. Registered native RGBA8 `.tex` assets are loaded asynchronously through the same texture loader as the engine and aspect-fit at real native dimensions; the handle remains retained until selection changes. Registered native rigid `.mesh` resources use the renderer3d AssetServer loader and one ECS scene subject. The viewer reports native vertex/triangle counts; its isolated 640×640 HDR/depth and display targets are allocated lazily on the first mesh selection and reused. The model uses actual native bounds for camera framing, neutral geometry-only lighting and the engine tone-mapping pass. Drag inside the preview to orbit; wheel to zoom. The preview only redraws on selection or orbit/zoom changes, and does not infer a material or fabricate textures. Unknown formats show metadata only without pretending to parse them.
 
-Use the existing shared `vngpck` CLI for pack/unpack/verify (run `vngpck` for syntax). The GUI calls the same shared operations without a second archive parser. Future milestones: graphical asset import/export, additional registered native preview formats (skinned mesh, rig, animation, material channels), explicit audio playback controls, image zoom and channel selection, improved text selection/IME. Package limits and viewport dimensions are explicit tool budgets, not game-content assumptions. This is not a full Source2 Viewer equivalent yet.
+Use the existing shared `vngpck` CLI for pack/unpack/verify (run `vngpck` for syntax). The GUI calls the same shared operations without a second archive parser. Future milestones: graphical asset import/export, additional registered native previews (material channels and other authored formats), explicit audio playback controls, image zoom and channel selection, improved text selection/IME. Package limits and viewport dimensions are explicit tool budgets, not game-content assumptions. This is not a full Source2 Viewer equivalent yet.
 
 Tests: `ctest --test-dir build -R veingine_viewer_model_test`; when GPU tests are enabled, the shipped real TTF/texture/mesh integration fixture also registers `veingine_viewer_gl_smoke`. The smoke sends actual SDL input through the same event adapter and retained ECS UI, selects entries, checks typed loader readiness and reads actual framebuffer variation. Mouse drag and wheel are delivered through the same SDL event adapter, and the mesh image must change in both cases; switching mesh → texture → mesh is also checked. To test a real package manually, append `--smoke-key ui/menu_backdrop.tex --capture frame.bmp` to the launch command. Set a software GL driver for unattended testing; do not infer user-GPU results from such tests.
 
@@ -52,3 +52,50 @@ and UVs. OBJ import expands indexed corners and normalizes normals; vertex
 colors, materials, groups, skeletons and animation are not preserved.
 The inspector also previews packaged OBJ geometry through the existing typed mesh loader.
 Mesh conversion is geometry-only, not a general scene/material importer.
+
+## Native 2D atlas animation inspector
+
+Open a VNGPCK containing an authored `.vatl` clip asset and a native
+`.tex` texture (see [the VATL format and authoring example](../../docs/scene.md#variable-duration-atlas-animation-optional-renderer2d-binding)).
+Select the animation entry in Browse. Texture identity is independent
+of the animation: enter the exact canonical package key and press
+**Attach**, or press **Pick**, filter the left catalog for the texture,
+then click its row without losing the selected clip. Escape cancels
+picking. An unknown/wrong-kind key or invalid texture payload cannot
+replace the active texture. A newer explicit attach cancels the previous
+unfinished candidate. No file name convention, inferred atlas, duplicate
+decoder, texture copy, generated frame image or extra GL target is used.
+The native AssetServer manages both leases; selecting a different asset
+or opening another package releases them, and loading failures are shown.
+
+The inspector displays clip/frame indices, elapsed/total seconds,
+sampled frame size and the active texture. The colored seek slider
+scrubs the actual variable-duration timeline (mouse and Home/End/Left/Right
+keyboard controls). Play/Pause, previous/next clip, Forward/Reverse and
+Loop/Once control the same native AtlasPlayer. The rate slider selects
+0.25–4x magnitude in 0.25 increments; reverse preserves magnitude.
+Seeking pauses playback, 100% displays the last frame for either mode,
+and Once automatically pauses at the applicable end. Hidden tabs do not
+advance the animation. In the idle paused case no timeline re-sampling is
+needed unless a resource revision or explicit control changes. Published
+reloads resample the native timeline and refresh the borrowed texture
+token; a failed replacement otherwise keeps the old visible texture.
+
+The existing ECS ImageNode uses the actual sampled UV rectangle and
+fits its aspect ratio. The preview uses the same native texture filter;
+adjacent cells can bleed without proper authored atlas padding/gutters.
+A subpixel aspect dimension is displayed with a one-logical-pixel
+minimum. This is inspection/playback, not an animation editor or a
+frame-exporter. The authoring format remains engine-owned, usable in
+disk, memory, or packed assets.
+
+Smoke fixture writes a small diagnostic atlas and texture, packs the real
+native resources and drives the SDL input adapter. It checks full clip
+changes, exact UV and actual framebuffer colors in all four cells,
+explicit catalog selection, malformed clip rejection/recovery, failed/superseded candidates, scrub,
+pause/play/reverse/rate and once-endpoint, active-lease reload, switch,
+remount, minimum window size and idle resident payload/row behavior.
+Run `ctest --test-dir build -R '^veingine_viewer_atlas_gl_smoke$' --output-on-failure`
+with GPU tests enabled. The fixture is diagnostic data only (not Veinbash
+graphics); unattended runs use Mesa software GL and must not be interpreted
+as owner-GPU performance.

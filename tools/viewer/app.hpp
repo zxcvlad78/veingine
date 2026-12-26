@@ -6,7 +6,7 @@
 #include "veingine/ui_gl/renderer.hpp"
 #include "veingine/graphics/texture.hpp"
 namespace veingine::tools::viewer {
-struct Options {const char *pack{},*font{},*font_file{},*smoke{},*capture{},*switch_key{},*ops_root{},*ops_capture{},*picker_capture{},*list_capture{},*rig_key{},*wrong_rig_key{},*convert_root{},*convert_capture{};};
+struct Options {const char *pack{},*font{},*font_file{},*smoke{},*capture{},*switch_key{},*ops_root{},*ops_capture{},*picker_capture{},*list_capture{},*rig_key{},*wrong_rig_key{},*convert_root{},*convert_capture{},*atlas_key{},*wrong_atlas_key{},*bad_clip_key{};};
 struct App {
     platform::Window window{};platform::WindowError window_error{};graphics::RenderError error{};
     Mount *mount{};ui::UiFontAtlas font{};graphics::Texture font_texture{};ui_gl::UiGlRenderer renderer{};

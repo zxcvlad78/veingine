@@ -5,7 +5,7 @@
 
 namespace veingine::tools::viewer {
 enum PreviewState { PREVIEW_EMPTY, PREVIEW_METADATA, PREVIEW_LOADING, PREVIEW_READY, PREVIEW_FAILED };
-struct PreviewImage {uint32_t texture;int width,height;bool flip_y{};char detail[96]{};};
+struct PreviewImage {uint32_t texture;int width,height;bool flip_y{};char detail[96]{};float uv[4]{0,0,1,1};};
 using PreviewView=bool (*)(void *,assets::AssetHandle,const void *,PreviewImage *);
 struct PreviewType {
     const char *suffix;
@@ -16,6 +16,7 @@ struct PreviewType {
     void (*reset)(void *){};
     bool (*orbit)(void *,float,float,float){};
     bool rig_controls{}; // typed preview capability, never inferred from asset name
+    bool atlas_controls{};
 };
 struct Preview {
     assets::AssetServer *server{};

@@ -1,4 +1,6 @@
 #include "app.hpp"
+#include "smoke_support.hpp"
+#include "atlas_smoke.hpp"
 #include "../common/virtual_widgets.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/graphics/device.hpp"
@@ -9,8 +11,8 @@
 #include <string.h>
 #include <unistd.h>
 namespace veingine::tools::viewer {
-namespace {
 namespace a=assets;namespace g=graphics;namespace pl=platform;namespace u=ui;namespace gl=ui_gl;
+namespace smoke_support {
 bool click(App &app,ecs::EcsEntity e){
     const auto *n=static_cast<const u::ComputedNode *>(ecs::ecs_get_const(app.view.world,e,app.view.ids.computed));
     if(!n||!n->laid_out)return false;
@@ -31,7 +33,7 @@ bool type_field(App &app,ecs::EcsEntity field,const char *key,char *buffer,size_
     return !strcmp(buffer,key)&&view_layout(app.view,viewport(app));
 }
 bool search(App &app,const char *key){return type_field(app,app.view.search,key,app.view.query,sizeof(app.view.query));}
-bool capture(App &app,const char *path,uint64_t *signature=nullptr,bool require_preview=true){
+bool capture(App &app,const char *path,uint64_t *signature,bool require_preview){
     if(app.pw<=0||app.ph<=0||app.pw>INT_MAX/4||size_t(app.pw)>SIZE_MAX/4/size_t(app.ph))return false;
     size_t bytes=size_t(app.pw)*app.ph*4;
     auto *pixels=static_cast<uint8_t *>(malloc(bytes));if(!pixels)return false;
@@ -64,6 +66,11 @@ bool select_ready(App &app,const char *key){
     const auto *entry=browser_selected(app.mount->browser);
     return entry&&!strcmp(entry->key,key)&&app.mount->preview.state==PREVIEW_READY;
 }
+bool key(App &app,SDL_Keycode code){SDL_Event event{};event.type=SDL_EVENT_KEY_DOWN;event.key.key=code;u::UiInput input{};
+    return examples::ui_event(app.input,event,&input)==examples::UiEventKind::input&&dispatch(app,input)&&draw(app);}
+} // namespace smoke_support
+using namespace smoke_support;
+namespace {
 bool orbit_smoke(App &app){
     uint64_t before{},rotated{},zoomed{};
     if(!capture(app,nullptr,&before))return false;
@@ -126,8 +133,6 @@ bool picker_wait(App &app){
     for(unsigned i=0;i<5000&&app.view.picker.scan.active;++i){if(!draw(app))return false;SDL_Delay(1);}
     return !app.view.picker.scan.active&&draw(app);
 }
-bool key(App &app,SDL_Keycode code){SDL_Event event{};event.type=SDL_EVENT_KEY_DOWN;event.key.key=code;u::UiInput input{};
-    return examples::ui_event(app.input,event,&input)==examples::UiEventKind::input&&dispatch(app,input)&&draw(app);}
 bool picker_choose_file(App &app,const char *name){
     auto &p=app.view.picker;
     for(uint32_t i=0;i<p.listing.count;++i)if(!strcmp(p.listing.entries[i].name,name)){
@@ -299,12 +304,22 @@ bool smoke(App &app,const Options &opt){
            app.mount->preview.state!=PREVIEW_METADATA)return false;}
     if(opt.ops_root&&((app.mount&&!select_ready(app,opt.smoke))||!operations_smoke(app,opt)))return false;
     if(opt.convert_root&&!conversion_smoke(app,opt))return false;
-    if(!app.mount||!select_ready(app,opt.smoke))return false;
+    if(!app.mount)return false;
+    if(opt.bad_clip_key){
+        if(!search(app,opt.bad_clip_key)||app.mount->browser.count!=1||!click(app,app.view.rows[0]))return false;
+        for(unsigned i=0;i<5000&&app.mount->preview.state==PREVIEW_LOADING;++i){if(!draw(app))return false;SDL_Delay(1);}
+        if(!draw(app)||app.mount->preview.state!=PREVIEW_FAILED||app.mount->preview.image.texture||
+           app.view.atlas.shown||app.mount->atlas.texture.generation)return false;
+        printf("Atlas preview: malformed clip rejected before showing controls; recovery follows.\n");
+    }
+    if(!select_ready(app,opt.smoke))return false;
     if(app.mount->preview.type->rig_controls&&!skin_smoke(app,opt,true))return false;
+    if(app.mount->preview.type->atlas_controls&&(!opt.switch_key||!atlas_smoke(app,opt,true)))return false;
     if(app.mount->preview.type->orbit&&!orbit_smoke(app))return false;
     if(opt.switch_key){
         if(!select_ready(app,opt.switch_key)||!capture(app,nullptr)||!select_ready(app,opt.smoke))return false;
         if(app.mount->preview.type->rig_controls&&!skin_smoke(app,opt,false))return false;
+        if(app.mount->preview.type->atlas_controls&&!atlas_smoke(app,opt,false))return false;
     }
     const auto *entry=browser_selected(app.mount->browser);
     const auto idle=view.row_binds,layouts=view.layout_passes;

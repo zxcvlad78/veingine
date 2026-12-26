@@ -36,7 +36,9 @@ bool preview_poll(Preview &p){
     assets::AssetInfo info{};
     const auto status=assets::asset_info(p.server,p.handle,&info);
     if(status!=assets::ASSET_OK){p.state=PREVIEW_FAILED;p.error={status,0};return true;}
-    if(info.pending)return false;
+    // A ready reload retains the old exact resident resource. Keep the
+    // current image valid if a dependent lease changes during that reload.
+    if(info.pending&&info.state!=assets::ASSET_READY)return false;
     if(info.state!=assets::ASSET_READY){p.state=PREVIEW_FAILED;p.error=info.error;return true;}
     if(!p.type->image(p.type->context,p.handle,assets::asset_get(p.server,p.handle,p.type->asset_type),&p.image)){
         p.state=PREVIEW_FAILED;p.error={assets::ASSET_FINALIZE,0};return true;

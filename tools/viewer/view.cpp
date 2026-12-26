@@ -13,7 +13,7 @@ using namespace ui;
 using namespace ecs;
 using namespace widgets;
 constexpr float row_height=27;
-constexpr uint32_t node_budget=max_visible_rows+160;
+constexpr uint32_t node_budget=max_visible_rows+184;
 bool bind_rows(View &v){
     const auto &b=*v.browser;
     const auto range=virtual_range(v,v.list,v.rows);
@@ -93,7 +93,7 @@ bool view_create(View *out,const ui::UiFont *font,Browser *browser,Preview *prev
        !label(v,right,3,&v.status,"",15,v.colors.accent))return false;
     Node frame{};frame.flex_grow=1;frame.min_height=px(0);frame.border=all(px(1));
     frame.overflow_x=Overflow::Clip;frame.overflow_y=Overflow::Clip;
-    if(!skinned_panel_create(v,right,4)||!spawn(v,right,5,frame,&v.preview_frame)||!paint(v,v.preview_frame,v.colors.canvas,true))return false;
+    if(!skinned_panel_create(v,right,4)||!atlas_panel_create(v,right,5)||!spawn(v,right,6,frame,&v.preview_frame)||!paint(v,v.preview_frame,v.colors.canvas,true))return false;
     Node im{};im.position_type=PositionType::Absolute;im.left=px(0);im.top=px(0);im.width=px(0);im.height=px(0);
     if(!spawn(v,v.preview_frame,0,im,&v.image)||!add(v,v.image,v.ids.image,ImageNode{})||
        !add(v,v.image,v.ids.visibility,Visibility{false}))return false;
@@ -108,12 +108,12 @@ void view_destroy(View *v){
 bool view_install_mount(View &v,Browser *browser,Preview *preview,const char *path){
     if(!browser||!preview)return false;
     v.browser=browser;v.preview=preview;v.packages.mounted_path=path;
-    v.packages.dirty=true;v.dirty=true;v.orbit_drag=false;
+    v.packages.dirty=true;v.dirty=true;v.orbit_drag=false;v.atlas.picking=false;
     return clear_row_text(v)&&virtual_dataset(v,v.list,browser->count)&&selected_metadata(v)&&status(v)&&package_panel_sync(v)&&
            set(v,v.image,v.ids.visibility,Visibility{false})&&set(v,v.image,v.ids.image,ImageNode{});
 }
 bool view_layout(View &v,ui::UiRect viewport){
-    if(!package_panel_sync(v)||!path_picker::picker_sync(v.picker)||!skinned_panel_sync(v))return false;
+    if(!package_panel_sync(v)||!path_picker::picker_sync(v.picker)||!skinned_panel_sync(v)||!atlas_panel_sync(v))return false;
     if(!layout_once(v,viewport))return false;
     if(v.mode!=ViewMode::browse)return true;
     if(v.dirty){if(!selected_metadata(v)||!status(v))return false;v.dirty=false;}
@@ -123,8 +123,19 @@ bool view_layout(View &v,ui::UiRect viewport){
     bool show=v.preview->state==PREVIEW_READY&&preview.texture&&preview.width>0&&preview.height>0&&box.width>0&&box.height>0;
     bool relayout=false;
     if(show){
-        const float scale=fminf(box.width/preview.width,box.height/preview.height);
-        const float w=preview.width*scale,h=preview.height*scale,x=(box.width-w)*.5f,y=(box.height-h)*.5f;
+        float w{},h{};
+        if(preview.uv[2]==1&&preview.uv[3]==1){
+            // Preserve the original full-image layout, including float rounding.
+            const float scale=fminf(box.width/preview.width,box.height/preview.height);
+            w=preview.width*scale;h=preview.height*scale;
+        }else{
+            const double iw=double(preview.width)*preview.uv[2],ih=double(preview.height)*preview.uv[3];
+            if(!(iw>0&&ih>0&&isfinite(iw)&&isfinite(ih)))return false;
+            const double scale=fmin(box.width/iw,box.height/ih);
+            // Extremely narrow authored UVs still get one visible logical pixel.
+            w=float(fmax(fmin(1.0,box.width),iw*scale));h=float(fmax(fmin(1.0,box.height),ih*scale));
+        }
+        const float x=(box.width-w)*.5f,y=(box.height-h)*.5f;
         const auto *old=get<Node>(v,v.image,v.ids.node);const auto *image=get<ImageNode>(v,v.image,v.ids.image);
         if(!old||!image)return false;
         if(old->left.value!=x||old->top.value!=y||old->width.value!=w||old->height.value!=h){
@@ -132,8 +143,10 @@ bool view_layout(View &v,ui::UiRect viewport){
             if(!set(v,v.image,v.ids.node,im))return false;
             relayout=true;
         }
-        if(image->texture!=preview.texture||image->intrinsic.x!=w||image->intrinsic.y!=h||image->uv.height!=(preview.flip_y?-1.f:1.f)){
-            if(!set(v,v.image,v.ids.image,ImageNode{preview.texture,preview.flip_y?UiRect{0,1,1,-1}:UiRect{0,0,1,1},{w,h},{1,1,1,1}}))return false;
+        const UiRect uv{preview.uv[0],preview.flip_y?preview.uv[1]+preview.uv[3]:preview.uv[1],preview.uv[2],preview.flip_y?-preview.uv[3]:preview.uv[3]};
+        if(image->texture!=preview.texture||image->intrinsic.x!=w||image->intrinsic.y!=h||
+           image->uv.x!=uv.x||image->uv.y!=uv.y||image->uv.width!=uv.width||image->uv.height!=uv.height){
+            if(!set(v,v.image,v.ids.image,ImageNode{preview.texture,uv,{w,h},{1,1,1,1}}))return false;
         }
     }
     const auto *visibility=get<Visibility>(v,v.image,v.ids.visibility);if(!visibility)return false;
@@ -150,13 +163,13 @@ bool view_input(View &v,const ui::UiInput &in){
     else if(clicked(v,v.package_tab))mode=ViewMode::package;
     else if(clicked(v,v.conversion_tab))mode=ViewMode::conversion;
     const bool switched=mode!=v.mode;
-    if(switched){v.mode=mode;v.dirty=true;v.orbit_drag=false;
+    if(switched){v.mode=mode;v.dirty=true;v.orbit_drag=false;v.atlas.picking=false;
         if(!display(v,v.browse_body,mode==ViewMode::browse)||!display(v,v.packages.body,mode==ViewMode::package)||!display(v,v.packages.conversion,mode==ViewMode::conversion))return false;}
     if(!style_button(v,v.browse_tab,mode==ViewMode::browse)||!style_button(v,v.package_tab,mode==ViewMode::package)||!style_button(v,v.conversion_tab,mode==ViewMode::conversion))return false;
     if(switched)return true;
     if(mode==ViewMode::package)return package_panel_input(v);
     if(mode==ViewMode::conversion)return conversion_panel_input(v);
-    if(!skinned_panel_input(v))return false;
+    if(!skinned_panel_input(v)||!atlas_panel_input(v,in))return false;
     const auto *frame=get<ComputedNode>(v,v.preview_frame,v.ids.computed);
     if(!frame)return false;
     const bool in_preview=inside(frame->content,in.mouse);
@@ -171,8 +184,14 @@ bool view_input(View &v,const ui::UiInput &in){
     else if(clicked(v,v.previous)){if(!virtual_page(v,v.list,-1))return false;}
     else if(clicked(v,v.next)){if(!virtual_page(v,v.list,1))return false;}
     else for(auto row:v.rows)if(clicked(v,row)||(route.keyboard_target==row&&(in.keys_pressed&UI_ENTER))){
-        if(const auto *b=virtual_binding(v,v.list,row);b&&browser_select(*v.browser,b->item)){
-            preview_select(*v.preview,browser_selected(*v.browser));v.dirty=true;break;
+        if(const auto *b=virtual_binding(v,v.list,row);b){
+            if(v.atlas.picking){
+                const auto *entry=browser_item(*v.browser,b->item);
+                if(entry&&!atlas_panel_choose(v,*entry))return false;
+            }else if(browser_select(*v.browser,b->item)){
+                preview_select(*v.preview,browser_selected(*v.browser));v.dirty=true;
+            }
+            break;
         }
     }
     for(auto row:v.rows)if(const auto *b=virtual_binding(v,v.list,row))if(!style_button(v,row,browser_item(*v.browser,b->item)==browser_selected(*v.browser)||ui_tree_focused(v.tree)==row))return false;
