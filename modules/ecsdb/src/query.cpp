@@ -45,12 +45,12 @@ QueryResult deliver(const vng_query_v2 &request,size_t row_bytes,uint32_t count,
     return result==VNG_OK?QueryResult{VNG_OK,nullptr}:QueryResult{VNG_BACKEND_ERROR,"native query visitor failed"};
 }
 QueryResult query_batches(uint64_t session,ecs::EcsQuery &query,const vng_query_v2 &request,
-    const schema::RegistryEntry *projection,vng_query_visit_v2 visitor,void *user){
+    const schema::RegistryEntry *projection,vng_query_visit_v2 visitor,void *user,const QueryControl *control){
     const size_t row_bytes=projection?projection->wire_size:0;
     auto *wire=static_cast<uint8_t *>(request.wire);
     ecs::EcsBatch batch{};
     ecs::EcsStatus next{};
-    uint32_t filled=0;
+    uint32_t filled=0,processed=0;
     // Small native sparse/archetype batches share the same caller scratch.
     // Deliver complete chunks (plus a final remainder), not one FFI call
     // per native batch. The structure barrier preserves every borrowed row.
@@ -65,6 +65,12 @@ QueryResult query_batches(uint64_t session,ecs::EcsQuery &query,const vng_query_
         for(uint32_t row=0;row<batch.count;){
             const auto remaining=batch.count-row,available=request.capacity-filled;
             const auto count=remaining<available?remaining:available;
+            if(control){
+                if(count>control->max_rows-processed)return {VNG_LIMIT,"query row limit exceeded"};
+                if(control->prepare_rows&&!control->prepare_rows(control->user,count,row_bytes,
+                    projection?projection->binding.schema->property_count:0))return {VNG_LIMIT,"query native work budget exceeded"};
+                processed+=count;
+            }
             for(uint32_t i=0;i<count;++i){
                 const auto e=batch.entities[row+i];
                 request.entities[filled+i]={session,e.index,e.generation};
@@ -85,7 +91,7 @@ QueryResult query_batches(uint64_t session,ecs::EcsQuery &query,const vng_query_
 }
 } // namespace
 QueryResult query_execute(const Database *db,uint64_t session,ecs::EcsComponent *workspace,
-    const vng_query_v2 &request,vng_query_visit_v2 visitor,void *user){
+    const vng_query_v2 &request,vng_query_visit_v2 visitor,void *user,const QueryControl *control){
     if(!db||!visitor||!schema::registry_world(db)||((request.required_count||request.excluded_count)&&!workspace))
         return {VNG_INVALID,"invalid query context"};
     if(query_scope_active)return {VNG_BAD_STATE,"native query is read-only"};
@@ -125,7 +131,7 @@ QueryResult query_execute(const Database *db,uint64_t session,ecs::EcsComponent 
     QueryResult result{VNG_BACKEND_ERROR,"native query failed"};
     try{
         const auto begun=ecs::ecs_query_begin(world,include,exclude,&query);
-        result=begun==ecs::ECS_OK?query_batches(session,query,request,projection,visitor,user):
+        result=begun==ecs::ECS_OK?query_batches(session,query,request,projection,visitor,user,control):
             QueryResult{status_from_ecs(begun),"invalid native query composition"};
     }catch(...){result=QueryResult{VNG_BACKEND_ERROR,"native query callback threw an exception"};}
     query_scope_active=false;

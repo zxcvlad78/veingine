@@ -154,6 +154,15 @@ wall-clock/environment-dependent results to lockstep simulation.
 
 ## Native work budgets
 
+For the restricted ECSDB runtime query adapter, see [ECSDB live queries](ecsdb.md#restricted-luajit-runtime-queries).
+Native code can use `script_native_memory_used(state)` to conservatively
+bound traversal of a sparse Lua container, including empty/deleted slots.
+A callback using nested `lua_pcall` must release all native locks/borrows
+before propagating an error via `script_rethrow_protected_error`; this
+preserves the outer allocation-error status instead of reporting a generic
+runtime error. The original error object must remain on the Lua stack.
+
+
 Since V185, `ScriptLimits::native_work_per_call` also bounds cooperative
 native work, independently from the interpreted instruction counter.
 Default zero rejects **positive metered charges**, not existing unmetered

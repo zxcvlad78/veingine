@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V195 — native Jolt full-shape linear cast CCD (27.12.2026). Ранее записанные
+Текущий проверенный срез: V196 — restricted LuaJIT ECSDB runtime query (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -23,8 +23,66 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний verified build: 93/93 CPU, 93/93 ASan/UBSan, 3/3 реальный
+- Последний verified build: 94/94 CPU, 94/94 ASan/UBSan, 3/3 реальный
   SDL/Mesa GL. Видеокарта владельца и текущий бинарник не затронуты.
+
+### 27 декабря — V196: LuaJIT ECSDB runtime query
+
+- Read-only synchronous restricted VM binding over the existing V184 native
+  query kernel, not a second registry/serialization. Authored schema keys
+  in dense include/exclude filters, optional single required column,
+  actual sparse/archetype traversal, canonical wire payload. Lua callback
+  consumes bounded batches; exact generational u32 identity, reflected
+  scalar/text/bool fields, i64/u64 exact decimal strings. C ABI V1/V2 unchanged.
+- Single owner-thread closure with explicit public name, registry borrow and
+  private ScriptRef revoker. Revocation invalidates every captured accessor,
+  releases ref and removes only its own unchanged global; same-name rebind
+  works; overwriting a script replacement is refused. No per-row native heap
+  allocation or pointer exposure; VM allocator caps actual buffers and
+  retained closures. Explicit scratch cap plus max admitted result rows.
+- Native budget charges sparse Lua filter-table slots using live allocator
+  bytes (including deleted entries), schema lookups/sorting, candidate scan
+  even on no match, component lookup depth, per-row wire encode and field
+  decode/lookup/copy. Protected trampoline catches Lua errors under exclusive
+  ECS read lock; unlock precedes error rethrow, preserving SCRIPT_MEMORY and
+  SCRIPT_BUDGET. No nested queries/writable ECS getters/structural changes
+  through query. Earlier Lua-side effects are not rolled back.
+- Actual fixed ScriptSystem via AssetServer callback and scheduler verified.
+  Tests include mixed sparse/archetype/tag filters, all 8 reflected types,
+  exact INT64_MIN/UINT64_MAX, absent unreflected field, entity generation reuse,
+  invalid indices/keys/filters/projection, early stop/row cap, stale accessors
+  between batches and across rebind, foreign revoke/trusted VM refusal,
+  no partial global at reference exhaustion, OOM/infinite instruction loop/
+  repeated field native-work limit, oversized deleted-slot table, nonmatching
+  100k-world work budget, read lock released after every failure.
+  After 100 repeat bind/revoke + real full Lua GC cycles allocator accounting
+  stayed exactly 25,168 bytes, zero private references remained.
+- Actual isolated GCC Release, one pinned logical Cloud CPU, 3 warmups + 20
+  measured scans, 8-field schema encoded per row and requested value decoded/
+  summed in Lua (exact row count/sum verified in every scan, 23 scans × N).
+  Batch1/64/256 at 10k p50/p95 ms: 5.151/5.642, 3.088/4.263, 2.967/3.751.
+  100k p50/p95 ms: 54.383/67.091, 29.561/38.088, 29.517/30.588.
+  Scratch 301/4,648/17,896 bytes respectively; at 100k VM peak
+  61,322/70,005/96,501 bytes including VM/code/closures, not world RSS.
+  Reverse-order repeat 100k batch1/64/256 p50/p95ms: 51.506/61.258,
+  31.365/71.611, 32.726/37.013 (Cloud scheduling tails vary); 10k repeat
+  5.534/23.269, 2.874/3.078, 2.845/2.951. Batch 256 reduces median by
+  45.7% / 36.5% vs one-row callbacks. This is a new API,
+  not a baseline comparison against V195 or a 60Hz game performance claim.
+  Multi-column, selected-field/adaptive buffers and explicit grant scopes open.
+- Jolt 5.7.0 public solver contact impulse capability checked against pinned
+  headers: listeners pre-solve, estimate not genuine, removal on sleep,
+  duplicate CCD events; actual lambdas private. Keep unsupported, no fake
+  contact values; see docs/physics-jolt.md.
+- Final CPU Werror 94/94 (17.75s), ASan/UBSan 94/94 (22.95s), standalone
+  ECSDB 7/7. Scoped LSan attempted, Cloud ptrace prevented it (exit 1),
+  not a leak-free claim. Actual
+  SDL/Mesa GL 3/3, all 11 typed skin RGBA images bit-identical to V195;
+  menu/game respectively 20/614,400 and 9/1,024,000 RGB pixels differed.
+  Actual 9 timber / 27.70 simulated seconds, extraction 9 events/99 particles,
+  121 draw starts cap60 PASS; dedicated 60 ticks/2,405 entities/0 dropped time
+  (transport disabled). Final game/server relink verified byte-identical to
+  tested binaries. No owner GPU/binary or .NET/Windows/macOS/WAN claims.
 
 ### 27 декабря — V195: native full-shape Jolt linear cast CCD
 

@@ -37,6 +37,7 @@ enum ScriptStatus {
 ScriptVm *script_create(ScriptLimits limits, char *error, size_t error_capacity);
 void script_destroy(ScriptVm *vm);
 bool script_is_owner(const ScriptVm *vm);
+bool script_is_restricted(const ScriptVm *vm);
 size_t script_memory_used(const ScriptVm *vm);
 size_t script_memory_peak(const ScriptVm *vm);
 

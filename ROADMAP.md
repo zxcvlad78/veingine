@@ -35,15 +35,23 @@
 - [x] Jolt: native full-primitive translational CCD, отдельный marker/policy
   ABI15, legacy Bullet proxy сохранён, реальные solver/Schema/ECSDB тесты.
 - [ ] Jolt: расширять заявленные capabilities только реальными операциями
-  (additional CCD source geometry/rotational semantics, contacts с настоящими
-  нормалями/импульсами, positive outward hull margin). Уменьшить
-  overhead adapter на 100k (stable compound topology/child gathering included), измерить активную нагрузку, shared immutable compound geometry,
+  (additional CCD source geometry/rotational semantics, positive outward hull margin).
+  Public solid contacts/actual normal impulses are explicitly unsupported by
+  pinned Jolt 5.7.0 (pre-solve listeners, private solver cache); see
+  [capability verification](docs/physics-jolt.md#v196-contact-capability-verification).
+  Revisit when a supported post-solve impulse API is available.
+  Уменьшить
+  overhead adapter на 100k (stable compound topology/child gathering included),
+  измерить активную нагрузку, shared immutable compound geometry,
   multithread scheduling в общем CPU budget. Bullet/Box2D сохраняются.
-- [ ] LuaJIT ECSDB read-only runtime query над общим V184 query kernel:
-  V185 native work budget, restricted sealed binding/lifetime/revoke,
+- [x] LuaJIT ECSDB read-only runtime query над общим V184 query kernel:
+  V185 native work budget, restricted revocable closure/lifetime,
   bounded scratch/rows/bytes, protected callback errors после unlock,
   canonical typed fields (включая точные 64-bit), реальный ScriptSystem и
-  100k benchmark. Дальше multi-column query и удобные скриптовые API.
+  100k benchmark.
+- [ ] ECSDB query: multi-column/selected-field projection, adaptive scratch
+  layouts for wide registries, explicit query grants and convenient language
+  adapters; measure actual Lua/native/managed workloads.
 - [ ] Повторить .NET runtime на официальном проверенном SDK после восстановления
   окружения; совместимость ABI, native/managed/Lua lifecycle и диагностика.
 
@@ -90,3 +98,12 @@ Clean code and ownership, no hardcode/OOP/STL/duplicate authority; each
 milestone has its actual executable test, regression/sanitizer as appropriate,
 measured baseline comparisons, updated progress and local Git commit.
 Respect owner thermal limits and stable binary cadence; no unattended GPU.
+
+After the applicable roadmap is complete, conduct a fresh full honest review
+of source, module boundaries and architecture (including unsafe code, leaks,
+memory duplication, dead code, hardcoding, SRP, unnecessary work). Verify
+claims against actual code and tests, profile representative workloads,
+fix confirmed problems, and refactor only where the measured/structural
+benefit justifies it. Repeat regressions after fixes. Report unresolved
+capability/platform/performance limitations explicitly; passing one test
+suite is not a substitute for complete review.

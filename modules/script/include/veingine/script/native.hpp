@@ -27,7 +27,13 @@ void *script_native_context(lua_State *state);
 // Zero limit denies positive charges; this is cooperative host accounting,
 // not a CPU timer or automatic sandbox for arbitrary native code.
 uint64_t script_native_work_limit(lua_State *state);
+// Bound traversal of potentially sparse Lua containers by live VM allocation.
+size_t script_native_memory_used(lua_State *state);
 bool script_charge_native_work(lua_State *state, uint64_t units);
+// Re-raise an error from a nested Lua protected call, with the original error
+// object still on top. Call only AFTER releasing all native locks/borrows.
+// Preserves native Lua allocation-error status at the outer protected call.
+int script_rethrow_protected_error(lua_State *state,int status);
 // In a restricted VM, seal a flat table of scalars/native functions before source.
 // The resulting userdata supports field reads, not edits (including rawset).
 ScriptStatus script_seal_module(ScriptVm *vm, const char *module, char *error, size_t error_capacity);

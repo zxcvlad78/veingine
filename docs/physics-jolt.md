@@ -896,3 +896,23 @@ proxy and refuses it on Jolt. Separate actual full-shape tag authoring
 restores a canonical byte-identical 364 B scene snapshot in a candidate
 world with different local ECS identities, and native simulation stops
 at x=-.18000; Bullet refuses that marker. C ABI unchanged.
+
+### V196 contact capability verification
+
+Reviewed the pinned official Jolt 5.7.0 headers and solver ownership again.
+`Jolt/Physics/Collision/ContactListener.h` explicitly documents that
+`OnContactAdded` runs before collision solving; the impulse is unknown there,
+and `EstimateCollisionResponse` provides an estimate. `OnContactPersisted`
+also reports detection, not a public solved-impulse array. Sleeping bodies
+receive removal callbacks, and linear-cast contacts can be reported twice in
+one update. Neither is equivalent to Veingine's committed solver contact
+event contract. `Jolt/Physics/PhysicsSystem.h` exposes listeners and
+`WereBodiesInContact`, but keeps `ContactConstraintManager` private; cached
+solver lambdas and opaque `SaveState` are implementation details, not a
+supported per-contact post-solve impulse API. The common `BackendContact3D`
+contract requires genuine normal impulses (N·s). Therefore Jolt continues
+to report **no public solid contact/impulse capability** under this SDK.
+Sensors, queries, native CCD and constraints remain independently supported.
+An honest extension requires a supported public post-solve API or a separately
+designed capability with explicitly different semantics; no private offsets,
+state-blob parsing, estimated or fabricated impulses are used.

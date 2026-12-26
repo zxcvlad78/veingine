@@ -53,6 +53,7 @@ struct ScriptVm {
 };
 
 bool script_is_owner(const ScriptVm *vm) { return vm && pthread_equal(vm->owner, pthread_self()); }
+bool script_is_restricted(const ScriptVm *vm) { return script_is_owner(vm)&&vm->limits.policy==SCRIPT_RESTRICTED; }
 
 static void write_error(char *out, size_t capacity, const char *message) {
     if (!out || !capacity)
@@ -101,6 +102,11 @@ uint64_t script_native_work_limit(lua_State *state) {
     return vm ? vm->limits.native_work_per_call : 0;
 }
 
+size_t script_native_memory_used(lua_State *state) {
+    const auto *vm = active_vm(state);
+    return vm ? vm->used : 0;
+}
+
 bool script_charge_native_work(lua_State *state, uint64_t units) {
     auto *vm = active_vm(state);
     if (!vm || vm->budget_failure != BUDGET_NONE)
@@ -111,6 +117,12 @@ bool script_charge_native_work(lua_State *state, uint64_t units) {
     }
     vm->native_work_remaining -= units;
     return true;
+}
+
+int script_rethrow_protected_error(lua_State *state,int status) {
+    auto *vm=active_vm(state);
+    if(vm&&status==LUA_ERRMEM)vm->load_status=SCRIPT_MEMORY;
+    return lua_error(state);
 }
 
 static void instruction_hook(lua_State *state, lua_Debug *) {

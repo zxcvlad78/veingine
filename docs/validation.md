@@ -48,21 +48,33 @@ System libraries are not necessarily instrumented.
 - Dedicated headless local transport or transport-disabled tests do not
   establish public WAN availability, authentication or attack resistance.
 
-## Latest measured engine snapshot (V195, 27 December 2026)
+## Latest measured engine snapshot (V196, 27 December 2026)
 
 | Check | Result |
 |---|---|
-| CPU aggregate, warnings as errors, Bullet + Box2D + Jolt | 93/93 |
-| Same selection ASan/UBSan | 93/93, Jolt SDK instrumented; LSan not verified |
-| Standalone Jolt-only physics / comparison demo | 9/9 and 29/29 |
+| CPU aggregate, warnings as errors, Bullet + Box2D + Jolt | 94/94 |
+| Same selection ASan/UBSan | 94/94, Jolt SDK instrumented; LSan not verified |
+| Previous standalone Jolt-only physics / comparison demo (V195) | 9/9 and 29/29 |
+| Standalone ECSDB (V196) | 7/7; actual Lua query via ScriptSystem |
 | Previous standalone LuaJIT module (V185) | 3/3 |
-| Actual SDL/Mesa GL | 3/3; 11 skin RGBA images identical to V194 |
+| Actual SDL/Mesa GL | 3/3; 11 skin RGBA images identical to V195 |
 | Actual Veinbash smoke | 9 timber / 27.70 simulated seconds; harvest, cargo, skin, fog, audio timing; cap60 retained |
 | Dedicated server | 60 ticks, 2,405 entities, zero dropped time; transport disabled |
 
-V183 actual .NET tests passed before the Cloud SDK disappeared; V184–V195
+V183 actual .NET tests passed before the Cloud SDK disappeared; V184–V196
 managed runtime was not rerun. Windows/macOS and owner-GPU performance are
 not validated by this snapshot. No owner binary replaced.
+
+V196 restricted LuaJIT query benchmark: real 100,000 ECS rows, rich
+8-field reflected component, one Lua field sum validated across 23 scans/batch
+(3 warmups, 20 measured). On serial pinned Cloud Release, one-row batches
+54.383/67.091ms p50/p95; 64-row batches 29.561/38.088ms,
+256-row batches 29.517/30.588ms. Scratch 301/4,648/17,896 bytes; VM peak
+61,322/70,005/96,501 bytes. Reverse-order 100k repeat: 51.506/61.258,
+31.365/71.611, 32.726/37.013ms respectively; shared Cloud tails vary.
+A batch-256 full projected query remains too
+costly to run on 100k entities at 60Hz as a whole-frame operation, and
+does not measure RTS FPS. See [restricted ECSDB queries](ecsdb.md#restricted-luajit-runtime-queries).
 
 Jolt primitive comparison: 100,000 dynamic spheres + floor, 180 fixed ticks,
 p50 23.762ms versus Bullet 252.650ms; p95 210.367ms versus 312.744ms, process

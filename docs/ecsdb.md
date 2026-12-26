@@ -29,6 +29,7 @@ Typed RPC (`rpc/typed.hpp`) is an opt-in data-driven layer over the existing bou
 - [Authored component diagnostics](#authored-component-diagnostics)
 - [Trusted native C ABI (v1)](#trusted-native-c-abi-v1)
   - [Native composition queries (ABI v2)](#native-composition-queries-abi-v2)
+- [Restricted LuaJIT runtime queries](#restricted-luajit-runtime-queries)
   - [Explicit trusted shared-library loading](#explicit-trusted-shared-library-loading)
   - [Managed C# scripts](#managed-c-scripts)
   - [Asset reference resolution](#asset-reference-resolution)
@@ -42,9 +43,9 @@ The canonical component draft and Lua authoring parser, trusted C ABI v1/v2
 query interface, shared-library host and optional managed C# host are
 implemented. V184 extracted one canonical query kernel and exclusive ECS
 read phase. V185 adds the cooperative native work limit to LuaJIT.
-A restricted **live ECSDB query adapter for LuaJIT is not yet implemented**;
-do not infer it from authoring support. See [script budgets](script.md#native-work-budgets)
-and the [active roadmap](../ROADMAP.md).
+V196 adds a restricted, synchronous LuaJIT read-only runtime query over the
+same kernel. See [runtime Lua queries](#restricted-luajit-runtime-queries),
+[script budgets](script.md#native-work-budgets) and the [active roadmap](../ROADMAP.md).
 
 ## Authored component diagnostics
 
@@ -225,7 +226,7 @@ diagnostics. It owns filter mapping, traversal, read-phase entry/exit and
 canonical projection; the native bridge keeps the existing V1/V2 ABI and
 capability checks. Future language adapters must supply protected callbacks
 that cannot bypass kernel cleanup by a nonlocal exit, plus explicit bounded
-scratch and work budgets. The runtime Lua query adapter is not yet exposed.
+scratch and work budgets. The restricted Lua adapter below uses this kernel.
 
 No per-query or per-entity heap allocation is introduced by this bridge:
 the owner allocates filter scratch only for a grant of QUERY (one native
@@ -241,7 +242,97 @@ query currently has one portable component column; batching multiple
 columns or scheduling query-backed writes is a separate extension. All
 network validation and authorization remain outside this trusted ABI.
 
-### Explicit trusted shared-library loading
+### Restricted LuaJIT runtime queries
+
+Include `veingine/ecsdb/lua_query.hpp`. The application explicitly grants a
+restricted owner-thread VM read-only access to one immutable ECSDB registry
+while the underlying world remains exclusive to that owner. The function name
+and limits are supplied by the host, not hardcoded into engine/game scripts.
+No extra component catalog or alternate serialization is constructed.
+
+```cpp
+// vm, db, limits and diagnostics are the application's own values.
+veingine::ecsdb::LuaQueryBinding binding{};
+auto status = veingine::ecsdb::lua_query_bind(vm, "query", db,
+    limits, &binding, error, error_capacity);
+// Before destroying db/world or replacing its registry, revoke explicitly.
+// Check the return status; a failed revoke cannot authorize destruction.
+status = veingine::ecsdb::lua_query_revoke(vm, &binding, error, error_capacity);
+```
+
+Bind before loading ScriptInstance callback assets. Restricted assets see a
+snapshot of host globals at load time. The native closure capability cannot be
+modified from Lua; a script can replace its own global variable but cannot
+alter the host binding or its revocation token.
+
+```lua
+local count, stopped = query({"score", "tag"}, {"blocked"}, "score",
+    function(n, entity, field)
+        for i = 1, n do
+            local index, generation = entity(i)
+            local value = field(i, "value")
+            -- consume current batch only
+        end
+        return true -- nil/true continue; false stops after this batch
+    end)
+```
+
+- Required/excluded keys are dense plain arrays (or nil); duplicate and unknown
+  keys fail. Projection is nil (identities only), or one required schema
+  including a zero-byte tag. All keys and values come from the actual shared
+  registry, actual sparse/archetype compositions and canonical wire encoding.
+- Accessors use 1-based row indices: entity returns two exact u32 Lua numbers,
+  not a capability or pointer; field supports only a reflected key.
+  f32/f64/i32/u32 become numbers, boolean becomes boolean, text becomes a
+  string, i64/u64 become canonical exact decimal strings to preserve all bits.
+  Unreflected data is never exposed. Accessors are invalid after the callback,
+  even during a later batch or after revocation. No raw native pointers escape.
+- Calling a nested query or attempting structural/component writes inside
+  the query fails. The application must schedule the ScriptSystem as an
+  exclusive owner-thread system and never hand a raw mutable native pointer
+  to untrusted Lua. This is a read capability for a trusted host-chosen local
+  world, not a network authorization or automatic sandbox for native code.
+- `LuaQueryLimits` specifies maximum batch rows, total scanned result rows
+  admitted for encoding, and scratch bytes. Scratch is one aligned userdata
+  allocation counted by the VM allocator, with registry-sized filter/workspace,
+  bounded identity/wire buffers and one decoded row. Each batch generates
+  ephemeral Lua closures; no new native per-row allocation occurs. Retained
+  stale closures are subject to the same VM memory cap.
+- Explicit native work is charged before scanning filter tables (including
+  deleted slots, conservatively bounded by live VM allocation), mapping filters,
+  traversing at most live entity and configured archetype candidates, with
+  a conservative component lookup depth allowance (even
+  with no matches), encoding each row, and resolving/decoding/copying fields.
+  This conservative logical work budget is not a wall-clock deadline. Trusted
+  descriptor validators must remain pure and bounded. Instruction and memory
+  budgets still apply, including within a visitor.
+- Visitor errors, instruction/native-work exhaustion and Lua allocation failure
+  propagate through a protected call *after* releasing the ECS read lock.
+  A result-row limit may fail after earlier complete batches have been observed;
+  no ECS writes occur and Lua-side effects are not rolled back. The callback
+  may stop early without exceeding the row limit. A host should stage any
+  commands outside a query and only commit them after the complete successful
+  outer script call.
+- The caller owns a zero-initialized `LuaQueryBinding`. It owns one private
+  reference; do not copy it or release the reference directly. Revoke before
+  destroying the database/world. Revocation removes the global only if it still contains the original
+  closure, enabling same-name rebind without overwriting a script replacement.
+  Old Lua closures then fail without touching freed data. The VM owns the userdata until the last retaining closure is
+  collected. Alternatively destroy the VM first, with its borrowed db still
+  alive, and discard that binding. Do not mix owner/world lifetimes.
+
+The current binding supports one projection, synchronous reads and no write-back.
+Scratch is provisioned for the largest reflected row in the bound registry;
+a wide registry may require a smaller batch or a later adaptive layout.
+Do not bind an authoritative multiplayer world to network-provided scripts.
+Per-component query grants/interest filtering belong to a future explicit
+host authorization layer, not a feature claimed by this local adapter.
+Multi-column projection, selected-field fast paths, and convenient
+language-specific query syntax remain follow-up work. A benchmark mode of the
+actual `veingine_ecsdb_lua_query_test` reads and validates projected values
+from a real ECS world; it is not a whole-game frame.
+
+## Explicit trusted shared-library loading
 
 `native_session_open_library` uses the same `NativeSession` and canonical
 ECSDB ABI, with an explicit caller-selected absolute shared-library path.
