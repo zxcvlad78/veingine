@@ -28,5 +28,8 @@ if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS) AND VE
     add_test(NAME veingine_ecs_scene2d COMMAND veingine_ecs_scene2d --sprites 1024 --frames 15 --size 256)
     add_test(NAME veingine_ecs_scene2d_scrambled COMMAND veingine_ecs_scene2d --sprites 1024 --frames 15 --size 256 --scrambled-order)
     add_test(NAME veingine_ecs_scene2d_sparse_affine COMMAND veingine_ecs_scene2d --sprites 10000 --visible 100 --frames 15 --size 256 --scrambled-order --mixed-pose)
-    set_tests_properties(veingine_ecs_scene2d veingine_ecs_scene2d_scrambled veingine_ecs_scene2d_sparse_affine PROPERTIES TIMEOUT 20)
+    add_test(NAME veingine_ecs_scene2d_texture_slots COMMAND veingine_ecs_scene2d --sprites 1024 --textures 8 --slots 8 --overlap --scrambled-order --frames 15 --size 256)
+    add_test(NAME veingine_ecs_scene2d_slot_limit COMMAND veingine_ecs_scene2d --sprites 1024 --textures 8 --slots 4 --overlap --frames 15 --size 256)
+    set_tests_properties(veingine_ecs_scene2d veingine_ecs_scene2d_scrambled veingine_ecs_scene2d_sparse_affine
+                         veingine_ecs_scene2d_texture_slots veingine_ecs_scene2d_slot_limit PROPERTIES TIMEOUT 20)
 endif()

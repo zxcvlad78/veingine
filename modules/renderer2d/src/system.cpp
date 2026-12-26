@@ -132,6 +132,58 @@ bool offscreen(const renderer2d::SpriteInstance &i, int w, int h) {
                 maxy = i.origin.y + fmaxf(0, i.axis_x.y) + fmaxf(0, i.axis_y.y);
     return maxx <= 0 || maxy <= 0 || minx >= w || miny >= h;
 }
+uint32_t same_material_end(const SpriteKey *keys,uint32_t begin,uint32_t count){
+    const auto key=keys[begin];
+    uint32_t end=begin+1;
+    while(end<count&&keys[end].texture==key.texture&&keys[end].blend==key.blend)++end;
+    return end;
+}
+// Partition total painter order into contiguous runs of equal blend. A
+// run ends before the first distinct texture that cannot fit. Never move
+// sprites across one another, even when a later texture is already loaded.
+bool draw_slot_runs(RenderScratch &r,uint32_t count,SpriteInstanceBatch *batch,
+                    int width,int height,graphics::Viewport viewport,graphics::RenderError *error){
+    const uint32_t limit=batch->slots.count;
+    if(limit<2||limit>max_sprite_texture_slots)
+        return graphics::detail::render_fail(error,"invalid ECS sprite slot budget");
+    uint32_t textures[max_sprite_texture_slots];
+    for(uint32_t begin=0;begin<count;){
+        const auto key=r.sprites[begin];
+        uint32_t end=same_material_end(r.sprites,begin,count);
+        const auto *instances=r.sprite_instances+begin;
+        bool drawn{};
+        // A whole blend run with one texture needs neither slot writes
+        // nor the optional shader or GPU byte stream.
+        if(end==count||r.sprites[end].blend!=key.blend){
+            drawn=sprite_instance_batch_draw(batch,key.texture,instances,end-begin,width,height,viewport,key.blend,error);
+        }else{
+            uint32_t used=1;textures[0]=key.texture;
+            for(uint32_t i=begin;i<end;++i)r.sprites[i].index=0;
+            while(end<count&&r.sprites[end].blend==key.blend){
+                auto &next=r.sprites[end];
+                uint32_t slot=0;
+                while(slot<used&&textures[slot]!=next.texture)++slot;
+                if(slot==used){
+                    if(used==limit)break;
+                    textures[used++]=next.texture;
+                }
+                // Source index has no use after the completed permutation.
+                next.index=slot;
+                ++end;
+            }
+            // The scanned run's keys are dead. Compact slot bytes forward
+            // inside those exact records: a byte at offset j never
+            // overwrites a later record's unread index.
+            auto *slots=reinterpret_cast<uint8_t *>(r.sprites+begin);
+            for(uint32_t i=begin;i<end;++i)slots[i-begin]=uint8_t(r.sprites[i].index);
+            drawn=sprite_instance_batch_draw_slots(batch,textures,used,instances,slots,end-begin,
+                                                   width,height,viewport,key.blend,error);
+        }
+        if(!drawn)return false;
+        ++r.stats.draw_calls;r.stats.submitted+=end-begin;begin=end;
+    }
+    return true;
+}
 } // namespace
 bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsEntity camera,
                  renderer2d::SpriteInstanceBatch *batch, int width, int height, graphics::Viewport viewport,
@@ -209,13 +261,12 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
         return (uint64_t(uint32_t(key.order)^0x80000000u)<<32)|key.entity_index;
     });
     if(sorted)reorder_instances(*r,count);
+    if(batch->slots.count>1)return draw_slot_runs(*r,count,batch,width,height,viewport,error);
     const auto *instances=r->sprite_instances;
     // Preserve painter order; merge only adjacent same material/texture.
     for (uint32_t i = 0; i < count;) {
         const auto key = r->sprites[i];
-        uint32_t end = i + 1;
-        while (end < count && r->sprites[end].texture == key.texture && r->sprites[end].blend == key.blend)
-            ++end;
+        const uint32_t end=same_material_end(r->sprites,i,count);
         if (!renderer2d::sprite_instance_batch_draw(batch, key.texture, instances + i, end - i, width, height,
                                                     viewport, key.blend, error))
             return false;

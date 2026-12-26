@@ -36,10 +36,13 @@ bool ready(a::AssetServer *server,a::AssetHandle h){
 }
 }
 int main(int argc,char **argv){
-    uint32_t count=10000,frames=30,side=512,visible=0;bool scrambled=false,mixed_pose=false;const char *capture=nullptr;
+    uint32_t count=10000,frames=30,side=512,visible=0,texture_count=1,texture_slots=1;bool scrambled=false,mixed_pose=false,overlap=false;const char *capture=nullptr;
     for(int i=1;i<argc;++i){
         if(!strcmp(argv[i],"--scrambled-order"))scrambled=true;
         else if(!strcmp(argv[i],"--mixed-pose"))mixed_pose=true;
+        else if(!strcmp(argv[i],"--overlap"))overlap=true;
+        else if(!strcmp(argv[i],"--slots")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],r::max_sprite_texture_slots,&texture_slots)||!texture_slots)return 2;}
+        else if(!strcmp(argv[i],"--textures")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],32,&texture_count)||!texture_count)return 2;}
         else if(!strcmp(argv[i],"--visible")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&visible)||!visible)return 2;}
         else if(!strcmp(argv[i],"--rgba")&&i+1<argc)capture=argv[++i];
         else if(!strcmp(argv[i],"--sprites")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&count))return 2;}
@@ -53,10 +56,12 @@ int main(int argc,char **argv){
     if(!p::window_open(&window,{"ECS sprite submission benchmark",int(side),int(side),3,3,0,true,false},&we)){
         fprintf(stderr,"%s\n",we.message);return 1;
     }
+    printf("GL: %s / %s\n",reinterpret_cast<const char *>(glGetString(GL_VENDOR)),
+           reinterpret_cast<const char *>(glGetString(GL_RENDERER)));
     auto *world=e::ecs_create({count+1,16,16});auto *hierarchy=s::hierarchy_create(count+1);
-    auto *server=a::asset_server_create({nullptr,4,2,2,1,128,4096,1<<20,4096});
+    auto *server=a::asset_server_create({nullptr,texture_count+3,2,2,1,128,4096,1<<20,4096});
     r::RenderScratch *scratch{};r::SpriteInstanceBatch batch{};g::RenderTarget target{};
-    a::AssetTypeId texture_type{};a::AssetHandle texture{};g::TextureAssetSettings settings{g::TextureFormat::rgba8,g::TextureFilter::nearest};
+    a::AssetTypeId texture_type{};a::AssetHandle textures[32]{};g::TextureAssetSettings settings{g::TextureFormat::rgba8,g::TextureFilter::nearest};
     auto *entities=static_cast<e::EcsEntity *>(malloc(size_t(count)*sizeof(e::EcsEntity)));
     auto *samples=static_cast<uint64_t *>(malloc(size_t(frames)*sizeof(uint64_t)));
     auto *complete=static_cast<uint64_t *>(malloc(size_t(frames)*sizeof(uint64_t)));
@@ -67,25 +72,37 @@ int main(int argc,char **argv){
         if(!world||!hierarchy||!server||!entities||!samples||!complete||!pixels||
            s::scene_register(world,&scene)!=e::ECS_OK||r::render_register(world,scene,&ids)!=e::ECS_OK||
            a::asset_register(server,g::texture_asset_loader(&settings),&texture_type)!=a::ASSET_OK)break;
-        const uint8_t white[]{1,0,0,0,1,0,0,0,255,255,255,255};
-        if(a::asset_request_memory(server,texture_type,"bench/white",0,white,sizeof(white),&texture)!=a::ASSET_OK||!ready(server,texture))break;
+        bool loaded=true;
+        for(uint32_t t=0;t<texture_count;++t){
+            // Distinct resident RGBA textures, explicit authored fixture.
+            const uint8_t bytes[]{1,0,0,0,1,0,0,0,
+                uint8_t(texture_count==1?255:80+(t*47)%176),
+                uint8_t(texture_count==1?255:80+(t*79)%176),
+                uint8_t(texture_count==1?255:80+(t*107)%176),
+                uint8_t(texture_count==1?255:128+(t*13)%128)};
+            char name[32]{};snprintf(name,sizeof(name),"bench/texture-%u",t);
+            if(a::asset_request_memory(server,texture_type,name,0,bytes,sizeof(bytes),&textures[t])!=a::ASSET_OK||
+               !ready(server,textures[t])){loaded=false;break;}
+        }
+        if(!loaded)break;
         scratch=r::render_create(count,server,texture_type);
-        if(!scratch||!r::sprite_instance_batch_create(&batch,&error)||
+        if(!scratch||!r::sprite_instance_batch_create(&batch,&error,texture_slots)||
            !g::target_create(&target,int(side),int(side),true,false,g::TextureFilter::nearest,&error))break;
         e::EcsEntity camera{};
         const r::Camera2D camera_value{{0,0},1};
         if(e::ecs_spawn(world,{&ids.camera,1},&camera)!=e::ECS_OK||
             e::ecs_set(world,camera,ids.camera,&camera_value)!=e::ECS_OK)break;
         failure="bulk spawn and hierarchy";
-        const uint32_t width=uint32_t(ceil(sqrt(double(visible))));const float spacing=float(side)/width;
+        const uint32_t layers=overlap?4:1;
+        const uint32_t width=uint32_t(ceil(sqrt(double((visible+layers-1)/layers))));const float spacing=float(side)/width;
         r::Sprite2D sprite{};sprite.size={spacing*.96f,spacing*.96f};sprite.tint[0]=.8f;sprite.tint[1]=.4f;sprite.tint[2]=.2f;
-        sprite.texture=texture;
+        sprite.texture=textures[0];
         if(mixed_pose){sprite.anchor={.5f,.5f};sprite.size={spacing*.7f,spacing*.7f};}
         const void *values[]{&sprite};
         if(e::ecs_spawn_many_values(world,{&ids.sprite,1},values,count,entities)!=e::ECS_OK)break;
         bool positioned=true;
         for(uint32_t i=0;i<count;++i){
-            const uint32_t cell=i%visible;
+            const uint32_t cell=(i%visible)/layers;
             s::Transform transform{};
             transform.translation={float(cell%width)*spacing,float(cell/width)*spacing,0};
             if(i>=visible)transform.translation.x+=float(side)*2;
@@ -98,18 +115,23 @@ int main(int argc,char **argv){
                 transform.scale={i%2?-.7f:.8f,i%3?.8f:-.6f,1};
             }
             if(e::ecs_set(world,entities[i],scene.local,&transform)!=e::ECS_OK){positioned=false;break;}
-            if(scrambled){
+            if(scrambled||texture_count>1||overlap){
                 auto authored=sprite;
+                authored.texture=textures[i%texture_count];
+                if(overlap)authored.tint[3]=.6f;
+                if(scrambled){
                 // Deterministic varied painter keys and tints expose wrongly
                 // permuted instance payloads in the real readback checksum.
                 authored.order=int32_t((uint64_t(i)*2654435761u)%count);
                 authored.tint[0]=.2f+.2f*float(i%4);
                 authored.tint[1]=.15f+.15f*float((i/4)%4);
+                }
                 if(e::ecs_set(world,entities[i],ids.sprite,&authored)!=e::ECS_OK){positioned=false;break;}
             }
         }
         if(!positioned||s::hierarchy_update(hierarchy,world,scene)!=s::HIERARCHY_OK)break;
         failure="real ECS frame submission";
+        const uint32_t expected_draws=texture_slots>=texture_count?1:(visible+texture_slots-1)/texture_slots;
         g::target_bind(&target);
         constexpr uint32_t warmup=10;
         uint32_t frame=0;
@@ -121,7 +143,10 @@ int main(int argc,char **argv){
             g::render_finish();
             if(!ex::elapsed_ns(start,&elapsed))break;
             const auto stats=r::render_stats(scratch);
-            if(stats.submitted!=visible||stats.culled!=count-visible||stats.unavailable||stats.draw_calls!=1||stats.texture_lookups!=1)break;
+            if(stats.submitted!=visible||stats.culled!=count-visible||stats.unavailable||!stats.draw_calls||
+               (texture_count==1&&(stats.draw_calls!=1||stats.texture_lookups!=1))||
+               (texture_slots>=texture_count&&stats.draw_calls!=1)||
+               (texture_count>1&&!scrambled&&(stats.draw_calls!=expected_draws||stats.texture_lookups!=count)))break;
             if(frame>=warmup){samples[frame-warmup]=submit;complete[frame-warmup]=elapsed;}
         }
         if(frame!=frames+warmup)break;
@@ -144,16 +169,16 @@ int main(int argc,char **argv){
         qsort(samples,frames,sizeof(uint64_t),ex::compare_samples<uint64_t>);
         qsort(complete,frames,sizeof(uint64_t),ex::compare_samples<uint64_t>);
         const auto stats=r::render_stats(scratch);
-        printf("ECS 2D: sprites=%u visible=%u frames=%u scrambled=%u mixed=%u draw_calls=%u texture_lookups=%u colored_pixels=%u checksum=%016llx scratch_bytes=%zu "
+        printf("ECS 2D: sprites=%u visible=%u frames=%u scrambled=%u mixed=%u textures=%u overlap=%u slots=%u draw_calls=%u texture_lookups=%u colored_pixels=%u checksum=%016llx scratch_bytes=%zu slot_gpu_capacity=%zu "
             "submit_p50_ms=%.3f p95_ms=%.3f complete_p50_ms=%.3f p95_ms=%.3f\n",
-            count,visible,frames,unsigned(scrambled),unsigned(mixed_pose),stats.draw_calls,stats.texture_lookups,colored,(unsigned long long)checksum,stats.allocated_bytes,
+            count,visible,frames,unsigned(scrambled),unsigned(mixed_pose),texture_count,unsigned(overlap),texture_slots,stats.draw_calls,stats.texture_lookups,colored,(unsigned long long)checksum,stats.allocated_bytes,batch.slots.capacity,
             double(samples[ex::percentile_index(frames,50)])/1e6,double(samples[ex::percentile_index(frames,95)])/1e6,
             double(complete[ex::percentile_index(frames,50)])/1e6,double(complete[ex::percentile_index(frames,95)])/1e6);
         ok=true;
     }while(false);
     if(!ok)fprintf(stderr,"ECS sprite benchmark: %s (%s)\n",failure,error.message);
     r::render_destroy(scratch);r::sprite_instance_batch_destroy(&batch);g::target_destroy(&target);
-    if(texture.generation)a::asset_release(server,texture);
+    for(auto t:textures)if(t.generation)a::asset_release(server,t);
     a::asset_server_destroy(server);s::hierarchy_destroy(hierarchy);e::ecs_destroy(world);
     free(entities);free(samples);free(complete);free(pixels);p::window_close(&window);
     return ok?0:1;

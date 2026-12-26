@@ -1,5 +1,7 @@
 #include "veingine/renderer2d/instances.hpp"
 #include "draw.hpp"
+#include "instance_shader.hpp"
+#include "instance_slots.hpp"
 #include "veingine/graphics/detail/gl.hpp"
 #include "veingine/graphics/shader.hpp"
 #include <limits.h>
@@ -15,17 +17,12 @@ using graphics::detail::gl_begin;
 using graphics::detail::gl_ok;
 using graphics::detail::render_fail;
 
-bool sprite_instance_batch_create(SpriteInstanceBatch *out, RenderError *e) {
-    if (!out || out->vao || out->vbo || out->program)
+bool sprite_instance_batch_create(SpriteInstanceBatch *out, RenderError *e,uint32_t texture_slots) {
+    if (!out || out->vao || out->vbo || out->program || out->slots.program || out->slots.vbo || out->slots.count)
         return render_fail(e, "invalid sprite batch");
-    const char *vs = R"(#version 330 core
-layout(location=0) in vec2 origin;layout(location=1) in vec2 axis_x;
-layout(location=2) in vec2 axis_y;layout(location=3) in vec2 uv_min;
-layout(location=4) in vec2 uv_max;layout(location=5) in vec4 color;
-uniform vec2 viewport;out vec2 uv;out vec4 tint;
-const vec2 corners[6]=vec2[](vec2(0,0),vec2(1,0),vec2(1,1),vec2(0,0),vec2(1,1),vec2(0,1));
-void main(){vec2 c=corners[gl_VertexID];vec2 p=origin+axis_x*c.x+axis_y*c.y;
-gl_Position=vec4(p.x/viewport.x*2-1,1-p.y/viewport.y*2,0,1);uv=mix(uv_min,uv_max,c);tint=color;})";
+    if(!detail::sprite_slots_supported(texture_slots,e))return false;
+    char vs[detail::sprite_vertex_capacity]{};
+    detail::sprite_vertex_source(vs,false);
     const char *fs = R"(#version 330 core
 in vec2 uv;in vec4 tint;uniform sampler2D atlas;out vec4 fragment;
 void main(){fragment=texture(atlas,uv)*tint;})";
@@ -62,12 +59,17 @@ void main(){fragment=texture(atlas,uv)*tint;})";
         sprite_instance_batch_destroy(&b);
         return false;
     }
+    if(texture_slots>1&&!detail::sprite_slots_create(&b,texture_slots,e)){
+        sprite_instance_batch_destroy(&b);
+        return false;
+    }
     *out = b;
     return true;
 }
 void sprite_instance_batch_destroy(SpriteInstanceBatch *b) {
     if (!b)
         return;
+    detail::sprite_slots_destroy(&b->slots);
     if (b->vbo)
         glDeleteBuffers(1, &b->vbo);
     if (b->vao)

@@ -30,8 +30,9 @@ Uses the same SceneComponents supplied by caller. Register once:
 After hierarchy_update, renderer2d::render_draw or renderer3d::render_draw queries current entity
 columns directly. Screen bounds/frustum culling; bounded scratch; an
 already-ordered fast path and shared allocation-free sorting algorithms.
-2D preserves total painter order with in-place unsigned 64-bit radix sort
-and groups only adjacent same texture/blend. 3D groups compatible *opaque*
+2D preserves total painter order with in-place unsigned 64-bit radix sort.
+Default runs group adjacent same texture/blend; optional texture slots
+combine distinct textures only within contiguous equal-blend runs. 3D groups compatible *opaque*
 mesh/material/frame data into instanced draw calls. AssetServer is borrowed by each renderer; resolve typed handles at extraction. Missing assets are skipped and counted as unavailable. Resource ownership
 remains explicit: meshes, textures, shaders, device/context, and shadow
 targets must stay live. The caller binds target and configures 3D pass
@@ -79,8 +80,9 @@ next draw. `RenderStats::texture_lookups` records actual AssetServer calls.
 Sorted painter keys index a permutation of the gathered instances. The 2D
 system moves complete instance payloads around permutation cycles, using
 one temporary and the now-unneeded key indices as progress markers. This
-eliminates the second full instance array without changing painter order,
-blend/texture batch boundaries, or introducing per-frame allocations.
+eliminates the second full instance array without changing painter order
+or introducing per-frame allocations. Optional multi-texture batches
+reuse the already-consumed key storage after the permutation.
 At a capacity of 100,000 this reduces requested renderer2D scratch from
 13,200,080 to 7,600,080 bytes (5.6 MB, 42.4%); excludes ECS storage and
 GPU buffers.
@@ -150,6 +152,67 @@ median submit 12.306→11.852 ms, but mixed dense median 76.570→86.050 ms.
 The candidate was reverted; existing culling stays intact. The actual
 mixed-frame checks and exact viewport/negative-axis boundary regressions
 remain, including fail-closed invalid offscreen sprite/matrix checks.
+
+### Optional bounded multiple-texture painter batches
+
+`sprite_instance_batch_create(&batch, error, texture_slots)` takes an
+explicit requested capacity (default 1). The ordinary batch has the
+existing single-texture program, no slot program or byte-stream allocation.
+A larger capacity is bounded by the uint8 slot range and both actual
+GL_MAX_TEXTURE_IMAGE_UNITS and GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS; invalid
+requests fail rather than silently clamp. All active textures are still
+individual resident AssetServer-owned textures of the registered type,
+with their own size/format/filter/mip state. No copied texture array,
+dynamic bindless handle, new long-lived resource cache, or hidden renderer
+asset ownership.
+
+After total painter sort and payload permutation, the optional mode
+partitions an equal-blend run at the first new texture that cannot fit.
+It never moves an entity to join a texture group across another sprite
+or blend change. The now-dead source index stores the slot temporarily;
+forward compaction into that run's existing key bytes produces the exact
+uint8 stream, without a second N allocation. The slot shader uses literal
+constant-index sampler cases valid in GLSL 3.3, a flat integer attribute,
+and explicit UV gradients computed before nonuniform selection (linear,
+trilinear and nearest sampling remain texture-owned). The original
+affine/UV/tint vertex shader math is shared. Single-texture blend runs
+skip both optional shader and slot uploads. Extra fixed metadata is in
+the batch object, not every sprite; the optional GPU byte buffer grows
+to the largest multi-texture run using the ordinary bounded upload rule.
+The low-level draw validates slot indices and counts before GL mutation,
+clears foreign samplers on each used unit, returns to active texture 0
+and disables the extra vertex attribute/blend/scissor. Like the previous
+draw API, this is owned raster/binding state, not a save-and-restore of
+all caller GL state.
+
+Actual same-binary CPU submission in Cloud Mesa llvmpipe, 8 independently
+resident textures, real overlapping alpha sprites, three interleaved
+30-frame runs (10 warmups) of final single-texture vs optional 8-slot mode:
+1000 sprites, 1000→1 draws, p50 14.673→0.600 ms, complete p50 18.549→7.178 ms;
+10000 sprites, 10000→1 draws, p50 69.471→7.917 ms, complete p50
+69.924→19.426 ms. No reduction in actual texture lookups (1000/10000),
+no change to CPU scratch (76080/760080 bytes), GPU slot capacity 1000/10000
+bytes respectively, exact full RGBA output. The 2-/4-slot budgets also
+cut draw calls to 500/250 (1000) or 5000/2500 (10000). Real 32-slot
+hardware-limit fixture passed with exact reference output. These are
+specific actual software-GL workload timings, not owner GPU FPS or
+a whole-game speed claim.
+
+Independent actual GL test covers 512 overlapping mixed alpha/additive
+sprites with signed/extreme/tied painter order, live ECS archetype/order
+changes, budgets 2 and 3 (real draw runs match independently derived
+contiguous groups). GPU references use one separate draw per sprite.
+Mixed RGBA linear, sRGB trilinear and mask nearest textures at different
+sizes, alpha/additive/opaque and ordinary draw after optional draw match
+exact RGBA. Same-handle published reload changes real pixels; failed
+reload preserves revision/pixels; stale generations and genuinely foreign
+AssetServer handles are skipped. Invalid slot indices/budgets fail closed.
+Default single-atlas bytes match previous 100k actual fixture.
+
+```sh
+./out/ecs2d/veingine_ecs_scene2d --sprites 10000 --textures 8 --overlap --slots 1 --frames 30 --rgba baseline.rgba
+./out/ecs2d/veingine_ecs_scene2d --sprites 10000 --textures 8 --overlap --slots 8 --frames 30 --rgba slots.rgba
+```
 
 ## ECS 3D per-instance appearance
 
