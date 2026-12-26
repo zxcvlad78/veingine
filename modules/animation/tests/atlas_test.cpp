@@ -221,8 +221,8 @@ int main(int argc,char **argv){
           an::atlas_read_rect(&read,independent,&rect)&&rect.u0==.125f&&
           !an::atlas_read_rect(&read,foreign_player,&rect)&&rect.u0==.125f&&
           an::atlas_read_rect(&read,*first,&rect)&&rect.u0==.75f&&read.lookups==4);
-    CHECK(a::asset_release(server,other)==a::ASSET_OK&&an::atlas_read_begin(&read,server,type)&&
-          !an::atlas_read_rect(&read,independent,&rect)&&an::atlas_read_rect(&read,*first,&rect));
+    CHECK(a::asset_release(server,other)==a::ASSET_OK&&
+          !an::atlas_read_rect(&read,independent,&rect)&&an::atlas_read_rect(&read,*first,&rect)&&read.lookups==6);
     CHECK(!an::atlas_read_begin(&read,server,wrong)&&!an::atlas_read_rect(&read,*first,&rect));
     an::AtlasPlayer malformed=*first;malformed.time=NAN;
     CHECK(!an::atlas_player_update(&malformed,server,type,0)&&!malformed.revision);
@@ -231,12 +231,13 @@ int main(int argc,char **argv){
     malformed=*first;malformed.playing=true;malformed.rate=FLT_MAX;
     CHECK(!an::atlas_player_update(&malformed,server,type,DBL_MAX)&&!malformed.revision);
 
+    CHECK(an::atlas_read_begin(&read,server,type)&&an::atlas_read_rect(&read,*first,&rect)&&read.lookups==1);
     CHECK(a::asset_reload_memory(server,handle,bad,3)==a::ASSET_OK&&wait(server)&&
-          an::atlas_player_rect(*first,server,type,&rect)&&first->revision==revision);
+          an::atlas_read_rect(&read,*first,&rect)&&first->revision==revision&&read.lookups==1);
     memcpy(bad,bytes,length);a::write_f32_le(bad+header+clip_header+4,.125f);
     CHECK(a::asset_reload_memory(server,handle,bad,length)==a::ASSET_OK&&wait(server)&&
-          !an::atlas_player_rect(*first,server,type,&rect)&&an::atlas_update(world,id,server,type,0)&&
-          first->revision!=revision&&an::atlas_player_rect(*first,server,type,&rect));
+          !an::atlas_read_rect(&read,*first,&rect)&&read.lookups==2&&an::atlas_update(world,id,server,type,0)&&
+          first->revision!=revision&&an::atlas_read_rect(&read,*first,&rect)&&read.lookups==2);
     const size_t memory=e::ecs_stats(world).allocated_bytes,payload=a::asset_stats(server).payload_bytes;
     constexpr uint32_t runs=40;double samples[runs]{};
     for(uint32_t run=0;run<runs;++run){

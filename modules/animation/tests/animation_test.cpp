@@ -1,6 +1,7 @@
 #include "veingine/animation/asset.hpp"
 #include "veingine/animation/player.hpp"
 #include "veingine/assets/binary.hpp"
+#include "veingine/assets/raw_bytes.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/world.hpp"
 #include <math.h>
@@ -141,12 +142,75 @@ int main() {
     p2->playing=false;
     CHECK(an::animation_update(world,component,server,type,.25) && p1->time==.5 && p2->time==.25);
     CHECK(!an::animation_update(world,component,server,type,NAN));
-    CHECK(a::asset_reload_memory(server,handle,bytes,sizeof(bytes))==a::ASSET_OK && wait(server));
-    CHECK(!an::animation_player_palette(*p1,server,type,&v1)); // stale revision
-    CHECK(an::animation_update(world,component,server,type,0) && an::animation_player_palette(*p1,server,type,&v1));
-    CHECK(a::asset_release(server,handle)==a::ASSET_OK);
+    // Actual resident handles, shared pass and exact revision checking.
+    an::RigReadPass pass{};
+    CHECK(an::animation_read_begin(&pass,server,type)&&an::animation_read_update(&pass,p1,0)&&
+          an::animation_read_rig(&pass,*p1)==a::asset_get(server,handle,type)&&an::animation_read_update(&pass,p2,0)&&
+          an::animation_read_rig(&pass,*p2)==a::asset_get(server,handle,type)&&pass.lookups==1);
+    a::AssetHandle other{},wrong{};
+    a::AssetTypeId raw{};
+    CHECK(a::asset_register(server,a::raw_bytes_asset_loader(),&raw)==a::ASSET_OK&&
+          a::asset_request_memory(server,type,"other",0,bytes,sizeof(bytes),&other)==a::ASSET_OK&&
+          a::asset_request_memory(server,raw,"wrong",0,bytes,sizeof(bytes),&wrong)==a::ASSET_OK);
+    an::AnimationPlayer pending{};pending.rig=other;
+    CHECK(!an::animation_read_update(&pass,&pending,0)&&!pending.ready&&!an::animation_read_rig(&pass,pending));
+    const auto missed=pass.lookups;
+    CHECK(wait(server)&&an::animation_read_update(&pass,&pending,0)&&
+          an::animation_read_rig(&pass,pending)&&pass.lookups==missed+1);
+    auto *foreign_server=a::asset_server_create({nullptr,8,2,8,1,128,4096,32768,256});
+    a::AssetTypeId foreign_type{};a::AssetHandle foreign{};
+    CHECK(foreign_server&&a::asset_register(foreign_server,an::rig_asset_loader(),&foreign_type)==a::ASSET_OK&&
+          a::asset_request_memory(foreign_server,foreign_type,"rig",0,bytes,sizeof(bytes),&foreign)==a::ASSET_OK&&wait(foreign_server));
+    uint64_t native_revision=UINT64_MAX; a::AssetInfo current{};
+    CHECK(a::asset_info(server,handle,&current)==a::ASSET_OK&&
+          a::asset_get_ready(server,handle,type,an::rig_asset_type_tag(),&native_revision)==a::asset_get(server,handle,type)&&native_revision==current.revision);
+    CHECK(a::asset_get_ready(server,handle,{},an::rig_asset_type_tag())==a::asset_get(server,handle,type));
+    native_revision=UINT64_MAX;
+    CHECK(!a::asset_get_ready(server,wrong,type,an::rig_asset_type_tag(),&native_revision)&&
+          !a::asset_get_ready(server,handle,raw,an::rig_asset_type_tag(),&native_revision)&&
+          !a::asset_get_ready(server,foreign,{},an::rig_asset_type_tag(),&native_revision)&&native_revision==UINT64_MAX);
+    CHECK(!an::animation_read_begin(&pass,server,raw)&&!an::animation_read_rig(&pass,*p1)&&
+          !an::animation_read_begin(&pass,server,foreign_type)&&an::animation_read_begin(&pass,server,type));
+    // A deterministic mixed group compares actual cached/uncached samples.
+    // Owners/generations/types differ; failed lookups may never alias a hit.
+    const a::AssetHandle mix[]{handle,other,wrong,foreign};
+    uint32_t rng=0x9e3779b9u;
+    for(uint32_t n=0;n<512;++n){
+        rng=rng*1664525u+1013904223u;
+        an::AnimationPlayer cached{},plain{};cached.rig=mix[(rng>>16)%4];
+        cached.clip=(rng>>8)&1;cached.time=double(rng&255)/128;cached.rate=n&1?1.f:-1.f;
+        plain=cached;
+        const bool ok=an::animation_player_update(&plain,server,type,.125);
+        CHECK(an::animation_read_update(&pass,&cached,.125)==ok&&cached.ready==plain.ready&&
+              cached.revision==plain.revision&&cached.time==plain.time&&
+              cached.sample.frame0==plain.sample.frame0&&cached.sample.frame1==plain.sample.frame1&&
+              cached.sample.fraction==plain.sample.fraction);
+        const uint32_t lookups=pass.lookups;
+        if(ok)CHECK(an::animation_read_rig(&pass,cached)==an::animation_player_rig(plain,server,type)&&pass.lookups==lookups);
+    }
+    CHECK(an::animation_read_update(&pass,p1,0)&&an::animation_read_rig(&pass,*p1)==a::asset_get(server,handle,type));
+    uint32_t lookups=pass.lookups;
+    CHECK(a::asset_reload_memory(server,handle,bytes,3)==a::ASSET_OK&&wait(server)&&
+          an::animation_read_rig(&pass,*p1)==a::asset_get(server,handle,type)&&pass.lookups==lookups);
+    CHECK(a::asset_reload_memory(server,handle,bytes,sizeof(bytes))==a::ASSET_OK&&wait(server));
+    CHECK(!an::animation_read_rig(&pass,*p1)&&pass.lookups==lookups+1&&
+          !an::animation_player_palette(*p1,server,type,&v1)); // stale exact CPU revision
+    CHECK(an::animation_read_update(&pass,p1,0)&&an::animation_read_rig(&pass,*p1)&&pass.lookups==lookups+1&&
+          an::animation_update(world,component,server,type,0)&&an::animation_player_palette(*p1,server,type,&v1));
+    lookups=pass.lookups;
+    CHECK(a::asset_release(server,handle)==a::ASSET_OK&&!an::animation_read_rig(&pass,*p1)&&pass.lookups==lookups+1);
+    // Reuse the slot under a new generation (the same numeric key remains distinct).
+    a::AssetHandle renewed{};
+    CHECK(a::asset_request_memory(server,type,"rig",0,bytes,sizeof(bytes),&renewed)==a::ASSET_OK&&wait(server)&&
+          renewed.slot==handle.slot&&renewed.generation!=handle.generation);
+    auto renewed_player=*p1;renewed_player.rig=renewed;
+    CHECK(an::animation_read_update(&pass,&renewed_player,0)&&an::animation_read_rig(&pass,renewed_player)&&
+          !an::animation_read_rig(&pass,*p1)&&a::asset_release(server,renewed)==a::ASSET_OK);
     CHECK(an::animation_update(world,component,server,type,.1) && !p1->ready && !p2->ready);
     CHECK(!an::animation_player_palette(*p1,server,type,&v1));
+    CHECK(a::asset_release(server,other)==a::ASSET_OK&&a::asset_release(server,wrong)==a::ASSET_OK&&
+          a::asset_release(foreign_server,foreign)==a::ASSET_OK&&!a::asset_stats(foreign_server).payload_bytes);
+    a::asset_server_destroy(foreign_server);
     CHECK(!a::asset_stats(server).payload_bytes);
     e::ecs_destroy(world);
     a::asset_server_destroy(server);

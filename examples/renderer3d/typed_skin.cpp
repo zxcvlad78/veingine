@@ -177,11 +177,14 @@ void frame(const Consumer &c,g::RenderTarget &target,r::LitProgram &lit,int expe
           (before.pending||after.pending||before.payload_bytes==after.payload_bytes),"no path requests or render allocation growth");
     capture(prefix,label,pixels);
 }
-void sample(const Consumer &c,double time){
+bool same_pose(const r::SkinRenderer &a,const r::SkinRenderer &b){
+    return same(a.palette,b.palette)&&a.frame_a==b.frame_a&&a.frame_b==b.frame_b&&a.mix==b.mix;
+}
+void sample(const Consumer &c,double time,r::SkinReadPass &pass){
     auto *value=player(c);value->time=time;
-    check(an::animation_update(c.world,c.player_id,c.server,c.rig_type,0),"native ECS sampling");
+    check(an::animation_read_update(&pass.rig,value,0),"native ECS player sampling");
     const auto *mesh=static_cast<const r::Mesh3D *>(a::asset_get(c.server,c.mesh,c.mesh_type));
-    check(mesh&&r::skin_renderer_sample(c.server,c.rig_type,*value,skin(c)->palette,mesh->skeleton,skin(c)),"shared actual pose projection");
+    check(mesh&&r::skin_read_sample(&pass,*value,skin(c)->palette,mesh->skeleton,skin(c)),"shared actual pose projection");
 }
 void run(const char *prefix){
     p::Window window{};p::WindowError we{};
@@ -232,8 +235,11 @@ void run(const char *prefix){
     uint8_t pixels[pixel_bytes]{},reference[pixel_bytes]{};
     frame(disk,target,lit,44,reference,prefix,"disk-right");frame(pack,target,lit,44,pixels,prefix,"pack-right");
     check(!memcmp(reference,pixels,pixel_bytes),"full disk/pack frame equality");
-    sample(disk,.25);frame(disk,target,lit,32,pixels,prefix,"center");
-    sample(disk,.5);frame(disk,target,lit,20,reference,prefix,"left");
+    r::SkinReadPass read{};
+    check(r::skin_read_begin(&read,disk.server,disk.rig_type,disk.palette_type),"fixed native read pass");
+    sample(disk,.25,read);frame(disk,target,lit,32,pixels,prefix,"center");
+    sample(disk,.5,read);frame(disk,target,lit,20,reference,prefix,"left");
+    check(read.rig.lookups==1&&read.palette.lookups==1,"same actual resources resolved once for update and projection");
     const auto old=*player(disk);const auto old_skin=*skin(disk);
     authored(disk,names[3],7);request(disk,&candidate);
     check(bind(disk,candidate)==Status::waiting&&unchanged(disk,old,old_skin),"pending preserves both active native components");
@@ -264,7 +270,36 @@ void run(const char *prefix){
           candidate.gpu.handle,player(disk),skin(disk)).status==Status::type_mismatch&&unchanged(disk,old,old_skin),
           "palette is not a mesh");
     check(bind(disk,candidate)==Status::ok,"replacement pair published");
-    release(disk,&active);active=candidate;candidate={};
+    // Independently resident rig/palette pairs, alternated in arbitrary order.
+    // The animation update and subsequent projection reuse the same rig.
+    const auto *mesh=static_cast<const r::Mesh3D *>(a::asset_get(disk.server,disk.mesh,disk.mesh_type));
+    check(mesh,"actual resident mesh");const auto layout=mesh->skeleton;
+    const an::AnimationPlayer states[]{old,*player(disk)};
+    const a::AssetHandle palettes[]{active.gpu.handle,candidate.gpu.handle};
+    r::SkinReadPass mixed{};
+    check(r::skin_read_begin(&mixed,disk.server,disk.rig_type,disk.palette_type),"mixed read pass");
+    uint32_t rng=0x9e3779b9u,changes=0,last=UINT32_MAX;
+    for(uint32_t n=0;n<512;++n){
+        rng=rng*1664525u+1013904223u;const auto index=(rng>>16)&1u;
+        if(index!=last){++changes;last=index;}
+        auto cached=states[index],plain=cached;
+        cached.time=plain.time=double(rng&255)/256;
+        cached.rate=plain.rate=n&1?1.f:-1.f;
+        r::SkinRenderer a{},b{};
+        check(an::animation_read_update(&mixed.rig,&cached,.03125)&&an::animation_player_update(&plain,disk.server,disk.rig_type,.03125)&&
+              r::skin_read_sample(&mixed,cached,palettes[index],layout,&a)&&
+              r::skin_renderer_sample(disk.server,disk.rig_type,plain,palettes[index],layout,&b)&&
+              cached.time==plain.time&&cached.revision==plain.revision&&same_pose(a,b),"cached/uncached actual mixed samples equal");
+    }
+    check(mixed.rig.lookups==changes&&mixed.palette.lookups==changes,"one exact resolution per contiguous actual pair");
+    r::SkinRenderer staged=old_skin;
+    check(!r::skin_read_sample(&mixed,old,candidate.gpu.handle,layout,&staged)&&same_pose(staged,old_skin)&&
+          !r::skin_read_sample(&mixed,old,remote.gpu.handle,layout,&staged)&&same_pose(staged,old_skin)&&
+          r::skin_read_sample(&mixed,old,active.gpu.handle,layout,&staged),"mixed fingerprint/foreign native identity refusal");
+    release(disk,&active);
+    check(!r::skin_read_sample(&mixed,old,palettes[0],layout,&staged)&&same_pose(staged,old_skin),
+          "released cached CPU/GPU pair cannot be reused");
+    active=candidate;candidate={};
     frame(disk,target,lit,44,pixels,prefix,"replacement");
     frame(pack,target,lit,44,reference,prefix,"pack-immutable");check(!memcmp(reference,pixels,pixel_bytes),"replacement sample matches original expected geometry");
     constexpr unsigned count=128;Pair shared[count]{};
@@ -278,22 +313,39 @@ void run(const char *prefix){
     for(auto &pair:shared)release(disk,&pair);
     // In-place CPU reload invalidates player revision, then even after resample
     // a different source fingerprint cannot drive the old GPU projection.
+    r::SkinReadPass reload{};
+    check(r::skin_read_begin(&reload,disk.server,disk.rig_type,disk.palette_type)&&
+          r::skin_read_sample(&reload,*player(disk),active.gpu.handle,layout,skin(disk))&&reload.rig.lookups==1&&reload.palette.lookups==1,
+          "prime actual reload pass");
+    const auto prior=*skin(disk);
     write_file(files[4],motion,sizeof(motion));check(a::asset_reload(disk.server,active.cpu.handle)==a::ASSET_OK,"CPU reload");
-    pump(disk.server);check(!an::animation_player_rig(*player(disk),disk.server,disk.rig_type)&&
+    check(r::skin_read_sample(&reload,*player(disk),active.gpu.handle,layout,skin(disk))&&same_pose(*skin(disk),prior)&&
+          reload.rig.lookups==1&&reload.palette.lookups==1,"pending reload retains old ready views");
+    pump(disk.server);check(!r::skin_read_sample(&reload,*player(disk),active.gpu.handle,layout,skin(disk))&&
+          same_pose(*skin(disk),prior)&&reload.rig.lookups==2&&reload.palette.lookups==1&&
+          !an::animation_player_rig(*player(disk),disk.server,disk.rig_type)&&
           bind(disk,active)==Status::incompatible_payload,"mixed in-place reload refuses publication");
+    auto resampled=*player(disk);
+    check(an::animation_read_update(&reload.rig,&resampled,0)&&
+          !r::skin_read_sample(&reload,resampled,active.gpu.handle,layout,skin(disk))&&same_pose(*skin(disk),prior)&&
+          reload.rig.lookups==2&&reload.palette.lookups==2,"current CPU sample still incompatible with stale GPU source");
     check(a::asset_reload(disk.server,active.gpu.handle)==a::ASSET_OK,"GPU reload");pump(disk.server);
-    check(bind(disk,active)==Status::ok,"both matching revisions rebind before draw");
+    check(bind(disk,active)==Status::ok&&r::skin_read_sample(&reload,*player(disk),active.gpu.handle,layout,skin(disk))&&
+          reload.rig.lookups==3&&reload.palette.lookups==3,"both matching revisions rebind before draw");
     frame(disk,target,lit,20,reference,prefix,"reloaded");
     // A malformed same-handle reload cannot replace either resident payload.
     write_file(files[4],motion,3);check(a::asset_reload(disk.server,active.cpu.handle)==a::ASSET_OK&&
           a::asset_reload(disk.server,active.gpu.handle)==a::ASSET_OK,"failed reload candidates");
-    pump(disk.server);check(bind(disk,active)==Status::ok,"failed reload preserves matching old pair");
+    pump(disk.server);check(bind(disk,active)==Status::ok&&
+          r::skin_read_sample(&reload,*player(disk),active.gpu.handle,layout,skin(disk))&&reload.rig.lookups==3&&reload.palette.lookups==3,
+          "failed reload preserves matching old pair and cached ready views");
     frame(disk,target,lit,20,pixels,prefix,"failed-reload");
     check(!memcmp(reference,pixels,pixel_bytes),"failed reload frame unchanged");
     check(e::ecs_despawn(disk.world,disk.actor)==e::ECS_OK&&e::ecs_despawn(pack.world,pack.actor)==e::ECS_OK,"remove borrowers");
     release(disk,&active);release(pack,&remote);
     check(a::asset_release(disk.server,disk.mesh)==a::ASSET_OK&&a::asset_release(pack.server,pack.mesh)==a::ASSET_OK&&
           !a::asset_stats(disk.server).payload_bytes&&!a::asset_stats(pack.server).payload_bytes,"all resources reclaimed");
+    printf("Read pass: shared 1/1, mixed %u/%u of 512, reload epochs %u/%u\n",changes,changes,reload.rig.lookups,reload.palette.lookups);
     printf("Typed skin: %s; Lua -> %zu portable bytes -> two native registries, 128 shared pairs and real framebuffer PASS\n",
            g::render_device_name(),written);
     lua_close(lua);g::target_destroy(&target);r::lit_program_destroy(&lit);destroy(disk);destroy(pack);p::window_close(&window);

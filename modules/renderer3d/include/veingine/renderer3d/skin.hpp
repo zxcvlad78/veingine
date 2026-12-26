@@ -28,6 +28,17 @@ const SkinPalette *skin_palette_asset(const assets::AssetServer *, assets::Asset
 // Native rig/palette derived from the same source fingerprint and known layout.
 // Fingerprint detects accidental revision mismatch, not malicious tampering.
 bool skin_palette_matches_rig(const SkinPalette &,const animation::RigData &);
+// CPU sampling and GPU projection share the same exact ready rig lookup.
+// The palette type can be fixed by its native owner, or resolved by tag.
+// Independent pass state, no allocation or per-entity cache.
+struct SkinReadPass {
+    animation::RigReadPass rig{};
+    assets::ReadyReadPass<SkinPalette> palette{};
+};
+bool skin_read_begin(SkinReadPass *,const assets::AssetServer *,assets::AssetTypeId rig_type,
+    assets::AssetTypeId palette_type={});
+bool skin_read_sample(SkinReadPass *,const animation::AnimationPlayer &,assets::AssetHandle palette,
+    assets::SkeletonLayoutId expected,SkinRenderer *);
 // Resolve a current sampled CPU player to actual absolute GPU frame indices.
 // Does not mutate out on failure; caller must retain both native resources.
 bool skin_renderer_sample(const assets::AssetServer *,assets::AssetTypeId rig_type,

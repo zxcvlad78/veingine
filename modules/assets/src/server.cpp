@@ -1,3 +1,4 @@
+#include "veingine/assets/read_pass.hpp"
 #include "internal.hpp"
 #include <errno.h>
 #include <fcntl.h>
@@ -559,6 +560,16 @@ uint32_t asset_pump(AssetServer *s, uint32_t max_results) {
         ++count;
     }
     return count;
+}
+const void *asset_get_ready(const AssetServer *s,AssetHandle h,AssetTypeId expected,const void *tag,uint64_t *revision){
+    const auto *slot=lookup(s,h);
+    if(!slot||slot->state!=ASSET_READY||!slot->value||!tag||
+       ((expected.owner||expected.index)&&(expected.owner!=s->owner||expected.index!=slot->type))||
+       s->types[slot->type-1].type_tag!=tag)return nullptr;
+    const auto value=s->meta[h.slot].revision;
+    if(!value)return nullptr;
+    if(revision)*revision=value;
+    return slot->value;
 }
 const void *asset_get(const AssetServer *s, AssetHandle h, AssetTypeId expected) {
     const auto *slot = lookup(s, h);

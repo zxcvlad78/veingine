@@ -287,3 +287,33 @@ source path, variant and actual registered native context.
 For replacement semantics see [Scene](scene.md): different source/variant
 leases can be prepared atomically; same-handle reload needs coordinated
 revalidation before rendering, or an immutable pin while the pair is live.
+
+### Bounded ready-resource read passes
+
+`assets::ReadyReadPass<T>` in `veingine/assets/read_pass.hpp` is an
+optional, allocation-free cache of the last exact native asset resolved by
+a read phase. It does not own or pin assets. The caller must supply the
+actual native payload tag; an explicit registered type is admitted once,
+or a zero type selects a matching native tag per handle. A hit matches the
+complete owner/slot/generation tuple and the server's ready-payload epoch.
+A miss, including null, can be reused only at the same nonzero epoch.
+Publication/replacement and final release of a ready asset change the epoch,
+so sequential re-use of a pass cannot access a previously destroyed
+payload. A pending/failed reload of an already ready asset retains the
+same published payload; no new generation or revision is invented.
+An exhausted epoch disables cache reuse.
+
+This is not a synchronization mechanism: use only with a live AssetServer
+and retained leases, on its owner or in an immutable read phase without
+concurrent mutation or reentrant loader callbacks. The returned pointers
+are borrowed, not owned; never retain them in ECS components, across a
+server destruction, or beyond a native read phase. Begin a fresh pass for
+ordinary frame traversal. The epoch check additionally protects against
+sequential publication/release between calls. No extra per-asset table,
+matrix copy, string path lookup, or per-player memory is introduced.
+
+The cache miss uses `asset_get_ready`: a single native slot lookup
+validates owner/generation/type/tag and returns the ready payload and
+optional exact revision. It does not construct an AssetInfo then perform
+a second slot lookup. One-shot playback/pose APIs also use this path
+directly without constructing a read-pass cache.

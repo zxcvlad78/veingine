@@ -83,31 +83,54 @@ assets::AssetLoader skin_palette_asset_loader() {
     return {decode, finalize, destroy, nullptr, skin_palette_asset_type_tag()};
 }
 const SkinPalette *skin_palette_asset(const assets::AssetServer *server, assets::AssetHandle handle) {
-    assets::AssetInfo info{};
-    if (!handle.generation || assets::asset_info(server, handle, &info) != assets::ASSET_OK ||
-        !assets::asset_type_matches(server, info.type, skin_palette_asset_type_tag()))
-        return nullptr;
-    return static_cast<const SkinPalette *>(assets::asset_get(server, handle, info.type));
+    return static_cast<const SkinPalette *>(assets::asset_get_ready(server,handle,{},skin_palette_asset_type_tag()));
 }
 bool skin_palette_matches_rig(const SkinPalette &p,const animation::RigData &rig){
     return p.source_size&&p.source_size==rig.source_size&&p.source_crc32c==rig.source_crc32c&&
            p.joint_count==rig.joint_count&&p.clip_count==rig.clip_count&&
            assets::skeleton_layout_matches(p.skeleton,rig.layout);
 }
-bool skin_renderer_sample(const assets::AssetServer *server,assets::AssetTypeId type,
-    const animation::AnimationPlayer &player,assets::AssetHandle handle,assets::SkeletonLayoutId expected,SkinRenderer *out){
-    if(!out||!isfinite(player.sample.fraction)||player.sample.fraction<0||player.sample.fraction>1)return false;
-    const auto *rig=animation::animation_player_rig(player,server,type);
-    const auto *palette=skin_palette_asset(server,handle);
-    if(!rig||!palette||!skin_palette_matches_rig(*palette,*rig)||
-       !assets::skeleton_layout_matches(expected,rig->layout)||player.clip>=rig->clip_count||
-       !rig->clips||!palette->clips)return false;
-    const auto &cpu=rig->clips[player.clip];const auto &gpu=palette->clips[player.clip];
+bool skin_read_begin(SkinReadPass *pass,const assets::AssetServer *server,assets::AssetTypeId rig_type,
+    assets::AssetTypeId palette_type){
+    if(!pass)return false;
+    *pass={};
+    if(!animation::animation_read_begin(&pass->rig,server,rig_type)||
+       !assets::asset_read_begin(&pass->palette,server,palette_type,skin_palette_asset_type_tag())){
+        *pass={};return false;
+    }
+    return true;
+}
+namespace {
+bool sample_input(const animation::AnimationPlayer &player,SkinRenderer *out){
+    return out&&isfinite(player.sample.fraction)&&player.sample.fraction>=0&&player.sample.fraction<=1;
+}
+bool rig_compatible(const animation::RigData *rig,const animation::AnimationPlayer &player,assets::SkeletonLayoutId expected){
+    return rig&&rig->clips&&player.clip<rig->clip_count&&assets::skeleton_layout_matches(expected,rig->layout);
+}
+bool project_ready(const animation::RigData &rig,const SkinPalette *palette,const animation::AnimationPlayer &player,
+    assets::AssetHandle handle,SkinRenderer *out){
+    if(!palette||!palette->clips||!skin_palette_matches_rig(*palette,rig))return false;
+    const auto &cpu=rig.clips[player.clip];const auto &gpu=palette->clips[player.clip];
     SkinRenderer next{handle,0,0,player.sample.fraction};
     if(cpu.frame_count!=gpu.frame_count||cpu.sample_rate!=gpu.sample_rate||
        !skin_palette_frame(*palette,player.clip,player.sample.frame0,&next.frame_a)||
        !skin_palette_frame(*palette,player.clip,player.sample.frame1,&next.frame_b))return false;
     *out=next;return true;
+}
+}
+bool skin_read_sample(SkinReadPass *pass,const animation::AnimationPlayer &player,
+    assets::AssetHandle handle,assets::SkeletonLayoutId expected,SkinRenderer *out){
+    if(!pass||pass->rig.server!=pass->palette.server||!sample_input(player,out))return false;
+    const auto *rig=animation::animation_read_rig(&pass->rig,player);
+    if(!rig_compatible(rig,player,expected))return false;
+    return project_ready(*rig,assets::asset_read_ready(pass->palette,handle),player,handle,out);
+}
+bool skin_renderer_sample(const assets::AssetServer *server,assets::AssetTypeId type,
+    const animation::AnimationPlayer &player,assets::AssetHandle handle,assets::SkeletonLayoutId expected,SkinRenderer *out){
+    if(!sample_input(player,out))return false;
+    const auto *rig=animation::animation_player_rig(player,server,type);
+    if(!rig_compatible(rig,player,expected))return false;
+    return project_ready(*rig,skin_palette_asset(server,handle),player,handle,out);
 }
 bool skin_palette_frame(const SkinPalette &p, uint32_t clip, uint32_t local, uint32_t *absolute) {
     if (!absolute || !p.clips || clip >= p.clip_count)

@@ -1,6 +1,6 @@
 #pragma once
 #include "veingine/animation/rig.hpp"
-#include "veingine/assets/server.hpp"
+#include "veingine/assets/read_pass.hpp"
 #include "veingine/ecs/component.hpp"
 
 namespace veingine::animation {
@@ -20,6 +20,12 @@ struct AnimationPlayer {
 };
 inline constexpr ecs::EcsComponentDesc animation_player_storage{sizeof(AnimationPlayer),alignof(AnimationPlayer),ecs::ECS_ARCHETYPE};
 ecs::EcsStatus animation_register(ecs::EcsWorld *, ecs::EcsComponent *);
+// One shared immutable rig lookup for a contiguous group of players, also
+// reused when consuming a sampled pose in the same pass.
+using RigReadPass=assets::ReadyReadPass<RigData>;
+bool animation_read_begin(RigReadPass *,const assets::AssetServer *,assets::AssetTypeId);
+bool animation_read_update(RigReadPass *,AnimationPlayer *,double dt);
+const RigData *animation_read_rig(RigReadPass *,const AnimationPlayer &);
 bool animation_player_update(AnimationPlayer *, const assets::AssetServer *,
                              assets::AssetTypeId, double dt);
 // Dense traversal, no pose allocations or structural modifications.

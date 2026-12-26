@@ -1,6 +1,6 @@
 #pragma once
 #include "veingine/animation/atlas.hpp"
-#include "veingine/assets/server.hpp"
+#include "veingine/assets/read_pass.hpp"
 #include "veingine/ecs/component.hpp"
 
 namespace veingine::animation {
@@ -21,18 +21,8 @@ bool atlas_player_update(AtlasPlayer *,const assets::AssetServer *,assets::Asset
 // Invalid individual assets invalidate that player; failed global arguments
 // leave the world untouched. No structural changes or allocation.
 bool atlas_update(ecs::EcsWorld *,ecs::EcsComponent,const assets::AssetServer *,assets::AssetTypeId,double dt);
-// Exclusive read-phase cache for many players. Begin again after ANY
-// AssetServer mutation; never store this in ECS or retain it between passes.
-// No asset ownership, allocation, or copied frames. Handles may differ.
-struct AtlasReadPass {
-    const assets::AssetServer *server{};
-    assets::AssetTypeId type{};
-    assets::AssetHandle last{};
-    const AtlasData *data{};
-    uint64_t revision{};
-    uint32_t lookups{}; // actual exact-handle resolution attempts
-    bool resolved{};
-};
+// Independent bounded ready-resource cache; no per-player ownership.
+using AtlasReadPass=assets::ReadyReadPass<AtlasData>;
 bool atlas_read_begin(AtlasReadPass *,const assets::AssetServer *,assets::AssetTypeId);
 bool atlas_read_rect(AtlasReadPass *,const AtlasPlayer &,AtlasRect *);
 // Copies the actual resident frame UV. A newly published revision requires

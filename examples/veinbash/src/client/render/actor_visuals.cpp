@@ -201,21 +201,21 @@ template<typename Attachment> bool attachment_matches(ecs::EcsWorld *world,const
     return (m->mesh.owner==expected->mesh.owner&&m->mesh.slot==expected->mesh.slot&&m->mesh.generation==expected->mesh.generation&&
        m->material.owner==expected->material.owner&&m->material.slot==expected->material.slot&&m->material.generation==expected->material.generation);
 }
-bool palette_sample(const ClientAssets &assets,const ActorSkinAsset &skin,const animation::AnimationPlayer &player,
+bool palette_sample(r3::SkinReadPass &pass,const ActorSkinAsset &skin,const animation::AnimationPlayer &player,
                     r3::SkinRenderer *pose){
-    return r3::skin_renderer_sample(assets.server,assets.rig_type,player,skin.palette,skin.skeleton,pose);
+    return r3::skin_read_sample(&pass,player,skin.palette,skin.skeleton,pose);
 }
 // Initial attachment and a live-to-dead transition share one authored static
 // pose. Loading a save never advances authoritative time just to lie a body down.
-bool corpse_pose(const ClientAssets &assets,const ActorSkinAsset &skin,VisualMotion &m,
+bool corpse_pose(r3::SkinReadPass &pass,const ActorSkinAsset &skin,VisualMotion &m,
                 animation::AnimationPlayer &player,const scene::Transform &root,
                 scene::Transform &body,r3::SkinRenderer &pose){
     m.footfalls=0;
     if(m.corpse_pose)return true;
     if(skin.corpse_clip!=UINT32_MAX){
         player.clip=skin.corpse_clip;player.time=skin.corpse_time;player.rate=1;
-        if(!animation::animation_player_update(&player,assets.server,assets.rig_type,0))return false;
-        if(!palette_sample(assets,skin,player,&pose))return false;
+        if(!animation::animation_read_update(&pass.rig,&player,0))return false;
+        if(!palette_sample(pass,skin,player,&pose))return false;
         scene::Quaternion q{};if(!body_rotation(root.rotation,m.yaw,&q))return false;
         const float sn=sinf(skin.corpse_roll*.5f),cs=cosf(skin.corpse_roll*.5f);
         body.rotation={q.x*cs+q.y*sn,q.y*cs-q.x*sn,q.z*cs+q.w*sn,q.w*cs-q.z*sn};
@@ -295,7 +295,7 @@ bool map_pose_action(const ActorSkinAsset &skin,const ActorVisualRead &read,cons
     if(moved&&!result.nonloop){result.face_x=dx;result.face_z=dz;}
     *out=result;return true;
 }
-bool advance_pose(const ClientAssets &assets,const ActorSkinAsset &skin,VisualMotion &m,animation::AnimationPlayer &player,
+bool advance_pose(r3::SkinReadPass &pass,const ActorSkinAsset &skin,VisualMotion &m,animation::AnimationPlayer &player,
                   const scene::Transform &t,scene::Transform &body,r3::SkinRenderer &pose,double dt,double distance,const PoseAction &action){
     const bool moved=distance>0;m.footfalls=0;
     const float previous_yaw=m.yaw;
@@ -321,9 +321,9 @@ bool advance_pose(const ClientAssets &assets,const ActorSkinAsset &skin,VisualMo
     if(moved&&action.count_contacts)m.footfalls=walk_contact_crossings(player.time,dt*player.rate,skin.move_clip_seconds,
         skin.footfall_phases,skin.footfall_count);
     if(action.contact&&!moved)m.blending=false;
-    if(!animation::animation_player_update(&player,assets.server,assets.rig_type,(action.synchronized&&!moved)?0:dt)){fprintf(stderr,"Animation sample failed: clip=%u rate=%g t=%g\n",player.clip,player.rate,player.time);return false;}
+    if(!animation::animation_read_update(&pass.rig,&player,(action.synchronized&&!moved)?0:dt)){fprintf(stderr,"Animation sample failed: clip=%u rate=%g t=%g\n",player.clip,player.rate,player.time);return false;}
     if(!moved&&action.exact_frame!=UINT32_MAX)player.sample={action.exact_frame,action.exact_frame,0};
-    if(!palette_sample(assets,skin,player,&pose)){fprintf(stderr,"Palette sample failed\n");return false;}
+    if(!palette_sample(pass,skin,player,&pose)){fprintf(stderr,"Palette sample failed\n");return false;}
     const uint32_t f0=pose.frame_a,f1=pose.frame_b;
     if(m.blending){
         m.fade_elapsed+=float(dt);
@@ -445,13 +445,14 @@ bool actor_visual_attach_proxy(ecs::EcsWorld *world,const r3::RenderComponents &
     const auto root_rotation=root.rotation;
     VisualMotion state{};state.x=root.translation.x;state.z=root.translation.z;
     state.yaw=skin.forward_yaw;state.definition=definition;state.root_rotated=!identity_rotation(root_rotation);
+    r3::SkinReadPass pass{};if(!r3::skin_read_begin(&pass,assets.server,assets.rig_type,assets.skin_palette_type))return false;
     animation::AnimationPlayer player{};player.rig=skin.rig;player.clip=skin.idle_clip;
-    if(!animation::animation_player_update(&player,assets.server,assets.rig_type,0))return false;
+    if(!animation::animation_read_update(&pass.rig,&player,0))return false;
     r3::SkinRenderer render_pose{};
-    if(!palette_sample(assets,skin,player,&render_pose))return false;
+    if(!palette_sample(pass,skin,player,&render_pose))return false;
     scene::Transform body_transform{};
     if(!body_rotation(root_rotation,state.yaw,&body_transform.rotation)||
-       (corpse&&(!corpse_pose(assets,skin,state,player,root,body_transform,render_pose)||
+       (corpse&&(!corpse_pose(pass,skin,state,player,root,body_transform,render_pose)||
                  !corpse_ground_contact(skin,root,read.cargo,body_transform))))return false;
     state.previous_frame=render_pose.frame_a;
     auto mesh=body;mesh.bounds=skin.bounds;mesh.has_bounds=true;
@@ -569,8 +570,9 @@ bool actor_visual_update_proxy(ecs::EcsWorld *world,const r3::RenderComponents &
     const double distance=authoritative_stationary?0:hypot(double(dx),double(dz));
     PoseAction action{};
     if(!map_pose_action(skin,read,sample,dx,dz,distance>0,false,nullptr,&action))return false;
+    r3::SkinReadPass pass{};if(!r3::skin_read_begin(&pass,assets.server,assets.rig_type,assets.skin_palette_type))return false;
     bool dirty{};const auto body_entity=m->body;
-    return advance_pose(assets,skin,*m,*player,root,*body,*pose,dt,distance,action)&&
+    return advance_pose(pass,skin,*m,*player,root,*body,*pose,dt,distance,action)&&
            update_attachments_source(world,ids,visual,assets,skin,*m,*pose,read)&&
            actor_regions_update(world,ids,visual,assets,skin,proxy,*pose,read,&dirty)&&
            (!dirty||actor_regions_reconcile(world,ids,visual,assets,skin,proxy,body_entity,read));
@@ -590,6 +592,7 @@ bool actor_visual_update(PresentationWorld &p,const World &w,const renderer3d::R
             if(state)state->work_site=sites[i];
         }
     }
+    r3::SkinReadPass pass{};
     const ecs::EcsComponent types[]{p.authority_link,p.scene.local,visual.animation,visual.state};
     // ECS query IDs must be sorted; keep column lookup order separate.
     ecs::EcsComponent required[4]{};
@@ -602,6 +605,7 @@ bool actor_visual_update(PresentationWorld &p,const World &w,const renderer3d::R
     if(ecs::ecs_query_begin(p.ecs,{required,4},{},&query)!=ecs::ECS_OK){fprintf(stderr,"Visual query begin failed\n");return false;}
     ecs::EcsStatus status{};uint32_t dirty_count=0;
     while((status=ecs::ecs_query_next(&query,&batch))==ecs::ECS_OK){
+        if(batch.count&&!pass.rig.server&&!r3::skin_read_begin(&pass,assets.server,assets.rig_type,assets.skin_palette_type))return false;
         size_t strides[4]{};
         auto *actors=static_cast<const ecs::EcsEntity *>(ecs::ecs_batch_column_const(&batch,types[0],&strides[0]));
         auto *transforms=static_cast<const scene::Transform *>(ecs::ecs_batch_column_const(&batch,types[1],&strides[1]));
@@ -628,7 +632,7 @@ bool actor_visual_update(PresentationWorld &p,const World &w,const renderer3d::R
                 return true;
             };
             if(world_corpse(w,actors[i])){
-                if(!corpse_pose(assets,skin,m,player,t,*body,*render_pose))return false;
+                if(!corpse_pose(pass,skin,m,player,t,*body,*render_pose))return false;
                 // Static retained body, no clip advancement, gait, or work
                 // animation. Its actual equipment still follows the ledger.
                 const CargoMeshAsset *cargo{};
@@ -661,7 +665,7 @@ bool actor_visual_update(PresentationWorld &p,const World &w,const renderer3d::R
                 m.extraction_source=observed.target;
                 m.extraction_continues=(repeated||(sample.flags&ACTOR_ACTION_COMMITTED))&&observed.extracting;
             }else {m.extraction_continues=false;m.extraction_source={};}
-            if(!advance_pose(assets,skin,m,player,t,*body,*render_pose,dt,pose_action.nonloop?0:distance,pose_action))return false;
+            if(!advance_pose(pass,skin,m,player,t,*body,*render_pose,dt,pose_action.nonloop?0:distance,pose_action))return false;
             if(!update_parts()){fprintf(stderr,"Attachment state failed\n");return false;}
         }
     }

@@ -635,3 +635,35 @@ weighted GPU deformation, safe refusal of a same-joint-count different
 layout, same-layout mixed source revisions and failed decode/reload. This
 is a native preparation API and fixture, not automatic streaming, editor
 work, or asset synchronization over a network.
+
+### Skeletal playback read phase
+
+For many native players, initialize one `animation::RigReadPass` and
+call `animation_read_update` and/or `animation_read_rig`. The latter
+still checks the exact sampled CPU revision; the ready-resource cache is
+not permission to use a stale sample. Dense `animation_update` uses one
+pass across actual ECS batches. The same common implementation of
+`assets::ReadyReadPass<T>` now backs AtlasReadPass, preserving its actual
+native frame validation and lookup statistics.
+
+For a real skinned render consumer, `renderer3d::SkinReadPass` provides
+one rig pass plus one palette pass. Begin with the explicit CPU type and
+optional exact GPU palette type (or tag-selected palette). Sample the
+player through the rig pass, then call `skin_read_sample` to project the
+current sample to native absolute palette indices. The cached resources
+are shared, but every projected sample still checks the player's sampled
+revision, requested known skeleton, both native source fingerprints,
+valid clip/timing/frame indices and mix. Invalid CPU or layout state skips
+a redundant GPU lookup; the destination is unchanged on failure.
+Veinbash passes this state through its actual dense animation traversal,
+including cross-clip fades and authored exact contact-frame overrides.
+Single proxy/corpse initialization uses the same native path with a local
+pass. No change to AnimationPlayer or SkinRenderer storage, serialization
+or the GPU skinning path.
+
+The cache revalidates the server ready epoch between accesses and
+compares complete native handles including generations. It caches the last
+contiguous exact resource only; arbitrary alternation may miss each time,
+but the CPU update and projection of the same player still share one
+resolution. No global scene/palette cache or additional resource owner.
+See [Assets](assets.md) for the read-phase lifetime and mutation contract.
