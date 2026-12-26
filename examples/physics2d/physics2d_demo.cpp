@@ -1,6 +1,8 @@
 #include "../benchmark_util.hpp"
 #include "veingine/physics/physics2d.hpp"
 #include "veingine/physics/box2d.hpp"
+#include "veingine/assets/server.hpp"
+#include <unistd.h>
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/world.hpp"
@@ -12,7 +14,7 @@
 #include <string.h>
 #include <math.h>
 
-namespace p=veingine::physics;namespace e=veingine::ecs;namespace s=veingine::scene;
+namespace a=veingine::assets;namespace p=veingine::physics;namespace e=veingine::ecs;namespace s=veingine::scene;
 namespace sch=veingine::schedule;namespace loop=veingine::loop;namespace ex=veingine::examples;
 namespace {
 constexpr float radius=.5f;
@@ -24,6 +26,7 @@ struct Expected {e::EcsEntity body{},floor{},sensor{};float x{},y{},z{};uint32_t
 struct EventCounts {uint64_t begin{},persist{},end{};};
 struct Demo {
     e::EcsWorld *ecs{};p::PhysicsWorld2D *physics{};sch::Schedule *schedule{};s::Hierarchy *hierarchy{};
+    a::AssetServer *assets{};a::AssetHandle chain_asset{};a::ChainImportLimits2D chain_import{};
     Expected *expected{};uint64_t *samples{},*solver{},*adapter{},step_ns{};
     uint32_t count{},capacity{},ticks{},sensors{};
     EventCounts contact_events{},overlap_events{};bool track_contacts{},events_valid{true};
@@ -33,8 +36,28 @@ bool measured_step(void *context,float seconds){
     uint64_t start{};return ex::monotonic_ns(&start)&&p::box2d_backend().step(context,seconds)&&ex::elapsed_ns(start,&solver_ns);
 }
 void cleanup(Demo &d){
-    sch::schedule_destroy(d.schedule);p::physics2d_destroy(d.physics);s::hierarchy_destroy(d.hierarchy);e::ecs_destroy(d.ecs);
+    sch::schedule_destroy(d.schedule);p::physics2d_destroy(d.physics);
+    if(d.assets){if(d.chain_asset.generation)a::asset_release(d.assets,d.chain_asset);a::asset_server_destroy(d.assets);}
+    s::hierarchy_destroy(d.hierarchy);e::ecs_destroy(d.ecs);
     free(d.expected);free(d.samples);free(d.solver);free(d.adapter);
+}
+bool prepare_chain_floor(Demo &d,uint32_t columns,float spacing,a::AssetTypeId *type,p::ChainColliderSource2D *source){
+    const uint32_t count=columns+1;
+    d.chain_import={count,uint64_t(count+1)*count/2};
+    const size_t size=a::chain2d_asset_size(count);
+    d.assets=a::asset_server_create({nullptr,1,1,1,1,128,size,65536,1024});
+    if(!d.assets||a::asset_register(d.assets,a::chain2d_source_loader(&d.chain_import),type)!=a::ASSET_OK)return false;
+    auto *points=static_cast<a::ChainPoint2D *>(calloc(count,sizeof(a::ChainPoint2D)));auto *bytes=malloc(size);
+    if(!points||!bytes){free(points);free(bytes);return false;}
+    const float half=float(columns)*spacing*.5f;
+    for(uint32_t i=0;i<count;++i)points[i]={half-float(i)*spacing,0};
+    const a::ChainData2D chain{points,count,a::ChainKind2D::open,{half+1,0},{-half-1,0}};
+    memcpy(source->path,"lane.chain",sizeof("lane.chain"));
+    const bool ok=a::chain2d_asset_encode(bytes,size,chain,d.chain_import)&&
+        a::asset_request_memory(d.assets,*type,source->path,0,bytes,size,&d.chain_asset)==a::ASSET_OK;
+    free(points);free(bytes);if(!ok)return false;
+    for(uint32_t i=0;i<5000&&a::asset_stats(d.assets).pending;++i){a::asset_pump(d.assets,1);usleep(1000);}
+    source->handle=d.chain_asset;return a::asset_get(d.assets,d.chain_asset,*type)!=nullptr;
 }
 const Expected *expected_pair(const Demo &d,e::EcsEntity a,e::EcsEntity b,bool sensor){
     if(a.index>=d.capacity||b.index>=d.capacity)return nullptr;
@@ -102,7 +125,7 @@ double percentile(uint64_t *samples,uint32_t count,unsigned pctl){
 }
 }
 int main(int argc,char **argv){
-    uint32_t bodies=64,ticks=180,sensor_stride=0,ccd_stride=0,polygon_stride=0;bool profile=false,track_contacts=false,joints=false,compound=false,polygon_reorder=false;
+    uint32_t bodies=64,ticks=180,sensor_stride=0,ccd_stride=0,polygon_stride=0;bool profile=false,track_contacts=false,joints=false,compound=false,polygon_reorder=false,chain_floor=false;
     for(int i=1;i<argc;++i){
         if(!strcmp(argv[i],"--bodies")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&bodies)||!bodies)return 2;}
         else if(!strcmp(argv[i],"--ticks")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],1000,&ticks)||ticks<180)return 2;}
@@ -112,10 +135,11 @@ int main(int argc,char **argv){
         else if(!strcmp(argv[i],"--polygon-reorder"))polygon_reorder=true;
         else if(!strcmp(argv[i],"--distance-joints"))joints=true;
         else if(!strcmp(argv[i],"--compound"))compound=true;
+        else if(!strcmp(argv[i],"--chain-floor"))chain_floor=true;
         else if(!strcmp(argv[i],"--contact-events"))track_contacts=true;
         else if(!strcmp(argv[i],"--profile-solver"))profile=true;else return 2;
     }
-    if((joints&&(sensor_stride||ccd_stride||polygon_stride||track_contacts||compound))||(polygon_reorder&&!polygon_stride))return 2;
+    if((joints&&(sensor_stride||ccd_stride||polygon_stride||track_contacts||compound||chain_floor))||(polygon_reorder&&!polygon_stride))return 2;
     // Independent horizontal lanes. Each row has a real static Box2D
     // floor; no giant-coordinate single line or artificial clamping.
     const uint32_t columns=uint32_t(ceil(sqrt(double(bodies)))),rows=(bodies+columns-1)/columns;
@@ -141,6 +165,12 @@ int main(int argc,char **argv){
             {float(rows)*lane+extent+10,.01f,extent+.5f,.01f,100,100,80,100,4,0,0,0,0},track_contacts?bodies:0,sensors};
         if(compound)config.compounds={bodies,bodies*fixtures_per_compound,fixtures_per_compound};
         config.max_polygons=polygons;
+        p::ChainColliderSource2D chain_source{};
+        if(chain_floor){
+            a::AssetTypeId type{};
+            if(!prepare_chain_floor(d,columns,spacing,&type,&chain_source))break;
+            config.chains={d.assets,type,rows,columns+1,rows*columns};
+        }
         if(joints){config.max_constraints=bodies;config.max_constraint_anchor=2;config.max_constraint_length=2;config.max_constraint_angle=4;}
         auto backend=p::box2d_backend();if(profile)backend.step=measured_step;
         d.physics=p::physics2d_create(d.ecs,scene,ids,config,backend);if(!d.physics)break;
@@ -165,7 +195,10 @@ int main(int argc,char **argv){
             }
         }else for(uint32_t y=0;y<rows;++y){
             const float floor_y=float(y)*lane;
-            e::EcsEntity floor{};if(!spawn(d,scene,ids,ground,{p::Shape2D::box,{extent,.5f}},{0,floor_y-.5f,layer},&floor))break;
+            e::EcsEntity floor{};
+            const p::Collider2D floor_shape=chain_floor?p::Collider2D{p::Shape2D::chain,{}}:p::Collider2D{p::Shape2D::box,{extent,.5f}};
+            if(!spawn(d,scene,ids,ground,floor_shape,{0,chain_floor?floor_y:floor_y-.5f,layer},&floor)||
+                (chain_floor&&e::ecs_add(d.ecs,floor,ids.chain_source2d,&chain_source)!=e::ECS_OK))break;
             for(uint32_t x=0;x<columns&&spawned<bodies;++x){
                 const float px=(float(x)+.5f-float(columns)*.5f)*spacing;
                 e::EcsEntity ent{};
@@ -212,7 +245,7 @@ int main(int argc,char **argv){
         failure="compile real schedule with 2D and 3D authority reads";
         sch::Access access[]{{ids.body2d,sch::AccessMode::Read},{ids.collider2d,sch::AccessMode::Read},{ids.velocity2d,sch::AccessMode::Write},
             {scene.local,sch::AccessMode::Write},{scene.parent,sch::AccessMode::Read},{ids.load2d,sch::AccessMode::Write},
-            {ids.body,sch::AccessMode::Read},{ids.compound_child,sch::AccessMode::Read},{ids.compound_child2d,sch::AccessMode::Read},{ids.polygon2d,sch::AccessMode::Read},{ids.sensor2d,sch::AccessMode::Read},{ids.ccd2d,sch::AccessMode::Read},{ids.constraint2d,sch::AccessMode::Read},{ids.constraint,sch::AccessMode::Read},{ids.constraint_bodies,sch::AccessMode::Read}};
+            {ids.body,sch::AccessMode::Read},{ids.compound_child,sch::AccessMode::Read},{ids.compound_child2d,sch::AccessMode::Read},{ids.polygon2d,sch::AccessMode::Read},{ids.chain_source2d,sch::AccessMode::Read},{ids.sensor2d,sch::AccessMode::Read},{ids.ccd2d,sch::AccessMode::Read},{ids.constraint2d,sch::AccessMode::Read},{ids.constraint,sch::AccessMode::Read},{ids.constraint_bodies,sch::AccessMode::Read}};
         constexpr uint32_t access_count=sizeof(access)/sizeof(*access);
         d.schedule=sch::schedule_create(d.ecs,nullptr,{1,access_count,0});if(!d.schedule)break;
         for(uint32_t i=1;i<access_count;++i){const auto a=access[i];uint32_t j=i;while(j&&access[j-1].component>a.component){access[j]=access[j-1];--j;}access[j]=a;}
@@ -266,12 +299,13 @@ int main(int argc,char **argv){
         if(checked!=bodies){fprintf(stderr,"Verified bodies %u/%u\n",checked,bodies);break;}
         const auto stats=p::physics2d_stats(d.physics);
         if(stats.bodies!=native_bodies||stats.faulted||stats.sensors!=sensors||stats.ccd_bodies!=ccd_count||
-           stats.compounds!=(compound?bodies:0)||stats.compound_children!=(compound?bodies*fixtures_per_compound:0)||stats.polygons!=polygons||
+           stats.compounds!=(compound?bodies:0)||stats.compound_children!=(compound?bodies*fixtures_per_compound:0)||stats.polygons!=polygons||stats.chains!=(chain_floor?rows:0)||stats.chain_segments!=(chain_floor?rows*columns:0)||
            (track_contacts&&(stats.contact_step!=ticks||stats.contact_pairs!=bodies||
             d.contact_events.begin!=d.contact_events.end+bodies))||
            (sensors&&(stats.overlap_step!=ticks||stats.overlap_pairs!=sensors||
             d.overlap_events.begin!=d.overlap_events.end+sensors)))break;
         printf("CCD2D: enabled=%u; compound roots=%u fixtures=%u polygons=%u reordered=%d\n",stats.ccd_bodies,stats.compounds,stats.compound_children,stats.polygons,int(polygon_reorder));
+        if(chain_floor)printf("Terrain2D: shared AssetServer payload=%zu B chains=%u native_segments=%u\n",a::asset_stats(d.assets).payload_bytes,stats.chains,stats.chain_segments);
         if(track_contacts||sensors)printf("Events2D: sensors=%u raw_overlaps=%u contacts_begin=%llu contacts_persist=%llu contacts_end=%llu overlaps_begin=%llu overlaps_persist=%llu overlaps_end=%llu\n",
             sensors,overlaps.contacts,(unsigned long long)d.contact_events.begin,(unsigned long long)d.contact_events.persist,
             (unsigned long long)d.contact_events.end,(unsigned long long)d.overlap_events.begin,

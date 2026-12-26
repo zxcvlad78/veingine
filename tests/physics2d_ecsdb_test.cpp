@@ -1,6 +1,8 @@
 #include "veingine/physics/physics2d.hpp"
 #include "veingine/physics/box2d.hpp"
 #include "veingine/physics/schema.hpp"
+#include "veingine/assets/server.hpp"
+#include <unistd.h>
 #include "veingine/scene/schema.hpp"
 #include "veingine/ecsdb/database.hpp"
 #include "veingine/ecsdb/lua.hpp"
@@ -178,6 +180,45 @@ void author_polygon(){
     p::physics2d_destroy(world);lua_close(lua);d::draft_destroy(next);d::database_destroy(new_db);d::draft_destroy(draft);d::database_destroy(db);e::ecs_destroy(w);
 }
 
+void author_chain(){
+    namespace a=veingine::assets;
+    auto *w=e::ecs_create({16,24,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
+    check(w&&s::scene_register(w,&scene)==e::ECS_OK&&p::physics_register(w,scene,&ids)==e::ECS_OK,"terrain owning module");
+    const d::Binding bindings[]{{&p::rigid_body2d_schema(),ids.body2d},{&p::collider2d_schema(),ids.collider2d},
+        {&p::velocity2d_schema(),ids.velocity2d},{&s::transform_schema(),scene.local},{&p::chain_collider_source2d_schema(),ids.chain_source2d}};
+    auto *db=d::database_create(w,bindings,sizeof(bindings)/sizeof(*bindings),4096);auto *draft=d::draft_create(db);auto *lua=luaL_newstate();
+    const auto &schema=p::chain_collider_source2d_schema();
+    check(db&&draft&&lua&&schema.properties[0].asset_kind&&!strcmp(schema.properties[0].asset_kind,a::chain2d_asset_kind)&&
+        !veingine::schema::schema_default_valid(schema),"one real typed chain schema with no default path");
+    check(!read(draft,lua,"return {['physics.chain_collider_source2d']={path='../bad.chain'}}"),"typed path confinement");
+    check(read(draft,lua,"return {['physics.body2d']={motion=1,group=1,mask=1},['physics.collider2d']={shape=6},['physics.chain_collider_source2d']={path='terrain/ridge.chain',variant=7}}"),"actual Lua chain authoring");
+    e::EcsEntity ent{},restored{};check(d::draft_spawn(draft,&ent)==e::ECS_OK,"spawn portable source");
+    auto src=*static_cast<const p::ChainColliderSource2D *>(e::ecs_get_const(w,ent,ids.chain_source2d));
+    check(!src.handle.owner&&!src.handle.generation&&!strcmp(src.path,"terrain/ridge.chain")&&src.variant==7,"portable source has no local handle");
+    uint8_t bytes[1024]{},copy[1024]{};size_t n{},m{};
+    check(d::entity_encode(db,ent,bytes,sizeof(bytes),&n),"portable path and variant bytes");
+    a::ChainImportLimits2D limits{16,128};a::AssetTypeId type{};auto *as=a::asset_server_create({nullptr,4,1,2,1,128,4096,65536,512});
+    check(as&&a::asset_register(as,a::chain2d_source_loader(&limits),&type)==a::ASSET_OK,"registered AssetServer chain");
+    const a::ChainPoint2D points[]{{2,0},{0,1},{-2,0}};const a::ChainData2D shape{points,3,a::ChainKind2D::open,{4,0},{-4,0}};
+    uint8_t encoded[128]{};check(a::chain2d_asset_encode(encoded,sizeof(encoded),shape,limits)&&a::asset_request_memory(as,type,src.path,src.variant,encoded,a::chain2d_asset_size(shape.count),&src.handle)==a::ASSET_OK,"real author asset bytes");
+    for(uint32_t i=0;i<5000&&a::asset_stats(as).pending;++i){a::asset_pump(as,2);usleep(1000);}
+    check(a::asset_get(as,src.handle,type),"ready immutable terrain asset");
+    p::PhysicsConfig2D cfg{2,16666667,{},8,3,{1000,.01f,100,.01f,10000,100,80,100,4,1000,100,100,100}};cfg.chains={as,type,1,16,16};
+    auto *world=p::physics2d_create(w,scene,ids,cfg,p::box2d_backend());
+    check(world&&p::physics2d_step(world).status==p::PhysicsStatus::invalid_chain,"unresolved portable shape fails closed");
+    check(e::ecs_set(w,ent,ids.chain_source2d,&src)==e::ECS_OK&&d::entity_encode(db,ent,copy,sizeof(copy),&m)&&m==n&&!memcmp(bytes,copy,n),
+        "native handle absent from canonical bytes");
+    check(d::draft_decode(draft,copy,m)&&d::draft_spawn(draft,&restored)==e::ECS_OK&&e::ecs_despawn(w,ent)==e::ECS_OK,"restore portable chain");
+    const auto *empty=static_cast<const p::ChainColliderSource2D *>(e::ecs_get_const(w,restored,ids.chain_source2d));
+    check(empty&&!empty->handle.owner&&!strcmp(empty->path,src.path)&&empty->variant==src.variant&&p::physics2d_step(world).status==p::PhysicsStatus::invalid_chain,
+        "decoded handle explicitly unresolved");
+    check(e::ecs_set(w,restored,ids.chain_source2d,&src)==e::ECS_OK&&p::physics2d_step(world).status==p::PhysicsStatus::ok,"real decoded geometry bound");
+    p::PhysicsHit2D hit{},ghost{};check(p::physics2d_raycast(world,{{1,3},{1,-2},1,1},&hit).status==p::PhysicsStatus::ok&&hit.entity==restored&&fabsf(hit.position.y-.5f)<.001f&&
+        p::physics2d_raycast(world,{{3,3},{3,-2},1,1},&ghost).status==p::PhysicsStatus::ok&&!ghost.hit,"real decoded slope and nonphysical ghost");
+    printf("2D ECSDB chain: %zu canonical bytes, native ray Y=%.5f\n",n,double(hit.position.y));
+    p::physics2d_destroy(world);check(a::asset_release(as,src.handle)==a::ASSET_OK,"release owned chain");a::asset_server_destroy(as);lua_close(lua);d::draft_destroy(draft);d::database_destroy(db);e::ecs_destroy(w);
+}
+
 }
 int main(){
     auto *w=e::ecs_create({16,24,16});s::SceneComponents scene{};p::PhysicsComponents ids{};
@@ -239,5 +280,5 @@ int main(){
         p::physics2d_raycast(physics,{{0,3},{0,-2},1,1},&hit).status==p::PhysicsStatus::ok&&hit.entity==restored,"Lua entity real collision, ray and layer");
     printf("Physics2D ECSDB: actual Lua -> %zu portable bytes -> native Box2D y=%.5f, Z layer=%.1f; sensor %zu bytes, begin=%u persist=%u end=%u\n",n,double(pose->translation.y),double(pose->translation.z),sn,seen.begins,seen.persists,seen.ends);
     check(p::physics2d_raycast(physics,{{0,3},{0,-2},1,1,p::SensorRayMode2D::only},&hit).status==p::PhysicsStatus::ok&&hit.entity==zone&&hit.sensor,"real sensor-only ray on restored entity");
-    p::physics2d_destroy(physics);lua_close(lua);d::draft_destroy(sensor_draft);d::database_destroy(sensor_db);d::draft_destroy(draft);d::database_destroy(db);e::ecs_destroy(w);author_ccd_joint();author_compound();author_polygon();return 0;
+    p::physics2d_destroy(physics);lua_close(lua);d::draft_destroy(sensor_draft);d::database_destroy(sensor_db);d::draft_destroy(draft);d::database_destroy(db);e::ecs_destroy(w);author_ccd_joint();author_compound();author_polygon();author_chain();return 0;
 }

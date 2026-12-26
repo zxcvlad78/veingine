@@ -12,6 +12,7 @@ struct CompoundChild2D;
 template<class Child,class Native>struct CompoundCache;
 using CompoundState2D=CompoundCache<CompoundChild2D,BackendCompoundChild2D>;
 struct PolygonState2D;
+struct ChainState2D;
 struct PolygonStage2D {ecs::EcsEntity entity{};const Polygon2D *source{};double radius{};Pose2D local{};bool changed{},child{};};
 struct Slot2D {
     ecs::EcsEntity entity{};
@@ -58,6 +59,7 @@ struct PhysicsWorld2D {
     detail::ConstraintState2D *constraints{};
     detail::CompoundState2D *compounds{};
     detail::PolygonState2D *polygons{};
+    detail::ChainState2D *chains{};
     uint32_t *active{},*map{};
     uint32_t map_size{},count{},free_head{},sensors{},ccd_bodies{};
     size_t bytes{};
@@ -66,6 +68,15 @@ struct PhysicsWorld2D {
 namespace detail {
 inline bool valid_slot2(const PhysicsWorld2D &w,uint32_t slot){return slot<w.config.max_bodies&&w.slots[slot].entity.generation!=0;}
 PhysicsResult capture_pairs2(PhysicsWorld2D &);
+bool chain_config_valid2(const ChainConfig2D &,uint32_t max_bodies);
+bool chain_state_create2(PhysicsWorld2D &);
+void chain_state_destroy2(ChainState2D *);
+void chain_state_stats2(const PhysicsWorld2D &,PhysicsStats2D *);
+PhysicsResult gather_chains2(PhysicsWorld2D &);
+const assets::ChainData2D *chain_stage2(const PhysicsWorld2D &,ecs::EcsEntity);
+bool chain_matches2(const PhysicsWorld2D &,ecs::EcsEntity);
+void commit_chains2(PhysicsWorld2D &);
+void discard_chains2(PhysicsWorld2D &);
 bool polygon_state_create2(PhysicsWorld2D &);
 void polygon_state_destroy2(PolygonState2D *);
 void polygon_state_stats2(const PhysicsWorld2D &,PhysicsStats2D *);

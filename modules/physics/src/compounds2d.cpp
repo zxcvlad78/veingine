@@ -29,7 +29,7 @@ PhysicsResult gather_compounds2(PhysicsWorld2D &w,uint32_t row_count){
         const auto *t=polygon?nullptr:static_cast<const scene::Transform *>(ecs::ecs_get_const(w.ecs,ent,w.scene.local));
         const auto *parent=static_cast<const scene::Parent *>(ecs::ecs_get_const(w.ecs,ent,w.scene.parent));
         Pose2D local=polygon?polygon->local:Pose2D{};
-        if(!c||(!polygon&&!t)||!parent||c->shape==Shape2D::compound||!collider_within2(w.config,*c)||
+        if(!c||(!polygon&&!t)||!parent||(c->shape==Shape2D::compound||c->shape==Shape2D::chain)||!collider_within2(w.config,*c)||
             !parent->entity.generation||parent->entity.index>=capacity||parent->entity==ent||
             (!polygon&&!pose_from_transform(*t,&local)))return invalid;
         const double room=double(w.config.limits.max_extent)-(polygon?polygon->radius:radius(*c));

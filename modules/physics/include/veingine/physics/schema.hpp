@@ -24,5 +24,6 @@ const schema::Schema &ccd2d_schema();
 const schema::Schema &constraint2d_schema();
 const schema::Schema &compound_child2d_schema();
 const schema::Schema &polygon2d_schema();
+const schema::Schema &chain_collider_source2d_schema();
 
 } // namespace veingine::physics

@@ -1,6 +1,7 @@
 #include "world2d_internal.hpp"
 #include "polygon_geometry2d.hpp"
 #include "ecs_access.hpp"
+#include "sparse_source_map.hpp"
 #include <stdlib.h>
 #include <string.h>
 namespace veingine::physics::detail {
@@ -16,22 +17,7 @@ struct PolygonState2D {
     uint32_t *map{};
     uint32_t map_size{},count{},staged_count{};bool map_is_staged{};
 };
-namespace {
-template<class Row>const Row *map_row(const PolygonState2D &s,const Row *rows,ecs::EcsEntity ent){
-    for(uint32_t pos=slot_home(s,ent.index);s.map[pos];pos=(pos+1)&(s.map_size-1)){
-        const auto &row=rows[s.map[pos]-1];if(row.entity==ent)return &row;
-    }
-    return nullptr;
-}
-template<class Row>void rebuild_map(PolygonState2D &s,const Row *rows,uint32_t count){
-    memset(s.map,0,size_t(s.map_size)*sizeof(uint32_t));
-    for(uint32_t i=0;i<count;++i){
-        uint32_t pos=slot_home(s,rows[i].entity.index);
-        while(s.map[pos])pos=(pos+1)&(s.map_size-1);
-        s.map[pos]=i+1;
-    }
-}
-}
+
 bool polygon_state_create2(PhysicsWorld2D &w){
     const auto cap=w.config.max_polygons;if(!cap)return true;
     const auto map_size=slot_map_size(cap);

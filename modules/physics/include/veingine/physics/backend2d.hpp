@@ -3,7 +3,11 @@
 #include "veingine/physics/compound.hpp"
 #include "veingine/physics/limits.hpp"
 #include "veingine/physics/sensor.hpp"
+#include "veingine/assets/chain2d.hpp"
+namespace veingine::assets {struct AssetServer;}
 namespace veingine::physics {
+// Optional real terrain chains, aggregate native broad-phase edge budget.
+struct ChainConfig2D {assets::AssetServer *server{};assets::AssetTypeId type{};uint32_t max_chains{},max_vertices{},max_segments{};};
 struct PhysicsConfig2D {
     uint32_t max_bodies{};
     uint64_t fixed_step_ns{};
@@ -16,6 +20,7 @@ struct PhysicsConfig2D {
     float max_constraint_anchor{},max_constraint_length{},max_constraint_angle{}; // m, m, rad
     CompoundConfig compounds{};
     uint32_t max_polygons{}; // actual body/marked child authored polygon records, zero disables
+    ChainConfig2D chains{};
 };
 struct Pose2D {Vec2 position{};float angle{};}; // radians about +Z
 struct BodyState2D {Pose2D pose{};Velocity2D velocity{};};
@@ -34,11 +39,11 @@ using BackendContactVisitor2D=bool (*)(void *,const BackendContact2D &);
 // A real sensor pair, no fictitious manifold, normal, or impulse.
 using BackendOverlap2D=BackendOverlap;
 using BackendOverlapVisitor2D=BackendOverlapVisitor;
-inline constexpr uint32_t physics2d_rays=1u,physics2d_contacts=2u,physics2d_loads=4u,physics2d_sensors=8u,physics2d_ccd=16u,physics2d_constraints=32u,physics2d_edges=64u,physics2d_compound=128u,physics2d_polygons=256u;
+inline constexpr uint32_t physics2d_rays=1u,physics2d_contacts=2u,physics2d_loads=4u,physics2d_sensors=8u,physics2d_ccd=16u,physics2d_constraints=32u,physics2d_edges=64u,physics2d_compound=128u,physics2d_polygons=256u,physics2d_chains=512u;
 // Exact authored field changes: unselected fields remain native-owned.
 // Velocity-only edits never reset an unwrapped native rotation.
 inline constexpr uint32_t physics2d_write_position=1u,physics2d_write_rotation=2u,physics2d_write_velocity=4u;
-inline constexpr uint32_t physics_backend2d_abi=5;
+inline constexpr uint32_t physics_backend2d_abi=6;
 // Trusted synchronous in-process native solver. No ECS handles cross the ABI.
 // Failure must leave a destroyable context. No callbacks may reenter ECS.
 struct Backend2D {
@@ -62,6 +67,7 @@ struct Backend2D {
     bool (*remove_constraint)(void *,uint32_t slot){};
     bool (*add_compound)(void *,uint32_t,const RigidBody2D &,const BodyState2D &,const BackendCompoundChild2D *,uint32_t,bool sensor){};
     bool (*add_polygon)(void *,uint32_t,const RigidBody2D &,const BodyState2D &,const Polygon2D &,bool sensor){};
+    bool (*add_chain)(void *,uint32_t,const RigidBody2D &,const BodyState2D &,const assets::ChainData2D &){};
 };
 bool physics2d_backend_valid(const Backend2D &);
 } // namespace veingine::physics

@@ -17,6 +17,10 @@ PhysicsResult gather(PhysicsWorld2D &w,uint32_t *count,bool has_sensors){
         for(uint32_t i=0;i<b.count;++i){
             const auto e=b.entities[i];if(*count==w.config.max_bodies)return {PhysicsStatus::capacity,e};
             if((collider[i].shape==Shape2D::compound&&!w.compounds)||(collider[i].shape==Shape2D::edge&&!(w.backend.capabilities&physics2d_edges)))return {PhysicsStatus::unsupported,e};
+            if(collider[i].shape==Shape2D::chain){
+                if(!w.chains)return {PhysicsStatus::unsupported,e};
+                if(!chain_stage2(w,e)||ecs::ecs_has(w.ecs,e,w.ids.sensor2d))return {PhysicsStatus::invalid_chain,e};
+            }
             if(collider[i].shape==Shape2D::polygon){
                 if(!w.polygons)return {PhysicsStatus::unsupported,e};
                 if(!polygon_stage2(w,e))return {PhysicsStatus::invalid_polygon,e};
@@ -72,6 +76,7 @@ PhysicsResult tick(PhysicsWorld2D &w){
         const auto ent=ccd.entities[i];const auto *body=static_cast<const RigidBody2D *>(ecs::ecs_get_const(w.ecs,ent,w.ids.body2d));
         if(!body||body->motion!=Motion2D::dynamic_body||ecs::ecs_has(w.ecs,ent,w.ids.sensor2d))return {PhysicsStatus::invalid_ccd,ent};
     }
+    const auto chains=gather_chains2(w);if(chains.status!=PhysicsStatus::ok)return chains;
     const auto polygons=gather_polygons2(w);if(polygons.status!=PhysicsStatus::ok)return polygons;
     uint32_t count{};const auto bodies=gather(w,&count,sensors!=0);if(bodies.status!=PhysicsStatus::ok)return bodies;
     const auto compounds=gather_compounds2(w,count);if(compounds.status!=PhysicsStatus::ok)return compounds;
@@ -82,7 +87,7 @@ PhysicsResult tick(PhysicsWorld2D &w){
         auto &r=w.rows[i];
         if(r.slot==none)continue;
         auto &old=w.slots[r.slot];
-        if(same_body(old,r)&&(r.collider->shape!=Shape2D::compound||compound_matches2(w,r))&&(r.collider->shape!=Shape2D::polygon||polygon_matches2(w,r.entity))){old.seen=true;continue;}
+        if(same_body(old,r)&&(r.collider->shape!=Shape2D::compound||compound_matches2(w,r))&&(r.collider->shape!=Shape2D::polygon||polygon_matches2(w,r.entity))&&(r.collider->shape!=Shape2D::chain||chain_matches2(w,r.entity))){old.seen=true;continue;}
         // Recreate exact geometry, but keep the native rotation winding if
         // the owner did not author a different quaternion. A joint reference
         // angle must not jump by full turns after a fixture edit.
@@ -109,6 +114,8 @@ PhysicsResult tick(PhysicsWorld2D &w){
             else if(r.collider->shape==Shape2D::polygon){
                 const auto *polygon=polygon_stage2(w,r.entity);
                 added=polygon&&w.backend.add_polygon(w.context,slot,*r.body,r.state,*polygon->source,r.sensor);
+            }else if(r.collider->shape==Shape2D::chain){
+                const auto *chain=chain_stage2(w,r.entity);added=chain&&w.backend.add_chain(w.context,slot,*r.body,r.state,*chain);
             }else added=w.backend.add(w.context,slot,*r.body,*r.collider,r.state,r.sensor);
             if(!added)return fault2(w,r.entity);
             slot_link(w,slot,r.entity);auto &s=w.slots[slot];s.body=*r.body;s.collider=*r.collider;s.sensor=r.sensor;remember(s,r);r.slot=slot;
@@ -152,7 +159,7 @@ PhysicsResult tick(PhysicsWorld2D &w){
         }
         remember(w.slots[r.slot],r);
     }
-    commit_compounds2(w);commit_polygons2(w);w.sensors=sensors;w.ccd_bodies=ccd.count;consume_loads(loads);
+    commit_compounds2(w);commit_polygons2(w);commit_chains2(w);w.sensors=sensors;w.ccd_bodies=ccd.count;consume_loads(loads);
     return {};
 }
 }
@@ -160,6 +167,6 @@ PhysicsResult physics2d_step(PhysicsWorld2D *w){
     if(!w)return {PhysicsStatus::invalid,{}};
     if(w->busy)return {PhysicsStatus::busy,{}};
     if(w->faulted)return {PhysicsStatus::faulted,{}};
-    w->busy=true;const auto result=tick(*w);if(result.status!=PhysicsStatus::ok)detail::discard_polygons2(*w);w->busy=false;return result;
+    w->busy=true;const auto result=tick(*w);if(result.status!=PhysicsStatus::ok){detail::discard_polygons2(*w);detail::discard_chains2(*w);}w->busy=false;return result;
 }
 } // namespace veingine::physics

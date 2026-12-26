@@ -2,10 +2,10 @@
 #include "veingine/physics/body.hpp"
 namespace veingine::physics {
 struct Vec2 {float x{},y{};};
-enum class Shape2D : uint32_t { invalid,box,circle,edge,compound,polygon };
+enum class Shape2D : uint32_t { invalid,box,circle,edge,compound,polygon,chain };
 struct Collider2D {
     Shape2D shape{};
-    Vec2 dimensions{}; // box half extents; circle radius or edge half length x, y zero; compound or polygon all zero
+    Vec2 dimensions{}; // box half extents; circle radius or edge half length x, y zero; compound, polygon or chain all zero
 };
 // Native convex polygon vertex budget (Box2D 2.4 maxPolygonVertices).
 inline constexpr uint32_t polygon2d_vertex_limit=8;

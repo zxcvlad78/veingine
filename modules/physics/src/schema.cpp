@@ -1,5 +1,6 @@
 #include "veingine/physics/schema.hpp"
 #include "veingine/assets/mesh.hpp"
+#include "veingine/assets/chain2d.hpp"
 
 namespace veingine::physics {
 namespace {
@@ -22,6 +23,10 @@ constexpr schema::Property collider_fields[]{
 constexpr schema::Property mesh_fields[]{
     {"path","Collision mesh",schema::PropertyType::text,offsetof(MeshColliderSource3D,path),mesh_collider_path_capacity,assets::mesh_asset_kind},
     {"variant","Asset variant",schema::PropertyType::u64,offsetof(MeshColliderSource3D,variant),0}
+};
+constexpr schema::Property chain_fields[]{
+    {"path","Terrain chain",schema::PropertyType::text,offsetof(ChainColliderSource2D,path),mesh_collider_path_capacity,assets::chain2d_asset_kind},
+    {"variant","Asset variant",schema::PropertyType::u64,offsetof(ChainColliderSource2D,variant),0}
 };
 constexpr schema::Property velocity_fields[]{
     VECTOR(Velocity3D,"linear.x","Linear X (m/s)",linear,x),VECTOR(Velocity3D,"linear.y","Linear Y (m/s)",linear,y),
@@ -101,6 +106,7 @@ bool valid_velocity2d(const void *p){return p&&velocity2d_valid(*static_cast<con
 bool valid_load2d(const void *p){return p&&load2d_valid(*static_cast<const Load2D *>(p));}
 bool valid_body(const void *p){return p&&rigid_body_valid(*static_cast<const RigidBody3D *>(p));}
 bool valid_collider(const void *p){return p&&collider_valid(*static_cast<const Collider3D *>(p));}
+bool valid_chain(const void *p){return p&&static_cast<const ChainColliderSource2D *>(p)->path[0]!=0;}
 bool valid_mesh(const void *p){return p&&static_cast<const MeshColliderSource3D *>(p)->path[0]!=0;}
 bool valid_velocity(const void *p){return p&&velocity_valid(*static_cast<const Velocity3D *>(p));}
 bool valid_ccd(const void *p){return p&&ccd_valid(*static_cast<const Ccd3D *>(p));}
@@ -115,6 +121,8 @@ constexpr schema::Schema collider{"physics.collider3d","Collider 3D",collider_fi
     {sizeof(Collider3D),alignof(Collider3D),ecs::ECS_ARCHETYPE},uint32_t(sizeof(collider_fields)/sizeof(*collider_fields)),false,valid_collider};
 constexpr schema::Schema mesh{"physics.mesh_collider_source3d","Collision mesh source",mesh_fields,nullptr,
     {sizeof(MeshColliderSource3D),alignof(MeshColliderSource3D),ecs::ECS_SPARSE},uint32_t(sizeof(mesh_fields)/sizeof(*mesh_fields)),false,valid_mesh};
+constexpr schema::Schema chain{"physics.chain_collider_source2d","Terrain chain source",chain_fields,nullptr,
+    {sizeof(ChainColliderSource2D),alignof(ChainColliderSource2D),ecs::ECS_SPARSE},uint32_t(sizeof(chain_fields)/sizeof(*chain_fields)),false,valid_chain};
 constexpr schema::Schema compound_child{"physics.compound_child3d","Compound collider child",nullptr,nullptr,{0,1,ecs::ECS_SPARSE},0,false};
 constexpr schema::Schema velocity{"physics.velocity3d","Velocity 3D",velocity_fields,&rest,
     {sizeof(Velocity3D),alignof(Velocity3D),ecs::ECS_ARCHETYPE},uint32_t(sizeof(velocity_fields)/sizeof(*velocity_fields)),false,valid_velocity};
@@ -160,4 +168,5 @@ const schema::Schema &ccd2d_schema(){return ccd2d;}
 const schema::Schema &constraint2d_schema(){return constraint2d;}
 const schema::Schema &compound_child2d_schema(){return compound_child2d;}
 const schema::Schema &polygon2d_schema(){return polygon2d;}
+const schema::Schema &chain_collider_source2d_schema(){return chain;}
 } // namespace veingine::physics

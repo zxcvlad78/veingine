@@ -13,7 +13,8 @@ struct NativeWorld2D {
     b2Body **bodies{};
     b2Joint **joints{};uint32_t joint_capacity{};
     uint32_t *sensor_slots{}; // dense native body index, allocated only on first sensor
-    uint32_t *overlap_stamp{},overlap_epoch{},multi_fixture_bodies{},max_children_per_body{};
+    uint32_t *overlap_stamp{},overlap_epoch{},multi_proxy_bodies{},max_children_per_body{};
+    b2Vec2 *chain_scratch{};uint32_t chain_vertices{};
     uint32_t capacity{},velocity_iterations{},position_iterations{},sensors{};
     bool stepped{};
 };
@@ -48,13 +49,13 @@ void wake_near(NativeWorld2D &w,b2Body *body){
     for(auto *f=body->GetFixtureList();f;f=f->GetNext()){
         if(f->IsSensor())continue;
         WakeQuery query;query.source=body;query.filter=f->GetFilterData();
-        w.world->QueryAABB(&query,f->GetAABB(0));
+        for(int32 child=0;child<f->GetShape()->GetChildCount();++child)w.world->QueryAABB(&query,f->GetAABB(child));
     }
 }
 void destroy(void *opaque){
     auto *w=static_cast<NativeWorld2D *>(opaque);if(!w)return;
     if(w->world&&w->joints)for(uint32_t i=0;i<w->joint_capacity;++i)if(w->joints[i])w->world->DestroyJoint(w->joints[i]);
-    delete w->world;free(w->joints);free(w->overlap_stamp);free(w->sensor_slots);free(w->bodies);free(w);
+    delete w->world;free(w->chain_scratch);free(w->joints);free(w->overlap_stamp);free(w->sensor_slots);free(w->bodies);free(w);
 }
 void *create(const PhysicsConfig2D &config){
     // Native 2.4 clamps per-tick displacement/rotation; do not silently
@@ -67,6 +68,16 @@ void *create(const PhysicsConfig2D &config){
     w->capacity=config.max_bodies;w->max_children_per_body=config.compounds.max_children_per_body;w->joint_capacity=config.max_constraints;w->velocity_iterations=config.velocity_iterations;w->position_iterations=config.position_iterations;
     w->bodies=static_cast<b2Body **>(calloc(config.max_bodies,sizeof(b2Body *)));
     if(!w->bodies){destroy(w);return nullptr;}
+    if(config.chains.max_chains){
+        w->chain_vertices=config.chains.max_vertices<config.chains.max_segments+1?config.chains.max_vertices:config.chains.max_segments+1;
+        // Native proxy/vertex arrays and dynamic tree backing use signed
+        // byte counts. A doubling tree can reserve <4 nodes per proxy.
+        const uint64_t proxy_bound=uint64_t(config.max_bodies)+config.compounds.max_children+config.chains.max_segments;
+        if(w->chain_vertices>uint32_t(INT32_MAX)/sizeof(b2Vec2)-1||w->chain_vertices>uint32_t(INT32_MAX)/sizeof(b2FixtureProxy)||
+            proxy_bound>uint32_t(INT32_MAX)/(4*sizeof(b2TreeNode))){destroy(w);return nullptr;}
+        w->chain_scratch=static_cast<b2Vec2 *>(calloc(w->chain_vertices,sizeof(b2Vec2)));
+        if(!w->chain_scratch){destroy(w);return nullptr;}
+    }
     if(w->joint_capacity){
         if(w->joint_capacity>SIZE_MAX/sizeof(b2Joint *)){destroy(w);return nullptr;}
         w->joints=static_cast<b2Joint **>(calloc(w->joint_capacity,sizeof(b2Joint *)));
@@ -82,7 +93,7 @@ bool remove(void *opaque,uint32_t slot){
         auto *body=w.bodies[slot];
         // Core must retire all exact attached native joints first.
         if(body->GetJointList())return false;
-        auto *fixture=body->GetFixtureList();const bool sensor=fixture&&fixture->IsSensor(),multiple=fixture&&fixture->GetNext();
+        auto *fixture=body->GetFixtureList();const bool sensor=fixture&&fixture->IsSensor(),multiple=fixture&&(fixture->GetNext()||fixture->GetShape()->GetChildCount()>1);
         uint32_t dense=0;
         if(sensor){
             const auto key=fixture->GetUserData().pointer;
@@ -90,7 +101,7 @@ bool remove(void *opaque,uint32_t slot){
             dense=uint32_t(key-1);
         }
         wake_near(w,body);w.world->DestroyBody(body);w.bodies[slot]=nullptr;
-        if(multiple)--w.multi_fixture_bodies;
+        if(multiple)--w.multi_proxy_bodies;
         if(sensor){
             const auto moved=w.sensor_slots[--w.sensors];
             if(dense!=w.sensors){w.sensor_slots[dense]=moved;w.bodies[moved]->GetFixtureList()->GetUserData().pointer=uintptr_t(dense)+1;}
@@ -146,7 +157,7 @@ bool sensor_storage(NativeWorld2D &w,bool sensor,bool multiple){
     if(sensor&&!w.sensor_slots){
         w.sensor_slots=static_cast<uint32_t *>(calloc(w.capacity,sizeof(uint32_t)));if(!w.sensor_slots)return false;
     }
-    if((sensor||w.sensors)&&(multiple||w.multi_fixture_bodies)&&!w.overlap_stamp){
+    if((sensor||w.sensors)&&(multiple||w.multi_proxy_bodies)&&!w.overlap_stamp){
         w.overlap_stamp=static_cast<uint32_t *>(calloc(w.capacity,sizeof(uint32_t)));if(!w.overlap_stamp)return false;
     }
     return true;
@@ -176,14 +187,14 @@ bool native_mass(b2Body *body,float density,float expected){
     return isfinite(body->GetMass())&&body->GetMass()>0&&isfinite(body->GetInertia())&&body->GetInertia()>0;
 }
 bool add_shapes(NativeWorld2D &w,uint32_t slot,const RigidBody2D &body,const BodyState2D &state,
-        const BackendCompoundChild2D *children,uint32_t count,bool sensor){
-    if(slot>=w.capacity||w.bodies[slot]||!rigid_body2d_valid(body)||!children||!count)return false;
-    const bool dynamic=body.motion==Motion::dynamic_body,multiple=count>1;
+        const BackendCompoundChild2D *children,uint32_t count,bool sensor,const b2ChainShape *chain=nullptr){
+    if(slot>=w.capacity||w.bodies[slot]||!rigid_body2d_valid(body)||(!children&&!chain)||!count||(chain&&(count!=1||sensor||body.motion==Motion::dynamic_body)))return false;
+    const bool dynamic=body.motion==Motion::dynamic_body,multiple=count>1||(chain&&chain->GetChildCount()>1);
     if(!sensor_storage(w,sensor,multiple))return false;
     double area=0;
     for(uint32_t i=0;i<count;++i){
         b2PolygonShape box;b2CircleShape circle;b2EdgeShape edge;
-        const auto *shape=native_shape(children[i],box,circle,edge);if(!shape)return false;
+        const auto *shape=chain?static_cast<const b2Shape *>(chain):native_shape(children[i],box,circle,edge);if(!shape)return false;
         if(dynamic){float m{};if(children[i].collider.shape==Shape2D::edge||!unit_mass(*shape,&m))return false;area+=m;}
     }
     const double density=dynamic?double(body.mass)/area:0;
@@ -199,7 +210,7 @@ bool add_shapes(NativeWorld2D &w,uint32_t slot,const RigidBody2D &body,const Bod
         bool ok=true;
         for(uint32_t i=0;i<count;++i){
             b2PolygonShape box;b2CircleShape circle;b2EdgeShape edge;
-            fixture.shape=native_shape(children[i],box,circle,edge);
+            fixture.shape=chain?static_cast<const b2Shape *>(chain):native_shape(children[i],box,circle,edge);
             if(!fixture.shape||!created->CreateFixture(&fixture)){ok=false;break;}
         }
         if(ok&&dynamic)ok=native_mass(created,float(density),body.mass);
@@ -213,7 +224,7 @@ bool add_shapes(NativeWorld2D &w,uint32_t slot,const RigidBody2D &body,const Bod
             created->GetFixtureList()->GetUserData().pointer=uintptr_t(w.sensors)+1;
             w.sensor_slots[w.sensors++]=slot;
         }
-        if(multiple)++w.multi_fixture_bodies;
+        if(multiple)++w.multi_proxy_bodies;
         w.bodies[slot]=created;wake_near(w,created);return true;
     }catch(...){
         if(w.bodies[slot])remove(&w,slot);else if(created)w.world->DestroyBody(created);
@@ -227,6 +238,29 @@ bool add(void *opaque,uint32_t slot,const RigidBody2D &body,const Collider2D &co
 bool add_polygon(void *opaque,uint32_t slot,const RigidBody2D &body,const BodyState2D &state,const Polygon2D &polygon,bool sensor){
     const BackendCompoundChild2D child{{Shape2D::polygon,{}},{},&polygon};
     return add_shapes(*static_cast<NativeWorld2D *>(opaque),slot,body,state,&child,1,sensor);
+}
+bool add_chain(void *opaque,uint32_t slot,const RigidBody2D &body,const BodyState2D &state,const assets::ChainData2D &data){
+    auto &w=*static_cast<NativeWorld2D *>(opaque);
+    const bool loop=data.kind==assets::ChainKind2D::loop;
+    if(!w.chain_scratch||!data.vertices||data.count<(loop?3u:2u)||data.count>w.chain_vertices||
+        (!loop&&data.kind!=assets::ChainKind2D::open)||body.motion==Motion::dynamic_body)return false;
+    const auto point=[](assets::ChainPoint2D p){return b2Vec2(p.x,p.y);};
+    const auto previous=point(data.previous),next=point(data.next);
+    if(!previous.IsValid()||!next.IsValid())return false;
+    const auto valid_edge=[](b2Vec2 a,b2Vec2 b){const float d=(a-b).LengthSquared();return isfinite(d)&&d>b2_linearSlop*b2_linearSlop;};
+    for(uint32_t i=0;i<data.count;++i){
+        w.chain_scratch[i]=point(data.vertices[i]);
+        if(!w.chain_scratch[i].IsValid()||(i&&!valid_edge(w.chain_scratch[i-1],w.chain_scratch[i])))return false;
+    }
+    if(loop?!valid_edge(w.chain_scratch[data.count-1],w.chain_scratch[0]):
+        (!valid_edge(previous,w.chain_scratch[0])||!valid_edge(w.chain_scratch[data.count-1],next)))return false;
+    try{
+        b2ChainShape chain;
+        if(loop)chain.CreateLoop(w.chain_scratch,int32(data.count));
+        else chain.CreateChain(w.chain_scratch,int32(data.count),previous,next);
+        if(chain.GetChildCount()!=int32(data.count)-(loop?0:1))return false;
+        return add_shapes(w,slot,body,state,nullptr,1,false,&chain);
+    }catch(...){return false;}
 }
 bool add_compound(void *opaque,uint32_t slot,const RigidBody2D &body,const BodyState2D &state,const BackendCompoundChild2D *children,uint32_t count,bool sensor){
     auto &w=*static_cast<NativeWorld2D *>(opaque);
@@ -369,7 +403,7 @@ bool overlaps(void *opaque,BackendOverlapVisitor2D visitor,void *user){
         const auto slot=w.sensor_slots[i];
         if(slot>=w.capacity||!w.bodies[slot])return false;
         auto *sensor=w.bodies[slot];
-        const bool dedup=w.multi_fixture_bodies!=0;
+        const bool dedup=w.multi_proxy_bodies!=0;
         if(dedup){
             if(!w.overlap_stamp)return false;
             if(++w.overlap_epoch==0){memset(w.overlap_stamp,0,size_t(w.capacity)*sizeof(uint32_t));++w.overlap_epoch;}
@@ -395,7 +429,7 @@ bool overlaps(void *opaque,BackendOverlapVisitor2D visitor,void *user){
 
 }
 Backend2D box2d_backend(){
-    return {physics_backend2d_abi,sizeof(Backend2D),physics2d_rays|physics2d_contacts|physics2d_loads|physics2d_sensors|physics2d_ccd|physics2d_constraints|physics2d_edges|physics2d_compound|physics2d_polygons,
-        create,destroy,add,remove,write,read,step,raycast,contacts,apply,overlaps,configure_ccd,add_constraint,remove_constraint,add_compound,add_polygon};
+    return {physics_backend2d_abi,sizeof(Backend2D),physics2d_rays|physics2d_contacts|physics2d_loads|physics2d_sensors|physics2d_ccd|physics2d_constraints|physics2d_edges|physics2d_compound|physics2d_polygons|physics2d_chains,
+        create,destroy,add,remove,write,read,step,raycast,contacts,apply,overlaps,configure_ccd,add_constraint,remove_constraint,add_compound,add_polygon,add_chain};
 }
 } // namespace veingine::physics

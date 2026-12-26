@@ -24,11 +24,16 @@ struct Collider3D {
 // must be zero. The portable path/variant is reflected; the caller resolves
 // the handle in the configured AssetServer. Physics takes no strong reference.
 // The caller keeps a strong reference until the source is removed or replaced.
+// Shared portable collider asset path budget.
 inline constexpr size_t mesh_collider_path_capacity=256;
 struct MeshColliderSource3D {
     char path[mesh_collider_path_capacity]{};
     uint64_t variant{};
     assets::AssetHandle handle{};
+};
+// Root-only chain asset. Caller resolves/retains the exact handle as above.
+struct ChainColliderSource2D {
+    char path[mesh_collider_path_capacity]{};uint64_t variant{};assets::AssetHandle handle{};
 };
 struct Velocity3D {
     scene::Vec3 linear{},angular{};
@@ -61,7 +66,7 @@ using ConstraintBodies3D=ConstraintBodies; // existing 3D source name, same owni
 // Transform are its authored shape and local pose, existing scene::Parent
 // is the exact native root-body relation. No RigidBody3D on a child.
 struct PhysicsComponents {ecs::EcsComponent body,collider,velocity,load,constraint,constraint_bodies,mesh_source,compound_child;
-    ecs::EcsComponent body2d,collider2d,velocity2d,load2d,sensor2d,sensor,ccd,ccd2d,constraint2d,compound_child2d,polygon2d;
+    ecs::EcsComponent body2d,collider2d,velocity2d,load2d,sensor2d,sensor,ccd,ccd2d,constraint2d,compound_child2d,polygon2d,chain_source2d;
 };
 
 // Register once per ECS scene; both dimensions share this mapping.

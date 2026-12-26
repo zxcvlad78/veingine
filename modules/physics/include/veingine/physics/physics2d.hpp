@@ -12,6 +12,7 @@ struct PhysicsStats2D {
     uint32_t ccd_bodies{},constraints{},constraint_capacity{},orphaned_constraints{};
     uint32_t compounds{},compound_children{},orphaned_compound_children{},compound_capacity{},compound_child_capacity{};
     uint32_t polygons{},polygon_capacity{};
+    uint32_t chains{},chain_capacity{},chain_segments{},chain_segment_capacity{};
 };
 struct PhysicsHit2D {ecs::EcsEntity entity{};float fraction{};Vec2 position{},normal{};bool hit{},sensor{};};
 struct PhysicsContact2D {

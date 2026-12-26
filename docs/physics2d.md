@@ -4,7 +4,7 @@ The physics module has a separate planar rigid-body contract and an actual
 Box2D **2.4.x** backend. It is not a constrained Bullet 3D scene, a hand-written
 AABB collision substitute, or automatically enabled in Veinbash. The native
 dependency is independently selectable; default engine/game configuration
-remains unchanged. The versioned in-process `Backend2D` ABI 5 table permits a
+remains unchanged. The versioned in-process `Backend2D` ABI 6 table permits a
 different real 2D solver. This version does not claim support for Box2D 3.x's
 different C API.
 
@@ -34,6 +34,7 @@ cmake --build out/physics2d-demo -j1
 ./out/physics2d-demo/veingine_physics2d_demo --bodies 1000 --ticks 600 --compound --contact-events --profile-solver
 ./out/physics2d-demo/veingine_physics2d_demo --bodies 1000 --ticks 600 --polygon-stride 10 --polygon-reorder --contact-events --profile-solver
 ./out/physics2d-demo/veingine_physics2d_demo --bodies 1000 --ticks 600 --compound --polygon-stride 1 --polygon-reorder --contact-events --profile-solver
+./out/physics2d-demo/veingine_physics2d_demo --bodies 1000 --ticks 600 --chain-floor --contact-events --profile-solver
 ```
 
 Standalone module (no Bullet dependency):
@@ -56,7 +57,7 @@ explicit CPU test selection, no unattended graphics load.
 
 Call `scene_register` and `physics_register` **once per ECS scene**, share that
 same component mapping with both physical worlds. Registration now contains
-19 physical component IDs (plus the 4 scene IDs), so rebuild native integration
+20 physical component IDs (plus the 4 scene IDs), so rebuild native integration
 against the expanded mapping and size the configured
 component capacity accordingly. The actual entities have only the components
 they use; a 3D world does not instantiate a 2D solver.
@@ -70,7 +71,7 @@ they use; a 3D world does not instantiate a 2D solver.
   the native 16-bit range reject at authoring/preflight, never truncate.
 - `physics.collider2d`: shape 1 = box, dimensions are XY half extents in
   metres; shape 2 = circle, radius in X and Y = 0. No implicit default shape.
-  Shape 3 = native two-sided finite edge, half length in X, Y = 0. Edge lies on local X, has native polygon skin but zero area; only static/kinematic bodies or their fixture children. Shape 4 = compound root, both dimensions zero; actual child fixtures are required. Shape 5 = strictly authored convex polygon, both dimensions zero; actual sparse vertex descriptor required.
+  Shape 3 = native two-sided finite edge, half length in X, Y = 0. Edge lies on local X, has native polygon skin but zero area; only static/kinematic bodies or their fixture children. Shape 4 = compound root, both dimensions zero; actual child fixtures are required. Shape 5 = strictly authored convex polygon, both dimensions zero; actual sparse vertex descriptor required. Shape 6 = asset-owned one-sided terrain chain, both dimensions zero, static or kinematic root only.
   The oriented physical geometry follows the actual scene quaternion around
   positive Z.
 - `physics.velocity2d`: XY m/s, scalar angular rad/s; default zero.
@@ -178,7 +179,7 @@ counting-scatter/sorted child order, staged/active ownership, and scratch
 allocation. Validate each exact parent/root once per staged group (edge motion remains checked where needed), then reuse its existing hash bucket; no repeated string/parent lookup per sibling or extra per-body group data. The actual native compound
 capability is `physics2d_compound` (synchronous borrowed
 `BackendCompoundChild2D` descriptors); `physics2d_edges` is separate and
-required for edge shapes. ABI 3 introduced joints, ABI 4 introduced edges/compounds; the current ABI 5 table is version-checked.
+required for edge shapes. ABI 3 introduced joints, ABI 4 introduced edges/compounds; ABI 5 introduced polygons; the current ABI 6 table is version-checked.
 Canonical child order and exact authored geometry comparison avoid root
 recreation when the sparse pool order changes. Real edit, removal or
 reparent retires existing native joints before body/fixture destruction,
@@ -208,7 +209,7 @@ world and preserve committed ECS pose/velocity/load state.
   pieces when union mass is intended. Edges have zero volume and are
   rejected on dynamic roots. Root-level material, group/mask and sensor
   flag apply to all its fixtures; independent per-fixture override and
-  arbitrary chain geometry is future work, not simulated.
+  chain fixtures inside compound roots are not supported.
 - **Committed outputs:** root is the actual query/contact identity; no
   per-fixture ECS body or synthetic child hit. Solid raw points can contain
   several real fixture contacts, while lifecycle is one root pair. With
@@ -240,7 +241,7 @@ Actual native version-specific sources: [body mass aggregation/fixture insertion
 [polygon geometry](https://github.com/erincatto/box2d/blob/v2.4.1/src/collision/b2_polygon_shape.cpp),
 [two-sided edge](https://github.com/erincatto/box2d/blob/v2.4.1/include/box2d/b2_edge_shape.h).
 
-## Actual authored convex polygons (ABI 5)
+## Actual authored convex polygons (introduced in ABI 5)
 
 `Shape2D::polygon` (value 5, dimensions zero) requires an actual
 `physics.polygon2d` sparse `Polygon2D` descriptor on the owning planar
@@ -280,7 +281,7 @@ compound root collider fields remain unchanged.
   children retained as authored data); zero disables this optional
   workspace. Inactive authoring prototypes are not counted. Configured
   cap requires backend capability `physics2d_polygons` and native
-  `add_polygon`. Existing ABI4 tables reject against ABI5. The compound
+  `add_polygon`. Current ABI6 rejects earlier native tables. The compound
   callback borrows the same polygon source only during actual native
   creation. No per-body or per-child vertex array for ordinary shapes:
   an optional source snapshot/cache is allocated only to the explicit
@@ -319,6 +320,69 @@ velocity 1m/s and angular velocity 1rad/s. Source shape edits retire and
 recreate attached native joints/fixtures through the same actual
 lifecycle. Native source:
 [Box2D 2.4.1 polygon construction and mass](https://github.com/erincatto/box2d/blob/v2.4.1/src/collision/b2_polygon_shape.cpp).
+
+## Variable-length terrain chain assets (ABI 6)
+
+`Shape2D::chain` (value 6) is actual native `b2ChainShape`, not a list of
+disconnected edges, area polygons or a bounding box. Root body must be
+static/kinematic and solid; zero area means no dynamic mass. No chain fixture
+children or chain-as-sensor in this slice. Independent sensors can overlap
+the chain and generate a single generation-qualified root pair even if they
+touch multiple child edges. Solid contacts are one-sided (front normal to
+the **right** of the ordered edge); a top floor goes right to left.
+Loop direction is preserved; CCW faces outward, clockwise inward.
+Native Box2D 2.4 chain **raycasts are two-sided** (verified from both
+directions), unlike the solid response; ghost segments never raycast or
+collide. Native overlap reports geometry, not one-sided solid response.
+
+- `assets::ChainData2D` is an immutable AssetServer-owned resource, vertices
+  in local metres. Register `assets::chain2d_source_loader(&import_limits)`
+  with explicit `ChainImportLimits2D` outliving the server. Format is
+  little-endian v1: u32 version=1, u32 kind (open=1/loop=2), u32 point
+  count, previous.xy / next.xy (four f32), then count XY f32 vertices.
+  Binary size `28+8*count`, exact; no duplicate closing vertex; both ghost
+  fields are zero for loops. Open chains explicitly supply two actual
+  adjacent ghost points, including normal continuity at chunk borders.
+  Encoder validates before writing; decoder owns the actual data in its
+  asset arena. A strict monotonic open strip (on X or Y including ghosts)
+  has a linear proof of no self-intersection. Other paths get an explicit
+  bounded segment-pair topology check at import only. Reject NaN,
+  truncated/extra bytes, zero or reversed/overlapping adjacent edges,
+  nonadjacent intersections/touches, invalid ghost topology and budgets.
+  No fixed vertex array in ECS, no per-tick topology scan.
+- Configure `PhysicsConfig2D.chains={server,type,max_chains,max_vertices,
+  max_segments}`: max_vertices per shape; max_segments aggregates actual
+  native children (loop n / open n−1) across all active chains. Zero
+  chains disables workspace. Native float precision/slop and solver bounds
+  checked before creation. Native scratch is one reusable vertex buffer
+  bounded by both configured per-shape and aggregate limits; signed native
+  array/tree byte bounds checked. World retains only sparse entity, exact
+  handle, published revision and staging reference; the borrowed asset data
+  is cleared on success and failure. Box2D copies into its fixture and owns
+  its own native vertices/proxies; native memory is separate from core bytes.
+- Author `physics.chain_collider_source2d` path and variant (typed asset
+  kind `chain2d`), then resolve the exact local handle via AssetServer and
+  retain it while active. No native handle on wire, no automatic path
+  fallback. Shared ECSDB and Lua codec; e.g.
+  `{["physics.body2d"]={motion=1,group=1,mask=1},
+  ["physics.collider2d"]={shape=6},
+  ["physics.chain_collider_source2d"]={path="terrain/ridge.chain",variant=7}}`.
+  It requires Collider2D but does not automatically create a body.
+  A pending or failed reload leaves the last ready revision. Successful
+  publication causes native fixture replacement; stale or mismatched
+  path/type/variant/generation or a later failed preflight preserves the
+  committed native geometry. All joint endpoints retire before body
+  replacement. Existing exact-generation sparse map is shared as a
+  procedural helper, no sorting, no per-body vertex arrays.
+- Native wake-on-edit visits every actual child AABB, not only child
+  zero, so a sleeping body on a later segment wakes after support removal.
+  Overlap stamp dedup includes any multi-proxy body, not just multi-fixture
+  compounds. Backend requires capability `physics2d_chains`, `add_chain`,
+  ABI6. The 3D ABI and existing shape values are unchanged.
+
+Upstream [Box2D 2.4.1 chain shape](https://github.com/erincatto/box2d/blob/v2.4.1/include/box2d/b2_chain_shape.h)
+and [native chain implementation](https://github.com/erincatto/box2d/blob/v2.4.1/src/collision/b2_chain_shape.cpp).
+
 
 ## Native dynamic-body CCD and joints
 
@@ -416,7 +480,7 @@ Run one exclusive owner-thread system in `Schedule::Phase::Fixed`, followed
 by normal scene hierarchy synchronization. Declare Read for `ids.body2d`,
 `ids.collider2d`, `ids.sensor2d`, `ids.ccd2d`, `ids.constraint2d`,
 `ids.constraint`, `ids.constraint_bodies`, `scene.parent`, `ids.body`,
-`ids.compound_child`, `ids.compound_child2d`, `ids.polygon2d`;
+`ids.compound_child`, `ids.compound_child2d`, `ids.polygon2d`, `ids.chain_source2d`;
 Write for `ids.velocity2d`, `scene.local`, `ids.load2d`. The real examples
 run in the existing fixed Loop, including checked-access execution.
 `physics2d_raycast` and `physics2d_visit_contacts` are synchronous snapshots
@@ -488,11 +552,10 @@ committed pose/velocity still must satisfy configured bounds. Native
 mass comes from real fixture density (authored mass / native unit-density
 shape mass) and actual shape inertia; no forced unit mass or fake kick.
 
-Current slice: actual circles, oriented boxes, arbitrary valid convex polygons, finite two-sided edges and multi-fixture compounds, static/dynamic/kinematic
+Current slice: actual circles, oriented boxes, arbitrary valid convex polygons, finite two-sided edges, one-sided asset-owned terrain chains and multi-fixture compounds, static/dynamic/kinematic
 bodies, real collisions/filter groups, impulse/force/torque, closest ray,
 raw solid contact snapshot, real non-response sensor overlap, bounded
-contact and overlap begin/persist/end, ECSDB and fixed schedule. Arbitrary
-chain geometry, additional joint kinds, swept sensor queries, alternative
+contact and overlap begin/persist/end, ECSDB and fixed schedule. Compound chain children, additional joint kinds, swept sensor queries, alternative
 native/version-specific backends and Windows/macOS runtime tests remain
 future work. No networking/determinism or 100k rendered-game claim.
 See [PROGRESS.md](../PROGRESS.md) for measured benchmark cases and failures,
