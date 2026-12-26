@@ -27,5 +27,7 @@ if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS) AND VE
     add_test(NAME veingine_ecs_scene3d_uniform COMMAND veingine_ecs_scene3d --instances 1024 --frames 10 --size 256 --uniform)
     add_test(NAME veingine_ecs_scene3d_pbr COMMAND veingine_ecs_scene3d --instances 1024 --frames 10 --size 256 --materials 8)
     add_test(NAME veingine_ecs_scene3d_pbr_collision COMMAND veingine_ecs_scene3d --instances 1024 --frames 10 --size 256 --materials 8 --cache-entries 2)
-    set_tests_properties(veingine_ecs_scene3d veingine_ecs_scene3d_uniform veingine_ecs_scene3d_pbr veingine_ecs_scene3d_pbr_collision PROPERTIES TIMEOUT 20)
+    add_test(NAME veingine_ecs_scene3d_mixed COMMAND veingine_ecs_scene3d --instances 1024 --frames 10 --size 256 --variants 8 --legacy-texture)
+    add_test(NAME veingine_ecs_scene3d_mixed_shadow COMMAND veingine_ecs_scene3d --instances 1024 --frames 10 --size 256 --variants 8 --legacy-texture --shadow)
+    set_tests_properties(veingine_ecs_scene3d_mixed_shadow veingine_ecs_scene3d_mixed veingine_ecs_scene3d veingine_ecs_scene3d_uniform veingine_ecs_scene3d_pbr veingine_ecs_scene3d_pbr_collision PROPERTIES TIMEOUT 20)
 endif()

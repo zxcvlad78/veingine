@@ -4,7 +4,7 @@
 #include "veingine/ecs/query.hpp"
 #include "veingine/graphics/asset.hpp"
 #include "veingine/graphics/detail/error.hpp"
-#include "veingine/algorithm/heap_sort.hpp"
+#include "veingine/algorithm/group_sort.hpp"
 #include "veingine/renderer3d/asset.hpp"
 #include "veingine/renderer3d/camera.hpp"
 #include "veingine/scene/visibility.hpp"
@@ -331,8 +331,8 @@ bool draw_collected(RenderScratch *r,uint32_t count,detail::MaterialCache &mater
                     const Matrix4 &vp, Vec3 eye, const DirectionalLightParams &lighting,
                     const LitProgram &program, const DirectionalShadow *shadow,
                     graphics::RenderError *error, double visual_seconds,const PbrWind *wind) {
-    const bool sorted = algorithm::heap_sort(
-        r->meshes, count, [](const MeshKey &a, const MeshKey &b) { return compare(a, b) < 0; });
+    const bool sorted = algorithm::group_sort(
+        r->meshes, count, [](const MeshKey &a, const MeshKey &b) { return compare(a, b); });
     scene::Matrix4 identity{};
     scene::transform_matrix(scene::Transform{}, &identity);
     const float camera_position[]{eye.x, eye.y, eye.z};

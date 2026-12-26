@@ -5,7 +5,7 @@
 #include "veingine/ecs/query.hpp"
 #include "veingine/graphics/asset.hpp"
 #include "veingine/graphics/detail/gl.hpp"
-#include "veingine/algorithm/heap_sort.hpp"
+#include "veingine/algorithm/group_sort.hpp"
 #include "veingine/graphics/shader.hpp"
 #include "veingine/renderer3d/asset.hpp"
 #include "veingine/scene/visibility.hpp"
@@ -519,8 +519,8 @@ bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, e
     }
     if (status != ecs::ECS_END)
         return render_fail(e, "stale shadow mesh query");
-    const bool sorted = algorithm::heap_sort(
-        s->keys, count, [](const ShadowKey &a, const ShadowKey &b) { return compare(a, b) < 0; });
+    const bool sorted = algorithm::group_sort(
+        s->keys, count, [](const ShadowKey &a, const ShadowKey &b) { return compare(a, b); });
     if (!gl_begin(e))
         return false;
     SavedState state{};

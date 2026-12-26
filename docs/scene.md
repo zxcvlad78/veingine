@@ -186,3 +186,28 @@ slots, 64-byte lookup index, 16-byte storage metadata on this build). Actual
 match FPS. 4,096 legacy/shared-material timings stayed within small variation;
 no universal speedup claim. All four 4,096-object cases and the undersized
 working set reproduced the same pixels as their baseline.
+
+## Repeated render keys
+
+The 3D color, explicit-entity and shadow passes group their existing draw
+keys with the algorithm module's in-place three-way introspective sort.
+Equal keys are removed from further partition work, and already ordered
+input is untouched. The smaller side is recursive, the larger side is a
+loop, with heap-sort fallback at the depth limit. The record arrays,
+instance payloads and allocation budgets are unchanged. Ordering within
+equivalent keys remains unspecified, as with the previous unstable sort.
+This is not a transparency sorter; the 2D painter-order path is unchanged.
+
+To exercise actual independently uploaded mesh/texture variants with
+interleaved ECS instances, including the depth-only shadow target:
+
+```sh
+./out/ecs3d/veingine_ecs_scene3d --instances 100000 --variants 8 --legacy-texture --frames 45 --size 512 --rgba color.rgba
+./out/ecs3d/veingine_ecs_scene3d --instances 100000 --variants 8 --legacy-texture --frames 45 --size 512 --shadow --depth shadow.f32
+```
+
+The example verifies every submitted instance and triangle, draw count,
+appearance upload count, asset lookups and nonempty actual framebuffer
+coverage. The optional capture is native RGBA8 or float32 depth, respectively.
+The two distinct fixtures use the same ECS scene setup; PBR materials are
+tested separately by the earlier `--materials` option.

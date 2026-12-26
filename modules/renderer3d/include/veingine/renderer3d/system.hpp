@@ -29,6 +29,8 @@ bool render_material_resolve(const assets::AssetServer *,const PbrMaterialAsset 
 bool render_light_resolve(const ecs::EcsWorld *,const RenderComponents &,ecs::EcsEntity,DirectionalLightParams *);
 // Borrow backend and target. Call after scene hierarchy update, on GL owner
 // thread; query current world, no second scene ownership or CPU frame alloc.
+// Opaque/cutout batching groups identical draw keys; equivalent instances
+// have no promised order. Order-sensitive transparent draws are separate.
 bool render_draw(RenderScratch *, ecs::EcsWorld *, const RenderComponents &, ecs::EcsEntity camera,
                  ecs::EcsEntity light, const LitProgram &, const DirectionalShadow *,
                  graphics::RenderError *, double visual_seconds = 0,const PbrWind *wind=nullptr);
