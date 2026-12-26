@@ -178,6 +178,47 @@ local conf={title='Test',scenario_title='Test',console={enabled=true,local_eval=
  rough={0,0,0},blocked={0,0,0},ui_panel={0,0,0},ui_accent={1,1,1},ui_text={1,1,1},ui_muted={0,0,0},ui_valid={0,1,0},ui_warning={1,0,0},map_path={.5,.4,.3},map_obstacle={.1,.2,.1}}}
 )LUA";
     char source[16384]{};
+    const char cascade_profile[]=R"LUA(
+conf.shadow_resolution=1024
+conf.shadow_cascades={target_distance_ratios={.65,1.4,2.1},caster_extension=24,margin=3,stabilize=true}
+)LUA";
+    const char *cascade_variants[]{
+        "client_config(conf)",
+        "conf.shadow_cascades.target_distance_ratios={.5,1}; client_config(conf)",
+        "conf.shadow_cascades.target_distance_ratios={.5,1,1.5,2}; client_config(conf)",
+        "conf.shadow_cascades=nil; client_config(conf)",
+        "conf.shadow_cascades.target_distance_ratios={1}; client_config(conf)",
+        "conf.shadow_cascades.target_distance_ratios={1,2,3,4,5}; client_config(conf)",
+        "conf.shadow_cascades.target_distance_ratios={1,1}; client_config(conf)",
+        "conf.shadow_cascades.target_distance_ratios={1,1.00000000001}; client_config(conf)",
+        "conf.shadow_cascades.target_distance_ratios={2,1}; client_config(conf)",
+        "conf.shadow_cascades.target_distance_ratios={0,1}; client_config(conf)",
+        "conf.shadow_cascades.target_distance_ratios={1,1/0}; client_config(conf)",
+        "conf.shadow_cascades.target_distance_ratios={1,0/0}; client_config(conf)",
+        "conf.shadow_cascades.target_distance_ratios={1,'2'}; client_config(conf)",
+        "conf.shadow_cascades.target_distance_ratios={[1]=1,[3]=3}; client_config(conf)",
+        "conf.shadow_cascades.margin=-1; client_config(conf)",
+        "conf.shadow_cascades.caster_extension=-1; client_config(conf)",
+        "conf.shadow_cascades.stabilize=1; client_config(conf)",
+        "conf.shadow_cascades.extra=true; client_config(conf)",
+        "conf.shadow_cascades=true; client_config(conf)"
+    };
+    for(uint32_t i=0;i<sizeof(cascade_variants)/sizeof(*cascade_variants);++i){
+        const int n=snprintf(source,sizeof(source),"%s%s%s",prefix,cascade_profile,cascade_variants[i]);
+        check(n>0&&size_t(n)<sizeof(source),"shadow config fixture source");
+        check(a::asset_request_memory(server,type,"shadow_profile.lua",i,source,size_t(n),&handle)==a::ASSET_OK&&
+              veinbash_test::wait_asset(server,handle,&info,5000),"shadow config fixture completion");
+        if(i<4){
+            const auto *profile=static_cast<const v::ClientConfig *>(a::asset_get(server,handle,type));
+            const uint32_t expected[]{3,2,4,0};
+            check(profile&&profile->shadow_cascades.count==expected[i]&&profile->shadow_resolution==1024,
+                  "authored cascades or absent single path");
+            if(!i)check(profile->shadow_cascades.target_distance_ratios[2]==2.1f&&
+                profile->shadow_cascades.caster_extension==24&&profile->shadow_cascades.margin==3&&
+                profile->shadow_cascades.stabilize,"exact authored cascade fields");
+        }else check(info.state==a::ASSET_FAILED,"invalid shadow cascade configuration refused");
+        check(a::asset_release(server,handle)==a::ASSET_OK,"shadow config fixture release");
+    }
     const char hud_profile[]=R"LUA(
 conf.hud_height=192
 conf.map_side=164

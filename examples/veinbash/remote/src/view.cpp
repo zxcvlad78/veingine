@@ -1,3 +1,5 @@
+#include "client/diagnostics/shadow_probe.hpp"
+#include "client/render/shadow_view.hpp"
 #include "view.hpp"
 #include "veingine/ecs/world.hpp"
 #include "veingine/ecs/entity.hpp"
@@ -83,7 +85,7 @@ bool view_open(View *v,Assets *a){
     if(!v->ecs||scene::scene_register(v->ecs,&scene)!=ecs::ECS_OK||r3::render_register(v->ecs,scene,&v->ids)!=ecs::ECS_OK||!actor_visual_register_proxy(v->ecs,&v->visual))return false;
     v->hierarchy=scene::hierarchy_create(limit);
     v->render=r3::render_create(limit,a->client.server,a->client.mesh_type,a->client.texture_type,a->client.material_type,skins);
-    v->shadow=r3::shadow_create(limit,int(cfg->shadow_resolution),a->client.server,a->client.mesh_type,a->client.texture_type,&v->error,a->client.material_type,skins);
+    v->shadow=client_shadow_create(*cfg,a->client,limit,skins,&v->error);
     v->post=r3::post_create(&v->error);
     if(!v->hierarchy||!v->render||!v->shadow||!v->post||!r3::lit_program_create(&v->lit,&v->error))return false;
     ecs::EcsEntity terrain{};
@@ -240,9 +242,9 @@ bool view_draw(View &v,const server::RemoteService *remote,uint64_t now,double s
     }
     graphics::target_bind(&v.hdr);glViewport(0,0,v.pw,v.ph);glEnable(GL_DEPTH_TEST);glEnable(GL_CULL_FACE);glDisable(GL_BLEND);glDisable(GL_SCISSOR_TEST);glDisable(GL_FRAMEBUFFER_SRGB);glDepthMask(GL_TRUE);
     glClearColor(v.draw_weather.clear[0],v.draw_weather.clear[1],v.draw_weather.clear[2],1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
-    const r3::ShadowView sv{{v.x,v.view.target.y,v.z},cfg->shadow_extent,cfg->shadow_extent,cfg->shadow_depth,cfg->shadow_bias,true};
-    if(!r3::shadow_draw(v.shadow,v.ecs,v.ids,v.light,sv,&v.error,seconds,&v.draw_weather.wind))return false;
-    auto shadow=*r3::shadow_result(v.shadow);shadow.pcf_radius=cfg->shadow_pcf;
+    r3::DirectionalShadow shadow{};
+    if(!client_shadow_draw(v.shadow,v.ecs,v.ids,v.light,*cfg,v.view,{v.x,v.view.target.y,v.z},
+        cfg->shadow_extent,seconds,&v.draw_weather.wind,&shadow,&v.error))return false;
     if(!r3::render_draw(v.render,v.ecs,v.ids,v.camera,v.light,v.lit,&shadow,&v.error,seconds,&v.draw_weather.wind))return false;
     selection_rings_begin(&v.rings);
     if(const auto *row=server::projection_find(*snapshot,selection);row&&row->owned&&row->movable){
@@ -345,6 +347,6 @@ bool view_capture(View &v,const char *path){
         ok=distinct>1000&&surface&&SDL_FlipSurface(surface,SDL_FLIP_VERTICAL)&&SDL_SaveBMP(surface,path);
         if(surface)SDL_DestroySurface(surface);
     }
-    free(pixels);return ok;
+    free(pixels);return ok&&shadow_probe(*client_config(v.assets->client),v.shadow,"remote");
 }
 }

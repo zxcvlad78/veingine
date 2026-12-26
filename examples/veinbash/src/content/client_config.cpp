@@ -170,6 +170,33 @@ void parse_portrait(lua_State *l,PortraitSettings &s){
     require(l,portrait_settings_valid(s),"portrait camera framing");
     lua_pop(l,1);
 }
+void parse_shadow_cascades(lua_State *l,ClientShadowCascades &c){
+    lua_read::field(l,1,"shadow_cascades");
+    if(lua_isnil(l,-1)){lua_pop(l,1);return;}
+    require(l,lua_istable(l,-1),"shadow_cascades table");
+    const int table=lua_gettop(l);
+    lua_read::keys(l,table,{"target_distance_ratios","caster_extension","margin","stabilize"});
+    c.count=array(l,table,"target_distance_ratios",client_shadow_cascade_limit);
+    require(l,c.count>=2,"shadow_cascades requires at least two splits");
+    float previous=0;
+    for(uint32_t i=0;i<c.count;++i){
+        lua_rawgeti(l,-1,int(i+1));
+        const double value=lua_tonumber(l,-1);
+        require(l,lua_type(l,-1)==LUA_TNUMBER&&isfinite(value)&&value>0&&value<=FLT_MAX,
+                "invalid shadow cascade ratio");
+        const float narrowed=float(value);
+        require(l,narrowed>previous,"shadow cascade ratios must strictly increase");
+        c.target_distance_ratios[i]=previous=narrowed;
+        lua_pop(l,1);
+    }
+    lua_pop(l,1);
+    c.caster_extension=lua_read::real(l,table,"caster_extension",0,10000);
+    c.margin=lua_read::real(l,table,"margin",0,10000);
+    lua_read::field(l,table,"stabilize");
+    require(l,lua_isboolean(l,-1),"shadow cascade stabilize must be boolean");
+    c.stabilize=lua_toboolean(l,-1)!=0;
+    lua_pop(l,2);
+}
 int parse(lua_State *l) {
     auto &p = *static_cast<Parse *>(script::script_native_context(l));
     require(l, !p.assigned && lua_istable(l, 1), "one client_config table required");
@@ -177,7 +204,7 @@ int parse(lua_State *l) {
     lua_read::keys(l,1,{"title","scenario_title","font","console","inventory_popup","menu","session_menu","saves","hud_art","hud_presentation","cursor_art","portrait","local_player","player_colors",
         "input","actions","group_input","edge_pan_pixels","order_marker_seconds","placement_snap_radius","placement_grid_radius","selection_ring_padding","selection_ring_width",
         "snap_toggle_input","placement_snap_enabled","camera_pitch","camera_fov","min_height","max_height","camera_height","camera_speed","zoom_step","drag_threshold","pick_radius",
-        "shadow_extent","shadow_caster_margin","shadow_depth","shadow_bias","exposure","sun_intensity","ao_radius","ao_strength","ao_bias","fog_memory_darkness",
+        "shadow_extent","shadow_caster_margin","shadow_depth","shadow_bias","shadow_cascades","exposure","sun_intensity","ao_radius","ao_strength","ao_bias","fog_memory_darkness",
         "rim_strength","rim_power","fog_density","fog_falloff","fog_base","group_double_click_ms","window_width","window_height","hud_height","map_side","header_height",
         "frame_hz","background_frame_hz","max_catchup","presentation","shadow_resolution","shadow_pcf","ao_samples","terrain_texture_cells","colors","sun_rotation","sky","bounce","rim","fog"});
     string(l, 1, "title", c.title, sizeof(c.title));
@@ -503,6 +530,7 @@ int parse(lua_State *l) {
     lua_pop(l,1);
 
     I(shadow_resolution, 128, 8192); I(shadow_pcf,0,4); I(ao_samples,0,32); I(terrain_texture_cells,1,128);
+    parse_shadow_cascades(l,c.shadow_cascades);
 #undef I
     lua_read::field(l, 1, "colors");
     require(l, lua_istable(l, -1), "colors");

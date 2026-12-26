@@ -97,6 +97,15 @@ struct InventoryPopupStyle {
 // Single supported logical viewport floor for native startup, resizing and
 // HUD/UI regression checks. Defaults remain separately authored.
 inline constexpr int client_min_window_width=960,client_min_window_height=540;
+// Authored camera-relative split depths. Absence (count==0) preserves the
+// existing single light volume. The config has a bounded four-tile budget.
+inline constexpr uint32_t client_shadow_cascade_limit=4;
+struct ClientShadowCascades {
+    uint32_t count{};
+    float target_distance_ratios[client_shadow_cascade_limit]{};
+    float caster_extension{},margin{};
+    bool stabilize{};
+};
 struct ClientConfig {
     InventoryPopupStyle inventory_popup;
     SaveMenuSettings saves;
@@ -121,6 +130,7 @@ struct ClientConfig {
     float sky[3], bounce[3], rim[3], fog[3], sun_rotation[4];
     float rim_strength, rim_power, fog_density, fog_falloff, fog_base;
     float shadow_extent, shadow_depth, shadow_bias,shadow_caster_margin;
+    ClientShadowCascades shadow_cascades;
     float fog_memory_darkness;
     ClientPalette colors;
     HudArt hud_art;

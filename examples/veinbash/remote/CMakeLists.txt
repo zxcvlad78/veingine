@@ -13,7 +13,7 @@ foreach(module IN ITEMS platform renderer3d ui ui_gl)
     endif()
 endforeach()
 add_executable(veinbash_remote src/main.cpp src/session.cpp src/portrait_probe.cpp src/work_probe.cpp src/remote_assets.cpp src/view.cpp src/placement_input.cpp src/haul_input.cpp src/order_input.cpp src/production_input.cpp src/motion_track.cpp src/action_track.cpp src/hud.cpp src/command_input.cpp
-    ../src/client/render/actor_visuals.cpp ../src/client/render/actor_attachment.cpp ../src/client/render/actor_sections.cpp ../src/client/render/selection_rings.cpp ../src/client/render/portrait.cpp ../src/client/render/weather_fx.cpp ../src/client/render/environment_view.cpp
+    ../src/client/render/actor_visuals.cpp ../src/client/render/actor_attachment.cpp ../src/client/render/actor_sections.cpp ../src/client/render/selection_rings.cpp ../src/client/render/portrait.cpp ../src/client/render/weather_fx.cpp ../src/client/render/environment_view.cpp ../src/client/render/shadow_view.cpp
     ../src/client/assets/assets.cpp ../src/client/assets/console_assets.cpp ../src/client/ui/console_model.cpp ../src/client/assets/lod.cpp ../src/client/ui/minimap_data.cpp ../src/client/ui/hud.cpp ../src/client/ui/hud_canvas.cpp)
 target_link_libraries(veinbash_remote PRIVATE veinbash_remote_service veinbash_view veingine::platform veingine::renderer3d veingine::console veingine::ui veingine::ui_gl)
 target_compile_features(veinbash_remote PRIVATE cxx_std_20)

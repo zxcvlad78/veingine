@@ -1,3 +1,4 @@
+#include "client/render/shadow_view.hpp"
 #include "client/render/render.hpp"
 #include "client/app/world_runtime.hpp"
 #include "client/ui/hud.hpp"
@@ -130,20 +131,17 @@ bool draw(void *opaque, const loop::LoopFrame *frame) {
     glDisable(GL_FRAMEBUFFER_SRGB); // scene radiance remains linear until post
     const r3::Vec3 shadow_center{c.cx,c.view.target.y,c.cz};
     float shadow_extent=c.config->shadow_extent;
-    r3::shadow_ground_extent(&shadow_extent,c.view,float(c.w),float(c.h),float(c.config->header_height),
-        float(c.h-c.config->hud_height),c.view.target.y,shadow_center,c.config->shadow_caster_margin,c.config->shadow_extent);
-    const r3::ShadowView sv{shadow_center,shadow_extent,shadow_extent,c.config->shadow_depth,c.config->shadow_bias,true};
+    if(!c.config->shadow_cascades.count)
+        r3::shadow_ground_extent(&shadow_extent,c.view,float(c.w),float(c.h),float(c.config->header_height),
+            float(c.h-c.config->hud_height),c.view.target.y,shadow_center,c.config->shadow_caster_margin,c.config->shadow_extent);
     profile_mark(c.profile,ProfileBoundary::start);
     const auto &wind=environment.wind;
-    bool ok=r3::shadow_draw(c.shadow,c.present.ecs,c.render_ids,c.light,sv,&c.error,c.visual_seconds,&wind);
+    r3::DirectionalShadow shadow{};
+    bool ok=client_shadow_draw(c.shadow,c.present.ecs,c.render_ids,c.light,*c.config,c.view,
+        shadow_center,shadow_extent,c.visual_seconds,&wind,&shadow,&c.error);
     profile_mark(c.profile,ProfileBoundary::shadow_end);
-    if(ok){
-        const auto *result=r3::shadow_result(c.shadow);
-        if(!result)ok=false;
-        else {auto shadow=*result;shadow.pcf_radius=c.config->shadow_pcf;
-            ok=r3::render_draw(c.render,c.present.ecs,c.render_ids,c.camera,c.light,c.lit,&shadow,&c.error,c.visual_seconds,&wind)&&
-                client_stain_overlay_draw(c.stain_overlay,c.render_ids,c.light,c.lit,&shadow,c.vp,c.view,&c.error);}
-    }
+    if(ok)ok=r3::render_draw(c.render,c.present.ecs,c.render_ids,c.camera,c.light,c.lit,&shadow,&c.error,c.visual_seconds,&wind)&&
+        client_stain_overlay_draw(c.stain_overlay,c.render_ids,c.light,c.lit,&shadow,c.vp,c.view,&c.error);
     if(ok)ok=draw_selection_rings(c);
     if(ok)ok=client_impact_fx_draw(c.impact_fx,c.vp,c.view,weather->tone.direct,&c.error,
         [](void *ctx,float x,float z){return surveyed(*static_cast<Client *>(ctx),x,z);},&c);
