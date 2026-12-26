@@ -115,8 +115,7 @@ void remove_sensor(Context &c,uint32_t slot){
         b.SetUserData(c.slots[moved],(uint64_t(index)<<32)|moved);
     }
 }
-void remove(void *opaque,uint32_t slot){
-    auto &c=*static_cast<Context *>(opaque);
+void release_body(Context &c,uint32_t slot){
     if(slot>=c.capacity||c.slots[slot].IsInvalid())return;
     auto &b=c.system.GetBodyInterface();
     remove_sensor(c,slot);
@@ -124,11 +123,24 @@ void remove(void *opaque,uint32_t slot){
     b.DestroyBody(c.slots[slot]);
     c.slots[slot]=JPH::BodyID();
 }
+void remove(void *opaque,uint32_t slot){
+    auto &c=*static_cast<Context *>(opaque);
+    if(!valid_slot(c,slot))return;
+    // Retire installed bodies without disturbing unrelated staged adds.
+    // If a raw caller removes a pending ID, finalize its batch once before
+    // removing it so the staging list can never retain a stale generation.
+    // Core retires old bodies before queuing new ones on every fixed tick.
+    if(!c.failed&&c.pending_count&&!c.system.GetBodyInterface().IsAdded(c.slots[slot])&&
+        !flush_bodies(c))c.failed=true;
+    release_body(c,slot);
+}
 void destroy(void *opaque){
     if(!opaque)return;
     auto *c=static_cast<Context *>(opaque);
     destroy_joints(*c);
-    for(uint32_t i=0;i<c->capacity;++i)remove(c,i);
+    // Never install pending bodies merely to destroy a faulted world.
+    for(uint32_t i=0;i<c->capacity;++i)release_body(*c,i);
+    delete[] c->pending_dynamic;delete[] c->pending_bodies;
     auto *slots=c->slots;
     free(c->sensor_slots);
     delete c;delete[] slots;
@@ -166,15 +178,26 @@ void *create(const PhysicsConfig &cfg){
         delete c;delete[] slots;release_runtime();return nullptr;
     }
 }
+bool reserve_ids(JPH::BodyID *&ids,uint32_t &capacity,uint32_t count,uint32_t limit){
+    if(count<capacity)return true;
+    if(capacity>=limit)return false;
+    const auto next=capacity?(capacity>limit/2?limit:2*capacity):1u;
+    auto *larger=new JPH::BodyID[next];
+    for(uint32_t i=0;i<count;++i)larger[i]=ids[i];
+    delete[] ids;ids=larger;capacity=next;return true;
+}
 bool add(void *opaque,uint32_t slot,const RigidBody3D &body,const Collider3D &collider,
          const BodyState3D &state,bool sensor){
     auto &c=*static_cast<Context *>(opaque);
     if(c.failed||slot>=c.capacity||valid_slot(c,slot)||!physics_body_valid(body,collider)||(sensor&&!reserve_sensor(c)))return false;
     try{
+        if(!reserve_ids(c.pending_bodies,c.pending_capacity,c.pending_count,c.capacity))return false;
         JPH::RefConst<JPH::Shape> native_shape;
         if(!primitive(collider,[&]<class S>(auto... args){native_shape=new S(args...);return true;}))return false;
         const auto motion=body.motion==Motion3D::dynamic_body?JPH::EMotionType::Dynamic:
             body.motion==Motion3D::kinematic_body?JPH::EMotionType::Kinematic:JPH::EMotionType::Static;
+        if(motion==JPH::EMotionType::Dynamic&&
+            !reserve_ids(c.pending_dynamic,c.pending_dynamic_capacity,c.pending_dynamic_count,c.capacity))return false;
         JPH::BodyCreationSettings settings(native_shape,position(state.pose.translation),
             rotation(state.pose.rotation),motion,layer(body.group,body.mask));
         settings.mUserData=uint64_t(slot)|(sensor?(uint64_t(c.sensor_count+1)<<32):0);
@@ -193,16 +216,19 @@ bool add(void *opaque,uint32_t slot,const RigidBody3D &body,const Collider3D &co
             settings.mMassPropertiesOverride.mMass=body.mass;
         }
         auto &b=c.system.GetBodyInterface();
-        const auto id=b.CreateAndAddBody(settings,motion==JPH::EMotionType::Dynamic?
-            JPH::EActivation::Activate:JPH::EActivation::DontActivate);
-        if(id.IsInvalid())return false;
-        c.slots[slot]=id;
+        const auto *created=b.CreateBody(settings);
+        if(!created)return false;
+        const auto id=created->GetID();c.slots[slot]=id;
+        // Jolt slots exist immediately; no query or solve may see a partial
+        // broadphase. Initial kinematic/static bodies must stay inactive.
+        c.pending_bodies[c.pending_count++]=id;
+        if(motion==JPH::EMotionType::Dynamic)c.pending_dynamic[c.pending_dynamic_count++]=id;
         if(sensor)c.sensor_slots[c.sensor_count++]=slot;
         return true;
     }catch(...){return false;}
 }
 bool write(void *opaque,uint32_t slot,const BodyState3D &state){
-    auto &c=*static_cast<Context *>(opaque);if(!valid_slot(c,slot))return false;
+    auto &c=*static_cast<Context *>(opaque);if(c.failed||!valid_slot(c,slot))return false;
     auto &b=c.system.GetBodyInterface();const auto id=c.slots[slot];
     if(b.GetMotionType(id)==JPH::EMotionType::Dynamic)
         b.SetPositionRotationAndVelocity(id,position(state.pose.translation),rotation(state.pose.rotation),
@@ -212,7 +238,7 @@ bool write(void *opaque,uint32_t slot,const BodyState3D &state){
     return true;
 }
 bool read(void *opaque,uint32_t slot,BodyState3D *out){
-    auto &c=*static_cast<Context *>(opaque);if(!out||!valid_slot(c,slot))return false;
+    auto &c=*static_cast<Context *>(opaque);if(c.failed||!out||!valid_slot(c,slot))return false;
     auto &b=c.system.GetBodyInterface();const auto id=c.slots[slot];
     JPH::RVec3 p;JPH::Quat q;JPH::Vec3 linear,angular;
     b.GetPositionAndRotation(id,p,q);b.GetLinearAndAngularVelocity(id,linear,angular);
@@ -221,7 +247,7 @@ bool read(void *opaque,uint32_t slot,BodyState3D *out){
 }
 bool step(void *opaque,float seconds){
     auto &c=*static_cast<Context *>(opaque);
-    if(c.failed||!flush_joints(c))return false;
+    if(!flush_bodies(c)||!flush_joints(c))return false;
     bool ok=false;
 #if defined(JPH_ENABLE_ASSERTS)
     native_update_active=true;
@@ -237,15 +263,35 @@ bool step(void *opaque,float seconds){
     return ok;
 }
 bool apply_load(void *opaque,uint32_t slot,const Load3D &load){
-    auto &c=*static_cast<Context *>(opaque);if(!valid_slot(c,slot))return false;
+    auto &c=*static_cast<Context *>(opaque);if(c.failed||!valid_slot(c,slot))return false;
     auto &b=c.system.GetBodyInterface();const auto id=c.slots[slot];
-    if(b.GetMotionType(id)!=JPH::EMotionType::Dynamic)return false;
+    if(b.GetMotionType(id)!=JPH::EMotionType::Dynamic||!flush_bodies(c))return false;
     b.AddForceAndTorque(id,vec(load.force),vec(load.torque));
     b.AddImpulse(id,vec(load.impulse));
     b.AddAngularImpulse(id,vec(load.angular_impulse));
     return true;
 }
 
+}
+namespace jolt_detail {
+bool flush_bodies(Context &c){
+    if(c.failed)return false;
+    if(!c.pending_count)return true;
+    auto &b=c.system.GetBodyInterface();
+    try{
+        if(c.pending_count==1)b.AddBody(c.pending_bodies[0],c.pending_dynamic_count?JPH::EActivation::Activate:JPH::EActivation::DontActivate);
+        else{
+            // Build one tree for all new geometry. The SDK permutes IDs
+            // in the insertion array; activate only dynamic bodies in
+            // original creation order to preserve warm solver locality.
+            const auto state=b.AddBodiesPrepare(c.pending_bodies,int(c.pending_count));
+            b.AddBodiesFinalize(c.pending_bodies,int(c.pending_count),state,JPH::EActivation::DontActivate);
+            if(c.pending_dynamic_count)b.ActivateBodies(c.pending_dynamic,int(c.pending_dynamic_count));
+        }
+        c.pending_count=0;c.pending_dynamic_count=0;
+        return true;
+    }catch(...){c.failed=true;return false;}
+}
 }
 Backend3D jolt_backend(){
     using namespace jolt_detail;

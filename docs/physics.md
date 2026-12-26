@@ -1,7 +1,7 @@
 # Physics 3D — independent ECS module
 
-The optional 3D implementation is an actual Bullet CPU rigid-body
-backend. Bullet is confined to its native adapter implementation files and is
+The optional 3D module has native Bullet and Jolt CPU rigid-body
+backends. Both are confined to their adapter implementation files and are
 not included in public headers. The engine is procedural C++20 with a versioned backend
 function table; the core is procedural without STL. Only native API
 callback adapters use the third-party library interface.
@@ -11,7 +11,8 @@ selected. No system libraries are silently fetched or installed.
 
 **Backend status:** native Bullet remains available; Jolt 5.7.0 is a separate
 opt-in 3D backend with primitive bodies, rays, sweeps, fixed volumes,
-sensors and point/fixed joints. Its capability set is intentionally smaller. Both use
+sensors, point/fixed joints and batched native broadphase insertion. Its
+capability set is intentionally smaller. Both use
 Backend3D ABI **11** (explicit optional solver working-set configuration);
 the Bullet V10 feature set is unchanged. Box2D remains the independent
 [2D backend](physics2d.md). See [Jolt](physics-jolt.md) for its exact

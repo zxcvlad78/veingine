@@ -18,6 +18,8 @@
   common filters and bounded atomic history.
 - [x] Jolt: native point/fixed joints, local frames, exact linked pair
   exclusion and joint/body lifecycle.
+- [x] Jolt: cold startup, native batched broadphase insertion and original
+  dynamic activation order; actual 10k/100k before/after + lifecycle tests.
 - [ ] Jolt: расширять заявленные capabilities только реальными операциями
   (CCD, contacts с настоящими
   нормалями/импульсами, compound/mesh assets). Уменьшить

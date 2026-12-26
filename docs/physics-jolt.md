@@ -194,6 +194,34 @@ the Jolt SDK policy; Bullet-specific single-batch partition is deliberately
 unsupported. Native contact manifolds/normal impulses still are not
 published through the engine API.
 
+## Native body staging and broadphase insertion
+
+A new native body is created immediately with its unique Jolt BodyID and
+engine root slot, but enters the broadphase as part of the next native batch.
+The SDK reorders the insertion array while building the tree. A second
+compact array retains only newly created dynamic IDs in original creation
+order. All pending geometry is added in one `AddBodiesPrepare/Finalize`
+operation with `DontActivate`, then only dynamic bodies activate in their
+original order; a single body uses `AddBody`. Static and kinematic bodies
+retain their original inactive initialization policy.
+
+The two scratch arrays grow geometrically with actual pending insertions
+and retain their high-water capacity. An empty world allocates neither;
+a static-only world allocates no dynamic activation list. Each native ID is
+four bytes, so an initial 100,001-body batch with 100,000 dynamic bodies
+uses 800,008 bytes of insertion/activation scratch (outside core accounting).
+No extra slot map, per-body duplicate ECS state or new public ABI is needed.
+
+Pose reads and writes work on staged native bodies. Queries, load/constraint
+activation and the fixed step flush pending geometry before observation or
+solving. Removing an installed body does not flush unrelated pending additions;
+removing a pending raw ID finalizes its batch once without stepping, then
+retires the slot. Fault teardown destroys uninstalled bodies directly,
+without publishing them, and releases joints before bodies. No changed
+physics count, timestep, collision filter, solver iteration or fake geometry.
+The SDK can still fail on exhausted native allocation resources; ordinary
+SDK memory-allocation failures are not promised to be recoverable.
+
 ## Standalone and comparison demo
 
 ```sh
@@ -339,3 +367,54 @@ same 180 ticks. All final anchors verified:
 Core 36,249,432 bytes in both cases; median solver ~10 µs while
 adapter/consumer ~30–32 ms after settling. Neither meets the 60 Hz
 budget even at the median; the cold path remains an explicit open issue.
+
+## Native cold insertion measurements (V190)
+
+Temporary phase instrumentation of V189 measured a 100k point first tick:
+core preflight 39.6 ms, body sync 98.1 ms, joint sync 65.5 ms,
+native constraint flush 3.2 ms, first Jolt Update 60.887 s.
+A diagnostic one-time `OptimizeBroadPhase` on separately inserted bodies
+took 56.3 ms; optimize plus first Update took 154.9 ms. This isolates the
+bad initial broadphase tree, not the constraint manager or ECS preflight.
+The actual production fix uses batched native insertion as described above,
+not a blanket full rebuild on every frame.
+
+The production A/B uses exact V189 and final V190 adapter sources with the
+same SDK and Release flags, unchanged actual example and budgets, serial
+pinned Cloud CPU, 180 fixed ticks with 20 warmup ticks excluded from steady
+percentiles. Two runs per configuration, median of per-run percentiles.
+Cold first fixed physics callback includes actual creation/solver/readback
+and consumers, not all application startup or ECS entity authoring.
+RSS is process peak (not core allocation). Every physical anchor verified
+with zero printed final error.
+
+| Dynamic bodies + joints | Cold first tick ms (V189 → V190) | Cold factor | Steady p50 ms | Steady p95 ms | Peak RSS KiB range |
+|---|---:|---:|---:|---:|---:|
+| 10,000 point | 610.734 → 25.615 | 23.8× | 2.137 → 2.150 | 7.470 → 8.391 | 23,660–23,668 → 23,208–23,260 |
+| 10,000 fixed | 610.028 → 25.646 | 23.8× | 2.161 → 2.225 | 8.929 → 9.805 | 25,840–25,888 → 25,364–25,424 |
+| 100,000 point | 58550.890 → 338.848 | 172.8× | 32.752 → 31.035 | 122.908 → 112.643 | 185,240–185,344 → 179,900–179,968 |
+| 100,000 fixed | 61703.311 → 334.443 | 184.5× | 31.715 → 29.180 | 119.889 → 115.994 | 207,132–207,228 → 201,848–201,884 |
+
+Core bytes equal: 3,651,928 at 10k and 36,249,432 at 100k. The first
+trial batched static/dynamic separately and activated in native reordered
+tree order; its 100k p95 worsened to 154.310 ms point / 179.423 ms fixed.
+That variant was rejected. The final implementation combines geometry
+and explicitly preserves dynamic activation order, verified against the
+actual native active-body list. At 100k the regression disappears in these
+runs; at 10k p95 is still somewhat higher, so this is not a universal
+steady-state improvement. Settled-heavy median native Update ~9–10 µs,
+adapter/consumer 29–31 ms. Still above 60 Hz at 100k, not game FPS.
+
+Separate diagnostic profile with identical instrumentation on old and new
+example measures actual physics-world destruction after the full workload:
+
+| Workload | Cold first tick ms | World destroy ms | Steady p50 ms | Steady p95 ms |
+|---|---:|---:|---:|---:|
+| 100k point | 61219.535 → 525.181 | 31.023 → 32.401 | 31.168 → 31.535 | 110.652 → 106.930 |
+| 100k sensors | 61011.834 → 156.305 | 38.530 → 32.286 | 21.252 → 21.440 | 175.192 → 180.290 |
+
+Each is a single diagnostic process, not the repeated A/B above.
+The sensor fixture has 100,000 dynamic spheres, 1,000 actual static sensors
+and the floor, with all 1,000 final overlap IDs and 1,000 Begin /
+133,006 Persist / 0 End verified. No sensor events or native solver work
+were dropped. Full game was separately checked with optional physics OFF.

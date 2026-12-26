@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V189 — Jolt 3D constraints (26.12.2026). Ранее записанные
+Текущий проверенный срез: V190 — Jolt batched body insertion (26.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -14,7 +14,7 @@
 - 2D/3D renderer, atlas/skeleton animation, batching/instancing, culling,
   CSM, UI и пространственный звук. Editor существует, развитие отложено.
 - Опциональные реальные Bullet 3D и Box2D 2.4 2D с query/contacts/sensors,
-  constraints/CCD/compound/asset geometry; Jolt 5.7.0 — opt-in 3D backend, primitive sweeps/volumes/sensors, point/fixed constraints;
+  constraints/CCD/compound/asset geometry; Jolt 5.7.0 — opt-in 3D backend, primitive sweeps/volumes/sensors, point/fixed constraints, batched native insertion;
   public contact manifold, CCD и mesh/compound ещё не реализованы.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
@@ -256,3 +256,47 @@
   body insertion, sync and first solver update separately. Нет 60Hz на
   100k rigid bodies, нет вывода о FPS игры.
   [Полная методика](docs/physics-jolt.md#native-constraint-measurements-v189).
+
+### 26 декабря 23:53 — V190: Jolt cold startup, batched broadphase
+
+- Phase instrumentation, 100k point: native first Update 60.887s;
+  core preflight 39.6ms, body sync 98.1ms, joint sync 65.5ms, native
+  joint flush 3.2ms. SDK diagnostic full broadphase rebuild confirmed
+  cause. Native body creation itself was not the bottleneck.
+- Actual staged Jolt BodyIDs, one AddBodiesPrepare/Finalize for new geometry,
+  explicit original dynamic activation order (SDK mutates the insertion array).
+  Two lazily grown 4B/ID scratch arrays, 800008B at 100001 capacity each;
+  no array in empty world, no activation list for static-only worlds.
+  No ABI change, no extra ECS state. Read/write before native insertion,
+  all query modes/load/joints/step flush before observing geometry;
+  pending removal, generation reuse and fault destruction preserve identity.
+- Rejected separate-batch activation variant: 100k p95 154.310/179.423ms.
+  Final order-preserving implementation: repeated same Release/SDK/fixture
+  100k point/fixed cold 58.551/61.703s → 0.339/0.334s (172.8×/184.5×),
+  steady p50 32.752/31.715 →31.035/29.180ms, p95 122.908/119.889 →
+  112.643/115.994ms. 10k cold 610.734/610.028 →25.615/25.646ms,
+  p95 7.470/8.929→8.391/9.805ms (small regression, not hidden).
+  All anchors exact, core unchanged, peak RSS measured separately.
+  Settled-heavy isolated native solver, not 100k gameplay or 60Hz claim.
+- Separate 100k diagnostic physics-world destruction point
+  31.023→32.401ms;
+  dynamic +1000 sensor case cold 61011.834→156.305ms,
+  destruction 38.530→32.286ms,
+  exact 1000 Begin/133006 Persist/0 End and final root IDs both.
+  [Методика и ограничения](docs/physics-jolt.md#native-cold-insertion-measurements-v190).
+- Native regression: static-only allocation, actual mixed batch/activation list, pending moving-body
+  state, all four queries before step, load, staged and installed removal,
+  generation reuse, early destruction, injected second native-add refusal
+  leaves ECS pose/velocity/load unchanged; recreated world applies load once.
+  Standalone Jolt 4/4 (0.14s), aggregate Werror 88/88 (17.85s),
+  ASan/UBSan 88/88 (23.68s) instrumented official SDK; final extra static
+  allocation assertion Werror/style 3/3 and ASan/UBSan 1/1 repeated.
+  Scoped LSan attempted twice but refused by Cloud ptrace; no leak-free
+  claim. Actual physics demos 9/9 (0.46s).
+- Actual SDL/Mesa GL (physics OFF) 3/3 (0.30s), 11 skin RGBA matches V189,
+  menu 0/614400, full frame 65/1024000 differing RGB pixels;
+  screenshot inspected, art unchanged. 9 timber/27.70s, actual cargo/skin/fog
+  and frame cap60 (121 starts, minimum 573.102ms software GL); dedicated60 ticks 2405 entities/dropped0, transport disabled.
+  No owner GPU, .NET rerun, Win/macOS/WAN, owner binary not replaced.
+  Next native AssetServer geometry Jolt (convex hull + COM) and steady
+  adapter profiling; no fabricated contact impulse or CCD.

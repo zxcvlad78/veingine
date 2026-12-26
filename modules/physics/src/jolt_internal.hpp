@@ -38,6 +38,10 @@ struct JointState;
 struct Context {
     uint32_t capacity{};
     JPH::BodyID *slots{};
+    // Native SDK reorders the insertion array when building its tree.
+    // Keep only the dynamic IDs in original creation order for activation.
+    JPH::BodyID *pending_bodies{},*pending_dynamic{};
+    uint32_t pending_capacity{},pending_count{},pending_dynamic_capacity{},pending_dynamic_count{};
     uint32_t *sensor_slots{};
     uint32_t sensor_count{},sensor_capacity{};
     bool failed{};
@@ -73,6 +77,7 @@ bool raycast(void *,const Ray3D &,BackendHit3D *);
 bool sweep(void *,const Sweep3D &,uint32_t,BackendHit3D *);
 bool query_overlap(void *,const OverlapQuery3D &,uint32_t,BackendVolumeVisitor,void *);
 bool overlaps(void *,BackendOverlapVisitor,void *);
+bool flush_bodies(Context &);
 bool create_joints(Context &,uint32_t);
 void destroy_joints(Context &);
 bool flush_joints(Context &);

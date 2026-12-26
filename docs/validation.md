@@ -48,7 +48,7 @@ System libraries are not necessarily instrumented.
 - Dedicated headless local transport or transport-disabled tests do not
   establish public WAN availability, authentication or attack resistance.
 
-## Latest measured engine snapshot (V189, 26 December 2026)
+## Latest measured engine snapshot (V190, 26 December 2026)
 
 | Check | Result |
 |---|---|
@@ -56,11 +56,11 @@ System libraries are not necessarily instrumented.
 | Same selection ASan/UBSan | 88/88, Jolt SDK instrumented; LSan not verified |
 | Standalone Jolt-only physics / comparison demo | 4/4 and 9/9 |
 | Previous standalone LuaJIT module (V185) | 3/3 |
-| Actual SDL/Mesa GL | 3/3; 11 skin RGBA images identical to V188 |
+| Actual SDL/Mesa GL | 3/3; 11 skin RGBA images identical to V189 |
 | Actual Veinbash smoke | 9 timber / 27.70 simulated seconds; harvest, cargo, skin, fog, audio timing; cap60 retained |
 | Dedicated server | 60 ticks, 2,405 entities, zero dropped time; transport disabled |
 
-V183 actual .NET tests passed before the Cloud SDK disappeared; V184–V189
+V183 actual .NET tests passed before the Cloud SDK disappeared; V184–V190
 managed runtime was not rerun. Windows/macOS and owner-GPU performance are
 not validated by this snapshot. No owner binary replaced.
 
@@ -84,6 +84,12 @@ event history; Jolt 27.124/225.022 ms p50/p95 vs Bullet 287.519/351.209 ms.
 V189 actual native point/fixed joint fixtures: shared Bullet/Jolt tests,
 linked-pair exclusion and pending cancellation, all anchor identities checked.
 [Native constraint measurements](physics-jolt.md#native-constraint-measurements-v189).
+
+V190 native body batch: actual pending read/write, ray/sweep/volume/overlap,
+original native activation order, removal/reuse, early teardown and fault
+without ECS publication. Repeated 100k actual point/fixed first tick
+58.551/61.703s → 0.339/0.334s; full method, steady-state tradeoffs and
+separate destruction timing are in [V190 measurements](physics-jolt.md#native-cold-insertion-measurements-v190).
 
 ## Performance requirements
 

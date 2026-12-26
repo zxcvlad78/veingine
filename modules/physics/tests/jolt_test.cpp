@@ -109,6 +109,31 @@ static void exhaustion(){
     check(p::physics_step(w).status==p::PhysicsStatus::faulted,"failed solver cannot replay");
     p::physics_destroy(w);e::ecs_destroy(f.ecs);
 }
+static bool (*actual_add)(void *,uint32_t,const p::RigidBody3D &,const p::Collider3D &,const p::BodyState3D &,bool){};
+static uint32_t attempted_adds{};
+static bool fail_second_insert(void *world,uint32_t slot,const p::RigidBody3D &b,const p::Collider3D &c,const p::BodyState3D &state,bool sensor){
+    if(++attempted_adds==2)return false;
+    return actual_add(world,slot,b,c,state,sensor);
+}
+static void staged_fault(){
+    auto f=fixture();auto cfg=jolt_config(4);auto backend=p::jolt_backend();
+    actual_add=backend.add;attempted_adds=0;backend.add=fail_second_insert;
+    const auto actor=spawn(f,body(p::Motion3D::dynamic_body),sphere(.5f),{0,4,0});
+    spawn(f,body(p::Motion3D::static_body),sphere(.5f),{2,4,0});
+    const p::Load3D request{{},{},{2,0,0},{}};
+    check(e::ecs_add(f.ecs,actor,f.ids.load,&request)==e::ECS_OK,"staged fault actual pending load");
+    auto *w=p::physics_create(f.ecs,f.scene,f.ids,cfg,backend);check(w,"staged fault world");
+    const auto original=pose(f,actor);
+    check(p::physics_step(w).status==p::PhysicsStatus::backend_failed&&attempted_adds==2&&
+        p::physics_stats(w).faulted&&pose(f,actor).translation.y==original.translation.y&&velocity(f,actor).linear.x==0,
+        "failure after native body creation faults without ECS publication");
+    const auto *pending=static_cast<const p::Load3D *>(e::ecs_get_const(f.ecs,actor,f.ids.load));
+    check(pending&&pending->impulse.x==2,"failed insertion does not consume ECS load");
+    p::physics_destroy(w); // first native body exists but has not entered broadphase
+    w=p::physics_create(f.ecs,f.scene,f.ids,cfg,p::jolt_backend());check(w,"recreate after staged body teardown");
+    steps(w,1);check(fabsf(velocity(f,actor).linear.x-1)<1e-5f,"new world applies preserved load once");
+    p::physics_destroy(w);e::ecs_destroy(f.ecs);
+}
 static void queries(){
     auto f=fixture();auto cfg=jolt_config(8);cfg.gravity={};cfg.max_query_hits=8;
     const auto wall=spawn(f,body(p::Motion3D::static_body),box({.1f,.5f,.5f}),{});
@@ -217,4 +242,4 @@ static void committed_queries(){
     }
     p::physics_destroy(wa);p::physics_destroy(wb);e::ecs_destroy(a.ecs);e::ecs_destroy(b.ecs);
 }
-int main(){collision();loads();exhaustion();queries();committed_queries();puts("Jolt independent ECS backend PASS");}
+int main(){collision();loads();exhaustion();staged_fault();queries();committed_queries();puts("Jolt independent ECS backend PASS");}

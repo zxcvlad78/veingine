@@ -142,6 +142,7 @@ bool add_constraint(void *opaque,uint32_t i,uint32_t a,uint32_t b,const Constrai
     if(c.failed||!j||i>=j->capacity||j->slots[i].joint||j->pending_count>=j->capacity||a==b||!valid_slot(c,a)||!valid_slot(c,b)||!constraint_valid(p))return false;
     auto &body=c.system.GetBodyInterface();
     if(body.GetMotionType(c.slots[a])!=JPH::EMotionType::Dynamic&&body.GetMotionType(c.slots[b])!=JPH::EMotionType::Dynamic)return false;
+    if(!flush_bodies(c))return false;
     JPH::Ref<JPH::TwoBodyConstraint> joint;
     try{
         if(p.kind==ConstraintKind3D::point){

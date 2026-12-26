@@ -112,7 +112,7 @@ bool raycast(void *opaque,const Ray3D &query,BackendHit3D *out){
     if(!out)return false;
     *out={};
     auto &c=*static_cast<Context *>(opaque);
-    if(c.failed||!sensor_ray_valid(query.sensors))return false;
+    if(!sensor_ray_valid(query.sensors)||!flush_bodies(c))return false;
     SensorFilter sensor_filter;sensor_filter.mode=query.sensors;
     const JPH::RRayCast ray(position(query.from),vec({query.to.x-query.from.x,query.to.y-query.from.y,query.to.z-query.from.z}));
     JPH::RayCastResult hit;
@@ -132,6 +132,7 @@ bool sweep(void *opaque,const Sweep3D &query,uint32_t ignored,BackendHit3D *out)
     auto &c=*static_cast<Context *>(opaque);JPH::BodyID id;
     if(c.failed||!out||!sensor_ray_valid(query.sensors)||!collider_valid(query.shape)||!ignored_body(c,ignored,&id))return false;
     *out={};if(!query.mask)return true;
+    if(!flush_bodies(c))return false;
     const JPH::DefaultObjectLayerFilter filter(c.pair_filter,layer(query.group,query.mask));
     SensorFilter ignore;ignore.mode=query.sensors;ignore.ignored=id;
     const auto origin=position(query.from);
@@ -162,6 +163,7 @@ bool query_overlap(void *opaque,const OverlapQuery3D &query,uint32_t ignored,Bac
     auto &c=*static_cast<Context *>(opaque);JPH::BodyID id;
     if(c.failed||!visitor||!sensor_ray_valid(query.sensors)||!collider_valid(query.shape)||!ignored_body(c,ignored,&id))return false;
     if(!query.mask)return true;
+    if(!flush_bodies(c))return false;
     const JPH::DefaultObjectLayerFilter filter(c.pair_filter,layer(query.group,query.mask));
     const auto origin=position(query.pose.translation);
     const auto pose=JPH::RMat44::sRotationTranslation(rotation(query.pose.rotation),origin);
@@ -184,7 +186,7 @@ bool emit_pair(void *opaque,uint32_t slot){
 }
 bool overlaps(void *opaque,BackendOverlapVisitor visitor,void *user){
     auto &c=*static_cast<Context *>(opaque);
-    if(c.failed||!visitor)return false;
+    if(!visitor||!flush_bodies(c))return false;
     try{
         for(uint32_t i=0;i<c.sensor_count;++i){
             const auto slot=c.sensor_slots[i];

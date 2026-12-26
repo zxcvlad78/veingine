@@ -112,6 +112,10 @@ struct Backend3D {
     uint32_t version{},size{},capabilities{};
     void *(*create)(const PhysicsConfig &){};
     void (*destroy)(void *){};
+    // A native body may be staged for batch broadphase insertion. Every
+    // subsequent callback still observes its logical presence, pose and
+    // identity; query, load/constraint activation and step must publish
+    // pending geometry as needed. Removal/destroy may not leak staged bodies.
     bool (*add)(void *,uint32_t slot,const RigidBody3D &,const Collider3D &,const BodyState3D &,bool sensor){};
     void (*remove)(void *,uint32_t slot){};
     bool (*write)(void *,uint32_t slot,const BodyState3D &){};
