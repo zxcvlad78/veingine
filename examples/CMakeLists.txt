@@ -42,6 +42,10 @@ if(TARGET veingine::physics AND VEINGINE_PHYSICS_BULLET)
     add_subdirectory(physics)
 endif()
 
+if(TARGET veingine::physics AND VEINGINE_PHYSICS_BOX2D)
+    add_subdirectory(physics2d)
+endif()
+
 if(TARGET veingine::ecsdb)
     add_subdirectory(native_script)
 endif()

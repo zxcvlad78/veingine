@@ -1,4 +1,5 @@
 #include "world_internal.hpp"
+#include "ecs_access.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 #include "veingine/ecs/query.hpp"
@@ -8,14 +9,8 @@ namespace veingine::physics {
 namespace {
 using detail::none;
 using detail::fault;
-template<class T>const T *read_column(const ecs::EcsBatch &b,ecs::EcsComponent id){
-    size_t stride{};const auto *v=static_cast<const T *>(ecs::ecs_batch_column_const(&b,id,&stride));
-    return stride==sizeof(T)?v:nullptr;
-}
-template<class T>T *write_column(const ecs::EcsBatch &b,ecs::EcsComponent id){
-    size_t stride{};auto *v=static_cast<T *>(ecs::ecs_batch_column(&b,id,&stride));
-    return stride==sizeof(T)?v:nullptr;
-}
+using detail::read_column;
+using detail::write_column;
 PhysicsResult gather(PhysicsWorld &w,uint32_t *count){
     // Query every body, not an already-complete signature. A malformed
     // external mapping or missing required component must not hide a body.
@@ -48,26 +43,23 @@ PhysicsResult gather(PhysicsWorld &w,uint32_t *count){
     return {status==ecs::ECS_END?PhysicsStatus::ok:PhysicsStatus::invalid,{}};
 }
 void remove_slot(PhysicsWorld &w,uint32_t slot){
-    auto &s=w.slots[slot];
     w.backend.remove(w.context,slot);
-    detail::map_remove(w,slot);
-    const auto moved=w.active[--w.count];w.active[s.dense]=moved;w.slots[moved].dense=s.dense;
-    s={};s.next_free=w.free_head;w.free_head=slot;
+    detail::slot_unlink(w,slot);
 }
 bool add_slot(PhysicsWorld &w,uint32_t row,detail::Row &r){
     const auto slot=w.free_head;if(slot==none)return false;
     if(r.collider->shape==Shape3D::compound){if(!detail::add_compound_body(w,slot,r))return false;}
     else if(mesh_shape(r.collider->shape)){if(!detail::add_mesh_body(w,row,slot,r))return false;}
     else if(!w.backend.add(w.context,slot,*r.body,*r.collider,r.state))return false;
-    auto &s=w.slots[slot];w.free_head=s.next_free;
-    s={};s.dense=w.count;s.entity=r.entity;s.body=*r.body;s.collider=*r.collider;
-    s.last={{r.transform->translation,r.transform->rotation},*r.velocity};s.seen=true;
-    w.active[w.count++]=slot;detail::map_insert(w,slot);r.slot=slot;return true;
+    detail::slot_link(w,slot,r.entity);
+    auto &s=w.slots[slot];s.body=*r.body;s.collider=*r.collider;
+    s.last={{r.transform->translation,r.transform->rotation},*r.velocity};r.slot=slot;return true;
 }
 }
 namespace {
 PhysicsResult step_internal(PhysicsWorld *w){
     // All ECS input validation and capacity preflight precede backend mutation.
+    const auto conflict=detail::conflicting_bodies(w->ecs,w->ids);if(conflict.status!=PhysicsStatus::ok)return conflict;
     const auto mesh_start=detail::mesh_begin(*w);if(mesh_start.status!=PhysicsStatus::ok)return mesh_start;
     uint32_t count{};const auto preflight=gather(*w,&count);
     if(preflight.status!=PhysicsStatus::ok)return preflight;

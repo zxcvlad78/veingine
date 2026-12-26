@@ -17,27 +17,16 @@ bool within(const Load3D &l,const PhysicsLimits3D &b){
 }
 }
 PhysicsResult gather_loads(PhysicsWorld &w,LoadBatch *out){
-    ecs::EcsQuery q{};
-    if(ecs::ecs_query_begin(w.ecs,{&w.ids.load,1},{},&q)!=ecs::ECS_OK)return {PhysicsStatus::invalid,{}};
-    ecs::EcsBatch b{};const auto status=ecs::ecs_query_next(&q,&b);
-    if(status==ecs::ECS_END){*out={};return {};}
-    if(status!=ecs::ECS_OK)return {PhysicsStatus::invalid,{}};
-    // A single required sparse component exposes one contiguous dense pool.
-    // No additional workspace or per-body lookup for bodies without loads.
-    size_t stride{};
-    auto *loads=static_cast<Load3D *>(ecs::ecs_batch_column(&b,w.ids.load,&stride));
-    if(!loads||stride!=sizeof(Load3D))return {PhysicsStatus::invalid,{}};
-    for(uint32_t i=0;i<b.count;++i){
-        const auto e=b.entities[i];const auto &l=loads[i];
+    const auto result=load_pool(w.ecs,w.ids.load,out);if(result.status!=PhysicsStatus::ok)return result;
+    for(uint32_t i=0;i<out->count;++i){
+        const auto e=out->entities[i];const auto &l=out->values[i];
         if(!within(l,w.config.limits))return {PhysicsStatus::invalid_load,e};
         if(empty(l))continue;
         const auto *body=static_cast<const RigidBody3D *>(ecs::ecs_get_const(w.ecs,e,w.ids.body));
         if(!body||body->motion!=Motion3D::dynamic_body)return {PhysicsStatus::invalid_load,e};
         if(!(w.backend.capabilities&physics_loads))return {PhysicsStatus::unsupported,e};
     }
-    ecs::EcsBatch end{};
-    if(ecs::ecs_query_next(&q,&end)!=ecs::ECS_END)return {PhysicsStatus::invalid,{}};
-    *out={b.entities,loads,b.count};return {};
+    return {};
 }
 PhysicsResult apply_loads(PhysicsWorld &w,const LoadBatch &b){
     for(uint32_t i=0;i<b.count;++i){
@@ -46,8 +35,5 @@ PhysicsResult apply_loads(PhysicsWorld &w,const LoadBatch &b){
         if(slot==none||!w.backend.apply_load(w.context,slot,l))return {PhysicsStatus::backend_failed,e};
     }
     return {};
-}
-void consume_loads(const LoadBatch &b){
-    for(uint32_t i=0;i<b.count;++i)b.values[i]={};
 }
 } // namespace veingine::physics::detail

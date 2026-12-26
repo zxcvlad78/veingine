@@ -1,9 +1,10 @@
-# Physics — independent ECS module
+# Physics 3D — independent ECS module
 
-The first optional implementation is an actual Bullet 3D CPU rigid-body
+The optional 3D implementation is an actual Bullet CPU rigid-body
 backend. Bullet is confined to one translation unit, and is not included in
 public headers. The engine is procedural C++20 with a versioned backend
-function table; there is no inheritance or STL in the engine implementation.
+function table; the core is procedural without STL. Only native API
+callback adapters use the third-party library interface.
 The default aggregate build has physics OFF so that existing projects do
 not acquire a new required dependency. The backend is linked only when
 selected. No system libraries are silently fetched or installed.
@@ -40,17 +41,22 @@ cmake --build out/physics-demo -j1
 ```
 
 Use a cool CPU and the existing owner thermal restrictions. An aggregate
-project can pass `-DVEINGINE_PHYSICS=ON`; with
-`-DVEINGINE_PHYSICS_BULLET=OFF` the module compiles the generic engine
-contract alone, and no Bullet-backed world can be created without providing
-another real backend. There is no fake fallback. External engines must
+project can pass `-DVEINGINE_PHYSICS=ON`; with both native options OFF
+(`VEINGINE_PHYSICS_BULLET` and `VEINGINE_PHYSICS_BOX2D`) the module
+compiles only the generic engine contracts. Without Bullet or another real
+3D backend, a 3D world cannot be created. There is no fake fallback. External engines must
 implement the documented `Backend3D` ABI table and declare optional
 capabilities. This first native table is a versioned same-process C++
 contract, not yet a dynamic C# or C ABI plugin loader.
 
 ## Ownership and the fixed tick
 
-1. Register scene components, then `physics_register(ecs, scene_ids, &ids)`.
+1. Register scene components, then `physics_register(ecs, scene_ids, &ids)` once.
+   The same mapping registers both 3D and 2D component IDs; declare
+   `ids.body2d` Read in a 3D scheduler system as well as existing
+   body/compound child access. A dual 2D+3D body or 2D body marked as a
+   3D compound child fails preflight before native mutation in either world.
+   No additional 2D native context is created by a 3D world.
    Body requires a collider, velocity and actual scene Transform. An absent
    or zero body/collider is invalid, not an imaginary default shape. Author
    these components explicitly. One owner-controlled physics world governs

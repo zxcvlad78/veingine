@@ -139,7 +139,11 @@ static void malformed_binding(){
           e::ecs_register(w,p::constraint_schema().storage,&ids.constraint)==e::ECS_OK&&
           e::ecs_register(w,{sizeof(p::ConstraintBodies3D),alignof(p::ConstraintBodies3D),e::ECS_SPARSE},&ids.constraint_bodies)==e::ECS_OK&&
           e::ecs_register(w,p::mesh_collider_source_schema().storage,&ids.mesh_source)==e::ECS_OK&&
-          e::ecs_register(w,p::compound_child_schema().storage,&ids.compound_child)==e::ECS_OK,"raw ids without requirements");
+          e::ecs_register(w,p::compound_child_schema().storage,&ids.compound_child)==e::ECS_OK&&
+          e::ecs_register(w,p::rigid_body2d_schema().storage,&ids.body2d)==e::ECS_OK&&
+          e::ecs_register(w,p::collider2d_schema().storage,&ids.collider2d)==e::ECS_OK&&
+          e::ecs_register(w,p::velocity2d_schema().storage,&ids.velocity2d)==e::ECS_OK&&
+          e::ecs_register(w,p::load2d_schema().storage,&ids.load2d)==e::ECS_OK,"raw ids without requirements");
     e::EcsEntity ent{};check(e::ecs_spawn(w,{&ids.body,1},&ent)==e::ECS_OK,"raw body lacks required columns");
     auto *physics=p::physics_create(w,scene,ids,config(2),p::bullet_backend());check(physics,"mapping shape valid");
     const auto r=p::physics_step(physics);

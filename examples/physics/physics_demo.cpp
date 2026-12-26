@@ -284,7 +284,7 @@ int main(int argc,char **argv){
         failure="create fixed scheduler";
         sch::Access access[]{{ids.body,sch::AccessMode::Read},{ids.collider,sch::AccessMode::Read},
             {ids.velocity,sch::AccessMode::Write},{scene.local,sch::AccessMode::Write},{scene.parent,sch::AccessMode::Read},{ids.load,sch::AccessMode::Write},
-            {ids.constraint,sch::AccessMode::Read},{ids.constraint_bodies,sch::AccessMode::Read},{ids.mesh_source,sch::AccessMode::Read},{ids.compound_child,sch::AccessMode::Read}};
+            {ids.constraint,sch::AccessMode::Read},{ids.constraint_bodies,sch::AccessMode::Read},{ids.mesh_source,sch::AccessMode::Read},{ids.compound_child,sch::AccessMode::Read},{ids.body2d,sch::AccessMode::Read}};
         constexpr uint32_t access_count=sizeof(access)/sizeof(*access);
         d.schedule=sch::schedule_create(d.ecs,nullptr,{1,access_count,0});if(!d.schedule)break;
         for(uint32_t i=1;i<access_count;++i){const auto a=access[i];uint32_t j=i;while(j&&access[j-1].component>a.component){access[j]=access[j-1];--j;}access[j]=a;}

@@ -48,6 +48,29 @@ constexpr schema::Property constraint_fields[]{
 };
 #undef ROTATION
 #undef VECTOR
+#define V2(T,key,label,vector,axis) {key,label,schema::PropertyType::f32,offsetof(T,vector)+offsetof(Vec2,axis),0}
+#define F2(T,key,label,field) {key,label,schema::PropertyType::f32,offsetof(T,field),0}
+constexpr schema::Property collider2d_fields[]{
+    {"shape","Shape kind",schema::PropertyType::u32,offsetof(Collider2D,shape),0},
+    V2(Collider2D,"dimensions.x","Dimension X (m)",dimensions,x),V2(Collider2D,"dimensions.y","Dimension Y (m)",dimensions,y)
+};
+constexpr schema::Property velocity2d_fields[]{
+    V2(Velocity2D,"linear.x","Linear X (m/s)",linear,x),V2(Velocity2D,"linear.y","Linear Y (m/s)",linear,y),
+    F2(Velocity2D,"angular","Angular (rad/s)",angular)
+};
+constexpr schema::Property load2d_fields[]{
+    V2(Load2D,"force.x","Force X (N)",force,x),V2(Load2D,"force.y","Force Y (N)",force,y),
+    V2(Load2D,"impulse.x","Impulse X (N*s)",impulse,x),V2(Load2D,"impulse.y","Impulse Y (N*s)",impulse,y),
+    F2(Load2D,"torque","Torque (N*m)",torque),F2(Load2D,"angular_impulse","Angular impulse (N*m*s)",angular_impulse)
+};
+#undef F2
+#undef V2
+bool valid_body2d(const void *p){
+    return p&&rigid_body2d_valid(*static_cast<const RigidBody2D *>(p));
+}
+bool valid_collider2d(const void *p){return p&&collider2d_valid(*static_cast<const Collider2D *>(p));}
+bool valid_velocity2d(const void *p){return p&&velocity2d_valid(*static_cast<const Velocity2D *>(p));}
+bool valid_load2d(const void *p){return p&&load2d_valid(*static_cast<const Load2D *>(p));}
 bool valid_body(const void *p){return p&&rigid_body_valid(*static_cast<const RigidBody3D *>(p));}
 bool valid_collider(const void *p){return p&&collider_valid(*static_cast<const Collider3D *>(p));}
 bool valid_mesh(const void *p){return p&&static_cast<const MeshColliderSource3D *>(p)->path[0]!=0;}
@@ -69,6 +92,17 @@ constexpr schema::Schema constraint{"physics.constraint3d","Constraint 3D",const
     {sizeof(Constraint3D),alignof(Constraint3D),ecs::ECS_SPARSE},uint32_t(sizeof(constraint_fields)/sizeof(*constraint_fields)),false,valid_constraint};
 constexpr schema::Schema load{"physics.load3d","Fixed-step load 3D",load_fields,&unloaded,
     {sizeof(Load3D),alignof(Load3D),ecs::ECS_SPARSE},uint32_t(sizeof(load_fields)/sizeof(*load_fields)),false,valid_load};
+constexpr Velocity2D rest2d{};
+constexpr Load2D unloaded2d{};
+constexpr schema::Schema body2d{"physics.body2d","Rigid body 2D",body_fields,nullptr,
+    {sizeof(RigidBody2D),alignof(RigidBody2D),ecs::ECS_ARCHETYPE},uint32_t(sizeof(body_fields)/sizeof(*body_fields)),false,valid_body2d};
+constexpr schema::Schema collider2d{"physics.collider2d","Collider 2D",collider2d_fields,nullptr,
+    {sizeof(Collider2D),alignof(Collider2D),ecs::ECS_ARCHETYPE},uint32_t(sizeof(collider2d_fields)/sizeof(*collider2d_fields)),false,valid_collider2d};
+constexpr schema::Schema velocity2d{"physics.velocity2d","Velocity 2D",velocity2d_fields,&rest2d,
+    {sizeof(Velocity2D),alignof(Velocity2D),ecs::ECS_ARCHETYPE},uint32_t(sizeof(velocity2d_fields)/sizeof(*velocity2d_fields)),false,valid_velocity2d};
+constexpr schema::Schema load2d{"physics.load2d","Fixed-step load 2D",load2d_fields,&unloaded2d,
+    {sizeof(Load2D),alignof(Load2D),ecs::ECS_SPARSE},uint32_t(sizeof(load2d_fields)/sizeof(*load2d_fields)),false,valid_load2d};
+
 }
 const schema::Schema &rigid_body_schema(){return body;}
 const schema::Schema &collider_schema(){return collider;}
@@ -77,4 +111,8 @@ const schema::Schema &compound_child_schema(){return compound_child;}
 const schema::Schema &velocity_schema(){return velocity;}
 const schema::Schema &load_schema(){return load;}
 const schema::Schema &constraint_schema(){return constraint;}
+const schema::Schema &rigid_body2d_schema(){return body2d;}
+const schema::Schema &collider2d_schema(){return collider2d;}
+const schema::Schema &velocity2d_schema(){return velocity2d;}
+const schema::Schema &load2d_schema(){return load2d;}
 } // namespace veingine::physics

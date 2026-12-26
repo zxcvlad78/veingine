@@ -13,5 +13,9 @@ const schema::Schema &velocity_schema();
 const schema::Schema &load_schema();
 // Reflected physical values only; ConstraintBodies3D is native relation wiring.
 const schema::Schema &constraint_schema();
+const schema::Schema &rigid_body2d_schema();
+const schema::Schema &collider2d_schema();
+const schema::Schema &velocity2d_schema();
+const schema::Schema &load2d_schema();
 
 } // namespace veingine::physics

@@ -1,0 +1,41 @@
+#pragma once
+#include "veingine/physics/components.hpp"
+#include "veingine/physics/result.hpp"
+#include "veingine/ecs/query.hpp"
+namespace veingine::physics::detail {
+template<class T>const T *read_column(const ecs::EcsBatch &b,ecs::EcsComponent id){
+    size_t stride{};const auto *v=static_cast<const T *>(ecs::ecs_batch_column_const(&b,id,&stride));
+    return stride==sizeof(T)?v:nullptr;
+}
+template<class T>T *write_column(const ecs::EcsBatch &b,ecs::EcsComponent id){
+    size_t stride{};auto *v=static_cast<T *>(ecs::ecs_batch_column(&b,id,&stride));
+    return stride==sizeof(T)?v:nullptr;
+}
+template<class Load> struct DenseLoadBatch {const ecs::EcsEntity *entities{};Load *values{};uint32_t count{};};
+template<class Load> PhysicsResult load_pool(ecs::EcsWorld *w,ecs::EcsComponent id,DenseLoadBatch<Load> *out){
+    ecs::EcsQuery q{};ecs::EcsBatch b{};
+    if(ecs::ecs_query_begin(w,{&id,1},{},&q)!=ecs::ECS_OK)return {PhysicsStatus::invalid,{}};
+    const auto status=ecs::ecs_query_next(&q,&b);
+    if(status==ecs::ECS_END){*out={};return {};}
+    if(status!=ecs::ECS_OK)return {PhysicsStatus::invalid,{}};
+    auto *values=write_column<Load>(b,id);if(!values)return {PhysicsStatus::invalid,{}};
+    ecs::EcsBatch end{};if(ecs::ecs_query_next(&q,&end)!=ecs::ECS_END)return {PhysicsStatus::invalid,{}};
+    *out={b.entities,values,b.count};return {};
+}
+template<class Load> void consume_loads(const DenseLoadBatch<Load> &b){
+    for(uint32_t i=0;i<b.count;++i)b.values[i]={};
+}
+inline PhysicsResult conflicting_pair(ecs::EcsWorld *w,ecs::EcsComponent a,ecs::EcsComponent b){
+    const ecs::EcsComponent ids[]{a<b?a:b,a<b?b:a};
+    ecs::EcsQuery q{};ecs::EcsBatch batch{};
+    if(ecs::ecs_query_begin(w,{ids,2},{},&q)!=ecs::ECS_OK)return {PhysicsStatus::invalid,{}};
+    const auto status=ecs::ecs_query_next(&q,&batch);
+    if(status==ecs::ECS_END)return {};
+    if(status!=ecs::ECS_OK||!batch.count)return {PhysicsStatus::invalid,{}};
+    return {PhysicsStatus::conflicting_body,batch.entities[0]};
+}
+inline PhysicsResult conflicting_bodies(ecs::EcsWorld *w,const PhysicsComponents &ids){
+    const auto both=conflicting_pair(w,ids.body,ids.body2d);
+    return both.status==PhysicsStatus::ok?conflicting_pair(w,ids.compound_child,ids.body2d):both;
+}
+} // namespace veingine::physics::detail

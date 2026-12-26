@@ -1,10 +1,11 @@
 #pragma once
 #include "veingine/scene/transform.hpp"
+#include "veingine/physics/body.hpp"
+#include "veingine/physics/components2d.hpp"
 #include "veingine/assets/types.hpp"
 
 namespace veingine::physics {
 
-enum class Motion3D : uint32_t { invalid, static_body, dynamic_body, kinematic_body };
 enum class Shape3D : uint32_t { invalid, box, sphere, capsule_y, convex_mesh, triangle_mesh, compound };
 
 inline constexpr bool mesh_shape(Shape3D s){return s==Shape3D::convex_mesh||s==Shape3D::triangle_mesh;}
@@ -28,11 +29,6 @@ struct MeshColliderSource3D {
     char path[mesh_collider_path_capacity]{};
     uint64_t variant{};
     assets::AssetHandle handle{};
-};
-struct RigidBody3D {
-    Motion3D motion{};
-    float mass{},friction{},restitution{},linear_damping{},angular_damping{};
-    uint32_t group{},mask{};
 };
 struct Velocity3D {
     scene::Vec3 linear{},angular{};
@@ -60,13 +56,15 @@ struct ConstraintBodies3D {ecs::EcsEntity a{},b{};};
 // compound_child is a zero-byte sparse tag. Existing Collider3D + scene
 // Transform are its authored shape and local pose, existing scene::Parent
 // is the exact native root-body relation. No RigidBody3D on a child.
-struct PhysicsComponents {ecs::EcsComponent body,collider,velocity,load,constraint,constraint_bodies,mesh_source,compound_child;};
+struct PhysicsComponents {ecs::EcsComponent body,collider,velocity,load,constraint,constraint_bodies,mesh_source,compound_child;
+    ecs::EcsComponent body2d,collider2d,velocity2d,load2d;
+};
 
-// A body requires Collider3D, Velocity3D and the scene Transform.
+// Register once per ECS scene; both dimensions share this mapping.
+// A 3D/2D body requires its own collider/velocity and the scene Transform.
 // The body/collider must be explicitly configured before the next fixed tick.
 ecs::EcsStatus physics_register(ecs::EcsWorld *,const scene::SceneComponents &,PhysicsComponents *);
 bool physics_components_valid(const ecs::EcsWorld *,const scene::SceneComponents &,const PhysicsComponents &);
-bool rigid_body_valid(const RigidBody3D &);
 bool collider_valid(const Collider3D &);
 bool velocity_valid(const Velocity3D &);
 bool load_valid(const Load3D &);

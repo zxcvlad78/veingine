@@ -1,0 +1,56 @@
+#pragma once
+#include "veingine/physics/physics2d.hpp"
+#include "body_cache.hpp"
+#include <math.h>
+
+namespace veingine::physics {
+namespace detail {
+struct Slot2D {
+    ecs::EcsEntity entity{};
+    RigidBody2D body{};
+    Collider2D collider{};
+    // Exact authored/committed planar transform and velocity, not unwrapped native angle.
+    Vec2 last_position{};
+    float last_z{},last_w{};
+    Velocity2D last_velocity{};
+    uint32_t dense{},next_free{};
+    bool seen{};
+};
+struct Row2D {
+    ecs::EcsEntity entity{};
+    const RigidBody2D *body{};
+    const Collider2D *collider{};
+    scene::Transform *transform{};
+    Velocity2D *velocity{};
+    BodyState2D state{};
+    uint32_t slot{none};
+};
+inline bool finite2(Vec2 v){return isfinite(v.x)&&isfinite(v.y);}
+inline bool same2(Vec2 a,Vec2 b){return a.x==b.x&&a.y==b.y;}
+inline double squared2(Vec2 v){return double(v.x)*v.x+double(v.y)*v.y;}
+inline bool within_speed2(Vec2 v,float bound){return finite2(v)&&squared2(v)<=double(bound)*bound;}
+inline bool zero2(Vec2 v){return v.x==0&&v.y==0;}
+inline bool zero2(Velocity2D v){return zero2(v.linear)&&v.angular==0;}
+bool point_within2(const PhysicsConfig2D &,Vec2);
+bool state_within2(const PhysicsConfig2D &,const BodyState2D &);
+bool body_within2(const PhysicsConfig2D &,const RigidBody2D &,const Collider2D &);
+bool pose_from_transform(const scene::Transform &,Pose2D *);
+}
+struct PhysicsWorld2D {
+    ecs::EcsWorld *ecs{};
+    scene::SceneComponents scene{};
+    PhysicsComponents ids{};
+    PhysicsConfig2D config{};
+    Backend2D backend{};
+    void *context{};
+    detail::Slot2D *slots{};
+    detail::Row2D *rows{};
+    uint32_t *active{},*map{};
+    uint32_t map_size{},count{},free_head{};
+    size_t bytes{};
+    bool faulted{},busy{};
+};
+namespace detail {
+inline PhysicsResult fault2(PhysicsWorld2D &w,ecs::EcsEntity entity={}){w.faulted=true;return {PhysicsStatus::backend_failed,entity};}
+}
+} // namespace veingine::physics

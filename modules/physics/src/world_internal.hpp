@@ -1,9 +1,10 @@
 #pragma once
 #include "veingine/physics/physics.hpp"
+#include "body_cache.hpp"
+#include "ecs_access.hpp"
 
 namespace veingine::physics {
 namespace detail {
-inline constexpr uint32_t none=UINT32_MAX;
 struct Slot {
     ecs::EcsEntity entity{};
     RigidBody3D body{};
@@ -78,13 +79,10 @@ void contact_history_destroy(ContactHistory *);
 void contact_history_stats(const PhysicsWorld &,PhysicsStats *);
 PhysicsResult capture_contacts(PhysicsWorld &);
 uint32_t lookup(const PhysicsWorld &,ecs::EcsEntity);
-void map_insert(PhysicsWorld &,uint32_t slot);
-void map_remove(PhysicsWorld &,uint32_t slot);
 // Sparse batch is borrowed during one owner-thread fixed step only.
-struct LoadBatch {const ecs::EcsEntity *entities{};Load3D *values{};uint32_t count{};};
+using LoadBatch=DenseLoadBatch<Load3D>;
 PhysicsResult gather_loads(PhysicsWorld &,LoadBatch *);
 PhysicsResult apply_loads(PhysicsWorld &,const LoadBatch &);
-void consume_loads(const LoadBatch &);
 inline bool entity_less(ecs::EcsEntity a,ecs::EcsEntity b){return a.index<b.index||(a.index==b.index&&a.generation<b.generation);}
 bool same(scene::Vec3,scene::Vec3);
 bool same(scene::Quaternion,scene::Quaternion);

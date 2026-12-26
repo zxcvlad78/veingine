@@ -1,0 +1,152 @@
+#include "../benchmark_util.hpp"
+#include "veingine/physics/physics2d.hpp"
+#include "veingine/physics/box2d.hpp"
+#include "veingine/ecs/component.hpp"
+#include "veingine/ecs/entity.hpp"
+#include "veingine/ecs/world.hpp"
+#include "veingine/scene/hierarchy.hpp"
+#include "veingine/schedule/schedule.hpp"
+#include "veingine/loop/core.hpp"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+
+namespace p=veingine::physics;namespace e=veingine::ecs;namespace s=veingine::scene;
+namespace sch=veingine::schedule;namespace loop=veingine::loop;namespace ex=veingine::examples;
+namespace {
+constexpr float radius=.5f;
+struct Expected {e::EcsEntity body{},floor{};float x{},y{},z{};uint32_t contacts{};};
+struct Demo {
+    e::EcsWorld *ecs{};p::PhysicsWorld2D *physics{};sch::Schedule *schedule{};s::Hierarchy *hierarchy{};
+    Expected *expected{};uint64_t *samples{},*solver{},*adapter{},step_ns{};
+    uint32_t count{},capacity{},ticks{};
+};
+uint64_t solver_ns{};
+bool measured_step(void *context,float seconds){
+    uint64_t start{};return ex::monotonic_ns(&start)&&p::box2d_backend().step(context,seconds)&&ex::elapsed_ns(start,&solver_ns);
+}
+void cleanup(Demo &d){
+    sch::schedule_destroy(d.schedule);p::physics2d_destroy(d.physics);s::hierarchy_destroy(d.hierarchy);e::ecs_destroy(d.ecs);
+    free(d.expected);free(d.samples);free(d.solver);free(d.adapter);
+}
+bool fixed(e::EcsWorld *world,const sch::SystemFrame &frame,void *opaque){
+    auto &d=*static_cast<Demo *>(opaque);
+    if(world!=d.ecs||frame.phase!=sch::Phase::Fixed||!frame.tick||frame.tick->step_ns!=d.step_ns||d.count>=d.ticks)return false;
+    uint64_t start{},elapsed{};if(!ex::monotonic_ns(&start))return false;
+    solver_ns=0;const auto r=p::physics2d_step(d.physics);
+    if(r.status!=p::PhysicsStatus::ok){fprintf(stderr,"2D fixed: %s entity=%u/%u\n",p::physics_status_text(r.status),r.entity.index,r.entity.generation);return false;}
+    if(!ex::elapsed_ns(start,&elapsed)||elapsed<solver_ns)return false;
+    d.samples[d.count]=elapsed;
+    if(d.solver){d.solver[d.count]=solver_ns;d.adapter[d.count]=elapsed-solver_ns;}
+    ++d.count;return true;
+}
+bool spawn(Demo &d,const s::SceneComponents &scene,const p::PhysicsComponents &ids,
+        p::RigidBody2D body,p::Collider2D collider,s::Vec3 at,e::EcsEntity *out){
+    if(e::ecs_spawn(d.ecs,{&ids.body2d,1},out)!=e::ECS_OK)return false;
+    s::Transform transform{};transform.translation=at;
+    return e::ecs_set(d.ecs,*out,ids.body2d,&body)==e::ECS_OK&&e::ecs_set(d.ecs,*out,ids.collider2d,&collider)==e::ECS_OK&&
+        e::ecs_set(d.ecs,*out,scene.local,&transform)==e::ECS_OK;
+}
+struct ContactCheck {Demo *d;uint32_t contacts{};bool valid{true};};
+bool contact(void *opaque,const p::PhysicsContact2D &c){
+    auto &t=*static_cast<ContactCheck *>(opaque);auto &d=*t.d;
+    const e::EcsEntity bodies[]{c.a,c.b};
+    for(const auto body:bodies){
+        if(body.index>=d.capacity){t.valid=false;return false;}
+        auto &x=d.expected[body.index];
+        if(x.body!=body||!x.body.generation)continue;
+        const auto other=body==c.a?c.b:c.a;
+        const float normal=body==c.a?-c.normal_a_to_b.y:c.normal_a_to_b.y;
+        if(other!=x.floor||normal<.99f||fabsf(c.point.y-(x.y-radius))>.03f){t.valid=false;return false;}
+        ++x.contacts;++t.contacts;return true;
+    }
+    t.valid=false;return false;
+}
+double percentile(uint64_t *samples,uint32_t count,unsigned pctl){
+    constexpr uint32_t warmup=20;
+    qsort(samples+warmup,count-warmup,sizeof(uint64_t),ex::compare_samples<uint64_t>);
+    return double(samples[warmup+ex::percentile_index(count-warmup,pctl)])/1000;
+}
+}
+int main(int argc,char **argv){
+    uint32_t bodies=64,ticks=180;bool profile=false;
+    for(int i=1;i<argc;++i){
+        if(!strcmp(argv[i],"--bodies")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&bodies)||!bodies)return 2;}
+        else if(!strcmp(argv[i],"--ticks")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],1000,&ticks)||ticks<180)return 2;}
+        else if(!strcmp(argv[i],"--profile-solver"))profile=true;else return 2;
+    }
+    // Independent horizontal lanes. Each row has a real static Box2D
+    // floor; no giant-coordinate single line or artificial clamping.
+    const uint32_t columns=uint32_t(ceil(sqrt(double(bodies)))),rows=(bodies+columns-1)/columns;
+    const uint32_t total=bodies+rows;
+    constexpr float spacing=2,lane=6,spawn_height=3,layer=7;
+    const float extent=float(columns)*spacing*.5f+1;
+    Demo d{};d.capacity=total;d.step_ns=16666667;d.ticks=ticks;
+    d.ecs=e::ecs_create({total,24,24});d.hierarchy=s::hierarchy_create(total);
+    d.expected=static_cast<Expected *>(calloc(total,sizeof(Expected)));d.samples=static_cast<uint64_t *>(calloc(ticks,sizeof(uint64_t)));
+    if(profile){d.solver=static_cast<uint64_t *>(calloc(ticks,sizeof(uint64_t)));d.adapter=static_cast<uint64_t *>(calloc(ticks,sizeof(uint64_t)));}
+    bool ok=false;const char *failure="allocate owner workspace";
+    do{
+        s::SceneComponents scene{};p::PhysicsComponents ids{};
+        if(!d.ecs||!d.hierarchy||!d.expected||!d.samples||(profile&&(!d.solver||!d.adapter))||
+           s::scene_register(d.ecs,&scene)!=e::ECS_OK||p::physics_register(d.ecs,scene,&ids)!=e::ECS_OK)break;
+        failure="create real native solver";
+        const p::PhysicsConfig2D config{total,d.step_ns,{0,-9.81f},8,3,
+            {float(rows)*lane+extent+10,.01f,extent+.5f,.01f,100,100,80,100,4,0,0,0,0}};
+        auto backend=p::box2d_backend();if(profile)backend.step=measured_step;
+        d.physics=p::physics2d_create(d.ecs,scene,ids,config,backend);if(!d.physics)break;
+        const p::RigidBody2D ground{p::Motion2D::static_body,0,.7f,0,0,0,1,1};
+        const p::RigidBody2D ball{p::Motion2D::dynamic_body,2,.7f,0,.02f,.02f,1,1};
+        failure="spawn actual ECS bodies and independent lanes";
+        uint32_t spawned=0;
+        for(uint32_t y=0;y<rows;++y){
+            const float floor_y=float(y)*lane;
+            e::EcsEntity floor{};if(!spawn(d,scene,ids,ground,{p::Shape2D::box,{extent,.5f}},{0,floor_y-.5f,layer},&floor))break;
+            for(uint32_t x=0;x<columns&&spawned<bodies;++x){
+                const float px=(float(x)+.5f-float(columns)*.5f)*spacing;
+                e::EcsEntity ent{};
+                if(!spawn(d,scene,ids,ball,{p::Shape2D::circle,{radius,0}},{px,floor_y+spawn_height,layer},&ent)||ent.index>=total)break;
+                d.expected[ent.index]={ent,floor,px,floor_y+radius,layer,0};++spawned;
+            }
+        }
+        if(spawned!=bodies)break;
+        failure="compile real schedule with 2D and 3D authority reads";
+        sch::Access access[]{{ids.body2d,sch::AccessMode::Read},{ids.collider2d,sch::AccessMode::Read},{ids.velocity2d,sch::AccessMode::Write},
+            {scene.local,sch::AccessMode::Write},{scene.parent,sch::AccessMode::Read},{ids.load2d,sch::AccessMode::Write},
+            {ids.body,sch::AccessMode::Read},{ids.compound_child,sch::AccessMode::Read}};
+        constexpr uint32_t access_count=sizeof(access)/sizeof(*access);
+        d.schedule=sch::schedule_create(d.ecs,nullptr,{1,access_count,0});if(!d.schedule)break;
+        for(uint32_t i=1;i<access_count;++i){const auto a=access[i];uint32_t j=i;while(j&&access[j-1].component>a.component){access[j]=access[j-1];--j;}access[j]=a;}
+        sch::SystemId system{};
+        if(sch::schedule_add(d.schedule,{sch::Phase::Fixed,fixed,&d,access,access_count,false,bodies},&system)!=sch::SCHEDULE_OK||
+           sch::schedule_compile(d.schedule)!=sch::SCHEDULE_OK)break;
+        failure="execute actual fixed loop and scene hierarchy";
+        loop::LoopState state{};const auto callbacks=sch::schedule_callbacks(d.schedule);
+        if(loop::loop_init(&state,{d.step_ns,d.step_ns,1,0},0)!=loop::LOOP_OK)break;
+        for(uint32_t i=1;i<=ticks;++i)if(loop::loop_frame(&state,uint64_t(i)*d.step_ns,callbacks)!=loop::LOOP_OK)break;
+        if(state.stats.ticks!=ticks||state.stats.dropped_ns||d.count!=ticks||s::hierarchy_update(d.hierarchy,d.ecs,scene)!=s::HIERARCHY_OK)break;
+        failure="actual floor-contact manifold and all dynamic transforms";
+        ContactCheck c{&d};
+        if(p::physics2d_visit_contacts(d.physics,contact,&c).status!=p::PhysicsStatus::ok||!c.valid||c.contacts!=bodies){
+            fprintf(stderr,"Contacts: %u/%u valid=%d\n",c.contacts,bodies,int(c.valid));break;
+        }
+        uint32_t checked=0;
+        for(uint32_t i=0;i<total;++i){
+            const auto &x=d.expected[i];if(!x.body.generation)continue;
+            const auto *t=static_cast<const s::GlobalTransform *>(e::ecs_get_const(d.ecs,x.body,scene.global));
+            const auto *v=static_cast<const p::Velocity2D *>(e::ecs_get_const(d.ecs,x.body,ids.velocity2d));
+            if(!t||!v||x.contacts!=1||fabsf(t->matrix.values[12]-x.x)>.03f||fabsf(t->matrix.values[13]-x.y)>.03f||
+               t->matrix.values[14]!=x.z||fabsf(v->linear.x)>.03f||fabsf(v->linear.y)>.03f||fabsf(v->angular)>.03f)break;
+            ++checked;
+        }
+        if(checked!=bodies){fprintf(stderr,"Verified bodies %u/%u\n",checked,bodies);break;}
+        const auto stats=p::physics2d_stats(d.physics);if(stats.bodies!=total||stats.faulted)break;
+        printf("Physics2D demo: dynamic=%u floors=%u ticks=%u floor_contacts=%u verified=%u core_bytes=%zu ECS_allocated_bytes=%zu fixed_step_p50_us=%.2f p95_us=%.2f\n",
+            bodies,rows,ticks,c.contacts,checked,stats.core_allocated_bytes,e::ecs_stats(d.ecs).allocated_bytes,percentile(d.samples,ticks,50),percentile(d.samples,ticks,95));
+        if(profile)printf("Profile: actual_backend_step_p50_us=%.2f adapter_p50_us=%.2f\n",percentile(d.solver,ticks,50),percentile(d.adapter,ticks,50));
+        ok=true;
+    }while(false);
+    if(!ok)fprintf(stderr,"Physics2D demo failed: %s\n",failure);
+    cleanup(d);return ok?0:1;
+}

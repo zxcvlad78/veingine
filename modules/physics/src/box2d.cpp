@@ -1,0 +1,177 @@
+#include "veingine/physics/box2d.hpp"
+#include <box2d/box2d.h>
+#include <stdlib.h>
+#include <math.h>
+#include <float.h>
+
+namespace veingine::physics {
+namespace {
+struct NativeWorld2D {
+    b2World *world{};
+    b2Body **bodies{};
+    uint32_t capacity{},velocity_iterations{},position_iterations{};
+    bool stepped{};
+};
+b2Vec2 native(Vec2 v){return {v.x,v.y};}
+Vec2 engine(b2Vec2 v){return {v.x,v.y};}
+b2BodyType native_motion(Motion m){
+    switch(m){case Motion::static_body:return b2_staticBody;case Motion::dynamic_body:return b2_dynamicBody;
+    case Motion::kinematic_body:return b2_kinematicBody;default:return b2_staticBody;}
+}
+uint32_t body_slot(const NativeWorld2D &w,b2Body *body){
+    const auto id=body->GetUserData().pointer;
+    if(!id||id>w.capacity||w.bodies[id-1]!=body)return UINT32_MAX;
+    return uint32_t(id-1);
+}
+bool matches_filter(const b2Filter &f,uint32_t group,uint32_t mask){
+    return (uint32_t(f.categoryBits)&mask)&&(uint32_t(f.maskBits)&group);
+}
+// Box2D owns the callback interfaces; these scoped adapters hold no engine
+// authority or heap allocation. Wake only native broad-phase neighbours on edits.
+struct WakeQuery final : b2QueryCallback {
+    b2Body *source{};
+    b2Filter filter{};
+    bool ReportFixture(b2Fixture *fixture) override {
+        auto *body=fixture->GetBody();
+        if(body!=source&&body->GetType()==b2_dynamicBody&&!body->IsAwake()&&
+           matches_filter(fixture->GetFilterData(),filter.categoryBits,filter.maskBits))body->SetAwake(true);
+        return true;
+    }
+};
+void wake_near(NativeWorld2D &w,b2Body *body){
+    if(!w.stepped)return;
+    for(auto *f=body->GetFixtureList();f;f=f->GetNext()){
+        WakeQuery query;query.source=body;query.filter=f->GetFilterData();
+        w.world->QueryAABB(&query,f->GetAABB(0));
+    }
+}
+void destroy(void *opaque){
+    auto *w=static_cast<NativeWorld2D *>(opaque);if(!w)return;
+    delete w->world;free(w->bodies);free(w);
+}
+void *create(const PhysicsConfig2D &config){
+    // Native 2.4 clamps per-tick displacement/rotation; do not silently
+    // approve authored velocity bounds above those intrinsic limitations.
+    const double seconds=double(config.fixed_step_ns)*1e-9;
+    if(config.limits.min_extent<b2_linearSlop||config.limits.max_linear_speed*seconds>b2_maxTranslation||
+       config.limits.max_angular_speed*seconds>b2_maxRotation)return nullptr;
+    auto *w=static_cast<NativeWorld2D *>(calloc(1,sizeof(NativeWorld2D)));
+    if(!w)return nullptr;
+    w->capacity=config.max_bodies;w->velocity_iterations=config.velocity_iterations;w->position_iterations=config.position_iterations;
+    w->bodies=static_cast<b2Body **>(calloc(config.max_bodies,sizeof(b2Body *)));
+    if(!w->bodies){destroy(w);return nullptr;}
+    try {w->world=new b2World(native(config.gravity));} catch(...){destroy(w);return nullptr;}
+    return w;
+}
+bool remove(void *opaque,uint32_t slot){
+    auto &w=*static_cast<NativeWorld2D *>(opaque);
+    if(slot>=w.capacity||!w.bodies[slot])return false;
+    try{wake_near(w,w.bodies[slot]);w.world->DestroyBody(w.bodies[slot]);w.bodies[slot]=nullptr;return true;}catch(...){return false;}
+}
+float density_for(const b2Shape &shape,const RigidBody2D &b){
+    if(b.motion!=Motion2D::dynamic_body)return 0;
+    b2MassData unit{};shape.ComputeMass(&unit,1);
+    const double density=double(b.mass)/unit.mass;
+    if(!isfinite(unit.mass)||unit.mass<=0||!isfinite(density)||density<FLT_MIN||density>FLT_MAX)return -1;
+    b2MassData actual{};shape.ComputeMass(&actual,float(density));
+    if(!isfinite(actual.mass)||actual.mass<=0||!isfinite(actual.I)||actual.I<=0)return -1;
+    return float(density);
+}
+bool add(void *opaque,uint32_t slot,const RigidBody2D &body,const Collider2D &collider,const BodyState2D &state){
+    auto &w=*static_cast<NativeWorld2D *>(opaque);
+    if(slot>=w.capacity||w.bodies[slot]||!rigid_body2d_valid(body)||!collider2d_valid(collider))
+        return false;
+    b2PolygonShape box;b2CircleShape circle;const b2Shape *shape{};
+    if(collider.shape==Shape2D::box){box.SetAsBox(collider.dimensions.x,collider.dimensions.y);shape=&box;}
+    else{circle.m_radius=collider.dimensions.x;shape=&circle;}
+    const float density=density_for(*shape,body);if(density<0)return false;
+    b2BodyDef def;def.type=native_motion(body.motion);def.position=native(state.pose.position);def.angle=state.pose.angle;
+    def.linearVelocity=native(state.velocity.linear);def.angularVelocity=state.velocity.angular;
+    def.linearDamping=body.linear_damping;def.angularDamping=body.angular_damping;def.userData.pointer=uintptr_t(slot)+1;
+    b2FixtureDef fixture;fixture.shape=shape;fixture.density=density;fixture.friction=body.friction;
+    fixture.restitution=body.restitution;fixture.filter.categoryBits=uint16_t(body.group);fixture.filter.maskBits=uint16_t(body.mask);
+    try {
+        auto *created=w.world->CreateBody(&def);if(!created)return false;w.bodies[slot]=created;
+        if(!created->CreateFixture(&fixture)){remove(&w,slot);return false;}
+        if(body.motion==Motion2D::dynamic_body&&
+           (!isfinite(created->GetMass())||created->GetMass()<=0||!isfinite(created->GetInertia())||created->GetInertia()<=0)){
+            remove(&w,slot);return false;
+        }
+        wake_near(w,created);return true;
+    }catch(...){if(w.bodies[slot])remove(&w,slot);return false;}
+}
+bool write(void *opaque,uint32_t slot,const BodyState2D &state,uint32_t changes){
+    auto &w=*static_cast<NativeWorld2D *>(opaque);if(slot>=w.capacity||!w.bodies[slot])return false;
+    auto *body=w.bodies[slot];
+    try{
+        const auto old=body->GetPosition();
+        const auto position=(changes&physics2d_write_position)?native(state.pose.position):old;
+        const float old_angle=body->GetAngle(),angle=(changes&physics2d_write_rotation)?state.pose.angle:old_angle;
+        const bool moved=position.x!=old.x||position.y!=old.y||angle!=old_angle;
+        if(moved){wake_near(w,body);body->SetTransform(position,angle);wake_near(w,body);}
+        if(body->GetType()!=b2_staticBody){
+            if(moved)body->SetAwake(true);
+            if(changes&physics2d_write_velocity){
+                body->SetLinearVelocity(native(state.velocity.linear));body->SetAngularVelocity(state.velocity.angular);
+            }
+        }
+        return true;
+    }catch(...){return false;}
+}
+bool read(void *opaque,uint32_t slot,BodyState2D *out){
+    auto &w=*static_cast<NativeWorld2D *>(opaque);if(slot>=w.capacity||!w.bodies[slot]||!out)return false;
+    auto *body=w.bodies[slot];
+    *out={{engine(body->GetPosition()),body->GetAngle()},{engine(body->GetLinearVelocity()),body->GetAngularVelocity()}};
+    return true;
+}
+bool step(void *opaque,float seconds){
+    auto &w=*static_cast<NativeWorld2D *>(opaque);
+    try{w.world->Step(seconds,int32(w.velocity_iterations),int32(w.position_iterations));w.stepped=true;return true;}catch(...){return false;}
+}
+bool apply(void *opaque,uint32_t slot,const Load2D &load){
+    auto &w=*static_cast<NativeWorld2D *>(opaque);
+    if(slot>=w.capacity||!w.bodies[slot]||w.bodies[slot]->GetType()!=b2_dynamicBody)return false;
+    auto &b=*w.bodies[slot];
+    if(load.force.x!=0||load.force.y!=0)b.ApplyForceToCenter(native(load.force),true);
+    if(load.torque!=0)b.ApplyTorque(load.torque,true);
+    if(load.impulse.x!=0||load.impulse.y!=0)b.ApplyLinearImpulseToCenter(native(load.impulse),true);
+    if(load.angular_impulse!=0)b.ApplyAngularImpulse(load.angular_impulse,true);
+    return true;
+}
+struct RayQuery final : b2RayCastCallback {
+    NativeWorld2D *w{};const Ray2D *ray{};BackendHit2D *out{};bool valid{true};
+    float ReportFixture(b2Fixture *fixture,const b2Vec2 &p,const b2Vec2 &n,float fraction) override {
+        if(!matches_filter(fixture->GetFilterData(),ray->group,ray->mask))return -1;
+        const auto slot=body_slot(*w,fixture->GetBody());
+        if(slot==UINT32_MAX){valid=false;return 0;}
+        if(!out->hit||fraction<out->fraction||
+           (fraction==out->fraction&&slot<out->slot))*out={slot,fraction,engine(p),engine(n),true};
+        return fraction;
+    }
+};
+bool raycast(void *opaque,const Ray2D &ray,BackendHit2D *out){
+    auto &w=*static_cast<NativeWorld2D *>(opaque);if(!out)return false;
+    *out={};RayQuery cb;cb.w=&w;cb.ray=&ray;cb.out=out;
+    try{w.world->RayCast(&cb,native(ray.from),native(ray.to));return cb.valid;}catch(...){return false;}
+}
+bool contacts(void *opaque,BackendContactVisitor2D visitor,void *user){
+    auto &w=*static_cast<NativeWorld2D *>(opaque);if(!visitor)return false;
+    for(auto *c=w.world->GetContactList();c;c=c->GetNext()){
+        if(!c->IsTouching()||!c->IsEnabled())continue;
+        const auto a=body_slot(w,c->GetFixtureA()->GetBody()),b=body_slot(w,c->GetFixtureB()->GetBody());
+        if(a==UINT32_MAX||b==UINT32_MAX)return false;
+        const auto *m=c->GetManifold();b2WorldManifold world{};c->GetWorldManifold(&world);
+        for(int32 i=0;i<m->pointCount;++i){
+            if(world.separations[i]>0)continue;
+            const BackendContact2D p{a,b,engine(world.points[i]),engine(world.normal),world.separations[i],m->points[i].normalImpulse};
+            if(!visitor(user,p))return true;
+        }
+    }
+    return true;
+}
+}
+Backend2D box2d_backend(){
+    return {physics_backend2d_abi,sizeof(Backend2D),physics2d_rays|physics2d_contacts|physics2d_loads,
+        create,destroy,add,remove,write,read,step,raycast,contacts,apply};
+}
+} // namespace veingine::physics

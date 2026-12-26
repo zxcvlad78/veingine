@@ -42,7 +42,7 @@ A test-enabled aggregate build checks the actual acyclic CMake module graph and 
 | ecsdb / veingine::ecsdb | canonical ECS composition, diagnostics, Lua, trusted native C ABI/shared-library host and optional managed .NET host ([docs](docs/ecsdb.md#managed-c-scripts)) | schema, algorithm, script |
 | spatial / veingine::spatial | bounded XZ point index, stable exact radius queries and read-only job visitors | none |
 | scene / veingine::scene | ECS local/global transforms and hierarchy | ecs |
-| physics / veingine::physics (optional) | ECS fixed-step rigid bodies, actual collision queries, bounded contact lifecycle, point/fixed constraints, AssetServer convex hulls/static triangle BVH, ECS-authored compounds and typed backend contract | scene, assets, algorithm, optional Bullet |
+| physics / veingine::physics (optional) | ECS fixed-step rigid bodies, actual collision queries, bounded 3D contact lifecycle, point/fixed constraints, AssetServer convex hulls/static triangle BVH, ECS-authored compounds, independent native 2D/3D backends and typed contracts | scene, assets, algorithm, optional Bullet and Box2D 2.4 |
 | level / veingine::level | authored ECS level, stable entity IDs, component operations, history, portable level codec and scoped transform preview | scene, schema |
 | ui / veingine::ui | ECS Node tree, layout, interaction and draw primitives, UTF-8/font atlas | ecs, FreeType, no GL |
 | ui_gl / veingine::ui_gl | single-upload GL backend, clipped command batches | ui, graphics |
@@ -124,7 +124,7 @@ Current tested platform: Arch Linux x86_64, SDL3, OpenGL 3.3, GLEW, LuaJIT.
 - [Jobs](docs/jobs.md): bounded worker pool, independent ranges, serial/parallel policy.
 - [AssetServer](docs/assets.md): custom typed loader registration, async I/O and owner finalize, ECS AssetHandle, reload and measured memory/performance. Run `build/examples/assets/veingine_assets_demo`.
 - [ECS](docs/ecs.md): generational entities, hybrid storage, bulk spawn and batch queries.
-- [Physics](docs/physics.md): optional real Bullet 3D backend, ECS rigid bodies, fixed-step sync, physics presets and runnable example.
+- [Physics 3D](docs/physics.md) / [Physics 2D](docs/physics2d.md): independently selectable Bullet and Box2D 2.4 backends, ECS-owned physical state, fixed-step synchronization, CPU presets and runnable examples.
 - [Spatial](docs/spatial.md): bounded point snapshot and local radius queries.
 - [Schema](docs/schema.md): typed project descriptors; [Level](modules/level/include/veingine/level/document.hpp): reusable ECS-authored level model, codec and history, no dependency on the editor.
 - [ECS UI](docs/ui_tree.md): Bevy-inspired typed components and retained tree. Run `build/examples/ui/veingine_ui_demo`.

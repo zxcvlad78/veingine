@@ -1,16 +1,10 @@
 #pragma once
 #include "veingine/physics/backend.hpp"
+#include "veingine/physics/result.hpp"
 
 namespace veingine::physics {
 
 struct PhysicsWorld;
-enum class PhysicsStatus : uint8_t {
-    ok,invalid,invalid_body,invalid_transform,capacity,backend_failed,faulted,stale,unsupported,busy,invalid_load,contact_capacity,invalid_constraint,constraint_capacity,invalid_mesh,mesh_capacity,invalid_compound,compound_capacity
-};
-struct PhysicsResult {
-    PhysicsStatus status{};
-    ecs::EcsEntity entity{}; // actual offending body when there is one
-};
 struct PhysicsStats {
     uint32_t bodies{},capacity{};
     size_t core_allocated_bytes{}; // excludes third-party backend's internal memory
@@ -64,6 +58,5 @@ PhysicsResult physics_visit_contacts(PhysicsWorld *,PhysicsContactVisitor,void *
 PhysicsResult physics_visit_contact_events(PhysicsWorld *,PhysicsContactEventVisitor,void *);
 uint32_t physics_capabilities(const PhysicsWorld *);
 PhysicsStats physics_stats(const PhysicsWorld *);
-const char *physics_status_text(PhysicsStatus);
 
 } // namespace veingine::physics
