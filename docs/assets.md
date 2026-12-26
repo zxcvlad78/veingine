@@ -176,3 +176,31 @@ measured budgets and tests before adding abstraction.
 `veingine/assets/raw_bytes.hpp` provides `raw_bytes_asset_loader()` and immutable `RawBytes {const uint8_t *bytes; size_t size;}`. Register it with AssetServer when an owner-side consumer needs unparsed source content, e.g. a font face. Decode copies the validated `AssetInput` into one arena allocation (header and bytes); empty input is represented by null bytes and size zero. The loader declares a distinct payload type, uses the existing global budget and owner lifetime, and needs neither backend finalization nor a custom destructor. Do not retain the pointer through release, pump, reload or server destruction. Failed reload preserves the earlier revision; failed initial decode releases source/arena storage (the live entry key remains until its final release).
 
 Veinbash requests a rooted `.ttf` through this loader, passes the resident view to `ui_font_build_memory` synchronously, releases the temporary font source and only then creates a world borrowing immutable scenario data. No direct file read in the game client. Tests verify typed registration, independent input ownership, empty and binary sources, reload, budget refusal and final payload reclamation.
+
+## Portable typed asset references
+
+A portable ECS schema field can declare `asset:KIND`. Its value is a
+normalized relative UTF-8 path; any variant is a separately authored field.
+The stable kind is an ASCII identifier, not a native loader index or an
+inference from a filename extension. The asset kind catalog copies and sorts
+its caller-supplied bindings within an explicit aggregate key-byte budget.
+It validates Server ownership, exact type tag and registered loader context.
+Different consumers may map the same kind to different registered types (e.g.
+CPU collision geometry and GPU presentation meshes); there is intentionally no
+global default loader. Catalogs borrow the AssetServer and own no asset leases.
+
+The schema `asset_reference_request` helper checks the descriptor, path and
+catalog binding before acquiring one ordinary strong native reference to the
+disk or mounted-pack asset. An empty optional path is unassigned, unknown
+kind and incorrect native type are distinct errors, and a failed request
+does not overwrite the caller's lease. Loading is asynchronous:
+`asset_reference_ready` validates the exact owner, type, path and variant,
+then returns ready metadata without retaining or exposing a raw payload.
+A previously ready revision remains valid during a pending/failed reload.
+A memory asset using the same textual key is not a file/pack reference.
+After use the owner thread releases through `asset_reference_release`, which
+checks the precise native type and clears the lease only on success. A lease is
+explicitly owned: do not copy it as an additional reference, and never
+serialize a native handle. The catalog must outlive its lease users and the
+server must outlive the catalog. See [ECSDB](ecsdb.md) and
+[physics](physics.md) for the actual schema/physics integration.

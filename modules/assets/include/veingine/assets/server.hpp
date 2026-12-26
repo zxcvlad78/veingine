@@ -39,6 +39,8 @@ AssetStatus asset_retain(AssetServer *, AssetHandle);
 // drains. A key hit may revive the job with a new generation. Queued work
 // skips or running work discards its result; callbacks aren't forcibly interrupted.
 AssetStatus asset_release(AssetServer *, AssetHandle);
+// As above, but also check the exact registered type before changing references.
+AssetStatus asset_release_typed(AssetServer *, AssetHandle, AssetTypeId expected);
 // Owner-thread immutable resident lease. Requires exact type, ready state and
 // no in-flight load/reload; success owns one additional reference and prevents
 // reload/reload_memory until matching unpin. The returned pointer and nested
@@ -61,6 +63,9 @@ AssetStatus asset_info(const AssetServer *, AssetHandle, AssetInfo *);
 // Exact canonical key (not a lookup or normalization), including variant and
 // native type. Works for a live memory or disk entry; caller selects the source.
 bool asset_matches_key(const AssetServer *,AssetHandle,AssetTypeId,const char *,size_t,uint64_t variant);
+// For portable file references, require the disk/packed identity as well.
+// A memory entry with identical type/key/variant is a distinct asset.
+bool asset_matches_file_key(const AssetServer *,AssetHandle,AssetTypeId,const char *,size_t,uint64_t variant);
 // Owner or read-only phase, like get/info. Does not lock worker queues.
 AssetStats asset_stats(const AssetServer *);
 // Changes on publication or final release of a ready asset. Zero denotes

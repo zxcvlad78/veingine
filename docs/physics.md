@@ -896,3 +896,20 @@ Upstream: [Bullet Physics SDK](https://github.com/bulletphysics/bullet3),
 separate future candidate under its MIT license, is documented at
 [Jolt Physics](https://github.com/jrouwe/JoltPhysics). No upstream sources
 are vendored into this project.
+
+### Typed authored collider asset sources
+
+`veingine/physics/asset_sources.hpp` provides cold-path preparation and
+binding for the existing reflected `MeshColliderSource3D` and
+`ChainColliderSource2D` components. Build a consumer-local kind catalog using
+the real CPU loader tag/context and pass the exact AssetTypeId configured on
+the target physics world. `collider_source_request` resolves the source path
+and variant through its actual schema; after AssetServer publishes the data,
+`collider_source_bind` validates the lease and writes only the source's native
+handle. Commit the source component and keep the strong lease alive until all
+borrowers are finished. A failed or pending bind leaves the component unchanged.
+Neither source helper releases an older borrowed handle automatically. This is
+not a per-body lookup; the physics shape cache and reload semantics are
+unchanged. Both a native Bullet convex mesh and a Box2D chain can be prepared
+from disk or a mounted VNGPCK in independently configured worlds. No asset
+parsing or path inference is introduced in the solver.

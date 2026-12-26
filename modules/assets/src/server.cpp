@@ -473,7 +473,7 @@ AssetStatus asset_retain(AssetServer *s, AssetHandle h) {
     ++s->slots[h.slot].references;
     return ASSET_OK;
 }
-AssetStatus asset_release(AssetServer *s, AssetHandle h) {
+static AssetStatus release_reference(AssetServer *s, AssetHandle h, const AssetTypeId *expected) {
     if (!s)
         return ASSET_INVALID;
     if (!detail::owner(s))
@@ -481,6 +481,8 @@ AssetStatus asset_release(AssetServer *s, AssetHandle h) {
     if (!lookup(s, h))
         return ASSET_STALE;
     auto &slot = s->slots[h.slot];
+    if (expected && (expected->owner != s->owner || expected->index != slot.type))
+        return ASSET_INVALID;
     if (slot.references == slot.pins)
         return ASSET_INVALID;
     if (!--slot.references) {
@@ -494,6 +496,12 @@ AssetStatus asset_release(AssetServer *s, AssetHandle h) {
             __atomic_store_n(&s->work[slot.work].cancel_requested, true, __ATOMIC_RELEASE);
     }
     return ASSET_OK;
+}
+AssetStatus asset_release(AssetServer *s, AssetHandle h) {
+    return release_reference(s,h,nullptr);
+}
+AssetStatus asset_release_typed(AssetServer *s, AssetHandle h, AssetTypeId expected) {
+    return release_reference(s,h,&expected);
 }
 AssetStatus asset_pin_ready(AssetServer *s, AssetHandle h, AssetTypeId expected,const void **out) {
     if (!s || !out)
@@ -568,11 +576,20 @@ AssetStatus asset_info(const AssetServer *s, AssetHandle h, AssetInfo *out) {
         slot->error};
     return ASSET_OK;
 }
-bool asset_matches_key(const AssetServer *s,AssetHandle h,AssetTypeId type,const char *key,size_t size,uint64_t variant) {
+namespace {
+bool matches_key(const AssetServer *s,AssetHandle h,AssetTypeId type,const char *key,size_t size,
+                 uint64_t variant,bool file_only){
     const auto *slot=lookup(s,h);
     if(!slot||!valid_type(s,type)||slot->type!=type.index||!key)return false;
     const auto &m=s->meta[h.slot];
-    return size==m.length&&variant==m.variant&&!memcmp(m.key,key,size);
+    return (!file_only||!m.memory)&&size==m.length&&variant==m.variant&&!memcmp(m.key,key,size);
+}
+}
+bool asset_matches_key(const AssetServer *s,AssetHandle h,AssetTypeId type,const char *key,size_t size,uint64_t variant){
+    return matches_key(s,h,type,key,size,variant,false);
+}
+bool asset_matches_file_key(const AssetServer *s,AssetHandle h,AssetTypeId type,const char *key,size_t size,uint64_t variant){
+    return matches_key(s,h,type,key,size,variant,true);
 }
 uint64_t asset_ready_revision(const AssetServer *s) { return s ? s->ready_revision : 0; }
 AssetStats asset_stats(const AssetServer *s) {

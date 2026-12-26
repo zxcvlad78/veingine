@@ -224,3 +224,16 @@ The Linux x86-64 path is tested with the actual .NET SDK 10.0.405/runtime
 not yet certified. Official API reference:
 [Microsoft native hosting](https://learn.microsoft.com/en-us/dotnet/core/tutorials/netcore-hosting)
 and [UnmanagedCallersOnly](https://learn.microsoft.com/en-us/dotnet/api/system.runtime.interopservices.unmanagedcallersonlyattribute?view=net-10.0).
+
+### Asset reference resolution
+
+The portable data path remains the existing typed property in the component
+schema (`asset:KIND` text plus a separately declared variant when needed).
+Lua authoring, ECSDB and its wire representation do not serialize native
+AssetServer type IDs, server ownership tokens, generations or handles.
+A native consumer supplies its own immutable kind catalog as described in
+[Assets](assets.md); the schema resolves and validates a strong lease against
+the same authored metadata, independent of the original ECS world or the
+receiving component layout. The receiving native consumer can then bind only
+a matching ready asset. This is a shared native resolution API, not an
+automatic Lua/C#/network asset download or scripting-host binding.

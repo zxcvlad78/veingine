@@ -2,6 +2,7 @@
 #include "veingine/schema/asset.hpp"
 #include "veingine/schema/registry.hpp"
 #include "veingine/assets/file.hpp"
+#include "veingine/assets/kinds.hpp"
 #include <errno.h>
 #include <float.h>
 #include <inttypes.h>
@@ -180,7 +181,7 @@ bool valid_asset_path(const char *text,size_t n) {
 bool valid_property_text(const Property &p,const char *text,size_t *length){
     size_t n{};
     if(!valid_text(text,p.text_capacity,&n)||
-       (p.asset_kind&&(!key_valid(p.asset_kind)||!valid_asset_path(text,n))))return false;
+       (p.asset_kind&&(!assets::asset_kind_key_valid(p.asset_kind,strlen(p.asset_kind))||!valid_asset_path(text,n))))return false;
     if(length)*length=n;
     return true;
 }
@@ -230,7 +231,7 @@ bool schema_valid(const Schema &s) {
     for (uint32_t i = 0; i < s.property_count; ++i) {
         const auto &p = s.properties[i];
         const Width w = width(p);
-        if (!key_valid(p.key) || !label_valid(p.label) || (p.asset_kind&&!key_valid(p.asset_kind)) || !w.size || p.offset > d.size ||
+        if (!key_valid(p.key) || !label_valid(p.label) || (p.asset_kind&&!assets::asset_kind_key_valid(p.asset_kind,strlen(p.asset_kind))) || !w.size || p.offset > d.size ||
             w.size > d.size - p.offset || p.offset % w.alignment || d.alignment < w.alignment ||
             !valid_initial(p, s.initial)) {
             ok = false;
