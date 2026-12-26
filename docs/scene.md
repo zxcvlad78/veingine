@@ -28,9 +28,10 @@ Uses the same SceneComponents supplied by caller. Register once:
   remove a render component immediately excludes from next frame.
 
 After hierarchy_update, renderer2d::render_draw or renderer3d::render_draw queries current entity
-columns directly. Screen bounds/frustum culling; bounded scratch; a
-no-sort fast path, otherwise the shared allocation-free algorithm heapsort. 2D preserves painter
-order and groups adjacent same texture/blend. 3D groups compatible *opaque*
+columns directly. Screen bounds/frustum culling; bounded scratch; an
+already-ordered fast path and shared allocation-free sorting algorithms.
+2D preserves total painter order with in-place unsigned 64-bit radix sort
+and groups only adjacent same texture/blend. 3D groups compatible *opaque*
 mesh/material/frame data into instanced draw calls. AssetServer is borrowed by each renderer; resolve typed handles at extraction. Missing assets are skipped and counted as unavailable. Resource ownership
 remains explicit: meshes, textures, shaders, device/context, and shadow
 targets must stay live. The caller binds target and configures 3D pass
@@ -106,6 +107,49 @@ before/after raw readbacks of both sorted and scrambled 512x512 scenes
 matched all 1,048,576 RGBA bytes, with one instanced draw. Actual texture
 lookups fell from 100,000 to one for a single atlas. These are isolated
 software-GL ECS sprite measurements, not owner GPU FPS or full RTS units.
+
+### Total painter-key sorting
+
+The ECS 2D query has a unique live entity index per row. The total order
+is signed authored `Sprite2D::order` then ascending entity index, regardless
+of archetype traversal or row migration. Pack the sign-bit-flipped order
+into the high 32 bits and the entity index into the low 32 bits of an
+unsigned key (computed, not stored). The shared radix distribution sorts in place; because these keys are unique there
+are no equal-key ordering ambiguities. A sorted input skips all permutation
+work. The algorithm uses at most eight byte levels with fixed 256-entry
+counter arrays and a small-bucket comparison-sort fallback, without
+a second N-element buffer. Sprite payload cycles and adjacent material
+runs are unchanged; sorting never groups nonadjacent transparent sprites.
+
+Actual 100,000 scrambled same-atlas ECS sprites, three interleaved runs
+(45 measured frames, 10 warmups) on Cloud SDL/OpenGL llvmpipe:
+baseline heap / candidate three-way grouping / retained unsigned64 radix
+submit p50 medians 90.646 / 78.315 / 70.267 ms, p95 114.047 / 97.071 /
+87.691 ms. Already ordered p50 51.953 / 51.249 / 51.277 ms, p95 62.600 /
+66.992 / 70.590 ms (variable cloud, no sorted speed claim). Separate
+temporary phase timestamps in two counterbalanced runs isolate actual sort
+p50 18.313 / 17.429 ms before vs 4.042 / 3.917 ms after; already ordered
+sort ~0.10–0.11 ms. Exact RGBA8 before/after, one draw/one texture lookup,
+7,600,080 bytes of renderer scratch throughout. Not actual owner GPU or
+full-game FPS, and 100k is not a 60Hz claim.
+Actual 512 overlapping alpha/additive sprites on 3 real textures, including
+signed extremes/ties, archetype migrations and live order changes, match
+independent per-sprite ordered GL draws exactly; reversed order changes
+3,136 actual pixels in each of two frames, 448/475 adjacent batches.
+
+The independent benchmark also supports authored sparse and reflected,
+nonuniformly scaled, rotated poses:
+
+```sh
+./out/ecs2d/veingine_ecs_scene2d --sprites 100000 --visible 1000 --mixed-pose --scrambled-order --frames 45 --rgba sparse.rgba
+```
+
+With 1,000 visible and 99,000 genuinely offscreen rows, finite signed-axis
+comparison-only culling was tested as an alternative to min/max. Sparse
+median submit 12.306→11.852 ms, but mixed dense median 76.570→86.050 ms.
+The candidate was reverted; existing culling stays intact. The actual
+mixed-frame checks and exact viewport/negative-axis boundary regressions
+remain, including fail-closed invalid offscreen sprite/matrix checks.
 
 ## ECS 3D per-instance appearance
 
@@ -196,7 +240,8 @@ input is untouched. The smaller side is recursive, the larger side is a
 loop, with heap-sort fallback at the depth limit. The record arrays,
 instance payloads and allocation budgets are unchanged. Ordering within
 equivalent keys remains unspecified, as with the previous unstable sort.
-This is not a transparency sorter; the 2D painter-order path is unchanged.
+This is not a transparency sorter; 2D instead uses the total painter key
+described in the ECS 2D section.
 
 To exercise actual independently uploaded mesh/texture variants with
 interleaved ECS instances, including the depth-only shadow target:

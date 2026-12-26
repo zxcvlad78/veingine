@@ -3,7 +3,7 @@
 #include "veingine/ecs/query.hpp"
 #include "veingine/graphics/asset.hpp"
 #include "veingine/graphics/detail/error.hpp"
-#include "veingine/algorithm/heap_sort.hpp"
+#include "veingine/algorithm/radix_sort.hpp"
 #include "veingine/graphics/texture.hpp"
 #include "veingine/renderer2d/camera.hpp"
 #include "veingine/scene/visibility.hpp"
@@ -203,8 +203,10 @@ bool render_draw(RenderScratch *r, ecs::EcsWorld *w, const RenderComponents &ids
     }
     if (status != ecs::ECS_END)
         return graphics::detail::render_fail(error, "stale sprite query");
-    const bool sorted = algorithm::heap_sort(r->sprites, count, [](const SpriteKey &a, const SpriteKey &b) {
-        return a.order != b.order ? a.order < b.order : a.entity_index < b.entity_index;
+    const bool sorted = algorithm::radix_sort_u64(r->sprites, count, [](const SpriteKey &key) {
+        // Flip the sign bit so the unsigned high word follows signed
+        // authored order; unique entity index retains the total painter key.
+        return (uint64_t(uint32_t(key.order)^0x80000000u)<<32)|key.entity_index;
     });
     if(sorted)reorder_instances(*r,count);
     const auto *instances=r->sprite_instances;

@@ -36,16 +36,19 @@ bool ready(a::AssetServer *server,a::AssetHandle h){
 }
 }
 int main(int argc,char **argv){
-    uint32_t count=10000,frames=30,side=512;bool scrambled=false;const char *capture=nullptr;
+    uint32_t count=10000,frames=30,side=512,visible=0;bool scrambled=false,mixed_pose=false;const char *capture=nullptr;
     for(int i=1;i<argc;++i){
         if(!strcmp(argv[i],"--scrambled-order"))scrambled=true;
+        else if(!strcmp(argv[i],"--mixed-pose"))mixed_pose=true;
+        else if(!strcmp(argv[i],"--visible")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&visible)||!visible)return 2;}
         else if(!strcmp(argv[i],"--rgba")&&i+1<argc)capture=argv[++i];
         else if(!strcmp(argv[i],"--sprites")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&count))return 2;}
         else if(!strcmp(argv[i],"--frames")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],1000,&frames))return 2;}
         else if(!strcmp(argv[i],"--size")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],2048,&side))return 2;}
         else return 2;
     }
-    if(!count||!frames||!side)return 2;
+    if(!count||!frames||!side||visible>count)return 2;
+    if(!visible)visible=count;
     p::Window window{};p::WindowError we{};g::RenderError error{};
     if(!p::window_open(&window,{"ECS sprite submission benchmark",int(side),int(side),3,3,0,true,false},&we)){
         fprintf(stderr,"%s\n",we.message);return 1;
@@ -74,14 +77,26 @@ int main(int argc,char **argv){
         if(e::ecs_spawn(world,{&ids.camera,1},&camera)!=e::ECS_OK||
             e::ecs_set(world,camera,ids.camera,&camera_value)!=e::ECS_OK)break;
         failure="bulk spawn and hierarchy";
-        const uint32_t width=uint32_t(ceil(sqrt(double(count))));const float spacing=float(side)/width;
+        const uint32_t width=uint32_t(ceil(sqrt(double(visible))));const float spacing=float(side)/width;
         r::Sprite2D sprite{};sprite.size={spacing*.96f,spacing*.96f};sprite.tint[0]=.8f;sprite.tint[1]=.4f;sprite.tint[2]=.2f;
         sprite.texture=texture;
+        if(mixed_pose){sprite.anchor={.5f,.5f};sprite.size={spacing*.7f,spacing*.7f};}
         const void *values[]{&sprite};
         if(e::ecs_spawn_many_values(world,{&ids.sprite,1},values,count,entities)!=e::ECS_OK)break;
         bool positioned=true;
         for(uint32_t i=0;i<count;++i){
-            s::Transform transform{};transform.translation={float(i%width)*spacing,float(i/width)*spacing,0};
+            const uint32_t cell=i%visible;
+            s::Transform transform{};
+            transform.translation={float(cell%width)*spacing,float(cell/width)*spacing,0};
+            if(i>=visible)transform.translation.x+=float(side)*2;
+            if(mixed_pose){
+                // Centered, reflected, nonuniformly scaled and rotated
+                // finite sprites fit their assigned visible/offscreen cells.
+                transform.translation.x+=spacing*.5f;transform.translation.y+=spacing*.5f;
+                const float angle=float(i%17)*.13f;
+                transform.rotation={0,0,sinf(angle*.5f),cosf(angle*.5f)};
+                transform.scale={i%2?-.7f:.8f,i%3?.8f:-.6f,1};
+            }
             if(e::ecs_set(world,entities[i],scene.local,&transform)!=e::ECS_OK){positioned=false;break;}
             if(scrambled){
                 auto authored=sprite;
@@ -106,7 +121,7 @@ int main(int argc,char **argv){
             g::render_finish();
             if(!ex::elapsed_ns(start,&elapsed))break;
             const auto stats=r::render_stats(scratch);
-            if(stats.submitted!=count||stats.culled||stats.unavailable||stats.draw_calls!=1||stats.texture_lookups!=1)break;
+            if(stats.submitted!=visible||stats.culled!=count-visible||stats.unavailable||stats.draw_calls!=1||stats.texture_lookups!=1)break;
             if(frame>=warmup){samples[frame-warmup]=submit;complete[frame-warmup]=elapsed;}
         }
         if(frame!=frames+warmup)break;
@@ -129,9 +144,9 @@ int main(int argc,char **argv){
         qsort(samples,frames,sizeof(uint64_t),ex::compare_samples<uint64_t>);
         qsort(complete,frames,sizeof(uint64_t),ex::compare_samples<uint64_t>);
         const auto stats=r::render_stats(scratch);
-        printf("ECS 2D: sprites=%u frames=%u scrambled=%u draw_calls=%u texture_lookups=%u colored_pixels=%u checksum=%016llx scratch_bytes=%zu "
+        printf("ECS 2D: sprites=%u visible=%u frames=%u scrambled=%u mixed=%u draw_calls=%u texture_lookups=%u colored_pixels=%u checksum=%016llx scratch_bytes=%zu "
             "submit_p50_ms=%.3f p95_ms=%.3f complete_p50_ms=%.3f p95_ms=%.3f\n",
-            count,frames,unsigned(scrambled),stats.draw_calls,stats.texture_lookups,colored,(unsigned long long)checksum,stats.allocated_bytes,
+            count,visible,frames,unsigned(scrambled),unsigned(mixed_pose),stats.draw_calls,stats.texture_lookups,colored,(unsigned long long)checksum,stats.allocated_bytes,
             double(samples[ex::percentile_index(frames,50)])/1e6,double(samples[ex::percentile_index(frames,95)])/1e6,
             double(complete[ex::percentile_index(frames,50)])/1e6,double(complete[ex::percentile_index(frames,95)])/1e6);
         ok=true;
