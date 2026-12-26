@@ -4,6 +4,7 @@
 #include "veingine/graphics/texture.hpp"
 #include "veingine/graphics/texture_array.hpp"
 #include "veingine/renderer3d/mesh.hpp"
+#include "veingine/renderer3d/camera.hpp"
 #include "veingine/renderer3d/skin.hpp"
 
 namespace veingine::renderer3d {
@@ -101,6 +102,7 @@ struct LitProgram {
     int skin_enabled{}, skin_palette{};
     int alpha_cutoff{}, double_sided{}, layer_control{}, control_bounds{}, control_strength{};
     int normal_motion{},normal_phase{},bend_params{},bend_wave{};
+    int cascade_count{},cascade_matrices{},cascade_far{},cascade_eye{},cascade_forward{},cascade_near{};
 };
 struct Material3D {
     const graphics::Texture *albedo;
@@ -136,11 +138,21 @@ struct DirectionalLightParams {
     float ambient[3];
     EnvironmentLight environment{};
 };
+// Explicit shader budget (GLSL 3.3); each cascade is one square tile in a
+// horizontal depth atlas. Depths are camera-space world units, not NDC.
+inline constexpr uint32_t max_shadow_cascades = 4;
+struct ShadowCascades {
+    uint32_t count{};
+    Vec3 eye{}, forward{};
+    float near_depth{}, far_depth[max_shadow_cascades]{};
+    Matrix4 matrices[max_shadow_cascades]{};
+};
 struct DirectionalShadow {
     const graphics::RenderTarget *target; // completed depth-only render
     float view_projection[16];
     float bias;
     uint32_t pcf_radius{}; // Depth texels, 0=hard, 1=3x3; maximum 4=9x9.
+    const ShadowCascades *cascades{}; // optional borrowed camera-slice metadata
 };
 bool lit_program_create(LitProgram *, graphics::RenderError *);
 void lit_program_destroy(LitProgram *);

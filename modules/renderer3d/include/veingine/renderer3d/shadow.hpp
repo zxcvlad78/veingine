@@ -26,6 +26,17 @@ bool shadow_ground_extent(float *out, const View3D &, float logical_width, float
                           float playable_top, float playable_bottom, float ground_y, Vec3 center,
                           float caster_margin, float max_extent);
 
+// Authored increasing slice end depths, camera near plane is the first
+// start. Last end may be less than camera far: beyond it no shadow is sampled.
+// Caster extension is metres toward the sun; margin is radial metres.
+struct CascadeShadowView {
+    uint32_t count{};
+    float far_depth[max_shadow_cascades]{};
+    float caster_extension{}, margin{}, bias{};
+    bool stabilize{};
+};
+bool shadow_cascade_fit(ShadowCascades *, const View3D &, Vec3 towards_light,
+                        const CascadeShadowView &, int tile_resolution);
 struct ShadowPass;
 // Owns a depth-only render target, shadow program and bounded scratch.
 // All GL operations require the creating context on its owner thread; the
@@ -33,7 +44,8 @@ struct ShadowPass;
 ShadowPass *shadow_create(uint32_t max_visible, int resolution, const assets::AssetServer *,
                           assets::AssetTypeId mesh_type, assets::AssetTypeId texture_type,
                           graphics::RenderError *, assets::AssetTypeId material_type = {},
-                          uint32_t max_skinned = 0,uint32_t material_cache_entries = 0);
+                          uint32_t max_skinned = 0,uint32_t material_cache_entries = 0,
+                          uint32_t cascade_count = 1);
 void shadow_destroy(ShadowPass *);
 // Call after hierarchy update. Uses authoritative ECS renderables and the
 // light's transformed +Z axis, not a second scene. Mesh frame/instance caches
@@ -43,6 +55,11 @@ void shadow_destroy(ShadowPass *);
 // excludes skinned casters; provide a sufficient explicit capacity to draw them.
 bool shadow_draw(ShadowPass *, ecs::EcsWorld *, const RenderComponents &, ecs::EcsEntity light,
                  const ShadowView &, graphics::RenderError *, double visual_seconds=0,const PbrWind *wind=nullptr);
+// Optional atlas pass; create with matching cascade_count >= 2. Staging
+// buffers are reused sequentially. Stats sum actual tile submissions.
+bool shadow_draw_cascades(ShadowPass *, ecs::EcsWorld *, const RenderComponents &, ecs::EcsEntity light,
+                          const View3D &, const CascadeShadowView &, graphics::RenderError *,
+                          double visual_seconds=0,const PbrWind *wind=nullptr);
 // Borrowed completed resource for render_draw/lit_draw. Null before a
 // successful pass or after a failed attempt. Expires on next draw/destroy.
 const DirectionalShadow *shadow_result(const ShadowPass *);

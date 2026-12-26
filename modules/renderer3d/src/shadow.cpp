@@ -144,7 +144,7 @@ constexpr GLenum changed_enables[]{
     GL_RASTERIZER_DISCARD, GL_DEPTH_CLAMP, GL_POLYGON_OFFSET_FILL, GL_SAMPLE_ALPHA_TO_COVERAGE,
     GL_SAMPLE_COVERAGE,    GL_SAMPLE_MASK};
 struct SavedState {
-    GLint read{}, draw{}, viewport[4]{}, program{}, vao{}, array{}, depth_func{}, polygon_mode[2]{};
+    GLint read{}, draw{}, viewport[4]{}, scissor[4]{}, program{}, vao{}, array{}, depth_func{}, polygon_mode[2]{};
     GLboolean depth_mask{}, enabled[sizeof(changed_enables) / sizeof(changed_enables[0])]{};
     GLdouble depth_range[2]{}, depth_clear{};
     GLint active_texture{}, texture0{}, palette10{};
@@ -155,6 +155,7 @@ bool save_state(SavedState &s, graphics::RenderError *e) {
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &s.read);
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &s.draw);
     glGetIntegerv(GL_VIEWPORT, s.viewport);
+    glGetIntegerv(GL_SCISSOR_BOX, s.scissor);
     glGetIntegerv(GL_CURRENT_PROGRAM, &s.program);
     glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &s.vao);
     glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &s.array);
@@ -181,9 +182,9 @@ bool save_state(SavedState &s, graphics::RenderError *e) {
             s.clip_mask |= UINT64_C(1) << i;
     return gl_ok(e, "shadow clip state capture");
 }
-void setup(const graphics::RenderTarget &target, const SavedState &state) {
+void setup(const graphics::RenderTarget &target, const SavedState &state, int tile, int tiles) {
     graphics::target_bind(&target);
-    glViewport(0, 0, target.width, target.height);
+    glViewport(tile * target.height, 0, target.height, target.height);
     for (auto cap : changed_enables)
         glDisable(cap);
     for (GLint i = 0; i < state.clip_count; ++i)
@@ -195,12 +196,17 @@ void setup(const graphics::RenderTarget &target, const SavedState &state) {
     glDepthRange(0, 1);
     glClearDepth(1);
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+    if (tiles > 1) {
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(tile * target.height, 0, target.height, target.height);
+    }
     glClear(GL_DEPTH_BUFFER_BIT);
 }
 bool restore(const SavedState &s, graphics::RenderError *e) {
     glBindFramebuffer(GL_READ_FRAMEBUFFER, GLuint(s.read));
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, GLuint(s.draw));
     glViewport(s.viewport[0], s.viewport[1], s.viewport[2], s.viewport[3]);
+    glScissor(s.scissor[0], s.scissor[1], s.scissor[2], s.scissor[3]);
     glUseProgram(GLuint(s.program));
     glBindVertexArray(GLuint(s.vao));
     glBindBuffer(GL_ARRAY_BUFFER, GLuint(s.array));
@@ -304,7 +310,7 @@ bool shadow_view_projection(Matrix4 *out, Vec3 towards, const ShadowView &v, int
     return true;
 }
 struct ShadowPass {
-    uint32_t max{}, max_skinned{};
+    uint32_t max{}, max_skinned{}, tiles{};
     const assets::AssetServer *assets{};
     assets::AssetTypeId mesh_type{}, texture_type{}, material_type{};
     ShadowKey *keys{};
@@ -315,14 +321,16 @@ struct ShadowPass {
     ShadowProgram program{};
     RenderStats stats{};
     DirectionalShadow result{};
+    ShadowCascades cascades{};
     bool ready{};
 };
 ShadowPass *shadow_create(uint32_t max, int resolution, const assets::AssetServer *server,
                           assets::AssetTypeId mesh_type, assets::AssetTypeId texture_type,
                           graphics::RenderError *e, assets::AssetTypeId material_type, uint32_t max_skinned,
-                          uint32_t material_cache_entries) {
+                          uint32_t material_cache_entries, uint32_t tiles) {
     constexpr size_t max_stride = sizeof(ShadowKey) + sizeof(Instance3D) + sizeof(SkinInstance3D);
-    if (!max || max_skinned > max || max > uint32_t(INT_MAX) || resolution <= 0 || !server ||
+    if (!tiles || tiles > max_shadow_cascades || resolution > INT_MAX / int(tiles) ||
+        !max || max_skinned > max || max > uint32_t(INT_MAX) || resolution <= 0 || !server ||
         !assets::asset_type_matches(server, mesh_type, mesh_asset_type_tag()) ||
         !assets::asset_type_matches(server, texture_type, graphics::texture_asset_type_tag()) ||
         (material_type.index &&
@@ -334,12 +342,21 @@ ShadowPass *shadow_create(uint32_t max, int resolution, const assets::AssetServe
     }
     if (!gl_begin(e))
         return nullptr;
+    GLint limit{}, viewport_limit[2]{};
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &limit);
+    glGetIntegerv(GL_MAX_VIEWPORT_DIMS, viewport_limit);
+    if (!gl_ok(e, "shadow atlas limit")) return nullptr;
+    if (resolution * int(tiles) > limit || resolution > viewport_limit[0] || resolution > viewport_limit[1]) {
+        render_fail(e, "shadow atlas exceeds texture or viewport limit");
+        return nullptr;
+    }
     auto *s = static_cast<ShadowPass *>(calloc(1, sizeof(ShadowPass)));
     if (!s) {
         render_fail(e, "shadow pass allocation failed");
         return nullptr;
     }
     s->max = max;
+    s->tiles = tiles;
     s->max_skinned = max_skinned;
     s->assets = server;
     s->mesh_type = mesh_type;
@@ -361,7 +378,7 @@ ShadowPass *shadow_create(uint32_t max, int resolution, const assets::AssetServe
         shadow_destroy(s);
         return nullptr;
     }
-    if (!graphics::target_create(&s->target, resolution, resolution, false, true,
+    if (!graphics::target_create(&s->target, resolution * int(tiles), resolution, false, true,
                                  graphics::TextureFilter::nearest, e) ||
         !program_create(s->program, e)) {
         shadow_destroy(s);
@@ -382,8 +399,8 @@ void shadow_destroy(ShadowPass *s) {
 }
 RenderStats shadow_stats(const ShadowPass *s) { return s ? s->stats : RenderStats{}; }
 const DirectionalShadow *shadow_result(const ShadowPass *s) { return s && s->ready ? &s->result : nullptr; }
-bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsEntity light,
-                 const ShadowView &view, graphics::RenderError *e,double visual_seconds,const PbrWind *wind) {
+static bool begin_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsEntity light,
+                       Vec3 *direction, graphics::RenderError *e,double visual_seconds,const PbrWind *wind) {
     if (!s)
         return render_fail(e, "invalid shadow pass");
     s->ready = false;
@@ -397,10 +414,13 @@ bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, e
     if (!l || !g || !scene::matrix_affine(g->matrix))
         return render_fail(e, "missing shadow light");
     const auto dir = scene::transform_vector(g->matrix, {0, 0, 1});
-    Matrix4 vp{};
+    *direction = {dir.x, dir.y, dir.z};
+    return true;
+}
+static bool draw_tile(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, const Matrix4 &vp,
+                      int tile, detail::PassResources &resources, graphics::RenderError *e,double visual_seconds,const PbrWind *wind) {
     Frustum frustum{};
-    if (!shadow_view_projection(&vp, {dir.x, dir.y, dir.z}, view, s->target.width) ||
-        !frustum_create(&frustum, vp.values))
+    if (!frustum_create(&frustum, vp.values))
         return render_fail(e, "invalid shadow light volume");
     ecs::EcsQuery q{};
     ecs::EcsBatch b{};
@@ -408,8 +428,6 @@ bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, e
     if (ecs::ecs_query_begin(w, {&ids.mesh, 1}, {}, &q) != ecs::ECS_OK)
         return render_fail(e, "shadow mesh query");
     ecs::EcsStatus status{};
-    detail::PassResources resources{};
-    detail::material_cache_begin(resources.materials,s->materials);
     while ((status = ecs::ecs_query_next(&q, &b)) == ecs::ECS_OK) {
         size_t ms{}, gs{}, ss{};
         const auto *skins = static_cast<const SkinRenderer *>(ecs::ecs_batch_column_const(&b, ids.skin, &ss));
@@ -526,7 +544,7 @@ bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, e
     SavedState state{};
     if (!save_state(state, e))
         return false;
-    setup(s->target, state);
+    setup(s->target, state, tile, int(s->tiles));
     bool ok = gl_ok(e, "shadow depth target setup");
     if (ok) {
         glUseProgram(s->program.id);
@@ -597,10 +615,60 @@ bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, e
     const bool restored = restore(state, e);
     if (!ok || !restored)
         return false;
+    return true;
+}
+bool shadow_draw(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsEntity light,
+                 const ShadowView &view, graphics::RenderError *e,double visual_seconds,const PbrWind *wind) {
+    Vec3 direction{};
+    if (!begin_draw(s,w,ids,light,&direction,e,visual_seconds,wind)) return false;
+    Matrix4 vp{};
+    if (s->tiles != 1 || !shadow_view_projection(&vp,direction,view,s->target.height))
+        return render_fail(e,"invalid single shadow volume or atlas");
+    detail::PassResources resources{};
+    detail::material_cache_begin(resources.materials,s->materials);
+    if (!draw_tile(s,w,ids,vp,0,resources,e,visual_seconds,wind)) return false;
+    s->result = {};
     s->result.target = &s->target;
-    memcpy(s->result.view_projection, vp.values, sizeof(vp.values));
+    memcpy(s->result.view_projection,vp.values,sizeof(vp.values));
     s->result.bias = view.bias;
     s->ready = true;
+    return true;
+}
+bool shadow_draw_cascades(ShadowPass *s, ecs::EcsWorld *w, const RenderComponents &ids, ecs::EcsEntity light,
+                          const View3D &camera,const CascadeShadowView &view,graphics::RenderError *e,
+                          double visual_seconds,const PbrWind *wind) {
+    Vec3 direction{};
+    if (!begin_draw(s,w,ids,light,&direction,e,visual_seconds,wind)) return false;
+    if (s->tiles < 2 || s->tiles != view.count ||
+        !shadow_cascade_fit(&s->cascades,camera,direction,view,s->target.height))
+        return render_fail(e,"invalid cascaded shadow volume or atlas");
+    // All tile counters are actual work; check against overflow rather than
+    // silently wrapping the combined statistics on very large worlds.
+    RenderStats total{};
+    total.allocated_bytes = s->stats.allocated_bytes;
+    detail::PassResources resources{};
+    detail::material_cache_begin(resources.materials,s->materials);
+    for (uint32_t i=0;i<s->tiles;++i) {
+        s->stats = {0,0,0,0,total.allocated_bytes};
+        if (!draw_tile(s,w,ids,s->cascades.matrices[i],int(i),resources,e,visual_seconds,wind)) return false;
+        const auto &v=s->stats;
+        if (v.submitted>UINT32_MAX-total.submitted || v.culled>UINT32_MAX-total.culled ||
+            v.unavailable>UINT32_MAX-total.unavailable || v.draw_calls>UINT32_MAX-total.draw_calls ||
+            v.triangles>UINT64_MAX-total.triangles)
+            return render_fail(e,"shadow atlas statistics overflow");
+        total.submitted+=v.submitted;total.culled+=v.culled;total.unavailable+=v.unavailable;
+        total.draw_calls+=v.draw_calls;total.triangles+=v.triangles;
+        total.mesh_lookups+=v.mesh_lookups;total.albedo_lookups+=v.albedo_lookups;
+        total.material_lookups+=v.material_lookups;total.palette_lookups+=v.palette_lookups;
+        total.material_resolutions+=v.material_resolutions;
+        total.material_dependency_lookups+=v.material_dependency_lookups;
+    }
+    s->stats=total;
+    s->result={};
+    s->result.target=&s->target;
+    s->result.bias=view.bias;
+    s->result.cascades=&s->cascades;
+    s->ready=true;
     return true;
 }
 } // namespace veingine::renderer3d

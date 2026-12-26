@@ -83,6 +83,82 @@ static void ground_extent_test() {
           "camera on receiver plane rejected");
 }
 
+static void check_slice_geometry(const ShadowCascades &fit,const View3D &camera,
+                                 const CascadeShadowView &cfg,Vec3 light) {
+    float near=camera.near_plane;
+    const double norm=hypot(hypot(double(light.x),light.y),light.z);
+    for(unsigned i=0;i<fit.count;++i) {
+        const float depths[]{near,cfg.far_depth[i]}, edges[]{0,512,1024};
+        for(float depth:depths) for(float x:edges) for(float y:edges) {
+            Ray3D ray{};
+            check(camera3d_ray(&ray,camera,x,y,1024,1024),"independent camera ray");
+            const float along=ray.direction.x*fit.forward.x+ray.direction.y*fit.forward.y+ray.direction.z*fit.forward.z;
+            const float distance=depth/along;
+            Vec3 point{ray.origin.x+distance*ray.direction.x,ray.origin.y+distance*ray.direction.y,
+                       ray.origin.z+distance*ray.direction.z};
+            const unsigned endpoints[]{0,1};
+            for(unsigned endpoint:endpoints) {
+                ScreenPoint3D projected{};
+                check(project3d(&projected,fit.matrices[i],point,1024,1024)&&projected.x>=0&&projected.x<=1024&&
+                    projected.y>=0&&projected.y<=1024&&fabsf(projected.depth)<=1,
+                    "actual receiver and extruded caster in fitted slice");
+                if(!endpoint) point={point.x+float(light.x/norm*cfg.caster_extension),
+                    point.y+float(light.y/norm*cfg.caster_extension),point.z+float(light.z/norm*cfg.caster_extension)};
+            }
+        }
+        near=fit.far_depth[i];
+    }
+}
+
+static uint32_t random_state=0x5ca1e123u;
+static float random_unit() {
+    random_state=random_state*1664525u+1013904223u;
+    return float(random_state>>8)*(1.f/16777216);
+}
+static void cascades_test() {
+    const View3D camera{{13,22,32},{-4,2,0},{0,1,0},.92f,1.6f,.2f,150};
+    CascadeShadowView cfg{4,{7,19,53,120},25,.5f,.001f,true};
+    const Vec3 lights[]{{0,1,0},{1,1,1},{-.7f,.15f,1}};
+    for(Vec3 light:lights) {
+        ShadowCascades fit{};
+        check(shadow_cascade_fit(&fit,camera,light,cfg,1024),"four camera slices");
+        check(fit.count==4&&fit.near_depth==camera.near_plane,"slice metadata");
+        check_slice_geometry(fit,camera,cfg,light);
+        check(fabsf(fit.matrices[0].values[0])>=fabsf(fit.matrices[3].values[0]),"near fitting resolution");
+        const auto saved=fit;
+        auto invalid=cfg;invalid.far_depth[1]=invalid.far_depth[0];
+        check(!shadow_cascade_fit(&fit,camera,light,invalid,1024)&&!memcmp(&fit,&saved,sizeof(fit)),"duplicate split atomic rejection");
+        invalid=cfg;invalid.far_depth[3]=151;
+        check(!shadow_cascade_fit(&fit,camera,light,invalid,1024)&&!memcmp(&fit,&saved,sizeof(fit)),"split exceeds far");
+        check(!shadow_cascade_fit(&fit,camera,light,cfg,1)&&!memcmp(&fit,&saved,sizeof(fit)),"invalid stabilized tile size");
+    }
+    const View3D centered{{0,0,8},{0,0,0},{0,1,0},.8f,1,.1f,30};
+    cfg={2,{4,12},2,.1f,.001f,true};
+    ShadowCascades origin{},shifted{};
+    check(shadow_cascade_fit(&origin,centered,{0,1,0},cfg,128),"centered stabilized slices");
+    auto panned=centered;panned.eye.x=.00001f;panned.target.x=.00001f;
+    check(shadow_cascade_fit(&shifted,panned,{0,1,0},cfg,128)&&
+        !memcmp(origin.matrices,shifted.matrices,sizeof(origin.matrices)),"subtexel pan stable matrices");
+    const auto saved=shifted;
+    const View3D unrepresentable{{1.e30f,0,10},{1.e30f,0,0},{0,1,0},.8f,1,.1f,30};
+    check(!shadow_cascade_fit(&shifted,unrepresentable,{0,1,0},cfg,128)&&
+        !memcmp(&saved,&shifted,sizeof(saved)),"huge finite translation fails closed without changing output");
+    check(!shadow_cascade_fit(&shifted,centered,{0,0,0},cfg,128)&&
+        !memcmp(&saved,&shifted,sizeof(saved)),"zero light direction atomic rejection");
+    for(unsigned i=0;i<512;++i) {
+        const float yaw=random_unit()*6.2831853f;
+        const float pitch=(random_unit()-.5f)*2.8f;
+        const Vec3 eye{(random_unit()-.5f)*2500,(random_unit()-.5f)*2500,(random_unit()-.5f)*2500};
+        const Vec3 target{eye.x+10*cosf(pitch)*cosf(yaw),eye.y+10*sinf(pitch),
+                          eye.z+10*cosf(pitch)*sinf(yaw)};
+        const View3D varied{eye,target,{0,1,0},.25f+1.85f*random_unit(),.5f+2.3f*random_unit(),.15f,300};
+        const Vec3 sun{random_unit()*2-1,.05f+random_unit(),random_unit()*2-1};
+        const CascadeShadowView slices{4,{3,13,51,275},random_unit()*80,.5f,.001f,bool(i&1)};
+        ShadowCascades result{};
+        check(shadow_cascade_fit(&result,varied,sun,slices,256+int(i%769)),"varied finite camera/light/extents");
+        check_slice_geometry(result,varied,slices,sun);
+    }
+}
 int main() {
     ShadowView view{{0, 0, 0}, 8, 4, 10, .001f, false};
     Matrix4 m{};
@@ -118,6 +194,7 @@ int main() {
     view.bias = NAN;
     check(!shadow_view_projection(&crossed, {0, 1, 0}, view, 128), "nonfinite bias rejected");
     ground_extent_test();
+    cascades_test();
     puts("Directional orthographic volume, depth order, cardinal basis, texel stabilization and invalid "
-         "input, camera-fitted extent and conservative receiver bounds passed.");
+         "input, camera-fitted extent, 512 varied cascaded frusta and conservative receiver/caster bounds passed.");
 }

@@ -178,15 +178,17 @@ static e::EcsEntity spawn(e::EcsWorld *w, const r::RenderComponents &ids, e::Ecs
           "ECS entity");
     return entity;
 }
-static float depth_at(const r::DirectionalShadow &shadow, r::Vec3 p) {
+static float depth_at(const r::DirectionalShadow &shadow, r::Vec3 p, unsigned tile=0) {
     r::Matrix4 vp{};
-    memcpy(vp.values, shadow.view_projection, sizeof(vp.values));
+    check(!shadow.cascades||tile<shadow.cascades->count,"depth sample tile range");
+    memcpy(vp.values,shadow.cascades?shadow.cascades->matrices[tile].values:shadow.view_projection,sizeof(vp.values));
+    const int width=shadow.cascades?shadow.target->height:shadow.target->width;
     r::ScreenPoint3D pt{};
-    check(r::project3d(&pt, vp, p, float(shadow.target->width), float(shadow.target->height)),
+    check(r::project3d(&pt, vp, p, float(width), float(shadow.target->height)),
           "project shadow sample");
     glBindFramebuffer(GL_READ_FRAMEBUFFER, shadow.target->framebuffer);
     float depth = 0;
-    glReadPixels(int(pt.x), shadow.target->height - 1 - int(pt.y), 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT,
+    glReadPixels(int(pt.x)+int(tile)*width, shadow.target->height - 1 - int(pt.y), 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT,
                  &depth);
     check(glGetError() == GL_NO_ERROR, "depth readback");
     return depth;
@@ -261,7 +263,7 @@ int main() {
           "world");
     r::MeshRenderer receiver{};
     receiver.mesh = floor;
-    spawn(world, ids, ids.mesh, &receiver, {0, 0, 0});
+    const auto floor_entity=spawn(world, ids, ids.mesh, &receiver, {0, 0, 0});
     r::MeshRenderer caster{};
     caster.mesh = blocker;
     caster.frame_a = 0;
@@ -376,6 +378,115 @@ int main() {
     color_pass(nullptr, unshadowed, plain_lit);
     check(int(unshadowed[0]) - int(shadowed[0]) > 15 && abs(int(plain_lit[0]) - int(plain_shadow[0])) <= 2,
           "shadow darkens actual receiver only, unoccluded receiver unchanged");
+    // Actual two-slice depth atlas, near and far receivers cast by separate
+    // resident ECS meshes. Existing single pass remains independent.
+    auto *atlas=r::shadow_create(6,128,server,mesh_type,texture_type,&error,material_type,2,6,2);
+    check(atlas&&r::shadow_stats(atlas).allocated_bytes==stats.allocated_bytes,"atlas shares bounded CPU staging");
+    check(!r::shadow_create(6,INT32_MAX,server,mesh_type,texture_type,&error,material_type,2,6,2),
+        "atlas size overflow refused");
+    const r::View3D atlas_camera{{0,3,6},{0,0,0},{0,1,0},camera.vertical_fov,1,.1f,30};
+    r::CascadeShadowView cascades{2,{6.7f,14},4,.3f,.002f,true};
+    s::Transform moved{};
+    moved.translation={-1,1,1.8f};
+    check(e::ecs_set(world,first,scene.local,&moved)==e::ECS_OK,"move near caster");
+    moved.translation={1,1,-1.8f};
+    check(e::ecs_set(world,second,scene.local,&moved)==e::ECS_OK&&
+        s::hierarchy_update(hierarchy,world,scene)==s::HIERARCHY_OK,"move far caster");
+    glScissor(7,11,19,23);glEnable(GL_SCISSOR_TEST);
+    check(r::shadow_draw_cascades(atlas,world,ids,light_entity,atlas_camera,cascades,&error),"actual atlas pass");
+    GLint scissor[4]{};
+    glGetIntegerv(GL_SCISSOR_BOX,scissor);
+    check(glIsEnabled(GL_SCISSOR_TEST)&&scissor[0]==7&&scissor[1]==11&&scissor[2]==19&&scissor[3]==23,
+        "atlas restores caller scissor box and enable");
+    glDisable(GL_SCISSOR_TEST);
+    const auto *atlas_result=r::shadow_result(atlas);
+    check(atlas_result&&atlas_result->cascades&&atlas_result->target->width==256&&atlas_result->target->height==128&&
+        r::shadow_stats(atlas).submitted>=4&&r::shadow_stats(atlas).triangles==2*r::shadow_stats(atlas).submitted,
+        "actual atlas tiles and aggregated triangle counters");
+    float tile_depth[128*128];
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,atlas_result->target->framebuffer);
+    for(int i=0;i<2;++i){
+        glReadPixels(i*128,0,128,128,GL_DEPTH_COMPONENT,GL_FLOAT,tile_depth);
+        unsigned occupied=0,empty=0;
+        for(float depth:tile_depth){occupied+=depth<.999f;empty+=depth==1;}
+        check(occupied&&empty,"each actual tile has geometry and clear depth");
+    }
+    auto atlas_color=[&](const r::DirectionalShadow *resource,uint8_t near_pixel[4],uint8_t far_pixel[4]){
+        g::target_bind(&target);glViewport(0,0,256,256);
+        glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+        check(r::render_draw(render,world,ids,camera_entity,light_entity,lit,resource,&error),"atlas color pass");
+        color_at(target,camera_vp,{-.9f,0,2.0f},near_pixel);
+        color_at(target,camera_vp,{1.1f,0,-1.6f},far_pixel);
+    };
+    uint8_t near_lit[4],far_lit[4],near_shadow[4],far_shadow[4];
+    atlas_color(nullptr,near_lit,far_lit);
+    auto filtered=*atlas_result;
+    filtered.pcf_radius=1;
+    atlas_color(&filtered,near_shadow,far_shadow);
+    fprintf(stderr,"atlas near %u -> %u far %u -> %u\n",near_lit[0],near_shadow[0],far_lit[0],far_shadow[0]);
+    check(int(near_lit[0])-near_shadow[0]>15&&int(far_lit[0])-far_shadow[0]>15,
+        "near/far shadow from actual different tiles");
+    // A real PBR material uses the same visibility function, with a
+    // resident descriptor and one material cache across all atlas tiles.
+    const auto pbr_receiver=material_asset(server,material_type,"material/atlas-receiver",{});
+    auto pbr_floor=receiver;pbr_floor.material=pbr_receiver;
+    check(e::ecs_set(world,floor_entity,ids.mesh,&pbr_floor)==e::ECS_OK&&
+        r::shadow_draw_cascades(atlas,world,ids,light_entity,atlas_camera,cascades,&error)&&
+        r::shadow_stats(atlas).material_lookups==1&&r::shadow_stats(atlas).material_resolutions==1,
+        "PBR atlas shares one actual material resolution across tiles");
+    uint8_t pbr_near_lit[4],pbr_far_lit[4],pbr_near_shadow[4],pbr_far_shadow[4];
+    filtered=*r::shadow_result(atlas);filtered.pcf_radius=1;
+    atlas_color(nullptr,pbr_near_lit,pbr_far_lit);atlas_color(&filtered,pbr_near_shadow,pbr_far_shadow);
+    check(int(pbr_near_lit[0])-pbr_near_shadow[0]>15&&int(pbr_far_lit[0])-pbr_far_shadow[0]>15,
+        "PBR receiver samples actual near and far tiles");
+    check(e::ecs_set(world,floor_entity,ids.mesh,&receiver)==e::ECS_OK,"restore legacy receiver");
+    // All four shader/atlas slots get actual depth rendering; the real
+    // near and far floor samples now select the second and third slices.
+    auto *four=r::shadow_create(6,128,server,mesh_type,texture_type,&error,material_type,2,6,4);
+    const r::CascadeShadowView four_view{4,{4,6.7f,9,14},4,.3f,.002f,true};
+    check(four&&r::shadow_draw_cascades(four,world,ids,light_entity,atlas_camera,four_view,&error),
+        "actual four-tile atlas");
+    auto four_result=*r::shadow_result(four);four_result.pcf_radius=1;
+    atlas_color(&four_result,near_shadow,far_shadow);
+    check(int(near_lit[0])-near_shadow[0]>15&&int(far_lit[0])-far_shadow[0]>15,
+        "actual second and third cascade shader selection");
+    r::shadow_destroy(four);
+    // A deliberately adversarial neighboring tile: first is fully lit and
+    // second completely occluded. Move the actual near receiver to the
+    // first tile's last texel. PCF taps outside its tile must stay lit.
+    auto edge=*atlas_result->cascades;
+    r::ShadowView edge_view{{-.9f,0,2.0f},32,32,32,.002f,false};
+    check(r::shadow_view_projection(&edge.matrices[0],{0,1,0},edge_view,128),"PCF edge projection");
+    edge.matrices[0].values[12]+=1-1.f/128;
+    g::target_bind(atlas_result->target);
+    glDepthMask(GL_TRUE);glEnable(GL_SCISSOR_TEST);
+    glScissor(0,0,128,128);glClearDepth(1);glClear(GL_DEPTH_BUFFER_BIT);
+    glScissor(128,0,128,128);glClearDepth(0);glClear(GL_DEPTH_BUFFER_BIT);
+    glClearDepth(1);glDisable(GL_SCISSOR_TEST);
+    filtered.cascades=&edge;filtered.pcf_radius=4;
+    atlas_color(&filtered,near_shadow,far_shadow);
+    check(abs(int(near_lit[0])-near_shadow[0])<=2&&int(far_lit[0])-far_shadow[0]>15,
+        "9x9 atlas PCF at tile boundary never samples dark neighbor");
+    edge.far_depth[0]=edge.near_depth;
+    g::target_bind(&target);
+    check(!r::render_draw(render,world,ids,camera_entity,light_entity,lit,&filtered,&error),
+        "invalid borrowed atlas metadata rejected by color path");
+    cascades.far_depth[1]=cascades.far_depth[0];
+    check(!r::shadow_draw_cascades(atlas,world,ids,light_entity,atlas_camera,cascades,&error)&&
+        !r::shadow_result(atlas),"failed atlas cannot publish old resource");
+    cascades.far_depth[1]=14;
+    cascades.far_depth[0]=.5f;
+    auto *limited_atlas=r::shadow_create(1,32,server,mesh_type,texture_type,&error,material_type,0,1,2);
+    check(limited_atlas&&!r::shadow_draw_cascades(limited_atlas,world,ids,light_entity,atlas_camera,cascades,&error)&&
+        !r::shadow_result(limited_atlas)&&strstr(error.message,"scratch limit"),
+        "later tile capacity failure never publishes partial atlas");
+    r::shadow_destroy(limited_atlas);
+    cascades.far_depth[0]=6.7f;
+    moved.translation={-1,1,0};
+    check(e::ecs_set(world,first,scene.local,&moved)==e::ECS_OK,"restore near caster");
+    moved.translation={1,1,0};
+    check(e::ecs_set(world,second,scene.local,&moved)==e::ECS_OK&&
+        s::hierarchy_update(hierarchy,world,scene)==s::HIERARCHY_OK,"restore far caster");
     auto unavailable = caster;
     unavailable.albedo = floor; // deliberately wrong asset type: no color material is available
     check(e::ecs_set(world, first, ids.mesh, &unavailable) == e::ECS_OK &&
@@ -441,6 +552,15 @@ int main() {
               fabs(depth_at(*alpha_shadow, {.75f, 0, 0}) - plain_depth) < .01f &&
               fabs(depth_at(*alpha_shadow, {1.25f, 0, 0}) - occluded_depth) < .01f,
           "instanced cutout preserves transparent holes and opaque depth");
+    check(r::shadow_draw_cascades(atlas,world,ids,light_entity,atlas_camera,cascades,&error)&&
+        r::shadow_stats(atlas).material_lookups==1&&r::shadow_stats(atlas).material_resolutions==1,
+        "actual cutout atlas shares material dependencies");
+    const auto *alpha_atlas=r::shadow_result(atlas);
+    const float atlas_plain=depth_at(*alpha_atlas,{0,0,0},1);
+    check(fabsf(depth_at(*alpha_atlas,{-1.25f,0,0},1)-atlas_plain)<.01f&&
+        depth_at(*alpha_atlas,{-.75f,0,0},1)<atlas_plain-.01f,
+        "atlas reproduces actual alpha holes and opaque caster");
+
     auto layered_caster=caster;layered_caster.material=valid_layered;
     check(e::ecs_set(world,second,ids.mesh,&layered_caster)==e::ECS_OK&&
           r::shadow_draw(shadow,world,ids,light_entity,view,&error)&&
@@ -479,6 +599,14 @@ int main() {
               fabs(depth_at(*posed_shadow, {1.0f, 0, 0}) - plain_depth) < .01f &&
               fabs(depth_at(*posed_shadow, {2.0f, 0, 0}) - occluded_depth) < .01f,
           "actual animated shadow geometry matches two offset poses");
+    check(r::shadow_draw_cascades(atlas,world,ids,light_entity,atlas_camera,cascades,&error)&&
+        r::shadow_stats(atlas).palette_lookups==1,"actual skinned atlas shares palette resolution");
+    const auto *skin_atlas=r::shadow_result(atlas);
+    check(fabsf(depth_at(*skin_atlas,{-1.25f,0,0},1)-atlas_plain)<.01f&&
+        depth_at(*skin_atlas,{-.4f,0,0},1)<atlas_plain-.01f&&
+        depth_at(*skin_atlas,{2.0f,0,0},1)<atlas_plain-.01f,
+        "atlas casts actual independently animated poses");
+
     auto missing_pose = pose_a;
     missing_pose.palette = floor;
     check(e::ecs_set(world, first, ids.skin, &missing_pose) == e::ECS_OK &&
@@ -532,6 +660,7 @@ int main() {
     check(small && !r::shadow_draw(small, world, ids, light_entity, view, &error) && !r::shadow_result(small),
           "bounded scratch rejects overflow");
     r::shadow_destroy(small);
+    r::shadow_destroy(atlas);
     r::shadow_destroy(shadow);
     r::render_destroy(render);
     r::lit_program_destroy(&lit);

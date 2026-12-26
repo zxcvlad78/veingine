@@ -90,7 +90,10 @@ uniform vec4 normal_phase; // wrapped UV phases for each layer
 uniform vec4 tint;
 uniform vec3 light_direction,light_color,ambient;
 uniform float shadow_bias;
-uniform int shadow_pcf_radius;
+uniform int shadow_pcf_radius,cascade_count;
+uniform mat4 cascade_matrices[4];
+uniform float cascade_far[4],cascade_near;
+uniform vec3 cascade_eye,cascade_forward;
 uniform bool hemisphere_enabled;
 uniform vec3 environment_up,sky_irradiance,ground_irradiance,rim_color,fog_color;
 uniform vec2 rim_settings;
@@ -109,12 +112,25 @@ uniform vec4 control_bounds; // world XZ origin, extent
 uniform float control_strength;
 out vec4 fragment;
 float visibility(){
-    if(!has_shadow || light_clip.w<=0.0) return 1.0;
-    vec3 p=light_clip.xyz/light_clip.w*0.5+0.5;
+    if(!has_shadow) return 1.0;
+    vec4 clip=light_clip;
+    int tile=0;
+    if(cascade_count>0){
+        float depth=dot(world_position-cascade_eye,cascade_forward);
+        if(depth<cascade_near) return 1.0;
+        while(tile<cascade_count && depth>cascade_far[tile]) ++tile;
+        if(tile==cascade_count) return 1.0;
+        clip=cascade_matrices[tile]*vec4(world_position,1.0);
+    }
+    if(clip.w<=0.0) return 1.0;
+    vec3 p=clip.xyz/clip.w*0.5+0.5;
     if(any(lessThan(p,vec3(0.0)))||any(greaterThan(p,vec3(1.0)))) return 1.0;
-    if(shadow_pcf_radius==0)
+    if(cascade_count==0 && shadow_pcf_radius==0)
         return p.z-shadow_bias<=texture(shadow_map,p.xy).r?1.0:0.0;
-    ivec2 size=textureSize(shadow_map,0), center=ivec2(floor(p.xy*vec2(size)));
+    ivec2 size=textureSize(shadow_map,0);
+    if(cascade_count>0) size.x=size.y;
+    ivec2 center=ivec2(floor(p.xy*vec2(size)));
+    ivec2 atlas_offset=ivec2(tile*size.x,0);
     float visible=0.0;
     // Percentage-closer filtering averages *comparisons*, never depths.
     // Outside the shadow map is unshadowed, matching border behavior.
@@ -122,7 +138,7 @@ float visibility(){
         for(int x=-shadow_pcf_radius;x<=shadow_pcf_radius;++x){
             ivec2 q=center+ivec2(x,y);
             if(any(lessThan(q,ivec2(0)))||any(greaterThanEqual(q,size))) visible+=1.0;
-            else visible+=p.z-shadow_bias<=texelFetch(shadow_map,q,0).r?1.0:0.0;
+            else visible+=p.z-shadow_bias<=texelFetch(shadow_map,q+atlas_offset,0).r?1.0:0.0;
         }
     float side=float(2*shadow_pcf_radius+1);
     return visible/(side*side);
@@ -416,6 +432,13 @@ void main(){
     p.has_shadow = glGetUniformLocation(p.id, "has_shadow");
     p.light_matrix = glGetUniformLocation(p.id, "light_matrix");
     p.shadow_bias = glGetUniformLocation(p.id, "shadow_bias");
+    static_assert(max_shadow_cascades==4);
+    p.cascade_count=glGetUniformLocation(p.id,"cascade_count");
+    p.cascade_matrices=glGetUniformLocation(p.id,"cascade_matrices[0]");
+    p.cascade_far=glGetUniformLocation(p.id,"cascade_far[0]");
+    p.cascade_eye=glGetUniformLocation(p.id,"cascade_eye");
+    p.cascade_forward=glGetUniformLocation(p.id,"cascade_forward");
+    p.cascade_near=glGetUniformLocation(p.id,"cascade_near");
     p.pbr_enabled = glGetUniformLocation(p.id, "pbr_enabled");
     p.pbr_encode = glGetUniformLocation(p.id, "pbr_encode");
     p.eye = glGetUniformLocation(p.id, "eye");
@@ -468,7 +491,8 @@ void main(){
         p.pbr_team < 0 || p.team_strength < 0 || p.pbr_maps < 0 || p.orm < 0 || p.normal_map < 0 ||
         p.emissive_map < 0 || p.team_mask < 0 || p.hemisphere < 0 || p.environment_up < 0 || p.sky < 0 ||
         p.ground < 0 || p.rim_color < 0 || p.rim_settings < 0 || p.fog_color < 0 || p.fog_settings < 0 ||
-        p.shadow_pcf_radius < 0 || p.layer_enabled < 0 || p.layer_mode < 0 || p.layer_height < 0 ||
+        p.shadow_pcf_radius < 0 || p.cascade_count<0 || p.cascade_matrices<0 || p.cascade_far<0 ||
+        p.cascade_eye<0 || p.cascade_forward<0 || p.cascade_near<0 || p.layer_enabled < 0 || p.layer_mode < 0 || p.layer_height < 0 ||
         p.layer_slope < 0 || p.layer_settings < 0 || p.layer_macro < 0 || p.layer_albedo < 0 ||
         p.layer_patch<0 || p.layer_patch_mask<0 || p.layer_patch_seed<0 ||
         p.layer_orm < 0 || p.layer_normal < 0 || p.alpha_cutoff < 0 || p.double_sided < 0 ||
@@ -834,6 +858,24 @@ bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &materia
     if (shadow && (!shadow->target || !shadow->target->depth || !finite_array(shadow->view_projection, 16) ||
                    !isfinite(shadow->bias) || shadow->bias < 0 || shadow->pcf_radius > 4))
         return render_fail(e, "invalid shadow");
+    const auto *cascades=shadow?shadow->cascades:nullptr;
+    if(cascades){
+        const auto &c=*cascades;
+        const double norm=hypot(hypot(double(c.forward.x),c.forward.y),c.forward.z);
+        if(c.count<2||c.count>max_shadow_cascades||shadow->target->height<=0||
+            int64_t(shadow->target->height)*c.count!=shadow->target->width||
+            !isfinite(c.eye.x)||!isfinite(c.eye.y)||!isfinite(c.eye.z)||
+            !isfinite(norm)||fabs(norm-1)>1.e-5||!isfinite(c.near_depth)||c.near_depth<=0)
+            return render_fail(e,"invalid shadow atlas metadata");
+        float near=c.near_depth;
+        for(uint32_t i=0;i<c.count;++i){
+            scene::Matrix4 projection{};
+            memcpy(projection.values,c.matrices[i].values,sizeof(projection.values));
+            if(!isfinite(c.far_depth[i])||c.far_depth[i]<=near||!scene::matrix_invertible(projection))
+                return render_fail(e,"invalid shadow cascade");
+            near=c.far_depth[i];
+        }
+    }
     const float length = hypotf(hypotf(light.direction[0], light.direction[1]), light.direction[2]);
     if (length <= 0 || !isfinite(length))
         return render_fail(e, "invalid direction");
@@ -865,6 +907,16 @@ bool lit_draw(const LitProgram &p, const Mesh3D &mesh, const Material3D &materia
     glUniform1i(p.shadow_map, 1);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, shadow ? shadow->target->depth : 0);
+    glUniform1i(p.cascade_count,cascades?int(cascades->count):0);
+    if(cascades){
+        float matrices[max_shadow_cascades*16];
+        memcpy(matrices,cascades->matrices,cascades->count*sizeof(Matrix4));
+        glUniformMatrix4fv(p.cascade_matrices,int(cascades->count),GL_FALSE,matrices);
+        glUniform1fv(p.cascade_far,int(cascades->count),cascades->far_depth);
+        glUniform3f(p.cascade_eye,cascades->eye.x,cascades->eye.y,cascades->eye.z);
+        glUniform3f(p.cascade_forward,cascades->forward.x,cascades->forward.y,cascades->forward.z);
+        glUniform1f(p.cascade_near,cascades->near_depth);
+    }
     if (shadow) {
         glUniformMatrix4fv(p.light_matrix, 1, GL_FALSE, shadow->view_projection);
         glUniform1f(p.shadow_bias, shadow->bias);

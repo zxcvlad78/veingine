@@ -46,12 +46,15 @@ bool spawn(e::EcsWorld *w,const s::SceneComponents &scene,e::EcsComponent compon
 }
 }
 int main(int argc,char **argv){
-    uint32_t count=4096,frames=30,side=512,material_count=0,cache_entries=0,variant_count=1,visible_count=0;
+    uint32_t count=4096,frames=30,side=512,material_count=0,cache_entries=0,variant_count=1,visible_count=0,cascade_count=1;
     const char *capture=nullptr;bool uniform=false,legacy_texture=false,cache_explicit=false,shadow_mode=false,depth_capture=false,visible_explicit=false,mixed_pose=false,profile_culling=false;
     for(int i=1;i<argc;++i){
         if(!strcmp(argv[i],"--uniform"))uniform=true;
         else if(!strcmp(argv[i],"--legacy-texture"))legacy_texture=true;
         else if(!strcmp(argv[i],"--shadow"))shadow_mode=true;
+        else if(!strcmp(argv[i],"--cascades")&&i+1<argc&&cascade_count==1){
+            if(!ex::bounded_decimal(argv[++i],r::max_shadow_cascades,&cascade_count)||cascade_count<2)return 2;
+        }
         else if(!strcmp(argv[i],"--mixed-pose"))mixed_pose=true;
         else if(!strcmp(argv[i],"--profile-culling"))profile_culling=true;
         else if(!strcmp(argv[i],"--visible")&&i+1<argc&&!visible_explicit){
@@ -71,7 +74,8 @@ int main(int argc,char **argv){
     if(!visible_count||visible_count>count||variant_count>visible_count||material_count>visible_count)return 2;
     if((capture&&depth_capture!=shadow_mode)||!count||!frames||!side||!variant_count||variant_count>count||
        (variant_count>1&&material_count)||material_count>count||(material_count&&(legacy_texture||shadow_mode))||
-       (cache_explicit&&!material_count)||(profile_culling&&material_count))return 2;
+       (cache_explicit&&!material_count)||(profile_culling&&material_count)||
+       (cascade_count>1&&(!shadow_mode||profile_culling||visible_count<cascade_count)))return 2;
     if(!cache_explicit)cache_entries=material_count;
     p::Window window{};p::WindowError we{};g::RenderError error{};
     if(!p::window_open(&window,{"ECS 3D appearance benchmark",int(side),int(side),3,3,0,true,false},&we)){
@@ -90,7 +94,7 @@ int main(int argc,char **argv){
     auto *entities=static_cast<e::EcsEntity *>(malloc(size_t(count)*sizeof(e::EcsEntity)));
     auto *samples=static_cast<uint64_t *>(malloc(size_t(frames)*sizeof(uint64_t)));
     auto *complete=static_cast<uint64_t *>(malloc(size_t(frames)*sizeof(uint64_t)));
-    const size_t image_bytes=size_t(side)*side*4;
+    const size_t image_bytes=size_t(side)*side*4*cascade_count;
     auto *pixels=static_cast<uint8_t *>(malloc(image_bytes));
     bool ok=false;const char *failure="allocate/register ECS and mesh";
     do{
@@ -136,7 +140,7 @@ int main(int argc,char **argv){
             free(material_wire);if(i!=material_count)break;
         }
         if(shadow_mode){
-            shadow=r::shadow_create(count,int(side),server,mesh_type,texture_type,&error,material_type,0,cache_entries);
+            shadow=r::shadow_create(count,int(side),server,mesh_type,texture_type,&error,material_type,0,cache_entries,cascade_count);
             if(!shadow)break;
         }else{
             scratch=r::render_create(count,server,mesh_type,texture_type,material_type,0,cache_entries);
@@ -146,6 +150,16 @@ int main(int argc,char **argv){
         e::EcsEntity camera{},sun{};
         const r::Camera3D camera_value{1,1,.1f,20};
         const r::DirectionalLight light{{0,0,0},{1,1,1}};
+        const r::View3D view{{0,0,3},{0,0,2},{0,1,0},camera_value.vertical_fov,camera_value.aspect,
+            camera_value.near_plane,camera_value.far_plane};
+        // Explicit diagnostic fixture: uniformly spaced camera slices and a
+        // small light-facing caster extrusion, not a game shadow policy.
+        r::CascadeShadowView cascade_view{};
+        cascade_view.count=cascade_count;cascade_view.caster_extension=2;
+        cascade_view.margin=.25f;cascade_view.bias=.001f;cascade_view.stabilize=true;
+        const float span=(view.far_plane-view.near_plane)/cascade_count;
+        for(uint32_t i=0;i<cascade_count;++i)
+            cascade_view.far_depth[i]=i+1==cascade_count?view.far_plane:view.near_plane+span*(i+1);
         if(!spawn(world,scene,ids.camera,&camera_value,{0,0,3},&camera)||
            !spawn(world,scene,ids.light,&light,{0,0,0},&sun))break;
         failure="bulk spawn and hierarchy";
@@ -164,16 +178,24 @@ int main(int argc,char **argv){
                 transform.rotation={i%3==1?sinf(half_angle):0,0,i%3==2?sinf(half_angle):0,cosf(half_angle)};
                 transform.scale={spacing*.62f,spacing*.75f,1};
             }
+            if(cascade_count>1){
+                const float depth=view.near_plane+span*(float(cell%cascade_count)+.5f);
+                const float scale=depth/3;
+                transform.translation.x*=scale;transform.translation.y*=scale;
+                transform.translation.z=view.eye.z-depth;
+                transform.scale.x*=scale;transform.scale.y*=scale;
+            }
             // A fixed camera sees the first authored grid. All other real
             // meshes occupy grids well beyond distinct clip planes.
             if(i>=visible_count){
+                const float outside=cascade_count>1?view.far_plane*5:8;
                 switch(i%6){
-                    case 0:transform.translation.x-=8;break;
-                    case 1:transform.translation.x+=8;break;
-                    case 2:transform.translation.y-=8;break;
-                    case 3:transform.translation.y+=8;break;
-                    case 4:transform.translation.z=10;break;
-                    case 5:transform.translation.z=-30;break;
+                    case 0:transform.translation.x-=outside;break;
+                    case 1:transform.translation.x+=outside;break;
+                    case 2:transform.translation.y-=outside;break;
+                    case 3:transform.translation.y+=outside;break;
+                    case 4:transform.translation.z=cascade_count>1?outside:10;break;
+                    case 5:transform.translation.z=cascade_count>1?-outside:-30;break;
                 }
             }
             auto authored=appearance;authored.mesh=meshes[i%variant_count];
@@ -201,13 +223,19 @@ int main(int argc,char **argv){
             if(!shadow_mode){glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);}
             uint64_t start{},submit{},elapsed{};
             if(!ex::monotonic_ns(&start))break;
-            const bool drawn=shadow_mode?r::shadow_draw(shadow,world,ids,sun,shadow_view,&error):
+            const bool drawn=shadow_mode?(cascade_count>1?r::shadow_draw_cascades(shadow,world,ids,sun,view,cascade_view,&error):
+                r::shadow_draw(shadow,world,ids,sun,shadow_view,&error)):
                 r::render_draw(scratch,world,ids,camera,sun,program,nullptr,&error);
             if(!drawn||!ex::elapsed_ns(start,&submit))break;
             g::render_finish();
             if(!ex::elapsed_ns(start,&elapsed))break;
             const auto stats=shadow_mode?r::shadow_stats(shadow):r::render_stats(scratch);
-            if(stats.submitted!=visible_count||stats.culled!=count-visible_count||stats.unavailable||stats.triangles!=visible_count||
+            if(cascade_count>1){
+                if(stats.submitted<visible_count||stats.submitted>visible_count*cascade_count||
+                   stats.culled+stats.submitted!=count*cascade_count||stats.unavailable||stats.triangles!=stats.submitted||
+                   !stats.draw_calls||stats.draw_calls>groups*cascade_count||stats.appearance_instances||
+                   (variant_count==1&&stats.mesh_lookups!=1))break;
+            }else if(stats.submitted!=visible_count||stats.culled!=count-visible_count||stats.unavailable||stats.triangles!=visible_count||
                stats.draw_calls!=groups||stats.appearance_instances!=varying_count||
                stats.mesh_lookups!=(variant_count==1?1u:count)||
                (legacy_texture&&stats.albedo_lookups!=(variant_count==1?1u:shadow_mode?visible_count:count))||
@@ -223,12 +251,21 @@ int main(int argc,char **argv){
             const auto *done=r::shadow_result(shadow);
             if(!done)break;
             g::target_bind(done->target);
-            glReadPixels(0,0,int(side),int(side),GL_DEPTH_COMPONENT,GL_FLOAT,pixels);
+            if(done->target->width!=int(side*cascade_count)||done->target->height!=int(side)||
+               (cascade_count>1&&(!done->cascades||done->cascades->count!=cascade_count)))break;
+            glReadPixels(0,0,int(side*cascade_count),int(side),GL_DEPTH_COMPONENT,GL_FLOAT,pixels);
             if(glGetError()!=GL_NO_ERROR)break;
+            uint32_t covered[r::max_shadow_cascades]{};
             for(size_t i=0;i<image_bytes;i+=sizeof(float)){
                 float depth{};memcpy(&depth,pixels+i,sizeof(depth));
                 if(!isfinite(depth)||depth<0||depth>1){colored=0;break;}
-                if(depth<1)++colored;
+                if(depth<1){++colored;++covered[(i/sizeof(float)/side)%cascade_count];}
+            }
+            if(cascade_count>1){
+                printf("Atlas %u tiles %ux%u: unique scene candidates=%u, tile submissions=%u, covered pixels",
+                    cascade_count,side*cascade_count,side,visible_count,r::shadow_stats(shadow).submitted);
+                for(uint32_t i=0;i<cascade_count;++i){printf(" %u",covered[i]);if(!covered[i])colored=0;}
+                puts("");
             }
         }else{
             if(!g::read_rgba({0,0,int(side),int(side)},pixels,image_bytes,&error))break;
@@ -253,8 +290,6 @@ int main(int argc,char **argv){
             double(complete[ex::percentile_index(frames,50)])/1e6,double(complete[ex::percentile_index(frames,95)])/1e6);
         failure="isolated matrix/visibility CPU profile";
         if(profile_culling){
-            const r::View3D view{{0,0,3},{0,0,2},{0,1,0},camera_value.vertical_fov,camera_value.aspect,
-                camera_value.near_plane,camera_value.far_plane};
             r::Matrix4 vp{};
             if(!(shadow_mode?r::shadow_view_projection(&vp,{0,0,1},shadow_view,int(side)):r::camera3d_matrix(&vp,view))||
                !profile_visibility(world,scene,ids,server,mesh_type,vp,entities,count,visible_count,frames,samples,complete))break;

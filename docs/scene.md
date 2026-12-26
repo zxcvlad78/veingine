@@ -245,3 +245,66 @@ and visibility checks over those same objects. This optional diagnostic
 memory is not production renderer scratch. Direct probe timings are
 not full-frame timings; offscreen test geometry does not simulate game
 logic or measure owner GPU performance.
+
+## Optional cascaded directional shadow atlas
+
+A directional daylight pass can render two to four camera-depth slices
+instead of one authored light volume. Create the same `ShadowPass` with
+the final `cascade_count` argument (default one). Its resolution is **per
+square tile**; atlas dimensions are `cascade_count * resolution` by
+`resolution`. The creating GL context checks texture and viewport limits.
+The CPU mesh keys, transforms, instance staging and bounded material cache
+are allocated once and reused; the actual ECS query is traversed for each
+slice. Draw and triangle statistics count real submissions, including a
+caster appearing in more than one slice. GPU depth area grows with the
+number of tiles; this is a quality/budget choice, not a free optimization.
+
+```cpp
+// Example data values; a game should author these in its view configuration.
+renderer3d::CascadeShadowView cascades{3, {12, 32, 90}, 20, 1, .001f, true};
+// Create with a matching count:
+// shadow_create(max_visible, tile_resolution, assets, mesh_type,
+//               texture_type, error, material_type, max_skinned,
+//               material_cache_entries, cascades.count);
+if (renderer3d::shadow_draw_cascades(pass, world, ids, light_entity,
+                                    current_camera_view, cascades, error)) {
+    auto shadow = *renderer3d::shadow_result(pass);
+    shadow.pcf_radius = 1;
+    // Pass &shadow to render_draw/lit_draw while the pass remains alive.
+}
+```
+
+All distances are world units; bias is normalized depth. Far depths must
+be strictly increasing between the camera near and far planes. The first
+slice starts at the camera near plane; beyond the final configured end
+the shader samples no shadow. Each receiver slice is conservatively fit
+around the camera frustum using a stable enclosing radius, caster extrusion
+towards the directional light, authored margin, float rounding checks and
+padding for half-texel snapping. Input that cannot produce a representable
+conservative matrix fails without publishing metadata. The depth atlas is
+cleared per tile using viewport/scissor; caller GL state, including the
+scissor box and enable, is restored. A failed tile invalidates the entire
+borrowed result. The borrowed `cascades` descriptor and texture are only
+valid until the next draw or destruction of their owner.
+
+The common lit shader selects the slice by camera-space world depth; hard
+shadow and up to 9×9 PCF comparisons use tile-local pixel coordinates.
+Taps outside a tile are lit, never taken from another tile. Legacy single
+shadow shading remains supported. CSM currently has discrete transitions
+(no split blending), an explicit finite caster extrusion, and a horizontal
+atlas; it does not automatically tune cascades to scene content. The
+Veinbash game retains its single-shadow configuration until separate
+visual and performance acceptance.
+
+The standalone 3D ECS fixture can render and capture the actual atlas:
+```sh
+./out/ecs3d/veingine_ecs_scene3d --instances 100000 --visible 1000 --variants 8 --legacy-texture --mixed-pose --shadow --cascades 4 --size 512 --frames 45 --depth atlas.f32
+```
+This uses an authored diagnostic camera grid spread through the selected
+number of evenly spaced camera slices. Its remaining geometry is placed
+far outside the finite slice volumes. Each tile must contain actual depth
+coverage; submission/triangle/group/culled counts are checked across all
+tiles. The capture is packed row-major float32 depth covering the entire
+horizontal atlas. The sample uses a distinct scene layout from the
+single-volume benchmark, so the two are not an equivalent-quality
+performance comparison.

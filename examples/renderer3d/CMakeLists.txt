@@ -31,5 +31,8 @@ if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS) AND VE
     add_test(NAME veingine_ecs_scene3d_mixed_shadow COMMAND veingine_ecs_scene3d --instances 1024 --frames 10 --size 256 --variants 8 --legacy-texture --shadow)
     add_test(NAME veingine_ecs_scene3d_culling COMMAND veingine_ecs_scene3d --instances 1024 --visible 17 --variants 8 --legacy-texture --mixed-pose --profile-culling --frames 10 --size 256)
     add_test(NAME veingine_ecs_scene3d_culling_shadow COMMAND veingine_ecs_scene3d --instances 1024 --visible 17 --variants 8 --legacy-texture --mixed-pose --profile-culling --frames 10 --size 256 --shadow)
+    add_test(NAME veingine_ecs_scene3d_atlas_two COMMAND veingine_ecs_scene3d --instances 1024 --visible 100 --variants 8 --legacy-texture --mixed-pose --shadow --cascades 2 --frames 10 --size 256)
+    add_test(NAME veingine_ecs_scene3d_atlas_four COMMAND veingine_ecs_scene3d --instances 1024 --visible 100 --variants 8 --legacy-texture --mixed-pose --shadow --cascades 4 --frames 10 --size 256)
+    set_tests_properties(veingine_ecs_scene3d_atlas_two veingine_ecs_scene3d_atlas_four PROPERTIES TIMEOUT 20)
     set_tests_properties(veingine_ecs_scene3d_culling veingine_ecs_scene3d_culling_shadow veingine_ecs_scene3d_mixed_shadow veingine_ecs_scene3d_mixed veingine_ecs_scene3d veingine_ecs_scene3d_uniform veingine_ecs_scene3d_pbr veingine_ecs_scene3d_pbr_collision PROPERTIES TIMEOUT 20)
 endif()
