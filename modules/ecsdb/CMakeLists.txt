@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 project(veingine_ecsdb LANGUAGES CXX)
+include(GNUInstallDirs)
 option(VEINGINE_TESTS "Build engine tests" ON)
 if(NOT TARGET veingine::algorithm)
     add_subdirectory("../algorithm" "${CMAKE_CURRENT_BINARY_DIR}/dependencies/algorithm")
@@ -13,7 +14,9 @@ endif()
 add_library(veingine_ecsdb STATIC src/database.cpp src/codec.cpp src/snapshot.cpp src/lua.cpp src/lua_query.cpp src/diagnostic.cpp src/native.cpp src/native_api.cpp src/native_query.cpp src/query.cpp src/native_library.cpp src/asset_reference.cpp)
 target_compile_features(veingine_ecsdb PUBLIC cxx_std_20)
 set_target_properties(veingine_ecsdb PROPERTIES CXX_EXTENSIONS OFF)
-target_include_directories(veingine_ecsdb PUBLIC include)
+target_include_directories(veingine_ecsdb PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_options(veingine_ecsdb PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(veingine_ecsdb PUBLIC veingine::schema veingine::script PRIVATE veingine::algorithm ${CMAKE_DL_LIBS})
 set(VEINGINE_DOTNET_HOST_INCLUDE "" CACHE PATH "Optional official .NET SDK native host headers directory")

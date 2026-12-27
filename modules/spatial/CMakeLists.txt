@@ -1,10 +1,13 @@
 cmake_minimum_required(VERSION 3.25)
 project(veingine_spatial LANGUAGES CXX)
+include(GNUInstallDirs)
 option(VEINGINE_TESTS "Build engine tests" ON)
 add_library(veingine_spatial STATIC src/grid.cpp)
 target_compile_features(veingine_spatial PUBLIC cxx_std_20)
 set_target_properties(veingine_spatial PROPERTIES CXX_EXTENSIONS OFF)
-target_include_directories(veingine_spatial PUBLIC include)
+target_include_directories(veingine_spatial PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_options(veingine_spatial PRIVATE -Wall -Wextra -Wpedantic)
 add_library(veingine::spatial ALIAS veingine_spatial)
 if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))

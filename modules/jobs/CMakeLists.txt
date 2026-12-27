@@ -1,11 +1,14 @@
 cmake_minimum_required(VERSION 3.25)
 project(veingine_jobs LANGUAGES CXX)
+include(GNUInstallDirs)
 option(VEINGINE_TESTS "Build engine tests" ON)
 find_package(Threads REQUIRED)
 add_library(veingine_jobs STATIC src/jobs.cpp)
 target_compile_features(veingine_jobs PUBLIC cxx_std_20)
 set_target_properties(veingine_jobs PROPERTIES CXX_EXTENSIONS OFF)
-target_include_directories(veingine_jobs PUBLIC include)
+target_include_directories(veingine_jobs PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_options(veingine_jobs PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(veingine_jobs PUBLIC Threads::Threads)
 add_library(veingine::jobs ALIAS veingine_jobs)

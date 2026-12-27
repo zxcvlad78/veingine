@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 project(veingine_schedule LANGUAGES CXX)
+include(GNUInstallDirs)
 option(VEINGINE_TESTS "Build engine tests" ON)
 foreach(module IN ITEMS ecs jobs loop)
     if(NOT TARGET veingine::${module})
@@ -9,7 +10,9 @@ endforeach()
 add_library(veingine_schedule STATIC src/schedule.cpp)
 target_compile_features(veingine_schedule PUBLIC cxx_std_20)
 set_target_properties(veingine_schedule PROPERTIES CXX_EXTENSIONS OFF)
-target_include_directories(veingine_schedule PUBLIC include)
+target_include_directories(veingine_schedule PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_options(veingine_schedule PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(veingine_schedule PUBLIC veingine::ecs veingine::jobs veingine::loop)
 add_library(veingine::schedule ALIAS veingine_schedule)

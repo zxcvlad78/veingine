@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 project(veingine_audio LANGUAGES CXX)
+include(GNUInstallDirs)
 option(VEINGINE_TESTS "Build engine tests" ON)
 if(NOT TARGET veingine::scene)
     add_subdirectory("../scene" "${CMAKE_CURRENT_BINARY_DIR}/dependencies/scene")
@@ -12,7 +13,9 @@ pkg_check_modules(VEIN_AUDIO_SDL3 REQUIRED IMPORTED_TARGET sdl3)
 add_library(veingine_audio STATIC src/system.cpp src/audio.cpp src/asset.cpp)
 target_compile_features(veingine_audio PUBLIC cxx_std_20)
 set_target_properties(veingine_audio PROPERTIES CXX_EXTENSIONS OFF)
-target_include_directories(veingine_audio PUBLIC include)
+target_include_directories(veingine_audio PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_options(veingine_audio PRIVATE -Wall -Wextra -Wpedantic)
 add_library(veingine::audio ALIAS veingine_audio)
 target_link_libraries(veingine_audio PUBLIC veingine::scene veingine::assets)

@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 project(veingine_net LANGUAGES CXX)
+include(GNUInstallDirs)
 option(VEINGINE_TESTS "Build engine tests" ON)
 option(VEINGINE_NET_TLS "Enable optional OpenSSL TLS 1.3 secure streams" OFF)
 if(NOT TARGET veingine::algorithm)
@@ -14,7 +15,9 @@ endif()
 add_library(veingine_net STATIC src/replication.cpp src/net.cpp src/tls.cpp)
 target_compile_features(veingine_net PUBLIC cxx_std_20)
 set_target_properties(veingine_net PROPERTIES CXX_EXTENSIONS OFF)
-target_include_directories(veingine_net PUBLIC include)
+target_include_directories(veingine_net PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_options(veingine_net PRIVATE -Wall -Wextra -Wpedantic)
 add_library(veingine::net ALIAS veingine_net)
 target_link_libraries(veingine_net PRIVATE veingine::algorithm)

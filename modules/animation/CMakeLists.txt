@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 project(veingine_animation LANGUAGES CXX)
+include(GNUInstallDirs)
 option(VEINGINE_TESTS "Build engine tests" ON)
 if(NOT TARGET veingine::assets)
     add_subdirectory("../assets" "${CMAKE_CURRENT_BINARY_DIR}/dependencies/assets")
@@ -13,7 +14,9 @@ endif()
 add_library(veingine_animation STATIC src/rig.cpp src/asset.cpp src/player.cpp src/atlas.cpp src/atlas_player.cpp src/atlas_source.cpp src/rig_source.cpp)
 target_compile_features(veingine_animation PUBLIC cxx_std_20)
 set_target_properties(veingine_animation PROPERTIES CXX_EXTENSIONS OFF)
-target_include_directories(veingine_animation PUBLIC include)
+target_include_directories(veingine_animation PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_options(veingine_animation PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(veingine_animation PUBLIC veingine::assets veingine::ecs veingine::schema)
 add_library(veingine::animation ALIAS veingine_animation)

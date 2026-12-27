@@ -23,6 +23,10 @@ ctest --preset core -N
 ctest --preset core
 ```
 
+To use the engine in an independent CMake project, install the development
+SDK and use `find_package(Veingine CONFIG REQUIRED)`. See the
+[installed SDK guide](docs/build.md#installed-cmake-sdk).
+
 For Veinbash (separate build output; no change to the existing `build/` binary):
 
 ```sh

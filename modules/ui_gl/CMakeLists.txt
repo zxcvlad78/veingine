@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 project(veingine_ui_gl LANGUAGES CXX)
+include(GNUInstallDirs)
 option(VEINGINE_TESTS "Build engine tests" ON)
 option(VEINGINE_GPU_TESTS "Register GPU tests (requires display)" OFF)
 foreach(module IN ITEMS ui graphics)
@@ -10,7 +11,9 @@ endforeach()
 add_library(veingine_ui_gl STATIC src/renderer.cpp)
 target_compile_features(veingine_ui_gl PUBLIC cxx_std_20)
 set_target_properties(veingine_ui_gl PROPERTIES CXX_EXTENSIONS OFF)
-target_include_directories(veingine_ui_gl PUBLIC include)
+target_include_directories(veingine_ui_gl PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_options(veingine_ui_gl PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(veingine_ui_gl PUBLIC veingine::ui veingine::graphics)
 add_library(veingine::ui_gl ALIAS veingine_ui_gl)

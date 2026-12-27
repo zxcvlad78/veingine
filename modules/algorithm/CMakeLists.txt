@@ -1,9 +1,12 @@
 cmake_minimum_required(VERSION 3.25)
 project(veingine_algorithm LANGUAGES CXX)
+include(GNUInstallDirs)
 option(VEINGINE_TESTS "Build engine tests" ON)
 add_library(veingine_algorithm INTERFACE)
 target_compile_features(veingine_algorithm INTERFACE cxx_std_20)
-target_include_directories(veingine_algorithm INTERFACE include)
+target_include_directories(veingine_algorithm INTERFACE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 add_library(veingine::algorithm ALIAS veingine_algorithm)
 if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
     enable_testing()

@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 project(veingine_platform LANGUAGES CXX)
+include(GNUInstallDirs)
 option(VEINGINE_TESTS "Build engine tests" ON)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(VEIN_PLATFORM_SDL3 REQUIRED IMPORTED_TARGET sdl3)
@@ -8,7 +9,9 @@ find_package(GLEW REQUIRED)
 add_library(veingine_platform STATIC src/platform.cpp)
 target_compile_features(veingine_platform PUBLIC cxx_std_20)
 set_target_properties(veingine_platform PROPERTIES CXX_EXTENSIONS OFF)
-target_include_directories(veingine_platform PUBLIC include)
+target_include_directories(veingine_platform PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_options(veingine_platform PRIVATE -Wall -Wextra -Wpedantic)
 add_library(veingine::platform ALIAS veingine_platform)
 target_link_libraries(veingine_platform PUBLIC PkgConfig::VEIN_PLATFORM_SDL3 OpenGL::GL GLEW::GLEW)

@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 project(veingine_loop LANGUAGES CXX)
+include(GNUInstallDirs)
 option(VEINGINE_TESTS "Build engine tests" ON)
 add_library(veingine_loop STATIC src/loop.cpp)
 if(UNIX)
@@ -13,7 +14,9 @@ if(UNIX)
 endif()
 target_compile_features(veingine_loop PUBLIC cxx_std_20)
 set_target_properties(veingine_loop PROPERTIES CXX_EXTENSIONS OFF)
-target_include_directories(veingine_loop PUBLIC include)
+target_include_directories(veingine_loop PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_options(veingine_loop PRIVATE -Wall -Wextra -Wpedantic)
 add_library(veingine::loop ALIAS veingine_loop)
 if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))

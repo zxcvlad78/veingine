@@ -1,11 +1,14 @@
 cmake_minimum_required(VERSION 3.25)
 project(veingine_assets LANGUAGES CXX)
+include(GNUInstallDirs)
 option(VEINGINE_TESTS "Build engine tests" ON)
 find_package(Threads REQUIRED)
 add_library(veingine_assets STATIC src/server.cpp src/kinds.cpp src/arena.cpp src/worker.cpp src/file.cpp src/pack.cpp src/catalog.cpp src/mesh.cpp src/chain2d.cpp src/skinned_mesh.cpp src/skeleton_layout.cpp src/mesh_import.cpp src/texture.cpp src/pcm.cpp src/raw_bytes.cpp)
 target_compile_features(veingine_assets PUBLIC cxx_std_20)
 set_target_properties(veingine_assets PROPERTIES CXX_EXTENSIONS OFF)
-target_include_directories(veingine_assets PUBLIC include)
+target_include_directories(veingine_assets PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_options(veingine_assets PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(veingine_assets PUBLIC Threads::Threads)
 add_library(veingine::assets ALIAS veingine_assets)

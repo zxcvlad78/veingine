@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 project(veingine_script LANGUAGES CXX)
+include(GNUInstallDirs)
 option(VEINGINE_TESTS "Build engine tests" ON)
 if(NOT TARGET veingine::algorithm)
     add_subdirectory("../algorithm" "${CMAKE_CURRENT_BINARY_DIR}/dependencies/algorithm")
@@ -15,7 +16,9 @@ pkg_check_modules(VEIN_LUAJIT REQUIRED IMPORTED_TARGET luajit)
 add_library(veingine_script STATIC src/system.cpp src/script.cpp src/asset.cpp)
 target_compile_features(veingine_script PUBLIC cxx_std_20)
 set_target_properties(veingine_script PROPERTIES CXX_EXTENSIONS OFF)
-target_include_directories(veingine_script PUBLIC include)
+target_include_directories(veingine_script PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_options(veingine_script PRIVATE -Wall -Wextra -Wpedantic)
 add_library(veingine::script ALIAS veingine_script)
 target_link_libraries(veingine_script PRIVATE veingine::algorithm)

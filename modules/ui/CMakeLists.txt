@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 project(veingine_ui LANGUAGES CXX)
+include(GNUInstallDirs)
 option(VEINGINE_TESTS "Build engine tests" ON)
 set(VEINGINE_TEST_FONT "" CACHE FILEPATH "Optional licensed font fixture for memory/file atlas equivalence test")
 if(NOT TARGET veingine::ecs)
@@ -9,7 +10,9 @@ find_package(Freetype REQUIRED)
 add_library(veingine_ui STATIC src/tree.cpp src/tree_components.cpp src/tree_layout.cpp src/tree_render.cpp src/drag.cpp src/tooltip.cpp src/slider.cpp src/choice.cpp src/virtual_list.cpp src/text_edit.cpp src/text_field.cpp src/context.cpp src/draw.cpp src/frame.cpp src/layout.cpp src/font.cpp src/widgets.cpp src/box.cpp)
 target_compile_features(veingine_ui PUBLIC cxx_std_20)
 set_target_properties(veingine_ui PROPERTIES CXX_EXTENSIONS OFF)
-target_include_directories(veingine_ui PUBLIC include)
+target_include_directories(veingine_ui PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_options(veingine_ui PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(veingine_ui PRIVATE Freetype::Freetype)
 add_library(veingine::ui ALIAS veingine_ui)

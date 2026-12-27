@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 project(veingine_renderer3d LANGUAGES CXX)
+include(GNUInstallDirs)
 option(VEINGINE_TESTS "Build engine tests" ON)
 if(NOT TARGET veingine::algorithm)
     add_subdirectory("../algorithm" "${CMAKE_CURRENT_BINARY_DIR}/dependencies/algorithm")
@@ -16,7 +17,9 @@ endif()
 add_library(veingine_renderer3d STATIC src/system.cpp src/render_resources.cpp src/asset.cpp src/mesh.cpp src/material.cpp src/visibility.cpp src/camera3d.cpp src/shadow.cpp src/shadow_cascades.cpp src/post.cpp src/skin.cpp src/skin_source.cpp src/lod.cpp src/particle.cpp)
 target_compile_features(veingine_renderer3d PUBLIC cxx_std_20)
 set_target_properties(veingine_renderer3d PROPERTIES CXX_EXTENSIONS OFF)
-target_include_directories(veingine_renderer3d PUBLIC include)
+target_include_directories(veingine_renderer3d PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_options(veingine_renderer3d PRIVATE -Wall -Wextra -Wpedantic)
 add_library(veingine::renderer3d ALIAS veingine_renderer3d)
 target_link_libraries(veingine_renderer3d PUBLIC veingine_graphics veingine::scene veingine::animation PRIVATE veingine::algorithm)

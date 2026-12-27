@@ -1,0 +1,117 @@
+cmake_minimum_required(VERSION 3.25)
+# Test fixture is entirely local to this build, not part of the installed SDK.
+set(source "@CMAKE_CURRENT_SOURCE_DIR@")
+set(build "@CMAKE_CURRENT_BINARY_DIR@")
+set(work "${build}/sdk-consumer-fixture")
+set(prefix "${work}/relocated sdk")
+function(run)
+    execute_process(COMMAND ${ARGN} RESULT_VARIABLE status)
+    if(NOT status EQUAL 0)
+        message(FATAL_ERROR "SDK test command failed: ${ARGN} (${status})")
+    endif()
+endfunction()
+file(REMOVE_RECURSE "${work}")
+file(MAKE_DIRECTORY "${work}")
+run("@CMAKE_COMMAND@" --install "${build}" --component VeingineSDK --prefix "${work}/installed" --config "${CONFIG}")
+file(RENAME "${work}/installed" "${prefix}")
+set(package "${prefix}/@veingine_sdk_cmake_dir@")
+file(GLOB package_files "${package}/*.cmake")
+foreach(file IN LISTS package_files)
+    file(READ "${file}" content)
+    foreach(path IN ITEMS "${source}" "${build}")
+        string(FIND "${content}" "${path}" leak)
+        if(NOT leak EQUAL -1)
+            message(FATAL_ERROR "SDK CMake file embeds producer path: ${file}")
+        endif()
+    endforeach()
+endforeach()
+file(COPY "${source}/tests/sdk_consumer/" DESTINATION "${work}/consumer")
+file(COPY "${source}/modules/ecsdb/tests/database_test.cpp"
+    "${source}/modules/ui/tests/ui_test.cpp" "${source}/modules/ui/tests/clipboard_fixture.hpp"
+    DESTINATION "${work}/consumer")
+# Verify only public module headers were installed, and that every enabled
+# module's header bytes arrived unchanged. CMake imports check archive existence.
+set(expected_headers)
+foreach(component IN ITEMS @veingine_sdk_modules@)
+    set(headers_root "${source}/modules/${component}/include")
+    file(GLOB_RECURSE headers RELATIVE "${headers_root}" "${headers_root}/*")
+    foreach(header IN LISTS headers)
+        file(SHA256 "${headers_root}/${header}" original)
+        file(SHA256 "${prefix}/@CMAKE_INSTALL_INCLUDEDIR@/${header}" installed)
+        if(NOT original STREQUAL installed)
+            message(FATAL_ERROR "Installed header differs: ${header}")
+        endif()
+        list(APPEND expected_headers "${header}")
+    endforeach()
+endforeach()
+file(GLOB_RECURSE actual_headers RELATIVE "${prefix}/@CMAKE_INSTALL_INCLUDEDIR@"
+    "${prefix}/@CMAKE_INSTALL_INCLUDEDIR@/*")
+list(SORT expected_headers)
+list(SORT actual_headers)
+if(NOT expected_headers STREQUAL actual_headers)
+    message(FATAL_ERROR "Unexpected installed headers")
+endif()
+if("@VEINGINE_PHYSICS@")
+    file(COPY "${source}/modules/physics/tests/test_fixture.hpp"
+        "${source}/modules/physics/tests/fixture2d.hpp"
+        "${source}/modules/physics/tests/physics_test.cpp"
+        "${source}/modules/physics/tests/jolt_test.cpp"
+        "${source}/modules/physics/tests/physics2d_test.cpp"
+        DESTINATION "${work}/consumer")
+endif()
+if("@VEINGINE_GPU_TESTS@")
+    file(COPY "${source}/tests/render_test.cpp" DESTINATION "${work}/consumer")
+endif()
+if("@VEINGINE_AUDIO@")
+    file(COPY "${source}/modules/audio/tests/audio_test.cpp" DESTINATION "${work}/consumer")
+endif()
+# Forward producer toolchain/dependency discovery hints for this test only.
+# No producer paths are embedded in installed package metadata.
+set(args -G "@CMAKE_GENERATOR@"
+    "-DCMAKE_CXX_COMPILER=@CMAKE_CXX_COMPILER@"
+    "-DCMAKE_BUILD_TYPE=${CONFIG}"
+    "-DCMAKE_CXX_FLAGS=@CMAKE_CXX_FLAGS@"
+    "-DCMAKE_EXE_LINKER_FLAGS=@CMAKE_EXE_LINKER_FLAGS@"
+    "-DCMAKE_COMPILE_WARNING_AS_ERROR=ON"
+    "-DVeingine_DIR=${package}"
+    "-DSDK_EXPECT_VERSION=@PROJECT_VERSION@"
+    "-DSDK_GPU=@VEINGINE_GPU_TESTS@")
+# Preserve semicolon lists when constructing calls.
+set(dependency_prefix "@CMAKE_PREFIX_PATH@")
+if(dependency_prefix)
+    string(REPLACE ";" "\\;" dependency_prefix "${dependency_prefix}")
+    list(APPEND args "-DCMAKE_PREFIX_PATH=${dependency_prefix}")
+endif()
+foreach(hint IN ITEMS Jolt_DIR box2d_DIR BULLET_ROOT)
+    if(hint STREQUAL "Jolt_DIR")
+        set(value "@Jolt_DIR@")
+    elseif(hint STREQUAL "box2d_DIR")
+        set(value "@box2d_DIR@")
+    else()
+        set(value "@BULLET_ROOT@")
+    endif()
+    if(value AND NOT value MATCHES "-NOTFOUND$")
+        list(APPEND args "-D${hint}=${value}")
+    endif()
+endforeach()
+execute_process(COMMAND "@CMAKE_COMMAND@" -S "${work}/consumer" -B "${work}/build" ${args}
+    "-DSDK_EXPECT_MODULES=@veingine_sdk_modules@" RESULT_VARIABLE status)
+if(NOT status EQUAL 0)
+    message(FATAL_ERROR "SDK consumer configure failed (${status})")
+endif()
+run("@CMAKE_COMMAND@" --build "${work}/build" --config "${CONFIG}" --parallel 1)
+run("@CMAKE_CTEST_COMMAND@" --test-dir "${work}/build" -C "${CONFIG}" --output-on-failure)
+foreach(kind IN ITEMS COMPONENT VERSION)
+    execute_process(COMMAND "@CMAKE_COMMAND@" -S "${work}/consumer" -B "${work}/reject-${kind}"
+        ${args} "-DSDK_REJECT_${kind}=ON" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE output)
+    if(status EQUAL 0 OR output MATCHES "Unexpected acceptance")
+        message(FATAL_ERROR "SDK accepted invalid ${kind}: ${output}")
+    endif()
+    if(kind STREQUAL "COMPONENT" AND NOT output MATCHES "sdk_missing_component.*was not built")
+        message(FATAL_ERROR "Wrong missing-component diagnostic: ${output}")
+    elseif(kind STREQUAL "VERSION" AND NOT output MATCHES "999.0.0")
+        message(FATAL_ERROR "Wrong incompatible-version diagnostic: ${output}")
+    endif()
+endforeach()
+run("@CMAKE_COMMAND@" -S "${work}/consumer" -B "${work}/reject-dependency" ${args} "-DSDK_REJECT_DEPENDENCY=ON")
+message(STATUS "Relocated SDK, installed targets, header verification, actual consumer runtime and rejection tests passed")

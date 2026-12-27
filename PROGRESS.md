@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V211 — compact stable transparent depth ordering (27.12.2026). Ранее записанные
+Текущий проверенный срез: V212 — relocatable CMake development SDK (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -23,9 +23,51 @@
   измеренного дрейфа; активные кадры 60Hz и общее 100k RTS не доказаны.
 - Networking/session/RPC, отдельный Veinbash dedicated server, сохранения,
   vngpck и Viewer. WAN, Windows/macOS и полноценные 100k юнитов не доказаны.
-- Последний verified build: 97/97 CPU, 97/97 ASan/UBSan с actual .NET;
+- Последний verified build: 98/98 CPU, 98/98 ASan/UBSan с actual .NET;
   16/16 Veinbash transport tests (TCP/TLS, 8/16/32 seats),
   3/3 реальный SDL/Mesa GL. Видеокарта владельца и текущий бинарник не затронуты.
+
+### 27 декабря — V212: устанавливаемый CMake SDK
+
+- Корневой CMake теперь имеет явную development SDK version 0.1.0, exact
+  version compatibility без обещания стабильного ABI. Опция
+  `VEINGINE_INSTALL_SDK` включена для top-level сборки; отдельные CMake
+  projects модулей сохраняются. Build/install include interfaces для всех
+  25 модулей, реальные enabled aliases определяют exported target set,
+  отдельный install component `VeingineSDK`: только библиотеки ядра,
+  публичные заголовки, CMake config и LICENSE. Никаких ассетов игры,
+  тестов, editor/tools или third-party libraries в SDK.
+- Relocated `find_package(Veingine 0.1.0 EXACT CONFIG REQUIRED COMPONENTS ...)`
+  находит actual transitive dependency graph: Threads, Freetype, LuaJIT,
+  optional TLS/SDL3/OpenGL/GLEW/physics. Bullet FindBullet raw paths
+  заменены общим imported link interface, recreated on consumer machine;
+  остальные native targets unchanged. Раздельные production modules,
+  standalone and umbrella target preserved. Jolt official 5.7.0 config
+  не публикует версию; совместимый SDK/ABI/build options выбирает consumer.
+  Не встроены paths исходной машины в installed CMake metadata.
+- Actual independent SDK consumer after prefix relocation (space in path):
+  full Release Werror, all 25 modules, 24 static archives, 153 public
+  headers, 5 package CMake files, LICENSE; 9/9 actual runtime (1.55s)
+  ECS, AssetServer, LuaJIT, umbrella, ECSDB, UI, Bullet, Jolt, Box2D,
+  SDL/Mesa GL and SDL dummy audio. Header bytes exact, no source/build
+  paths in metadata; reject missing required component, incompatible
+  version, absent required dependency with QUIET. Actual external project
+  outside checkout resolves via standard CMAKE_PREFIX_PATH and executes.
+- Minimal Release Werror custom libdir, 18 modules, 17 archives, 96 headers,
+  4 CMake files, LICENSE. 4/4 runtime (0.07s); external consumer with
+  OpenSSL/GL/GLEW/Bullet/Box2D/Jolt explicitly disabled passes, TLS/render/
+  audio/physics omitted. Standalone ECS 2/2 (0.16s).
+- Aggregate CPU Werror 98/98 (21.21s), ASan/UBSan 98/98 (33.68s),
+  actual .NET and instrumented Jolt as before; each includes relocated
+  independent SDK 7/7 CPU runtime. Cloud LSan not verified.
+  Local transport 16/16 (46.56s), actual SDL/Mesa GL3/3 (0.30s),
+  11 skin RGBA exact vs V211. Menu42/614400 and game43/1024000 RGB
+  pixels differ. Actual 9 timber/27.70s, cap60; 121 starts min
+  516.950ms software GL. Dedicated60 ticks2405 entities/dropped0.
+- [SDK usage](docs/build.md#installed-cmake-sdk). Linux verified, native
+  Windows/macOS/owner hardware/WAN not proven, no stable binary replacement
+  or public release. Next portability audit item: one matched allocation/free
+  boundary for aligned buffers, with real failure/alignment/lifetime coverage.
 
 ### 27 декабря — V211: stable compact transparent depth ordering
 

@@ -85,11 +85,74 @@ ctest --test-dir out/standalone-rpc --output-on-failure
 
 Aggregate options are defined in the root [CMakeLists.txt](../CMakeLists.txt):
 `VEINGINE_RENDER`, `VEINGINE_AUDIO`, `VEINGINE_PHYSICS`, `VEINGINE_TESTS`,
-`VEINGINE_GPU_TESTS`, `VEINGINE_EXAMPLES`, `VEINGINE_TOOLS`, `VEINGINE_EDITOR`.
+`VEINGINE_GPU_TESTS`, `VEINGINE_EXAMPLES`, `VEINGINE_TOOLS`, `VEINGINE_EDITOR`, `VEINGINE_INSTALL_SDK`.
 Native physics backend switches are declared in
 [modules/physics/CMakeLists.txt](../modules/physics/CMakeLists.txt).
 Do not build with GPU tests enabled on unattended owner hardware.
 
-For source consumers: use each independent module's `add_subdirectory` and
-link `veingine::<module>`. Installed/exported CMake package distribution and
-cross-platform CI are open roadmap items.
+## Installed CMake SDK
+
+Source consumers can continue to use an independent module's
+`add_subdirectory` and link `veingine::<module>`. For separate projects,
+install the enabled engine modules from a root build:
+
+```sh
+cmake --preset core
+cmake --build --preset core --parallel 1
+cmake --install out/presets/core --component VeingineSDK --prefix "$HOME/.local/veingine-sdk"
+```
+
+The root package is enabled by default for a top-level build; set
+`VEINGINE_INSTALL_SDK=OFF` to omit the install rules. The SDK component installs
+only public headers, engine libraries, CMake package metadata and the engine
+license. It does not install Veinbash, editor, tools, tests, managed assemblies or third-party assets.
+
+In a separate CMake project:
+
+```cmake
+cmake_minimum_required(VERSION 3.25)
+project(MyGame LANGUAGES CXX)
+find_package(Veingine 0.1.0 EXACT CONFIG REQUIRED COMPONENTS ecs assets script)
+add_executable(my_game main.cpp)
+target_link_libraries(my_game PRIVATE veingine::ecs veingine::assets veingine::script)
+```
+
+```sh
+cmake -S . -B build -DCMAKE_PREFIX_PATH="$HOME/.local/veingine-sdk"
+cmake --build build --parallel 1
+```
+
+Use `veingine::veingine` to link the whole configured engine, or the existing
+individual module targets to declare what the application actually uses.
+`Veingine_AVAILABLE_COMPONENTS` lists the enabled modules; requesting a
+disabled required component fails at configure time. A core-only install
+does not include graphics/audio/physics; enable the corresponding root
+options and physics backend switches to include those libraries.
+
+The package is relocatable: `CMAKE_INSTALL_INCLUDEDIR`, `CMAKE_INSTALL_LIBDIR`
+and `CMAKE_INSTALL_DOCDIR` must be relative to the prefix. For a nonstandard
+library directory, set `Veingine_DIR` to that prefix's
+`<libdir>/cmake/Veingine`. No producer include or library paths are exported in CMake target metadata.
+The installed static-target graph rediscovers the dependencies of **all**
+enabled modules, even when the consuming program only links a subset.
+Install compatible LuaJIT, FreeType, and optional SDL3/OpenGL/GLEW, OpenSSL3,
+Bullet, Box2D2.4 and Jolt dependencies first, and point CMake/pkg-config to
+their locations if needed. No dependency is downloaded or bundled implicitly.
+Use the same compatible compiler/architecture and backend ABI/build options
+as the producer. Jolt 5.7.0's official CMake package has no version metadata;
+its exact compatible dependency installation remains the consumer's responsibility.
+
+`0.1.0` is the current development SDK's exact-version selection metadata,
+not a stable public ABI or a published release. Static libraries built with
+sanitizers require compatible consumer link flags. Windows/macOS actual
+build/runtime and cross-platform CI remain open.
+
+```sh
+ctest --test-dir out/presets/core -R '^veingine_sdk_consumer_test$' --output-on-failure
+```
+
+The regression installs into a test-owned prefix, relocates it to a new path,
+checks installed public header bytes and producer-path absence, independently
+configures, builds and runs consumers, and checks missing dependency/component
+and incompatible version behavior. The optional GPU runtime is included only
+when explicitly configured with `VEINGINE_GPU_TESTS=ON`.

@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 project(veingine_console LANGUAGES CXX)
+include(GNUInstallDirs)
 option(VEINGINE_TESTS "Build engine tests" ON)
 if(NOT TARGET veingine::schema)
     add_subdirectory("../schema" "${CMAKE_CURRENT_BINARY_DIR}/dependencies/schema")
@@ -11,7 +12,9 @@ add_library(veingine_console STATIC src/console.cpp src/lua.cpp)
 add_library(veingine::console ALIAS veingine_console)
 target_compile_features(veingine_console PUBLIC cxx_std_20)
 set_target_properties(veingine_console PROPERTIES CXX_EXTENSIONS OFF)
-target_include_directories(veingine_console PUBLIC include)
+target_include_directories(veingine_console PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_options(veingine_console PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(veingine_console PUBLIC veingine::schema veingine::script)
 if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))

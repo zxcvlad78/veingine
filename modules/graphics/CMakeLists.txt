@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 project(veingine_graphics LANGUAGES CXX)
+include(GNUInstallDirs)
 option(VEINGINE_TESTS "Build engine tests" ON)
 if(NOT TARGET veingine::assets)
     add_subdirectory("../assets" "${CMAKE_CURRENT_BINARY_DIR}/dependencies/assets")
@@ -9,7 +10,9 @@ find_package(GLEW REQUIRED)
 add_library(veingine_graphics STATIC src/graphics.cpp src/asset.cpp)
 target_compile_features(veingine_graphics PUBLIC cxx_std_20)
 set_target_properties(veingine_graphics PROPERTIES CXX_EXTENSIONS OFF)
-target_include_directories(veingine_graphics PUBLIC include)
+target_include_directories(veingine_graphics PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_options(veingine_graphics PRIVATE -Wall -Wextra -Wpedantic)
 add_library(veingine::graphics ALIAS veingine_graphics)
 target_link_libraries(veingine_graphics PUBLIC OpenGL::GL GLEW::GLEW veingine::assets)

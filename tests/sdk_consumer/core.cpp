@@ -1,0 +1,58 @@
+#include "veingine/ecs/component.hpp"
+#include "veingine/ecs/entity.hpp"
+#include "veingine/ecs/world.hpp"
+#include "veingine/assets/raw_bytes.hpp"
+#include "veingine/assets/server.hpp"
+#include "veingine/loop/clock.hpp"
+#include "veingine/script/vm.hpp"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static void check(bool valid,const char *label){
+    if(!valid){fprintf(stderr,"SDK consumer: %s\n",label);exit(1);}
+}
+int main(){
+    namespace e=veingine::ecs;
+    namespace a=veingine::assets;
+    namespace l=veingine::loop;
+    namespace s=veingine::script;
+    auto *world=e::ecs_create({8,8,8});
+    e::EcsComponent value{};
+    e::EcsEntity entity{};
+    const int answer=42;
+    check(world&&e::ecs_register(world,{sizeof(int),alignof(int),e::ECS_ARCHETYPE},&value)==e::ECS_OK&&
+          e::ecs_spawn(world,{&value,1},&entity)==e::ECS_OK&&e::ecs_set(world,entity,value,&answer)==e::ECS_OK,
+          "actual ECS composition");
+    const auto *actual=static_cast<const int *>(e::ecs_get_const(world,entity,value));
+    check(actual&&*actual==answer,"actual ECS value");
+    e::ecs_destroy(world);
+
+    auto *assets=a::asset_server_create({nullptr,8,4,4,1,128,4096,4096,256});
+    a::AssetTypeId type{};
+    a::AssetHandle handle{};
+    const uint8_t bytes[]={1,2,3,4};
+    check(assets&&a::asset_register(assets,a::raw_bytes_asset_loader(),&type)==a::ASSET_OK&&
+          a::asset_request_memory(assets,type,"sdk/sample",0,bytes,sizeof(bytes),&handle)==a::ASSET_OK,
+          "actual asynchronous request");
+    uint64_t start{},now{};
+    check(l::loop_monotonic_now(nullptr,&start),"monotonic clock");
+    for(;;){
+        a::asset_pump(assets,4);
+        a::AssetInfo info{};
+        check(a::asset_info(assets,handle,&info)==a::ASSET_OK&&info.state!=a::ASSET_FAILED,"asset state");
+        if(info.state==a::ASSET_READY)break;
+        check(l::loop_monotonic_now(nullptr,&now)&&now-start<5000000000ULL,"asset timeout");
+        check(l::loop_sleep_until(nullptr,now+1000000),"asset wait");
+    }
+    const auto *payload=static_cast<const a::RawBytes *>(a::asset_get(assets,handle,type));
+    check(payload&&payload->size==sizeof(bytes)&&memcmp(payload->bytes,bytes,sizeof(bytes))==0,"actual decoded bytes");
+    check(a::asset_release(assets,handle)==a::ASSET_OK&&a::asset_server_destroy(assets)==a::ASSET_OK,"asset lifetime");
+
+    char error[256]{};
+    auto *vm=s::script_create({1024*1024,4096,10000},error,sizeof(error));
+    const char program[]="assert(6 * 7 == 42)";
+    check(vm&&s::script_load(vm,"sdk",program,sizeof(program)-1,error,sizeof(error))==s::SCRIPT_OK,error);
+    s::script_destroy(vm);
+    puts("Installed SDK: real ECS + AssetServer + LuaJIT PASS");
+}

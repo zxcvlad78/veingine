@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 project(veingine_ecs LANGUAGES CXX)
+include(GNUInstallDirs)
 option(VEINGINE_TESTS "Build engine tests" ON)
 option(VEINGINE_ECS_CHECK_ACCESS "Check scheduler ECS access declarations in non-Debug builds" OFF)
 add_library(veingine_ecs STATIC
@@ -8,7 +9,9 @@ add_library(veingine_ecs STATIC
 target_compile_features(veingine_ecs PUBLIC cxx_std_20)
 target_compile_definitions(veingine_ecs PUBLIC $<$<OR:$<CONFIG:Debug>,$<BOOL:${VEINGINE_ECS_CHECK_ACCESS}>>:VEINGINE_ECS_CHECK_ACCESS=1>)
 set_target_properties(veingine_ecs PROPERTIES CXX_EXTENSIONS OFF)
-target_include_directories(veingine_ecs PUBLIC include)
+target_include_directories(veingine_ecs PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_options(veingine_ecs PRIVATE -Wall -Wextra -Wpedantic)
 add_library(veingine::ecs ALIAS veingine_ecs)
 if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))

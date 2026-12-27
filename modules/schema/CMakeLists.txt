@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 project(veingine_schema LANGUAGES CXX)
+include(GNUInstallDirs)
 option(VEINGINE_TESTS "Build engine tests" ON)
 if(NOT TARGET veingine::ecs)
     add_subdirectory("../ecs" "${CMAKE_CURRENT_BINARY_DIR}/dependencies/ecs")
@@ -10,7 +11,9 @@ endif()
 add_library(veingine_schema STATIC src/schema.cpp src/asset_reference.cpp src/registry.cpp src/bundle.cpp)
 target_compile_features(veingine_schema PUBLIC cxx_std_20)
 set_target_properties(veingine_schema PROPERTIES CXX_EXTENSIONS OFF)
-target_include_directories(veingine_schema PUBLIC include)
+target_include_directories(veingine_schema PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_options(veingine_schema PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(veingine_schema PUBLIC veingine::ecs veingine::assets)
 add_library(veingine::schema ALIAS veingine_schema)

@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 project(veingine_level LANGUAGES CXX)
+include(GNUInstallDirs)
 option(VEINGINE_TESTS "Build engine tests" ON)
 if(NOT TARGET veingine::scene)
     add_subdirectory("../scene" "${CMAKE_CURRENT_BINARY_DIR}/dependencies/scene")
@@ -10,7 +11,9 @@ endif()
 add_library(veingine_level STATIC src/document.cpp src/document_codec.cpp src/scene_schema.cpp src/asset_reference.cpp src/preview.cpp)
 target_compile_features(veingine_level PUBLIC cxx_std_20)
 set_target_properties(veingine_level PROPERTIES CXX_EXTENSIONS OFF)
-target_include_directories(veingine_level PUBLIC include)
+target_include_directories(veingine_level PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_options(veingine_level PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(veingine_level PUBLIC veingine::scene veingine::schema PRIVATE veingine::assets)
 add_library(veingine::level ALIAS veingine_level)

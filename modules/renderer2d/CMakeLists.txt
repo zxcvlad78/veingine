@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 project(veingine_renderer2d LANGUAGES CXX)
+include(GNUInstallDirs)
 option(VEINGINE_TESTS "Build engine tests" ON)
 if(NOT TARGET veingine::algorithm)
     add_subdirectory("../algorithm" "${CMAKE_CURRENT_BINARY_DIR}/dependencies/algorithm")
@@ -16,7 +17,9 @@ endif()
 add_library(veingine_renderer2d STATIC src/system.cpp src/batch.cpp src/sprite.cpp src/instances.cpp src/instance_slots.cpp src/asset_sources.cpp)
 target_compile_features(veingine_renderer2d PUBLIC cxx_std_20)
 set_target_properties(veingine_renderer2d PROPERTIES CXX_EXTENSIONS OFF)
-target_include_directories(veingine_renderer2d PUBLIC include)
+target_include_directories(veingine_renderer2d PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_options(veingine_renderer2d PRIVATE -Wall -Wextra -Wpedantic)
 add_library(veingine::renderer2d ALIAS veingine_renderer2d)
 target_link_libraries(veingine_renderer2d PUBLIC veingine_graphics veingine::scene veingine::animation PRIVATE veingine::algorithm)
