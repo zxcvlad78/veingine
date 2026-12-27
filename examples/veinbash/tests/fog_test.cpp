@@ -191,9 +191,70 @@ static void parallel_fog(){
     check(j::job_pool_close(&pool).status==j::job_ok,"larger pool close");v::world_destroy(&w);
     puts("Fog parallel rows/columns: bit-identical serial and insufficient-budget fallback, variable and extreme radii, revisions/owner lifetime PASS");
 }
+// Independent raster on a non-square fractional-cell map. The visible
+// rectangle shifts to the opposite corner, collapses to no emitters, then
+// covers the entire map. Verify every cell and revision in serial and jobs.
+static void bounded_fog_differential(){
+    namespace j=veingine::jobs;
+    constexpr uint32_t cols=97,rows=61,cells=cols*rows,n=6;
+    constexpr float size=.3f;
+    uint16_t costs[cells];for(auto &cost:costs)cost=1;
+    const v::Vision sight{size};const v::Motion motion{1,.2f};const v::Health hp{100};const v::Footprint shape{1,1,0};
+    const v::PrefabComponent unit_components[]{{&v::vision_schema,&sight},{&v::motion_schema,&motion},{&v::health_schema,&hp}},building_components[]{{&v::footprint_schema,&shape},{&v::health_schema,&hp}};
+    const v::PrefabDefinition unit{"unit",unit_components,3},building{"hq",building_components,2};
+    const v::PrefabDefinition *units[]{&unit},*buildings[]{&building};
+    v::Content c{};c.actors=units;c.actor_count=1;c.buildings=buildings;c.building_count=1;c.terrain={cols,rows,size,costs};c.map_width=cols*size;c.map_depth=rows*size;
+    v::World w{};check(v::world_create(&w,&c,{{32,32,32},1<<20}),"bounded fog world");
+    e::EcsEntity owners[2]{},actors[n]{};for(auto &owner:owners)check(v::world_add_player(&w,0,&owner)==e::ECS_OK,"bounded player");
+    check(v::world_spawn_prefab(w,unit,{&w.owner,1},n,actors)==e::ECS_OK,"bounded emitters");
+    j::JobPool pool{};check(j::job_pool_open(&pool,{1,8,2,2,1}).status==j::job_ok,"bounded pool");
+    auto *serial=v::fog_create(w,owners,2,1<<20),*parallel=v::fog_create(w,owners,2,1<<20,&pool);
+    check(serial&&parallel,"bounded instances");const auto bytes=v::fog_bytes(parallel);
+    uint8_t expected[2][cells]{};uint64_t revision[]{1,1};uint32_t rng=UINT32_C(0xb7e913a5);uint64_t comparisons=0;
+    auto next=[&](){rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;return rng;};
+    const float radii[]{size*.001f,size,nextafterf(size,0),nextafterf(size,INFINITY),size*2.5f,size*9,1e30f};
+    for(uint32_t step=0;step<120;++step){
+        uint32_t location[n]{},owner_index[n]{};float effective[n]{};bool active[n]{};
+        const float weather=step%7==0?0.f:step%7==1?.5f:1.f;
+        // Each side alternates between separated small boxes, broad scatter
+        // and giant sight. Include overlapping unequal-radius sources.
+        for(uint32_t i=0;i<n;++i){
+            owner_index[i]=(i+step/12)&1u;const v::Owner data{owners[owner_index[i]]};
+            const uint32_t dx=next()%9,dz=next()%7;
+            const bool corner=(step/4+owner_index[i])&1u;
+            uint32_t x=corner?cols-1-dx:dx,z=corner?rows-1-dz:dz;
+            if(step%5==4){x=next()%cols;z=next()%rows;}
+            if(i%3==0){x=corner?cols-1:0;z=corner?rows-1:0;}
+            location[i]=z*cols+x;float px{},pz{};check(v::map_cell_center(w.map,location[i],&px,&pz),"bounded physical center");
+            if(step%13==3&&i==0)px=c.map_width; // outside map: no vision
+            s::Transform t{};t.translation={px,0,pz};
+            const v::Vision range{radii[(step+next()%6)%7]};const v::Health life{float((step%11==3&&i%2)?0:100)};
+            check(e::ecs_set(w.ecs,actors[i],w.owner,&data)==e::ECS_OK&&e::ecs_set(w.ecs,actors[i],w.scene.local,&t)==e::ECS_OK&&
+                  e::ecs_set(w.ecs,actors[i],w.vision,&range)==e::ECS_OK&&e::ecs_set(w.ecs,actors[i],w.health,&life)==e::ECS_OK,"bounded mutations");
+            active[i]=life.hp>0&&weather>0&&v::map_world_to_cell(w.map,px,pz,location+i);
+            effective[i]=float(fmin(double(range.sight)*weather/size,hypot(double(cols),double(rows))));
+        }
+        if(step==110)check(e::ecs_despawn(w.ecs,owners[1])==e::ECS_OK,"bounded owner removal");
+        check(v::fog_update(serial,w,weather)&&v::fog_update(parallel,w,weather),"bounded update");
+        for(uint32_t p=0;p<2;++p){bool changed=false;
+            for(uint32_t cell=0;cell<cells;++cell){bool visible=false;
+                for(uint32_t i=0;i<n;++i)if(active[i]&&owner_index[i]==p&&(p==0||step<110)){
+                    const double dx=double(cell%cols)-double(location[i]%cols),dz=double(cell/cols)-double(location[i]/cols),r=effective[i];
+                    visible|=dx*dx+dz*dz<=r*r;
+                }
+                const uint8_t next_state=visible?v::FOG_VISIBLE:expected[p][cell]==v::FOG_UNKNOWN?v::FOG_UNKNOWN:v::FOG_EXPLORED;
+                changed|=expected[p][cell]!=next_state;expected[p][cell]=next_state;
+                check(v::fog_at(serial,p,cell)==next_state&&v::fog_at(parallel,p,cell)==next_state,"bounded visibility equals independent full raster");++comparisons;
+            }
+            revision[p]+=changed;check(v::fog_revision(serial,p)==revision[p]&&v::fog_revision(parallel,p)==revision[p],"bounded revision exact");
+        }
+    }
+    check(v::fog_bytes(parallel)==bytes,"bounded unchanged memory");v::fog_destroy(parallel);v::fog_destroy(serial);check(j::job_pool_close(&pool).status==j::job_ok,"bounded pool close");v::world_destroy(&w);
+    printf("Fog bounded rectangle: %llu independent serial/parallel cell comparisons, exact revisions\n",(unsigned long long)comparisons);
+}
 int main(int argc,char **argv){
     if(argc==2&&!strcmp(argv[1],"--scale")){scale();return 0;}
-    checkpoint();parallel_fog();
+    checkpoint();parallel_fog();bounded_fog_differential();
     uint16_t costs[12*8];for(auto &x:costs)x=1;
     v::Vision sight{2},scout_sight{3};const v::Vision hq_sight{3};const v::Motion motion{1,.2f};const v::Footprint shape{1,1,0};const v::Health hp{100};
     const v::PrefabComponent unit_components[]{{&v::vision_schema,&sight},{&v::motion_schema,&motion},{&v::health_schema,&hp}},scout_components[]{{&v::vision_schema,&scout_sight},{&v::motion_schema,&motion},{&v::health_schema,&hp}},building_components[]{{&v::vision_schema,&hq_sight},{&v::footprint_schema,&shape},{&v::health_schema,&hp}};

@@ -122,14 +122,17 @@ static bool collect(Fog *f,const World &w,float sight_scale){
 // arbitrary-radius disks in O(map cells), regardless of emitter count/radius.
 // Finite source weights are negative squared radii; infinity means absent.
 // Envelope vertices and breakpoints are monotonically increasing.
-static uint32_t lower_envelope(FogScratch *f,uint32_t n){
+static uint32_t lower_envelope(FogScratch *f,uint32_t n,uint32_t origin){
     uint32_t count=0;
     for(uint32_t q=0;q<n;++q){
         const double weight=f->line[q];if(!isfinite(weight))continue;
         double edge=-INFINITY;
         while(count){
             const auto v=f->envelope[count-1];
-            edge=((weight+double(q)*q)-(f->line[v]+double(v)*v))/(2.*(double(q)-v));
+            // Keep the original absolute-coordinate arithmetic even when
+            // scratch holds a smaller interval. This preserves tie behavior.
+            const uint32_t aq=q+origin,av=v+origin;
+            edge=((weight+double(aq)*aq)-(f->line[v]+double(av)*av))/(2.*(double(aq)-av));
             if(edge>f->edges[count-1])break;
             --count;
         }
@@ -138,10 +141,11 @@ static uint32_t lower_envelope(FogScratch *f,uint32_t n){
     }
     f->edges[count]=INFINITY;return count;
 }
-static double distance_at(FogScratch *f,uint32_t count,uint32_t x,uint32_t &k){
+static double distance_at(FogScratch *f,uint32_t count,uint32_t x,uint32_t origin,uint32_t &k){
     if(!count)return INFINITY;
-    while(k+1<count&&f->edges[k+1]<double(x))++k;
-    const auto v=f->envelope[k];const double dx=double(x)-v;
+    const uint32_t ax=x+origin;
+    while(k+1<count&&f->edges[k+1]<double(ax))++k;
+    const auto v=f->envelope[k];const double dx=double(ax)-(v+origin);
     return f->line[v]+dx*dx;
 }
 static bool prepare(Fog *f,const World &w,float sight_scale){
@@ -169,27 +173,70 @@ static FogScratch *acquire_scratch(Fog *f){
 static void release_scratch(Fog *f,FogScratch *scratch){
     if(f->scratch_count>1)__atomic_store_n(&scratch->occupied,false,__ATOMIC_RELEASE);
 }
-struct FogPass {Fog *fog;const float *src;uint8_t *state;};
+struct FogRect {uint32_t x0,z0,x1,z1;};
+// All visible cells lie inside the extrema of the actual positive sources
+// expanded by the largest physical radius in cells (rounded outward).
+// Empty sources give an empty rectangle. No new per-cell data or storage.
+static FogRect visible_bounds(const Fog &f,const float *src){
+    uint32_t x0=f.cols,z0=f.rows,x1=0,z1=0;float radius=0;
+    for(uint32_t z=0;z<f.rows;++z){
+        const auto *row=src+size_t(z)*f.cols;bool occupied=false;
+        for(uint32_t x=0;x<f.cols;++x){const float r=row[x];if(!(r>0))continue;
+            occupied=true;if(x<x0)x0=x;if(x+1>x1)x1=x+1;if(r>radius)radius=r;
+        }
+        if(occupied){if(z<z0)z0=z;z1=z+1;}
+        // If the conservative box already covers the whole map, further
+        // sources cannot change it. This keeps full-coverage cases cheap.
+        if(occupied&&double(x0)<=radius&&double(z0)<=radius&&
+           double(f.cols-x1)<=radius&&double(f.rows-z1)<=radius)return {0,0,f.cols,f.rows};
+    }
+    if(!x1)return {};
+    const uint64_t pad=uint64_t(ceil(double(radius)));
+    return {x0>pad?uint32_t(x0-pad):0,z0>pad?uint32_t(z0-pad):0,
+            uint32_t(uint64_t(x1)+pad<f.cols?uint64_t(x1)+pad:f.cols),
+            uint32_t(uint64_t(z1)+pad<f.rows?uint64_t(z1)+pad:f.rows)};
+}
+static bool clear_visible(uint8_t *state,uint32_t count){
+    bool changed=false;
+    for(uint32_t i=0;i<count;++i)if(state[i]==FOG_VISIBLE){state[i]=FOG_EXPLORED;changed=true;}
+    return changed;
+}
+static bool clear_outside(const Fog &f,uint8_t *state,FogRect b){
+    if(!b.x0&&!b.z0&&b.x1==f.cols&&b.z1==f.rows)return false;
+    bool changed=false;
+    // Outside the new box no current emitter can see a cell. Retain all
+    // exploration history, including formerly visible cells after motion,
+    // death, owner removal or reduced sight. No old rectangle cache needed.
+    for(uint32_t z=0;z<f.rows;++z){
+        auto *row=state+size_t(z)*f.cols;
+        if(z<b.z0||z>=b.z1)changed|=clear_visible(row,f.cols);
+        else{changed|=clear_visible(row,b.x0);changed|=clear_visible(row+b.x1,f.cols-b.x1);}
+    }
+    return changed;
+}
+struct FogPass {Fog *fog;const float *src;uint8_t *state;FogRect rect;};
 static void distance_rows(void *opaque,size_t begin,size_t end){
     auto &pass=*static_cast<FogPass *>(opaque);auto *f=pass.fog;auto *scratch=acquire_scratch(f);
-    for(size_t z=begin;z<end;++z){
-        for(uint32_t x=0;x<f->cols;++x){
-            const double r=pass.src[z*f->cols+x];scratch->line[x]=r>0?-r*r:INFINITY;
-        }
-        const auto count=lower_envelope(scratch,f->cols);uint32_t k=0;
-        for(uint32_t x=0;x<f->cols;++x)f->distance[z*f->cols+x]=distance_at(scratch,count,x,k);
+    const auto b=pass.rect;const uint32_t width=b.x1-b.x0;
+    for(size_t line=begin;line<end;++line){
+        const size_t base=(line+b.z0)*f->cols+b.x0;
+        for(uint32_t x=0;x<width;++x){const double r=pass.src[base+x];scratch->line[x]=r>0?-r*r:INFINITY;}
+        const auto count=lower_envelope(scratch,width,b.x0);uint32_t k=0;
+        for(uint32_t x=0;x<width;++x)f->distance[base+x]=distance_at(scratch,count,x,b.x0,k);
     }
     release_scratch(f,scratch);
 }
 static void distance_columns(void *opaque,size_t begin,size_t end){
     auto &pass=*static_cast<FogPass *>(opaque);auto *f=pass.fog;auto *scratch=acquire_scratch(f);
+    const auto b=pass.rect;const uint32_t height=b.z1-b.z0;
     bool changed=false;
-    for(size_t x=begin;x<end;++x){
-        for(uint32_t z=0;z<f->rows;++z)scratch->line[z]=f->distance[size_t(z)*f->cols+x];
-        const auto count=lower_envelope(scratch,f->rows);uint32_t k=0;
-        for(uint32_t z=0;z<f->rows;++z){
-            auto &cell=pass.state[size_t(z)*f->cols+x];
-            const uint8_t next=distance_at(scratch,count,z,k)<=0?FOG_VISIBLE:cell==FOG_UNKNOWN?FOG_UNKNOWN:FOG_EXPLORED;
+    for(size_t line=begin;line<end;++line){
+        const size_t base=size_t(b.z0)*f->cols+b.x0+line;
+        for(uint32_t z=0;z<height;++z)scratch->line[z]=f->distance[base+size_t(z)*f->cols];
+        const auto count=lower_envelope(scratch,height,b.z0);uint32_t k=0;
+        for(uint32_t z=0;z<height;++z){
+            auto &cell=pass.state[base+size_t(z)*f->cols];
+            const uint8_t next=distance_at(scratch,count,z,b.z0,k)<=0?FOG_VISIBLE:cell==FOG_UNKNOWN?FOG_UNKNOWN:FOG_EXPLORED;
             changed|=cell!=next;cell=next;
         }
     }
@@ -209,12 +256,16 @@ static void apply(Fog *f,bool force){
     for(uint32_t p=0;p<f->players;++p){
         const auto *src=f->current+size_t(p)*f->cells;auto *old=f->previous+size_t(p)*f->cells;
         if(!force&&!memcmp(src,old,size_t(f->cells)*sizeof(float)))continue;
-        FogPass pass{f,src,f->state+size_t(p)*f->cells};
-        distance_pass(f,f->rows,f->cols,distance_rows,&pass);
-        for(uint32_t i=0;i<f->scratch_count;++i)f->scratch[i].changed=false;
-        distance_pass(f,f->cols,f->rows,distance_columns,&pass);
-        bool changed=false;
-        for(uint32_t i=0;i<f->scratch_count;++i)changed|=f->scratch[i].changed;
+        const auto rect=visible_bounds(*f,src);
+        FogPass pass{f,src,f->state+size_t(p)*f->cells,rect};
+        const uint32_t width=rect.x1-rect.x0,height=rect.z1-rect.z0;
+        bool changed=clear_outside(*f,pass.state,rect);
+        if(width&&height){
+            distance_pass(f,height,width,distance_rows,&pass);
+            for(uint32_t i=0;i<f->scratch_count;++i)f->scratch[i].changed=false;
+            distance_pass(f,width,height,distance_columns,&pass);
+            for(uint32_t i=0;i<f->scratch_count;++i)changed|=f->scratch[i].changed;
+        }
         memcpy(old,src,size_t(f->cells)*sizeof(float));
         if(changed||force)++f->revision[p];
     }

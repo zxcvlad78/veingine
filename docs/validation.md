@@ -952,3 +952,67 @@ actual game9 timber/27.70s, 9 events/99 particles, 756 visible meshes/25
 draw calls, 121 starts min578.922ms cap60. Inspected1280×800 RGB frame
 17/1024000 differing pixels versus V232. No intentional art change.
 No owner GPU/build/binary, LSan, Windows/macOS or whole-game FPS claim.
+
+## V234 exact bounded fog distance transform
+
+Actual dense100k 1024² map profile: 16 changed player0 updates, current
+positive emitter bounds plus max radius median544,768/1,048,576 cells,
+player1 initial1,089. Restrict both separable passes to the conservative
+rectangle; all finite sources are inside it. Lower-envelope breakpoints
+use the original absolute cell coordinates (scratch indices alone are
+local), and evaluation keeps the same arithmetic/ties. Every previously
+visible cell outside the current bound expires to explored; unknown and
+remembered state remain unchanged. No source means empty transform,
+checkpoint force and per-player revision semantics retained; full-map
+bounds use the full original work, skip expiry and early exit bound scan
+once full coverage is conservatively established. No new persistent or
+per-update allocation.
+
+Candidate actual dense instrumented p0 bounds median.956ms, expiry.326,
+rows2.8715, columns5.544 versus prior rows2.268/columns8.0585. Player1
+bound1,089, bound scan.734, expiry.655, rows.010/columns.007 versus original
+rows1.198/columns7.069. Simple p0 bounds141,312/262,144, rows1.317→1.042,
+cols2.616→1.576 plus .296/.078 scan/expiry. Temporary instrumentation
+removed; rebuilt Release exact binary match.
+
+Independent full-circle raster, 1,420,080 cell comparisons in each serial
+and parallel runtime on 97×61 map with fractional .3 cell size. Disjoint
+corner jumps, overlapping variable radii, zero sight, extreme radii,
+outside-map source, player removal and exact revisions. Both original full
+transform and new bounded transform pass. Negative control that skips
+outside-box expiry fails existing checkpoint history regression; correct
+retains exact packed history/visibility.
+
+Actual standalone fog100k native ECS sources, two players, 512², seven
+alternating pairs:
+
+| Fixture | First update ms | Unchanged mean ms | Moving ms |
+| --- | ---: | ---: | ---: |
+| Bounded before → after | 11.078 → 8.145 | 2.530 → 2.632 | 8.992 → 6.579 |
+| Full distributed before → after | 16.427 → 16.432 | 3.640 → 3.202 | 12.333 → 12.298 |
+
+Same storage7,226,208B and visibility104,353 bounded/262,144 full cells,
+remembered0. Final actual full 100k MatchRuntime, seven strictly serial
+alternating pairs per map, median milliseconds:
+
+| Full tick | Simple 512² before → after | Weighted 1024² before → after |
+| --- | ---: | ---: |
+| Idle p50 | 4.166 → 4.488 | 4.999 → 5.020 |
+| Fog-stable p50 | 2.565 → 2.595 | 3.102 → 3.112 |
+| First active | 83.595 → 74.265 | 148.851 → 165.546 |
+| Active p50 | 37.267 → 32.853 | 51.699 → 50.699 |
+| Active p95 | 55.243 → 49.964 | 148.708 → 139.921 |
+| Group issue | 153.345 → 141.363 | 183.110 → 188.684 |
+
+Exact actual movement/fog hashes, moved counts, stock and target health81,
+tracked bytes unchanged. Dense first/issue and idle regressions retained;
+timing variance is substantial. Not stable dense20Hz, production 100k
+content or rendering FPS. Full distributed-source fog shows no meaningful
+regression in the measured case; no universal guarantee.
+Standalone CPU Werror54/54 (7.33s), ASan/UBSan5/5 (5.98s) plus both
+actual100k modes exact; leak detection disabled in Cloud. Actual SDL/Mesa
+GL renderer2/2,196 packed assets verified, actual game9 timber/27.70s,
+9 events/99 particles,756 visible meshes/25 draw calls,121 starts
+min577.726ms cap60. Inspected1280×800 RGB frame7/1024000 differing pixels
+versus V233. No intentional art change. No owner GPU/build/binary, LSan,
+Windows/macOS or whole-game FPS claim.

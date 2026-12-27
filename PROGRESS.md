@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V233 — exact narrow/wide detour reuse (27.12.2026). Ранее записанные
+Текущий проверенный срез: V234 — exact bounded fog transform (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -29,6 +29,39 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V234: exact bounded fog transform
+
+- Actual dense100k on 1024² map: changed player0 vision bound median
+  544,768/1,048,576 cells, player1 only1,089. Restrict exact separable
+  distance transform to positive source extrema expanded by ceil(max
+  physical radius). Keep *absolute* envelope coordinates and arithmetic
+  for exact ties; expire old visible cells outside the box to EXPLORED,
+  retain history. Empty source and checkpoint force supported. No new bytes.
+- Actual instrumented player0 rows/columns median2.268/8.058→2.872/
+  5.544ms plus bounds.956/expiry.326ms; player1 rows/cols1.198/7.069→
+  .010/.007ms plus bounds.734/expiry.655. Temporary code removed.
+- 1,420,080 independent full-raster cell comparisons in serial/parallel
+  on 97×61 fractional-grid fixture, moving/disjoint rectangles, zero and
+  huge radius, overlapping variable sources, out-of-map and owner removal;
+  exact fog revisions. Baseline passes same test. Negative no-expiry
+  build fails actual checkpoint history regression.
+- Actual 100k native fog sources on 512², seven alternating pairs:
+  bounded first11.078→8.145ms, unchanged2.530→2.632, moving8.992→6.579;
+  visible104353/remembered0 and7,226,208B identical. Full distributed
+  coverage first16.427→16.432, moving12.333→12.298, visible262144,
+  same bytes. No substantial full-coverage overhead in this fixture.
+- Full actual100k MatchRuntime final seven serial pairs: simple active
+  p50/p95 37.267/55.243→32.853/49.964ms, first83.595→74.265;
+  dense51.699/148.708→50.699/139.921ms, first148.851→165.546ms.
+  Exact movement/fog/stock/health/moved and tracked bytes. Dense first
+  tick regression and stable20Hz still open. Werror standalone54/54
+  (7.33s), ASan/UBSan5/5 (5.98s) + both actual100k modes exact.
+  LSan disabled in Cloud. SDL/Mesa GL renderer2/2, verified196 assets,
+  packed game9 timber/27.70s, 9 events/99 particles, 756 visible25 draw
+  calls, 121 starts min577.726ms cap60, inspected1280×800 frame7/1024000
+  differing RGB versus V233. No intentional art changes, no owner
+  GPU/build/binary. [Validation](docs/validation.md#v234-exact-bounded-fog-distance-transform).
 
 ### 27 декабря — V233: exact narrow/wide detour reuse
 
