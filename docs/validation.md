@@ -501,3 +501,21 @@ in 27.70 simulated seconds, 9 extraction events/99 particles, cap60
 1,024,000 RGB pixels different from V219 default; inspected. No owner GPU,
 full aggregate, LSan, or whole-game performance claim. See measured owner
 enqueue-only regression in the asset guide.
+
+## V223 compact mounted TOC
+
+Actual 20,000-entry V222 package: two sets of 13 alternating measurements,
+every trial verifies all payloads and 200,000 deterministic permuted-key
+lookups. Exact native metadata decreases from 2,980,184 to 2,500,184 bytes;
+the timings differ modestly in both directions. No general speed claim.
+See [mount/lookup measurements](assets.md#compact-mounted-package-metadata).
+Empty packages retain no dummy array; two short keys and variable-length
+keys (including UTF-8 and longer than a wire record) retain only native
+entries and contiguous canonical keys. Existing snapshot, direct-entry,
+reload, checksum and async lifecycle checks pass. Release Werror39/39
+(90.78s) incl actual packed runtime (78.01s), Viewer and CLI; external
+SDK1/1 (6.00s); independent assets module12/12 (0.36s); ASan/UBSan15/15
+(0.60s). Actual 196-asset verified package in SDL/Mesa sanitizer game:
+9 timber/27.70 simulated seconds, 9 events/99 particles, 121 draw starts,
+minimum 626.202ms with cap60; inspected final 1280×800 frame is RGB
+pixel-identical to V222. No owner GPU, LSan, full aggregate or FPS claim.

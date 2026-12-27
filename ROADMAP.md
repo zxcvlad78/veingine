@@ -91,6 +91,9 @@
 - [x] AssetServer/vngpck: direct exact TOC read, borrow canonical packed key
   and entry across loads/reloads without duplicate payload memory; real 20k
   request/read/CLI comparison and tight budget/lifecycle regression.
+- [x] AssetServer/vngpck: compact validated mounted TOC key storage, retain
+  native metadata once; actual 20k fixture removes 480,000 bytes with exact
+  payloads/lookups, unchanged wire format and real packed runtime.
 - [ ] AssetServer: custom types/leases, безопасная загрузка и единая
   schema/codec, async/hot reload diagnostics, зависимые asset references,
   portable mounts, packaged mod pipeline and version compatibility.

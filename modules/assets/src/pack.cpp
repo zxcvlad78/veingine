@@ -114,12 +114,12 @@ AssetError asset_pack_open(const char *path,const PackLimits &l,AssetPack **out)
     if(start<header_size||start>total||length!=total-start||count>length/(record_size+2)||read_u32_le(h+36)!=0)return fail(ASSET_DECODE);
     if(size_t(count)>(SIZE_MAX-sizeof(*p))/sizeof(PackEntry)||length>SIZE_MAX-sizeof(*p)-size_t(count)*sizeof(PackEntry))return fail(ASSET_LIMIT);
     p->count=count;p->table_size=size_t(length);
-    p->table=static_cast<uint8_t *>(malloc(p->table_size?p->table_size:1));
-    p->entries=static_cast<PackEntry *>(calloc(count?count:1,sizeof(PackEntry)));
-    auto *scratch=static_cast<char *>(malloc(l.max_path_bytes));
-    if(!p->table||!p->entries||!scratch){free(scratch);return fail(ASSET_MEMORY);}
+    if(length)p->table=static_cast<uint8_t *>(malloc(p->table_size));
+    if(count)p->entries=static_cast<PackEntry *>(calloc(count,sizeof(PackEntry)));
+    auto *scratch=count?static_cast<char *>(malloc(l.max_path_bytes)):nullptr;
+    if((length&&!p->table)||(count&&(!p->entries||!scratch))){free(scratch);return fail(ASSET_MEMORY);}
     if(!read_at(p->fd,start,p->table,p->table_size)||crc(p->table,p->table_size)!=read_u32_le(h+32)){free(scratch);return fail(ASSET_DECODE);}
-    size_t cursor=0;uint64_t payload=header_size;bool valid=true;
+    size_t cursor=0,key_bytes=0;uint64_t payload=header_size;bool valid=true;
     for(uint32_t i=0;i<count&&valid;++i){
         if(p->table_size-cursor<record_size){valid=false;break;}
         const auto *r=p->table+cursor;const uint32_t n=read_u32_le(r);const uint32_t sum=read_u32_le(r+4);
@@ -127,11 +127,28 @@ AssetError asset_pack_open(const char *path,const PackLimits &l,AssetPack **out)
         if(n>=p->table_size-cursor||offset!=payload||size>start-payload||size>l.max_file_bytes){valid=false;break;}
         const auto *key=reinterpret_cast<const char *>(p->table+cursor);
         if(!canonical(key,n,scratch,l.max_path_bytes)||(i&&strcmp(p->entries[i-1].key,key)>=0)){valid=false;break;}
-        p->entries[i]={key,offset,size,sum};cursor+=size_t(n)+1;payload+=size;
+        // The entire wire table passed its CRC check. Compact each validated
+        // key to the left of the unread wire records, retaining no duplicate
+        // serialized offsets, sizes or checksums in the published pack.
+        memmove(p->table+key_bytes,key,size_t(n)+1);
+        p->entries[i]={reinterpret_cast<const char *>(p->table+key_bytes),offset,size,sum};
+        key_bytes+=size_t(n)+1;cursor+=size_t(n)+1;payload+=size;
     }
     free(scratch);
     if(!valid||cursor!=p->table_size||payload!=start)return fail(ASSET_DECODE);
     if(!snapshot(p->fd,p->file))return fail(ASSET_IO);
+    if(key_bytes&&key_bytes<p->table_size){
+        // No entry or key has escaped yet. If shrinking fails, the compact
+        // keys remain valid; continue accounting for the retained allocation.
+        if(auto *compact=static_cast<uint8_t *>(realloc(p->table,key_bytes))){
+            p->table=compact;p->table_size=key_bytes;
+            size_t at=0;
+            for(uint32_t i=0;i<count;++i){
+                p->entries[i].key=reinterpret_cast<const char *>(compact+at);
+                at+=strlen(p->entries[i].key)+1;
+            }
+        }
+    }
     *out=p;return {ASSET_OK,0};
 }
 namespace {

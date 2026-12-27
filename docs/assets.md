@@ -430,3 +430,38 @@ the owner-side request loop p50 for the same 20,000 distinct keys rose
 on the worker; no owner file IO. Total request-to-publication improves
 and duplicate resident memory drops, but owner enqueue is not universally
 faster. Optimize the TOC working set/lookup separately.
+
+## Compact mounted package metadata
+
+The wire TOC contains 24 bytes of little-endian numeric metadata in each
+record in addition to the canonical key and its terminator. Mounting
+already decodes the numeric fields into immutable native entries. V223
+compacts each validated key into the front of the existing TOC buffer
+after checking the wire CRC, without overwriting unread records. Only
+after all entries, lengths, order, offsets and the pinned file snapshot
+have been validated does it attempt to shrink the buffer. Key pointers
+are rebuilt before any entry is exposed. If the shrink fails, the original
+allocation remains valid and is counted in full. Empty packages do not
+allocate dummy entry or key storage. Neither the file format nor package
+limits, payload CRC, snapshot checks or borrowed entry lifetime change.
+
+Actual 20,000-entry V222 package, same binary fixture, same host, warmed
+cache, 13 alternating baseline/candidate trials. Each trial checked all
+20,000 payloads and 200,000 deterministic permuted-key lookup identities.
+
+| Measurement | V222 | V223 |
+|---|---:|---:|
+| Requested retained metadata bytes | 2,980,184 | 2,500,184 |
+| Mount median (ms) | 6.620 | 6.726 |
+| Lookup median (ms) | 67.607 | 66.048 |
+| Lookup 12th of 13 observations (ms) | 72.360 | 76.330 |
+
+A second set of 13 alternating trials retained the same exact byte counts;
+mount median 6.278→6.474 ms, lookup median 64.591→65.437 ms, lookup 12th
+observation 74.072→74.204 ms.
+
+480,000 bytes (24 bytes per entry, 16.1% of the measured pack metadata)
+are removed. The reported byte count excludes allocator bookkeeping.
+The small timing differences and upper-tail lookup regression do not
+establish a reliable speed improvement. This is a memory optimization,
+not a whole-game performance claim.

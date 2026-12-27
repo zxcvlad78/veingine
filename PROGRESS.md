@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V222 — vngpck exact entry + borrowed keys (27.12.2026). Ранее записанные
+Текущий проверенный срез: V223 — компактные vngpck metadata (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -29,6 +29,28 @@
   V216 revalidated 99/99 CPU (21.87s) and 99/99 ASan/UBSan (32.31s)
   with explicitly non-profiling official Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V223: компактный TOC
+
+- После проверки общего CRC и каждой записи пакета ключи уплотняются
+  в существующем буфере, без перезаписи ещё не прочитанных записей.
+  До публикации immutable TOC буфер уменьшается, указатели восстанавливаются;
+  при неудачном shrink остаётся исходная валидная аллокация, учтённая целиком.
+  Пустой пакет не выделяет фиктивные массивы.
+- Actual 20k fixture, 13 alternating trials: 2,980,184→2,500,184B metadata
+  (−480,000B, −16.1%), all actual payloads and 200k lookup identities
+  verified per trial. Mount median 6.620→6.726ms, lookup 67.607→66.048ms,
+  12th observation 72.360→76.330ms; no reliable speed claim.
+  Repeat 13 pairs: mount 6.278→6.474ms, lookup 64.591→65.437ms,
+  12th observation 74.072→74.204ms; same exact memory saving.
+  [Замеры](docs/assets.md#compact-mounted-package-metadata).
+- Empty/two/variable-length incl. UTF-8 compact keys, immutable borrowed
+  entries, checksums, order and snapshot unchanged. Werror targeted 39/39
+  (90.78s), SDK1/1 (6.00s), standalone assets12/12 (0.36s), ASan/UBSan15/15
+  (0.60s). Real 196-asset packed sanitizer SDL/Mesa game: 9 timber/27.70s,
+  9 extraction events/99 particles, 121 draw starts, minimum 626.202ms,
+  cap60; final 1280×800 frame exactly matches V222 (0 different RGB pixels).
+  No owner GPU/full aggregate/LSan/whole-game FPS claim. Binary unchanged.
 
 ### 27 декабря — V222: vngpck без повторных key lookup и копий
 

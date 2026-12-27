@@ -73,7 +73,31 @@ int main(int argc,char **argv){
     check(a::asset_pack_write(root,bad,nullptr,0,l).status==a::ASSET_OK,"empty package");
     a::AssetPack *p{};
     check(a::asset_pack_open(bad,l,&p).status==a::ASSET_OK&&a::asset_pack_count(p)==0,"empty TOC");
+    const size_t empty_metadata=a::asset_pack_metadata_bytes(p);
     a::asset_pack_close(p);p=nullptr;unlink(bad);
+    // Key lengths on either side of the wire record size, including UTF-8.
+    const char *long_key="long-key-with-more-than-a-record-of-bytes.dat";
+    const char *unicode_key="é.dat";
+    char long_path[256],unicode_path[256];
+    snprintf(long_path,sizeof(long_path),"%s/%s",root,long_key);
+    snprintf(unicode_path,sizeof(unicode_path),"%s/%s",root,unicode_key);
+    make(long_path,"long");make(unicode_path,"utf8");
+    const char *varied[]{unicode_key,long_key,"a","b"};
+    check(a::asset_pack_write(root,bad,varied,4,l).status==a::ASSET_OK,"variable-length TOC");
+    check(a::asset_pack_open(bad,l,&p).status==a::ASSET_OK&&a::asset_pack_count(p)==4,"mount compact variable keys");
+    const char *ordered[]{"a","b",long_key,unicode_key};
+    size_t names=0;
+    for(uint32_t i=0;i<4;++i){
+        const auto *e=a::asset_pack_entry(p,i);
+        check(e&&e==a::asset_pack_find(p,ordered[i])&&!strcmp(e->key,ordered[i]),"exact variable key");
+        if(i)check(e->key==a::asset_pack_entry(p,i-1)->key+strlen(ordered[i-1])+1,"compact variable key adjacency");
+        names+=strlen(ordered[i])+1;
+    }
+    check(a::asset_pack_metadata_bytes(p)==empty_metadata+4*sizeof(a::PackEntry)+names,"variable metadata exact");
+    char variable_payload[4]{};
+    check(a::asset_pack_read(p,long_key,variable_payload,4).status==a::ASSET_OK&&!memcmp(variable_payload,"long",4),"long key payload");
+    check(a::asset_pack_read(p,unicode_key,variable_payload,4).status==a::ASSET_OK&&!memcmp(variable_payload,"utf8",4),"UTF-8 key payload");
+    a::asset_pack_close(p);p=nullptr;unlink(bad);unlink(long_path);unlink(unicode_path);
     // Verify every truncation and malformed TOC even with a recomputed valid CRC.
     uint8_t fixture[97]{},mutated[97]{};
     f=fopen(two,"rb");check(f&&fread(fixture,1,sizeof(fixture),f)==sizeof(fixture)&&fgetc(f)==EOF&&fclose(f)==0,"fixed wire fixture");
@@ -107,6 +131,8 @@ int main(int argc,char **argv){
     unlink(bad);
     check(a::asset_pack_open(one,l,&p).status==a::ASSET_OK,"mount");
     check(a::asset_pack_count(p)==2&&!strcmp(a::asset_pack_entry(p,0)->key,"a"),"sorted TOC");
+    check(a::asset_pack_metadata_bytes(p)==empty_metadata+2*sizeof(a::PackEntry)+sizeof("a")+sizeof("b"),"only compact keys and parsed entries retained");
+    check(a::asset_pack_entry(p,1)->key==a::asset_pack_entry(p,0)->key+sizeof("a"),"canonical keys compact and ordered");
     char buf[5];check(a::asset_pack_read(p,"a",buf,5).status==a::ASSET_OK&&!memcmp(buf,"hello",5),"payload");
     check(a::asset_pack_read(p,"b",nullptr,0).status==a::ASSET_OK,"empty payload");
     check(a::asset_pack_read(p,"../a",buf,5).status!=a::ASSET_OK,"no alias pack lookup");
