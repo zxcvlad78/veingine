@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V265 — Level V3 bounded decoded composition loading (27.12.2026). Ранее записанные
+Текущий проверенный срез: V266 — atomic file writer cleanup and error status (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -31,6 +31,37 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V266: AssetServer — надёжное атомарное сохранение
+
+- Local native callback writing a partial temporary file then throwing:
+  actual previous API propagated the exception and retained the open
+  descriptor and temporary file. Exact same fixture now returns false,
+  closes the descriptor, removes the temporary file and preserves the
+  original destination. Native callback exceptions map to EIO;
+  callback false without errno maps to ECANCELED. Preserve first failure
+  through cleanup; inspect stream errors even if callback returns true.
+  Existing publication mode and destination checks remain unchanged.
+- Standalone failure test: 32 throwing create-only and 32 replacement
+  callbacks, exact destination preservation, retry, real EFBIG from
+  scoped file-size limit, injected allocation/open/flush/sync/close
+  failures, first errno preservation. No new resident allocation;
+  no claim of crash durability or general leak-free process.
+- Three paired AB/BA CPU1 Cloud Release real Level save workloads:
+  100k /4096 authored schemas p50 126.541→139.137ms (+9.95%),
+  p95 160.219→145.394ms; other p50 cases 0/10k -5.84%,
+  4096/10k -8.23%, dense96/10k -14.50%. Exact file byte counts,
+  content digests and requested native ECS bytes unchanged. Mixed
+  filesystem variation, not a general speed improvement.
+- Root Werror Release actual optional Bullet/Jolt5.7.0/Box2D3.1.1,
+  SDL/Mesa render/audio/TLS/examples/client ON editor OFF:
+  252/252 CPU (49.56s), relocated SDK12/12 inner native checks;
+  standalone AssetServer Debug Werror ASan/UBSan13/13 (0.53s,
+  LSan disabled). Actual SDL/Mesa GL5/5 (121.82s), including inventory,
+  native combat/replacement and MatchSave reload, client smoke.
+  Owner GPU and installed binaries not tested or modified.
+- [Contract and measurements](docs/assets.md). Next: unify strict UTF-8
+  scalar decoding while preserving the distinct path/schema/UI policies.
 
 ### 27 декабря — V265: Level V3 — загрузка реальной authored-композиции
 

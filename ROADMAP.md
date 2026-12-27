@@ -147,6 +147,11 @@
   fallback, exact legacy wire order, required/parent/runtime exclusion,
   shared sorted insertion. 100k authored/4096 custom save p50
   4804.276→137.744ms, verified actual roundtrip and transient budget.
+- [x] AssetServer atomic writer: native callback error cleanup, first
+  failure status across I/O and cleanup, real and injected failure tests.
+  Existing publication semantics retained.
+- [ ] Shared strict UTF-8 scalar decoding with distinct asset path,
+  schema text and UI recovery policies; differential native checks.
 - [x] Level V3 load/staging: bounded actual decoded custom ordinals,
   shared native insertion, dense and legacy/history fallback, atomic
   replacement and stable parents. Actual 100k authored/4096 custom

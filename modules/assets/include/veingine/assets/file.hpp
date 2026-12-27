@@ -12,6 +12,9 @@ int open_regular_readonly(const char *path);
 // Caller-chosen destination; stream callback does not close/retain FILE.
 // Replace only a regular file (or absent target); create_only uses atomic
 // no-clobber publication. Flush/fsync/close must all succeed before rename.
+// Writer false without a reported errno means ECANCELED; a native C++
+// exception or stream error without errno means EIO. First failure errno
+// survives close/unlink; temporary cleanup is attempted before return.
 // Existing target remains untouched on failure; not filesystem CAS.
 using FileWriter=bool (*)(FILE *,void *);
 bool write_file_atomic(const char *path,bool create_only,FileWriter,void *context);

@@ -12,6 +12,7 @@ registered with its own decode/finalize/destroy functions.
 - [Threading and memory](#threading-and-memory)
 - [Custom types](#custom-types)
 - [Mesh and file catalog](#mesh-and-file-catalog)
+- [Atomic chosen-path writer (V266)](#atomic-chosen-path-writer-v266)
 - [Build and verification](#build-and-verification)
   - [Raw-byte sources](#raw-byte-sources)
 - [Portable typed asset references](#portable-typed-asset-references)
@@ -210,6 +211,46 @@ symlinks. Both APIs work in a headless CMake build.
 In an isolated 1000-triangle CPU fixture, direct OBJ decode used 116,641 B
 peak vs 224,401 B for explicit export+decode; both retained 108,329 B. This
 is AssetServer payload accounting, not allocator RSS or GPU memory.
+
+## Atomic chosen-path writer (V266)
+
+`assets::write_file_atomic` is a shared caller-chosen destination API for
+packaging, Level, saves, settings and tools; it is distinct from confined
+AssetServer reads. The caller borrows the stream during the callback and
+must not close or retain it. Publication occurs only after writer success,
+a clean stream indicator, successful flush/fsync and stream close.
+Create-only publication remains atomic no-clobber; replace mode retains
+regular-file/absent-destination checks. This is not a filesystem CAS or
+a guarantee against every concurrent pathname mutation.
+
+A native C++ exception from the writer is contained as failure (EIO).
+A callback returning false without a reported errno means ECANCELED;
+stream/IO failure without errno maps to EIO. Preserve the first failure
+errno across stream close, descriptor close, temporary unlink attempt and
+path-buffer free. Setup allocation/descriptor errors keep their status.
+The original file is not published over on a failed write; temporary
+cleanup is attempted before return (filesystem refusal to unlink remains
+possible). Callback termination, signals, abort and violations of the
+borrow contract are not caught.
+
+The controlled native fixture previously observed an escaped exception,
+one still-live temporary descriptor and one leftover temporary sibling,
+with the original content intact. The same fixture after the fix returns
+false, closes the descriptor and leaves no temporary sibling. The Linux
+regression checks 32 create-only and 32 replacement throwing callbacks,
+reported and unspecified failures, allocation/temp-open/fdopen failures,
+injected flush/sync/close errors with first-error preservation, an actual
+native EFBIG stream error under a temporary per-process file-size limit,
+and exact successful retry. Existing create-only/competing-target and
+special-file rejection tests remain in the regular AssetServer suite.
+No claim of global absence of leaks or arbitrary native callback isolation.
+
+Actual Level save regression comparisons (3 AB/BA process pairs, CPU1)
+retain identical data/digests and requested ECS bytes. At 4096 custom /
+100k actual rows, p50 126.541→139.137 ms and p95 160.219→145.394 ms;
+smaller and dense tested cases had lower p50 (mixed filesystem timing,
+no throughput or general performance improvement claimed). The additional
+error checks run once per file, not per entity.
 
 ## Build and verification
 
