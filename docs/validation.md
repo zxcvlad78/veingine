@@ -2048,3 +2048,84 @@ with separately instrumented 3.1.1 SDK. Standalone v3 demos11/11 Release
 TLS enabled105/105 (27.79s), standalone legacy21/21 (2.64s), relocated SDK consumer included. CPU preset
 allowlist includes the shared native joint fixture. LSan disabled; no
 owner hardware test, Windows/macOS or game FPS claim. ABI9 unchanged.
+
+
+## V254 — exact native convex polygons and finite two-sided edges
+
+Pinned 3.1.1 SDK `b2ComputeHull` welds close points and simplifies
+near-collinear geometry; adapter accepts only unchanged cyclic authored
+CCW vertices and a validated native hull, then creates the native
+zero-radius polygon. Dynamic polygon mass/COM/inertia use native fixture
+geometry; actual primitive and polygon shapes share one admission path.
+Static/kinematic finite segments map exact endpoints ±authored half-length;
+no dynamic zero-area body, no fictional width. Native segment shape query,
+sensor eligibility and two-sided physical manifolds are genuine.
+
+A separate C17 probe with SDK mass functions scans 90 offsets ×40 triangle
+widths (21–60mm); 1,618 candidates with positive unit and actual native
+COM inertia nevertheless diverge >1% from the same SDK integral evaluated
+near the center of mass. Example offset2m/width25mm/mass6kg:
+origin-derived .000410080 vs centered .000416668 kg·m² (1.581%).
+Native preflight checks representability and rejects >1% relative error
+using the SDK's own recentered integral, not a second hand-written one.
+Exact centered mass skips recentering. No silent native assertion/clamp,
+no resident duplicate shape. Raw fixture rejects native weld,
+near-collinear simplification, negative/canceled or inaccurate positive
+inertia and reuses the empty native slot. Shared actual ECS rejection
+retains published pose and pending load. Valid 6kg right triangle:
+actual COM .66667/.33333 and moment 1.66667, exact authored COM velocity;
+actual centrally applied impulse gives vx=1 and omega=1. Translated
+representable triangle retains inertia. Native polygon actual CCD test
+control x=.90000, bullet x=−.19500, target vx=1.74731 after next solve.
+
+Independent actual native final geometry/solver witness scans, 240 ticks:
+prior box floor/circle+box oracle 712 points,150 multipoint pairs,
+76 positive points excluded,191 dynamic pairs. Finite segment with
+circle and actual bevelled polygon, above:639 points,105 multipoint,
+149 positive excluded,191 dynamic pairs; below:638/104/150/191.
+Only final nonpositive separations matching actual stored native feature
+IDs; exact stored normalImpulse scalar. Real rotated segment ray from
+both sides and beyond endpoint miss; native circle cast fraction .4025000
+instead of .4 (native target radius−linear slop); real volume hit/miss,
+actual segment sensor and end, kinematic movement, exact retirement.
+Shared Lua/ECSDB polygon canonical decoded ray Y=.5 and empty corner
+(legacy128B, standalone200B); old bytes identical. No compound/chain body capability advertised.
+
+Actual Cloud Linux Werror Release single worker, four substeps, 180
+ticks, octagon author pool reordered, exact native contacts and every
+resting ECS transform checked:
+
+| Workload | 10k box floors | 10k edges | 100k box floors | 100k edges |
+|---|---:|---:|---:|---:|
+| Native floors | 100 | 100 | 316 | 316 |
+| Verified polygon roots | 10,000 | 10,000 | 100,000 | 100,000 |
+| Final actual contact witnesses | 20,000 | 19,916 | 200,000 | 199,683 |
+| Root-pair Begin / Persist | 10k / 1.36m | 10k / 1.36m | 100k / 13.6m | 100k / 13.6m |
+| Fixed-step p50 (ms) | 6.693 | 5.623 | 93.495 | 78.961 |
+| Fixed-step p95 (ms) | 13.437 | 11.713 | 149.829 | 141.400 |
+| Actual native sleeping solver p50 (µs) | 5.16 | 3.17 | 5.99 | 5.84 |
+| Adapter p50 (ms) | 6.193 | 4.820 | 78.516 | 65.983 |
+| Full process (s) | 1.560 | 1.417 | 19.354 | 16.508 |
+| Core allocated B | 3,800,032 | 3,800,032 | 37,352,192 | 37,352,192 |
+| ECS allocated B | 2,712,184 | 2,712,184 | 26,890,776 | 26,890,776 |
+
+No End in these settling fixtures. Finite edge final witness count can
+be legitimately one per polygon rather than two; demo requires each
+actual support pair, verifies normal/point/transform and bounds by
+actual shape feature count. No fabricated extra witnesses. Different
+native geometry and final witness counts; do not claim identical solver
+results or an equivalent speedup. With edge history disabled, same
+100k actual final contacts (199,683) and transforms verified: p50/p95
+30.601/98.375ms, native sleeping solver p50 5.68µs, adapter p50 24.667ms,
+10.655s full, core32,703,560B. This isolates cost of event/history
+processing by changing features, not a same-feature optimization.
+No stable 60Hz or full-game claim. Core/ECS memory excludes native
+SDK/backend buffers; geometry remains native-owned.
+
+Final Cloud Linux TLS Release -Werror80/80 (22.27s), ASan/UBSan80/80
+(35.46s) with instrumented SDK; standalone v3 demos14/14 Release (1.21s) and14/14
+ASan/UBSan (22.40s). Legacy Bullet/Jolt/Box2D2.4 TLS105/105 (29.98s),
+standalone legacy21/21 (2.59s), additional actual legacy edge demo
+64 polygons,128 witnesses,32 native sensors, all transforms verified.
+Relocated SDK consumer and explicit CPU preset included. ABI9 unchanged.
+LSan disabled, no owner build/GPU, no Windows/macOS or game FPS claim.

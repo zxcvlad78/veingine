@@ -17,6 +17,8 @@ b2Manifold actual_final(b2ShapeId a,b2ShapeId b){
     const auto ta=b2Shape_GetType(a),tb=b2Shape_GetType(b);
     if(ta==b2_circleShape&&tb==b2_circleShape){const auto x=b2Shape_GetCircle(a),y=b2Shape_GetCircle(b);return b2CollideCircles(&x,xa,&y,xb);}
     if(ta==b2_polygonShape&&tb==b2_polygonShape){const auto x=b2Shape_GetPolygon(a),y=b2Shape_GetPolygon(b);return b2CollidePolygons(&x,xa,&y,xb);}
+    if(ta==b2_segmentShape&&tb==b2_circleShape){const auto x=b2Shape_GetSegment(a);const auto y=b2Shape_GetCircle(b);return b2CollideSegmentAndCircle(&x,xa,&y,xb);}
+    if(ta==b2_segmentShape&&tb==b2_polygonShape){const auto x=b2Shape_GetSegment(a);const auto y=b2Shape_GetPolygon(b);return b2CollideSegmentAndPolygon(&x,xa,&y,xb);}
     check(ta==b2_polygonShape&&tb==b2_circleShape,"native canonical mixed pair");
     const auto x=b2Shape_GetPolygon(a);const auto y=b2Shape_GetCircle(b);
     return b2CollidePolygonAndCircle(&x,xa,&y,xb);
@@ -38,16 +40,21 @@ bool compare(void *opaque,const p::BackendContact2D &actual){
     check(false,"native final witness and exact stored feature impulse");return false;
 }
 bool stop(void *opaque,const p::BackendContact2D &){++*static_cast<uint32_t *>(opaque);return false;}
-void actual_native_oracle(){
-    auto cfg=config2_v3(roots);
+void actual_native_oracle(bool edge=false,bool below=false){
+    auto cfg=config2_v3(roots);if(below)cfg.gravity.y=-cfg.gravity.y;cfg.max_polygons=edge?1u:0u;
     const auto backend=p::box2d3_backend();auto *opaque=backend.create(cfg);check(opaque,"native contact fixture");
     auto &context=*static_cast<d::Context *>(opaque);
-    check(backend.add(opaque,0,body(p::Motion2D::static_body),rectangle({5,.5f}),{{{0,-.5f},0},{}},false)&&
-        backend.add(opaque,1,body(p::Motion2D::dynamic_body),circle(.5f),{{{-2,3},0},{}},false)&&
-        backend.add(opaque,2,body(p::Motion2D::dynamic_body),rectangle({.5f,.5f}),{{{2,3},.28f},{}},false)&&
-        backend.add(opaque,3,body(p::Motion2D::dynamic_body),circle(.5f),{{{-2,4.2f},0},{}},false),"actual primitive bodies");
+    const float sign=below?-1.f:1.f;
+    const auto floor_shape=edge?p::Collider2D{p::Shape2D::edge,{5,0}}:rectangle({5,.5f});
+    check(backend.add(opaque,0,body(p::Motion2D::static_body),floor_shape,{{{0,edge?0.f:-.5f},0},{}},false)&&
+        backend.add(opaque,1,body(p::Motion2D::dynamic_body),circle(.5f),{{{-2,3*sign},0},{}},false)&&
+        backend.add(opaque,3,body(p::Motion2D::dynamic_body),circle(.5f),{{{-2,4.2f*sign},0},{}},false),"actual primitive bodies");
+    const p::BodyState2D tilted{{{2,3*sign},.28f},{}};
+    const p::Polygon2D bevel{8,{{-.5f,-.3f},{-.3f,-.5f},{.3f,-.5f},{.5f,-.3f},{.5f,.3f},{.3f,.5f},{-.3f,.5f},{-.5f,.3f}}};
+    check(edge?backend.add_polygon(opaque,2,body(p::Motion2D::dynamic_body),tilted,bevel,false):
+        backend.add(opaque,2,body(p::Motion2D::dynamic_body),rectangle({.5f,.5f}),tilted,false),"actual native polygon shape");
     check(!context.contact_tracking&&!context.contact_slots&&!context.contact_hits,"no contact index in dormant world");
-    uint32_t total=0,multiple=0,positive=0,dynamic_pairs=0;float point_delta=0;
+    uint32_t total=0,multiple=0,positive=0,dynamic_pairs=0,segment_circle=0,segment_polygon=0;float point_delta=0;
     for(uint32_t tick=0;tick<240;++tick){
         check(backend.step(opaque,1.f/60.f),"actual native step");
         Witnesses expected{};
@@ -76,6 +83,10 @@ void actual_native_oracle(){
                 }
                 if(emitted>1)++multiple;
                 if(emitted&&a&&b)++dynamic_pairs;
+                if(emitted&&b2Shape_GetType(native.shapeIdA)==b2_segmentShape){
+                    if(b2Shape_GetType(native.shapeIdB)==b2_circleShape)++segment_circle;
+                    if(b2Shape_GetType(native.shapeIdB)==b2_polygonShape)++segment_polygon;
+                }
             }
         }
         check(backend.contacts(opaque,compare,&expected)&&expected.matched==expected.count,"all native contact feature witnesses exactly matched");
@@ -84,12 +95,13 @@ void actual_native_oracle(){
     check(context.contact_tracking&&context.contact_count==3&&context.contact_capacity==3&&
         context.contact_hit_capacity<roots&&total&&multiple&&positive&&dynamic_pairs&&point_delta>.001f,
         "real multi-point/positive/dynamic contact coverage and current pose correction");
+    if(edge)check(segment_circle&&segment_polygon,"both actual segment contact types solved");
     uint32_t visits=0;check(backend.contacts(opaque,stop,&visits)&&visits==1,"native early stop");
     check(backend.remove(opaque,2)&&context.contact_count==2&&context.contact_slots[1]==3,"dense dynamic middle remove");
     check(backend.add(opaque,2,body(p::Motion2D::dynamic_body),circle(.4f),{{{3,2},0},{}},false)&&
         context.contact_count==3&&context.contact_slots[2]==2,"dynamic index slot reuse");
-    printf("Box2D3 contact oracle: actual %u witnesses, %u multi-point pairs, %u positive excluded, %u dynamic pairs, max point correction %.6fm\n",
-        total,multiple,positive,dynamic_pairs,double(point_delta));
+    printf("Box2D3 contact oracle edge=%d below=%d: actual %u witnesses, %u multi-point pairs, %u positive excluded, %u dynamic pairs, max point correction %.6fm\n",
+        int(edge),int(below),total,multiple,positive,dynamic_pairs,double(point_delta));
     backend.destroy(opaque);
 }
 struct Seen {p::PhysicsContact2D contacts[16]{};uint32_t count{};};
@@ -150,4 +162,4 @@ void speculative_and_capacity(){
     p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
 }
 }
-int main(){actual_native_oracle();actual_ecs_contacts();speculative_and_capacity();puts("Box2D3 contact feature semantics PASS");}
+int main(){actual_native_oracle();actual_native_oracle(true,false);actual_native_oracle(true,true);actual_ecs_contacts();speculative_and_capacity();puts("Box2D3 contact feature semantics PASS");}

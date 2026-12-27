@@ -1,14 +1,23 @@
 #include "fixture2d.hpp"
+#include "veingine/physics/box2d3.hpp"
 namespace p=veingine::physics;
 namespace e=veingine::ecs;
 namespace s=veingine::scene;
 using namespace veingine::physics::test;
 namespace {
+p::Backend2D native_backend(){
+#if defined(VEINGINE_PHYSICS_HAS_BOX2D3)
+    return p::box2d3_backend();
+#else
+    return p::box2d_backend();
+#endif
+}
+bool substep_solver(){return bool(native_backend().capabilities&p::physics2d_substep_solver);}
 p::Collider2D polygon_shape(){return {p::Shape2D::polygon,{}};}
 p::Polygon2D triangle(){return {3,{{0,0},{2,0},{0,1}}};}
 p::Polygon2D square(float h){return {4,{{-h,-h},{h,-h},{h,h},{-h,h}}};}
 p::PhysicsConfig2D poly_config(uint32_t bodies,uint32_t polygons){
-    auto c=config2(bodies);c.max_polygons=polygons;return c;
+    auto c=substep_solver()?config2_v3(bodies):config2(bodies);c.max_polygons=polygons;return c;
 }
 void author(Fixture &f,e::EcsEntity ent,const p::Polygon2D &poly){
     check(e::ecs_add(f.ecs,ent,f.ids.polygon2d,&poly)==e::ECS_OK,"authored sparse polygon payload");
@@ -27,14 +36,14 @@ e::EcsEntity polygon_child(Fixture &f,e::EcsEntity root,const p::Polygon2D &poly
 }
 struct Probe {uint32_t adds{},compounds{};bool reject{};float angle{};} probe;
 bool actual_add(void *ctx,uint32_t slot,const p::RigidBody2D &body,const p::BodyState2D &state,const p::Polygon2D &polygon,bool sensor){
-    ++probe.adds;probe.angle=state.pose.angle;return !probe.reject&&p::box2d_backend().add_polygon(ctx,slot,body,state,polygon,sensor);
+    ++probe.adds;probe.angle=state.pose.angle;return !probe.reject&&native_backend().add_polygon(ctx,slot,body,state,polygon,sensor);
 }
 bool actual_compound(void *ctx,uint32_t slot,const p::RigidBody2D &body,const p::BodyState2D &state,const p::BackendCompoundChild2D *children,uint32_t n,bool sensor){
     ++probe.compounds;
     for(uint32_t i=0;i<n;++i)if(children[i].collider.shape==p::Shape2D::polygon)check(children[i].polygon,"borrow exact validated polygon to native call");
-    return !probe.reject&&p::box2d_backend().add_compound(ctx,slot,body,state,children,n,sensor);
+    return !probe.reject&&native_backend().add_compound(ctx,slot,body,state,children,n,sensor);
 }
-p::Backend2D backend(){probe={};auto result=p::box2d_backend();result.add_polygon=actual_add;result.add_compound=actual_compound;return result;}
+p::Backend2D backend(){probe={};auto result=native_backend();result.add_polygon=actual_add;if(result.add_compound)result.add_compound=actual_compound;return result;}
 void schema_and_degeneracy(){
     const auto t=triangle();check(p::polygon2d_valid(t)&&!p::polygon2d_valid({}),"strict valid geometry and empty invalid");
     p::Polygon2D clockwise{3,{{0,0},{0,1},{2,0}}};
@@ -62,13 +71,13 @@ void shape_contacts_and_mass(){
         fabsf(pose(f,resting).translation.y)<.04f&&p::physics2d_stats(w).polygons==2&&probe.adds==2,"actual sloped triangle ray and native dynamic polygon contact");
     const auto void_hit=ray2(w,{3.7f,3.8f},{3.99f,3.8f});
     check(!void_hit.hit,"actual triangle misses empty AABB corner");
-    check(ray2(w,{0,1},{0,-1}).entity==floor,"actual floor remains native");
+    check(ray2(w,{-5,1},{-5,-1}).entity==floor,"actual floor remains native");
     printf("2D polygon triangle ray y=%.5fm, dynamic base y=%.5fm\n",double(hit.position.y),double(pose(f,resting).translation.y));
     p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
     f=fixture();cfg=poly_config(1,1);cfg.gravity={};
     auto b=body(p::Motion2D::dynamic_body);b.mass=6;
     const auto actor=spawn_polygon(f,b,triangle(),{});
-    w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,p::box2d_backend());check(w,"true native triangle mass world");
+    w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,native_backend());check(w,"true native triangle mass world");
     const p::Load2D load{{},{6,0},0,5.f/3};
     check(e::ecs_add(f.ecs,actor,f.ids.load2d,&load)==e::ECS_OK,"actual central and angular impulse");steps2(w,1);
     const auto v=velocity2(f,actor);const auto pose1=pose(f,actor);
@@ -142,7 +151,7 @@ void actual_sensor_and_ccd(){
     const auto zone=spawn_polygon(f,body(p::Motion2D::static_body),triangle(),{});
     check(e::ecs_add(f.ecs,zone,f.ids.sensor2d,nullptr)==e::ECS_OK,"native polygon sensor");
     const auto actor=spawn2(f,body(p::Motion2D::dynamic_body),circle(.05f),{1.7f,.8f});
-    auto *w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,p::box2d_backend());check(w,"actual unfilled triangle sensor");steps2(w,1);
+    auto *w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,native_backend());check(w,"actual unfilled triangle sensor");steps2(w,1);
     Pair pairs{};check(p::physics2d_visit_overlaps(w,overlap,&pairs).status==p::PhysicsStatus::ok&&!pairs.raw,"AABB corner is not actual native overlap");
     auto t=pose(f,actor);t.translation.x=.25f;t.translation.y=.25f;check(e::ecs_set(f.ecs,actor,f.scene.local,&t)==e::ECS_OK,"move inside polygon");
     steps2(w,1);check(p::physics2d_visit_overlaps(w,overlap,&pairs).status==p::PhysicsStatus::ok&&pairs.raw==1&&
@@ -151,17 +160,21 @@ void actual_sensor_and_ccd(){
     check(p::physics2d_visit_overlap_events(w,event,&pairs).status==p::PhysicsStatus::ok&&pairs.end==1,"actual polygon End");
     p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
     f=fixture();cfg=poly_config(2,1);cfg.gravity={};
+    if(substep_solver())cfg.native_substeps=1;
     auto heavy=body(p::Motion2D::dynamic_body);heavy.mass=100;
     const auto target=spawn2(f,heavy,rectangle({.04f,.6f}),{});
     const auto mover=spawn_polygon(f,body(p::Motion2D::dynamic_body),square(.15f),{-.6f,0},0,{{90,0},0});
-    w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,p::box2d_backend());check(w,"actual polygon CCD world");steps2(w,1);
+    w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,native_backend());check(w,"actual polygon CCD world");steps2(w,1);
     const float control=pose(f,mover).translation.x;
     check(control>.8f&&fabsf(velocity2(f,target).linear.x)<.001f,"real polygon nonbullet tunnels");
     t=pose(f,mover);t.translation.x=-.6f;t.rotation={0,0,0,1};const p::Velocity2D v{{90,0},0};
     check(e::ecs_set(f.ecs,mover,f.scene.local,&t)==e::ECS_OK&&e::ecs_set(f.ecs,mover,f.ids.velocity2d,&v)==e::ECS_OK&&
         e::ecs_add(f.ecs,mover,f.ids.ccd2d,nullptr)==e::ECS_OK,"enable native bullet on actual polygon");
     steps2(w,1);const float enabled=pose(f,mover).translation.x;
-    check(enabled<-.08f&&velocity2(f,target).linear.x>1&&p::physics2d_stats(w).ccd_bodies==1,"native polygon bullet real momentum and no tunnelling");
+    check(enabled<-.08f&&p::physics2d_stats(w).ccd_bodies==1,"native polygon bullet no tunnelling");
+    // Native 3.1.1 may stop before its next discrete impulse solve.
+    if(substep_solver())steps2(w,1);
+    check(velocity2(f,target).linear.x>1,"actual native momentum transfer");
     printf("2D polygon CCD control x=%.5f enabled x=%.5f target vx=%.5f\n",double(control),double(enabled),double(velocity2(f,target).linear.x));
     p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
 }
@@ -206,11 +219,28 @@ void fail_closed(){
     probe.reject=true;check(p::physics2d_step(w).status==p::PhysicsStatus::backend_failed&&p::physics2d_stats(w).faulted&&
         pose(f,root).translation.x==0&&static_cast<const p::Load2D *>(e::ecs_get_const(f.ecs,root,f.ids.load2d))->impulse.x==1,"native failure preserves committed pose/load");
     p::physics2d_destroy(w);
-    auto native=p::box2d_backend();native.capabilities&=~p::physics2d_polygons;native.add_polygon=nullptr;
+    auto native=native_backend();native.capabilities&=~p::physics2d_polygons;native.add_polygon=nullptr;
     check(!p::physics2d_create(f.ecs,f.scene,f.ids,cfg,native),"configured polygon requires actual capability");
     cfg.max_polygons=0;w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,native);
     check(w&&p::physics2d_step(w).status==p::PhysicsStatus::unsupported,"actual polygon author rejected without capability");
     p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
 }
+void native_hull_rejection(){
+    if(!substep_solver())return;
+    auto f=fixture();auto cfg=poly_config(1,1);cfg.gravity={};
+    const p::Polygon2D authored{3,{{0,0},{.015f,0},{0,.015f}}};
+    check(p::polygon2d_valid(authored),"strict authored convex polygon passes shared schema");
+    const auto actor=spawn_polygon(f,body(p::Motion2D::dynamic_body),authored,{2,3});
+    const p::Load2D load{{},{1,0},0,0};
+    check(e::ecs_add(f.ecs,actor,f.ids.load2d,&load)==e::ECS_OK,"queued load before native hull admission");
+    auto *w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,native_backend());check(w,"native hull rejection fixture");
+    const auto result=p::physics2d_step(w);
+    const auto *pending=static_cast<const p::Load2D *>(e::ecs_get_const(f.ecs,actor,f.ids.load2d));
+    check(result.status==p::PhysicsStatus::backend_failed&&p::physics2d_stats(w).faulted&&
+        pose(f,actor).translation.x==2&&pose(f,actor).translation.y==3&&pending&&pending->impulse.x==1,
+        "actual native welding rejection fails closed without publishing partial ECS pose or consuming load");
+    p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
 }
-int main(){schema_and_degeneracy();shape_contacts_and_mass();exact_cache_and_generation();authored_compound();actual_sensor_and_ccd();joint_rebuild();fail_closed();puts("Native 2D actual convex polygon geometry PASS");}
+
+}
+int main(){schema_and_degeneracy();shape_contacts_and_mass();exact_cache_and_generation();if(native_backend().capabilities&p::physics2d_compound)authored_compound();actual_sensor_and_ccd();joint_rebuild();fail_closed();native_hull_rejection();puts("Native 2D actual convex polygon geometry PASS");}

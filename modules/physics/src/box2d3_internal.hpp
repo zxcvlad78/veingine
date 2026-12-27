@@ -9,6 +9,7 @@ struct Context {
     b2WorldId world{};
     b2BodyId *bodies{};
     uint32_t capacity{},substeps{};
+    float min_extent{},max_extent{};
     b2JointId *joints{};
     uint32_t joint_capacity{},joint_count{};
     b2JointId *sensor_joints{};
@@ -47,6 +48,9 @@ inline uint32_t body_slot(const Context &c,b2BodyId id){
     const auto slot=uint32_t(key-1);
     return live(c,slot)&&B2_ID_EQUALS(c.bodies[slot],id)?slot:UINT32_MAX;
 }
+void wake_near(Context &,b2BodyId);
+bool add(void *,uint32_t,const RigidBody2D &,const Collider2D &,const BodyState2D &,bool);
+bool add_polygon(void *,uint32_t,const RigidBody2D &,const BodyState2D &,const Polygon2D &,bool);
 bool add_constraint(void *,uint32_t slot,uint32_t a,uint32_t b,const Constraint2D &);
 bool remove_constraint(void *,uint32_t slot);
 bool reserve_sensor(Context &);

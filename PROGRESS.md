@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V253 — native Box2D 3.1.1 rigid distance/revolute constraints (27.12.2026). Ранее записанные
+Текущий проверенный срез: V254 — native Box2D 3.1.1 exact convex polygons and finite edges (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -15,7 +15,7 @@
   CSM, UI и пространственный звук. Editor существует, развитие отложено.
 - Опциональные реальные Bullet 3D и Box2D 2.4 2D с query/contacts/sensors,
   constraints/CCD/compound/asset geometry; Box2D 3.1.1 — самостоятельный
-  opt-in 2D backend (native substeps, primitives, loads, ray/sweeps/volumes, sensors, solid contacts, rigid rods/revolute constraints, CCD; остальные
+  opt-in 2D backend (native substeps, box/circle/strict polygon, finite static/kinematic edges, loads, ray/sweeps/volumes, sensors, solid contacts, rigid rods/revolute constraints, CCD; остальные
   capabilities ещё не реализованы), Jolt 5.7.0 — opt-in 3D backend, primitive sweeps/volumes/sensors, point/fixed constraints, batched native insertion;
   asset convex hull and explicit static CCW triangle surfaces at zero outward margin;
   actual primitive/zero-margin convex compound roots;
@@ -31,6 +31,58 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V254: точные нативные 2D polygons и finite edges
+
+- Один owning native shape admission path, C ABI/ECSDB schema unchanged.
+  Native 3.1.1 hull may weld or drop vertices; accept only exact cyclic
+  CCW authored vertices, use actual SDK zero-radius polygon. Genuine
+  finite two-sided static/kinematic segment, no dynamic zero-area body.
+  Native final segment/circle and segment/polygon features use actual
+  stored solver impulses (no fabricated second feature).
+- Independent C17 SDK probe: native COM inertia from origin subtraction
+  can stay positive yet inaccurate. In 90×40 authored offset/width
+  candidates, 1618 with positive unit and actual COM inertia deviate
+  >1% versus the same SDK integral at a translated near-COM origin.
+  Example .025m triangle offset 2m: .00041008 vs .000416668 kg·m²
+  (1.581%). Reject native cancellation/inaccuracy rather than silently
+  change authored mass/geometry. Cold native recentering check is skipped
+  for exact centered geometry; no resident duplicate shape. Native
+  exact triangle mass6kg, COM(2/3,1/3), inertia5/3; COM velocity restored
+  after shape creation. Actual ECS native welded-hull rejection retains
+  prior published pose and pending load, with explicit world fault.
+- Native contact oracle with finite edge above/below: 639/638 exact
+  stored-feature final witnesses, 105/104 multipoint pairs, 149/150
+  positive points excluded (both circle and polygon contacts), prior
+  primitive oracle unchanged712. Native segment ray from both sides,
+  finite endpoint miss, rotated actual cast fraction .4025 (native slop),
+  real volume and sensor overlap/end, kinematic movement and generation
+  retirement. Actual polygon CCD control x=.90000 vs enabled−.19500,
+  real target momentum on next native solve. Shared Lua→ECSDB canonical
+  polygon restores real triangle and empty AABB corner.
+- Actual single-worker Release four substeps,180 ticks, every dynamic
+  octagon/resting transform and final contact witness verified:
+  10k polygons+100 box floors p50/p95 6.693/13.437ms (20,000 final
+  witnesses); same with finite edges 5.623/11.713ms (19,916).
+  100k polygons+316 box floors 93.495/149.829ms (200,000 witnesses)
+  and finite edges 78.961/141.400ms (199,683 witnesses), all 100k
+  root pairs and Begin100k/Persist13.6m/End0 in both. Native 3.1.1
+  finite edge may have one valid feature rather than two; no fake count.
+  Full process19.354s box,16.508s edge; core37,352,192B, ECS26,890,776B
+  (excludes SDK and backend buffers). Different solver geometry/witness
+  count, no equivalent speed ratio. Same 100k edge case with history
+  disabled but identical final raw witness count: p50/p95 30.601/98.375ms,
+  full10.655s, core32,703,560B. Contact history cost diagnostic, not an
+  equal-feature speedup; adapter dominates sleeping workload, stable60Hz
+  not proven.
+- Linux Cloud -Werror TLS Release80/80, ASan/UBSan80/80 instrumented
+  native 3.1.1, standalone v3 demos14/14 both. Legacy Bullet/Jolt/
+  Box2D2.4 TLS105/105 and demos21/21, additional actual legacy edge smoke.
+  CPU preset and relocated SDK consumer included. ABI9 unchanged; LSan
+  disabled; owner binary/GPU, Windows/macOS and actual game FPS untouched.
+- Next: actual native compound and chain multi-fixture bodies; dedup
+  root-level volume/sensor results, correct bounded native shape adjacency,
+  native mass/COM aggregation, no unsupported capabilities advertised.
 
 ### 27 декабря — V253: нативные 2D joints Box2D3
 

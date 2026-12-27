@@ -1,7 +1,7 @@
 # Physics 2D — actual optional Box2D backend
 
 The physics module has a separate planar rigid-body contract and an actual
-Box2D **2.4.x** backend and an optional **3.1.1** primitive backend. Neither is
+Box2D **2.4.x** backend and an optional **3.1.1** backend. Neither is
 a constrained Bullet 3D scene, a hand-written AABB collision substitute, or
 automatically enabled in Veinbash. Default engine/game configuration remains
 unchanged. The versioned in-process `Backend2D` ABI 9 table explicitly
@@ -52,8 +52,8 @@ required for the 2.4 backend, with native_substeps=0. ABI 9 bumps the
 in-process configuration contract; recompile clients/adapters using ABI 8.
 No ECS component, schema, asset or network wire format changes.
 
-Implemented capabilities: native box/circle static, kinematic and dynamic
-bodies; exact body mass/inertia, authored velocity, loads, ray queries,
+Implemented capabilities: native box/circle/strict polygon static, kinematic and dynamic
+bodies, finite two-sided static/kinematic segments; authored mass/inertia, velocity, loads, ray queries,
 fixed-orientation convex shape casts and fixed-pose volume queries (V250),
 native non-response sensors with final-pose overlaps and shared ECS pair
 history (V251), native solid final-pose contact witnesses matched to
@@ -71,7 +71,7 @@ not replace the SDK allocator or recovery policy for native allocation failures.
 Native 3.1.1 bullet behavior is not identical to 2.4, e.g. continuous impact
 can stop a body before the next discrete impulse solve.
 
-Edges, compound, polygon body fixtures and chains are not
+Compound and chain body fixtures are not
 yet exposed by this backend. Requested unsupported capabilities fail before native ECS body
 sync. The shared primitive demo verifies actual final transforms and native
 solid contact witnesses, not fictitious contact counts.
@@ -170,6 +170,45 @@ joint on the same pair. A reusable native adjacency scratch grows only
 for sensors with overlaps and linked joints; no per-body secondary
 registry. This is a filter of authentic geometric witnesses, not a
 fabricated sensor or contact.
+
+
+V254 admits native strict convex polygon bodies through the same shared ECS
+schema/cache. `b2ComputeHull` can reorder vertices, weld close vertices
+(4 × linear slop), or remove near-collinear ones. The adapter checks count,
+actual cyclic CCW vertices and native hull validity before
+`b2MakePolygon(..., 0)`; changed authored geometry is rejected rather than
+silently simplified. Query source polygons remain independently validated
+for native shape-distance proxies. Native zero-radius finite segment
+fixtures map actual authored ±half-length endpoints and support both sides;
+dynamic zero-area segments are invalid. Static and kinematic segments
+may be sensors with actual native overlap geometry. The legacy backend's
+native polygon skin and v3 zero-radius surfaces are not numerically
+interchangeable.
+
+Native polygon mass is computed by the SDK, but its solver derives COM
+inertia by subtracting an origin-based parallel-axis term. Even a positive
+float result can be inaccurate for small, off-origin polygons. V254 checks
+finite mass, inverse COM inertia and actual authored mass, then compares
+the same SDK mass integral on a near-COM translated polygon (no replicated
+polygon integral). Reject >1% relative COM inertia error; this is a
+backend representability constraint, not an alteration of the ECS shape.
+Centered geometries skip the redundant recentering calculation. Native
+mass/geometry admission failure faults the common world without partial
+ECS pose publication or consuming queued loads. Actual COM velocity is
+applied after native fixture creation. Native finite segment/circle and
+segment/polygon final manifolds use the corresponding SDK collision
+functions and exact stored feature-ID witnesses, including from below.
+Existing ray, native shape casts/volumes, sensors, CCD, joints and
+generation-safe replacement operate on the actual shape; no fake enclosure.
+
+For the pinned native segment shape cast, the SDK distance target is
+max(linear slop, total radius − linear slop) and tolerance is a quarter
+linear slop; a .2m circle on a 2m translation path hits at .4025 rather than
+an artificially rounded .4 parameter. Volume native tolerance remains
+0.1 × slop. The actual engine demo `--edge-floor` requires one genuine
+final feature witness per supported fixture and at most its native
+multipoint bound; no fabricated second point when a final feature is
+unmatched or separated.
 
 ## Build and run
 

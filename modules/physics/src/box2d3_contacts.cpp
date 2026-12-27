@@ -38,6 +38,14 @@ bool final_manifold(b2ShapeId a,b2ShapeId b,b2BodyId ba,b2BodyId bb,b2Manifold *
         const auto x=b2Shape_GetPolygon(a);const auto y=b2Shape_GetCircle(b);
         *out=b2CollidePolygonAndCircle(&x,xa,&y,xb);return true;
     }
+    if(ta==b2_segmentShape&&tb==b2_circleShape){
+        const auto x=b2Shape_GetSegment(a);const auto y=b2Shape_GetCircle(b);
+        *out=b2CollideSegmentAndCircle(&x,xa,&y,xb);return true;
+    }
+    if(ta==b2_segmentShape&&tb==b2_polygonShape){
+        const auto x=b2Shape_GetSegment(a);const auto y=b2Shape_GetPolygon(b);
+        *out=b2CollideSegmentAndPolygon(&x,xa,&y,xb);return true;
+    }
     return false;
 }
 }

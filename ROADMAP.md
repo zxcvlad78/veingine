@@ -69,7 +69,11 @@
 - [x] Box2D3: native rigid rods and revolute motor/limits, exact ECS
   relation lifecycle, native solid filtering and linked sensor witness
   filtering, bounded slots and admission rejection of native clamps.
-- [ ] Box2D3: edges/compound/polygon/chain body fixtures.
+- [x] Box2D3: strict native convex polygon and finite two-sided edge fixtures,
+  exact hull fidelity, native mass/COM representability, actual finite
+  edge/polygon contacts, casts/volumes/CCD/sensors and ECSDB roundtrip.
+- [ ] Box2D3: compound and chain body fixtures; extend multi-shape root
+  dedup, native contact adjacency and scratch budgets without fake witnesses.
   Validate shared job budget and active-world scale; no fabricated manifolds
   or compatibility fallback. Stable60Hz is still unproven.
 - [ ] Jolt: расширять заявленные capabilities только реальными операциями

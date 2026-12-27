@@ -11,7 +11,7 @@ void config_contract(){
     auto f=fixture();
     const auto backend=p::box2d3_backend();
     check(p::physics2d_backend_valid(backend)&&backend.capabilities==
-        (p::physics2d_substep_solver|p::physics2d_loads|p::physics2d_rays|p::physics2d_ccd|p::physics2d_sweeps|p::physics2d_volume_queries|p::physics2d_sensors|p::physics2d_contacts|p::physics2d_constraints),"exact implemented capability mask");
+        (p::physics2d_substep_solver|p::physics2d_loads|p::physics2d_rays|p::physics2d_ccd|p::physics2d_sweeps|p::physics2d_volume_queries|p::physics2d_sensors|p::physics2d_contacts|p::physics2d_constraints|p::physics2d_edges|p::physics2d_polygons),"exact implemented capability mask");
     const auto reject=[&](const p::PhysicsConfig2D &c){check(!p::physics2d_create(f.ecs,f.scene,f.ids,c,backend),"reject incompatible solver configuration");};
     reject(config2(2));
     auto cfg=config2_v3(2);auto bad=cfg;bad.position_iterations=3;reject(bad);
@@ -24,8 +24,8 @@ void config_contract(){
     p::PhysicsHit2D hit{};
     check(p::physics2d_raycast(w,{{0,1},{0,-1},1,1,p::SensorRayMode::include},&hit).status==p::PhysicsStatus::ok&&!hit.hit,"empty sensor-inclusive query");
     auto ent=spawn2(f,body(p::Motion2D::static_body),{p::Shape2D::edge,{1,0}},{});
-    check(p::physics2d_step(w).status==p::PhysicsStatus::unsupported&&!p::physics2d_stats(w).bodies,"edge unsupported before native sync");
-    check(e::ecs_despawn(f.ecs,ent)==e::ECS_OK,"remove unsupported body");
+    check(p::physics2d_step(w).status==p::PhysicsStatus::ok&&p::physics2d_stats(w).bodies==1&&ray2(w,{0,1},{0,-1}).entity==ent,"native finite edge admitted");
+    check(e::ecs_despawn(f.ecs,ent)==e::ECS_OK,"remove finite edge");
     ent=spawn2(f,body(p::Motion2D::static_body),circle(.4f),{});
     check(e::ecs_add(f.ecs,ent,f.ids.sensor2d,nullptr)==e::ECS_OK&&p::physics2d_step(w).status==p::PhysicsStatus::ok&&p::physics2d_stats(w).sensors==1,"native sensor supported");
     p::physics2d_destroy(w);e::ecs_destroy(f.ecs);

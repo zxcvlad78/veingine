@@ -306,7 +306,7 @@ int grid_queries(uint32_t side,uint32_t probes,bool volume,uint32_t substeps){
 
 }
 int main(int argc,char **argv){
-    uint32_t bodies=64,ticks=180,sensor_stride=0,ccd_stride=0,polygon_stride=0,sweep_probes=0,long_chain_segments=0,diagonal_side=0,volume_probes=0,substeps=0;bool profile=false,track_contacts=false,joints=false,compound=false,polygon_reorder=false,chain_floor=false,volume_bench=false;
+    uint32_t bodies=64,ticks=180,sensor_stride=0,ccd_stride=0,polygon_stride=0,sweep_probes=0,long_chain_segments=0,diagonal_side=0,volume_probes=0,substeps=0;bool profile=false,track_contacts=false,joints=false,compound=false,polygon_reorder=false,chain_floor=false,edge_floor=false,volume_bench=false;
     for(int i=1;i<argc;++i){
         if(!strcmp(argv[i],"--bodies")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],100000,&bodies)||!bodies)return 2;}
         else if(!strcmp(argv[i],"--ticks")&&i+1<argc){if(!ex::bounded_decimal(argv[++i],1000,&ticks)||ticks<180)return 2;}
@@ -324,6 +324,7 @@ int main(int argc,char **argv){
         else if(!strcmp(argv[i],"--distance-joints"))joints=true;
         else if(!strcmp(argv[i],"--compound"))compound=true;
         else if(!strcmp(argv[i],"--chain-floor"))chain_floor=true;
+        else if(!strcmp(argv[i],"--edge-floor"))edge_floor=true;
         else if(!strcmp(argv[i],"--contact-events"))track_contacts=true;
         else if(!strcmp(argv[i],"--profile-solver"))profile=true;else return 2;
     }
@@ -334,14 +335,15 @@ int main(int argc,char **argv){
        (joints&&!(capabilities&p::physics2d_constraints))||(compound&&!(capabilities&p::physics2d_compound))||
        (polygon_stride&&!(capabilities&p::physics2d_polygons))||
        ((chain_floor||long_chain_segments)&&!(capabilities&p::physics2d_chains))||
+       (edge_floor&&!(capabilities&p::physics2d_edges))||
        (sweep_probes&&!(capabilities&p::physics2d_sweeps))||(volume_probes&&!(capabilities&p::physics2d_volume_queries))||
        (ccd_stride&&!(capabilities&p::physics2d_ccd))){
         fprintf(stderr,"Requested configuration or feature is not supported by the selected backend\n");return 2;
     }
     if(long_chain_segments||diagonal_side){const auto probes=volume_bench?volume_probes:sweep_probes;
-        if(!probes||(volume_bench?sweep_probes:volume_probes)||(long_chain_segments&&diagonal_side)||joints||sensor_stride||ccd_stride||polygon_stride||track_contacts||compound||chain_floor)return 2;
+        if(!probes||(volume_bench?sweep_probes:volume_probes)||(long_chain_segments&&diagonal_side)||joints||sensor_stride||ccd_stride||polygon_stride||track_contacts||compound||chain_floor||edge_floor)return 2;
         return long_chain_segments?long_chain_queries(long_chain_segments,probes,volume_bench):grid_queries(diagonal_side,probes,volume_bench,substeps);}
-    if((joints&&(sensor_stride||ccd_stride||polygon_stride||track_contacts||compound||chain_floor||sweep_probes||volume_probes))||(polygon_reorder&&!polygon_stride)||sweep_probes>bodies||volume_probes>bodies||(compound&&volume_probes))return 2;
+    if((chain_floor&&edge_floor)||(joints&&(sensor_stride||ccd_stride||polygon_stride||track_contacts||compound||chain_floor||edge_floor||sweep_probes||volume_probes))||(polygon_reorder&&!polygon_stride)||sweep_probes>bodies||volume_probes>bodies||(compound&&volume_probes))return 2;
     // Independent horizontal lanes. Each row has a real static Box2D
     // floor; no giant-coordinate single line or artificial clamping.
     const uint32_t columns=uint32_t(ceil(sqrt(double(bodies)))),rows=(bodies+columns-1)/columns;
@@ -405,8 +407,9 @@ int main(int argc,char **argv){
         }else for(uint32_t y=0;y<rows;++y){
             const float floor_y=float(y)*lane;
             e::EcsEntity floor{};
-            const p::Collider2D floor_shape=chain_floor?p::Collider2D{p::Shape2D::chain,{}}:p::Collider2D{p::Shape2D::box,{extent,.5f}};
-            if(!spawn(d,scene,ids,ground,floor_shape,{0,chain_floor?floor_y:floor_y-.5f,layer},&floor)||
+            const p::Collider2D floor_shape=chain_floor?p::Collider2D{p::Shape2D::chain,{}}:
+                edge_floor?p::Collider2D{p::Shape2D::edge,{extent,0}}:p::Collider2D{p::Shape2D::box,{extent,.5f}};
+            if(!spawn(d,scene,ids,ground,floor_shape,{0,(chain_floor||edge_floor)?floor_y:floor_y-.5f,layer},&floor)||
                 (chain_floor&&e::ecs_add(d.ecs,floor,ids.chain_source2d,&chain_source)!=e::ECS_OK))break;
             for(uint32_t x=0;x<columns&&spawned<bodies;++x){
                 const float px=(float(x)+.5f-float(columns)*.5f)*spacing;
@@ -488,7 +491,13 @@ int main(int argc,char **argv){
         }
         failure="actual floor-contact manifold and all dynamic transforms";
         ContactCheck c{&d};
-        if(native_contacts&&(p::physics2d_visit_contacts(d.physics,contact,&c).status!=p::PhysicsStatus::ok||!c.valid||c.contacts!=expected_contacts)){
+        // Native v3 final segment/polygon features may contain just one
+        // witness after matching the stored solver IDs. Require at least
+        // one real witness per fixture, never synthesize the missing point.
+        const bool variable_edge_witnesses=native_substeps&&edge_floor;
+        const uint32_t minimum_contacts=variable_edge_witnesses?bodies*fixture_count:expected_contacts;
+        if(native_contacts&&(p::physics2d_visit_contacts(d.physics,contact,&c).status!=p::PhysicsStatus::ok||!c.valid||
+           c.contacts<minimum_contacts||c.contacts>expected_contacts)){
             fprintf(stderr,"Contacts: %u/%u valid=%d\n",c.contacts,expected_contacts,int(c.valid));break;
         }
         ContactCheck overlaps{&d};
@@ -501,7 +510,7 @@ int main(int argc,char **argv){
             const auto &x=d.expected[i];if(!x.body.generation)continue;
             const auto *t=static_cast<const s::GlobalTransform *>(e::ecs_get_const(d.ecs,x.body,scene.global));
             const auto *v=static_cast<const p::Velocity2D *>(e::ecs_get_const(d.ecs,x.body,ids.velocity2d));
-            if(!t||!v||(native_contacts&&x.contacts!=x.expected_contacts)||(native_sensors&&x.overlaps!=uint32_t(x.sensor.generation!=0))||fabsf(t->matrix.values[12]-x.x)>.03f||fabsf(t->matrix.values[13]-x.y)>.03f||
+            if(!t||!v||(native_contacts&&(x.contacts<(variable_edge_witnesses?fixture_count:x.expected_contacts)||x.contacts>x.expected_contacts))||(native_sensors&&x.overlaps!=uint32_t(x.sensor.generation!=0))||fabsf(t->matrix.values[12]-x.x)>.03f||fabsf(t->matrix.values[13]-x.y)>.03f||
                t->matrix.values[14]!=x.z||fabsf(v->linear.x)>.03f||fabsf(v->linear.y)>.03f||fabsf(v->angular)>.03f)break;
             if(!native_contacts){
                 // Support is verified with native surface rays, never a
@@ -528,6 +537,7 @@ int main(int argc,char **argv){
         failure="actual closest native swept probes";if(!verify_sweeps(d))break;
         failure="actual local native volume probes";if(!verify_volumes(d))break;
         printf("CCD2D: enabled=%u; compound roots=%u fixtures=%u polygons=%u reordered=%d\n",stats.ccd_bodies,stats.compounds,stats.compound_children,stats.polygons,int(polygon_reorder));
+        if(edge_floor)printf("Terrain2D: actual finite two-sided edges=%u\n",rows);
         if(chain_floor)printf("Terrain2D: shared AssetServer payload=%zu B chains=%u native_segments=%u\n",a::asset_stats(d.assets).payload_bytes,stats.chains,stats.chain_segments);
         if(track_contacts||sensors)printf("Events2D: sensors=%u raw_overlaps=%u contacts_begin=%llu contacts_persist=%llu contacts_end=%llu overlaps_begin=%llu overlaps_persist=%llu overlaps_end=%llu\n",
             sensors,overlaps.contacts,(unsigned long long)d.contact_events.begin,(unsigned long long)d.contact_events.persist,
