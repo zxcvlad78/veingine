@@ -177,9 +177,15 @@ static Metadata make_metadata(const Object &o) {
     memcpy(meta.name, o.name, sizeof(meta.name));
     return meta;
 }
-bool insert(State &s, const Object &o, bool mesh_present, const unsigned char *data) {
-    if (!o.id || s.count == s.capacity)
+bool insert(State &s, const Object &o, bool mesh_present, const unsigned char *data,
+            const DecodedComponent *decoded,uint32_t decoded_count) {
+    if (!o.id || s.count == s.capacity || (data&&decoded) || (decoded_count&&!decoded))
         return false;
+    for(uint32_t i=0;i<decoded_count;++i){
+        const auto &entry=decoded[i];
+        if(entry.index>=s.custom_count||(i&&decoded[i-1].index>=entry.index)||
+           (s.custom[entry.index].storage.size&&!entry.value))return false;
+    }
     const uint32_t at = lower_bound(s, o.id);
     if (at != s.count && s.index[at].id == o.id)
         return false;
@@ -210,16 +216,23 @@ bool insert(State &s, const Object &o, bool mesh_present, const unsigned char *d
         ecs::ecs_despawn(s.world, entity);
         return false;
     }
-    for (uint32_t i = 0; i < s.custom_count; ++i) {
-        const auto &schema = s.custom[i];
-        const bool present = data ? *data != 0 : schema.required;
-        const void *value = data ? data + 1 : schema.initial;
-        if (present && ecs::ecs_add(s.world, entity, s.custom_ids[i], value) != ecs::ECS_OK) {
-            ecs::ecs_despawn(s.world, entity);
-            return false;
+    auto attach=[&](uint32_t i,const void *value){
+        if(ecs::ecs_add(s.world,entity,s.custom_ids[i],value)==ecs::ECS_OK)return true;
+        ecs::ecs_despawn(s.world,entity);return false;
+    };
+    if(decoded){
+        for(uint32_t i=0;i<decoded_count;++i)
+            if(!attach(decoded[i].index,decoded[i].value))return false;
+    }else{
+        // Add/defaults and undo/redo retain their packed representation.
+        for (uint32_t i = 0; i < s.custom_count; ++i) {
+            const auto &schema = s.custom[i];
+            const bool present = data ? *data != 0 : schema.required;
+            const void *value = data ? data + 1 : schema.initial;
+            if (present&&!attach(i,value))return false;
+            if (data)
+                data += 1 + (present ? schema.storage.size : 0);
         }
-        if (data)
-            data += 1 + (present ? schema.storage.size : 0);
     }
     memmove(s.index + at + 1, s.index + at, size_t(s.count - at) * sizeof(Index));
     s.index[at] = {o.id, entity};

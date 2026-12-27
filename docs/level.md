@@ -111,3 +111,61 @@ was worse than bounded insertion, so the common sorted insertion
 primitive was extracted and rechecked instead. This is measured
 serialization improvement, not full game FPS, WAN throughput, cache
 hardware counters, or Windows/macOS native verification.
+
+## Bounded actual component loading (V265)
+
+The reader still decodes through the shared Schema codec into its aligned
+component scratch and existing preplanned native offsets. It checks unique
+schema membership, required schemas, field values and wire signatures before
+staging the object. For ordinary sparse authored rows a bounded caller-owned
+view of decoded custom components (receiving ordinal and borrowed native
+value) replaces the intermediate scan that packed an absent flag for every
+custom schema. The same document insertion routine attaches these actual
+values, in receiving schema order. It retains the old packed representation
+for history/undo, V1 required defaults and wide decoded records.
+
+The loader's 64-entry view is reused across rows, approximately 1 KiB of stack
+on x64, with no added resident or per-row heap allocation and no new native
+payload storage. Projection is limited to one quarter of registered schemas
+and 64 actual custom entries; small catalogs and rows whose file membership
+cannot fit fall back before constructing the view. Duplicate fields, required
+membership, native invariants, unknown schemas, unsupported versions and
+truncation remain rejected; no staged object is published to the live
+document until the complete file and stable parent graph validate. V2 records
+may arrive out of receiving schema order; actual ordinals are sorted using the
+existing allocation-free algorithm. The packed history format and V3 writer
+are unchanged.
+
+Reproduce with the same independent example (append `load` after dense
+mode flag):
+
+```sh
+/tmp/vein-level-example/veingine_level_save_demo 4096 100000 0 0 load
+```
+
+Actual repeated document_load with full staging, stable parent resolution,
+hierarchy update and previous-world replacement. File bytes/digest and actual
+decoded membership, values, names, mesh and parents are verified outside the
+timed interval; save again for exact roundtrip. Three AB/BA process pairs
+(GCC14 Release CPU1, one warmup, three timed loads), median p50/p95:
+
+| Custom schemas / objects / dense | p50 before → after (ms) | p95 before → after (ms) |
+|---|---:|---:|
+| 0 / 10k / no | 13.998 → 14.895 | 14.536 → 14.947 |
+| 64 / 10k / no | 27.111 → 20.459 | 31.606 → 20.847 |
+| 1024 / 10k / no | 66.956 → 23.231 | 69.665 → 24.660 |
+| 4096 / 10k / no | 215.181 → 25.019 | 228.561 → 26.968 |
+| 96 / 10k / yes | 244.292 → 222.568 | 258.388 → 267.189 |
+| 4096 / 100k / no | 2236.119 → 232.819 | 2289.483 → 240.238 |
+
+The large case retains 38,450,024 wire bytes, FNV-1a digest
+6f0b5779b88f43d6 and requested native ECS storage 56,805,196 B. All
+paired runs retain exact file size/digest and staged world bytes across
+verified reloads. No universal acceleration claim: 0 custom p50 +6.4%,
+dense p95 slightly higher. In a separate instrumented 10k / 4096 actual
+load, the read phase drops 177.689→17.852 ms, including required-membership
+and compaction 155.294→0.291 ms; native object insertion 45.547→7.464 ms,
+parent and hierarchy near parity. Instrumented small and dense results
+are mixed; instrumentation has per-row clock overhead. Full wall timings
+above are uninstrumented. No owner GPU, native Windows/macOS, hardware
+cache counters, or game FPS claim.

@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V264 — Level V3 bounded authored membership encoding (27.12.2026). Ранее записанные
+Текущий проверенный срез: V265 — Level V3 bounded decoded composition loading (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -31,6 +31,65 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V265: Level V3 — загрузка реальной authored-композиции
+
+- Actual `document_load` распаковывал только present schemas, но затем
+  сканировал весь registry для required admission, уплотнял flags
+  отсутствующих компонентов и при insert снова обходил все custom
+  descriptors. Instrumented 10k/4096: read 177.689ms, из них
+  required/compact 155.294ms; native insert 45.547ms.
+- Required admission теперь считает только actual unique validated schemas,
+  сравнивая с preplanned required_count. Bounded `DecodedComponent`
+  view (до 64 authored custom ordinals и borrowed native payload pointers
+  в существующий codec snapshot), одна reused stack array ~1024B x64
+  на load, no per-row allocation, no resident memory or second payload
+  copy. Actual file membership and relative budget (min64,schema_count/4,
+  small catalogs skip) decide admission; sufficiently dense records
+  skip view construction before decoding. Existing shared heap_sort
+  restores receiving schema order for V2/V3, same shared `insert` native
+  object initialization, same required defaults/V1 and compact
+  history/undo representation, wide fallback. No version/wire changes,
+  stable parent resolution and atomic staging-world publication retained.
+- Existing Level test extends cases across exactly64/65 actual custom
+  values, reversed registry, forward parent, sparse record after dense,
+  truncated later record with old world/revision intact, V1 required
+  default and V2 missing required rejection/valid scalar. Independent
+  `examples/level` fixture now accepts mode `... 0 load`; shares same
+  actual authoring, readback and save-roundtrip checks, no duplicate fixture.
+- Cloud GCC14 Release three paired AB/BA CPU1 process runs, 100000 actual
+  objects or 10k smaller sets, one warmup, three timed real document_load
+  calls (staging, hierarchy, world replacement; verification outside time).
+  Median per-run p50/p95 before→after (ms):
+  - 0 custom /10k: 13.998→14.895 /14.536→14.947 (small +6.4% p50);
+  - 64 /10k: 27.111→20.459 /31.606→20.847;
+  - 1024 /10k: 66.956→23.231 /69.665→24.660;
+  - 4096 /10k: 215.181→25.019 /228.561→26.968;
+  - 96 dense /10k: 244.292→222.568 /258.388→267.189 (p95 tradeoff);
+  - 4096 /100k: 2236.119→232.819 /2289.483→240.238 (9.60× p50).
+  File 38,450,024B digest6f0b5779b88f43d6 and requested native ECS
+  bytes56,805,196 unchanged, actual native values/parents/mesh and
+  roundtrip verified for all cases. Instrumented read 10k/4096
+  177.689→17.852ms, required/compact155.294→0.291ms,
+  insert45.547→7.464ms, parent/hierarchy near parity. Mixed small
+  and dense instrumentation explicitly not universally faster.
+  [Full measurement and contract](docs/level.md#bounded-actual-component-loading-v265).
+- Root Cloud GCC14 Werror Release actual optional Bullet/Jolt5.7.0/
+  Box2D3.1.1 + SDL/Mesa render/audio/TLS/examples/client ON editor OFF,
+  incremental4 jobs after targeted build, exact allowlist 251/251
+  (45.41s), relocated SDK12/12 inner native checks, procedural_style,
+  module_boundaries. Independent Level example5/5 (0.48s);
+  Debug Werror ASan/UBSan Level checked access4/4 (0.07s,
+  LSan disabled). Actual SDL/Mesa GL5/5 (120.61s):
+  render/UI, inventory interaction, Scarred Roads native combat/
+  replacement + exact MatchSave reload, client smoke. Fresh inventory
+  and restored frames inspected. Software GL, no art change or
+  owner GPU/FPS, .NET rerun, native Win/macOS/WAN claim.
+  Owner build/GPU and stable binary untouched.
+- Next: verify native atomic FileWriter callback failure cleanup and first
+  failure status across file-close/unlink, preserve existing chosen-path
+  and create-only semantics; then continue core portability/roadmap.
+  No editor feature work. Full roadmap and subsequent honest review open.
 
 ### 27 декабря — V264: Level V3 — запись реальной authored-композиции
 

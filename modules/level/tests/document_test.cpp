@@ -515,6 +515,90 @@ static void many_schema_codec(){
     }
     unlink(path);document_destroy(source);document_destroy(target);
 }
+static void bounded_reader(){
+    // 260 custom schemas give the bounded reader its full 64-value budget.
+    // The same file spans empty/required-only, exactly 64, and 65 actual
+    // custom values and is received with reversed authored schema order.
+    constexpr uint32_t count=260,objects=4;
+    char keys[count][24]{};
+    uint32_t defaults[count]{};
+    veingine::schema::Schema authored[count]{},reordered[count]{};
+    for(uint32_t i=0;i<count;++i){
+        snprintf(keys[i],sizeof(keys[i]),"schema_%03u",count-1-i);
+        defaults[i]=i+100;
+        const bool tag=i%5==0&&i!=count-1;
+        authored[i]={keys[i],"Schema fixture",tag?nullptr:required_fields,tag?nullptr:&defaults[i],
+                     {tag?0:sizeof(uint32_t),tag?1:alignof(uint32_t),ecs::ECS_SPARSE},
+                     tag?0u:1u,i==count-1};
+        reordered[count-1-i]=authored[i];
+    }
+    auto *source=document_create(objects,0,0,0,0,authored,count);
+    auto *target=document_create(objects,0,0,0,0,reordered,count);
+    check(source&&target,"bounded reader fixtures");
+    const auto first=add(source,make("Required only")),at64=add(source,make("At budget","assets/a.mesh")),
+               at65=add(source,make("Above budget")),last=add(source,make("Sparse after wide"));
+    for(uint32_t i=0;i<64;++i){
+        if(i<63)check(document_component_add(source,at64,4+i),"64 actual components");
+        check(document_component_add(source,at65,4+i),"65 actual components");
+    }
+    check(document_component_add(source,last,4+128)&&document_component_add(source,last,4+1),"last sparse record");
+    check(document_property_set(source,last,4+1,0,"987"),"last sparse value");
+    auto first_object=get(source,first);first_object.parent=last;
+    check(document_edit(source,first_object),"forward parent");
+    char dir[]="/tmp/veingine-bounded-reader-XXXXXX";
+    check(mkdtemp(dir),"bounded reader directory");
+    char good[128]{},bad[128]{};
+    snprintf(good,sizeof(good),"%s/good.vein",dir);snprintf(bad,sizeof(bad),"%s/bad.vein",dir);
+    check(document_save(source,good)&&document_load(target,good)&&document_count(target)==objects&&
+          get(target,first).parent==last,"load across boundary with forward parent");
+    const ObjectId ids[]{first,at64,at65,last};
+    for(uint32_t o=0;o<objects;++o)for(uint32_t i=0;i<count;++i){
+        const bool expected=i==count-1||(o==1&&i<63)||(o==2&&i<64)||(o==3&&(i==1||i==128));
+        const uint32_t schema=4+count-1-i;
+        check(document_component_present(target,ids[o],schema)==expected,"bounded reader exact membership/reset");
+        if(expected&&!(i%5==0&&i!=count-1)){
+            char value[24]{};
+            snprintf(value,sizeof(value),"%u",o==3&&i==1?987:defaults[i]);
+            check(property_equals(target,ids[o],schema,0,value),"bounded reader exact native data");
+        }
+    }
+    unsigned char file[16384]{};
+    const size_t n=read_file(good,file,sizeof(file));
+    check(n>0&&n<sizeof(file),"bounded fixture size");
+    write_file(bad,file,n-1);
+    auto *world=document_world(target);const auto generation=document_world_generation(target),rev=document_revision(target);
+    check(!document_load(target,bad)&&document_world(target)==world&&document_world_generation(target)==generation&&
+          document_revision(target)==rev&&document_count(target)==objects&&get(target,first).parent==last,
+          "partial sparse record leaves existing world intact");
+    // Preserve V1 default admission and V2 required-component validation in
+    // a large registry even when a record contains only a few components.
+    unsigned char legacy[2048]{'V','E','I','N','D','O','C',0};
+    unsigned char *cursor=legacy+8;put_u32(cursor,1);put_u32(cursor,1);put_u64(cursor,2);
+    legacy_record(cursor,1,0,"Legacy","",0);
+    write_file(bad,legacy,size_t(cursor-legacy));
+    check(document_load(target,bad)&&document_count(target)==1&&document_component_present(target,1,4),
+          "V1 required default preserved");
+    cursor=legacy+8;put_u32(cursor,2);put_u32(cursor,1);put_u64(cursor,2);put_u64(cursor,1);
+    unsigned char *record_count=cursor;put_u32(cursor,3);
+    auto field=[&](const char *name,veingine::schema::PropertyType type,const char *value){
+        put_string(cursor,name);put_u32(cursor,uint32_t(type));put_string(cursor,value);
+    };
+    put_string(cursor,"name");put_u32(cursor,1);field("name",veingine::schema::PropertyType::text,"V2");
+    put_string(cursor,"parent");put_u32(cursor,1);field("id",veingine::schema::PropertyType::u64,"0");
+    put_string(cursor,"transform");put_u32(cursor,10);
+    const char *transform_keys[]{"position.x","position.y","position.z","rotation.x","rotation.y","rotation.z","rotation.w","scale.x","scale.y","scale.z"};
+    for(uint32_t i=0;i<10;++i)field(transform_keys[i],veingine::schema::PropertyType::f32,i>=6?"1":"0");
+    write_file(bad,legacy,size_t(cursor-legacy));
+    world=document_world(target);
+    check(!document_load(target,bad)&&document_world(target)==world&&get(target,1).name[0]=='L',
+          "V2 missing required schema rejects staging");
+    put_u32(record_count,4);
+    put_string(cursor,keys[count-1]);put_u32(cursor,1);field(required_fields[0].key,veingine::schema::PropertyType::u32,"321");
+    write_file(bad,legacy,size_t(cursor-legacy));
+    check(document_load(target,bad)&&property_equals(target,1,4,0,"321"),"V2 sparse decode required value");
+    unlink(good);unlink(bad);rmdir(dir);
+    document_destroy(source);document_destroy(target);
+}
 static void compact_history() {
     // A project may have a wide optional component. Absent storage must not
     // be reserved in a history payload merely because the type is registered.
@@ -596,6 +680,7 @@ int main() {
     persistence();
     generic_components();
     many_schema_codec();
+    bounded_reader();
     compact_history();
     puts(
         "Editor document: stable ECS ids, hierarchy, history, atomic persistence and malformed input passed");

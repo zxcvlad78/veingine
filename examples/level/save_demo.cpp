@@ -87,7 +87,7 @@ bool digest(const char *path,uint64_t &hash,size_t &bytes){
     return fclose(file)==0&&ok;
 }
 bool verify(Fixture &f){
-    if(!l::document_load(f.doc,f.path)||l::document_count(f.doc)!=f.count)return false;
+    if(l::document_count(f.doc)!=f.count)return false;
     auto *w=l::document_world(f.doc);
     if(e::ecs_entity_count(w)!=f.count)return false; // Runtime-only entity was not saved.
     const uint32_t builtins=l::document_schema_count(f.doc)-f.types;
@@ -119,7 +119,7 @@ bool verify(Fixture &f){
     }
     return true;
 }
-bool run(Fixture &f){
+bool run_save(Fixture &f){
     double save[rounds]{};uint64_t target{};size_t bytes{};
     auto *w=l::document_world(f.doc);
     const auto stats=e::ecs_stats(w);
@@ -132,7 +132,7 @@ bool run(Fixture &f){
         target=hash;bytes=len;
     }
     if(l::document_revision(f.doc)!=revision||e::ecs_stats(w).allocated_bytes!=stats.allocated_bytes||
-       e::ecs_entity_count(w)!=stats.entities||!verify(f))return false;
+       e::ecs_entity_count(w)!=stats.entities||!l::document_load(f.doc,f.path)||!verify(f))return false;
     // Exact roundtrip after runtime-only state is gone.
     uint64_t hash{};size_t len{};
     if(!l::document_save(f.doc,f.path)||!digest(f.path,hash,len)||hash!=target||len!=bytes)return false;
@@ -141,12 +141,32 @@ bool run(Fixture &f){
            f.types,f.count,f.foreign,uint32_t(f.dense),save[ex::percentile_index(rounds,50)],save[ex::percentile_index(rounds,95)],bytes,(unsigned long long)target,stats.allocated_bytes);
     return true;
 }
+bool run_load(Fixture &f){
+    double load[rounds]{};uint64_t target{};size_t bytes{};
+    if(!l::document_save(f.doc,f.path)||!digest(f.path,target,bytes))return false;
+    size_t expected_world{};
+    for(uint32_t r=0;r<rounds+warmup;++r){
+        uint64_t t{},elapsed{};
+        if(!ex::monotonic_ns(&t)||!l::document_load(f.doc,f.path)||!ex::elapsed_ns(t,&elapsed))return false;
+        if(r>=warmup)load[r-warmup]=double(elapsed)/1e6;
+        if(!verify(f))return false;
+        const size_t world=e::ecs_stats(l::document_world(f.doc)).allocated_bytes;
+        if(r&&world!=expected_world)return false;
+        expected_world=world;
+    }
+    uint64_t hash{};size_t len{};
+    if(!l::document_save(f.doc,f.path)||!digest(f.path,hash,len)||hash!=target||len!=bytes)return false;
+    qsort(load,rounds,sizeof(*load),ex::compare_samples<double>);
+    printf("Level V3 load %u custom %u rows %u foreign dense %u: load p50 %.6f ms p95 %.6f ms, bytes %zu, digest %016llx, world bytes %zu\n",
+           f.types,f.count,f.foreign,uint32_t(f.dense),load[ex::percentile_index(rounds,50)],load[ex::percentile_index(rounds,95)],bytes,(unsigned long long)target,expected_world);
+    return true;
+}
 }
 int main(int argc,char **argv){
     uint32_t types{},count{},foreign{},dense{};
-    if((argc!=4&&argc!=5)||!ex::bounded_decimal(argv[1],4096,&types)||!ex::bounded_decimal(argv[2],100000,&count)||
-       !ex::bounded_decimal(argv[3],4096,&foreign)||(argc==5&&!ex::bounded_decimal(argv[4],1,&dense))||!count)return 2;
-    Fixture f{};const bool ok=setup(f,types,count,foreign,dense!=0)&&run(f);release(f);
+    if((argc!=4&&argc!=5&&argc!=6)||!ex::bounded_decimal(argv[1],4096,&types)||!ex::bounded_decimal(argv[2],100000,&count)||
+       !ex::bounded_decimal(argv[3],4096,&foreign)||(argc>=5&&!ex::bounded_decimal(argv[4],1,&dense))||(argc==6&&strcmp(argv[5],"load"))||!count)return 2;
+    Fixture f{};const bool ok=setup(f,types,count,foreign,dense!=0)&&(argc==6?run_load(f):run_save(f));release(f);
     if(!ok)fputs("Level benchmark failed\n",stderr);
     return ok?0:1;
 }

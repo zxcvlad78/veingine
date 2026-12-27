@@ -147,9 +147,13 @@
   fallback, exact legacy wire order, required/parent/runtime exclusion,
   shared sorted insertion. 100k authored/4096 custom save p50
   4804.276→137.744ms, verified actual roundtrip and transient budget.
-- [ ] Profile actual Level V3 load/staging, schema-wide record passes and
-  native composition admission; preserve legacy readers and atomic world
-  replacement, stable parents and history semantics.
+- [x] Level V3 load/staging: bounded actual decoded custom ordinals,
+  shared native insertion, dense and legacy/history fallback, atomic
+  replacement and stable parents. Actual 100k authored/4096 custom
+  2236.119→232.819ms, exact roundtrip and world bytes.
+- [ ] Atomic file writer: verify callback failure containment and cleanup,
+  preserve existing target and create-only semantics; then continue
+  native filesystem portability without weaker chosen-path/confined guarantees.
 - [ ] ECS: уменьшение cache miss/памяти, профилирование реальных запросов,
   безопасные structural phases, typed system access, scheduler/jobs и
   нагрузочные тесты без fake work.

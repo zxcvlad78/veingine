@@ -55,7 +55,11 @@ bool create_state(State &, uint32_t capacity, uint32_t extra_entities, uint32_t 
 bool read_at(const State &, uint32_t at, Object *);
 bool validated(const Object &, Object *);
 bool resolve_parent(const State &, ObjectId, scene::Parent *);
-bool insert(State &, const Object &, bool mesh_present, const unsigned char *data = nullptr);
+// Borrowed validated native values in authored custom-schema order. The
+// record reader can use this bounded view instead of compact history flags.
+struct DecodedComponent { uint32_t index; const void *value; };
+bool insert(State &, const Object &, bool mesh_present, const unsigned char *data = nullptr,
+            const DecodedComponent *decoded = nullptr,uint32_t decoded_count=0);
 const veingine::schema::Schema *schema_at(const State &, uint32_t schema);
 ecs::EcsComponent component_at(const State &, uint32_t schema);
 const void *schema_value(const State &, ecs::EcsEntity, uint32_t schema, ObjectId, ParentValue *);

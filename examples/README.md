@@ -8,7 +8,7 @@ engine APIs; engine modules never depend on examples.
 | loop_jobs | calibrated serial/parallel ECS systems on fixed simulation ticks |
 | ecs | hybrid archetype/sparse storage, migration, batch query and benchmark |
 | ecsdb | actual live/draft ECSDB snapshot encoding, decode and composition benchmarks |
-| level | authored Level V3 atomic save and exact roundtrip benchmark |
+| level | authored Level V3 atomic save, transactional load and exact roundtrip benchmarks |
 | audio | offline mixing, spatial audio and dummy device playback |
 | renderer2d | atlas sprites, expanded/instanced batches, actual ECS submission and memory benchmark |
 | renderer3d | indexed textured meshes, perspective camera, GPU instances |

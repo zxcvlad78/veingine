@@ -1,6 +1,7 @@
 #include "document_detail.hpp"
 #include "veingine/memory/aligned.hpp"
 #include "veingine/algorithm/sorted_insert.hpp"
+#include "veingine/algorithm/heap_sort.hpp"
 #include "veingine/assets/file.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
@@ -291,9 +292,10 @@ static bool write_v3(FILE *file, const State &s, uint32_t at, Codec &c) {
     }
     return true;
 }
-static bool read_record(FILE *file, const State &s, Codec &c, uint32_t version, Object *out, bool *mesh_present) {
+static bool read_record(FILE *file, const State &s, Codec &c, uint32_t version, Object *out, bool *mesh_present,
+                        DecodedComponent *decoded,uint32_t capacity,uint32_t &decoded_count) {
     Object o{};
-    uint32_t present{};
+    uint32_t present{},required=0;decoded_count=0;
     if (c.schema_count < builtin_count || s.custom_count != c.schema_count - builtin_count ||
         s.snapshot_bytes != c.snapshot_capacity || !c.seen || (version==text_format_version&&!c.fields) || !c.component ||
         (s.custom_count && (!c.snapshot || c.snapshot_capacity < s.custom_count)))
@@ -301,6 +303,9 @@ static bool read_record(FILE *file, const State &s, Codec &c, uint32_t version, 
     const uint32_t schema_count = c.schema_count;
     if (!read_u64(file, &o.id) || !read_u32(file, &present) || present > schema_count)
         return false;
+    // A dense row cannot fit even after excluding every builtin. Skip
+    // building a sparse view on that path; no extra per-component writes.
+    const bool project=capacity&&present<=capacity+builtin_count;
     memset(c.seen, 0, size_t(schema_count) * sizeof(bool));
     for (uint32_t i = 0; i < present; ++i) {
         if (!read_string(file, c.key, c.key_capacity))
@@ -310,6 +315,7 @@ static bool read_record(FILE *file, const State &s, Codec &c, uint32_t version, 
         const uint32_t index=entry->index;
         c.seen[index]=true;
         const auto &schema=*entry->schema;
+        required+=schema.required;
         if(schema.storage.size>c.component_capacity)return false;
         if(schema.initial)memcpy(c.component,schema.initial,schema.storage.size);
         else memset(c.component,0,schema.storage.size);
@@ -358,13 +364,24 @@ static bool read_record(FILE *file, const State &s, Codec &c, uint32_t version, 
                 return false;
             if (schema.storage.size)
                 memcpy(c.snapshot + offset + 1, c.component, schema.storage.size);
+            if(project){
+                if(decoded_count<capacity)
+                    decoded[decoded_count]={index-builtin_count,schema.storage.size?c.snapshot+offset+1:nullptr};
+                ++decoded_count;
+            }
             break;
         }
         }
     }
-    for (uint32_t i = 0; i < schema_count; ++i)
-        if (c.entries[i].schema->required && !c.seen[i])
-            return false;
+    if(required!=c.required_count)return false;
+    *mesh_present=c.seen[mesh_schema];
+    // The existing dense native offsets remain valid until the next record.
+    // Avoid materializing all absent history flags for ordinary sparse rows.
+    if(project&&decoded_count<=capacity){
+        algorithm::heap_sort(decoded,decoded_count,[](const auto &a,const auto &b){return a.index<b.index;});
+        return validated(o,out);
+    }
+    decoded_count=capacity+1; // packed fallback selected
     // A V2 record may supply schemas in any order. Properties were decoded
     // into dense reusable offsets above; compact in-place into the same
     // packed representation used by undo/redo (write offset <= read offset).
@@ -384,7 +401,6 @@ static bool read_record(FILE *file, const State &s, Codec &c, uint32_t version, 
     }
     if (read != c.snapshot_capacity)
         return false;
-    *mesh_present = c.seen[mesh_schema];
     return validated(o, out);
 }
 } // namespace
@@ -446,21 +462,28 @@ bool document_load(Document *d, const char *path) {
         }
     }
     ObjectId previous = 0;
+    DecodedComponent decoded[row_projection_capacity];
+    const uint32_t quarter=codec.schema_count/4;
+    const uint32_t decoded_capacity=codec.schema_count<=projection_threshold?0:
+        (quarter<row_projection_capacity?quarter:row_projection_capacity);
     for (uint32_t i = 0; ok && i < count; ++i) {
         Object o{};
-        bool mesh_present{};
+        bool mesh_present{};uint32_t decoded_count{};
         if (version == 1) {
             ok = read_object(file, &o);
             mesh_present = o.mesh[0] != 0;
         } else
-            ok = read_record(file, staging, codec, version, &o, &mesh_present);
+            ok = read_record(file, staging, codec, version, &o, &mesh_present,decoded,decoded_capacity,decoded_count);
         ok = ok && o.id > previous && o.id < next && o.parent != o.id;
         if (!ok)
             break;
         previous = o.id;
         parents[i] = o.parent;
         o.parent = 0; // forward parent references resolved after population
-        ok = insert(staging, o, mesh_present, version == 1 ? nullptr : codec.snapshot);
+        if(version!=1&&decoded_count<=decoded_capacity)
+            ok=insert(staging,o,mesh_present,nullptr,decoded,decoded_count);
+        else
+            ok=insert(staging,o,mesh_present,version==1?nullptr:codec.snapshot);
     }
     if (ok) {
         struct stat after{};
