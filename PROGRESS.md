@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V263 — ECSDB compact draft presence (27.12.2026). Ранее записанные
+Текущий проверенный срез: V264 — Level V3 bounded authored membership encoding (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -31,6 +31,81 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V264: Level V3 — запись реальной authored-композиции
+
+- Actual `document_save` делал два полных прохода по codec entries и
+  `ecs_has` на каждый зарегистрированный тип для каждого объекта.
+  На 100k actual document objects и 4096 custom schemas p50 исходно
+  около 5 секунд. Сохранены V3 format/signature, stable object ID,
+  authored schema order, Parent adapter (stable authored ID),
+  runtime-only exclusion и обязательная domain validation.
+- Codec preplans native component IDs (40B CodecEntry unchanged).
+  Для широкого каталога временный sorted pointer index маппит actual
+  dense/active sparse membership через existing bounded
+  `ecs_entity_components` к authored ordinals. Required count
+  проверяется до записи. 64 ordinal stack slots (256B), проекция
+  не более четверти registry и candidate budget не более половины;
+  small schema/foreign active/wide/checked scope/optional index OOM
+  используют original declared scan. Fallback повторно использует
+  bounded row buffer после required admission, второй scan лишь для
+  >64 actual authored schemas. Один `write_component` использует
+  тот же shared Schema codec и parent adaptation. Без per-row heap
+  или нового resident index; 4100-entry codec временно 32,800 B
+  pointer index, 128→136B transient Codec, world bytes unchanged.
+- Вынес уже повторявшуюся bounded sorted insertion в
+  `algorithm::insert_sorted_u32` для Level и live ECSDB; не
+  добавлял вторую сортировку/registry. Shared heap_sort prototype
+  measured 64 custom/10k p50 13.644→15.272ms vs insertion,
+  поэтому verified common sorted-insert primitive вместо него.
+  Actual ECSDB live parity at 4/64/4096 and 64/63:
+  4096 p50 14.804→15.229ms, small4 9.120→9.432ms,
+  p95 near parity; exact digests/data/world allocation.
+- New `writer_projection_test`: actual mixed dense/sparse/tags,
+  wide >64 authored composition, runtime tags/native-only entity,
+  high active foreign fallback, same file byte-for-byte, missing
+  required or invalid native value leaves existing save intact,
+  read phase; Debug checked scope fallback excludes runtime reads
+  and rejects missing required declaration, reordered custom schema
+  load and stable parent. New standalone `examples/level` fixture
+  and algorithm sorted insertion unit test.
+- Actual save includes atomic file write and sync on Cloud filesystem:
+  3 paired AB/BA CPU1 GCC14 Release process runs, 3 timed saves after
+  warmup. Real document add/property/hierarchy, native load and
+  roundtrip verified; median p50/p95 before→after (ms):
+  - 0 custom /10k: 9.770→9.268 /10.094→9.572.
+  - 64 /10k: 19.785→14.367 /22.400→15.919.
+  - 1024 /10k: 117.185→13.677 /121.147→15.104.
+  - 4096 /10k: 477.497→13.205 /514.134→13.709.
+  - 64 /10k +256 foreign: 22.877→14.975 /28.248→15.531.
+  - 1024 /10k +256 foreign: 125.908→21.042 /134.168→23.961.
+  - 96 dense /10k: 165.305→150.912 /206.509→156.084.
+  - 4096 /100k: 4804.276→137.744 /4953.498→142.351
+    (34.88× p50). Exact file sizes/digests, requested world bytes
+    and actual authored data across all paired runs; large case
+    38,450,024 wire B, digest6f0b5779b88f43d6, world56,805,196 B.
+  - Separate actual instrumented writer phase (10k /4096) membership
+    preflight 240.902→1.764ms, component write + old second scan
+    271.696→10.125ms; remaining file work not in these phases.
+    For 0 custom preflight 0.486→0.606ms, component loop
+    8.207→7.487ms; measured clock overhead, no claim of pure I/O.
+    [Level guide and full measurements](docs/level.md).
+- Root Cloud GCC14 Werror Release incremental 102 jobs, actual Bullet,
+  Jolt5.7.0/Box2D3.1.1 + SDL/Mesa render/audio/TLS/examples/client ON,
+  editor OFF. Exact named allowlist 249/249 (46.72s), relocated SDK
+  12/12 inner native checks, procedural_style, module_boundaries.
+  Standalone Level example 3/3 (0.19s); Debug Werror ASan/UBSan
+  Level 4/4 (0.07s), Algorithm 5/5 (0.61s), ECSDB 10/10 (0.27s),
+  checked access enabled (LSan disabled).
+  Actual SDL/Mesa GL 5/5 (131.61s): render/UI, inventory interaction,
+  Scarred Roads native combat/limb replacement + exact MatchSave reload,
+  client smoke. Fresh inventory/restored frames inspected. Software GL,
+  not owner GPU; no art change, FPS, .NET rerun, Win/macOS or WAN claim.
+  Owner build/GPU and stable binary untouched.
+- Next: profile actual Level V3 load/staging and schema-wide record passes;
+  preserve old reader compatibility, required membership, stable parent
+  conversion, compact history representation and atomic world replacement.
+  Full roadmap and subsequent honest review remain open.
 
 ### 27 декабря — V263: ECSDB — компактная битовая карта Draft
 

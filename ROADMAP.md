@@ -143,9 +143,13 @@
   traversal for encoding and native composition, exact native/canonical
   wire, real 100k rows/4096 schemas draft encode 1014.148→16.958ms,
   visit+spawn 391.119→74.112ms, 4096→512 flag bytes, dense caveats recorded.
-- [ ] Profile Level V3 actual save membership scans and preserve required
-  schemas, authored order, runtime-only exclusion, stable parent identity.
-  Optimize only measured bottlenecks using shared ECS/schema primitives.
+- [x] Level V3 save: actual bounded authored membership projection and
+  fallback, exact legacy wire order, required/parent/runtime exclusion,
+  shared sorted insertion. 100k authored/4096 custom save p50
+  4804.276→137.744ms, verified actual roundtrip and transient budget.
+- [ ] Profile actual Level V3 load/staging, schema-wide record passes and
+  native composition admission; preserve legacy readers and atomic world
+  replacement, stable parents and history semantics.
 - [ ] ECS: уменьшение cache miss/памяти, профилирование реальных запросов,
   безопасные structural phases, typed system access, scheduler/jobs и
   нагрузочные тесты без fake work.

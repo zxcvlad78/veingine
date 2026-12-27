@@ -1,4 +1,5 @@
 #include "detail.hpp"
+#include "veingine/algorithm/sorted_insert.hpp"
 #include "veingine/ecs/component.hpp"
 #include "veingine/ecs/entity.hpp"
 namespace veingine::ecsdb {
@@ -45,9 +46,7 @@ EncodeStatus entity_encode_status(const Database *d,ecs::EcsEntity entity,void *
                 // Compact and insertion-sort canonical ordinals in the same
                 // bounded buffer; native IDs need not follow wire order.
                 const uint32_t ordinal=schema::registry_index(d,entry);
-                uint32_t j=mapped;
-                while(j&&ids[j-1]>ordinal){ids[j]=ids[j-1];--j;}
-                ids[j]=ordinal;++mapped;
+                algorithm::insert_sorted_u32(ids,mapped,ordinal);++mapped;
             }
             uint32_t cursor=0;
             return encode(d,[&](){return cursor<mapped?ids[cursor++]:UINT32_MAX;},

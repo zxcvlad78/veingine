@@ -1,7 +1,9 @@
 #include "document_detail.hpp"
 #include "veingine/memory/aligned.hpp"
+#include "veingine/algorithm/sorted_insert.hpp"
 #include "veingine/assets/file.hpp"
 #include "veingine/ecs/component.hpp"
+#include "veingine/ecs/entity.hpp"
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/fs.h>
@@ -91,21 +93,22 @@ static bool read_object(FILE *file, Object *out) {
 struct CodecEntry {
     const veingine::schema::Schema *schema;
     uint32_t index;
+    ecs::EcsComponent component;
     size_t snapshot_offset,wire_size;
     uint64_t signature;
 };
 struct Codec {
     CodecEntry *entries;
-    const CodecEntry **keys;
+    const CodecEntry **ordered; // reader by stable key, writer by native ID
     char *key, *text;
     unsigned char *component, *snapshot, *wire;
     bool *seen, *fields;
     size_t key_capacity, text_capacity, component_capacity, snapshot_capacity, wire_capacity;
-    uint32_t field_capacity, schema_count;
+    uint32_t field_capacity, schema_count, required_count;
     uint64_t max_record;
 };
 static void codec_destroy(Codec &c) {
-    free(c.keys);
+    free(c.ordered);
     free(c.entries);
     free(c.key);
     free(c.text);
@@ -139,10 +142,27 @@ static const CodecEntry *codec_find(const Codec &c,const char *key){
     uint32_t lo=0,hi=c.schema_count;
     while(lo<hi){
         const uint32_t mid=lo+(hi-lo)/2;
-        const int cmp=strcmp(c.keys[mid]->schema->key,key);
+        const int cmp=strcmp(c.ordered[mid]->schema->key,key);
         if(cmp<0)lo=mid+1;else hi=mid;
     }
-    return lo<c.schema_count&&!strcmp(c.keys[lo]->schema->key,key)?c.keys[lo]:nullptr;
+    return lo<c.schema_count&&!strcmp(c.ordered[lo]->schema->key,key)?c.ordered[lo]:nullptr;
+}
+// A small fixed row buffer is only a fast path; wider compositions still
+// use the complete authored scan. No persistent component index is added.
+constexpr uint32_t row_projection_capacity=64;
+constexpr uint32_t projection_threshold=16;
+static int compare_codec_components(const void *a,const void *b){
+    const auto *lhs=*static_cast<const CodecEntry *const *>(a);
+    const auto *rhs=*static_cast<const CodecEntry *const *>(b);
+    return lhs->component<rhs->component?-1:lhs->component>rhs->component?1:0;
+}
+static const CodecEntry *codec_find_component(const Codec &c,ecs::EcsComponent id){
+    uint32_t lo=0,hi=c.schema_count;
+    while(lo<hi){
+        const uint32_t mid=lo+(hi-lo)/2;
+        if(c.ordered[mid]->component<id)lo=mid+1;else hi=mid;
+    }
+    return lo<c.schema_count&&c.ordered[lo]->component==id?c.ordered[lo]:nullptr;
 }
 static bool codec_create(const State &s, Codec &c, bool reading,uint32_t version=format_version) {
     constexpr size_t numeric_text_capacity=64;
@@ -175,14 +195,15 @@ static bool codec_create(const State &s, Codec &c, bool reading,uint32_t version
     // Stable-key resolution and packed native snapshot offsets are prepared
     // once, not rescanned for each component on every input object.
     if(size_t(c.schema_count)>SIZE_MAX/sizeof(CodecEntry)||
-       size_t(c.schema_count)>SIZE_MAX/sizeof(*c.keys))return false;
+       size_t(c.schema_count)>SIZE_MAX/sizeof(*c.ordered))return false;
     c.entries=static_cast<CodecEntry *>(malloc(size_t(c.schema_count)*sizeof(CodecEntry)));
-    if(reading)c.keys=static_cast<const CodecEntry **>(malloc(size_t(c.schema_count)*sizeof(*c.keys)));
-    if(!c.entries||(reading&&!c.keys)){codec_destroy(c);return false;}
+    if(reading||c.schema_count>projection_threshold)c.ordered=static_cast<const CodecEntry **>(malloc(size_t(c.schema_count)*sizeof(*c.ordered)));
+    if(!c.entries||(reading&&!c.ordered)){codec_destroy(c);return false;}
     size_t offset=0;
     for(uint32_t i=0;i<c.schema_count;++i){
         auto &entry=c.entries[i];
-        entry={schema_at(s,i),i,offset,0,0};
+        entry={schema_at(s,i),i,component_at(s,i),offset,0,0};
+        c.required_count+=entry.schema->required;
         if(!legacy){
             if(!veingine::schema::schema_wire_size(*entry.schema,&entry.wire_size)){
                 codec_destroy(c);return false;
@@ -195,10 +216,10 @@ static bool codec_create(const State &s, Codec &c, bool reading,uint32_t version
             }
             offset+=1+entry.schema->storage.size;
         }
-        if(reading)c.keys[i]=&entry;
+        if(c.ordered)c.ordered[i]=&entry;
     }
     if(offset!=c.snapshot_capacity){codec_destroy(c);return false;}
-    if(reading)qsort(c.keys,c.schema_count,sizeof(*c.keys),compare_codec_keys);
+    if(c.ordered)qsort(c.ordered,c.schema_count,sizeof(*c.ordered),reading?compare_codec_keys:compare_codec_components);
     if(!legacy)c.wire=static_cast<unsigned char *>(malloc(c.wire_capacity));
     if(reading){
         c.key=static_cast<char *>(malloc(c.key_capacity));
@@ -212,34 +233,61 @@ static bool codec_create(const State &s, Codec &c, bool reading,uint32_t version
     }
     return true;
 }
+// Copy actual native membership, map only authored schemas to their
+// existing codec entries, and order by authored ordinal (not by native ID
+// or schema key). Required schemas are checked with the same membership.
+static bool project_row(const State &s,ecs::EcsEntity entity,const Codec &c,
+                        uint32_t *ordinals,uint32_t &present,uint32_t &required){
+    if(!c.ordered)return false;
+    const uint32_t quarter=c.schema_count/4;
+    const uint32_t budget=quarter<row_projection_capacity?quarter:row_projection_capacity;
+    uint32_t count{};
+    if(ecs::ecs_entity_components(s.world,entity,ordinals,budget,c.schema_count/2,&count)!=ecs::ECS_OK)return false;
+    for(uint32_t i=0;i<count;++i){
+        const auto *entry=codec_find_component(c,ordinals[i]);
+        if(!entry)continue; // Runtime-only native component.
+        required+=entry->schema->required;
+        algorithm::insert_sorted_u32(ordinals,present,entry->index);++present;
+    }
+    return true;
+}
+static bool write_component(FILE *file,const State &s,ecs::EcsEntity e,ObjectId parent,Codec &c,uint32_t i){
+    const auto &entry=c.entries[i];
+    const auto &schema=*entry.schema;
+    ParentValue parent_value{};
+    const void *value=schema_value(s,e,i,parent,&parent_value);
+    const size_t wire=entry.wire_size;
+    return wire<=c.wire_capacity&&wire<=UINT32_MAX&&
+           veingine::schema::schema_wire_encode(schema,value,c.wire,wire)&&
+           write_string(file,schema.key,strlen(schema.key)+1)&&
+           write_u64(file,entry.signature)&&write_u32(file,uint32_t(wire))&&write_bytes(file,c.wire,wire);
+}
 static bool write_v3(FILE *file, const State &s, uint32_t at, Codec &c) {
     Object o{}, canonical{};
     if (!read_at(s, at, &o) || !validated(o, &canonical))
         return false;
     auto e = s.index[at].entity;
-    uint32_t present = 0;
-    for (uint32_t i = 0; i < c.schema_count; ++i) {
-        const auto *schema = c.entries[i].schema;
-        if (ecs::ecs_has(s.world, e, component_at(s, i)))
-            ++present;
-        else if (schema->required)
-            return false;
+    uint32_t present=0,required=0,ordinals[row_projection_capacity];
+    if(project_row(s,e,c,ordinals,present,required)){
+        if(required!=c.required_count)return false;
+    }else{
+        // Also reuse the bounded row buffer on the scan path, avoiding
+        // repeated native membership checks for ordinary compositions.
+        for(uint32_t i=0;i<c.schema_count;++i){
+            const auto &entry=c.entries[i];
+            if(ecs::ecs_has(s.world,e,entry.component)){
+                if(present<row_projection_capacity)ordinals[present]=i;
+                ++present;
+            }else if(entry.schema->required)return false;
+        }
     }
-    if (!write_u64(file, o.id) || !write_u32(file, present))
-        return false;
-    for (uint32_t i = 0; i < c.schema_count; ++i) {
-        if (!ecs::ecs_has(s.world, e, component_at(s, i)))
-            continue;
-        const auto &entry=c.entries[i];
-        const auto &schema=*entry.schema;
-        ParentValue parent_value{};
-        const void *value = schema_value(s, e, i, o.parent, &parent_value);
-        const size_t wire=entry.wire_size;
-        if(wire>c.wire_capacity||wire>UINT32_MAX||
-           !veingine::schema::schema_wire_encode(schema,value,c.wire,wire)||
-           !write_string(file,schema.key,strlen(schema.key)+1)||
-           !write_u64(file,entry.signature)||
-           !write_u32(file,uint32_t(wire))||!write_bytes(file,c.wire,wire))return false;
+    if(!write_u64(file,o.id)||!write_u32(file,present))return false;
+    if(present<=row_projection_capacity){
+        for(uint32_t i=0;i<present;++i)
+            if(!write_component(file,s,e,o.parent,c,ordinals[i]))return false;
+    }else{
+        for(uint32_t i=0;i<c.schema_count;++i)
+            if(ecs::ecs_has(s.world,e,c.entries[i].component)&&!write_component(file,s,e,o.parent,c,i))return false;
     }
     return true;
 }

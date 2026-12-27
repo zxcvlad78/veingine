@@ -50,3 +50,7 @@ if(TARGET veingine::ecsdb)
     add_subdirectory(native_script)
     add_subdirectory(ecsdb)
 endif()
+
+if(TARGET veingine::level)
+    add_subdirectory(level)
+endif()
