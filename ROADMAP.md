@@ -43,7 +43,17 @@
   larger than original hash; sparse fallback and exact generations.
   One million mixed operations, 7.7m oracle lookups, 12 actual 100k
   comparisons show core memory reduction; native lifecycle and full
-  regressions. Large 2D end-to-end cold/teardown phase profiling remains.
+  regressions.
+- [x] Actual 2D end-to-end/native phase profiling: Box2D2.4.1 global
+  TOI scan dominates one large settling tick, not ECS startup/teardown.
+  Pinned Box2D3.1.1 single-worker continuous native feasibility fixture,
+  100k real shapes and thin-floor CCD control verified. No legacy
+  default/semantics change.
+- [ ] Optional independent Box2D3.1.1 backend: explicit dependency and
+  capability set, actual 2D physics/ECS ownership, query/contacts/sensors,
+  constraints/compound/polygon/chain/CCD semantics and differential tests.
+  Preserve 2.4.1 backend; do not claim v3 integration from native-only
+  probe. Shared explicit job budget, no competing implicit pool.
 - [ ] Jolt: расширять заявленные capabilities только реальными операциями
   (additional CCD source geometry/rotational semantics, positive outward hull margin).
   Public solid contacts/actual normal impulses are explicitly unsupported by

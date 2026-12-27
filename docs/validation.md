@@ -1703,3 +1703,52 @@ Standalone physics project, all three native backends disabled, actual
 Release -Werror test1/1 (.07s), same exact randomized comparison count.
 ldd reports libc and the Linux loader only; no native solver dependency.
 No owner build, GPU validation, Windows/macOS native run or new push.
+
+
+## V248 — actual Box2D 2.4.1 TOI stall; separate v3.1.1 native probe
+
+Same 100,000 dynamic bodies /316 lane floors /180 ticks /native contact
+history with continuous defaults. Temporary phase instrumentation,
+restored before production rebuild:
+- Allocate/register 0.379ms, native world4.734ms, author spawn104.834ms,
+  schedule .029ms; hierarchy22.967ms, final validation8.490ms, cleanup
+  ~9.36ms. Total142.898s, fixed-loop142.747s, samples sum142.747s,
+  first tick310.807ms, maximum130.703s.
+- Second actual run instrumented the public Box2D2.4.1 `b2World::GetProfile`
+  after each native step. Fixed loop121.210s, max core tick108.311s.
+  Native tick43 step108,285.977ms, `solveTOI`108,238.914ms
+  (99.9565%), solve37.945ms, collide3.555ms. All100k verified, actual
+  contact history Begin100k/Persist13.7m/End0. Timings variable, root
+  cause native continuous collision event processing.
+- [Official 2.4.1 solver source](https://github.com/erincatto/box2d/blob/v2.4.1/src/dynamics/b2_world.cpp):
+  SolveTOI repeatedly finds the next event by scanning the contact list.
+  [Official v3 migration guide](https://box2d.org/documentation/md_migration.html)
+  describes the replacement CCD algorithm (not collision sub-stepping
+  from v2). No silent disabling of native CCD; no patch to upstream
+  2.4.1 or legacy adapter behavior.
+
+Separate standalone C17 [probe](../examples/physics2d_box2d3_probe/README.md)
+using the official [3.1.1 release](https://github.com/erincatto/box2d/releases/tag/v3.1.1)
+pinned signed commit8c661469c9507d3ad6fbd2fea3f1aa71669c2fe3. Retrieved
+commit archive local SHA256
+`dee7bcf0f50b3dcccf67678ce14ffe3ce02583b51b8b03e447ab30a84c3436ef`.
+Release, static SDK, SSE2, no AVX2, samples/benchmarks/docs/unit tests,
+heavy validation and Tracy OFF; SDK and probe -Werror.
+One worker via native synchronous default, continuous flag true (checked
+after creation), identical physical author geometry and mass/damping/
+gravity, four native v3 substeps (numerically different solver).
+All three actual 100k runs (without Veingine adapter) verified every
+body/floor contact and Begin100k/End0, zero lateral drift, final
+vertical error .000244141m, speed0. Native step totals
+4512.465/3913.205/4022.847ms; worst ticks416.402/316.745/236.071ms;
+p95 65.479/68.376/63.862ms, p50 .000451ms (sleeping bodies).
+Not a backend integration, not stable60Hz and no cross-major exact state
+or equivalent solver-iteration claim. Standalone CTest2/2: 1000-body lane
+smoke and actual non-bullet dynamic versus thin static floor, one tick
+continuous y=.105000049 versus discrete y=−.666666746. Control only,
+not a new production physics policy. Current engine keeps 2.4.1 default.
+
+Temporary production and demo source instrumentation restored to byte-exact
+V247 hashes; only standalone probe sources and documentation added/changed.
+Restored Release root built with actual -Werror, CTest106/106 (26.07s).
+No new sanitizer claim for v3 SDK, no owner build/GPU/Windows/macOS/new push.

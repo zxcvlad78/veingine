@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V247 — adaptive physical body index for compact and sparse ECS worlds (27.12.2026). Ранее записанные
+Текущий проверенный срез: V248 — native Box2D TOI stall diagnosis and Box2D3 feasibility probe (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -29,6 +29,34 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V248: native Box2D TOI stall diagnosis and v3 feasibility
+
+- Actual 2D 100k dynamic +316 floors,180 ticks and contact history.
+  Temporary phase profiling: registration/create/spawn/schedule ~110ms,
+  cleanup ~9ms, total142.898s, fixed loop142.747s; one tick130.703s.
+  A second run with official b2Profile measurements identifies tick43:
+  native108.286s, SolveTOI108.239s (99.9565% of that native step).
+  Not ECS cold startup or teardown. Box2D2.4.1 scans the global contact
+  list repeatedly for ordered TOI events; see official sources in
+  [validation](docs/validation.md). Do not silently disable CCD.
+- Pinned official Box2D3.1.1 release, single worker, continuous enabled,
+  actual native-only 100k +316 floors/180 ticks/4 native substeps.
+  Three repeats: total native steps4.512/3.913/4.023s; worst tick
+  416/317/236ms (not stable60Hz), p95 median65.479ms. All three
+  verify 100,000 bodies/floor contacts, Begin100,000/End0 and max
+  horizontal drift0, vertical error0.000244m, final speed0.
+  Raw native fixture only, not a numerically identical solver or integrated
+  Veingine backend. Existing 2.4.1 backend unchanged.
+- Standalone explicit [diagnostic example](examples/physics2d_box2d3_probe/README.md)
+  exact SDK with native lane smoke and a thin-floor CCD control:
+  continuous y=.105000049, discrete y=−.666666746 (actual tunnel).
+  Both tests2/2 with -Werror. Default engine does not build the probe.
+  Next optional Box2D3 adapter must implement and test actual complete
+  contracts without replacing existing backend or introducing hidden
+  native thread pool. Live production semantics not yet integrated.
+  Temporary profiling restored, existing engine sources byte-identical
+  to V247; full Release -Werror root106/106 (26.07s) after restoration.
 
 ### 27 декабря — V247: adaptive physical body index
 
