@@ -43,7 +43,7 @@ struct Demo {
     EcsComponent action;
     const UiFont *font;
     Palette colors;
-    EcsEntity root, inc, toggle, track, name_field, count_label, toggle_label, exposure_label, selected_label,radio_label;
+    EcsEntity root, controls_panel, inc, toggle, track, name_field, count_label, toggle_label, exposure_label, selected_label,radio_label;
     uint32_t count = 0, selected = 0;
     EcsEntity radio_group{},radio_choices[2]{},combo{},combo_popup{},combo_options[3]{};
     char count_text[64]{}, toggle_text[64]{}, exposure_text[64]{}, selected_text[64]{},radio_text[64]{};
@@ -165,12 +165,15 @@ static void construct(Demo &d) {
     }
     Node center = panel_node();
     center.flex_grow = 1;
-    center.min_width = px(0);
-    auto middle = node(d, main, 1, center);
+    center.min_width = px(0);center.overflow_y=Overflow::Scroll;
+    auto middle = node(d, main, 1, center);d.controls_panel=middle;
+    const ScrollPosition scroll{};add(d,middle,d.ids.scroll,&scroll);
     paint(d, middle, d.colors.panel, 10, true);
     label(d, middle, 0, "COMPONENT-DRIVEN CONTROLS", d.colors.accent, 18);
     label(d, middle, 1, "Node + BackgroundColor + Interaction", d.colors.muted, 16, 24);
     d.inc = button(d, middle, 2, "Increment counter", {INCREMENT}, 42);
+    const FocusTarget keyboard_button{true,true,true},reveal_field{true,false,true};
+    add(d,d.inc,d.ids.focus,&keyboard_button);
     static constexpr char hint[]="Increment the counter\nDisabled when editing is off.";
     const Tooltip counter_hint{{hint,sizeof(hint)-1},{d.font,17},350000000,true};
     add(d,d.inc,d.ids.tooltip,&counter_hint);
@@ -180,6 +183,7 @@ static void construct(Demo &d) {
     Node choice{};choice.width=px(36);choice.flex_shrink=0;
     d.toggle=node(d,toggle_row,0,choice);const Checkbox checked{true};
     add(d,d.toggle,d.ids.checkbox,&checked);add(d,d.toggle,d.ids.choice_style,&choice_skin);
+    check(ecs_set(d.world,d.toggle,d.ids.focus,&reveal_field)==ECS_OK,"toggle focus reveal policy");
     Node choice_label{};choice_label.flex_grow=1;
     auto caption=node(d,toggle_row,1,choice_label);
     text(d,caption,"Enable slider",d.colors.text,17);
@@ -196,6 +200,7 @@ static void construct(Demo &d) {
         d.colors.panel,d.colors.muted,d.colors.border,d.colors.border,d.colors.accent,10,16,1};
     const Disabled state{false};
     add(d,d.track,d.ids.slider,&value);
+    check(ecs_set(d.world,d.track,d.ids.focus,&reveal_field)==ECS_OK,"slider focus reveal policy");
     add(d,d.track,d.ids.slider_style,&skin);
     add(d,d.track,d.ids.disabled,&state);
     label(d,middle,6,"Name / UTF-8 field",d.colors.muted,16,24);
@@ -206,10 +211,12 @@ static void construct(Demo &d) {
     const TextFieldStyle field_skin{d.colors.accent,d.colors.text,d.colors.muted,1};
     add(d,d.name_field,d.ids.text_font,&name_font);add(d,d.name_field,d.ids.text_color,&name_color);
     add(d,d.name_field,d.ids.text_field,&field);add(d,d.name_field,d.ids.text_field_style,&field_skin);
+    check(ecs_set(d.world,d.name_field,d.ids.focus,&reveal_field)==ECS_OK,"text focus reveal policy");
     d.radio_group=node(d,middle,8,choice_row);
     for(uint32_t i=0;i<2;++i){
         d.radio_choices[i]=node(d,d.radio_group,int(i*2),choice);const RadioButton option{};
         add(d,d.radio_choices[i],d.ids.radio_button,&option);add(d,d.radio_choices[i],d.ids.choice_style,&choice_skin);
+        check(ecs_set(d.world,d.radio_choices[i],d.ids.focus,&reveal_field)==ECS_OK,"radio focus reveal policy");
         auto caption=node(d,d.radio_group,int(i*2+1),choice_label);
         text(d,caption,i?"Precise":"Balanced",d.colors.text,17);
     }
@@ -392,11 +399,13 @@ static bool capture(int w, int h, const char *path, RenderError *e) {
     return ok;
 }
 int main(int argc, char **argv) {
-    bool smoke = false, light = false;
+    bool smoke = false, light = false, focus_scroll_smoke=false;
     const char *capture_path = nullptr, *path = nullptr;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--smoke"))
             smoke = true;
+        else if (!strcmp(argv[i], "--focus-scroll-smoke"))
+            focus_scroll_smoke=smoke=true;
         else if (!strcmp(argv[i], "--light"))
             light = true;
         else if (!strcmp(argv[i], "--capture") && i + 1 < argc)
@@ -444,6 +453,11 @@ int main(int argc, char **argv) {
               ecs_register(demo.world, {sizeof(Action), alignof(Action), ECS_SPARSE}, &demo.action) == ECS_OK,
           "data registry");
     construct(demo);
+    if(focus_scroll_smoke){
+        // Force overflow in an ordinary panel without changing the normal demo.
+        auto *panel=static_cast<Node *>(ecs_get(demo.world,demo.controls_panel,demo.ids.node));
+        check(panel,"focus fixture panel");panel->height=px(220);panel->align_self=Align::Start;
+    }
     update(demo);
     bool running = true, success = false, pending_cancel = false;
     bool pointer_inside=smoke||(SDL_GetWindowFlags(window.handle)&SDL_WINDOW_MOUSE_FOCUS),
@@ -526,7 +540,20 @@ int main(int argc, char **argv) {
         const UiRect viewport{0, 0, float(w), float(h)};
         if (!layout_demo(viewport))
             break;
-        if (smoke && frames<=4) {
+        if(focus_scroll_smoke){
+            // Actual SDL key events follow the same adapter, input routing,
+            // layout_required/rebind and draw path as the normal UI demo.
+            const auto *n=static_cast<const ComputedNode *>(ecs_get_const(demo.world,demo.inc,demo.ids.computed));
+            const UiPoint point{n->rect.x+n->rect.width*.5f,n->rect.y+n->rect.height*.5f};
+            ok=deliver(ex::ui_button_event(point,true))&&deliver(ex::ui_button_event(point,false))&&ui_tree_focused(tree)==demo.inc;
+            SDL_Event tab{};tab.type=SDL_EVENT_KEY_DOWN;tab.key.key=SDLK_TAB;
+            const EcsEntity expected[]{demo.toggle,demo.track,demo.name_field};
+            for(auto target:expected)ok=ok&&deliver(tab)&&ui_tree_focused(tree)==target;
+            const auto *scroll=static_cast<const ScrollPosition *>(ecs_get_const(demo.world,demo.controls_panel,demo.ids.scroll));
+            const auto *field=static_cast<const ComputedNode *>(ecs_get_const(demo.world,demo.name_field,demo.ids.computed));
+            ok=ok&&scroll&&scroll->y>0&&field&&field->rect.y>=field->clip.y&&field->rect.y+field->rect.height<=field->clip.y+field->clip.height;
+            if(ok)printf("UI demo: actual SDL Tab reveals text field; scroll=%.2f, focused field visible PASS\n",scroll->y);
+        }else if (smoke && frames<=4) {
             // Toggle off, attempt blocked pointer, toggle on, then drag.
             const EcsEntity e = frames==0?demo.inc:(frames==1||frames==3)?demo.toggle:demo.track;
             const auto *n=static_cast<const ComputedNode *>(ecs_get(demo.world,e,demo.ids.computed));
@@ -622,6 +649,10 @@ int main(int argc, char **argv) {
         glClear(GL_COLOR_BUFFER_BIT);
         if (!ui_gl_draw(&render, data, w, h, {0, 0, pw, ph}, &error))
             break;
+        if(focus_scroll_smoke){
+            success=ui_tree_focused(tree)==demo.name_field&&capture(pw,ph,capture_path,&error);
+            break;
+        }
         if (smoke && frames == 15) {
             success = ui_tree_tooltip(tree)==demo.inc&&!combo_open(demo)&&demo.selected==demo_items-1&&combo_selected(demo)==demo.combo_options[2]&&selected_radio(demo)==demo.radio_choices[1] && demo.count == 1 && enabled(demo) && fabsf(exposure(demo)-.30f)<.001f && !strcmp(demo.name,"Rune \xD0\x90") &&
                       capture(pw, ph, capture_path, &error);

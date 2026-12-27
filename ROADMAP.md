@@ -124,6 +124,8 @@
   reliable copy/cut/paste, shared SDL shortcut bridge and actual isolated SDL test.
 - [x] UI: opt-in ECS semantic keyboard activation; actual menu focus/navigation,
   repeat suppression, modal/pointer arbitration, theme-accent focus.
+- [x] UI: opt-in reveal of offscreen Tab focus for ordinary nested scroll
+  containers, explicit relayout route, virtual-list separation and real UI demo.
 - [ ] UI: improve retained layout, focus, editing, sliders, popup, drag/drop,
   keyboard/accessibility, shaping, themes and usability; editor features
   explicitly deferred until stable engine APIs.

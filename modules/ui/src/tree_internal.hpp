@@ -85,6 +85,10 @@ bool drag_preview(const UiTree *,UiContext *);
 uint32_t record_index(const UiTree *,ecs::EcsEntity);
 bool within(const UiTree *,uint32_t node,uint32_t root);
 void refresh_paint(UiTree *);
+bool focusable(const UiTree *,uint32_t);
+uint32_t focused_index(const UiTree *);
+// Returns true only if an opted-in reveal invalidated the layout.
+bool choose_focus(UiTree *,bool backwards,bool reveal=false);
 void validate_focus(UiTree *);
 void tooltip_reset(UiTree *);
 void tooltip_layout(UiTree *);

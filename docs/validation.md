@@ -461,3 +461,20 @@ explicit diagnostic argument parser test 1/1 (0.01s). ASan/UBSan 11/11 (2.97s), 
 Final paced keyboard capture passes both Release and sanitizer builds; the
 960×640 complete RGB frames match exactly. No owner GPU, full aggregate
 or leak-free claim.
+
+## V221 keyboard reveal in ordinary scroll containers
+
+An actual ECS baseline test failed because ordinary offscreen focus targets
+were skipped. New regression covers two-axis nested reveal, reverse/wrap,
+oversized targets, impossible clip with no partial scroll, disabled and
+hidden controls, default and null route compatibility, pending scroll,
+stale input, pointer arbitration, modal scope and typed slider after
+relayout. A virtual-list fixture with the optional flag preserves existing
+100,000-item seek and rebind. Actual OpenGL fixture verifies clipped and
+revealed pixels. Actual SDL UI demo Tab reveals the text field (128 px
+scroll), with 1120×700 screenshot inspected. Normal demo 1120×700 capture
+pixel-identical to V220, 7,992 vertices, 10→12 draw commands because of
+explicit scroll clipping. Release Werror32/32 (41.94s), ASan/UBSan14/14
+(4.06s), actual SDL/Mesa OpenGL. The complete 128×128 RGBA fixture and
+1120×700 SDL focus demo BMP match exactly across Release and sanitizer.
+No owner GPU, native Windows/macOS, full aggregate or leak-free claim.

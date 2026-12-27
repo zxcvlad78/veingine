@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V220 — клавиатурное управление ECS-кнопками (27.12.2026). Ранее записанные
+Текущий проверенный срез: V221 — reveal клавиатурного фокуса (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -29,6 +29,42 @@
   V216 revalidated 99/99 CPU (21.87s) and 99/99 ASan/UBSan (32.31s)
   with explicitly non-profiling official Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V221: reveal клавиатурного фокуса
+
+- Реальный baseline ordinary scroll ECS fixture: 0/1, `Tab must reveal next
+  offscreen control`, прежде Tab перебирал только видимые элементы.
+- `FocusTarget.reveal_on_tab` opt-in, default false (так же видимая навигация
+  для старых клиентов). Общий focus-код вынесен из tree_render в отдельную
+  TU. Tab/reverse идут циклически по paint order, программный focus и modal
+  initial focus видимые как прежде. При completely clipped opted-in target
+  симуляция nearest scroll по двум осям от inner к outer: actual clamped
+  offsets, authored content clips, no unbounded/virtual rebind. Проверяется
+  весь путь прежде, чем повторная детерминированная traversal пишет offsets;
+  невозможный внешний clip не оставляет частичных writes. Pending scroll
+  не перезаписывается, чужой modal ancestor не скроллится.
+- Успешный reveal возвращает pending focused entity + layout_required,
+  keyboard_consumed; caller relayout/rebind; stale input отклоняется. Не
+  запускает второй typed reducer, fake click или скрытую layout фазу. При
+  route == null, active pointer/wheel gesture, disabled/hidden/unreachable
+  или виртуальных rows generic reveal не применяется. Нет нового ECS ID,
+  per-node retained scratch/allocations, только один sparse bool (+1 native
+  byte для FocusTarget; C++ clients rebuild).
+- Actual core regression: nested x/y, reverse/wrap, oversized, rollback no
+  partial scroll for impossible clip, disabled/hidden/default policy, pending
+  scroll, stale route, pointer priority, modal trap + typed slider after
+  relayout. VirtualList100k existing navigation/rebind with reveal flag still
+  passed. Actual OpenGL pixel fixture before/after clipping and focused style.
+- Demo standard controls panel теперь scrollable, typed controls and button
+  use explicit policy. Actual SDL Tab sequence reveals Name (scroll128px)
+  in deliberately overflowing panel; real 1120×700 screenshot inspected.
+  Ordinary 1120×700 demo prior/new pixels identical, 7992 vertices; draw
+  commands 10→12 due explicit panel clip. Not a performance/visual quality
+  claim. Werror32/32 (41.94s) incl UI, Viewer/editor, actual game menu,
+  connection/refusal, inventory, saves and console. ASan/UBSan14/14 (4.06s)
+  incl real SDL/Mesa GL; complete actual 128×128 RGBA fixture + 1120×700
+  SDL demo focused BMP exact Release/ASan/UBSan. Stable user binary untouched;
+  no owner GPU, native Win/macOS, full269 rerun, game FPS or LSan claim.
 
 ### 27 декабря — V220: клавиатурное управление ECS-кнопками
 

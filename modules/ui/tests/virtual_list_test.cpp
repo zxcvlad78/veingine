@@ -15,7 +15,8 @@ int main(){
     EcsEntity list{},rows[4]{};
     CHECK(ui_node_spawn(w,ids,list_node,{},&list)==ECS_OK);
     const VirtualList model{100000,20,2,1};CHECK(ecs_add(w,list,ids.virtual_list,&model)==ECS_OK&&ecs_has(w,list,ids.scroll));
-    const Node row{};const FocusTarget focus{};const Interaction interaction{};const VirtualRow initial{};
+    const Node row{};const FocusTarget focus{true,false,true}; // generic reveal must not interfere with virtual seek/rebind
+    const Interaction interaction{};const VirtualRow initial{};
     for(int i=0;i<4;++i){
         CHECK(ui_node_spawn(w,ids,row,{list,i},&rows[i])==ECS_OK&&ecs_add(w,rows[i],ids.virtual_row,&initial)==ECS_OK&&
               ecs_add(w,rows[i],ids.interaction,&interaction)==ECS_OK&&ecs_add(w,rows[i],ids.focus,&focus)==ECS_OK);

@@ -140,6 +140,38 @@ int main() {
     check(interact({32,16},false,false,true)&&route.drop.source.entity==source&&route.drop.target.entity==destination&&render_tree(),"one drop removes preview");
     check(read_rgba({72,87,1,1},px,4,&e)&&px[0]==0&&px[1]==255&&px[2]==0,"no ghost after release");
     ui_tree_destroy(tree);ecs_destroy(world);
+    // Real clipped focus reveal then another draw of the same ECS tree.
+    world=ecs_create({8,ui_component_count(),8});tree=ui_tree_create({8,4,0});
+    check(world&&tree&&ui_register_components(world,&ids)==ECS_OK,"focus scroll ECS create");
+    Node pane{};pane.position_type=PositionType::Absolute;pane.left=veingine::ui::px(8);pane.top=veingine::ui::px(8);
+    pane.width=veingine::ui::px(48);pane.height=veingine::ui::px(30);pane.overflow_y=Overflow::Scroll;
+    EcsEntity panel{},first{},second{};
+    const ScrollPosition scroll{};const BackgroundColor dark{{.1f,.1f,.1f,1}},gold{{.8f,.55f,.1f,1}};
+    check(ui_node_spawn(world,ids,pane,{},&panel)==ECS_OK&&ecs_add(world,panel,ids.scroll,&scroll)==ECS_OK&&
+          ecs_add(world,panel,ids.background,&dark)==ECS_OK,"scroll owner");
+    auto control=[&](float y,int32_t order,EcsEntity *out){
+        Node n{};n.position_type=PositionType::Absolute;n.left=veingine::ui::px(2);n.top=veingine::ui::px(y);
+        n.width=veingine::ui::px(44);n.height=veingine::ui::px(20);
+        const FocusTarget focus{true,true,true};const Interaction state{};
+        return ui_node_spawn(world,ids,n,{panel,order},out)==ECS_OK&&ecs_add(world,*out,ids.focus,&focus)==ECS_OK&&
+               ecs_add(world,*out,ids.interaction,&state)==ECS_OK&&ecs_add(world,*out,ids.background,&green)==ECS_OK;
+    };
+    check(control(0,0,&first)&&control(60,1,&second)&&ui_tree_layout(tree,world,ids,{0,0,64,64})==TREE_OK,"ordinary scroll controls");
+    auto key=[&](uint32_t keys){UiInput event{};event.mouse={63,63};event.keys_pressed=keys;return ui_tree_interact(tree,event,&route)==TREE_OK;};
+    check(key(UI_TAB)&&route.focused==first&&render_tree(),"first visible focus rendered");
+    check(read_rgba({40,104,1,1},px,4,&e)&&px[0]==0&&px[1]==255&&px[2]==0,"first row actual green pixels");
+    check(read_rgba({40,60,1,1},px,4,&e)&&px[0]>=24&&px[0]<=27&&px[1]>=24&&px[1]<=27,"offscreen second row clipped");
+    check(key(UI_TAB)&&route.layout_required&&route.focused==second&&ui_tree_layout(tree,world,ids,{0,0,64,64})==TREE_OK&&ui_tree_focused(tree)==second,"reveal actual focus");
+    check(ecs_set(world,second,ids.background,&gold)==ECS_OK&&render_tree(),"caller focus style rendered");
+    check(read_rgba({40,60,1,1},px,4,&e)&&px[0]>=202&&px[0]<=205&&px[1]>=138&&px[1]<=142&&px[2]>=24&&px[2]<=27,"revealed gold row pixels");
+    check(read_rgba({40,104,1,1},px,4,&e)&&px[0]>=24&&px[0]<=27,"old row now clipped");
+    check(read_rgba({40,40,1,1},px,4,&e)&&px[0]==0&&px[1]==0&&px[2]==255,"outside pane unchanged");
+    if(const char *capture=getenv("VEINGINE_UI_FOCUS_CAPTURE")){
+        uint8_t pixels[128*128*4]{};check(read_rgba({0,0,128,128},pixels,sizeof(pixels),&e),"focus capture");
+        auto *file=fopen(capture,"wb");check(file&&fwrite(pixels,1,sizeof(pixels),file)==sizeof(pixels)&&fclose(file)==0,"write focus capture");
+    }
+    puts("UI GL scroll focus: actual before/after clipping and focused style PASS");
+    ui_tree_destroy(tree);ecs_destroy(world);
     ui_destroy(c);
     ui_gl_destroy(&r);
     texture_destroy(&white);

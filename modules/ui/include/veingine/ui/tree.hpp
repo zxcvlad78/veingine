@@ -47,8 +47,10 @@ struct UiTreeRoute {
 // Frontmost visible pickable node wins; popup layers use the same paint order.
 // The top visible modal traps input in its subtree. Outside dismissal consumes
 // the whole pointer gesture, including the later release. Stale layouts reject.
-// opened_popup and virtual-list scrolling set layout_required: relayout and
-// rebind VirtualRow content before further interaction/draw.
+// Opened popups, virtual-list scrolling and opted-in offscreen Tab reveal set
+// layout_required. Relayout and rebind VirtualRow content before further
+// interaction/draw. reveal_on_tab is used only when a route is supplied; its
+// focus handle is pending until layout publishes the newly visible geometry.
 TreeStatus ui_tree_interact(UiTree *, const ui::UiInput &,UiTreeRoute *route=nullptr);
 // Open requires a current layout and a preexisting Popup on an absolute Node.
 // Re-layout before interaction/draw after a successful open. Close immediately

@@ -214,3 +214,34 @@ Its focused button uses the existing theme accent and brightness (the
 asset-backed palette is borrowed from the pinned client config). Actual SDL
 keyboard navigation and activation are exercised in menu-exit smoke, with
 optional `--menu-keyboard-capture path.ppm` for the focused rendered frame.
+
+## Optional Tab reveal in ordinary scroll containers
+
+`FocusTarget.reveal_on_tab` opts a control into finding an entirely clipped
+ordinary scroll target during Tab or Shift+Tab navigation. The default
+remains visible-only; programmatic `ui_tree_focus` remains visible-only too.
+The application must supply a `UiTreeRoute` and handle `layout_required`:
+when true, the returned focus handle is pending, the current tree is stale,
+and the application must relayout/rebind before drawing or accepting another
+event. The revealing Tab does not also submit/activate the target or route
+raw keys. Existing visible focus and typed reducers are unchanged.
+
+The traversal considers nodes in paint order, skips disabled, hidden,
+zero-sized, modal-excluded and unreachable entries. The reveal simulates
+nearest scroll adjustments in computed global coordinates from the innermost
+ordinary container to the viewport, fitting a smaller element completely
+inside each scroll interval where possible, and exposing the nearest edge
+for oversized content. It applies the whole validated scroll path, with no
+allocation or additional retained record storage. Non-scroll clipping may
+make a node impossible to reveal; in this case no scroll is committed. A
+distinct pending scroll offset, current pointer gesture, wheel event,
+missing route or virtual-list/row ancestor disallows generic reveal. Modal
+focus never scrolls an ancestor outside its scope. The existing virtual
+list seek and binding revision mechanism remains authoritative for recycled
+rows. `reveal_on_tab` adds one sparse C++ component bool, not a new registered
+component. Rebuild consumers of the public struct.
+
+The UI demo has an ordinary scrollable controls panel and opts its standard
+controls into focus reveal. `veingine_ui_demo --focus-scroll-smoke --capture
+path.bmp` deliberately constrains the panel and drives real SDL Tab events
+to reveal the text field; the normal demo layout is not constrained.

@@ -5,21 +5,7 @@
 namespace veingine::ui {
 namespace {
 using tree_detail::shown;using tree_detail::hit;using tree_detail::cancel_capture;
-bool focusable(const UiTree *t,uint32_t n){
-    if(n==none||!shown(t->records[n])||t->records[n].disabled||!t->records[n].focus||!t->records[n].focus->enabled||!tree_detail::within(t,n,t->modal))return false;
-    const auto visible=detail::intersection(t->records[n].computed.rect,t->records[n].computed.clip);return visible.width>0&&visible.height>0;
-}
-uint32_t focused_index(const UiTree *t){return t->focused.generation?tree_detail::record_index(t,t->focused):none;}
-void choose_focus(UiTree *t,bool backwards){
-    const uint32_t previous=focused_index(t);uint32_t first=none,last=none,next=none,prior=none;bool seen=false;
-    for(uint32_t i=0;i<t->count;++i){const uint32_t n=t->paint[i];if(!focusable(t,n))continue;
-        if(first==none)first=n;
-        if(n==previous){prior=last;seen=true;}else if(seen&&next==none)next=n;
-        last=n;
-    }
-    const uint32_t n=backwards?(prior!=none?prior:last):(next!=none?next:first);
-    t->focused=n==none?ecs::EcsEntity{}:t->records[n].entity;
-}
+using tree_detail::focusable;using tree_detail::focused_index;using tree_detail::choose_focus;
 uint32_t top_popup(const UiTree *t){
     if(!t->popup_count)return none;
     for(uint32_t i=t->count;i>0;--i){const uint32_t n=t->paint[i-1];const auto &r=t->records[n];
@@ -88,16 +74,6 @@ TreeStatus close_popup(UiTree *t,uint32_t n){
     tree_detail::refresh_paint(t);tree_detail::validate_focus(t);return TREE_OK;
 }
 }
-void tree_detail::validate_focus(UiTree *t){
-    if(!focusable(t,focused_index(t)))t->focused={};
-    if(!t->focused.generation&&t->modal!=none){
-        if(combo_trigger(t,t->modal)!=none){
-            const auto selected=t->records[t->modal].radio_group->selected;
-            if(selected.generation&&focusable(t,record_index(t,selected)))t->focused=selected;
-        }
-        if(!t->focused.generation)choose_focus(t,false);
-    }
-}
 void tree_detail::cancel_rebound_popups(UiTree *t){
     if(!t->popup_count)return;
     for(uint32_t i=0;i<t->count;++i){
@@ -132,14 +108,6 @@ void tree_detail::cancel_invalid_combos(UiTree *t){
         if(!shown(r)||r.disabled||!r.focus->enabled||bounds.width<=0||bounds.height<=0||!has_option)close_popup(t,group);
     }
 }
-TreeStatus ui_tree_focus(UiTree *t,ecs::EcsEntity e){
-    if(!tree_detail::current(t))return TREE_STALE;
-    if(!e.generation){if(t->focused.generation)tree_detail::tooltip_reset(t);t->focused={};return TREE_OK;}
-    if(!focusable(t,tree_detail::record_index(t,e)))return TREE_INVALID;
-    if(!tree_detail::same(t->focused,e))tree_detail::tooltip_reset(t);
-    t->focused=e;return TREE_OK;
-}
-ecs::EcsEntity ui_tree_focused(const UiTree *t){return tree_detail::current(t)&&focusable(t,focused_index(t))?t->focused:ecs::EcsEntity{};}
 TreeStatus ui_tree_popup_open(UiTree *t,ecs::EcsEntity e){
     if(!tree_detail::current(t))return TREE_STALE;
     const uint32_t n=tree_detail::record_index(t,e);if(n==none)return TREE_INVALID;
@@ -262,7 +230,11 @@ TreeStatus ui_tree_interact(UiTree *t,const UiInput &input,UiTreeRoute *route){
         return TREE_OK;
     }
     const bool tab=(input.keys_pressed&UI_TAB)!=0;
-    if(tab)choose_focus(t,(input.keys_pressed&UI_SHIFT)!=0);
+    if(tab&&choose_focus(t,(input.keys_pressed&UI_SHIFT)!=0,
+                         route&&!input.left_down&&!input.left_pressed&&!input.left_released&&!input.wheel_y)){
+        result.focused=t->focused;result.keyboard_consumed=true;result.layout_required=true;
+        *route=result;return TREE_OK;
+    }
     result.focused=t->focused;
     result.keyboard_consumed=modal||t->focused.generation;
     const uint32_t n=focused_index(t);

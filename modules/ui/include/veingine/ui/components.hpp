@@ -76,7 +76,10 @@ struct Interaction {
 // node unless a typed control handles them or activate_on_keys is authored.
 // The latter requires Interaction and makes Enter/Space produce one clicked
 // event without synthesizing pointer press/release. Default is raw routing.
-struct FocusTarget {bool enabled = true;bool activate_on_keys{};};
+// reveal_on_tab optionally brings an entirely clipped ordinary scroll target
+// into view. The caller must handle UiTreeRoute.layout_required, relayout and
+// rebind before more input. No implicit scroll in programmatic focus.
+struct FocusTarget {bool enabled = true;bool activate_on_keys{};bool reveal_on_tab{};};
 // Optional authored state of one control (not an inherited subtree flag).
 // A disabled pickable control still blocks pointer input behind it; no
 // Interaction events or keyboard focus. Changes take effect on next layout.
