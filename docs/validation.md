@@ -2129,3 +2129,97 @@ standalone legacy21/21 (2.59s), additional actual legacy edge demo
 64 polygons,128 witnesses,32 native sensors, all transforms verified.
 Relocated SDK consumer and explicit CPU preset included. ABI9 unchanged.
 LSan disabled, no owner build/GPU, no Windows/macOS or game FPS claim.
+
+
+## V255 — native multi-fixture compound bodies
+
+Actual authored circle, oriented box, strict native convex polygon,
+and finite static/kinematic edge children on a single native body.
+Dynamic children must have nonzero area. Native aggregate uniform
+density and authored origin/COM velocity; one `b2Body_ApplyMassFromShapes`
+after actual shape admission (no repeated mass recomputation).
+Native shape list accumulation order preflight, finite inverse COM
+inertia and native recentered integral ≤1% relative discrepancy.
+Independent actual SDK C17 probe: 90 offsets ×41 radii (10–50mm),
+2,671 positive but >1% inaccurate aggregate COM-inertia candidates.
+Offset4m/radius10mm/mass5kg origin-derived .000762939 vs centered
+.000749999 kg·m² (1.725%); actual fixture rejects. Actual two-circle
+mass5kg, COM .4m, inertia3.73125; mixed rotated triangle and circle
+COM .50344/.14934 inertia10.01671 against analytic values.
+Impulse gives vx3/omega2, authored body origin rotates around COM.
+Mixed circle/polygon native bullet control x=.90000, enabled−.19500,
+target vx1.46918 on next native solve.
+
+Actual independent C17 native cold mass-construction A/B, three
+alternating paired samples, exact same actual fixture count and
+mass/COM/inertia:
+
+| Fixtures on one native body | Native mass update each | Single native batch | Ratio |
+|---|---:|---:|---:|
+| 1,000 | 5.6356ms | .8814ms | 6.39× |
+| 10,000 | 629.2284ms | 11.9166ms | 52.80× |
+
+This compares actual cold native shape insertion, not continuous
+simulation or a same-feature game frame benchmark.
+
+Reusable native geometry and shape-ID scratch grow only to actual
+high-water child count; no per-body duplicated fixture records.
+Body native user-data low bit denotes compound and exact root slot
+generation is checked. One lazy epoch map (4B per configured root only
+with an actual multi-proxy query) deduplicates volume/sensor outputs
+and marks native linked-suppressed pairs once per sensor root.
+Single-shape paths need no stamp. Exact native shape budget
+covers stale prior snapshot IDs even after the last multi root
+is retired. Raw native test four fixture overlap pairs emitted
+as one root pair, two compound roots/four actual volume fixtures
+dedup to two roots, sensor-only/solid-only/ignore/global early stop,
+epoch rollover, stale/exact recycled generations, one-child compound
+budget/replacement, native dynamic edge and weld rejection.
+Independent dynamic/dynamic/solid native fixture-contact oracle
+720 exact witnesses,240 dynamic/dynamic, max actual adjacency8
+with root capacity4. Actual SDK native query and contact features
+(not raw AABB envelope). Shared ECSDB restored actual circle/edge
+compound root and rotated polygon child, exact portable bytes.
+
+One worker, four native substeps, 180 actual ECS ticks. Every
+root transform/velocity and actual support feature verified:
+
+| Workload | 10k circle compounds | 10k polygon compounds | 100k circle compounds | 100k polygon compounds |
+|---|---:|---:|---:|---:|
+| Actual native child fixtures | 20,000 | 20,000 | 200,000 | 200,000 |
+| Native floors | 100 | 100 | 316 | 316 |
+| Sensors | 1,000 | 0 | 10,000 | 0 |
+| Final actual contact witnesses | 20,000 | 28,600 | 200,000 | 227,262 |
+| Root-pair Begin/Persist | 10k/1.36m | 10k/1.36m | 100k/13.6m | 100k/13.6m |
+| Both/one actual support side roots | 10000/0 | 4300/5700 | 100000/0 | 13631/86369 |
+| Fixed-step p50 (ms) | 10.304 | 13.087 | 122.284 | 203.120 |
+| Fixed-step p95 (ms) | 18.542 | 24.703 | 256.526 | 352.874 |
+| Native solver p50 (ms) | 1.608 | .00479 | 19.385 | .00598 |
+| Adapter p50 (ms) | 7.287 | 11.672 | 90.492 | 188.056 |
+| Full process (s) | 2.424 | 2.924 | 29.426 | 39.286 |
+| Core allocated B | 4,787,480 | 7,713,416 | 46,819,336 | 75,545,400 |
+| ECS allocated B | 7,873,624 | 9,993,016 | 66,116,440 | 85,708,152 |
+
+Circle compound sensor events1000/148000/0 and10000/1480000/0;
+contact End0 in all fixtures. Actual compound polygon final
+witness count isn't always four: direct pinned native SDK C17
+probe at authored y0 reports four final nonpositive matched
+features, at y258 and y1800 one child has positive final 1.907–5.841µm
+separations and the other two nonpositive, with exact stored IDs.
+Native solver supports the stationary root; adapter must not
+fabricate missing nonpositive features. Demo records actual
+support sides, verifies each root pose/velocity and native point/
+normal, requires a true native support witness, and bounds count
+by shape features. This is neither identical-fixture numerical
+equivalence nor stable60Hz. Core/ECS memory excludes SDK/backend
+buffers. Polygon history processing dominates; measure pair-only
+history opportunities without reducing raw manifold fidelity after
+native chain parity.
+
+Final Linux TLS Release -Werror82/82 (23.33s) and ASan/UBSan82/82
+(34.95s) with instrumented SDK; standalone v3 demos17/17 Release
+(2.01s) and17/17 ASan/UBSan (34.26s). Legacy Bullet/Jolt/Box2D2.4
+TLS105/105 (29.01s), standalone legacy21/21 (2.29s).
+Relocated SDK consumer and explicit CPU preset included.
+ABI9 unchanged. LSan disabled; no owner build/GPU, native
+Windows/macOS or game FPS claim.

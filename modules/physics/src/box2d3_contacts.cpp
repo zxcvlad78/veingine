@@ -1,4 +1,5 @@
 #include "box2d3_internal.hpp"
+#include <limits.h>
 
 namespace veingine::physics::box2d3_detail {
 namespace {
@@ -77,9 +78,16 @@ bool contacts(void *opaque,BackendContactVisitor2D visitor,void *user){
         if(!live(c,slot))return false;
         const auto body=c.bodies[slot];
         const int cap=b2Body_GetContactCapacity(body);
-        if(cap<0||uint32_t(cap)>=c.capacity)return false;
+        uint32_t limit=c.capacity-1;
+        if(c.multi_shape_bodies){
+            const int shape_count=b2Body_GetShapeCount(body);
+            if(shape_count<=0||uint32_t(shape_count)>c.shape_budget)return false;
+            const uint64_t pairs=uint64_t(shape_count)*(c.shape_budget-uint32_t(shape_count));
+            limit=pairs>INT_MAX?uint32_t(INT_MAX):uint32_t(pairs);
+        }
+        if(cap<0||uint32_t(cap)>limit)return false;
         if(!cap)continue;
-        if(!reserve_buffer(c.contact_hits,c.contact_hit_capacity,uint32_t(cap),c.capacity-1))return false;
+        if(!reserve_buffer(c.contact_hits,c.contact_hit_capacity,uint32_t(cap),limit))return false;
         const int count=b2Body_GetContactData(body,c.contact_hits,cap);
         if(count<0||count>cap)return false;
         for(int j=0;j<count;++j){

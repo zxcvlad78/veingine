@@ -11,7 +11,7 @@ void config_contract(){
     auto f=fixture();
     const auto backend=p::box2d3_backend();
     check(p::physics2d_backend_valid(backend)&&backend.capabilities==
-        (p::physics2d_substep_solver|p::physics2d_loads|p::physics2d_rays|p::physics2d_ccd|p::physics2d_sweeps|p::physics2d_volume_queries|p::physics2d_sensors|p::physics2d_contacts|p::physics2d_constraints|p::physics2d_edges|p::physics2d_polygons),"exact implemented capability mask");
+        (p::physics2d_substep_solver|p::physics2d_loads|p::physics2d_rays|p::physics2d_ccd|p::physics2d_sweeps|p::physics2d_volume_queries|p::physics2d_sensors|p::physics2d_contacts|p::physics2d_constraints|p::physics2d_edges|p::physics2d_polygons|p::physics2d_compound),"exact implemented capability mask");
     const auto reject=[&](const p::PhysicsConfig2D &c){check(!p::physics2d_create(f.ecs,f.scene,f.ids,c,backend),"reject incompatible solver configuration");};
     reject(config2(2));
     auto cfg=config2_v3(2);auto bad=cfg;bad.position_iterations=3;reject(bad);

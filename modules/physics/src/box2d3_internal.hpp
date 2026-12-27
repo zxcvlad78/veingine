@@ -2,14 +2,23 @@
 #include "veingine/physics/backend2d.hpp"
 #include <box2d/box2d.h>
 #include <stdlib.h>
+#include <string.h>
 namespace veingine::physics::box2d3_detail {
 // Pinned 3.1.1 src/constants.h, SI length units (no global scale changes).
 inline constexpr float native_linear_slop=.005f;
+struct Geometry;
 struct Context {
     b2WorldId world{};
     b2BodyId *bodies{};
     uint32_t capacity{},substeps{};
     float min_extent{},max_extent{};
+    CompoundConfig compounds{};
+    uint32_t compound_roots{},compound_children{},multi_shape_bodies{},shape_budget{};
+    Geometry *geometry_scratch{};
+    b2ShapeId *shape_scratch{};
+    uint32_t geometry_capacity{},shape_scratch_capacity{};
+    uint32_t *seen_slots{};
+    uint32_t seen_epoch{};
     b2JointId *joints{};
     uint32_t joint_capacity{},joint_count{};
     b2JointId *sensor_joints{};
@@ -43,13 +52,40 @@ inline bool live(const Context &c,uint32_t slot){
 }
 inline uint32_t body_slot(const Context &c,b2BodyId id){
     // Native user-data refers to a stable, preallocated slot, not ECS memory.
-    const auto key=reinterpret_cast<uintptr_t>(b2Body_GetUserData(id));
+    const auto key=reinterpret_cast<uintptr_t>(b2Body_GetUserData(id))>>1;
     if(!key||key>c.capacity)return UINT32_MAX;
     const auto slot=uint32_t(key-1);
     return live(c,slot)&&B2_ID_EQUALS(c.bodies[slot],id)?slot:UINT32_MAX;
 }
+inline void *body_key(uint32_t slot,bool compound){return reinterpret_cast<void *>(((uintptr_t(slot)+1)<<1)|uintptr_t(compound));}
+inline bool compound_body(b2BodyId id){return (reinterpret_cast<uintptr_t>(b2Body_GetUserData(id))&1)!=0;}
+inline int root_shapes(Context &c,b2BodyId body,b2ShapeId *single,b2ShapeId **out){
+    const int count=c.multi_shape_bodies?b2Body_GetShapeCount(body):1;
+    if(count<=0)return 0;
+    *out=count==1?single:c.shape_scratch;
+    if(count>1&&uint32_t(count)>c.shape_scratch_capacity)return 0;
+    return b2Body_GetShapes(body,*out,count)==count?count:0;
+}
+// Native traversal is synchronous/non-reentrant. One lazy epoch map is
+// shared for root-level volume and sensor dedup only with multi-proxies.
+inline bool begin_seen(Context &c){
+    if(!c.multi_shape_bodies)return true;
+    if(!c.seen_slots){
+        if(uint64_t(c.capacity)*sizeof(uint32_t)>SIZE_MAX)return false;
+        c.seen_slots=static_cast<uint32_t *>(calloc(c.capacity,sizeof(uint32_t)));
+        if(!c.seen_slots)return false;
+    }
+    if(++c.seen_epoch==0){memset(c.seen_slots,0,size_t(c.capacity)*sizeof(uint32_t));c.seen_epoch=1;}
+    return true;
+}
+inline bool duplicate(Context &c,uint32_t slot){
+    if(!c.multi_shape_bodies)return false;
+    if(c.seen_slots[slot]==c.seen_epoch)return true;
+    c.seen_slots[slot]=c.seen_epoch;return false;
+}
 void wake_near(Context &,b2BodyId);
 bool add(void *,uint32_t,const RigidBody2D &,const Collider2D &,const BodyState2D &,bool);
+bool add_compound(void *,uint32_t,const RigidBody2D &,const BodyState2D &,const BackendCompoundChild2D *,uint32_t,bool);
 bool add_polygon(void *,uint32_t,const RigidBody2D &,const BodyState2D &,const Polygon2D &,bool);
 bool add_constraint(void *,uint32_t slot,uint32_t a,uint32_t b,const Constraint2D &);
 bool remove_constraint(void *,uint32_t slot);

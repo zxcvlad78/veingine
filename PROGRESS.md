@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V254 — native Box2D 3.1.1 exact convex polygons and finite edges (27.12.2026). Ранее записанные
+Текущий проверенный срез: V255 — native Box2D 3.1.1 multi-fixture compound bodies (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -15,7 +15,7 @@
   CSM, UI и пространственный звук. Editor существует, развитие отложено.
 - Опциональные реальные Bullet 3D и Box2D 2.4 2D с query/contacts/sensors,
   constraints/CCD/compound/asset geometry; Box2D 3.1.1 — самостоятельный
-  opt-in 2D backend (native substeps, box/circle/strict polygon, finite static/kinematic edges, loads, ray/sweeps/volumes, sensors, solid contacts, rigid rods/revolute constraints, CCD; остальные
+  opt-in 2D backend (native substeps, box/circle/strict polygon, finite static/kinematic edges, native compound roots, loads, ray/sweeps/volumes, sensors, solid contacts, rigid rods/revolute constraints, CCD; остальные
   capabilities ещё не реализованы), Jolt 5.7.0 — opt-in 3D backend, primitive sweeps/volumes/sensors, point/fixed constraints, batched native insertion;
   asset convex hull and explicit static CCW triangle surfaces at zero outward margin;
   actual primitive/zero-margin convex compound roots;
@@ -31,6 +31,57 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V255: native multi-fixture compound roots Box2D3
+
+- One actual native body per ECS compound root, real authored circle,
+  oriented box, strict convex polygon and static/kinematic finite edge
+  children. Shared shape admission, reusable geometry scratch only
+  sized by highest actual compound, no retained per-root geometry
+  copies. Actual native uniform density/COM/inertia with one mass
+  update after all fixtures; preserve authored origin/COM velocity.
+  Native reverse-list float aggregation checked before publication;
+  SDK recentered integral guards ≤1% relative COM inertia error.
+  Independent native C17 probe:2671 positive but inaccurate (>1%)
+  aggregate cases among90×41 offsets/radii. Actual fixture rejects
+  offset4m/radius10mm example (1.725%), no silent SDK clamp.
+- Native C17 cold construction A/B (three alternating paired samples,
+  identical actual mass/COM/inertia): 1000 shapes on one body native
+  update per fixture5.636ms→single batch.881ms (6.39×);
+  10000 shapes629.228→11.917ms (52.80×). This measures native cold
+  construction policy, not game frame speed.
+- Actual mass5kg, unequal circles COM .4m, inertia3.73125; mixed rotated
+  triangle/circle COM .50344/.14934 and inertia10.01671 against analytic
+  geometry. Native CCD mixed compound control x=.90000 vs enabled−.19500,
+  momentum vx1.46918 on next solve. Joint retirement/recreation, native
+  wake on moved fixture, actual gap/ray/cast/volume, exact generation.
+- Native contacts use actual shape-pair adjacency (max8 with body cap4);
+  720 exact compound final feature witnesses,240 dynamic/dynamic, no
+  duplicate pair traversal. Root history dedups actual pairs. Actual4
+  SDK sensor shape pairs→one root pair, volume four shapes→two roots,
+  sensor-only/ignored/early stop, native joint suppression marked once.
+  Lazy shared root-epoch map only for actual multi-proxy worlds; exact
+  epoch rollover and stale historical native shape snapshots after
+  last compound removal validated. Primitive worlds no root stamp.
+- Actual 100k circle compound roots (200k fixtures),316 floors,
+  10k sensors;180 ticks,200k final witnesses, actual support both
+  sides every root, Begin100k/Persist13.6m/End0 and sensor Begin10k/
+  Persist1.48m/End0; p50/p95 122.284/256.526ms, native solver p50
+  19.385ms, adapter90.492ms, full29.426s. All transforms/roots verified.
+  100k polygon compounds (200k actual octagons):227,262 final features,
+  13,631 roots both support sides/86,369 one side; all100k supported,
+  root pairs Begin100k/Persist13.6m/End0; p50/p95 203.120/352.874ms,
+  native sleeping solver p50 5.98µs, adapter188.056ms, full39.286s.
+  Independent actual SDK at coordinate y258/1800 has two positive
+  final separations (1.9–5.84µm) on one child despite stationary root,
+  so verifier reports actual nonpositive witnesses rather than
+  fabricating four points. Stable60Hz is not established.
+- Linux Cloud -Werror TLS Release82/82, ASan/UBSan82/82 instrumented
+  native 3.1.1, standalone v3 demos17/17 both. Legacy Bullet/Jolt/
+  Box2D2.4 TLS105/105 and legacy demos21/21. ABI9 unchanged; LSan
+  disabled; owner binary/GPU, native Windows/macOS and actual game
+  FPS untouched. Next: native AssetServer chain terrain fixtures;
+  after parity, measure/optimize actual root-pair history cost.
 
 ### 27 декабря — V254: точные нативные 2D polygons и finite edges
 

@@ -116,7 +116,7 @@ void exact_cache_and_generation(){
     p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
 }
 void authored_compound(){
-    auto f=fixture();auto cfg=poly_config(1,2);cfg.gravity={};cfg.compounds={1,2,2};cfg.limits.max_extent=1100000;
+    auto f=fixture();auto cfg=poly_config(1,2);cfg.gravity={};cfg.compounds={1,2,2};cfg.limits.max_extent=substep_solver()?100.f:1100000.f;
     const auto root=spawn2(f,body(p::Motion2D::static_body),{p::Shape2D::compound,{}},{});
     const auto left=polygon_child(f,root,triangle(),{-3,0});
     const auto right=polygon_child(f,root,triangle(),{3,0},1.57079632679f);
@@ -129,8 +129,9 @@ void authored_compound(){
     steps2(w,1);check(probe.compounds==2&&fabsf(ray2(w,{-2,3},{-2,-1}).position.y-1)<.002f,"actual compound polygon edit without changing collider dimensions");
     auto t=pose(f,right);t.translation.x=4;t.rotation={0,0,0,1};check(e::ecs_set(f.ecs,right,f.scene.local,&t)==e::ECS_OK,"change local fixture pose");
     steps2(w,1);check(probe.compounds==3&&fabsf(ray2(w,{5,3},{5,-1}).position.y-.5f)<.002f,"local pose edit updates actual native polygon");
-    // Authored small shape is valid at origin, but translation to very large
-    // local coordinate collapses float points. Reject in core preflight.
+    // Authored small shape is valid at origin. v2 large local coordinates
+    // collapse float points; v3 native coordinate contract is tighter.
+    // Both reject the transformed invalid geometry during core preflight.
     const p::Polygon2D small{3,{{0,0},{.02f,0},{0,.02f}}};
     check(e::ecs_set(f.ecs,right,f.ids.polygon2d,&small)==e::ECS_OK,"small valid shape");
     auto bad=t;bad.translation.x=1000000;check(e::ecs_set(f.ecs,right,f.scene.local,&bad)==e::ECS_OK&&

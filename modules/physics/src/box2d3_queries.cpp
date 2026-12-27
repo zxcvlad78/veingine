@@ -52,7 +52,7 @@ float cast_candidate(b2ShapeId shape,b2Vec2 point,b2Vec2 normal,float fraction,v
     return nextafterf(out.fraction,1.f);
 }
 struct VolumeQuery {
-    const Context *context{};
+    Context *context{};
     BackendVolumeVisitor2D visitor{};
     void *user{};
     uint32_t ignored{};
@@ -68,8 +68,8 @@ bool volume_candidate(b2ShapeId shape,void *opaque){
     const auto slot=body_slot(*query.context,b2Shape_GetBody(shape));
     if(slot==UINT32_MAX){query.valid=false;query.stopped=true;return false;}
     if(slot==query.ignored)return true;
-    // Exactly one native shape per supported root. Native OverlapShape has
-    // already performed shape-distance with radii and native tolerance.
+    // Actual native shape overlap; compound children share one root ID.
+    if(duplicate(*query.context,slot))return true;
     query.stopped=!query.visitor(query.user,slot);
     return !query.stopped;
 }
@@ -94,10 +94,11 @@ bool sweep(void *opaque,const Sweep2D &s,uint32_t ignored,BackendHit2D *out){
     return query.valid;
 }
 bool query_overlap(void *opaque,const OverlapQuery2D &s,uint32_t ignored,BackendVolumeVisitor2D visitor,void *user){
-    const auto &c=*static_cast<Context *>(opaque);
+    auto &c=*static_cast<Context *>(opaque);
     b2ShapeProxy proxy{};
     if(!visitor||!sensor_ray_valid(s.sensors)||!make_proxy(s.shape,s.polygon,s.pose,&proxy))return false;
     if(!c.sensor_count&&s.sensors==SensorRayMode::only)return true;
+    if(!begin_seen(c))return false;
     VolumeQuery query{&c,visitor,user,ignored,s.sensors};
     b2World_OverlapShape(c.world,&proxy,{s.group,s.mask},volume_candidate,&query);
     return query.valid;

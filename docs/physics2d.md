@@ -53,7 +53,8 @@ in-process configuration contract; recompile clients/adapters using ABI 8.
 No ECS component, schema, asset or network wire format changes.
 
 Implemented capabilities: native box/circle/strict polygon static, kinematic and dynamic
-bodies, finite two-sided static/kinematic segments; authored mass/inertia, velocity, loads, ray queries,
+bodies, finite two-sided static/kinematic segments, and actual native multi-fixture
+compound roots; authored mass/inertia, velocity, loads, ray queries,
 fixed-orientation convex shape casts and fixed-pose volume queries (V250),
 native non-response sensors with final-pose overlaps and shared ECS pair
 history (V251), native solid final-pose contact witnesses matched to
@@ -71,7 +72,7 @@ not replace the SDK allocator or recovery policy for native allocation failures.
 Native 3.1.1 bullet behavior is not identical to 2.4, e.g. continuous impact
 can stop a body before the next discrete impulse solve.
 
-Compound and chain body fixtures are not
+Chain body fixtures are not
 yet exposed by this backend. Requested unsupported capabilities fail before native ECS body
 sync. The shared primitive demo verifies actual final transforms and native
 solid contact witnesses, not fictitious contact counts.
@@ -209,6 +210,43 @@ an artificially rounded .4 parameter. Volume native tolerance remains
 final feature witness per supported fixture and at most its native
 multipoint bound; no fabricated second point when a final feature is
 unmatched or separated.
+
+
+V255 exposes the existing ECS CompoundChild2D relation on one actual
+native body per root. Each authored circle, box, strict polygon or
+finite static/kinematic segment becomes its own native fixture at the
+authored local position/rotation. Dynamic compound children require
+nonzero area. Native hull fidelity remains exact; no enclosing proxy.
+One reusable cold geometry scratch grows with the largest admitted
+compound (not all roots); native SDK owns resident shape data. Uniform
+density is derived from total actual native fixture area. For more than
+one fixture, create without repeated mass updates and invoke the
+native aggregate mass update once after admission. Preflight matches
+the SDK's reverse fixture-list float accumulation and checks positive
+finite inverse COM inertia, mass accuracy, and ≤1% relative error
+against native shape integrals translated near aggregate COM. Authored
+body origin and actual COM velocity are preserved. Native failed shape
+or mass admission destroys the unpublished body before returning.
+
+Existing root ID ownership now encodes the native compound marker in
+the same body user-data and exactly checks native generation; one
+body's first (last-created) native shape owns its dense sensor/contact
+index. No extra per-body fixture or root registry. Native shape
+budget is bounded by the configured maximum bodies plus active
+compound-child capacity; scratch follows high-water actual native
+shape/adjacency counts. The sensor scratch budget also covers stale
+fixture IDs retained in the previous native snapshot after the last
+compound is destroyed; exact invalid IDs are omitted. Solid contacts visit each native dynamic root
+once and retain every real shape-pair feature witness. Dynamic/dynamic
+adjacency is visited once, exact native solver impulses retained;
+common ECS history deduplicates canonical root pairs. Multi-fixture
+native volume and sensor queries share a lazy root-epoch map only
+when actual multi-proxy bodies are present; all native sensor shapes
+are examined, with joint suppression marked once per sensor root,
+and root pairs emitted once. Single-shape scenes need no root map.
+Epoch rollover clears the shared dedup map. Actual finite child proxies drive sleeping-body wake-up, casts/rays
+retain closest root, native mixed polygon/circle CCD uses actual
+fixtures. Native terrain chains remain unsupported by 3.1.1 adapter.
 
 ## Build and run
 

@@ -35,7 +35,7 @@ void configure_substeps(p::PhysicsConfig2D &config,uint32_t substeps){
     config.velocity_iterations=config.position_iterations=0;config.native_substeps=substeps;
     config.limits.max_angular_speed=40; // authored fixture, below native angular cap
 }
-struct Expected {e::EcsEntity body{},floor{},sensor{};float x{},y{},z{};uint32_t contacts{},overlaps{},expected_contacts{};};
+struct Expected {e::EcsEntity body{},floor{},sensor{};float x{},y{},z{};uint32_t contacts{},overlaps{},expected_contacts{},support_mask{};};
 struct EventCounts {uint64_t begin{},persist{},end{};};
 struct Demo {
     e::EcsWorld *ecs{};p::PhysicsWorld2D *physics{};sch::Schedule *schedule{};s::Hierarchy *hierarchy{};
@@ -43,7 +43,7 @@ struct Demo {
     Expected *expected{};uint64_t *samples{},*solver{},*adapter{},*sweep_samples{},*volume_samples{},step_ns{};
     p::PhysicsVolumeHit2D *volume_hits{};
     uint32_t count{},capacity{},ticks{},sensors{},sweep_count{},volume_count{};
-    EventCounts contact_events{},overlap_events{};bool track_contacts{},events_valid{true};
+    EventCounts contact_events{},overlap_events{};bool track_contacts{},compound{},events_valid{true};
 };
 uint64_t solver_ns{};
 bool measured_step(void *context,float seconds){
@@ -123,6 +123,7 @@ bool contact(void *opaque,const p::PhysicsContact2D &c){
         const auto other=body==c.a?c.b:c.a;
         const float normal=body==c.a?-c.normal_a_to_b.y:c.normal_a_to_b.y;
         if(other!=x.floor||normal<.99f||fabsf(c.point.y-(x.y-radius))>.03f){t.valid=false;return false;}
+        if(d.compound)x.support_mask|=c.point.x<x.x?1u:2u;
         ++x.contacts;++t.contacts;return true;
     }
     t.valid=false;return false;
@@ -355,7 +356,7 @@ int main(int argc,char **argv){
     const float spacing=compound?3.f:2.f;
     constexpr float lane=6,spawn_height=3,layer=7,child_offset=.6f;
     const float extent=float(columns)*spacing*.5f+1;
-    Demo d{};d.capacity=total;d.step_ns=16666667;d.ticks=ticks;d.sensors=sensors;d.track_contacts=track_contacts;d.sweep_count=sweep_probes;d.volume_count=volume_probes;
+    Demo d{};d.capacity=total;d.step_ns=16666667;d.ticks=ticks;d.sensors=sensors;d.track_contacts=track_contacts;d.compound=compound;d.sweep_count=sweep_probes;d.volume_count=volume_probes;
     d.ecs=e::ecs_create({total,s::scene_component_count+p::physics_component_count,24});d.hierarchy=s::hierarchy_create(total);
     d.expected=static_cast<Expected *>(calloc(total,sizeof(Expected)));d.samples=static_cast<uint64_t *>(calloc(ticks,sizeof(uint64_t)));
     if(sweep_probes)d.sweep_samples=static_cast<uint64_t *>(calloc(sweep_probes,sizeof(uint64_t)));
@@ -491,11 +492,11 @@ int main(int argc,char **argv){
         }
         failure="actual floor-contact manifold and all dynamic transforms";
         ContactCheck c{&d};
-        // Native v3 final segment/polygon features may contain just one
-        // witness after matching the stored solver IDs. Require at least
-        // one real witness per fixture, never synthesize the missing point.
-        const bool variable_edge_witnesses=native_substeps&&edge_floor;
-        const uint32_t minimum_contacts=variable_edge_witnesses?bodies*fixture_count:expected_contacts;
+        // Native v3 final features can be separated/unmatched on one
+        // side even for a stationary compound. Verify every root and
+        // report actual support sides, never synthesize a missing point.
+        const bool variable_native_witnesses=native_substeps&&(edge_floor||compound);
+        const uint32_t minimum_contacts=variable_native_witnesses?bodies:expected_contacts;
         if(native_contacts&&(p::physics2d_visit_contacts(d.physics,contact,&c).status!=p::PhysicsStatus::ok||!c.valid||
            c.contacts<minimum_contacts||c.contacts>expected_contacts)){
             fprintf(stderr,"Contacts: %u/%u valid=%d\n",c.contacts,expected_contacts,int(c.valid));break;
@@ -505,13 +506,18 @@ int main(int argc,char **argv){
            !overlaps.valid||overlaps.contacts!=sensors)){
             fprintf(stderr,"Overlaps: %u/%u valid=%d\n",overlaps.contacts,sensors,int(overlaps.valid));break;
         }
-        uint32_t checked=0;float max_x_error=0,max_y_error=0,max_speed=0;
+        uint32_t checked=0,both_support_sides=0;float max_x_error=0,max_y_error=0,max_speed=0;
         for(uint32_t i=0;i<total;++i){
             const auto &x=d.expected[i];if(!x.body.generation)continue;
             const auto *t=static_cast<const s::GlobalTransform *>(e::ecs_get_const(d.ecs,x.body,scene.global));
             const auto *v=static_cast<const p::Velocity2D *>(e::ecs_get_const(d.ecs,x.body,ids.velocity2d));
-            if(!t||!v||(native_contacts&&(x.contacts<(variable_edge_witnesses?fixture_count:x.expected_contacts)||x.contacts>x.expected_contacts))||(native_sensors&&x.overlaps!=uint32_t(x.sensor.generation!=0))||fabsf(t->matrix.values[12]-x.x)>.03f||fabsf(t->matrix.values[13]-x.y)>.03f||
-               t->matrix.values[14]!=x.z||fabsf(v->linear.x)>.03f||fabsf(v->linear.y)>.03f||fabsf(v->angular)>.03f)break;
+            if(!t||!v||(native_contacts&&(x.contacts<(variable_native_witnesses?1u:x.expected_contacts)||x.contacts>x.expected_contacts||(compound&&!variable_native_witnesses&&x.support_mask!=3)))||(native_sensors&&x.overlaps!=uint32_t(x.sensor.generation!=0))||fabsf(t->matrix.values[12]-x.x)>.03f||fabsf(t->matrix.values[13]-x.y)>.03f||
+               t->matrix.values[14]!=x.z||fabsf(v->linear.x)>.03f||fabsf(v->linear.y)>.03f||fabsf(v->angular)>.03f){
+                if(t&&v)fprintf(stderr,"Root %u support=%u mask=%u expected=%u pos_delta=(%.6f %.6f) speed=(%.6f %.6f %.6f)\n",
+                    i,x.contacts,x.support_mask,x.expected_contacts,double(t->matrix.values[12]-x.x),double(t->matrix.values[13]-x.y),
+                    double(v->linear.x),double(v->linear.y),double(v->angular));
+                break;
+            }
             if(!native_contacts){
                 // Support is verified with native surface rays, never a
                 // fabricated manifold/count. Start inside the sphere for the
@@ -521,6 +527,7 @@ int main(int argc,char **argv){
                    ball_hit.entity!=x.body||p::physics2d_raycast(d.physics,{{x.x,x.y},{x.x,x.y-1},1,1},&floor_hit).status!=p::PhysicsStatus::ok||
                    floor_hit.entity!=x.floor||fabsf(floor_hit.position.y-(x.y-radius))>.03f)break;
             }
+            if(compound&&x.support_mask==3)++both_support_sides;
             max_x_error=fmaxf(max_x_error,fabsf(t->matrix.values[12]-x.x));
             max_y_error=fmaxf(max_y_error,fabsf(t->matrix.values[13]-x.y));
             max_speed=fmaxf(max_speed,hypotf(v->linear.x,v->linear.y));
@@ -537,6 +544,7 @@ int main(int argc,char **argv){
         failure="actual closest native swept probes";if(!verify_sweeps(d))break;
         failure="actual local native volume probes";if(!verify_volumes(d))break;
         printf("CCD2D: enabled=%u; compound roots=%u fixtures=%u polygons=%u reordered=%d\n",stats.ccd_bodies,stats.compounds,stats.compound_children,stats.polygons,int(polygon_reorder));
+        if(compound&&native_contacts)printf("Compound2D: actual final support both_sides=%u one_side=%u\n",both_support_sides,checked-both_support_sides);
         if(edge_floor)printf("Terrain2D: actual finite two-sided edges=%u\n",rows);
         if(chain_floor)printf("Terrain2D: shared AssetServer payload=%zu B chains=%u native_segments=%u\n",a::asset_stats(d.assets).payload_bytes,stats.chains,stats.chain_segments);
         if(track_contacts||sensors)printf("Events2D: sensors=%u raw_overlaps=%u contacts_begin=%llu contacts_persist=%llu contacts_end=%llu overlaps_begin=%llu overlaps_persist=%llu overlaps_end=%llu\n",

@@ -104,6 +104,49 @@ void actual_native_oracle(bool edge=false,bool below=false){
         int(edge),int(below),total,multiple,positive,dynamic_pairs,double(point_delta));
     backend.destroy(opaque);
 }
+void compound_oracle(){
+    auto cfg=config2_v3(roots);cfg.compounds={3,6,2};
+    const auto backend=p::box2d3_backend();auto *w=backend.create(cfg);check(w,"actual compound contact oracle");
+    auto &c=*static_cast<d::Context *>(w);
+    const p::BackendCompoundChild2D floor[]{{rectangle({.5f,.5f}),{{-.15f,0},0},nullptr},{rectangle({.5f,.5f}),{{.15f,0},0},nullptr}};
+    const p::BackendCompoundChild2D balls[]{{circle(.3f),{{-.15f,0},0},nullptr},{circle(.3f),{{.15f,0},0},nullptr}};
+    check(backend.add_compound(w,0,body(p::Motion2D::static_body),{{{},0},{}},floor,2,false)&&
+        backend.add_compound(w,1,body(p::Motion2D::dynamic_body),{{{0,.75f},0},{}},balls,2,false)&&
+        backend.add_compound(w,2,body(p::Motion2D::dynamic_body),{{{0,1.3f},0},{}},balls,2,false),"actual six native fixtures");
+    uint32_t total=0,dynamic=0,max_adjacency=0;
+    for(uint32_t tick=0;tick<120;++tick){
+        check(backend.step(w,1.f/60.f),"native compound solve");
+        Witnesses expected{};
+        for(uint32_t root=1;root<3;++root){
+            b2ContactData data[16]{};
+            const int count=b2Body_GetContactData(c.bodies[root],data,16);
+            check(count>=0&&count<16,"bounded actual native shape adjacency");
+            const int capacity=b2Body_GetContactCapacity(c.bodies[root]);
+            if(uint32_t(capacity)>max_adjacency)max_adjacency=uint32_t(capacity);
+            for(int i=0;i<count;++i){
+                const auto &native=data[i];
+                const uint32_t a=slot(c,b2Shape_GetBody(native.shapeIdA)),b=slot(c,b2Shape_GetBody(native.shapeIdB));
+                if(a&&b&&root!=(a<b?a:b))continue;
+                const auto final=actual_final(native.shapeIdA,native.shapeIdB);
+                for(int j=0;j<final.pointCount;++j){
+                    const auto &point=final.points[j];if(point.separation>0)continue;
+                    for(int k=0;k<native.manifold.pointCount;++k){
+                        const auto &solved=native.manifold.points[k];if(solved.id!=point.id)continue;
+                        check(expected.count<24,"native expected bound");
+                        expected.points[expected.count++]={a,b,{point.point.x,point.point.y},{final.normal.x,final.normal.y},point.separation,solved.normalImpulse};
+                        if(a&&b)++dynamic;
+                        break;
+                    }
+                }
+            }
+        }
+        check(backend.contacts(w,compare,&expected)&&expected.matched==expected.count,"all real compound shape-pair witnesses once");
+        total+=expected.count;
+    }
+    check(total&&dynamic&&max_adjacency>roots-1&&c.contact_hit_capacity>=max_adjacency,"actual compound adjacency exceeds root count");
+    printf("Box2D3 compound contact oracle: %u exact witnesses, %u dynamic/dynamic, max actual adjacency %u (root cap %u)\n",total,dynamic,max_adjacency,roots);
+    backend.destroy(w);
+}
 struct Seen {p::PhysicsContact2D contacts[16]{};uint32_t count{};};
 bool record_contact(void *opaque,const p::PhysicsContact2D &point){
     auto &s=*static_cast<Seen *>(opaque);
@@ -162,4 +205,4 @@ void speculative_and_capacity(){
     p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
 }
 }
-int main(){actual_native_oracle();actual_native_oracle(true,false);actual_native_oracle(true,true);actual_ecs_contacts();speculative_and_capacity();puts("Box2D3 contact feature semantics PASS");}
+int main(){actual_native_oracle();actual_native_oracle(true,false);actual_native_oracle(true,true);compound_oracle();actual_ecs_contacts();speculative_and_capacity();puts("Box2D3 contact feature semantics PASS");}

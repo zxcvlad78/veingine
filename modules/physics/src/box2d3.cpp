@@ -1,6 +1,7 @@
 #include "veingine/physics/box2d3.hpp"
 #include "veingine/threading/sync.hpp"
 #include "box2d3_internal.hpp"
+#include "compound_cache.hpp"
 #include <float.h>
 #include <limits.h>
 #include <math.h>
@@ -20,7 +21,7 @@ void destroy(void *opaque){
         b2DestroyWorld(c->world);
         threading::require_sync(threading::mutex_unlock(&registry_mutex),"Box2D3 world registry");
     }
-    free(c->sensor_joints);free(c->joints);free(c->contact_hits);free(c->contact_slots);free(c->sensor_hits);free(c->sensor_slots);free(c->bodies);free(c);
+    free(c->seen_slots);free(c->shape_scratch);free(c->geometry_scratch);free(c->sensor_joints);free(c->joints);free(c->contact_hits);free(c->contact_slots);free(c->sensor_hits);free(c->sensor_slots);free(c->bodies);free(c);
 }
 void *create(const PhysicsConfig2D &cfg){
     const auto version=b2GetVersion();
@@ -33,12 +34,14 @@ void *create(const PhysicsConfig2D &cfg){
     if(version.major!=3||version.minor!=1||version.revision!=1||b2GetLengthUnitsPerMeter()!=1||
        !cfg.max_bodies||cfg.max_bodies>INT_MAX||uint64_t(cfg.max_bodies)*sizeof(b2BodyId)>SIZE_MAX||!cfg.native_substeps||cfg.native_substeps>INT_MAX||
        cfg.velocity_iterations||cfg.position_iterations||cfg.limits.min_extent<native_linear_slop||
-       cfg.max_constraints>INT_MAX||uint64_t(cfg.max_constraints)*sizeof(b2JointId)>SIZE_MAX||
+       !detail::compound_config_valid(cfg.compounds,cfg.max_bodies)||
+       uint64_t(cfg.max_bodies)+cfg.compounds.max_children>INT_MAX||cfg.max_constraints>INT_MAX||uint64_t(cfg.max_constraints)*sizeof(b2JointId)>SIZE_MAX||
        cfg.limits.max_linear_speed>def.maximumLinearSpeed||cfg.limits.max_angular_speed*seconds>maximum_rotation||
        double(cfg.limits.max_position)+2*double(cfg.limits.max_extent)>=huge)return nullptr;
     auto *c=static_cast<Context *>(calloc(1,sizeof(Context)));
     if(!c)return nullptr;
     c->capacity=cfg.max_bodies;c->substeps=cfg.native_substeps;c->min_extent=cfg.limits.min_extent;c->max_extent=cfg.limits.max_extent;c->contact_tracking=cfg.max_contact_pairs!=0;
+    c->compounds=cfg.compounds;c->shape_budget=cfg.max_bodies+cfg.compounds.max_children;
     c->bodies=static_cast<b2BodyId *>(calloc(c->capacity,sizeof(b2BodyId)));
     if(!c->bodies){destroy(c);return nullptr;}
     c->joint_capacity=cfg.max_constraints;
@@ -57,10 +60,16 @@ void *create(const PhysicsConfig2D &cfg){
 }
 bool remove(void *opaque,uint32_t slot){
     auto &c=*static_cast<Context *>(opaque);
-    if(!live(c,slot)||(c.joint_count&&b2Body_GetJointCount(c.bodies[slot]))||
-       !remove_sensor(c,slot)||!remove_contact(c,slot))return false;
-    wake_near(c,c.bodies[slot]);
-    b2DestroyBody(c.bodies[slot]);c.bodies[slot]={};
+    if(!live(c,slot)||(c.joint_count&&b2Body_GetJointCount(c.bodies[slot])))return false;
+    const auto body=c.bodies[slot];
+    const bool compound=compound_body(body);
+    const int shapes=compound?b2Body_GetShapeCount(body):1;
+    if(compound&&(!c.compound_roots||shapes<=0||uint32_t(shapes)>c.compound_children||
+       (shapes>1&&!c.multi_shape_bodies)))return false;
+    if(!remove_sensor(c,slot)||!remove_contact(c,slot))return false;
+    wake_near(c,body);
+    b2DestroyBody(body);c.bodies[slot]={};
+    if(compound){--c.compound_roots;c.compound_children-=uint32_t(shapes);if(shapes>1)--c.multi_shape_bodies;}
     return true;
 }
 bool write(void *opaque,uint32_t slot,const BodyState2D &state,uint32_t changes){
@@ -120,8 +129,8 @@ bool configure_ccd(void *opaque,uint32_t slot,bool enabled){
 Backend2D box2d3_backend(){
     Backend2D b{};
     b.version=physics_backend2d_abi;b.size=sizeof(b);
-    b.capabilities=physics2d_substep_solver|physics2d_rays|physics2d_loads|physics2d_ccd|physics2d_sweeps|physics2d_volume_queries|physics2d_sensors|physics2d_contacts|physics2d_constraints|physics2d_edges|physics2d_polygons;
-    b.create=create;b.destroy=destroy;b.add=box2d3_detail::add;b.add_polygon=box2d3_detail::add_polygon;b.remove=remove;b.write=write;b.read=read;b.step=step;
+    b.capabilities=physics2d_substep_solver|physics2d_rays|physics2d_loads|physics2d_ccd|physics2d_sweeps|physics2d_volume_queries|physics2d_sensors|physics2d_contacts|physics2d_constraints|physics2d_edges|physics2d_polygons|physics2d_compound;
+    b.create=create;b.destroy=destroy;b.add=box2d3_detail::add;b.add_polygon=box2d3_detail::add_polygon;b.add_compound=box2d3_detail::add_compound;b.remove=remove;b.write=write;b.read=read;b.step=step;
     b.raycast=box2d3_detail::raycast;b.apply_load=apply;b.configure_ccd=configure_ccd;
     b.overlaps=box2d3_detail::overlaps;b.contacts=box2d3_detail::contacts;
     b.add_constraint=box2d3_detail::add_constraint;b.remove_constraint=box2d3_detail::remove_constraint;

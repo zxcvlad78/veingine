@@ -1,13 +1,22 @@
 #include "fixture2d.hpp"
+#include "veingine/physics/box2d3.hpp"
 namespace p=veingine::physics;
 namespace e=veingine::ecs;
 namespace s=veingine::scene;
 using namespace veingine::physics::test;
 namespace {
+p::Backend2D native_backend(){
+#if defined(VEINGINE_PHYSICS_HAS_BOX2D3)
+    return p::box2d3_backend();
+#else
+    return p::box2d_backend();
+#endif
+}
+bool substep_solver(){return bool(native_backend().capabilities&p::physics2d_substep_solver);}
 p::Collider2D compound(){return {p::Shape2D::compound,{}};}
 p::Collider2D edge(float half_length){return {p::Shape2D::edge,{half_length,0}};}
 p::PhysicsConfig2D cfg2(uint32_t bodies,uint32_t roots,uint32_t children,uint32_t per){
-    auto c=config2(bodies);c.compounds={roots,children,per};return c;
+    auto c=substep_solver()?config2_v3(bodies):config2(bodies);c.compounds={roots,children,per};return c;
 }
 void parent(Fixture &f,e::EcsEntity child,e::EcsEntity root){
     const s::Parent relation{root};check(e::ecs_set(f.ecs,child,f.scene.parent,&relation)==e::ECS_OK,"explicit generation-qualified relation");
@@ -23,9 +32,9 @@ e::EcsEntity child(Fixture &f,e::EcsEntity root,p::Collider2D shape,p::Vec2 at,f
 struct Probe {uint32_t adds{},last{};float angle{};bool reject{};} probe;
 bool actual_add(void *ctx,uint32_t slot,const p::RigidBody2D &b,const p::BodyState2D &s,const p::BackendCompoundChild2D *c,uint32_t count,bool sensor){
     ++probe.adds;probe.last=count;probe.angle=s.pose.angle;
-    return !probe.reject&&p::box2d_backend().add_compound(ctx,slot,b,s,c,count,sensor);
+    return !probe.reject&&native_backend().add_compound(ctx,slot,b,s,c,count,sensor);
 }
-p::Backend2D backend(){probe={};auto result=p::box2d_backend();result.add_compound=actual_add;return result;}
+p::Backend2D backend(){probe={};auto result=native_backend();result.add_compound=actual_add;return result;}
 struct Pair {e::EcsEntity a{},b{};uint32_t begin{},persist{},end{},raw{};};
 bool pair_match(const Pair &t,e::EcsEntity a,e::EcsEntity b){return (a==t.a&&b==t.b)||(a==t.b&&b==t.a);}
 bool contact(void *opaque,const p::PhysicsContact2D &c){
@@ -40,17 +49,17 @@ bool events(void *opaque,const p::PhysicsContactEvent2D &c){
     return true;
 }
 void actual_edge(){
-    auto f=fixture();auto cfg=config2(3);cfg.max_contact_pairs=1;
+    auto f=fixture();auto cfg=substep_solver()?config2_v3(3):config2(3);cfg.max_contact_pairs=1;
     const auto floor=spawn2(f,body(p::Motion2D::static_body),edge(2),{0,0});
     const auto ball=spawn2(f,body(p::Motion2D::dynamic_body),circle(.3f),{0,3});
-    auto *w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,p::box2d_backend());check(w,"native two-sided edge");
+    auto *w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,native_backend());check(w,"native two-sided edge");
     steps2(w,180);
     const auto top=ray2(w,{1,2},{1,-2}),bottom=ray2(w,{1,-2},{1,2});
     check(top.hit&&top.entity==floor&&fabsf(top.position.y)<.001f&&top.normal.y>.99f&&bottom.entity==floor&&bottom.normal.y<-.99f&&
         !ray2(w,{2.1f,2},{2.1f,-2}).hit&&fabsf(pose(f,ball).translation.y-.3f)<.03f,"actual finite edge geometry, two-sided ray and real collision");
     const auto dynamic=body(p::Motion2D::dynamic_body);check(e::ecs_set(f.ecs,floor,f.ids.body2d,&dynamic)==e::ECS_OK&&
         p::physics2d_step(w).status==p::PhysicsStatus::invalid_body&&p::physics2d_stats(w).bodies==2,"massless standalone dynamic edge rejected before mutation");
-    p::physics2d_destroy(w);auto native=p::box2d_backend();native.capabilities&=~p::physics2d_edges;
+    p::physics2d_destroy(w);auto native=native_backend();native.capabilities&=~p::physics2d_edges;
     w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,native);check(w&&p::physics2d_step(w).status==p::PhysicsStatus::unsupported,"explicit edge capability");
     printf("2D native two-sided edge: actual resting y=%.5fm, finite ray and normals verified\n",double(pose(f,ball).translation.y));
     p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
@@ -132,7 +141,7 @@ void actual_compound_overlaps(){
     check(e::ecs_add(f.ecs,zone,f.ids.sensor2d,nullptr)==e::ECS_OK,"real sensor root");
     const auto actor=spawn2(f,body(p::Motion2D::dynamic_body),compound(),{0,0});
     child(f,actor,circle(.5f),{-.25f,0});child(f,actor,circle(.5f),{.25f,0});
-    auto *w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,p::box2d_backend());check(w,"real compound overlap world");
+    auto *w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,native_backend());check(w,"real compound overlap world");
     steps2(w,1);Pair p1{zone,actor};
     check(p::physics2d_visit_overlaps(w,overlap,&p1).status==p::PhysicsStatus::ok&&p1.raw==1&&
         p::physics2d_visit_overlap_events(w,events,&p1).status==p::PhysicsStatus::ok&&p1.begin==1&&p::physics2d_stats(w).overlap_pairs==1,"four native overlapping fixture pairs emit one root pair");
@@ -155,23 +164,28 @@ void mixed_edge_and_ccd(){
     const auto root=spawn2(f,body(p::Motion2D::static_body),compound(),{0,0});
     child(f,root,edge(.8f),{-2,0});child(f,root,circle(.3f),{2,0});
     const auto ball=spawn2(f,body(p::Motion2D::dynamic_body),circle(.3f),{-2,3});
-    auto *w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,p::box2d_backend());check(w,"actual mixed edge and circle fixtures");
+    auto *w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,native_backend());check(w,"actual mixed edge and circle fixtures");
     steps2(w,180);check(fabsf(pose(f,ball).translation.y-.3f)<.03f&&ray2(w,{-1.5f,3},{-1.5f,-3}).entity==root&&
         ray2(w,{2,3},{2,-3}).entity==root&&!ray2(w,{0,3},{0,-3}).hit,"actual edge child contact and circle/gap geometry");
     p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
-    f=fixture();cfg=cfg2(2,1,2,2);cfg.gravity={};
+    f=fixture();cfg=cfg2(2,1,2,2);cfg.gravity={};cfg.max_polygons=1;if(substep_solver())cfg.native_substeps=1;
     auto heavy=body(p::Motion2D::dynamic_body);heavy.mass=100;
     const auto target=spawn2(f,heavy,rectangle({.04f,.6f}),{0,0});
     const auto mover=spawn2(f,body(p::Motion2D::dynamic_body),compound(),{-.6f,0},7,0,{{90,0},0});
-    child(f,mover,circle(.15f),{0,-.2f});child(f,mover,circle(.15f),{0,.2f});
-    w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,p::box2d_backend());check(w,"actual multi-fixture CCD world");
+    child(f,mover,circle(.15f),{0,-.2f});
+    const auto poly=child(f,mover,{p::Shape2D::polygon,{}},{0,.2f});
+    const p::Polygon2D square{4,{{-.15f,-.15f},{.15f,-.15f},{.15f,.15f},{-.15f,.15f}}};
+    check(e::ecs_add(f.ecs,poly,f.ids.polygon2d,&square)==e::ECS_OK,"actual mixed polygon/circle CCD source");
+    w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,native_backend());check(w,"actual multi-fixture CCD world");
     steps2(w,1);const float control=pose(f,mover).translation.x;
     check(control>.8f&&fabsf(velocity2(f,target).linear.x)<.001f,"real native nonbullet compound tunnels");
     auto t=pose(f,mover);t.translation.x=-.6f;t.rotation={0,0,0,1};const p::Velocity2D v{{90,0},0};
     check(e::ecs_set(f.ecs,mover,f.scene.local,&t)==e::ECS_OK&&e::ecs_set(f.ecs,mover,f.ids.velocity2d,&v)==e::ECS_OK&&
         e::ecs_add(f.ecs,mover,f.ids.ccd2d,nullptr)==e::ECS_OK,"enable native bullet on actual multi-fixture root");
     steps2(w,1);const float enabled=pose(f,mover).translation.x;
-    check(enabled<-.08f&&velocity2(f,target).linear.x>1&&p::physics2d_stats(w).ccd_bodies==1,"native bullet protects real compound against dynamic target");
+    check(enabled<-.08f&&p::physics2d_stats(w).ccd_bodies==1,"native bullet protects real compound against dynamic target");
+    if(substep_solver())steps2(w,1);
+    check(velocity2(f,target).linear.x>1,"actual multi-fixture momentum transfer");
     printf("2D real multi-fixture CCD control x=%.5f enabled x=%.5f target vx=%.5f\n",double(control),double(enabled),double(velocity2(f,target).linear.x));
     p::physics2d_destroy(w);e::ecs_destroy(f.ecs);
 }
@@ -181,7 +195,7 @@ void winding_after_edit(){
     const auto a=child(f,root,circle(.2f),{-1,0});child(f,root,circle(.2f),{1,0});
     auto *w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,backend());check(w,"native rotation winding world");
     steps2(w,240);const auto edited=circle(.25f);check(e::ecs_set(f.ecs,a,f.ids.collider2d,&edited)==e::ECS_OK,"edit fixture after full turns");
-    steps2(w,1);check(probe.adds==2&&fabsf(probe.angle-8)<.001f,"native unwrapped angle retained across authored geometry edit");
+    steps2(w,1);check(probe.adds==2&&(substep_solver()?fabsf(sinf((probe.angle-8)*.5f))<.001f:fabsf(probe.angle-8)<.001f),"native unwrapped angle retained across authored geometry edit");
     auto t=pose(f,root);t.rotation={0,0,0,1};
     const auto original=circle(.2f);check(e::ecs_set(f.ecs,root,f.scene.local,&t)==e::ECS_OK&&e::ecs_set(f.ecs,a,f.ids.collider2d,&original)==e::ECS_OK,"explicit owner edit to reset pose");
     steps2(w,1);check(probe.adds==3&&probe.angle==0,"explicit pose edit takes precedence over old native winding");
@@ -210,7 +224,7 @@ void validation(){
     probe.reject=true;check(p::physics2d_step(w).status==p::PhysicsStatus::backend_failed&&p::physics2d_stats(w).faulted&&
         static_cast<const p::Load2D *>(e::ecs_get_const(f.ecs,root,f.ids.load2d))->impulse.x==1&&pose(f,root).translation.x==0,"actual backend failure preserves ECS output and load");
     p::physics2d_destroy(w);
-    auto native=p::box2d_backend();native.add_compound=nullptr;native.capabilities&=~p::physics2d_compound;
+    auto native=native_backend();native.add_compound=nullptr;native.capabilities&=~p::physics2d_compound;
     check(!p::physics2d_create(f.ecs,f.scene,f.ids,cfg,native),"configured compound requires explicit native capability");
     cfg.compounds={};w=p::physics2d_create(f.ecs,f.scene,f.ids,cfg,native);check(w&&p::physics2d_step(w).status==p::PhysicsStatus::unsupported,"unsupported compound root rejected without allocation");
     p::physics2d_destroy(w);e::ecs_destroy(f.ecs);

@@ -26,13 +26,16 @@ bool linked_collision_suppressed(const Context &c,b2BodyId other,int count){
     return false;
 }
 bool read_hits(Context &c,b2ShapeId sensor,int *written){
-    const auto limit=c.capacity-1;
+    // SDK snapshots may retain destroyed shape IDs from the preceding
+    // multi-fixture world until the next solve. The fixed configured
+    // native shape budget bounds both live and historical neighbourhoods.
+    const auto limit=c.shape_budget-1;
     int cached=0;
     if(c.sensor_hit_capacity){
         // The SDK returns min(actual count, caller capacity). A short read
         // is exact; only a full buffer needs a separate capacity query.
         cached=b2Shape_GetSensorOverlaps(sensor,c.sensor_hits,int(c.sensor_hit_capacity));
-        if(cached<0||uint32_t(cached)>c.sensor_hit_capacity)return false;
+        if(cached<0||uint32_t(cached)>c.sensor_hit_capacity||uint32_t(cached)>limit)return false;
         if(uint32_t(cached)<c.sensor_hit_capacity){*written=cached;return true;}
     }
     const int count=b2Shape_GetSensorCapacity(sensor);
@@ -75,33 +78,49 @@ bool overlaps(void *opaque,BackendOverlapVisitor2D visitor,void *user){
     if(!visitor)return false;
     for(uint32_t i=0;i<c.sensor_count;++i){
         const auto slot=c.sensor_slots[i];
-        b2ShapeId sensor{};
-        // Add/remove maintain the dense slot and native shape user-data
-        // invariant. A fresh shape ID obtained from a live native body is
-        // already current; don't resolve the same source identity again.
-        if(!live(c,slot)||b2Body_GetShapes(c.bodies[slot],&sensor,1)!=1||!b2Shape_IsSensor(sensor))return false;
-        // Exact SDK post-step overlaps; one shared high-water scratch.
-        int written=0;
-        if(!read_hits(c,sensor,&written))return false;
-        int joint_count=0;
-        // Unlike 2.4, native v3 sensor queries ignore linked-body filters.
-        // Keep the shared Constraint2D collision contract by excluding real
-        // sensor witnesses suppressed by an actual native joint.
-        if(written&&!read_sensor_joints(c,c.bodies[slot],&joint_count))return false;
-        for(int j=0;j<written;++j){
-            const auto shape=c.sensor_hits[j];
-            // The SDK expressly permits destroyed shape IDs in its overlap
-            // snapshot. They are not current native shapes and must never
-            // resolve to a newly allocated generation.
-            if(!b2Shape_IsValid(shape))continue;
-            const auto other_body=b2Shape_GetBody(shape);
-            const auto other=body_slot(c,other_body);
-            if(other==UINT32_MAX||other==slot)return false;
-            // Each sensor pair may be present in two native sensor lists.
-            // One root per shape in this backend; emit exactly one pair.
-            if(other<slot&&b2Shape_IsSensor(shape))continue;
-            if(joint_count&&linked_collision_suppressed(c,other_body,joint_count))continue;
-            if(!visitor(user,{slot,other}))return true;
+        b2ShapeId single{},*shapes{};
+        if(!live(c,slot))return false;
+        const auto body=c.bodies[slot];
+        const int shape_count=root_shapes(c,body,&single,&shapes);
+        if(!shape_count||!begin_seen(c))return false;
+        int joint_count=0;bool loaded_joints=false;
+        for(int k=0;k<shape_count;++k){
+            const auto sensor=shapes[k];
+            if(!b2Shape_IsSensor(sensor))return false;
+            int written=0;
+            if(!read_hits(c,sensor,&written))return false;
+            // Native sensor queries ignore linked-body filters. Read the
+            // actual root adjacency once, regardless of fixture count.
+            if(written&&!loaded_joints){
+                if(!read_sensor_joints(c,body,&joint_count))return false;
+                loaded_joints=true;
+                if(c.multi_shape_bodies){
+                    // The epoch map also excludes suppressed root pairs.
+                    for(int i=0;i<joint_count;++i){
+                        const auto joint=c.sensor_joints[i];
+                        if(b2Joint_GetCollideConnected(joint))continue;
+                        const auto a=b2Joint_GetBodyA(joint),b=b2Joint_GetBodyB(joint);
+                        if(!B2_ID_EQUALS(a,body)&&!B2_ID_EQUALS(b,body))return false;
+                        const auto other=body_slot(c,B2_ID_EQUALS(a,body)?b:a);
+                        if(other==UINT32_MAX||other==slot)return false;
+                        duplicate(c,other);
+                    }
+                    joint_count=0;
+                }
+            }
+            for(int j=0;j<written;++j){
+                const auto shape=c.sensor_hits[j];
+                // SDK overlap snapshots may retain destroyed shape IDs:
+                // never resolve a stale generation to newly allocated data.
+                if(!b2Shape_IsValid(shape))continue;
+                const auto other_body=b2Shape_GetBody(shape);
+                const auto other=body_slot(c,other_body);
+                if(other==UINT32_MAX||other==slot)return false;
+                if(other<slot&&b2Shape_IsSensor(shape))continue;
+                if(duplicate(c,other))continue;
+                if(joint_count&&linked_collision_suppressed(c,other_body,joint_count))continue;
+                if(!visitor(user,{slot,other}))return true;
+            }
         }
     }
     return true;
