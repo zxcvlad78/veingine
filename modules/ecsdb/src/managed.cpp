@@ -1,6 +1,6 @@
 #include "native_internal.hpp"
 #include "veingine/ecsdb/managed.hpp"
-#include <pthread.h>
+#include "veingine/threading/sync.hpp"
 #include <hostfxr.h>
 #include <coreclr_delegates.h>
 #include <stdio.h>
@@ -15,7 +15,7 @@ using ManagedEntry=vng_status (*)(vng_native_plugin_v1 *,uint32_t);
 // later dlopen loses the hostfxr state while hostpolicy/CoreCLR are still alive.
 // This single permanent OS reference is not session memory. Serializes only
 // cold hosting operations, never plugin entry, ECS callbacks or ticks.
-pthread_mutex_t runtime_mutex=PTHREAD_MUTEX_INITIALIZER;
+constinit threading::Mutex runtime_mutex=VEINGINE_THREADING_MUTEX_INITIALIZER;
 void *runtime_library{};
 template<typename T> T symbol(void *library,const char *name,char *error,size_t capacity){
     void *raw=detail::library_symbol(library,name,error,capacity);T fn{};
@@ -70,11 +70,16 @@ vng_status native_session_open_managed(const Database *db,const ManagedPlugin &p
     }else{
         status=detail::library_open(plugin.hostfxr_path,&owned.library,error,cap);
         if(status==VNG_OK){
-            pthread_mutex_lock(&runtime_mutex);
-            static_assert(sizeof(detail::PlatformChar)==sizeof(char_t));
-            status=load_entry(owned,reinterpret_cast<const char_t *>(config),reinterpret_cast<const char_t *>(assembly),
-                reinterpret_cast<const char_t *>(type),reinterpret_cast<const char_t *>(method),&entry,error,cap);
-            pthread_mutex_unlock(&runtime_mutex);
+            const int lock=threading::mutex_lock(&runtime_mutex);
+            if(lock){
+                if(error&&cap)snprintf(error,cap,"managed runtime mutex acquisition failed (%d)",lock);
+                status=VNG_BACKEND_ERROR;
+            }else{
+                static_assert(sizeof(detail::PlatformChar)==sizeof(char_t));
+                status=load_entry(owned,reinterpret_cast<const char_t *>(config),reinterpret_cast<const char_t *>(assembly),
+                    reinterpret_cast<const char_t *>(type),reinterpret_cast<const char_t *>(method),&entry,error,cap);
+                threading::require_sync(threading::mutex_unlock(&runtime_mutex),"managed runtime");
+            }
         }
     }
     free(method);free(type);free(assembly);free(config);

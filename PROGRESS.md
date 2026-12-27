@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V243 — PathPicker and Viewer native worker ownership (27.12.2026). Ранее записанные
+Текущий проверенный срез: V244 — managed runtime native process mutex (27.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -29,6 +29,26 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 27 декабря — V244: managed runtime native process mutex
+
+- Restored verified official .NET SDK10.0.405/CoreCLR10.0.16 in isolated
+  Cloud directory with writable process-local HOME/XDG; no owner SDK or
+  NuGet package download. Shared threading native static mutex initializer
+  avoids copying/moving native synchronization objects. Managed host uses
+  this process-lifetime mutex, checks ordinary first lock failure before
+  runtime initialization, diagnoses impossible unlock failure before
+  continuing. Only cold hostfxr work is serialized, not ECS callbacks/ticks.
+- Actual Linux standalone ECSDB9/9 (.29s), including real CLR V1/V2/V3,
+  simultaneous first/warm opens eight sessions on separate owner
+  threads/worlds, exact lifecycle and ECS ticks, injected first-lock
+  recoverable error and child unlock failure after real runtime load.
+- Root actual managed Werror72/72 (14.34s), ASan/UBSan72/72 (15.35s),
+  relocated SDK and local TLS/RPC included. Native C/C# demos2/2 (.08s),
+  C# actual1,000,000 ticks = exact ECS counter1,000,000. Native static
+  mutex TSan1/1 (.31s). Actual MinGW threading2 PE and managed.cpp COFF
+  with SDK host headers, compile-only. Native Windows/macOS CLR runtime
+  not claimed. No game code changed, no owner build/GPU/push/binaries.
 
 ### 27 декабря — V243: PathPicker and Viewer native worker ownership
 

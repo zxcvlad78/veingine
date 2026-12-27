@@ -1,6 +1,15 @@
 #pragma once
 #include "veingine/threading/native.hpp"
 
+// Native constant initializer for a process-lifetime mutex. Use directly at
+// declaration (constinit Mutex x = VEINGINE_THREADING_MUTEX_INITIALIZER).
+// Never copy an initialized mutex or call mutex_init on it again.
+#if defined(_WIN32)
+#define VEINGINE_THREADING_MUTEX_INITIALIZER SRWLOCK_INIT
+#else
+#define VEINGINE_THREADING_MUTEX_INITIALIZER PTHREAD_MUTEX_INITIALIZER
+#endif
+
 namespace veingine::threading {
 // Non-recursive exclusive mutex and condition variable. Callers keep both
 // objects at stable addresses, hold the associated lock while waiting, and

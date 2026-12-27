@@ -71,6 +71,12 @@ Actual tool tests, join/start fault controls, TSan and SDL/Mesa Viewer
 suite pass. Directory traversal and filesystem operations still require
 their own native port; no Windows/macOS tool runtime claim.
 
+V244 migrates the .NET process runtime mutex to the shared constinit
+native static initializer, checked acquire/release and actual CLR
+concurrent-owner tests. Actual Linux managed and sanitizer tests, MinGW
+static mutex PE and managed source COFF pass; Windows/macOS hostfxr
+link/runtime remain unverified. Jolt's separate process mutex remains.
+
 ## Ordered changes
 
 1. **Clock (`modules/loop`)**: existing `loop_monotonic_now` and `loop_sleep_until` API, `src/clock_posix.cpp`, `CMakeLists.txt`, `include/veingine/loop/clock.hpp`, `tests/loop_test.cpp`. Keep integer nanoseconds, overflow checking, elapsed deadlines and no cumulative drift. Windows QPC and waitable timer/recheck; test conversion arithmetic on Linux, and actual deadline/interrupt behavior on respective platforms. Preserve native POSIX absolute clock_nanosleep and relative fallback used by macOS, with tests. No SDL dependency on the dedicated server.

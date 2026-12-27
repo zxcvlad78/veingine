@@ -22,7 +22,9 @@ are migrated separately; this is not a full Windows engine port.
   the handle; a native join error retains it for retry. Thread identity is
   meant for live threads, not persistent identity after a thread exits.
 - See [`sync.hpp`](../modules/threading/include/veingine/threading/sync.hpp)
-  for Mutex and Condition. Initialize before use, acquire/release from the
+  for Mutex and Condition. VEINGINE_THREADING_MUTEX_INITIALIZER declares
+  a constinit process-lifetime mutex directly using its native initializer;
+  never copy or reinitialize it. Initialize dynamic objects before use, acquire/release from the
   owning thread, hold the associated non-recursive mutex during a wait,
   and always recheck the caller-owned predicate after a wake. Destroy only
   when no users or waiters remain. There is no recursive, timed or shared-

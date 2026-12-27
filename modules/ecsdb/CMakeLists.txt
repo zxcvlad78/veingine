@@ -127,7 +127,12 @@ if(VEINGINE_TESTS AND (PROJECT_IS_TOP_LEVEL OR VEINGINE_ALL_MODULE_TESTS))
                 "Veingine.ManagedFixture" "${managed_output}" "${CMAKE_CURRENT_SOURCE_DIR}/bindings/csharp"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/managed/Fixture.cs")
             add_executable(veingine_ecsdb_managed_test tests/managed_test.cpp)
-            target_link_libraries(veingine_ecsdb_managed_test PRIVATE veingine_ecsdb veingine::script)
+            target_link_libraries(veingine_ecsdb_managed_test PRIVATE veingine_ecsdb veingine::script veingine::threading)
+            if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+                target_compile_definitions(veingine_ecsdb_managed_test PRIVATE VEINGINE_TEST_MANAGED_MUTEX_FAULTS)
+                target_link_options(veingine_ecsdb_managed_test PRIVATE
+                    "-Wl,--wrap=pthread_mutex_lock" "-Wl,--wrap=pthread_mutex_unlock")
+            endif()
             veingine_enable_warnings(veingine_ecsdb_managed_test)
             add_dependencies(veingine_ecsdb_managed_test veingine_managed_fixture)
             add_test(NAME veingine_ecsdb_managed_test COMMAND veingine_ecsdb_managed_test

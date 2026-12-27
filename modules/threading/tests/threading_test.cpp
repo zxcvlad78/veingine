@@ -29,7 +29,24 @@ static void fast_lifecycle(){
     }
     check(completed==100,"reusable handle exact completed work");
 }
+constinit t::Mutex process_mutex=VEINGINE_THREADING_MUTEX_INITIALIZER;
+static void *static_increment(void *opaque){
+    auto &counter=*static_cast<uint32_t *>(opaque);
+    for(uint32_t i=0;i<10000;++i){
+        check(!t::mutex_lock(&process_mutex),"static lock");
+        ++counter;
+        check(!t::mutex_unlock(&process_mutex),"static unlock");
+    }
+    return nullptr;
+}
+static void static_lifecycle(){
+    uint32_t counter=0;t::Thread worker{};
+    check(!t::thread_start(&worker,static_increment,&counter),"static worker");
+    static_increment(&counter);
+    check(!t::thread_join(&worker)&&counter==20000,"exact static mutex increments");
+}
 int main(){
+    static_lifecycle();
     fast_lifecycle();
     constexpr unsigned count=2;
     check(t::thread_start(nullptr,run,nullptr)==EINVAL&&t::thread_join(nullptr)==EINVAL,"invalid handle");

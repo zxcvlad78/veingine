@@ -1490,3 +1490,34 @@ growth). No performance speedup claimed. No production engine/game code
 changed by this tool-only slice; targeted tests instead of rerunning
 unrelated full simulation benchmarks. No owner build, GPU, binary,
 push, Windows/macOS execution, or LSan claim.
+
+
+## V244 — process-lifetime native managed host mutex
+
+Official SDK10.0.405/CoreCLR10.0.16 restored under isolated Cloud prefix
+using the previously pinned Microsoft tarball SHA-512 (see ECSDB docs),
+process-local writable HOME/XDG and empty NuGet sources. No owner SDK or
+system installation. Shared native static mutex initializer used directly
+with constinit (no active mutex copied). Managed host runtime mutex now
+uses the shared threading API; an initial lock failure returns backend
+error before loading the process runtime, and impossible admitted unlock
+failure diagnoses and stops before continuing. Only cold hostfxr loading
+is serialized; managed entry, ECS callback and tick behavior unchanged.
+
+Actual standalone ECSDB9/9 (.29s), including CLR V1/V2/V3 and eight
+concurrent cold/warm opens on two separate creating threads and ECS worlds,
+exact native counter and cleanup after each. Test-only linker wrapper
+injects initial lock EIO before runtime load (recoverable, retry with
+actual plugin succeeds) and a child unlock EIO after actual CLR
+initialization (SIGABRT). Root Linux Werror72/72 (14.34s) plus ASan/UBSan
+72/72 (15.35s), real managed test, local TLS and relocated SDK included.
+Native threading static mutex 20k exact concurrent increments and TSan
+1/1 (.31s); no CLR-wide TSan assertion. Actual independent C11 and C#
+demos2/2 (.08s); actual C# million ticks gives exactly 1,000,000 ECS
+counter. First manual invocation mistakenly used relative runtimeconfig
+and assembly paths and was rejected by the existing absolute path
+contract; repeated with absolute paths successfully. Actual MinGW
+threading2 test PE and managed.cpp COFF compilation with official host
+headers; no full Windows link or native Windows/macOS CLR runtime.
+No game code changed in this slice. No owner build, GPU, binaries, push
+or LSan assertion.

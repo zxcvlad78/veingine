@@ -1,8 +1,29 @@
 #include "native_test_support.hpp"
 #include "veingine/ecsdb/managed.hpp"
 #include "veingine/loop/core.hpp"
+#include "veingine/threading/thread.hpp"
+#include "veingine/threading/atomic.hpp"
 #include <string.h>
 #include <time.h>
+#if defined(VEINGINE_TEST_MANAGED_MUTEX_FAULTS)
+#include <errno.h>
+#include <pthread.h>
+#include <signal.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
+namespace {
+bool fail_managed_lock{},fail_managed_unlock{};
+}
+extern "C" int __real_pthread_mutex_lock(pthread_mutex_t *);
+extern "C" int __real_pthread_mutex_unlock(pthread_mutex_t *);
+extern "C" int __wrap_pthread_mutex_lock(pthread_mutex_t *mutex){
+    return fail_managed_lock?EIO:__real_pthread_mutex_lock(mutex);
+}
+extern "C" int __wrap_pthread_mutex_unlock(pthread_mutex_t *mutex){
+    return fail_managed_unlock?EIO:__real_pthread_mutex_unlock(mutex);
+}
+#endif
 namespace d=veingine::ecsdb;
 namespace schema=veingine::schema;
 namespace e=veingine::ecs;
@@ -13,6 +34,38 @@ using namespace d::test;
 struct Probe {uint32_t mode,created,attached,ticks,detached,destroyed,cleanup_status;vng_entity own;uint32_t query_count,query_guards;uint64_t query_sum;};
 vng_status open(const Fixture &f,const d::ManagedPlugin &plugin,uint32_t caps,Probe &probe,d::NativeSession **out,char *error,size_t capacity){
     Probe *p=&probe;return d::native_session_open_managed(f.db,plugin,caps,&p,sizeof(p),out,error,capacity);
+}
+namespace t=veingine::threading;
+struct ParallelManaged {
+    const d::ManagedPlugin *plugin{};
+    t::AtomicWord32 ready{},go{};
+    uint32_t completed[2]{};
+};
+void open_owned_sessions(ParallelManaged &p,uint32_t index){
+    for(uint32_t i=0;i<4;++i){
+        Fixture f=create();Probe probe{};d::NativeSession *s=nullptr;char error[256]{};
+        check(open(f,*p.plugin,VNG_ECSDB_CAPS_V1,probe,&s,error,sizeof(error))==VNG_OK,
+            "parallel managed host entry");
+        check(d::native_session_tick(s,16666667)==VNG_OK&&probe.ticks==1&&get(f,probe.own)&&
+              get(f,probe.own)->value==7&&get(f,probe.own)->unreflected==42,"parallel managed ECS tick");
+        check(d::native_session_close(s)==VNG_OK&&probe.detached==1&&probe.destroyed==1,"parallel managed owner close");
+        destroy(f);++p.completed[index];
+    }
+}
+void *managed_worker(void *opaque){
+    auto &p=*static_cast<ParallelManaged *>(opaque);
+    t::atomic_store_release(p.ready,1);
+    while(!t::atomic_load_acquire(p.go))t::yield();
+    open_owned_sessions(p,1);return nullptr;
+}
+void parallel_managed_host(const d::ManagedPlugin &plugin){
+    ParallelManaged p{&plugin};t::Thread worker{};
+    check(!t::thread_start(&worker,managed_worker,&p),"parallel managed worker start");
+    while(!t::atomic_load_acquire(p.ready))t::yield();
+    t::atomic_store_release(p.go,1);
+    open_owned_sessions(p,0);
+    check(!t::thread_join(&worker)&&p.completed[0]==4&&p.completed[1]==4,"parallel managed cold/warm opens");
+    puts("Managed runtime: eight actual sessions on separate owner threads/worlds PASS");
 }
 struct Mark {uint64_t token;uint32_t value;};
 constexpr Mark mark_initial{UINT64_MAX,0};
@@ -95,6 +148,29 @@ void query_benchmark(const d::ManagedPlugin &plugin){
 int main(int argc,char **argv){
     check(argc==5||argc==6,"hostfxr, runtimeconfig, assembly, unavailable config and optional --scale");
     auto f=create();const d::ManagedPlugin plugin{argv[1],argv[2],argv[3],"Veingine.Tests.Fixture, Veingine.ManagedFixture","Entry"};
+#if defined(VEINGINE_TEST_MANAGED_MUTEX_FAULTS)
+    {
+        Probe failure{};d::NativeSession *none=nullptr;char reason[256]{};
+        fail_managed_lock=true;
+        const auto status=open(f,plugin,VNG_ECSDB_CAPS_V1,failure,&none,reason,sizeof(reason));
+        fail_managed_lock=false;
+        check(status==VNG_BACKEND_ERROR&&!none&&!failure.created&&strstr(reason,"mutex acquisition failed"),
+              "managed first lock failure before runtime load is recoverable");
+        const pid_t child=fork();
+        check(child>=0,"managed unlock fault child");
+        if(child==0){
+            const rlimit limit{0,0};setrlimit(RLIMIT_CORE,&limit);
+            fail_managed_unlock=true;
+            (void)open(f,plugin,VNG_ECSDB_CAPS_V1,failure,&none,reason,sizeof(reason));
+            _exit(92);
+        }
+        int child_status{};pid_t result;
+        do{result=waitpid(child,&child_status,0);}while(result<0&&errno==EINTR);
+        check(result==child&&WIFSIGNALED(child_status)&&WTERMSIG(child_status)==SIGABRT,
+              "managed admitted unlock failure fails-stop after actual runtime load");
+    }
+#endif
+    parallel_managed_host(plugin);
     char error[256]{};Probe p{};d::NativeSession *session=nullptr;
     auto invalid=plugin;invalid.runtime_config_path="relative.json";
     check(open(f,invalid,VNG_ECSDB_CAPS_V1,p,&session,error,sizeof(error))==VNG_INVALID&&!session&&!p.created,"reject relative config");

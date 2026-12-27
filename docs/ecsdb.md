@@ -534,6 +534,12 @@ the C ABI layouts; **game component fields and wire formats remain solely in
 Schema/ECSDB**, not in this binding. The actual tests verify both table-size
 checks and native canonical reads, writes, required components and lifecycle.
 
+The host uses the shared native process-lifetime mutex for cold hostfxr
+initialization and delegate/method resolution. Acquire errors return before
+initializing the runtime; an impossible admitted release error diagnoses
+and stops before continuing. Managed plugin entry and ECS callbacks run
+outside that lock on their own creating threads.
+
 The host uses the official `hostfxr.h` and `coreclr_delegates.h`, initializes
 from the explicit config, obtains `load_assembly_and_get_function_pointer`,
 closes the host context and resolves the managed method. A single hostfxr

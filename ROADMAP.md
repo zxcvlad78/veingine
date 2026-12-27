@@ -188,6 +188,11 @@
   and publication, checked consuming join, actual tool fault controls,
   TSan, and software SDL/OpenGL Viewer round-trip/preview tests. Native
   filesystem portability remains separate.
+- [x] Managed host cold-runtime ownership uses shared native static mutex;
+  actual .NET SDK/CLR concurrent sessions, recoverable lock error and
+  fail-stop unlock control, Linux ASan/UBSan, real C# example and MinGW
+  compile-only. Native Windows/macOS managed runtime and Jolt process
+  lock remain separate.
 - [ ] Versioned public release docs, dependency graph/header checks, CI,
   Windows/macOS actual build/runtime,
   fuzzing, TSan/LSan where supported and reproducible performance checks.
