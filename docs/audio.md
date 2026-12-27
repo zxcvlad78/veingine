@@ -27,7 +27,22 @@ Each header can be included independently. The previous flat `veingine/audio.hpp
 
 `max_buses` defaults to one, so existing aggregate config and `audio_play` calls retain behavior. Bus 0 serves legacy voices. Set the master and each bus gain independently in [0,1] and route voices through `audio_play_on_bus`/`audio_set_voice_bus`. Coefficients multiply voice volume and apply before final saturation, with no intermediate bus clipping. Silent/muted voices still advance their exact resampling positions and lifecycle. When both current channel coefficients are zero with no pending ramp, or the effective bus/master gain is zero, the mixer skips PCM reads, interpolation and accumulation, without skipping the playback clock, gain envelope or per-bus accounting. Bus/master changes take effect at the next mix buffer. The optional `gain_ramp_frames` dezipper applies to subsequent positional/voice coefficient changes, not initial clip onset or bus/master gain.
 
-`audio_play_spatial` places a point source in the listener's Cartesian world coordinates; `audio_set_voice_spatial` moves it or enables spatialization on a current voice. `audio_clear_voice_spatial` restores ordinary stereo playback. Supply `reference_distance > 0` and `max_distance > reference_distance` in the same units as positions. At distance d <= reference r the gain is 1; at d >= maximum m the gain is 0; in between, gain = `(r/d - r/m)/(1-r/m)`, continuously reaching zero at the boundary. The stereo pan is the normalized source direction projected onto the normalized listener right vector, plus the manual pan offset, clamped to [-1,1]. Coincident source/listener is centered. Stereo clips spatialized as point sources are downmixed to mono by averaging input channels, then panned. `audio_set_listener` recalculates only active spatial voices, with fixed worst-case work proportional to configured voice count; per-voice spatial changes are slot lookups. Distance and projection calculations happen on the control thread, not per output sample. This is a stereo spatial mixer, not physically accurate binaural rendering.
+`audio_play_spatial` places a point source in the listener's Cartesian world coordinates; `audio_set_voice_spatial` moves it or enables spatialization on a current voice. `audio_clear_voice_spatial` restores ordinary stereo playback. Supply `reference_distance > 0` and `max_distance > reference_distance` in the same units as positions. At distance d <= reference r the gain is 1; at d >= maximum m the gain is 0; in between, gain = `(r/d - r/m)/(1-r/m)`, continuously reaching zero at the boundary. The stereo pan is the normalized source direction projected onto the normalized listener right vector, plus the manual pan offset, clamped to [-1,1]. Coincident source/listener is centered. Stereo clips spatialized as point sources are downmixed to mono by averaging input channels, then panned. `audio_set_listener` recalculates only active spatial voices by walking the compact active mask; worst-case scan is one 64-bit word per 64 reserved slots plus actual active voices. Per-voice spatial changes are direct slot lookups. Distance and projection calculations happen on the control thread, not per output sample. This is a stereo spatial mixer, not physically accurate binaural rendering.
+
+## Voice slot index
+
+Voice IDs, smallest reusable slot selection and ascending slot mix order are
+unchanged. The mixer owns two contiguous 64-bit masks, active and reusable,
+with a first-free-word hint. No dense active-list sort, no callback allocation,
+no duplicated per-voice active flag. Reuse never includes a retired generation
+or out-of-range tail bit; play, stop, clip unload and one-shot completion
+maintain the same membership under the existing SDL stream lock. Fully
+populated words traverse contiguously, sparse words enumerate set bits,
+and empty words do no voice-table reads. Both peak accounting and PCM
+accumulation keep the original ascending order, including removals during
+the mix. The index costs 16 bytes times ceil(max_voices/64) plus the fixed
+mixer fields (25,008 bytes for 100,000 slots). No extra per-active allocation
+and no change to public config/IDs, resampling, gain ramp or bus semantics.
 
 ## Device enumeration and selection
 

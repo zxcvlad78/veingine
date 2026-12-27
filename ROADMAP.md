@@ -208,6 +208,9 @@
   preserving exact fractional sample clock, loops, gain ramp and bus
   accounting. Paired 128/512/2048 spatial workload, matching output digest
   and bytewise resume reference, no extra per-voice bytes.
+- [x] Audio: compact active/reusable slot masks and smallest-free-word hint,
+  exact ordered callbacks, free/retired lifecycle and no callback allocation.
+  Measured dense startup plus sparse 100k capacity; matching PCM/stat digests.
 - [ ] Audio: real hardware/device queue latency, further efficient source
   selection and optional audio features only with actual reference tests.
 - [x] 2D extraction: exact finite planar projection, no unused Z work; measured

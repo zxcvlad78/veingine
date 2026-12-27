@@ -1,6 +1,6 @@
 # Veingine — прогресс
 
-Текущий проверенный срез: V273 — atomic AssetServer dependency leases (28.12.2026). Ранее записанные
+Текущий проверенный срез: V274 — sparse/dense audio voice slot index (28.12.2026). Ранее записанные
 проверки, этапы, полные измерения и незавершённые детали сохранены в
 [истории документации](docs/history.md). Этот файл ведётся по проверенным
 изменениям; активные цели находятся в [ROADMAP.md](ROADMAP.md).
@@ -31,6 +31,46 @@
   Optional physics/.NET aggregate99/99 Release and99/99 ASan/UBSan without
   pkg-config, official non-profiling Jolt SDK. Видеокарта владельца и
   текущий бинарник не затронуты.
+
+### 28 декабря — V274: компактный индекс активных аудиоголосов
+
+- Проблема: каждый play линейно искал первый свободный slot; listener,
+  unload и оба mix passes читали всю максимальную таблицу, даже если
+  активных голосов несколько. Теперь два 64-bit masks (active/reusable)
+  в одной аллокации и first-free-word hint. Самый ранний reusable slot
+  и порядок смешивания строго прежние, tail bits и retired generation
+  недоступны. Active bit заменил bool, а не дублирует его. В callback
+  только traversal; no allocation/sort. VoiceSlots internal header,
+  shared first_bit64 extracted to algorithm (ECSDB uses the same helper).
+  Slot index cost 16*ceil(max_voices/64) bytes (25,008 B for 100k);
+  фиксированные поля mixer, no per-active allocations. Public API unchanged.
+- Dense full-word loop avoids per-voice bit scans; sparse words visit
+  only live bits, one-word snapshot permits current one-shot removal.
+  Exact same float summation order for peak/bus/PCM and gain/clock semantics.
+  Native 1/63/64/65/129/1025 slots, filling/capacity refusal, deterministic
+  random replacement, stale/lowest-free, clip unload, ramp/spatial/one-shot
+  and internal retired-tail tests. 18 paired contract digests and 54
+  paired workload PCM digests identical; no claim of bytewise comparison
+  beyond hash equality.
+- Actual Release 3 interleaved process pairs × 3 rounds, baseline V273
+  vs final, median: 10k dense voice creation 62.484→0.509ms; 128 active
+  of 100k slots listener 143.312→3.556us, 32-frame mix
+  324.480→27.384us; idle100k 288.189→2.595us mix. Dense 128/512/2048/10k
+  32-frame mix 24.130/95.429/384.568/2156.247→
+  24.718/101.179/402.884/2197.907us (roughly +2–6%);
+  dense listener +1–10%, no universal speedup claim. First cursor-only
+  candidate had higher dense cost; contiguous full-word traversal reduces it.
+  Same slot/PCM workloads, no physical device latency or game FPS claim.
+- Root Werror incremental 114+6+12 steps; actual final CPU 258/258
+  (45.93s), actual SDL/Mesa GL 11/11 (127.23s), installed SDK inner12/12.
+  Focused sanitizer audio 3/3 including SDL dummy, ECSDB 10/10 (native/LuaJIT, managed SDK not rerun).
+  Initial dense compile typo rejected by Werror build; corrected before
+  final verification. First sanitizer audio dummy invocation environment
+  overrode SDL_SetHint; rerun with SDL_AUDIODRIVER unset, 3/3.
+  Leak detector disabled; no claim of leak freedom, physical speakers,
+  owner GPU, native Windows/macOS or WAN. Stable binaries unchanged.
+- Next: a bounded explicit text-field undo/redo history if justified by
+  common editing kernel, then broader core roadmap.
 
 ### 28 декабря — V273: атомарные группы native-tag asset leases
 

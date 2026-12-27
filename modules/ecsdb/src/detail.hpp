@@ -1,5 +1,6 @@
 #pragma once
 #include "veingine/ecsdb/database.hpp"
+#include "veingine/algorithm/bit.hpp"
 namespace veingine::ecsdb {
 using Entry=schema::RegistryEntry;
 inline void wire_put(uint8_t *p,uint64_t v,size_t n){for(size_t i=0;i<n;++i)p[i]=uint8_t(v>>(8*i));}
@@ -16,27 +17,13 @@ inline bool draft_present(const Draft *a,uint32_t index){
 inline void draft_mark_present(Draft *a,uint32_t index){
     a->present[index/presence_bits]|=uint64_t(1)<<(index%presence_bits);
 }
-// Nonzero input. GCC/Clang use the native bit index; other compilers use
-// the same six narrowing steps without a platform-specific dependency.
-inline uint32_t first_bit(uint64_t value){
-#if defined(__GNUC__) || defined(__clang__)
-    return uint32_t(__builtin_ctzll(value));
-#else
-    uint32_t index=0;
-    for(uint32_t half=presence_bits/2;half;half/=2){
-        const uint64_t mask=(uint64_t(1)<<half)-1;
-        if(!(value&mask)){index+=half;value>>=half;}
-    }
-    return index;
-#endif
-}
 struct PresenceCursor { const Draft *draft; uint32_t word; uint64_t bits; };
 inline uint32_t next_present(PresenceCursor &cursor){
     while(!cursor.bits){
         if(cursor.word==cursor.draft->presence_words)return UINT32_MAX;
         cursor.bits=cursor.draft->present[cursor.word++];
     }
-    const uint32_t index=(cursor.word-1)*presence_bits+first_bit(cursor.bits);
+    const uint32_t index=(cursor.word-1)*presence_bits+algorithm::first_bit64(cursor.bits);
     cursor.bits&=cursor.bits-1;
     return index;
 }

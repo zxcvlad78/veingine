@@ -5,6 +5,7 @@
 #include "veingine/audio/mixer.hpp"
 #include "veingine/audio/spatial.hpp"
 #include "veingine/audio/voice.hpp"
+#include "voice_slots.hpp"
 
 #include <SDL3/SDL.h>
 #include <limits.h>
@@ -25,7 +26,7 @@ struct AudioVoice {
     float volume, pan, left, right, current_left, current_right;
     uint32_t ramp_remaining;
     AudioSpatial source;
-    bool active, loop, spatial;
+    bool loop, spatial;
 };
 struct AudioBus {
     float gain,budget,release_seconds,scale;
@@ -37,6 +38,7 @@ struct AudioMixer {
     AudioConfig config;
     AudioClip *clips;
     AudioVoice *voices;
+    detail::VoiceSlots slots;
     float *scratch;
     AudioBus *buses;
     float master_gain;
@@ -87,7 +89,8 @@ AudioMixer *audio_create(const AudioConfig &config) {
     m->voices = static_cast<AudioVoice *>(calloc(config.max_voices, sizeof(AudioVoice)));
     m->scratch = static_cast<float *>(malloc(config.scratch_frames * stereo_frame_bytes));
     m->buses = static_cast<AudioBus *>(calloc(config.max_buses,sizeof(AudioBus)));
-    if (!m->clips || !m->voices || !m->scratch || !m->buses) {
+    if (!m->clips || !m->voices || !m->scratch || !m->buses ||
+        !detail::voice_slots_create(m->slots,config.max_voices)) {
         audio_destroy(m);
         return nullptr;
     }
@@ -113,6 +116,7 @@ void audio_destroy(AudioMixer *m) {
             free(m->clips[i].samples);
     free(m->clips);
     free(m->voices);
+    free(m->slots.active);
     free(m->scratch);
     free(m->buses);
     free(m);
@@ -128,11 +132,12 @@ static AudioVoice *find_voice(AudioMixer *m, AudioVoiceId id) {
     if (id.owner != m->id || !id.generation || id.slot >= m->config.max_voices)
         return nullptr;
     AudioVoice *v = m->voices + id.slot;
-    return v->active && v->generation == id.generation ? v : nullptr;
+    return detail::voice_slot_active(m->slots,id.slot) && v->generation == id.generation ? v : nullptr;
 }
-static void finish_voice(AudioVoice *v) {
-    v->active = false;
-    v->generation = next_generation(v->generation);
+static void finish_voice(AudioMixer *m,uint32_t slot) {
+    auto &v=m->voices[slot];
+    v.generation=next_generation(v.generation);
+    detail::voice_slot_release(m->slots,slot,v.generation!=0);
 }
 
 // Reserve only a slot/accounting budget, not storage or a lock. A single
@@ -219,11 +224,9 @@ bool audio_unload(AudioMixer *m, AudioClipId id) {
         unlock(m);
         return false;
     }
-    for (uint32_t i = 0; i < m->config.max_voices; ++i) {
-        AudioVoice *v = m->voices + i;
-        if (v->active && v->clip == id.slot)
-            finish_voice(v);
-    }
+    detail::visit_voices(m->slots,[&](uint32_t i){
+        if(m->voices[i].clip==id.slot)finish_voice(m,i);
+    });
     float *samples = c->samples;
     m->pcm_bytes -= static_cast<size_t>(c->frames) * c->channels * sizeof(float);
     *c = {nullptr, 0, 0, 0, next_generation(c->generation),0};
@@ -280,33 +283,25 @@ static AudioVoiceId play_voice(AudioMixer *m, AudioClipId id, const AudioPlay &p
         unlock(m);
         return {};
     }
-    for (uint32_t i = 0; i < m->config.max_voices; ++i) {
-        AudioVoice *v = m->voices + i;
-        if (v->active || !v->generation)
-            continue;
-        const uint32_t generation = v->generation;
-        *v = {};
-        v->clip = id.slot;
-        v->generation = generation;
-        v->bus = bus;
-        v->step = static_cast<double>(c->rate) / m->config.sample_rate;
-        v->volume = play.volume;
-        v->pan = play.pan;
-        v->active = true;
-        v->loop = play.loop;
-        if (source) {
-            v->source = *source;
-            v->spatial = true;
-        }
-        update_gain(m, v);
-        // Play starts at its authored PCM onset; dezipper target changes only.
-        v->current_left=v->left;v->current_right=v->right;v->ramp_remaining=0;
-        AudioVoiceId result{i, v->generation, m->id};
-        unlock(m);
-        return result;
-    }
+    const uint32_t i=detail::voice_slot_acquire(m->slots);
+    if(i==UINT32_MAX){unlock(m);return {};}
+    AudioVoice *v=m->voices+i;
+    const uint32_t generation=v->generation;
+    *v={};
+    v->clip=id.slot;
+    v->generation=generation;
+    v->bus=bus;
+    v->step=static_cast<double>(c->rate)/m->config.sample_rate;
+    v->volume=play.volume;
+    v->pan=play.pan;
+    v->loop=play.loop;
+    if(source){v->source=*source;v->spatial=true;}
+    update_gain(m,v);
+    // Play starts at its authored PCM onset; dezipper target changes only.
+    v->current_left=v->left;v->current_right=v->right;v->ramp_remaining=0;
+    const AudioVoiceId result{i,v->generation,m->id};
     unlock(m);
-    return {};
+    return result;
 }
 AudioVoiceId audio_play(AudioMixer *m, AudioClipId id, const AudioPlay &play) {
     return play_voice(m, id, play, 0, nullptr);
@@ -370,11 +365,10 @@ bool audio_set_listener(AudioMixer *m, const AudioListener &listener) {
     m->listener = {
         listener.position,
         {static_cast<float>(x / length), static_cast<float>(y / length), static_cast<float>(z / length)}};
-    for (uint32_t i = 0; i < m->config.max_voices; ++i) {
-        AudioVoice *v = m->voices + i;
-        if (v->active && v->spatial)
-            update_gain(m, v);
-    }
+    detail::visit_voices(m->slots,[&](uint32_t i){
+        auto *v=m->voices+i;
+        if(v->spatial)update_gain(m,v);
+    });
     unlock(m);
     return true;
 }
@@ -434,7 +428,7 @@ bool audio_stop(AudioMixer *m, AudioVoiceId id) {
         return false;
     AudioVoice *v = find_voice(m, id);
     if (v)
-        finish_voice(v);
+        finish_voice(m,id.slot);
     unlock(m);
     return v != nullptr;
 }
@@ -462,7 +456,8 @@ bool audio_is_playing(AudioMixer *m, AudioVoiceId id) {
 // semantics even outside the listener's range or with a muted gain stage.
 // Only the PCM read/interpolation/accumulation is conditional per voice.
 template<bool Audible>
-static void mix_voice(AudioVoice *v,const AudioClip *c,float gain,float *stereo,size_t frames){
+static void mix_voice(AudioMixer *m,uint32_t slot,const AudioClip *c,float gain,float *stereo,size_t frames){
+    auto *v=m->voices+slot;
     double position = v->position;
     uint32_t remaining=v->ramp_remaining;
     float left_gain=v->current_left,right_gain=v->current_right;
@@ -488,7 +483,7 @@ static void mix_voice(AudioVoice *v,const AudioClip *c,float gain,float *stereo,
         position += v->step;
         if (position >= c->frames) {
             if (!v->loop) {
-                finish_voice(v);
+                finish_voice(m,slot);
                 break;
             }
             position = fmod(position, c->frames);
@@ -506,11 +501,11 @@ static void mix(AudioMixer *m, float *stereo, size_t frames) {
     for(uint32_t i=0;i<m->config.max_buses;++i){
         auto &b=m->buses[i];b.left_peak=b.right_peak=0;b.voices=0;
     }
-    for(uint32_t i=0;i<m->config.max_voices;++i){
-        const auto &v=m->voices[i];if(!v.active)continue;
+    detail::visit_voices(m->slots,[&](uint32_t i){
+        const auto &v=m->voices[i];
         auto &b=m->buses[v.bus];const double peak=double(m->clips[v.clip].peak)*b.gain;
         b.left_peak+=peak*fmaxf(v.left,v.current_left);b.right_peak+=peak*fmaxf(v.right,v.current_right);++b.voices;
-    }
+    });
     for(uint32_t i=0;i<m->config.max_buses;++i){
         auto &b=m->buses[i];
         if(!b.budget){b.scale=1;continue;}
@@ -522,17 +517,15 @@ static void mix(AudioMixer *m, float *stereo, size_t frames) {
             b.scale+=float((target-b.scale)*(1-exp(-elapsed/b.release_seconds)));
         }
     }
-    for (uint32_t i = 0; i < m->config.max_voices; ++i) {
-        AudioVoice *v = m->voices + i;
-        if (!v->active)
-            continue;
+    detail::visit_voices(m->slots,[&](uint32_t i){
+        auto *v=m->voices+i;
         const AudioClip *c = m->clips + v->clip;
         const auto &bus=m->buses[v->bus];
         const float gain=bus.gain*bus.scale*m->master_gain;
         const bool silent=gain==0||(!v->ramp_remaining&&v->current_left==0&&v->current_right==0);
-        if(silent)mix_voice<false>(v,c,gain,stereo,frames);
-        else mix_voice<true>(v,c,gain,stereo,frames);
-    }
+        if(silent)mix_voice<false>(m,i,c,gain,stereo,frames);
+        else mix_voice<true>(m,i,c,gain,stereo,frames);
+    });
     m->mix_stats.mixed_frames+=frames;
     for (size_t i = 0; i < frames * 2; ++i) {
         const float peak=fabsf(stereo[i]);
